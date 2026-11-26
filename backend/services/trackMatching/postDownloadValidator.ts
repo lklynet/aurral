@@ -300,13 +300,13 @@ export async function validateDownloadedTrackFile({
   const actualDurationMs = actual.durationMs;
 
   // A file whose ISRC the catalogue maps to the requested recording is that
-  // recording, even when a tagger spells the title differently. Without a
-  // release to hold the requested recording IDs the lookup cannot pair, so
-  // the file validates exactly as before.
+  // recording, even when a tagger spells the title differently. The lookup
+  // needs only the requested recording IDs, not the release: the import
+  // re-validates the chosen file without one, and must keep its identity.
+  // A file without an ISRC validates exactly as before.
   let isrcRecordingMbid = options.isrcRecordingMbid ?? null;
   if (
     options.isrcRecordingMbid === undefined &&
-    options.release &&
     actual.isrc &&
     !actual.recordingMbid &&
     (trackRequest.recordingMbid || trackRequest.recordingMbidAliases.length)

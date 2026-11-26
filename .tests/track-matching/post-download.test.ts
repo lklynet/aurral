@@ -1255,6 +1255,26 @@ test("an ISRC settles a non-Latin title contradiction on the requested recording
     },
   });
   assert.equal(outcome.decision, POST_DOWNLOAD_DECISIONS.VERIFIED, JSON.stringify(outcome));
+  // The import re-validates the chosen file without its release.
+  const imported = await validateDownloadedTrackFile({
+    request,
+    filePath,
+    source: "tidarr",
+    options: {
+      parseFile: stubParseFile(
+        stubParsed(
+          {
+            title: "別のテスト曲名",
+            artist: "The Band",
+            album: "Album",
+            isrc: ["XXABC2600002"],
+          },
+          200,
+        ),
+      ),
+    },
+  });
+  assert.equal(imported.decision, POST_DOWNLOAD_DECISIONS.VERIFIED, JSON.stringify(imported));
 });
 
 // An album import: a two-track release, and a file numbered as the second track
