@@ -762,3 +762,73 @@ test("an ISRC naming a recording off the release leaves the title match in charg
   assert.equal(verdict.kind, "exact");
   assert.deepEqual(verdict.fileForTrack, [0, 1]);
 });
+
+// An ISRC-unambiguous file: its ISRC resolves to one track's recording, that
+// recording is on the release once, and no other file in the folder resolves to it.
+const recordingOf = (n: number) => `5a1c0000-0000-4000-8000-${String(n).padStart(12, "0")}`;
+
+test("an unambiguous ISRC pairs every track whatever the order of the file numbers", () => {
+  const nine = release(Array.from({ length: 9 }, (_, index) => `Song ${index + 1}`));
+  nine.tracks.forEach((_, index) => {
+    requireFixture(nine.tracks[index]).recordingMbid = recordingOf(index);
+  });
+  // A derangement: no file carries the number of its own place.
+  const shuffled = [4, 8, 0, 2, 6, 1, 5, 3, 7];
+  const files = nine.tracks.map((_, index) =>
+    fileFor(nine, index, {
+      trackNumber: shuffled[index]! + 1,
+      path: `The Band/Album/${pad(shuffled[index]! + 1)} Song ${index + 1}.flac`,
+      isrcRecordingMbid: recordingOf(index),
+    }),
+  );
+  const verdict = judgeRelease(nine, listing(nine, files));
+  assert.equal(verdict.kind, "exact");
+  assert.deepEqual(verdict.fileForTrack, [0, 1, 2, 3, 4, 5, 6, 7, 8]);
+  assert.ok(verdict.pairings[0]?.[0]?.isrcUnambiguous);
+});
+
+test("an unambiguous ISRC is not vetoed by a credited artist that names another act", () => {
+  const remixed = release(["First Song", "Second Song"]);
+  requireFixture(remixed.tracks[0]).recordingMbid = recordingOf(1);
+  requireFixture(remixed.tracks[1]).recordingMbid = recordingOf(2);
+  const files = remixed.tracks.map((_, index) =>
+    fileFor(remixed, index, {
+      artists: index === 0 ? ["Some Remixer"] : [],
+      isrcRecordingMbid: recordingOf(index + 1),
+    }),
+  );
+  const verdict = judgeRelease(remixed, listing(remixed, files));
+  assert.equal(verdict.kind, "exact");
+  assert.deepEqual(verdict.fileForTrack, [0, 1]);
+});
+
+test("two files carrying the same ISRC are both held to their place", () => {
+  const twins = release(["First Song", "Second Song"]);
+  requireFixture(twins.tracks[0]).recordingMbid = recordingOf(1);
+  requireFixture(twins.tracks[1]).recordingMbid = recordingOf(2);
+  const files = [
+    fileFor(twins, 0, { trackNumber: 2, isrcRecordingMbid: recordingOf(1) }),
+    fileFor(twins, 0, { trackNumber: 2, isrcRecordingMbid: recordingOf(1) }),
+    fileFor(twins, 1, { trackNumber: 2, isrcRecordingMbid: recordingOf(2) }),
+  ];
+  const verdict = judgeRelease(twins, listing(twins, files));
+  assert.equal(verdict.kind, "rejected");
+  assert.deepEqual(verdict.missing, [0]);
+  assert.equal(verdict.fileForTrack[0], null);
+});
+
+test("a recording on the release twice is not exempt from its place", () => {
+  const repeated = release(["First Song", "Other Song", "Third Song"]);
+  requireFixture(repeated.tracks[0]).recordingMbid = recordingOf(1);
+  requireFixture(repeated.tracks[1]).recordingMbid = recordingOf(2);
+  requireFixture(repeated.tracks[2]).recordingMbid = recordingOf(1);
+  const files = [
+    fileFor(repeated, 0, { trackNumber: 2, isrcRecordingMbid: recordingOf(1) }),
+    fileFor(repeated, 1, { isrcRecordingMbid: recordingOf(2) }),
+    fileFor(repeated, 2, { isrcRecordingMbid: recordingOf(1) }),
+  ];
+  const verdict = judgeRelease(repeated, listing(repeated, files));
+  assert.equal(verdict.kind, "rejected");
+  assert.deepEqual(verdict.missing, [0]);
+  assert.equal(verdict.fileForTrack[2], 2);
+});
