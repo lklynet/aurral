@@ -3,6 +3,8 @@ import {
   bestArtistSimilarity,
   comparePosition,
   compareRecording,
+  isIsrcUnambiguous,
+  isrcRecordingCounts,
   keySimilarity,
   MATCH_POLICY,
   normalizeMatchText,
@@ -114,9 +116,6 @@ type JudgeContext = {
 // Blockers an unambiguous ISRC cannot be vetoed by: the file's place and its
 // artist credit. Title and length still can.
 const ISRC_RELAXED_BLOCKERS = new Set(["position", "artist"]);
-
-const countOf = (counts: Map<string, number>, id: string | null | undefined) =>
-  id ? (counts.get(id) ?? 0) : 0;
 
 const names = (value: NameList) =>
   (Array.isArray(value) ? value : [value]).map((name) => String(name || "").trim()).filter(Boolean);
@@ -349,10 +348,11 @@ function judgePair(
   const sameIsrc = Boolean(isrcRecordingId) && entry.recordingIds.includes(isrcRecordingId);
   // The ISRC is unambiguous when it names this track's recording, that recording
   // is on the release once, and only this file of the folder resolves to it.
-  const isrcUnambiguous =
-    sameIsrc &&
-    countOf(context.isrcCounts.tracks, isrcRecordingId) === 1 &&
-    countOf(context.isrcCounts.files, isrcRecordingId) === 1;
+  const isrcUnambiguous = isIsrcUnambiguous(
+    context.isrcCounts,
+    file.isrcRecordingMbid,
+    entry.recordingIds,
+  );
   const similarTitle =
     titled && keySimilarity(entry.title.key, fileTitle.key) >= policy.minTitleSimilarity;
   if (titled && !similarTitle && !sameRecording && !sameIsrc)
@@ -475,14 +475,10 @@ export function judgeRelease(
     !isVariousArtistsCredit(listing.artistLabel) &&
     namesArtist(listing.artistLabel, performers, policy.minArtistSimilarity);
   const prepared = preparedRequest(manifest);
-  const isrcCounts = { tracks: new Map<string, number>(), files: new Map<string, number>() };
-  for (const entry of prepared.tracks)
-    for (const id of new Set(entry.recordingIds.filter((value): value is string => Boolean(value))))
-      isrcCounts.tracks.set(id, (isrcCounts.tracks.get(id) ?? 0) + 1);
-  for (const file of files) {
-    const id = readRecordingMbid(file.isrcRecordingMbid);
-    if (id) isrcCounts.files.set(id, (isrcCounts.files.get(id) ?? 0) + 1);
-  }
+  const isrcCounts = isrcRecordingCounts(
+    prepared.tracks.map((entry) => entry.recordingIds),
+    files.map((file) => file.isrcRecordingMbid),
+  );
   const context: JudgeContext = {
     listing: { ...listing, files },
     policy,

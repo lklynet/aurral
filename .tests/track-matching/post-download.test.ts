@@ -1256,3 +1256,118 @@ test("an ISRC settles a non-Latin title contradiction on the requested recording
   });
   assert.equal(outcome.decision, POST_DOWNLOAD_DECISIONS.VERIFIED, JSON.stringify(outcome));
 });
+
+// An album import: a two-track release, and a file numbered as the second track
+// that carries the first track's recording ISRC. Its folder holds one file per track.
+const ISRC_FIRST = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
+const ISRC_SECOND = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb";
+const twoTrackRelease = {
+  releaseMbid: "release",
+  releaseGroupMbid: null,
+  title: "Album",
+  artistNames: ["The Band"],
+  compilation: false,
+  secondaryTypes: [],
+  tracks: [
+    {
+      title: "First Song",
+      artists: ["The Band"],
+      artistAliases: [],
+      durationMs: 200000,
+      trackNumber: 1,
+      discNumber: 1,
+      recordingMbid: ISRC_FIRST,
+      recordingMbidAliases: [],
+      pressingDurationsMs: [],
+    },
+    {
+      title: "Second Song",
+      artists: ["The Band"],
+      artistAliases: [],
+      durationMs: 200000,
+      trackNumber: 2,
+      discNumber: 1,
+      recordingMbid: ISRC_SECOND,
+      recordingMbidAliases: [],
+      pressingDurationsMs: [],
+    },
+  ],
+};
+
+async function verifyMisplacedFirstSong({
+  fileIsrc,
+  folder,
+  tagIsrc,
+}: {
+  fileIsrc: string | null;
+  folder: (string | null)[] | null;
+  tagIsrc?: string[];
+}) {
+  return validateDownloadedTrackFile({
+    request: {
+      artistName: "The Band",
+      trackName: "First Song",
+      albumName: "Album",
+      durationMs: 200000,
+      trackNumber: 1,
+      recordingMbid: ISRC_FIRST,
+      albumTrackTitles: ["First Song", "Second Song"],
+    },
+    filePath: "/staging/02 First Song.flac",
+    source: "soulseek",
+    options: {
+      albumImport: true,
+      release: twoTrackRelease,
+      isrcRecordingMbid: fileIsrc,
+      folderIsrcRecordingMbids: folder,
+      parseFile: stubParseFile(
+        stubParsed(
+          {
+            title: "First Song",
+            artist: "The Band",
+            album: "Album",
+            track: 2,
+            isrc: tagIsrc ?? ["XXABC2600010"],
+          },
+          200,
+        ),
+      ),
+    },
+  });
+}
+
+test("a file numbered at another place verifies when its ISRC is unambiguous", async () => {
+  const outcome = await verifyMisplacedFirstSong({
+    fileIsrc: ISRC_FIRST,
+    folder: [ISRC_FIRST, ISRC_SECOND],
+  });
+  assert.equal(outcome.decision, POST_DOWNLOAD_DECISIONS.VERIFIED, JSON.stringify(outcome));
+});
+
+test("the same misplaced file without an ISRC stays conflicted by its sibling place", async () => {
+  const outcome = await verifyMisplacedFirstSong({
+    fileIsrc: null,
+    folder: [null, ISRC_SECOND],
+    tagIsrc: [],
+  });
+  assert.equal(outcome.decision, POST_DOWNLOAD_DECISIONS.CONFLICTED, JSON.stringify(outcome));
+  assert.ok(outcome.contradictions?.includes("sibling-track-index"));
+});
+
+test("an ISRC that names another recording does not clear the sibling place", async () => {
+  const outcome = await verifyMisplacedFirstSong({
+    fileIsrc: ISRC_SECOND,
+    folder: [ISRC_SECOND, ISRC_FIRST],
+  });
+  assert.notEqual(outcome.decision, POST_DOWNLOAD_DECISIONS.VERIFIED, JSON.stringify(outcome));
+  assert.ok(outcome.contradictions?.includes("sibling-track-index"));
+});
+
+test("an ISRC shared by two files of the folder does not clear the sibling place", async () => {
+  const outcome = await verifyMisplacedFirstSong({
+    fileIsrc: ISRC_FIRST,
+    folder: [ISRC_FIRST, ISRC_FIRST, ISRC_SECOND],
+  });
+  assert.notEqual(outcome.decision, POST_DOWNLOAD_DECISIONS.VERIFIED, JSON.stringify(outcome));
+  assert.ok(outcome.contradictions?.includes("sibling-track-index"));
+});

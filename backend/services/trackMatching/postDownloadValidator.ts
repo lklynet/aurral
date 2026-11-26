@@ -64,6 +64,8 @@ type ValidationOptions = {
   albumImport?: boolean;
   release?: ReleaseManifest | null;
   isrcRecordingMbid?: string | null;
+  // The ISRC-resolved recording of every readable file in the album's folder.
+  folderIsrcRecordingMbids?: ReadonlyArray<string | null> | null;
 };
 
 type ParsedFile = { filePath: string; parsed: IAudioMetadata };
@@ -437,6 +439,10 @@ export async function validateDownloadedTrackFile({
     options.release
       ? { ...MATCH_POLICY, maxDurationGapMs: MATCH_POLICY.selectedDurationGapMs }
       : MATCH_POLICY,
+    {
+      isrcRecordingMbids: options.folderIsrcRecordingMbids ?? null,
+      isrc: actual.isrc ?? null,
+    },
   );
   const hasOriginalIdentityTags = Boolean(
     readTagText(parsed?.common?.title) || readTagText(parsed?.common?.artist),
