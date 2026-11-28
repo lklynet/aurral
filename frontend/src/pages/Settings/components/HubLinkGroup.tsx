@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useState, type ReactNode } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { parseResponse, type InferResponseType } from "hono/client";
 import { ConfirmModal } from "../../../components/ConfirmModal";
@@ -7,6 +7,7 @@ import { FriendsDialog } from "../../../components/PlayerFriends";
 import { useAuth } from "../../../contexts/AuthContext";
 import { useToast } from "../../../contexts/ToastContext";
 import { queryKeys } from "../../../queryClient.ts";
+import { authClient } from "../../../utils/api/clients/auth.ts";
 import { hubLinkClient } from "../../../utils/api/clients/hubLink.ts";
 import { readApiError } from "../../../utils/api/errors.ts";
 import { SettingsGroup, SettingsRow } from "../SettingsLayout";
@@ -21,12 +22,10 @@ const clockTime = (time: number) =>
 const shortDate = (time: number) =>
   new Date(time).toLocaleDateString(undefined, { month: "short", day: "numeric" });
 
-export function HubLinkGroup() {
+function useHubLinkStatus() {
   const { user } = useAuth();
-  const { showError, showSuccess } = useToast();
+  const { showError } = useToast();
   const queryClient = useQueryClient();
-  const [confirmUnlink, setConfirmUnlink] = useState(false);
-  const [managingFriends, setManagingFriends] = useState(false);
   const queryKey = queryKeys.hubLink(user?.id);
   const status = useQuery({
     queryKey,
@@ -41,6 +40,80 @@ export function HubLinkGroup() {
     mutationFn: () => parseResponse(hubLinkClient.$post()),
     onSuccess: settle,
     onError: (error) => showError(readApiError(error).error || "Couldn't reach aurral.org."),
+  });
+  const cancel = useMutation({
+    mutationFn: () => parseResponse(hubLinkClient.$delete()),
+    onSuccess: settle,
+    onError: (error) => showError(readApiError(error).error || "Couldn't cancel."),
+  });
+  return { status, settle, start, cancel, queryKey };
+}
+
+export function HubLinkStartRow({
+  label,
+  help,
+  primary = false,
+}: {
+  label: string;
+  help: ReactNode;
+  primary?: boolean;
+}) {
+  const { status, start, cancel } = useHubLinkStatus();
+  const link = status.data;
+  if (link?.state === "pending") {
+    const host = new URL(link.origin).host;
+    return (
+      <SettingsRow
+        label={link.code}
+        help={`Enter this at ${host}/link. Expires at ${clockTime(link.expiresAt)}.`}
+      >
+        <>
+          <a
+            className="btn btn-primary btn-sm"
+            href={`${link.origin}/link?code=${link.code}`}
+            target="_blank"
+            rel="noreferrer"
+          >
+            Open {host}
+          </a>
+          <button
+            type="button"
+            className="btn btn-secondary btn-sm"
+            disabled={cancel.isPending}
+            onClick={() => cancel.mutate()}
+          >
+            Cancel
+          </button>
+        </>
+      </SettingsRow>
+    );
+  }
+  if (link?.state !== "none") return null;
+  return (
+    <SettingsRow label={label} help={help}>
+      <button
+        type="button"
+        className={`btn ${primary ? "btn-primary" : "btn-secondary"} btn-sm`}
+        disabled={start.isPending}
+        onClick={() => start.mutate()}
+      >
+        Link account
+      </button>
+    </SettingsRow>
+  );
+}
+
+export function HubLinkGroup() {
+  const { user } = useAuth();
+  const { showError, showSuccess } = useToast();
+  const queryClient = useQueryClient();
+  const [confirmUnlink, setConfirmUnlink] = useState(false);
+  const [managingFriends, setManagingFriends] = useState(false);
+  const { status, settle, start, queryKey } = useHubLinkStatus();
+  const sessions = useQuery({
+    queryKey: queryKeys.mySessions(user?.id),
+    queryFn: ({ signal }) => parseResponse(authClient.sessions.$get({}, { init: { signal } })),
+    enabled: user?.id != null,
   });
   const share = useMutation({
     mutationFn: (shared: boolean) =>
@@ -68,46 +141,14 @@ export function HubLinkGroup() {
 
   return (
     <SettingsGroup title="aurral.org account">
-      {link.state === "none" ? (
-        <SettingsRow
-          label="Not linked"
-          help="Link to add friends and publish playlists for everyone."
-        >
-          <button
-            type="button"
-            className="btn btn-secondary btn-sm"
-            disabled={start.isPending}
-            onClick={() => start.mutate()}
-          >
-            Link
-          </button>
-        </SettingsRow>
-      ) : null}
-      {link.state === "pending" ? (
-        <SettingsRow
-          label={link.code}
-          help={`Enter this at ${host}/link. Expires at ${clockTime(link.expiresAt)}.`}
-        >
-          <>
-            <a
-              className="btn btn-primary btn-sm"
-              href={`${link.origin}/link?code=${link.code}`}
-              target="_blank"
-              rel="noreferrer"
-            >
-              Open {host}
-            </a>
-            <button
-              type="button"
-              className="btn btn-secondary btn-sm"
-              disabled={unlink.isPending}
-              onClick={() => unlink.mutate(null)}
-            >
-              Cancel
-            </button>
-          </>
-        </SettingsRow>
-      ) : null}
+      <HubLinkStartRow
+        label="Not linked"
+        help={`Free and optional. Add friends on other servers and publish playlists.${
+          sessions.data?.hubSignIn
+            ? " You can also use it to sign in to this server on music.aurral.org."
+            : ""
+        }`}
+      />
       {linked ? (
         <SettingsRow
           label={`@${link.handle}`}

@@ -1,0 +1,27 @@
+---
+import Default from "@astrojs/starlight/components/PageTitle.astro";
+import connectLockup from "../assets/aurral-connect.svg";
+
+const { id, data } = Astro.locals.starlightRoute.entry;
+---
+
+{
+  id === "using/connect" ? (
+    <h1 id="_top" class="lockup">
+      <img src={connectLockup.src} alt={data.title} width="300" height="39" />
+    </h1>
+  ) : (
+    <Default />
+  )
+}
+
+<style>
+  .lockup {
+    margin-top: 1rem;
+    line-height: 0;
+  }
+  .lockup img {
+    height: 2.25rem;
+    width: auto;
+  }
+</style>

@@ -966,11 +966,6 @@
   </head>
   <body>
     <svg width="0" height="0" style="position: absolute" aria-hidden="true">
-      <symbol id="i-folder" viewBox="0 0 24 24">
-        <path
-          d="M20 20a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.69-.9L9.6 3.9A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2Z"
-        />
-      </symbol>
       <symbol id="i-upgrade" viewBox="0 0 24 24">
         <circle cx="12" cy="12" r="10" />
         <path d="m16 12-4-4-4 4" />
@@ -998,6 +993,11 @@
         <path
           d="M19 14c1.49-1.46 3-3.21 3-5.5A5.5 5.5 0 0 0 16.5 3c-1.76 0-3 .5-4.5 2-1.5-1.5-2.74-2-4.5-2A5.5 5.5 0 0 0 2 8.5c0 2.3 1.5 4.05 3 5.5l7 7Z"
         />
+      </symbol>
+      <symbol id="i-window" viewBox="0 0 24 24">
+        <rect x="2" y="4" width="20" height="16" rx="2" />
+        <path d="M2 9h20" />
+        <path d="M6 6.5h.01M9 6.5h.01" />
       </symbol>
       <symbol id="i-globe" viewBox="0 0 24 24">
         <circle cx="12" cy="12" r="10" />
@@ -1314,9 +1314,18 @@
             </li>
             <li>
               <a href="https://docs.aurral.org/using/music-aurral-org/">
-                <svg class="icon" aria-hidden="true"><use href="#i-globe" /></svg>
+                <svg class="icon" aria-hidden="true"><use href="#i-window" /></svg>
                 <h3>music.aurral.org</h3>
-                <p>Your server at one address, from any browser.</p>
+                <p>Aurral in any browser, signed in to your server.</p>
+              </a>
+            </li>
+            <li>
+              <a href="https://docs.aurral.org/using/connect/">
+                <svg class="icon" aria-hidden="true"><use href="#i-globe" /></svg>
+                <h3>Aurral Connect</h3>
+                <p>
+                  Your server at its own address, from anywhere. No router setup. Optional, paid.
+                </p>
               </a>
             </li>
             <li>
@@ -1330,14 +1339,7 @@
               <a href="https://docs.aurral.org/using/library/">
                 <svg class="icon" aria-hidden="true"><use href="#i-library" /></svg>
                 <h3>Library</h3>
-                <p>One index of everything in your music library.</p>
-              </a>
-            </li>
-            <li>
-              <a href="https://docs.aurral.org/using/library/#add-music-aurral-only-reads">
-                <svg class="icon" aria-hidden="true"><use href="#i-folder" /></svg>
-                <h3>Your folders</h3>
-                <p>Add music Aurral only reads, or import a folder.</p>
+                <p>Real audio checks, tags handled for you, and folders Aurral only reads.</p>
               </a>
             </li>
             <li>
@@ -1530,7 +1532,8 @@
           <img src="favicon.svg" alt="" width="65" height="48" />
           <h2 id="closing-title">Free and open source.</h2>
           <p class="lede">
-            MIT licensed, no paywalled pro tier, and funded by the people who run it.
+            MIT licensed and funded by the people who run it. Aurral Connect is an optional paid
+            add-on.
           </p>
           <div class="actions">
             <a class="button primary" href="https://docs.aurral.org/getting-started/docker/"
@@ -1557,6 +1560,7 @@
             <li><a href="https://docs.aurral.org/">Overview</a></li>
             <li><a href="https://docs.aurral.org/getting-started/docker/">Get started</a></li>
             <li><a href="https://docs.aurral.org/integrations/slskd/">Integrations</a></li>
+            <li><a href="https://docs.aurral.org/using/connect/">Aurral Connect</a></li>
             <li><a href="https://docs.aurral.org/api/overview/">API</a></li>
             <li><a href="https://docs.aurral.org/faq/">FAQ</a></li>
           </ul>

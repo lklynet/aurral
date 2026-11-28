@@ -121,7 +121,7 @@ function PasswordGroup() {
       note={
         hasLocalPassword
           ? undefined
-          : "You sign in with a connected account. A password lets you sign in without it."
+          : "You don't have a password yet. Set one to sign in on music.aurral.org and in Subsonic apps."
       }
     >
       <form onSubmit={handleSubmit}>

@@ -399,9 +399,25 @@ button:is(.settings-dialog__link, .settings-service) {
   min-width: 0;
 }
 
-.settings-row__control > :is(.input, .download-folder-field) {
+.settings-row__control > :is(.input, .download-folder-field, .settings-input-suffix) {
   width: 16rem;
   max-width: 100%;
+}
+
+.settings-input-suffix {
+  display: flex;
+  align-items: center;
+  gap: 0.375rem;
+}
+
+.settings-input-suffix > .input {
+  flex: 1;
+  min-width: 0;
+}
+
+.settings-input-suffix > span {
+  color: var(--aurral-text-muted);
+  white-space: nowrap;
 }
 
 .settings-row--stack {
@@ -417,7 +433,9 @@ button:is(.settings-dialog__link, .settings-service) {
   justify-content: flex-start;
 }
 
-.settings-row--stack .settings-row__control > :is(.input, .download-folder-field) {
+.settings-row--stack
+  .settings-row__control
+  > :is(.input, .download-folder-field, .settings-input-suffix) {
   width: 100%;
 }
 
@@ -691,12 +709,12 @@ button:is(.settings-dialog__link, .settings-service) {
     flex-wrap: wrap;
   }
 
-  .settings-row__control:has(> :is(.input, .download-folder-field)) {
+  .settings-row__control:has(> :is(.input, .download-folder-field, .settings-input-suffix)) {
     flex-basis: 100%;
     justify-content: flex-start;
   }
 
-  .settings-row__control > :is(.input, .download-folder-field) {
+  .settings-row__control > :is(.input, .download-folder-field, .settings-input-suffix) {
     width: 100%;
   }
 }

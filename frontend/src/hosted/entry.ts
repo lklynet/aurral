@@ -6,6 +6,7 @@ import {
   reloadWhenServerChanges,
 } from "../utils/server.ts";
 import { checkServer } from "./checkServer.ts";
+import { connectAddressFromHash } from "./connectAuth.ts";
 import type { HostedScreen } from "./screens.tsx";
 
 const show = (screen: HostedScreen) =>
@@ -17,6 +18,13 @@ const pairScreen = (): HostedScreen => {
   const address = dot > 0 ? normalizeAddress(fragment.slice(dot + 1)) : null;
   window.history.replaceState(null, "", "/pair");
   return address ? { kind: "pair", code: fragment.slice(0, dot), address } : { kind: "connect" };
+};
+
+const connectAddressFromLink = () => {
+  if (window.location.pathname !== "/") return null;
+  const address = connectAddressFromHash(window.location.hash);
+  if (address) window.history.replaceState(null, "", "/");
+  return address;
 };
 
 const connectCallbackScreen = (): HostedScreen => {
@@ -53,6 +61,10 @@ const start = async () => {
   }
   if (window.location.pathname === "/connect/callback") {
     return show(connectCallbackScreen());
+  }
+  const linkedAddress = connectAddressFromLink();
+  if (linkedAddress && linkedAddress !== activeServer?.address) {
+    return show({ kind: "connect", address: linkedAddress });
   }
   if (window.location.pathname === "/connect" || !activeServer) return show({ kind: "connect" });
   const { address, name } = activeServer;

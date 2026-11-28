@@ -42,7 +42,7 @@ When file access expires or the sender goes offline, the share keeps its details
 
 **Settings > Shared links** lists your file shares and playlists. For a track, album, or artist, **Stop files** ends access to your files at once and the link keeps working with details and previews. For a playlist, **Stop sharing** ends file access and removes the link, and synced imports stop updating. Neither removes details or files someone has already imported or downloaded. A track, album, or artist share leaves the list when its file access expires.
 
-The Docker image includes `cloudflared`, which file sharing needs unless [Aurral Connect](/using/connect/) is active (when Connect is online, file shares use your `*.aurral.dev` address instead). If you run Aurral another way without Connect, install `cloudflared` on your server. Aurral opens one tunnel while file shares are active and closes it when none remain. Cloudflare offers quick tunnels without an uptime guarantee, so playback can be temporarily unavailable.
+The Docker image includes `cloudflared`, which file sharing needs unless [Aurral Connect](/using/connect/) is online. While it's online, file shares use your Aurral Connect address instead. If you run Aurral another way without Aurral Connect, install `cloudflared` on your server. Aurral opens one tunnel while file shares are active and closes it when none remain. Cloudflare offers quick tunnels without an uptime guarantee, so playback can be temporarily unavailable.
 
 ## Public playlists
 

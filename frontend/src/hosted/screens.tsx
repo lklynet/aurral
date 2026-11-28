@@ -30,7 +30,7 @@ import {
 } from "./connectAuth.ts";
 
 export type HostedScreen =
-  | { kind: "connect"; initialError?: string }
+  | { kind: "connect"; initialError?: string; address?: string }
   | { kind: "connectCallback"; code: string; state: string }
   | { kind: "pair"; code: string; address: string }
   | { kind: "unreachable"; address: string; name?: string; isConnect?: boolean }
@@ -150,7 +150,7 @@ function ConnectPicker({
   const attempt = useRef(0);
 
   const openServer = useCallback(
-    async (server: ConnectDiscoveredServer) => {
+    async (server: ConnectDiscoveredServer, linkedHandle: string | null) => {
       const current = ++attempt.current;
       setError(null);
       setOfflineServer(null);
@@ -176,21 +176,18 @@ function ConnectPicker({
         setOfflineServer(server);
         return;
       }
-      if (result.reason === "sign_in_off" || result.reason === "account_not_linked") {
-        const notice =
-          result.reason === "sign_in_off"
-            ? `Sign in with Aurral is off on ${server.name}. Use your username and password.`
-            : `Your aurral.org account isn't linked to a user on ${server.name}. Sign in with your username and password.`;
+      if (
+        result.reason === "sign_in_off" ||
+        result.reason === "account_not_linked" ||
+        result.reason === "ambiguous_link"
+      ) {
+        const linkedAs = linkedHandle ? `@${linkedHandle}` : "Your aurral.org account";
+        const notice = {
+          sign_in_off: `${server.name} doesn't allow aurral.org sign-in. Use your username and password, or choose Use a code from Settings.`,
+          account_not_linked: `${linkedAs} isn't linked on ${server.name} yet. Sign in with your username and password or a code from Settings, then link it in Settings > Profile.`,
+          ambiguous_link: `More than one account on ${server.name} is linked to ${linkedAs}. Sign in with the username and password you want, or choose Use a code from Settings.`,
+        }[result.reason];
         setHostedLoginNotice(server.connectUrl, notice);
-        saveServer({ address: server.connectUrl, token: "", username: "", name: server.name });
-        continueAfterConnecting();
-        return;
-      }
-      if (result.reason === "ambiguous_link") {
-        setHostedLoginNotice(
-          server.connectUrl,
-          `Multiple local accounts on ${server.name} share this aurral.org account. Sign in with your username and password.`,
-        );
         saveServer({ address: server.connectUrl, token: "", username: "", name: server.name });
         continueAfterConnecting();
         return;
@@ -200,7 +197,9 @@ function ConnectPicker({
         return;
       }
       if (result.reason === "subscription_required") {
-        setError(`Aurral Connect isn't active on ${server.name}.`);
+        setError(
+          `Aurral Connect isn't active on ${server.name}. Its owner can renew on aurral.org.`,
+        );
         return;
       }
       setError(`Couldn't sign in to ${server.name}. Try again.`);
@@ -228,7 +227,7 @@ function ConnectPicker({
       setServers(result.data.servers);
       setLoading(false);
       if (allowAuto && result.data.servers.length === 1 && result.data.servers[0]?.online) {
-        void openServer(result.data.servers[0]);
+        void openServer(result.data.servers[0], result.data.account.handle);
       }
     },
     [onSignedOut, openServer, session.token],
@@ -254,11 +253,11 @@ function ConnectPicker({
 
   if (connecting) {
     return (
-      <Card title={`Connecting to ${connecting.name}…`} address={hostOf(connecting.connectUrl)}>
+      <Card title={`Opening ${connecting.name}…`} address={hostOf(connecting.connectUrl)}>
         <div className="hosted-actions">
           <button type="button" className="btn btn-primary btn--full login-submit" disabled>
             <DotLoader size="sm" label={null} />
-            Connecting…
+            Opening…
           </button>
           <button
             type="button"
@@ -281,7 +280,7 @@ function ConnectPicker({
         address={offlineServer.connectUrl}
         name={offlineServer.name}
         isConnect
-        onRetry={() => void openServer(offlineServer)}
+        onRetry={() => void openServer(offlineServer, handle)}
         onUseAnother={() => setOfflineServer(null)}
       />
     );
@@ -317,7 +316,7 @@ function ConnectPicker({
             className="btn btn-secondary btn--full login-submit"
             onClick={onManualEntry}
           >
-            Connect by address
+            Enter server address
           </button>
         </div>
         {footer}
@@ -328,23 +327,23 @@ function ConnectPicker({
   if (servers.length === 0) {
     return (
       <Card
-        title={handle ? `No servers on @${handle}` : "No Connect servers"}
-        subtitle="Turn on Connect in Settings on your server, or enter its HTTPS address."
+        title={handle ? `No servers for @${handle}` : "No servers yet"}
+        subtitle={`Link ${handle ? `@${handle}` : "your aurral.org account"} in Settings > Profile on a server with Aurral Connect. If you already did, ask the server's owner to check Aurral Connect, or enter the server's address.`}
       >
         <div className="hosted-actions">
           <button
             type="button"
             className="btn btn-primary btn--full login-submit"
-            onClick={() => void loadServers(true)}
+            onClick={onManualEntry}
           >
-            Check again
+            Enter server address
           </button>
           <button
             type="button"
             className="btn btn-secondary btn--full login-submit"
-            onClick={onManualEntry}
+            onClick={() => void loadServers(true)}
           >
-            Connect by address
+            Check again
           </button>
         </div>
         {footer}
@@ -365,7 +364,7 @@ function ConnectPicker({
             key={server.instanceId}
             type="button"
             className="hosted-server-row"
-            onClick={() => void openServer(server)}
+            onClick={() => void openServer(server, handle)}
           >
             <span className="hosted-server-row__main">
               <span
@@ -388,7 +387,7 @@ function ConnectPicker({
           className="btn btn-secondary btn--full login-submit"
           onClick={onManualEntry}
         >
-          Connect by address
+          Enter server address
         </button>
       </div>
       {footer}
@@ -399,17 +398,19 @@ function ConnectPicker({
 function Connect({
   initialError,
   initialSession,
+  initialAddress,
   autoConnectSingle = false,
 }: {
   initialError?: string;
   initialSession?: ConnectSession | null;
+  initialAddress?: string;
   autoConnectSingle?: boolean;
 }) {
   const [session, setSession] = useState<ConnectSession | null>(
     () => initialSession ?? readConnectSession(),
   );
-  const [manual, setManual] = useState(false);
-  const [address, setAddress] = useState("");
+  const [manual, setManual] = useState(Boolean(initialAddress));
+  const [address, setAddress] = useState(initialAddress ?? "");
   const [failed, setFailed] = useState<string | null>(initialError ?? null);
   const [checking, setChecking] = useState(false);
   const [startingSignIn, setStartingSignIn] = useState(false);
@@ -453,47 +454,27 @@ function Connect({
   };
 
   return (
-    <Card title="Connect your Aurral">
-      {session ? (
-        <button
-          type="button"
-          className="btn btn-primary btn--full login-submit"
-          onClick={() => setManual(false)}
-        >
-          Choose from your servers
-        </button>
-      ) : (
-        <button
-          type="button"
-          className="btn btn-primary btn--full login-submit"
-          disabled={startingSignIn}
-          onClick={handleSignIn}
-        >
-          {startingSignIn ? <DotLoader size="sm" label={null} /> : null}
-          {startingSignIn ? "Opening aurral.org…" : "Sign in with Aurral"}
-        </button>
-      )}
-      <div className="login-divider">
-        <span>or</span>
-      </div>
+    <Card title="Open your Aurral">
       <form className="login-form" onSubmit={submit}>
-        <div className="login-field">
-          <label htmlFor="server-address" className="sr-only">
+        <div className="login-labeled">
+          <label htmlFor="server-address" className="login-label">
             Server address
           </label>
-          <input
-            id="server-address"
-            type="text"
-            inputMode="url"
-            autoComplete="url"
-            autoCapitalize="none"
-            autoCorrect="off"
-            spellCheck={false}
-            className="login-input"
-            placeholder="https://music.example.com"
-            value={address}
-            onChange={(event) => setAddress(event.target.value)}
-          />
+          <div className="login-field">
+            <input
+              id="server-address"
+              type="text"
+              inputMode="url"
+              autoComplete="url"
+              autoCapitalize="none"
+              autoCorrect="off"
+              spellCheck={false}
+              className="login-input"
+              placeholder="https://music.example.com"
+              value={address}
+              onChange={(event) => setAddress(event.target.value)}
+            />
+          </div>
         </div>
         {failed ? (
           <div className="login-error" role="alert">
@@ -503,21 +484,45 @@ function Connect({
         ) : null}
         <button
           type="submit"
-          className="btn btn-secondary btn--full login-submit"
+          className="btn btn-primary btn--full login-submit"
           disabled={checking}
         >
           {checking ? <DotLoader size="sm" label={null} /> : null}
           Continue
         </button>
       </form>
-      <p className="login-subtitle">
-        Needs an HTTPS address.{" "}
+      <p className="hosted-hint">
+        Needs an HTTPS address this device can reach, like an Aurral Connect address, Tailscale, or
+        your own domain.{" "}
         <a href={HTTPS_DOCS} target="_blank" rel="noopener noreferrer" className="hosted-link">
           How to get one
         </a>
-        . On an HTTPS server, you can also open Settings, Profile, Devices and choose Open next to
-        music.aurral.org.
       </p>
+      <div className="login-divider">
+        <span>or</span>
+      </div>
+      <div className="hosted-actions">
+        {session ? (
+          <button
+            type="button"
+            className="btn btn-secondary btn--full login-submit"
+            onClick={() => setManual(false)}
+          >
+            Choose from your servers
+          </button>
+        ) : (
+          <button
+            type="button"
+            className="btn btn-secondary btn--full login-submit"
+            disabled={startingSignIn}
+            onClick={handleSignIn}
+          >
+            {startingSignIn ? <DotLoader size="sm" label={null} /> : null}
+            {startingSignIn ? "Opening aurral.org…" : "Sign in with aurral.org"}
+          </button>
+        )}
+        <p className="hosted-hint">For servers with Aurral Connect.</p>
+      </div>
     </Card>
   );
 }
@@ -637,7 +642,7 @@ function OpenOwnAddress({ address }: { address: string }) {
 function Screen({ screen }: { screen: HostedScreen }) {
   switch (screen.kind) {
     case "connect":
-      return <Connect initialError={screen.initialError} />;
+      return <Connect initialError={screen.initialError} initialAddress={screen.address} />;
     case "connectCallback":
       return <ConnectCallback code={screen.code} state={screen.state} />;
     case "pair":

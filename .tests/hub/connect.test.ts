@@ -171,6 +171,7 @@ test("Connect registration enforces trial/entitlement, server limits, reserved s
 
   for (const [badSlug, expectedStatus, expectedError] of [
     ["relay", 422, "slug_reserved"],
+    ["home", 422, "slug_reserved"],
     ["myaurral", 422, "slug_reserved"],
     ["xn--home", 400, "slug_invalid"],
     ["-bad-", 400, "slug_invalid"],
