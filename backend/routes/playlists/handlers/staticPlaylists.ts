@@ -18,6 +18,10 @@ import { playlistOperationQueue } from "../../../services/playlists/playlistOper
 import { reorderStaticPlaylistTracks } from "../../../services/playlists/playlistOperations.ts";
 import { syncStaticPlaylistImport } from "../../../services/importLists/importListSync.ts";
 import {
+  editStaticPlaylistTrack,
+  type TrackEdit,
+} from "../../../services/playlists/playlistTrackEdit.ts";
+import {
   addStaticPlaylistMember,
   peopleToAdd,
   removeStaticPlaylistMember,
@@ -29,6 +33,7 @@ import {
   requirePlaylistAccess,
 } from "./utils.ts";
 import { asAppError } from "../../../../lib/errors.ts";
+import { UUID_REGEX } from "../../../../lib/uuid.ts";
 import { validate } from "../../../middleware/validate.ts";
 import { errorStatus } from "../../shared/errorStatus.ts";
 import type { Context } from "hono";
@@ -71,6 +76,81 @@ const playlistTrack = v.object({
   path: text,
 });
 const playlistTracks = v.nullish(v.array(playlistTrack));
+
+const EDITABLE_TRACK_KEYS = [
+  "artistName",
+  "trackName",
+  "albumName",
+  "artistMbid",
+  "albumMbid",
+  "trackMbid",
+  "releaseMbid",
+  "releaseYear",
+  "durationMs",
+  "trackNumber",
+  "discNumber",
+] as const;
+const READ_ONLY_TRACK_KEYS = [
+  "id",
+  "playlistId",
+  "status",
+  "downloadSource",
+  "createdAt",
+  "final_path",
+] as const;
+
+const requiredText = (label: string) =>
+  v.pipe(v.string(`${label} must be text`), v.trim(), v.nonEmpty(`${label} is required`));
+const optionalText = (label: string) => v.optional(v.nullable(v.string(`${label} must be text`)));
+const optionalUuid = (label: string) =>
+  v.optional(
+    v.nullable(
+      v.pipe(
+        v.string(`${label} must be a UUID`),
+        v.trim(),
+        v.regex(UUID_REGEX, `${label} must be a UUID`),
+      ),
+    ),
+  );
+const optionalPositiveInt = (label: string) =>
+  v.optional(
+    v.pipe(
+      v.unknown(),
+      v.transform((value) =>
+        value == null || String(value).trim() === "" ? null : Math.trunc(Number(value)),
+      ),
+      v.nullable(
+        v.pipe(
+          v.number(`${label} must be a whole number`),
+          v.integer(`${label} must be a whole number`),
+          v.minValue(1, `${label} must be positive`),
+        ),
+      ),
+    ),
+  );
+const optionalYear = v.optional(
+  v.pipe(
+    v.unknown(),
+    v.transform((value) =>
+      value == null || String(value).trim() === "" ? null : String(Math.trunc(Number(value))),
+    ),
+    v.nullable(v.pipe(v.string(), v.regex(/^\d{4}$/, "releaseYear must be a 4-digit year"))),
+  ),
+);
+
+const trackEditInput = v.looseObject({
+  artistName: v.optional(requiredText("artistName")),
+  trackName: v.optional(requiredText("trackName")),
+  albumName: optionalText("albumName"),
+  artistMbid: optionalUuid("artistMbid"),
+  albumMbid: optionalUuid("albumMbid"),
+  trackMbid: optionalUuid("trackMbid"),
+  releaseMbid: optionalUuid("releaseMbid"),
+  releaseYear: optionalYear,
+  durationMs: optionalPositiveInt("durationMs"),
+  trackNumber: optionalPositiveInt("trackNumber"),
+  discNumber: optionalPositiveInt("discNumber"),
+});
 
 const playlistInput = v.object({
   name: v.nullish(v.string()),
@@ -209,6 +289,57 @@ const memberEditFailed = <E extends AppEnv>(c: Context<E>, error: unknown) => {
     { error: failure?.message || "Failed to update collaborators" },
     errorStatus(failure),
   );
+};
+
+const isTruthyQuery = (value: string | undefined) =>
+  value === "1" || value?.toLowerCase() === "true";
+
+const updateStaticPlaylistTrack = async (c: Context<AppEnv>) => {
+  const playlistId = String(c.req.param("playlistId") ?? "");
+  const jobId = String(c.req.param("jobId") ?? "");
+  const body: Record<string, unknown> = await c.req.json();
+  const readOnly = READ_ONLY_TRACK_KEYS.filter((key) => Object.hasOwn(body, key));
+  if (readOnly.length) {
+    return c.json({ error: "Read-only fields", message: `Read-only: ${readOnly.join(", ")}` }, 400);
+  }
+  const edit: Record<string, unknown> = {};
+  for (const key of EDITABLE_TRACK_KEYS) {
+    if (Object.hasOwn(body, key)) edit[key] = body[key];
+  }
+  if (Object.keys(edit).length === 0) {
+    return c.json({ error: "At least one track field is required" }, 400);
+  }
+  if (!getAccessibleStaticPlaylist(c.var.user, playlistId)) {
+    return c.json({ error: "Playlist not found" }, 404);
+  }
+  try {
+    const result = await editStaticPlaylistTrack({
+      playlistId,
+      jobId,
+      edit: edit as TrackEdit,
+      force: isTruthyQuery(c.req.query("force")),
+    });
+    if (result.kind === "missingPlaylist") return c.json({ error: "Playlist not found" }, 404);
+    if (result.kind === "missingJob") return c.json({ error: "Track not found" }, 404);
+    if (result.kind === "inFlight") {
+      return c.json(
+        {
+          error: "Track is being processed",
+          message: result.forceable
+            ? "Pass ?force=1 to cancel the download and apply the edit"
+            : "The download could not be stopped yet; retry when its cleanup finishes",
+          status: result.status,
+        },
+        409,
+      );
+    }
+    return c.json({ success: true, job: result.job }, 200);
+  } catch (error) {
+    return c.json(
+      { error: "Failed to update playlist track", message: asAppError(error)?.message },
+      500,
+    );
+  }
 };
 
 const staticPlaylistRoutes = new Hono<AppEnv>()
@@ -467,6 +598,18 @@ const staticPlaylistRoutes = new Hono<AppEnv>()
       );
     }
   })
+  .put(
+    "/:playlistId/tracks/:jobId",
+    requirePlaylistAccess,
+    validate("json", trackEditInput),
+    updateStaticPlaylistTrack,
+  )
+  .patch(
+    "/:playlistId/tracks/:jobId",
+    requirePlaylistAccess,
+    validate("json", trackEditInput),
+    updateStaticPlaylistTrack,
+  )
   .delete("/:playlistId/tracks/:jobId", requirePlaylistAccess, async (c) => {
     try {
       const playlistId = c.req.param("playlistId");
