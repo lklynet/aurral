@@ -548,7 +548,7 @@ const titleNumbers = (title: string) => {
   });
   const segments = base
     .split(/\s+(?:-|–|—)\s+/u)
-    .map((segment) => withoutFeaturedArtists(segment))
+    .map((segment) => withoutFeaturedArtists(` ${segment}`))
     .filter((segment, index) => index === 0 || withoutRemasterLabel(`_ - ${segment}`) !== "_");
   const text = normalizeMatchText([...segments, ...groups].join(" "));
   return (text.match(/\p{N}+|\b(?:ii|iii|iv|v|vi|vii|viii|ix|x)\b/gu) || []).join(" ");

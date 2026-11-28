@@ -1215,6 +1215,7 @@ test("a Deezer length counts only when artist, title, numbers, and version all a
     null,
   );
   assert.equal(pick("Song (feat. 2 Chainz)", deezerSong("Song", 201)), 201000);
+  assert.equal(pick("Song - feat. 2 Chainz", deezerSong("Song", 201)), 201000);
   assert.equal(pick("Song", deezerSong("Song (Remix)", 201)), null);
   assert.equal(pick("Song", deezerSong("Another Tune", 201)), null);
   assert.equal(pick("Song", deezerSong("Song", 201, "Other Artist")), null);
