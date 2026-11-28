@@ -164,7 +164,7 @@ test("Connect registration enforces trial/entitlement, server limits, reserved s
   const withoutPlan = await api("/v1/connect/servers", {
     method: "POST",
     headers: { authorization: `Bearer ${ownerLink1}`, "content-type": "application/json" },
-    body: JSON.stringify({ ...inst1, slug: "home", name: "Home Mac" }),
+    body: JSON.stringify({ ...inst1, slug: "home-mac", name: "Home Mac" }),
   });
   assert.equal(withoutPlan.status, 403);
   assert.deepEqual(await withoutPlan.json(), { error: "subscription_required" });
@@ -185,6 +185,12 @@ test("Connect registration enforces trial/entitlement, server limits, reserved s
     assert.equal(res.status, expectedStatus, `slug ${badSlug}`);
     assert.deepEqual(await res.json(), { error: expectedError });
   }
+  const trialUsedAt = (accountId: string) =>
+    db
+      .prepare("SELECT trial_used_at FROM connect_entitlements WHERE account_id = ?")
+      .bind(accountId)
+      .first<number | null>("trial_used_at");
+  assert.equal(await trialUsedAt(owner.accountId), null);
 
   const registered = await api("/v1/connect/servers", {
     method: "POST",
@@ -241,15 +247,23 @@ test("Connect registration enforces trial/entitlement, server limits, reserved s
   });
   assert.equal(heldSlug.status, 409);
   assert.deepEqual(await heldSlug.json(), { error: "slug_taken" });
+  assert.equal(await trialUsedAt(other.accountId), null);
+
+  const takenBack = await api(`/v1/connect/servers/${inst1.instanceId}`, {
+    method: "PATCH",
+    headers: { authorization: `Bearer ${ownerLink1}`, "content-type": "application/json" },
+    body: JSON.stringify({ slug: "lee-home" }),
+  });
+  assert.equal(takenBack.status, 200);
 
   await db
-    .prepare("UPDATE connect_slugs SET released_at = ? WHERE slug = 'lee-home'")
+    .prepare("UPDATE connect_slugs SET released_at = ? WHERE slug = 'studio-box'")
     .bind(Date.now() - CONNECT_SLUG_HOLD_MS - 1000)
     .run();
   const afterHold = await api("/v1/connect/servers", {
     method: "POST",
     headers: { authorization: `Bearer ${otherLink}`, "content-type": "application/json" },
-    body: JSON.stringify({ ...inst2, slug: "lee-home", name: "After Hold" }),
+    body: JSON.stringify({ ...inst2, slug: "studio-box", name: "After Hold", startTrial: true }),
   });
   assert.equal(afterHold.status, 201);
 
@@ -285,9 +299,21 @@ test("Connect registration enforces trial/entitlement, server limits, reserved s
   assert.equal(fourth.status, 403);
   assert.deepEqual(await fourth.json(), { error: "server_limit_reached" });
 
+  const turnedOff = await api(`/v1/connect/servers/${inst3.instanceId}`, {
+    method: "DELETE",
+    headers: { authorization: `Bearer ${ownerLink2}` },
+  });
+  assert.equal(turnedOff.ok, true);
+  const turnedBackOn = await api("/v1/connect/servers", {
+    method: "POST",
+    headers: { authorization: `Bearer ${ownerLink2}`, "content-type": "application/json" },
+    body: JSON.stringify({ ...inst3, slug: "box-two", name: "Box 2" }),
+  });
+  assert.equal(turnedBackOn.status, 201);
+
   await deleteAccount(db, other.accountId, 1_700_000_000_000);
   const releasedRow = await db
-    .prepare("SELECT instance_id, released_at FROM connect_slugs WHERE slug = 'lee-home'")
+    .prepare("SELECT instance_id, released_at FROM connect_slugs WHERE slug = 'studio-box'")
     .first<{ instance_id: string | null; released_at: number | null }>();
   assert.deepEqual(releasedRow, { instance_id: null, released_at: 1_700_000_000_000 });
 

@@ -551,12 +551,36 @@ export async function setConnectEntitlement(
     .run();
 }
 
+type SlugRow = {
+  instance_id: string | null;
+  released_at: number | null;
+  released_by: string | null;
+};
+type SlugClaimant = { instanceId: string; ownerAccountId: string };
+
+function findSlug(db: D1Database, slug: string) {
+  return db
+    .prepare("SELECT instance_id, released_at, released_by FROM connect_slugs WHERE slug = ?")
+    .bind(slug)
+    .first<SlugRow>();
+}
+
+function isSlugHeld(row: SlugRow | null, claimant: SlugClaimant, now: number) {
+  if (!row) return false;
+  if (row.instance_id !== null) return row.instance_id !== claimant.instanceId;
+  if (row.released_at === null) return true;
+  return (
+    row.released_by !== claimant.ownerAccountId && row.released_at > now - CONNECT_SLUG_HOLD_MS
+  );
+}
+
 async function claimSlugForInstance(
   db: D1Database,
-  instanceId: string,
+  claimant: SlugClaimant,
   rawSlug: string,
   now = Date.now(),
 ): Promise<{ ok: true; slug: string } | { ok: false; error: SlugProblem }> {
+  const { instanceId, ownerAccountId } = claimant;
   const slug = normalizeSlug(rawSlug);
   const problem = checkSlug(slug);
   if (problem) return { ok: false, error: problem };
@@ -567,39 +591,30 @@ async function claimSlugForInstance(
     .first<string>("slug");
   if (current === slug) return { ok: true, slug };
 
-  const existing = await db
-    .prepare("SELECT instance_id, released_at FROM connect_slugs WHERE slug = ?")
-    .bind(slug)
-    .first<{ instance_id: string | null; released_at: number | null }>();
-  if (existing) {
-    const held =
-      existing.instance_id !== null ||
-      existing.released_at === null ||
-      existing.released_at > now - CONNECT_SLUG_HOLD_MS;
-    if (held) return { ok: false, error: "taken" };
-  }
+  if (isSlugHeld(await findSlug(db, slug), claimant, now)) return { ok: false, error: "taken" };
 
   const statements = [];
   if (current) {
     statements.push(
       db
         .prepare(
-          "UPDATE connect_slugs SET instance_id = NULL, released_at = ? WHERE slug = ? AND instance_id = ?",
+          "UPDATE connect_slugs SET instance_id = NULL, released_at = ?, released_by = ? WHERE slug = ? AND instance_id = ?",
         )
-        .bind(now, current, instanceId),
+        .bind(now, ownerAccountId, current, instanceId),
     );
   }
   statements.push(
     db
       .prepare(
-        `INSERT INTO connect_slugs (slug, instance_id, released_at)
-         VALUES (?1, ?2, NULL)
-         ON CONFLICT (slug) DO UPDATE SET instance_id = excluded.instance_id, released_at = NULL
+        `INSERT INTO connect_slugs (slug, instance_id, released_at, released_by)
+         VALUES (?1, ?2, NULL, NULL)
+         ON CONFLICT (slug) DO UPDATE SET
+           instance_id = excluded.instance_id, released_at = NULL, released_by = NULL
          WHERE connect_slugs.instance_id IS NULL
            AND connect_slugs.released_at IS NOT NULL
-           AND connect_slugs.released_at <= ?3`,
+           AND (connect_slugs.released_at <= ?3 OR connect_slugs.released_by = ?4)`,
       )
-      .bind(slug, instanceId, now - CONNECT_SLUG_HOLD_MS),
+      .bind(slug, instanceId, now - CONNECT_SLUG_HOLD_MS, ownerAccountId),
   );
   const results = await db.batch(statements);
   const claimResult = results.at(-1);
@@ -607,7 +622,7 @@ async function claimSlugForInstance(
     if (current) {
       await db
         .prepare(
-          "UPDATE connect_slugs SET instance_id = ?, released_at = NULL WHERE slug = ? AND instance_id IS NULL",
+          "UPDATE connect_slugs SET instance_id = ?, released_at = NULL, released_by = NULL WHERE slug = ? AND instance_id IS NULL",
         )
         .bind(instanceId, current)
         .run();
@@ -631,29 +646,18 @@ export async function registerConnectServer(
   },
 ) {
   const now = params.now ?? Date.now();
+  const slug = normalizeSlug(params.slug);
+  const slugProblem = checkSlug(slug);
+  if (slugProblem) return { ok: false as const, error: `slug_${slugProblem}` as const };
+  if (isSlugHeld(await findSlug(db, slug), params, now)) {
+    return { ok: false as const, error: "slug_taken" as const };
+  }
+
   if (params.startTrial) {
     await startConnectTrial(db, params.ownerAccountId, now);
   }
   const entitlement = await getEntitlement(db, params.ownerAccountId, now);
   if (!entitlement.active) return { ok: false as const, error: "subscription_required" as const };
-
-  const slug = normalizeSlug(params.slug);
-  const slugProblem = checkSlug(slug);
-  if (slugProblem) return { ok: false as const, error: `slug_${slugProblem}` as const };
-
-  const existingSlug = await db
-    .prepare("SELECT instance_id, released_at FROM connect_slugs WHERE slug = ?")
-    .bind(slug)
-    .first<{ instance_id: string | null; released_at: number | null }>();
-  if (
-    existingSlug &&
-    existingSlug.instance_id !== params.instanceId &&
-    (existingSlug.instance_id !== null ||
-      existingSlug.released_at === null ||
-      existingSlug.released_at > now - CONNECT_SLUG_HOLD_MS)
-  ) {
-    return { ok: false as const, error: "slug_taken" as const };
-  }
 
   const lanHints = normalizeLanHints(params.lanHints ?? []);
   const inserted = await db
@@ -695,7 +699,7 @@ export async function registerConnectServer(
     }
   }
 
-  const claimed = await claimSlugForInstance(db, params.instanceId, slug, now);
+  const claimed = await claimSlugForInstance(db, params, slug, now);
   if (!claimed.ok) {
     if (createdServer) {
       await db
@@ -759,7 +763,7 @@ export async function updateConnectServer(
 
   let slug = row.slug;
   if (params.slug !== undefined) {
-    const claimed = await claimSlugForInstance(db, params.instanceId, params.slug, now);
+    const claimed = await claimSlugForInstance(db, params, params.slug, now);
     if (!claimed.ok) return { ok: false as const, error: `slug_${claimed.error}` as const };
     slug = claimed.slug;
   }
@@ -804,8 +808,10 @@ export async function disableConnectServer(
   }
   await db.batch([
     db
-      .prepare("UPDATE connect_slugs SET instance_id = NULL, released_at = ? WHERE instance_id = ?")
-      .bind(now, params.instanceId),
+      .prepare(
+        "UPDATE connect_slugs SET instance_id = NULL, released_at = ?, released_by = ? WHERE instance_id = ?",
+      )
+      .bind(now, existing, params.instanceId),
     db.prepare("DELETE FROM connect_servers WHERE instance_id = ?").bind(params.instanceId),
   ]);
   return { ok: true as const };

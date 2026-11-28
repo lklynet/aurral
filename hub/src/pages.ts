@@ -488,8 +488,8 @@ export const disableConnectServerPage = (server: OwnedConnectServer, connectDoma
     "Turn off Aurral Connect",
     html`<h1>Turn off Aurral Connect for ${server.name}?</h1>
       <p class="muted">
-        <span class="mono">${server.slug}.${connectDomain}</span> stops working within 15 minutes,
-        and nobody can use it for 90 days, you included. Aurral keeps working at home.
+        <span class="mono">${server.slug}.${connectDomain}</span> stops working within 15 minutes.
+        Nobody else can claim it for 90 days. Aurral keeps working at home.
       </p>
       <form
         method="post"

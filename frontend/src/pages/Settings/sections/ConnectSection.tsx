@@ -383,7 +383,7 @@ function ActiveConnect({
 
   const billingUrl = `${status.hubOrigin}/account`;
   const appHost = new URL(status.appOrigin).host;
-  const turnOffWarning = `${currentHost} stops working, and nobody can use it for 90 days, you included. Aurral keeps working at home.`;
+  const turnOffWarning = `${currentHost} stops working. Nobody else can claim it for 90 days. Aurral keeps working at home.`;
 
   return (
     <>
@@ -578,7 +578,7 @@ function ActiveConnect({
       <ConfirmModal
         open={pendingSlug !== null}
         title="Change address?"
-        body={`Move to ${pendingSlug ?? ""}.${status.connectDomain}? Apps and listen links using ${currentHost} stop working, and nobody can use ${currentHost} for 90 days, you included.`}
+        body={`Move to ${pendingSlug ?? ""}.${status.connectDomain}? Apps and listen links using ${currentHost} stop working. Nobody else can claim ${currentHost} for 90 days.`}
         confirmLabel="Change address"
         busyLabel="Changing…"
         busy={update.isPending}
