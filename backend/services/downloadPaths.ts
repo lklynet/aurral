@@ -265,6 +265,7 @@ export function buildLibraryTrackPath(
     discNumber?: number | null;
   },
   ext: string,
+  album: LibraryFolderAlbum = null,
 ) {
   return path.resolve(
     root,
@@ -272,7 +273,7 @@ export function buildLibraryTrackPath(
       null,
       sanitizePathPart(track?.artistName, "Unknown Artist"),
       albumDirName(track?.albumName),
-      { root },
+      { root, album },
     ),
     buildTrackFileName(track, String(ext || "").toLowerCase()),
   );
