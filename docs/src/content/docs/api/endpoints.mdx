@@ -363,6 +363,8 @@ The routes call a static playlist a shared playlist.
 | `DELETE` | `/api/playlists/static-playlists/:playlistId`                        | Delete a static playlist                                                                                       |
 | `POST`   | `/api/playlists/static-playlists/:playlistId/tracks`                 | Add a static playlist track                                                                                    |
 | `DELETE` | `/api/playlists/static-playlists/:playlistId/tracks/:jobId`          | Delete a static playlist track                                                                                 |
+| `PUT`    | `/api/playlists/static-playlists/:playlistId/tracks/:jobId`          | Update a static playlist track's metadata, with `?force=1` to take a downloading track                         |
+| `PATCH`  | `/api/playlists/static-playlists/:playlistId/tracks/:jobId`          | Update only the named fields of a static playlist track                                                        |
 | `POST`   | `/api/playlists/static-playlists/:playlistId/tracks/:jobId/research` | Research a static playlist track                                                                               |
 | `POST`   | `/api/playlists/quality-upgrades/:playlistId/:jobId`                 | Search for a track upgrade                                                                                     |
 | `POST`   | `/api/playlists/quality-upgrades`                                    | Search for upgrades for every cutoff-unmet track in Wanted                                                     |
