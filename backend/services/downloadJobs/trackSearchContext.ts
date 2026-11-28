@@ -551,7 +551,7 @@ const titleNumbers = (title: string) => {
     .map((segment) => withoutFeaturedArtists(` ${segment}`))
     .filter((segment, index) => index === 0 || withoutRemasterLabel(`_ - ${segment}`) !== "_");
   const text = normalizeMatchText([...segments, ...groups].join(" "));
-  return (text.match(/\p{N}+|\b(?:ii|iii|iv|v|vi|vii|viii|ix|x)\b/gu) || []).join(" ");
+  return (text.match(/\p{N}+|\b(?:ii|iii|iv|v|vi|vii|viii|ix|x)\b/gu) || []).sort().join(" ");
 };
 
 // A wrong length rejects the right file, so a Deezer length counts only when
