@@ -186,7 +186,7 @@ export default function SettingsModal() {
                           {"beta" in entry ? <span className="settings-beta">Beta</span> : null}
                           {entry.id === "connect" && connectNeedsAttention ? (
                             <span className="settings-dialog__alert">
-                              <span className="sr-only">Connect needs attention</span>
+                              <span className="sr-only">Aurral Connect needs attention</span>
                             </span>
                           ) : null}
                           {entry.id === "status" && hasStorageFailure ? (

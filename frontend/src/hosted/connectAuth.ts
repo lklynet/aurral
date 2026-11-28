@@ -1,5 +1,20 @@
 import { isRecord } from "../../../lib/isRecord.ts";
 
+export function connectAddressFromHash(hash: string): string | null {
+  try {
+    const url = new URL(hash.replace(/^#/, ""));
+    const valid =
+      url.protocol === "https:" &&
+      url.hostname.endsWith(".aurral.dev") &&
+      !url.username &&
+      !url.password &&
+      url.href === `${url.origin}/`;
+    return valid ? url.origin : null;
+  } catch {
+    return null;
+  }
+}
+
 export const HUB_ORIGIN = (import.meta.env.VITE_HUB_ORIGIN || "https://aurral.org").replace(
   /\/+$/,
   "",

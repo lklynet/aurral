@@ -239,7 +239,7 @@ test("Polar webhook verifies Standard Webhooks whsec_ base64 keys, rejects inval
     { headers: { cookie: cookieHeader(jar) } },
     missingSecretEnv,
   );
-  assert.doesNotMatch(await pageWithoutWebhook.text(), /Subscribe · \$5\/mo/);
+  assert.doesNotMatch(await pageWithoutWebhook.text(), /Subscribe · \$5\/month/);
 
   const checkoutWithoutWebhook = await form(
     "/account/connect/checkout",
@@ -355,7 +355,7 @@ test("Polar subscription webhooks transition trial -> active -> canceling -> unc
   const pagePolarTrial = await api("/account", { headers: { cookie: cookieHeader(jar) } });
   const htmlPolarTrial = await pagePolarTrial.text();
   assert.match(htmlPolarTrial, /Manage billing/);
-  assert.doesNotMatch(htmlPolarTrial, /Subscribe · \$5\/mo/);
+  assert.doesNotMatch(htmlPolarTrial, /Subscribe · \$5\/month/);
   const checkoutDuringPolarTrial = await form("/account/connect/checkout", jar, {
     plan: "monthly",
   });
@@ -421,7 +421,7 @@ test("Polar subscription webhooks transition trial -> active -> canceling -> unc
   const htmlPendingRenewal = await pagePendingRenewal.text();
   assert.match(htmlPendingRenewal, /Renewal pending/);
   assert.match(htmlPendingRenewal, /Manage billing/);
-  assert.doesNotMatch(htmlPendingRenewal, /Subscribe · \$5\/mo/);
+  assert.doesNotMatch(htmlPendingRenewal, /Subscribe · \$5\/month/);
   const checkoutDuringPendingRenewal = await form("/account/connect/checkout", jar, {
     plan: "monthly",
   });
@@ -633,7 +633,7 @@ test("Polar subscription webhooks transition trial -> active -> canceling -> unc
   const pageEnded = await api("/account", { headers: { cookie: cookieHeader(jar) } });
   const htmlEnded = await pageEnded.text();
   assert.match(htmlEnded, /Subscription ended/);
-  assert.match(htmlEnded, /Subscribe · \$5\/mo/);
+  assert.match(htmlEnded, /Subscribe · \$5\/month/);
   assert.match(htmlEnded, /Billing history/);
 
   const unknownAccount = await sendSignedWebhook({
@@ -866,9 +866,9 @@ test("/account checkout, customer portal, and owned server disable flows work en
   });
   assert.equal(aliceConfirm.status, 200);
   const confirmHtml = await aliceConfirm.text();
-  assert.match(confirmHtml, /Disable Alice Home\?/);
+  assert.match(confirmHtml, /Turn off Aurral Connect for Alice Home\?/);
   assert.match(confirmHtml, /alice-home\.aurral\.dev/);
-  assert.match(confirmHtml, /up to 15 minutes/);
+  assert.match(confirmHtml, /stops working within 15 minutes/);
 
   const aliceDisable = await form("/account/connect/servers/inst-alice-1/disable", alice.jar, {});
   assert.equal(aliceDisable.status, 302);
@@ -879,7 +879,7 @@ test("/account checkout, customer portal, and owned server disable flows work en
   });
   assert.match(
     await afterDisablePage.text(),
-    /Connect server disabled\. An active tunnel can stay online for up to 15 minutes/,
+    /Aurral Connect is off for this server\. Its address stops working within 15 minutes\./,
   );
 
   assert.equal(

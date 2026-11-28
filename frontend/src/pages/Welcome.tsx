@@ -34,7 +34,7 @@ function HistoryServerRows() {
 }
 
 export default function Welcome() {
-  useDocumentTitle("Connect");
+  useDocumentTitle("Listening history");
   const logo = useSiteLogo();
   const navigate = useNavigate();
   const location = useLocation();
@@ -64,7 +64,7 @@ export default function Welcome() {
             </div>
           </div>
           <OnboardingStep>
-            <OnboardingStepHeader title="Connect" />
+            <OnboardingStepHeader title="Listening history" />
             <section className="onboarding-section" aria-label="Listening history">
               <h3 className="onboarding-section__title">Listening history</h3>
               <div className="settings-card">

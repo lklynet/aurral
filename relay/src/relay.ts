@@ -483,7 +483,10 @@ export function createRelayServer(options: RelayOptions = {}) {
     }
 
     if (isRootHtmlNavigation(req.method ?? "GET", urlPath, req.headers.accept)) {
-      res.writeHead(302, { location: appOrigin, "cache-control": "no-store" });
+      res.writeHead(302, {
+        location: `${appOrigin}/#https://${slug}.${connectDomain}`,
+        "cache-control": "no-store",
+      });
       res.end();
       return;
     }

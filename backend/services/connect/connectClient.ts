@@ -592,7 +592,7 @@ async function applyConnectState() {
       return;
     }
     runtimeState = "error";
-    lastError = "Couldn't reach aurral.org for a Connect ticket.";
+    lastError = "Couldn't reach aurral.org.";
     scheduleReconnect();
     return;
   }
@@ -624,7 +624,7 @@ async function applyConnectState() {
       if (code === TUNNEL_CLOSE_REPLACED) {
         runtimeState = "replaced";
         lastError =
-          "Another Aurral instance connected with this server's identity (for example, a restored backup).";
+          "Another copy of this server is using its Aurral Connect address, probably one restored from a backup.";
         logger.warn("connect", lastError);
         void reconcileShareTunnel();
         return;
@@ -633,7 +633,8 @@ async function applyConnectState() {
         runtimeState = "connecting";
       } else {
         runtimeState = "error";
-        lastError = reason || "Connect tunnel disconnected.";
+        lastError = "Lost the connection to aurral.org.";
+        logger.info("connect", "Aurral Connect disconnected", { code, reason });
       }
       void reconcileShareTunnel();
       scheduleReconnect();
@@ -642,10 +643,14 @@ async function applyConnectState() {
   session = activeSession;
 }
 
-export function syncConnect() {
+export function syncConnect({ deferTransportChange = false } = {}) {
+  if (deferTransportChange) {
+    scheduleDeferredTransport(() => syncConnect());
+    return syncing;
+  }
   syncing = syncing.then(applyConnectState).catch((error) => {
     runtimeState = "error";
-    lastError = asAppError(error)?.message ?? "Connect sync failed";
+    lastError = asAppError(error)?.message ?? "Couldn't update Aurral Connect.";
     logger.error("connect", "Could not update Aurral Connect:", { message: lastError });
   });
   return syncing;
@@ -722,7 +727,7 @@ export async function getConnectAccount(userId: number) {
 export async function reconnectConnect() {
   const config = getConnectConfig();
   if (!config.enabled) {
-    throw new ConnectServiceError(404, "connect_not_enabled", "Aurral Connect isn't enabled.");
+    throw new ConnectServiceError(404, "connect_not_enabled", "Aurral Connect is off.");
   }
   clearDeferredTransport();
   clearTimeout(retryTimer);
@@ -757,7 +762,7 @@ function mapHubRefusal(status: number, code: string | null): ConnectServiceError
     );
   }
   if (code === "slug_taken") {
-    return new ConnectServiceError(409, code, "That *.aurral.dev address is already taken.");
+    return new ConnectServiceError(409, code, "That address is taken. Pick another.");
   }
   if (code === "slug_reserved" || code === "slug_not_allowed") {
     return new ConnectServiceError(422, code, "That address isn't available. Pick another.");
@@ -770,11 +775,7 @@ function mapHubRefusal(status: number, code: string | null): ConnectServiceError
     );
   }
   if (status === 401) {
-    return new ConnectServiceError(
-      403,
-      "link_required",
-      "Link your aurral.org account before enabling Connect.",
-    );
+    return new ConnectServiceError(403, "link_required", "Link your aurral.org account first.");
   }
   return new ConnectServiceError(502, code ?? "hub_error", "Couldn't reach aurral.org. Try again.");
 }
@@ -862,7 +863,7 @@ export async function updateConnect(
 ) {
   const config = getConnectConfig();
   if (!config.enabled) {
-    throw new ConnectServiceError(404, "connect_not_enabled", "Aurral Connect isn't enabled.");
+    throw new ConnectServiceError(404, "connect_not_enabled", "Aurral Connect is off.");
   }
   if (params.slug !== undefined || params.name !== undefined) {
     const link = linkedLink(userId);

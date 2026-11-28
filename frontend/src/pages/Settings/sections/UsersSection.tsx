@@ -1,4 +1,10 @@
+import { useState } from "react";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { parseResponse } from "hono/client";
+import { ConfirmModal } from "../../../components/ConfirmModal";
 import PillToggle from "../../../components/PillToggle";
+import { queryKeys } from "../../../queryClient.ts";
+import { connectClient } from "../../../utils/api/clients/connect.ts";
 import { DotLoader } from "../../../components/DotLoader";
 import { useAuth } from "../../../contexts/AuthContext";
 import { SettingsInput } from "../components/SettingsField";
@@ -256,23 +262,57 @@ function AutoLoginGroup() {
 }
 
 function HubAccountsGroup() {
+  const { user } = useAuth();
   const { settings } = useServerSettings();
   const saveSecurity = useSaveSecurity();
+  const queryClient = useQueryClient();
+  const [confirmOff, setConfirmOff] = useState(false);
+  const [saving, setSaving] = useState(false);
+  const connect = useQuery({
+    queryKey: queryKeys.connectStatus,
+    queryFn: ({ signal }) => parseResponse(connectClient.$get({}, { init: { signal } })),
+  });
+  const connectHost =
+    connect.data?.enabled && connect.data.connectUrl ? new URL(connect.data.connectUrl).host : null;
+
+  const save = async (aurralAccounts: boolean) => {
+    setSaving(true);
+    await saveSecurity({ aurralAccounts });
+    setSaving(false);
+    setConfirmOff(false);
+    void queryClient.invalidateQueries({ queryKey: queryKeys.connectStatus });
+    void queryClient.invalidateQueries({ queryKey: queryKeys.mySessions(user?.id) });
+  };
 
   return (
-    <SettingsGroup title="aurral.org">
+    <SettingsGroup title="aurral.org accounts">
       <SettingsRow
-        label="Accounts"
+        label="Allow aurral.org accounts"
         htmlFor="users-aurral-accounts"
-        help="Let users link an aurral.org account, add friends, and publish playlists."
+        help="People here can link a free aurral.org account for friends, public playlists, and Aurral Connect. Turning this off also takes Aurral Connect offline."
       >
         <PillToggle
           id="users-aurral-accounts"
           checked={settings.security.aurralAccounts !== false}
-          aria-label="aurral.org accounts"
-          onChange={(event) => void saveSecurity({ aurralAccounts: event.target.checked })}
+          disabled={saving}
+          aria-label="Allow aurral.org accounts"
+          onChange={(event) => {
+            if (!event.target.checked && (connectHost || !connect.isSuccess)) setConfirmOff(true);
+            else void save(event.target.checked);
+          }}
         />
       </SettingsRow>
+      <ConfirmModal
+        open={confirmOff}
+        title="Turn off aurral.org accounts?"
+        body={`Aurral Connect goes offline, so ${connectHost ?? "its address"} stops working. Friends stop working and nobody can publish new playlists. People can still sign in at home.`}
+        confirmLabel="Turn off"
+        busyLabel="Turning off…"
+        tone="danger"
+        busy={saving}
+        onCancel={() => setConfirmOff(false)}
+        onConfirm={() => void save(false)}
+      />
     </SettingsGroup>
   );
 }

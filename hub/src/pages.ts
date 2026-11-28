@@ -114,10 +114,10 @@ export const signInPage = (
       <p class="muted">
         ${
           next
-            ? "Sign in to connect to your Aurral server."
+            ? "Sign in to find your Aurral server."
             : code
-              ? "Sign in to link your Aurral."
-              : "To link your Aurral and publish playlists."
+              ? "Sign in to link your local account."
+              : "Manage your handle, linked accounts, and Aurral Connect."
         }
       </p>
       ${error ? html`<p class="error" role="alert">${SIGN_IN_ERRORS[error]}</p>` : ""}
@@ -163,13 +163,13 @@ export const emailSentPage = (
         We sent a sign-in link to ${email}. It expires in 15 minutes and can only be used
         once.${
           hostedConnect
-            ? " After you finish signing in from the email, return here and select Continue to Aurral Connect."
+            ? " After you finish signing in from the email, return here and select Continue to music.aurral.org."
             : ""
         }
       </p>
       ${
         hostedConnect && next
-          ? html`<a class="button primary" href="${next}">Continue to Aurral Connect</a>`
+          ? html`<a class="button primary" href="${next}">Continue to music.aurral.org</a>`
           : html`<a
               class="button"
               href="${next ?? (code ? `/link?code=${encodeURIComponent(code)}` : "/account")}"
@@ -205,9 +205,7 @@ export const emailSignedInPage = () =>
   layout(
     "Signed in",
     html`<h1>You're signed in</h1>
-      <p class="muted">
-        Return to your original tab and select Continue to Aurral Connect to finish connecting.
-      </p>
+      <p class="muted">Return to your original tab and select Continue to music.aurral.org.</p>
       <a class="button" href="/account">Manage account</a>`,
   );
 
@@ -327,7 +325,7 @@ const connectStatusBlock = (entitlement: ConnectBillingSummary, serverCount: num
   if (entitlement.status === "past_due") {
     return html`<p class="warn">Payment past due</p>
       <p class="muted">
-        Update your payment method to keep Connect
+        Update your payment method to keep Aurral Connect
         online.${
           entitlement.currentPeriodEnd
             ? ` Access ends ${shortDate(entitlement.currentPeriodEnd)}.`
@@ -337,7 +335,7 @@ const connectStatusBlock = (entitlement: ConnectBillingSummary, serverCount: num
   }
   if (entitlement.status === "trial" && entitlement.active) {
     return html`<p>
-      14-day trial<br /><span class="muted"
+      Free trial<br /><span class="muted"
         >${
           entitlement.currentPeriodEnd ? `Ends ${shortDate(entitlement.currentPeriodEnd)} · ` : ""
         }${slots}</span
@@ -348,11 +346,12 @@ const connectStatusBlock = (entitlement: ConnectBillingSummary, serverCount: num
     return html`<p class="error">
         ${entitlement.status === "trial" ? "Trial ended" : "Subscription ended"}
       </p>
-      <p class="muted">Subscribe to bring your Connect servers back online.</p>`;
+      <p class="muted">Subscribe to bring your Aurral Connect servers back online.</p>`;
   }
   return html`<p class="muted">
-    $5/mo or $50/yr after a 14-day free trial. Covers up to ${entitlement.maxServers} servers. Start
-    a trial from Settings, Connect in Aurral, or subscribe here.
+    Gives your server its own address so everyone on it can listen away from home. $5/month or
+    $50/year after a 14-day free trial, for up to ${entitlement.maxServers} servers. Start the trial
+    in Settings > Aurral Connect on your server, or subscribe here.
   </p>`;
 };
 
@@ -380,7 +379,7 @@ const connectBillingActions = (connect: AccountConnectView) => {
             hasMonthlyPlan
               ? html`<form method="post" action="/account/connect/checkout">
                   <input type="hidden" name="plan" value="monthly" />
-                  <button class="button primary">Subscribe · $5/mo</button>
+                  <button class="button primary">Subscribe · $5/month</button>
                 </form>`
               : ""
           }
@@ -389,7 +388,7 @@ const connectBillingActions = (connect: AccountConnectView) => {
               ? html`<form method="post" action="/account/connect/checkout">
                   <input type="hidden" name="plan" value="yearly" />
                   <button class="button${hasMonthlyPlan ? "" : " primary"}">
-                    Subscribe · $50/yr (save $10)
+                    Subscribe · $50/year (save $10)
                   </button>
                 </form>`
               : ""
@@ -432,8 +431,7 @@ export const accountPage = (
       ${
         connect.serverDisabled
           ? html`<p class="muted" role="status">
-              Connect server disabled. An active tunnel can stay online for up to 15 minutes until
-              its ticket expires.
+              Aurral Connect is off for this server. Its address stops working within 15 minutes.
             </p>`
           : ""
       }
@@ -457,20 +455,20 @@ export const accountPage = (
                   <a
                     class="danger"
                     href="/account/connect/servers/${encodeURIComponent(server.instanceId)}/disable"
-                    >Disable</a
+                    >Turn off</a
                   >
                 </div>`,
             )
           : ""
       }
-      <h2>Linked servers</h2>
+      <h2>Linked local accounts</h2>
       ${
         links.length
           ? links.map(
               (link) =>
                 html`<div class="row">
                   <p>
-                    Aurral user ${link.user_name}<br /><span class="muted"
+                    ${link.user_name}<br /><span class="muted"
                       >Linked
                       ${shortDate(link.linked_at)}${
                         link.public_count ? ` · ${publicPlaylists(link.public_count)}` : ""
@@ -480,26 +478,24 @@ export const accountPage = (
                   <a class="danger" href="/account/unlink/${link.id}">Unlink</a>
                 </div>`,
             )
-          : html`<p class="muted">None yet. Link one from Settings in Aurral.</p>`
+          : html`<p class="muted">None yet. Link one in Settings > Profile on your server.</p>`
       }
       ${leave(null)}`,
   );
 
 export const disableConnectServerPage = (server: OwnedConnectServer, connectDomain: string) =>
   layout(
-    "Disable Connect server",
-    html`<h1>Disable ${server.name}?</h1>
+    "Turn off Aurral Connect",
+    html`<h1>Turn off Aurral Connect for ${server.name}?</h1>
       <p class="muted">
-        <span class="mono">${server.slug}.${connectDomain}</span> stops issuing new tunnel tickets
-        immediately. An active tunnel can keep serving traffic for up to 15 minutes until its
-        current ticket expires. The address stays reserved for 90 days, and local access to your
-        server isn't affected.
+        <span class="mono">${server.slug}.${connectDomain}</span> stops working within 15 minutes.
+        Nobody else can claim it for 90 days. Aurral keeps working at home.
       </p>
       <form
         method="post"
         action="/account/connect/servers/${encodeURIComponent(server.instanceId)}/disable"
       >
-        <button class="button danger">Disable server</button>
+        <button class="button danger">Turn off</button>
       </form>
       <a class="button" href="/account">Cancel</a>`,
   );
@@ -507,7 +503,7 @@ export const disableConnectServerPage = (server: OwnedConnectServer, connectDoma
 export const unlinkPage = (link: LinkRow) =>
   layout(
     "Unlink",
-    html`<h1>Unlink Aurral user ${link.user_name}?</h1>
+    html`<h1>Unlink local account ${link.user_name}?</h1>
       <p class="muted">
         That server can no longer publish as
         you.${
@@ -528,9 +524,9 @@ const LINK_ERRORS = {
 
 export const linkCodePage = (problem: keyof typeof LINK_ERRORS | null) =>
   layout(
-    "Link a server",
-    html`<h1>Link an Aurral server</h1>
-      <p class="muted">Enter the code from Settings, Profile in Aurral.</p>
+    "Link your local account",
+    html`<h1>Link your local account</h1>
+      <p class="muted">Enter the code from Settings > Profile on your Aurral server.</p>
       <form method="get" action="/link">
         <input
           name="code"
@@ -550,8 +546,8 @@ export const linkCodePage = (problem: keyof typeof LINK_ERRORS | null) =>
 
 export const linkConfirmPage = (handle: string, userName: string, code: string) =>
   layout(
-    "Link a server",
-    html`<h1>Link Aurral user ${userName} to @${handle}?</h1>
+    "Link your local account",
+    html`<h1>Link local account ${userName} to @${handle}?</h1>
       <p class="muted">Code ${formatCode(code)}</p>
       <ul>
         <li>That server can publish playlists as @${handle}.</li>
@@ -560,6 +556,10 @@ export const linkConfirmPage = (handle: string, userName: string, code: string) 
         </li>
         <li>Its admin can do anything this link can.</li>
         <li>Linking gives aurral.org no access to your server.</li>
+        <li>
+          If that server has Aurral Connect and allows it, you can sign in to it on music.aurral.org
+          as @${handle}.
+        </li>
       </ul>
       <form method="post" action="/link">
         ${codeField(code)}
@@ -602,10 +602,10 @@ export const connectAuthorizePage = (
   },
 ) =>
   layout(
-    "Sign in to Aurral",
+    "Sign in with aurral.org",
     html`<h1>Sign in to ${clientLabel} as @${handle}?</h1>
       <p class="muted">
-        This lets ${clientLabel} find your Connect-enabled Aurral servers and sign into them as you.
+        This lets ${clientLabel} find your servers with Aurral Connect and sign you in.
       </p>
       <form method="post" action="/connect/authorize">
         <input type="hidden" name="client_id" value="${params.clientId}" />

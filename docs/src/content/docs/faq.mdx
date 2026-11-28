@@ -119,6 +119,14 @@ No. Tailscale is just one easy way to get HTTPS if you don't own a domain.
 
 Aurral works over your local network directly, over any VPN, or behind any reverse proxy with a domain and SSL certificate (Caddy, Nginx Proxy Manager, Traefik, etc.). And if you use [music.aurral.org](/using/music-aurral-org/), it only serves the static frontend. Your music, artwork, and login stay strictly between your browser and your own server.
 
+### "So there's a paid tier now?"
+
+Not for Aurral. Every feature is free, forever, and MIT licensed. [Aurral Connect](/using/connect/) is an optional add-on for people who don't want to set up a domain or Tailscale: it gives your server its own address, like `home.aurral.dev`, so it works away from home with no router setup. $5/month or $50/year, and the people on your server don't pay. It also helps pay for the servers that keep Aurral running.
+
+### "Do I need an aurral.org account?"
+
+No. Your local account is all you need, at home or anywhere your server is reachable. A free [aurral.org account](/using/accounts/) adds friends on other servers and public playlists, and the server owner needs one to add Aurral Connect.
+
 ### "What is AurralBrainz (the hosted metadata server) collecting from my server?"
 
 Nothing personal. **AurralBrainz** (`data.aurral.org`) serves static JSON files built daily from open [MetaBrainz](https://metabrainz.org/) dumps (MusicBrainz, ListenBrainz, and the Cover Art Archive) by the maintainers so Aurral works out of the box without requiring API keys or hammering MusicBrainz directly.

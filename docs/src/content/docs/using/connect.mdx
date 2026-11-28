@@ -1,28 +1,45 @@
 ---
 title: Aurral Connect
-description: Reach your Aurral server anywhere at a stable *.aurral.dev address without port forwarding or a reverse proxy.
+description: Give your server its own address, like home.aurral.dev, so everyone on it can listen away from home.
 ---
 
-Aurral Connect is an optional paid relay ($5/month or $50/year after a 14-day free trial) that gives your server a stable `https://<slug>.aurral.dev` address. Every Aurral feature stays free if you use your own domain, reverse proxy, or VPN.
+Aurral Connect gives your server its own address, like `https://home.aurral.dev`, so everyone on it can listen away from home with no router setup. You don't need it at home. Your own domain or Tailscale gets you the same thing for free.
 
-One subscription covers up to 3 servers under your `aurral.org` account for personal and household listening (up to 10 linked users per server).
+It's a paid add-on to your [aurral.org account](/using/accounts/): $5/month or $50/year after a 14-day free trial, and the trial needs no card. One plan covers up to 3 servers. People on your server don't pay.
 
-## Start
+## Set it up
 
-1. Open **Settings > Profile** on your server and link your admin account to `aurral.org` (sign in with email, GitHub, or Discord).
-2. Open **Settings > Connect**, pick a `<slug>.aurral.dev` address, and start your 14-day free trial (or subscribe from [aurral.org/account](https://aurral.org/account)).
-3. Turn Connect on. Your server opens an outbound connection to the relay automatically; no router port forwarding or extra binary is required.
+1. Open **Settings > Aurral Connect** and link your aurral.org account.
+2. Pick a name and address, then start the 14-day free trial.
 
-## Using your Connect address
+Your server connects out to aurral.org by itself, so there's nothing to change on your router. Once it's online, **Settings > Aurral Connect** shows your address and where to use it.
 
-- **Web (`music.aurral.org`).** Open [music.aurral.org](https://music.aurral.org) and choose **Sign in with aurral.org**. It finds your linked Connect servers automatically and signs you in when **Sign in with Aurral** is enabled on the server. Navigating directly to `https://<slug>.aurral.dev` in a browser redirects to `music.aurral.org`.
-- **Subsonic clients.** Point any Subsonic or OpenSubsonic client at `https://<slug>.aurral.dev` with your local Aurral username and password (or API key).
-- **Listen links.** When Connect is online, file shares use your `https://<slug>.aurral.dev` address instead of starting a temporary `cloudflared` tunnel.
+## People on your server
 
-## Security and turning it off
+Send them your address. They sign in with their username and password. People who use single sign-on set a password in **Settings > Profile** first.
 
-Traffic arriving through Connect never counts as local: onboarding, auth-disabled mode, local-network bypass, and proxy-auth headers are all blocked on Connect requests.
+Opening the address in a browser takes you to [music.aurral.org](/using/music-aurral-org/) with the address filled in.
 
-You can turn off **Sign in with Aurral**, disable Connect, or unlink your server anytime from **Settings > Connect** or [aurral.org/account](https://aurral.org/account). Local accounts, LAN access, and your own reverse proxy keep working either way.
+## Sign in with aurral.org
 
-Billing and cancellation are managed from [aurral.org/account](https://aurral.org/account). When you release a `*.aurral.dev` address or delete your account, that address stays reserved for 90 days so nobody else can claim it.
+If the server allows it, link your aurral.org account in **Settings > Profile**, then choose **Sign in with aurral.org** on music.aurral.org. On each server it works for the owner and the first 9 other people who link. Everyone else opens the address and signs in with their password.
+
+## Subsonic apps
+
+Use your address with your username and password, not an API key. If you use single sign-on, set a password in **Settings > Profile** first.
+
+## Listen links
+
+While Aurral Connect is online, [listen links](/using/sharing/) use your address, so Aurral doesn't start a temporary tunnel for them.
+
+## Turning it off
+
+Turn it off in **Settings > Aurral Connect** or at [aurral.org/account](https://aurral.org/account). The address stops working, but it stays yours for 90 days, so you can turn Connect back on with the same address. Changing the address does the same to the old one. Aurral keeps working at home.
+
+Turning off aurral.org accounts in **Settings > Users** also takes Aurral Connect offline until you turn them back on.
+
+Manage or cancel your plan at [aurral.org/account](https://aurral.org/account). If it ends, your address goes offline, and it comes back by itself when you renew.
+
+## Security
+
+Requests through Aurral Connect never count as local. Onboarding, auth-disabled mode, local-network auto-login, and proxy-auth headers are all blocked on them.

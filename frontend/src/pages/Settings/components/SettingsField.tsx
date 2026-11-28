@@ -1,7 +1,18 @@
 import { useState, type InputHTMLAttributes, type TextareaHTMLAttributes } from "react";
 
-export function SettingsInput({ className = "", ...props }: InputHTMLAttributes<HTMLInputElement>) {
-  return <input className={`input${className ? ` ${className}` : ""}`} {...props} />;
+export function SettingsInput({
+  className = "",
+  suffix,
+  ...props
+}: InputHTMLAttributes<HTMLInputElement> & { suffix?: string }) {
+  const input = <input className={`input${className ? ` ${className}` : ""}`} {...props} />;
+  if (!suffix) return input;
+  return (
+    <span className="settings-input-suffix">
+      {input}
+      <span aria-hidden="true">{suffix}</span>
+    </span>
+  );
 }
 
 export function SettingsTextarea({

@@ -338,7 +338,10 @@ function normalizeIntegrationPatch(
   return null;
 }
 
-export async function saveAppSettings(input: v.InferOutput<typeof appSettingsPatch>) {
+export async function saveAppSettings(
+  input: v.InferOutput<typeof appSettingsPatch>,
+  { deferTransportChange = false } = {},
+) {
   const {
     qualityProfile,
     integrations,
@@ -446,6 +449,13 @@ export async function saveAppSettings(input: v.InferOutput<typeof appSettingsPat
   }
 
   dbOps.updateSettings(updatedSettings);
+  const accountsBefore = currentSettings.security?.aurralAccounts !== false;
+  const accountsAfter = updatedSettings.security?.aurralAccounts !== false;
+  if (accountsBefore !== accountsAfter) {
+    const { syncConnect } = await import("./connect/connectClient.ts");
+    const synced = syncConnect({ deferTransportChange });
+    if (!accountsAfter) await synced;
+  }
   downloadClientRegistry.updateConfig(updatedSettings.integrations);
   if (path.resolve(resolveDownloadRoot()) !== libraryFolder) scheduleLibraryScan();
   try {
