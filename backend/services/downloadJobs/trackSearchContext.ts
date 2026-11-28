@@ -1,7 +1,8 @@
 import { guessArtistMbid } from "../artistMatch.ts";
 import { findTrackReleaseGroup } from "../apiClients/crossProvider.ts";
 import { searchDeezerTracks } from "../apiClients/deezer.ts";
-import { titleKey, titleSimilarity } from "../trackMatching/nativeMatcher.ts";
+import { normalizeMatchText, titleSimilarity } from "../trackMatching/nativeMatcher.ts";
+import { withoutFeaturedArtists, withoutRemasterLabel } from "../trackMatching/titleText.ts";
 import {
   getArtistByMbid,
   getAlbumByMbid,
@@ -538,8 +539,20 @@ function hasReleaseIdentity(track: ResolvedTrack) {
 
 type DeezerTrack = Awaited<ReturnType<typeof searchDeezerTracks>>[number];
 
-const titleNumbers = (title: string) =>
-  (titleKey(title).match(/\p{N}+|\b(?:ii|iii|iv|v|vi|vii|viii|ix|x)\b/gu) || []).join(" ");
+const titleNumbers = (title: string) => {
+  const groups: string[] = [];
+  const base = title.replace(/\s*[[(]([^\])]*)[\])]/gu, (_, inner: string) => {
+    const kept = withoutFeaturedArtists(` ${inner}`);
+    if (kept && withoutRemasterLabel(`_ (${kept})`) !== "_") groups.push(kept);
+    return " ";
+  });
+  const segments = base
+    .split(/\s+(?:-|–|—)\s+/u)
+    .map((segment) => withoutFeaturedArtists(` ${segment}`))
+    .filter((segment, index) => index === 0 || withoutRemasterLabel(`_ - ${segment}`) !== "_");
+  const text = normalizeMatchText([...segments, ...groups].join(" "));
+  return (text.match(/\p{N}+|\b(?:ii|iii|iv|v|vi|vii|viii|ix|x)\b/gu) || []).sort().join(" ");
+};
 
 // A wrong length rejects the right file, so a Deezer length counts only when
 // artist, title, numbers, and version all agree.
