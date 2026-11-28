@@ -285,7 +285,7 @@ test("a server links a user once a signed-in account approves its code, and eith
   const confirm = await (
     await api(`/link?code=${code}`, { headers: { cookie: cookieHeader(jar) } })
   ).text();
-  assert.match(confirm, /Link Aurral user lee to @lee_k\?/);
+  assert.match(confirm, /Link local account lee to @lee_k\?/);
 
   assert.equal((await form("/link", jar, { code })).headers.get("location"), "/account");
   assert.equal((await form("/link", jar, { code })).status, 404);

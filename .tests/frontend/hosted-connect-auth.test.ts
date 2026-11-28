@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { afterEach, beforeEach, test } from "vite-plus/test";
 import {
   completeConnectCallback,
+  connectAddressFromHash,
   consumeHostedLoginNotice,
   exchangeServerSession,
   fetchConnectServers,
@@ -55,6 +56,24 @@ afterEach(() => {
     configurable: true,
     writable: true,
   });
+});
+
+test("only a bare Aurral Connect address in the hash prefills the server address", () => {
+  for (const [hash, expected] of [
+    ["#https://home.aurral.dev", "https://home.aurral.dev"],
+    ["#https://home.aurral.dev/", "https://home.aurral.dev"],
+    ["", null],
+    ["#%", null],
+    ["#http://home.aurral.dev", null],
+    ["#https://aurral.dev", null],
+    ["#https://home.aurral.dev.evil.com", null],
+    ["#https://music.example.com", null],
+    ["#https://home.aurral.dev/api", null],
+    ["#https://home.aurral.dev/?next=x", null],
+    ["#https://user:pass@home.aurral.dev", null],
+  ] as const) {
+    assert.equal(connectAddressFromHash(hash), expected, hash);
+  }
 });
 
 test("hosted login notices are address-scoped and consumed once", () => {

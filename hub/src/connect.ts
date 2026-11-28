@@ -58,6 +58,7 @@ const RESERVED_SLUGS = new Set([
   "system",
   "support",
   "help",
+  "home",
   "official",
   "staff",
   "mod",

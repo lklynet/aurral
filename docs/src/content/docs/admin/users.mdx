@@ -45,6 +45,7 @@ Aurral supports these sign-in methods:
 - Native OpenID Connect (OIDC)
 - Google, for users who linked a Google account
 - Reverse-proxy authentication
+- **Sign in with aurral.org** on music.aurral.org, when the server has [Aurral Connect](/using/connect/) with it turned on
 
 A user can always sign in with their local password, if they have one.
 
@@ -98,7 +99,7 @@ You can configure native OIDC and reverse-proxy authentication together. Choose 
 A user who already has an Aurral account can link SSO to it:
 
 1. Sign in another way, for example with the local password.
-2. Open **Settings > Profile** and select **Connect** next to **Single sign-on** under **Sign-in methods**.
+2. Open **Settings > Profile** and select **Add** next to **Single sign-on** under **Sign-in methods**.
 3. Confirm the password if Aurral asks, then sign in with the identity provider.
 
 Later SSO sign-ins open this account. Aurral refuses the link if the SSO account already belongs to another Aurral account. After the link, the identity provider sets the role at each SSO sign-in, as for any OIDC account. If it does not give the user the admin role, an admin who signs in with SSO becomes a regular user. The protected recovery admin keeps its role.
@@ -114,7 +115,7 @@ Google sign-in lets a user sign in to an account that already exists. It never c
 3. Enter the **Client ID**, **Client secret**, and **Redirect URI**.
 4. Turn on **Enabled**.
 
-Each user then opens **Settings > Profile > Sign-in methods** and selects **Connect** next to **Google**. After that, the user can select **Sign in with Google** on the sign-in page.
+Each user then opens **Settings > Profile > Sign-in methods** and selects **Add** next to **Google**. After that, the user can select **Sign in with Google** on the sign-in page.
 
 ### Plex sign-in was removed
 
@@ -122,7 +123,7 @@ Aurral no longer offers Sign in with Plex. Users who signed in with Plex use the
 
 ### Manage connected accounts
 
-**Settings > Profile > Sign-in methods** lists the SSO and Google identities linked to your account. To remove one, select **Disconnect**.
+**Settings > Profile > Sign-in methods** lists the SSO and Google identities linked to your account. To remove one, select **Remove**.
 
 You cannot remove your last way to sign in. If your account has no local password, set a password or link another account first.
 
@@ -131,7 +132,7 @@ You cannot remove your last way to sign in. If your account has no local passwor
 Some account changes need a recent sign-in:
 
 - Change your password
-- Connect or disconnect Google
+- Add or remove Google
 
 If you signed in more than 15 minutes ago, Aurral asks for your current password first. If your account has no local password, sign out and sign in again, then retry.
 
@@ -182,6 +183,10 @@ AUTH_PROXY_LOGOUT_URL=https://aurral.example.com/outpost.goauthentik.io/sign_out
 While proxy authentication is on and `AUTH_PROXY_LOGOUT_URL` is not set, Aurral hides **Log out**, because ending the Aurral session cannot end the proxy session.
 
 An account created by the proxy has no local password until an admin sets one. Admins manage these accounts in **Settings > Users**.
+
+## aurral.org accounts
+
+**Allow aurral.org accounts** in **Settings > Users** lets people link a free [aurral.org account](/using/accounts/) for friends, public playlists, and Aurral Connect. Turning it off also takes [Aurral Connect](/using/connect/) offline until you turn it back on. People can still sign in at home.
 
 ## Reset the admin password
 

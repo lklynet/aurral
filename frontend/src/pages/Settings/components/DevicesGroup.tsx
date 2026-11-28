@@ -8,6 +8,7 @@ import { readApiError } from "../../../utils/api/errors.ts";
 import { formatRelativeTime, formatTime } from "../../../utils/dateTime.ts";
 import { HOSTED, serverUrl } from "../../../utils/server.ts";
 import { SettingsGroup, SettingsRow } from "../SettingsLayout";
+import { ConnectAddressRow } from "./ConnectAddressRow";
 
 const HTTPS_DOCS = "https://docs.aurral.org/using/music-aurral-org/";
 
@@ -57,13 +58,19 @@ export function DevicesGroup({ userId }: { userId: number }) {
     onSuccess: setCode,
     onError: (error) => showError(readApiError(error).error || "Couldn't make a code"),
   });
+  const rows = sessions.data?.sessions ?? [];
+  const appOrigin = sessions.data?.appOrigin;
+  const connectUrl = sessions.data?.connectUrl ?? null;
+  const onHttps = window.location.protocol === "https:";
+  const pairAddress = onHttps || !connectUrl ? serverUrl("") : connectUrl;
+  const reachable = onHttps || Boolean(connectUrl) || appOrigin?.startsWith("http:");
   const openHosted = (appOrigin: string) => {
     const popup = window.open("", "_blank");
     issueCode().then(
       (issued) => {
         if (!popup) return;
         popup.opener = null;
-        popup.location.href = `${appOrigin}/pair#${issued.code}.${serverUrl("")}`;
+        popup.location.href = `${appOrigin}/pair#${issued.code}.${pairAddress}`;
       },
       (error) => {
         popup?.close();
@@ -71,9 +78,6 @@ export function DevicesGroup({ userId }: { userId: number }) {
       },
     );
   };
-  const rows = sessions.data?.sessions ?? [];
-  const appOrigin = sessions.data?.appOrigin;
-  const reachable = window.location.protocol === "https:" || appOrigin?.startsWith("http:");
   return (
     <SettingsGroup title="Devices">
       {appOrigin && !HOSTED ? (
@@ -102,6 +106,12 @@ export function DevicesGroup({ userId }: { userId: number }) {
             </button>
           ) : null}
         </SettingsRow>
+      ) : null}
+      {connectUrl ? (
+        <ConnectAddressRow
+          connectUrl={connectUrl}
+          help="For Subsonic apps away from home, with your username and password."
+        />
       ) : null}
       <SettingsRow
         label="Pair a device"

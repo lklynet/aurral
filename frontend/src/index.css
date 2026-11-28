@@ -15425,6 +15425,25 @@ button.section-show-all {
   font-family: var(--font-mono);
 }
 
+.login-labeled {
+  display: grid;
+  gap: 0.5rem;
+}
+
+.login-label {
+  color: var(--aurral-text-muted);
+  font-size: var(--aurral-font-sm);
+  font-weight: 500;
+}
+
+.hosted-hint {
+  margin: 0;
+  color: var(--aurral-text-subtle);
+  font-size: var(--aurral-font-sm);
+  line-height: 1.45;
+  text-align: center;
+}
+
 .hosted-link {
   color: var(--aurral-text);
   text-decoration: underline;
@@ -15687,6 +15706,7 @@ button.section-show-all {
   .login-title,
   .login-header .login-subtitle,
   .hosted-address,
+  .hosted-hint,
   .hosted-footer {
     text-align: left;
   }

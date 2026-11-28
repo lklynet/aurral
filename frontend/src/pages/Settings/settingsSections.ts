@@ -22,7 +22,7 @@ export const SETTINGS_SECTIONS = [
   { id: "appearance", label: "Appearance", icon: Monitor, group: "account" },
   { id: "shared-links", label: "Shared links", icon: Link, group: "account" },
   { id: "general", label: "General", icon: SlidersHorizontal, group: "server" },
-  { id: "connect", label: "Connect", icon: Globe, group: "server" },
+  { id: "connect", label: "Aurral Connect", icon: Globe, group: "server" },
   { id: "users", label: "Users", icon: Users, group: "server" },
   { id: "library", label: "Library", icon: Library, group: "server" },
   { id: "monitoring", label: "Monitoring", icon: Eye, group: "server" },
@@ -111,14 +111,14 @@ const SETTINGS_SEARCH: Record<SettingsSectionId, Record<string, SettingsSearchEn
   },
   connect: {
     Connection:
-      "remote access tunnel aurral.dev subdomain music.aurral.org subsonic billing trial online disable turn off",
-    "Server details": "server name address prefix slug sign in with aurral",
+      "remote access away from home tunnel aurral.dev address subdomain music.aurral.org subsonic apps household billing subscribe trial online turn off",
+    "Server details": "server name address slug Sign in with aurral.org",
   },
   users: {
     Users: "create edit add account permissions roles suspended disabled claim",
     "Sign-in": "SSO OIDC single sign-on login form",
     "Local network auto-login": "LAN bypass authentication",
-    "aurral.org": "accounts link publish community playlists turn off",
+    "aurral.org accounts": "link publish community playlists friends Aurral Connect turn off",
     Google: { item: "google", keywords: "OAuth sign in client ID secret redirect" },
     "Default permissions": { item: "defaults", keywords: "new users permissions SSO register" },
   },

@@ -160,7 +160,7 @@ test("email magic-link sign-in hashes tokens, resists GET prefetch, creates an e
   assert.equal(sent.status, 200);
   const sentHtml = await sent.text();
   assert.match(sentHtml, /We sent a sign-in link to alice@example\.com/);
-  assert.match(sentHtml, /Continue to Aurral Connect/);
+  assert.match(sentHtml, /Continue to music.aurral.org/);
   assert.doesNotMatch(sentHtml, /Use a different method/);
   assert.equal(sentEmails.length, 1);
   assert.equal(sentEmails[0]?.from, "Aurral <noreply@aurral.org>");
