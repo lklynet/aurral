@@ -425,6 +425,9 @@ const updateStmt = db.prepare(`
 `);
 
 const deleteStmt = db.prepare(`DELETE FROM ${JOBS_TABLE} WHERE id = ?`);
+const setTrackNamesStmt = db.prepare<[string, string, string]>(
+  `UPDATE ${JOBS_TABLE} SET artist_name = ?, track_name = ? WHERE id = ?`,
+);
 const deleteJobRows = db.transaction((ids: string[]) => {
   for (const id of ids) deleteStmt.run(id);
 });
@@ -1691,6 +1694,24 @@ export class DownloadTracker {
     if (!job || job.status !== "done") return false;
     this._setFinalPath(job, finalPath);
     this._update(job);
+    return true;
+  }
+
+  // artist_name and track_name are not in updateStmt, because only an edit of
+  // an existing row changes them.
+  setTrackNames(
+    id: string,
+    { artistName, trackName }: { artistName?: unknown; trackName?: unknown } = {},
+  ) {
+    const job = this.jobs.get(id);
+    if (!job) return false;
+    const nextArtist = artistName === undefined ? job.artistName : String(artistName).trim();
+    const nextTrack = trackName === undefined ? job.trackName : String(trackName).trim();
+    if (nextArtist === job.artistName && nextTrack === job.trackName) return false;
+    job.artistName = nextArtist;
+    job.trackName = nextTrack;
+    setTrackNamesStmt.run(nextArtist, nextTrack, id);
+    this._touchRevision();
     return true;
   }
 
