@@ -1168,6 +1168,53 @@ test("a Deezer length counts only when artist, title, numbers, and version all a
     null,
   );
   assert.equal(pick("Song", deezerSong("Song (Live)", 201)), null);
+  assert.equal(
+    pick("Song (Live at Wembley 1986)", deezerSong("Song (Live at Wembley 1992)", 201)),
+    null,
+  );
+  assert.equal(
+    pick(
+      "Song (Live at Wembley 1986)",
+      deezerSong("Song (Live at Wembley 1986) - 2011 Remaster", 201),
+    ),
+    201000,
+  );
+  assert.equal(
+    pick(
+      "Song (Live at Wembley 1986)",
+      deezerSong("Song (2011 Remaster) (Live at Wembley 1986)", 201),
+    ),
+    201000,
+  );
+  assert.equal(
+    pick(
+      "Song (Live at Wembley 1986 feat. Guest)",
+      deezerSong("Song (Live at Wembley 1992 feat. Guest)", 201),
+    ),
+    null,
+  );
+  assert.equal(
+    pick(
+      "Song - Live at Wembley 1986",
+      deezerSong("Song - 2011 Remaster - Live at Wembley 1986", 201),
+    ),
+    201000,
+  );
+  assert.equal(
+    pick(
+      "Song (Live at Wembley 1986)",
+      deezerSong("Song - 2011 Remaster (Live at Wembley 1986)", 201),
+    ),
+    201000,
+  );
+  assert.equal(
+    pick(
+      "Song feat. Guest (Live at Wembley 1986)",
+      deezerSong("Song feat. Guest (Live at Wembley 1992)", 201),
+    ),
+    null,
+  );
+  assert.equal(pick("Song (feat. 2 Chainz)", deezerSong("Song", 201)), 201000);
   assert.equal(pick("Song", deezerSong("Song (Remix)", 201)), null);
   assert.equal(pick("Song", deezerSong("Another Tune", 201)), null);
   assert.equal(pick("Song", deezerSong("Song", 201, "Other Artist")), null);
