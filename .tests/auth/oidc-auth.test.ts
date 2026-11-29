@@ -1,4 +1,5 @@
 import { requireFixture } from "../playlists/fixtures.ts";
+import { hashPassword } from "../../backend/services/passwordHash.ts";
 import { signedInAs } from "../helpers/honoApp.ts";
 import { test, beforeEach, afterAll, vi } from "vite-plus/test";
 import assert from "node:assert/strict";
@@ -21,6 +22,7 @@ const [
   oidcModule,
   { api },
   { default: sso },
+  { default: subsonic },
 ] = await setupIsolatedBackend(
   "oidc-auth",
   () => import("../../backend/config/db-sqlite.ts"),
@@ -30,6 +32,7 @@ const [
   () => import("../../backend/services/oidcAuth.ts"),
   () => import("../../backend/routes/api.ts"),
   () => import("../../backend/routes/sso.ts"),
+  () => import("../../backend/routes/subsonic.ts"),
 );
 
 const { dbOps, userOps, userIdentityOps } = dbHelpers;
@@ -107,6 +110,7 @@ function resetOidcEnv() {
   delete process.env.OIDC_GROUPS_CLAIM;
   delete process.env.OIDC_ADMIN_GROUPS;
   delete process.env.OIDC_LOGOUT_URL;
+  delete process.env.OIDC_ONLY;
   delete process.env.OIDC_TOKEN_ENDPOINT_AUTH_METHOD;
   delete process.env.AUTH_PROXY_ENABLED;
   delete process.env.AUTH_PROXY_HEADER;
@@ -289,7 +293,59 @@ test("OIDC bootstrap exposes logout URL when configured", () => {
   assert.deepEqual(getOidcBootstrapInfo(), {
     oidcEnabled: true,
     oidcLogoutUrl: "https://auth.example.com/logout",
+    oidcOnly: false,
   });
+});
+
+test("OIDC_ONLY refuses password sign-in only while OIDC is fully configured", async () => {
+  userOps.createUser("alice", hashPassword("password123"), "user", null);
+  const app = signedInAs(undefined).route("/", api);
+  const signIn = () =>
+    app.request("/auth/login", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ username: "alice", password: "password123" }),
+    });
+  const basic = {
+    headers: { authorization: `Basic ${Buffer.from("alice:password123").toString("base64")}` },
+  };
+  const basicUser = () => authModule.resolveRequestUser(basic)?.username;
+  const subsonicPing = async () => {
+    const query = new URLSearchParams({
+      u: "alice",
+      p: "password123",
+      v: "1.16.1",
+      c: "test",
+      f: "json",
+    });
+    const response = await subsonic.request(`/rest/ping.view?${query}`);
+    const pong = v.object({ "subsonic-response": v.object({ status: v.string() }) });
+    return v.parse(pong, await response.json())["subsonic-response"].status;
+  };
+
+  enableOidcEnv({ OIDC_ONLY: "true" });
+  const refused = await signIn();
+  assert.equal(refused.status, 403);
+  const body: unknown = await refused.json();
+  assert.deepEqual(body, {
+    error: "password_sign_in_disabled",
+    message: "Password sign-in is turned off. Sign in with SSO.",
+  });
+  assert.equal(getOidcBootstrapInfo().oidcOnly, true);
+  assert.equal(basicUser(), undefined);
+  assert.equal(authModule.resolveTokenUser(basic), null);
+  assert.equal(await subsonicPing(), "ok");
+
+  resetOidcEnv();
+  process.env.OIDC_ENABLED = "true";
+  process.env.OIDC_ONLY = "true";
+  assert.equal((await signIn()).status, 200);
+  assert.equal(getOidcBootstrapInfo().oidcOnly, false);
+
+  resetOidcEnv();
+  enableOidcEnv();
+  assert.equal((await signIn()).status, 200);
+  assert.equal(basicUser(), "alice");
 });
 
 test("OIDC callback issues a cookie-bound one-time session exchange", async () => {

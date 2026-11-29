@@ -90,6 +90,8 @@ The first OIDC sign-in of a new person creates an Aurral account. If the usernam
 
 An account created by OIDC has no local password until an admin sets one.
 
+To allow only SSO sign-in, set `OIDC_ONLY=true`. Aurral ignores it until OIDC is fully configured, so a broken OIDC setup does not lock you out. To sign in with a password again, unset it and restart Aurral.
+
 To end the identity-provider session when a user selects **Log out**, set `OIDC_LOGOUT_URL`.
 
 You can configure native OIDC and reverse-proxy authentication together. Choose one of them as the main sign-in method for your deployment.
