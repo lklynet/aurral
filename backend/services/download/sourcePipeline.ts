@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto";
+import { existsSync } from "node:fs";
 import fs from "node:fs/promises";
 import path from "node:path";
 import * as v from "valibot";
@@ -146,7 +147,7 @@ const usesDownload = (job: DownloadJob, sourceId: string, pendingId: string) =>
   job.downloadSource === sourceId &&
   String(job.downloadClientId ?? "") === pendingId &&
   downloadTracker.hasPersistedJob(job.id) &&
-  !downloadTracker.isInActiveAlbumGrab(job.id);
+  !downloadTracker.isAlbumGrabFollower(job.id);
 
 const otherUsers = (sourceId: string, pendingId: string, except: ReadonlySet<string>) =>
   downloadTracker
@@ -415,7 +416,13 @@ async function keepFiles(payload: SourcePayload, source: DownloadSource, job: Do
       profile: getQualityProfile(),
     }).candidates;
     if (!folder) return keepAll();
-    await files.keep({ id, paths: folder.files.flatMap(({ file }) => file ?? []) });
+    const alone = !otherUsers(source.id, id, new Set([job.id]));
+    await files.keep({
+      id,
+      paths: alone
+        ? folder.files.flatMap(({ file }) => file ?? [])
+        : listed.map((file) => file.path),
+    });
     const index = Number(payload.candidateIndex || 0);
     return {
       ...checked,
@@ -497,23 +504,35 @@ async function startDownload(
   return whileActive(payload, (signal) => albums.download({ result, album, directory, signal }));
 }
 
-// Track jobs that take one album from a source share its download. Finding
-// the download and claiming its start happen in one synchronous step, so
-// after a start fails, one waiting job starts it for the others.
+// Jobs that take the same release from a source share its download. An album
+// attempt joins only until the release is handed over, since attempts then
+// move its files. Finding the download and claiming its start happen in one
+// synchronous step, so after a start fails, one waiting job starts it for the
+// others.
 const starting = new Map<string, Promise<void>>();
 
-async function joinDownload(source: DownloadSource, job: DownloadJob, result: TrackResult) {
-  const key = `${source.id}\0${result.id}`;
-  const releaseGuid = `album:${result.id}`;
+async function joinDownload(
+  payload: SourcePayload,
+  source: DownloadSource,
+  job: DownloadJob,
+  result: TrackResult,
+) {
+  const releaseGuid = deniedKey(payload, source, result.id);
+  const key = `${source.id}\0${releaseGuid}`;
+  const joinable = (entry: DownloadJob) => {
+    const pendingId = String(entry.downloadClientId ?? "");
+    return (
+      entry.id !== job.id &&
+      entry.releaseGuid === releaseGuid &&
+      usesDownload(entry, source.id, pendingId) &&
+      !(
+        payload.albumGrab === true &&
+        existsSync(path.join(handoverDir(source, pendingId), HANDED_OVER))
+      )
+    );
+  };
   for (;;) {
-    const running = downloadTracker
-      .getAll()
-      .find(
-        (entry) =>
-          entry.id !== job.id &&
-          entry.releaseGuid === releaseGuid &&
-          usesDownload(entry, source.id, String(entry.downloadClientId ?? "")),
-      );
+    const running = downloadTracker.getAll().find(joinable);
     if (running?.downloadClientId) return { pendingId: String(running.downloadClientId) };
     const waiting = starting.get(key);
     if (!waiting) {
@@ -577,7 +596,7 @@ async function handleDownload(
   if (!v.is(trackResult, result))
     return helpers.failOrTryNextSource(payload, job, "No search result to download");
   recordTrackJobDownloading(job);
-  const joined = fromAlbum(payload, source) ? await joinDownload(source, job, result) : null;
+  const joined = source.tracks ? null : await joinDownload(payload, source, job, result);
   if (joined?.pendingId) {
     if (!isPipelinePayloadActive(payload)) return null;
     useDownload(payload, source, result, joined.pendingId);
@@ -785,6 +804,9 @@ async function handleAlbumFinalize(payload: SourcePayload, source: DownloadSourc
   const next = await finishAlbumGrab(settled, {
     filePaths: await downloadedFiles(payload, source),
     inPlace: Boolean(payload.importedFiles),
+    preserveSource:
+      Boolean(payload.pendingId) &&
+      otherUsers(source.id, String(payload.pendingId), new Set([job.id])),
     source: source.id,
     album: getPayloadCandidate(payload)?.resolvedAlbumName ?? null,
     resetFields: {

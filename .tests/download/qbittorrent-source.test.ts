@@ -622,6 +622,40 @@ test("an album attempt downloads only its tracks once the torrent's files show t
   assert.deepEqual(fake.deleted, []);
 });
 
+test("an album attempt that joins a torrent another attempt narrowed leaves its picks alone", async (t) => {
+  await lowlandsTorrent();
+  const first = await lowlandsAlbumJob(t, ["Tide", "Night Drive"]);
+  const second = createTrackedJob(
+    downloadTracker,
+    {
+      artistName: "Glass Coast",
+      trackName: "Tide",
+      albumName: "Lowlands",
+      albumMbid: "lowlands-group",
+      releaseMbid: "lowlands-release",
+      trackNumber: 1,
+      durationMs: 1000,
+    },
+    "qbittorrent-playlist",
+  );
+  const attempt = (jobId: string) => ({
+    jobId,
+    phase: "search",
+    source: "qbittorrent" as const,
+    albumGrab: true,
+    albumGroupJobIds: [jobId],
+    releaseMbid: "lowlands-release",
+  });
+
+  await runPipeline(attempt(first), "download");
+  await runPipeline(attempt(second), "poll");
+  assert.equal(fake.added.length, 1);
+  assert.deepEqual(
+    fake.torrents[0]?.files.map((file) => file.priority),
+    [0, 1],
+  );
+});
+
 test("an album upgrade keeps seeding the torrent it imported from", async (t) => {
   await lowlandsTorrent();
   const originalId = await lowlandsAlbumJob(t, ["Tide", "Night Drive"]);

@@ -906,8 +906,11 @@ export class DownloadTracker {
     );
   }
 
-  isInActiveAlbumGrab(jobId: string) {
-    return Boolean(this._activeAlbumGrab(jobId));
+  // A track an album attempt holds behind its leading track, which alone uses
+  // the attempt's download.
+  isAlbumGrabFollower(jobId: string) {
+    const grab = this._activeAlbumGrab(jobId);
+    return grab !== null && grab.payload.jobId !== jobId;
   }
 
   releaseFromAlbumGrab(id: string, reason: string | null = null, options: PendingOptions = {}) {
