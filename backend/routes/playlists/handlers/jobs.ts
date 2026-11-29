@@ -181,18 +181,27 @@ const reviewBlockedJob = async <E extends AppEnv>(
   }
 };
 
-const canControlJob = (user: RequestUser, job: DownloadJob) =>
-  hasPermission(user, "accessPlaylists")
-    ? canAccessJobType(user, job.playlistId || job.playlistType)
-    : job.playlistType === LIBRARY_JOB_TYPE &&
-      user.id != null &&
-      String(getTrackJobRequesterId(job.id)) === String(user.id);
+const isLibraryRequester = (user: RequestUser, job: DownloadJob) =>
+  job.playlistType === LIBRARY_JOB_TYPE &&
+  user.id != null &&
+  String(getTrackJobRequesterId(job.id)) === String(user.id);
+
+const canControlJob = (user: RequestUser, job: DownloadJob) => {
+  const jobType = job.playlistId || job.playlistType;
+  if (user.role === "admin") return canAccessJobType(user, jobType);
+  if (isLibraryRequester(user, job)) return true;
+  return (
+    jobType !== LIBRARY_JOB_TYPE &&
+    hasPermission(user, "accessPlaylists") &&
+    canAccessJobType(user, jobType)
+  );
+};
 
 const getControllableJob = <E extends AppEnv>(c: Context<E>, user: RequestUser, jobId: string) => {
   const job = downloadTracker.getJob(jobId);
   if (!job) return { failure: c.json({ error: "Track not found" }, 404) };
   if (!canControlJob(user, job)) {
-    return hasPermission(user, "accessPlaylists")
+    return job.playlistType !== LIBRARY_JOB_TYPE && hasPermission(user, "accessPlaylists")
       ? { failure: c.json({ error: "Track not found" }, 404) }
       : { failure: c.json({ error: "Forbidden" }, 403) };
   }
@@ -477,12 +486,22 @@ export default new Hono<AppEnv>()
     invalidateRequestsCache();
     return c.json({ success: true, queued: 1, jobId }, 200);
   })
-  .post("/jobs/:jobId/approve", requirePlaylistAccess, (c) =>
-    reviewBlockedJob(c, "approveBlockedJob", c.req.param("jobId")),
-  )
-  .post("/jobs/:jobId/deny", requirePlaylistAccess, (c) =>
-    reviewBlockedJob(c, "denyBlockedJob", c.req.param("jobId")),
-  )
+  .post("/jobs/:jobId/approve", requirePlaylistAccess, (c) => {
+    const jobId = c.req.param("jobId");
+    if (c.var.user.role !== "admin") {
+      const access = getControllableJob(c, c.var.user, jobId);
+      if (access.failure) return access.failure;
+    }
+    return reviewBlockedJob(c, "approveBlockedJob", jobId);
+  })
+  .post("/jobs/:jobId/deny", requirePlaylistAccess, (c) => {
+    const jobId = c.req.param("jobId");
+    if (c.var.user.role !== "admin") {
+      const access = getControllableJob(c, c.var.user, jobId);
+      if (access.failure) return access.failure;
+    }
+    return reviewBlockedJob(c, "denyBlockedJob", jobId);
+  })
   .post(
     "/jobs/cancel",
     requireAuth,
