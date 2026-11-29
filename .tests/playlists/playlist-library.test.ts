@@ -382,7 +382,7 @@ const pinnedAdds = [
   { name: "an add" },
   { name: "a new playlist", create: true },
   { name: "an add by id alone", idOnly: true },
-  { name: "an add of one recording on two albums", shared: true },
+  { name: "an add from one of two albums with the recording", shared: true },
   { name: "an add naming an album without its own file", albumId: 99999 },
   { name: "an add by a member who blocked the artist", blocked: true },
 ];
@@ -399,8 +399,9 @@ for (const { name, create, idOnly, shared, albumId, blocked } of pinnedAdds) {
       albumArtist: "Various Artists",
       tags,
     });
-    const wanted = await addLibraryFile({ ...song, albumName: "Own Record", tags });
-    await createPlaylist([{ ...song, path: compilation }], { name: "Compilation" });
+    const own = await addLibraryFile({ ...song, albumName: "Own Record", tags });
+    const [wanted, other] = shared ? [compilation, own] : [own, compilation];
+    await createPlaylist([{ ...song, path: other }], { name: "Other copy" });
 
     const [owner, member] = ["pin-owner", "pin-member"].map((username) =>
       requireFixture(userOps.createUser(username, "hash", "user", { accessPlaylists: true })),
@@ -446,7 +447,7 @@ for (const { name, create, idOnly, shared, albumId, blocked } of pinnedAdds) {
     const saved = config.flowPlaylistConfig.getStaticPlaylist(String(payload.playlistId));
     const entry = requireFixture(saved?.tracks[0]);
     assert.equal(downloadTracker.getJob(entry.canonicalJobId)?.finalPath, wanted);
-    assert.equal(entry.albumName, "Own Record");
+    assert.equal(entry.albumName, shared ? "Various Hits" : "Own Record");
   });
 }
 
