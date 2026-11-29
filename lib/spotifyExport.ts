@@ -54,6 +54,12 @@ export function spotifyExportTally(now = Date.now()) {
   const plays = { extended: new Map<string, Play[]>(), account: new Map<string, Play[]>() };
   const liked = new Map<string, { name: string; count: number }>();
   const followed = new Map<string, string>();
+  const importedPlays = new Map<string, Play[]>();
+
+  const addPlays = (path: string, filePlays: Play[]) => {
+    const name = baseName(path).toLowerCase();
+    if (!importedPlays.has(name)) importedPlays.set(name, filePlays);
+  };
 
   const add = (path: string, data: unknown) => {
     const kind = fileKind(path);
@@ -98,7 +104,7 @@ export function spotifyExportTally(now = Date.now()) {
       return created;
     };
     const history = plays.extended.size > 0 ? plays.extended : plays.account;
-    for (const filePlays of history.values()) {
+    for (const filePlays of [...history.values(), ...importedPlays.values()]) {
       for (const play of filePlays) {
         const artist = artistFor(play.artist);
         artist.plays += 1;
@@ -123,5 +129,5 @@ export function spotifyExportTally(now = Date.now()) {
       .slice(0, SPOTIFY_IMPORT_MAX_ARTISTS);
   };
 
-  return { add, artists };
+  return { add, addPlays, artists };
 }
