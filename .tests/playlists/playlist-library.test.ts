@@ -385,9 +385,10 @@ const pinnedAdds = [
   { name: "an add from one of two albums with the recording", shared: true },
   { name: "an add naming an album without its own file", albumId: 99999 },
   { name: "an add by a member who blocked the artist", blocked: true },
+  { name: "an add of a file its download calls something else", jobTitle: "Song (Album Version)" },
 ];
 
-for (const { name, create, idOnly, shared, albumId, blocked } of pinnedAdds) {
+for (const { name, create, idOnly, shared, albumId, blocked, jobTitle } of pinnedAdds) {
   test(`${name} uses the Library track it names`, async () => {
     const song = { artistName: "Guest Band", trackName: "Song" };
     const tags: Record<string, string> = shared
@@ -402,6 +403,12 @@ for (const { name, create, idOnly, shared, albumId, blocked } of pinnedAdds) {
     const own = await addLibraryFile({ ...song, albumName: "Own Record", tags });
     const [wanted, other] = shared ? [compilation, own] : [own, compilation];
     await createPlaylist([{ ...song, path: other }], { name: "Other copy" });
+
+    if (jobTitle) {
+      const job = { ...song, trackName: jobTitle, albumName: "Own Record" };
+      const jobId = requireFixture(downloadTracker.addJob(job, "library"));
+      downloadTracker.setDone(jobId, wanted, job.albumName);
+    }
 
     const [owner, member] = ["pin-owner", "pin-member"].map((username) =>
       requireFixture(userOps.createUser(username, "hash", "user", { accessPlaylists: true })),

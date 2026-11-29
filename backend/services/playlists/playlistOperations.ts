@@ -230,7 +230,12 @@ const linkIndexedFiles = async (tracks: unknown, ownerUserId: unknown) => {
     const finalPath = file.path;
     const existing = libraryJobsByPath.get(finalPath);
     if (existing) {
-      linked.push({ ...input, canonicalJobId: existing.id });
+      const { artistName, trackName, trackMbid } = existing;
+      linked.push({
+        ...input,
+        ...(!tracksShareMembership(existing, input) && { artistName, trackName, trackMbid }),
+        canonicalJobId: existing.id,
+      });
       continue;
     }
     const jobId = (await fileExists(finalPath)) && downloadTracker.addJob(input, "library");

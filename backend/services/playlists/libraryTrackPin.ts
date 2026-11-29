@@ -8,7 +8,7 @@ const positiveId = (value: unknown) => {
 const fileForTrack = db.prepare<[number, number | null], { path: string }>(`
   SELECT path FROM library_media_files
   WHERE track_id = ? AND available = 1 AND source != 'flow'
-  ORDER BY (album_id IS ?) DESC, (source = 'aurral') DESC, id
+  ORDER BY (album_id IS ?) DESC, (source = 'aurral') DESC, path
   LIMIT 1
 `);
 
