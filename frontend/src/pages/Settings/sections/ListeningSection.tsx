@@ -14,7 +14,7 @@ import { Select } from "../../../components/Select";
 import { useAudioQueue } from "../../../contexts/audioQueueContext";
 import { SettingsCommitInput, SettingsInput } from "../components/SettingsField";
 import { formatDate } from "../../../utils/dateTime.ts";
-import { readSpotifyExport } from "../../../utils/spotifyExportFiles.ts";
+import { readImportedHistory } from "../../../utils/spotifyExportFiles.ts";
 import { SettingsLink } from "../../../navigation/settingsRoute";
 import {
   HISTORY_SERVERS,
@@ -344,7 +344,7 @@ const spotifyHistoryHelp = (summary: NonNullable<SpotifyHistorySummary>) =>
     .filter(Boolean)
     .join(" · ");
 
-function SpotifyDetail() {
+function ImportedHistoryDetail() {
   const { user } = useAuth();
   const queryClient = useQueryClient();
   const { showSuccess, showError } = useToast();
@@ -360,7 +360,7 @@ function SpotifyDetail() {
       showSuccess(done);
     } catch (error) {
       const failure = readApiError(error);
-      showError(failure.error || failure.text || "Couldn't update your Spotify history");
+      showError(failure.error || failure.text || "Couldn't update your imported history");
     } finally {
       setBusy(false);
     }
@@ -368,21 +368,22 @@ function SpotifyDetail() {
 
   const importFiles = (files: File[]) =>
     run(async () => {
-      const artists = await readSpotifyExport(files);
-      if (artists.length === 0) throw new Error("No Spotify listening history in those files.");
+      const artists = await readImportedHistory(files);
+      if (artists.length === 0)
+        throw new Error("No listening history in those files. Takeout exports need to be JSON.");
       return parseResponse(discoveryClient["spotify-import"].$put({ json: { artists } }));
-    }, "Spotify history imported. Your recommendations are rebuilding.");
+    }, "History imported. Your recommendations are rebuilding.");
 
   const remove = () => {
-    if (!window.confirm("Remove your Spotify history from your recommendations?")) return;
+    if (!window.confirm("Remove your imported history from your recommendations?")) return;
     void run(
       () => parseResponse(discoveryClient["spotify-import"].$delete()),
-      "Spotify history removed.",
+      "Imported history removed.",
     );
   };
 
   return (
-    <SettingsPage title="Spotify" back="Listening">
+    <SettingsPage title="Imported history" back="Listening">
       <SettingsGroup title="History">
         <SettingsRow
           label="Data export"
@@ -391,15 +392,25 @@ function SpotifyDetail() {
               spotifyHistoryHelp(summary)
             ) : (
               <>
-                Choose your Spotify data export.{" "}
+                Get yours from{" "}
                 <a
                   href={SPOTIFY_PRIVACY_URL}
                   target="_blank"
                   rel="noreferrer"
                   className="settings-link"
                 >
-                  Request it
+                  Spotify
+                </a>{" "}
+                or{" "}
+                <a
+                  href="https://takeout.google.com/"
+                  target="_blank"
+                  rel="noreferrer"
+                  className="settings-link"
+                >
+                  Google Takeout
                 </a>
+                . Takeout exports need to be JSON, not HTML.
               </>
             )
           }
@@ -461,7 +472,7 @@ export function ListeningSection() {
   );
 
   if (provider) return <ServiceDetail provider={provider} />;
-  if (item === "spotify") return <SpotifyDetail />;
+  if (item === "spotify") return <ImportedHistoryDetail />;
   if (historyServer === "plex") return <PlexDetail />;
   if (historyServer) return <HistoryServerDetail provider={historyServer} />;
   if (item === "blocklist") return <BlocklistDetail />;
@@ -503,7 +514,7 @@ export function ListeningSection() {
         ))}
         <SettingsServiceRow
           to="listening/spotify"
-          name="Spotify"
+          name="Imported history"
           status={
             spotify === undefined
               ? null

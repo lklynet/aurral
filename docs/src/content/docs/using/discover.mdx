@@ -16,7 +16,7 @@ Each user gets their own recommendations. Aurral picks a set of seed artists for
 - Artists you marked **More like this**
 - Artists you starred, or whose albums and songs you starred, in Aurral or a Subsonic app
 - Your listening history in Aurral, from ListenBrainz or Koito, and from a Spotify import
-- Your imported [Spotify history](#spotify-history)
+- Your [imported history](#spotify-history)
 - A sample of your Library. Recently added artists are always in the sample, and the rest changes on every refresh.
 
 A new user has few or none of these, so Aurral fills the empty seed slots with artists from the current charts, mixed across genres. Discover looks full from the first visit. As you add music, give feedback, and listen, your own artists take those slots and the chart artists drop out. Picks that came from chart artists show their genre instead of "like".
@@ -131,7 +131,9 @@ Each user adds listening history in **Settings > Listening**. Enter a ListenBrai
 
 Import your Spotify history to give Discover and your Daily Mixes a head start. Request your data on Spotify's [privacy page](https://www.spotify.com/account/privacy/). **Account data** covers the last year and arrives within a few days. **Extended streaming history** covers every year and can take up to 30 days. Spotify emails you a zip file.
 
-In **Settings > Listening > Spotify**, select **Import** and choose the zip, or the JSON files inside it. Your browser reads the files and sends Aurral only how often you played each artist, the songs you liked, and the artists you follow. Plays shorter than 30 seconds, and podcasts, don't count. Recent plays count more than old ones.
+In **Settings > Listening > Imported history**, select **Import** and choose the zip, or the JSON files inside it. Your browser reads the files and sends Aurral only artist totals and first/last play dates. For Spotify, liked songs and followed artists also count; plays shorter than 30 seconds and podcasts don't. Recent plays count more than old ones.
+
+You can also import YouTube Music history from [Google Takeout](https://takeout.google.com/). Select **YouTube and YouTube Music**, include history, and change its format from the default HTML to **JSON**. Choose the Takeout zip or `watch-history.json`. Only explicit YouTube Music entries with an artist's **- Topic** label count; ordinary YouTube videos and unrecognized channels don't. Takeout does not provide played duration, likes, or follows for these entries.
 
 Aurral rebuilds your recommendations right after you import. Imported plays shape recommendations only. They don't appear in your history or Wrapped, and they aren't scrobbled. Select **Replace** to import a newer export, or **Remove** to stop using it.
 
