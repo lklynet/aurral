@@ -3,9 +3,12 @@ title: Discover
 description: Recommendations, trends, tags, releases, playlists, news, and shows.
 ---
 
+import { Image } from "astro:assets";
+import discoverShot from "../../../../../web/screenshots/discover.webp";
+
 Discover is Aurral's home page. It shows personal recommendations, trending artists, tags, recent and upcoming releases, playlists, artist news, and recently added artists. When an admin configures Ticketmaster, Discover also shows nearby events.
 
-![Aurral Discover page](../../../../../web/screenshots/discover.webp)
+<Image src={discoverShot} alt="Aurral Discover page" loading="eager" fetchpriority="high" />
 
 Aurral recommends artists that fit your taste but are not in your Library yet. It uses your Library, your listening history, and similar-artist data from Deezer and ListenBrainz.
 
