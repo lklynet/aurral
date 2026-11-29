@@ -1,0 +1,120 @@
+import { isRecord } from "./isRecord.ts";
+
+export const DESKTOP_ORIGIN = "aurral://app";
+
+export const DESKTOP_SERVER_PORT = 2875;
+
+export const DESKTOP_SERVER_ADDRESS = `http://127.0.0.1:${DESKTOP_SERVER_PORT}`;
+
+export const DESKTOP_API_FEATURE = "desktopApp";
+
+export type LocalServerState =
+  | { status: "off" }
+  | { status: "starting" }
+  | { status: "running"; networkAddress: string | null }
+  | { status: "failed"; reason: "portInUse" | "crashed"; detail: string };
+
+export type UpdateChannel = "stable" | "nightly";
+
+export type DesktopSettings = {
+  runServer: boolean;
+  shareOnNetwork: boolean;
+  openAtLogin: boolean;
+  updateChannel: UpdateChannel;
+};
+
+export type UpdateState =
+  | { status: "off" | "idle" | "checking" | "current" }
+  | { status: "failed"; version: string | null }
+  | { status: "available" | "ready"; version: string }
+  | { status: "downloading"; version: string; percent: number };
+
+export const DESKTOP_RELEASES = "https://github.com/lklynet/aurral/releases";
+
+export const desktopDownloadUrl = (channel: UpdateChannel) =>
+  `${DESKTOP_RELEASES}/${channel === "nightly" ? "tag/nightly" : "latest"}`;
+
+export type DesktopInfo = {
+  version: string;
+  dataDir: string;
+  libraryDir: string;
+  update: UpdateState;
+};
+
+export type ServerProbe = {
+  version: string;
+  authRequired: boolean;
+  onboardingRequired: boolean;
+  features: string[];
+};
+
+export const parseServerProbe = (body: unknown): ServerProbe | null => {
+  if (!isRecord(body) || typeof body.appVersion !== "string") return null;
+  const features: unknown[] =
+    isRecord(body.api) && Array.isArray(body.api.features) ? body.api.features : [];
+  return {
+    version: body.appVersion,
+    authRequired: body.authRequired === true,
+    onboardingRequired: body.onboardingRequired === true,
+    features: features.filter((feature) => typeof feature === "string"),
+  };
+};
+
+export type LocalRequest = {
+  url: string;
+  method: "GET" | "POST";
+  headers: Record<string, string>;
+  body: string | null;
+};
+
+export type LocalResponse = { status: number; contentType: string; body: string };
+
+export type SignInCallback = { code: string; state: string } | { error: string };
+
+export type MediaCommand = "toggle" | "next" | "previous";
+
+export type NowPlaying = { title: string; artist: string; playing: boolean } | null;
+
+export type DesktopInvoke = {
+  "app:info": () => DesktopInfo;
+  "update:check": () => void;
+  "update:download": (restartWhenReady: boolean) => void;
+  "update:install": () => void;
+  "server:state": () => LocalServerState;
+  "server:start": () => LocalServerState;
+  "server:stop": () => void;
+  "server:reveal": (target: "data" | "log") => void;
+  "server:probe": (address: string) => ServerProbe | null;
+  "server:request": (request: LocalRequest) => LocalResponse | null;
+  "settings:get": () => DesktopSettings;
+  "settings:update": (
+    patch: Partial<Pick<DesktopSettings, "shareOnNetwork" | "openAtLogin" | "updateChannel">>,
+  ) => DesktopSettings;
+  "signIn:begin": () => string;
+  "signIn:finish": (authorizeUrl: string) => SignInCallback;
+  "signIn:cancel": () => void;
+  "folder:choose": () => string | null;
+};
+
+export type DesktopSend = {
+  "nowPlaying:set": (nowPlaying: NowPlaying) => void;
+};
+
+export type DesktopEvents = {
+  "server:changed": LocalServerState;
+  "update:changed": UpdateState;
+  "media:command": MediaCommand;
+};
+
+export type AurralDesktop = {
+  platform: string;
+  invoke: <K extends keyof DesktopInvoke>(
+    channel: K,
+    ...args: Parameters<DesktopInvoke[K]>
+  ) => Promise<ReturnType<DesktopInvoke[K]>>;
+  send: <K extends keyof DesktopSend>(channel: K, ...args: Parameters<DesktopSend[K]>) => void;
+  on: <K extends keyof DesktopEvents>(
+    channel: K,
+    listener: (payload: DesktopEvents[K]) => void,
+  ) => () => void;
+};

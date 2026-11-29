@@ -20,7 +20,8 @@ import { clearLibraryFavoritesCache } from "../utils/api/endpoints/library.ts";
 import { setDateTimeFormat } from "../utils/dateTime.ts";
 import { queryClient } from "../queryClient.ts";
 import type { ReactNode } from "react";
-import { forgetActiveServer, HOSTED } from "../utils/server.ts";
+import { onThisComputer } from "../utils/desktop.ts";
+import { forgetActiveServer, HOSTED, updateActiveServer } from "../utils/server.ts";
 
 type AuthUser = {
   id?: number;
@@ -161,7 +162,9 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
   const logout = useCallback(async () => {
     if (HOSTED) {
       await logOut().catch(() => {});
-      return forgetActiveServer();
+      if (!onThisComputer) return forgetActiveServer();
+      updateActiveServer({ token: "", username: "" });
+      return window.location.reload();
     }
     const externalLogoutUrl = bootstrap?.oidcLogoutUrl || bootstrap?.proxyLogoutUrl;
     if (externalLogoutUrl) {

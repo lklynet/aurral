@@ -1,3 +1,4 @@
+import type { AurralDesktop } from "../../../lib/desktop.ts";
 import { isRecord } from "../../../lib/isRecord.ts";
 
 export function connectAddressFromHash(hash: string): string | null {
@@ -132,18 +133,30 @@ export function consumeHostedLoginNotice(address: string): string | null {
   return null;
 }
 
-export async function startConnectSignIn() {
+async function authorizeUrl(clientId: "hosted" | "desktop", redirectUri: string) {
   const codeVerifier = randomBase64Url(32);
-  const codeChallenge = await sha256Base64Url(codeVerifier);
   const state = randomBase64Url(16);
-  const redirectUri = connectRedirectUri();
   sessionStorage.setItem(PKCE_KEY, JSON.stringify({ codeVerifier, state, redirectUri }));
   const url = new URL(`${HUB_ORIGIN}/connect/authorize`);
-  url.searchParams.set("client_id", "hosted");
+  url.searchParams.set("client_id", clientId);
   url.searchParams.set("redirect_uri", redirectUri);
-  url.searchParams.set("code_challenge", codeChallenge);
+  url.searchParams.set("code_challenge", await sha256Base64Url(codeVerifier));
   url.searchParams.set("state", state);
-  window.location.assign(url.toString());
+  return url.toString();
+}
+
+export async function startConnectSignIn() {
+  window.location.assign(await authorizeUrl("hosted", connectRedirectUri()));
+}
+
+export async function signInWithDesktop(
+  bridge: AurralDesktop,
+): Promise<{ ok: true; session: ConnectSession } | { ok: false; cancelled: boolean }> {
+  const redirectUri = await bridge.invoke("signIn:begin");
+  const outcome = await bridge.invoke("signIn:finish", await authorizeUrl("desktop", redirectUri));
+  if ("error" in outcome) return { ok: false, cancelled: outcome.error === "cancelled" };
+  const result = await completeConnectCallback(outcome.code, outcome.state);
+  return result.ok ? result : { ok: false, cancelled: false };
 }
 
 export async function completeConnectCallback(

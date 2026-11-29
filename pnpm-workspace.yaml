@@ -5,6 +5,7 @@ packages:
   - hub
   - hosted
   - relay
+  - desktop
 
 engineStrict: true
 
@@ -13,6 +14,8 @@ overrides:
 
 allowBuilds:
   bcrypt: true
+  electron: false
+  electron-winstaller: false
   fsevents: true
   better-sqlite3: false
   esbuild: false

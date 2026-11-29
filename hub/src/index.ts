@@ -1,4 +1,5 @@
 import type { D1Database, RateLimit } from "@cloudflare/workers-types/index.ts";
+import { DESKTOP_ORIGIN } from "../../lib/desktop.ts";
 import { Hono, type Context } from "hono";
 import { deleteCookie, getCookie, setCookie } from "hono/cookie";
 import { csrf } from "hono/csrf";
@@ -559,7 +560,7 @@ const v1 = new Hono<Env>()
     const { appOrigin } = connectConfig(c.env);
     const origin = c.req.header("origin") ?? "";
     c.header("vary", "Origin");
-    if (origin === appOrigin) {
+    if (origin === appOrigin || origin === DESKTOP_ORIGIN) {
       c.header("access-control-allow-origin", origin);
       if (c.req.method === "OPTIONS") {
         c.header("access-control-allow-methods", "GET, POST, OPTIONS");

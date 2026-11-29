@@ -1,9 +1,14 @@
 import { useEffect, useRef, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { parseResponse } from "hono/client";
+import { desktopDownloadUrl } from "../../../lib/desktop.ts";
+import { releaseChannel, versionLabel } from "../../../lib/release-version.ts";
+import { DesktopUpdateButton } from "./DesktopUpdateButton";
 import { Download, ExternalLink } from "./icons";
 import TooltipButton from "./TooltipButton";
+import { useDesktopUpdate } from "../hooks/useDesktopUpdate.ts";
 import { updatesClient } from "../utils/api/clients/updates.ts";
+import { desktop, onThisComputer } from "../utils/desktop.ts";
 
 const UpdateIndicator = ({ visible = true }: { visible?: boolean }) => {
   const [menuOpen, setMenuOpen] = useState(false);
@@ -16,7 +21,22 @@ const UpdateIndicator = ({ visible = true }: { visible?: boolean }) => {
     refetchInterval: 15 * 60 * 1000,
     staleTime: 5 * 60 * 1000,
   });
-  const updateInfo = visible ? (data?.update ?? null) : null;
+  const serverUpdate = visible ? (data?.update ?? null) : null;
+  const app = useDesktopUpdate();
+  const appLatest = app && "version" in app.update ? app.update.version : null;
+  const appChannel = (appLatest && releaseChannel(appLatest)) || "stable";
+  const sameRelease = appLatest !== null && serverUpdate?.latest === versionLabel(appLatest);
+  const appUpdate =
+    app && appLatest
+      ? {
+          channel: appChannel,
+          current: versionLabel(app.version),
+          latest: versionLabel(appLatest),
+          url: sameRelease ? serverUpdate.url : desktopDownloadUrl(appChannel),
+          notes: sameRelease ? serverUpdate.notes : [],
+        }
+      : null;
+  const updateInfo = appUpdate ?? (onThisComputer ? null : serverUpdate);
 
   useEffect(() => {
     if (!menuOpen) return undefined;
@@ -80,11 +100,20 @@ const UpdateIndicator = ({ visible = true }: { visible?: boolean }) => {
           </div>
 
           <div className="app-update-indicator__actions">
+            {desktop && app && appUpdate ? (
+              <DesktopUpdateButton
+                bridge={desktop}
+                update={app.update}
+                channel={appChannel}
+                availableLabel={() => "Update and restart"}
+                restartWhenReady
+              />
+            ) : null}
             <a
               href={updateInfo.url}
               target="_blank"
               rel="noreferrer"
-              className="btn btn-primary btn-sm"
+              className={`btn btn-sm ${appUpdate ? "btn-secondary" : "btn-primary"}`}
             >
               View {updateInfo.channel === "nightly" ? "changes" : "release"}
               <ExternalLink aria-hidden="true" />

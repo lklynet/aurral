@@ -195,3 +195,13 @@ jobs:
       version: ${{ needs.prepare.outputs.version }}
       channel: stable
     secrets: inherit
+
+  desktop:
+    needs: [prepare, publish]
+    permissions:
+      contents: write
+    uses: ./.github/workflows/desktop.yml
+    with:
+      version: ${{ needs.prepare.outputs.version }}
+      tag: ${{ needs.prepare.outputs.tag }}
+    secrets: inherit

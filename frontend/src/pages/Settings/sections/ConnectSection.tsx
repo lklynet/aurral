@@ -11,10 +11,11 @@ import { useAuth } from "../../../contexts/AuthContext";
 import { useToast } from "../../../contexts/ToastContext";
 import { SettingsLink } from "../../../navigation/settingsRoute";
 import { queryKeys } from "../../../queryClient.ts";
+import { connectStatusQueryOptions } from "../../../queryOptions.ts";
 import { connectClient } from "../../../utils/api/clients/connect.ts";
 import { readApiError } from "../../../utils/api/errors.ts";
 import { HOSTED } from "../../../utils/server.ts";
-import { ConnectAddressRow } from "../components/ConnectAddressRow";
+import { AddressRow } from "../components/AddressRow";
 import { HubLinkStartRow } from "../components/HubLinkGroup";
 import { SettingsCommitInput, SettingsInput } from "../components/SettingsField";
 import {
@@ -57,12 +58,7 @@ const hostOfUrl = (url: string | null, slug: string | null, domain: string) => {
 };
 
 export function useConnectNeedsAttention({ enabled = true }: { enabled?: boolean } = {}) {
-  const query = useQuery({
-    queryKey: queryKeys.connectStatus,
-    queryFn: ({ signal }) => parseResponse(connectClient.$get({}, { init: { signal } })),
-    enabled,
-    staleTime: 60_000,
-  });
+  const query = useQuery({ ...connectStatusQueryOptions, enabled, staleTime: 60_000 });
   const data = query.data;
   return Boolean(
     data?.enabled &&
@@ -466,7 +462,9 @@ function ActiveConnect({
           />
         )}
 
-        {status.connectUrl ? <ConnectAddressRow connectUrl={status.connectUrl} /> : null}
+        {status.connectUrl ? (
+          <AddressRow label="Connect address" address={status.connectUrl} />
+        ) : null}
       </SettingsGroup>
 
       {status.state === "online" ? (
@@ -616,8 +614,7 @@ export function ConnectSection() {
   const queryClient = useQueryClient();
   const hubLink = useHubLink();
   const statusQuery = useQuery({
-    queryKey: queryKeys.connectStatus,
-    queryFn: ({ signal }) => parseResponse(connectClient.$get({}, { init: { signal } })),
+    ...connectStatusQueryOptions,
     refetchInterval: (query) =>
       query.state.data?.enabled && RETRYING_STATES.has(query.state.data.state)
         ? STATUS_POLL_MS

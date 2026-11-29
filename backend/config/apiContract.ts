@@ -1,3 +1,5 @@
+import { DESKTOP_API_FEATURE } from "../../lib/desktop.ts";
+
 export const API_CONTRACT: { version: number; features: string[] } = {
   version: 2,
   features: [
@@ -20,5 +22,6 @@ export const API_CONTRACT: { version: number; features: string[] } = {
     "streamFlac",
     "activityActions",
     "friendLibraries",
+    DESKTOP_API_FEATURE,
   ],
 };

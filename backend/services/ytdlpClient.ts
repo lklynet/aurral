@@ -85,12 +85,13 @@ function isEnabledFor(config: YtdlpSettings | null = null) {
 }
 
 function resolveBinaryExists(binary: string) {
+  const names = process.platform === "win32" ? [binary, `${binary}.exe`] : [binary];
   const candidates = path.isAbsolute(binary)
     ? [binary]
     : String(process.env.PATH || "")
         .split(path.delimiter)
         .filter(Boolean)
-        .map((dir) => path.join(dir, binary));
+        .flatMap((dir) => names.map((name) => path.join(dir, name)));
   return candidates.some((candidate) => {
     try {
       fs.accessSync(candidate, fs.constants.X_OK);
@@ -101,12 +102,7 @@ function resolveBinaryExists(binary: string) {
   });
 }
 
-export function buildYtdlpInvocationArgs(
-  args: string[],
-  { nodeAvailable = resolveBinaryExists("node") }: { nodeAvailable?: boolean } = {},
-) {
-  return [...(nodeAvailable ? ["--no-js-runtimes", "--js-runtimes", "node"] : []), ...args];
-}
+const JS_RUNTIME_ARGS = ["--no-js-runtimes", "--js-runtimes", `node:${process.execPath}`];
 
 function isConfiguredFor(config: YtdlpSettings | null = null) {
   return isEnabledFor(config) && resolveBinaryExists(getBinaryPath());
@@ -167,7 +163,7 @@ async function spawnWithCookies(source: string, args: string[], options: RunOpti
 function spawnYtdlp(args: string[], { timeoutMs = 120000, cwd, signal }: RunOptions = {}) {
   return new Promise<{ stdout: string; stderr: string }>((resolve, reject) => {
     const isolatedProcessGroup = process.platform !== "win32";
-    const child = spawn(getBinaryPath(), buildYtdlpInvocationArgs(args), {
+    const child = spawn(getBinaryPath(), [...JS_RUNTIME_ARGS, ...args], {
       cwd,
       env: process.env,
       stdio: ["ignore", "pipe", "pipe"],

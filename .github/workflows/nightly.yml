@@ -14,7 +14,9 @@ on:
       - ".nvmrc"
       - "Dockerfile"
       - ".dockerignore"
+      - "desktop/**"
       - ".github/workflows/nightly.yml"
+      - ".github/workflows/desktop.yml"
   workflow_dispatch:
 
 permissions:
@@ -24,16 +26,44 @@ concurrency:
   group: nightly
   cancel-in-progress: true
 
+env:
+  IMAGE: ghcr.io/${{ github.repository }}:nightly
+  IMAGE_INPUTS: backend frontend lib docs/package.json package.json pnpm-lock.yaml pnpm-workspace.yaml .nvmrc Dockerfile .dockerignore .github/workflows/nightly.yml
+
 jobs:
-  publish:
+  plan:
     if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      version: ${{ steps.plan.outputs.version }}
+      image: ${{ steps.plan.outputs.image }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - id: plan
+        name: Rebuild the image only when its inputs changed since the published one
+        run: |
+          echo "version=nightly.${GITHUB_RUN_NUMBER}+${GITHUB_SHA:0:7}" >> "${GITHUB_OUTPUT}"
+          published=$(docker buildx imagetools inspect "${IMAGE}" --format '{{ index .Image.Config.Labels "org.opencontainers.image.revision" }}' || true)
+          if [ "${GITHUB_EVENT_NAME}" = push ] && [ -n "${published}" ] \
+            && git fetch --depth=1 origin "${published}" \
+            && git diff --quiet "${published}" "${GITHUB_SHA}" -- ${IMAGE_INPUTS}; then
+            echo "image=false" >> "${GITHUB_OUTPUT}"
+          else
+            echo "image=true" >> "${GITHUB_OUTPUT}"
+          fi
+
+  publish:
+    needs: plan
+    if: needs.plan.outputs.image == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 30
     permissions:
       contents: read
       packages: write
-    outputs:
-      version: ${{ steps.version.outputs.value }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -42,13 +72,10 @@ jobs:
       - name: Require current image inputs
         run: |
           git fetch --depth=1 origin main
-          if ! git diff --quiet "${GITHUB_SHA}" FETCH_HEAD -- backend frontend lib docs/package.json package.json pnpm-lock.yaml pnpm-workspace.yaml .nvmrc Dockerfile .dockerignore .github/workflows/nightly.yml; then
+          if ! git diff --quiet "${GITHUB_SHA}" FETCH_HEAD -- ${IMAGE_INPUTS}; then
             echo "A newer commit on main changes the image; its nightly replaces this one."
             exit 1
           fi
-
-      - id: version
-        run: echo "value=nightly.${GITHUB_RUN_NUMBER}+${GITHUB_SHA:0:7}" >> "${GITHUB_OUTPUT}"
 
       - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4
 
@@ -64,19 +91,31 @@ jobs:
           push: true
           provenance: mode=max
           sbom: true
-          tags: ghcr.io/${{ github.repository }}:nightly
+          tags: ${{ env.IMAGE }}
+          labels: org.opencontainers.image.revision=${{ github.sha }}
           platforms: linux/amd64
           build-args: |
-            APP_VERSION=${{ steps.version.outputs.value }}
+            APP_VERSION=${{ needs.plan.outputs.version }}
             GITHUB_REPO=${{ github.repository }}
             RELEASE_CHANNEL=nightly
           cache-from: type=gha
           cache-to: type=gha,mode=max
 
   hosted:
-    needs: publish
+    needs: [plan, publish]
     uses: ./.github/workflows/hosted.yml
     with:
-      version: ${{ needs.publish.outputs.version }}
+      version: ${{ needs.plan.outputs.version }}
       channel: nightly
+    secrets: inherit
+
+  desktop:
+    needs: [plan, publish]
+    if: ${{ !cancelled() && needs.plan.result == 'success' && needs.publish.result != 'failure' }}
+    permissions:
+      contents: write
+    uses: ./.github/workflows/desktop.yml
+    with:
+      version: ${{ needs.plan.outputs.version }}
+      tag: nightly
     secrets: inherit

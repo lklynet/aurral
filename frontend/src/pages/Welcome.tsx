@@ -4,7 +4,12 @@ import { useQuery } from "@tanstack/react-query";
 import { useAuth } from "../contexts/AuthContext";
 import { useDocumentTitle } from "../hooks/useDocumentTitle";
 import { useSiteLogo } from "../hooks/useSiteLogo";
-import { listeningHistoryQueryOptions, spotifyHistoryQueryOptions } from "../queryOptions.ts";
+import {
+  connectStatusQueryOptions,
+  listeningHistoryQueryOptions,
+  spotifyHistoryQueryOptions,
+} from "../queryOptions.ts";
+import { onThisComputer } from "../utils/desktop.ts";
 import { SettingsServiceRow } from "./Settings/SettingsLayout";
 import { readSettingsPath } from "../navigation/settingsRoute";
 import { configuredStatus } from "./Settings/utils/serviceStatus";
@@ -18,6 +23,30 @@ import { OnboardingStep, OnboardingStepHeader, ONBOARDING_STEP_COUNT } from "./o
 import "./Settings/settings.css";
 
 const SettingsModal = lazy(() => import("./Settings/SettingsModal"));
+
+function AwayFromHome() {
+  const { data } = useQuery(connectStatusQueryOptions);
+  return (
+    <section className="onboarding-section" aria-label="Away from home">
+      <h3 className="onboarding-section__title">Away from home</h3>
+      <div className="settings-card">
+        <div className="onboarding-pitch">
+          <p>
+            Play your music on your phone anywhere, with no router setup. Aurral Connect gives this
+            computer an address like <code>home.aurral.dev</code>. It works while Aurral is running
+            and this computer is awake.
+          </p>
+          <p>14 days free, no card. Then $5/month or $50/year for up to 3 servers.</p>
+        </div>
+        <SettingsServiceRow
+          to="connect"
+          name="Aurral Connect"
+          status={data ? configuredStatus(data.enabled) : null}
+        />
+      </div>
+    </section>
+  );
+}
 
 function HistoryServerRows() {
   const { data } = useHistoryServers();
@@ -34,11 +63,13 @@ function HistoryServerRows() {
 }
 
 export default function Welcome() {
-  useDocumentTitle("Listening history");
+  const { user, hasPermission } = useAuth();
+  const awayFromHome = onThisComputer && hasPermission("accessSettings");
+  const title = awayFromHome ? "Finish setup" : "Listening history";
+  useDocumentTitle(title);
   const logo = useSiteLogo();
   const navigate = useNavigate();
   const location = useLocation();
-  const { user, hasPermission } = useAuth();
   const { data: history } = useQuery(listeningHistoryQueryOptions(user?.id));
   const { data: spotify } = useQuery(spotifyHistoryQueryOptions(user?.id));
 
@@ -64,7 +95,8 @@ export default function Welcome() {
             </div>
           </div>
           <OnboardingStep>
-            <OnboardingStepHeader title="Listening history" />
+            <OnboardingStepHeader title={title} />
+            {awayFromHome ? <AwayFromHome /> : null}
             <section className="onboarding-section" aria-label="Listening history">
               <h3 className="onboarding-section__title">Listening history</h3>
               <div className="settings-card">

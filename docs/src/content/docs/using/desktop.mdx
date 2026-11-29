@@ -1,0 +1,36 @@
+---
+title: Aurral Desktop
+description: Run Aurral on your computer, or use it as an app for a server you already have.
+---
+
+Aurral Desktop is the Aurral app for macOS on Apple silicon, Windows, and Linux. It can run a whole Aurral server on your computer, so there's nothing else to install, or it can open a server you already run somewhere else. Download it from the [latest release](https://github.com/lklynet/aurral/releases/latest).
+
+The app isn't signed by Apple or Microsoft yet. On macOS, if it won't open the first time, go to **System Settings > Privacy & Security** and click **Open Anyway**. On Windows, click **More info > Run anyway**.
+
+## Start
+
+The first time it opens, pick one:
+
+- **Run Aurral on this computer.** Starts Aurral here and walks you through creating your account and picking a Library folder. Your music goes in an Aurral folder in your home folder unless you pick another one.
+- **Sign in with aurral.org.** Signs in with your [aurral.org account](/using/accounts/) in your browser, then lists the servers you've linked with [Aurral Connect](/using/connect/).
+- **Enter a server address.** Any address this computer can reach works, including `http://` addresses on your home network and Tailscale.
+
+Add more servers, or switch between them, from the user menu.
+
+## Running Aurral on this computer
+
+Closing the window keeps Aurral running in the tray, or the menu bar on macOS, so other devices can keep listening. Quitting Aurral stops it.
+
+At first only this computer can reach it. To use it from your phone, a browser, or a Subsonic app on the same network, turn on **Settings > Desktop > Share on your network** and use the address it shows. To listen away from home, set up [Aurral Connect](/using/connect/). Aurral Connect only works while Aurral is running and this computer is awake.
+
+**Settings > Desktop** also turns on opening at login and stopping the server. Turning the server off removes it from your server list. Your Library and account stay on disk, and they come back when you turn it on again.
+
+## Other servers
+
+Aurral Desktop needs a server running a recent Aurral. If it says the server is too old, update the server, or open it in your browser. A server behind a sign-in proxy like Authelia or Authentik doesn't work in the app.
+
+## Updates
+
+Aurral Desktop checks for updates but only downloads one when you say so, from **Settings > Desktop**, or from the download icon in the top bar. Updating the app also updates the server on this computer.
+
+Pick **Stable** or **Nightly** under **Settings > Desktop > Channel**. Nightly gets every change as it lands, bugs included. Switching back to Stable doesn't roll the app back, because an older server can't safely open data a newer one changed. You move to Stable at its next release.

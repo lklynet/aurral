@@ -527,6 +527,12 @@ test("PKCE client flow, CORS, server discovery, household cap, and relay status 
   });
   assert.equal(preflight.status, 204);
   assert.equal(preflight.headers.get("access-control-allow-origin"), APP_ORIGIN);
+  const desktopPreflight = await api("/v1/connect/servers", {
+    method: "OPTIONS",
+    headers: { origin: "aurral://app" },
+  });
+  assert.equal(desktopPreflight.status, 204);
+  assert.equal(desktopPreflight.headers.get("access-control-allow-origin"), "aurral://app");
 
   const verifier = "v".repeat(64);
   const challenge = await sha256Base64Url(verifier);

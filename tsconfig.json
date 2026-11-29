@@ -29,6 +29,8 @@
     "hub",
     "hosted",
     "relay",
+    "desktop/src",
+    "desktop/scripts",
     "*.config.ts"
   ],
   "exclude": ["**/node_modules", "**/dist", "backend/data*"]

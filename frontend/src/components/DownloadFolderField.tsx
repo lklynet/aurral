@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { parseResponse } from "hono/client";
 import { filesystemClient } from "../utils/api/clients/filesystem.ts";
+import { desktop, onThisComputer } from "../utils/desktop.ts";
 import DownloadFolderPickerModal from "./DownloadFolderPickerModal";
 
 import { Folder } from "./icons";
@@ -71,6 +72,13 @@ export default function DownloadFolderField({
     onChange?.(trimmed);
   };
 
+  const browse = () => {
+    if (!desktop || !onThisComputer) return setShowPicker(true);
+    void desktop.invoke("folder:choose").then((path) => {
+      if (path) commitDraft(path);
+    });
+  };
+
   return (
     <>
       <div className="download-folder-field">
@@ -96,7 +104,7 @@ export default function DownloadFolderField({
             <button
               type="button"
               className="download-folder-field__folder-btn"
-              onClick={() => setShowPicker(true)}
+              onClick={browse}
               disabled={disabled}
               aria-label="Browse folders"
             >

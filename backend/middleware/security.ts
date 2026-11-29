@@ -1,13 +1,15 @@
 import type { Context } from "hono";
 import { createMiddleware } from "hono/factory";
 import type { AppEnv } from "./requestUser.ts";
+import { DESKTOP_ORIGIN } from "../../lib/desktop.ts";
 
 const isPublic = (c: Context<AppEnv>) => {
   const { method, path } = c.req;
   return (
     path === "/rest" ||
     path.startsWith("/rest/") ||
-    ((method === "GET" || method === "HEAD") && path.startsWith("/api/image-proxy/"))
+    ((method === "GET" || method === "HEAD") &&
+      (path.startsWith("/api/image-proxy/") || path.startsWith("/api/deezer/preview/")))
   );
 };
 
@@ -24,7 +26,8 @@ const allowedOrigins = new Set(
 );
 
 const isAllowed = (origin: string, path: string) =>
-  allowedOrigins.has(origin) || (origin === appOrigin && path.startsWith("/api/"));
+  allowedOrigins.has(origin) ||
+  ((origin === appOrigin || origin === DESKTOP_ORIGIN) && path.startsWith("/api/"));
 
 export const corsHeaders = createMiddleware<AppEnv>(async (c, next) => {
   const publicRoute = isPublic(c);

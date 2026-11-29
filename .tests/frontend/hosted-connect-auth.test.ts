@@ -8,8 +8,11 @@ import {
   fetchConnectServers,
   readConnectSession,
   setHostedLoginNotice,
+  signInWithDesktop,
   writeConnectSession,
 } from "../../frontend/src/hosted/connectAuth.ts";
+import { isRecord } from "../../lib/isRecord.ts";
+import { fakeDesktop } from "../helpers/fakeDesktop.ts";
 
 class MemoryStorage {
   private map = new Map<string, string>();
@@ -117,6 +120,41 @@ test("completeConnectCallback rejects mismatched state and stores valid sessions
   const ok = await completeConnectCallback("code-1", "expected-state");
   assert.equal(ok.ok, true);
   assert.equal(readConnectSession()?.token, "client-tok");
+});
+
+test("desktop sign-in sends aurral.org back to the app's loopback callback and keeps the session", async () => {
+  const redirectUri = "http://127.0.0.1:53111/connect/callback";
+  let authorizeUrl = "";
+  const { bridge } = fakeDesktop({
+    "signIn:begin": () => redirectUri,
+    "signIn:finish": (url) => {
+      authorizeUrl = url;
+      return { code: "code-1", state: new URL(url).searchParams.get("state") ?? "" };
+    },
+  });
+  let tokenRequest: unknown = null;
+  globalThis.fetch = async (_input, init) => {
+    tokenRequest = JSON.parse(String(init?.body));
+    return new Response(JSON.stringify({ token: "client-tok", expiresAt: Date.now() + 60_000 }), {
+      status: 200,
+      headers: { "content-type": "application/json" },
+    });
+  };
+
+  assert.equal((await signInWithDesktop(bridge)).ok, true);
+  const params = new URL(authorizeUrl).searchParams;
+  assert.equal(params.get("client_id"), "desktop");
+  assert.equal(params.get("redirect_uri"), redirectUri);
+  assert.ok(isRecord(tokenRequest));
+  assert.equal(tokenRequest.code, "code-1");
+  assert.equal(tokenRequest.redirectUri, redirectUri);
+  assert.equal(readConnectSession()?.token, "client-tok");
+
+  const cancelled = fakeDesktop({
+    "signIn:begin": () => redirectUri,
+    "signIn:finish": () => ({ error: "cancelled" }),
+  });
+  assert.deepEqual(await signInWithDesktop(cancelled.bridge), { ok: false, cancelled: true });
 });
 
 test("fetchConnectServers clears expired session on 401 and exchangeServerSession maps server refusals", async () => {

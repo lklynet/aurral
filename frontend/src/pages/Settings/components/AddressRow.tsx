@@ -5,12 +5,20 @@ import { useToast } from "../../../contexts/ToastContext";
 import { copyText } from "../../../utils/shareLink.ts";
 import { SettingsRow } from "../SettingsLayout";
 
-export function ConnectAddressRow({ connectUrl, help }: { connectUrl: string; help?: string }) {
+export function AddressRow({
+  label,
+  address,
+  help,
+}: {
+  label: string;
+  address: string;
+  help?: string;
+}) {
   const { showError } = useToast();
   const [copied, setCopied] = useState(false);
 
   const copy = async () => {
-    if (!(await copyText(connectUrl))) {
+    if (!(await copyText(address))) {
       showError("Couldn't copy the address.");
       return;
     }
@@ -19,10 +27,10 @@ export function ConnectAddressRow({ connectUrl, help }: { connectUrl: string; he
   };
 
   return (
-    <SettingsRow label="Connect address" help={help} stack>
-      <code className="settings-code">{connectUrl}</code>
+    <SettingsRow label={label} help={help} stack>
+      <code className="settings-code">{address}</code>
       <TooltipButton
-        label={copied ? "Copied" : "Copy Connect address"}
+        label={copied ? "Copied" : "Copy address"}
         className="btn btn-ghost btn-icon btn-sm"
         onClick={copy}
       >

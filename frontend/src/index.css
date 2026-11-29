@@ -2098,6 +2098,84 @@ textarea:disabled {
   font-weight: 600;
 }
 
+.sidebar-history {
+  position: relative;
+  z-index: var(--aurral-z-raised);
+  display: flex;
+  gap: 0.125rem;
+}
+
+.sidebar-history .app-nav-toggle:disabled {
+  background: transparent;
+  color: var(--aurral-text-subtle);
+  opacity: 0.5;
+}
+
+:root[data-desktop] {
+  --desktop-controls-start: 0rem;
+  --desktop-controls-end: calc(100vw - env(titlebar-area-x, 0px) - env(titlebar-area-width, 100vw));
+}
+
+:root[data-desktop="darwin"] {
+  --desktop-controls-start: 4.25rem;
+}
+
+:root[data-desktop] .app-shell {
+  --sidebar-brand-width: calc(15rem + var(--desktop-controls-start));
+}
+
+:root[data-desktop] .sidebar-brand {
+  padding-inline-start: calc(0.75rem + var(--desktop-controls-start));
+}
+
+:root[data-desktop] .app-topbar {
+  padding-inline-end: calc(0.25rem + var(--desktop-controls-end));
+}
+
+@media (max-width: 767px) {
+  :root[data-desktop] .app-topbar {
+    padding-inline-start: calc(0.25rem + var(--desktop-controls-start));
+  }
+}
+
+@media (min-width: 768px) {
+  :root[data-desktop] .app-shell .app-topbar {
+    margin-inline-start: max(
+      0rem,
+      calc(var(--sidebar-brand-width) - var(--sidebar-width) - 0.5rem)
+    );
+    padding-inline-start: 0.5rem;
+    transition: margin-inline-start var(--aurral-duration-slow) var(--aurral-ease-standard);
+  }
+}
+
+:root[data-desktop]
+  :is(.artist-modal-backdrop, .playlist-modal-backdrop, .settings-dialog-backdrop) {
+  padding-top: 4rem;
+}
+
+:root[data-desktop] .settings-dialog-backdrop > .settings-dialog {
+  height: 100%;
+}
+
+:root[data-desktop] .now-playing {
+  top: 4rem;
+}
+
+:root[data-desktop] .fullscreen-player__corner {
+  right: calc(1rem + var(--desktop-controls-end));
+}
+
+:root[data-desktop] :is(.sidebar-brand, .app-topbar, .login-page, .onboarding-page) {
+  -webkit-app-region: drag;
+}
+
+:root[data-desktop] :is(.sidebar-brand, .app-topbar) :is(a, button, input, label, .global-search),
+:root[data-desktop]
+  :is(.login-card, .onboarding-card-shell, [role="dialog"], [role="menu"], [role="listbox"]) {
+  -webkit-app-region: no-drag;
+}
+
 .sidebar-body {
   position: relative;
   z-index: var(--aurral-z-raised);
@@ -2745,7 +2823,9 @@ textarea:disabled {
   right: 0;
   top: calc(100% + 0.5rem);
   z-index: var(--aurral-z-popover);
+  width: max-content;
   min-width: 11.5rem;
+  max-width: min(18rem, calc(100vw - 1rem));
   overflow: hidden;
 }
 
@@ -2821,6 +2901,23 @@ textarea:disabled {
   height: 1px;
   margin: 0.25rem 0.5rem;
   background: var(--aurral-border);
+}
+
+.server-menu-row {
+  display: flex;
+  align-items: center;
+  gap: 0.25rem;
+}
+
+.server-menu-row > [role="menuitemradio"] {
+  flex: 1;
+  min-width: 0;
+}
+
+.server-menu-row__remove {
+  flex-shrink: 0;
+  margin-inline-end: 0.375rem;
+  color: var(--aurral-text-subtle);
 }
 
 .server-menu-item {
@@ -12497,6 +12594,23 @@ button.playlist-detail__cover {
   gap: 0.5rem;
 }
 
+.onboarding-pitch {
+  display: grid;
+  gap: 0.5rem;
+  color: var(--aurral-text-muted);
+  font-size: var(--aurral-font-sm);
+  line-height: 1.45;
+}
+
+.onboarding-pitch p {
+  margin: 0;
+}
+
+.onboarding-pitch code {
+  color: var(--aurral-text);
+  font-family: var(--font-mono);
+}
+
 .onboarding-section__title {
   margin: 0;
   color: var(--aurral-text-muted);
@@ -15607,6 +15721,11 @@ button.section-show-all {
   font-size: var(--aurral-font-xs);
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+.hosted-server-row__detail {
+  color: var(--aurral-text-subtle);
+  font-size: var(--aurral-font-xs);
 }
 
 .hosted-server-row__meta {

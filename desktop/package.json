@@ -1,0 +1,26 @@
+{
+  "name": "aurral-desktop",
+  "version": "0.0.0",
+  "private": true,
+  "description": "Aurral for macOS, Windows, and Linux.",
+  "homepage": "https://aurral.org",
+  "license": "MIT",
+  "author": "Aurral",
+  "type": "module",
+  "main": "dist/main.cjs",
+  "scripts": {
+    "build": "pnpm run build:main && pnpm --filter aurral-frontend run build:hosted",
+    "build:main": "vp pack src/main.ts src/preload.ts --no-config -f cjs --platform node --target node22 -d dist --deps.neverBundle electron --deps.neverBundle electron-updater --logLevel warn",
+    "start": "node node_modules/electron/install.js && pnpm run build && electron .",
+    "dist": "node scripts/dist.ts"
+  },
+  "dependencies": {
+    "electron-updater": "6.8.11"
+  },
+  "devDependencies": {
+    "electron": "45.3.1",
+    "electron-builder": "26.18.0"
+  },
+  "desktopName": "aurral.desktop",
+  "productName": "Aurral"
+}

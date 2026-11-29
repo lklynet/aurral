@@ -1,0 +1,182 @@
+import { spawn, type ChildProcess } from "node:child_process";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import type { LocalServerState } from "../../lib/desktop.ts";
+
+export type ServerLayout = {
+  root: string;
+  node: string;
+  binDir: string | null;
+};
+
+type Options = {
+  layout: ServerLayout;
+  dataDir: string;
+  logFile: string;
+  port: number;
+  version: string | null;
+  compileCache: string | null;
+  onChange: (state: LocalServerState) => void;
+};
+
+const READY_TIMEOUT_MS = 3 * 60_000;
+const STOP_TIMEOUT_MS = 10_000;
+const MAX_RESTART_DELAY_MS = 10_000;
+const STARTUP_ATTEMPTS = 3;
+const OUTPUT_TAIL_CHARS = 4_000;
+const MAX_LOG_BYTES = 10 * 1024 * 1024;
+
+export const networkAddress = (port: number) => {
+  const candidates = Object.values(os.networkInterfaces())
+    .flat()
+    .filter((entry) => entry && entry.family === "IPv4" && !entry.internal);
+  const isPrivate = (ip: string) =>
+    ip.startsWith("192.168.") || ip.startsWith("10.") || /^172\.(1[6-9]|2\d|3[01])\./.test(ip);
+  const pick = candidates.find((entry) => entry && isPrivate(entry.address)) ?? candidates[0];
+  return pick ? `http://${pick.address}:${port}` : null;
+};
+
+const openLog = (file: string) => {
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  const size = fs.statSync(file, { throwIfNoEntry: false })?.size ?? 0;
+  return fs.createWriteStream(file, { flags: size > MAX_LOG_BYTES ? "w" : "a" });
+};
+
+const waitUntilReady = async (port: number, child: ChildProcess) => {
+  const deadline = Date.now() + READY_TIMEOUT_MS;
+  while (Date.now() < deadline && child.exitCode === null && child.signalCode === null) {
+    const ok = await fetch(`http://127.0.0.1:${port}/api/health/live`, {
+      signal: AbortSignal.timeout(1_000),
+    })
+      .then((response) => response.ok)
+      .catch(() => false);
+    if (ok) return true;
+    await new Promise((resolve) => setTimeout(resolve, 100));
+  }
+  return false;
+};
+
+export function createLocalServer(options: Options) {
+  let state: LocalServerState = { status: "off" };
+  let child: ChildProcess | null = null;
+  let shareOnNetwork = false;
+  let stopping = false;
+  let restartTimer: NodeJS.Timeout | null = null;
+
+  const setState = (next: LocalServerState) => {
+    state = next;
+    options.onChange(next);
+  };
+
+  const launch = async (attempt: number): Promise<void> => {
+    const { layout } = options;
+    const log = openLog(options.logFile);
+    let tail = "";
+    const capture = (chunk: Buffer) => {
+      log.write(chunk);
+      tail = (tail + chunk.toString()).slice(-OUTPUT_TAIL_CHARS);
+    };
+    const pathEnv = [layout.binDir, process.env.PATH].filter(Boolean).join(path.delimiter);
+    const server = spawn(layout.node, ["--max-semi-space-size=4", "backend/server.ts"], {
+      cwd: layout.root,
+      env: {
+        ...process.env,
+        PATH: pathEnv,
+        PORT: String(options.port),
+        AURRAL_HOST: shareOnNetwork ? "0.0.0.0" : "127.0.0.1",
+        AURRAL_DATA_DIR: options.dataDir,
+        ELECTRON_RUN_AS_NODE: "1",
+        ...(options.version && { APP_VERSION: options.version }),
+        ...(options.compileCache && { NODE_COMPILE_CACHE: options.compileCache }),
+      },
+      stdio: ["ignore", "pipe", "pipe", "ipc"],
+      windowsHide: true,
+    });
+    child = server;
+    server.stdout?.on("data", capture);
+    server.stderr?.on("data", capture);
+    server.once("close", () => log.end());
+    const exited = new Promise<false>((resolve) => {
+      server.once("exit", () => resolve(false));
+      server.on("error", (error) => {
+        capture(Buffer.from(`${error.message}\n`));
+        if (server.pid === undefined) resolve(false);
+      });
+    });
+    const ready = await Promise.race([waitUntilReady(options.port, server), exited]);
+    if (child !== server || stopping) return;
+
+    if (ready) {
+      setState({
+        status: "running",
+        networkAddress: shareOnNetwork ? networkAddress(options.port) : null,
+      });
+      server.once("exit", () => {
+        if (child !== server || stopping) return;
+        child = null;
+        setState({ status: "starting" });
+        scheduleRestart(0);
+      });
+      return;
+    }
+
+    server.kill();
+    child = null;
+    if (/already in use/i.test(tail)) {
+      return setState({ status: "failed", reason: "portInUse", detail: tail.trim() });
+    }
+    if (attempt + 1 >= STARTUP_ATTEMPTS) {
+      return setState({ status: "failed", reason: "crashed", detail: tail.trim() });
+    }
+    scheduleRestart(attempt + 1);
+  };
+
+  const scheduleRestart = (attempt: number) => {
+    const delay = Math.min(500 * 2 ** attempt, MAX_RESTART_DELAY_MS);
+    restartTimer = setTimeout(() => {
+      restartTimer = null;
+      void launch(attempt);
+    }, delay);
+  };
+
+  const stop = async () => {
+    if (restartTimer) clearTimeout(restartTimer);
+    restartTimer = null;
+    const server = child;
+    child = null;
+    if (!server || server.exitCode !== null || server.signalCode !== null) {
+      setState({ status: "off" });
+      return;
+    }
+    stopping = true;
+    const exited = new Promise((resolve) => server.once("exit", resolve));
+    if (server.connected) server.disconnect();
+    else server.kill();
+    const timeout = new Promise((resolve) => setTimeout(resolve, STOP_TIMEOUT_MS, "timeout"));
+    if ((await Promise.race([exited, timeout])) === "timeout") {
+      server.kill("SIGKILL");
+      await exited;
+    }
+    stopping = false;
+    setState({ status: "off" });
+  };
+
+  return {
+    state: () => state,
+    start: (share: boolean) => {
+      if (state.status === "running" || state.status === "starting") return state;
+      shareOnNetwork = share;
+      setState({ status: "starting" });
+      void launch(0);
+      return state;
+    },
+    restart: async (share: boolean) => {
+      await stop();
+      shareOnNetwork = share;
+      setState({ status: "starting" });
+      void launch(0);
+    },
+    stop,
+  };
+}

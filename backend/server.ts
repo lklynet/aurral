@@ -72,7 +72,7 @@ const stopPlaylistStatusBroadcasts = startPlaylistStatusBroadcasts();
 
 let shuttingDown = false;
 
-const gracefulShutdown = async (signal: NodeJS.Signals) => {
+const gracefulShutdown = async (signal: NodeJS.Signals | "disconnect") => {
   if (shuttingDown) return;
   shuttingDown = true;
   logger.info("system", `Received ${signal}, shutting down...`);
@@ -97,6 +97,9 @@ process.once("SIGTERM", () => {
 process.once("SIGINT", () => {
   void gracefulShutdown("SIGINT");
 });
+process.once("disconnect", () => {
+  void gracefulShutdown("disconnect");
+});
 
 try {
   const moved = movePlaylistFiles();
@@ -107,7 +110,7 @@ try {
   });
 }
 
-httpServer.listen(PORT, async () => {
+httpServer.listen({ port: Number(PORT), host: process.env.AURRAL_HOST || undefined }, async () => {
   logger.info("system", `Server running on port ${PORT}`);
   warnAboutConfigDeprecations();
   syncSchedules();

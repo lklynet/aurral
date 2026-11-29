@@ -8,7 +8,7 @@ import { readApiError } from "../../../utils/api/errors.ts";
 import { formatRelativeTime, formatTime } from "../../../utils/dateTime.ts";
 import { HOSTED, serverUrl } from "../../../utils/server.ts";
 import { SettingsGroup, SettingsRow } from "../SettingsLayout";
-import { ConnectAddressRow } from "./ConnectAddressRow";
+import { AddressRow } from "./AddressRow";
 
 const HTTPS_DOCS = "https://docs.aurral.org/using/music-aurral-org/";
 
@@ -108,8 +108,9 @@ export function DevicesGroup({ userId }: { userId: number }) {
         </SettingsRow>
       ) : null}
       {connectUrl ? (
-        <ConnectAddressRow
-          connectUrl={connectUrl}
+        <AddressRow
+          label="Connect address"
+          address={connectUrl}
           help="For Subsonic apps away from home, with your username and password."
         />
       ) : null}

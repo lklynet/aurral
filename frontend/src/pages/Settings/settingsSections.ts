@@ -7,6 +7,7 @@ import {
   Eye,
   Globe,
   Headphones,
+  Laptop,
   Library,
   Link,
   Monitor,
@@ -20,6 +21,7 @@ export const SETTINGS_SECTIONS = [
   { id: "profile", label: "Profile", icon: User, group: "account" },
   { id: "listening", label: "Listening", icon: Headphones, group: "account" },
   { id: "appearance", label: "Appearance", icon: Monitor, group: "account" },
+  { id: "desktop", label: "Desktop", icon: Laptop, group: "account", desktopOnly: true },
   { id: "shared-links", label: "Shared links", icon: Link, group: "account" },
   { id: "general", label: "General", icon: SlidersHorizontal, group: "server" },
   { id: "connect", label: "Aurral Connect", icon: Globe, group: "server" },
@@ -43,17 +45,24 @@ export const SETTINGS_GROUPS: readonly { id: SettingsGroupId; label: string }[] 
   { id: "server", label: "Server" },
 ];
 
-export const visibleSettingsSections = (canManageServer: boolean) =>
+const sectionAllowed = (section: SettingsSection, canManageServer: boolean, desktop: boolean) =>
+  (section.group === "account" || canManageServer) && (!("desktopOnly" in section) || desktop);
+
+export const visibleSettingsSections = (canManageServer: boolean, desktop = false) =>
   SETTINGS_SECTIONS.filter(
-    (section) => !("hidden" in section) && (section.group === "account" || canManageServer),
+    (section) => !("hidden" in section) && sectionAllowed(section, canManageServer, desktop),
   );
 
 const findSection = (id: string) => SETTINGS_SECTIONS.find((section) => section.id === id);
 
-export function resolveSettingsPath(path: string | null, canManageServer: boolean) {
+export function resolveSettingsPath(
+  path: string | null,
+  canManageServer: boolean,
+  desktop = false,
+) {
   const [sectionId = "", item = ""] = (path || "").split("/");
   const section = findSection(sectionId);
-  if (!section || (section.group === "server" && !canManageServer)) {
+  if (!section || !sectionAllowed(section, canManageServer, desktop)) {
     const fallback = canManageServer ? findSection("general") : undefined;
     return { section: fallback ?? SETTINGS_SECTIONS[0], item: null };
   }
@@ -62,6 +71,7 @@ export function resolveSettingsPath(path: string | null, canManageServer: boolea
 
 export type SettingsSearchContext = {
   canManageServer: boolean;
+  desktop: boolean;
   signInMethods: boolean;
   sidebarArt: boolean;
 };
@@ -71,7 +81,7 @@ type SettingsSearchEntry =
   | {
       keywords?: string;
       item?: string;
-      when?: Exclude<keyof SettingsSearchContext, "canManageServer">;
+      when?: Exclude<keyof SettingsSearchContext, "canManageServer" | "desktop">;
     };
 
 const SETTINGS_SEARCH: Record<SettingsSectionId, Record<string, SettingsSearchEntry>> = {
@@ -100,6 +110,12 @@ const SETTINGS_SEARCH: Record<SettingsSectionId, Record<string, SettingsSearchEn
     Theme: "presets custom colors import immersive mode artwork tint",
     "Artist pages": "YouTube music videos hide",
     Sidebar: { keywords: "environment art backdrop", when: "sidebarArt" },
+  },
+  desktop: {
+    App: "open at login startup tray menu bar run Aurral on this computer",
+    Updates: "version check for updates download restart channel stable nightly",
+    "Server on this computer":
+      "share on your network LAN address phone Subsonic server data folder",
   },
   "shared-links": {
     "Shared links": "share playlist artist album revoke expire",
@@ -217,7 +233,7 @@ export function searchSettings(query: string, context: SettingsSearchContext) {
   const matches = (text: string) => terms.every((term) => text.includes(term));
   const hits = SETTINGS_SEARCH_ITEMS.filter(
     (item) =>
-      (item.section.group === "account" || context.canManageServer) &&
+      sectionAllowed(item.section, context.canManageServer, context.desktop) &&
       (!item.when || context[item.when]) &&
       matches(item.searchText),
   );

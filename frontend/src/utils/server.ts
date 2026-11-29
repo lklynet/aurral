@@ -1,3 +1,4 @@
+import { DESKTOP_SERVER_ADDRESS } from "../../../lib/desktop.ts";
 import { isRecord } from "../../../lib/isRecord.ts";
 import { getAppBasePath } from "./basePath.ts";
 
@@ -43,7 +44,7 @@ export const normalizeAddress = (input: string) => {
   try {
     const url = new URL(/^[a-z][a-z\d+.-]*:\/\//i.test(trimmed) ? trimmed : `https://${trimmed}`);
     const allowed =
-      url.protocol === "https:" || (url.protocol === "http:" && location.protocol === "http:");
+      url.protocol === "https:" || (url.protocol === "http:" && location.protocol !== "https:");
     if (!allowed || url.username || url.password) return null;
     return `${url.origin}${url.pathname.replace(/\/+$/, "")}`;
   } catch {
@@ -52,6 +53,11 @@ export const normalizeAddress = (input: string) => {
 };
 
 export const hostOf = (address: string) => new URL(address).host;
+
+export const serverLabel = (server: SavedServer) =>
+  server.address === DESKTOP_SERVER_ADDRESS
+    ? "This computer"
+    : server.name || hostOf(server.address);
 
 export const saveServer = (server: SavedServer) => {
   const { servers } = readServers();
@@ -87,11 +93,20 @@ export const switchServer = (address: string) => {
   window.location.assign("/");
 };
 
+export const forgetServer = (address: string) => {
+  const { active, servers } = readServers();
+  const rest = servers.filter((server) => server.address !== address);
+  writeServers({
+    active:
+      active === address
+        ? ((rest.find((server) => server.token) ?? rest[0])?.address ?? null)
+        : active,
+    servers: rest,
+  });
+};
+
 export const forgetActiveServer = () => {
-  const servers = readServers().servers.filter(
-    (server) => server.address !== activeServer?.address,
-  );
-  writeServers({ active: servers.find((server) => server.token)?.address ?? null, servers });
+  forgetServer(activeServer?.address ?? "");
   window.location.assign("/");
 };
 
