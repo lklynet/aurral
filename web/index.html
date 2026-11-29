@@ -3,7 +3,7 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <title>Aurral: self-hosted music that doesn't feel like a chore</title>
+    <title>Aurral: self-hosted music server, discovery, and player</title>
     <meta
       name="description"
       content="Find music you'll actually like, download it automatically, and play it anywhere. One container, zero API keys, and you own every file."
@@ -15,7 +15,7 @@
     <meta property="og:type" content="website" />
     <meta property="og:url" content="https://aurral.org/" />
     <meta property="og:site_name" content="Aurral" />
-    <meta property="og:title" content="Aurral: self-hosted music that doesn't feel like a chore" />
+    <meta property="og:title" content="Aurral: self-hosted music server, discovery, and player" />
     <meta
       property="og:description"
       content="Find music you'll actually like, download it automatically, and play it anywhere. One container, zero API keys, and you own every file."
@@ -23,6 +23,56 @@
     <meta property="og:image" content="https://aurral.org/screenshots/discover.webp" />
     <meta property="og:image:alt" content="The Aurral Discover page" />
     <meta name="twitter:card" content="summary_large_image" />
+    <script type="application/ld+json">
+      {
+        "@context": "https://schema.org",
+        "@graph": [
+          {
+            "@type": "Organization",
+            "@id": "https://aurral.org/#organization",
+            "name": "Aurral",
+            "url": "https://aurral.org/",
+            "email": "support@aurral.org",
+            "logo": "https://aurral.org/favicon.svg",
+            "founder": {
+              "@type": "Person",
+              "name": "Lee",
+              "alternateName": "lklynet",
+              "url": "https://lkly.net",
+              "sameAs": ["https://lkly.net", "https://github.com/lklynet", "https://x.com/lklynet"]
+            },
+            "sameAs": ["https://github.com/lklynet/aurral", "https://discord.gg/cpPYfgVURJ"]
+          },
+          {
+            "@type": "WebSite",
+            "@id": "https://aurral.org/#website",
+            "url": "https://aurral.org/",
+            "name": "Aurral",
+            "publisher": { "@id": "https://aurral.org/#organization" }
+          },
+          {
+            "@type": "SoftwareApplication",
+            "@id": "https://aurral.org/#app",
+            "name": "Aurral",
+            "applicationCategory": "MultimediaApplication",
+            "applicationSubCategory": "Self-hosted music server",
+            "operatingSystem": "Linux, macOS, Windows (Docker)",
+            "softwareVersion": "3.2.0",
+            "license": "https://github.com/lklynet/aurral/blob/main/LICENSE",
+            "url": "https://aurral.org/",
+            "downloadUrl": "https://github.com/lklynet/aurral/releases",
+            "screenshot": "https://aurral.org/screenshots/discover.webp",
+            "description": "Self-hosted music app for discovery, automated downloads, library management, playlists, and playback in one Docker container.",
+            "publisher": { "@id": "https://aurral.org/#organization" },
+            "offers": {
+              "@type": "Offer",
+              "price": "0",
+              "priceCurrency": "USD"
+            }
+          }
+        ]
+      }
+    </script>
     <style>
       :root {
         color-scheme: dark;
@@ -536,6 +586,15 @@
       }
 
       @media (max-width: 767px) {
+        .nav ul a {
+          min-height: 44px;
+        }
+
+        .shot-modes button {
+          height: 40px;
+          padding-inline: 14px;
+        }
+
         .shot {
           aspect-ratio: 1;
         }
@@ -864,7 +923,7 @@
         color: var(--text);
       }
 
-      .footer h2 {
+      .footer .footer-heading {
         color: var(--text);
         font-size: 15px;
         font-weight: 500;
@@ -1056,7 +1115,7 @@
             <li><a href="https://docs.aurral.org/faq/">FAQ</a></li>
             <li>
               <a href="https://github.com/lklynet/aurral"
-                >GitHub <span data-stat="stars">2.5K</span><span class="sr"> stars</span></a
+                >GitHub <span data-stat="stars">2.6K</span><span class="sr"> stars</span></a
               >
             </li>
             <li class="hide-narrow"><a href="https://discord.gg/cpPYfgVURJ">Discord</a></li>
@@ -1078,7 +1137,7 @@
           >
           <a class="button" href="https://github.com/lklynet/aurral">View on GitHub</a>
         </div>
-        <p class="meta">Free and MIT licensed · <span data-stat="version">v3.1.0</span></p>
+        <p class="meta">Free and MIT licensed · <span data-stat="version">v3.2.0</span></p>
       </section>
 
       <div class="wrap">
@@ -1092,12 +1151,10 @@
             data-shot-mode="immersive"
           />
           <img
-            src="screenshots/discover-2.webp"
+            data-src="screenshots/discover-2.webp"
             width="2400"
             height="1350"
-            loading="lazy"
             decoding="async"
-            fetchpriority="low"
             alt="The Aurral Discover page with immersive mode off"
             aria-hidden="true"
             data-shot-mode="standard"
@@ -1115,7 +1172,7 @@
           <dl>
             <div>
               <dt>GitHub stars</dt>
-              <dd data-stat="stars">2.5K</dd>
+              <dd data-stat="stars">2.6K</dd>
             </div>
             <div>
               <dt>Docker pulls</dt>
@@ -1123,7 +1180,7 @@
             </div>
             <div>
               <dt>Latest release<span data-stat="released"></span></dt>
-              <dd data-stat="version">v3.1.0</dd>
+              <dd data-stat="version">v3.2.0</dd>
             </div>
             <div>
               <dt>Integrations</dt>
@@ -1501,6 +1558,10 @@
                 >Filesystem and mounts
                 <svg class="icon" aria-hidden="true"><use href="#i-arrow" /></svg
               ></a>
+              <a class="link" href="https://docs.aurral.org/faq/"
+                >Aurral self-hosted music FAQ
+                <svg class="icon" aria-hidden="true"><use href="#i-arrow" /></svg
+              ></a>
             </div>
           </div>
           <div class="code">
@@ -1539,7 +1600,9 @@
             <a class="button primary" href="https://docs.aurral.org/getting-started/docker/"
               >Get started</a
             >
-            <a class="button" href="https://github.com/sponsors/lklynet/">Sponsor</a>
+            <a class="button" href="https://docs.aurral.org/sponsorship/"
+              >Sponsor Aurral development</a
+            >
           </div>
         </div>
       </section>
@@ -1555,10 +1618,12 @@
           <p>Own your music. Skip the busywork.</p>
         </div>
         <nav aria-labelledby="footer-docs">
-          <h2 id="footer-docs">Docs</h2>
+          <p class="footer-heading" id="footer-docs">Docs</p>
           <ul>
-            <li><a href="https://docs.aurral.org/">Overview</a></li>
-            <li><a href="https://docs.aurral.org/getting-started/docker/">Get started</a></li>
+            <li><a href="https://docs.aurral.org/">Aurral documentation</a></li>
+            <li>
+              <a href="https://docs.aurral.org/getting-started/docker/">Docker install guide</a>
+            </li>
             <li><a href="https://docs.aurral.org/integrations/slskd/">Integrations</a></li>
             <li><a href="https://docs.aurral.org/using/connect/">Aurral Connect</a></li>
             <li><a href="https://docs.aurral.org/api/overview/">API</a></li>
@@ -1566,13 +1631,14 @@
           </ul>
         </nav>
         <nav aria-labelledby="footer-project">
-          <h2 id="footer-project">Project</h2>
+          <p class="footer-heading" id="footer-project">Project</p>
           <ul>
             <li><a href="https://github.com/lklynet/aurral">GitHub</a></li>
             <li><a href="https://discord.gg/cpPYfgVURJ">Discord</a></li>
             <li><a href="https://github.com/lklynet/aurral/releases">Releases</a></li>
             <li><a href="https://github.com/lklynet/aurral/issues">Issues</a></li>
             <li><a href="https://github.com/sponsors/lklynet/">Sponsor</a></li>
+            <li><a href="/about">About</a></li>
             <li><a href="/privacy">Privacy</a></li>
             <li><a href="/terms">Terms</a></li>
           </ul>
@@ -1980,6 +2046,14 @@
         play();
       };
 
+      const scheduleRedraw = () => {
+        if (typeof requestIdleCallback === "function") {
+          requestIdleCallback(redraw, { timeout: 600 });
+        } else {
+          redraw();
+        }
+      };
+
       let size = "";
       let pending = 0;
       const resize = new ResizeObserver(() => {
@@ -1987,7 +2061,7 @@
         if (next === size) return;
         size = next;
         clearTimeout(pending);
-        pending = setTimeout(redraw, 120);
+        pending = setTimeout(scheduleRedraw, 120);
       });
       resize.observe(hero);
       resize.observe(sky);
@@ -2277,10 +2351,11 @@
       for (const button of shotButtons) {
         button.addEventListener("click", () => {
           for (const image of shotImages) {
-            image.setAttribute(
-              "aria-hidden",
-              String(image.dataset.shotMode !== button.dataset.shotMode),
-            );
+            const active = image.dataset.shotMode === button.dataset.shotMode;
+            if (active && !image.getAttribute("src") && image.dataset.src) {
+              image.src = image.dataset.src;
+            }
+            image.setAttribute("aria-hidden", String(!active));
           }
           for (const other of shotButtons) {
             other.setAttribute("aria-pressed", String(other === button));

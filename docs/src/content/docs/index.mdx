@@ -3,11 +3,13 @@ title: Aurral Docs
 description: Install, configure, and use Aurral.
 ---
 
+import { Image } from "astro:assets";
 import { Card, CardGrid } from "@astrojs/starlight/components";
+import discoverShot from "../../../../web/screenshots/discover.webp";
 
 Aurral is a self-hosted music app that handles discovery, downloads, library management, and playback in one container. It finds artists you don't have yet, grabs tracks for your flows and imported playlists, verifies and tags the files, and plays everything in the browser, at [music.aurral.org](/using/music-aurral-org/), or in any Subsonic app.
 
-![Aurral Discover page](../../../../web/screenshots/discover.webp)
+<Image src={discoverShot} alt="Aurral Discover page" loading="eager" fetchpriority="high" />
 
 ## Get started
 

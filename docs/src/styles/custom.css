@@ -176,6 +176,14 @@ main > .content-panel + .content-panel {
   --ec-frm-frameBoxShadowColor: transparent;
 }
 
+@media (max-width: 50rem) {
+  site-search button[data-open-modal],
+  starlight-menu-button button {
+    min-height: 40px;
+    min-width: 40px;
+  }
+}
+
 @media (min-width: 50rem) {
   :root {
     --sl-nav-height: 4.5rem;

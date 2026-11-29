@@ -11,6 +11,7 @@ const CHANNELS = ["stable", "nightly"];
 const FILE_LIMIT = 19_000;
 const HEADERS = `/*
   Content-Security-Policy: script-src 'self'; frame-ancestors 'none'
+  X-Robots-Tag: noindex, nofollow
 /assets/*
   Cache-Control: public, max-age=31536000, immutable
 `;
