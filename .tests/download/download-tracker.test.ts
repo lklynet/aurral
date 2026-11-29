@@ -709,7 +709,7 @@ test("a job keeps why it was queued across restart, and upgrades and flows say s
   assert.equal(causeOf(legacyId), null);
 });
 
-test("an upgrade skips the files and releases its track already rejected", () => {
+test("an upgrade skips the files and releases its track or an earlier upgrade rejected", () => {
   const tracker = new DownloadTracker();
   const doneId = requireFixture(
     tracker.addJob({ artistName: "The Band", trackName: "Song" }, "library"),
@@ -730,6 +730,15 @@ test("an upgrade skips the files and releases its track already rejected", () =>
     )
     .get(upgradeId);
   assert.deepEqual(JSON.parse(stored?.denied_remote_sources ?? "null"), denied);
+
+  tracker.recordDeniedSource(upgradeId, "slskd", "other\0Album\\08 - Other Song.flac");
+  tracker.removeJob(upgradeId);
+  const reloaded = new DownloadTracker();
+  const nextUpgradeId = requireFixture(reloaded.addUpgradeJob(reloaded.getJob(doneId)));
+  assert.deepEqual(trackedJob(reloaded, nextUpgradeId).deniedRemoteSources, [
+    ...denied,
+    ["slskd", "other\0Album\\08 - Other Song.flac"],
+  ]);
 });
 
 test("partial album fallback persists per-track mode across restart", async () => {

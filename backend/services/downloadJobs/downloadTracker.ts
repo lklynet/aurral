@@ -2073,6 +2073,7 @@ export class DownloadTracker {
     const safeSource = String(source || "").trim();
     const safeKey = String(key || "").trim();
     if (!safeSource || !safeKey) return false;
+    if (job.upgradeForJobId) this.recordDeniedSource(job.upgradeForJobId, safeSource, safeKey);
     const sources = Array.isArray(job.deniedRemoteSources) ? [...job.deniedRemoteSources] : [];
     const duplicate = sources.some(
       (entry) => Array.isArray(entry) && entry[0] === safeSource && entry[1] === safeKey,
