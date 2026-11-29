@@ -700,6 +700,7 @@ const pages = new Hono<Env>()
       c.header("referrer-policy", "same-origin");
     }
     c.header("x-content-type-options", "nosniff");
+    c.header("x-robots-tag", "noindex, nofollow");
   })
   .use((c, next) => csrf({ origin: c.env.HUB_ORIGIN })(c, next))
   .get("/account/style.css", (c) =>

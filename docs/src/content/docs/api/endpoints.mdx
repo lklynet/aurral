@@ -378,8 +378,10 @@ The routes call a static playlist a shared playlist.
 | `POST`   | `/api/playlists/reset`                                               | Reset selected flow playlists                                                                                  |
 | `POST`   | `/api/playlists/playlist/:playlistType/create`                       | Queue a rewrite of every flow and static playlist file                                                         |
 
-Cancelling a song needs `accessPlaylists` and access to its playlist, or the user who
-requested the Library download. Other users get `403`. The track stays
+An admin can cancel, retry, approve, or deny any song. Other users can do so
+for a Library download they requested, and with `accessPlaylists`, for a song in
+a playlist or flow they can open. Approving or denying always needs
+`accessPlaylists`. Other users get `403`. A cancelled track stays
 monitored, and other songs in the same album download keep downloading. The
 response holds the job's new `status` and `cleanupFailed`. A download client
 that can't confirm cleanup doesn't block the cancel. A finished job returns

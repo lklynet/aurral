@@ -8,7 +8,8 @@ const { id, data } = Astro.locals.starlightRoute.entry;
 {
   id === "using/connect" ? (
     <h1 id="_top" class="lockup">
-      <img src={connectLockup.src} alt={data.title} width="300" height="39" />
+      <span class="sr-only">{data.title}</span>
+      <img src={connectLockup.src} alt="" width="300" height="39" />
     </h1>
   ) : (
     <Default />
