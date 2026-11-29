@@ -86,6 +86,17 @@ const version = process.env.AURRAL_VERSION ?? "0.0.0-dev";
 const nightly = parseNightlyVersion(version);
 const publish = process.argv.includes("--publish") ? "always" : "never";
 const signAdHoc = process.platform === "darwin" && !process.env.CSC_LINK;
+const SIGNING_ENV = [
+  "CSC_LINK",
+  "CSC_KEY_PASSWORD",
+  "APPLE_ID",
+  "APPLE_APP_SPECIFIC_PASSWORD",
+  "APPLE_TEAM_ID",
+];
+// CI passes a missing secret as "", and electron-builder reads an empty CSC_LINK as a path.
+const signingEnv = Object.fromEntries(
+  SIGNING_ENV.map((name) => [name, process.env[name] || undefined]),
+);
 
 const run = (command: string, args: string[], cwd = repo, env: NodeJS.ProcessEnv = {}) =>
   execFileSync(command, args, {
@@ -394,4 +405,5 @@ run(
     ...(signAdHoc ? ["-c.mac.identity=-"] : []),
   ],
   desktop,
+  signingEnv,
 );
