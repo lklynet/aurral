@@ -370,9 +370,7 @@ function ImportedHistoryDetail() {
     run(async () => {
       const artists = await readImportedHistory(files);
       if (artists.length === 0)
-        throw new Error(
-          "No supported listening history in those files. Choose JSON for Google Takeout.",
-        );
+        throw new Error("No listening history in those files. Takeout exports need to be JSON.");
       return parseResponse(discoveryClient["spotify-import"].$put({ json: { artists } }));
     }, "History imported. Your recommendations are rebuilding.");
 
@@ -386,23 +384,7 @@ function ImportedHistoryDetail() {
 
   return (
     <SettingsPage title="Imported history" back="Listening">
-      <SettingsGroup
-        title="History"
-        note={
-          <>
-            Choose a Spotify export or YouTube Music history from{" "}
-            <a
-              href="https://takeout.google.com/"
-              target="_blank"
-              rel="noreferrer"
-              className="settings-link"
-            >
-              Google Takeout
-            </a>
-            . In Takeout, select JSON instead of the default HTML.
-          </>
-        }
-      >
+      <SettingsGroup title="History">
         <SettingsRow
           label="Data export"
           help={
@@ -410,15 +392,25 @@ function ImportedHistoryDetail() {
               spotifyHistoryHelp(summary)
             ) : (
               <>
-                Spotify exports:{" "}
+                Get yours from{" "}
                 <a
                   href={SPOTIFY_PRIVACY_URL}
                   target="_blank"
                   rel="noreferrer"
                   className="settings-link"
                 >
-                  Request it
+                  Spotify
+                </a>{" "}
+                or{" "}
+                <a
+                  href="https://takeout.google.com/"
+                  target="_blank"
+                  rel="noreferrer"
+                  className="settings-link"
+                >
+                  Google Takeout
                 </a>
+                . Takeout exports need to be JSON, not HTML.
               </>
             )
           }

@@ -178,7 +178,7 @@ test("Takeout JSON imports only explicit YouTube Music Topic plays through the s
   assert.deepEqual(await readImportedHistory([new File(["{}"], "watch-history.json")], NOW), []);
   await assert.rejects(
     readImportedHistory([new File(['{"private-title": broken'], "watch-history.json")], NOW),
-    { message: "Couldn't read the history export. Choose JSON for Google Takeout." },
+    { message: "Couldn't read that export. Takeout exports need to be JSON." },
   );
   await assert.rejects(readImportedHistory([new File(["not a zip"], "takeout.zip")], NOW));
   const stored = zipFile("stored-takeout.zip", [

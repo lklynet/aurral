@@ -15,7 +15,7 @@ export async function readImportedHistory(files: Iterable<File>, now = Date.now(
     try {
       data = JSON.parse(await source.read());
     } catch {
-      throw new Error("Couldn't read the history export. Choose JSON for Google Takeout.");
+      throw new Error("Couldn't read that export. Takeout exports need to be JSON.");
     }
     if (isYouTubeTakeoutFile(source.name)) tally.addPlays(source.name, youtubeTakeoutPlays(data));
     else tally.add(source.name, data);
