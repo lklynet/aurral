@@ -1,0 +1,18 @@
+name: Desktop test
+
+on:
+  push:
+    branches: ["lklynet/aurral-desktop-architecture"]
+
+permissions:
+  contents: read
+
+jobs:
+  desktop:
+    permissions:
+      contents: write
+    uses: ./.github/workflows/desktop.yml
+    with:
+      version: 0.0.0-test.9
+      tag: ""
+    secrets: inherit
