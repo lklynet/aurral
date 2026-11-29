@@ -140,10 +140,13 @@ const checksumFrom = async (sumsUrl: string, name: string) => {
   return line[0];
 };
 
+// Git Bash puts GNU tar first on PATH, and it can't read zips or drive-letter paths.
+const windowsTar = path.join(process.env.SystemRoot ?? "C:\\Windows", "System32", "tar.exe");
+
 const unpack = (archive: string) => {
   const scratch = fs.mkdtempSync(path.join(cache, "extract-"));
   if (archive.endsWith(".zip") && !isWindows) run("unzip", ["-q", "-o", archive, "-d", scratch]);
-  else run("tar", ["-xf", archive, "-C", scratch]);
+  else run(isWindows ? windowsTar : "tar", ["-xf", archive, "-C", scratch]);
   return scratch;
 };
 
