@@ -200,6 +200,12 @@ test("a friend's cover is looked up by name once, and a miss isn't asked again",
           artist: { name: "Stanley Clarke" },
           album: { title: "Grand Theft Auto VI: The Album", cover_xl: soundtrackCover },
         },
+        {
+          id: 3,
+          title: "雪",
+          artist: { name: "Bruno Wen-li" },
+          album: { title: "冬", cover_xl: cover },
+        },
       ],
     }),
   });
@@ -225,10 +231,13 @@ test("a friend's cover is looked up by name once, and a miss isn't asked again",
     "artist=Stanley+Clarke%2C+Robert+Glasper&album=Grand+Theft+Auto+VI%3A+The+Album&track=Overtown+Lights",
   );
   assert.equal(soundtrack.headers.get("location"), soundtrackCover);
+  assert.equal((await art("artist=Bruno+Wen-li&album=%E5%A4%8F&track=%E5%A4%9C")).status, 404);
   assert.deepEqual(requests, [
     "https://api.deezer.com/search/album",
     "https://data.aurral.org/v1/search/artist",
     `https://data.aurral.org/v1/album/${albumMbid}`,
+    "https://api.deezer.com/search/album",
+    "https://api.deezer.com/search/track",
     "https://api.deezer.com/search/album",
     "https://api.deezer.com/search/track",
   ]);

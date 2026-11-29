@@ -79,9 +79,8 @@ export async function friendArt(query: ArtQuery) {
   const { artist, album, mbid, track } = query;
   const id = mbid && MBID_PATTERN.test(mbid) ? mbid.toLowerCase() : null;
   const localAlbum = album
-    ? id
-      ? libraryAlbumByMbid.get(id, id, id) || libraryAlbumByMbidNocase.get(id, id, id)
-      : libraryAlbum.get(album, artist)
+    ? (id && (libraryAlbumByMbid.get(id, id, id) || libraryAlbumByMbidNocase.get(id, id, id))) ||
+      libraryAlbum.get(album, artist)
     : null;
   const local = album
     ? localAlbum
@@ -92,10 +91,11 @@ export async function friendArt(query: ArtQuery) {
     ? await getLibraryArtwork(album ? "album" : "artist", String(local.id)).catch(() => null)
     : null;
   if (file) return { file };
-  const catalogueId = localAlbum && id ? (localAlbum.groupMbid?.toLowerCase() ?? null) : id;
+  const catalogueId = (id && localAlbum?.groupMbid?.toLowerCase()) || id;
+  const trackKey = album && track ? `\u0000${wrappedKey(track)}` : "";
   const key = id
-    ? `friend:${album ? "album" : "artist"}:${id}`
-    : `friend:${wrappedKey(artist)}\u0000${album ? wrappedKey(album) : ""}${album && track ? `\u0000${wrappedKey(track)}` : ""}`;
+    ? `friend:${album ? "album" : "artist"}:${id}${trackKey}`
+    : `friend:${wrappedKey(artist)}\u0000${album ? wrappedKey(album) : ""}${trackKey}`;
   const cached = dbOps.getImage(key)?.imageUrl;
   if (cached) return { url: cached === NOT_FOUND ? null : cached };
   let lookup = lookups.get(key);
@@ -134,7 +134,7 @@ export const withArt = <
   artworkUrl: friendArtUrl({
     artist: track.artist,
     album: track.album,
-    mbid: albumMbid,
+    mbid: track.album && albumMbid,
     track: track.title,
   }),
 });
