@@ -439,7 +439,7 @@ function RecommendedView({ view }: { view: "for-you" | "all" }) {
           message={
             <>
               Add artists you like, or{" "}
-              <SettingsLink to="listening/spotify">import your Spotify history</SettingsLink>.
+              <SettingsLink to="listening/spotify">import your listening history</SettingsLink>.
             </>
           }
         >

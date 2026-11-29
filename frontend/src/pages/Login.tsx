@@ -36,7 +36,8 @@ const Login = () => {
   const oidcEnabled = !HOSTED && !!bootstrap?.oidcEnabled;
   const googleEnabled = !HOSTED && !!bootstrap?.googleLoginEnabled;
   const hasSsoOption = oidcEnabled || googleEnabled;
-  const localFormVisible = !hasSsoOption || showLocalForm;
+  const passwordSignIn = !(oidcEnabled && bootstrap?.oidcOnly);
+  const localFormVisible = passwordSignIn && (!hasSsoOption || showLocalForm);
   const title = activeServer
     ? `Sign in to ${activeServer.name || hostOf(activeServer.address)}`
     : "Sign in";
@@ -237,13 +238,15 @@ const Login = () => {
                 {error}
               </p>
             )}
-            <button
-              type="button"
-              className="login-local-toggle"
-              onClick={() => setShowLocalForm(true)}
-            >
-              Sign in with a local account instead
-            </button>
+            {passwordSignIn && (
+              <button
+                type="button"
+                className="login-local-toggle"
+                onClick={() => setShowLocalForm(true)}
+              >
+                Sign in with a local account instead
+              </button>
+            )}
           </>
         )}
 
