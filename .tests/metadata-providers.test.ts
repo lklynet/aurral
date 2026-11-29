@@ -38,6 +38,7 @@ const {
   getAlbumByMbid,
   getArtistByMbid,
   getCachedArtistByMbid,
+  getCachedArtistsByMbid,
   listArtistAlbums,
   searchAlbums,
   searchArtists,
@@ -324,6 +325,21 @@ test("cached artist lookups read only what Aurral already stored", async () => {
       staleUntil: later,
     });
     assert.equal((await getCachedArtistByMbid("artist-x"))?.overview, "A biography.");
+
+    dbOps.clearMetadataResponses();
+    const readStored = dbOps.getMetadataResponsesAsync;
+    const evictDuringRead = vi
+      .spyOn(dbOps, "getMetadataResponsesAsync")
+      .mockImplementation(async (cacheKeys) => {
+        clearMetadataProviderCaches();
+        return readStored(cacheKeys);
+      });
+    try {
+      const artists = await getCachedArtistsByMbid(["artist-x"]);
+      assert.equal(artists.get("artist-x")?.overview, "A biography.");
+    } finally {
+      evictDuringRead.mockRestore();
+    }
     assert.equal(requests, 0);
   } finally {
     clearMetadataProviderCaches();

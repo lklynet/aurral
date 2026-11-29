@@ -802,19 +802,22 @@ export async function getCachedArtistByMbid(mbid: string) {
 // It doesn't fill the small hot cache, so bulk reads don't push out the pages users open.
 export async function getCachedArtistsByMbid(mbids: string[]) {
   const keys = new Map([...new Set(mbids)].map((mbid) => [mbid, artistCacheKey(mbid)]));
-  const readHot = (cacheKey: string) =>
+  const hot = new Map<string, CachedMetadata<v.InferOutput<typeof artistDetailSchema>>>();
+  for (const cacheKey of keys.values()) {
     // A cache key always holds output of the same schema.
-    metadataHotCache.get(cacheKey) as
+    const entry = metadataHotCache.get(cacheKey) as
       | CachedMetadata<v.InferOutput<typeof artistDetailSchema>>
       | undefined;
+    if (entry) hot.set(cacheKey, entry);
+  }
   const stored = await dbOps.getMetadataResponsesAsync(
-    [...keys.values()].filter((cacheKey) => !readHot(cacheKey)),
+    [...keys.values()].filter((cacheKey) => !hot.has(cacheKey)),
   );
   const now = Date.now();
   const artists = new Map<string, ReturnType<typeof toNormalizedArtist>>();
   for (const [mbid, cacheKey] of keys) {
     const entry =
-      readHot(cacheKey) ??
+      hot.get(cacheKey) ??
       readStoredMetadata(cacheKey, artistDetailSchema, stored.get(cacheKey) ?? null);
     if (entry && entry.staleUntil >= now) artists.set(mbid, toNormalizedArtist(entry.value));
   }
