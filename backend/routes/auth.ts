@@ -29,6 +29,7 @@ import {
   OIDC_APP_REDIRECTS,
   clearedOidcTransactionCookie,
   exchangeOidcCallback,
+  isOidcOnly,
   startOidcLogin,
 } from "../services/oidcAuth.ts";
 import {
@@ -116,6 +117,15 @@ export default new Hono<AppEnv>()
   .basePath("/auth")
   .post("/login", validate("json", loginBody), (c) => {
     try {
+      if (isOidcOnly()) {
+        return c.json(
+          {
+            error: "password_sign_in_disabled",
+            message: "Password sign-in is turned off. Sign in with SSO.",
+          },
+          403,
+        );
+      }
       const body = c.req.valid("json");
       const username = (body.username || "").trim().toLowerCase();
       const password = body.password || "";

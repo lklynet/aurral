@@ -247,6 +247,7 @@ type BootstrapPayload = {
   proxyAuthEnabled: boolean;
   oidcEnabled: boolean;
   oidcLogoutUrl: string | null;
+  oidcOnly: boolean;
   googleLoginEnabled: boolean;
   ssoOnly: boolean;
   onboardingRequired: boolean;
@@ -301,6 +302,7 @@ function buildBootstrapPayload(req: CredentialRequest) {
     proxyAuthEnabled: isProxyAuthEnabled(),
     oidcEnabled: oidcInfo.oidcEnabled,
     oidcLogoutUrl: oidcInfo.oidcLogoutUrl,
+    oidcOnly: oidcInfo.oidcOnly,
     googleLoginEnabled: isGoogleLoginEnabled(),
     ssoOnly: true,
     onboardingRequired: !onboardingDone,

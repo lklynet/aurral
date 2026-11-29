@@ -58,6 +58,13 @@ if (process.env.OIDC_ENABLED === "true" && !isOidcEnabled()) {
   );
 }
 
+if (process.env.OIDC_ONLY === "true" && !isOidcEnabled()) {
+  logger.warn(
+    "system",
+    "OIDC_ONLY is on but OIDC is not fully configured, so password sign-in stays on.",
+  );
+}
+
 const httpServer = createServer(getRequestListener(app.fetch, { overrideGlobalObjects: false }));
 websocketService.initialize(httpServer);
 
