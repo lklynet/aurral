@@ -1,5 +1,6 @@
 import * as v from "valibot";
 import { asAppError } from "../../lib/errors.ts";
+import { MBID_PATTERN } from "../../lib/mbid.ts";
 import { friendPath } from "../../lib/profilePaths.ts";
 import { db } from "../config/db-sqlite.ts";
 import { dbOps } from "../db/helpers/index.ts";
@@ -27,6 +28,7 @@ const trackSchema = v.object({
   title: v.string(),
   artist: v.string(),
   album: v.nullable(v.string()),
+  albumMbid: v.optional(v.string()),
 });
 const listeningSchema = v.object({
   ...friendSchema.entries,
@@ -270,13 +272,19 @@ const quietly = (what: string) => (error: unknown) => {
   logger.info("friends", `aurral.org didn't take ${what}`, { error: asAppError(error)?.message });
 };
 
-export async function shareNowPlaying(
-  userId: number,
-  track: { title: string; artist: string; album: string | null; durationMs: number | null },
-) {
+type SharedTrack = {
+  title: string;
+  artist: string;
+  album: string | null;
+  albumMbid: string | null;
+  durationMs: number | null;
+};
+
+export async function shareNowPlaying(userId: number, { albumMbid, ...track }: SharedTrack) {
   const link = sharingLink(userId);
   if (link) {
-    await callHub(link, "PUT", "/v1/listening/now-playing", track).catch(quietly("now playing"));
+    const shared = albumMbid && MBID_PATTERN.test(albumMbid) ? { ...track, albumMbid } : track;
+    await callHub(link, "PUT", "/v1/listening/now-playing", shared).catch(quietly("now playing"));
   }
 }
 

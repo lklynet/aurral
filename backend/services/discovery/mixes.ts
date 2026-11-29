@@ -487,6 +487,7 @@ type BlendPartner = {
   lastTitle: string;
   lastArtist: string;
   lastAlbum: string | null;
+  lastAlbumMbid: string | null;
 };
 
 const visiblePeopleStmt = db.prepare<[number, number], BlendPartner>(`
@@ -494,7 +495,7 @@ const visiblePeopleStmt = db.prepare<[number, number], BlendPartner>(`
     SELECT partner.id, partner.username, viewer.username AS viewer,
            CASE WHEN link.origin = mine.origin THEN link.handle END AS handle,
            last.played_at AS lastPlayedAt, last.title AS lastTitle,
-           last.artist AS lastArtist, last.album AS lastAlbum
+           last.artist AS lastArtist, last.album AS lastAlbum, last.album_mbid AS lastAlbumMbid
     FROM users AS viewer
     JOIN users AS partner
       ON partner.blend = 1 AND partner.status = 'active' AND partner.id <> viewer.id

@@ -300,6 +300,7 @@ test("linked users add each other as friends, and a failing aurral.org changes n
     title: "Nude",
     artist: "Radiohead",
     album: "In Rainbows",
+    albumMbid: "6E335887-60BA-38F0-95AF-FAE7774336BF",
   });
   const miasFriends = await friends.friendLists(mia.id);
   const at = miasFriends.state === "linked" ? (miasFriends.friends[0]?.lastPlayed?.at ?? 0) : 0;
@@ -308,7 +309,8 @@ test("linked users add each other as friends, and a failing aurral.org changes n
     title: "Nude",
     artist: "Radiohead",
     album: "In Rainbows",
-    artworkUrl: "/api/hub-link/friends/art?artist=Radiohead&album=In+Rainbows",
+    artworkUrl:
+      "/api/hub-link/friends/art?artist=Radiohead&album=In+Rainbows&mbid=6E335887-60BA-38F0-95AF-FAE7774336BF&track=Nude",
   };
   assert.deepEqual(miasFriends, {
     state: "linked",
