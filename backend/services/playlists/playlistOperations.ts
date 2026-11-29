@@ -40,10 +40,10 @@ import {
   restoreDownloadJobCancellations,
 } from "../downloadJobs/downloadCancellation.ts";
 import { cancelPlaylistDownloadWork } from "../downloadJobs/downloadCancellationService.ts";
+import { hydrateLibraryTrackPins } from "./libraryTrackPin.ts";
 import {
   discardLibraryJobs,
   filterBlockedPlaylistTracks,
-  linkIndexedLibraryFiles,
   linkTracksToLibrary,
   releaseLibraryJobs,
 } from "./playlistLibrary.ts";
@@ -393,7 +393,7 @@ async function createStaticPlaylist({
   }
   const allowedTracks = filterBlockedPlaylistTracks(
     ownerUserId,
-    normalizeTrackList(await linkIndexedLibraryFiles(tracks, ownerUserId)),
+    normalizeTrackList(await hydrateLibraryTrackPins(tracks, ownerUserId)),
   );
   const linked = await linkTracksToLibrary(allowedTracks, {
     startedByPlaylist: safePlaylistId,
@@ -438,9 +438,10 @@ async function appendStaticPlaylistTracks({
   const safePlaylistId = String(playlistId || "").trim();
   const playlist = flowPlaylistConfig.getStaticPlaylist(safePlaylistId);
   if (!playlist) return { missing: true };
+  const hydrated = await hydrateLibraryTrackPins(tracks, playlist.ownerUserId);
   const tracksToAdd = filterMissingPlaylistTracks(
     playlist.tracks,
-    filterBlockedPlaylistTracks(playlist.ownerUserId, normalizeTrackList(tracks)),
+    filterBlockedPlaylistTracks(playlist.ownerUserId, normalizeTrackList(hydrated)),
   );
   if (tracksToAdd.length === 0) {
     return { success: true, playlist, tracksQueued: 0, tracksReused: 0, jobIds: [] };
