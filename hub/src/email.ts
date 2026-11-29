@@ -1,18 +1,33 @@
-const DEFAULT_RESEND_API_ORIGIN = "https://api.resend.com";
 const DEFAULT_EMAIL_FROM = "Aurral <noreply@aurral.org>";
 const SYNTHETIC_EMAIL_DOMAIN = "users.aurral.org";
 const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
+const DISPLAY_FROM = /^([^<>]+?)\s*<([^<>\s@]+@[^<>\s@]+)>$/;
+
+export type EmailAddress = {
+  name: string;
+  email: string;
+};
+
+export type OutboundEmail = {
+  from: string | EmailAddress;
+  to: string;
+  subject: string;
+  text: string;
+  html: string;
+};
+
+export type EmailBinding = {
+  send(message: OutboundEmail): Promise<{ messageId: string }>;
+};
 
 export type EmailEnv = {
-  RESEND_API_KEY?: string;
-  RESEND_API_ORIGIN?: string;
+  EMAIL?: EmailBinding;
   EMAIL_FROM?: string;
 };
 
 export type EmailConfig = {
-  apiKey: string | null;
-  apiOrigin: string;
-  from: string;
+  binding: EmailBinding | null;
+  from: string | EmailAddress;
 };
 
 const clean = (value: string | undefined) => {
@@ -20,16 +35,21 @@ const clean = (value: string | undefined) => {
   return trimmed ? trimmed : null;
 };
 
+function parseFrom(raw: string): string | EmailAddress {
+  const match = DISPLAY_FROM.exec(raw.trim());
+  if (!match) return raw.trim();
+  return { name: match[1]!.trim(), email: match[2]!.trim() };
+}
+
 export function emailConfig(env: EmailEnv): EmailConfig {
   return {
-    apiKey: clean(env.RESEND_API_KEY),
-    apiOrigin: (clean(env.RESEND_API_ORIGIN) ?? DEFAULT_RESEND_API_ORIGIN).replace(/\/+$/, ""),
-    from: clean(env.EMAIL_FROM) ?? DEFAULT_EMAIL_FROM,
+    binding: env.EMAIL ?? null,
+    from: parseFrom(clean(env.EMAIL_FROM) ?? DEFAULT_EMAIL_FROM),
   };
 }
 
 export function isEmailSignInConfigured(env: EmailEnv): boolean {
-  return emailConfig(env).apiKey !== null;
+  return emailConfig(env).binding !== null;
 }
 
 export function isSyntheticIdentityEmail(email: string): boolean {
@@ -63,20 +83,14 @@ export async function sendMagicLinkEmail(
   config: EmailConfig,
   params: { to: string; url: string },
 ): Promise<void> {
-  if (!config.apiKey) throw new Error("email_unconfigured");
+  if (!config.binding) throw new Error("email_unconfigured");
   const safeUrl = escapeHtml(params.url);
-  const response = await fetch(`${config.apiOrigin}/emails`, {
-    method: "POST",
-    headers: {
-      authorization: `Bearer ${config.apiKey}`,
-      "content-type": "application/json",
-    },
-    body: JSON.stringify({
-      from: config.from,
-      to: [params.to],
-      subject: "Sign in to aurral.org",
-      text: `Open this link to sign in to aurral.org:\n\n${params.url}\n\nThis link expires in 15 minutes and can only be used once. If you didn't ask for it, you can ignore this email.`,
-      html: `<!doctype html>
+  await config.binding.send({
+    from: config.from,
+    to: params.to,
+    subject: "Sign in to aurral.org",
+    text: `Open this link to sign in to aurral.org:\n\n${params.url}\n\nThis link expires in 15 minutes and can only be used once. If you didn't ask for it, you can ignore this email.`,
+    html: `<!doctype html>
 <html lang="en">
   <body style="margin:0;padding:24px;background:#000;color:#fff;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif;font-size:14px;line-height:1.5">
     <div style="max-width:400px;margin:0 auto">
@@ -89,9 +103,5 @@ export async function sendMagicLinkEmail(
     </div>
   </body>
 </html>`,
-    }),
   });
-  if (!response.ok) {
-    throw new Error(`resend_error_${response.status}`);
-  }
 }

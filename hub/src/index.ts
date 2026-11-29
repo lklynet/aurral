@@ -83,6 +83,7 @@ import {
   isEmailSignInConfigured,
   isSyntheticIdentityEmail,
   normalizeSignInEmail,
+  type EmailBinding,
 } from "./email.ts";
 import {
   allowedPolarProductIds,
@@ -113,8 +114,7 @@ export type Bindings = {
   POLAR_PRODUCT_MONTHLY_ID?: string;
   POLAR_PRODUCT_YEARLY_ID?: string;
   POLAR_PORTAL_URL?: string;
-  RESEND_API_KEY?: string;
-  RESEND_API_ORIGIN?: string;
+  EMAIL?: EmailBinding;
   EMAIL_FROM?: string;
   AUTH_SECRET: string;
   GITHUB_CLIENT_ID?: string;
