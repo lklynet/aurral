@@ -10,6 +10,7 @@ import {
   flowPlaylistConfig,
   normalizeImportSource,
 } from "../../../services/playlists/flowPlaylistConfig.ts";
+import { hydrateLibraryTrackPins } from "../../../services/playlists/libraryTrackPin.ts";
 import {
   dedupePlaylistTracks,
   normalizePlaylistTrack,
@@ -69,6 +70,8 @@ const playlistTrack = v.object({
   libraryJobId: text,
   membershipId: text,
   path: text,
+  libraryTrackId: text,
+  libraryAlbumId: text,
 });
 const playlistTracks = v.nullish(v.array(playlistTrack));
 
@@ -281,7 +284,11 @@ const staticPlaylistRoutes = new Hono<AppEnv>()
   })
   .post("/", requirePlaylistAccess, validate("json", playlistInput), async (c) => {
     try {
-      return await createStaticPlaylist(c, c.var.user, c.req.valid("json"));
+      const body = c.req.valid("json");
+      return await createStaticPlaylist(c, c.var.user, {
+        ...body,
+        tracks: await hydrateLibraryTrackPins(body.tracks, c.var.user.id),
+      } as Parameters<typeof createStaticPlaylist>[2]);
     } catch (error) {
       return c.json(
         { error: "Failed to create playlist", message: asAppError(error)?.message },
@@ -300,7 +307,8 @@ const staticPlaylistRoutes = new Hono<AppEnv>()
           return c.json({ error: "Playlist not found" }, 404);
         }
         const { tracks } = c.req.valid("json");
-        const normalizedTracks = Array.isArray(tracks) ? dedupePlaylistTracks(tracks) : [];
+        const hydrated = await hydrateLibraryTrackPins(tracks, c.var.user.id);
+        const normalizedTracks = Array.isArray(tracks) ? dedupePlaylistTracks(hydrated) : [];
         if (tracks?.length && normalizedTracks.length === 0) {
           return c.json(
             { error: "tracks are invalid", message: "Add at least one valid track" },
