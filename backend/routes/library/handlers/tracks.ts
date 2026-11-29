@@ -15,6 +15,7 @@ import fsp from "fs/promises";
 import path from "path";
 import { logger } from "../../../services/logger.ts";
 import { getLibraryForTrackIds } from "../../../services/libraryQueryService.ts";
+import { retitleLibraryTrack } from "../../../services/libraryFiles/retitle.ts";
 import { asAppError } from "../../../../lib/errors.ts";
 import { isErrorStatus, isFailure } from "../../shared/errorStatus.ts";
 
@@ -153,6 +154,26 @@ export default new Hono<AppEnv>()
     if (!track) return c.json({ error: "Track not found" }, 404);
     return c.json({ paths: track.files.map((file) => file.path).filter(Boolean) }, 200);
   })
+  .put(
+    "/tracks/:trackId/title",
+    requireAuth,
+    requirePermission("addAlbum"),
+    validate(
+      "json",
+      v.object({
+        title: v.pipe(v.string(), v.trim(), v.nonEmpty()),
+        albumId: v.optional(v.nullable(v.number())),
+      }),
+    ),
+    async (c) => {
+      const trackId = Number(c.req.param("trackId"));
+      if (!Number.isSafeInteger(trackId)) return c.json({ error: "Track not found" }, 404);
+      const { title, albumId } = c.req.valid("json");
+      const result = await retitleLibraryTrack({ trackId, albumId: albumId ?? null, title });
+      if ("error" in result) return c.json({ error: result.error }, result.status);
+      return c.json({ success: true, title: result.title }, 200);
+    },
+  )
   .get("/tracks", cacheFor(120), validate("query", tracksQuery), async (c) => {
     const query = c.req.valid("query");
     try {

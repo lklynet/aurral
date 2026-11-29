@@ -425,6 +425,9 @@ const updateStmt = db.prepare(`
 `);
 
 const deleteStmt = db.prepare(`DELETE FROM ${JOBS_TABLE} WHERE id = ?`);
+const setTrackNameStmt = db.prepare<[string, string]>(
+  `UPDATE ${JOBS_TABLE} SET track_name = ? WHERE id = ?`,
+);
 const deleteJobRows = db.transaction((ids: string[]) => {
   for (const id of ids) deleteStmt.run(id);
 });
@@ -1691,6 +1694,18 @@ export class DownloadTracker {
     if (!job || job.status !== "done") return false;
     this._setFinalPath(job, finalPath);
     this._update(job);
+    return true;
+  }
+
+  // track_name is not in updateStmt, because only an edit of an existing row
+  // changes it.
+  setTrackName(id: string, trackName: string) {
+    const job = this.jobs.get(id);
+    const next = String(trackName).trim();
+    if (!job || !next || next === job.trackName) return false;
+    job.trackName = next;
+    setTrackNameStmt.run(next, id);
+    this._touchRevision();
     return true;
   }
 
