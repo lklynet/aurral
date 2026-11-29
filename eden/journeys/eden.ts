@@ -34,6 +34,12 @@ export function worldRelease(index: number) {
   return release;
 }
 
+export function worldAlbum(title: string) {
+  const release = world.find(({ album }) => album === title);
+  if (!release) throw new Error(`The world has no album titled ${title}`);
+  return release;
+}
+
 export function lossyRelease() {
   const release = world.find(({ name }) => name.endsWith(LOSSY_LABEL));
   if (!release) throw new Error("The world has no release labelled MP3");

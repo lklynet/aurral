@@ -5,7 +5,7 @@
 // candidates.
 
 import { normalizeReleaseText } from "../providers/metadataRanking.ts";
-import { normalizeMatchText } from "../trackMatching/nativeMatcher.ts";
+import { titleMatchText } from "../trackMatching/nativeMatcher.ts";
 import { stripReleaseTypeSuffix } from "./trackSearchQueries.ts";
 import { coreAlbumTitle } from "../trackMatching/titleText.ts";
 
@@ -26,8 +26,8 @@ function uniqueQueries(queries: string[]) {
 }
 
 export function isSameCoreAlbum(left: string | null | undefined, right: string | null | undefined) {
-  const key = normalizeMatchText(coreAlbumTitle(left));
-  return Boolean(key) && key === normalizeMatchText(coreAlbumTitle(right));
+  const key = titleMatchText(coreAlbumTitle(left));
+  return Boolean(key) && key === titleMatchText(coreAlbumTitle(right));
 }
 
 interface DeemixAlbumContext {
