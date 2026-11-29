@@ -284,11 +284,7 @@ const staticPlaylistRoutes = new Hono<AppEnv>()
   })
   .post("/", requirePlaylistAccess, validate("json", playlistInput), async (c) => {
     try {
-      const body = c.req.valid("json");
-      return await createStaticPlaylist(c, c.var.user, {
-        ...body,
-        tracks: await hydrateLibraryTrackPins(body.tracks, c.var.user.id),
-      } as Parameters<typeof createStaticPlaylist>[2]);
+      return await createStaticPlaylist(c, c.var.user, c.req.valid("json"));
     } catch (error) {
       return c.json(
         { error: "Failed to create playlist", message: asAppError(error)?.message },
