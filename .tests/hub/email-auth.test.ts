@@ -1,12 +1,24 @@
 import assert from "node:assert/strict";
-import { afterAll, afterEach, beforeEach, test, vi } from "vite-plus/test";
+import { afterAll, beforeEach, test } from "vite-plus/test";
+import type { EmailBinding, OutboundEmail } from "../../hub/src/email.ts";
 import { deleteAccount } from "../../hub/src/handles.ts";
 import hub, { type Bindings } from "../../hub/src/index.ts";
 import { localHub, missingAuthSchema } from "../../hub/testing.ts";
 
 const ORIGIN = "http://hub.test";
-const RESEND_API = "https://resend.api.test";
 const local = await localHub();
+
+let sentEmails: OutboundEmail[] = [];
+let sendError: Error | null = null;
+
+const emailBinding: EmailBinding = {
+  send: async (message) => {
+    if (sendError) throw sendError;
+    sentEmails.push(message);
+    return { messageId: "msg_123" };
+  },
+};
+
 const env: Bindings = {
   ...local.env,
   HUB_ORIGIN: ORIGIN,
@@ -14,41 +26,17 @@ const env: Bindings = {
   AUTH_SECRET: "a-test-secret-that-is-long-enough-for-better-auth",
   GITHUB_CLIENT_ID: "github-client",
   GITHUB_CLIENT_SECRET: "github-secret",
-  RESEND_API_KEY: "re_test_magic_link_key",
-  RESEND_API_ORIGIN: RESEND_API,
+  EMAIL: emailBinding,
   EMAIL_FROM: "Aurral <noreply@aurral.org>",
 };
 afterAll(() => local.dispose());
 
 const db = env.DB;
 
-type SentEmail = {
-  from: string;
-  to: string[];
-  subject: string;
-  text: string;
-  html: string;
-};
-
-let sentEmails: SentEmail[] = [];
-let resendResponse: () => Response = () => Response.json({ id: "email_123" });
-
 beforeEach(() => {
   sentEmails = [];
-  resendResponse = () => Response.json({ id: "email_123" });
-  vi.stubGlobal("fetch", async (input: string | URL | Request, init?: RequestInit) => {
-    const url = new URL(input instanceof Request ? input.url : input);
-    if (url.origin === RESEND_API && url.pathname === "/emails") {
-      const headers = new Headers(init?.headers);
-      assert.equal(headers.get("authorization"), "Bearer re_test_magic_link_key");
-      const raw = typeof init?.body === "string" ? init.body : "{}";
-      sentEmails.push(JSON.parse(raw) as SentEmail);
-      return resendResponse();
-    }
-    return new Response(null, { status: 404 });
-  });
+  sendError = null;
 });
-afterEach(() => vi.unstubAllGlobals());
 
 const api = (path: string, init?: RequestInit, customEnv = env) =>
   hub.request(`${ORIGIN}${path}`, init, customEnv);
@@ -122,13 +110,13 @@ test("magicLink plugin requires no extra migrations and disables direct /v1/auth
   const directVerify = await api("/v1/auth/magic-link/verify?token=abcdefghijklmnop");
   assert.equal(directVerify.status, 404);
 
-  const withoutKey = { ...env, RESEND_API_KEY: undefined };
-  const hiddenPage = await api("/account", {}, withoutKey);
+  const withoutBinding = { ...env, EMAIL: undefined };
+  const hiddenPage = await api("/account", {}, withoutBinding);
   assert.doesNotMatch(await hiddenPage.text(), /Continue with email/);
   const disabledPost = await form(
     "/account/sign-in/email",
     { email: "alice@example.com" },
-    { customEnv: withoutKey },
+    { customEnv: withoutBinding },
   );
   assert.equal(disabledPost.status, 404);
 });
@@ -163,8 +151,8 @@ test("email magic-link sign-in hashes tokens, resists GET prefetch, creates an e
   assert.match(sentHtml, /Continue to music.aurral.org/);
   assert.doesNotMatch(sentHtml, /Use a different method/);
   assert.equal(sentEmails.length, 1);
-  assert.equal(sentEmails[0]?.from, "Aurral <noreply@aurral.org>");
-  assert.deepEqual(sentEmails[0]?.to, ["alice@example.com"]);
+  assert.deepEqual(sentEmails[0]?.from, { name: "Aurral", email: "noreply@aurral.org" });
+  assert.equal(sentEmails[0]?.to, "alice@example.com");
 
   const verifyUrl = extractVerifyUrl(sentEmails[0]?.text ?? "");
   assert.equal(verifyUrl.pathname, "/account/sign-in/email/verify");
@@ -294,10 +282,10 @@ test("email magic-link sign-in hashes tokens, resists GET prefetch, creates an e
   );
 });
 
-test("email magic-link sign-in handles Resend failures and rate limits", async () => {
+test("email magic-link sign-in handles email send failures and rate limits", async () => {
   await reset();
 
-  resendResponse = () => new Response("rate limited", { status: 500 });
+  sendError = new Error("E_DAILY_LIMIT_EXCEEDED");
   const failed = await form("/account/sign-in/email", { email: "bob@example.com" });
   assert.equal(failed.status, 303);
   assert.equal(failed.headers.get("location"), "/account?error=email_failed");
