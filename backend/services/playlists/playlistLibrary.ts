@@ -9,27 +9,13 @@ import {
   type JobCause,
 } from "../downloadJobs/downloadTracker.ts";
 import { downloadWorker } from "../downloadJobs/downloadWorker.ts";
-import {
-  fileExists,
-  jobDownloadedItsFile,
-  reuseTrackForPlaylist,
-} from "../downloadJobs/fileReuse.ts";
+import { jobDownloadedItsFile, reuseTrackForPlaylist } from "../downloadJobs/fileReuse.ts";
 import { removeLibraryMediaFiles } from "../libraryMediaStore.ts";
 import { removeSidecars } from "../libraryFiles/fileTransfer.ts";
-import { classifyLibraryFileQuality } from "../qualityProfile.ts";
-import { isRecord } from "../../../lib/isRecord.ts";
-import type { ArtistMatchFields } from "../../../lib/artistMatch.ts";
-import type {
-  LibraryAlbumTracksRow,
-  LibraryMediaFilesRow,
-  LibraryTracksRow,
-} from "../../db/rows.ts";
 import { logger } from "../logger.ts";
-import { filterBlockedArtistsForUser } from "../discovery/feedback.ts";
 import { flowPlaylistConfig, invalidateFlowPlaylistConfigCache } from "./flowPlaylistConfig.ts";
 import {
   buildCoreTrackIdentity,
-  normalizePlaylistTrack,
   tracksShareMembership,
   type PlaylistTrack,
 } from "./playlistTracks.ts";
@@ -280,87 +266,3 @@ export async function releaseLibraryJobs(
   }
   return released;
 }
-
-const indexedFileStmt = db.prepare<
-  [string],
-  Pick<LibraryMediaFilesRow, "path" | "source" | "duration_ms" | "quality_json"> &
-    Pick<LibraryTracksRow, "title"> &
-    Partial<Pick<LibraryAlbumTracksRow, "track_number" | "disc_number">> & {
-      track_mbid: string | null;
-      artist_name: string | null;
-      artist_mbid: string | null;
-      album_title: string | null;
-      album_mbid: string | null;
-    }
->(`
-  SELECT media.path, media.source, media.duration_ms, media.quality_json, track.title, track.mbid AS track_mbid,
-    COALESCE(track.artist_name, artist.name) AS artist_name,
-    CASE WHEN track.artist_name IS NULL OR track.artist_name = artist.name THEN artist.mbid END AS artist_mbid,
-    album.title AS album_title, album.release_group_mbid AS album_mbid,
-    link.track_number, link.disc_number
-  FROM library_media_files AS media
-  JOIN library_tracks AS track ON track.id = media.track_id
-  LEFT JOIN library_album_tracks AS link ON link.track_id = media.track_id AND link.album_id = media.album_id
-  LEFT JOIN library_albums AS album ON album.id = media.album_id
-  LEFT JOIN library_artists AS artist ON artist.id = album.artist_id
-  WHERE media.path = ? AND media.available = 1 AND media.source != 'flow'
-  LIMIT 1
-`);
-
-export const linkIndexedLibraryFiles = async (tracks: unknown, ownerUserId: unknown) => {
-  const libraryJobsByPath = new Map(
-    downloadTracker
-      .getAll()
-      .filter((job) => job.playlistType === "library" && job.status === "done")
-      .map((job) => [job.finalPath, job] as const),
-  );
-  const linked: unknown[] = [];
-  for (const track of Array.isArray(tracks) ? tracks : []) {
-    const file =
-      isRecord(track) && typeof track.path === "string" ? indexedFileStmt.get(track.path) : null;
-    const input =
-      file &&
-      normalizePlaylistTrack({
-        artistName: file.artist_name,
-        trackName: file.title,
-        albumName: file.album_title,
-        artistMbid: file.artist_mbid,
-        albumMbid: file.album_mbid,
-        trackMbid: file.track_mbid,
-        durationMs: file.duration_ms,
-        trackNumber: file.track_number,
-        discNumber: file.disc_number,
-      });
-    if (!file || !input || !filterBlockedPlaylistTracks(ownerUserId, [input]).length) {
-      linked.push(track);
-      continue;
-    }
-    const finalPath = file.path;
-    const existing = libraryJobsByPath.get(finalPath);
-    if (existing) {
-      linked.push({ ...input, canonicalJobId: existing.id });
-      continue;
-    }
-    const jobId = (await fileExists(finalPath)) && downloadTracker.addJob(input, "library");
-    if (!jobId) {
-      linked.push(track);
-      continue;
-    }
-    const external = file.source === "readonly";
-    downloadTracker.setDone(jobId, finalPath, input.albumName, external ? file.path : null, {
-      reusedLibraryFile: true,
-      quality: classifyLibraryFileQuality(file),
-    });
-    libraryJobsByPath.set(finalPath, downloadTracker.getJob(jobId)!);
-    linked.push({ ...input, canonicalJobId: jobId });
-  }
-  return linked;
-};
-
-export const filterBlockedPlaylistTracks = <T extends ArtistMatchFields>(
-  ownerUserId: unknown,
-  tracks: T[],
-) => {
-  if (ownerUserId == null) return tracks;
-  return filterBlockedArtistsForUser(String(ownerUserId), tracks);
-};

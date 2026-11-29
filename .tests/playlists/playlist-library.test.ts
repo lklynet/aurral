@@ -6,6 +6,7 @@ import path from "node:path";
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 import type { DownloadJob } from "../../backend/services/downloadJobs/downloadTracker.ts";
+import { signedInAs } from "../helpers/honoApp.ts";
 import { testUser } from "../helpers/userFixtures.ts";
 import { VARIOUS_ARTISTS_MBID } from "../../lib/artistCredit.ts";
 import {
@@ -17,7 +18,7 @@ import {
 const [
   state,
   { db },
-  { dbOps },
+  { dbOps, userOps },
   config,
   { downloadTracker },
   { playlistManager },
@@ -29,6 +30,10 @@ const [
   subsonic,
   { requestLibraryTrack },
   { normalizePlaylistTrack },
+  { api },
+  { playlistOperationQueue },
+  { addStaticPlaylistMember },
+  { addDiscoveryFeedback },
 ] = await setupIsolatedBackend(
   "playlist-library",
   () => import("../../backend/config/db-sqlite.ts"),
@@ -44,6 +49,10 @@ const [
   () => import("../../backend/services/subsonicLibraryService.ts"),
   () => import("../../backend/services/libraryTrackRequests.ts"),
   () => import("../../backend/services/playlists/playlistTracks.ts"),
+  () => import("../../backend/routes/api.ts"),
+  () => import("../../backend/services/playlists/playlistOperationQueue.ts"),
+  () => import("../../backend/services/playlists/playlistMembers.ts"),
+  () => import("../../backend/services/discovery/feedback.ts"),
 );
 beforeEach(() => {
   resetDatabase(db);
@@ -368,6 +377,78 @@ test("an imported track links the Library file at its path even when its names d
   assert.equal(job.albumName, "Fly or Die");
   assert.equal(job.qualityTier, "flac-standard");
 });
+
+const pinnedAdds = [
+  { name: "an add" },
+  { name: "a new playlist", create: true },
+  { name: "an add by id alone", idOnly: true },
+  { name: "an add of one recording on two albums", shared: true },
+  { name: "an add naming an album without its own file", albumId: 99999 },
+  { name: "an add by a member who blocked the artist", blocked: true },
+];
+
+for (const { name, create, idOnly, shared, albumId, blocked } of pinnedAdds) {
+  test(`${name} uses the Library track it names`, async () => {
+    const song = { artistName: "Guest Band", trackName: "Song" };
+    const tags: Record<string, string> = shared
+      ? { MUSICBRAINZ_TRACKID: "11111111-2222-4333-8444-555555555555" }
+      : {};
+    const compilation = await addLibraryFile({
+      ...song,
+      albumName: "Various Hits",
+      albumArtist: "Various Artists",
+      tags,
+    });
+    const wanted = await addLibraryFile({ ...song, albumName: "Own Record", tags });
+    await createPlaylist([{ ...song, path: compilation }], { name: "Compilation" });
+
+    const [owner, member] = ["pin-owner", "pin-member"].map((username) =>
+      requireFixture(userOps.createUser(username, "hash", "user", { accessPlaylists: true })),
+    );
+    const playlist = requireFixture(
+      config.flowPlaylistConfig.createStaticPlaylist({ name: "Mix", ownerUserId: owner!.id }),
+    );
+    await addStaticPlaylistMember(playlist.id, "pin-member");
+    if (blocked) {
+      addDiscoveryFeedback(member!.id, { action: "block_artist", artistName: "Guest Band" });
+    }
+    const media = requireFixture(
+      getLibrary({ availableOnly: true })
+        .tracks.flatMap((track) => track.files.map((file) => ({ ...file, trackId: track.id })))
+        .find((file) => file.path === wanted),
+    );
+    const enqueue = vi
+      .spyOn(playlistOperationQueue, "enqueuePayload")
+      .mockResolvedValue({ queued: true, operationId: 1 });
+
+    const jobsBefore = downloadTracker.getAll().length;
+    const response = await signedInAs(requireFixture(blocked ? member : owner))
+      .route("/", api)
+      .request(`/playlists/static-playlists${create ? "" : `/${playlist.id}/tracks`}`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          ...(create && { name: "Created" }),
+          tracks: [
+            {
+              ...(!idOnly && song),
+              libraryTrackId: media.trackId,
+              libraryAlbumId: albumId ?? media.albumId,
+            },
+          ],
+        }),
+      });
+    assert.equal(response.status, 200);
+    assert.equal(downloadTracker.getAll().length, jobsBefore, "the request only queues the add");
+
+    const payload = requireFixture(enqueue.mock.calls.at(-1))[0];
+    await operations.processPlaylistOperation(payload);
+    const saved = config.flowPlaylistConfig.getStaticPlaylist(String(payload.playlistId));
+    const entry = requireFixture(saved?.tracks[0]);
+    assert.equal(downloadTracker.getJob(entry.canonicalJobId)?.finalPath, wanted);
+    assert.equal(entry.albumName, "Own Record");
+  });
+}
 
 test("an imported track does not link an indexed file that is gone from disk", async () => {
   const library = { artistName: "Gone Band", albumName: "Gone Record", trackName: "Vanished" };
