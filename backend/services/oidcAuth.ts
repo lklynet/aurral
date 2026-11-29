@@ -88,16 +88,20 @@ export function isOidcEnabled() {
   return !!getRequiredConfig();
 }
 
+export const isOidcOnly = () => process.env.OIDC_ONLY === "true" && isOidcEnabled();
+
 export function getOidcBootstrapInfo() {
   if (!isOidcEnabled()) {
     return {
       oidcEnabled: false,
       oidcLogoutUrl: null,
+      oidcOnly: false,
     };
   }
   return {
     oidcEnabled: true,
     oidcLogoutUrl: process.env.OIDC_LOGOUT_URL || null,
+    oidcOnly: isOidcOnly(),
   };
 }
 
