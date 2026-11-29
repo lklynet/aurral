@@ -29,7 +29,7 @@ const [
   { dbOps, userOps },
   { downloadTracker },
   { getDownloadClient },
-  { processSourcePipelinePayload },
+  { processSourcePipelinePayload, discardSourceWork },
   { usenetSource },
   { processPipelinePayload },
   { downloadWorker, startWorkerIfPending },
@@ -329,6 +329,28 @@ test("album grabs for two editions that pick the same Usenet release share one d
     ["shared-grab-deluxe", "Second", "done"],
   ]);
   assert.equal(nzbget.removed.mock.calls.length, 1);
+});
+
+test("cancelling an album grab keeps the shared Usenet download while another album grab imports it", async (t) => {
+  const { editions, nzbget, start, landed } = await twoEditions(t, "cancelled-grab");
+  const [first, second] = await Promise.all(editions.map(start));
+  const leader = editions[0]!.ids[0];
+  const setDone = downloadTracker.setDone.bind(downloadTracker);
+  let cancelled: Promise<void> | undefined;
+  vi.spyOn(downloadTracker, "setDone").mockImplementation((id, ...rest) => {
+    const done = setDone(id, ...rest);
+    if (id === leader) cancelled = discardSourceWork(stepFrom(second, "usenet"), usenetSource);
+    return done;
+  });
+
+  await runToEnd(first);
+  assert.ok(cancelled);
+  await cancelled;
+  assert.equal(nzbget.removed.mock.calls.length, 1);
+  assert.deepEqual(landed().slice(0, 2), [
+    ["cancelled-grab", "First", "done"],
+    ["cancelled-grab", "Second", "done"],
+  ]);
 });
 
 test("an album grab never joins a Usenet release another album grab is already importing", async (t) => {

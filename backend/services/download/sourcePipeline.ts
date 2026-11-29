@@ -143,11 +143,12 @@ const hasNextTry = (payload: SourcePayload, source: DownloadSource) =>
 const NEXT_TRY = { downloadedPath: null, pendingId: null, unreadPolls: 0 };
 
 const usesDownload = (job: DownloadJob, sourceId: string, pendingId: string) =>
-  job.status === "downloading" &&
   job.downloadSource === sourceId &&
   String(job.downloadClientId ?? "") === pendingId &&
   downloadTracker.hasPersistedJob(job.id) &&
-  !downloadTracker.isAlbumGrabFollower(job.id);
+  (job.status === "done"
+    ? downloadTracker.leadsQueuedAlbumGrab(job.id)
+    : job.status === "downloading" && !downloadTracker.isAlbumGrabFollower(job.id));
 
 const otherUsers = (sourceId: string, pendingId: string, except: ReadonlySet<string>) =>
   downloadTracker
