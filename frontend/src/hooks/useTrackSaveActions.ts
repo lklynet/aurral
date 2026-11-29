@@ -11,7 +11,13 @@ import {
   normalizePlaylistTrackEntry,
 } from "../utils/staticPlaylists.ts";
 
-type SaveTrack = { id: string; artistName: string; trackName: string };
+type SaveTrack = {
+  id: string;
+  artistName: string;
+  trackName: string;
+  libraryTrackId?: string | number | null;
+  libraryAlbumId?: string | number | null;
+};
 type PlaylistSaveTarget =
   | { mode: "new"; name?: string | null }
   | { mode?: "existing"; playlistId: string };

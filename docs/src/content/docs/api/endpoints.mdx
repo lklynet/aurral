@@ -361,7 +361,7 @@ The routes call a static playlist a shared playlist.
 | `PUT`    | `/api/playlists/static-playlists/:playlistId/record-history`         | Enable or disable listening history for a static playlist                                                      |
 | `PUT`    | `/api/playlists/static-playlists/:playlistId/track-availability`     | Show or hide track availability for a static playlist, with `{ "enabled": true \| false }`                     |
 | `DELETE` | `/api/playlists/static-playlists/:playlistId`                        | Delete a static playlist                                                                                       |
-| `POST`   | `/api/playlists/static-playlists/:playlistId/tracks`                 | Add a static playlist track                                                                                    |
+| `POST`   | `/api/playlists/static-playlists/:playlistId/tracks`                 | Add a static playlist track; `libraryTrackId` (+ `libraryAlbumId`) pins an existing Library track              |
 | `DELETE` | `/api/playlists/static-playlists/:playlistId/tracks/:jobId`          | Delete a static playlist track                                                                                 |
 | `POST`   | `/api/playlists/static-playlists/:playlistId/tracks/:jobId/research` | Research a static playlist track                                                                               |
 | `POST`   | `/api/playlists/quality-upgrades/:playlistId/:jobId`                 | Search for a track upgrade                                                                                     |

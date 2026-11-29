@@ -18,6 +18,8 @@ interface ImportedTrack {
   recordingId?: unknown;
   mbid?: unknown;
   releaseYear?: unknown;
+  libraryTrackId?: unknown;
+  libraryAlbumId?: unknown;
   year?: unknown;
   durationMs?: unknown;
   artistAliases?: unknown;
@@ -110,6 +112,8 @@ export const normalizePlaylistTrackEntry = (track: ImportedValue) => {
     durationMs: normalizeDurationMs(track.durationMs),
     artistAliases: normalizeArtistAliases(track.artistAliases),
     reason: track.reason ? String(track.reason).trim() : null,
+    libraryTrackId: positiveInteger(track.libraryTrackId),
+    libraryAlbumId: positiveInteger(track.libraryAlbumId),
     ...albumPlacement(track),
   };
 };
@@ -130,6 +134,8 @@ interface StaticPlaylistTrackInput {
   trackNumber?: number | null;
   discNumber?: number | null;
   reason?: string | null;
+  libraryTrackId?: string | number | null;
+  libraryAlbumId?: string | number | null;
 }
 
 export const buildStaticPlaylistTrackPayload = ({
@@ -145,6 +151,8 @@ export const buildStaticPlaylistTrackPayload = ({
   trackNumber = null,
   discNumber = null,
   reason = null,
+  libraryTrackId = null,
+  libraryAlbumId = null,
 }: StaticPlaylistTrackInput = {}) => ({
   artistName,
   trackName,
@@ -158,5 +166,7 @@ export const buildStaticPlaylistTrackPayload = ({
   trackNumber: trackNumber || null,
   discNumber: discNumber || null,
   reason,
+  libraryTrackId,
+  libraryAlbumId,
   artistAliases: [],
 });

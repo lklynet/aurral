@@ -387,6 +387,8 @@ function GlobalPlayerBar({ minimized, onMinimizedChange, rail }: GlobalPlayerBar
         albumMbid,
         trackMbid: currentTrack.trackMbid || "",
         durationMs: currentTrack.durationMs,
+        libraryTrackId: currentTrack.libraryTrackId,
+        libraryAlbumId: currentTrack.libraryAlbumId,
       })),
     id: String(currentTrack.id),
   };
