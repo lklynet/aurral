@@ -197,8 +197,7 @@ function jellyfinDeletes(pointers: Pointer[]) {
 async function removeRetainedFiles() {
   const retained = readSetting("playbackRetainedFiles", recordSchema) ?? {};
   const root = path.resolve(resolveDownloadRoot());
-  const owned = (file: string) =>
-    downloadTracker.getAll().some((job) => job.finalPath && path.resolve(job.finalPath) === file);
+  const owned = (file: string) => downloadTracker.getDoneByFinalPath(file).length > 0;
   const removed: string[] = [];
   for (const file of Object.keys(retained)) {
     const resolved = path.resolve(file);

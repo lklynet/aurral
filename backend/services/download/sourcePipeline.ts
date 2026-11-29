@@ -254,7 +254,7 @@ function startSearch(job: DownloadJob, source: DownloadSource) {
     downloadSource: source.id,
     downloadClient: source.id,
   });
-  recordTrackJobSearching(job);
+  recordTrackJobSearching({ ...job, downloadSource: source.id, downloadClient: source.id });
 }
 
 async function handleAlbumSearch(

@@ -46,7 +46,6 @@ import { getDownloadClient } from "../download/downloadClientSettings.ts";
 import { recordTrackJobFailed, recordTrackJobRequeued } from "../aurralHistoryService.ts";
 import { recordRequestGroupDownloaded } from "../aurralHistoryRequests.ts";
 import { finalizeQualityUpgradeFailure } from "../qualityUpgradeOutcome.ts";
-import { trackWork } from "../eventLoopWatch.ts";
 import { isUnknownTitle } from "../trackMatching/titleText.ts";
 
 const DEFAULT_CONCURRENCY = 3;
@@ -536,11 +535,7 @@ export class DownloadWorker {
           startedAt: Date.now(),
         };
         const jobRunGeneration = this.runGeneration;
-        const jobPromise = trackWork(
-          () => `download:${job.id}`,
-          () => this.processJob(job, jobRunGeneration),
-          () => "download",
-        )
+        const jobPromise = this.processJob(job, jobRunGeneration)
           .catch(async (error) => {
             if (
               jobRunGeneration !== this.runGeneration ||

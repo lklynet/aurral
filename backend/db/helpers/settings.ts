@@ -111,6 +111,21 @@ export type DbOps = SettingsOps &
 const getSettingStmt = db.prepare<[string], Pick<SettingsRow, "value">>(
   "SELECT value FROM settings WHERE key = ?",
 );
+const SETTINGS_KEYS = [
+  "_encryptionKey",
+  "integrations",
+  "dateTimeFormat",
+  "security",
+  "downloadFolderPath",
+  "pathMappings",
+  "playlistWorker",
+  "inbox",
+  "onboardingComplete",
+  "qualityProfile",
+] as const;
+const getSettingsBatchStmt = db.prepare<[], Pick<SettingsRow, "key" | "value">>(
+  `SELECT key, value FROM settings WHERE key IN (${SETTINGS_KEYS.map((key) => `'${key}'`).join(", ")})`,
+);
 const upsertSettingStmt = db.prepare<[string, string | null]>(
   "INSERT OR REPLACE INTO settings (key, value) VALUES (?, ?)",
 );
@@ -118,9 +133,6 @@ const deleteSettingStmt = db.prepare<[string]>("DELETE FROM settings WHERE key =
 const deleteSettingsByPrefixStmt = db.prepare<[string]>(
   "DELETE FROM settings WHERE key LIKE ? || '%'",
 );
-
-const readStoredSettingJson = <Schema extends v.GenericSchema>(schema: Schema, key: string) =>
-  dbHelpers.readJSON(schema, getSettingStmt.get(key)?.value, key);
 
 function normalizePlaylistWorkerSettings(raw: StoredPlaylistWorker | null | undefined) {
   const worker: StoredPlaylistWorker = raw && typeof raw === "object" ? raw : {};
@@ -211,31 +223,34 @@ export const dbOps = {
       return settingsCache;
     }
 
-    const encKey = getOrCreateEncryptionKey();
+    const stored = new Map(getSettingsBatchStmt.all().map((row) => [row.key, row.value]));
+    const rawKey = stored.get("_encryptionKey");
+    let encKey: Buffer;
+    if (rawKey) {
+      encKey = Buffer.from(rawKey, "base64");
+    } else {
+      encKey = crypto.randomBytes(32);
+      upsertSettingStmt.run("_encryptionKey", encKey.toString("base64"));
+    }
     const { integrations: decryptedIntegrations, unreadable } = readIntegrationSettings(
-      decryptIntegrations(dbHelpers.parseJSON(getSettingStmt.get("integrations")?.value), encKey),
+      decryptIntegrations(dbHelpers.parseJSON(stored.get("integrations")), encKey),
     );
     warnUnreadableIntegrationSettings(unreadable);
-    const dateTimeFormat = getSettingStmt.get("dateTimeFormat")?.value;
-    const security = dbHelpers.readJSON(
-      securitySchema,
-      getSettingStmt.get("security")?.value,
-      "security",
-    );
-    const downloadFolderPath = getSettingStmt.get("downloadFolderPath")?.value || null;
+    const dateTimeFormat = stored.get("dateTimeFormat");
+    const security = dbHelpers.readJSON(securitySchema, stored.get("security"), "security");
+    const downloadFolderPath = stored.get("downloadFolderPath") || null;
     syncDownloadFolderPath(downloadFolderPath);
     const pathMappings = normalizePathMappings(
-      dbHelpers.parseJSON(getSettingStmt.get("pathMappings")?.value) || [],
+      dbHelpers.parseJSON(stored.get("pathMappings")) || [],
     );
     syncPathMappings(pathMappings);
     const playlistWorker = normalizePlaylistWorkerSettings(
-      readStoredSettingJson(v.looseObject({}), "playlistWorker"),
+      dbHelpers.readJSON(v.looseObject({}), stored.get("playlistWorker"), "playlistWorker"),
     );
-    const inbox =
-      dbHelpers.readJSON(inboxSchema, getSettingStmt.get("inbox")?.value, "inbox") || {};
-    const onboardingComplete = getSettingStmt.get("onboardingComplete")?.value === "true";
+    const inbox = dbHelpers.readJSON(inboxSchema, stored.get("inbox"), "inbox") || {};
+    const onboardingComplete = stored.get("onboardingComplete") === "true";
 
-    const storedQualityProfile = dbHelpers.parseJSON(getSettingStmt.get("qualityProfile")?.value);
+    const storedQualityProfile = dbHelpers.parseJSON(stored.get("qualityProfile"));
     const qualityProfile = normalizeQualityProfile(
       storedQualityProfile,
       decryptedIntegrations.slskd,
@@ -270,17 +285,9 @@ export const dbOps = {
     const updateFn = db.transaction(() => {
       if (settings.integrations) {
         const encKey = getOrCreateEncryptionKey();
-        const existingSoulseek = dbHelpers.readJSON(
-          v.looseObject({ soulseek: v.optional(v.unknown()) }),
-          getSettingStmt.get("integrations")?.value,
-          "integrations",
-        )?.soulseek;
-        const nextIntegrations = { ...settings.integrations };
-        if (existingSoulseek && nextIntegrations.soulseek === undefined) {
-          nextIntegrations.soulseek = existingSoulseek;
-        }
-        const { integrations: savedIntegrations, unreadable } =
-          readIntegrationSettings(nextIntegrations);
+        const { integrations: savedIntegrations, unreadable } = readIntegrationSettings(
+          settings.integrations,
+        );
         warnUnreadableIntegrationSettings(unreadable);
         upsertSettingStmt.run(
           "integrations",

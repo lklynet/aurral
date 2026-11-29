@@ -1017,7 +1017,7 @@ async function handleSearch(payload: SlskdPayload, helpers: SlskdHelpers) {
     downloadTracker.updateDownloadMetadata(job.id, {
       downloadSource: "slskd",
     });
-    recordTrackJobSearching(job);
+    recordTrackJobSearching({ ...job, downloadSource: "slskd" });
   }
   const release = await attemptRelease(payload, job);
   const resolvedTrack = attemptTrackRequest(job, release, payload.track);

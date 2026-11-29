@@ -72,9 +72,6 @@ const optionalPriority = (value: unknown) => {
 
 export function readAppSettings() {
   const settings = dbOps.getSettings();
-  if (settings?.integrations?.musicbrainz) {
-    delete settings.integrations.musicbrainz;
-  }
   settings.integrations.metadata = {
     baseUrl: String(settings.integrations.metadata?.baseUrl || "")
       .trim()
@@ -443,10 +440,6 @@ export async function saveAppSettings(
           }
         : currentSettings.security || defaultData.settings.security,
   };
-
-  if (updatedSettings?.integrations?.musicbrainz) {
-    delete updatedSettings.integrations.musicbrainz;
-  }
 
   dbOps.updateSettings(updatedSettings);
   const accountsBefore = currentSettings.security?.aurralAccounts !== false;

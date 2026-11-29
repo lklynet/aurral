@@ -50,7 +50,7 @@ const isLibraryJob = (job: DownloadJob | null): job is DownloadJob =>
 
 function libraryJobIndex() {
   const index = new Map<string, DownloadJob[]>();
-  for (const job of downloadTracker.getAll()) {
+  for (const job of downloadTracker.getByPlaylistType(LIBRARY)) {
     if (!isLibraryJob(job) || STATUS_RANK[job.status] === undefined) continue;
     const key = buildCoreTrackIdentity(job);
     if (key) index.set(key, [...(index.get(key) ?? []), job]);
@@ -114,9 +114,10 @@ export function keepInLibrary(track: Parameters<typeof buildCoreTrackIdentity>[0
 export function keepSongsInLibrary(songKeys: string[]) {
   const paths = new Set(songKeys.flatMap((key) => songPathsStmt.all(key).map((row) => row.path)));
   if (!paths.size) return;
-  for (const job of downloadTracker.getAll()) {
-    if (job.startedByPlaylist && job.finalPath && paths.has(job.finalPath))
-      downloadTracker.setStartedByPlaylist(job.id, null);
+  for (const filePath of paths) {
+    for (const job of downloadTracker.getDoneByFinalPath(filePath)) {
+      if (job.startedByPlaylist) downloadTracker.setStartedByPlaylist(job.id, null);
+    }
   }
 }
 
@@ -205,12 +206,10 @@ async function dropTrackFile(job: DownloadJob) {
   const finalPath = job.finalPath;
   if (!finalPath || !jobDownloadedItsFile(job)) return;
   const sharedFile = downloadTracker
-    .getAll()
-    .some(
-      (other) => other.id !== job.id && other.status === "done" && other.finalPath === finalPath,
-    );
+    .getDoneByFinalPath(finalPath)
+    .some((other) => other.id !== job.id);
   if (sharedFile) return;
-  const upgrades = downloadTracker.getAll().filter((entry) => entry.upgradeForJobId === job.id);
+  const upgrades = downloadTracker.getUpgradesForJob(job.id);
   if (upgrades.length) {
     const cancelled = await cancelTrackDownloads(upgrades.map((entry) => entry.id));
     if (cancelled.cleanupFailed) throw new Error("Could not stop its quality upgrade");

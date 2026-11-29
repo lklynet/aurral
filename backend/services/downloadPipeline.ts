@@ -168,7 +168,7 @@ async function parkHeldForReview(payload: PipelinePayload, job: DownloadJob | nu
   downloadTracker.updateDownloadMetadata(job.id, held.metadata || {});
   const parked = blockPipelineJobForReview({
     downloadTracker,
-    job,
+    job: downloadTracker.getJob(job.id) ?? job,
     validation: { blocked: true, reason: held.reason },
     sourcePath: held.sourcePath,
   });

@@ -825,7 +825,8 @@ export async function runStorageHealthCheck({ force = false } = {}) {
     !force &&
     storageHealthCache &&
     storageHealthCacheKey === cacheKey &&
-    now < storageHealthCacheExpiresAt
+    now < storageHealthCacheExpiresAt &&
+    getStorageHealthSnapshot() !== null
   ) {
     return {
       ...storageHealthCache,

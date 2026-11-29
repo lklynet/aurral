@@ -1,0 +1,535 @@
+import * as v from "valibot";
+import { db, dbHelpers, getDatabaseRevision } from "../../config/db-sqlite.ts";
+import { lenient } from "../../db/helpers/storedSchemas.ts";
+import { readLibraryMetadata, type LibraryMetadata } from "../libraryMetadata.ts";
+import { isAlbumMonitored } from "../albumOwnership.ts";
+import type {
+  LibraryAlbumCreditsRow,
+  LibraryAlbumsRow,
+  LibraryAlbumTracksRow,
+  LibraryArtistsRow,
+  LibraryMediaFilesRow,
+  LibraryTracksRow,
+} from "../../db/rows.ts";
+import type { computeLibraryGenreStats } from "../../config/library-search-index.ts";
+import {
+  getManagementMap,
+  invalidateLibraryManagementCache,
+  onLibraryManagementChange,
+} from "../libraryManagementStore.ts";
+
+export const LIBRARY_VIEW = "library";
+export const GENRE_STATS_SETTING_PREFIX = "libraryGenreStats:";
+export const genreStatSchema = v.looseObject({
+  name: v.string(),
+  artists: v.number(),
+  albums: v.number(),
+  tracks: v.number(),
+});
+export const subsonicGenreSchema = v.looseObject({
+  value: v.string(),
+  albumCount: v.number(),
+  songCount: v.nullable(v.number()),
+});
+export const genreStatsCache = new Map<string, v.InferOutput<typeof genreStatSchema>[]>();
+export const subsonicGenresCache = new Map<string, v.InferOutput<typeof subsonicGenreSchema>[]>();
+
+const nullableText = lenient(v.nullable(v.string()));
+const nullableCount = lenient(v.nullable(v.number()));
+
+const trackFileQualitySchema = v.looseObject({
+  format: nullableText,
+  bitrate: nullableCount,
+  sampleRate: nullableCount,
+  bitsPerSample: nullableCount,
+  audioFormat: nullableText,
+  quality: lenient(v.nullable(v.looseObject({ name: nullableText }))),
+});
+
+type LibraryCanonicalMedia =
+  | {
+      media_id: LibraryMediaFilesRow["id"];
+      media_album_id: LibraryMediaFilesRow["album_id"];
+      media_source: LibraryMediaFilesRow["source"];
+      media_path: LibraryMediaFilesRow["path"];
+      media_format: LibraryMediaFilesRow["format"];
+      media_size: LibraryMediaFilesRow["size"];
+      media_mtime_ms: LibraryMediaFilesRow["mtime_ms"];
+      media_duration_ms: LibraryMediaFilesRow["duration_ms"];
+      media_quality_json: LibraryMediaFilesRow["quality_json"];
+      media_available: LibraryMediaFilesRow["available"];
+      media_release_tagged: LibraryMediaFilesRow["release_tagged"];
+      media_created_at: LibraryMediaFilesRow["created_at"];
+    }
+  | {
+      media_id: null;
+      media_album_id: null;
+      media_source: null;
+      media_path: null;
+      media_format: null;
+      media_size: null;
+      media_mtime_ms: null;
+      media_duration_ms: null;
+      media_quality_json: null;
+      media_available: null;
+      media_release_tagged: null;
+      media_created_at: null;
+    };
+
+export type LibraryCanonicalRow = {
+  artist_id: LibraryArtistsRow["id"];
+  artist_identity_key: LibraryArtistsRow["identity_key"];
+  artist_mbid: LibraryArtistsRow["mbid"];
+  artist_name: LibraryArtistsRow["name"];
+  artist_sort_name: LibraryArtistsRow["sort_name"];
+  album_id: LibraryAlbumsRow["id"];
+  album_identity_key: LibraryAlbumsRow["identity_key"];
+  album_mbid: LibraryAlbumsRow["mbid"];
+  album_release_group_mbid: LibraryAlbumsRow["release_group_mbid"];
+  album_title: LibraryAlbumsRow["title"];
+  album_artist: LibraryAlbumsRow["album_artist"];
+  album_release_date: LibraryAlbumsRow["release_date"];
+  album_created_at: LibraryAlbumsRow["created_at"];
+  track_id: LibraryTracksRow["id"];
+  track_identity_key: LibraryTracksRow["identity_key"];
+  track_mbid: LibraryTracksRow["mbid"];
+  track_title: LibraryTracksRow["title"];
+  track_artist_name: LibraryTracksRow["artist_name"];
+  track_monitored: LibraryTracksRow["monitored"];
+  track_created_at: LibraryTracksRow["created_at"];
+  track_metadata_json: LibraryTracksRow["metadata_json"];
+  disc_number: LibraryAlbumTracksRow["disc_number"];
+  track_number: LibraryAlbumTracksRow["track_number"];
+} & LibraryCanonicalMedia;
+
+export type LibraryTrackFile = {
+  id: LibraryMediaFilesRow["id"];
+  albumId: LibraryMediaFilesRow["album_id"];
+  source: LibraryMediaFilesRow["source"];
+  path: LibraryMediaFilesRow["path"];
+  format: LibraryMediaFilesRow["format"];
+  size: LibraryMediaFilesRow["size"];
+  mtimeMs: LibraryMediaFilesRow["mtime_ms"];
+  durationMs: LibraryMediaFilesRow["duration_ms"];
+  quality: v.InferOutput<typeof trackFileQualitySchema> | null;
+  available: boolean;
+  createdAt: LibraryMediaFilesRow["created_at"];
+};
+
+export const SOURCES = new Set(["aurral", "readonly", "flow"]);
+export const libraryCache = new Map<string, LibraryCollection>();
+export const pageCountCache = new Map<string, number>();
+let pageCountVersion: string | undefined;
+
+export function getPageTotal(sql: string, parameters: unknown[]) {
+  if (db.inTransaction)
+    return db.prepare<unknown[], { total: number }>(sql).get(...parameters)!.total;
+  const version = getDatabaseRevision();
+  if (version !== pageCountVersion) {
+    pageCountCache.clear();
+    pageCountVersion = version;
+  }
+  const key = JSON.stringify([sql, parameters]);
+  if (pageCountCache.has(key)) return pageCountCache.get(key)!;
+  const total = db.prepare<unknown[], { total: number }>(sql).get(...parameters)!.total;
+  if (pageCountCache.size >= 64) pageCountCache.delete(pageCountCache.keys().next().value!);
+  pageCountCache.set(key, total);
+  return total;
+}
+
+onLibraryManagementChange(() => {
+  libraryCache.clear();
+});
+
+export const PAGE_KINDS = ["artists", "albums", "tracks", "genres"] as const;
+export const isPageKind = (kind: string): kind is (typeof PAGE_KINDS)[number] =>
+  PAGE_KINDS.some((pageKind) => pageKind === kind);
+export const DEFAULT_PAGE_SIZE = 100;
+export const MAX_PAGE_SIZE = 100;
+export const MAX_ARTIST_PROJECTION_PAGE_SIZE = 10000;
+export const TRACK_OWNERSHIP_BATCH_SIZE = 200;
+export const artistMetadataStmt = db.prepare<
+  [string],
+  Pick<LibraryArtistsRow, "id" | "metadata_json">
+>("SELECT id, metadata_json FROM library_artists WHERE id IN (SELECT value FROM json_each(?))");
+export const albumMetadataStmt = db.prepare<
+  [string],
+  Pick<LibraryAlbumsRow, "id" | "metadata_json">
+>("SELECT id, metadata_json FROM library_albums WHERE id IN (SELECT value FROM json_each(?))");
+const albumCreditsStmt = db.prepare<[string], LibraryAlbumCreditsRow>(
+  `SELECT album_id, artist_mbid FROM library_album_credits
+   WHERE album_id IN (SELECT value FROM json_each(?))`,
+);
+
+export const metadataByIds = (
+  statement: typeof artistMetadataStmt | typeof albumMetadataStmt,
+  ids: Iterable<number>,
+) =>
+  new Map(
+    statement
+      .all(JSON.stringify([...ids]))
+      .map((row) => [row.id, readLibraryMetadata(row.metadata_json)]),
+  );
+
+export const creditsByAlbumIds = (ids: Iterable<number>) => {
+  const credits = new Map<number, string[]>();
+  for (const { album_id, artist_mbid } of albumCreditsStmt.all(JSON.stringify([...ids]))) {
+    credits.set(album_id, [...(credits.get(album_id) ?? []), artist_mbid]);
+  }
+  return credits;
+};
+
+export const metadataFields = (metadata: LibraryMetadata | null) => ({
+  metadata,
+  monitored: metadata?.monitored === true,
+});
+
+export const parseSources = (value: string | null): string[] =>
+  String(value || "")
+    .split(",")
+    .map((source) => source.trim())
+    .filter(Boolean)
+    .sort();
+
+export function normalizeSource(source: unknown): string | null {
+  const value = String(source || "")
+    .trim()
+    .toLowerCase();
+  if (!value || value === "all") return null;
+  if (!SOURCES.has(value)) throw new Error(`Unsupported library source: ${value}`);
+  return value;
+}
+
+export const CANONICAL_SELECT = `SELECT
+  artist.id AS artist_id,
+  artist.identity_key AS artist_identity_key,
+  artist.mbid AS artist_mbid,
+  artist.name AS artist_name,
+  artist.sort_name AS artist_sort_name,
+  album.id AS album_id,
+  album.identity_key AS album_identity_key,
+  album.mbid AS album_mbid,
+  album.release_group_mbid AS album_release_group_mbid,
+  album.title AS album_title,
+  album.album_artist AS album_artist,
+  album.release_date AS album_release_date,
+  album.created_at AS album_created_at,
+  track.id AS track_id,
+  track.identity_key AS track_identity_key,
+  track.mbid AS track_mbid,
+  track.title AS track_title,
+  track.artist_name AS track_artist_name,
+  track.monitored AS track_monitored,
+  track.created_at AS track_created_at,
+  track.metadata_json AS track_metadata_json,
+  album_track.disc_number,
+  album_track.track_number,
+  media.id AS media_id,
+  media.album_id AS media_album_id,
+  media.source AS media_source,
+  media.path AS media_path,
+  media.format AS media_format,
+  media.size AS media_size,
+  media.mtime_ms AS media_mtime_ms,
+  media.duration_ms AS media_duration_ms,
+  media.quality_json AS media_quality_json,
+  media.available AS media_available,
+  media.release_tagged AS media_release_tagged,
+  media.created_at AS media_created_at`;
+
+export const albumMediaCondition = (mediaAlias: string, albumTrackAlias: string) =>
+  `(${mediaAlias}.album_id = ${albumTrackAlias}.album_id OR ${mediaAlias}.album_id IS NULL)`;
+
+export const CANONICAL_FROM = `FROM library_artists AS artist
+  JOIN library_albums AS album ON album.artist_id = artist.id
+  JOIN library_album_tracks AS album_track ON album_track.album_id = album.id
+  JOIN library_tracks AS track ON track.id = album_track.track_id
+  LEFT JOIN library_media_files AS media
+    ON media.track_id = track.id
+    AND ${albumMediaCondition("media", "album_track")}`;
+
+export interface LibraryTrackAlbumRef {
+  albumId: number;
+  discNumber: number;
+  trackNumber: number;
+}
+
+export interface LibraryAlbum {
+  id: number;
+  identityKey: string;
+  mbid: string | null;
+  releaseGroupMbid: string | null;
+  artistId: number;
+  title: string;
+  albumArtist: string | null;
+  releaseDate: string | null;
+  createdAt: number;
+  metadata: LibraryMetadata | null;
+  monitored?: boolean;
+  trackIds: number[];
+  sources: string[];
+  source?: string | null;
+  available: boolean;
+  managed?: boolean;
+  monitorMode?: string | null;
+  trackCount?: number;
+  availableTrackCount?: number;
+  creditedArtistMbids?: string[];
+  releaseTagged?: true;
+}
+
+export interface LibraryTrack {
+  id: number;
+  identityKey: string;
+  mbid: string | null;
+  title: string;
+  artistName: string | null;
+  createdAt: number;
+  metadata: Record<string, unknown> | null;
+  monitored: boolean;
+  albums: LibraryTrackAlbumRef[];
+  files: LibraryTrackFile[];
+  sources: string[];
+  source?: string | null;
+  available: boolean;
+  managed?: boolean;
+  monitorMode?: string | null;
+}
+
+export interface LibraryRowArtist {
+  id: number;
+  identityKey: string;
+  mbid: string | null;
+  name: string;
+  sortName: string | null;
+  metadata: Record<string, unknown> | null;
+  monitored: boolean;
+  albumIds: number[];
+  sources: string[];
+  source?: string | null;
+  available: boolean;
+  managed?: boolean;
+  monitorMode?: string | null;
+}
+
+export interface LibraryAlbumTrackArtist {
+  id: number;
+  identityKey: string;
+  mbid: string | null;
+  name: string;
+  sortName: string | null;
+  metadata: Record<string, unknown> | null;
+  albumIds: number[];
+  managed: boolean;
+  monitorMode: string | null;
+  sources: string[];
+  available: boolean;
+}
+
+export type LibraryGenre = ReturnType<typeof computeLibraryGenreStats>[number];
+
+export function buildLibraryFromRows(rows: Iterable<LibraryCanonicalRow>) {
+  const artistManagement = getManagementMap("artist");
+  const albumManagement = getManagementMap("album");
+  const artists = new Map<number, LibraryRowArtist>();
+  const albums = new Map<number, LibraryAlbum>();
+  const tracks = new Map<number, LibraryTrack>();
+
+  for (const row of rows) {
+    let artist = artists.get(row.artist_id);
+    if (!artist) {
+      artist = {
+        id: row.artist_id,
+        identityKey: row.artist_identity_key,
+        mbid: row.artist_mbid,
+        name: row.artist_name,
+        sortName: row.artist_sort_name,
+        ...metadataFields(null),
+        albumIds: [],
+        sources: [],
+        available: false,
+      };
+      artists.set(row.artist_id, artist);
+    }
+    artist.managed = artistManagement.has(row.artist_id);
+    artist.monitorMode = artistManagement.get(row.artist_id)?.monitorMode ?? null;
+    let album = albums.get(row.album_id);
+    if (!album) {
+      album = {
+        id: row.album_id,
+        identityKey: row.album_identity_key,
+        mbid: row.album_mbid,
+        releaseGroupMbid: row.album_release_group_mbid,
+        artistId: row.artist_id,
+        title: row.album_title,
+        albumArtist: row.album_artist,
+        releaseDate: row.album_release_date,
+        createdAt: row.album_created_at,
+        ...metadataFields(null),
+        trackIds: [],
+        sources: [],
+        available: false,
+      };
+      albums.set(row.album_id, album);
+    }
+    album.managed = albumManagement.has(row.album_id);
+    album.monitorMode = albumManagement.get(row.album_id)?.monitorMode ?? null;
+    let track = tracks.get(row.track_id);
+    if (!track) {
+      const trackMetadata = readLibraryMetadata(row.track_metadata_json);
+      track = {
+        id: row.track_id,
+        identityKey: row.track_identity_key,
+        mbid: row.track_mbid,
+        title: row.track_title,
+        artistName: row.track_artist_name,
+        createdAt: row.track_created_at,
+        metadata: trackMetadata,
+        monitored: row.track_monitored !== 0,
+        albums: [],
+        files: [],
+        sources: [],
+        available: false,
+      };
+      tracks.set(row.track_id, track);
+    }
+    track.managed = Boolean(album.managed);
+    track.monitorMode = album.monitorMode ?? null;
+
+    if (!artist.albumIds.includes(album.id)) artist.albumIds.push(album.id);
+    if (!album.trackIds.includes(track.id)) album.trackIds.push(track.id);
+    if (!track.albums.some((entry) => entry.albumId === album.id)) {
+      track.albums.push({
+        albumId: album.id,
+        discNumber: row.disc_number,
+        trackNumber: row.track_number,
+      });
+    }
+
+    if (row.media_id != null) {
+      if (row.media_source && !artist.sources.includes(row.media_source)) {
+        artist.sources.push(row.media_source);
+      }
+      if (row.media_source && !album.sources.includes(row.media_source)) {
+        album.sources.push(row.media_source);
+      }
+      if (row.media_source && !track.sources.includes(row.media_source)) {
+        track.sources.push(row.media_source);
+      }
+
+      const file = {
+        id: row.media_id,
+        albumId: row.media_album_id,
+        source: row.media_source,
+        path: row.media_path,
+        format: row.media_format,
+        size: row.media_size,
+        mtimeMs: row.media_mtime_ms,
+        durationMs: row.media_duration_ms,
+        quality: dbHelpers.readJSON(
+          trackFileQualitySchema,
+          row.media_quality_json,
+          "library file quality",
+        ),
+        available: Boolean(row.media_available),
+        createdAt: row.media_created_at,
+      };
+      if (!track.files.some((entry) => entry.id === file.id)) track.files.push(file);
+      if (file.available) {
+        artist.available = true;
+        album.available = true;
+        track.available = true;
+        if (row.media_release_tagged) album.releaseTagged = true;
+      }
+    }
+  }
+
+  const artistMetadata = metadataByIds(artistMetadataStmt, artists.keys());
+  for (const artist of artists.values()) {
+    Object.assign(artist, metadataFields(artistMetadata.get(artist.id) ?? null));
+  }
+  const albumMetadata = metadataByIds(albumMetadataStmt, albums.keys());
+  const albumCredits = creditsByAlbumIds(albums.keys());
+  for (const album of albums.values()) {
+    const metadata = albumMetadata.get(album.id) ?? null;
+    Object.assign(album, {
+      metadata,
+      monitored: isAlbumMonitored(metadata, albumManagement.get(album.id)),
+    });
+    const credits = albumCredits.get(album.id);
+    if (credits) album.creditedArtistMbids = credits;
+  }
+  for (const entities of [artists, albums, tracks]) {
+    for (const entity of entities.values()) {
+      entity.sources.sort();
+      entity.source = entity.sources.length === 1 ? entity.sources[0] : null;
+    }
+  }
+  for (const track of tracks.values()) {
+    track.files.sort((left, right) =>
+      String(left.path || "").localeCompare(String(right.path || "")),
+    );
+  }
+
+  return {
+    artists: [...artists.values()],
+    albums: [...albums.values()],
+    tracks: [...tracks.values()],
+  };
+}
+
+export type LibraryCollection = ReturnType<typeof buildLibraryFromRows>;
+export type LibraryAvailability = boolean | typeof LIBRARY_VIEW;
+export type LibraryScope = { source?: unknown; availableOnly?: LibraryAvailability };
+export type PageSql = { sql: string; parameters: unknown[] };
+
+export const normalizeLookupValues = (values: unknown) => [
+  ...new Set(
+    (Array.isArray(values) ? values : [])
+      .map((value) => String(value || "").trim())
+      .filter(Boolean),
+  ),
+];
+
+export const libraryArtistOrder = `ORDER BY artist.sort_name COLLATE NOCASE, artist.name COLLATE NOCASE,
+  album.title COLLATE NOCASE, album_track.disc_number, album_track.track_number,
+  track.title COLLATE NOCASE, media.path COLLATE NOCASE`;
+
+export function getScopedLibrary({
+  source = null,
+  availableOnly = false,
+  conditions = [],
+  parameters = [],
+}: LibraryScope & { conditions?: string[]; parameters?: unknown[] }) {
+  const sourceFilter = normalizeSource(source);
+  const where: string[] = [...conditions];
+  const values: unknown[] = [...parameters];
+  if (sourceFilter) {
+    // Unary plus stops SQLite from starting at every media file in the source instead of the requested ids.
+    where.push("+media.source = ?");
+    values.push(sourceFilter);
+  }
+  if (availableOnly === true) where.push("media.available = 1");
+  const rows = db
+    .prepare<unknown[], LibraryCanonicalRow>(
+      `${CANONICAL_SELECT}
+     ${CANONICAL_FROM}
+     WHERE ${where.join(" AND ")}
+     ${libraryArtistOrder}`,
+    )
+    .iterate(...values);
+  return buildLibraryFromRows(rows);
+}
+
+export function invalidateLibraryQueryCache({
+  persistedGenres = true,
+}: { persistedGenres?: boolean } = {}) {
+  libraryCache.clear();
+  pageCountCache.clear();
+  genreStatsCache.clear();
+  subsonicGenresCache.clear();
+  invalidateLibraryManagementCache();
+  if (persistedGenres) {
+    db.prepare("DELETE FROM settings WHERE key LIKE ?").run(`${GENRE_STATS_SETTING_PREFIX}%`);
+  }
+}

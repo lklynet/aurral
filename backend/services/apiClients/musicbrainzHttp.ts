@@ -2,7 +2,6 @@ import * as v from "valibot";
 import { http } from "../../../lib/http.ts";
 import { asAppError } from "../../../lib/errors.ts";
 import { APP_NAME, APP_VERSION, MUSICBRAINZ_API } from "../../config/constants.ts";
-import { dbOps } from "../../db/helpers/index.ts";
 import { readOne } from "../integrationData.ts";
 import { createOutagePause } from "./outagePause.ts";
 import createRateLimiter from "./rateLimiter.ts";
@@ -33,10 +32,7 @@ export const releaseGroupSchema = v.looseObject({
 });
 
 const userAgent = () => {
-  const contact =
-    dbOps.getSettings().integrations?.musicbrainz?.email?.trim() ||
-    process.env.CONTACT_EMAIL?.trim() ||
-    "https://github.com/lklynet/aurral";
+  const contact = process.env.CONTACT_EMAIL?.trim() || "https://github.com/lklynet/aurral";
   return `${APP_NAME}/${APP_VERSION} ( ${contact} )`;
 };
 

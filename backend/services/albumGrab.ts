@@ -335,9 +335,10 @@ export async function finishAlbumGrab<Payload extends PipelinePayload>(
         if (job.id !== payload.jobId || !job.downloadSource) {
           downloadTracker.updateDownloadMetadata(job.id, albumMetadata);
         }
+        const currentJob = downloadTracker.getJob(job.id) ?? job;
         return finalizePipelineJobSuccess({
           downloadTracker,
-          job,
+          job: currentJob,
           committedFinalPath,
           inPlace,
           album,
@@ -346,7 +347,8 @@ export async function finishAlbumGrab<Payload extends PipelinePayload>(
       });
       if (committed.cancelled) continue;
       onImported?.();
-      if (job.status === "done") recordAlbumTrackState(job, importedSource);
+      const updatedJob = downloadTracker.getJob(job.id);
+      if (updatedJob?.status === "done") recordAlbumTrackState(updatedJob, importedSource);
     } catch (error) {
       reasons.set(job.id, "Album file import failed");
       logger.warn(source, "Album file import failed", {

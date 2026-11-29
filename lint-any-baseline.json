@@ -97,7 +97,7 @@
   ".tests/plugins/plugins.test.ts": 25,
   ".tests/search/search-routes.test.ts": 11,
   ".tests/settings/general-settings.test.ts": 1,
-  ".tests/settings/health-bootstrap.test.ts": 18,
+  ".tests/settings/health-bootstrap.test.ts": 15,
   ".tests/settings/onboarding-complete.test.ts": 2,
   ".tests/settings/webhook-test.test.ts": 2,
   ".tests/share/share-links.test.ts": 124,

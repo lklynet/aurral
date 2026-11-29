@@ -185,7 +185,6 @@ export type PerfApp = Awaited<ReturnType<typeof startPerfApp>>;
 export async function startPerfApp({ artists }: { artists: number }) {
   const paths = await createIsolatedStateDir("perf");
   applyIsolatedBackendEnv(paths);
-  process.env.AURRAL_LIVE_DOWNLOAD_READS = "1";
   const { db } = await import("../../backend/config/db-sqlite.ts");
   await import("../../backend/services/jobs/queues.ts");
   const { listQueues } = await import("../../backend/services/jobs/queue.ts");

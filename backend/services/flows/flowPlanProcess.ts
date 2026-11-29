@@ -2,7 +2,6 @@ import { asAppError } from "../../../lib/errors.ts";
 import { dbOps } from "../../db/helpers/index.ts";
 import { reloadDiscoveryPersistedCache } from "../discovery/persistence.ts";
 import { flowTrackSource } from "./flowTrackSource.ts";
-import { trackWork } from "../eventLoopWatch.ts";
 import type { FlowPlanParentMessage } from "./flowPlanRunner.ts";
 
 if (!process.send) {
@@ -21,10 +20,7 @@ process.on("message", async (received) => {
   try {
     dbOps.invalidateSettingsCache();
     reloadDiscoveryPersistedCache();
-    const plan = await trackWork(
-      () => "flow-plan",
-      () => flowTrackSource.buildFlowRunPlan(message.flow),
-    );
+    const plan = await flowTrackSource.buildFlowRunPlan(message.flow);
     resultExitCode = 0;
     awaitingAcknowledgement = true;
     process.send!({ type: "flow-plan-result", plan });

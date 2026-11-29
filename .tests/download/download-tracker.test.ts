@@ -697,12 +697,13 @@ test("a job keeps why it was queued across restart, and upgrades and flows say s
   tracker.setPending(libraryId, null, { cause: { kind: "missing", playlistId: null } });
   tracker.setDone(flowId, "/music/song.flac");
   const upgradeId = requireFixture(tracker.addUpgradeJob(tracker.getJob(flowId)));
+  const upgradeCause = downloadCause(trackedJob(tracker, upgradeId));
 
   const restarted = new DownloadTracker();
   const causeOf = (id: string) => downloadCause(trackedJob(restarted, id));
   assert.deepEqual(causeOf(libraryId), { kind: "missing", playlistId: null });
   assert.deepEqual(causeOf(flowId), { kind: "flow", playlistId: "flow-1" });
-  assert.deepEqual(downloadCause(trackedJob(tracker, upgradeId)), {
+  assert.deepEqual(upgradeCause, {
     kind: "upgrade",
     playlistId: null,
   });
@@ -987,7 +988,7 @@ test("a web-side tracker asks the download process to start once for a batch of 
   }
 });
 
-test("a web-side tracker preserves pending upgrades but excludes them from normal pending work", () => {
+test("a web-side tracker preserves pending upgrades and reads the same pending queue", () => {
   const tracker = new DownloadTracker();
   const sourceId = createTrackedJob(
     tracker,
@@ -1012,7 +1013,7 @@ test("a web-side tracker preserves pending upgrades but excludes them from norma
     assert.equal(tracker.getJob(upgradeId)?.status, "pending");
     assert.deepEqual(
       webTracker.peekPending(10).map((job) => job.id),
-      [pendingId],
+      [upgradeId, pendingId],
     );
   } finally {
     process.env.NODE_ENV = previousEnv;

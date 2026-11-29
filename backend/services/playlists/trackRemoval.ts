@@ -10,13 +10,22 @@ import type { StaticPlaylistSelection } from "./bulkOperationStore.ts";
 
 function playlistsWithMissingDownloads() {
   invalidateFlowPlaylistConfigCache();
-  const jobIds = new Set(downloadTracker.getAll().map((job) => job.id));
-  return flowPlaylistConfig
-    .getStaticPlaylists()
+  const playlists = flowPlaylistConfig.getStaticPlaylists();
+  const referencedIds = [
+    ...new Set(
+      playlists.flatMap((playlist) =>
+        playlist.tracks
+          .map((track) => track.canonicalJobId)
+          .filter((id): id is string => typeof id === "string" && id.length > 0),
+      ),
+    ),
+  ];
+  const existing = downloadTracker.getJobs(referencedIds);
+  return playlists
     .map((playlist) => ({
       playlist,
       tracks: playlist.tracks.filter(
-        (track) => !track.canonicalJobId || jobIds.has(track.canonicalJobId),
+        (track) => !track.canonicalJobId || existing.has(track.canonicalJobId),
       ),
     }))
     .filter(({ playlist, tracks }) => tracks.length < playlist.tracks.length);

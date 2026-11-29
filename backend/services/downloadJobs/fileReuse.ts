@@ -292,9 +292,7 @@ function retargetJobsToPath(oldPath: string, newPath: string, albumName: string 
   const resolvedOld = path.resolve(oldPath);
   const resolvedNew = path.resolve(newPath);
   if (resolvedOld === resolvedNew) return;
-  for (const job of downloadTracker.getAll()) {
-    if (job?.status !== "done") continue;
-    if (path.resolve(job.finalPath) !== resolvedOld) continue;
+  for (const job of downloadTracker.getDoneByFinalPath(resolvedOld)) {
     downloadTracker.setDone(
       job.id,
       resolvedNew,
@@ -896,11 +894,10 @@ export async function repairReusableTrackLinks(
     String(left?.id || "").localeCompare(String(right?.id || "")),
   );
   const batch = [];
-  if (sortedJobs.length > 0) {
-    for (let index = 0; index < batchSize; index += 1) {
-      const job = sortedJobs[(cursor + index) % sortedJobs.length];
-      if (job) batch.push(job);
-    }
+  const count = Math.min(batchSize, sortedJobs.length);
+  for (let index = 0; index < count; index += 1) {
+    const job = sortedJobs[(cursor + index) % sortedJobs.length];
+    if (job) batch.push(job);
   }
 
   let repaired = 0;
@@ -1054,11 +1051,14 @@ export async function reuseTrackForPlaylist(
       sourceType: source.sourceType,
     });
   }
-  const movedFrom = finalPath === path.resolve(source.sourcePath) ? [] : downloadTracker.getAll();
+  const movedFrom =
+    finalPath === path.resolve(source.sourcePath)
+      ? []
+      : downloadTracker.getDoneByFinalPath(finalPath);
   refreshPlaylistAfterReuse(
     [
       playlistType,
-      ...movedFrom.filter((job) => job.finalPath === finalPath).map((job) => job.playlistType),
+      ...movedFrom.map((job) => job.playlistType),
       ...flowPlaylistConfig.getStaticPlaylistIdsUsingJobs([jobId]),
     ],
     targetPlaylistType === "library",

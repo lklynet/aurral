@@ -691,6 +691,19 @@ const finishAlbumDeletesThatKeptSharedSongs: Migration = (db) => {
   db.prepare("DELETE FROM settings WHERE key = 'librarySearchIndexVersion'").run();
 };
 
+const dropMetadataCallsAndIndexDownloads: Migration = (db) =>
+  db.exec(`
+    DROP TABLE IF EXISTS metadata_calls;
+    CREATE INDEX IF NOT EXISTS idx_download_jobs_owner_type_status
+      ON download_jobs(owner_type, status);
+    CREATE INDEX IF NOT EXISTS idx_download_jobs_final_path
+      ON download_jobs(final_path) WHERE final_path IS NOT NULL;
+    CREATE INDEX IF NOT EXISTS idx_download_jobs_upgrade_for
+      ON download_jobs(upgrade_for_job_id) WHERE upgrade_for_job_id IS NOT NULL;
+    CREATE INDEX IF NOT EXISTS idx_download_jobs_album_mbid
+      ON download_jobs(album_mbid) WHERE album_mbid IS NOT NULL;
+  `);
+
 export const migrations: Migration[] = [
   createAurral3Schema,
   indexFinishedDownloadNames,
@@ -733,6 +746,7 @@ export const migrations: Migration[] = [
   storeReleaseDatesYearFirst,
   nameVariousArtists,
   finishAlbumDeletesThatKeptSharedSongs,
+  dropMetadataCallsAndIndexDownloads,
 ];
 
 export function migrate(db: Database.Database, steps: readonly Migration[] = migrations) {
