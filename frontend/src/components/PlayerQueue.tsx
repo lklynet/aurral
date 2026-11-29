@@ -151,6 +151,8 @@ function SaveQueueButton({ tracks }: { tracks: QueueTrack[] }) {
         albumMbid: track.albumMbid,
         trackMbid: track.trackMbid,
         durationMs: track.durationMs,
+        libraryTrackId: track.libraryTrackId,
+        libraryAlbumId: track.libraryAlbumId,
       })),
       { mode: "new", name },
     );
