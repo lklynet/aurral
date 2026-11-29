@@ -353,6 +353,22 @@ test("cancelling an album grab keeps the shared Usenet download while another al
   ]);
 });
 
+test("an album grab that crashed while importing lets go of the shared Usenet download when it runs again", async (t) => {
+  const { editions, start } = await twoEditions(t, "crashed-grab");
+  const staging = join(state.dataDir, "_staging", "usenet");
+  const leftBefore = new Set(await readdir(staging).catch((): string[] => []));
+  const [first, second] = await Promise.all(editions.map(start));
+  const finalize = stepFrom(await runUsenet(stepFrom(first, "usenet")), "usenet");
+  downloadTracker.setDone(editions[0]!.ids[0]!, join(state.baseDir, "crashed-grab.flac"));
+
+  await runToEnd(second);
+  await processPipelinePayload(finalize);
+  assert.deepEqual(
+    (await readdir(staging)).filter((name) => !leftBefore.has(name)),
+    [],
+  );
+});
+
 test("an album grab never joins a Usenet release another album grab is already importing", async (t) => {
   const { editions, nzbget, start, landed } = await twoEditions(t, "imported-grab");
 

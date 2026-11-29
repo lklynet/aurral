@@ -54,7 +54,7 @@ import {
   processSourcePipelinePayload,
   type SourcePayload,
 } from "./download/sourcePipeline.ts";
-import { nativeDownloadSource } from "./download/nativeSources.ts";
+import { contractSource, nativeDownloadSource } from "./download/nativeSources.ts";
 import { isNzbSource } from "./usenetClientCommon.ts";
 import { removeLegacyUsenetDownload } from "./usenetSource.ts";
 import { removeLegacyDeemixDownload } from "./deemixSource.ts";
@@ -523,6 +523,16 @@ export async function processPipelinePayload(payload: PipelinePayload) {
 async function processSourcePayload(payload: PipelinePayload): Promise<PipelinePayload | null> {
   if (!isPipelinePayloadActive(payload)) {
     await discardSlskdSearch(payload);
+    // An import that stopped after its leading track landed runs again with no
+    // attempt left to import for, so it only lets go of its download.
+    const source = contractSource(payload.source);
+    if (
+      source &&
+      payload.albumGrab === true &&
+      payload.phase === "finalize" &&
+      downloadTracker.getJob(payload.jobId)?.status === "done"
+    )
+      await discardContractSourceWork(payload, source, { imported: true });
     return null;
   }
   if ((payload.workerExits ?? 0) >= MAX_WORKER_EXITS) {
