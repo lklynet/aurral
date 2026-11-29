@@ -263,6 +263,28 @@ test("a Library requester can cancel without flow permission and cannot cancel a
   assert.equal(getJob(other).status, "pending");
 });
 
+test("playlist access does not let a user cancel, retry, approve, or deny another requester's Library download", async () => {
+  const fixture = createLibraryAlbum({ trackCount: 3 });
+  const own = fixture.jobFor(0);
+  const other = fixture.jobFor(1);
+  const held = fixture.jobFor(2);
+  history.recordTrackJobQueued(getJob(own), { id: 3, username: "owner", role: "user" });
+  history.recordTrackJobQueued(getJob(other), { id: 4, username: "other", role: "user" });
+  history.recordTrackJobQueued(getJob(held), { id: 4, username: "other", role: "user" });
+  downloadTracker.setBlocked(held, "blocked-duration-mismatch");
+  requestUser = testUser(3, "user", { accessPlaylists: true });
+
+  assert.equal((await apiRequest(`/api/playlists/jobs/${other}/cancel`, "POST")).status, 403);
+  assert.equal((await apiRequest(`/api/playlists/jobs/${other}/retry`, "POST")).status, 403);
+  assert.equal((await apiRequest(`/api/playlists/jobs/${held}/deny`, "POST")).status, 403);
+  assert.equal((await apiRequest(`/api/playlists/jobs/${held}/approve`, "POST")).status, 403);
+  const all = await apiRequest("/api/playlists/jobs/cancel", "POST");
+  assert.deepEqual(all.body, { cancelled: 1, cleanupFailed: false });
+  assert.equal(getJob(own).status, "cancelled");
+  assert.equal(getJob(other).status, "pending");
+  assert.equal(getJob(held).status, "blocked");
+});
+
 test("cancelling all downloads stops only the active jobs the user controls, or those of one cause", async () => {
   const fixture = createLibraryAlbum({ trackCount: 4 });
   const own = fixture.jobFor(0);

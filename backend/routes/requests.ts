@@ -106,12 +106,15 @@ export default new Hono<AppEnv>()
       offset,
       limit: limit ?? ACTIVITY_PAGE_SIZE,
     });
-    const canCancelAny = hasPermission(user, "accessPlaylists");
+    const isAdmin = user?.role === "admin";
+    const canCancelPlaylistJobs = hasPermission(user, "accessPlaylists");
     const cancelable = requests.filter(
       (request) =>
         isCancelableDownload(request) &&
         (!page.cause || activityCauseKey(request.cause) === page.cause) &&
-        (canCancelAny || (user != null && String(request.requestedBy?.id) === String(user.id))),
+        (isAdmin ||
+          (user != null && String(request.requestedBy?.id) === String(user.id)) ||
+          (canCancelPlaylistJobs && !!request.playlistId && request.playlistId !== "library")),
     ).length;
     return c.json({ ...page, cancelable, paused: dbOps.getSettings().playlistWorker.paused }, 200);
   });

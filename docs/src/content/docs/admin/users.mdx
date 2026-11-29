@@ -11,17 +11,17 @@ Aurral supports several users. Each user has their own permissions, playlists, l
 
 An admin can give each user these permissions:
 
-| Permission                         | Built-in default |
-| ---------------------------------- | ---------------- |
-| **Access playlists and downloads** | Off              |
-| **Add artist**                     | On               |
-| **Add album**                      | On               |
-| **Change artist monitoring**       | Off              |
-| **Delete artists**                 | Off              |
-| **Delete albums**                  | Off              |
-| **Delete tracks**                  | Off              |
+| Permission                   | Built-in default |
+| ---------------------------- | ---------------- |
+| **Access playlists**         | Off              |
+| **Add artist**               | On               |
+| **Add album**                | On               |
+| **Change artist monitoring** | Off              |
+| **Delete artists**           | Off              |
+| **Delete albums**            | Off              |
+| **Delete tracks**            | Off              |
 
-Admins have every permission.
+Admins have every permission. Only admins can cancel, retry, approve, or deny downloads that other users requested. Every user can still cancel their own requests.
 
 To change what new users start with, open **Settings > Users > Default permissions**. The defaults apply to every account created afterwards, including accounts made by SSO or proxy sign-in. Existing users keep their permissions.
 
@@ -89,6 +89,8 @@ The sign-in page shows **Sign in with SSO**. Aurral starts the sign-in at `/api/
 The first OIDC sign-in of a new person creates an Aurral account. If the username is taken, Aurral adds the first free number, such as `-2`. The identity provider sets the role at each OIDC sign-in, so a role that you change in Aurral changes back at the next sign-in.
 
 An account created by OIDC has no local password until an admin sets one.
+
+To allow only SSO sign-in, set `OIDC_ONLY=true`. Aurral ignores it until OIDC is fully configured, so a broken OIDC setup does not lock you out. To sign in with a password again, unset it and restart Aurral.
 
 To end the identity-provider session when a user selects **Log out**, set `OIDC_LOGOUT_URL`.
 
