@@ -662,8 +662,8 @@ export async function findDeezerAlbumCover(
     if (cover) return cover;
   }
   if (!trackTitle) return null;
-  const albums = new Set(titles.map(nameKey));
-  const track = nameKey(trackTitle);
+  const albums = new Set(titles.map(artistNameKey));
+  const track = artistNameKey(trackTitle);
   const tracks = await deezerList(deezerTrackSchema, "/search/track", {
     query: { q: `artist:"${searchTerm(artistName)}" track:"${searchTerm(trackTitle)}"` },
     timeoutMs: 5000,
@@ -672,7 +672,8 @@ export async function findDeezerAlbumCover(
     tracks
       .filter(
         (candidate) =>
-          nameKey(candidate.title) === track && albums.has(nameKey(candidate.album?.title)),
+          artistNameKey(candidate.title) === track &&
+          albums.has(artistNameKey(candidate.album?.title)),
       )
       .map((candidate) => candidate.album?.cover_xl || candidate.album?.cover_medium)
       .find(Boolean) ?? null

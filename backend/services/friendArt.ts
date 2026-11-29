@@ -78,10 +78,11 @@ async function lookupArt(key: string, { artist, album, track }: ArtQuery, mbid: 
 export async function friendArt(query: ArtQuery) {
   const { artist, album, mbid, track } = query;
   const id = mbid && MBID_PATTERN.test(mbid) ? mbid.toLowerCase() : null;
-  const localAlbum = album
-    ? (id && (libraryAlbumByMbid.get(id, id, id) || libraryAlbumByMbidNocase.get(id, id, id))) ||
-      libraryAlbum.get(album, artist)
-    : null;
+  const albumByMbid =
+    album && id
+      ? libraryAlbumByMbid.get(id, id, id) || libraryAlbumByMbidNocase.get(id, id, id)
+      : undefined;
+  const localAlbum = album ? albumByMbid || libraryAlbum.get(album, artist) : null;
   const local = album
     ? localAlbum
     : id
@@ -91,7 +92,7 @@ export async function friendArt(query: ArtQuery) {
     ? await getLibraryArtwork(album ? "album" : "artist", String(local.id)).catch(() => null)
     : null;
   if (file) return { file };
-  const catalogueId = (id && localAlbum?.groupMbid?.toLowerCase()) || id;
+  const catalogueId = albumByMbid?.groupMbid?.toLowerCase() || id;
   const trackKey = album && track ? `\u0000${wrappedKey(track)}` : "";
   const key = id
     ? `friend:${album ? "album" : "artist"}:${id}${trackKey}`

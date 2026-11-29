@@ -202,9 +202,9 @@ test("a friend's cover is looked up by name once, and a miss isn't asked again",
         },
         {
           id: 3,
-          title: "雪",
+          title: "雪 2026",
           artist: { name: "Bruno Wen-li" },
-          album: { title: "冬", cover_xl: cover },
+          album: { title: "冬 2026", cover_xl: cover },
         },
       ],
     }),
@@ -231,7 +231,10 @@ test("a friend's cover is looked up by name once, and a miss isn't asked again",
     "artist=Stanley+Clarke%2C+Robert+Glasper&album=Grand+Theft+Auto+VI%3A+The+Album&track=Overtown+Lights",
   );
   assert.equal(soundtrack.headers.get("location"), soundtrackCover);
-  assert.equal((await art("artist=Bruno+Wen-li&album=%E5%A4%8F&track=%E5%A4%9C")).status, 404);
+  assert.equal(
+    (await art("artist=Bruno+Wen-li&album=%E5%A4%8F+2026&track=%E5%A4%9C+2026")).status,
+    404,
+  );
   assert.deepEqual(requests, [
     "https://api.deezer.com/search/album",
     "https://data.aurral.org/v1/search/artist",
