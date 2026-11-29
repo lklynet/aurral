@@ -180,6 +180,8 @@ test("a friend's cover is looked up by name once, and a miss isn't asked again",
   const albumMbid = "11111111-1111-4111-8111-111111111111";
   const catalogueCover =
     "https://coverartarchive.org/release/22222222-2222-4222-8222-222222222222/front";
+  const soundtrackCover =
+    "https://cdn-images.dzcdn.net/images/cover/def/1000x1000-000000-80-0-0.jpg";
   const requests = stubDeezer({
     [`https://data.aurral.org/v1/album/${albumMbid}`]: () => ({
       id: albumMbid,
@@ -190,6 +192,22 @@ test("a friend's cover is looked up by name once, and a miss isn't asked again",
       data: [{ id: 1, title: "In Rainbows", artist: { name: "Radiohead" }, cover_xl: cover }],
     }),
     "https://data.aurral.org/v1/search/artist": () => ({ artists: [] }),
+    "https://api.deezer.com/search/track": () => ({
+      data: [
+        {
+          id: 2,
+          title: "Overtown Lights",
+          artist: { name: "Stanley Clarke" },
+          album: { title: "Grand Theft Auto VI: The Album", cover_xl: soundtrackCover },
+        },
+        {
+          id: 3,
+          title: "雪 2026",
+          artist: { name: "Bruno Wen-li" },
+          album: { title: "冬 2026", cover_xl: cover },
+        },
+      ],
+    }),
   });
   const user = userOps.createUser("friend", "password-hash");
   assert.ok(user);
@@ -209,10 +227,22 @@ test("a friend's cover is looked up by name once, and a miss isn't asked again",
   const identified = await art(`artist=Radiohead&album=In+Rainbows&mbid=${albumMbid}`);
   assert.equal(identified.status, 302);
   assert.notEqual(identified.headers.get("location"), cover);
+  const soundtrack = await art(
+    "artist=Stanley+Clarke%2C+Robert+Glasper&album=Grand+Theft+Auto+VI%3A+The+Album&track=Overtown+Lights",
+  );
+  assert.equal(soundtrack.headers.get("location"), soundtrackCover);
+  assert.equal(
+    (await art("artist=Bruno+Wen-li&album=%E5%A4%8F+2026&track=%E5%A4%9C+2026")).status,
+    404,
+  );
   assert.deepEqual(requests, [
     "https://api.deezer.com/search/album",
     "https://data.aurral.org/v1/search/artist",
     `https://data.aurral.org/v1/album/${albumMbid}`,
+    "https://api.deezer.com/search/album",
+    "https://api.deezer.com/search/track",
+    "https://api.deezer.com/search/album",
+    "https://api.deezer.com/search/track",
   ]);
 });
 

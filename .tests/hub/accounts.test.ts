@@ -423,7 +423,7 @@ test("linked servers add friends by handle, both asking makes friends, friends s
   });
   await share(
     "bob",
-    { title: "Nude", artist: "Radiohead", album: null },
+    { title: "Nude", artist: "Radiohead", album: null, albumMbid: radiohead },
     time + 60_000,
     top(3),
     time,
@@ -477,7 +477,7 @@ test("linked servers add friends by handle, both asking makes friends, friends s
     friends: [
       {
         handle: "bob",
-        nowPlaying: { title: "Nude", artist: "Radiohead", album: null },
+        nowPlaying: { title: "Nude", artist: "Radiohead", album: null, albumMbid: radiohead },
         lastPlayed: { title: "Old", artist: "Radiohead", album: null, at: time - 300_000 },
         topPlays: {
           stats: {
@@ -545,7 +545,14 @@ test("a linked server shares now playing and top plays, and they leave with the 
       }>();
 
   const before = Date.now();
-  const track = { title: " Reckoner ", artist: "Radiohead", album: null, durationMs: 290_000 };
+  const inRainbows = "6e335887-60ba-38f0-95af-fae7774336bf";
+  const track = {
+    title: " Reckoner ",
+    artist: "Radiohead",
+    album: "In Rainbows",
+    albumMbid: inRainbows,
+    durationMs: 290_000,
+  };
   assert.equal((await share("/now-playing", "PUT", track)).status, 204);
   const top = {
     artists: [{ name: "Radiohead", plays: 12 }],
@@ -561,7 +568,8 @@ test("a linked server shares now playing and top plays, and they leave with the 
   assert.deepEqual(JSON.parse(shared?.now_playing ?? ""), {
     title: "Reckoner",
     artist: "Radiohead",
-    album: null,
+    album: "In Rainbows",
+    albumMbid: inRainbows,
   });
   assert.ok(shared && shared.played_at >= before);
   assert.equal(shared.playing_until, shared.played_at + 290_000);

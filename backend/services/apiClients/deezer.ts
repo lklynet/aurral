@@ -632,15 +632,23 @@ export function selectBestDeezerAlbumMatch(
 const withoutTrailingEdition = (title: string) =>
   title.replace(/\s*[([][^()[\]]*[)\]]\s*$/, "").trim();
 
-export async function findDeezerAlbumCover(artistName: string, albumTitle: string) {
+const searchTerm = (value: string) => value.replaceAll('"', "");
+
+export async function findDeezerAlbumCover(
+  artistName: string,
+  albumTitle: string,
+  trackTitle?: string,
+) {
   const artist = artistNameKey(artistName);
   if (!artist) return null;
-  for (const title of new Set([albumTitle.trim(), withoutTrailingEdition(albumTitle)])) {
-    if (!title) continue;
+  const titles = [...new Set([albumTitle.trim(), withoutTrailingEdition(albumTitle)])].filter(
+    Boolean,
+  );
+  for (const title of titles) {
     const wanted = normalizeTitle(title);
     const albums = await deezerList(deezerAlbumSearchSchema, "/search/album", {
       query: {
-        q: `artist:"${artistName.replaceAll('"', "")}" album:"${title.replaceAll('"', "")}"`,
+        q: `artist:"${searchTerm(artistName)}" album:"${searchTerm(title)}"`,
       },
       timeoutMs: 5000,
     });
@@ -653,7 +661,23 @@ export async function findDeezerAlbumCover(artistName: string, albumTitle: strin
       .find(Boolean);
     if (cover) return cover;
   }
-  return null;
+  if (!trackTitle) return null;
+  const albums = new Set(titles.map(artistNameKey));
+  const track = artistNameKey(trackTitle);
+  const tracks = await deezerList(deezerTrackSchema, "/search/track", {
+    query: { q: `artist:"${searchTerm(artistName)}" track:"${searchTerm(trackTitle)}"` },
+    timeoutMs: 5000,
+  });
+  return (
+    tracks
+      .filter(
+        (candidate) =>
+          artistNameKey(candidate.title) === track &&
+          albums.has(artistNameKey(candidate.album?.title)),
+      )
+      .map((candidate) => candidate.album?.cover_xl || candidate.album?.cover_medium)
+      .find(Boolean) ?? null
+  );
 }
 
 export async function resolveDeezerAlbumForPreview({

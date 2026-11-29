@@ -28,6 +28,7 @@ const artQuery = v.object({
   artist: name,
   album: v.optional(name),
   mbid: v.optional(name),
+  track: v.optional(name),
   w: v.optional(v.string()),
 });
 
@@ -56,9 +57,9 @@ export default new Hono<AppEnv>()
     }
   })
   .get("/friends/art", validate("query", artQuery), async (c) => {
-    const { artist, album, mbid, w } = c.req.valid("query");
+    const { w, ...query } = c.req.valid("query");
     const width = Number(w) || 0;
-    const art = await friendArt(artist, album, mbid);
+    const art = await friendArt(query);
     const missing = () => {
       c.header("Cache-Control", "private, max-age=3600");
       return c.json({ error: "Artwork not found" }, 404);
