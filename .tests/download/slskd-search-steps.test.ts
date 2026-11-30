@@ -185,15 +185,18 @@ test("a Soulseek search slskd never starts is deleted after fifteen minutes and 
   const queuedAt = Date.now();
   let next: Awaited<ReturnType<typeof processPipelinePayload>> = started;
   let steps = 0;
-  while (isStepFrom(next, "slskd") && next.phase === "search" && steps < 100) {
+  while (isStepFrom(next, "slskd") && next.phase === "search" && steps < 1000) {
     assert.ok(next.delaySeconds != null);
-    if (next.activeSearch?.queued) assert.equal(next.delaySeconds, 30);
+    if (next.activeSearch?.queued) assert.equal(next.delaySeconds, 2);
     if (next.activeSearch) assert.equal(next.activeSearch.id, "search-1");
     vi.advanceTimersByTime(next.delaySeconds * 1000);
     next = await processPipelinePayload(next);
     steps += 1;
   }
   assert.ok(!isStepFrom(next, "slskd") || next.phase !== "search");
+  assert.deepEqual(next?.sourceErrors, [
+    { source: "slskd", message: "slskd didn't start the search within 15 minutes" },
+  ]);
   const heldFor = Date.now() - queuedAt;
   assert.ok(heldFor >= 15 * 60 * 1000, `gave up after ${heldFor}ms`);
   assert.ok(heldFor < 16 * 60 * 1000, `held the search slot for ${heldFor}ms`);
