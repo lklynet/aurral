@@ -42,34 +42,10 @@ db.pragma("cache_size = -2000");
 db.pragma("mmap_size = 25165824");
 db.pragma("temp_store = FILE");
 
-let writeDepth = 0;
-function timedWrite<T>(write: () => T) {
-  if (writeDepth > 0) return write();
-  writeDepth += 1;
-  const started = performance.now();
-  try {
-    return write();
-  } finally {
-    writeDepth -= 1;
-    const heldMs = Math.round(performance.now() - started);
-    if (heldMs >= BUSY_TIMEOUT_MS) {
-      logger.warn("database", "A write kept other processes waiting for the database", {
-        heldMs,
-        at: new Error().stack
-          ?.split("\n")
-          .slice(4, 10)
-          .map((line) => line.trim()),
-      });
-    }
-  }
-}
-
 // Worker processes share this file. A deferred transaction that reads before it writes
 // fails with SQLITE_BUSY without waiting when another process writes first.
 const createTransaction = db.transaction.bind(db);
-db.transaction = ((fn) =>
-  createTransaction((...args: Parameters<typeof fn>) => timedWrite(() => fn(...args)))
-    .immediate) as typeof db.transaction;
+db.transaction = ((fn) => createTransaction(fn).immediate) as typeof db.transaction;
 
 function prepareDatabase() {
   const missingSteps = missingUpgradeSteps(db);

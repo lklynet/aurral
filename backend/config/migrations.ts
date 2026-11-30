@@ -1,5 +1,6 @@
 import type Database from "better-sqlite3";
 import { createHash } from "node:crypto";
+import path from "node:path";
 import { createAurral3Schema } from "./aurral-3-schema.ts";
 import { NOTIFICATION_EVENTS } from "../../lib/notificationEvents.ts";
 import { isRecord } from "../../lib/isRecord.ts";
@@ -691,6 +692,60 @@ const finishAlbumDeletesThatKeptSharedSongs: Migration = (db) => {
   db.prepare("DELETE FROM settings WHERE key = 'librarySearchIndexVersion'").run();
 };
 
+const dropMetadataCallsAndIndexDownloads: Migration = (db) =>
+  db.exec(`
+    DROP TABLE IF EXISTS metadata_calls;
+    CREATE INDEX IF NOT EXISTS idx_download_jobs_owner_type_status
+      ON download_jobs(owner_type, status);
+    CREATE INDEX IF NOT EXISTS idx_download_jobs_final_path
+      ON download_jobs(final_path) WHERE final_path IS NOT NULL;
+    CREATE INDEX IF NOT EXISTS idx_download_jobs_upgrade_for
+      ON download_jobs(upgrade_for_job_id) WHERE upgrade_for_job_id IS NOT NULL;
+    CREATE INDEX IF NOT EXISTS idx_download_jobs_album_mbid
+      ON download_jobs(album_mbid) WHERE album_mbid IS NOT NULL;
+  `);
+
+const queueDownloadsInDatabase: Migration = (db) => {
+  const hasColumn = db.prepare<[string]>(
+    "SELECT 1 FROM pragma_table_info('download_jobs') WHERE name = ?",
+  );
+  for (const column of ["queue_rank", "retry_cycle"]) {
+    if (!hasColumn.get(column)) {
+      db.exec(`ALTER TABLE download_jobs ADD COLUMN ${column} INTEGER NOT NULL DEFAULT 0`);
+    }
+  }
+  db.exec("UPDATE download_jobs SET owner_type = owner_id WHERE coalesce(owner_type, '') = ''");
+  const setFinalPath = db.prepare<[string, string]>(
+    "UPDATE download_jobs SET final_path = ? WHERE id = ?",
+  );
+  for (const { id, finalPath } of db
+    .prepare<[], { id: string; finalPath: string }>(
+      "SELECT id, final_path AS finalPath FROM download_jobs WHERE coalesce(final_path, '') <> ''",
+    )
+    .all()) {
+    const resolved = path.resolve(finalPath);
+    if (resolved !== finalPath) setFinalPath.run(resolved, id);
+  }
+  db.exec(`
+    CREATE INDEX IF NOT EXISTS idx_download_jobs_pending_queue
+      ON download_jobs(retry_cycle, queue_rank, created_at)
+      WHERE status = 'pending' AND manual_replacement_search = 0;
+    CREATE INDEX IF NOT EXISTS idx_download_jobs_pending_owner_queue
+      ON download_jobs(retry_cycle, owner_type, queue_rank, created_at)
+      WHERE status = 'pending' AND manual_replacement_search = 0;
+    CREATE INDEX IF NOT EXISTS idx_download_jobs_download_client_id
+      ON download_jobs(download_client_id) WHERE download_client_id IS NOT NULL;
+    CREATE INDEX IF NOT EXISTS idx_download_jobs_release_guid
+      ON download_jobs(release_guid) WHERE release_guid IS NOT NULL;
+  `);
+};
+
+const dropUnreadIntegrations: Migration = (db) =>
+  db.exec(`
+    UPDATE settings SET value = json_remove(value, '$.musicbrainz', '$.soulseek')
+    WHERE key = 'integrations' AND json_valid(value) AND json_type(value) = 'object'
+  `);
+
 export const migrations: Migration[] = [
   createAurral3Schema,
   indexFinishedDownloadNames,
@@ -733,6 +788,9 @@ export const migrations: Migration[] = [
   storeReleaseDatesYearFirst,
   nameVariousArtists,
   finishAlbumDeletesThatKeptSharedSongs,
+  dropMetadataCallsAndIndexDownloads,
+  queueDownloadsInDatabase,
+  dropUnreadIntegrations,
 ];
 
 export function migrate(db: Database.Database, steps: readonly Migration[] = migrations) {

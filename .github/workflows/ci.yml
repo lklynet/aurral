@@ -170,8 +170,8 @@ jobs:
             const groups = status.match(/^Groups:\s*(.*)$/m)?.[1].trim().split(/\s+/) ?? [];
             if (!groups.includes("3001")) throw new Error(`PGID 3001 missing from process groups:\n${status}`);
             const health = await (await fetch("http://127.0.0.1:3001/api/health")).json();
-            if (health.matcher?.available !== true || !health.matcher?.policyVersion) {
-              throw new Error(`Native matcher unavailable: ${JSON.stringify(health.matcher)}`);
+            if (health.status !== "ok") {
+              throw new Error(`Health check failed: ${JSON.stringify(health)}`);
             }
           '
 

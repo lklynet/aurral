@@ -56,8 +56,7 @@ import { readMany, readOne } from "../integrationData.ts";
 import { albumSearchTexts, parseSearchQuery, rankByMatch } from "../searchText.ts";
 import { runSharedInflight, type InflightRequests } from "../sharedInflight.ts";
 import { logger, safeLogDiagnostic } from "../logger.ts";
-import { describeCurrentWork, isServingRequest } from "../eventLoopWatch.ts";
-import { recordMetadataCall } from "../metadataProviderBudget.ts";
+import { isServingRequest } from "../requestContext.ts";
 
 type CachedMetadata<T> = { value: T; freshUntil: number; staleUntil: number };
 
@@ -259,26 +258,6 @@ export function clearMetadataProviderCaches() {
   providerInflightRequests.clear();
 }
 
-const healthState: {
-  configuredProvider: string;
-  activeBaseUrl: string | null;
-  lastCheckedAt: string | null;
-  lastSuccessAt: string | null;
-  lastFailureAt: string | null;
-  lastFailureReason: string;
-} = {
-  configuredProvider: "aurral-data",
-  activeBaseUrl: null,
-  lastCheckedAt: null,
-  lastSuccessAt: null,
-  lastFailureAt: null,
-  lastFailureReason: "",
-};
-
-function nowIso() {
-  return new Date().toISOString();
-}
-
 function getSettingsMetadata() {
   const settings = dbOps.getSettings();
   return settings.integrations?.metadata || {};
@@ -333,29 +312,6 @@ function createMetadataNotFoundError() {
   error.code = "ERR_METADATA_NOT_FOUND";
   error.response = { status: 404 };
   return error;
-}
-
-function endpointName(path: string) {
-  if (path === "/v1/search") return "search";
-  const searchMatch = /^\/v1\/search\/(artist|album|track)$/.exec(path);
-  if (searchMatch) return `search/${searchMatch[1]!}`;
-  const match = /^\/v1\/(album|artist|genre)\/[^/]+$/.exec(path);
-  if (match) return match[1]!;
-  return path.replace(/^\/+/, "");
-}
-
-function countMetadataCall(baseUrl: string, path: string, status: unknown, sentAt: number) {
-  try {
-    recordMetadataCall(
-      {
-        server: new URL(baseUrl).host,
-        endpoint: endpointName(path),
-        work: describeCurrentWork() ?? "other",
-        status: String(status),
-      },
-      sentAt,
-    );
-  } catch {}
 }
 
 const RETRYABLE_STATUSES: (number | undefined)[] = [408, 425, 429, 500, 502, 503, 504];
@@ -499,8 +455,6 @@ function refreshMetadata<Schema extends v.GenericSchema>(
   } = {},
 ): Promise<v.InferOutput<Schema>> {
   const baseUrl = getMetadataBaseUrl();
-  healthState.activeBaseUrl = baseUrl;
-  healthState.lastCheckedAt = nowIso();
   const serving = isServingRequest();
   const limiter = serving
     ? null
@@ -521,35 +475,17 @@ function refreshMetadata<Schema extends v.GenericSchema>(
           throw sharedSignal.reason || new Error("The operation was aborted");
         }
         const send = () =>
-          metadataPause.run(() => {
-            const sentAt = Date.now();
-            return http
-              .get(`${baseUrl}${path}`, {
-                query: params,
-                timeoutMs: METADATA_REQUEST_TIMEOUT_MS,
-                bodyTimeoutMs: METADATA_RESPONSE_BODY_TIMEOUT_MS,
-                headers: {
-                  "User-Agent": getUserAgent(),
-                },
-                signal: sharedSignal,
-              })
-              .then(
-                (response) => {
-                  countMetadataCall(baseUrl, path, response.status, sentAt);
-                  return response;
-                },
-                (error: unknown) => {
-                  const failure = asAppError(error);
-                  countMetadataCall(
-                    baseUrl,
-                    path,
-                    failure?.response?.status ?? failure?.code ?? "error",
-                    sentAt,
-                  );
-                  throw error;
-                },
-              );
-          });
+          metadataPause.run(() =>
+            http.get(`${baseUrl}${path}`, {
+              query: params,
+              timeoutMs: METADATA_REQUEST_TIMEOUT_MS,
+              bodyTimeoutMs: METADATA_RESPONSE_BODY_TIMEOUT_MS,
+              headers: {
+                "User-Agent": getUserAgent(),
+              },
+              signal: sharedSignal,
+            }),
+          );
         try {
           const response = await (limiter
             ? limiter.schedule(send, { signal: sharedSignal })
@@ -557,8 +493,6 @@ function refreshMetadata<Schema extends v.GenericSchema>(
           const value = readOne(schema, response.data, { service: "Metadata", endpoint: path });
           await storeMetadata(cacheKey, value, getMetadataCachePolicy(path, value));
           metadataNotFoundCache.delete(cacheKey);
-          healthState.lastSuccessAt = healthState.lastCheckedAt;
-          healthState.lastFailureReason = "";
           return value;
         } catch (error) {
           if (sharedSignal.aborted) {
@@ -566,11 +500,6 @@ function refreshMetadata<Schema extends v.GenericSchema>(
           }
           const failure = asAppError(error);
           const status = failure?.response?.status;
-          healthState.lastFailureAt = healthState.lastCheckedAt;
-          healthState.lastFailureReason =
-            status != null
-              ? `HTTP ${status}`
-              : String(failure?.code || failure?.message || "Unknown error");
           if (status === 404 && isEntityMetadataPath(path)) {
             forgetMetadata(cacheKey);
             if (cacheNotFound) metadataNotFoundCache.set(cacheKey, true);
@@ -1534,17 +1463,4 @@ export async function getArtistNameByMbid(
 ) {
   const artist = await getArtistByMbid(artistMbid, { signal });
   return artist.name || null;
-}
-
-export function getMetadataProviderHealthSnapshot() {
-  return {
-    metadata: {
-      configuredProvider: healthState.configuredProvider,
-      activeBaseUrl: getMetadataBaseUrl(),
-      lastCheckedAt: healthState.lastCheckedAt,
-      lastSuccessAt: healthState.lastSuccessAt,
-      lastFailureAt: healthState.lastFailureAt,
-      lastFailureReason: healthState.lastFailureReason,
-    },
-  };
 }

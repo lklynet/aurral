@@ -36,10 +36,6 @@ export const MATCH_POLICY: MatchPolicy = Object.freeze({
   runnerUpMargin: 0.05,
 });
 
-export function getMatcherStatus() {
-  return { available: true, checked: true, policyVersion: MATCH_POLICY.version, error: null };
-}
-
 // Rip tools write Spotify or Deezer IDs into the MusicBrainz tags. Only a
 // UUID is a MusicBrainz recording ID.
 export function readRecordingMbid(value: unknown) {

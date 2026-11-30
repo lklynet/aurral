@@ -106,7 +106,6 @@ export const integrationSettingsSchema = v.looseObject({
   metadata: service({ baseUrl: text }),
   general: service({ apiKey: text }),
   google: service({ enabled: flag, clientId: text, clientSecret: text, redirectUri: text }),
-  musicbrainz: service({ email: text }),
 });
 
 export type StoredIntegrations = v.InferOutput<typeof integrationSettingsSchema>;

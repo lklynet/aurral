@@ -33,7 +33,11 @@ async function processLockedPipelineJob(
   const failPayload = dependencies.failPipelineJob || failPipelineJob;
   try {
     if (payload?.albumGrab === true && isPipelinePayloadActive(payload)) {
-      recordAlbumGrabQueued(payload, downloadTracker.getAll());
+      const memberIds =
+        Array.isArray(payload.albumGroupJobIds) && payload.albumGroupJobIds.length
+          ? payload.albumGroupJobIds
+          : [payload.jobId];
+      recordAlbumGrabQueued(payload, [...downloadTracker.getJobs(memberIds).values()]);
       recordAlbumGrabPhase(payload);
     }
     const nextPayload = await processPayload(payload);

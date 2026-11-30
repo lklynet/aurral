@@ -458,10 +458,12 @@ test("getAurralHistoryRequests fails stale active download history, but not a tr
       createdAt: Date.now() - 20 * 60 * 1000,
     });
     downloadTracker.setDownloading(jobId);
-    const job = downloadTracker.getJob(jobId);
-    assert.ok(job != null);
-    job.createdAt = Date.now() - 20 * 60 * 1000;
-    job.startedAt = job.createdAt;
+    const staleAt = Date.now() - 20 * 60 * 1000;
+    db.prepare("UPDATE download_jobs SET created_at = ?, started_at = ? WHERE id = ?").run(
+      staleAt,
+      staleAt,
+      jobId,
+    );
     return jobId;
   };
   const jobId = staleDownload("Stale Song");

@@ -126,6 +126,8 @@ export interface DownloadJobsRow {
   started_by_playlist: string | null;
   cause: string | null;
   cause_playlist_id: string | null;
+  queue_rank: number;
+  retry_cycle: number;
 }
 
 export interface DownloadJobsRevisionRow {
@@ -416,15 +418,6 @@ export interface ListenHistorySourcesRow {
   user_id: number;
   provider: string;
   account: string;
-}
-
-export interface MetadataCallsRow {
-  hour: number;
-  server: string;
-  endpoint: string;
-  work: string;
-  status: string;
-  count: number;
 }
 
 export interface MetadataProviderBudgetRow {

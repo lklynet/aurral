@@ -697,12 +697,13 @@ test("a job keeps why it was queued across restart, and upgrades and flows say s
   tracker.setPending(libraryId, null, { cause: { kind: "missing", playlistId: null } });
   tracker.setDone(flowId, "/music/song.flac");
   const upgradeId = requireFixture(tracker.addUpgradeJob(tracker.getJob(flowId)));
+  const upgradeCause = downloadCause(trackedJob(tracker, upgradeId));
 
   const restarted = new DownloadTracker();
   const causeOf = (id: string) => downloadCause(trackedJob(restarted, id));
   assert.deepEqual(causeOf(libraryId), { kind: "missing", playlistId: null });
   assert.deepEqual(causeOf(flowId), { kind: "flow", playlistId: "flow-1" });
-  assert.deepEqual(downloadCause(trackedJob(tracker, upgradeId)), {
+  assert.deepEqual(upgradeCause, {
     kind: "upgrade",
     playlistId: null,
   });
@@ -987,7 +988,7 @@ test("a web-side tracker asks the download process to start once for a batch of 
   }
 });
 
-test("a web-side tracker preserves pending upgrades but excludes them from normal pending work", () => {
+test("a web-side tracker preserves pending upgrades and reads the same pending queue", () => {
   const tracker = new DownloadTracker();
   const sourceId = createTrackedJob(
     tracker,
@@ -1012,7 +1013,7 @@ test("a web-side tracker preserves pending upgrades but excludes them from norma
     assert.equal(tracker.getJob(upgradeId)?.status, "pending");
     assert.deepEqual(
       webTracker.peekPending(10).map((job) => job.id),
-      [pendingId],
+      [upgradeId, pendingId],
     );
   } finally {
     process.env.NODE_ENV = previousEnv;
@@ -1573,11 +1574,53 @@ test("an upgrade for a file blocks another upgrade from a job that shares the fi
     "library",
   );
   assert.ok(original != null && imported != null);
-  tracker.setDone(original, "/library/song.flac", "Album");
+  tracker.setDone(original, "/library/disc/../song.flac", "Album");
   tracker.setDone(imported, "/library/song.flac", "Album");
 
   const upgrade = tracker.addUpgradeJob(tracker.getJob(original));
   assert.equal(tracker.findActiveUpgradeJob(tracker.getJob(imported))?.id, upgrade);
   tracker.reconcileCommittedJobs();
   assert.equal(tracker.findActiveUpgradeJob(tracker.getJob(imported))?.id, upgrade);
+  assert.equal(tracker.clearCompleted(), 0);
+  assert.ok(tracker.getJob(original));
+  assert.ok(tracker.getJob(imported));
+});
+
+test("newly added pending jobs queue behind a deferred job across connections", () => {
+  const tracker = new DownloadTracker();
+  const first = createTrackedJob(tracker, { artistName: "Artist", trackName: "First" }, "library");
+  const second = createTrackedJob(
+    tracker,
+    { artistName: "Artist", trackName: "Second" },
+    "library",
+  );
+  assert.ok(first && second);
+
+  assert.equal(tracker.deferPendingToBack(first, "Waiting"), true);
+  const third = createTrackedJob(tracker, { artistName: "Artist", trackName: "Third" }, "library");
+  assert.ok(third);
+
+  const otherDb = new Database(db.name);
+  try {
+    const fourth = "cross-conn-job";
+    const sameTime = tracker.getJob(first)!.createdAt;
+    otherDb
+      .prepare(
+        `INSERT INTO download_jobs (
+          id, artist_name, track_name, owner_id, owner_type, status, created_at, queue_rank, retry_cycle
+        ) VALUES (
+          ?, 'Artist', 'Fourth', 'library', 'library', 'pending', ?,
+          COALESCE((SELECT MAX(queue_rank) FROM download_jobs WHERE status = 'pending' AND manual_replacement_search = 0), 0) + 1,
+          0
+        )`,
+      )
+      .run(fourth, sameTime);
+
+    assert.deepEqual(
+      tracker.peekPending(10).map((job) => job.id),
+      [second, first, third, fourth],
+    );
+  } finally {
+    otherDb.close();
+  }
 });

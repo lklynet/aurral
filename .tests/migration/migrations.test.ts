@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import Database from "better-sqlite3";
 import { createHash, randomBytes } from "node:crypto";
+import { resolve } from "node:path";
 import { test } from "vite-plus/test";
 import { migrate, migrations } from "../../backend/config/migrations.ts";
 import { decryptIntegrations, encryptWithKey } from "../../backend/config/encryption.ts";
@@ -413,6 +414,8 @@ test("upgrading drops settings nothing reads and keeps a turned-off Inbox off", 
   insert.run(
     "integrations",
     JSON.stringify({
+      musicbrainz: { email: "old@example.com" },
+      soulseek: { username: "old", password: "old" },
       lastfm: { apiKey: "key", discoveryPeriod: "none" },
       ticketmaster: { apiKey: "key", localDiscoveryIncludeTrending: false },
       metadata: { provider: "brainzmash", baseUrl: "https://meta.example", userAgentSuffix: "x" },
@@ -923,5 +926,36 @@ test("upgrading finishes album deletes that left an album behind for sharing son
   assert.equal(
     db.prepare("SELECT value FROM settings WHERE key = 'librarySearchIndexVersion'").get(),
     undefined,
+  );
+});
+
+test("upgrading keeps old downloads findable by their playlist and their file", () => {
+  const db = new Database(":memory:");
+  db.exec("CREATE TABLE settings (key TEXT PRIMARY KEY, value TEXT NOT NULL)");
+  migrate(db, migrations.slice(0, 42));
+  const insert = db.prepare(
+    `INSERT INTO download_jobs (id, artist_name, track_name, owner_id, owner_type, status, final_path, created_at)
+     VALUES (?, 'Artist', 'Track', ?, ?, ?, ?, 0)`,
+  );
+  insert.run("unowned", "mix", null, "pending", null);
+  insert.run("blank", "mix", "", "pending", "");
+  insert.run("respelled", "mix", "mix", "done", "/music/disc/../song.flac");
+  insert.run("relative", "mix", "mix", "done", "music/song.flac");
+  insert.run("kept", "playlist", "library", "done", "/music/song.flac");
+
+  migrate(db);
+
+  assert.deepEqual(
+    db
+      .prepare("SELECT id, owner_type, final_path, queue_rank, retry_cycle FROM download_jobs")
+      .raw()
+      .all(),
+    [
+      ["unowned", "mix", null, 0, 0],
+      ["blank", "mix", "", 0, 0],
+      ["respelled", "mix", "/music/song.flac", 0, 0],
+      ["relative", "mix", resolve("music/song.flac"), 0, 0],
+      ["kept", "library", "/music/song.flac", 0, 0],
+    ],
   );
 });

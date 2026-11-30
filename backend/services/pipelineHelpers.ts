@@ -132,7 +132,7 @@ export function blockPipelineJobForReview({
   if (flowPlaylistConfig.getFlow(job.playlistId || job.playlistType)) return false;
   const reason = validation.reason || "Blocked for review";
   if (!downloadTracker.setBlocked(job.id, reason, stagingPath)) return false;
-  recordTrackJobBlocked(job, reason);
+  recordTrackJobBlocked(downloadTracker.getJob(job.id) ?? { ...job, stagingPath }, reason);
   return true;
 }
 
@@ -230,7 +230,7 @@ export async function recordPipelineJobSuccess({
     });
   }
 
-  recordTrackJobCompleted(job);
+  recordTrackJobCompleted(downloadTracker.getJob(job.id) ?? job);
   if (job.requestGroupId && committedFinalPath)
     await recordRequestGroupDownloaded(job.requestGroupId, committedFinalPath);
   return true;

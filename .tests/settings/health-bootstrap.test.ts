@@ -37,15 +37,6 @@ afterAll(async () => {
   await cleanupIsolatedState(isolatedState);
 });
 
-test("unauthenticated health exposes the native matcher policy version", async () => {
-  const response = await app.request("/health");
-  const payload = await response.json();
-
-  assert.equal(response.status, 200);
-  assert.equal(payload.matcher.available, true);
-  assert.ok(payload.matcher.policyVersion);
-});
-
 test("bootstrap reports the same API contract before and after sign-in", async () => {
   dbOps.updateSettings({ onboardingComplete: true, integrations: {} });
   const response = await app.request("/health/bootstrap");
