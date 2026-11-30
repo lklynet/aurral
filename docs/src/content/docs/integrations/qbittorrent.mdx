@@ -24,6 +24,8 @@ Torrents hold albums, so for a single track Aurral searches for the track's albu
 
 When qBittorrent reports a torrent as private, Aurral downloads the whole torrent instead of skipping files, because private trackers count a partial download as a hit-and-run. Aurral still only links or copies the tracks it picked. Torrents from qBittorrent versions that don't report whether they are private, such as 4.6, download only the requested tracks.
 
+Before searching, Aurral checks whether it has already downloaded the album with qBittorrent. When that torrent is still in qBittorrent, finished, and holds the track's file on disk with matching tags, Aurral links the file it already has, or copies it when it is on another disk, instead of searching for a new torrent. This works per track, so you can fill a playlist from an album you downloaded for one song. A torrent that is gone from qBittorrent, still downloading, or missing the track's file doesn't block a search; Aurral looks for a new torrent as usual.
+
 Aurral skips torrents without seeders and tries the best quality your quality profile allows first. An upgrade takes only a torrent better than the file you have. When a torrent finishes, Aurral links its audio files, or copies them when they are on another disk, and checks them like any other source. A torrent Aurral imports from stays in qBittorrent to seed. Once qBittorrent stops it, for example at a seeding limit set in qBittorrent, Aurral removes the torrent and its files within the hour. A torrent Aurral cancels or doesn't import from is removed right away.
 
 See [Download source priority and fallback](/integrations/usenet/#download-source-priority-and-fallback).

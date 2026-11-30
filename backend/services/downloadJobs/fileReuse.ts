@@ -2,11 +2,23 @@ import fs from "fs/promises";
 import path from "path";
 import { isDeepStrictEqual } from "node:util";
 import * as v from "valibot";
+import { parseFile } from "music-metadata";
 import { artistNames } from "../../../lib/artistCredit.ts";
 import { asAppError } from "../../../lib/errors.ts";
 import { dbOps } from "../../db/helpers/index.ts";
 import { downloadTracker, type DownloadJob, type DownloadTrackInput } from "./downloadTracker.ts";
 import { db } from "../../config/db-sqlite.ts";
+import { downloadedFileEvidence } from "../trackMatching/postDownloadValidator.ts";
+import { isAudioFile } from "./usenetReleaseSearch.ts";
+import { getPathMappings, resolveLocalPath } from "../pathMappings.ts";
+import {
+  findAcquiredReleasesForAlbum,
+  linkAcquiredReleaseAlbum,
+  markAcquiredReleaseStale,
+} from "../acquiredReleases.ts";
+import { findCompletedTorrent } from "../qbittorrentSource.ts";
+import { qbittorrentClient } from "../qbittorrentClient.ts";
+import { MATCH_POLICY } from "../trackMatching/nativeMatcher.ts";
 import { flowPlaylistConfig } from "../playlists/flowPlaylistConfig.ts";
 import { tracksShareMembership } from "../playlists/playlistTracks.ts";
 import {
@@ -26,6 +38,7 @@ import {
   scheduleLibraryScan as scheduleLibraryScanJob,
 } from "../libraryScanWorker.ts";
 import {
+  buildTrackFileName,
   commitDownloadedFile,
   joinUnderRoot,
   normalizePositiveInteger,
@@ -622,6 +635,105 @@ async function findFolderSource(
   );
 }
 
+// A torrent's file named like the track: "01 Tide.flac", "2-03 - Tide.flac",
+// or a rip's own prefix before the title.
+function torrentListingTitle(name: string) {
+  const baseName = path.basename(name, path.extname(name));
+  return normalizeText(baseName.replace(/^(?:\d+-)?\d{1,3}[ ._-]+/, ""));
+}
+
+// The tags, not just the name, must say this is the track: its title, an
+// artist credit (any of the aliases), and a duration within the matcher's
+// gap. A torrent file with no usable tags proves nothing.
+function evidenceMatchesTrack(
+  evidence: ReturnType<typeof downloadedFileEvidence>,
+  track: DownloadTrackInput,
+) {
+  const title = normalizeText(track?.trackName);
+  if (!title || normalizeText(evidence.title) !== title) return false;
+  const credit = normalizeText(track?.artistName);
+  const aliases = new Set(
+    [track?.artistName, ...(track?.artistAliases || [])].map(normalizeText).filter(Boolean),
+  );
+  const artists = (evidence.artists || []).map(normalizeText).filter(Boolean);
+  const artistMatches =
+    !credit ||
+    artists.some(
+      (artist) =>
+        aliases.has(artist) ||
+        [...aliases].some((alias) => artist.includes(alias) || alias.includes(artist)),
+    );
+  if (!artistMatches) return false;
+  if (!track?.durationMs || !evidence.durationMs) return true;
+  return Math.abs(track.durationMs - evidence.durationMs) <= MATCH_POLICY.maxDurationGapMs;
+}
+
+// An album grab imports only the tracks it was asked for; the rest of the
+// album keeps seeding in qBittorrent's folder. A release recorded as acquired
+// (see acquiredReleases.ts) lets a new request for the same album reuse that
+// torrent: qBittorrent confirms the torrent is complete, the file's tags
+// confirm the track, and the file is hard-linked into the Library folder like
+// an imported one, so removing the seeded torrent never takes the file back.
+async function findQbittorrentSource(
+  track: DownloadTrackInput,
+  options: SourceOptions = {},
+): Promise<ReuseSource | null> {
+  const albumMbid = String(track?.albumMbid || "").trim();
+  const releaseMbid = String(track?.releaseMbid || "").trim();
+  if ((!albumMbid && !releaseMbid) || !qbittorrentClient.isConfigured()) return null;
+  const rows = findAcquiredReleasesForAlbum({ source: "qbittorrent", albumMbid, releaseMbid });
+  for (const row of rows) {
+    const torrent = await findCompletedTorrent(row.infohash).catch(() => null);
+    if (!torrent) {
+      markAcquiredReleaseStale(row.infohash);
+      continue;
+    }
+    const files = await qbittorrentClient.torrentFiles(torrent.hash).catch(() => []);
+    const wantedTitle = normalizeText(track?.trackName);
+    const candidates = files.filter(
+      (file) =>
+        file.priority > 0 &&
+        isAudioFile(file.name) &&
+        torrentListingTitle(file.name) === wantedTitle,
+    );
+    const mappings = getPathMappings("qbittorrent");
+    for (const file of candidates) {
+      const sourcePath = resolveLocalPath(`${torrent.save_path}/${file.name}`, mappings);
+      if (!(await fileExists(sourcePath))) continue;
+      const evidence = await parseFile(sourcePath, { duration: true })
+        .then((parsed) => downloadedFileEvidence(sourcePath, parsed))
+        .catch(() => null);
+      if (!evidence || !evidenceMatchesTrack(evidence, track)) continue;
+      const root = path.resolve(options.downloadRoot || resolveDownloadRoot());
+      const destinationDir = path.join(
+        root,
+        sanitizePathPart(track.artistName, "Unknown Artist"),
+        sanitizePathPart(track.albumName || row.releaseTitle, "Unknown Album"),
+      );
+      const ext = path.extname(file.name).toLowerCase() || ".flac";
+      const targetPath = path.join(destinationDir, buildTrackFileName(track, ext));
+      if (!(await fileExists(targetPath))) {
+        await fs.mkdir(destinationDir, { recursive: true });
+        await fs
+          .link(sourcePath, targetPath)
+          .catch(() => fs.copyFile(sourcePath, targetPath))
+          .catch(() => null);
+      }
+      if (!(await fileExists(targetPath))) continue;
+      linkAcquiredReleaseAlbum(row.infohash, albumMbid);
+      console.log(
+        `[FileReuse] Reused qBittorrent torrent ${row.infohash.slice(0, 8)} for: ${track.artistName} - ${track.trackName}`,
+      );
+      return {
+        sourceType: "qbittorrent",
+        sourcePath: path.resolve(targetPath),
+        albumName: track.albumName || row.releaseTitle || null,
+      };
+    }
+  }
+  return null;
+}
+
 export async function resolveReusableTrackSource(
   track: DownloadTrackInput,
   options: SourceOptions = {},
@@ -631,6 +743,8 @@ export async function resolveReusableTrackSource(
 
   const aurralSource = await findAurralSource(track, options);
   if (aurralSource) return { source: aurralSource, reason: null };
+  const qbittorrentSource = await findQbittorrentSource(track, options);
+  if (qbittorrentSource) return { source: qbittorrentSource, reason: null };
   const folderSource = await findFolderSource(track, options);
   if (folderSource) return { source: folderSource, reason: null };
   const copySource = options.anyAlbum ? await findCopySource(track) : null;
@@ -647,6 +761,8 @@ export async function resolveRepairTrackSource(
 
   const folderSource = await findFolderSource(track, options);
   if (folderSource) return { source: folderSource, reason: null };
+  const qbittorrentSource = await findQbittorrentSource(track, options);
+  if (qbittorrentSource) return { source: qbittorrentSource, reason: null };
   const aurralSource = await findAurralSource(track, options);
   if (aurralSource) return { source: aurralSource, reason: null };
   return { source: null, reason: "No reusable Library or read-only folder file found" };

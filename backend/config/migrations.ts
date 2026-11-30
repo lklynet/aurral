@@ -757,6 +757,28 @@ const dropUnreadIntegrations: Migration = (db) =>
     WHERE key = 'integrations' AND json_valid(value) AND json_type(value) = 'object'
   `);
 
+// What qBittorrent finished downloading, kept after its job is gone: the
+// infohash finds the torrent again, and the save path and MBIDs let a new
+// request for the same album reuse its files without a search.
+const storeAcquiredReleases: Migration = (db) =>
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS acquired_releases (
+      infohash TEXT PRIMARY KEY,
+      source TEXT NOT NULL,
+      release_mbid TEXT,
+      release_group_mbid TEXT,
+      album_mbid TEXT,
+      save_path TEXT,
+      release_title TEXT,
+      status TEXT NOT NULL DEFAULT 'acquiring',
+      completed_at INTEGER
+    );
+    CREATE INDEX IF NOT EXISTS idx_acquired_releases_album
+      ON acquired_releases(album_mbid) WHERE album_mbid IS NOT NULL;
+    CREATE INDEX IF NOT EXISTS idx_acquired_releases_release
+      ON acquired_releases(release_mbid) WHERE release_mbid IS NOT NULL;
+  `);
+
 export const migrations: Migration[] = [
   createAurral3Schema,
   indexFinishedDownloadNames,
@@ -803,6 +825,7 @@ export const migrations: Migration[] = [
   queueDownloadsInDatabase,
   dropUnreadIntegrations,
   indexDownloadAlbumKeys,
+  storeAcquiredReleases,
 ];
 
 export function migrate(db: Database.Database, steps: readonly Migration[] = migrations) {

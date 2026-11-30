@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import type { ServerResponse } from "node:http";
 import { buffer } from "node:stream/consumers";
-import fs, { access, mkdir, mkdtemp, readdir, rm, writeFile } from "node:fs/promises";
+import fs, { access, mkdir, mkdtemp, readdir, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterAll, afterEach, beforeEach, test, vi, type TestContext } from "vite-plus/test";
@@ -24,6 +24,8 @@ const [
   { DownloadSourceError },
   { processSourcePipelinePayload },
   { downloadTracker },
+  acquiredReleases,
+  reuseModule,
 ] = await setupIsolatedBackend(
   "qbittorrent-source",
   () => import("../../backend/config/db-sqlite.ts"),
@@ -33,7 +35,12 @@ const [
   () => import("../../backend/services/download/downloadSource.ts"),
   () => import("../../backend/services/download/sourcePipeline.ts"),
   () => import("../../backend/services/downloadJobs/downloadTracker.ts"),
+  () => import("../../backend/services/acquiredReleases.ts"),
+  () => import("../../backend/services/downloadJobs/fileReuse.ts"),
 );
+
+const { recordAcquiredRelease, markAcquiredReleaseCompleted } = acquiredReleases;
+const { resolveReusableTrackSource } = reuseModule;
 
 type Payload = Parameters<typeof processSourcePipelinePayload>[0];
 type Torrent = {
@@ -147,6 +154,8 @@ async function startFake() {
       }
     }
     if (url.pathname === "/release.torrent") return response.end("d4:infod4:name8:Lowlandsee");
+    if (url.pathname === "/web-release.torrent")
+      return response.end(bencodeTorrent(["01 Tide.flac", "02 Night Drive.flac"]));
     if (url.pathname === "/magnet-only") {
       response.writeHead(302, { Location: MAGNET });
       return response.end();
@@ -186,6 +195,29 @@ async function startFake() {
   });
   return Object.assign(fake, { url: server.url, close: server.close });
 }
+
+type BencodeValue = number | string | BencodeValue[] | { [key: string]: BencodeValue };
+
+const bencode = (value: BencodeValue): string =>
+  typeof value === "number"
+    ? `i${value}e`
+    : typeof value === "string"
+      ? `${value.length}:${value}`
+      : Array.isArray(value)
+        ? `l${value.map(bencode).join("")}e`
+        : `d${Object.entries(value)
+            .map(([key, entry]) => `${bencode(key)}${bencode(entry)}`)
+            .join("")}e`;
+
+const bencodeTorrent = (fileNames: string[]) =>
+  Buffer.from(
+    bencode({
+      info: {
+        name: "Glass Coast - Lowlands",
+        files: fileNames.map((name) => ({ path: [name], length: 30_000_000 })),
+      },
+    }),
+  );
 
 function release(
   guid: string,
@@ -757,4 +789,120 @@ test("an album attempt leaves a finished torrent it imported nothing from seedin
     fake.torrents.find((torrent) => torrent.hash === "h1")?.tags ?? "",
     /aurral-rejected/,
   );
+});
+
+test("a download reuses a complete qBittorrent torrent whose files cover the new one", async () => {
+  fake.torrents.push({
+    hash: "seeded",
+    name: "Glass Coast - Lowlands",
+    state: "uploading",
+    progress: 1,
+    tags: "",
+    save_path: "/downloads",
+    files: ["01 Tide.flac", "02 Night Drive.flac"].map((name) => ({
+      name: `Glass Coast - Lowlands/${name}`,
+      size: 30_000_000,
+      priority: 1,
+    })),
+  });
+  fake.releases = [
+    release("lowlands-web", "Glass Coast - Lowlands (2020) [WEB FLAC]", 5, "/web-release.torrent"),
+  ];
+  const directory = path.join(folder, "staging");
+  const { signal } = new AbortController();
+  const [candidate] = await qbittorrentSource.albums!.search(ALBUM, {
+    upgrade: null,
+    track: null,
+    denied: new Set(),
+    release: null,
+  });
+  assert.ok(candidate);
+  const pending = await qbittorrentSource.albums!.download({
+    result: candidate,
+    album: ALBUM,
+    directory,
+    signal,
+  });
+  // Nothing was added to qBittorrent; the complete torrent took the tag.
+  assert.deepEqual(fake.added, []);
+  const [torrent] = await qbittorrentClient.torrentsTagged(pending?.pending ?? "");
+  assert.equal(torrent?.hash, "seeded");
+});
+
+test("a track request reuses a recorded release's complete torrent", async () => {
+  const torrentDir = path.join(folder, "Glass Coast - Lowlands");
+  await writeFlacFixture(path.join(torrentDir, "01 Tide.flac"), {
+    title: "Tide",
+    artist: "Glass Coast",
+    album: "Lowlands",
+    track: 1,
+    disc: 1,
+  });
+  fake.torrents.push({
+    hash: "seeded",
+    name: "Glass Coast - Lowlands",
+    state: "uploading",
+    progress: 1,
+    tags: "",
+    save_path: "/downloads",
+    files: [{ name: "Glass Coast - Lowlands/01 Tide.flac", size: 30_000_000, priority: 1 }],
+  });
+  recordAcquiredRelease({
+    source: "qbittorrent",
+    infohash: "seeded",
+    releaseMbid: "release-1",
+    releaseTitle: "Lowlands",
+  });
+  markAcquiredReleaseCompleted("seeded", "/downloads");
+  const reuseRoot = await mkdtemp(path.join(tmpdir(), "aurral-reuse-"));
+  try {
+    const { source } = await resolveReusableTrackSource(
+      {
+        artistName: "Glass Coast",
+        trackName: "Tide",
+        albumName: "Lowlands",
+        artistMbid: "artist-1",
+        albumMbid: "album-1",
+        releaseMbid: "release-1",
+        trackNumber: 1,
+        discNumber: 1,
+      },
+      { targetPlaylistType: "library", downloadRoot: reuseRoot },
+    );
+    assert.ok(source);
+    assert.equal(source.sourceType, "qbittorrent");
+    assert.equal(path.basename(source.sourcePath), "01 - Tide.flac");
+    assert.ok((await stat(source.sourcePath)).isFile());
+    // The reuse told the record which album the release belongs to.
+    const [row] = db
+      .prepare("SELECT album_mbid AS albumMbid FROM acquired_releases WHERE infohash = 'seeded'")
+      .all() as { albumMbid: string | null }[];
+    assert.equal(row?.albumMbid, "album-1");
+  } finally {
+    await rm(reuseRoot, { recursive: true, force: true });
+  }
+});
+
+test("a reuse source falls through when the recorded torrent is gone, and the record goes stale", async () => {
+  recordAcquiredRelease({
+    source: "qbittorrent",
+    infohash: "gone",
+    releaseMbid: "release-2",
+    releaseTitle: "Lowlands",
+  });
+  const { source } = await resolveReusableTrackSource(
+    {
+      artistName: "Glass Coast",
+      trackName: "Tide",
+      albumName: "Lowlands",
+      albumMbid: "album-1",
+      releaseMbid: "release-2",
+    },
+    { targetPlaylistType: "library", downloadRoot: folder },
+  );
+  assert.equal(source, null);
+  const [row] = db
+    .prepare("SELECT status FROM acquired_releases WHERE infohash = 'gone'")
+    .all() as { status: string }[];
+  assert.equal(row?.status, "stale");
 });

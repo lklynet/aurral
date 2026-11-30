@@ -1,4 +1,4 @@
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import fs from "node:fs/promises";
 import path from "node:path";
 import * as v from "valibot";
@@ -23,6 +23,7 @@ import { prowlarrClient } from "./prowlarrClient.ts";
 import { orderAdvertisedQualityCandidates } from "./qualityProfileModel.ts";
 import { getQualityProfile } from "./qualityProfile.ts";
 import { qbittorrentClient } from "./qbittorrentClient.ts";
+import { markAcquiredReleaseCompleted, recordAcquiredRelease } from "./acquiredReleases.ts";
 
 const releaseData = v.object({
   downloadUrl: v.nullish(v.string()),
@@ -112,6 +113,114 @@ async function taggedTorrent(tag: string) {
   return torrent;
 }
 
+// Minimal bencode reading, enough for a torrent's file list.
+function bencodeDecode(buffer: Buffer, start = 0): [unknown, number] {
+  const char = buffer[start];
+  if (char === 0x69) {
+    const end = buffer.indexOf(0x65, start);
+    return [Number(buffer.slice(start + 1, end).toString()), end + 1];
+  }
+  if (char === 0x6c) {
+    const value: unknown[] = [];
+    let index = start + 1;
+    while (buffer[index] !== 0x65) {
+      const [item, next] = bencodeDecode(buffer, index);
+      value.push(item);
+      index = next;
+    }
+    return [value, index + 1];
+  }
+  if (char === 0x64) {
+    const value: Record<string, unknown> = {};
+    let index = start + 1;
+    while (buffer[index] !== 0x65) {
+      const [key, keyNext] = bencodeDecode(buffer, index);
+      const [item, next] = bencodeDecode(buffer, keyNext);
+      value[String(key)] = item;
+      index = next;
+    }
+    return [value, index + 1];
+  }
+  const colon = buffer.indexOf(0x3a, start);
+  const length = Number(buffer.slice(start, colon).toString());
+  return [buffer.slice(colon + 1, colon + 1 + length), colon + 1 + length];
+}
+
+// The audio file basenames a .torrent holds, so a download Aurral already
+// finished can stand in for another upload of the same album.
+function torrentAudioNames(file: Buffer): string[] | null {
+  try {
+    const [decoded] = bencodeDecode(file);
+    const info = (decoded as { info?: { name?: unknown; files?: { path?: unknown[] }[] } })?.info;
+    if (!info) return null;
+    const names = Array.isArray(info.files)
+      ? info.files
+          .map((entry) => String(entry?.path?.at(-1) ?? ""))
+          .filter((name) => isAudioFile(name))
+      : [String(info.name || "")].filter((name) => isAudioFile(name));
+    return [...new Set(names.map((name) => name.toLowerCase()))];
+  } catch {
+    return null;
+  }
+}
+
+// The end offset of the bencode value starting at `start`, so the raw bytes
+// of the info dict can be hashed without re-encoding them.
+function bencodeValueEnd(buffer: Buffer, start: number): number {
+  const char = buffer[start];
+  if (char === 0x69) return buffer.indexOf(0x65, start) + 1;
+  if (char === 0x6c || char === 0x64) {
+    let index = start + 1;
+    while (buffer[index] !== 0x65) {
+      index = bencodeValueEnd(buffer, index);
+      if (char === 0x64) index = bencodeValueEnd(buffer, index);
+    }
+    return index + 1;
+  }
+  const colon = buffer.indexOf(0x3a, start);
+  return colon + 1 + Number(buffer.slice(start, colon).toString());
+}
+
+// SHA-1 of the info dict: the infohash qBittorrent keys torrents by.
+function torrentInfohash(file: Buffer): string | null {
+  try {
+    if (file[0] !== 0x64) return null;
+    let index = 1;
+    while (file[index] !== 0x65) {
+      const keyEnd = bencodeValueEnd(file, index);
+      const colon = file.indexOf(0x3a, index);
+      const valueStart = keyEnd;
+      const valueEnd = bencodeValueEnd(file, valueStart);
+      if (colon > index && file.slice(colon + 1, keyEnd).toString() === "info")
+        return createHash("sha1").update(file.subarray(valueStart, valueEnd)).digest("hex");
+      index = valueEnd;
+    }
+    return null;
+  } catch {
+    return null;
+  }
+}
+
+// A second track request on an album Aurral already grabbed often resolves to
+// another upload of the same release. qBittorrent dedupes by infohash, so that
+// would download the album again; a complete torrent whose files cover this
+// one's takes its place and is only polled.
+async function findCoveringTorrent(file: Buffer) {
+  const wanted = torrentAudioNames(file);
+  if (!wanted?.length) return null;
+  for (const torrent of await qbittorrentClient.torrents()) {
+    if (torrent.progress < 1) continue;
+    const files = await qbittorrentClient.torrentFiles(torrent.hash).catch(() => []);
+    const names = new Set(
+      files
+        .filter((entry) => isAudioFile(entry.name))
+        .map((entry) => path.basename(entry.name).toLowerCase()),
+    );
+    if (wanted.every((name) => names.has(name))) return torrent;
+  }
+  return null;
+}
+
 // Private trackers count missing files as a hit-and-run, so a private torrent
 // downloads in full and Aurral remembers which files it picked to link only
 // those. qBittorrent 4.6 doesn't report whether a torrent is private.
@@ -183,12 +292,32 @@ export const qbittorrentSource = {
         data: { downloadUrl: raw.release.downloadUrl, magnetUrl: raw.release.magnetUrl },
       }));
     },
-    async download({ result }) {
+    async download({ result, album }) {
       const tag = `aurral-${randomUUID()}`;
-      const added = await qbittorrentClient.addTorrent(
-        await fetchTorrent(v.parse(releaseData, result.data)),
-        tag,
-      );
+      const torrent = await fetchTorrent(v.parse(releaseData, result.data));
+      const file = "file" in torrent ? torrent.file : null;
+      const existing = file ? await findCoveringTorrent(file).catch(() => null) : null;
+      if (existing) {
+        await qbittorrentClient.addTag(existing.hash, tag);
+        recordAcquiredRelease({
+          source: "qbittorrent",
+          infohash: existing.hash,
+          releaseMbid: album?.releaseMbid ?? null,
+          releaseGroupMbid: album?.releaseGroupMbid ?? null,
+          releaseTitle: existing.name || result.title,
+        });
+        return { pending: tag };
+      }
+      const infohash = file ? torrentInfohash(file) : null;
+      if (infohash)
+        recordAcquiredRelease({
+          source: "qbittorrent",
+          infohash,
+          releaseMbid: album?.releaseMbid ?? null,
+          releaseGroupMbid: album?.releaseGroupMbid ?? null,
+          releaseTitle: result.title,
+        });
+      const added = await qbittorrentClient.addTorrent(torrent, tag);
       if (!added) throw new DownloadSourceError("qBittorrent didn't add the torrent");
       return { pending: tag };
     },
@@ -224,6 +353,7 @@ export const qbittorrentSource = {
     if (torrent.progress < 1 || BUSY_STATES.has(torrent.state)) return { done: false };
     await linkAudioFiles(torrent, directory, takeKeptFiles(id));
     await qbittorrentClient.addTag(torrent.hash, IMPORTED_TAG);
+    markAcquiredReleaseCompleted(torrent.hash, torrent.save_path);
     return { done: true };
   },
   // A finished download Aurral didn't import keeps seeding until qBittorrent's
@@ -239,6 +369,21 @@ export const qbittorrentSource = {
     );
   },
 } satisfies DownloadSource;
+
+// A finished release Aurral recorded remembers its infohash. The torrent is
+// only reusable when it is still complete and qBittorrent hasn't lost its
+// files; anything else is stale, and the caller falls through to a search.
+export async function findCompletedTorrent(infohash: string) {
+  const wanted = String(infohash || "")
+    .trim()
+    .toLowerCase();
+  if (!wanted) return null;
+  const torrent = (await qbittorrentClient.torrents()).find(
+    (entry) => entry.hash.toLowerCase() === wanted,
+  );
+  if (!torrent || torrent.progress < 1 || FAILED_STATES.has(torrent.state)) return null;
+  return torrent;
+}
 
 // As in Lidarr, qBittorrent stops a torrent at its seeding limit, and Aurral
 // then removes it. Only a finished torrent Aurral took its files from, or

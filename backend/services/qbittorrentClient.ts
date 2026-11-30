@@ -246,6 +246,12 @@ export class QbittorrentClient {
     );
   }
 
+  async torrents() {
+    const endpoint = "/api/v2/torrents/info";
+    const response = await this._request(endpoint);
+    return readMany(torrentSchema, response.data, { service: "qBittorrent", endpoint });
+  }
+
   // Older qBittorrent leaves out the index, which is the file's position.
   async torrentFiles(hash: string) {
     const endpoint = "/api/v2/torrents/files";

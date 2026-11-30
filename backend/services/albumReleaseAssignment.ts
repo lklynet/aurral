@@ -52,7 +52,18 @@ export async function assignDownloadedAlbumFiles({
   });
   const verdict = judgeRelease(manifest, { files: readable.map((entry) => entry.evidence) });
   if (!verified && unreadableCount) return failedRelease("The album contains unreadable audio");
-  if (!verified && verdict.kind !== "exact") return failedRelease(verdict.reason);
+  // A listing that pairs every requested track but misses a few (a pressing
+  // with different track names) still proves those tracks, though only when
+  // the overwhelming majority matched — a lone paired file proves nothing.
+  // Unpaired jobs stay with the grab to try the next source.
+  const missingCount = verdict.kind === "rejected" ? verdict.missing.length : 0;
+  const substantiallyComplete =
+    verdict.kind === "rejected" &&
+    verdict.reason === "missing-tracks" &&
+    verdict.assignment.pairs.length >= 3 &&
+    verdict.assignment.pairs.length >= 3 * missingCount;
+  if (!verified && verdict.kind !== "exact" && !substantiallyComplete)
+    return failedRelease(verdict.reason);
   const { wanted } = mapRequest(manifest, jobs);
   const accepted = [];
   const rejected = [];

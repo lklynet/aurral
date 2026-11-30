@@ -640,3 +640,81 @@ test("album assignment accepts a file tagged with a recording ID MusicBrainz mer
     await rm(root, { recursive: true, force: true });
   }
 });
+
+test("an unverified album import keeps its matched tracks when only a renamed track is missing", async () => {
+  const root = await mkdtemp(join(tmpdir(), "aurral-partial-"));
+  try {
+    const paths = ["01 First.flac", "02 Second.flac", "03 Third.flac", "04 Fourth.flac"].map(
+      (name) => join(root, name),
+    );
+    for (const filePath of paths) await audioFixture(filePath);
+    const tracks = ["First", "Second", "Third", "Fourth"].map((title, index) => ({
+      title,
+      artists: ["The Band"],
+      durationMs: 200000 + index * 1000,
+      trackNumber: index + 1,
+      discNumber: 1,
+      artistAliases: [],
+      recordingMbidAliases: [],
+      recordingMbid: null,
+      pressingDurationsMs: [],
+    }));
+    const manifest = {
+      releaseMbid: "expected-edition",
+      releaseGroupMbid: "album-group",
+      title: "Album",
+      artistNames: ["The Band"],
+      compilation: false,
+      secondaryTypes: [],
+      tracks,
+    };
+    const jobs = [
+      {
+        id: "wanted-second",
+        artistName: "The Band",
+        albumName: "Album",
+        trackName: "Second",
+        durationMs: 201000,
+        trackNumber: 2,
+        discNumber: 1,
+        albumTrackTitles: ["First", "Second", "Third", "Fourth"],
+      },
+    ];
+    const parsed = new Map(
+      paths.map((filePath, index) => [
+        filePath,
+        {
+          ...fileTags(
+            requireFixture(["First", "Second", "Third", "Fourth"][index]),
+            index + 1,
+            200 + index,
+          ),
+        },
+      ]),
+    );
+    const assign = (filePaths: string[]) =>
+      assignDownloadedAlbumFiles({
+        jobs,
+        filePaths,
+        source: "qbittorrent",
+        manifest,
+        parseAudio: async (filePath) => {
+          const tags = parsed.get(filePath);
+          assert.ok(tags);
+          return tags;
+        },
+      });
+    // All but one track present: the matched track imports, the release stands.
+    const partial = await assign(paths.slice(0, 3));
+    assert.deepEqual(
+      partial.accepted.map(({ jobId, filePath }) => [jobId, filePath]),
+      [["wanted-second", paths[1]]],
+    );
+    assert.deepEqual(partial.rejected, []);
+    // Half the album missing proves nothing: the import is refused.
+    const thin = await assign([paths[0]!, paths[1]!]);
+    assert.deepEqual([...thin.accepted], []);
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
