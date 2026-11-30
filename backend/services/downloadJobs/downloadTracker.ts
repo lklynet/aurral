@@ -454,10 +454,15 @@ export type JobSummary = DownloadJobState &
 
 function rowToJob(row: DownloadJobsRow) {
   const job = {
+    id: row.id!,
+    artistName: row.artist_name,
+    trackName: row.track_name,
     albumName: row.album_name || null,
     reason: row.reason || null,
     artistMbid: row.artist_mbid || null,
+    albumMbid: row.album_mbid || null,
     releaseMbid: row.release_mbid || null,
+    trackMbid: row.track_mbid || null,
     releaseYear: row.release_year || null,
     durationMs:
       row.duration_ms != null && Number.isFinite(Number(row.duration_ms))
@@ -468,7 +473,9 @@ function rowToJob(row: DownloadJobsRow) {
     albumTrackCount: normalizePositiveInteger(row.album_track_count),
     albumTrackTitles: parseStringListJson(row.album_track_titles),
     artistAliases: parseStringListJson(row.artist_aliases),
+    playlistId: row.owner_id || row.owner_type,
     playlistGeneration: Number(row.playlist_generation ?? 0),
+    playlistType: row.owner_type || row.owner_id,
     requestGroupId: row.request_group_id || null,
     requestKind: row.request_kind === "album" ? ("album" as const) : ("track" as const),
     albumGrabAttempted: row.album_grab_attempted === 1,
@@ -482,6 +489,7 @@ function rowToJob(row: DownloadJobsRow) {
     finalPath: row.final_path,
     externalPath: row.external_path || null,
     reusedLibraryFile: row.reused_library_file === 1,
+    startedByPlaylist: row.started_by_playlist || null,
     cause: storedCause(row),
     error: row.error,
     createdAt: row.created_at,
@@ -504,10 +512,11 @@ function rowToJob(row: DownloadJobsRow) {
     qualityBitDepth: row.quality_bit_depth ?? null,
     qualityCheckedAt: row.quality_checked_at ?? null,
     qualityUpgradeCheckedAt: row.quality_upgrade_checked_at ?? null,
+    upgradeForJobId: row.upgrade_for_job_id || null,
     manualReplacementSearch: row.manual_replacement_search === 1,
     retryCycle: row.status === "pending" && row.retry_cycle === 1,
   };
-  return Object.assign(job, rowToSummary(row));
+  return Object.assign(job, storedJobState(row));
 }
 
 type RowJob = ReturnType<typeof rowToJob>;
