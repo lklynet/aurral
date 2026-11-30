@@ -523,13 +523,11 @@ async function removeLibraryDownloadJobs(
   const albumKeys = new Set([albumMbids].flat().map(normalize).filter(Boolean));
   const albumKey = albumKeys.size > 0;
   const removedFiles = new Set(filePaths.map((filePath) => path.resolve(filePath)));
-  const jobs = downloadTracker.getAll();
-  const removedJobIds = new Set<string | null | undefined>();
-  for (const job of jobs) {
-    if (job.playlistType !== "library") continue;
+  const removedJobIds: string[] = [];
+  for (const job of downloadTracker.getPlaylistSummaries("library")) {
     const filePath = job.status === "done" ? path.resolve(job.finalPath) : null;
     if (filePath && removedFiles.has(filePath)) {
-      removedJobIds.add(job.id);
+      removedJobIds.push(job.id);
       continue;
     }
     const jobTrackMbid = normalize(job.trackMbid);
@@ -545,16 +543,14 @@ async function removeLibraryDownloadJobs(
       );
     const matchesAlbum = albumKey && albumKeys.has(normalize(job.albumMbid));
     if ((matchesTrack || matchesAlbum) && !(filePath && isLibraryFile(filePath))) {
-      removedJobIds.add(job.id);
+      removedJobIds.push(job.id);
     }
   }
   return dropDownloadJobs(removedJobIds);
 }
 
-async function dropDownloadJobs(jobIds: Set<string | null | undefined>) {
-  const jobsToRemove = downloadTracker
-    .getAll()
-    .filter((job) => jobIds.has(job.id) || jobIds.has(job.upgradeForJobId));
+async function dropDownloadJobs(jobIds: string[]) {
+  const jobsToRemove = downloadTracker.getWithUpgrades(jobIds);
   if (jobsToRemove.length === 0) return [];
   await cancelDownloadWorkForJobs(jobsToRemove);
   const committedPaths = new Set<string>();
@@ -607,17 +603,7 @@ async function deleteAurralLibraryFiles(paths: string[]) {
       .filter((filePath) => deletablePaths.has(filePath)),
   );
   await dropDownloadJobs(
-    new Set(
-      downloadTracker
-        .getAll()
-        .filter(
-          (job) =>
-            job.status === "done" &&
-            typeof job.finalPath === "string" &&
-            removedPaths.has(path.resolve(job.finalPath)),
-        )
-        .map((job) => job.id),
-    ),
+    downloadTracker.getDoneByFinalPaths([...removedPaths]).map((job) => job.id),
   );
   const emptiedFolders = new Set<string>();
   for (const filePath of reconciledPaths) {

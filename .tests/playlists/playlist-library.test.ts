@@ -232,6 +232,15 @@ test("a playlist that skips downloads reuses Library files and saves the rest", 
   assert.equal(jobFor(reused).finalPath, libraryFile);
   assert.equal(jobFor(missing).status, "saved");
 
+  const flowJobId = downloadTracker.addJob(missing, "flow");
+  for (const status of ["done", "failed"]) {
+    const id = downloadTracker.addJob(missing, "library");
+    db.prepare(
+      "UPDATE download_jobs SET status = ?, final_path = '/gone.flac', created_at = 0 WHERE id = ?",
+    ).run(status, id);
+  }
+  db.prepare("UPDATE download_jobs SET created_at = 0 WHERE id = ?").run(flowJobId);
+
   await requestLibraryTrack(missing);
 
   assert.equal(jobFor(missing).status, "pending");
@@ -378,6 +387,19 @@ test("an imported track links the Library file at its path even when its names d
   assert.equal(job.artistName, "N.E.R.D");
   assert.equal(job.albumName, "Fly or Die");
   assert.equal(job.qualityTier, "flac-standard");
+
+  const [newestLibraryJob] = ["library", "flow"].map((playlistType) => {
+    const id = downloadTracker.addJob(
+      { artistName: "N.E.R.D", trackName: "Thrasher" },
+      playlistType,
+    );
+    downloadTracker.setDone(id!, libraryFile, "Fly or Die");
+    return id;
+  });
+  const again = await createPlaylist([
+    { artistName: "N.E.R.D.", trackName: "Thrasher", path: libraryFile },
+  ]);
+  assert.equal(again.jobFor({ trackName: "Thrasher" }).id, newestLibraryJob);
 });
 
 const pinnedAdds = [

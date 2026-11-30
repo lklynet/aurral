@@ -1,7 +1,11 @@
 import { db } from "../config/db-sqlite.ts";
 import { recordTrackJobQueued } from "./aurralHistoryService.ts";
 import { clearTrackMonitoringExclusion } from "./monitoringStore.ts";
-import { downloadTracker, type DownloadTrackInput } from "./downloadJobs/downloadTracker.ts";
+import {
+  downloadTracker,
+  JOB_STATUSES,
+  type DownloadTrackInput,
+} from "./downloadJobs/downloadTracker.ts";
 import { asAppError } from "../../lib/errors.ts";
 import { getLibraryTrackOwnership } from "./libraryQueryService.ts";
 import { logger } from "./logger.ts";
@@ -15,29 +19,23 @@ const libraryTrackStmt = db.prepare("SELECT 1 FROM library_tracks WHERE mbid = ?
 const sameText = (left: unknown, right: unknown) =>
   String(left || "").toLocaleLowerCase() === String(right || "").toLocaleLowerCase();
 
+const UNFINISHED_STATUSES = JOB_STATUSES.filter(
+  (status) => status !== "done" && status !== "failed",
+);
+
 export function findQueuedLibraryTrackJob({
   artistName,
   trackName,
   trackMbid = null,
 }: Pick<DownloadTrackInput, "artistName" | "trackName" | "trackMbid">) {
-  return (
-    downloadTracker
-      .getAll()
-      .find(
-        (job: {
-          playlistType: string;
-          status: string;
-          trackMbid: string | null;
-          artistName: string | null;
-          trackName: string | null;
-        }) => {
-          if (job.playlistType !== "library" || ["failed", "done"].includes(job.status))
-            return false;
-          if (trackMbid) return job.trackMbid === trackMbid;
-          return sameText(job.artistName, artistName) && sameText(job.trackName, trackName);
-        },
-      ) || null
-  );
+  const match = downloadTracker
+    .getPlaylistSummaries("library", UNFINISHED_STATUSES)
+    .find((job) =>
+      trackMbid
+        ? job.trackMbid === trackMbid
+        : sameText(job.artistName, artistName) && sameText(job.trackName, trackName),
+    );
+  return match ? downloadTracker.getJob(match.id) : null;
 }
 
 // Asking for a track is the user's way to want it again, so it also clears an

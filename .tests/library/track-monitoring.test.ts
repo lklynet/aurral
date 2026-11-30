@@ -306,6 +306,11 @@ test("a track in a read-only album can be unmonitored", async () => {
     { artistName: "Another Artist", trackName: requireFixture(tracks[0]).title },
     "library",
   );
+  const ownerTrack = { artistName: artist.name, trackName: requireFixture(tracks[0]).title };
+  const flowJob = downloadTracker.addJob(ownerTrack, "flow");
+  const failedJob = downloadTracker.addJob(ownerTrack, "library");
+  assert.ok(failedJob != null);
+  downloadTracker.setFailed(failedJob, "No matching source result");
 
   const result = await libraryManager.setTrackMonitoring(requireFixture(tracks[0]).id, {
     monitored: false,
@@ -316,6 +321,8 @@ test("a track in a read-only album can be unmonitored", async () => {
   assert.equal(getJob(jobIds[0]).status, "cancelled");
   assert.equal(getJob(ownerJob).status, "cancelled");
   assert.equal(getJob(otherArtistJob).status, "pending");
+  assert.equal(getJob(flowJob).status, "pending");
+  assert.deepEqual(result.cancelledJobIds, [jobIds[0], ownerJob]);
 });
 
 test("downloading a missing track in a read-only album leaves the download to the track route", async () => {

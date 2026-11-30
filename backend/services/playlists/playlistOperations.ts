@@ -200,14 +200,18 @@ const indexedFileStmt = db.prepare<
 `);
 
 const linkIndexedFiles = async (tracks: unknown, ownerUserId: unknown) => {
+  const entries: unknown[] = Array.isArray(tracks) ? tracks : [];
+  const paths = entries.flatMap((track) =>
+    isRecord(track) && typeof track.path === "string" ? [track.path] : [],
+  );
   const libraryJobsByPath = new Map(
     downloadTracker
-      .getAll()
-      .filter((job) => job.playlistType === "library" && job.status === "done")
+      .getDoneByFinalPaths(paths)
+      .filter((job) => job.playlistType === "library")
       .map((job) => [job.finalPath, job] as const),
   );
   const linked: unknown[] = [];
-  for (const track of Array.isArray(tracks) ? tracks : []) {
+  for (const track of entries) {
     const file =
       isRecord(track) && typeof track.path === "string" ? indexedFileStmt.get(track.path) : null;
     const input =

@@ -1,4 +1,3 @@
-import path from "node:path";
 import {
   downloadTracker,
   type DownloadJob,
@@ -387,34 +386,24 @@ export async function cancelLibraryTrackJobs(
   ownerNames: string[] = [],
 ) {
   const artistNames = new Set([track.artistName, ...ownerNames].map(normalizeKey));
+  const matches = downloadTracker
+    .getPlaylistSummaries("library", [...ACTIVE_JOB_STATUSES])
+    .filter(
+      (job) =>
+        jobMatchesTrack(job, track) &&
+        (Boolean(job.trackMbid) || artistNames.has(normalizeKey(job.artistName))),
+    );
   return cancelActiveJobs(
-    downloadTracker
-      .getAll()
-      .filter(
-        (job) =>
-          job.playlistType === "library" &&
-          ACTIVE_JOB_STATUSES.has(job.status) &&
-          jobMatchesTrack(job, track) &&
-          (Boolean(job.trackMbid) || artistNames.has(normalizeKey(job.artistName))),
-      ),
+    [...downloadTracker.getJobs(matches.map((job) => job.id)).values()],
     null,
   );
 }
 
 export async function cancelFileUpgradeJobs(filePaths: string[]) {
-  const paths = new Set(filePaths.map((filePath) => path.resolve(filePath)));
-  const upgradedPath = (job: DownloadJob) => downloadTracker.getJob(job.upgradeForJobId)?.finalPath;
   return cancelActiveJobs(
     downloadTracker
-      .getAll()
-      .filter(
-        (job) =>
-          job.upgradeForJobId &&
-          !job.manualReplacementSearch &&
-          ACTIVE_JOB_STATUSES.has(job.status) &&
-          upgradedPath(job) &&
-          paths.has(path.resolve(upgradedPath(job)!)),
-      ),
+      .getUpgradesForFiles(filePaths)
+      .filter((job) => !job.manualReplacementSearch && ACTIVE_JOB_STATUSES.has(job.status)),
     null,
   );
 }
