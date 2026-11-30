@@ -11,6 +11,7 @@ import {
 import { clearReleaseManifests } from "../../backend/services/releaseResolver.ts";
 import { clearDeezerCaches } from "../../backend/services/apiClients/deezer.ts";
 import { pickResolvedDurationMs } from "../../backend/services/providers/metadataRanking.ts";
+import { VARIOUS_ARTISTS_MBID } from "../../lib/artistCredit.ts";
 import { toNormalizedTrack } from "../../backend/services/providers/metadataMappers.ts";
 
 const [isolatedState, { dbOps }, { resolveTrackSearchContext, pickDeezerTrackLength }] =
@@ -1238,6 +1239,24 @@ test("a Deezer length counts only when artist, title, numbers, and version all a
   );
 });
 
+test("a compilation track's Deezer length comes from its own artist, not from a Various Artists copy", async (t) => {
+  clearDeezerCaches();
+  const asked: unknown[] = [];
+  stubMetadata(t, (path, params) => {
+    if (path !== "/search/track") return null;
+    asked.push(params.q);
+    return {
+      data: [deezerSong("Song", 250, "Various Artists"), deezerSong("Song", 201, "Justice")],
+    };
+  });
+  const resolved = await resolveTrackSearchContext({
+    artistName: "Various Artists",
+    trackName: "Song",
+    artistAliases: ["Justice"],
+  });
+  assert.deepEqual([asked, resolved.durationMs], [["Justice Song"], 201000]);
+});
+
 test("a track with no length takes it from a confident Deezer match", async (t) => {
   clearDeezerCaches();
   let found = deezerSong("Song", 201);
@@ -1283,4 +1302,86 @@ test("a failing Deezer search leaves the track without a length", async (t) => {
   assert.equal(asked > 0, true);
   assert.equal(resolved.durationMs, null);
   assert.equal(resolved.metadataUnreachable, undefined);
+});
+
+test("a compilation track takes its own artist's names, whatever an earlier search stored for it", async (t) => {
+  const various = {
+    ...artistEntry(VARIOUS_ARTISTS_MBID, "Various Artists"),
+    aliases: ["(Karaoke) Various Artists", "V.V.A.A."],
+  };
+  const compilation = {
+    ...albumEntry("game", "Game Album", various, ["Starting from Zero", "Interlude"]),
+    artists: [various, { ...artistEntry("justice", "Justice"), aliases: ["JUST†CE"] }],
+  };
+  const [release] = compilation.releases ?? [];
+  assert.ok(release);
+  const releases = [
+    {
+      ...release,
+      tracks: release.tracks.map((track, index) => ({
+        ...track,
+        artistId: index === 0 ? "justice" : VARIOUS_ARTISTS_MBID,
+      })),
+    },
+  ];
+  stubMetadata(t, (path) => {
+    if (path === "/v1/album/game") return { ...compilation, releases };
+    if (path === `/v1/artist/${VARIOUS_ARTISTS_MBID}`) return various;
+    return null;
+  });
+  const track = {
+    artistName: "Various Artists",
+    artistMbid: VARIOUS_ARTISTS_MBID,
+    trackName: "Starting from Zero",
+    trackMbid: "game-1",
+    albumName: "Game Album",
+    albumMbid: "game",
+  };
+  const placed = {
+    durationMs: 200000,
+    trackNumber: 1,
+    albumTrackTitles: ["Starting from Zero", "Interlude"],
+  };
+  const interlude = { trackName: "Interlude", trackMbid: "game-2" };
+  for (const [stored, expected] of [
+    [{}, ["Justice", "JUST†CE"]],
+    [{ artistAliases: various.aliases }, ["Justice", "JUST†CE"]],
+    [{ ...placed, artistAliases: various.aliases }, ["Justice", "JUST†CE"]],
+    [{ artistName: "Justice", artistAliases: various.aliases }, ["Justice", "JUST†CE"]],
+    [
+      { artistAliases: ["Justice", "Justice Live Band"] },
+      ["Justice", "JUST†CE", "Justice Live Band"],
+    ],
+    [{ artistAliases: ["Just Ice"] }, ["Justice", "JUST†CE", "Just Ice"]],
+    [{ ...interlude, artistAliases: various.aliases }, []],
+    [{ ...interlude, artistAliases: ["Someone"] }, ["Someone"]],
+    [interlude, []],
+    [{ albumMbid: null, albumName: null, trackMbid: null }, []],
+  ] as const) {
+    const resolved = await resolveTrackSearchContext({
+      ...track,
+      ...stored,
+      artistAliases: "artistAliases" in stored ? [...stored.artistAliases] : [],
+      albumTrackTitles: "albumTrackTitles" in stored ? [...stored.albumTrackTitles] : [],
+    });
+    assert.deepEqual(resolved.artistAliases, expected, JSON.stringify(stored));
+  }
+  const credited = releases.map((entry) => ({
+    ...entry,
+    tracks: entry.tracks.map((listed) => ({
+      ...listed,
+      credits: [
+        { id: "justice", name: "Just!ce", joinPhrase: " feat. " },
+        { id: "michael-mcdonald", name: "Michael McDonald", joinPhrase: "" },
+      ],
+    })),
+  }));
+  vi.restoreAllMocks();
+  stubMetadata(t, (path) =>
+    path === "/v1/album/game-credited"
+      ? { ...compilation, id: "game-credited", releases: credited }
+      : null,
+  );
+  const resolved = await resolveTrackSearchContext({ ...track, albumMbid: "game-credited" });
+  assert.deepEqual(resolved.artistAliases, ["Just!ce", "Justice", "JUST†CE"]);
 });

@@ -3,6 +3,7 @@ import { existsSync } from "node:fs";
 import fs from "node:fs/promises";
 import path from "node:path";
 import * as v from "valibot";
+import { trackSearchArtist } from "../downloadJobs/trackSearchQueries.ts";
 import { resolveAurralDataDir } from "../../config/data-dir.ts";
 import type { PipelinePayload } from "../downloadPipeline.ts";
 import {
@@ -173,7 +174,7 @@ export const resolveTrack = (
 
 export function trackQuery(track: ResolvedTrack) {
   return {
-    artist: track.artistName ?? null,
+    artist: trackSearchArtist(track) || track.artistName || null,
     title: track.trackName ?? null,
     album: track.albumName ?? null,
     durationMs: track.durationMs ?? null,

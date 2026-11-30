@@ -1,6 +1,7 @@
 import fs from "node:fs/promises";
 import path from "node:path";
 import * as v from "valibot";
+import { trackSearchArtist } from "./downloadJobs/trackSearchQueries.ts";
 import createCache from "./apiClients/simpleCache.ts";
 import {
   DownloadSourceError,
@@ -248,7 +249,9 @@ export const deemixSource = {
       return searchTracks(track, denied);
     },
     async manualSearch(track) {
-      const query = [track.artistName, track.trackName, track.albumName].filter(Boolean).join(" ");
+      const query = [trackSearchArtist(track), track.trackName, track.albumName]
+        .filter(Boolean)
+        .join(" ");
       const found = await deemix().search(query, { limit: MANUAL_RESULTS });
       return found.filter((result) => result.readable).map(toResult);
     },

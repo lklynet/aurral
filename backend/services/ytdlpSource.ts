@@ -1,5 +1,6 @@
 import * as v from "valibot";
 import { asAppError } from "../../lib/errors.ts";
+import { trackSearchArtist } from "./downloadJobs/trackSearchQueries.ts";
 import { youtubeSongSearch } from "./apiClients/youtube.ts";
 import { writeAudioCover } from "./audioTags.ts";
 import {
@@ -160,7 +161,9 @@ export const ytdlpSource = {
   tracks: {
     search: (track, { denied }) => searchTrack(track, denied),
     async manualSearch(track) {
-      const query = [track.artistName, track.trackName, track.albumName].filter(Boolean).join(" ");
+      const query = [trackSearchArtist(track), track.trackName, track.albumName]
+        .filter(Boolean)
+        .join(" ");
       return toResults(await ytdlpClient.search(query, { limit: MANUAL_RESULTS }));
     },
     async download({ result, directory, signal }) {
