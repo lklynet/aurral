@@ -212,6 +212,13 @@ const MAX_TRANSFER_RETRIES_PER_CANDIDATE = 1;
 const POLL_DELAY_SECONDS = 3;
 const SOULSEEK_LOGIN_RECHECK_SECONDS = 60;
 const SOULSEEK_LOGIN_WAIT_LIMIT_MS = 45 * 60 * 1000;
+// slskd runs a few searches at once and queues the rest. A search still queued
+// after this long means slskd is stuck, so the step deletes it and moves to the
+// next source instead of holding one of Aurral's slskd search slots forever.
+// A search that runs is already bounded by its windows in slskdClient.
+const SLSKD_QUEUED_SEARCH_LIMIT_MS = 15 * 60 * 1000;
+// A queued search has nothing to read yet, so it is checked less often.
+const QUEUED_SEARCH_POLL_SECONDS = 30;
 export const SLSKD_NOT_CONFIGURED_MESSAGE =
   "slskd is not configured. Enable slskd and add its Server URL in Settings → Downloads to enable Soulseek downloads for flows and playlists.";
 
@@ -941,13 +948,27 @@ async function advanceSlskdSearch(
       searchMonitors.delete(activeSearch.id);
       return { cancelled: true };
     }
+    // While a search is queued, monitor.startedAt is when it was created.
+    const queuedMs = Date.now() - monitor.startedAt;
+    if (!result.done && monitor.queued && queuedMs >= SLSKD_QUEUED_SEARCH_LIMIT_MS) {
+      logger.info(
+        "slskd",
+        `slskd didn't start this search in ${Math.round(queuedMs / 60000)} minutes; deleting it and moving to the next source`,
+        { jobId: payload.jobId, searchId: activeSearch.id, query: activeSearch.query },
+      );
+      searchMonitors.delete(activeSearch.id);
+      await stopSearch(activeSearch.id);
+      return { aggregated, searchIds: [...(payload.searchIds || [])], queryCount: activeIndex + 1 };
+    }
     if (!result.done) {
       return {
         payload: {
           ...payload,
           searchQueryIndex: index,
           activeSearch: { ...activeSearch, startedAt: monitor.startedAt, queued: monitor.queued },
-          delaySeconds: Math.max(1, Math.ceil(result.waitMs / 1000)),
+          delaySeconds: monitor.queued
+            ? QUEUED_SEARCH_POLL_SECONDS
+            : Math.max(1, Math.ceil(result.waitMs / 1000)),
         },
       };
     }

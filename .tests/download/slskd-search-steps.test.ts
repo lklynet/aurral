@@ -165,6 +165,42 @@ test("a Soulseek search that slskd keeps queued past five minutes waits for it t
   assert.match(candidateFile(ran.candidates[0]), /Queued Album\\01 - Song\.flac$/);
 });
 
+test("a Soulseek search slskd never starts is deleted after fifteen minutes and the job moves to the next source", async (t) => {
+  vi.useFakeTimers({ toFake: ["Date"], now: Date.now() });
+  const { created } = mockSearch(t, []);
+  vi.spyOn(client, "getSearch").mockImplementation(async () => ({
+    state: "Queued",
+    responses: [],
+  }));
+  const deleted = vi.spyOn(client, "deleteSearch").mockImplementation(async () => true);
+  const jobId = createTrackedJob(
+    downloadTracker,
+    { artistName: "Stuck Band", trackName: "Song", albumName: "Stuck Album", durationMs: 200000 },
+    "library",
+  );
+
+  const started = await processPipelinePayload({ phase: "search", source: "slskd", jobId });
+  assert.ok(isStepFrom(started, "slskd"));
+  assert.ok(started.searchQueries!.length > 1);
+  const queuedAt = Date.now();
+  let next: Awaited<ReturnType<typeof processPipelinePayload>> = started;
+  let steps = 0;
+  while (isStepFrom(next, "slskd") && next.phase === "search" && steps < 100) {
+    assert.ok(next.delaySeconds != null);
+    if (next.activeSearch?.queued) assert.equal(next.delaySeconds, 30);
+    if (next.activeSearch) assert.equal(next.activeSearch.id, "search-1");
+    vi.advanceTimersByTime(next.delaySeconds * 1000);
+    next = await processPipelinePayload(next);
+    steps += 1;
+  }
+  assert.ok(!isStepFrom(next, "slskd") || next.phase !== "search");
+  const heldFor = Date.now() - queuedAt;
+  assert.ok(heldFor >= 15 * 60 * 1000, `gave up after ${heldFor}ms`);
+  assert.ok(heldFor < 16 * 60 * 1000, `held the search slot for ${heldFor}ms`);
+  assert.equal(created.mock.calls.length, 1);
+  assert.ok(deleted.mock.calls.some(([id]) => id === "search-1"));
+});
+
 test("a Soulseek search that starts running just before its monitor is rebuilt keeps its results", async (t) => {
   vi.useFakeTimers({ toFake: ["Date"], now: Date.now() });
   const responses = folderResponses("Late Band", "Late Album", ["Song"]);
