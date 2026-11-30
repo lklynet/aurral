@@ -87,6 +87,7 @@ export async function removeSabnzbdDownloadFolder(
     new Error(`${client.name} download folder is not inside ${client.name}'s completed folders`);
   // SABnzbd reports a download that holds a single file or folder by that item's path,
   // so the download is the ancestor named for the job, with nothing else on the way up.
+  // Without the category folder there is no telling a job folder from a shared one.
   const below: string[] = [];
   let download = target;
   let completedFolder = await fs.realpath(path.dirname(download));
@@ -94,6 +95,7 @@ export async function removeSabnzbdDownloadFolder(
     const parent = path.dirname(download);
     if (
       parent === download ||
+      typeof directories.categoryDestDir !== "string" ||
       (await fs.lstat(parent)).isSymbolicLink() ||
       (await fs.readdir(parent)).length !== 1
     ) {

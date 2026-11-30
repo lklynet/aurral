@@ -39,7 +39,10 @@ afterAll(() => cleanupIsolatedState(state));
 const folder = () => path.join(root, "aurral", "release");
 const remove = (
   historyItem: { storage: string; name?: string } = { storage: folder() },
-  directories: { destDir: string; categoryDestDir?: string } = { destDir: root },
+  directories: { destDir: string; categoryDestDir?: string | null } = {
+    destDir: root,
+    categoryDestDir: "",
+  },
 ) =>
   removeSabnzbdDownloadFolder(historyItem, directories, "aurral", {
     key: "sabnzbd",
@@ -98,13 +101,22 @@ test.each([
   { reason: "sits in a folder not named for the job", name: "another job", sibling: null },
   { reason: "sits in a folder that only starts like the job", name: "rel", sibling: null },
   { reason: "comes with no job name", name: undefined, sibling: null },
-])("keeps a download whose reported item $reason", async ({ name, sibling }) => {
+  {
+    reason: "comes with no category folder to check",
+    name: "release",
+    sibling: null,
+    unread: true,
+  },
+])("keeps a download whose reported item $reason", async ({ name, sibling, unread }) => {
   const reported = path.join(folder(), "Artist - Album", "track.flac");
   await fs.mkdir(path.dirname(reported));
   await fs.writeFile(reported, "audio");
   if (sibling) await fs.writeFile(path.join(root, "aurral", sibling), "another download");
 
-  await assert.rejects(remove({ storage: reported, name }), /not inside SABnzbd/);
+  await assert.rejects(
+    remove({ storage: reported, name }, { destDir: root, categoryDestDir: unread ? null : "" }),
+    /not inside SABnzbd/,
+  );
   assert.equal(await exists(reported), true);
 });
 
@@ -231,14 +243,17 @@ test("keeps history when cleanup is unsafe", async () => {
 
 const serveHistory = (
   key: "sabnzbd" | "tidarr",
-  job: { nzo_id: string; status: string; storage: string; path: string },
+  job: { nzo_id: string; status: string; storage: string; path: string; category?: string },
+  categories: { name: string; dir: string }[] = [],
 ) => {
   const client = new SabnzbdClient({ category: "aurral" }, key);
   let slots = [job];
   vi.spyOn(client, "api").mockImplementation(async (mode, params = {}) => {
     if (mode === "queue") return { queue: { slots: [] } };
     if (mode === "get_config") {
-      return params.section === "misc" ? { config: { misc: { complete_dir: root } } } : {};
+      return params.section === "misc"
+        ? { config: { misc: { complete_dir: root } } }
+        : { config: { categories } };
     }
     if (params.name === "delete") {
       const removed = slots.filter((slot) => slot.nzo_id === params.value);
@@ -305,6 +320,26 @@ test.each([
   await assert.rejects(client.deleteHistoryItem("job", { deleteFiles: true }), /not inside/);
 
   assert.equal(await exists(job.storage), true);
+  assert.equal(listed(), true);
+});
+
+test("checks the category folder of the job's own category", async () => {
+  const reported = path.join(root, "release", "track.flac");
+  await fs.mkdir(path.dirname(reported));
+  await fs.writeFile(reported, "audio");
+  const job = {
+    nzo_id: "job",
+    name: "release",
+    status: "Completed",
+    category: "shared",
+    storage: reported,
+    path: path.join(root, "incomplete", "release"),
+  };
+  const { client, listed } = serveHistory("sabnzbd", job, [{ name: "shared", dir: "release*" }]);
+
+  await assert.rejects(client.deleteHistoryItem("job", { deleteFiles: true }), /share one folder/);
+
+  assert.equal(await exists(reported), true);
   assert.equal(listed(), true);
 });
 

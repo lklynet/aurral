@@ -92,6 +92,7 @@ const slotSchema = v.looseObject({
   storage: v.nullish(v.string()),
   path: lenient(v.nullable(v.string())),
   name: lenient(v.nullable(v.string())),
+  category: lenient(v.nullable(v.string())),
   status: v.optional(v.string()),
 });
 const slotsSchema = v.optional(v.looseObject({ slots: v.optional(v.array(slotSchema)) }));
@@ -121,6 +122,7 @@ type SabnzbdSlot = v.InferOutput<typeof slotSchema>;
 type SabnzbdJob = Partial<Pick<SabnzbdSlot, "nzo_id" | "storage">> & {
   path?: string | null;
   name?: string | null;
+  category?: string | null;
   status?: string | null;
 };
 type NzbId = string | number | null | undefined;
@@ -337,10 +339,11 @@ export class SabnzbdClient {
     const cleanup = folderCleanup.then(async () => {
       const item = historyItem || (await this.getHistoryItem(id));
       if (item && !this.deletesFailedFiles(item) && !(await this.sharesDownloadFolder(item))) {
+        const category = item.category || settings.category;
         await removeSabnzbdDownloadFolder(
           item,
-          await this.getDownloadDirectories(),
-          settings.category,
+          await this.getDownloadDirectories(category),
+          category,
           this,
         );
       }
@@ -380,8 +383,7 @@ export class SabnzbdClient {
     );
   }
 
-  async getDownloadDirectories() {
-    const settings = this._getSettings();
+  async getDownloadDirectories(category = this._getSettings().category) {
     const [miscResult, categoryResult] = await Promise.all([
       this.api("get_config", { section: "misc" }).catch(() => null),
       this.api("get_config", { section: "categories" }).catch(() => null),
@@ -389,7 +391,9 @@ export class SabnzbdClient {
     const entries = miscResult?.config?.misc;
     return {
       completedPath: "",
-      categoryDestDir: readCategoryDirectory(categoryResult?.config?.categories, settings.category),
+      categoryDestDir: categoryResult
+        ? readCategoryDirectory(categoryResult.config?.categories, category)
+        : null,
       destDir: readConfigValue(entries, "complete_dir"),
       interDir: "",
       mainDir: "",
