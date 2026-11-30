@@ -109,6 +109,8 @@ export type SourcePayload = PipelineStep & {
   unreadPolls?: number;
   albumDownloads?: number;
   filesChecked?: boolean;
+  isrcRecordingMbid?: string | null;
+  folderIsrcRecordingMbids?: ReadonlyArray<string | null> | null;
 };
 export type SourceHelpers = {
   failOrTryNextSource: (
@@ -330,7 +332,15 @@ async function handleSearch(
   };
 }
 
-function trackDownloaded(payload: SourcePayload, source: DownloadSource, filePath: string) {
+function trackDownloaded(
+  payload: SourcePayload,
+  source: DownloadSource,
+  filePath: string,
+  isrc?: {
+    isrcRecordingMbid?: string | null;
+    folderIsrcRecordingMbids?: ReadonlyArray<string | null> | null;
+  },
+) {
   const job = downloadTracker.getJob(payload.jobId);
   const candidate = payload.candidates?.[Number(payload.candidateIndex || 0)];
   if (job && candidate)
@@ -347,6 +357,12 @@ function trackDownloaded(payload: SourcePayload, source: DownloadSource, filePat
     source: source.id,
     candidate,
     downloadedPath: filePath,
+    ...(isrc
+      ? {
+          isrcRecordingMbid: isrc.isrcRecordingMbid ?? null,
+          folderIsrcRecordingMbids: isrc.folderIsrcRecordingMbids ?? null,
+        }
+      : {}),
   };
 }
 
@@ -388,7 +404,10 @@ async function albumTrackDownloaded(
     );
     throw new DownloadSourceError("downloaded an album without the track");
   }
-  return trackDownloaded(payload, source, found.filePath);
+  return trackDownloaded(payload, source, found.filePath, {
+    isrcRecordingMbid: found.isrcRecordingMbid,
+    folderIsrcRecordingMbids: found.folderIsrcRecordingMbids,
+  });
 }
 
 // Once an album download lists its files, the source keeps only the ones
@@ -829,6 +848,8 @@ async function handleFinalize(
     options: {
       strict: candidate?.evaluation?.decision !== "accept",
       manualSelection: payload.manualSelection === true,
+      isrcRecordingMbid: payload.isrcRecordingMbid ?? null,
+      folderIsrcRecordingMbids: payload.folderIsrcRecordingMbids ?? null,
     },
   });
   if (!isPipelinePayloadActive(payload)) {
