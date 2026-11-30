@@ -499,9 +499,7 @@ const trackAlbumOwnerNames = (library: LibraryCollection, track: LibraryTrackRec
     .filter((name): name is string => Boolean(name));
 
 const isLibraryFile = (filePath: string) =>
-  ["aurral", "readonly"].some(
-    (source) => getLibraryMediaFile({ source, path: filePath })?.available === 1,
-  );
+  ["aurral", "readonly"].some((source) => getLibraryMediaFile({ source, path: filePath }));
 
 // A done job describes one file, so a name or ID match never takes a job whose
 // file the Library still has somewhere else.

@@ -583,7 +583,7 @@ test("a synced playlist that drops a track keeps a file it reused, a favorite, o
 
 const recordingTags = { MUSICBRAINZ_TRACKID: "aaaaaaaa-1111-4111-8111-333333333333" };
 
-for (const { name, tags, otherTags, deletes = "album", keepFiles = false } of [
+for (const { name, tags, otherTags, deletes = "album", keepFiles = false, away = false } of [
   { name: "an album without IDs" },
   {
     name: "an album with IDs",
@@ -595,6 +595,7 @@ for (const { name, tags, otherTags, deletes = "album", keepFiles = false } of [
   { name: "an album with a shared recording", tags: recordingTags, otherTags: recordingTags },
   { name: "a track", deletes: "track" },
   { name: "an album but not its files", keepFiles: true },
+  { name: "an album while the other copy's drive was away", away: true },
 ]) {
   test(`deleting ${name} keeps a playlist's file for the same song on another album`, async () => {
     const song = { artistName: "Kate Bush", trackName: "Cloudbusting" };
@@ -623,17 +624,21 @@ for (const { name, tags, otherTags, deletes = "album", keepFiles = false } of [
         .get(ownFile),
     );
 
+    if (away)
+      db.prepare("UPDATE library_media_files SET available = 0 WHERE path = ?").run(otherFile);
+
     const deleted =
       deletes === "track"
         ? await libraryManager.deleteTrack(String(trackId))
         : await libraryManager.deleteAlbum(albumId, !keepFiles);
 
     assert.ok("success" in deleted && deleted.success);
-    assert.ok(
+    assert.equal(
       getLibrary({ availableOnly: true }).tracks.some((track) =>
         track.files.some((media) => media.path === otherFile),
       ),
-      "the other album's file must stay available",
+      !away,
+      "the delete must not change whether the other album's file is available",
     );
     await assertStillInLibrary(otherFile);
     assert.equal(jobFor(song).finalPath, otherFile);
