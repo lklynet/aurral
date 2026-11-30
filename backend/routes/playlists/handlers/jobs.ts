@@ -27,15 +27,13 @@ import {
   cancelTrackDownloads,
   retryTrackDownload,
 } from "../../../services/albumJobs.ts";
-import { getTrackJobRequesterId } from "../../../services/aurralHistoryService.ts";
 import {
   LIBRARY_JOB_TYPE,
-  canAccessJobThroughPlaylist,
   canAccessJobType,
   canAccessPlaylistType,
-  filterJobsForUser,
-  requirePlaylistAccess,
-} from "./utils.ts";
+  canControlJob,
+} from "../../../services/downloadJobs/jobAccess.ts";
+import { canAccessJobThroughPlaylist, filterJobsForUser, requirePlaylistAccess } from "./utils.ts";
 import {
   approveBlockedJob,
   denyBlockedJob,
@@ -179,22 +177,6 @@ const reviewBlockedJob = async <E extends AppEnv>(
       500,
     );
   }
-};
-
-const isLibraryRequester = (user: RequestUser, job: DownloadJob) =>
-  job.playlistType === LIBRARY_JOB_TYPE &&
-  user.id != null &&
-  String(getTrackJobRequesterId(job.id)) === String(user.id);
-
-const canControlJob = (user: RequestUser, job: DownloadJob) => {
-  const jobType = job.playlistId || job.playlistType;
-  if (user.role === "admin") return canAccessJobType(user, jobType);
-  if (isLibraryRequester(user, job)) return true;
-  return (
-    jobType !== LIBRARY_JOB_TYPE &&
-    hasPermission(user, "accessPlaylists") &&
-    canAccessJobType(user, jobType)
-  );
 };
 
 const getControllableJob = <E extends AppEnv>(c: Context<E>, user: RequestUser, jobId: string) => {

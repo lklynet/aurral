@@ -543,6 +543,7 @@ function ActivityPage() {
               const rowProps = {
                 reviewingJobs,
                 controllingJobs,
+                hasPlaylistAccess: hasFlowAccess,
                 jobErrors,
                 currentTrack,
                 isPlaying,

@@ -28,6 +28,7 @@ export type ActivityRowActionProps = {
   reviewingJobs: Record<string, "approve" | "deny">;
   controllingJobs: Record<string, "cancel" | "retry">;
   jobErrors: Record<string, string>;
+  hasPlaylistAccess: boolean;
   currentTrack: QueueEntry | null;
   isPlaying: boolean;
   onApprove: (jobId: string | null | undefined) => void;
@@ -103,6 +104,7 @@ export function ActivityRowActions({
   request,
   reviewingJobs,
   controllingJobs,
+  hasPlaylistAccess,
   currentTrack,
   isPlaying,
   onApprove,
@@ -122,24 +124,30 @@ export function ActivityRowActions({
   const isApproving = reviewingJob === "approve";
   const isDenying = reviewingJob === "deny";
   const activeControl = request.jobId ? controllingJobs[request.jobId] : undefined;
-  const canCancel = isCancelableDownload(request);
+  const canCancel = request.canControl && isCancelableDownload(request);
   const hasJob = request.kind === "track_download" && !!request.jobId && !request.jobRemoved;
   const canRetry =
-    hasJob && ["pending", "processing", "failed", "cancelled"].includes(request.status) && !blocked;
-  const canManualSearch = hasJob && request.status === "failed" && !request.upgrade;
+    hasJob &&
+    request.canControl &&
+    ["pending", "processing", "failed", "cancelled"].includes(request.status) &&
+    !blocked;
+  const canManualSearch =
+    hasPlaylistAccess && hasJob && request.status === "failed" && !request.upgrade;
   const isThisPlaying = currentTrack?.id === String(request.jobId) && isPlaying;
 
   return (
     <div className="activity-row__actions">
-      {blocked ? (
+      {blocked && hasPlaylistAccess ? (
+        <TooltipButton
+          className="native-library-icon-button"
+          onClick={() => onPreview({ ...request, trackName })}
+          label={isThisPlaying ? "Pause preview" : "Preview track"}
+        >
+          {isThisPlaying ? <Pause aria-hidden="true" /> : <Play aria-hidden="true" />}
+        </TooltipButton>
+      ) : null}
+      {blocked && request.canReview ? (
         <>
-          <TooltipButton
-            className="native-library-icon-button"
-            onClick={() => onPreview({ ...request, trackName })}
-            label={isThisPlaying ? "Pause preview" : "Preview track"}
-          >
-            {isThisPlaying ? <Pause aria-hidden="true" /> : <Play aria-hidden="true" />}
-          </TooltipButton>
           <TooltipButton
             className="native-library-icon-button activity-row__action--approve"
             onClick={() => onApprove(request.jobId)}

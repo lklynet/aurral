@@ -1,6 +1,7 @@
 import { requireFixture } from "../playlists/fixtures.ts";
 import { test, beforeEach, afterAll, vi } from "vite-plus/test";
 import assert from "node:assert/strict";
+import type { RequestUser } from "../../backend/middleware/requestUser.ts";
 
 import {
   setupIsolatedBackend,
@@ -28,6 +29,8 @@ const { downloadTracker } = await import("../../backend/services/downloadJobs/do
 const { upsertLibraryArtist, upsertLibraryAlbum, upsertLibraryTrack, linkLibraryAlbumTrack } =
   await import("../../backend/services/libraryMediaStore.ts");
 const { insertJob } = await import("../helpers/jobs.ts");
+const { flowPlaylistConfig } =
+  await import("../../backend/services/playlists/flowPlaylistConfig.ts");
 const { dbOps } = await import("../../backend/db/helpers/index.ts");
 
 beforeEach(() => {
@@ -797,3 +800,55 @@ test.each([null, "deemix"])(
     assert.equal((await entry()).source, downloadSource || "unknown");
   },
 );
+
+test("activity tells each viewer which downloads they can control and review", async () => {
+  const requester = { id: 3, username: "requester", role: "user", permissions: {} };
+  const flow = flowPlaylistConfig.createFlow({ name: "Requester Flow", ownerUserId: requester.id });
+  const add = (trackName: string, playlistId: string) =>
+    requireFixture(downloadTracker.addJob({ artistName: "Artist", trackName }, playlistId));
+  const pending = add("Pending", "library");
+  const held = add("Held", "library");
+  const inFlow = add("In flow", flow.id);
+  const orphaned = add("Orphaned", "deleted-playlist");
+  downloadTracker.setBlocked(held, "blocked-duration-mismatch");
+  const removed = "removed-job";
+  for (const jobId of [pending, held, removed]) {
+    recordTrackJobQueued({ id: jobId, trackName: "Song", playlistId: "library" }, requester);
+  }
+
+  const both = { canControl: true, canReview: true };
+  const neither = { canControl: false, canReview: false };
+  const access = { accessPlaylists: true };
+  const actionsFor = async (user: RequestUser) =>
+    Object.fromEntries(
+      (await getAurralHistoryRequests(user)).map((item) => [
+        String(item.jobId),
+        { canControl: item.canControl, canReview: item.canReview },
+      ]),
+    );
+
+  assert.deepEqual(await actionsFor({ ...requester, id: 1, role: "admin" }), {
+    [pending]: both,
+    [held]: both,
+    [inFlow]: both,
+    [orphaned]: { canControl: false, canReview: true },
+    [removed]: neither,
+  });
+  assert.deepEqual(await actionsFor({ ...requester, permissions: access }), {
+    [pending]: both,
+    [held]: both,
+    [inFlow]: both,
+    [removed]: neither,
+  });
+  assert.deepEqual(await actionsFor(requester), {
+    [pending]: { canControl: true, canReview: false },
+    [held]: { canControl: true, canReview: false },
+    [inFlow]: neither,
+    [removed]: neither,
+  });
+  assert.deepEqual(await actionsFor({ ...requester, id: 4, permissions: access }), {
+    [pending]: neither,
+    [held]: neither,
+    [removed]: neither,
+  });
+});

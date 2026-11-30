@@ -18,5 +18,6 @@ export const API_CONTRACT: { version: number; features: string[] } = {
     "pairing",
     "oidcAppRedirect",
     "streamFlac",
+    "activityActions",
   ],
 };
