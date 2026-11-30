@@ -43,8 +43,12 @@ const isExecutable = (file: string) => {
   }
 };
 
-export const updatedYtdlp = () =>
-  releaseAsset() ? updatedVersions().map(binaryOf).find(isExecutable) : undefined;
+const newestUpdate = () => updatedVersions().find((version) => isExecutable(binaryOf(version)));
+
+export function updatedYtdlp() {
+  const version = releaseAsset() && newestUpdate();
+  return version ? binaryOf(version) : undefined;
+}
 
 async function reportedVersion(binary: string) {
   const { stdout } = await runFile(binary, ["--version"], { timeout: VERSION_TIMEOUT_MS });
@@ -90,17 +94,19 @@ async function install(version: string, asset: string) {
 }
 
 // YouTube changes break yt-dlp between Aurral releases. A running yt-dlp reads
-// its own file as it goes, so each version gets its own folder, and the one
-// before stays until the next check.
+// its own file as it goes, so each version gets its own folder, and one that is
+// replaced is only made unusable for new runs until the check after.
 export async function updateYtdlp() {
   const asset = releaseAsset();
   if (!asset) return;
   const bundled = await reportedVersion("yt-dlp").catch(() => "");
-  const versions = updatedVersions();
-  const [newest = ""] = versions;
+  const newest = newestUpdate() ?? "";
   const current = compareVersions(newest, bundled) > 0 ? newest : bundled;
-  for (const version of versions.filter((entry) => entry !== current))
-    await fsPromises.rm(path.dirname(binaryOf(version)), { recursive: true, force: true });
+  for (const version of updatedVersions().filter((entry) => entry !== current)) {
+    const replaced = binaryOf(version);
+    if (isExecutable(replaced)) await fsPromises.chmod(replaced, 0o644);
+    else await fsPromises.rm(path.dirname(replaced), { recursive: true, force: true });
+  }
   try {
     const latest = await latestVersion();
     if (compareVersions(latest, current) <= 0) return;

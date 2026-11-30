@@ -1,7 +1,7 @@
 import { afterAll, beforeEach, test, vi } from "vite-plus/test";
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
-import { existsSync, readdirSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { chmod, mkdir, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { cleanupIsolatedState, setupIsolatedBackend } from "../helpers/backendTestHarness.ts";
@@ -59,7 +59,7 @@ afterAll(async () => {
   await cleanupIsolatedState(state);
 });
 
-test("Aurral uses a newer yt-dlp and drops the one before it at the next check", async () => {
+test("Aurral uses a newer yt-dlp and drops the one before it when nothing can still run it", async () => {
   serveRelease({ version: "2026.11.23" });
   await updateYtdlp();
   assert.equal(updatedYtdlp(), updated("2026.11.23"));
@@ -71,8 +71,10 @@ test("Aurral uses a newer yt-dlp and drops the one before it at the next check",
 
   requests = [];
   await updateYtdlp();
+  assert.deepEqual(installed(), ["2026.11.23", "2026.12.01"]);
+  await updateYtdlp();
   assert.deepEqual(installed(), ["2026.12.01"]);
-  assert.equal(requests.length, 1);
+  assert.equal(requests.length, 2);
 });
 
 for (const { name, release } of [
@@ -103,12 +105,23 @@ test("Aurral keeps the yt-dlp it downloaded while GitHub cannot be reached", asy
   assert.equal(updatedYtdlp(), updated("2026.11.23"));
 });
 
-test("a new Aurral build's yt-dlp replaces an older downloaded one", async () => {
+test("a new Aurral build's yt-dlp replaces an older downloaded one a download may still run", async () => {
   await writeBinary(updated("2026.08.19"), "2026.08.19");
   vi.spyOn(globalThis, "fetch").mockRejectedValue(new Error("offline"));
   await updateYtdlp();
-  assert.deepEqual(installed(), []);
   assert.equal(updatedYtdlp(), undefined);
+  assert.equal(readFileSync(updated("2026.08.19"), "utf8"), script("2026.08.19"));
+
+  await updateYtdlp();
+  assert.deepEqual(installed(), []);
+});
+
+test("going back to an older Aurral build downloads the yt-dlp it had replaced again", async () => {
+  await writeBinary(updated("2026.11.23"), "2026.11.23");
+  await chmod(updated("2026.11.23"), 0o644);
+  serveRelease({ version: "2026.11.23" });
+  await updateYtdlp();
+  assert.equal(updatedYtdlp(), updated("2026.11.23"));
 });
 
 test("Aurral leaves the admin's own yt-dlp alone", async () => {
