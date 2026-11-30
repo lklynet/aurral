@@ -1,3 +1,5 @@
+import { sendWorkerClientRequest } from "./downloadJobs/downloadOwnerClient.ts";
+import { MEDIA_WORKER_GROUP, WORKER_GROUP } from "./jobs/groups.ts";
 import type { MediaWorkerCommands } from "./mediaWorkerCommands.ts";
 
 type MediaWorkerRequester = (
@@ -13,12 +15,17 @@ export function configureMediaWorkerClient(nextRequester: MediaWorkerRequester |
 }
 
 export function shouldOffloadMedia() {
-  return (
-    requester !== null &&
-    !process.env.AURRAL_BACKGROUND_WORKER_GROUP &&
-    process.env.NODE_ENV !== "test" &&
-    process.env.AURRAL_TEST_SERVER !== "1"
-  );
+  if (process.env.NODE_ENV === "test" || process.env.AURRAL_TEST_SERVER === "1") {
+    return false;
+  }
+  const workerGroup = process.env.AURRAL_BACKGROUND_WORKER_GROUP;
+  if (workerGroup === MEDIA_WORKER_GROUP) {
+    return false;
+  }
+  if (requester !== null) {
+    return true;
+  }
+  return workerGroup === WORKER_GROUP && Boolean(process.connected && process.send);
 }
 
 export type MediaWorkerCommand = keyof MediaWorkerCommands;
@@ -31,8 +38,11 @@ export function requestMediaWorker<Command extends MediaWorkerCommand>(
   args: Parameters<MediaWorkerCommands[Command]>,
   { timeoutMs = 60_000 }: { timeoutMs?: number } = {},
 ): Promise<CommandResult<Command>> {
-  if (!requester) {
-    return Promise.reject(new Error("Media worker is not ready"));
+  const method = `media:${command}`;
+  if (requester) {
+    return requester(method, args, { timeoutMs }) as Promise<CommandResult<Command>>;
   }
-  return requester(`media:${command}`, args, { timeoutMs }) as Promise<CommandResult<Command>>;
+  return sendWorkerClientRequest(method, args, timeoutMs, "Media worker") as Promise<
+    CommandResult<Command>
+  >;
 }

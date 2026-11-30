@@ -1,6 +1,6 @@
 import { fork, type ChildProcess, type ForkOptions } from "node:child_process";
 import v8 from "node:v8";
-import { WORKER_GROUP, WORKER_GROUPS } from "./jobs/groups.ts";
+import { MEDIA_WORKER_GROUP, WORKER_GROUP, WORKER_GROUPS } from "./jobs/groups.ts";
 import { resolveRuntimeEntry } from "./runtimeEntry.ts";
 import type { getWorkerStatuses } from "./jobs/worker.ts";
 import type { LogEntry } from "./logger.ts";
@@ -48,6 +48,7 @@ export type WorkerMessage =
       error: string;
       errorCode?: string | number;
       errorStatusCode?: number;
+      errorRetryUntil?: number;
       result?: undefined;
     };
 
@@ -66,9 +67,10 @@ const RESTART_BASE_MS = 1000;
 const RESTART_MAX_MS = 30000;
 const UNRESPONSIVE_MS = 120000;
 const MB = 1024 * 1024;
-const DEFAULT_HEAP_LIMIT_MB = 2048;
+const DEFAULT_HEAP_LIMIT_MB = 512;
+const MEDIA_HEAP_LIMIT_MB = 256;
 
-function workerExecArgv() {
+function workerExecArgv(group: string) {
   const execArgv = process.execArgv.filter(
     (arg) =>
       !/^--(?:watch|watch-path|inspect|inspect-brk|test(?:-.*)?|experimental-test-.*)(?:=|$)/.test(
@@ -82,9 +84,9 @@ function workerExecArgv() {
   const userLimit = /--max[-_]old[-_]space[-_]size/.test(
     `${process.env.NODE_OPTIONS || ""} ${execArgv.join(" ")}`,
   );
-  if (userLimit || DEFAULT_HEAP_LIMIT_MB * MB >= v8.getHeapStatistics().heap_size_limit)
-    return execArgv;
-  return [...execArgv, `--max-old-space-size=${DEFAULT_HEAP_LIMIT_MB}`];
+  const defaultLimitMb = group === MEDIA_WORKER_GROUP ? MEDIA_HEAP_LIMIT_MB : DEFAULT_HEAP_LIMIT_MB;
+  if (userLimit || defaultLimitMb * MB >= v8.getHeapStatistics().heap_size_limit) return execArgv;
+  return [...execArgv, `--max-old-space-size=${defaultLimitMb}`];
 }
 
 // A group's process runs only while it has work or download owner requests.
@@ -202,7 +204,7 @@ export function createBackgroundProcessSupervisor({
       child = forkProcess(ENTRY, [], {
         env: { ...process.env, AURRAL_BACKGROUND_WORKER_GROUP: group },
         stdio: ["inherit", "inherit", "inherit", "ipc"],
-        execArgv: workerExecArgv(),
+        execArgv: workerExecArgv(group),
       });
     } catch (error) {
       logger.error?.(`[BackgroundWorkers] Could not start ${group}:`, error);
@@ -243,6 +245,9 @@ export function createBackgroundProcessSupervisor({
           downloadOwnerStatuses.set(group, message.downloadOwnerStatus);
       }
       if (message?.type === "download-owner-response") {
+        if ("errorRetryUntil" in message && typeof message.errorRetryUntil === "number") {
+          onMessage(message, group, child);
+        }
         const pending = pendingRequests.get(message.requestId);
         if (pending && pending.group === group) {
           pendingRequests.delete(message.requestId);
@@ -251,6 +256,9 @@ export function createBackgroundProcessSupervisor({
             const error = Object.assign(new Error(message.error), {
               ...(message.errorCode !== undefined && { code: message.errorCode }),
               ...(message.errorStatusCode !== undefined && { statusCode: message.errorStatusCode }),
+              ...(message.errorRetryUntil !== undefined && {
+                retryUntil: message.errorRetryUntil,
+              }),
             });
             pending.reject(error);
           } else {

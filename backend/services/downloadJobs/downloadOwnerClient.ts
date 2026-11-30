@@ -104,15 +104,14 @@ type CommandResult<Command extends DownloadOwnerCommand> = Awaited<
   ReturnType<DownloadOwnerCommands[Command]>
 >;
 
-export function requestDownloadOwner<Command extends DownloadOwnerCommand>(
-  method: Command,
-  args: Parameters<DownloadOwnerCommands[Command]>,
-  { timeoutMs = 30000 }: { timeoutMs?: number } = {},
-): Promise<CommandResult<Command>> {
-  // The owner runs exactly this command, so its reply has the command's result type.
-  if (requester) return requester(method, args, { timeoutMs }) as Promise<CommandResult<Command>>;
+export function sendWorkerClientRequest(
+  method: string,
+  args: unknown[],
+  timeoutMs: number,
+  label = "Download worker",
+): Promise<unknown> {
   if (!process.env.AURRAL_BACKGROUND_WORKER_GROUP || !process.connected || !process.send) {
-    return Promise.reject(new Error("Download worker is not ready"));
+    return Promise.reject(new Error(`${label} is not ready`));
   }
   if (!listening) {
     listening = true;
@@ -138,7 +137,7 @@ export function requestDownloadOwner<Command extends DownloadOwnerCommand>(
     const requestId = ++nextRequestId;
     const timer = setTimeout(() => {
       pending.delete(requestId);
-      reject(new Error(`Download worker request timed out: ${method}`));
+      reject(new Error(`${label} request timed out: ${method}`));
     }, timeoutMs);
     pending.set(requestId, { resolve, reject, timer });
     try {
@@ -148,5 +147,15 @@ export function requestDownloadOwner<Command extends DownloadOwnerCommand>(
       pending.delete(requestId);
       reject(error);
     }
-  }) as Promise<CommandResult<Command>>;
+  });
+}
+
+export function requestDownloadOwner<Command extends DownloadOwnerCommand>(
+  method: Command,
+  args: Parameters<DownloadOwnerCommands[Command]>,
+  { timeoutMs = 30000 }: { timeoutMs?: number } = {},
+): Promise<CommandResult<Command>> {
+  // The owner runs exactly this command, so its reply has the command's result type.
+  if (requester) return requester(method, args, { timeoutMs }) as Promise<CommandResult<Command>>;
+  return sendWorkerClientRequest(method, args, timeoutMs) as Promise<CommandResult<Command>>;
 }
