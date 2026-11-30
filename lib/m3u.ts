@@ -14,17 +14,15 @@ const EXTENSION = /\.[a-z0-9]{2,5}$/i;
 const NAMED_ESCAPES: Record<string, string> = { amp: "&", lt: "<", gt: ">", quot: '"', apos: "'" };
 
 function readEscapes(text: string) {
-  return text
-    .replace(
-      /&(?:(amp|lt|gt|quot|apos)|#(\d{1,7})|#[xX]([\da-fA-F]{1,6}));/g,
-      (match, name?: string, decimal?: string, hex?: string) => {
-        if (name) return NAMED_ESCAPES[name] ?? match;
-        const code = Number(hex ? `0x${hex}` : decimal);
-        const printable = code >= 0x20 && code <= 0x10ffff && (code < 0xd800 || code > 0xdfff);
-        return printable ? String.fromCodePoint(code) : match;
-      },
-    )
-    .trim();
+  return text.replace(
+    /&(?:(amp|lt|gt|quot|apos)|#(\d+)|#[xX]([\da-fA-F]+));/g,
+    (match, name?: string, decimal?: string, hex?: string) => {
+      if (name) return NAMED_ESCAPES[name] ?? match;
+      const code = Number(hex ? `0x${hex}` : decimal);
+      const printable = code >= 0x20 && code <= 0x10ffff && (code < 0xd800 || code > 0xdfff);
+      return printable ? String.fromCodePoint(code) : match;
+    },
+  );
 }
 
 function splitDisplay(display: string) {
@@ -48,7 +46,8 @@ function fromPath(location: string) {
   if (/^[a-z][a-z0-9+.-]*:\/\//i.test(location) && !/^file:/i.test(location)) return null;
   const segments = decodePath(location)
     .split(/[\\/]+/)
-    .filter(Boolean);
+    .filter(Boolean)
+    .map(readEscapes);
   const base = segments.at(-1)?.replace(EXTENSION, "").trim();
   if (!base) return null;
   const title = base.replace(TRACK_NUMBER, "").trim() || base;
@@ -77,24 +76,26 @@ export function parseM3u(content: string) {
         const seconds = Number(extinf[1]);
         info = {
           ...info,
-          display: (extinf[2] ?? "").trim(),
+          display: readEscapes(extinf[2] ?? "").trim(),
           durationMs: seconds > 0 ? Math.round(seconds * 1000) : null,
         };
-      } else if (/^#PLAYLIST:/i.test(line)) name = readEscapes(line.slice(10)) || name;
-      else if (/^#EXTART:/i.test(line)) info = { ...info, artist: line.slice(8).trim() };
-      else if (/^#EXTALB:/i.test(line)) info = { ...info, album: line.slice(8).trim() };
+      } else if (/^#PLAYLIST:/i.test(line)) name = readEscapes(line.slice(10)).trim() || name;
+      else if (/^#EXTART:/i.test(line))
+        info = { ...info, artist: readEscapes(line.slice(8)).trim() };
+      else if (/^#EXTALB:/i.test(line))
+        info = { ...info, album: readEscapes(line.slice(8)).trim() };
       continue;
     }
     const location = line.replace(/^"(.*)"$/, "$1");
     const decoded = decodePath(location);
     const path = fromPath(location);
     const display = info.display ? splitDisplay(info.display) : null;
-    const artistName = readEscapes(info.artist || display?.artistName || path?.artistName || "");
+    const artistName = info.artist || display?.artistName || path?.artistName;
     const displayTitle =
       info.artist && display?.artistName.toLowerCase() !== info.artist.toLowerCase()
         ? info.display
         : display?.trackName;
-    const trackName = readEscapes(displayTitle || path?.trackName || "");
+    const trackName = displayTitle || path?.trackName;
     const entry = { durationMs: info.durationMs ?? null, album: info.album };
     info = {};
     if (!artistName || !trackName) {
@@ -110,7 +111,7 @@ export function parseM3u(content: string) {
     tracks.push({
       artistName,
       trackName,
-      albumName: readEscapes(entry.album || path?.albumName || "") || null,
+      albumName: entry.album || path?.albumName || null,
       durationMs: entry.durationMs,
       path: decoded.startsWith("/") ? decoded : null,
     });

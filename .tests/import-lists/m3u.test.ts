@@ -119,8 +119,10 @@ test("reads escaped characters in names and leaves file paths alone", () => {
       "#EXTART:AT&T &Sons;",
       "#EXTINF:200,Q&A &lt3 &#10; &#55296; &#1114112;",
       "c.mp3",
-      "#EXTINF:200,&#32; - Blank",
+      "#EXTART:Dan &amp; Shay",
+      "#EXTINF:200,Dan & Shay - Tequila",
       "d.mp3",
+      "/music/Dan & Shay/Dan &#0038; Shay/Dan &amp; Shay - Speechless.mp3",
     ].join("\n"),
   );
   assert.equal(name, "Rock & Roll");
@@ -135,7 +137,14 @@ test("reads escaped characters in names and leaves file paths alone", () => {
         "/music/Maddie &amp; Tae/Start Here/01 - Can&#39;t &lt;3.mp3",
       ],
       ["AT&T &Sons;", "Q&A &lt3 &#10; &#55296; &#1114112;", "R&B &quot;Hits&quot;", null],
+      ["Dan & Shay", "Tequila", null, null],
+      [
+        "Dan & Shay",
+        "Speechless",
+        "Dan & Shay",
+        "/music/Dan & Shay/Dan &#0038; Shay/Dan &amp; Shay - Speechless.mp3",
+      ],
     ],
   );
-  assert.equal(skipped, 2);
+  assert.equal(skipped, 1);
 });
