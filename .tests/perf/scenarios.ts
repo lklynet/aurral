@@ -165,6 +165,10 @@ export const scenarios: Scenario[] = [
   { name: "similar artists", requests: () => [`/api/artists/${SIMILAR_ARTIST}/similar`] },
   { name: "playlists", requests: () => ["/api/playlists/status"] },
   {
+    name: "playlist tracks",
+    requests: ({ playlistId }) => [`/api/playlists/jobs/${playlistId.slice("shared:".length)}`],
+  },
+  {
     name: "activity queue",
     requests: () => [
       "/api/requests/page?view=queue&limit=25&refresh=1",

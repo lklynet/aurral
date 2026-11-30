@@ -1,4 +1,6 @@
+import { db } from "../config/db-sqlite.ts";
 import { selectCanonicalFile } from "./canonicalFileSelector.ts";
+import { albumMediaCondition } from "./libraryQuery/core.ts";
 import { getCustomArtworkMap } from "./customArtworkService.ts";
 import {
   getLibraryForTrackMatches,
@@ -106,9 +108,50 @@ const matchesLibraryTrack = (
   );
 };
 
+// A playlist track saves its metadata when added, but the file it links to may be retagged since.
+const libraryTagsByPathStmt = db.prepare<
+  [string],
+  {
+    path: string;
+    title: string;
+    track_artist: string | null;
+    album_title: string;
+    album_artist: string;
+  }
+>(`
+  SELECT media.path, track.title, track.artist_name AS track_artist, album.title AS album_title,
+         artist.name AS album_artist
+  FROM library_media_files AS media
+  JOIN library_tracks AS track ON track.id = media.track_id
+  JOIN library_album_tracks AS album_track
+    ON album_track.track_id = track.id
+    AND ${albumMediaCondition("media", "album_track")}
+  JOIN library_albums AS album ON album.id = album_track.album_id
+  JOIN library_artists AS artist ON artist.id = album.artist_id
+  WHERE media.source IN ('aurral', 'lidarr', 'readonly') AND media.available = 1
+    AND media.path IN (SELECT value FROM json_each(?))
+  ORDER BY media.album_id IS NULL, album.id
+`);
+
+export function libraryTagsByPath(paths: (string | null | undefined)[]) {
+  const wanted = [...new Set(paths.filter((value): value is string => Boolean(value)))];
+  const tags = new Map<string, { trackName: string; artistName: string; albumName: string }>();
+  if (!wanted.length) return tags;
+  for (const row of libraryTagsByPathStmt.all(JSON.stringify(wanted))) {
+    if (tags.has(row.path)) continue;
+    tags.set(row.path, {
+      trackName: row.title,
+      artistName: row.track_artist || row.album_artist,
+      albumName: row.album_title,
+    });
+  }
+  return tags;
+}
+
 // Resolve playlist track descriptors to available library tracks. All descriptors of a batch are
-// looked up in one library query (by recording MBID and by title), then matched in memory with
-// the same rule the playlist code uses, so a 1000-entry playlist costs a couple of statements.
+// looked up in one library query (by file path, recording MBID and title), then matched in memory
+// with the same rule the playlist code uses, so a 1000-entry playlist costs a couple of statements.
+// A descriptor's own file wins even when its tags changed since it was saved.
 export function resolveLibraryTracks(
   descriptors: ((PlaylistTrackInput & { filePath?: string | null }) | null | undefined)[],
 ) {
@@ -123,10 +166,12 @@ export function resolveLibraryTracks(
       availableOnly: true,
       mbids: present.map((track) => track.trackMbid),
       titles: present.map((track) => track.trackName),
+      paths: descriptors.map((entry, index) => (items[index] ? entry?.filePath : null)),
     }),
   );
   const byTitle = new Map<string, LibraryTrack[]>();
   const byMbid = new Map<string, LibraryTrack>();
+  const byPath = new Map<string, LibraryTrack>();
   for (const track of library.tracks) {
     const title = String(track.title || "")
       .trim()
@@ -134,6 +179,10 @@ export function resolveLibraryTracks(
     if (!byTitle.has(title)) byTitle.set(title, []);
     byTitle.get(title)!.push(track);
     if (track.mbid && !byMbid.has(track.mbid)) byMbid.set(track.mbid, track);
+    for (const file of track.files ?? []) {
+      if (file.available && file.path && file.source !== "flow" && !byPath.has(file.path))
+        byPath.set(file.path, track);
+    }
   }
   const resolveFile = (entry: LibraryTrack) => {
     const album = findAlbumForTrack(library, entry);
@@ -149,16 +198,10 @@ export function resolveLibraryTracks(
     // A shared recording MBID identifies the track even when the titles differ (remaster, typo).
     const byId = track.trackMbid ? byMbid.get(track.trackMbid) : null;
     const candidates = byTitle.get(track.trackName.toLowerCase()) || [];
-    const byFile =
-      filePath &&
-      candidates.find(
-        (entry) =>
-          entry.files?.some((file) => file.available && file.path === filePath) &&
-          matchesLibraryTrack({ ...track, trackMbid: null }, library, entry),
-      );
+    const byFile = filePath ? byPath.get(filePath) : null;
     const match =
-      (byId && playable(byId) && byId) ||
       (byFile && playable(byFile) && byFile) ||
+      (byId && playable(byId) && byId) ||
       candidates.find((entry) => playable(entry) && matchesLibraryTrack(track, library, entry));
     if (!match) return null;
     const { album, file } = resolveFile(match);

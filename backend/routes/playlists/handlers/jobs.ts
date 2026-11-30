@@ -47,6 +47,7 @@ import {
   isAurralOwnedPath,
 } from "../../../services/qualityProfile.ts";
 import { readOnlyFolderPaths } from "../../../services/libraryFolders.ts";
+import { libraryTagsByPath } from "../../../services/libraryTrackLookup.ts";
 import { getLibraryTrackOwnershipBatch } from "../../../services/libraryQueryService.ts";
 import { playlistTrackFavoriteIds } from "../../../services/subsonicLibraryService.ts";
 import { logger, safeLogDiagnostic } from "../../../services/logger.ts";
@@ -248,9 +249,11 @@ export default new Hono<AppEnv>()
         accessibleJobs.map((job) => job.id),
       );
       const addedBy = staticPlaylist?.memberUserIds ? trackAdders(staticPlaylist) : null;
+      const libraryTags = libraryTagsByPath(accessibleJobs.map((job) => job.finalPath));
       return c.json(
         accessibleJobs.map((job, index) => ({
           ...toPublicJob(job, profile, readOnlyRoots),
+          ...(job.finalPath && libraryTags.get(job.finalPath)),
           libraryOwned: libraryOwnership[index] === true,
           favoriteId: favoriteIds[index],
           ...(addedBy && { addedBy: addedBy.get(job.id) ?? null }),
