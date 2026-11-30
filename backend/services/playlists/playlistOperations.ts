@@ -230,7 +230,12 @@ const linkIndexedFiles = async (tracks: unknown, ownerUserId: unknown) => {
     const finalPath = file.path;
     const existing = libraryJobsByPath.get(finalPath);
     if (existing) {
-      linked.push({ ...input, canonicalJobId: existing.id });
+      const { artistName, trackName, trackMbid } = existing;
+      linked.push({
+        ...input,
+        ...(!tracksShareMembership(existing, input) && { artistName, trackName, trackMbid }),
+        canonicalJobId: existing.id,
+      });
       continue;
     }
     const jobId = (await fileExists(finalPath)) && downloadTracker.addJob(input, "library");
@@ -530,7 +535,10 @@ async function appendStaticPlaylistTracks({
   if (!playlist) return { missing: true };
   const tracksToAdd = filterMissingPlaylistTracks(
     playlist.tracks,
-    filterBlockedPlaylistTracks(playlist.ownerUserId, normalizeTrackList(tracks)),
+    filterBlockedPlaylistTracks(
+      playlist.ownerUserId,
+      normalizeTrackList(await linkIndexedFiles(tracks, playlist.ownerUserId)),
+    ),
   );
   if (tracksToAdd.length === 0) {
     return { success: true, playlist, tracksQueued: 0, tracksReused: 0, jobIds: [] };

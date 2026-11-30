@@ -10,9 +10,11 @@ import {
   flowPlaylistConfig,
   normalizeImportSource,
 } from "../../../services/playlists/flowPlaylistConfig.ts";
+import { pinnedLibraryPath } from "../../../services/playlists/libraryTrackPin.ts";
 import {
   dedupePlaylistTracks,
   normalizePlaylistTrack,
+  type PlaylistTrack,
 } from "../../../services/playlists/playlistTracks.ts";
 import { playlistOperationQueue } from "../../../services/playlists/playlistOperationQueue.ts";
 import { reorderStaticPlaylistTracks } from "../../../services/playlists/playlistOperations.ts";
@@ -69,6 +71,8 @@ const playlistTrack = v.object({
   libraryJobId: text,
   membershipId: text,
   path: text,
+  libraryTrackId: text,
+  libraryAlbumId: text,
 });
 const playlistTracks = v.nullish(v.array(playlistTrack));
 
@@ -108,17 +112,24 @@ const playlistUpdate = v.object({
   ),
 });
 
+type QueuedTrack = Partial<PlaylistTrack> & { path?: string };
+
+const tracksToQueue = (tracks: v.InferOutput<typeof playlistTracks>) =>
+  (tracks ?? []).flatMap((track): QueuedTrack[] => {
+    const normalized = normalizePlaylistTrack(track);
+    const pinned = pinnedLibraryPath(track);
+    if (pinned) return [{ ...normalized, path: pinned }];
+    if (!normalized) return [];
+    return typeof track.path === "string" ? [{ ...normalized, path: track.path }] : [normalized];
+  });
+
 async function createStaticPlaylist<E extends AppEnv>(
   c: Context<E>,
   user: RequestUser,
   { name, sourceName, sourceFlowId, tracks, downloadMissing }: v.InferOutput<typeof playlistInput>,
 ) {
   const safeName = String(name || "").trim();
-  const normalizedTracks = (tracks ?? []).flatMap((track) => {
-    const normalized = normalizePlaylistTrack(track);
-    if (!normalized) return [];
-    return typeof track.path === "string" ? [{ ...normalized, path: track.path }] : [normalized];
-  });
+  const normalizedTracks = tracksToQueue(tracks);
 
   if (!safeName) {
     return c.json({ error: "name is required" }, 400);
@@ -300,7 +311,7 @@ const staticPlaylistRoutes = new Hono<AppEnv>()
           return c.json({ error: "Playlist not found" }, 404);
         }
         const { tracks } = c.req.valid("json");
-        const normalizedTracks = Array.isArray(tracks) ? dedupePlaylistTracks(tracks) : [];
+        const normalizedTracks = tracksToQueue(tracks);
         if (tracks?.length && normalizedTracks.length === 0) {
           return c.json(
             { error: "tracks are invalid", message: "Add at least one valid track" },
