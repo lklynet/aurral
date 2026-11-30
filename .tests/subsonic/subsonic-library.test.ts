@@ -1413,8 +1413,13 @@ function addSharedRecording() {
     identityKey: "copies:artist",
     name: compilationArtist,
   });
-  const addCopies = (title: string, songs: { key: string; title: string; track: number }[]) => {
+  const addCopies = (
+    title: string,
+    songs: { key: string; title: string; track: number }[],
+    genre: string | null = null,
+  ) => {
     const album = upsertLibraryAlbum({
+      metadata: genre ? { genre } : null,
       identityKey: `copies:album:${title}`,
       releaseGroupMbid: `copies-release-group-${title}`,
       artistId: artist.id,
@@ -1444,7 +1449,7 @@ function addSharedRecording() {
     { ...shared, track: 2 },
     { key: "copies:studio-only", title: "Copied Ballad", track: 1 },
   ]);
-  const compilation = addCopies("Anthology", [{ ...shared, track: 9 }]);
+  const compilation = addCopies("Anthology", [{ ...shared, track: 9 }], "Copied Jazz");
   const unowned = upsertLibraryAlbum({
     identityKey: "copies:album:unowned",
     artistId: artist.id,
@@ -1523,6 +1528,7 @@ test("a recording on several albums has its own song id on each, and every id re
     ].filter((song) => song.title === "Copied Anthem");
     assert.equal(elsewhere.length, 2);
     for (const song of elsewhere) assert.equal(song.albumId, albumOf.get(song.id));
+    assert.deepEqual(subsonic.getSongsByGenre("Copied Jazz"), [compilationCopy]);
 
     db.prepare("UPDATE library_media_files SET available = 0 WHERE album_id = ?").run(studio.id);
     assert.equal(songsOf(compilation)[0]?.id, plainId);

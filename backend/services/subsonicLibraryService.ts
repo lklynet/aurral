@@ -890,6 +890,17 @@ export function getMusicDirectory(value: string, user?: SubsonicUser) {
   return null;
 }
 
+const pageSongs = (
+  page: ReturnType<typeof getLibraryTrackPage>,
+  library: IndexedLibrary,
+): LibrarySong[] =>
+  page.songs
+    ? page.songs.flatMap(({ id, albumId }) => {
+        const track = library.tracksById.get(id);
+        return track ? [toSong(library, track, library.albumsById.get(albumId))] : [];
+      })
+    : library.tracks.map((track) => toSong(library, track));
+
 export function searchLibrary(
   query: string,
   options: SubsonicQuery = {},
@@ -921,10 +932,7 @@ export function searchLibrary(
   return {
     artist: artistLibrary.artists.map((artist) => toArtistSummary(artist, artistLibrary)),
     album: albumLibrary.albums.map((album) => toAlbumSummary(albumLibrary, album)),
-    song: (result.tracks.songs ?? []).flatMap(({ id, albumId }) => {
-      const track = trackLibrary.tracksById.get(id);
-      return track ? [toSong(trackLibrary, track, trackLibrary.albumsById.get(albumId))] : [];
-    }),
+    song: pageSongs(result.tracks, trackLibrary),
   };
 }
 
@@ -984,17 +992,15 @@ export function getSongsByGenre(
     .trim()
     .toLocaleLowerCase();
   if (!target) return [];
-  const library = indexFocusedLibrary(
-    getLibraryTrackPage({
-      source: "all",
-      availableOnly: true,
-      genre: target,
-      offset: normalizeOffset(options.offset),
-      limit: normalizeLimit(options.count),
-    }),
-    viewerFor(user),
-  );
-  return library.tracks.map((track) => toSong(library, track));
+  const page = getLibraryTrackPage({
+    source: "all",
+    availableOnly: true,
+    genre: target,
+    offset: normalizeOffset(options.offset),
+    limit: normalizeLimit(options.count),
+    perAlbum: true,
+  });
+  return pageSongs(page, indexFocusedLibrary(page, viewerFor(user)));
 }
 
 export function getGenres() {
