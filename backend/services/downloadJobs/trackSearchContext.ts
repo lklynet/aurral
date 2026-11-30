@@ -543,11 +543,13 @@ function creditedAliases(
   const names = [credit?.name, artist?.name, ...(artist?.aliases ?? [])].filter(
     (name) => name !== undefined,
   );
-  if (names.length && !isVariousArtistsCredit(names[0], artistId)) return [...new Set(names)];
   const various = releaseContext.artists
     .filter((entry) => isVariousArtistsCredit(entry.name, entry.id))
     .flatMap((entry) => entry.aliases);
-  return stored.filter((name) => !various.includes(name));
+  const kept = stored.filter((name) => !various.includes(name));
+  return names.length && !isVariousArtistsCredit(names[0], artistId)
+    ? [...new Set([...names, ...kept])]
+    : kept;
 }
 
 export async function readCreditedAliases(track: DownloadTrackFields) {

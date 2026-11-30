@@ -1348,6 +1348,10 @@ test("a compilation track takes its own artist's names, whatever an earlier sear
     [{ artistAliases: various.aliases }, ["Justice", "JUST†CE"]],
     [{ ...placed, artistAliases: various.aliases }, ["Justice", "JUST†CE"]],
     [{ artistName: "Justice", artistAliases: various.aliases }, ["Justice", "JUST†CE"]],
+    [
+      { artistAliases: ["Justice", "Justice Live Band"] },
+      ["Justice", "JUST†CE", "Justice Live Band"],
+    ],
     [{ ...interlude, artistAliases: various.aliases }, []],
     [{ ...interlude, artistAliases: ["Someone"] }, ["Someone"]],
     [interlude, []],
