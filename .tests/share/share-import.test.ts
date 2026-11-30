@@ -40,7 +40,8 @@ const [
 const owner = userOps.createUser("recipient", "hash", "admin");
 assert.ok(owner);
 const SHARE_URL = "https://shares.example.com/s/AbCdEfGhIjKlMnOp.TTTTTTTTTTTTTTTTTTTTTT";
-const BASE = "https://quiet-river.trycloudflare.com/share/TTTTTTTTTTTTTTTTTTTTTT";
+const QUICK_TUNNEL = "https://quiet-river.trycloudflare.com";
+const CONNECT_TUNNEL = "https://lee-home.aurral.dev";
 const localArtist = media.upsertLibraryArtist({ identityKey: "name:artist:local", name: "Local" });
 const localAlbum = media.upsertLibraryAlbum({
   identityKey: "name:album:local:album",
@@ -96,12 +97,15 @@ function remoteShare({
   online = true,
   audio,
   shareManifest = manifest,
+  tunnel = QUICK_TUNNEL,
 }: {
   downloads?: boolean;
   online?: boolean;
   audio?: Buffer;
   shareManifest?: typeof manifest;
+  tunnel?: string;
 } = {}) {
+  const base = `${tunnel}/share/TTTTTTTTTTTTTTTTTTTTTT`;
   const requests: string[] = [];
   vi.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
     const url = String(input);
@@ -111,7 +115,7 @@ function remoteShare({
         manifest: shareManifest,
         files: online
           ? {
-              base: BASE,
+              base,
               allowDownload: downloads,
               tracks: shareManifest!.tracks
                 .filter((track) => track.path)
@@ -122,7 +126,7 @@ function remoteShare({
             }
           : null,
       });
-    if (url === `${BASE}/tracks/2/2/download` && audio) return new Response(Uint8Array.from(audio));
+    if (url === `${base}/tracks/2/2/download` && audio) return new Response(Uint8Array.from(audio));
     throw new Error(`Unexpected request: ${url}`);
   });
   return requests;
@@ -324,8 +328,11 @@ function waveFile() {
   return bytes;
 }
 
-for (const format of ["wav", "m4a"]) {
-  test(`a permitted shared ${format} reaches the managed Library without a download integration`, async () => {
+for (const { format, tunnel } of [
+  { format: "wav", tunnel: QUICK_TUNNEL },
+  { format: "m4a", tunnel: CONNECT_TUNNEL },
+]) {
+  test(`a permitted shared ${format} from ${new URL(tunnel).hostname} reaches the managed Library without a download integration`, async () => {
     let audio = waveFile();
     if (format === "m4a") {
       const file = path.join(paths.baseDir, "fragmented.m4a");
@@ -362,7 +369,7 @@ for (const format of ["wav", "m4a"]) {
         format,
       })),
     };
-    remoteShare({ audio, shareManifest: downloadManifest });
+    remoteShare({ audio, shareManifest: downloadManifest, tunnel });
     const musicDir = path.join(paths.baseDir, "managed-music");
     await mkdir(musicDir, { recursive: true });
     const settings = dbOps.getSettings();
