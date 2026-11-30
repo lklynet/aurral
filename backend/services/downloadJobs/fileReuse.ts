@@ -729,6 +729,7 @@ export async function followChangedLibraryFiles(changedPaths: string[]) {
   const jobIds = downloadTracker.getDoneByFinalPaths([...changed]).map((job) => job.id);
   for (const job of downloadTracker.getJobs([...jobIds, ...missingTrackJobIds]).values()) {
     if (job.status !== "done" || job.upgradeForJobId) continue;
+    if (!changed.has(path.resolve(job.finalPath)) && !missingTrackJobIds.has(job.id)) continue;
     if (!indexedFile(path.resolve(job.finalPath))) {
       const result = await restoreCompletedTrack(job, {
         requeueOnMissing: false,
@@ -916,7 +917,7 @@ export async function repairReusableTrackLinks(
     }
   }
 
-  const nextCursor = doneIds.length ? (start + batch.length) % doneIds.length : 0;
+  const nextCursor = doneIds.length ? (start + batchIds.length) % doneIds.length : 0;
   if (repaired > 0 || requeued > 0) {
     console.log(
       `[FileReuse] Track health sweep repaired ${repaired}, requeued ${requeued} of ${batch.length} checked tracks`,

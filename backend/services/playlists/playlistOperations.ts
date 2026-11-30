@@ -200,8 +200,18 @@ const indexedFileStmt = db.prepare<
 `);
 
 const linkIndexedFiles = async (tracks: unknown, ownerUserId: unknown) => {
+  const entries: unknown[] = Array.isArray(tracks) ? tracks : [];
+  const paths = entries.flatMap((track) =>
+    isRecord(track) && typeof track.path === "string" ? [track.path] : [],
+  );
+  const libraryJobsByPath = new Map(
+    downloadTracker
+      .getDoneByFinalPaths(paths)
+      .filter((job) => job.playlistType === "library")
+      .map((job) => [job.finalPath, job] as const),
+  );
   const linked: unknown[] = [];
-  for (const track of Array.isArray(tracks) ? tracks : []) {
+  for (const track of entries) {
     const file =
       isRecord(track) && typeof track.path === "string" ? indexedFileStmt.get(track.path) : null;
     const input =
@@ -222,9 +232,7 @@ const linkIndexedFiles = async (tracks: unknown, ownerUserId: unknown) => {
       continue;
     }
     const finalPath = file.path;
-    const existing = downloadTracker
-      .getDoneByFinalPath(finalPath)
-      .findLast((job) => job.playlistType === "library");
+    const existing = libraryJobsByPath.get(finalPath);
     if (existing) {
       const { artistName, trackName, trackMbid } = existing;
       linked.push({
@@ -244,6 +252,7 @@ const linkIndexedFiles = async (tracks: unknown, ownerUserId: unknown) => {
       reusedLibraryFile: true,
       quality: classifyLibraryFileQuality(file),
     });
+    libraryJobsByPath.set(finalPath, downloadTracker.getJob(jobId)!);
     linked.push({ ...input, canonicalJobId: jobId });
   }
   return linked;
