@@ -414,6 +414,8 @@ test("upgrading drops settings nothing reads and keeps a turned-off Inbox off", 
   insert.run(
     "integrations",
     JSON.stringify({
+      musicbrainz: { email: "old@example.com" },
+      soulseek: { username: "old", password: "old" },
       lastfm: { apiKey: "key", discoveryPeriod: "none" },
       ticketmaster: { apiKey: "key", localDiscoveryIncludeTrending: false },
       metadata: { provider: "brainzmash", baseUrl: "https://meta.example", userAgentSuffix: "x" },

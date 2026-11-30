@@ -225,13 +225,7 @@ export const dbOps = {
 
     const stored = new Map(getSettingsBatchStmt.all().map((row) => [row.key, row.value]));
     const rawKey = stored.get("_encryptionKey");
-    let encKey: Buffer;
-    if (rawKey) {
-      encKey = Buffer.from(rawKey, "base64");
-    } else {
-      encKey = crypto.randomBytes(32);
-      upsertSettingStmt.run("_encryptionKey", encKey.toString("base64"));
-    }
+    const encKey = rawKey ? Buffer.from(rawKey, "base64") : getOrCreateEncryptionKey();
     const { integrations: decryptedIntegrations, unreadable } = readIntegrationSettings(
       decryptIntegrations(dbHelpers.parseJSON(stored.get("integrations")), encKey),
     );

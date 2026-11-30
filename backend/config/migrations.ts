@@ -740,6 +740,12 @@ const queueDownloadsInDatabase: Migration = (db) => {
   `);
 };
 
+const dropUnreadIntegrations: Migration = (db) =>
+  db.exec(`
+    UPDATE settings SET value = json_remove(value, '$.musicbrainz', '$.soulseek')
+    WHERE key = 'integrations' AND json_valid(value) AND json_type(value) = 'object'
+  `);
+
 export const migrations: Migration[] = [
   createAurral3Schema,
   indexFinishedDownloadNames,
@@ -784,6 +790,7 @@ export const migrations: Migration[] = [
   finishAlbumDeletesThatKeptSharedSongs,
   dropMetadataCallsAndIndexDownloads,
   queueDownloadsInDatabase,
+  dropUnreadIntegrations,
 ];
 
 export function migrate(db: Database.Database, steps: readonly Migration[] = migrations) {
