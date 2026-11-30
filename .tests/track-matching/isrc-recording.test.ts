@@ -2,7 +2,6 @@ import { test, vi } from "vite-plus/test";
 import assert from "node:assert/strict";
 import {
   isrcLookupKey,
-  lookupIsrcRecording,
   resolveListingFileIsrcs,
 } from "../../backend/services/trackMatching/isrcRecording.ts";
 import { lookupIds } from "../../backend/services/providers/metadataProvider.ts";
@@ -42,24 +41,6 @@ test("isrcLookupKey keeps the catalogue key rule", () => {
   assert.equal(isrcLookupKey("short"), null);
   assert.equal(isrcLookupKey(null), null);
   assert.equal(isrcLookupKey(""), null);
-});
-
-test("lookupIsrcRecording maps a known ISRC to its recording and nothing else", async () => {
-  vi.mocked(lookupIds).mockReset();
-  vi.mocked(lookupIds).mockResolvedValue(answer([["XXABC2600001", FIRST]]));
-  assert.equal(await lookupIsrcRecording("xxabc2600001"), FIRST);
-  assert.equal(await lookupIsrcRecording("XXABC2699999"), null);
-  assert.deepEqual(vi.mocked(lookupIds).mock.calls, [
-    [["isrc:XXABC2600001"]],
-    [["isrc:XXABC2699999"]],
-  ]);
-});
-
-test("lookupIsrcRecording keeps the current matching when the catalogue fails", async () => {
-  vi.mocked(lookupIds).mockReset();
-  vi.mocked(lookupIds).mockRejectedValue(new Error("offline"));
-  assert.equal(await lookupIsrcRecording("XXABC2600001"), null);
-  assert.equal(await lookupIsrcRecording("short"), null);
 });
 
 test("resolveListingFileIsrcs stamps files whose ISRC names their own release track", async () => {

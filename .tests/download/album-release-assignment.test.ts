@@ -709,6 +709,7 @@ test("album assignment accepts files whose ISRC names the requested recordings",
       result.accepted.map(({ jobId }) => jobId),
       ["first", "second"],
     );
+    assert.equal(vi.mocked(lookupIds).mock.calls.length, 1);
     vi.mocked(lookupIds).mockResolvedValue(new Map());
     const fallback = await assign();
     assert.deepEqual([...fallback.accepted], []);

@@ -23,26 +23,6 @@ export const isrcLookupKey = (isrc: string | null | undefined) => {
   return code.length === 12 ? `isrc:${code}` : null;
 };
 
-// The recording a file's ISRC names, or null when the catalogue does not
-// know it. A lookup failure keeps the current matching, never rejects.
-export async function lookupIsrcRecording(isrc: string | null | undefined) {
-  const key = isrcLookupKey(isrc);
-  if (!key) return null;
-  try {
-    const found = await lookupIds([key]);
-    return readRecordingMbid(found.get(key)?.trackMbid);
-  } catch (error: unknown) {
-    logger.info(
-      "track-matching",
-      "Downloaded files keep matching by title without ISRC recordings",
-      {
-        error: error instanceof Error ? error.message : String(error),
-      },
-    );
-    return null;
-  }
-}
-
 type IsrcListingFile = {
   isrc?: string | null;
   recordingMbid?: string | null;

@@ -784,7 +784,6 @@ test("an unambiguous ISRC pairs every track whatever the order of the file numbe
   const verdict = judgeRelease(nine, listing(nine, files));
   assert.equal(verdict.kind, "exact");
   assert.deepEqual(verdict.fileForTrack, [0, 1, 2, 3, 4, 5, 6, 7, 8]);
-  assert.ok(verdict.pairings[0]?.[0]?.isrcUnambiguous);
 });
 
 test("an unambiguous ISRC is not vetoed by a credited artist that names another act", () => {

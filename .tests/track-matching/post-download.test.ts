@@ -1183,6 +1183,8 @@ test("a file whose ISRC names the requested recording verifies despite a differe
     source: "soulseek",
     options: {
       release,
+      isrcRecordingMbid: recording,
+      folderIsrcRecordingMbids: [recording],
       parseFile: stubParseFile(
         stubParsed(
           {
@@ -1241,6 +1243,8 @@ test("an ISRC settles a non-Latin title contradiction on the requested recording
     source: "soulseek",
     options: {
       release,
+      isrcRecordingMbid: recording,
+      folderIsrcRecordingMbids: [recording],
       parseFile: stubParseFile(
         stubParsed(
           {
@@ -1255,12 +1259,14 @@ test("an ISRC settles a non-Latin title contradiction on the requested recording
     },
   });
   assert.equal(outcome.decision, POST_DOWNLOAD_DECISIONS.VERIFIED, JSON.stringify(outcome));
-  // The import re-validates the chosen file without its release.
+  // The caller passes the folder's resolved recording to the import check.
   const imported = await validateDownloadedTrackFile({
     request,
     filePath,
     source: "tidarr",
     options: {
+      isrcRecordingMbid: recording,
+      folderIsrcRecordingMbids: [recording],
       parseFile: stubParseFile(
         stubParsed(
           {
