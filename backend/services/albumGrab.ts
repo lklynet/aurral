@@ -250,6 +250,7 @@ export async function finishAlbumGrab<Payload extends PipelinePayload>(
   {
     filePaths,
     inPlace = false,
+    preserveSource = false,
     source,
     album = null,
     resetFields = {},
@@ -257,6 +258,7 @@ export async function finishAlbumGrab<Payload extends PipelinePayload>(
   }: {
     filePaths?: string[];
     inPlace?: boolean;
+    preserveSource?: boolean;
     source: string;
     album?: string | null;
     resetFields?: Record<string, unknown>;
@@ -324,7 +326,7 @@ export async function finishAlbumGrab<Payload extends PipelinePayload>(
       const committed = await withPipelineCommitLock(peerPayload, async () => {
         const committedFinalPath = inPlace
           ? match.filePath
-          : await commitDownloadedFile(match.filePath, finalPath);
+          : await commitDownloadedFile(match.filePath, finalPath, { preserveSource });
         if (!inPlace)
           await writeImportedFileMetadata(committedFinalPath, buildResolvedJobTrack(placed), {
             source,

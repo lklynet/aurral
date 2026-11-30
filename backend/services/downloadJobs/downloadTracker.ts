@@ -906,8 +906,19 @@ export class DownloadTracker {
     );
   }
 
-  isInActiveAlbumGrab(jobId: string) {
-    return Boolean(this._activeAlbumGrab(jobId));
+  // A track an album attempt holds behind its leading track, which alone uses
+  // the attempt's download.
+  isAlbumGrabFollower(jobId: string) {
+    const grab = this._activeAlbumGrab(jobId);
+    return grab !== null && grab.payload.jobId !== jobId;
+  }
+
+  // A track stops naming its attempt once it is done, so an attempt still
+  // importing after its leading track landed is known by its queued step.
+  leadsQueuedAlbumGrab(jobId: string) {
+    return (downloadPipelineQueue.list() as AlbumGrabAttempt[]).some(
+      ({ payload }) => payload?.albumGrab === true && payload.jobId === jobId,
+    );
   }
 
   releaseFromAlbumGrab(id: string, reason: string | null = null, options: PendingOptions = {}) {

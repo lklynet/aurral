@@ -29,7 +29,7 @@ const [
   { dbOps, userOps },
   { downloadTracker },
   { getDownloadClient },
-  { processSourcePipelinePayload },
+  { processSourcePipelinePayload, discardSourceWork },
   { usenetSource },
   { processPipelinePayload },
   { downloadWorker, startWorkerIfPending },
@@ -112,22 +112,26 @@ async function runToEnd(
 // Serves the album's one release from the metadata provider and returns its ID.
 async function serveRelease(
   t: TestContext,
-  group: string,
+  group: string | string[],
   titles: string[],
   title: string = "Album",
 ) {
-  await serveGroups(t, [
-    brainzmashGroup({
-      id: group,
-      title,
-      artist: "The Band",
-      artistId: "the-band",
-      releases: [
-        { id: `${group}-release`, tracks: titles.map((title) => ({ title, durationMs: 1000 })) },
-      ],
-    }),
-  ]);
-  return `${group}-release`;
+  const groups = [group].flat();
+  await serveGroups(
+    t,
+    groups.map((id) =>
+      brainzmashGroup({
+        id,
+        title,
+        artist: "The Band",
+        artistId: "the-band",
+        releases: [
+          { id: `${id}-release`, tracks: titles.map((title) => ({ title, durationMs: 1000 })) },
+        ],
+      }),
+    ),
+  );
+  return `${groups[0]}-release`;
 }
 
 function useSlskd() {
@@ -207,7 +211,7 @@ function addAlbumJobs(
   return ids;
 }
 
-async function makeAlbum(t: TestContext, group: string) {
+async function makeAlbum(t: TestContext, group: string, served: string[] = [group]) {
   const titles = ["First", "Second"];
   const folder = join(state.baseDir, group);
   const files = await writeTracks(folder, titles);
@@ -225,7 +229,7 @@ async function makeAlbum(t: TestContext, group: string) {
       downloadAttemptId: getActiveDownloadAttemptId(jobId),
       playlistId: "library",
       playlistGeneration: 0,
-      releaseMbid: await serveRelease(t, group, titles),
+      releaseMbid: served.length ? await serveRelease(t, served, titles) : `${group}-release`,
       destination: `The Band/${group}`,
       albumGrab: true,
       albumGroupJobIds: ids,
@@ -277,6 +281,111 @@ test("one Usenet NZB fills two sibling jobs", async (t) => {
       (item) => item.downloadMethod === "album" && item.actualDownloadSource === "usenet",
     ),
   );
+});
+
+async function twoEditions(t: TestContext, group: string) {
+  const groups = [group, `${group}-deluxe`];
+  const editions = [await makeAlbum(t, group, groups), await makeAlbum(t, groups[1]!, [])];
+  vi.spyOn(downloadWorker, "start").mockImplementation(async () => {});
+  vi.spyOn(downloadPipelineQueue, "start").mockImplementation(async () => undefined);
+  for (const edition of editions) {
+    downloadTracker.setDownloading(edition.ids[0]!);
+    const queued = downloadPipelineQueue.enqueue(structuredClone(edition.payload));
+    t.onTestFinished(() => {
+      downloadPipelineQueue.cancel(queued);
+    });
+  }
+  const nzbget = mockNzbget(t, editions[0]!.folder, [77, 78]);
+  const candidate = usenetCandidate({
+    guid: `${group}-release`,
+    title: "The Band - Album",
+    album: "Album",
+    downloadUrl: "https://nzb.test/release",
+  });
+  const start = (edition: (typeof editions)[number]) =>
+    runUsenet({ ...edition.payload, candidates: [candidate], candidateIndex: 0 });
+  const landed = () =>
+    editions
+      .flatMap((edition) => edition.ids)
+      .map((id) => {
+        const job = downloadTracker.getJob(id!);
+        return [job?.albumMbid, job?.trackName, job?.status];
+      });
+  return { editions, nzbget, start, landed };
+}
+
+test("album grabs for two editions that pick the same Usenet release share one download, and both land", async (t) => {
+  const { editions, nzbget, start, landed } = await twoEditions(t, "shared-grab");
+
+  const started = await Promise.all(editions.map(start));
+  assert.equal(nzbget.append.mock.calls.length, 1);
+  assert.deepEqual(pendingIds(started), ["nzbget:77", "nzbget:77"]);
+
+  for (const step of started) await runToEnd(step);
+  assert.deepEqual(landed(), [
+    ["shared-grab", "First", "done"],
+    ["shared-grab", "Second", "done"],
+    ["shared-grab-deluxe", "First", "done"],
+    ["shared-grab-deluxe", "Second", "done"],
+  ]);
+  assert.equal(nzbget.removed.mock.calls.length, 1);
+});
+
+test("cancelling an album grab keeps the shared Usenet download while another album grab imports it", async (t) => {
+  const { editions, nzbget, start, landed } = await twoEditions(t, "cancelled-grab");
+  const [first, second] = await Promise.all(editions.map(start));
+  const leader = editions[0]!.ids[0];
+  const setDone = downloadTracker.setDone.bind(downloadTracker);
+  let cancelled: Promise<void> | undefined;
+  vi.spyOn(downloadTracker, "setDone").mockImplementation((id, ...rest) => {
+    const done = setDone(id, ...rest);
+    if (id === leader) cancelled = discardSourceWork(stepFrom(second, "usenet"), usenetSource);
+    return done;
+  });
+
+  await runToEnd(first);
+  assert.ok(cancelled);
+  await cancelled;
+  assert.equal(nzbget.removed.mock.calls.length, 1);
+  assert.deepEqual(landed().slice(0, 2), [
+    ["cancelled-grab", "First", "done"],
+    ["cancelled-grab", "Second", "done"],
+  ]);
+});
+
+test("an album grab that crashed while importing lets go of the shared Usenet download when it runs again", async (t) => {
+  const { editions, start } = await twoEditions(t, "crashed-grab");
+  const staging = join(state.dataDir, "_staging", "usenet");
+  const leftBefore = new Set(await readdir(staging).catch((): string[] => []));
+  const [first, second] = await Promise.all(editions.map(start));
+  const finalize = stepFrom(await runUsenet(stepFrom(first, "usenet")), "usenet");
+  downloadTracker.setDone(editions[0]!.ids[0]!, join(state.baseDir, "crashed-grab.flac"));
+
+  await runToEnd(second);
+  await processPipelinePayload(finalize);
+  assert.deepEqual(
+    (await readdir(staging)).filter((name) => !leftBefore.has(name)),
+    [],
+  );
+});
+
+test("an album grab never joins a Usenet release another album grab is already importing", async (t) => {
+  const { editions, nzbget, start, landed } = await twoEditions(t, "imported-grab");
+
+  const first = await runUsenet(stepFrom(await start(editions[0]!), "usenet"));
+  assert.equal(stepFrom(first, "usenet").phase, "finalize");
+  const second = await start(editions[1]!);
+  assert.deepEqual(pendingIds([second]), ["nzbget:78"]);
+  assert.equal(nzbget.append.mock.calls.length, 2);
+
+  await runToEnd(first);
+  await runToEnd(second);
+  assert.deepEqual(landed(), [
+    ["imported-grab", "First", "done"],
+    ["imported-grab", "Second", "done"],
+    ["imported-grab-deluxe", "First", "done"],
+    ["imported-grab-deluxe", "Second", "done"],
+  ]);
 });
 
 test("a Usenet NZB short of the pinned release imports nothing, blocks it for every track, and hands the album to the next album source", async (t: import("vite-plus/test").TestContext) => {
