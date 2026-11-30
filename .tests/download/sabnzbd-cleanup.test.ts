@@ -323,7 +323,10 @@ test.each([
   assert.equal(listed(), true);
 });
 
-test("checks the category folder of the job's own category", async () => {
+test.each([
+  { state: "shared by every job", categories: [{ name: "shared", dir: "release*" }] },
+  { state: "gone from SABnzbd", categories: [{ name: "aurral", dir: "" }] },
+])("keeps a lone file when its job's own category is $state", async ({ categories }) => {
   const reported = path.join(root, "release", "track.flac");
   await fs.mkdir(path.dirname(reported));
   await fs.writeFile(reported, "audio");
@@ -335,9 +338,12 @@ test("checks the category folder of the job's own category", async () => {
     storage: reported,
     path: path.join(root, "incomplete", "release"),
   };
-  const { client, listed } = serveHistory("sabnzbd", job, [{ name: "shared", dir: "release*" }]);
+  const { client, listed } = serveHistory("sabnzbd", job, categories);
 
-  await assert.rejects(client.deleteHistoryItem("job", { deleteFiles: true }), /share one folder/);
+  await assert.rejects(
+    client.deleteHistoryItem("job", { deleteFiles: true }),
+    /share one folder|not inside SABnzbd/,
+  );
 
   assert.equal(await exists(reported), true);
   assert.equal(listed(), true);

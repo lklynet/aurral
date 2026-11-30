@@ -193,7 +193,7 @@ function readCategoryDirectory(entries: ConfigSection, category: unknown) {
   const wanted = String(category || "")
     .trim()
     .toLowerCase();
-  if (!wanted) return "";
+  if (!wanted) return null;
   const categories = Array.isArray(entries)
     ? entries
     : Object.values(entries ?? {}).map((entry) => v.parse(configEntrySchema, entry));
@@ -203,7 +203,7 @@ function readCategoryDirectory(entries: ConfigSection, category: unknown) {
         .trim()
         .toLowerCase() === wanted,
   );
-  return String(match?.dir || "").trim();
+  return typeof match?.dir === "string" ? match.dir.trim() : null;
 }
 
 export class SabnzbdClient {
@@ -391,9 +391,7 @@ export class SabnzbdClient {
     const entries = miscResult?.config?.misc;
     return {
       completedPath: "",
-      categoryDestDir: categoryResult
-        ? readCategoryDirectory(categoryResult.config?.categories, category)
-        : null,
+      categoryDestDir: readCategoryDirectory(categoryResult?.config?.categories, category),
       destDir: readConfigValue(entries, "complete_dir"),
       interDir: "",
       mainDir: "",
