@@ -59,7 +59,7 @@ afterAll(async () => {
   await cleanupIsolatedState(state);
 });
 
-test("Aurral uses a newer yt-dlp and drops the one before it when nothing can still run it", async () => {
+test("Aurral uses a newer yt-dlp and keeps only the last one it replaced", async () => {
   serveRelease({ version: "2026.11.23" });
   await updateYtdlp();
   assert.equal(updatedYtdlp(), updated("2026.11.23"));
@@ -67,14 +67,16 @@ test("Aurral uses a newer yt-dlp and drops the one before it when nothing can st
   serveRelease({ version: "2026.12.01" });
   await updateYtdlp();
   assert.equal(updatedYtdlp(), updated("2026.12.01"));
-  assert.deepEqual(installed(), ["2026.11.23", "2026.12.01"]);
-
   requests = [];
   await updateYtdlp();
   assert.deepEqual(installed(), ["2026.11.23", "2026.12.01"]);
+  assert.equal(requests.length, 1);
+
+  serveRelease({ version: "2026.12.09" });
   await updateYtdlp();
-  assert.deepEqual(installed(), ["2026.12.01"]);
-  assert.equal(requests.length, 2);
+  await updateYtdlp();
+  assert.equal(updatedYtdlp(), updated("2026.12.09"));
+  assert.deepEqual(installed(), ["2026.12.01", "2026.12.09"]);
 });
 
 for (const { name, release } of [
@@ -109,11 +111,9 @@ test("a new Aurral build's yt-dlp replaces an older downloaded one a download ma
   await writeBinary(updated("2026.08.19"), "2026.08.19");
   vi.spyOn(globalThis, "fetch").mockRejectedValue(new Error("offline"));
   await updateYtdlp();
+  await updateYtdlp();
   assert.equal(updatedYtdlp(), undefined);
   assert.equal(readFileSync(updated("2026.08.19"), "utf8"), script("2026.08.19"));
-
-  await updateYtdlp();
-  assert.deepEqual(installed(), []);
 });
 
 test("going back to an older Aurral build downloads the yt-dlp it had replaced again", async () => {
