@@ -69,9 +69,12 @@ test("an untagged download files under its job's release group and release, neve
 });
 
 test("a Various Artists album files under Various Artists when only its tracks carry artist IDs", () => {
-  const identity = (tags: Record<string, string>) => {
+  const identity = (tags: Record<string, string>, job: { artistMbid?: string } = {}) => {
     const { artistKey, artistMbid, artistMbids } = buildMetadataRecord(
-      { common: { albumArtist: "Various Artists", artist: "Blue Swede", ...tags } },
+      applyMetadataEnrichment(
+        { common: { albumArtist: "Various Artists", artist: "Blue Swede", ...tags } },
+        job,
+      ),
       "/music/Various Artists/Awesome Mix/01 Hooked on a Feeling.flac",
       "/music",
     );
@@ -80,6 +83,10 @@ test("a Various Artists album files under Various Artists when only its tracks c
 
   assert.deepEqual(
     identity({ mbArtistId: "33333333-3333-4333-8333-333333333333" }),
+    identity({ mbAlbumArtistId: VARIOUS_ARTISTS_MBID }),
+  );
+  assert.deepEqual(
+    identity({}, { artistMbid: "33333333-3333-4333-8333-333333333333" }),
     identity({ mbAlbumArtistId: VARIOUS_ARTISTS_MBID }),
   );
 });
