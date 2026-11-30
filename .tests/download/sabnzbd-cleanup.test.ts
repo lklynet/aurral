@@ -245,9 +245,13 @@ const serveHistory = (
   key: "sabnzbd" | "tidarr",
   job: { nzo_id: string; status: string; storage: string; path: string; category?: string },
   categories: { name: string; dir: string }[] = [],
+  others: { nzo_id: string; storage: string }[] = [],
 ) => {
   const client = new SabnzbdClient({ category: "aurral" }, key);
-  let slots = [job];
+  let slots: { nzo_id: string; storage: string; status?: string; path?: string }[] = [
+    job,
+    ...others,
+  ];
   vi.spyOn(client, "api").mockImplementation(async (mode, params = {}) => {
     if (mode === "queue") return { queue: { slots: [] } };
     if (mode === "get_config") {
@@ -260,7 +264,9 @@ const serveHistory = (
       slots = slots.filter((slot) => !removed.includes(slot));
       if (key === "sabnzbd" && params.del_files === 1) {
         for (const slot of removed) {
-          if (slot.status === "Failed") await fs.rm(slot.path, { recursive: true, force: true });
+          if (slot.status === "Failed" && slot.path) {
+            await fs.rm(slot.path, { recursive: true, force: true });
+          }
         }
       }
       return { status: true };
@@ -346,6 +352,31 @@ test.each([
   );
 
   assert.equal(await exists(reported), true);
+  assert.equal(listed(), true);
+});
+
+test("keeps a folder that another job reports a file in", async () => {
+  const album = path.join(root, "release", "Album");
+  await fs.mkdir(album, { recursive: true });
+  for (const file of ["booklet.pdf", "01.flac"]) await fs.writeFile(path.join(album, file), "x");
+  const job = {
+    nzo_id: "job",
+    name: "release",
+    status: "Completed",
+    category: "aurral",
+    storage: album,
+    path: path.join(root, "incomplete", "release"),
+  };
+  const { client, listed } = serveHistory(
+    "sabnzbd",
+    job,
+    [{ name: "aurral", dir: "music" }],
+    [{ nzo_id: "booklet", storage: path.join(album, "booklet.pdf") }],
+  );
+
+  await assert.rejects(client.deleteHistoryItem("job", { deleteFiles: true }), /another download/);
+
+  assert.deepEqual((await fs.readdir(album)).sort(), ["01.flac", "booklet.pdf"]);
   assert.equal(listed(), true);
 });
 

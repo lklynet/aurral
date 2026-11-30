@@ -206,6 +206,11 @@ function readCategoryDirectory(entries: ConfigSection, category: unknown) {
   return typeof match?.dir === "string" ? match.dir.trim() : null;
 }
 
+const sharesStorage = (item: SabnzbdJob, others: string[]) => {
+  const storage = normalizeStoragePath(item.storage);
+  return Boolean(storage) && others.some((other) => normalizeStoragePath(other) === storage);
+};
+
 export class SabnzbdClient {
   declare key: SabnzbdApiClientKey;
   declare name: string;
@@ -338,13 +343,15 @@ export class SabnzbdClient {
     const settings = this._getSettings();
     const cleanup = folderCleanup.then(async () => {
       const item = historyItem || (await this.getHistoryItem(id));
-      if (item && !this.deletesFailedFiles(item) && !(await this.sharesDownloadFolder(item))) {
+      const others = item && !this.deletesFailedFiles(item) ? await this.otherStorages(item) : null;
+      if (item && others && !sharesStorage(item, others)) {
         const category = item.category || settings.category;
         await removeSabnzbdDownloadFolder(
           item,
           await this.getDownloadDirectories(category),
           category,
           this,
+          others,
         );
       }
       return removeHistory();
@@ -368,19 +375,20 @@ export class SabnzbdClient {
     );
   }
 
-  async sharesDownloadFolder(item: SabnzbdJob) {
+  async otherStorages(item: SabnzbdJob) {
     const id = String(item?.nzo_id || "").trim();
-    const storage = normalizeStoragePath(item?.storage);
-    if (!storage) return false;
     const [queueResult, historyResult] = await Promise.all([
       this.api("queue"),
       this.api("history"),
     ]);
-    return [...(queueResult?.queue?.slots || []), ...(historyResult?.history?.slots || [])].some(
-      (entry) =>
-        String(entry?.nzo_id || "").trim() !== id &&
-        normalizeStoragePath(entry?.storage) === storage,
-    );
+    return [...(queueResult?.queue?.slots || []), ...(historyResult?.history?.slots || [])]
+      .filter((entry) => String(entry?.nzo_id || "").trim() !== id)
+      .map((entry) => String(entry?.storage || "").trim())
+      .filter(Boolean);
+  }
+
+  async sharesDownloadFolder(item: SabnzbdJob) {
+    return sharesStorage(item, await this.otherStorages(item));
   }
 
   async getDownloadDirectories(category = this._getSettings().category) {

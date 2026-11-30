@@ -38,6 +38,7 @@ export async function removeSabnzbdDownloadFolder(
   directories: SabnzbdDirectories,
   category: unknown,
   client: { key: string; name: string },
+  otherStorages: string[] = [],
 ) {
   const storage = String(historyItem?.storage || "").trim();
   if (!storage) return;
@@ -111,6 +112,13 @@ export async function removeSabnzbdDownloadFolder(
   const namedForJob =
     Boolean(name) && path.basename(download).startsWith(name) && /^(\.\d+)?$/.test(suffix);
   if (below.length && !namedForJob) throw outside();
+  const holdsAnother = otherStorages.some((other) => {
+    const local = toLocal(other);
+    return local !== null && (local === download || isPathInsideRoot(local, download));
+  });
+  if (below.length && holdsAnother) {
+    throw new Error(`${client.name} download folder holds another download`);
+  }
   if (parents.includes(realTarget)) throw outside();
   if (!(await fs.lstat(realTarget)).isDirectory()) {
     throw new Error(`${client.name} download folder is not a directory`);
