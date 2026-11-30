@@ -23,14 +23,18 @@ const [
   { listPlugins, updatePlugin },
   {
     checkPluginUpdates,
+    fetchOfficialCatalog,
     inspectPluginLink,
     installPluginLink,
+    resetOfficialCatalogCache,
     unpackPluginArchive,
     updatePluginFromSource,
   },
   { pendingLidarrConversion, setUpLidarrPlugin },
   { encryptWithKey },
   { getSettingsEncryptionKey },
+  { dbOps, userOps },
+  { getInboxForUser },
 ] = await setupIsolatedBackend(
   "plugin-install",
   () => import("../../backend/config/db-sqlite.ts"),
@@ -43,6 +47,8 @@ const [
   () => import("../../backend/services/lidarrConversionReport.ts"),
   () => import("../../backend/config/encryption.ts"),
   () => import("../../backend/db/helpers/settings.ts"),
+  () => import("../../backend/db/helpers/index.ts"),
+  () => import("../../backend/services/inboxService.ts"),
 );
 
 const admin = signedInAs(testUser(1, { username: "admin", role: "admin" })).route(
@@ -107,6 +113,7 @@ let scratch = "";
 
 beforeEach(async () => {
   resetDatabase(db);
+  resetOfficialCatalogCache();
   scratch = await mkdtemp(path.join(tmpdir(), "aurral-plugin-install-"));
 });
 
@@ -316,6 +323,9 @@ test("the daily check finds newer versions with what they add, and Update all in
   };
 
   box = JSON.stringify({ ...JSON.parse(manifest("1.1.0")), apiAccess: true });
+  const adminUser = userOps.createUser("admin", "hash", "admin");
+  const regularUser = userOps.createUser("listener", "hash", "user");
+  assert.ok(adminUser && regularUser);
   await checkPluginUpdates(1000);
   assert.deepEqual(await updates(), {
     checkedAt: 1000,
@@ -324,6 +334,16 @@ test("the daily check finds newer versions with what they add, and Update all in
       ["crate", "1.0.0", undefined, undefined],
     ],
   });
+  const adminInbox = getInboxForUser(adminUser.id);
+  assert.equal(adminInbox.items.length, 1);
+  assert.equal(adminInbox.items[0]?.kind, "pluginUpdate");
+  assert.equal(adminInbox.items[0]?.title, "Box 1.1.0 is available");
+  assert.equal(adminInbox.items[0]?.href, "?settings=plugins");
+  assert.equal(getInboxForUser(regularUser.id).items.length, 0);
+
+  dbOps.updateInboxItem(adminUser.id, adminInbox.items[0]!.id!, { isDismissed: true });
+  await checkPluginUpdates(2000);
+  assert.equal(getInboxForUser(adminUser.id).items.length, 0);
 
   const response = await admin.request("/plugins/updates", { method: "POST" });
   assert.deepEqual(await response.json(), { installed: [{ id: "box", version: "1.1.0" }] });
@@ -331,6 +351,110 @@ test("the daily check finds newer versions with what they add, and Update all in
     ["box", "1.1.0", undefined, undefined],
     ["crate", "1.0.0", undefined, undefined],
   ]);
+  assert.equal(getInboxForUser(adminUser.id).items.length, 0);
+});
+
+test("the official catalog reads catalog.json, falls back on 404, and installs by id", async (t) => {
+  let serveCatalog = true;
+  let catalogHits = 0;
+  const server = await createMockHttpServer((request, response) => {
+    if (request.url === "/lklynet/aurral-plugins/main/catalog.json") {
+      catalogHits += 1;
+      if (!serveCatalog) {
+        response.statusCode = 404;
+        response.end();
+        return;
+      }
+      response.setHeader("Content-Type", "application/json");
+      response.end(
+        JSON.stringify({
+          version: 1,
+          plugins: [
+            JSON.parse(manifest("1.0.0", "box")),
+            { ...JSON.parse(manifest("1.0.0", "future")), api: 99 },
+          ],
+        }),
+      );
+      return;
+    }
+    if (request.url === "/repos/lklynet/aurral-plugins/releases/latest") {
+      response.statusCode = 404;
+      response.end();
+      return;
+    }
+    response.end(
+      zip({
+        "aurral-plugins-main/box/manifest.json": manifest("1.0.0", "box"),
+        "aurral-plugins-main/box/index.js": "export default {};",
+        "aurral-plugins-main/crate/manifest.json": manifest("1.2.0", "crate"),
+        "aurral-plugins-main/crate/index.js": "export default {};",
+      }),
+    );
+  });
+  t.onTestFinished(server.close);
+  const realFetch = globalThis.fetch;
+  vi.spyOn(globalThis, "fetch").mockImplementation((input, init) =>
+    realFetch(
+      String(input)
+        .replace("https://raw.githubusercontent.com", server.url)
+        .replace("https://api.github.com", server.url),
+      init,
+    ),
+  );
+
+  const firstResponse = await admin.request("/plugins/catalog");
+  assert.equal(firstResponse.status, 200);
+  const first: unknown = await firstResponse.json();
+  assert.deepEqual(first, {
+    plugins: [
+      {
+        manifest: {
+          id: "box",
+          name: "Box",
+          version: "1.0.0",
+          api: 1,
+          apiAccess: false,
+          downloadSource: null,
+          events: [],
+          importList: null,
+          schedule: null,
+          settings: [],
+          test: false,
+          uses: [],
+          actions: [
+            {
+              id: "send",
+              label: "Send to Box",
+              target: "playlist",
+              admin: false,
+              background: false,
+            },
+          ],
+        },
+        capabilities: [{ key: "action:send", label: "Send to Box", kind: "Playlist menu" }],
+      },
+    ],
+  });
+  await fetchOfficialCatalog();
+  assert.equal(catalogHits, 1);
+
+  serveCatalog = false;
+  const fallback = await fetchOfficialCatalog({ force: true });
+  assert.deepEqual(
+    fallback.plugins.map((entry) => entry.manifest.id),
+    ["box", "crate"],
+  );
+
+  const installResponse = await admin.request("/plugins/catalog/install", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ id: "crate" }),
+  });
+  assert.equal(installResponse.status, 200);
+  const installed: unknown = await installResponse.json();
+  assert.deepEqual(installed, { installed: [{ id: "crate", version: "1.2.0" }] });
+  const [crate] = (await listPlugins()).plugins;
+  assert.equal(crate?.sourceUrl, "https://github.com/lklynet/aurral-plugins");
 });
 
 test("a zip with a path outside its folder is refused before anything is written", async () => {

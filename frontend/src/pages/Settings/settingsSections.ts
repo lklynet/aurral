@@ -29,7 +29,7 @@ export const SETTINGS_SECTIONS = [
   { id: "downloads", label: "Downloads", icon: Download, group: "server" },
   { id: "discovery", label: "Discovery", icon: Compass, group: "server" },
   { id: "notifications", label: "Notifications", icon: Bell, group: "server" },
-  { id: "plugins", label: "Plugins", icon: Puzzle, group: "server", beta: true },
+  { id: "plugins", label: "Plugins", icon: Puzzle, group: "server" },
   { id: "status", label: "Status", icon: Activity, group: "server" },
   { id: "metadata", label: "Metadata", icon: Database, group: "server", hidden: true },
 ] as const;
@@ -170,7 +170,7 @@ const SETTINGS_SEARCH: Record<SettingsSectionId, Record<string, SettingsSearchEn
   },
   plugins: {
     Installed: "add-ons extensions integrations download sources playlist actions updates",
-    "Install from a link": "GitHub repo zip add install plugin",
+    Available: "official catalog plugins install community github topic",
     "Build with an agent": "MCP developer key Claude Codex prompt",
     "Safe mode": "turn off all plugins troubleshoot bug report",
   },
