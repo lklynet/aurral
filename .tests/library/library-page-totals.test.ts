@@ -2,15 +2,17 @@ import { requireFixture } from "../playlists/fixtures.ts";
 import assert from "node:assert/strict";
 import { test, afterAll, vi } from "vite-plus/test";
 import Database from "better-sqlite3";
+import * as v from "valibot";
 import { cleanupIsolatedState, setupIsolatedBackend } from "../helpers/backendTestHarness.ts";
 
-const [state, { db }, store, { getLibraryPage }, { setLibraryManagement }] =
+const [state, { db }, store, { getLibraryPage }, { setLibraryManagement }, { pageCountCache }] =
   await setupIsolatedBackend(
     "library-page-totals",
     () => import("../../backend/config/db-sqlite.ts"),
     () => import("../../backend/services/libraryMediaStore.ts"),
     () => import("../../backend/services/libraryQueryService.ts"),
     () => import("../../backend/services/libraryManagementStore.ts"),
+    () => import("../../backend/services/libraryQuery/core.ts"),
   );
 afterAll(() => cleanupIsolatedState(state));
 
@@ -73,6 +75,49 @@ test("page totals stay exact after local writes, worker commits, and rollbacks, 
     if (db.inTransaction) db.exec("ROLLBACK");
     worker.close();
   }
+});
+
+test("every table a page total counts clears the totals when it changes", () => {
+  const filters = [
+    {},
+    { query: "totals" },
+    { genre: "rock" },
+    { status: "missing" },
+    { status: "monitored" },
+    { sort: "played" },
+    { artistId: 1 },
+    { source: "aurral", availableOnly: true },
+  ] as const;
+  const tableAt = db
+    .prepare<[number], string>("SELECT tbl_name FROM sqlite_master WHERE rootpage = ?")
+    .pluck();
+  const read = new Set<string>();
+  for (const kind of ["artists", "albums", "tracks"]) {
+    for (const filter of filters) {
+      pageCountCache.clear();
+      getLibraryPage({ kind, availableOnly: "library", ...filter });
+      for (const key of pageCountCache.keys()) {
+        const [sql, parameters] = v.parse(
+          v.tuple([v.string(), v.array(v.unknown())]),
+          JSON.parse(key),
+        );
+        for (const { opcode, p2 } of db
+          .prepare<unknown[], { opcode: string; p2: number }>(`EXPLAIN ${sql}`)
+          .all(...parameters)) {
+          if (opcode === "OpenRead") read.add(tableAt.get(p2)!);
+        }
+      }
+    }
+  }
+  const watched = db
+    .prepare(
+      `SELECT tbl_name FROM sqlite_master
+       WHERE type = 'trigger' AND name LIKE 'library_revision_%'
+       GROUP BY tbl_name HAVING COUNT(*) = 3`,
+    )
+    .pluck()
+    .all();
+  assert.deepEqual([...read].toSorted(), watched.toSorted());
 });
 
 test("broad search keeps stable ordering, page boundaries, and playable source filters", () => {
