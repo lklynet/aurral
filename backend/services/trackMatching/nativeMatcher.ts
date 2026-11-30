@@ -370,6 +370,9 @@ export function compareRecording(
   // vary both while the recording stays the same.
   const isrcRecordingId = readRecordingMbid(candidate.isrcRecordingMbid) || "";
   const sameIsrc = Boolean(isrcRecordingId) && requestIds.includes(isrcRecordingId);
+  // A resolved ISRC that names another recording is as strong a contradiction
+  // as a direct recording ID that does.
+  if (requestIds.length && isrcRecordingId && !sameIsrc) contradictions.push("isrc-recording-mbid");
   const offeredTitle = [candidate.versionTitle || candidate.title, candidate.fileNameTitle]
     .filter(Boolean)
     .join(" ");
@@ -654,9 +657,9 @@ export function verifyDownloadedRecording(
   const prepared = prepareRecordingRequest(request);
   const result = compareRecording(request, observed, policy, prepared);
   const sameAlbum = isSameAlbumTitle(request.albumName, observed.album);
-  const requestIds = [request.recordingMbid, ...asNames(request.recordingMbidAliases)];
-  const isrcRecordingId = readRecordingMbid(observed.isrcRecordingMbid);
-  const sameIsrc = Boolean(isrcRecordingId) && requestIds.includes(isrcRecordingId);
+  // compareRecording normalizes the request's recording IDs before recording
+  // the ISRC evidence, so this check reuses that result.
+  const sameIsrc = result.evidence.includes("isrc");
   // A file placed at another track keeps its place unless its ISRC names this
   // recording; the resolver only stamps codes that are unambiguous.
   if (

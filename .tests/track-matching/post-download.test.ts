@@ -1356,6 +1356,55 @@ test("an ISRC does not widen the track duration window", async () => {
   assert.ok(outcome.contradictions?.includes("duration"));
 });
 
+test("an ISRC that names another recording contradicts the requested one", async () => {
+  const requested = "55555555-5555-4555-8555-555555555555";
+  const other = "66666666-6666-4666-8666-666666666666";
+  const outcome = await validateDownloadedTrackFile({
+    request: {
+      artistName: "The Band",
+      trackName: "First Song",
+      albumName: "Album",
+      durationMs: 200000,
+      trackNumber: 1,
+      recordingMbid: requested,
+    },
+    filePath: "/staging/01 First Song.flac",
+    source: "soulseek",
+    options: {
+      isrcRecordingMbid: other,
+      parseFile: stubParseFile(
+        stubParsed({ title: "First Song", artist: "The Band", album: "Album", track: 1 }, 200),
+      ),
+    },
+  });
+  assert.equal(outcome.decision, POST_DOWNLOAD_DECISIONS.CONFLICTED, JSON.stringify(outcome));
+  assert.ok(outcome.contradictions?.includes("isrc-recording-mbid"));
+});
+
+test("an ISRC matches a request whose recording ID is uppercase", async () => {
+  const recording = "77777777-7777-4777-8777-777777777777";
+  const outcome = await validateDownloadedTrackFile({
+    request: {
+      artistName: "The Band",
+      trackName: "First Song",
+      albumName: "Album",
+      durationMs: 200000,
+      trackNumber: 2,
+      recordingMbidAliases: [recording.toUpperCase()],
+      albumTrackTitles: ["Other Song", "First Song"],
+    },
+    filePath: "/staging/01 First Song.flac",
+    source: "soulseek",
+    options: {
+      isrcRecordingMbid: recording,
+      parseFile: stubParseFile(
+        stubParsed({ title: "First Song", artist: "The Band", album: "Album", track: 1 }, 200),
+      ),
+    },
+  });
+  assert.equal(outcome.decision, POST_DOWNLOAD_DECISIONS.VERIFIED, JSON.stringify(outcome));
+});
+
 test("a release that does not place the request keeps the exact-identity duration window", async () => {
   const other = "44444444-4444-4444-8444-444444444444";
   const release = {

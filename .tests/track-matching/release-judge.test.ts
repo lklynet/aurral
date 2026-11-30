@@ -769,15 +769,15 @@ test("an ISRC pairs a track whose title contradicts it in another script", () =>
   assert.deepEqual(verdict.fileForTrack, [0, 1]);
 });
 
-test("an ISRC naming a recording off the release leaves the title match in charge", () => {
+test("a stamped ISRC for another recording does not pair by title", () => {
   const named = release(["First Song", "Second Song"]);
   requireFixture(named.tracks[0]).recordingMbid = RECORDING;
   const files = named.tracks.map((_, index) =>
     fileFor(named, index, { isrcRecordingMbid: OTHER_RECORDING }),
   );
   const verdict = judgeRelease(named, listing(named, files));
-  assert.equal(verdict.kind, "exact");
-  assert.deepEqual(verdict.fileForTrack, [0, 1]);
+  assert.equal(verdict.kind, "rejected");
+  assert.deepEqual(verdict.missing, [0]);
 });
 
 // An ISRC-unambiguous file: its ISRC resolves to one track's recording, that
