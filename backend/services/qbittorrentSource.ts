@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import fs from "node:fs/promises";
 import path from "node:path";
 import * as v from "valibot";
+import { dbOps } from "../db/helpers/settings.ts";
 import { http } from "../../lib/http.ts";
 import { asAppError } from "../../lib/errors.ts";
 import {
@@ -111,13 +112,39 @@ async function taggedTorrent(tag: string) {
   return torrent;
 }
 
+// Private trackers count missing files as a hit-and-run, so a private torrent
+// downloads in full and Aurral remembers which files it picked to link only
+// those. qBittorrent 4.6 doesn't report whether a torrent is private.
+const KEPT_FILES_KEY = "qbittorrentKeptFiles";
+const keptFilesSchema = v.record(v.string(), v.array(v.string()));
+
+function saveKeptFiles(tag: string, paths: string[]) {
+  const stored = dbOps.getJSONSetting(KEPT_FILES_KEY, keptFilesSchema) || {};
+  dbOps.setJSONSetting(KEPT_FILES_KEY, { ...stored, [tag]: paths });
+}
+
+function takeKeptFiles(tag: string) {
+  const stored = dbOps.getJSONSetting(KEPT_FILES_KEY, keptFilesSchema);
+  if (!stored || !(tag in stored)) return null;
+  const paths = stored[tag];
+  const { [tag]: _dropped, ...rest } = stored;
+  dbOps.setJSONSetting(KEPT_FILES_KEY, rest);
+  return paths ?? null;
+}
+
 // The finished download stays in qBittorrent to seed. Aurral links the audio
 // files it kept into the folder it gave the download, or copies them across
-// disks.
-async function linkAudioFiles(torrent: { hash: string; save_path: string }, directory: string) {
+// disks. A private torrent downloaded in full still only links the files
+// Aurral picked.
+async function linkAudioFiles(
+  torrent: { hash: string; save_path: string },
+  directory: string,
+  kept: string[] | null,
+) {
   const files = (await qbittorrentClient.torrentFiles(torrent.hash)).filter(
     (file) =>
       file.priority > 0 &&
+      (!kept || kept.includes(file.name)) &&
       isAudioFile(file.name) &&
       !path.relative(directory, path.join(directory, file.name)).startsWith(".."),
   );
@@ -171,15 +198,21 @@ export const qbittorrentSource = {
         const files = torrent ? await qbittorrentClient.torrentFiles(torrent.hash) : [];
         return files.length > 0 ? files.map(({ name, size }) => ({ path: name, size })) : null;
       },
-      // A magnet stops once qBittorrent has its files, so nothing downloads
-      // before Aurral keeps the ones it wants.
+      // A private torrent downloads everything so the tracker sees a complete
+      // download; the files Aurral doesn't pick are only skipped for public
+      // torrents. qBittorrent 4.6 leaves `private` out, so it behaves like a
+      // public torrent.
       async keep({ id, paths }) {
         const torrent = await taggedTorrent(id);
-        const files = await qbittorrentClient.torrentFiles(torrent.hash);
-        await qbittorrentClient.skipFiles(
-          torrent.hash,
-          files.filter((file) => !paths.includes(file.name)).map((file) => file.index),
-        );
+        if (torrent.private !== true) {
+          const files = await qbittorrentClient.torrentFiles(torrent.hash);
+          await qbittorrentClient.skipFiles(
+            torrent.hash,
+            files.filter((file) => !paths.includes(file.name)).map((file) => file.index),
+          );
+        } else {
+          saveKeptFiles(id, paths);
+        }
         await qbittorrentClient.startTorrent(torrent.hash);
       },
     },
@@ -189,7 +222,7 @@ export const qbittorrentSource = {
     if (FAILED_STATES.has(torrent.state))
       throw new DownloadSourceError(`qBittorrent stopped the torrent: ${torrent.state}`);
     if (torrent.progress < 1 || BUSY_STATES.has(torrent.state)) return { done: false };
-    await linkAudioFiles(torrent, directory);
+    await linkAudioFiles(torrent, directory, takeKeptFiles(id));
     await qbittorrentClient.addTag(torrent.hash, IMPORTED_TAG);
     return { done: true };
   },
