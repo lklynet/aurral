@@ -500,6 +500,7 @@ const trackAlbumOwnerNames = (library: LibraryCollection, track: LibraryTrackRec
 async function removeLibraryDownloadJobs(
   library: LibraryCollection,
   tracks: LibraryTrackRecord[],
+  filePaths: string[],
   { albumMbids = [] }: { albumMbids?: (string | null)[] } = {},
 ) {
   const normalize = (value: unknown) =>
@@ -515,10 +516,15 @@ async function removeLibraryDownloadJobs(
   }));
   const albumKeys = new Set([albumMbids].flat().map(normalize).filter(Boolean));
   const albumKey = albumKeys.size > 0;
+  const removedFiles = new Set(filePaths.map((filePath) => path.resolve(filePath)));
   const jobs = downloadTracker.getAll();
   const removedJobIds = new Set<string | null | undefined>();
   for (const job of jobs) {
     if (job.playlistType !== "library") continue;
+    if (job.status === "done") {
+      if (removedFiles.has(path.resolve(job.finalPath))) removedJobIds.add(job.id);
+      continue;
+    }
     const jobTrackMbid = normalize(job.trackMbid);
     const belongsElsewhere =
       albumKey && normalize(job.albumMbid) && !albumKeys.has(normalize(job.albumMbid));
@@ -1970,9 +1976,12 @@ export class LibraryManager {
     deleteFiles: boolean,
   ) {
     const tracks = library.tracks.filter((track) => album.trackIds.includes(track.id));
+    const filePaths = tracks.flatMap((track) =>
+      track.files.filter((file) => file.source === "aurral" && file.path).map((file) => file.path),
+    );
     let committedPaths;
     try {
-      committedPaths = await removeLibraryDownloadJobs(library, tracks, {
+      committedPaths = await removeLibraryDownloadJobs(library, tracks, filePaths, {
         albumMbids: albumJobKeys(album),
       });
     } catch (error) {
@@ -1987,16 +1996,7 @@ export class LibraryManager {
         code: "download_cancellation_failed",
       };
     }
-    const paths = [
-      ...new Set([
-        ...tracks.flatMap((track) =>
-          track.files
-            .filter((file) => file.source === "aurral" && file.path)
-            .map((file) => file.path),
-        ),
-        ...committedPaths,
-      ]),
-    ];
+    const paths = [...new Set([...filePaths, ...committedPaths])];
     if (deleteFiles) {
       const error = await deleteAurralLibraryFiles(paths);
       if (error) {
@@ -2455,11 +2455,13 @@ export class LibraryManager {
       const track = library.tracks.find((entry) => String(entry.id) === String(id));
       if (!track) return { success: false, code: "not_found", error: "Track not found" };
 
-      const aurralFiles = track.files.filter((file) => file.source === "aurral" && file.path);
-      if (aurralFiles.length > 0) {
+      const filePaths = track.files
+        .filter((file) => file.source === "aurral" && file.path)
+        .map((file) => file.path);
+      if (filePaths.length > 0) {
         let committedPaths;
         try {
-          committedPaths = await removeLibraryDownloadJobs(library, [track]);
+          committedPaths = await removeLibraryDownloadJobs(library, [track], filePaths);
         } catch (error) {
           const failure = asAppError(error);
           logger.error(
@@ -2472,7 +2474,7 @@ export class LibraryManager {
             error: failure?.message,
           };
         }
-        const paths = [...new Set([...aurralFiles.map((file) => file.path), ...committedPaths])];
+        const paths = [...new Set([...filePaths, ...committedPaths])];
         try {
           const error = await deleteAurralLibraryFiles(paths);
           if (error) {

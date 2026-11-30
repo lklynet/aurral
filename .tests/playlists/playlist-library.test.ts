@@ -34,6 +34,7 @@ const [
   { playlistOperationQueue },
   { addStaticPlaylistMember },
   { addDiscoveryFeedback },
+  { libraryManager },
 ] = await setupIsolatedBackend(
   "playlist-library",
   () => import("../../backend/config/db-sqlite.ts"),
@@ -53,6 +54,7 @@ const [
   () => import("../../backend/services/playlists/playlistOperationQueue.ts"),
   () => import("../../backend/services/playlists/playlistMembers.ts"),
   () => import("../../backend/services/discovery/feedback.ts"),
+  () => import("../../backend/services/libraryManager.ts"),
 );
 beforeEach(() => {
   resetDatabase(db);
@@ -578,3 +580,58 @@ test("a synced playlist that drops a track keeps a file it reused, a favorite, o
   await assertStillInLibrary(starredFile);
   await assertStillInLibrary(unstarredFile);
 });
+
+const recordingTags = { MUSICBRAINZ_TRACKID: "aaaaaaaa-1111-4111-8111-333333333333" };
+
+for (const { name, tags, otherTags, deletes = "album", keepFiles = false } of [
+  { name: "an album without IDs" },
+  {
+    name: "an album with IDs",
+    tags: {
+      MUSICBRAINZ_RELEASEGROUPID: "aaaaaaaa-1111-4111-8111-111111111111",
+      MUSICBRAINZ_ALBUMID: "aaaaaaaa-1111-4111-8111-222222222222",
+    },
+  },
+  { name: "an album with a shared recording", tags: recordingTags, otherTags: recordingTags },
+  { name: "a track", deletes: "track" },
+  { name: "an album but not its files", keepFiles: true },
+]) {
+  test(`deleting ${name} keeps a playlist's file for the same song on another album`, async () => {
+    const song = { artistName: "Kate Bush", trackName: "Cloudbusting" };
+    const other = { ...song, albumName: "Best Of" };
+    const otherFile = await addLibraryFile({ ...other, tags: otherTags });
+    const { jobFor } = await createPlaylist([other]);
+    assert.equal(jobFor(song).finalPath, otherFile);
+    const ownFile = await addLibraryFile({ ...song, albumName: "Hounds of Love", tags });
+    const ownJobId = requireFixture(
+      downloadTracker.addJob(
+        { artistName: "Kate and Friends", trackName: "Cloudbusting (Album Version)" },
+        "library",
+      ),
+    );
+    downloadTracker.setDone(ownJobId, ownFile);
+    const upgradeId = requireFixture(
+      downloadTracker.addUpgradeJob(downloadTracker.getJob(ownJobId)),
+    );
+    const { album_id: albumId, track_id: trackId } = requireFixture(
+      db
+        .prepare<[string], { album_id: number; track_id: number }>(
+          "SELECT album_id, track_id FROM library_media_files WHERE path = ?",
+        )
+        .get(ownFile),
+    );
+
+    const deleted =
+      deletes === "track"
+        ? await libraryManager.deleteTrack(String(trackId))
+        : await libraryManager.deleteAlbum(albumId, !keepFiles);
+
+    assert.ok("success" in deleted && deleted.success);
+    await assertStillInLibrary(otherFile);
+    assert.equal(jobFor(song).finalPath, otherFile);
+    if (keepFiles) await fs.access(ownFile);
+    else await assert.rejects(fs.access(ownFile), { code: "ENOENT" });
+    assert.equal(downloadTracker.getJob(ownJobId), null);
+    assert.equal(downloadTracker.getJob(upgradeId), null);
+  });
+}
