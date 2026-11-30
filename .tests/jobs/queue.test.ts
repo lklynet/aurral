@@ -129,6 +129,42 @@ test("cancelling reaches a running job through its next heartbeat", () => {
   assert.equal(queue.claim(), null);
 });
 
+test("queues with work are found through the job indexes, not by reading every job", () => {
+  assert.deepEqual(jobs.listGroupsWithWork(), []);
+  queue.enqueue({ kind: "work" });
+  const now = Date.now();
+  assert.deepEqual(jobs.listGroupsWithWork(now), ["maintenance"]);
+  queue.claim("worker-a", now);
+  assert.deepEqual(jobs.listGroupsWithWork(now), []);
+  assert.deepEqual(jobs.listGroupsWithWork(now + LEASE), ["maintenance"]);
+
+  const sources: string[] = [];
+  const prototype = Reflect.getPrototypeOf(db.prepare("SELECT 1"));
+  assert.ok(prototype);
+  const all: unknown = Reflect.get(prototype, "all");
+  assert.ok(typeof all === "function");
+  Reflect.set(prototype, "all", function (this: { source: string }, ...args: unknown[]): unknown {
+    sources.push(this.source);
+    const result: unknown = Reflect.apply(all, this, args);
+    return result;
+  });
+  try {
+    jobs.listGroupsWithWork(now);
+  } finally {
+    Reflect.set(prototype, "all", all);
+  }
+  const [source] = sources.filter((sql) => sql.includes("FROM jobs"));
+  assert.ok(source);
+  const plan = db
+    .prepare<{ now: number }, { detail: string }>(`EXPLAIN QUERY PLAN ${source}`)
+    .all({ now })
+    .map(({ detail }) => detail);
+  assert.deepEqual(
+    plan.filter((detail) => /^SCAN jobs$/.test(detail)),
+    [],
+  );
+});
+
 test("a dedupe key holds one active job and frees up once it finishes", () => {
   const first = queue.enqueue({ kind: "dedupe" }, { dedupeKey: "one" });
   assert.equal(queue.enqueue({ kind: "dedupe" }, { dedupeKey: "one" }), first);
