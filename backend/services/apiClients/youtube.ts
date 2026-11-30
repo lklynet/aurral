@@ -1,6 +1,7 @@
 import createCache from "./simpleCache.ts";
 import { compareRecording, MATCH_POLICY } from "../trackMatching/nativeMatcher.ts";
 import { parseYoutubeTitle, readYoutubeUpload } from "../trackMatching/youtubeEvidence.ts";
+import { requestMediaWorker, shouldOffloadMedia } from "../mediaWorkerClient.ts";
 
 export const youtubeVideoCache = createCache<Awaited<ReturnType<typeof findVideo>>>(24 * 3600);
 const inflight = new Map<string, ReturnType<typeof findVideo>>();
@@ -28,8 +29,27 @@ const getSession = () => {
   return session;
 };
 
+export type YoutubeVideoResult = {
+  id: string;
+  title: string;
+  channel: string;
+  live: boolean;
+};
+
+export type YoutubeSongResult = {
+  id: string;
+  title: string;
+  artists: string[];
+  album: string | null;
+  durationSec: number | null;
+  cover: string | null;
+};
+
 export const youtubeVideoSearch = {
-  async search(query: string) {
+  async search(query: string): Promise<YoutubeVideoResult[]> {
+    if (shouldOffloadMedia()) {
+      return requestMediaWorker("youtubeVideoSearch", [query], { timeoutMs: 30_000 });
+    }
     const { youtube, Video } = await getSession();
     const results = await youtube.search(query, { type: "video" });
     return results.videos.flatMap((node) =>
@@ -54,7 +74,10 @@ export const youtubeVideoSearch = {
 // A song row reads "Artist, Artist & Artist • Album • 3:25". An artist without a
 // channel is plain text, so the names come from the row instead of its links.
 export const youtubeSongSearch = {
-  async search(query: string) {
+  async search(query: string): Promise<YoutubeSongResult[]> {
+    if (shouldOffloadMedia()) {
+      return requestMediaWorker("youtubeSongSearch", [query], { timeoutMs: 30_000 });
+    }
     const { youtube } = await getSession();
     const results = await youtube.music.search(query, { type: "song" });
     return (results.songs?.contents ?? []).flatMap((row) => {

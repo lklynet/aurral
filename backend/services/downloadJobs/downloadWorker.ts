@@ -5,7 +5,6 @@ import { downloadTracker, type DownloadJob, type DownloadTrackInput } from "./do
 import { playlistManager } from "../playlists/playlistManager.ts";
 import { flowPlaylistConfig } from "../playlists/flowPlaylistConfig.ts";
 import type { FlowRunSpec } from "../flows/flowTrackSource.ts";
-import { buildFlowRunPlanIsolated } from "../flows/flowPlanRunner.ts";
 import { db } from "../../config/db-sqlite.ts";
 import { dbOps } from "../../db/helpers/index.ts";
 import { resolveTrackSearchContext } from "./trackSearchContext.ts";
@@ -25,12 +24,14 @@ import {
 import { AURRAL_FLOWS_DIR, resolveDownloadRoot } from "../downloadPaths.ts";
 import { startDownloadPipelineWorker } from "../downloadPipelineWorker.ts";
 import { readOnlyFolderPaths } from "../libraryFolders.ts";
+import { WORKER_GROUP } from "../jobs/groups.ts";
 import { withLock } from "../jobs/queue.ts";
 import { downloadPipelineQueue } from "../jobs/queues.ts";
 import { isPlaylistOwnerActive } from "./playlistOwnerStatus.ts";
 import {
   getDownloadOwnerStatus,
   isDownloadOwnerProcess,
+  registerLocalDownloadOwner,
   requestDownloadOwner,
   type DownloadOwnerCommand,
 } from "./downloadOwnerClient.ts";
@@ -361,7 +362,15 @@ export class DownloadWorker {
       Number.isFinite(Number(options?.size)) && Number(options.size) > 0
         ? Math.round(Number(options.size))
         : null;
-    return buildFlowRunPlanIsolated(sizeOverride ? { ...flow, size: sizeOverride } : flow);
+    const [{ flowTrackSource }, { reloadDiscoveryPersistedCache }] = await Promise.all([
+      import("../flows/flowTrackSource.ts"),
+      import("../discovery/persistence.ts"),
+    ]);
+    if (process.env.NODE_ENV !== "test") {
+      dbOps.invalidateSettingsCache();
+      reloadDiscoveryPersistedCache();
+    }
+    return flowTrackSource.buildFlowRunPlan(sizeOverride ? { ...flow, size: sizeOverride } : flow);
   }
 
   async seedFlowRun(
@@ -956,6 +965,13 @@ export const downloadWorker = isDownloadOwnerProcess()
   ? new DownloadWorker()
   : createRemoteDownloadWorker();
 
+if (downloadWorker instanceof DownloadWorker) {
+  registerLocalDownloadOwner({
+    hasWork: () => downloadWorker.hasWork(),
+    getStatus: () => downloadWorker.getStatus(),
+  });
+}
+
 export async function startWorkerIfPending() {
   const pending = downloadTracker.getNextPending();
   if (!pending) return;
@@ -969,7 +985,7 @@ export async function startWorkerIfPending() {
 // Unit tests drive the worker by hand, so only a real download process
 // starts it for queued work.
 if (
-  process.env.AURRAL_BACKGROUND_WORKER_GROUP === "downloads" ||
+  process.env.AURRAL_BACKGROUND_WORKER_GROUP === WORKER_GROUP ||
   process.env.AURRAL_TEST_SERVER === "1"
 ) {
   downloadTracker.onPendingWork(startWorkerIfPending);

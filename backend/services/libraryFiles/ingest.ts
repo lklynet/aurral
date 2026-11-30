@@ -2,7 +2,8 @@ import { randomUUID } from "node:crypto";
 import fs from "node:fs/promises";
 import path from "node:path";
 import { asAppError } from "../../../lib/errors.ts";
-import { parseFile, type IAudioMetadata } from "music-metadata";
+import type { IAudioMetadata } from "music-metadata";
+import { parseFile } from "../musicMetadata.ts";
 import { db } from "../../config/db-sqlite.ts";
 import type {
   LibraryAlbumsRow,

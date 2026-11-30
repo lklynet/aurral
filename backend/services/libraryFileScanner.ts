@@ -1,6 +1,7 @@
 import fs from "fs/promises";
 import path from "path";
-import { parseFile, type ICommonTagsResult, type IFormat, type IOptions } from "music-metadata";
+import type { ICommonTagsResult, IFormat, IOptions } from "music-metadata";
+import { parseFile } from "./musicMetadata.ts";
 import { db } from "../config/db-sqlite.ts";
 import { readRawLibraryMetadata } from "./libraryMetadata.ts";
 import { asAppError } from "../../lib/errors.ts";

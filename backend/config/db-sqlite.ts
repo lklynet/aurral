@@ -41,7 +41,7 @@ db.pragma("foreign_keys = ON");
 db.pragma(`busy_timeout = ${BUSY_TIMEOUT_MS}`);
 db.pragma("synchronous = NORMAL");
 db.pragma("cache_size = -2000");
-db.pragma("mmap_size = 25165824");
+db.pragma("mmap_size = 0");
 db.pragma("temp_store = FILE");
 
 // Worker processes share this file. A deferred transaction that reads before it writes

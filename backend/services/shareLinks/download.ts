@@ -4,7 +4,7 @@ import path from "node:path";
 import { Readable, Transform } from "node:stream";
 import type { ReadableStream as NodeReadableStream } from "node:stream/web";
 import { pipeline } from "node:stream/promises";
-import { parseFile } from "music-metadata";
+import { parseFile } from "../musicMetadata.ts";
 import { resolveAurralDataDir } from "../../config/data-dir.ts";
 import { resolveDownloadRoot } from "../downloadPaths.ts";
 import {

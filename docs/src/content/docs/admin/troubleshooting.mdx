@@ -145,7 +145,7 @@ Node then writes one `.heapsnapshot` file to `/config/diagnostics` when a proces
 
 ## Docker memory looks high after you view cover art
 
-The official image preloads jemalloc, so Sharp returns free memory to the system after it processes cover art.
+Aurral runs Sharp cover resizing in its background worker, which exits after it goes idle so the operating system reclaims all native image-processing memory. The Docker image also sets `MALLOC_ARENA_MAX=2` to keep native allocator overhead small on multi-core hosts.
 
 Library artwork is stored once per album and artist as a 512 px WebP image in the `library-artwork` folder of the data directory. Aurral makes each copy the first time it is shown, in the web app or a Subsonic client, and serves it from disk after that. A copy is replaced when the album's files change and removed when the album or artist leaves the Library. When a Subsonic client asks for a smaller `size`, or the web app shows a playlist cover in a small slot, Aurral resizes the image on request, at most two at a time.
 

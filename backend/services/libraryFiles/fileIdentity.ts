@@ -1,5 +1,5 @@
 import path from "node:path";
-import { parseFile } from "music-metadata";
+import { parseFile } from "../musicMetadata.ts";
 import { db } from "../../config/db-sqlite.ts";
 import type { LibraryAlbumsRow } from "../../db/rows.ts";
 import { resolveDownloadRoot } from "../downloadPaths.ts";

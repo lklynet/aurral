@@ -5,7 +5,6 @@ import { buildImageProxyUrl } from "./imageProxyService.ts";
 import { dbOps } from "../db/helpers/index.ts";
 import { getLibraryArtistKeyProjection } from "./libraryQueryService.ts";
 import { getNewsSettings } from "./apiClients/config.ts";
-import { fetchArticleImage, fetchRssFeed } from "./rssNews.ts";
 import { mapWithConcurrency } from "./discovery/helpers.ts";
 import { getUserDiscovery } from "./discovery/userDiscovery.ts";
 import createCache from "./apiClients/simpleCache.ts";
@@ -256,6 +255,8 @@ export async function getNewsForUser({
 
 async function lookupMissingImages() {
   const articles = selectArticlesMissingImages.all(MAX_IMAGE_LOOKUPS);
+  if (articles.length === 0) return;
+  const { fetchArticleImage } = await import("./rssNews.ts");
   const images = await mapWithConcurrency(
     articles,
     3,
@@ -276,6 +277,7 @@ export async function refreshNewsFeeds(now = Date.now()) {
     (feed) => (state.feeds[feed.url]?.nextCheckAt ?? 0) <= now,
   );
   if (dueFeeds.length === 0) return;
+  const { fetchRssFeed } = await import("./rssNews.ts");
   const results = await mapWithConcurrency(dueFeeds, 3, async (feed: NewsFeed) => {
     try {
       return { feed, fetched: await fetchRssFeed(feed, state.feeds[feed.url]) };

@@ -1,5 +1,5 @@
 import * as v from "valibot";
-import { XMLParser } from "fast-xml-parser";
+import type { XMLParser } from "fast-xml-parser";
 import { http } from "../../lib/http.ts";
 import { SabnzbdClient } from "./sabnzbdClient.ts";
 import { readMany, readOne } from "./integrationData.ts";
@@ -68,13 +68,18 @@ export function releaseIdentity(guid: string | null | undefined) {
   return tidalAlbum ? `tidarr:${tidalAlbum}` : id;
 }
 
-const feedParser = new XMLParser({
-  ignoreAttributes: false,
-  attributeNamePrefix: "",
-  parseTagValue: false,
-  parseAttributeValue: false,
-  isArray: (name) => name === "item" || name === "newznab:attr",
-});
+let feedParserReady: Promise<XMLParser> | undefined;
+const getFeedParser = () =>
+  (feedParserReady ??= import("fast-xml-parser").then(
+    ({ XMLParser: Parser }) =>
+      new Parser({
+        ignoreAttributes: false,
+        attributeNamePrefix: "",
+        parseTagValue: false,
+        parseAttributeValue: false,
+        isArray: (name) => name === "item" || name === "newznab:attr",
+      }),
+  ));
 
 const feedSchema = v.looseObject({
   rss: v.looseObject({
@@ -114,6 +119,7 @@ export class TidarrClient extends SabnzbdClient {
     const { url } = this._getSettings();
     const response = await this._get(SEARCH_PATH, { t: "search", q: query });
     const source = { service: "Tidarr", endpoint: SEARCH_PATH };
+    const feedParser = await getFeedParser();
     const feed = readOne(feedSchema, feedParser.parse(String(response.data ?? "")), source);
     return readMany(itemSchema, feed.rss.channel.item, source).flatMap((item) => {
       const guid = item.guid.trim();

@@ -15,7 +15,8 @@
   "type": "module",
   "scripts": {
     "build": "pnpm --filter aurral-frontend run build",
-    "start": "node --max-semi-space-size=4 --env-file=backend/.env backend/server.ts",
+    "build:backend": "node scripts/build-backend.mts",
+    "start": "node --max-semi-space-size=4 --optimize-for-size --env-file=backend/.env backend/server.ts",
     "check": "vp check && node frontend/scripts/lint-ui-css.mts && node scripts/db-types.mts --check && node scripts/lint-any.mts",
     "lint": "vp lint && node frontend/scripts/lint-ui-css.mts",
     "typecheck": "vp check --no-fmt --no-lint",
@@ -37,9 +38,6 @@
     "docs:build": "pnpm --filter aurral-docs run build",
     "prepare": "vp config",
     "db:types": "node scripts/db-types.mts"
-  },
-  "dependencies": {
-    "undici": "^8.13.0"
   },
   "devDependencies": {
     "@hono/node-server": "^2.1.11",

@@ -1,7 +1,7 @@
 import * as v from "valibot";
 import { isOwnKey } from "../../../lib/ownKey.ts";
 import { defineQueue, parseJobPayload } from "./queue.ts";
-import type { WorkerGroup } from "./groups.ts";
+import { WORKER_GROUP } from "./groups.ts";
 import type { SystemTask } from "./systemTasks.ts";
 import type { PipelinePayload } from "../downloadPipeline.ts";
 import type { playlistOperationSchema } from "../playlists/playlistOperations.ts";
@@ -18,12 +18,11 @@ const HOUR = 60 * MINUTE;
 
 const systemQueue = (
   name: string,
-  group: WorkerGroup,
   config: { timeoutMs: number; label: string; description: string; skipInTest?: boolean },
 ) =>
   defineQueue<SystemTask>({
     name,
-    group,
+    group: WORKER_GROUP,
     leaseMs: HOUR,
     maxAttempts: 3,
     retryDelayMs: 2 * MINUTE,
@@ -32,28 +31,28 @@ const systemQueue = (
     ...config,
   });
 
-export const systemTaskQueue = systemQueue("system-task", "downloads", {
+export const systemTaskQueue = systemQueue("system-task", {
   timeoutMs: 2 * HOUR,
   label: "System maintenance",
   description: "Runs housekeeping, startup checks, and scheduled playlist maintenance.",
 });
-export const releaseMetadataQueue = systemQueue("release-metadata-refresh", "release-metadata", {
+export const releaseMetadataQueue = systemQueue("release-metadata-refresh", {
   timeoutMs: 2 * HOUR,
   label: "Release metadata",
   description: "Refreshes release catalogues outside playlist processing.",
   skipInTest: true,
 });
-export const maintenanceTaskQueue = systemQueue("system-task-maintenance", "maintenance", {
+export const maintenanceTaskQueue = systemQueue("system-task-maintenance", {
   timeoutMs: 15 * MINUTE,
   label: "Background maintenance",
   description: "Runs cleanup, news and chart refreshes, and playlist schedule checks.",
 });
-export const inboxTaskQueue = systemQueue("system-task-inbox", "inbox", {
+export const inboxTaskQueue = systemQueue("system-task-inbox", {
   timeoutMs: 15 * MINUTE,
   label: "Inbox refreshes",
   description: "Refreshes the Inbox.",
 });
-export const playbackTaskQueue = systemQueue("playback", "downloads", {
+export const playbackTaskQueue = systemQueue("playback", {
   timeoutMs: 2 * HOUR,
   label: "Playlist files",
   description: "Writes playlist files for media servers, one job at a time.",
@@ -69,7 +68,7 @@ const playlistQueue = (
     name,
     label,
     description,
-    group: "downloads",
+    group: WORKER_GROUP,
     leaseMs: HOUR,
     maxAttempts: 3,
     retryDelayMs: MINUTE,
@@ -97,7 +96,7 @@ export const downloadPipelineQueue = defineQueue<PipelinePayload>({
   name: "download-pipeline",
   label: "Download pipeline",
   description: "Searches, downloads, validates, and finalizes playlist tracks.",
-  group: "downloads",
+  group: WORKER_GROUP,
   leaseMs: 20 * MINUTE,
   maxAttempts: 5,
   retryDelayMs: 30_000,
@@ -121,7 +120,7 @@ export const playlistMbidEnrichmentQueue = defineQueue<
   name: "playlist-mbid-enrichment",
   label: "Playlist metadata",
   description: "Fills missing MusicBrainz IDs on imported tracks.",
-  group: "downloads",
+  group: WORKER_GROUP,
   leaseMs: HOUR,
   maxAttempts: 4,
   retryDelayMs: 5 * MINUTE,
@@ -135,7 +134,7 @@ export const libraryScanQueue = defineQueue<v.InferOutput<typeof libraryScanSche
   name: "library-scan",
   label: "Library scans",
   description: "Scans files after Library or playlist changes.",
-  group: "library",
+  group: WORKER_GROUP,
   leaseMs: 10 * MINUTE,
   maxAttempts: 3,
   retryDelayMs: MINUTE,
@@ -155,7 +154,7 @@ export const libraryFileQueue = defineQueue<v.InferOutput<typeof libraryFileJobS
   name: "library-files",
   label: "Library Files",
   description: "Ingests folders and renames and upgrades Library files.",
-  group: "downloads",
+  group: WORKER_GROUP,
   leaseMs: 10 * MINUTE,
   maxAttempts: 5,
   retryDelayMs: 30_000,
@@ -169,7 +168,7 @@ export const discoveryRefreshQueue = defineQueue<v.InferOutput<typeof discoveryR
   name: "discovery-refresh",
   label: "Discovery refreshes",
   description: "Refreshes discovery recommendations from library and listening data.",
-  group: "discovery-refresh",
+  group: WORKER_GROUP,
   leaseMs: HOUR,
   maxAttempts: 4,
   retryDelayMs: 5 * MINUTE,
@@ -185,7 +184,7 @@ export const discoveryUserRefreshQueue = defineQueue<
   name: "discovery-user-refresh",
   label: "Listening history refreshes",
   description: "Refreshes user listening profiles used by discovery.",
-  group: "discovery-user-refresh",
+  group: WORKER_GROUP,
   leaseMs: HOUR,
   maxAttempts: 4,
   retryDelayMs: 5 * MINUTE,
@@ -206,7 +205,7 @@ export const notificationQueue = defineQueue<v.InferOutput<typeof queuedNotifica
   name: "notifications",
   label: "Notifications",
   description: "Delivers queued webhook notifications and plugin events.",
-  group: "notifications",
+  group: WORKER_GROUP,
   leaseMs: 2 * MINUTE,
   maxAttempts: 5,
   retryDelayMs: 30_000,
@@ -218,7 +217,7 @@ export const notificationQueue = defineQueue<v.InferOutput<typeof queuedNotifica
 
 export const playEventQueue = defineQueue<v.InferOutput<typeof playEventDeliverySchema>>({
   name: "play-events",
-  group: "play-events",
+  group: WORKER_GROUP,
   leaseMs: 2 * MINUTE,
   maxAttempts: 12,
   retryDelayMs: 30_000,

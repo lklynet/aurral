@@ -11,6 +11,7 @@ import {
   validateYoutubePlaylistId,
   youtubeMusicPlaylistClient,
 } from "./youtubeMusicPlaylists.ts";
+import { requestMediaWorker, shouldOffloadMedia } from "../mediaWorkerClient.ts";
 import { getDeezerPlaylist } from "./deezerPlaylists.ts";
 import { importAurralPlaylist } from "../discovery/aurralPlaylists.ts";
 import { normalizeImportSource } from "../playlists/flowPlaylistConfig.ts";
@@ -119,8 +120,15 @@ const nativeImportLists = {
     },
   },
   "youtube-music-playlist": {
-    fetch: ({ externalId, forceRefresh = false }) =>
-      youtubeMusicPlaylistClient.getPlaylist(youtubePlaylistId(externalId), { forceRefresh }),
+    fetch: ({ externalId, forceRefresh = false }) => {
+      const id = youtubePlaylistId(externalId);
+      if (shouldOffloadMedia()) {
+        return requestMediaWorker("youtubeMusicPlaylist", [id, forceRefresh], {
+          timeoutMs: 4 * 60_000,
+        });
+      }
+      return youtubeMusicPlaylistClient.getPlaylist(id, { forceRefresh });
+    },
   },
   "deezer-playlist": {
     fetch: async ({ externalId }) => ({
