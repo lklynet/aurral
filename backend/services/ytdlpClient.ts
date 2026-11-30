@@ -9,6 +9,7 @@ import { asAppError } from "../../lib/errors.ts";
 import type { StoredIntegrations } from "../db/helpers/settings.ts";
 import { SourceBusyError } from "./download/downloadSource.ts";
 import { resolveYtdlpStagingRoot } from "./downloadFolderConfig.ts";
+import { updatedYtdlp } from "./ytdlpUpdate.ts";
 
 const DEFAULT_BINARY = "yt-dlp";
 const SEARCH_LIMIT = 5;
@@ -76,7 +77,7 @@ function getSettings(config: YtdlpSettings | null = null): YtdlpSettings {
 }
 
 function getBinaryPath() {
-  return DEFAULT_BINARY;
+  return updatedYtdlp() ?? DEFAULT_BINARY;
 }
 
 function isEnabledFor(config: YtdlpSettings | null = null) {
