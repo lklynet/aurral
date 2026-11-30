@@ -613,7 +613,7 @@ export async function selectVerifiedDownloadedFile({
     }
   }
 
-  const release = options.release;
+  const { release, ...fileOptions } = options;
   const releaseRecordingIds =
     release?.tracks.map((track) => [track.recordingMbid, ...(track.recordingMbidAliases ?? [])]) ??
     null;
@@ -641,14 +641,19 @@ export async function selectVerifiedDownloadedFile({
         ? copies.flatMap((index) => parsedFiles[index] ?? [])
         : parsedFiles.filter((_, index) => !placed.has(index));
   }
-  const optionsForFile = (filePath: string): ValidationOptions =>
+  // A request that the manifest does not place keeps the wider exact-identity
+  // duration window; only a placed file is judged against the release.
+  const optionsForFile = (
+    filePath: string,
+    base: ValidationOptions = releaseIndex != null ? options : fileOptions,
+  ): ValidationOptions =>
     folderIsrcRecordingMbids
       ? {
-          ...options,
+          ...base,
           isrcRecordingMbid: isrcByPath.get(filePath) ?? null,
           folderIsrcRecordingMbids,
         }
-      : options;
+      : base;
 
   if (options.manualSelection === true && parsedFiles.length > 1) {
     const expectedTrackNumber = Number(trackRequest.trackNumber || 0);
@@ -677,7 +682,7 @@ export async function selectVerifiedDownloadedFile({
         candidate,
         filePath: selected.entry.filePath,
         source,
-        options: optionsForFile(selected.entry.filePath),
+        options: optionsForFile(selected.entry.filePath, options),
       });
       if (validation.valid)
         return {

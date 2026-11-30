@@ -719,6 +719,10 @@ export function verifyDownloadedRecording(
       observed.isrcRecordingMbid,
       requestIds,
     );
+  // A recording that repeats on the release, or a folder without its counts,
+  // cannot lean on the ISRC alone: the title, artist and length decide as
+  // before.
+  if (!unambiguous) result.evidence = result.evidence.filter((entry) => entry !== "isrc");
   if (
     sameAlbum &&
     !unambiguous &&

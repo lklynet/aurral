@@ -1151,7 +1151,19 @@ test("a file whose ISRC names the requested recording verifies despite a differe
     artistNames: ["The Band"],
     compilation: false,
     secondaryTypes: [],
-    tracks: [],
+    tracks: [
+      {
+        title: "First Song",
+        artists: ["The Band"],
+        artistAliases: [],
+        durationMs: 200000,
+        trackNumber: 1,
+        discNumber: 1,
+        recordingMbid: recording,
+        recordingMbidAliases: [],
+        pressingDurationsMs: [],
+      },
+    ],
   };
   const request = {
     artistName: "The Band",
@@ -1213,7 +1225,19 @@ test("an ISRC settles a non-Latin title contradiction on the requested recording
     artistNames: ["The Band"],
     compilation: false,
     secondaryTypes: [],
-    tracks: [],
+    tracks: [
+      {
+        title: "テスト曲その一",
+        artists: ["The Band"],
+        artistAliases: [],
+        durationMs: 200000,
+        trackNumber: 1,
+        discNumber: 1,
+        recordingMbid: recording,
+        recordingMbidAliases: [],
+        pressingDurationsMs: [],
+      },
+    ],
   };
   const request = {
     artistName: "The Band",
@@ -1267,6 +1291,7 @@ test("an ISRC settles a non-Latin title contradiction on the requested recording
     options: {
       isrcRecordingMbid: recording,
       folderIsrcRecordingMbids: [recording],
+      releaseRecordingIds: [[recording]],
       parseFile: stubParseFile(
         stubParsed(
           {
@@ -1281,6 +1306,112 @@ test("an ISRC settles a non-Latin title contradiction on the requested recording
     },
   });
   assert.equal(imported.decision, POST_DOWNLOAD_DECISIONS.VERIFIED, JSON.stringify(imported));
+});
+
+test("a recording repeated on the release does not verify an unrelated title", async () => {
+  const recording = "33333333-3333-4333-8333-333333333333";
+  const release = {
+    releaseMbid: "release",
+    releaseGroupMbid: null,
+    title: "Album",
+    artistNames: ["The Band"],
+    compilation: false,
+    secondaryTypes: [],
+    tracks: [
+      {
+        title: "First Song",
+        artists: ["The Band"],
+        artistAliases: [],
+        durationMs: 200000,
+        trackNumber: 1,
+        discNumber: 1,
+        recordingMbid: recording,
+        recordingMbidAliases: [],
+        pressingDurationsMs: [],
+      },
+      {
+        title: "Second Song",
+        artists: ["The Band"],
+        artistAliases: [],
+        durationMs: 220000,
+        trackNumber: 2,
+        discNumber: 1,
+        recordingMbid: recording,
+        recordingMbidAliases: [],
+        pressingDurationsMs: [],
+      },
+    ],
+  };
+  const outcome = await validateDownloadedTrackFile({
+    request: {
+      artistName: "The Band",
+      trackName: "First Song",
+      albumName: "Album",
+      durationMs: 200000,
+      trackNumber: 1,
+      recordingMbid: recording,
+    },
+    filePath: "/staging/01 Unrelated Title.flac",
+    source: "soulseek",
+    options: {
+      release,
+      albumImport: true,
+      isrcRecordingMbid: recording,
+      folderIsrcRecordingMbids: [recording],
+      parseFile: stubParseFile(
+        stubParsed(
+          {
+            title: "A Totally Different Song",
+            artist: "The Band",
+            album: "Album",
+            track: 1,
+          },
+          200,
+        ),
+      ),
+    },
+  });
+  assert.notEqual(outcome.decision, POST_DOWNLOAD_DECISIONS.VERIFIED, JSON.stringify(outcome));
+});
+
+test("a release that does not place the request keeps the exact-identity duration window", async () => {
+  const other = "44444444-4444-4444-8444-444444444444";
+  const release = {
+    releaseMbid: "release",
+    releaseGroupMbid: null,
+    title: "Random Access Memories",
+    artistNames: ["Daft Punk"],
+    compilation: false,
+    secondaryTypes: [],
+    tracks: [
+      {
+        title: "Other Song",
+        artists: ["Daft Punk"],
+        artistAliases: [],
+        durationMs: 200000,
+        trackNumber: 1,
+        discNumber: 1,
+        recordingMbid: other,
+        recordingMbidAliases: [],
+        pressingDurationsMs: [],
+      },
+    ],
+  };
+  const filePath = "/staging/Get Lucky.flac";
+  const selection = await selectVerifiedDownloadedFile({
+    request: { ...GET_LUCKY },
+    filePaths: [filePath],
+    source: "soulseek",
+    options: {
+      release,
+      parseFile: stubParseFile(stubParsed({ title: "Get Lucky", artist: "Daft Punk" }, 253)),
+    },
+  });
+  assert.equal(
+    selection.validation?.decision,
+    POST_DOWNLOAD_DECISIONS.VERIFIED,
+    JSON.stringify(selection.validation),
+  );
 });
 
 // An album import: a two-track release, and a file numbered as the second track
