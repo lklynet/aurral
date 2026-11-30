@@ -920,7 +920,7 @@ export function searchLibrary(
     albumOffset: normalizeOffset(options.albumOffset),
     songLimit: normalizeLimit(options.songCount),
     songOffset: normalizeOffset(options.songOffset),
-    songsPerAlbum: true,
+    songsPerAlbum: !needle,
   });
   const viewer = viewerFor(user);
   const artistLibrary = indexFocusedLibrary(
@@ -932,7 +932,9 @@ export function searchLibrary(
   return {
     artist: artistLibrary.artists.map((artist) => toArtistSummary(artist, artistLibrary)),
     album: albumLibrary.albums.map((album) => toAlbumSummary(albumLibrary, album)),
-    song: pageSongs(result.tracks, trackLibrary),
+    song: needle
+      ? trackLibrary.tracks.map((track) => toSong(trackLibrary, track))
+      : pageSongs(result.tracks, trackLibrary),
   };
 }
 
