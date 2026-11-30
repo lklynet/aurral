@@ -89,7 +89,8 @@ export async function removeSabnzbdDownloadFolder(
   // so the download is the ancestor named for the job, with nothing else on the way up.
   const below: string[] = [];
   let download = target;
-  while (!parents.includes(await fs.realpath(path.dirname(download)))) {
+  let completedFolder = await fs.realpath(path.dirname(download));
+  while (!parents.includes(completedFolder)) {
     const parent = path.dirname(download);
     if (
       parent === download ||
@@ -100,8 +101,9 @@ export async function removeSabnzbdDownloadFolder(
     }
     below.unshift(path.basename(download));
     download = parent;
+    completedFolder = await fs.realpath(path.dirname(download));
   }
-  const realTarget = path.join(await fs.realpath(path.dirname(download)), path.basename(download));
+  const realTarget = path.join(completedFolder, path.basename(download));
   const name = String(historyItem?.name || "").trim();
   const suffix = path.basename(download).slice(name.length);
   const namedForJob =
