@@ -3,6 +3,7 @@ import { test, beforeEach, afterAll, vi } from "vite-plus/test";
 import assert from "node:assert/strict";
 import fs from "fs/promises";
 import path from "path";
+import * as v from "valibot";
 
 import {
   setupIsolatedBackend,
@@ -19,6 +20,9 @@ const [
   playlistConfigModule,
   playlistManagerModule,
   libraryStore,
+  { getScheduledLibraryScanJobId, noteLibraryScanned },
+  { libraryScanQueue },
+  { parseJobPayload },
 ] = await setupIsolatedBackend(
   "file-reuse",
   () => import("../../backend/config/db-sqlite.ts"),
@@ -28,6 +32,9 @@ const [
   () => import("../../backend/services/playlists/flowPlaylistConfig.ts"),
   () => import("../../backend/services/playlists/playlistManager.ts"),
   () => import("../../backend/services/libraryMediaStore.ts"),
+  () => import("../../backend/services/libraryScanWorker.ts"),
+  () => import("../../backend/services/jobs/queues.ts"),
+  () => import("../../backend/services/jobs/queue.ts"),
 );
 
 const { downloadTracker } = trackerModule;
@@ -369,6 +376,13 @@ test("repairJobsUnderRemovedPlaylistDir requeues other playlists that reused a d
   const jobId = createTrackedJob(downloadTracker, track, "active-playlist");
   assert.ok(jobId != null);
   downloadTracker.setDone(jobId, reusedPath, track.albumName);
+  const borrower = flowPlaylistConfig.createStaticPlaylist({
+    name: "Borrower",
+    tracks: [{ ...track, canonicalJobId: jobId }],
+  });
+  const playlistSync = vi
+    .spyOn(playlistManager, "requestPlaylistSync")
+    .mockImplementation(() => null);
   const scheduleScanLibrary = vi
     .spyOn(playlistManager, "scheduleScanLibrary")
     .mockImplementation(() => 1);
@@ -382,6 +396,7 @@ test("repairJobsUnderRemovedPlaylistDir requeues other playlists that reused a d
   assert.equal(downloadTracker.getJob(jobId)?.status, "pending");
   assert.equal(downloadTracker.getJob(jobId)?.finalPath, null);
   assert.equal(scheduleScanLibrary.mock.calls.length, 0);
+  assert.deepEqual(playlistSync.mock.calls, [[["active-playlist", borrower.id]]]);
 });
 
 test("repairOrphanedPlaylistTrackPaths finds removed playlist ids from missing file paths", async () => {
@@ -472,18 +487,79 @@ test("repairReusableTrackLinks checks every finished track in turn and starts ov
   assert.deepEqual(cursors, [2, 1, 0]);
 
   await fs.rm(filePath);
-  await repairReusableTrackLinks({
-    downloadRoot,
-    batchSize: 3,
-    cursor: 1,
-    resolveSource: async () => ({ source: null, reason: "No source" }),
+  const sweepMissing = () =>
+    repairReusableTrackLinks({
+      downloadRoot,
+      batchSize: 3,
+      cursor: 1,
+      resolveSource: async () => ({ source: null, reason: "No source" }),
+    });
+  await sweepMissing();
+  noteLibraryScanned({
+    includeReadOnly: true,
+    changedPaths: null,
+    startedAt: Date.now() + 1000,
   });
+  await sweepMissing();
   const queued = db
     .prepare("SELECT id FROM download_jobs WHERE status = 'pending' ORDER BY queue_rank")
     .pluck()
     .all()
     .filter((jobId) => jobIds.includes(String(jobId)));
   assert.deepEqual(queued, [second, third, first]);
+});
+
+test("repairReusableTrackLinks downloads a missing Library file again only once a scan of every folder cannot find it", async () => {
+  const addJob = (trackName: string) => {
+    const jobId = createTrackedJob(downloadTracker, { artistName: "Band", trackName }, "library");
+    downloadTracker.setDone(jobId, path.join(downloadRoot, "Band", `${trackName}.flac`), "Album");
+    return jobId;
+  };
+  const moved = addJob("Moved");
+  const deleted = addJob("Deleted");
+  const movedPath = path.join(isolatedState.baseDir, "moved.flac");
+  await fs.writeFile(movedPath, "audio");
+  let indexed = false;
+  const sweep = (batchSize = 50) =>
+    repairReusableTrackLinks({
+      downloadRoot,
+      batchSize,
+      resolveSource: async (track) =>
+        indexed && track.trackName === "Moved"
+          ? {
+              source: { sourceType: "readonly", sourcePath: movedPath, albumName: "Album" },
+              reason: null,
+            }
+          : { source: null, reason: "No source" },
+    });
+
+  const before = Date.now();
+  const first = await sweep();
+  assert.deepEqual([first.repaired, first.requeued], [0, 0]);
+  const scanJob = libraryScanQueue.getJob(getScheduledLibraryScanJobId() ?? 0);
+  assert.deepEqual(parseJobPayload(scanJob?.payload), {
+    force: false,
+    includeReadOnly: true,
+    changedPaths: null,
+  });
+
+  const later = Date.now() + 1000;
+  for (const scan of [
+    { includeReadOnly: true, changedPaths: null, startedAt: before - 1000 },
+    { includeReadOnly: true, changedPaths: [movedPath], startedAt: later },
+    { includeReadOnly: false, changedPaths: null, startedAt: later },
+  ]) {
+    noteLibraryScanned(scan);
+    assert.equal((await sweep()).requeued, 0);
+  }
+
+  indexed = true;
+  noteLibraryScanned({ includeReadOnly: true, changedPaths: null, startedAt: later });
+  const last = await sweep(1);
+  assert.deepEqual([last.repaired, last.requeued], [1, 1]);
+  assert.equal(trackedJob(downloadTracker, moved).finalPath, movedPath);
+  assert.equal(trackedJob(downloadTracker, deleted).status, "pending");
+  assert.deepEqual(dbOps.getJSONSetting("missingDownloadsSince", v.unknown()), {});
 });
 
 test("repairReusableTrackLinks scans after repairing a library track", async () => {
@@ -507,6 +583,13 @@ test("repairReusableTrackLinks scans after repairing a library track", async () 
   const jobId = createTrackedJob(downloadTracker, track, "library");
   assert.ok(jobId != null);
   downloadTracker.setDone(jobId, missingPath, track.albumName);
+  const borrower = flowPlaylistConfig.createStaticPlaylist({
+    name: "Borrower",
+    tracks: [{ ...track, canonicalJobId: jobId }],
+  });
+  const playlistSync = vi
+    .spyOn(playlistManager, "requestPlaylistSync")
+    .mockImplementation(() => null);
   const scheduleScanLibrary = vi
     .spyOn(playlistManager, "scheduleScanLibrary")
     .mockImplementation(() => 1);
@@ -523,6 +606,7 @@ test("repairReusableTrackLinks scans after repairing a library track", async () 
   assert.equal(downloadTracker.getJob(jobId)?.finalPath, sourcePath);
   assert.equal(downloadTracker.getJob(jobId)?.qualityTier, "flac-standard");
   assert.equal(scheduleScanLibrary.mock.calls.length, 1);
+  assert.deepEqual(playlistSync.mock.calls, [[["library", borrower.id]]]);
 });
 
 test("reuseTrackForPlaylist path-shares flow files until refresh relocates them", async () => {
@@ -1018,6 +1102,17 @@ test("jobs follow the Library files a scan changed", async () => {
   const offline = doneJob("Elite", "elite", offlinePath);
   const deleted = doneJob("Rx Queen", "rx-queen", deletedPath);
   const promoted = doneJob("Knife Prty", "knife-prty", promotedPath);
+  const borrower = flowPlaylistConfig.createStaticPlaylist({
+    name: "Borrower",
+    tracks: [
+      { artistName: "Deftones", trackName: "Knife Prty", canonicalJobId: promoted },
+      { artistName: "Deftones", trackName: "Feiticeira", canonicalJobId: replaced },
+    ],
+  });
+  flowPlaylistConfig.createStaticPlaylist({
+    name: "Bystander",
+    tracks: [{ artistName: "Deftones", trackName: "Elite", canonicalJobId: offline }],
+  });
   const playlistSync = vi
     .spyOn(playlistManager, "requestPlaylistSync")
     .mockImplementation(() => null);
@@ -1043,7 +1138,7 @@ test("jobs follow the Library files a scan changed", async () => {
     [promotedJob.finalPath, promotedJob.externalPath, promotedJob.qualityTier],
     [readOnlyPath, readOnlyPath, "flac-standard"],
   );
-  assert.deepEqual(playlistSync.mock.calls, [[["library"]]]);
+  assert.deepEqual(playlistSync.mock.calls, [[["library", borrower.id]]]);
 
   await fs.writeFile(importedPath, "audio");
   addTrack("rx-queen", "Rx Queen", importedPath, lossless);
@@ -1052,5 +1147,5 @@ test("jobs follow the Library files a scan changed", async () => {
   const deletedJob = trackedJob(downloadTracker, deleted);
   assert.equal(deletedJob.finalPath, importedPath);
   assert.equal(deletedJob.qualityTier, "flac-standard");
-  assert.deepEqual(playlistSync.mock.calls, [[["library"]], [["library"]]]);
+  assert.deepEqual(playlistSync.mock.calls, [[["library", borrower.id]], [["library"]]]);
 });

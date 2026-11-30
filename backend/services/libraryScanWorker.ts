@@ -135,6 +135,25 @@ function hasLiveScanJob(jobId: number) {
   return !job?.cancel_requested && (job?.state === "pending" || job?.state === "running");
 }
 
+// When the last finished scan of every folder began. A file missing since
+// before then is in none of them.
+const LIBRARY_SCANNED_AT_KEY = "libraryScannedAt";
+
+export const libraryScannedAt = () => dbOps.getJSONSetting(LIBRARY_SCANNED_AT_KEY, v.number()) ?? 0;
+
+export function noteLibraryScanned({
+  includeReadOnly,
+  changedPaths,
+  startedAt,
+}: {
+  includeReadOnly: boolean;
+  changedPaths: string[] | null;
+  startedAt: number;
+}) {
+  if (includeReadOnly && changedPaths === null)
+    dbOps.setJSONSetting(LIBRARY_SCANNED_AT_KEY, startedAt);
+}
+
 export function getScheduledLibraryScanJobId() {
   return normalizeJobId(getScanRegistry().jobId);
 }
@@ -511,12 +530,15 @@ const {
     const { scanConfiguredLibrary } = await import("./libraryIndexService.ts");
     const { includeReadOnly, force, changedPaths } = beginLibraryScanJob(job.id, payload);
     const changedFiles = new Set<string>();
-    await scanConfiguredLibrary({
+    const startedAt = Date.now();
+    const { readOnly } = await scanConfiguredLibrary({
       includeReadOnly,
       changedPaths,
       force,
       changedFiles,
     });
+    if (!readOnly.error && !readOnly.rootsMissed)
+      noteLibraryScanned({ includeReadOnly, changedPaths, startedAt });
     if (changedPaths) {
       const { resolveChangedAlbumCovers } = await import("./libraryArtwork.ts");
       await resolveChangedAlbumCovers(changedFiles);

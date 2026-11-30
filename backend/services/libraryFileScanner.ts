@@ -406,11 +406,15 @@ const trackCreditedStmt = db.prepare(
 // A root with nothing in it is a drive that is not connected, so its files
 // are only marked missing and come back with it. Anywhere else, a file the
 // scan cannot find is gone.
-async function forgetMissingFiles(source: string, rootPath: string, paths: string[]) {
+async function looksUnmounted(rootPath: string) {
   const entries = await fs.readdir(rootPath).catch(() => []);
-  return entries.some((name) => !isLibraryScanExcludedDirectory(name))
-    ? removeMissingLibraryMediaFiles(source, paths)
-    : markLibraryMediaFilesUnavailable(source, paths);
+  return !entries.some((name) => !isLibraryScanExcludedDirectory(name));
+}
+
+async function forgetMissingFiles(source: string, rootPath: string, paths: string[]) {
+  return (await looksUnmounted(rootPath))
+    ? markLibraryMediaFilesUnavailable(source, paths)
+    : removeMissingLibraryMediaFiles(source, paths);
 }
 
 function claimUnownedAlbum(
@@ -704,8 +708,9 @@ export async function scanMusicRoots({
   }
   const source = options.source || "aurral";
   const unseenPaths = getLibraryMediaPaths(source);
-  const result = { filesSeen: 0, filesIndexed: 0, filesFailed: 0, changed: false };
+  const result = { filesSeen: 0, filesIndexed: 0, filesFailed: 0, rootsMissed: 0, changed: false };
   const scannedRoots = [];
+  let rootsUnmounted = 0;
 
   for (const rootPath of roots) {
     let rootStat;
@@ -726,6 +731,11 @@ export async function scanMusicRoots({
       for await (const filePath of walkAudioFiles(rootPath, options.isExcluded)) {
         filePaths.push(filePath);
       }
+      if (
+        [...unseenPaths].some((filePath) => isPathWithin(rootPath, filePath)) &&
+        (await looksUnmounted(rootPath))
+      )
+        rootsUnmounted += 1;
       const scan = await scanMusicRoot({ ...options, changedFiles, rootPath, filePaths });
       result.filesSeen += scan.filesSeen;
       result.filesIndexed += scan.filesIndexed;
@@ -753,6 +763,7 @@ export async function scanMusicRoots({
     reconcileLibraryAlbums();
   }
 
+  result.rootsMissed = roots.length - scannedRoots.length + rootsUnmounted;
   return result;
 }
 

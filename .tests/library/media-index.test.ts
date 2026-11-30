@@ -195,7 +195,13 @@ test("root scans ignore empty root values instead of scanning the process direct
       syncSearch: false,
     });
 
-    assert.deepEqual(result, { filesSeen: 0, filesIndexed: 0, filesFailed: 0, changed: false });
+    assert.deepEqual(result, {
+      filesSeen: 0,
+      filesIndexed: 0,
+      filesFailed: 0,
+      rootsMissed: 0,
+      changed: false,
+    });
     assert.equal(
       requireValue(
         db
