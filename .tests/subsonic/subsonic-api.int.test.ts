@@ -208,6 +208,9 @@ beforeAll(async () => {
     });
   dbOps.setJSONSetting("readOnlyFolders", [fixtureRoot]);
   await scanFixtureRoot();
+  const flowSongPath = path.join(isolatedState.baseDir, ".flow-media", "Flow Song.flac");
+  await mkdir(path.dirname(flowSongPath), { recursive: true });
+  await writeFile(flowSongPath, "0123456789");
   await rm(unavailablePath);
   await scanFixtureRoot();
 
@@ -224,7 +227,7 @@ beforeAll(async () => {
     flow.id,
   );
   assert.ok(jobId != null);
-  downloadTracker.setDone(jobId, fixturePath);
+  downloadTracker.setDone(jobId, flowSongPath);
   const libraryTrack = <T extends { artistName: string; trackName: string; albumName: string }>(
     track: T,
     finalPath: string | null,
@@ -248,7 +251,7 @@ beforeAll(async () => {
           trackName: "Flow Song",
           durationMs: 1000,
         },
-        fixturePath,
+        flowSongPath,
       ),
     ],
   });
