@@ -374,6 +374,11 @@ export interface LibraryReleaseCalendarRow {
   updated_at: number;
 }
 
+export interface LibraryRevisionRow {
+  id: number;
+  revision: number;
+}
+
 export interface LibraryScanRunsRow {
   id: number;
   source: string;
