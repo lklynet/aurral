@@ -2,13 +2,18 @@ import { randomUUID } from "node:crypto";
 import fs from "node:fs/promises";
 import path from "node:path";
 import * as v from "valibot";
+import { OFFICIAL_PLUGINS_URL, officialPluginsCatalogUrl } from "../../../lib/officialPlugins.ts";
 import { resolveAurralDataDir } from "../../config/data-dir.ts";
+import { dbOps, userOps } from "../../db/helpers/index.ts";
+import { hasPermission } from "../auth.ts";
 import { logger } from "../logger.ts";
 import { extractZipEntry, readZipEntries, ZipFormatError } from "../zip.ts";
 import { stopPlugin } from "./pluginHost.ts";
 import {
+  PLUGIN_API_VERSION,
   pluginCapabilities,
   pluginFolder,
+  pluginManifestSchema,
   readPluginManifestAt,
   type PluginManifest,
 } from "./pluginManifest.ts";
@@ -26,6 +31,8 @@ const MAX_EXTRACTED_BYTES = 50 * 1024 * 1024;
 const MAX_FILES = 500;
 const MAX_SEARCH_DEPTH = 2;
 const DOWNLOAD_TIMEOUT_MS = 60_000;
+const CATALOG_TIMEOUT_MS = 15_000;
+const CATALOG_TTL_MS = 60 * 60_000;
 const INSPECT_TTL_MS = 15 * 60_000;
 const GITHUB_API = "https://api.github.com";
 const GITHUB_REPO = /^https:\/\/github\.com\/([\w.-]+)\/([\w.-]+?)(?:\.git)?\/?$/;
@@ -34,9 +41,52 @@ const HEADERS = { "User-Agent": "Aurral" };
 type Found = { folder: string; manifest: PluginManifest };
 type Problem = { folder: string; error: string };
 type Inspected = { url: string; root: string; plugins: Found[]; expiresAt: number };
+type CatalogEntry = {
+  manifest: PluginManifest;
+  capabilities: ReturnType<typeof pluginCapabilities>;
+};
+
+const officialCatalogSchema = v.object({
+  plugins: v.array(pluginManifestSchema),
+});
 
 const inspected = new Map<string, Inspected>();
+let catalogCache: { plugins: CatalogEntry[]; expiresAt: number } | null = null;
+let catalogInflight: Promise<{ plugins: CatalogEntry[] }> | null = null;
 const installsDir = () => path.join(resolveAurralDataDir(), "_staging", "plugin-installs");
+
+export function resetOfficialCatalogCache() {
+  catalogCache = null;
+  catalogInflight = null;
+}
+
+function clearPluginUpdateNotifications(pluginId: string) {
+  dbOps.deleteInboxItemsBySourcePrefix("pluginUpdate", `${pluginId}:`);
+}
+
+function notifyAdminsOfPluginUpdate(
+  pluginId: string,
+  update: PluginManifest,
+  installedVersion: string | null,
+) {
+  clearPluginUpdateNotifications(pluginId);
+  for (const user of userOps.getAllUsers()) {
+    if (user.status !== "active" || !hasPermission(user, "accessSettings")) continue;
+    dbOps.upsertInboxItem({
+      userId: user.id,
+      kind: "pluginUpdate",
+      sourceKey: `${pluginId}:${update.version}`,
+      title: `${update.name} ${update.version} is available`,
+      subtitle: installedVersion ? `Installed: ${installedVersion}` : null,
+      href: "?settings=plugins",
+      metadata: {
+        pluginId,
+        version: update.version,
+        installedVersion,
+      },
+    });
+  }
+}
 
 const latestRelease = v.object({
   tag_name: v.string(),
@@ -248,6 +298,7 @@ async function installFromInspected(token: string, ids: string[]) {
   for (const [index, { manifest }] of chosen.entries()) {
     savePluginSourceUrl(manifest.id, entry.url);
     savePluginUpdate(manifest.id, null);
+    clearPluginUpdateNotifications(manifest.id);
     logger.info(`plugin:${manifest.id}`, replaced[index] ? "Plugin updated" : "Plugin installed", {
       version: manifest.version,
       url: entry.url,
@@ -256,6 +307,87 @@ async function installFromInspected(token: string, ids: string[]) {
   return {
     installed: chosen.map(({ manifest }) => ({ id: manifest.id, version: manifest.version })),
   };
+}
+
+const OFFICIAL_RELEASE_TAG = /\/releases\/tag\/([^/?#]+)/;
+
+async function officialCatalogRef() {
+  const response = await fetch(`${OFFICIAL_PLUGINS_URL}/releases/latest`, {
+    method: "HEAD",
+    headers: HEADERS,
+    redirect: "manual",
+    signal: AbortSignal.timeout(CATALOG_TIMEOUT_MS),
+  }).catch(() => {
+    throw new PluginRequestError(502, "Couldn't reach the official plugin catalog");
+  });
+  const location = response.headers.get("location") ?? "";
+  const tag = OFFICIAL_RELEASE_TAG.exec(location)?.[1];
+  if (tag) return decodeURIComponent(tag);
+  if (response.status === 404 || (response.status >= 300 && response.status < 400)) return "main";
+  throw new PluginRequestError(
+    502,
+    `Couldn't reach the official plugin catalog: HTTP ${response.status}`,
+  );
+}
+
+async function loadOfficialCatalog(): Promise<{ plugins: CatalogEntry[] }> {
+  const ref = await officialCatalogRef();
+  const response = await fetch(officialPluginsCatalogUrl(ref), {
+    headers: { ...HEADERS, Accept: "application/json" },
+    signal: AbortSignal.timeout(CATALOG_TIMEOUT_MS),
+  }).catch(() => {
+    throw new PluginRequestError(502, "Couldn't reach the official plugin catalog");
+  });
+  if (response.status === 404) {
+    const fallback = await inspectPluginLink(OFFICIAL_PLUGINS_URL);
+    try {
+      return {
+        plugins: fallback.plugins.map(({ manifest, capabilities }) => ({ manifest, capabilities })),
+      };
+    } finally {
+      await discardPluginLink(fallback.token);
+    }
+  }
+  if (!response.ok)
+    throw new PluginRequestError(
+      502,
+      `Couldn't reach the official plugin catalog: HTTP ${response.status}`,
+    );
+  let body: unknown;
+  try {
+    body = await response.json();
+  } catch {
+    throw new PluginRequestError(502, "The official plugin catalog returned invalid JSON");
+  }
+  const parsed = v.safeParse(officialCatalogSchema, body);
+  if (!parsed.success)
+    throw new PluginRequestError(502, "The official plugin catalog has an unexpected shape");
+  return {
+    plugins: parsed.output.plugins
+      .filter((manifest) => manifest.api === PLUGIN_API_VERSION)
+      .map((manifest) => ({ manifest, capabilities: pluginCapabilities(manifest) })),
+  };
+}
+
+export function fetchOfficialCatalog({ force = false } = {}) {
+  const now = Date.now();
+  if (!force && catalogCache && catalogCache.expiresAt > now)
+    return Promise.resolve({ plugins: catalogCache.plugins });
+  if (!force && catalogInflight) return catalogInflight;
+  const pending = loadOfficialCatalog()
+    .then((result) => {
+      catalogCache = { plugins: result.plugins, expiresAt: Date.now() + CATALOG_TTL_MS };
+      return result;
+    })
+    .finally(() => {
+      if (catalogInflight === pending) catalogInflight = null;
+    });
+  catalogInflight = pending;
+  return pending;
+}
+
+export async function installOfficialPlugin(id: string) {
+  return { installed: await updateFromLink(OFFICIAL_PLUGINS_URL, [id]) };
 }
 
 const linkedPlugins = () =>
@@ -271,10 +403,16 @@ export async function checkPluginUpdates(now = Date.now()) {
       await discardPluginLink(token);
       for (const plugin of plugins) {
         const latest = found.find((entry) => entry.manifest.id === plugin.id)?.manifest;
-        savePluginUpdate(
-          plugin.id,
-          latest && latest.version !== plugin.manifest?.version ? latest : null,
-        );
+        const previousVersion = plugin.update?.version ?? null;
+        const nextUpdate = latest && latest.version !== plugin.manifest?.version ? latest : null;
+        savePluginUpdate(plugin.id, nextUpdate);
+        if (nextUpdate) {
+          if (nextUpdate.version !== previousVersion) {
+            notifyAdminsOfPluginUpdate(plugin.id, nextUpdate, plugin.manifest?.version ?? null);
+          }
+        } else {
+          clearPluginUpdateNotifications(plugin.id);
+        }
       }
     } catch (error) {
       logger.warn("plugins", "Couldn't check for plugin updates", {

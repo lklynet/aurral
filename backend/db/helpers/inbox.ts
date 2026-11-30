@@ -55,6 +55,7 @@ export interface InboxOps {
   upsertInboxItem: (item: InboxItemInput) => InboxItem | null;
   updateInboxItem: (userId: number, itemId: string, updates?: InboxItemUpdates) => InboxItem | null;
   markAllInboxItemsRead: (userId: number) => Database.RunResult;
+  deleteInboxItemsBySourcePrefix: (kind: string, prefix: string) => Database.RunResult;
 }
 
 const mapInboxRow = <Id extends string | null>(
@@ -290,6 +291,15 @@ export default function register(dbOps: InboxOps) {
       WHERE user_id = ? AND is_dismissed = 0 AND is_read = 0
     `)
       .run(Date.now(), Number(userId));
+  };
+
+  dbOps.deleteInboxItemsBySourcePrefix = function (kind, prefix) {
+    return db
+      .prepare<[string, string, string]>(`
+      DELETE FROM inbox_items
+      WHERE kind = ? AND substr(source_key, 1, length(?)) = ?
+    `)
+      .run(String(kind), String(prefix), String(prefix));
   };
 }
 
