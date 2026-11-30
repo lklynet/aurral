@@ -776,6 +776,7 @@ test("a playlist track uses a copy from a connected read-only folder when the Li
 
 test("a replacement search from a Library copy's row looks for the file's album", async () => {
   const { playlist, job } = await linkOnBestOf(bestOfTags);
+  dbOps.updateSettings({ integrations: { slskd: { enabled: true, url: "http://127.0.0.1:9" } } });
   await operations.processPlaylistOperation({
     kind: "static-playlist-research-track",
     playlistId: playlist.id,
