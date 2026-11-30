@@ -9,7 +9,8 @@ import { requireStreamAuth } from "../../../middleware/guards.ts";
 import type { AppEnv } from "../../../middleware/requestUser.ts";
 import { validate } from "../../../middleware/validate.ts";
 import { asAppError } from "../../../../lib/errors.ts";
-import { sendImageFile } from "../../shared/sendImageFile.ts";
+import { sendFile } from "../../../services/fileResponses.ts";
+import { sendViaNode } from "../../shared/sendViaNode.ts";
 import { imageSizes } from "../../../../lib/imageSizes.ts";
 import { queryText } from "../utils.ts";
 
@@ -69,10 +70,10 @@ export default new Hono<AppEnv>()
     const imageNotFound = () => c.json({ error: "Image not found" }, 404);
 
     const width = Number(c.req.valid("query").w) || 0;
-    const library = await getLibraryArtistArtworkByMbid(mbid).catch(() => null);
+    const library = await getLibraryArtistArtworkByMbid(mbid, width).catch(() => null);
     if (library) {
       c.header("Cache-Control", "private, max-age=3600, stale-while-revalidate=604800");
-      const sent = await sendImageFile(c, library.filePath, width, {
+      const sent = await sendViaNode(c, sendFile, library.filePath, {
         contentType: library.contentType,
         dotfiles: "deny",
       });

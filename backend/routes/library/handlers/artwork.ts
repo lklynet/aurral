@@ -14,8 +14,7 @@ import {
   saveCustomArtworkUrl,
 } from "../../../services/customArtworkService.ts";
 import { syncAlbumFolderCovers } from "../../../services/libraryArtwork.ts";
-import { sendFile } from "../../../services/fileResponses.ts";
-import { sendViaNode } from "../../shared/sendViaNode.ts";
+import { sendImageFile } from "../../shared/sendImageFile.ts";
 import { asAppError } from "../../../../lib/errors.ts";
 
 const isImageUpload = (contentType: string | undefined) =>
@@ -62,17 +61,18 @@ const validateTarget = createMiddleware<AppEnv>(async (c, next) => {
 });
 
 const urlInput = v.object({ url: v.optional(v.string()) });
+const artworkQuery = v.object({ w: v.optional(v.string()) });
 
 export default new Hono<AppEnv>()
   .basePath("/library")
-  .get("/artwork/:kind/:id", async (c) => {
+  .get("/artwork/:kind/:id", validate("query", artworkQuery), async (c) => {
     if (!c.var.user && isAuthRequiredByConfig()) return c.json({ error: "Unauthorized" }, 401);
     const { kind, id } = c.req.param();
     const artwork = entityExists(kind, id) ? getCustomArtwork(kind, id) : null;
     if (!artwork) return c.json({ error: "Artwork not found" }, 404);
     c.header("Cache-Control", "private, max-age=31536000, immutable");
     return (
-      (await sendViaNode(c, sendFile, artwork.filePath, {
+      (await sendImageFile(c, artwork.filePath, Number(c.req.valid("query").w), {
         contentType: artwork.contentType,
         dotfiles: "deny",
       })) ?? c.json({ error: "Artwork not found" }, 404)
