@@ -208,6 +208,10 @@ const worldManifestSchema = v.array(
 );
 export type WorldManifest = v.InferOutput<typeof worldManifestSchema>;
 
+// YouTube IDs are 11 URL-safe characters.
+export const worldSongId = (release: number, track: number) =>
+  `eden${String(release).padStart(4, "0")}${String(track).padStart(3, "0")}`;
+
 export const WORLD_RELEASES = "releases";
 const WORLD_MANIFEST = "manifest.json";
 

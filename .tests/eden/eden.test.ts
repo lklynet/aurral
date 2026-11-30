@@ -13,11 +13,14 @@ import {
   deezerTrackSchema,
 } from "../../backend/services/apiClients/deezer.ts";
 import { listenbrainzTopArtistsSchema } from "../../backend/services/apiClients/listenbrainz.ts";
-import { youtubeFindTopSongVideo } from "../../backend/services/apiClients/youtube.ts";
+import {
+  youtubeFindTopSongVideo,
+  youtubeSongSearch,
+} from "../../backend/services/apiClients/youtube.ts";
 import { implausibleBitrateKbps } from "../../backend/services/trackMatching/candidateNormalizer.ts";
 import { loadCatalogue } from "../../eden/catalogue/catalogue.ts";
 import { writeSilentFlac } from "../../eden/library/flac.ts";
-import { LOSSY_LABEL, planLibrary, planWorld } from "../../eden/library/generate.ts";
+import { LOSSY_LABEL, planLibrary, planWorld, worldSongId } from "../../eden/library/generate.ts";
 import { createAuthority, hostIssuer } from "../../eden/outside/certificates.ts";
 import {
   LARGE_PLAYLIST_ID,
@@ -129,7 +132,7 @@ test("the outside stand-ins answer in the shapes Aurral's clients read", async (
   assert.equal(ask("https://lrclib.net/api/get?artist_name=Nobody&track_name=Nothing"), undefined);
 });
 
-test("Aurral's video lookup finds the artist's own video in the YouTube stand-in", async () => {
+test("Aurral finds the artist's own video and songs it can download in the YouTube stand-in", async () => {
   vi.stubGlobal("fetch", async (input: string | URL | Request, init?: RequestInit) => {
     const request = new Request(input, init);
     const url = new URL(request.url);
@@ -142,6 +145,16 @@ test("Aurral's video lookup finds the artist's own video in the YouTube stand-in
     const video = await youtubeFindTopSongVideo("Radiohead", "Creep");
     assert.match(video?.videoId ?? "", /^[0-9a-z]{11}$/);
     assert.equal(await youtubeFindTopSongVideo("Radiohead", "Not a Radiohead Song"), null);
+    const [release] = planWorld(catalogue);
+    const planned = release?.tracks[0];
+    assert.ok(planned);
+    const found = await youtubeSongSearch.search(
+      `${planned.album.title} ${planned.track.trackname}`,
+    );
+    const song = found.find(({ id }) => id === worldSongId(0, 0));
+    assert.equal(song?.title, planned.track.trackname);
+    assert.equal(song?.album, planned.album.title);
+    assert.equal(song?.durationSec, Math.round(planned.durationMs / 1000));
   } finally {
     vi.unstubAllGlobals();
   }

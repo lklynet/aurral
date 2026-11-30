@@ -8,13 +8,9 @@ import { dbOps } from "../db/helpers/index.ts";
 import { asAppError } from "../../lib/errors.ts";
 import type { StoredIntegrations } from "../db/helpers/settings.ts";
 import { resolveYtdlpStagingRoot } from "./downloadFolderConfig.ts";
-import { logger } from "./logger.ts";
 
 const DEFAULT_BINARY = "yt-dlp";
 const SEARCH_LIMIT = 5;
-const SONG_SEARCH_LIMIT = 10;
-const SONG_SEARCH_BUDGET_MS = 15000;
-const SONG_READ_BATCH = 3;
 const DOWNLOAD_TIMEOUT_MS = 10 * 60 * 1000;
 const AUDIO_FORMAT = "m4a";
 const TEST_VIDEO_URL = "https://www.youtube.com/watch?v=jNQXAC9IVRw";
@@ -26,21 +22,13 @@ type YtdlpJsonEntry = {
   id?: unknown;
   url?: unknown;
   title?: unknown;
-  track?: unknown;
   channel?: unknown;
   uploader?: unknown;
   duration?: unknown;
   webpage_url?: unknown;
   live_status?: unknown;
-  artist?: unknown;
-  artists?: unknown;
-  album?: unknown;
   _version?: unknown;
 };
-type SongEntry = { id: string; title: string };
-type YtdlpSong = NonNullable<ReturnType<typeof readSong>>;
-type SongFilter = (entry: SongEntry) => boolean;
-type SongDecider = (songs: YtdlpSong[]) => boolean | Promise<boolean>;
 
 export const ytdlpSettings = Object.freeze({
   key: "ytdlp",
@@ -285,7 +273,7 @@ function readDurationSec(value: unknown) {
   return Number.isFinite(Number(value)) && Number(value) > 0 ? Number(value) : null;
 }
 
-function songUrl(id: string) {
+export function songUrl(id: string) {
   return `https://music.youtube.com/watch?v=${encodeURIComponent(id)}`;
 }
 
@@ -293,120 +281,14 @@ function isSongUrl(url: unknown) {
   return /^https:\/\/music\.youtube\.com\//u.test(String(url || ""));
 }
 
-function readSong(stdout: string, { id, title }: SongEntry) {
-  const [entry] = readJsonLines(stdout);
-  if (!entry) return null;
-  const artists = Array.isArray(entry.artists) ? entry.artists : [entry.artist];
-  return {
-    id,
-    title: String(entry.track || entry.title || title).trim(),
-    url: songUrl(id),
-    channel: String(entry.channel || entry.uploader || "").trim(),
-    durationSec: readDurationSec(entry.duration),
-    liveStatus: String(entry.live_status || "")
-      .trim()
-      .toLowerCase(),
-    artists: [...new Set(artists.map((name) => String(name || "").trim()).filter(Boolean))],
-    album: String(entry.album || "").trim() || null,
-    song: true,
-  };
-}
-
-// The song search lists only ids and titles, so the songs `wanted` keeps are
-// read in full for YouTube Music's own artists, album, and length, a few at a
-// time. `decided` is asked after each batch, so every read a batch starts
-// counts and one search gives the same songs each time; the search stops once
-// it agrees. At the search deadline, the reads still running are killed and
-// the songs in hand are returned. A song that cannot be read (age-gated,
-// removed) is left out.
-async function searchSongs(
-  config: YtdlpSettings | null,
-  query: string,
-  {
-    limit,
-    wanted = () => true,
-    decided = () => false,
-  }: { limit: number; wanted?: SongFilter; decided?: SongDecider },
-): Promise<YtdlpSong[]> {
-  const stop = new AbortController();
-  const deadline = setTimeout(
-    () => stop.abort(new Error(`YouTube Music search took longer than ${SONG_SEARCH_BUDGET_MS}ms`)),
-    SONG_SEARCH_BUDGET_MS,
-  );
-  try {
-    const { stdout } = await runYtdlp(
-      [
-        "--flat-playlist",
-        "--dump-json",
-        "--no-warnings",
-        "--playlist-end",
-        String(SONG_SEARCH_LIMIT),
-        `https://music.youtube.com/search?q=${encodeURIComponent(query)}#songs`,
-      ],
-      { config, signal: stop.signal },
-    );
-    const listed = readJsonLines(stdout)
-      .map((entry) => ({
-        id: String(entry.id || "").trim(),
-        title: String(entry.title || "").trim(),
-      }))
-      .filter((entry) => entry.id && wanted(entry))
-      .slice(0, limit);
-    const songs: ReturnType<typeof readSong>[] = [];
-    for (let first = 0; first < listed.length && !stop.signal.aborted; first += SONG_READ_BATCH) {
-      await Promise.all(
-        listed.slice(first, first + SONG_READ_BATCH).map((entry, offset) =>
-          runYtdlp(["--skip-download", "--dump-json", "--no-warnings", "--", songUrl(entry.id)], {
-            config,
-            signal: stop.signal,
-          }).then(
-            ({ stdout: read }) => {
-              songs[first + offset] = readSong(read, entry);
-            },
-            (error) => {
-              logger.warn("ytdlp", "Could not read YouTube Music song", {
-                query,
-                id: entry.id,
-                error: asAppError(error)?.message || String(error),
-              });
-            },
-          ),
-        ),
-      );
-      if (
-        stop.signal.aborted ||
-        (await decided(songs.filter((song): song is NonNullable<typeof song> => Boolean(song))))
-      )
-        break;
-    }
-    return songs.filter((song): song is NonNullable<typeof song> => Boolean(song));
-  } finally {
-    clearTimeout(deadline);
-    stop.abort();
-  }
-}
-
 async function searchFor(
   config: YtdlpSettings | null = null,
   query: string,
-  {
-    limit = SEARCH_LIMIT,
-    songs = false,
-    wanted,
-    decided,
-    timeoutMs = 60000,
-  }: {
-    limit?: number;
-    songs?: boolean;
-    wanted?: SongFilter;
-    decided?: SongDecider;
-    timeoutMs?: number;
-  } = {},
+  { limit = SEARCH_LIMIT, timeoutMs = 60000 }: { limit?: number; timeoutMs?: number } = {},
 ) {
   const trimmed = String(query || "").trim();
   if (!trimmed) return [];
   const capped = Math.min(Math.max(Number(limit) || SEARCH_LIMIT, 1), 10);
-  if (songs) return searchSongs(config, trimmed, { limit: capped, wanted, decided });
   const { stdout } = await runYtdlp(
     [
       "--flat-playlist",
