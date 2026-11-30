@@ -1,5 +1,4 @@
 import PQueue from "p-queue";
-import { reserveMetadataProviderRequest } from "../metadataProviderBudget.ts";
 
 const createError = (message: string, code: string) => Object.assign(new Error(message), { code });
 
@@ -18,12 +17,20 @@ const sleep = (ms: number, signal: AbortSignal | undefined) =>
     signal?.addEventListener("abort", onAbort, { once: true });
   });
 
+let reserveSharedRequest: ((service: string, intervalMs: number) => number) | null = null;
+
 // Background workers are separate processes, so a service's pace is booked in
 // SQLite by wall clock. A booking more than one turn ahead means the clock went
 // back, and the process paces itself alone instead of waiting it out.
 async function waitForSharedTurn(service: string, intervalMs: number, signal?: AbortSignal) {
+  signal?.throwIfAborted();
+  if (!reserveSharedRequest) {
+    ({ reserveMetadataProviderRequest: reserveSharedRequest } =
+      await import("../metadataProviderBudget.ts"));
+    signal?.throwIfAborted();
+  }
   let waitMs;
-  while ((waitMs = reserveMetadataProviderRequest(service, intervalMs)) > 0) {
+  while ((waitMs = reserveSharedRequest(service, intervalMs)) > 0) {
     if (waitMs > intervalMs) return;
     signal?.throwIfAborted();
     await sleep(waitMs, signal);

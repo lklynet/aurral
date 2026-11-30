@@ -17,6 +17,7 @@ import { getWorkerStatuses, isShuttingDown, registerShutdownHandler } from "./jo
 import { createBackgroundProcessSupervisor } from "./backgroundProcessSupervisor.ts";
 import { configureDownloadOwnerClient } from "./downloadJobs/downloadOwnerClient.ts";
 import { configureMediaWorkerClient } from "./mediaWorkerClient.ts";
+import { createMediaWorkerRelay } from "./mediaWorkerRelay.ts";
 import type { WorkerMessage } from "./backgroundProcessSupervisor.ts";
 import { writeLogEntry, type RuntimeLogger } from "./logger.ts";
 import { asAppError } from "../../lib/errors.ts";
@@ -162,6 +163,9 @@ export function startBackgroundWorkers({ logger = console }: { logger?: RuntimeL
         asAppError(error)?.message || error,
       );
     });
+  const mediaRelay = createMediaWorkerRelay((method, args, options) =>
+    backgroundProcessSupervisor!.request(MEDIA_WORKER_GROUP, method, args, options),
+  );
   backgroundProcessSupervisor = createBackgroundProcessSupervisor({
     logger,
     getNextWorkAt,
@@ -178,30 +182,17 @@ export function startBackgroundWorkers({ logger = console }: { logger?: RuntimeL
         return;
       }
       if (message?.type === "download-owner-client-request") {
-        const targetGroup = message.method.startsWith("media:") ? MEDIA_WORKER_GROUP : WORKER_GROUP;
-        void backgroundProcessSupervisor!
-          .request(targetGroup, message.method, message.args, {
-            timeoutMs: Math.min(30 * 60 * 1000, Number(message.timeoutMs) || 30000),
-          })
-          .then((result) => {
-            if (child.connected)
-              child.send({
-                type: "download-owner-client-response",
-                requestId: message.requestId,
-                result,
-              });
-          })
-          .catch((error) => {
-            const failure = asAppError(error);
-            if (child.connected)
-              child.send({
-                type: "download-owner-client-response",
-                requestId: message.requestId,
-                error: failure?.message || String(error),
-                ...(failure?.code !== undefined && { errorCode: failure.code }),
-                ...(failure?.statusCode !== undefined && { errorStatusCode: failure.statusCode }),
-              });
-          });
+        void mediaRelay.relayWorkerClientRequest(message, child, (method, args, options) =>
+          backgroundProcessSupervisor!.request(WORKER_GROUP, method, args, options),
+        );
+        return;
+      }
+      if (
+        message?.type === "download-owner-response" &&
+        "errorRetryUntil" in message &&
+        typeof message.errorRetryUntil === "number"
+      ) {
+        mediaRelay.noteYoutubeRateLimit(message.errorRetryUntil);
         return;
       }
       if (message?.type === "cache-invalidate" && message.cache === "playlists") {
@@ -307,9 +298,7 @@ export function startBackgroundWorkers({ logger = console }: { logger?: RuntimeL
       backgroundProcessSupervisor!.request(WORKER_GROUP, method, args, options),
     getStatus: () => backgroundProcessSupervisor!.getDownloadOwnerStatus(),
   });
-  configureMediaWorkerClient((method, args, options) =>
-    backgroundProcessSupervisor!.request(MEDIA_WORKER_GROUP, method, args, options),
-  );
+  configureMediaWorkerClient((method, args, options) => mediaRelay.request(method, args, options));
   configureQueueWake((name) => {
     const group = getQueue(name)?.group;
     if (group && !isShuttingDown()) backgroundProcessSupervisor?.wake(group);

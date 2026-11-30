@@ -48,6 +48,7 @@ export type WorkerMessage =
       error: string;
       errorCode?: string | number;
       errorStatusCode?: number;
+      errorRetryUntil?: number;
       result?: undefined;
     };
 
@@ -244,6 +245,9 @@ export function createBackgroundProcessSupervisor({
           downloadOwnerStatuses.set(group, message.downloadOwnerStatus);
       }
       if (message?.type === "download-owner-response") {
+        if ("errorRetryUntil" in message && typeof message.errorRetryUntil === "number") {
+          onMessage(message, group, child);
+        }
         const pending = pendingRequests.get(message.requestId);
         if (pending && pending.group === group) {
           pendingRequests.delete(message.requestId);
@@ -252,6 +256,9 @@ export function createBackgroundProcessSupervisor({
             const error = Object.assign(new Error(message.error), {
               ...(message.errorCode !== undefined && { code: message.errorCode }),
               ...(message.errorStatusCode !== undefined && { statusCode: message.errorStatusCode }),
+              ...(message.errorRetryUntil !== undefined && {
+                retryUntil: message.errorRetryUntil,
+              }),
             });
             pending.reject(error);
           } else {

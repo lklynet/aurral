@@ -102,12 +102,20 @@ async function handleWorkerCommand(
       reason: failure?.message || String(error),
     });
     if (process.connected) {
+      const retryUntil =
+        error instanceof Error &&
+        "retryUntil" in error &&
+        typeof error.retryUntil === "number" &&
+        Number.isFinite(error.retryUntil)
+          ? error.retryUntil
+          : undefined;
       process.send!({
         type: "download-owner-response",
         requestId,
         error: failure?.message || String(error),
         ...(failure?.code !== undefined && { errorCode: failure.code }),
         ...(failure?.statusCode !== undefined && { errorStatusCode: failure.statusCode }),
+        ...(retryUntil !== undefined && { errorRetryUntil: retryUntil }),
       });
     }
   }
