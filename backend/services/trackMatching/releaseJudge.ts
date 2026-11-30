@@ -3,8 +3,6 @@ import {
   bestArtistSimilarity,
   comparePosition,
   compareRecording,
-  isIsrcUnambiguous,
-  isrcRecordingCounts,
   keySimilarity,
   MATCH_POLICY,
   normalizeMatchText,
@@ -98,7 +96,6 @@ type PairEdge = {
   evidence?: string[];
   durationGapMs?: number | null;
   titleSimilarity?: number;
-  isrcUnambiguous: boolean;
 };
 
 type JudgeContext = {
@@ -109,12 +106,10 @@ type JudgeContext = {
   ordered: boolean;
   fileTitles: TitleFacts[];
   labels: Map<string, string[][] | null>;
-  // How many release tracks and how many folder files resolve to each recording.
-  isrcCounts: { tracks: Map<string, number>; files: Map<string, number> };
 };
 
-// Blockers an unambiguous ISRC cannot be vetoed by: the file's place and its
-// artist credit. Title and length still can.
+// Blockers an ISRC cannot be vetoed by: the file's place and its artist
+// credit. Title and length still can.
 const ISRC_RELAXED_BLOCKERS = new Set(["position", "artist"]);
 
 const names = (value: NameList) =>
@@ -335,7 +330,6 @@ function judgePair(
     eligible: false,
     sameSong: false,
     score: 0,
-    isrcUnambiguous: false,
   });
   const fileTitle = fileTitles[fileIndex] ?? titleFacts(file.title);
   const titled = readsAsTitle(entry.title, fileTitle);
@@ -346,19 +340,12 @@ function judgePair(
   // still cannot take it.
   const isrcRecordingId = readRecordingMbid(file.isrcRecordingMbid);
   const sameIsrc = Boolean(isrcRecordingId) && entry.recordingIds.includes(isrcRecordingId);
-  // The ISRC is unambiguous when it names this track's recording, that recording
-  // is on the release once, and only this file of the folder resolves to it.
-  const isrcUnambiguous = isIsrcUnambiguous(
-    context.isrcCounts,
-    file.isrcRecordingMbid,
-    entry.recordingIds,
-  );
   const similarTitle =
     titled && keySimilarity(entry.title.key, fileTitle.key) >= policy.minTitleSimilarity;
   if (titled && !similarTitle && !sameRecording && !sameIsrc)
     return blocked(["title"], false, null);
   const position = comparePosition(track, file, ordered ? trackIndex + 1 : null);
-  if (position === "different" && !isrcUnambiguous)
+  if (position === "different" && !sameIsrc)
     return blocked(["position"], similarTitle || sameRecording, position);
   const candidate = fileCandidate(listing, file, labelArtists);
   const comparison = compareRecording(
@@ -370,18 +357,12 @@ function judgePair(
   );
   const blockers = comparison.contradictions.filter(
     (variant) =>
-      !RELEASE_MIX_VARIANTS.has(variant) &&
-      !(isrcUnambiguous && ISRC_RELAXED_BLOCKERS.has(variant)),
+      !RELEASE_MIX_VARIANTS.has(variant) && !(sameIsrc && ISRC_RELAXED_BLOCKERS.has(variant)),
   );
   const gap = comparison.durationGapMs;
-  // The ISRC names the recording, so a pressing's length within the outer
-  // window cannot block its place. Past the window it still does.
-  if (
-    gap != null &&
-    gap > policy.selectedDurationGapMs &&
-    !blockers.includes("duration") &&
-    !(sameIsrc && gap <= MATCH_POLICY.maxDurationGapMs)
-  )
+  // The ISRC names the recording, but length still has to fit the selected
+  // track window, the same way it does for a recording ID.
+  if (gap != null && gap > policy.selectedDurationGapMs && !blockers.includes("duration"))
     blockers.push("duration");
   const recording = comparison.evidence.includes("recording-mbid");
   const titleEvidence = comparison.evidence.includes("title");
@@ -407,7 +388,6 @@ function judgePair(
     evidence: [...comparison.evidence, ...(placed ? ["position"] : [])],
     durationGapMs: gap,
     titleSimilarity: comparison.titleSimilarity,
-    isrcUnambiguous,
   };
 }
 
@@ -475,10 +455,6 @@ export function judgeRelease(
     !isVariousArtistsCredit(listing.artistLabel) &&
     namesArtist(listing.artistLabel, performers, policy.minArtistSimilarity);
   const prepared = preparedRequest(manifest);
-  const isrcCounts = isrcRecordingCounts(
-    prepared.tracks.map((entry) => entry.recordingIds),
-    files.map((file) => file.isrcRecordingMbid),
-  );
   const context: JudgeContext = {
     listing: { ...listing, files },
     policy,
@@ -487,7 +463,6 @@ export function judgeRelease(
     ordered: manifest.tracks.every((track) => Number(track.trackNumber) > 0),
     fileTitles: files.map((file) => titleFacts(file.title)),
     labels: new Map(),
-    isrcCounts,
   };
   const judged = prepared.tracks.map((entry, trackIndex) =>
     files.map((file, fileIndex) => judgePair(context, entry, trackIndex, file, fileIndex)),

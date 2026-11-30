@@ -1137,7 +1137,7 @@ test("a bonus-track note on the requested title does not make the album copy ano
   assert.equal(outcome.decision, POST_DOWNLOAD_DECISIONS.VERIFIED, outcome.reason ?? "");
 });
 
-test("a file whose ISRC names the requested recording verifies despite a different title and length", async () => {
+test("a file whose ISRC names the requested recording verifies despite a different title", async () => {
   const recording = "11111111-1111-4111-8111-111111111111";
   vi.mocked(lookupIds).mockResolvedValue(
     new Map([["isrc:XXABC2600001", { trackMbid: recording, albumMbid: null, artistMbid: null }]]),
@@ -1181,7 +1181,7 @@ test("a file whose ISRC names the requested recording verifies despite a differe
       parseFile: stubParseFile(
         stubParsed(
           { title: "A Completely Different Title", artist: "The Band", album: "Album" },
-          205,
+          201,
         ),
       ),
     },
@@ -1194,7 +1194,6 @@ test("a file whose ISRC names the requested recording verifies despite a differe
     options: {
       release,
       isrcRecordingMbid: recording,
-      folderIsrcRecordingMbids: [recording],
       parseFile: stubParseFile(
         stubParsed(
           {
@@ -1203,7 +1202,7 @@ test("a file whose ISRC names the requested recording verifies despite a differe
             album: "Album",
             isrc: ["XXABC2600001"],
           },
-          205,
+          201,
         ),
       ),
     },
@@ -1266,7 +1265,6 @@ test("an ISRC settles a non-Latin title contradiction on the requested recording
     options: {
       release,
       isrcRecordingMbid: recording,
-      folderIsrcRecordingMbids: [recording],
       parseFile: stubParseFile(
         stubParsed(
           {
@@ -1288,8 +1286,6 @@ test("an ISRC settles a non-Latin title contradiction on the requested recording
     source: "tidarr",
     options: {
       isrcRecordingMbid: recording,
-      folderIsrcRecordingMbids: [recording],
-      releaseRecordingIds: [[recording]],
       parseFile: stubParseFile(
         stubParsed(
           {
@@ -1306,7 +1302,7 @@ test("an ISRC settles a non-Latin title contradiction on the requested recording
   assert.equal(imported.decision, POST_DOWNLOAD_DECISIONS.VERIFIED, JSON.stringify(imported));
 });
 
-test("a recording repeated on the release does not verify an unrelated title", async () => {
+test("an ISRC does not widen the track duration window", async () => {
   const recording = "33333333-3333-4333-8333-333333333333";
   const release = {
     releaseMbid: "release",
@@ -1327,17 +1323,6 @@ test("a recording repeated on the release does not verify an unrelated title", a
         recordingMbidAliases: [],
         pressingDurationsMs: [],
       },
-      {
-        title: "Second Song",
-        artists: ["The Band"],
-        artistAliases: [],
-        durationMs: 220000,
-        trackNumber: 2,
-        discNumber: 1,
-        recordingMbid: recording,
-        recordingMbidAliases: [],
-        pressingDurationsMs: [],
-      },
     ],
   };
   const outcome = await validateDownloadedTrackFile({
@@ -1349,27 +1334,26 @@ test("a recording repeated on the release does not verify an unrelated title", a
       trackNumber: 1,
       recordingMbid: recording,
     },
-    filePath: "/staging/01 Unrelated Title.flac",
+    filePath: "/staging/01 A Completely Different Title.flac",
     source: "soulseek",
     options: {
       release,
-      albumImport: true,
       isrcRecordingMbid: recording,
-      folderIsrcRecordingMbids: [recording],
       parseFile: stubParseFile(
         stubParsed(
           {
-            title: "A Totally Different Song",
+            title: "A Completely Different Title",
             artist: "The Band",
             album: "Album",
-            track: 1,
+            isrc: ["XXABC2600012"],
           },
-          200,
+          205,
         ),
       ),
     },
   });
-  assert.notEqual(outcome.decision, POST_DOWNLOAD_DECISIONS.VERIFIED, JSON.stringify(outcome));
+  assert.equal(outcome.decision, POST_DOWNLOAD_DECISIONS.CONFLICTED, JSON.stringify(outcome));
+  assert.ok(outcome.contradictions?.includes("duration"));
 });
 
 test("a release that does not place the request keeps the exact-identity duration window", async () => {
@@ -1451,11 +1435,9 @@ const twoTrackRelease = {
 
 async function verifyMisplacedFirstSong({
   fileIsrc,
-  folder,
   tagIsrc,
 }: {
   fileIsrc: string | null;
-  folder: (string | null)[] | null;
   tagIsrc?: string[];
 }) {
   return validateDownloadedTrackFile({
@@ -1474,7 +1456,6 @@ async function verifyMisplacedFirstSong({
       albumImport: true,
       release: twoTrackRelease,
       isrcRecordingMbid: fileIsrc,
-      folderIsrcRecordingMbids: folder,
       parseFile: stubParseFile(
         stubParsed(
           {
@@ -1492,42 +1473,23 @@ async function verifyMisplacedFirstSong({
 }
 
 test("a file numbered at another place verifies when its ISRC is unambiguous", async () => {
-  const outcome = await verifyMisplacedFirstSong({
-    fileIsrc: ISRC_FIRST,
-    folder: [ISRC_FIRST, ISRC_SECOND],
-  });
+  const outcome = await verifyMisplacedFirstSong({ fileIsrc: ISRC_FIRST });
   assert.equal(outcome.decision, POST_DOWNLOAD_DECISIONS.VERIFIED, JSON.stringify(outcome));
 });
 
 test("the same misplaced file without an ISRC stays conflicted by its sibling place", async () => {
-  const outcome = await verifyMisplacedFirstSong({
-    fileIsrc: null,
-    folder: [null, ISRC_SECOND],
-    tagIsrc: [],
-  });
+  const outcome = await verifyMisplacedFirstSong({ fileIsrc: null, tagIsrc: [] });
   assert.equal(outcome.decision, POST_DOWNLOAD_DECISIONS.CONFLICTED, JSON.stringify(outcome));
   assert.ok(outcome.contradictions?.includes("sibling-track-index"));
 });
 
 test("an ISRC that names another recording does not clear the sibling place", async () => {
-  const outcome = await verifyMisplacedFirstSong({
-    fileIsrc: ISRC_SECOND,
-    folder: [ISRC_SECOND, ISRC_FIRST],
-  });
+  const outcome = await verifyMisplacedFirstSong({ fileIsrc: ISRC_SECOND });
   assert.notEqual(outcome.decision, POST_DOWNLOAD_DECISIONS.VERIFIED, JSON.stringify(outcome));
   assert.ok(outcome.contradictions?.includes("sibling-track-index"));
 });
 
-test("an ISRC shared by two files of the folder does not clear the sibling place", async () => {
-  const outcome = await verifyMisplacedFirstSong({
-    fileIsrc: ISRC_FIRST,
-    folder: [ISRC_FIRST, ISRC_FIRST, ISRC_SECOND],
-  });
-  assert.notEqual(outcome.decision, POST_DOWNLOAD_DECISIONS.VERIFIED, JSON.stringify(outcome));
-  assert.ok(outcome.contradictions?.includes("sibling-track-index"));
-});
-
-test("one track of an album verifies from its folder ISRC without a whole-album import", async () => {
+test("one track of an album verifies from its ISRC without a whole-album import", async () => {
   vi.mocked(lookupIds).mockResolvedValue(
     new Map([["isrc:XXABC2600011", { trackMbid: ISRC_SECOND, albumMbid: null, artistMbid: null }]]),
   );
@@ -1568,9 +1530,6 @@ test("one track of an album verifies from its folder ISRC without a whole-album 
     POST_DOWNLOAD_DECISIONS.VERIFIED,
     JSON.stringify(selection.validation),
   );
-  // The import check re-validates the chosen file without the release, so the
-  // release's recording counts travel with it.
-  assert.deepEqual(selection.releaseRecordingIds, [[ISRC_FIRST], [ISRC_SECOND]]);
   const imported = await validateDownloadedTrackFile({
     request: {
       artistName: "The Band",
@@ -1585,8 +1544,6 @@ test("one track of an album verifies from its folder ISRC without a whole-album 
     source: "tidarr",
     options: {
       isrcRecordingMbid: selection.isrcRecordingMbid,
-      folderIsrcRecordingMbids: selection.folderIsrcRecordingMbids,
-      releaseRecordingIds: selection.releaseRecordingIds,
       parseFile: stubParseFile(
         stubParsed(
           {

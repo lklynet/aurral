@@ -719,7 +719,24 @@ test("files numbered disc by hundred pair with their own disc", () => {
   assert.deepEqual(judgeRelease(twoDiscs, listing(twoDiscs, swapped)).missing, [0, 1, 2, 3]);
 });
 
-test("a file whose ISRC names the track's recording pairs despite a different title and length", () => {
+test("a file whose ISRC names the track's recording pairs despite a different title", () => {
+  const pressed = release(["First Song", "Second Song"]);
+  requireFixture(pressed.tracks[0]).recordingMbid = RECORDING;
+  requireFixture(pressed.tracks[1]).recordingMbid = OTHER_RECORDING;
+  const files = pressed.tracks.map((_, index) =>
+    fileFor(pressed, index, {
+      title:
+        index === 0 ? "A Completely Different Title" : requireFixture(pressed.tracks[index]).title,
+      durationMs: requireFixture(pressed.tracks[index]).durationMs + (index === 0 ? 1500 : 0),
+      isrcRecordingMbid: index === 0 ? RECORDING : null,
+    }),
+  );
+  const verdict = judgeRelease(pressed, listing(pressed, files));
+  assert.equal(verdict.kind, "exact");
+  assert.deepEqual(verdict.fileForTrack, [0, 1]);
+});
+
+test("an ISRC does not widen the selected track duration window", () => {
   const pressed = release(["First Song", "Second Song"]);
   requireFixture(pressed.tracks[0]).recordingMbid = RECORDING;
   requireFixture(pressed.tracks[1]).recordingMbid = OTHER_RECORDING;
@@ -732,8 +749,8 @@ test("a file whose ISRC names the track's recording pairs despite a different ti
     }),
   );
   const verdict = judgeRelease(pressed, listing(pressed, files));
-  assert.equal(verdict.kind, "exact");
-  assert.deepEqual(verdict.fileForTrack, [0, 1]);
+  assert.notEqual(verdict.kind, "exact");
+  assert.equal(verdict.fileForTrack[0], null);
 });
 
 test("an ISRC pairs a track whose title contradicts it in another script", () => {
@@ -799,35 +816,4 @@ test("an unambiguous ISRC is not vetoed by a credited artist that names another 
   const verdict = judgeRelease(remixed, listing(remixed, files));
   assert.equal(verdict.kind, "exact");
   assert.deepEqual(verdict.fileForTrack, [0, 1]);
-});
-
-test("two files carrying the same ISRC are both held to their place", () => {
-  const twins = release(["First Song", "Second Song"]);
-  requireFixture(twins.tracks[0]).recordingMbid = recordingOf(1);
-  requireFixture(twins.tracks[1]).recordingMbid = recordingOf(2);
-  const files = [
-    fileFor(twins, 0, { trackNumber: 2, isrcRecordingMbid: recordingOf(1) }),
-    fileFor(twins, 0, { trackNumber: 2, isrcRecordingMbid: recordingOf(1) }),
-    fileFor(twins, 1, { trackNumber: 2, isrcRecordingMbid: recordingOf(2) }),
-  ];
-  const verdict = judgeRelease(twins, listing(twins, files));
-  assert.equal(verdict.kind, "rejected");
-  assert.deepEqual(verdict.missing, [0]);
-  assert.equal(verdict.fileForTrack[0], null);
-});
-
-test("a recording on the release twice is not exempt from its place", () => {
-  const repeated = release(["First Song", "Other Song", "Third Song"]);
-  requireFixture(repeated.tracks[0]).recordingMbid = recordingOf(1);
-  requireFixture(repeated.tracks[1]).recordingMbid = recordingOf(2);
-  requireFixture(repeated.tracks[2]).recordingMbid = recordingOf(1);
-  const files = [
-    fileFor(repeated, 0, { trackNumber: 2, isrcRecordingMbid: recordingOf(1) }),
-    fileFor(repeated, 1, { isrcRecordingMbid: recordingOf(2) }),
-    fileFor(repeated, 2, { isrcRecordingMbid: recordingOf(1) }),
-  ];
-  const verdict = judgeRelease(repeated, listing(repeated, files));
-  assert.equal(verdict.kind, "rejected");
-  assert.deepEqual(verdict.missing, [0]);
-  assert.equal(verdict.fileForTrack[2], 2);
 });

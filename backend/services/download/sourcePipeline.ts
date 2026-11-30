@@ -112,8 +112,6 @@ export type SourcePayload = PipelineStep & {
   albumDownloads?: number;
   filesChecked?: boolean;
   isrcRecordingMbid?: string | null;
-  folderIsrcRecordingMbids?: ReadonlyArray<string | null> | null;
-  releaseRecordingIds?: ReadonlyArray<ReadonlyArray<unknown>> | null;
 };
 export type SourceHelpers = {
   failOrTryNextSource: (
@@ -342,8 +340,6 @@ function trackDownloaded(
   filePath: string,
   isrc?: {
     isrcRecordingMbid?: string | null;
-    folderIsrcRecordingMbids?: ReadonlyArray<string | null> | null;
-    releaseRecordingIds?: ReadonlyArray<ReadonlyArray<unknown>> | null;
   },
 ) {
   const job = downloadTracker.getJob(payload.jobId);
@@ -365,8 +361,6 @@ function trackDownloaded(
     // A retry can reach finalize without ISRC context; the previous attempt's
     // recording must not identify the new file.
     isrcRecordingMbid: isrc?.isrcRecordingMbid ?? null,
-    folderIsrcRecordingMbids: isrc?.folderIsrcRecordingMbids ?? null,
-    releaseRecordingIds: isrc?.releaseRecordingIds ?? null,
   };
 }
 
@@ -410,8 +404,6 @@ async function albumTrackDownloaded(
   }
   return trackDownloaded(payload, source, found.filePath, {
     isrcRecordingMbid: found.isrcRecordingMbid,
-    folderIsrcRecordingMbids: found.folderIsrcRecordingMbids,
-    releaseRecordingIds: found.releaseRecordingIds,
   });
 }
 
@@ -876,8 +868,6 @@ async function handleFinalize(
       strict: candidate?.evaluation?.decision !== "accept",
       manualSelection: payload.manualSelection === true,
       isrcRecordingMbid: payload.isrcRecordingMbid ?? null,
-      folderIsrcRecordingMbids: payload.folderIsrcRecordingMbids ?? null,
-      releaseRecordingIds: payload.releaseRecordingIds ?? null,
     },
   });
   if (!isPipelinePayloadActive(payload)) {

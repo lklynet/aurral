@@ -65,11 +65,6 @@ type ValidationOptions = {
   albumImport?: boolean;
   release?: ReleaseManifest | null;
   isrcRecordingMbid?: string | null;
-  // The ISRC-resolved recording of every readable file in the album's folder.
-  folderIsrcRecordingMbids?: ReadonlyArray<string | null> | null;
-  // The pinned release's recording IDs, carried into the import check, which
-  // re-validates the chosen file without the release itself.
-  releaseRecordingIds?: ReadonlyArray<ReadonlyArray<unknown>> | null;
 };
 
 type ParsedFile = { filePath: string; parsed: IAudioMetadata };
@@ -430,20 +425,6 @@ export async function validateDownloadedTrackFile({
     options.release
       ? { ...MATCH_POLICY, maxDurationGapMs: MATCH_POLICY.selectedDurationGapMs }
       : MATCH_POLICY,
-    {
-      isrcRecordingMbids: options.folderIsrcRecordingMbids ?? null,
-      isrc: actual.isrc ?? null,
-      // A single track downloaded from a pinned album has the release's
-      // recording counts without importing the whole album.
-      releaseRecordingIds:
-        options.releaseRecordingIds ??
-        (options.folderIsrcRecordingMbids != null && options.release
-          ? options.release.tracks.map((track) => [
-              track.recordingMbid,
-              ...(track.recordingMbidAliases ?? []),
-            ])
-          : null),
-    },
   );
   const hasOriginalIdentityTags = Boolean(
     readTagText(parsed?.common?.title) || readTagText(parsed?.common?.artist),
@@ -595,8 +576,6 @@ export async function selectVerifiedDownloadedFile({
       filePath: null,
       validation: null,
       isrcRecordingMbid: null,
-      folderIsrcRecordingMbids: null,
-      releaseRecordingIds: null,
     };
   }
 
@@ -613,14 +592,10 @@ export async function selectVerifiedDownloadedFile({
   }
 
   const { release, ...fileOptions } = options;
-  const releaseRecordingIds =
-    release?.tracks.map((track) => [track.recordingMbid, ...(track.recordingMbidAliases ?? [])]) ??
-    null;
   const releaseIndex =
     release && options.manualSelection !== true ? manifestIndexFor(release, trackRequest) : null;
   let pool = parsedFiles;
-  let folderIsrcRecordingMbids: ReadonlyArray<string | null> | null = null;
-  const isrcByPath = new Map<string, string | null>();
+  const isrcByPath = new Map<string, string>();
   if (releaseIndex != null && parsedFiles.length > 0) {
     const files = await resolveListingFileIsrcs(
       parsedFiles.map(({ filePath, parsed }) =>
@@ -628,9 +603,9 @@ export async function selectVerifiedDownloadedFile({
       ),
       release!,
     );
-    folderIsrcRecordingMbids = files.map((file) => file.isrcRecordingMbid ?? null);
     parsedFiles.forEach(({ filePath }, index) => {
-      isrcByPath.set(filePath, files[index]?.isrcRecordingMbid ?? null);
+      const recording = files[index]?.isrcRecordingMbid;
+      if (recording) isrcByPath.set(filePath, recording);
     });
     const verdict = judgeRelease(release!, { files });
     const copies = verdict.copiesForTrack[releaseIndex] ?? [];
@@ -645,14 +620,10 @@ export async function selectVerifiedDownloadedFile({
   const optionsForFile = (
     filePath: string,
     base: ValidationOptions = releaseIndex != null ? options : fileOptions,
-  ): ValidationOptions =>
-    folderIsrcRecordingMbids
-      ? {
-          ...base,
-          isrcRecordingMbid: isrcByPath.get(filePath) ?? null,
-          folderIsrcRecordingMbids,
-        }
-      : base;
+  ): ValidationOptions => {
+    const isrcRecordingMbid = isrcByPath.get(filePath);
+    return isrcRecordingMbid ? { ...base, isrcRecordingMbid } : base;
+  };
 
   if (options.manualSelection === true && parsedFiles.length > 1) {
     const expectedTrackNumber = Number(trackRequest.trackNumber || 0);
@@ -688,8 +659,6 @@ export async function selectVerifiedDownloadedFile({
           filePath: selected.entry.filePath,
           validation,
           isrcRecordingMbid: isrcByPath.get(selected.entry.filePath) ?? null,
-          folderIsrcRecordingMbids,
-          releaseRecordingIds,
         };
     }
     return {
@@ -701,8 +670,6 @@ export async function selectVerifiedDownloadedFile({
         reason: "selected release does not contain a file matching the requested track",
       },
       isrcRecordingMbid: null,
-      folderIsrcRecordingMbids,
-      releaseRecordingIds,
     };
   }
 
@@ -741,14 +708,10 @@ export async function selectVerifiedDownloadedFile({
       filePath: null,
       validation: strongestRejected,
       isrcRecordingMbid: null,
-      folderIsrcRecordingMbids,
-      releaseRecordingIds,
     };
   return {
     filePath: best.filePath,
     validation: best.validation,
     isrcRecordingMbid: isrcByPath.get(best.filePath) ?? null,
-    folderIsrcRecordingMbids,
-    releaseRecordingIds,
   };
 }

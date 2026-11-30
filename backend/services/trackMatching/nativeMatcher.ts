@@ -13,7 +13,7 @@ import { isVariousArtistsCredit } from "../../../lib/artistCredit.ts";
 import { implausibleBitrateKbps } from "./candidateNormalizer.ts";
 import type { NameList, ReleaseTrack } from "./semanticPolicy.ts";
 import { UUID_REGEX } from "../../../lib/uuid.ts";
-import { logger } from "../logger.ts";
+import { isrcKey } from "../importLists/catalogueIds.ts";
 
 type MatchPolicy = {
   version: string;
@@ -39,43 +39,6 @@ export const MATCH_POLICY: MatchPolicy = Object.freeze({
 
 // Rip tools write Spotify or Deezer IDs into the MusicBrainz tags. Only a
 // UUID is a MusicBrainz recording ID.
-// How many release tracks and how many folder files resolve to each recording.
-export type IsrcRecordingCounts = { tracks: Map<string, number>; files: Map<string, number> };
-
-export function isrcRecordingCounts(
-  trackRecordingIds: ReadonlyArray<ReadonlyArray<unknown>>,
-  fileIsrcRecordingIds: ReadonlyArray<unknown>,
-): IsrcRecordingCounts {
-  const tracks = new Map<string, number>();
-  const files = new Map<string, number>();
-  for (const ids of trackRecordingIds) {
-    const distinct = new Set(ids.map(readRecordingMbid).filter((id): id is string => Boolean(id)));
-    for (const id of distinct) tracks.set(id, (tracks.get(id) ?? 0) + 1);
-  }
-  for (const value of fileIsrcRecordingIds) {
-    const id = readRecordingMbid(value);
-    if (id) files.set(id, (files.get(id) ?? 0) + 1);
-  }
-  return { tracks, files };
-}
-
-// An ISRC is unambiguous for a track when it resolves to that track's recording,
-// the recording is on the release once, and no other file of the folder
-// resolves to it. The release judge and the per-file validator share this.
-export function isIsrcUnambiguous(
-  counts: IsrcRecordingCounts,
-  isrcRecordingMbid: unknown,
-  trackRecordingIds: ReadonlyArray<unknown>,
-) {
-  const id = readRecordingMbid(isrcRecordingMbid);
-  if (!id) return false;
-  return (
-    trackRecordingIds.some((value) => readRecordingMbid(value) === id) &&
-    (counts.tracks.get(id) ?? 0) === 1 &&
-    (counts.files.get(id) ?? 0) === 1
-  );
-}
-
 export function readRecordingMbid(value: unknown) {
   const id = String(value || "")
     .trim()
@@ -84,13 +47,15 @@ export function readRecordingMbid(value: unknown) {
 }
 
 // Download sources tag files with the recording's ISRC. Only a 12-character
-// code counts, the same rule the catalogue lookup keys on.
+// code counts, the same rule the catalogue lookup keys on, so tags with an
+// empty or invalid entry first still name their recording.
 export function readIsrc(value: unknown) {
   const list: unknown[] = Array.isArray(value) ? value : [value];
-  const code = String(list[0] ?? "")
-    .replace(/[^a-z0-9]/gi, "")
-    .toUpperCase();
-  return code.length === 12 ? code : null;
+  for (const entry of list) {
+    const key = isrcKey(typeof entry === "string" ? entry : null);
+    if (key) return key.slice("isrc:".length);
+  }
+  return null;
 }
 
 type RecordingRequest = {
@@ -438,15 +403,12 @@ export function compareRecording(
   );
   if (artist != null && artist < policy.minArtistNonConflictSimilarity)
     contradictions.push("artist");
-  // The ISRC names the recording, so a different title or a pressing's
-  // length cannot contradict it. A length past the outer window still does:
-  // that is no longer a pressing of the requested recording. The narrowed
-  // windows some callers pass target title-matched files, not identified ones.
+  // The ISRC names the recording, so a different title or artist credit
+  // cannot contradict it. Length still can, under the same window as a
+  // recording ID.
   const effectiveContradictions = sameIsrc
     ? contradictions.filter(
-        (contradiction) =>
-          contradiction !== "title" &&
-          (contradiction !== "duration" || (gap != null && gap > MATCH_POLICY.maxDurationGapMs)),
+        (contradiction) => contradiction !== "title" && contradiction !== "artist",
       )
     : contradictions;
   const evidence = [];
@@ -688,46 +650,22 @@ export function verifyDownloadedRecording(
   request: RecordingRequest,
   observed: RecordingCandidate & { album?: string | null },
   policy: MatchPolicy = MATCH_POLICY,
-  folder: {
-    isrcRecordingMbids?: ReadonlyArray<unknown> | null;
-    isrc?: string | null;
-    // The pinned release's recording IDs when a single track downloads without
-    // an album import, which is the only other way to count a recording.
-    releaseRecordingIds?: ReadonlyArray<ReadonlyArray<unknown>> | null;
-  } = {},
 ) {
   const prepared = prepareRecordingRequest(request);
   const result = compareRecording(request, observed, policy, prepared);
   const sameAlbum = isSameAlbumTitle(request.albumName, observed.album);
   const requestIds = [request.recordingMbid, ...asNames(request.recordingMbidAliases)];
-  // Only a pinned release and its folder can tell whether the ISRC is
-  // unambiguous; without them the file is judged as before.
-  const releaseRecordingIds =
-    folder.releaseRecordingIds ??
-    (request.releaseTracks ?? []).map((track) => [
-      track.recordingMbid,
-      ...asNames(track.recordingMbidAliases),
-    ]);
-  const unambiguous =
-    folder.isrcRecordingMbids != null &&
-    isIsrcUnambiguous(
-      isrcRecordingCounts(releaseRecordingIds, folder.isrcRecordingMbids),
-      observed.isrcRecordingMbid,
-      requestIds,
-    );
-  // A recording that repeats on the release, or a folder without its counts,
-  // cannot lean on the ISRC alone: the title, artist and length decide as
-  // before.
-  if (!unambiguous) result.evidence = result.evidence.filter((entry) => entry !== "isrc");
+  const isrcRecordingId = readRecordingMbid(observed.isrcRecordingMbid);
+  const sameIsrc = Boolean(isrcRecordingId) && requestIds.includes(isrcRecordingId);
+  // A file placed at another track keeps its place unless its ISRC names this
+  // recording; the resolver only stamps codes that are unambiguous.
   if (
     sameAlbum &&
-    !unambiguous &&
+    !sameIsrc &&
     isSiblingTrackPosition(request, observed.trackNumber, observed.discNumber)
   ) {
     result.contradictions.push("sibling-track-index");
   }
-  // An unambiguous ISRC is not vetoed by the credited artist either.
-  if (unambiguous) result.contradictions = result.contradictions.filter((c) => c !== "artist");
   if (
     observed.fileNameTitle &&
     !result.evidence.includes("isrc") &&
@@ -763,29 +701,7 @@ export function verifyDownloadedRecording(
         isRequestedTrackPosition(request, observed.trackNumber, observed.discNumber))
   )
     decision = "matched";
-  logger.info("downloads", "Recording verification verdict", {
-    requested: {
-      trackNumber: request.trackNumber ?? null,
-      discNumber: request.discNumber ?? null,
-      title: request.title ?? null,
-      recordingMbid: requestIds.map(readRecordingMbid).find(Boolean) ?? null,
-    },
-    file: {
-      name: observed.filename ?? observed.path ?? null,
-      trackNumber: observed.trackNumber ?? null,
-      discNumber: observed.discNumber ?? null,
-      title: observed.title ?? null,
-      artists: observed.artists ?? null,
-      isrc: folder.isrc ?? null,
-      isrcRecordingMbid: readRecordingMbid(observed.isrcRecordingMbid),
-      recordingMbid: readRecordingMbid(observed.recordingMbid),
-    },
-    result: decision === "matched" ? "accepted" : "rejected",
-    decision,
-    contradictions: result.contradictions,
-    isrcUnambiguous: unambiguous,
-  });
-  return { decision, ...result, policyVersion: policy.version, isrcUnambiguous: unambiguous };
+  return { decision, ...result, policyVersion: policy.version };
 }
 
 // The comparable core of a title, without versions, guests, and promotion.

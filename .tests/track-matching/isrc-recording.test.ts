@@ -1,9 +1,7 @@
 import { test, vi } from "vite-plus/test";
 import assert from "node:assert/strict";
-import {
-  isrcLookupKey,
-  resolveListingFileIsrcs,
-} from "../../backend/services/trackMatching/isrcRecording.ts";
+import { resolveListingFileIsrcs } from "../../backend/services/trackMatching/isrcRecording.ts";
+import { isrcKey } from "../../backend/services/importLists/catalogueIds.ts";
 import { lookupIds } from "../../backend/services/providers/metadataProvider.ts";
 
 vi.mock("../../backend/services/providers/metadataProvider.ts", async (importOriginal) => ({
@@ -35,12 +33,12 @@ const file = (isrc: string | null, recordingMbid: string | null = null) => ({
   isrcRecordingMbid: null as string | null,
 });
 
-test("isrcLookupKey keeps the catalogue key rule", () => {
-  assert.equal(isrcLookupKey("gb-aye-06-01498"), "isrc:GBAYE0601498");
-  assert.equal(isrcLookupKey("XXABC2600001"), "isrc:XXABC2600001");
-  assert.equal(isrcLookupKey("short"), null);
-  assert.equal(isrcLookupKey(null), null);
-  assert.equal(isrcLookupKey(""), null);
+test("isrcKey keeps the catalogue key rule", () => {
+  assert.equal(isrcKey("gb-aye-06-01498"), "isrc:GBAYE0601498");
+  assert.equal(isrcKey("XXABC2600001"), "isrc:XXABC2600001");
+  assert.equal(isrcKey("short"), null);
+  assert.equal(isrcKey(null), null);
+  assert.equal(isrcKey(""), null);
 });
 
 test("resolveListingFileIsrcs stamps files whose ISRC names their own release track", async () => {
@@ -90,6 +88,17 @@ test("resolveListingFileIsrcs leaves files without identity, off the release, or
   assert.deepEqual(vi.mocked(lookupIds).mock.calls, [
     [["isrc:XXABC2699999", "isrc:XXABC2600003", "isrc:XXABC2600001", "isrc:XXABC2600002"]],
   ]);
+});
+
+test("resolveListingFileIsrcs does not stamp a recording the release lists twice", async () => {
+  vi.mocked(lookupIds).mockReset();
+  vi.mocked(lookupIds).mockResolvedValue(answer([["XXABC2600001", FIRST]]));
+  const files = [file("XXABC2600001"), file("XXABC2600002")];
+  const resolved = await resolveListingFileIsrcs(files, manifest([FIRST, FIRST]));
+  assert.deepEqual(
+    resolved.map((entry) => entry.isrcRecordingMbid),
+    [null, null],
+  );
 });
 
 test("resolveListingFileIsrcs keeps the current matching when the catalogue fails or has no recordings", async () => {

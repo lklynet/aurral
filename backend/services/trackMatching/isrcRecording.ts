@@ -6,22 +6,14 @@
 // file can pair with the release track holding that recording even when its
 // title or length reads differently.
 //
-// Resolution only ever adds identity: an unknown ISRC, a failed lookup, or
-// an ambiguous one leaves the file matching by title and length, exactly as
+// Resolution only ever adds identity: an unknown ISRC, a failed lookup, or an
+// ambiguous one leaves the file matching by title and length, exactly as
 // before.
 
 import { lookupIds } from "../providers/metadataProvider.ts";
+import { isrcKey } from "../importLists/catalogueIds.ts";
 import { logger } from "../logger.ts";
 import { readRecordingMbid } from "./nativeMatcher.ts";
-
-// An ISRC names a recording the way the catalogue lookup keys it, such as
-// `isrc:GBAYE0601498`. Only a 12-character code counts.
-export const isrcLookupKey = (isrc: string | null | undefined) => {
-  const code = String(isrc ?? "")
-    .replace(/[^a-z0-9]/gi, "")
-    .toUpperCase();
-  return code.length === 12 ? `isrc:${code}` : null;
-};
 
 type IsrcListingFile = {
   isrc?: string | null;
@@ -64,11 +56,12 @@ async function resolveKeys(keys: string[]): Promise<Map<string, { trackMbid: str
   }
 }
 
-// Resolves every file's ISRC against the release, stamping the recording on
-// each file whose ISRC names exactly one recording of the release that no
-// other file names. A file that already carries a recording ID needs no
-// lookup, and anything unresolved, off-release, or claimed twice keeps
-// matching by title and length.
+// Resolves every file's ISRC against the release, stamping the recording only
+// when all three conditions hold: the catalogue maps the ISRC to a recording,
+// that recording appears once on the pinned release, and no other file of the
+// folder resolves to it. A file that already carries a recording ID needs no
+// lookup, and anything unresolved, off-release, repeated, or claimed twice
+// keeps matching by title and length.
 export async function resolveListingFileIsrcs<
   File extends IsrcListingFile,
   Track extends IsrcManifestTrack,
@@ -77,14 +70,17 @@ export async function resolveListingFileIsrcs<
   manifest: { tracks?: Track[] | null } | null | undefined,
 ): Promise<ResolvedIsrcFile<File>[]> {
   const resolved = files.map((file) => ({ ...file, isrcRecordingMbid: null as string | null }));
-  const releaseRecordings = new Set(
-    (manifest?.tracks ?? []).flatMap((track) => trackRecordingIds(track)),
-  );
+  const releaseRecordings = new Map<string, number>();
+  for (const track of manifest?.tracks ?? []) {
+    for (const id of new Set(trackRecordingIds(track))) {
+      releaseRecordings.set(id, (releaseRecordings.get(id) ?? 0) + 1);
+    }
+  }
   if (!releaseRecordings.size) return resolved;
   const pending = new Map<string, ResolvedIsrcFile<File>[]>();
   for (const file of resolved) {
     if (file.recordingMbid || file.isrcRecordingMbid) continue;
-    const key = isrcLookupKey(file.isrc);
+    const key = isrcKey(file.isrc);
     if (!key) continue;
     const group = pending.get(key) ?? [];
     group.push(file);
@@ -96,7 +92,7 @@ export async function resolveListingFileIsrcs<
   const byRecording = new Map<string, ResolvedIsrcFile<File>[]>();
   for (const [key, group] of pending) {
     const recording = readRecordingMbid(found.get(key)?.trackMbid);
-    if (!recording || !releaseRecordings.has(recording)) continue;
+    if (!recording || releaseRecordings.get(recording) !== 1) continue;
     const claimed = byRecording.get(recording) ?? [];
     claimed.push(...group);
     byRecording.set(recording, claimed);

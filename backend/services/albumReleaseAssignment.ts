@@ -80,7 +80,6 @@ export async function assignDownloadedAlbumFiles({
         release: manifest,
         albumImport: true,
         isrcRecordingMbid: files[pair.fileIndex]?.isrcRecordingMbid ?? null,
-        folderIsrcRecordingMbids: files.map((file) => file.isrcRecordingMbid ?? null),
       },
     });
     if (validation.valid) {
