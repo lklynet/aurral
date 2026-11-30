@@ -2377,9 +2377,8 @@ export function getLibraryTrackPage({
   perAlbum?: boolean;
 } = {}): LibraryCollection & { songs?: LibraryAlbumSong[] } {
   const sourceFilter = normalizeSource(source);
-  const media = pageMediaExists(perAlbum ? "songs" : "tracks", sourceFilter, availableOnly);
-  const conditions = [media.sql];
-  const parameters = [...media.parameters];
+  const conditions: string[] = [];
+  const parameters: unknown[] = [];
   const fields = [
     "track.title",
     "track.artist_name",
@@ -2448,9 +2447,10 @@ export function getLibraryTrackPage({
     !(artistId !== null && artistId !== undefined && String(artistId).trim()) &&
     !(albumId !== null && albumId !== undefined && String(albumId).trim())
   ) {
+    const media = pageMediaExists("tracks", sourceFilter, availableOnly);
     const ids = getRandomTrackIds({
-      conditions,
-      parameters,
+      conditions: [media.sql, ...conditions],
+      parameters: [...media.parameters, ...parameters],
       limit: boundedLimit,
       offset: pageOffset(offset),
     });
@@ -2459,6 +2459,11 @@ export function getLibraryTrackPage({
     library.tracks = ids.map((id) => tracksById.get(id)).filter((track) => track !== undefined);
     return library;
   }
+  const media = pageMediaExists(
+    perAlbum || random ? "songs" : "tracks",
+    sourceFilter,
+    availableOnly,
+  );
   const playRanking = rankByPlaysFor === null ? [] : [rankByPlaysFor];
   const orderBy = random
     ? "random()"
@@ -2472,12 +2477,12 @@ export function getLibraryTrackPage({
      JOIN library_album_tracks AS album_track ON album_track.track_id = track.id
      JOIN library_albums AS album ON album.id = album_track.album_id
      JOIN library_artists AS artist ON artist.id = album.artist_id
-     WHERE ${conditions.join(" AND ")}
+     WHERE ${[media.sql, ...conditions].join(" AND ")}
      GROUP BY track.id${perAlbum ? ", album.id" : ""}
      ORDER BY ${orderBy}
      LIMIT ? OFFSET ?`,
     )
-    .all(...parameters, ...playRanking, boundedLimit, pageOffset(offset));
+    .all(...media.parameters, ...parameters, ...playRanking, boundedLimit, pageOffset(offset));
   const ids = [...new Set(songs.map((song) => song.id))];
   const library = getLibraryForTrackIds({ source: sourceFilter, availableOnly, ids, albumId });
   const tracksById = new Map(library.tracks.map((track) => [track.id, track]));
