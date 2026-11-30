@@ -179,12 +179,6 @@ const selectActiveUpgradeByPathStmt = db.prepare<[string, string], DownloadJobsR
    ORDER BY u.created_at ASC, u.rowid ASC
    LIMIT 1`,
 );
-const selectActiveUpgradeForJobStmt = db.prepare<[string], Pick<DownloadJobsRow, "id">>(
-  `SELECT id FROM ${JOBS_TABLE}
-   WHERE upgrade_for_job_id = ?
-     AND status IN ('pending', 'downloading', 'blocked')
-   LIMIT 1`,
-);
 const selectUpgradesForJobStmt = db.prepare<[string], DownloadJobsRow>(
   `SELECT * FROM ${JOBS_TABLE}
    WHERE upgrade_for_job_id = ?
@@ -212,11 +206,71 @@ const selectByPlaylistIdStmt = db.prepare<[string, string], DownloadJobsRow>(
 const selectByStatusStmt = db.prepare<[string], DownloadJobsRow>(
   `SELECT * FROM ${JOBS_TABLE} WHERE status = ? ORDER BY created_at ASC, rowid ASC`,
 );
-const selectPendingForWorkerStmt = db.prepare<[], DownloadJobsRow>(
-  `SELECT * FROM ${JOBS_TABLE}
-   WHERE status = 'pending' AND manual_replacement_search = 0
-   ORDER BY created_at ASC, rowid ASC`,
-);
+const NEXT_PENDING_RANK_SQL = `
+  COALESCE((
+    SELECT MAX(rank) FROM (
+      SELECT MAX(queue_rank) AS rank FROM ${JOBS_TABLE}
+        WHERE status = 'pending' AND manual_replacement_search = 0 AND retry_cycle = 0
+      UNION ALL
+      SELECT MAX(queue_rank) AS rank FROM ${JOBS_TABLE}
+        WHERE status = 'pending' AND manual_replacement_search = 0 AND retry_cycle = 1
+    )
+  ), 0) + 1
+`;
+const selectMinPendingRankStmt = db.prepare<[], { minRank: number | null }>(`
+  SELECT MIN(rank) AS minRank FROM (
+    SELECT MIN(queue_rank) AS rank FROM ${JOBS_TABLE}
+      WHERE status = 'pending' AND manual_replacement_search = 0 AND retry_cycle = 0
+    UNION ALL
+    SELECT MIN(queue_rank) AS rank FROM ${JOBS_TABLE}
+      WHERE status = 'pending' AND manual_replacement_search = 0 AND retry_cycle = 1
+  )
+`);
+const pushPendingToBackStmt = db.prepare<[number, string]>(`
+  UPDATE ${JOBS_TABLE}
+  SET retry_cycle = ?, queue_rank = (${NEXT_PENDING_RANK_SQL})
+  WHERE id = ?
+`);
+const setQueueOrderStmt = db.prepare<[number, number, string]>(`
+  UPDATE ${JOBS_TABLE}
+  SET retry_cycle = ?, queue_rank = ?
+  WHERE id = ?
+`);
+const selectPendingLimitStmt = db.prepare<[number], DownloadJobsRow>(`
+  SELECT * FROM ${JOBS_TABLE} INDEXED BY idx_download_jobs_pending_queue
+  WHERE status = 'pending' AND manual_replacement_search = 0
+  ORDER BY retry_cycle ASC, queue_rank ASC, created_at ASC, rowid ASC
+  LIMIT ?
+`);
+const selectPendingByTierStmt = db.prepare<[number], DownloadJobsRow>(`
+  SELECT * FROM ${JOBS_TABLE}
+  WHERE status = 'pending' AND manual_replacement_search = 0 AND retry_cycle = ?
+  ORDER BY queue_rank ASC, created_at ASC, rowid ASC
+`);
+const hasOtherPendingOwnerStmt = db.prepare<[number, string, number, string]>(`
+  SELECT 1 FROM (
+    SELECT 1 FROM ${JOBS_TABLE}
+    WHERE status = 'pending' AND manual_replacement_search = 0 AND retry_cycle = ?
+      AND owner_type < ?
+    UNION ALL
+    SELECT 1 FROM ${JOBS_TABLE}
+    WHERE status = 'pending' AND manual_replacement_search = 0 AND retry_cycle = ?
+      AND owner_type > ?
+  )
+  LIMIT 1
+`);
+const selectPendingOtherOwnerStmt = db.prepare<[number, string], DownloadJobsRow>(`
+  SELECT * FROM ${JOBS_TABLE}
+  WHERE status = 'pending' AND manual_replacement_search = 0 AND retry_cycle = ?
+    AND owner_type != ?
+  ORDER BY queue_rank ASC, created_at ASC, rowid ASC
+`);
+const selectPendingByOwnerStmt = db.prepare<[number, string], DownloadJobsRow>(`
+  SELECT * FROM ${JOBS_TABLE}
+  WHERE status = 'pending' AND manual_replacement_search = 0 AND retry_cycle = ?
+    AND owner_type = ?
+  ORDER BY queue_rank ASC, created_at ASC, rowid ASC
+`);
 const failUnreadableJobsStmt = db.prepare(`
   UPDATE ${JOBS_TABLE} SET status = 'failed', final_path = NULL
   WHERE (status = 'done' AND coalesce(final_path, '') = '')
@@ -370,7 +424,7 @@ function rowToJob(row: DownloadJobsRow) {
     qualityUpgradeCheckedAt: row.quality_upgrade_checked_at ?? null,
     upgradeForJobId: row.upgrade_for_job_id || null,
     manualReplacementSearch: row.manual_replacement_search === 1,
-    retryCycle: false,
+    retryCycle: row.status === "pending" && row.retry_cycle === 1,
   };
   return Object.assign(job, storedJobState(row));
 }
@@ -449,9 +503,11 @@ const insertStmt = db.prepare(`
     reused_library_file,
     started_by_playlist,
     cause,
-    cause_playlist_id
+    cause_playlist_id,
+    queue_rank,
+    retry_cycle
   )
-  VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+  VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, CASE WHEN ? = 1 THEN (${NEXT_PENDING_RANK_SQL}) ELSE 0 END, 0)
 `);
 
 const updateStmt = db.prepare(`
@@ -487,7 +543,9 @@ const updateStmt = db.prepare(`
       manual_replacement_search = ?,
       reused_library_file = ?,
       cause = ?,
-      cause_playlist_id = ?
+      cause_playlist_id = ?,
+      retry_cycle = CASE WHEN ? = 1 THEN retry_cycle ELSE 0 END,
+      queue_rank = CASE WHEN ? = 1 THEN queue_rank ELSE 0 END
   WHERE id = ?
 `);
 
@@ -730,10 +788,6 @@ export const downloadCause = (
 export class DownloadTracker {
   declare enqueuePipeline: (payload: PipelinePayload) => unknown;
   declare slskdDispatched: Set<string>;
-  declare retryCycleIds: Set<string>;
-  declare priorityOrder: Map<string, number>;
-  declare nextFrontOrder: number;
-  declare nextBackOrder: number;
   declare pendingWorkListener: (() => unknown) | null;
   declare pendingWorkAnnounced: boolean;
 
@@ -742,10 +796,6 @@ export class DownloadTracker {
   }: { enqueuePipeline?: (payload: PipelinePayload) => unknown } = {}) {
     this.enqueuePipeline = enqueuePipeline;
     this.slskdDispatched = new Set();
-    this.retryCycleIds = new Set();
-    this.priorityOrder = new Map();
-    this.nextFrontOrder = 0;
-    this.nextBackOrder = 0;
     this.pendingWorkListener = isDownloadOwnerProcess()
       ? null
       : () => requestDownloadOwner("startIfPending", []);
@@ -754,23 +804,11 @@ export class DownloadTracker {
   }
 
   _toJob(row: DownloadJobsRow): DownloadJob {
-    const job: DownloadJob = rowToJob(row);
-    if (job.status === "pending" && this.retryCycleIds.has(job.id)) job.retryCycle = true;
-    return job;
+    return rowToJob(row);
   }
 
   _toJobs(rows: DownloadJobsRow[]): DownloadJob[] {
-    return rows.map((row) => this._toJob(row));
-  }
-
-  _clearPendingHint(id: string) {
-    this.retryCycleIds.delete(id);
-    this.priorityOrder.delete(id);
-  }
-
-  _nextBackOrder() {
-    this.nextBackOrder = Math.max(this.nextBackOrder, Date.now()) + 1;
-    return this.nextBackOrder;
+    return rows.map((row) => rowToJob(row));
   }
 
   onPendingWork(listener: (() => unknown) | null) {
@@ -794,24 +832,13 @@ export class DownloadTracker {
 
   reconcileCommittedJobs(redirects: JobRedirect[] = []) {
     const trackedIds = [
-      ...new Set([
-        ...this.slskdDispatched,
-        ...this.retryCycleIds,
-        ...this.priorityOrder.keys(),
-        ...redirects.map((entry) => entry.toJobId),
-      ]),
+      ...new Set([...this.slskdDispatched, ...redirects.map((entry) => entry.toJobId)]),
     ];
     const existing = trackedIds.length
       ? new Set(selectExistingIdsStmt.all(JSON.stringify(trackedIds)).map((row) => row.id!))
       : new Set<string>();
     for (const id of [...this.slskdDispatched]) {
       if (!existing.has(id)) this.slskdDispatched.delete(id);
-    }
-    for (const id of [...this.retryCycleIds]) {
-      if (!existing.has(id)) this.retryCycleIds.delete(id);
-    }
-    for (const id of [...this.priorityOrder.keys()]) {
-      if (!existing.has(id)) this.priorityOrder.delete(id);
     }
     for (const { fromJobId, toJobId, dispatched } of redirects) {
       this.slskdDispatched.delete(fromJobId);
@@ -1354,6 +1381,7 @@ export class DownloadTracker {
       job.startedByPlaylist ?? null,
       job.cause?.kind ?? null,
       job.cause?.playlistId ?? null,
+      job.status === "pending" && !job.manualReplacementSearch ? 1 : 0,
     );
   }
 
@@ -1363,6 +1391,7 @@ export class DownloadTracker {
   }
 
   _store(job: DownloadJob) {
+    const keepQueueOrder = job.status === "pending" && !job.manualReplacementSearch ? 1 : 0;
     updateStmt.run(
       job.status,
       job.stagingPath ?? null,
@@ -1396,6 +1425,8 @@ export class DownloadTracker {
       job.reusedLibraryFile ? 1 : 0,
       job.cause?.kind ?? null,
       job.cause?.playlistId ?? null,
+      keepQueueOrder,
+      keepQueueOrder,
       job.id,
     );
     if (ENDED_STATUSES.has(job.status)) this._dropHeldForReview(job);
@@ -1456,8 +1487,6 @@ export class DownloadTracker {
     };
     this._insert(job);
     if (job.status !== "pending") return id;
-    this.retryCycleIds.delete(id);
-    this.priorityOrder.set(id, this._nextBackOrder());
     this._announcePendingWork();
     return id;
   }
@@ -1516,11 +1545,14 @@ export class DownloadTracker {
   }
 
   queueFirst(ids: string[]) {
-    for (let index = ids.length - 1; index >= 0; index -= 1) {
-      const id = ids[index]!;
-      this.retryCycleIds.delete(id);
-      this.priorityOrder.set(id, --this.nextFrontOrder);
-    }
+    if (ids.length === 0) return;
+    db.transaction(() => {
+      let rank = selectMinPendingRankStmt.get()?.minRank ?? 0;
+      for (let index = ids.length - 1; index >= 0; index -= 1) {
+        rank -= 1;
+        setQueueOrderStmt.run(0, rank, ids[index]!);
+      }
+    })();
   }
 
   addReplacementSearchJob(sourceJob: DownloadJob | null | undefined) {
@@ -1534,7 +1566,6 @@ export class DownloadTracker {
     const job = this.getJob(id!)!;
     job.upgradeForJobId = sourceJob.id;
     job.manualReplacementSearch = true;
-    this._clearPendingHint(job.id);
     this._update(job);
     return id;
   }
@@ -1698,26 +1729,8 @@ export class DownloadTracker {
     discardReviewFiles([job]);
     cancelDownloadJob(id);
     this.clearSlskdPipelineState(id);
-    this._clearPendingHint(id);
     deleteStmt.run(id);
     return true;
-  }
-
-  _orderedPending() {
-    const jobs = this._toJobs(selectPendingForWorkerStmt.all());
-    const fresh: DownloadJob[] = [];
-    const retry: DownloadJob[] = [];
-    for (const job of jobs) {
-      if (job.retryCycle) retry.push(job);
-      else fresh.push(job);
-    }
-    const byOrder = (a: DownloadJob, b: DownloadJob) =>
-      (this.priorityOrder.get(a.id) ?? a.createdAt) - (this.priorityOrder.get(b.id) ?? b.createdAt);
-    if (this.priorityOrder.size > 0) {
-      fresh.sort(byOrder);
-      retry.sort(byOrder);
-    }
-    return { fresh, retry };
   }
 
   getNextPending(lastPlaylistType: string | null = null) {
@@ -1733,43 +1746,58 @@ export class DownloadTracker {
     lastPlaylistType: string | null = null,
   ) {
     const accepts = typeof predicate === "function" ? predicate : () => true;
-    const canProcess = (job: DownloadJob) =>
-      job.status === "pending" &&
-      !this._shouldSkipForWorker(job) &&
-      isPipelinePayloadActive({
-        jobId: job.id,
-        playlistId: job.playlistId || job.playlistType,
-        playlistGeneration: job.playlistGeneration,
-      }) &&
-      accepts(job);
-    const { fresh, retry } = this._orderedPending();
-    const pick = (queue: DownloadJob[]) => {
-      let fallback: DownloadJob | null = null;
-      for (const job of queue) {
-        if (!canProcess(job)) continue;
-        if (lastPlaylistType && String(job.playlistType || "") === String(lastPlaylistType || "")) {
-          fallback ??= job;
+    const owner = lastPlaylistType ? String(lastPlaylistType) : "";
+    const pickFirst = (rows: IterableIterator<DownloadJobsRow>) => {
+      for (const row of rows) {
+        if (
+          !row.id ||
+          this.slskdDispatched.has(row.id) ||
+          row.slskd_batch_id ||
+          row.slskd_search_id
+        ) {
           continue;
         }
-        return job;
+        const job = rowToJob(row);
+        if (
+          isPipelinePayloadActive({
+            jobId: job.id,
+            playlistId: job.playlistId || job.playlistType,
+            playlistGeneration: job.playlistGeneration,
+          }) &&
+          accepts(job)
+        ) {
+          return job;
+        }
       }
-      return fallback;
+      return null;
     };
-    return pick(fresh) ?? pick(retry);
+    for (const retryCycle of [0, 1]) {
+      if (owner) {
+        if (hasOtherPendingOwnerStmt.get(retryCycle, owner, retryCycle, owner)) {
+          const other = pickFirst(selectPendingOtherOwnerStmt.iterate(retryCycle, owner));
+          if (other) return other;
+        }
+        const same = pickFirst(selectPendingByOwnerStmt.iterate(retryCycle, owner));
+        if (same) return same;
+      } else {
+        const match = pickFirst(selectPendingByTierStmt.iterate(retryCycle));
+        if (match) return match;
+      }
+    }
+    return null;
   }
 
   peekPending(limit = 10) {
     const max =
       Number.isFinite(Number(limit)) && Number(limit) > 0 ? Math.floor(Number(limit)) : 10;
-    const { fresh, retry } = this._orderedPending();
-    return [...fresh, ...retry].slice(0, max);
+    return selectPendingLimitStmt.all(max).map(rowToJob);
   }
 
   setDownloading(id: string, stagingPath: string | null = null) {
     const job = this.getJob(id);
     if (!job || this._isCancelledAlbumJob(job)) return false;
-    this._clearPendingHint(id);
     job.status = "downloading";
+    job.retryCycle = false;
     job.startedAt = Date.now();
     if (stagingPath) {
       job.stagingPath = stagingPath;
@@ -1795,10 +1823,11 @@ export class DownloadTracker {
     job.retryCycle = asRetryCycle;
     job.error = typeof error === "string" ? error : (error && error.message) || null;
     if (options.cause) job.cause = options.cause;
-    this._update(job);
-    if (asRetryCycle) this.retryCycleIds.add(id);
-    else this.retryCycleIds.delete(id);
-    this.priorityOrder.set(id, this._nextBackOrder());
+    db.transaction(() => {
+      this._store(job);
+      pushPendingToBackStmt.run(asRetryCycle ? 1 : 0, id);
+    })();
+    recordAlbumTrackState(job);
     this._announcePendingWork();
     return true;
   }
@@ -1811,12 +1840,14 @@ export class DownloadTracker {
     const job = this.getJob(id);
     if (!job || job.status !== "pending" || this._isCancelledAlbumJob(job)) return false;
     const keepRetryTier = options?.keepRetryTier === true;
-    const moveToRetryTier = keepRetryTier && this.retryCycleIds.has(id);
+    const moveToRetryTier = keepRetryTier && job.retryCycle === true;
+    job.retryCycle = moveToRetryTier;
     job.error = typeof error === "string" ? error : (error && error.message) || null;
-    this._update(job);
-    if (moveToRetryTier) this.retryCycleIds.add(id);
-    else this.retryCycleIds.delete(id);
-    this.priorityOrder.set(id, this._nextBackOrder());
+    db.transaction(() => {
+      this._store(job);
+      pushPendingToBackStmt.run(moveToRetryTier ? 1 : 0, id);
+    })();
+    recordAlbumTrackState(job);
     return true;
   }
 
@@ -1842,7 +1873,6 @@ export class DownloadTracker {
       return false;
     }
     this.clearSlskdPipelineState(id, { clearDownloadMetadata: false });
-    this._clearPendingHint(id);
     job.status = "cancelled";
     job.retryCycle = false;
     job.startedAt = null;
@@ -1862,7 +1892,6 @@ export class DownloadTracker {
     const job = this.getJob(id);
     if (!job || this._isCancelledAlbumJob(job)) return false;
     this.clearSlskdPipelineState(id, { clearDownloadMetadata: false });
-    this._clearPendingHint(id);
     job.status = "done";
     job.retryCycle = false;
     job.error = null;
@@ -1885,7 +1914,6 @@ export class DownloadTracker {
   setSaved(id: string) {
     const job = this.getJob(id);
     if (!job || job.status !== "pending") return false;
-    this._clearPendingHint(id);
     job.status = "saved";
     this._update(job);
     return true;
@@ -1895,7 +1923,6 @@ export class DownloadTracker {
     const job = this.getJob(id);
     if (!job || this._isCancelledAlbumJob(job)) return false;
     this.clearSlskdPipelineState(id, { clearDownloadMetadata: false });
-    this._clearPendingHint(id);
     job.status = "failed";
     job.retryCycle = false;
     job.completedAt = Date.now();
@@ -1909,7 +1936,6 @@ export class DownloadTracker {
     const job = this.getJob(id);
     if (!job || this._isCancelledAlbumJob(job)) return false;
     this.clearSlskdPipelineState(id, { clearDownloadMetadata: false });
-    this._clearPendingHint(id);
     job.status = "blocked";
     job.retryCycle = false;
     job.completedAt = Date.now();
@@ -1976,8 +2002,11 @@ export class DownloadTracker {
         job.status = "pending";
         job.startedAt = null;
         job.stagingPath = null;
-        this._update(job);
-        this.priorityOrder.set(job.id, this._nextBackOrder());
+        db.transaction(() => {
+          this._store(job);
+          pushPendingToBackStmt.run(0, job.id);
+        })();
+        recordAlbumTrackState(job);
         count++;
       }
     }
@@ -2092,14 +2121,13 @@ export class DownloadTracker {
     deleteJobRows(ids);
     for (const id of ids) {
       this.slskdDispatched.delete(id);
-      this._clearPendingHint(id);
     }
     return ids.length;
   }
 
   clearCompleted() {
     const candidates = this._toJobs(selectCompletedToClearStmt.all()).filter(
-      (job) => !(job.status === "done" && selectActiveUpgradeForJobStmt.get(job.id)),
+      (job) => !(job.status === "done" && this.findActiveUpgradeJob(job)),
     );
     return this._deleteJobs(candidates);
   }
@@ -2120,10 +2148,6 @@ export class DownloadTracker {
     const jobs = this.getAll();
     discardReviewFiles(jobs);
     this.slskdDispatched.clear();
-    this.retryCycleIds.clear();
-    this.priorityOrder.clear();
-    this.nextFrontOrder = 0;
-    this.nextBackOrder = 0;
     deleteAllStmt.run();
     return jobs.length;
   }

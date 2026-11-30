@@ -158,7 +158,8 @@ export const albumMetadataStmt = db.prepare<
 >("SELECT id, metadata_json FROM library_albums WHERE id IN (SELECT value FROM json_each(?))");
 const albumCreditsStmt = db.prepare<[string], LibraryAlbumCreditsRow>(
   `SELECT album_id, artist_mbid FROM library_album_credits
-   WHERE album_id IN (SELECT value FROM json_each(?))`,
+   WHERE album_id IN (SELECT value FROM json_each(?))
+   ORDER BY album_id, artist_mbid`,
 );
 
 export const metadataByIds = (

@@ -691,7 +691,15 @@ const finishAlbumDeletesThatKeptSharedSongs: Migration = (db) => {
   db.prepare("DELETE FROM settings WHERE key = 'librarySearchIndexVersion'").run();
 };
 
-const dropMetadataCallsAndIndexDownloads: Migration = (db) =>
+const dropMetadataCallsAndIndexDownloads: Migration = (db) => {
+  const hasColumn = db.prepare<[string]>(
+    "SELECT 1 FROM pragma_table_info('download_jobs') WHERE name = ?",
+  );
+  for (const column of ["queue_rank", "retry_cycle"]) {
+    if (!hasColumn.get(column)) {
+      db.exec(`ALTER TABLE download_jobs ADD COLUMN ${column} INTEGER NOT NULL DEFAULT 0`);
+    }
+  }
   db.exec(`
     DROP TABLE IF EXISTS metadata_calls;
     CREATE INDEX IF NOT EXISTS idx_download_jobs_owner_type_status
@@ -702,7 +710,14 @@ const dropMetadataCallsAndIndexDownloads: Migration = (db) =>
       ON download_jobs(upgrade_for_job_id) WHERE upgrade_for_job_id IS NOT NULL;
     CREATE INDEX IF NOT EXISTS idx_download_jobs_album_mbid
       ON download_jobs(album_mbid) WHERE album_mbid IS NOT NULL;
+    CREATE INDEX IF NOT EXISTS idx_download_jobs_pending_queue
+      ON download_jobs(retry_cycle, queue_rank, created_at)
+      WHERE status = 'pending' AND manual_replacement_search = 0;
+    CREATE INDEX IF NOT EXISTS idx_download_jobs_pending_owner_queue
+      ON download_jobs(retry_cycle, owner_type, queue_rank, created_at)
+      WHERE status = 'pending' AND manual_replacement_search = 0;
   `);
+};
 
 export const migrations: Migration[] = [
   createAurral3Schema,

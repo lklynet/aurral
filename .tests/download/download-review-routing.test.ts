@@ -637,6 +637,10 @@ test("upgrade duration mismatches remain available for review", async () => {
   assert.equal(result, true);
   assert.equal(downloadTracker.getJob(upgradeJobId)?.status, "blocked");
   assert.equal(downloadTracker.getJob(upgradeJobId)?.stagingPath, candidatePath);
+  const blockedHistory = dbOps
+    .getAurralHistory({ limit: 10 })
+    .find((entry) => entry.metadata?.jobId === upgradeJobId && entry.status === "blocked");
+  assert.equal(blockedHistory?.metadata?.sourceFilename, path.basename(candidatePath));
   await access(candidatePath);
 });
 

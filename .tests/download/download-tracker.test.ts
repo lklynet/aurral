@@ -1581,9 +1581,12 @@ test("an upgrade for a file blocks another upgrade from a job that shares the fi
   assert.equal(tracker.findActiveUpgradeJob(tracker.getJob(imported))?.id, upgrade);
   tracker.reconcileCommittedJobs();
   assert.equal(tracker.findActiveUpgradeJob(tracker.getJob(imported))?.id, upgrade);
+  assert.equal(tracker.clearCompleted(), 0);
+  assert.ok(tracker.getJob(original));
+  assert.ok(tracker.getJob(imported));
 });
 
-test("newly added pending jobs queue behind a deferred job instead of cutting ahead", () => {
+test("newly added pending jobs queue behind a deferred job across connections", () => {
   const tracker = new DownloadTracker();
   const first = createTrackedJob(tracker, { artistName: "Artist", trackName: "First" }, "library");
   const second = createTrackedJob(
@@ -1597,8 +1600,27 @@ test("newly added pending jobs queue behind a deferred job instead of cutting ah
   const third = createTrackedJob(tracker, { artistName: "Artist", trackName: "Third" }, "library");
   assert.ok(third);
 
-  assert.deepEqual(
-    tracker.peekPending(10).map((job) => job.id),
-    [second, first, third],
-  );
+  const otherDb = new Database(db.name);
+  try {
+    const fourth = "cross-conn-job";
+    const sameTime = tracker.getJob(first)!.createdAt;
+    otherDb
+      .prepare(
+        `INSERT INTO download_jobs (
+          id, artist_name, track_name, owner_id, owner_type, status, created_at, queue_rank, retry_cycle
+        ) VALUES (
+          ?, 'Artist', 'Fourth', 'library', 'library', 'pending', ?,
+          COALESCE((SELECT MAX(queue_rank) FROM download_jobs WHERE status = 'pending' AND manual_replacement_search = 0), 0) + 1,
+          0
+        )`,
+      )
+      .run(fourth, sameTime);
+
+    assert.deepEqual(
+      tracker.peekPending(10).map((job) => job.id),
+      [second, first, third, fourth],
+    );
+  } finally {
+    otherDb.close();
+  }
 });

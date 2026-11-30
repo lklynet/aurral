@@ -126,6 +126,8 @@ export interface DownloadJobsRow {
   started_by_playlist: string | null;
   cause: string | null;
   cause_playlist_id: string | null;
+  queue_rank: number;
+  retry_cycle: number;
 }
 
 export interface DownloadJobsRevisionRow {
