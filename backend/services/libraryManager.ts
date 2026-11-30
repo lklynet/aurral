@@ -32,6 +32,7 @@ import {
 import {
   buildIdentityKey,
   chooseLibraryAlbumEdition,
+  getLibraryMediaFile,
   linkLibraryAlbumTrack,
   markLibraryMediaFilesUnavailable,
   removeLibraryAlbumTracksWithoutAvailableMedia,
@@ -497,9 +498,15 @@ const trackAlbumOwnerNames = (library: LibraryCollection, track: LibraryTrackRec
     .map((album) => library.artists.find((artist) => artist.id === album.artistId)?.name)
     .filter((name): name is string => Boolean(name));
 
+const isLibraryFile = (filePath: string) =>
+  ["aurral", "readonly"].some((source) => getLibraryMediaFile({ source, path: filePath }));
+
+// A done job describes one file, so a name or ID match never takes a job whose
+// file the Library still has somewhere else.
 async function removeLibraryDownloadJobs(
   library: LibraryCollection,
   tracks: LibraryTrackRecord[],
+  filePaths: string[],
   { albumMbids = [] }: { albumMbids?: (string | null)[] } = {},
 ) {
   const normalize = (value: unknown) =>
@@ -515,10 +522,16 @@ async function removeLibraryDownloadJobs(
   }));
   const albumKeys = new Set([albumMbids].flat().map(normalize).filter(Boolean));
   const albumKey = albumKeys.size > 0;
+  const removedFiles = new Set(filePaths.map((filePath) => path.resolve(filePath)));
   const jobs = downloadTracker.getAll();
   const removedJobIds = new Set<string | null | undefined>();
   for (const job of jobs) {
     if (job.playlistType !== "library") continue;
+    const filePath = job.status === "done" ? path.resolve(job.finalPath) : null;
+    if (filePath && removedFiles.has(filePath)) {
+      removedJobIds.add(job.id);
+      continue;
+    }
     const jobTrackMbid = normalize(job.trackMbid);
     const belongsElsewhere =
       albumKey && normalize(job.albumMbid) && !albumKeys.has(normalize(job.albumMbid));
@@ -531,7 +544,7 @@ async function removeLibraryDownloadJobs(
             normalize(job.trackName) === track.title,
       );
     const matchesAlbum = albumKey && albumKeys.has(normalize(job.albumMbid));
-    if (matchesTrack || matchesAlbum) {
+    if ((matchesTrack || matchesAlbum) && !(filePath && isLibraryFile(filePath))) {
       removedJobIds.add(job.id);
     }
   }
@@ -1970,9 +1983,12 @@ export class LibraryManager {
     deleteFiles: boolean,
   ) {
     const tracks = library.tracks.filter((track) => album.trackIds.includes(track.id));
+    const filePaths = tracks.flatMap((track) =>
+      track.files.filter((file) => file.source === "aurral" && file.path).map((file) => file.path),
+    );
     let committedPaths;
     try {
-      committedPaths = await removeLibraryDownloadJobs(library, tracks, {
+      committedPaths = await removeLibraryDownloadJobs(library, tracks, filePaths, {
         albumMbids: albumJobKeys(album),
       });
     } catch (error) {
@@ -1987,16 +2003,7 @@ export class LibraryManager {
         code: "download_cancellation_failed",
       };
     }
-    const paths = [
-      ...new Set([
-        ...tracks.flatMap((track) =>
-          track.files
-            .filter((file) => file.source === "aurral" && file.path)
-            .map((file) => file.path),
-        ),
-        ...committedPaths,
-      ]),
-    ];
+    const paths = [...new Set([...filePaths, ...committedPaths])];
     if (deleteFiles) {
       const error = await deleteAurralLibraryFiles(paths);
       if (error) {
@@ -2455,11 +2462,13 @@ export class LibraryManager {
       const track = library.tracks.find((entry) => String(entry.id) === String(id));
       if (!track) return { success: false, code: "not_found", error: "Track not found" };
 
-      const aurralFiles = track.files.filter((file) => file.source === "aurral" && file.path);
-      if (aurralFiles.length > 0) {
+      const filePaths = track.files
+        .filter((file) => file.source === "aurral" && file.path)
+        .map((file) => file.path);
+      if (filePaths.length > 0) {
         let committedPaths;
         try {
-          committedPaths = await removeLibraryDownloadJobs(library, [track]);
+          committedPaths = await removeLibraryDownloadJobs(library, [track], filePaths);
         } catch (error) {
           const failure = asAppError(error);
           logger.error(
@@ -2472,7 +2481,7 @@ export class LibraryManager {
             error: failure?.message,
           };
         }
-        const paths = [...new Set([...aurralFiles.map((file) => file.path), ...committedPaths])];
+        const paths = [...new Set([...filePaths, ...committedPaths])];
         try {
           const error = await deleteAurralLibraryFiles(paths);
           if (error) {
