@@ -232,7 +232,7 @@ describe("album and artist card links", () => {
     },
     {
       name: "a tag search artist",
-      artist: { id: "a-rh", type: "Person" },
+      artist: { id: "a-rh", type: "artist" },
       to: "/artist/a-rh",
     },
   ])("$name opens $to", ({ artist, to }) => {
