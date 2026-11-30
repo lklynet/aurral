@@ -1,6 +1,7 @@
 import { createHash, randomUUID } from "node:crypto";
 import fs from "node:fs/promises";
 import path from "node:path";
+import { isDeepStrictEqual } from "node:util";
 import * as v from "valibot";
 import { dbOps } from "../db/helpers/settings.ts";
 import { http } from "../../lib/http.ts";
@@ -146,19 +147,36 @@ function bencodeDecode(buffer: Buffer, start = 0): [unknown, number] {
   return [buffer.slice(colon + 1, colon + 1 + length), colon + 1 + length];
 }
 
-// The audio file basenames a .torrent holds, so a download Aurral already
-// finished can stand in for another upload of the same album.
-function torrentAudioNames(file: Buffer): string[] | null {
+// The audio files a .torrent holds as [basename, byte size] pairs, so a
+// download Aurral already finished can stand in for another upload of the same
+// album. Names alone can't establish that: an unrelated torrent whose files
+// share basenames would take this one's place, so sizes must match too.
+function torrentAudioFiles(file: Buffer): [string, number][] | null {
   try {
     const [decoded] = bencodeDecode(file);
-    const info = (decoded as { info?: { name?: unknown; files?: { path?: unknown[] }[] } })?.info;
+    const info = (
+      decoded as {
+        info?: {
+          name?: unknown;
+          length?: unknown;
+          files?: { path?: unknown[]; length?: unknown }[];
+        };
+      }
+    )?.info;
     if (!info) return null;
-    const names = Array.isArray(info.files)
+    const files = Array.isArray(info.files)
       ? info.files
-          .map((entry) => String(entry?.path?.at(-1) ?? ""))
-          .filter((name) => isAudioFile(name))
-      : [String(info.name || "")].filter((name) => isAudioFile(name));
-    return [...new Set(names.map((name) => name.toLowerCase()))];
+          .map(
+            (entry) =>
+              [String(entry?.path?.at(-1) ?? ""), Number(entry?.length ?? -1)] as [string, number],
+          )
+          .filter(([name]) => isAudioFile(name))
+      : [[String(info.name || ""), Number(info.length ?? -1)] as [string, number]].filter(
+          ([name]) => isAudioFile(name),
+        );
+    return files
+      .map(([name, size]) => [name.toLowerCase(), size] as [string, number])
+      .sort((a, b) => a[0].localeCompare(b[0]) || a[1] - b[1]);
   } catch {
     return null;
   }
@@ -206,17 +224,16 @@ function torrentInfohash(file: Buffer): string | null {
 // would download the album again; a complete torrent whose files cover this
 // one's takes its place and is only polled.
 async function findCoveringTorrent(file: Buffer) {
-  const wanted = torrentAudioNames(file);
+  const wanted = torrentAudioFiles(file);
   if (!wanted?.length) return null;
   for (const torrent of await qbittorrentClient.torrents()) {
     if (torrent.progress < 1) continue;
     const files = await qbittorrentClient.torrentFiles(torrent.hash).catch(() => []);
-    const names = new Set(
-      files
-        .filter((entry) => isAudioFile(entry.name))
-        .map((entry) => path.basename(entry.name).toLowerCase()),
-    );
-    if (wanted.every((name) => names.has(name))) return torrent;
+    const present = files
+      .filter((entry) => isAudioFile(entry.name))
+      .map((entry) => [path.basename(entry.name).toLowerCase(), entry.size] as [string, number])
+      .sort((a, b) => a[0].localeCompare(b[0]) || a[1] - b[1]);
+    if (isDeepStrictEqual(present, wanted)) return torrent;
   }
   return null;
 }

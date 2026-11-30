@@ -829,6 +829,42 @@ test("a download reuses a complete qBittorrent torrent whose files cover the new
   assert.equal(torrent?.hash, "seeded");
 });
 
+test("a download doesn't reuse a complete torrent whose audio files only share the new one's basenames", async () => {
+  fake.torrents.push({
+    hash: "unrelated",
+    name: "Other Album",
+    state: "uploading",
+    progress: 1,
+    tags: "",
+    save_path: "/downloads",
+    files: ["01 Tide.flac", "02 Night Drive.flac"].map((name) => ({
+      name: `Other Album/${name}`,
+      size: 25_000_000,
+      priority: 1,
+    })),
+  });
+  fake.releases = [
+    release("lowlands-web", "Glass Coast - Lowlands (2020) [WEB FLAC]", 5, "/web-release.torrent"),
+  ];
+  const directory = path.join(folder, "staging");
+  const { signal } = new AbortController();
+  const [candidate] = await qbittorrentSource.albums!.search(ALBUM, {
+    upgrade: null,
+    track: null,
+    denied: new Set(),
+    release: null,
+  });
+  assert.ok(candidate);
+  await qbittorrentSource.albums!.download({
+    result: candidate,
+    album: ALBUM,
+    directory,
+    signal,
+  });
+  // The unrelated torrent wasn't tagged; the release downloaded on its own.
+  assert.equal(fake.added.length, 1);
+});
+
 test("a track request reuses a recorded release's complete torrent", async () => {
   const torrentDir = path.join(folder, "Glass Coast - Lowlands");
   await writeFlacFixture(path.join(torrentDir, "01 Tide.flac"), {
