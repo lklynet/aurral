@@ -349,7 +349,10 @@ test("a search step that stopped the downloads worker twice gives up on that sou
 
 test("a running search keeps going after a restart lost the queries before it", async (t) => {
   const responses = folderResponses("Kept Band", "Kept Album", ["Kept Song"]);
-  const { created } = mockSearch(t, [{ state: "Completed, Succeeded", fileCount: 3, responses }]);
+  const { created } = mockSearch(t, [
+    { state: "Completed, Succeeded", fileCount: 3, responses },
+    { state: "Completed, Succeeded", fileCount: 0, responses: [] },
+  ]);
   const jobId = createTrackedJob(
     downloadTracker,
     { artistName: "Kept Band", trackName: "Kept Song", durationMs: 200000 },
@@ -375,6 +378,34 @@ test("a running search keeps going after a restart lost the queries before it", 
   assert.equal(created.mock.calls.length, 0);
   assert.ok(next.candidates != null);
   assert.match(candidateFile(next.candidates[0]), /Kept Album\\01 - Kept Song\.flac$/);
+
+  // Results that expired from the cache, as when many tracks wait their turn,
+  // are not searched again, so every search reaches its last query.
+  const emptyJobId = createTrackedJob(
+    downloadTracker,
+    { artistName: "Kept Band", trackName: "Rare Song", durationMs: 200000 },
+    "library",
+  );
+  const onward = await processPipelinePayload({
+    phase: "search",
+    source: "slskd",
+    jobId: emptyJobId,
+    searchQueries: ["kept band rare song lost", "kept band rare song running", "rare song next"],
+    searchQueryIndex: 1,
+    searchIds: ["lost-search", "rare-running-search"],
+    activeSearch: {
+      id: "rare-running-search",
+      query: "kept band rare song running",
+      startedAt: Date.now(),
+    },
+  });
+
+  assert.ok(isStepFrom(onward, "slskd"));
+  assert.equal(onward.searchQueryIndex, 2);
+  assert.deepEqual(
+    created.mock.calls.map(([query]) => query),
+    ["rare song next"],
+  );
 });
 
 async function startSoulseek(t: import("vite-plus/test").TestContext) {
