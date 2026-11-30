@@ -7,6 +7,7 @@ import {
   downloadTracker,
   type DownloadJob,
   type JobCause,
+  type JobSummary,
 } from "../downloadJobs/downloadTracker.ts";
 import { downloadWorker } from "../downloadJobs/downloadWorker.ts";
 import { jobDownloadedItsFile, reuseTrackForPlaylist } from "../downloadJobs/fileReuse.ts";
@@ -49,16 +50,16 @@ const isLibraryJob = (job: DownloadJob | null): job is DownloadJob =>
   job?.playlistType === LIBRARY && !job.upgradeForJobId;
 
 function libraryJobIndex() {
-  const index = new Map<string, DownloadJob[]>();
-  for (const job of downloadTracker.getByPlaylistType(LIBRARY)) {
-    if (!isLibraryJob(job) || STATUS_RANK[job.status] === undefined) continue;
+  const index = new Map<string, JobSummary[]>();
+  for (const job of downloadTracker.getPlaylistSummaries(LIBRARY)) {
+    if (job.upgradeForJobId || STATUS_RANK[job.status] === undefined) continue;
     const key = buildCoreTrackIdentity(job);
     if (key) index.set(key, [...(index.get(key) ?? []), job]);
   }
   return index;
 }
 
-const bestLibraryJob = (index: Map<string, DownloadJob[]>, track: PlaylistTrack) =>
+const bestLibraryJob = (index: Map<string, JobSummary[]>, track: PlaylistTrack) =>
   (index.get(buildCoreTrackIdentity(track)) ?? [])
     .filter(
       (job) =>
@@ -67,12 +68,12 @@ const bestLibraryJob = (index: Map<string, DownloadJob[]>, track: PlaylistTrack)
     )
     .sort((a, b) => (STATUS_RANK[a.status] ?? 9) - (STATUS_RANK[b.status] ?? 9))[0] ?? null;
 
-function keepFor(job: DownloadJob, startedByPlaylist: string | null) {
+function keepFor(job: JobSummary, startedByPlaylist: string | null) {
   if (job.startedByPlaylist && job.startedByPlaylist !== startedByPlaylist)
     downloadTracker.setStartedByPlaylist(job.id, null);
 }
 
-const canRequeue = (job: DownloadJob) => job.status === "saved" || job.status === "failed";
+const canRequeue = (job: JobSummary) => job.status === "saved" || job.status === "failed";
 
 const requeue = (job: DownloadJob, cause: JobCause) =>
   (job.status === "saved" && downloadTracker.setPending(job.id, null, { cause })) ||

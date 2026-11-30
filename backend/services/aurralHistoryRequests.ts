@@ -464,7 +464,7 @@ export const toHistoryRequestItem = (
 
 const FAILED_RETENTION_MS = 7 * 24 * 60 * 60 * 1000;
 
-const ACTIVE_JOB_STATUSES = new Set(["blocked", "pending", "downloading", "cancel_requested"]);
+const entryJobId = (entry: AurralHistoryEntry) => String(entry.metadata?.jobId || "").trim();
 
 const buildActiveTrackHistory = (job: HistoryJob | null | undefined): AurralHistoryEntry => {
   const playlistId = job?.playlistId || job?.playlistType;
@@ -523,15 +523,17 @@ export const getAurralHistoryRequests = async (user: RequestUser | null = null) 
   ];
   const entryIds = new Set(entries.map((e) => e.id));
 
-  const jobs = downloadTracker.getAll();
-  const activeJobs = jobs.flatMap((job) => {
+  const activeJobs = new Map(
+    downloadTracker
+      .getByStatus("blocked", "pending", "downloading", "cancel_requested")
+      .map((job) => [job.id, job]),
+  );
+  const unlisted = [...activeJobs.values()].flatMap((job) => {
     const historyId = stableId("track_download", job.id);
-    return job.status && ACTIVE_JOB_STATUSES.has(job.status) && !entryIds.has(historyId)
-      ? [{ job, historyId }]
-      : [];
+    return entryIds.has(historyId) ? [] : [{ job, historyId }];
   });
-  const storedEntries = dbOps.getAurralHistoryByIds(activeJobs.map(({ historyId }) => historyId));
-  for (const { job, historyId } of activeJobs) {
+  const storedEntries = dbOps.getAurralHistoryByIds(unlisted.map(({ historyId }) => historyId));
+  for (const { job, historyId } of unlisted) {
     const entry = storedEntries.get(historyId) || buildActiveTrackHistory(job);
     if (
       !canViewPlaylistActivity(user, entry.metadata?.playlistId || entry.metadata?.playlistType)
@@ -543,7 +545,6 @@ export const getAurralHistoryRequests = async (user: RequestUser | null = null) 
   }
 
   const now = Date.now();
-  const jobsById = new Map(jobs.map((job) => [job.id, job]));
   const canViewEntry = (entry: AurralHistoryEntry) =>
     canViewPlaylistActivity(
       user,
@@ -551,6 +552,9 @@ export const getAurralHistoryRequests = async (user: RequestUser | null = null) 
       entry.metadata?.ownerUserId,
     );
   const expanded = expandAlbumGrabHistory(entries, now - MAX_AGE_MS, canViewEntry);
+  const otherJobs = downloadTracker.getJobs(
+    expanded.entries.map(entryJobId).filter((jobId) => jobId && !activeJobs.has(jobId)),
+  );
   const visible = expanded.entries.flatMap((entry) => {
     if (
       ACTIVITY_HIDDEN_KINDS.has(entry.kind) ||
@@ -559,8 +563,8 @@ export const getAurralHistoryRequests = async (user: RequestUser | null = null) 
     ) {
       return [];
     }
-    const jobId = String(entry.metadata?.jobId || "").trim();
-    const job = (jobId && jobsById.get(jobId)) || null;
+    const jobId = entryJobId(entry);
+    const job = activeJobs.get(jobId) ?? otherJobs.get(jobId) ?? null;
     const albumGrabId = entry.metadata?.albumGrabId;
     const manifest = albumGrabId ? expanded.manifests.get(albumGrabId) : undefined;
     const albumMbid = job?.albumMbid || entry.metadata?.albumMbid || manifest?.albumMbid || null;

@@ -1584,6 +1584,61 @@ test("album jobs are read by album MBID in any spelling through its indexes", ()
   assert.ok(plan.some((detail) => detail.includes("idx_download_jobs_unicode_album_mbid")));
 });
 
+test("lookups return only the jobs a caller names, oldest first", () => {
+  const tracker = new DownloadTracker();
+  const folder = path.resolve("/music/_flows/flow1");
+  const addJob = (trackName: string, playlistType: string) => {
+    const id = createTrackedJob(tracker, { artistName: "Band", trackName }, playlistType);
+    assert.ok(id != null);
+    return id;
+  };
+  const addDone = (trackName: string, playlistType: string, filePath: string) => {
+    const id = addJob(trackName, playlistType);
+    tracker.setDone(id, filePath, "Album");
+    return id;
+  };
+  const shared = path.join(folder, "Band", "Shared.flac");
+  const flowShared = addDone("Shared", "flow1", shared);
+  const before = addDone("Before", "flow1", path.resolve("/music/_flows/flow0/Before.flac"));
+  const inside = addDone("Inside", "library", path.join(folder, "\u{10FFFF}.flac"));
+  const sibling = addDone("Sibling", "flow1", path.resolve("/music/_flows/flow10/Sibling.flac"));
+  const dashed = addDone("Dashed", "flow1", path.resolve("/music/_flows/flow1-old/Dashed.flac"));
+  const libraryShared = addDone("Shared", "library", shared);
+  const failed = addJob("Failed", "flow1");
+  db.prepare("UPDATE download_jobs SET status = 'failed', final_path = ? WHERE id = ?").run(
+    shared,
+    failed,
+  );
+  const upgrade = tracker.addUpgradeJob(tracker.getJob(flowShared));
+  assert.ok(upgrade != null);
+  const waiting = addJob("Waiting", "library");
+  const fileless = addDone("Fileless", "library", shared);
+  db.prepare("UPDATE download_jobs SET final_path = NULL WHERE id = ?").run(fileless);
+  db.prepare("UPDATE download_jobs SET created_at = rowid").run();
+  const ids = (jobs: { id: string }[]) => jobs.map((job) => job.id);
+
+  assert.deepEqual(ids(tracker.getDoneInFolder(folder)), [flowShared, inside, libraryShared]);
+  assert.deepEqual(ids(tracker.getDoneByFinalPaths([shared, "/music/missing.flac"])), [
+    flowShared,
+    libraryShared,
+  ]);
+  assert.deepEqual(ids(tracker.getUpgradesForFiles([shared])), [upgrade]);
+  assert.deepEqual(ids(tracker.getWithUpgrades([flowShared, sibling])), [
+    flowShared,
+    sibling,
+    upgrade,
+  ]);
+  const done = [flowShared, before, inside, sibling, dashed, libraryShared];
+  assert.deepEqual(tracker.getDoneIds(), [...done].sort());
+  assert.deepEqual(ids(tracker.getDoneSummaries()), done);
+  assert.deepEqual(ids(tracker.getPlaylistSummaries("library", ["done", "pending"])).slice(0, 3), [
+    inside,
+    libraryShared,
+    waiting,
+  ]);
+  assert.deepEqual(ids(tracker.getByStatus("failed", "pending")).slice(0, 2), [failed, upgrade]);
+});
+
 test("Search all can retry a batch rolled back by SQLite", async () => {
   const tracker = trackerModule.downloadTracker;
   const worker = workerModule.downloadWorker;

@@ -402,6 +402,14 @@ test("repairOrphanedPlaylistTrackPaths finds removed playlist ids from missing f
   const jobId = createTrackedJob(downloadTracker, track, "active-playlist");
   assert.ok(jobId != null);
   downloadTracker.setDone(jobId, reusedPath, track.albumName);
+  const activeFlow = flowPlaylistConfig.createFlow({ name: "Active", size: 10 });
+  const activeJobId = createTrackedJob(downloadTracker, track, activeFlow.id);
+  assert.ok(activeJobId != null);
+  downloadTracker.setDone(
+    activeJobId,
+    path.join(downloadRoot, "_flows", activeFlow.id, "Missing.mp3"),
+    track.albumName,
+  );
 
   const result = await repairOrphanedPlaylistTrackPaths({
     downloadRoot,
@@ -435,6 +443,28 @@ test("repairReusableTrackLinks requeues missing completed tracks and refreshes p
   assert.equal(result.requeued, 1);
   assert.equal(downloadTracker.getJob(jobId)?.status, "pending");
   assert.equal(scheduleScanLibrary.mock.calls.length, 0);
+});
+
+test("repairReusableTrackLinks checks every finished track in turn and starts over", async () => {
+  const filePath = path.join(isolatedState.baseDir, "present.flac");
+  await fs.writeFile(filePath, "audio");
+  for (const trackName of ["One", "Two", "Three"]) {
+    const jobId = createTrackedJob(downloadTracker, { artistName: "Band", trackName }, "library");
+    assert.ok(jobId != null);
+    downloadTracker.setDone(jobId, filePath, "Album");
+  }
+  createTrackedJob(downloadTracker, { artistName: "Band", trackName: "Waiting" }, "library");
+
+  const cursors = [];
+  let cursor = 0;
+  for (let run = 0; run < 3; run += 1) {
+    const result = await repairReusableTrackLinks({ downloadRoot, batchSize: 2, cursor });
+    assert.equal(result.total, 3);
+    cursor = result.nextCursor;
+    cursors.push(cursor);
+  }
+
+  assert.deepEqual(cursors, [2, 1, 0]);
 });
 
 test("repairReusableTrackLinks scans after repairing a library track", async () => {

@@ -492,12 +492,10 @@ export default new Hono<AppEnv>()
       const user = c.var.user;
       const { cause } = c.req.valid("query");
       const jobIds = downloadTracker
-        .getAll()
+        .getByStatus(...ACTIVE_JOB_STATUSES)
         .filter(
           (job) =>
-            ACTIVE_JOB_STATUSES.has(job.status) &&
-            canControlJob(user, job) &&
-            (!cause || activityCauseKey(downloadCause(job)) === cause),
+            canControlJob(user, job) && (!cause || activityCauseKey(downloadCause(job)) === cause),
         )
         .map((job) => job.id);
       try {

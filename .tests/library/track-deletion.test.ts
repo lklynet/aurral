@@ -75,6 +75,7 @@ test("deletes Aurral-owned track files", async () => {
   assert.ok(libraryJobId != null);
   downloadTracker.setDone(libraryJobId, filePath, "Album");
   const upgradeJobId = downloadTracker.addUpgradeJob(downloadTracker.getJob(libraryJobId));
+  const flowJobId = downloadTracker.addJob({ artistName: "Artist", trackName: "Track" }, "flow");
   const differentTrackJobId = downloadTracker.addJob(
     { artistName: "Artist", trackName: "Track", trackMbid: `${identity}-different-mbid` },
     "library",
@@ -126,6 +127,7 @@ test("deletes Aurral-owned track files", async () => {
     assert.equal(downloadTracker.getJob(libraryJobId), null);
     assert.equal(downloadTracker.getJob(upgradeJobId), null);
     assert.notEqual(downloadTracker.getJob(differentTrackJobId), null);
+    assert.notEqual(downloadTracker.getJob(flowJobId), null);
     assert.equal(clearTrackMonitoringExclusion({ artistName: "Artist", title: "Track" }), true);
   } finally {
     db.prepare(

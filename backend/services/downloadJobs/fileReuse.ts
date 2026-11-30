@@ -357,11 +357,10 @@ export async function relocateSharedFilesBeforePlaylistRemoval(
 
   const removedDir = path.resolve(downloadRoot, AURRAL_FLOWS_DIR, safePlaylistType);
   const byPath = new Map<string, DownloadJob[]>();
-  for (const job of downloadTracker.getAll()) {
-    if (job?.status !== "done") continue;
+  for (const job of downloadTracker.getDoneInFolder(removedDir)) {
+    if (job.status !== "done") continue;
     if (String(job.playlistType || "") === safePlaylistType) continue;
     const finalPath = path.resolve(job.finalPath);
-    if (!isPathInsideRoot(finalPath, removedDir)) continue;
     if (!(await fileExists(finalPath))) continue;
     const list = byPath.get(finalPath) || [];
     list.push(job);
@@ -400,14 +399,7 @@ export async function removePlaylistFileIfUnshared(
       .map((id) => String(id || "").trim())
       .filter(Boolean),
   );
-  const matchingJobs = downloadTracker
-    .getAll()
-    .filter(
-      (job) =>
-        job?.status === "done" &&
-        typeof job.finalPath === "string" &&
-        path.resolve(job.finalPath) === resolved,
-    );
+  const matchingJobs = downloadTracker.getDoneByFinalPath(resolved);
   if (matchingJobs.some((job) => job.externalPath)) return { action: "skipped" };
   const others = matchingJobs.filter((job) => !excludeJobIds.has(String(job.id || "")));
   const [survivor] = sortReusableJobs(others);
@@ -734,9 +726,9 @@ export async function followChangedLibraryFiles(changedPaths: string[]) {
   const playlistTypes = new Set<string>();
   const followed = new Map<string, string[]>();
   const missingTrackJobIds = jobsMissingIndexedTrack(changed);
-  for (const job of downloadTracker.getAll()) {
+  const jobIds = downloadTracker.getDoneByFinalPaths([...changed]).map((job) => job.id);
+  for (const job of downloadTracker.getJobs([...jobIds, ...missingTrackJobIds]).values()) {
     if (job.status !== "done" || job.upgradeForJobId) continue;
-    if (!changed.has(path.resolve(job.finalPath)) && !missingTrackJobIds.has(job.id)) continue;
     if (!indexedFile(path.resolve(job.finalPath))) {
       const result = await restoreCompletedTrack(job, {
         requeueOnMissing: false,
@@ -774,8 +766,7 @@ export function requeueJobsUsingRemovedFolders({
 }: RemovedFolderRequeue = {}) {
   const root = path.resolve(downloadRoot);
   let requeued = 0;
-  for (const job of downloadTracker.getAll()) {
-    if (job?.status !== "done") continue;
+  for (const job of downloadTracker.getDoneSummaries()) {
     const finalPath = path.resolve(job.finalPath);
     if (isPathInsideRoot(finalPath, root)) continue;
     if (keptFolders.some((folder) => isWithinFolder(folder, finalPath))) continue;
@@ -801,10 +792,9 @@ export async function repairJobsUnderRemovedPlaylistDir(
   let skipped = 0;
   const changedPlaylistTypes = new Set<string>();
 
-  for (const job of downloadTracker.getAll()) {
-    if (job?.status !== "done") continue;
+  for (const job of downloadTracker.getDoneInFolder(removedDir)) {
+    if (job.status !== "done") continue;
     const finalPath = path.resolve(job.finalPath);
-    if (!isPathInsideRoot(finalPath, removedDir)) continue;
     if (await fileExists(finalPath)) continue;
 
     const result = await restoreCompletedTrack(job, {
@@ -856,13 +846,11 @@ export async function repairOrphanedPlaylistTrackPaths(options: RestoreOptions =
   ]);
 
   const removedIds = new Set<string>();
-  for (const job of downloadTracker.getAll()) {
-    if (job?.status !== "done") continue;
+  for (const job of downloadTracker.getDoneSummaries()) {
     const finalPath = path.resolve(job.finalPath);
-    if (await fileExists(finalPath)) continue;
     const ownerId = parsePlaylistIdFromFinalPath(finalPath);
-    if (!ownerId || activeIds.has(ownerId)) continue;
-    removedIds.add(ownerId);
+    if (!ownerId || activeIds.has(ownerId) || removedIds.has(ownerId)) continue;
+    if (!(await fileExists(finalPath))) removedIds.add(ownerId);
   }
 
   let repaired = 0;
@@ -887,25 +875,20 @@ export async function repairReusableTrackLinks(
   options: RestoreOptions & { batchSize?: number; cursor?: number } = {},
 ) {
   const downloadRoot = path.resolve(options.downloadRoot || resolveDownloadRoot());
-  const jobs = downloadTracker.getAll().filter((job) => job?.status === "done");
+  const doneIds = downloadTracker.getDoneIds();
   const batchSize = Math.max(1, Math.floor(Number(options.batchSize) || REUSE_REPAIR_BATCH_SIZE));
   const cursor = Math.max(0, Math.floor(Number(options.cursor) || 0));
-  const sortedJobs = [...jobs].sort((left, right) =>
-    String(left?.id || "").localeCompare(String(right?.id || "")),
+  const start = doneIds.length ? cursor % doneIds.length : 0;
+  const batch = downloadTracker.getJobs(
+    [...doneIds.slice(start), ...doneIds.slice(0, start)].slice(0, batchSize),
   );
-  const batch = [];
-  const count = Math.min(batchSize, sortedJobs.length);
-  for (let index = 0; index < count; index += 1) {
-    const job = sortedJobs[(cursor + index) % sortedJobs.length];
-    if (job) batch.push(job);
-  }
 
   let repaired = 0;
   let requeued = 0;
   let skipped = 0;
   let failures = 0;
   const changedPlaylistTypes = new Set<string>();
-  for (const job of batch) {
+  for (const job of batch.values()) {
     try {
       const result = await restoreCompletedTrack(job, {
         ...options,
@@ -933,22 +916,22 @@ export async function repairReusableTrackLinks(
     }
   }
 
-  const nextCursor = sortedJobs.length === 0 ? 0 : (cursor + batch.length) % sortedJobs.length;
+  const nextCursor = doneIds.length ? (start + batch.size) % doneIds.length : 0;
   if (repaired > 0 || requeued > 0) {
     console.log(
-      `[FileReuse] Track health sweep repaired ${repaired}, requeued ${requeued} of ${batch.length} checked tracks`,
+      `[FileReuse] Track health sweep repaired ${repaired}, requeued ${requeued} of ${batch.size} checked tracks`,
     );
     playlistManager.requestPlaylistSync([...changedPlaylistTypes]);
     if (changedPlaylistTypes.has("library")) playlistManager.scheduleScanLibrary();
   }
   return {
-    scanned: batch.length,
+    scanned: batch.size,
     repaired,
     requeued,
     skipped,
     failures,
     nextCursor,
-    total: sortedJobs.length,
+    total: doneIds.length,
   };
 }
 

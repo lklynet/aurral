@@ -524,6 +524,13 @@ test("reading a Review queue bigger than history keeps older activity", async ()
     downloadTracker.setBlocked(jobId, "blocked-duration-mismatch");
     return jobId;
   });
+  const cancellingId = downloadTracker.addJob(
+    { artistName: "Artist", trackName: "Cancelling Song" },
+    "playlist-1",
+  );
+  assert.ok(cancellingId != null);
+  downloadTracker.setDownloading(cancellingId);
+  downloadTracker.setCancelRequested(cancellingId);
 
   await getAurralHistoryRequests();
   const entries = await getAurralHistoryRequests();
@@ -532,6 +539,7 @@ test("reading a Review queue bigger than history keeps older activity", async ()
   const blocked = entries.filter((item) => item.status === "blocked");
   assert.equal(blocked.length, blockedIds.length);
   assert.ok(blocked.every((item) => item.subtitle === "blocked-duration-mismatch"));
+  assert.equal(entries.find((item) => item.jobId === cancellingId)?.statusLabel, "Cancelling");
 });
 
 test("blocked track download history exposes source filename", async () => {

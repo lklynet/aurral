@@ -68,17 +68,17 @@ export async function classifyQualityJob(job: QualityJob | null | undefined) {
   return quality;
 }
 
+const listCompletedTracks = () =>
+  downloadTracker.getDoneSummaries().filter((job) => !job.upgradeForJobId);
+
 export async function reclassifyQualityJobs({ enqueue = false }: { enqueue?: boolean } = {}) {
   const seen = new Set();
   let classified = 0;
-  for (const job of downloadTracker.getAll()) {
-    if (job?.status !== "done" || job.upgradeForJobId) {
-      continue;
-    }
+  for (const job of listCompletedTracks()) {
     const filePath = path.resolve(job.finalPath);
     if (seen.has(filePath)) continue;
     seen.add(filePath);
-    await classifyQualityJob(job);
+    await classifyQualityJob(downloadTracker.getJob(job.id));
     classified += 1;
   }
   const queued = enqueue ? await runQualityUpgradeCheck({ force: true }) : 0;
@@ -154,12 +154,7 @@ export async function queueQualityUpgrade(job: QualityJob | null | undefined) {
 // Monitored Library tracks whose file Aurral did not download have no job
 // yet. Each one below the cutoff gets the Library job an upgrade replaces.
 function listLibraryUpgradeCandidates(profile: QualityProfile) {
-  const jobPaths = new Set(
-    downloadTracker
-      .getAll()
-      .filter((job: QualityJob) => job.status === "done" && !job.upgradeForJobId)
-      .map((job: QualityJob) => path.resolve(job.finalPath!)),
-  );
+  const jobPaths = new Set(listCompletedTracks().map((job) => path.resolve(job.finalPath)));
   const candidates = [];
   const readOnlyRoots = readOnlyFolderPaths();
   for (const file of db
@@ -207,8 +202,7 @@ async function listUpgradeCandidatesByAlbum({
     albums.set(albumKey, [...(albums.get(albumKey) || []), candidate]);
   const seen = new Set();
   const readOnlyRoots = readOnlyFolderPaths();
-  for (const job of downloadTracker.getAll()) {
-    if (job.status !== "done" || job.upgradeForJobId) continue;
+  for (const job of listCompletedTracks()) {
     if (owners && !owners.has(job.playlistType)) continue;
     if (!isPlaylistOwnerActive(job.playlistId || job.playlistType)) continue;
     const filePath = path.resolve(job.finalPath);
@@ -218,8 +212,11 @@ async function listUpgradeCandidatesByAlbum({
     collect(job.albumMbid || `job:${job.id}`, {
       owner: job.playlistType,
       add: async () => {
-        if (!job.qualityCheckedAt) await classifyQualityJob(job);
-        const current = downloadTracker.getJob(job.id);
+        let current = downloadTracker.getJob(job.id);
+        if (!current?.qualityCheckedAt) {
+          await classifyQualityJob(current);
+          current = downloadTracker.getJob(job.id);
+        }
         if (getQualityState({ tier: current?.qualityTier }, profile) === "preferred") return {};
         if (!force && Number(current?.qualityUpgradeCheckedAt || 0) > dueBefore) return {};
         return prepareQualityUpgrade(current, isUnmonitored);

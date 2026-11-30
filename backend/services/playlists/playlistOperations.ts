@@ -200,12 +200,6 @@ const indexedFileStmt = db.prepare<
 `);
 
 const linkIndexedFiles = async (tracks: unknown, ownerUserId: unknown) => {
-  const libraryJobsByPath = new Map(
-    downloadTracker
-      .getAll()
-      .filter((job) => job.playlistType === "library" && job.status === "done")
-      .map((job) => [job.finalPath, job] as const),
-  );
   const linked: unknown[] = [];
   for (const track of Array.isArray(tracks) ? tracks : []) {
     const file =
@@ -228,7 +222,9 @@ const linkIndexedFiles = async (tracks: unknown, ownerUserId: unknown) => {
       continue;
     }
     const finalPath = file.path;
-    const existing = libraryJobsByPath.get(finalPath);
+    const existing = downloadTracker
+      .getDoneByFinalPath(finalPath)
+      .findLast((job) => job.playlistType === "library");
     if (existing) {
       const { artistName, trackName, trackMbid } = existing;
       linked.push({
@@ -248,7 +244,6 @@ const linkIndexedFiles = async (tracks: unknown, ownerUserId: unknown) => {
       reusedLibraryFile: true,
       quality: classifyLibraryFileQuality(file),
     });
-    libraryJobsByPath.set(finalPath, downloadTracker.getJob(jobId)!);
     linked.push({ ...input, canonicalJobId: jobId });
   }
   return linked;
