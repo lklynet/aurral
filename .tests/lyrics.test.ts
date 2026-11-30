@@ -1,12 +1,15 @@
 import assert from "node:assert/strict";
+import { execFile } from "node:child_process";
 import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
+import { promisify } from "node:util";
 import { afterAll, beforeEach, test, vi } from "vite-plus/test";
 
 import { http } from "../lib/http.ts";
 import { lrclibCache } from "../backend/services/apiClients/lrclib.ts";
 import { findTrackLyrics, saveSidecarLyrics } from "../backend/services/lyricsService.ts";
+import { writeFlacFixture } from "./helpers/flacFixture.ts";
 
 const dir = await fs.mkdtemp(path.join(os.tmpdir(), "aurral-lyrics-"));
 process.env.DOWNLOAD_FOLDER = dir;
@@ -48,6 +51,30 @@ test("a sidecar .lrc wins over LRCLIB and its offset moves every line earlier", 
       { start: 1500, value: "Salt on the window" },
     ],
   });
+  assert.equal(requests.length, 0);
+});
+
+test("word timestamps in embedded and sidecar lyrics stay out of the text", async () => {
+  const requests = lrclib(null);
+  const text =
+    "[00:19.73]<00:19.73>The <00:20.11>red\n[00:29.16] <00:29.16> Right <00:30.05> smack <00:30.63>\n[00:40.00]<00:40.00>The<00:40.50> sand<00:41.00>stone";
+  const flac = await writeFlacFixture(path.join(dir, "embedded.flac"), { LYRICS: text });
+  const m4a = path.join(dir, "embedded.m4a");
+  await promisify(execFile)("ffmpeg", [
+    ...["-v", "error", "-nostdin", "-y", "-i", flac],
+    ...["-metadata", `lyrics=${text}`, m4a],
+  ]);
+  await fs.writeFile(path.join(dir, "01 Low Tide.lrc"), text);
+  for (const source of [flac, m4a, filePath]) {
+    assert.deepEqual(await findTrackLyrics({ ...track, filePath: source }), {
+      synced: true,
+      lines: [
+        { start: 19730, value: "The red" },
+        { start: 29160, value: "Right smack" },
+        { start: 40000, value: "The sandstone" },
+      ],
+    });
+  }
   assert.equal(requests.length, 0);
 });
 

@@ -17,8 +17,12 @@ type LyricsLookup = {
   durationSec?: number | null;
 };
 
+const WORD_TIMESTAMP = / ?<\d+:[0-5]\d(?:\.\d{1,3})?> ?/g;
+const withoutWordTimestamps = (text: string) =>
+  text.replace(WORD_TIMESTAMP, (stamp) => (stamp.trim() === stamp ? "" : " "));
+
 function textLyrics(text: string | undefined): Omit<Lyrics, "lang"> | null {
-  const lines = String(text || "")
+  const lines = withoutWordTimestamps(String(text || ""))
     .replace(/^\uFEFF/, "")
     .split(/\r?\n/);
   const timed = [];
@@ -54,10 +58,13 @@ function embeddedLyrics(tag: ILyricsTag): Omit<Lyrics, "lang"> | null {
     const synced =
       tag.timeStampFormat === 2 &&
       synchronized.every((entry) => Number.isFinite(entry.timestamp) && entry.timestamp! >= 0);
-    const line = synchronized.map((entry) => ({
-      ...(synced && { start: entry.timestamp }),
-      value: entry.text,
-    }));
+    const line = synchronized.map((entry) => {
+      const text = withoutWordTimestamps(entry.text);
+      return {
+        ...(synced && { start: entry.timestamp }),
+        value: text === entry.text ? text : text.trim(),
+      };
+    });
     if (synced) line.sort((a, b) => a.start! - b.start!);
     return { synced, line };
   }
