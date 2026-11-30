@@ -124,6 +124,85 @@ test("keeps history when cleanup is unsafe", async () => {
   );
 });
 
+const serveHistory = (
+  key: "sabnzbd" | "tidarr",
+  job: { nzo_id: string; status: string; storage: string; path: string },
+) => {
+  const client = new SabnzbdClient({ category: "aurral" }, key);
+  let slots = [job];
+  vi.spyOn(client, "api").mockImplementation(async (mode, params = {}) => {
+    if (mode === "queue") return { queue: { slots: [] } };
+    if (mode === "get_config") {
+      return params.section === "misc" ? { config: { misc: { complete_dir: root } } } : {};
+    }
+    if (params.name === "delete") {
+      const removed = slots.filter((slot) => slot.nzo_id === params.value);
+      slots = slots.filter((slot) => !removed.includes(slot));
+      if (key === "sabnzbd" && params.del_files === 1) {
+        for (const slot of removed) {
+          if (slot.status === "Failed") await fs.rm(slot.path, { recursive: true, force: true });
+        }
+      }
+      return { status: true };
+    }
+    return { history: { slots } };
+  });
+  return { client, listed: () => slots.length > 0 };
+};
+
+test.each([
+  { name: "in the temporary folder", storage: "incomplete/release" },
+  { name: "in the completed folder", storage: "aurral/_FAILED_release" },
+])("removes a failed job left $name with its history", async ({ storage }) => {
+  const temporary = path.join(root, "incomplete", "release");
+  const sibling = path.join(root, "incomplete", "other");
+  const job = {
+    nzo_id: "job",
+    status: "Failed",
+    storage: path.join(root, storage),
+    path: temporary,
+  };
+  for (const dir of [temporary, sibling, job.storage]) await fs.mkdir(dir, { recursive: true });
+  const { client, listed } = serveHistory("sabnzbd", job);
+
+  assert.equal(await client.deleteHistoryItem("job", { deleteFiles: true }), true);
+
+  assert.equal(await exists(temporary), false);
+  assert.equal(await exists(job.storage), false);
+  assert.equal(await exists(sibling), true);
+  assert.equal(listed(), false);
+});
+
+test.each([
+  {
+    name: "a completed job in the temporary folder",
+    key: "sabnzbd",
+    status: "Completed",
+    storage: "incomplete/release",
+  },
+  {
+    name: "a failed job SABnzbd moved",
+    key: "sabnzbd",
+    status: "Failed",
+    storage: "elsewhere/_FAILED_release",
+  },
+  { name: "a failed Tidarr job", key: "tidarr", status: "Failed", storage: "incomplete/release" },
+] as const)("refuses $name outside the completed folders", async ({ key, status, storage }) => {
+  const job = {
+    nzo_id: "job",
+    status,
+    storage: path.join(root, storage),
+    path: path.join(root, "incomplete", "release"),
+  };
+  await fs.mkdir(job.storage, { recursive: true });
+  const { client, listed } = serveHistory(key, job);
+
+  await assert.rejects(client.deleteHistoryItem("job", { deleteFiles: true }), /not inside/);
+
+  assert.equal(await exists(job.storage), true);
+  assert.equal(listed(), true);
+});
+
 test("the last history item sharing a completed folder removes it", async () => {
   const client = new SabnzbdClient({ category: "aurral" });
   const history = ["first", "second"].map((nzo_id) => ({ nzo_id, storage: folder() }));

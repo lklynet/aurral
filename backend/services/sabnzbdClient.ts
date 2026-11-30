@@ -90,6 +90,7 @@ type SabnzbdConnection = {
 const slotSchema = v.looseObject({
   nzo_id: v.string(),
   storage: v.nullish(v.string()),
+  path: lenient(v.nullable(v.string())),
   status: v.optional(v.string()),
 });
 const slotsSchema = v.optional(v.looseObject({ slots: v.optional(v.array(slotSchema)) }));
@@ -116,6 +117,10 @@ const sabnzbdResponseSchema = v.looseObject({
 });
 
 type SabnzbdSlot = v.InferOutput<typeof slotSchema>;
+type SabnzbdJob = Partial<Pick<SabnzbdSlot, "nzo_id" | "storage">> & {
+  path?: string | null;
+  status?: string | null;
+};
 type NzbId = string | number | null | undefined;
 
 const connectionCache = new Map<
@@ -316,7 +321,7 @@ export class SabnzbdClient {
       historyItem = null,
     }: {
       deleteFiles?: boolean;
-      historyItem?: Partial<Pick<SabnzbdSlot, "nzo_id" | "storage">> | null;
+      historyItem?: SabnzbdJob | null;
     } = {},
   ) {
     const id = String(nzoId || "").trim();
@@ -329,7 +334,7 @@ export class SabnzbdClient {
     const settings = this._getSettings();
     const cleanup = folderCleanup.then(async () => {
       const item = historyItem || (await this.getHistoryItem(id));
-      if (item && !(await this.sharesDownloadFolder(item))) {
+      if (item && !this.deletesFailedFiles(item) && !(await this.sharesDownloadFolder(item))) {
         await removeSabnzbdDownloadFolder(
           item,
           await this.getDownloadDirectories(),
@@ -350,7 +355,15 @@ export class SabnzbdClient {
     return result?.status === true;
   }
 
-  async sharesDownloadFolder(item: Partial<Pick<SabnzbdSlot, "nzo_id" | "storage">>) {
+  deletesFailedFiles(item: SabnzbdJob) {
+    return (
+      this.key === "sabnzbd" &&
+      item.status === "Failed" &&
+      normalizeStoragePath(item.storage) === normalizeStoragePath(item.path)
+    );
+  }
+
+  async sharesDownloadFolder(item: SabnzbdJob) {
     const id = String(item?.nzo_id || "").trim();
     const storage = normalizeStoragePath(item?.storage);
     if (!storage) return false;
