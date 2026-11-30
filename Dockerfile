@@ -78,6 +78,7 @@ RUN apt-get update && apt-get upgrade -y && apt-get install -y --no-install-reco
     fonts-noto-color-emoji \
     python3 \
     ca-certificates \
+    libjemalloc2 \
     tini \
     && rm -rf /var/lib/apt/lists/* \
     && groupadd --gid 1001 nodejs \
@@ -85,7 +86,8 @@ RUN apt-get update && apt-get upgrade -y && apt-get install -y --no-install-reco
     && mkdir -p /config \
     && chown -R nodejs:nodejs /config
 
-ENV MALLOC_ARENA_MAX=2
+ENV LD_PRELOAD=libjemalloc.so.2 \
+    MALLOC_CONF=narenas:2,background_thread:true,dirty_decay_ms:1000,muzzy_decay_ms:0
 
 COPY --link --from=tools /ffmpeg/ /
 COPY --link --from=tools /cloudflared/ /

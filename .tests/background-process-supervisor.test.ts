@@ -507,6 +507,26 @@ test("a heap limit set in NODE_OPTIONS reaches background workers unchanged", as
   assert.equal(await reported.promise, expected);
 });
 
+test("worker and media groups use their own default heap caps when no override is set", async (t: import("vite-plus/test").TestContext) => {
+  withEnv(t, "NODE_OPTIONS", undefined);
+  withEnv(t, "AURRAL_WORKER_MAX_HEAP_MB", undefined);
+  const seenExecArgv = new Map<string, readonly string[]>();
+  const supervisor = createBackgroundProcessSupervisor({
+    groups: ["worker", "media"],
+    findGroupsWithWork: () => ["worker", "media"],
+    logger: quietLogger,
+    forkProcess: (_entry, _args, options) => {
+      const group = String(options.env?.AURRAL_BACKGROUND_WORKER_GROUP ?? "");
+      seenExecArgv.set(group, options.execArgv ?? []);
+      return fakeChild(group);
+    },
+  });
+  t.onTestFinished(() => supervisor.stop());
+  supervisor.start();
+  assert.ok(seenExecArgv.get("worker")?.includes("--max-old-space-size=512"));
+  assert.ok(seenExecArgv.get("media")?.includes("--max-old-space-size=256"));
+});
+
 test("a failed deadline inspection retries without requiring another commit", async () => {
   vi.useFakeTimers({
     toFake: ["Date", "setTimeout", "clearTimeout", "setInterval", "clearInterval"],

@@ -1,4 +1,4 @@
-import { WORKER_GROUP } from "./jobs/groups.ts";
+import { MEDIA_WORKER_GROUP, WORKER_GROUP } from "./jobs/groups.ts";
 import {
   configureQueueWake,
   getNextWorkAt,
@@ -178,8 +178,9 @@ export function startBackgroundWorkers({ logger = console }: { logger?: RuntimeL
         return;
       }
       if (message?.type === "download-owner-client-request") {
+        const targetGroup = message.method.startsWith("media:") ? MEDIA_WORKER_GROUP : WORKER_GROUP;
         void backgroundProcessSupervisor!
-          .request(WORKER_GROUP, message.method, message.args, {
+          .request(targetGroup, message.method, message.args, {
             timeoutMs: Math.min(30 * 60 * 1000, Number(message.timeoutMs) || 30000),
           })
           .then((result) => {
@@ -254,6 +255,7 @@ export function startBackgroundWorkers({ logger = console }: { logger?: RuntimeL
       });
     },
     onExit(group, _code, _signal, _pid, reason, retired) {
+      if (group === MEDIA_WORKER_GROUP) return;
       if (group === WORKER_GROUP && !retired) {
         backgroundProcessSupervisor!
           .request(WORKER_GROUP, "startIfPending", [], { timeoutMs: 5 * 60_000 })
@@ -306,7 +308,7 @@ export function startBackgroundWorkers({ logger = console }: { logger?: RuntimeL
     getStatus: () => backgroundProcessSupervisor!.getDownloadOwnerStatus(),
   });
   configureMediaWorkerClient((method, args, options) =>
-    backgroundProcessSupervisor!.request(WORKER_GROUP, method, args, options),
+    backgroundProcessSupervisor!.request(MEDIA_WORKER_GROUP, method, args, options),
   );
   configureQueueWake((name) => {
     const group = getQueue(name)?.group;

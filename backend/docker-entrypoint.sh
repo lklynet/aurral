@@ -2,6 +2,10 @@
 set -e
 
 if [ "$(id -u)" = "0" ]; then
+    runtime_ld_preload="${LD_PRELOAD:-}"
+    runtime_malloc_conf="${MALLOC_CONF:-}"
+    unset LD_PRELOAD MALLOC_CONF
+
     target_uid="${AURRAL_UID:-${PUID:-}}"
     target_gid="${AURRAL_GID:-${PGID:-}}"
 
@@ -38,7 +42,10 @@ if [ "$(id -u)" = "0" ]; then
     mkdir -p "$data_dir"
     chown -R "$target_uid:$target_gid" "$data_dir"
 
-    exec setpriv --reuid "$target_uid" --regid "$target_gid" --groups "$target_gid" "$@"
+    exec setpriv --reuid "$target_uid" --regid "$target_gid" --groups "$target_gid" env \
+      LD_PRELOAD="$runtime_ld_preload" \
+      MALLOC_CONF="$runtime_malloc_conf" \
+      "$@"
 fi
 
 exec "$@"

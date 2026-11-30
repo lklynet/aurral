@@ -101,23 +101,23 @@ test(
 );
 
 test(
-  "media commands run sharp in the on-demand worker over IPC",
+  "media commands run sharp in the dedicated on-demand media worker over IPC",
   { timeout: 30000 },
   async (t: import("vite-plus/test").TestContext) => {
     const png = Buffer.from(
       "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=",
       "base64",
     ).toString("base64");
-    const supervisor = createBackgroundProcessSupervisor({ groups: ["worker"] });
+    const supervisor = createBackgroundProcessSupervisor({ groups: ["media"] });
     process.env.NODE_ENV = "production";
     t.onTestFinished(async () => {
       await supervisor.stop();
       process.env.NODE_ENV = "test";
     });
     supervisor.start();
-    const inspected = await supervisor.request("worker", "media:inspectImage", [png, 40_000_000]);
+    const inspected = await supervisor.request("media", "media:inspectImage", [png, 40_000_000]);
     assert.deepEqual(inspected, { width: 1, height: 1, format: "png" });
-    const optimized = await supervisor.request("worker", "media:optimizeImage", [
+    const optimized = await supervisor.request("media", "media:optimizeImage", [
       png,
       512,
       70,
@@ -125,5 +125,9 @@ test(
     ]);
     assert.equal(typeof optimized, "string");
     assert.ok(Buffer.from(String(optimized), "base64").length > 0);
+    await assert.rejects(
+      supervisor.request("media", "getStatus", []),
+      /Unsupported media worker command/,
+    );
   },
 );
