@@ -1,7 +1,10 @@
 import fs from "fs/promises";
 import path from "path";
+import { isDeepStrictEqual } from "node:util";
+import * as v from "valibot";
 import { artistNames } from "../../../lib/artistCredit.ts";
 import { asAppError } from "../../../lib/errors.ts";
+import { dbOps } from "../../db/helpers/index.ts";
 import { downloadTracker, type DownloadJob, type DownloadTrackInput } from "./downloadTracker.ts";
 import { db } from "../../config/db-sqlite.ts";
 import { flowPlaylistConfig } from "../playlists/flowPlaylistConfig.ts";
@@ -17,7 +20,11 @@ import { getIndexedLibraryFile, getLibraryMediaFile } from "../libraryMediaStore
 import type { LibraryMediaFilesRow } from "../../db/rows.ts";
 import { classifyLibraryFileQuality } from "../qualityProfile.ts";
 import { removeSidecars } from "../libraryFiles/fileTransfer.ts";
-import { scheduleLibraryScan as scheduleLibraryScanJob } from "../libraryScanWorker.ts";
+import {
+  isLibraryScanActive,
+  libraryScannedAt,
+  scheduleLibraryScan as scheduleLibraryScanJob,
+} from "../libraryScanWorker.ts";
 import {
   commitDownloadedFile,
   joinUnderRoot,
@@ -645,6 +652,17 @@ export async function resolveRepairTrackSource(
   return { source: null, reason: "No reusable Library or read-only folder file found" };
 }
 
+// Playlists also play tracks whose jobs belong to the Library.
+function syncPlaylistsUsing(jobs: Pick<DownloadJob, "id" | "playlistType">[]) {
+  if (jobs.length === 0) return;
+  playlistManager.requestPlaylistSync([
+    ...new Set([
+      ...jobs.map((job) => job.playlistType),
+      ...flowPlaylistConfig.getStaticPlaylistIdsUsingJobs(jobs.map((job) => job.id)),
+    ]),
+  ]);
+}
+
 export async function restoreCompletedTrack(job: DownloadJob, options: RestoreOptions = {}) {
   if (job?.status !== "done") {
     return { action: "skipped", reason: "Track is not completed" };
@@ -695,7 +713,7 @@ export async function restoreCompletedTrack(job: DownloadJob, options: RestoreOp
 
   if (options.requeueOnMissing === false) {
     return {
-      action: "skipped",
+      action: "missing",
       reason: reason || "No reusable source found",
     };
   }
@@ -759,7 +777,7 @@ function jobsMissingIndexedTrack(changed: Set<string>) {
 // drive that is not connected, keeps its jobs as they are.
 export async function followChangedLibraryFiles(changedPaths: string[]) {
   const changed = new Set(changedPaths.map((filePath) => path.resolve(filePath)));
-  const playlistTypes = new Set<string>();
+  const repairedJobs: DownloadJob[] = [];
   const followed = new Map<string, string[]>();
   const missingTrackJobIds = jobsMissingIndexedTrack(changed);
   const jobIds = downloadTracker.getDoneByFinalPaths([...changed]).map((job) => job.id);
@@ -771,7 +789,7 @@ export async function followChangedLibraryFiles(changedPaths: string[]) {
         requeueOnMissing: false,
         resolveSource: resolveReplacedFileSource,
       });
-      if (result.action === "repaired") playlistTypes.add(job.playlistType);
+      if (result.action === "repaired") repairedJobs.push(job);
     }
     const finalPath = downloadTracker.getJob(job.id)?.finalPath;
     if (!finalPath) continue;
@@ -787,7 +805,7 @@ export async function followChangedLibraryFiles(changedPaths: string[]) {
       if (job && !sameQuality(job, quality)) downloadTracker.updateQuality(jobId, quality);
     }
   }
-  if (playlistTypes.size > 0) playlistManager.requestPlaylistSync([...playlistTypes]);
+  syncPlaylistsUsing(repairedJobs);
 }
 
 const isWithinFolder = (folder: string, filePath: string) =>
@@ -820,14 +838,14 @@ export async function repairJobsUnderRemovedPlaylistDir(
   const downloadRoot = path.resolve(options.downloadRoot || resolveDownloadRoot());
   const safePlaylistType = String(playlistType || "").trim();
   if (!safePlaylistType) {
-    return { repaired: 0, requeued: 0, skipped: 0, changedPlaylistTypes: [] };
+    return { repaired: 0, requeued: 0, skipped: 0 };
   }
 
   const removedDir = path.resolve(downloadRoot, AURRAL_FLOWS_DIR, safePlaylistType);
   let repaired = 0;
   let requeued = 0;
   let skipped = 0;
-  const changedPlaylistTypes = new Set<string>();
+  const changedJobs: DownloadJob[] = [];
 
   for (const job of downloadTracker.getDoneInFolder(removedDir)) {
     if (job.status !== "done") continue;
@@ -841,29 +859,25 @@ export async function repairJobsUnderRemovedPlaylistDir(
     });
     if (result.action === "repaired") {
       repaired += 1;
-      changedPlaylistTypes.add(String(job.playlistType || ""));
+      changedJobs.push(job);
     } else if (result.action === "requeued") {
       requeued += 1;
-      changedPlaylistTypes.add(String(job.playlistType || ""));
+      changedJobs.push(job);
     } else if (downloadTracker.setPending(job.id, "Source playlist was removed")) {
       requeued += 1;
-      changedPlaylistTypes.add(String(job.playlistType || ""));
+      changedJobs.push(job);
     } else {
       skipped += 1;
     }
   }
 
   if (repaired > 0 || requeued > 0) {
-    playlistManager.requestPlaylistSync([...changedPlaylistTypes]);
-    if (changedPlaylistTypes.has("library")) playlistManager.scheduleScanLibrary();
+    syncPlaylistsUsing(changedJobs);
+    if (changedJobs.some((job) => job.playlistType === "library"))
+      playlistManager.scheduleScanLibrary();
   }
 
-  return {
-    repaired,
-    requeued,
-    skipped,
-    changedPlaylistTypes: [...changedPlaylistTypes],
-  };
+  return { repaired, requeued, skipped };
 }
 
 function parsePlaylistIdFromFinalPath(finalPath: string) {
@@ -908,6 +922,16 @@ export async function repairOrphanedPlaylistTrackPaths(options: RestoreOptions =
 
 const REUSE_REPAIR_BATCH_SIZE = 50;
 
+// When the sweep first found each file missing. The downloads process exits
+// between sweeps, so this is stored.
+const MISSING_SINCE_KEY = "missingDownloadsSince";
+const missingSinceSchema = v.record(v.string(), v.number());
+const readMissingSince = () => dbOps.getJSONSetting(MISSING_SINCE_KEY, missingSinceSchema) ?? {};
+
+// A file someone moved looks deleted until a scan finds it, and the folder it
+// moved to may not report changes, as on a network drive. So a missing file is
+// downloaded again only once a scan of every folder has not found it. Scans
+// do not look for flow files, so those are downloaded again right away.
 export async function repairReusableTrackLinks(
   options: RestoreOptions & { batchSize?: number; cursor?: number } = {},
 ) {
@@ -917,32 +941,36 @@ export async function repairReusableTrackLinks(
   const cursor = Math.max(0, Math.floor(Number(options.cursor) || 0));
   const start = doneIds.length ? cursor % doneIds.length : 0;
   const batchIds = [...doneIds.slice(start), ...doneIds.slice(0, start)].slice(0, batchSize);
-  const jobs = downloadTracker.getJobs(batchIds);
-  const batch = batchIds.flatMap((id) => jobs.get(id) ?? []);
+  const missingSince = readMissingSince();
+  const jobIds = [...new Set([...Object.keys(missingSince), ...batchIds])];
+  const jobs = downloadTracker.getJobs(jobIds);
+  const batch = jobIds.flatMap((id) => jobs.get(id) ?? []);
+  const flowsRoot = path.join(downloadRoot, AURRAL_FLOWS_DIR);
+  const scannedAt = libraryScannedAt();
+  const stillMissing: Record<string, number> = {};
 
   let repaired = 0;
   let requeued = 0;
   let skipped = 0;
   let failures = 0;
-  const changedPlaylistTypes = new Set<string>();
+  const changedJobs: DownloadJob[] = [];
   for (const job of batch) {
     try {
       const result = await restoreCompletedTrack(job, {
         ...options,
         downloadRoot,
-        requeueOnMissing: true,
+        requeueOnMissing:
+          isPathInsideRoot(path.resolve(job.finalPath ?? ""), flowsRoot) ||
+          scannedAt > (missingSince[job.id] ?? Infinity),
       });
       if (result.action === "repaired") {
         repaired += 1;
-        if (job?.playlistType) {
-          changedPlaylistTypes.add(String(job.playlistType));
-        }
+        changedJobs.push(job);
       } else if (result.action === "requeued") {
         requeued += 1;
-        if (job?.playlistType) {
-          changedPlaylistTypes.add(String(job.playlistType));
-        }
+        changedJobs.push(job);
       } else {
+        if (result.action === "missing") stillMissing[job.id] = missingSince[job.id] ?? Date.now();
         skipped += 1;
       }
     } catch (error) {
@@ -953,13 +981,25 @@ export async function repairReusableTrackLinks(
     }
   }
 
+  if (!isDeepStrictEqual(stillMissing, missingSince)) {
+    dbOps.setJSONSetting(MISSING_SINCE_KEY, stillMissing);
+  }
+  const missingIds = Object.keys(stillMissing);
+  if (
+    missingIds.some((id) => !(id in missingSince)) ||
+    (missingIds.length > 0 && !isLibraryScanActive())
+  ) {
+    scheduleLibraryScanJob();
+  }
+
   const nextCursor = doneIds.length ? (start + batchIds.length) % doneIds.length : 0;
   if (repaired > 0 || requeued > 0) {
     console.log(
       `[FileReuse] Track health sweep repaired ${repaired}, requeued ${requeued} of ${batch.length} checked tracks`,
     );
-    playlistManager.requestPlaylistSync([...changedPlaylistTypes]);
-    if (changedPlaylistTypes.has("library")) playlistManager.scheduleScanLibrary();
+    syncPlaylistsUsing(changedJobs);
+    if (changedJobs.some((job) => job.playlistType === "library"))
+      playlistManager.scheduleScanLibrary();
   }
   return {
     scanned: batch.length,
