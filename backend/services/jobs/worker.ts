@@ -101,16 +101,23 @@ function payloadSummary(payload: unknown) {
 }
 
 let lastDataVersion: number | null = null;
+let lastDiscoveryDataVersion: number | null = null;
 
-async function reloadChangedCaches() {
+async function reloadChangedCaches(queueName: string) {
   const group = process.env.AURRAL_BACKGROUND_WORKER_GROUP;
   if (!group) return;
   const version = getDatabaseDataVersion();
-  if (version === lastDataVersion) return;
-  lastDataVersion = version;
-  const { invalidateFlowPlaylistConfigCache } = await import("../playlists/flowPlaylistConfig.ts");
-  invalidateFlowPlaylistConfigCache();
-  if (group.startsWith("discovery-") || group === "inbox") {
+  if (version !== lastDataVersion) {
+    lastDataVersion = version;
+    const { invalidateFlowPlaylistConfigCache } =
+      await import("../playlists/flowPlaylistConfig.ts");
+    invalidateFlowPlaylistConfigCache();
+  }
+  if (
+    version !== lastDiscoveryDataVersion &&
+    (queueName.startsWith("discovery-") || queueName === "system-task-inbox")
+  ) {
+    lastDiscoveryDataVersion = version;
     const { reloadDiscoveryPersistedCache } = await import("../discovery/persistence.ts");
     reloadDiscoveryPersistedCache();
   }
@@ -308,7 +315,7 @@ export function createJobWorker<Payload extends object>(
           job.requeue({ refundAttempt: true });
           break;
         }
-        await reloadChangedCaches();
+        await reloadChangedCaches(name);
         await runJob(job.withPayload(parsed.output));
       }
     } catch (error) {

@@ -1,4 +1,5 @@
-import { parseFile, type IAudioMetadata } from "music-metadata";
+import type { IAudioMetadata } from "music-metadata";
+import { parseFile } from "../musicMetadata.ts";
 
 export const SAME_LENGTH_MS = 3000;
 

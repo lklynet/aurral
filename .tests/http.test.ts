@@ -117,3 +117,41 @@ test("a dropped connection is a transient network error, so callers retry it", a
     isTransientNetworkError(error),
   );
 });
+
+test("a truncated gzip body on node:http fails immediately instead of hanging", async () => {
+  await using server = await listen((req, res) => {
+    res.writeHead(200, { "content-encoding": "gzip" });
+    res.flushHeaders();
+    res.write(Buffer.from([0x1f, 0x8b, 0x08, 0x00]), () => req.socket.destroy());
+  });
+
+  await assert.rejects(
+    http.get(`${server.origin}/truncated-gzip`, { insecureTls: true }),
+    (error) =>
+      isTransientNetworkError(error) &&
+      error instanceof Error &&
+      error.message !== "socket hang up",
+  );
+});
+
+test("URLSearchParams sets form content-type on the node:http path", async () => {
+  let receivedContentType: string | undefined;
+  let receivedBody = "";
+  await using server = await listen((req, res) => {
+    receivedContentType = req.headers["content-type"];
+    req.setEncoding("utf8");
+    req.on("data", (chunk) => {
+      receivedBody += chunk;
+    });
+    req.on("end", () => res.end("ok"));
+  });
+
+  const response = await http.post(
+    `${server.origin}/form`,
+    new URLSearchParams({ username: "admin", password: "secret" }),
+    { insecureTls: true },
+  );
+  assert.equal(response.data, "ok");
+  assert.equal(receivedContentType, "application/x-www-form-urlencoded;charset=UTF-8");
+  assert.equal(receivedBody, "username=admin&password=secret");
+});

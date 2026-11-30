@@ -1,15 +1,8 @@
-import {
-  parseFile,
-  updateFile,
-  type IAudioMetadata,
-  type ICommonTagsResult,
-  type TagPatch,
-  UnsupportedFileTypeError,
-  UnsupportedFeatureError,
-  UnsupportedFormatError,
-  CouldNotDetermineFileTypeError,
-} from "music-metadata/node";
+import type { IAudioMetadata, ICommonTagsResult, TagPatch } from "music-metadata/node";
 import { closeSync, fstatSync, openSync, readSync } from "node:fs";
+
+let musicMetadataNodeReady: Promise<typeof import("music-metadata/node")> | undefined;
+const loadMusicMetadataNode = () => (musicMetadataNodeReady ??= import("music-metadata/node"));
 import path from "node:path";
 import { isDeepStrictEqual } from "node:util";
 import { tagValues } from "../../lib/artistCredit.ts";
@@ -89,6 +82,8 @@ function isFragmentedMp4(filePath: string) {
 
 async function readMetadata(filePath: string) {
   if (isFragmentedMp4(filePath)) throw new UnsupportedTagFormatError(filePath, "fragmented ");
+  const { parseFile, UnsupportedFileTypeError, CouldNotDetermineFileTypeError } =
+    await loadMusicMetadataNode();
   try {
     return await parseFile(filePath, { skipCovers: true });
   } catch (error) {
@@ -375,6 +370,8 @@ async function updateTags(
   patch: TagPatch,
   dryRun = false,
 ) {
+  const { parseFile, updateFile, UnsupportedFormatError, UnsupportedFeatureError } =
+    await loadMusicMetadataNode();
   try {
     const legacyId3 = !metadata.native["ID3v2.4"]
       ? (metadata.native["ID3v2.3"] ?? metadata.native["ID3v2.2"])
@@ -417,8 +414,10 @@ export async function readAudioTags(filePath: string) {
   return { ...readFields(metadata), identity: readIdentity(metadata) };
 }
 
-export const writeAudioCover = (filePath: string, data: Uint8Array, format: string) =>
-  updateFile(filePath, { picture: [{ data, format, type: "Cover (front)" }] });
+export const writeAudioCover = async (filePath: string, data: Uint8Array, format: string) =>
+  (await loadMusicMetadataNode()).updateFile(filePath, {
+    picture: [{ data, format, type: "Cover (front)" }],
+  });
 
 export async function writeAudioTags(
   filePath: string,

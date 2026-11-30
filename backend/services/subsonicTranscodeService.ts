@@ -1,7 +1,7 @@
 import { stat } from "node:fs/promises";
 import path from "node:path";
 import { spawn } from "node:child_process";
-import { parseFile } from "music-metadata";
+import { parseFile } from "./musicMetadata.ts";
 import * as v from "valibot";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { asAppError } from "../../lib/errors.ts";

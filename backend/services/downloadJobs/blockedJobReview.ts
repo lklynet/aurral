@@ -19,10 +19,12 @@ import { discardReviewFile } from "./reviewFiles.ts";
 import { logger } from "../logger.ts";
 import { asAppError } from "../../../lib/errors.ts";
 import { recordTrackJobFailed } from "../aurralHistoryService.ts";
+import { registerLocalApprovalFollowUps } from "./downloadOwnerClient.ts";
 
 const approvalFollowUps = new Set<Promise<void>>();
 
 export const hasApprovalFollowUps = () => approvalFollowUps.size > 0;
+registerLocalApprovalFollowUps(hasApprovalFollowUps);
 
 const getBlockedJob = (jobId: string) => {
   const job = downloadTracker.getJob(jobId);

@@ -24,7 +24,7 @@ test("an exited scan process releases its claimed job for retry", async (t: impo
   t.onTestFinished(() => {
     queue.cancel(jobId);
   });
-  assert.equal(queue.claim("library:exited")?.id, jobId);
+  assert.equal(queue.claim("worker:exited")?.id, jobId);
   const changedPath = path.resolve("test-library", "artist.flac");
   const pendingPath = path.resolve("test-library", "later.flac");
   dbOps.setJSONSetting("pendingLibraryScanJob", {
@@ -35,7 +35,7 @@ test("an exited scan process releases its claimed job for retry", async (t: impo
     inFlightPaths: [changedPath],
   });
 
-  await recoverAbandonedJobs("Worker exited", "library");
+  await recoverAbandonedJobs("Worker exited", "worker");
   const recovered = queue.getJob(jobId);
   assert.equal(recovered?.state, "pending");
   assert.equal(recovered?.worker_id, null);
@@ -49,7 +49,7 @@ test("a worker exit preserves a full rescan requested during the active scan", a
   t.onTestFinished(() => {
     queue.cancel(jobId);
   });
-  assert.equal(queue.claim("library:exited")?.id, jobId);
+  assert.equal(queue.claim("worker:exited")?.id, jobId);
   dbOps.setJSONSetting("pendingLibraryScanJob", {
     jobId,
     includeReadOnly: true,
@@ -60,7 +60,7 @@ test("a worker exit preserves a full rescan requested during the active scan", a
     fullRescanPending: true,
   });
 
-  await recoverAbandonedJobs("Worker exited", "library");
+  await recoverAbandonedJobs("Worker exited", "worker");
   const registry = dbOps.getJSONSetting("pendingLibraryScanJob", scanRegistrySchema);
   assert.ok(registry != null);
   assert.equal(registry.jobId, jobId);
@@ -87,8 +87,8 @@ test("a full rescan whose worker dies on its last attempt is not revived by the 
     inFlightPaths: null,
   });
   for (let attempt = 0; attempt < 3; attempt += 1) {
-    assert.equal(queue.claim("library:killed")?.id, jobId);
-    await recoverAbandonedJobs("library worker stopped responding", "library");
+    assert.equal(queue.claim("worker:killed")?.id, jobId);
+    await recoverAbandonedJobs("worker stopped responding", "worker");
   }
   assert.equal(queue.getJob(jobId)?.state, "failed");
 
@@ -107,8 +107,8 @@ test("a download step counts each time its worker died running it", async (t: im
     downloadPipelineQueue.cancel(jobId);
   });
   for (const exits of [1, 2]) {
-    assert.equal(downloadPipelineQueue.claim("downloads:killed")?.id, jobId);
-    await recoverAbandonedJobs("downloads worker stopped responding", "downloads");
+    assert.equal(downloadPipelineQueue.claim("worker:killed")?.id, jobId);
+    await recoverAbandonedJobs("worker stopped responding", "worker");
     assert.equal(parseJobPayload(downloadPipelineQueue.getJob(jobId)?.payload)?.workerExits, exits);
   }
 });
@@ -230,11 +230,11 @@ test("an exited personal discovery process stops reporting that user's refresh a
   t.onTestFinished(() => {
     discoveryUserRefreshQueue.cancel(jobId);
   });
-  assert.equal(discoveryUserRefreshQueue.claim("discovery-user-refresh:exited")?.id, jobId);
+  assert.equal(discoveryUserRefreshQueue.claim("worker:exited")?.id, jobId);
   persistence.markDiscoveryRefreshStarted("user:41");
   assert.equal(getDiscoveryStatus(41).isUpdating, true);
 
-  await recoverAbandonedJobs("Worker crashed", "discovery-user-refresh");
+  await recoverAbandonedJobs("Worker crashed", "worker");
 
   const status = getDiscoveryStatus(41);
   assert.equal(status.isUpdating, false);

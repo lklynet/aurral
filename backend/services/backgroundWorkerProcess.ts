@@ -1,6 +1,7 @@
 import { WORKER_GROUPS } from "./jobs/groups.ts";
 import { ownsQueueHere } from "./jobs/queue.ts";
 import { logger, safeLogDiagnostic } from "./logger.ts";
+import { getLocalDownloadOwnerState } from "./downloadJobs/downloadOwnerClient.ts";
 import { asAppError } from "../../lib/errors.ts";
 import { isOwnKey } from "../../lib/ownKey.ts";
 
@@ -27,26 +28,11 @@ const { startGroupWorkers, wakeQueuedBackgroundWork, hasQueuedBackgroundWork } =
 const { getWorkerStatuses, hasActiveJobs, shutdownJobWorkers } = await import("./jobs/worker.ts");
 const IDLE_STOP_MS = (() => {
   const configured = Number(process.env.AURRAL_WORKER_IDLE_STOP_MS);
-  if (!Number.isFinite(configured)) return 60_000;
+  if (!Number.isFinite(configured)) return 30_000;
   return configured <= 0 ? 0 : Math.max(5000, Math.floor(configured));
 })();
-async function loadDownloadOwner() {
-  const { DownloadWorker, downloadWorker } = await import("./downloadJobs/downloadWorker.ts");
-  if (!(downloadWorker instanceof DownloadWorker)) {
-    throw new Error("Download worker process requires the download owner");
-  }
-  return downloadWorker;
-}
 
-const downloadWorker = group === "downloads" ? await loadDownloadOwner() : null;
-const playlistOperationStatus =
-  group === "downloads"
-    ? (await import("./playlists/playlistOperationWorker.ts")).getPlaylistOperationWorkerStatus
-    : null;
-const hasApprovalFollowUps =
-  group === "downloads"
-    ? (await import("./downloadJobs/blockedJobReview.ts")).hasApprovalFollowUps
-    : () => false;
+const localDownloadOwner = getLocalDownloadOwnerState();
 
 let stopping = false;
 let ownerCommandsInFlight = 0;
@@ -56,21 +42,31 @@ type SupervisorMessage =
   | { type: "shutdown" | "retire" | "queue-wake" }
   | { type: "download-owner-command"; requestId: number; method: unknown; args?: unknown };
 
-async function handleDownloadOwnerCommand(
+async function handleWorkerCommand(
   message: Extract<SupervisorMessage, { type: "download-owner-command" }>,
 ) {
   const { requestId, method, args = [] } = message;
   try {
+    if (typeof method !== "string" || !Array.isArray(args)) {
+      throw new Error("Unsupported background worker command");
+    }
+    if (method.startsWith("media:")) {
+      const { mediaWorkerCommands } = await import("./mediaWorkerCommands.ts");
+      const command = method.slice("media:".length);
+      if (!isOwnKey(mediaWorkerCommands, command)) {
+        throw new Error(`Unsupported media worker command: ${method}`);
+      }
+      const result: unknown = await Reflect.apply(mediaWorkerCommands[command], undefined, args);
+      if (process.connected) {
+        process.send!({ type: "download-owner-response", requestId, result });
+      }
+      return;
+    }
     const [{ invalidateFlowPlaylistConfigCache }, { downloadOwnerCommands }] = await Promise.all([
       import("./playlists/flowPlaylistConfig.ts"),
       import("./downloadJobs/downloadOwnerCommands.ts"),
     ]);
-    if (
-      !downloadWorker ||
-      typeof method !== "string" ||
-      !isOwnKey(downloadOwnerCommands, method) ||
-      !Array.isArray(args)
-    ) {
+    if (!isOwnKey(downloadOwnerCommands, method)) {
       throw new Error("Unsupported download worker command");
     }
     invalidateFlowPlaylistConfigCache();
@@ -81,7 +77,7 @@ async function handleDownloadOwnerCommand(
     }
   } catch (error) {
     const failure = asAppError(error);
-    logger.error("workers", "Download worker command failed", {
+    logger.error("workers", "Worker command failed", {
       group,
       method,
       requestId,
@@ -92,6 +88,8 @@ async function handleDownloadOwnerCommand(
         type: "download-owner-response",
         requestId,
         error: failure?.message || String(error),
+        ...(failure?.code !== undefined && { errorCode: failure.code }),
+        ...(failure?.statusCode !== undefined && { errorStatusCode: failure.statusCode }),
       });
     }
   }
@@ -106,7 +104,7 @@ async function stop() {
 
 function isBusy() {
   if (ownerCommandsInFlight > 0 || hasActiveJobs()) return true;
-  if (downloadWorker?.hasWork() || hasApprovalFollowUps()) return true;
+  if (localDownloadOwner.hasWork()) return true;
   try {
     return hasQueuedBackgroundWork();
   } catch {
@@ -125,7 +123,7 @@ process.on("message", (received) => {
   if (message?.type === "shutdown") void stop();
   if (message?.type === "download-owner-command") {
     ownerCommandsInFlight += 1;
-    void handleDownloadOwnerCommand(message).finally(() => {
+    void handleWorkerCommand(message).finally(() => {
       ownerCommandsInFlight -= 1;
       lastOwnerCommandAt = Date.now();
     });
@@ -150,9 +148,7 @@ startGroupWorkers();
 process.send({ type: "ready", group });
 const heartbeat = setInterval(() => {
   if (process.connected) {
-    const downloadOwnerStatus = downloadWorker
-      ? { ...downloadWorker.getStatus(), operationWorker: playlistOperationStatus!() }
-      : null;
+    const downloadOwnerStatus = localDownloadOwner.getStatus();
     const { rss, heapUsed } = process.memoryUsage();
     process.send!({
       type: "heartbeat",

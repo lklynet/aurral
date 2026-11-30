@@ -3,7 +3,7 @@ import { constants } from "node:fs";
 import fs from "node:fs/promises";
 import path from "node:path";
 import PQueue from "p-queue";
-import { parseFile, selectCover } from "music-metadata";
+import { parseFile, selectCover } from "./musicMetadata.ts";
 import { db } from "../config/db-sqlite.ts";
 import { asAppError } from "../../lib/errors.ts";
 import { LIBRARY_COVER_WIDTH, resizedImageWidth } from "../../lib/imageSizes.ts";
@@ -27,6 +27,7 @@ import { getArtistImage } from "./imageService.ts";
 import { getCustomArtwork } from "./customArtworkService.ts";
 import { logger, safeLogDiagnostic } from "./logger.ts";
 import getSharp from "./sharpConfig.ts";
+import { requestMediaWorker, shouldOffloadMedia } from "./mediaWorkerClient.ts";
 import { readLibraryMetadata } from "./libraryMetadata.ts";
 import { fetchReleaseGroupCoverUrl } from "./releaseGroupCoverService.ts";
 import { findDeezerAlbumCover } from "./apiClients/deezer.ts";
@@ -247,7 +248,7 @@ async function readSidecarCover(folder: string) {
 async function readEmbeddedCover(filePath: string) {
   try {
     const metadata = await parseFile(filePath, { duration: false });
-    const picture = selectCover(metadata.common.picture);
+    const picture = await selectCover(metadata.common.picture);
     const contentType = String(picture?.format || "")
       .toLowerCase()
       .replace(/^image\/jpg$/, "image/jpeg");
@@ -494,13 +495,26 @@ async function loadThumbnail(
 const albumFolders = (albumId: number) =>
   new Set(aurralFilesStmt.all(albumId).map((file) => path.dirname(file.path)));
 
-const encodeCover = async (buffer: Uint8Array) =>
-  (await getSharp())(buffer)
+const encodeCover = async (buffer: Uint8Array) => {
+  if (shouldOffloadMedia()) {
+    const encoded = Buffer.from(buffer.buffer, buffer.byteOffset, buffer.byteLength).toString(
+      "base64",
+    );
+    return Buffer.from(
+      await requestMediaWorker("encodeFolderCover", [encoded, COVER_MARKER]),
+      "base64",
+    );
+  }
+  return (await getSharp())(buffer)
     .jpeg({ quality: 90 })
     .withExif({ IFD0: { ImageDescription: COVER_MARKER } })
     .toBuffer();
+};
 
 async function isAurralCover(filePath: string) {
+  if (shouldOffloadMedia()) {
+    return requestMediaWorker("hasExifMarker", [filePath, COVER_MARKER]).catch(() => false);
+  }
   try {
     const { exif } = await (await getSharp())(filePath).metadata();
     return Boolean(exif?.includes(COVER_MARKER));

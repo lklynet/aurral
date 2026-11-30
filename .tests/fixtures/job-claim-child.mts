@@ -2,7 +2,7 @@ import { defineQueue } from "../../backend/services/jobs/queue.ts";
 
 const queue = defineQueue<{ kind: string }>({
   name: "test-jobs",
-  group: "maintenance",
+  group: "worker",
   leaseMs: 60_000,
   maxAttempts: 3,
   retryDelayMs: 1000,

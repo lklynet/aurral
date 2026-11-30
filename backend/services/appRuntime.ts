@@ -1,3 +1,4 @@
+import { WORKER_GROUP } from "./jobs/groups.ts";
 import {
   configureQueueWake,
   getNextWorkAt,
@@ -15,6 +16,7 @@ import { enqueueStartupTasks } from "./jobs/startup.ts";
 import { getWorkerStatuses, isShuttingDown, registerShutdownHandler } from "./jobs/worker.ts";
 import { createBackgroundProcessSupervisor } from "./backgroundProcessSupervisor.ts";
 import { configureDownloadOwnerClient } from "./downloadJobs/downloadOwnerClient.ts";
+import { configureMediaWorkerClient } from "./mediaWorkerClient.ts";
 import type { WorkerMessage } from "./backgroundProcessSupervisor.ts";
 import { writeLogEntry, type RuntimeLogger } from "./logger.ts";
 import { asAppError } from "../../lib/errors.ts";
@@ -98,6 +100,7 @@ registerShutdownHandler(() => {
   groupWorkersStarted = false;
   scheduleGroupWake(null);
   stopLibraryFileWatcher?.();
+  configureMediaWorkerClient(null);
   return backgroundProcessSupervisor?.stop();
 });
 
@@ -176,7 +179,7 @@ export function startBackgroundWorkers({ logger = console }: { logger?: RuntimeL
       }
       if (message?.type === "download-owner-client-request") {
         void backgroundProcessSupervisor!
-          .request("downloads", message.method, message.args, {
+          .request(WORKER_GROUP, message.method, message.args, {
             timeoutMs: Math.min(30 * 60 * 1000, Number(message.timeoutMs) || 30000),
           })
           .then((result) => {
@@ -188,11 +191,14 @@ export function startBackgroundWorkers({ logger = console }: { logger?: RuntimeL
               });
           })
           .catch((error) => {
+            const failure = asAppError(error);
             if (child.connected)
               child.send({
                 type: "download-owner-client-response",
                 requestId: message.requestId,
-                error: asAppError(error)?.message || String(error),
+                error: failure?.message || String(error),
+                ...(failure?.code !== undefined && { errorCode: failure.code }),
+                ...(failure?.statusCode !== undefined && { errorStatusCode: failure.statusCode }),
               });
           });
         return;
@@ -210,7 +216,16 @@ export function startBackgroundWorkers({ logger = console }: { logger?: RuntimeL
           });
         return;
       }
-      if (message?.type === "job-finished" && _group === "downloads") {
+      if (
+        message?.type === "job-finished" &&
+        (message.queue === "download-pipeline" ||
+          message.queue === "playlist-operation" ||
+          message.queue === "flow-run" ||
+          message.queue === "playback" ||
+          message.queue === "library-files" ||
+          message.queue === "system-task" ||
+          message.queue === "playlist-mbid-enrichment")
+      ) {
         void import("./playlists/flowPlaylistConfig.ts").then(
           ({ invalidateFlowPlaylistConfigCache }) => {
             invalidateFlowPlaylistConfigCache();
@@ -239,9 +254,9 @@ export function startBackgroundWorkers({ logger = console }: { logger?: RuntimeL
       });
     },
     onExit(group, _code, _signal, _pid, reason, retired) {
-      if (group === "downloads" && !retired) {
+      if (group === WORKER_GROUP && !retired) {
         backgroundProcessSupervisor!
-          .request("downloads", "startIfPending", [], { timeoutMs: 5 * 60_000 })
+          .request(WORKER_GROUP, "startIfPending", [], { timeoutMs: 5 * 60_000 })
           .catch((error) => {
             logger.warn?.(
               "[AppRuntime] Could not resume downloads after the worker exited:",
@@ -251,7 +266,7 @@ export function startBackgroundWorkers({ logger = console }: { logger?: RuntimeL
       }
       const recovery = recoverAbandonedJobs(reason || "Background worker process exited", group)
         .then(async () => {
-          if (group !== "downloads") return;
+          if (group !== WORKER_GROUP) return;
           const { downloadTracker } = await import("./downloadJobs/downloadTracker.ts");
           downloadTracker.resetDownloadingToPending();
         })
@@ -261,10 +276,10 @@ export function startBackgroundWorkers({ logger = console }: { logger?: RuntimeL
             asAppError(error)?.message || error,
           );
         });
-      if (retired || group !== "discovery-refresh") return recovery;
+      if (retired || group !== WORKER_GROUP) return recovery;
       void import("./discovery/persistence.ts")
         .then(({ markInterruptedDiscoveryRefresh }) => {
-          markInterruptedDiscoveryRefresh("Discovery refresh stopped unexpectedly");
+          if (!markInterruptedDiscoveryRefresh("Discovery refresh stopped unexpectedly")) return;
           return forwardWorkerBroadcast({
             type: "websocket-broadcast",
             channel: "discovery",
@@ -287,9 +302,12 @@ export function startBackgroundWorkers({ logger = console }: { logger?: RuntimeL
   });
   configureDownloadOwnerClient({
     request: (method, args, options) =>
-      backgroundProcessSupervisor!.request("downloads", method, args, options),
+      backgroundProcessSupervisor!.request(WORKER_GROUP, method, args, options),
     getStatus: () => backgroundProcessSupervisor!.getDownloadOwnerStatus(),
   });
+  configureMediaWorkerClient((method, args, options) =>
+    backgroundProcessSupervisor!.request(WORKER_GROUP, method, args, options),
+  );
   configureQueueWake((name) => {
     const group = getQueue(name)?.group;
     if (group && !isShuttingDown()) backgroundProcessSupervisor?.wake(group);

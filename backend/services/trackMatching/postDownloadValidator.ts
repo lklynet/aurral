@@ -20,7 +20,8 @@
 
 import path from "node:path";
 import { stat } from "node:fs/promises";
-import { parseFile, type IAudioMetadata } from "music-metadata";
+import type { IAudioMetadata } from "music-metadata";
+import { parseFile } from "../musicMetadata.ts";
 import { buildTrackRequest, recordingRequest } from "./trackIdentity.ts";
 import {
   claimedTitle,
