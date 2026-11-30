@@ -192,6 +192,10 @@ test("a scan says when it could not reach a read-only folder, and keeps that fol
 
   assert.equal((await scanConfiguredLibrary()).readOnly.rootsMissed, 1);
   assert.equal(fileRow(filePath).length, 1);
+
+  await mkdir(folder);
+  assert.equal((await scanConfiguredLibrary()).readOnly.rootsMissed, 1);
+  assert.equal(fileRow(filePath).length, 1);
 });
 
 test("a read-only folder cannot overlap the Library folder or another read-only folder", async () => {
