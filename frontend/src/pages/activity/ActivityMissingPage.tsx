@@ -528,6 +528,13 @@ export default function ActivityMissingPage() {
           );
           showSuccess(`Downloading ${job.trackName || "selected track"}`);
         }}
+        onLocalFile={(job) => {
+          const id = getMissingJobKey(job);
+          queryClient.setQueryData<MissingPageJob[]>(jobsQueryKey, (current) =>
+            (current ?? []).filter((entry) => getMissingJobKey(entry) !== id),
+          );
+          showSuccess(`Added ${job.trackName || "selected track"}`);
+        }}
       />
     </section>
   );

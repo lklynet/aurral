@@ -1,3 +1,5 @@
+import { runLinkLibraryFile } from "./linkLibraryFile.ts";
+import { importDiskFileToJob } from "./importDiskFile.ts";
 import { asAppError } from "../../../lib/errors.ts";
 import { cancelTrackDownload, cancelTrackDownloads, retryTrackDownload } from "../albumJobs.ts";
 import { syncStaticPlaylistImportHere } from "../importLists/importListSync.ts";
@@ -60,6 +62,8 @@ export const downloadOwnerCommands = {
   cancelTrackDownload,
   cancelTrackDownloads,
   retryTrackDownload,
+  linkLibraryFileToJob: runLinkLibraryFile,
+  importDiskFileToJob,
   async syncStaticPlaylistImport(options: Parameters<typeof syncStaticPlaylistImportHere>[0]) {
     try {
       return { ok: true as const, result: await syncStaticPlaylistImportHere(options) };
