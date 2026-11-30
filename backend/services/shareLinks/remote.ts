@@ -48,7 +48,9 @@ export async function loadRemoteShare(value: unknown) {
     typeof files === "object" &&
     "base" in files &&
     typeof files.base === "string" &&
-    /^https:\/\/[a-z0-9-]+\.trycloudflare\.com\/share\/[A-Za-z0-9_-]{22}$/.test(files.base) &&
+    /^https:\/\/[a-z0-9-]+\.(?:trycloudflare\.com|aurral\.dev)\/share\/[A-Za-z0-9_-]{22}$/.test(
+      files.base,
+    ) &&
     "allowDownload" in files &&
     files.allowDownload === true &&
     "tracks" in files &&

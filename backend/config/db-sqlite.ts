@@ -7,10 +7,12 @@ import { convertLidarrLibrary } from "./lidarr-conversion.ts";
 import { migrate } from "./migrations.ts";
 import { initializeLibrarySearchIndex } from "./library-search-index.ts";
 import { initializeLibraryGenreIndex } from "./library-genre-index.ts";
+import { initializeLibraryRevision } from "./library-revision.ts";
 import { syncDownloadFolderPath } from "../services/downloadFolderConfig.ts";
 import { databaseOnlyInLegacyDataDir, ensureDataDir, resolveAurralDbPath } from "./data-dir.ts";
 import { asAppError } from "../../lib/errors.ts";
 import * as v from "valibot";
+import type { LibraryRevisionRow } from "../db/rows.ts";
 import { logger } from "../services/logger.ts";
 
 if (databaseOnlyInLegacyDataDir()) {
@@ -107,6 +109,7 @@ function prepareDatabase() {
   `);
   initializeLibraryGenreIndex(db);
   initializeLibrarySearchIndex(db);
+  initializeLibraryRevision(db);
 }
 
 // The web process prepares the database before it starts any background worker, and a
@@ -174,6 +177,15 @@ export function getDatabaseDataVersion() {
 export function getDatabaseRevision() {
   const { data_version, changes } = databaseRevisionStmt.get()!;
   return `${data_version}:${changes}`;
+}
+
+let libraryRevisionStmt: Database.Statement<[], Pick<LibraryRevisionRow, "revision">> | undefined;
+
+export function getLibraryRevision() {
+  libraryRevisionStmt ??= db.prepare<[], Pick<LibraryRevisionRow, "revision">>(
+    "SELECT revision FROM library_revision WHERE id = 1",
+  );
+  return libraryRevisionStmt.get()!.revision;
 }
 
 export { db };

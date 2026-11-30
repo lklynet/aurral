@@ -1,20 +1,22 @@
 import { requireFixture } from "../playlists/fixtures.ts";
 import assert from "node:assert/strict";
-import { test, afterAll } from "vite-plus/test";
+import { test, afterAll, vi } from "vite-plus/test";
 import Database from "better-sqlite3";
+import * as v from "valibot";
 import { cleanupIsolatedState, setupIsolatedBackend } from "../helpers/backendTestHarness.ts";
 
-const [state, { db }, store, { getLibraryPage }, { setLibraryManagement }] =
+const [state, { db }, store, { getLibraryPage }, { setLibraryManagement }, { pageCountCache }] =
   await setupIsolatedBackend(
     "library-page-totals",
     () => import("../../backend/config/db-sqlite.ts"),
     () => import("../../backend/services/libraryMediaStore.ts"),
     () => import("../../backend/services/libraryQueryService.ts"),
     () => import("../../backend/services/libraryManagementStore.ts"),
+    () => import("../../backend/services/libraryQuery/core.ts"),
   );
 afterAll(() => cleanupIsolatedState(state));
 
-test("page totals stay exact after local writes, worker commits, and rollbacks", () => {
+test("page totals stay exact after local writes, worker commits, and rollbacks, and other tables' writes keep them", () => {
   const artist = store.upsertLibraryArtist({ identityKey: "totals:artist", name: "Totals Artist" });
   const album = store.upsertLibraryAlbum({
     identityKey: "totals:album",
@@ -48,6 +50,22 @@ test("page totals stay exact after local writes, worker commits, and rollbacks",
     worker.prepare("UPDATE library_media_files SET available = 1 WHERE track_id = ?").run(track.id);
     assert.equal(read().total, 1);
 
+    const counts: string[] = [];
+    const prepare = db.prepare.bind(db) as typeof db.prepare;
+    const spy = vi.spyOn(db, "prepare").mockImplementation((sql) => {
+      if (/^SELECT COUNT/.test(sql.trim())) counts.push(sql);
+      return prepare(sql);
+    });
+    try {
+      worker
+        .prepare("INSERT OR REPLACE INTO settings (key, value) VALUES ('pageTotalsProbe', ?)")
+        .run(String(Date.now()));
+      assert.equal(read().total, 1);
+      assert.deepEqual(counts, []);
+    } finally {
+      spy.mockRestore();
+    }
+
     db.exec("BEGIN");
     db.prepare("UPDATE library_media_files SET available = 0 WHERE track_id = ?").run(track.id);
     assert.equal(read().total, 0);
@@ -57,6 +75,49 @@ test("page totals stay exact after local writes, worker commits, and rollbacks",
     if (db.inTransaction) db.exec("ROLLBACK");
     worker.close();
   }
+});
+
+test("every table a page total counts clears the totals when it changes", () => {
+  const filters = [
+    {},
+    { query: "totals" },
+    { genre: "rock" },
+    { status: "missing" },
+    { status: "monitored" },
+    { sort: "played" },
+    { artistId: 1 },
+    { source: "aurral", availableOnly: true },
+  ] as const;
+  const tableAt = db
+    .prepare<[number], string>("SELECT tbl_name FROM sqlite_master WHERE rootpage = ?")
+    .pluck();
+  const read = new Set<string>();
+  for (const kind of ["artists", "albums", "tracks"]) {
+    for (const filter of filters) {
+      pageCountCache.clear();
+      getLibraryPage({ kind, availableOnly: "library", ...filter });
+      for (const key of pageCountCache.keys()) {
+        const [sql, parameters] = v.parse(
+          v.tuple([v.string(), v.array(v.unknown())]),
+          JSON.parse(key),
+        );
+        for (const { opcode, p2 } of db
+          .prepare<unknown[], { opcode: string; p2: number }>(`EXPLAIN ${sql}`)
+          .all(...parameters)) {
+          if (opcode === "OpenRead") read.add(tableAt.get(p2)!);
+        }
+      }
+    }
+  }
+  const watched = db
+    .prepare(
+      `SELECT tbl_name FROM sqlite_master
+       WHERE type = 'trigger' AND name LIKE 'library_revision_%'
+       GROUP BY tbl_name HAVING COUNT(*) = 3`,
+    )
+    .pluck()
+    .all();
+  assert.deepEqual([...read].toSorted(), watched.toSorted());
 });
 
 test("broad search keeps stable ordering, page boundaries, and playable source filters", () => {
