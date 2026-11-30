@@ -40,6 +40,7 @@ import {
 } from "../../../services/downloadJobs/blockedJobReview.ts";
 import { invalidateRequestsCache } from "../../requests.ts";
 import { getLibraryMediaFile } from "../../../services/libraryMediaStore.ts";
+import { libraryAlbumCoverUrlsByPath } from "../../../services/libraryArtwork.ts";
 import { queueQualityUpgrade } from "../../../services/qualityProfileService.ts";
 import {
   decorateJobQuality,
@@ -138,16 +139,23 @@ function toPublicJob(
   return { ...publicJob, streamFormat: streamFormat || null };
 }
 
-function trackArtwork(
-  job: DownloadJob,
-  customArtwork: ReturnType<typeof getCustomArtworkMap>,
-  playlistId: string | null,
-) {
-  const defaultArtworkUrl = job.albumMbid ? releaseGroupCoverImageUrl(job.albumMbid) : null;
-  const custom = customArtwork.get(String(job.id));
-  if (!custom) return { artworkUrl: defaultArtworkUrl };
-  const customArtworkUrl = buildCustomArtworkUrl("playlist-track", job.id, custom, { playlistId });
-  return { artworkUrl: customArtworkUrl, customArtworkUrl, defaultArtworkUrl };
+function trackArtworkFor(jobs: DownloadJob[]) {
+  const customArtwork = getCustomArtworkMap(
+    "playlist-track",
+    jobs.map((job) => job.id),
+  );
+  const libraryCovers = libraryAlbumCoverUrlsByPath(jobs.flatMap((job) => job.finalPath ?? []));
+  return (job: DownloadJob, playlistId: string | null) => {
+    const defaultArtworkUrl =
+      (job.finalPath && libraryCovers.get(job.finalPath)) ||
+      (job.albumMbid ? releaseGroupCoverImageUrl(job.albumMbid) : null);
+    const custom = customArtwork.get(String(job.id));
+    if (!custom) return { artworkUrl: defaultArtworkUrl };
+    const customArtworkUrl = buildCustomArtworkUrl("playlist-track", job.id, custom, {
+      playlistId,
+    });
+    return { artworkUrl: customArtworkUrl, customArtworkUrl, defaultArtworkUrl };
+  };
 }
 
 const reviewBlockedJob = async <E extends AppEnv>(
@@ -244,10 +252,7 @@ export default new Hono<AppEnv>()
       const accessibleJobs = filterJobsForUser(user, jobs);
       const libraryOwnership = getLibraryTrackOwnershipBatch(accessibleJobs);
       const favoriteIds = playlistTrackFavoriteIds(playlistId, accessibleJobs);
-      const customArtwork = getCustomArtworkMap(
-        "playlist-track",
-        accessibleJobs.map((job) => job.id),
-      );
+      const trackArtwork = trackArtworkFor(accessibleJobs);
       const addedBy = staticPlaylist?.memberUserIds ? trackAdders(staticPlaylist) : null;
       const libraryTags = libraryTagsByPath(accessibleJobs.map((job) => job.finalPath));
       return c.json(
@@ -259,7 +264,7 @@ export default new Hono<AppEnv>()
             libraryOwned: libraryOwnership[index] === true || Boolean(currentTags),
             favoriteId: favoriteIds[index],
             ...(addedBy && { addedBy: addedBy.get(job.id) ?? null }),
-            ...trackArtwork(job, customArtwork, playlistId),
+            ...trackArtwork(job, playlistId),
           };
         }),
         200,
@@ -287,15 +292,12 @@ export default new Hono<AppEnv>()
       const profile = getQualityProfile();
       const readOnlyRoots = readOnlyFolderPaths();
       const isUnmonitored = indexUnmonitoredJobs();
-      const customArtwork = getCustomArtworkMap(
-        "playlist-track",
-        jobs.map((job) => job.id),
-      );
+      const trackArtwork = trackArtworkFor(jobs);
       return c.json(
         jobs.map((job) => ({
           ...toPublicJob(job, profile, readOnlyRoots),
           monitored: !isUnmonitored(job),
-          ...trackArtwork(job, customArtwork, job.playlistType || job.playlistId),
+          ...trackArtwork(job, job.playlistType || job.playlistId),
         })),
         200,
       );

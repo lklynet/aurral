@@ -261,10 +261,10 @@
   },
   "playlist tracks": {
     "queries": {
-      "cold": 19,
-      "warm": 19
+      "cold": 23,
+      "warm": 23
     },
-    "bytes": 660821,
+    "bytes": 681353,
     "scans": []
   },
   "activity queue": {
