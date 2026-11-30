@@ -1582,3 +1582,23 @@ test("an upgrade for a file blocks another upgrade from a job that shares the fi
   tracker.reconcileCommittedJobs();
   assert.equal(tracker.findActiveUpgradeJob(tracker.getJob(imported))?.id, upgrade);
 });
+
+test("newly added pending jobs queue behind a deferred job instead of cutting ahead", () => {
+  const tracker = new DownloadTracker();
+  const first = createTrackedJob(tracker, { artistName: "Artist", trackName: "First" }, "library");
+  const second = createTrackedJob(
+    tracker,
+    { artistName: "Artist", trackName: "Second" },
+    "library",
+  );
+  assert.ok(first && second);
+
+  assert.equal(tracker.deferPendingToBack(first, "Waiting"), true);
+  const third = createTrackedJob(tracker, { artistName: "Artist", trackName: "Third" }, "library");
+  assert.ok(third);
+
+  assert.deepEqual(
+    tracker.peekPending(10).map((job) => job.id),
+    [second, first, third],
+  );
+});

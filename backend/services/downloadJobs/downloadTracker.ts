@@ -768,6 +768,11 @@ export class DownloadTracker {
     this.priorityOrder.delete(id);
   }
 
+  _nextBackOrder() {
+    this.nextBackOrder = Math.max(this.nextBackOrder, Date.now()) + 1;
+    return this.nextBackOrder;
+  }
+
   onPendingWork(listener: (() => unknown) | null) {
     this.pendingWorkListener = listener;
   }
@@ -1452,6 +1457,7 @@ export class DownloadTracker {
     this._insert(job);
     if (job.status !== "pending") return id;
     this.retryCycleIds.delete(id);
+    this.priorityOrder.set(id, this._nextBackOrder());
     this._announcePendingWork();
     return id;
   }
@@ -1706,7 +1712,7 @@ export class DownloadTracker {
       else fresh.push(job);
     }
     const byOrder = (a: DownloadJob, b: DownloadJob) =>
-      (this.priorityOrder.get(a.id) ?? 0) - (this.priorityOrder.get(b.id) ?? 0);
+      (this.priorityOrder.get(a.id) ?? a.createdAt) - (this.priorityOrder.get(b.id) ?? b.createdAt);
     if (this.priorityOrder.size > 0) {
       fresh.sort(byOrder);
       retry.sort(byOrder);
@@ -1792,7 +1798,7 @@ export class DownloadTracker {
     this._update(job);
     if (asRetryCycle) this.retryCycleIds.add(id);
     else this.retryCycleIds.delete(id);
-    this.priorityOrder.set(id, ++this.nextBackOrder);
+    this.priorityOrder.set(id, this._nextBackOrder());
     this._announcePendingWork();
     return true;
   }
@@ -1810,7 +1816,7 @@ export class DownloadTracker {
     this._update(job);
     if (moveToRetryTier) this.retryCycleIds.add(id);
     else this.retryCycleIds.delete(id);
-    this.priorityOrder.set(id, ++this.nextBackOrder);
+    this.priorityOrder.set(id, this._nextBackOrder());
     return true;
   }
 
@@ -1971,7 +1977,7 @@ export class DownloadTracker {
         job.startedAt = null;
         job.stagingPath = null;
         this._update(job);
-        this.priorityOrder.set(job.id, ++this.nextBackOrder);
+        this.priorityOrder.set(job.id, this._nextBackOrder());
         count++;
       }
     }
@@ -2116,6 +2122,8 @@ export class DownloadTracker {
     this.slskdDispatched.clear();
     this.retryCycleIds.clear();
     this.priorityOrder.clear();
+    this.nextFrontOrder = 0;
+    this.nextBackOrder = 0;
     deleteAllStmt.run();
     return jobs.length;
   }
