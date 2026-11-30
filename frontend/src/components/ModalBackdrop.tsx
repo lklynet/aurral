@@ -1,4 +1,4 @@
-import type { MouseEventHandler, ReactNode } from "react";
+import { useRef, type MouseEventHandler, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 
 export function ModalBackdrop({
@@ -10,8 +10,21 @@ export function ModalBackdrop({
   onClick?: MouseEventHandler<HTMLDivElement>;
   children: ReactNode;
 }) {
+  const pressedBackdrop = useRef(false);
+
   return createPortal(
-    <div className={className} onClick={onClick}>
+    <div
+      className={className}
+      onPointerDownCapture={(event) => {
+        pressedBackdrop.current = event.target === event.currentTarget;
+      }}
+      onClick={(event) => {
+        // A drag from the dialog to the backdrop can produce a click on the backdrop.
+        const startedOnBackdrop = pressedBackdrop.current;
+        pressedBackdrop.current = false;
+        if (startedOnBackdrop || event.detail === 0) onClick?.(event);
+      }}
+    >
       {children}
     </div>,
     document.body,
