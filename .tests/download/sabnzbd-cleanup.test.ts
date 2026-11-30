@@ -38,7 +38,7 @@ afterAll(() => cleanupIsolatedState(state));
 
 const folder = () => path.join(root, "aurral", "release");
 const remove = (
-  historyItem: { storage: string } = { storage: folder() },
+  historyItem: { storage: string; name?: string } = { storage: folder() },
   directories: { destDir: string } = { destDir: root },
 ) =>
   removeSabnzbdDownloadFolder(historyItem, directories, "aurral", {
@@ -61,10 +61,59 @@ test("removes SABnzbd's completed folder and keeps sibling downloads", async () 
 
 test("refuses anything but a download directly inside a completed folder", async () => {
   await fs.mkdir(path.join(folder(), "disc2"));
-  for (const target of [root, path.join(root, "aurral"), path.join(folder(), "disc2")]) {
+  await fs.writeFile(path.join(folder(), "track.flac"), "audio");
+  for (const target of [
+    root,
+    path.join(root, "aurral"),
+    path.join(folder(), "disc2"),
+    path.join(folder(), "track.flac"),
+  ]) {
     await assert.rejects(remove({ storage: target }), /not inside SABnzbd/);
     assert.equal(await exists(target), true);
   }
+});
+
+test.each([
+  { shape: "a lone file", job: "release", storage: ["track.flac"] },
+  { shape: "a lone folder", job: "release", storage: ["Artist - Album"] },
+  { shape: "a lone file in a lone folder", job: "release", storage: ["Artist - Album", "a.flac"] },
+  { shape: "a lone file, in a folder SABnzbd numbered", job: "release.1", storage: ["a.flac"] },
+])("removes a download SABnzbd reports by $shape inside it", async ({ job, storage }) => {
+  const download = path.join(root, "aurral", job);
+  const sibling = path.join(root, "aurral", "other");
+  const reported = path.join(download, ...storage);
+  await fs.mkdir(sibling);
+  await fs.mkdir(path.dirname(reported), { recursive: true });
+  await (reported.endsWith(".flac") ? fs.writeFile(reported, "audio") : fs.mkdir(reported));
+  if (job !== "release") await fs.rm(folder(), { recursive: true });
+
+  await remove({ storage: reported, name: "release" });
+
+  assert.equal(await exists(download), false);
+  assert.equal(await exists(sibling), true);
+});
+
+test.each([
+  { reason: "has a sibling above it", name: "release", sibling: "release/other.flac" },
+  { reason: "sits in a folder not named for the job", name: "another job", sibling: null },
+  { reason: "sits in a folder that only starts like the job", name: "rel", sibling: null },
+  { reason: "comes with no job name", name: undefined, sibling: null },
+])("keeps a download whose reported item $reason", async ({ name, sibling }) => {
+  const reported = path.join(folder(), "Artist - Album", "track.flac");
+  await fs.mkdir(path.dirname(reported));
+  await fs.writeFile(reported, "audio");
+  if (sibling) await fs.writeFile(path.join(root, "aurral", sibling), "another download");
+
+  await assert.rejects(remove({ storage: reported, name }), /not inside SABnzbd/);
+  assert.equal(await exists(reported), true);
+});
+
+test("keeps a file SABnzbd left directly in a completed folder", async () => {
+  const reported = path.join(root, "aurral", "track.flac");
+  await fs.writeFile(reported, "audio");
+
+  await assert.rejects(remove({ storage: reported }), /not a directory/);
+  assert.equal(await exists(reported), true);
 });
 
 test("uses SABnzbd path mappings and refuses an unmapped Windows path", async () => {

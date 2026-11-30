@@ -34,7 +34,7 @@ type SabnzbdDirectories = {
 };
 
 export async function removeSabnzbdDownloadFolder(
-  historyItem: { storage?: string | null } | null | undefined,
+  historyItem: { storage?: string | null; name?: string | null } | null | undefined,
   directories: SabnzbdDirectories,
   category: unknown,
   client: { key: string; name: string },
@@ -57,7 +57,6 @@ export async function removeSabnzbdDownloadFolder(
     throw error;
   });
   if (!stat) return;
-  if (!stat.isDirectory()) throw new Error(`${client.name} download folder is not a directory`);
 
   const rootPaths = [directories.completedPath, directories.destDir]
     .map((root) => String(root || "").trim())
@@ -79,11 +78,25 @@ export async function removeSabnzbdDownloadFolder(
   const parents = await Promise.all(
     [...roots, ...configuredCategoryDirs, ...defaultCategoryDirs].map(realpathOr),
   );
-  const realTarget = path.join(await fs.realpath(path.dirname(target)), path.basename(target));
-  if (!parents.includes(path.dirname(realTarget)) || parents.includes(realTarget)) {
-    throw new Error(
-      `${client.name} download folder is not inside ${client.name}'s completed folders`,
-    );
+  const outside = () =>
+    new Error(`${client.name} download folder is not inside ${client.name}'s completed folders`);
+  const reported = path.join(await fs.realpath(path.dirname(target)), path.basename(target));
+  // SABnzbd reports a download that holds a single file or folder by that item's path,
+  // so the folder to remove is the ancestor named for the job, with nothing else on the way up.
+  let realTarget = reported;
+  while (!parents.includes(path.dirname(realTarget))) {
+    const parent = path.dirname(realTarget);
+    if (parent === realTarget || (await fs.readdir(parent)).length !== 1) throw outside();
+    realTarget = parent;
+  }
+  const name = String(historyItem?.name || "").trim();
+  const suffix = path.basename(realTarget).slice(name.length);
+  const namedForJob =
+    Boolean(name) && path.basename(realTarget).startsWith(name) && /^(\.\d+)?$/.test(suffix);
+  if (realTarget !== reported && !namedForJob) throw outside();
+  if (parents.includes(realTarget)) throw outside();
+  if (!(await fs.lstat(realTarget)).isDirectory()) {
+    throw new Error(`${client.name} download folder is not a directory`);
   }
 
   const libraries = [resolveDownloadRoot(), ...readOnlyFolderPaths()];

@@ -91,6 +91,7 @@ const slotSchema = v.looseObject({
   nzo_id: v.string(),
   storage: v.nullish(v.string()),
   path: lenient(v.nullable(v.string())),
+  name: lenient(v.nullable(v.string())),
   status: v.optional(v.string()),
 });
 const slotsSchema = v.optional(v.looseObject({ slots: v.optional(v.array(slotSchema)) }));
@@ -119,6 +120,7 @@ const sabnzbdResponseSchema = v.looseObject({
 type SabnzbdSlot = v.InferOutput<typeof slotSchema>;
 type SabnzbdJob = Partial<Pick<SabnzbdSlot, "nzo_id" | "storage">> & {
   path?: string | null;
+  name?: string | null;
   status?: string | null;
 };
 type NzbId = string | number | null | undefined;
