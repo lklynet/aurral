@@ -477,9 +477,9 @@ async function handleSubsonicRequest(c: Context<AppEnv>, requestedMethod: string
     ids.forEach((id, index) => {
       const resolved = resolveSong(id, user);
       if (!resolved) return;
-      const { song, entry, albumMbid, artistMbid } = resolved;
+      const { song, trackId, entry, albumMbid, artistMbid } = resolved;
       const track = {
-        trackId: song.id,
+        trackId,
         title: song.title,
         artist: song.artist,
         album: song.album,

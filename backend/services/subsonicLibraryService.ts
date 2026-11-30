@@ -37,7 +37,6 @@ import { playlistManager } from "./playlists/playlistManager.ts";
 import { getPlaylistArtworkRevisions, getPlaylistArtworkState } from "./playlistArtworkState.ts";
 import { hasPermission } from "./auth.ts";
 import {
-  findAlbumForTrack,
   findArtistForAlbum,
   firstFile,
   indexFocusedLibrary,
@@ -101,7 +100,7 @@ type ParsedKind =
   | "art-track"
   | "art-playlist"
   | "art-playlist-track";
-type ParsedId = { [K in ParsedKind]: { kind: K; key: string } }[ParsedKind];
+type ParsedId = { [K in ParsedKind]: { kind: K; key: string; albumId?: number } }[ParsedKind];
 type StarredResult = { artist: SubsonicArtist[]; album: SubsonicAlbum[]; song: SubsonicSong[] };
 type SubsonicQuery = {
   musicFolderId?: string;
@@ -194,13 +193,16 @@ type SubsonicPlaylist = {
 
 const parseId = (value: unknown): ParsedId | null => {
   const match =
-    /^(artist|album|song|flow|flow-song|shared|shared-song|art-album|art-track|art-playlist|art-playlist-track):(.+)$/.exec(
+    /^(artist|album|song|album-song|flow|flow-song|shared|shared-song|art-album|art-track|art-playlist|art-playlist-track):(.+)$/.exec(
       String(value || ""),
     );
   const [, kind, key] = match ?? [];
   if (!kind || !key) return null;
   try {
-    return { kind: kind as ParsedKind, key: decodeURIComponent(key) };
+    const decoded = decodeURIComponent(key);
+    if (kind !== "album-song") return { kind: kind as ParsedKind, key: decoded };
+    const [, albumId, trackKey] = /^(\d+):(.+)$/.exec(decoded) ?? [];
+    return albumId && trackKey ? { kind: "song", key: trackKey, albumId: Number(albumId) } : null;
   } catch {
     return null;
   }
@@ -349,11 +351,51 @@ const ratingFields = (library: Viewer, key: string) => {
   );
 };
 
+// Clients cache songs by id, so a recording's playable copy on the lowest album id keeps the plain
+// song id and the others name their album. Album ids are never reused, so newer albums do not take it.
+const copyAlbums = (library: IndexedLibrary, track: LibraryTrack | null | undefined) => {
+  const albums = (track?.albums ?? [])
+    .flatMap(({ albumId }) => library.albumsById.get(albumId) ?? [])
+    .sort((left, right) => left.id - right.id);
+  if (albums.length < 2) return albums;
+  const playable = albums.filter((album) => firstFile(track, album.id)?.available);
+  return playable.length ? playable : albums;
+};
+
+const findCopyAlbum = (
+  library: IndexedLibrary,
+  track: LibraryTrack | null | undefined,
+  albumId?: number,
+) => {
+  const albums = copyAlbums(library, track);
+  return albums.find((album) => album.id === albumId) ?? albums[0] ?? null;
+};
+
+const playlistCopyAlbum = (
+  { library, track }: { library: IndexedLibrary; track: LibraryTrack },
+  { albumMbid, albumName }: PlaylistTrackInput,
+) => {
+  const albums = copyAlbums(library, track);
+  return (
+    albums.find(
+      (album) =>
+        albumMbid && [album.releaseGroupMbid, album.mbid].some((mbid) => mbid === albumMbid),
+    ) ??
+    albums.find((album) => album.title === albumName) ??
+    albums[0] ??
+    null
+  );
+};
+
 const toSong = (
   library: IndexedLibrary,
   track: LibraryTrack,
-  album: LibraryAlbum | null = findAlbumForTrack(library, track),
+  album: LibraryAlbum | null = findCopyAlbum(library, track),
 ): LibrarySong => {
+  const id =
+    album && album.id !== findCopyAlbum(library, track)?.id
+      ? idFor("album-song", `${album.id}:${track.identityKey}`)
+      : idFor("song", track.identityKey);
   const artist = findArtistForAlbum(library, album);
   const file = firstFile(track, album?.id, album?.managed);
   const genres = [
@@ -369,7 +411,7 @@ const toSong = (
   const format = String(file?.format || "mp3").toLowerCase();
   const albumId = album ? idFor("album", album.identityKey) : undefined;
   const song: LibrarySong = {
-    id: idFor("song", track.identityKey),
+    id,
     parent: albumId,
     isDir: false,
     isVideo: false,
@@ -388,7 +430,7 @@ const toSong = (
     duration: seconds(file?.durationMs),
     size: Number(file?.size || 0),
     suffix: format,
-    path: idFor("song", track.identityKey),
+    path: id,
     type: "music",
     starred: library.starredAt?.get(`song:${track.identityKey}`),
     ...ratingFields(library, `song:${track.identityKey}`),
@@ -552,6 +594,7 @@ function toPlaylistSong(
   viewer: Viewer = {},
   owned = findAvailableLibraryTrack(trackFromJob(job)),
   customArtworkUpdatedAt: number | null = null,
+  listed: PlaylistTrackInput = job,
 ) {
   const customCoverArt = customArtworkUpdatedAt
     ? customArtworkId("playlist-track", job.id, customArtworkUpdatedAt, {
@@ -564,6 +607,7 @@ function toPlaylistSong(
       ...toSong(
         { ...owned.library, starredAt: viewer.starredAt, ratings: viewer.ratings },
         owned.track,
+        playlistCopyAlbum(owned, listed),
       ),
       ...(customCoverArt && { coverArt: customCoverArt }),
     };
@@ -708,6 +752,7 @@ export function getAlbum(value: string, user?: SubsonicUser) {
       source: "all",
       availableOnly: true,
       references: [parsed.key],
+      includeOtherCopies: true,
     }),
     viewerFor(user),
   );
@@ -731,10 +776,9 @@ export function resolveSong(value: string, user?: SubsonicUser) {
     );
     return {
       song,
+      trackId: owned ? idFor("song", owned.track.identityKey) : song.id,
       entry: owned ? { trackId: owned.track.id } : { jobId: job.id },
-      albumMbid: owned
-        ? findAlbumForTrack(owned.library, owned.track)?.releaseGroupMbid
-        : job.albumMbid,
+      albumMbid: owned ? playlistCopyAlbum(owned, job)?.releaseGroupMbid : job.albumMbid,
       artistMbid: owned ? song.artists[0]?.musicBrainzId : job.artistMbid,
     };
   }
@@ -751,10 +795,11 @@ export function resolveSong(value: string, user?: SubsonicUser) {
   );
   const track = findLibraryEntry(library, parsed);
   if (!track?.identityKey) return null;
-  const album = findAlbumForTrack(library, track);
+  const album = findCopyAlbum(library, track, parsed.albumId);
   const song = toSong(library, track, album);
   return {
     song,
+    trackId: idFor("song", track.identityKey),
     entry: { trackId: track.id },
     albumMbid: album?.releaseGroupMbid,
     artistMbid: song.artists[0]?.musicBrainzId,
@@ -845,6 +890,17 @@ export function getMusicDirectory(value: string, user?: SubsonicUser) {
   return null;
 }
 
+const pageSongs = (
+  page: ReturnType<typeof getLibraryTrackPage>,
+  library: IndexedLibrary,
+): LibrarySong[] =>
+  page.songs
+    ? page.songs.flatMap(({ id, albumId }) => {
+        const track = library.tracksById.get(id);
+        return track ? [toSong(library, track, findCopyAlbum(library, track, albumId))] : [];
+      })
+    : library.tracks.map((track) => toSong(library, track));
+
 export function searchLibrary(
   query: string,
   options: SubsonicQuery = {},
@@ -864,6 +920,7 @@ export function searchLibrary(
     albumOffset: normalizeOffset(options.albumOffset),
     songLimit: normalizeLimit(options.songCount),
     songOffset: normalizeOffset(options.songOffset),
+    songsPerAlbum: !needle,
   });
   const viewer = viewerFor(user);
   const artistLibrary = indexFocusedLibrary(
@@ -875,25 +932,24 @@ export function searchLibrary(
   return {
     artist: artistLibrary.artists.map((artist) => toArtistSummary(artist, artistLibrary)),
     album: albumLibrary.albums.map((album) => toAlbumSummary(albumLibrary, album)),
-    song: trackLibrary.tracks.map((track) => toSong(trackLibrary, track)),
+    song: needle
+      ? trackLibrary.tracks.map((track) => toSong(trackLibrary, track))
+      : pageSongs(result.tracks, trackLibrary),
   };
 }
 
 export function getRandomSongs(options: SubsonicQuery = {}, user: RequestUser | null = null) {
   if (!includesAurralMusicFolder(options)) return [];
-  const library = indexFocusedLibrary(
-    getLibraryTrackPage({
-      source: "all",
-      availableOnly: true,
-      genre: options.genre,
-      fromYear: options.fromYear,
-      toYear: options.toYear,
-      limit: normalizeLimit(options.size, 10),
-      random: true,
-    }),
-    viewerFor(user),
-  );
-  return library.tracks.map((track) => toSong(library, track));
+  const page = getLibraryTrackPage({
+    source: "all",
+    availableOnly: true,
+    genre: options.genre,
+    fromYear: options.fromYear,
+    toYear: options.toYear,
+    limit: normalizeLimit(options.size, 10),
+    random: true,
+  });
+  return pageSongs(page, indexFocusedLibrary(page, viewerFor(user)));
 }
 
 export function getAlbumList(options: SubsonicQuery = {}, user: RequestUser | null = null) {
@@ -935,17 +991,15 @@ export function getSongsByGenre(
     .trim()
     .toLocaleLowerCase();
   if (!target) return [];
-  const library = indexFocusedLibrary(
-    getLibraryTrackPage({
-      source: "all",
-      availableOnly: true,
-      genre: target,
-      offset: normalizeOffset(options.offset),
-      limit: normalizeLimit(options.count),
-    }),
-    viewerFor(user),
-  );
-  return library.tracks.map((track) => toSong(library, track));
+  const page = getLibraryTrackPage({
+    source: "all",
+    availableOnly: true,
+    genre: target,
+    offset: normalizeOffset(options.offset),
+    limit: normalizeLimit(options.count),
+    perAlbum: true,
+  });
+  return pageSongs(page, indexFocusedLibrary(page, viewerFor(user)));
 }
 
 export function getGenres() {
@@ -1078,7 +1132,11 @@ const resolveSubsonicTrack = (user: SubsonicUser, value: string) => {
     }),
   );
   const track = findLibraryEntry(library, parsed);
-  const normalized = trackFromLibrary(library, track);
+  const normalized = trackFromLibrary(
+    library,
+    track,
+    findCopyAlbum(library, track, parsed.albumId),
+  );
   return normalized ? { kind: "song", track: normalized, libraryTrack: track } : null;
 };
 
@@ -1634,7 +1692,11 @@ const buildStarred = (library: IndexedLibrary, rows: StarRow[], user: SubsonicUs
     }
     if (parsed.kind === "song") {
       const track = findLibraryEntry(library, { kind: parsed.kind, key: parsed.key });
-      if (track) starred.song.push(toSong(library, track));
+      if (track) {
+        starred.song.push(
+          ...copyAlbums(library, track).map((album) => toSong(library, track, album)),
+        );
+      }
     }
   }
   return starred;
@@ -1820,7 +1882,8 @@ export function getSubsonicPlaylist(value: string, user: SubsonicUser) {
   const kind = parsed?.kind === "shared" ? "shared" : "flow";
   const playlist = playlistFromId(user, value);
   if (!playlist || (kind === "flow" && !flowPlaylistConfig.isEnabled(playlist.id))) return null;
-  const jobs = visiblePlaylistJobs(playlist);
+  const entries = playlistJobEntries(playlist).filter(({ job }) => isPlayableJob(job));
+  const jobs = entries.map(({ job }) => job);
   const viewer = viewerFor(user);
   const owned = resolveLibraryTracks(jobs.map((job) => trackFromJob(job)));
   const customArtwork = getCustomArtworkMap(
@@ -1855,7 +1918,7 @@ export function getSubsonicPlaylist(value: string, user: SubsonicUser) {
         coverRevision || 0,
       ),
     ).toISOString(),
-    entry: jobs.map((job, index) =>
+    entry: entries.map(({ job, trackIndex }, index) =>
       toPlaylistSong(
         playlist,
         kind,
@@ -1863,6 +1926,7 @@ export function getSubsonicPlaylist(value: string, user: SubsonicUser) {
         viewer,
         owned[index],
         customArtwork.get(String(job.id)) || null,
+        "tracks" in playlist ? playlist.tracks[trackIndex] : undefined,
       ),
     ),
   };
@@ -1884,7 +1948,7 @@ export function resolveStreamPath(value: string, user: SubsonicUser) {
     }),
   );
   const track = findLibraryEntry(library, parsed);
-  const album = findAlbumForTrack(library, track);
+  const album = findCopyAlbum(library, track, parsed.albumId);
   const file = firstFile(track, album?.id, album?.managed);
   return file?.available && file.path ? file.path : null;
 }
@@ -2053,7 +2117,7 @@ export async function resolveLibraryArtwork(value: string) {
   const album =
     parsed.kind === "album"
       ? findLibraryEntry(library, parsed)
-      : findAlbumForTrack(library, findLibraryEntry(library, parsed));
+      : findCopyAlbum(library, findLibraryEntry(library, parsed), parsed.albumId);
   return album ? getLibraryArtwork("album", String(album.id)) : null;
 }
 

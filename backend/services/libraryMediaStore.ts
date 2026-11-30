@@ -240,22 +240,25 @@ export const subsonicId = (kind: string, key: unknown) =>
   `${kind}:${encodeURIComponent(String(key)).replaceAll("%3A", ":")}`;
 
 function moveQueuedLibrarySong(fromKey: string, toKey: string) {
-  const from = subsonicId("song", fromKey);
-  const to = subsonicId("song", toKey);
+  const from = subsonicId("song", fromKey).slice("song:".length);
+  const to = subsonicId("song", toKey).slice("song:".length);
+  const move = (id: string) =>
+    id.replace(/^(song:|album-song:\d+:)(.+)$/, (whole, prefix: string, key: string) =>
+      key === from ? `${prefix}${to}` : whole,
+    );
   for (const queue of db
     .prepare<[], Pick<SubsonicPlayQueuesRow, "user_id" | "song_ids" | "current_song">>(
       "SELECT user_id, song_ids, current_song FROM subsonic_play_queues",
     )
     .all()) {
     const ids = dbHelpers.readJSON(v.array(v.string()), queue.song_ids, "play queue");
-    if (!ids || (!ids.includes(from) && queue.current_song !== from)) continue;
+    if (!ids) continue;
+    const movedIds = JSON.stringify(ids.map(move));
+    const movedSong = queue.current_song && move(queue.current_song);
+    if (movedIds === queue.song_ids && movedSong === queue.current_song) continue;
     db.prepare<[string, string | null, number]>(
       "UPDATE subsonic_play_queues SET song_ids = ?, current_song = ? WHERE user_id = ?",
-    ).run(
-      JSON.stringify(ids.map((id) => (id === from ? to : id))),
-      queue.current_song === from ? to : queue.current_song,
-      queue.user_id,
-    );
+    ).run(movedIds, movedSong, queue.user_id);
   }
 }
 

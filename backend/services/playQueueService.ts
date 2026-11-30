@@ -92,13 +92,17 @@ export function getPlayerQueue(user: RequestUser) {
 
 function readSubsonicQueue(user: RequestUser) {
   const saved = readQueue.get(user.id);
-  const entry = (
+  const found = (
     (saved && dbHelpers.readJSON(listOf(v.string()), saved.song_ids, "play queue")) ||
     []
-  )
-    .map((id) => getSong(id, user))
-    .filter((song): song is NonNullable<typeof song> => Boolean(song));
-  const currentIndex = entry.findIndex((song) => song.id === saved?.current_song);
+  ).flatMap((id) => {
+    const song = getSong(id, user);
+    return song ? [{ id, song }] : [];
+  });
+  const entry = found.map(({ song }) => song);
+  const currentId = saved?.current_song;
+  const exact = found.findIndex(({ id }) => id === currentId);
+  const currentIndex = exact >= 0 ? exact : found.findIndex(({ song }) => song.id === currentId);
   return {
     queue: {
       username: user.username,

@@ -75,8 +75,8 @@ const isSameTrack = (
 export const trackFromLibrary = (
   library: IndexedLibrary,
   track: LibraryTrack | null | undefined,
+  album: LibraryAlbum | null = findAlbumForTrack(library, track),
 ) => {
-  const album = findAlbumForTrack(library, track);
   const owner = findArtistForAlbum(library, album);
   return normalizePlaylistTrack({
     artistName: albumTrackArtist(owner?.name, owner?.mbid, track?.artistName),
@@ -87,7 +87,7 @@ export const trackFromLibrary = (
     trackMbid: track?.mbid,
     releaseYear: year(album?.releaseDate),
     durationMs: firstFile(track, album?.id, album?.managed)?.durationMs,
-    trackNumber: track?.albums?.[0]?.trackNumber,
+    trackNumber: track?.albums.find((entry) => entry.albumId === album?.id)?.trackNumber,
   });
 };
 
