@@ -73,6 +73,7 @@ import {
 import {
   importDiskFileToJob,
   listDiskFiles,
+  validateDiskFilePath,
 } from "../../../services/downloadJobs/importDiskFile.ts";
 import { asAppError } from "../../../../lib/errors.ts";
 import { enqueueSystemTask } from "../../../services/jobs/systemTasks.ts";
@@ -483,6 +484,19 @@ export default new Hono<AppEnv>()
           400,
         );
       }
+    },
+  )
+  .get(
+    "/jobs/:jobId/disk-files/validate",
+    requirePlaylistAccess,
+    requireAdmin,
+    noCache,
+    validate("query", v.object({ path: v.string() })),
+    async (c) => {
+      const result = await validateDiskFilePath(c.req.valid("query").path);
+      return result.ok
+        ? c.json({ valid: true }, 200)
+        : c.json({ error: result.error }, result.status);
     },
   )
   .post(

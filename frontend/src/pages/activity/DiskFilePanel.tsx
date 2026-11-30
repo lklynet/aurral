@@ -1,5 +1,5 @@
 import { useState, type FormEvent } from "react";
-import { useQuery } from "@tanstack/react-query";
+import { useMutation, useQuery } from "@tanstack/react-query";
 import { parseResponse } from "hono/client";
 import { ArrowUp, Folder, Music } from "../../components/icons";
 import { DotLoader } from "../../components/DotLoader.tsx";
@@ -40,10 +40,22 @@ export function DiskFilePanel({
   });
   const data = listing.data;
 
+  const pathCheck = useMutation({
+    mutationFn: (filePath: string) =>
+      parseResponse(
+        diskFiles.validate.$get({
+          param: { jobId: encodeURIComponent(jobId) },
+          query: { path: filePath },
+        }),
+      ),
+  });
+  const busy = disabled || pathCheck.isPending;
   const handleTyped = (event: FormEvent) => {
     event.preventDefault();
     const value = typed.trim();
-    if (value) onSelect(value);
+    if (!value || busy) return;
+    onSelect("");
+    pathCheck.mutate(value, { onSuccess: () => onSelect(value) });
   };
 
   return (
@@ -61,17 +73,25 @@ export function DiskFilePanel({
             spellCheck={false}
             placeholder="/music/Artist/Album/01 Track.flac"
             value={typed}
-            onChange={(event) => setTyped(event.target.value)}
-            disabled={disabled}
+            onChange={(event) => {
+              setTyped(event.target.value);
+              pathCheck.reset();
+            }}
+            disabled={busy}
           />
           <button
             type="submit"
             className="btn btn-secondary btn-sm manual-search-modal__action"
-            disabled={disabled || !typed.trim()}
+            disabled={busy || !typed.trim()}
           >
-            Use path
+            {pathCheck.isPending ? "Checking…" : "Use path"}
           </button>
         </div>
+        {pathCheck.error ? (
+          <p className="artist-error-text" role="alert">
+            {getApiErrorMessage(pathCheck.error, "Could not check that file.")}
+          </p>
+        ) : null}
         <p className="disk-file-panel__hint">
           Paste a path as Aurral or a download client sees it, or choose a file below. Aurral copies
           it into the Library and leaves the original where it is.
@@ -87,7 +107,7 @@ export function DiskFilePanel({
                 type="button"
                 className="disk-file-panel__entry"
                 onClick={() => setFolder(data.parent!)}
-                disabled={disabled}
+                disabled={busy}
               >
                 <ArrowUp aria-hidden="true" />
                 <span>Up one folder</span>
@@ -102,10 +122,12 @@ export function DiskFilePanel({
                   entry.kind === "file" && selectedPath === entry.path ? " is-selected" : ""
                 }`}
                 aria-pressed={entry.kind === "file" ? selectedPath === entry.path : undefined}
-                onClick={() =>
-                  entry.kind === "folder" ? setFolder(entry.path) : onSelect(entry.path)
-                }
-                disabled={disabled}
+                onClick={() => {
+                  pathCheck.reset();
+                  if (entry.kind === "folder") setFolder(entry.path);
+                  else onSelect(entry.path);
+                }}
+                disabled={busy}
               >
                 {entry.kind === "folder" ? (
                   <Folder aria-hidden="true" />

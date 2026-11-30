@@ -102,15 +102,7 @@ export async function copyAlbumImages(sourceDir: string, targetDir: string) {
   return copied;
 }
 
-export async function importDiskFileToJob(
-  jobId: string,
-  requestedPath: string,
-): Promise<ImportDiskFileResult> {
-  const job = downloadTracker.getJob(jobId);
-  if (!job) return { ok: false, status: 404, error: "Track not found" };
-  if (!canLinkLibraryFile(job)) {
-    return { ok: false, status: 409, error: "Only a missing track can be imported from a file" };
-  }
+export async function validateDiskFilePath(requestedPath: string): Promise<ImportDiskFileResult> {
   const raw = String(requestedPath || "").trim();
   if (!raw || !path.isAbsolute(raw)) {
     return { ok: false, status: 400, error: "Enter the full path of the file." };
@@ -118,6 +110,9 @@ export async function importDiskFileToJob(
   // A path as another app sees it is mapped to Aurral's through the path mappings.
   const sourcePath = path.resolve(resolveLocalPath(raw));
   const stat = await fs.stat(sourcePath).catch(() => null);
+  if (stat?.isDirectory()) {
+    return { ok: false, status: 400, error: "That path is a folder. Choose an audio file." };
+  }
   if (!stat?.isFile()) {
     return {
       ok: false,
@@ -137,6 +132,22 @@ export async function importDiskFileToJob(
         "That file is already in the Library folder. Choose the file from the Library tab instead.",
     };
   }
+  return { ok: true, path: sourcePath };
+}
+
+export async function importDiskFileToJob(
+  jobId: string,
+  requestedPath: string,
+): Promise<ImportDiskFileResult> {
+  const job = downloadTracker.getJob(jobId);
+  if (!job) return { ok: false, status: 404, error: "Track not found" };
+  if (!canLinkLibraryFile(job)) {
+    return { ok: false, status: 409, error: "Only a missing track can be imported from a file" };
+  }
+  const validation = await validateDiskFilePath(requestedPath);
+  if (!validation.ok) return validation;
+  const sourcePath = validation.path;
+  const downloadRoot = path.resolve(resolveDownloadRoot());
 
   let parsed;
   try {

@@ -172,6 +172,24 @@ test("refuses paths that are not audio files Aurral can import", async () => {
   assert.equal(downloadTracker.getJob(jobId)?.status, "failed");
 });
 
+test("checks a typed path before selecting it for import", async () => {
+  const folder = path.join(externalRoot, "looks-like.flac");
+  await fs.mkdir(folder, { recursive: true });
+  const audio = path.join(folder, "track.flac");
+  await writeFlacFixture(audio, {}, { seconds: 2 });
+  const jobId = addFailedJob("Typed path");
+  const check = (filePath: string) =>
+    fetch(
+      `${baseUrl}/api/playlists/jobs/${jobId}/disk-files/validate?path=${encodeURIComponent(filePath)}`,
+    );
+
+  const rejected = await check(folder);
+  assert.equal(rejected.status, 400);
+  assert.match(await rejected.text(), /path is a folder/);
+  assert.equal((await check(audio)).status, 200);
+  assert.equal(downloadTracker.getJob(jobId)?.status, "failed");
+});
+
 test("lists folders and audio files under the browse roots", async () => {
   const folder = path.join(externalRoot, "Browse");
   await fs.mkdir(path.join(folder, "Disc 1"), { recursive: true });
