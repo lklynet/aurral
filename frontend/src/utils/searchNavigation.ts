@@ -5,6 +5,7 @@ import {
   resolveArtistPath,
   resolveLibraryArtistPath,
 } from "../navigation/resolveLinks.ts";
+import { getArtistRecordId } from "./artistTaste.ts";
 import type { toNormalizedAlbum } from "../../../backend/services/providers/metadataMappers.ts";
 
 type AlbumRating = NonNullable<ReturnType<typeof toNormalizedAlbum>["rating"]>;
@@ -204,6 +205,22 @@ function getLibraryResultPath(item: SearchItem) {
     return albumPath(item.albumMbid || item.libraryAlbumId);
   }
   return null;
+}
+
+export function getAlbumCardLink(item: SearchItem) {
+  const target = getReleaseNavigationTarget(item);
+  if (target) return { to: target.pathname, state: target.state };
+  const libraryPath = getLibraryResultPath(item);
+  if (libraryPath) return { to: libraryPath };
+  if (item.artistMbid) {
+    return { to: `/artist/${item.artistMbid}/albums`, state: { artistName: item.artistName } };
+  }
+  return null;
+}
+
+export function getArtistCardPath(item: SearchItem) {
+  const libraryPath = item.hasMbid ? null : getLibraryResultPath(item);
+  return libraryPath ?? `/artist/${getArtistRecordId(item)}`;
 }
 
 export function getTrackAlbumLink(item: SearchItem) {
