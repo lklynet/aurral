@@ -683,15 +683,22 @@ test("flows, activity, and review preserve their public response fields and stor
   assert.ok(status.flows.some((flow) => isRecord(flow) && flow.id === flowId));
   downloadTracker.addJob({ artistName: "Flow Artist", trackName: "Flow Song", albumMbid }, flowId);
   downloadTracker.addJob({ artistName: "Flow Artist", trackName: "Loose Song" }, flowId);
+  const ownedJobId = downloadTracker.addJob(
+    { artistName: artist.name, trackName: "Contract Song", albumMbid },
+    flowId,
+  );
+  assert.ok(ownedJobId != null);
+  downloadTracker.setDone(ownedJobId, path.join(state.baseDir, "media", "Contract Song.flac"));
   const flowTracks = v.parse(
     v.array(v.object({ trackName: v.string(), artworkUrl: v.nullable(v.string()) })),
     await call(`/api/playlists/jobs/${flowId}`),
   );
   const artworkUrl = `/api/artists/release-group/${albumMbid}/cover/image`;
-  assert.deepEqual(
-    Object.fromEntries(flowTracks.map((track) => [track.trackName, track.artworkUrl])),
-    { "Flow Song": artworkUrl, "Loose Song": null },
+  const { "Contract Song": libraryCover, ...otherCovers } = Object.fromEntries(
+    flowTracks.map((track) => [track.trackName, track.artworkUrl]),
   );
+  assert.deepEqual(otherCovers, { "Flow Song": artworkUrl, "Loose Song": null });
+  assert.match(String(libraryCover), new RegExp(`^/api/library/albums/${album.id}/cover\\?v=`));
   dbOps.setImage(`rg:${albumMbid}`, "https://images.example/contract.jpg");
   const cover = await fetch(`${baseUrl}${artworkUrl}?token=${token}`, { redirect: "manual" });
   assert.equal(cover.status, 302);

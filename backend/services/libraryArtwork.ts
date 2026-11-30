@@ -24,7 +24,11 @@ import {
   resizeImageFile,
 } from "./imageProxyService.ts";
 import { getArtistImage } from "./imageService.ts";
-import { getCustomArtwork } from "./customArtworkService.ts";
+import {
+  buildCustomArtworkUrl,
+  getCustomArtwork,
+  getCustomArtworkMap,
+} from "./customArtworkService.ts";
 import { logger, safeLogDiagnostic } from "./logger.ts";
 import getSharp from "./sharpConfig.ts";
 import { requestMediaWorker, shouldOffloadMedia } from "./mediaWorkerClient.ts";
@@ -121,6 +125,14 @@ const changedAlbumsStmt = db.prepare<
   WHERE source = 'aurral' AND available = 1 AND album_id IS NOT NULL
     AND path IN (SELECT value FROM json_each(?))`,
 );
+const albumsByPathStmt = db.prepare<
+  [string],
+  Pick<LibraryMediaFilesRow, "path"> & { album_id: NonNullable<LibraryMediaFilesRow["album_id"]> }
+>(
+  `SELECT path, album_id FROM library_media_files
+  WHERE source IN ('aurral', 'readonly', 'flow') AND available = 1 AND album_id IS NOT NULL
+    AND path IN (SELECT value FROM json_each(?))`,
+);
 const artistStmt = db.prepare<[number], Pick<LibraryArtistsRow, "mbid" | "name">>(
   "SELECT mbid, name FROM library_artists WHERE id = ?",
 );
@@ -198,6 +210,26 @@ export const buildLibraryArtworkUrl = (
   version: string | undefined,
 ) =>
   `/api/library/${kind}s/${encodeURIComponent(String(id))}/cover${version ? `?v=${version}` : ""}`;
+
+export function libraryAlbumCoverUrlsByPath(filePaths: readonly string[]) {
+  const paths = [...new Set(filePaths)];
+  if (!paths.length) return new Map<string, string>();
+  const rows = albumsByPathStmt.all(JSON.stringify(paths));
+  const albumIds = rows.map((row) => row.album_id);
+  const versions = getLibraryArtworkVersions("album", albumIds);
+  const customArtwork = getCustomArtworkMap("album", albumIds);
+  return new Map(
+    rows.map(({ path: filePath, album_id: albumId }) => {
+      const custom = customArtwork.get(String(albumId));
+      return [
+        filePath,
+        custom
+          ? buildCustomArtworkUrl("album", albumId, custom)
+          : buildLibraryArtworkUrl("album", albumId, versions.get(String(albumId))),
+      ];
+    }),
+  );
+}
 
 async function renderCover(buffer: Uint8Array | undefined, contentType: string) {
   if (!buffer?.length || buffer.length > MAX_SOURCE_IMAGE_BYTES) return null;
