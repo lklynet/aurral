@@ -339,6 +339,17 @@ async function sendViaNodeHttp(
   }
 
   return new Promise((resolve, reject) => {
+    let settled = false;
+    const settleResolve = (value: TransportResponse) => {
+      if (settled) return;
+      settled = true;
+      resolve(value);
+    };
+    const settleReject = (error: Error) => {
+      if (settled) return;
+      settled = true;
+      reject(error);
+    };
     const agent = lookup ? false : useEnvProxy ? getEnvProxyAgent(parsed.protocol) : undefined;
     const req = transport.request(
       parsed,
@@ -354,7 +365,7 @@ async function sendViaNodeHttp(
         let bufferPromise: Promise<Buffer> | null = null;
         const readAll = () =>
           (bufferPromise ??= readNodeStream(decodeBodyStream(res, method), signal));
-        resolve({
+        settleResolve({
           status: res.statusCode ?? 0,
           statusText: res.statusMessage ?? "",
           headers: responseHeaders,
@@ -371,7 +382,20 @@ async function sendViaNodeHttp(
         });
       },
     );
-    req.on("error", (error) => reject(error));
+    req.on("error", settleReject);
+    req.on("upgrade", (_res, socket) => {
+      socket.destroy();
+      settleReject(new Error("Unexpected HTTP upgrade response"));
+    });
+    req.on("connect", (_res, socket) => {
+      socket.destroy();
+      settleReject(new Error("Unexpected HTTP connect response"));
+    });
+    req.on("close", () => {
+      settleReject(
+        Object.assign(new Error("Request closed without a response"), { code: "ECONNRESET" }),
+      );
+    });
     if (payload !== undefined) req.end(payload);
     else req.end();
   });

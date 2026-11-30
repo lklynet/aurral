@@ -1,7 +1,7 @@
 import { test } from "vite-plus/test";
 import assert from "node:assert/strict";
 import { createServer, type IncomingHttpHeaders, type RequestListener } from "node:http";
-import type { AddressInfo } from "node:net";
+import { createServer as createTcpServer, type AddressInfo } from "node:net";
 import zlib from "node:zlib";
 
 import { http, isTransientNetworkError } from "../lib/http.ts";
@@ -232,4 +232,21 @@ test("node:http decodes stacked content-encodings, skips null-body responses, an
     await assert.rejects(http.get(`${server.origin}/corrupt-gzip`));
     await socketClosed;
   });
+
+  const upgradeServer = createTcpServer((socket) => {
+    socket.once("data", () => {
+      socket.write(
+        "HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n\r\n",
+      );
+    });
+  });
+  await new Promise<void>((resolve) => upgradeServer.listen(0, "127.0.0.1", resolve));
+  const upgradePort = (upgradeServer.address() as AddressInfo).port;
+  try {
+    await withEnvProxyMode(async () => {
+      await assert.rejects(http.get(`http://127.0.0.1:${upgradePort}/upgrade`));
+    });
+  } finally {
+    await new Promise<void>((resolve) => upgradeServer.close(() => resolve()));
+  }
 });
