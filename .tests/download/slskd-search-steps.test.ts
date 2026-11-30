@@ -165,7 +165,13 @@ test("a Soulseek search that slskd keeps queued past five minutes waits for it t
   assert.match(candidateFile(ran.candidates[0]), /Queued Album\\01 - Song\.flac$/);
 });
 
-test("a Soulseek search slskd never starts is deleted after fifteen minutes and the job moves to the next source", async (t) => {
+test("a Soulseek search slskd never starts is deleted after fifteen minutes and the job says why", async (t) => {
+  const settings = dbOps.getSettings();
+  dbOps.updateSettings({
+    ...settings,
+    integrations: { ...settings.integrations, ytdlp: { enabled: false } },
+  });
+  t.onTestFinished(() => dbOps.updateSettings(settings));
   vi.useFakeTimers({ toFake: ["Date"], now: Date.now() });
   const { created } = mockSearch(t, []);
   vi.spyOn(client, "getSearch").mockImplementation(async () => ({
@@ -193,10 +199,11 @@ test("a Soulseek search slskd never starts is deleted after fifteen minutes and 
     next = await processPipelinePayload(next);
     steps += 1;
   }
-  assert.ok(!isStepFrom(next, "slskd") || next.phase !== "search");
-  assert.deepEqual(next?.sourceErrors, [
-    { source: "slskd", message: "slskd didn't start the search within 15 minutes" },
-  ]);
+  assert.equal(next, null);
+  assert.equal(
+    trackedJob(downloadTracker, jobId).error,
+    "Soulseek: slskd didn't start the search within 15 minutes",
+  );
   const heldFor = Date.now() - queuedAt;
   assert.ok(heldFor >= 15 * 60 * 1000, `gave up after ${heldFor}ms`);
   assert.ok(heldFor < 16 * 60 * 1000, `held the search slot for ${heldFor}ms`);
