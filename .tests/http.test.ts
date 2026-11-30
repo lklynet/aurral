@@ -2,6 +2,7 @@ import { test } from "vite-plus/test";
 import assert from "node:assert/strict";
 import { createServer, type IncomingHttpHeaders, type RequestListener } from "node:http";
 import type { AddressInfo } from "node:net";
+import zlib from "node:zlib";
 
 import { http, isTransientNetworkError } from "../lib/http.ts";
 import { useFakeClock } from "./helpers/fakeClock.ts";
@@ -175,5 +176,60 @@ test("URLSearchParams sets form content-type on the node:http path", async () =>
     assert.equal(response.data, "ok");
     assert.equal(receivedContentType, "application/x-www-form-urlencoded;charset=UTF-8");
     assert.equal(receivedBody, "username=admin&password=secret");
+  });
+});
+
+test("node:http decodes stacked content-encodings, skips null-body responses, and closes sockets on bad gzip", async () => {
+  let resolveSocketClosed!: () => void;
+  const socketClosed = new Promise<void>((resolve) => {
+    resolveSocketClosed = resolve;
+  });
+  await using server = await listen((req, res) => {
+    if (req.url === "/stacked") {
+      const payload = zlib.brotliCompressSync(zlib.gzipSync(Buffer.from('{"ok":true}')));
+      res.writeHead(200, {
+        "content-type": "application/json",
+        "content-encoding": "gzip, br",
+      });
+      res.end(payload);
+      return;
+    }
+    if (req.url === "/empty-304") {
+      res.writeHead(304, { "content-encoding": "gzip" });
+      res.end();
+      return;
+    }
+    if (req.url === "/head-gzip" && req.method === "HEAD") {
+      res.writeHead(200, { "content-encoding": "gzip" });
+      res.end();
+      return;
+    }
+    if (req.url === "/corrupt-gzip") {
+      req.socket.once("close", resolveSocketClosed);
+      res.writeHead(200, { "content-encoding": "gzip" });
+      res.flushHeaders();
+      res.write(Buffer.from("not-valid-gzip-data"));
+      return;
+    }
+    res.writeHead(404);
+    res.end();
+  });
+
+  await withEnvProxyMode(async () => {
+    const stacked = await http.get(`${server.origin}/stacked`);
+    assert.deepEqual(stacked.data, { ok: true });
+
+    const notModified = await http.get(`${server.origin}/empty-304`, {
+      okStatus: (status) => status === 304,
+    });
+    assert.equal(notModified.status, 304);
+    assert.equal(notModified.data, "");
+
+    const head = await http.request(`${server.origin}/head-gzip`, { method: "HEAD" });
+    assert.equal(head.status, 200);
+    assert.equal(head.data, "");
+
+    await assert.rejects(http.get(`${server.origin}/corrupt-gzip`));
+    await socketClosed;
   });
 });

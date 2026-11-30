@@ -199,25 +199,64 @@ interface TransportResponse {
   cancel: () => void;
 }
 
-function decodeBodyStream(res: nodeHttp.IncomingMessage): Readable {
-  const encoding = String(res.headers["content-encoding"] || "")
-    .trim()
-    .toLowerCase();
-  let decompressor: Transform | null = null;
-  if (encoding === "gzip" || encoding === "x-gzip") decompressor = zlib.createGunzip();
-  else if (encoding === "deflate") decompressor = zlib.createInflate();
-  else if (encoding === "br") decompressor = zlib.createBrotliDecompress();
-  else if (encoding === "zstd" && typeof zlib.createZstdDecompress === "function") {
-    decompressor = zlib.createZstdDecompress();
+function createDecompressor(encoding: string): Transform | null {
+  if (encoding === "gzip" || encoding === "x-gzip") return zlib.createGunzip();
+  if (encoding === "deflate") return zlib.createInflate();
+  if (encoding === "br") return zlib.createBrotliDecompress();
+  if (encoding === "zstd" && typeof zlib.createZstdDecompress === "function") {
+    return zlib.createZstdDecompress();
   }
-  if (!decompressor) return res;
-  const output = res.pipe(decompressor);
-  res.on("error", (error) => output.destroy(error));
+  return null;
+}
+
+function decodeBodyStream(res: nodeHttp.IncomingMessage, method: string): Readable {
+  const status = res.statusCode ?? 0;
+  if (
+    method.toUpperCase() === "HEAD" ||
+    (status >= 100 && status < 200) ||
+    status === 204 ||
+    status === 205 ||
+    status === 304
+  ) {
+    return res;
+  }
+  const rawEncoding = res.headers["content-encoding"];
+  const encodingHeader = Array.isArray(rawEncoding) ? rawEncoding.join(",") : (rawEncoding ?? "");
+  const codings = encodingHeader
+    .split(",")
+    .map((part) => part.trim().toLowerCase())
+    .filter((part) => part.length > 0 && part !== "identity");
+  if (codings.length === 0) return res;
+  const decoders: Transform[] = [];
+  for (const coding of codings.reverse()) {
+    const decoder = createDecompressor(coding);
+    if (!decoder) {
+      for (const created of decoders) created.destroy();
+      return res;
+    }
+    decoders.push(decoder);
+  }
+  const streams: Readable[] = [res, ...decoders];
+  const output = decoders[decoders.length - 1]!;
+  const destroyUpstream = () => {
+    for (const stream of streams) {
+      if (stream !== output && !stream.destroyed) stream.destroy();
+    }
+  };
+  const destroyAll = (error: Error) => {
+    destroyUpstream();
+    if (!output.destroyed) output.destroy(error);
+  };
+  let current: Readable = res;
+  for (const decoder of decoders) {
+    current.on("error", (error) => destroyAll(error));
+    current = current.pipe(decoder);
+  }
+  output.on("error", destroyUpstream);
+  output.on("close", destroyUpstream);
   res.on("close", () => {
     if (!res.complete) {
-      output.destroy(
-        Object.assign(new Error("Connection closed prematurely"), { code: "ECONNRESET" }),
-      );
+      destroyAll(Object.assign(new Error("Connection closed prematurely"), { code: "ECONNRESET" }));
     }
   });
   return output;
@@ -313,7 +352,8 @@ async function sendViaNodeHttp(
       (res) => {
         const responseHeaders = incomingHeadersToHeaders(res.headers);
         let bufferPromise: Promise<Buffer> | null = null;
-        const readAll = () => (bufferPromise ??= readNodeStream(decodeBodyStream(res), signal));
+        const readAll = () =>
+          (bufferPromise ??= readNodeStream(decodeBodyStream(res, method), signal));
         resolve({
           status: res.statusCode ?? 0,
           statusText: res.statusMessage ?? "",
