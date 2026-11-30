@@ -537,7 +537,8 @@ const {
       force,
       changedFiles,
     });
-    if (!readOnly.error) noteLibraryScanned({ includeReadOnly, changedPaths, startedAt });
+    if (!readOnly.error && !readOnly.rootsMissed)
+      noteLibraryScanned({ includeReadOnly, changedPaths, startedAt });
     if (changedPaths) {
       const { resolveChangedAlbumCovers } = await import("./libraryArtwork.ts");
       await resolveChangedAlbumCovers(changedFiles);

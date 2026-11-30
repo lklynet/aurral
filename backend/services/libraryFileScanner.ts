@@ -704,7 +704,7 @@ export async function scanMusicRoots({
   }
   const source = options.source || "aurral";
   const unseenPaths = getLibraryMediaPaths(source);
-  const result = { filesSeen: 0, filesIndexed: 0, filesFailed: 0, changed: false };
+  const result = { filesSeen: 0, filesIndexed: 0, filesFailed: 0, rootsMissed: 0, changed: false };
   const scannedRoots = [];
 
   for (const rootPath of roots) {
@@ -753,6 +753,7 @@ export async function scanMusicRoots({
     reconcileLibraryAlbums();
   }
 
+  result.rootsMissed = roots.length - scannedRoots.length;
   return result;
 }
 
