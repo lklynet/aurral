@@ -43,6 +43,7 @@ type Torrent = {
   progress: number;
   tags: string;
   save_path: string;
+  private?: boolean;
   files: { name: string; size: number; priority: number }[];
 };
 
@@ -432,7 +433,10 @@ test("cleanup removes imported and rejected torrents once qBittorrent stops seed
 
 // An album torrent of Lowlands whose files are on disk, as qBittorrent
 // would save them, and that qBittorrent adds when Aurral sends it.
-async function lowlandsTorrent(name = (title: string, place: number) => `0${place} ${title}`) {
+async function lowlandsTorrent(
+  name = (title: string, place: number) => `0${place} ${title}`,
+  extra: Partial<Torrent> = {},
+) {
   const album = path.join(folder, "Glass Coast - Lowlands");
   await mkdir(album);
   const titles = ["Tide", "Night Drive"];
@@ -451,6 +455,7 @@ async function lowlandsTorrent(name = (title: string, place: number) => `0${plac
       progress: 0,
       tags,
       save_path: "/downloads",
+      ...extra,
       files: titles.map((title, index) => ({
         name: `Glass Coast - Lowlands/${name(title, index + 1)}.flac`,
         size: 30_000_000,
@@ -503,6 +508,58 @@ test("a track request downloads only the track's file from an album torrent and 
   assert.equal(job.status, "done");
   assert.equal(job.releaseGuid, "album:lowlands");
   assert.deepEqual(fake.deleted, []);
+});
+
+test("a track request downloads a private torrent in full but still files only the picked track", async () => {
+  await lowlandsTorrent(undefined, { private: true });
+  const jobId = createTrackedJob(
+    downloadTracker,
+    {
+      artistName: "Glass Coast",
+      trackName: "Night Drive",
+      albumName: "Lowlands",
+      durationMs: 1000,
+    },
+    "qbittorrent-source",
+  );
+
+  await runPipeline({ jobId, phase: "search", source: "qbittorrent" });
+  // Nothing was skipped, so the private tracker sees a complete download.
+  assert.deepEqual(
+    fake.torrents[0]?.files.map((file) => file.priority),
+    [1, 1],
+  );
+  assert.equal(trackedJob(downloadTracker, jobId).status, "done");
+});
+
+test("a private torrent's status links only the files Aurral kept", async () => {
+  await mkdir(path.join(folder, "Lowlands"), { recursive: true });
+  await writeFile(path.join(folder, "Lowlands", "01 Night Drive.flac"), "audio");
+  await writeFile(path.join(folder, "Lowlands", "02 Tide.flac"), "audio");
+  const directory = path.join(folder, "staging");
+  await mkdir(directory);
+  const torrent = {
+    hash: "h1",
+    name: "Lowlands",
+    state: "downloading",
+    progress: 0.5,
+    tags: "aurral-1",
+    save_path: "/downloads",
+    private: true,
+    files: [
+      { name: "Lowlands/01 Night Drive.flac", size: 5, priority: 1 },
+      { name: "Lowlands/02 Tide.flac", size: 5, priority: 1 },
+    ],
+  };
+  fake.torrents = [torrent];
+
+  await qbittorrentSource.albums!.files!.keep({ id: "aurral-1", paths: [torrent.files[0]!.name] });
+  Object.assign(torrent, { state: "stalledUP", progress: 1 });
+  assert.deepEqual(await qbittorrentSource.status({ id: "aurral-1", directory }), { done: true });
+  assert.deepEqual((await readdir(directory, { recursive: true })).sort(), [
+    "Lowlands",
+    path.join("Lowlands", "01 Night Drive.flac"),
+  ]);
 });
 
 test("a finished torrent Aurral can't take files from fails with the cause and isn't downloaded again", async (t) => {
