@@ -150,7 +150,9 @@ const applyMetadataEnrichment = (
     trackNumber: trusted.trackNumber,
     discNumber: trusted.discNumber,
     mbArtistId: trusted.artistMbid,
-    mbAlbumArtistId: trusted.artistMbid,
+    mbAlbumArtistId: isVariousArtistsCredit(tagValues(common.albumArtist)[0])
+      ? null
+      : trusted.artistMbid,
     mbReleaseId: otherGroup ? null : trusted.releaseMbid,
     mbReleaseGroupId: trusted.albumMbid,
     mbRecordingId: trusted.trackMbid,

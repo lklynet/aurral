@@ -12,6 +12,7 @@ import {
   type PlaylistTrackInput,
 } from "./playlists/playlistTracks.ts";
 import { albumTrackArtist } from "../../lib/artistCredit.ts";
+import { compareRecording, parseListingTitle } from "./trackMatching/nativeMatcher.ts";
 
 export type StarredAt = Map<string, string>;
 export type Rating = { userRating?: number; averageRating: number };
@@ -163,4 +164,89 @@ export function resolveLibraryTracks(
     const { album, file } = resolveFile(match);
     return { file, library, track: match, albumName: album?.title };
   });
+}
+
+type Recording = NonNullable<ReturnType<typeof normalizePlaylistTrack>> & {
+  secondaryTypes?: string[];
+  fileNameTitle?: string | null;
+  path?: string;
+};
+
+const fitsRecording = (requested: Recording, offered: Recording) => {
+  const { contradictions, evidence } = compareRecording(
+    {
+      title: requested.trackName,
+      artists: requested.artistName,
+      albumName: requested.albumName,
+      durationMs: requested.durationMs,
+      secondaryTypes: requested.secondaryTypes,
+    },
+    {
+      title: offered.trackName,
+      artists: offered.artistName,
+      album: [offered.albumName, ...(offered.secondaryTypes ?? [])],
+      durationMs: offered.durationMs,
+      fileNameTitle: offered.fileNameTitle,
+      path: offered.path,
+    },
+  );
+  return contradictions.length === 0 && evidence.includes("artist");
+};
+
+export function findLibraryCopies(track: PlaylistTrackInput) {
+  const wanted = normalizePlaylistTrack(track);
+  if (!wanted) return [];
+  // Together the two conditions scan every album track. Apart, each uses its index.
+  const libraries = [{ mbids: [wanted.trackMbid] }, { titles: [wanted.trackName] }].map((keys) =>
+    getLibraryForTrackMatches({ source: "all", availableOnly: true, ...keys }),
+  );
+  const byId = <T extends { id: number }>(entities: T[]) =>
+    new Map(entities.map((entity) => [entity.id, entity]));
+  const artists = byId(libraries.flatMap((library) => library.artists));
+  const albums = byId(libraries.flatMap((library) => library.albums));
+  const tracks = byId(libraries.flatMap((library) => library.tracks));
+  return [...tracks.values()]
+    .flatMap((entry) =>
+      entry.files.flatMap((file) => {
+        const place = entry.albums.find(
+          ({ albumId }) => file.albumId == null || albumId === file.albumId,
+        );
+        const album = place && albums.get(place.albumId);
+        const owner = album && artists.get(album.artistId);
+        if (!owner || !file.available || file.source === "flow") return [];
+        const copy = normalizePlaylistTrack({
+          artistName: entry.artistName || owner.name,
+          trackName: entry.title,
+          albumName: album.title,
+          trackMbid: entry.mbid,
+          durationMs: file.durationMs,
+        });
+        if (!copy) return [];
+        const sameRecording = Boolean(wanted.trackMbid) && copy.trackMbid === wanted.trackMbid;
+        const names = [copy.artistName, albumTrackArtist(owner.name, owner.mbid, copy.artistName)];
+        const offered = {
+          ...copy,
+          secondaryTypes: album.metadata?.secondaryTypes ?? [],
+          fileNameTitle: parseListingTitle(file.path, { album: album.title }).title,
+          path: file.path,
+        };
+        const matches =
+          sameRecording ||
+          (names.some((artistName) => tracksShareMembership(wanted, { ...copy, artistName })) &&
+            fitsRecording(wanted, offered) &&
+            fitsRecording(offered, wanted));
+        if (!matches) return [];
+        const lengthGap =
+          wanted.durationMs && copy.durationMs
+            ? Math.abs(wanted.durationMs - copy.durationMs)
+            : Infinity;
+        return [{ file, album, place, sameRecording, lengthGap }];
+      }),
+    )
+    .sort(
+      (left, right) =>
+        Number(right.sameRecording) - Number(left.sameRecording) ||
+        Number(left.lengthGap > right.lengthGap) - Number(left.lengthGap < right.lengthGap) ||
+        Number(left.file.source !== "aurral") - Number(right.file.source !== "aurral"),
+    );
 }

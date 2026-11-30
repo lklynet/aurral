@@ -9,9 +9,11 @@ import { withPlaylistMutationLock } from "./downloadJobs/downloadLocks.ts";
 import { playlistManager } from "./playlists/playlistManager.ts";
 import { resolveTrackSearchContext } from "./downloadJobs/trackSearchContext.ts";
 import { mapWithConcurrency } from "./discovery/helpers.ts";
+import { getIndexedLibraryFile } from "./libraryMediaStore.ts";
 import { flowPlaylistConfig, type StaticPlaylist } from "./playlists/flowPlaylistConfig.ts";
 import {
   buildCoreTrackIdentity,
+  buildImportTrackIdentity,
   normalizePlaylistTrack,
   tracksShareMembership,
   type PlaylistTrack,
@@ -173,9 +175,21 @@ function findResolutionForTrack(
   return null;
 }
 
-function ownJobs(track: PlaylistTrack, jobs: Map<string, DownloadJob>) {
+function linkedJobFor(track: PlaylistTrack, jobs: Map<string, DownloadJob>) {
   const job = track.canonicalJobId ? jobs.get(track.canonicalJobId) : undefined;
-  return job && tracksShareMembership(job, track) ? [job] : [];
+  return job && tracksShareMembership(job, track) ? job : null;
+}
+
+const onAnotherAlbum = (job: DownloadJob, track: PlaylistTrack) =>
+  job.status === "done" &&
+  Boolean(job.albumName) &&
+  !(job.albumMbid && job.albumMbid === track.albumMbid) &&
+  (buildImportTrackIdentity(job) !== buildImportTrackIdentity(track) ||
+    Boolean(getIndexedLibraryFile(job.finalPath)?.compilation));
+
+function ownJobs(track: PlaylistTrack, jobs: Map<string, DownloadJob>) {
+  const job = linkedJobFor(track, jobs);
+  return job && !onAnotherAlbum(job, track) ? [job] : [];
 }
 
 async function buildResolution(
@@ -188,7 +202,7 @@ async function buildResolution(
 
   const originalTrack = normalizePlaylistTrack(track);
   if (!originalTrack) return null;
-  const [linkedJob] = ownJobs(originalTrack, jobs);
+  const linkedJob = linkedJobFor(originalTrack, jobs);
   const jobAlbumName =
     originalTrack.albumName || originalTrack.albumMbid ? null : linkedJob?.albumName;
   const lookup = jobAlbumName ? { ...originalTrack, albumName: jobAlbumName } : originalTrack;
@@ -204,7 +218,12 @@ async function buildResolution(
     groupState.unavailable = true;
   }
 
-  const enrichedTrack = applyPlaylistTrackPatch(originalTrack, resolvedTrack);
+  const linkedTrack = {
+    ...originalTrack,
+    trackMbid:
+      originalTrack.trackMbid || (linkedJob?.status === "done" ? linkedJob.trackMbid : null),
+  };
+  const enrichedTrack = applyPlaylistTrackPatch(linkedTrack, resolvedTrack);
   const jobMetadata = {
     ...resolvedTrack,
     ...enrichedTrack,

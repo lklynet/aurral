@@ -659,10 +659,13 @@ export class DownloadWorker {
         return;
       downloadTracker.updateMetadata(job.id, resolvedTrack);
       Object.assign(job, resolvedTrack);
+      // An outage can take the track's recording ID with it, and without one a
+      // copy on another album may be another recording.
       const reuse = await reuseTrackForPlaylist(resolvedTrack, job.playlistType, {
         downloadRoot: this.downloadRoot,
         existingJobId: job.id,
         excludeJobIds: [job.id],
+        anyAlbum: !metadataUnreachable,
       });
       if (reuse.reused) {
         if (job.requestGroupId && reuse.finalPath) {

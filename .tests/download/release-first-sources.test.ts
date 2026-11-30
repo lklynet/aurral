@@ -630,6 +630,106 @@ test("an album request whose tracks the Library or a read-only folder already ha
   assert.equal(scheduleScanLibrary.mock.calls.length, 0);
 });
 
+test("a retried playlist track uses the Library's copy on another album, and an album request does not", async (t) => {
+  useSources({ slskd: { enabled: true, url: "http://127.0.0.1:9" } });
+  const group = album("millennium", "Kate Bush", [
+    { id: "millennium-release", tracks: ["Running Up That Hill"] },
+  ]);
+  await serveGroups(t, [group]);
+  const filePath = path.join(state.baseDir, "music", "Kate Bush", "Hounds", "01.flac");
+  await mkdir(path.dirname(filePath), { recursive: true });
+  await writeFile(filePath, "audio");
+  const artist = libraryStore.upsertLibraryArtist({ identityKey: "name:kate", name: "Kate Bush" });
+  const owned = libraryStore.upsertLibraryAlbum({
+    identityKey: "name:kate:hounds",
+    artistId: artist.id,
+    title: "Hounds of Love",
+  });
+  const song = { artistName: "Kate Bush", trackName: "Running Up That Hill" };
+  const libraryTrack = libraryStore.upsertLibraryTrack({
+    identityKey: "name:kate:hounds:hill",
+    title: song.trackName,
+    artistName: song.artistName,
+  });
+  libraryStore.linkLibraryAlbumTrack({ albumId: owned.id, trackId: libraryTrack.id });
+  libraryStore.upsertLibraryMediaFile({
+    trackId: libraryTrack.id,
+    albumId: owned.id,
+    source: "aurral",
+    path: filePath,
+  });
+  const wanted = { ...song, albumName: "Music of the Millennium II" };
+  const [requested] = libraryJobs(group, [song.trackName]);
+  const older = downloadTracker.addJob(wanted, "library", { startedByPlaylist: "playlist" });
+  const newer = downloadTracker.addJob(wanted, "library", {
+    cause: { kind: "playlist", playlistId: "playlist" },
+  });
+  assert.ok(requested !== undefined && older !== null && newer !== null);
+
+  for (const id of [requested, older, newer]) {
+    downloadTracker.setFailed(id, "No results");
+    await retryTrackDownload(id);
+    await downloadWorker.processJob(trackedJob(downloadTracker, id));
+    const job = trackedJob(downloadTracker, id);
+    assert.equal(job.status === "done", id !== requested);
+    assert.equal(job.finalPath ?? null, id === requested ? null : filePath);
+  }
+});
+
+test("a metadata outage does not link a playlist track to another recording on another album", async (t) => {
+  useQuickSources();
+  const [wanted, owned] = [
+    "11111111-1111-4111-8111-111111111111",
+    "22222222-2222-4222-8222-222222222222",
+  ];
+  const group = album("forgotten", "Forgetful Band", [
+    { id: "forgotten-release", tracks: ["Song"] },
+  ]);
+  await serveGroups(t, [group], { unavailable: () => true });
+  clearApiCaches();
+  clearReleaseManifests();
+  const filePath = path.join(state.baseDir, "music", "Forgetful Band", "Hits", "01.flac");
+  await mkdir(path.dirname(filePath), { recursive: true });
+  await writeFile(filePath, "audio");
+  const artist = libraryStore.upsertLibraryArtist({
+    identityKey: "name:forgetful",
+    name: "Forgetful Band",
+  });
+  const hits = libraryStore.upsertLibraryAlbum({
+    identityKey: "name:forgetful:hits",
+    artistId: artist.id,
+    title: "Hits",
+  });
+  const libraryTrack = libraryStore.upsertLibraryTrack({
+    identityKey: `recording:${owned}`,
+    mbid: owned,
+    title: "Song",
+    artistName: "Forgetful Band",
+  });
+  libraryStore.linkLibraryAlbumTrack({ albumId: hits.id, trackId: libraryTrack.id });
+  libraryStore.upsertLibraryMediaFile({
+    trackId: libraryTrack.id,
+    albumId: hits.id,
+    source: "aurral",
+    path: filePath,
+  });
+  const [id] = libraryJobs(group, ["Song"], {
+    requestGroupId: null,
+    requestKind: "track",
+    trackMbid: wanted,
+  });
+  assert.ok(id !== undefined);
+  downloadTracker.setStartedByPlaylist(id, "outage");
+
+  for (const attempt of ["first", "retried"]) {
+    await downloadWorker.processJob(trackedJob(downloadTracker, id));
+    const { status, trackMbid } = trackedJob(downloadTracker, id);
+    assert.deepEqual([status === "done", trackMbid], [false, null], attempt);
+    downloadTracker.setFailed(id, "No results");
+    await retryTrackDownload(id);
+  }
+});
+
 test("a quick search cut off by a restart searches yt-dlp again", async (t) => {
   useQuickSources();
   const group = album("restart", "Restart Band", [
