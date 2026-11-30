@@ -251,14 +251,17 @@ export default new Hono<AppEnv>()
       const addedBy = staticPlaylist?.memberUserIds ? trackAdders(staticPlaylist) : null;
       const libraryTags = libraryTagsByPath(accessibleJobs.map((job) => job.finalPath));
       return c.json(
-        accessibleJobs.map((job, index) => ({
-          ...toPublicJob(job, profile, readOnlyRoots),
-          ...(job.finalPath && libraryTags.get(job.finalPath)),
-          libraryOwned: libraryOwnership[index] === true,
-          favoriteId: favoriteIds[index],
-          ...(addedBy && { addedBy: addedBy.get(job.id) ?? null }),
-          ...trackArtwork(job, customArtwork, playlistId),
-        })),
+        accessibleJobs.map((job, index) => {
+          const currentTags = job.finalPath ? libraryTags.get(job.finalPath) : undefined;
+          return {
+            ...toPublicJob(job, profile, readOnlyRoots),
+            ...currentTags,
+            libraryOwned: libraryOwnership[index] === true || Boolean(currentTags),
+            favoriteId: favoriteIds[index],
+            ...(addedBy && { addedBy: addedBy.get(job.id) ?? null }),
+            ...trackArtwork(job, customArtwork, playlistId),
+          };
+        }),
         200,
       );
     },

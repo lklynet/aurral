@@ -128,7 +128,7 @@ const libraryTagsByPathStmt = db.prepare<
     AND ${albumMediaCondition("media", "album_track")}
   JOIN library_albums AS album ON album.id = album_track.album_id
   JOIN library_artists AS artist ON artist.id = album.artist_id
-  WHERE media.source IN ('aurral', 'lidarr', 'readonly') AND media.available = 1
+  WHERE media.source IN ('aurral', 'readonly') AND media.available = 1
     AND media.path IN (SELECT value FROM json_each(?))
   ORDER BY media.album_id IS NULL, album.id
 `);
@@ -141,7 +141,7 @@ export function libraryTagsByPath(paths: (string | null | undefined)[]) {
     if (tags.has(row.path)) continue;
     tags.set(row.path, {
       trackName: row.title,
-      artistName: row.track_artist || row.album_artist,
+      artistName: row.track_artist?.trim() || row.album_artist,
       albumName: row.album_title,
     });
   }
