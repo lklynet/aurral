@@ -1530,6 +1530,60 @@ test("file reuse finds matching jobs across status changes, reloads, and removal
   assert.deepEqual(tracker.getDoneByTrackName(track.trackName), []);
 });
 
+test("album jobs are read by album MBID in any spelling through its indexes", () => {
+  const tracker = new DownloadTracker();
+  const releaseGroup = "a1111111-1111-4111-8111-111111111111";
+  const release = "b2222222-2222-4222-8222-222222222222";
+  const job = (trackName: string, albumMbid?: string) =>
+    createTrackedJob(tracker, { artistName: "Artist", trackName, albumMbid }, "library");
+  const first = job("One", releaseGroup);
+  const second = job("Two", release.toUpperCase());
+  const padded = job("Three", releaseGroup);
+  job("Other", "c3333333-3333-4333-8333-333333333333");
+  job("No album");
+  db.prepare("UPDATE download_jobs SET album_mbid = ? WHERE id = ?").run(
+    ` ${releaseGroup.toUpperCase()}\t`,
+    padded,
+  );
+
+  assert.deepEqual(
+    tracker
+      .getByAlbumMbids([` ${releaseGroup.toUpperCase()}`, release])
+      .map(({ id }) => id)
+      .toSorted(),
+    [first, second, padded].toSorted(),
+  );
+  assert.deepEqual(tracker.getByAlbumMbids([""]), []);
+
+  const sources: string[] = [];
+  const prototype = Reflect.getPrototypeOf(db.prepare("SELECT 1"));
+  assert.ok(prototype);
+  const all: unknown = Reflect.get(prototype, "all");
+  assert.ok(typeof all === "function");
+  Reflect.set(prototype, "all", function (this: { source: string }, ...args: unknown[]): unknown {
+    sources.push(this.source);
+    const result: unknown = Reflect.apply(all, this, args);
+    return result;
+  });
+  try {
+    tracker.getByAlbumMbids([releaseGroup]);
+  } finally {
+    Reflect.set(prototype, "all", all);
+  }
+  const [source] = sources;
+  assert.ok(source);
+  const plan = db
+    .prepare<[string], { detail: string }>(`EXPLAIN QUERY PLAN ${source}`)
+    .all(JSON.stringify([releaseGroup]))
+    .map(({ detail }) => detail);
+  assert.deepEqual(
+    plan.filter((detail) => /^SCAN download_jobs$/.test(detail)),
+    [],
+  );
+  assert.ok(plan.some((detail) => detail.includes("idx_download_jobs_album_key")));
+  assert.ok(plan.some((detail) => detail.includes("idx_download_jobs_unicode_album_mbid")));
+});
+
 test("Search all can retry a batch rolled back by SQLite", async () => {
   const tracker = trackerModule.downloadTracker;
   const worker = workerModule.downloadWorker;
