@@ -357,13 +357,40 @@ test("MBID edits are rejected without changing the artist when they cannot be ve
 
 test("the Discover lookup points to the library artist", () => {
   const indexed = createArtist("Indexed Only Artist", { mbid: LINKED_MBID });
+  const missingTrack = libraryStore.upsertLibraryTrack({
+    identityKey: "track-missing-file",
+    title: "Missing Track",
+    artistName: "Indexed Only Artist",
+  });
+  libraryStore.linkLibraryAlbumTrack({
+    albumId: indexed.album.id,
+    trackId: missingTrack.id,
+    trackNumber: 2,
+  });
 
   const indexedLookup = getArtistLibraryLookup(LINKED_MBID);
   const missingLookup = getArtistLibraryLookup(MISSING_MBID);
 
   assert.equal(indexedLookup.exists, true);
   assert.equal(indexedLookup.libraryArtistId, String(indexed.artist.id));
+  assert.deepEqual(
+    indexedLookup.ownedTracks.map(({ title, album, streamPath, libraryAlbumId }) => ({
+      title,
+      album,
+      streamPath,
+      libraryAlbumId,
+    })),
+    [
+      {
+        title: "Indexed Only Artist Track",
+        album: "Indexed Only Artist Album",
+        streamPath: `/library/stream/${indexed.album.id}/${indexedLookup.ownedTracks[0]?.libraryTrackId}`,
+        libraryAlbumId: indexed.album.id,
+      },
+    ],
+  );
   assert.equal(missingLookup.libraryArtistId, null);
+  assert.deepEqual(missingLookup.ownedTracks, []);
 });
 
 test("a hand-picked release group keeps an untagged album's files through full rescans, after merging into an album with another title", async () => {

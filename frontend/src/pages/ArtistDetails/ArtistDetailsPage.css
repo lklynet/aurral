@@ -358,7 +358,7 @@ button.artist-track__text {
 }
 
 .artist-track.is-unplayable .artist-track__title {
-  color: var(--aurral-text-muted);
+  color: var(--aurral-text-subtle);
 }
 
 @media (hover: hover) and (pointer: fine) and (min-width: 768px) {
