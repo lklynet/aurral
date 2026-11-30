@@ -1,5 +1,5 @@
 import * as v from "valibot";
-import { db, dbHelpers, getDatabaseRevision } from "../../config/db-sqlite.ts";
+import { db, dbHelpers, getLibraryRevision } from "../../config/db-sqlite.ts";
 import { lenient } from "../../db/helpers/storedSchemas.ts";
 import { readLibraryMetadata, type LibraryMetadata } from "../libraryMetadata.ts";
 import { isAlbumMonitored } from "../albumOwnership.ts";
@@ -120,12 +120,12 @@ export type LibraryTrackFile = {
 export const SOURCES = new Set(["aurral", "readonly", "flow"]);
 export const libraryCache = new Map<string, LibraryCollection>();
 export const pageCountCache = new Map<string, number>();
-let pageCountVersion: string | undefined;
+let pageCountVersion: number | undefined;
 
 export function getPageTotal(sql: string, parameters: unknown[]) {
   if (db.inTransaction)
     return db.prepare<unknown[], { total: number }>(sql).get(...parameters)!.total;
-  const version = getDatabaseRevision();
+  const version = getLibraryRevision();
   if (version !== pageCountVersion) {
     pageCountCache.clear();
     pageCountVersion = version;

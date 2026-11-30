@@ -1,6 +1,6 @@
 import { requireFixture } from "../playlists/fixtures.ts";
 import assert from "node:assert/strict";
-import { test, afterAll } from "vite-plus/test";
+import { test, afterAll, vi } from "vite-plus/test";
 import Database from "better-sqlite3";
 import { cleanupIsolatedState, setupIsolatedBackend } from "../helpers/backendTestHarness.ts";
 
@@ -14,7 +14,7 @@ const [state, { db }, store, { getLibraryPage }, { setLibraryManagement }] =
   );
 afterAll(() => cleanupIsolatedState(state));
 
-test("page totals stay exact after local writes, worker commits, and rollbacks", () => {
+test("page totals stay exact after local writes, worker commits, and rollbacks, and other tables' writes keep them", () => {
   const artist = store.upsertLibraryArtist({ identityKey: "totals:artist", name: "Totals Artist" });
   const album = store.upsertLibraryAlbum({
     identityKey: "totals:album",
@@ -47,6 +47,22 @@ test("page totals stay exact after local writes, worker commits, and rollbacks",
     assert.equal(getLibraryPage({ ...options, availableOnly: false }).total, 1);
     worker.prepare("UPDATE library_media_files SET available = 1 WHERE track_id = ?").run(track.id);
     assert.equal(read().total, 1);
+
+    const counts: string[] = [];
+    const prepare = db.prepare.bind(db) as typeof db.prepare;
+    const spy = vi.spyOn(db, "prepare").mockImplementation((sql) => {
+      if (/^SELECT COUNT/.test(sql.trim())) counts.push(sql);
+      return prepare(sql);
+    });
+    try {
+      worker
+        .prepare("INSERT OR REPLACE INTO settings (key, value) VALUES ('pageTotalsProbe', ?)")
+        .run(String(Date.now()));
+      assert.equal(read().total, 1);
+      assert.deepEqual(counts, []);
+    } finally {
+      spy.mockRestore();
+    }
 
     db.exec("BEGIN");
     db.prepare("UPDATE library_media_files SET available = 0 WHERE track_id = ?").run(track.id);
