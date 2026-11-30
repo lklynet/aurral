@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import * as v from "valibot";
 import { test, beforeEach, afterAll } from "vite-plus/test";
+import Database from "better-sqlite3";
 import {
   setupIsolatedBackend,
   cleanupIsolatedState,
@@ -190,4 +191,38 @@ test("a job Aurral can't read fails at once without running", async () => {
     logs.events.map((event) => event.message),
     ["Job payload unreadable"],
   );
+});
+
+test("a busy claim during a long write retries instead of erroring the loop", async () => {
+  const id = queue.enqueue({ kind: "survive" });
+  const loopErrors: unknown[] = [];
+  const started = Promise.withResolvers<void>();
+  const worker = createJobWorker(queue, {
+    schema,
+    processJob: () => {
+      started.resolve();
+    },
+    onLoopError: (error) => loopErrors.push(error),
+  });
+
+  // Hold the write lock from a second connection, like a Library search-index
+  // rebuild would, while the worker tries to claim. busy_timeout=0 forces the
+  // claim to fail fast with SQLITE_BUSY instead of waiting out the 5 s timeout.
+  const holder = new Database(state.dbPath);
+  holder.pragma("busy_timeout = 0");
+  holder.exec("BEGIN IMMEDIATE");
+  const loop = worker.start();
+  try {
+    // Give the worker time to hit the busy claim and retry through the lock.
+    await new Promise((resolve) => setTimeout(resolve, 1000));
+    holder.exec("ROLLBACK");
+    await started.promise;
+  } finally {
+    holder.close();
+    await worker.stop();
+    await loop;
+  }
+
+  assert.deepEqual(loopErrors, []);
+  assert.equal(queue.getJob(id)?.state, "done");
 });

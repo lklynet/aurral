@@ -1,6 +1,10 @@
 import * as v from "valibot";
 import { asAppError } from "../../../lib/errors.ts";
-import { getDatabaseDataVersion, loadDownloadFolderPath } from "../../config/db-sqlite.ts";
+import {
+  getDatabaseDataVersion,
+  isDatabaseBusy,
+  loadDownloadFolderPath,
+} from "../../config/db-sqlite.ts";
 import { logger, withLogContext } from "../logger.ts";
 import { onQueueWake, ownsQueueHere, type ClaimedJob, type Queue } from "./queue.ts";
 
@@ -295,11 +299,26 @@ export function createJobWorker<Payload extends object>(
     }
   }
 
+  // A long write elsewhere (e.g. the Library search-index rebuild) can hold the
+  // database write lock past the busy timeout while we try to claim a job. A busy
+  // claim is transient, not fatal: back off briefly and retry instead of tearing
+  // the worker down and restarting it (which re-claims and hits the same lock).
+  async function claimJob(): Promise<ClaimedJob | null> {
+    for (;;) {
+      try {
+        return queue.claim();
+      } catch (error) {
+        if (!isDatabaseBusy(error) || stopRequested) throw error;
+        await new Promise<void>((resolve) => setTimeout(resolve, 250));
+      }
+    }
+  }
+
   async function runLoop() {
     let failed = false;
     try {
       while (!stopRequested) {
-        const job = queue.claim();
+        const job = await claimJob();
         if (!job) {
           await waitForWork();
           continue;
