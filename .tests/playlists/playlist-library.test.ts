@@ -613,6 +613,8 @@ for (const { name, tags, otherTags, deletes = "album", keepFiles = false } of [
     const upgradeId = requireFixture(
       downloadTracker.addUpgradeJob(downloadTracker.getJob(ownJobId)),
     );
+    const renamedJobId = requireFixture(downloadTracker.addJob(song, "library"));
+    downloadTracker.setDone(renamedJobId, path.join(path.dirname(ownFile), "Renamed away.flac"));
     const { album_id: albumId, track_id: trackId } = requireFixture(
       db
         .prepare<[string], { album_id: number; track_id: number }>(
@@ -627,11 +629,18 @@ for (const { name, tags, otherTags, deletes = "album", keepFiles = false } of [
         : await libraryManager.deleteAlbum(albumId, !keepFiles);
 
     assert.ok("success" in deleted && deleted.success);
+    assert.ok(
+      getLibrary({ availableOnly: true }).tracks.some((track) =>
+        track.files.some((media) => media.path === otherFile),
+      ),
+      "the other album's file must stay available",
+    );
     await assertStillInLibrary(otherFile);
     assert.equal(jobFor(song).finalPath, otherFile);
     if (keepFiles) await fs.access(ownFile);
     else await assert.rejects(fs.access(ownFile), { code: "ENOENT" });
     assert.equal(downloadTracker.getJob(ownJobId), null);
     assert.equal(downloadTracker.getJob(upgradeId), null);
+    assert.equal(downloadTracker.getJob(renamedJobId), null);
   });
 }

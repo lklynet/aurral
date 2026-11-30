@@ -32,6 +32,7 @@ import {
 import {
   buildIdentityKey,
   chooseLibraryAlbumEdition,
+  getLibraryMediaFile,
   linkLibraryAlbumTrack,
   markLibraryMediaFilesUnavailable,
   removeLibraryAlbumTracksWithoutAvailableMedia,
@@ -497,6 +498,13 @@ const trackAlbumOwnerNames = (library: LibraryCollection, track: LibraryTrackRec
     .map((album) => library.artists.find((artist) => artist.id === album.artistId)?.name)
     .filter((name): name is string => Boolean(name));
 
+const isLibraryFile = (filePath: string) =>
+  ["aurral", "readonly"].some(
+    (source) => getLibraryMediaFile({ source, path: filePath })?.available === 1,
+  );
+
+// A done job describes one file, so a name or ID match never takes a job whose
+// file the Library still has somewhere else.
 async function removeLibraryDownloadJobs(
   library: LibraryCollection,
   tracks: LibraryTrackRecord[],
@@ -521,8 +529,9 @@ async function removeLibraryDownloadJobs(
   const removedJobIds = new Set<string | null | undefined>();
   for (const job of jobs) {
     if (job.playlistType !== "library") continue;
-    if (job.status === "done") {
-      if (removedFiles.has(path.resolve(job.finalPath))) removedJobIds.add(job.id);
+    const filePath = job.status === "done" ? path.resolve(job.finalPath) : null;
+    if (filePath && removedFiles.has(filePath)) {
+      removedJobIds.add(job.id);
       continue;
     }
     const jobTrackMbid = normalize(job.trackMbid);
@@ -537,7 +546,7 @@ async function removeLibraryDownloadJobs(
             normalize(job.trackName) === track.title,
       );
     const matchesAlbum = albumKey && albumKeys.has(normalize(job.albumMbid));
-    if (matchesTrack || matchesAlbum) {
+    if ((matchesTrack || matchesAlbum) && !(filePath && isLibraryFile(filePath))) {
       removedJobIds.add(job.id);
     }
   }
