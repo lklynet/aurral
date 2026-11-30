@@ -62,7 +62,11 @@ export async function removeSabnzbdDownloadFolder(
     .map((root) => String(root || "").trim())
     .filter(Boolean);
   const roots = rootPaths.map(toLocal).filter(isPresent);
-  const categoryDestDir = String(directories.categoryDestDir || "").trim();
+  // A SABnzbd category folder ending in * holds every download of that category with no
+  // folder per job, so the folder is a completed folder itself.
+  const categoryDestDir = String(directories.categoryDestDir || "")
+    .trim()
+    .replace(/^\*+|\*+$/g, "");
   const categoryDestParts = safePathParts(categoryDestDir);
   const configuredCategoryDirs = isAbsoluteExternalPath(categoryDestDir)
     ? [toLocal(categoryDestDir)].filter(isPresent)
@@ -80,20 +84,28 @@ export async function removeSabnzbdDownloadFolder(
   );
   const outside = () =>
     new Error(`${client.name} download folder is not inside ${client.name}'s completed folders`);
-  const reported = path.join(await fs.realpath(path.dirname(target)), path.basename(target));
   // SABnzbd reports a download that holds a single file or folder by that item's path,
-  // so the folder to remove is the ancestor named for the job, with nothing else on the way up.
-  let realTarget = reported;
-  while (!parents.includes(path.dirname(realTarget))) {
-    const parent = path.dirname(realTarget);
-    if (parent === realTarget || (await fs.readdir(parent)).length !== 1) throw outside();
-    realTarget = parent;
+  // so the download is the ancestor named for the job, with nothing else on the way up.
+  const emptied: string[] = [];
+  let download = target;
+  while (!parents.includes(await fs.realpath(path.dirname(download)))) {
+    const parent = path.dirname(download);
+    if (
+      parent === download ||
+      (await fs.lstat(parent)).isSymbolicLink() ||
+      (await fs.readdir(parent)).length !== 1
+    ) {
+      throw outside();
+    }
+    emptied.push(parent);
+    download = parent;
   }
+  const realTarget = path.join(await fs.realpath(path.dirname(download)), path.basename(download));
   const name = String(historyItem?.name || "").trim();
-  const suffix = path.basename(realTarget).slice(name.length);
+  const suffix = path.basename(download).slice(name.length);
   const namedForJob =
-    Boolean(name) && path.basename(realTarget).startsWith(name) && /^(\.\d+)?$/.test(suffix);
-  if (realTarget !== reported && !namedForJob) throw outside();
+    Boolean(name) && path.basename(download).startsWith(name) && /^(\.\d+)?$/.test(suffix);
+  if (download !== target && !namedForJob) throw outside();
   if (parents.includes(realTarget)) throw outside();
   if (!(await fs.lstat(realTarget)).isDirectory()) {
     throw new Error(`${client.name} download folder is not a directory`);
@@ -112,5 +124,7 @@ export async function removeSabnzbdDownloadFolder(
     }
   }
 
-  await fs.rm(realTarget, { recursive: true, force: true });
+  // Only what SABnzbd reported goes recursively, so a file that lands beside it survives.
+  await fs.rm(target, { recursive: true, force: true });
+  for (const folder of emptied) await fs.rmdir(folder);
 }

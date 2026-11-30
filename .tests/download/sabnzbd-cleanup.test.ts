@@ -39,7 +39,7 @@ afterAll(() => cleanupIsolatedState(state));
 const folder = () => path.join(root, "aurral", "release");
 const remove = (
   historyItem: { storage: string; name?: string } = { storage: folder() },
-  directories: { destDir: string } = { destDir: root },
+  directories: { destDir: string; categoryDestDir?: string } = { destDir: root },
 ) =>
   removeSabnzbdDownloadFolder(historyItem, directories, "aurral", {
     key: "sabnzbd",
@@ -106,6 +106,54 @@ test.each([
 
   await assert.rejects(remove({ storage: reported, name }), /not inside SABnzbd/);
   assert.equal(await exists(reported), true);
+});
+
+test("keeps a sibling download that a link in the reported path leads to", async () => {
+  const sibling = path.join(root, "aurral", "release.1");
+  await fs.mkdir(sibling);
+  await fs.writeFile(path.join(sibling, "track.flac"), "another download");
+  await fs.symlink(sibling, path.join(folder(), "only"));
+
+  await assert.rejects(
+    remove({ storage: path.join(folder(), "only", "track.flac"), name: "release" }),
+    /not inside SABnzbd/,
+  );
+  assert.equal(await exists(path.join(sibling, "track.flac")), true);
+});
+
+test("keeps a file that lands beside the reported one during cleanup", async (t) => {
+  const reported = path.join(folder(), "track.flac");
+  const late = path.join(folder(), "late.flac");
+  await fs.writeFile(reported, "audio");
+  const rm = fs.rm;
+  const spy = vi.spyOn(fs, "rm").mockImplementation(async (...args) => {
+    await fs.writeFile(late, "another download");
+    return rm(...args);
+  });
+  t.onTestFinished(() => spy.mockRestore());
+
+  await assert.rejects(remove({ storage: reported, name: "release" }), /ENOTEMPTY/);
+
+  assert.equal(await exists(reported), false);
+  assert.equal(await exists(late), true);
+});
+
+test.each([
+  { reported: "the folder itself", storage: [], refusal: /not inside SABnzbd/ },
+  { reported: "a lone file in it", storage: ["track.flac"], refusal: /not a directory/ },
+])("keeps a category folder shared by every job when SABnzbd reports $reported", async (row) => {
+  const shared = path.join(root, "release");
+  await fs.mkdir(shared);
+  await fs.writeFile(path.join(shared, "track.flac"), "audio");
+
+  await assert.rejects(
+    remove(
+      { storage: path.join(shared, ...row.storage), name: "release" },
+      { destDir: root, categoryDestDir: "release*" },
+    ),
+    row.refusal,
+  );
+  assert.equal(await exists(path.join(shared, "track.flac")), true);
 });
 
 test("keeps a file SABnzbd left directly in a completed folder", async () => {
@@ -300,17 +348,20 @@ test("case-sensitive SABnzbd folders are not treated as shared", async () => {
   );
 });
 
-test("refuses a completed folder that contains the music library", async () => {
-  dbOps.updateSettings({
-    ...dbOps.getSettings(),
-    downloadFolderPath: path.join(folder(), "Music"),
-  });
-  await fs.mkdir(path.join(folder(), "Music"), { recursive: true });
+test.each(["Music", "..music"])(
+  "refuses a completed folder that contains the music library %s",
+  async (library) => {
+    dbOps.updateSettings({
+      ...dbOps.getSettings(),
+      downloadFolderPath: path.join(folder(), library),
+    });
+    await fs.mkdir(path.join(folder(), library), { recursive: true });
 
-  await assert.rejects(remove(), /music library/);
+    await assert.rejects(remove(), /music library/);
 
-  assert.equal(await exists(folder()), true);
-});
+    assert.equal(await exists(folder()), true);
+  },
+);
 
 test("refuses a completed folder that contains a read-only folder", async (t) => {
   const musicLibrary = path.join(folder(), "Music");
