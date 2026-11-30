@@ -1,7 +1,7 @@
 import { AsyncLocalStorage } from "node:async_hooks";
 import { asAppError } from "../../../lib/errors.ts";
 import type { Innertube, Types, YTNodes } from "youtubei.js";
-import createRateLimiter from "../apiClients/rateLimiter.ts";
+import createRateLimiter from "../apiClients/localRateLimiter.ts";
 import { buildPlaylistTrackIdentity, dedupePlaylistTracks } from "../playlists/playlistTracks.ts";
 import { unknownList } from "../../../lib/unknownList.ts";
 

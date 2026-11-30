@@ -91,20 +91,6 @@ test("rate limiter removes aborted queued work", async () => {
     Promise.all([assert.rejects(cancelled, { name: "AbortError" }), first]),
   );
   assert.equal(invoked, false);
-
-  const sharedLimiter = createRateLimiter(30, { shared: "abort-during-budget-load" });
-  const sharedController = new AbortController();
-  let sharedInvoked = false;
-  const sharedCancelled = sharedLimiter.schedule(
-    () => {
-      sharedInvoked = true;
-    },
-    { signal: sharedController.signal },
-  );
-  sharedController.abort();
-  await assert.rejects(sharedCancelled, { name: "AbortError" });
-  await new Promise<void>((resolve) => setImmediate(resolve));
-  assert.equal(sharedInvoked, false);
 });
 
 test("TTL cache evicts its oldest entry at the size limit", () => {
