@@ -118,6 +118,25 @@ test("a dropped connection is a transient network error, so callers retry it", a
   );
 });
 
+async function withEnvProxyMode<T>(fn: () => Promise<T>): Promise<T> {
+  const saved = {
+    NODE_USE_ENV_PROXY: process.env.NODE_USE_ENV_PROXY,
+    NO_PROXY: process.env.NO_PROXY,
+    no_proxy: process.env.no_proxy,
+  };
+  process.env.NODE_USE_ENV_PROXY = "1";
+  process.env.NO_PROXY = "127.0.0.1";
+  process.env.no_proxy = "127.0.0.1";
+  try {
+    return await fn();
+  } finally {
+    for (const [key, value] of Object.entries(saved)) {
+      if (value === undefined) delete process.env[key];
+      else process.env[key] = value;
+    }
+  }
+}
+
 test("a truncated gzip body on node:http fails immediately instead of hanging", async () => {
   await using server = await listen((req, res) => {
     res.writeHead(200, { "content-encoding": "gzip" });
@@ -125,13 +144,15 @@ test("a truncated gzip body on node:http fails immediately instead of hanging", 
     res.write(Buffer.from([0x1f, 0x8b, 0x08, 0x00]), () => req.socket.destroy());
   });
 
-  await assert.rejects(
-    http.get(`${server.origin}/truncated-gzip`, { insecureTls: true }),
-    (error) =>
-      isTransientNetworkError(error) &&
-      error instanceof Error &&
-      error.message !== "socket hang up",
-  );
+  await withEnvProxyMode(async () => {
+    await assert.rejects(
+      http.get(`${server.origin}/truncated-gzip`),
+      (error) =>
+        isTransientNetworkError(error) &&
+        error instanceof Error &&
+        error.message !== "socket hang up",
+    );
+  });
 });
 
 test("URLSearchParams sets form content-type on the node:http path", async () => {
@@ -146,12 +167,13 @@ test("URLSearchParams sets form content-type on the node:http path", async () =>
     req.on("end", () => res.end("ok"));
   });
 
-  const response = await http.post(
-    `${server.origin}/form`,
-    new URLSearchParams({ username: "admin", password: "secret" }),
-    { insecureTls: true },
-  );
-  assert.equal(response.data, "ok");
-  assert.equal(receivedContentType, "application/x-www-form-urlencoded;charset=UTF-8");
-  assert.equal(receivedBody, "username=admin&password=secret");
+  await withEnvProxyMode(async () => {
+    const response = await http.post(
+      `${server.origin}/form`,
+      new URLSearchParams({ username: "admin", password: "secret" }),
+    );
+    assert.equal(response.data, "ok");
+    assert.equal(receivedContentType, "application/x-www-form-urlencoded;charset=UTF-8");
+    assert.equal(receivedBody, "username=admin&password=secret");
+  });
 });

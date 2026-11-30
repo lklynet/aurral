@@ -20,7 +20,6 @@ export interface HttpOptions {
   signal?: AbortSignal;
   responseType?: "buffer";
   okStatus?: (status: number) => boolean;
-  insecureTls?: boolean;
   publicOnly?: boolean;
   keepMethodOnRedirect?: boolean;
 }
@@ -140,8 +139,6 @@ function incomingHeadersToHeaders(raw: nodeHttp.IncomingHttpHeaders): Headers {
   return headers;
 }
 
-let insecureHttpsAgent: nodeHttps.Agent | null = null;
-let defaultHttpAgent: nodeHttp.Agent | null = null;
 let proxyAgentsKey = "";
 let proxyHttpAgent: nodeHttp.Agent | null = null;
 let proxyHttpsAgent: nodeHttps.Agent | null = null;
@@ -190,24 +187,6 @@ function getEnvProxyAgent(protocol: string) {
     proxyEnv,
   });
   return proxyHttpAgent;
-}
-
-function getInsecureAgent(protocol: string) {
-  if (protocol === "https:") {
-    insecureHttpsAgent ||= new nodeHttps.Agent({
-      keepAlive: true,
-      maxSockets: 16,
-      keepAliveMsecs: 30_000,
-      rejectUnauthorized: false,
-    });
-    return insecureHttpsAgent;
-  }
-  defaultHttpAgent ||= new nodeHttp.Agent({
-    keepAlive: true,
-    maxSockets: 16,
-    keepAliveMsecs: 30_000,
-  });
-  return defaultHttpAgent;
 }
 
 interface TransportResponse {
@@ -281,7 +260,6 @@ async function sendViaNodeHttp(
     headers,
     body,
     signal,
-    insecureTls,
     useEnvProxy,
     lookup,
   }: {
@@ -289,7 +267,6 @@ async function sendViaNodeHttp(
     headers: Record<string, string>;
     body?: string | URLSearchParams | Uint8Array;
     signal: AbortSignal;
-    insecureTls?: boolean;
     useEnvProxy?: boolean;
     lookup?: LookupFunction;
   },
@@ -323,13 +300,7 @@ async function sendViaNodeHttp(
   }
 
   return new Promise((resolve, reject) => {
-    const agent = lookup
-      ? false
-      : insecureTls
-        ? getInsecureAgent(parsed.protocol)
-        : useEnvProxy
-          ? getEnvProxyAgent(parsed.protocol)
-          : undefined;
+    const agent = lookup ? false : useEnvProxy ? getEnvProxyAgent(parsed.protocol) : undefined;
     const req = transport.request(
       parsed,
       {
@@ -338,7 +309,6 @@ async function sendViaNodeHttp(
         signal,
         agent,
         ...(lookup && { lookup }),
-        ...(isHttps && insecureTls && { rejectUnauthorized: false }),
       },
       (res) => {
         const responseHeaders = incomingHeadersToHeaders(res.headers);
@@ -490,14 +460,13 @@ async function request(inputUrl: string, options: HttpOptions = {}): Promise<Htt
       if (nativeFetch) refuseSharedHostInTests(url);
       const useEnvProxy =
         nativeFetch && !options.publicOnly && process.env.NODE_USE_ENV_PROXY === "1";
-      if (nativeFetch && (options.insecureTls || options.publicOnly || useEnvProxy)) {
+      if (nativeFetch && (options.publicOnly || useEnvProxy)) {
         const lookup = options.publicOnly ? await createPublicLookup(url) : undefined;
         response = await sendViaNodeHttp(url, {
           method: requestMethod,
           headers,
           body: encodedBody,
           signal: controller.signal,
-          insecureTls: options.insecureTls,
           useEnvProxy,
           lookup,
         });
