@@ -139,22 +139,30 @@ test("keeps a file that lands beside the reported one during cleanup", async (t)
 });
 
 test.each([
-  { reported: "the folder itself", storage: [], refusal: /not inside SABnzbd/ },
-  { reported: "a lone file in it", storage: ["track.flac"], refusal: /not a directory/ },
-])("keeps a category folder shared by every job when SABnzbd reports $reported", async (row) => {
-  const shared = path.join(root, "release");
-  await fs.mkdir(shared);
-  await fs.writeFile(path.join(shared, "track.flac"), "audio");
+  { categoryDestDir: "release*", storage: ["track.flac"] },
+  { categoryDestDir: "release/*", storage: ["track.flac"] },
+  { categoryDestDir: "release*", storage: ["Artist - Album"] },
+  { categoryDestDir: "release*", storage: [] },
+])(
+  "leaves the folder every job of a $categoryDestDir category shares",
+  async ({ categoryDestDir, storage }) => {
+    const shared = path.join(root, "release");
+    const kept = path.join(shared, "Artist - Album", "track.flac");
+    await fs.mkdir(path.dirname(kept), { recursive: true });
+    await fs.writeFile(kept, "audio");
+    if (storage[0] === "track.flac") await fs.rename(kept, path.join(shared, "track.flac"));
 
-  await assert.rejects(
-    remove(
-      { storage: path.join(shared, ...row.storage), name: "release" },
-      { destDir: root, categoryDestDir: "release*" },
-    ),
-    row.refusal,
-  );
-  assert.equal(await exists(path.join(shared, "track.flac")), true);
-});
+    await assert.rejects(
+      remove(
+        { storage: path.join(shared, ...storage), name: "release" },
+        { destDir: root, categoryDestDir },
+      ),
+      /share one folder/,
+    );
+    assert.equal((await fs.readdir(shared, { recursive: true })).length > 0, true);
+    assert.equal(await exists(path.join(shared, ...storage)), true);
+  },
+);
 
 test("keeps a file SABnzbd left directly in a completed folder", async () => {
   const reported = path.join(root, "aurral", "track.flac");

@@ -62,11 +62,12 @@ export async function removeSabnzbdDownloadFolder(
     .map((root) => String(root || "").trim())
     .filter(Boolean);
   const roots = rootPaths.map(toLocal).filter(isPresent);
-  // A SABnzbd category folder ending in * holds every download of that category with no
-  // folder per job, so the folder is a completed folder itself.
-  const categoryDestDir = String(directories.categoryDestDir || "")
-    .trim()
-    .replace(/^\*+|\*+$/g, "");
+  const categoryDestDir = String(directories.categoryDestDir || "").trim();
+  if (categoryDestDir.endsWith("*")) {
+    throw new Error(
+      `${client.name}'s category folder ends in *, so its downloads share one folder that Aurral leaves alone`,
+    );
+  }
   const categoryDestParts = safePathParts(categoryDestDir);
   const configuredCategoryDirs = isAbsoluteExternalPath(categoryDestDir)
     ? [toLocal(categoryDestDir)].filter(isPresent)
@@ -86,7 +87,7 @@ export async function removeSabnzbdDownloadFolder(
     new Error(`${client.name} download folder is not inside ${client.name}'s completed folders`);
   // SABnzbd reports a download that holds a single file or folder by that item's path,
   // so the download is the ancestor named for the job, with nothing else on the way up.
-  const emptied: string[] = [];
+  const below: string[] = [];
   let download = target;
   while (!parents.includes(await fs.realpath(path.dirname(download)))) {
     const parent = path.dirname(download);
@@ -97,7 +98,7 @@ export async function removeSabnzbdDownloadFolder(
     ) {
       throw outside();
     }
-    emptied.push(parent);
+    below.unshift(path.basename(download));
     download = parent;
   }
   const realTarget = path.join(await fs.realpath(path.dirname(download)), path.basename(download));
@@ -105,7 +106,7 @@ export async function removeSabnzbdDownloadFolder(
   const suffix = path.basename(download).slice(name.length);
   const namedForJob =
     Boolean(name) && path.basename(download).startsWith(name) && /^(\.\d+)?$/.test(suffix);
-  if (download !== target && !namedForJob) throw outside();
+  if (below.length && !namedForJob) throw outside();
   if (parents.includes(realTarget)) throw outside();
   if (!(await fs.lstat(realTarget)).isDirectory()) {
     throw new Error(`${client.name} download folder is not a directory`);
@@ -125,6 +126,6 @@ export async function removeSabnzbdDownloadFolder(
   }
 
   // Only what SABnzbd reported goes recursively, so a file that lands beside it survives.
-  await fs.rm(target, { recursive: true, force: true });
-  for (const folder of emptied) await fs.rmdir(folder);
+  await fs.rm(path.join(realTarget, ...below), { recursive: true, force: true });
+  while (below.pop()) await fs.rmdir(path.join(realTarget, ...below));
 }
