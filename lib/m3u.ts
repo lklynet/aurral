@@ -11,6 +11,20 @@ type EntryInfo = { display?: string; durationMs?: number | null; artist?: string
 const TRACK_NUMBER = /^(?:\d{1,2}[-.])?\d{1,3}\s*(?:[-._]\s*|\s+)/;
 const EXTENSION = /\.[a-z0-9]{2,5}$/i;
 
+const NAMED_ESCAPES: Record<string, string> = { amp: "&", lt: "<", gt: ">", quot: '"', apos: "'" };
+
+function readEscapes(text: string) {
+  return text.replace(
+    /&(?:(amp|lt|gt|quot|apos)|#(\d+)|#[xX]([\da-fA-F]+));/g,
+    (match, name?: string, decimal?: string, hex?: string) => {
+      if (name) return NAMED_ESCAPES[name] ?? match;
+      const code = Number(hex ? `0x${hex}` : decimal);
+      const printable = code >= 0x20 && code <= 0x10ffff && (code < 0xd800 || code > 0xdfff);
+      return printable ? String.fromCodePoint(code) : match;
+    },
+  );
+}
+
 function splitDisplay(display: string) {
   const index = display.indexOf(" - ");
   if (index <= 0) return null;
@@ -32,7 +46,8 @@ function fromPath(location: string) {
   if (/^[a-z][a-z0-9+.-]*:\/\//i.test(location) && !/^file:/i.test(location)) return null;
   const segments = decodePath(location)
     .split(/[\\/]+/)
-    .filter(Boolean);
+    .filter(Boolean)
+    .map(readEscapes);
   const base = segments.at(-1)?.replace(EXTENSION, "").trim();
   if (!base) return null;
   const title = base.replace(TRACK_NUMBER, "").trim() || base;
@@ -61,12 +76,14 @@ export function parseM3u(content: string) {
         const seconds = Number(extinf[1]);
         info = {
           ...info,
-          display: (extinf[2] ?? "").trim(),
+          display: readEscapes(extinf[2] ?? "").trim(),
           durationMs: seconds > 0 ? Math.round(seconds * 1000) : null,
         };
-      } else if (/^#PLAYLIST:/i.test(line)) name = line.slice(10).trim() || name;
-      else if (/^#EXTART:/i.test(line)) info = { ...info, artist: line.slice(8).trim() };
-      else if (/^#EXTALB:/i.test(line)) info = { ...info, album: line.slice(8).trim() };
+      } else if (/^#PLAYLIST:/i.test(line)) name = readEscapes(line.slice(10)).trim() || name;
+      else if (/^#EXTART:/i.test(line))
+        info = { ...info, artist: readEscapes(line.slice(8)).trim() };
+      else if (/^#EXTALB:/i.test(line))
+        info = { ...info, album: readEscapes(line.slice(8)).trim() };
       continue;
     }
     const location = line.replace(/^"(.*)"$/, "$1");
