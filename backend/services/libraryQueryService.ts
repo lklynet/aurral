@@ -326,6 +326,7 @@ export type LibraryArtist =
   | NonNullable<ReturnType<typeof getLibraryArtistPage>["artists"][number]>
   | LibraryRowArtist
   | LibraryAlbumTrackArtist;
+export type LibraryAlbumSong = { id: number; albumId: number };
 export type LibraryGenre = ReturnType<typeof computeLibraryGenreStats>[number];
 
 function buildLibraryFromRows(rows: Iterable<LibraryCanonicalRow>) {
@@ -1605,7 +1606,8 @@ export function getLibraryForAlbumReferences({
   source = null,
   availableOnly = false,
   references: requestedReferences = [],
-}: LibraryScope & { references?: unknown[] } = {}) {
+  includeOtherCopies = false,
+}: LibraryScope & { references?: unknown[]; includeOtherCopies?: boolean } = {}) {
   const references = normalizeLookupValues(requestedReferences);
   if (!references.length) return { artists: [], albums: [], tracks: [] };
   const ids = resolveLibraryReferenceIds("library_albums", references, ALBUM_REFERENCE_COLUMNS);
@@ -1623,6 +1625,7 @@ export function getLibraryForAlbumReferences({
   if (availableOnly === true) mediaConditions.push("media.available = 1");
   parameters.push(...ids);
   const mediaJoin = sourceFilter || availableOnly === true ? "JOIN" : "LEFT JOIN";
+  const albumIn = `IN (${ids.map(() => "?").join(",")})`;
   const rows = db
     .prepare<unknown[], LibraryCanonicalRow>(
       `${CANONICAL_SELECT}
@@ -1631,7 +1634,11 @@ export function getLibraryForAlbumReferences({
      JOIN library_albums AS album ON album.id = album_track.album_id
      JOIN library_artists AS artist ON artist.id = album.artist_id
      ${mediaJoin} library_media_files AS media ON ${mediaConditions.join(" AND ")}
-     WHERE album.id IN (${ids.map(() => "?").join(",")})
+     WHERE ${
+       includeOtherCopies
+         ? `track.id IN (SELECT track_id FROM library_album_tracks WHERE album_id ${albumIn})`
+         : `album.id ${albumIn}`
+     }
      ${libraryArtistOrder}`,
     )
     .iterate(...parameters);
@@ -1847,7 +1854,7 @@ const pageMediaExists = (
   availableOnly: LibraryAvailability,
 ): PageSql => {
   if (availableOnly === LIBRARY_VIEW) {
-    if (kind === "tracks") return pageMediaExists(kind, sourceFilter, true);
+    if (kind === "tracks" || kind === "songs") return pageMediaExists(kind, sourceFilter, true);
     const album = visibleAlbum(sourceFilter);
     if (kind === "albums") return album;
     const albumExists = `EXISTS (SELECT 1 FROM library_albums AS album WHERE album.artist_id = artist.id AND ${album.sql})`;
@@ -1918,6 +1925,7 @@ const pageMediaExists = (
     sql: `EXISTS (
       SELECT 1 FROM library_media_files AS page_media INDEXED BY idx_library_media_files_track_album_source_available
       WHERE page_media.track_id = track.id AND ${conditionSql}
+        ${kind === "songs" ? `AND ${albumMediaCondition("page_media", "album_track")}` : ""}
     )`,
     parameters,
   };
@@ -2353,6 +2361,7 @@ export function getLibraryTrackPage({
   limit = 20,
   random = false,
   rankByPlaysFor = null,
+  perAlbum = false,
 }: LibraryScope & {
   query?: string;
   genre?: string;
@@ -2365,9 +2374,10 @@ export function getLibraryTrackPage({
   limit?: number | string;
   random?: boolean;
   rankByPlaysFor?: number | null;
-} = {}) {
+  perAlbum?: boolean;
+} = {}): LibraryCollection & { songs?: LibraryAlbumSong[] } {
   const sourceFilter = normalizeSource(source);
-  const media = pageMediaExists("tracks", sourceFilter, availableOnly);
+  const media = pageMediaExists(perAlbum ? "songs" : "tracks", sourceFilter, availableOnly);
   const conditions = [media.sql];
   const parameters = [...media.parameters];
   const fields = [
@@ -2454,46 +2464,66 @@ export function getLibraryTrackPage({
     ? "random()"
     : playRanking.length
       ? `${TRACK_PLAY_COUNT} DESC, ${recentMediaOrder("tracks", sourceFilter, availableOnly, "asc")}, track.id`
-      : "artist.sort_name COLLATE NOCASE, artist.name COLLATE NOCASE, album.title COLLATE NOCASE, album_track.disc_number, album_track.track_number, track.title COLLATE NOCASE";
-  const ids = db
-    .prepare<unknown[], { id: number }>(
-      `SELECT track.id
+      : "artist.sort_name COLLATE NOCASE, artist.name COLLATE NOCASE, album.title COLLATE NOCASE, album_track.disc_number, album_track.track_number, track.title COLLATE NOCASE, track.id, album.id";
+  const songs = db
+    .prepare<unknown[], LibraryAlbumSong>(
+      `SELECT track.id, album.id AS albumId
      FROM library_tracks AS track
      JOIN library_album_tracks AS album_track ON album_track.track_id = track.id
      JOIN library_albums AS album ON album.id = album_track.album_id
      JOIN library_artists AS artist ON artist.id = album.artist_id
      WHERE ${conditions.join(" AND ")}
-     GROUP BY track.id
+     GROUP BY track.id${perAlbum ? ", album.id" : ""}
      ORDER BY ${orderBy}
      LIMIT ? OFFSET ?`,
     )
-    .all(...parameters, ...playRanking, boundedLimit, pageOffset(offset))
-    .map((row) => row.id);
+    .all(...parameters, ...playRanking, boundedLimit, pageOffset(offset));
+  const ids = [...new Set(songs.map((song) => song.id))];
   const library = getLibraryForTrackIds({ source: sourceFilter, availableOnly, ids, albumId });
   const tracksById = new Map(library.tracks.map((track) => [track.id, track]));
   library.tracks = ids.map((id) => tracksById.get(id)).filter((track) => track !== undefined);
-  return library;
+  return { ...library, songs };
 }
 
 const SEARCH_ENTITIES = {
   artists: {
     kind: "artist",
     join: "library_artists AS artist ON artist.id = search_document.entity_id",
+    albumId: "0",
+    titleOrder: "search_document.title_key",
   },
   albums: {
     kind: "album",
     join: "library_albums AS album ON album.id = search_document.entity_id JOIN library_artists AS artist ON artist.id = album.artist_id",
+    albumId: "0",
+    titleOrder: "search_document.title_key",
   },
   tracks: {
     kind: "track",
     join: "library_tracks AS track ON track.id = search_document.entity_id",
+    albumId: "0",
+    titleOrder: "search_document.title_key",
+  },
+  songs: {
+    kind: "track",
+    join: `library_tracks AS track ON track.id = search_document.entity_id
+       CROSS JOIN library_album_tracks AS album_track
+         ON album_track.track_id = track.id
+         AND NOT EXISTS (
+           SELECT 1 FROM library_album_tracks AS repeated
+           WHERE repeated.album_id = album_track.album_id
+             AND repeated.track_id = album_track.track_id
+             AND repeated.rowid < album_track.rowid
+         )`,
+    albumId: "album_track.album_id",
+    titleOrder: "search_document.title_key, track.id, album_track.album_id",
   },
 } as const;
 
 const searchTermsSql = (search: LibrarySearch) =>
   search.terms.map(() => "instr(search_document.search_text, ?) > 0").join(" AND ");
 
-type SearchCandidate = { id: number; title: string };
+type SearchCandidate = LibraryAlbumSong & { title: string };
 
 function searchLibraryIds(
   kind: keyof typeof SEARCH_ENTITIES,
@@ -2507,7 +2537,7 @@ function searchLibraryIds(
   const wanted = limit + offset;
   const entity = SEARCH_ENTITIES[kind];
   const media = pageMediaExists(kind, sourceFilter, availableOnly);
-  const columns = "search_document.entity_id AS id, search_document.title";
+  const columns = `search_document.entity_id AS id, search_document.title, ${entity.albumId} AS albumId`;
   const titlePrefix = db.prepare<unknown[], SearchCandidate>(
     `SELECT ${columns}
      FROM library_search_documents AS search_document
@@ -2515,7 +2545,7 @@ function searchLibraryIds(
      WHERE search_document.entity_kind = ?
        AND search_document.title_key >= ? AND search_document.title_key < ?
        AND ${media.sql}
-     ORDER BY search_document.title_key
+     ORDER BY ${entity.titleOrder}
      LIMIT ?`,
   );
   const byTitle = [search.key, `the${search.key}`].flatMap((key) =>
@@ -2545,16 +2575,16 @@ function searchLibraryIds(
       ...media.parameters,
       wanted,
     );
-  const seen = new Set<number>();
+  const seen = new Set<string>();
   return [...byTitle, ...byText]
-    .filter(({ id }) => !seen.has(id) && seen.add(id))
+    .filter(({ id, albumId }) => !seen.has(`${id}:${albumId}`) && seen.add(`${id}:${albumId}`))
     .map((candidate) => ({
       id: candidate.id,
+      albumId: candidate.albumId,
       rank: Math.max(matchQuality(search, candidate.title), MATCH.words),
     }))
     .sort((left, right) => right.rank - left.rank)
-    .slice(offset, wanted)
-    .map(({ id }) => id);
+    .slice(offset, wanted);
 }
 
 const inOrder = <T extends { id: number }>(ids: number[], items: T[]) => {
@@ -2572,6 +2602,7 @@ export function getLibrarySearchPage({
   albumOffset = 0,
   songLimit = 20,
   songOffset = 0,
+  songsPerAlbum = false,
 }: LibraryScope & {
   query?: string;
   artistLimit?: number | string;
@@ -2580,6 +2611,7 @@ export function getLibrarySearchPage({
   albumOffset?: number | string;
   songLimit?: number | string;
   songOffset?: number | string;
+  songsPerAlbum?: boolean;
 } = {}) {
   const search = parseLibrarySearch(query);
   if (!search?.indexed) {
@@ -2604,11 +2636,12 @@ export function getLibrarySearchPage({
         query,
         limit: songLimit,
         offset: songOffset,
+        perAlbum: songsPerAlbum,
       }),
     };
   }
   const sourceFilter = normalizeSource(source);
-  const ids = (
+  const page = (
     kind: keyof typeof SEARCH_ENTITIES,
     limit: number | string,
     offset: number | string,
@@ -2621,9 +2654,10 @@ export function getLibrarySearchPage({
       pageLimit(limit, 20),
       pageOffset(offset),
     );
-  const artistIds = ids("artists", artistLimit, artistOffset);
-  const albumIds = ids("albums", albumLimit, albumOffset);
-  const trackIds = ids("tracks", songLimit, songOffset);
+  const artistIds = page("artists", artistLimit, artistOffset).map(({ id }) => id);
+  const albumIds = page("albums", albumLimit, albumOffset).map(({ id }) => id);
+  const songs = page(songsPerAlbum ? "songs" : "tracks", songLimit, songOffset);
+  const trackIds = [...new Set(songs.map(({ id }) => id))];
   const albums = getLibraryForAlbumIds({ source: sourceFilter, availableOnly, ids: albumIds });
   const tracks = getLibraryForTrackIds({ source: sourceFilter, availableOnly, ids: trackIds });
   return {
@@ -2633,7 +2667,7 @@ export function getLibrarySearchPage({
         ])
       : [],
     albums: { ...albums, albums: inOrder(albumIds, albums.albums) },
-    tracks: { ...tracks, tracks: inOrder(trackIds, tracks.tracks) },
+    tracks: { ...tracks, tracks: inOrder(trackIds, tracks.tracks), songs },
   };
 }
 

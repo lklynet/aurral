@@ -852,7 +852,10 @@ test("favorite reads preserve shared relationships, media filters, and user isol
     assert.ok(existing != null);
     assert.deepEqual(
       result.starred.song.map((song) => song.id),
-      [idFor("song", existing.identity_key)],
+      [
+        idFor("song", existing.identity_key),
+        idFor("album-song", `${guestAlbum.id}:${existing.identity_key}`),
+      ],
     );
     assert.deepEqual(
       result.starred.album.map((album) => album.id),
@@ -1401,4 +1404,312 @@ test("albums report their release types, preferring MusicBrainz over the file's 
     "remix",
   ]);
   assert.equal(releaseTypes("untyped", null), undefined);
+});
+
+const compilationArtist = "Compilation Copies";
+
+function addSharedRecording() {
+  const artist = upsertLibraryArtist({
+    identityKey: "copies:artist",
+    name: compilationArtist,
+  });
+  const addCopies = (title: string, songs: { key: string; title: string; track: number }[]) => {
+    const album = upsertLibraryAlbum({
+      identityKey: `copies:album:${title}`,
+      releaseGroupMbid: `copies-release-group-${title}`,
+      artistId: artist.id,
+      title,
+      albumArtist: artist.name,
+    });
+    for (const song of songs) {
+      const track = upsertLibraryTrack({
+        identityKey: song.key,
+        title: song.title,
+        artistName: artist.name,
+      });
+      linkLibraryAlbumTrack({ albumId: album.id, trackId: track.id, trackNumber: song.track });
+      upsertLibraryMediaFile({
+        albumId: album.id,
+        trackId: track.id,
+        source: "lidarr",
+        path: `/test/copies/${title}/${song.title}.flac`,
+        format: "flac",
+        available: true,
+      });
+    }
+    return album;
+  };
+  const shared = { key: "copies:me @ the zoo/1: part 1", title: "Copied Anthem" };
+  const studio = addCopies("Zenith", [
+    { ...shared, track: 2 },
+    { key: "copies:studio-only", title: "Copied Ballad", track: 1 },
+  ]);
+  const compilation = addCopies("Anthology", [{ ...shared, track: 9 }]);
+  const unowned = upsertLibraryAlbum({
+    identityKey: "copies:album:unowned",
+    artistId: artist.id,
+    title: "Missing",
+  });
+  const sharedTrack = upsertLibraryTrack({ identityKey: shared.key, title: shared.title });
+  linkLibraryAlbumTrack({ albumId: unowned.id, trackId: sharedTrack.id, trackNumber: 4 });
+  linkLibraryAlbumTrack({
+    albumId: studio.id,
+    trackId: sharedTrack.id,
+    discNumber: 2,
+    trackNumber: 5,
+  });
+  return {
+    studio,
+    compilation,
+    artist,
+    plainId: idFor("song", shared.key),
+    key: shared.key,
+    remove: () => {
+      const albums = [studio.id, compilation.id, unowned.id];
+      for (const id of albums) {
+        db.prepare("DELETE FROM library_media_files WHERE album_id = ?").run(id);
+        db.prepare("DELETE FROM library_albums WHERE id = ?").run(id);
+      }
+      db.prepare("DELETE FROM library_tracks WHERE identity_key LIKE 'copies:%'").run();
+      db.prepare("DELETE FROM library_artists WHERE id = ?").run(artist.id);
+      db.prepare("DELETE FROM users WHERE username = 'subsonic-album-copies'").run();
+    },
+  };
+}
+
+const songsOf = (album: { identity_key: string }, user?: ReturnType<typeof createTestUser>) =>
+  requireFixture(getAlbum(idFor("album", album.identity_key), user)).song;
+
+test("a recording on several albums has its own song id on each, and every id resolves to its album", () => {
+  const { studio, compilation, plainId, key, remove } = addSharedRecording();
+  try {
+    const onStudio = songsOf(studio);
+    const onCompilation = songsOf(compilation);
+    assert.deepEqual(
+      onStudio.map((song) => song.title),
+      ["Copied Ballad", "Copied Anthem"],
+    );
+    const studioCopy = requireFixture(onStudio[1]);
+    const compilationCopy = requireFixture(onCompilation[0]);
+    assert.deepEqual(
+      onStudio.map((song) => song.id),
+      [idFor("song", "copies:studio-only"), plainId],
+    );
+    assert.equal(compilationCopy.id, idFor("album-song", `${compilation.id}:${key}`));
+    assert.equal(compilationCopy.path, compilationCopy.id);
+    assert.equal(new Set([...onStudio, ...onCompilation].map((song) => song.id)).size, 3);
+
+    for (const [copy, album, track] of [
+      [studioCopy, studio, 2],
+      [compilationCopy, compilation, 9],
+    ] as const) {
+      assert.deepEqual(getSong(copy.id), copy);
+      assert.equal(copy.albumId, idFor("album", album.identity_key));
+      assert.equal(copy.parent, copy.albumId);
+      assert.equal(copy.coverArt, copy.albumId);
+      assert.equal(copy.track, track);
+      assert.equal(
+        resolveStreamPath(copy.id, undefined),
+        `/test/copies/${album.title}/Copied Anthem.flac`,
+      );
+      assert.equal(getSong(decodeURIComponent(copy.id))?.id, copy.id);
+    }
+    assert.equal(getSong(`song:${encodeURIComponent(key)}`)?.id, plainId);
+
+    db.prepare("UPDATE library_media_files SET available = 0 WHERE album_id = ?").run(studio.id);
+    assert.equal(songsOf(compilation)[0]?.id, plainId);
+    assert.equal(getSong(plainId)?.album, "Anthology");
+    assert.equal(getSong(compilationCopy.id)?.album, "Anthology");
+    db.prepare("UPDATE library_media_files SET available = 1 WHERE album_id = ?").run(studio.id);
+    db.prepare("UPDATE library_media_files SET available = 0 WHERE album_id = ?").run(
+      compilation.id,
+    );
+    assert.equal(getSong(compilationCopy.id)?.id, plainId);
+    assert.equal(
+      resolveStreamPath(compilationCopy.id, undefined),
+      "/test/copies/Zenith/Copied Anthem.flac",
+    );
+    for (const id of ["album-song:", "album-song:1", "album-song:x:y", "album-song:1:copies:none"])
+      assert.equal(getSong(id), null);
+  } finally {
+    remove();
+  }
+});
+
+test.each(["", "Copied", "Copied Anthem", "copied ballad"])(
+  "searching %j pages through one song per album copy",
+  (query) => {
+    const { studio, compilation, remove } = addSharedRecording();
+    const copies = [...songsOf(studio), ...songsOf(compilation)].filter(
+      (song) => query !== "copied ballad" || song.title === "Copied Ballad",
+    );
+    const expected = copies
+      .filter((song) => query !== "Copied Anthem" || song.title === "Copied Anthem")
+      .map((song) => song.id)
+      .sort();
+    try {
+      const search = (songCount: number, songOffset: number) =>
+        subsonic
+          .searchLibrary(query, { songCount: String(songCount), songOffset: String(songOffset) })
+          .song.map((song) => song.id);
+      const all = search(500, 0);
+      assert.deepEqual(all.filter((id) => copies.some((song) => song.id === id)).sort(), expected);
+      assert.equal(new Set(all).size, all.length);
+      for (const pageSize of [1, 2]) {
+        const paged: string[] = [];
+        for (let offset = 0; ; offset += pageSize) {
+          const page = search(pageSize, offset);
+          paged.push(...page);
+          if (page.length < pageSize) break;
+        }
+        assert.deepEqual(paged, all);
+      }
+      for (const song of subsonic.searchLibrary(query, { songCount: "500" }).song) {
+        assert.deepEqual(getSong(song.id), song);
+      }
+    } finally {
+      remove();
+    }
+  },
+);
+
+test("stars, ratings, and radio stay on the recording whichever copy a client names", async () => {
+  const { studio, compilation, plainId, key, remove } = addSharedRecording();
+  const user = createTestUser("subsonic-album-copies");
+  try {
+    const scopedId = requireFixture(songsOf(compilation)[0]).id;
+    const copies = () => [songsOf(studio, user)[1], songsOf(compilation, user)[0]];
+    const starRows = () =>
+      db
+        .prepare("SELECT entity_kind, entity_key FROM subsonic_stars WHERE user_id = ?")
+        .all(user.id);
+    for (const [starred, unstarred] of [
+      [scopedId, plainId],
+      [plainId, scopedId],
+    ] as const) {
+      assert.equal(await starMany(user, [starred]), true);
+      assert.deepEqual(starRows(), [{ entity_kind: "song", entity_key: key }]);
+      assert.equal(
+        copies().every((song) => song?.starred),
+        true,
+      );
+      assert.deepEqual(
+        subsonic.getStarred(user).song,
+        copies().map((song) => song),
+      );
+      const favorites = subsonic.getLibraryFavorites(user);
+      assert.deepEqual(favorites.songIds, [plainId]);
+      assert.equal(favorites.library.tracks.length, 1);
+      assert.deepEqual(favorites.playlistSongs, []);
+      assert.ok(subsonic.unstarMany(user, [unstarred]));
+      assert.deepEqual(starRows(), []);
+    }
+    assert.equal(subsonic.setRating(user, scopedId, 4), true);
+    assert.deepEqual(
+      copies().map((song) => song?.userRating),
+      [4, 4],
+    );
+    assert.equal(subsonic.setRating(user, plainId, 0), true);
+    assert.deepEqual(
+      copies().map((song) => song?.userRating),
+      [undefined, undefined],
+    );
+    assert.deepEqual(
+      (await subsonic.getSimilarSongs(scopedId, {}, user)).map((song) => song.id).sort(),
+      (await subsonic.getSimilarSongs(plainId, {}, user)).map((song) => song.id).sort(),
+    );
+    const listed = new Map(
+      [...songsOf(studio, user), ...songsOf(compilation, user)].map((song) => [song.id, song]),
+    );
+    for (const song of [
+      ...subsonic.getRandomSongs({ size: "500" }, user),
+      ...getTopSongs(compilationArtist, {}, user),
+    ]) {
+      if (song.artist === compilationArtist) assert.deepEqual(song, listed.get(song.id));
+    }
+  } finally {
+    remove();
+  }
+});
+
+test("play queues and playlists keep the album copy a client put in them", async () => {
+  const { playlistManager } = await import("../../backend/services/playlists/playlistManager.ts");
+  vi.spyOn(playlistManager, "requestPlaylistSync").mockImplementation(() => {});
+  vi.spyOn(playlistManager, "scheduleScanLibrary").mockReturnValue(0);
+  const { compilation, plainId, remove, key } = addSharedRecording();
+  const user = createTestUser("subsonic-album-copies", "admin");
+  const { savePlayQueue, getPlayQueue, getPlayQueueByIndex } =
+    await import("../../backend/services/playQueueService.ts");
+  let playlistId: string | undefined;
+  try {
+    const scopedId = requireFixture(songsOf(compilation)[0]).id;
+    const save = () =>
+      savePlayQueue(user, {
+        ids: [plainId, scopedId],
+        current: scopedId,
+        position: 1000,
+        changedBy: "test",
+      });
+    save();
+    const queue = getPlayQueue(user);
+    assert.deepEqual(
+      queue.entry.map((song) => [song.id, song.album]),
+      [
+        [plainId, "Zenith"],
+        [scopedId, "Anthology"],
+      ],
+    );
+    assert.equal(queue.current, scopedId);
+
+    const playlist = requireFixture(
+      await subsonic.createSubsonicPlaylist(user, {
+        name: "Album Copies",
+        songIds: [scopedId, plainId],
+      }),
+    );
+    playlistId = playlist.id;
+    assert.deepEqual(
+      playlist.tracks.map((track) => track.albumName),
+      ["Anthology", "Zenith"],
+    );
+    const { downloadTracker } =
+      await import("../../backend/services/downloadJobs/downloadTracker.ts");
+    for (const track of playlist.tracks) {
+      downloadTracker.setDone(
+        requireFixture(track.canonicalJobId),
+        "/test/copies/Zenith/Copied Anthem.flac",
+        "Zenith",
+      );
+    }
+    assert.deepEqual(
+      requireFixture(subsonic.getSubsonicPlaylist(idFor("shared", playlist.id), user)).entry.map(
+        (song) => [song.id, song.album],
+      ),
+      [
+        [scopedId, "Anthology"],
+        [plainId, "Zenith"],
+      ],
+    );
+
+    const trackId = requireFixture(
+      db
+        .prepare<[string], { id: number }>("SELECT id FROM library_tracks WHERE identity_key = ?")
+        .get(key),
+    ).id;
+    libraryStore.rekeyLibraryTrack(trackId, "copies:rekeyed");
+    assert.deepEqual(
+      getPlayQueue(user).entry.map((song) => song.id),
+      [idFor("song", "copies:rekeyed"), idFor("album-song", `${compilation.id}:copies:rekeyed`)],
+    );
+
+    db.prepare("UPDATE library_media_files SET available = 0 WHERE album_id = ?").run(
+      compilation.id,
+    );
+    const fallback = getPlayQueueByIndex(user);
+    assert.equal(fallback.entry[1]?.album, "Zenith");
+    assert.equal(fallback.currentIndex, 1);
+  } finally {
+    if (playlistId) await subsonic.deleteSubsonicPlaylist(user, `shared:${playlistId}`);
+    remove();
+  }
 });
