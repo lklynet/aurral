@@ -1,6 +1,7 @@
 import * as v from "valibot";
 import { asAppError } from "../../lib/errors.ts";
 import { youtubeSongSearch } from "./apiClients/youtube.ts";
+import { writeAudioCover } from "./audioTags.ts";
 import {
   DownloadSourceError,
   SourceBusyError,
@@ -13,14 +14,17 @@ import type { buildResolvedJobTrack } from "./downloadUtils.ts";
 import { logger } from "./logger.ts";
 import { mergeSearchResults } from "./pipelineHelpers.ts";
 import { buildSourceCandidates, prefilterCandidates } from "./trackMatching/index.ts";
-import { readYoutubeUpload } from "./trackMatching/youtubeEvidence.ts";
+import { isRequestedYoutubeAlbum, readYoutubeUpload } from "./trackMatching/youtubeEvidence.ts";
 import { assertYoutubeReady, songUrl, type YtdlpClient } from "./ytdlpClient.ts";
 
 const ytdlpClient = getDownloadClient("ytdlp");
 const VIDEO_RESULTS = 5;
 const MANUAL_RESULTS = 10;
 const LIVE_STATUSES = new Set(["is_live", "was_live", "post_live", "is_upcoming"]);
-const video = v.object({ url: v.pipe(v.string(), v.minLength(1)) });
+const video = v.object({
+  url: v.pipe(v.string(), v.minLength(1)),
+  cover: v.nullish(v.string()),
+});
 
 type YtdlpVideo = Awaited<ReturnType<YtdlpClient["search"]>>[number];
 type YtdlpSong = Awaited<ReturnType<typeof searchSongs>>[number];
@@ -34,13 +38,30 @@ export function isYtdlpLiveResult(result: Pick<YtdlpVideo, "liveStatus">) {
   );
 }
 
-const searchSongs = async (query: string) =>
+// A cover inside the file outranks every other cover of its album, so a song
+// keeps its own only when it is from the requested album and Aurral has no
+// release group to find that album's cover by.
+const searchSongs = async (query: string, track: ResolvedTrack) =>
   (await youtubeSongSearch.search(query)).map((song) => ({
     ...song,
     url: songUrl(song.id),
     channel: song.artists[0] ?? "",
+    cover: !track.albumMbid && isRequestedYoutubeAlbum(track, song.album) ? song.cover : null,
     song: true,
   }));
+
+async function embedCover(file: string, url: string) {
+  try {
+    const { fetchRemoteImage } = await import("./imageProxyService.ts");
+    const { buffer, contentType } = await fetchRemoteImage(url);
+    await writeAudioCover(file, buffer, contentType);
+  } catch (error) {
+    logger.info("ytdlp", "Could not add the cover of a YouTube Music song", {
+      url,
+      error: asAppError(error)?.message || String(error),
+    });
+  }
+}
 
 // The release audio on the artist's channel is the copy to download, so the
 // next query runs until a usable one turns up.
@@ -100,7 +121,9 @@ async function searchTrack(track: ResolvedTrack, denied: ReadonlySet<string>) {
   // YouTube Music lists the release audio with its artists, album, and length,
   // so one request judges every copy. Videos are searched only when none of
   // its songs could be the track.
-  const songs = queries[0] ? await searchOnce(queries[0], searchSongs) : [];
+  const songs = queries[0]
+    ? await searchOnce(queries[0], (query) => searchSongs(query, track))
+    : [];
   const { evaluations } = await buildSourceCandidates({
     source: "ytdlp",
     results: songs,
@@ -143,7 +166,9 @@ export const ytdlpSource = {
     async download({ result, directory, signal }) {
       if (!v.is(video, result)) throw new DownloadSourceError("No yt-dlp video URL available");
       try {
-        return { path: await ytdlpClient.downloadAudio(result.url, { directory, signal }) };
+        const file = await ytdlpClient.downloadAudio(result.url, { directory, signal });
+        if (result.cover) await embedCover(file, result.cover);
+        return { path: file };
       } catch (error) {
         if (error instanceof DownloadSourceError || error instanceof SourceBusyError) throw error;
         throw new DownloadSourceError(asAppError(error)?.message || String(error));

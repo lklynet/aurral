@@ -4,6 +4,7 @@ import { execFileSync } from "node:child_process";
 import { access, chmod, mkdir, readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { parseFile } from "music-metadata";
+import sharp from "sharp";
 
 import {
   setupIsolatedBackend,
@@ -37,6 +38,7 @@ type SongFixture = {
   artists: string[];
   album: string;
   duration: number;
+  cover?: string;
   fileDuration?: number;
   fileAlbum?: string;
 };
@@ -132,7 +134,7 @@ beforeEach(async () => {
               artists: song.artists,
               album: song.album,
               durationSec: song.duration,
-              cover: null,
+              cover: song.cover ?? null,
             },
           ]
         : [];
@@ -562,6 +564,71 @@ const dreams = {
   albumName: "Rumours",
   durationMs: 257000,
 };
+const COVER = "https://yt3.googleusercontent.com/cover=w1200-h1200-l90-rj";
+const jpeg = await sharp({
+  create: { width: 1200, height: 1200, channels: 3, background: "#c33" },
+})
+  .jpeg()
+  .toBuffer();
+
+async function useCover(answer: () => Response) {
+  await useFixtures((fixtures) => {
+    requireFixture(fixtures.songs.swJOIjjW69U).cover = COVER;
+    requireFixture(fixtures.songs["5oWyMakvQew"]).cover = COVER;
+  });
+  vi.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
+    assert.equal(String(input), COVER);
+    return answer();
+  });
+}
+
+async function importDreams() {
+  const { jobId, next } = await search(dreams);
+  const finalize = await runPipeline({ ...next, destination: "ytdlp-cover" });
+  assert.ok(finalize);
+  await runPipeline(finalize);
+  const job = downloadTracker.getJob(jobId);
+  assert.equal(job?.status, "done", job?.error || "");
+  assert.ok(job.finalPath);
+  return (await parseFile(job.finalPath)).common;
+}
+
+test("yt-dlp keeps a YouTube Music song's cover through its import", async () => {
+  await useCover(() => new Response(jpeg, { headers: { "content-type": "image/jpeg" } }));
+  const { title, picture } = await importDreams();
+  assert.equal(title, "Dreams");
+  assert.equal(picture?.length, 1);
+  assert.equal(picture[0]?.format, "image/jpeg");
+  assert.deepEqual(Buffer.from(picture[0]?.data ?? []), jpeg);
+});
+
+test("yt-dlp imports a YouTube Music song whose cover cannot be fetched", async () => {
+  await useCover(() => new Response("gone", { status: 404 }));
+  assert.equal((await importDreams()).picture, undefined);
+});
+
+for (const { name, request, kept } of [
+  { name: "keeps the cover of a song on the requested album", request: {}, kept: true },
+  {
+    name: "leaves the cover to the release group when the request has one",
+    request: { albumMbid: "416bb5e5-c7d1-3977-8fd7-7c9daf6c2be6" },
+    kept: false,
+  },
+  {
+    name: "leaves out the cover of a song on another album",
+    request: { albumName: "Greatest Hits" },
+    kept: false,
+  },
+]) {
+  test(`yt-dlp ${name}`, async () => {
+    await useCover(() => assert.fail("a search fetches no cover"));
+    const { next } = await search({ ...dreams, ...request });
+    const song = next.candidates.find((entry) => entry.raw.id === "swJOIjjW69U");
+    assert.ok(song && "cover" in song.raw);
+    assert.equal(song.raw.cover, kept ? COVER : null);
+  });
+}
+
 const MINUTE = 60 * 1000;
 
 // The client remembers YouTube's limit, so each of these tests runs on a past

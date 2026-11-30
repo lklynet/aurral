@@ -416,6 +416,10 @@ export async function readAudioTags(filePath: string) {
   await updateTags(filePath, metadata, {}, true);
   return { ...readFields(metadata), identity: readIdentity(metadata) };
 }
+
+export const writeAudioCover = (filePath: string, data: Uint8Array, format: string) =>
+  updateFile(filePath, { picture: [{ data, format, type: "Cover (front)" }] });
+
 export async function writeAudioTags(
   filePath: string,
   values: Record<string, TagFieldValue> = {},
