@@ -1,4 +1,4 @@
-import { test, beforeAll, beforeEach, afterAll } from "vite-plus/test";
+import { test, beforeAll, beforeEach, afterAll, vi } from "vite-plus/test";
 import assert from "node:assert/strict";
 import fs from "node:fs/promises";
 import path from "node:path";
@@ -134,6 +134,64 @@ test("imports an audio file from disk for a missing track and keeps the original
   const tags = (await parseFile(job.finalPath)).common;
   assert.equal(tags.title, "Song Two");
   assert.equal(tags.artist, "Link Artist");
+});
+
+test("disk import and Library linking cannot both complete the same track", async () => {
+  const source = path.join(externalRoot, "Concurrent.flac");
+  await fs.mkdir(externalRoot, { recursive: true });
+  await writeFlacFixture(source, {}, { seconds: 2 });
+  const libraryFile = await addLibraryFile("Link Artist", "Separate Album", "Concurrent");
+  const { id: fileId } = db
+    .prepare<[string], { id: number }>("SELECT id FROM library_media_files WHERE path = ?")
+    .get(libraryFile)!;
+  const jobId = addFailedJob("Concurrent");
+  const { runLinkLibraryFile } =
+    await import("../../backend/services/downloadJobs/linkLibraryFile.ts");
+
+  const copying = Promise.withResolvers<void>();
+  const allowCopy = Promise.withResolvers<void>();
+  const checkedFile = Promise.withResolvers<void>();
+  const originalCopy = fs.copyFile;
+  const originalStat = fs.stat;
+  const copy = vi.spyOn(fs, "copyFile").mockImplementation(async (from, ...args) => {
+    if (from === source) {
+      copying.resolve();
+      await allowCopy.promise;
+    }
+    return originalCopy(from, ...args);
+  });
+  const stat = vi.spyOn(fs, "stat").mockImplementation(async (...args) => {
+    const result = await originalStat(...args);
+    if (args[0] === libraryFile) checkedFile.resolve();
+    return result;
+  });
+
+  const importing = importFile(jobId, source);
+  try {
+    await Promise.race([
+      copying.promise,
+      importing.then((response) =>
+        assert.fail(`Import finished before copying: ${response.status}`),
+      ),
+    ]);
+    const linking = runLinkLibraryFile(jobId, fileId);
+    await checkedFile.promise;
+    allowCopy.resolve();
+    assert.equal((await importing).status, 200);
+    assert.deepEqual(await linking, {
+      ok: false,
+      status: 409,
+      error: "The track changed. Reload and try again.",
+    });
+    const finalPath = downloadTracker.getJob(jobId)?.finalPath;
+    assert.ok(finalPath && finalPath !== libraryFile);
+    await fs.access(finalPath);
+  } finally {
+    allowCopy.resolve();
+    await importing.catch(() => {});
+    copy.mockRestore();
+    stat.mockRestore();
+  }
 });
 
 test("imports a file for a cancelled track", async () => {

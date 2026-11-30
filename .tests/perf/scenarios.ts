@@ -6,6 +6,7 @@ export type PerfContext = {
   trackId: number;
   lastAlbumPage: number;
   playlistId: string;
+  missingTrackJobId: string;
   editPlaylist: { id: string; songIds: string[][] };
 };
 
@@ -131,6 +132,12 @@ export const scenarios: Scenario[] = [
       ),
   },
   { name: "search", requests: () => ["/api/search/library?q=perf%20track%20001&limit=20"] },
+  {
+    name: "missing track Library file search",
+    requests: ({ missingTrackJobId }) => [
+      `/api/playlists/jobs/${encodeURIComponent(missingTrackJobId)}/library-files?q=perf%20track%20001`,
+    ],
+  },
   { name: "discover recently added", requests: () => ["/api/library/recent"] },
   { name: "discover releases", requests: () => ["/api/library/recent-releases"] },
   {

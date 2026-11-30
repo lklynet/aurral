@@ -251,6 +251,11 @@ export async function startPerfApp({ artists }: { artists: number }) {
     ownerUserId: user.id,
     tracks: [],
   });
+  const missingTrackJobId = "perf-missing-track";
+  db.prepare(
+    `INSERT INTO download_jobs (id, artist_name, track_name, owner_id, owner_type, status, created_at)
+      VALUES (?, 'Perf Artist', 'Perf Track 001', 'library', 'library', 'failed', ?)`,
+  ).run(missingTrackJobId, Date.UTC(2026, 0, 1));
   db.pragma("wal_checkpoint(TRUNCATE)");
   const seedMs = performance.now() - seedStarted;
 
@@ -267,6 +272,7 @@ export async function startPerfApp({ artists }: { artists: number }) {
       .find((track) => track.path)!.id,
     lastAlbumPage: Math.floor(library.albums / 100),
     playlistId,
+    missingTrackJobId,
     editPlaylist: {
       id: `shared:${editPlaylist.id}`,
       songIds: editSongs.map((songs) => songs.map((song) => song.id)),
