@@ -481,6 +481,37 @@ test("flow picks carry the release group from the catalogue track", async () => 
   );
 });
 
+test.each([
+  { deepDive: false, picked: ["Track 1", "Track 3", "Track 5", "Track 7", "Track 9"] },
+  {
+    deepDive: true,
+    picked: ["Track 9", "Track 11", "Track 13", "Track 15", "Track 17", "Track 19"],
+  },
+])(
+  "a flow picks any track with an album in its range (deeper cuts: $deepDive)",
+  async ({ deepDive, picked }) => {
+    const source = new FlowTrackSource();
+    source._getArtistTopTrackList = async () =>
+      Array.from({ length: 20 }, (_, rank) => ({
+        ...topTrack(`Track ${rank}`, rank % 2 ? "Album" : ""),
+        popularity: 100 - rank,
+      }));
+    const random = vi.spyOn(Math, "random");
+    const names = new Set<string | undefined>();
+    for (let step = 0; step < 20; step += 1) {
+      random.mockReturnValue(step / 20);
+      names.add(
+        (await source._pickTrack("Artist", source._buildFilters({}, new Set()), deepDive))
+          ?.trackName,
+      );
+    }
+    random.mockRestore();
+
+    assert.ok(names.size > 1);
+    assert.ok([...names].every((name) => name && picked.includes(name)));
+  },
+);
+
 test("mix album pick skips tracks and albums the Library already owns", () => {
   const source = new FlowTrackSource();
   const ownedTitles = new Set(["owned track"]);
