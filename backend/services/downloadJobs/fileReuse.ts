@@ -3,6 +3,7 @@ import path from "path";
 import { artistNames } from "../../../lib/artistCredit.ts";
 import { asAppError } from "../../../lib/errors.ts";
 import { downloadTracker, type DownloadJob, type DownloadTrackInput } from "./downloadTracker.ts";
+import { db } from "../../config/db-sqlite.ts";
 import { flowPlaylistConfig } from "../playlists/flowPlaylistConfig.ts";
 import { tracksShareMembership } from "../playlists/playlistTracks.ts";
 import {
@@ -1060,17 +1061,34 @@ export async function reuseTrackForPlaylist(
   }
   // A scan in another process fills a file's missing tags from its done job,
   // so the job describes the file before it is done.
-  downloadTracker.updateMetadata(jobId, source.albumMetadata ?? knownIds(track, source, library));
-  downloadTracker.setDone(
-    jobId,
-    finalPath,
-    source.albumName || track.albumName || null,
-    source.externalPath || null,
-    {
-      reusedLibraryFile: noPlaylistDownloadedFile(finalPath, jobId),
-      quality: availableQuality(library),
-    },
-  );
+  const complete = () => {
+    downloadTracker.updateMetadata(jobId, source.albumMetadata ?? knownIds(track, source, library));
+    downloadTracker.setDone(
+      jobId,
+      finalPath,
+      source.albumName || track.albumName || null,
+      source.externalPath || null,
+      {
+        reusedLibraryFile: noPlaylistDownloadedFile(finalPath, jobId),
+        quality: availableQuality(library),
+      },
+    );
+  };
+  if (!source.albumMetadata) {
+    complete();
+  } else if (
+    // An album request in another process can take the job over while the
+    // file checks above run.
+    !db
+      .transaction(() => {
+        const current = isPlaylistRequest(downloadTracker.getJob(jobId));
+        if (current) complete();
+        return current;
+      })
+      .immediate()
+  ) {
+    return { reused: false, reason: "The request changed while the Library was checked" };
+  }
   console.log(
     `[FileReuse] Reused ${source.sourceType} track for ${playlistType}: ${track.artistName} - ${track.trackName}`,
   );

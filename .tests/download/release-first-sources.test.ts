@@ -723,7 +723,8 @@ test("a metadata outage does not link a playlist track to another recording on a
 
   for (const attempt of ["first", "retried"]) {
     await downloadWorker.processJob(trackedJob(downloadTracker, id));
-    assert.notEqual(trackedJob(downloadTracker, id).status, "done", attempt);
+    const { status, trackMbid } = trackedJob(downloadTracker, id);
+    assert.deepEqual([status === "done", trackMbid], [false, null], attempt);
     downloadTracker.setFailed(id, "No results");
     await retryTrackDownload(id);
   }

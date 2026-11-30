@@ -657,18 +657,15 @@ export class DownloadWorker {
         this._waitForRelease(job)
       )
         return;
-      const lostRecording =
-        metadataUnreachable === true && Boolean(job.trackMbid) && !resolvedTrack.trackMbid;
-      downloadTracker.updateMetadata(
-        job.id,
-        lostRecording ? { ...resolvedTrack, trackMbid: job.trackMbid } : resolvedTrack,
-      );
+      downloadTracker.updateMetadata(job.id, resolvedTrack);
       Object.assign(job, resolvedTrack);
+      // An album that could not be read takes the track's recording ID with it,
+      // and without one a copy on another album may be another recording.
       const reuse = await reuseTrackForPlaylist(resolvedTrack, job.playlistType, {
         downloadRoot: this.downloadRoot,
         existingJobId: job.id,
         excludeJobIds: [job.id],
-        anyAlbum: !lostRecording,
+        anyAlbum: !(metadataUnreachable && resolvedTrack.albumMbid),
       });
       if (reuse.reused) {
         if (job.requestGroupId && reuse.finalPath) {

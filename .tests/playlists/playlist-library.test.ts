@@ -729,19 +729,28 @@ test("only a playlist's Library request uses a copy on another album", async () 
   const track = { ...cloudbusting, ...onAnotherAlbum };
   const byPlaylist = { kind: "playlist", playlistId: null } as const;
   const byUser = { kind: "request", playlistId: null } as const;
-  for (const { owner, cause, requestGroupId, requestKind, reused } of [
+  for (const { owner, cause, requestGroupId, requestKind, adoptedMidway, reused } of [
     { owner: flowId, cause: byPlaylist, reused: false },
     { owner: "library", cause: byUser, reused: false },
     { owner: "library", cause: byPlaylist, requestGroupId: "album-request", reused: false },
     { owner: "library", cause: byPlaylist, requestKind: "album" as const, reused: false },
+    { owner: "library", cause: byPlaylist, adoptedMidway: true, reused: false },
     { owner: "library", cause: byPlaylist, reused: true },
   ]) {
-    const existingJobId = downloadTracker.addJob({ ...track, requestGroupId }, owner, {
-      cause,
-      requestKind,
-    });
+    const existingJobId = requireFixture(
+      downloadTracker.addJob({ ...track, requestGroupId }, owner, { cause, requestKind }),
+    );
+    if (adoptedMidway) {
+      const getJob = downloadTracker.getJob.bind(downloadTracker);
+      vi.spyOn(downloadTracker, "getJob").mockImplementationOnce((id) => {
+        const job = getJob(id);
+        downloadTracker.setRequestKind(existingJobId, "album");
+        return job;
+      });
+    }
     const result = await reuseTrackForPlaylist(track, owner, { existingJobId });
     assert.equal(result.reused, reused);
+    assert.equal(downloadTracker.getJob(existingJobId)?.status, reused ? "done" : "pending");
     downloadTracker.clearAll();
   }
 });
