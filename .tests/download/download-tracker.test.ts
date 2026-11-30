@@ -1574,7 +1574,7 @@ test("an upgrade for a file blocks another upgrade from a job that shares the fi
     "library",
   );
   assert.ok(original != null && imported != null);
-  tracker.setDone(original, "/library/song.flac", "Album");
+  tracker.setDone(original, "/library/disc/../song.flac", "Album");
   tracker.setDone(imported, "/library/song.flac", "Album");
 
   const upgrade = tracker.addUpgradeJob(tracker.getJob(original));

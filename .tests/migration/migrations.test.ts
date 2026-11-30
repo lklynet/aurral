@@ -925,3 +925,32 @@ test("upgrading finishes album deletes that left an album behind for sharing son
     undefined,
   );
 });
+
+test("upgrading keeps old downloads findable by their playlist and their file", () => {
+  const db = new Database(":memory:");
+  db.exec("CREATE TABLE settings (key TEXT PRIMARY KEY, value TEXT NOT NULL)");
+  migrate(db, migrations.slice(0, 42));
+  const insert = db.prepare(
+    `INSERT INTO download_jobs (id, artist_name, track_name, owner_id, owner_type, status, final_path, created_at)
+     VALUES (?, 'Artist', 'Track', ?, ?, ?, ?, 0)`,
+  );
+  insert.run("unowned", "mix", null, "pending", null);
+  insert.run("blank", "mix", "", "pending", "");
+  insert.run("respelled", "mix", "mix", "done", "/music/disc/../song.flac");
+  insert.run("kept", "playlist", "library", "done", "/music/song.flac");
+
+  migrate(db);
+
+  assert.deepEqual(
+    db
+      .prepare("SELECT id, owner_type, final_path, queue_rank, retry_cycle FROM download_jobs")
+      .raw()
+      .all(),
+    [
+      ["unowned", "mix", null, 0, 0],
+      ["blank", "mix", "", 0, 0],
+      ["respelled", "mix", "/music/song.flac", 0, 0],
+      ["kept", "library", "/music/song.flac", 0, 0],
+    ],
+  );
+});

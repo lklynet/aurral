@@ -18,6 +18,7 @@ import {
   onLibraryManagementChange,
 } from "../libraryManagementStore.ts";
 
+// The Library shows what can be played, and the albums Aurral is fetching.
 export const LIBRARY_VIEW = "library";
 export const GENRE_STATS_SETTING_PREFIX = "libraryGenreStats:";
 export const genreStatSchema = v.looseObject({

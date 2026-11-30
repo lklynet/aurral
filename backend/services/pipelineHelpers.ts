@@ -230,7 +230,7 @@ export async function recordPipelineJobSuccess({
     });
   }
 
-  recordTrackJobCompleted(job);
+  recordTrackJobCompleted(downloadTracker.getJob(job.id) ?? job);
   if (job.requestGroupId && committedFinalPath)
     await recordRequestGroupDownloaded(job.requestGroupId, committedFinalPath);
   return true;

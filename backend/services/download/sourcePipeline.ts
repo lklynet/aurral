@@ -152,7 +152,7 @@ const usesDownload = (job: DownloadJob, sourceId: string, pendingId: string) =>
 
 const otherUsers = (sourceId: string, pendingId: string, except: ReadonlySet<string>) =>
   downloadTracker
-    .getAll()
+    .getByDownloadClientId(pendingId)
     .some((job) => !except.has(job.id) && usesDownload(job, sourceId, pendingId));
 
 const deniedKey = (payload: SourcePayload, source: DownloadSource, id: string | undefined) =>
@@ -254,7 +254,7 @@ function startSearch(job: DownloadJob, source: DownloadSource) {
     downloadSource: source.id,
     downloadClient: source.id,
   });
-  recordTrackJobSearching({ ...job, downloadSource: source.id, downloadClient: source.id });
+  recordTrackJobSearching(downloadTracker.getJob(job.id));
 }
 
 async function handleAlbumSearch(
@@ -524,7 +524,6 @@ async function joinDownload(
     const pendingId = String(entry.downloadClientId ?? "");
     return (
       entry.id !== job.id &&
-      entry.releaseGuid === releaseGuid &&
       usesDownload(entry, source.id, pendingId) &&
       !(
         payload.albumGrab === true &&
@@ -533,7 +532,9 @@ async function joinDownload(
     );
   };
   for (;;) {
-    const running = downloadTracker.getAll().find(joinable);
+    const running = releaseGuid
+      ? downloadTracker.getByReleaseGuid(releaseGuid).find(joinable)
+      : undefined;
     if (running?.downloadClientId) return { pendingId: String(running.downloadClientId) };
     const waiting = starting.get(key);
     if (!waiting) {

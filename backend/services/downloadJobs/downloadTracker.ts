@@ -166,28 +166,27 @@ const selectDoneByFinalPathStmt = db.prepare<[string], DownloadJobsRow>(
    WHERE status = 'done' AND final_path = ?
    ORDER BY created_at ASC, rowid ASC`,
 );
-const selectDoneByFinalPathPairStmt = db.prepare<[string, string], DownloadJobsRow>(
-  `SELECT * FROM ${JOBS_TABLE}
-   WHERE status = 'done' AND final_path IN (?, ?)
-   ORDER BY created_at ASC, rowid ASC`,
-);
-const selectActiveUpgradeByPathStmt = db.prepare<[string, string], DownloadJobsRow>(
-  `SELECT u.* FROM ${JOBS_TABLE} AS u
-   JOIN ${JOBS_TABLE} AS s ON u.upgrade_for_job_id = s.id
-   WHERE s.final_path IN (?, ?)
-     AND u.status IN ('pending', 'downloading', 'blocked')
-   ORDER BY u.created_at ASC, u.rowid ASC
+const selectActiveUpgradeByPathStmt = db.prepare<[string], DownloadJobsRow>(
+  `SELECT upgrade.* FROM ${JOBS_TABLE} AS source
+   JOIN ${JOBS_TABLE} AS upgrade ON upgrade.upgrade_for_job_id = source.id
+   WHERE source.final_path = ? AND upgrade.status IN ('pending', 'downloading', 'blocked')
+   ORDER BY upgrade.created_at ASC, upgrade.rowid ASC
    LIMIT 1`,
+);
+const selectByDownloadClientIdStmt = db.prepare<[string], DownloadJobsRow>(
+  `SELECT * FROM ${JOBS_TABLE} WHERE download_client_id = ? ORDER BY created_at ASC, rowid ASC`,
+);
+const selectByReleaseGuidStmt = db.prepare<[string], DownloadJobsRow>(
+  `SELECT * FROM ${JOBS_TABLE} WHERE release_guid = ? ORDER BY created_at ASC, rowid ASC`,
 );
 const selectUpgradesForJobStmt = db.prepare<[string], DownloadJobsRow>(
   `SELECT * FROM ${JOBS_TABLE}
    WHERE upgrade_for_job_id = ?
    ORDER BY created_at ASC, rowid ASC`,
 );
-const selectActiveReuseJobsStmt = db.prepare<[], DownloadJobsRow>(
-  `SELECT * FROM ${JOBS_TABLE}
-   WHERE status IN ('pending', 'downloading') AND owner_type != 'library'
-   ORDER BY created_at ASC, rowid ASC`,
+const selectActiveReuseNamesStmt = db.prepare<[], Pick<DownloadJobsRow, "id" | "track_name">>(
+  `SELECT id, track_name FROM ${JOBS_TABLE}
+   WHERE status IN ('pending', 'downloading') AND owner_type != 'library'`,
 );
 const requestGroupStatusesStmt = db.prepare<[string], Pick<DownloadJobsRow, "status">>(
   `SELECT status FROM ${JOBS_TABLE} WHERE request_group_id = ? AND upgrade_for_job_id IS NULL`,
@@ -290,8 +289,13 @@ const selectEndedWithHeldReviewStmt = db.prepare<[], DownloadJobsRow>(
    WHERE status IN ('done', 'failed', 'cancelled', 'blocked') AND held_for_review IS NOT NULL`,
 );
 const selectCompletedToClearStmt = db.prepare<[], DownloadJobsRow>(
-  `SELECT * FROM ${JOBS_TABLE}
-   WHERE status IN ('done', 'failed')`,
+  `SELECT * FROM ${JOBS_TABLE} AS job
+   WHERE status = 'failed' OR (status = 'done' AND NOT EXISTS (
+     SELECT 1 FROM ${JOBS_TABLE} AS source
+     JOIN ${JOBS_TABLE} AS upgrade ON upgrade.upgrade_for_job_id = source.id
+     WHERE source.final_path = job.final_path
+       AND upgrade.status IN ('pending', 'downloading', 'blocked')
+   ))`,
 );
 const selectPendingByPlaylistTypeStmt = db.prepare<[string], DownloadJobsRow>(
   `SELECT * FROM ${JOBS_TABLE}
@@ -299,6 +303,9 @@ const selectPendingByPlaylistTypeStmt = db.prepare<[string], DownloadJobsRow>(
 );
 const selectStatsStmt = db.prepare<[], { owner_type: string; status: string; count: number }>(
   `SELECT owner_type, status, COUNT(*) AS count FROM ${JOBS_TABLE} GROUP BY owner_type, status`,
+);
+const selectPlaylistStatsStmt = db.prepare<[string], { status: string; count: number }>(
+  `SELECT status, COUNT(*) AS count FROM ${JOBS_TABLE} WHERE owner_type = ? GROUP BY status`,
 );
 const selectDoneWithPathStmt = db.prepare<[number], DownloadJobsRow>(
   `SELECT * FROM ${JOBS_TABLE} WHERE status = 'done' AND final_path IS NOT NULL
@@ -1519,8 +1526,7 @@ export class DownloadTracker {
 
   findActiveUpgradeJob(sourceJob: Pick<DownloadJob, "finalPath"> | null | undefined) {
     if (!sourceJob?.finalPath) return null;
-    const resolved = path.resolve(sourceJob.finalPath);
-    const row = selectActiveUpgradeByPathStmt.get(resolved, sourceJob.finalPath);
+    const row = selectActiveUpgradeByPathStmt.get(path.normalize(sourceJob.finalPath));
     return row ? this._toJob(row) : null;
   }
 
@@ -1611,8 +1617,8 @@ export class DownloadTracker {
       upgrade && DOWNLOAD_METADATA_KEYS.some((key) => upgrade[key] != null),
     );
     const changed: DownloadJob[] = [];
-    for (const job of this._toJobs(selectDoneByFinalPathStmt.all(sourcePath))) {
-      job.finalPath = finalPath;
+    for (const job of this._toJobs(selectDoneByFinalPathStmt.all(path.normalize(sourcePath)))) {
+      job.finalPath = path.normalize(finalPath);
       job.externalPath = null;
       job.qualityTier = quality?.tier || null;
       job.qualityFormat = quality?.format || null;
@@ -1638,7 +1644,7 @@ export class DownloadTracker {
   updateFinalPath(id: string, finalPath: string) {
     const job = this.getJob(id);
     if (!job || job.status !== "done") return false;
-    job.finalPath = finalPath;
+    job.finalPath = path.normalize(finalPath);
     this._update(job);
     return true;
   }
@@ -1897,7 +1903,7 @@ export class DownloadTracker {
     job.error = null;
     job.completedAt = Date.now();
     this._setAlbumGrabFailures(job, 0);
-    job.finalPath = finalPath;
+    job.finalPath = path.normalize(finalPath);
     job.externalPath = externalPath ?? null;
     if (reusedLibraryFile !== undefined) job.reusedLibraryFile = reusedLibraryFile === true;
     if (quality) this._applyQuality(job, quality);
@@ -2046,28 +2052,29 @@ export class DownloadTracker {
   }
 
   getActiveReuseJobsByTrackName(trackName: string | null | undefined) {
-    const key = trackNameKey(trackName);
-    return this._toJobs(selectActiveReuseJobsStmt.all()).filter(
-      (job) => trackNameKey(job.trackName) === key,
-    );
+    return this._jobsNamed(selectActiveReuseNamesStmt.all(), trackNameKey(trackName));
   }
 
   getDoneByTrackName(trackName: string | null | undefined) {
     const key = trackNameKey(trackName);
-    const ids = selectDoneNamesStmt
-      .all(key)
-      .filter((row) => trackNameKey(row.track_name) === key)
-      .map((row) => row.id!);
+    return this._jobsNamed(selectDoneNamesStmt.all(key), key);
+  }
+
+  _jobsNamed(rows: Pick<DownloadJobsRow, "id" | "track_name">[], key: string) {
+    const ids = rows.filter((row) => trackNameKey(row.track_name) === key).map((row) => row.id);
     return ids.length ? this._toJobs(selectJobsByIdStmt.all(JSON.stringify(ids))) : [];
   }
 
+  getByDownloadClientId(downloadClientId: string) {
+    return this._toJobs(selectByDownloadClientIdStmt.all(downloadClientId));
+  }
+
+  getByReleaseGuid(releaseGuid: string) {
+    return this._toJobs(selectByReleaseGuidStmt.all(releaseGuid));
+  }
+
   getDoneByFinalPath(finalPath: string) {
-    const resolved = path.resolve(finalPath);
-    const rows =
-      resolved === finalPath
-        ? selectDoneByFinalPathStmt.all(resolved)
-        : selectDoneByFinalPathPairStmt.all(resolved, finalPath);
-    return this._toJobs(rows);
+    return this._toJobs(selectDoneByFinalPathStmt.all(path.normalize(finalPath)));
   }
 
   getDoneWithFinalPath(limit = 500) {
@@ -2110,7 +2117,13 @@ export class DownloadTracker {
   }
 
   getPlaylistTypeStats(playlistType: string) {
-    return this._collectStats().byPlaylist[String(playlistType)] || emptyStats();
+    const stats = emptyStats();
+    for (const { status, count } of selectPlaylistStatsStmt.all(playlistType)) {
+      if (!isJobStatus(status)) continue;
+      stats[status] += count;
+      stats.total += count;
+    }
+    return stats;
   }
 
   _deleteJobs(jobs: DownloadJob[]) {
@@ -2126,10 +2139,7 @@ export class DownloadTracker {
   }
 
   clearCompleted() {
-    const candidates = this._toJobs(selectCompletedToClearStmt.all()).filter(
-      (job) => !(job.status === "done" && this.findActiveUpgradeJob(job)),
-    );
-    return this._deleteJobs(candidates);
+    return this._deleteJobs(this._toJobs(selectCompletedToClearStmt.all()));
   }
 
   clearByPlaylistId(playlistId: string) {

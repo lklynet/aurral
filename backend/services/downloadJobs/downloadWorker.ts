@@ -419,7 +419,7 @@ export class DownloadWorker {
         const priorError = String(job.error || "").trim();
         const reason = ["Manual re-search", priorError].filter(Boolean).join(" • ");
         if (!downloadTracker.setPending(job.id, reason, { asRetryCycle: true })) continue;
-        recordTrackJobRequeued(job);
+        recordTrackJobRequeued(downloadTracker.getJob(job.id));
         count++;
       }
       return count;

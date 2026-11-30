@@ -65,7 +65,7 @@ test("a saved health check Aurral can't read counts as no check", async () => {
   dbOps.setJSONSetting("storageHealthSnapshot", { checkedAt: "yesterday", sections: "none" });
   assert.equal(getStorageHealthSnapshot(), null);
 
-  const result = await runStorageHealthCheck();
+  const result = await runStorageHealthCheck({ force: true });
   assert.deepEqual(getStorageHealthSnapshot(), result);
 });
 
