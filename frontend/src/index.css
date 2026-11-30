@@ -9010,6 +9010,17 @@ button.native-library-genre-row:focus-visible {
   font-size: var(--aurral-font-xs);
 }
 
+.native-library-pagination--numbered {
+  flex-wrap: wrap;
+  font-variant-numeric: tabular-nums;
+}
+
+.native-library-pagination__size {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.5rem;
+}
+
 .native-library-state__action,
 .native-library-page-play {
   display: inline-flex;

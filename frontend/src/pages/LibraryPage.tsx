@@ -25,7 +25,7 @@ import {
 import { DotLoader } from "../components/DotLoader";
 import { FriendDot, FriendSourceDot } from "../components/FriendSourceDot";
 import { LibraryItemMenu, type LibraryMenuItem } from "../components/LibraryItemMenu";
-import { LibraryPagination } from "../components/Pagination.tsx";
+import Pagination from "../components/Pagination";
 import { Select, type SelectOption } from "../components/Select";
 import TooltipButton from "../components/TooltipButton";
 import { FavoriteButton, TrackList } from "../components/TrackList";
@@ -1784,15 +1784,17 @@ function LibraryPage() {
         </div>
       )}
       {!loading && !error && listTotal > LIBRARY_PAGE_SIZES[0] && (
-        <LibraryPagination
+        <Pagination
           label={sectionLabel + " pages"}
           page={pageIndex}
-          totalPages={totalPages}
-          total={favoritePages ? null : listTotal}
-          pageSize={listPageSize}
-          pageSizes={LIBRARY_PAGE_SIZES}
-          onPage={(nextPage) => setPageIndex(Math.min(Math.max(nextPage, 1), lastPage))}
-          onPageSize={(size) => updateViewParams(pageSizeParams(pageIndex, listPageSize, size))}
+          pageCount={lastPage}
+          onChange={setPageIndex}
+          numbered={{
+            total: favoritePages ? null : listTotal,
+            pageSize: listPageSize,
+            pageSizes: LIBRARY_PAGE_SIZES,
+            onPageSize: (size) => updateViewParams(pageSizeParams(pageIndex, listPageSize, size)),
+          }}
         />
       )}
     </div>
