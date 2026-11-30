@@ -5,7 +5,11 @@ import { db } from "../config/db-sqlite.ts";
 import type { LibraryMediaFilesRow } from "../db/rows.ts";
 import { indexUnmonitoredJobs } from "./unmonitoredJobs.ts";
 import { getEnabledDownloadSources, upgradeSourceIds } from "./downloadSourceService.ts";
-import { downloadTracker } from "./downloadJobs/downloadTracker.ts";
+import {
+  downloadTracker,
+  type DownloadJob,
+  type DownloadJobState,
+} from "./downloadJobs/downloadTracker.ts";
 import { isPlaylistOwnerActive } from "./downloadJobs/playlistOwnerStatus.ts";
 import { isPipelinePayloadActive } from "./downloadJobs/downloadCancellation.ts";
 import {
@@ -44,7 +48,9 @@ async function readQuality(filePath: string) {
   return classifyAudioQuality(parsed, filePath);
 }
 
-export async function classifyQualityJob(job: QualityJob | null | undefined) {
+export async function classifyQualityJob(
+  job: (DownloadJobState & Pick<DownloadJob, "upgradeForJobId">) | null | undefined,
+) {
   if (job?.status !== "done" || job.upgradeForJobId) {
     return null;
   }
@@ -78,7 +84,7 @@ export async function reclassifyQualityJobs({ enqueue = false }: { enqueue?: boo
     const filePath = path.resolve(job.finalPath);
     if (seen.has(filePath)) continue;
     seen.add(filePath);
-    await classifyQualityJob(downloadTracker.getJob(job.id));
+    await classifyQualityJob(job);
     classified += 1;
   }
   const queued = enqueue ? await runQualityUpgradeCheck({ force: true }) : 0;
@@ -214,7 +220,7 @@ async function listUpgradeCandidatesByAlbum({
       add: async () => {
         let current = downloadTracker.getJob(job.id);
         if (!current?.qualityCheckedAt) {
-          await classifyQualityJob(current);
+          await classifyQualityJob(job);
           current = downloadTracker.getJob(job.id);
         }
         if (getQualityState({ tier: current?.qualityTier }, profile) === "preferred") return {};

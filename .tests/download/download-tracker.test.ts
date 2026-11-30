@@ -1429,6 +1429,26 @@ test("finalizes an upgrade when optional quality metadata is absent, giving the 
   }
 });
 
+test("a quality refresh classifies a shared file after its first track is removed", async () => {
+  const tracker = trackerModule.downloadTracker;
+  const sharedPath = path.join(isolatedState.baseDir, "shared.flac");
+  const addDone = (trackName: string, playlistId: string, filePath: string) => {
+    const jobId = createTrackedJob(tracker, { artistName: "Artist", trackName }, playlistId);
+    assert.ok(jobId != null);
+    tracker.setDone(jobId, filePath, "Album");
+    return jobId;
+  };
+  addDone("Other", "library", path.join(isolatedState.baseDir, "other.flac"));
+  const removedId = addDone("Song", "library", sharedPath);
+  const keptId = addDone("Song", "discover", sharedPath);
+
+  const refresh = qualityProfileService.reclassifyQualityJobs();
+  tracker.removeJob(removedId);
+  await refresh;
+
+  assert.ok(tracker.getJob(keptId)?.qualityCheckedAt);
+});
+
 test("classifies a file outside the Library folder without making it eligible for upgrades, also when its read-only folder is the Library folder", async () => {
   const tracker = trackerModule.downloadTracker;
   const sharedPath = path.join(isolatedState.baseDir, "shared", "Song.mp3");

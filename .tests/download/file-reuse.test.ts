@@ -448,11 +448,16 @@ test("repairReusableTrackLinks requeues missing completed tracks and refreshes p
 test("repairReusableTrackLinks checks every finished track in turn and starts over", async () => {
   const filePath = path.join(isolatedState.baseDir, "present.flac");
   await fs.writeFile(filePath, "audio");
+  const jobIds: string[] = [];
   for (const trackName of ["One", "Two", "Three"]) {
     const jobId = createTrackedJob(downloadTracker, { artistName: "Band", trackName }, "library");
     assert.ok(jobId != null);
     downloadTracker.setDone(jobId, filePath, "Album");
+    jobIds.push(jobId);
   }
+  const [first, second, third] = jobIds.sort();
+  const setCreatedAt = db.prepare("UPDATE download_jobs SET created_at = ? WHERE id = ?");
+  for (const [index, jobId] of [third, second, first].entries()) setCreatedAt.run(index, jobId);
   createTrackedJob(downloadTracker, { artistName: "Band", trackName: "Waiting" }, "library");
 
   const cursors = [];
@@ -465,6 +470,20 @@ test("repairReusableTrackLinks checks every finished track in turn and starts ov
   }
 
   assert.deepEqual(cursors, [2, 1, 0]);
+
+  await fs.rm(filePath);
+  await repairReusableTrackLinks({
+    downloadRoot,
+    batchSize: 3,
+    cursor: 1,
+    resolveSource: async () => ({ source: null, reason: "No source" }),
+  });
+  const queued = db
+    .prepare("SELECT id FROM download_jobs WHERE status = 'pending' ORDER BY queue_rank")
+    .pluck()
+    .all()
+    .filter((jobId) => jobIds.includes(String(jobId)));
+  assert.deepEqual(queued, [second, third, first]);
 });
 
 test("repairReusableTrackLinks scans after repairing a library track", async () => {

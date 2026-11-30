@@ -879,16 +879,16 @@ export async function repairReusableTrackLinks(
   const batchSize = Math.max(1, Math.floor(Number(options.batchSize) || REUSE_REPAIR_BATCH_SIZE));
   const cursor = Math.max(0, Math.floor(Number(options.cursor) || 0));
   const start = doneIds.length ? cursor % doneIds.length : 0;
-  const batch = downloadTracker.getJobs(
-    [...doneIds.slice(start), ...doneIds.slice(0, start)].slice(0, batchSize),
-  );
+  const batchIds = [...doneIds.slice(start), ...doneIds.slice(0, start)].slice(0, batchSize);
+  const jobs = downloadTracker.getJobs(batchIds);
+  const batch = batchIds.flatMap((id) => jobs.get(id) ?? []);
 
   let repaired = 0;
   let requeued = 0;
   let skipped = 0;
   let failures = 0;
   const changedPlaylistTypes = new Set<string>();
-  for (const job of batch.values()) {
+  for (const job of batch) {
     try {
       const result = await restoreCompletedTrack(job, {
         ...options,
@@ -916,16 +916,16 @@ export async function repairReusableTrackLinks(
     }
   }
 
-  const nextCursor = doneIds.length ? (start + batch.size) % doneIds.length : 0;
+  const nextCursor = doneIds.length ? (start + batch.length) % doneIds.length : 0;
   if (repaired > 0 || requeued > 0) {
     console.log(
-      `[FileReuse] Track health sweep repaired ${repaired}, requeued ${requeued} of ${batch.size} checked tracks`,
+      `[FileReuse] Track health sweep repaired ${repaired}, requeued ${requeued} of ${batch.length} checked tracks`,
     );
     playlistManager.requestPlaylistSync([...changedPlaylistTypes]);
     if (changedPlaylistTypes.has("library")) playlistManager.scheduleScanLibrary();
   }
   return {
-    scanned: batch.size,
+    scanned: batch.length,
     repaired,
     requeued,
     skipped,
