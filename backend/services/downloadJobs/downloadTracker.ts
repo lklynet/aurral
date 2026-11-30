@@ -320,8 +320,17 @@ const selectActiveByPlaylistTypeStmt = db.prepare<[string], DownloadJobsRow>(
    WHERE owner_type = ? AND status IN ('pending', 'downloading')
    ORDER BY created_at ASC, rowid ASC`,
 );
-const selectAlbumJobsStmt = db.prepare<[], DownloadJobsRow & { album_mbid: string }>(
-  `SELECT * FROM ${JOBS_TABLE} WHERE album_mbid IS NOT NULL AND album_mbid != ''`,
+// Album MBIDs match trimmed and in any case. The first half finds plain ASCII
+// values through idx_download_jobs_album_key; any value with other characters
+// comes from the second half and is checked by albumMbidKey in getByAlbumMbids.
+const selectByAlbumMbidsStmt = db.prepare<[string], DownloadJobsRow>(
+  `SELECT * FROM ${JOBS_TABLE} WHERE rowid IN (
+     SELECT rowid FROM ${JOBS_TABLE}
+     WHERE album_mbid IS NOT NULL AND lower(trim(album_mbid)) IN (SELECT value FROM json_each(?))
+     UNION
+     SELECT rowid FROM ${JOBS_TABLE} INDEXED BY idx_download_jobs_unicode_album_mbid
+     WHERE (album_mbid GLOB '*[^ -~]*' OR length(album_mbid) <> length(CAST(album_mbid AS BLOB)))
+   )`,
 );
 const selectPendingByAlbumMbidStmt = db.prepare<[string], DownloadJobsRow>(
   `SELECT * FROM ${JOBS_TABLE}
@@ -340,6 +349,8 @@ const trackNameKey = (value: unknown) =>
   String(value || "")
     .trim()
     .toLowerCase();
+
+const albumMbidKey = trackNameKey;
 
 const storedHeldFileSchema = v.looseObject({
   source: v.string(),
@@ -2023,12 +2034,14 @@ export class DownloadTracker {
     return this._toJobs(selectActiveByPlaylistTypeStmt.all(playlistType));
   }
 
-  getByAlbumMbid(matches: (albumMbid: string) => boolean) {
-    const jobs: DownloadJob[] = [];
-    for (const row of selectAlbumJobsStmt.iterate()) {
-      if (matches(row.album_mbid)) jobs.push(this._toJob(row));
-    }
-    return sortByCreatedAt(jobs);
+  getByAlbumMbids(albumMbids: Iterable<unknown>) {
+    const keys = new Set([...albumMbids].map(albumMbidKey).filter(Boolean));
+    if (!keys.size) return [];
+    return sortByCreatedAt(
+      this._toJobs(selectByAlbumMbidsStmt.all(JSON.stringify([...keys]))).filter((job) =>
+        keys.has(albumMbidKey(job.albumMbid)),
+      ),
+    );
   }
 
   hasActiveJobsForPlaylist(playlistType: string) {

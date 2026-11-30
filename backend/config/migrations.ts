@@ -705,6 +705,17 @@ const dropMetadataCallsAndIndexDownloads: Migration = (db) =>
       ON download_jobs(album_mbid) WHERE album_mbid IS NOT NULL;
   `);
 
+// Album status reads an album's download jobs by album MBID, matched trimmed
+// and in any case. See selectByAlbumMbidsStmt in downloadTracker.ts.
+const indexDownloadAlbumKeys: Migration = (db) =>
+  db.exec(`
+    CREATE INDEX IF NOT EXISTS idx_download_jobs_album_key
+      ON download_jobs(lower(trim(album_mbid))) WHERE album_mbid IS NOT NULL;
+    CREATE INDEX IF NOT EXISTS idx_download_jobs_unicode_album_mbid
+      ON download_jobs(id)
+      WHERE album_mbid GLOB '*[^ -~]*' OR length(album_mbid) <> length(CAST(album_mbid AS BLOB));
+  `);
+
 const queueDownloadsInDatabase: Migration = (db) => {
   const hasColumn = db.prepare<[string]>(
     "SELECT 1 FROM pragma_table_info('download_jobs') WHERE name = ?",
@@ -791,6 +802,7 @@ export const migrations: Migration[] = [
   dropMetadataCallsAndIndexDownloads,
   queueDownloadsInDatabase,
   dropUnreadIntegrations,
+  indexDownloadAlbumKeys,
 ];
 
 export function migrate(db: Database.Database, steps: readonly Migration[] = migrations) {

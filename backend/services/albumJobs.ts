@@ -56,9 +56,7 @@ export function indexAlbumJobs(albumMbids: AlbumMbids) {
   const jobsByAlbum = new Map<string, DownloadJob[]>();
   const position = new Map<DownloadJob, number>();
   if (requested.size > 0) {
-    for (const job of downloadTracker.getByAlbumMbid((albumMbid) =>
-      requested.has(normalizeKey(albumMbid)),
-    )) {
+    for (const job of downloadTracker.getByAlbumMbids(requested)) {
       if (!isAlbumJob(job)) continue;
       const albumKey = normalizeKey(job.albumMbid);
       const jobs = jobsByAlbum.get(albumKey) || [];
