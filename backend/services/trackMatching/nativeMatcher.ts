@@ -688,7 +688,7 @@ const holdsWords = (outer: string[], inner: string[]) =>
   inner.length * 2 >= outer.length &&
   outer.some((_, start) => inner.every((word, offset) => outer[start + offset] === word));
 
-const withoutGuests = (title: string | null | undefined) =>
+export const withoutGuests = (title: string | null | undefined) =>
   String(title || "")
     .replace(/\s*[([]\s*(?:feat\.?|ft\.?|featuring|with)\s[^)\]]*[)\]]/giu, " ")
     .replace(/\s(?:feat\.?|ft\.?|featuring)\s[^([\-–—]*/giu, " ");

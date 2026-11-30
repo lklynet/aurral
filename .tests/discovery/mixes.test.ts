@@ -88,12 +88,13 @@ const artistOf = (trackId: number) =>
     .get(trackId)!.name;
 
 const mbidOf = (name: string) => `mbid-${name.toLowerCase().replace(/[^a-z]/g, "")}`;
-const cacheSimilar = (name: string, similar: string[]) =>
+const cacheArtist = (name: string, similar: string[], topTracks: string[] = []) =>
   dbOps.setMetadataResponseAsync(`${getMetadataBaseUrl()}/v1/artist/${mbidOf(name)}:{}`, {
     value: {
       id: mbidOf(name),
       name,
       similar: similar.map((other) => ({ id: mbidOf(other), name: other, score: 1 })),
+      topTracks: topTracks.map((title) => ({ recordingId: `recording-${title}`, title })),
     },
     freshUntil: Date.now() + DAY,
     staleUntil: Date.now() + 2 * DAY,
@@ -186,6 +187,52 @@ test("listening mixes rank Library tracks by when and how often they were played
   assert.equal(synced.tracks[0]?.artistName, "Caribou");
 });
 
+test("Best of leads with Popular songs whatever was played, and ranks by plays without a Popular list", async () => {
+  const boards = addArtist("Boards", 12, [], mbidOf("Boards"));
+  const caribou = addArtist("Caribou", 12);
+  const retitle = db.prepare("UPDATE library_tracks SET title = ? WHERE id = ?");
+  const [, live, accented, remaster, duplicate] = boards.tracks.slice(6);
+  const retitled = new Map([
+    [live!.id, "Don't Stop (Live)"],
+    [accented!.id, "ÉTOILE (feat. Caribou)"],
+    [remaster!.id, "Don't Stop - 2011 Remaster"],
+    [duplicate!.id, "Don't Stop"],
+  ]);
+  for (const [id, title] of retitled) retitle.run(title, id);
+  for (const { tracks } of [boards, caribou]) {
+    tracks.forEach((track, index) =>
+      play(
+        String(track.id),
+        retitled.get(track.id) ?? track.title,
+        track.artist_name!,
+        14 - index,
+        3,
+      ),
+    );
+  }
+  await cacheArtist("Boards", [], ["Étoile", "Not In Library", "Don’t Stop", "Boards 5"]);
+
+  const bestOf = async ({ artist }: typeof boards) => {
+    const mixes = await getUserMixes(userId, NOW);
+    return mixes.find((mix) => mix.id === `artist-${artist.id}`)!.trackIds;
+  };
+  const popular = await bestOf(boards);
+
+  assert.equal(popular[0], accented!.id);
+  assert.ok([remaster!.id, duplicate!.id].includes(popular[1]!));
+  assert.equal(popular[2], boards.tracks[5]!.id);
+  assert.equal(new Set(popular).size, 12);
+  assert.ok(popular.indexOf(live!.id) > 2);
+  assert.notDeepEqual(
+    popular.slice(3),
+    popular.slice(3).sort((left, right) => left - right),
+  );
+  assert.deepEqual(
+    await bestOf(caribou),
+    caribou.tracks.map((track) => track.id),
+  );
+});
+
 test("Daily Mixes group the most played artists by shared genre", async () => {
   for (const [name, genre, plays] of [
     ["Avalon", "deep house", 9],
@@ -268,7 +315,7 @@ test("Daily Mixes group artists AurralBrainz or Discover find similar, weigh thi
       play(String(track.id), track.title, name, plays, 30);
     }
   }
-  await cacheSimilar("Bonobo", ["Ólafur Arnalds", ...downtempo]);
+  await cacheArtist("Bonobo", ["Ólafur Arnalds", ...downtempo]);
   for (const [name, plays] of [
     ["Lianne La Havas", 3],
     ["Snoh Aalegra", 2],
@@ -279,8 +326,8 @@ test("Daily Mixes group artists AurralBrainz or Discover find similar, weigh thi
     }
   }
   addArtist("Masego", 12, ["r&b"], mbidOf("Masego"));
-  await cacheSimilar("Lianne La Havas", ["Snoh Aalegra", "Masego"]);
-  await cacheSimilar("SiR", ["Snoh Aalegra", "Masego"]);
+  await cacheArtist("Lianne La Havas", ["Snoh Aalegra", "Masego"]);
+  await cacheArtist("SiR", ["Snoh Aalegra", "Masego"]);
   for (const [name, trackCount] of [
     ["Pale Jay", 10],
     ["Gotts Street Park", 11],
@@ -289,8 +336,8 @@ test("Daily Mixes group artists AurralBrainz or Discover find similar, weigh thi
       play(String(track.id), track.title, name, 2, 3);
     }
   }
-  await cacheSimilar("Pale Jay", ["Gotts Street Park"]);
-  await cacheSimilar("Gotts Street Park", ["Pale Jay"]);
+  await cacheArtist("Pale Jay", ["Gotts Street Park"]);
+  await cacheArtist("Gotts Street Park", ["Pale Jay"]);
   for (const name of ["Birdie", "Coltrane", "Davis", "Monk"]) {
     for (const track of addArtist(name, 12, ["jazz"]).tracks) {
       play(String(track.id), track.title, name, 1, 3);
@@ -358,8 +405,8 @@ test("a Daily Mix reads every seed's similar artists and credits tracks on compi
     }
   }
   addArtist("Tame Impala", 6, [], mbidOf("Tame Impala"));
-  await cacheSimilar("Khruangbin", seeds.slice(1));
-  await cacheSimilar("Hiatus Kaiyote", ["Tame Impala"]);
+  await cacheArtist("Khruangbin", seeds.slice(1));
+  await cacheArtist("Hiatus Kaiyote", ["Tame Impala"]);
 
   const daily = (await getUserMixes(userId, NOW)).filter((mix) => mix.id.startsWith("daily-"));
 
