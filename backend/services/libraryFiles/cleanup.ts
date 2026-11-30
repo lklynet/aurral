@@ -2,7 +2,7 @@ import fs from "node:fs/promises";
 import path from "node:path";
 import type { Stats } from "node:fs";
 import { asAppError } from "../../../lib/errors.ts";
-import { parseFile } from "music-metadata";
+import { parseFile } from "../musicMetadata.ts";
 import { db } from "../../config/db-sqlite.ts";
 import type { LibraryAlbumsRow, LibraryArtistsRow, LibraryMediaFilesRow } from "../../db/rows.ts";
 import {
@@ -15,7 +15,7 @@ import {
 } from "../downloadPaths.ts";
 import { downloadTracker } from "../downloadJobs/downloadTracker.ts";
 import { writeAudioTags } from "../audioTags.ts";
-import { buildMetadataRecord } from "../libraryFileScanner.ts";
+import { AUDIO_EXTENSIONS, buildMetadataRecord } from "../libraryFileScanner.ts";
 import { libraryFolderOwner, readOnlyFolderPaths } from "../libraryFolders.ts";
 import {
   getLibraryMediaFile,
@@ -444,8 +444,7 @@ async function renameLibraryFile(from: string, to: string) {
 }
 
 function moveJobs(from: string, to: string) {
-  for (const job of downloadTracker.getAll()) {
-    if (job.status !== "done" || path.resolve(job.finalPath) !== from) continue;
+  for (const job of downloadTracker.getDoneByFinalPath(from)) {
     downloadTracker.updateFinalPath(job.id, to);
   }
 }
@@ -630,8 +629,7 @@ export async function applyCleanupItem(
 
 const holdsAudio = async (directory: string) =>
   (await fs.readdir(directory, { withFileTypes: true }).catch(() => [])).some(
-    (entry) =>
-      entry.isFile() && /\.(aac|aiff|ape|flac|m4a|mp3|oga|ogg|opus|wav|wv)$/i.test(entry.name),
+    (entry) => entry.isFile() && AUDIO_EXTENSIONS.has(path.extname(entry.name).toLowerCase()),
   );
 
 async function moveAlbumImages(fromDirectory: string, toDirectory: string) {

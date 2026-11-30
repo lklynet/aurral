@@ -4,7 +4,7 @@ import { signedInAs } from "../helpers/honoApp.ts";
 import { testUser } from "../helpers/userFixtures.ts";
 import { test, beforeEach, afterAll, vi } from "vite-plus/test";
 import assert from "node:assert/strict";
-import { mkdir, mkdtemp, readFile, rm, stat } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rename, rm, stat } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 
@@ -179,6 +179,23 @@ test("a read-only folder joins the Library and Aurral leaves its files alone", a
   assert.equal(artistDeleted.status, 200);
   assert.equal(artistDeleted.body.remains, true);
   assert.deepEqual(await fingerprint(filePath), before);
+});
+
+test("a scan says when it could not reach a read-only folder, and keeps that folder's music", async () => {
+  const folder = await makeFolder("unreachable");
+  const filePath = await makeTrack(folder, "Away Artist", "Away Album", "Away Song");
+  dbOps.setJSONSetting("readOnlyFolders", [folder]);
+  assert.equal((await scanConfiguredLibrary()).readOnly.rootsMissed, 0);
+
+  await rename(folder, `${folder}-unmounted`);
+  temporaryFolders.push(`${folder}-unmounted`);
+
+  assert.equal((await scanConfiguredLibrary()).readOnly.rootsMissed, 1);
+  assert.equal(fileRow(filePath).length, 1);
+
+  await mkdir(folder);
+  assert.equal((await scanConfiguredLibrary()).readOnly.rootsMissed, 1);
+  assert.equal(fileRow(filePath).length, 1);
 });
 
 test("a read-only folder cannot overlap the Library folder or another read-only folder", async () => {

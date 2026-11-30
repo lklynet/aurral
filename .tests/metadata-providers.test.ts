@@ -15,11 +15,11 @@ const [
   isolatedState,
   { dbOps },
   metadataProvider,
-  { listMetadataCalls, reserveMetadataProviderRequest },
+  { reserveMetadataProviderRequest },
   { db },
   { http, HttpError },
   { readAppSettings, saveAppSettings },
-  { trackWork },
+  { runInRequestContext },
   { resolveDeezerAlbumToMbid },
 ] = await setupIsolatedBackend(
   "metadata-providers",
@@ -29,7 +29,7 @@ const [
   () => import("../backend/config/db-sqlite.ts"),
   () => import("../lib/http.ts"),
   () => import("../backend/services/appSettings.ts"),
-  () => import("../backend/services/eventLoopWatch.ts"),
+  () => import("../backend/services/requestContext.ts"),
   () => import("../backend/services/apiClients/crossProvider.ts"),
 );
 
@@ -38,6 +38,7 @@ const {
   getAlbumByMbid,
   getArtistByMbid,
   getCachedArtistByMbid,
+  getCachedArtistsByMbid,
   listArtistAlbums,
   searchAlbums,
   searchArtists,
@@ -324,6 +325,21 @@ test("cached artist lookups read only what Aurral already stored", async () => {
       staleUntil: later,
     });
     assert.equal((await getCachedArtistByMbid("artist-x"))?.overview, "A biography.");
+
+    dbOps.clearMetadataResponses();
+    const readStored = dbOps.getMetadataResponsesAsync;
+    const evictDuringRead = vi
+      .spyOn(dbOps, "getMetadataResponsesAsync")
+      .mockImplementation(async (cacheKeys) => {
+        clearMetadataProviderCaches();
+        return readStored(cacheKeys);
+      });
+    try {
+      const artists = await getCachedArtistsByMbid(["artist-x"]);
+      assert.equal(artists.get("artist-x")?.overview, "A biography.");
+    } finally {
+      evictDuringRead.mockRestore();
+    }
     assert.equal(requests, 0);
   } finally {
     clearMetadataProviderCaches();
@@ -666,61 +682,6 @@ test("missing artist and album MBIDs fill gaps straight from MusicBrainz", async
   }
 });
 
-test("each BrainzMash request sent is counted under the work that sent it", async () => {
-  const previousSettings = dbOps.getSettings();
-  const server = await createMockHttpServer((request, response) => {
-    if (request.url?.startsWith("/v1/album/")) {
-      response.statusCode = 404;
-      response.end("not found");
-      return;
-    }
-    response.setHeader("content-type", "application/json");
-    response.end(JSON.stringify({ id: "counted-artist", name: "Counted" }));
-  });
-
-  try {
-    dbOps.updateSettings({
-      ...previousSettings,
-      integrations: {
-        ...(previousSettings.integrations || {}),
-        metadata: { ...(previousSettings.integrations?.metadata || {}), baseUrl: server.url },
-      },
-    });
-    clearMetadataProviderCaches();
-    db.prepare("DELETE FROM metadata_calls").run();
-    const started = Date.now();
-
-    await trackWork(
-      () => "GET /api/artists/:mbid",
-      async () => {
-        await getArtistByMbid("counted-artist");
-        await getArtistByMbid("counted-artist");
-      },
-    );
-    await trackWork(
-      () => "system:7 release-refresh",
-      () => getAlbumByMbid("missing-album").catch(() => null),
-      () => "system release-refresh",
-    );
-    await getArtistByMbid("untracked-artist");
-
-    const host = new URL(server.url).host;
-    const counted = listMetadataCalls(started)
-      .calls.filter((call) => call.server === host)
-      .map(({ endpoint, work, status, count }) => `${endpoint} ${status} ${count} ${work}`)
-      .toSorted();
-    assert.deepEqual(counted, [
-      "album 404 1 system release-refresh",
-      "artist 200 1 GET /api/artists/:mbid",
-      "artist 200 1 other",
-    ]);
-  } finally {
-    clearMetadataProviderCaches();
-    dbOps.updateSettings(previousSettings);
-    await server.close();
-  }
-});
-
 test("missing entity metadata is negatively cached for repeated lookups", async () => {
   const previousSettings = dbOps.getSettings();
   let requests = 0;
@@ -924,21 +885,16 @@ test("search pages come out of one full answer", async () => {
     });
     clearMetadataProviderCaches();
 
-    await trackWork(
-      () => "GET /api/search",
-      async () => {
-        for (const search of [
-          (offset: number) => searchArtists("name", { limit: 24, offset }),
-          (offset: number) => searchAlbums("name", { limit: 24, offset, sort: "titleAsc" }),
-        ]) {
-          const first = await search(0);
-          const second = await search(24);
-          assert.deepEqual([first.count, first.items.length, second.items.length], [30, 24, 6]);
-        }
-      },
-      undefined,
-      { request: true },
-    );
+    await runInRequestContext(async () => {
+      for (const search of [
+        (offset: number) => searchArtists("name", { limit: 24, offset }),
+        (offset: number) => searchAlbums("name", { limit: 24, offset, sort: "titleAsc" }),
+      ]) {
+        const first = await search(0);
+        const second = await search(24);
+        assert.deepEqual([first.count, first.items.length, second.items.length], [30, 24, 6]);
+      }
+    });
     assert.deepEqual(limits, ["/v1/search/artist 50", "/v1/search/album 50"]);
   } finally {
     clearMetadataProviderCaches();
@@ -971,12 +927,7 @@ test("album search shows no results when its MusicBrainz fallback is down", asyn
     });
     clearMetadataProviderCaches();
 
-    const result = await trackWork(
-      () => "GET /api/search",
-      () => searchAlbums("Missing Album"),
-      undefined,
-      { request: true },
-    );
+    const result = await runInRequestContext(() => searchAlbums("Missing Album"));
     assert.deepEqual(result.items, []);
   } finally {
     clearMetadataProviderCaches();
@@ -1016,12 +967,7 @@ test("an album search AurralBrainz answers empty asks MusicBrainz once, unless M
 
     const titles = [];
     for (let search = 0; search < 3; search += 1) {
-      const result = await trackWork(
-        () => "GET /api/search",
-        () => searchAlbums("Missing Album"),
-        undefined,
-        { request: true },
-      );
+      const result = await runInRequestContext(() => searchAlbums("Missing Album"));
       titles.push(result.items.map((item) => item.title));
     }
     assert.deepEqual(titles, [[], ["Missing Album"], ["Missing Album"]]);
@@ -1116,12 +1062,7 @@ test("a rate limited search waits out Retry-After in the background and fails at
   try {
     clearMetadataProviderCaches();
     await assert.rejects(
-      trackWork(
-        () => "GET /api/search",
-        () => searchArtists("typed", { throwOnFailure: true }),
-        undefined,
-        { request: true },
-      ),
+      runInRequestContext(() => searchArtists("typed", { throwOnFailure: true })),
     );
     assert.equal(sentAt.length, 1);
 

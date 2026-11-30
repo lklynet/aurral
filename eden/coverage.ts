@@ -16,7 +16,6 @@ export const integrationCoverage = {
   ytdlp: { by: "core" },
   ticketmaster: { by: "core" },
   metadata: { by: "core" },
-  musicbrainz: { by: "core" },
   general: { by: "core" },
   tidarr: { missing: "Tidarr downloads from a paid Tidal account" },
   deemix: { missing: "deemix downloads from a Deezer account" },

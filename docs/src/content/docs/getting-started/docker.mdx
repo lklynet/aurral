@@ -1,6 +1,8 @@
 ---
-title: Docker setup
+title: Docker install and Compose setup
 description: Run Aurral in Docker and choose an image tag.
+sidebar:
+  label: Docker setup
 ---
 
 Aurral runs in Docker. It needs two mounts:
@@ -39,12 +41,12 @@ Open `http://localhost:3001`, create the admin account, and continue with [First
 
 ## Choose an image tag
 
-| Tag                   | Contents                                             | Use it when                                            |
-| --------------------- | ---------------------------------------------------- | ------------------------------------------------------ |
-| `latest`              | The newest stable release                            | You want a tested release.                             |
-| `2.10.0`, `2.10`, `2` | An exact version, or the newest release in that line | You pin versions or need to roll back.                 |
-| `nightly`             | The newest successfully published nightly build      | You want fixes and features early and can report bugs. |
-| `pr-<number>`         | The preview image for an open pull request           | A maintainer asked you to test a proposed change.      |
+| Tag                 | Contents                                             | Use it when                                            |
+| ------------------- | ---------------------------------------------------- | ------------------------------------------------------ |
+| `latest`            | The newest stable release                            | You want a tested release.                             |
+| `3.2.0`, `3.2`, `3` | An exact version, or the newest release in that line | You pin versions or need to roll back.                 |
+| `nightly`           | The newest successfully published nightly build      | You want fixes and features early and can report bugs. |
+| `pr-<number>`       | The preview image for an open pull request           | A maintainer asked you to test a proposed change.      |
 
 Every hour, Aurral checks aurral.org for a newer build in your channel. It sends only its version. When a newer build exists, an update icon appears in the top-right corner. Select it to read the changes and open the GitHub release or commit list.
 

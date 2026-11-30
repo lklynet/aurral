@@ -310,6 +310,23 @@ test("flow requests return replies and reject when their owner exits", async () 
     reply(requireFixture(launches[0]), true);
     assert.equal(await first, true);
 
+    const failed = supervisor.request("downloads", "media:youtubeMusicPlaylist", ["PL1", false]);
+    const failedCmd = requireFixture(launches[0]).sent.findLast(
+      (message) => message.type === "download-owner-command",
+    );
+    requireFixture(launches[0]).emit("message", {
+      type: "download-owner-response",
+      requestId: requireFixture(failedCmd).requestId,
+      error: "Playlist not found",
+      errorCode: "YOUTUBE_PLAYLIST_NOT_FOUND",
+      errorStatusCode: 404,
+    });
+    await assert.rejects(failed, {
+      message: "Playlist not found",
+      code: "YOUTUBE_PLAYLIST_NOT_FOUND",
+      statusCode: 404,
+    });
+
     requireFixture(launches[0]).emit("message", {
       type: "heartbeat",
       workers: [],
@@ -534,7 +551,7 @@ test("an idle supervisor sleeps until the next due job and catches work that com
   let inspections = 0;
   let crossDeadline = false;
   const supervisor = createBackgroundProcessSupervisor({
-    groups: ["maintenance"],
+    groups: ["worker"],
     forkProcess,
     getNextWorkAt: jobQueue.getNextWorkAt,
     findGroupsWithWork: (now) => {
@@ -570,11 +587,11 @@ test("an idle supervisor sleeps until the next due job and catches work that com
     assert.deepEqual([...launches], []);
 
     const delayed = job(Date.now() + 5000);
-    supervisor.wake("maintenance");
+    supervisor.wake("worker");
     vi.advanceTimersByTime(2000);
     assert.deepEqual([...launches], []);
     vi.advanceTimersByTime(3000);
-    assert.deepEqual(supervisor.getGroups(), ["maintenance"]);
+    assert.deepEqual(supervisor.getGroups(), ["worker"]);
     cancel(delayed);
     await retire();
 
@@ -587,9 +604,9 @@ test("an idle supervisor sleeps until the next due job and catches work that com
         ).run(dueAt, id);
       }
       crossDeadline = true;
-      supervisor.wake("maintenance");
+      supervisor.wake("worker");
       vi.advanceTimersByTime(1);
-      assert.deepEqual(supervisor.getGroups(), ["maintenance"], `${kind} work came due mid-check`);
+      assert.deepEqual(supervisor.getGroups(), ["worker"], `${kind} work came due mid-check`);
       cancel(id);
       await retire();
     }

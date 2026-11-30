@@ -31,7 +31,8 @@
 - **Flows** turn your taste into scheduled playlists that grab their own tracks and rotate on autopilot. Daily mixes build from what you play.
 - **Import** playlists from Spotify, YouTube Music, Last.fm, ListenBrainz, and M3U files.
 - **Library** managed for you, with real audio verification, automatic tagging, and read-only folder support for music you don't want touched.
-- **Listen** with synced lyrics and radio in the built-in player, from anywhere at [music.aurral.org](https://music.aurral.org), or in any Subsonic app. Already on Navidrome, Plex, or Jellyfin? Aurral writes M3U playlists and plays nice with all of them.
+- **Listen** with synced lyrics and radio in the built-in player, from any browser at [music.aurral.org](https://music.aurral.org), or in any Subsonic app. Already on Navidrome, Plex, or Jellyfin? Aurral writes M3U playlists and plays nice with all of them.
+- **Aurral Connect** gives your server its own address, like `home.aurral.dev`, so it works away from home with no router setup. Optional and paid. Your own domain or [Tailscale](https://docs.aurral.org/using/music-aurral-org/#your-server-needs-an-https-address) does the same for free. [How it works](https://docs.aurral.org/using/connect/).
 - **Friends** see what people on your server and your aurral.org friends are playing, and Blends mix your taste with theirs.
 - **Share** tracks, albums, and playlists as links, publish public playlists, or let friends play straight from your Library.
 - **Plugins** add download sources, imports, and actions when you want them.
@@ -63,7 +64,7 @@ Built on open music data from [MetaBrainz](https://metabrainz.org) ([MusicBrainz
 
 ## Sponsors
 
-<p align="center">Aurral is free, MIT licensed, and has no paywalled pro tier. <a href="https://github.com/sponsors/lklynet/">Sponsors</a> and <a href="https://buymeacoffee.com/lkly">coffees</a> pay for AurralBrainz, the hosted metadata server, and keep it that way.</p>
+<p align="center">Aurral is free and MIT licensed. Aurral Connect is an optional paid add-on. <a href="https://github.com/sponsors/lklynet/">Sponsors</a> and <a href="https://buymeacoffee.com/lkly">coffees</a> pay for AurralBrainz, the hosted metadata server, and keep it that way.</p>
 
 <p align="center">
   <a href="https://github.com/bmikaili"><img src="https://github.com/bmikaili.png?size=120" width="60" alt="@bmikaili" /></a>

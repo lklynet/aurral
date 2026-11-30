@@ -173,7 +173,7 @@ async function openConnectedTunnel(slug: string, sub = instanceId) {
   });
 }
 
-test("offline server returns 503 with CORS header and root HTML redirects to music.aurral.org", async () => {
+test("offline server returns 503 with CORS header and root HTML redirects to music.aurral.org with the address", async () => {
   const offline = await rawHttp(relayPort, {
     path: "/api/health/bootstrap",
     host: "lee-home.aurral.dev",
@@ -192,7 +192,21 @@ test("offline server returns 503 with CORS header and root HTML redirects to mus
     headers: { accept: "text/html,application/xhtml+xml" },
   });
   assert.equal(rootRedirect.status, 302);
-  assert.equal(rootRedirect.headers.location, "https://music.aurral.org");
+  assert.equal(
+    rootRedirect.headers.location,
+    "https://music.aurral.org/#https://lee-home.aurral.dev",
+  );
+
+  const listenerRedirect = await rawHttp(listener.port, {
+    path: "/",
+    host: "lee-home.aurral.dev",
+    headers: { accept: "text/html,application/xhtml+xml" },
+  });
+  assert.equal(listenerRedirect.status, 302);
+  assert.equal(
+    listenerRedirect.headers.location,
+    "https://music.aurral.org/#https://lee-home.aurral.dev",
+  );
 });
 
 test("Connect listener enforces never-local auth, exchanges Ed25519 assertions once, and serves API, WS, Subsonic, and shares", async () => {

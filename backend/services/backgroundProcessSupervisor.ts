@@ -1,7 +1,7 @@
 import { fork, type ChildProcess, type ForkOptions } from "node:child_process";
-import { fileURLToPath } from "node:url";
 import v8 from "node:v8";
-import { WORKER_GROUPS } from "./jobs/groups.ts";
+import { WORKER_GROUP, WORKER_GROUPS } from "./jobs/groups.ts";
+import { resolveRuntimeEntry } from "./runtimeEntry.ts";
 import type { getWorkerStatuses } from "./jobs/worker.ts";
 import type { LogEntry } from "./logger.ts";
 import type { DownloadOwnerStatus } from "./downloadJobs/downloadOwnerClient.ts";
@@ -42,7 +42,14 @@ export type WorkerMessage =
       timeoutMs: number;
     }
   | { type: "download-owner-response"; requestId: number; result?: unknown; error?: undefined }
-  | { type: "download-owner-response"; requestId: number; error: string; result?: undefined };
+  | {
+      type: "download-owner-response";
+      requestId: number;
+      error: string;
+      errorCode?: string | number;
+      errorStatusCode?: number;
+      result?: undefined;
+    };
 
 type ActiveJob = { queue: string; jobId: number; startedAt: number; payload: string | null };
 type PendingRequest = {
@@ -54,7 +61,7 @@ type PendingRequest = {
   message: { type: "download-owner-command"; requestId: number; method: string; args: unknown[] };
 };
 
-const ENTRY = fileURLToPath(new URL("./backgroundWorkerProcess.ts", import.meta.url));
+const ENTRY = resolveRuntimeEntry(import.meta.url, "./backgroundWorkerProcess.ts");
 const RESTART_BASE_MS = 1000;
 const RESTART_MAX_MS = 30000;
 const UNRESPONSIVE_MS = 120000;
@@ -240,8 +247,15 @@ export function createBackgroundProcessSupervisor({
         if (pending && pending.group === group) {
           pendingRequests.delete(message.requestId);
           clearTimeout(pending.timer);
-          if (message.error) pending.reject(new Error(message.error));
-          else pending.resolve(message.result);
+          if (message.error) {
+            const error = Object.assign(new Error(message.error), {
+              ...(message.errorCode !== undefined && { code: message.errorCode }),
+              ...(message.errorStatusCode !== undefined && { statusCode: message.errorStatusCode }),
+            });
+            pending.reject(error);
+          } else {
+            pending.resolve(message.result);
+          }
         }
         return;
       }
@@ -502,7 +516,10 @@ export function createBackgroundProcessSupervisor({
     stop,
     getGroups: () => [...children.keys()],
     getWorkerStatuses: () => [...workerStatuses.values()].flat(),
-    getDownloadOwnerStatus: () => downloadOwnerStatuses.get("downloads") || null,
+    getDownloadOwnerStatus: () =>
+      downloadOwnerStatuses.get(WORKER_GROUP) ||
+      downloadOwnerStatuses.values().next().value ||
+      null,
     request,
     wake,
   };

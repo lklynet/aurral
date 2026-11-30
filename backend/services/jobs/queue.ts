@@ -181,9 +181,12 @@ const statements = {
   readyCount: db.prepare<[string, number], { count: number }>(
     "SELECT COUNT(*) AS count FROM jobs WHERE queue = ? AND state = 'pending' AND run_at <= ?",
   ),
+  // Two SELECTs, not one with OR: each half reads its own partial index
+  // (jobs_ready, jobs_leases). With OR, SQLite reads every row of jobs.
   queuesWithWork: db.prepare<{ now: number }, Pick<JobRow, "queue">>(`
-    SELECT DISTINCT queue FROM jobs
-    WHERE (state = 'pending' AND run_at <= @now) OR (state = 'running' AND lease_until <= @now)
+    SELECT queue FROM jobs WHERE state = 'pending' AND run_at <= @now
+    UNION
+    SELECT queue FROM jobs WHERE state = 'running' AND lease_until <= @now
   `),
   nextDue: db.prepare<{ queue: string; now: number }, { due: number | null }>(`
     SELECT MIN(due) AS due FROM (

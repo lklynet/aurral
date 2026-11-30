@@ -111,6 +111,7 @@ const resolveAlbumKey = (input: PlayEventInput) => {
 const trackTagsSchema = v.looseObject({
   tags: v.optional(
     v.looseObject({
+      mbArtistId: v.optional(v.unknown()),
       musicbrainz_artistid: v.optional(v.unknown()),
       artists: v.optional(v.unknown()),
     }),
@@ -131,7 +132,7 @@ const libraryListenIds = (albumKey: string | null, title: string) => {
   const [track] = matches;
   if (!track || matches.length > 1) return {};
   const tags = dbHelpers.readJSON(trackTagsSchema, track.metadata_json, "library track tags")?.tags;
-  const artistMbids = tagMbids(tags?.musicbrainz_artistid);
+  const artistMbids = tagMbids(tags?.mbArtistId ?? tags?.musicbrainz_artistid);
   const names = artistNames(tags?.artists);
   return {
     albumMbid: track.release_group_mbid,
@@ -305,15 +306,16 @@ export const sendNowPlaying = (
     trackMbid: text(input.trackMbid, 100) || null,
     ...(connections.length > 0 && libraryListenIds(resolveAlbumKey(input), title)),
   } satisfies ListenbrainzSubmitEvent;
-  setLocalNowPlaying(userId, {
+  const track = {
     title,
     artist,
     album: listen.album,
+    albumMbid: listen.albumMbid,
     durationMs: listen.durationMs,
-    entry,
-  });
+  };
+  setLocalNowPlaying(userId, { ...track, entry });
   return Promise.all([
-    shareNowPlaying(userId, { title, artist, album: listen.album, durationMs: listen.durationMs }),
+    shareNowPlaying(userId, track),
     ...connections.map((connection) =>
       sendListen(connection, listen).catch((error: unknown) => {
         logger.info("scrobbling", `${connection.provider} did not take now playing`, {
@@ -326,10 +328,17 @@ export const sendNowPlaying = (
 
 export const showScrobbleAsNowPlaying = (
   userId: number,
-  { title, artist, album, durationMs, playedAt }: NonNullable<ReturnType<typeof recordPlayEvent>>,
+  {
+    title,
+    artist,
+    album,
+    albumMbid,
+    durationMs,
+    playedAt,
+  }: NonNullable<ReturnType<typeof recordPlayEvent>>,
   entry: QueueEntry | null,
 ) => {
-  const track = { title, artist, album, durationMs };
+  const track = { title, artist, album, albumMbid, durationMs };
   if (setNowPlayingFromScrobble(userId, { ...track, playedAt, entry })) {
     void shareNowPlaying(userId, track);
   }

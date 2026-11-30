@@ -3,6 +3,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { parseResponse, type InferResponseType } from "hono/client";
 import { ConfirmModal } from "../../../components/ConfirmModal";
 import { DotLoader } from "../../../components/DotLoader";
+import { AlertCircle, ExternalLink } from "../../../components/icons";
 import PillToggle from "../../../components/PillToggle";
 import { useToast } from "../../../contexts/ToastContext";
 import { queryKeys } from "../../../queryClient.ts";
@@ -11,7 +12,7 @@ import { pluginsClient } from "../../../utils/api/clients/plugins.ts";
 import { formatRelativeTime } from "../../../utils/dateTime.ts";
 import { copyText } from "../../../utils/shareLink.ts";
 import { SettingsCommitInput, SettingsInput, SettingsTextarea } from "../components/SettingsField";
-import { useSettingsRoute } from "../../../navigation/settingsRoute.tsx";
+import { SettingsLink, useSettingsRoute } from "../../../navigation/settingsRoute.tsx";
 import {
   SettingsActions,
   SettingsAdvancedGroup,
@@ -19,12 +20,11 @@ import {
   SettingsNote,
   SettingsPage,
   SettingsRow,
-  SettingsServiceRow,
   useSettingsItem,
   type ServiceStatus,
 } from "../SettingsLayout";
 import { readApiError } from "../../../utils/api/errors.ts";
-import { OFFICIAL_PLUGINS_URL } from "../../../../../lib/officialPlugins.ts";
+import { COMMUNITY_PLUGINS_URL } from "../../../../../lib/officialPlugins.ts";
 
 type PluginList = InferResponseType<typeof pluginsClient.$get, 200>;
 type Plugin = PluginList["plugins"][number];
@@ -36,6 +36,7 @@ type Patch = {
   capabilities?: Record<string, boolean>;
 };
 type Inspected = InferResponseType<(typeof pluginsClient.install.inspect)["$post"], 200>;
+type CatalogEntry = InferResponseType<typeof pluginsClient.catalog.$get, 200>["plugins"][number];
 
 const errorText = (error: unknown, fallback: string) => {
   const failure = readApiError(error);
@@ -50,12 +51,18 @@ export function usePlugins(enabled = true) {
   });
 }
 
+export function usePluginsHaveUpdates({ enabled = true }: { enabled?: boolean } = {}) {
+  const query = usePlugins(enabled);
+  return Boolean(query.data?.plugins.some((plugin) => Boolean(plugin.update)));
+}
+
 function useRefreshPlugins() {
   const queryClient = useQueryClient();
   return () =>
     Promise.all([
       queryClient.invalidateQueries({ queryKey: queryKeys.plugins }),
       queryClient.invalidateQueries({ queryKey: ["plugins"] }),
+      queryClient.invalidateQueries({ queryKey: ["inbox"] }),
     ]);
 }
 
@@ -358,6 +365,18 @@ function PluginDetail({ plugin }: { plugin: Plugin }) {
   );
 }
 
+function summarizeCapabilities(capabilities: CatalogEntry["capabilities"]) {
+  const labels = new Set<string>();
+  for (const capability of capabilities) {
+    labels.add(
+      capability.kind === "Download source"
+        ? `Download source: ${capability.label}`
+        : capability.kind,
+    );
+  }
+  return [...labels].join(", ");
+}
+
 function InstallGroup({ list }: { list: PluginList }) {
   const refresh = useRefreshPlugins();
   const { showSuccess } = useToast();
@@ -396,13 +415,15 @@ function InstallGroup({ list }: { list: PluginList }) {
         {checked.plugins.map((found) => {
           const { manifest } = found;
           const busy = install.isPending && install.variables.id === manifest.id;
+          const upToDate =
+            installed.includes(manifest.id) || found.installedVersion === manifest.version;
           return (
             <SettingsRow
               key={manifest.id}
               label={`${manifest.name} ${manifest.version}`}
               help={<CapabilityList plugin={found} />}
             >
-              {installed.includes(manifest.id) ? (
+              {upToDate ? (
                 <span className="settings-row__value">Installed</span>
               ) : (
                 <button
@@ -451,19 +472,16 @@ function InstallGroup({ list }: { list: PluginList }) {
       title="Install from a link"
       note={
         <>
-          Paste a link to a plugin&apos;s GitHub repo, or{" "}
-          <button
-            type="button"
+          Third-party plugins run on your server. Install only from authors you trust, or{" "}
+          <a
             className="settings-link"
-            disabled={inspect.isPending}
-            onClick={() => {
-              setUrl(OFFICIAL_PLUGINS_URL);
-              inspect.mutate(OFFICIAL_PLUGINS_URL);
-            }}
+            href={COMMUNITY_PLUGINS_URL}
+            target="_blank"
+            rel="noreferrer"
           >
-            use the official plugins
-          </button>
-          . You can also put its folder in <code className="settings-code">{list.folder}</code>.
+            browse community plugins
+          </a>
+          . You can also put a folder in <code className="settings-code">{list.folder}</code>.
         </>
       }
     >
@@ -482,7 +500,7 @@ function InstallGroup({ list }: { list: PluginList }) {
           <SettingsInput
             id="plugin-install-url"
             type="url"
-            placeholder="https://github.com/you/aurral-plugins"
+            placeholder="https://github.com/owner/aurral-plugin"
             autoComplete="off"
             spellCheck={false}
             value={url}
@@ -490,7 +508,7 @@ function InstallGroup({ list }: { list: PluginList }) {
           />
           <button
             type="submit"
-            className="btn btn-secondary btn-sm"
+            className="btn btn-primary btn-sm"
             disabled={inspect.isPending || !url.trim()}
           >
             {inspect.isPending ? <DotLoader size="xs" label={null} /> : null}
@@ -627,7 +645,7 @@ function SafeModeGroup({ list }: { list: PluginList }) {
   );
 }
 
-function InstalledGroup({ list }: { list: PluginList }) {
+function InstalledGrid({ list }: { list: PluginList }) {
   const refresh = useRefreshPlugins();
   const { showSuccess, showError } = useToast();
   const pending = list.plugins.filter((plugin) => plugin.update).length;
@@ -640,37 +658,202 @@ function InstalledGroup({ list }: { list: PluginList }) {
     onError: (error) => showError(errorText(error, "Couldn't update the plugins")),
     onSettled: refresh,
   });
+  const updateOne = useMutation({
+    mutationFn: (id: string) => parseResponse(pluginsClient[":id"].update.$post({ param: { id } })),
+    onSuccess: ({ installed: [updated] }) =>
+      showSuccess(updated ? `Updated ${updated.id} to ${updated.version}` : "Updated"),
+    onError: (error) => showError(errorText(error, "Couldn't update the plugin")),
+    onSettled: refresh,
+  });
+  const checkedNote =
+    list.updatesCheckedAt && list.plugins.some((plugin) => plugin.sourceUrl)
+      ? `Checked ${formatRelativeTime(new Date(list.updatesCheckedAt))}`
+      : null;
+
   return (
     <SettingsGroup
       title="Installed"
-      note={
-        list.updatesCheckedAt && list.plugins.some((plugin) => plugin.sourceUrl)
-          ? `Checked for updates ${formatRelativeTime(new Date(list.updatesCheckedAt))}.`
-          : undefined
-      }
+      bare
       actions={
-        pending ? (
-          <button
-            type="button"
-            className="btn btn-secondary btn-sm"
-            onClick={() => updateAll.mutate()}
-            disabled={updateAll.isPending}
-          >
-            {updateAll.isPending ? <DotLoader size="xs" label={null} /> : null}
-            Update {pending}
-          </button>
-        ) : null
+        <>
+          {checkedNote ? <span className="plugins-group-meta">{checkedNote}</span> : null}
+          {pending ? (
+            <button
+              type="button"
+              className="btn btn-secondary btn-sm plugins-btn-warn"
+              onClick={() => updateAll.mutate()}
+              disabled={updateAll.isPending || updateOne.isPending}
+            >
+              {updateAll.isPending ? <DotLoader size="xs" label={null} /> : null}
+              Update {pending}
+            </button>
+          ) : null}
+        </>
       }
     >
-      {list.plugins.map((plugin) => (
-        <SettingsServiceRow
-          key={plugin.id}
-          to={`plugins/${plugin.id}`}
-          name={plugin.manifest?.name ?? plugin.id}
-          detail={plugin.update ? <UpdateLine update={plugin.update} /> : null}
-          status={pluginStatus(plugin)}
-        />
-      ))}
+      <div className="plugins-grid plugins-grid--installed">
+        {list.plugins.map((plugin) => {
+          const status = pluginStatus(plugin);
+          const tone = status.tone ?? "on";
+          const busy = updateOne.isPending && updateOne.variables === plugin.id;
+          return (
+            <article key={plugin.id} className="plugin-tile">
+              <div className="plugin-tile__top">
+                <span className="plugin-tile__name">
+                  <span
+                    className={`plugin-status-dot${
+                      tone === "muted"
+                        ? " plugin-status-dot--muted"
+                        : tone === "error"
+                          ? " plugin-status-dot--error"
+                          : ""
+                    }`}
+                    aria-hidden="true"
+                  />
+                  <span className="plugin-tile__name-text">
+                    {plugin.manifest?.name ?? plugin.id}
+                  </span>
+                </span>
+                {plugin.manifest?.version ? (
+                  <span className="plugin-tile__version">{plugin.manifest.version}</span>
+                ) : null}
+              </div>
+              <p className={`plugin-tile__desc${plugin.error ? " plugin-tile__desc--error" : ""}`}>
+                {plugin.manifest?.description ?? plugin.error ?? "No description."}
+              </p>
+              {plugin.update ? (
+                <p className="plugin-tile__update">
+                  <UpdateLine update={plugin.update} />
+                </p>
+              ) : null}
+              <div className="plugin-tile__foot">
+                {plugin.update ? (
+                  <button
+                    type="button"
+                    className="btn btn-secondary btn-sm plugins-btn-warn"
+                    onClick={() => updateOne.mutate(plugin.id)}
+                    disabled={updateOne.isPending || updateAll.isPending}
+                  >
+                    {busy ? <DotLoader size="xs" label={null} /> : null}
+                    Update
+                  </button>
+                ) : (
+                  <span
+                    className={`plugin-tile__status${
+                      tone === "muted"
+                        ? " plugin-tile__status--muted"
+                        : tone === "error"
+                          ? " plugin-tile__status--error"
+                          : ""
+                    }`}
+                  >
+                    {status.label}
+                  </span>
+                )}
+                <SettingsLink to={`plugins/${plugin.id}`} className="btn btn-secondary btn-sm">
+                  Settings
+                </SettingsLink>
+              </div>
+            </article>
+          );
+        })}
+      </div>
+    </SettingsGroup>
+  );
+}
+
+function AvailableGrid({ installedIds }: { installedIds: Set<string> }) {
+  const refresh = useRefreshPlugins();
+  const { showSuccess, showError } = useToast();
+  const catalog = useQuery({
+    queryKey: queryKeys.pluginCatalog,
+    queryFn: ({ signal }) => parseResponse(pluginsClient.catalog.$get({}, { init: { signal } })),
+    staleTime: 10 * 60_000,
+  });
+  const install = useMutation({
+    mutationFn: (id: string) =>
+      parseResponse(pluginsClient.catalog.install.$post({ json: { id } })),
+    onSuccess: async ({ installed: [done] }) => {
+      if (done) showSuccess(`Installed ${done.id} ${done.version}. Turn it on to use it.`);
+      await refresh();
+    },
+    onError: (error) => showError(errorText(error, "Couldn't install the plugin")),
+  });
+
+  if (catalog.isPending) {
+    return (
+      <SettingsGroup
+        title="Available"
+        bare
+        actions={<span className="plugins-group-meta">Official plugins</span>}
+      >
+        <div className="plugins-grid plugins-grid--catalog" aria-busy="true">
+          <div className="plugin-tile plugin-tile--placeholder" />
+          <div className="plugin-tile plugin-tile--placeholder" />
+        </div>
+      </SettingsGroup>
+    );
+  }
+
+  if (catalog.isError) {
+    return (
+      <SettingsGroup
+        title="Available"
+        bare
+        actions={<span className="plugins-group-meta">Official plugins</span>}
+      >
+        <div className="plugins-catalog-notice" role="alert">
+          <AlertCircle aria-hidden="true" />
+          <span>Couldn&apos;t load official plugins.</span>
+          <button type="button" className="settings-link" onClick={() => void catalog.refetch()}>
+            Try again
+          </button>
+        </div>
+      </SettingsGroup>
+    );
+  }
+
+  const available = catalog.data.plugins.filter((entry) => !installedIds.has(entry.manifest.id));
+  if (!available.length) return null;
+
+  return (
+    <SettingsGroup
+      title="Available"
+      bare
+      actions={<span className="plugins-group-meta">Official plugins</span>}
+    >
+      <div className="plugins-grid plugins-grid--catalog">
+        {available.map((entry) => {
+          const { manifest } = entry;
+          const busy = install.isPending && install.variables === manifest.id;
+          const summary = summarizeCapabilities(entry.capabilities);
+          return (
+            <article key={manifest.id} className="plugin-tile">
+              <div className="plugin-tile__top">
+                <span className="plugin-tile__name">
+                  <span className="plugin-tile__name-text">{manifest.name}</span>
+                </span>
+                <span className="plugin-tile__version">{manifest.version}</span>
+              </div>
+              {manifest.description ? (
+                <p className="plugin-tile__desc">{manifest.description}</p>
+              ) : null}
+              <div className="plugin-tile__foot">
+                <span className="plugin-tile__cap">{summary || manifest.uses.join(", ")}</span>
+                <button
+                  type="button"
+                  className="btn btn-primary btn-sm"
+                  onClick={() => install.mutate(manifest.id)}
+                  disabled={install.isPending}
+                >
+                  {busy ? <DotLoader size="xs" label={null} /> : null}
+                  Install
+                </button>
+              </div>
+            </article>
+          );
+        })}
+      </div>
     </SettingsGroup>
   );
 }
@@ -679,16 +862,36 @@ export function PluginsSection() {
   const item = useSettingsItem();
   const plugins = usePlugins();
   const list = plugins.data;
+  const [linkOpen, setLinkOpen] = useState(false);
   const active = item ? list?.plugins.find((plugin) => plugin.id === item) : undefined;
 
   if (active) return <PluginDetail key={active.id} plugin={active} />;
 
+  const installedIds = new Set((list?.plugins ?? []).map((plugin) => plugin.id));
+
   return (
     <SettingsPage
-      title={
-        <>
-          Plugins <span className="settings-beta">Beta</span>
-        </>
+      title="Plugins"
+      actions={
+        <div className="plugins-bar-actions">
+          <button
+            type="button"
+            className="btn btn-secondary btn-sm"
+            aria-expanded={linkOpen}
+            onClick={() => setLinkOpen((open) => !open)}
+          >
+            Install from link
+          </button>
+          <a
+            className="btn btn-ghost btn-sm plugins-bar-actions__community"
+            href={COMMUNITY_PLUGINS_URL}
+            target="_blank"
+            rel="noreferrer"
+          >
+            Community
+            <ExternalLink aria-hidden="true" />
+          </a>
+        </div>
       }
     >
       {plugins.isError ? (
@@ -701,8 +904,9 @@ export function PluginsSection() {
           {list.safeMode ? (
             <SettingsNote tone="warning">Safe mode is on. No plugin runs.</SettingsNote>
           ) : null}
-          {list.plugins.length ? <InstalledGroup list={list} /> : null}
-          <InstallGroup list={list} />
+          {linkOpen ? <InstallGroup list={list} /> : null}
+          {list.plugins.length ? <InstalledGrid list={list} /> : null}
+          <AvailableGrid installedIds={installedIds} />
           <AgentGroup />
           <SafeModeGroup list={list} />
         </>

@@ -28,6 +28,7 @@ const [
   { scanMusicRoot },
   {
     clearLibraryArtwork,
+    getLibraryArtwork,
     getLibraryArtworkVersions,
     pruneLibraryArtwork,
     resolveChangedAlbumCovers,
@@ -49,12 +50,14 @@ const [
 
 const root = path.join(isolatedState.baseDir, "music");
 await mkdir(root);
-const solid = (background: "red" | "blue") =>
-  sharp({ create: { width: 16, height: 16, channels: 3, background } })
+const solid = (background: "red" | "blue", size = 16) =>
+  sharp({ create: { width: size, height: size, channels: 3, background } })
     .png()
     .toBuffer();
 const image = await solid("red");
 const blue = await solid("blue");
+const largeRed = await solid("red", 512);
+const largeBlue = await solid("blue", 512);
 const artist = libraryStore.upsertLibraryArtist({
   identityKey: "artwork-artist",
   name: "Artwork Artist",
@@ -180,13 +183,17 @@ async function requestCover(
     token = session?.token,
     headers = {},
     kind = "albums",
+    query: extraQuery = {},
   }: {
     token?: string | null;
-    headers?: { authorization?: string };
+    headers?: Record<string, string>;
     kind?: "albums" | "artists";
+    query?: Record<string, string>;
   } = {},
 ) {
-  const query = token ? `?token=${encodeURIComponent(token)}` : "";
+  const params = new URLSearchParams(extraQuery);
+  if (token) params.set("token", token);
+  const query = params.size ? `?${params}` : "";
   const response = await realFetch(`${baseUrl}/api/library/${kind}/${albumId}/cover${query}`, {
     headers,
   });
@@ -194,6 +201,7 @@ async function requestCover(
     status: response.status,
     contentType: response.headers.get("content-type"),
     cacheControl: response.headers.get("cache-control"),
+    etag: response.headers.get("etag"),
     body: Buffer.from(await response.arrayBuffer()),
   };
 }
@@ -704,5 +712,219 @@ describe("with sign-in required", () => {
     db.prepare("DELETE FROM library_albums WHERE id = ?").run(album.id);
     await pruneLibraryArtwork();
     await assert.rejects(access(folder));
+  });
+
+  test("Library album, artist, and custom covers serve cached thumbnails at the requested width and clean them up when art changes", async () => {
+    const thumbArtist = libraryStore.upsertLibraryArtist({
+      identityKey: "thumb-artist",
+      name: "Thumb Artist",
+    });
+    const album = await albumFixture("thumb-album", [largeRed], { artistId: thumbArtist.id });
+    const version = requireFixture(
+      getLibraryArtworkVersions("album", [album.id]).get(String(album.id)),
+    );
+
+    const small = await requestCover(album.id, { query: { v: version, w: "128" } });
+    assert.equal(small.status, 200);
+    assert.equal(small.contentType, "image/webp");
+    assert.equal(small.cacheControl, "private, max-age=31536000, immutable");
+    assert.equal((await sharp(small.body).metadata()).width, 128);
+
+    const folder = path.join(isolatedState.dataDir, "library-artwork", `album-${album.id}`);
+    const thumbFile = path.join(folder, `${version}-w128.webp`);
+    await access(thumbFile);
+
+    const revalidated = await requestCover(album.id, {
+      query: { v: version, w: "128" },
+      headers: { "if-none-match": requireFixture(small.etag), "cache-control": "max-age=0" },
+    });
+    assert.equal(revalidated.status, 304);
+
+    const medium = await requestCover(album.id, { query: { v: version, w: "200" } });
+    assert.equal(medium.status, 200);
+    assert.equal((await sharp(medium.body).metadata()).width, 256);
+
+    const full = await requestCover(album.id, { query: { v: version } });
+    assert.equal(full.status, 200);
+    assert.equal((await sharp(full.body).metadata()).width, 512);
+
+    const artistThumb = await requestCover(thumbArtist.id, {
+      kind: "artists",
+      query: { w: "128" },
+    });
+    assert.equal(artistThumb.status, 200);
+    assert.equal((await sharp(artistThumb.body).metadata()).width, 128);
+
+    await replaceFirstFile(album, largeBlue);
+    const nextVersion = requireFixture(
+      getLibraryArtworkVersions("album", [album.id]).get(String(album.id)),
+    );
+    assert.notEqual(nextVersion, version);
+    const updated = await requestCover(album.id, { query: { v: nextVersion, w: "128" } });
+    assert.equal(updated.status, 200);
+    assert.equal((await sharp(updated.body).metadata()).width, 128);
+    assert.equal(await isBlue(updated.body), true);
+    const files = await fs.readdir(folder);
+    assert.equal(
+      files.some((name) => name.startsWith(`${version}`)),
+      false,
+    );
+
+    const tiny = await albumFixture("tiny-album", [image], { artistId: thumbArtist.id });
+    const tinyThumb = await requestCover(tiny.id, { query: { w: "128" } });
+    assert.equal(tinyThumb.status, 200);
+    assert.equal((await sharp(tinyThumb.body).metadata()).width, 16);
+    const tinyFiles = await fs.readdir(
+      path.join(isolatedState.dataDir, "library-artwork", `album-${tiny.id}`),
+    );
+    assert.equal(
+      tinyFiles.some((name) => name.includes("-w128")),
+      false,
+    );
+
+    const custom = await saveCustomArtworkUpload("album", album.id, largeRed, "image/png");
+    const customThumb = await realFetch(
+      `${baseUrl}/api/library/artwork/album/${album.id}?v=${custom.updatedAt}&w=128&token=${encodeURIComponent(requireFixture(session).token)}`,
+    );
+    assert.equal(customThumb.status, 200);
+    assert.equal(customThumb.headers.get("content-type"), "image/webp");
+    assert.equal((await sharp(Buffer.from(await customThumb.arrayBuffer())).metadata()).width, 128);
+    await removeCustomArtwork("album", album.id);
+  });
+
+  test("concurrent cold album cover loads are bounded instead of running all at once", async (t) => {
+    const albums = await Promise.all(
+      [1, 2, 3, 4].map(async (index) => {
+        const album = await albumFixture(`queued-${index}`, [null]);
+        await writeFile(path.join(album.folder, "cover.png"), image);
+        return album;
+      }),
+    );
+
+    let active = 0;
+    let started = 0;
+    let maxActive = 0;
+    const releases: (() => void)[] = [];
+    const waiters: (() => void)[] = [];
+    const waitForStarts = async (count: number) => {
+      while (started < count) {
+        await new Promise<void>((resolve) => waiters.push(resolve));
+      }
+    };
+    const realReadFile = fs.readFile.bind(fs);
+    vi.spyOn(fs, "readFile").mockImplementation(((...args: Parameters<typeof fs.readFile>) => {
+      if (!String(args[0]).endsWith("cover.png")) return realReadFile(...args);
+      active += 1;
+      started += 1;
+      maxActive = Math.max(maxActive, active);
+      return new Promise<void>((resolve) => {
+        releases.push(resolve);
+        waiters.splice(0).forEach((wake) => wake());
+      }).then(() => {
+        active -= 1;
+        return realReadFile(...args);
+      });
+    }) as typeof fs.readFile);
+    t.onTestFinished(() => {
+      vi.restoreAllMocks();
+    });
+
+    const requests = albums.map((album) => getLibraryArtwork("album", String(album.id)));
+    await waitForStarts(2);
+    for (const album of albums) {
+      await fs.realpath(album.folder);
+      await fs.readdir(album.folder);
+      await fs.stat(path.join(album.folder, "cover.png"));
+    }
+    assert.equal(active, 2);
+    assert.equal(maxActive, 2);
+    for (let next = 3; next <= albums.length; next += 1) {
+      requireFixture(releases.shift())();
+      await waitForStarts(next);
+    }
+    while (releases.length > 0) requireFixture(releases.shift())();
+    for (const artwork of await Promise.all(requests)) {
+      assert.ok(artwork);
+    }
+    assert.equal(maxActive, 2);
+
+    const pendingRemote: (() => void)[] = [];
+    const remoteWaiters: (() => void)[] = [];
+    vi.stubGlobal(
+      "fetch",
+      () =>
+        new Promise<Response>((resolve) => {
+          pendingRemote.push(() =>
+            resolve(
+              new Response(new Uint8Array(blue), { headers: { "content-type": "image/png" } }),
+            ),
+          );
+          remoteWaiters.splice(0).forEach((wake) => wake());
+        }),
+    );
+    t.onTestFinished(() => {
+      vi.unstubAllGlobals();
+    });
+    const remoteAlbums = await Promise.all(
+      [1, 2].map((index) =>
+        albumFixture(`remote-slow-${index}`, [null], {
+          metadata: { images: [{ remoteUrl: `https://images.example/slow-${index}.png` }] },
+        }),
+      ),
+    );
+    const localAlbum = await albumFixture("local-fast", [image]);
+    const remoteRequests = remoteAlbums.map((album) =>
+      getLibraryArtwork("album", String(album.id)),
+    );
+    while (pendingRemote.length < 2) {
+      await new Promise<void>((resolve) => remoteWaiters.push(resolve));
+    }
+    assert.ok(await getLibraryArtwork("album", String(localAlbum.id)));
+    for (const finish of pendingRemote) finish();
+    for (const artwork of await Promise.all(remoteRequests)) {
+      assert.ok(artwork);
+    }
+  });
+
+  test("an in-flight thumbnail resize does not overwrite a reset album cover with stale art", async (t) => {
+    const album = await albumFixture("reset-thumb", [null]);
+    const folderCover = path.join(album.folder, "cover.png");
+    await writeFile(folderCover, largeRed);
+    assert.equal((await requestCover(album.id)).status, 200);
+    const version = requireFixture(
+      getLibraryArtworkVersions("album", [album.id]).get(String(album.id)),
+    );
+
+    const realWriteFile = fs.writeFile.bind(fs);
+    const releaseThumbWrite: (() => void)[] = [];
+    let paused = false;
+    let thumbWriteStarted: (() => void) | null = null;
+    const thumbWriteReady = new Promise<void>((resolve) => {
+      thumbWriteStarted = resolve;
+    });
+    vi.spyOn(fs, "writeFile").mockImplementation(((...args: Parameters<typeof fs.writeFile>) => {
+      if (paused || !String(args[0]).includes(`${version}-w128.webp.`))
+        return realWriteFile(...args);
+      paused = true;
+      thumbWriteStarted?.();
+      return new Promise<void>((resolve) => {
+        releaseThumbWrite.push(resolve);
+      }).then(() => realWriteFile(...args));
+    }) as typeof fs.writeFile);
+    t.onTestFinished(() => {
+      vi.restoreAllMocks();
+    });
+
+    const staleThumb = requestCover(album.id, { query: { w: "128" } });
+    await thumbWriteReady;
+    await writeFile(folderCover, largeBlue);
+    await syncAlbumFolderCovers(album.id);
+    requireFixture(releaseThumbWrite.shift())();
+    assert.equal((await staleThumb).status, 200);
+
+    const freshThumb = await requestCover(album.id, { query: { w: "128" } });
+    assert.equal(freshThumb.status, 200);
+    assert.equal((await sharp(freshThumb.body).metadata()).width, 128);
+    assert.equal(await isBlue(freshThumb.body), true);
   });
 });

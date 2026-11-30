@@ -24,6 +24,7 @@ export const nowPlayingSchema = v.object({
   title: text,
   artist: text,
   album: v.nullish(text),
+  albumMbid: mbid,
   durationMs: v.nullish(v.pipe(v.number(), v.integer(), v.minValue(1))),
 });
 
@@ -54,7 +55,7 @@ export const sharedTopPlaysSchema = v.object({
 export const setNowPlaying = (
   db: D1Database,
   linkId: string,
-  { title, artist, album, durationMs }: v.InferOutput<typeof nowPlayingSchema>,
+  { title, artist, album, albumMbid, durationMs }: v.InferOutput<typeof nowPlayingSchema>,
   now = Date.now(),
 ) =>
   db
@@ -66,7 +67,7 @@ export const setNowPlaying = (
     )
     .bind(
       linkId,
-      JSON.stringify({ title, artist, album: album ?? null }),
+      JSON.stringify({ title, artist, album: album ?? null, ...(albumMbid && { albumMbid }) }),
       now,
       now + Math.min(durationMs ?? DEFAULT_TRACK_MS, MAX_TRACK_MS),
     )
@@ -111,6 +112,7 @@ const storedNowPlaying = v.object({
   title: v.string(),
   artist: v.string(),
   album: v.nullable(v.string()),
+  albumMbid: v.optional(v.string()),
 });
 
 const stored = <Schema extends v.GenericSchema>(schema: Schema, json: string | null) => {

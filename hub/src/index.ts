@@ -6,12 +6,17 @@ import * as v from "valibot";
 import { authFor, socialProviders } from "./auth.ts";
 import {
   CONNECT_CLIENTS,
+  applyPolarSubscriptionEvent,
   connectJwks,
   createConnectAuthCode,
   disableConnectServer,
   discoverConnectServers,
   exchangeConnectAuthCode,
   getConnectAccountSummary,
+  getConnectBillingSummary,
+  getOwnedConnectServer,
+  getOwnedConnectServers,
+  hasManagedPolarSubscription,
   isAllowedRedirectUri,
   issueConnectAssertion,
   issueTunnelTicket,
@@ -61,23 +66,56 @@ import {
   connectAuthorizePage,
   connectErrorPage,
   deletePage,
+  disableConnectServerPage,
+  emailSentPage,
+  emailSignedInPage,
+  emailVerifyPage,
   handlePage,
   linkCodePage,
   linkConfirmPage,
   signInPage,
   STYLE,
   unlinkPage,
+  type AccountBillingError,
+  type SignInError,
 } from "./pages.ts";
+import {
+  isEmailSignInConfigured,
+  isSyntheticIdentityEmail,
+  normalizeSignInEmail,
+  type EmailBinding,
+} from "./email.ts";
+import {
+  allowedPolarProductIds,
+  createPolarCheckout,
+  createPolarCustomerPortal,
+  decodePolarWebhookSecret,
+  isPolarBillingConfigured,
+  isPolarPortalConfigured,
+  parsePolarWebhookEvent,
+  polarConfig,
+  verifyPolarWebhookSignature,
+  type PolarBillingPlan,
+} from "./polar.ts";
 
 export type Bindings = {
   DB: D1Database;
   LINK_LIMITER: RateLimit;
+  EMAIL_LIMITER?: RateLimit;
   HUB_ORIGIN: string;
   APP_ORIGIN?: string;
   CONNECT_DOMAIN?: string;
   CONNECT_RELAY_URL?: string;
   CONNECT_SIGNING_KEY?: string;
   CONNECT_RELAY_SECRET?: string;
+  POLAR_API_ORIGIN?: string;
+  POLAR_ACCESS_TOKEN?: string;
+  POLAR_WEBHOOK_SECRET?: string;
+  POLAR_PRODUCT_MONTHLY_ID?: string;
+  POLAR_PRODUCT_YEARLY_ID?: string;
+  POLAR_PORTAL_URL?: string;
+  EMAIL?: EmailBinding;
+  EMAIL_FROM?: string;
   AUTH_SECRET: string;
   GITHUB_CLIENT_ID?: string;
   GITHUB_CLIENT_SECRET?: string;
@@ -487,6 +525,37 @@ const v1 = new Hono<Env>()
     }
     await updateRelayStatus(c.env.DB, c.req.valid("json").updates);
     return c.body(null, 204);
+  })
+  .post("/billing/polar/webhook", async (c) => {
+    const polar = polarConfig(c.env);
+    const webhookKey = decodePolarWebhookSecret(polar.webhookSecret);
+    const allowedProductIds = allowedPolarProductIds(polar);
+    if (!webhookKey || allowedProductIds.length === 0) {
+      return c.json({ error: "billing_unconfigured" }, 503);
+    }
+    const rawBody = await c.req.text();
+    if (rawBody.length > 128 * 1024) return c.json({ error: "payload_too_large" }, 413);
+
+    const verified = await verifyPolarWebhookSignature(
+      rawBody,
+      {
+        webhookId: c.req.header("webhook-id") ?? null,
+        webhookTimestamp: c.req.header("webhook-timestamp") ?? null,
+        webhookSignature: c.req.header("webhook-signature") ?? null,
+      },
+      webhookKey,
+    );
+    if (!verified.valid) return c.json({ error: "invalid_signature" }, 401);
+
+    const parsed = parsePolarWebhookEvent(rawBody);
+    if (parsed.kind === "invalid") return c.json({ error: "invalid_payload" }, 400);
+    if (parsed.kind === "ignored") return c.json({ ok: true, ignored: true });
+
+    const applied = await applyPolarSubscriptionEvent(c.env.DB, parsed.event, {
+      allowedProductIds,
+      webhookTimestampMs: verified.timestampMs,
+    });
+    return c.json({ ok: true, applied: applied.applied });
   });
 
 const forwardCookies = (c: Context<Env>, headers: Headers) => {
@@ -528,6 +597,21 @@ const formCode = async (c: Context<Env>) => {
   };
 };
 
+const SIGN_IN_ERROR_VALUES = new Set<SignInError>([
+  "sign_in",
+  "magic_link",
+  "email_invalid",
+  "email_busy",
+  "email_failed",
+]);
+
+const MAGIC_TOKEN_PATTERN = /^[A-Za-z0-9_-]{16,128}$/;
+
+const parseSignInError = (value: string | undefined): SignInError | null => {
+  if (value === undefined) return null;
+  return SIGN_IN_ERROR_VALUES.has(value as SignInError) ? (value as SignInError) : "sign_in";
+};
+
 async function signedIn(c: Context<Env>, code: string | null, next: string | null = null) {
   const session = await sessionOf(c);
   if (!session) {
@@ -536,7 +620,15 @@ async function signedIn(c: Context<Env>, code: string | null, next: string | nul
       label: PROVIDER_LABELS[id] ?? id,
     }));
     return {
-      page: c.html(signInPage(providers, c.req.query("error") !== undefined, code, next)),
+      page: c.html(
+        signInPage(
+          providers,
+          parseSignInError(c.req.query("error")),
+          code,
+          next,
+          isEmailSignInConfigured(c.env),
+        ),
+      ),
     };
   }
   const handle = await handleOf(c.env.DB, session.user.id);
@@ -582,8 +674,20 @@ function formActionForRedirect(redirectUri: string) {
   }
 }
 
+const POLAR_FORM_ACTION = "'self' https://polar.sh https://buy.polar.sh https://sandbox.polar.sh";
+
+const BILLING_ERROR_VALUES = new Set<AccountBillingError>(["unconfigured", "checkout", "portal"]);
+
+const parseBillingError = (value: string | undefined): AccountBillingError | null =>
+  value && BILLING_ERROR_VALUES.has(value as AccountBillingError)
+    ? (value as AccountBillingError)
+    : null;
+
+const isHostedAuthorizeNext = (next: string | null) =>
+  next !== null && new URL(next, "https://aurral.local").searchParams.get("client_id") === "hosted";
+
 const pageCsp = (formAction = "'self'") =>
-  `default-src 'none'; style-src 'self'; font-src 'self'; img-src 'self'; form-action ${formAction}; frame-ancestors 'none'; base-uri 'none'`;
+  `default-src 'none'; style-src 'self'; img-src 'self'; form-action ${formAction}; frame-ancestors 'none'; base-uri 'none'`;
 
 const pages = new Hono<Env>()
   .use(async (c, next) => {
@@ -592,8 +696,11 @@ const pages = new Hono<Env>()
       c.header("content-security-policy", pageCsp());
     }
     c.header("cache-control", "no-store");
-    c.header("referrer-policy", "same-origin");
+    if (!c.res.headers.has("referrer-policy")) {
+      c.header("referrer-policy", "same-origin");
+    }
     c.header("x-content-type-options", "nosniff");
+    c.header("x-robots-tag", "noindex, nofollow");
   })
   .use((c, next) => csrf({ origin: c.env.HUB_ORIGIN })(c, next))
   .get("/account/style.css", (c) =>
@@ -602,16 +709,177 @@ const pages = new Hono<Env>()
   .get("/account", async (c) => {
     const user = await signedIn(c, null);
     if ("page" in user) return user.page;
-    const provider = await c.env.DB.prepare("SELECT provider FROM identities WHERE account_id = ?")
-      .bind(user.accountId)
-      .first<string>("provider");
+    const polar = polarConfig(c.env);
+    const { connectDomain } = connectConfig(c.env);
+    const [provider, email, links, entitlement, servers] = await Promise.all([
+      c.env.DB.prepare("SELECT provider FROM identities WHERE account_id = ?")
+        .bind(user.accountId)
+        .first<string>("provider"),
+      c.env.DB.prepare("SELECT email FROM accounts WHERE id = ?")
+        .bind(user.accountId)
+        .first<string>("email"),
+      accountLinks(c.env.DB, user.accountId),
+      getConnectBillingSummary(c.env.DB, user.accountId),
+      getOwnedConnectServers(c.env.DB, user.accountId, connectDomain),
+    ]);
+    const signedInLabel = provider
+      ? `Signed in with ${PROVIDER_LABELS[provider] ?? "an unknown provider"}`
+      : email && !isSyntheticIdentityEmail(email)
+        ? `Signed in as ${email}`
+        : "Signed in with an unknown provider";
+    const billingReady = isPolarBillingConfigured(polar);
+    c.header("content-security-policy", pageCsp(POLAR_FORM_ACTION));
     return c.html(
-      accountPage(
-        user.handle,
-        PROVIDER_LABELS[provider ?? ""] ?? "an unknown provider",
-        await accountLinks(c.env.DB, user.accountId),
-      ),
+      accountPage(user.handle, signedInLabel, links, {
+        entitlement,
+        servers,
+        connectDomain,
+        hasMonthlyPlan: Boolean(billingReady && polar.monthlyProductId),
+        hasYearlyPlan: Boolean(billingReady && polar.yearlyProductId),
+        portalConfigured: isPolarPortalConfigured(polar),
+        emailPortalUrl: polar.portalUrl,
+        checkoutSuccess: c.req.query("checkout") === "success",
+        serverDisabled: c.req.query("server_disabled") === "1",
+        billingError: parseBillingError(c.req.query("billing_error")),
+      }),
     );
+  })
+  .post("/account/connect/checkout", async (c) => {
+    const user = await signedIn(c, null);
+    if ("page" in user) return c.redirect("/account");
+    const form = await c.req.formData();
+    const rawPlan = String(form.get("plan") ?? "monthly");
+    const plan: PolarBillingPlan = rawPlan === "yearly" ? "yearly" : "monthly";
+    const entitlement = await getConnectBillingSummary(c.env.DB, user.accountId);
+    if (hasManagedPolarSubscription(entitlement)) {
+      return c.redirect("/account", 303);
+    }
+    const polar = polarConfig(c.env);
+    const hubOrigin = c.env.HUB_ORIGIN.replace(/\/+$/, "");
+    const checkout = await createPolarCheckout(polar, {
+      accountId: user.accountId,
+      plan,
+      successUrl: `${hubOrigin}/account?checkout=success`,
+      returnUrl: `${hubOrigin}/account`,
+    });
+    if (!checkout.ok) {
+      const code = checkout.error === "unconfigured" ? "unconfigured" : "checkout";
+      return c.redirect(`/account?billing_error=${code}`, 303);
+    }
+    c.header("content-security-policy", pageCsp(POLAR_FORM_ACTION));
+    return c.redirect(checkout.url, 303);
+  })
+  .post("/account/connect/portal", async (c) => {
+    const user = await signedIn(c, null);
+    if ("page" in user) return c.redirect("/account");
+    const entitlement = await getConnectBillingSummary(c.env.DB, user.accountId);
+    const polar = polarConfig(c.env);
+    if (!entitlement.polarCustomerId) {
+      if (polar.portalUrl) {
+        c.header("content-security-policy", pageCsp(POLAR_FORM_ACTION));
+        return c.redirect(polar.portalUrl, 303);
+      }
+      return c.redirect("/account?billing_error=portal", 303);
+    }
+    const hubOrigin = c.env.HUB_ORIGIN.replace(/\/+$/, "");
+    const portal = await createPolarCustomerPortal(polar, {
+      polarCustomerId: entitlement.polarCustomerId,
+      returnUrl: `${hubOrigin}/account`,
+    });
+    if (!portal.ok) {
+      const code = portal.error === "unconfigured" ? "unconfigured" : "portal";
+      return c.redirect(`/account?billing_error=${code}`, 303);
+    }
+    c.header("content-security-policy", pageCsp(POLAR_FORM_ACTION));
+    return c.redirect(portal.url, 303);
+  })
+  .get("/account/connect/servers/:instanceId/disable", async (c) => {
+    const session = await sessionOf(c);
+    if (!session) return c.redirect("/account");
+    const { connectDomain } = connectConfig(c.env);
+    const server = await getOwnedConnectServer(
+      c.env.DB,
+      session.user.id,
+      c.req.param("instanceId"),
+      connectDomain,
+    );
+    return server
+      ? c.html(disableConnectServerPage(server, connectDomain))
+      : c.redirect("/account");
+  })
+  .post("/account/connect/servers/:instanceId/disable", async (c) => {
+    const session = await sessionOf(c);
+    if (!session) return c.redirect("/account");
+    const { connectDomain } = connectConfig(c.env);
+    const owned = await getOwnedConnectServer(
+      c.env.DB,
+      session.user.id,
+      c.req.param("instanceId"),
+      connectDomain,
+    );
+    if (!owned) return c.redirect("/account");
+    await disableConnectServer(c.env.DB, {
+      instanceId: owned.instanceId,
+      ownerAccountId: session.user.id,
+    });
+    return c.redirect("/account?server_disabled=1");
+  })
+  .post("/account/sign-in/email", async (c) => {
+    if (!isEmailSignInConfigured(c.env)) return c.notFound();
+    const { form, code, next } = await formCode(c);
+    const email = normalizeSignInEmail(String(form.get("email") ?? ""));
+    if (!email) return c.redirect(returnTo(code, "email_invalid", next), 303);
+
+    const limiter = c.env.EMAIL_LIMITER ?? c.env.LINK_LIMITER;
+    const ip = c.req.header("cf-connecting-ip")?.trim();
+    const [emailLimit, ipLimit] = await Promise.all([
+      limiter.limit({ key: `magic-email:${email}` }),
+      ip ? limiter.limit({ key: `magic-ip:${ip}` }) : Promise.resolve({ success: true }),
+    ]);
+    if (!emailLimit.success || !ipLimit.success) {
+      return c.redirect(returnTo(code, "email_busy", next), 303);
+    }
+
+    try {
+      await authFor(c.env).api.signInMagicLink({
+        body: { email, metadata: { code, next } },
+        headers: c.req.raw.headers,
+      });
+    } catch {
+      return c.redirect(returnTo(code, "email_failed", next), 303);
+    }
+    return c.html(emailSentPage(email, code, next, isHostedAuthorizeNext(next)));
+  })
+  .get("/account/sign-in/email/verify", (c) => {
+    const token = (c.req.query("token") ?? "").trim();
+    const code = normalizeCode(c.req.query("code"));
+    const next = normalizeNext(c.req.query("next"));
+    const hosted = c.req.query("hosted") === "1";
+    c.header("referrer-policy", "no-referrer");
+    if (!MAGIC_TOKEN_PATTERN.test(token)) {
+      return c.redirect(returnTo(code, "magic_link", next), 303);
+    }
+    return c.html(emailVerifyPage(token, code, next, hosted));
+  })
+  .post("/account/sign-in/email/verify", async (c) => {
+    const { form, code, next } = await formCode(c);
+    const token = String(form.get("token") ?? "").trim();
+    const hosted = String(form.get("hosted") ?? "") === "1";
+    if (!MAGIC_TOKEN_PATTERN.test(token)) {
+      return c.redirect(returnTo(code, "magic_link", next), 303);
+    }
+    try {
+      const { headers } = await authFor(c.env).api.magicLinkVerify({
+        query: { token },
+        headers: c.req.raw.headers,
+        returnHeaders: true,
+      });
+      forwardCookies(c, headers);
+      if (hosted) return c.html(emailSignedInPage());
+      return c.redirect(returnTo(code, undefined, next), 303);
+    } catch {
+      return c.redirect(returnTo(code, "magic_link", next), 303);
+    }
   })
   .get("/account/sign-in/:provider", async (c) => {
     const provider = c.req.param("provider");
@@ -654,7 +922,13 @@ const pages = new Hono<Env>()
   .get("/account/delete", async (c) => {
     const session = await sessionOf(c);
     if (!session) return c.redirect("/account");
-    return c.html(deletePage(await handleOf(c.env.DB, session.user.id)));
+    const [handle, billing] = await Promise.all([
+      handleOf(c.env.DB, session.user.id),
+      getConnectBillingSummary(c.env.DB, session.user.id),
+    ]);
+    const hasActiveSubscription =
+      hasManagedPolarSubscription(billing) && !billing.cancelAtPeriodEnd;
+    return c.html(deletePage(handle, hasActiveSubscription));
   })
   .post("/account/delete", async (c) => {
     const session = await sessionOf(c);

@@ -183,6 +183,16 @@ function volumeVariant(value: string | null | undefined) {
   return String(value).replace(match[0], replacement);
 }
 
+// A compilation track's job names the track's own artist as its first alias.
+export function trackSearchArtist(track: {
+  artistName?: string | null;
+  artistAliases?: string[] | null;
+}) {
+  const artistName = String(track.artistName || "").trim();
+  if (!isVariousArtistsCredit(artistName)) return artistName;
+  return (track.artistAliases || []).find((alias) => !isVariousArtistsCredit(alias))?.trim() || "";
+}
+
 function sameWords(left: string, right: string | null | undefined) {
   return Boolean(left) && left.toLowerCase() === String(right || "").toLowerCase();
 }

@@ -21,6 +21,7 @@ export function listPeople(userId: number, now = Date.now()) {
           title: person.lastTitle,
           artist: person.lastArtist,
           album: person.lastAlbum,
+          albumMbid: person.lastAlbumMbid,
           at: person.lastPlayedAt,
         }),
       };

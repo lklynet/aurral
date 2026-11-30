@@ -132,6 +132,7 @@ export default function TrendingGenrePage() {
         }
       />
       <PlaylistTracksPanel
+        key={genreId}
         label={`${title} tracks`}
         tracks={tracks}
         loading={false}

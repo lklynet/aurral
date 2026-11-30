@@ -372,31 +372,25 @@ export default function ActivityMissingPage() {
     );
     try {
       if (showingCutoff) {
-        const { queued } = await parseResponse(playlistJobsClient["quality-upgrades"].$post());
+        await parseResponse(playlistJobsClient["quality-upgrades"].$post());
         setActionStates((current) => ({
           ...current,
           ...Object.fromEntries(actionableJobs.map((job) => [getMissingJobKey(job), "queued"])),
         }));
-        showSuccess(
-          queued > 0
-            ? `${queued} upgrade search${queued === 1 ? "" : "es"} queued`
-            : "No new upgrade searches were queued",
-        );
+        showSuccess("Searching for upgrades in the background");
       } else {
-        const { requeued } = await parseResponse(playlistJobsClient["research-missing"].$post());
+        await parseResponse(playlistJobsClient["research-missing"].$post());
+        const ids = new Set(actionableJobs.map(getMissingJobKey));
+        queryClient.setQueryData<MissingPageJob[]>(queryKeys.playlistJobs(), (current) =>
+          (current ?? []).filter((entry) => !ids.has(getMissingJobKey(entry))),
+        );
         setActionStates((current) => {
           const next = { ...current };
-          for (const job of actionableJobs) delete next[getMissingJobKey(job)];
+          for (const id of ids) delete next[id];
           return next;
         });
-        showSuccess(
-          requeued > 0
-            ? `Re-searching ${requeued} missing track${requeued === 1 ? "" : "s"}`
-            : "No missing tracks to re-search",
-        );
+        showSuccess(`Re-searching ${ids.size} missing track${ids.size === 1 ? "" : "s"}`);
       }
-      await loadJobs();
-      await queryClient.invalidateQueries({ queryKey: ["activity", "requests"] });
     } catch (requestError) {
       setActionStates((current) => {
         const next = { ...current };
@@ -415,15 +409,7 @@ export default function ActivityMissingPage() {
     } finally {
       setSearchingAll(false);
     }
-  }, [
-    actionableJobs,
-    hasActionableJobs,
-    loadJobs,
-    searchingAll,
-    showingCutoff,
-    showError,
-    showSuccess,
-  ]);
+  }, [actionableJobs, hasActionableJobs, searchingAll, showingCutoff, showError, showSuccess]);
 
   const searchAllButton = (
     <button

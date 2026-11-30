@@ -13,6 +13,10 @@ import { splitFlowTotal } from "../../../../lib/flows.ts";
 import { logger } from "../../../services/logger.ts";
 import { isDownloadJobCancelled } from "../../../services/downloadJobs/downloadCancellation.ts";
 import { hasPermission } from "../../../services/auth.ts";
+import {
+  canAccessJobType,
+  canAccessPlaylistType,
+} from "../../../services/downloadJobs/jobAccess.ts";
 import { requirePermission } from "../../../middleware/guards.ts";
 import { createMiddleware } from "hono/factory";
 import * as v from "valibot";
@@ -116,23 +120,6 @@ export const getAccessibleFlow = (user: RequestUser | undefined, flowId: string)
 export const getAccessibleStaticPlaylist = (user: RequestUser | undefined, playlistId: string) =>
   flowPlaylistConfig.getStaticPlaylistForUser(user, playlistId);
 
-export const canAccessPlaylistType = (
-  user: RequestUser | undefined,
-  playlistType: string | null | undefined,
-) => {
-  const key = String(playlistType || "").trim();
-  if (!key) return false;
-  const flow = flowPlaylistConfig.getFlow(key);
-  if (flow) {
-    return flowPlaylistConfig.canUserAccessFlow(user, flow);
-  }
-  const staticPlaylist = flowPlaylistConfig.getStaticPlaylist(key);
-  if (staticPlaylist) {
-    return flowPlaylistConfig.canUserAccessStaticPlaylist(user, staticPlaylist);
-  }
-  return false;
-};
-
 export const canAccessJob = (user: RequestUser | undefined, job: DownloadJob) =>
   canAccessPlaylistType(user, job.playlistType) ||
   flowPlaylistConfig
@@ -155,13 +142,6 @@ export const canManagePlaylistType = (
 
 export const ownerOnly = <E extends AppEnv>(c: Context<E>) =>
   c.json({ error: "Only the playlist owner can change this" }, 403);
-
-export const LIBRARY_JOB_TYPE = "library";
-
-export const canAccessJobType = (
-  user: RequestUser | undefined,
-  playlistType: string | null | undefined,
-) => playlistType === LIBRARY_JOB_TYPE || canAccessPlaylistType(user, playlistType);
 
 export const filterJobsForUser = <T extends Pick<DownloadJob, "playlistId" | "playlistType">>(
   user: RequestUser | undefined,

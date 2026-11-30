@@ -8,7 +8,7 @@ import { useActiveDownloads } from "../hooks/useActiveDownloads";
 import { getAlbumAddAction } from "../utils/albumAddAction";
 import { formatReleaseWait } from "../utils/albumStatus.ts";
 import { formatDate, parseCalendarDate } from "../utils/dateTime.ts";
-import { getReleaseNavigationTarget, getReleaseTypeLabel } from "../utils/searchNavigation";
+import { getAlbumCardLink, getReleaseTypeLabel } from "../utils/searchNavigation";
 import { getSearchAlbumState, type SearchAlbumState } from "../pages/searchPageUtils.ts";
 import { OptionalLink } from "./RouteLink";
 import Tooltip from "./Tooltip";
@@ -16,6 +16,8 @@ import { artworkHoverTint } from "../utils/imageColors.ts";
 
 export type SearchAlbum = {
   id: string;
+  source?: string | null;
+  libraryId?: string | null;
   title: string;
   status?: string | null;
   artistMbid?: string | null;
@@ -145,18 +147,6 @@ export function SearchAlbumAction({
   );
 }
 
-function albumLink(album: SearchAlbum) {
-  const target = getReleaseNavigationTarget({ ...album, type: "album" });
-  if (target) return { to: target.pathname, state: target.state };
-  if (album.artistMbid) {
-    return {
-      to: `/artist/${album.artistMbid}/albums`,
-      state: { artistName: album.artistName },
-    };
-  }
-  return null;
-}
-
 const artistLink = (album: SearchAlbum) =>
   album.artistMbid
     ? { to: `/artist/${album.artistMbid}`, state: { artistName: album.artistName } }
@@ -175,7 +165,7 @@ export function SearchAlbumCard({
   onAlbumAction,
 }: AlbumActionProps & { album: SearchAlbum }) {
   const state = useSearchAlbumState(album, isPending);
-  const openAlbum = albumLink(album);
+  const openAlbum = getAlbumCardLink({ ...album, type: "album" });
   const meta = getAlbumCardMeta(album);
 
   return (
@@ -224,7 +214,7 @@ function SearchAlbumListItem({
   onAlbumAction,
 }: AlbumActionProps & { album: SearchAlbum }) {
   const state = useSearchAlbumState(album, isPending);
-  const openAlbum = albumLink(album);
+  const openAlbum = getAlbumCardLink({ ...album, type: "album" });
   const openArtist = artistLink(album);
   const releaseMeta = [
     getReleaseYear(album.releaseDate),

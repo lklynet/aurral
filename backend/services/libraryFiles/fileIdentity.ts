@@ -1,5 +1,5 @@
 import path from "node:path";
-import { parseFile } from "music-metadata";
+import { parseFile } from "../musicMetadata.ts";
 import { db } from "../../config/db-sqlite.ts";
 import type { LibraryAlbumsRow } from "../../db/rows.ts";
 import { resolveDownloadRoot } from "../downloadPaths.ts";
@@ -21,9 +21,7 @@ import {
 } from "../libraryMediaStore.ts";
 
 function jobMetadata(filePath: string) {
-  const job = downloadTracker
-    .getAll()
-    .find((entry) => entry.status === "done" && path.resolve(entry.finalPath) === filePath);
+  const [job] = downloadTracker.getDoneByFinalPath(filePath);
   return job
     ? {
         artistName: job.artistName,

@@ -1,7 +1,6 @@
 import * as v from "valibot";
 import { asAppError } from "../../../lib/errors.ts";
 import { getDatabaseDataVersion, loadDownloadFolderPath } from "../../config/db-sqlite.ts";
-import { cpuMs, trackWork } from "../eventLoopWatch.ts";
 import { logger, withLogContext } from "../logger.ts";
 import { onQueueWake, ownsQueueHere, type ClaimedJob, type Queue } from "./queue.ts";
 
@@ -50,7 +49,6 @@ const INTERRUPTED = "JOB_INTERRUPTED";
 const CANCELLED = "JOB_CANCELLED";
 const HEARTBEAT_MAX_MS = 5000;
 const MAX_TIMER_MS = 2_147_483_647;
-const HEAVY_JOB_CPU_MS = 10_000;
 
 export function jobInterruption(message = "Background job interrupted") {
   return Object.assign(new Error(message), { code: INTERRUPTED });
@@ -103,16 +101,23 @@ function payloadSummary(payload: unknown) {
 }
 
 let lastDataVersion: number | null = null;
+let lastDiscoveryDataVersion: number | null = null;
 
-async function reloadChangedCaches() {
+async function reloadChangedCaches(queueName: string) {
   const group = process.env.AURRAL_BACKGROUND_WORKER_GROUP;
   if (!group) return;
   const version = getDatabaseDataVersion();
-  if (version === lastDataVersion) return;
-  lastDataVersion = version;
-  const { invalidateFlowPlaylistConfigCache } = await import("../playlists/flowPlaylistConfig.ts");
-  invalidateFlowPlaylistConfigCache();
-  if (group.startsWith("discovery-") || group === "inbox") {
+  if (version !== lastDataVersion) {
+    lastDataVersion = version;
+    const { invalidateFlowPlaylistConfigCache } =
+      await import("../playlists/flowPlaylistConfig.ts");
+    invalidateFlowPlaylistConfigCache();
+  }
+  if (
+    version !== lastDiscoveryDataVersion &&
+    (queueName.startsWith("discovery-") || queueName === "system-task-inbox")
+  ) {
+    lastDiscoveryDataVersion = version;
     const { reloadDiscoveryPersistedCache } = await import("../discovery/persistence.ts");
     reloadDiscoveryPersistedCache();
   }
@@ -238,8 +243,6 @@ export function createJobWorker<Payload extends object>(
     let waitingAttempt = false;
     const resources: { prepared?: PreparedJob | null } = {};
     let announced = false;
-    const startedAt = Date.now();
-    const cpuAtStart = process.cpuUsage();
     activeJobCount += 1;
     try {
       await withLogContext({ job: `${name}:${job.id}` }, async () => {
@@ -282,17 +285,6 @@ export function createJobWorker<Payload extends object>(
       }
     } finally {
       activeJobCount -= 1;
-      const processCpuMs = cpuMs(process.cpuUsage(cpuAtStart));
-      if (processCpuMs >= HEAVY_JOB_CPU_MS) {
-        withLogContext({ job: `${name}:${job.id}` }, () =>
-          logger.info("performance", "Job used a lot of CPU", {
-            queue: name,
-            kind: jobKind(job.payload),
-            processCpuMs,
-            ms: Date.now() - startedAt,
-          }),
-        );
-      }
       clearInterval(heartbeat);
       resources.prepared?.release?.();
       jobController = null;
@@ -323,16 +315,8 @@ export function createJobWorker<Payload extends object>(
           job.requeue({ refundAttempt: true });
           break;
         }
-        await reloadChangedCaches();
-        const claimed = job.withPayload(parsed.output);
-        const kind = jobKind(claimed.payload);
-        const label = [`${name}:${job.id}`, kind].filter(Boolean).join(" ");
-        const work = kind && kind !== name ? `${name} ${kind}` : name;
-        await trackWork(
-          () => label,
-          () => runJob(claimed),
-          () => work,
-        );
+        await reloadChangedCaches(name);
+        await runJob(job.withPayload(parsed.output));
       }
     } catch (error) {
       failed = true;

@@ -3,7 +3,13 @@ import type { QueueEntry } from "./queueEntry.ts";
 const DEFAULT_TRACK_MS = 4 * 60_000;
 const MAX_TRACK_MS = 30 * 60_000;
 
-type Track = { title: string; artist: string; album: string | null; entry: QueueEntry | null };
+type Track = {
+  title: string;
+  artist: string;
+  album: string | null;
+  albumMbid: string | null;
+  entry: QueueEntry | null;
+};
 type Playing = Track & { startedAt: number; until: number; fromScrobble: boolean };
 
 const playing = new Map<number, Playing>();
@@ -41,7 +47,9 @@ export function setNowPlayingFromScrobble(
 
 export function localNowPlaying(userId: number, now = Date.now()) {
   const entry = live(playing.get(userId), now);
-  return entry ? { title: entry.title, artist: entry.artist, album: entry.album } : null;
+  return entry
+    ? { title: entry.title, artist: entry.artist, album: entry.album, albumMbid: entry.albumMbid }
+    : null;
 }
 
 export function allLocalNowPlaying(now = Date.now()) {

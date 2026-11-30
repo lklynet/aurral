@@ -1,9 +1,14 @@
 import type Database from "better-sqlite3";
 import { createHash } from "node:crypto";
+import path from "node:path";
 import { createAurral3Schema } from "./aurral-3-schema.ts";
 import { NOTIFICATION_EVENTS } from "../../lib/notificationEvents.ts";
 import { isRecord } from "../../lib/isRecord.ts";
-import { tagValues, trackArtistCreditFromTags } from "../../lib/artistCredit.ts";
+import {
+  tagValues,
+  trackArtistCreditFromTags,
+  VARIOUS_ARTISTS_MBID,
+} from "../../lib/artistCredit.ts";
 import { yearFirstReleaseDate } from "../../lib/releaseDate.ts";
 import type { LibraryAlbumsRow, LibraryTracksRow, SettingsRow, UsersRow } from "../db/rows.ts";
 
@@ -617,6 +622,141 @@ const storeReleaseDatesYearFirst: Migration = (db) => {
   }
 };
 
+const nameVariousArtists: Migration = (db) => {
+  const renamed = db
+    .prepare<[string]>(
+      "UPDATE library_artists SET name = 'Various Artists' WHERE mbid = ? AND name <> 'Various Artists'",
+    )
+    .run(VARIOUS_ARTISTS_MBID).changes;
+  if (renamed) db.prepare("DELETE FROM settings WHERE key = 'librarySearchIndexVersion'").run();
+};
+
+// Before #2257, deleting an album that shared songs with a kept album cleared its
+// management row but left the album and those links. Only that delete leaves an
+// album Aurral requested with no management row and a monitoring exclusion.
+const finishAlbumDeletesThatKeptSharedSongs: Migration = (db) => {
+  const albums = db
+    .prepare<[], Pick<LibraryAlbumsRow, "id" | "artist_id">>(
+      `SELECT album.id, album.artist_id FROM library_albums AS album
+       WHERE json_valid(album.metadata_json)
+         AND json_extract(album.metadata_json, '$.librarySource') = 'aurral'
+         AND json_extract(album.metadata_json, '$.monitored') = 1
+         AND NOT EXISTS (
+           SELECT 1 FROM library_management
+           WHERE entity_kind = 'album' AND entity_id = album.id
+         )
+         AND EXISTS (
+           SELECT 1 FROM library_monitoring_exclusions AS exclusion
+           WHERE exclusion.kind = 'album'
+             AND exclusion.mbid IN (album.release_group_mbid, album.mbid)
+         )
+         AND NOT EXISTS (
+           SELECT 1 FROM library_media_files AS media
+           WHERE media.available = 1
+             AND (media.album_id = album.id OR (media.album_id IS NULL AND media.track_id IN (
+               SELECT track_id FROM library_album_tracks WHERE album_id = album.id
+             )))
+         )`,
+    )
+    .all();
+  if (albums.length === 0) return;
+  const trackIds = db.prepare<[number], number>(
+    "SELECT track_id FROM library_album_tracks WHERE album_id = ?",
+  );
+  const unlink = db.prepare<[number]>("DELETE FROM library_album_tracks WHERE album_id = ?");
+  const forgetMissingFiles = db.prepare<[number]>(
+    "DELETE FROM library_media_files WHERE album_id = ? AND available = 0",
+  );
+  const removeAlbum = db.prepare<[number]>("DELETE FROM library_albums WHERE id = ?");
+  const removeTrack = db.prepare<[number]>(
+    `DELETE FROM library_tracks WHERE id = ?
+       AND NOT EXISTS (SELECT 1 FROM library_album_tracks WHERE track_id = library_tracks.id)
+       AND NOT EXISTS (SELECT 1 FROM library_media_files WHERE track_id = library_tracks.id)`,
+  );
+  const removeArtist = db.prepare<[number]>(
+    `DELETE FROM library_artists WHERE id = ?
+       AND NOT EXISTS (SELECT 1 FROM library_albums WHERE artist_id = library_artists.id)
+       AND NOT EXISTS (
+         SELECT 1 FROM library_management
+         WHERE entity_kind = 'artist' AND entity_id = library_artists.id
+       )`,
+  );
+  for (const album of albums) {
+    const tracks = trackIds.pluck().all(album.id);
+    unlink.run(album.id);
+    forgetMissingFiles.run(album.id);
+    removeAlbum.run(album.id);
+    for (const track of tracks) removeTrack.run(track);
+    removeArtist.run(album.artist_id);
+  }
+  db.prepare("DELETE FROM settings WHERE key = 'librarySearchIndexVersion'").run();
+};
+
+const dropMetadataCallsAndIndexDownloads: Migration = (db) =>
+  db.exec(`
+    DROP TABLE IF EXISTS metadata_calls;
+    CREATE INDEX IF NOT EXISTS idx_download_jobs_owner_type_status
+      ON download_jobs(owner_type, status);
+    CREATE INDEX IF NOT EXISTS idx_download_jobs_final_path
+      ON download_jobs(final_path) WHERE final_path IS NOT NULL;
+    CREATE INDEX IF NOT EXISTS idx_download_jobs_upgrade_for
+      ON download_jobs(upgrade_for_job_id) WHERE upgrade_for_job_id IS NOT NULL;
+    CREATE INDEX IF NOT EXISTS idx_download_jobs_album_mbid
+      ON download_jobs(album_mbid) WHERE album_mbid IS NOT NULL;
+  `);
+
+// Album status reads an album's download jobs by album MBID, matched trimmed
+// and in any case. See selectByAlbumMbidsStmt in downloadTracker.ts.
+const indexDownloadAlbumKeys: Migration = (db) =>
+  db.exec(`
+    CREATE INDEX IF NOT EXISTS idx_download_jobs_album_key
+      ON download_jobs(lower(trim(album_mbid))) WHERE album_mbid IS NOT NULL;
+    CREATE INDEX IF NOT EXISTS idx_download_jobs_unicode_album_mbid
+      ON download_jobs(id)
+      WHERE album_mbid GLOB '*[^ -~]*' OR length(album_mbid) <> length(CAST(album_mbid AS BLOB));
+  `);
+
+const queueDownloadsInDatabase: Migration = (db) => {
+  const hasColumn = db.prepare<[string]>(
+    "SELECT 1 FROM pragma_table_info('download_jobs') WHERE name = ?",
+  );
+  for (const column of ["queue_rank", "retry_cycle"]) {
+    if (!hasColumn.get(column)) {
+      db.exec(`ALTER TABLE download_jobs ADD COLUMN ${column} INTEGER NOT NULL DEFAULT 0`);
+    }
+  }
+  db.exec("UPDATE download_jobs SET owner_type = owner_id WHERE coalesce(owner_type, '') = ''");
+  const setFinalPath = db.prepare<[string, string]>(
+    "UPDATE download_jobs SET final_path = ? WHERE id = ?",
+  );
+  for (const { id, finalPath } of db
+    .prepare<[], { id: string; finalPath: string }>(
+      "SELECT id, final_path AS finalPath FROM download_jobs WHERE coalesce(final_path, '') <> ''",
+    )
+    .all()) {
+    const resolved = path.resolve(finalPath);
+    if (resolved !== finalPath) setFinalPath.run(resolved, id);
+  }
+  db.exec(`
+    CREATE INDEX IF NOT EXISTS idx_download_jobs_pending_queue
+      ON download_jobs(retry_cycle, queue_rank, created_at)
+      WHERE status = 'pending' AND manual_replacement_search = 0;
+    CREATE INDEX IF NOT EXISTS idx_download_jobs_pending_owner_queue
+      ON download_jobs(retry_cycle, owner_type, queue_rank, created_at)
+      WHERE status = 'pending' AND manual_replacement_search = 0;
+    CREATE INDEX IF NOT EXISTS idx_download_jobs_download_client_id
+      ON download_jobs(download_client_id) WHERE download_client_id IS NOT NULL;
+    CREATE INDEX IF NOT EXISTS idx_download_jobs_release_guid
+      ON download_jobs(release_guid) WHERE release_guid IS NOT NULL;
+  `);
+};
+
+const dropUnreadIntegrations: Migration = (db) =>
+  db.exec(`
+    UPDATE settings SET value = json_remove(value, '$.musicbrainz', '$.soulseek')
+    WHERE key = 'integrations' AND json_valid(value) AND json_type(value) = 'object'
+  `);
+
 export const migrations: Migration[] = [
   createAurral3Schema,
   indexFinishedDownloadNames,
@@ -657,6 +797,12 @@ export const migrations: Migration[] = [
   storeHubAccountId,
   dropAlbumArtistTagSeparators,
   storeReleaseDatesYearFirst,
+  nameVariousArtists,
+  finishAlbumDeletesThatKeptSharedSongs,
+  dropMetadataCallsAndIndexDownloads,
+  queueDownloadsInDatabase,
+  dropUnreadIntegrations,
+  indexDownloadAlbumKeys,
 ];
 
 export function migrate(db: Database.Database, steps: readonly Migration[] = migrations) {

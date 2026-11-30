@@ -1,8 +1,12 @@
 import fs from "fs/promises";
 import path from "path";
+import { isDeepStrictEqual } from "node:util";
+import * as v from "valibot";
 import { artistNames } from "../../../lib/artistCredit.ts";
 import { asAppError } from "../../../lib/errors.ts";
+import { dbOps } from "../../db/helpers/index.ts";
 import { downloadTracker, type DownloadJob, type DownloadTrackInput } from "./downloadTracker.ts";
+import { db } from "../../config/db-sqlite.ts";
 import { flowPlaylistConfig } from "../playlists/flowPlaylistConfig.ts";
 import { tracksShareMembership } from "../playlists/playlistTracks.ts";
 import {
@@ -11,10 +15,16 @@ import {
   findLibraryTracksForAlbum,
 } from "../libraryReadModel.ts";
 import { getLibraryForArtistReferences, getLibraryTrackTitle } from "../libraryQueryService.ts";
+import { findLibraryCopies, year } from "../libraryTrackLookup.ts";
 import { getIndexedLibraryFile, getLibraryMediaFile } from "../libraryMediaStore.ts";
 import type { LibraryMediaFilesRow } from "../../db/rows.ts";
 import { classifyLibraryFileQuality } from "../qualityProfile.ts";
-import { scheduleLibraryScan as scheduleLibraryScanJob } from "../libraryScanWorker.ts";
+import { removeSidecars } from "../libraryFiles/fileTransfer.ts";
+import {
+  isLibraryScanActive,
+  libraryScannedAt,
+  scheduleLibraryScan as scheduleLibraryScanJob,
+} from "../libraryScanWorker.ts";
 import {
   commitDownloadedFile,
   joinUnderRoot,
@@ -29,18 +39,18 @@ import {
 } from "../downloadPaths.ts";
 import { recordTrackReused } from "../aurralHistoryService.ts";
 import { playlistManager } from "../playlists/playlistManager.ts";
+import { isPathWithin, readOnlyFolderPaths } from "../libraryFolders.ts";
 
 type FolderSource = keyof typeof FOLDER_SOURCES;
 type SourceOptions = {
   targetPlaylistType?: string | null;
   downloadRoot?: string | null;
   excludeJobIds?: string[] | null;
-  allowFolderSources?: boolean;
+  anyAlbum?: boolean;
 };
 type ReuseTrackOptions = SourceOptions & {
   existingJobId?: string | null;
   skipHistory?: boolean;
-  libraryScanChangedPaths?: string[] | null;
 };
 type RestoreOptions = SourceOptions & {
   requeueOnMissing?: boolean;
@@ -52,6 +62,7 @@ type ReuseSource = {
   sourceJob?: DownloadJob | null;
   externalPath?: string;
   albumName: string | null;
+  albumMetadata?: DownloadTrackInput;
 };
 type LibraryReadModel = ReturnType<typeof buildLibraryReadModel>;
 type ReadArtist = LibraryReadModel["artists"][number];
@@ -292,9 +303,7 @@ function retargetJobsToPath(oldPath: string, newPath: string, albumName: string 
   const resolvedOld = path.resolve(oldPath);
   const resolvedNew = path.resolve(newPath);
   if (resolvedOld === resolvedNew) return;
-  for (const job of downloadTracker.getAll()) {
-    if (job?.status !== "done") continue;
-    if (path.resolve(job.finalPath) !== resolvedOld) continue;
+  for (const job of downloadTracker.getDoneByFinalPath(resolvedOld)) {
     downloadTracker.setDone(
       job.id,
       resolvedNew,
@@ -359,11 +368,10 @@ export async function relocateSharedFilesBeforePlaylistRemoval(
 
   const removedDir = path.resolve(downloadRoot, AURRAL_FLOWS_DIR, safePlaylistType);
   const byPath = new Map<string, DownloadJob[]>();
-  for (const job of downloadTracker.getAll()) {
-    if (job?.status !== "done") continue;
+  for (const job of downloadTracker.getDoneInFolder(removedDir)) {
+    if (job.status !== "done") continue;
     if (String(job.playlistType || "") === safePlaylistType) continue;
     const finalPath = path.resolve(job.finalPath);
-    if (!isPathInsideRoot(finalPath, removedDir)) continue;
     if (!(await fileExists(finalPath))) continue;
     const list = byPath.get(finalPath) || [];
     list.push(job);
@@ -402,14 +410,7 @@ export async function removePlaylistFileIfUnshared(
       .map((id) => String(id || "").trim())
       .filter(Boolean),
   );
-  const matchingJobs = downloadTracker
-    .getAll()
-    .filter(
-      (job) =>
-        job?.status === "done" &&
-        typeof job.finalPath === "string" &&
-        path.resolve(job.finalPath) === resolved,
-    );
+  const matchingJobs = downloadTracker.getDoneByFinalPath(resolved);
   if (matchingJobs.some((job) => job.externalPath)) return { action: "skipped" };
   const others = matchingJobs.filter((job) => !excludeJobIds.has(String(job.id || "")));
   const [survivor] = sortReusableJobs(others);
@@ -420,6 +421,7 @@ export async function removePlaylistFileIfUnshared(
     return { action: nextPath ? "relocated" : "skipped" };
   }
   await fs.rm(resolved, { force: true });
+  await removeSidecars(resolved).catch(() => {});
   return { action: "deleted" };
 }
 
@@ -475,8 +477,16 @@ function findMatchingTrack(tracks: ReadTrack[], track: DownloadTrackInput, stric
   }
   const trackKey = normalizeText(track?.trackName);
   if (!trackKey) return null;
+  const trackNumber = track?.requestGroupId ? normalizePositiveInteger(track.trackNumber) : null;
+  const atPlace = (entry: ReadTrack) =>
+    !trackNumber ||
+    !entry.trackNumber ||
+    (entry.trackNumber === trackNumber &&
+      (entry.discNumber || 1) === (normalizePositiveInteger(track.discNumber) || 1));
   return (
-    tracks.find((entry) => normalizeText(entry?.trackName || entry?.title) === trackKey) || null
+    tracks.find(
+      (entry) => normalizeText(entry?.trackName || entry?.title) === trackKey && atPlace(entry),
+    ) || null
   );
 }
 
@@ -492,6 +502,7 @@ async function findLibraryFolderSource(
   source: FolderSource,
 ): Promise<ReuseSource | null> {
   const { label, external } = FOLDER_SOURCES[source];
+  const readOnlyFolders = external ? readOnlyFolderPaths() : [];
   const strictAlbum = options.targetPlaylistType === "library";
   const library = getLibraryForArtistReferences({
     source,
@@ -549,6 +560,7 @@ async function findLibraryFolderSource(
       continue;
     }
     const sourcePath = path.resolve(matchedTrack.path);
+    if (external && !readOnlyFolders.some((folder) => isPathWithin(folder, sourcePath))) continue;
     if (!(await fileExists(sourcePath))) {
       console.warn(
         `[FileReuse] ${label} track exists but file is not accessible from Aurral: ${matchedTrack.path} (resolved to ${sourcePath})`,
@@ -570,11 +582,40 @@ async function findLibraryFolderSource(
   return null;
 }
 
+async function findCopySource(track: DownloadTrackInput): Promise<ReuseSource | null> {
+  const readOnlyFolders = readOnlyFolderPaths();
+  for (const { file, album, place } of findLibraryCopies(track)) {
+    const sourcePath = path.resolve(file.path);
+    const external = file.source === "readonly";
+    if (external && !readOnlyFolders.some((folder) => isPathWithin(folder, sourcePath))) continue;
+    if (!(await fileExists(sourcePath))) continue;
+    const library = getIndexedLibraryFile(file.path);
+    return {
+      sourceType: file.source,
+      sourcePath,
+      ...(external && { externalPath: file.path }),
+      albumName: album.title,
+      albumMetadata: {
+        albumName: album.title,
+        artistMbid: library?.artistMbid ?? null,
+        albumMbid: library?.albumMbid ?? null,
+        trackMbid: library?.trackMbid ?? null,
+        releaseMbid: null,
+        releaseYear: year(album.releaseDate),
+        trackNumber: place.trackNumber,
+        discNumber: place.discNumber,
+        albumTrackCount: null,
+        albumTrackTitles: [],
+      },
+    };
+  }
+  return null;
+}
+
 async function findFolderSource(
   track: DownloadTrackInput,
   options: SourceOptions,
 ): Promise<ReuseSource | null> {
-  if (options.allowFolderSources === false) return null;
   return (
     (await findLibraryFolderSource(track, options, "aurral")) ||
     findLibraryFolderSource(track, options, "readonly")
@@ -592,6 +633,8 @@ export async function resolveReusableTrackSource(
   if (aurralSource) return { source: aurralSource, reason: null };
   const folderSource = await findFolderSource(track, options);
   if (folderSource) return { source: folderSource, reason: null };
+  const copySource = options.anyAlbum ? await findCopySource(track) : null;
+  if (copySource) return { source: copySource, reason: null };
   return { source: null, reason: "No reusable Library or read-only folder file found" };
 }
 
@@ -609,6 +652,17 @@ export async function resolveRepairTrackSource(
   return { source: null, reason: "No reusable Library or read-only folder file found" };
 }
 
+// Playlists also play tracks whose jobs belong to the Library.
+function syncPlaylistsUsing(jobs: Pick<DownloadJob, "id" | "playlistType">[]) {
+  if (jobs.length === 0) return;
+  playlistManager.requestPlaylistSync([
+    ...new Set([
+      ...jobs.map((job) => job.playlistType),
+      ...flowPlaylistConfig.getStaticPlaylistIdsUsingJobs(jobs.map((job) => job.id)),
+    ]),
+  ]);
+}
+
 export async function restoreCompletedTrack(job: DownloadJob, options: RestoreOptions = {}) {
   if (job?.status !== "done") {
     return { action: "skipped", reason: "Track is not completed" };
@@ -624,7 +678,6 @@ export async function restoreCompletedTrack(job: DownloadJob, options: RestoreOp
     ...options,
     targetPlaylistType: job.playlistType,
     excludeJobIds: [job.id],
-    allowFolderSources: options.allowFolderSources ?? !job.requestGroupId,
   });
   if (source) {
     const sourcePath = path.resolve(source.sourcePath);
@@ -654,9 +707,13 @@ export async function restoreCompletedTrack(job: DownloadJob, options: RestoreOp
     }
   }
 
+  if (getLibraryMediaFile({ source: "readonly", path: finalPath })?.available === 0) {
+    return { action: "skipped", reason: "Its read-only folder is not connected" };
+  }
+
   if (options.requeueOnMissing === false) {
     return {
-      action: "skipped",
+      action: "missing",
       reason: reason || "No reusable source found",
     };
   }
@@ -714,17 +771,17 @@ function jobsMissingIndexedTrack(changed: Set<string>) {
 }
 
 // Jobs follow the files a scan changed: a job whose file the scan removed
-// moves to the Library's copy of its track, even for an album request, which
-// otherwise never reuses Library files. So does a job whose file left the
+// moves to the Library's copy of its track. So does a job whose file left the
 // Library before the scan that indexed its track's new file. Every job takes
 // the quality the scan read. A file that is only unavailable, like one on a
 // drive that is not connected, keeps its jobs as they are.
 export async function followChangedLibraryFiles(changedPaths: string[]) {
   const changed = new Set(changedPaths.map((filePath) => path.resolve(filePath)));
-  const playlistTypes = new Set<string>();
+  const repairedJobs: DownloadJob[] = [];
   const followed = new Map<string, string[]>();
   const missingTrackJobIds = jobsMissingIndexedTrack(changed);
-  for (const job of downloadTracker.getAll()) {
+  const jobIds = downloadTracker.getDoneByFinalPaths([...changed]).map((job) => job.id);
+  for (const job of downloadTracker.getJobs([...jobIds, ...missingTrackJobIds]).values()) {
     if (job.status !== "done" || job.upgradeForJobId) continue;
     if (!changed.has(path.resolve(job.finalPath)) && !missingTrackJobIds.has(job.id)) continue;
     if (!indexedFile(path.resolve(job.finalPath))) {
@@ -732,7 +789,7 @@ export async function followChangedLibraryFiles(changedPaths: string[]) {
         requeueOnMissing: false,
         resolveSource: resolveReplacedFileSource,
       });
-      if (result.action === "repaired") playlistTypes.add(job.playlistType);
+      if (result.action === "repaired") repairedJobs.push(job);
     }
     const finalPath = downloadTracker.getJob(job.id)?.finalPath;
     if (!finalPath) continue;
@@ -748,7 +805,7 @@ export async function followChangedLibraryFiles(changedPaths: string[]) {
       if (job && !sameQuality(job, quality)) downloadTracker.updateQuality(jobId, quality);
     }
   }
-  if (playlistTypes.size > 0) playlistManager.requestPlaylistSync([...playlistTypes]);
+  syncPlaylistsUsing(repairedJobs);
 }
 
 const isWithinFolder = (folder: string, filePath: string) =>
@@ -764,8 +821,7 @@ export function requeueJobsUsingRemovedFolders({
 }: RemovedFolderRequeue = {}) {
   const root = path.resolve(downloadRoot);
   let requeued = 0;
-  for (const job of downloadTracker.getAll()) {
-    if (job?.status !== "done") continue;
+  for (const job of downloadTracker.getDoneSummaries()) {
     const finalPath = path.resolve(job.finalPath);
     if (isPathInsideRoot(finalPath, root)) continue;
     if (keptFolders.some((folder) => isWithinFolder(folder, finalPath))) continue;
@@ -782,19 +838,18 @@ export async function repairJobsUnderRemovedPlaylistDir(
   const downloadRoot = path.resolve(options.downloadRoot || resolveDownloadRoot());
   const safePlaylistType = String(playlistType || "").trim();
   if (!safePlaylistType) {
-    return { repaired: 0, requeued: 0, skipped: 0, changedPlaylistTypes: [] };
+    return { repaired: 0, requeued: 0, skipped: 0 };
   }
 
   const removedDir = path.resolve(downloadRoot, AURRAL_FLOWS_DIR, safePlaylistType);
   let repaired = 0;
   let requeued = 0;
   let skipped = 0;
-  const changedPlaylistTypes = new Set<string>();
+  const changedJobs: DownloadJob[] = [];
 
-  for (const job of downloadTracker.getAll()) {
-    if (job?.status !== "done") continue;
+  for (const job of downloadTracker.getDoneInFolder(removedDir)) {
+    if (job.status !== "done") continue;
     const finalPath = path.resolve(job.finalPath);
-    if (!isPathInsideRoot(finalPath, removedDir)) continue;
     if (await fileExists(finalPath)) continue;
 
     const result = await restoreCompletedTrack(job, {
@@ -804,29 +859,25 @@ export async function repairJobsUnderRemovedPlaylistDir(
     });
     if (result.action === "repaired") {
       repaired += 1;
-      changedPlaylistTypes.add(String(job.playlistType || ""));
+      changedJobs.push(job);
     } else if (result.action === "requeued") {
       requeued += 1;
-      changedPlaylistTypes.add(String(job.playlistType || ""));
+      changedJobs.push(job);
     } else if (downloadTracker.setPending(job.id, "Source playlist was removed")) {
       requeued += 1;
-      changedPlaylistTypes.add(String(job.playlistType || ""));
+      changedJobs.push(job);
     } else {
       skipped += 1;
     }
   }
 
   if (repaired > 0 || requeued > 0) {
-    playlistManager.requestPlaylistSync([...changedPlaylistTypes]);
-    if (changedPlaylistTypes.has("library")) playlistManager.scheduleScanLibrary();
+    syncPlaylistsUsing(changedJobs);
+    if (changedJobs.some((job) => job.playlistType === "library"))
+      playlistManager.scheduleScanLibrary();
   }
 
-  return {
-    repaired,
-    requeued,
-    skipped,
-    changedPlaylistTypes: [...changedPlaylistTypes],
-  };
+  return { repaired, requeued, skipped };
 }
 
 function parsePlaylistIdFromFinalPath(finalPath: string) {
@@ -846,13 +897,11 @@ export async function repairOrphanedPlaylistTrackPaths(options: RestoreOptions =
   ]);
 
   const removedIds = new Set<string>();
-  for (const job of downloadTracker.getAll()) {
-    if (job?.status !== "done") continue;
+  for (const job of downloadTracker.getDoneSummaries()) {
     const finalPath = path.resolve(job.finalPath);
-    if (await fileExists(finalPath)) continue;
     const ownerId = parsePlaylistIdFromFinalPath(finalPath);
-    if (!ownerId || activeIds.has(ownerId)) continue;
-    removedIds.add(ownerId);
+    if (!ownerId || activeIds.has(ownerId) || removedIds.has(ownerId)) continue;
+    if (!(await fileExists(finalPath))) removedIds.add(ownerId);
   }
 
   let repaired = 0;
@@ -873,47 +922,55 @@ export async function repairOrphanedPlaylistTrackPaths(options: RestoreOptions =
 
 const REUSE_REPAIR_BATCH_SIZE = 50;
 
+// When the sweep first found each file missing. The downloads process exits
+// between sweeps, so this is stored.
+const MISSING_SINCE_KEY = "missingDownloadsSince";
+const missingSinceSchema = v.record(v.string(), v.number());
+const readMissingSince = () => dbOps.getJSONSetting(MISSING_SINCE_KEY, missingSinceSchema) ?? {};
+
+// A file someone moved looks deleted until a scan finds it, and the folder it
+// moved to may not report changes, as on a network drive. So a missing file is
+// downloaded again only once a scan of every folder has not found it. Scans
+// do not look for flow files, so those are downloaded again right away.
 export async function repairReusableTrackLinks(
   options: RestoreOptions & { batchSize?: number; cursor?: number } = {},
 ) {
   const downloadRoot = path.resolve(options.downloadRoot || resolveDownloadRoot());
-  const jobs = downloadTracker.getAll().filter((job) => job?.status === "done");
+  const doneIds = downloadTracker.getDoneIds();
   const batchSize = Math.max(1, Math.floor(Number(options.batchSize) || REUSE_REPAIR_BATCH_SIZE));
   const cursor = Math.max(0, Math.floor(Number(options.cursor) || 0));
-  const sortedJobs = [...jobs].sort((left, right) =>
-    String(left?.id || "").localeCompare(String(right?.id || "")),
-  );
-  const batch = [];
-  if (sortedJobs.length > 0) {
-    for (let index = 0; index < batchSize; index += 1) {
-      const job = sortedJobs[(cursor + index) % sortedJobs.length];
-      if (job) batch.push(job);
-    }
-  }
+  const start = doneIds.length ? cursor % doneIds.length : 0;
+  const batchIds = [...doneIds.slice(start), ...doneIds.slice(0, start)].slice(0, batchSize);
+  const missingSince = readMissingSince();
+  const jobIds = [...new Set([...Object.keys(missingSince), ...batchIds])];
+  const jobs = downloadTracker.getJobs(jobIds);
+  const batch = jobIds.flatMap((id) => jobs.get(id) ?? []);
+  const flowsRoot = path.join(downloadRoot, AURRAL_FLOWS_DIR);
+  const scannedAt = libraryScannedAt();
+  const stillMissing: Record<string, number> = {};
 
   let repaired = 0;
   let requeued = 0;
   let skipped = 0;
   let failures = 0;
-  const changedPlaylistTypes = new Set<string>();
+  const changedJobs: DownloadJob[] = [];
   for (const job of batch) {
     try {
       const result = await restoreCompletedTrack(job, {
         ...options,
         downloadRoot,
-        requeueOnMissing: true,
+        requeueOnMissing:
+          isPathInsideRoot(path.resolve(job.finalPath ?? ""), flowsRoot) ||
+          scannedAt > (missingSince[job.id] ?? Infinity),
       });
       if (result.action === "repaired") {
         repaired += 1;
-        if (job?.playlistType) {
-          changedPlaylistTypes.add(String(job.playlistType));
-        }
+        changedJobs.push(job);
       } else if (result.action === "requeued") {
         requeued += 1;
-        if (job?.playlistType) {
-          changedPlaylistTypes.add(String(job.playlistType));
-        }
+        changedJobs.push(job);
       } else {
+        if (result.action === "missing") stillMissing[job.id] = missingSince[job.id] ?? Date.now();
         skipped += 1;
       }
     } catch (error) {
@@ -924,13 +981,25 @@ export async function repairReusableTrackLinks(
     }
   }
 
-  const nextCursor = sortedJobs.length === 0 ? 0 : (cursor + batch.length) % sortedJobs.length;
+  if (!isDeepStrictEqual(stillMissing, missingSince)) {
+    dbOps.setJSONSetting(MISSING_SINCE_KEY, stillMissing);
+  }
+  const missingIds = Object.keys(stillMissing);
+  if (
+    missingIds.some((id) => !(id in missingSince)) ||
+    (missingIds.length > 0 && !isLibraryScanActive())
+  ) {
+    scheduleLibraryScanJob();
+  }
+
+  const nextCursor = doneIds.length ? (start + batchIds.length) % doneIds.length : 0;
   if (repaired > 0 || requeued > 0) {
     console.log(
       `[FileReuse] Track health sweep repaired ${repaired}, requeued ${requeued} of ${batch.length} checked tracks`,
     );
-    playlistManager.requestPlaylistSync([...changedPlaylistTypes]);
-    if (changedPlaylistTypes.has("library")) playlistManager.scheduleScanLibrary();
+    syncPlaylistsUsing(changedJobs);
+    if (changedJobs.some((job) => job.playlistType === "library"))
+      playlistManager.scheduleScanLibrary();
   }
   return {
     scanned: batch.length,
@@ -939,7 +1008,7 @@ export async function repairReusableTrackLinks(
     skipped,
     failures,
     nextCursor,
-    total: sortedJobs.length,
+    total: doneIds.length,
   };
 }
 
@@ -974,6 +1043,11 @@ function knownIds(
   );
 }
 
+const isPlaylistRequest = (job: DownloadJob | null) =>
+  !job?.requestGroupId &&
+  job?.requestKind === "track" &&
+  Boolean(job.startedByPlaylist || job.cause?.kind === "playlist");
+
 export async function reuseTrackForPlaylist(
   track: DownloadTrackInput,
   playlistType: string,
@@ -987,15 +1061,9 @@ export async function reuseTrackForPlaylist(
         .map((id) => String(id || "").trim())
         .filter(Boolean),
     );
-    const activeSource = sortReusableJobs([
-      ...downloadTracker.getByStatus("pending"),
-      ...downloadTracker.getByStatus("downloading"),
-    ]).find(
-      (job) =>
-        !excluded.has(String(job.id || "")) &&
-        job.playlistType !== "library" &&
-        tracksShareLibraryMembership(track, job),
-    );
+    const activeSource = sortReusableJobs(
+      downloadTracker.getActiveReuseJobsByTrackName(track.trackName),
+    ).find((job) => !excluded.has(job.id) && tracksShareLibraryMembership(track, job));
     if (activeSource) {
       return {
         reused: false,
@@ -1009,6 +1077,10 @@ export async function reuseTrackForPlaylist(
     ...options,
     downloadRoot,
     targetPlaylistType,
+    anyAlbum:
+      options.anyAlbum !== false &&
+      targetPlaylistType === "library" &&
+      isPlaylistRequest(downloadTracker.getJob(options.existingJobId)),
   });
   if (!source) return { reused: false, reason };
 
@@ -1027,17 +1099,36 @@ export async function reuseTrackForPlaylist(
   if (!jobId) {
     return { reused: false, reason: "Failed to create reuse job" };
   }
-  downloadTracker.setDone(
-    jobId,
-    finalPath,
-    source.albumName || track.albumName || null,
-    source.externalPath || null,
-    {
-      reusedLibraryFile: noPlaylistDownloadedFile(finalPath, jobId),
-      quality: availableQuality(library),
-    },
-  );
-  downloadTracker.updateMetadata(jobId, knownIds(track, source, library));
+  // A scan in another process fills a file's missing tags from its done job,
+  // so the job describes the file before it is done.
+  const complete = () => {
+    downloadTracker.updateMetadata(jobId, source.albumMetadata ?? knownIds(track, source, library));
+    downloadTracker.setDone(
+      jobId,
+      finalPath,
+      source.albumName || track.albumName || null,
+      source.externalPath || null,
+      {
+        reusedLibraryFile: noPlaylistDownloadedFile(finalPath, jobId),
+        quality: availableQuality(library),
+      },
+    );
+  };
+  if (!source.albumMetadata) {
+    complete();
+  } else if (
+    // An album request in another process can take the job over while the
+    // file checks above run.
+    !db
+      .transaction(() => {
+        const current = isPlaylistRequest(downloadTracker.getJob(jobId));
+        if (current) complete();
+        return current;
+      })
+      .immediate()
+  ) {
+    return { reused: false, reason: "The request changed while the Library was checked" };
+  }
   console.log(
     `[FileReuse] Reused ${source.sourceType} track for ${playlistType}: ${track.artistName} - ${track.trackName}`,
   );
@@ -1048,15 +1139,18 @@ export async function reuseTrackForPlaylist(
       sourceType: source.sourceType,
     });
   }
-  const movedFrom = finalPath === path.resolve(source.sourcePath) ? [] : downloadTracker.getAll();
+  const movedFrom =
+    finalPath === path.resolve(source.sourcePath)
+      ? []
+      : downloadTracker.getDoneByFinalPath(finalPath);
   refreshPlaylistAfterReuse(
     [
       playlistType,
-      ...movedFrom.filter((job) => job.finalPath === finalPath).map((job) => job.playlistType),
+      ...movedFrom.map((job) => job.playlistType),
       ...flowPlaylistConfig.getStaticPlaylistIdsUsingJobs([jobId]),
     ],
     targetPlaylistType === "library",
-    options.libraryScanChangedPaths || (options.allowFolderSources === false ? [finalPath] : null),
+    track.requestGroupId ? [finalPath] : null,
   ).catch((error) => {
     console.warn(
       `[FileReuse] Failed to refresh playlist ${playlistType}: ${asAppError(error)?.message || error}`,

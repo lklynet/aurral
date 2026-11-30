@@ -11,7 +11,9 @@ import {
 } from "../services/plugins/pluginDevKeys.ts";
 import {
   discardPluginLink,
+  fetchOfficialCatalog,
   inspectPluginLink,
+  installOfficialPlugin,
   installPluginLink,
   updateAllPlugins,
   updatePluginFromSource,
@@ -61,6 +63,16 @@ export default new Hono<AppEnv>()
   )
   .get("/actions", requireAuth, (c) => c.json({ actions: listPluginActions(c.var.user) }, 200))
   .get("/import-lists", requireAuth, (c) => c.json({ importLists: listPluginImportLists() }, 200))
+  .get("/catalog", requireAuth, requireAdmin, (c) =>
+    answer(c, () => fetchOfficialCatalog({ force: c.req.query("refresh") === "1" })),
+  )
+  .post(
+    "/catalog/install",
+    requireAuth,
+    requireAdmin,
+    validate("json", v.object({ id: v.pipe(v.string(), v.minLength(1)) })),
+    (c) => answer(c, () => installOfficialPlugin(c.req.valid("json").id)),
+  )
   .post(
     "/install/inspect",
     requireAuth,

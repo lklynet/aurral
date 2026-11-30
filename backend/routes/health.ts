@@ -5,7 +5,6 @@ import fs from "fs/promises";
 import os from "os";
 import path from "path";
 import { getNewsSettings, getTicketmasterApiKey } from "../services/apiClients/index.ts";
-import { getMetadataProviderHealthSnapshot } from "../services/providers/metadataProvider.ts";
 import { API_CONTRACT } from "../config/apiContract.ts";
 import { APP_VERSION } from "../config/constants.ts";
 import { wrappedSeason } from "../../lib/wrapped.ts";
@@ -20,7 +19,6 @@ import {
 import { getOidcBootstrapInfo } from "../services/oidcAuth.ts";
 import { pendingLidarrConversion } from "../services/lidarrConversionReport.ts";
 import { isGoogleLoginEnabled } from "../services/googleAuth.ts";
-import { getDiscoveryCache } from "../services/discovery/index.ts";
 import { getDiscoveryStatus } from "../services/discovery/userDiscovery.ts";
 import { getCachedArtistCount } from "../services/libraryManager.ts";
 import { logger } from "../services/logger.ts";
@@ -29,16 +27,13 @@ import { getFilesystemBrowseRoots } from "../services/downloadFolderConfig.ts";
 import { dbOps } from "../db/helpers/index.ts";
 import { db } from "../config/db-sqlite.ts";
 import { resolveAurralDataDir, resolveAurralDbPath } from "../config/data-dir.ts";
-import { websocketService } from "../services/websocketService.ts";
 import { noCache } from "../middleware/cacheHeaders.ts";
-import { requireAuth } from "../middleware/guards.ts";
 import type { CredentialRequest } from "../services/auth.ts";
 import type { AppEnv } from "../middleware/requestUser.ts";
 import { requestCredentials } from "./shared/requestCredentials.ts";
 import { getImageProxyCacheSizeBytes } from "../services/imageProxyService.ts";
 import { prowlarrClient } from "../services/prowlarrClient.ts";
 import { getDownloadClient } from "../services/download/downloadClientSettings.ts";
-import { getMatcherStatus } from "../services/trackMatching/index.ts";
 import { asAppError } from "../../lib/errors.ts";
 import { isRunningInDocker } from "../services/runtimeInfo.ts";
 
@@ -218,16 +213,8 @@ async function buildSystemPayload(settings: AppSettings) {
 type HealthResponse = BootstrapPayload & {
   library?: { artistCount: number; lastScan: null };
   discovery?: ReturnType<typeof getDiscoveryStatus> & {
-    recommendationsCount: number;
-    globalTopCount: number;
     artworkLinkCount: number;
     nativeImageCacheSizeBytes: number;
-    cachedImagesCount: number;
-    cachedImagesSizeBytes: number;
-  };
-  websocket?: {
-    clients: number;
-    channels: ReturnType<typeof websocketService.getStats>["channels"];
   };
   system?: Awaited<ReturnType<typeof buildSystemPayload>>;
 };
@@ -237,16 +224,11 @@ type BootstrapPayload = {
   timestamp: string;
   appVersion: string;
   api: typeof API_CONTRACT;
-  matcher: {
-    available: boolean;
-    checked: boolean;
-    policyVersion: string | null;
-    error: { code: string } | null;
-  };
   authRequired: boolean;
   proxyAuthEnabled: boolean;
   oidcEnabled: boolean;
   oidcLogoutUrl: string | null;
+  oidcOnly: boolean;
   googleLoginEnabled: boolean;
   ssoOnly: boolean;
   onboardingRequired: boolean;
@@ -261,12 +243,10 @@ type BootstrapPayload = {
   wrapped?: { year: number; preview: boolean };
   lidarrConversion?: NonNullable<ReturnType<typeof pendingLidarrConversion>>;
   newsConfigured?: boolean;
-  musicbrainzConfigured?: boolean;
   metadataConfigured?: boolean;
   prowlarrConfigured?: boolean;
   ytdlpConfigured?: boolean;
   deemixConfigured?: boolean;
-  metadataProviders?: ReturnType<typeof getMetadataProviderHealthSnapshot>;
   localNetworkBypass?: {
     enabled: boolean;
     eligible: boolean;
@@ -274,19 +254,6 @@ type BootstrapPayload = {
     reason: string | null;
   };
 };
-
-function serializeBootstrapMatcherStatus(
-  status: BootstrapPayload["matcher"],
-  authenticated: boolean,
-) {
-  if (authenticated) return status;
-  return {
-    available: Boolean(status.available),
-    checked: Boolean(status.checked),
-    policyVersion: status.policyVersion || null,
-    error: status.error ? { code: status.error.code || "matcher_error" } : null,
-  };
-}
 
 function buildBootstrapPayload(req: CredentialRequest) {
   const settings = dbOps.getSettings();
@@ -301,6 +268,7 @@ function buildBootstrapPayload(req: CredentialRequest) {
     proxyAuthEnabled: isProxyAuthEnabled(),
     oidcEnabled: oidcInfo.oidcEnabled,
     oidcLogoutUrl: oidcInfo.oidcLogoutUrl,
+    oidcOnly: oidcInfo.oidcOnly,
     googleLoginEnabled: isGoogleLoginEnabled(),
     ssoOnly: true,
     onboardingRequired: !onboardingDone,
@@ -308,7 +276,6 @@ function buildBootstrapPayload(req: CredentialRequest) {
     timestamp: new Date().toISOString(),
     appVersion: APP_VERSION,
     api: API_CONTRACT,
-    matcher: serializeBootstrapMatcherStatus(getMatcherStatus(), Boolean(currentUser)),
   };
 
   if (currentUser) {
@@ -333,12 +300,10 @@ function buildBootstrapPayload(req: CredentialRequest) {
         (feed) =>
           feed.enabled && (feed.group === "custom" || newsSettings.groups[feed.group] !== false),
       );
-    payload.musicbrainzConfigured = !!settings.integrations?.metadata?.baseUrl;
     payload.metadataConfigured = !!settings.integrations?.metadata?.baseUrl;
     payload.prowlarrConfigured = prowlarrClient.isConfigured();
     payload.ytdlpConfigured = getDownloadClient("ytdlp").isConfigured();
     payload.deemixConfigured = getDownloadClient("deemix").isConfigured();
-    payload.metadataProviders = getMetadataProviderHealthSnapshot();
     payload.localNetworkBypass = getLocalNetworkBypassStatus(req);
     payload.proxyLogoutUrl = process.env.AUTH_PROXY_LOGOUT_URL || null;
     const proxySession = issueProxySession(req);
@@ -374,8 +339,6 @@ export default new Hono<AppEnv>()
       const currentUser = resolveRequestUser(credentials);
       const payload: HealthResponse = buildBootstrapPayload(credentials);
       if (currentUser) {
-        const discoveryCache = getDiscoveryCache();
-        const wsStats = websocketService.getStats();
         const artistCount = getCachedArtistCount();
         payload.library = {
           artistCount: typeof artistCount === "number" ? artistCount : 0,
@@ -385,16 +348,8 @@ export default new Hono<AppEnv>()
         const nativeImageCacheSizeBytes = await getImageProxyCacheSizeBytes();
         payload.discovery = {
           ...getDiscoveryStatus(currentUser.id),
-          recommendationsCount: discoveryCache?.recommendations?.length || 0,
-          globalTopCount: discoveryCache?.globalTop?.length || 0,
           artworkLinkCount,
           nativeImageCacheSizeBytes,
-          cachedImagesCount: artworkLinkCount,
-          cachedImagesSizeBytes: nativeImageCacheSizeBytes,
-        };
-        payload.websocket = {
-          clients: wsStats.totalClients,
-          channels: wsStats.channels,
         };
         payload.system = await buildSystemPayload(settings);
       }
@@ -403,12 +358,5 @@ export default new Hono<AppEnv>()
       const failure = asAppError(error);
       logger.error("health", "Health check error:", { message: failure?.message });
       return c.json({ error: "Internal server error" }, 500);
-    }
-  })
-  .get("/ws", requireAuth, noCache, (c) => {
-    try {
-      return c.json(websocketService.getStats(), 200);
-    } catch {
-      return c.json({ error: "Failed to get WebSocket stats" }, 500);
     }
   });

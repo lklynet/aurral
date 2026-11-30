@@ -143,13 +143,19 @@ type SearchStepFields = {
   aggregated?: undefined;
   searchIds?: undefined;
   queryCount?: undefined;
+  failure?: undefined;
 };
 type SearchStep<T> = T & Omit<SearchStepFields, keyof T>;
 type SlskdSearchStep =
   | SearchStep<{ cancelled: true }>
   | SearchStep<{ payload: SlskdPayload }>
   | SearchStep<{ loggedOut: unknown; payload: SlskdPayload }>
-  | SearchStep<{ aggregated: SoulseekSearchItem[]; searchIds: string[]; queryCount: number }>;
+  | SearchStep<{
+      aggregated: SoulseekSearchItem[];
+      searchIds: string[];
+      queryCount: number;
+      failure?: string;
+    }>;
 type FileMatch = { path: string; size: number; mtimeMs: number };
 
 type SlskdSearchOptions = Awaited<ReturnType<typeof getWorkerSearchOptions>> & {
@@ -212,6 +218,11 @@ const MAX_TRANSFER_RETRIES_PER_CANDIDATE = 1;
 const POLL_DELAY_SECONDS = 3;
 const SOULSEEK_LOGIN_RECHECK_SECONDS = 60;
 const SOULSEEK_LOGIN_WAIT_LIMIT_MS = 45 * 60 * 1000;
+// slskd runs a few searches at once and queues the rest. A search still queued
+// after this long means slskd is stuck, so the step deletes it and moves to the
+// next source instead of holding one of Aurral's slskd search slots forever.
+// A search that runs is already bounded by its windows in slskdClient.
+const SLSKD_QUEUED_SEARCH_LIMIT_MS = 15 * 60 * 1000;
 export const SLSKD_NOT_CONFIGURED_MESSAGE =
   "slskd is not configured. Enable slskd and add its Server URL in Settings → Downloads to enable Soulseek downloads for flows and playlists.";
 
@@ -941,6 +952,24 @@ async function advanceSlskdSearch(
       searchMonitors.delete(activeSearch.id);
       return { cancelled: true };
     }
+    // While a search is queued, monitor.startedAt is when it was created.
+    const queuedMs = Date.now() - monitor.startedAt;
+    if (!result.done && monitor.queued && queuedMs >= SLSKD_QUEUED_SEARCH_LIMIT_MS) {
+      const failure = `slskd didn't start the search within ${SLSKD_QUEUED_SEARCH_LIMIT_MS / 60000} minutes`;
+      logger.warn("slskd", `${failure}; deleting it and moving to the next source`, {
+        jobId: payload.jobId,
+        searchId: activeSearch.id,
+        query: activeSearch.query,
+      });
+      searchMonitors.delete(activeSearch.id);
+      await stopSearch(activeSearch.id);
+      return {
+        aggregated,
+        searchIds: [...(payload.searchIds || [])],
+        queryCount: activeIndex + 1,
+        failure,
+      };
+    }
     if (!result.done) {
       return {
         payload: {
@@ -1017,7 +1046,7 @@ async function handleSearch(payload: SlskdPayload, helpers: SlskdHelpers) {
     downloadTracker.updateDownloadMetadata(job.id, {
       downloadSource: "slskd",
     });
-    recordTrackJobSearching(job);
+    recordTrackJobSearching(downloadTracker.getJob(job.id));
   }
   const release = await attemptRelease(payload, job);
   const resolvedTrack = attemptTrackRequest(job, release, payload.track);
@@ -1063,12 +1092,16 @@ async function handleSearch(payload: SlskdPayload, helpers: SlskdHelpers) {
   if (step.loggedOut)
     return waitForSoulseekLogin(step.payload!, job, helpers, asAppError(step.loggedOut)?.message);
   if (step.payload) return step.payload;
-  const { aggregated, searchIds, queryCount } = step;
+  const { aggregated, searchIds, queryCount, failure } = step;
   const searchId = payload.searchId || searchIds[0] || null;
   if (albumJobs) {
     const selection = selectAlbumFolders(aggregated, searchOptions);
     if (selection.decision !== "selectable") {
-      return helpers.failOrTryNextSource(payload, job, "No selectable Soulseek album folder");
+      return helpers.failOrTryNextSource(
+        payload,
+        job,
+        failure ?? "No selectable Soulseek album folder",
+      );
     }
     return {
       ...payload,
@@ -1155,12 +1188,17 @@ async function handleSearch(payload: SlskdPayload, helpers: SlskdHelpers) {
       rankedCount: evaluation.evaluations.length,
       eligibleCount: ordered.length,
     });
-    return helpers.failOrTryNextSource(payload, job, "No suitable slskd search results", {
-      queryCount,
-      rawResultCount: aggregated.length,
-      rankedCount: evaluation.evaluations.length,
-      eligibleCount: ordered.length,
-    });
+    return helpers.failOrTryNextSource(
+      payload,
+      job,
+      failure ?? "No suitable slskd search results",
+      {
+        queryCount,
+        rawResultCount: aggregated.length,
+        rankedCount: evaluation.evaluations.length,
+        eligibleCount: ordered.length,
+      },
+    );
   }
   return {
     ...payload,

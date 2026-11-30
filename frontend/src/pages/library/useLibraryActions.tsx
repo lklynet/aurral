@@ -429,6 +429,8 @@ export function useLibraryActions({
             trackMbid: track?.mbid || "",
             releaseYear: yearOf(album?.releaseDate),
             durationMs: trackDurationMs(track),
+            libraryTrackId: /^\d+$/.test(String(track?.id ?? "")) ? Number(track.id) : null,
+            libraryAlbumId: album?.id ?? null,
           });
         })
         .filter((payload) => payload.artistName && payload.trackName);

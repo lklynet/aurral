@@ -7,10 +7,12 @@ import { convertLidarrLibrary } from "./lidarr-conversion.ts";
 import { migrate } from "./migrations.ts";
 import { initializeLibrarySearchIndex } from "./library-search-index.ts";
 import { initializeLibraryGenreIndex } from "./library-genre-index.ts";
+import { initializeLibraryRevision } from "./library-revision.ts";
 import { syncDownloadFolderPath } from "../services/downloadFolderConfig.ts";
 import { databaseOnlyInLegacyDataDir, ensureDataDir, resolveAurralDbPath } from "./data-dir.ts";
 import { asAppError } from "../../lib/errors.ts";
 import * as v from "valibot";
+import type { LibraryRevisionRow } from "../db/rows.ts";
 import { logger } from "../services/logger.ts";
 
 if (databaseOnlyInLegacyDataDir()) {
@@ -39,37 +41,13 @@ db.pragma("foreign_keys = ON");
 db.pragma(`busy_timeout = ${BUSY_TIMEOUT_MS}`);
 db.pragma("synchronous = NORMAL");
 db.pragma("cache_size = -2000");
-db.pragma("mmap_size = 25165824");
+db.pragma("mmap_size = 0");
 db.pragma("temp_store = FILE");
-
-let writeDepth = 0;
-function timedWrite<T>(write: () => T) {
-  if (writeDepth > 0) return write();
-  writeDepth += 1;
-  const started = performance.now();
-  try {
-    return write();
-  } finally {
-    writeDepth -= 1;
-    const heldMs = Math.round(performance.now() - started);
-    if (heldMs >= BUSY_TIMEOUT_MS) {
-      logger.warn("database", "A write kept other processes waiting for the database", {
-        heldMs,
-        at: new Error().stack
-          ?.split("\n")
-          .slice(4, 10)
-          .map((line) => line.trim()),
-      });
-    }
-  }
-}
 
 // Worker processes share this file. A deferred transaction that reads before it writes
 // fails with SQLITE_BUSY without waiting when another process writes first.
 const createTransaction = db.transaction.bind(db);
-db.transaction = ((fn) =>
-  createTransaction((...args: Parameters<typeof fn>) => timedWrite(() => fn(...args)))
-    .immediate) as typeof db.transaction;
+db.transaction = ((fn) => createTransaction(fn).immediate) as typeof db.transaction;
 
 function prepareDatabase() {
   const missingSteps = missingUpgradeSteps(db);
@@ -131,6 +109,7 @@ function prepareDatabase() {
   `);
   initializeLibraryGenreIndex(db);
   initializeLibrarySearchIndex(db);
+  initializeLibraryRevision(db);
 }
 
 // The web process prepares the database before it starts any background worker, and a
@@ -198,6 +177,15 @@ export function getDatabaseDataVersion() {
 export function getDatabaseRevision() {
   const { data_version, changes } = databaseRevisionStmt.get()!;
   return `${data_version}:${changes}`;
+}
+
+let libraryRevisionStmt: Database.Statement<[], Pick<LibraryRevisionRow, "revision">> | undefined;
+
+export function getLibraryRevision() {
+  libraryRevisionStmt ??= db.prepare<[], Pick<LibraryRevisionRow, "revision">>(
+    "SELECT revision FROM library_revision WHERE id = 1",
+  );
+  return libraryRevisionStmt.get()!.revision;
 }
 
 export { db };

@@ -1,10 +1,12 @@
-import { readFile } from "node:fs/promises";
+import { readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
-import { parseFile, type ILyricsTag } from "music-metadata";
+import type { ILyricsTag } from "music-metadata";
+import { parseFile } from "./musicMetadata.ts";
 import type { RequestUser } from "../middleware/requestUser.ts";
 import { asAppError } from "../../lib/errors.ts";
 import { getSong, resolveStreamPath } from "./subsonicLibraryService.ts";
 import { lrclibGetLyrics } from "./apiClients/lrclib.ts";
+import { libraryFolderOwner } from "./libraryFolders.ts";
 
 type LyricLine = { start?: number; value: string };
 type Lyrics = { lang: string; synced: boolean; offset?: number; line: LyricLine[] };
@@ -16,8 +18,12 @@ type LyricsLookup = {
   durationSec?: number | null;
 };
 
+const WORD_TIMESTAMP = / ?<\d+:[0-5]\d(?:\.\d{1,3})?> ?/g;
+const withoutWordTimestamps = (text: string) =>
+  text.replace(WORD_TIMESTAMP, (stamp) => (stamp.trim() === stamp ? "" : " "));
+
 function textLyrics(text: string | undefined): Omit<Lyrics, "lang"> | null {
-  const lines = String(text || "")
+  const lines = withoutWordTimestamps(String(text || ""))
     .replace(/^\uFEFF/, "")
     .split(/\r?\n/);
   const timed = [];
@@ -53,18 +59,24 @@ function embeddedLyrics(tag: ILyricsTag): Omit<Lyrics, "lang"> | null {
     const synced =
       tag.timeStampFormat === 2 &&
       synchronized.every((entry) => Number.isFinite(entry.timestamp) && entry.timestamp! >= 0);
-    const line = synchronized.map((entry) => ({
-      ...(synced && { start: entry.timestamp }),
-      value: entry.text,
-    }));
+    const line = synchronized.map((entry) => {
+      const text = withoutWordTimestamps(entry.text);
+      return {
+        ...(synced && { start: entry.timestamp }),
+        value: text === entry.text ? text : text.trim(),
+      };
+    });
     if (synced) line.sort((a, b) => a.start! - b.start!);
     return { synced, line };
   }
   return textLyrics(tag.text);
 }
 
+const sidecarPathOf = (filePath: string) =>
+  path.join(path.dirname(filePath), `${path.parse(filePath).name}.lrc`);
+
 async function localLyrics(filePath: string): Promise<Lyrics[]> {
-  const sidecarPath = path.join(path.dirname(filePath), `${path.parse(filePath).name}.lrc`);
+  const sidecarPath = sidecarPathOf(filePath);
   try {
     const lyrics = textLyrics(await readFile(sidecarPath, "utf8"));
     if (lyrics) return [{ lang: "und", ...lyrics }];
@@ -119,4 +131,32 @@ export async function getLyricsBySongId(id: string, user: RequestUser) {
     displayTitle: song.title,
     ...entry,
   }));
+}
+
+// Other players reading the Library (Plex, Jellyfin, Navidrome) only see lyrics in files.
+// A plugin can file a download in a read-only folder, which Aurral never writes to.
+export async function saveSidecarLyrics(
+  filePath: string,
+  track: { artist?: string | null; title?: string | null; album?: string | null },
+) {
+  if (!track.artist?.trim() || !track.title?.trim()) return false;
+  if (libraryFolderOwner(filePath) !== "aurral") return false;
+  if ((await localLyrics(filePath)).length) return false;
+  const durationSec = await parseFile(filePath, { duration: true, skipCovers: true })
+    .then((metadata) => metadata.format.duration ?? null)
+    .catch(() => null);
+  const text = await lrclibGetLyrics({
+    artist: track.artist,
+    title: track.title,
+    album: track.album,
+    durationSec,
+  });
+  if (!text || !textLyrics(text)) return false;
+  try {
+    await writeFile(sidecarPathOf(filePath), `${text.trim()}\n`, { flag: "wx" });
+  } catch (error) {
+    if (asAppError(error)?.code === "EEXIST") return false;
+    throw error;
+  }
+  return true;
 }

@@ -72,9 +72,6 @@ const optionalPriority = (value: unknown) => {
 
 export function readAppSettings() {
   const settings = dbOps.getSettings();
-  if (settings?.integrations?.musicbrainz) {
-    delete settings.integrations.musicbrainz;
-  }
   settings.integrations.metadata = {
     baseUrl: String(settings.integrations.metadata?.baseUrl || "")
       .trim()
@@ -338,7 +335,10 @@ function normalizeIntegrationPatch(
   return null;
 }
 
-export async function saveAppSettings(input: v.InferOutput<typeof appSettingsPatch>) {
+export async function saveAppSettings(
+  input: v.InferOutput<typeof appSettingsPatch>,
+  { deferTransportChange = false } = {},
+) {
   const {
     qualityProfile,
     integrations,
@@ -441,11 +441,14 @@ export async function saveAppSettings(input: v.InferOutput<typeof appSettingsPat
         : currentSettings.security || defaultData.settings.security,
   };
 
-  if (updatedSettings?.integrations?.musicbrainz) {
-    delete updatedSettings.integrations.musicbrainz;
-  }
-
   dbOps.updateSettings(updatedSettings);
+  const accountsBefore = currentSettings.security?.aurralAccounts !== false;
+  const accountsAfter = updatedSettings.security?.aurralAccounts !== false;
+  if (accountsBefore !== accountsAfter) {
+    const { syncConnect } = await import("./connect/connectClient.ts");
+    const synced = syncConnect({ deferTransportChange });
+    if (!accountsAfter) await synced;
+  }
   downloadClientRegistry.updateConfig(updatedSettings.integrations);
   if (path.resolve(resolveDownloadRoot()) !== libraryFolder) scheduleLibraryScan();
   try {

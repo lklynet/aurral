@@ -3,9 +3,9 @@ import { mkdirSync, statSync } from "node:fs";
 import path from "node:path";
 import readline from "node:readline";
 import type { Readable } from "node:stream";
-import { fileURLToPath } from "node:url";
 import * as v from "valibot";
 import { logger } from "../logger.ts";
+import { resolveRuntimeEntry } from "../runtimeEntry.ts";
 import { PLUGIN_MAIN, pluginDataFolder, pluginFolder } from "./pluginManifest.ts";
 import {
   clearBrokenCalls,
@@ -15,7 +15,7 @@ import {
   type InstalledPlugin,
 } from "./pluginStore.ts";
 
-const RUNNER = fileURLToPath(new URL("./pluginRunner.ts", import.meta.url));
+const RUNNER = resolveRuntimeEntry(import.meta.url, "./pluginRunner.ts");
 const START_TIMEOUT_MS = 30_000;
 const IDLE_MS = 5 * 60_000;
 const HEAP_MB = 256;

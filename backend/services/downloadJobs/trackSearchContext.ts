@@ -1,4 +1,8 @@
 import { guessArtistMbid } from "../artistMatch.ts";
+import { findTrackReleaseGroup } from "../apiClients/crossProvider.ts";
+import { searchDeezerTracks } from "../apiClients/deezer.ts";
+import { normalizeMatchText, titleSimilarity } from "../trackMatching/nativeMatcher.ts";
+import { withoutFeaturedArtists, withoutRemasterLabel } from "../trackMatching/titleText.ts";
 import {
   getArtistByMbid,
   getAlbumByMbid,
@@ -16,7 +20,9 @@ import {
 import createCache from "../apiClients/simpleCache.ts";
 import { sameVersion, trackRequestFor } from "../releaseManifest.ts";
 import { resolveReleaseManifest } from "../releaseResolver.ts";
-import type { DownloadTrackFields } from "../downloadUtils.ts";
+import { normalizeStringList, type DownloadTrackFields } from "../downloadUtils.ts";
+import { isVariousArtistsCredit } from "../../../lib/artistCredit.ts";
+import { trackSearchArtist } from "./trackSearchQueries.ts";
 import type { NormalizedAlbum, NormalizedRelease } from "../providers/metadataMappers.ts";
 
 type ResolvedTrack = DownloadTrackFields & {
@@ -118,7 +124,7 @@ function matchesAlbumTitle(
 
 async function fetchArtistAliases(artistMbid: string | null | undefined) {
   const key = String(artistMbid || "").trim();
-  if (!key) return [];
+  if (!key || isVariousArtistsCredit(null, key)) return [];
   const cachedAliases = artistAliasCache.get(key);
   if (cachedAliases !== undefined) return cachedAliases;
   const promise = (async () => {
@@ -158,11 +164,13 @@ const UNREACHABLE = Symbol("metadata unreachable");
 // A guessed release group must list the track, so a search that finds an
 // album of the same name, such as another of an artist's self-titled albums,
 // is not the track's. A search metadata could not answer is not remembered.
+// A track that names no album, as Last.fm stations often send, takes the
+// album its song is on, and a song search that fails finds no album.
 async function resolveReleaseGroup(track: DownloadTrackFields): Promise<ReleaseGroupSearch> {
   const safeAlbum = String(track.albumName || "").trim();
-  if (!safeAlbum) return null;
   const safeArtist = String(track.artistName || "").trim();
   const safeMbid = String(track.artistMbid || "").trim();
+  if (!safeAlbum && !safeMbid) return null;
   const cacheKey = JSON.stringify([safeArtist, safeMbid, safeAlbum, track.trackName]);
   const cachedReleaseGroup = releaseGroupSearchCache.get(cacheKey);
   if (cachedReleaseGroup !== undefined) return cachedReleaseGroup;
@@ -175,7 +183,19 @@ async function resolveReleaseGroup(track: DownloadTrackFields): Promise<ReleaseG
   const noteFailure = (error: unknown) => {
     if (!isMetadataNotFoundError(error)) unreachable = true;
   };
+  const songReleaseGroup = async () => {
+    const id = await findTrackReleaseGroup({
+      artistMbid: safeMbid,
+      artistName: safeArtist,
+      trackName: String(track.trackName || "").trim(),
+      albumName: "",
+    });
+    if (!id || !(await holds(id))) return unreachable ? UNREACHABLE : null;
+    const album = await fetchReleaseContext(id);
+    return { id, title: album?.albumName ?? "", releaseYear: album?.releaseYear ?? null };
+  };
   const promise = (async () => {
+    if (!safeAlbum) return songReleaseGroup();
     try {
       const resolvedId = await resolveAlbumByArtistAndTitle({
         artistName: safeArtist,
@@ -295,7 +315,7 @@ export function matchTrackByTitle<T extends MatchableTrack>(
 
 // A recording ID names a track only on a release that also gives it the
 // track's title, on any edition and under an ID MusicBrainz has since merged.
-function matchRecording(releaseContext: ReleaseContext | null, track: ResolvedTrack) {
+function matchRecording(releaseContext: ReleaseContext | null, track: DownloadTrackFields) {
   const recording = String(track.trackMbid || "")
     .trim()
     .toLowerCase();
@@ -427,6 +447,8 @@ function mapReleaseContextTracks(release: Pick<NormalizedRelease, "tracks"> | nu
     durationMs: track.durationMs || null,
     recordingId: track.recordingId || null,
     recordingAliases: track.oldRecordingIds || [],
+    artistId: track.artistId,
+    credits: track.credits,
     releaseTrackCount: source.length || null,
     releaseTrackTitles,
   }));
@@ -506,6 +528,35 @@ async function applyReleaseManifest(
   return request;
 }
 
+// Older jobs stored Various Artists' own aliases, such as "(Karaoke) Various
+// Artists", which name no performer.
+function creditedAliases(
+  track: DownloadTrackFields,
+  releaseContext: ReleaseContext | null,
+): string[] {
+  const stored = normalizeStringList(track.artistAliases);
+  if (!releaseContext || !isVariousArtistsCredit(track.artistName, track.artistMbid)) return stored;
+  const listed = matchRecording(releaseContext, track);
+  const credit = listed?.credits?.[0];
+  const artistId = listed?.artistId || credit?.mbid;
+  const artist = releaseContext.artists.find((entry) => entry.id === artistId);
+  const names = [credit?.name, artist?.name, ...(artist?.aliases ?? [])].filter(
+    (name) => name !== undefined,
+  );
+  const various = releaseContext.artists
+    .filter((entry) => isVariousArtistsCredit(entry.name, entry.id))
+    .flatMap((entry) => entry.aliases);
+  const kept = stored.filter((name) => !various.includes(name));
+  return names.length && !isVariousArtistsCredit(names[0], artistId)
+    ? [...new Set([...names, ...kept])]
+    : kept;
+}
+
+export async function readCreditedAliases(track: DownloadTrackFields) {
+  const context = await fetchReleaseContext(track.albumMbid);
+  return creditedAliases(track, context?.unknown ? null : context);
+}
+
 // A complete release identity can skip release discovery. Its
 // recording ID is still checked against the cached metadata tracklist so
 // jobs created before that rule can be repaired safely.
@@ -517,6 +568,55 @@ function hasReleaseIdentity(track: ResolvedTrack) {
     Array.isArray(track.albumTrackTitles) &&
     track.albumTrackTitles.length > 0
   );
+}
+
+type DeezerTrack = Awaited<ReturnType<typeof searchDeezerTracks>>[number];
+
+const titleNumbers = (title: string) => {
+  const groups: string[] = [];
+  const base = title.replace(/\s*[[(]([^\])]*)[\])]/gu, (_, inner: string) => {
+    const kept = withoutFeaturedArtists(` ${inner}`);
+    if (kept && withoutRemasterLabel(`_ (${kept})`) !== "_") groups.push(kept);
+    return " ";
+  });
+  const segments = base
+    .split(/\s+(?:-|–|—)\s+/u)
+    .map((segment) => withoutFeaturedArtists(` ${segment}`))
+    .filter((segment, index) => index === 0 || withoutRemasterLabel(`_ - ${segment}`) !== "_");
+  const text = normalizeMatchText([...segments, ...groups].join(" "));
+  return (text.match(/\p{N}+|\b(?:ii|iii|iv|v|vi|vii|viii|ix|x)\b/gu) || []).sort().join(" ");
+};
+
+// A wrong length rejects the right file, so a Deezer length counts only when
+// artist, title, numbers, and version all agree.
+export function pickDeezerTrackLength(
+  candidates: DeezerTrack[],
+  track: { artistName: string; trackName: string; artistAliases?: string[] },
+): number | null {
+  const names = [track.artistName, ...(track.artistAliases || [])].filter(
+    (name) => !isVariousArtistsCredit(name),
+  );
+  const match = candidates.find(
+    (candidate) =>
+      Number.isFinite(candidate.duration) &&
+      Number(candidate.duration) > 0 &&
+      names.some((name) => isCreditedArtist(name, { name: candidate.artist?.name })) &&
+      sameVersion(candidate.title, track.trackName) &&
+      titleSimilarity(track.trackName, candidate.title) >= 0.9 &&
+      titleNumbers(candidate.title) === titleNumbers(track.trackName),
+  );
+  return match ? Math.round(Number(match.duration) * 1000) : null;
+}
+
+async function deezerTrackLength(track: ResolvedTrack) {
+  try {
+    const candidates = await searchDeezerTracks(
+      `${trackSearchArtist(track)} ${track.trackName}`.trim(),
+    );
+    return pickDeezerTrackLength(candidates, track);
+  } catch {
+    return null;
+  }
 }
 
 // `metadataUnreachable` says the album named by the track could not be read
@@ -592,7 +692,8 @@ export async function resolveTrackSearchContext(
       const releaseTrack = await applyReleaseManifest(base);
       const durationMs = releaseTrack?.durationMs || matchedTrack?.durationMs;
       if (durationMs) base.durationMs = durationMs;
-      if (base.artistAliases.length === 0 && base.artistMbid) {
+      base.artistAliases = creditedAliases(base, releaseContext);
+      if (base.artistAliases.length === 0) {
         base.artistAliases = await fetchArtistAliases(base.artistMbid);
       }
       return base;
@@ -603,11 +704,12 @@ export async function resolveTrackSearchContext(
     base.artistMbid = await guessArtistMbid(base.artistName, { album: base.albumName });
   }
 
-  if (!base.albumMbid && base.albumName) {
+  if (!base.albumMbid) {
     const releaseGroup = await resolveReleaseGroup(base);
     unreachable ||= releaseGroup === UNREACHABLE;
     if (releaseGroup && releaseGroup !== UNREACHABLE) {
       base.albumMbid = releaseGroup.id;
+      base.albumName ||= releaseGroup.title || null;
       base.releaseYear ||= releaseGroup.releaseYear;
     }
   }
@@ -644,9 +746,12 @@ export async function resolveTrackSearchContext(
     matchedTrackDurationMs,
   });
 
-  if ((base.artistAliases?.length || 0) === 0 && base.artistMbid) {
+  base.artistAliases = creditedAliases(base, releaseContext);
+  if (base.artistAliases.length === 0) {
     base.artistAliases = await fetchArtistAliases(base.artistMbid);
   }
+
+  if (!base.durationMs) base.durationMs = await deezerTrackLength(base);
 
   return namesAlbum && unreachable ? { ...base, metadataUnreachable: true } : base;
 }

@@ -3,6 +3,7 @@ import { test, beforeEach, afterAll, vi } from "vite-plus/test";
 import assert from "node:assert/strict";
 import fs from "fs/promises";
 import path from "path";
+import * as v from "valibot";
 
 import {
   setupIsolatedBackend,
@@ -19,6 +20,9 @@ const [
   playlistConfigModule,
   playlistManagerModule,
   libraryStore,
+  { getScheduledLibraryScanJobId, noteLibraryScanned },
+  { libraryScanQueue },
+  { parseJobPayload },
 ] = await setupIsolatedBackend(
   "file-reuse",
   () => import("../../backend/config/db-sqlite.ts"),
@@ -28,6 +32,9 @@ const [
   () => import("../../backend/services/playlists/flowPlaylistConfig.ts"),
   () => import("../../backend/services/playlists/playlistManager.ts"),
   () => import("../../backend/services/libraryMediaStore.ts"),
+  () => import("../../backend/services/libraryScanWorker.ts"),
+  () => import("../../backend/services/jobs/queues.ts"),
+  () => import("../../backend/services/jobs/queue.ts"),
 );
 
 const { downloadTracker } = trackerModule;
@@ -330,6 +337,25 @@ test("restoreCompletedTrack requeues done jobs when the file and reuse source ar
   assert.equal(result.action, "requeued");
   assert.equal(downloadTracker.getJob(jobId)?.status, "pending");
   assert.equal(downloadTracker.getJob(jobId)?.finalPath, null);
+
+  const offlinePath = path.join(isolatedState.baseDir, "readonly", "Deftones", "Change.flac");
+  libraryStore.upsertLibraryMediaFile({
+    trackId: libraryStore.upsertLibraryTrack({ identityKey: "recording:change", title: "Change" })
+      .id,
+    source: "readonly",
+    path: offlinePath,
+  });
+  libraryStore.markLibraryMediaFilesUnavailable("readonly", [offlinePath]);
+  const offlineJobId = createTrackedJob(downloadTracker, track, "library");
+  downloadTracker.setDone(offlineJobId, offlinePath, track.albumName, offlinePath);
+
+  const offline = await restoreCompletedTrack(trackedJob(downloadTracker, offlineJobId), {
+    downloadRoot,
+    resolveSource: async () => ({ source: null, reason: "No source" }),
+  });
+
+  assert.equal(offline.action, "skipped");
+  assert.equal(downloadTracker.getJob(offlineJobId)?.finalPath, offlinePath);
 });
 
 test("repairJobsUnderRemovedPlaylistDir requeues other playlists that reused a deleted flow folder", async () => {
@@ -350,6 +376,13 @@ test("repairJobsUnderRemovedPlaylistDir requeues other playlists that reused a d
   const jobId = createTrackedJob(downloadTracker, track, "active-playlist");
   assert.ok(jobId != null);
   downloadTracker.setDone(jobId, reusedPath, track.albumName);
+  const borrower = flowPlaylistConfig.createStaticPlaylist({
+    name: "Borrower",
+    tracks: [{ ...track, canonicalJobId: jobId }],
+  });
+  const playlistSync = vi
+    .spyOn(playlistManager, "requestPlaylistSync")
+    .mockImplementation(() => null);
   const scheduleScanLibrary = vi
     .spyOn(playlistManager, "scheduleScanLibrary")
     .mockImplementation(() => 1);
@@ -363,6 +396,7 @@ test("repairJobsUnderRemovedPlaylistDir requeues other playlists that reused a d
   assert.equal(downloadTracker.getJob(jobId)?.status, "pending");
   assert.equal(downloadTracker.getJob(jobId)?.finalPath, null);
   assert.equal(scheduleScanLibrary.mock.calls.length, 0);
+  assert.deepEqual(playlistSync.mock.calls, [[["active-playlist", borrower.id]]]);
 });
 
 test("repairOrphanedPlaylistTrackPaths finds removed playlist ids from missing file paths", async () => {
@@ -383,6 +417,14 @@ test("repairOrphanedPlaylistTrackPaths finds removed playlist ids from missing f
   const jobId = createTrackedJob(downloadTracker, track, "active-playlist");
   assert.ok(jobId != null);
   downloadTracker.setDone(jobId, reusedPath, track.albumName);
+  const activeFlow = flowPlaylistConfig.createFlow({ name: "Active", size: 10 });
+  const activeJobId = createTrackedJob(downloadTracker, track, activeFlow.id);
+  assert.ok(activeJobId != null);
+  downloadTracker.setDone(
+    activeJobId,
+    path.join(downloadRoot, "_flows", activeFlow.id, "Missing.mp3"),
+    track.albumName,
+  );
 
   const result = await repairOrphanedPlaylistTrackPaths({
     downloadRoot,
@@ -418,6 +460,108 @@ test("repairReusableTrackLinks requeues missing completed tracks and refreshes p
   assert.equal(scheduleScanLibrary.mock.calls.length, 0);
 });
 
+test("repairReusableTrackLinks checks every finished track in turn and starts over", async () => {
+  const filePath = path.join(isolatedState.baseDir, "present.flac");
+  await fs.writeFile(filePath, "audio");
+  const jobIds: string[] = [];
+  for (const trackName of ["One", "Two", "Three"]) {
+    const jobId = createTrackedJob(downloadTracker, { artistName: "Band", trackName }, "library");
+    assert.ok(jobId != null);
+    downloadTracker.setDone(jobId, filePath, "Album");
+    jobIds.push(jobId);
+  }
+  const [first, second, third] = jobIds.sort();
+  const setCreatedAt = db.prepare("UPDATE download_jobs SET created_at = ? WHERE id = ?");
+  for (const [index, jobId] of [third, second, first].entries()) setCreatedAt.run(index, jobId);
+  createTrackedJob(downloadTracker, { artistName: "Band", trackName: "Waiting" }, "library");
+
+  const cursors = [];
+  let cursor = 0;
+  for (let run = 0; run < 3; run += 1) {
+    const result = await repairReusableTrackLinks({ downloadRoot, batchSize: 2, cursor });
+    assert.equal(result.total, 3);
+    cursor = result.nextCursor;
+    cursors.push(cursor);
+  }
+
+  assert.deepEqual(cursors, [2, 1, 0]);
+
+  await fs.rm(filePath);
+  const sweepMissing = () =>
+    repairReusableTrackLinks({
+      downloadRoot,
+      batchSize: 3,
+      cursor: 1,
+      resolveSource: async () => ({ source: null, reason: "No source" }),
+    });
+  await sweepMissing();
+  noteLibraryScanned({
+    includeReadOnly: true,
+    changedPaths: null,
+    startedAt: Date.now() + 1000,
+  });
+  await sweepMissing();
+  const queued = db
+    .prepare("SELECT id FROM download_jobs WHERE status = 'pending' ORDER BY queue_rank")
+    .pluck()
+    .all()
+    .filter((jobId) => jobIds.includes(String(jobId)));
+  assert.deepEqual(queued, [second, third, first]);
+});
+
+test("repairReusableTrackLinks downloads a missing Library file again only once a scan of every folder cannot find it", async () => {
+  const addJob = (trackName: string) => {
+    const jobId = createTrackedJob(downloadTracker, { artistName: "Band", trackName }, "library");
+    downloadTracker.setDone(jobId, path.join(downloadRoot, "Band", `${trackName}.flac`), "Album");
+    return jobId;
+  };
+  const moved = addJob("Moved");
+  const deleted = addJob("Deleted");
+  const movedPath = path.join(isolatedState.baseDir, "moved.flac");
+  await fs.writeFile(movedPath, "audio");
+  let indexed = false;
+  const sweep = (batchSize = 50) =>
+    repairReusableTrackLinks({
+      downloadRoot,
+      batchSize,
+      resolveSource: async (track) =>
+        indexed && track.trackName === "Moved"
+          ? {
+              source: { sourceType: "readonly", sourcePath: movedPath, albumName: "Album" },
+              reason: null,
+            }
+          : { source: null, reason: "No source" },
+    });
+
+  const before = Date.now();
+  const first = await sweep();
+  assert.deepEqual([first.repaired, first.requeued], [0, 0]);
+  const scanJob = libraryScanQueue.getJob(getScheduledLibraryScanJobId() ?? 0);
+  assert.deepEqual(parseJobPayload(scanJob?.payload), {
+    force: false,
+    includeReadOnly: true,
+    changedPaths: null,
+  });
+
+  const later = Date.now() + 1000;
+  for (const scan of [
+    { includeReadOnly: true, changedPaths: null, startedAt: before - 1000 },
+    { includeReadOnly: true, changedPaths: [movedPath], startedAt: later },
+    { includeReadOnly: false, changedPaths: null, startedAt: later },
+  ]) {
+    noteLibraryScanned(scan);
+    assert.equal((await sweep()).requeued, 0);
+  }
+
+  indexed = true;
+  noteLibraryScanned({ includeReadOnly: true, changedPaths: null, startedAt: later });
+  const last = await sweep(1);
+  assert.deepEqual([last.repaired, last.requeued], [1, 1]);
+  assert.equal(trackedJob(downloadTracker, moved).finalPath, movedPath);
+  assert.equal(trackedJob(downloadTracker, deleted).status, "pending");
+  assert.deepEqual(dbOps.getJSONSetting("missingDownloadsSince", v.unknown()), {});
+});
+
 test("repairReusableTrackLinks scans after repairing a library track", async () => {
   const track = {
     artistName: "Portishead",
@@ -439,6 +583,13 @@ test("repairReusableTrackLinks scans after repairing a library track", async () 
   const jobId = createTrackedJob(downloadTracker, track, "library");
   assert.ok(jobId != null);
   downloadTracker.setDone(jobId, missingPath, track.albumName);
+  const borrower = flowPlaylistConfig.createStaticPlaylist({
+    name: "Borrower",
+    tracks: [{ ...track, canonicalJobId: jobId }],
+  });
+  const playlistSync = vi
+    .spyOn(playlistManager, "requestPlaylistSync")
+    .mockImplementation(() => null);
   const scheduleScanLibrary = vi
     .spyOn(playlistManager, "scheduleScanLibrary")
     .mockImplementation(() => 1);
@@ -455,6 +606,7 @@ test("repairReusableTrackLinks scans after repairing a library track", async () 
   assert.equal(downloadTracker.getJob(jobId)?.finalPath, sourcePath);
   assert.equal(downloadTracker.getJob(jobId)?.qualityTier, "flac-standard");
   assert.equal(scheduleScanLibrary.mock.calls.length, 1);
+  assert.deepEqual(playlistSync.mock.calls, [[["library", borrower.id]]]);
 });
 
 test("reuseTrackForPlaylist path-shares flow files until refresh relocates them", async () => {
@@ -588,6 +740,39 @@ test("removePlaylistFileIfUnshared relocates when another flow still references 
   assert.equal(await fs.readFile(expectedPath, "utf8"), "audio");
 });
 
+test("removePlaylistFileIfUnshared deletes a file no other playlist uses, with its lyrics", async () => {
+  const flow = flowPlaylistConfig.createFlow({ name: "Rotating", size: 10 });
+  const track = {
+    artistName: "Aphex Twin",
+    trackName: "Ageispolis",
+    albumName: "Selected Ambient Works",
+  };
+  const filePath = path.join(
+    downloadRoot,
+    "_flows",
+    flow.id,
+    "Aphex Twin",
+    "Selected Ambient Works",
+    "Ageispolis.flac",
+  );
+  const lyricsPath = filePath.replace(/\.flac$/, ".lrc");
+  await fs.mkdir(path.dirname(filePath), { recursive: true });
+  await fs.writeFile(filePath, "audio");
+  await fs.writeFile(lyricsPath, "[00:00.00]la");
+  const jobId = createTrackedJob(downloadTracker, track, flow.id);
+  assert.ok(jobId != null);
+  downloadTracker.setDone(jobId, filePath, track.albumName);
+
+  const result = await removePlaylistFileIfUnshared(filePath, flow.id, {
+    downloadRoot,
+    excludeJobIds: [jobId],
+  });
+
+  assert.equal(result.action, "deleted");
+  await assert.rejects(fs.access(filePath), { code: "ENOENT" });
+  await assert.rejects(fs.access(lyricsPath), { code: "ENOENT" });
+});
+
 test("removePlaylistFileIfUnshared preserves external files during shared cleanup", async () => {
   const flow = flowPlaylistConfig.createFlow({ name: "External", size: 10 });
   const track = {
@@ -665,6 +850,108 @@ test("playlists use an indexed Library file whose folder and name Aurral did not
   assert.deepEqual([job.artistMbid, job.albumMbid], ["hellyeah", "undeniable"]);
 });
 
+test("an album request whose recording is not known takes only the Library track at its place", async () => {
+  const acousticPath = path.join(downloadRoot, "Bon Iver", "Deluxe", "2-01 Skinny Love.flac");
+  await fs.mkdir(path.dirname(acousticPath), { recursive: true });
+  await fs.writeFile(acousticPath, "audio");
+  const artist = libraryStore.upsertLibraryArtist({
+    identityKey: "mbid:bon-iver",
+    mbid: "bon-iver",
+    name: "Bon Iver",
+  });
+  const album = libraryStore.upsertLibraryAlbum({
+    identityKey: "release-group:for-emma",
+    releaseGroupMbid: "for-emma",
+    artistId: artist.id,
+    title: "For Emma, Forever Ago",
+  });
+  const acoustic = libraryStore.upsertLibraryTrack({
+    identityKey: "recording:skinny-love-acoustic",
+    mbid: "skinny-love-acoustic",
+    title: "Skinny Love (Acoustic)",
+    artistName: "Bon Iver",
+  });
+  libraryStore.linkLibraryAlbumTrack({
+    albumId: album.id,
+    trackId: acoustic.id,
+    discNumber: 2,
+    trackNumber: 1,
+  });
+  libraryStore.upsertLibraryMediaFile({
+    trackId: acoustic.id,
+    albumId: album.id,
+    source: "aurral",
+    path: acousticPath,
+  });
+  const request = (trackName: string, discNumber: number, trackNumber: number) =>
+    reuseTrackForPlaylist(
+      {
+        artistName: "Bon Iver",
+        artistMbid: "bon-iver",
+        trackName,
+        albumName: "For Emma, Forever Ago",
+        albumMbid: "for-emma",
+        discNumber,
+        trackNumber,
+        requestGroupId: "for-emma-request",
+      },
+      "library",
+      { downloadRoot, skipHistory: true },
+    );
+
+  assert.equal((await request("Skinny Love", 1, 1)).reused, false);
+  assert.equal((await request("Skinny Love (Acoustic)", 2, 1)).finalPath, acousticPath);
+});
+
+test("a request takes a read-only file only while its folder is a read-only folder", async () => {
+  const folder = path.join(isolatedState.baseDir, "shelf");
+  const filePath = path.join(folder, "Low", "Monkey.flac");
+  await fs.mkdir(path.dirname(filePath), { recursive: true });
+  await fs.writeFile(filePath, "audio");
+  const artist = libraryStore.upsertLibraryArtist({
+    identityKey: "mbid:low",
+    mbid: "low",
+    name: "Low",
+  });
+  const album = libraryStore.upsertLibraryAlbum({
+    identityKey: "release-group:great-destroyer",
+    releaseGroupMbid: "great-destroyer",
+    artistId: artist.id,
+    title: "The Great Destroyer",
+  });
+  const libraryTrack = libraryStore.upsertLibraryTrack({
+    identityKey: "recording:monkey",
+    mbid: "monkey",
+    title: "Monkey",
+    artistName: "Low",
+  });
+  libraryStore.linkLibraryAlbumTrack({ albumId: album.id, trackId: libraryTrack.id });
+  libraryStore.upsertLibraryMediaFile({
+    trackId: libraryTrack.id,
+    albumId: album.id,
+    source: "readonly",
+    path: filePath,
+  });
+  const request = () =>
+    reuseTrackForPlaylist(
+      {
+        artistName: "Low",
+        artistMbid: "low",
+        trackName: "Monkey",
+        albumName: "The Great Destroyer",
+        albumMbid: "great-destroyer",
+        trackMbid: "monkey",
+        requestGroupId: "great-destroyer-request",
+      },
+      "library",
+      { downloadRoot, skipHistory: true },
+    );
+
+  assert.equal((await request()).reused, false);
+  dbOps.setJSONSetting("readOnlyFolders", [folder]);
+  assert.equal((await request()).finalPath, filePath);
+});
+
 test("playlists use a Library file credited to several artists when the request names them all", async () => {
   const filePath = path.join(downloadRoot, "Artist A", "Album", "01 - Song.mp3");
   await fs.mkdir(path.dirname(filePath), { recursive: true });
@@ -739,9 +1026,19 @@ test("jobs follow the Library files a scan changed", async () => {
   const deletedPath = path.join(album, "04 - Rx Queen.mp3");
   const importedPath = path.join(album, "04 - Rx Queen.flac");
   const flacPath = path.join(album, "Feiticeira [manual].flac");
+  const promotedPath = path.join(album, "05 - Knife Prty.mp3");
+  const readOnlyPath = path.join(
+    isolatedState.baseDir,
+    "readonly",
+    "White Pony",
+    "05 Knife Prty.flac",
+  );
   await fs.mkdir(album, { recursive: true });
+  await fs.mkdir(path.dirname(readOnlyPath), { recursive: true });
   await fs.writeFile(flacPath, "audio");
+  await fs.writeFile(readOnlyPath, "audio");
   await fs.writeFile(overwrittenPath, "audio");
+  dbOps.setJSONSetting("readOnlyFolders", [path.join(isolatedState.baseDir, "readonly")]);
   const artist = libraryStore.upsertLibraryArtist({
     identityKey: "mbid:deftones",
     mbid: "deftones",
@@ -753,7 +1050,13 @@ test("jobs follow the Library files a scan changed", async () => {
     artistId: artist.id,
     title: "White Pony",
   });
-  const addTrack = (mbid: string, title: string, filePath: string, quality: object) => {
+  const addTrack = (
+    mbid: string,
+    title: string,
+    filePath: string,
+    quality: object,
+    source = "aurral",
+  ) => {
     const track = libraryStore.upsertLibraryTrack({
       identityKey: `recording:${mbid}`,
       mbid,
@@ -764,7 +1067,7 @@ test("jobs follow the Library files a scan changed", async () => {
     libraryStore.upsertLibraryMediaFile({
       trackId: track.id,
       albumId: libraryAlbum.id,
-      source: "aurral",
+      source,
       path: filePath,
       quality,
     });
@@ -774,6 +1077,7 @@ test("jobs follow the Library files a scan changed", async () => {
   addTrack("feiticeira", "Feiticeira", flacPath, lossless);
   addTrack("digital-bath", "Digital Bath", overwrittenPath, lossy);
   addTrack("elite", "Elite", offlinePath, lossy);
+  addTrack("knife-prty", "Knife Prty", readOnlyPath, lossless, "readonly");
   libraryStore.markLibraryMediaFilesUnavailable("aurral", [offlinePath]);
   const doneJob = (trackName: string, trackMbid: string, finalPath: string) => {
     const jobId = createTrackedJob(
@@ -797,11 +1101,29 @@ test("jobs follow the Library files a scan changed", async () => {
   const overwritten = doneJob("Digital Bath", "digital-bath", overwrittenPath);
   const offline = doneJob("Elite", "elite", offlinePath);
   const deleted = doneJob("Rx Queen", "rx-queen", deletedPath);
+  const promoted = doneJob("Knife Prty", "knife-prty", promotedPath);
+  const borrower = flowPlaylistConfig.createStaticPlaylist({
+    name: "Borrower",
+    tracks: [
+      { artistName: "Deftones", trackName: "Knife Prty", canonicalJobId: promoted },
+      { artistName: "Deftones", trackName: "Feiticeira", canonicalJobId: replaced },
+    ],
+  });
+  flowPlaylistConfig.createStaticPlaylist({
+    name: "Bystander",
+    tracks: [{ artistName: "Deftones", trackName: "Elite", canonicalJobId: offline }],
+  });
   const playlistSync = vi
     .spyOn(playlistManager, "requestPlaylistSync")
     .mockImplementation(() => null);
 
-  await followChangedLibraryFiles([replacedPath, overwrittenPath, offlinePath, deletedPath]);
+  await followChangedLibraryFiles([
+    replacedPath,
+    overwrittenPath,
+    offlinePath,
+    deletedPath,
+    promotedPath,
+  ]);
 
   const replacedJob = trackedJob(downloadTracker, replaced);
   assert.equal(replacedJob.finalPath, flacPath);
@@ -811,7 +1133,12 @@ test("jobs follow the Library files a scan changed", async () => {
   assert.equal(offlineJob.finalPath, offlinePath);
   assert.equal(offlineJob.qualityTier, "mp3-128");
   assert.equal(trackedJob(downloadTracker, deleted).finalPath, deletedPath);
-  assert.deepEqual(playlistSync.mock.calls, [[["library"]]]);
+  const promotedJob = trackedJob(downloadTracker, promoted);
+  assert.deepEqual(
+    [promotedJob.finalPath, promotedJob.externalPath, promotedJob.qualityTier],
+    [readOnlyPath, readOnlyPath, "flac-standard"],
+  );
+  assert.deepEqual(playlistSync.mock.calls, [[["library", borrower.id]]]);
 
   await fs.writeFile(importedPath, "audio");
   addTrack("rx-queen", "Rx Queen", importedPath, lossless);
@@ -820,5 +1147,5 @@ test("jobs follow the Library files a scan changed", async () => {
   const deletedJob = trackedJob(downloadTracker, deleted);
   assert.equal(deletedJob.finalPath, importedPath);
   assert.equal(deletedJob.qualityTier, "flac-standard");
-  assert.deepEqual(playlistSync.mock.calls, [[["library"]], [["library"]]]);
+  assert.deepEqual(playlistSync.mock.calls, [[["library", borrower.id]], [["library"]]]);
 });

@@ -1,6 +1,6 @@
 import path from "node:path";
 import fs from "node:fs/promises";
-import { parseFile } from "music-metadata";
+import { parseFile } from "./musicMetadata.ts";
 import {
   downloadedFileEvidence,
   validateDownloadedTrackFile,

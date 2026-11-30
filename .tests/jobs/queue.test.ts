@@ -19,7 +19,7 @@ const LEASE = 60_000;
 const abandoned: number[] = [];
 const queue = jobs.defineQueue<{ kind: string; ids?: string[] }>({
   name: "test-jobs",
-  group: "maintenance",
+  group: "worker",
   leaseMs: LEASE,
   maxAttempts: 3,
   retryDelayMs: 1000,
@@ -93,12 +93,12 @@ test("jobs left running by a crashed process go back to the queue and release it
   const retried = queue.enqueue({ kind: "crash" });
   const spent = queue.enqueue({ kind: "crash" }, { maxAttempts: 1 });
   const cancelled = queue.enqueue({ kind: "crash" });
-  for (let index = 0; index < 3; index++) queue.claim("maintenance:gone");
+  for (let index = 0; index < 3; index++) queue.claim("worker:gone");
   queue.cancel(cancelled);
-  jobs.tryLock("held-by-crash", "maintenance:gone", LEASE);
-  jobs.tryLock("held-elsewhere", "downloads:alive", LEASE);
+  jobs.tryLock("held-by-crash", "worker:gone", LEASE);
+  jobs.tryLock("held-elsewhere", "other:alive", LEASE);
 
-  assert.equal(await jobs.recoverAbandonedJobs("Worker exited", "maintenance"), 3);
+  assert.equal(await jobs.recoverAbandonedJobs("Worker exited", "worker"), 3);
 
   assert.deepEqual(abandoned, [retried, spent, cancelled]);
   assert.deepEqual(
@@ -127,6 +127,42 @@ test("cancelling reaches a running job through its next heartbeat", () => {
   assert.equal(job.retry(0, "Cancelled"), true);
   assert.equal(queue.getJob(id)?.state, "cancelled");
   assert.equal(queue.claim(), null);
+});
+
+test("queues with work are found through the job indexes, not by reading every job", () => {
+  assert.deepEqual(jobs.listGroupsWithWork(), []);
+  queue.enqueue({ kind: "work" });
+  const now = Date.now();
+  assert.deepEqual(jobs.listGroupsWithWork(now), ["worker"]);
+  queue.claim("worker-a", now);
+  assert.deepEqual(jobs.listGroupsWithWork(now), []);
+  assert.deepEqual(jobs.listGroupsWithWork(now + LEASE), ["worker"]);
+
+  const sources: string[] = [];
+  const prototype = Reflect.getPrototypeOf(db.prepare("SELECT 1"));
+  assert.ok(prototype);
+  const all: unknown = Reflect.get(prototype, "all");
+  assert.ok(typeof all === "function");
+  Reflect.set(prototype, "all", function (this: { source: string }, ...args: unknown[]): unknown {
+    sources.push(this.source);
+    const result: unknown = Reflect.apply(all, this, args);
+    return result;
+  });
+  try {
+    jobs.listGroupsWithWork(now);
+  } finally {
+    Reflect.set(prototype, "all", all);
+  }
+  const [source] = sources.filter((sql) => sql.includes("FROM jobs"));
+  assert.ok(source);
+  const plan = db
+    .prepare<{ now: number }, { detail: string }>(`EXPLAIN QUERY PLAN ${source}`)
+    .all({ now })
+    .map(({ detail }) => detail);
+  assert.deepEqual(
+    plan.filter((detail) => /^SCAN jobs$/.test(detail)),
+    [],
+  );
 });
 
 test("a dedupe key holds one active job and frees up once it finishes", () => {

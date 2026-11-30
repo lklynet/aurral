@@ -1,32 +1,41 @@
 import { html } from "hono/html";
 import type { HtmlEscapedString } from "hono/utils/html";
+import {
+  hasManagedPolarSubscription,
+  type ConnectBillingSummary,
+  type OwnedConnectServer,
+} from "./connect.ts";
 import type { HandleClaim } from "./handles.ts";
 import { formatCode } from "./links.ts";
 
 type Page = HtmlEscapedString | Promise<HtmlEscapedString>;
 
-export const STYLE = `@font-face{font-family:Manrope;src:url("/fonts/manrope-latin.woff2") format("woff2");font-weight:400 800;font-display:swap}
-:root{color-scheme:dark;--text:#fff;--muted:#b4b4b4;--field:#151515;--danger:#f87171}
+export const STYLE = `:root{color-scheme:dark;--text:#fff;--muted:#b4b4b4;--field:#151515;--danger:#f87171;--warn:#fbbf24}
 *{box-sizing:border-box}
-body{margin:0;background:#000;color:var(--text);font:400 14px/1.5 Manrope,ui-sans-serif,system-ui,sans-serif;-webkit-font-smoothing:antialiased}
-.top{max-width:420px;margin:auto;padding:16px 20px 0;font-size:16px;font-weight:750;letter-spacing:-.5px}
-.top a{color:inherit;text-decoration:none}
+body{margin:0;background:#000;color:var(--text);font:400 14px/1.5 ui-sans-serif,system-ui,-apple-system,blinkmacsystemfont,"Segoe UI",sans-serif;-webkit-font-smoothing:antialiased}
+.top{max-width:420px;margin:auto;padding:16px 20px 0;font-size:17px;font-weight:600;letter-spacing:-.01em}
+.top a{color:inherit;text-decoration:none;display:inline-flex;align-items:center;gap:10px}
 main{max-width:340px;margin:auto;padding:40px 20px;display:grid;gap:14px}
 h1{margin:0;font-size:24px;letter-spacing:-.4px}
 h2{margin:12px 0 0;font-size:15px}
 p{margin:0}
 .muted{color:var(--muted);font-size:13px}
 .error{color:var(--danger);font-size:13px}
+.warn{color:var(--warn);font-size:13px}
+.mono{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:12px;word-break:break-all}
+.plans{display:grid;gap:8px}
+.sep{display:flex;align-items:center;gap:10px;color:var(--muted);font-size:12px}
+.sep::before,.sep::after{content:"";flex:1;height:1px;background:#222}
 .button{display:block;width:100%;border:0;border-radius:6px;padding:11px;font:inherit;font-weight:600;line-height:1.2;text-align:center;text-decoration:none;cursor:pointer;background:var(--field);color:var(--text)}
 .primary{background:var(--text);color:#000}
 .danger{color:var(--danger)}
 .link{background:none;padding-left:0;text-align:left;width:auto}
-input{width:100%;border:0;border-radius:8px;padding:11px 12px;background:var(--field);color:var(--text);font:inherit}
+input{width:100%;border:0;border-radius:6px;padding:11px 12px;background:var(--field);color:var(--text);font:inherit;font-size:16px}
 form{display:grid;gap:10px;margin:0}
 a{color:inherit}
 ul{margin:0;padding-left:18px;display:grid;gap:6px}
 .row{display:flex;justify-content:space-between;align-items:center;gap:12px}
-.row a{text-decoration:none;font-weight:600}
+.row a{text-decoration:none;font-weight:600;flex-shrink:0}
 :focus-visible{outline:2px solid var(--text);outline-offset:3px}`;
 
 const layout = (title: string, body: Page) =>
@@ -35,18 +44,22 @@ const layout = (title: string, body: Page) =>
       <head>
         <meta charset="utf-8" />
         <meta name="viewport" content="width=device-width, initial-scale=1" />
-        <title>${title} · aurral</title>
+        <meta name="robots" content="noindex, nofollow" />
+        <title>${title} · Aurral</title>
+        <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
         <link rel="stylesheet" href="/account/style.css" />
       </head>
       <body>
-        <div class="top"><a href="/">aurral</a></div>
+        <div class="top">
+          <a href="/"><img src="/favicon.svg" width="27" height="20" alt="" />Aurral</a>
+        </div>
         <main>${body}</main>
       </body>
     </html>`;
 
 const LEGAL = html`<p class="muted">
-  From GitHub or Discord we keep only your account ID. <a href="/privacy">Privacy</a> ·
-  <a href="/terms">Terms</a>
+  With email we keep your address for sign-in. From GitHub or Discord we keep only your account ID.
+  <a href="/privacy">Privacy</a> · <a href="/terms">Terms</a>
 </p>`;
 
 const codeField = (code: string | null) =>
@@ -75,11 +88,27 @@ const leave = (code: string | null, next: string | null = null) =>
 const shortDate = (time: number) =>
   new Date(time).toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric" });
 
+export type SignInError =
+  | "sign_in"
+  | "magic_link"
+  | "email_invalid"
+  | "email_busy"
+  | "email_failed";
+
+const SIGN_IN_ERRORS: Record<SignInError, string> = {
+  sign_in: "Sign-in didn't finish. Try again.",
+  magic_link: "That sign-in link expired or was already used. Request a new one.",
+  email_invalid: "Enter a valid email address.",
+  email_busy: "Too many sign-in emails. Wait a minute and try again.",
+  email_failed: "Couldn't send the sign-in email right now. Try again in a moment.",
+};
+
 export const signInPage = (
   providers: { id: string; label: string }[],
-  failed: boolean,
+  error: SignInError | null,
   code: string | null,
   next: string | null = null,
+  emailEnabled = false,
 ) =>
   layout(
     "Sign in",
@@ -87,13 +116,33 @@ export const signInPage = (
       <p class="muted">
         ${
           next
-            ? "Sign in to connect to your Aurral server."
+            ? "Sign in to find your Aurral server."
             : code
-              ? "Sign in to link your Aurral."
-              : "To link your Aurral and publish playlists."
+              ? "Sign in to link your local account."
+              : "Manage your handle, linked accounts, and Aurral Connect."
         }
       </p>
-      ${failed ? html`<p class="error" role="alert">Sign-in didn't finish. Try again.</p>` : ""}
+      ${error ? html`<p class="error" role="alert">${SIGN_IN_ERRORS[error]}</p>` : ""}
+      ${
+        emailEnabled
+          ? html`<form method="post" action="/account/sign-in/email">
+              ${codeField(code)} ${nextField(next)}
+              <input
+                type="email"
+                name="email"
+                aria-label="Email address"
+                placeholder="you@example.com"
+                autocomplete="email"
+                autocapitalize="none"
+                spellcheck="false"
+                maxlength="254"
+                required
+              />
+              <button class="button primary">Continue with email</button>
+            </form>`
+          : ""
+      }
+      ${emailEnabled && providers.length ? html`<div class="sep">or</div>` : ""}
       ${providers.map(
         ({ id, label }) =>
           html`<a class="button" href="/account/sign-in/${id}${querySuffix(code, next)}"
@@ -101,6 +150,65 @@ export const signInPage = (
           >`,
       )}
       ${LEGAL}`,
+  );
+
+export const emailSentPage = (
+  email: string,
+  code: string | null,
+  next: string | null = null,
+  hostedConnect = false,
+) =>
+  layout(
+    "Check your email",
+    html`<h1>Check your email</h1>
+      <p class="muted">
+        We sent a sign-in link to ${email}. It expires in 15 minutes and can only be used
+        once.${
+          hostedConnect
+            ? " After you finish signing in from the email, return here and select Continue to music.aurral.org."
+            : ""
+        }
+      </p>
+      ${
+        hostedConnect && next
+          ? html`<a class="button primary" href="${next}">Continue to music.aurral.org</a>`
+          : html`<a
+              class="button"
+              href="${next ?? (code ? `/link?code=${encodeURIComponent(code)}` : "/account")}"
+              >Use a different method</a
+            >`
+      }`,
+  );
+
+export const emailVerifyPage = (
+  token: string,
+  code: string | null,
+  next: string | null = null,
+  hosted = false,
+) =>
+  layout(
+    "Sign in",
+    html`<h1>Sign in to aurral.org</h1>
+      <p class="muted">Select continue to finish signing in.</p>
+      <form method="post" action="/account/sign-in/email/verify">
+        <input type="hidden" name="token" value="${token}" />
+        ${codeField(code)} ${nextField(next)}
+        ${hosted ? html`<input type="hidden" name="hosted" value="1" />` : ""}
+        <button class="button primary">Continue</button>
+      </form>
+      <a
+        class="button"
+        href="${next ?? (code ? `/link?code=${encodeURIComponent(code)}` : "/account")}"
+        >Cancel</a
+      >`,
+  );
+
+export const emailSignedInPage = () =>
+  layout(
+    "Signed in",
+    html`<h1>You're signed in</h1>
+      <p class="muted">Return to your original tab and select Continue to music.aurral.org.</p>
+      <a class="button" href="/account">Manage account</a>`,
   );
 
 const HANDLE_ERRORS: Record<Exclude<HandleClaim, "claimed">, string> = {
@@ -142,22 +250,227 @@ export const handlePage = (
 
 type LinkRow = { id: string; user_name: string; linked_at: number; public_count: number };
 
+export type AccountBillingError = "unconfigured" | "checkout" | "portal";
+
+export type AccountConnectView = {
+  entitlement: ConnectBillingSummary;
+  servers: OwnedConnectServer[];
+  connectDomain: string;
+  hasMonthlyPlan: boolean;
+  hasYearlyPlan: boolean;
+  portalConfigured: boolean;
+  emailPortalUrl: string | null;
+  checkoutSuccess: boolean;
+  serverDisabled: boolean;
+  billingError: AccountBillingError | null;
+};
+
+const BILLING_ERRORS: Record<AccountBillingError, string> = {
+  unconfigured: "Billing isn't enabled on this hub yet.",
+  checkout: "Couldn't start checkout right now. Try again in a moment.",
+  portal: "Couldn't open billing right now. Try again in a moment.",
+};
+
 const publicPlaylists = (count: number) =>
   count === 1 ? "1 public playlist" : `${count} public playlists`;
 
-export const accountPage = (handle: string, provider: string, links: LinkRow[]) =>
+const connectStatusBlock = (entitlement: ConnectBillingSummary, serverCount: number) => {
+  const slots = `${serverCount} of ${entitlement.maxServers} servers`;
+  const interval =
+    entitlement.billingInterval === "year"
+      ? "Yearly"
+      : entitlement.billingInterval === "month"
+        ? "Monthly"
+        : null;
+  if (entitlement.status === "active") {
+    if (!entitlement.active && entitlement.polarSubscriptionId) {
+      if (entitlement.cancelAtPeriodEnd) {
+        return html`<p>
+          Subscription ending<br /><span class="warn"
+            >${
+              entitlement.currentPeriodEnd
+                ? `Ended ${shortDate(entitlement.currentPeriodEnd)}`
+                : "Ending soon"
+            }</span
+          ><span class="muted"> · ${slots}</span>
+        </p>`;
+      }
+      return html`<p>
+        Active${interval ? ` · ${interval}` : ""}<br /><span class="muted"
+          >Renewal pending · ${slots}</span
+        >
+      </p>`;
+    }
+    if (entitlement.active && entitlement.cancelAtPeriodEnd) {
+      return html`<p>
+        Active${interval ? ` · ${interval}` : ""}<br /><span class="warn"
+          >${
+            entitlement.currentPeriodEnd
+              ? `Ends ${shortDate(entitlement.currentPeriodEnd)}`
+              : "Cancels at period end"
+          }</span
+        ><span class="muted"> · ${slots}</span>
+      </p>`;
+    }
+    if (entitlement.active) {
+      return html`<p>
+        Active${interval ? ` · ${interval}` : ""}<br /><span class="muted"
+          >${
+            entitlement.currentPeriodEnd
+              ? `Renews ${shortDate(entitlement.currentPeriodEnd)} · `
+              : ""
+          }${slots}</span
+        >
+      </p>`;
+    }
+  }
+  if (entitlement.status === "past_due") {
+    return html`<p class="warn">Payment past due</p>
+      <p class="muted">
+        Update your payment method to keep Aurral Connect
+        online.${
+          entitlement.currentPeriodEnd
+            ? ` Access ends ${shortDate(entitlement.currentPeriodEnd)}.`
+            : ""
+        }
+      </p>`;
+  }
+  if (entitlement.status === "trial" && entitlement.active) {
+    return html`<p>
+      Free trial<br /><span class="muted"
+        >${
+          entitlement.currentPeriodEnd ? `Ends ${shortDate(entitlement.currentPeriodEnd)} · ` : ""
+        }${slots}</span
+      >
+    </p>`;
+  }
+  if (!entitlement.active && !entitlement.trialAvailable) {
+    return html`<p class="error">
+        ${entitlement.status === "trial" ? "Trial ended" : "Subscription ended"}
+      </p>
+      <p class="muted">Subscribe to bring your Aurral Connect servers back online.</p>`;
+  }
+  return html`<p class="muted">
+    Gives your server its own address so everyone on it can listen away from home. $5/month or
+    $50/year after a 14-day free trial, for up to ${entitlement.maxServers} servers. Start the trial
+    in Settings > Aurral Connect on your server, or subscribe here.
+  </p>`;
+};
+
+const connectBillingActions = (connect: AccountConnectView) => {
+  const { entitlement, hasMonthlyPlan, hasYearlyPlan, portalConfigured, emailPortalUrl } = connect;
+  if (hasManagedPolarSubscription(entitlement)) {
+    const highlight = entitlement.status === "past_due" || entitlement.cancelAtPeriodEnd;
+    if (portalConfigured && entitlement.polarCustomerId) {
+      return html`<form method="post" action="/account/connect/portal">
+        <button class="button${highlight ? " primary" : ""}">Manage billing</button>
+      </form>`;
+    }
+    if (emailPortalUrl) {
+      return html`<a class="button${highlight ? " primary" : ""}" href="${emailPortalUrl}"
+        >Manage billing</a
+      >`;
+    }
+    return "";
+  }
+
+  const checkoutButtons =
+    hasMonthlyPlan || hasYearlyPlan
+      ? html`<div class="plans">
+          ${
+            hasMonthlyPlan
+              ? html`<form method="post" action="/account/connect/checkout">
+                  <input type="hidden" name="plan" value="monthly" />
+                  <button class="button primary">Subscribe · $5/month</button>
+                </form>`
+              : ""
+          }
+          ${
+            hasYearlyPlan
+              ? html`<form method="post" action="/account/connect/checkout">
+                  <input type="hidden" name="plan" value="yearly" />
+                  <button class="button${hasMonthlyPlan ? "" : " primary"}">
+                    Subscribe · $50/year (save $10)
+                  </button>
+                </form>`
+              : ""
+          }
+        </div>`
+      : "";
+
+  const historyButton =
+    portalConfigured && entitlement.polarCustomerId
+      ? html`<form method="post" action="/account/connect/portal">
+          <button class="button">Billing history</button>
+        </form>`
+      : "";
+
+  return html`${checkoutButtons}${historyButton}`;
+};
+
+export const accountPage = (
+  handle: string,
+  signedInLabel: string,
+  links: LinkRow[],
+  connect: AccountConnectView,
+) =>
   layout(
     `@${handle}`,
     html`<h1>@${handle}</h1>
-      <p class="muted">Signed in with ${provider}</p>
-      <h2>Linked servers</h2>
+      <p class="muted">${signedInLabel}</p>
+      <h2>Aurral Connect</h2>
+      ${
+        connect.checkoutSuccess
+          ? html`<p class="muted" role="status">
+              ${
+                connect.entitlement.status === "active" && connect.entitlement.active
+                  ? "Aurral Connect is active."
+                  : "Payment received. Refresh in a moment if your status hasn't updated yet."
+              }
+            </p>`
+          : ""
+      }
+      ${
+        connect.serverDisabled
+          ? html`<p class="muted" role="status">
+              Aurral Connect is off for this server. Its address stops working within 15 minutes.
+            </p>`
+          : ""
+      }
+      ${
+        connect.billingError
+          ? html`<p class="error" role="alert">${BILLING_ERRORS[connect.billingError]}</p>`
+          : ""
+      }
+      ${connectStatusBlock(connect.entitlement, connect.servers.length)}
+      ${connectBillingActions(connect)}
+      ${
+        connect.servers.length
+          ? connect.servers.map(
+              (server) =>
+                html`<div class="row">
+                  <p>
+                    ${server.name}<br /><span class="muted mono"
+                      >${server.slug}.${connect.connectDomain}</span
+                    ><span class="muted"> · ${server.online ? "Online" : "Offline"}</span>
+                  </p>
+                  <a
+                    class="danger"
+                    href="/account/connect/servers/${encodeURIComponent(server.instanceId)}/disable"
+                    >Turn off</a
+                  >
+                </div>`,
+            )
+          : ""
+      }
+      <h2>Linked local accounts</h2>
       ${
         links.length
           ? links.map(
               (link) =>
                 html`<div class="row">
                   <p>
-                    Aurral user ${link.user_name}<br /><span class="muted"
+                    ${link.user_name}<br /><span class="muted"
                       >Linked
                       ${shortDate(link.linked_at)}${
                         link.public_count ? ` · ${publicPlaylists(link.public_count)}` : ""
@@ -167,15 +480,32 @@ export const accountPage = (handle: string, provider: string, links: LinkRow[]) 
                   <a class="danger" href="/account/unlink/${link.id}">Unlink</a>
                 </div>`,
             )
-          : html`<p class="muted">None yet. Link one from Settings in Aurral.</p>`
+          : html`<p class="muted">None yet. Link one in Settings > Profile on your server.</p>`
       }
       ${leave(null)}`,
+  );
+
+export const disableConnectServerPage = (server: OwnedConnectServer, connectDomain: string) =>
+  layout(
+    "Turn off Aurral Connect",
+    html`<h1>Turn off Aurral Connect for ${server.name}?</h1>
+      <p class="muted">
+        <span class="mono">${server.slug}.${connectDomain}</span> stops working within 15 minutes.
+        Nobody else can claim it for 90 days. Aurral keeps working at home.
+      </p>
+      <form
+        method="post"
+        action="/account/connect/servers/${encodeURIComponent(server.instanceId)}/disable"
+      >
+        <button class="button danger">Turn off</button>
+      </form>
+      <a class="button" href="/account">Cancel</a>`,
   );
 
 export const unlinkPage = (link: LinkRow) =>
   layout(
     "Unlink",
-    html`<h1>Unlink Aurral user ${link.user_name}?</h1>
+    html`<h1>Unlink local account ${link.user_name}?</h1>
       <p class="muted">
         That server can no longer publish as
         you.${
@@ -196,9 +526,9 @@ const LINK_ERRORS = {
 
 export const linkCodePage = (problem: keyof typeof LINK_ERRORS | null) =>
   layout(
-    "Link a server",
-    html`<h1>Link an Aurral server</h1>
-      <p class="muted">Enter the code from Settings, Profile in Aurral.</p>
+    "Link your local account",
+    html`<h1>Link your local account</h1>
+      <p class="muted">Enter the code from Settings > Profile on your Aurral server.</p>
       <form method="get" action="/link">
         <input
           name="code"
@@ -218,8 +548,8 @@ export const linkCodePage = (problem: keyof typeof LINK_ERRORS | null) =>
 
 export const linkConfirmPage = (handle: string, userName: string, code: string) =>
   layout(
-    "Link a server",
-    html`<h1>Link Aurral user ${userName} to @${handle}?</h1>
+    "Link your local account",
+    html`<h1>Link local account ${userName} to @${handle}?</h1>
       <p class="muted">Code ${formatCode(code)}</p>
       <ul>
         <li>That server can publish playlists as @${handle}.</li>
@@ -228,6 +558,10 @@ export const linkConfirmPage = (handle: string, userName: string, code: string) 
         </li>
         <li>Its admin can do anything this link can.</li>
         <li>Linking gives aurral.org no access to your server.</li>
+        <li>
+          If that server has Aurral Connect and allows it, you can sign in to it on music.aurral.org
+          as @${handle}.
+        </li>
       </ul>
       <form method="post" action="/link">
         ${codeField(code)}
@@ -237,7 +571,7 @@ export const linkConfirmPage = (handle: string, userName: string, code: string) 
       ${signOut(code, `Not @${handle}? Sign out`)}`,
   );
 
-export const deletePage = (handle: string | null) =>
+export const deletePage = (handle: string | null, hasActiveSubscription = false) =>
   layout(
     "Delete account",
     html`<h1>Delete ${handle ? `@${handle}` : "your account"}?</h1>
@@ -245,6 +579,13 @@ export const deletePage = (handle: string | null) =>
         This deletes your aurral.org account and unlinks every server.
         ${handle ? `@${handle} can't be claimed by anyone for 90 days.` : ""}
       </p>
+      ${
+        hasActiveSubscription
+          ? html`<p class="warn">
+              Cancel your Aurral Connect subscription in billing first so Polar stops charging you.
+            </p>`
+          : ""
+      }
       <form method="post" action="/account/delete">
         <button class="button danger">Delete account</button>
       </form>
@@ -263,10 +604,10 @@ export const connectAuthorizePage = (
   },
 ) =>
   layout(
-    "Sign in to Aurral",
+    "Sign in with aurral.org",
     html`<h1>Sign in to ${clientLabel} as @${handle}?</h1>
       <p class="muted">
-        This lets ${clientLabel} find your Connect-enabled Aurral servers and sign into them as you.
+        This lets ${clientLabel} find your servers with Aurral Connect and sign you in.
       </p>
       <form method="post" action="/connect/authorize">
         <input type="hidden" name="client_id" value="${params.clientId}" />

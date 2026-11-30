@@ -7,15 +7,26 @@ import tls from "node:tls";
 import { parseBuffer, parseFile } from "music-metadata";
 import * as v from "valibot";
 import { afterAll, test, vi } from "vite-plus/test";
-import { deezerArtistSchema, deezerTrackSchema } from "../../backend/services/apiClients/deezer.ts";
+import {
+  deezerArtistSchema,
+  deezerPageSchema,
+  deezerTrackSchema,
+} from "../../backend/services/apiClients/deezer.ts";
 import { listenbrainzTopArtistsSchema } from "../../backend/services/apiClients/listenbrainz.ts";
-import { youtubeFindTopSongVideo } from "../../backend/services/apiClients/youtube.ts";
+import {
+  youtubeFindTopSongVideo,
+  youtubeSongSearch,
+} from "../../backend/services/apiClients/youtube.ts";
 import { implausibleBitrateKbps } from "../../backend/services/trackMatching/candidateNormalizer.ts";
 import { loadCatalogue } from "../../eden/catalogue/catalogue.ts";
 import { writeSilentFlac } from "../../eden/library/flac.ts";
-import { planLibrary, planWorld } from "../../eden/library/generate.ts";
+import { LOSSY_LABEL, planLibrary, planWorld, worldSongId } from "../../eden/library/generate.ts";
 import { createAuthority, hostIssuer } from "../../eden/outside/certificates.ts";
-import { previewClip } from "../../eden/outside/deezer.ts";
+import {
+  LARGE_PLAYLIST_ID,
+  LARGE_PLAYLIST_TRACKS,
+  previewClip,
+} from "../../eden/outside/deezer.ts";
 import { outsideByHost } from "../../eden/outside/index.ts";
 import { indexMusic } from "../../eden/outside/music.ts";
 
@@ -45,7 +56,7 @@ test("a generated track is a FLAC of the exact length that passes the download c
   assert.equal(Math.round((format.duration ?? 0) * 1000), durationMs);
   assert.equal(format.sampleRate, 44_100);
   assert.equal(common.title, "Everything in Its Right Place");
-  assert.deepEqual(common.genre, ["Rock", "Art Rock"]);
+  assert.deepEqual(common.genres, ["Rock", "Art Rock"]);
   assert.equal(
     implausibleBitrateKbps({ path: file, sizeBytes: statSync(file).size, durationMs }),
     null,
@@ -66,6 +77,10 @@ test("the world offers only albums the Library lacks, the same ones on every run
     planWorld(catalogue).map((release) => release.name),
     world.map((release) => release.name),
   );
+  const lossy = world.filter((release) => release.name.endsWith(LOSSY_LABEL));
+  assert.equal(lossy.length, 1);
+  assert.equal(world.at(-1), lossy[0]);
+  assert.equal(world.filter((release) => release.id === lossy[0]?.id).length, 1);
 });
 
 test("the certificate authority issues a certificate for the host a client asks for", () => {
@@ -117,7 +132,7 @@ test("the outside stand-ins answer in the shapes Aurral's clients read", async (
   assert.equal(ask("https://lrclib.net/api/get?artist_name=Nobody&track_name=Nothing"), undefined);
 });
 
-test("Aurral's video lookup finds the artist's own video in the YouTube stand-in", async () => {
+test("Aurral finds the artist's own video and songs it can download in the YouTube stand-in", async () => {
   vi.stubGlobal("fetch", async (input: string | URL | Request, init?: RequestInit) => {
     const request = new Request(input, init);
     const url = new URL(request.url);
@@ -130,7 +145,29 @@ test("Aurral's video lookup finds the artist's own video in the YouTube stand-in
     const video = await youtubeFindTopSongVideo("Radiohead", "Creep");
     assert.match(video?.videoId ?? "", /^[0-9a-z]{11}$/);
     assert.equal(await youtubeFindTopSongVideo("Radiohead", "Not a Radiohead Song"), null);
+    const [release] = planWorld(catalogue);
+    const planned = release?.tracks[0];
+    assert.ok(planned);
+    const found = await youtubeSongSearch.search(
+      `${planned.album.title} ${planned.track.trackname}`,
+    );
+    const song = found.find(({ id }) => id === worldSongId(0, 0));
+    assert.equal(song?.title, planned.track.trackname);
+    assert.equal(song?.album, planned.album.title);
+    assert.equal(song?.durationSec, Math.round(planned.durationMs / 1000));
   } finally {
     vi.unstubAllGlobals();
   }
+});
+
+test("Eden serves a paginated Deezer playlist larger than 5,000 tracks", () => {
+  const start = `https://api.deezer.com/playlist/${LARGE_PLAYLIST_ID}/tracks?limit=500`;
+  const first = v.parse(deezerPageSchema, ask(start));
+  assert.equal(first.data.length, 500);
+  assert.equal(first.total, LARGE_PLAYLIST_TRACKS);
+  assert.equal(first.next, `${start}&index=500`);
+
+  const last = v.parse(deezerPageSchema, ask(`${start}&index=5000`));
+  assert.equal(last.data.length, 1);
+  assert.equal(last.next, undefined);
 });

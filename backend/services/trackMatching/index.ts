@@ -20,7 +20,7 @@ export {
   getCoreTitle,
   stripPromoDescriptors,
 } from "./semanticPolicy.ts";
-export { MATCH_POLICY, getMatcherStatus } from "./nativeMatcher.ts";
+export { MATCH_POLICY } from "./nativeMatcher.ts";
 export { evaluateTrackCandidates, prefilterCandidates } from "./decisionEngine.ts";
 export {
   validateDownloadedTrackFile,

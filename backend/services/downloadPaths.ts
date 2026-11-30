@@ -280,5 +280,6 @@ export function buildLibraryTrackPath(
 
 export function isPathInsideRoot(candidatePath: string, rootPath: string) {
   const relative = path.relative(rootPath, candidatePath);
-  return relative !== "" && !relative.startsWith("..") && !path.isAbsolute(relative);
+  const leaves = relative === ".." || relative.startsWith(`..${path.sep}`);
+  return relative !== "" && !leaves && !path.isAbsolute(relative);
 }

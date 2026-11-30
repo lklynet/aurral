@@ -103,3 +103,48 @@ test("keeps absolute file paths so Library files can be matched exactly", () => 
     ],
   );
 });
+
+test("reads escaped characters in names and leaves file paths alone", () => {
+  const { name, tracks, skipped } = parseM3u(
+    [
+      "#PLAYLIST:Rock &amp; Roll",
+      "#EXTALB:Love &#x26; War",
+      "#EXTART:Maddie &amp; Tae",
+      "#EXTINF:200,Die from a &quot;Broken&quot; Heart",
+      "a.mp3",
+      '#EXTINF:200,Maddie & Tae - Die from a "Broken" Heart',
+      "b.mp3",
+      "/music/Maddie &amp; Tae/Start Here/01 - Can&#39;t &lt;3.mp3",
+      "#EXTALB:R&B &amp;quot;Hits&amp;quot;",
+      "#EXTART:AT&T &Sons;",
+      "#EXTINF:200,Q&A &lt3 &#10; &#55296; &#1114112;",
+      "c.mp3",
+      "#EXTART:Dan &amp; Shay",
+      "#EXTINF:200,Dan & Shay - Tequila",
+      "d.mp3",
+      "/music/Dan & Shay/Dan &#0038; Shay/Dan &amp; Shay - Speechless.mp3",
+    ].join("\n"),
+  );
+  assert.equal(name, "Rock & Roll");
+  assert.deepEqual(
+    tracks.map((track) => [track.artistName, track.trackName, track.albumName, track.path]),
+    [
+      ["Maddie & Tae", 'Die from a "Broken" Heart', "Love & War", null],
+      [
+        "Maddie & Tae",
+        "Can't <3",
+        "Start Here",
+        "/music/Maddie &amp; Tae/Start Here/01 - Can&#39;t &lt;3.mp3",
+      ],
+      ["AT&T &Sons;", "Q&A &lt3 &#10; &#55296; &#1114112;", "R&B &quot;Hits&quot;", null],
+      ["Dan & Shay", "Tequila", null, null],
+      [
+        "Dan & Shay",
+        "Speechless",
+        "Dan & Shay",
+        "/music/Dan & Shay/Dan &#0038; Shay/Dan &amp; Shay - Speechless.mp3",
+      ],
+    ],
+  );
+  assert.equal(skipped, 1);
+});

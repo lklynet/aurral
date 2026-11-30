@@ -13,6 +13,7 @@ import { deezerGetTrackPreview } from "../apiClients/deezer.ts";
 import { buildImageProxyUrl, warmImageProxy, warmPublicImageUrl } from "../imageProxyService.ts";
 import { buildCustomArtworkUrl, getCustomArtwork } from "../customArtworkService.ts";
 import getSharp from "../sharpConfig.ts";
+import { requestMediaWorker, shouldOffloadMedia } from "../mediaWorkerClient.ts";
 import { getArtistImage } from "../imageService.ts";
 import { songBeats } from "./beats.ts";
 import {
@@ -293,10 +294,12 @@ export function vividColor(pixels: Uint8Array) {
 }
 
 async function artworkColor(source: string, localPath?: string) {
-  const [imagePath, sharp] = await Promise.all([
-    localPath ?? warmImageProxy(source).then((entry) => entry.imagePath),
-    getSharp(),
-  ]);
+  const imagePath = localPath ?? (await warmImageProxy(source)).imagePath;
+  if (shouldOffloadMedia()) {
+    const encoded = await requestMediaWorker("sampleImageRgb24", [imagePath]);
+    return vividColor(Buffer.from(encoded, "base64"));
+  }
+  const sharp = await getSharp();
   return vividColor(
     await sharp(imagePath).resize(24, 24, { fit: "cover" }).removeAlpha().raw().toBuffer(),
   );

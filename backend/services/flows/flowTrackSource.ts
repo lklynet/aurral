@@ -417,22 +417,8 @@ export class FlowTrackSource {
   }
 
   _pickRandomTrack(trackList: ArtistTopTrack[]) {
-    if (!Array.isArray(trackList) || trackList.length === 0) return null;
-    return (
-      trackList
-        .filter((track) => String(track?.name || "").trim().length > 0)
-        .sort((left, right) => {
-          if (Boolean(right?.albumName) !== Boolean(left?.albumName)) {
-            return Number(Boolean(right?.albumName)) - Number(Boolean(left?.albumName));
-          }
-          const leftPopularity = Number(left?.popularity || 0);
-          const rightPopularity = Number(right?.popularity || 0);
-          if (rightPopularity !== leftPopularity) {
-            return rightPopularity - leftPopularity;
-          }
-          return String(left?.name || "").localeCompare(String(right?.name || ""));
-        })[0] || null
-    );
+    const withAlbum = trackList.filter((track) => track.albumName);
+    return shuffle(withAlbum.length > 0 ? withAlbum : trackList)[0] ?? null;
   }
 
   _pickTrackFromRanges(

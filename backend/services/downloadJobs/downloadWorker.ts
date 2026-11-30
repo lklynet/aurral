@@ -1,10 +1,11 @@
 import path from "path";
 import fs from "node:fs/promises";
+import { setImmediate as yieldToEventLoop } from "node:timers/promises";
 import { downloadTracker, type DownloadJob, type DownloadTrackInput } from "./downloadTracker.ts";
 import { playlistManager } from "../playlists/playlistManager.ts";
 import { flowPlaylistConfig } from "../playlists/flowPlaylistConfig.ts";
 import type { FlowRunSpec } from "../flows/flowTrackSource.ts";
-import { buildFlowRunPlanIsolated } from "../flows/flowPlanRunner.ts";
+import { db } from "../../config/db-sqlite.ts";
 import { dbOps } from "../../db/helpers/index.ts";
 import { resolveTrackSearchContext } from "./trackSearchContext.ts";
 import {
@@ -23,12 +24,14 @@ import {
 import { AURRAL_FLOWS_DIR, resolveDownloadRoot } from "../downloadPaths.ts";
 import { startDownloadPipelineWorker } from "../downloadPipelineWorker.ts";
 import { readOnlyFolderPaths } from "../libraryFolders.ts";
+import { WORKER_GROUP } from "../jobs/groups.ts";
 import { withLock } from "../jobs/queue.ts";
 import { downloadPipelineQueue } from "../jobs/queues.ts";
 import { isPlaylistOwnerActive } from "./playlistOwnerStatus.ts";
 import {
   getDownloadOwnerStatus,
   isDownloadOwnerProcess,
+  registerLocalDownloadOwner,
   requestDownloadOwner,
   type DownloadOwnerCommand,
 } from "./downloadOwnerClient.ts";
@@ -41,14 +44,14 @@ import { isPipelinePayloadActive } from "./downloadCancellation.ts";
 import { asAppError } from "../../../lib/errors.ts";
 import { getShareDownload } from "../shareLinks/downloadStore.ts";
 import { getDownloadClient } from "../download/downloadClientSettings.ts";
-import { recordTrackJobFailed } from "../aurralHistoryService.ts";
+import { recordTrackJobFailed, recordTrackJobRequeued } from "../aurralHistoryService.ts";
 import { recordRequestGroupDownloaded } from "../aurralHistoryRequests.ts";
 import { finalizeQualityUpgradeFailure } from "../qualityUpgradeOutcome.ts";
-import { trackWork } from "../eventLoopWatch.ts";
 import { isUnknownTitle } from "../trackMatching/titleText.ts";
 
 const DEFAULT_CONCURRENCY = 3;
 const SEARCH_SLOT_RECHECK_MS = 2000;
+const RESEARCH_BATCH_SIZE = 500;
 const MIN_CONCURRENCY = 1;
 const MAX_CONCURRENCY = 3;
 const JOB_COOLDOWN_MS = 750;
@@ -359,7 +362,15 @@ export class DownloadWorker {
       Number.isFinite(Number(options?.size)) && Number(options.size) > 0
         ? Math.round(Number(options.size))
         : null;
-    return buildFlowRunPlanIsolated(sizeOverride ? { ...flow, size: sizeOverride } : flow);
+    const [{ flowTrackSource }, { reloadDiscoveryPersistedCache }] = await Promise.all([
+      import("../flows/flowTrackSource.ts"),
+      import("../discovery/persistence.ts"),
+    ]);
+    if (process.env.NODE_ENV !== "test") {
+      dbOps.invalidateSettingsCache();
+      reloadDiscoveryPersistedCache();
+    }
+    return flowTrackSource.buildFlowRunPlan(sizeOverride ? { ...flow, size: sizeOverride } : flow);
   }
 
   async seedFlowRun(
@@ -402,26 +413,39 @@ export class DownloadWorker {
     this._requestStop();
   }
 
-  async researchMissingTracks(playlistType: string) {
-    const jobs = downloadTracker.getByPlaylistType(playlistType);
+  async researchMissingTracks(playlistTypes: string[]) {
+    const wanted = new Set(playlistTypes);
     const isUnmonitored = indexUnmonitoredJobs();
+    const missing = downloadTracker
+      .getByStatus("failed")
+      .filter((job) => wanted.has(job.playlistType) && !isUnmonitored(job));
+    const requeueBatch = db.transaction((batch: DownloadJob[]) => {
+      let count = 0;
+      for (const { id } of batch) {
+        const job = downloadTracker.getJob(id);
+        if (job?.status !== "failed" || !wanted.has(job.playlistType) || isUnmonitored(job))
+          continue;
+        const priorError = String(job.error || "").trim();
+        const reason = ["Manual re-search", priorError].filter(Boolean).join(" • ");
+        if (!downloadTracker.setPending(job.id, reason, { asRetryCycle: true })) continue;
+        recordTrackJobRequeued(downloadTracker.getJob(job.id));
+        count++;
+      }
+      return count;
+    });
     let requeued = 0;
-    for (const job of jobs) {
-      if (job.status !== "failed" || isUnmonitored(job)) continue;
-      const priorError = String(job?.error || "").trim();
-      const reason = ["Manual re-search", priorError].filter(Boolean).join(" • ");
-      if (downloadTracker.setPending(job.id, reason || null, { asRetryCycle: true })) {
-        requeued += 1;
+    for (let index = 0; index < missing.length; index += RESEARCH_BATCH_SIZE) {
+      if (index > 0) await yieldToEventLoop();
+      try {
+        requeued += requeueBatch(missing.slice(index, index + RESEARCH_BATCH_SIZE));
+      } catch (error) {
+        downloadTracker.reconcileCommittedJobs();
+        throw error;
       }
     }
-    if (requeued > 0) return requeued;
-    const stats = downloadTracker.getPlaylistTypeStats(playlistType);
-    if (stats.pending > 0) {
-      if (this.running) {
-        this.wake();
-      } else {
-        await this.start();
-      }
+    if (requeued === 0 && downloadTracker.getNextPending()) {
+      if (this.running) this.wake();
+      else await this.start();
     }
     return requeued;
   }
@@ -520,11 +544,7 @@ export class DownloadWorker {
           startedAt: Date.now(),
         };
         const jobRunGeneration = this.runGeneration;
-        const jobPromise = trackWork(
-          () => `download:${job.id}`,
-          () => this.processJob(job, jobRunGeneration),
-          () => "download",
-        )
+        const jobPromise = this.processJob(job, jobRunGeneration)
           .catch(async (error) => {
             if (
               jobRunGeneration !== this.runGeneration ||
@@ -648,11 +668,13 @@ export class DownloadWorker {
         return;
       downloadTracker.updateMetadata(job.id, resolvedTrack);
       Object.assign(job, resolvedTrack);
+      // An outage can take the track's recording ID with it, and without one a
+      // copy on another album may be another recording.
       const reuse = await reuseTrackForPlaylist(resolvedTrack, job.playlistType, {
         downloadRoot: this.downloadRoot,
         existingJobId: job.id,
         excludeJobIds: [job.id],
-        allowFolderSources: !job.requestGroupId,
+        anyAlbum: !metadataUnreachable,
       });
       if (reuse.reused) {
         if (job.requestGroupId && reuse.finalPath) {
@@ -736,7 +758,24 @@ export class DownloadWorker {
 
   async _enqueueUpgrade(job: DownloadJob, runGeneration: number) {
     if (!isAnyDownloadSourceConfigured()) throw new Error(getDownloadSourceNotConfiguredMessage());
-    const { manifest: release } = await readReleaseManifest(job.albumMbid, job.releaseMbid);
+    const context = await resolveTrackSearchContext(job).catch((error: unknown) => {
+      console.warn(
+        `[DownloadWorker] Could not read release details for upgrade ${job.id}:`,
+        asAppError(error)?.message,
+      );
+      return null;
+    });
+    this._assertJobCanContinue(job, runGeneration);
+    if (downloadTracker.getJob(job.upgradeForJobId)?.status !== "done") {
+      downloadTracker.removeJob(job.id);
+      return;
+    }
+    if (context) {
+      const { metadataUnreachable: _, ...resolved } = context;
+      downloadTracker.updateMetadata(job.id, resolved);
+    }
+    const current = downloadTracker.getJob(job.id) ?? job;
+    const { manifest: release } = await readReleaseManifest(current.albumMbid, current.releaseMbid);
     this._assertJobCanContinue(job, runGeneration);
     if (this.getWorkerSettings().paused) return;
     if (downloadTracker.enqueueDownloadPipeline(job.id, { release })) return;
@@ -901,7 +940,7 @@ function createRemoteDownloadWorker() {
     stop: () => notify("stop", []),
     stopAndDrain: () => call("stopAndDrain", [], 30 * 60 * 1000),
     wake: (delayMs = 0) => notify("wakeOrStart", [delayMs]),
-    researchMissingTracks: (id: string) => call("researchMissingTracks", [id], 10 * 60 * 1000),
+    researchMissingTracks: (ids: string[]) => call("researchMissingTracks", [ids], 10 * 60 * 1000),
     setRetryCyclePaused: async (id: string, paused: boolean) => {
       const result = await call("setRetryCyclePaused", [id, paused]);
       dbOps.invalidateSettingsCache();
@@ -926,6 +965,13 @@ export const downloadWorker = isDownloadOwnerProcess()
   ? new DownloadWorker()
   : createRemoteDownloadWorker();
 
+if (downloadWorker instanceof DownloadWorker) {
+  registerLocalDownloadOwner({
+    hasWork: () => downloadWorker.hasWork(),
+    getStatus: () => downloadWorker.getStatus(),
+  });
+}
+
 export async function startWorkerIfPending() {
   const pending = downloadTracker.getNextPending();
   if (!pending) return;
@@ -939,7 +985,7 @@ export async function startWorkerIfPending() {
 // Unit tests drive the worker by hand, so only a real download process
 // starts it for queued work.
 if (
-  process.env.AURRAL_BACKGROUND_WORKER_GROUP === "downloads" ||
+  process.env.AURRAL_BACKGROUND_WORKER_GROUP === WORKER_GROUP ||
   process.env.AURRAL_TEST_SERVER === "1"
 ) {
   downloadTracker.onPendingWork(startWorkerIfPending);

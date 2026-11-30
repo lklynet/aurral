@@ -1,6 +1,8 @@
 ---
-title: Navidrome and Subsonic
+title: Navidrome and Subsonic server
 description: Connect Subsonic players to Aurral, or point Navidrome at the Library folder and its playlist files.
+sidebar:
+  label: Navidrome and Subsonic
 ---
 
 Aurral has its own Subsonic server. Subsonic players such as Feishin and Music Assistant can connect to Aurral directly. Navidrome is optional.
@@ -22,6 +24,8 @@ Aurral serves the Subsonic API at `/rest`, for example `/rest/ping.view`. It sup
 
 Aurral answers from its own index. It does not ask a metadata service while a client browses. A playlist entry can play while its file is readable.
 
+A recording on several albums is a separate song on each one, and a search by text lists it once. Its favorites, ratings, and plays are shared, so favoriting it on one album favorites it on all of them.
+
 Subsonic clients can save a personal play queue with `savePlayQueue` and restore it with `getPlayQueue`, including the current track and position. Library tracks, flow tracks, and static playlist tracks keep their order. Tracks that are no longer available are omitted. Saving without any track IDs clears the queue. The web player keeps its own queue.
 
 Subsonic `stream` can convert audio to MP3, Opus in an Ogg container, or AAC when a client requests `format=mp3`, `format=opus`, or `format=aac`. `format=flac` converts to FLAC, which keeps lossless quality and seeks like the original; a FLAC file plays as is. A lower `maxBitRate` converts to MP3 by default. `timeOffset` seeks in seconds when converting. `format=raw`, an unlimited request, or a bitrate limit above the source bitrate keeps the original file. `download` always sends the original file. Conversion requires ffmpeg, which is included in the Docker image.
@@ -30,7 +34,7 @@ Subsonic `stream` can convert audio to MP3, Opus in an Ogg container, or AAC whe
 
 ### Connect a Subsonic client
 
-Point the client at the Aurral URL, and sign in with any local Aurral account.
+Point the client at the Aurral URL, and sign in with your local account's username and password. Away from home, the [Aurral Connect](/using/connect/) address works the same way.
 
 - Browser clients can use `/rest` without a `CORS_ORIGIN` setting.
 - **Feishin**: set the server type to `Subsonic`. Feishin uses token authentication by default. To use password authentication, set `LEGACY_AUTHENTICATION=true` in Feishin's environment. To lock the server settings, set `SERVER_LOCK=true`.

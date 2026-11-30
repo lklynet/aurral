@@ -1,9 +1,11 @@
 ---
-title: Lidarr
+title: Lidarr integration
 description: Play the music in Lidarr's folders, and download albums through Lidarr with a plugin.
+sidebar:
+  label: Lidarr
 ---
 
-Aurral manages its own Library out of the box, and most users are better off without Lidarr. If you already have an existing Lidarr setup you want to keep around, Aurral still works with it in two ways:
+Aurral manages its own Library out of the box, and most users are better off without Lidarr. New setups can skip Lidarr and [install Aurral with Docker](/getting-started/docker/) directly, or read the [Aurral self-hosted music FAQ](/faq/) for why Lidarr became optional in Aurral 3. If you already have an existing Lidarr setup you want to keep around, Aurral still works with it in two ways:
 
 - Aurral can play the music in Lidarr's folders as read-only folders without changing a single file.
 - The official Lidarr plugin adds Lidarr as a download source for full album requests.
@@ -29,7 +31,7 @@ To fix this, open **Lidarr > Settings > Metadata** and set **Tag Audio Files wit
 The Lidarr plugin asks Lidarr for an album when Aurral wants it. Lidarr grabs the album with its own indexers and download clients and files it in its own folder. Aurral finds the album in the read-only folder and plays it from there. The two apps never exchange file paths, so it doesn't matter where each one mounts the music.
 
 1. Add Lidarr's root folders as read-only folders, as above.
-2. In **Settings > Plugins**, select **use the official plugins** under **Install from a link**, and choose **Lidarr**.
+2. In **Settings > Plugins**, install **Lidarr** from **Available**.
 3. Open **Lidarr** and enter Lidarr's URL and API key. The key is in Lidarr under **Settings > General**.
 4. Select **Test**, then turn the plugin on.
 

@@ -6,6 +6,7 @@ import { dbOps, userOps } from "../db/helpers/index.ts";
 import { createSession, getSessionByToken } from "../config/session-helpers.ts";
 import { hashPassword, verifyPassword, needsRehash } from "./passwordHash.ts";
 import { isPluginApiKey, pluginForApiKey } from "./plugins/pluginStore.ts";
+import { isOidcOnly } from "./oidcAuth.ts";
 import type { RequestUser } from "../middleware/requestUser.ts";
 import type { UserPermissions, UserRecord } from "../db/helpers/users.ts";
 
@@ -582,7 +583,7 @@ export function resolveRequestUser(req: CredentialRequest) {
   if (proxyUser) return proxyUser;
   const apiKeyUser = resolveApiKeyUser(req);
   if (apiKeyUser) return apiKeyUser;
-  if (authHeader && authHeader.startsWith("Basic ")) {
+  if (authHeader && authHeader.startsWith("Basic ") && !isOidcOnly()) {
     try {
       const token = authHeader.substring(6);
       const decoded = Buffer.from(token, "base64").toString("utf8");
@@ -637,7 +638,7 @@ function consumeStreamToken(rawToken: unknown) {
 }
 
 function resolveBasicUser(authorization: string | undefined) {
-  if (!authorization?.startsWith("Basic ")) return null;
+  if (!authorization?.startsWith("Basic ") || isOidcOnly()) return null;
   const decoded = Buffer.from(authorization.slice(6), "base64").toString("utf8");
   const colon = decoded.indexOf(":");
   const username = colon >= 0 ? decoded.slice(0, colon) : decoded;

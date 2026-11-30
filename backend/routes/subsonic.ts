@@ -477,9 +477,9 @@ async function handleSubsonicRequest(c: Context<AppEnv>, requestedMethod: string
     ids.forEach((id, index) => {
       const resolved = resolveSong(id, user);
       if (!resolved) return;
-      const { song, entry, albumMbid, artistMbid } = resolved;
+      const { song, trackId, entry, albumMbid, artistMbid } = resolved;
       const track = {
-        trackId: song.id,
+        trackId,
         title: song.title,
         artist: song.artist,
         album: song.album,
@@ -871,10 +871,10 @@ async function handleSubsonicRequest(c: Context<AppEnv>, requestedMethod: string
       const sent = await sendImageFile(c, playlistArtwork.safePath, size);
       return sent || notFound(c, "Cover art not found");
     }
-    const libraryArtwork = await resolveLibraryArtwork(getParameter(params, "id"));
+    const libraryArtwork = await resolveLibraryArtwork(getParameter(params, "id"), size);
     if (libraryArtwork) {
       c.header("Cache-Control", "private, max-age=86400");
-      const sent = await sendImageFile(c, libraryArtwork.filePath, size, {
+      const sent = await sendViaNode(c, sendFile, libraryArtwork.filePath, {
         contentType: libraryArtwork.contentType,
         dotfiles: "deny",
       });

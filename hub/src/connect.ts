@@ -17,6 +17,7 @@ import {
 } from "../../lib/connectTokens.ts";
 import { allowedText, handleOf } from "./handles.ts";
 import { sha256Hex } from "./instances.ts";
+import type { PolarBillingInterval, PolarSubscriptionEvent } from "./polar.ts";
 
 export const CONNECT_AUTH_CODE_MS = 2 * 60 * 1000;
 export const CONNECT_CLIENT_TOKEN_MS = 30 * 24 * 60 * 60 * 1000;
@@ -57,6 +58,7 @@ const RESERVED_SLUGS = new Set([
   "system",
   "support",
   "help",
+  "home",
   "official",
   "staff",
   "mod",
@@ -80,6 +82,11 @@ type EntitlementRow = {
   current_period_end: number | null;
   trial_used_at: number | null;
   updated_at: number;
+  polar_customer_id?: string | null;
+  polar_subscription_id?: string | null;
+  cancel_at_period_end?: number;
+  billing_interval?: string | null;
+  polar_event_at?: number | null;
 };
 
 export type ConnectEntitlementSummary = {
@@ -88,6 +95,22 @@ export type ConnectEntitlementSummary = {
   maxServers: number;
   currentPeriodEnd: number | null;
   trialAvailable: boolean;
+};
+
+export type ConnectBillingSummary = ConnectEntitlementSummary & {
+  polarCustomerId: string | null;
+  polarSubscriptionId: string | null;
+  cancelAtPeriodEnd: boolean;
+  billingInterval: PolarBillingInterval | null;
+};
+
+export type OwnedConnectServer = {
+  instanceId: string;
+  name: string;
+  slug: string;
+  connectUrl: string;
+  online: boolean;
+  lastSeenAt: number | null;
 };
 
 export const normalizeSlug = (input: string) => input.trim().toLowerCase();
@@ -173,6 +196,303 @@ export async function getConnectAccountSummary(
   return { entitlement, serverCount: count ?? 0 };
 }
 
+function normalizeBillingInterval(value: string | null | undefined): PolarBillingInterval | null {
+  return value === "month" || value === "year" ? value : null;
+}
+
+export async function getConnectBillingSummary(
+  db: D1Database,
+  accountId: string,
+  now = Date.now(),
+): Promise<ConnectBillingSummary> {
+  const row = await db
+    .prepare(
+      `SELECT account_id, status, max_servers, current_period_end, trial_used_at, updated_at,
+              polar_customer_id, polar_subscription_id, cancel_at_period_end, billing_interval, polar_event_at
+       FROM connect_entitlements
+       WHERE account_id = ?`,
+    )
+    .bind(accountId)
+    .first<EntitlementRow>();
+  if (!row) {
+    return {
+      status: "none",
+      active: false,
+      maxServers: CONNECT_MAX_SERVERS_DEFAULT,
+      currentPeriodEnd: null,
+      trialAvailable: true,
+      polarCustomerId: null,
+      polarSubscriptionId: null,
+      cancelAtPeriodEnd: false,
+      billingInterval: null,
+    };
+  }
+  return {
+    status: normalizeStatus(row.status),
+    active: isEntitlementActive(row, now),
+    maxServers: row.max_servers,
+    currentPeriodEnd: row.current_period_end,
+    trialAvailable: row.trial_used_at === null,
+    polarCustomerId: row.polar_customer_id ?? null,
+    polarSubscriptionId: row.polar_subscription_id ?? null,
+    cancelAtPeriodEnd: row.cancel_at_period_end === 1,
+    billingInterval: normalizeBillingInterval(row.billing_interval),
+  };
+}
+
+export function hasManagedPolarSubscription(entitlement: ConnectBillingSummary): boolean {
+  return Boolean(
+    entitlement.polarSubscriptionId &&
+    (entitlement.status === "active" ||
+      entitlement.status === "trial" ||
+      entitlement.status === "past_due"),
+  );
+}
+
+export async function getOwnedConnectServers(
+  db: D1Database,
+  accountId: string,
+  connectDomain: string,
+): Promise<OwnedConnectServer[]> {
+  const rows = await db
+    .prepare(
+      `SELECT s.instance_id, s.name, s.online, s.last_seen_at, sl.slug
+       FROM connect_servers s
+       JOIN connect_slugs sl ON sl.instance_id = s.instance_id
+       WHERE s.owner_account_id = ?
+       ORDER BY s.created_at ASC`,
+    )
+    .bind(accountId)
+    .all<{
+      instance_id: string;
+      name: string;
+      online: number;
+      last_seen_at: number | null;
+      slug: string;
+    }>();
+  return rows.results.map((row) => ({
+    instanceId: row.instance_id,
+    name: row.name,
+    slug: row.slug,
+    connectUrl: connectOriginFor(row.slug, connectDomain),
+    online: row.online === 1,
+    lastSeenAt: row.last_seen_at,
+  }));
+}
+
+export async function getOwnedConnectServer(
+  db: D1Database,
+  accountId: string,
+  instanceId: string,
+  connectDomain: string,
+): Promise<OwnedConnectServer | null> {
+  const row = await db
+    .prepare(
+      `SELECT s.instance_id, s.name, s.online, s.last_seen_at, sl.slug
+       FROM connect_servers s
+       JOIN connect_slugs sl ON sl.instance_id = s.instance_id
+       WHERE s.owner_account_id = ? AND s.instance_id = ?`,
+    )
+    .bind(accountId, instanceId)
+    .first<{
+      instance_id: string;
+      name: string;
+      online: number;
+      last_seen_at: number | null;
+      slug: string;
+    }>();
+  if (!row) return null;
+  return {
+    instanceId: row.instance_id,
+    name: row.name,
+    slug: row.slug,
+    connectUrl: connectOriginFor(row.slug, connectDomain),
+    online: row.online === 1,
+    lastSeenAt: row.last_seen_at,
+  };
+}
+
+function mapPolarSubscriptionState(
+  event: PolarSubscriptionEvent,
+  now: number,
+): {
+  status: Exclude<EntitlementStatus, "none">;
+  cancelAtPeriodEnd: boolean;
+  currentPeriodEnd: number | null;
+} | null {
+  if (event.type === "subscription.revoked") {
+    const periodEnd = event.currentPeriodEnd !== null ? Math.min(event.currentPeriodEnd, now) : now;
+    return { status: "canceled", cancelAtPeriodEnd: false, currentPeriodEnd: periodEnd };
+  }
+  if (event.type === "subscription.past_due" || event.status === "past_due") {
+    return {
+      status: "past_due",
+      cancelAtPeriodEnd: event.cancelAtPeriodEnd,
+      currentPeriodEnd: event.currentPeriodEnd,
+    };
+  }
+  if (event.status === "active") {
+    return {
+      status: "active",
+      cancelAtPeriodEnd: event.cancelAtPeriodEnd,
+      currentPeriodEnd: event.currentPeriodEnd,
+    };
+  }
+  if (event.status === "trialing") {
+    return {
+      status: "trial",
+      cancelAtPeriodEnd: event.cancelAtPeriodEnd,
+      currentPeriodEnd: event.currentPeriodEnd,
+    };
+  }
+  if (
+    event.status === "canceled" ||
+    event.status === "unpaid" ||
+    event.status === "incomplete_expired"
+  ) {
+    return {
+      status: "canceled",
+      cancelAtPeriodEnd: false,
+      currentPeriodEnd: event.currentPeriodEnd,
+    };
+  }
+  return null;
+}
+
+async function accountExists(db: D1Database, id: string): Promise<boolean> {
+  return (
+    (await db.prepare("SELECT id FROM accounts WHERE id = ?").bind(id).first<string>("id")) !== null
+  );
+}
+
+export async function applyPolarSubscriptionEvent(
+  db: D1Database,
+  event: PolarSubscriptionEvent,
+  options: {
+    allowedProductIds: readonly string[];
+    webhookTimestampMs?: number;
+    now?: number;
+  },
+) {
+  const now = options.now ?? Date.now();
+  const allowedProducts = options.allowedProductIds;
+  if (
+    allowedProducts.length === 0 ||
+    !event.productId ||
+    !allowedProducts.includes(event.productId)
+  ) {
+    return { applied: false as const, reason: "product_mismatch" as const };
+  }
+
+  const mapped = mapPolarSubscriptionState(event, now);
+  if (!mapped) {
+    return { applied: false as const, reason: "ignored_status" as const };
+  }
+
+  let accountId: string | null = null;
+  if (event.metadataAccountId) {
+    accountId = (await accountExists(db, event.metadataAccountId)) ? event.metadataAccountId : null;
+  } else if (event.customerExternalId && (await accountExists(db, event.customerExternalId))) {
+    accountId = event.customerExternalId;
+  } else {
+    accountId =
+      (await db
+        .prepare("SELECT account_id FROM connect_entitlements WHERE polar_subscription_id = ?")
+        .bind(event.subscriptionId)
+        .first<string>("account_id")) ?? null;
+    if (!accountId && event.polarCustomerId) {
+      accountId =
+        (await db
+          .prepare("SELECT account_id FROM connect_entitlements WHERE polar_customer_id = ?")
+          .bind(event.polarCustomerId)
+          .first<string>("account_id")) ?? null;
+    }
+  }
+  if (!accountId) {
+    return { applied: false as const, reason: "unknown_account" as const };
+  }
+
+  const polarCustomerIdForAccount =
+    event.customerExternalId === accountId ? event.polarCustomerId : null;
+  const eventTimestamp = event.eventTimestamp ?? options.webhookTimestampMs ?? now;
+  const subscriptionCreatedAt = event.subscriptionCreatedAt;
+  const result = await db
+    .prepare(
+      `INSERT INTO connect_entitlements (
+         account_id, status, max_servers, current_period_end, trial_used_at, updated_at,
+         polar_customer_id, polar_subscription_id, polar_subscription_created_at,
+         cancel_at_period_end, billing_interval, polar_event_at
+       )
+       VALUES (?1, ?2, ?3, ?4, ?5, ?5, ?6, ?7, ?8, ?9, ?10, ?11)
+       ON CONFLICT (account_id) DO UPDATE SET
+         status = excluded.status,
+         current_period_end = excluded.current_period_end,
+         trial_used_at = COALESCE(connect_entitlements.trial_used_at, excluded.trial_used_at),
+         updated_at = excluded.updated_at,
+         polar_customer_id = CASE
+           WHEN connect_entitlements.polar_subscription_id = excluded.polar_subscription_id
+             THEN COALESCE(excluded.polar_customer_id, connect_entitlements.polar_customer_id)
+           ELSE excluded.polar_customer_id
+         END,
+         polar_subscription_id = excluded.polar_subscription_id,
+         polar_subscription_created_at = CASE
+           WHEN connect_entitlements.polar_subscription_id = excluded.polar_subscription_id
+             THEN COALESCE(connect_entitlements.polar_subscription_created_at, excluded.polar_subscription_created_at)
+           ELSE excluded.polar_subscription_created_at
+         END,
+         cancel_at_period_end = excluded.cancel_at_period_end,
+         billing_interval = COALESCE(excluded.billing_interval, connect_entitlements.billing_interval),
+         polar_event_at = excluded.polar_event_at
+       WHERE (
+         connect_entitlements.polar_subscription_id IS NULL
+         OR (
+           connect_entitlements.polar_subscription_id = excluded.polar_subscription_id
+           AND (
+             connect_entitlements.polar_event_at IS NULL
+             OR excluded.polar_event_at > connect_entitlements.polar_event_at
+             OR (
+               excluded.polar_event_at = connect_entitlements.polar_event_at
+               AND (connect_entitlements.status != 'canceled' OR excluded.status = 'canceled')
+             )
+           )
+         )
+         OR (
+           connect_entitlements.polar_subscription_id != excluded.polar_subscription_id
+           AND excluded.polar_subscription_created_at IS NOT NULL
+           AND (
+             connect_entitlements.polar_subscription_created_at IS NULL
+             OR excluded.polar_subscription_created_at >= connect_entitlements.polar_subscription_created_at
+           )
+           AND NOT (
+             excluded.status = 'canceled'
+             AND connect_entitlements.status IN ('trial', 'active', 'past_due')
+             AND (connect_entitlements.current_period_end IS NULL OR connect_entitlements.current_period_end > ?12)
+           )
+         )
+       )`,
+    )
+    .bind(
+      accountId,
+      mapped.status,
+      CONNECT_MAX_SERVERS_DEFAULT,
+      mapped.currentPeriodEnd,
+      now,
+      polarCustomerIdForAccount,
+      event.subscriptionId,
+      subscriptionCreatedAt,
+      mapped.cancelAtPeriodEnd ? 1 : 0,
+      event.billingInterval,
+      eventTimestamp,
+      now,
+    )
+    .run();
+
+  if (!result.meta.changes) {
+    return { applied: false as const, reason: "stale_event" as const };
+  }
+  return { applied: true as const, accountId, status: mapped.status };
+}
+
 export async function startConnectTrial(
   db: D1Database,
   accountId: string,
@@ -231,12 +551,36 @@ export async function setConnectEntitlement(
     .run();
 }
 
+type SlugRow = {
+  instance_id: string | null;
+  released_at: number | null;
+  released_by: string | null;
+};
+type SlugClaimant = { instanceId: string; ownerAccountId: string };
+
+function findSlug(db: D1Database, slug: string) {
+  return db
+    .prepare("SELECT instance_id, released_at, released_by FROM connect_slugs WHERE slug = ?")
+    .bind(slug)
+    .first<SlugRow>();
+}
+
+function isSlugHeld(row: SlugRow | null, claimant: SlugClaimant, now: number) {
+  if (!row) return false;
+  if (row.instance_id !== null) return row.instance_id !== claimant.instanceId;
+  if (row.released_at === null) return true;
+  return (
+    row.released_by !== claimant.ownerAccountId && row.released_at > now - CONNECT_SLUG_HOLD_MS
+  );
+}
+
 async function claimSlugForInstance(
   db: D1Database,
-  instanceId: string,
+  claimant: SlugClaimant,
   rawSlug: string,
   now = Date.now(),
 ): Promise<{ ok: true; slug: string } | { ok: false; error: SlugProblem }> {
+  const { instanceId, ownerAccountId } = claimant;
   const slug = normalizeSlug(rawSlug);
   const problem = checkSlug(slug);
   if (problem) return { ok: false, error: problem };
@@ -247,39 +591,30 @@ async function claimSlugForInstance(
     .first<string>("slug");
   if (current === slug) return { ok: true, slug };
 
-  const existing = await db
-    .prepare("SELECT instance_id, released_at FROM connect_slugs WHERE slug = ?")
-    .bind(slug)
-    .first<{ instance_id: string | null; released_at: number | null }>();
-  if (existing) {
-    const held =
-      existing.instance_id !== null ||
-      existing.released_at === null ||
-      existing.released_at > now - CONNECT_SLUG_HOLD_MS;
-    if (held) return { ok: false, error: "taken" };
-  }
+  if (isSlugHeld(await findSlug(db, slug), claimant, now)) return { ok: false, error: "taken" };
 
   const statements = [];
   if (current) {
     statements.push(
       db
         .prepare(
-          "UPDATE connect_slugs SET instance_id = NULL, released_at = ? WHERE slug = ? AND instance_id = ?",
+          "UPDATE connect_slugs SET instance_id = NULL, released_at = ?, released_by = ? WHERE slug = ? AND instance_id = ?",
         )
-        .bind(now, current, instanceId),
+        .bind(now, ownerAccountId, current, instanceId),
     );
   }
   statements.push(
     db
       .prepare(
-        `INSERT INTO connect_slugs (slug, instance_id, released_at)
-         VALUES (?1, ?2, NULL)
-         ON CONFLICT (slug) DO UPDATE SET instance_id = excluded.instance_id, released_at = NULL
+        `INSERT INTO connect_slugs (slug, instance_id, released_at, released_by)
+         VALUES (?1, ?2, NULL, NULL)
+         ON CONFLICT (slug) DO UPDATE SET
+           instance_id = excluded.instance_id, released_at = NULL, released_by = NULL
          WHERE connect_slugs.instance_id IS NULL
            AND connect_slugs.released_at IS NOT NULL
-           AND connect_slugs.released_at <= ?3`,
+           AND (connect_slugs.released_at <= ?3 OR connect_slugs.released_by = ?4)`,
       )
-      .bind(slug, instanceId, now - CONNECT_SLUG_HOLD_MS),
+      .bind(slug, instanceId, now - CONNECT_SLUG_HOLD_MS, ownerAccountId),
   );
   const results = await db.batch(statements);
   const claimResult = results.at(-1);
@@ -287,7 +622,7 @@ async function claimSlugForInstance(
     if (current) {
       await db
         .prepare(
-          "UPDATE connect_slugs SET instance_id = ?, released_at = NULL WHERE slug = ? AND instance_id IS NULL",
+          "UPDATE connect_slugs SET instance_id = ?, released_at = NULL, released_by = NULL WHERE slug = ? AND instance_id IS NULL",
         )
         .bind(instanceId, current)
         .run();
@@ -311,29 +646,18 @@ export async function registerConnectServer(
   },
 ) {
   const now = params.now ?? Date.now();
+  const slug = normalizeSlug(params.slug);
+  const slugProblem = checkSlug(slug);
+  if (slugProblem) return { ok: false as const, error: `slug_${slugProblem}` as const };
+  if (isSlugHeld(await findSlug(db, slug), params, now)) {
+    return { ok: false as const, error: "slug_taken" as const };
+  }
+
   if (params.startTrial) {
     await startConnectTrial(db, params.ownerAccountId, now);
   }
   const entitlement = await getEntitlement(db, params.ownerAccountId, now);
   if (!entitlement.active) return { ok: false as const, error: "subscription_required" as const };
-
-  const slug = normalizeSlug(params.slug);
-  const slugProblem = checkSlug(slug);
-  if (slugProblem) return { ok: false as const, error: `slug_${slugProblem}` as const };
-
-  const existingSlug = await db
-    .prepare("SELECT instance_id, released_at FROM connect_slugs WHERE slug = ?")
-    .bind(slug)
-    .first<{ instance_id: string | null; released_at: number | null }>();
-  if (
-    existingSlug &&
-    existingSlug.instance_id !== params.instanceId &&
-    (existingSlug.instance_id !== null ||
-      existingSlug.released_at === null ||
-      existingSlug.released_at > now - CONNECT_SLUG_HOLD_MS)
-  ) {
-    return { ok: false as const, error: "slug_taken" as const };
-  }
 
   const lanHints = normalizeLanHints(params.lanHints ?? []);
   const inserted = await db
@@ -375,7 +699,7 @@ export async function registerConnectServer(
     }
   }
 
-  const claimed = await claimSlugForInstance(db, params.instanceId, slug, now);
+  const claimed = await claimSlugForInstance(db, params, slug, now);
   if (!claimed.ok) {
     if (createdServer) {
       await db
@@ -439,7 +763,7 @@ export async function updateConnectServer(
 
   let slug = row.slug;
   if (params.slug !== undefined) {
-    const claimed = await claimSlugForInstance(db, params.instanceId, params.slug, now);
+    const claimed = await claimSlugForInstance(db, params, params.slug, now);
     if (!claimed.ok) return { ok: false as const, error: `slug_${claimed.error}` as const };
     slug = claimed.slug;
   }
@@ -484,8 +808,10 @@ export async function disableConnectServer(
   }
   await db.batch([
     db
-      .prepare("UPDATE connect_slugs SET instance_id = NULL, released_at = ? WHERE instance_id = ?")
-      .bind(now, params.instanceId),
+      .prepare(
+        "UPDATE connect_slugs SET instance_id = NULL, released_at = ?, released_by = ? WHERE instance_id = ?",
+      )
+      .bind(now, existing, params.instanceId),
     db.prepare("DELETE FROM connect_servers WHERE instance_id = ?").bind(params.instanceId),
   ]);
   return { ok: true as const };

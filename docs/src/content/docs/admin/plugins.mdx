@@ -26,13 +26,13 @@ A plugin runs as Aurral, so it can read and change what Aurral can. Install plug
 
 ## Install a plugin
 
-In **Settings > Plugins**, paste a link to the plugin's GitHub repo under **Install from a link** and select **Check**. Aurral installs from the repo's latest release. When a repo has more than one plugin, choose the ones you want. Aurral shows what each plugin uses and adds before you install it. A link to a `.zip` works too. **Use the official plugins** checks the repo of plugins the Aurral project maintains, such as Lidarr.
+In **Settings > Plugins**, official plugins appear under **Available** for one-click install. For third-party plugins, select **Install from link**, paste a GitHub repo or `.zip` URL, and select **Check**. Aurral installs from the repo's latest release and shows what each plugin uses and adds before you install it. Community plugins tagged with `aurral-plugin` on GitHub are linked from **Community** in the header.
 
 You can also put the plugin's folder in the `plugins` folder of the data folder. In Docker that is `/config/plugins`, so a plugin with the id `send-to-box` lives in `/config/plugins/send-to-box`. Aurral reads the folder each time you open **Settings > Plugins**.
 
 A new plugin is off. Open it, fill in its settings, and turn it on. If it has a **Test** button, use it to check its settings.
 
-Aurral checks plugins installed from a link for a new version once a day. A plugin with one shows **Update to** its new version in **Settings > Plugins**, along with anything the new version adds, such as admin access. Nothing installs until you select **Update** on the list or on the plugin's page. **Remove** deletes the plugin's folder, its settings, and the files it kept.
+Aurral checks plugins installed from a link for a new version once a day. When an update is ready, admins get an Inbox notification and a dot on **Settings > Plugins**, and the plugin shows **Update to** its new version along with anything the new version adds, such as admin access. Nothing installs until you select **Update** on the plugin or on its settings page. **Remove** deletes the plugin's folder, its settings, and the files it kept.
 
 ## Choose what a plugin adds
 

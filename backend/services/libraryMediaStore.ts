@@ -4,8 +4,12 @@ import path from "node:path";
 import { db, dbHelpers } from "../config/db-sqlite.ts";
 import * as v from "valibot";
 import { invalidateLibraryManagementCache } from "./libraryManagementStore.ts";
-import { getLibraryIndexLastModified, invalidateLibraryQueryCache } from "./libraryQueryService.ts";
-import { isSilenceTrack, withoutRemasterLabel } from "./trackMatching/titleText.ts";
+import {
+  albumMediaCondition,
+  getLibraryIndexLastModified,
+  invalidateLibraryQueryCache,
+} from "./libraryQueryService.ts";
+import { isSilenceTrack, isUnknownTitle, withoutRemasterLabel } from "./trackMatching/titleText.ts";
 import { isVariousArtistsCredit } from "../../lib/artistCredit.ts";
 import { isSameSongAtPlace } from "./trackMatching/nativeMatcher.ts";
 import { clearLibraryManagement } from "./libraryManagementStore.ts";
@@ -236,22 +240,25 @@ export const subsonicId = (kind: string, key: unknown) =>
   `${kind}:${encodeURIComponent(String(key)).replaceAll("%3A", ":")}`;
 
 function moveQueuedLibrarySong(fromKey: string, toKey: string) {
-  const from = subsonicId("song", fromKey);
-  const to = subsonicId("song", toKey);
+  const from = subsonicId("song", fromKey).slice("song:".length);
+  const to = subsonicId("song", toKey).slice("song:".length);
+  const move = (id: string) =>
+    id.replace(/^(song:|album-song:\d+:)(.+)$/, (whole, prefix: string, key: string) =>
+      key === from ? `${prefix}${to}` : whole,
+    );
   for (const queue of db
     .prepare<[], Pick<SubsonicPlayQueuesRow, "user_id" | "song_ids" | "current_song">>(
       "SELECT user_id, song_ids, current_song FROM subsonic_play_queues",
     )
     .all()) {
     const ids = dbHelpers.readJSON(v.array(v.string()), queue.song_ids, "play queue");
-    if (!ids || (!ids.includes(from) && queue.current_song !== from)) continue;
+    if (!ids) continue;
+    const movedIds = JSON.stringify(ids.map(move));
+    const movedSong = queue.current_song && move(queue.current_song);
+    if (movedIds === queue.song_ids && movedSong === queue.current_song) continue;
     db.prepare<[string, string | null, number]>(
       "UPDATE subsonic_play_queues SET song_ids = ?, current_song = ? WHERE user_id = ?",
-    ).run(
-      JSON.stringify(ids.map((id) => (id === from ? to : id))),
-      queue.current_song === from ? to : queue.current_song,
-      queue.user_id,
-    );
+    ).run(movedIds, movedSong, queue.user_id);
   }
 }
 
@@ -1753,7 +1760,8 @@ export function chooseLibraryAlbumRelease(
 // tagged file by title and position, then the only tagged file left with the
 // title of a song the release lists once. The rest are added as missing, and
 // an untagged copy then folds into its track. Missing tracks download only
-// once someone asks for them. A "[silence]" place is never missing.
+// once someone asks for them. A "[silence]" place is never missing, and an
+// "[unknown]" track without a file takes the title the release lists now.
 export function storeLibraryAlbumTrackList(
   albumId: number,
   {
@@ -1814,6 +1822,12 @@ export function storeLibraryAlbumTrackList(
     for (const [index, track] of tracks.entries()) {
       const have = places[index];
       if (have || isSilenceTrack(track.title)) {
+        if (have?.identity_key && !have.has_files && isUnknownTitle(have.title))
+          upsertLibraryTrack({
+            identityKey: have.identity_key,
+            title: track.title,
+            artistName: track.artistName || album.album_artist,
+          });
         recordings.push(have?.mbid || track.mbid);
         continue;
       }
@@ -2611,6 +2625,7 @@ export function removeLibraryAlbumTracksWithoutAvailableMedia(albumId: number) {
          AND NOT EXISTS (
            SELECT 1 FROM library_media_files file
            WHERE file.track_id = link.track_id AND file.available = 1
+             AND ${albumMediaCondition("file", "link")}
          )`,
         )
         .all(normalizedAlbumId)
@@ -2905,10 +2920,8 @@ export function getIndexedLibraryFile(path: string) {
   const indexed = indexedLibraryFileStmt.get(normalizeText(path));
   if (!indexed) return null;
   const { artistName, artistMbid, ...file } = indexed;
-  return {
-    ...file,
-    artistMbid: isVariousArtistsCredit(artistName, artistMbid) ? null : artistMbid,
-  };
+  const compilation = isVariousArtistsCredit(artistName, artistMbid);
+  return { ...file, compilation, artistMbid: compilation ? null : artistMbid };
 }
 
 export function getLibraryMediaFile({ source, path }: { source: string; path: string }) {

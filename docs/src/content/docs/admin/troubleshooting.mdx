@@ -35,6 +35,7 @@ curl -H "X-Api-Key: YOUR_API_KEY" -o aurral-logs.txt \
 - Configure one or more download sources in **Settings > Downloads**. For Usenet, also connect **Prowlarr** there.
 - For yt-dlp, select **Test connection**. Outside Docker, make sure that the host has `yt-dlp` and `ffmpeg`. The Docker image includes both.
 - If yt-dlp fails with "Sign in to confirm you're not a bot", give it a cookies file. See [YouTube sign-in](/integrations/ytdlp/#youtube-sign-in).
+- If yt-dlp says "YouTube is limiting downloads right now", leave it. Aurral continues by itself, usually within an hour.
 - For slskd, check the connection and the Soulseek sign-in status.
 - For Usenet, turn on the Prowlarr indexers, and make sure that Aurral can read the completed files.
 - If few FLAC files are found, check that MP3 and AAC tiers are on under **Advanced** in **Settings > Downloads > Quality**.
@@ -88,7 +89,7 @@ See [Windows and mixed Docker setups](/getting-started/storage/#windows-and-mixe
 
 ## A Subsonic client cannot sign in
 
-- Sign in with a local Aurral account. API keys do not work for Subsonic.
+- Sign in with your local account's username and password. API keys do not work for Subsonic. The [Aurral Connect](/using/connect/) address works away from home with the same username and password.
 - If the client reports `Token authentication failed`, switch it to password authentication. In Music Assistant, turn on legacy authentication. In Feishin, set `LEGACY_AUTHENTICATION=true`.
 - An account created before Aurral stored Subsonic credentials needs one Aurral sign-in, or a password reset by an admin.
 - An account created by OIDC or a reverse proxy needs a local password first.
@@ -144,7 +145,7 @@ Node then writes one `.heapsnapshot` file to `/config/diagnostics` when a proces
 
 ## Docker memory looks high after you view cover art
 
-The official image preloads jemalloc, so Sharp returns free memory to the system after it processes cover art.
+Aurral runs Sharp cover resizing in its background worker, which exits after it goes idle so the operating system reclaims all native image-processing memory. The Docker image also sets `MALLOC_ARENA_MAX=2` to keep native allocator overhead small on multi-core hosts.
 
 Library artwork is stored once per album and artist as a 512 px WebP image in the `library-artwork` folder of the data directory. Aurral makes each copy the first time it is shown, in the web app or a Subsonic client, and serves it from disk after that. A copy is replaced when the album's files change and removed when the album or artist leaves the Library. When a Subsonic client asks for a smaller `size`, or the web app shows a playlist cover in a small slot, Aurral resizes the image on request, at most two at a time.
 

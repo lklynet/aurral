@@ -63,6 +63,7 @@ type FolderScan = {
   filesSeen?: number;
   filesIndexed?: number;
   filesFailed?: number;
+  rootsMissed?: number;
   changed?: boolean;
   removed?: number;
 };

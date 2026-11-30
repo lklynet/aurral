@@ -6,6 +6,7 @@ import { Hono } from "hono";
 import { compress } from "hono/compress";
 import { WebSocketServer } from "ws";
 import { isRootHtmlNavigation } from "../../../lib/connectTunnel.ts";
+import { getConnectConfig } from "./connectStore.ts";
 import { authenticateConnect } from "../../middleware/guards.ts";
 import { rateLimit } from "../../middleware/rateLimit.ts";
 import { createRequestFailureLogger } from "../../middleware/requestFailureLogger.ts";
@@ -71,7 +72,8 @@ export function createConnectApp() {
     .route("/", shareApp)
     .all("/", (c) => {
       if (isRootHtmlNavigation(c.req.method, c.req.path, c.req.header("accept"))) {
-        return c.redirect(appOrigin, 302);
+        const { connectUrl } = getConnectConfig();
+        return c.redirect(connectUrl ? `${appOrigin}/#${connectUrl}` : appOrigin, 302);
       }
       return c.text("Not found", 404);
     })

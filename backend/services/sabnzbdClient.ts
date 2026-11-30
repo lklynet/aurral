@@ -90,6 +90,9 @@ type SabnzbdConnection = {
 const slotSchema = v.looseObject({
   nzo_id: v.string(),
   storage: v.nullish(v.string()),
+  path: lenient(v.nullable(v.string())),
+  name: lenient(v.nullable(v.string())),
+  category: lenient(v.nullable(v.string())),
   status: v.optional(v.string()),
 });
 const slotsSchema = v.optional(v.looseObject({ slots: v.optional(v.array(slotSchema)) }));
@@ -116,6 +119,12 @@ const sabnzbdResponseSchema = v.looseObject({
 });
 
 type SabnzbdSlot = v.InferOutput<typeof slotSchema>;
+type SabnzbdJob = Partial<Pick<SabnzbdSlot, "nzo_id" | "storage">> & {
+  path?: string | null;
+  name?: string | null;
+  category?: string | null;
+  status?: string | null;
+};
 type NzbId = string | number | null | undefined;
 
 const connectionCache = new Map<
@@ -184,7 +193,7 @@ function readCategoryDirectory(entries: ConfigSection, category: unknown) {
   const wanted = String(category || "")
     .trim()
     .toLowerCase();
-  if (!wanted) return "";
+  if (!wanted) return null;
   const categories = Array.isArray(entries)
     ? entries
     : Object.values(entries ?? {}).map((entry) => v.parse(configEntrySchema, entry));
@@ -194,8 +203,13 @@ function readCategoryDirectory(entries: ConfigSection, category: unknown) {
         .trim()
         .toLowerCase() === wanted,
   );
-  return String(match?.dir || "").trim();
+  return typeof match?.dir === "string" ? match.dir.trim() : null;
 }
+
+const sharesStorage = (item: SabnzbdJob, others: string[]) => {
+  const storage = normalizeStoragePath(item.storage);
+  return Boolean(storage) && others.some((other) => normalizeStoragePath(other) === storage);
+};
 
 export class SabnzbdClient {
   declare key: SabnzbdApiClientKey;
@@ -316,7 +330,7 @@ export class SabnzbdClient {
       historyItem = null,
     }: {
       deleteFiles?: boolean;
-      historyItem?: Partial<Pick<SabnzbdSlot, "nzo_id" | "storage">> | null;
+      historyItem?: SabnzbdJob | null;
     } = {},
   ) {
     const id = String(nzoId || "").trim();
@@ -329,12 +343,15 @@ export class SabnzbdClient {
     const settings = this._getSettings();
     const cleanup = folderCleanup.then(async () => {
       const item = historyItem || (await this.getHistoryItem(id));
-      if (item && !(await this.sharesDownloadFolder(item))) {
+      const others = item && !this.deletesFailedFiles(item) ? await this.otherStorages(item) : null;
+      if (item && others && !sharesStorage(item, others)) {
+        const category = item.category || settings.category;
         await removeSabnzbdDownloadFolder(
           item,
-          await this.getDownloadDirectories(),
-          settings.category,
+          await this.getDownloadDirectories(category),
+          category,
           this,
+          others,
         );
       }
       return removeHistory();
@@ -350,23 +367,31 @@ export class SabnzbdClient {
     return result?.status === true;
   }
 
-  async sharesDownloadFolder(item: Partial<Pick<SabnzbdSlot, "nzo_id" | "storage">>) {
+  deletesFailedFiles(item: SabnzbdJob) {
+    return (
+      this.key === "sabnzbd" &&
+      item.status === "Failed" &&
+      normalizeStoragePath(item.storage) === normalizeStoragePath(item.path)
+    );
+  }
+
+  async otherStorages(item: SabnzbdJob) {
     const id = String(item?.nzo_id || "").trim();
-    const storage = normalizeStoragePath(item?.storage);
-    if (!storage) return false;
     const [queueResult, historyResult] = await Promise.all([
       this.api("queue"),
       this.api("history"),
     ]);
-    return [...(queueResult?.queue?.slots || []), ...(historyResult?.history?.slots || [])].some(
-      (entry) =>
-        String(entry?.nzo_id || "").trim() !== id &&
-        normalizeStoragePath(entry?.storage) === storage,
-    );
+    return [...(queueResult?.queue?.slots || []), ...(historyResult?.history?.slots || [])]
+      .filter((entry) => String(entry?.nzo_id || "").trim() !== id)
+      .map((entry) => String(entry?.storage || "").trim())
+      .filter(Boolean);
   }
 
-  async getDownloadDirectories() {
-    const settings = this._getSettings();
+  async sharesDownloadFolder(item: SabnzbdJob) {
+    return sharesStorage(item, await this.otherStorages(item));
+  }
+
+  async getDownloadDirectories(category = this._getSettings().category) {
     const [miscResult, categoryResult] = await Promise.all([
       this.api("get_config", { section: "misc" }).catch(() => null),
       this.api("get_config", { section: "categories" }).catch(() => null),
@@ -374,7 +399,7 @@ export class SabnzbdClient {
     const entries = miscResult?.config?.misc;
     return {
       completedPath: "",
-      categoryDestDir: readCategoryDirectory(categoryResult?.config?.categories, settings.category),
+      categoryDestDir: readCategoryDirectory(categoryResult?.config?.categories, category),
       destDir: readConfigValue(entries, "complete_dir"),
       interDir: "",
       mainDir: "",

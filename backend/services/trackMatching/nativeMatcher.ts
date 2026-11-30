@@ -37,10 +37,6 @@ export const MATCH_POLICY: MatchPolicy = Object.freeze({
   runnerUpMargin: 0.05,
 });
 
-export function getMatcherStatus() {
-  return { available: true, checked: true, policyVersion: MATCH_POLICY.version, error: null };
-}
-
 // Rip tools write Spotify or Deezer IDs into the MusicBrainz tags. Only a
 // UUID is a MusicBrainz recording ID.
 // How many release tracks and how many folder files resolve to each recording.
@@ -820,7 +816,7 @@ const holdsWords = (outer: string[], inner: string[]) =>
   inner.length * 2 >= outer.length &&
   outer.some((_, start) => inner.every((word, offset) => outer[start + offset] === word));
 
-const withoutGuests = (title: string | null | undefined) =>
+export const withoutGuests = (title: string | null | undefined) =>
   String(title || "")
     .replace(/\s*[([]\s*(?:feat\.?|ft\.?|featuring|with)\s[^)\]]*[)\]]/giu, " ")
     .replace(/\s(?:feat\.?|ft\.?|featuring)\s[^([\-–—]*/giu, " ");

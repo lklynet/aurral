@@ -7,7 +7,6 @@ import type { AppEnv, RequestUser } from "../middleware/requestUser.ts";
 import { getAurralHistoryRequests } from "../services/aurralHistoryRequests.ts";
 import { downloadTracker } from "../services/downloadJobs/downloadTracker.ts";
 import { dbOps } from "../db/helpers/index.ts";
-import { hasPermission } from "../services/auth.ts";
 import {
   ACTIVITY_VIEW_IDS,
   activityCauseKey,
@@ -106,12 +105,11 @@ export default new Hono<AppEnv>()
       offset,
       limit: limit ?? ACTIVITY_PAGE_SIZE,
     });
-    const canCancelAny = hasPermission(user, "accessPlaylists");
     const cancelable = requests.filter(
       (request) =>
         isCancelableDownload(request) &&
-        (!page.cause || activityCauseKey(request.cause) === page.cause) &&
-        (canCancelAny || (user != null && String(request.requestedBy?.id) === String(user.id))),
+        request.canControl &&
+        (!page.cause || activityCauseKey(request.cause) === page.cause),
     ).length;
     return c.json({ ...page, cancelable, paused: dbOps.getSettings().playlistWorker.paused }, 200);
   });

@@ -22,7 +22,6 @@ can change Aurral, files, users, or external services.
 | `GET`    | `/api/health/live`            | Minimal liveness response                                                                        |
 | `GET`    | `/api/health/bootstrap`       | Startup and authentication state                                                                 |
 | `GET`    | `/api/health`                 | Detailed application health                                                                      |
-| `GET`    | `/api/health/ws`              | WebSocket connection statistics                                                                  |
 | `POST`   | `/api/health/stream-token`    | Issue a short-lived token for media streams                                                      |
 | `POST`   | `/api/auth/login`             | Create a password-login session                                                                  |
 | `POST`   | `/api/auth/logout`            | End a login session                                                                              |
@@ -182,8 +181,9 @@ and keeps the previous monitoring. `POST /api/library/artists` accepts the same
 
 `DELETE /api/library/albums/:albumId` and
 `DELETE /api/library/artists/:mbid` cancel
-unfinished downloads first. They return `409` with `download_cancellation_failed`
-when a download client does not confirm the cancellation. Removing an album
+unfinished downloads first. A download client that is off, unreachable, or
+failing doesn't block the removal; its own copy of the download stays where it
+is. Removing an album
 records an exclusion, so the artist's monitoring leaves it out, and the
 response has `excluded: true`. Requesting the album, or deleting its exclusion,
 lets monitoring download it again. Deleting a track file records a track
@@ -360,7 +360,7 @@ The routes call a static playlist a shared playlist.
 | `PUT`    | `/api/playlists/static-playlists/:playlistId/record-history`         | Enable or disable listening history for a static playlist                                                      |
 | `PUT`    | `/api/playlists/static-playlists/:playlistId/track-availability`     | Show or hide track availability for a static playlist, with `{ "enabled": true \| false }`                     |
 | `DELETE` | `/api/playlists/static-playlists/:playlistId`                        | Delete a static playlist                                                                                       |
-| `POST`   | `/api/playlists/static-playlists/:playlistId/tracks`                 | Add a static playlist track                                                                                    |
+| `POST`   | `/api/playlists/static-playlists/:playlistId/tracks`                 | Add a static playlist track; `libraryTrackId` (+ `libraryAlbumId`) pins an existing Library track              |
 | `DELETE` | `/api/playlists/static-playlists/:playlistId/tracks/:jobId`          | Delete a static playlist track                                                                                 |
 | `POST`   | `/api/playlists/static-playlists/:playlistId/tracks/:jobId/research` | Research a static playlist track                                                                               |
 | `POST`   | `/api/playlists/quality-upgrades/:playlistId/:jobId`                 | Search for a track upgrade                                                                                     |
@@ -377,12 +377,14 @@ The routes call a static playlist a shared playlist.
 | `POST`   | `/api/playlists/reset`                                               | Reset selected flow playlists                                                                                  |
 | `POST`   | `/api/playlists/playlist/:playlistType/create`                       | Queue a rewrite of every flow and static playlist file                                                         |
 
-Cancelling a song needs `accessPlaylists` and access to its playlist, or the user who
-requested the Library download. Other users get `403`. The track stays
+An admin can cancel, retry, approve, or deny any song. Other users can do so
+for a Library download they requested, and with `accessPlaylists`, for a song in
+a playlist or flow they can open. Approving or denying always needs
+`accessPlaylists`. Other users get `403`. A cancelled track stays
 monitored, and other songs in the same album download keep downloading. The
-response holds the job's new `status` and `cleanupFailed`. When a download
-client can't confirm cleanup, the job stays `cancel_requested`; cancel again
-once the client is back. A finished job returns `409`.
+response holds the job's new `status` and `cleanupFailed`. A download client
+that can't confirm cleanup doesn't block the cancel. A finished job returns
+`409`.
 
 Searching again for a cancelled song from an album returns `409`. Request the
 album again to retry it. Other cancelled songs can be searched again.
@@ -462,14 +464,13 @@ Every route in this section requires an administrator.
 
 Every route in this section requires an administrator, except `POST /api/logs/client`.
 
-| Method | Path                       | Purpose                                                                                                                                                                                                                                                                          |
-| ------ | -------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `GET`  | `/api/logs`                | Log entries, newest first. Optional `level` (the lowest level), `cat`, `q` text, `fp`, `req`, `job`, `hours`, `limit` up to 1000, and `before` or `after` an entry `id` to page                                                                                                  |
-| `GET`  | `/api/logs/problems`       | Warnings and errors from the last `hours` (default 24), grouped by fingerprint with a count and the latest entry                                                                                                                                                                 |
-| `GET`  | `/api/logs/export`         | A text file of the last `hours` (default 24) at `level` and above (default `info`), with a header that names the version and enabled integrations                                                                                                                                |
-| `GET`  | `/api/logs/metadata-calls` | Metadata requests Aurral sent, counted per clock hour for the hours that overlap the last `hours` (default 24), by server, endpoint, the page or background job that sent them, and status (an error code such as `ECONNREFUSED` when no response came back), with hourly totals |
-| `PUT`  | `/api/logs/debug`          | Turn debug logging on or off with `{ "enabled": true }`                                                                                                                                                                                                                          |
-| `POST` | `/api/logs/client`         | Report a browser error. Any signed-in user                                                                                                                                                                                                                                       |
+| Method | Path                 | Purpose                                                                                                                                                                         |
+| ------ | -------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `GET`  | `/api/logs`          | Log entries, newest first. Optional `level` (the lowest level), `cat`, `q` text, `fp`, `req`, `job`, `hours`, `limit` up to 1000, and `before` or `after` an entry `id` to page |
+| `GET`  | `/api/logs/problems` | Warnings and errors from the last `hours` (default 24), grouped by fingerprint with a count and the latest entry                                                                |
+| `GET`  | `/api/logs/export`   | A text file of the last `hours` (default 24) at `level` and above (default `info`), with a header that names the version and enabled integrations                               |
+| `PUT`  | `/api/logs/debug`    | Turn debug logging on or off with `{ "enabled": true }`                                                                                                                         |
+| `POST` | `/api/logs/client`   | Report a browser error. Any signed-in user                                                                                                                                      |
 
 ## Scrobbling and play events
 

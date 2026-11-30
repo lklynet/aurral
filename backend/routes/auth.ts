@@ -29,6 +29,7 @@ import {
   OIDC_APP_REDIRECTS,
   clearedOidcTransactionCookie,
   exchangeOidcCallback,
+  isOidcOnly,
   startOidcLogin,
 } from "../services/oidcAuth.ts";
 import {
@@ -38,6 +39,7 @@ import {
 } from "../services/googleAuth.ts";
 import { logger } from "../services/logger.ts";
 import { ConnectAuthError, exchangeConnectAssertion } from "../services/connect/connectAuth.ts";
+import { getConnectConfig } from "../services/connect/connectStore.ts";
 import { consumePairingCode, createPairingCode } from "../services/pairingCodes.ts";
 import { websocketService } from "../services/websocketService.ts";
 import { appOrigin } from "../middleware/security.ts";
@@ -115,6 +117,15 @@ export default new Hono<AppEnv>()
   .basePath("/auth")
   .post("/login", validate("json", loginBody), (c) => {
     try {
+      if (isOidcOnly()) {
+        return c.json(
+          {
+            error: "password_sign_in_disabled",
+            message: "Password sign-in is turned off. Sign in with SSO.",
+          },
+          403,
+        );
+      }
       const body = c.req.valid("json");
       const username = (body.username || "").trim().toLowerCase();
       const password = body.password || "";
@@ -174,7 +185,7 @@ export default new Hono<AppEnv>()
     }
     return c.json(createPairingCode(session.userId, session.id), 201);
   })
-  .get("/sessions", requireAuth, requireUserAccount, (c) => {
+  .get("/sessions", requireAuth, requireUserAccount, async (c) => {
     const current = getSessionByToken(bearerToken(c))?.id ?? null;
     const sessions = listUserSessions(c.var.user.id).map((row) => ({
       id: row.id,
@@ -182,7 +193,17 @@ export default new Hono<AppEnv>()
       lastUsedAt: row.last_used_at ?? row.created_at,
       current: row.id === current,
     }));
-    return c.json({ sessions, appOrigin }, 200);
+    const { activeConnectOrigin } = await import("../services/connect/connectClient.ts");
+    const connectUrl = activeConnectOrigin();
+    return c.json(
+      {
+        sessions,
+        appOrigin,
+        connectUrl,
+        hubSignIn: connectUrl !== null && getConnectConfig().allowHubSignIn,
+      },
+      200,
+    );
   })
   .delete(
     "/sessions/:id",

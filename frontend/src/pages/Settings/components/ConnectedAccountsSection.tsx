@@ -48,7 +48,7 @@ export function ConnectedAccountsSection() {
     setUnlinkingId(identity.id);
     const unlink = async () => {
       await unlinkIdentity(identity.id);
-      showSuccess(`Disconnected ${providerLabel(identity)}.`);
+      showSuccess(`Removed ${providerLabel(identity)}.`);
       await refresh();
     };
     try {
@@ -111,7 +111,7 @@ export function ConnectedAccountsSection() {
             onClick={() => handleUnlink(identity)}
             disabled={unlinkingId === identity.id}
           >
-            {unlinkingId === identity.id ? "Disconnecting…" : "Disconnect"}
+            {unlinkingId === identity.id ? "Removing…" : "Remove"}
           </button>
         </SettingsRow>
       ))}
@@ -130,7 +130,7 @@ export function ConnectedAccountsSection() {
               )
             }
           >
-            Connect
+            Add
           </button>
         </SettingsRow>
       ) : null}
@@ -143,7 +143,7 @@ export function ConnectedAccountsSection() {
               connectProvider(() => parseResponse(authClient.google.link.start.$post()), "Google")
             }
           >
-            Connect
+            Add
           </button>
         </SettingsRow>
       ) : null}

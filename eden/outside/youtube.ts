@@ -1,4 +1,5 @@
-import type { Music, Outside, Track } from "./music.ts";
+import * as v from "valibot";
+import type { Music, Outside, Song, Track } from "./music.ts";
 
 const SEARCH_SUFFIX = /\s+official music video$/i;
 
@@ -35,17 +36,82 @@ const searchResults = (query: string, music: Music) => ({
   },
 });
 
-// Aurral finds artist videos through YouTube's own search API, the one its web player uses.
+const songColumn = (...runs: { text: string; navigationEndpoint?: unknown }[]) => ({
+  musicResponsiveListItemFlexColumnRenderer: { text: { runs } },
+});
+
+const browse = (value: string, browseId: string) => ({
+  text: value,
+  navigationEndpoint: { browseEndpoint: { browseId } },
+});
+
+const song = ({ id, title, artist, album, durationMs }: Song) => {
+  const seconds = Math.round(durationMs / 1000);
+  const length = `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, "0")}`;
+  const watchEndpoint = {
+    videoId: id,
+    watchEndpointMusicSupportedConfigs: {
+      watchEndpointMusicConfig: { musicVideoType: "MUSIC_VIDEO_TYPE_ATV" },
+    },
+  };
+  return {
+    musicResponsiveListItemRenderer: {
+      playlistItemData: { videoId: id },
+      flexColumns: [
+        songColumn({ text: title, navigationEndpoint: { watchEndpoint } }),
+        songColumn(
+          browse(artist, "UCeden"),
+          { text: " • " },
+          browse(album, "MPREb_eden"),
+          { text: " • " },
+          { text: length },
+        ),
+      ],
+    },
+  };
+};
+
+const songResults = (query: string, music: Music) => ({
+  contents: {
+    tabbedSearchResultsRenderer: {
+      tabs: [
+        {
+          tabRenderer: {
+            selected: true,
+            content: {
+              sectionListRenderer: {
+                contents: [
+                  {
+                    musicShelfRenderer: {
+                      title: text("Songs"),
+                      contents: music.findSongs(query).slice(0, 20).map(song),
+                    },
+                  },
+                ],
+              },
+            },
+          },
+        },
+      ],
+    },
+  },
+});
+
+const searchSchema = v.object({
+  query: v.string(),
+  context: v.object({ client: v.object({ clientName: v.string() }) }),
+});
+
+// Aurral finds artist videos and songs to download through the search API that
+// YouTube's and YouTube Music's own web players share.
 export const youtube: Outside = {
   hosts: ["www.youtube.com"],
   respond({ url, body }, music) {
     if (url.pathname === "/youtubei/v1/config") return {};
     if (url.pathname !== "/youtubei/v1/search") return undefined;
-    const asked: unknown = JSON.parse(body || "{}");
-    const query =
-      typeof asked === "object" && asked && "query" in asked && typeof asked.query === "string"
-        ? asked.query
-        : "";
-    return searchResults(query, music);
+    const asked = v.parse(searchSchema, JSON.parse(body));
+    return asked.context.client.clientName === "WEB_REMIX"
+      ? songResults(asked.query, music)
+      : searchResults(asked.query, music);
   },
 };

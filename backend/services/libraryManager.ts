@@ -5,7 +5,7 @@ import { randomUUID } from "node:crypto";
 import { db } from "../config/db-sqlite.ts";
 import type { LibraryArtistsRow, LibraryTracksRow } from "../db/rows.ts";
 import { asAppError } from "../../lib/errors.ts";
-import { isUnreleased } from "../../lib/releaseDate.ts";
+import { isNewRelease, isUnreleased, releasedSince } from "../../lib/releaseDate.ts";
 import { hasPermission } from "./auth.ts";
 import {
   getLibraryArtistProjection,
@@ -32,6 +32,7 @@ import {
 import {
   buildIdentityKey,
   chooseLibraryAlbumEdition,
+  getLibraryMediaFile,
   linkLibraryAlbumTrack,
   markLibraryMediaFilesUnavailable,
   removeLibraryAlbumTracksWithoutAvailableMedia,
@@ -105,6 +106,7 @@ import { scheduleReleaseMetadataRefresh } from "./releaseMetadataSync.ts";
 import { loadFreshReleasesByArtist } from "./discovery/freshReleases.ts";
 import { mapWithConcurrency } from "./discovery/helpers.ts";
 import { logger } from "./logger.ts";
+import type { NormalizedAlbum, NormalizedRelease } from "./providers/metadataMappers.ts";
 import {
   getAlbumByMbid as getMetadataAlbumByMbid,
   getArtistByMbid as getMetadataArtistByMbid,
@@ -426,6 +428,9 @@ function mapLibraryTrack(track: LibraryTrackRecord, album: LibraryAlbumRecord | 
   };
 }
 
+const listsPlaceholders = (album: LibraryAlbumRecord, tracks: LibraryTrackRecord[]) =>
+  tracks.some((track) => album.trackIds.includes(track.id) && isUnknownTitle(track.title));
+
 function libraryArtistFallback(reference: unknown) {
   return getLibraryArtistProjection({ reference })[0] || null;
 }
@@ -493,9 +498,15 @@ const trackAlbumOwnerNames = (library: LibraryCollection, track: LibraryTrackRec
     .map((album) => library.artists.find((artist) => artist.id === album.artistId)?.name)
     .filter((name): name is string => Boolean(name));
 
+const isLibraryFile = (filePath: string) =>
+  ["aurral", "readonly"].some((source) => getLibraryMediaFile({ source, path: filePath }));
+
+// A done job describes one file, so a name or ID match never takes a job whose
+// file the Library still has somewhere else.
 async function removeLibraryDownloadJobs(
   library: LibraryCollection,
   tracks: LibraryTrackRecord[],
+  filePaths: string[],
   { albumMbids = [] }: { albumMbids?: (string | null)[] } = {},
 ) {
   const normalize = (value: unknown) =>
@@ -511,10 +522,14 @@ async function removeLibraryDownloadJobs(
   }));
   const albumKeys = new Set([albumMbids].flat().map(normalize).filter(Boolean));
   const albumKey = albumKeys.size > 0;
-  const jobs = downloadTracker.getAll();
-  const removedJobIds = new Set<string | null | undefined>();
-  for (const job of jobs) {
-    if (job.playlistType !== "library") continue;
+  const removedFiles = new Set(filePaths.map((filePath) => path.resolve(filePath)));
+  const removedJobIds: string[] = [];
+  for (const job of downloadTracker.getPlaylistSummaries("library")) {
+    const filePath = job.status === "done" ? path.resolve(job.finalPath) : null;
+    if (filePath && removedFiles.has(filePath)) {
+      removedJobIds.push(job.id);
+      continue;
+    }
     const jobTrackMbid = normalize(job.trackMbid);
     const belongsElsewhere =
       albumKey && normalize(job.albumMbid) && !albumKeys.has(normalize(job.albumMbid));
@@ -527,17 +542,15 @@ async function removeLibraryDownloadJobs(
             normalize(job.trackName) === track.title,
       );
     const matchesAlbum = albumKey && albumKeys.has(normalize(job.albumMbid));
-    if (matchesTrack || matchesAlbum) {
-      removedJobIds.add(job.id);
+    if ((matchesTrack || matchesAlbum) && !(filePath && isLibraryFile(filePath))) {
+      removedJobIds.push(job.id);
     }
   }
   return dropDownloadJobs(removedJobIds);
 }
 
-async function dropDownloadJobs(jobIds: Set<string | null | undefined>) {
-  const jobsToRemove = downloadTracker
-    .getAll()
-    .filter((job) => jobIds.has(job.id) || jobIds.has(job.upgradeForJobId));
+async function dropDownloadJobs(jobIds: string[]) {
+  const jobsToRemove = downloadTracker.getWithUpgrades(jobIds);
   if (jobsToRemove.length === 0) return [];
   await cancelDownloadWorkForJobs(jobsToRemove);
   const committedPaths = new Set<string>();
@@ -590,17 +603,7 @@ async function deleteAurralLibraryFiles(paths: string[]) {
       .filter((filePath) => deletablePaths.has(filePath)),
   );
   await dropDownloadJobs(
-    new Set(
-      downloadTracker
-        .getAll()
-        .filter(
-          (job) =>
-            job.status === "done" &&
-            typeof job.finalPath === "string" &&
-            removedPaths.has(path.resolve(job.finalPath)),
-        )
-        .map((job) => job.id),
-    ),
+    downloadTracker.getDoneByFinalPaths([...removedPaths]).map((job) => job.id),
   );
   const emptiedFolders = new Set<string>();
   for (const filePath of reconciledPaths) {
@@ -1640,6 +1643,7 @@ export class LibraryManager {
       if (monitored) {
         const albumMbid = album.releaseGroupMbid || album.mbid;
         clearAlbumMonitoringExclusion(albumMbid);
+        await this._relistPlaceholderTracks(album.id);
         const result =
           albumMbid && album.metadata?.trackListComplete !== true
             ? await this._addAlbum(album.artistId, albumMbid, album.title)
@@ -1819,12 +1823,13 @@ export class LibraryManager {
 
   async searchAlbumMissingTracks(albumId: string | number) {
     const id = Number(albumId);
-    return serializeMonitoringUpdate(_albumMonitoringUpdates, id, () =>
-      this._finishAlbum(id, {
+    return serializeMonitoringUpdate(_albumMonitoringUpdates, id, async () => {
+      await this._relistPlaceholderTracks(id, { automatic: true });
+      return this._finishAlbum(id, {
         skipCancelledTracks: true,
         cause: { kind: "missing", playlistId: null },
-      }),
-    );
+      });
+    });
   }
 
   async cancelAlbum(albumId: unknown) {
@@ -1848,7 +1853,10 @@ export class LibraryManager {
     let group;
     try {
       group = await metadataLookups.add(() =>
-        getMetadataAlbumByMbid(album.releaseGroupMbid!, { withFallbackReleases: true }),
+        getMetadataAlbumByMbid(album.releaseGroupMbid!, {
+          withFallbackReleases: true,
+          forceRefresh: listsPlaceholders(album, library?.tracks ?? []),
+        }),
       );
     } catch {
       return {
@@ -1862,17 +1870,75 @@ export class LibraryManager {
     if (!release || !listsEveryTrack(release)) {
       return { error: "The album has no such edition", statusCode: 422 };
     }
+    this._listAlbumRelease(
+      album,
+      group,
+      release,
+      this._albumEdition(library?.artists.find((entry) => entry.id === album.artistId) || null),
+    );
+    return { success: true, releaseMbid: release.id };
+  }
+
+  _listAlbumRelease(
+    album: LibraryAlbumRecord,
+    group: NormalizedAlbum,
+    release: NormalizedRelease,
+    edition: string,
+  ) {
     const artists = new Map<string | null | undefined, string>(
       group.artists.map((artist) => [artist.id, artist.name]),
     );
     const compilation = isVariousArtistsCredit(artists.get(group.artistId), group.artistId);
-    chooseLibraryAlbumEdition(
+    return chooseLibraryAlbumEdition(
       album.id,
       { ...release, title: release.title || group.title },
-      this._albumEdition(library?.artists.find((entry) => entry.id === album.artistId) || null),
+      edition,
       (track) => (compilation && artists.get(track.artistId)) || null,
     );
-    return { success: true, releaseMbid: release.id };
+  }
+
+  async _relistPlaceholderTracks(albumId: number, { automatic = false } = {}) {
+    const library = libraryForAlbum(albumId);
+    const album = library.albums[0];
+    const metadata = album?.metadata;
+    const added = Date.parse(metadata?.added || "");
+    if (
+      !album?.releaseGroupMbid ||
+      metadata?.trackListComplete !== true ||
+      !Number.isFinite(added) ||
+      !releasedSince(album.releaseDate, added) ||
+      (automatic && !isNewRelease(album.releaseDate)) ||
+      !listsPlaceholders(album, library.tracks)
+    )
+      return;
+    const releaseGroupMbid = album.releaseGroupMbid;
+    let group;
+    try {
+      group = await metadataLookups.add(() =>
+        getMetadataAlbumByMbid(releaseGroupMbid, {
+          withFallbackReleases: true,
+          forceRefresh: true,
+        }),
+      );
+    } catch (error) {
+      logger.info("library", "Could not read an album's track list again", {
+        albumId,
+        message: asAppError(error)?.message || String(error),
+      });
+      return;
+    }
+    const edition = metadata.edition || "standard";
+    const release = chooseRequestedRelease(group, {
+      requestedRelease: metadata.requestedRelease,
+      listedRelease: metadata.trackList?.release,
+      edition,
+    });
+    if (
+      release &&
+      listsEveryTrack(release) &&
+      release.tracks.every((track) => track.title && (track.recordingId || track.id))
+    )
+      this._listAlbumRelease(album, group, release, edition);
   }
 
   async deleteAlbum(albumId: unknown, deleteFiles = false) {
@@ -1903,9 +1969,12 @@ export class LibraryManager {
     deleteFiles: boolean,
   ) {
     const tracks = library.tracks.filter((track) => album.trackIds.includes(track.id));
+    const filePaths = tracks.flatMap((track) =>
+      track.files.filter((file) => file.source === "aurral" && file.path).map((file) => file.path),
+    );
     let committedPaths;
     try {
-      committedPaths = await removeLibraryDownloadJobs(library, tracks, {
+      committedPaths = await removeLibraryDownloadJobs(library, tracks, filePaths, {
         albumMbids: albumJobKeys(album),
       });
     } catch (error) {
@@ -1920,16 +1989,7 @@ export class LibraryManager {
         code: "download_cancellation_failed",
       };
     }
-    const paths = [
-      ...new Set([
-        ...tracks.flatMap((track) =>
-          track.files
-            .filter((file) => file.source === "aurral" && file.path)
-            .map((file) => file.path),
-        ),
-        ...committedPaths,
-      ]),
-    ];
+    const paths = [...new Set([...filePaths, ...committedPaths])];
     if (deleteFiles) {
       const error = await deleteAurralLibraryFiles(paths);
       if (error) {
@@ -2011,8 +2071,9 @@ export class LibraryManager {
       existing && existingAlbum && (existingAlbum.trackIds?.length ?? 0) > 0
         ? { existing, existingAlbum }
         : null;
-    const finishExisting = (found: NonNullable<typeof tracked>) => {
+    const finishExisting = async (found: NonNullable<typeof tracked>) => {
       if (userRequest && !wasMonitored) this._setAlbumMonitored(found.existingAlbum, true);
+      if (userRequest) await this._relistPlaceholderTracks(found.existingAlbum.id);
       return this._finishAlbum(found.existing.id, options);
     };
     const finishExistingOr = <Result>(error: Result) => (tracked ? finishExisting(tracked) : error);
@@ -2387,11 +2448,13 @@ export class LibraryManager {
       const track = library.tracks.find((entry) => String(entry.id) === String(id));
       if (!track) return { success: false, code: "not_found", error: "Track not found" };
 
-      const aurralFiles = track.files.filter((file) => file.source === "aurral" && file.path);
-      if (aurralFiles.length > 0) {
+      const filePaths = track.files
+        .filter((file) => file.source === "aurral" && file.path)
+        .map((file) => file.path);
+      if (filePaths.length > 0) {
         let committedPaths;
         try {
-          committedPaths = await removeLibraryDownloadJobs(library, [track]);
+          committedPaths = await removeLibraryDownloadJobs(library, [track], filePaths);
         } catch (error) {
           const failure = asAppError(error);
           logger.error(
@@ -2404,7 +2467,7 @@ export class LibraryManager {
             error: failure?.message,
           };
         }
-        const paths = [...new Set([...aurralFiles.map((file) => file.path), ...committedPaths])];
+        const paths = [...new Set([...filePaths, ...committedPaths])];
         try {
           const error = await deleteAurralLibraryFiles(paths);
           if (error) {

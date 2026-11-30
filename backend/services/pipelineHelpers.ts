@@ -10,6 +10,7 @@ import {
 import { recordRequestGroupDownloaded } from "./aurralHistoryRequests.ts";
 import { emitPluginEvent } from "./plugins/pluginEvents.ts";
 import { scheduleLibraryScan } from "./libraryScanWorker.ts";
+import { logger } from "./logger.ts";
 import { playlistManager } from "./playlists/playlistManager.ts";
 
 // Fields of a search in progress; a new search or a download clears them.
@@ -131,7 +132,7 @@ export function blockPipelineJobForReview({
   if (flowPlaylistConfig.getFlow(job.playlistId || job.playlistType)) return false;
   const reason = validation.reason || "Blocked for review";
   if (!downloadTracker.setBlocked(job.id, reason, stagingPath)) return false;
-  recordTrackJobBlocked(job, reason);
+  recordTrackJobBlocked(downloadTracker.getJob(job.id) ?? { ...job, stagingPath }, reason);
   return true;
 }
 
@@ -186,6 +187,20 @@ export async function recordPipelineJobSuccess({
     return false;
   if (quality) downloadTracker.updateQuality(job.id, quality);
 
+  if (committedFinalPath && job.trackName && job.artistName) {
+    const { saveSidecarLyrics } = await import("./lyricsService.ts");
+    void saveSidecarLyrics(committedFinalPath, {
+      artist: job.artistName,
+      title: job.trackName,
+      album: job.albumName || album,
+    }).catch((error: unknown) =>
+      logger.warn("lyrics", "Could not save the track's lyrics", {
+        path: committedFinalPath,
+        error: error instanceof Error ? error.message : String(error),
+      }),
+    );
+  }
+
   if (committedFinalPath) {
     scheduleLibraryScan({
       includeReadOnly: false,
@@ -215,7 +230,7 @@ export async function recordPipelineJobSuccess({
     });
   }
 
-  recordTrackJobCompleted(job);
+  recordTrackJobCompleted(downloadTracker.getJob(job.id) ?? job);
   if (job.requestGroupId && committedFinalPath)
     await recordRequestGroupDownloaded(job.requestGroupId, committedFinalPath);
   return true;

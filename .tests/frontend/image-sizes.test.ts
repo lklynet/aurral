@@ -60,6 +60,27 @@ test("artwork from fanart, Deezer, the Lidarr image cache, AudioDB artist photos
     imageSizes("/api/playlists/flow-templates/release-radar/cover?v=b4")[0]?.url,
     "/api/playlists/flow-templates/release-radar/cover?v=b4&w=128",
   );
+  assert.deepEqual(urlsByWidth("/api/library/albums/42/cover?v=ab12cd34ef56"), {
+    128: "/api/library/albums/42/cover?v=ab12cd34ef56&w=128",
+    256: "/api/library/albums/42/cover?v=ab12cd34ef56&w=256",
+    512: "/api/library/albums/42/cover?v=ab12cd34ef56",
+  });
+  assert.deepEqual(urlsByWidth("/api/library/artists/7/cover"), {
+    128: "/api/library/artists/7/cover?w=128",
+    256: "/api/library/artists/7/cover?w=256",
+    512: "/api/library/artists/7/cover",
+  });
+  assert.deepEqual(urlsByWidth("/api/library/artwork/album/42?v=99"), {
+    128: "/api/library/artwork/album/42?v=99&w=128",
+    256: "/api/library/artwork/album/42?v=99&w=256",
+    512: "/api/library/artwork/album/42?v=99",
+  });
+  assert.deepEqual(urlsByWidth("/api/playlists/track-artwork/job-1?v=99"), {
+    128: "/api/playlists/track-artwork/job-1?v=99&w=128",
+    256: "/api/playlists/track-artwork/job-1?v=99&w=256",
+    512: "/api/playlists/track-artwork/job-1?v=99",
+  });
+  assert.deepEqual(imageSizes("/api/library/albums/42/cover/extra"), []);
   assert.deepEqual(imageSizes("/api/playlists/artwork/p1/preview?title=x"), []);
   assert.deepEqual(
     imageSizes("https://cdn-images.dzcdn.net/images/artist//1000x1000-000000-80-0-0.jpg"),

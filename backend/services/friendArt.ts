@@ -43,12 +43,9 @@ const libraryArtistByMbidNocase = db.prepare<[string], { id: number }>(
 
 const lookups = new Map<string, Promise<string | null>>();
 
-async function lookupArt(
-  key: string,
-  artist: string,
-  album: string | undefined,
-  mbid: string | null,
-) {
+type ArtQuery = { artist: string; album?: string; mbid?: string; track?: string };
+
+async function lookupArt(key: string, { artist, album, track }: ArtQuery, mbid: string | null) {
   try {
     let found: string | null = null;
     let transientError = false;
@@ -61,7 +58,7 @@ async function lookupArt(
         const cover = metadata?.cover || selectAlbumCover(metadata?.images)?.url;
         found = buildStableImageProxyUrl(cover);
       }
-      found ||= await findDeezerAlbumCover(artist, album);
+      found ||= await findDeezerAlbumCover(artist, album, track);
     } else {
       const artistMbid = mbid || (await guessArtistMbid(artist));
       if (artistMbid) {
@@ -78,46 +75,71 @@ async function lookupArt(
   }
 }
 
-export async function friendArt(artist: string, album: string | undefined, mbid?: string) {
+export async function friendArt(query: ArtQuery, requestedWidth = 0) {
+  const { artist, album, mbid, track } = query;
   const id = mbid && MBID_PATTERN.test(mbid) ? mbid.toLowerCase() : null;
-  const localAlbum = album
-    ? id
+  const albumByMbid =
+    album && id
       ? libraryAlbumByMbid.get(id, id, id) || libraryAlbumByMbidNocase.get(id, id, id)
-      : libraryAlbum.get(album, artist)
-    : null;
+      : undefined;
+  const localAlbum = album ? albumByMbid || libraryAlbum.get(album, artist) : null;
   const local = album
     ? localAlbum
     : id
       ? libraryArtistByMbid.get(id) || libraryArtistByMbidNocase.get(id)
       : libraryArtist.get(artist);
   const file = local
-    ? await getLibraryArtwork(album ? "album" : "artist", String(local.id)).catch(() => null)
+    ? await getLibraryArtwork(album ? "album" : "artist", String(local.id), requestedWidth).catch(
+        () => null,
+      )
     : null;
   if (file) return { file };
-  const catalogueId = localAlbum && id ? (localAlbum.groupMbid?.toLowerCase() ?? null) : id;
+  const catalogueId = albumByMbid?.groupMbid?.toLowerCase() || id;
+  const trackKey = album && track ? `\u0000${wrappedKey(track)}` : "";
   const key = id
-    ? `friend:${album ? "album" : "artist"}:${id}`
-    : `friend:${wrappedKey(artist)}\u0000${album ? wrappedKey(album) : ""}`;
+    ? `friend:${album ? "album" : "artist"}:${id}${trackKey}`
+    : `friend:${wrappedKey(artist)}\u0000${album ? wrappedKey(album) : ""}${trackKey}`;
   const cached = dbOps.getImage(key)?.imageUrl;
   if (cached) return { url: cached === NOT_FOUND ? null : cached };
   let lookup = lookups.get(key);
   if (!lookup) {
-    lookup = lookupArt(key, artist, album, catalogueId).finally(() => lookups.delete(key));
+    lookup = lookupArt(key, query, catalogueId).finally(() => lookups.delete(key));
     lookups.set(key, lookup);
   }
   return { url: await lookup };
 }
 
-export const friendArtUrl = (artist: string, album?: string | null, mbid?: string | null) =>
+const friendArtUrl = ({
+  artist,
+  album,
+  mbid,
+  track,
+}: {
+  artist: string;
+  album?: string | null;
+  mbid?: string | null;
+  track?: string;
+}) =>
   `/api/hub-link/friends/art?${new URLSearchParams({
     artist,
     ...(album && { album }),
     ...(mbid && { mbid }),
+    ...(album && track && { track }),
   })}`;
 
-export const withArt = <Track extends { artist: string; album: string | null }>(track: Track) => ({
+export const withArt = <
+  Track extends { title: string; artist: string; album: string | null; albumMbid?: string | null },
+>({
+  albumMbid,
+  ...track
+}: Track) => ({
   ...track,
-  artworkUrl: friendArtUrl(track.artist, track.album),
+  artworkUrl: friendArtUrl({
+    artist: track.artist,
+    album: track.album,
+    mbid: track.album && albumMbid,
+    track: track.title,
+  }),
 });
 
 const ranked = <Entries extends v.ObjectEntries>(entries: Entries) =>
@@ -144,10 +166,10 @@ export const topPlaysWithArt = (top: TopPlays) => ({
   ...top,
   artists: top.artists.map((artist) => ({
     ...artist,
-    artworkUrl: friendArtUrl(artist.name, null, artist.mbid),
+    artworkUrl: friendArtUrl({ artist: artist.name, mbid: artist.mbid }),
   })),
   albums: top.albums.map((album) => ({
     ...album,
-    artworkUrl: friendArtUrl(album.artist, album.title, album.mbid),
+    artworkUrl: friendArtUrl({ artist: album.artist, album: album.title, mbid: album.mbid }),
   })),
 });

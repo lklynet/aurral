@@ -1,0 +1,64 @@
+import { hasPermission } from "../auth.ts";
+import { getTrackJobRequesterId } from "../aurralHistoryService.ts";
+import { flowPlaylistConfig } from "../playlists/flowPlaylistConfig.ts";
+import type { RequestUser } from "../../middleware/requestUser.ts";
+import type { DownloadJob } from "./downloadTracker.ts";
+
+export const LIBRARY_JOB_TYPE = "library";
+
+export const canAccessPlaylistType = (
+  user: RequestUser | undefined,
+  playlistType: string | null | undefined,
+) => {
+  const key = String(playlistType || "").trim();
+  if (!key) return false;
+  const flow = flowPlaylistConfig.getFlow(key);
+  if (flow) {
+    return flowPlaylistConfig.canUserAccessFlow(user, flow);
+  }
+  const staticPlaylist = flowPlaylistConfig.getStaticPlaylist(key);
+  if (staticPlaylist) {
+    return flowPlaylistConfig.canUserAccessStaticPlaylist(user, staticPlaylist);
+  }
+  return false;
+};
+
+export const canAccessJobType = (
+  user: RequestUser | undefined,
+  playlistType: string | null | undefined,
+) => playlistType === LIBRARY_JOB_TYPE || canAccessPlaylistType(user, playlistType);
+
+type RequesterId = string | number | null | undefined;
+
+export const canControlJob = (
+  user: RequestUser,
+  job: DownloadJob,
+  getRequesterId: () => RequesterId = () => getTrackJobRequesterId(job.id),
+) => {
+  const jobType = job.playlistId || job.playlistType;
+  if (user.role === "admin") return canAccessJobType(user, jobType);
+  if (
+    job.playlistType === LIBRARY_JOB_TYPE &&
+    user.id != null &&
+    String(getRequesterId()) === String(user.id)
+  ) {
+    return true;
+  }
+  return (
+    jobType !== LIBRARY_JOB_TYPE &&
+    hasPermission(user, "accessPlaylists") &&
+    canAccessJobType(user, jobType)
+  );
+};
+
+export const jobActionsFor = (
+  user: RequestUser,
+  job: DownloadJob,
+  getRequesterId?: () => RequesterId,
+) => {
+  const canControl = canControlJob(user, job, getRequesterId);
+  return {
+    canControl,
+    canReview: user.role === "admin" || (canControl && hasPermission(user, "accessPlaylists")),
+  };
+};

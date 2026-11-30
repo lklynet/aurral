@@ -1,20 +1,144 @@
 ---
-const { head } = Astro.locals.starlightRoute;
+const { head, id, entry, lastUpdated } = Astro.locals.starlightRoute;
 const pageTitle = head
   .find(({ tag }) => tag === "title")
   ?.content?.replace(/ \| Aurral$/, "");
-const section = [
+const documentTitle =
+  !pageTitle || pageTitle === "Aurral Docs" ? "Aurral Docs" : `${pageTitle} | Aurral Docs`;
+
+const pathname = Astro.url.pathname;
+const isNotFound = id === "404" || pathname === "/404/" || pathname === "/404.html";
+const canonicalUrl = new URL(pathname, "https://docs.aurral.org").toString();
+
+const sectionName = [
   ["/getting-started/", "Getting Started"],
   ["/using/", "Using Aurral"],
-  ["/tools/", "Using Aurral"],
   ["/integrations/", "Integrations"],
   ["/admin/", "Administration"],
-].find(([path]) => Astro.url.pathname.startsWith(path))?.[1];
-const documentTitle = pageTitle && section ? `${pageTitle} - ${section}` : pageTitle;
+  ["/api/", "API"],
+  ["/development/", "Development"],
+].find(([prefix]) => pathname.startsWith(prefix))?.[1];
+
+const structuredData: Record<string, unknown>[] = [];
+
+if (!isNotFound && pathname !== "/") {
+  const breadcrumbItems = [
+    {
+      "@type": "ListItem",
+      position: 1,
+      name: "Aurral Docs",
+      item: "https://docs.aurral.org/",
+    },
+    ...(sectionName
+      ? [
+          {
+            "@type": "ListItem",
+            position: 2,
+            name: sectionName,
+            item: canonicalUrl,
+          },
+          {
+            "@type": "ListItem",
+            position: 3,
+            name: pageTitle ?? entry?.data?.title ?? "Docs",
+            item: canonicalUrl,
+          },
+        ]
+      : [
+          {
+            "@type": "ListItem",
+            position: 2,
+            name: pageTitle ?? entry?.data?.title ?? "Docs",
+            item: canonicalUrl,
+          },
+        ]),
+  ];
+
+  structuredData.push({
+    "@context": "https://schema.org",
+    "@type": "BreadcrumbList",
+    itemListElement: breadcrumbItems,
+  });
+
+  if (id === "using/connect") {
+    structuredData.push({
+      "@context": "https://schema.org",
+      "@type": "SoftwareApplication",
+      name: "Aurral Connect",
+      applicationCategory: "MultimediaApplication",
+      operatingSystem: "Web, Linux, macOS, Windows",
+      url: canonicalUrl,
+      description:
+        entry?.data?.description ??
+        "Optional managed remote access tunnel (*.aurral.dev) for self-hosted Aurral music servers.",
+      provider: {
+        "@type": "Organization",
+        name: "Aurral",
+        url: "https://aurral.org/",
+      },
+      offers: [
+        {
+          "@type": "Offer",
+          name: "Aurral Connect Monthly",
+          price: "5.00",
+          priceCurrency: "USD",
+          availability: "https://schema.org/InStock",
+          url: canonicalUrl,
+          priceSpecification: {
+            "@type": "UnitPriceSpecification",
+            price: "5.00",
+            priceCurrency: "USD",
+            unitText: "MONTH",
+          },
+        },
+        {
+          "@type": "Offer",
+          name: "Aurral Connect Yearly",
+          price: "50.00",
+          priceCurrency: "USD",
+          availability: "https://schema.org/InStock",
+          url: canonicalUrl,
+          priceSpecification: {
+            "@type": "UnitPriceSpecification",
+            price: "50.00",
+            priceCurrency: "USD",
+            unitText: "YEAR",
+          },
+        },
+      ],
+    });
+  } else {
+    structuredData.push({
+      "@context": "https://schema.org",
+      "@type": "TechArticle",
+      headline: pageTitle ?? entry?.data?.title ?? "Aurral Docs",
+      description: entry?.data?.description ?? "",
+      url: canonicalUrl,
+      ...(lastUpdated ? { dateModified: lastUpdated.toISOString() } : {}),
+      author: {
+        "@type": "Person",
+        name: "Lee",
+        alternateName: "lklynet",
+        url: "https://lkly.net",
+        sameAs: ["https://lkly.net", "https://github.com/lklynet", "https://x.com/lklynet"],
+      },
+      publisher: {
+        "@type": "Organization",
+        name: "Aurral",
+        url: "https://aurral.org/",
+      },
+    });
+  }
+}
 ---
 
 {
   head.map(({ tag: Tag, attrs, content }) =>
     Tag === "title" ? <title>{documentTitle}</title> : <Tag {...attrs} set:html={content} />,
   )
+}
+{
+  structuredData.map((schema) => (
+    <script type="application/ld+json" set:html={JSON.stringify(schema)} />
+  ))
 }

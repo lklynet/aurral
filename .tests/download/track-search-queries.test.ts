@@ -1,5 +1,6 @@
 import { test } from "vite-plus/test";
 import assert from "node:assert/strict";
+import { buildDeemixSearchQueries } from "../../backend/services/downloadJobs/deemixSearch.ts";
 import {
   bypassBannedArtistTerm,
   buildAlbumSearchTiers,
@@ -8,6 +9,7 @@ import {
   stripReleaseTypeSuffix,
   stripVersionSuffix,
 } from "../../backend/services/downloadJobs/trackSearchQueries.ts";
+import { isSameCoreAlbum } from "../../backend/services/downloadJobs/deemixSearch.ts";
 
 test("bypassBannedArtistTerm replaces the first character of each artist word", () => {
   assert.equal(bypassBannedArtistTerm("Franz Ferdinand"), "*ranz *erdinand");
@@ -171,6 +173,17 @@ test("an album grab searches for the album and never for a track title", () => {
   assert.ok(queries.every((query) => !query.includes("Paranoid Android")));
 });
 
+test("an album titled only in symbols or emoji is the same album only by those symbols", () => {
+  for (const title of ["+", "=", "×", "÷", "−", "👋"]) {
+    assert.equal(isSameCoreAlbum(title, title), true, title);
+  }
+  assert.equal(isSameCoreAlbum("+ (Deluxe Edition)", "+"), true);
+  assert.equal(isSameCoreAlbum("+", "="), false);
+  assert.equal(isSameCoreAlbum("÷", "Divide"), false);
+  assert.equal(isSameCoreAlbum("", ""), false);
+  assert.equal(isSameCoreAlbum("Play", "play"), true);
+});
+
 const allQueries = (tiers: { queries: string[]; name: string; tier: number }[]) =>
   tiers.flatMap((tier) => tier.queries);
 
@@ -233,4 +246,11 @@ test("a compilation track searches with its own artist, never Various Artists", 
   );
   assert.equal(queries[0], "Blue Swede Hooked on a Feeling");
   assert.ok(queries.every((query) => !/various/i.test(query)));
+
+  const track = { artistName: "Various Artists", trackName: "Hooked on a Feeling" };
+  for (const [aliases, deezer] of [
+    [["Blue Swede"], 'artist:"Blue Swede" track:"Hooked on a Feeling"'],
+    [[], "Hooked on a Feeling"],
+  ] as const)
+    assert.equal(buildDeemixSearchQueries({ ...track, artistAliases: [...aliases] })[0], deezer);
 });

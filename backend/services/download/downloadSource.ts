@@ -62,6 +62,16 @@ export type Upgrade = { currentTier: string | null } | null;
 export class DownloadSourceError extends Error {}
 export class DownloadFailedError extends DownloadSourceError {}
 
+// The source asks for a break until `retryAt`. Trying another result now would
+// only use up more of what it allows.
+export class SourceBusyError extends Error {
+  readonly retryAt: number;
+  constructor(message: string, retryAt: number) {
+    super(message);
+    this.retryAt = retryAt;
+  }
+}
+
 export const NATIVE_SOURCE_IDS = ["deemix", "qbittorrent", "tidarr", "usenet", "ytdlp"] as const;
 
 // Plugins and native sources implement this. Aurral matches, judges, stages,

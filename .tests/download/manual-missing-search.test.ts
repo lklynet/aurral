@@ -181,7 +181,7 @@ test("manual replacement queues the exact candidate without changing the current
     "replacement-test",
   );
   assert.ok(sourceJobId != null);
-  tracker.setDone(sourceJobId, "C:/aurral/current-song.flac", "Current Album");
+  tracker.setDone(sourceJobId, "/aurral/current-song.flac", "Current Album");
   const candidate = {
     raw: { id: "chosen-replacement", title: "Current Song", artist: "An Artist" },
   };
@@ -194,7 +194,7 @@ test("manual replacement queues the exact candidate without changing the current
     true,
   );
   assert.equal(trackedJob(tracker, sourceJobId).status, "done");
-  assert.equal(trackedJob(tracker, sourceJobId).finalPath, "C:/aurral/current-song.flac");
+  assert.equal(trackedJob(tracker, sourceJobId).finalPath, "/aurral/current-song.flac");
 
   const replacement = tracker.findActiveUpgradeJob(trackedJob(tracker, sourceJobId));
   assert.ok(replacement);
@@ -228,7 +228,7 @@ test("failed manual replacement handoff leaves the current track intact", () => 
     "replacement-test",
   );
   assert.ok(sourceJobId != null);
-  tracker.setDone(sourceJobId, "C:/aurral/current-song.flac", "Current Album");
+  tracker.setDone(sourceJobId, "/aurral/current-song.flac", "Current Album");
 
   assert.equal(
     tracker.enqueueManualReplacementSelection(sourceJobId, {
@@ -240,7 +240,7 @@ test("failed manual replacement handoff leaves the current track intact", () => 
   const sourceJob = tracker.getJob(sourceJobId);
   assert.ok(sourceJob != null);
   assert.equal(sourceJob.status, "done");
-  assert.equal(sourceJob.finalPath, "C:/aurral/current-song.flac");
+  assert.equal(sourceJob.finalPath, "/aurral/current-song.flac");
   assert.equal(tracker.findActiveUpgradeJob(sourceJob), null);
 });
 
@@ -364,14 +364,14 @@ test("manual Usenet releases choose the requested file without rejecting the sel
     [
       "01 Other Song.mp3",
       audioMetadata({
-        common: { title: "Other Song", track: { no: 1, of: null } },
+        common: { title: "Other Song", trackNumber: 1 },
         format: { container: "MPEG", lossless: false, bitrate: 128000, duration: 180 },
       }),
     ],
     [
       "02 Expected Song.mp3",
       audioMetadata({
-        common: { title: "Expected Song", track: { no: 2, of: null } },
+        common: { title: "Expected Song", trackNumber: 2 },
         format: { container: "MPEG", lossless: false, bitrate: 128000, duration: 200 },
       }),
     ],
@@ -395,14 +395,14 @@ test("manual Usenet file selection prefers title evidence over a coincidental tr
     [
       "02 Unrelated Song.mp3",
       audioMetadata({
-        common: { title: "Unrelated Song", track: { no: 2, of: null } },
+        common: { title: "Unrelated Song", trackNumber: 2 },
         format: { container: "MPEG", lossless: false, bitrate: 128000, duration: 180 },
       }),
     ],
     [
       "Expected Song.mp3",
       audioMetadata({
-        common: { title: "Expected Song", track: { no: 7, of: null } },
+        common: { title: "Expected Song", trackNumber: 7 },
         format: { container: "MPEG", lossless: false, bitrate: 128000, duration: 200 },
       }),
     ],
@@ -427,14 +427,14 @@ test("manual Usenet release fails when none of its files match the requested tit
     [
       "02 Unrelated Song.mp3",
       audioMetadata({
-        common: { title: "Unrelated Song", track: { no: 2, of: null } },
+        common: { title: "Unrelated Song", trackNumber: 2 },
         format: { container: "MPEG", lossless: false, bitrate: 128000, duration: 180 },
       }),
     ],
     [
       "07 Another Track.mp3",
       audioMetadata({
-        common: { title: "Another Track", track: { no: 7, of: null } },
+        common: { title: "Another Track", trackNumber: 7 },
         format: { container: "MPEG", lossless: false, bitrate: 128000, duration: 200 },
       }),
     ],

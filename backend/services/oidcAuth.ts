@@ -1,6 +1,9 @@
 import { createHash, timingSafeEqual } from "node:crypto";
-import * as client from "openid-client";
+import type * as OpenIdClient from "openid-client";
 import type { IDToken, UserInfoResponse } from "openid-client";
+
+let openidClientReady: Promise<typeof OpenIdClient> | undefined;
+const loadOpenIdClient = () => (openidClientReady ??= import("openid-client"));
 import { db } from "../config/db-sqlite.ts";
 import { createSession } from "../config/session-helpers.ts";
 import { createSystemProvisionedUser, toResolvedUser, parseCsv, pruneExpired } from "./auth.ts";
@@ -10,8 +13,8 @@ const STATE_TTL_MS = 10 * 60 * 1000;
 const EXCHANGE_TTL_MS = 60 * 1000;
 const OIDC_TRANSACTION_COOKIE = "aurral_oidc_transaction";
 export const OIDC_APP_REDIRECTS = ["aurralpocket://sso"] as const;
-type DiscoveryConfig = Awaited<ReturnType<typeof client.discovery>>;
-type OidcTokens = Awaited<ReturnType<typeof client.authorizationCodeGrant>>;
+type DiscoveryConfig = Awaited<ReturnType<typeof OpenIdClient.discovery>>;
+type OidcTokens = Awaited<ReturnType<typeof OpenIdClient.authorizationCodeGrant>>;
 type OidcClaims = Partial<IDToken & UserInfoResponse>;
 
 const pendingLogins = new Map<
@@ -88,16 +91,20 @@ export function isOidcEnabled() {
   return !!getRequiredConfig();
 }
 
+export const isOidcOnly = () => process.env.OIDC_ONLY === "true" && isOidcEnabled();
+
 export function getOidcBootstrapInfo() {
   if (!isOidcEnabled()) {
     return {
       oidcEnabled: false,
       oidcLogoutUrl: null,
+      oidcOnly: false,
     };
   }
   return {
     oidcEnabled: true,
     oidcLogoutUrl: process.env.OIDC_LOGOUT_URL || null,
+    oidcOnly: isOidcOnly(),
   };
 }
 
@@ -125,7 +132,11 @@ function getTokenEndpointAuthMethod() {
   return method || "client_secret_basic";
 }
 
-function buildClientAuthentication(method: string, clientSecret: string) {
+function buildClientAuthentication(
+  client: typeof OpenIdClient,
+  method: string,
+  clientSecret: string,
+) {
   switch (method) {
     case "client_secret_post":
       return client.ClientSecretPost(clientSecret);
@@ -199,6 +210,7 @@ async function fetchEffectiveClaims(oidc: DiscoveryConfig, tokens: OidcTokens, c
   if (!claims.sub || !tokens.access_token) return claims;
 
   try {
+    const client = await loadOpenIdClient();
     const userInfo = await client.fetchUserInfo(oidc, tokens.access_token, claims.sub);
     const effectiveClaims = { ...claims, ...userInfo };
     const groupsClaim = getGroupsClaim();
@@ -232,10 +244,11 @@ async function getDiscoveryConfig() {
   const authMethod = getTokenEndpointAuthMethod();
   const key = `${config.issuer}|${config.clientId}|${config.clientSecret}|${config.redirectUri}|${authMethod}`;
   if (discoveryConfig && discoveryKey === key) return { config, oidc: discoveryConfig };
+  const client = await loadOpenIdClient();
   const issuerUrl = new URL(config.issuer);
   const discoveryOptions =
     issuerUrl.protocol === "http:" ? { execute: [client.allowInsecureRequests] } : undefined;
-  const clientAuthentication = buildClientAuthentication(authMethod, config.clientSecret);
+  const clientAuthentication = buildClientAuthentication(client, authMethod, config.clientSecret);
   try {
     discoveryConfig = await client.discovery(
       issuerUrl,
@@ -337,6 +350,7 @@ export async function startOidcLogin({
 } = {}) {
   if (!isOidcEnabled()) return null;
 
+  const client = await loadOpenIdClient();
   const { config, oidc } = await getDiscoveryConfig();
   const codeVerifier = client.randomPKCECodeVerifier();
   const codeChallenge = await client.calculatePKCECodeChallenge(codeVerifier);
@@ -426,6 +440,7 @@ export async function handleOidcCallback(
     throw Object.assign(new Error("OIDC login session expired"), { status: 400 });
   }
 
+  const client = await loadOpenIdClient();
   const { config, oidc } = await getDiscoveryConfig();
   const tokens = await client.authorizationCodeGrant(oidc, buildCallbackUrl(query), {
     pkceCodeVerifier: pending.codeVerifier,

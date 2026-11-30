@@ -147,10 +147,12 @@ export function SettingsPane({
 export function SettingsPage({
   title,
   back,
+  actions,
   children,
 }: {
   title: ReactNode;
   back?: string;
+  actions?: ReactNode;
   children: ReactNode;
 }) {
   const saving = useContext(SettingsSavingContext);
@@ -163,6 +165,7 @@ export function SettingsPage({
       onBack={route.back}
       closeLabel="Close settings"
       onClose={route.close}
+      actions={actions}
       status={
         saving ? (
           <>
@@ -180,11 +183,13 @@ export function SettingsGroup({
   title,
   note,
   actions,
+  bare = false,
   children,
 }: {
   title?: ReactNode;
   note?: ReactNode;
   actions?: ReactNode;
+  bare?: boolean;
   children: ReactNode;
 }) {
   const headingId = useId();
@@ -208,10 +213,14 @@ export function SettingsGroup({
           {actions ? <div className="settings-group__actions">{actions}</div> : null}
         </div>
       ) : null}
-      <div className="settings-card">
-        {note ? <p className="settings-group__note">{note}</p> : null}
-        {children}
-      </div>
+      {bare ? (
+        children
+      ) : (
+        <div className="settings-card">
+          {note ? <p className="settings-group__note">{note}</p> : null}
+          {children}
+        </div>
+      )}
     </section>
   );
 }

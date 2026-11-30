@@ -1,5 +1,6 @@
 import { Hono } from "hono";
 import { staticPlaylistJobs } from "../../../services/playlists/playlistJobs.ts";
+import { playlistOperationQueue } from "../../../services/playlists/playlistOperationQueue.ts";
 import * as v from "valibot";
 import path from "path";
 import {
@@ -8,7 +9,6 @@ import {
   jobStatusSchema,
 } from "../../../services/downloadJobs/downloadTracker.ts";
 import { activityCauseKey } from "../../../../lib/activity.ts";
-import { downloadWorker } from "../../../services/downloadJobs/downloadWorker.ts";
 import { flowPlaylistConfig } from "../../../services/playlists/flowPlaylistConfig.ts";
 import { orderJobsByPlaylistTracks } from "../../../services/playlists/playlistTracks.ts";
 import { trackAdders } from "../../../services/playlists/playlistMembers.ts";
@@ -27,25 +27,20 @@ import {
   cancelTrackDownloads,
   retryTrackDownload,
 } from "../../../services/albumJobs.ts";
-import { getTrackJobRequesterId } from "../../../services/aurralHistoryService.ts";
 import {
   LIBRARY_JOB_TYPE,
-  canAccessJobThroughPlaylist,
   canAccessJobType,
   canAccessPlaylistType,
-  filterJobsForUser,
-  requirePlaylistAccess,
-} from "./utils.ts";
+  canControlJob,
+} from "../../../services/downloadJobs/jobAccess.ts";
+import { canAccessJobThroughPlaylist, filterJobsForUser, requirePlaylistAccess } from "./utils.ts";
 import {
   approveBlockedJob,
   denyBlockedJob,
 } from "../../../services/downloadJobs/blockedJobReview.ts";
 import { invalidateRequestsCache } from "../../requests.ts";
 import { getLibraryMediaFile } from "../../../services/libraryMediaStore.ts";
-import {
-  queueQualityUpgrade,
-  runQualityUpgradeCheck,
-} from "../../../services/qualityProfileService.ts";
+import { queueQualityUpgrade } from "../../../services/qualityProfileService.ts";
 import {
   decorateJobQuality,
   getQualityProfile,
@@ -71,6 +66,7 @@ import {
 } from "../../../services/customArtworkService.ts";
 import { releaseGroupCoverImageUrl } from "../../../services/releaseGroupCoverService.ts";
 import { asAppError } from "../../../../lib/errors.ts";
+import { enqueueSystemTask } from "../../../services/jobs/systemTasks.ts";
 import { validate } from "../../../middleware/validate.ts";
 import { isErrorStatus } from "../../shared/errorStatus.ts";
 import type { Context } from "hono";
@@ -183,18 +179,11 @@ const reviewBlockedJob = async <E extends AppEnv>(
   }
 };
 
-const canControlJob = (user: RequestUser, job: DownloadJob) =>
-  hasPermission(user, "accessPlaylists")
-    ? canAccessJobType(user, job.playlistId || job.playlistType)
-    : job.playlistType === LIBRARY_JOB_TYPE &&
-      user.id != null &&
-      String(getTrackJobRequesterId(job.id)) === String(user.id);
-
 const getControllableJob = <E extends AppEnv>(c: Context<E>, user: RequestUser, jobId: string) => {
   const job = downloadTracker.getJob(jobId);
   if (!job) return { failure: c.json({ error: "Track not found" }, 404) };
   if (!canControlJob(user, job)) {
-    return hasPermission(user, "accessPlaylists")
+    return job.playlistType !== LIBRARY_JOB_TYPE && hasPermission(user, "accessPlaylists")
       ? { failure: c.json({ error: "Track not found" }, 404) }
       : { failure: c.json({ error: "Forbidden" }, 403) };
   }
@@ -422,11 +411,14 @@ export default new Hono<AppEnv>()
   )
   .post("/research-missing", requirePlaylistAccess, async (c) => {
     try {
-      let requeued = 0;
-      for (const playlistId of [LIBRARY_JOB_TYPE, ...getAccessiblePlaylistIds(c.var.user)]) {
-        requeued += await downloadWorker.researchMissingTracks(playlistId);
-      }
-      return c.json({ success: true, requeued }, 200);
+      const result = await playlistOperationQueue.enqueuePayload(
+        {
+          kind: "research-missing",
+          playlistIds: [LIBRARY_JOB_TYPE, ...getAccessiblePlaylistIds(c.var.user)],
+        },
+        { dedupeKey: `research-missing:${getActorId(c.var.user)}` },
+      );
+      return c.json({ success: true, queued: true, operationId: result.operationId }, 202);
     } catch (error) {
       return c.json(
         { error: "Failed to re-search missing tracks", message: asAppError(error)?.message },
@@ -435,15 +427,16 @@ export default new Hono<AppEnv>()
     }
   })
   .post("/quality-upgrades", requirePlaylistAccess, async (c) => {
-    const playlistIds = getAccessiblePlaylistIds(c.var.user);
-    const checkedIds = [LIBRARY_JOB_TYPE, ...playlistIds];
-    const queued = isDownloadOwnerProcess()
-      ? await runQualityUpgradeCheck({ force: true, playlistIds: checkedIds, limit: 500 })
-      : await requestDownloadOwner("runQualityUpgradeChecks", [checkedIds, 500], {
-          timeoutMs: 30 * 60 * 1000,
-        });
-    if (queued > 0) invalidateRequestsCache();
-    return c.json({ success: true, queued, playlistCount: playlistIds.length }, 200);
+    const operationId = enqueueSystemTask(
+      {
+        kind: "quality-upgrade-check",
+        force: true,
+        playlistIds: [LIBRARY_JOB_TYPE, ...getAccessiblePlaylistIds(c.var.user)],
+        limit: null,
+      },
+      { dedupeKey: `quality-upgrades:${getActorId(c.var.user)}` },
+    );
+    return c.json({ success: true, operationId }, 202);
   })
   .post("/quality-upgrades/:playlistId/:jobId", requirePlaylistAccess, async (c) => {
     const playlistId = c.req.param("playlistId");
@@ -475,12 +468,22 @@ export default new Hono<AppEnv>()
     invalidateRequestsCache();
     return c.json({ success: true, queued: 1, jobId }, 200);
   })
-  .post("/jobs/:jobId/approve", requirePlaylistAccess, (c) =>
-    reviewBlockedJob(c, "approveBlockedJob", c.req.param("jobId")),
-  )
-  .post("/jobs/:jobId/deny", requirePlaylistAccess, (c) =>
-    reviewBlockedJob(c, "denyBlockedJob", c.req.param("jobId")),
-  )
+  .post("/jobs/:jobId/approve", requirePlaylistAccess, (c) => {
+    const jobId = c.req.param("jobId");
+    if (c.var.user.role !== "admin") {
+      const access = getControllableJob(c, c.var.user, jobId);
+      if (access.failure) return access.failure;
+    }
+    return reviewBlockedJob(c, "approveBlockedJob", jobId);
+  })
+  .post("/jobs/:jobId/deny", requirePlaylistAccess, (c) => {
+    const jobId = c.req.param("jobId");
+    if (c.var.user.role !== "admin") {
+      const access = getControllableJob(c, c.var.user, jobId);
+      if (access.failure) return access.failure;
+    }
+    return reviewBlockedJob(c, "denyBlockedJob", jobId);
+  })
   .post(
     "/jobs/cancel",
     requireAuth,
@@ -489,12 +492,10 @@ export default new Hono<AppEnv>()
       const user = c.var.user;
       const { cause } = c.req.valid("query");
       const jobIds = downloadTracker
-        .getAll()
+        .getByStatus(...ACTIVE_JOB_STATUSES)
         .filter(
           (job) =>
-            ACTIVE_JOB_STATUSES.has(job.status) &&
-            canControlJob(user, job) &&
-            (!cause || activityCauseKey(downloadCause(job)) === cause),
+            canControlJob(user, job) && (!cause || activityCauseKey(downloadCause(job)) === cause),
         )
         .map((job) => job.id);
       try {

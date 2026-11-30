@@ -110,7 +110,7 @@ The Subsonic API at `/rest` uses Aurral user accounts, not API keys. It supports
 Token authentication needs a password that Aurral stored for Subsonic. When it fails, Aurral returns error `41`, `Token authentication failed`, with a link to this section. To fix it:
 
 1. Turn on password authentication in the client. In Music Assistant, turn on legacy authentication. In Feishin, set `LEGACY_AUTHENTICATION=true`.
-2. Or make sure that the account has a local password. An account created before Aurral stored Subsonic credentials needs one Aurral sign-in. An account created by OIDC or a reverse proxy needs an admin to set a password.
+2. Or make sure that the account has a local password. An account created before Aurral stored Subsonic credentials needs one Aurral sign-in. An account created by OIDC or a reverse proxy needs a password, which the user can set in **Settings > Profile** or an admin can set in **Settings > Users**.
 
 A wrong username or password returns error `40`.
 

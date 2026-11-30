@@ -95,8 +95,7 @@ test(
       });
       return child;
     }
-    const metadata = launch("release-metadata");
-    const downloads = launch("downloads");
+    const worker = launch("worker");
     const waitFinished = (id: number) =>
       new Promise<void>((resolve) => {
         finished.set(id, resolve);
@@ -107,12 +106,12 @@ test(
         kind: "release-metadata-refresh",
       });
       const metadataDone = waitFinished(metadataId);
-      metadata.send({ type: "queue-wake" });
+      worker.send({ type: "queue-wake" });
       await requestStarted;
       assert.equal(releaseMetadataQueue.getJob(metadataId)?.state, "running");
       const taskId = insertJob(db, systemTaskQueue.name, { kind: "library-index-refresh" });
       const taskDone = waitFinished(taskId);
-      downloads.send({ type: "queue-wake" });
+      worker.send({ type: "queue-wake" });
       await taskDone;
       assert.equal(systemTaskQueue.getJob(taskId)?.state, "done");
       assert.equal(releaseMetadataQueue.getJob(metadataId)?.state, "running");

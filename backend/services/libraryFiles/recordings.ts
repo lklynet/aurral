@@ -1,4 +1,5 @@
-import { parseFile, type IAudioMetadata } from "music-metadata";
+import type { IAudioMetadata } from "music-metadata";
+import { parseFile } from "../musicMetadata.ts";
 
 export const SAME_LENGTH_MS = 3000;
 
@@ -16,7 +17,7 @@ export async function readRecording(filePath: string, metadata: IAudioMetadata |
       durationMs: seconds > 0 ? Math.round(seconds * 1000) : null,
       lossless: parsed.format?.lossless === true,
       bitrate: Number(parsed.format?.bitrate) || 0,
-      trackNumber: Number(parsed.common?.track?.no) || null,
+      trackNumber: Number(parsed.common?.trackNumber) || null,
     };
   } catch {
     return { durationMs: null, lossless: false, bitrate: 0, trackNumber: null };

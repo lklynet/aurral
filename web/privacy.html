@@ -3,26 +3,37 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="theme-color" content="#000000" />
     <title>Privacy · Aurral</title>
+    <meta
+      name="description"
+      content="How aurral.org handles optional accounts, Aurral Connect relays, share links, and update checks."
+    />
+    <link rel="canonical" href="https://aurral.org/privacy" />
     <link rel="icon" type="image/svg+xml" href="favicon.svg" />
     <link rel="stylesheet" href="legal.css" />
   </head>
   <body>
     <main>
-      <a class="top" href="/">aurral</a>
+      <a class="top" href="/"><img src="favicon.svg" width="27" height="20" alt="" />Aurral</a>
       <h1>Privacy</h1>
-      <p class="muted">Updated November 16, 2026</p>
+      <p class="muted">Updated November 28, 2026</p>
 
       <p>
         Aurral runs on your own server, and your Library, listening history, and settings stay
-        there. This page covers aurral.org, which the Aurral maintainers run. Aurral works fully
-        without it.
+        there. This page covers aurral.org, operated by
+        <a href="/about">Lee</a> (<code>lklynet</code>, Florida, USA). Aurral works fully without
+        it.
       </p>
 
       <h2>Accounts</h2>
       <p>An aurral.org account is optional. If you make one, we keep:</p>
       <ul>
-        <li>Your account ID from GitHub or Discord. Not your name, email, avatar, or tokens.</li>
+        <li>
+          If you sign in with email: your email address (sent through Cloudflare Email Service for
+          one-time sign-in links). If you sign in with GitHub or Discord: only your provider account
+          ID, never your name, email, avatar, or tokens.
+        </li>
         <li>The handle you pick, shown on playlists you publish.</li>
         <li>Sign-in sessions, without your IP address or browser.</li>
         <li>
@@ -48,7 +59,26 @@
         When you link an Aurral user to your account, we keep that user's name and a random ID for
         the server, and show the name on your account page. Linking gives aurral.org no access to
         your server. Whoever runs that server can act as you through the link, so only link servers
-        you trust. Unlink anytime from your account page or from Aurral.
+        you trust. Unlink anytime from <a href="/account">your account page</a> or from Aurral.
+      </p>
+
+      <h2>Aurral Connect</h2>
+      <p>
+        If you enable Aurral Connect, aurral.org stores your chosen <code>*.aurral.dev</code>
+        address, server name, local network hints (if published), online status, and your Connect
+        subscription state.
+      </p>
+      <p>
+        Payments, taxes, and invoices are handled by <a href="https://polar.sh">Polar</a> as our
+        Merchant of Record. aurral.org only stores your Polar customer and subscription IDs and
+        billing status, never your payment card details.
+      </p>
+      <p>
+        Traffic for <code>*.aurral.dev</code> passes through our stateless relay hosted on OVHcloud
+        to connect your clients to your server. The relay holds no database and does not log request
+        payloads, sign-in tokens, or audio streams. Disabling Connect or deleting your account stops
+        new tunnel connections right away. Released <code>*.aurral.dev</code> addresses stay
+        reserved for 90 days so nobody else can claim your old address.
       </p>
 
       <h2>Share links</h2>
@@ -72,7 +102,8 @@
 
       <h2>Contact</h2>
       <p>
-        Questions or requests go to
+        Email <a href="mailto:support@aurral.org">support@aurral.org</a> for privacy or account
+        requests, or open a thread on
         <a href="https://github.com/lklynet/aurral/issues">GitHub issues</a>. If this policy
         changes, we'll update this page and its date.
       </p>

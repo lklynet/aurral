@@ -1,13 +1,18 @@
 import { requireFixture } from "./fixtures.ts";
+import { localDownloadWorker } from "../download/fixtures.ts";
 import { test, beforeEach, afterAll, vi } from "vite-plus/test";
 import assert from "node:assert/strict";
 import fs from "node:fs/promises";
 import path from "node:path";
+import { randomUUID } from "node:crypto";
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 import type { DownloadJob } from "../../backend/services/downloadJobs/downloadTracker.ts";
+import { signedInAs } from "../helpers/honoApp.ts";
+import { serveGroups } from "../helpers/releaseFixture.ts";
 import { testUser } from "../helpers/userFixtures.ts";
 import { VARIOUS_ARTISTS_MBID } from "../../lib/artistCredit.ts";
+import { parseM3u } from "../../lib/m3u.ts";
 import {
   setupIsolatedBackend,
   cleanupIsolatedState,
@@ -17,7 +22,7 @@ import {
 const [
   state,
   { db },
-  { dbOps },
+  { dbOps, userOps },
   config,
   { downloadTracker },
   { playlistManager },
@@ -25,9 +30,18 @@ const [
   { downloadWorker },
   { scanMusicRoot },
   { getLibrary },
-  { keepInLibrary, releaseLibraryJobs },
+  { keepInLibrary, linkTracksToLibrary, releaseLibraryJobs },
   subsonic,
   { requestLibraryTrack },
+  { normalizePlaylistTrack },
+  { api },
+  { playlistOperationQueue },
+  { addStaticPlaylistMember },
+  { addDiscoveryFeedback },
+  { libraryManager },
+  { enrichStaticPlaylistMbids },
+  { reuseTrackForPlaylist },
+  { scanConfiguredLibrary },
 ] = await setupIsolatedBackend(
   "playlist-library",
   () => import("../../backend/config/db-sqlite.ts"),
@@ -42,6 +56,15 @@ const [
   () => import("../../backend/services/playlists/playlistLibrary.ts"),
   () => import("../../backend/services/subsonicLibraryService.ts"),
   () => import("../../backend/services/libraryTrackRequests.ts"),
+  () => import("../../backend/services/playlists/playlistTracks.ts"),
+  () => import("../../backend/routes/api.ts"),
+  () => import("../../backend/services/playlists/playlistOperationQueue.ts"),
+  () => import("../../backend/services/playlists/playlistMembers.ts"),
+  () => import("../../backend/services/discovery/feedback.ts"),
+  () => import("../../backend/services/libraryManager.ts"),
+  () => import("../../backend/services/playlistMbidEnrichmentService.ts"),
+  () => import("../../backend/services/downloadJobs/fileReuse.ts"),
+  () => import("../../backend/services/libraryIndexService.ts"),
 );
 beforeEach(() => {
   resetDatabase(db);
@@ -122,8 +145,13 @@ async function assertStillInLibrary(file: string) {
 }
 
 async function createPlaylist(
-  tracks: (Track | (Omit<Track, "albumName"> & { path: string }))[],
-  extra: { name?: string; importSource?: typeof synced; downloadMissing?: boolean } = {},
+  tracks: (Omit<Track, "albumName"> & ({ albumName: string | null } | { path: string }))[],
+  extra: {
+    name?: string;
+    playlistId?: string;
+    importSource?: typeof synced;
+    downloadMissing?: boolean;
+  } = {},
 ) {
   const result = await operations.processPlaylistOperation({
     kind: "static-playlist-create",
@@ -214,6 +242,15 @@ test("a playlist that skips downloads reuses Library files and saves the rest", 
   assert.equal(jobFor(reused).finalPath, libraryFile);
   assert.equal(jobFor(missing).status, "saved");
 
+  const flowJobId = downloadTracker.addJob(missing, "flow");
+  for (const status of ["done", "failed"]) {
+    const id = downloadTracker.addJob(missing, "library");
+    db.prepare(
+      "UPDATE download_jobs SET status = ?, final_path = '/gone.flac', created_at = 0 WHERE id = ?",
+    ).run(status, id);
+  }
+  db.prepare("UPDATE download_jobs SET created_at = 0 WHERE id = ?").run(flowJobId);
+
   await requestLibraryTrack(missing);
 
   assert.equal(jobFor(missing).status, "pending");
@@ -265,6 +302,85 @@ test("a playlist edit that cannot be saved leaves no new downloads behind", asyn
   assert.equal(downloadTracker.getAll().length, before);
 });
 
+test("an import queues its downloads only once its playlist is saved, and a retry reuses what a dead attempt left", async () => {
+  const tracks = ["One", "Two"].map((trackName) => ({
+    artistName: "Band",
+    albumName: "Record",
+    trackName,
+  }));
+  await linkTracksToLibrary(
+    tracks.map((track) => requireFixture(normalizePlaylistTrack(track))),
+    { startedByPlaylist: "retried-import" },
+  );
+  const staged = new Map(downloadTracker.getAll().map((job) => [job.trackName, job.id]));
+  const save = config.flowPlaylistConfig.createStaticPlaylist.bind(config.flowPlaylistConfig);
+  let queuedBeforeSave: number | null = null;
+  vi.spyOn(config.flowPlaylistConfig, "createStaticPlaylist").mockImplementation((input) => {
+    queuedBeforeSave = downloadTracker.getByStatus("pending").length;
+    return save(input);
+  });
+
+  const { jobFor } = await createPlaylist(tracks, { playlistId: "retried-import" });
+
+  assert.equal(queuedBeforeSave, 0);
+  assert.deepEqual(
+    tracks.map((track) => [jobFor(track).id, jobFor(track).status]),
+    tracks.map((track) => [staged.get(track.trackName), "pending"]),
+  );
+});
+
+test("a playlist save that dies while queueing its downloads keeps neither the save nor new jobs", async () => {
+  const failNextQueue = () =>
+    vi.spyOn(downloadTracker, "setPending").mockImplementationOnce(() => {
+      throw new Error("database is locked");
+    });
+  const track = (trackName: string) => ({ artistName: "Band", albumName: "Record", trackName });
+
+  const setPending = downloadTracker.setPending.bind(downloadTracker);
+  vi.spyOn(downloadTracker, "setPending")
+    .mockImplementationOnce(setPending)
+    .mockImplementationOnce(() => {
+      throw new Error("database is locked");
+    });
+  await assert.rejects(
+    createPlaylist([track("One"), track("Two")], { playlistId: "half-queued" }),
+    /locked/,
+  );
+  assert.equal(config.flowPlaylistConfig.getStaticPlaylist("half-queued"), null);
+  assert.deepEqual(downloadTracker.getAll(), []);
+
+  const { playlist } = await createPlaylist([track("One")]);
+  failNextQueue();
+  await assert.rejects(
+    operations.processPlaylistOperation({
+      kind: "static-playlist-append-tracks",
+      playlistId: playlist.id,
+      tracks: [track("Two")],
+    }),
+    /locked/,
+  );
+  assert.equal(config.flowPlaylistConfig.getStaticPlaylist(playlist.id)?.tracks.length, 1);
+  assert.equal(downloadTracker.getAll().length, 1);
+});
+
+test("an import that fails while linking its tracks leaves no new downloads behind", async () => {
+  const addJob = downloadTracker.addJob.bind(downloadTracker);
+  vi.spyOn(downloadTracker, "addJob")
+    .mockImplementationOnce(addJob)
+    .mockImplementationOnce(() => {
+      throw new Error("database is locked");
+    });
+
+  await assert.rejects(
+    createPlaylist(
+      ["One", "Two"].map((trackName) => ({ artistName: "Band", albumName: "Record", trackName })),
+    ),
+    /database is locked/,
+  );
+
+  assert.deepEqual(downloadTracker.getAll(), []);
+});
+
 test("an imported track links the Library file at its path even when its names differ", async () => {
   const libraryFile = await addLibraryFile({
     artistName: "N.E.R.D",
@@ -281,7 +397,520 @@ test("an imported track links the Library file at its path even when its names d
   assert.equal(job.artistName, "N.E.R.D");
   assert.equal(job.albumName, "Fly or Die");
   assert.equal(job.qualityTier, "flac-standard");
+
+  const [newestLibraryJob] = ["library", "flow"].map((playlistType) => {
+    const id = downloadTracker.addJob(
+      { artistName: "N.E.R.D", trackName: "Thrasher" },
+      playlistType,
+    );
+    downloadTracker.setDone(id!, libraryFile, "Fly or Die");
+    return id;
+  });
+  const again = await createPlaylist([
+    { artistName: "N.E.R.D.", trackName: "Thrasher", path: libraryFile },
+  ]);
+  assert.equal(again.jobFor({ trackName: "Thrasher" }).id, newestLibraryJob);
 });
+
+const studioId = "11111111-1111-4111-8111-111111111111";
+const otherId = "22222222-2222-4222-8222-222222222222";
+const recordingTag = (id: string) => ({ MUSICBRAINZ_TRACKID: id });
+const hill = {
+  artistName: "Kate Bush",
+  albumName: "Hounds of Love",
+  trackName: "Running Up That Hill (A Deal With God)",
+};
+const cloudbusting = { ...hill, trackName: "Cloudbusting" };
+const blueChristmas = {
+  artistName: "Megan Moroney",
+  albumName: "Blue Christmas ...duh",
+  trackName: "Blue Christmas",
+};
+const getLucky = { artistName: "Daft Punk", albumName: "Hits", trackName: "Get Lucky" };
+const onAnotherAlbum = { albumName: "Music of the Millennium II" };
+const navidromeExport = (folder: string) =>
+  requireFixture(
+    parseM3u(
+      `#EXTM3U\n#PLAYLIST:Mix\n#EXTINF:301,${hill.artistName} - ${hill.trackName}\n/music/${folder}/01 - Song.flac\n`,
+    ).tracks[0],
+  );
+
+type ListedTrack = Track & {
+  trackMbid?: string;
+  albumMbid?: string;
+  durationMs?: number | null;
+};
+const copies: {
+  name: string;
+  copy: LibraryFile & { lengthMs?: number; secondaryTypes?: string[]; fileName?: string };
+  entry: Omit<ListedTrack, "albumName"> & { albumName: string | null };
+  links: boolean;
+}[] = [
+  {
+    name: "on another album",
+    copy: { ...hill, lengthMs: 301_000 },
+    entry: { ...hill, ...onAnotherAlbum, durationMs: 293_000 },
+    links: true,
+  },
+  {
+    name: "on another album with the same recording",
+    copy: { ...hill, trackName: "Running Up That Hill", tags: recordingTag(studioId) },
+    entry: { ...hill, ...onAnotherAlbum, trackMbid: studioId },
+    links: true,
+  },
+  {
+    name: "without the IDs the playlist has",
+    copy: hill,
+    entry: { ...hill, trackMbid: studioId, albumMbid: otherId },
+    links: true,
+  },
+  {
+    name: "on the artist's best-of",
+    copy: { ...blueChristmas, albumName: "Best Of" },
+    entry: blueChristmas,
+    links: true,
+  },
+  {
+    name: "on a compilation",
+    copy: { ...blueChristmas, albumName: "Country Christmas", albumArtist: "Various Artists" },
+    entry: blueChristmas,
+    links: true,
+  },
+  {
+    name: "on the compilation the playlist names",
+    copy: { ...blueChristmas, albumName: "Country Christmas", albumArtist: "Various Artists" },
+    entry: { ...blueChristmas, albumName: "Country Christmas" },
+    links: true,
+  },
+  {
+    name: "credited with a featured artist",
+    copy: { ...getLucky, artistName: "Daft Punk feat. Pharrell", albumArtist: "Daft Punk" },
+    entry: { ...getLucky, albumName: "Summer Songs" },
+    links: true,
+  },
+  {
+    name: "a Navidrome export names by its year folder",
+    copy: { ...hill, lengthMs: 301_200 },
+    entry: navidromeExport("Kate Bush/1985 - Hounds of Love"),
+    links: true,
+  },
+  {
+    name: "a Navidrome export names by its disc folder",
+    copy: { ...hill, lengthMs: 301_200 },
+    entry: navidromeExport("Kate Bush/Hounds of Love/CD1"),
+    links: true,
+  },
+  {
+    name: "titled as live",
+    copy: { ...cloudbusting, trackName: "Cloudbusting (Live)" },
+    entry: { ...cloudbusting, ...onAnotherAlbum },
+    links: false,
+  },
+  {
+    name: "named as live only by its file",
+    copy: { ...cloudbusting, fileName: "01 - Cloudbusting (Live).flac" },
+    entry: { ...cloudbusting, ...onAnotherAlbum },
+    links: false,
+  },
+  {
+    name: "in a live album's folder",
+    copy: { ...cloudbusting, fileName: "../Live at Wembley/01 - Cloudbusting.flac" },
+    entry: { ...cloudbusting, ...onAnotherAlbum },
+    links: false,
+  },
+  {
+    name: "whose file names the same version",
+    copy: { ...cloudbusting, fileName: "01 - Cloudbusting (2018 Remaster).flac" },
+    entry: { ...cloudbusting, ...onAnotherAlbum },
+    links: true,
+  },
+  {
+    name: "titled as a remix",
+    copy: { ...hill, trackName: "Running Up That Hill (2012 Remix)" },
+    entry: { ...hill, ...onAnotherAlbum },
+    links: false,
+  },
+  {
+    name: "on an album named as live",
+    copy: { ...hill, albumName: "Live at Hammersmith" },
+    entry: hill,
+    links: false,
+  },
+  {
+    name: "on an album MusicBrainz calls live",
+    copy: { ...hill, albumName: "Before the Dawn", secondaryTypes: ["Live"] },
+    entry: hill,
+    links: false,
+  },
+  {
+    name: "from the studio when the playlist wants it live",
+    copy: hill,
+    entry: { ...hill, albumName: "Live at Hammersmith" },
+    links: false,
+  },
+  {
+    name: "of another length",
+    copy: { ...hill, albumName: "Before the Dawn", lengthMs: 336_000 },
+    entry: { ...hill, durationMs: 301_000 },
+    links: false,
+  },
+  {
+    name: "of another recording",
+    copy: { ...hill, tags: recordingTag(studioId) },
+    entry: { ...hill, ...onAnotherAlbum, trackMbid: otherId },
+    links: false,
+  },
+  {
+    name: "by another artist",
+    copy: { ...hill, artistName: "Placebo", albumName: "Covers" },
+    entry: hill,
+    links: false,
+  },
+  {
+    name: "by another artist on a compilation",
+    copy: { ...hill, artistName: "Placebo", albumName: "Hits", albumArtist: "Various Artists" },
+    entry: hill,
+    links: false,
+  },
+  {
+    name: "by a similarly named artist on the artist's own album",
+    copy: { ...hill, artistName: "Kate Nash", albumName: "Split", albumArtist: "Kate Bush" },
+    entry: hill,
+    links: false,
+  },
+];
+
+for (const { name, copy, entry, links } of copies) {
+  test(`a playlist track ${links ? "uses" : "does not use"} a Library copy ${name}`, async () => {
+    await fs.rm(requireFixture(process.env.WEEKLY_FLOW_FOLDER), { recursive: true, force: true });
+    const file = await writeAudio(copy);
+    const indexed = path.join(path.dirname(file), copy.fileName ?? "audio.flac");
+    await fs.mkdir(path.dirname(indexed), { recursive: true });
+    await fs.rename(file, indexed);
+    await scan();
+    db.prepare("UPDATE library_media_files SET duration_ms = ?").run(copy.lengthMs ?? null);
+    db.prepare("UPDATE library_albums SET metadata_json = ?").run(
+      JSON.stringify({ secondaryTypes: copy.secondaryTypes ?? [] }),
+    );
+
+    const { jobFor } = await createPlaylist([entry]);
+
+    const job = jobFor(entry);
+    assert.equal(job.status, links ? "done" : "pending");
+    assert.equal(job.finalPath ?? null, links ? indexed : null);
+    if (!links) return;
+    assert.deepEqual(
+      [job.artistName, job.trackName, job.albumName],
+      [entry.artistName, entry.trackName, copy.albumName],
+    );
+  });
+}
+
+async function linkOnBestOf(tags: LibraryFile["tags"] = {}, entry: object = onAnotherAlbum) {
+  await fs.rm(requireFixture(process.env.WEEKLY_FLOW_FOLDER), { recursive: true, force: true });
+  const file = await addLibraryFile({
+    ...cloudbusting,
+    albumName: "Best Of",
+    albumArtist: "Various Artists",
+    tags,
+  });
+  const listed = { ...cloudbusting, ...entry };
+  const { playlist, jobFor } = await createPlaylist([listed], { importSource: synced });
+  assert.equal(jobFor(listed).finalPath, file);
+  return { file, playlist, entry: listed, job: () => jobFor(listed) };
+}
+
+const albumOf = ({
+  albumName,
+  albumMbid,
+  releaseMbid,
+  releaseYear,
+  trackNumber,
+  discNumber,
+  albumTrackCount,
+  albumTrackTitles,
+}: DownloadJob) => ({
+  albumName,
+  albumMbid,
+  releaseMbid,
+  releaseYear,
+  trackNumber,
+  discNumber,
+  albumTrackCount,
+  albumTrackTitles,
+});
+
+const bestOfTags = {
+  MUSICBRAINZ_TRACKID: studioId,
+  MUSICBRAINZ_RELEASEGROUPID: otherId,
+  date: "1986",
+  track: "7",
+  disc: "2",
+};
+const bestOf = {
+  albumName: "Best Of",
+  albumMbid: otherId,
+  releaseMbid: null,
+  releaseYear: "1986",
+  trackNumber: 7,
+  discNumber: 2,
+  albumTrackCount: null,
+  albumTrackTitles: [],
+};
+
+test("a job that uses a Library copy keeps nothing of the album it asked for", async () => {
+  await linkOnBestOf(bestOfTags);
+  const requested = {
+    ...cloudbusting,
+    artistMbid: randomUUID(),
+    albumMbid: randomUUID(),
+    releaseMbid: randomUUID(),
+    releaseYear: "1985",
+    trackNumber: 5,
+    discNumber: 1,
+    albumTrackCount: 12,
+    albumTrackTitles: ["Cloudbusting"],
+  };
+  const jobId = downloadTracker.addJob(requested, "library", {
+    cause: { kind: "playlist", playlistId: null },
+  });
+  await reuseTrackForPlaylist(requested, "library", { existingJobId: jobId });
+
+  const job = requireFixture(downloadTracker.getJob(jobId));
+  assert.deepEqual(albumOf(job), bestOf);
+  assert.deepEqual([job.artistMbid, job.trackMbid], [null, studioId]);
+});
+
+for (const { name, entry, albumName } of [
+  { name: "names another album", entry: onAnotherAlbum, albumName: onAnotherAlbum.albumName },
+  { name: "names an album only by its ID", entry: { albumName: null, albumMbid: studioId } },
+  { name: "names no album", entry: { albumName: null }, albumName: "Best Of" },
+  {
+    name: "names another album of the same title",
+    entry: { albumName: "Best Of" },
+    albumName: "Best Of",
+  },
+]) {
+  test(`metadata never changes the album of a Library copy whose entry ${name}`, async () => {
+    const { file, playlist, job } = await linkOnBestOf({}, entry);
+    const linked = albumOf(job());
+    const libraryAlbum = () =>
+      db
+        .prepare(
+          `SELECT album.id, album.mbid, album.release_group_mbid FROM library_media_files AS media
+           JOIN library_albums AS album ON album.id = media.album_id WHERE media.path = ?`,
+        )
+        .get(file);
+    const indexed = libraryAlbum();
+    for (let run = 0; run < 2; run += 1) {
+      await enrichStaticPlaylistMbids(playlist.id, {
+        resolveTrackContext: async (track) =>
+          ({
+            ...track,
+            albumMbid: track.albumMbid ?? randomUUID(),
+            releaseYear: "1990",
+            trackNumber: 3,
+            discNumber: 1,
+          }) as never,
+      });
+      await scanConfiguredLibrary({ force: true });
+      assert.deepEqual(albumOf(job()), linked);
+      assert.deepEqual(libraryAlbum(), indexed);
+    }
+    const [stored] = config.flowPlaylistConfig.getStaticPlaylist(playlist.id)!.tracks;
+    assert.equal(stored?.albumName ?? undefined, albumName);
+    assert.ok(stored?.albumMbid);
+  });
+}
+
+test("only a playlist's Library request uses a copy on another album", async () => {
+  await linkOnBestOf();
+  downloadTracker.clearAll();
+  const flowId = randomUUID();
+  const track = { ...cloudbusting, ...onAnotherAlbum };
+  const byPlaylist = { kind: "playlist", playlistId: null } as const;
+  const byUser = { kind: "request", playlistId: null } as const;
+  for (const { owner, cause, requestGroupId, requestKind, adoptedMidway, reused } of [
+    { owner: flowId, cause: byPlaylist, reused: false },
+    { owner: "library", cause: byUser, reused: false },
+    { owner: "library", cause: byPlaylist, requestGroupId: "album-request", reused: false },
+    { owner: "library", cause: byPlaylist, requestKind: "album" as const, reused: false },
+    { owner: "library", cause: byPlaylist, adoptedMidway: true, reused: false },
+    { owner: "library", cause: byPlaylist, reused: true },
+  ]) {
+    const existingJobId = requireFixture(
+      downloadTracker.addJob({ ...track, requestGroupId }, owner, { cause, requestKind }),
+    );
+    if (adoptedMidway) {
+      const getJob = downloadTracker.getJob.bind(downloadTracker);
+      vi.spyOn(downloadTracker, "getJob").mockImplementationOnce((id) => {
+        const job = getJob(id);
+        downloadTracker.setRequestKind(existingJobId, "album");
+        return job;
+      });
+    }
+    const result = await reuseTrackForPlaylist(track, owner, { existingJobId });
+    assert.equal(result.reused, reused);
+    assert.equal(downloadTracker.getJob(existingJobId)?.status, reused ? "done" : "pending");
+    downloadTracker.clearAll();
+  }
+});
+
+test("a playlist track uses a copy from a connected read-only folder when the Library's own is gone", async () => {
+  await fs.rm(requireFixture(process.env.WEEKLY_FLOW_FOLDER), { recursive: true, force: true });
+  const own = await addLibraryFile({ ...cloudbusting, albumName: "Best Of" });
+  const external = await addLibraryFile({ ...cloudbusting, albumName: "Singles" });
+  db.prepare("UPDATE library_media_files SET source = 'readonly' WHERE path = ?").run(external);
+  const entry = { ...cloudbusting, ...onAnotherAlbum };
+  await fs.rm(own);
+  const { jobFor } = await createPlaylist([entry]);
+  assert.equal(jobFor(entry).status, "pending");
+
+  downloadTracker.clearAll();
+  dbOps.setJSONSetting("readOnlyFolders", [path.dirname(external)]);
+  const connected = await createPlaylist([entry], { name: "Connected" });
+  dbOps.setJSONSetting("readOnlyFolders", []);
+  const job = connected.jobFor(entry);
+  assert.deepEqual([job.finalPath, job.externalPath], [external, external]);
+});
+
+test("a replacement search from a Library copy's row looks for the file's album", async () => {
+  const { playlist, job } = await linkOnBestOf(bestOfTags);
+  dbOps.updateSettings({ integrations: { slskd: { enabled: true, url: "http://127.0.0.1:9" } } });
+  await operations.processPlaylistOperation({
+    kind: "static-playlist-research-track",
+    playlistId: playlist.id,
+    jobId: job().id,
+  });
+  const [replacement] = downloadTracker.getUpgradesForJob(job().id);
+  assert.deepEqual(albumOf(requireFixture(replacement)), bestOf);
+});
+
+test("a playlist drops a Library copy without its file and finds it again after a failure", async (t) => {
+  const { file, playlist, entry, job } = await linkOnBestOf();
+  const linked = job().id;
+  await operations.processPlaylistOperation({
+    kind: "static-playlist-update",
+    playlistId: playlist.id,
+    tracks: [entry],
+    hasTracksUpdate: true,
+    mergeImportSource: true,
+  });
+  assert.equal(job().id, linked, "a sync keeps the link");
+  await dropAllUpstream(playlist.id);
+  await assertStillInLibrary(file);
+
+  await fs.rename(file, `${file}.away`);
+  await scan();
+  downloadTracker.clearAll();
+  const { playlist: greyed, jobFor } = await createPlaylist([entry], {
+    name: "Greyed",
+    importSource: synced,
+  });
+  downloadTracker.setFailed(jobFor(entry).id, "No results");
+  await fs.rename(`${file}.away`, file);
+  await scan();
+  await serveGroups(t, []);
+  await operations.processPlaylistOperation({
+    kind: "static-playlist-research-track",
+    playlistId: greyed.id,
+    jobId: jobFor(entry).id,
+  });
+  await localDownloadWorker(downloadWorker).processJob(jobFor(entry));
+  const healed = jobFor(entry);
+  assert.deepEqual([healed.finalPath, healed.startedByPlaylist], [file, greyed.id]);
+
+  await dropAllUpstream(greyed.id);
+  await assertStillInLibrary(file);
+});
+
+test("a playlist track links the Library download of its song on another album", async () => {
+  const own = await createPlaylist([cloudbusting]);
+  await finishDownload(own.jobFor(cloudbusting));
+  const entry = { ...cloudbusting, ...onAnotherAlbum };
+  const other = await createPlaylist([entry], { name: "Other" });
+  assert.equal(other.jobFor(entry).id, own.jobFor(cloudbusting).id);
+});
+
+const pinnedAdds = [
+  { name: "an add" },
+  { name: "a new playlist", create: true },
+  { name: "an add by id alone", idOnly: true },
+  { name: "an add from one of two albums with the recording", shared: true },
+  { name: "an add naming an album without its own file", albumId: 99999 },
+  { name: "an add by a member who blocked the artist", blocked: true },
+  { name: "an add of a file its download calls something else", jobTitle: "Song (Album Version)" },
+];
+
+for (const { name, create, idOnly, shared, albumId, blocked, jobTitle } of pinnedAdds) {
+  test(`${name} uses the Library track it names`, async () => {
+    const song = { artistName: "Guest Band", trackName: "Song" };
+    const tags: Record<string, string> = shared
+      ? { MUSICBRAINZ_TRACKID: "11111111-2222-4333-8444-555555555555" }
+      : {};
+    const compilation = await addLibraryFile({
+      ...song,
+      albumName: "Various Hits",
+      albumArtist: "Various Artists",
+      tags,
+    });
+    const own = await addLibraryFile({ ...song, albumName: "Own Record", tags });
+    const [wanted, other] = shared ? [compilation, own] : [own, compilation];
+    await createPlaylist([{ ...song, path: other }], { name: "Other copy" });
+
+    if (jobTitle) {
+      const job = { ...song, trackName: jobTitle, albumName: "Own Record" };
+      const jobId = requireFixture(downloadTracker.addJob(job, "library"));
+      downloadTracker.setDone(jobId, wanted, job.albumName);
+    }
+
+    const [owner, member] = ["pin-owner", "pin-member"].map((username) =>
+      requireFixture(userOps.createUser(username, "hash", "user", { accessPlaylists: true })),
+    );
+    const playlist = requireFixture(
+      config.flowPlaylistConfig.createStaticPlaylist({ name: "Mix", ownerUserId: owner!.id }),
+    );
+    await addStaticPlaylistMember(playlist.id, "pin-member");
+    if (blocked) {
+      addDiscoveryFeedback(member!.id, { action: "block_artist", artistName: "Guest Band" });
+    }
+    const media = requireFixture(
+      getLibrary({ availableOnly: true })
+        .tracks.flatMap((track) => track.files.map((file) => ({ ...file, trackId: track.id })))
+        .find((file) => file.path === wanted),
+    );
+    const enqueue = vi
+      .spyOn(playlistOperationQueue, "enqueuePayload")
+      .mockResolvedValue({ queued: true, operationId: 1 });
+
+    const jobsBefore = downloadTracker.getAll().length;
+    const response = await signedInAs(requireFixture(blocked ? member : owner))
+      .route("/", api)
+      .request(`/playlists/static-playlists${create ? "" : `/${playlist.id}/tracks`}`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          ...(create && { name: "Created" }),
+          tracks: [
+            {
+              ...(!idOnly && song),
+              libraryTrackId: media.trackId,
+              libraryAlbumId: albumId ?? media.albumId,
+            },
+          ],
+        }),
+      });
+    assert.equal(response.status, 200);
+    assert.equal(downloadTracker.getAll().length, jobsBefore, "the request only queues the add");
+
+    const payload = requireFixture(enqueue.mock.calls.at(-1))[0];
+    await operations.processPlaylistOperation(payload);
+    const saved = config.flowPlaylistConfig.getStaticPlaylist(String(payload.playlistId));
+    const entry = requireFixture(saved?.tracks[0]);
+    assert.equal(downloadTracker.getJob(entry.canonicalJobId)?.finalPath, wanted);
+    assert.equal(entry.albumName, shared ? "Various Hits" : "Own Record");
+  });
+}
 
 test("an imported track does not link an indexed file that is gone from disk", async () => {
   const library = { artistName: "Gone Band", albumName: "Gone Record", trackName: "Vanished" };
@@ -341,11 +970,14 @@ test("a synced playlist that drops a track deletes the file it downloaded only w
   const dropping = await createPlaylist([track], { importSource: synced });
   const droppedFile = await finishDownload(dropping.jobFor(track));
   const droppedJobId = dropping.jobFor(track).id;
+  const droppedLyrics = droppedFile.replace(/\.[^.]+$/, ".lrc");
+  await fs.writeFile(droppedLyrics, "[00:00.00]la");
 
   await dropAllUpstream(dropping.playlist.id);
 
   assert.equal(downloadTracker.getJob(droppedJobId), null);
   await assert.rejects(fs.access(droppedFile), { code: "ENOENT" });
+  await assert.rejects(fs.access(droppedLyrics), { code: "ENOENT" });
 
   const keeping = { artistName: "Sync Band", albumName: "Rotation", trackName: "Kept" };
   const kept = await createPlaylist([keeping], {
@@ -400,3 +1032,72 @@ test("a synced playlist that drops a track keeps a file it reused, a favorite, o
   await assertStillInLibrary(starredFile);
   await assertStillInLibrary(unstarredFile);
 });
+
+const recordingTags = { MUSICBRAINZ_TRACKID: "aaaaaaaa-1111-4111-8111-333333333333" };
+
+for (const { name, tags, otherTags, deletes = "album", keepFiles = false, away = false } of [
+  { name: "an album without IDs" },
+  {
+    name: "an album with IDs",
+    tags: {
+      MUSICBRAINZ_RELEASEGROUPID: "aaaaaaaa-1111-4111-8111-111111111111",
+      MUSICBRAINZ_ALBUMID: "aaaaaaaa-1111-4111-8111-222222222222",
+    },
+  },
+  { name: "an album with a shared recording", tags: recordingTags, otherTags: recordingTags },
+  { name: "a track", deletes: "track" },
+  { name: "an album but not its files", keepFiles: true },
+  { name: "an album while the other copy's drive was away", away: true },
+]) {
+  test(`deleting ${name} keeps a playlist's file for the same song on another album`, async () => {
+    const song = { artistName: "Kate Bush", trackName: "Cloudbusting" };
+    const other = { ...song, albumName: "Best Of" };
+    const otherFile = await addLibraryFile({ ...other, tags: otherTags });
+    const { jobFor } = await createPlaylist([other]);
+    assert.equal(jobFor(song).finalPath, otherFile);
+    const ownFile = await addLibraryFile({ ...song, albumName: "Hounds of Love", tags });
+    const ownJobId = requireFixture(
+      downloadTracker.addJob(
+        { artistName: "Kate and Friends", trackName: "Cloudbusting (Album Version)" },
+        "library",
+      ),
+    );
+    downloadTracker.setDone(ownJobId, ownFile);
+    const upgradeId = requireFixture(
+      downloadTracker.addUpgradeJob(downloadTracker.getJob(ownJobId)),
+    );
+    const renamedJobId = requireFixture(downloadTracker.addJob(song, "library"));
+    downloadTracker.setDone(renamedJobId, path.join(path.dirname(ownFile), "Renamed away.flac"));
+    const { album_id: albumId, track_id: trackId } = requireFixture(
+      db
+        .prepare<[string], { album_id: number; track_id: number }>(
+          "SELECT album_id, track_id FROM library_media_files WHERE path = ?",
+        )
+        .get(ownFile),
+    );
+
+    if (away)
+      db.prepare("UPDATE library_media_files SET available = 0 WHERE path = ?").run(otherFile);
+
+    const deleted =
+      deletes === "track"
+        ? await libraryManager.deleteTrack(String(trackId))
+        : await libraryManager.deleteAlbum(albumId, !keepFiles);
+
+    assert.ok("success" in deleted && deleted.success);
+    assert.equal(
+      getLibrary({ availableOnly: true }).tracks.some((track) =>
+        track.files.some((media) => media.path === otherFile),
+      ),
+      !away,
+      "the delete must not change whether the other album's file is available",
+    );
+    await assertStillInLibrary(otherFile);
+    assert.equal(jobFor(song).finalPath, otherFile);
+    if (keepFiles) await fs.access(ownFile);
+    else await assert.rejects(fs.access(ownFile), { code: "ENOENT" });
+    assert.equal(downloadTracker.getJob(ownJobId), null);
+    assert.equal(downloadTracker.getJob(upgradeId), null);
+    assert.equal(downloadTracker.getJob(renamedJobId), null);
+  });
+}
