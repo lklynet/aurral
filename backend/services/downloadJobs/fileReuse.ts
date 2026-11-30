@@ -1003,7 +1003,9 @@ function knownIds(
 }
 
 const isPlaylistRequest = (job: DownloadJob | null) =>
-  !job?.requestGroupId && Boolean(job?.startedByPlaylist || job?.cause?.kind === "playlist");
+  !job?.requestGroupId &&
+  job?.requestKind === "track" &&
+  Boolean(job.startedByPlaylist || job.cause?.kind === "playlist");
 
 export async function reuseTrackForPlaylist(
   track: DownloadTrackInput,
@@ -1056,6 +1058,9 @@ export async function reuseTrackForPlaylist(
   if (!jobId) {
     return { reused: false, reason: "Failed to create reuse job" };
   }
+  // A scan in another process fills a file's missing tags from its done job,
+  // so the job describes the file before it is done.
+  downloadTracker.updateMetadata(jobId, source.albumMetadata ?? knownIds(track, source, library));
   downloadTracker.setDone(
     jobId,
     finalPath,
@@ -1066,7 +1071,6 @@ export async function reuseTrackForPlaylist(
       quality: availableQuality(library),
     },
   );
-  downloadTracker.updateMetadata(jobId, source.albumMetadata ?? knownIds(track, source, library));
   console.log(
     `[FileReuse] Reused ${source.sourceType} track for ${playlistType}: ${track.artistName} - ${track.trackName}`,
   );

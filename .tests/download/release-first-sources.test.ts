@@ -721,8 +721,12 @@ test("a metadata outage does not link a playlist track to another recording on a
   assert.ok(id !== undefined);
   downloadTracker.setStartedByPlaylist(id, "outage");
 
-  await downloadWorker.processJob(trackedJob(downloadTracker, id));
-  assert.notEqual(trackedJob(downloadTracker, id).status, "done");
+  for (const attempt of ["first", "retried"]) {
+    await downloadWorker.processJob(trackedJob(downloadTracker, id));
+    assert.notEqual(trackedJob(downloadTracker, id).status, "done", attempt);
+    downloadTracker.setFailed(id, "No results");
+    await retryTrackDownload(id);
+  }
 });
 
 test("a quick search cut off by a restart searches yt-dlp again", async (t) => {

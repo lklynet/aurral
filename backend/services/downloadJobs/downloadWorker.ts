@@ -657,8 +657,12 @@ export class DownloadWorker {
         this._waitForRelease(job)
       )
         return;
-      const lostRecording = Boolean(job.trackMbid) && !resolvedTrack.trackMbid;
-      downloadTracker.updateMetadata(job.id, resolvedTrack);
+      const lostRecording =
+        metadataUnreachable === true && Boolean(job.trackMbid) && !resolvedTrack.trackMbid;
+      downloadTracker.updateMetadata(
+        job.id,
+        lostRecording ? { ...resolvedTrack, trackMbid: job.trackMbid } : resolvedTrack,
+      );
       Object.assign(job, resolvedTrack);
       const reuse = await reuseTrackForPlaylist(resolvedTrack, job.playlistType, {
         downloadRoot: this.downloadRoot,
