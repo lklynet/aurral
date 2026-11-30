@@ -2,9 +2,11 @@ import crypto from "node:crypto";
 import { constants } from "node:fs";
 import fs from "node:fs/promises";
 import path from "node:path";
+import PQueue from "p-queue";
 import { parseFile, selectCover } from "music-metadata";
 import { db } from "../config/db-sqlite.ts";
 import { asAppError } from "../../lib/errors.ts";
+import { LIBRARY_COVER_WIDTH, resizedImageWidth } from "../../lib/imageSizes.ts";
 import { resolveAurralDataDir } from "../config/data-dir.ts";
 import createCache from "./apiClients/simpleCache.ts";
 import type {
@@ -19,6 +21,7 @@ import {
   fetchOptimizedImage,
   inspectImageBuffer,
   optimizeImageBuffer,
+  resizeImageFile,
 } from "./imageProxyService.ts";
 import { getArtistImage } from "./imageService.ts";
 import { getCustomArtwork } from "./customArtworkService.ts";
@@ -57,6 +60,7 @@ const STORED_CONTENT_TYPES = Object.fromEntries(
 );
 const missingArtwork = createCache(MISSING_TTL_SECONDS, 10_000);
 const lookups = new Map<string, Promise<StoredArtwork | null>>();
+const localArtworkQueue = new PQueue({ concurrency: 2 });
 
 const albumVersionsStmt = db.prepare<
   [string],
@@ -301,7 +305,7 @@ async function findDeezerCover(artistName: string, albumTitle: string): Promise<
 }
 
 async function findAlbumCover(albumId: number): Promise<ArtworkLookup> {
-  const fileArtwork = await readFileArtwork(albumId);
+  const fileArtwork = await localArtworkQueue.add(() => readFileArtwork(albumId));
   if (fileArtwork) return { artwork: fileArtwork, fromFiles: true };
   const album = albumStmt.get(albumId);
   if (!album) return { artwork: null };
@@ -362,12 +366,45 @@ async function findArtistArtwork(artistId: number): Promise<ArtworkLookup> {
 const itemFolder = (kind: LibraryArtworkKind, id: number) =>
   path.join(ARTWORK_DIR, `${kind}-${id}`);
 
+const thumbnailPath = (folder: string, version: string, width: number) =>
+  path.join(folder, `${version}-w${width}.webp`);
+
 async function readStoredArtwork(folder: string, version: string) {
   const names = await fs.readdir(folder).catch(() => []);
   const name = names.find((entry) => entry.startsWith(`${version}.`) && !entry.endsWith(".tmp"));
   const contentType = name && STORED_CONTENT_TYPES[path.extname(name).slice(1)];
   return name && contentType ? { filePath: path.join(folder, name), contentType } : null;
 }
+
+async function readStoredThumbnail(folder: string, version: string, width: number) {
+  const filePath = thumbnailPath(folder, version, width);
+  try {
+    await fs.access(filePath, constants.R_OK);
+    return { filePath, contentType: "image/webp" };
+  } catch {
+    return null;
+  }
+}
+
+async function writeAtomicFile(filePath: string, contents: Uint8Array, { createDir = true } = {}) {
+  if (createDir) await fs.mkdir(path.dirname(filePath), { recursive: true });
+  const temporary = `${filePath}.${crypto.randomUUID()}.tmp`;
+  await fs.writeFile(temporary, contents);
+  try {
+    await fs.rename(temporary, filePath);
+  } catch (error) {
+    await fs.rm(temporary, { force: true }).catch(() => {});
+    throw error;
+  }
+}
+
+const sameFile = (
+  left: { ino: number; mtimeMs: number; size: number },
+  right: { ino: number; mtimeMs: number; size: number } | null,
+) =>
+  Boolean(
+    right && left.ino === right.ino && left.mtimeMs === right.mtimeMs && left.size === right.size,
+  );
 
 async function storeArtwork(
   kind: LibraryArtworkKind,
@@ -378,21 +415,30 @@ async function storeArtwork(
   const extension = STORED_EXTENSIONS[artwork.contentType];
   if (!extension) return null;
   const folder = itemFolder(kind, id);
-  await fs.mkdir(folder, { recursive: true });
   const name = `${version}.${extension}`;
   const filePath = path.join(folder, name);
-  const temporary = `${filePath}.${crypto.randomUUID()}.tmp`;
-  await fs.writeFile(temporary, artwork.buffer);
-  await fs.rename(temporary, filePath);
+  await writeAtomicFile(filePath, artwork.buffer);
   const current = getLibraryArtworkVersions(kind, [id]).get(String(id));
   for (const entry of await fs.readdir(folder)) {
-    if (entry === name || entry.endsWith(".tmp") || entry.startsWith(`${current}.`)) continue;
+    if (
+      entry === name ||
+      entry.endsWith(".tmp") ||
+      entry.startsWith(`${current}.`) ||
+      entry.startsWith(`${current}-w`)
+    ) {
+      continue;
+    }
     await fs.rm(path.join(folder, entry), { force: true });
   }
   return { filePath, contentType: artwork.contentType };
 }
 
-async function loadArtwork(kind: LibraryArtworkKind, id: number, version: string, key: string) {
+async function loadArtwork(
+  kind: LibraryArtworkKind,
+  id: number,
+  version: string,
+  key: string,
+): Promise<StoredArtwork | null> {
   const folder = itemFolder(kind, id);
   const stored = await readStoredArtwork(folder, version);
   if (stored) return stored;
@@ -407,6 +453,42 @@ async function loadArtwork(kind: LibraryArtworkKind, id: number, version: string
   }
   if (kind === "album" && !fromFiles) await writeFolderCovers(id, artwork);
   return created;
+}
+
+async function loadThumbnail(
+  kind: LibraryArtworkKind,
+  id: number,
+  version: string,
+  width: number,
+): Promise<StoredArtwork | null> {
+  const folder = itemFolder(kind, id);
+  const stored = await readStoredThumbnail(folder, version, width);
+  if (stored) return stored;
+  const base = await getLibraryArtwork(kind, String(id));
+  if (!base) return null;
+  if (width >= LIBRARY_COVER_WIDTH && base.contentType === "image/webp") return base;
+  const baseVersion = path.basename(base.filePath, path.extname(base.filePath));
+  const existing = await readStoredThumbnail(folder, baseVersion, width);
+  if (existing) return existing;
+  const before = await fs.stat(base.filePath).catch(() => null);
+  if (!before?.isFile()) return null;
+  const resized = await resizeImageFile(base.filePath, width).catch(() => null);
+  if (!resized) return base;
+  const current = await fs.stat(base.filePath).catch(() => null);
+  if (!sameFile(before, current)) return current?.isFile() ? base : null;
+  const filePath = thumbnailPath(folder, baseVersion, width);
+  try {
+    await writeAtomicFile(filePath, resized, { createDir: false });
+    const after = await fs.stat(base.filePath).catch(() => null);
+    if (!sameFile(before, after)) {
+      await fs.rm(filePath, { force: true }).catch(() => {});
+      return after?.isFile() ? base : null;
+    }
+    return { filePath, contentType: "image/webp" };
+  } catch {
+    const after = await fs.stat(base.filePath).catch(() => null);
+    return after?.isFile() ? base : null;
+  }
 }
 
 const albumFolders = (albumId: number) =>
@@ -533,22 +615,29 @@ export async function resolveChangedAlbumCovers(filePaths: Iterable<string>) {
   }
 }
 
-export function getLibraryArtwork(kind: LibraryArtworkKind, id: string) {
+export function getLibraryArtwork(kind: LibraryArtworkKind, id: string, requestedWidth = 0) {
   if (!/^[1-9]\d*$/.test(id)) return Promise.resolve(null);
   const version = getLibraryArtworkVersions(kind, [id]).get(id);
   if (!version) return Promise.resolve(null);
-  const key = `${kind}:${id}:${version}`;
+  const width = resizedImageWidth(requestedWidth);
+  const key = width ? `${kind}:${id}:${version}:w${width}` : `${kind}:${id}:${version}`;
   let lookup = lookups.get(key);
   if (!lookup) {
-    lookup = loadArtwork(kind, Number(id), version, key).finally(() => lookups.delete(key));
+    lookup = (
+      width
+        ? loadThumbnail(kind, Number(id), version, width)
+        : loadArtwork(kind, Number(id), version, key)
+    ).finally(() => lookups.delete(key));
     lookups.set(key, lookup);
   }
   return lookup;
 }
 
-export function getLibraryArtistArtworkByMbid(mbid: string) {
+export function getLibraryArtistArtworkByMbid(mbid: string, requestedWidth = 0) {
   const artist = artistByMbidStmt.get(mbid);
-  return artist ? getLibraryArtwork("artist", String(artist.id)) : Promise.resolve(null);
+  return artist
+    ? getLibraryArtwork("artist", String(artist.id), requestedWidth)
+    : Promise.resolve(null);
 }
 
 export async function pruneLibraryArtwork() {

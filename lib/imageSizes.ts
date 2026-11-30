@@ -24,6 +24,17 @@ const WIKIMEDIA_WIDTHS = [250, 500, 960];
 const AURRAL_COVER =
   /\/api\/(?:playlists\/(?:artwork\/[^/?#]+|flow-templates\/[^/?#]+\/cover)|discover\/playlists\/[^/?#]+\/[^/?#]+\/cover)(?:\?|$)/;
 const AURRAL_COVER_WIDTH = 1000;
+const LIBRARY_COVER =
+  /\/api\/(?:library\/(?:(?:albums|artists)\/[^/?#]+\/cover|artwork\/[^/?#]+\/[^/?#]+)|playlists\/track-artwork\/[^/?#]+)(?:\?|$)/;
+export const LIBRARY_COVER_WIDTH = 512;
+
+const sizedAurralCover = (url: string, fullWidth: number): ImageSize[] => [
+  ...RESIZED_IMAGE_WIDTHS.filter((width) => width < fullWidth).map((width) => ({
+    url: `${url}${url.includes("?") ? "&" : "?"}w=${width}`,
+    width,
+  })),
+  { url, width: fullWidth },
+];
 
 export function originalImage(url: string) {
   const deezer = url.match(DEEZER);
@@ -70,13 +81,10 @@ export function imageSizes(url: string): ImageSize[] {
     }));
   }
   if (AURRAL_COVER.test(url)) {
-    return [
-      ...RESIZED_IMAGE_WIDTHS.map((width) => ({
-        url: `${url}${url.includes("?") ? "&" : "?"}w=${width}`,
-        width,
-      })),
-      { url, width: AURRAL_COVER_WIDTH },
-    ];
+    return sizedAurralCover(url, AURRAL_COVER_WIDTH);
+  }
+  if (LIBRARY_COVER.test(url)) {
+    return sizedAurralCover(url, LIBRARY_COVER_WIDTH);
   }
   return [];
 }

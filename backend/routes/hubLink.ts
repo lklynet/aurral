@@ -21,7 +21,8 @@ import {
   publicPlaylistState,
 } from "../services/publicPlaylists.ts";
 import { imageSizes } from "../../lib/imageSizes.ts";
-import { sendImageFile } from "./shared/sendImageFile.ts";
+import { sendFile } from "../services/fileResponses.ts";
+import { sendViaNode } from "./shared/sendViaNode.ts";
 
 const name = v.pipe(v.string(), v.trim(), v.minLength(1), v.maxLength(500));
 const artQuery = v.object({
@@ -59,14 +60,14 @@ export default new Hono<AppEnv>()
   .get("/friends/art", validate("query", artQuery), async (c) => {
     const { w, ...query } = c.req.valid("query");
     const width = Number(w) || 0;
-    const art = await friendArt(query);
+    const art = await friendArt(query, width);
     const missing = () => {
       c.header("Cache-Control", "private, max-age=3600");
       return c.json({ error: "Artwork not found" }, 404);
     };
     if ("file" in art && art.file) {
       c.header("Cache-Control", "private, max-age=86400");
-      const sent = await sendImageFile(c, art.file.filePath, width, {
+      const sent = await sendViaNode(c, sendFile, art.file.filePath, {
         contentType: art.file.contentType,
         dotfiles: "deny",
       });
