@@ -533,8 +533,6 @@ export function PlaylistTracksPanel<T extends PlaylistPanelTrack>({
   );
 
   useEffect(() => {
-    setSortKey("index");
-    setSortDirection("asc");
     setEditMode(false);
     setSelectedIds(new Set());
   }, [trackSetKey]);
@@ -948,12 +946,7 @@ export function PlaylistTracksPanel<T extends PlaylistPanelTrack>({
             </>
           ) : (
             <TooltipButton
-              onClick={() => {
-                setEditMode(true);
-                if (!onReorder) return;
-                setSortKey("index");
-                setSortDirection("asc");
-              }}
+              onClick={() => setEditMode(true)}
               className="native-library-icon-button"
               label="Select tracks"
               aria-label="Select tracks"
