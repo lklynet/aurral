@@ -723,8 +723,8 @@ const queueDownloadsInDatabase: Migration = (db) => {
       "SELECT id, final_path AS finalPath FROM download_jobs WHERE coalesce(final_path, '') <> ''",
     )
     .all()) {
-    const normalized = path.normalize(finalPath);
-    if (normalized !== finalPath) setFinalPath.run(normalized, id);
+    const resolved = path.resolve(finalPath);
+    if (resolved !== finalPath) setFinalPath.run(resolved, id);
   }
   db.exec(`
     CREATE INDEX IF NOT EXISTS idx_download_jobs_pending_queue

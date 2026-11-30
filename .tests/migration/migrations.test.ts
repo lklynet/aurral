@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import Database from "better-sqlite3";
 import { createHash, randomBytes } from "node:crypto";
+import { resolve } from "node:path";
 import { test } from "vite-plus/test";
 import { migrate, migrations } from "../../backend/config/migrations.ts";
 import { decryptIntegrations, encryptWithKey } from "../../backend/config/encryption.ts";
@@ -937,6 +938,7 @@ test("upgrading keeps old downloads findable by their playlist and their file", 
   insert.run("unowned", "mix", null, "pending", null);
   insert.run("blank", "mix", "", "pending", "");
   insert.run("respelled", "mix", "mix", "done", "/music/disc/../song.flac");
+  insert.run("relative", "mix", "mix", "done", "music/song.flac");
   insert.run("kept", "playlist", "library", "done", "/music/song.flac");
 
   migrate(db);
@@ -950,6 +952,7 @@ test("upgrading keeps old downloads findable by their playlist and their file", 
       ["unowned", "mix", null, 0, 0],
       ["blank", "mix", "", 0, 0],
       ["respelled", "mix", "/music/song.flac", 0, 0],
+      ["relative", "mix", resolve("music/song.flac"), 0, 0],
       ["kept", "library", "/music/song.flac", 0, 0],
     ],
   );

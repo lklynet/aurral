@@ -1526,7 +1526,7 @@ export class DownloadTracker {
 
   findActiveUpgradeJob(sourceJob: Pick<DownloadJob, "finalPath"> | null | undefined) {
     if (!sourceJob?.finalPath) return null;
-    const row = selectActiveUpgradeByPathStmt.get(path.normalize(sourceJob.finalPath));
+    const row = selectActiveUpgradeByPathStmt.get(path.resolve(sourceJob.finalPath));
     return row ? this._toJob(row) : null;
   }
 
@@ -1617,8 +1617,8 @@ export class DownloadTracker {
       upgrade && DOWNLOAD_METADATA_KEYS.some((key) => upgrade[key] != null),
     );
     const changed: DownloadJob[] = [];
-    for (const job of this._toJobs(selectDoneByFinalPathStmt.all(path.normalize(sourcePath)))) {
-      job.finalPath = path.normalize(finalPath);
+    for (const job of this._toJobs(selectDoneByFinalPathStmt.all(path.resolve(sourcePath)))) {
+      job.finalPath = path.resolve(finalPath);
       job.externalPath = null;
       job.qualityTier = quality?.tier || null;
       job.qualityFormat = quality?.format || null;
@@ -1644,7 +1644,7 @@ export class DownloadTracker {
   updateFinalPath(id: string, finalPath: string) {
     const job = this.getJob(id);
     if (!job || job.status !== "done") return false;
-    job.finalPath = path.normalize(finalPath);
+    job.finalPath = path.resolve(finalPath);
     this._update(job);
     return true;
   }
@@ -1903,7 +1903,7 @@ export class DownloadTracker {
     job.error = null;
     job.completedAt = Date.now();
     this._setAlbumGrabFailures(job, 0);
-    job.finalPath = path.normalize(finalPath);
+    job.finalPath = path.resolve(finalPath);
     job.externalPath = externalPath ?? null;
     if (reusedLibraryFile !== undefined) job.reusedLibraryFile = reusedLibraryFile === true;
     if (quality) this._applyQuality(job, quality);
@@ -2074,7 +2074,7 @@ export class DownloadTracker {
   }
 
   getDoneByFinalPath(finalPath: string) {
-    return this._toJobs(selectDoneByFinalPathStmt.all(path.normalize(finalPath)));
+    return this._toJobs(selectDoneByFinalPathStmt.all(path.resolve(finalPath)));
   }
 
   getDoneWithFinalPath(limit = 500) {
