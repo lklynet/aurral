@@ -1516,6 +1516,14 @@ test("a recording on several albums has its own song id on each, and every id re
     }
     assert.equal(getSong(`song:${encodeURIComponent(key)}`)?.id, plainId);
 
+    const albumOf = new Map([studioCopy, compilationCopy].map((copy) => [copy.id, copy.albumId]));
+    const elsewhere = [
+      ...subsonic.getRandomSongs({ size: "500" }),
+      ...subsonic.getTopSongs(compilationArtist, { count: "500" }),
+    ].filter((song) => song.title === "Copied Anthem");
+    assert.equal(elsewhere.length, 2);
+    for (const song of elsewhere) assert.equal(song.albumId, albumOf.get(song.id));
+
     db.prepare("UPDATE library_media_files SET available = 0 WHERE album_id = ?").run(studio.id);
     assert.equal(songsOf(compilation)[0]?.id, plainId);
     assert.equal(getSong(plainId)?.album, "Anthology");
