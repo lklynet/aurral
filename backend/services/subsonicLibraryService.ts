@@ -897,7 +897,7 @@ const pageSongs = (
   page.songs
     ? page.songs.flatMap(({ id, albumId }) => {
         const track = library.tracksById.get(id);
-        return track ? [toSong(library, track, library.albumsById.get(albumId))] : [];
+        return track ? [toSong(library, track, findCopyAlbum(library, track, albumId))] : [];
       })
     : library.tracks.map((track) => toSong(library, track));
 
@@ -938,19 +938,16 @@ export function searchLibrary(
 
 export function getRandomSongs(options: SubsonicQuery = {}, user: RequestUser | null = null) {
   if (!includesAurralMusicFolder(options)) return [];
-  const library = indexFocusedLibrary(
-    getLibraryTrackPage({
-      source: "all",
-      availableOnly: true,
-      genre: options.genre,
-      fromYear: options.fromYear,
-      toYear: options.toYear,
-      limit: normalizeLimit(options.size, 10),
-      random: true,
-    }),
-    viewerFor(user),
-  );
-  return library.tracks.map((track) => toSong(library, track));
+  const page = getLibraryTrackPage({
+    source: "all",
+    availableOnly: true,
+    genre: options.genre,
+    fromYear: options.fromYear,
+    toYear: options.toYear,
+    limit: normalizeLimit(options.size, 10),
+    random: true,
+  });
+  return pageSongs(page, indexFocusedLibrary(page, viewerFor(user)));
 }
 
 export function getAlbumList(options: SubsonicQuery = {}, user: RequestUser | null = null) {

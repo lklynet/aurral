@@ -24,7 +24,7 @@ Aurral serves the Subsonic API at `/rest`, for example `/rest/ping.view`. It sup
 
 Aurral answers from its own index. It does not ask a metadata service while a client browses. A playlist entry can play while its file is readable.
 
-A recording on several albums is a separate song on each one. Its favorites, ratings, and plays are shared, so favoriting it on one album favorites it on all of them.
+A recording on several albums is a separate song on each one, and a search by text lists it once. Its favorites, ratings, and plays are shared, so favoriting it on one album favorites it on all of them.
 
 Subsonic clients can save a personal play queue with `savePlayQueue` and restore it with `getPlayQueue`, including the current track and position. Library tracks, flow tracks, and static playlist tracks keep their order. Tracks that are no longer available are omitted. Saving without any track IDs clears the queue. The web player keeps its own queue.
 

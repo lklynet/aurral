@@ -1529,6 +1529,9 @@ test("a recording on several albums has its own song id on each, and every id re
     assert.equal(elsewhere.length, 2);
     for (const song of elsewhere) assert.equal(song.albumId, albumOf.get(song.id));
     assert.deepEqual(subsonic.getSongsByGenre("Copied Jazz"), [compilationCopy]);
+    assert.deepEqual(subsonic.getRandomSongs({ size: "500", genre: "Copied Jazz" }), [
+      compilationCopy,
+    ]);
 
     db.prepare("UPDATE library_media_files SET available = 0 WHERE album_id = ?").run(studio.id);
     assert.equal(songsOf(compilation)[0]?.id, plainId);
@@ -1551,7 +1554,7 @@ test("a recording on several albums has its own song id on each, and every id re
 });
 
 test.each(["", "Copied", "Copied Anthem", "copied ballad"])(
-  "searching %j pages through one song per album copy",
+  "searching %j pages through each song once, or each album copy with no query",
   (query) => {
     const { studio, compilation, remove } = addSharedRecording();
     const copies = [...songsOf(studio), ...songsOf(compilation)].filter(
@@ -1559,6 +1562,7 @@ test.each(["", "Copied", "Copied Anthem", "copied ballad"])(
     );
     const expected = copies
       .filter((song) => query !== "Copied Anthem" || song.title === "Copied Anthem")
+      .filter((song) => !query || song.id.startsWith("song:"))
       .map((song) => song.id)
       .sort();
     try {
