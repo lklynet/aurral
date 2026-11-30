@@ -11,6 +11,8 @@ The default staging folder is `/config/_staging`. To use another disk, mount it 
 
 yt-dlp needs no separate service. The Docker image includes `yt-dlp`, `ffmpeg`, and Node. Aurral uses Node as the JavaScript runtime that yt-dlp needs for YouTube.
 
+YouTube changes often break older versions of yt-dlp, so in the Docker image Aurral also keeps yt-dlp up to date by itself. Every six hours it checks for a new release, compares the download with the release's checksum, and uses it once it runs. Updates go in `/config/yt-dlp`, and the version in the image stays as the backup. To use only the version in the image, set the [`AURRAL_YTDLP_ASSET`](/admin/environment/#mounts-and-permissions) variable to an empty value.
+
 For an installation without Docker, install `yt-dlp` and `ffmpeg` on the host. Also install a JavaScript runtime such as Node or Deno for YouTube. Make sure that `yt-dlp` and the runtime are on `PATH`.
 
 ## Setup
@@ -26,7 +28,7 @@ yt-dlp starts last in **Settings > Downloads > Download clients**, so Aurral tri
 
 yt-dlp downloads the tracks that the other sources cannot find. It can also be your only download source. It always downloads one track at a time. It never downloads a whole album at once.
 
-Aurral first searches the songs on YouTube Music for the artist and title. YouTube Music names each song's artists, album, and length, so Aurral can tell the album's own audio from covers and other versions. It reads up to six songs, three at a time, and reads the next three only when the first three do not hold the requested track. This usually takes about 4 seconds. After 6 seconds, Aurral stops waiting for YouTube Music.
+Aurral first searches the songs on YouTube Music for the artist and title. YouTube Music names each song's artists, album, and length, so Aurral can tell the album's own audio from covers and other versions. The search is one request and usually takes less than a second.
 
 Aurral skips songs by another artist, such as covers and tribute acts. It also skips songs whose title has version wording that the request does not have, such as "Radio Edit", "(Live)", "Acoustic", "Karaoke", "Stereo Mix", or "Alternate Take". An album named for the version, such as "Pet Sounds (Stereo Mix)", has it. Remaster, "Mono", and "feat." wording does not matter. A song with the same title and length on another album, such as a compilation, is used only after the requested album's copy. Aurral checks it more strictly after the download, because an album such as a live album does not always say what it is.
 
@@ -36,9 +38,11 @@ Before Aurral accepts the download, it checks the title and artist that yt-dlp w
 
 If YouTube refuses a download with HTTP 403, Aurral runs it once more with fresh links before it tries the next result.
 
+YouTube limits how much one connection can download in an hour. When that happens, Aurral stops asking YouTube for 15 minutes at a time and continues by itself. A track that another source can serve moves on to that source. The others show **Waiting** in **Activity**, and fail only if YouTube still refuses after six hours.
+
 Aurral then applies the quality profile. It rejects the file if its measured AAC quality is not an enabled tier. Most YouTube audio is AAC 128, so keep that tier enabled to use yt-dlp.
 
-After the checks, Aurral writes the title, artist, album, album artist, year, and track number into the file. Tag-based servers such as Navidrome can then sort the track correctly.
+After the checks, Aurral writes the title, artist, album, album artist, year, and track number into the file. Tag-based servers such as Navidrome can then sort the track correctly. A song from the requested album also keeps its YouTube Music cover when Aurral does not know the album's MusicBrainz release group, which it would otherwise find the cover by.
 
 Aurral stores its own identity marker in an `AURRAL_IDS` tag, so Navidrome does not show it as the track description and your grouping tag stays yours. Older versions wrote the marker into the comment or grouping tag. After an update, Aurral moves it to its own tag once, in the files that it downloaded. It changes the comment or grouping tag only when it holds the marker.
 

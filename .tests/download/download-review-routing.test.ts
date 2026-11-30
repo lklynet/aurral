@@ -37,6 +37,7 @@ const [
   { getScheduledLibraryScanJobId, scanRegistrySchema },
   { libraryScanQueue },
   { processSourcePipelinePayload },
+  { youtubeSongSearch },
 ] = await setupIsolatedBackend(
   "download-review-routing",
   () => import("../../backend/services/downloadJobs/downloadTracker.ts"),
@@ -55,6 +56,7 @@ const [
   () => import("../../backend/services/libraryScanWorker.ts"),
   () => import("../../backend/services/jobs/queues.ts"),
   () => import("../../backend/services/download/sourcePipeline.ts"),
+  () => import("../../backend/services/apiClients/youtube.ts"),
 );
 
 const { blockPipelineJobForReview, finalizePipelineJobSuccess } = pipelineHelpersModule;
@@ -100,8 +102,12 @@ test("yt-dlp searches a compilation track by its own artist and reverses an empt
     channel: "Raspberries - Topic",
     durationSec: 203,
   });
-  vi.spyOn(client, "search").mockImplementation(async (query: string, options = {}) => {
-    queries.push(options.songs ? `songs: ${query}` : query);
+  vi.spyOn(youtubeSongSearch, "search").mockImplementation(async (query) => {
+    queries.push(`songs: ${query}`);
+    return [];
+  });
+  vi.spyOn(client, "search").mockImplementation(async (query) => {
+    queries.push(query);
     return query.startsWith("Go All the Way") ? [song] : [];
   });
   const jobId = createTrackedJob(

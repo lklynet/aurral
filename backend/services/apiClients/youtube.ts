@@ -51,6 +51,32 @@ export const youtubeVideoSearch = {
   },
 };
 
+// A song row reads "Artist, Artist & Artist • Album • 3:25". An artist without a
+// channel is plain text, so the names come from the row instead of its links.
+export const youtubeSongSearch = {
+  async search(query: string) {
+    const { youtube } = await getSession();
+    const results = await youtube.music.search(query, { type: "song" });
+    return (results.songs?.contents ?? []).flatMap((row) => {
+      if (row.item_type !== "song" || !row.id || !row.title) return [];
+      const details = row.flex_columns[1]?.title.runs?.map((run) => run.text) ?? [];
+      const [cover] = row.thumbnails;
+      return [
+        {
+          id: row.id,
+          title: row.title,
+          artists: details
+            .slice(0, Math.max(details.indexOf(" • "), 0))
+            .filter((name) => name !== ", " && name !== " & "),
+          album: row.album?.name ?? null,
+          durationSec: row.duration?.seconds ?? null,
+          cover: cover ? cover.url.replace(/=w\d+-h\d+/u, "=w1200-h1200") : null,
+        },
+      ];
+    });
+  },
+};
+
 type YoutubeSearchResult = Awaited<ReturnType<typeof youtubeVideoSearch.search>>[number];
 
 function videoPreference(result: YoutubeSearchResult, artistChannel: string | null) {

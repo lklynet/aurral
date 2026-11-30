@@ -298,6 +298,19 @@ const SYSTEM_TASKS = {
       await checkPluginUpdates();
     },
   },
+  "ytdlp-update": {
+    queue: "maintenance",
+    label: "yt-dlp update",
+    description: "Downloads a newer yt-dlp when one is released.",
+    schedule: { everyMs: 6 * HOUR },
+    startup: { delayMs: 20_000, priority: -5 },
+    async run() {
+      const { getDownloadClient } = await import("../download/downloadClientSettings.ts");
+      if (!getDownloadClient("ytdlp").isEnabled()) return;
+      const { updateYtdlp } = await import("../ytdlpUpdate.ts");
+      await updateYtdlp();
+    },
+  },
   "plugin-schedules": {
     queue: "maintenance",
     schedule: { everyMs: 15 * MINUTE },

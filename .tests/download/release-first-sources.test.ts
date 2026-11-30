@@ -50,6 +50,7 @@ const [
   { denyBlockedJob },
   { retryTrackDownload },
   { playlistManager },
+  { SourceBusyError },
 ] = await setupIsolatedBackend(
   "release-first-sources",
   () => import("../../backend/config/db-sqlite.ts"),
@@ -71,6 +72,7 @@ const [
   () => import("../../backend/services/downloadJobs/blockedJobReview.ts"),
   () => import("../../backend/services/albumJobs.ts"),
   () => import("../../backend/services/playlists/playlistManager.ts"),
+  () => import("../../backend/services/download/downloadSource.ts"),
 );
 const downloadWorker = localDownloadWorker(workerInstance);
 
@@ -469,6 +471,43 @@ test("a track request searches yt-dlp ranked first before its release, and never
     quick_searched_sources: "[]",
     status: "failed",
   });
+});
+
+test("a track request YouTube limits goes on to its release and Soulseek, then waits for YouTube off the search slots", async (t) => {
+  const sources = useQuickSources();
+  const retryAt = Date.now() + 15 * 60 * 1000;
+  sources.ytdlpSearch.mockImplementation(async () => {
+    throw new SourceBusyError("YouTube is limiting downloads right now", retryAt);
+  });
+  const group = album("limited", "Limited Band", [
+    { id: "limited-release", tracks: ["First", "Second", "Third"] },
+  ]);
+  await serveGroups(t, [group]);
+  const [track] = libraryJobs(group, ["Second"]);
+  assert.ok(track !== undefined);
+  await downloadWorker.processJob(trackedJob(downloadTracker, track));
+
+  let payload: PipelinePayload | null = claimQueued(track);
+  for (let step = 0; step < 60 && payload?.phase !== "waiting"; step += 1) {
+    sources.albumStep = payload?.albumGrab === true;
+    payload = await processPipelinePayload(payload);
+  }
+  assert.ok(payload?.delaySeconds);
+  assert.deepEqual([payload.source, payload.phase], ["ytdlp", "waiting"]);
+  assert.deepEqual(sources.searched(), ["soulseek album", "soulseek track"]);
+  assert.equal(storedRequest(track).quick_searched_sources, "[]");
+  assert.equal(trackedJob(downloadTracker, track).status, "downloading");
+
+  sources.ytdlpSearch.mockImplementation(async () => [
+    ytdlpResult({
+      id: "found",
+      title: "Limited Band - Second",
+      channel: "Limited Band - Topic",
+      durationSec: 200,
+    }),
+  ]);
+  const found = await processPipelinePayload(payload);
+  assert.deepEqual([found?.phase, found?.delaySeconds], ["download", 0]);
 });
 
 test("a track request starts on its release as before when an album source ranks above yt-dlp", async (t) => {

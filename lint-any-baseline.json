@@ -35,7 +35,7 @@
   ".tests/download/slskd-search-steps.test.ts": 3,
   ".tests/download/usenet-integration.test.ts": 3,
   ".tests/download/ytdlp-runtime.test.ts": 5,
-  ".tests/download/ytdlp-song-search.test.ts": 3,
+  ".tests/download/ytdlp-song-search.test.ts": 2,
   ".tests/fixtures/heap-limit-background-child.mts": 1,
   ".tests/fixtures/playlist-status-owner-probe.mts": 1,
   ".tests/flows/flow-auto-download.test.ts": 4,
