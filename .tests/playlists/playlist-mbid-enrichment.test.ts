@@ -149,6 +149,89 @@ test("enrichStaticPlaylistMbids resolves a track that names no album on its job'
   assert.equal(stored?.albumMbid, "album-shape");
 });
 
+test("enrichStaticPlaylistMbids keeps a Library file's own album when the playlist names another", async () => {
+  const song = { artistName: "Kate Bush", trackName: "Running Up That Hill" };
+  const links = ["recording-hounds", null].map((trackMbid) => {
+    const jobId = downloadTracker.addJob(
+      { ...song, albumName: "Hounds of Love", trackMbid },
+      "library",
+    );
+    assert.ok(jobId != null);
+    downloadTracker.setDone(jobId, `/library/Kate Bush/${trackMbid}.flac`);
+    return { jobId, trackMbid };
+  });
+  const playlist = flowPlaylistConfig.createStaticPlaylist({
+    name: "Imported",
+    tracks: links.map(({ jobId }, index) => ({
+      ...song,
+      albumName: `Music of the Millennium ${index + 1}`,
+      canonicalJobId: jobId,
+    })),
+  });
+
+  await enrichStaticPlaylistMbids(playlist.id, {
+    resolveTrackContext: async (track) =>
+      resolved(track, {
+        artistMbid: "artist-kate",
+        albumMbid: "album-millennium",
+        trackMbid: "recording-millennium",
+        trackNumber: 12,
+      }),
+  });
+
+  const stored = flowPlaylistConfig.getStaticPlaylist(playlist.id)?.tracks ?? [];
+  assert.deepEqual(
+    stored.map((track) => [track.albumMbid, track.trackMbid]),
+    [
+      ["album-millennium", "recording-hounds"],
+      ["album-millennium", "recording-millennium"],
+    ],
+  );
+  assert.deepEqual(
+    links.map(({ jobId }) => {
+      const job = downloadTracker.getJob(jobId);
+      return [job?.albumName, job?.artistMbid, job?.albumMbid, job?.trackMbid, job?.trackNumber];
+    }),
+    links.map(({ trackMbid }) => ["Hounds of Love", null, null, trackMbid, null]),
+  );
+});
+
+test("enrichStaticPlaylistMbids fills a job that still downloads and a file on the album the playlist means", async () => {
+  const jobs = [
+    { trackName: "Cloudbusting", albumName: "Best Of" },
+    { trackName: "The Big Sky", albumName: "Best Of", trackMbid: "recording-asked" },
+    { trackName: "Waking the Witch", albumName: "Hounds (Remaster)", albumMbid: "album-hounds" },
+  ].map((job) => {
+    const id = downloadTracker.addJob({ ...job, artistName: "Kate Bush" }, "library");
+    assert.ok(id != null);
+    return { id, trackName: job.trackName };
+  });
+  downloadTracker.setDone(jobs[2]!.id, "/library/Kate Bush/Waking the Witch.flac");
+  const playlist = flowPlaylistConfig.createStaticPlaylist({
+    name: "Imported",
+    tracks: jobs.map(({ id, trackName }) => ({
+      artistName: "Kate Bush",
+      trackName,
+      albumName: "Hounds of Love",
+      canonicalJobId: id,
+    })),
+  });
+
+  await enrichStaticPlaylistMbids(playlist.id, {
+    resolveTrackContext: async (track) =>
+      resolved(track, { albumMbid: "album-hounds", trackMbid: "recording-found", trackNumber: 5 }),
+  });
+
+  assert.deepEqual(
+    jobs.map(({ id }) => downloadTracker.getJob(id)?.trackNumber),
+    [5, null, 5],
+  );
+  assert.deepEqual(
+    flowPlaylistConfig.getStaticPlaylist(playlist.id)?.tracks.map(({ trackMbid }) => trackMbid),
+    ["recording-found", "recording-found", "recording-found"],
+  );
+});
+
 test("enrichStaticPlaylistMbids rescans the library after updating a downloaded job", async () => {
   const playlist = flowPlaylistConfig.createStaticPlaylist({
     name: "Downloaded",

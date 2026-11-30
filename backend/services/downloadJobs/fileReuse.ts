@@ -11,6 +11,7 @@ import {
   findLibraryTracksForAlbum,
 } from "../libraryReadModel.ts";
 import { getLibraryForArtistReferences, getLibraryTrackTitle } from "../libraryQueryService.ts";
+import { findLibraryCopies, year } from "../libraryTrackLookup.ts";
 import { getIndexedLibraryFile, getLibraryMediaFile } from "../libraryMediaStore.ts";
 import type { LibraryMediaFilesRow } from "../../db/rows.ts";
 import { classifyLibraryFileQuality } from "../qualityProfile.ts";
@@ -37,6 +38,7 @@ type SourceOptions = {
   targetPlaylistType?: string | null;
   downloadRoot?: string | null;
   excludeJobIds?: string[] | null;
+  anyAlbum?: boolean;
 };
 type ReuseTrackOptions = SourceOptions & {
   existingJobId?: string | null;
@@ -52,6 +54,7 @@ type ReuseSource = {
   sourceJob?: DownloadJob | null;
   externalPath?: string;
   albumName: string | null;
+  albumMetadata?: DownloadTrackInput;
 };
 type LibraryReadModel = ReturnType<typeof buildLibraryReadModel>;
 type ReadArtist = LibraryReadModel["artists"][number];
@@ -571,6 +574,36 @@ async function findLibraryFolderSource(
   return null;
 }
 
+async function findCopySource(track: DownloadTrackInput): Promise<ReuseSource | null> {
+  const readOnlyFolders = readOnlyFolderPaths();
+  for (const { file, album, place } of findLibraryCopies(track)) {
+    const sourcePath = path.resolve(file.path);
+    const external = file.source === "readonly";
+    if (external && !readOnlyFolders.some((folder) => isPathWithin(folder, sourcePath))) continue;
+    if (!(await fileExists(sourcePath))) continue;
+    const library = getIndexedLibraryFile(file.path);
+    return {
+      sourceType: file.source,
+      sourcePath,
+      ...(external && { externalPath: file.path }),
+      albumName: album.title,
+      albumMetadata: {
+        albumName: album.title,
+        artistMbid: library?.artistMbid ?? null,
+        albumMbid: library?.albumMbid ?? null,
+        trackMbid: library?.trackMbid ?? null,
+        releaseMbid: null,
+        releaseYear: year(album.releaseDate),
+        trackNumber: place.trackNumber,
+        discNumber: place.discNumber,
+        albumTrackCount: null,
+        albumTrackTitles: [],
+      },
+    };
+  }
+  return null;
+}
+
 async function findFolderSource(
   track: DownloadTrackInput,
   options: SourceOptions,
@@ -592,6 +625,8 @@ export async function resolveReusableTrackSource(
   if (aurralSource) return { source: aurralSource, reason: null };
   const folderSource = await findFolderSource(track, options);
   if (folderSource) return { source: folderSource, reason: null };
+  const copySource = options.anyAlbum ? await findCopySource(track) : null;
+  if (copySource) return { source: copySource, reason: null };
   return { source: null, reason: "No reusable Library or read-only folder file found" };
 }
 
@@ -967,6 +1002,9 @@ function knownIds(
   );
 }
 
+const isPlaylistRequest = (job: DownloadJob | null) =>
+  !job?.requestGroupId && Boolean(job?.startedByPlaylist || job?.cause?.kind === "playlist");
+
 export async function reuseTrackForPlaylist(
   track: DownloadTrackInput,
   playlistType: string,
@@ -996,6 +1034,9 @@ export async function reuseTrackForPlaylist(
     ...options,
     downloadRoot,
     targetPlaylistType,
+    anyAlbum:
+      targetPlaylistType === "library" &&
+      isPlaylistRequest(downloadTracker.getJob(options.existingJobId)),
   });
   if (!source) return { reused: false, reason };
 
@@ -1024,7 +1065,7 @@ export async function reuseTrackForPlaylist(
       quality: availableQuality(library),
     },
   );
-  downloadTracker.updateMetadata(jobId, knownIds(track, source, library));
+  downloadTracker.updateMetadata(jobId, source.albumMetadata ?? knownIds(track, source, library));
   console.log(
     `[FileReuse] Reused ${source.sourceType} track for ${playlistType}: ${track.artistName} - ${track.trackName}`,
   );

@@ -21,6 +21,7 @@ import {
   getLibraryTrackSample,
   invalidateLibraryQueryCache,
 } from "../../backend/services/libraryQueryService.ts";
+import { findLibraryCopies } from "../../backend/services/libraryTrackLookup.ts";
 import { toPublicLibrary } from "../../backend/services/publicLibrary.ts";
 import {
   buildLibraryReadModel,
@@ -603,6 +604,33 @@ test("artist and album reference reads resolve through indexed entity lookups", 
     db.prepare("DELETE FROM library_albums WHERE id = ?").run(album.id);
     db.prepare("DELETE FROM library_artists WHERE id = ?").run(artist.id);
   }
+});
+
+test("a Library copy is looked up by recording and by title without scanning the Library", () => {
+  const prepare = db.prepare.bind(db);
+  const prepared: string[] = [];
+  const spy = vi.spyOn(db, "prepare").mockImplementation((sql) => {
+    prepared.push(sql);
+    return prepare(sql);
+  });
+  findLibraryCopies({ artistName: "Artist", trackName: "Song", trackMbid: "recording" });
+  spy.mockRestore();
+
+  const plans = prepared.flatMap((sql) =>
+    db
+      .prepare<unknown[], { detail: string }>(`EXPLAIN QUERY PLAN ${sql}`)
+      .all(...Array.from({ length: (sql.match(/\?/g) || []).length }, () => "missing")),
+  );
+  assert.deepEqual(
+    ["idx_library_tracks_mbid", "idx_library_tracks_title"].filter(
+      (index) => !plans.some(({ detail }) => detail.includes(index)),
+    ),
+    [],
+  );
+  assert.deepEqual(
+    plans.filter(({ detail }) => /^SCAN/.test(detail)),
+    [],
+  );
 });
 
 test("album-reference reads preserve identity keys and album-specific ownership", () => {

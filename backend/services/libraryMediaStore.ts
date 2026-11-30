@@ -2920,10 +2920,8 @@ export function getIndexedLibraryFile(path: string) {
   const indexed = indexedLibraryFileStmt.get(normalizeText(path));
   if (!indexed) return null;
   const { artistName, artistMbid, ...file } = indexed;
-  return {
-    ...file,
-    artistMbid: isVariousArtistsCredit(artistName, artistMbid) ? null : artistMbid,
-  };
+  const compilation = isVariousArtistsCredit(artistName, artistMbid);
+  return { ...file, compilation, artistMbid: compilation ? null : artistMbid };
 }
 
 export function getLibraryMediaFile({ source, path }: { source: string; path: string }) {

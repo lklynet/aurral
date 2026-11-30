@@ -31,6 +31,7 @@ const libraryMetadataSchema = v.looseObject({
   albumType: nullableText,
   releaseType: nullableText,
   disambiguation: nullableText,
+  secondaryTypes: lenient(listOf(v.string())),
   edition: lenient(v.string()),
   requestedRelease: nullableText,
   trackList: lenient(v.nullable(v.looseObject({ release: nullableText }))),
