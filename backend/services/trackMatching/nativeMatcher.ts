@@ -692,24 +692,30 @@ export function verifyDownloadedRecording(
   request: RecordingRequest,
   observed: RecordingCandidate & { album?: string | null },
   policy: MatchPolicy = MATCH_POLICY,
-  folder: { isrcRecordingMbids?: ReadonlyArray<unknown> | null; isrc?: string | null } = {},
+  folder: {
+    isrcRecordingMbids?: ReadonlyArray<unknown> | null;
+    isrc?: string | null;
+    // The pinned release's recording IDs when a single track downloads without
+    // an album import, which is the only other way to count a recording.
+    releaseRecordingIds?: ReadonlyArray<ReadonlyArray<unknown>> | null;
+  } = {},
 ) {
   const prepared = prepareRecordingRequest(request);
   const result = compareRecording(request, observed, policy, prepared);
   const sameAlbum = isSameAlbumTitle(request.albumName, observed.album);
   const requestIds = [request.recordingMbid, ...asNames(request.recordingMbidAliases)];
-  // Only an imported release and its folder can tell whether the ISRC is
+  // Only a pinned release and its folder can tell whether the ISRC is
   // unambiguous; without them the file is judged as before.
+  const releaseRecordingIds =
+    folder.releaseRecordingIds ??
+    (request.releaseTracks ?? []).map((track) => [
+      track.recordingMbid,
+      ...asNames(track.recordingMbidAliases),
+    ]);
   const unambiguous =
     folder.isrcRecordingMbids != null &&
     isIsrcUnambiguous(
-      isrcRecordingCounts(
-        (request.releaseTracks ?? []).map((track) => [
-          track.recordingMbid,
-          ...asNames(track.recordingMbidAliases),
-        ]),
-        folder.isrcRecordingMbids,
-      ),
+      isrcRecordingCounts(releaseRecordingIds, folder.isrcRecordingMbids),
       observed.isrcRecordingMbid,
       requestIds,
     );

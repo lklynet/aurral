@@ -1397,3 +1397,80 @@ test("an ISRC shared by two files of the folder does not clear the sibling place
   assert.notEqual(outcome.decision, POST_DOWNLOAD_DECISIONS.VERIFIED, JSON.stringify(outcome));
   assert.ok(outcome.contradictions?.includes("sibling-track-index"));
 });
+
+test("one track of an album verifies from its folder ISRC without a whole-album import", async () => {
+  vi.mocked(lookupIds).mockResolvedValue(
+    new Map([["isrc:XXABC2600011", { trackMbid: ISRC_SECOND, albumMbid: null, artistMbid: null }]]),
+  );
+  const filePath = "/staging/01 Second Song.flac";
+  const selection = await selectVerifiedDownloadedFile({
+    request: {
+      artistName: "The Band",
+      trackName: "Second Song",
+      albumName: "Album",
+      durationMs: 200000,
+      trackNumber: 2,
+      discNumber: 1,
+      recordingMbid: ISRC_SECOND,
+      albumTrackTitles: ["First Song", "Second Song"],
+      albumTrackCount: 2,
+    },
+    filePaths: [filePath],
+    source: "tidarr",
+    options: {
+      release: twoTrackRelease,
+      parseFile: stubParseFile(
+        stubParsed(
+          {
+            title: "Second Song",
+            artist: "Guest Singer",
+            album: "Album",
+            track: 1,
+            isrc: ["XXABC2600011"],
+          },
+          200,
+        ),
+      ),
+    },
+  });
+  assert.equal(selection.filePath, filePath);
+  assert.equal(
+    selection.validation?.decision,
+    POST_DOWNLOAD_DECISIONS.VERIFIED,
+    JSON.stringify(selection.validation),
+  );
+  // The import check re-validates the chosen file without the release, so the
+  // release's recording counts travel with it.
+  assert.deepEqual(selection.releaseRecordingIds, [[ISRC_FIRST], [ISRC_SECOND]]);
+  const imported = await validateDownloadedTrackFile({
+    request: {
+      artistName: "The Band",
+      trackName: "Second Song",
+      albumName: "Album",
+      durationMs: 200000,
+      trackNumber: 2,
+      discNumber: 1,
+      recordingMbid: ISRC_SECOND,
+    },
+    filePath,
+    source: "tidarr",
+    options: {
+      isrcRecordingMbid: selection.isrcRecordingMbid,
+      folderIsrcRecordingMbids: selection.folderIsrcRecordingMbids,
+      releaseRecordingIds: selection.releaseRecordingIds,
+      parseFile: stubParseFile(
+        stubParsed(
+          {
+            title: "Second Song",
+            artist: "Guest Singer",
+            album: "Album",
+            track: 1,
+            isrc: ["XXABC2600011"],
+          },
+          200,
+        ),
+      ),
+    },
+  });
+  assert.equal(imported.decision, POST_DOWNLOAD_DECISIONS.VERIFIED, JSON.stringify(imported));
+});
