@@ -3,6 +3,8 @@ import assert from "node:assert/strict";
 
 import {
   buildSearchSections,
+  getAlbumCardLink,
+  getArtistCardPath,
   getTrackAlbumLink,
   getTrackArtistLink,
   type SearchItem,
@@ -166,5 +168,74 @@ describe("song artist and album links", () => {
     },
   ])("$song.source album opens $to", ({ song, to }) => {
     assert.equal(getTrackAlbumLink(song)?.to, to);
+  });
+});
+
+describe("album and artist card links", () => {
+  const ownedAlbum = { ...libraryAlbum, libraryId: "7" };
+  const catalogCopy = { ...catalogAlbum("rg-ok", "OK Computer"), artistMbid: "a-rh" };
+  const ownedArtist = { type: "artist", source: "library", libraryId: "4", name: "Radiohead" };
+
+  test.each([
+    { name: "a Library album with no artist MBID", album: ownedAlbum, to: "/album/rg-ok" },
+    {
+      name: "a Library album with no artist MBID that the catalog also found",
+      album: buildSearchSections<SearchItem>({
+        library: { albums: [{ ...ownedAlbum, artistMbid: null }] },
+        catalog: { albums: [catalogCopy] },
+      }).albums[0],
+      to: "/album/rg-ok",
+    },
+    {
+      name: "a Library album with an artist MBID",
+      album: { ...ownedAlbum, artistMbid: "a-rh" },
+      to: "/album/rg-ok",
+      releaseGroup: "rg-ok",
+    },
+    {
+      name: "a catalog album",
+      album: catalogCopy,
+      to: "/album/rg-ok",
+      releaseGroup: "rg-ok",
+    },
+    {
+      name: "a catalog album with no artist MBID",
+      album: catalogAlbum("rg-ok", "OK Computer"),
+      to: undefined,
+    },
+  ])("$name opens $to", ({ album, to, releaseGroup }) => {
+    assert.ok(album);
+    const link = getAlbumCardLink(album);
+    assert.equal(link?.to, to);
+    const state = link?.state;
+    assert.equal(
+      state && "focusReleaseGroup" in state ? state.focusReleaseGroup.id : undefined,
+      releaseGroup,
+    );
+  });
+
+  test.each([
+    {
+      name: "a Library artist with no MBID",
+      artist: { ...ownedArtist, id: "4", hasMbid: false },
+      to: "/library/artist/4",
+    },
+    {
+      name: "a Library artist with an MBID",
+      artist: { ...ownedArtist, id: "a-rh", hasMbid: true },
+      to: "/artist/a-rh",
+    },
+    {
+      name: "a catalog artist",
+      artist: { id: "a-rh", type: "artist", source: "metadata", hasMbid: true },
+      to: "/artist/a-rh",
+    },
+    {
+      name: "a tag search artist",
+      artist: { id: "a-rh", type: "artist" },
+      to: "/artist/a-rh",
+    },
+  ])("$name opens $to", ({ artist, to }) => {
+    assert.equal(getArtistCardPath(artist), to);
   });
 });
