@@ -14,6 +14,9 @@ import {
   LISTENS_MIX_PREFIX,
 } from "../../../lib/browsePlaylists.ts";
 import { sharedFriendTracks, type FriendTracks } from "../hubFriends.ts";
+import { getCachedArtistsByMbid } from "../providers/metadataProvider.ts";
+import { titleMatchText, withoutGuests } from "../trackMatching/nativeMatcher.ts";
+import { withoutRemasterLabel } from "../trackMatching/titleText.ts";
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 const MIX_SIZE = 50;
@@ -105,6 +108,8 @@ const playsStmt = db.prepare<
   WHERE user_id = ? AND played_at <= ?
   GROUP BY lower(artist), lower(title)
 `);
+
+const songKey = (title: string) => titleMatchText(withoutRemasterLabel(withoutGuests(title)));
 
 const trackPlays = (userId: number, now: number) =>
   playsStmt.all(
@@ -477,19 +482,37 @@ async function buildMixes(userId: number, now: number): Promise<Mix[]> {
         )
         .all(...topIds)
     : [];
-  for (const artist of artists.slice(0, BEST_OF_ARTISTS)) {
+  const bestOfArtists = artists.slice(0, BEST_OF_ARTISTS);
+  const records = await getCachedArtistsByMbid(
+    bestOfArtists.flatMap((artist) => artist.mbid ?? []),
+  );
+  for (const artist of bestOfArtists) {
     const id = `artist-${artist.id}`;
     const shuffled = random(id);
-    const trackIds = artistTracks
+    const topTracks = (artist.mbid && records.get(artist.mbid)?.topTracks) || [];
+    const popular = new Map<string, number | null>(
+      topTracks.map(({ title }) => [songKey(title), null]),
+    );
+    popular.delete("");
+    const rest = artistTracks
       .filter((track) => track.artistId === artist.id)
       .map((track) => ({
         trackId: track.trackId,
+        song: songKey(track.title),
         plays: played.get(playKey(track.artist, track.title))?.total ?? 0,
         tiebreak: shuffled(),
       }))
-      .sort((left, right) => right.plays - left.plays || left.tiebreak - right.tiebreak)
-      .slice(0, MIX_SIZE)
-      .map((track) => track.trackId);
+      .filter(({ song, trackId }) => {
+        if (popular.get(song) !== null) return true;
+        popular.set(song, trackId);
+        return false;
+      });
+    const leading = [...popular.values()].filter((trackId) => trackId !== null);
+    rest.sort(
+      (left, right) =>
+        (leading.length ? 0 : right.plays - left.plays) || left.tiebreak - right.tiebreak,
+    );
+    const trackIds = [...leading, ...rest.map(({ trackId }) => trackId)].slice(0, MIX_SIZE);
     mixes.push({
       id,
       name: `Best of ${artist.name}`,
