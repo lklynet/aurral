@@ -354,11 +354,20 @@ test("the daily check finds newer versions with what they add, and Update all in
   assert.equal(getInboxForUser(adminUser.id).items.length, 0);
 });
 
-test("the official catalog reads catalog.json, falls back on 404, and installs by id", async (t) => {
+test("the official catalog reads catalog.json from the latest release, falls back on 404, and installs by id", async (t) => {
   let serveCatalog = true;
   let catalogHits = 0;
   const server = await createMockHttpServer((request, response) => {
-    if (request.url === "/lklynet/aurral-plugins/main/catalog.json") {
+    if (request.url === "/lklynet/aurral-plugins/releases/latest") {
+      response.statusCode = 302;
+      response.setHeader(
+        "Location",
+        "https://github.com/lklynet/aurral-plugins/releases/tag/2026-11-30",
+      );
+      response.end();
+      return;
+    }
+    if (request.url === "/lklynet/aurral-plugins/2026-11-30/catalog.json") {
       catalogHits += 1;
       if (!serveCatalog) {
         response.statusCode = 404;
@@ -396,6 +405,7 @@ test("the official catalog reads catalog.json, falls back on 404, and installs b
   vi.spyOn(globalThis, "fetch").mockImplementation((input, init) =>
     realFetch(
       String(input)
+        .replace("https://github.com", server.url)
         .replace("https://raw.githubusercontent.com", server.url)
         .replace("https://api.github.com", server.url),
       init,

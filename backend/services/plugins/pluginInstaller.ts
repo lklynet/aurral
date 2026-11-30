@@ -2,10 +2,7 @@ import { randomUUID } from "node:crypto";
 import fs from "node:fs/promises";
 import path from "node:path";
 import * as v from "valibot";
-import {
-  OFFICIAL_PLUGINS_CATALOG_URL,
-  OFFICIAL_PLUGINS_URL,
-} from "../../../lib/officialPlugins.ts";
+import { OFFICIAL_PLUGINS_URL, officialPluginsCatalogUrl } from "../../../lib/officialPlugins.ts";
 import { resolveAurralDataDir } from "../../config/data-dir.ts";
 import { dbOps, userOps } from "../../db/helpers/index.ts";
 import { hasPermission } from "../auth.ts";
@@ -312,8 +309,30 @@ async function installFromInspected(token: string, ids: string[]) {
   };
 }
 
+const OFFICIAL_RELEASE_TAG = /\/releases\/tag\/([^/?#]+)/;
+
+async function officialCatalogRef() {
+  const response = await fetch(`${OFFICIAL_PLUGINS_URL}/releases/latest`, {
+    method: "HEAD",
+    headers: HEADERS,
+    redirect: "manual",
+    signal: AbortSignal.timeout(CATALOG_TIMEOUT_MS),
+  }).catch(() => {
+    throw new PluginRequestError(502, "Couldn't reach the official plugin catalog");
+  });
+  const location = response.headers.get("location") ?? "";
+  const tag = OFFICIAL_RELEASE_TAG.exec(location)?.[1];
+  if (tag) return decodeURIComponent(tag);
+  if (response.status === 404 || (response.status >= 300 && response.status < 400)) return "main";
+  throw new PluginRequestError(
+    502,
+    `Couldn't reach the official plugin catalog: HTTP ${response.status}`,
+  );
+}
+
 async function loadOfficialCatalog(): Promise<{ plugins: CatalogEntry[] }> {
-  const response = await fetch(OFFICIAL_PLUGINS_CATALOG_URL, {
+  const ref = await officialCatalogRef();
+  const response = await fetch(officialPluginsCatalogUrl(ref), {
     headers: { ...HEADERS, Accept: "application/json" },
     signal: AbortSignal.timeout(CATALOG_TIMEOUT_MS),
   }).catch(() => {
