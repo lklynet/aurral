@@ -2,6 +2,7 @@ import fs from "node:fs/promises";
 import path from "node:path";
 import * as v from "valibot";
 import { asAppError } from "../../lib/errors.ts";
+import { trackSearchArtist } from "./downloadJobs/trackSearchQueries.ts";
 import {
   DownloadFailedError,
   DownloadSourceError,
@@ -229,7 +230,7 @@ function nzbSource(id: NzbSourceId) {
     albums: {
       search,
       async manualSearch(album, track) {
-        const query = [track.artistName, track.trackName, track.albumName]
+        const query = [trackSearchArtist(track), track.trackName, track.albumName]
           .filter(Boolean)
           .join(" ");
         const releases = tidarr

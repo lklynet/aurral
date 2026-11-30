@@ -11,6 +11,7 @@ import {
   recordTrackJobQueued,
   recordTrackJobSearching,
 } from "../aurralHistoryService.ts";
+import { withCompilationCredit } from "../downloadJobs/compilationCredit.ts";
 import { flowPlaylistConfig } from "./flowPlaylistConfig.ts";
 import {
   buildCoreTrackIdentity,
@@ -767,7 +768,9 @@ async function researchPlaylistTrack({ playlistId, jobId }: OperationPayload = {
   }
   const previousFinalPath = job.finalPath;
   if (job.status === "done" && isAurralOwnedPath(job.finalPath)) {
-    const replacementJobId = downloadTracker.addReplacementSearchJob(job);
+    const replacementJobId = downloadTracker.addReplacementSearchJob(
+      await withCompilationCredit(job.id),
+    );
     if (!replacementJobId) {
       return { alreadyProcessing: true };
     }
@@ -842,7 +845,9 @@ async function researchLibraryTrack({ trackId, albumId }: OperationPayload = {})
     return { alreadyProcessing: true };
   }
 
-  const replacementJobId = downloadTracker.addReplacementSearchJob(sourceJob);
+  const replacementJobId = downloadTracker.addReplacementSearchJob(
+    await withCompilationCredit(sourceJob.id),
+  );
   if (!replacementJobId) return { alreadyProcessing: true };
   if (!downloadTracker.enqueueDownloadPipeline(replacementJobId)) {
     const replacementJob = downloadTracker.getJob(replacementJobId);

@@ -6,7 +6,7 @@
 
 import { normalizeReleaseText } from "../providers/metadataRanking.ts";
 import { titleMatchText } from "../trackMatching/nativeMatcher.ts";
-import { stripReleaseTypeSuffix } from "./trackSearchQueries.ts";
+import { stripReleaseTypeSuffix, trackSearchArtist } from "./trackSearchQueries.ts";
 import { coreAlbumTitle } from "../trackMatching/titleText.ts";
 
 function quote(value: string | null | undefined) {
@@ -53,11 +53,15 @@ interface DeemixTrackContext {
   title?: string | null;
   artistName?: string | null;
   artist?: string | null;
+  artistAliases?: string[] | null;
 }
 
 export function buildDeemixSearchQueries(context: DeemixTrackContext) {
   const trackName = String(context?.trackName || context?.title || "").trim();
-  const artistName = String(context?.artistName || context?.artist || "").trim();
+  const artistName = trackSearchArtist({
+    artistName: context?.artistName || context?.artist,
+    artistAliases: context?.artistAliases,
+  });
   if (!trackName) return [];
   const queries = [];
   if (artistName) {

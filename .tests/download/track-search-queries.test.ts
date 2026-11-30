@@ -1,5 +1,6 @@
 import { test } from "vite-plus/test";
 import assert from "node:assert/strict";
+import { buildDeemixSearchQueries } from "../../backend/services/downloadJobs/deemixSearch.ts";
 import {
   bypassBannedArtistTerm,
   buildAlbumSearchTiers,
@@ -245,4 +246,11 @@ test("a compilation track searches with its own artist, never Various Artists", 
   );
   assert.equal(queries[0], "Blue Swede Hooked on a Feeling");
   assert.ok(queries.every((query) => !/various/i.test(query)));
+
+  const track = { artistName: "Various Artists", trackName: "Hooked on a Feeling" };
+  for (const [aliases, deezer] of [
+    [["Blue Swede"], 'artist:"Blue Swede" track:"Hooked on a Feeling"'],
+    [[], "Hooked on a Feeling"],
+  ] as const)
+    assert.equal(buildDeemixSearchQueries({ ...track, artistAliases: [...aliases] })[0], deezer);
 });
