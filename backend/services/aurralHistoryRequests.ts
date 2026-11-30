@@ -19,6 +19,8 @@ import {
 } from "./downloadJobs/downloadTracker.ts";
 import { IMPORT_PROVIDER_LABELS, isNativeImportProvider } from "../../lib/importProviders.ts";
 import { isOwnKey } from "../../lib/ownKey.ts";
+import { jobActionsFor } from "./downloadJobs/jobAccess.ts";
+import type { RequestUser } from "../middleware/requestUser.ts";
 import {
   MAX_AGE_MS,
   albumRequestReferenceId,
@@ -380,6 +382,8 @@ export interface RequestItem {
   cause: ActivityCause | null;
   inQueue: boolean;
   jobRemoved: boolean;
+  canControl: boolean;
+  canReview: boolean;
 }
 
 type HistoryRequestOptions = {
@@ -392,6 +396,8 @@ type HistoryRequestOptions = {
   requestGroupId?: string | null;
   cause?: ActivityCause | null;
   jobRemoved?: boolean;
+  canControl?: boolean;
+  canReview?: boolean;
 };
 
 export const toHistoryRequestItem = (
@@ -449,6 +455,8 @@ export const toHistoryRequestItem = (
     upgrade: entry.metadata?.upgrade || null,
     cause: options.cause ?? null,
     jobRemoved: options.jobRemoved ?? false,
+    canControl: options.canControl ?? false,
+    canReview: options.canReview ?? false,
     inQueue:
       entry.status === "processing" || entry.status === "pending" || entry.status === "blocked",
   };
@@ -507,7 +515,7 @@ const buildActiveTrackHistory = (job: HistoryJob | null | undefined): AurralHist
   };
 };
 
-export const getAurralHistoryRequests = async (user: RequesterUser | null = null) => {
+export const getAurralHistoryRequests = async (user: RequestUser | null = null) => {
   await syncActivityFeedHistory();
   const entries: AurralHistoryEntry[] = [
     ...loadPendingPlaylistImportHistory(user),
@@ -616,6 +624,10 @@ export const getAurralHistoryRequests = async (user: RequesterUser | null = null
       albumGrab: manifest ? { ...manifest, libraryAlbumId: libraryAlbumId || null } : null,
       cause: entry.kind === "track_download" && job ? describeCause(downloadCause(job)) : null,
       jobRemoved: entry.kind === "track_download" && Boolean(jobId) && !job,
+      ...(user &&
+        job &&
+        entry.kind === "track_download" &&
+        jobActionsFor(user, job, () => requesterFromMetadata(entry.metadata)?.userId)),
     });
   });
 };

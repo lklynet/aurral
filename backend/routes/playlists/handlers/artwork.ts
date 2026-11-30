@@ -20,9 +20,9 @@ import { sendImageFile } from "../../shared/sendImageFile.ts";
 import { getArtworkContentTypeForExtension } from "../../../services/playlistArtworkGenerator.ts";
 import { getPlaylistArtworkState } from "../../../services/playlistArtworkState.ts";
 import { PLAYLIST_COVER_TEMPLATES } from "../../../services/playlistCoverTemplates.ts";
+import { canAccessPlaylistType } from "../../../services/downloadJobs/jobAccess.ts";
 import {
   canAccessJobThroughPlaylist,
-  canAccessPlaylistType,
   canManagePlaylistType,
   ownerOnly,
   requirePlaylistAccess,

@@ -256,6 +256,8 @@ export function groupAlbumGrabRequests(requests: ActivityRequest[]) {
       id,
       jobId: null,
       jobRemoved: false,
+      canControl: false,
+      canReview: false,
       kind: "album_download",
       source: "aurral",
       trackName: null,

@@ -78,12 +78,16 @@ test("an album grab keeps completed tracks inside its queue row until every trac
       status: "completed",
       completedAt: "2026-09-29T15:08:00Z",
       jobRemoved: index === 0,
+      canControl: true,
+      canReview: true,
     })),
   );
   assert.ok(done !== undefined);
   assert.equal(done.id, row.id);
   assert.equal(done.statusLabel, "Completed");
   assert.equal(done.jobRemoved, false);
+  assert.equal(done.canControl, false);
+  assert.equal(done.canReview, false);
   assert.deepEqual(
     done.children?.map((child) => child.jobRemoved),
     [true, false, false],

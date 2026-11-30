@@ -65,5 +65,7 @@ export const activityRequest = (overrides: Partial<ActivityRequest> = {}): Activ
   cause: null,
   inQueue: false,
   jobRemoved: false,
+  canControl: false,
+  canReview: false,
   ...overrides,
 });
