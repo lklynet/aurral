@@ -44,7 +44,7 @@ Matching removes Latin accents and treats equivalent Unicode spellings as equal.
 
 yt-dlp finds one track at a time. It searches YouTube Music first, and searches YouTube videos only when no YouTube Music song is the requested recording.
 
-The YouTube Music song search for `Artist Title` lists only song IDs and titles. Aurral reads the songs whose titles could be the requested track for YouTube Music's own artists, album, and length, three at a time and at most six. It skips an entry without a title and a song the user denied. A song that cannot be read, such as an age-restricted one, is left out. Every read a batch starts is waited for, so one search always judges the same songs. After each batch, the search stops when a song is accepted or verified, so it reads the next three only when none read so far could be the track. The whole YouTube Music search has a 6-second deadline, because now and then one read stalls for 15 seconds or more. At the deadline the reads still running are killed and the songs already read are judged, so a stalled read holds its batch until then. In a live sample of 16 tracks searched nine times each, the whole yt-dlp search took a median of 4.0 seconds and 9.3 seconds at the 90th percentile. The slowest searches are the ones that fall back to videos, either because no song is the track or because the song list or every read in a batch stalled past the deadline.
+The YouTube Music song search for `Artist Title` is one request through youtubei.js. It lists up to 20 songs with their artists, album, and length, and Aurral judges all of them at once. It leaves out a song the user denied.
 
 A song is judged on those names, the way a store result is:
 
@@ -55,7 +55,9 @@ A song is judged on those names, the way a store result is:
 
 Release checks, such as track count or tracklist, do not apply to yt-dlp.
 
-When no song is accepted or verified, or the YouTube Music search fails, Aurral searches videos for `Artist Title`, then `Artist Title official audio`. It searches `Title Artist` only when those find no videos. A YouTube Music song ID is also a video ID, so a video replaces the song with its ID. A song rejected for its album can still be chosen as the artist's own upload, judged on its channel. At most ten yt-dlp processes search for one track: the song search, six song reads, and three video searches. The YouTube Music part ends within 6 seconds, and each video search has a 60-second timeout.
+When no song is accepted or verified, or the YouTube Music search fails, Aurral searches videos for `Artist Title`, then `Artist Title official audio`. It searches `Title Artist` only when those find no videos. A YouTube Music song ID is also a video ID, so a video replaces the song with its ID. A song rejected for its album can still be chosen as the artist's own upload, judged on its channel. At most three yt-dlp processes search for one track, one for each video search, and each has a 60-second timeout.
+
+When YouTube limits this connection, every yt-dlp search and download ends with `SourceBusyError` for 15 minutes without asking YouTube again. The pipeline tries every other source first and then waits for yt-dlp. A track with no other source keeps its search slot while it waits, so a long queue pauses instead of every track in it meeting the limit.
 
 Aurral reads a video title the same way before and after the download. It removes upload wording such as "Official Music Video", "(Audio)", "Audio Oficial", or "| Album". The part of the title that names the requested artist is the artist, whether it comes first, last, or before 「Title」, and the part closest to the requested title is the title. A channel's name counts as the artist only when it is the artist's own channel, such as "Fleetwood Mac - Topic" or "DaftPunkVEVO".
 
