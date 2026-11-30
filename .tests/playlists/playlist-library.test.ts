@@ -9,6 +9,7 @@ import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 import type { DownloadJob } from "../../backend/services/downloadJobs/downloadTracker.ts";
 import { signedInAs } from "../helpers/honoApp.ts";
+import { serveGroups } from "../helpers/releaseFixture.ts";
 import { testUser } from "../helpers/userFixtures.ts";
 import { VARIOUS_ARTISTS_MBID } from "../../lib/artistCredit.ts";
 import { parseM3u } from "../../lib/m3u.ts";
@@ -784,7 +785,7 @@ test("a replacement search from a Library copy's row looks for the file's album"
   assert.deepEqual(albumOf(requireFixture(replacement)), bestOf);
 });
 
-test("a playlist drops a Library copy without its file and finds it again after a failure", async () => {
+test("a playlist drops a Library copy without its file and finds it again after a failure", async (t) => {
   const { file, playlist, entry, job } = await linkOnBestOf();
   const linked = job().id;
   await operations.processPlaylistOperation({
@@ -808,6 +809,7 @@ test("a playlist drops a Library copy without its file and finds it again after 
   downloadTracker.setFailed(jobFor(entry).id, "No results");
   await fs.rename(`${file}.away`, file);
   await scan();
+  await serveGroups(t, []);
   await operations.processPlaylistOperation({
     kind: "static-playlist-research-track",
     playlistId: greyed.id,
