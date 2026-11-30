@@ -7,11 +7,14 @@ import path from "path";
 import { dbOps } from "../db/helpers/index.ts";
 import { asAppError } from "../../lib/errors.ts";
 import type { StoredIntegrations } from "../db/helpers/settings.ts";
+import { SourceBusyError } from "./download/downloadSource.ts";
 import { resolveYtdlpStagingRoot } from "./downloadFolderConfig.ts";
 
 const DEFAULT_BINARY = "yt-dlp";
 const SEARCH_LIMIT = 5;
 const DOWNLOAD_TIMEOUT_MS = 10 * 60 * 1000;
+const YOUTUBE_BREAK_MS = 15 * 60 * 1000;
+const YOUTUBE_LIMIT_MESSAGE = "YouTube is limiting downloads right now";
 const AUDIO_FORMAT = "m4a";
 const TEST_VIDEO_URL = "https://www.youtube.com/watch?v=jNQXAC9IVRw";
 const DROPPED_TAGS = ["description", "synopsis", "comment", "purl", "genre", "date"];
@@ -114,17 +117,29 @@ type RunOptions = {
   signal?: AbortSignal;
 };
 
+let limitedUntil = 0;
+
+export function assertYoutubeReady() {
+  if (Date.now() < limitedUntil) throw new SourceBusyError(YOUTUBE_LIMIT_MESSAGE, limitedUntil);
+}
+
 async function runYtdlp(
   args: string[],
   { config = null, ...options }: RunOptions & { config?: YtdlpSettings | null } = {},
 ) {
+  assertYoutubeReady();
   const cookiesPath = String(getSettings(config).cookiesPath || "").trim();
   try {
     return await (cookiesPath
       ? spawnWithCookies(cookiesPath, args, options)
       : spawnYtdlp(args, options));
   } catch (error) {
-    if (!/not a bot/iu.test(asAppError(error)?.message || "")) throw error;
+    const message = asAppError(error)?.message || "";
+    if (/rate-limited by YouTube|HTTP Error 429/u.test(message)) {
+      limitedUntil = Date.now() + YOUTUBE_BREAK_MS;
+      throw new SourceBusyError(YOUTUBE_LIMIT_MESSAGE, limitedUntil);
+    }
+    if (!/not a bot/iu.test(message)) throw error;
     throw new Error(
       cookiesPath
         ? "YouTube asks yt-dlp to sign in. The cookies file has expired, so export it again."

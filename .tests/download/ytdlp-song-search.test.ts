@@ -19,6 +19,7 @@ const [
   { processSourcePipelinePayload },
   { ytdlpSource },
   { youtubeSongSearch },
+  { processPipelinePayload },
 ] = await setupIsolatedBackend(
   "ytdlp-song-search",
   () => import("../../backend/config/db-sqlite.ts"),
@@ -26,6 +27,7 @@ const [
   () => import("../../backend/services/download/sourcePipeline.ts"),
   () => import("../../backend/services/ytdlpSource.ts"),
   () => import("../../backend/services/apiClients/youtube.ts"),
+  () => import("../../backend/services/downloadPipeline.ts"),
 );
 
 type YtdlpPayload = import("../../backend/services/download/sourcePipeline.ts").SourcePayload;
@@ -42,6 +44,7 @@ type Fixtures = {
   songLists: Record<string, { id: string; title?: string }[]>;
   songs: Record<string, SongFixture>;
   videos: Record<string, { id: string; title: string; channel: string; duration: number }[]>;
+  limited?: boolean;
 };
 
 const recorded: Fixtures = JSON.parse(
@@ -86,6 +89,10 @@ await writeFile(
     "  const videos = fixtures.videos[target.slice(target.indexOf(':') + 1)] || [];",
     "  process.stdout.write(videos.map((entry) => JSON.stringify(entry)).join('\\n'));",
     "  process.exit(0);",
+    "}",
+    "if (fixtures.limited) {",
+    `  process.stderr.write("ERROR: [youtube] x: Video unavailable. This content isn't available, try again later. The current session has been rate-limited by YouTube for up to an hour. It is recommended to use \`-t sleep\` to add a delay between video requests to avoid exceeding the rate limit. For more information, refer to  https://github.com/yt-dlp/yt-dlp/wiki/Extractors#this-content-isnt-available-try-again-later");`,
+    "  process.exit(1);",
     "}",
     "const id = new URL(target).searchParams.get('v');",
     "const song = fixtures.songs[id];",
@@ -548,3 +555,115 @@ for (const track of [
     await assert.rejects(access(path.dirname(finalize.downloadedPath)));
   });
 }
+
+const dreams = {
+  artistName: "Fleetwood Mac",
+  trackName: "Dreams",
+  albumName: "Rumours",
+  durationMs: 257000,
+};
+const MINUTE = 60 * 1000;
+
+// The client remembers YouTube's limit, so each of these tests runs on a past
+// day of its own.
+let daysAgo = 10;
+function usePastClock() {
+  daysAgo -= 1;
+  const start = Date.now() - daysAgo * 24 * 60 * MINUTE;
+  vi.useFakeTimers({ toFake: ["Date"], now: start });
+  return (minutes: number) => vi.setSystemTime(start + minutes * MINUTE);
+}
+
+const step = async (payload: Parameters<typeof processPipelinePayload>[0] | null) => {
+  assert.ok(payload);
+  return processPipelinePayload(payload);
+};
+
+const activity = (jobId: string) =>
+  db
+    .prepare<[string], { status_label: string | null; subtitle: string | null }>(
+      "SELECT status_label, subtitle FROM aurral_history WHERE id = 'aurral-track_download-' || ?",
+    )
+    .get(jobId);
+
+test("yt-dlp waits out YouTube's limit without asking YouTube again and then finishes the track", async () => {
+  const at = usePastClock();
+  await useFixtures((fixtures) => {
+    fixtures.limited = true;
+  });
+  const jobId = downloadTracker.addJob(dreams, "ytdlp-limit");
+  const otherId = downloadTracker.addJob(
+    {
+      artistName: "Daft Punk",
+      trackName: "Get Lucky",
+      albumName: "Random Access Memories",
+      durationMs: 369000,
+    },
+    "ytdlp-limit",
+  );
+  assert.ok(jobId && otherId);
+  const search = { phase: "search", source: "ytdlp" as const };
+  const download = await step({ ...search, jobId, destination: "ytdlp-limit" });
+  const otherDownload = await step({ ...search, jobId: otherId });
+  assert.deepEqual([download?.phase, otherDownload?.phase], ["download", "download"]);
+  const waiting = await step(download);
+  assert.deepEqual([waiting?.phase, waiting?.delaySeconds], ["search", 15 * 60]);
+  assert.deepEqual(activity(jobId), {
+    status_label: "Waiting",
+    subtitle: "YouTube is limiting downloads right now. Aurral continues by itself.",
+  });
+  const asked = await calls();
+
+  at(5);
+  for (const payload of [waiting, otherDownload]) {
+    const next = await step(payload);
+    assert.deepEqual([next?.phase, next?.delaySeconds], ["search", 10 * 60]);
+  }
+  assert.deepEqual(await calls(), asked);
+
+  at(16);
+  await useFixtures(() => {});
+  const resumed = await step(waiting);
+  assert.deepEqual([resumed?.phase, resumed?.delaySeconds], ["download", 0]);
+  assert.equal(await step(await step(resumed)), null);
+  assert.equal(downloadTracker.getJob(jobId)?.status, "done");
+});
+
+test("yt-dlp gives up on a track after YouTube limits it for six hours", async () => {
+  const at = usePastClock();
+  await useFixtures((fixtures) => {
+    fixtures.limited = true;
+  });
+  const jobId = downloadTracker.addJob(dreams, "ytdlp-limit");
+  assert.ok(jobId);
+  let payload = await step({ phase: "search", source: "ytdlp", jobId });
+  let minutes = 0;
+  for (; payload && minutes < 600; minutes += 5) {
+    at(minutes);
+    payload = await step(payload);
+  }
+  const job = downloadTracker.getJob(jobId);
+  assert.equal(job?.status, "failed");
+  assert.match(job.error ?? "", /YouTube is limiting downloads right now/);
+  assert.ok(minutes >= 360 && minutes <= 380, `gave up after ${minutes} minutes`);
+});
+
+test("yt-dlp keeps a chosen Manual Search result through YouTube's limit", async () => {
+  const at = usePastClock();
+  await useFixtures((fixtures) => {
+    fixtures.limited = true;
+  });
+  const { jobId, next } = await search(dreams);
+  const chosen = { ...next, manualSelection: true, destination: "ytdlp-limit" };
+  const waiting = await step(chosen);
+  assert.deepEqual(
+    [waiting?.phase, waiting?.delaySeconds, waiting?.candidateIndex],
+    ["download", 15 * 60, 0],
+  );
+  at(16);
+  await useFixtures(() => {});
+  const finalize = await step(waiting);
+  assert.deepEqual([finalize?.phase, finalize?.delaySeconds], ["finalize", 0]);
+  await step(finalize);
+  assert.equal(downloadTracker.getJob(jobId)?.status, "done");
+});

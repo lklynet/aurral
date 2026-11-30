@@ -3,6 +3,7 @@ import { asAppError } from "../../lib/errors.ts";
 import { youtubeSongSearch } from "./apiClients/youtube.ts";
 import {
   DownloadSourceError,
+  SourceBusyError,
   type DownloadSource,
   type ResolvedTrack,
 } from "./download/downloadSource.ts";
@@ -13,7 +14,7 @@ import { logger } from "./logger.ts";
 import { mergeSearchResults } from "./pipelineHelpers.ts";
 import { buildSourceCandidates, prefilterCandidates } from "./trackMatching/index.ts";
 import { readYoutubeUpload } from "./trackMatching/youtubeEvidence.ts";
-import { songUrl, type YtdlpClient } from "./ytdlpClient.ts";
+import { assertYoutubeReady, songUrl, type YtdlpClient } from "./ytdlpClient.ts";
 
 const ytdlpClient = getDownloadClient("ytdlp");
 const VIDEO_RESULTS = 5;
@@ -79,6 +80,7 @@ const toResults = (results: YtdlpResult[]) =>
     }));
 
 async function searchTrack(track: ResolvedTrack, denied: ReadonlySet<string>) {
+  assertYoutubeReady();
   const { queries, fallbackQuery } = buildYtdlpSearchQueries(track);
   let lastError = "";
   const searchOnce = async <Result extends YtdlpResult>(
@@ -88,6 +90,7 @@ async function searchTrack(track: ResolvedTrack, denied: ReadonlySet<string>) {
     try {
       return (await search(query)).filter((result) => !denied.has(result.id));
     } catch (error) {
+      if (error instanceof SourceBusyError) throw error;
       lastError = asAppError(error)?.message || String(error);
       logger.warn("ytdlp", "yt-dlp search failed", { query, error: lastError });
       return [];
@@ -142,7 +145,7 @@ export const ytdlpSource = {
       try {
         return { path: await ytdlpClient.downloadAudio(result.url, { directory, signal }) };
       } catch (error) {
-        if (error instanceof DownloadSourceError) throw error;
+        if (error instanceof DownloadSourceError || error instanceof SourceBusyError) throw error;
         throw new DownloadSourceError(asAppError(error)?.message || String(error));
       }
     },
