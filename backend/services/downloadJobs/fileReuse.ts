@@ -1035,6 +1035,7 @@ export async function reuseTrackForPlaylist(
     downloadRoot,
     targetPlaylistType,
     anyAlbum:
+      options.anyAlbum !== false &&
       targetPlaylistType === "library" &&
       isPlaylistRequest(downloadTracker.getJob(options.existingJobId)),
   });

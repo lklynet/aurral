@@ -657,12 +657,14 @@ export class DownloadWorker {
         this._waitForRelease(job)
       )
         return;
+      const lostRecording = Boolean(job.trackMbid) && !resolvedTrack.trackMbid;
       downloadTracker.updateMetadata(job.id, resolvedTrack);
       Object.assign(job, resolvedTrack);
       const reuse = await reuseTrackForPlaylist(resolvedTrack, job.playlistType, {
         downloadRoot: this.downloadRoot,
         existingJobId: job.id,
         excludeJobIds: [job.id],
+        anyAlbum: !lostRecording,
       });
       if (reuse.reused) {
         if (job.requestGroupId && reuse.finalPath) {

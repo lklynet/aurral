@@ -676,6 +676,55 @@ test("a retried playlist track uses the Library's copy on another album, and an 
   }
 });
 
+test("a metadata outage does not link a playlist track to another recording on another album", async (t) => {
+  useQuickSources();
+  const [wanted, owned] = [
+    "11111111-1111-4111-8111-111111111111",
+    "22222222-2222-4222-8222-222222222222",
+  ];
+  const group = album("forgotten", "Forgetful Band", [
+    { id: "forgotten-release", tracks: ["Song"] },
+  ]);
+  await serveGroups(t, [group], { unavailable: () => true });
+  clearApiCaches();
+  clearReleaseManifests();
+  const filePath = path.join(state.baseDir, "music", "Forgetful Band", "Hits", "01.flac");
+  await mkdir(path.dirname(filePath), { recursive: true });
+  await writeFile(filePath, "audio");
+  const artist = libraryStore.upsertLibraryArtist({
+    identityKey: "name:forgetful",
+    name: "Forgetful Band",
+  });
+  const hits = libraryStore.upsertLibraryAlbum({
+    identityKey: "name:forgetful:hits",
+    artistId: artist.id,
+    title: "Hits",
+  });
+  const libraryTrack = libraryStore.upsertLibraryTrack({
+    identityKey: `recording:${owned}`,
+    mbid: owned,
+    title: "Song",
+    artistName: "Forgetful Band",
+  });
+  libraryStore.linkLibraryAlbumTrack({ albumId: hits.id, trackId: libraryTrack.id });
+  libraryStore.upsertLibraryMediaFile({
+    trackId: libraryTrack.id,
+    albumId: hits.id,
+    source: "aurral",
+    path: filePath,
+  });
+  const [id] = libraryJobs(group, ["Song"], {
+    requestGroupId: null,
+    requestKind: "track",
+    trackMbid: wanted,
+  });
+  assert.ok(id !== undefined);
+  downloadTracker.setStartedByPlaylist(id, "outage");
+
+  await downloadWorker.processJob(trackedJob(downloadTracker, id));
+  assert.notEqual(trackedJob(downloadTracker, id).status, "done");
+});
+
 test("a quick search cut off by a restart searches yt-dlp again", async (t) => {
   useQuickSources();
   const group = album("restart", "Restart Band", [
