@@ -141,7 +141,7 @@ function ActivityPage() {
   const refreshFromStatusEvent = useCallback(() => {
     if (document.hidden) return;
     queryClient.refetchQueries({
-      queryKey: isMissingView ? queryKeys.playlistJobs() : activityQueryKey,
+      queryKey: isMissingView ? queryKeys.wantedJobs : activityQueryKey,
       type: "active",
     });
   }, [activityQueryKey, isMissingView]);

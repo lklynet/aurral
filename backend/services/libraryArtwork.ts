@@ -215,7 +215,7 @@ export function libraryAlbumCoverUrlsByPath(filePaths: readonly string[]) {
   const paths = [...new Set(filePaths)];
   if (!paths.length) return new Map<string, string>();
   const rows = albumsByPathStmt.all(JSON.stringify(paths));
-  const albumIds = rows.map((row) => row.album_id);
+  const albumIds = [...new Set(rows.map((row) => row.album_id))];
   const versions = getLibraryArtworkVersions("album", albumIds);
   const customArtwork = getCustomArtworkMap("album", albumIds);
   return new Map(

@@ -182,6 +182,10 @@ export const scenarios: Scenario[] = [
       "/api/requests/page?view=queue&status=review&limit=25",
     ],
   },
+  {
+    name: "activity wanted",
+    requests: () => ["/api/playlists/wanted"],
+  },
   { name: "listening history", requests: () => ["/api/users/me/listening-history"] },
   { name: "aurral.org account", requests: () => ["/api/hub-link"] },
   { name: "friends", requests: () => ["/api/hub-link/friends"] },

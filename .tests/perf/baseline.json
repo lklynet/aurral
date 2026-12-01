@@ -283,6 +283,14 @@
     "bytes": 278,
     "scans": []
   },
+  "activity wanted": {
+    "queries": {
+      "cold": 10,
+      "warm": 10
+    },
+    "bytes": 1206,
+    "scans": []
+  },
   "listening history": {
     "queries": {
       "cold": 4,

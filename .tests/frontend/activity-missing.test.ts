@@ -5,7 +5,6 @@ import {
   isCutoffUnmetJob,
   getMissingJobKey,
   isMissingJob,
-  sortMissingJobs,
 } from "../../frontend/src/pages/activity/activityMissingUtils.ts";
 
 test("missing activity includes failed Aurral jobs but not upgrades", () => {
@@ -39,12 +38,6 @@ test("cutoff activity includes owned files below the preferred quality", () => {
   );
 });
 
-test("missing activity sorts newest operations first", () => {
-  assert.ok(
-    sortMissingJobs({ createdAt: 20, trackName: "A" }, { createdAt: 10, trackName: "B" }) < 0,
-  );
-  assert.ok(
-    sortMissingJobs({ createdAt: 10, trackName: "A" }, { createdAt: 10, trackName: "B" }) < 0,
-  );
+test("missing activity keys jobs by id", () => {
   assert.equal(getMissingJobKey({ id: "job-42" }), "job-42");
 });
