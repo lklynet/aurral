@@ -976,10 +976,10 @@ export function PlaylistImportModal({
                   options={SYNC_INTERVAL_OPTIONS}
                 />
               </SettingsRow>
-              <SettingsRow label={`Keep tracks ${sourceLabel} removes`}>
+              <SettingsRow label="Keep tracks removed on sync">
                 <PillToggle
                   checked={keepRemovedTracks}
-                  aria-label={`Keep tracks ${sourceLabel} removes`}
+                  aria-label="Keep tracks removed on sync"
                   onChange={(event) => setKeepRemovedTracks(event.target.checked)}
                   disabled={importing}
                 />
