@@ -1,9 +1,11 @@
 import { useState, type FormEvent } from "react";
-import { useMutation, useQuery } from "@tanstack/react-query";
+import { keepPreviousData, useMutation, useQuery } from "@tanstack/react-query";
 import { parseResponse } from "hono/client";
-import { ArrowUp, Folder, Music } from "../../components/icons";
+import { ArrowUp, Folder, Music, Search, X } from "../../components/icons";
 import { Select } from "../../components/Select.tsx";
 import { DotLoader } from "../../components/DotLoader.tsx";
+import TooltipButton from "../../components/TooltipButton";
+import { useDebouncedValue } from "../../hooks/useDebouncedValue.ts";
 import { playlistJobsClient } from "../../utils/api/clients/playlistJobs.ts";
 import { getApiErrorMessage } from "../../utils/api/errors.ts";
 import "./DiskFilePanel.css";
@@ -40,6 +42,31 @@ export function DiskFilePanel({
     staleTime: 10_000,
   });
   const data = listing.data;
+  const [search, setSearch] = useState("");
+  const searchText = useDebouncedValue(search.trim(), 300);
+  const searching = Boolean(search.trim());
+  const found = useQuery({
+    queryKey: ["disk-files-search", jobId, data?.path ?? "", searchText],
+    queryFn: ({ signal }) =>
+      parseResponse(
+        diskFiles.search.$get(
+          {
+            param: { jobId: encodeURIComponent(jobId) },
+            query: { q: searchText, ...(data?.path && { path: data.path }) },
+          },
+          { init: { signal } },
+        ),
+      ),
+    enabled: Boolean(searchText && data?.path),
+    placeholderData: keepPreviousData,
+    staleTime: 10_000,
+  });
+  const results = searching && searchText ? found.data : undefined;
+  const openFolder = (folderPath: string) => {
+    pathCheck.reset();
+    setSearch("");
+    setFolder(folderPath);
+  };
   const roots = data?.roots ?? [];
   const currentRoot = roots
     .filter((root) => data?.path === root || data?.path.startsWith(`${root.replace(/\/$/, "")}/`))
@@ -111,21 +138,99 @@ export function DiskFilePanel({
             value={currentRoot ?? ""}
             options={roots.map((root) => ({ value: root, label: root }))}
             disabled={busy}
-            onChange={(root) => {
-              pathCheck.reset();
-              setFolder(root);
-            }}
+            onChange={openFolder}
           />
         ) : null}
+        <label className="disk-file-panel__search">
+          <Search aria-hidden="true" />
+          <input
+            type="search"
+            autoCapitalize="none"
+            autoCorrect="off"
+            spellCheck={false}
+            value={search}
+            placeholder="Search this folder"
+            aria-label="Search folders and audio files in this folder"
+            onChange={(event) => setSearch(event.target.value)}
+            onKeyDown={(event) => {
+              if (event.key === "Escape" && search) {
+                event.preventDefault();
+                event.stopPropagation();
+                setSearch("");
+              }
+            }}
+            disabled={busy || !data}
+          />
+          {search ? (
+            <TooltipButton label="Clear search" onClick={() => setSearch("")} className="btn">
+              <X aria-hidden="true" />
+            </TooltipButton>
+          ) : null}
+        </label>
         <p className="disk-file-panel__location">{data?.displayPath || "Storage"}</p>
-        {data && (data.parent || data.entries.length > 0) ? (
+        {searching ? (
+          <>
+            {results && results.entries.length > 0 ? (
+              <ul
+                className="disk-file-panel__list"
+                aria-label="Matching folders and audio files"
+                aria-busy={found.isFetching}
+              >
+                {results.entries.map((entry) => (
+                  <li key={entry.path}>
+                    <button
+                      type="button"
+                      className={`disk-file-panel__entry${
+                        entry.kind === "file" && selectedPath === entry.path ? " is-selected" : ""
+                      }`}
+                      aria-pressed={entry.kind === "file" ? selectedPath === entry.path : undefined}
+                      onClick={() => {
+                        if (entry.kind === "folder") openFolder(entry.path);
+                        else {
+                          pathCheck.reset();
+                          onSelect(entry.path);
+                        }
+                      }}
+                      disabled={busy}
+                    >
+                      {entry.kind === "folder" ? (
+                        <Folder aria-hidden="true" />
+                      ) : (
+                        <Music aria-hidden="true" />
+                      )}
+                      <span className="disk-file-panel__entry-name">{entry.name}</span>
+                      {entry.location ? (
+                        <span className="disk-file-panel__entry-location">{entry.location}</span>
+                      ) : null}
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            ) : null}
+            {found.error ? (
+              <p className="artist-error-text" role="alert">
+                {getApiErrorMessage(found.error, "Could not search that folder.")}
+              </p>
+            ) : !results || (found.isFetching && results.entries.length === 0) ? (
+              <p className="disk-file-panel__status">
+                <DotLoader size="sm" label={null} /> Searching…
+              </p>
+            ) : results.entries.length === 0 ? (
+              <p className="disk-file-panel__status">No folders or audio files match.</p>
+            ) : !results.complete ? (
+              <p className="disk-file-panel__status">
+                Showing the closest matches found so far. Open a folder to search inside it.
+              </p>
+            ) : null}
+          </>
+        ) : data && (data.parent || data.entries.length > 0) ? (
           <ul className="disk-file-panel__list" aria-label="Folders and audio files">
             {data.parent ? (
               <li>
                 <button
                   type="button"
                   className="disk-file-panel__entry"
-                  onClick={() => setFolder(data.parent!)}
+                  onClick={() => openFolder(data.parent!)}
                   disabled={busy}
                 >
                   <ArrowUp aria-hidden="true" />
@@ -142,9 +247,11 @@ export function DiskFilePanel({
                   }`}
                   aria-pressed={entry.kind === "file" ? selectedPath === entry.path : undefined}
                   onClick={() => {
-                    pathCheck.reset();
-                    if (entry.kind === "folder") setFolder(entry.path);
-                    else onSelect(entry.path);
+                    if (entry.kind === "folder") openFolder(entry.path);
+                    else {
+                      pathCheck.reset();
+                      onSelect(entry.path);
+                    }
                   }}
                   disabled={busy}
                 >
@@ -164,7 +271,7 @@ export function DiskFilePanel({
             <DotLoader size="sm" label={null} /> Loading…
           </p>
         ) : null}
-        {data && data.entries.length === 0 ? (
+        {!searching && data && data.entries.length === 0 ? (
           <p className="disk-file-panel__status">No folders or audio files here.</p>
         ) : null}
         {listing.error ? (

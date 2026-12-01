@@ -68,6 +68,136 @@ export async function listDiskFiles(requestedPath: unknown) {
   return { path: current, displayPath: formatBrowseDisplayPath(current), parent, roots, entries };
 }
 
+type DiskEntry = { name: string; kind: "folder" | "file" };
+
+const SEARCH_LIMIT = 50;
+const SEARCH_MAX_TERMS = 6;
+const SEARCH_MAX_DEPTH = 5;
+const SEARCH_BUDGET_MS = 2_000;
+const SEARCH_CONCURRENCY = 8;
+const FOLDER_CACHE_MS = 60_000;
+const FOLDER_CACHE_MAX = 20_000;
+
+// Typing a search reads the same folders again for each word, and network
+// storage makes every read slow, so recent reads are kept for a minute.
+const folderCache = new Map<string, { readAt: number; entries: DiskEntry[] }>();
+
+async function readFolder(folder: string): Promise<DiskEntry[]> {
+  const cached = folderCache.get(folder);
+  if (cached && Date.now() - cached.readAt < FOLDER_CACHE_MS) return cached.entries;
+  const entries = (await fs.readdir(folder, { withFileTypes: true }).catch(() => []))
+    .filter((entry) => !entry.name.startsWith("."))
+    .filter((entry) => entry.isDirectory() || (entry.isFile() && isAudioFile(entry.name)))
+    .map((entry) => ({
+      name: entry.name,
+      kind: entry.isDirectory() ? ("folder" as const) : ("file" as const),
+    }));
+  folderCache.delete(folder);
+  folderCache.set(folder, { readAt: Date.now(), entries });
+  if (folderCache.size > FOLDER_CACHE_MAX) {
+    folderCache.delete(folderCache.keys().next().value!);
+  }
+  return entries;
+}
+
+const foldText = (value: string) => value.normalize("NFKD").replace(/\p{M}/gu, "").toLowerCase();
+
+// Finds folders and audio files under a folder by name, best match first.
+// Every word must appear in the path below the folder, and at least one in the
+// entry's own name, so "lanterns night drive" finds the album folder
+// "The Lanterns/Night Drive" but not every track inside it. A whole word in the
+// name ranks above the start of a word, which ranks above any part of one, so
+// "pow" finds "Pow Pow" before "Power". The search stops at
+// a time budget, so a huge or slow folder still answers quickly.
+export async function searchDiskFiles(requestedPath: unknown, query: string, signal?: AbortSignal) {
+  const roots = getFilesystemBrowseRoots();
+  const base = roots.length ? resolveExistingBrowsePath(requestedPath, roots) : null;
+  if (!base) throw new Error("No browsable storage path is available.");
+  const terms = [...new Set(foldText(query).split(/\s+/).filter(Boolean))].slice(
+    0,
+    SEARCH_MAX_TERMS,
+  );
+  const deadline = Date.now() + SEARCH_BUDGET_MS;
+  const matches: {
+    name: string;
+    path: string;
+    kind: DiskEntry["kind"];
+    location: string;
+    depth: number;
+    score: number;
+  }[] = [];
+  let pending = terms.length ? [{ folder: base, relative: "", depth: 0 }] : [];
+  let complete = true;
+  while (pending.length) {
+    const next: typeof pending = [];
+    for (let index = 0; index < pending.length; index += SEARCH_CONCURRENCY) {
+      if (signal?.aborted || Date.now() >= deadline || matches.length >= SEARCH_LIMIT * 4) {
+        complete = false;
+        pending = [];
+        break;
+      }
+      const batch = pending.slice(index, index + SEARCH_CONCURRENCY);
+      const listings = await Promise.all(batch.map(({ folder }) => readFolder(folder)));
+      batch.forEach(({ folder, relative, depth }, batchIndex) => {
+        for (const entry of listings[batchIndex]!) {
+          const entryRelative = relative ? `${relative}/${entry.name}` : entry.name;
+          const foldedName = foldText(entry.name);
+          const foldedPath = foldText(entryRelative);
+          const words = foldedName.split(/[^\p{L}\p{N}]+/u);
+          const score = terms.reduce(
+            (total, term) =>
+              total +
+              (words.includes(term)
+                ? 3
+                : words.some((word) => word.startsWith(term))
+                  ? 2
+                  : foldedName.includes(term)
+                    ? 1
+                    : 0),
+            0,
+          );
+          if (score > 0 && terms.every((term) => foldedPath.includes(term))) {
+            matches.push({
+              name: entry.name,
+              path: path.join(folder, entry.name),
+              kind: entry.kind,
+              location: relative,
+              depth,
+              score,
+            });
+          }
+          if (entry.kind === "folder" && depth + 1 < SEARCH_MAX_DEPTH) {
+            next.push({
+              folder: path.join(folder, entry.name),
+              relative: entryRelative,
+              depth: depth + 1,
+            });
+          }
+        }
+      });
+    }
+    if (pending.length) pending = next;
+  }
+  matches.sort(
+    (left, right) =>
+      right.score - left.score ||
+      left.depth - right.depth ||
+      Number(left.kind === "file") - Number(right.kind === "file") ||
+      left.name.localeCompare(right.name, undefined, { numeric: true }),
+  );
+  return {
+    path: base,
+    displayPath: formatBrowseDisplayPath(base),
+    complete: complete && matches.length <= SEARCH_LIMIT,
+    entries: matches.slice(0, SEARCH_LIMIT).map(({ name, path: entryPath, kind, location }) => ({
+      name,
+      path: entryPath,
+      kind,
+      location,
+    })),
+  };
+}
+
 // More images than this in the source folder means it is not one album's
 // folder, so none are copied.
 const MAX_ALBUM_IMAGES = 10;

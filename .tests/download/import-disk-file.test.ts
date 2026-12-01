@@ -347,6 +347,62 @@ test("lists folders and audio files under the browse roots", async () => {
   }
 });
 
+test("searches folders and audio files by name below the open folder", async () => {
+  const root = path.join(externalRoot, "Search");
+  for (const file of [
+    "The Lanterns/Night Drive/01 Neon Coast.flac",
+    "The Lanterns/Night Drive/02 Harbor Song.flac",
+    "The Lanterns/Night Drive/cover.jpg",
+    "The Lanterns/Day Trip/01 Morning.flac",
+    "The Lanterns/Day Trip/05 Kapow.flac",
+    "The Lanterns/Day Trip/06 Power Lines.flac",
+    "The Lanterns/Day Trip/07 Pow Pow.flac",
+    "Neon Choir/Hymns/Morning.mp3",
+    "Café Tacvba/Re/01 Ingrata.flac",
+  ]) {
+    await fs.mkdir(path.dirname(path.join(root, file)), { recursive: true });
+    await fs.writeFile(path.join(root, file), "x");
+  }
+  const previousRoots = process.env.FILE_BROWSE_ROOTS;
+  process.env.FILE_BROWSE_ROOTS = externalRoot;
+  try {
+    const jobId = addFailedJob("Search");
+    const search = async (q: string, folder = root) => {
+      const response = await fetch(
+        `${baseUrl}/api/playlists/jobs/${jobId}/disk-files/search?path=${encodeURIComponent(folder)}&q=${encodeURIComponent(q)}`,
+      );
+      assert.equal(response.status, 200);
+      const body = (await response.json()) as {
+        complete: boolean;
+        entries: { name: string; kind: string; location: string; path: string }[];
+      };
+      assert.equal(body.complete, true);
+      return body.entries.map((entry) => [entry.kind, entry.location, entry.name]);
+    };
+
+    assert.deepEqual(await search("lanterns NIGHT"), [["folder", "The Lanterns", "Night Drive"]]);
+    assert.deepEqual(await search("neon"), [
+      ["folder", "", "Neon Choir"],
+      ["file", "The Lanterns/Night Drive", "01 Neon Coast.flac"],
+    ]);
+    assert.deepEqual(await search("morning"), [
+      ["file", "The Lanterns/Day Trip", "01 Morning.flac"],
+      ["file", "Neon Choir/Hymns", "Morning.mp3"],
+    ]);
+    assert.deepEqual(await search("pow"), [
+      ["file", "The Lanterns/Day Trip", "07 Pow Pow.flac"],
+      ["file", "The Lanterns/Day Trip", "06 Power Lines.flac"],
+      ["file", "The Lanterns/Day Trip", "05 Kapow.flac"],
+    ]);
+    assert.deepEqual(await search("cafe"), [["folder", "", "Café Tacvba"]]);
+    assert.deepEqual(await search("cover"), []);
+    assert.deepEqual(await search("lanterns", path.join(root, "Neon Choir")), []);
+  } finally {
+    if (previousRoots === undefined) delete process.env.FILE_BROWSE_ROOTS;
+    else process.env.FILE_BROWSE_ROOTS = previousRoots;
+  }
+});
+
 test("keeps album art already in the Library folder and skips crowded folders", async () => {
   const { copyAlbumImages } = await import("../../backend/services/downloadJobs/importDiskFile.ts");
   const source = path.join(externalRoot, "Art Source");
