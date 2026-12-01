@@ -151,7 +151,7 @@ function Onboarding() {
   }, []);
 
   const handleStartHubLink = async () => {
-    if (startingHub) return;
+    if (startingHub || cancellingHub) return;
     setStartingHub(true);
     setError("");
     try {
@@ -292,7 +292,7 @@ function Onboarding() {
                           <button
                             type="button"
                             className="btn btn-secondary btn--full"
-                            disabled={startingHub}
+                            disabled={startingHub || cancellingHub}
                             onClick={() => void handleStartHubLink()}
                           >
                             {startingHub ? (
