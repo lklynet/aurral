@@ -76,6 +76,7 @@ import {
 import {
   importDiskFileToJob,
   listDiskFiles,
+  searchDiskFiles,
   validateDiskFilePath,
 } from "../../../services/downloadJobs/importDiskFile.ts";
 import { asAppError } from "../../../../lib/errors.ts";
@@ -544,6 +545,24 @@ export default new Hono<AppEnv>()
       } catch (error) {
         return c.json(
           { error: asAppError(error)?.message || "Could not browse that folder." },
+          400,
+        );
+      }
+    },
+  )
+  .get(
+    "/jobs/:jobId/disk-files/search",
+    requirePlaylistAccess,
+    requireAdmin,
+    noCache,
+    validate("query", v.object({ q: v.string(), path: v.optional(v.string()) })),
+    async (c) => {
+      const { q, path: folder } = c.req.valid("query");
+      try {
+        return c.json(await searchDiskFiles(folder, q, c.req.raw.signal), 200);
+      } catch (error) {
+        return c.json(
+          { error: asAppError(error)?.message || "Could not search that folder." },
           400,
         );
       }
