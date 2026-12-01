@@ -129,7 +129,7 @@ export default function PlaylistDetailPage() {
 
 function PlaylistDetail({ playlist, stats, staticPlaylists, fetchStatus }: PlaylistDetailProps) {
   const navigate = useNavigate();
-  const { user } = useAuth();
+  const { user, hasPermission } = useAuth();
   const { showSuccess, showError } = useToast();
   const { artworkUrlFor } = usePlaylistArtwork();
   const share = useShareAction();
@@ -158,12 +158,14 @@ function PlaylistDetail({ playlist, stats, staticPlaylists, fetchStatus }: Playl
   const playback = usePlaylistTrackPlayback({ tracks, playbackSource });
   const [editOpen, setEditOpen] = useState(false);
   const [confirmDelete, setConfirmDelete] = useState(false);
+  const [deleteTracks, setDeleteTracks] = useState(false);
   const [deleting, setDeleting] = useState(false);
   const [syncing, setSyncing] = useState(false);
   const [membersOpen, setMembersOpen] = useState(false);
   const [confirmLeave, setConfirmLeave] = useState(false);
   const [leaving, setLeaving] = useState(false);
   const canManage = user?.role === "admin" || playlist.ownerUserId === user?.id;
+  const canDeleteTracks = hasPermission("deleteTrack") || hasPermission("deleteAlbum");
 
   const importSource = playlist.importSource || null;
   const fromPlugin = importSource?.provider.startsWith("plugin:") === true;
@@ -218,7 +220,10 @@ function PlaylistDetail({ playlist, stats, staticPlaylists, fetchStatus }: Playl
     setDeleting(true);
     try {
       const result = await parseResponse(
-        sharedPlaylist.$delete({ param: { playlistId: encodeURIComponent(playlist.id) } }),
+        sharedPlaylist.$delete({
+          param: { playlistId: encodeURIComponent(playlist.id) },
+          query: deleteTracks ? { deleteTracks: "true" } : {},
+        }),
       );
       showSuccess(
         result?.queued ? `Removal of ${playlist.name} queued` : `Deleted ${playlist.name}`,
@@ -231,6 +236,7 @@ function PlaylistDetail({ playlist, stats, staticPlaylists, fetchStatus }: Playl
       );
       setDeleting(false);
       setConfirmDelete(false);
+      setDeleteTracks(false);
     }
   };
 
@@ -335,8 +341,8 @@ function PlaylistDetail({ playlist, stats, staticPlaylists, fetchStatus }: Playl
         await fetchStatus();
       },
       keepRemovedTracks
-        ? "Removed tracks will stay in the library"
-        : "Removed tracks will be deleted when unshared",
+        ? "Tracks removed on sync will stay in the library"
+        : "Tracks removed on sync will be deleted when unshared",
       "Failed to update removed-track setting",
     );
 
@@ -406,7 +412,7 @@ function PlaylistDetail({ playlist, stats, staticPlaylists, fetchStatus }: Playl
               },
               optionMenuItem({
                 id: "keep-removed",
-                label: `Keep tracks ${providerLabel} removes`,
+                label: "Keep tracks removed on sync",
                 checked: importSource?.keepRemovedTracks !== false,
                 onSelect: () => updateKeepRemoved(importSource?.keepRemovedTracks === false),
               }),
@@ -432,7 +438,10 @@ function PlaylistDetail({ playlist, stats, staticPlaylists, fetchStatus }: Playl
           icon: Trash2,
           danger: true,
           separatorBefore: true,
-          onSelect: () => setConfirmDelete(true),
+          onSelect: () => {
+            setDeleteTracks(false);
+            setConfirmDelete(true);
+          },
         },
       ]
     : [
@@ -567,13 +576,41 @@ function PlaylistDetail({ playlist, stats, staticPlaylists, fetchStatus }: Playl
       <ConfirmModal
         open={confirmDelete}
         title={`Delete ${playlist.name}?`}
-        body="Its tracks stay in your Library."
+        body={
+          deleteTracks
+            ? "Removes this playlist and deletes tracks downloaded for it. Tracks already in your Library, starred, or in other playlists stay."
+            : "Its tracks stay in your Library."
+        }
         confirmLabel="Delete playlist"
         busyLabel="Deleting…"
         busy={deleting}
-        onCancel={() => setConfirmDelete(false)}
+        onCancel={() => {
+          setConfirmDelete(false);
+          setDeleteTracks(false);
+        }}
         onConfirm={handleDelete}
-      />
+      >
+        {canDeleteTracks && totalTracks > 0 ? (
+          <div>
+            <label className="artist-checkbox-label">
+              <input
+                type="checkbox"
+                checked={deleteTracks}
+                onChange={(event) => setDeleteTracks(event.target.checked)}
+                disabled={deleting}
+                className="artist-checkbox"
+              />
+              <div>
+                <span className="artist-card-title">Also delete downloaded tracks</span>
+                <p className="artist-modal__subcopy">
+                  Removes files downloaded for this playlist that aren&apos;t starred or in other
+                  playlists.
+                </p>
+              </div>
+            </label>
+          </div>
+        ) : null}
+      </ConfirmModal>
     </CollectionPage>
   );
 }
