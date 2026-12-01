@@ -14,6 +14,7 @@ import { Check, ChevronDown } from "./icons";
 export type SelectOption<T extends string | number> = {
   value: T;
   label: string;
+  leading?: ReactNode;
   detail?: ReactNode;
   disabled?: boolean;
 };
@@ -268,7 +269,10 @@ export function Select<T extends string | number>({
         onKeyDown={handleKeyDown}
         onBlur={searchable ? undefined : close}
       >
-        <span className="select__value">{triggerLabel ?? selected?.label}</span>
+        <span className="select__value">
+          {selected?.leading ? <span className="select__leading">{selected.leading}</span> : null}
+          {triggerLabel ?? selected?.label}
+        </span>
         <ChevronDown className="select__chevron" aria-hidden="true" />
       </button>
       {open
@@ -341,11 +345,21 @@ export function Select<T extends string | number>({
                     >
                       {option.detail ? (
                         <span className="select-menu__text">
-                          <span className="select__value">{option.label}</span>
+                          <span className="select__value">
+                            {option.leading ? (
+                              <span className="select__leading">{option.leading}</span>
+                            ) : null}
+                            {option.label}
+                          </span>
                           <span className="select-menu__detail">{option.detail}</span>
                         </span>
                       ) : (
-                        <span className="select__value">{option.label}</span>
+                        <span className="select__value">
+                          {option.leading ? (
+                            <span className="select__leading">{option.leading}</span>
+                          ) : null}
+                          {option.label}
+                        </span>
                       )}
                       {index === selectedIndex ? (
                         <Check className="select-menu__check" aria-hidden="true" />

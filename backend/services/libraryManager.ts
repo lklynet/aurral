@@ -396,7 +396,10 @@ function mapLibraryAlbum(
     statistics: {
       trackCount,
       trackFileCount: availableFiles.length,
-      sizeOnDisk: availableFiles.reduce((total, file) => total + Number(file.size || 0), 0),
+      sizeOnDisk: availableFiles.reduce(
+        (total, file) => total + (file.source === "friend" ? 0 : Number(file.size || 0)),
+        0,
+      ),
       percentOfTracks: trackCount > 0 ? Math.round((availableFiles.length / trackCount) * 100) : 0,
     },
   };

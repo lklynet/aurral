@@ -1,6 +1,7 @@
 import * as v from "valibot";
 import fs from "node:fs/promises";
 import path from "node:path";
+import { parseFriendMediaPath } from "../friendLibraries/friendLibraryStore.ts";
 import { dbOps, userOps } from "../../db/helpers/index.ts";
 
 export const PLAYLIST_FILE_EXTENSION = ".m3u";
@@ -50,6 +51,7 @@ export function playlistDisplayNames(entities: readonly NamedEntity[]) {
 export function buildPlaylistFile(tracks: readonly PlaylistFileTrack[]) {
   const lines = ["#EXTM3U"];
   for (const track of tracks) {
+    if (parseFriendMediaPath(track.path)) continue;
     const seconds = Math.max(0, Math.round((track.durationMs ?? 0) / 1000));
     lines.push(`#EXTINF:${seconds},${track.artist} - ${track.title}`);
     lines.push(track.path);

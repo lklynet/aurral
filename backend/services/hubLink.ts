@@ -4,8 +4,16 @@ import { db } from "../config/db-sqlite.ts";
 import type { HubLinksRow } from "../db/rows.ts";
 import { dbOps } from "../db/helpers/index.ts";
 import { hasUsableSignInMethod } from "./authMethods.ts";
+import {
+  deleteAllLocalFriendGrants,
+  markAllConnectedFriendLibrariesOffline,
+  serverFriendHubOwnerUserId,
+} from "./friendLibraries/friendLibraryStore.ts";
 import { enqueueSystemTask } from "./jobs/systemTasks.ts";
+import { hideAllFriendLibraryMedia } from "./libraryMediaStore.ts";
+import { rebuildLibrarySearchIndex } from "./librarySearchIndex.ts";
 import { getShareInstance, SHARE_ORIGIN } from "./shareLinks/store.ts";
+import { websocketService } from "./websocketService.ts";
 
 const HUB_TIMEOUT_MS = 5000;
 const REVOKE_ATTEMPTS = 30;
@@ -92,11 +100,41 @@ const forgetFriendNotices = db.prepare<[number]>(
   "DELETE FROM inbox_items WHERE user_id = ? AND kind = 'friend'",
 );
 
-export const markLinkBroken = db.transaction((userId: number) => {
+function finishFriendLibraryLinkCleanup(cleanup: {
+  grantsRemoved: number;
+  mediaHidden: number;
+  librariesMarkedOffline: number;
+}) {
+  if (cleanup.mediaHidden > 0) rebuildLibrarySearchIndex();
+  if (cleanup.grantsRemoved > 0) {
+    void import("./shareLinks/shareListener.ts").then(({ syncShareListener }) =>
+      syncShareListener(),
+    );
+  }
+  if (cleanup.grantsRemoved > 0 || cleanup.mediaHidden > 0 || cleanup.librariesMarkedOffline > 0) {
+    void import("./friendLibraries/peerClient.ts").then(({ clearPeerTokenCache }) =>
+      clearPeerTokenCache(),
+    );
+    websocketService.broadcast("library", { type: "friend_libraries_updated" });
+  }
+}
+
+const markLinkBrokenTx = db.transaction((userId: number) => {
+  const wasOwner = serverFriendHubOwnerUserId() === userId;
   db.prepare<[number]>("UPDATE hub_links SET broken = 1 WHERE user_id = ?").run(userId);
   db.prepare<[number]>("DELETE FROM hub_publications WHERE user_id = ?").run(userId);
   db.prepare<[number]>("DELETE FROM hub_friend_tracks WHERE user_id = ?").run(userId);
   forgetFriendNotices.run(userId);
+  if (!wasOwner && serverFriendHubOwnerUserId() !== null) {
+    return { grantsRemoved: 0, mediaHidden: 0, librariesMarkedOffline: 0 };
+  }
+  return {
+    grantsRemoved: deleteAllLocalFriendGrants(),
+    mediaHidden: hideAllFriendLibraryMedia(),
+    librariesMarkedOffline: markAllConnectedFriendLibrariesOffline(
+      "aurral.org account needs relinking.",
+    ),
+  };
 });
 
 const assertCanDropHubSignIn = (userId: number, link: HubLinksRow | undefined) => {
@@ -114,14 +152,31 @@ const assertCanDropHubSignIn = (userId: number, link: HubLinksRow | undefined) =
   }
 };
 
-export const forgetHubLink = db.transaction((userId: number, options?: { force?: boolean }) => {
+export function markLinkBroken(userId: number) {
+  finishFriendLibraryLinkCleanup(markLinkBrokenTx(userId));
+}
+
+const forgetHubLinkTx = db.transaction((userId: number, options?: { force?: boolean }) => {
   const link = selectLink.get(userId);
-  if (!link) return;
+  if (!link) return { grantsRemoved: 0, mediaHidden: 0, librariesMarkedOffline: 0 };
   if (!options?.force) assertCanDropHubSignIn(userId, link);
+  const wasOwner = serverFriendHubOwnerUserId() === userId;
   queueHubTokenRevoke(link.origin, link.token);
   deleteLink.run(userId);
   forgetFriendNotices.run(userId);
+  if (!wasOwner && serverFriendHubOwnerUserId() !== null) {
+    return { grantsRemoved: 0, mediaHidden: 0, librariesMarkedOffline: 0 };
+  }
+  return {
+    grantsRemoved: deleteAllLocalFriendGrants(),
+    mediaHidden: hideAllFriendLibraryMedia(),
+    librariesMarkedOffline: markAllConnectedFriendLibrariesOffline("aurral.org account unlinked."),
+  };
 });
+
+export function forgetHubLink(userId: number, options?: { force?: boolean }) {
+  finishFriendLibraryLinkCleanup(forgetHubLinkTx(userId, options));
+}
 
 export async function startHubLink(user: { id: number; username: string }) {
   if (!hubLinksEnabled()) throw new HubLinkError("aurral.org accounts are turned off.");
@@ -135,15 +190,17 @@ export async function startHubLink(user: { id: number; username: string }) {
   }).catch(() => null);
   const started = response?.ok ? v.safeParse(startedSchema, await response.json()) : null;
   if (!started?.success) throw new HubLinkError("Couldn't reach aurral.org. Try again.");
-  db.transaction(() => {
+  const cleanup = db.transaction(() => {
     const existing = selectLink.get(user.id);
     assertCanDropHubSignIn(user.id, existing);
     const sharing = existing?.share_listening ?? 1;
-    forgetHubLink(user.id, { force: true });
+    const result = forgetHubLinkTx(user.id, { force: true });
     db.prepare<[number, string, string, string, number, number]>(
       "INSERT INTO hub_links (user_id, origin, token, user_code, expires_at, share_listening, allow_sign_in) VALUES (?, ?, ?, ?, ?, ?, 0)",
     ).run(user.id, SHARE_ORIGIN, token, started.output.userCode, started.output.expiresAt, sharing);
+    return result;
   })();
+  finishFriendLibraryLinkCleanup(cleanup);
   return hubLinkStatus(user.id);
 }
 

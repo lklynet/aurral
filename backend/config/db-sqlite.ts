@@ -180,12 +180,22 @@ export function getDatabaseRevision() {
 }
 
 let libraryRevisionStmt: Database.Statement<[], Pick<LibraryRevisionRow, "revision">> | undefined;
+let libraryExportRevisionStmt:
+  | Database.Statement<[], Pick<LibraryRevisionRow, "revision">>
+  | undefined;
 
 export function getLibraryRevision() {
   libraryRevisionStmt ??= db.prepare<[], Pick<LibraryRevisionRow, "revision">>(
     "SELECT revision FROM library_revision WHERE id = 1",
   );
   return libraryRevisionStmt.get()!.revision;
+}
+
+export function getLibraryExportRevision() {
+  libraryExportRevisionStmt ??= db.prepare<[], Pick<LibraryRevisionRow, "revision">>(
+    "SELECT revision FROM library_export_revision WHERE id = 1",
+  );
+  return libraryExportRevisionStmt.get()!.revision;
 }
 
 export { db };

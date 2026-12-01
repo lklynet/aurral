@@ -1,4 +1,5 @@
 import type { D1Database } from "@cloudflare/workers-types/index.ts";
+import { removeFriendLibrariesBetween } from "./friendLibraries.ts";
 import { normalizeHandle } from "./handles.ts";
 import { friendsListening } from "./listening.ts";
 
@@ -35,6 +36,7 @@ export async function requestFriend(
 export async function removeFriend(db: D1Database, accountId: string, handle: string) {
   const friendId = await accountOf(db, handle);
   if (!friendId) return;
+  await removeFriendLibrariesBetween(db, accountId, friendId);
   await db
     .prepare(
       "DELETE FROM friends WHERE (account_id = ?1 AND friend_id = ?2) OR (account_id = ?2 AND friend_id = ?1)",

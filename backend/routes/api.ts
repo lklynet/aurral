@@ -38,6 +38,7 @@ import historyServers from "./historyServers.ts";
 import search from "./search.ts";
 import settings from "./settings/index.ts";
 import hubLink from "./hubLink.ts";
+import friendLibraries from "./friendLibraries.ts";
 import people from "./people.ts";
 import shareLinks from "./shareLinks.ts";
 import starPrompt from "./starPrompt.ts";
@@ -94,6 +95,7 @@ export const api = new Hono<AppEnv>()
   .route("/", playEvents)
   .route("/", playQueue)
   .route("/", hubLink)
+  .route("/", friendLibraries)
   .route("/", people)
   .route("/", shareLinks)
   .route("/", starPrompt)

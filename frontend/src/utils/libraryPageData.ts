@@ -62,11 +62,17 @@ export const favoriteId = (
 export const firstAvailableFile = (
   track: LibraryTrack | null | undefined,
   albumId: string | number | null = null,
-) =>
-  (track?.files || []).find((file) => file.available && file.albumId === albumId) ||
-  (track?.files || []).find((file) => file.available && file.albumId == null) ||
-  (albumId == null ? (track?.files || []).find((file) => file.available) : null) ||
-  null;
+) => {
+  const files = (track?.files || []).filter((file) => file.available);
+  const pick = (list: LibraryTrackFile[]) =>
+    list.find((file) => file.source !== "friend") || list[0] || null;
+  return (
+    pick(files.filter((file) => file.albumId === albumId)) ||
+    pick(files.filter((file) => file.albumId == null)) ||
+    (albumId == null ? pick(files) : null) ||
+    null
+  );
+};
 
 export const EMPTY_LIBRARY: LibraryData = { artists: [], albums: [], tracks: [], genres: [] };
 

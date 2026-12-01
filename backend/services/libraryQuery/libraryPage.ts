@@ -17,6 +17,7 @@ import {
   isPageKind,
   MAX_ARTIST_PROJECTION_PAGE_SIZE,
   MAX_PAGE_SIZE,
+  mediaSourcePredicate,
   normalizeSource,
   parseSources,
   type LibraryAlbum,
@@ -281,9 +282,10 @@ function getPageLibrary(
   const alias = kind === "artists" ? "artist" : kind === "albums" ? "album" : "track";
   const conditions = [`${alias}.id IN (${ids.map(() => "?").join(",")})`];
   const parameters: unknown[] = [...ids];
-  if (sourceFilter) {
-    conditions.push("media.source = ?");
-    parameters.push(sourceFilter);
+  const sourceClause = mediaSourcePredicate(sourceFilter, "media");
+  if (sourceClause.sql) {
+    conditions.push(sourceClause.sql);
+    parameters.push(...sourceClause.parameters);
   }
   if (availableOnly === true) conditions.push("media.available = 1");
   if (kind === "tracks" && albumId) {
@@ -320,6 +322,7 @@ type AlbumTrackSummaryRow = {
   album_created_at: LibraryAlbumsRow["created_at"];
   album_metadata_json: LibraryAlbumsRow["metadata_json"];
   sources: string | null;
+  friend_library_ids?: string | null;
   available: number | null;
   release_tagged: number | null;
 };
@@ -349,9 +352,10 @@ function buildAlbumTrackPageQuery(
     "media.track_id = track.id",
     albumMediaCondition("media", "album_track"),
   ];
-  if (sourceFilter) {
-    mediaConditions.push("media.source = ?");
-    parameters.push(sourceFilter);
+  const sourceClause = mediaSourcePredicate(sourceFilter, "media");
+  if (sourceClause.sql) {
+    mediaConditions.push(sourceClause.sql);
+    parameters.push(...sourceClause.parameters);
   }
   parameters.push(Number(albumId));
   if (artistId) {
@@ -407,9 +411,10 @@ function getAlbumTrackSummary(albumId: string | number, sourceFilter: string | n
     albumMediaCondition("media", "album_track"),
   ];
   const parameters: unknown[] = [];
-  if (sourceFilter) {
-    mediaConditions.push("media.source = ?");
-    parameters.push(sourceFilter);
+  const sourceClause = mediaSourcePredicate(sourceFilter, "media");
+  if (sourceClause.sql) {
+    mediaConditions.push(sourceClause.sql);
+    parameters.push(...sourceClause.parameters);
   }
   parameters.push(Number(albumId));
   const row = db
@@ -431,6 +436,7 @@ function getAlbumTrackSummary(albumId: string | number, sourceFilter: string | n
        album.created_at AS album_created_at,
        album.metadata_json AS album_metadata_json,
        GROUP_CONCAT(DISTINCT media.source) AS sources,
+       GROUP_CONCAT(DISTINCT CASE WHEN media.available = 1 THEN media.friend_library_id END) AS friend_library_ids,
        MAX(media.available) AS available,
        MAX(media.available AND media.release_tagged) AS release_tagged
      FROM library_albums AS album
@@ -443,6 +449,7 @@ function getAlbumTrackSummary(albumId: string | number, sourceFilter: string | n
     .get(...parameters);
   if (!row) return { artist: null, album: null };
   const sources = parseSources(row.sources);
+  const friendLibraryIds = parseSources(row.friend_library_ids ?? null);
   const artistManagement = getManagementMap("artist").get(row.artist_id) || null;
   const albumManagement = getManagementMap("album").get(row.album_id) || null;
   const artistMetadata = readLibraryMetadata(row.artist_metadata_json);
@@ -461,6 +468,7 @@ function getAlbumTrackSummary(albumId: string | number, sourceFilter: string | n
       managed: Boolean(artistManagement),
       monitorMode: artistManagement?.monitorMode ?? null,
       sources,
+      ...(friendLibraryIds.length && { friendLibraryIds }),
       available: Boolean(row.available),
     },
     album: {
@@ -481,6 +489,7 @@ function getAlbumTrackSummary(albumId: string | number, sourceFilter: string | n
       managed: Boolean(albumManagement),
       monitorMode: albumManagement?.monitorMode ?? null,
       sources,
+      ...(friendLibraryIds.length && { friendLibraryIds }),
       available: Boolean(row.available),
     },
   };
@@ -497,9 +506,10 @@ function getAlbumTrackPageLibrary(
     albumMediaCondition("media", "album_track"),
   ];
   const parameters: unknown[] = [];
-  if (sourceFilter) {
-    mediaConditions.push("media.source = ?");
-    parameters.push(sourceFilter);
+  const sourceClause = mediaSourcePredicate(sourceFilter, "media");
+  if (sourceClause.sql) {
+    mediaConditions.push(sourceClause.sql);
+    parameters.push(...sourceClause.parameters);
   }
   parameters.push(Number(albumId), ...ids);
   const rows = db
@@ -588,9 +598,10 @@ export function getAlbumStats(
     "media.track_id = album_track.track_id",
     albumMediaCondition("media", "album_track"),
   ];
-  if (sourceFilter) {
-    mediaConditions.push("media.source = ?");
-    parameters.push(sourceFilter);
+  const sourceClause = mediaSourcePredicate(sourceFilter, "media");
+  if (sourceClause.sql) {
+    mediaConditions.push(sourceClause.sql);
+    parameters.push(...sourceClause.parameters);
   }
   parameters.push(...albumIds);
   const rows = db

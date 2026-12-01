@@ -4,8 +4,10 @@ type CanonicalFileCandidate = Partial<Omit<LibraryTrackFile, "available">> & {
   available?: unknown;
 };
 
-const sourceRank = (source: string | null | undefined, managed: boolean) =>
-  managed && source === "aurral" ? 0 : 1;
+const sourceRank = (source: string | null | undefined, managed: boolean) => {
+  if (source === "friend") return 2;
+  return managed && source === "aurral" ? 0 : 1;
+};
 
 export function selectCanonicalFile<T extends CanonicalFileCandidate>(
   files: T[] | null | undefined,

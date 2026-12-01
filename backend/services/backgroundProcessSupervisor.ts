@@ -28,6 +28,7 @@ export type WorkerMessage =
   | { type: "queue-wake"; queue: string }
   | { type: "log"; entry: LogEntry }
   | { type: "cache-invalidate"; cache: "playlists" | "news" }
+  | { type: "sync-share-listener" }
   | {
       type: "websocket-broadcast";
       channel: string;

@@ -54,11 +54,16 @@ export function findShareLocalFiles(tracks: SharedTrack[]) {
                     release.id === album.albumId &&
                     release.title.toLowerCase() === track.albumTitle!.toLowerCase(),
                 ),
-              ))) && entry.files.some((file) => file.available && file.source !== "flow"),
+              ))) &&
+        entry.files.some(
+          (file) => file.available && file.source !== "flow" && file.source !== "friend",
+        ),
     );
     return (
       selectCanonicalFile(
-        local?.files.filter((file) => file.available && file.source !== "flow") || [],
+        local?.files.filter(
+          (file) => file.available && file.source !== "flow" && file.source !== "friend",
+        ) || [],
       ) || null
     );
   });

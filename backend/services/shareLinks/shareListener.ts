@@ -8,10 +8,20 @@ import { asAppError } from "../../../lib/errors.ts";
 import { userOps } from "../../db/helpers/index.ts";
 import type { AppEnv } from "../../middleware/requestUser.ts";
 import { sendViaNode } from "../../routes/shared/sendViaNode.ts";
+import { validate } from "../../middleware/validate.ts";
 import { sendAudioFile } from "../audioFileStream.ts";
+import { sendFile } from "../fileResponses.ts";
+import { activeAcceptedGrantCount } from "../friendLibraries/friendLibraryStore.ts";
+import { verifyPeerLibraryRequest } from "../friendLibraries/peerAuth.ts";
+import {
+  buildPeerLibraryManifest,
+  hasPeerLocalAlbum,
+  resolvePeerStreamFile,
+} from "../friendLibraries/peerExport.ts";
+import { getLibraryArtwork } from "../libraryArtwork.ts";
 import { logger } from "../logger.ts";
 import { flowPlaylistConfig } from "../playlists/flowPlaylistConfig.ts";
-import { streamSubsonicAudio } from "../subsonicTranscodeService.ts";
+import { streamQuery, streamSubsonicAudio } from "../subsonicTranscodeService.ts";
 import { playsInBrowsers, resolveShareTarget } from "./library.ts";
 import { getLiveShareLink, getShareInstance, getShareLinkSchedule } from "./store.ts";
 import { startShareTunnel, stopShareTunnel } from "./tunnel.ts";
@@ -109,7 +119,7 @@ export function createShareApp() {
       c.header("X-Content-Type-Options", "nosniff");
       if (c.req.method === "OPTIONS") {
         c.header("Access-Control-Allow-Methods", "GET, HEAD");
-        c.header("Access-Control-Allow-Headers", "Range");
+        c.header("Access-Control-Allow-Headers", "Range, Authorization");
         return c.body(null, 204);
       }
       if (c.req.method !== "GET" && c.req.method !== "HEAD") {
@@ -119,6 +129,41 @@ export function createShareApp() {
       await next();
     })
     .get("/share/.well-known/aurral", (c) => c.json({ instanceId: getShareInstance().id }))
+    .get("/share/library/manifest", async (c) => {
+      const peer = await verifyPeerLibraryRequest(c.req.header("authorization"));
+      if (!peer) return c.json({ error: "unauthorized" }, 401);
+      const since = Number(c.req.query("since") ?? "");
+      const manifest = buildPeerLibraryManifest();
+      if (Number.isSafeInteger(since) && since > 0 && manifest.revision === since) {
+        return c.body(null, 304);
+      }
+      return c.json(manifest);
+    })
+    .get("/share/library/stream/:albumId/:trackId", validate("query", streamQuery), async (c) => {
+      const peer = await verifyPeerLibraryRequest(c.req.header("authorization"));
+      if (!peer) return c.json({ error: "unauthorized" }, 401);
+      const file = resolvePeerStreamFile(
+        Number(c.req.param("albumId")),
+        Number(c.req.param("trackId")),
+      );
+      if (!file) return notFound(c);
+      const sent = await sendViaNode(c, streamSubsonicAudio, file.path, c.req.valid("query"));
+      return sent || notFound(c);
+    })
+    .get("/share/library/artwork/:albumId", async (c) => {
+      const peer = await verifyPeerLibraryRequest(c.req.header("authorization"));
+      if (!peer) return c.json({ error: "unauthorized" }, 401);
+      const albumId = Number(c.req.param("albumId"));
+      if (!hasPeerLocalAlbum(albumId)) return notFound(c);
+      const width = Number(c.req.query("w") ?? "") || 0;
+      const art = await getLibraryArtwork("album", String(albumId), width);
+      if (!art) return notFound(c);
+      const sent = await sendViaNode(c, sendFile, art.filePath, {
+        contentType: art.contentType,
+        dotfiles: "deny",
+      });
+      return sent || notFound(c);
+    })
     .get("/share/:token", (c) => {
       const share = loadShare(c.req.param("token"));
       if (!share) return notFound(c);
@@ -223,7 +268,8 @@ function scheduleExpiry(nextExpiresAt: number | null) {
 
 async function applySchedule() {
   const { count, nextExpiresAt } = getShareLinkSchedule();
-  if (count > 0) {
+  const activePeerShares = activeAcceptedGrantCount();
+  if (count > 0 || activePeerShares > 0) {
     if (!server) {
       server = await listen();
       logger.info(
@@ -237,12 +283,18 @@ async function applySchedule() {
     server = null;
     await stopShareTunnel();
     await close(current);
-    logger.info("share", "Share listener stopped because no links are live");
+    logger.info("share", "Share listener stopped because no links or friend shares are live");
   }
   scheduleExpiry(nextExpiresAt);
 }
 
 export function syncShareListener() {
+  if (process.env.AURRAL_BACKGROUND_WORKER_GROUP) {
+    if (process.connected && process.send) {
+      process.send({ type: "sync-share-listener" });
+    }
+    return Promise.resolve();
+  }
   syncing = syncing.then(applySchedule).catch((error) => {
     logger.error("share", "Could not update the share listener:", {
       message: asAppError(error)?.message,

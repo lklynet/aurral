@@ -23,8 +23,9 @@ import {
 } from "../components/icons";
 
 import { DotLoader } from "../components/DotLoader";
+import { FriendDot, FriendSourceDot } from "../components/FriendSourceDot";
 import { LibraryItemMenu, type LibraryMenuItem } from "../components/LibraryItemMenu";
-import { Select } from "../components/Select";
+import { Select, type SelectOption } from "../components/Select";
 import TooltipButton from "../components/TooltipButton";
 import Pagination from "../components/Pagination";
 import { FavoriteButton, TrackList } from "../components/TrackList";
@@ -40,6 +41,7 @@ import {
 } from "../components/Skeletons";
 import { useToast } from "../contexts/ToastContext";
 import { useDocumentTitle } from "../hooks/useDocumentTitle";
+import { resolveEntityFriend, useConnectedFriendLibraries } from "../hooks/useFriendLibraries.ts";
 import { libraryClient } from "../utils/api/clients/library.ts";
 import {
   clearLibraryPageCache,
@@ -313,6 +315,7 @@ function LibraryPage() {
     pageIndex,
     artist: selectedArtist,
     status: selectedStatus,
+    source: selectedSource,
   } = libraryListParams(section, searchParams);
   const viewMode = searchParams.get("view") === "list" ? "list" : "grid";
   const normalizedQuery = query.trim() ? urlQuery.trim().toLocaleLowerCase() : "";
@@ -362,6 +365,36 @@ function LibraryPage() {
   const setPageIndex = (nextPage: number) =>
     updateViewParams({ page: nextPage > 1 ? nextPage : null });
 
+  const connectedFriendsQuery = useConnectedFriendLibraries(!forcePreview);
+  const { libraries: connectedFriends, byId: connectedFriendsById } = connectedFriendsQuery;
+  const onlineFriends = useMemo(
+    () => connectedFriends.filter((friend) => friend.status !== "offline"),
+    [connectedFriends],
+  );
+  const librarySourceOptions = useMemo<SelectOption<string>[]>(
+    () => [
+      { value: "", label: "All libraries" },
+      { value: "local", label: "My library" },
+      ...onlineFriends.map((friend) => ({
+        value: `friend:${friend.id}`,
+        label: `@${friend.handle}`,
+        leading: <FriendDot colorSlot={friend.colorSlot} />,
+      })),
+    ],
+    [onlineFriends],
+  );
+  const sourceIsStale = Boolean(
+    selectedSource &&
+    connectedFriendsQuery.isSuccess &&
+    (onlineFriends.length === 0 ||
+      !librarySourceOptions.some((option) => option.value === selectedSource)),
+  );
+  const effectiveSource = sourceIsStale ? "" : selectedSource;
+
+  useEffect(() => {
+    if (sourceIsStale) updateViewParamsRef.current({ source: null, page: null }, { replace: true });
+  }, [sourceIsStale]);
+
   const libraryQueryOptions = useMemo(
     () =>
       libraryViewQueryOptions({
@@ -375,8 +408,10 @@ function LibraryPage() {
         artist: selectedArtist,
         sort: sortMode,
         direction: sortDirection,
+        source: effectiveSource,
       }),
     [
+      effectiveSource,
       forcePreview,
       normalizedQuery,
       pageIndex,
@@ -407,6 +442,9 @@ function LibraryPage() {
 
   const queryData = libraryQuery.data;
   const { isPreviewLibrary, library, favoriteIds } = useLibraryViewData(queryData, forcePreview);
+  const activeSourceValue = librarySourceOptions.some((option) => option.value === effectiveSource)
+    ? effectiveSource
+    : "";
   const filterArtistName = selectedArtist
     ? library.artists.find((artist) => String(artist.id) === selectedArtist)?.name
     : undefined;
@@ -997,9 +1035,17 @@ function LibraryPage() {
               onClick={() => actions.toggleFavorite("artist", artist)}
             />
           </div>
-          <span className="native-library-card__meta">
-            {artistAlbumTotal(artist)} album
-            {artistAlbumTotal(artist) === 1 ? "" : "s"}
+          <span className="native-library-card__meta native-library-card__meta--friend">
+            {(() => {
+              const friend = resolveEntityFriend(artist, connectedFriendsById);
+              return friend ? (
+                <FriendSourceDot handle={friend.handle} colorSlot={friend.colorSlot} />
+              ) : null;
+            })()}
+            <span>
+              {artistAlbumTotal(artist)} album
+              {artistAlbumTotal(artist) === 1 ? "" : "s"}
+            </span>
           </span>
         </div>
       </article>
@@ -1085,17 +1131,27 @@ function LibraryPage() {
               onClick={() => actions.toggleFavorite("album", album)}
             />
           </div>
-          {!showArtist ? null : artist ? (
-            <RouteLink
-              to={actions.libraryArtistPath(artist)}
-              className="native-library-card__artist"
-            >
-              {artist.name}
-            </RouteLink>
-          ) : (
-            <span className="native-library-card__artist">
-              {album.albumArtist || "Unknown Artist"}
-            </span>
+          {!showArtist ? null : (
+            <div className="native-library-card__artist-row">
+              {(() => {
+                const friend = resolveEntityFriend(album, connectedFriendsById);
+                return friend ? (
+                  <FriendSourceDot handle={friend.handle} colorSlot={friend.colorSlot} />
+                ) : null;
+              })()}
+              {artist ? (
+                <RouteLink
+                  to={actions.libraryArtistPath(artist)}
+                  className="native-library-card__artist"
+                >
+                  {artist.name}
+                </RouteLink>
+              ) : (
+                <span className="native-library-card__artist">
+                  {album.albumArtist || "Unknown Artist"}
+                </span>
+              )}
+            </div>
           )}
           <span className="native-library-card__meta">
             {cardStatus && (
@@ -1505,6 +1561,17 @@ function LibraryPage() {
             </h1>
           </div>
           <div className="native-library-header-actions">
+            {!isDetail && onlineFriends.length > 0 ? (
+              <Select
+                className="input native-library-source-select"
+                aria-label="Filter library source"
+                value={activeSourceValue}
+                options={librarySourceOptions}
+                onChange={(nextSource) =>
+                  updateViewParams({ source: nextSource || null, page: null })
+                }
+              />
+            ) : null}
             {selectedGenre && (
               <RouteLink
                 className="btn btn-surface btn-sm"

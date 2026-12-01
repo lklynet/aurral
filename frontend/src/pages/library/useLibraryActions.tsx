@@ -2,6 +2,7 @@ import { useCallback, useMemo, useRef, useState } from "react";
 import { parseResponse } from "hono/client";
 import {
   Download,
+  DownloadCloud,
   EyeOff,
   Fingerprint,
   ImagePlus,
@@ -20,6 +21,7 @@ import {
 } from "../../components/icons";
 import { useTrackMonitoring } from "../../components/TrackMonitoring";
 import { DotLoader } from "../../components/DotLoader";
+import { FriendSourceDot } from "../../components/FriendSourceDot";
 import TooltipButton from "../../components/TooltipButton";
 import type { TrackListRow } from "../../components/TrackList";
 import ArtworkEditorModal from "../../components/ArtworkEditorModal.tsx";
@@ -30,6 +32,13 @@ import { useToast } from "../../contexts/ToastContext";
 import { useLibraryShareAction } from "../../hooks/useShareAction";
 import { useStaticPlaylists } from "../../hooks/useStaticPlaylists";
 import { useActiveDownloads } from "../../hooks/useActiveDownloads";
+import {
+  isFriendOnlySources,
+  resolveEntityFriend,
+  resolveTrackFriend,
+  useConnectedFriendLibraries,
+  useCopyFromFriend,
+} from "../../hooks/useFriendLibraries.ts";
 import { useQueueTrackActions, useStartRadio } from "../../hooks/useQueueTrackActions";
 import type { RadioSeed } from "../../utils/audioQueue";
 import { usePlaylistBulkActions } from "../../contexts/PlaylistBulkActions.ts";
@@ -214,6 +223,8 @@ export function useLibraryActions({
   const isRunning = isPlaying || isStarting;
   const getQueueItems = useQueueTrackActions();
   const startRadio = useStartRadio();
+  const { byId: connectedFriendsById } = useConnectedFriendLibraries(!isPreviewLibrary);
+  const { busyKey: friendCopyBusyKey, copyFromFriend } = useCopyFromFriend();
 
   const [pendingFavorite, setPendingFavorite] = useState<string | null>(null);
   const favoriteMutationInFlightRef = useRef(false);
@@ -1114,51 +1125,77 @@ export function useLibraryActions({
     album: LibraryAlbum,
     artist: LibraryArtist | null | undefined,
     { extra = [] as LibraryMenuItem[] } = {},
-  ): LibraryMenuItem[] => [
-    shareMenuItem({ kind: "album", entity: album }, { artist }),
-    {
-      id: "info",
-      label: "View info",
-      icon: Info,
-      onSelect: () => openLibraryInfo({ kind: "album", entity: album }, { artist }),
-    },
-    ...(canEditArtwork
-      ? [
-          {
-            id: "artwork",
-            label: "Change artwork",
-            icon: ImagePlus,
-            onSelect: () =>
-              openArtworkEditor("album", album, album.coverUrl || "", album.defaultCoverUrl || ""),
-          },
-        ]
-      : []),
-    ...(canMatchAlbum && !album.releaseTagged
-      ? [
-          {
-            id: "match",
-            label: "Match album",
-            icon: Fingerprint,
-            onSelect: () => setMatchAlbum({ album, artist: artist ?? null }),
-          },
-        ]
-      : []),
-    ...rescanMenuItem({ albumId: album.id }, album),
-    ...extra,
-    ...pluginMenuItems("album", { albumId: album.id }),
-    ...(canDeleteAlbum && album.managed
-      ? [
-          {
-            id: "delete",
-            label: "Delete album",
-            icon: Trash2,
-            danger: true,
-            separatorBefore: true,
-            onSelect: () => openLibraryRemoval({ kind: "album", entity: album }),
-          },
-        ]
-      : []),
-  ];
+  ): LibraryMenuItem[] => {
+    const friendOnly = isFriendOnlySources(album.sources);
+    const friend = resolveEntityFriend(album, connectedFriendsById);
+    const copyBusy = friendCopyBusyKey === String(album.id);
+    return [
+      ...(friend && canAddTracks
+        ? [
+            {
+              id: "copy-from-friend",
+              label: `Copy from @${friend.handle}`,
+              icon: DownloadCloud,
+              disabled: copyBusy,
+              onSelect: () =>
+                void copyFromFriend({
+                  albumId: album.id,
+                  friendLibraryId: friend.id,
+                  label: album.title || "album",
+                }),
+            },
+          ]
+        : []),
+      ...(!friendOnly ? [shareMenuItem({ kind: "album", entity: album }, { artist })] : []),
+      {
+        id: "info",
+        label: "View info",
+        icon: Info,
+        onSelect: () => openLibraryInfo({ kind: "album", entity: album }, { artist }),
+      },
+      ...(canEditArtwork && !friendOnly
+        ? [
+            {
+              id: "artwork",
+              label: "Change artwork",
+              icon: ImagePlus,
+              onSelect: () =>
+                openArtworkEditor(
+                  "album",
+                  album,
+                  album.coverUrl || "",
+                  album.defaultCoverUrl || "",
+                ),
+            },
+          ]
+        : []),
+      ...(canMatchAlbum && !album.releaseTagged && !friendOnly
+        ? [
+            {
+              id: "match",
+              label: "Match album",
+              icon: Fingerprint,
+              onSelect: () => setMatchAlbum({ album, artist: artist ?? null }),
+            },
+          ]
+        : []),
+      ...(!friendOnly ? rescanMenuItem({ albumId: album.id }, album) : []),
+      ...extra,
+      ...pluginMenuItems("album", { albumId: album.id }),
+      ...(canDeleteAlbum && album.managed && !friendOnly
+        ? [
+            {
+              id: "delete",
+              label: "Delete album",
+              icon: Trash2,
+              danger: true,
+              separatorBefore: true,
+              onSelect: () => openLibraryRemoval({ kind: "album", entity: album }),
+            },
+          ]
+        : []),
+    ];
+  };
 
   const collectionQueueItems = (
     load: () => Promise<LibraryCollection>,
@@ -1273,10 +1310,16 @@ export function useLibraryActions({
     index: number,
     tracks: LibraryPageTrack[],
     libraryQueue?: { spec: LibraryQueueSpec; label: string },
+    { hideFriendDot = false }: { hideFriendDot?: boolean } = {},
   ): TrackListRow => {
     const album = getAlbumForTrack(track);
     const artist = getArtistForAlbum(album);
     const file = firstAvailableFile(track);
+    const trackFriend = resolveTrackFriend(track, album?.id ?? null, connectedFriendsById);
+    const numericTrackId = typeof track.id === "number" ? track.id : Number(track.id);
+    const friendCopyId =
+      album?.id && Number.isSafeInteger(numericTrackId) ? `${album.id}:${numericTrackId}` : null;
+    const friendCopyBusy = friendCopyId != null && friendCopyBusyKey === friendCopyId;
     const researchFile = firstAvailableAurralFile(track);
     const researchAlbumRelation = track?.albums?.find(
       (entry) => String(entry.albumId) === String(researchFile?.albumId),
@@ -1336,7 +1379,24 @@ export function useLibraryActions({
         disabled: !file,
       },
       ...queueItems,
-      shareMenuItem({ kind: "track", entity: track }, { artist, album }),
+      ...(trackFriend && album?.id && canAddTracks && Number.isSafeInteger(numericTrackId)
+        ? [
+            {
+              id: "copy-from-friend",
+              label: `Copy from @${trackFriend.handle}`,
+              icon: DownloadCloud,
+              disabled: friendCopyBusy,
+              onSelect: () =>
+                void copyFromFriend({
+                  albumId: album.id,
+                  trackId: numericTrackId,
+                  friendLibraryId: trackFriend.id,
+                  label: track.title || "track",
+                }),
+            },
+          ]
+        : []),
+      ...(!trackFriend ? [shareMenuItem({ kind: "track", entity: track }, { artist, album })] : []),
       {
         id: "info",
         label: "View info",
@@ -1344,7 +1404,7 @@ export function useLibraryActions({
         onSelect: () =>
           openLibraryInfo({ kind: "track", entity: track }, { artist, album, trackNumber }),
       },
-      ...(canEditArtwork
+      ...(canEditArtwork && !trackFriend
         ? [
             {
               id: "artwork",
@@ -1432,11 +1492,12 @@ export function useLibraryActions({
       key: track.id,
       number: index + 1,
       title: track.title || "Unknown Track",
-      badge: !trackMonitoring.isMonitored(track) ? (
-        <span className="native-library-track__unmonitored" role="img" aria-label="Not monitored">
-          <EyeOff aria-hidden="true" />
-        </span>
-      ) : null,
+      badge:
+        !trackFriend && !trackMonitoring.isMonitored(track) ? (
+          <span className="native-library-track__unmonitored" role="img" aria-label="Not monitored">
+            <EyeOff aria-hidden="true" />
+          </span>
+        ) : null,
       subtitle: artistName,
       artist: {
         label: artistName,
@@ -1470,6 +1531,35 @@ export function useLibraryActions({
               <Download aria-hidden="true" />
             )}
           </TooltipButton>
+        ) : trackFriend ? (
+          <span className="friend-track-trailing">
+            {!hideFriendDot ? (
+              <FriendSourceDot handle={trackFriend.handle} colorSlot={trackFriend.colorSlot} />
+            ) : null}
+            {album?.id && canAddTracks && Number.isSafeInteger(numericTrackId) ? (
+              <TooltipButton
+                className="native-library-track__download friend-copy-btn"
+                data-slot={trackFriend.colorSlot}
+                onClick={() =>
+                  void copyFromFriend({
+                    albumId: album.id,
+                    trackId: numericTrackId,
+                    friendLibraryId: trackFriend.id,
+                    label: track.title || "track",
+                  })
+                }
+                disabled={friendCopyBusy}
+                label={`Copy from @${trackFriend.handle}`}
+                aria-label={`Copy ${track.title || "track"} from @${trackFriend.handle}`}
+              >
+                {friendCopyBusy ? (
+                  <DotLoader size="sm" label={null} />
+                ) : (
+                  <DownloadCloud aria-hidden="true" />
+                )}
+              </TooltipButton>
+            ) : null}
+          </span>
         ) : null,
       menu: {
         items: trackMenuItems,

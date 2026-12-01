@@ -6,6 +6,7 @@ import type { RequestUser } from "../middleware/requestUser.ts";
 import { asAppError } from "../../lib/errors.ts";
 import { getSong, resolveStreamPath } from "./subsonicLibraryService.ts";
 import { lrclibGetLyrics } from "./apiClients/lrclib.ts";
+import { parseFriendMediaPath } from "./friendLibraries/friendLibraryStore.ts";
 import { libraryFolderOwner } from "./libraryFolders.ts";
 
 type LyricLine = { start?: number; value: string };
@@ -76,6 +77,7 @@ const sidecarPathOf = (filePath: string) =>
   path.join(path.dirname(filePath), `${path.parse(filePath).name}.lrc`);
 
 async function localLyrics(filePath: string): Promise<Lyrics[]> {
+  if (parseFriendMediaPath(filePath)) return [];
   const sidecarPath = sidecarPathOf(filePath);
   try {
     const lyrics = textLyrics(await readFile(sidecarPath, "utf8"));

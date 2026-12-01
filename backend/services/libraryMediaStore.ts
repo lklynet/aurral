@@ -102,14 +102,15 @@ const upsertLibraryMediaFileStmt = db.prepare<
     string | null,
     number,
     number,
-    number,
+    number | null,
+    string | null,
     number,
     number,
   ]
 >(
   `INSERT INTO library_media_files
-    (track_id, album_id, source, path, format, size, mtime_ms, duration_ms, quality_json, artist_tag, release_tagged, available, last_seen_scan_id, created_at, updated_at)
-   VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    (track_id, album_id, source, path, format, size, mtime_ms, duration_ms, quality_json, artist_tag, release_tagged, available, last_seen_scan_id, friend_library_id, created_at, updated_at)
+   VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
    ON CONFLICT(source, path) DO UPDATE SET
      track_id = excluded.track_id,
      album_id = COALESCE(excluded.album_id, library_media_files.album_id),
@@ -123,6 +124,7 @@ const upsertLibraryMediaFileStmt = db.prepare<
      release_tagged = excluded.release_tagged,
      available = excluded.available,
      last_seen_scan_id = excluded.last_seen_scan_id,
+     friend_library_id = COALESCE(excluded.friend_library_id, library_media_files.friend_library_id),
      updated_at = excluded.updated_at`,
 );
 
@@ -2756,6 +2758,7 @@ export function upsertLibraryMediaFile({
   releaseTagged = false,
   available = true,
   scanId,
+  friendLibraryId = null,
 }: {
   trackId: number;
   albumId?: number | null;
@@ -2770,6 +2773,7 @@ export function upsertLibraryMediaFile({
   releaseTagged?: boolean;
   available?: boolean;
   scanId?: number;
+  friendLibraryId?: string | null;
 }) {
   const filePath = normalizeText(path);
   const fileSource = normalizeText(source);
@@ -2785,6 +2789,8 @@ export function upsertLibraryMediaFile({
   const qualityText = stringify(quality);
   const normalizedArtistTag = normalizeText(artistTag) || null;
   const normalizedAvailable = available === true ? 1 : 0;
+  const normalizedFriendId = normalizeText(friendLibraryId) || null;
+  const normalizedScanId = Number.isSafeInteger(Number(scanId)) ? Number(scanId) : null;
   const existing = getLibraryMediaFileStmt.get(fileSource, filePath);
   if (
     existing &&
@@ -2797,7 +2803,8 @@ export function upsertLibraryMediaFile({
     (qualityText == null || qualityText === existing.quality_json) &&
     normalizedArtistTag === existing.artist_tag &&
     Number(releaseTagged) === existing.release_tagged &&
-    normalizedAvailable === existing.available
+    normalizedAvailable === existing.available &&
+    normalizedFriendId === existing.friend_library_id
   ) {
     return existing;
   }
@@ -2815,7 +2822,8 @@ export function upsertLibraryMediaFile({
     normalizedArtistTag,
     Number(releaseTagged),
     normalizedAvailable,
-    Number(scanId),
+    normalizedScanId,
+    normalizedFriendId,
     timestamp,
     timestamp,
   );
@@ -2927,6 +2935,41 @@ export function removeLibraryMediaFiles(source: string, paths: string[]) {
   }
   if (removed > 0) invalidateLibraryCache();
   return removed;
+}
+
+export function setFriendLibraryMediaAvailable(friendLibraryId: string, available: boolean) {
+  const value = available ? 1 : 0;
+  const result = db
+    .prepare<[number, number, string, number]>(
+      `UPDATE library_media_files
+       SET available = ?, updated_at = ?
+       WHERE source = 'friend' AND friend_library_id = ? AND available != ?`,
+    )
+    .run(value, now(), friendLibraryId, value);
+  if (result.changes > 0) invalidateLibraryCache();
+  return result.changes;
+}
+
+export function hideAllFriendLibraryMedia() {
+  const result = db
+    .prepare<[number]>(
+      `UPDATE library_media_files
+       SET available = 0, updated_at = ?
+       WHERE source = 'friend' AND available != 0`,
+    )
+    .run(now());
+  if (result.changes > 0) invalidateLibraryCache();
+  return result.changes;
+}
+
+export function purgeFriendLibraryMedia(friendLibraryId: string) {
+  const paths = db
+    .prepare<[string], string>(
+      "SELECT path FROM library_media_files WHERE source = 'friend' AND friend_library_id = ?",
+    )
+    .pluck()
+    .all(friendLibraryId);
+  return removeLibraryMediaFiles("friend", paths);
 }
 
 export async function withLibraryScan<T extends LibraryScanCounts>(
