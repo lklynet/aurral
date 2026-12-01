@@ -1421,6 +1421,7 @@ test("an edition someone chooses stays the album's through rescans, and choosing
     assert.deepEqual(await libraryManager.setAlbumEdition(String(albumId), release(192)), {
       success: true,
       releaseMbid: release(192),
+      retag: { updated: 4, unchanged: [], failed: [] },
     });
     const chosen = [...have, ["Extra", "missing"]];
     assert.deepEqual(albumListing(`${title} (Deluxe)`), chosen);
@@ -1512,6 +1513,7 @@ test("switching an album's edition updates shared track titles and order", async
     assert.deepEqual(await libraryManager.setAlbumEdition(String(albumId), release(201)), {
       success: true,
       releaseMbid: release(201),
+      retag: { updated: 2, unchanged: [], failed: [] },
     });
     const switched = [
       ["Two (Repented)", "have"],
@@ -1546,6 +1548,7 @@ test("switching an album's edition updates shared track titles and order", async
       assert.deepEqual(await libraryManager.setAlbumEdition(String(albumId), release(203)), {
         success: true,
         releaseMbid: release(203),
+        retag: { updated: 1, unchanged: ["Two (Repented)"], failed: [] },
       });
       const positions = db
         .prepare<[number], { title: string; track_number: number }>(

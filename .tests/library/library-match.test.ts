@@ -59,6 +59,28 @@ const REMATCHED_MBID = "55555555-5555-4555-8555-555555555559";
 const ADDED_GROUP = "66666666-6666-4666-8666-666666666665";
 const REMATCHED_GROUP = "66666666-6666-4666-8666-666666666666";
 
+const EDITION_GROUP = "66666666-6666-4666-8666-666666666668";
+const OLD_EDITION = "77777777-7777-4777-8777-777777777772";
+const NEW_EDITION = "77777777-7777-4777-8777-777777777773";
+const KEPT_RECORDING = "88888888-8888-4888-8888-888888888883";
+const DROPPED_RECORDING = "88888888-8888-4888-8888-888888888884";
+const ADDED_RECORDING = "88888888-8888-4888-8888-888888888885";
+const NEW_RELEASE_TRACK = "99999999-9999-4999-8999-999999999991";
+
+const editionRelease = (id: string, tracks: string[][], extra: object = {}) => ({
+  id,
+  status: "Official",
+  tracks: tracks.map(([recordingId, title, trackId], index) => ({
+    id: trackId ?? `${id}-${index + 1}`,
+    recordingId,
+    title,
+    artistId: KNOWN_MBID,
+    durationMs: 200,
+    trackPosition: index + 1,
+    mediumNumber: 1,
+  })),
+  ...extra,
+});
 let providerAvailable = true;
 let server: { url: string; close: () => Promise<void> };
 let musicRoot: string;
@@ -110,6 +132,30 @@ beforeAll(async () => {
               mediumNumber: 1,
             })),
           },
+        ],
+      },
+      [EDITION_GROUP]: {
+        id: EDITION_GROUP,
+        title: "Edition Album",
+        artistId: KNOWN_MBID,
+        artists: [{ id: KNOWN_MBID, name: "Known Artist" }],
+        releases: [
+          editionRelease(OLD_EDITION, [
+            [KEPT_RECORDING, "Kept Song"],
+            [DROPPED_RECORDING, "Dropped Song"],
+          ]),
+          editionRelease(
+            NEW_EDITION,
+            [
+              [KEPT_RECORDING, "Kept Song", NEW_RELEASE_TRACK],
+              [ADDED_RECORDING, "Added Song"],
+            ],
+            {
+              country: ["JP"],
+              releaseDate: "2020-05-01",
+              media: [{ format: "CD", position: 1 }],
+            },
+          ),
         ],
       },
     };
@@ -716,4 +762,120 @@ test("a track match that cannot be applied leaves the file as it was", async () 
 
   assert.deepEqual(statuses, [404, 409, 400, 409]);
   assert.deepEqual(await readFile(filePath), before);
+});
+
+test("choosing another edition retags only Aurral's files of songs on it", async () => {
+  const root = resolveDownloadRoot();
+  const oldTags = (recordingId: string, title: string, track: string) => ({
+    artist: "Known Artist",
+    album: "Edition Album",
+    title,
+    track,
+    MUSICBRAINZ_RELEASEGROUPID: EDITION_GROUP,
+    MUSICBRAINZ_ALBUMID: OLD_EDITION,
+    MUSICBRAINZ_TRACKID: recordingId,
+    RELEASECOUNTRY: "US",
+    LABEL: "Old Label",
+    BARCODE: "0123456789012",
+    CATALOGNUMBER: "OLD-1",
+  });
+  const folder = path.join(root, "Known Artist", "Edition Album");
+  const kept = await writeFlacFixture(
+    path.join(folder, "01 Kept Song.flac"),
+    oldTags(KEPT_RECORDING, "Kept Song", "1"),
+  );
+  const dropped = await writeFlacFixture(
+    path.join(folder, "02 Dropped Song.flac"),
+    oldTags(DROPPED_RECORDING, "Dropped Song", "2"),
+  );
+  const scan = () =>
+    indexService.scanConfiguredLibrary({ musicRoot: root, includeReadOnly: false });
+  await scan();
+  const file = db.prepare<[string], { album_id: number; track_id: number }>(
+    "SELECT album_id, track_id FROM library_media_files WHERE path = ?",
+  );
+  const { album_id: albumId, track_id: trackId } = file.get(kept)!;
+  const readOnly = await writeFlacFixture(
+    path.join(musicRoot, "01 Kept Song.flac"),
+    oldTags(KEPT_RECORDING, "Kept Song", "1"),
+  );
+  libraryStore.upsertLibraryMediaFile({
+    trackId,
+    albumId,
+    source: "readonly",
+    path: readOnly,
+    available: true,
+  });
+  const before = await Promise.all([dropped, readOnly].map((entry) => readFile(entry)));
+  const identityKey = db
+    .prepare("SELECT identity_key FROM library_tracks WHERE id = ?")
+    .pluck()
+    .get(trackId);
+  db.prepare(
+    "INSERT OR IGNORE INTO users (id, username, password_hash) VALUES (1, 'fan', 'x')",
+  ).run();
+  db.prepare(
+    "INSERT INTO subsonic_stars (user_id, entity_kind, entity_key, created_at) VALUES (1, 'song', ?, 1)",
+  ).run(identityKey);
+
+  const response = await app.request(`/library/albums/${albumId}/edition`, {
+    method: "PUT",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ releaseMbid: NEW_EDITION }),
+  });
+
+  const body: unknown = await response.json();
+  assert.deepEqual(body, {
+    success: true,
+    releaseMbid: NEW_EDITION,
+    retag: { updated: 1, unchanged: ["Dropped Song", "Kept Song"], failed: [] },
+  });
+  const { common } = await parseFile(kept);
+  assert.deepEqual(
+    [
+      common.mbReleaseId,
+      common.mbReleaseTrackId,
+      common.trackTotal,
+      common.releaseCountry,
+      common.media,
+      common.date,
+      common.labels,
+      common.barcode,
+      common.catalogNumber,
+    ],
+    [NEW_EDITION, NEW_RELEASE_TRACK, 2, "JP", "CD", "2020-05-01", undefined, undefined, undefined],
+  );
+  assert.deepEqual(await Promise.all([dropped, readOnly].map((entry) => readFile(entry))), before);
+  const state = () => [
+    file.get(kept),
+    db
+      .prepare(
+        "SELECT entity_key FROM subsonic_stars WHERE entity_kind = 'song' AND entity_key = ?",
+      )
+      .pluck()
+      .get(identityKey),
+    db
+      .prepare(
+        "SELECT json_extract(metadata_json, '$.requestedRelease') FROM library_albums WHERE id = ?",
+      )
+      .pluck()
+      .get(albumId),
+    db
+      .prepare(
+        `SELECT track.title FROM library_album_tracks AS link
+         JOIN library_tracks AS track ON track.id = link.track_id
+         WHERE link.album_id = ? ORDER BY track.title`,
+      )
+      .pluck()
+      .all(albumId),
+  ];
+  const expected = [
+    { album_id: albumId, track_id: trackId },
+    identityKey,
+    NEW_EDITION,
+    ["Added Song", "Dropped Song", "Kept Song"],
+  ];
+  assert.deepEqual(state(), expected);
+  await scan();
+  assert.deepEqual(state(), expected);
 });

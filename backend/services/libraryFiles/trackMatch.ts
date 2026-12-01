@@ -72,7 +72,7 @@ async function loadTrackAlbum(trackId: number) {
 
 // A recording another track on the album already plays from a file would
 // merge the two tracks, and there would be no telling the files apart again.
-function heldRecordings(albumId: number, trackId: number) {
+export function heldRecordings(albumId: number, trackId: number) {
   return new Set(
     db
       .prepare<[number, number], string>(
