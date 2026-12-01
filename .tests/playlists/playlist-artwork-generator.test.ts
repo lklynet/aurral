@@ -182,10 +182,16 @@ test("cover layout strengthens the top shade when a bright band sits behind line
     layout: "cover",
   });
   const pixel = await sharp(rendered)
-    .extract({ left: 900, top: 260, width: 1, height: 1 })
+    .extract({ left: 900, top: 320, width: 1, height: 1 })
     .raw()
     .toBuffer();
-  assert.ok((pixel[0] ?? 255) < 170, `expected strengthened shade, got r=${pixel[0]}`);
+  const channel = (pixel[0] ?? 255) / 255;
+  const bgLuminance = channel <= 0.03928 ? channel / 12.92 : ((channel + 0.055) / 1.055) ** 2.4;
+  const renderedContrast = (1 + 0.05) / (bgLuminance + 0.05);
+  assert.ok(
+    renderedContrast >= 3.2,
+    `expected >= 3.2:1 at y=320, got ${renderedContrast.toFixed(2)}`,
+  );
 });
 
 test("a pinned redraw keeps the existing cover when its artist photo is unavailable", async () => {
