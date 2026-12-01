@@ -403,6 +403,129 @@ test("searches folders and audio files by name below the open folder", async () 
   }
 });
 
+test("disk search surfaces read errors without caching them and stops on abort or budget", async () => {
+  const { searchDiskFiles } = await import("../../backend/services/downloadJobs/importDiskFile.ts");
+  const root = path.join(externalRoot, "SearchResilience");
+  const failingSubfolder = path.join(root, "BrokenAlbum");
+  const goodSubfolder = path.join(root, "GoodAlbum");
+  await fs.mkdir(failingSubfolder, { recursive: true });
+  await fs.mkdir(goodSubfolder, { recursive: true });
+  await fs.writeFile(path.join(root, "01 Found.flac"), "x");
+  await fs.writeFile(path.join(failingSubfolder, "02 Hidden.flac"), "x");
+  await fs.writeFile(path.join(goodSubfolder, "03 Found Sibling.flac"), "x");
+
+  const previousRoots = process.env.FILE_BROWSE_ROOTS;
+  process.env.FILE_BROWSE_ROOTS = externalRoot;
+  const originalReaddir = fs.readdir.bind(fs);
+  try {
+    let failRoot = true;
+    let failSubfolder = true;
+    const readdirSpy = vi.spyOn(fs, "readdir").mockImplementation(((
+      target: Parameters<typeof fs.readdir>[0],
+      options?: Parameters<typeof fs.readdir>[1],
+    ) => {
+      if (String(target) === root && failRoot) {
+        return Promise.reject(new Error("EIO: storage offline"));
+      }
+      if (String(target) === failingSubfolder && failSubfolder) {
+        return Promise.reject(new Error("EACCES: permission denied"));
+      }
+      return originalReaddir(target, options as never);
+    }) as typeof fs.readdir);
+
+    try {
+      await assert.rejects(() => searchDiskFiles(root, "found"), /storage offline/);
+      failRoot = false;
+      const partial = await searchDiskFiles(root, "found");
+      assert.equal(partial.complete, false);
+      assert.deepEqual(
+        partial.entries.map((entry) => entry.name),
+        ["01 Found.flac", "03 Found Sibling.flac"],
+      );
+      failSubfolder = false;
+      const recovered = await searchDiskFiles(root, "hidden");
+      assert.equal(recovered.complete, true);
+      assert.deepEqual(
+        recovered.entries.map((entry) => entry.name),
+        ["02 Hidden.flac"],
+      );
+    } finally {
+      readdirSpy.mockRestore();
+    }
+
+    const slowDir = path.join(externalRoot, "SearchSlow");
+    await fs.mkdir(slowDir, { recursive: true });
+    const releaseAbort = Promise.withResolvers<void>();
+    const abortStarted = Promise.withResolvers<void>();
+    const abortSpy = vi.spyOn(fs, "readdir").mockImplementation(((
+      target: Parameters<typeof fs.readdir>[0],
+      options?: Parameters<typeof fs.readdir>[1],
+    ) => {
+      if (String(target) === slowDir) {
+        abortStarted.resolve();
+        return releaseAbort.promise.then(() => originalReaddir(target, options as never));
+      }
+      return originalReaddir(target, options as never);
+    }) as typeof fs.readdir);
+
+    try {
+      const controller = new AbortController();
+      const pendingSearch = searchDiskFiles(slowDir, "anything", controller.signal);
+      await abortStarted.promise;
+      controller.abort();
+      const aborted = await pendingSearch;
+      assert.equal(aborted.complete, false);
+      assert.deepEqual(aborted.entries, []);
+    } finally {
+      releaseAbort.resolve();
+      abortSpy.mockRestore();
+    }
+
+    const budgetDir = path.join(externalRoot, "SearchBudget");
+    const budgetChild = path.join(budgetDir, "Nested");
+    await fs.mkdir(budgetChild, { recursive: true });
+    const releaseRootBudget = Promise.withResolvers<void>();
+    const rootBudgetStarted = Promise.withResolvers<void>();
+    const releaseChildBudget = Promise.withResolvers<void>();
+    const childBudgetStarted = Promise.withResolvers<void>();
+    const budgetSpy = vi.spyOn(fs, "readdir").mockImplementation(((
+      target: Parameters<typeof fs.readdir>[0],
+      options?: Parameters<typeof fs.readdir>[1],
+    ) => {
+      if (String(target) === budgetDir) {
+        rootBudgetStarted.resolve();
+        return releaseRootBudget.promise.then(() => originalReaddir(target, options as never));
+      }
+      if (String(target) === budgetChild) {
+        childBudgetStarted.resolve();
+        return releaseChildBudget.promise.then(() => originalReaddir(target, options as never));
+      }
+      return originalReaddir(target, options as never);
+    }) as typeof fs.readdir);
+
+    vi.useFakeTimers({ toFake: ["Date", "setTimeout", "clearTimeout"] });
+    try {
+      const pendingSearch = searchDiskFiles(budgetDir, "anything");
+      await rootBudgetStarted.promise;
+      await vi.advanceTimersByTimeAsync(500);
+      releaseRootBudget.resolve();
+      await childBudgetStarted.promise;
+      await vi.advanceTimersByTimeAsync(1_500);
+      const timedOut = await pendingSearch;
+      assert.equal(timedOut.complete, false);
+      assert.deepEqual(timedOut.entries, []);
+    } finally {
+      vi.useRealTimers();
+      releaseRootBudget.resolve();
+      releaseChildBudget.resolve();
+      budgetSpy.mockRestore();
+    }
+  } finally {
+    if (previousRoots === undefined) delete process.env.FILE_BROWSE_ROOTS;
+    else process.env.FILE_BROWSE_ROOTS = previousRoots;
+  }
+});
+
 test("keeps album art already in the Library folder and skips crowded folders", async () => {
   const { copyAlbumImages } = await import("../../backend/services/downloadJobs/importDiskFile.ts");
   const source = path.join(externalRoot, "Art Source");
