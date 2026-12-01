@@ -128,6 +128,13 @@ export const playlistMbidEnrichmentQueue = defineQueue<
   skipInTest: true,
   start: (): Promise<unknown> =>
     import("../playlistMbidEnrichmentWorker.ts").then((m) => m.startPlaylistMbidEnrichmentWorker()),
+  // Enrichment runs one blocking pass per playlist, so a pass that stops the
+  // worker would be repeated on every restart. Record the exit on the job and
+  // let the worker give up on the second one instead of looping.
+  onAbandoned: (job) => {
+    const payload = parseJobPayload(job.payload);
+    return payload && { ...payload, workerExits: Number(payload.workerExits || 0) + 1 };
+  },
 });
 
 export const libraryScanQueue = defineQueue<v.InferOutput<typeof libraryScanSchema>>({

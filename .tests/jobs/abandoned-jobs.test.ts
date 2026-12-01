@@ -7,7 +7,12 @@ import { setupIsolatedBackend, cleanupIsolatedState } from "../helpers/backendTe
 const [
   state,
   { recoverAbandonedJobs, parseJobPayload },
-  { libraryScanQueue: queue, discoveryUserRefreshQueue, downloadPipelineQueue },
+  {
+    libraryScanQueue: queue,
+    discoveryUserRefreshQueue,
+    downloadPipelineQueue,
+    playlistMbidEnrichmentQueue,
+  },
   { beginLibraryScanJob, onLibraryScanSuccess, scanRegistrySchema, scheduleLibraryScan },
   { dbOps },
 ] = await setupIsolatedBackend(
@@ -111,6 +116,28 @@ test("a download step counts each time its worker died running it", async (t: im
     await recoverAbandonedJobs("worker stopped responding", "worker");
     assert.equal(parseJobPayload(downloadPipelineQueue.getJob(jobId)?.payload)?.workerExits, exits);
   }
+});
+
+test("an enrichment job counts each time its worker died running it", async (t: import("vite-plus/test").TestContext) => {
+  const jobId = playlistMbidEnrichmentQueue.enqueue({
+    kind: "playlist-mbid-enrichment",
+    playlistId: "playlist-1",
+  });
+  t.onTestFinished(() => {
+    playlistMbidEnrichmentQueue.cancel(jobId);
+  });
+  for (const exits of [1, 2]) {
+    assert.equal(playlistMbidEnrichmentQueue.claim("worker:killed")?.id, jobId);
+    await recoverAbandonedJobs("worker stopped responding", "worker");
+    assert.equal(
+      parseJobPayload(playlistMbidEnrichmentQueue.getJob(jobId)?.payload)?.workerExits,
+      exits,
+    );
+  }
+  const { exceededWorkerExits } =
+    await import("../../backend/services/playlistMbidEnrichmentWorker.ts");
+  assert.equal(exceededWorkerExits({ workerExits: 1 }), false);
+  assert.equal(exceededWorkerExits({ workerExits: 2 }), true);
 });
 
 test("a scan left running when Aurral stopped runs again at startup with the files it was scanning", async (t: import("vite-plus/test").TestContext) => {
