@@ -98,7 +98,7 @@ export async function exchangeConnectAssertion(
     throw new ConnectAuthError(
       403,
       "connect_sign_in_disabled",
-      "Sign in with Aurral Connect is turned off on this server.",
+      "Sign in with Aurral is turned off on this server.",
     );
   }
 

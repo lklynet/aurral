@@ -38,11 +38,12 @@ export const whenLocalServerSettles = async (
 
 export const localServerFetch = async (input: RequestInfo | URL, init?: RequestInit) => {
   const request = new Request(input, init);
+  const method = request.method === "POST" || request.method === "DELETE" ? request.method : "GET";
   const response = await desktop?.invoke("server:request", {
     url: request.url,
-    method: request.method === "POST" ? "POST" : "GET",
+    method,
     headers: Object.fromEntries(request.headers),
-    body: request.method === "POST" ? await request.text() : null,
+    body: method === "POST" ? await request.text() : null,
   });
   if (!response) throw new TypeError("Couldn't reach Aurral on this computer");
   return new Response(response.body, {

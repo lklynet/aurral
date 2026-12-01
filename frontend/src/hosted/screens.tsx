@@ -179,7 +179,7 @@ function BrowserSignInCard() {
   return (
     <Card
       title="Finish in your browser"
-      subtitle="Sign in with Aurral Connect in your browser, then come back here."
+      subtitle="Sign in with your Aurral account in your browser, then come back here."
     >
       <div className="hosted-actions">
         <button
@@ -426,7 +426,7 @@ function ChooseServer({ bridge }: { bridge: AurralDesktop }) {
       setSavedSession(result.session);
       setView({ kind: "picker", session: result.session, autoConnect: true });
     } else if (!result.cancelled) {
-      setError("Couldn't sign in with Aurral Connect. Try again.");
+      setError("Couldn't sign in with Aurral. Try again.");
     }
   };
 
@@ -462,10 +462,10 @@ function ChooseServer({ bridge }: { bridge: AurralDesktop }) {
         <Card
           subtitle={
             onThisComputer
-              ? "Sign in with Aurral Connect to link another server, or enter an address directly."
+              ? "Sign in with your Aurral account to add another server, or enter an address directly."
               : activeServer
-                ? "Switch to this computer, sign in with Aurral Connect, or enter a server address."
-                : "Start on this computer, or sign in with Aurral Connect to link your servers."
+                ? "Switch to this computer, sign in with your Aurral account, or enter a server address."
+                : "Start on this computer, or sign in with your Aurral account to connect your servers."
           }
         >
           <div className="hosted-actions">
@@ -483,7 +483,7 @@ function ChooseServer({ bridge }: { bridge: AurralDesktop }) {
               className={`btn ${onThisComputer ? "btn-primary" : "btn-secondary"} btn--full login-submit`}
               onClick={() => void openConnect()}
             >
-              {savedSession ? "Choose an Aurral Connect server" : "Continue with Aurral Connect"}
+              {savedSession ? "Choose from your servers" : "Continue with Aurral"}
             </button>
           </div>
           <div className="login-divider">
@@ -564,7 +564,7 @@ function ConnectPicker({
       }
       setConnecting(null);
       if (result.reason === "unauthorized") {
-        onSignedOut("Your Aurral Connect sign-in expired. Sign in again.");
+        onSignedOut("Your Aurral sign-in expired. Sign in again.");
         return;
       }
       if (result.reason === "offline") {
@@ -576,9 +576,9 @@ function ConnectPicker({
         result.reason === "account_not_linked" ||
         result.reason === "ambiguous_link"
       ) {
-        const linkedAs = linkedHandle ? `@${linkedHandle}` : "Your Aurral Connect account";
+        const linkedAs = linkedHandle ? `@${linkedHandle}` : "Your Aurral account";
         const notice = {
-          sign_in_off: `${server.name} doesn't allow Aurral Connect sign-in. Use your username and password, or choose Use a code from Settings.`,
+          sign_in_off: `${server.name} doesn't allow Sign in with Aurral. Use your username and password, or choose Use a code from Settings.`,
           account_not_linked: `${linkedAs} isn't linked on ${server.name} yet. Sign in with your username and password or a code from Settings, then link it in Settings > Profile.`,
           ambiguous_link: `More than one account on ${server.name} is linked to ${linkedAs}. Sign in with the username and password you want, or choose Use a code from Settings.`,
         }[result.reason];
@@ -622,7 +622,7 @@ function ConnectPicker({
       if (!result.ok) {
         setLoading(false);
         if (result.reason === "unauthorized") {
-          onSignedOut("Your Aurral Connect sign-in expired. Sign in again.");
+          onSignedOut("Your Aurral sign-in expired. Sign in again.");
           return;
         }
         setLoadFailed(true);
@@ -672,7 +672,7 @@ function ConnectPicker({
     <div className="hosted-account-bar">
       <span>
         Signed in{handle ? " as " : " with "}
-        <strong>{handle ? `@${handle}` : "Aurral Connect"}</strong>
+        <strong>{handle ? `@${handle}` : "Aurral"}</strong>
       </span>
       <button type="button" className="hosted-footer__action" onClick={() => void handleSignOut()}>
         Sign out
@@ -734,7 +734,7 @@ function ConnectPicker({
     return (
       <Card title="Couldn't load your servers">
         <p className="login-error" role="alert">
-          Couldn&apos;t reach Aurral Connect. Check your connection and try again.
+          Couldn&apos;t reach aurral.org. Check your connection and try again.
         </p>
         <div className="hosted-actions">
           <button
@@ -762,7 +762,7 @@ function ConnectPicker({
     return (
       <Card
         title={handle ? `No servers for @${handle}` : "No servers yet"}
-        subtitle={`Link ${handle ? `@${handle}` : "your Aurral Connect account"} in Settings > Profile on a server with Aurral Connect. If you already did, ask the server's owner to check Aurral Connect, or enter the server's address.`}
+        subtitle={`Link ${handle ? `@${handle}` : "your Aurral account"} in Settings > Profile on a server with Aurral Connect. If you already did, ask the server's owner to check Aurral Connect, or enter the server's address.`}
       >
         {accountBar}
         <div className="hosted-actions">
@@ -891,7 +891,7 @@ function Connect({
           setAutoConnect(true);
           setManual(false);
         } else if (!result.cancelled) {
-          setFailed("Couldn't sign in with Aurral Connect. Try again.");
+          setFailed("Couldn't sign in with Aurral. Try again.");
         }
       });
       return;
@@ -899,7 +899,7 @@ function Connect({
     setStartingSignIn(true);
     void startConnectSignIn().catch(() => {
       setStartingSignIn(false);
-      setFailed("Couldn't start Aurral Connect sign-in. Try again.");
+      setFailed("Couldn't start Aurral sign-in. Try again.");
     });
   };
 
@@ -907,8 +907,8 @@ function Connect({
     <Card
       subtitle={
         desktop
-          ? "Sign in with Aurral Connect to auto-connect your servers, preferring LAN at home."
-          : "Sign in with Aurral Connect to open your servers in the browser."
+          ? "Sign in with your Aurral account to auto-connect your servers, preferring LAN at home."
+          : "Sign in with your Aurral account to open your servers in the browser."
       }
     >
       <div className="hosted-actions">
@@ -928,7 +928,7 @@ function Connect({
             onClick={handleSignIn}
           >
             {startingSignIn ? <DotLoader size="sm" label={null} /> : null}
-            {startingSignIn ? "Opening Aurral Connect…" : "Continue with Aurral Connect"}
+            {startingSignIn ? "Opening aurral.org…" : "Continue with Aurral"}
           </button>
         )}
       </div>
@@ -962,7 +962,7 @@ function ConnectCallback({ code, state }: { code: string; state: string }) {
     return <Connect initialSession={result.session} autoConnectSingle />;
   }
   if (result.kind === "error") {
-    return <Connect initialError="Couldn't sign in with Aurral Connect. Try again." />;
+    return <Connect initialError="Couldn't sign in with Aurral. Try again." />;
   }
   return (
     <Card title="Signing in…">

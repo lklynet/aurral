@@ -49,7 +49,7 @@ const HUB_ORIGIN = process.env.AURRAL_HUB_ORIGIN ?? "https://aurral.org";
 const RELEASE_HIDDEN_AFTER_MS = 10 * 60_000;
 const PROBE_TIMEOUT_MS = 10_000;
 const SHUTDOWN_STALL_MS = 12_000;
-const LOCAL_REQUEST_PATHS = new Set(["/api/onboarding/complete"]);
+const LOCAL_REQUEST_PATHS = new Set(["/api/onboarding/complete", "/api/onboarding/hub-link"]);
 const ALLOWED_PERMISSIONS = new Set([
   "clipboard-sanitized-write",
   "fullscreen",
@@ -132,7 +132,7 @@ const requestLocalServer = async (request: unknown): Promise<LocalResponse | nul
     return null;
   }
   const url = new URL(request.url);
-  const method = request.method === "POST" ? "POST" : "GET";
+  const method = request.method === "POST" || request.method === "DELETE" ? request.method : "GET";
   if (url.origin !== DESKTOP_SERVER_ADDRESS || !LOCAL_REQUEST_PATHS.has(url.pathname)) return null;
   const headers = new Headers();
   const given = isRecord(request.headers) ? request.headers : {};

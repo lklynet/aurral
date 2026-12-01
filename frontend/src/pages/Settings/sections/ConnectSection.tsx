@@ -44,7 +44,7 @@ const SLUG_ERROR_CODES = new Set([
 ]);
 
 const HUB_SIGN_IN_HELP =
-  "People here who link their account can sign in with Aurral Connect on music.aurral.org and Aurral Desktop without a password.";
+  "People here who link their Aurral account can sign in on music.aurral.org and Aurral Desktop without a password.";
 
 const normalizeSlugInput = (value: string) => value.trim().toLowerCase();
 
@@ -238,14 +238,14 @@ function SetupConnect({
           />
         </SettingsRow>
         <SettingsRow
-          label="Sign in with Aurral Connect"
+          label="Sign in with Aurral"
           htmlFor={`${formId}-hub-signin`}
           help={HUB_SIGN_IN_HELP}
         >
           <PillToggle
             id={`${formId}-hub-signin`}
             checked={allowHubSignIn}
-            aria-label="Sign in with Aurral Connect"
+            aria-label="Sign in with Aurral"
             onChange={(event) => setAllowHubSignIn(event.target.checked)}
           />
         </SettingsRow>
@@ -472,7 +472,7 @@ function ActiveConnect({
           <SettingsRow
             label="In a browser or Aurral Desktop"
             help={`Open ${appHost} or Aurral Desktop and enter this address${
-              status.allowHubSignIn ? ", or continue with Aurral Connect" : ""
+              status.allowHubSignIn ? ", or choose Continue with Aurral" : ""
             }.`}
           />
           <SettingsRow
@@ -543,7 +543,7 @@ function ActiveConnect({
           />
         </SettingsRow>
         <SettingsRow
-          label="Sign in with Aurral Connect"
+          label="Sign in with Aurral"
           htmlFor={`${formId}-hub-signin`}
           help={HUB_SIGN_IN_HELP}
         >
@@ -555,7 +555,7 @@ function ActiveConnect({
                 : status.allowHubSignIn
             }
             disabled={update.isPending}
-            aria-label="Sign in with Aurral Connect"
+            aria-label="Sign in with Aurral"
             onChange={(event) => update.mutate({ allowHubSignIn: event.target.checked })}
           />
         </SettingsRow>

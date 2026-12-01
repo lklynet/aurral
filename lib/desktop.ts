@@ -68,7 +68,7 @@ export const parseServerProbe = (body: unknown): ServerProbe | null => {
 
 export type LocalRequest = {
   url: string;
-  method: "GET" | "POST";
+  method: "GET" | "POST" | "DELETE";
   headers: Record<string, string>;
   body: string | null;
 };
