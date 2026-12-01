@@ -121,18 +121,26 @@ async function samplePhotoColors(sharp: SharpModule, photo: Buffer) {
     data[index * 3 + 1] ?? 0,
     data[index * 3 + 2] ?? 0,
   ];
-  const average = (x0: number, y0: number, x1: number, y1: number): Rgb => {
+  const region = (x0: number, y0: number, x1: number, y1: number) => {
     const sum: Rgb = [0, 0, 0];
-    let count = 0;
+    const luminances: number[] = [];
     for (let y = Math.floor(y0 * SAMPLE); y < y1 * SAMPLE; y++)
       for (let x = Math.floor(x0 * SAMPLE); x < x1 * SAMPLE; x++) {
-        const [r, g, b] = pixel(y * SAMPLE + x);
-        sum[0] += r;
-        sum[1] += g;
-        sum[2] += b;
-        count++;
+        const rgb = pixel(y * SAMPLE + x);
+        sum[0] += rgb[0];
+        sum[1] += rgb[1];
+        sum[2] += rgb[2];
+        luminances.push(luminance(rgb));
       }
-    return [sum[0] / count, sum[1] / count, sum[2] / count];
+    luminances.sort((a, b) => a - b);
+    const count = luminances.length || 1;
+    const at = (fraction: number) =>
+      luminances[Math.min(count - 1, Math.floor(count * fraction))] ?? 0;
+    return {
+      average: [sum[0] / count, sum[1] / count, sum[2] / count] as Rgb,
+      low: at(0.15),
+      high: at(0.85),
+    };
   };
   const bins = Array.from({ length: 12 }, () => ({ weight: 0, x: 0, y: 0, saturation: 0 }));
   for (let index = 0; index < SAMPLE * SAMPLE; index++) {
@@ -146,9 +154,12 @@ async function samplePhotoColors(sharp: SharpModule, photo: Buffer) {
     bin.y += Math.sin(hue * 2 * Math.PI) * weight;
     bin.saturation += saturation * weight;
   }
+  const titleRegion = region(0, 0, 0.85, 0.32);
   return {
-    titleBackground: average(0, 0, 0.85, 0.32),
-    markBackground: average(0.86, 0.9, 0.98, 0.98),
+    titleBackground: titleRegion.average,
+    titleLow: titleRegion.low,
+    titleHigh: titleRegion.high,
+    markBackground: region(0.86, 0.9, 0.98, 0.98).average,
     hues: bins
       .filter((bin) => bin.weight > SAMPLE * SAMPLE * 0.015)
       .sort((a, b) => b.weight - a.weight)
@@ -165,13 +176,23 @@ const BLACK: Rgb = [0, 0, 0];
 const prefersLight = (background: Rgb) =>
   contrast(WHITE, background) >= contrast(BLACK, background);
 
-export function pickTitleColor(hues: { hue: number; saturation: number }[], background: Rgb) {
+const contrastLuminance = (a: number, b: number) =>
+  (Math.max(a, b) + 0.05) / (Math.min(a, b) + 0.05);
+
+export function pickTitleColor(
+  hues: { hue: number; saturation: number }[],
+  background: Rgb,
+  guardLuminance?: number,
+) {
   const light = prefersLight(background);
   for (const { hue, saturation } of hues) {
     const tint = clamp(saturation * 1.15, 0.55, 0.9);
-    for (const lightness of light ? [0.7, 0.78, 0.86] : [0.32, 0.24, 0.16]) {
+    for (const lightness of light ? [0.7, 0.78, 0.86, 0.93] : [0.32, 0.24, 0.16, 0.1]) {
       const rgb = fromHsl(hue, tint, lightness);
-      if (contrast(rgb, background) >= 4.5) return toHex(rgb);
+      if (contrast(rgb, background) < 4.5) continue;
+      if (guardLuminance != null && contrastLuminance(luminance(rgb), guardLuminance) < 3.2)
+        continue;
+      return toHex(rgb);
     }
   }
   return light ? "#ffffff" : "#000000";
@@ -347,8 +368,10 @@ const fitPhoto = (
 async function drawCover(sharp: SharpModule, typeset: Typeset, title: string, image: Buffer) {
   const photo = await fitPhoto(sharp, image, SIZE, SIZE);
   const colors = await samplePhotoColors(sharp, photo);
+  const meanLuminance = luminance(colors.titleBackground);
   const shaded =
-    luminance(colors.titleBackground) >= 0.06 && luminance(colors.titleBackground) < 0.45;
+    (meanLuminance >= 0.06 && meanLuminance < 0.45) ||
+    (meanLuminance < 0.06 && colors.titleHigh >= 0.25);
   const background: Rgb = shaded
     ? [
         colors.titleBackground[0] * 0.45,
@@ -356,6 +379,9 @@ async function drawCover(sharp: SharpModule, typeset: Typeset, title: string, im
         colors.titleBackground[2] * 0.45,
       ]
     : colors.titleBackground;
+  const guard = prefersLight(background)
+    ? colors.titleHigh * (shaded ? 0.25 : 1)
+    : colors.titleLow * (shaded ? 0.25 : 1);
   const shade = shaded
     ? `<defs><linearGradient id="s" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#000" stop-opacity="0.62"/><stop offset="1" stop-color="#000" stop-opacity="0"/></linearGradient></defs><rect width="${SIZE}" height="${SIZE * 0.56}" fill="url(#s)"/>`
     : "";
@@ -363,7 +389,7 @@ async function drawCover(sharp: SharpModule, typeset: Typeset, title: string, im
     size: 168,
     maxWidth: SIZE - INSET * 2,
     maxLines: 2,
-    color: pickTitleColor(colors.hues, background),
+    color: pickTitleColor(colors.hues, background, guard),
   });
   return sharp(photo)
     .composite([

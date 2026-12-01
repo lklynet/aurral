@@ -155,6 +155,9 @@ test("title colors keep 4.5:1 contrast with the photo behind them", () => {
         const color = pickTitleColor(hues, rgb);
         assert.ok(contrast(color, toHex(rgb)) >= 4.5, `${color} on ${toHex(rgb)}`);
       }
+  const onDark = pickTitleColor([{ hue: 0.6, saturation: 0.7 }], [20, 24, 30]);
+  const onSpeckledDark = pickTitleColor([{ hue: 0.6, saturation: 0.7 }], [20, 24, 30], 0.22);
+  assert.ok(luminance(onSpeckledDark) > luminance(onDark));
 });
 
 test("a pinned redraw keeps the existing cover when its artist photo is unavailable", async () => {
