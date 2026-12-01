@@ -274,6 +274,17 @@ export function clearDownloadProviderWork({
   return providerWorkDeleteStmt.run(safeProvider, safeWorkId).changes;
 }
 
+// A cancellation pass records the work it must clean up for a track under this
+// key before it starts, and removes it once the cleanup is done.
+export const jobCancellationWorkKey = (jobId: unknown) =>
+  `downloadCancellationWork:${normalizeId(jobId)}`;
+
+const settingExistsStmt = db.prepare<[string], 1>("SELECT 1 FROM settings WHERE key = ?");
+
+export function isJobCancellationRunning(jobId: unknown) {
+  return Boolean(normalizeId(jobId) && settingExistsStmt.get(jobCancellationWorkKey(jobId)));
+}
+
 export function isDownloadJobCancelled(jobId: unknown) {
   const safeJobId = normalizeId(jobId);
   return Boolean(safeJobId && jobCancellationStmt.get(safeJobId));

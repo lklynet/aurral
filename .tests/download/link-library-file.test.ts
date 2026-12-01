@@ -1,4 +1,4 @@
-import { test, beforeAll, beforeEach, afterAll } from "vite-plus/test";
+import { test, beforeAll, beforeEach, afterAll, vi } from "vite-plus/test";
 import assert from "node:assert/strict";
 import fs from "node:fs/promises";
 import path from "node:path";
@@ -297,4 +297,40 @@ test("refuses to link a track while its cancellation or its playlist's is runnin
   cancelPlaylistDownloadGeneration("library");
   assert.equal((await linkFile(removedOwner, file.fileId)).status, 409);
   assert.equal(downloadTracker.getJob(removedOwner)?.status, "failed");
+});
+
+test("refuses to link a cancelled track while a retry is still cleaning it up", async () => {
+  await addLibraryFile("Link Artist", "Album", "Retried");
+  const jobId = downloadTracker.addJob(
+    { artistName: "Link Artist", trackName: "Retried" },
+    "library",
+  );
+  assert.ok(jobId);
+  downloadTracker.updateDownloadMetadata(jobId, { downloadSource: "ytdlp" });
+  downloadTracker.setCancelled(jobId);
+  const [file] = await searchFiles(jobId, "retried");
+  assert.ok(file);
+  const { retryTrackDownload } = await import("../../backend/services/albumJobs.ts");
+
+  const cleaning = Promise.withResolvers<void>();
+  const finishCleanup = Promise.withResolvers<void>();
+  const originalRm = fs.rm;
+  const rm = vi.spyOn(fs, "rm").mockImplementation(async (target, ...args) => {
+    if (String(target).endsWith(jobId)) {
+      cleaning.resolve();
+      await finishCleanup.promise;
+    }
+    return originalRm(target, ...args);
+  });
+  try {
+    const retrying = retryTrackDownload(jobId);
+    await cleaning.promise;
+    assert.equal((await linkFile(jobId, file.fileId)).status, 409);
+    finishCleanup.resolve();
+    assert.equal((await retrying).status, "pending");
+    assert.equal(downloadTracker.getJob(jobId)?.status, "pending");
+  } finally {
+    finishCleanup.resolve();
+    rm.mockRestore();
+  }
 });

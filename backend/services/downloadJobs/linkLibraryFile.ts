@@ -1,5 +1,6 @@
 import {
   isDownloadJobCancelled,
+  isJobCancellationRunning,
   isPipelinePayloadCancelled,
   restoreDownloadJobCancellations,
 } from "./downloadCancellation.ts";
@@ -127,9 +128,10 @@ export async function linkLibraryFileToJob(jobId: string, fileId: number) {
     throw new LinkLibraryFileError("Aurral cannot read that file. Rescan the Library.", 409);
   }
   // Linking takes no download lock: it changes one track in one transaction,
-  // so it never waits behind another track's import. A deletion or
-  // cancellation marks its tracks and playlist before it takes the locks, and
-  // those marks are checked here instead.
+  // so it never waits behind another track's import. A deletion, cancellation,
+  // or retry marks its tracks and playlist before it takes the locks and keeps
+  // a record of its cleanup until it is done, and those are checked here
+  // instead.
   const owner = job.playlistId || job.playlistType;
   const linked = db
     .transaction(() => {
@@ -142,7 +144,8 @@ export async function linkLibraryFileToJob(jobId: string, fileId: number) {
           playlistId: owner,
           playlistGeneration: current.playlistGeneration,
         }) ||
-        (current.status !== "cancelled" && isDownloadJobCancelled(current.id))
+        (current.status !== "cancelled" && isDownloadJobCancelled(current.id)) ||
+        isJobCancellationRunning(current.id)
       ) {
         return false;
       }
