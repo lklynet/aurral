@@ -290,15 +290,38 @@ const lowerId = (value: unknown) =>
 const isOfficial = (release: { status?: unknown } | null | undefined) =>
   String(release?.status || "").toLowerCase() === "official";
 
-function recordingIds(track: Track | null | undefined, aliases: Map<string, string[]>) {
+function recordingIdSet(track: Track | null | undefined, aliases: Map<string, string[]>) {
+  const ids = new Set<string>();
   const recording = lowerId(track?.recordingId || track?.recordingMbid);
-  return [
-    recording,
-    ...(track?.oldRecordingIds || track?.recordingMbidAliases || []),
-    ...(aliases.get(recording) || []),
-  ]
-    .map(lowerId)
-    .filter(Boolean);
+  if (recording) ids.add(recording);
+  for (const alias of track?.oldRecordingIds || track?.recordingMbidAliases || []) {
+    const normalized = lowerId(alias);
+    if (normalized) ids.add(normalized);
+  }
+  for (const alias of aliases.get(recording) || []) {
+    const normalized = lowerId(alias);
+    if (normalized) ids.add(normalized);
+  }
+  return ids;
+}
+
+function sharesRecording(
+  recordings: Set<string>,
+  track: Track | null | undefined,
+  aliases: Map<string, string[]>,
+) {
+  if (recordings.size === 0) return false;
+  const recording = lowerId(track?.recordingId || track?.recordingMbid);
+  if (recording && recordings.has(recording)) return true;
+  for (const alias of track?.oldRecordingIds || track?.recordingMbidAliases || []) {
+    const normalized = lowerId(alias);
+    if (normalized && recordings.has(normalized)) return true;
+  }
+  for (const alias of aliases.get(recording) || []) {
+    const normalized = lowerId(alias);
+    if (normalized && recordings.has(normalized)) return true;
+  }
+  return false;
 }
 
 // Each track's lengths, in running order, on the other pressings of a
@@ -326,12 +349,10 @@ export function pressingLengths(
     )
     .map(tracksInOrder);
   return tracksInOrder(release).map((track, index) => {
-    const recordings = recordingIds(track, aliases);
+    const recordings = recordingIdSet(track, aliases);
     return pressings
       .flatMap((tracks) => tracks[index] ?? [])
-      .filter((entry) =>
-        recordingIds(entry, aliases).some((recording) => recordings.includes(recording)),
-      )
+      .filter((entry) => sharesRecording(recordings, entry, aliases))
       .map((entry) => Number(entry.durationMs))
       .filter((length) => length > 0);
   });

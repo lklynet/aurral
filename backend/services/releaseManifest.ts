@@ -141,15 +141,25 @@ function isWhole(tracks: ParsedTrack[]) {
 // MusicBrainz keeps the IDs of recordings merged into another, and files
 // tagged before the merge still carry them, whichever release listed them.
 function recordingAliases(group: ManifestGroupInput) {
-  const aliases = new Map<string, string[]>();
+  const seen = new Map<string, Set<string>>();
   for (const release of group?.releases || []) {
-    for (const track of (release?.tracks || []).map(parseTrack)) {
-      const key = id(track.recordingMbid);
-      if (key && track.recordingMbidAliases.length)
-        aliases.set(key, [...(aliases.get(key) || []), ...track.recordingMbidAliases]);
+    for (const track of release?.tracks || []) {
+      const key = id(track?.recordingId || track?.recordingMbid);
+      const raw = track?.oldRecordingIds || track?.recordingMbidAliases;
+      if (!key || !raw?.length) continue;
+      let merged = seen.get(key);
+      for (const value of raw) {
+        const alias = text(value);
+        if (!alias) continue;
+        if (!merged) {
+          merged = new Set();
+          seen.set(key, merged);
+        }
+        merged.add(alias);
+      }
     }
   }
-  return aliases;
+  return new Map([...seen].map(([key, merged]) => [key, [...merged]]));
 }
 
 // A release's tracks in running order, with the recording IDs merged into

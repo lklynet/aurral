@@ -997,3 +997,46 @@ test("an edition is refused unless each disc lists every place from the first, e
     null,
   );
 });
+
+test("repeated recordings with many merged aliases across pressings stay deduplicated and match pressing lengths", () => {
+  const sharedAliases = Array.from({ length: 90 }, (_, index) => `old-silence-${index}`);
+  const otherAliases = Array.from({ length: 90 }, (_, index) => `other-silence-${index}`);
+  const releases = Array.from({ length: 13 }, (_, pressingIndex) => ({
+    id: `pressing-${pressingIndex}`,
+    title: "Broken",
+    status: "Official",
+    trackCount: 99,
+    tracks: Array.from({ length: 99 }, (_, trackIndex) => ({
+      title: trackIndex < 8 ? `Song ${trackIndex + 1}` : "[silence]",
+      trackPosition: trackIndex + 1,
+      mediumNumber: 1,
+      durationMs: trackIndex < 8 ? 200000 + pressingIndex * 1000 : 1000 + pressingIndex * 100,
+      recordingId:
+        trackIndex < 8
+          ? `rec-song-${trackIndex}`
+          : pressingIndex === 0
+            ? "rec-silence-a"
+            : pressingIndex === 1
+              ? "old-silence-0"
+              : "rec-silence-b",
+      oldRecordingIds:
+        trackIndex < 8
+          ? []
+          : pressingIndex === 0
+            ? sharedAliases
+            : pressingIndex === 1
+              ? []
+              : otherAliases,
+    })),
+  }));
+
+  const manifest = toReleaseManifest(
+    { id: "rg-broken", title: "Broken", artistName: "Nine Inch Nails", releases },
+    releases[0],
+  );
+  assert.ok(manifest != null);
+  assert.equal(manifest.tracks.length, 99);
+  assert.equal(manifest.tracks[8]?.recordingMbidAliases.length, 90);
+  assert.deepEqual(manifest.tracks[8]?.pressingDurationsMs, [1100]);
+  assert.equal(manifest.tracks[0]?.pressingDurationsMs?.length, 12);
+});
