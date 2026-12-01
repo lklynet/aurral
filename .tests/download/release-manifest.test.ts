@@ -997,3 +997,84 @@ test("an edition is refused unless each disc lists every place from the first, e
     null,
   );
 });
+
+test("repeated recordings with many merged IDs across pressings resolve without quadratic alias matching", () => {
+  const silentAOldIds = Array.from({ length: 90 }, (_, index) => `silent-a-old-${index}`);
+  const silentBOldIds = Array.from({ length: 90 }, (_, index) => `silent-b-old-${index}`);
+  const makeTracks = ({
+    silentRecording,
+    silentOldIds,
+    silentDurationMs,
+    openerDurationMs,
+  }: {
+    silentRecording: string;
+    silentOldIds: string[];
+    silentDurationMs: number;
+    openerDurationMs: number;
+  }) => [
+    track("Pinion", "nin-1", 1, openerDurationMs),
+    track("Wish", "nin-2", 2, 226000),
+    track("Last", "nin-3", 3, 284000),
+    track("Help Me I Am in Hell", "nin-4", 4, 115000),
+    track("Happiness in Slavery", "nin-5", 5, 321000),
+    track("Gave Up", "nin-6", 6, 248000),
+    ...Array.from({ length: 91 }, (_, offset) =>
+      track("[silence]", silentRecording, offset + 7, silentDurationMs, {
+        oldRecordingIds: silentOldIds,
+      }),
+    ),
+    track("Physical", "nin-98", 98, 329000),
+    track("Suck", "nin-99", 99, 307000),
+  ];
+
+  const brokenReleases = [
+    ...Array.from({ length: 11 }, (_, index) => ({
+      id: `pressing-${index + 1}`,
+      title: "Broken",
+      status: "Official",
+      tracks: makeTracks({
+        silentRecording: "silent-a",
+        silentOldIds: index === 0 ? [] : silentAOldIds,
+        silentDurationMs: 1000 + index * 10,
+        openerDurationMs: 62000 + index * 100,
+      }),
+    })),
+    {
+      id: "pressing-merged",
+      title: "Broken",
+      status: "Official",
+      tracks: makeTracks({
+        silentRecording: "silent-a-old-0",
+        silentOldIds: [],
+        silentDurationMs: 1500,
+        openerDurationMs: 63500,
+      }),
+    },
+    {
+      id: "pressing-other-silent",
+      title: "Broken",
+      status: "Official",
+      tracks: makeTracks({
+        silentRecording: "silent-b",
+        silentOldIds: silentBOldIds,
+        silentDurationMs: 5000,
+        openerDurationMs: 64000,
+      }),
+    },
+  ];
+  const brokenGroup = {
+    id: "a1a1a1a1-0000-4000-8000-000000000099",
+    title: "Broken",
+    artistId: "nin",
+    artists: [{ id: "nin", name: "Nine Inch Nails" }],
+    releases: brokenReleases,
+  };
+
+  const manifest = toReleaseManifest(brokenGroup, brokenReleases[0]);
+  assert.ok(manifest != null);
+  assert.equal(manifest.tracks.length, 99);
+  assert.equal(manifest.tracks[6]?.recordingMbidAliases.length, 90);
+  assert.ok(manifest.tracks[6]?.pressingDurationsMs?.includes(1500));
+  assert.ok(!manifest.tracks[6]?.pressingDurationsMs?.includes(5000));
+  assert.ok(manifest.tracks[0]?.pressingDurationsMs?.includes(64000));
+});

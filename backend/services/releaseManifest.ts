@@ -141,15 +141,24 @@ function isWhole(tracks: ParsedTrack[]) {
 // MusicBrainz keeps the IDs of recordings merged into another, and files
 // tagged before the merge still carry them, whichever release listed them.
 function recordingAliases(group: ManifestGroupInput) {
-  const aliases = new Map<string, string[]>();
+  const collected = new Map<string, Set<string>>();
   for (const release of group?.releases || []) {
-    for (const track of (release?.tracks || []).map(parseTrack)) {
-      const key = id(track.recordingMbid);
-      if (key && track.recordingMbidAliases.length)
-        aliases.set(key, [...(aliases.get(key) || []), ...track.recordingMbidAliases]);
+    for (const track of release?.tracks || []) {
+      const key = id(track?.recordingId || track?.recordingMbid);
+      const raw = track?.oldRecordingIds || track?.recordingMbidAliases;
+      if (!key || !raw?.length) continue;
+      let set = collected.get(key);
+      if (!set) {
+        set = new Set<string>();
+        collected.set(key, set);
+      }
+      for (const alias of raw) {
+        const cleaned = text(alias);
+        if (cleaned) set.add(cleaned);
+      }
     }
   }
-  return aliases;
+  return new Map([...collected].map(([key, set]) => [key, [...set]]));
 }
 
 // A release's tracks in running order, with the recording IDs merged into
@@ -162,13 +171,15 @@ function tracklist(
   if (!text(release?.id || release?.releaseMbid) || !listsEveryTrack(release)) return null;
   const parsed = inRunningOrder(listed.map(parseTrack));
   if (parsed.some((track) => !track.title) || !isWhole(parsed)) return null;
-  return parsed.map((track) => ({
-    ...track,
-    recordingMbidAliases: unique([
-      ...track.recordingMbidAliases,
-      ...(aliases.get(id(track.recordingMbid)) || []),
-    ]),
-  }));
+  return parsed.map((track) => {
+    const shared = aliases.get(id(track.recordingMbid));
+    return {
+      ...track,
+      recordingMbidAliases: shared
+        ? unique([...track.recordingMbidAliases, ...shared])
+        : track.recordingMbidAliases,
+    };
+  });
 }
 
 // The releases of a group that hold the job's track, placed as a manifest
