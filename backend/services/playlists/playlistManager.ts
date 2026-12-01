@@ -5,7 +5,11 @@ import { asAppError } from "../../../lib/errors.ts";
 import { flowPlaylistConfig } from "./flowPlaylistConfig.ts";
 import { downloadTracker } from "../downloadJobs/downloadTracker.ts";
 import { writePlaylistArtworkWebpFromBuffer } from "../playlistArtwork.ts";
-import { playlistCoverColorFor } from "../playlistCoverTemplates.ts";
+import {
+  playlistCoverColorFor,
+  playlistLayoutForMixId,
+  type PlaylistCoverLayout,
+} from "../playlistCoverTemplates.ts";
 import {
   playlistArtistSignature,
   readPlaylistImageBuffer,
@@ -227,6 +231,7 @@ export class PlaylistManager {
             outputPath: newPath,
             title,
             artists: this._artworkArtists(playlistId),
+            layout: this._artworkLayout(playlistId),
             pick: this._artworkPick(playlistId, state.mode, state),
             keepPhoto: true,
           });
@@ -297,6 +302,7 @@ export class PlaylistManager {
           outputPath: path.join(this.libraryRoot, `${baseName}.webp`),
           title: context?.title || playlistName,
           artists,
+          layout: this._artworkLayout(playlistId),
           previous: state,
           style: state?.mode === "simple" ? "simple" : "artist",
         });
@@ -536,9 +542,21 @@ export class PlaylistManager {
     return pick;
   }
 
+  _artworkLayout(playlistId: string): PlaylistCoverLayout {
+    const source = flowPlaylistConfig.getStaticPlaylist(playlistId)?.importSource;
+    return source?.provider === "aurral-mix" && source.externalId
+      ? playlistLayoutForMixId(source.externalId)
+      : "cover";
+  }
+
   async previewArtwork(playlistId: string, title: string, pick: PlaylistCoverPick) {
     if (!this.getArtworkContextForPlaylistId(playlistId)) throw new Error("Playlist not found");
-    return renderPickedPlaylistCover({ title, artists: this._artworkArtists(playlistId), pick });
+    return renderPickedPlaylistCover({
+      title,
+      artists: this._artworkArtists(playlistId),
+      pick,
+      layout: this._artworkLayout(playlistId),
+    });
   }
 
   async generateArtwork(
@@ -557,6 +575,7 @@ export class PlaylistManager {
         title: context.title,
         artists: this._artworkArtists(playlistId),
         style,
+        layout: this._artworkLayout(playlistId),
         pick,
         previous: getPlaylistArtworkState(playlistId),
       });

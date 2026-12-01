@@ -8,6 +8,17 @@ import { requestMediaWorker, shouldOffloadMedia } from "./mediaWorkerClient.ts";
 export const PLAYLIST_COVER_LAYOUTS = ["cover", "mix", "radio", "plain"] as const;
 export type PlaylistCoverLayout = (typeof PLAYLIST_COVER_LAYOUTS)[number];
 
+const RADIO_MIX_PREFIXES = ["radio-", "artist-"];
+const MIX_LAYOUT_IDS = new Set(["on-repeat", "rewind", "rediscover"]);
+const MIX_LAYOUT_PREFIXES = ["daily-", "decade-", "blend-", "friend-blend-"];
+
+export function playlistLayoutForMixId(id: string): PlaylistCoverLayout {
+  if (RADIO_MIX_PREFIXES.some((prefix) => id.startsWith(prefix))) return "radio";
+  if (MIX_LAYOUT_IDS.has(id) || MIX_LAYOUT_PREFIXES.some((prefix) => id.startsWith(prefix)))
+    return "mix";
+  return "cover";
+}
+
 export const PLAYLIST_COVER_COLORS = [
   "#e0533d",
   "#e8913a",
@@ -121,17 +132,20 @@ async function samplePhotoColors(sharp: SharpModule, photo: Buffer) {
     data[index * 3 + 1] ?? 0,
     data[index * 3 + 2] ?? 0,
   ];
-  const region = (x0: number, y0: number, x1: number, y1: number) => {
+  const region = (x0: number, y0: number, x1: number, y1: number, shadeOpacity = 0) => {
     const sum: Rgb = [0, 0, 0];
     const luminances: number[] = [];
-    for (let y = Math.floor(y0 * SAMPLE); y < y1 * SAMPLE; y++)
+    for (let y = Math.floor(y0 * SAMPLE); y < y1 * SAMPLE; y++) {
+      const factor = shadeOpacity > 0 ? 1 - shadeOpacity * Math.max(0, 1 - y / SAMPLE / 0.56) : 1;
       for (let x = Math.floor(x0 * SAMPLE); x < x1 * SAMPLE; x++) {
-        const rgb = pixel(y * SAMPLE + x);
+        const [r, g, b] = pixel(y * SAMPLE + x);
+        const rgb: Rgb = [r * factor, g * factor, b * factor];
         sum[0] += rgb[0];
         sum[1] += rgb[1];
         sum[2] += rgb[2];
         luminances.push(luminance(rgb));
       }
+    }
     luminances.sort((a, b) => a - b);
     const count = luminances.length || 1;
     const at = (fraction: number) =>
@@ -154,11 +168,8 @@ async function samplePhotoColors(sharp: SharpModule, photo: Buffer) {
     bin.y += Math.sin(hue * 2 * Math.PI) * weight;
     bin.saturation += saturation * weight;
   }
-  const titleRegion = region(0, 0, 0.85, 0.32);
   return {
-    titleBackground: titleRegion.average,
-    titleLow: titleRegion.low,
-    titleHigh: titleRegion.high,
+    titleRegion: (shadeOpacity = 0) => region(0, 0, 0.85, 0.35, shadeOpacity),
     markBackground: region(0.86, 0.9, 0.98, 0.98).average,
     hues: bins
       .filter((bin) => bin.weight > SAMPLE * SAMPLE * 0.015)
@@ -368,28 +379,31 @@ const fitPhoto = (
 async function drawCover(sharp: SharpModule, typeset: Typeset, title: string, image: Buffer) {
   const photo = await fitPhoto(sharp, image, SIZE, SIZE);
   const colors = await samplePhotoColors(sharp, photo);
-  const meanLuminance = luminance(colors.titleBackground);
-  const shaded =
-    (meanLuminance >= 0.06 && meanLuminance < 0.45) ||
-    (meanLuminance < 0.06 && colors.titleHigh >= 0.25);
-  const background: Rgb = shaded
-    ? [
-        colors.titleBackground[0] * 0.45,
-        colors.titleBackground[1] * 0.45,
-        colors.titleBackground[2] * 0.45,
-      ]
-    : colors.titleBackground;
-  const guard = prefersLight(background)
-    ? colors.titleHigh * (shaded ? 0.25 : 1)
-    : colors.titleLow * (shaded ? 0.25 : 1);
-  const shade = shaded
-    ? `<defs><linearGradient id="s" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#000" stop-opacity="0.62"/><stop offset="1" stop-color="#000" stop-opacity="0"/></linearGradient></defs><rect width="${SIZE}" height="${SIZE * 0.56}" fill="url(#s)"/>`
-    : "";
+  const raw = colors.titleRegion(0);
+  const meanLuminance = luminance(raw.average);
+  let shadeOpacity =
+    (meanLuminance >= 0.06 && meanLuminance < 0.45) || (meanLuminance < 0.06 && raw.high >= 0.25)
+      ? 0.62
+      : 0;
+  let active = shadeOpacity > 0 ? colors.titleRegion(shadeOpacity) : raw;
+  let light = prefersLight(active.average);
+  let guard = light ? active.high : active.low;
+  let color = pickTitleColor(colors.hues, active.average, guard);
+  if (light && contrastLuminance(luminance(fromHex(color)), guard) < 3.2) {
+    shadeOpacity = 0.82;
+    active = colors.titleRegion(shadeOpacity);
+    guard = active.high;
+    color = pickTitleColor(colors.hues, active.average, guard);
+  }
+  const shade =
+    shadeOpacity > 0
+      ? `<defs><linearGradient id="s" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#000" stop-opacity="${shadeOpacity}"/><stop offset="1" stop-color="#000" stop-opacity="0"/></linearGradient></defs><rect width="${SIZE}" height="${SIZE * 0.56}" fill="url(#s)"/>`
+      : "";
   const block = await typeset(title, {
     size: 168,
     maxWidth: SIZE - INSET * 2,
     maxLines: 2,
-    color: pickTitleColor(colors.hues, background, guard),
+    color,
   });
   return sharp(photo)
     .composite([

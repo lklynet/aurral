@@ -10,6 +10,7 @@ import {
 } from "../playlistArtworkGenerator.ts";
 import {
   playlistCoverColorFor,
+  playlistLayoutForMixId,
   renderPlaylistCover,
   type PlaylistCoverLayout,
 } from "../playlistCoverTemplates.ts";
@@ -28,15 +29,8 @@ export type BrowseCover = {
 const renders = new Map<string, Promise<string>>();
 const queue = new PQueue({ concurrency: 2 });
 
-const RADIO_MIX_PREFIXES = ["radio-", "artist-"];
-
 export function browseCoverStyle(provider: BrowseProvider, id: string) {
-  const layout: PlaylistCoverLayout =
-    provider !== "mix"
-      ? "cover"
-      : RADIO_MIX_PREFIXES.some((prefix) => id.startsWith(prefix))
-        ? "radio"
-        : "mix";
+  const layout: PlaylistCoverLayout = provider === "mix" ? playlistLayoutForMixId(id) : "cover";
   return { layout, color: playlistCoverColorFor(`${provider}:${id}`) };
 }
 

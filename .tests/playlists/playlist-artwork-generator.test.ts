@@ -7,6 +7,7 @@ import { setupIsolatedBackend, cleanupIsolatedState } from "../helpers/backendTe
 import {
   PLAYLIST_COVER_LAYOUTS,
   pickTitleColor,
+  playlistLayoutForMixId,
   renderPlaylistCover,
 } from "../../backend/services/playlistCoverTemplates.ts";
 
@@ -158,6 +159,33 @@ test("title colors keep 4.5:1 contrast with the photo behind them", () => {
   const onDark = pickTitleColor([{ hue: 0.6, saturation: 0.7 }], [20, 24, 30]);
   const onSpeckledDark = pickTitleColor([{ hue: 0.6, saturation: 0.7 }], [20, 24, 30], 0.22);
   assert.ok(luminance(onSpeckledDark) > luminance(onDark));
+  assert.equal(playlistLayoutForMixId("daily-1"), "mix");
+  assert.equal(playlistLayoutForMixId("on-repeat"), "mix");
+  assert.equal(playlistLayoutForMixId("blend-7"), "mix");
+  assert.equal(playlistLayoutForMixId("radio-4"), "radio");
+  assert.equal(playlistLayoutForMixId("artist-4"), "radio");
+  assert.equal(playlistLayoutForMixId("unplayed"), "cover");
+  assert.equal(playlistLayoutForMixId("listens-7"), "cover");
+});
+
+test("cover layout strengthens the top shade when a bright band sits behind line two", async () => {
+  const brightBand = await sharp(
+    Buffer.from(
+      `<svg xmlns="http://www.w3.org/2000/svg" width="1000" height="1000"><rect width="1000" height="1000" fill="#0d0d10"/><rect y="200" width="1000" height="160" fill="#ffffff"/></svg>`,
+    ),
+  )
+    .png()
+    .toBuffer();
+  const rendered = await renderPlaylistCover({
+    title: "Your Top Songs 2026",
+    imageBuffer: brightBand,
+    layout: "cover",
+  });
+  const pixel = await sharp(rendered)
+    .extract({ left: 900, top: 260, width: 1, height: 1 })
+    .raw()
+    .toBuffer();
+  assert.ok((pixel[0] ?? 255) < 170, `expected strengthened shade, got r=${pixel[0]}`);
 });
 
 test("a pinned redraw keeps the existing cover when its artist photo is unavailable", async () => {

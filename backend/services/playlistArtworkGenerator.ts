@@ -142,6 +142,7 @@ export async function writeGeneratedPlaylistArtwork({
   title,
   artists = [],
   style = "artist",
+  layout = "cover",
   previous = null,
   pick = null,
   keepPhoto = false,
@@ -150,6 +151,7 @@ export async function writeGeneratedPlaylistArtwork({
   title: string;
   artists?: PlaylistArtworkArtist[];
   style?: PlaylistArtworkStyle;
+  layout?: PlaylistCoverLayout;
   previous?: PlaylistArtworkState | null;
   pick?: PlaylistCoverPick | null;
   keepPhoto?: boolean;
@@ -162,6 +164,7 @@ export async function writeGeneratedPlaylistArtwork({
   const buffer = await renderPlaylistCover({
     title,
     imageBuffer: chosen.imageBuffer,
+    layout,
     color: chosen.pick.color,
   });
   const target = path.join(
