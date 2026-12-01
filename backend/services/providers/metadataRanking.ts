@@ -326,11 +326,11 @@ export function pressingLengths(
     )
     .map(tracksInOrder);
   return tracksInOrder(release).map((track, index) => {
-    const recordings = recordingIds(track, aliases);
+    const recordings = new Set(recordingIds(track, aliases));
     return pressings
       .flatMap((tracks) => tracks[index] ?? [])
       .filter((entry) =>
-        recordingIds(entry, aliases).some((recording) => recordings.includes(recording)),
+        recordingIds(entry, aliases).some((recording) => recordings.has(recording)),
       )
       .map((entry) => Number(entry.durationMs))
       .filter((length) => length > 0);

@@ -70,6 +70,8 @@ const MB = 1024 * 1024;
 const DEFAULT_HEAP_LIMIT_MB = 512;
 const MEDIA_HEAP_LIMIT_MB = 256;
 
+const workerLabel = (group: string) => (group === "worker" ? "worker" : `${group} worker`);
+
 function workerExecArgv(group: string) {
   const execArgv = process.execArgv.filter(
     (arg) =>
@@ -309,7 +311,7 @@ export function createBackgroundProcessSupervisor({
         if (pending.group !== group || !pending.sent) continue;
         pendingRequests.delete(id);
         clearTimeout(pending.timer);
-        pending.reject(new Error(`${group} worker exited before responding`));
+        pending.reject(new Error(`${workerLabel(group)} exited before responding`));
       }
       const exitReason = exitReasons.get(group) || null;
       exitReasons.delete(group);
@@ -399,7 +401,7 @@ export function createBackgroundProcessSupervisor({
         if (!unresponsive && !jobTimedOut) continue;
         const reason = job
           ? `${group} ${job.queue || "worker"} job ${job.jobId} timed out`
-          : `${group} worker stopped responding`;
+          : `${workerLabel(group)} stopped responding`;
         exitReasons.set(group, reason);
         logger.error?.(`[BackgroundWorkers] ${reason}${describeRun(group)}; restarting its worker`);
         lastSeen.set(group, Date.now());
@@ -485,13 +487,13 @@ export function createBackgroundProcessSupervisor({
     { timeoutMs = 30000 }: { timeoutMs?: number } = {},
   ) {
     if (!started || stopping || !groups.includes(group)) {
-      return Promise.reject(new Error(`${group} worker is unavailable`));
+      return Promise.reject(new Error(`${workerLabel(group)} is unavailable`));
     }
     return new Promise<unknown>((resolve, reject) => {
       const requestId = ++nextRequestId;
       const timer = setTimeout(() => {
         pendingRequests.delete(requestId);
-        reject(new Error(`${group} worker request timed out: ${method}`));
+        reject(new Error(`${workerLabel(group)} request timed out: ${method}`));
       }, timeoutMs);
       pendingRequests.set(requestId, {
         group,

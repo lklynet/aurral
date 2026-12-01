@@ -611,7 +611,7 @@ test("media worker relay caches YouTube playlists, evicts expired entries on idl
 
   const { launches, forkProcess } = createFakeFork();
   const supervisor = createBackgroundProcessSupervisor({
-    groups: ["media"],
+    groups: ["media", "worker"],
     forkProcess,
     logger: quietLogger,
     onMessage(message) {
@@ -629,11 +629,22 @@ test("media worker relay caches YouTube playlists, evicts expired entries on idl
   const timedOut = supervisor.request("media", "media:youtubeMusicPlaylist", ["PL-late", false], {
     timeoutMs: 100,
   });
+  const workerTimedOut = supervisor.request("worker", "cancelTrackDownload", ["job-1"], {
+    timeoutMs: 100,
+  });
   const mediaChild = launches[0];
   assert.ok(mediaChild);
   mediaChild.emit("message", { type: "ready", group: "media" });
+  const assertions = Promise.all([
+    assert.rejects(timedOut, {
+      message: "media worker request timed out: media:youtubeMusicPlaylist",
+    }),
+    assert.rejects(workerTimedOut, {
+      message: "worker request timed out: cancelTrackDownload",
+    }),
+  ]);
   vi.advanceTimersByTime(150);
-  await assert.rejects(timedOut, /timed out/);
+  await assertions;
   mediaChild.emit("message", {
     type: "download-owner-response",
     requestId: 1,
