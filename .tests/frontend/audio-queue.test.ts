@@ -417,6 +417,65 @@ test("clearing up next ends a radio station so autoplay takes over", () => {
   assert.ok(cleared.queue.every((entry) => entry.queueSource?.seed === undefined));
 });
 
+test("replacing upcoming library tracks keeps playback and manual queue items, and clear ends library refill", () => {
+  const librarySource = {
+    type: "native-library",
+    id: "library",
+    label: "Tracks",
+    href: "/library/tracks",
+    libraryQueue: { sort: "name", direction: "asc", nextOffset: 8, hasMore: true, partial: true },
+  };
+  const manualSource = { type: "native-library", id: "library", label: "Album", href: "/album/1" };
+  const playing = startQueue({ startTrackId: "t2", source: librarySource });
+  const withManual = queueReducer(playing, {
+    type: "INSERT_TRACKS",
+    tracks: [{ ...extra("manual"), queueSource: manualSource }],
+    position: "next",
+    source: manualSource,
+  });
+  const shuffled = queueReducer(withManual, { type: "SET_SHUFFLE", enabled: true });
+  const nextSource = {
+    ...librarySource,
+    libraryQueue: { partial: true, hasMore: true },
+  };
+  const replaced = queueReducer(shuffled, {
+    type: "REPLACE_LIBRARY_UPCOMING",
+    tracks: ["t2", "lib101", "lib250"].map((id) => ({ ...extra(id), queueSource: nextSource })),
+    source: nextSource,
+  });
+
+  assert.equal(currentId(replaced), "t2");
+  assert.equal(replaced.queueRevision, shuffled.queueRevision);
+  assert.deepEqual(upcomingIds(replaced), ["manual", "lib101", "lib250"]);
+  assert.equal(replaced.source?.libraryQueue?.nextOffset, undefined);
+
+  const cleared = queueReducer(replaced, { type: "CLEAR_UPCOMING" });
+  assert.deepEqual(upcomingIds(cleared), []);
+  assert.equal(cleared.source?.libraryQueue, undefined);
+  assert.equal(cleared.source?.href, "/library/tracks");
+  assert.ok(cleared.queue.every((entry) => entry.queueSource?.libraryQueue === undefined));
+
+  const restored = queueReducer(cleared, {
+    type: "RESTORE_ORDER",
+    queue: replaced.queue,
+    playbackOrder: replaced.playbackOrder,
+    isShuffleEnabled: replaced.isShuffleEnabled,
+    source: replaced.source,
+  });
+  assert.deepEqual(restored.source?.libraryQueue, nextSource.libraryQueue);
+
+  const extended = queueReducer(playing, {
+    type: "EXTEND_QUEUE",
+    tracks: [extra("lib101")],
+    source: {
+      ...librarySource,
+      libraryQueue: { ...librarySource.libraryQueue, nextOffset: 9, hasMore: false },
+    },
+  });
+  assert.equal(extended.source?.libraryQueue?.nextOffset, 9);
+  assert.equal(extended.source?.libraryQueue?.hasMore, false);
+});
+
 test("adding to an empty queue starts playing the added track", () => {
   const started = insert(initialQueueState, ["x"], "end");
   assert.equal(currentId(started), "x");

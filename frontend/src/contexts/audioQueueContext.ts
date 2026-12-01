@@ -1,6 +1,7 @@
 import { createContext, useContext } from "react";
 import type {
   ArtworkTarget,
+  LibraryQueueSpec,
   QueueEntry,
   QueueSource,
   QueueTrackInput,
@@ -40,6 +41,16 @@ export type AudioQueueValue = {
   startRadio: (
     seed: RadioSeed,
     options: { label: string; first?: QueueTrackInput | null },
+  ) => Promise<boolean>;
+  startLibraryQueue: (
+    spec: LibraryQueueSpec,
+    options: {
+      label: string;
+      shuffle?: boolean;
+      first?: QueueTrackInput | null;
+      initialTracks?: QueueTrackInput[];
+      startTrackId?: string | number | null;
+    },
   ) => Promise<boolean>;
   playQueue: (
     tracks: QueueTrackInput[],

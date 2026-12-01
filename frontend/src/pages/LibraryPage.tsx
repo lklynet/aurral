@@ -16,6 +16,7 @@ import {
   RefreshCw,
   ScanSearch,
   Search,
+  Shuffle,
   Sparkles,
   Trash2,
   X,
@@ -77,7 +78,8 @@ import { LibraryHomePlaylists } from "./library/LibraryHomePlaylists";
 import { useResponsiveReleaseLimit } from "./ArtistDetails/hooks/useResponsiveReleaseLimit";
 import { queryKeys } from "../queryClient.ts";
 import Tooltip from "../components/Tooltip";
-import { useLibraryActions } from "./library/useLibraryActions.tsx";
+import type { LibraryQueueSpec } from "../utils/audioQueue.ts";
+import { LIBRARY_SOURCE, useLibraryActions } from "./library/useLibraryActions.tsx";
 import { LibraryArtistDetail, type AlbumCardOptions } from "./library/LibraryArtistDetail.tsx";
 import {
   type LibraryPageTrack,
@@ -481,13 +483,6 @@ function LibraryPage() {
     loadAlbumCollection,
     playCollection,
   } = actions;
-  const renderTrackList = (tracks: LibraryPageTrack[], label: string) => (
-    <TrackList
-      label={label}
-      highlightKey={searchParams.get("track")}
-      rows={tracks.map((track, index) => actions.buildLibraryTrackRow(track, index, tracks))}
-    />
-  );
 
   const filteredArtists = useMemo(
     () =>
@@ -836,6 +831,100 @@ function LibraryPage() {
   ]);
 
   const collectionPlayable = collectionTracks.some((track) => firstAvailableFile(track));
+
+  const homeTracksPage = useMemo(() => {
+    if (section !== "home" || !Array.isArray(queryData?.nextData)) return null;
+    return queryData.nextData.find((page) => page.kind === "tracks") ?? null;
+  }, [queryData?.nextData, section]);
+
+  const libraryQueueSpec = useMemo<LibraryQueueSpec | null>(() => {
+    if (isPreviewLibrary) return null;
+    if (section === "home") {
+      const total = homeTracksPage?.total ?? ownedLibraryTracks.length;
+      const loaded = ownedLibraryTracks.length;
+      return {
+        sort: "newest",
+        direction: "asc",
+        nextOffset: loaded,
+        hasMore: homeTracksPage?.hasMore ?? total > loaded,
+        partial: total > loaded,
+      };
+    }
+    if (section === "tracks") {
+      const total = pageData?.kind === "tracks" ? pageData.total : filteredTracks.length;
+      const pageCount =
+        pageData && "tracks" in pageData && pageData.kind === "tracks"
+          ? pageData.tracks.length
+          : filteredTracks.length;
+      const loaded = filteredTracks.length;
+      const pageStart = (pageIndex - 1) * LIBRARY_PAGE_SIZE;
+      const hasMore =
+        pageData && "hasMore" in pageData && pageData.kind === "tracks" ? pageData.hasMore : false;
+      return {
+        ...(normalizedQuery && { query: normalizedQuery }),
+        ...(selectedGenre && { genre: selectedGenre }),
+        ...(selectedStatus && { status: selectedStatus }),
+        ...(selectedArtist && { artistId: selectedArtist }),
+        sort: sortMode,
+        direction: sortDirection,
+        nextOffset: loaded > 0 ? pageStart + pageCount : pageStart,
+        hasMore: loaded > 0 ? hasMore : total > pageStart,
+        partial: pageIndex > 1 || hasMore || total > loaded,
+      };
+    }
+    if (section === "favorites") {
+      const total = favoritePages?.tracks?.total ?? favoriteTracks.length;
+      const pageCount = favoritePages?.tracks?.tracks?.length ?? favoriteTracks.length;
+      const loaded = favoriteTracks.length;
+      const pageStart = (pageIndex - 1) * LIBRARY_PAGE_SIZE;
+      const hasMore = favoritePages?.tracks?.hasMore ?? false;
+      return {
+        favorite: true,
+        ...(normalizedQuery && { query: normalizedQuery }),
+        ...(selectedGenre && { genre: selectedGenre }),
+        ...(selectedStatus && { status: selectedStatus }),
+        sort: sortMode,
+        direction: sortDirection,
+        nextOffset: loaded > 0 ? pageStart + pageCount : pageCount > 0 ? pageStart : 0,
+        hasMore: loaded > 0 ? hasMore : total > 0,
+        partial: pageIndex > 1 || hasMore || total > loaded,
+      };
+    }
+    return null;
+  }, [
+    favoritePages?.tracks?.hasMore,
+    favoritePages?.tracks?.total,
+    favoritePages?.tracks?.tracks?.length,
+    favoriteTracks.length,
+    filteredTracks.length,
+    homeTracksPage?.hasMore,
+    homeTracksPage?.total,
+    isPreviewLibrary,
+    normalizedQuery,
+    ownedLibraryTracks.length,
+    pageData,
+    pageIndex,
+    section,
+    selectedArtist,
+    selectedGenre,
+    selectedStatus,
+    sortDirection,
+    sortMode,
+  ]);
+
+  const renderTrackList = (tracks: LibraryPageTrack[], label: string) => {
+    const libraryQueue =
+      !libraryUpdating && libraryQueueSpec ? { spec: libraryQueueSpec, label } : undefined;
+    return (
+      <TrackList
+        label={label}
+        highlightKey={searchParams.get("track")}
+        rows={tracks.map((track, index) =>
+          actions.buildLibraryTrackRow(track, index, tracks, libraryQueue),
+        )}
+      />
+    );
+  };
 
   const updateGenreFilter = (genre: string) => updateViewParams({ genre, page: null });
 
@@ -1357,6 +1446,25 @@ function LibraryPage() {
     filterArtistName,
   ].filter(Boolean);
 
+  const showLibraryShuffle = section === "home" || section === "tracks" || section === "favorites";
+  const libraryPlayable =
+    !libraryUpdating &&
+    (collectionPlayable ||
+      (section === "tracks" && pageData?.kind === "tracks" && pageData.total > 0) ||
+      (section === "favorites" && favoriteTotals.tracks > 0));
+  const playLibrary = (shuffle = false) => {
+    if (libraryUpdating) return;
+    if (libraryQueueSpec) {
+      void actions.playLibraryQueue(libraryQueueSpec, {
+        label: pageTitle,
+        tracks: collectionTracks,
+        shuffle,
+      });
+      return;
+    }
+    actions.playTracks(collectionTracks, null, shuffle);
+  };
+
   return (
     <div className="library-page native-library-page">
       {renderLibraryModals()}
@@ -1367,12 +1475,26 @@ function LibraryPage() {
           <div className="native-library-title">
             <TooltipButton
               className="native-library-title-play"
-              onClick={() => actions.playTracks(collectionTracks)}
-              disabled={!collectionPlayable}
+              onClick={() => playLibrary(false)}
+              disabled={!libraryPlayable}
               label={"Play " + pageTitle}
             >
               <Play aria-hidden="true" />
             </TooltipButton>
+            {showLibraryShuffle && (
+              <TooltipButton
+                className={`native-library-icon-button${
+                  actions.matchesSource(LIBRARY_SOURCE) && actions.isShuffleEnabled
+                    ? " is-active"
+                    : ""
+                }`}
+                onClick={() => playLibrary(true)}
+                disabled={!libraryPlayable}
+                label={"Shuffle " + pageTitle}
+              >
+                <Shuffle aria-hidden="true" />
+              </TooltipButton>
+            )}
             <h1 className="page-title">
               {pageTitle}
               {pageCount != null && (
