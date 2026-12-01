@@ -111,13 +111,15 @@ const openExternal = (url: string) => {
   if (/^https?:\/\//i.test(url)) void shell.openExternal(url);
 };
 
-const probe = async (address: string): Promise<ServerProbe | null> => {
+const probe = async (address: string, timeoutMs?: number): Promise<ServerProbe | null> => {
   if (!URL.canParse(address)) return null;
   const url = new URL("/api/health/bootstrap", address);
   if (url.protocol !== "http:" && url.protocol !== "https:") return null;
-  const response = await fetch(url, { signal: AbortSignal.timeout(PROBE_TIMEOUT_MS) }).catch(
-    () => null,
-  );
+  const ms =
+    typeof timeoutMs === "number" && Number.isFinite(timeoutMs)
+      ? Math.min(Math.max(timeoutMs, 200), PROBE_TIMEOUT_MS)
+      : PROBE_TIMEOUT_MS;
+  const response = await fetch(url, { signal: AbortSignal.timeout(ms) }).catch(() => null);
   if (!response?.ok) return null;
   return parseServerProbe(await response.json().catch(() => null));
 };
@@ -532,7 +534,10 @@ function start() {
       if (target === "log") shell.showItemInFolder(logFile);
       else void shell.openPath(dataDir);
     },
-    "server:probe": (address) => (typeof address === "string" ? probe(address) : null),
+    "server:probe": (address, timeoutMs) =>
+      typeof address === "string"
+        ? probe(address, typeof timeoutMs === "number" ? timeoutMs : undefined)
+        : null,
     "server:request": (request) => requestLocalServer(request),
     "settings:get": () => settings.get(),
     "settings:update": (patch) => updateSettings(patch),

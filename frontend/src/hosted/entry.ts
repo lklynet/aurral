@@ -7,9 +7,11 @@ import {
   hostOf,
   normalizeAddress,
   reloadWhenServerChanges,
+  setActiveServerAddress,
 } from "../utils/server.ts";
 import { checkServer } from "./checkServer.ts";
 import { connectAddressFromHash } from "./connectAuth.ts";
+import { resolveServerConnection } from "./lanPreference.ts";
 import type { HostedScreen } from "./screens.tsx";
 
 const show = (screen: HostedScreen) =>
@@ -83,16 +85,26 @@ const start = async () => {
       return window.location.reload();
     }
   }
-  const { address, name } = activeServer;
-  const server = await checkServer(address).catch(() => null);
-  if (!server) {
+  const resolved = await resolveServerConnection(
+    activeServer,
+    (target, timeoutMs) => checkServer(target, timeoutMs).catch(() => null),
+    { allowLan: Boolean(desktop) },
+  );
+  if (!resolved) {
+    const displayAddress = activeServer.connectUrl ?? activeServer.address;
     return show({
       kind: "unreachable",
-      address,
-      name,
-      isConnect: Boolean(name) || hostOf(address).endsWith(".aurral.dev"),
+      address: displayAddress,
+      name: activeServer.name,
+      isConnect:
+        Boolean(activeServer.connectUrl || activeServer.name) ||
+        hostOf(displayAddress).endsWith(".aurral.dev"),
     });
   }
+  if (resolved.address !== activeServer.address) {
+    setActiveServerAddress(resolved.address);
+  }
+  const { address, server } = resolved;
   if (desktop && !server.features.includes(DESKTOP_API_FEATURE)) {
     return show({ kind: "unsupported", address, version: server.version });
   }

@@ -36,6 +36,7 @@ import { getImageProxyCacheSizeBytes } from "../services/imageProxyService.ts";
 import { prowlarrClient } from "../services/prowlarrClient.ts";
 import { getDownloadClient } from "../services/download/downloadClientSettings.ts";
 import { asAppError } from "../../lib/errors.ts";
+import { getActiveConnectInstanceId } from "../services/connect/connectStore.ts";
 import { isRunningInDocker } from "../services/runtimeInfo.ts";
 
 const STARTED_AT = Date.now();
@@ -225,6 +226,7 @@ type BootstrapPayload = {
   timestamp: string;
   appVersion: string;
   api: typeof API_CONTRACT;
+  connectInstanceId?: string;
   authRequired: boolean;
   proxyAuthEnabled: boolean;
   oidcEnabled: boolean;
@@ -279,6 +281,8 @@ function buildBootstrapPayload(req: CredentialRequest) {
     appVersion: APP_VERSION,
     api: API_CONTRACT,
   };
+  const connectInstanceId = getActiveConnectInstanceId();
+  if (connectInstanceId) payload.connectInstanceId = connectInstanceId;
 
   if (!currentUser) {
     payload.hubSignInEnabled = isDirectHubSignInEnabled();

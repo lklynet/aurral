@@ -46,17 +46,23 @@ export type ServerProbe = {
   authRequired: boolean;
   onboardingRequired: boolean;
   features: string[];
+  connectInstanceId?: string;
 };
 
 export const parseServerProbe = (body: unknown): ServerProbe | null => {
   if (!isRecord(body) || typeof body.appVersion !== "string") return null;
   const features: unknown[] =
     isRecord(body.api) && Array.isArray(body.api.features) ? body.api.features : [];
+  const connectInstanceId =
+    typeof body.connectInstanceId === "string" && body.connectInstanceId
+      ? body.connectInstanceId
+      : undefined;
   return {
     version: body.appVersion,
     authRequired: body.authRequired === true,
     onboardingRequired: body.onboardingRequired === true,
     features: features.filter((feature) => typeof feature === "string"),
+    ...(connectInstanceId && { connectInstanceId }),
   };
 };
 
@@ -84,7 +90,7 @@ export type DesktopInvoke = {
   "server:start": () => LocalServerState;
   "server:stop": () => void;
   "server:reveal": (target: "data" | "log") => void;
-  "server:probe": (address: string) => ServerProbe | null;
+  "server:probe": (address: string, timeoutMs?: number) => ServerProbe | null;
   "server:request": (request: LocalRequest) => LocalResponse | null;
   "settings:get": () => DesktopSettings;
   "settings:update": (

@@ -4,7 +4,15 @@ import { getAppBasePath } from "./basePath.ts";
 
 export const HOSTED = import.meta.env.VITE_HOSTED;
 
-export type SavedServer = { address: string; token: string; username: string; name?: string };
+export type SavedServer = {
+  address: string;
+  token: string;
+  username: string;
+  name?: string;
+  instanceId?: string;
+  connectUrl?: string;
+  lanHints?: string[];
+};
 type ServerList = { active: string | null; servers: SavedServer[] };
 
 const SERVERS_KEY = "aurral.servers";
@@ -14,7 +22,11 @@ const isSavedServer = (value: unknown): value is SavedServer =>
   typeof value.address === "string" &&
   typeof value.token === "string" &&
   typeof value.username === "string" &&
-  (value.name === undefined || typeof value.name === "string");
+  (value.name === undefined || typeof value.name === "string") &&
+  (value.instanceId === undefined || typeof value.instanceId === "string") &&
+  (value.connectUrl === undefined || typeof value.connectUrl === "string") &&
+  (value.lanHints === undefined ||
+    (Array.isArray(value.lanHints) && value.lanHints.every((entry) => typeof entry === "string")));
 
 export const readServers = (): ServerList => {
   try {
@@ -59,20 +71,29 @@ export const serverLabel = (server: SavedServer) =>
     ? "This computer"
     : server.name || hostOf(server.address);
 
+const sameServer = (entry: SavedServer, candidate: SavedServer) =>
+  entry.address === candidate.address ||
+  (candidate.instanceId !== undefined && entry.instanceId === candidate.instanceId) ||
+  (candidate.connectUrl !== undefined && entry.connectUrl === candidate.connectUrl);
+
 export const saveServer = (server: SavedServer) => {
   const { servers } = readServers();
-  const existing = servers.find((entry) => entry.address === server.address);
-  const next = existing
+  const existing = servers.find((entry) => sameServer(entry, server));
+  const next: SavedServer = existing
     ? {
+        ...existing,
         ...server,
         token: server.token || existing.token,
         username: server.username || existing.username,
         name: server.name ?? existing.name,
+        instanceId: server.instanceId ?? existing.instanceId,
+        connectUrl: server.connectUrl ?? existing.connectUrl,
+        lanHints: server.lanHints ?? existing.lanHints,
       }
     : server;
   writeServers({
     active: server.address,
-    servers: [...servers.filter((entry) => entry !== existing), next],
+    servers: [...servers.filter((entry) => !sameServer(entry, server)), next],
   });
 };
 
@@ -84,6 +105,19 @@ export const updateActiveServer = (patch: Partial<Omit<SavedServer, "address">>)
     active,
     servers: servers.map((server) =>
       server.address === activeServer.address ? { ...server, ...patch } : server,
+    ),
+  });
+};
+
+export const setActiveServerAddress = (nextAddress: string) => {
+  if (!activeServer || activeServer.address === nextAddress) return;
+  const previousAddress = activeServer.address;
+  activeServer.address = nextAddress;
+  const { servers } = readServers();
+  writeServers({
+    active: nextAddress,
+    servers: servers.map((server) =>
+      server.address === previousAddress ? { ...server, address: nextAddress } : server,
     ),
   });
 };
@@ -118,7 +152,8 @@ export const reloadWhenServerChanges = () => {
   });
 };
 
-export const serverScoped = (key: string) => (HOSTED ? `${activeServer?.address}|${key}` : key);
+export const serverScoped = (key: string) =>
+  HOSTED ? `${activeServer?.connectUrl ?? activeServer?.address}|${key}` : key;
 
 export const continueOnServer = () => {
   window.location.assign(serverUrl(window.location.pathname + window.location.search));

@@ -1,6 +1,11 @@
 import assert from "node:assert/strict";
 import { afterEach, test, vi } from "vite-plus/test";
-import { forgetServer, normalizeAddress, readServers } from "../../frontend/src/utils/server.ts";
+import {
+  forgetServer,
+  normalizeAddress,
+  readServers,
+  saveServer,
+} from "../../frontend/src/utils/server.ts";
 
 afterEach(() => {
   vi.unstubAllGlobals();
@@ -49,4 +54,46 @@ test("forgetting the active server moves to a signed-in one, or else to the one 
   store.set("aurral.servers", JSON.stringify({ active: lan.address, servers: [here, lan] }));
   forgetServer(lan.address);
   assert.deepEqual(readServers(), { active: here.address, servers: [here] });
+});
+
+test("saveServer deduplicates Connect servers when switching between LAN and connectUrl", () => {
+  const store = new Map<string, string>();
+  vi.stubGlobal("localStorage", {
+    getItem: (key: string) => store.get(key) ?? null,
+    setItem: (key: string, value: string) => store.set(key, value),
+  });
+
+  saveServer({
+    address: "http://192.168.1.40:2875",
+    token: "tok-1",
+    username: "lee",
+    name: "Home NAS",
+    instanceId: "inst-home",
+    connectUrl: "https://home.aurral.dev",
+    lanHints: ["http://192.168.1.40:2875"],
+  });
+  saveServer({
+    address: "https://home.aurral.dev",
+    token: "tok-2",
+    username: "lee",
+    name: "Home NAS",
+    instanceId: "inst-home",
+    connectUrl: "https://home.aurral.dev",
+    lanHints: ["http://192.168.1.40:2875"],
+  });
+
+  assert.deepEqual(readServers(), {
+    active: "https://home.aurral.dev",
+    servers: [
+      {
+        address: "https://home.aurral.dev",
+        token: "tok-2",
+        username: "lee",
+        name: "Home NAS",
+        instanceId: "inst-home",
+        connectUrl: "https://home.aurral.dev",
+        lanHints: ["http://192.168.1.40:2875"],
+      },
+    ],
+  });
 });

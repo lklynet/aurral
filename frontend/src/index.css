@@ -15583,6 +15583,70 @@ button.section-show-all {
   min-height: 2.75rem;
 }
 
+.hosted-page {
+  background-color: var(--aurral-surface);
+}
+
+.hosted-card {
+  max-width: 25rem;
+}
+
+.hosted-header {
+  display: grid;
+  gap: 0.75rem;
+  margin-bottom: 1.5rem;
+}
+
+.hosted-header .login-title,
+.hosted-header .login-subtitle,
+.hosted-header .hosted-address {
+  margin: 0;
+  text-align: left;
+}
+
+.hosted-header .login-title {
+  font-size: var(--aurral-font-2xl);
+}
+
+.hosted-lockup {
+  display: block;
+  max-width: 100%;
+  height: auto;
+  color: var(--aurral-text);
+}
+
+.hosted-lockup__suffix {
+  font-family: var(--font-sans);
+  font-variation-settings: "opsz" 32;
+  fill: currentColor;
+}
+
+.hosted-inline-form {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 0.5rem;
+}
+
+.hosted-inline-submit {
+  min-height: 2.5rem;
+  padding-inline: 1rem;
+  white-space: nowrap;
+}
+
+.hosted-account-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+  color: var(--aurral-text-subtle);
+  font-size: var(--aurral-font-sm);
+}
+
+.hosted-account-bar strong {
+  color: var(--aurral-text);
+  font-weight: 500;
+}
+
 .hosted-list {
   display: grid;
   gap: 0.5rem;
@@ -15642,9 +15706,9 @@ button.section-show-all {
 .hosted-hint {
   margin: 0;
   color: var(--aurral-text-subtle);
-  font-size: var(--aurral-font-sm);
+  font-size: var(--aurral-font-xs);
   line-height: 1.45;
-  text-align: center;
+  text-align: left;
 }
 
 .hosted-link {
@@ -15746,8 +15810,8 @@ button.section-show-all {
 .hosted-footer {
   margin: 0;
   color: var(--aurral-text-subtle);
-  font-size: var(--aurral-font-base);
-  text-align: center;
+  font-size: var(--aurral-font-sm);
+  text-align: left;
 }
 
 .hosted-footer__action {
@@ -15917,6 +15981,10 @@ button.section-show-all {
   .hosted-hint,
   .hosted-footer {
     text-align: left;
+  }
+
+  .hosted-inline-form {
+    grid-template-columns: 1fr;
   }
 
   .sso-complete-page {

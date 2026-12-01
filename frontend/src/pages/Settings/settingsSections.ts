@@ -128,7 +128,7 @@ const SETTINGS_SEARCH: Record<SettingsSectionId, Record<string, SettingsSearchEn
   connect: {
     Connection:
       "remote access away from home tunnel aurral.dev address subdomain music.aurral.org subsonic apps household billing subscribe trial online turn off",
-    "Server details": "server name address slug Sign in with aurral.org",
+    "Server details": "server name address slug Sign in with Aurral Connect aurral.org",
   },
   users: {
     Users: "create edit add account permissions roles suspended disabled claim",

@@ -49,7 +49,7 @@ export interface ConnectDiscoveryResult {
 }
 
 export type ConnectExchangeResult =
-  | { ok: true; sessionToken: string; username: string }
+  | { ok: true; address: string; sessionToken: string; username: string }
   | {
       ok: false;
       reason:
@@ -272,9 +272,32 @@ export async function signOutConnect() {
   }).catch(() => undefined);
 }
 
+async function postAssertionExchange(
+  baseUrl: string,
+  assertion: string,
+  timeoutMs: number,
+): Promise<Response | null> {
+  return fetch(`${baseUrl}/api/auth/connect-exchange`, {
+    method: "POST",
+    credentials: "omit",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ assertion }),
+    signal: AbortSignal.timeout(timeoutMs),
+  }).catch(() => null);
+}
+
+function parseSessionResponse(body: unknown): { sessionToken: string; username: string } | null {
+  const user = isRecord(body) && isRecord(body.user) ? body.user : null;
+  if (!isRecord(body) || typeof body.token !== "string" || typeof user?.username !== "string") {
+    return null;
+  }
+  return { sessionToken: body.token, username: user.username };
+}
+
 export async function exchangeServerSession(
   clientToken: string,
   server: Pick<ConnectDiscoveredServer, "instanceId" | "connectUrl">,
+  options: { preferredAddress?: string | null } = {},
 ): Promise<ConnectExchangeResult> {
   const assertionRes = await fetch(`${HUB_ORIGIN}/v1/connect/assertions`, {
     method: "POST",
@@ -304,13 +327,16 @@ export async function exchangeServerSession(
     return { ok: false, reason: "failed" };
   }
 
-  const exchangeRes = await fetch(`${server.connectUrl}/api/auth/connect-exchange`, {
-    method: "POST",
-    credentials: "omit",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ assertion: assertionBody.token }),
-    signal: AbortSignal.timeout(15_000),
-  }).catch(() => null);
+  const preferred = options.preferredAddress?.trim() || null;
+  if (preferred && preferred !== server.connectUrl) {
+    const lanRes = await postAssertionExchange(preferred, assertionBody.token, 5_000);
+    if (lanRes?.ok) {
+      const parsed = parseSessionResponse(await lanRes.json().catch(() => null));
+      if (parsed) return { ok: true, address: preferred, ...parsed };
+    }
+  }
+
+  const exchangeRes = await postAssertionExchange(server.connectUrl, assertionBody.token, 15_000);
 
   if (!exchangeRes) return { ok: false, reason: "offline" };
   if (exchangeRes.status === 503) return { ok: false, reason: "offline" };
@@ -326,13 +352,7 @@ export async function exchangeServerSession(
     return { ok: false, reason: "failed" };
   }
 
-  const user = isRecord(exchangeBody) && isRecord(exchangeBody.user) ? exchangeBody.user : null;
-  if (
-    !isRecord(exchangeBody) ||
-    typeof exchangeBody.token !== "string" ||
-    typeof user?.username !== "string"
-  ) {
-    return { ok: false, reason: "failed" };
-  }
-  return { ok: true, sessionToken: exchangeBody.token, username: user.username };
+  const parsed = parseSessionResponse(exchangeBody);
+  if (!parsed) return { ok: false, reason: "failed" };
+  return { ok: true, address: server.connectUrl, ...parsed };
 }

@@ -45,7 +45,12 @@ import {
   startConnectListener,
   type ConnectListenerHandle,
 } from "./connectListener.ts";
-import { detectLanHints, getConnectConfig, setConnectConfig } from "./connectStore.ts";
+import {
+  detectLanHints,
+  getConnectConfig,
+  setActiveConnectInstanceId,
+  setConnectConfig,
+} from "./connectStore.ts";
 
 declare function clearTimeout(timeout: NodeJS.Timeout | string | number | null | undefined): void;
 
@@ -562,10 +567,13 @@ async function applyConnectState() {
       await current.close();
     }
     runtimeState = "off";
+    setActiveConnectInstanceId(null);
     lastError = null;
     void reconcileShareTunnel();
     return;
   }
+
+  setActiveConnectInstanceId(getShareInstance().id);
 
   if (!listener) {
     listener = await startConnectListener();
@@ -587,6 +595,7 @@ async function applyConnectState() {
     if (ticket.kind === "not_enabled") {
       setConnectConfig({ enabled: false, allowHubSignIn: false });
       runtimeState = "off";
+      setActiveConnectInstanceId(null);
       lastError = null;
       void reconcileShareTunnel();
       return;
@@ -668,6 +677,7 @@ export async function stopConnect() {
     await current.close();
   }
   runtimeState = "off";
+  setActiveConnectInstanceId(null);
   void reconcileShareTunnel();
 }
 
