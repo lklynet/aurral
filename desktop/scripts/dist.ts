@@ -246,8 +246,8 @@ const SERVER_SOURCES = [
   "pnpm-lock.yaml",
   "pnpm-workspace.yaml",
   ".nvmrc",
-  "backend",
-  "lib",
+  "backend/package.json",
+  "backend/assets",
   "frontend/package.json",
   "docs/package.json",
 ];
@@ -291,6 +291,9 @@ const stageServer = () => {
     fs.mkdirSync(path.dirname(path.join(server, file)), { recursive: true });
     fs.copyFileSync(path.join(repo, file), path.join(server, file));
   }
+  fs.cpSync(path.join(repo, "backend", "dist"), path.join(server, "backend", "dist"), {
+    recursive: true,
+  });
   fs.cpSync(path.join(repo, "frontend", "dist"), path.join(server, "frontend", "dist"), {
     recursive: true,
   });
@@ -323,19 +326,23 @@ const toolPath = () => [bin, process.env.PATH].join(path.delimiter);
 
 const bootServer = async (node: string) => {
   const dataDir = fs.mkdtempSync(path.join(cache, "boot-"));
-  const child = spawn(node, ["backend/server.ts"], {
-    cwd: server,
-    stdio: "inherit",
-    env: {
-      ...process.env,
-      PATH: toolPath(),
-      PORT: String(BOOT_CHECK_PORT),
-      AURRAL_HOST: "127.0.0.1",
-      AURRAL_DATA_DIR: dataDir,
-      APP_VERSION: version,
-      ELECTRON_RUN_AS_NODE: "1",
+  const child = spawn(
+    node,
+    ["--max-semi-space-size=4", "--optimize-for-size", "backend/dist/server.mjs"],
+    {
+      cwd: server,
+      stdio: "inherit",
+      env: {
+        ...process.env,
+        PATH: toolPath(),
+        PORT: String(BOOT_CHECK_PORT),
+        AURRAL_HOST: "127.0.0.1",
+        AURRAL_DATA_DIR: dataDir,
+        APP_VERSION: version,
+        ELECTRON_RUN_AS_NODE: "1",
+      },
     },
-  });
+  );
   const exited = new Promise<void>((resolve) => child.once("exit", () => resolve()));
   const deadline = Date.now() + BOOT_CHECK_TIMEOUT_MS;
   let ready = false;
@@ -388,6 +395,7 @@ const appVersion = nightly ? nightlyAppVersion(nightly.run, stableTags()) : vers
 fs.rmSync(path.join(repo, "frontend", "dist-hosted"), { recursive: true, force: true });
 run("pnpm", ["run", "build"], desktop, { VITE_APP_VERSION: version });
 run("pnpm", ["--filter", "aurral-frontend", "run", "build"], repo, { VITE_APP_VERSION: version });
+run("pnpm", ["run", "build:backend"], repo);
 stageServer();
 if (bundlesNode) await stageNode();
 await stageYtdlp();
@@ -405,7 +413,9 @@ run(
     `-c.extraMetadata.version=${appVersion}`,
     `-c.extraMetadata.aurralVersion=${version}`,
     `-c.releaseInfo.releaseName=${version}`,
-    ...(signAdHoc ? ["-c.mac.identity=-"] : []),
+    ...(signAdHoc ? ["-c.mac.identity=-", "-c.extraMetadata.aurralMacSelfReplace=true"] : []),
+    // A per-user Windows install goes in a folder named after the package, not the product.
+    ...(isWindows ? ["-c.extraMetadata.name=Aurral"] : []),
   ],
   desktop,
   signingEnv,

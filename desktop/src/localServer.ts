@@ -6,6 +6,7 @@ import type { LocalServerState } from "../../lib/desktop.ts";
 
 export type ServerLayout = {
   root: string;
+  entry: string;
   node: string;
   binDir: string | null;
 };
@@ -78,21 +79,27 @@ export function createLocalServer(options: Options) {
       tail = (tail + chunk.toString()).slice(-OUTPUT_TAIL_CHARS);
     };
     const pathEnv = [layout.binDir, process.env.PATH].filter(Boolean).join(path.delimiter);
-    const server = spawn(layout.node, ["--max-semi-space-size=4", "backend/server.ts"], {
-      cwd: layout.root,
-      env: {
-        ...process.env,
-        PATH: pathEnv,
-        PORT: String(options.port),
-        AURRAL_HOST: shareOnNetwork ? "0.0.0.0" : "127.0.0.1",
-        AURRAL_DATA_DIR: options.dataDir,
-        ELECTRON_RUN_AS_NODE: "1",
-        ...(options.version && { APP_VERSION: options.version }),
-        ...(options.compileCache && { NODE_COMPILE_CACHE: options.compileCache }),
+    const server = spawn(
+      layout.node,
+      ["--max-semi-space-size=4", "--optimize-for-size", layout.entry],
+      {
+        cwd: layout.root,
+        env: {
+          ...process.env,
+          PATH: pathEnv,
+          PORT: String(options.port),
+          AURRAL_HOST: shareOnNetwork ? "0.0.0.0" : "127.0.0.1",
+          AURRAL_DATA_DIR: options.dataDir,
+          ELECTRON_RUN_AS_NODE: "1",
+          ...(process.platform === "darwin" &&
+            !process.env.PANGOCAIRO_BACKEND && { PANGOCAIRO_BACKEND: "fontconfig" }),
+          ...(options.version && { APP_VERSION: options.version }),
+          ...(options.compileCache && { NODE_COMPILE_CACHE: options.compileCache }),
+        },
+        stdio: ["ignore", "pipe", "pipe", "ipc"],
+        windowsHide: true,
       },
-      stdio: ["ignore", "pipe", "pipe", "ipc"],
-      windowsHide: true,
-    });
+    );
     child = server;
     server.stdout?.on("data", capture);
     server.stderr?.on("data", capture);

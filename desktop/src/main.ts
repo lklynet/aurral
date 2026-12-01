@@ -35,6 +35,7 @@ import { releaseChannel } from "../../lib/release-version.ts";
 import { APP_URL, handleAppProtocol, registerAppScheme } from "./appProtocol.ts";
 import { createDesktopSettings, type WindowBounds } from "./desktopSettings.ts";
 import { createLocalServer, type ServerLayout } from "./localServer.ts";
+import { createMacSelfReplaceUpdater, resolveMacAppBundle } from "./macUpdater.ts";
 import { createSignIn } from "./signIn.ts";
 import { createUpdates } from "./updates.ts";
 
@@ -76,6 +77,7 @@ const serverLayout = (): ServerLayout => {
   if (!app.isPackaged) {
     return {
       root: path.resolve(app.getAppPath(), ".."),
+      entry: "backend/server.ts",
       node: process.env.AURRAL_DESKTOP_NODE ?? "node",
       binDir: null,
     };
@@ -84,6 +86,7 @@ const serverLayout = (): ServerLayout => {
   const binDir = path.join(root, "bin");
   return {
     root,
+    entry: "backend/dist/server.mjs",
     binDir,
     // On Linux, sharp's libvips and Electron load separate GLibs into one process.
     node: process.platform === "linux" ? path.join(binDir, "node") : process.execPath,
@@ -177,16 +180,22 @@ const applyOpenAtLogin = (enabled: boolean) => {
   );
 };
 
-const readAurralVersion = () => {
+const readAppManifest = () => {
   try {
     const manifest: unknown = JSON.parse(
       fs.readFileSync(path.join(app.getAppPath(), "package.json"), "utf8"),
     );
-    return isRecord(manifest) && typeof manifest.aurralVersion === "string"
-      ? manifest.aurralVersion
-      : null;
+    return {
+      version:
+        isRecord(manifest) && typeof manifest.aurralVersion === "string"
+          ? manifest.aurralVersion
+          : null,
+      macSelfReplace:
+        isRecord(manifest) &&
+        (manifest.aurralMacSelfReplace === true || manifest.aurralMacSelfReplace === "true"),
+    };
   } catch {
-    return null;
+    return { version: null, macSelfReplace: false };
   }
 };
 
@@ -197,7 +206,7 @@ function start() {
   const userData = app.getPath("userData");
   const dataDir = path.join(userData, "server");
   const logFile = path.join(app.getPath("logs"), "server.log");
-  const aurralVersion = readAurralVersion();
+  const { version: aurralVersion, macSelfReplace } = readAppManifest();
   const settings = createDesktopSettings(
     userData,
     releaseChannel(aurralVersion ?? undefined) === "nightly" ? "nightly" : "stable",
@@ -349,8 +358,22 @@ function start() {
     refreshTray();
   };
 
+  const useMacSelfReplace = isMac && macSelfReplace;
+  let notifyUpdateProgress = (_percent: number) => {};
+  let notifyUpdateError = () => {};
+  const updater = useMacSelfReplace
+    ? createMacSelfReplaceUpdater({
+        base: autoUpdater,
+        appPath: resolveMacAppBundle(process.execPath),
+        stagingRoot: path.join(userData, "pending-update"),
+        onProgress: (percent) => notifyUpdateProgress(percent),
+        onError: () => notifyUpdateError(),
+        exitApp: () => app.quit(),
+      })
+    : autoUpdater;
+
   const updates = createUpdates({
-    updater: autoUpdater,
+    updater,
     enabled: app.isPackaged && autoUpdater.isUpdaterActive(),
     channel: settings.get().updateChannel,
     onChange: (state) => emit("update:changed", state),
@@ -363,6 +386,8 @@ function start() {
       if (settings.get().runServer) server.start(settings.get().shareOnNetwork);
     },
   });
+  notifyUpdateProgress = updates.onProgress;
+  notifyUpdateError = updates.onError;
 
   const startServer = () => {
     settings.update({ runServer: true });
@@ -489,8 +514,10 @@ function start() {
   createTray();
   if (!startedHidden()) createWindow(true);
   else if (isMac) app.dock?.hide();
-  autoUpdater.on("download-progress", ({ percent }) => updates.onProgress(percent));
-  autoUpdater.on("error", () => updates.onError());
+  if (!useMacSelfReplace) {
+    autoUpdater.on("download-progress", ({ percent }) => updates.onProgress(percent));
+    autoUpdater.on("error", () => updates.onError());
+  }
   void updates.start();
 }
 

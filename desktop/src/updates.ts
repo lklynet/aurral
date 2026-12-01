@@ -4,7 +4,7 @@ import { isRecord } from "../../lib/isRecord.ts";
 
 const CHECK_EVERY_MS = 6 * 60 * 60_000;
 
-type Feed =
+export type Feed =
   | { provider: "github"; owner: string; repo: string }
   | { provider: "generic"; url: string };
 
@@ -70,7 +70,7 @@ export function createUpdates({
     const attempt = beforeInstall();
     installing = attempt;
     await attempt;
-    if (installing === attempt) updater.quitAndInstall(true, true);
+    if (installing === attempt) updater.quitAndInstall(false, true);
   };
 
   const download = async (restart: boolean) => {

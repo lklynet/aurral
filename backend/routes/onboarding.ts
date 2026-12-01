@@ -19,6 +19,7 @@ import {
 import { logger } from "../services/logger.ts";
 import { asAppError } from "../../lib/errors.ts";
 import { enqueueDiscoveryRefresh } from "../services/discovery/refreshScheduler.ts";
+import { refreshLibraryFileWatcher } from "../services/libraryFileWatcher.ts";
 import {
   hubRequest,
   queueHubTokenRevoke,
@@ -376,6 +377,7 @@ export default new Hono<AppEnv>()
       }
 
       reconcileLocalNetworkBypassSetting();
+      await refreshLibraryFileWatcher();
       enqueueDiscoveryRefresh({ reason: "onboarding" });
 
       return c.json({ success: true, token: committed.token }, 200);

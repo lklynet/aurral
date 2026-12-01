@@ -17,7 +17,8 @@ const setup = (overrides: Partial<Updater>, stopServer: () => Promise<void> = as
     setFeedURL: () => {},
     checkForUpdates: async () => null,
     downloadUpdate: async () => [],
-    quitAndInstall: () => calls.push("quitAndInstall"),
+    quitAndInstall: (isSilent, isForceRunAfter) =>
+      calls.push(`quitAndInstall:${isSilent}:${isForceRunAfter}`),
     ...overrides,
   };
   const updates = createUpdates({
@@ -77,11 +78,11 @@ test("update and restart installs once downloaded, and recovers when installing 
   const { updates, calls, seen } = setup({ checkForUpdates: async () => release("2.2.0") });
   await updates.check();
   await updates.download(true);
-  assert.deepEqual(calls, ["beforeInstall", "quitAndInstall"]);
+  assert.deepEqual(calls, ["beforeInstall", "quitAndInstall:false:true"]);
   updates.onError();
   await Promise.resolve();
   assert.deepEqual(updates.state(), { status: "failed", version: "2.2.0" });
-  assert.deepEqual(calls, ["beforeInstall", "quitAndInstall", "afterFailedInstall"]);
+  assert.deepEqual(calls, ["beforeInstall", "quitAndInstall:false:true", "afterFailedInstall"]);
   assert.deepEqual(
     seen.map(({ status }) => status),
     ["checking", "available", "downloading", "ready", "failed"],
