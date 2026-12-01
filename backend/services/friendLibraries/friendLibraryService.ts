@@ -132,6 +132,10 @@ const existingAlbumByKeyStmt = db.prepare<[string], LibraryAlbumsRow>(
 const existingTrackByKeyStmt = db.prepare<[string], LibraryTracksRow>(
   "SELECT * FROM library_tracks WHERE identity_key = ?",
 );
+const pruneMovedAlbumTrackPositionStmt = db.prepare<[number, number, number, number]>(
+  `DELETE FROM library_album_tracks
+   WHERE album_id = ? AND track_id = ? AND (disc_number != ? OR track_number != ?)`,
+);
 const artistProtectedFromPeerStmt = db
   .prepare<[number, number, number, string], number>(
     `SELECT CASE WHEN EXISTS (
@@ -755,6 +759,14 @@ async function runSyncConnectedFriendLibrary(
               artistName,
               monitored: false,
             });
+        if (!localAlbumEntry.protected) {
+          pruneMovedAlbumTrackPositionStmt.run(
+            localAlbum.id,
+            upsertedTrack.id,
+            discNumber,
+            trackNumber,
+          );
+        }
         linkLibraryAlbumTrack({
           albumId: localAlbum.id,
           trackId: upsertedTrack.id,
