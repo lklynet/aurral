@@ -44,7 +44,9 @@ export function indexUnmonitoredJobs() {
     for (const key of new Set(
       [track.albumMbid, track.releaseGroupMbid].filter(Boolean).map(albumKey),
     )) {
-      tracksByAlbum.set(key, [...(tracksByAlbum.get(key) || []), track]);
+      const tracks = tracksByAlbum.get(key);
+      if (tracks) tracks.push(track);
+      else tracksByAlbum.set(key, [track]);
     }
   }
   return (

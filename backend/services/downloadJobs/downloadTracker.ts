@@ -234,6 +234,28 @@ const selectByStatusStmt = db.prepare<[string], DownloadJobsRow>(
    WHERE status IN (SELECT value FROM json_each(?))
    ORDER BY created_at ASC, rowid ASC`,
 );
+const selectMissingCandidatesStmt = db.prepare<[], DownloadJobsRow>(
+  `SELECT * FROM ${JOBS_TABLE}
+   WHERE status = 'failed' AND upgrade_for_job_id IS NULL
+   ORDER BY created_at DESC, rowid DESC`,
+);
+const selectCutoffCandidatesStmt = db.prepare<[string], DownloadJobsRow>(
+  `SELECT * FROM ${JOBS_TABLE} INDEXED BY idx_download_jobs_done_quality
+   WHERE status = 'done'
+     AND upgrade_for_job_id IS NULL
+     AND final_path IS NOT NULL
+     AND (quality_tier IS NULL OR quality_tier NOT IN (SELECT value FROM json_each(?)))
+   ORDER BY created_at DESC, rowid DESC`,
+);
+const selectActiveUpgradeTargetsStmt = db.prepare<
+  [],
+  Pick<DownloadJobsRow, "owner_id" | "owner_type"> & {
+    upgrade_for_job_id: NonNullable<DownloadJobsRow["upgrade_for_job_id"]>;
+  }
+>(
+  `SELECT upgrade_for_job_id, owner_id, owner_type FROM ${JOBS_TABLE}
+   WHERE upgrade_for_job_id IS NOT NULL AND status IN ('pending', 'downloading')`,
+);
 const SUMMARY_COLUMNS = [
   "id",
   "status",
@@ -2073,6 +2095,21 @@ export class DownloadTracker {
 
   getByStatus(...statuses: JobStatus[]) {
     return this._toJobs(selectByStatusStmt.all(JSON.stringify(statuses)));
+  }
+
+  getWantedCandidates(preferredTiers: readonly string[]) {
+    return [
+      ...this._toJobs(selectMissingCandidatesStmt.all()),
+      ...this._toJobs(selectCutoffCandidatesStmt.all(JSON.stringify(preferredTiers))),
+    ];
+  }
+
+  getActiveUpgradeTargets() {
+    return selectActiveUpgradeTargetsStmt.all().map((row) => ({
+      upgradeForJobId: row.upgrade_for_job_id,
+      playlistId: row.owner_id,
+      playlistType: row.owner_type || row.owner_id,
+    }));
   }
 
   resetDownloadingToPending() {

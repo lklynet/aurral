@@ -317,7 +317,10 @@ export async function startPerfApp({ artists }: { artists: number }) {
       }
       const response = await fetch(url, { headers });
       const body = await response.text();
-      if (!response.ok || body.includes('"status":"failed"')) {
+      if (
+        !response.ok ||
+        (url.pathname.startsWith("/rest/") && body.includes('"status":"failed"'))
+      ) {
         throw new Error(`${path} returned ${response.status}: ${body.slice(0, 300)}`);
       }
       return Buffer.byteLength(body);

@@ -21,10 +21,3 @@ export const isCutoffUnmetJob = (job: MissingJob | null | undefined) =>
   job?.monitored !== false;
 
 export const getMissingJobKey = (job: MissingJob | null | undefined) => String(job?.id || "");
-
-export const sortMissingJobs = (
-  left: MissingJob | null | undefined,
-  right: MissingJob | null | undefined,
-) =>
-  Number(right?.createdAt || 0) - Number(left?.createdAt || 0) ||
-  String(left?.trackName || "").localeCompare(String(right?.trackName || ""));

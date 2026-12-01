@@ -28,12 +28,7 @@ import { buildWantedPath, WANTED_VIEWS } from "../../navigation/activityNavConfi
 import ActivityToolbar from "./ActivityToolbar";
 import ActivityInfoModal from "./ActivityInfoModal";
 import ManualMissingSearchModal from "./ManualMissingSearchModal";
-import {
-  getMissingJobKey,
-  isCutoffUnmetJob,
-  isMissingJob,
-  sortMissingJobs,
-} from "./activityMissingUtils.ts";
+import { getMissingJobKey, isCutoffUnmetJob, isMissingJob } from "./activityMissingUtils.ts";
 import Tooltip from "../../components/Tooltip";
 import type { PlaylistStatus } from "../../utils/playlistStats.ts";
 import StatePanel from "../../components/StatePanel";
@@ -45,7 +40,7 @@ const WANTED_PAGE_SIZE = 25;
 type MissingActionState = "working" | "queued";
 
 const fetchMissingJobs = (signal?: AbortSignal) =>
-  parseResponse(playlistJobsClient.jobs.$get({ query: {} }, { init: { signal } })).then((jobs) =>
+  parseResponse(playlistJobsClient.wanted.$get(undefined, { init: { signal } })).then((jobs) =>
     jobs.map(withAuthenticatedTrackArtwork),
   );
 
@@ -215,26 +210,15 @@ export default function ActivityMissingPage() {
   const [filterValue, setFilterValue] = useState("");
   const [searchingAll, setSearchingAll] = useState(false);
   const [pageIndex, setPageIndex] = usePageParam();
-  const jobsQueryKey = queryKeys.playlistJobs();
+  const jobsQueryKey = queryKeys.wantedJobs;
   const jobsQuery = useQuery({
     queryKey: jobsQueryKey,
     queryFn: ({ signal }) => fetchMissingJobs(signal),
     staleTime: 15_000,
   });
   const statusQuery = usePlaylistStatusQuery();
-  const allJobs = useMemo(() => jobsQuery.data ?? [], [jobsQuery.data]);
+  const jobs = useMemo(() => jobsQuery.data ?? [], [jobsQuery.data]);
   const playlistInfo = useMemo(() => toPlaylistInfo(statusQuery.data), [statusQuery.data]);
-  const jobs = useMemo(() => {
-    const upgradeJobIds = new Set(
-      allJobs
-        .filter((job) => job?.upgradeForJobId && ["pending", "downloading"].includes(job.status))
-        .map((job) => String(job.upgradeForJobId)),
-    );
-    return allJobs
-      .filter((job) => isMissingJob(job) || isCutoffUnmetJob(job))
-      .map((job) => ({ ...job, upgradeQueued: upgradeJobIds.has(String(job.id)) }))
-      .sort(sortMissingJobs);
-  }, [allJobs]);
   const loading = jobsQuery.isPending || statusQuery.isPending;
   const error =
     getApiErrorText(jobsQuery.error, "message") ||
@@ -381,7 +365,7 @@ export default function ActivityMissingPage() {
       } else {
         await parseResponse(playlistJobsClient["research-missing"].$post());
         const ids = new Set(actionableJobs.map(getMissingJobKey));
-        queryClient.setQueryData<MissingPageJob[]>(queryKeys.playlistJobs(), (current) =>
+        queryClient.setQueryData<MissingPageJob[]>(queryKeys.wantedJobs, (current) =>
           (current ?? []).filter((entry) => !ids.has(getMissingJobKey(entry))),
         );
         setActionStates((current) => {
