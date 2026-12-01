@@ -50,6 +50,7 @@ import {
 } from "./libraryManagementStore.ts";
 import { cancelDownloadWorkForJobs } from "./downloadJobs/downloadCancellationService.ts";
 import { restoreDownloadJobCancellations } from "./downloadJobs/downloadCancellation.ts";
+import { retagLibraryAlbum } from "./libraryFiles/editionRetag.ts";
 import { removeEmptiedFolder, removeSidecars } from "./libraryFiles/fileTransfer.ts";
 import { resolveDownloadRoot } from "./downloadPaths.ts";
 import { libraryFolderOwner, readOnlyFolderPaths } from "./libraryFolders.ts";
@@ -1876,7 +1877,8 @@ export class LibraryManager {
       release,
       this._albumEdition(library?.artists.find((entry) => entry.id === album.artistId) || null),
     );
-    return { success: true, releaseMbid: release.id };
+    const retag = await retagLibraryAlbum(album.id, group, release);
+    return { success: true, releaseMbid: release.id, retag };
   }
 
   _listAlbumRelease(

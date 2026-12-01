@@ -39,6 +39,14 @@ const FIELDS = {
   releaseGroupMbid: "mbReleaseGroupId",
   releaseMbid: "mbReleaseId",
   recordingMbid: "mbRecordingId",
+  trackTotal: "trackTotal",
+  date: "date",
+  releaseCountry: "releaseCountry",
+  label: "labels",
+  media: "media",
+  barcode: "barcode",
+  catalogNumber: "catalogNumber",
+  releaseTrackMbid: "mbReleaseTrackId",
 } as const;
 type AudioTagField = keyof typeof FIELDS;
 export const AUDIO_TAG_FIELDS = Object.keys(FIELDS) as AudioTagField[];
@@ -100,11 +108,14 @@ function normalize(field: AudioTagField, value: unknown) {
     case "trackNumber":
     case "discNumber":
     case "year":
+    case "trackTotal":
       return positive(value);
     case "genres":
       return list(value);
     case "artists":
     case "artistMbid":
+    case "label":
+    case "catalogNumber":
       return texts(value);
     default:
       return text(value);
@@ -130,6 +141,14 @@ function readFields(metadata: IAudioMetadata) {
     releaseGroupMbid: first(c.mbReleaseGroupId),
     releaseMbid: first(c.mbReleaseId),
     recordingMbid: first(c.mbRecordingId),
+    trackTotal: positive(c.trackTotal),
+    date: first(c.date),
+    releaseCountry: first(c.releaseCountry),
+    label: texts(c.labels),
+    media: first(c.media),
+    barcode: first(c.barcode),
+    catalogNumber: texts(c.catalogNumber),
+    releaseTrackMbid: first(c.mbReleaseTrackId),
   };
 }
 function parseIdentity(value: unknown) {
@@ -317,6 +336,11 @@ const PATCH_TXXX_FIELDS: readonly [keyof TagPatch, readonly string[]][] = [
   ["mbAlbumArtistId", ["musicbrainz album artist id"]],
   ["mbReleaseGroupId", ["musicbrainz release group id", "musicbrainz album id"]],
   ["mbReleaseId", ["musicbrainz album id", "musicbrainz release group id"]],
+  ["mbReleaseTrackId", ["musicbrainz release track id"]],
+  ["releaseCountry", ["musicbrainz album release country", "releasecountry"]],
+  ["barcode", ["barcode"]],
+  ["catalogNumber", ["catalognumber"]],
+  ["trackTotal", ["tracktotal"]],
 ];
 
 function unmappedLegacyTxxx(tags: IAudioMetadata["native"][string], patch: TagPatch) {
@@ -422,20 +446,35 @@ export const writeAudioCover = async (filePath: string, data: Uint8Array, format
 export async function writeAudioTags(
   filePath: string,
   values: Record<string, TagFieldValue> = {},
-  { fillOnly = false, identity = null }: { fillOnly?: boolean; identity?: object | null } = {},
+  {
+    fillOnly = false,
+    identity = null,
+    clear = [],
+  }: { fillOnly?: boolean; identity?: object | null; clear?: AudioTagField[] } = {},
 ) {
   const metadata = await readMetadata(filePath);
   const current = readFields(metadata);
   const changes = planChanges(current, values, fillOnly);
+  for (const field of clear) {
+    if (!isEmpty(current[field])) changes[field] = null;
+  }
   const changed = Object.keys(changes).filter(isAudioTagField);
   const patch: TagPatch = {};
   for (const field of changed) {
     const value = changes[field];
-    if (field === "trackNumber" || field === "discNumber") patch[FIELDS[field]] = positive(value);
+    if (value === null) patch[FIELDS[field]] = null;
+    else if (field === "trackNumber" || field === "discNumber" || field === "trackTotal")
+      patch[FIELDS[field]] = positive(value);
     else if (field === "year") patch.date = String(value);
-    else if (field === "artists" || field === "artistMbid" || field === "genres")
+    else if (
+      field === "artists" ||
+      field === "artistMbid" ||
+      field === "genres" ||
+      field === "label" ||
+      field === "catalogNumber"
+    )
       patch[FIELDS[field]] = texts(value);
-    else patch[FIELDS[field]] = value === null ? null : text(value);
+    else patch[FIELDS[field]] = text(value);
   }
   if (identity) {
     const container = metadata.format.container || "";

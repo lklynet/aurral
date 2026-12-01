@@ -398,3 +398,50 @@ test("tagging a fragmented M4A leaves the file as it was instead of breaking its
 
   assert.deepEqual(await readFile(filePath), bytes);
 });
+
+test("clearing release tags removes them, and new release tags replace old ones in ID3v2.3", async () => {
+  const metadataArgs = [
+    "title=Old",
+    "BARCODE=0123456789012",
+    "CATALOGNUMBER=OLD-1",
+    "publisher=Old Label",
+  ];
+  const filePath = makeAudio("release.mp3", [
+    "-c:a",
+    "libmp3lame",
+    "-id3v2_version",
+    "3",
+    ...metadataArgs.flatMap((entry) => ["-metadata", entry]),
+  ]);
+  const old = await parseFile(filePath);
+  assert.ok(old.native["ID3v2.3"]);
+  assert.deepEqual(
+    [old.common.barcode, old.common.catalogNumber, old.common.labels],
+    ["0123456789012", ["OLD-1"], ["Old Label"]],
+  );
+
+  const changed = await writeAudioTags(
+    filePath,
+    { trackTotal: 12, date: "2020-05-01", releaseCountry: "JP", media: "CD" },
+    { clear: ["barcode", "catalogNumber", "label", "releaseTrackMbid"] },
+  );
+
+  assert.deepEqual(changed.toSorted(), [
+    "barcode",
+    "catalogNumber",
+    "date",
+    "label",
+    "media",
+    "releaseCountry",
+    "trackTotal",
+  ]);
+  const { common } = await parseFile(filePath);
+  assert.deepEqual(
+    [common.title, common.trackTotal, common.date, common.releaseCountry, common.media],
+    ["Old", 12, "2020-05-01", "JP", "CD"],
+  );
+  assert.deepEqual(
+    [common.barcode, common.catalogNumber, common.labels],
+    [undefined, undefined, undefined],
+  );
+});
