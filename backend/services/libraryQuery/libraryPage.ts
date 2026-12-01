@@ -1,4 +1,5 @@
 import { db } from "../../config/db-sqlite.ts";
+import { shuffle } from "../../../lib/shuffle.ts";
 import { readLibraryMetadata } from "../libraryMetadata.ts";
 import { isAlbumMonitored } from "../albumOwnership.ts";
 import type { LibraryAlbumsRow, LibraryArtistsRow } from "../../db/rows.ts";
@@ -906,5 +907,174 @@ export function getLibraryPage({
     albums: relatedAlbums,
     tracks: trackItems,
     genres,
+  };
+}
+
+function sampleUnfilteredRandomTrackIds({
+  sourceFilter,
+  limit,
+  excluded,
+}: {
+  sourceFilter: string | null;
+  limit: number;
+  excluded: number[];
+}): { trackIds: number[]; hasMore: boolean } | null {
+  const maxId = Number(
+    db
+      .prepare<[], { maximum: number | null }>("SELECT max(id) AS maximum FROM library_tracks")
+      .get()?.maximum || 0,
+  );
+  if (maxId <= 0) return { trackIds: [], hasMore: false };
+
+  const excludedSet = new Set(excluded);
+  let excludedInRange = 0;
+  for (const id of excludedSet) {
+    if (id >= 1 && id <= maxId) excludedInRange += 1;
+  }
+  const remainingSpan = maxId - excludedInRange;
+  if (remainingSpan <= 0) return { trackIds: [], hasMore: false };
+
+  const target = limit + 1;
+  const probeSize = Math.min(remainingSpan, Math.max(target * 4, 200), 500);
+  const probes: number[] = [];
+
+  if (remainingSpan <= probeSize) {
+    for (let id = 1; id <= maxId; id += 1) {
+      if (!excludedSet.has(id)) probes.push(id);
+    }
+  } else {
+    const picked = new Set<number>();
+    const maxAttempts = probeSize * 6;
+    for (let attempt = 0; attempt < maxAttempts && picked.size < probeSize; attempt += 1) {
+      const candidate = Math.floor(Math.random() * maxId) + 1;
+      if (!excludedSet.has(candidate)) picked.add(candidate);
+    }
+    probes.push(...picked);
+  }
+
+  if (probes.length === 0) return null;
+
+  const media = pageMediaExists("tracks", sourceFilter, true);
+  const rows = db
+    .prepare<unknown[], { id: number }>(
+      `SELECT track.id
+       FROM library_tracks AS track
+       WHERE track.id IN (${probes.map(() => "?").join(",")})
+         AND ${media.sql}`,
+    )
+    .all(...probes, ...media.parameters)
+    .map((row) => row.id);
+
+  if (rows.length >= target || remainingSpan <= probeSize) {
+    const shuffled = shuffle(rows);
+    return {
+      trackIds: shuffled.slice(0, limit),
+      hasMore: shuffled.length > limit,
+    };
+  }
+  return null;
+}
+
+export function getLibraryTrackQueueIds({
+  source = null,
+  query = "",
+  genre = "",
+  status = null,
+  sort = null,
+  direction = "asc",
+  artistId = null,
+  userId = null,
+  favorites = null,
+  shuffle: shouldShuffle = false,
+  offset = 0,
+  limit = 50,
+  exclude = [],
+}: {
+  source?: string | null;
+  query?: string;
+  genre?: string;
+  status?: LibraryStatus | null;
+  sort?: string | null;
+  direction?: string;
+  artistId?: string | number | null;
+  userId?: number | null;
+  favorites?: LibraryFavorites | null;
+  shuffle?: boolean;
+  offset?: number;
+  limit?: number;
+  exclude?: (number | string)[];
+} = {}): { trackIds: number[]; hasMore: boolean } {
+  const sourceFilter = normalizeSource(source);
+  const normalizedQuery = text(query).toLocaleLowerCase();
+  const normalizedGenre = text(genre);
+  const normalizedDirection = text(direction).toLocaleLowerCase();
+  const requestedSort = text(sort).toLocaleLowerCase() || "name";
+  const playedOnly = requestedSort === "played" || requestedSort === "plays";
+  const normalizedSort = shouldShuffle && !playedOnly ? "name" : requestedSort;
+  const boundedLimit = Math.max(1, Math.min(MAX_PAGE_SIZE, Math.trunc(limit) || 50));
+  const boundedOffset = Math.max(0, Math.trunc(offset) || 0);
+  const excludedIds = [
+    ...new Set(exclude.map(Number).filter((id) => Number.isSafeInteger(id) && id > 0)),
+  ];
+
+  if (
+    shouldShuffle &&
+    !playedOnly &&
+    !normalizedQuery &&
+    !normalizedGenre &&
+    !status &&
+    !artistId &&
+    !favorites
+  ) {
+    const sampled = sampleUnfilteredRandomTrackIds({
+      sourceFilter,
+      limit: boundedLimit,
+      excluded: excludedIds,
+    });
+    if (sampled) return sampled;
+  }
+
+  const queryDefinition = buildPageQuery({
+    kind: "tracks",
+    sourceFilter,
+    availableOnly: true,
+    query: normalizedQuery,
+    genre: normalizedGenre,
+    status,
+    sort: normalizedSort,
+    direction: normalizedDirection,
+    artistId,
+    albumId: null,
+    userId,
+    favorites,
+  });
+
+  const whereParts = [queryDefinition.where];
+  const whereParams = [...queryDefinition.parameters];
+  if (excludedIds.length > 0) {
+    whereParts.push("track.id NOT IN (SELECT value FROM json_each(?))");
+    whereParams.push(JSON.stringify(excludedIds));
+  }
+
+  const orderBy = shouldShuffle ? "random()" : queryDefinition.orderBy;
+  const orderParams = shouldShuffle ? [] : queryDefinition.orderParameters;
+  const limitOffsetSql = shouldShuffle ? "LIMIT ?" : "LIMIT ? OFFSET ?";
+  const limitOffsetParams = shouldShuffle ? [boundedLimit + 1] : [boundedLimit + 1, boundedOffset];
+
+  const rows = db
+    .prepare<unknown[], { page_id: number }>(
+      `SELECT ${queryDefinition.idExpression} AS page_id
+       ${queryDefinition.from}
+       WHERE ${whereParts.join(" AND ")}
+       ${queryDefinition.groupBy ? `GROUP BY ${queryDefinition.groupBy}` : ""}
+       ORDER BY ${orderBy}
+       ${limitOffsetSql}`,
+    )
+    .all(...whereParams, ...orderParams, ...limitOffsetParams)
+    .map((row) => row.page_id);
+
+  return {
+    trackIds: rows.slice(0, boundedLimit),
+    hasMore: rows.length > boundedLimit,
   };
 }

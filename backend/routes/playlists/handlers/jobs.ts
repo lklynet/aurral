@@ -47,6 +47,7 @@ import {
   getQualityProfile,
   isAurralOwnedPath,
 } from "../../../services/qualityProfile.ts";
+import { getPreferredQualityTiers } from "../../../services/qualityProfileModel.ts";
 import { readOnlyFolderPaths } from "../../../services/libraryFolders.ts";
 import { libraryTagsByPath } from "../../../services/libraryTrackLookup.ts";
 import { getLibraryTrackOwnershipBatch } from "../../../services/libraryQueryService.ts";
@@ -226,10 +227,64 @@ const containingQuery = v.object({
   releaseYear: v.optional(v.string()),
 });
 
+function listWantedJobs(user: RequestUser | undefined) {
+  const profile = getQualityProfile();
+  const candidates = filterJobsForUser(
+    user,
+    downloadTracker.getWantedCandidates(getPreferredQualityTiers(profile)),
+  );
+  if (candidates.length === 0) return [];
+  const readOnlyRoots = readOnlyFolderPaths();
+  const isUnmonitored = indexUnmonitoredJobs();
+  const wantedJobs: { job: DownloadJob; publicJob: ReturnType<typeof toPublicJob> }[] = [];
+  for (const job of candidates) {
+    if (isUnmonitored(job)) continue;
+    const publicJob = toPublicJob(job, profile, readOnlyRoots);
+    const isWanted =
+      job.status === "failed"
+        ? !job.upgradeForJobId
+        : job.status === "done" &&
+          publicJob.qualityOwned === true &&
+          publicJob.qualityState !== "preferred";
+    if (!isWanted) continue;
+    wantedJobs.push({ job, publicJob });
+  }
+  if (wantedJobs.length === 0) return [];
+  wantedJobs.sort(
+    (left, right) =>
+      Number(right.job.createdAt || 0) - Number(left.job.createdAt || 0) ||
+      String(left.job.trackName || "").localeCompare(String(right.job.trackName || "")),
+  );
+  const activeUpgradeIds = new Set(
+    filterJobsForUser(user, downloadTracker.getActiveUpgradeTargets()).map((target) =>
+      String(target.upgradeForJobId),
+    ),
+  );
+  const trackArtwork = trackArtworkFor(wantedJobs.map(({ job }) => job));
+  return wantedJobs.map(({ job, publicJob }) => {
+    const {
+      albumTrackTitles: _albumTrackTitles,
+      artistAliases: _artistAliases,
+      quickSearchedSources: _quickSearchedSources,
+      deniedRemoteSources: _deniedRemoteSources,
+      ...wantedJob
+    } = publicJob;
+    return {
+      ...wantedJob,
+      monitored: true,
+      upgradeQueued: activeUpgradeIds.has(String(job.id)),
+      ...trackArtwork(job, job.playlistType || job.playlistId),
+    };
+  });
+}
+
 export default new Hono<AppEnv>()
   .basePath("/playlists")
   .get("/status", requirePlaylistAccess, noCache, (c) => {
     return c.json(getPlaylistStatusSnapshot({ user: c.var.user }), 200);
+  })
+  .get("/wanted", requirePlaylistAccess, noCache, (c) => {
+    return c.json(listWantedJobs(c.var.user), 200);
   })
   .get("/containing", requirePlaylistAccess, noCache, validate("query", containingQuery), (c) =>
     c.json({ playlists: getPlaylistsContainingTrack(c.var.user, c.req.valid("query")) }, 200),

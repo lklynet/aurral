@@ -1,4 +1,4 @@
-import type { PlaylistCoverTemplate } from "./playlistCoverTemplates.ts";
+import type { PlaylistCoverLayout } from "./playlistCoverTemplates.ts";
 import getSharp from "./sharpConfig.ts";
 
 export const mediaWorkerCommands = {
@@ -75,16 +75,18 @@ export const mediaWorkerCommands = {
     return output.toString("base64");
   },
 
-  async renderPlaylistCoverTemplate(input: {
+  async renderPlaylistCover(input: {
     title: string;
     imageBase64: string | null;
-    template: PlaylistCoverTemplate;
+    layout: PlaylistCoverLayout;
+    color: number;
   }): Promise<string> {
     const { renderPlaylistCover } = await import("./playlistCoverTemplates.ts");
     const output = await renderPlaylistCover({
       title: input.title,
       imageBuffer: input.imageBase64 ? Buffer.from(input.imageBase64, "base64") : null,
-      template: input.template,
+      layout: input.layout,
+      color: input.color,
     });
     return output.toString("base64");
   },

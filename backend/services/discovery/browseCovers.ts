@@ -9,9 +9,10 @@ import {
   type PlaylistArtworkArtist,
 } from "../playlistArtworkGenerator.ts";
 import {
-  PLAYLIST_COVER_TEMPLATES,
+  playlistCoverColorFor,
+  playlistLayoutForMixId,
   renderPlaylistCover,
-  type PlaylistCoverTemplate,
+  type PlaylistCoverLayout,
 } from "../playlistCoverTemplates.ts";
 import type { BrowseProvider } from "../../../lib/browsePlaylists.ts";
 
@@ -20,32 +21,29 @@ const MAX_COVERS = 500;
 
 export type BrowseCover = {
   title: string;
-  template: PlaylistCoverTemplate;
+  layout: PlaylistCoverLayout;
+  color: number;
   artist: PlaylistArtworkArtist | null;
 };
 
 const renders = new Map<string, Promise<string>>();
 const queue = new PQueue({ concurrency: 2 });
 
-export function browseCoverTemplate(provider: BrowseProvider, id: string): PlaylistCoverTemplate {
-  if (provider === "discovery") return "e1";
-  if (provider === "community") {
-    const pick = parseInt(createHash("sha256").update(id).digest("hex").slice(0, 8), 16);
-    return PLAYLIST_COVER_TEMPLATES[pick % PLAYLIST_COVER_TEMPLATES.length] ?? "b3";
-  }
-  if (id.startsWith("daily-")) return "a2";
-  if (id.startsWith("radio-") || id.startsWith("artist-")) return "d1";
-  return "b3";
+export function browseCoverStyle(provider: BrowseProvider, id: string) {
+  const layout: PlaylistCoverLayout = provider === "mix" ? playlistLayoutForMixId(id) : "cover";
+  return { layout, color: playlistCoverColorFor(`${provider}:${id}`) };
 }
 
-const coverKey = ({ title, template, artist }: BrowseCover) =>
+export const browseCoverKey = ({ title, layout, color, artist }: BrowseCover) =>
   createHash("sha256")
-    .update(JSON.stringify([template, title, artist?.artistName ?? "", artist?.artistMbid ?? ""]))
+    .update(
+      JSON.stringify([layout, color, title, artist?.artistName ?? "", artist?.artistMbid ?? ""]),
+    )
     .digest("hex")
     .slice(0, 20);
 
 export const browseCoverUrl = (provider: BrowseProvider, id: string, cover: BrowseCover) =>
-  `/api/discover/playlists/${provider}/${encodeURIComponent(id)}/cover?v=${coverKey(cover)}`;
+  `/api/discover/playlists/${provider}/${encodeURIComponent(id)}/cover?v=${browseCoverKey(cover)}`;
 
 async function pruneCovers() {
   const names = await fs.readdir(COVER_DIR);
@@ -63,14 +61,15 @@ async function pruneCovers() {
 }
 
 async function renderCover(cover: BrowseCover, file: string) {
-  const { title, template, artist } = cover;
+  const { title, layout, color, artist } = cover;
   const buffer = artist
     ? await renderPickedPlaylistCover({
         title,
         artists: [artist],
-        pick: { style: "artist", artistKey: artist.artistName.trim().toLowerCase(), template },
+        pick: { style: "artist", artistKey: artist.artistName.trim().toLowerCase(), color },
+        layout,
       })
-    : await renderPlaylistCover({ title, template });
+    : await renderPlaylistCover({ title, color });
   await fs.mkdir(COVER_DIR, { recursive: true });
   await writePlaylistArtworkBuffer(buffer, file);
   await pruneCovers();
@@ -78,7 +77,7 @@ async function renderCover(cover: BrowseCover, file: string) {
 }
 
 export async function browseCoverFile(cover: BrowseCover) {
-  const key = coverKey(cover);
+  const key = browseCoverKey(cover);
   const file = path.join(COVER_DIR, `${key}.webp`);
   if (await fs.stat(file).catch(() => null)) return file;
   let render = renders.get(key);

@@ -757,6 +757,13 @@ const dropUnreadIntegrations: Migration = (db) =>
     WHERE key = 'integrations' AND json_valid(value) AND json_type(value) = 'object'
   `);
 
+const indexDownloadQualityTiers: Migration = (db) =>
+  db.exec(`
+    CREATE INDEX IF NOT EXISTS idx_download_jobs_done_quality
+      ON download_jobs(quality_tier)
+      WHERE status = 'done' AND upgrade_for_job_id IS NULL AND final_path IS NOT NULL;
+  `);
+
 export const migrations: Migration[] = [
   createAurral3Schema,
   indexFinishedDownloadNames,
@@ -803,6 +810,7 @@ export const migrations: Migration[] = [
   queueDownloadsInDatabase,
   dropUnreadIntegrations,
   indexDownloadAlbumKeys,
+  indexDownloadQualityTiers,
 ];
 
 export function migrate(db: Database.Database, steps: readonly Migration[] = migrations) {

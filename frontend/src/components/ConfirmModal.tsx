@@ -1,4 +1,4 @@
-import { useId } from "react";
+import { useId, type ReactNode } from "react";
 import { DotLoader } from "./DotLoader";
 import { useModalDialog } from "../hooks/useModalDialog.ts";
 import { ModalBackdrop } from "./ModalBackdrop";
@@ -7,6 +7,7 @@ interface ConfirmModalProps {
   open: boolean;
   title: string;
   body: string;
+  children?: ReactNode;
   confirmLabel: string;
   cancelLabel?: string;
   tone?: "danger" | "primary";
@@ -21,6 +22,7 @@ export function ConfirmModal({
   open,
   title,
   body,
+  children,
   confirmLabel,
   cancelLabel = "Cancel",
   tone = "danger",
@@ -57,6 +59,7 @@ export function ConfirmModal({
         <p id={bodyId} className="artist-modal__subcopy">
           {body}
         </p>
+        {children}
         {error ? (
           <p className="artist-modal__error" role="alert">
             {error}

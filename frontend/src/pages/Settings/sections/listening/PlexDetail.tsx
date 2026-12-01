@@ -98,7 +98,11 @@ export function PlexDetail() {
     onError: fail("Couldn't sync Plex"),
   });
   const disconnect = useMutation({
-    mutationFn: () => historyServersClient[":provider"].$delete({ param: { provider: "plex" } }),
+    mutationFn: (deletePlays: boolean) =>
+      historyServersClient[":provider"].$delete({
+        param: { provider: "plex" },
+        query: deletePlays ? { deletePlays: "true" } : {},
+      }),
     onSuccess: async () => {
       await refresh();
       showSuccess("Plex disconnected.");
@@ -205,9 +209,10 @@ export function PlexDetail() {
             {history ? (
               <HistoryServerActions
                 busy={busy}
+                disconnecting={disconnect.isPending}
                 label="Plex"
                 onSync={() => sync.mutate()}
-                onDisconnect={() => disconnect.mutate()}
+                onDisconnect={(deletePlays) => disconnect.mutate(deletePlays)}
               />
             ) : (
               <button

@@ -17,7 +17,7 @@ import { asAppError } from "../../../../lib/errors.ts";
 import { sendImageFile } from "../../shared/sendImageFile.ts";
 import { getArtworkContentTypeForExtension } from "../../../services/playlistArtworkGenerator.ts";
 import { getPlaylistArtworkState } from "../../../services/playlistArtworkState.ts";
-import { PLAYLIST_COVER_TEMPLATES } from "../../../services/playlistCoverTemplates.ts";
+import { isPlaylistCoverColor } from "../../../services/playlistCoverTemplates.ts";
 import { canAccessPlaylistType } from "../../../services/downloadJobs/jobAccess.ts";
 import {
   canAccessJobThroughPlaylist,
@@ -87,6 +87,11 @@ const trackArtworkQuery = validate("query", v.object({ playlistId: v.optional(v.
 
 const coverStyle = v.picklist(["artist", "simple"], "Choose artist or simple cover art");
 
+const coverColor = v.pipe(
+  v.number(),
+  v.check((color) => isPlaylistCoverColor(color), "Invalid cover color"),
+);
+
 const coverPick = {
   style: coverStyle,
   artistKey: v.optional(
@@ -96,7 +101,7 @@ const coverPick = {
     ),
     null,
   ),
-  template: v.picklist(PLAYLIST_COVER_TEMPLATES, "Invalid cover choice"),
+  color: coverColor,
 };
 
 const badRequest = <E extends AppEnv>(c: Context<E>, error: unknown, fallback: string) =>
@@ -166,7 +171,14 @@ export default new Hono<AppEnv>()
     "/artwork/:playlistId/preview",
     requireStreamAuth,
     requirePlaylistAccessIfSignedIn,
-    validate("query", v.object({ ...coverPick, title: v.optional(v.string()) })),
+    validate(
+      "query",
+      v.object({
+        ...coverPick,
+        color: v.pipe(v.string(), v.transform(Number), coverColor),
+        title: v.optional(v.string()),
+      }),
+    ),
     async (c) => {
       const playlistId = c.req.param("playlistId");
       if (!canAccessPlaylistType(c.var.user, playlistId)) {

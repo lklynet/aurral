@@ -25,6 +25,7 @@ import type { TrackListRow } from "../../components/TrackList";
 import ArtworkEditorModal from "../../components/ArtworkEditorModal.tsx";
 import { useAuth } from "../../contexts/AuthContext";
 import { useAudioQueue } from "../../contexts/audioQueueContext";
+import type { LibraryQueueSpec } from "../../utils/audioQueue";
 import { useToast } from "../../contexts/ToastContext";
 import { useLibraryShareAction } from "../../hooks/useShareAction";
 import { useStaticPlaylists } from "../../hooks/useStaticPlaylists";
@@ -198,12 +199,14 @@ export function useLibraryActions({
   } = useStaticPlaylists();
   const {
     playQueue,
+    startLibraryQueue,
     queueNext,
     addToQueue,
     currentTrack,
     isPlaying,
     isLoading,
     isStarting,
+    isShuffleEnabled,
     togglePlayPause,
     matchesSource,
     updateQueueArtwork,
@@ -831,6 +834,54 @@ export function useLibraryActions({
     [playQueue, playableTracks],
   );
 
+  const playLibraryQueue = useCallback(
+    async (
+      spec: LibraryQueueSpec,
+      {
+        label,
+        tracks = [],
+        shuffle = false,
+        startTrack = null,
+      }: {
+        label: string;
+        tracks?: LibraryPageTrack[];
+        shuffle?: boolean;
+        startTrack?: LibraryPageTrack | null;
+      },
+    ) => {
+      if (isPreviewLibrary) {
+        playTracks(tracks, startTrack, shuffle);
+        return;
+      }
+      const shouldShuffle = shuffle || isShuffleEnabled;
+      const playableStart = startTrack ? buildPlayableTrack(startTrack) : null;
+      if (startTrack && !playableStart?.src) return;
+      const initialTracks = tracks
+        .map((track) => buildPlayableTrack(track))
+        .filter((track) => track.src);
+      try {
+        const started = await startLibraryQueue(spec, {
+          label,
+          shuffle: shouldShuffle,
+          first: shouldShuffle && spec.partial && playableStart ? playableStart : null,
+          initialTracks,
+          startTrackId: playableStart?.id ?? null,
+        });
+        if (!started) showError("No playable tracks in this selection.");
+      } catch (requestError) {
+        showError(getApiErrorText(requestError, "message") || "Failed to load tracks");
+      }
+    },
+    [
+      buildPlayableTrack,
+      isPreviewLibrary,
+      isShuffleEnabled,
+      playTracks,
+      showError,
+      startLibraryQueue,
+    ],
+  );
+
   const loadAlbumCollection = useCallback(
     async (album: LibraryAlbum) => ({ tracks: await loadAlbumTracks(album), lookup: null }),
     [loadAlbumTracks],
@@ -928,16 +979,35 @@ export function useLibraryActions({
   );
 
   const playTrack = useCallback(
-    (track: LibraryPageTrack, context?: LibraryPageTrack[] | null) => {
+    (
+      track: LibraryPageTrack,
+      context?: LibraryPageTrack[] | null,
+      libraryQueue?: { spec: LibraryQueueSpec; label: string },
+    ) => {
       const playable = buildPlayableTrack(track);
       if (!playable.src) return;
       if (String(currentTrack?.id) === String(playable.id) && matchesSource(LIBRARY_SOURCE)) {
         togglePlayPause();
         return;
       }
+      if (libraryQueue) {
+        void playLibraryQueue(libraryQueue.spec, {
+          label: libraryQueue.label,
+          tracks: context || [track],
+          startTrack: track,
+        });
+        return;
+      }
       playTracks(context || [track], track);
     },
-    [buildPlayableTrack, currentTrack?.id, matchesSource, playTracks, togglePlayPause],
+    [
+      buildPlayableTrack,
+      currentTrack?.id,
+      matchesSource,
+      playLibraryQueue,
+      playTracks,
+      togglePlayPause,
+    ],
   );
 
   function libraryArtistPath(artist: Pick<LibraryArtist, "id">): string;
@@ -1202,6 +1272,7 @@ export function useLibraryActions({
     track: LibraryPageTrack,
     index: number,
     tracks: LibraryPageTrack[],
+    libraryQueue?: { spec: LibraryQueueSpec; label: string },
   ): TrackListRow => {
     const album = getAlbumForTrack(track);
     const artist = getArtistForAlbum(album);
@@ -1261,7 +1332,7 @@ export function useLibraryActions({
         id: "play",
         label: active && isRunning ? "Pause" : "Play",
         icon: active && isRunning ? Pause : Play,
-        onSelect: () => playTrack(track, tracks),
+        onSelect: () => playTrack(track, tracks, libraryQueue),
         disabled: !file,
       },
       ...queueItems,
@@ -1383,7 +1454,7 @@ export function useLibraryActions({
       playing: active && isRunning,
       loading: active && isLoading,
       missing: !file,
-      onPlay: file ? () => playTrack(track, tracks) : null,
+      onPlay: file ? () => playTrack(track, tracks, libraryQueue) : null,
       trailing:
         !file && !awaitingRelease ? (
           <TooltipButton
@@ -1581,9 +1652,11 @@ export function useLibraryActions({
     refreshLibraryActivity,
     currentTrack,
     isRunning,
+    isShuffleEnabled,
     togglePlayPause,
     matchesSource,
     playTracks,
+    playLibraryQueue,
     loadAlbumCollection,
     playCollection,
     pendingFavorite,

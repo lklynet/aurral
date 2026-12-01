@@ -136,6 +136,14 @@ export function classifyAudioQuality(parsed: ParsedAudio, filePath: string) {
 
 export type QualityState = "below-floor" | "upgrade" | "preferred" | "external";
 
+export function getPreferredQualityTiers(profile: unknown): string[] {
+  const normalized = normalizeQualityProfile(profile);
+  const enabled = new Set(normalized.enabled);
+  const cutoffRank = normalized.order.indexOf(normalized.cutoff);
+  if (cutoffRank < 0) return [];
+  return normalized.order.slice(0, cutoffRank + 1).filter((tier) => enabled.has(tier));
+}
+
 export function getQualityState(
   classification: { tier?: string | null } | null | undefined,
   profile: unknown,

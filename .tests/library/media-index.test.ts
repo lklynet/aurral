@@ -1438,6 +1438,136 @@ test("an edition someone chooses stays the album's through rescans, and choosing
   });
 });
 
+test("switching an album's edition updates shared track titles and order", async (t: import("vite-plus/test").TestContext) => {
+  const root = await mkdtemp(path.join(tmpdir(), "aurral-switch-edition-tracks-"));
+  const artist = `Switch Edition ${process.pid}`;
+  const title = `Switch ${process.pid}`;
+  const rec1 = uuid("c1c1c1c1", 1);
+  const rec2 = uuid("c1c1c1c1", 2);
+  const rec3 = uuid("c1c1c1c1", 3);
+  const release = (index: number) => uuid("bbbbbbbb", index);
+  const album = listedAlbum(
+    artist,
+    uuid("dddddddd", 20),
+    title,
+    200,
+    ["One", "Two", "Three"],
+    [
+      {
+        id: release(200),
+        titles: ["One", "Two", "Three"],
+        recordings: { One: rec1, Two: rec2, Three: rec3 },
+      },
+      {
+        id: release(202),
+        titles: ["One", "Two", "Three"],
+        recordings: { One: rec1, Two: rec2, Three: rec3 },
+      },
+      {
+        id: release(201),
+        title: `${title} (Alternate)`,
+        titles: ["Two (Repented)", "One (Repented)", "For Stevie"],
+        recordings: { "Two (Repented)": rec2, "One (Repented)": rec1, "For Stevie": rec3 },
+      },
+    ],
+  );
+  t.onTestFinished(async () => {
+    removeArtistsNamed(artist);
+    await rm(root, { recursive: true, force: true });
+  });
+  const scan = () => scanConfiguredLibrary({ musicRoot: root, includeReadOnly: false });
+  await withReleaseGroups({ [album.releaseGroup]: album.group }, async () => {
+    await makeTrack(path.join(root, artist, title, "01 One.flac"), {
+      ARTIST: artist,
+      ALBUMARTIST: artist,
+      ALBUM: title,
+      TITLE: "One",
+      TRACKNUMBER: "1",
+      MUSICBRAINZ_ALBUMID: release(200),
+      MUSICBRAINZ_RELEASEGROUPID: album.releaseGroup,
+      MUSICBRAINZ_TRACKID: rec1,
+    });
+    await makeTrack(path.join(root, artist, title, "02 Two.flac"), {
+      ARTIST: artist,
+      ALBUMARTIST: artist,
+      ALBUM: title,
+      TITLE: "Two",
+      TRACKNUMBER: "2",
+      MUSICBRAINZ_ALBUMID: release(200),
+      MUSICBRAINZ_RELEASEGROUPID: album.releaseGroup,
+      MUSICBRAINZ_TRACKID: rec2,
+    });
+    await scan();
+    const albumId = requireValue(
+      db
+        .prepare<[string], { id: number }>("SELECT id FROM library_albums WHERE title = ?")
+        .get(title),
+    ).id;
+    assert.deepEqual(albumListing(title), [
+      ["One", "have"],
+      ["Two", "have"],
+      ["Three", "missing"],
+    ]);
+
+    assert.deepEqual(await libraryManager.setAlbumEdition(String(albumId), release(201)), {
+      success: true,
+      releaseMbid: release(201),
+    });
+    const switched = [
+      ["Two (Repented)", "have"],
+      ["One (Repented)", "have"],
+      ["For Stevie", "missing"],
+    ];
+    assert.deepEqual(albumListing(`${title} (Alternate)`), switched);
+    await scanConfiguredLibrary({ musicRoot: root, includeReadOnly: false, force: true });
+    assert.deepEqual(albumListing(`${title} (Alternate)`), switched);
+
+    const remasteredRec = uuid("c1c1c1c1", 9);
+    const swapped = listedAlbum(
+      artist,
+      uuid("dddddddd", 20),
+      title,
+      200,
+      ["One", "Two", "Three"],
+      [
+        {
+          id: release(203),
+          title: `${title} (Remastered Order)`,
+          titles: ["One (Repented)", "Two (Repented)", "For Stevie"],
+          recordings: {
+            "One (Repented)": rec1,
+            "Two (Repented)": remasteredRec,
+            "For Stevie": rec3,
+          },
+        },
+      ],
+    );
+    await withReleaseGroups({ [album.releaseGroup]: swapped.group }, async () => {
+      assert.deepEqual(await libraryManager.setAlbumEdition(String(albumId), release(203)), {
+        success: true,
+        releaseMbid: release(203),
+      });
+      const positions = db
+        .prepare<[number], { title: string; track_number: number }>(
+          `SELECT track.title, link.track_number
+           FROM library_album_tracks AS link
+           JOIN library_tracks AS track ON track.id = link.track_id
+           WHERE link.album_id = ?
+           ORDER BY link.disc_number, link.track_number`,
+        )
+        .all(albumId);
+      assert.deepEqual(
+        positions.map((entry) => [entry.track_number, entry.title]),
+        [
+          [1, "One (Repented)"],
+          [2, "Two (Repented)"],
+          [3, "For Stevie"],
+        ],
+      );
+    });
+  });
+});
+
 test("an album lists the release whose recordings its files are tagged with when another has the same titles", async (t: import("vite-plus/test").TestContext) => {
   const root = await mkdtemp(path.join(tmpdir(), "aurral-track-list-recording-"));
   const artist = `Recording List ${process.pid}`;

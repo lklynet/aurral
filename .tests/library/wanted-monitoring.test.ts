@@ -26,6 +26,7 @@ const [
   { processPlaylistOperation },
   { systemTask },
   { systemTaskQueue },
+  { saveReadOnlyFolderPaths },
 ] = await setupIsolatedBackend(
   "aurral-wanted-monitoring",
   () => import("../../backend/config/db-sqlite.ts"),
@@ -41,6 +42,7 @@ const [
   () => import("../../backend/services/playlists/playlistOperations.ts"),
   () => import("../../backend/services/jobs/systemTasks.ts"),
   () => import("../../backend/services/jobs/queues.ts"),
+  () => import("../../backend/services/libraryFolders.ts"),
 );
 
 const server = await listen(
@@ -264,6 +266,81 @@ test("Wanted reports jobs by their track's monitoring, whatever the album's", as
     ].map((jobId) => monitoredById.get(jobId)),
     [true, false, false, true, false, false, true],
   );
+
+  const wantedIds = (await request<{ id: string }[]>("/api/playlists/wanted")).map((job) => job.id);
+  assert.deepEqual(
+    new Set(wantedIds),
+    new Set([monitoredMissing, monitoredFile, monitoredTrackInUnmonitoredAlbum]),
+  );
+});
+
+test("/api/playlists/wanted returns only missing and cutoff-unmet jobs with active upgrade state", async () => {
+  const readOnlyRoot = path.join(managedRoot, "readonly");
+  await fs.mkdir(readOnlyRoot, { recursive: true });
+  saveReadOnlyFolderPaths([readOnlyRoot]);
+  try {
+    const missingJob = await createLibraryJob({ state: "failed" });
+    const cutoffJob = await createLibraryJob();
+    const upgradedCutoffJob = await createLibraryJob();
+    const unclassifiedCutoffJob = await createLibraryJob();
+    downloadTracker.updateQuality(unclassifiedCutoffJob, { tier: null, format: null });
+
+    const preferredJob = await createLibraryJob();
+    downloadTracker.updateQuality(preferredJob, { tier: "flac-standard", format: "flac" });
+
+    const externalFile = path.join(readOnlyRoot, "external.mp3");
+    await fs.writeFile(externalFile, "audio");
+    const externalJob = downloadTracker.addJob(
+      { artistName: "External Artist", trackName: "External Track", albumName: "External Album" },
+      "library",
+    );
+    assert.ok(externalJob);
+    downloadTracker.setDone(externalJob, externalFile, "External Album");
+    downloadTracker.updateQuality(externalJob, { tier: "mp3-128", format: "mp3" });
+
+    const activeUpgrade = downloadTracker.addUpgradeJob(getJob(upgradedCutoffJob));
+    assert.ok(activeUpgrade);
+    const failedUpgrade = downloadTracker.addUpgradeJob(getJob(cutoffJob));
+    assert.ok(failedUpgrade);
+    downloadTracker.setFailed(failedUpgrade, "No upgrade found");
+
+    db.prepare("UPDATE download_jobs SET created_at = ? WHERE id = ?").run(1000, missingJob);
+    db.prepare("UPDATE download_jobs SET created_at = ?, track_name = ? WHERE id = ?").run(
+      2000,
+      "Alpha",
+      cutoffJob,
+    );
+    db.prepare("UPDATE download_jobs SET created_at = ?, track_name = ? WHERE id = ?").run(
+      2000,
+      "Beta",
+      upgradedCutoffJob,
+    );
+    db.prepare("UPDATE download_jobs SET created_at = ? WHERE id = ?").run(
+      3000,
+      unclassifiedCutoffJob,
+    );
+
+    const wanted = await request<
+      {
+        id: string;
+        monitored: boolean;
+        upgradeQueued: boolean;
+        albumTrackTitles?: unknown;
+      }[]
+    >("/api/playlists/wanted");
+
+    assert.deepEqual(
+      wanted.map((job) => job.id),
+      [unclassifiedCutoffJob, cutoffJob, upgradedCutoffJob, missingJob],
+    );
+    const byId = new Map(wanted.map((job) => [job.id, job]));
+    assert.equal(byId.get(upgradedCutoffJob)?.upgradeQueued, true);
+    assert.equal(byId.get(cutoffJob)?.upgradeQueued, false);
+    assert.equal(byId.get(missingJob)?.upgradeQueued, false);
+    assert.equal("albumTrackTitles" in byId.get(missingJob)!, false);
+  } finally {
+    saveReadOnlyFolderPaths([]);
+  }
 });
 
 test("Search all in Wanted skips unmonitored tracks and keeps monitored tracks of unmonitored albums", async () => {

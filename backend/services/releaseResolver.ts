@@ -5,7 +5,14 @@ import { getAlbumByMbid, isMetadataNotFoundError } from "./providers/metadataPro
 import { invalidateLibraryQueryCache } from "./libraryQueryService.ts";
 import { readLibraryMetadata, type LibraryMetadata } from "./libraryMetadata.ts";
 import type { NormalizedAlbum, NormalizedRelease } from "./providers/metadataMappers.ts";
-import { listsEveryTrack, runningOrder, selectAlbumRelease } from "./providers/metadataRanking.ts";
+import {
+  compareReleaseQuality,
+  editionOrder,
+  getNormalizedText,
+  listsEveryTrack,
+  selectAlbumRelease,
+  tracksInOrder,
+} from "./providers/metadataRanking.ts";
 import type { DownloadTrackFields } from "./downloadUtils.ts";
 import { manifestIndexFor, releasesHolding, toReleaseManifest } from "./releaseManifest.ts";
 
@@ -213,28 +220,65 @@ const isOfficial = (release: NormalizedRelease) =>
 // An album's editions are the tracklists its releases list in full, the
 // official ones when it has any: pressings with the same running order are
 // one edition. The standard edition comes first, then the rest by date.
-export function albumEditions(group: NormalizedAlbum) {
+function layoutSignature(release: NormalizedRelease) {
+  return tracksInOrder(release)
+    .map(
+      (track) =>
+        `${track.mediumNumber || 1}:${track.trackPosition || track.trackNumber || 0}:${getNormalizedText(track.title)}`,
+    )
+    .join("\n");
+}
+
+export function albumEditions(
+  group: NormalizedAlbum,
+  currentLibraryRelease: NormalizedRelease | null = null,
+) {
   const standard = selectAlbumRelease(group);
   const whole = group.releases.filter(listsEveryTrack);
   const official = whole.filter(isOfficial);
-  const standardOrder = standard ? runningOrder(standard) : null;
-  const pressings = Map.groupBy(official.length ? official : whole, runningOrder);
+  const standardOrder = standard ? editionOrder(standard) : null;
+  const pressings = Map.groupBy(official.length ? official : whole, editionOrder);
   const editions = [...pressings].map(([order, releases]) => {
     const isStandard = order === standardOrder;
+    const earliestDate = releases.reduce<string | null>(
+      (earliest, entry) =>
+        entry.releaseDate && (!earliest || entry.releaseDate < earliest)
+          ? entry.releaseDate
+          : earliest,
+      null,
+    );
     const release =
       (isStandard && standard) ||
-      releases.reduce((earliest, entry) =>
-        (entry.releaseDate || "9999") < (earliest.releaseDate || "9999") ? entry : earliest,
-      );
+      releases.reduce((best, entry) => {
+        const quality = compareReleaseQuality(entry, best);
+        if (quality !== 0) return quality < 0 ? entry : best;
+        return (entry.releaseDate || "9999") < (best.releaseDate || "9999") ? entry : best;
+      });
     return {
       id: release.id,
-      name: isStandard ? "Standard" : editionName(group, release),
-      date: release.releaseDate,
+      name: isStandard ? "Standard" : editionName(group, release, releases),
+      date: earliestDate ?? release.releaseDate,
       trackCount: release.tracks.length,
       order,
+      layout: layoutSignature(release),
       isStandard,
     };
   });
+  if (
+    currentLibraryRelease &&
+    listsEveryTrack(currentLibraryRelease) &&
+    !editionOf(editions, currentLibraryRelease)
+  ) {
+    editions.push({
+      id: currentLibraryRelease.id,
+      name: editionName(group, currentLibraryRelease),
+      date: currentLibraryRelease.releaseDate,
+      trackCount: currentLibraryRelease.tracks.length,
+      order: editionOrder(currentLibraryRelease),
+      layout: layoutSignature(currentLibraryRelease),
+      isStandard: false,
+    });
+  }
   return editions.sort(
     (left, right) =>
       Number(right.isStandard) - Number(left.isStandard) ||
@@ -247,16 +291,37 @@ export function editionOf(
   editions: ReturnType<typeof albumEditions>,
   release: NormalizedRelease | null | undefined,
 ) {
-  const order = release && runningOrder(release);
-  return editions.find((edition) => edition.order === order) || null;
+  if (!release) return null;
+  const exact = editions.find((edition) => edition.id === release.id);
+  if (exact) return exact;
+  const order = editionOrder(release);
+  const layout = layoutSignature(release);
+  return editions.find((edition) => edition.order === order && edition.layout === layout) || null;
 }
 
-function editionName(group: NormalizedAlbum, release: NormalizedRelease) {
+function cleanEditionLabel(value: string) {
+  const trimmed = value.replace(/^[\s.:/|–—([-]+|[\s)\]]+$/g, "").trim();
+  return /[\p{L}\p{N}]/u.test(trimmed) ? trimmed : "";
+}
+
+function releaseTitleLabel(group: NormalizedAlbum, release: NormalizedRelease) {
   const title = release.title.trim();
   const named = title.toLowerCase().startsWith(group.title.toLowerCase())
     ? title.slice(group.title.length)
     : title;
-  const name = named.replace(/^[\s:/([-]+|[\s)\]]+$/g, "") || release.disambiguation;
+  return cleanEditionLabel(named);
+}
+
+function editionName(
+  group: NormalizedAlbum,
+  release: NormalizedRelease,
+  pressings: NormalizedRelease[] = [release],
+) {
+  const name =
+    releaseTitleLabel(group, release) ||
+    pressings.map((entry) => releaseTitleLabel(group, entry)).find(Boolean) ||
+    cleanEditionLabel(release.disambiguation) ||
+    pressings.map((entry) => cleanEditionLabel(entry.disambiguation)).find(Boolean);
   return name ? name[0]!.toUpperCase() + name.slice(1) : "Alternate edition";
 }
 

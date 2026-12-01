@@ -26,6 +26,9 @@ const connectBody = v.object({
   username: v.string(),
   secret: v.optional(v.string()),
 });
+const disconnectQuery = v.object({
+  deletePlays: v.optional(v.string()),
+});
 
 const queueSync = (userId: number, provider: string) =>
   enqueueSystemTask({ kind: "history-server-sync", userId, provider });
@@ -108,8 +111,11 @@ export default new Hono<AppEnv>()
     requireAuth,
     requireUserAccount,
     validate("param", providerParam),
+    validate("query", disconnectQuery),
     async (c) => {
-      await disconnectHistoryServer(c.var.user.id, c.req.valid("param").provider);
+      await disconnectHistoryServer(c.var.user.id, c.req.valid("param").provider, {
+        deletePlays: c.req.valid("query").deletePlays === "true",
+      });
       return c.body(null, 204);
     },
   );

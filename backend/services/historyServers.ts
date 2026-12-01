@@ -477,7 +477,7 @@ async function saveConnection(userId: number, provider: HistoryServerProvider, i
       current?.url === input.url &&
       current.username === input.username &&
       current.account_id === accountId;
-    const removedPlays = current && !sameAccount ? removeConnection(userId, provider) : 0;
+    const removedPlays = current && !sameAccount ? removeConnection(userId, provider, true) : 0;
     upsertServer.run(
       userId,
       provider,
@@ -493,18 +493,26 @@ async function saveConnection(userId: number, provider: HistoryServerProvider, i
   return publicStatus(selectServer.get(userId, provider)!);
 }
 
-const removeConnection = db.transaction((userId: number, provider: HistoryServerProvider) => {
-  const { changes } = deleteImportedPlays.run(userId, provider);
-  deleteServer.run(userId, provider);
-  return changes;
-});
+const removeConnection = db.transaction(
+  (userId: number, provider: HistoryServerProvider, deletePlays: boolean) => {
+    const changes = deletePlays ? deleteImportedPlays.run(userId, provider).changes : 0;
+    deleteServer.run(userId, provider);
+    return changes;
+  },
+);
 
 async function refreshDiscovery(userId: number) {
   requestUserDiscoveryRefresh(userId, { reason: "listening_history" });
 }
 
-export async function disconnectHistoryServer(userId: number, provider: HistoryServerProvider) {
-  if (removeConnection(userId, provider) > 0) await refreshDiscovery(userId);
+export async function disconnectHistoryServer(
+  userId: number,
+  provider: HistoryServerProvider,
+  options?: { deletePlays?: boolean },
+) {
+  if (removeConnection(userId, provider, options?.deletePlays ?? false) > 0) {
+    await refreshDiscovery(userId);
+  }
 }
 
 export async function syncHistoryServer(userId: number, provider: HistoryServerProvider) {

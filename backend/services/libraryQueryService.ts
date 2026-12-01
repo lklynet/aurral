@@ -51,5 +51,6 @@ export {
 export {
   getAlbumStats,
   getLibraryPage,
+  getLibraryTrackQueueIds,
   type LibraryFavorites,
 } from "./libraryQuery/libraryPage.ts";

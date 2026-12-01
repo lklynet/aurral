@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { parseResponse, type InferResponseType } from "hono/client";
+import { ConfirmModal } from "../../../../components/ConfirmModal";
 import { useAuth } from "../../../../contexts/AuthContext";
 import { useToast } from "../../../../contexts/ToastContext";
 import { queryKeys } from "../../../../queryClient.ts";
@@ -150,7 +151,11 @@ export function HistoryServerDetail({ provider }: { provider: LoginHistoryServer
   });
   const importFavorites = provider === "navidrome" ? () => favorites.mutate() : undefined;
   const disconnect = useMutation({
-    mutationFn: () => historyServersClient[":provider"].$delete({ param }),
+    mutationFn: (deletePlays: boolean) =>
+      historyServersClient[":provider"].$delete({
+        param,
+        query: deletePlays ? { deletePlays: "true" } : {},
+      }),
     onSuccess: async () => {
       setDraft({ secret: "" });
       await refresh();
@@ -214,9 +219,10 @@ export function HistoryServerDetail({ provider }: { provider: LoginHistoryServer
               {server ? (
                 <HistoryServerActions
                   busy={busy}
+                  disconnecting={disconnect.isPending}
                   onSync={() => sync.mutate()}
                   onImportFavorites={importFavorites}
-                  onDisconnect={() => disconnect.mutate()}
+                  onDisconnect={(deletePlays) => disconnect.mutate(deletePlays)}
                   label={fields.label}
                 />
               ) : null}
@@ -226,9 +232,10 @@ export function HistoryServerDetail({ provider }: { provider: LoginHistoryServer
           <SettingsActions>
             <HistoryServerActions
               busy={busy}
+              disconnecting={disconnect.isPending}
               onSync={() => sync.mutate()}
               onImportFavorites={importFavorites}
-              onDisconnect={() => disconnect.mutate()}
+              onDisconnect={(deletePlays) => disconnect.mutate(deletePlays)}
               label={fields.label}
             />
           </SettingsActions>
@@ -242,17 +249,22 @@ export function HistoryServerDetail({ provider }: { provider: LoginHistoryServer
 
 export function HistoryServerActions({
   busy,
+  disconnecting,
   label,
   onSync,
   onImportFavorites,
   onDisconnect,
 }: {
   busy: boolean;
+  disconnecting: boolean;
   label: string;
   onSync: () => void;
   onImportFavorites?: () => void;
-  onDisconnect: () => void;
+  onDisconnect: (deletePlays: boolean) => void;
 }) {
+  const [confirmOpen, setConfirmOpen] = useState(false);
+  const [deletePlays, setDeletePlays] = useState(false);
+
   return (
     <>
       <button type="button" className="btn btn-ghost btn-sm" disabled={busy} onClick={onSync}>
@@ -273,14 +285,45 @@ export function HistoryServerActions({
         className="btn btn-ghost btn-sm"
         disabled={busy}
         onClick={() => {
-          const kept = onImportFavorites ? " Favorites stay." : "";
-          if (window.confirm(`Disconnect ${label}? Aurral removes the plays it imported.${kept}`)) {
-            onDisconnect();
-          }
+          setDeletePlays(false);
+          setConfirmOpen(true);
         }}
       >
         Disconnect
       </button>
+      <ConfirmModal
+        open={confirmOpen}
+        title={`Disconnect ${label}`}
+        body={
+          deletePlays
+            ? `Aurral stops importing plays from ${label} and removes the plays it imported.${onImportFavorites ? " Favorites stay." : ""}`
+            : `Aurral stops importing plays from ${label}. Your imported plays stay in your history.`
+        }
+        confirmLabel="Disconnect"
+        busyLabel="Disconnecting..."
+        tone={deletePlays ? "danger" : "primary"}
+        busy={disconnecting}
+        onCancel={() => setConfirmOpen(false)}
+        onConfirm={() => onDisconnect(deletePlays)}
+      >
+        <div>
+          <label className="artist-checkbox-label">
+            <input
+              type="checkbox"
+              checked={deletePlays}
+              onChange={(event) => setDeletePlays(event.target.checked)}
+              disabled={disconnecting}
+              className="artist-checkbox"
+            />
+            <div>
+              <span className="artist-card-title">Delete imported plays</span>
+              <p className="artist-modal__subcopy">
+                Remove plays imported from {label}.{onImportFavorites ? " Favorites stay." : ""}
+              </p>
+            </div>
+          </label>
+        </div>
+      </ConfirmModal>
     </>
   );
 }

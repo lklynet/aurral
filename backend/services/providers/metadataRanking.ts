@@ -1,4 +1,5 @@
 import type { NormalizedRelease, NormalizedTrack } from "./metadataMappers.ts";
+import { isUnknownTitle } from "../trackMatching/titleText.ts";
 
 type Track = Partial<NormalizedTrack> & {
   discNumber?: unknown;
@@ -265,6 +266,15 @@ export function runningOrder(release: { tracks?: Track[] } | null | undefined) {
     .join("\n");
 }
 
+export function editionOrder(release: { tracks?: Track[] } | null | undefined) {
+  return tracksInOrder(release)
+    .map((track) => {
+      const recording = lowerId(track.recordingId || track.recordingMbid);
+      return recording ? `rec:${recording}` : `title:${getNormalizedText(track.title)}`;
+    })
+    .join("\n");
+}
+
 export function median(values: number[]) {
   const sorted = values.filter((value) => Number(value) > 0).sort((left, right) => left - right);
   if (sorted.length === 0) return null;
@@ -316,11 +326,11 @@ export function pressingLengths(
     )
     .map(tracksInOrder);
   return tracksInOrder(release).map((track, index) => {
-    const recordings = recordingIds(track, aliases);
+    const recordings = new Set(recordingIds(track, aliases));
     return pressings
       .flatMap((tracks) => tracks[index] ?? [])
       .filter((entry) =>
-        recordingIds(entry, aliases).some((recording) => recordings.includes(recording)),
+        recordingIds(entry, aliases).some((recording) => recordings.has(recording)),
       )
       .map((entry) => Number(entry.durationMs))
       .filter((length) => length > 0);
@@ -402,15 +412,44 @@ export function selectAlbumRelease(
   return chooseTracklist(longer, Math.max(...longer.map((release) => release.tracks.length)));
 }
 
+function unreadableTitleCount(release: NormalizedRelease) {
+  return release.tracks.filter(
+    (track) => isUnknownTitle(track.title) || !getNormalizedText(track.title),
+  ).length;
+}
+
+function discCount(release: NormalizedRelease) {
+  return new Set(release.tracks.map((track) => track.mediumNumber || 1)).size;
+}
+
+function formatRank(release: NormalizedRelease) {
+  const formats = release.media.map((medium) => medium.format.trim().toLowerCase()).filter(Boolean);
+  if (formats.length === 0) return 2;
+  if (formats.every((format) => format === "digital media")) return 0;
+  if (formats.every((format) => /\bcd\b|compact disc|sacd|hdcd|shm-cd|blu-spec cd/.test(format))) {
+    return 1;
+  }
+  return 3;
+}
+
+export function compareReleaseQuality(left: NormalizedRelease, right: NormalizedRelease) {
+  return (
+    unreadableTitleCount(left) - unreadableTitleCount(right) ||
+    discCount(left) - discCount(right) ||
+    formatRank(left) - formatRank(right) ||
+    Number(Boolean(left.disambiguation)) - Number(Boolean(right.disambiguation))
+  );
+}
+
 function chooseTracklist(pool: NormalizedRelease[], trackCount: number) {
   const sameCount = pool.filter((release) => release.tracks.length === trackCount);
-  const orders = new Map(sameCount.map((release) => [release, runningOrder(release)] as const));
+  const orders = new Map(sameCount.map((release) => [release, editionOrder(release)] as const));
   const orderCounts = tally(sameCount, (release) => orders.get(release));
-  const discs = (release: NormalizedRelease) =>
-    new Set(release.tracks.map((track) => track.mediumNumber || 1)).size;
   const chosen = sameCount.reduce((best, release) => {
     const commoner = orderCounts.get(orders.get(release))! - orderCounts.get(orders.get(best))!;
-    return commoner > 0 || (commoner === 0 && discs(release) < discs(best)) ? release : best;
+    return commoner > 0 || (commoner === 0 && compareReleaseQuality(release, best) < 0)
+      ? release
+      : best;
   });
   return withPressingDurations(sameCount, chosen);
 }

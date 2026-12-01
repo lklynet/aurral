@@ -7522,11 +7522,16 @@ textarea:disabled {
 }
 
 @media (hover: hover) and (pointer: fine) {
-  .native-library-icon-button:hover {
+  .native-library-icon-button:hover:not(:disabled) {
     border-color: var(--aurral-border);
     background: var(--aurral-surface-selected);
     color: var(--aurral-text);
   }
+}
+
+.native-library-icon-button:disabled {
+  cursor: default;
+  opacity: 0.35;
 }
 
 .native-library-icon-button svg {

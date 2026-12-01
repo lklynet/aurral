@@ -160,7 +160,7 @@ test("cover previews load from an image tag that can only carry the session toke
     ownerUserId: user.id,
   });
   const server = await createMockHttpServer(getRequestListener(app.fetch));
-  const query = new URLSearchParams({ title: playlist.name, style: "simple", template: "a3" });
+  const query = new URLSearchParams({ title: playlist.name, style: "simple", color: "3" });
   const preview = (token?: string) => {
     const params = new URLSearchParams(query);
     if (token) params.set("token", token);

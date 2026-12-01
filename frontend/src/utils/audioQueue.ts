@@ -5,6 +5,7 @@ import {
   resolveAuthenticatedApiAssetUrl,
 } from "./api/core.ts";
 import type { libraryRadioClient } from "./api/clients/libraryRadio.ts";
+import type { libraryTracksClient } from "./api/clients/libraryTracks.ts";
 import type { LibraryTrack } from "./libraryPageData.ts";
 import { shuffle } from "../../../lib/shuffle.ts";
 import type { buildStaticPlaylistTrackPayload } from "./staticPlaylists.ts";
@@ -16,11 +17,23 @@ export type RadioSeed = Omit<
   "exclude" | "limit"
 >;
 
+export type LibraryQueueFilter = Omit<
+  InferRequestType<typeof libraryTracksClient.tracks.queue.$post>["json"],
+  "exclude" | "limit" | "offset" | "shuffle"
+>;
+
+export type LibraryQueueSpec = LibraryQueueFilter & {
+  nextOffset?: number;
+  hasMore?: boolean;
+  partial?: boolean;
+};
+
 export type QueueSource = {
   type: string;
   id: string | number;
   label?: string;
   seed?: RadioSeed;
+  libraryQueue?: LibraryQueueSpec;
   href?: string;
 };
 
@@ -238,7 +251,14 @@ export function radioSeedFor(
 }
 
 const endStation = <T extends QueueSource | null | undefined>(source: T) =>
-  source?.seed ? { type: source.type, id: source.id, label: source.label } : source;
+  source?.seed || source?.libraryQueue
+    ? {
+        type: source.type,
+        id: source.id,
+        label: source.label,
+        ...(source.href !== undefined && { href: source.href }),
+      }
+    : source;
 
 export const isAutoplayEntry = (entry: Pick<QueueEntry, "queueSource">) =>
   entry.queueSource?.type === AUTOPLAY_SOURCE.type;
@@ -283,11 +303,20 @@ export type QueueAction =
   | { type: "PREVIOUS" }
   | {
       type: "INSERT_TRACKS";
-      tracks: QueueTrack[];
+      tracks: (QueueTrack & { queueSource?: QueueSource | null })[];
       position: "next" | "end";
       source?: QueueSource | null;
     }
-  | { type: "EXTEND_QUEUE"; tracks: QueueTrack[] }
+  | {
+      type: "EXTEND_QUEUE";
+      tracks: (QueueTrack & { queueSource?: QueueSource | null })[];
+      source?: QueueSource | null;
+    }
+  | {
+      type: "REPLACE_LIBRARY_UPCOMING";
+      tracks: (QueueTrack & { queueSource?: QueueSource | null })[];
+      source?: QueueSource | null;
+    }
   | { type: "REMOVE_AUTOPLAY" }
   | { type: "REMOVE_ENTRY"; entryId: string }
   | { type: "REMOVE_MISSING"; entryId: string; autoplay: boolean }
@@ -298,6 +327,7 @@ export type QueueAction =
       queue: QueueEntry[];
       playbackOrder: number[];
       isShuffleEnabled: boolean;
+      source?: QueueSource | null;
     }
   | {
       type: "RESTORE_QUEUE";
@@ -552,10 +582,38 @@ export function queueReducer(state: QueueState, action: QueueAction): QueueState
       };
     }
     case "EXTEND_QUEUE": {
-      if (action.tracks.length === 0 || state.currentIndex < 0) return state;
-      const [entries, nextEntryId] = withEntryIds(state, action.tracks);
+      const tracks =
+        state.repeatMode === "off"
+          ? action.tracks
+          : action.tracks.filter((track) => !isAutoplayEntry(track));
+      if (tracks.length === 0 || state.currentIndex < 0) return state;
+      const [entries, nextEntryId] = withEntryIds(state, tracks);
       return {
         ...arrange(state, [...state.queue, ...entries], [...playbackEntries(state), ...entries]),
+        ...(action.source !== undefined && { source: action.source }),
+        nextEntryId,
+      };
+    }
+    case "REPLACE_LIBRARY_UPCOMING": {
+      if (state.currentIndex < 0 || !state.isShuffleEnabled) return state;
+      const current = entryAt(state, state.currentIndex);
+      if (!current) return state;
+      const incoming = action.tracks.filter((track) => String(track.id) !== String(current.id));
+      const trimmed = withoutUpcoming(
+        state,
+        (entry) =>
+          isAutoplayEntry(entry) ||
+          (entry.queueSource === undefined ? state.source : entry.queueSource)?.libraryQueue !=
+            null,
+      );
+      const [entries, nextEntryId] = withEntryIds(trimmed, incoming);
+      return {
+        ...arrange(
+          trimmed,
+          [...trimmed.queue, ...entries],
+          [...playbackEntries(trimmed), ...entries],
+        ),
+        source: action.source ?? trimmed.source,
         nextEntryId,
       };
     }
@@ -611,7 +669,7 @@ export function queueReducer(state: QueueState, action: QueueAction): QueueState
         ...cleared,
         source: endStation(cleared.source),
         queue: cleared.queue.map((entry) =>
-          entry.queueSource?.seed
+          entry.queueSource?.seed || entry.queueSource?.libraryQueue
             ? { ...entry, queueSource: endStation(entry.queueSource) }
             : entry,
         ),
@@ -619,12 +677,19 @@ export function queueReducer(state: QueueState, action: QueueAction): QueueState
     }
     case "RESTORE_ORDER": {
       const current = currentEntryId(state);
-      const { queue, playbackOrder, isShuffleEnabled } = action;
+      const { queue, playbackOrder, isShuffleEnabled, source } = action;
       const currentIndex = playbackOrder.findIndex(
         (queueIndex) => queue[queueIndex]?.entryId === current,
       );
       if (current == null || currentIndex < 0) return state;
-      return { ...state, queue, playbackOrder, isShuffleEnabled, currentIndex };
+      return {
+        ...state,
+        queue,
+        playbackOrder,
+        isShuffleEnabled,
+        currentIndex,
+        ...(source !== undefined && { source }),
+      };
     }
     case "RESTORE_QUEUE": {
       if (state.currentIndex >= 0 || !Array.isArray(action.queue) || action.queue.length === 0) {
@@ -656,7 +721,9 @@ export function queueReducer(state: QueueState, action: QueueAction): QueueState
       return shuffleFrom(withoutUpcoming(state, isAutoplayEntry), action.enabled);
     }
     case "TOGGLE_REPEAT": {
-      return { ...state, repeatMode: NEXT_REPEAT_MODE[state.repeatMode] };
+      const repeatMode = NEXT_REPEAT_MODE[state.repeatMode];
+      const next = repeatMode === "off" ? state : withoutUpcoming(state, isAutoplayEntry);
+      return { ...next, repeatMode };
     }
     case "CLEAR_QUEUE":
       return {
