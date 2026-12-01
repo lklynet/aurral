@@ -232,6 +232,86 @@ test("a playlist adds its tracks to the Library and deleting it keeps every file
   await assertStillInLibrary(fetchedFile);
 });
 
+test("deleting a playlist with dropFiles removes only unshared files it downloaded", async () => {
+  const reused = { artistName: "Reuse Band", albumName: "Reuse Record", trackName: "Already Here" };
+  const fetched = { artistName: "Fresh Band", albumName: "Fresh Record", trackName: "Only Here" };
+  const shared = { artistName: "Fresh Band", albumName: "Fresh Record", trackName: "In Two" };
+  const libraryFile = await addLibraryFile(reused);
+  const { playlist, jobFor } = await createPlaylist([reused, fetched, shared]);
+  const fetchedJob = jobFor(fetched);
+  const fetchedFile = await finishDownload(fetchedJob);
+  const sharedFile = await finishDownload(jobFor(shared));
+  await createPlaylist([shared], { name: "Keep Me" });
+
+  await operations.processPlaylistOperation({
+    kind: "static-playlist-delete",
+    playlistId: playlist.id,
+    dropFiles: true,
+  });
+
+  assert.equal(config.flowPlaylistConfig.getStaticPlaylist(playlist.id), null);
+  await assert.rejects(fs.access(fetchedFile));
+  assert.equal(downloadTracker.getJob(fetchedJob.id), null);
+  await assertStillInLibrary(libraryFile);
+  await assertStillInLibrary(sharedFile);
+});
+
+test("DELETE static-playlists/:id with deleteTracks=true requires deleteTrack or deleteAlbum permission", async () => {
+  const viewer = requireFixture(
+    userOps.createUser("viewer-del", "hash", "user", {
+      accessPlaylists: true,
+      deleteTrack: false,
+      deleteAlbum: false,
+    }),
+  );
+  const deleter = requireFixture(
+    userOps.createUser("deleter-del", "hash", "user", {
+      accessPlaylists: true,
+      deleteTrack: true,
+      deleteAlbum: false,
+    }),
+  );
+  const viewerPlaylist = config.flowPlaylistConfig.createStaticPlaylist({
+    id: "viewer-delete-test",
+    name: "Viewer Playlist",
+    ownerUserId: viewer.id,
+    tracks: [],
+  });
+  const deleterPlaylist = config.flowPlaylistConfig.createStaticPlaylist({
+    id: "deleter-delete-test",
+    name: "Deleter Playlist",
+    ownerUserId: deleter.id,
+    tracks: [],
+  });
+  const enqueue = vi
+    .spyOn(playlistOperationQueue, "enqueuePayload")
+    .mockResolvedValue({ queued: true, operationId: 1 });
+
+  const denied = await signedInAs(viewer)
+    .route("/", api)
+    .request(`/playlists/static-playlists/${viewerPlaylist.id}?deleteTracks=true`, {
+      method: "DELETE",
+    });
+  assert.equal(denied.status, 403);
+  assert.equal(enqueue.mock.calls.length, 0);
+
+  const keepDefault = await signedInAs(viewer)
+    .route("/", api)
+    .request(`/playlists/static-playlists/${viewerPlaylist.id}`, {
+      method: "DELETE",
+    });
+  assert.equal(keepDefault.status, 200);
+  assert.equal(requireFixture(enqueue.mock.calls.at(-1))[0].dropFiles, false);
+
+  const allowed = await signedInAs(deleter)
+    .route("/", api)
+    .request(`/playlists/static-playlists/${deleterPlaylist.id}?deleteTracks=true`, {
+      method: "DELETE",
+    });
+  assert.equal(allowed.status, 200);
+  assert.equal(requireFixture(enqueue.mock.calls.at(-1))[0].dropFiles, true);
+});
+
 test("a playlist that skips downloads reuses Library files and saves the rest", async () => {
   const reused = { artistName: "Reuse Band", albumName: "Only Local", trackName: "On Disk" };
   const missing = { artistName: "Fresh Band", albumName: "Not Here", trackName: "Elsewhere" };

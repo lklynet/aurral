@@ -865,7 +865,7 @@ async function researchLibraryTrack({ trackId, albumId }: OperationPayload = {})
   };
 }
 
-async function deleteStaticPlaylist({ playlistId }: OperationPayload = {}) {
+async function deleteStaticPlaylist({ playlistId, dropFiles }: OperationPayload = {}) {
   const safePlaylistId = String(playlistId || "").trim();
   const playlist = flowPlaylistConfig.getStaticPlaylist(safePlaylistId);
   if (!playlist) return false;
@@ -875,7 +875,7 @@ async function deleteStaticPlaylist({ playlistId }: OperationPayload = {}) {
     flowPlaylistConfig.deleteStaticPlaylist(safePlaylistId),
   );
   if (deleted) {
-    await releaseLibraryJobs(safePlaylistId, jobIds);
+    await releaseLibraryJobs(safePlaylistId, jobIds, { dropFiles: dropFiles === true });
     const { unpublishDeletedPlaylist } = await import("../publicPlaylists.ts");
     await unpublishDeletedPlaylist(safePlaylistId);
   }
