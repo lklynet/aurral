@@ -461,6 +461,7 @@ export function AudioQueueProvider({ children }: { children: ReactNode }) {
       const librarySpec = before.source?.libraryQueue;
 
       refillRef.current = null;
+      libraryRequestRef.current += 1;
       dispatch({ type: "SET_SHUFFLE", enabled });
 
       if (!enabled || !current || current.isPreview || !librarySpec?.partial) return;
