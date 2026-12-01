@@ -3,6 +3,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import type { LocalServerState } from "../../lib/desktop.ts";
+import { isRecord } from "../../lib/isRecord.ts";
 
 export type ServerLayout = {
   root: string;
@@ -44,19 +45,26 @@ const openLog = (file: string) => {
   return fs.createWriteStream(file, { flags: size > MAX_LOG_BYTES ? "w" : "a" });
 };
 
-const waitUntilReady = async (port: number, child: ChildProcess) => {
-  const deadline = Date.now() + READY_TIMEOUT_MS;
-  while (Date.now() < deadline && child.exitCode === null && child.signalCode === null) {
-    const ok = await fetch(`http://127.0.0.1:${port}/api/health/live`, {
-      signal: AbortSignal.timeout(1_000),
-    })
-      .then((response) => response.ok)
-      .catch(() => false);
-    if (ok) return true;
-    await new Promise((resolve) => setTimeout(resolve, 100));
-  }
-  return false;
-};
+const waitUntilReady = (child: ChildProcess) =>
+  new Promise<boolean>((resolve) => {
+    if (child.exitCode !== null || child.signalCode !== null) {
+      resolve(false);
+      return;
+    }
+    const finish = (ready: boolean) => {
+      clearTimeout(timer);
+      child.off("message", onMessage);
+      child.off("exit", onExit);
+      resolve(ready);
+    };
+    const onMessage = (message: unknown) => {
+      if (isRecord(message) && message.type === "aurral:ready") finish(true);
+    };
+    const onExit = () => finish(false);
+    const timer = setTimeout(() => finish(false), READY_TIMEOUT_MS);
+    child.on("message", onMessage);
+    child.once("exit", onExit);
+  });
 
 export function createLocalServer(options: Options) {
   let state: LocalServerState = { status: "off" };
@@ -64,13 +72,15 @@ export function createLocalServer(options: Options) {
   let shareOnNetwork = false;
   let stopping: Promise<void> | null = null;
   let restartTimer: NodeJS.Timeout | null = null;
+  let generation = 0;
 
   const setState = (next: LocalServerState) => {
     state = next;
     options.onChange(next);
   };
 
-  const launch = async (attempt: number): Promise<void> => {
+  const launch = async (attempt: number, gen: number): Promise<void> => {
+    if (gen !== generation) return;
     const { layout } = options;
     const log = openLog(options.logFile);
     let tail = "";
@@ -111,8 +121,11 @@ export function createLocalServer(options: Options) {
         if (server.pid === undefined) resolve(false);
       });
     });
-    const ready = await Promise.race([waitUntilReady(options.port, server), exited]);
-    if (child !== server || stopping) return;
+    const ready = await Promise.race([waitUntilReady(server), exited]);
+    if (gen !== generation || child !== server || stopping) {
+      if (server.exitCode === null && server.signalCode === null) server.kill();
+      return;
+    }
 
     if (ready) {
       setState({
@@ -120,10 +133,10 @@ export function createLocalServer(options: Options) {
         networkAddress: shareOnNetwork ? networkAddress(options.port) : null,
       });
       server.once("exit", () => {
-        if (child !== server || stopping) return;
+        if (gen !== generation || child !== server || stopping) return;
         child = null;
         setState({ status: "starting" });
-        scheduleRestart(0);
+        scheduleRestart(0, gen);
       });
       return;
     }
@@ -136,18 +149,18 @@ export function createLocalServer(options: Options) {
     if (attempt + 1 >= STARTUP_ATTEMPTS) {
       return setState({ status: "failed", reason: "crashed", detail: tail.trim() });
     }
-    scheduleRestart(attempt + 1);
+    scheduleRestart(attempt + 1, gen);
   };
 
-  const scheduleRestart = (attempt: number) => {
+  const scheduleRestart = (attempt: number, gen: number) => {
     const delay = Math.min(500 * 2 ** attempt, MAX_RESTART_DELAY_MS);
     restartTimer = setTimeout(() => {
       restartTimer = null;
-      void launch(attempt);
+      void launch(attempt, gen);
     }, delay);
   };
 
-  const stop = () => {
+  const stopProcess = () => {
     if (stopping) return stopping;
     if (restartTimer) clearTimeout(restartTimer);
     restartTimer = null;
@@ -173,20 +186,28 @@ export function createLocalServer(options: Options) {
     return pending;
   };
 
+  const stop = () => {
+    generation += 1;
+    return stopProcess();
+  };
+
   return {
     state: () => state,
     start: (share: boolean) => {
       if (state.status === "running" || state.status === "starting") return state;
+      const gen = ++generation;
       shareOnNetwork = share;
       setState({ status: "starting" });
-      void launch(0);
+      void launch(0, gen);
       return state;
     },
     restart: async (share: boolean) => {
-      await stop();
+      const gen = ++generation;
       shareOnNetwork = share;
+      await stopProcess();
+      if (gen !== generation) return;
       setState({ status: "starting" });
-      void launch(0);
+      void launch(0, gen);
     },
     stop,
   };

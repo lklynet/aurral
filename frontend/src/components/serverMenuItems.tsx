@@ -55,7 +55,7 @@ function ServerRow({
             event.stopPropagation();
             forgetServer(server.address);
             if (server.token)
-              void authClientFor(server)
+              void authClientFor({ ...server, address: server.connectUrl ?? server.address })
                 .logout.$post()
                 .catch(() => {});
             setRemoved(true);

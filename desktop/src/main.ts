@@ -113,8 +113,11 @@ const openExternal = (url: string) => {
 
 const probe = async (address: string, timeoutMs?: number): Promise<ServerProbe | null> => {
   if (!URL.canParse(address)) return null;
-  const url = new URL("/api/health/bootstrap", address);
+  const url = new URL(address);
   if (url.protocol !== "http:" && url.protocol !== "https:") return null;
+  url.pathname = `${url.pathname.replace(/\/+$/, "")}/api/health/bootstrap`;
+  url.search = "";
+  url.hash = "";
   const ms =
     typeof timeoutMs === "number" && Number.isFinite(timeoutMs)
       ? Math.min(Math.max(timeoutMs, 200), PROBE_TIMEOUT_MS)

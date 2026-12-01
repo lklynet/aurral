@@ -116,9 +116,11 @@ export const setActiveServerAddress = (nextAddress: string) => {
   const { servers } = readServers();
   writeServers({
     active: nextAddress,
-    servers: servers.map((server) =>
-      server.address === previousAddress ? { ...server, address: nextAddress } : server,
-    ),
+    servers: servers
+      .filter((server) => server.address !== nextAddress || server.address === previousAddress)
+      .map((server) =>
+        server.address === previousAddress ? { ...server, address: nextAddress } : server,
+      ),
   });
 };
 

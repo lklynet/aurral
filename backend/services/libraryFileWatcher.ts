@@ -2,6 +2,7 @@ import fs from "node:fs";
 import path from "node:path";
 
 import { asAppError } from "../../lib/errors.ts";
+import { dbOps } from "../db/helpers/index.ts";
 import { getStoredDownloadFolderPath, resolveEnvDownloadFolder } from "./downloadFolderConfig.ts";
 import { resolveDownloadRoot } from "./downloadPaths.ts";
 import { isLibraryScanExcludedDirectory } from "./libraryFileScanner.ts";
@@ -201,7 +202,9 @@ export function createLibraryFileWatcher({
 export function resolveLibraryWatchRoots() {
   const downloadRoot = resolveDownloadRoot();
   const configured = Boolean(getStoredDownloadFolderPath() || resolveEnvDownloadFolder());
-  const roots = configured || fs.existsSync(downloadRoot) ? [downloadRoot] : [];
+  const includeDownloadRoot =
+    configured || dbOps.getSettings().onboardingComplete || fs.existsSync(downloadRoot);
+  const roots = includeDownloadRoot ? [downloadRoot] : [];
   return [...roots, ...readOnlyFolderPaths()].filter(Boolean);
 }
 

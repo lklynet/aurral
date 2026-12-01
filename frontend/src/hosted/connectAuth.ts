@@ -294,11 +294,16 @@ function parseSessionResponse(body: unknown): { sessionToken: string; username: 
   return { sessionToken: body.token, username: user.username };
 }
 
-export async function exchangeServerSession(
+async function requestConnectAssertion(
   clientToken: string,
-  server: Pick<ConnectDiscoveredServer, "instanceId" | "connectUrl">,
-  options: { preferredAddress?: string | null } = {},
-): Promise<ConnectExchangeResult> {
+  instanceId: string,
+): Promise<
+  | { ok: true; token: string }
+  | {
+      ok: false;
+      reason: "unauthorized" | "subscription_required" | "account_not_linked" | "failed";
+    }
+> {
   const assertionRes = await fetch(`${HUB_ORIGIN}/v1/connect/assertions`, {
     method: "POST",
     credentials: "omit",
@@ -306,7 +311,7 @@ export async function exchangeServerSession(
       Authorization: `Bearer ${clientToken}`,
       "Content-Type": "application/json",
     },
-    body: JSON.stringify({ instanceId: server.instanceId }),
+    body: JSON.stringify({ instanceId }),
     signal: AbortSignal.timeout(15_000),
   }).catch(() => null);
 
@@ -326,17 +331,29 @@ export async function exchangeServerSession(
   if (!isRecord(assertionBody) || typeof assertionBody.token !== "string") {
     return { ok: false, reason: "failed" };
   }
+  return { ok: true, token: assertionBody.token };
+}
+
+export async function exchangeServerSession(
+  clientToken: string,
+  server: Pick<ConnectDiscoveredServer, "instanceId" | "connectUrl">,
+  options: { preferredAddress?: string | null } = {},
+): Promise<ConnectExchangeResult> {
+  let assertion = await requestConnectAssertion(clientToken, server.instanceId);
+  if (!assertion.ok) return assertion;
 
   const preferred = options.preferredAddress?.trim() || null;
   if (preferred && preferred !== server.connectUrl) {
-    const lanRes = await postAssertionExchange(preferred, assertionBody.token, 5_000);
+    const lanRes = await postAssertionExchange(preferred, assertion.token, 5_000);
     if (lanRes?.ok) {
       const parsed = parseSessionResponse(await lanRes.json().catch(() => null));
       if (parsed) return { ok: true, address: preferred, ...parsed };
     }
+    assertion = await requestConnectAssertion(clientToken, server.instanceId);
+    if (!assertion.ok) return assertion;
   }
 
-  const exchangeRes = await postAssertionExchange(server.connectUrl, assertionBody.token, 15_000);
+  const exchangeRes = await postAssertionExchange(server.connectUrl, assertion.token, 15_000);
 
   if (!exchangeRes) return { ok: false, reason: "offline" };
   if (exchangeRes.status === 503) return { ok: false, reason: "offline" };

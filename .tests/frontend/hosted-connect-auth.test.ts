@@ -252,18 +252,23 @@ test("exchangeServerSession prefers a verified LAN address and falls back to con
   );
 
   seen.length = 0;
-  globalThis.fetch = async (input) => {
+  let assertionCount = 0;
+  let relayAssertion = "";
+  globalThis.fetch = async (input, init) => {
     const url = String(input);
     seen.push(url);
     if (url.endsWith("/v1/connect/assertions")) {
+      assertionCount += 1;
       return new Response(
-        JSON.stringify({ token: "assertion-jwt", expiresAt: Date.now() + 60_000 }),
+        JSON.stringify({ token: `assertion-${assertionCount}`, expiresAt: Date.now() + 60_000 }),
         { status: 200, headers: { "content-type": "application/json" } },
       );
     }
     if (url.startsWith(lan)) {
       return new Response(JSON.stringify({ error: "invalid_assertion" }), { status: 401 });
     }
+    const body: unknown = JSON.parse(String(init?.body ?? "{}"));
+    if (isRecord(body) && typeof body.assertion === "string") relayAssertion = body.assertion;
     return new Response(
       JSON.stringify({ token: "relay-session", user: { id: 1, username: "lee", role: "admin" } }),
       { status: 200, headers: { "content-type": "application/json" } },
@@ -278,6 +283,8 @@ test("exchangeServerSession prefers a verified LAN address and falls back to con
   });
   assert.ok(seen.some((url) => url.startsWith(lan)));
   assert.ok(seen.some((url) => url.startsWith(server.connectUrl)));
+  assert.equal(assertionCount, 2);
+  assert.equal(relayAssertion, "assertion-2");
 });
 
 test("LAN preference requires a matching connectInstanceId and switches between LAN and Connect", async () => {

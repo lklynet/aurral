@@ -111,6 +111,7 @@ try {
 }
 
 httpServer.listen({ port: Number(PORT), host: process.env.AURRAL_HOST || undefined }, async () => {
+  process.send?.({ type: "aurral:ready" });
   logger.info("system", `Server running on port ${PORT}`);
   warnAboutConfigDeprecations();
   syncSchedules();

@@ -11,12 +11,12 @@ import type { Feed, Updater } from "./updates.ts";
 const execFileAsync = promisify(execFile);
 
 export const MAC_SWAP_SCRIPT = `
-pid="$1"
-target="$2"
-staged="$3"
-stage_dir="$4"
-backup="$5"
-launcher="$6"
+pid="$AURRAL_SWAP_PID"
+target="$AURRAL_SWAP_TARGET"
+staged="$AURRAL_SWAP_STAGED"
+stage_dir="$AURRAL_SWAP_STAGE_DIR"
+backup="$AURRAL_SWAP_BACKUP"
+launcher="$AURRAL_SWAP_LAUNCHER"
 i=0
 while kill -0 "$pid" 2>/dev/null && [ "$i" -lt 150 ]; do
   sleep 0.2
@@ -187,8 +187,12 @@ export function createMacSelfReplaceUpdater({
       base.setFeedURL(next);
     },
     async checkForUpdates() {
+      const checkedFeed = feed;
       const result = await base.checkForUpdates();
-      pending = result?.isUpdateAvailable && feed ? { feed, updateInfo: result.updateInfo } : null;
+      pending =
+        result?.isUpdateAvailable && checkedFeed && checkedFeed === feed
+          ? { feed: checkedFeed, updateInfo: result.updateInfo }
+          : null;
       return result;
     },
     async downloadUpdate() {
@@ -247,21 +251,19 @@ export function createMacSelfReplaceUpdater({
       }
       const backupPath = `${appPath}.aurral-old-${pid}`;
       try {
-        const helper = spawn(
-          "/bin/sh",
-          [
-            "-c",
-            MAC_SWAP_SCRIPT,
-            "aurral-updater",
-            String(pid),
-            appPath,
-            staged.appPath,
-            staged.stageDir,
-            backupPath,
-            launcher,
-          ],
-          { detached: true, stdio: "ignore" },
-        );
+        const helper = spawn("/bin/sh", ["-c", MAC_SWAP_SCRIPT], {
+          detached: true,
+          stdio: "ignore",
+          env: {
+            ...process.env,
+            AURRAL_SWAP_PID: String(pid),
+            AURRAL_SWAP_TARGET: appPath,
+            AURRAL_SWAP_STAGED: staged.appPath,
+            AURRAL_SWAP_STAGE_DIR: staged.stageDir,
+            AURRAL_SWAP_BACKUP: backupPath,
+            AURRAL_SWAP_LAUNCHER: launcher,
+          },
+        });
         helper.unref();
         staged = null;
         exitApp();

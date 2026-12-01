@@ -289,6 +289,14 @@ function CustomServerForm({
 }) {
   const [address, setAddress] = useState(initialAddress);
   const [checking, setChecking] = useState(false);
+  const attempt = useRef(0);
+
+  useEffect(
+    () => () => {
+      attempt.current += 1;
+    },
+    [],
+  );
 
   const submit = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
@@ -297,9 +305,11 @@ function CustomServerForm({
       onError(desktop ? "Enter your server's address." : "Enter your server's HTTPS address.");
       return;
     }
+    const current = ++attempt.current;
     onError(null);
     setChecking(true);
     const server = await checkServer(normalized).catch(() => null);
+    if (current !== attempt.current) return;
     setChecking(false);
     if (!server) {
       onError(`Couldn't reach ${hostOf(normalized)}.`);

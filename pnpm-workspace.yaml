@@ -11,6 +11,7 @@ engineStrict: true
 
 overrides:
   workbox-build>glob: ^14.0.2
+  tar: ^8.0.4
 
 allowBuilds:
   bcrypt: true
