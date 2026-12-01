@@ -1094,6 +1094,7 @@ export function AudioQueueProvider({ children }: { children: ReactNode }) {
             ...librarySource,
             libraryQueue: shuffle
               ? {
+                  source: librarySpec.source,
                   query: librarySpec.query,
                   genre: librarySpec.genre,
                   status: librarySpec.status,
