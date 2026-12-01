@@ -33,7 +33,14 @@ import type {
   ReleaseManifestTrack as BuiltReleaseManifestTrack,
 } from "../releaseManifest.ts";
 
-const IDENTITY_BLOCKERS = new Set(["title", "recording-mbid", "artist", "duration", "position"]);
+const IDENTITY_BLOCKERS = new Set([
+  "title",
+  "recording-mbid",
+  "isrc-recording-mbid",
+  "artist",
+  "duration",
+  "position",
+]);
 const PLACEHOLDER_TITLE = /^(?:audio\s*)?track\s*\d{1,3}$/u;
 
 type ReleaseManifestTrack = Pick<
@@ -107,10 +114,6 @@ type JudgeContext = {
   fileTitles: TitleFacts[];
   labels: Map<string, string[][] | null>;
 };
-
-// Blockers an ISRC cannot be vetoed by: the file's place and its artist
-// credit. Title and length still can.
-const ISRC_RELAXED_BLOCKERS = new Set(["position", "artist"]);
 
 const names = (value: NameList) =>
   (Array.isArray(value) ? value : [value]).map((name) => String(name || "").trim()).filter(Boolean);
@@ -335,9 +338,6 @@ function judgePair(
   const titled = readsAsTitle(entry.title, fileTitle);
   const recordingId = readRecordingMbid(file.recordingMbid);
   const sameRecording = Boolean(recordingId) && entry.recordingIds.includes(recordingId);
-  // A file whose ISRC the catalogue maps to this track's recording is this
-  // track, however its title reads. A file that names another track's place
-  // still cannot take it.
   const isrcRecordingId = readRecordingMbid(file.isrcRecordingMbid);
   const sameIsrc = Boolean(isrcRecordingId) && entry.recordingIds.includes(isrcRecordingId);
   const similarTitle =
@@ -356,8 +356,7 @@ function judgePair(
     labels,
   );
   const blockers = comparison.contradictions.filter(
-    (variant) =>
-      !RELEASE_MIX_VARIANTS.has(variant) && !(sameIsrc && ISRC_RELAXED_BLOCKERS.has(variant)),
+    (variant) => !RELEASE_MIX_VARIANTS.has(variant),
   );
   const gap = comparison.durationGapMs;
   // The ISRC names the recording, but length still has to fit the selected

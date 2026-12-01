@@ -777,6 +777,8 @@ test("a stamped ISRC for another recording does not pair by title", () => {
   );
   const verdict = judgeRelease(named, listing(named, files));
   assert.equal(verdict.kind, "rejected");
+  assert.equal(verdict.reason, "missing-tracks");
+  assert.deepEqual(verdict.markers, []);
   assert.deepEqual(verdict.missing, [0]);
 });
 
