@@ -532,10 +532,14 @@ test("a track request downloads a private torrent in full but still files only t
   assert.equal(trackedJob(downloadTracker, jobId).status, "done");
 });
 
-test("a private torrent's status links only the files Aurral kept", async () => {
+test("a private torrent's status links only the files Aurral kept, even across a retry", async (t) => {
+  t.onTestFinished(() => {
+    vi.restoreAllMocks();
+  });
   await mkdir(path.join(folder, "Lowlands"), { recursive: true });
   await writeFile(path.join(folder, "Lowlands", "01 Night Drive.flac"), "audio");
   await writeFile(path.join(folder, "Lowlands", "02 Tide.flac"), "audio");
+  await writeFile(path.join(folder, "Lowlands", "03 Drift.flac"), "audio");
   const directory = path.join(folder, "staging");
   await mkdir(directory);
   const torrent = {
@@ -549,17 +553,57 @@ test("a private torrent's status links only the files Aurral kept", async () => 
     files: [
       { name: "Lowlands/01 Night Drive.flac", size: 5, priority: 1 },
       { name: "Lowlands/02 Tide.flac", size: 5, priority: 1 },
+      { name: "Lowlands/03 Drift.flac", size: 5, priority: 1 },
     ],
   };
   fake.torrents = [torrent];
 
   await qbittorrentSource.albums!.files!.keep({ id: "aurral-1", paths: [torrent.files[0]!.name] });
+  await qbittorrentSource.albums!.files!.keep({ id: "aurral-1", paths: [torrent.files[1]!.name] });
   Object.assign(torrent, { state: "stalledUP", progress: 1 });
+
+  vi.spyOn(qbittorrentClient, "addTag").mockRejectedValueOnce(new Error("qBittorrent offline"));
+  await assert.rejects(
+    qbittorrentSource.status({ id: "aurral-1", directory }),
+    /qBittorrent offline/,
+  );
+
   assert.deepEqual(await qbittorrentSource.status({ id: "aurral-1", directory }), { done: true });
   assert.deepEqual((await readdir(directory, { recursive: true })).sort(), [
     "Lowlands",
     path.join("Lowlands", "01 Night Drive.flac"),
+    path.join("Lowlands", "02 Tide.flac"),
   ]);
+  assert.equal(
+    db.prepare("SELECT value FROM settings WHERE key = ?").get("qbittorrentKeptFiles:aurral-1"),
+    undefined,
+  );
+});
+
+test("discarding a private torrent clears its kept files", async () => {
+  fake.torrents = [
+    {
+      hash: "h1",
+      name: "Lowlands",
+      state: "downloading",
+      progress: 0.2,
+      tags: "aurral-discard",
+      save_path: "/downloads",
+      private: true,
+      files: [{ name: "Lowlands/01 Night Drive.flac", size: 5, priority: 1 }],
+    },
+  ];
+  await qbittorrentSource.albums!.files!.keep({
+    id: "aurral-discard",
+    paths: ["Lowlands/01 Night Drive.flac"],
+  });
+  await qbittorrentSource.discard("aurral-discard");
+  assert.equal(
+    db
+      .prepare("SELECT value FROM settings WHERE key = ?")
+      .get("qbittorrentKeptFiles:aurral-discard"),
+    undefined,
+  );
 });
 
 test("a finished torrent Aurral can't take files from fails with the cause and isn't downloaded again", async (t) => {

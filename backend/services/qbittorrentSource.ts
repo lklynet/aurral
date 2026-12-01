@@ -2,7 +2,8 @@ import { randomUUID } from "node:crypto";
 import fs from "node:fs/promises";
 import path from "node:path";
 import * as v from "valibot";
-import { dbOps } from "../db/helpers/settings.ts";
+import { db, dbHelpers } from "../config/db-sqlite.ts";
+import type { SettingsRow } from "../db/rows.ts";
 import { http } from "../../lib/http.ts";
 import { asAppError } from "../../lib/errors.ts";
 import {
@@ -115,21 +116,31 @@ async function taggedTorrent(tag: string) {
 // Private trackers count missing files as a hit-and-run, so a private torrent
 // downloads in full and Aurral remembers which files it picked to link only
 // those. qBittorrent 4.6 doesn't report whether a torrent is private.
-const KEPT_FILES_KEY = "qbittorrentKeptFiles";
-const keptFilesSchema = v.record(v.string(), v.array(v.string()));
+const KEPT_FILES_PREFIX = "qbittorrentKeptFiles:";
+const keptFilesSchema = v.array(v.string());
+const readKeptStmt = db.prepare<[string], Pick<SettingsRow, "value">>(
+  "SELECT value FROM settings WHERE key = ?",
+);
+const saveKeptStmt = db.prepare<[string, string]>(
+  "INSERT OR REPLACE INTO settings (key, value) VALUES (?, ?)",
+);
+const dropKeptStmt = db.prepare<[string]>("DELETE FROM settings WHERE key = ?");
 
-function saveKeptFiles(tag: string, paths: string[]) {
-  const stored = dbOps.getJSONSetting(KEPT_FILES_KEY, keptFilesSchema) || {};
-  dbOps.setJSONSetting(KEPT_FILES_KEY, { ...stored, [tag]: paths });
+function readKeptFiles(tag: string) {
+  const key = `${KEPT_FILES_PREFIX}${tag}`;
+  return dbHelpers.readJSON(keptFilesSchema, readKeptStmt.get(key)?.value, key);
 }
 
-function takeKeptFiles(tag: string) {
-  const stored = dbOps.getJSONSetting(KEPT_FILES_KEY, keptFilesSchema);
-  if (!stored || !(tag in stored)) return null;
-  const paths = stored[tag];
-  const { [tag]: _dropped, ...rest } = stored;
-  dbOps.setJSONSetting(KEPT_FILES_KEY, rest);
-  return paths ?? null;
+const saveKeptFiles = db.transaction((tag: string, paths: string[]) => {
+  const existing = readKeptFiles(tag) ?? [];
+  saveKeptStmt.run(
+    `${KEPT_FILES_PREFIX}${tag}`,
+    JSON.stringify([...new Set([...existing, ...paths])]),
+  );
+});
+
+function dropKeptFiles(tag: string) {
+  dropKeptStmt.run(`${KEPT_FILES_PREFIX}${tag}`);
 }
 
 // The finished download stays in qBittorrent to seed. Aurral links the audio
@@ -222,8 +233,9 @@ export const qbittorrentSource = {
     if (FAILED_STATES.has(torrent.state))
       throw new DownloadSourceError(`qBittorrent stopped the torrent: ${torrent.state}`);
     if (torrent.progress < 1 || BUSY_STATES.has(torrent.state)) return { done: false };
-    await linkAudioFiles(torrent, directory, takeKeptFiles(id));
+    await linkAudioFiles(torrent, directory, readKeptFiles(id));
     await qbittorrentClient.addTag(torrent.hash, IMPORTED_TAG);
+    dropKeptFiles(id);
     return { done: true };
   },
   // A finished download Aurral didn't import keeps seeding until qBittorrent's
@@ -231,12 +243,16 @@ export const qbittorrentSource = {
   // download removed minutes after it finished as a hit-and-run. An unfinished
   // download is removed right away.
   async discard(id) {
-    const torrents = await qbittorrentClient.torrentsTagged(id);
-    for (const torrent of torrents.filter((torrent) => torrent.progress >= 1))
-      await qbittorrentClient.addTag(torrent.hash, REJECTED_TAG);
-    await qbittorrentClient.deleteTorrents(
-      torrents.filter((torrent) => torrent.progress < 1).map((torrent) => torrent.hash),
-    );
+    try {
+      const torrents = await qbittorrentClient.torrentsTagged(id);
+      for (const torrent of torrents.filter((torrent) => torrent.progress >= 1))
+        await qbittorrentClient.addTag(torrent.hash, REJECTED_TAG);
+      await qbittorrentClient.deleteTorrents(
+        torrents.filter((torrent) => torrent.progress < 1).map((torrent) => torrent.hash),
+      );
+    } finally {
+      dropKeptFiles(id);
+    }
   },
 } satisfies DownloadSource;
 
