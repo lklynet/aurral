@@ -85,6 +85,8 @@ const torrentSchema = v.looseObject({
   progress: v.optional(v.number(), 0),
   tags: v.optional(v.string(), ""),
   save_path: v.optional(v.string(), ""),
+  // qBittorrent 4.6 and older don't report this.
+  private: v.nullish(v.boolean()),
 });
 
 const fileSchema = v.looseObject({

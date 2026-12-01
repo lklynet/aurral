@@ -2,6 +2,8 @@ import { randomUUID } from "node:crypto";
 import fs from "node:fs/promises";
 import path from "node:path";
 import * as v from "valibot";
+import { db, dbHelpers } from "../config/db-sqlite.ts";
+import type { SettingsRow } from "../db/rows.ts";
 import { http } from "../../lib/http.ts";
 import { asAppError } from "../../lib/errors.ts";
 import {
@@ -111,13 +113,58 @@ async function taggedTorrent(tag: string) {
   return torrent;
 }
 
+// Private trackers count missing files as a hit-and-run, so a private torrent
+// downloads in full and Aurral remembers which files it picked to link only
+// those. qBittorrent 4.6 doesn't report whether a torrent is private.
+const KEPT_FILES_PREFIX = "qbittorrentKeptFiles:";
+const keptFilesSchema = v.array(v.string());
+const readKeptStmt = db.prepare<[string], Pick<SettingsRow, "value">>(
+  "SELECT value FROM settings WHERE key = ?",
+);
+const saveKeptStmt = db.prepare<[string, string]>(
+  "INSERT OR REPLACE INTO settings (key, value) VALUES (?, ?)",
+);
+const dropKeptStmt = db.prepare<[string]>("DELETE FROM settings WHERE key = ?");
+
+function readKeptFiles(tag: string) {
+  const key = `${KEPT_FILES_PREFIX}${tag}`;
+  return dbHelpers.readJSON(keptFilesSchema, readKeptStmt.get(key)?.value, key);
+}
+
+const saveKeptFiles = db.transaction((tag: string, paths: string[]) => {
+  const existing = readKeptFiles(tag) ?? [];
+  saveKeptStmt.run(
+    `${KEPT_FILES_PREFIX}${tag}`,
+    JSON.stringify([...new Set([...existing, ...paths])]),
+  );
+});
+
+function dropKeptFiles(tag: string) {
+  dropKeptStmt.run(`${KEPT_FILES_PREFIX}${tag}`);
+}
+
+const dropKeptFilesIfUnchanged = db.transaction((tag: string, linked: ReadonlySet<string>) => {
+  const current = readKeptFiles(tag);
+  if (!current || current.every((file) => linked.has(file))) {
+    dropKeptStmt.run(`${KEPT_FILES_PREFIX}${tag}`);
+    return true;
+  }
+  return false;
+});
+
 // The finished download stays in qBittorrent to seed. Aurral links the audio
 // files it kept into the folder it gave the download, or copies them across
-// disks.
-async function linkAudioFiles(torrent: { hash: string; save_path: string }, directory: string) {
+// disks. A private torrent downloaded in full still only links the files
+// Aurral picked.
+async function linkAudioFiles(
+  torrent: { hash: string; save_path: string },
+  directory: string,
+  kept: string[] | null,
+) {
   const files = (await qbittorrentClient.torrentFiles(torrent.hash)).filter(
     (file) =>
       file.priority > 0 &&
+      (!kept || kept.includes(file.name)) &&
       isAudioFile(file.name) &&
       !path.relative(directory, path.join(directory, file.name)).startsWith(".."),
   );
@@ -171,15 +218,21 @@ export const qbittorrentSource = {
         const files = torrent ? await qbittorrentClient.torrentFiles(torrent.hash) : [];
         return files.length > 0 ? files.map(({ name, size }) => ({ path: name, size })) : null;
       },
-      // A magnet stops once qBittorrent has its files, so nothing downloads
-      // before Aurral keeps the ones it wants.
+      // A private torrent downloads everything so the tracker sees a complete
+      // download; the files Aurral doesn't pick are only skipped for public
+      // torrents. qBittorrent 4.6 leaves `private` out, so it behaves like a
+      // public torrent.
       async keep({ id, paths }) {
         const torrent = await taggedTorrent(id);
-        const files = await qbittorrentClient.torrentFiles(torrent.hash);
-        await qbittorrentClient.skipFiles(
-          torrent.hash,
-          files.filter((file) => !paths.includes(file.name)).map((file) => file.index),
-        );
+        if (torrent.private !== true) {
+          const files = await qbittorrentClient.torrentFiles(torrent.hash);
+          await qbittorrentClient.skipFiles(
+            torrent.hash,
+            files.filter((file) => !paths.includes(file.name)).map((file) => file.index),
+          );
+        } else {
+          saveKeptFiles(id, paths);
+        }
         await qbittorrentClient.startTorrent(torrent.hash);
       },
     },
@@ -189,21 +242,40 @@ export const qbittorrentSource = {
     if (FAILED_STATES.has(torrent.state))
       throw new DownloadSourceError(`qBittorrent stopped the torrent: ${torrent.state}`);
     if (torrent.progress < 1 || BUSY_STATES.has(torrent.state)) return { done: false };
-    await linkAudioFiles(torrent, directory);
-    await qbittorrentClient.addTag(torrent.hash, IMPORTED_TAG);
-    return { done: true };
+    const linked = new Set<string>();
+    let linkedAny = false;
+    let tagged = false;
+    for (;;) {
+      const kept = readKeptFiles(id);
+      const pending = kept ? kept.filter((file) => !linked.has(file)) : null;
+      const toLink = pending ? pending.filter(isAudioFile) : null;
+      if (!toLink || toLink.length > 0 || !linkedAny) {
+        await linkAudioFiles(torrent, directory, toLink);
+        linkedAny = true;
+      }
+      for (const file of pending ?? []) linked.add(file);
+      if (!tagged) {
+        await qbittorrentClient.addTag(torrent.hash, IMPORTED_TAG);
+        tagged = true;
+      }
+      if (!kept || dropKeptFilesIfUnchanged(id, linked)) return { done: true };
+    }
   },
   // A finished download Aurral didn't import keeps seeding until qBittorrent's
   // seeding limit stops it, like an imported one: private trackers count a
   // download removed minutes after it finished as a hit-and-run. An unfinished
   // download is removed right away.
   async discard(id) {
-    const torrents = await qbittorrentClient.torrentsTagged(id);
-    for (const torrent of torrents.filter((torrent) => torrent.progress >= 1))
-      await qbittorrentClient.addTag(torrent.hash, REJECTED_TAG);
-    await qbittorrentClient.deleteTorrents(
-      torrents.filter((torrent) => torrent.progress < 1).map((torrent) => torrent.hash),
-    );
+    try {
+      const torrents = await qbittorrentClient.torrentsTagged(id);
+      for (const torrent of torrents.filter((torrent) => torrent.progress >= 1))
+        await qbittorrentClient.addTag(torrent.hash, REJECTED_TAG);
+      await qbittorrentClient.deleteTorrents(
+        torrents.filter((torrent) => torrent.progress < 1).map((torrent) => torrent.hash),
+      );
+    } finally {
+      dropKeptFiles(id);
+    }
   },
 } satisfies DownloadSource;
 
