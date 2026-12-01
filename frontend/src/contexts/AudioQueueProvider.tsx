@@ -424,6 +424,7 @@ export function AudioQueueProvider({ children }: { children: ReactNode }) {
   }, [dispatch]);
 
   const toggleRepeat = useCallback(() => {
+    refillRef.current = null;
     dispatch({ type: "TOGGLE_REPEAT" });
   }, [dispatch]);
 
@@ -918,7 +919,7 @@ export function AudioQueueProvider({ children }: { children: ReactNode }) {
       .then((tracks) => {
         const latest = stateRef.current;
         if (!ownsQueueRef.current || tracks.length === 0) return;
-        if (latest.queue !== queue) return;
+        if (latest.queue !== queue || latest.repeatMode !== "off") return;
         if (!radio && !autoplayRef.current) return;
         const ranOut = !latest.autoplay && latest.queueRevision !== revision;
         dispatch({

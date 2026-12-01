@@ -378,6 +378,29 @@ test("autoplay tracks stay after everything you queue and leave when autoplay or
   assert.ok(upcomingIds(shuffled).includes("y"));
 });
 
+test("turning repeat on drops prefetched autoplay tracks so the last track wraps to the playlist start", () => {
+  const onLast = startQueue({ startTrackId: "t7" });
+  const withAutoplay = queueReducer(onLast, {
+    type: "EXTEND_QUEUE",
+    tracks: ["a1", "a2"].map((id) => ({ ...extra(id), queueSource: AUTOPLAY_SOURCE })),
+  });
+  assert.deepEqual(upcomingIds(withAutoplay), ["a1", "a2"]);
+
+  const repeatAll = queueReducer(withAutoplay, { type: "TOGGLE_REPEAT" });
+  assert.equal(repeatAll.repeatMode, "all");
+  assert.deepEqual(upcomingIds(repeatAll), ["t0", "t1", "t2", "t3", "t4", "t5", "t6"]);
+
+  const ignoredExtension = queueReducer(repeatAll, {
+    type: "EXTEND_QUEUE",
+    tracks: ["a3"].map((id) => ({ ...extra(id), queueSource: AUTOPLAY_SOURCE })),
+  });
+  assert.equal(ignoredExtension, repeatAll);
+
+  const looped = queueReducer(repeatAll, { type: "NEXT" });
+  assert.equal(currentId(looped), "t0");
+  assert.equal(looped.autoplay, true);
+});
+
 test("clearing up next ends a radio station so autoplay takes over", () => {
   const station = { type: "radio", id: "r", label: "Tricky radio", seed: { trackIds: ["1"] } };
   const playing = queueReducer(
