@@ -48,7 +48,7 @@ const importedPlays = () =>
     )
     .all(userId);
 
-test("Navidrome plays import once, stay out of the app's play list, and leave on disconnect", async () => {
+test("Navidrome plays import once, stay out of the app's play list, and stay on disconnect unless deleted", async () => {
   const now = Math.floor(Date.now() / 1000);
   const navidrome = createFakeNavidrome({
     songs: [{ id: "song-1", title: "Roygbiv", artist: "Boards of Canada", duration: 151 }],
@@ -79,6 +79,14 @@ test("Navidrome plays import once, stay out of the app's play list, and leave on
   assert.equal(servers.listHistoryServers(userId)[0]?.plays, 2);
 
   await servers.disconnectHistoryServer(userId, "navidrome");
+  assert.equal(importedPlays().length, 2);
+  assert.deepEqual(servers.listHistoryServers(userId), []);
+
+  await servers.connectHistoryServer(userId, "navidrome", { ...connection, secret: "password" });
+  assert.deepEqual(await servers.syncHistoryServer(userId, "navidrome"), { imported: 0 });
+  assert.equal(importedPlays().length, 2);
+
+  await servers.disconnectHistoryServer(userId, "navidrome", { deletePlays: true });
   assert.deepEqual(importedPlays(), []);
   assert.deepEqual(servers.listHistoryServers(userId), []);
 });
