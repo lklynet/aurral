@@ -5,9 +5,9 @@ import { guessArtistMbid } from "./artistMatch.ts";
 import { getArtistImage } from "./imageService.ts";
 import { buildStableImageProxyUrl, fetchRemoteImage, warmImageProxy } from "./imageProxyService.ts";
 import {
-  PLAYLIST_COVER_TEMPLATES,
+  PLAYLIST_COVER_COLORS,
   renderPlaylistCover,
-  type PlaylistCoverTemplate,
+  type PlaylistCoverLayout,
 } from "./playlistCoverTemplates.ts";
 import { writePlaylistArtworkBuffer } from "./playlistArtwork.ts";
 import type { PlaylistArtworkState, PlaylistArtworkStyle } from "./playlistArtworkState.ts";
@@ -48,7 +48,7 @@ export function playlistArtistSignature(artists: PlaylistArtworkArtist[]) {
 export type PlaylistCoverPick = {
   style: PlaylistArtworkStyle;
   artistKey: string | null;
-  template: PlaylistCoverTemplate;
+  color: number;
 };
 
 function uniqueArtists(artists: PlaylistArtworkArtist[]) {
@@ -97,18 +97,17 @@ export async function shufflePlaylistCover({
 }: {
   artists: PlaylistArtworkArtist[];
   style: PlaylistArtworkStyle;
-  previous?: Pick<PlaylistArtworkState, "artistKey" | "template"> | null;
+  previous?: Pick<PlaylistArtworkState, "artistKey" | "color"> | null;
 }) {
   const image = style === "artist" ? await pickArtistImage(artists, previous?.artistKey) : null;
-  const index = previous?.template ? PLAYLIST_COVER_TEMPLATES.indexOf(previous.template) : -1;
-  const template =
-    PLAYLIST_COVER_TEMPLATES[
-      index < 0
-        ? randomInt(PLAYLIST_COVER_TEMPLATES.length)
-        : (index + 1) % PLAYLIST_COVER_TEMPLATES.length
-    ] ?? PLAYLIST_COVER_TEMPLATES[0];
+  const color =
+    previous?.color == null
+      ? randomInt(PLAYLIST_COVER_COLORS.length)
+      : image
+        ? previous.color
+        : (previous.color + 1) % PLAYLIST_COVER_COLORS.length;
   return {
-    pick: { style, artistKey: image?.artistKey ?? null, template } satisfies PlaylistCoverPick,
+    pick: { style, artistKey: image?.artistKey ?? null, color } satisfies PlaylistCoverPick,
     imageBuffer: image?.buffer ?? null,
   };
 }
@@ -123,15 +122,18 @@ export async function renderPickedPlaylistCover({
   title,
   artists,
   pick,
+  layout = "cover",
 }: {
   title: string;
   artists: PlaylistArtworkArtist[];
   pick: PlaylistCoverPick;
+  layout?: PlaylistCoverLayout;
 }) {
   return renderPlaylistCover({
     title,
     imageBuffer: await loadPickedImage(artists, pick),
-    template: pick.template,
+    layout,
+    color: pick.color,
   });
 }
 
@@ -140,6 +142,7 @@ export async function writeGeneratedPlaylistArtwork({
   title,
   artists = [],
   style = "artist",
+  layout = "cover",
   previous = null,
   pick = null,
   keepPhoto = false,
@@ -148,6 +151,7 @@ export async function writeGeneratedPlaylistArtwork({
   title: string;
   artists?: PlaylistArtworkArtist[];
   style?: PlaylistArtworkStyle;
+  layout?: PlaylistCoverLayout;
   previous?: PlaylistArtworkState | null;
   pick?: PlaylistCoverPick | null;
   keepPhoto?: boolean;
@@ -160,7 +164,8 @@ export async function writeGeneratedPlaylistArtwork({
   const buffer = await renderPlaylistCover({
     title,
     imageBuffer: chosen.imageBuffer,
-    template: chosen.pick.template,
+    layout,
+    color: chosen.pick.color,
   });
   const target = path.join(
     path.dirname(outputPath),
@@ -176,7 +181,7 @@ export async function writeGeneratedPlaylistArtwork({
       mode,
       title,
       artistKey: chosen.imageBuffer ? chosen.pick.artistKey : null,
-      template: chosen.pick.template,
+      color: chosen.pick.color,
       sourceUrl: null,
       fallbackSignature:
         mode === "artist" && !chosen.imageBuffer ? playlistArtistSignature(artists) : null,

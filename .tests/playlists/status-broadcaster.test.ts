@@ -256,7 +256,7 @@ test("saved cover changes reach connected clients through playlist status", (t) 
   const cover = {
     mode: "artist",
     artistKey: "artist",
-    template: "a1",
+    color: 1,
     sourceUrl: null,
     fallbackSignature: null,
   } as const;
@@ -266,7 +266,7 @@ test("saved cover changes reach connected clients through playlist status", (t) 
     .at(-1)
     ?.status.flows.find((entry) => entry.id === flow.id)?.artworkRevision;
   assert.equal(firstRevision, getPlaylistArtworkState(flow.id)?.revision);
-  setPlaylistArtworkState(flow.id, { ...cover, template: "a2" });
+  setPlaylistArtworkState(flow.id, { ...cover, color: 2 });
   vi.advanceTimersByTime(4000);
   const nextRevision = client.messages
     .at(-1)

@@ -1,5 +1,5 @@
 import { db } from "../config/db-sqlite.ts";
-import { PLAYLIST_COVER_TEMPLATES, type PlaylistCoverTemplate } from "./playlistCoverTemplates.ts";
+import { isPlaylistCoverColor } from "./playlistCoverTemplates.ts";
 import type { SettingsRow } from "../db/rows.ts";
 
 export type PlaylistArtworkStyle = "artist" | "simple";
@@ -10,7 +10,7 @@ export type PlaylistArtworkState = {
   mode: PlaylistArtworkStyle | "original" | "upload" | "removed";
   title?: string | null;
   artistKey: string | null;
-  template: PlaylistCoverTemplate | null;
+  color: number | null;
   sourceUrl: string | null;
   fallbackSignature: string | null;
 };
@@ -45,6 +45,7 @@ export function getPlaylistArtworkState(playlistId: string): PlaylistArtworkStat
     };
     const flowRunAt: unknown = Reflect.get(value, "flowRunAt");
     const revision: unknown = Reflect.get(value, "revision");
+    const color: unknown = Reflect.get(value, "color");
     return {
       mode,
       revision: typeof revision === "number" && Number.isFinite(revision) ? revision : 0,
@@ -52,7 +53,7 @@ export function getPlaylistArtworkState(playlistId: string): PlaylistArtworkStat
       title: field("title"),
       flowRunAt: typeof flowRunAt === "number" && Number.isFinite(flowRunAt) ? flowRunAt : null,
       artistKey: field("artistKey"),
-      template: PLAYLIST_COVER_TEMPLATES.find((template) => template === field("template")) || null,
+      color: isPlaylistCoverColor(color) ? color : null,
       sourceUrl: field("sourceUrl"),
       fallbackSignature: field("fallbackSignature"),
     };

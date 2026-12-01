@@ -289,7 +289,7 @@ test("shuffling and previewing a cover leave the saved cover alone", async () =>
   const pick = await manager.shuffleArtwork(playlist.id, "simple", savedPick);
   const preview = await manager.previewArtwork(playlist.id, "Renamed draft", pick);
 
-  assert.notEqual(pick.template, savedPick.template);
+  assert.notEqual(pick.color, savedPick.color);
   assert.equal((await sharp(preview).metadata()).format, "webp");
   assert.deepEqual(await fs.readFile(saved.safePath), before);
   assert.deepEqual(manager.getArtworkPick(playlist.id), savedPick);
@@ -427,7 +427,6 @@ test("each flow run refreshes its generated cover once, even with the same artis
   await manager.ensurePlaylistArtwork(flow.id);
   const refreshed = artworkState.getPlaylistArtworkState(flow.id)!;
   assert.notEqual(refreshed.artistKey, before.artistKey);
-  assert.notEqual(refreshed.template, before.template);
   assert.equal(refreshed.flowRunAt, 1001);
   assert.ok(refreshed.revision! > before.revision!);
   const requests = source.mock.calls.length;
@@ -489,4 +488,42 @@ test("a failed tracklist commit does not advance the flow run time", async () =>
     /write failed/,
   );
   assert.equal(flowPlaylistConfig.getFlow(flow.id)?.lastRunAt, 1000);
+});
+
+test("saved mix playlists keep their layout when generating and previewing covers", async () => {
+  await useArtistPhotos();
+  const mix = flowPlaylistConfig.createStaticPlaylist({
+    name: "Daily Mix 1",
+    importSource: {
+      provider: "aurral-mix",
+      externalId: "daily-1",
+      syncEnabled: true,
+      keepRemovedTracks: true,
+    },
+    tracks: [{ artistName: "First", trackName: "One" }],
+  });
+  const plain = flowPlaylistConfig.createStaticPlaylist({
+    name: "Daily Mix 1",
+    tracks: [{ artistName: "First", trackName: "One" }],
+  });
+  const manager = makeManager();
+  await manager.generateArtwork(mix.id, "artist", {
+    style: "artist",
+    artistKey: "first",
+    color: 0,
+  });
+  await manager.generateArtwork(plain.id, "artist", {
+    style: "artist",
+    artistKey: "first",
+    color: 0,
+  });
+  const mixBytes = await fs.readFile((await manager.resolveArtworkFile(mix.id))!.safePath);
+  const coverBytes = await fs.readFile((await manager.resolveArtworkFile(plain.id))!.safePath);
+  assert.notDeepEqual(mixBytes, coverBytes);
+  const preview = await manager.previewArtwork(mix.id, "Daily Mix 1", {
+    style: "artist",
+    artistKey: "first",
+    color: 0,
+  });
+  assert.deepEqual(preview, mixBytes);
 });

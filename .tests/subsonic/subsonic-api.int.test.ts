@@ -1448,7 +1448,7 @@ test("gives a playlist a new cover id when its cover changes", async () => {
   setPlaylistArtworkState(decodeURIComponent(before.id.slice("flow:".length)), {
     mode: "upload",
     artistKey: null,
-    template: null,
+    color: null,
     sourceUrl: null,
     fallbackSignature: null,
   });

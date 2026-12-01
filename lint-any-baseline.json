@@ -39,7 +39,6 @@
   ".tests/fixtures/heap-limit-background-child.mts": 1,
   ".tests/fixtures/playlist-status-owner-probe.mts": 1,
   ".tests/flows/flow-auto-download.test.ts": 4,
-  ".tests/flows/flow-plan-runner.test.ts": 2,
   ".tests/flows/flow-webhook-vars.test.ts": 2,
   ".tests/frontend/artist-query-cache.test.ts": 2,
   ".tests/frontend/image-colors.test.ts": 3,
