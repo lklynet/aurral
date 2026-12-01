@@ -1856,7 +1856,6 @@ export function storeLibraryAlbumTrackList(
           }
           if (
             adopt &&
-            sameRecording &&
             (have.disc_number !== track.discNumber || have.track_number !== track.trackNumber)
           ) {
             moves.push({

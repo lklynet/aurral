@@ -1521,6 +1521,50 @@ test("switching an album's edition updates shared track titles and order", async
     assert.deepEqual(albumListing(`${title} (Alternate)`), switched);
     await scanConfiguredLibrary({ musicRoot: root, includeReadOnly: false, force: true });
     assert.deepEqual(albumListing(`${title} (Alternate)`), switched);
+
+    const remasteredRec = uuid("c1c1c1c1", 9);
+    const swapped = listedAlbum(
+      artist,
+      uuid("dddddddd", 20),
+      title,
+      200,
+      ["One", "Two", "Three"],
+      [
+        {
+          id: release(203),
+          title: `${title} (Remastered Order)`,
+          titles: ["One (Repented)", "Two (Repented)", "For Stevie"],
+          recordings: {
+            "One (Repented)": rec1,
+            "Two (Repented)": remasteredRec,
+            "For Stevie": rec3,
+          },
+        },
+      ],
+    );
+    await withReleaseGroups({ [album.releaseGroup]: swapped.group }, async () => {
+      assert.deepEqual(await libraryManager.setAlbumEdition(String(albumId), release(203)), {
+        success: true,
+        releaseMbid: release(203),
+      });
+      const positions = db
+        .prepare<[number], { title: string; track_number: number }>(
+          `SELECT track.title, link.track_number
+           FROM library_album_tracks AS link
+           JOIN library_tracks AS track ON track.id = link.track_id
+           WHERE link.album_id = ?
+           ORDER BY link.disc_number, link.track_number`,
+        )
+        .all(albumId);
+      assert.deepEqual(
+        positions.map((entry) => [entry.track_number, entry.title]),
+        [
+          [1, "One (Repented)"],
+          [2, "Two (Repented)"],
+          [3, "For Stevie"],
+        ],
+      );
+    });
   });
 });
 
