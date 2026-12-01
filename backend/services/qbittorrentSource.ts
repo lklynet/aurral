@@ -243,14 +243,17 @@ export const qbittorrentSource = {
       throw new DownloadSourceError(`qBittorrent stopped the torrent: ${torrent.state}`);
     if (torrent.progress < 1 || BUSY_STATES.has(torrent.state)) return { done: false };
     const linked = new Set<string>();
+    let linkedAny = false;
     let tagged = false;
     for (;;) {
       const kept = readKeptFiles(id);
       const pending = kept ? kept.filter((file) => !linked.has(file)) : null;
-      if (!pending || pending.length > 0) {
-        await linkAudioFiles(torrent, directory, pending);
-        for (const file of pending ?? []) linked.add(file);
+      const toLink = pending ? pending.filter(isAudioFile) : null;
+      if (!toLink || toLink.length > 0 || !linkedAny) {
+        await linkAudioFiles(torrent, directory, toLink);
+        linkedAny = true;
       }
+      for (const file of pending ?? []) linked.add(file);
       if (!tagged) {
         await qbittorrentClient.addTag(torrent.hash, IMPORTED_TAG);
         tagged = true;

@@ -567,7 +567,7 @@ test("a private torrent's status links only the files Aurral kept, even across a
     .mockImplementationOnce(async (hash, tag) => {
       await qbittorrentSource.albums!.files!.keep({
         id: "aurral-1",
-        paths: [torrent.files[1]!.name],
+        paths: [torrent.files[1]!.name, "Lowlands/cover.jpg"],
       });
       return originalAddTag(hash, tag);
     });
