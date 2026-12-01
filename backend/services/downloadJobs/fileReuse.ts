@@ -293,7 +293,7 @@ export function jobDownloadedItsFile(job: DownloadJob | null | undefined) {
   return job?.status === "done" && !job.externalPath && !job.reusedLibraryFile;
 }
 
-function noPlaylistDownloadedFile(filePath: string, jobId: string) {
+export function noPlaylistDownloadedFile(filePath: string, jobId: string) {
   return !downloadTracker
     .getDoneByFinalPath(filePath)
     .some((job) => job.id !== jobId && job.playlistType !== "library" && jobDownloadedItsFile(job));
@@ -1012,7 +1012,7 @@ export async function repairReusableTrackLinks(
   };
 }
 
-async function refreshPlaylistAfterReuse(
+export async function refreshPlaylistAfterReuse(
   playlistTypes: string[],
   shouldScheduleLibraryScan = false,
   changedPaths: string[] | null = null,

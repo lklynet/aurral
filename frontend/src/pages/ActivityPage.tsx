@@ -580,6 +580,10 @@ function ActivityPage() {
           void queryClient.invalidateQueries({ queryKey: activityQueryKey });
           showSuccess(`Downloading ${job.trackName || "selected track"}`);
         }}
+        onLocalFile={(job) => {
+          void queryClient.invalidateQueries({ queryKey: activityQueryKey });
+          showSuccess(`Added ${job.trackName || "selected track"}`);
+        }}
       />
       <ConfirmModal
         open={confirmingCancelAll}

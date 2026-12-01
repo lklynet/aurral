@@ -275,6 +275,19 @@ function PlaylistTrackKebabMenu<T extends PlaylistPanelTrack>({
           ],
         }
       : null,
+    onManualReSearch &&
+    track.id &&
+    !track.upgradeForJobId &&
+    (track.status === "failed" || track.status === "saved" || track.status === "cancelled")
+      ? {
+          id: "manual-track-search",
+          label: "Find a file manually",
+          icon: Search,
+          separatorBefore: !canReSearch,
+          disabled: isReSearching,
+          onSelect: () => onManualReSearch(track),
+        }
+      : null,
     onMoveToTop
       ? {
           id: "move-top",

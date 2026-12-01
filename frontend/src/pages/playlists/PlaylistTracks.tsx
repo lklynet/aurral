@@ -550,12 +550,19 @@ export function PlaylistTracks({
         onSaved={handleArtworkSaved}
       />
       <ManualMissingSearchModal
+        onLocalFile={(job) => {
+          showSuccess(`Added ${job.trackName || "selected track"}`);
+          void refreshAll();
+        }}
         job={manualReplacement}
-        mode="replacement"
+        mode={manualReplacement?.status === "done" ? "replacement" : "missing"}
+        localOnly={manualReplacement?.status !== "failed"}
         playlistId={manualReplacement ? entry.id : null}
         onClose={() => setManualReplacement(null)}
         onQueued={(job) => {
-          showSuccess(`Replacing ${job.trackName || "selected track"}`);
+          showSuccess(
+            `${manualReplacement?.status === "done" ? "Replacing" : "Downloading"} ${job.trackName || "selected track"}`,
+          );
           void refreshAll();
         }}
       />
