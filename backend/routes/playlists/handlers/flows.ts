@@ -21,7 +21,11 @@ import {
   markPlaylistDownloadWorkCancelled,
   restoreMarkedPlaylistDownloadWork,
 } from "../../../services/downloadJobs/downloadCancellationService.ts";
-import { buildFlowFromTemplate, listFlowTemplates } from "../../../services/flows/flowTemplates.ts";
+import {
+  buildFlowFromTemplate,
+  flowTemplateCover,
+  listFlowTemplates,
+} from "../../../services/flows/flowTemplates.ts";
 import { getDiscoverPlaylistPreset } from "../../../config/discoverPlaylistPresets.ts";
 import { browseCoverFile } from "../../../services/discovery/browseCovers.ts";
 import { sendImageFile } from "../../shared/sendImageFile.ts";
@@ -129,11 +133,7 @@ export default new Hono<AppEnv>()
       const template = getDiscoverPlaylistPreset(c.req.param("templateId"));
       if (!template) return c.json({ error: "Flow template not found" }, 404);
       try {
-        const file = await browseCoverFile({
-          title: template.name,
-          template: template.cover,
-          artist: null,
-        });
+        const file = await browseCoverFile(flowTemplateCover(template));
         c.header("Cache-Control", "private, max-age=31536000, immutable");
         const sent = await sendImageFile(c, file, Number(c.req.valid("query").w), {
           contentType: "image/webp",

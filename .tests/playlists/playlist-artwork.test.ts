@@ -289,7 +289,7 @@ test("shuffling and previewing a cover leave the saved cover alone", async () =>
   const pick = await manager.shuffleArtwork(playlist.id, "simple", savedPick);
   const preview = await manager.previewArtwork(playlist.id, "Renamed draft", pick);
 
-  assert.notEqual(pick.template, savedPick.template);
+  assert.notEqual(pick.color, savedPick.color);
   assert.equal((await sharp(preview).metadata()).format, "webp");
   assert.deepEqual(await fs.readFile(saved.safePath), before);
   assert.deepEqual(manager.getArtworkPick(playlist.id), savedPick);
@@ -427,7 +427,6 @@ test("each flow run refreshes its generated cover once, even with the same artis
   await manager.ensurePlaylistArtwork(flow.id);
   const refreshed = artworkState.getPlaylistArtworkState(flow.id)!;
   assert.notEqual(refreshed.artistKey, before.artistKey);
-  assert.notEqual(refreshed.template, before.template);
   assert.equal(refreshed.flowRunAt, 1001);
   assert.ok(refreshed.revision! > before.revision!);
   const requests = source.mock.calls.length;

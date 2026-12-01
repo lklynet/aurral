@@ -15,7 +15,7 @@ import {
 } from "./editorialPlaylists.ts";
 import { getAurralPlaylist, importAurralPlaylist, withOwnedTracks } from "./aurralPlaylists.ts";
 import { getUserMix, getUserMixes, visiblePeople, type Mix } from "./mixes.ts";
-import { browseCoverTemplate, browseCoverUrl, type BrowseCover } from "./browseCovers.ts";
+import { browseCoverStyle, browseCoverUrl, type BrowseCover } from "./browseCovers.ts";
 import {
   BLEND_MIX_PREFIX,
   FRIEND_BLEND_MIX_PREFIX,
@@ -63,7 +63,7 @@ function mixCovers(mixes: Mix[]) {
     const lead = leads.get(mix.trackIds[0] ?? -1);
     return {
       title: mix.name,
-      template: browseCoverTemplate("mix", mix.id),
+      ...browseCoverStyle("mix", mix.id),
       artist: seed
         ? { artistName: seed.name, artistMbid: seed.mbid }
         : lead
@@ -77,7 +77,7 @@ const discoveryCover = (playlist: { id: string; name: string; tracks: CatalogTra
   const lead = playlist.tracks[0];
   return {
     title: playlist.name,
-    template: browseCoverTemplate("discovery", playlist.id),
+    ...browseCoverStyle("discovery", playlist.id),
     artist: lead ? { artistName: lead.artistName, artistMbid: lead.artistMbid ?? null } : null,
   } satisfies BrowseCover;
 };
@@ -85,7 +85,7 @@ const discoveryCover = (playlist: { id: string; name: string; tracks: CatalogTra
 const communityCover = (id: string, title: string, artist: string | null | undefined) =>
   ({
     title,
-    template: browseCoverTemplate("community", id),
+    ...browseCoverStyle("community", id),
     artist: artist ? { artistName: artist, artistMbid: null } : null,
   }) satisfies BrowseCover;
 

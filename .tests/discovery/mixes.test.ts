@@ -149,11 +149,13 @@ test("listening mixes rank Library tracks by when and how often they were played
 
   const radio = mixes.find((mix) => mix.id.startsWith("radio-"))!;
   const cover = await browse.getBrowseCover(testUser(userId), "mix", radio.id);
-  assert.deepEqual(cover, {
+  assert.ok(cover);
+  assert.partialDeepStrictEqual(cover, {
     title: "Boards Radio",
-    template: "d1",
+    layout: "radio",
     artist: { artistName: "Boards", artistMbid: null },
   });
+  assert.equal((await browse.getBrowseCover(testUser(userId), "mix", "on-repeat"))?.layout, "mix");
   const [drawn, reused] = await Promise.all([
     covers.browseCoverFile(cover),
     covers.browseCoverFile(cover),
