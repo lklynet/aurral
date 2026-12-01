@@ -287,7 +287,7 @@ export type QueueAction =
       position: "next" | "end";
       source?: QueueSource | null;
     }
-  | { type: "EXTEND_QUEUE"; tracks: QueueTrack[] }
+  | { type: "EXTEND_QUEUE"; tracks: (QueueTrack & { queueSource?: QueueSource | null })[] }
   | { type: "REMOVE_AUTOPLAY" }
   | { type: "REMOVE_ENTRY"; entryId: string }
   | { type: "REMOVE_MISSING"; entryId: string; autoplay: boolean }
@@ -552,8 +552,12 @@ export function queueReducer(state: QueueState, action: QueueAction): QueueState
       };
     }
     case "EXTEND_QUEUE": {
-      if (action.tracks.length === 0 || state.currentIndex < 0) return state;
-      const [entries, nextEntryId] = withEntryIds(state, action.tracks);
+      const tracks =
+        state.repeatMode === "off"
+          ? action.tracks
+          : action.tracks.filter((track) => !isAutoplayEntry(track));
+      if (tracks.length === 0 || state.currentIndex < 0) return state;
+      const [entries, nextEntryId] = withEntryIds(state, tracks);
       return {
         ...arrange(state, [...state.queue, ...entries], [...playbackEntries(state), ...entries]),
         nextEntryId,
@@ -656,7 +660,9 @@ export function queueReducer(state: QueueState, action: QueueAction): QueueState
       return shuffleFrom(withoutUpcoming(state, isAutoplayEntry), action.enabled);
     }
     case "TOGGLE_REPEAT": {
-      return { ...state, repeatMode: NEXT_REPEAT_MODE[state.repeatMode] };
+      const repeatMode = NEXT_REPEAT_MODE[state.repeatMode];
+      const next = repeatMode === "off" ? state : withoutUpcoming(state, isAutoplayEntry);
+      return { ...next, repeatMode };
     }
     case "CLEAR_QUEUE":
       return {
