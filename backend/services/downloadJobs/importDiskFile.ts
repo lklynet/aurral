@@ -3,7 +3,8 @@ import fs from "fs/promises";
 import path from "path";
 import { parseFile } from "music-metadata";
 import { downloadTracker } from "./downloadTracker.ts";
-import { restoreDownloadJobCancellations, withPipelineCommitLock } from "./downloadCancellation.ts";
+import { isDownloadJobCancelled, restoreDownloadJobCancellations } from "./downloadCancellation.ts";
+import { withDownloadImportLock } from "./downloadLocks.ts";
 import { canLinkLibraryFile } from "./linkLibraryFile.ts";
 import { flowPlaylistConfig } from "../playlists/flowPlaylistConfig.ts";
 import { buildTrackDestination, isPathInsideRoot, resolveDownloadRoot } from "../downloadPaths.ts";
@@ -162,7 +163,6 @@ export async function importDiskFileToJob(
     return { ok: false, status: 409, error: "Aurral cannot tell the quality of that file." };
   }
 
-  if (job.status === "cancelled") restoreDownloadJobCancellations([job.id]);
   const playlistId = job.playlistId || job.playlistType;
   const destination = buildTrackDestination(
     playlistId,
@@ -174,29 +174,33 @@ export async function importDiskFileToJob(
     joinUnderRoot(downloadRoot, destination),
     buildTrackFileName(job, path.extname(sourcePath).toLowerCase()),
   );
-  const committed = await withPipelineCommitLock(
-    { jobId: job.id, playlistId, playlistGeneration: job.playlistGeneration },
-    async () => {
-      const current = downloadTracker.getJob(job.id);
-      if (!canLinkLibraryFile(current)) return null;
-      const committedPath = await commitDownloadedFile(sourcePath, finalPath, {
-        preserveSource: true,
-      });
-      await copyAlbumImages(path.dirname(sourcePath), path.dirname(committedPath));
-      await writeImportedFileMetadata(committedPath, current, {
-        source: "manual-import",
-        jobId: job.id,
-      });
-      await recordPipelineJobSuccess({
-        downloadTracker,
-        job: current,
-        committedFinalPath: committedPath,
-        quality: quality.quality,
-      });
-      return committedPath;
-    },
-  );
-  if (committed.cancelled || !committed.result) {
+  const committedPath = await withDownloadImportLock(playlistId, async () => {
+    const current = downloadTracker.getJob(job.id);
+    if (
+      !canLinkLibraryFile(current) ||
+      (current.playlistId || current.playlistType) !== playlistId ||
+      (current.status !== "cancelled" && isDownloadJobCancelled(current.id))
+    ) {
+      return null;
+    }
+    if (current.status === "cancelled") restoreDownloadJobCancellations([current.id]);
+    const committed = await commitDownloadedFile(sourcePath, finalPath, {
+      preserveSource: true,
+    });
+    await copyAlbumImages(path.dirname(sourcePath), path.dirname(committed));
+    await writeImportedFileMetadata(committed, current, {
+      source: "manual-import",
+      jobId: job.id,
+    });
+    await recordPipelineJobSuccess({
+      downloadTracker,
+      job: current,
+      committedFinalPath: committed,
+      quality: quality.quality,
+    });
+    return committed;
+  });
+  if (!committedPath) {
     return { ok: false, status: 409, error: "The track changed. Reload and try again." };
   }
   try {
@@ -211,7 +215,7 @@ export async function importDiskFileToJob(
   logger.info("downloads", "Imported a file from disk for a missing track", {
     jobId: job.id,
     source: sourcePath,
-    path: committed.result,
+    path: committedPath,
   });
-  return { ok: true, path: committed.result };
+  return { ok: true, path: committedPath };
 }

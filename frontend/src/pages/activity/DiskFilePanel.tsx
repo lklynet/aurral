@@ -81,6 +81,7 @@ export function DiskFilePanel({
             onChange={(event) => {
               setTyped(event.target.value);
               pathCheck.reset();
+              if (selectedPath) onSelect("");
             }}
             disabled={busy}
           />
@@ -117,45 +118,47 @@ export function DiskFilePanel({
           />
         ) : null}
         <p className="disk-file-panel__location">{data?.displayPath || "Storage"}</p>
-        <ul className="disk-file-panel__list" aria-label="Folders and audio files">
-          {data?.parent ? (
-            <li>
-              <button
-                type="button"
-                className="disk-file-panel__entry"
-                onClick={() => setFolder(data.parent!)}
-                disabled={busy}
-              >
-                <ArrowUp aria-hidden="true" />
-                <span>Up one folder</span>
-              </button>
-            </li>
-          ) : null}
-          {(data?.entries ?? []).map((entry) => (
-            <li key={entry.path}>
-              <button
-                type="button"
-                className={`disk-file-panel__entry${
-                  entry.kind === "file" && selectedPath === entry.path ? " is-selected" : ""
-                }`}
-                aria-pressed={entry.kind === "file" ? selectedPath === entry.path : undefined}
-                onClick={() => {
-                  pathCheck.reset();
-                  if (entry.kind === "folder") setFolder(entry.path);
-                  else onSelect(entry.path);
-                }}
-                disabled={busy}
-              >
-                {entry.kind === "folder" ? (
-                  <Folder aria-hidden="true" />
-                ) : (
-                  <Music aria-hidden="true" />
-                )}
-                <span>{entry.name}</span>
-              </button>
-            </li>
-          ))}
-        </ul>
+        {data && (data.parent || data.entries.length > 0) ? (
+          <ul className="disk-file-panel__list" aria-label="Folders and audio files">
+            {data.parent ? (
+              <li>
+                <button
+                  type="button"
+                  className="disk-file-panel__entry"
+                  onClick={() => setFolder(data.parent!)}
+                  disabled={busy}
+                >
+                  <ArrowUp aria-hidden="true" />
+                  <span>Up one folder</span>
+                </button>
+              </li>
+            ) : null}
+            {data.entries.map((entry) => (
+              <li key={entry.path}>
+                <button
+                  type="button"
+                  className={`disk-file-panel__entry${
+                    entry.kind === "file" && selectedPath === entry.path ? " is-selected" : ""
+                  }`}
+                  aria-pressed={entry.kind === "file" ? selectedPath === entry.path : undefined}
+                  onClick={() => {
+                    pathCheck.reset();
+                    if (entry.kind === "folder") setFolder(entry.path);
+                    else onSelect(entry.path);
+                  }}
+                  disabled={busy}
+                >
+                  {entry.kind === "folder" ? (
+                    <Folder aria-hidden="true" />
+                  ) : (
+                    <Music aria-hidden="true" />
+                  )}
+                  <span>{entry.name}</span>
+                </button>
+              </li>
+            ))}
+          </ul>
+        ) : null}
         {listing.isFetching && !data ? (
           <p className="disk-file-panel__status">
             <DotLoader size="sm" label={null} /> Loading…

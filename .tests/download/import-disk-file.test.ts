@@ -240,7 +240,7 @@ test("disk import and Library linking cannot both complete the same track", asyn
   }
 });
 
-test("imports a file for a cancelled track", async () => {
+test("imports a file for a cancelled track or a track on a cancelled playlist", async () => {
   const source = path.join(externalRoot, "Cancelled.flac");
   await fs.mkdir(externalRoot, { recursive: true });
   await writeFlacFixture(source, {}, { seconds: 2 });
@@ -250,13 +250,37 @@ test("imports a file for a cancelled track", async () => {
   );
   assert.ok(jobId != null);
   downloadTracker.setCancelled(jobId);
-  const { cancelDownloadJob } =
+  const { cancelDownloadJob, cancelPlaylistDownloadGeneration } =
     await import("../../backend/services/downloadJobs/downloadCancellation.ts");
   cancelDownloadJob(jobId);
 
   const response = await importFile(jobId, source);
   assert.equal(response.status, 200, await response.text());
   assert.equal(downloadTracker.getJob(jobId)?.status, "done");
+
+  const flowJobId = downloadTracker.addJob(
+    { artistName: "Link Artist", trackName: "Cancelled Playlist Track" },
+    "cancelled-flow",
+  );
+  assert.ok(flowJobId != null);
+  downloadTracker.setFailed(flowJobId, "No matching source result");
+  cancelPlaylistDownloadGeneration("cancelled-flow");
+
+  const { importDiskFileToJob } =
+    await import("../../backend/services/downloadJobs/importDiskFile.ts");
+  const flowResult = await importDiskFileToJob(flowJobId, source);
+  assert.equal(flowResult.ok, true);
+  assert.equal(downloadTracker.getJob(flowJobId)?.status, "done");
+
+  const cleanupPendingJobId = addFailedJob("Cleanup Pending");
+  cancelDownloadJob(cleanupPendingJobId);
+  const cleanupPendingResult = await importDiskFileToJob(cleanupPendingJobId, source);
+  assert.deepEqual(cleanupPendingResult, {
+    ok: false,
+    status: 409,
+    error: "The track changed. Reload and try again.",
+  });
+  assert.equal(downloadTracker.getJob(cleanupPendingJobId)?.status, "failed");
 });
 
 test("refuses paths that are not audio files Aurral can import", async () => {

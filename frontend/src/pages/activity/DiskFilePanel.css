@@ -18,6 +18,7 @@
 
 .disk-file-panel__location {
   overflow: hidden;
+  font-family: var(--font-mono);
   text-overflow: ellipsis;
   white-space: nowrap;
 }
@@ -63,13 +64,13 @@
 
 .disk-file-panel__entry.is-selected {
   border-color: var(--aurral-border-strong);
-  background: var(--aurral-surface);
+  background: var(--aurral-surface-selected);
   font-weight: 600;
 }
 
 @media (hover: hover) and (pointer: fine) {
   .disk-file-panel__entry:not(:disabled):hover {
-    background: var(--aurral-surface);
+    background: var(--aurral-surface-hover);
   }
 }
 
@@ -82,4 +83,5 @@
 
 .disk-file-panel__selected span {
   color: var(--aurral-text);
+  font-family: var(--font-mono);
 }
