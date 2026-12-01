@@ -525,6 +525,10 @@ export default new Hono<AppEnv>()
         invalidateRequestsCache();
         return c.json({ success: true, jobId: job.id, status: result.status }, 200);
       } catch (error) {
+        logger.warn("downloads", "Could not link a Library file to a missing track", {
+          jobId: job.id,
+          reason: safeLogDiagnostic(error),
+        });
         return c.json(
           { error: "Could not link the file", message: safeLogDiagnostic(error) || undefined },
           500,
@@ -583,6 +587,10 @@ export default new Hono<AppEnv>()
         invalidateRequestsCache();
         return c.json({ success: true, jobId: job.id }, 200);
       } catch (error) {
+        logger.warn("downloads", "Could not import a file from disk for a missing track", {
+          jobId: job.id,
+          reason: safeLogDiagnostic(error),
+        });
         return c.json(
           { error: "Could not import the file", message: safeLogDiagnostic(error) || undefined },
           500,

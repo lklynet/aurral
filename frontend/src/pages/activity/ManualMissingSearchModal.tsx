@@ -212,7 +212,10 @@ export default function ManualMissingSearchModal({
               { param, json: { path: diskPath, ...target } },
               { fetch: apiFetchWithin(600_000) },
             )
-          : jobRoutes["link-file"].$post({ param, json: { fileId: selectedFileId!, ...target } }),
+          : jobRoutes["link-file"].$post(
+              { param, json: { fileId: selectedFileId!, ...target } },
+              { fetch: apiFetchWithin(70_000) },
+            ),
       );
     } catch (err) {
       setActionError(

@@ -20,6 +20,7 @@ import {
   getPlaylistDownloadGeneration,
   isDownloadJobCancelled,
   isPipelinePayloadActive,
+  jobCancellationWorkKey,
   listDownloadProviderWork,
   listOrphanedDownloadProviderWork,
   restoreDownloadJobCancellations,
@@ -57,7 +58,7 @@ function captureCancellationWork(
 }
 
 function readCancellationWork(jobs: CancellationJob[], playlistId: string | null = null) {
-  const keys = jobs.map((job) => `downloadCancellationWork:${job.id}`);
+  const keys = jobs.map((job) => jobCancellationWorkKey(job.id));
   if (playlistId) keys.push(`playlistCancellationWork:${playlistId}`);
   return keys
     .map((key) => dbOps.getJSONSetting(key, cancellationWorkSchema))
@@ -69,7 +70,7 @@ function readCancellationWork(jobs: CancellationJob[], playlistId: string | null
 }
 
 function clearCancellationWork(jobs: CancellationJob[], playlistId: string | null = null) {
-  const keys = jobs.map((job) => `downloadCancellationWork:${job.id}`);
+  const keys = jobs.map((job) => jobCancellationWorkKey(job.id));
   if (playlistId) keys.push(`playlistCancellationWork:${playlistId}`);
   for (const key of keys) db.prepare("DELETE FROM settings WHERE key = ?").run(key);
 }
@@ -341,7 +342,7 @@ function markDownloadWorkCancelledForJobs(jobs: DownloadJob[] = []) {
   db.transaction(() => {
     for (const job of normalizedJobs) {
       captureCancellationWork(
-        `downloadCancellationWork:${job.id}`,
+        jobCancellationWorkKey(job.id),
         [job],
         rows.filter((row) => row.payload?.jobId === job.id).map((row) => row.payload),
       );

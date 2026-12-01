@@ -1,4 +1,4 @@
-import { test, beforeAll, beforeEach, afterAll } from "vite-plus/test";
+import { test, beforeAll, beforeEach, afterAll, vi } from "vite-plus/test";
 import assert from "node:assert/strict";
 import fs from "node:fs/promises";
 import path from "node:path";
@@ -267,4 +267,70 @@ test("standalone linking accepts saved/cancelled tracks but excludes a cancelled
     await import("../../backend/services/downloadJobs/downloadCancellation.ts");
   cancelDownloadJob(albumJob);
   assert.equal((await linkFile(albumJob, file.fileId)).status, 409);
+});
+
+test("links without waiting for another track's import to finish", async () => {
+  await addLibraryFile("Link Artist", "Album", "Quick Link");
+  const jobId = addFailedJob("Quick Link");
+  const [file] = await searchFiles(jobId, "quick link");
+  assert.ok(file);
+  const { withDownloadImportLock } =
+    await import("../../backend/services/downloadJobs/downloadLocks.ts");
+
+  const response = await withDownloadImportLock("library", () => linkFile(jobId, file.fileId));
+  assert.equal(response.status, 200, await response.text());
+  assert.equal(downloadTracker.getJob(jobId)?.status, "done");
+});
+
+test("refuses to link a track while its cancellation or its playlist's is running", async () => {
+  await addLibraryFile("Link Artist", "Album", "Going Away");
+  const { cancelDownloadJob, cancelPlaylistDownloadGeneration } =
+    await import("../../backend/services/downloadJobs/downloadCancellation.ts");
+  const cancelling = addFailedJob("Going Away");
+  const [file] = await searchFiles(cancelling, "going away");
+  assert.ok(file);
+  cancelDownloadJob(cancelling);
+  assert.equal((await linkFile(cancelling, file.fileId)).status, 409);
+  assert.equal(downloadTracker.getJob(cancelling)?.status, "failed");
+
+  const removedOwner = addFailedJob("Going Away");
+  cancelPlaylistDownloadGeneration("library");
+  assert.equal((await linkFile(removedOwner, file.fileId)).status, 409);
+  assert.equal(downloadTracker.getJob(removedOwner)?.status, "failed");
+});
+
+test("refuses to link a cancelled track while a retry is still cleaning it up", async () => {
+  await addLibraryFile("Link Artist", "Album", "Retried");
+  const jobId = downloadTracker.addJob(
+    { artistName: "Link Artist", trackName: "Retried" },
+    "library",
+  );
+  assert.ok(jobId);
+  downloadTracker.updateDownloadMetadata(jobId, { downloadSource: "ytdlp" });
+  downloadTracker.setCancelled(jobId);
+  const [file] = await searchFiles(jobId, "retried");
+  assert.ok(file);
+  const { retryTrackDownload } = await import("../../backend/services/albumJobs.ts");
+
+  const cleaning = Promise.withResolvers<void>();
+  const finishCleanup = Promise.withResolvers<void>();
+  const originalRm = fs.rm;
+  const rm = vi.spyOn(fs, "rm").mockImplementation(async (target, ...args) => {
+    if (String(target).endsWith(jobId)) {
+      cleaning.resolve();
+      await finishCleanup.promise;
+    }
+    return originalRm(target, ...args);
+  });
+  try {
+    const retrying = retryTrackDownload(jobId);
+    await cleaning.promise;
+    assert.equal((await linkFile(jobId, file.fileId)).status, 409);
+    finishCleanup.resolve();
+    assert.equal((await retrying).status, "pending");
+    assert.equal(downloadTracker.getJob(jobId)?.status, "pending");
+  } finally {
+    finishCleanup.resolve();
+    rm.mockRestore();
+  }
 });
