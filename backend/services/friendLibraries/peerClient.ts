@@ -294,7 +294,7 @@ export async function streamLibraryAudioPath(
       timeoutMs: PEER_STREAM_TIMEOUT_MS,
       signal: controller.signal,
     });
-    if (!upstream || (!upstream.ok && upstream.status !== 206)) {
+    if (!upstream || (!upstream.ok && upstream.status !== 206 && upstream.status !== 416)) {
       return false;
     }
 
@@ -303,7 +303,7 @@ export async function streamLibraryAudioPath(
       const value = upstream.headers.get(name);
       if (value) res.setHeader(name, value);
     }
-    if (req.method === "HEAD" || !upstream.body) {
+    if (req.method === "HEAD" || upstream.status === 416 || !upstream.body) {
       res.end();
       return true;
     }

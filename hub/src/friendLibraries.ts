@@ -78,18 +78,6 @@ const hasConnectServer = async (db: D1Database, instanceId: string) => {
   return Boolean(row?.ok);
 };
 
-const countInstanceShares = async (db: D1Database, instanceId: string) => {
-  const row = await db
-    .prepare(
-      `SELECT COUNT(*) AS total FROM library_shares
-       JOIN links ON links.id = library_shares.grantor_link_id
-       WHERE links.instance_id = ?`,
-    )
-    .bind(instanceId)
-    .first<{ total: number }>();
-  return Number(row?.total ?? 0);
-};
-
 export async function removeFriendLibrariesBetween(
   db: D1Database,
   accountId: string,
@@ -212,21 +200,21 @@ export async function offerFriendLibrary(
     };
   }
 
-  if (await hasConnectServer(db, link.instance_id)) {
-    const count = await countInstanceShares(db, link.instance_id);
-    if (count >= CONNECT_MAX_FRIEND_SHARES) {
-      return { ok: false, error: "connect_limit_reached" };
-    }
-  }
-
   const id = crypto.randomUUID();
-  await db
+  const inserted = await db
     .prepare(
       `INSERT INTO library_shares (id, grantor_link_id, grantee_account_id, created_at, accepted_at)
-       VALUES (?1, ?2, ?3, ?4, NULL)`,
+       SELECT ?1, ?2, ?3, ?4, NULL
+       WHERE NOT EXISTS (SELECT 1 FROM connect_servers WHERE instance_id = ?5)
+          OR (SELECT COUNT(*) FROM library_shares
+              JOIN links ON links.id = library_shares.grantor_link_id
+              WHERE links.instance_id = ?5) < ?6`,
     )
-    .bind(id, link.id, granteeAccountId, now)
+    .bind(id, link.id, granteeAccountId, now, link.instance_id, CONNECT_MAX_FRIEND_SHARES)
     .run();
+  if ((inserted.meta.changes ?? 0) === 0) {
+    return { ok: false, error: "connect_limit_reached" };
+  }
 
   return {
     ok: true,

@@ -207,6 +207,7 @@ async function fetchLibraryQueue(
   const { tracks, hasMore } = await parseResponse(
     libraryTracksClient.tracks.queue.$post({
       json: {
+        source: spec.source,
         query: spec.query,
         genre: spec.genre,
         status: spec.status,

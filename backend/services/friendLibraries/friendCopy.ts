@@ -252,7 +252,10 @@ export async function processFriendLibraryDownload(payload: PipelinePayload) {
     }
     const result = await withPipelineCommitLock(payload, async () => {
       try {
-        await writeAudioMetadata(stagingPath, job);
+        await writeAudioMetadata(stagingPath, {
+          ...job,
+          albumArtist: metadata.common.albumArtist || undefined,
+        });
       } catch (error) {
         if (!(error instanceof UnsupportedTagFormatError)) throw error;
       }

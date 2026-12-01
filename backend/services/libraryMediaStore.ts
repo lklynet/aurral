@@ -2639,23 +2639,25 @@ export function removeLibraryTrackIfNoAvailableMedia(trackId: number | string) {
 
     for (const albumId of albumIds) {
       const result = db
-        .prepare<[number, number]>(
+        .prepare<[number, number, number]>(
           `DELETE FROM library_albums
          WHERE id = ?
-           AND NOT EXISTS (SELECT 1 FROM library_album_tracks WHERE album_id = ?)`,
+           AND NOT EXISTS (SELECT 1 FROM library_album_tracks WHERE album_id = ?)
+           AND NOT EXISTS (SELECT 1 FROM library_management WHERE entity_kind = 'album' AND entity_id = ?)`,
         )
-        .run(albumId, albumId);
+        .run(albumId, albumId, albumId);
       if (result.changes > 0) removeLibrarySearchDocument("album", albumId);
       else touchLibraryAlbum(albumId);
     }
     for (const artistId of artistIds) {
       const result = db
-        .prepare<[number, number]>(
+        .prepare<[number, number, number]>(
           `DELETE FROM library_artists
          WHERE id = ?
-           AND NOT EXISTS (SELECT 1 FROM library_albums WHERE artist_id = ?)`,
+           AND NOT EXISTS (SELECT 1 FROM library_albums WHERE artist_id = ?)
+           AND NOT EXISTS (SELECT 1 FROM library_management WHERE entity_kind = 'artist' AND entity_id = ?)`,
         )
-        .run(artistId, artistId);
+        .run(artistId, artistId, artistId);
       if (result.changes > 0) removeLibrarySearchDocument("artist", artistId);
     }
     return true;
@@ -2923,7 +2925,25 @@ export function removeLibraryMediaFiles(source: string, paths: string[]) {
         "SELECT COUNT(*) AS count FROM library_media_files WHERE track_id = ? AND id != ?",
       )
       .get(file.track_id, file.id)!.count;
-    if (otherFiles === 0) {
+    const locallyManagedFriendTrack =
+      mediaSource === "friend" &&
+      Boolean(
+        db
+          .prepare<[number, number], number>(
+            `SELECT CASE WHEN EXISTS (
+               SELECT 1 FROM library_tracks WHERE id = ? AND monitored = 1
+             ) OR EXISTS (
+               SELECT 1
+               FROM library_album_tracks AS album_track
+               JOIN library_management AS management
+                 ON management.entity_kind = 'album' AND management.entity_id = album_track.album_id
+               WHERE album_track.track_id = ?
+             ) THEN 1 ELSE 0 END`,
+          )
+          .pluck()
+          .get(file.track_id, file.track_id),
+      );
+    if (otherFiles === 0 && !locallyManagedFriendTrack) {
       db.prepare<[number]>("UPDATE library_media_files SET available = 0 WHERE id = ?").run(
         file.id,
       );

@@ -47,7 +47,6 @@ import { isPipelinePayloadActive } from "./downloadJobs/downloadCancellation.ts"
 import { deferForInactiveOwner } from "./downloadJobs/playlistOwnerStatus.ts";
 import { discardHeldFile } from "./downloadJobs/reviewFiles.ts";
 import { processShareDownload } from "./shareLinks/download.ts";
-import { processFriendLibraryDownload } from "./friendLibraries/friendCopy.ts";
 import { processPluginPipelinePayload } from "./plugins/pluginDownloadSource.ts";
 import {
   discardSourceWork as discardContractSourceWork,
@@ -611,7 +610,10 @@ async function processSourcePayload(payload: PipelinePayload): Promise<PipelineP
   const inactiveOwner = deferForInactiveOwner(payload, currentJob);
   if (inactiveOwner) return inactiveOwner;
   if (payload.source === "share") return processShareDownload(payload);
-  if (payload.source === "friend-library") return processFriendLibraryDownload(payload);
+  if (payload.source === "friend-library") {
+    const { processFriendLibraryDownload } = await import("./friendLibraries/friendCopy.ts");
+    return processFriendLibraryDownload(payload);
+  }
   if (!isAnyDownloadSourceConfigured()) {
     const job = downloadTracker.getJob(payload.jobId);
     if (job) {

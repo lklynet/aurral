@@ -386,8 +386,7 @@ function LibraryPage() {
   const sourceIsStale = Boolean(
     selectedSource &&
     connectedFriendsQuery.isSuccess &&
-    (onlineFriends.length === 0 ||
-      !librarySourceOptions.some((option) => option.value === selectedSource)),
+    !librarySourceOptions.some((option) => option.value === selectedSource),
   );
   const effectiveSource = sourceIsStale ? "" : selectedSource;
 
@@ -881,6 +880,7 @@ function LibraryPage() {
       const total = homeTracksPage?.total ?? ownedLibraryTracks.length;
       const loaded = ownedLibraryTracks.length;
       return {
+        ...(effectiveSource && { source: effectiveSource }),
         sort: "newest",
         direction: "asc",
         nextOffset: loaded,
@@ -899,6 +899,7 @@ function LibraryPage() {
       const hasMore =
         pageData && "hasMore" in pageData && pageData.kind === "tracks" ? pageData.hasMore : false;
       return {
+        ...(effectiveSource && { source: effectiveSource }),
         ...(normalizedQuery && { query: normalizedQuery }),
         ...(selectedGenre && { genre: selectedGenre }),
         ...(selectedStatus && { status: selectedStatus }),
@@ -918,6 +919,7 @@ function LibraryPage() {
       const hasMore = favoritePages?.tracks?.hasMore ?? false;
       return {
         favorite: true,
+        ...(effectiveSource && { source: effectiveSource }),
         ...(normalizedQuery && { query: normalizedQuery }),
         ...(selectedGenre && { genre: selectedGenre }),
         ...(selectedStatus && { status: selectedStatus }),
@@ -930,6 +932,7 @@ function LibraryPage() {
     }
     return null;
   }, [
+    effectiveSource,
     favoritePages?.tracks?.hasMore,
     favoritePages?.tracks?.total,
     favoritePages?.tracks?.tracks?.length,

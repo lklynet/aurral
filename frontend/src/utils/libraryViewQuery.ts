@@ -354,7 +354,7 @@ export function libraryViewQueryOptions({
     queryFn: async ({ signal }) => {
       const [nextData, genres] = await Promise.all([
         fetchLibraryPages(view, signal),
-        getLibraryPage({ kind: "genres", page: 1, pageSize: 1 }),
+        getLibraryPage({ kind: "genres", page: 1, pageSize: 1, ...(source && { source }) }),
       ]);
       const pageResults = Array.isArray(nextData) ? nextData : [nextData];
       return finishLibraryView(view, {

@@ -110,7 +110,18 @@ const exportRowsStmt = db.prepare<[], ExportTrackRow>(`
   JOIN library_tracks AS track ON track.id = media.track_id
   JOIN library_album_tracks AS album_track
     ON album_track.track_id = track.id
-    AND (media.album_id = album_track.album_id OR media.album_id IS NULL)
+    AND (
+      media.album_id = album_track.album_id
+      OR (
+        media.album_id IS NULL
+        AND NOT EXISTS (
+          SELECT 1
+          FROM library_media_files AS friend_media
+          WHERE friend_media.album_id = album_track.album_id
+            AND friend_media.source = 'friend'
+        )
+      )
+    )
   JOIN library_albums AS album ON album.id = album_track.album_id
   JOIN library_artists AS artist ON artist.id = album.artist_id
   WHERE media.source IN ('aurral', 'readonly')
@@ -120,6 +131,7 @@ const exportRowsStmt = db.prepare<[], ExportTrackRow>(`
     album_track.disc_number,
     album_track.track_number,
     track.id,
+    CASE WHEN media.album_id = album.id THEN 0 ELSE 1 END,
     CASE WHEN media.source = 'aurral' THEN 0 ELSE 1 END,
     media.path
 `);

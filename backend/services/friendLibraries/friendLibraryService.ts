@@ -468,7 +468,32 @@ export async function removeFriendLibraryShare(_userId: number, grantId: string)
   await syncShareListener();
 }
 
-export async function syncConnectedFriendLibrary(
+const inFlightFriendSyncs = new Map<
+  string,
+  Promise<
+    | { status: "missing" }
+    | { status: "offline" }
+    | { status: "online"; changed: boolean; trackCount?: number }
+  >
+>();
+
+export function syncConnectedFriendLibrary(
+  grantId: string,
+  userId?: number,
+  expectedLink?: HubLinksRow,
+) {
+  const existing = inFlightFriendSyncs.get(grantId);
+  if (existing) return existing;
+  const run = runSyncConnectedFriendLibrary(grantId, userId, expectedLink).finally(() => {
+    if (inFlightFriendSyncs.get(grantId) === run) {
+      inFlightFriendSyncs.delete(grantId);
+    }
+  });
+  inFlightFriendSyncs.set(grantId, run);
+  return run;
+}
+
+async function runSyncConnectedFriendLibrary(
   grantId: string,
   userId?: number,
   expectedLink?: HubLinksRow,
@@ -478,8 +503,10 @@ export async function syncConnectedFriendLibrary(
   if (!initiatingLink || !isSameActiveHubLink(initiatingLink) || !connected) {
     return { status: "missing" as const };
   }
+  const startedRevision = connected.last_revision;
+  const startedSyncedAt = connected.last_synced_at;
 
-  const sinceQuery = connected.last_revision > 0 ? `?since=${connected.last_revision}` : "";
+  const sinceQuery = startedRevision > 0 ? `?since=${startedRevision}` : "";
   const response = await fetchPeer(grantId, `/share/library/manifest${sinceQuery}`, {
     timeoutMs: 30_000,
     userId,
@@ -569,11 +596,17 @@ export async function syncConnectedFriendLibrary(
 
   await withLibraryScan("friend", `friend://${grantId}`, async (scanId) => {
     const importTransaction = db.transaction(() => {
-      if (!isSameActiveHubLink(initiatingLink) || !getConnectedFriendLibrary(grantId)) {
+      if (!isSameActiveHubLink(initiatingLink)) return false;
+      const current = getConnectedFriendLibrary(grantId);
+      if (
+        !current ||
+        current.last_synced_at !== startedSyncedAt ||
+        current.last_revision !== startedRevision
+      ) {
         return false;
       }
       const localArtists = new Map<number, LibraryArtistsRow>();
-      const localAlbums = new Map<number, LibraryAlbumsRow>();
+      const localAlbums = new Map<number, { row: LibraryAlbumsRow; protected: boolean }>();
 
       for (const artist of manifest.artists) {
         const identityKey = artist.mbid
@@ -676,14 +709,15 @@ export async function syncConnectedFriendLibrary(
               albumArtist: album.albumArtist ?? remoteArtist?.name ?? null,
               releaseDate: album.releaseDate,
             });
-        localAlbums.set(album.id, upserted);
+        localAlbums.set(album.id, { row: upserted, protected: preserveAlbum });
       }
 
       for (const track of manifest.tracks) {
-        const localAlbum = localAlbums.get(track.albumId);
+        const localAlbumEntry = localAlbums.get(track.albumId);
+        const localAlbum = localAlbumEntry?.row;
         const remoteAlbum = albumById.get(track.albumId);
         const remoteArtist = remoteAlbum ? artistById.get(remoteAlbum.artistId) : null;
-        if (!localAlbum || !remoteAlbum) continue;
+        if (!localAlbumEntry || !localAlbum || !remoteAlbum) continue;
         const discNumber = track.discNumber || 1;
         const trackNumber = track.trackNumber || 0;
         const artistName = track.artistName ?? remoteArtist?.name ?? remoteAlbum.albumArtist;
@@ -726,7 +760,7 @@ export async function syncConnectedFriendLibrary(
           trackId: upsertedTrack.id,
           discNumber,
           trackNumber,
-          keepPosition: true,
+          keepPosition: localAlbumEntry.protected,
         });
         const mediaPath = buildFriendMediaPath(grantId, track.albumId, track.id);
         seenPaths.add(mediaPath);
