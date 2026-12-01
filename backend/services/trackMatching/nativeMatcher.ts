@@ -13,6 +13,7 @@ import { isVariousArtistsCredit } from "../../../lib/artistCredit.ts";
 import { implausibleBitrateKbps } from "./candidateNormalizer.ts";
 import type { NameList, ReleaseTrack } from "./semanticPolicy.ts";
 import { UUID_REGEX } from "../../../lib/uuid.ts";
+import { isrcKey } from "../importLists/catalogueIds.ts";
 
 type MatchPolicy = {
   version: string;
@@ -45,6 +46,18 @@ export function readRecordingMbid(value: unknown) {
   return UUID_REGEX.test(id) ? id : null;
 }
 
+// Download sources tag files with the recording's ISRC. Only a 12-character
+// code counts, the same rule the catalogue lookup keys on, so tags with an
+// empty or invalid entry first still name their recording.
+export function readIsrc(value: unknown) {
+  const list: unknown[] = Array.isArray(value) ? value : [value];
+  for (const entry of list) {
+    const key = isrcKey(typeof entry === "string" ? entry : null);
+    if (key) return key.slice("isrc:".length);
+  }
+  return null;
+}
+
 type RecordingRequest = {
   title?: string | null;
   albumName?: string | null;
@@ -52,7 +65,10 @@ type RecordingRequest = {
   artist?: NameList;
   artistAliases?: NameList;
   secondaryTypes?: NameList;
-  releaseTracks?: ReleaseTrack[] | null;
+  // An imported release's tracks also carry their recording IDs.
+  releaseTracks?:
+    | (ReleaseTrack & { recordingMbid?: unknown; recordingMbidAliases?: NameList })[]
+    | null;
   albumTrackTitles?: string[] | null;
   trackNumber?: unknown;
   discNumber?: unknown;
@@ -76,6 +92,7 @@ type RecordingCandidate = {
   directoryPath?: string | null;
   recordingMbid?: unknown;
   recording_mbid?: unknown;
+  isrcRecordingMbid?: unknown;
   durationMs?: unknown;
   duration_ms?: unknown;
   sizeBytes?: unknown;
@@ -348,6 +365,14 @@ export function compareRecording(
   const candidateId = readRecordingMbid(candidate.recordingMbid || candidate.recording_mbid) || "";
   const sameRecording = Boolean(candidateId) && requestIds.includes(candidateId);
   if (requestId && candidateId && !sameRecording) contradictions.push("recording-mbid");
+  // A file whose ISRC the catalogue maps to a requested recording is that
+  // recording. Its title and length may still differ: pressings and taggers
+  // vary both while the recording stays the same.
+  const isrcRecordingId = readRecordingMbid(candidate.isrcRecordingMbid) || "";
+  const sameIsrc = Boolean(isrcRecordingId) && requestIds.includes(isrcRecordingId);
+  // A resolved ISRC that names another recording is as strong a contradiction
+  // as a direct recording ID that does.
+  if (requestIds.length && isrcRecordingId && !sameIsrc) contradictions.push("isrc-recording-mbid");
   const offeredTitle = [candidate.versionTitle || candidate.title, candidate.fileNameTitle]
     .filter(Boolean)
     .join(" ");
@@ -381,8 +406,17 @@ export function compareRecording(
   );
   if (artist != null && artist < policy.minArtistNonConflictSimilarity)
     contradictions.push("artist");
+  // The ISRC names the recording, so a different title or artist credit
+  // cannot contradict it. Length still can, under the same window as a
+  // recording ID.
+  const effectiveContradictions = sameIsrc
+    ? contradictions.filter(
+        (contradiction) => contradiction !== "title" && contradiction !== "artist",
+      )
+    : contradictions;
   const evidence = [];
   if (sameRecording) evidence.push("recording-mbid");
+  if (sameIsrc) evidence.push("isrc");
   if (title >= policy.minTitleSimilarity) evidence.push("title");
   if (artist != null && artist >= policy.minArtistSimilarity) evidence.push("artist");
   if (gap != null && gap <= policy.maxDurationGapMs) evidence.push("duration");
@@ -391,10 +425,10 @@ export function compareRecording(
     title * 0.55 +
       (artist ?? 0) * 0.2 +
       (gap == null ? 0 : Math.max(0, 1 - gap / policy.maxDurationGapMs)) * 0.25 +
-      (evidence.includes("recording-mbid") ? 0.2 : 0),
+      (evidence.includes("recording-mbid") || evidence.includes("isrc") ? 0.2 : 0),
   );
   return {
-    contradictions,
+    contradictions: effectiveContradictions,
     evidence,
     score,
     titleSimilarity: title,
@@ -623,11 +657,21 @@ export function verifyDownloadedRecording(
   const prepared = prepareRecordingRequest(request);
   const result = compareRecording(request, observed, policy, prepared);
   const sameAlbum = isSameAlbumTitle(request.albumName, observed.album);
-  if (sameAlbum && isSiblingTrackPosition(request, observed.trackNumber, observed.discNumber)) {
+  // compareRecording normalizes the request's recording IDs before recording
+  // the ISRC evidence, so this check reuses that result.
+  const sameIsrc = result.evidence.includes("isrc");
+  // A file placed at another track keeps its place unless its ISRC names this
+  // recording; the resolver only stamps codes that are unambiguous.
+  if (
+    sameAlbum &&
+    !sameIsrc &&
+    isSiblingTrackPosition(request, observed.trackNumber, observed.discNumber)
+  ) {
     result.contradictions.push("sibling-track-index");
   }
   if (
     observed.fileNameTitle &&
+    !result.evidence.includes("isrc") &&
     (nonLatinTitleContradiction(request.title, observed.fileNameTitle) ||
       (result.titleSimilarity >= policy.minTitleSimilarity &&
         titleMatchText(observed.fileNameTitle) &&
@@ -636,9 +680,11 @@ export function verifyDownloadedRecording(
     result.contradictions.push("filename-title");
   }
   // Another song by the same artist with a similar length is not a near
-  // match: without its title or recording ID, a file is a different song.
+  // match: without its title or recording ID, a file is a different song. A
+  // resolved ISRC is its recording ID.
   if (
     !result.evidence.includes("recording-mbid") &&
+    !result.evidence.includes("isrc") &&
     !result.evidence.includes("title") &&
     !result.contradictions.includes("title")
   ) {
@@ -646,7 +692,8 @@ export function verifyDownloadedRecording(
   }
   let decision = "ambiguous";
   if (result.contradictions.length) decision = "no_match";
-  else if (result.evidence.includes("recording-mbid")) decision = "matched";
+  else if (result.evidence.includes("recording-mbid") || result.evidence.includes("isrc"))
+    decision = "matched";
   else if (
     result.evidence.includes("title") &&
     result.evidence.includes("artist") &&

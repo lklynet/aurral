@@ -4,7 +4,7 @@
 
 import type { IAudioMetadata, ICommonTagsResult } from "music-metadata";
 import { audioMetadata } from "../download/fixtures.ts";
-import { test, afterAll } from "vite-plus/test";
+import { test, afterAll, vi } from "vite-plus/test";
 import assert from "node:assert/strict";
 import { execFileSync } from "child_process";
 import { mkdtempSync, rmSync } from "node:fs";
@@ -15,6 +15,14 @@ import {
   selectVerifiedDownloadedFile,
   POST_DOWNLOAD_DECISIONS,
 } from "../../backend/services/trackMatching/index.ts";
+import { lookupIds } from "../../backend/services/providers/metadataProvider.ts";
+
+vi.mock("../../backend/services/providers/metadataProvider.ts", async (importOriginal) => ({
+  ...(await importOriginal<
+    typeof import("../../backend/services/providers/metadataProvider.ts")
+  >()),
+  lookupIds: vi.fn(),
+}));
 
 type ValidationInput = NonNullable<Parameters<typeof validateDownloadedTrackFile>[0]>;
 type Tags = Partial<
@@ -26,6 +34,7 @@ type Tags = Partial<
   track?: number;
   disc?: number;
   mbid?: string;
+  isrc?: string[];
 };
 
 const hasFfmpeg = (() => {
@@ -61,6 +70,7 @@ function stubParsed(
       trackNumber: tags.track ?? undefined,
       discNumber: tags.disc ?? undefined,
       mbRecordingId: tags.mbid,
+      isrcs: tags.isrc,
     },
     format: {
       trackInfo: [],
@@ -1125,4 +1135,477 @@ test("a bonus-track note on the requested title does not make the album copy ano
     },
   });
   assert.equal(outcome.decision, POST_DOWNLOAD_DECISIONS.VERIFIED, outcome.reason ?? "");
+});
+
+test("a file whose ISRC names the requested recording verifies despite a different title", async () => {
+  const recording = "11111111-1111-4111-8111-111111111111";
+  vi.mocked(lookupIds).mockResolvedValue(
+    new Map([["isrc:XXABC2600001", { trackMbid: recording, albumMbid: null, artistMbid: null }]]),
+  );
+  const release = {
+    releaseMbid: "release",
+    releaseGroupMbid: null,
+    title: "Album",
+    artistNames: ["The Band"],
+    compilation: false,
+    secondaryTypes: [],
+    tracks: [
+      {
+        title: "First Song",
+        artists: ["The Band"],
+        artistAliases: [],
+        durationMs: 200000,
+        trackNumber: 1,
+        discNumber: 1,
+        recordingMbid: recording,
+        recordingMbidAliases: [],
+        pressingDurationsMs: [],
+      },
+    ],
+  };
+  const request = {
+    artistName: "The Band",
+    trackName: "First Song",
+    albumName: "Album",
+    durationMs: 200000,
+    trackNumber: 1,
+    recordingMbid: recording,
+  };
+  const filePath = "/staging/01 A Completely Different Title.flac";
+  const withoutIsrc = await validateDownloadedTrackFile({
+    request,
+    filePath,
+    source: "soulseek",
+    options: {
+      release,
+      parseFile: stubParseFile(
+        stubParsed(
+          { title: "A Completely Different Title", artist: "The Band", album: "Album" },
+          201,
+        ),
+      ),
+    },
+  });
+  assert.equal(withoutIsrc.decision, POST_DOWNLOAD_DECISIONS.CONFLICTED);
+  const outcome = await validateDownloadedTrackFile({
+    request,
+    filePath,
+    source: "soulseek",
+    options: {
+      release,
+      isrcRecordingMbid: recording,
+      parseFile: stubParseFile(
+        stubParsed(
+          {
+            title: "A Completely Different Title",
+            artist: "The Band",
+            album: "Album",
+            isrc: ["XXABC2600001"],
+          },
+          201,
+        ),
+      ),
+    },
+  });
+  assert.equal(outcome.decision, POST_DOWNLOAD_DECISIONS.VERIFIED, JSON.stringify(outcome));
+});
+
+test("an ISRC settles a non-Latin title contradiction on the requested recording", async () => {
+  const recording = "22222222-2222-4222-8222-222222222222";
+  vi.mocked(lookupIds).mockResolvedValue(
+    new Map([["isrc:XXABC2600002", { trackMbid: recording, albumMbid: null, artistMbid: null }]]),
+  );
+  const release = {
+    releaseMbid: "release",
+    releaseGroupMbid: null,
+    title: "Album",
+    artistNames: ["The Band"],
+    compilation: false,
+    secondaryTypes: [],
+    tracks: [
+      {
+        title: "テスト曲その一",
+        artists: ["The Band"],
+        artistAliases: [],
+        durationMs: 200000,
+        trackNumber: 1,
+        discNumber: 1,
+        recordingMbid: recording,
+        recordingMbidAliases: [],
+        pressingDurationsMs: [],
+      },
+    ],
+  };
+  const request = {
+    artistName: "The Band",
+    trackName: "テスト曲その一",
+    albumName: "Album",
+    durationMs: 200000,
+    trackNumber: 1,
+    recordingMbid: recording,
+  };
+  const filePath = "/staging/01 別のテスト曲名.flac";
+  const withoutIsrc = await validateDownloadedTrackFile({
+    request,
+    filePath,
+    source: "soulseek",
+    options: {
+      release,
+      parseFile: stubParseFile(
+        stubParsed({ title: "別のテスト曲名", artist: "The Band", album: "Album" }, 200),
+      ),
+    },
+  });
+  assert.equal(withoutIsrc.decision, POST_DOWNLOAD_DECISIONS.CONFLICTED);
+  assert.ok(withoutIsrc.contradictions?.includes("title"));
+  const outcome = await validateDownloadedTrackFile({
+    request,
+    filePath,
+    source: "soulseek",
+    options: {
+      release,
+      isrcRecordingMbid: recording,
+      parseFile: stubParseFile(
+        stubParsed(
+          {
+            title: "別のテスト曲名",
+            artist: "The Band",
+            album: "Album",
+            isrc: ["XXABC2600002"],
+          },
+          200,
+        ),
+      ),
+    },
+  });
+  assert.equal(outcome.decision, POST_DOWNLOAD_DECISIONS.VERIFIED, JSON.stringify(outcome));
+  // The caller passes the folder's resolved recording to the import check.
+  const imported = await validateDownloadedTrackFile({
+    request,
+    filePath,
+    source: "tidarr",
+    options: {
+      isrcRecordingMbid: recording,
+      parseFile: stubParseFile(
+        stubParsed(
+          {
+            title: "別のテスト曲名",
+            artist: "The Band",
+            album: "Album",
+            isrc: ["XXABC2600002"],
+          },
+          200,
+        ),
+      ),
+    },
+  });
+  assert.equal(imported.decision, POST_DOWNLOAD_DECISIONS.VERIFIED, JSON.stringify(imported));
+});
+
+test("an ISRC does not widen the track duration window", async () => {
+  const recording = "33333333-3333-4333-8333-333333333333";
+  const release = {
+    releaseMbid: "release",
+    releaseGroupMbid: null,
+    title: "Album",
+    artistNames: ["The Band"],
+    compilation: false,
+    secondaryTypes: [],
+    tracks: [
+      {
+        title: "First Song",
+        artists: ["The Band"],
+        artistAliases: [],
+        durationMs: 200000,
+        trackNumber: 1,
+        discNumber: 1,
+        recordingMbid: recording,
+        recordingMbidAliases: [],
+        pressingDurationsMs: [],
+      },
+    ],
+  };
+  const outcome = await validateDownloadedTrackFile({
+    request: {
+      artistName: "The Band",
+      trackName: "First Song",
+      albumName: "Album",
+      durationMs: 200000,
+      trackNumber: 1,
+      recordingMbid: recording,
+    },
+    filePath: "/staging/01 A Completely Different Title.flac",
+    source: "soulseek",
+    options: {
+      release,
+      isrcRecordingMbid: recording,
+      parseFile: stubParseFile(
+        stubParsed(
+          {
+            title: "A Completely Different Title",
+            artist: "The Band",
+            album: "Album",
+            isrc: ["XXABC2600012"],
+          },
+          205,
+        ),
+      ),
+    },
+  });
+  assert.equal(outcome.decision, POST_DOWNLOAD_DECISIONS.CONFLICTED, JSON.stringify(outcome));
+  assert.ok(outcome.contradictions?.includes("duration"));
+});
+
+test("an ISRC that names another recording contradicts the requested one", async () => {
+  const requested = "55555555-5555-4555-8555-555555555555";
+  const other = "66666666-6666-4666-8666-666666666666";
+  const outcome = await validateDownloadedTrackFile({
+    request: {
+      artistName: "The Band",
+      trackName: "First Song",
+      albumName: "Album",
+      durationMs: 200000,
+      trackNumber: 1,
+      recordingMbid: requested,
+    },
+    filePath: "/staging/01 First Song.flac",
+    source: "soulseek",
+    options: {
+      isrcRecordingMbid: other,
+      parseFile: stubParseFile(
+        stubParsed({ title: "First Song", artist: "The Band", album: "Album", track: 1 }, 200),
+      ),
+    },
+  });
+  assert.equal(outcome.decision, POST_DOWNLOAD_DECISIONS.CONFLICTED, JSON.stringify(outcome));
+  assert.ok(outcome.contradictions?.includes("isrc-recording-mbid"));
+});
+
+test("an ISRC matches a request whose recording ID is uppercase", async () => {
+  const recording = "77777777-7777-4777-8777-777777777777";
+  const outcome = await validateDownloadedTrackFile({
+    request: {
+      artistName: "The Band",
+      trackName: "First Song",
+      albumName: "Album",
+      durationMs: 200000,
+      trackNumber: 2,
+      recordingMbidAliases: [recording.toUpperCase()],
+      albumTrackTitles: ["Other Song", "First Song"],
+    },
+    filePath: "/staging/01 First Song.flac",
+    source: "soulseek",
+    options: {
+      isrcRecordingMbid: recording,
+      parseFile: stubParseFile(
+        stubParsed({ title: "First Song", artist: "The Band", album: "Album", track: 1 }, 200),
+      ),
+    },
+  });
+  assert.equal(outcome.decision, POST_DOWNLOAD_DECISIONS.VERIFIED, JSON.stringify(outcome));
+});
+
+test("a release that does not place the request keeps the exact-identity duration window", async () => {
+  const other = "44444444-4444-4444-8444-444444444444";
+  const release = {
+    releaseMbid: "release",
+    releaseGroupMbid: null,
+    title: "Random Access Memories",
+    artistNames: ["Daft Punk"],
+    compilation: false,
+    secondaryTypes: [],
+    tracks: [
+      {
+        title: "Other Song",
+        artists: ["Daft Punk"],
+        artistAliases: [],
+        durationMs: 200000,
+        trackNumber: 1,
+        discNumber: 1,
+        recordingMbid: other,
+        recordingMbidAliases: [],
+        pressingDurationsMs: [],
+      },
+    ],
+  };
+  const filePath = "/staging/Get Lucky.flac";
+  const selection = await selectVerifiedDownloadedFile({
+    request: { ...GET_LUCKY },
+    filePaths: [filePath],
+    source: "soulseek",
+    options: {
+      release,
+      parseFile: stubParseFile(stubParsed({ title: "Get Lucky", artist: "Daft Punk" }, 253)),
+    },
+  });
+  assert.equal(
+    selection.validation?.decision,
+    POST_DOWNLOAD_DECISIONS.VERIFIED,
+    JSON.stringify(selection.validation),
+  );
+});
+
+// An album import: a two-track release, and a file numbered as the second track
+// that carries the first track's recording ISRC. Its folder holds one file per track.
+const ISRC_FIRST = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
+const ISRC_SECOND = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb";
+const twoTrackRelease = {
+  releaseMbid: "release",
+  releaseGroupMbid: null,
+  title: "Album",
+  artistNames: ["The Band"],
+  compilation: false,
+  secondaryTypes: [],
+  tracks: [
+    {
+      title: "First Song",
+      artists: ["The Band"],
+      artistAliases: [],
+      durationMs: 200000,
+      trackNumber: 1,
+      discNumber: 1,
+      recordingMbid: ISRC_FIRST,
+      recordingMbidAliases: [],
+      pressingDurationsMs: [],
+    },
+    {
+      title: "Second Song",
+      artists: ["The Band"],
+      artistAliases: [],
+      durationMs: 200000,
+      trackNumber: 2,
+      discNumber: 1,
+      recordingMbid: ISRC_SECOND,
+      recordingMbidAliases: [],
+      pressingDurationsMs: [],
+    },
+  ],
+};
+
+async function verifyMisplacedFirstSong({
+  fileIsrc,
+  tagIsrc,
+}: {
+  fileIsrc: string | null;
+  tagIsrc?: string[];
+}) {
+  return validateDownloadedTrackFile({
+    request: {
+      artistName: "The Band",
+      trackName: "First Song",
+      albumName: "Album",
+      durationMs: 200000,
+      trackNumber: 1,
+      recordingMbid: ISRC_FIRST,
+      albumTrackTitles: ["First Song", "Second Song"],
+    },
+    filePath: "/staging/02 First Song.flac",
+    source: "soulseek",
+    options: {
+      albumImport: true,
+      release: twoTrackRelease,
+      isrcRecordingMbid: fileIsrc,
+      parseFile: stubParseFile(
+        stubParsed(
+          {
+            title: "First Song",
+            artist: "The Band",
+            album: "Album",
+            track: 2,
+            isrc: tagIsrc ?? ["XXABC2600010"],
+          },
+          200,
+        ),
+      ),
+    },
+  });
+}
+
+test("a file numbered at another place verifies when its ISRC is unambiguous", async () => {
+  const outcome = await verifyMisplacedFirstSong({ fileIsrc: ISRC_FIRST });
+  assert.equal(outcome.decision, POST_DOWNLOAD_DECISIONS.VERIFIED, JSON.stringify(outcome));
+});
+
+test("the same misplaced file without an ISRC stays conflicted by its sibling place", async () => {
+  const outcome = await verifyMisplacedFirstSong({ fileIsrc: null, tagIsrc: [] });
+  assert.equal(outcome.decision, POST_DOWNLOAD_DECISIONS.CONFLICTED, JSON.stringify(outcome));
+  assert.ok(outcome.contradictions?.includes("sibling-track-index"));
+});
+
+test("an ISRC that names another recording does not clear the sibling place", async () => {
+  const outcome = await verifyMisplacedFirstSong({ fileIsrc: ISRC_SECOND });
+  assert.notEqual(outcome.decision, POST_DOWNLOAD_DECISIONS.VERIFIED, JSON.stringify(outcome));
+  assert.ok(outcome.contradictions?.includes("sibling-track-index"));
+});
+
+test("one track of an album verifies from its ISRC without a whole-album import", async () => {
+  vi.mocked(lookupIds).mockResolvedValue(
+    new Map([["isrc:XXABC2600011", { trackMbid: ISRC_SECOND, albumMbid: null, artistMbid: null }]]),
+  );
+  const filePath = "/staging/01 Second Song.flac";
+  const selection = await selectVerifiedDownloadedFile({
+    request: {
+      artistName: "The Band",
+      trackName: "Second Song",
+      albumName: "Album",
+      durationMs: 200000,
+      trackNumber: 2,
+      discNumber: 1,
+      recordingMbid: ISRC_SECOND,
+      albumTrackTitles: ["First Song", "Second Song"],
+      albumTrackCount: 2,
+    },
+    filePaths: [filePath],
+    source: "tidarr",
+    options: {
+      release: twoTrackRelease,
+      parseFile: stubParseFile(
+        stubParsed(
+          {
+            title: "Second Song",
+            artist: "Guest Singer",
+            album: "Album",
+            track: 1,
+            isrc: ["XXABC2600011"],
+          },
+          200,
+        ),
+      ),
+    },
+  });
+  assert.equal(selection.filePath, filePath);
+  assert.equal(
+    selection.validation?.decision,
+    POST_DOWNLOAD_DECISIONS.VERIFIED,
+    JSON.stringify(selection.validation),
+  );
+  const imported = await validateDownloadedTrackFile({
+    request: {
+      artistName: "The Band",
+      trackName: "Second Song",
+      albumName: "Album",
+      durationMs: 200000,
+      trackNumber: 2,
+      discNumber: 1,
+      recordingMbid: ISRC_SECOND,
+    },
+    filePath,
+    source: "tidarr",
+    options: {
+      isrcRecordingMbid: selection.isrcRecordingMbid,
+      parseFile: stubParseFile(
+        stubParsed(
+          {
+            title: "Second Song",
+            artist: "Guest Singer",
+            album: "Album",
+            track: 1,
+            isrc: ["XXABC2600011"],
+          },
+          200,
+        ),
+      ),
+    },
+  });
+  assert.equal(imported.decision, POST_DOWNLOAD_DECISIONS.VERIFIED, JSON.stringify(imported));
 });
