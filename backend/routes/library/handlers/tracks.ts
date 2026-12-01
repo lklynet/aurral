@@ -14,7 +14,13 @@ import { deezerPreviewSearchPath } from "../../../../lib/deezerPreview.ts";
 import fsp from "fs/promises";
 import path from "path";
 import { logger } from "../../../services/logger.ts";
-import { getLibraryForTrackIds } from "../../../services/libraryQueryService.ts";
+import {
+  getLibraryForTrackIds,
+  getLibraryTrackQueueIds,
+} from "../../../services/libraryQueryService.ts";
+import { getLibraryStars } from "../../../services/subsonicLibraryService.ts";
+import { toQueueTracks } from "../../../services/queueTracks.ts";
+import { LIBRARY_STATUSES } from "../../../../lib/libraryStatus.ts";
 import { asAppError } from "../../../../lib/errors.ts";
 import { isErrorStatus, isFailure } from "../../shared/errorStatus.ts";
 
@@ -64,6 +70,20 @@ const requireTrackDeletion = createMiddleware<AppEnv>(async (c, next) => {
 const trackMonitoringInput = v.object({ monitored: v.optional(v.boolean()) });
 
 const queueQuery = v.object({ page: v.optional(v.string()), pageSize: v.optional(v.string()) });
+
+const trackQueueInput = v.object({
+  query: v.optional(v.string()),
+  genre: v.optional(v.string()),
+  status: v.optional(v.picklist(LIBRARY_STATUSES)),
+  artistId: v.optional(v.union([v.string(), v.number()])),
+  favorite: v.optional(v.boolean()),
+  sort: v.optional(v.string()),
+  direction: v.optional(v.string()),
+  shuffle: v.optional(v.boolean()),
+  offset: v.optional(v.pipe(v.number(), v.integer(), v.minValue(0))),
+  limit: v.optional(v.pipe(v.number(), v.integer(), v.minValue(1), v.maxValue(100))),
+  exclude: v.optional(v.pipe(v.array(v.union([v.string(), v.number()])), v.maxLength(2000))),
+});
 
 const tracksQuery = v.object({
   albumId: v.optional(v.string()),
@@ -147,6 +167,25 @@ export default new Hono<AppEnv>()
         500,
       );
     }
+  })
+  .post("/tracks/queue", requireAuth, noCache, validate("json", trackQueueInput), (c) => {
+    const input = c.req.valid("json");
+    const user = c.var.user;
+    const { trackIds, hasMore } = getLibraryTrackQueueIds({
+      query: input.query,
+      genre: input.genre,
+      status: input.status ?? null,
+      artistId: input.artistId ?? null,
+      sort: input.sort ?? null,
+      direction: input.direction,
+      userId: user.id > 0 ? user.id : null,
+      favorites: input.favorite ? getLibraryStars(user).favorites : null,
+      shuffle: input.shuffle === true,
+      offset: input.offset ?? 0,
+      limit: input.limit ?? 50,
+      exclude: input.exclude ?? [],
+    });
+    return c.json({ tracks: toQueueTracks(trackIds), hasMore }, 200);
   })
   .get("/tracks/:id/files", requireAdmin, noCache, (c) => {
     const [track] = getLibraryForTrackIds({ ids: [c.req.param("id")] }).tracks;

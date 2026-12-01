@@ -16,6 +16,7 @@ import {
   upsertLibraryMediaFile,
   upsertLibraryTrack,
 } from "../../backend/services/libraryMediaStore.ts";
+import { starMany, unstarMany } from "../../backend/services/subsonicLibraryService.ts";
 
 test("library track reads remove nested filesystem paths", async () => {
   const root = await mkdtemp(path.join(tmpdir(), "aurral-canonical-route-"));
@@ -144,5 +145,200 @@ test("library track reads remove nested filesystem paths", async () => {
       }
     }
     await rm(root, { recursive: true, force: true });
+  }
+});
+
+test("library track queue shuffles across the entire library, excludes seen tracks, and respects filters", async () => {
+  const artistIds: number[] = [];
+  const albumIds: number[] = [];
+  const trackIds: number[] = [];
+  const favoriteKeys: string[] = [];
+  const prefix = `queue-test-${Date.now()}`;
+  const insertedUser = db
+    .prepare("INSERT INTO users (username, password_hash, role) VALUES (?, ?, ?)")
+    .run(`${prefix}-user`, "hash", "user");
+  const user = testUser(Number(insertedUser.lastInsertRowid), { username: `${prefix}-user` });
+
+  try {
+    const jazzArtist = upsertLibraryArtist({
+      identityKey: `${prefix}:artist:jazz`,
+      name: "Queue Jazz Artist",
+      metadata: { genres: ["QueueJazz"] },
+    });
+    const rockArtist = upsertLibraryArtist({
+      identityKey: `${prefix}:artist:rock`,
+      name: "Queue Rock Artist",
+      metadata: { genres: ["QueueRock"] },
+    });
+    artistIds.push(jazzArtist.id, rockArtist.id);
+
+    const jazzAlbum = upsertLibraryAlbum({
+      identityKey: `${prefix}:album:jazz`,
+      artistId: jazzArtist.id,
+      title: "Queue Jazz Album",
+      albumArtist: jazzArtist.name,
+      metadata: { genres: ["QueueJazz"] },
+    });
+    const rockAlbum = upsertLibraryAlbum({
+      identityKey: `${prefix}:album:rock`,
+      artistId: rockArtist.id,
+      title: "Queue Rock Album",
+      albumArtist: rockArtist.name,
+      metadata: { genres: ["QueueRock"] },
+    });
+    albumIds.push(jazzAlbum.id, rockAlbum.id);
+
+    const jazzTrackIds: number[] = [];
+    const rockTrackIds: number[] = [];
+    for (let index = 1; index <= 125; index += 1) {
+      const isJazz = index <= 25;
+      const artist = isJazz ? jazzArtist : rockArtist;
+      const album = isJazz ? jazzAlbum : rockAlbum;
+      const identityKey = `${prefix}:track:${String(index).padStart(3, "0")}`;
+      const seededTrack = upsertLibraryTrack({
+        identityKey,
+        title: `Queue Song ${String(index).padStart(3, "0")}`,
+        artistName: artist.name,
+      });
+      trackIds.push(seededTrack.id);
+      if (isJazz) jazzTrackIds.push(seededTrack.id);
+      else rockTrackIds.push(seededTrack.id);
+      linkLibraryAlbumTrack({ albumId: album.id, trackId: seededTrack.id, trackNumber: index });
+      upsertLibraryMediaFile({
+        trackId: seededTrack.id,
+        albumId: album.id,
+        source: "local",
+        path: `/music/${prefix}/${index}.flac`,
+        format: "flac",
+        size: 1000,
+        available: true,
+      });
+      if (index <= 10) favoriteKeys.push(`song:${identityKey}`);
+    }
+
+    const unavailableTrack = upsertLibraryTrack({
+      identityKey: `${prefix}:track:unavailable`,
+      title: "Queue Unavailable Song",
+      artistName: rockArtist.name,
+    });
+    trackIds.push(unavailableTrack.id);
+    linkLibraryAlbumTrack({
+      albumId: rockAlbum.id,
+      trackId: unavailableTrack.id,
+      trackNumber: 999,
+    });
+    upsertLibraryMediaFile({
+      trackId: unavailableTrack.id,
+      albumId: rockAlbum.id,
+      source: "local",
+      path: `/music/${prefix}/missing.flac`,
+      format: "flac",
+      size: 1000,
+      available: false,
+    });
+
+    await starMany(user, favoriteKeys, { skipLibraryValidation: true });
+
+    const unauth = await api.request("/library/tracks/queue", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ shuffle: true }),
+    });
+    assert.equal(unauth.status, 401);
+
+    const asUser = signedInAs(user).route("/", api);
+    const postQueue = async (payload: Record<string, unknown>) => {
+      const response = await asUser.request("/library/tracks/queue", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify(payload),
+      });
+      assert.equal(response.status, 200);
+      return (await response.json()) as {
+        tracks: { libraryTrackId: number; title: string; streamPath: string }[];
+        hasMore: boolean;
+      };
+    };
+
+    const seen = new Set<number>();
+    let hasMore = true;
+    let batches = 0;
+    while (hasMore && batches < 10) {
+      const result = await postQueue({
+        query: "Queue Song",
+        shuffle: true,
+        limit: 40,
+        exclude: [...seen],
+      });
+      batches += 1;
+      for (const track of result.tracks) {
+        assert.equal(seen.has(track.libraryTrackId), false);
+        assert.notEqual(track.libraryTrackId, unavailableTrack.id);
+        assert.match(track.streamPath, /^\/library\/stream\/\d+\/\d+$/);
+        seen.add(track.libraryTrackId);
+      }
+      hasMore = result.hasMore;
+    }
+    assert.equal(seen.size, 125);
+    assert.equal(hasMore, false);
+
+    const unfiltered = await postQueue({ shuffle: true, limit: 50 });
+    assert.equal(unfiltered.tracks.length, 50);
+    assert.equal(
+      unfiltered.tracks.every((track) => track.libraryTrackId !== unavailableTrack.id),
+      true,
+    );
+
+    const genreResult = await postQueue({ genre: "QueueJazz", shuffle: true, limit: 50 });
+    assert.equal(genreResult.tracks.length, 25);
+    assert.equal(genreResult.hasMore, false);
+    assert.deepEqual(
+      genreResult.tracks.map((track) => track.libraryTrackId).sort((a, b) => a - b),
+      [...jazzTrackIds].sort((a, b) => a - b),
+    );
+
+    const favResult = await postQueue({ favorite: true, shuffle: true, limit: 50 });
+    assert.equal(favResult.tracks.length, 10);
+    assert.equal(favResult.hasMore, false);
+
+    const playedUnplayed = await postQueue({ sort: "plays", shuffle: true, limit: 50 });
+    assert.equal(playedUnplayed.tracks.length, 0);
+    assert.equal(playedUnplayed.hasMore, false);
+
+    const sequential = await postQueue({
+      query: "Queue Song",
+      sort: "name",
+      direction: "asc",
+      shuffle: false,
+      offset: 100,
+      limit: 50,
+    });
+    assert.equal(sequential.tracks.length, 25);
+    assert.equal(sequential.hasMore, false);
+    assert.equal(sequential.tracks[0]?.title, "Queue Song 101");
+    assert.equal(sequential.tracks.at(-1)?.title, "Queue Song 125");
+  } finally {
+    if (favoriteKeys.length > 0) unstarMany(user, favoriteKeys);
+    if (trackIds.length > 0) {
+      const placeholders = trackIds.map(() => "?").join(",");
+      db.prepare(`DELETE FROM library_media_files WHERE track_id IN (${placeholders})`).run(
+        ...trackIds,
+      );
+      db.prepare(`DELETE FROM library_album_tracks WHERE track_id IN (${placeholders})`).run(
+        ...trackIds,
+      );
+      db.prepare(`DELETE FROM library_tracks WHERE id IN (${placeholders})`).run(...trackIds);
+    }
+    if (albumIds.length > 0) {
+      db.prepare(
+        `DELETE FROM library_albums WHERE id IN (${albumIds.map(() => "?").join(",")})`,
+      ).run(...albumIds);
+    }
+    if (artistIds.length > 0) {
+      db.prepare(
+        `DELETE FROM library_artists WHERE id IN (${artistIds.map(() => "?").join(",")})`,
+      ).run(...artistIds);
+    }
+    db.prepare("DELETE FROM users WHERE id = ?").run(user.id);
   }
 });
