@@ -143,6 +143,15 @@ function dropKeptFiles(tag: string) {
   dropKeptStmt.run(`${KEPT_FILES_PREFIX}${tag}`);
 }
 
+const dropKeptFilesIfUnchanged = db.transaction((tag: string, linked: ReadonlySet<string>) => {
+  const current = readKeptFiles(tag);
+  if (!current || current.every((file) => linked.has(file))) {
+    dropKeptStmt.run(`${KEPT_FILES_PREFIX}${tag}`);
+    return true;
+  }
+  return false;
+});
+
 // The finished download stays in qBittorrent to seed. Aurral links the audio
 // files it kept into the folder it gave the download, or copies them across
 // disks. A private torrent downloaded in full still only links the files
@@ -233,10 +242,21 @@ export const qbittorrentSource = {
     if (FAILED_STATES.has(torrent.state))
       throw new DownloadSourceError(`qBittorrent stopped the torrent: ${torrent.state}`);
     if (torrent.progress < 1 || BUSY_STATES.has(torrent.state)) return { done: false };
-    await linkAudioFiles(torrent, directory, readKeptFiles(id));
-    await qbittorrentClient.addTag(torrent.hash, IMPORTED_TAG);
-    dropKeptFiles(id);
-    return { done: true };
+    const linked = new Set<string>();
+    let tagged = false;
+    for (;;) {
+      const kept = readKeptFiles(id);
+      const pending = kept ? kept.filter((file) => !linked.has(file)) : null;
+      if (!pending || pending.length > 0) {
+        await linkAudioFiles(torrent, directory, pending);
+        for (const file of pending ?? []) linked.add(file);
+      }
+      if (!tagged) {
+        await qbittorrentClient.addTag(torrent.hash, IMPORTED_TAG);
+        tagged = true;
+      }
+      if (!kept || dropKeptFilesIfUnchanged(id, linked)) return { done: true };
+    }
   },
   // A finished download Aurral didn't import keeps seeding until qBittorrent's
   // seeding limit stops it, like an imported one: private trackers count a

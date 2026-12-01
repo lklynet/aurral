@@ -559,10 +559,18 @@ test("a private torrent's status links only the files Aurral kept, even across a
   fake.torrents = [torrent];
 
   await qbittorrentSource.albums!.files!.keep({ id: "aurral-1", paths: [torrent.files[0]!.name] });
-  await qbittorrentSource.albums!.files!.keep({ id: "aurral-1", paths: [torrent.files[1]!.name] });
   Object.assign(torrent, { state: "stalledUP", progress: 1 });
 
-  vi.spyOn(qbittorrentClient, "addTag").mockRejectedValueOnce(new Error("qBittorrent offline"));
+  const originalAddTag = qbittorrentClient.addTag.bind(qbittorrentClient);
+  vi.spyOn(qbittorrentClient, "addTag")
+    .mockRejectedValueOnce(new Error("qBittorrent offline"))
+    .mockImplementationOnce(async (hash, tag) => {
+      await qbittorrentSource.albums!.files!.keep({
+        id: "aurral-1",
+        paths: [torrent.files[1]!.name],
+      });
+      return originalAddTag(hash, tag);
+    });
   await assert.rejects(
     qbittorrentSource.status({ id: "aurral-1", directory }),
     /qBittorrent offline/,
