@@ -65,10 +65,7 @@ type RecordingRequest = {
   artist?: NameList;
   artistAliases?: NameList;
   secondaryTypes?: NameList;
-  // An imported release's tracks also carry their recording IDs.
-  releaseTracks?:
-    | (ReleaseTrack & { recordingMbid?: unknown; recordingMbidAliases?: NameList })[]
-    | null;
+  releaseTracks?: ReleaseTrack[] | null;
   albumTrackTitles?: string[] | null;
   trackNumber?: unknown;
   discNumber?: unknown;

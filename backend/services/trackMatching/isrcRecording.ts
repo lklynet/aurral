@@ -4,7 +4,8 @@
 // no MusicBrainz recording ID. The catalogue maps such an ISRC to its
 // recording, the same mapping playlist imports already trust, so a tagged
 // file can pair with the release track holding that recording even when its
-// title or length reads differently.
+// title, artist credit, or track number reads differently. Duration still
+// has to fit the release's window.
 //
 // Resolution only ever adds identity: an unknown ISRC, a failed lookup, or an
 // ambiguous one leaves the file matching by title and length, exactly as
@@ -79,7 +80,7 @@ export async function resolveListingFileIsrcs<
   if (!releaseRecordings.size) return resolved;
   const pending = new Map<string, ResolvedIsrcFile<File>[]>();
   for (const file of resolved) {
-    if (file.recordingMbid || file.isrcRecordingMbid) continue;
+    if (file.recordingMbid) continue;
     const key = isrcKey(file.isrc);
     if (!key) continue;
     const group = pending.get(key) ?? [];

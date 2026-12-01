@@ -142,7 +142,12 @@ const fromAlbum = (payload: SourcePayload, source: DownloadSource) =>
 const hasNextTry = (payload: SourcePayload, source: DownloadSource) =>
   hasNextCandidate(payload) &&
   (!fromAlbum(payload, source) || Number(payload.albumDownloads || 0) < MAX_TRACK_ALBUM_DOWNLOADS);
-const NEXT_TRY = { downloadedPath: null, pendingId: null, unreadPolls: 0 };
+const NEXT_TRY = {
+  downloadedPath: null,
+  pendingId: null,
+  unreadPolls: 0,
+  isrcRecordingMbid: null,
+};
 
 const usesDownload = (job: DownloadJob, sourceId: string, pendingId: string) =>
   job.downloadSource === sourceId &&
@@ -831,6 +836,7 @@ async function handleAlbumFinalize(payload: SourcePayload, source: DownloadSourc
       filedCount: null,
       filedPolls: 0,
       fallbackScanned: false,
+      isrcRecordingMbid: null,
     },
     onImported: () => {
       imported = true;
