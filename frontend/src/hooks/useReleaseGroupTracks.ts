@@ -20,6 +20,7 @@ export function useReleaseGroupTracks(
   return {
     tracks: tracksQuery.data ?? NO_TRACKS,
     isPending: Boolean(mbid) && tracksQuery.isPending,
+    isPlaceholderData: tracksQuery.isPlaceholderData,
     error: tracksQuery.error,
   };
 }

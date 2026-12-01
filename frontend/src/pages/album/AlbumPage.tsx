@@ -187,7 +187,18 @@ function AlbumPage() {
         albumState.reloadLibraryAlbumTracks(),
       ]),
   });
-  const previewingLibraryEdition = Boolean(editions.note);
+  const {
+    tracks: releaseTracks,
+    isPending: tracksLoading,
+    isPlaceholderData: tracksPlaceholder,
+    error: tracksError,
+  } = useReleaseGroupTracks(releaseGroupMbid, {
+    artistMbid: locationState?.artistMbid || undefined,
+    deezerAlbumId: focusRelease?.deezerAlbumId ? String(focusRelease.deezerAlbumId) : undefined,
+    release: editions.previewRelease,
+  });
+  const editionNote = editions.note(tracksPlaceholder || tracksLoading || Boolean(tracksError));
+  const previewingLibraryEdition = Boolean(editionNote);
   const title =
     (editions.visible && release.title) ||
     libraryAlbum?.title ||
@@ -195,16 +206,6 @@ function AlbumPage() {
     routeSeed?.title ||
     "";
   const headerPending = !title && (libraryLoading || releaseDetailsQuery.isPending);
-
-  const {
-    tracks: releaseTracks,
-    isPending: tracksLoading,
-    error: tracksError,
-  } = useReleaseGroupTracks(releaseGroupMbid, {
-    artistMbid: locationState?.artistMbid || undefined,
-    deezerAlbumId: focusRelease?.deezerAlbumId ? String(focusRelease.deezerAlbumId) : undefined,
-    release: editions.previewRelease,
-  });
 
   useEffect(() => {
     if (tracksError && !albumTracks.length && !releaseDetailsQuery.isError) {
@@ -358,6 +359,9 @@ function AlbumPage() {
         : [];
     return {
       ...row,
+      ...(editions.previewRelease &&
+        !tracksPlaceholder &&
+        entry.releaseTrack?.title && { title: entry.releaseTrack.title }),
       section,
       popular,
       key: entry.key,
@@ -639,12 +643,12 @@ function AlbumPage() {
               album={libraryAlbum}
               artist={libraryArtist}
               canManage={actions.canAddTracks}
-              edition={editions.note}
+              edition={editionNote}
               onChanged={actions.refreshLibraryActivity}
               onSettled={albumState.reloadLibraryAlbumTracks}
             />
-          ) : editions.note ? (
-            <AlbumEditionNote edition={editions.note} />
+          ) : editionNote ? (
+            <AlbumEditionNote edition={editionNote} />
           ) : awaitingRelease ? (
             <div className="native-library-album-status" data-tone="scheduled">
               <p className="native-library-album-status__label">

@@ -1768,10 +1768,12 @@ export function storeLibraryAlbumTrackList(
     release,
     basis = null,
     artistNameFor = () => null,
+    adopt = false,
   }: {
     release: AlbumRelease | null;
     basis?: string | null;
     artistNameFor?: (track: ReleaseTrack) => string | null;
+    adopt?: boolean;
   },
 ) {
   const tracks = (Array.isArray(release?.tracks) ? release.tracks : [])
@@ -1817,17 +1819,56 @@ export function storeLibraryAlbumTrackList(
       );
       return songs.get(songKey(track.title))!.length === 1 && named.length === 1 ? named[0] : null;
     });
+    fill((track) => unused.find((entry) => recorded(track)(entry) && atPlace(track)(entry)));
     fill((track) => unused.find(recorded(track)));
     const recordings = [];
+    const moves: {
+      trackId: number;
+      oldDisc: number;
+      oldTrack: number;
+      discNumber: number;
+      trackNumber: number;
+    }[] = [];
+    const inserts: {
+      trackId: number;
+      discNumber: number;
+      trackNumber: number;
+    }[] = [];
+    let tracksUpdated = false;
     for (const [index, track] of tracks.entries()) {
       const have = places[index];
       if (have || isSilenceTrack(track.title)) {
-        if (have?.identity_key && !have.has_files && isUnknownTitle(have.title))
-          upsertLibraryTrack({
-            identityKey: have.identity_key,
-            title: track.title,
-            artistName: track.artistName || album.album_artist,
-          });
+        if (have) {
+          const sameRecording = recorded(track)(have);
+          const shouldRetitle =
+            have.identity_key &&
+            (adopt && sameRecording && !isUnknownTitle(track.title)
+              ? track.title !== have.title
+              : !have.has_files && isUnknownTitle(have.title));
+          if (shouldRetitle) {
+            upsertLibraryTrack({
+              identityKey: have.identity_key,
+              title: track.title,
+              artistName: track.artistName || (have.artist_name ? null : album.album_artist),
+              syncSearch: false,
+            });
+            tracksUpdated = true;
+          }
+          if (
+            adopt &&
+            sameRecording &&
+            (have.disc_number !== track.discNumber || have.track_number !== track.trackNumber)
+          ) {
+            moves.push({
+              trackId: have.id,
+              oldDisc: have.disc_number,
+              oldTrack: have.track_number,
+              discNumber: track.discNumber,
+              trackNumber: track.trackNumber,
+            });
+            tracksUpdated = true;
+          }
+        }
         recordings.push(have?.mbid || track.mbid);
         continue;
       }
@@ -1844,13 +1885,38 @@ export function storeLibraryAlbumTrackList(
           title: track.title,
           artistName: track.artistName || album.album_artist,
         });
-      linkLibraryAlbumTrack({
-        albumId: album.id,
+      inserts.push({
         trackId: row.id,
         discNumber: track.discNumber,
         trackNumber: track.trackNumber,
       });
       recordings.push(track.mbid);
+    }
+    if (moves.length > 0) {
+      const removePos = db.prepare<[number, number, number, number]>(
+        `DELETE FROM library_album_tracks
+         WHERE album_id = ? AND track_id = ? AND disc_number = ? AND track_number = ?`,
+      );
+      const insertPos = db.prepare<[number, number, number, number, number]>(
+        `INSERT OR IGNORE INTO library_album_tracks
+         (album_id, track_id, disc_number, track_number, created_at)
+         VALUES (?, ?, ?, ?, ?)`,
+      );
+      const timestamp = now();
+      for (const move of moves) {
+        removePos.run(album.id, move.trackId, move.oldDisc, move.oldTrack);
+      }
+      for (const move of moves) {
+        insertPos.run(album.id, move.trackId, move.discNumber, move.trackNumber, timestamp);
+      }
+    }
+    for (const entry of inserts) {
+      linkLibraryAlbumTrack({
+        albumId: album.id,
+        trackId: entry.trackId,
+        discNumber: entry.discNumber,
+        trackNumber: entry.trackNumber,
+      });
     }
     const title = album.identity_key?.startsWith("release-group:") && normalizeText(release?.title);
     db.prepare<[string, string | null, number, number]>(
@@ -1872,7 +1938,10 @@ export function storeLibraryAlbumTrackList(
       now(),
       album.id,
     );
-    return { retitled: Boolean(title) && title !== album.title, albumId: album.id };
+    return {
+      retitled: (Boolean(title) && title !== album.title) || tracksUpdated,
+      albumId: album.id,
+    };
   })();
   if (stored && stored.retitled) syncLibrarySearchAlbumAndTracks(stored.albumId);
   if (stored) invalidateLibraryCache();
@@ -1889,7 +1958,7 @@ export function chooseLibraryAlbumEdition(
   artistNameFor?: (track: ReleaseTrack) => string | null,
 ) {
   const chosen = db.transaction(() => {
-    if (!storeLibraryAlbumTrackList(albumId, { release, artistNameFor })) return false;
+    if (!storeLibraryAlbumTrackList(albumId, { release, artistNameFor, adopt: true })) return false;
     db.prepare<[string, string, number, number]>(
       `UPDATE library_albums
        SET metadata_json = json_set(metadata_json, '$.requestedRelease', ?, '$.edition', ?, '$.trackListComplete', json('true')),
