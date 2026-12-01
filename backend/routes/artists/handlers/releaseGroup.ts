@@ -157,7 +157,8 @@ export default new Hono<AppEnv>()
     if (!UUID_REGEX.test(mbid)) return c.json({ error: "Invalid MBID format" }, 400);
     try {
       const group = await getAlbumByMbid(mbid, { withFallbackReleases: true });
-      const editions = albumEditions(group);
+      const current = libraryRelease(group);
+      const editions = albumEditions(group, current);
       return c.json(
         {
           editions: editions.map(({ id, name, date, trackCount }) => ({
@@ -166,7 +167,7 @@ export default new Hono<AppEnv>()
             date,
             trackCount,
           })),
-          library: editionOf(editions, libraryRelease(group))?.id ?? null,
+          library: editionOf(editions, current)?.id ?? null,
         },
         200,
       );

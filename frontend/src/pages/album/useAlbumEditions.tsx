@@ -110,7 +110,7 @@ export function useAlbumEditions({
       />
     ) : null;
 
-  const note =
+  const note = (previewLoading = false) =>
     libraryAlbumId != null && previewRelease && libraryEdition
       ? {
           name: libraryEdition.name,
@@ -119,7 +119,7 @@ export function useAlbumEditions({
               type="button"
               className="btn btn-secondary btn-sm"
               onClick={() => void adopt()}
-              disabled={saving}
+              disabled={saving || previewLoading}
               aria-busy={saving}
             >
               Use this edition

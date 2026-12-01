@@ -5,7 +5,8 @@ import { parseFile } from "./musicMetadata.ts";
 import { db } from "../config/db-sqlite.ts";
 import { readRawLibraryMetadata } from "./libraryMetadata.ts";
 import { asAppError } from "../../lib/errors.ts";
-import type { LibraryAlbumsRow } from "../db/rows.ts";
+import type { LibraryAlbumsRow, LibraryTracksRow } from "../db/rows.ts";
+import { isUnknownTitle } from "./trackMatching/titleText.ts";
 import {
   buildFallbackIdentityKey,
   buildIdentityKey,
@@ -400,6 +401,40 @@ const editionTitleStmt = db.prepare<[string | null], Pick<LibraryAlbumsRow, "tit
        json_extract(metadata_json, '$.requestedRelease')) IS NOT NULL`,
 );
 
+const editionTrackTitleStmt = db.prepare<[number, string | null], Pick<LibraryTracksRow, "title">>(
+  `SELECT track.title
+   FROM library_albums AS album
+   JOIN library_album_tracks AS link ON link.album_id = album.id
+   JOIN library_tracks AS track ON track.id = link.track_id
+   WHERE album.id = ?
+     AND track.identity_key = ?
+     AND json_valid(album.metadata_json)
+     AND json_extract(album.metadata_json, '$.requestedRelease') IS NOT NULL
+     AND EXISTS (
+       SELECT 1 FROM json_each(album.metadata_json, '$.trackList.recordings') WHERE value = track.mbid
+     )
+   LIMIT 1`,
+);
+
+const existingEditionTrackStmt = db.prepare<
+  [number, number, string],
+  Pick<LibraryTracksRow, "identity_key" | "mbid" | "title" | "metadata_json">
+>(
+  `SELECT track.identity_key, track.mbid, track.title, track.metadata_json
+   FROM library_albums AS album
+   JOIN library_album_tracks AS link ON link.album_id = album.id
+   JOIN library_tracks AS track ON track.id = link.track_id
+   WHERE album.id = ?
+     AND track.id = ?
+     AND album.identity_key = ?
+     AND json_valid(album.metadata_json)
+     AND json_extract(album.metadata_json, '$.requestedRelease') IS NOT NULL
+     AND EXISTS (
+       SELECT 1 FROM json_each(album.metadata_json, '$.trackList.recordings') WHERE value = track.mbid
+     )
+   LIMIT 1`,
+);
+
 const trackCreditedStmt = db.prepare(
   "SELECT 1 FROM library_tracks WHERE identity_key = ? AND artist_name IS NOT NULL",
 );
@@ -532,10 +567,17 @@ export async function scanMusicRoot({
             (titledAlbum && legacyKeyed.albumIds.has(titledAlbum.id) ? null : titledAlbum);
           const releaseAlbum = findLibraryAlbumByReleaseMbid(record.releaseGroupMbid) || namedAlbum;
           const albumKey = releaseAlbum?.identity_key || record.albumKey;
+          const unchangedFile = Boolean(
+            existing &&
+            Number(existing.size) === stat.size &&
+            Number(existing.mtime_ms) === stat.mtimeMs,
+          );
           const listedTrack =
             record.trackMbid || legacyKeyed.paths.has(filePath)
               ? null
-              : findLibraryAlbumTrack(albumKey, record);
+              : (unchangedFile && existing?.album_id && existing.track_id && albumKey
+                  ? existingEditionTrackStmt.get(existing.album_id, existing.track_id, albumKey)
+                  : null) || findLibraryAlbumTrack(albumKey, record);
           const trackKey = listedTrack?.identity_key || record.trackKey;
           const before =
             existing && !legacyKeyed.paths.has(filePath)
@@ -560,10 +602,19 @@ export async function scanMusicRoot({
           });
           if (record.artistMbids.length) setLibraryAlbumCredits(album.id, record.artistMbids);
           if (source === "aurral" || source === "readonly") claimUnownedAlbum(album);
+          const adoptedTrackTitle =
+            trackKey === record.trackKey
+              ? editionTrackTitleStmt.get(album.id, trackKey)?.title
+              : null;
           const track = upsertLibraryTrack({
             identityKey: trackKey,
             mbid: listedTrack?.mbid || record.trackMbid,
-            title: trackKey !== record.trackKey ? listedTrack!.title : record.title,
+            title:
+              trackKey !== record.trackKey
+                ? listedTrack!.title
+                : adoptedTrackTitle && !isUnknownTitle(adoptedTrackTitle)
+                  ? adoptedTrackTitle
+                  : record.title,
             artistName:
               trackPerformerStmt.get(trackKey, filePath, filePath, record.trackArtistName || null)
                 ?.artist_tag ?? (trackCreditedStmt.get(trackKey) ? null : record.artistName),

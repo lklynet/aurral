@@ -649,6 +649,106 @@ test("an album's editions are its whole tracklists, the standard first, named by
   assert.equal(chooseAlbumEdition(album, "truncated")?.id, "deluxe");
 });
 
+test("editions collapse identical recording orders, prefer readable digital or CD pressings, and ignore punctuation-only edition suffixes", async (t) => {
+  const repented = "a1a1a1a1-0000-4000-8000-000000000009";
+  const vinylTracks = [
+    track("Pray for Plagues", "rep-1", 1, 261000),
+    track("Tell Slater Not to Wash His D**k", "rep-2", 2, 219000),
+    track("⠋⠕⠗ ⠎⠞⠑⠧⠊⠑ ⠺⠕⠝⠙⠑⠗⠎ ⠑⠽⠑⠎ ⠕⠝⠇⠽", "rep-3", 3, 268000),
+  ];
+  const digitalTracks = [
+    track("Pray for Plagues (2026 Repented)", "rep-1", 1, 261000),
+    track("Tell Slater Not to Wash His Dick (2026 Repented)", "rep-2", 2, 219000),
+    track("For Stevie Wonder's Eyes Only (Braille) (2026 Repented)", "rep-3", 3, 268000),
+  ];
+  const cdTracks = [
+    track("Pray for Plagues (2026 Repented)", "rep-1", 1, 261000),
+    track("Tell Slater Not to Wash His D**k (2026 Repented)", "rep-2", 2, 219000),
+    track("For Stevie Wonder's Eyes Only (Braille) (2026 Repented)", "rep-3", 3, 268000),
+  ];
+  const bonusTracks = [...digitalTracks, track("Bonus", "rep-4", 4, 180000)];
+  const dlxTracks = [...bonusTracks, track("Extra", "rep-5", 5, 190000)];
+  await serveGroups(t, [
+    {
+      id: repented,
+      title: "Count Your Blessings | Repented",
+      artistId: "band",
+      artists: [{ id: "band", name: "The Band" }],
+      releases: [
+        {
+          id: "vinyl-braille",
+          title: "Count Your Blessings | Repented.",
+          status: "Official",
+          releaseDate: "2026-07-10",
+          disambiguation: "coke bottle green",
+          media: [{ format: '12" Vinyl', name: "", position: 1 }],
+          tracks: vinylTracks,
+        },
+        {
+          id: "digital-clean",
+          title: "Count Your Blessings | Repented",
+          status: "Official",
+          releaseDate: "2026-07-10",
+          disambiguation: "",
+          media: [{ format: "Digital Media", name: "", position: 1 }],
+          tracks: digitalTracks,
+        },
+        {
+          id: "cd-censored",
+          title: "Count Your Blessings | Repented.",
+          status: "Official",
+          releaseDate: "2026-09-04",
+          disambiguation: "",
+          media: [{ format: "CD", name: "", position: 1 }],
+          tracks: cdTracks,
+        },
+        {
+          id: "bonus-period",
+          title: "Count Your Blessings | Repented.",
+          status: "Official",
+          releaseDate: "2026-09-10",
+          disambiguation: "",
+          media: [{ format: "CD", name: "", position: 1 }],
+          tracks: bonusTracks,
+        },
+        {
+          id: "dlx-abbrev",
+          title: "Count Your Blessings | Repented (D.L.X.)",
+          status: "Official",
+          releaseDate: "2026-10-01",
+          disambiguation: "",
+          media: [{ format: "Digital Media", name: "", position: 1 }],
+          tracks: dlxTracks,
+        },
+      ],
+    },
+  ]);
+  const album = (await getAlbumByMbid(repented))!;
+  const editions = albumEditions(album);
+  assert.deepEqual(
+    editions.map(({ id, name, trackCount }) => [id, name, trackCount]),
+    [
+      ["digital-clean", "Standard", 3],
+      ["bonus-period", "Alternate edition", 4],
+      ["dlx-abbrev", "D.L.X.", 5],
+    ],
+  );
+  assert.equal(chooseLibraryRelease(album)?.id, "digital-clean");
+
+  const pinnedVinyl = album.releases.find((entry) => entry.id === "vinyl-braille")!;
+  const withPinnedVinyl = albumEditions(album, pinnedVinyl);
+  assert.deepEqual(
+    withPinnedVinyl.map(({ id, name }) => [id, name]),
+    [
+      ["digital-clean", "Standard"],
+      ["vinyl-braille", "Coke bottle green"],
+      ["bonus-period", "Alternate edition"],
+      ["dlx-abbrev", "D.L.X."],
+    ],
+  );
+  assert.equal(editionOf(withPinnedVinyl, pinnedVinyl)?.id, "vinyl-braille");
+});
+
 test("unavailable metadata leaves the request unresolved instead of guessing a tracklist from the jobs", async (t) => {
   await stubMetadata(t, []);
   assert.equal(
