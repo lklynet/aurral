@@ -8,6 +8,7 @@
     { "pattern": "aurral.org/v1/*", "zone_name": "aurral.org" },
     { "pattern": "aurral.org/account*", "zone_name": "aurral.org" },
     { "pattern": "aurral.org/link*", "zone_name": "aurral.org" },
+    { "pattern": "aurral.org/sign-in*", "zone_name": "aurral.org" },
     { "pattern": "aurral.org/connect*", "zone_name": "aurral.org" },
   ],
   "vars": {

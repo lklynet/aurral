@@ -1,4 +1,5 @@
-import { forgetHubLink } from "../services/hubLink.ts";
+import { forgetHubLink, linkedLink } from "../services/hubLink.ts";
+import { hasUsableSignInMethod } from "../services/authMethods.ts";
 import { releaseDeletedUserFromPlaylists } from "../services/playlists/playlistMembers.ts";
 import { Hono } from "hono";
 import * as v from "valibot";
@@ -87,7 +88,14 @@ export default new Hono<AppEnv>()
     try {
       const users = userOps.getAllUsers();
       return c.json(
-        users.map((user) => ({ ...user, listenHistory: getListenHistory(user.id) })),
+        users.map((user) => ({
+          ...user,
+          listenHistory: getListenHistory(user.id),
+          hubSignInOnly:
+            user.status === "active" &&
+            Boolean(linkedLink(user.id)?.allow_sign_in === 1) &&
+            !hasUsableSignInMethod(user.id, { excludeHubSignIn: true }),
+        })),
         200,
       );
     } catch (e) {
@@ -405,7 +413,7 @@ export default new Hono<AppEnv>()
         return c.json({ error: "User not found" }, 404);
       }
       deleteSessionsByUserId(id);
-      forgetHubLink(id);
+      forgetHubLink(id, { force: true });
       await releaseDeletedUserFromPlaylists(id);
       userOps.deleteUser(id);
       dbOps.deleteUserSettings(id);
@@ -443,9 +451,7 @@ export default new Hono<AppEnv>()
       return c.json({ error: "Identity not found" }, 404);
     }
 
-    const user = userOps.getUserById(c.var.user.id);
-    const remaining = userIdentityOps.countForUser(c.var.user.id) - 1;
-    if (remaining <= 0 && !user?.hasLocalPassword) {
+    if (!hasUsableSignInMethod(c.var.user.id, { excludeIdentityId: identityId })) {
       return c.json(
         {
           error: "last_auth_method",

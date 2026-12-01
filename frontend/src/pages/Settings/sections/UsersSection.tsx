@@ -261,7 +261,7 @@ function AutoLoginGroup() {
   );
 }
 
-function HubAccountsGroup() {
+function HubAccountsGroup({ users }: { users: ReturnType<typeof useSettingsUsers> }) {
   const { user } = useAuth();
   const { settings } = useServerSettings();
   const saveSecurity = useSaveSecurity();
@@ -274,6 +274,11 @@ function HubAccountsGroup() {
   });
   const connectHost =
     connect.data?.enabled && connect.data.connectUrl ? new URL(connect.data.connectUrl).host : null;
+  const selfNeedsHub = Boolean(users.data?.find((entry) => entry.id === user?.id)?.hubSignInOnly);
+  const otherHubOnlyCount = (users.data ?? []).filter(
+    (entry) => entry.id !== user?.id && entry.hubSignInOnly,
+  ).length;
+  const accountsOn = settings.security.aurralAccounts !== false;
 
   const save = async (aurralAccounts: boolean) => {
     setSaving(true);
@@ -284,28 +289,50 @@ function HubAccountsGroup() {
     void queryClient.invalidateQueries({ queryKey: queryKeys.mySessions(user?.id) });
   };
 
+  const confirmParts = [
+    ...(connectHost || !connect.isSuccess
+      ? [`Aurral Connect goes offline, so ${connectHost ?? "its address"} stops working.`]
+      : []),
+    "Friends stop working, nobody can publish new playlists, and aurral.org sign-in turns off.",
+    ...(otherHubOnlyCount > 0
+      ? [
+          `${otherHubOnlyCount === 1 ? "1 user has" : `${otherHubOnlyCount} users have`} no local password and won't be able to sign in until you set one for them.`,
+        ]
+      : ["People with local passwords can still sign in at home."]),
+  ];
+
   return (
     <SettingsGroup title="aurral.org accounts">
       <SettingsRow
         label="Allow aurral.org accounts"
         htmlFor="users-aurral-accounts"
-        help="People here can link a free aurral.org account for friends, public playlists, and Aurral Connect. Turning this off also takes Aurral Connect offline."
+        help={
+          accountsOn && selfNeedsHub
+            ? "Set a local password in Profile before turning this off."
+            : "People here can link a free aurral.org account for sign-in, friends, public playlists, and Aurral Connect. Turning this off also takes Aurral Connect offline."
+        }
       >
         <PillToggle
           id="users-aurral-accounts"
-          checked={settings.security.aurralAccounts !== false}
-          disabled={saving}
+          checked={accountsOn}
+          disabled={saving || (accountsOn && selfNeedsHub)}
           aria-label="Allow aurral.org accounts"
           onChange={(event) => {
-            if (!event.target.checked && (connectHost || !connect.isSuccess)) setConfirmOff(true);
-            else void save(event.target.checked);
+            if (
+              !event.target.checked &&
+              (connectHost || !connect.isSuccess || otherHubOnlyCount > 0)
+            ) {
+              setConfirmOff(true);
+            } else {
+              void save(event.target.checked);
+            }
           }}
         />
       </SettingsRow>
       <ConfirmModal
         open={confirmOff}
         title="Turn off aurral.org accounts?"
-        body={`Aurral Connect goes offline, so ${connectHost ?? "its address"} stops working. Friends stop working and nobody can publish new playlists. People can still sign in at home.`}
+        body={confirmParts.join(" ")}
         confirmLabel="Turn off"
         busyLabel="Turning off…"
         tone="danger"
@@ -344,7 +371,7 @@ export function UsersSection() {
       <UsersGroup users={users} />
       <SignInGroup />
       <AutoLoginGroup />
-      <HubAccountsGroup />
+      <HubAccountsGroup users={users} />
     </SettingsPage>
   );
 }

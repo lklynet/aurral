@@ -19,6 +19,7 @@ import {
 import {
   getApiKey,
   isApiKeyManagedByEnv,
+  isCrossSite,
   rotateApiKey,
   buildPermissions,
 } from "../services/auth.ts";
@@ -37,6 +38,14 @@ import {
   exchangeGoogleCallback,
   startGoogleAuth,
 } from "../services/googleAuth.ts";
+import {
+  clearedHubTransactionCookie,
+  exchangeHubSignInCallback,
+  handleHubSignInCallback,
+  HubSignInError,
+  startHubSignIn,
+} from "../services/hubSignIn.ts";
+import { requestCredentials } from "./shared/requestCredentials.ts";
 import { logger } from "../services/logger.ts";
 import { ConnectAuthError, exchangeConnectAssertion } from "../services/connect/connectAuth.ts";
 import { getConnectConfig } from "../services/connect/connectStore.ts";
@@ -357,5 +366,81 @@ export default new Hono<AppEnv>()
         { error: failure?.message || "Google exchange failed" },
         exchangeStatus(failure),
       );
+    }
+  })
+  .get("/hub/login", async (c) => {
+    const trustedProxy = c.var.clientIp !== c.var.peerIp;
+    const forwardedHost = trustedProxy
+      ? (c.req.header("x-forwarded-host")?.split(",")[0] ?? "").trim()
+      : "";
+    const host = forwardedHost || (c.req.header("host") ?? "").trim();
+    const protocol = c.var.protocol === "https" ? "https" : "http";
+    const basePath = c.req.query("base_path") ?? "";
+    const safePrefix =
+      basePath && basePath !== "/" && basePath.startsWith("/") && !basePath.startsWith("//")
+        ? basePath.replace(/\/+$/, "")
+        : "";
+    try {
+      const login = await startHubSignIn({
+        origin: `${protocol}://${host}`,
+        basePath: safePrefix,
+        secure: isSecure(c),
+      });
+      if (!login) {
+        return c.redirect(
+          `${safePrefix}/sso/complete#error=${encodeURIComponent("Sign in with aurral.org is turned off on this server.")}&provider=hub`,
+          302,
+        );
+      }
+      c.header("Set-Cookie", login.cookie);
+      return c.redirect(login.authUrl, 302);
+    } catch (error) {
+      const message =
+        error instanceof HubSignInError ? error.message : "Couldn't start aurral.org sign-in.";
+      logger.warn("auth", "Hub sign-in start failed:", { message });
+      return c.redirect(
+        `${safePrefix}/sso/complete#error=${encodeURIComponent(message)}&provider=hub`,
+        302,
+      );
+    }
+  })
+  .get("/hub/callback", async (c) => {
+    try {
+      const { code, basePath } = await handleHubSignInCallback({
+        code: c.req.query("code"),
+        state: c.req.query("state"),
+        cookieHeader: c.req.header("cookie"),
+      });
+      return c.redirect(
+        `${basePath}/sso/complete#code=${encodeURIComponent(code)}&provider=hub`,
+        302,
+      );
+    } catch (error) {
+      const message =
+        error instanceof HubSignInError ? error.message : "Sign in with aurral.org failed.";
+      const basePath = error instanceof HubSignInError ? error.basePath : "";
+      logger.warn("auth", "Hub sign-in callback failed:", { message });
+      c.header("Set-Cookie", clearedHubTransactionCookie(isSecure(c)));
+      return c.redirect(
+        `${basePath}/sso/complete#error=${encodeURIComponent(message)}&provider=hub`,
+        302,
+      );
+    }
+  })
+  .post("/hub/exchange", validate("json", exchangeBody), (c) => {
+    if (isCrossSite(requestCredentials(c))) {
+      return c.json({ error: "Cross-site sign-in exchange is not allowed" }, 403);
+    }
+    try {
+      const result = exchangeHubSignInCallback(c.req.valid("json").code, exchangeRequest(c));
+      c.header("Set-Cookie", clearedHubTransactionCookie(isSecure(c)));
+      return c.json(result, 200);
+    } catch (error) {
+      c.header("Set-Cookie", clearedHubTransactionCookie(isSecure(c)));
+      if (error instanceof HubSignInError) {
+        return c.json({ error: error.message }, error.status);
+      }
+      const failure = asAppError(error);
+      return c.json({ error: failure?.message || "Hub exchange failed" }, exchangeStatus(failure));
     }
   });

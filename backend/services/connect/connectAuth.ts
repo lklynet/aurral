@@ -8,6 +8,7 @@ import { createSession } from "../../config/session-helpers.ts";
 import { userOps } from "../../db/helpers/index.ts";
 import { buildPermissions } from "../auth.ts";
 import { findUserIdByHubAccountId, hubLinksEnabled, hubRequest } from "../hubLink.ts";
+import { isOidcOnly } from "../oidcAuth.ts";
 import { getShareInstance, SHARE_ORIGIN } from "../shareLinks/store.ts";
 import { getConnectConfig } from "./connectStore.ts";
 
@@ -86,7 +87,7 @@ export async function exchangeConnectAssertion(
   meta: { ip: string | null; userAgent: string | null },
 ) {
   const config = getConnectConfig();
-  if (!config.enabled || !config.allowHubSignIn || !hubLinksEnabled()) {
+  if (!config.enabled || !config.allowHubSignIn || !hubLinksEnabled() || isOidcOnly()) {
     throw new ConnectAuthError(
       403,
       "connect_sign_in_disabled",

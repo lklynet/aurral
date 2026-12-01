@@ -58,8 +58,8 @@ const layout = (title: string, body: Page) =>
     </html>`;
 
 const LEGAL = html`<p class="muted">
-  With email we keep your address for sign-in. From GitHub or Discord we keep only your account ID.
-  <a href="/privacy">Privacy</a> · <a href="/terms">Terms</a>
+  With email we keep your address for sign-in. From Google, GitHub, or Discord we keep only your
+  account ID. <a href="/privacy">Privacy</a> · <a href="/terms">Terms</a>
 </p>`;
 
 const codeField = (code: string | null) =>
@@ -115,11 +115,13 @@ export const signInPage = (
     html`<h1>Sign in to aurral.org</h1>
       <p class="muted">
         ${
-          next
-            ? "Sign in to find your Aurral server."
-            : code
-              ? "Sign in to link your local account."
-              : "Manage your handle, linked accounts, and Aurral Connect."
+          next?.startsWith("/sign-in?")
+            ? "Sign in to continue to your Aurral server."
+            : next
+              ? "Sign in to find your Aurral server."
+              : code
+                ? "Sign in to link your local account."
+                : "Manage your handle, linked accounts, and Aurral Connect."
         }
       </p>
       ${error ? html`<p class="error" role="alert">${SIGN_IN_ERRORS[error]}</p>` : ""}
@@ -262,6 +264,7 @@ export type AccountConnectView = {
   emailPortalUrl: string | null;
   checkoutSuccess: boolean;
   serverDisabled: boolean;
+  linked: boolean;
   billingError: AccountBillingError | null;
 };
 
@@ -418,6 +421,13 @@ export const accountPage = (
     `@${handle}`,
     html`<h1>@${handle}</h1>
       <p class="muted">${signedInLabel}</p>
+      ${
+        connect.linked
+          ? html`<p class="muted" role="status">
+              Linked! You can return to your Aurral tab to finish up.
+            </p>`
+          : ""
+      }
       <h2>Aurral Connect</h2>
       ${
         connect.checkoutSuccess
@@ -513,6 +523,10 @@ export const unlinkPage = (link: LinkRow) =>
         }
         You can link it again anytime.
       </p>
+      <p class="warn">
+        If you sign in to that server with aurral.org, set a local password there first so you
+        aren't locked out.
+      </p>
       <form method="post" action="/account/unlink/${link.id}">
         <button class="button danger">Unlink</button>
       </form>
@@ -559,8 +573,8 @@ export const linkConfirmPage = (handle: string, userName: string, code: string) 
         <li>Its admin can do anything this link can.</li>
         <li>Linking gives aurral.org no access to your server.</li>
         <li>
-          If that server has Aurral Connect and allows it, you can sign in to it on music.aurral.org
-          as @${handle}.
+          If you allow it on that server, you can also sign in to it with your aurral.org account as
+          @${handle}.
         </li>
       </ul>
       <form method="post" action="/link">
@@ -578,6 +592,10 @@ export const deletePage = (handle: string | null, hasActiveSubscription = false)
       <p class="muted">
         This deletes your aurral.org account and unlinks every server.
         ${handle ? `@${handle} can't be claimed by anyone for 90 days.` : ""}
+      </p>
+      <p class="warn">
+        If you sign in to a server with aurral.org, set a local password there first so you aren't
+        locked out.
       </p>
       ${
         hasActiveSubscription
@@ -613,6 +631,26 @@ export const connectAuthorizePage = (
         <input type="hidden" name="client_id" value="${params.clientId}" />
         <input type="hidden" name="redirect_uri" value="${params.redirectUri}" />
         <input type="hidden" name="code_challenge" value="${params.codeChallenge}" />
+        <input type="hidden" name="state" value="${params.state}" />
+        <button class="button primary">Continue as @${handle}</button>
+      </form>
+      <a class="button" href="/account">Cancel</a>
+      ${signOut(null, `Not @${handle}? Sign out`, params.next)}`,
+  );
+
+export const serverSignInPage = (
+  handle: string,
+  targetHost: string,
+  params: { requestId: string; state: string; next: string },
+) =>
+  layout(
+    "Sign in with aurral.org",
+    html`<h1>Sign in to ${targetHost} as @${handle}?</h1>
+      <p class="muted">
+        Only continue if you started this sign-in on <span class="mono">${targetHost}</span>.
+      </p>
+      <form method="post" action="/sign-in">
+        <input type="hidden" name="request" value="${params.requestId}" />
         <input type="hidden" name="state" value="${params.state}" />
         <button class="button primary">Continue as @${handle}</button>
       </form>

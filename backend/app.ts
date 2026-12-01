@@ -20,6 +20,10 @@ const signInLimit = rateLimit({
   limit: 10,
   skipSuccessfulRequests: true,
 });
+const hubSignInStartLimit = rateLimit({
+  windowMs: FIFTEEN_MINUTES,
+  limit: 20,
+});
 
 export const app = new Hono<AppEnv>({ strict: false })
   .use((_c, next) =>
@@ -56,6 +60,8 @@ export const app = new Hono<AppEnv>({ strict: false })
   .use("/api/auth/connect-exchange", signInLimit)
   .use("/api/auth/oidc/login", signInLimit)
   .use("/api/auth/oidc/exchange", signInLimit)
+  .use("/api/auth/hub/login", hubSignInStartLimit)
+  .use("/api/auth/hub/exchange", signInLimit)
   .use("/api/users/me/password", signInLimit)
   .route("/api", api)
   .route("/", subsonic)

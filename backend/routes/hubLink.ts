@@ -1,6 +1,6 @@
 import { Hono } from "hono";
 import * as v from "valibot";
-import { requireAuth, requireUserAccount } from "../middleware/guards.ts";
+import { requireAuth, requireRecentAuth, requireUserAccount } from "../middleware/guards.ts";
 import type { AppEnv } from "../middleware/requestUser.ts";
 import { validate } from "../middleware/validate.ts";
 import { getCommunityProfile } from "../services/discovery/browsePlaylists.ts";
@@ -13,7 +13,13 @@ import {
   removeFriend,
   shareListening,
 } from "../services/hubFriends.ts";
-import { forgetHubLink, HubLinkError, hubLinkStatus, startHubLink } from "../services/hubLink.ts";
+import {
+  forgetHubLink,
+  HubLinkError,
+  hubLinkStatus,
+  setHubLinkSignIn,
+  startHubLink,
+} from "../services/hubLink.ts";
 import {
   makePlaylistPrivate,
   makePlaylistPublic,
@@ -41,14 +47,41 @@ export default new Hono<AppEnv>()
     try {
       return c.json(await startHubLink(c.var.user));
     } catch (error) {
-      if (error instanceof HubLinkError) return c.json({ error: error.message }, 502);
+      if (error instanceof HubLinkError) {
+        return c.json({ error: error.code || error.message, message: error.message }, error.status);
+      }
       throw error;
     }
   })
   .delete("/", async (c) => {
-    forgetHubLink(c.var.user.id);
-    return c.json(await hubLinkStatus(c.var.user.id));
+    try {
+      forgetHubLink(c.var.user.id);
+      return c.json(await hubLinkStatus(c.var.user.id));
+    } catch (error) {
+      if (error instanceof HubLinkError) {
+        return c.json({ error: error.code || error.message, message: error.message }, error.status);
+      }
+      throw error;
+    }
   })
+  .put(
+    "/sign-in",
+    requireRecentAuth(),
+    validate("json", v.object({ allowSignIn: v.boolean() })),
+    async (c) => {
+      try {
+        return c.json(await setHubLinkSignIn(c.var.user.id, c.req.valid("json").allowSignIn));
+      } catch (error) {
+        if (error instanceof HubLinkError) {
+          return c.json(
+            { error: error.code || error.message, message: error.message },
+            error.status,
+          );
+        }
+        throw error;
+      }
+    },
+  )
   .get("/friends", async (c) => {
     try {
       return c.json(await friendLists(c.var.user.id));

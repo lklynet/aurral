@@ -91,6 +91,9 @@ export function isOidcEnabled() {
   return !!getRequiredConfig();
 }
 
+export const currentOidcIssuer = () =>
+  process.env.OIDC_ENABLED === "true" ? (getRequiredConfig()?.issuer ?? null) : null;
+
 export const isOidcOnly = () => process.env.OIDC_ONLY === "true" && isOidcEnabled();
 
 export function getOidcBootstrapInfo() {

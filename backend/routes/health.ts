@@ -19,6 +19,7 @@ import {
 import { getOidcBootstrapInfo } from "../services/oidcAuth.ts";
 import { pendingLidarrConversion } from "../services/lidarrConversionReport.ts";
 import { isGoogleLoginEnabled } from "../services/googleAuth.ts";
+import { isDirectHubSignInEnabled } from "../services/hubSignIn.ts";
 import { getDiscoveryStatus } from "../services/discovery/userDiscovery.ts";
 import { getCachedArtistCount } from "../services/libraryManager.ts";
 import { logger } from "../services/logger.ts";
@@ -230,6 +231,7 @@ type BootstrapPayload = {
   oidcLogoutUrl: string | null;
   oidcOnly: boolean;
   googleLoginEnabled: boolean;
+  hubSignInEnabled?: boolean;
   ssoOnly: boolean;
   onboardingRequired: boolean;
   dateTimeFormat: string;
@@ -277,6 +279,10 @@ function buildBootstrapPayload(req: CredentialRequest) {
     appVersion: APP_VERSION,
     api: API_CONTRACT,
   };
+
+  if (!currentUser) {
+    payload.hubSignInEnabled = isDirectHubSignInEnabled();
+  }
 
   if (currentUser) {
     payload.user = {

@@ -9,6 +9,7 @@ import { useDocumentTitle } from "../hooks/useDocumentTitle";
 import { useSiteLogo } from "../hooks/useSiteLogo";
 import { DotLoader } from "../components/DotLoader";
 import { consumeShareImport } from "../utils/shareLink.ts";
+import { readApiError } from "../utils/api/errors.ts";
 
 const readHashParams = () => {
   const hash = String(window.location.hash || "").replace(/^#/, "");
@@ -55,11 +56,13 @@ const SsoComplete = () => {
     const exchange =
       provider === "google"
         ? parseResponse(authClient.google.exchange.$post({ json: { code } }))
-        : parseResponse(authClient.oidc.exchange.$post({ json: { code } }));
+        : provider === "hub"
+          ? parseResponse(authClient.hub.exchange.$post({ json: { code } }))
+          : parseResponse(authClient.oidc.exchange.$post({ json: { code } }));
 
     exchange
       .then((result) => {
-        if (result?.linked) {
+        if ("linked" in result && result.linked) {
           if (!cancelled) {
             navigate(`/?settings=profile&connected=${provider}`, { replace: true });
           }
@@ -78,8 +81,10 @@ const SsoComplete = () => {
           setError("Signed in, but could not load your account. Try again.");
         }
       })
-      .catch(() => {
-        if (!cancelled) setError("Failed to complete SSO sign-in");
+      .catch((err) => {
+        if (!cancelled) {
+          setError(readApiError(err).error || "Failed to complete sign-in");
+        }
       });
 
     return () => {
