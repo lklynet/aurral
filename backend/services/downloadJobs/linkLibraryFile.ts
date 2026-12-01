@@ -8,6 +8,8 @@ import { db } from "../../config/db-sqlite.ts";
 import { downloadTracker, type DownloadJob } from "./downloadTracker.ts";
 import { noPlaylistDownloadedFile, refreshPlaylistAfterReuse } from "./fileReuse.ts";
 import { flowPlaylistConfig } from "../playlists/flowPlaylistConfig.ts";
+import { recordTrackJobCompleted } from "../aurralHistoryService.ts";
+import { recordRequestGroupDownloaded } from "../aurralHistoryRequests.ts";
 
 // A missing track can be linked to a file that is already in the Library, so
 // Aurral stops searching for it. The file stays where it is and is treated as
@@ -126,13 +128,19 @@ export async function linkLibraryFileToJob(jobId: string, fileId: number) {
     );
     if (!linked) throw new LinkLibraryFileError("The track changed. Reload and try again.", 409);
   });
-  // Static playlists that include this track refresh their files too.
+  const linkedJob = downloadTracker.getJob(job.id);
+  if (linkedJob) {
+    recordTrackJobCompleted(linkedJob, "Reused");
+    if (linkedJob.requestGroupId) {
+      await recordRequestGroupDownloaded(linkedJob.requestGroupId, finalPath);
+    }
+  }
   await refreshPlaylistAfterReuse(
     [job.playlistType, ...flowPlaylistConfig.getStaticPlaylistIdsUsingJobs([job.id])],
     job.playlistType === "library",
     [finalPath],
   );
-  return downloadTracker.getJob(job.id);
+  return linkedJob;
 }
 
 export type LinkLibraryFileResult =

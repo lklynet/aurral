@@ -47,6 +47,13 @@ export default function ManualMissingSearchModal({
   const isAdmin = user?.role === "admin";
   const [source, setSource] = useState<"clients" | "library" | "disk">("clients");
   const localSources = mode === "missing" && Boolean(onLocalFile);
+  const sourceOptions = localSources
+    ? ([
+        ...(!localOnly ? ([{ id: "clients", label: "Download clients" }] as const) : []),
+        { id: "library", label: "Library" },
+        ...(isAdmin ? ([{ id: "disk", label: "File on disk" }] as const) : []),
+      ] as const)
+    : [];
   const selectedSource = localSources
     ? source === "disk" && !isAdmin
       ? "library"
@@ -110,6 +117,8 @@ export default function ManualMissingSearchModal({
       ? getApiErrorMessage(sourcesQuery.error, "Could not load download clients")
       : "");
 
+  const jobArtist = job?.artistName ?? "";
+  const jobTrack = job?.trackName ?? "";
   useEffect(() => {
     searchRequestRef.current += 1;
     setSearching(false);
@@ -118,12 +127,12 @@ export default function ManualMissingSearchModal({
     setActionError("");
     setSelectedSourceId("");
     setSource("clients");
-    const initial = defaultQuery(job);
+    const initial = defaultQuery({ id: jobId, artistName: jobArtist, trackName: jobTrack });
     setDraft(initial);
     setQuery(initial);
     setSelectedFileId(null);
     setDiskPath("");
-  }, [job, mode, playlistId]);
+  }, [jobId, jobArtist, jobTrack, mode, playlistId]);
 
   const selectedResult = useMemo(
     () => search?.results?.find((result) => result.id === selectedId) || null,
@@ -267,15 +276,9 @@ export default function ManualMissingSearchModal({
         </>
       }
     >
-      {localSources ? (
+      {sourceOptions.length > 1 ? (
         <div className="artist-segmented" role="group" aria-label="File source">
-          {(
-            [
-              ...(!localOnly ? ([{ id: "clients", label: "Download clients" }] as const) : []),
-              { id: "library", label: "Library" },
-              ...(isAdmin ? ([{ id: "disk", label: "File on disk" }] as const) : []),
-            ] as const
-          ).map(({ id, label }) => (
+          {sourceOptions.map(({ id, label }) => (
             <button
               key={id}
               type="button"

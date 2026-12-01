@@ -132,6 +132,45 @@ test("links a missing track to a Library file it finds by name", async () => {
   assert.equal(job?.reusedLibraryFile, true);
 });
 
+test("marks Activity History and the album request complete when linking a Library file", async () => {
+  await addLibraryFile("Link Artist", "Live Album", "Missing Track");
+  const { recordAlbumRequested, recordTrackJobFailed } =
+    await import("../../backend/services/aurralHistoryService.ts");
+  const { getAurralHistoryRequests } =
+    await import("../../backend/services/aurralHistoryRequests.ts");
+  const requestGroupId = "album-req-1";
+  recordAlbumRequested({
+    albumId: "alb-1",
+    albumName: "Live Album",
+    artistName: "Link Artist",
+    artistMbid: "artist-1",
+    requestGroupId,
+  });
+  const jobId = downloadTracker.addJob(
+    {
+      artistName: "Link Artist",
+      albumName: "Live Album",
+      trackName: "Missing Track",
+      requestGroupId,
+    },
+    "library",
+  );
+  assert.ok(jobId);
+  downloadTracker.setFailed(jobId, "No matching source result");
+  recordTrackJobFailed(downloadTracker.getJob(jobId), "No matching source result");
+  const [file] = await searchFiles(jobId, "missing track");
+  assert.ok(file);
+
+  const response = await linkFile(jobId, file.fileId);
+  assert.equal(response.status, 200, await response.text());
+
+  const history = await getAurralHistoryRequests();
+  const trackEntry = history.find((item) => item.jobId === jobId);
+  assert.equal(trackEntry?.status, "completed");
+  assert.equal(trackEntry?.statusLabel, "Reused");
+  assert.equal(dbOps.getAlbumRequestByGroup(requestGroupId)?.statusLabel, "Downloaded");
+});
+
 test("replaces stale quality when linking a previously completed track", async () => {
   await addLibraryFile("Link Artist", "Quality Album", "Quality Match");
   const jobId = addFailedJob("Quality Match");
