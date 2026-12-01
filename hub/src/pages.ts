@@ -36,6 +36,8 @@ a{color:inherit}
 ul{margin:0;padding-left:18px;display:grid;gap:6px}
 .row{display:flex;justify-content:space-between;align-items:center;gap:12px}
 .row a{text-decoration:none;font-weight:600;flex-shrink:0}
+.last-used-wrap{position:relative}
+.last-used{position:absolute;top:-8px;right:10px;padding:1px 7px;border-radius:999px;background:#262626;color:#d4d4d4;font-size:11px;font-weight:500;line-height:14px;pointer-events:none}
 :focus-visible{outline:2px solid var(--text);outline-offset:3px}`;
 
 const layout = (title: string, body: Page) =>
@@ -109,8 +111,20 @@ export const signInPage = (
   code: string | null,
   next: string | null = null,
   emailEnabled = false,
-) =>
-  layout(
+  lastUsed: string | null = null,
+) => {
+  const emailInput = html`<input
+    type="email"
+    name="email"
+    aria-label="Email address"
+    placeholder="you@example.com"
+    autocomplete="email"
+    autocapitalize="none"
+    spellcheck="false"
+    maxlength="254"
+    required
+  />`;
+  return layout(
     "Sign in",
     html`<h1>Sign in to aurral.org</h1>
       <p class="muted">
@@ -129,30 +143,32 @@ export const signInPage = (
         emailEnabled
           ? html`<form method="post" action="/account/sign-in/email">
               ${codeField(code)} ${nextField(next)}
-              <input
-                type="email"
-                name="email"
-                aria-label="Email address"
-                placeholder="you@example.com"
-                autocomplete="email"
-                autocapitalize="none"
-                spellcheck="false"
-                maxlength="254"
-                required
-              />
+              ${
+                lastUsed === "email"
+                  ? html`<div class="last-used-wrap">
+                      ${emailInput}<span class="last-used">Last used</span>
+                    </div>`
+                  : emailInput
+              }
               <button class="button primary">Continue with email</button>
             </form>`
           : ""
       }
       ${emailEnabled && providers.length ? html`<div class="sep">or</div>` : ""}
-      ${providers.map(
-        ({ id, label }) =>
-          html`<a class="button" href="/account/sign-in/${id}${querySuffix(code, next)}"
-            >Continue with ${label}</a
-          >`,
+      ${providers.map(({ id, label }) =>
+        id === lastUsed
+          ? html`<a
+              class="button last-used-wrap"
+              href="/account/sign-in/${id}${querySuffix(code, next)}"
+              >Continue with ${label}<span class="last-used">Last used</span></a
+            >`
+          : html`<a class="button" href="/account/sign-in/${id}${querySuffix(code, next)}"
+              >Continue with ${label}</a
+            >`,
       )}
       ${LEGAL}`,
   );
+};
 
 export const emailSentPage = (
   email: string,

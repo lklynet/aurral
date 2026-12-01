@@ -1,5 +1,6 @@
 import type { D1Database, RateLimit } from "@cloudflare/workers-types/index.ts";
 import { Hono, type Context } from "hono";
+import { deleteCookie, getCookie, setCookie } from "hono/cookie";
 import { csrf } from "hono/csrf";
 import { validator } from "hono/validator";
 import * as v from "valibot";
@@ -280,9 +281,65 @@ const accountOfLink = async (c: Context<Env>) => {
   return token ? linkedAccountId(c.env.DB, await sha256Hex(token)) : null;
 };
 
+const LAST_AUTH_COOKIE = "aurral_last_auth";
+const LAST_AUTH_MAX_AGE = 60 * 60 * 24 * 365;
+
+const lastAuthMethods = (env: Bindings) => {
+  const methods = new Set<string>(signInProviders(env));
+  if (isEmailSignInConfigured(env)) methods.add("email");
+  return methods;
+};
+
+const lastAuthCookieOptions = (env: Bindings) => ({
+  path: "/",
+  httpOnly: true,
+  sameSite: "Lax" as const,
+  secure: env.HUB_ORIGIN.startsWith("https://"),
+  maxAge: LAST_AUTH_MAX_AGE,
+});
+
+const methodOfSession = (email: string) => {
+  if (!isSyntheticIdentityEmail(email)) return "email";
+  const match = /^([a-z0-9_]+)-.+@users\.aurral\.org$/i.exec(email.trim());
+  return match?.[1]?.toLowerCase() ?? null;
+};
+
+const setsSessionCookie = (headers: Headers) =>
+  headers.getSetCookie().some((cookie) => {
+    const [pair = ""] = cookie.split(";");
+    const eq = pair.indexOf("=");
+    if (eq < 0) return false;
+    const name = pair.slice(0, eq).trim();
+    const value = pair.slice(eq + 1).trim();
+    return (
+      (name === "better-auth.session_token" || name === "__Secure-better-auth.session_token") &&
+      value.length > 0
+    );
+  });
+
 const v1 = new Hono<Env>()
   .get("/health", (c) => c.json({ ok: true }))
-  .on(["GET", "POST"], "/auth/*", (c) => authFor(c.env).handler(c.req.raw))
+  .on(["GET", "POST"], "/auth/*", async (c) => {
+    const res = await authFor(c.env).handler(c.req.raw);
+    const match = /^\/v1\/auth\/(?:oauth2\/)?callback\/([a-z0-9_-]+)$/.exec(
+      new URL(c.req.url).pathname,
+    );
+    const provider = match?.[1];
+    if (provider && setsSessionCookie(res.headers) && signInProviders(c.env).includes(provider)) {
+      const headers = new Headers(res.headers);
+      const secure = c.env.HUB_ORIGIN.startsWith("https://") ? "; Secure" : "";
+      headers.append(
+        "set-cookie",
+        `${LAST_AUTH_COOKIE}=${provider}; Max-Age=${LAST_AUTH_MAX_AGE}; Path=/; HttpOnly; SameSite=Lax${secure}`,
+      );
+      return new Response(res.body, {
+        status: res.status,
+        statusText: res.statusText,
+        headers,
+      });
+    }
+    return res;
+  })
   .post("/links", json(startSchema), async (c) => {
     const body = c.req.valid("json");
     if (!(await authorizeInstance(c.env.DB, body.instanceId, body.secret))) {
@@ -663,6 +720,8 @@ async function signedIn(c: Context<Env>, code: string | null, next: string | nul
       id,
       label: PROVIDER_LABELS[id] ?? id,
     }));
+    const rawLastUsed = getCookie(c, LAST_AUTH_COOKIE);
+    const lastUsed = rawLastUsed && lastAuthMethods(c.env).has(rawLastUsed) ? rawLastUsed : null;
     return {
       page: c.html(
         signInPage(
@@ -671,9 +730,18 @@ async function signedIn(c: Context<Env>, code: string | null, next: string | nul
           code,
           next,
           isEmailSignInConfigured(c.env),
+          lastUsed,
         ),
       ),
     };
+  }
+  const activeMethod = methodOfSession(session.user.email);
+  if (
+    activeMethod &&
+    lastAuthMethods(c.env).has(activeMethod) &&
+    getCookie(c, LAST_AUTH_COOKIE) !== activeMethod
+  ) {
+    setCookie(c, LAST_AUTH_COOKIE, activeMethod, lastAuthCookieOptions(c.env));
   }
   const handle = await handleOf(c.env.DB, session.user.id);
   if (!handle) return { page: c.html(handlePage("", null, code, next)) };
@@ -920,6 +988,7 @@ const pages = new Hono<Env>()
         returnHeaders: true,
       });
       forwardCookies(c, headers);
+      setCookie(c, LAST_AUTH_COOKIE, "email", lastAuthCookieOptions(c.env));
       if (hosted) return c.html(emailSignedInPage());
       return c.redirect(returnTo(code, undefined, next), 303);
     } catch {
@@ -984,6 +1053,10 @@ const pages = new Hono<Env>()
     });
     await deleteAccount(c.env.DB, session.user.id);
     forwardCookies(c, headers);
+    deleteCookie(c, LAST_AUTH_COOKIE, {
+      path: "/",
+      secure: c.env.HUB_ORIGIN.startsWith("https://"),
+    });
     return c.redirect("/account");
   })
   .get("/account/unlink/:id", async (c) => {

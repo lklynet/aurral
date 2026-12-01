@@ -929,3 +929,133 @@ test("direct server sign-in validates returnTo, preserves continuation across si
   });
   assert.equal(replayed.status, 400);
 });
+
+test("remembers the last sign-in method in a cookie and shows the Last used pill", async () => {
+  await reset();
+  githubId = 4242;
+
+  const sent: { to: string; text: string }[] = [];
+  const emailEnv: Bindings = {
+    ...env,
+    EMAIL_FROM: "Aurral <noreply@aurral.org>",
+    EMAIL: {
+      send: async (message) => {
+        sent.push({
+          to: Array.isArray(message.to) ? message.to.join(",") : message.to,
+          text: message.text ?? "",
+        });
+        return { messageId: "msg-1" };
+      },
+    },
+  };
+
+  const oauthStart = await hub.request(`${ORIGIN}/account/sign-in/github`, {}, emailEnv);
+  const oauthState = new URL(oauthStart.headers.get("location") ?? "").searchParams.get("state");
+  const jar = cookieJar(oauthStart);
+  const oauthCallback = await hub.request(
+    `${ORIGIN}/v1/auth/callback/github?code=code&state=${oauthState}`,
+    { headers: { cookie: cookieHeader(jar) } },
+    emailEnv,
+  );
+  const oauthLastCookie = oauthCallback.headers
+    .getSetCookie()
+    .find((header) => header.startsWith("aurral_last_auth=github;"));
+  assert.ok(oauthLastCookie);
+  assert.match(oauthLastCookie, /;\s*HttpOnly/i);
+  cookieJar(oauthCallback, jar);
+  assert.equal(jar.get("aurral_last_auth"), "github");
+
+  const backfillJar = new Map(jar);
+  backfillJar.delete("aurral_last_auth");
+  const handlePickerRes = await hub.request(
+    `${ORIGIN}/account`,
+    { headers: { cookie: cookieHeader(backfillJar) } },
+    emailEnv,
+  );
+  assert.equal(handlePickerRes.status, 200);
+  cookieJar(handlePickerRes, backfillJar);
+  assert.equal(backfillJar.get("aurral_last_auth"), "github");
+
+  await form("/account/handle", jar, { handle: "lee_k" });
+
+  const signedOut = await form("/account/sign-out", jar, {});
+  assert.equal(signedOut.status, 302);
+  cookieJar(signedOut, jar);
+  assert.equal(jar.get("aurral_last_auth"), "github");
+
+  const signInHtml = await (
+    await hub.request(`${ORIGIN}/account`, { headers: { cookie: cookieHeader(jar) } }, emailEnv)
+  ).text();
+  assert.match(signInHtml, /Continue with GitHub<span class="last-used">Last used<\/span>/);
+  assert.doesNotMatch(signInHtml, /Continue with Discord<span class="last-used">/);
+  assert.equal((signInHtml.match(/Last used/g) ?? []).length, 1);
+
+  const bogusHtml = await (
+    await hub.request(
+      `${ORIGIN}/account`,
+      { headers: { cookie: "aurral_last_auth=google" } },
+      emailEnv,
+    )
+  ).text();
+  assert.doesNotMatch(bogusHtml, /Last used/);
+
+  const deleteJar = await signInWithGitHub();
+  const deleted = await form("/account/delete", deleteJar, {});
+  assert.equal(deleted.status, 302);
+  cookieJar(deleted, deleteJar);
+  assert.equal(deleteJar.get("aurral_last_auth"), undefined);
+
+  const emailStart = await hub.request(
+    `${ORIGIN}/account/sign-in/email`,
+    {
+      method: "POST",
+      headers: { origin: ORIGIN },
+      body: new URLSearchParams({ email: "lee@example.com" }),
+    },
+    emailEnv,
+  );
+  assert.equal(emailStart.status, 200);
+  const linkMatch = /token=([A-Za-z0-9_-]+)/.exec(sent[0]?.text ?? "");
+  assert.ok(linkMatch?.[1]);
+
+  const verified = await hub.request(
+    `${ORIGIN}/account/sign-in/email/verify`,
+    {
+      method: "POST",
+      headers: { origin: ORIGIN },
+      body: new URLSearchParams({ token: linkMatch[1] }),
+    },
+    emailEnv,
+  );
+  assert.equal(verified.status, 303);
+  const emailLastCookie = verified.headers
+    .getSetCookie()
+    .find((header) => header.startsWith("aurral_last_auth=email;"));
+  assert.ok(emailLastCookie);
+  assert.match(emailLastCookie, /;\s*HttpOnly/i);
+  const emailJar = cookieJar(verified);
+  assert.equal(emailJar.get("aurral_last_auth"), "email");
+
+  const signedOutEmail = await hub.request(
+    `${ORIGIN}/account/sign-out`,
+    {
+      method: "POST",
+      headers: { origin: ORIGIN, cookie: cookieHeader(emailJar) },
+      body: new URLSearchParams(),
+    },
+    emailEnv,
+  );
+  cookieJar(signedOutEmail, emailJar);
+  const emailSignInHtml = await (
+    await hub.request(
+      `${ORIGIN}/account`,
+      { headers: { cookie: cookieHeader(emailJar) } },
+      emailEnv,
+    )
+  ).text();
+  assert.match(
+    emailSignInHtml,
+    /<div class="last-used-wrap">[\s\S]*?<input[\s\S]*?name="email"[\s\S]*?<span class="last-used">Last used<\/span>/,
+  );
+  assert.equal((emailSignInHtml.match(/Last used/g) ?? []).length, 1);
+});
