@@ -1871,14 +1871,23 @@ export class LibraryManager {
     if (!release || !listsEveryTrack(release)) {
       return { error: "The album has no such edition", statusCode: 422 };
     }
-    this._listAlbumRelease(
-      album,
-      group,
-      release,
-      this._albumEdition(library?.artists.find((entry) => entry.id === album.artistId) || null),
-    );
-    const retag = await retagLibraryAlbum(album.id, group, release);
-    return { success: true, releaseMbid: release.id, retag };
+    return serializeMonitoringUpdate(_albumMonitoringUpdates, album.id, async () => {
+      const current = libraryForAlbum(album.id);
+      const currentAlbum = current.albums.find((entry) => entry.id === album.id);
+      if (!currentAlbum?.releaseGroupMbid) {
+        return { error: "Album was not found in the library", statusCode: 404 };
+      }
+      this._listAlbumRelease(
+        currentAlbum,
+        group,
+        release,
+        this._albumEdition(
+          current.artists.find((entry) => entry.id === currentAlbum.artistId) || null,
+        ),
+      );
+      const retag = await retagLibraryAlbum(currentAlbum.id, group, release);
+      return { success: true, releaseMbid: release.id, retag };
+    });
   }
 
   _listAlbumRelease(

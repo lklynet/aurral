@@ -1,7 +1,7 @@
 import { formatArtistCredit } from "../../../lib/artistCredit.ts";
 import { UUID_REGEX } from "../../../lib/uuid.ts";
 import { db } from "../../config/db-sqlite.ts";
-import { UnsupportedTagFormatError, writeAudioTags } from "../audioTags.ts";
+import { readAudioTags, UnsupportedTagFormatError, writeAudioTags } from "../audioTags.ts";
 import { logger } from "../logger.ts";
 import type {
   NormalizedAlbum,
@@ -18,26 +18,24 @@ type AlbumFile = {
   track_id: number;
   mbid: string | null;
   title: string;
-  disc_number: number | null;
-  track_number: number | null;
 };
 
 // The file's recording on the release. When the release lists it more than
-// once, only the file's place can tell which one it is.
-function releaseTrack(release: NormalizedRelease, file: AlbumFile) {
+// once, only the file's own tags can tell which position it is.
+async function releaseTrack(release: NormalizedRelease, file: AlbumFile) {
   const { mbid } = file;
   if (!mbid) return null;
-  let found = release.tracks.filter(
+  const found = release.tracks.filter(
     (track) => track.recordingId === mbid || track.oldRecordingIds.includes(mbid),
   );
-  if (found.length > 1) {
-    found = found.filter(
-      (track) =>
-        track.trackNumber === file.track_number &&
-        (track.mediumNumber || 1) === (file.disc_number || 1),
-    );
-  }
-  return found.length === 1 ? found[0]! : null;
+  if (found.length <= 1) return found[0] ?? null;
+  const tags = await readAudioTags(file.path);
+  const atPlace = found.filter(
+    (track) =>
+      track.trackNumber === tags.trackNumber &&
+      (track.mediumNumber || 1) === (tags.discNumber || 1),
+  );
+  return atPlace.length === 1 ? atPlace[0]! : null;
 }
 
 // The tags a release gives a file. A tag the release has no value for is
@@ -88,12 +86,9 @@ export async function retagLibraryAlbum(
 ) {
   const files = db
     .prepare<[number], AlbumFile>(
-      `SELECT file.path, file.source, file.track_id, track.mbid, track.title,
-         link.disc_number, link.track_number
+      `SELECT file.path, file.source, file.track_id, track.mbid, track.title
        FROM library_media_files AS file
        JOIN library_tracks AS track ON track.id = file.track_id
-       LEFT JOIN library_album_tracks AS link
-         ON link.album_id = file.album_id AND link.track_id = file.track_id
        WHERE file.album_id = ? AND file.available = 1
        ORDER BY file.id`,
     )
@@ -102,13 +97,17 @@ export async function retagLibraryAlbum(
   const unchanged: string[] = [];
   const failed: string[] = [];
   for (const file of files) {
-    const track = file.source === "aurral" ? releaseTrack(release, file) : null;
-    if (!track || heldRecordings(albumId, file.track_id).has(track.recordingId)) {
+    if (file.source !== "aurral") {
       unchanged.push(file.title);
       continue;
     }
-    const { values, clear } = editionTags(group, release, track);
     try {
+      const track = await releaseTrack(release, file);
+      if (!track || heldRecordings(albumId, file.track_id).has(track.recordingId)) {
+        unchanged.push(file.title);
+        continue;
+      }
+      const { values, clear } = editionTags(group, release, track);
       await writeAudioTags(file.path, values, { clear });
       await adoptLibraryFileIdentity(file.path);
       updated += 1;
