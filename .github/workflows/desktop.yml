@@ -50,6 +50,21 @@ jobs:
           run-install: |
             - args: ["--frozen-lockfile"]
 
+      - name: Cache bundled tool downloads
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: desktop/build/downloads
+          key: desktop-downloads-${{ matrix.runner }}-${{ hashFiles('Dockerfile', '.nvmrc', 'desktop/scripts/dist.ts') }}
+          restore-keys: desktop-downloads-${{ matrix.runner }}-
+
+      - name: Cache Linux packaging tools
+        if: runner.os == 'Linux'
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/electron-builder
+          key: desktop-builder-linux-${{ matrix.runner }}-${{ hashFiles('pnpm-lock.yaml') }}
+          restore-keys: desktop-builder-linux-${{ matrix.runner }}-
+
       - name: Build
         shell: bash
         env:

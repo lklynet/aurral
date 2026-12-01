@@ -62,7 +62,7 @@ export function createLocalServer(options: Options) {
   let state: LocalServerState = { status: "off" };
   let child: ChildProcess | null = null;
   let shareOnNetwork = false;
-  let stopping = false;
+  let stopping: Promise<void> | null = null;
   let restartTimer: NodeJS.Timeout | null = null;
 
   const setState = (next: LocalServerState) => {
@@ -147,26 +147,30 @@ export function createLocalServer(options: Options) {
     }, delay);
   };
 
-  const stop = async () => {
+  const stop = () => {
+    if (stopping) return stopping;
     if (restartTimer) clearTimeout(restartTimer);
     restartTimer = null;
     const server = child;
     child = null;
     if (!server || server.exitCode !== null || server.signalCode !== null) {
       setState({ status: "off" });
-      return;
+      return Promise.resolve();
     }
-    stopping = true;
-    const exited = new Promise((resolve) => server.once("exit", resolve));
-    if (server.connected) server.disconnect();
-    else server.kill();
-    const timeout = new Promise((resolve) => setTimeout(resolve, STOP_TIMEOUT_MS, "timeout"));
-    if ((await Promise.race([exited, timeout])) === "timeout") {
-      server.kill("SIGKILL");
-      await exited;
-    }
-    stopping = false;
-    setState({ status: "off" });
+    const pending = (async () => {
+      const exited = new Promise((resolve) => server.once("exit", resolve));
+      if (server.connected) server.disconnect();
+      else server.kill();
+      const timeout = new Promise((resolve) => setTimeout(resolve, STOP_TIMEOUT_MS, "timeout"));
+      if ((await Promise.race([exited, timeout])) === "timeout") {
+        server.kill("SIGKILL");
+        await exited;
+      }
+      stopping = null;
+      setState({ status: "off" });
+    })();
+    stopping = pending;
+    return pending;
   };
 
   return {

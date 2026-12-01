@@ -22,6 +22,7 @@ import path from "node:path";
 import {
   DESKTOP_SERVER_ADDRESS,
   DESKTOP_SERVER_PORT,
+  desktopDownloadUrl,
   type DesktopEvents,
   type DesktopInvoke,
   type LocalResponse,
@@ -31,8 +32,13 @@ import {
   type ServerProbe,
 } from "../../lib/desktop.ts";
 import { isRecord } from "../../lib/isRecord.ts";
-import { releaseChannel } from "../../lib/release-version.ts";
+import { releaseChannel, versionLabel } from "../../lib/release-version.ts";
 import { APP_URL, handleAppProtocol, registerAppScheme } from "./appProtocol.ts";
+import {
+  nextRendererReloadDelay,
+  stopChildProcessesBeforeExit,
+  stopZygotesBeforeExit,
+} from "./desktopLifecycle.ts";
 import { createDesktopSettings, type WindowBounds } from "./desktopSettings.ts";
 import { createLocalServer, type ServerLayout } from "./localServer.ts";
 import { createMacSelfReplaceUpdater, resolveMacAppBundle } from "./macUpdater.ts";
@@ -42,6 +48,7 @@ import { createUpdates } from "./updates.ts";
 const HUB_ORIGIN = process.env.AURRAL_HUB_ORIGIN ?? "https://aurral.org";
 const RELEASE_HIDDEN_AFTER_MS = 10 * 60_000;
 const PROBE_TIMEOUT_MS = 10_000;
+const SHUTDOWN_STALL_MS = 12_000;
 const LOCAL_REQUEST_PATHS = new Set(["/api/onboarding/complete"]);
 const ALLOWED_PERMISSIONS = new Set([
   "clipboard-sanitized-write",
@@ -51,7 +58,9 @@ const ALLOWED_PERMISSIONS = new Set([
   "loopback-network",
 ]);
 const isMac = process.platform === "darwin";
+const isLinux = process.platform === "linux";
 const TITLE_BAR_HEIGHT = 64;
+const MAC_TRAFFIC_LIGHT_RADIUS = 7;
 
 const titleBarOverlay = (themeColor: string) => {
   const rgb = Number.parseInt(themeColor.slice(1, 7), 16);
@@ -216,7 +225,18 @@ function start() {
   let nowPlaying: NowPlaying = null;
   let releaseTimer: NodeJS.Timeout | null = null;
   let closedToTray = false;
-  let readyToQuit = false;
+  let quitPhase: "running" | "stopping" | "allowed" = "running";
+  let quitStartedAt = 0;
+
+  const syncMacWindowButtons = (target: BrowserWindow) => {
+    if (!isMac || target.isDestroyed() || target.isFullScreen()) return;
+    target.setWindowButtonPosition({
+      x: 16,
+      y: Math.round(
+        (TITLE_BAR_HEIGHT * target.webContents.getZoomFactor()) / 2 - MAC_TRAFFIC_LIGHT_RADIUS,
+      ),
+    });
+  };
 
   const emit = <K extends keyof DesktopEvents>(channel: K, payload: DesktopEvents[K]) =>
     window?.webContents.send(channel, payload);
@@ -285,15 +305,68 @@ function start() {
     webContents.on("did-change-theme-color", (_event, color) => {
       if (!isMac && color) created.setTitleBarOverlay(titleBarOverlay(color));
     });
+    webContents.on("context-menu", (_event, params) => {
+      if (!params.isEditable && !params.selectionText.trim()) return;
+      const items: MenuItemConstructorOptions[] = params.isEditable
+        ? [
+            { role: "cut", enabled: params.editFlags.canCut },
+            { role: "copy", enabled: params.editFlags.canCopy },
+            { role: "paste", enabled: params.editFlags.canPaste },
+            { type: "separator" },
+            { role: "selectAll", enabled: params.editFlags.canSelectAll },
+          ]
+        : [{ role: "copy", enabled: params.editFlags.canCopy }];
+      Menu.buildFromTemplate(items).popup({ window: created });
+    });
+
+    let rendererCrashTimestamps: number[] = [];
+    let reloadTimer: NodeJS.Timeout | null = null;
     webContents.on("render-process-gone", (_event, details) => {
-      if (details.reason !== "clean-exit") created.reload();
+      if (details.reason === "clean-exit" || created.isDestroyed() || reloadTimer) return;
+      const { delayMs, nextTimestamps } = nextRendererReloadDelay(
+        rendererCrashTimestamps,
+        Date.now(),
+      );
+      rendererCrashTimestamps = nextTimestamps;
+      reloadTimer = setTimeout(() => {
+        reloadTimer = null;
+        if (!created.isDestroyed()) created.reload();
+      }, delayMs);
     });
-    created.once("ready-to-show", () => {
-      if (show) created.show();
-    });
+
+    if (isMac) {
+      webContents.on("did-finish-load", () => syncMacWindowButtons(created));
+      webContents.on("zoom-changed", () => syncMacWindowButtons(created));
+      created.on("leave-full-screen", () => syncMacWindowButtons(created));
+      created.on("swipe", (_event, direction) => {
+        const history = webContents.navigationHistory;
+        if (direction === "left" && history.canGoBack()) history.goBack();
+        else if (direction === "right" && history.canGoForward()) history.goForward();
+      });
+    }
+
+    let revealed = false;
+    const reveal = () => {
+      if (revealed || !show || created.isDestroyed() || quitPhase !== "running") return;
+      revealed = true;
+      if (settings.windowMaximized()) created.maximize();
+      created.show();
+    };
+    created.once("ready-to-show", reveal);
+    if (isLinux) webContents.once("did-finish-load", reveal);
+
+    const saveWindowState = () => {
+      if (created.isDestroyed()) return;
+      settings.update({
+        windowBounds: created.getNormalBounds(),
+        windowMaximized: created.isMaximized(),
+      });
+    };
+    created.on("maximize", saveWindowState);
+    created.on("unmaximize", saveWindowState);
     created.on("close", (event) => {
-      settings.update({ windowBounds: created.getNormalBounds() });
-      if (readyToQuit) return;
+      saveWindowState();
+      if (quitPhase !== "running") return;
       event.preventDefault();
       closedToTray = true;
       created.hide();
@@ -302,6 +375,8 @@ function start() {
     });
     created.on("closed", () => {
       cancelRelease();
+      if (reloadTimer) clearTimeout(reloadTimer);
+      reloadTimer = null;
       if (window !== created) return;
       window = null;
       nowPlaying = null;
@@ -312,13 +387,17 @@ function start() {
   };
 
   const showWindow = () => {
-    const current = window ?? createWindow(true);
+    if (quitPhase !== "running") return;
     closedToTray = false;
     cancelRelease();
     if (isMac) void app.dock?.show();
-    if (current.isMinimized()) current.restore();
-    current.show();
-    current.focus();
+    if (!window) {
+      createWindow(true);
+      return;
+    }
+    if (window.isMinimized()) window.restore();
+    window.show();
+    window.focus();
   };
 
   const sendMedia = (command: MediaCommand) => emit("media:command", command);
@@ -378,11 +457,13 @@ function start() {
     channel: settings.get().updateChannel,
     onChange: (state) => emit("update:changed", state),
     beforeInstall: async () => {
-      readyToQuit = true;
+      quitPhase = "stopping";
+      quitStartedAt = Date.now();
       await server.stop();
+      quitPhase = "allowed";
     },
     afterFailedInstall: () => {
-      readyToQuit = false;
+      quitPhase = "running";
       if (settings.get().runServer) server.start(settings.get().shareOnNetwork);
     },
   });
@@ -489,10 +570,129 @@ function start() {
 
   handleAppProtocol({ webRoot: webRoot(), cacheRoot: path.join(userData, "web-cache") });
 
+  const adjustZoom = (delta: number | null) => {
+    if (!window || window.isDestroyed()) return;
+    const next =
+      delta === null ? 0 : Math.max(-5, Math.min(5, window.webContents.getZoomLevel() + delta));
+    window.webContents.setZoomLevel(next);
+    syncMacWindowButtons(window);
+  };
+
+  const checkForUpdatesFromMenu = async () => {
+    const showBox = (options: Electron.MessageBoxOptions) =>
+      window && !window.isDestroyed()
+        ? dialog.showMessageBox(window, options)
+        : dialog.showMessageBox(options);
+    const current = updates.state();
+    if (current.status === "off") {
+      await showBox({
+        type: "info",
+        title: "Updates",
+        message: "Updates aren't available in this build.",
+        buttons: ["OK"],
+      });
+      return;
+    }
+    if (current.status === "downloading") {
+      await showBox({
+        type: "info",
+        title: "Updates",
+        message: `Downloading Aurral ${versionLabel(current.version)} (${current.percent}%)…`,
+        buttons: ["OK"],
+      });
+      return;
+    }
+    if (current.status !== "ready") await updates.check();
+    const after = updates.state();
+    if (after.status === "current") {
+      await showBox({
+        type: "info",
+        title: "You're up to date",
+        message: `Aurral ${aurralVersion ?? app.getVersion()} is the latest version.`,
+        buttons: ["OK"],
+      });
+    } else if (after.status === "available") {
+      const { response } = await showBox({
+        type: "info",
+        title: "Update available",
+        message: `Aurral ${versionLabel(after.version)} is available.`,
+        buttons: ["Update and restart", "Later"],
+        defaultId: 0,
+        cancelId: 1,
+      });
+      if (response === 0) void updates.download(true);
+    } else if (after.status === "ready") {
+      const { response } = await showBox({
+        type: "info",
+        title: "Update ready",
+        message: `Aurral ${versionLabel(after.version)} is ready to install.`,
+        buttons: ["Restart to update", "Later"],
+        defaultId: 0,
+        cancelId: 1,
+      });
+      if (response === 0) void updates.install();
+    } else if (after.status === "failed") {
+      const { response } = await showBox({
+        type: "warning",
+        title: "Update check failed",
+        message: "Couldn't check for updates right now.",
+        buttons: ["Open Releases", "OK"],
+        defaultId: 1,
+        cancelId: 1,
+      });
+      if (response === 0) openExternal(desktopDownloadUrl(settings.get().updateChannel));
+    }
+  };
+
   const menu: MenuItemConstructorOptions[] = [
-    isMac ? { role: "appMenu" } : { label: "File", submenu: [{ role: "quit" }] },
+    isMac
+      ? {
+          label: app.name,
+          submenu: [
+            { role: "about" },
+            { label: "Check for Updates…", click: () => void checkForUpdatesFromMenu() },
+            { type: "separator" },
+            { role: "services" },
+            { type: "separator" },
+            { role: "hide" },
+            { role: "hideOthers" },
+            { role: "unhide" },
+            { type: "separator" },
+            { role: "quit" },
+          ],
+        }
+      : { label: "File", submenu: [{ role: "quit" }] },
     { role: "editMenu" },
-    { role: "viewMenu" },
+    {
+      label: "View",
+      submenu: [
+        { role: "reload" },
+        { role: "forceReload" },
+        { role: "toggleDevTools" },
+        { type: "separator" },
+        { label: "Actual Size", accelerator: "CmdOrCtrl+0", click: () => adjustZoom(null) },
+        { label: "Zoom In", accelerator: "CmdOrCtrl+=", click: () => adjustZoom(0.5) },
+        {
+          label: "Zoom In",
+          accelerator: "CmdOrCtrl+Plus",
+          visible: false,
+          click: () => adjustZoom(0.5),
+        },
+        ...(isMac
+          ? [
+              {
+                label: "Zoom In",
+                accelerator: "CmdOrCtrl+Shift+=",
+                visible: false,
+                click: () => adjustZoom(0.5),
+              },
+            ]
+          : []),
+        { label: "Zoom Out", accelerator: "CmdOrCtrl+-", click: () => adjustZoom(-0.5) },
+        { type: "separator" },
+        { role: "togglefullscreen" },
+      ],
+    },
     { role: "windowMenu" },
   ];
   Menu.setApplicationMenu(Menu.buildFromTemplate(menu));
@@ -501,15 +701,39 @@ function start() {
   app.on("activate", showWindow);
   app.on("window-all-closed", () => {});
   app.on("before-quit", (event) => {
-    readyToQuit = true;
-    if (server.state().status === "off") return;
+    if (quitPhase === "allowed") return;
+    if (server.state().status === "off") {
+      quitPhase = "allowed";
+      return;
+    }
     event.preventDefault();
+    if (quitPhase === "stopping") {
+      if (Date.now() - quitStartedAt >= SHUTDOWN_STALL_MS) app.exit(0);
+      return;
+    }
+    quitPhase = "stopping";
+    quitStartedAt = Date.now();
     window?.hide();
-    void server.stop().finally(() => app.quit());
+    void server.stop().finally(() => {
+      quitPhase = "allowed";
+      app.quit();
+    });
   });
 
+  if (process.platform !== "win32") {
+    for (const signal of ["SIGINT", "SIGTERM"] as const) {
+      process.on(signal, () => app.quit());
+    }
+  }
+  if (isLinux) {
+    process.once("exit", () => {
+      if (quitPhase !== "allowed") stopChildProcessesBeforeExit(process.pid);
+      if (process.env.APPIMAGE) stopZygotesBeforeExit(process.pid);
+    });
+  }
+
   if (settings.get().runServer) server.start(settings.get().shareOnNetwork);
-  if (settings.get().openAtLogin && process.platform === "linux") applyOpenAtLogin(true);
+  if (settings.get().openAtLogin && isLinux) applyOpenAtLogin(true);
   nativeTheme.themeSource = "dark";
   createTray();
   if (!startedHidden()) createWindow(true);
@@ -524,6 +748,7 @@ function start() {
 registerAppScheme();
 if (!app.isPackaged) app.setPath("userData", path.join(app.getAppPath(), ".data"));
 if (process.platform === "win32") app.setAppUserModelId("org.aurral.desktop");
+if (isLinux) app.setDesktopName("aurral.desktop");
 
 if (app.requestSingleInstanceLock()) void app.whenReady().then(start);
 else app.quit();

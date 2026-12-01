@@ -5,7 +5,7 @@ import { isRecord } from "../../lib/isRecord.ts";
 
 export type WindowBounds = { x: number; y: number; width: number; height: number };
 
-type Stored = DesktopSettings & { windowBounds: WindowBounds | null };
+type Stored = DesktopSettings & { windowBounds: WindowBounds | null; windowMaximized: boolean };
 
 const isBounds = (value: unknown): value is WindowBounds =>
   isRecord(value) && ["x", "y", "width", "height"].every((key) => Number.isFinite(value[key]));
@@ -21,11 +21,12 @@ export function createDesktopSettings(
     openAtLogin: false,
     updateChannel: defaultChannel,
     windowBounds: null,
+    windowMaximized: false,
   };
 
   const parse = (value: unknown): Stored => {
     if (!isRecord(value)) return defaults;
-    const flag = (key: "runServer" | "shareOnNetwork" | "openAtLogin") =>
+    const flag = (key: "runServer" | "shareOnNetwork" | "openAtLogin" | "windowMaximized") =>
       typeof value[key] === "boolean" ? value[key] : defaults[key];
     return {
       runServer: flag("runServer"),
@@ -36,6 +37,7 @@ export function createDesktopSettings(
           ? value.updateChannel
           : defaults.updateChannel,
       windowBounds: isBounds(value.windowBounds) ? value.windowBounds : null,
+      windowMaximized: flag("windowMaximized"),
     };
   };
 
@@ -62,6 +64,7 @@ export function createDesktopSettings(
       updateChannel: current.updateChannel,
     }),
     windowBounds: () => current.windowBounds,
+    windowMaximized: () => current.windowMaximized,
     update: (patch: Partial<Stored>) => {
       current = parse({ ...current, ...patch });
       write();
