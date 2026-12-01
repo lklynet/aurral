@@ -53,6 +53,7 @@ function Onboarding() {
   const [authPasswordConfirm, setAuthPasswordConfirm] = useState("");
   const [hubLink, setHubLink] = useState<HubLinkState>({ state: "none", origin: "" });
   const [startingHub, setStartingHub] = useState(false);
+  const [cancellingHub, setCancellingHub] = useState(false);
   const [localNetworkBypass, setLocalNetworkBypass] = useState(false);
   const [downloadFolderPath, setDownloadFolderPath] = useState("");
   const [existingMusicPath, setExistingMusicPath] = useState("");
@@ -79,7 +80,8 @@ function Onboarding() {
     Boolean(authPassword) &&
     !passwordTooShort &&
     authPassword === authPasswordConfirm;
-  const adminComplete = usingHub ? Boolean(authUser.trim()) : !hubPending && localComplete;
+  const adminComplete =
+    !cancellingHub && (usingHub ? Boolean(authUser.trim()) : !hubPending && localComplete);
 
   useEffect(() => {
     if (!hubPending) return undefined;
@@ -166,12 +168,17 @@ function Onboarding() {
   };
 
   const handleCancelHubLink = async () => {
+    if (cancellingHub) return;
+    setCancellingHub(true);
+    setHubLink({ state: "none", origin: "" });
     setError("");
     try {
       const next = await parseResponse(onboardingClient["hub-link"].$delete());
       setHubLink(next);
     } catch {
       setHubLink({ state: "none", origin: "" });
+    } finally {
+      setCancellingHub(false);
     }
   };
 
@@ -186,6 +193,11 @@ function Onboarding() {
   };
 
   const handleFinish = async () => {
+    if (!adminComplete) {
+      setStep(0);
+      setError("Connect an aurral.org account or enter a local username and password first.");
+      return;
+    }
     setSubmitting(true);
     setError("");
     try {

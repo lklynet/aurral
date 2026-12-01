@@ -50,10 +50,12 @@ const pendingExchanges = new Map<string, PendingExchange>();
 
 export class HubSignInError extends Error {
   status: 400 | 401 | 403 | 409 | 429 | 502 | 503;
+  basePath: string;
 
-  constructor(status: 400 | 401 | 403 | 409 | 429 | 502 | 503, message: string) {
+  constructor(status: 400 | 401 | 403 | 409 | 429 | 502 | 503, message: string, basePath = "") {
     super(message);
     this.status = status;
+    this.basePath = basePath;
   }
 }
 
@@ -186,19 +188,24 @@ export async function handleHubSignInCallback(params: {
   const code = (params.code || "").trim();
   const pending = state ? pendingLogins.get(state) : undefined;
   if (state) pendingLogins.delete(state);
+  const basePath = pending?.basePath ?? "";
 
   if (!pending || pending.expiresAt <= Date.now()) {
-    throw new HubSignInError(400, "That sign-in session expired. Try signing in again.");
+    throw new HubSignInError(400, "That sign-in session expired. Try signing in again.", basePath);
   }
   if (!code) {
-    throw new HubSignInError(400, "Missing sign-in code from aurral.org.");
+    throw new HubSignInError(400, "Missing sign-in code from aurral.org.", basePath);
   }
   const cookie = getTransactionCookie(params.cookieHeader);
   if (!cookie || !sameValue(cookie, pending.transactionId)) {
-    throw new HubSignInError(400, "Sign-in must finish in the browser that started it.");
+    throw new HubSignInError(400, "Sign-in must finish in the browser that started it.", basePath);
   }
   if (!hubLinksEnabled() || isOidcOnly() || isProxyAuthEnabled()) {
-    throw new HubSignInError(403, "Sign in with aurral.org is turned off on this server.");
+    throw new HubSignInError(
+      403,
+      "Sign in with aurral.org is turned off on this server.",
+      basePath,
+    );
   }
 
   const { id: instanceId, secret } = getShareInstance();
@@ -209,46 +216,60 @@ export async function handleHubSignInCallback(params: {
   }).catch(() => null);
 
   if (!response) {
-    throw new HubSignInError(502, "Couldn't reach aurral.org to finish sign-in.");
+    throw new HubSignInError(502, "Couldn't reach aurral.org to finish sign-in.", basePath);
   }
   const parsed = response.ok
     ? v.safeParse(exchangeResponseSchema, await response.json().catch(() => null))
     : null;
   if (!parsed?.success) {
-    throw new HubSignInError(401, "That aurral.org sign-in expired or was already used.");
+    throw new HubSignInError(401, "That aurral.org sign-in expired or was already used.", basePath);
   }
 
   const { accountId, handle } = parsed.output;
   const verified = await verifyLiveHubLinkForSignIn(pending.origin, accountId);
   if (verified.kind === "none") {
-    throw new HubSignInError(403, `@${handle} isn't linked to an account on this server.`);
+    throw new HubSignInError(
+      403,
+      `@${handle} isn't linked to an account on this server.`,
+      basePath,
+    );
   }
   if (verified.kind === "sign_in_disabled") {
     throw new HubSignInError(
       403,
       `Sign in with aurral.org is turned off for @${handle} on this server. Turn it on in Settings > Profile.`,
+      basePath,
     );
   }
   if (verified.kind === "ambiguous") {
     throw new HubSignInError(
       409,
       "More than one local user on this server is linked to that aurral.org account.",
+      basePath,
     );
   }
   if (verified.kind === "revoked") {
-    throw new HubSignInError(403, `@${handle} was unlinked from this server.`);
+    throw new HubSignInError(403, `@${handle} was unlinked from this server.`, basePath);
   }
   if (verified.kind === "unreachable") {
-    throw new HubSignInError(502, "Couldn't reach aurral.org to verify your link. Try again.");
+    throw new HubSignInError(
+      502,
+      "Couldn't reach aurral.org to verify your link. Try again.",
+      basePath,
+    );
   }
 
   const user = userOps.getUserById(verified.userId);
   if (!user || user.status !== "active") {
-    throw new HubSignInError(403, "This account has been suspended or disabled.");
+    throw new HubSignInError(403, "This account has been suspended or disabled.", basePath);
   }
 
   if (pendingExchanges.size >= MAX_PENDING_EXCHANGES) {
-    throw new HubSignInError(503, "Too many sign-in attempts in progress. Try again in a minute.");
+    throw new HubSignInError(
+      503,
+      "Too many sign-in attempts in progress. Try again in a minute.",
+      basePath,
+    );
   }
 
   const localCode = randomBytes(32).toString("base64url");

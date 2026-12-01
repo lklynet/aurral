@@ -92,6 +92,7 @@ export default new Hono<AppEnv>()
           ...user,
           listenHistory: getListenHistory(user.id),
           hubSignInOnly:
+            user.status === "active" &&
             Boolean(linkedLink(user.id)?.allow_sign_in === 1) &&
             !hasUsableSignInMethod(user.id, { excludeHubSignIn: true }),
         })),

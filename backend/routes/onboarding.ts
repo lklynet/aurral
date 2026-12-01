@@ -72,6 +72,9 @@ async function refreshPendingHubLink(): Promise<
   }).catch(() => null);
 
   if (!response) {
+    if (pendingHubLink?.token !== current.token) {
+      return { state: "none", origin: current.origin };
+    }
     if (current.handle && current.accountId) {
       return {
         state: "linked",
@@ -99,19 +102,31 @@ async function refreshPendingHubLink(): Promise<
     return { state: "none", origin: current.origin };
   }
 
+  if (pendingHubLink?.token !== current.token) {
+    return { state: "none", origin: current.origin };
+  }
+
   const parsed = response.ok ? v.safeParse(statusSchema, body) : null;
   if (parsed?.success && parsed.output.status === "linked" && parsed.output.accountId) {
-    if (pendingHubLink?.token === current.token) {
-      pendingHubLink = {
-        ...current,
-        handle: parsed.output.handle,
-        accountId: parsed.output.accountId,
-      };
-    }
+    pendingHubLink = {
+      ...current,
+      handle: parsed.output.handle,
+      accountId: parsed.output.accountId,
+    };
     return {
       state: "linked",
       handle: parsed.output.handle,
       accountId: parsed.output.accountId,
+      origin: current.origin,
+      token: current.token,
+    };
+  }
+
+  if (!parsed?.success && current.handle && current.accountId) {
+    return {
+      state: "linked",
+      handle: current.handle,
+      accountId: current.accountId,
       origin: current.origin,
       token: current.token,
     };
@@ -126,7 +141,7 @@ async function refreshPendingHubLink(): Promise<
     };
   }
 
-  if (pendingHubLink?.token === current.token) pendingHubLink = null;
+  pendingHubLink = null;
   return { state: "none", origin: current.origin };
 }
 
@@ -267,6 +282,7 @@ export default new Hono<AppEnv>()
           return c.json({ error: validation.error, message: validation.error }, 400);
         }
         validatedDownloadFolderPath = validation.path;
+        dbOps.updateSettings({ ...dbOps.getSettings(), downloadFolderPath: validation.path });
       }
 
       if (existingMusic?.path.trim()) {

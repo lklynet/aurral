@@ -418,9 +418,13 @@ export default new Hono<AppEnv>()
     } catch (error) {
       const message =
         error instanceof HubSignInError ? error.message : "Sign in with aurral.org failed.";
+      const basePath = error instanceof HubSignInError ? error.basePath : "";
       logger.warn("auth", "Hub sign-in callback failed:", { message });
       c.header("Set-Cookie", clearedHubTransactionCookie(isSecure(c)));
-      return c.redirect(`/sso/complete#error=${encodeURIComponent(message)}&provider=hub`, 302);
+      return c.redirect(
+        `${basePath}/sso/complete#error=${encodeURIComponent(message)}&provider=hub`,
+        302,
+      );
     }
   })
   .post("/hub/exchange", validate("json", exchangeBody), (c) => {

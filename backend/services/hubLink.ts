@@ -42,6 +42,9 @@ export const selectLink = db.prepare<[number], HubLinksRow>(
   "SELECT * FROM hub_links WHERE user_id = ?",
 );
 const deleteLink = db.prepare<[number]>("DELETE FROM hub_links WHERE user_id = ?");
+const deleteLinkByToken = db.prepare<[number, string, string]>(
+  "DELETE FROM hub_links WHERE user_id = ? AND origin = ? AND token = ?",
+);
 
 const countPublications = db.prepare<[number], { count: number }>(
   "SELECT COUNT(*) AS count FROM hub_publications WHERE user_id = ?",
@@ -179,7 +182,7 @@ async function checkHub(link: HubLinksRow): Promise<CheckHubResult> {
     if (link.linked_at) {
       markLinkBroken(link.user_id);
     } else {
-      deleteLink.run(link.user_id);
+      deleteLinkByToken.run(link.user_id, link.origin, link.token);
     }
     return "revoked";
   }
@@ -192,7 +195,7 @@ async function checkHub(link: HubLinksRow): Promise<CheckHubResult> {
     const duplicate = selectOtherUserByAccount.get(link.origin, accountId, link.user_id);
     if (duplicate) {
       queueHubTokenRevoke(link.origin, link.token);
-      deleteLink.run(link.user_id);
+      deleteLinkByToken.run(link.user_id, link.origin, link.token);
       return "duplicate";
     }
   }
