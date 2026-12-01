@@ -764,6 +764,15 @@ const indexDownloadQualityTiers: Migration = (db) =>
       WHERE status = 'done' AND upgrade_for_job_id IS NULL AND final_path IS NOT NULL;
   `);
 
+const allowHubSignInPerLink: Migration = (db) => {
+  if (
+    db.prepare("SELECT 1 FROM pragma_table_info('hub_links') WHERE name = 'allow_sign_in'").get()
+  ) {
+    return;
+  }
+  db.exec("ALTER TABLE hub_links ADD COLUMN allow_sign_in INTEGER NOT NULL DEFAULT 0");
+};
+
 export const migrations: Migration[] = [
   createAurral3Schema,
   indexFinishedDownloadNames,
@@ -811,6 +820,7 @@ export const migrations: Migration[] = [
   dropUnreadIntegrations,
   indexDownloadAlbumKeys,
   indexDownloadQualityTiers,
+  allowHubSignInPerLink,
 ];
 
 export function migrate(db: Database.Database, steps: readonly Migration[] = migrations) {

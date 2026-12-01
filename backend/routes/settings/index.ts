@@ -25,6 +25,7 @@ export default new Hono<AppEnv>()
     try {
       const result = await saveAppSettings(c.req.valid("json"), {
         deferTransportChange: c.var.viaConnect === true,
+        actingUserId: c.var.user.id,
       });
       if ("error" in result) return c.json({ error: result.error }, 400);
       return c.json(result.settings, 200);

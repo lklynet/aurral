@@ -1,0 +1,314 @@
+import { randomBytes, timingSafeEqual } from "node:crypto";
+import * as v from "valibot";
+import { createSession } from "../config/session-helpers.ts";
+import { userOps } from "../db/helpers/index.ts";
+import { buildPermissions, isProxyAuthEnabled, pruneExpired } from "./auth.ts";
+import {
+  hasAnyDirectHubSignInUser,
+  hubLinksEnabled,
+  hubRequest,
+  selectLink,
+  verifyLiveHubLinkForSignIn,
+} from "./hubLink.ts";
+import { isOidcOnly } from "./oidcAuth.ts";
+import { getShareInstance, SHARE_ORIGIN } from "./shareLinks/store.ts";
+
+const STATE_TTL_MS = 10 * 60 * 1000;
+const EXCHANGE_TTL_MS = 60 * 1000;
+const MAX_PENDING_LOGINS = 500;
+const MAX_PENDING_EXCHANGES = 500;
+const TRANSACTION_COOKIE = "aurral_hub_transaction";
+
+const startResponseSchema = v.object({
+  requestId: v.string(),
+  expiresAt: v.number(),
+});
+
+const exchangeResponseSchema = v.object({
+  accountId: v.string(),
+  handle: v.string(),
+});
+
+type PendingLogin = {
+  requestId: string;
+  origin: string;
+  transactionId: string;
+  basePath: string;
+  expiresAt: number;
+};
+
+type PendingExchange = {
+  transactionId: string;
+  userId: number;
+  origin: string;
+  accountId: string;
+  expiresAt: number;
+};
+
+const pendingLogins = new Map<string, PendingLogin>();
+const pendingExchanges = new Map<string, PendingExchange>();
+
+export class HubSignInError extends Error {
+  status: 400 | 401 | 403 | 409 | 429 | 502 | 503;
+
+  constructor(status: 400 | 401 | 403 | 409 | 429 | 502 | 503, message: string) {
+    super(message);
+    this.status = status;
+  }
+}
+
+export function resetHubSignInStateForTests() {
+  pendingLogins.clear();
+  pendingExchanges.clear();
+}
+
+export function isDirectHubSignInEnabled(): boolean {
+  return !isOidcOnly() && !isProxyAuthEnabled() && hubLinksEnabled() && hasAnyDirectHubSignInUser();
+}
+
+function getTransactionCookie(cookieHeader: string | undefined): string {
+  const cookies = String(cookieHeader || "").split(";");
+  for (const cookie of cookies) {
+    const [name, ...parts] = cookie.trim().split("=");
+    if (name !== TRANSACTION_COOKIE) continue;
+    try {
+      return decodeURIComponent(parts.join("="));
+    } catch {
+      return "";
+    }
+  }
+  return "";
+}
+
+function sameValue(a: string, b: string): boolean {
+  const bufA = Buffer.from(a);
+  const bufB = Buffer.from(b);
+  return bufA.length === bufB.length && timingSafeEqual(bufA, bufB);
+}
+
+function transactionCookie(value: string, secure: boolean, maxAge?: number): string {
+  const attributes = [
+    `${TRANSACTION_COOKIE}=${encodeURIComponent(value)}`,
+    "Path=/",
+    "HttpOnly",
+    "SameSite=Lax",
+  ];
+  if (secure) attributes.push("Secure");
+  if (maxAge != null) attributes.push(`Max-Age=${maxAge}`);
+  return attributes.join("; ");
+}
+
+export function clearedHubTransactionCookie(secure: boolean): string {
+  return transactionCookie("", secure, 0);
+}
+
+function normalizeBasePath(basePath: string | undefined): string {
+  if (!basePath || basePath === "/") return "";
+  if (!basePath.startsWith("/") || basePath.startsWith("//") || /[\r\n\\]/.test(basePath)) {
+    return "";
+  }
+  return basePath.replace(/\/+$/, "");
+}
+
+export async function startHubSignIn(params: {
+  origin: string;
+  basePath?: string;
+  secure: boolean;
+}) {
+  if (!isDirectHubSignInEnabled()) return null;
+
+  pruneExpired(pendingLogins);
+  if (pendingLogins.size >= MAX_PENDING_LOGINS) {
+    throw new HubSignInError(503, "Too many sign-in attempts in progress. Try again in a minute.");
+  }
+
+  let originUrl: URL;
+  try {
+    originUrl = new URL(params.origin);
+  } catch {
+    throw new HubSignInError(400, "Invalid server origin.");
+  }
+  if (originUrl.protocol !== "http:" && originUrl.protocol !== "https:") {
+    throw new HubSignInError(400, "Invalid server origin.");
+  }
+
+  const basePath = normalizeBasePath(params.basePath);
+  const returnTo = `${originUrl.origin}${basePath}/api/auth/hub/callback`;
+  const { id: instanceId, secret } = getShareInstance();
+
+  const response = await hubRequest(SHARE_ORIGIN, "/v1/sign-in", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ instanceId, secret, returnTo }),
+  }).catch(() => null);
+
+  if (response?.status === 429) {
+    throw new HubSignInError(429, "Too many sign-in attempts. Wait a minute and try again.");
+  }
+  const parsed = response?.ok
+    ? v.safeParse(startResponseSchema, await response.json().catch(() => null))
+    : null;
+  if (!parsed?.success) {
+    throw new HubSignInError(502, "Couldn't reach aurral.org to start sign-in.");
+  }
+
+  const state = randomBytes(24).toString("base64url");
+  const transactionId = randomBytes(24).toString("base64url");
+  const expiresAt = Math.min(parsed.output.expiresAt, Date.now() + STATE_TTL_MS);
+
+  pendingLogins.set(state, {
+    requestId: parsed.output.requestId,
+    origin: SHARE_ORIGIN,
+    transactionId,
+    basePath,
+    expiresAt,
+  });
+
+  const authUrl = new URL(`${SHARE_ORIGIN}/sign-in`);
+  authUrl.searchParams.set("request", parsed.output.requestId);
+  authUrl.searchParams.set("state", state);
+
+  return {
+    authUrl: authUrl.toString(),
+    cookie: transactionCookie(transactionId, params.secure, Math.ceil(STATE_TTL_MS / 1000)),
+  };
+}
+
+export async function handleHubSignInCallback(params: {
+  code: string | undefined;
+  state: string | undefined;
+  cookieHeader: string | undefined;
+}): Promise<{ code: string; basePath: string }> {
+  pruneExpired(pendingLogins);
+  pruneExpired(pendingExchanges);
+
+  const state = (params.state || "").trim();
+  const code = (params.code || "").trim();
+  const pending = state ? pendingLogins.get(state) : undefined;
+  if (state) pendingLogins.delete(state);
+
+  if (!pending || pending.expiresAt <= Date.now()) {
+    throw new HubSignInError(400, "That sign-in session expired. Try signing in again.");
+  }
+  if (!code) {
+    throw new HubSignInError(400, "Missing sign-in code from aurral.org.");
+  }
+  const cookie = getTransactionCookie(params.cookieHeader);
+  if (!cookie || !sameValue(cookie, pending.transactionId)) {
+    throw new HubSignInError(400, "Sign-in must finish in the browser that started it.");
+  }
+  if (!hubLinksEnabled() || isOidcOnly() || isProxyAuthEnabled()) {
+    throw new HubSignInError(403, "Sign in with aurral.org is turned off on this server.");
+  }
+
+  const { id: instanceId, secret } = getShareInstance();
+  const response = await hubRequest(pending.origin, "/v1/sign-in/exchange", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ instanceId, secret, requestId: pending.requestId, code }),
+  }).catch(() => null);
+
+  if (!response) {
+    throw new HubSignInError(502, "Couldn't reach aurral.org to finish sign-in.");
+  }
+  const parsed = response.ok
+    ? v.safeParse(exchangeResponseSchema, await response.json().catch(() => null))
+    : null;
+  if (!parsed?.success) {
+    throw new HubSignInError(401, "That aurral.org sign-in expired or was already used.");
+  }
+
+  const { accountId, handle } = parsed.output;
+  const verified = await verifyLiveHubLinkForSignIn(pending.origin, accountId);
+  if (verified.kind === "none") {
+    throw new HubSignInError(403, `@${handle} isn't linked to an account on this server.`);
+  }
+  if (verified.kind === "sign_in_disabled") {
+    throw new HubSignInError(
+      403,
+      `Sign in with aurral.org is turned off for @${handle} on this server. Turn it on in Settings > Profile.`,
+    );
+  }
+  if (verified.kind === "ambiguous") {
+    throw new HubSignInError(
+      409,
+      "More than one local user on this server is linked to that aurral.org account.",
+    );
+  }
+  if (verified.kind === "revoked") {
+    throw new HubSignInError(403, `@${handle} was unlinked from this server.`);
+  }
+  if (verified.kind === "unreachable") {
+    throw new HubSignInError(502, "Couldn't reach aurral.org to verify your link. Try again.");
+  }
+
+  const user = userOps.getUserById(verified.userId);
+  if (!user || user.status !== "active") {
+    throw new HubSignInError(403, "This account has been suspended or disabled.");
+  }
+
+  if (pendingExchanges.size >= MAX_PENDING_EXCHANGES) {
+    throw new HubSignInError(503, "Too many sign-in attempts in progress. Try again in a minute.");
+  }
+
+  const localCode = randomBytes(32).toString("base64url");
+  pendingExchanges.set(localCode, {
+    transactionId: pending.transactionId,
+    userId: user.id,
+    origin: pending.origin,
+    accountId,
+    expiresAt: Date.now() + EXCHANGE_TTL_MS,
+  });
+
+  return { code: localCode, basePath: pending.basePath };
+}
+
+export function exchangeHubSignInCallback(
+  rawCode: string | undefined,
+  request: { cookie: string | undefined; ip: string | null; userAgent: string | null },
+) {
+  pruneExpired(pendingExchanges);
+  const code = (rawCode || "").trim();
+  const entry = code ? pendingExchanges.get(code) : undefined;
+  if (code) pendingExchanges.delete(code);
+
+  if (!entry || entry.expiresAt <= Date.now()) {
+    throw new HubSignInError(400, "That sign-in session expired. Try signing in again.");
+  }
+  const cookie = getTransactionCookie(request.cookie);
+  if (!cookie || !sameValue(cookie, entry.transactionId)) {
+    throw new HubSignInError(400, "Sign-in must finish in the browser that started it.");
+  }
+  if (!hubLinksEnabled() || isOidcOnly() || isProxyAuthEnabled()) {
+    throw new HubSignInError(403, "Sign in with aurral.org is turned off on this server.");
+  }
+
+  const link = selectLink.get(entry.userId);
+  if (
+    !link ||
+    !link.linked_at ||
+    link.broken ||
+    link.allow_sign_in !== 1 ||
+    link.origin !== entry.origin ||
+    link.account_id !== entry.accountId
+  ) {
+    throw new HubSignInError(403, "This aurral.org link is no longer active for sign-in.");
+  }
+
+  const user = userOps.getUserById(entry.userId);
+  if (!user || user.status !== "active") {
+    throw new HubSignInError(403, "This account has been suspended or disabled.");
+  }
+
+  const session = createSession(user.id, request.ip, request.userAgent, { reauthenticated: true });
+  return {
+    token: session.token,
+    expiresAt: session.expiresAt,
+    user: {
+      id: user.id,
+      username: user.username,
+      role: user.role,
+      permissions: buildPermissions(user.role, user.permissions),
+    },
+  };
+}

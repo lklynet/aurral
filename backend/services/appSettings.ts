@@ -8,6 +8,7 @@ import type { AppSettings, StoredIntegrations } from "../db/helpers/settings.ts"
 import { DATE_TIME_FORMATS, defaultData } from "../config/constants.ts";
 import { reconcileLocalNetworkBypassSetting } from "./auth.ts";
 import { validateExternalUrl } from "./urlValidator.ts";
+import { hasUsableSignInMethod } from "./authMethods.ts";
 import { websocketService } from "./websocketService.ts";
 import { resolveDownloadRoot } from "./downloadPaths.ts";
 import { resolveYtdlpStagingRoot, validateDownloadFolderPath } from "./downloadFolderConfig.ts";
@@ -337,7 +338,10 @@ function normalizeIntegrationPatch(
 
 export async function saveAppSettings(
   input: v.InferOutput<typeof appSettingsPatch>,
-  { deferTransportChange = false } = {},
+  {
+    deferTransportChange = false,
+    actingUserId,
+  }: { deferTransportChange?: boolean; actingUserId?: number } = {},
 ) {
   const {
     qualityProfile,
@@ -441,9 +445,22 @@ export async function saveAppSettings(
         : currentSettings.security || defaultData.settings.security,
   };
 
-  dbOps.updateSettings(updatedSettings);
   const accountsBefore = currentSettings.security?.aurralAccounts !== false;
   const accountsAfter = updatedSettings.security?.aurralAccounts !== false;
+  if (
+    accountsBefore &&
+    !accountsAfter &&
+    actingUserId &&
+    actingUserId > 0 &&
+    hasUsableSignInMethod(actingUserId) &&
+    !hasUsableSignInMethod(actingUserId, { excludeHubSignIn: true })
+  ) {
+    return {
+      error: "Set a local password in Profile before turning off aurral.org accounts.",
+    };
+  }
+
+  dbOps.updateSettings(updatedSettings);
   if (accountsBefore !== accountsAfter) {
     const { syncConnect } = await import("./connect/connectClient.ts");
     const synced = syncConnect({ deferTransportChange });

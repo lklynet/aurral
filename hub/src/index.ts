@@ -3,7 +3,7 @@ import { Hono, type Context } from "hono";
 import { csrf } from "hono/csrf";
 import { validator } from "hono/validator";
 import * as v from "valibot";
-import { authFor, socialProviders } from "./auth.ts";
+import { authFor, normalizeNext, socialProviders } from "./auth.ts";
 import {
   CONNECT_CLIENTS,
   applyPolarSubscriptionEvent,
@@ -62,6 +62,13 @@ import {
   updatePublication,
 } from "./publications.ts";
 import {
+  approveServerSignIn,
+  createServerSignInRequest,
+  exchangeServerSignInCode,
+  getPendingServerSignIn,
+  isAllowedServerReturnTo,
+} from "./signIn.ts";
+import {
   accountPage,
   connectAuthorizePage,
   connectErrorPage,
@@ -73,6 +80,7 @@ import {
   handlePage,
   linkCodePage,
   linkConfirmPage,
+  serverSignInPage,
   signInPage,
   STYLE,
   unlinkPage,
@@ -117,6 +125,8 @@ export type Bindings = {
   EMAIL?: EmailBinding;
   EMAIL_FROM?: string;
   AUTH_SECRET: string;
+  GOOGLE_CLIENT_ID?: string;
+  GOOGLE_CLIENT_SECRET?: string;
   GITHUB_CLIENT_ID?: string;
   GITHUB_CLIENT_SECRET?: string;
   DISCORD_CLIENT_ID?: string;
@@ -127,6 +137,7 @@ export type Bindings = {
 type Env = { Bindings: Bindings };
 
 const PROVIDER_LABELS: Record<string, string> = {
+  google: "Google",
   github: "GitHub",
   discord: "Discord",
   eden: "Eden",
@@ -163,6 +174,15 @@ const startSchema = v.object({
   ...instance,
   token: TOKEN,
   userName: cleanLabel,
+});
+const signInStartSchema = v.object({
+  ...instance,
+  returnTo: v.pipe(v.string(), v.minLength(1), v.maxLength(512)),
+});
+const signInExchangeSchema = v.object({
+  ...instance,
+  requestId: TOKEN,
+  code: TOKEN,
 });
 const revokeSchema = v.object({ ...instance, tokenHash: v.pipe(v.string(), v.hexadecimal()) });
 const connectRegisterSchema = v.object({
@@ -287,6 +307,35 @@ const v1 = new Hono<Env>()
     }
     await revokeLink(c.env.DB, body.instanceId, body.tokenHash.toLowerCase());
     return c.body(null, 204);
+  })
+  .post("/sign-in", json(signInStartSchema), async (c) => {
+    const body = c.req.valid("json");
+    if (!(await authorizeInstance(c.env.DB, body.instanceId, body.secret))) {
+      return c.json({ error: "wrong_secret" }, 403);
+    }
+    if (!isAllowedServerReturnTo(body.returnTo)) {
+      return c.json({ error: "invalid_return_to" }, 400);
+    }
+    if (!(await c.env.LINK_LIMITER.limit({ key: `sign-in-start:${body.instanceId}` })).success) {
+      return c.json({ error: "rate_limited" }, 429);
+    }
+    const created = await createServerSignInRequest(c.env.DB, {
+      instanceId: body.instanceId,
+      returnTo: body.returnTo,
+    });
+    return c.json(created, 201);
+  })
+  .post("/sign-in/exchange", json(signInExchangeSchema), async (c) => {
+    const body = c.req.valid("json");
+    if (!(await authorizeInstance(c.env.DB, body.instanceId, body.secret))) {
+      return c.json({ error: "wrong_secret" }, 403);
+    }
+    const exchanged = await exchangeServerSignInCode(c.env.DB, {
+      instanceId: body.instanceId,
+      requestId: body.requestId,
+      code: body.code,
+    });
+    return exchanged ? c.json(exchanged, 200) : c.json({ error: "invalid_grant" }, 400);
   })
   .post("/publications", async (c) => {
     const linkId = await linkOf(c);
@@ -571,11 +620,6 @@ async function sessionOf(c: Context<Env>) {
   return response;
 }
 
-const normalizeNext = (input: string | undefined | null) => {
-  if (!input || input.length > 1024 || /[\r\n\\]/.test(input)) return null;
-  return input.startsWith("/connect/authorize?") ? input : null;
-};
-
 const returnTo = (code: string | null, error?: string, next: string | null = null) => {
   if (next) {
     if (!error) return next;
@@ -740,6 +784,7 @@ const pages = new Hono<Env>()
         emailPortalUrl: polar.portalUrl,
         checkoutSuccess: c.req.query("checkout") === "success",
         serverDisabled: c.req.query("server_disabled") === "1",
+        linked: c.req.query("linked") === "1",
         billingError: parseBillingError(c.req.query("billing_error")),
       }),
     );
@@ -973,8 +1018,64 @@ const pages = new Hono<Env>()
       return c.html(linkCodePage("busy"), 429);
     }
     return (await approveLink(c.env.DB, code, user.accountId))
-      ? c.redirect("/account")
+      ? c.redirect("/account?linked=1")
       : c.html(linkCodePage("missing"), 404);
+  })
+  .get("/sign-in", async (c) => {
+    const requestId = (c.req.query("request") ?? "").trim();
+    const state = (c.req.query("state") ?? "").trim();
+    if (!v.is(TOKEN, requestId) || !STATE_PATTERN.test(state)) {
+      return c.html(connectErrorPage("That sign-in request isn't valid. Try starting again."), 400);
+    }
+    const pending = await getPendingServerSignIn(c.env.DB, requestId);
+    if (!pending) {
+      return c.html(
+        connectErrorPage("That sign-in request expired or was already used. Try starting again."),
+        400,
+      );
+    }
+    const next = `/sign-in?${new URLSearchParams({ request: requestId, state })}`;
+    const user = await signedIn(c, null, next);
+    if ("page" in user) return user.page;
+    const targetHost = new URL(pending.return_to).host;
+    c.header("content-security-policy", pageCsp(formActionForRedirect(pending.return_to)));
+    return c.html(serverSignInPage(user.handle, targetHost, { requestId, state, next }));
+  })
+  .post("/sign-in", async (c) => {
+    const form = await c.req.formData();
+    const requestId = String(form.get("request") ?? "").trim();
+    const state = String(form.get("state") ?? "").trim();
+    if (!v.is(TOKEN, requestId) || !STATE_PATTERN.test(state)) {
+      return c.html(connectErrorPage("That sign-in request isn't valid. Try starting again."), 400);
+    }
+    const pending = await getPendingServerSignIn(c.env.DB, requestId);
+    if (!pending) {
+      return c.html(
+        connectErrorPage("That sign-in request expired or was already used. Try starting again."),
+        400,
+      );
+    }
+    const next = `/sign-in?${new URLSearchParams({ request: requestId, state })}`;
+    const user = await signedIn(c, null, next);
+    if ("page" in user) return user.page;
+    if (!(await c.env.LINK_LIMITER.limit({ key: user.sessionId })).success) {
+      return c.html(connectErrorPage("Too many tries. Wait a minute and try again."), 429);
+    }
+    const approved = await approveServerSignIn(c.env.DB, {
+      requestId,
+      accountId: user.accountId,
+    });
+    if (!approved) {
+      return c.html(
+        connectErrorPage("That sign-in request expired or was already used. Try starting again."),
+        400,
+      );
+    }
+    const destination = new URL(pending.return_to);
+    destination.searchParams.set("code", approved.code);
+    destination.searchParams.set("state", state);
+    c.header("content-security-policy", pageCsp(formActionForRedirect(pending.return_to)));
+    return c.redirect(destination.toString(), 302);
   })
   .get("/connect/authorize", async (c) => {
     const { appOrigin } = connectConfig(c.env);

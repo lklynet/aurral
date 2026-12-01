@@ -175,6 +175,7 @@ export interface HubLinksRow {
   broken: number;
   share_listening: number;
   account_id: string | null;
+  allow_sign_in: number;
 }
 
 export interface HubPublicationsRow {

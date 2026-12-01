@@ -106,6 +106,7 @@ function PasswordGroup() {
       await Promise.all([
         queryClient.invalidateQueries({ queryKey: queryKeys.myIdentities(user?.id) }),
         queryClient.invalidateQueries({ queryKey: queryKeys.mySessions(user?.id) }),
+        queryClient.invalidateQueries({ queryKey: queryKeys.hubLink(user?.id) }),
       ]);
     } catch (err) {
       const failure = readApiError(err);
@@ -121,7 +122,7 @@ function PasswordGroup() {
       note={
         hasLocalPassword
           ? undefined
-          : "You don't have a password yet. Set one to sign in on music.aurral.org and in Subsonic apps."
+          : "You don't have a local password yet. Set one for an offline fallback when aurral.org is down, for Subsonic apps, and before you unlink."
       }
     >
       <form onSubmit={handleSubmit}>

@@ -35,7 +35,9 @@ const Login = () => {
   const { login, bootstrap } = useAuth();
   const oidcEnabled = !HOSTED && !!bootstrap?.oidcEnabled;
   const googleEnabled = !HOSTED && !!bootstrap?.googleLoginEnabled;
+  const hubEnabled = !HOSTED && !!bootstrap?.hubSignInEnabled;
   const hasSsoOption = oidcEnabled || googleEnabled;
+  const hasAuthButton = hasSsoOption || hubEnabled;
   const passwordSignIn = !(oidcEnabled && bootstrap?.oidcOnly);
   const localFormVisible = passwordSignIn && (!hasSsoOption || showLocalForm);
   const title = activeServer
@@ -91,6 +93,15 @@ const Login = () => {
     window.location.assign(buildApiUrl("/api/auth/google/login"));
   };
 
+  const handleHubLogin = () => {
+    if (startingSso) return;
+    setStartingSso(true);
+    rememberShareImport();
+    const basePath = getAppBasePath();
+    const query = basePath && basePath !== "/" ? `?base_path=${encodeURIComponent(basePath)}` : "";
+    window.location.assign(buildApiUrl(`/api/auth/hub/login${query}`));
+  };
+
   return (
     <main className="login-page">
       <div className="login-card">
@@ -103,8 +114,28 @@ const Login = () => {
           {connectNotice ? <p className="login-subtitle">{connectNotice}</p> : null}
         </div>
 
-        {hasSsoOption && (
+        {hasAuthButton && (
           <div className="login-sso">
+            {hubEnabled && (
+              <button
+                type="button"
+                className="btn btn-secondary btn--full login-sso-button"
+                onClick={handleHubLogin}
+                disabled={startingSso}
+              >
+                {startingSso ? (
+                  <DotLoader size="sm" label={null} />
+                ) : (
+                  <img
+                    src={logo.src}
+                    alt=""
+                    aria-hidden="true"
+                    className={`auth-brand-mark${logo.className}`}
+                  />
+                )}
+                {startingSso ? "Opening aurral.org…" : "Sign in with Aurral"}
+              </button>
+            )}
             {oidcEnabled && (
               <button
                 type="button"

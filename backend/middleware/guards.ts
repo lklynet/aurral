@@ -87,6 +87,9 @@ const openPaths = new Set([
   "/api/auth/oidc/exchange",
   "/api/auth/google/login",
   "/api/auth/google/exchange",
+  "/api/auth/hub/login",
+  "/api/auth/hub/callback",
+  "/api/auth/hub/exchange",
   "/api/mcp",
 ]);
 

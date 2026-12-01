@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { createSign, generateKeyPairSync } from "node:crypto";
 import * as v from "valibot";
 import { afterAll, afterEach, beforeEach, test, vi } from "vite-plus/test";
 import { HANDLE_HOLD_MS, claimHandle, deleteAccount } from "../../hub/src/handles.ts";
@@ -87,9 +88,16 @@ const rows = async () => ({
 
 const reset = () =>
   db.batch(
-    ["listening", "friends", "publications", "links", "instances", "handles", "accounts"].map(
-      (table) => db.prepare(`DELETE FROM ${table}`),
-    ),
+    [
+      "listening",
+      "friends",
+      "publications",
+      "sign_in_requests",
+      "links",
+      "instances",
+      "handles",
+      "accounts",
+    ].map((table) => db.prepare(`DELETE FROM ${table}`)),
   );
 
 test("schema in the migrations matches what better-auth expects", async () => {
@@ -162,8 +170,12 @@ test("routes that would store provider tokens or edit the account are off", asyn
   }
 });
 
-test("only GitHub and Discord sign in unless Eden configures its own provider", () => {
+test("only configured providers sign in unless Eden configures its own provider", () => {
   assert.deepEqual(signInProviders(env), ["github", "discord"]);
+  assert.deepEqual(
+    signInProviders({ ...env, GOOGLE_CLIENT_ID: "g-id", GOOGLE_CLIENT_SECRET: "g-secret" }),
+    ["google", "github", "discord"],
+  );
   assert.deepEqual(signInProviders({ ...env, GITHUB_CLIENT_ID: undefined }), ["discord"]);
   assert.deepEqual(signInProviders({ ...env, EDEN_OIDC_ISSUER: "http://127.0.0.1:1" }), [
     "github",
@@ -287,8 +299,12 @@ test("a server links a user once a signed-in account approves its code, and eith
   ).text();
   assert.match(confirm, /Link local account lee to @lee_k\?/);
 
-  assert.equal((await form("/link", jar, { code })).headers.get("location"), "/account");
+  assert.equal((await form("/link", jar, { code })).headers.get("location"), "/account?linked=1");
   assert.equal((await form("/link", jar, { code })).status, 404);
+  const linkedAccountPage = await (
+    await api("/account?linked=1", { headers: { cookie: cookieHeader(jar) } })
+  ).text();
+  assert.match(linkedAccountPage, /Linked! You can return to your Aurral tab/);
   const linkedAccountId = await db
     .prepare("SELECT account_id FROM links")
     .first<string>("account_id");
@@ -299,6 +315,14 @@ test("a server links a user once a signed-in account approves its code, and eith
   });
 
   const linkId = await db.prepare("SELECT id FROM links").first<string>("id");
+  const unlinkConfirm = await (
+    await api(`/account/unlink/${linkId}`, { headers: { cookie: cookieHeader(jar) } })
+  ).text();
+  assert.match(unlinkConfirm, /set a local password there first/i);
+  const deleteConfirm = await (
+    await api("/account/delete", { headers: { cookie: cookieHeader(jar) } })
+  ).text();
+  assert.match(deleteConfirm, /set a local password there first/i);
   githubId = 5151;
   const stranger = await signInWithGitHub();
   await form(`/account/unlink/${linkId}`, stranger, {});
@@ -735,4 +759,173 @@ test("a linked server publishes playlists to the shelf, and they leave with the 
   await deleteAccount(db, "lee");
   assert.equal(await db.prepare("SELECT COUNT(*) AS n FROM publications").first("n"), 0);
   assert.equal(await profile("lee_k"), 404);
+});
+
+test("signing in with Google asks only for openid and stores only the sub ID", async () => {
+  await reset();
+  const googleEnv: Bindings = {
+    ...env,
+    GOOGLE_CLIENT_ID: "google-client",
+    GOOGLE_CLIENT_SECRET: "google-secret",
+  };
+  const { publicKey, privateKey } = generateKeyPairSync("rsa", { modulusLength: 2048 });
+  const jwk = { ...publicKey.export({ format: "jwk" }), kid: "g1", alg: "RS256", use: "sig" };
+  const signIdToken = (payload: Record<string, unknown>) => {
+    const header = Buffer.from(JSON.stringify({ alg: "RS256", typ: "JWT", kid: "g1" })).toString(
+      "base64url",
+    );
+    const body = Buffer.from(JSON.stringify(payload)).toString("base64url");
+    const signer = createSign("RSA-SHA256");
+    signer.update(`${header}.${body}`);
+    const sig = signer.sign(privateKey).toString("base64url");
+    return `${header}.${body}.${sig}`;
+  };
+
+  const nowSec = Math.floor(Date.now() / 1000);
+  const idToken = signIdToken({
+    iss: "https://accounts.google.com",
+    aud: "google-client",
+    sub: "10987654321",
+    iat: nowSec,
+    exp: nowSec + 3600,
+  });
+
+  vi.stubGlobal("fetch", async (input: string | URL | Request) => {
+    const url = new URL(input instanceof Request ? input.url : input);
+    if (url.href === "https://oauth2.googleapis.com/token") {
+      return Response.json({
+        access_token: "ya29.secret",
+        token_type: "Bearer",
+        scope: "openid",
+        id_token: idToken,
+      });
+    }
+    if (url.href === "https://www.googleapis.com/oauth2/v3/certs") {
+      return Response.json({ keys: [jwk] });
+    }
+    return new Response(null, { status: 404 });
+  });
+
+  const start = await hub.request(`${ORIGIN}/account/sign-in/google`, {}, googleEnv);
+  assert.equal(start.status, 302);
+  const authUrl = new URL(start.headers.get("location") ?? "");
+  assert.equal(authUrl.searchParams.get("scope"), "openid");
+  assert.equal(authUrl.searchParams.get("include_granted_scopes"), null);
+  const state = authUrl.searchParams.get("state");
+  const jar = cookieJar(start);
+
+  const callback = await hub.request(
+    `${ORIGIN}/v1/auth/callback/google?code=gcode&state=${state}`,
+    { headers: { cookie: cookieHeader(jar) } },
+    googleEnv,
+  );
+  assert.equal(callback.headers.get("location"), "/account");
+
+  const stored = await rows();
+  assert.deepEqual(
+    stored.accounts.map(({ name, email, image }) => ({ name, email, image })),
+    [{ name: "", email: "google-10987654321@users.aurral.org", image: null }],
+  );
+  assert.deepEqual(stored.identities, [
+    {
+      provider: "google",
+      provider_account_id: "10987654321",
+      access_token: null,
+      refresh_token: null,
+      id_token: null,
+      scope: null,
+    },
+  ]);
+});
+
+test("direct server sign-in validates returnTo, preserves continuation across sign-in, and consumes the code once", async () => {
+  await reset();
+  githubId = 4242;
+  assert.equal(await authorizeShareInstance(db, INSTANCE.instanceId, INSTANCE.secret), true);
+
+  const badReturn = await api("/v1/sign-in", {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ ...INSTANCE, returnTo: "https://evil.example/steal" }),
+  });
+  assert.equal(badReturn.status, 400);
+
+  const returnUrl = "http://192.168.1.50:3009/api/auth/hub/callback";
+  const started = await api("/v1/sign-in", {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ ...INSTANCE, returnTo: returnUrl }),
+  });
+  assert.equal(started.status, 201);
+  const { requestId } = v.parse(v.object({ requestId: v.string() }), await started.json());
+  const state = "state-abc-123";
+
+  const signedOut = await api(`/sign-in?request=${requestId}&state=${state}`);
+  assert.equal(signedOut.status, 200);
+  const signedOutHtml = await signedOut.text();
+  assert.match(signedOutHtml, /Sign in to continue to your Aurral server/);
+  assert.match(signedOutHtml, /sign-in\/github\?next=%2Fsign-in%3F/);
+
+  const next = `/sign-in?${new URLSearchParams({ request: requestId, state })}`;
+  const oauthStart = await api(`/account/sign-in/github?next=${encodeURIComponent(next)}`);
+  const oauthState = new URL(oauthStart.headers.get("location") ?? "").searchParams.get("state");
+  const jar = cookieJar(oauthStart);
+  const oauthCallback = await api(`/v1/auth/callback/github?code=code&state=${oauthState}`, {
+    headers: { cookie: cookieHeader(jar) },
+  });
+  assert.equal(oauthCallback.headers.get("location"), next);
+  cookieJar(oauthCallback, jar);
+
+  const claimed = await form("/account/handle", jar, { handle: "lee_k", next });
+  assert.equal(claimed.headers.get("location"), next);
+
+  const confirm = await api(next, { headers: { cookie: cookieHeader(jar) } });
+  assert.equal(confirm.status, 200);
+  assert.match(await confirm.text(), /Sign in to 192\.168\.1\.50:3009 as @lee_k\?/);
+  assert.match(
+    confirm.headers.get("content-security-policy") ?? "",
+    /form-action 'self' http:\/\/192\.168\.1\.50:3009/,
+  );
+
+  const approved = await form("/sign-in", jar, { request: requestId, state });
+  assert.equal(approved.status, 302);
+  const redirect = new URL(approved.headers.get("location") ?? "");
+  assert.equal(`${redirect.origin}${redirect.pathname}`, returnUrl);
+  assert.equal(redirect.searchParams.get("state"), state);
+  const code = redirect.searchParams.get("code") ?? "";
+  assert.ok(code.length > 20);
+
+  assert.equal((await form("/sign-in", jar, { request: requestId, state })).status, 400);
+
+  assert.equal(await authorizeShareInstance(db, "inst_bbbbbbbbbbb", "z".repeat(43)), true);
+  const wrongInstance = await api("/v1/sign-in/exchange", {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({
+      instanceId: "inst_bbbbbbbbbbb",
+      secret: "z".repeat(43),
+      requestId,
+      code,
+    }),
+  });
+  assert.equal(wrongInstance.status, 400);
+
+  const exchanged = await api("/v1/sign-in/exchange", {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ ...INSTANCE, requestId, code }),
+  });
+  assert.equal(exchanged.status, 200);
+  const payload = v.parse(
+    v.object({ accountId: v.string(), handle: v.string() }),
+    await exchanged.json(),
+  );
+  assert.equal(payload.handle, "lee_k");
+
+  const replayed = await api("/v1/sign-in/exchange", {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ ...INSTANCE, requestId, code }),
+  });
+  assert.equal(replayed.status, 400);
 });
