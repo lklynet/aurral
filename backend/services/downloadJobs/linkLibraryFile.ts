@@ -1,5 +1,8 @@
-import { withDownloadImportLock } from "./downloadLocks.ts";
-import { restoreDownloadJobCancellations } from "./downloadCancellation.ts";
+import {
+  isDownloadJobCancelled,
+  isPipelinePayloadCancelled,
+  restoreDownloadJobCancellations,
+} from "./downloadCancellation.ts";
 import fs from "fs/promises";
 import path from "path";
 import type { LibraryMediaFilesRow } from "../../db/rows.ts";
@@ -76,6 +79,20 @@ export function searchLibraryFiles(query: string, limit = SEARCH_LIMIT): Library
     .all(...params, Math.max(1, Math.min(limit, 100)));
 }
 
+// A disk import copies its file before it marks the track done, so it marks the
+// track here meanwhile and a link leaves that track alone. Both run in the
+// download owner process.
+const tracksBeingImported = new Set<string>();
+
+export async function whileImportingTrack<T>(jobId: string, operation: () => Promise<T>) {
+  tracksBeingImported.add(jobId);
+  try {
+    return await operation();
+  } finally {
+    tracksBeingImported.delete(jobId);
+  }
+}
+
 // Tracks that can be linked: missing ones in Wanted, and ones saved without a
 // download.
 export const canLinkLibraryFile = (job: DownloadJob | null | undefined): job is DownloadJob =>
@@ -109,25 +126,40 @@ export async function linkLibraryFileToJob(jobId: string, fileId: number) {
   if (!stat?.isFile()) {
     throw new LinkLibraryFileError("Aurral cannot read that file. Rescan the Library.", 409);
   }
+  // Linking takes no download lock: it changes one track in one transaction,
+  // so it never waits behind another track's import. A deletion or
+  // cancellation marks its tracks and playlist before it takes the locks, and
+  // those marks are checked here instead.
   const owner = job.playlistId || job.playlistType;
-  await withDownloadImportLock(owner, () => {
-    const current = downloadTracker.getJob(job.id);
-    if (!canLinkLibraryFile(current) || (current.playlistId || current.playlistType) !== owner) {
-      throw new LinkLibraryFileError("The track changed. Reload and try again.", 409);
-    }
-    if (current.status === "cancelled") restoreDownloadJobCancellations([current.id]);
-    const linked = downloadTracker.setDone(
-      current.id,
-      finalPath,
-      file.albumTitle || current.albumName || null,
-      file.source === "aurral" ? null : file.path,
-      {
-        reusedLibraryFile: noPlaylistDownloadedFile(finalPath, current.id),
-        quality: { ...classifyLibraryFileQuality(file), upgradeCheckedAt: null },
-      },
-    );
-    if (!linked) throw new LinkLibraryFileError("The track changed. Reload and try again.", 409);
-  });
+  const linked = db
+    .transaction(() => {
+      const current = downloadTracker.getJob(job.id);
+      if (
+        !canLinkLibraryFile(current) ||
+        tracksBeingImported.has(current.id) ||
+        (current.playlistId || current.playlistType) !== owner ||
+        isPipelinePayloadCancelled({
+          playlistId: owner,
+          playlistGeneration: current.playlistGeneration,
+        }) ||
+        (current.status !== "cancelled" && isDownloadJobCancelled(current.id))
+      ) {
+        return false;
+      }
+      if (current.status === "cancelled") restoreDownloadJobCancellations([current.id]);
+      return downloadTracker.setDone(
+        current.id,
+        finalPath,
+        file.albumTitle || current.albumName || null,
+        file.source === "aurral" ? null : file.path,
+        {
+          reusedLibraryFile: noPlaylistDownloadedFile(finalPath, current.id),
+          quality: { ...classifyLibraryFileQuality(file), upgradeCheckedAt: null },
+        },
+      );
+    })
+    .immediate();
+  if (!linked) throw new LinkLibraryFileError("The track changed. Reload and try again.", 409);
   const linkedJob = downloadTracker.getJob(job.id);
   if (linkedJob) {
     recordTrackJobCompleted(linkedJob, "Reused");

@@ -268,3 +268,33 @@ test("standalone linking accepts saved/cancelled tracks but excludes a cancelled
   cancelDownloadJob(albumJob);
   assert.equal((await linkFile(albumJob, file.fileId)).status, 409);
 });
+
+test("links without waiting for another track's import to finish", async () => {
+  await addLibraryFile("Link Artist", "Album", "Quick Link");
+  const jobId = addFailedJob("Quick Link");
+  const [file] = await searchFiles(jobId, "quick link");
+  assert.ok(file);
+  const { withDownloadImportLock } =
+    await import("../../backend/services/downloadJobs/downloadLocks.ts");
+
+  const response = await withDownloadImportLock("library", () => linkFile(jobId, file.fileId));
+  assert.equal(response.status, 200, await response.text());
+  assert.equal(downloadTracker.getJob(jobId)?.status, "done");
+});
+
+test("refuses to link a track while its cancellation or its playlist's is running", async () => {
+  await addLibraryFile("Link Artist", "Album", "Going Away");
+  const { cancelDownloadJob, cancelPlaylistDownloadGeneration } =
+    await import("../../backend/services/downloadJobs/downloadCancellation.ts");
+  const cancelling = addFailedJob("Going Away");
+  const [file] = await searchFiles(cancelling, "going away");
+  assert.ok(file);
+  cancelDownloadJob(cancelling);
+  assert.equal((await linkFile(cancelling, file.fileId)).status, 409);
+  assert.equal(downloadTracker.getJob(cancelling)?.status, "failed");
+
+  const removedOwner = addFailedJob("Going Away");
+  cancelPlaylistDownloadGeneration("library");
+  assert.equal((await linkFile(removedOwner, file.fileId)).status, 409);
+  assert.equal(downloadTracker.getJob(removedOwner)?.status, "failed");
+});
