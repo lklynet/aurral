@@ -2,7 +2,7 @@ import fs from "node:fs/promises";
 import path from "node:path";
 import type { Stats } from "node:fs";
 import { asAppError } from "../../../lib/errors.ts";
-import { parseFile } from "music-metadata";
+import { parseFile } from "../musicMetadata.ts";
 import { db } from "../../config/db-sqlite.ts";
 import type { LibraryAlbumsRow, LibraryArtistsRow, LibraryMediaFilesRow } from "../../db/rows.ts";
 import {

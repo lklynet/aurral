@@ -6,6 +6,7 @@ import {
   Inbox,
   Music2,
   Newspaper,
+  Puzzle,
   SlidersHorizontal,
   Sparkles,
   Check,
@@ -37,6 +38,7 @@ const ITEM_ICONS: Partial<Record<string, IconComponent>> = {
   recommendedNews: Newspaper,
   discovery: Sparkles,
   friend: Users,
+  pluginUpdate: Puzzle,
 };
 
 const isExternalHref = (href: string | null | undefined) =>
@@ -54,6 +56,8 @@ const getInboxSubtitle = (item: InboxListItem) => {
     return ["Library artist news", item.subtitle].filter(Boolean).join(" · ");
   if (item.kind === "recommendedNews")
     return ["Recommended artist news", item.subtitle].filter(Boolean).join(" · ");
+  if (item.kind === "pluginUpdate")
+    return ["Plugin update", item.subtitle].filter(Boolean).join(" · ");
   return item.subtitle;
 };
 
@@ -65,6 +69,7 @@ const FILTER_OPTIONS = [
   { value: "recommendedNews", label: "Recommended artist news" },
   { value: "discovery", label: "Discoveries" },
   { value: "friend", label: "Friend requests" },
+  { value: "pluginUpdate", label: "Plugin updates" },
 ] as const;
 
 function FriendRequestActions({ handle }: { handle: string }) {
@@ -207,7 +212,11 @@ function InboxMenu() {
   const [pendingActions, setPendingActions] = useState<Record<string, string>>({});
   const menuRef = useRef<HTMLDivElement>(null);
   const triggerRef = useRef<HTMLButtonElement>(null);
-  const { user, bootstrap } = useAuth();
+  const { user, bootstrap, hasPermission } = useAuth();
+  const canManageServer = hasPermission("accessSettings");
+  const filterOptions = canManageServer
+    ? FILTER_OPTIONS
+    : FILTER_OPTIONS.filter((option) => option.value !== "pluginUpdate");
   const [inboxEnabled, setInboxEnabled] = useState(true);
   const { showError } = useToast();
 
@@ -349,7 +358,7 @@ function InboxMenu() {
 
   const visibleItems = filter === "all" ? items : items.filter((item) => item.kind === filter);
   const selectedFilter =
-    FILTER_OPTIONS.find((option) => option.value === filter) || FILTER_OPTIONS[0];
+    filterOptions.find((option) => option.value === filter) || filterOptions[0];
 
   if (!inboxEnabled || !Number.isInteger(Number(user?.id)) || Number(user!.id) <= 0) return null;
 
@@ -401,7 +410,7 @@ function InboxMenu() {
                 role="menu"
                 aria-label="Filter inbox notifications"
               >
-                {FILTER_OPTIONS.map((option) => (
+                {filterOptions.map((option) => (
                   <button
                     key={option.value}
                     type="button"

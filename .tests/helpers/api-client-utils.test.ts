@@ -207,6 +207,45 @@ test("uses environment proxy settings when NODE_USE_ENV_PROXY is enabled", async
     assert.equal(proxyHits, 1);
     assert.equal(targetHits, 0);
 
+    let connectTarget: string | null = null;
+    proxy.once("connect", (req, socket) => {
+      connectTarget = req.url ?? null;
+      socket.write("HTTP/1.1 502 Tunnel Checked\r\n\r\n");
+      socket.destroy();
+    });
+    await assert.rejects(http.get(`https://127.0.0.1:${listeningAddress(target)!.port}`));
+    assert.equal(connectTarget, `127.0.0.1:${listeningAddress(target)!.port}`);
+    assert.equal(targetHits, 0);
+
+    process.env.HTTPS_PROXY = "";
+    delete process.env.https_proxy;
+    process.env.HTTP_PROXY = "http://127.0.0.1:1";
+    process.env.http_proxy = proxyUrl;
+    connectTarget = null;
+    proxy.once("connect", (req, socket) => {
+      connectTarget = req.url ?? null;
+      socket.write("HTTP/1.1 502 Tunnel Fallback Checked\r\n\r\n");
+      socket.destroy();
+    });
+    await assert.rejects(http.get(`https://127.0.0.1:${listeningAddress(target)!.port}`));
+    assert.equal(connectTarget, `127.0.0.1:${listeningAddress(target)!.port}`);
+    assert.equal(targetHits, 0);
+
+    process.env.https_proxy = "";
+    process.env.HTTPS_PROXY = "http://127.0.0.1:1";
+    connectTarget = null;
+    proxy.once("connect", (req, socket) => {
+      connectTarget = req.url ?? null;
+      socket.write("HTTP/1.1 502 Tunnel Empty Lowercase Checked\r\n\r\n");
+      socket.destroy();
+    });
+    await assert.rejects(http.get(`https://127.0.0.1:${listeningAddress(target)!.port}`));
+    assert.equal(connectTarget, `127.0.0.1:${listeningAddress(target)!.port}`);
+    assert.equal(targetHits, 0);
+    process.env.HTTP_PROXY = proxyUrl;
+    process.env.HTTPS_PROXY = proxyUrl;
+    process.env.https_proxy = proxyUrl;
+
     process.env.NO_PROXY = "127.0.0.1";
     process.env.no_proxy = "127.0.0.1";
     const noProxyResponse = await http.get(`http://127.0.0.1:${listeningAddress(target)!.port}`);

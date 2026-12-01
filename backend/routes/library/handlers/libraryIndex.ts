@@ -38,17 +38,22 @@ export function resolveAvailableOnly(queryValue: unknown) {
   return LIBRARY_VIEW;
 }
 
-async function sendLibraryArtwork(c: Context<AppEnv>, kind: LibraryArtworkKind, id: string) {
+async function sendLibraryArtwork(
+  c: Context<AppEnv>,
+  kind: LibraryArtworkKind,
+  id: string,
+  query: { v?: string; w?: string },
+) {
   if (!c.var.user && isAuthRequiredByConfig()) return c.json({ error: "Unauthorized" }, 401);
   const notFound = () => {
     c.header("Cache-Control", "private, max-age=300");
     return c.json({ error: "Artwork not found" }, 404);
   };
-  const artwork = await getLibraryArtwork(kind, id).catch(() => null);
+  const artwork = await getLibraryArtwork(kind, id, Number(query.w)).catch(() => null);
   if (!artwork) return notFound();
   c.header(
     "Cache-Control",
-    c.req.query("v") ? "private, max-age=31536000, immutable" : "private, max-age=3600",
+    query.v ? "private, max-age=31536000, immutable" : "private, max-age=3600",
   );
   return (
     (await sendViaNode(c, sendFile, artwork.filePath, {
@@ -57,6 +62,8 @@ async function sendLibraryArtwork(c: Context<AppEnv>, kind: LibraryArtworkKind, 
     })) ?? notFound()
   );
 }
+
+const coverQuery = v.object({ v: v.optional(v.string()), w: v.optional(v.string()) });
 
 const libraryItemId = v.pipe(v.number(), v.integer(), v.minValue(1));
 const refreshInput = v.object({
@@ -139,8 +146,12 @@ const libraryPage = factory.createHandlers(noCache, validate("query", pageQuery)
 
 export default new Hono<AppEnv>()
   .basePath("/library")
-  .get("/albums/:albumId/cover", (c) => sendLibraryArtwork(c, "album", c.req.param("albumId")))
-  .get("/artists/:artistId/cover", (c) => sendLibraryArtwork(c, "artist", c.req.param("artistId")))
+  .get("/albums/:albumId/cover", validate("query", coverQuery), (c) =>
+    sendLibraryArtwork(c, "album", c.req.param("albumId"), c.req.valid("query")),
+  )
+  .get("/artists/:artistId/cover", validate("query", coverQuery), (c) =>
+    sendLibraryArtwork(c, "artist", c.req.param("artistId"), c.req.valid("query")),
+  )
   .get("/artists/:artistId/plays", requireAuth, noCache, (c) => {
     const plays = getLibraryArtistPlays(c.var.user.id, Number(c.req.param("artistId")));
     if (plays === null) return c.json({ error: "Artist not found" }, 404);

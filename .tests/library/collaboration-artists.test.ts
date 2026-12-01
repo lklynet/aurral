@@ -160,6 +160,15 @@ test("a release credited to several artists shows under each credited artist in 
     titles((await getArtistLibraryLookup(requireFixture(danger.common.mbAlbumArtistId[0]))).albums),
     ["09/14 - 18/14", "Furi"],
   );
+  assert.deepEqual(
+    (
+      await getArtistLibraryLookup(requireFixture(danger.common.mbAlbumArtistId[0]))
+    ).ownedTracks.map(({ title, album }) => [title, album]),
+    [
+      ["11h30", "09/14 - 18/14"],
+      ["Time to Wake Up", "Furi"],
+    ],
+  );
 });
 
 test("a track without artist IDs keeps the credits of its release", async (t) => {

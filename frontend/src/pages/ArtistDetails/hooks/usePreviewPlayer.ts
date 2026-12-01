@@ -1,10 +1,11 @@
-import { useState, useEffect, useCallback } from "react";
+import { useState, useEffect, useMemo } from "react";
 import { useAudioQueue } from "../../../contexts/audioQueueContext";
 import {
   getArtistPreview,
   type ArtistDetailsResponse,
 } from "../../../utils/api/endpoints/artists.ts";
-import { normalizePreviewTrack } from "../../../utils/audioQueue";
+import { resolvePopularTracks, type ResolvedPopularTrack } from "../popularTracks.ts";
+import type { OwnedTrack } from "./useArtistDetails.ts";
 import type { deezerGetArtistTopTracksById } from "../../../../../backend/services/apiClients/index.ts";
 
 type DeezerPreviewTrack = Awaited<ReturnType<typeof deezerGetArtistTopTracksById>>[number];
@@ -14,6 +15,8 @@ export type ArtistPreviewTrack = (DeezerPreviewTrack | MetadataTopTrack) & {
   trackMbid?: string | null;
 };
 
+const EMPTY_OWNED_TRACKS: OwnedTrack[] = [];
+
 export function usePreviewPlayer(
   mbid: string | undefined,
   artistNameFromNav: string | null | undefined,
@@ -21,7 +24,14 @@ export function usePreviewPlayer(
   {
     initialTracks,
     loadingDetails = false,
-  }: { initialTracks?: MetadataTopTrack[]; loadingDetails?: boolean } = {},
+    ownedTracks = EMPTY_OWNED_TRACKS,
+    loadingLibraryLookup = false,
+  }: {
+    initialTracks?: MetadataTopTrack[];
+    loadingDetails?: boolean;
+    ownedTracks?: readonly OwnedTrack[];
+    loadingLibraryLookup?: boolean;
+  } = {},
 ) {
   const [previewTracks, setPreviewTracks] = useState<ArtistPreviewTrack[]>([]);
   const [loadingPreview, setLoadingPreview] = useState(false);
@@ -78,15 +88,29 @@ export function usePreviewPlayer(
     return () => controller.abort();
   }, [mbid, artistName, initialTracks, loadingDetails]);
 
-  const getPlayableTracks = useCallback(
-    () => previewTracks.filter((track) => track?.preview_url),
-    [previewTracks],
+  const resolvedTracks = useMemo(
+    () =>
+      resolvePopularTracks(previewTracks, ownedTracks, {
+        mbid,
+        artistName,
+        libraryPending: loadingLibraryLookup,
+      }),
+    [artistName, loadingLibraryLookup, mbid, ownedTracks, previewTracks],
+  );
+  const playbackQueue = useMemo(
+    () => resolvedTracks.flatMap((entry) => (entry.queueTrack ? [entry.queueTrack] : [])),
+    [resolvedTracks],
+  );
+  const currentMatchesQueue = Boolean(
+    isArtistQueue &&
+    currentTrack?.id &&
+    playbackQueue.some((track) => String(track.id) === String(currentTrack.id)),
   );
 
-  const handlePreviewPlay = (track: ArtistPreviewTrack) => {
-    if (!track?.preview_url) return;
+  const handlePreviewPlay = (entry: ResolvedPopularTrack) => {
+    const normalized = entry.queueTrack;
+    if (!normalized) return;
 
-    const normalized = normalizePreviewTrack(track, artistName, { artistMbid: mbid });
     if (String(playingPreviewId) === String(normalized.id)) {
       togglePlayPause();
       return;
@@ -94,41 +118,34 @@ export function usePreviewPlayer(
 
     playTrack(normalized, {
       source: artistSource,
-      queue: getPlayableTracks().map((entry) =>
-        normalizePreviewTrack(entry, artistName, { artistMbid: mbid }),
-      ),
+      queue: playbackQueue,
     });
   };
 
   const handlePreviewPlayAll = async () => {
     if (buildingQueue) return;
 
-    if (isArtistQueue) {
+    if (isArtistQueue && (isPlaying || isLoading || currentMatchesQueue)) {
       togglePlayPause();
       return;
     }
 
     setBuildingQueue(true);
     try {
-      const tracks = getPlayableTracks().map((track) =>
-        normalizePreviewTrack(track, artistName, { artistMbid: mbid }),
-      );
-      if (tracks.length === 0) return;
-      playQueue(tracks, { source: artistSource });
+      if (playbackQueue.length === 0) return;
+      playQueue(playbackQueue, { source: artistSource });
     } finally {
       setBuildingQueue(false);
     }
   };
 
   const handlePreviewShuffle = () => {
-    const tracks = getPlayableTracks().map((track) =>
-      normalizePreviewTrack(track, artistName, { artistMbid: mbid }),
-    );
-    if (tracks.length > 0) playQueue(tracks, { source: artistSource, shuffle: true });
+    if (playbackQueue.length > 0) playQueue(playbackQueue, { source: artistSource, shuffle: true });
   };
 
   return {
     previewTracks,
+    resolvedTracks,
     setPreviewTracks,
     loadingPreview,
     buildingQueue,
@@ -138,6 +155,6 @@ export function usePreviewPlayer(
     handlePreviewPlay,
     handlePreviewPlayAll,
     handlePreviewShuffle,
-    canPlayPreviews: previewTracks.some((track) => track?.preview_url),
+    canPlayPreviews: playbackQueue.length > 0,
   };
 }

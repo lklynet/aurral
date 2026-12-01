@@ -1,6 +1,7 @@
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import getSharp from "./sharpConfig.ts";
+import { requestMediaWorker, shouldOffloadMedia } from "./mediaWorkerClient.ts";
 
 export const PLAYLIST_COVER_TEMPLATES = [
   "a1",
@@ -174,7 +175,17 @@ export async function renderPlaylistCover({
   title: string;
   imageBuffer?: Buffer | null;
   template?: PlaylistCoverTemplate;
-}) {
+}): Promise<Buffer> {
+  if (shouldOffloadMedia()) {
+    const encoded = await requestMediaWorker("renderPlaylistCoverTemplate", [
+      {
+        title,
+        imageBase64: imageBuffer ? imageBuffer.toString("base64") : null,
+        template,
+      },
+    ]);
+    return Buffer.from(encoded, "base64");
+  }
   const sharp = await getSharp();
   const displayTitle = title.trim() || "Untitled";
   const [paper, ink] = imageBuffer

@@ -6,8 +6,7 @@ import type {
 } from "../../../components/TrackPlaylistMenu";
 import { useQueueTrackActions } from "../../../hooks/useQueueTrackActions";
 import { resolveAuthenticatedApiAssetUrl } from "../../../utils/api/core.ts";
-import { normalizePreviewTrack } from "../../../utils/audioQueue";
-import type { ArtistPreviewTrack } from "../hooks/usePreviewPlayer";
+import type { ResolvedPopularTrack } from "../popularTracks.ts";
 import type { useStaticPlaylists } from "../../../hooks/useStaticPlaylists";
 import { DotLoader } from "../../../components/DotLoader";
 import { ArtistTrackRow, formatTrackDuration } from "./ArtistTrackRow";
@@ -18,7 +17,7 @@ export function ArtistDetailsPreviewTracks({
   mbid,
   artistName,
   loadingPreview,
-  previewTracks,
+  resolvedTracks,
   playingPreviewId,
   isArtistPlaybackActive,
   handlePreviewPlay,
@@ -36,28 +35,28 @@ export function ArtistDetailsPreviewTracks({
   mbid: string;
   artistName: string;
   loadingPreview: boolean;
-  previewTracks: ArtistPreviewTrack[];
+  resolvedTracks: ResolvedPopularTrack[];
   playingPreviewId: string | number | null;
   isArtistPlaybackActive: boolean;
-  handlePreviewPlay: (track: ArtistPreviewTrack) => void;
-  onAddTrackToPlaylist?: (track: ArtistPreviewTrack, target: PlaylistSelection) => void;
-  onAddTrackToLibrary?: (track: ArtistPreviewTrack, trackKey: string) => unknown;
+  handlePreviewPlay: (entry: ResolvedPopularTrack) => void;
+  onAddTrackToPlaylist?: (entry: ResolvedPopularTrack, target: PlaylistSelection) => void;
+  onAddTrackToLibrary?: (entry: ResolvedPopularTrack, trackKey: string) => unknown;
   libraryTrackSavingKeys: ReadonlySet<string> | undefined;
-  resolveMembershipTrack?: (track: ArtistPreviewTrack) => PlaylistTrackIdentity;
+  resolveMembershipTrack?: (entry: ResolvedPopularTrack) => PlaylistTrackIdentity;
   playlists: ReturnType<typeof useStaticPlaylists>["staticPlaylists"];
   playlistsLoading: boolean;
   playlistSavingKey: string;
   playlistError: string;
-  getDefaultPlaylistName?: (track: ArtistPreviewTrack) => string;
+  getDefaultPlaylistName?: (entry: ResolvedPopularTrack) => string;
   onLoadPlaylists: () => Promise<unknown>;
 }) {
   const [expandedMbid, setExpandedMbid] = useState<string | null>(null);
   const expanded = expandedMbid === mbid;
-  const canExpand = previewTracks.length > POPULAR_TRACK_LIMIT;
-  const popularTracks = expanded ? previewTracks : previewTracks.slice(0, POPULAR_TRACK_LIMIT);
+  const canExpand = resolvedTracks.length > POPULAR_TRACK_LIMIT;
+  const popularTracks = expanded ? resolvedTracks : resolvedTracks.slice(0, POPULAR_TRACK_LIMIT);
   const getQueueItems = useQueueTrackActions();
 
-  if (!loadingPreview && previewTracks.length === 0) {
+  if (!loadingPreview && resolvedTracks.length === 0) {
     return null;
   }
 
@@ -82,33 +81,36 @@ export function ArtistDetailsPreviewTracks({
         </div>
       ) : (
         <div className="artist-tracks" role="list" aria-label="Popular tracks">
-          {popularTracks.map((track, index) => {
-            const trackId = String(track.id || `${track.title}-${index}`);
-            const active = String(playingPreviewId) === trackId;
+          {popularTracks.map((entry, index) => {
+            const { id: trackId, track, owned, queueTrack, previewOnly } = entry;
+            const active = Boolean(
+              queueTrack && String(playingPreviewId) === String(queueTrack.id),
+            );
             return (
               <ArtistTrackRow
                 key={trackId}
                 number={index + 1}
                 title={track.title}
-                subtitle={track.album || null}
-                artwork={resolveAuthenticatedApiAssetUrl(track.artworkUrl) || null}
-                duration={formatTrackDuration(track.duration_ms)}
+                subtitle={track.album || owned?.album || null}
+                artwork={
+                  resolveAuthenticatedApiAssetUrl(owned?.artworkUrl || track.artworkUrl) || null
+                }
+                duration={formatTrackDuration(owned?.durationMs ?? track.duration_ms)}
                 active={active}
                 playing={active && isArtistPlaybackActive}
-                previewOnly={Boolean(track.preview_url)}
-                onPlay={track.preview_url ? () => handlePreviewPlay(track) : null}
+                previewOnly={previewOnly}
+                onPlay={queueTrack ? () => handlePreviewPlay(entry) : null}
                 menu={
-                  onAddTrackToPlaylist || track.preview_url ? (
+                  onAddTrackToPlaylist || queueTrack ? (
                     <TrackPlaylistMenu
                       queueItems={
-                        track.preview_url
-                          ? getQueueItems(
-                              normalizePreviewTrack(track, artistName, { artistMbid: mbid }),
-                              { source: { type: "artist-all", id: mbid, label: artistName } },
-                            )
+                        queueTrack
+                          ? getQueueItems(queueTrack, {
+                              source: { type: "artist-all", id: mbid, label: artistName },
+                            })
                           : []
                       }
-                      track={resolveMembershipTrack ? resolveMembershipTrack(track) : track}
+                      track={resolveMembershipTrack ? resolveMembershipTrack(entry) : track}
                       menuVariant="preview-tracks"
                       triggerVariant="kebab"
                       playlists={playlists}
@@ -116,14 +118,16 @@ export function ArtistDetailsPreviewTracks({
                       saving={playlistSavingKey === trackId}
                       librarySaving={libraryTrackSavingKeys?.has(trackId)}
                       error={playlistError}
-                      defaultNewPlaylistName={getDefaultPlaylistName?.(track)}
+                      defaultNewPlaylistName={getDefaultPlaylistName?.(entry)}
                       onLoadPlaylists={onLoadPlaylists}
                       onAddToLibrary={
-                        onAddTrackToLibrary ? () => onAddTrackToLibrary(track, trackId) : null
+                        !owned && onAddTrackToLibrary
+                          ? () => onAddTrackToLibrary(entry, trackId)
+                          : null
                       }
                       onSelect={
                         onAddTrackToPlaylist
-                          ? (target: PlaylistSelection) => onAddTrackToPlaylist(track, target)
+                          ? (target: PlaylistSelection) => onAddTrackToPlaylist(entry, target)
                           : undefined
                       }
                     />

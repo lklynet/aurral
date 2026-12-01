@@ -1,25 +1,11 @@
-import {
-  Agent,
-  EnvHttpProxyAgent,
-  fetch as undiciFetch,
-  type Dispatcher,
-  type Response as UndiciResponse,
-} from "undici";
+import nodeHttp from "node:http";
+import nodeHttps from "node:https";
+import type { LookupFunction } from "node:net";
+import type { Readable, Transform } from "node:stream";
+import zlib from "node:zlib";
 import { resolvePublicUrl } from "./publicUrl.ts";
 import { resolveAppVersion } from "./app-version.ts";
 import { DEFAULT_METADATA_BASE_URL, MUSICBRAINZ_API } from "../backend/config/constants.ts";
-
-type FetchResponse = UndiciResponse | Response;
-
-interface FetchInit {
-  method: string;
-  headers: Record<string, string>;
-  signal: AbortSignal;
-  dispatcher: Dispatcher;
-  body?: string | URLSearchParams | Uint8Array;
-}
-
-type NodeFetch = (url: string, init: FetchInit & { redirect: "manual" }) => Promise<FetchResponse>;
 
 type HttpQuery = Record<string, string | number | boolean | null | undefined>;
 
@@ -34,7 +20,6 @@ export interface HttpOptions {
   signal?: AbortSignal;
   responseType?: "buffer";
   okStatus?: (status: number) => boolean;
-  insecureTls?: boolean;
   publicOnly?: boolean;
   keepMethodOnRedirect?: boolean;
 }
@@ -72,6 +57,7 @@ const TRANSIENT_NETWORK_CODES = new Set([
   "ECONNRESET",
   "ENOTFOUND",
   "EAI_AGAIN",
+  "EPIPE",
   "UND_ERR_CONNECT_TIMEOUT",
   "UND_ERR_SOCKET",
 ]);
@@ -132,7 +118,7 @@ function appendQuery(url: string, query: HttpQuery | undefined) {
   return target.toString();
 }
 
-function headersToObject(headers: FetchResponse["headers"]): Record<string, string> {
+function headersToObject(headers: Headers): Record<string, string> {
   const output: Record<string, string> = {};
   headers.forEach((value: string, key: string) => {
     output[key] = value;
@@ -140,31 +126,282 @@ function headersToObject(headers: FetchResponse["headers"]): Record<string, stri
   return output;
 }
 
-const defaultDispatcher = new Agent({
-  connections: 16,
-  keepAliveTimeout: 30_000,
-  keepAliveMaxTimeout: 60_000,
-});
-
-let envProxyDispatcher: EnvHttpProxyAgent | null = null;
-
-const insecureDispatcher = new Agent({
-  connections: 16,
-  keepAliveTimeout: 30_000,
-  keepAliveMaxTimeout: 60_000,
-  connect: { rejectUnauthorized: false },
-});
-
-function resolveDispatcher(options: HttpOptions) {
-  if (options.insecureTls) return insecureDispatcher;
-  if (process.env.NODE_USE_ENV_PROXY === "1") {
-    envProxyDispatcher ||= new EnvHttpProxyAgent();
-    return envProxyDispatcher;
+function incomingHeadersToHeaders(raw: nodeHttp.IncomingHttpHeaders): Headers {
+  const headers = new Headers();
+  for (const [key, value] of Object.entries(raw)) {
+    if (value === undefined) continue;
+    if (Array.isArray(value)) {
+      for (const entry of value) headers.append(key, entry);
+    } else {
+      headers.set(key, value);
+    }
   }
-  return defaultDispatcher;
+  return headers;
 }
 
-async function readBody(response: FetchResponse, options: HttpOptions) {
+let proxyAgentsKey = "";
+let proxyHttpAgent: nodeHttp.Agent | null = null;
+let proxyHttpsAgent: nodeHttps.Agent | null = null;
+
+function resolveProxyEnv() {
+  const httpProxy = process.env.http_proxy ?? process.env.HTTP_PROXY;
+  const httpsProxy = process.env.https_proxy ?? process.env.HTTPS_PROXY;
+  const resolvedHttpsProxy = httpsProxy || httpProxy;
+  const noProxy = process.env.no_proxy ?? process.env.NO_PROXY;
+  const proxyEnv: Record<string, string> = {};
+  if (httpProxy) {
+    proxyEnv.http_proxy = httpProxy;
+  }
+  if (resolvedHttpsProxy) {
+    proxyEnv.https_proxy = resolvedHttpsProxy;
+  }
+  if (noProxy) {
+    proxyEnv.no_proxy = noProxy;
+  }
+  const key = `${proxyEnv.http_proxy ?? ""}\0${proxyEnv.https_proxy ?? ""}\0${proxyEnv.no_proxy ?? ""}`;
+  return { key, proxyEnv };
+}
+
+function getEnvProxyAgent(protocol: string) {
+  const { key, proxyEnv } = resolveProxyEnv();
+  if (key !== proxyAgentsKey) {
+    proxyHttpAgent?.destroy();
+    proxyHttpsAgent?.destroy();
+    proxyHttpAgent = null;
+    proxyHttpsAgent = null;
+    proxyAgentsKey = key;
+  }
+  if (protocol === "https:") {
+    proxyHttpsAgent ||= new nodeHttps.Agent({
+      keepAlive: true,
+      maxSockets: 16,
+      keepAliveMsecs: 30_000,
+      proxyEnv,
+    });
+    return proxyHttpsAgent;
+  }
+  proxyHttpAgent ||= new nodeHttp.Agent({
+    keepAlive: true,
+    maxSockets: 16,
+    keepAliveMsecs: 30_000,
+    proxyEnv,
+  });
+  return proxyHttpAgent;
+}
+
+interface TransportResponse {
+  status: number;
+  statusText: string;
+  headers: Headers;
+  arrayBuffer: () => Promise<ArrayBuffer>;
+  text: () => Promise<string>;
+  json: () => Promise<unknown>;
+  cancel: () => void;
+}
+
+function createDecompressor(encoding: string): Transform | null {
+  if (encoding === "gzip" || encoding === "x-gzip") return zlib.createGunzip();
+  if (encoding === "deflate") return zlib.createInflate();
+  if (encoding === "br") return zlib.createBrotliDecompress();
+  if (encoding === "zstd" && typeof zlib.createZstdDecompress === "function") {
+    return zlib.createZstdDecompress();
+  }
+  return null;
+}
+
+function decodeBodyStream(res: nodeHttp.IncomingMessage, method: string): Readable {
+  const status = res.statusCode ?? 0;
+  if (
+    method.toUpperCase() === "HEAD" ||
+    (status >= 100 && status < 200) ||
+    status === 204 ||
+    status === 205 ||
+    status === 304
+  ) {
+    return res;
+  }
+  const rawEncoding = res.headers["content-encoding"];
+  const encodingHeader = Array.isArray(rawEncoding) ? rawEncoding.join(",") : (rawEncoding ?? "");
+  const codings = encodingHeader
+    .split(",")
+    .map((part) => part.trim().toLowerCase())
+    .filter((part) => part.length > 0 && part !== "identity");
+  if (codings.length === 0) return res;
+  const decoders: Transform[] = [];
+  for (const coding of codings.reverse()) {
+    const decoder = createDecompressor(coding);
+    if (!decoder) {
+      for (const created of decoders) created.destroy();
+      return res;
+    }
+    decoders.push(decoder);
+  }
+  const streams: Readable[] = [res, ...decoders];
+  const output = decoders[decoders.length - 1]!;
+  const destroyUpstream = () => {
+    for (const stream of streams) {
+      if (stream !== output && !stream.destroyed) stream.destroy();
+    }
+  };
+  const destroyAll = (error: Error) => {
+    destroyUpstream();
+    if (!output.destroyed) output.destroy(error);
+  };
+  let current: Readable = res;
+  for (const decoder of decoders) {
+    current.on("error", (error) => destroyAll(error));
+    current = current.pipe(decoder);
+  }
+  output.on("error", destroyUpstream);
+  output.on("close", destroyUpstream);
+  res.on("close", () => {
+    if (!res.complete) {
+      destroyAll(Object.assign(new Error("Connection closed prematurely"), { code: "ECONNRESET" }));
+    }
+  });
+  return output;
+}
+
+function readNodeStream(stream: Readable, signal: AbortSignal): Promise<Buffer> {
+  return new Promise((resolve, reject) => {
+    const chunks: Buffer[] = [];
+    const onAbort = () => {
+      cleanup();
+      stream.destroy();
+      reject(signal.reason instanceof Error ? signal.reason : new Error("Request aborted"));
+    };
+    const cleanup = () => {
+      signal.removeEventListener("abort", onAbort);
+    };
+    if (signal.aborted) {
+      onAbort();
+      return;
+    }
+    signal.addEventListener("abort", onAbort, { once: true });
+    stream.on("data", (chunk: Buffer | Uint8Array | string) => {
+      chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk));
+    });
+    stream.on("end", () => {
+      cleanup();
+      resolve(Buffer.concat(chunks));
+    });
+    stream.on("error", (error) => {
+      cleanup();
+      reject(error);
+    });
+  });
+}
+
+async function sendViaNodeHttp(
+  url: string,
+  {
+    method,
+    headers,
+    body,
+    signal,
+    useEnvProxy,
+    lookup,
+  }: {
+    method: string;
+    headers: Record<string, string>;
+    body?: string | URLSearchParams | Uint8Array;
+    signal: AbortSignal;
+    useEnvProxy?: boolean;
+    lookup?: LookupFunction;
+  },
+): Promise<TransportResponse> {
+  const parsed = new URL(url);
+  const isHttps = parsed.protocol === "https:";
+  const transport = isHttps ? nodeHttps : nodeHttp;
+  const payload =
+    body == null
+      ? undefined
+      : typeof body === "string"
+        ? Buffer.from(body)
+        : body instanceof URLSearchParams
+          ? Buffer.from(body.toString())
+          : Buffer.from(body.buffer, body.byteOffset, body.byteLength);
+  const requestHeaders = { ...headers };
+  if (
+    body instanceof URLSearchParams &&
+    !Object.keys(requestHeaders).some((key) => key.toLowerCase() === "content-type")
+  ) {
+    requestHeaders["Content-Type"] = "application/x-www-form-urlencoded;charset=UTF-8";
+  }
+  if (
+    payload !== undefined &&
+    !Object.keys(requestHeaders).some((key) => key.toLowerCase() === "content-length")
+  ) {
+    requestHeaders["Content-Length"] = String(payload.byteLength);
+  }
+  if (!Object.keys(requestHeaders).some((key) => key.toLowerCase() === "accept-encoding")) {
+    requestHeaders["Accept-Encoding"] = "gzip, deflate, br";
+  }
+
+  return new Promise((resolve, reject) => {
+    let settled = false;
+    const settleResolve = (value: TransportResponse) => {
+      if (settled) return;
+      settled = true;
+      resolve(value);
+    };
+    const settleReject = (error: Error) => {
+      if (settled) return;
+      settled = true;
+      reject(error);
+    };
+    const agent = lookup ? false : useEnvProxy ? getEnvProxyAgent(parsed.protocol) : undefined;
+    const req = transport.request(
+      parsed,
+      {
+        method,
+        headers: requestHeaders,
+        signal,
+        agent,
+        ...(lookup && { lookup }),
+      },
+      (res) => {
+        const responseHeaders = incomingHeadersToHeaders(res.headers);
+        let bufferPromise: Promise<Buffer> | null = null;
+        const readAll = () =>
+          (bufferPromise ??= readNodeStream(decodeBodyStream(res, method), signal));
+        settleResolve({
+          status: res.statusCode ?? 0,
+          statusText: res.statusMessage ?? "",
+          headers: responseHeaders,
+          arrayBuffer: async () => Uint8Array.from(await readAll()).buffer,
+          text: async () => (await readAll()).toString("utf8"),
+          json: async (): Promise<unknown> => {
+            const parsedJson: unknown = JSON.parse((await readAll()).toString("utf8"));
+            return parsedJson;
+          },
+          cancel: () => {
+            res.resume();
+            res.destroy();
+          },
+        });
+      },
+    );
+    req.on("error", settleReject);
+    req.on("upgrade", (_res, socket) => {
+      socket.destroy();
+      settleReject(new Error("Unexpected HTTP upgrade response"));
+    });
+    req.on("connect", (_res, socket) => {
+      socket.destroy();
+      settleReject(new Error("Unexpected HTTP connect response"));
+    });
+    req.on("close", () => {
+      settleReject(
+        Object.assign(new Error("Request closed without a response"), { code: "ECONNRESET" }),
+      );
+    });
+    if (payload !== undefined) req.end(payload);
+    else req.end();
+  });
+}
+
+async function readBody(response: TransportResponse | Response, options: HttpOptions) {
   if (options.responseType === "buffer") {
     return Buffer.from(await response.arrayBuffer());
   }
@@ -206,22 +443,23 @@ function removeHeaders(headers: Record<string, string>, names: Set<string>) {
   }
 }
 
-async function createPublicDispatcher(url: string) {
+async function createPublicLookup(url: string): Promise<LookupFunction> {
   const { addresses } = await resolvePublicUrl(url);
-  const lookup = (
-    _hostname: string,
-    options: { all?: boolean } | undefined,
-    callback: (error: Error | null, address: string | typeof addresses, family?: number) => void,
-  ) => {
+  return ((_hostname, options, callback) => {
     queueMicrotask(() => {
-      if (options?.all) callback(null, addresses);
-      else callback(null, addresses[0].address, addresses[0].family);
+      if (typeof options === "object" && options?.all) {
+        callback(null, addresses);
+      } else {
+        callback(null, addresses[0].address, addresses[0].family);
+      }
     });
-  };
-  return new Agent({ connections: 1, connect: { lookup } });
+  }) as LookupFunction;
 }
 
 const causeCode = (error: unknown) => {
+  if (error instanceof Error && "code" in error && typeof error.code === "string") {
+    return error.code;
+  }
   const cause = error instanceof Error ? error.cause : undefined;
   return cause instanceof Error && "code" in cause && typeof cause.code === "string"
     ? cause.code
@@ -260,25 +498,18 @@ async function request(inputUrl: string, options: HttpOptions = {}): Promise<Htt
   startTimer(Number(options.timeoutMs || 0));
 
   const startedAt = Date.now();
-  const publicDispatchers = [];
-  const init: FetchInit = {
-    method,
-    headers,
-    signal: controller.signal,
-    dispatcher: resolveDispatcher(options),
-  };
+  let encodedBody: string | URLSearchParams | Uint8Array | undefined;
 
   const body = options.body;
   if (body instanceof FormData) {
-    // The bundled undici cannot read Node's own FormData, so it is encoded here.
     const encoded = new Response(body);
-    init.body = new Uint8Array(await encoded.arrayBuffer());
+    encodedBody = new Uint8Array(await encoded.arrayBuffer());
     headers["Content-Type"] = String(encoded.headers.get("content-type"));
   } else if (body != null && method !== "GET" && method !== "HEAD") {
     if (typeof body === "string" || body instanceof URLSearchParams || body instanceof Uint8Array) {
-      init.body = body;
+      encodedBody = body;
     } else {
-      init.body = JSON.stringify(body);
+      encodedBody = JSON.stringify(body);
       if (!headers["Content-Type"] && !headers["content-type"]) {
         headers["Content-Type"] = "application/json";
       }
@@ -286,20 +517,38 @@ async function request(inputUrl: string, options: HttpOptions = {}): Promise<Htt
   }
 
   try {
-    if (options.publicOnly) {
-      init.dispatcher = await createPublicDispatcher(url);
-      publicDispatchers.push(init.dispatcher);
-    }
-    let response!: FetchResponse;
+    let response!: TransportResponse | Response;
     let requestMethod = method;
     for (let redirectCount = 0; ; redirectCount += 1) {
       const nativeFetch = usesNativeFetch();
       if (nativeFetch) refuseSharedHostInTests(url);
-      const requestFetch = (nativeFetch ? undiciFetch : globalThis.fetch) as NodeFetch;
-      response = await requestFetch(url, { ...init, redirect: "manual" });
+      const useEnvProxy =
+        nativeFetch && !options.publicOnly && process.env.NODE_USE_ENV_PROXY === "1";
+      if (nativeFetch && (options.publicOnly || useEnvProxy)) {
+        const lookup = options.publicOnly ? await createPublicLookup(url) : undefined;
+        response = await sendViaNodeHttp(url, {
+          method: requestMethod,
+          headers,
+          body: encodedBody,
+          signal: controller.signal,
+          useEnvProxy,
+          lookup,
+        });
+      } else {
+        if (options.publicOnly) await resolvePublicUrl(url);
+        response = await globalThis.fetch(url, {
+          method: requestMethod,
+          headers,
+          body: encodedBody instanceof Uint8Array ? new Uint8Array(encodedBody) : encodedBody,
+          signal: controller.signal,
+          redirect: "manual",
+        });
+      }
       const location = response.headers.get("location");
       if (![301, 302, 303, 307, 308].includes(response.status) || !location) break;
       if (!/^https?:$/u.test(new URL(location, url).protocol)) break;
+      if ("cancel" in response) response.cancel();
+      else void response.body?.cancel();
       if (redirectCount === MAX_REDIRECTS) {
         throw new HttpError(
           "Maximum number of redirects exceeded",
@@ -310,8 +559,8 @@ async function request(inputUrl: string, options: HttpOptions = {}): Promise<Htt
       const nextUrl = new URL(location, url).href;
       const crossesOrigin = new URL(url).origin !== new URL(nextUrl).origin;
       if (crossesOrigin) {
-        removeHeaders(init.headers, SENSITIVE_REDIRECT_HEADERS);
-        if (options.keepMethodOnRedirect && init.body != null) {
+        removeHeaders(headers, SENSITIVE_REDIRECT_HEADERS);
+        if (options.keepMethodOnRedirect && encodedBody != null) {
           throw new HttpError("Refusing to redirect request body across origins", { method, url });
         }
       }
@@ -321,15 +570,10 @@ async function request(inputUrl: string, options: HttpOptions = {}): Promise<Htt
           (response.status === 303 && !["GET", "HEAD"].includes(requestMethod)))
       ) {
         requestMethod = "GET";
-        init.method = requestMethod;
-        delete init.body;
-        removeHeaders(init.headers, BODY_HEADERS);
+        encodedBody = undefined;
+        removeHeaders(headers, BODY_HEADERS);
       }
       url = nextUrl;
-      if (options.publicOnly) {
-        init.dispatcher = await createPublicDispatcher(url);
-        publicDispatchers.push(init.dispatcher);
-      }
     }
     if (options.bodyTimeoutMs) startTimer(options.bodyTimeoutMs);
     const data = await readBody(response, options);
@@ -385,7 +629,6 @@ async function request(inputUrl: string, options: HttpOptions = {}): Promise<Htt
   } finally {
     clearTimeout(timer);
     externalSignal?.removeEventListener("abort", handleExternalAbort);
-    await Promise.allSettled(publicDispatchers.map((dispatcher) => dispatcher.close()));
   }
 }
 

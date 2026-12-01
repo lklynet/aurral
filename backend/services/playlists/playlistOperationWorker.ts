@@ -5,6 +5,7 @@ import { setPlaylistOperationWorkerState } from "./playlistOperationQueue.ts";
 import { logger } from "../logger.ts";
 import { asAppError } from "../../../lib/errors.ts";
 import { getBulkOperation, saveBulkOperation } from "./bulkOperationStore.ts";
+import { registerLocalPlaylistOperationStatus } from "../downloadJobs/downloadOwnerClient.ts";
 
 type PlaylistOperation = Record<string, unknown>;
 
@@ -148,3 +149,5 @@ export function getPlaylistOperationWorkerStatus() {
     currentLabel: flowRunLabel ?? currentLabel,
   };
 }
+
+registerLocalPlaylistOperationStatus(getPlaylistOperationWorkerStatus);

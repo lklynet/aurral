@@ -1,7 +1,7 @@
 import { AsyncLocalStorage } from "node:async_hooks";
 import { asAppError } from "../../../lib/errors.ts";
 import type { Innertube, Types, YTNodes } from "youtubei.js";
-import createRateLimiter from "../apiClients/rateLimiter.ts";
+import createRateLimiter from "../apiClients/localRateLimiter.ts";
 import { buildPlaylistTrackIdentity, dedupePlaylistTracks } from "../playlists/playlistTracks.ts";
 import { unknownList } from "../../../lib/unknownList.ts";
 
@@ -21,7 +21,7 @@ const NON_MUSIC_ITEM_TYPES: (string | undefined)[] = [
   "non_music_track",
 ];
 
-type CodedError = Error & { code?: string; statusCode?: number };
+type CodedError = Error & { code?: string; statusCode?: number; retryUntil?: number };
 
 interface YoutubeNamedValue {
   name?: unknown;
@@ -33,11 +33,12 @@ type YoutubePlaylistContent = YTNodes.ContinuationItem | YTNodes.MusicResponsive
 
 const providerError = (
   message: string,
-  { code, statusCode }: { code: string; statusCode: number },
+  { code, statusCode, retryUntil }: { code: string; statusCode: number; retryUntil?: number },
 ) => {
   const error: CodedError = new Error(message);
   error.code = code;
   error.statusCode = statusCode;
+  if (retryUntil !== undefined) error.retryUntil = retryUntil;
   return error;
 };
 
@@ -47,10 +48,11 @@ const invalidReference = () =>
     statusCode: 400,
   });
 
-const rateLimited = () =>
+const rateLimited = (retryUntil?: number) =>
   providerError("YouTube Music is rate limiting playlist requests; try again later", {
     code: "YOUTUBE_PLAYLIST_RATE_LIMITED",
     statusCode: 429,
+    retryUntil,
   });
 
 const getRateLimitDelayMs = (value: string | null | undefined, now = Date.now()) => {
@@ -283,7 +285,7 @@ export class YoutubeMusicPlaylistClient {
   }
 
   async fetch(input: RequestInfo | URL, init: RequestInit = {}) {
-    if (Date.now() < this.rateLimitedUntil) throw rateLimited();
+    if (Date.now() < this.rateLimitedUntil) throw rateLimited(this.rateLimitedUntil);
     const signals = [init.signal, this.operationContext.getStore()?.signal].filter(
       (signal) => signal != null,
     );
@@ -294,7 +296,7 @@ export class YoutubeMusicPlaylistClient {
         this.rateLimitedUntil,
         Date.now() + getRateLimitDelayMs(response.headers?.get("retry-after")),
       );
-      throw rateLimited();
+      throw rateLimited(this.rateLimitedUntil);
     }
     return response;
   }

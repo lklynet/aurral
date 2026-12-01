@@ -3,9 +3,9 @@ import { mkdirSync, statSync } from "node:fs";
 import path from "node:path";
 import readline from "node:readline";
 import type { Readable } from "node:stream";
-import { fileURLToPath } from "node:url";
 import * as v from "valibot";
 import { logger } from "../logger.ts";
+import { resolveRuntimeEntry } from "../runtimeEntry.ts";
 import { PLUGIN_MAIN, pluginDataFolder, pluginFolder } from "./pluginManifest.ts";
 import {
   clearBrokenCalls,
@@ -15,9 +15,9 @@ import {
   type InstalledPlugin,
 } from "./pluginStore.ts";
 
-const RUNNER = fileURLToPath(new URL("./pluginRunner.ts", import.meta.url));
+const RUNNER = resolveRuntimeEntry(import.meta.url, "./pluginRunner.ts");
 const START_TIMEOUT_MS = 30_000;
-const IDLE_MS = 5 * 60_000;
+const IDLE_MS = 60_000;
 const HEAP_MB = 256;
 const MAX_BROKEN_IN_A_ROW = 3;
 const MAX_LOG_LINE = 2000;
@@ -105,7 +105,7 @@ function start(plugin: InstalledPlugin, code: string): Running {
   const child = fork(RUNNER, [path.join(pluginFolder(plugin.id), PLUGIN_MAIN)], {
     cwd: pluginFolder(plugin.id),
     env: pluginEnv(),
-    execArgv: [`--max-old-space-size=${HEAP_MB}`],
+    execArgv: ["--max-semi-space-size=1", "--optimize-for-size", `--max-old-space-size=${HEAP_MB}`],
     silent: true,
   });
   forwardLines(plugin.id, child.stdout, "info");

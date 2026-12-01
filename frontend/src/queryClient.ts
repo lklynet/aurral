@@ -273,6 +273,7 @@ export const queryKeys = {
   historyServers: (userId: MaybeId): QueryKey => ["history-servers", userId || null],
   plex: (userId: MaybeId): QueryKey => ["plex", userId || null],
   plugins: ["settings", "plugins"],
+  pluginCatalog: ["settings", "plugins", "catalog"],
   pluginDevKeys: ["settings", "plugins", "dev-keys"],
   pluginImportLists: ["plugins", "import-lists"],
   pluginActions: (userId: MaybeId): QueryKey => ["plugins", "actions", userId || null],

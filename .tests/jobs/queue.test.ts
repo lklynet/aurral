@@ -19,7 +19,7 @@ const LEASE = 60_000;
 const abandoned: number[] = [];
 const queue = jobs.defineQueue<{ kind: string; ids?: string[] }>({
   name: "test-jobs",
-  group: "maintenance",
+  group: "worker",
   leaseMs: LEASE,
   maxAttempts: 3,
   retryDelayMs: 1000,
@@ -93,12 +93,12 @@ test("jobs left running by a crashed process go back to the queue and release it
   const retried = queue.enqueue({ kind: "crash" });
   const spent = queue.enqueue({ kind: "crash" }, { maxAttempts: 1 });
   const cancelled = queue.enqueue({ kind: "crash" });
-  for (let index = 0; index < 3; index++) queue.claim("maintenance:gone");
+  for (let index = 0; index < 3; index++) queue.claim("worker:gone");
   queue.cancel(cancelled);
-  jobs.tryLock("held-by-crash", "maintenance:gone", LEASE);
-  jobs.tryLock("held-elsewhere", "downloads:alive", LEASE);
+  jobs.tryLock("held-by-crash", "worker:gone", LEASE);
+  jobs.tryLock("held-elsewhere", "other:alive", LEASE);
 
-  assert.equal(await jobs.recoverAbandonedJobs("Worker exited", "maintenance"), 3);
+  assert.equal(await jobs.recoverAbandonedJobs("Worker exited", "worker"), 3);
 
   assert.deepEqual(abandoned, [retried, spent, cancelled]);
   assert.deepEqual(
@@ -133,10 +133,10 @@ test("queues with work are found through the job indexes, not by reading every j
   assert.deepEqual(jobs.listGroupsWithWork(), []);
   queue.enqueue({ kind: "work" });
   const now = Date.now();
-  assert.deepEqual(jobs.listGroupsWithWork(now), ["maintenance"]);
+  assert.deepEqual(jobs.listGroupsWithWork(now), ["worker"]);
   queue.claim("worker-a", now);
   assert.deepEqual(jobs.listGroupsWithWork(now), []);
-  assert.deepEqual(jobs.listGroupsWithWork(now + LEASE), ["maintenance"]);
+  assert.deepEqual(jobs.listGroupsWithWork(now + LEASE), ["worker"]);
 
   const sources: string[] = [];
   const prototype = Reflect.getPrototypeOf(db.prepare("SELECT 1"));

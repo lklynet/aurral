@@ -1,5 +1,8 @@
-import * as client from "openid-client";
+import type * as OpenIdClient from "openid-client";
 import type { IDToken, UserInfoResponse } from "openid-client";
+
+let openidClientReady: Promise<typeof OpenIdClient> | undefined;
+const loadOpenIdClient = () => (openidClientReady ??= import("openid-client"));
 import { createSession } from "../config/session-helpers.ts";
 import { toResolvedUser, pruneExpired } from "./auth.ts";
 import type { ExchangeRequest } from "./oidcAuth.ts";
@@ -9,7 +12,7 @@ const REAL_GOOGLE_ISSUER = "https://accounts.google.com";
 const STATE_TTL_MS = 10 * 60 * 1000;
 const EXCHANGE_TTL_MS = 60 * 1000;
 const TRANSACTION_COOKIE = "aurral_google_transaction";
-type DiscoveryConfig = Awaited<ReturnType<typeof client.discovery>>;
+type DiscoveryConfig = Awaited<ReturnType<typeof OpenIdClient.discovery>>;
 type GoogleClaims = Partial<Pick<IDToken, "sub"> & Pick<UserInfoResponse, "email" | "name">>;
 
 const pendingLogins = new Map<
@@ -88,6 +91,7 @@ function transactionCookie(value: string, secure: boolean, maxAge?: number) {
 async function getDiscoveryConfig(config: { clientId: string; clientSecret: string }) {
   const key = `${config.clientId}|${config.clientSecret}`;
   if (discoveryConfig && discoveryKey === key) return discoveryConfig;
+  const client = await loadOpenIdClient();
   const issuerUrl = new URL(getGoogleIssuer());
   const discoveryOptions =
     issuerUrl.protocol === "http:" ? { execute: [client.allowInsecureRequests] } : undefined;
@@ -116,6 +120,7 @@ export async function startGoogleAuth(mode: {
   const config = getGoogleConfig();
   if (!config) return null;
 
+  const client = await loadOpenIdClient();
   const oidc = await getDiscoveryConfig(config);
   const codeVerifier = client.randomPKCECodeVerifier();
   const codeChallenge = await client.calculatePKCECodeChallenge(codeVerifier);
@@ -164,6 +169,7 @@ export async function handleGoogleCallback(
     throw Object.assign(new Error("Google login session expired"), { status: 400 });
   }
 
+  const client = await loadOpenIdClient();
   const oidc = await getDiscoveryConfig(config);
   const tokens = await client.authorizationCodeGrant(
     oidc,

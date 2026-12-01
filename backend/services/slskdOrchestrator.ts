@@ -900,8 +900,10 @@ const searchResultKey = (result: SoulseekSearchItem) => `${result.user}\0${resul
 
 // One step of a search: either one poll of the running slskd search, or the
 // start of the next query. Results of finished queries live in the shared
-// search cache, so a restart lets the running search finish and then only
-// repeats the queries it lost.
+// search cache. A query whose results expired or were lost to a restart is
+// never searched again: with many tracks waiting their turn, results expire
+// before a track reaches its last query, and searching them again would keep
+// those tracks searching forever.
 async function advanceSlskdSearch(
   payload: SlskdPayload,
   job: SlskdJob,
@@ -912,13 +914,9 @@ async function advanceSlskdSearch(
   const aggregated: SoulseekSearchItem[] = [];
   const seen = new Set<string>();
   let index = Number(payload.searchQueryIndex || 0);
-  for (let queryIndex = 0; queryIndex < index; queryIndex += 1) {
-    const cached = searchResults.get(queries[queryIndex]);
-    if (!cached) {
-      index = queryIndex;
-      break;
-    }
-    mergeSearchResults(aggregated, seen, cached, searchResultKey);
+  for (const query of queries.slice(0, index)) {
+    const cached = searchResults.get(query);
+    if (cached) mergeSearchResults(aggregated, seen, cached, searchResultKey);
   }
   const isCancelled = () => !isPipelinePayloadActive(payload);
   const enough = (results: SoulseekSearchItem[]) =>

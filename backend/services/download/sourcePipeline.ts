@@ -111,6 +111,7 @@ export type SourcePayload = PipelineStep & {
   unreadPolls?: number;
   albumDownloads?: number;
   filesChecked?: boolean;
+  isrcRecordingMbid?: string | null;
 };
 export type SourceHelpers = {
   failOrTryNextSource: (
@@ -141,7 +142,12 @@ const fromAlbum = (payload: SourcePayload, source: DownloadSource) =>
 const hasNextTry = (payload: SourcePayload, source: DownloadSource) =>
   hasNextCandidate(payload) &&
   (!fromAlbum(payload, source) || Number(payload.albumDownloads || 0) < MAX_TRACK_ALBUM_DOWNLOADS);
-const NEXT_TRY = { downloadedPath: null, pendingId: null, unreadPolls: 0 };
+const NEXT_TRY = {
+  downloadedPath: null,
+  pendingId: null,
+  unreadPolls: 0,
+  isrcRecordingMbid: null,
+};
 
 const usesDownload = (job: DownloadJob, sourceId: string, pendingId: string) =>
   job.downloadSource === sourceId &&
@@ -333,7 +339,14 @@ async function handleSearch(
   };
 }
 
-function trackDownloaded(payload: SourcePayload, source: DownloadSource, filePath: string) {
+function trackDownloaded(
+  payload: SourcePayload,
+  source: DownloadSource,
+  filePath: string,
+  isrc?: {
+    isrcRecordingMbid?: string | null;
+  },
+) {
   const job = downloadTracker.getJob(payload.jobId);
   const candidate = payload.candidates?.[Number(payload.candidateIndex || 0)];
   if (job && candidate)
@@ -350,6 +363,9 @@ function trackDownloaded(payload: SourcePayload, source: DownloadSource, filePat
     source: source.id,
     candidate,
     downloadedPath: filePath,
+    // A retry can reach finalize without ISRC context; the previous attempt's
+    // recording must not identify the new file.
+    isrcRecordingMbid: isrc?.isrcRecordingMbid ?? null,
   };
 }
 
@@ -391,7 +407,9 @@ async function albumTrackDownloaded(
     );
     throw new DownloadSourceError("downloaded an album without the track");
   }
-  return trackDownloaded(payload, source, found.filePath);
+  return trackDownloaded(payload, source, found.filePath, {
+    isrcRecordingMbid: found.isrcRecordingMbid,
+  });
 }
 
 // Once an album download lists its files, the source keeps only the ones
@@ -818,6 +836,7 @@ async function handleAlbumFinalize(payload: SourcePayload, source: DownloadSourc
       filedCount: null,
       filedPolls: 0,
       fallbackScanned: false,
+      isrcRecordingMbid: null,
     },
     onImported: () => {
       imported = true;
@@ -854,6 +873,7 @@ async function handleFinalize(
     options: {
       strict: candidate?.evaluation?.decision !== "accept",
       manualSelection: payload.manualSelection === true,
+      isrcRecordingMbid: payload.isrcRecordingMbid ?? null,
     },
   });
   if (!isPipelinePayloadActive(payload)) {

@@ -1,5 +1,6 @@
 import type { DownloadWorker } from "./downloadWorker.ts";
 import type { JsonValue } from "../jobs/queue.ts";
+import { WORKER_GROUP } from "../jobs/groups.ts";
 import type { DownloadOwnerCommands } from "./downloadOwnerCommands.ts";
 
 export type DownloadOwnerStatus = ReturnType<DownloadWorker["getStatus"]> & {
@@ -23,6 +24,8 @@ interface OwnerClientResponse {
   requestId: number;
   result?: unknown;
   error?: string;
+  errorCode?: string | number;
+  errorStatusCode?: number;
 }
 
 function isOwnerClientResponse(message: unknown): message is OwnerClientResponse {
@@ -33,17 +36,51 @@ function isOwnerClientResponse(message: unknown): message is OwnerClientResponse
   );
 }
 
+type LocalDownloadOwnerHooks = {
+  hasWork: () => boolean;
+  getStatus: () => ReturnType<DownloadWorker["getStatus"]>;
+};
+type PlaylistOperationStatusReader = () => { running: boolean; currentLabel: JsonValue };
+
 let requester: DownloadOwnerRequester | null = null;
 let statusReader: () => DownloadOwnerStatus | null = () => null;
+let localOwnerHooks: LocalDownloadOwnerHooks | null = null;
+let localOperationStatusReader: PlaylistOperationStatusReader = () => ({
+  running: false,
+  currentLabel: null,
+});
+let localApprovalFollowUpsReader: () => boolean = () => false;
 const pending = new Map<number, PendingRequest>();
 let nextRequestId = 0;
 let listening = false;
+
+export function registerLocalDownloadOwner(hooks: LocalDownloadOwnerHooks) {
+  localOwnerHooks = hooks;
+}
+
+export function registerLocalPlaylistOperationStatus(reader: PlaylistOperationStatusReader) {
+  localOperationStatusReader = reader;
+}
+
+export function registerLocalApprovalFollowUps(reader: () => boolean) {
+  localApprovalFollowUpsReader = reader;
+}
+
+export function getLocalDownloadOwnerState() {
+  return {
+    hasWork: () => Boolean(localOwnerHooks?.hasWork() || localApprovalFollowUpsReader()),
+    getStatus: (): DownloadOwnerStatus | null =>
+      localOwnerHooks
+        ? { ...localOwnerHooks.getStatus(), operationWorker: localOperationStatusReader() }
+        : null,
+  };
+}
 
 export function isDownloadOwnerProcess() {
   return (
     process.env.NODE_ENV === "test" ||
     process.env.AURRAL_TEST_SERVER === "1" ||
-    process.env.AURRAL_BACKGROUND_WORKER_GROUP === "downloads"
+    process.env.AURRAL_BACKGROUND_WORKER_GROUP === WORKER_GROUP
   );
 }
 
@@ -67,15 +104,14 @@ type CommandResult<Command extends DownloadOwnerCommand> = Awaited<
   ReturnType<DownloadOwnerCommands[Command]>
 >;
 
-export function requestDownloadOwner<Command extends DownloadOwnerCommand>(
-  method: Command,
-  args: Parameters<DownloadOwnerCommands[Command]>,
-  { timeoutMs = 30000 }: { timeoutMs?: number } = {},
-): Promise<CommandResult<Command>> {
-  // The owner runs exactly this command, so its reply has the command's result type.
-  if (requester) return requester(method, args, { timeoutMs }) as Promise<CommandResult<Command>>;
+export function sendWorkerClientRequest(
+  method: string,
+  args: unknown[],
+  timeoutMs: number,
+  label = "Download worker",
+): Promise<unknown> {
   if (!process.env.AURRAL_BACKGROUND_WORKER_GROUP || !process.connected || !process.send) {
-    return Promise.reject(new Error("Download worker is not ready"));
+    return Promise.reject(new Error(`${label} is not ready`));
   }
   if (!listening) {
     listening = true;
@@ -85,15 +121,23 @@ export function requestDownloadOwner<Command extends DownloadOwnerCommand>(
       if (!entry) return;
       pending.delete(message.requestId);
       clearTimeout(entry.timer);
-      if (message.error) entry.reject(new Error(message.error));
-      else entry.resolve(message.result);
+      if (message.error) {
+        entry.reject(
+          Object.assign(new Error(message.error), {
+            ...(message.errorCode !== undefined && { code: message.errorCode }),
+            ...(message.errorStatusCode !== undefined && { statusCode: message.errorStatusCode }),
+          }),
+        );
+      } else {
+        entry.resolve(message.result);
+      }
     });
   }
   return new Promise<unknown>((resolve, reject) => {
     const requestId = ++nextRequestId;
     const timer = setTimeout(() => {
       pending.delete(requestId);
-      reject(new Error(`Download worker request timed out: ${method}`));
+      reject(new Error(`${label} request timed out: ${method}`));
     }, timeoutMs);
     pending.set(requestId, { resolve, reject, timer });
     try {
@@ -103,5 +147,15 @@ export function requestDownloadOwner<Command extends DownloadOwnerCommand>(
       pending.delete(requestId);
       reject(error);
     }
-  }) as Promise<CommandResult<Command>>;
+  });
+}
+
+export function requestDownloadOwner<Command extends DownloadOwnerCommand>(
+  method: Command,
+  args: Parameters<DownloadOwnerCommands[Command]>,
+  { timeoutMs = 30000 }: { timeoutMs?: number } = {},
+): Promise<CommandResult<Command>> {
+  // The owner runs exactly this command, so its reply has the command's result type.
+  if (requester) return requester(method, args, { timeoutMs }) as Promise<CommandResult<Command>>;
+  return sendWorkerClientRequest(method, args, timeoutMs) as Promise<CommandResult<Command>>;
 }

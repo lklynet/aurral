@@ -2090,7 +2090,7 @@ export async function resolveArtworkUrl(value: string) {
   return artwork;
 }
 
-export async function resolveLibraryArtwork(value: string) {
+export async function resolveLibraryArtwork(value: string, requestedWidth = 0) {
   const parsed = parseId(value);
   if (!parsed) return null;
   if (parsed.kind === "artist") {
@@ -2102,7 +2102,7 @@ export async function resolveLibraryArtwork(value: string) {
       }),
     );
     const artist = findLibraryEntry(library, parsed);
-    return artist ? getLibraryArtwork("artist", String(artist.id)) : null;
+    return artist ? getLibraryArtwork("artist", String(artist.id), requestedWidth) : null;
   }
   if (parsed.kind !== "album" && parsed.kind !== "song") return null;
   const library = indexFocusedLibrary(
@@ -2118,7 +2118,7 @@ export async function resolveLibraryArtwork(value: string) {
     parsed.kind === "album"
       ? findLibraryEntry(library, parsed)
       : findCopyAlbum(library, findLibraryEntry(library, parsed), parsed.albumId);
-  return album ? getLibraryArtwork("album", String(album.id)) : null;
+  return album ? getLibraryArtwork("album", String(album.id), requestedWidth) : null;
 }
 
 export async function resolvePlaylistArtwork(value: string, user: SubsonicUser) {

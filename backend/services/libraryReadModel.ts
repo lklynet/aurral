@@ -174,6 +174,8 @@ const buildTrack = (track: LibraryTrackRecord, album: ReadAlbum) => {
     mbid: track.mbid,
     trackName: track.title,
     title: track.title,
+    artistName: track.artistName || null,
+    durationMs: file?.durationMs ?? null,
     trackNumber: relation?.trackNumber || 0,
     discNumber: relation?.discNumber || 0,
     path: file?.path || null,

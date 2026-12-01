@@ -11,6 +11,7 @@ import {
 } from "./helpers/backendTestHarness.ts";
 import { insertJob } from "./helpers/jobs.ts";
 import { createBackgroundProcessSupervisor } from "../backend/services/backgroundProcessSupervisor.ts";
+import { createMediaWorkerRelay } from "../backend/services/mediaWorkerRelay.ts";
 const quietLogger = { warn() {}, error() {} };
 const heapFixture = fileURLToPath(
   new URL("./fixtures/heap-limit-background-child.mts", import.meta.url),
@@ -310,6 +311,23 @@ test("flow requests return replies and reject when their owner exits", async () 
     reply(requireFixture(launches[0]), true);
     assert.equal(await first, true);
 
+    const failed = supervisor.request("downloads", "media:youtubeMusicPlaylist", ["PL1", false]);
+    const failedCmd = requireFixture(launches[0]).sent.findLast(
+      (message) => message.type === "download-owner-command",
+    );
+    requireFixture(launches[0]).emit("message", {
+      type: "download-owner-response",
+      requestId: requireFixture(failedCmd).requestId,
+      error: "Playlist not found",
+      errorCode: "YOUTUBE_PLAYLIST_NOT_FOUND",
+      errorStatusCode: 404,
+    });
+    await assert.rejects(failed, {
+      message: "Playlist not found",
+      code: "YOUTUBE_PLAYLIST_NOT_FOUND",
+      statusCode: 404,
+    });
+
     requireFixture(launches[0]).emit("message", {
       type: "heartbeat",
       workers: [],
@@ -490,6 +508,147 @@ test("a heap limit set in NODE_OPTIONS reaches background workers unchanged", as
   assert.equal(await reported.promise, expected);
 });
 
+test("worker and media groups use their own default heap caps when no override is set", async (t: import("vite-plus/test").TestContext) => {
+  withEnv(t, "NODE_OPTIONS", undefined);
+  withEnv(t, "AURRAL_WORKER_MAX_HEAP_MB", undefined);
+  const seenExecArgv = new Map<string, readonly string[]>();
+  const supervisor = createBackgroundProcessSupervisor({
+    groups: ["worker", "media"],
+    findGroupsWithWork: () => ["worker", "media"],
+    logger: quietLogger,
+    forkProcess: (_entry, _args, options) => {
+      const group = String(options.env?.AURRAL_BACKGROUND_WORKER_GROUP ?? "");
+      seenExecArgv.set(group, options.execArgv ?? []);
+      return fakeChild(group);
+    },
+  });
+  t.onTestFinished(() => supervisor.stop());
+  supervisor.start();
+  assert.ok(seenExecArgv.get("worker")?.includes("--max-old-space-size=512"));
+  assert.ok(seenExecArgv.get("media")?.includes("--max-old-space-size=256"));
+});
+
+test("media worker relay caches YouTube playlists, evicts expired entries on idle, and enforces late Retry-After deadlines", async (t: import("vite-plus/test").TestContext) => {
+  vi.useFakeTimers({
+    toFake: ["Date", "setTimeout", "clearTimeout"],
+    now: 10_000,
+  });
+  t.onTestFinished(() => {
+    vi.useRealTimers();
+  });
+  let workerCalls = 0;
+  let nextError: Error | null = null;
+  const relay = createMediaWorkerRelay(async (_method, args) => {
+    workerCalls += 1;
+    if (nextError) throw nextError;
+    return { id: args[0], tracks: [{ title: `Fetch ${workerCalls}` }] };
+  });
+
+  const first = await relay.request("media:youtubeMusicPlaylist", ["PL1234567890", false], {
+    timeoutMs: 5000,
+  });
+  vi.advanceTimersByTime(30_000);
+  const cached = await relay.request("media:youtubeMusicPlaylist", ["PL1234567890", false], {
+    timeoutMs: 5000,
+  });
+  assert.deepEqual(cached, first);
+  assert.equal(workerCalls, 1);
+  assert.equal(relay.cachedPlaylistCount(), 1);
+
+  vi.advanceTimersByTime(15 * 60_000);
+  assert.equal(relay.cachedPlaylistCount(), 0);
+
+  const firstRefresh = Promise.withResolvers<unknown>();
+  const secondRefresh = Promise.withResolvers<unknown>();
+  let overlapCalls = 0;
+  const overlapRelay = createMediaWorkerRelay(() => {
+    overlapCalls += 1;
+    return overlapCalls === 1 ? firstRefresh.promise : secondRefresh.promise;
+  });
+  const staleRequest = overlapRelay.request("media:youtubeMusicPlaylist", ["PL-overlap", true], {
+    timeoutMs: 5000,
+  });
+  const latestRequest = overlapRelay.request("media:youtubeMusicPlaylist", ["PL-overlap", true], {
+    timeoutMs: 5000,
+  });
+  firstRefresh.resolve({ id: "PL-overlap", tracks: [{ title: "Stale" }] });
+  secondRefresh.resolve({ id: "PL-overlap", tracks: [{ title: "Fresh" }] });
+  await Promise.all([staleRequest, latestRequest]);
+  assert.equal(vi.getTimerCount(), 1);
+  vi.advanceTimersByTime(15 * 60_000);
+  assert.equal(overlapRelay.cachedPlaylistCount(), 0);
+
+  nextError = Object.assign(new Error("rate limited"), {
+    code: "YOUTUBE_PLAYLIST_RATE_LIMITED",
+    statusCode: 429,
+    retryUntil: Date.now() + 60_000,
+  });
+  await assert.rejects(
+    relay.request("media:youtubeMusicPlaylist", ["PL1234567890", true], { timeoutMs: 5000 }),
+    (error: unknown) =>
+      error instanceof Error &&
+      "statusCode" in error &&
+      error.statusCode === 429 &&
+      "code" in error &&
+      error.code === "YOUTUBE_PLAYLIST_RATE_LIMITED",
+  );
+  assert.equal(workerCalls, 2);
+
+  vi.advanceTimersByTime(20_000);
+  nextError = null;
+  await assert.rejects(
+    relay.request("media:youtubeMusicPlaylist", ["PL9999999999", false], { timeoutMs: 5000 }),
+    (error: unknown) => error instanceof Error && "statusCode" in error && error.statusCode === 429,
+  );
+  assert.equal(workerCalls, 2);
+
+  vi.advanceTimersByTime(45_000);
+  const afterCooldown = await relay.request("media:youtubeMusicPlaylist", ["PL9999999999", false], {
+    timeoutMs: 5000,
+  });
+  assert.deepEqual(afterCooldown, { id: "PL9999999999", tracks: [{ title: "Fetch 3" }] });
+  assert.equal(workerCalls, 3);
+
+  const { launches, forkProcess } = createFakeFork();
+  const supervisor = createBackgroundProcessSupervisor({
+    groups: ["media"],
+    forkProcess,
+    logger: quietLogger,
+    onMessage(message) {
+      if (
+        message.type === "download-owner-response" &&
+        "errorRetryUntil" in message &&
+        typeof message.errorRetryUntil === "number"
+      ) {
+        relay.noteYoutubeRateLimit(message.errorRetryUntil);
+      }
+    },
+  });
+  t.onTestFinished(() => supervisor.stop());
+  supervisor.start();
+  const timedOut = supervisor.request("media", "media:youtubeMusicPlaylist", ["PL-late", false], {
+    timeoutMs: 100,
+  });
+  const mediaChild = launches[0];
+  assert.ok(mediaChild);
+  mediaChild.emit("message", { type: "ready", group: "media" });
+  vi.advanceTimersByTime(150);
+  await assert.rejects(timedOut, /timed out/);
+  mediaChild.emit("message", {
+    type: "download-owner-response",
+    requestId: 1,
+    error: "rate limited",
+    errorCode: "YOUTUBE_PLAYLIST_RATE_LIMITED",
+    errorStatusCode: 429,
+    errorRetryUntil: Date.now() + 60_000,
+  });
+  await assert.rejects(
+    relay.request("media:youtubeMusicPlaylist", ["PL-after-timeout", false], { timeoutMs: 5000 }),
+    (error: unknown) => error instanceof Error && "statusCode" in error && error.statusCode === 429,
+  );
+  assert.equal(workerCalls, 3);
+});
+
 test("a failed deadline inspection retries without requiring another commit", async () => {
   vi.useFakeTimers({
     toFake: ["Date", "setTimeout", "clearTimeout", "setInterval", "clearInterval"],
@@ -534,7 +693,7 @@ test("an idle supervisor sleeps until the next due job and catches work that com
   let inspections = 0;
   let crossDeadline = false;
   const supervisor = createBackgroundProcessSupervisor({
-    groups: ["maintenance"],
+    groups: ["worker"],
     forkProcess,
     getNextWorkAt: jobQueue.getNextWorkAt,
     findGroupsWithWork: (now) => {
@@ -570,11 +729,11 @@ test("an idle supervisor sleeps until the next due job and catches work that com
     assert.deepEqual([...launches], []);
 
     const delayed = job(Date.now() + 5000);
-    supervisor.wake("maintenance");
+    supervisor.wake("worker");
     vi.advanceTimersByTime(2000);
     assert.deepEqual([...launches], []);
     vi.advanceTimersByTime(3000);
-    assert.deepEqual(supervisor.getGroups(), ["maintenance"]);
+    assert.deepEqual(supervisor.getGroups(), ["worker"]);
     cancel(delayed);
     await retire();
 
@@ -587,9 +746,9 @@ test("an idle supervisor sleeps until the next due job and catches work that com
         ).run(dueAt, id);
       }
       crossDeadline = true;
-      supervisor.wake("maintenance");
+      supervisor.wake("worker");
       vi.advanceTimersByTime(1);
-      assert.deepEqual(supervisor.getGroups(), ["maintenance"], `${kind} work came due mid-check`);
+      assert.deepEqual(supervisor.getGroups(), ["worker"], `${kind} work came due mid-check`);
       cancel(id);
       await retire();
     }

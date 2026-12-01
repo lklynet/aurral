@@ -20,7 +20,8 @@
 
 import path from "node:path";
 import { stat } from "node:fs/promises";
-import { parseFile, type IAudioMetadata } from "music-metadata";
+import type { IAudioMetadata } from "music-metadata";
+import { parseFile } from "../musicMetadata.ts";
 import { buildTrackRequest, recordingRequest } from "./trackIdentity.ts";
 import {
   claimedTitle,
@@ -32,11 +33,13 @@ import {
 import {
   MATCH_POLICY,
   parseListingTitle,
+  readIsrc,
   readRecordingMbid,
   titleSimilarity,
   verifyDownloadedRecording,
 } from "./nativeMatcher.ts";
 import { judgeRelease } from "./releaseJudge.ts";
+import { resolveListingFileIsrcs } from "./isrcRecording.ts";
 import { manifestIndexFor, type ReleaseManifest } from "../releaseManifest.ts";
 import { isRequestedYoutubeAlbum, readYoutubeFile } from "./youtubeEvidence.ts";
 import { scoreTextMatch } from "../providers/metadataRanking.ts";
@@ -61,6 +64,7 @@ type ValidationOptions = {
   manualSelection?: boolean;
   albumImport?: boolean;
   release?: ReleaseManifest | null;
+  isrcRecordingMbid?: string | null;
 };
 
 type ParsedFile = { filePath: string; parsed: IAudioMetadata };
@@ -125,6 +129,7 @@ export function downloadedFileEvidence(
     trackNumber: parsed?.common?.trackNumber || listing.trackNumber || null,
     discNumber: parsed?.common?.discNumber || listing.discNumber || null,
     recordingMbid: readRecordingMbid(parsed?.common?.mbRecordingId),
+    isrc: readIsrc(parsed?.common?.isrcs),
     album: String(parsed?.common?.album || "").trim() || null,
     filename: path.basename(filePath),
     path: filePath,
@@ -182,6 +187,7 @@ export function buildActualFileCandidate(
     discNumber,
     recordingMbid:
       readRecordingMbid(common.mbRecordingId) || readRecordingMbid(common.mbReleaseTrackId) || null,
+    isrc: readIsrc(common.isrcs),
     releaseMbid: readTagText(common.mbReleaseId) || null,
     filename: fileName,
     path: filePath,
@@ -289,6 +295,10 @@ export async function validateDownloadedTrackFile({
 
   const actual = buildActualFileCandidate(parsed, filePath, source, candidate);
   const actualDurationMs = actual.durationMs;
+
+  // The caller resolves a folder's ISRCs once and passes each file's recording
+  // here. A file without a resolved ISRC validates exactly as before.
+  const isrcRecordingMbid = options.isrcRecordingMbid ?? null;
 
   const kbps = implausibleBitrateKbps({
     path: filePath,
@@ -405,6 +415,7 @@ export async function validateDownloadedTrackFile({
       artists: youtube ? youtube.artists : actual.artists,
       durationMs: actualDurationMs,
       recordingMbid: actual.recordingMbid,
+      isrcRecordingMbid,
       album: actual.album,
       path: actual.path,
       filename: hasYtdlpIdFilename ? null : actual.filename,
@@ -469,7 +480,8 @@ export async function validateDownloadedTrackFile({
   const durationUncertain =
     verification.durationGapMs != null &&
     verification.durationGapMs > maxDurationGapMs &&
-    !verification.evidence.includes("recording-mbid");
+    !verification.evidence.includes("recording-mbid") &&
+    !verification.evidence.includes("isrc");
   // Uploaders add words such as "Concept" or "Reworked" that no version rule
   // knows, so a YouTube title must match exactly.
   const titleAgrees = source !== "ytdlp" || verification.titleSimilarity === 1;
@@ -560,7 +572,11 @@ export async function selectVerifiedDownloadedFile({
   const trackRequest = normalizeValidationRequest(request, context);
   const parseFn = options.parseFile || parseFile;
   if (!Array.isArray(filePaths) || filePaths.length === 0) {
-    return { filePath: null, validation: null };
+    return {
+      filePath: null,
+      validation: null,
+      isrcRecordingMbid: null,
+    };
   }
 
   const parsedFiles: ParsedFile[] = [];
@@ -579,21 +595,35 @@ export async function selectVerifiedDownloadedFile({
   const releaseIndex =
     release && options.manualSelection !== true ? manifestIndexFor(release, trackRequest) : null;
   let pool = parsedFiles;
-  let poolOptions = fileOptions;
+  const isrcByPath = new Map<string, string>();
   if (releaseIndex != null && parsedFiles.length > 0) {
-    const verdict = judgeRelease(release!, {
-      files: parsedFiles.map(({ filePath, parsed }) =>
+    const files = await resolveListingFileIsrcs(
+      parsedFiles.map(({ filePath, parsed }) =>
         downloadedFileEvidence(filePath, parsed, { album: release!.title }),
       ),
+      release!,
+    );
+    parsedFiles.forEach(({ filePath }, index) => {
+      const recording = files[index]?.isrcRecordingMbid;
+      if (recording) isrcByPath.set(filePath, recording);
     });
+    const verdict = judgeRelease(release!, { files });
     const copies = verdict.copiesForTrack[releaseIndex] ?? [];
     const placed = new Set(verdict.assignment.pairs.map((pair) => pair.fileIndex));
     pool =
       copies.length > 0
         ? copies.flatMap((index) => parsedFiles[index] ?? [])
         : parsedFiles.filter((_, index) => !placed.has(index));
-    poolOptions = options;
   }
+  // A request that the manifest does not place keeps the wider exact-identity
+  // duration window; only a placed file is judged against the release.
+  const optionsForFile = (
+    filePath: string,
+    base: ValidationOptions = releaseIndex != null ? options : fileOptions,
+  ): ValidationOptions => {
+    const isrcRecordingMbid = isrcByPath.get(filePath);
+    return isrcRecordingMbid ? { ...base, isrcRecordingMbid } : base;
+  };
 
   if (options.manualSelection === true && parsedFiles.length > 1) {
     const expectedTrackNumber = Number(trackRequest.trackNumber || 0);
@@ -622,9 +652,14 @@ export async function selectVerifiedDownloadedFile({
         candidate,
         filePath: selected.entry.filePath,
         source,
-        options,
+        options: optionsForFile(selected.entry.filePath, options),
       });
-      if (validation.valid) return { filePath: selected.entry.filePath, validation };
+      if (validation.valid)
+        return {
+          filePath: selected.entry.filePath,
+          validation,
+          isrcRecordingMbid: isrcByPath.get(selected.entry.filePath) ?? null,
+        };
     }
     return {
       filePath: null,
@@ -634,6 +669,7 @@ export async function selectVerifiedDownloadedFile({
         blocked: false,
         reason: "selected release does not contain a file matching the requested track",
       },
+      isrcRecordingMbid: null,
     };
   }
 
@@ -645,7 +681,7 @@ export async function selectVerifiedDownloadedFile({
       candidate,
       filePath,
       source,
-      options: poolOptions,
+      options: optionsForFile(filePath),
     });
     // Conflicted files are never import candidates: only verified files and
     // genuinely ambiguous ones (review-worthy) come back from here.
@@ -667,6 +703,15 @@ export async function selectVerifiedDownloadedFile({
         (validation.distance ?? Infinity) < (best.validation.distance ?? Infinity));
     if (better) best = { filePath, validation, rank };
   }
-  if (!best) return { filePath: null, validation: strongestRejected };
-  return { filePath: best.filePath, validation: best.validation };
+  if (!best)
+    return {
+      filePath: null,
+      validation: strongestRejected,
+      isrcRecordingMbid: null,
+    };
+  return {
+    filePath: best.filePath,
+    validation: best.validation,
+    isrcRecordingMbid: isrcByPath.get(best.filePath) ?? null,
+  };
 }

@@ -21,7 +21,7 @@ useFakeClock();
 
 const queue = defineQueue<{ kind: string }>({
   name: "test-worker-jobs",
-  group: "maintenance",
+  group: "worker",
   leaseMs: 30_000,
   maxAttempts: 3,
   retryDelayMs: 1000,

@@ -33,7 +33,14 @@ import type {
   ReleaseManifestTrack as BuiltReleaseManifestTrack,
 } from "../releaseManifest.ts";
 
-const IDENTITY_BLOCKERS = new Set(["title", "recording-mbid", "artist", "duration", "position"]);
+const IDENTITY_BLOCKERS = new Set([
+  "title",
+  "recording-mbid",
+  "isrc-recording-mbid",
+  "artist",
+  "duration",
+  "position",
+]);
 const PLACEHOLDER_TITLE = /^(?:audio\s*)?track\s*\d{1,3}$/u;
 
 type ReleaseManifestTrack = Pick<
@@ -59,6 +66,8 @@ type ReleaseListingFile = {
   album?: string | null;
   durationMs?: number | null;
   recordingMbid?: string | null;
+  isrc?: string | null;
+  isrcRecordingMbid?: string | null;
   filename?: string | null;
   path?: string | null;
   trackNumber?: number | null;
@@ -292,6 +301,7 @@ function fileCandidate(listing: JudgedListing, file: ReleaseListingFile, labelAr
     artists: names(file.artists).length ? names(file.artists) : labelArtists,
     durationMs: file.durationMs,
     recordingMbid: file.recordingMbid,
+    isrcRecordingMbid: file.isrcRecordingMbid,
     album: [...new Set([file.album, listing.albumLabel].filter(Boolean))],
     filename: filename ? parseListingTitle(filename).title : null,
     directoryPath: directoryOf(file.path),
@@ -328,11 +338,14 @@ function judgePair(
   const titled = readsAsTitle(entry.title, fileTitle);
   const recordingId = readRecordingMbid(file.recordingMbid);
   const sameRecording = Boolean(recordingId) && entry.recordingIds.includes(recordingId);
+  const isrcRecordingId = readRecordingMbid(file.isrcRecordingMbid);
+  const sameIsrc = Boolean(isrcRecordingId) && entry.recordingIds.includes(isrcRecordingId);
   const similarTitle =
     titled && keySimilarity(entry.title.key, fileTitle.key) >= policy.minTitleSimilarity;
-  if (titled && !similarTitle && !sameRecording) return blocked(["title"], false, null);
+  if (titled && !similarTitle && !sameRecording && !sameIsrc)
+    return blocked(["title"], false, null);
   const position = comparePosition(track, file, ordered ? trackIndex + 1 : null);
-  if (position === "different")
+  if (position === "different" && !sameIsrc)
     return blocked(["position"], similarTitle || sameRecording, position);
   const candidate = fileCandidate(listing, file, labelArtists);
   const comparison = compareRecording(
@@ -346,6 +359,8 @@ function judgePair(
     (variant) => !RELEASE_MIX_VARIANTS.has(variant),
   );
   const gap = comparison.durationGapMs;
+  // The ISRC names the recording, but length still has to fit the selected
+  // track window, the same way it does for a recording ID.
   if (gap != null && gap > policy.selectedDurationGapMs && !blockers.includes("duration"))
     blockers.push("duration");
   const recording = comparison.evidence.includes("recording-mbid");
@@ -354,6 +369,7 @@ function judgePair(
   const placed = position === "same";
   const identity =
     recording ||
+    sameIsrc ||
     (titleEvidence && gap != null) ||
     (exactTitle && placed) ||
     (!titled && placed && gap != null && (artistVouched || comparison.evidence.includes("artist")));
@@ -363,9 +379,9 @@ function judgePair(
     trackIndex,
     blockers,
     position,
-    named: recording || titleEvidence,
+    named: recording || sameIsrc || titleEvidence,
     eligible: blockers.length === 0 && identity,
-    sameSong: recording || exactTitle || (!titled && placed),
+    sameSong: recording || sameIsrc || exactTitle || (!titled && placed),
     implausible,
     score: implausible ? 0 : comparison.score + (placed ? 0.05 : 0),
     evidence: [...comparison.evidence, ...(placed ? ["position"] : [])],

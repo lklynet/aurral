@@ -267,6 +267,14 @@
     "bytes": 4752,
     "scans": []
   },
+  "playlist tracks": {
+    "queries": {
+      "cold": 23,
+      "warm": 23
+    },
+    "bytes": 681353,
+    "scans": []
+  },
   "activity queue": {
     "queries": {
       "cold": 12,

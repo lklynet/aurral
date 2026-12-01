@@ -1,6 +1,7 @@
 import { readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
-import { parseFile, type ILyricsTag } from "music-metadata";
+import type { ILyricsTag } from "music-metadata";
+import { parseFile } from "./musicMetadata.ts";
 import type { RequestUser } from "../middleware/requestUser.ts";
 import { asAppError } from "../../lib/errors.ts";
 import { getSong, resolveStreamPath } from "./subsonicLibraryService.ts";

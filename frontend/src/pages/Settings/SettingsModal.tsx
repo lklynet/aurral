@@ -26,7 +26,7 @@ import { MonitoringSection } from "./sections/MonitoringSection";
 import { DownloadsSection } from "./sections/DownloadsSection";
 import { DiscoverySection } from "./sections/DiscoverySection";
 import { NotificationsSection } from "./sections/NotificationsSection";
-import { PluginsSection } from "./sections/PluginsSection";
+import { PluginsSection, usePluginsHaveUpdates } from "./sections/PluginsSection";
 import { StatusSection } from "./sections/StatusSection";
 import { MetadataSection } from "./sections/MetadataSection";
 
@@ -63,6 +63,7 @@ export default function SettingsModal() {
   );
   const { hasFailure: hasStorageFailure } = useStorageHealth({ enabled: isAdmin });
   const connectNeedsAttention = useConnectNeedsAttention({ enabled: isAdmin });
+  const pluginsHaveUpdates = usePluginsHaveUpdates({ enabled: isAdmin });
   const searchRef = useRef<HTMLInputElement>(null);
   const [query, setQuery] = useState("");
   const results = useMemo(
@@ -183,10 +184,14 @@ export default function SettingsModal() {
                         >
                           <Icon aria-hidden="true" />
                           <span>{entry.label}</span>
-                          {"beta" in entry ? <span className="settings-beta">Beta</span> : null}
                           {entry.id === "connect" && connectNeedsAttention ? (
                             <span className="settings-dialog__alert">
                               <span className="sr-only">Aurral Connect needs attention</span>
+                            </span>
+                          ) : null}
+                          {entry.id === "plugins" && pluginsHaveUpdates ? (
+                            <span className="settings-dialog__alert settings-dialog__alert--warning">
+                              <span className="sr-only">Plugin updates available</span>
                             </span>
                           ) : null}
                           {entry.id === "status" && hasStorageFailure ? (

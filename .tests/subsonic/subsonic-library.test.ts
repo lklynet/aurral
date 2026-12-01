@@ -16,15 +16,21 @@ import {
   setupIsolatedBackend,
 } from "../helpers/backendTestHarness.ts";
 
-const [isolatedState, { db }, subsonic, libraryStore, artworkService, { resolveLibraryTracks }] =
-  await setupIsolatedBackend(
-    "subsonic-library",
-    () => import("../../backend/config/db-sqlite.ts"),
-    () => import("../../backend/services/subsonicLibraryService.ts"),
-    () => import("../../backend/services/libraryMediaStore.ts"),
-    () => import("../../backend/services/customArtworkService.ts"),
-    () => import("../../backend/services/libraryTrackLookup.ts"),
-  );
+const [
+  isolatedState,
+  { db },
+  subsonic,
+  libraryStore,
+  artworkService,
+  { libraryTagsByPath, resolveLibraryTracks },
+] = await setupIsolatedBackend(
+  "subsonic-library",
+  () => import("../../backend/config/db-sqlite.ts"),
+  () => import("../../backend/services/subsonicLibraryService.ts"),
+  () => import("../../backend/services/libraryMediaStore.ts"),
+  () => import("../../backend/services/customArtworkService.ts"),
+  () => import("../../backend/services/libraryTrackLookup.ts"),
+);
 
 const {
   getSong,
@@ -445,6 +451,21 @@ test("resolves playlist descriptors to library tracks in bulk", () => {
     format: "flac",
     available: true,
   });
+  const retagged = upsertLibraryTrack({
+    identityKey: "test-track:Retagged Song",
+    title: "Retagged Song",
+    artistName: "Artist B feat. Guest",
+  });
+  linkLibraryAlbumTrack({ albumId: album.id, trackId: retagged.id, trackNumber: 2 });
+  const retaggedPath = "/test/Mbid Album/Retagged Song.flac";
+  upsertLibraryMediaFile({
+    trackId: retagged.id,
+    albumId: album.id,
+    source: "aurral",
+    path: retaggedPath,
+    format: "flac",
+    available: true,
+  });
 
   const descriptors = [
     { artistName: "Artist A", trackName: "Old Song" },
@@ -464,6 +485,8 @@ test("resolves playlist descriptors to library tracks in bulk", () => {
       artistName: "Artist A",
       trackName: `Missing ${index}`,
     })),
+    // Saved before its file was retagged: the file it links to still identifies it.
+    { artistName: "Saved Artist", trackName: "Saved Title", filePath: retaggedPath },
   ];
   const prepare = db.prepare;
   let statements = 0;
@@ -486,10 +509,31 @@ test("resolves playlist descriptors to library tracks in bulk", () => {
   // Same recording MBID, different title: the canonical track (and its playlist id) still wins.
   assert.equal(resolved[4]!.track.identityKey, "test-track:Mbid Song");
   assert.equal(
-    resolved.slice(5).every((entry) => entry === null),
+    resolved.slice(5, -1).every((entry) => entry === null),
     true,
   );
+  assert.equal(resolved.at(-1)!.track.identityKey, "test-track:Retagged Song");
   assert.ok(statements <= 4, `expected a handful of statements, ran ${statements}`);
+
+  assert.deepEqual(
+    Object.fromEntries(libraryTagsByPath([retaggedPath, "/test/missing.flac", null])),
+    {
+      [retaggedPath]: {
+        trackName: "Retagged Song",
+        artistName: "Artist B feat. Guest",
+        albumName: "Mbid Album",
+      },
+    },
+  );
+  upsertLibraryMediaFile({
+    trackId: retagged.id,
+    albumId: album.id,
+    source: "aurral",
+    path: retaggedPath,
+    format: "flac",
+    available: false,
+  });
+  assert.equal(libraryTagsByPath([retaggedPath]).size, 0);
 });
 
 test("playlist entries resolve a featured library track by its performer or album owner", async (t: import("vite-plus/test").TestContext) => {

@@ -15,17 +15,19 @@ COPY --chown=vp:vp backend/package.json ./backend/
 COPY --chown=vp:vp frontend/package.json ./frontend/
 COPY --chown=vp:vp docs/package.json ./docs/
 RUN --mount=type=cache,target=/home/vp/.local/share/pnpm/store,uid=1000,gid=1000 \
-    vp install --frozen-lockfile --filter aurral-frontend
+    vp install --frozen-lockfile --filter aurral --filter aurral-frontend
 
 COPY --chown=vp:vp frontend/ ./frontend/
+COPY --chown=vp:vp backend/ ./backend/
 COPY --chown=vp:vp lib/ ./lib/
+COPY --chown=vp:vp scripts/build-backend.mts ./scripts/
 ARG APP_VERSION=unknown
 ARG GITHUB_REPO=lklynet/aurral
 ARG RELEASE_CHANNEL=stable
 ENV VITE_APP_VERSION=$APP_VERSION
 ENV VITE_GITHUB_REPO=$GITHUB_REPO
 ENV VITE_RELEASE_CHANNEL=$RELEASE_CHANNEL
-RUN pnpm --filter aurral-frontend run build
+RUN pnpm --filter aurral-frontend run build && pnpm run build:backend
 
 FROM vite-plus AS backend-deps
 
@@ -85,7 +87,7 @@ RUN apt-get update && apt-get upgrade -y && apt-get install -y --no-install-reco
     && chown -R nodejs:nodejs /config
 
 ENV LD_PRELOAD=libjemalloc.so.2 \
-    MALLOC_CONF=background_thread:true,dirty_decay_ms:1000,muzzy_decay_ms:1000
+    MALLOC_CONF=narenas:2,background_thread:true,dirty_decay_ms:1000,muzzy_decay_ms:0
 
 COPY --link --from=tools /ffmpeg/ /
 COPY --link --from=tools /cloudflared/ /
@@ -98,6 +100,7 @@ COPY --link --chown=0:0 --from=backend-deps /app/out/ /
 COPY --link package.json ./
 COPY --link backend/ ./backend/
 COPY --link lib/ ./lib/
+COPY --link --from=builder /app/backend/dist ./backend/dist
 COPY --link --from=builder /app/frontend/dist ./frontend/dist
 COPY --link --chmod=755 backend/docker-entrypoint.sh /usr/local/bin/
 
@@ -109,4 +112,4 @@ ENV GITHUB_REPO=$GITHUB_REPO
 EXPOSE 3001
 
 ENTRYPOINT ["tini", "-s", "--", "docker-entrypoint.sh"]
-CMD ["node", "--max-semi-space-size=4", "backend/server.ts"]
+CMD ["node", "--max-semi-space-size=4", "--optimize-for-size", "backend/dist/server.mjs"]

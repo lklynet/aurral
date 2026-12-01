@@ -1,5 +1,6 @@
 import fs from "node:fs/promises";
 import * as v from "valibot";
+import { dbOps } from "../../db/helpers/index.ts";
 import type { RequestUser } from "../../middleware/requestUser.ts";
 import { logger } from "../logger.ts";
 import { websocketService } from "../websocketService.ts";
@@ -177,6 +178,7 @@ export async function removePlugin(id: string) {
   await fs.rm(pluginFolder(id), { recursive: true, force: true });
   await fs.rm(pluginDataFolder(id), { recursive: true, force: true });
   forgetPlugin(id);
+  dbOps.deleteInboxItemsBySourcePrefix("pluginUpdate", `${id}:`);
   logger.info(`plugin:${id}`, "Plugin removed");
 }
 

@@ -42,7 +42,7 @@ import { queryKeys } from "../../queryClient.ts";
 import TooltipButton from "../../components/TooltipButton";
 import RouteLink from "../../components/RouteLink";
 import type { PlaylistSelection, PlaylistTrackIdentity } from "../../components/TrackPlaylistMenu";
-import type { ArtistPreviewTrack } from "./hooks/usePreviewPlayer";
+import type { ResolvedPopularTrack } from "./popularTracks.ts";
 import type { ArtistFeedbackSource } from "../../utils/artistTaste.ts";
 import StatePanel from "../../components/StatePanel";
 import { getApiErrorMessage } from "../../utils/api/errors.ts";
@@ -191,9 +191,12 @@ function ArtistDetailsPage() {
   const preview = usePreviewPlayer(mbid, artistNameFromNav, artist, {
     initialTracks: details.topTracks,
     loadingDetails: loadingReleases,
+    ownedTracks: details.ownedTracks,
+    loadingLibraryLookup: details.loadingLibraryLookup,
   });
   const {
     previewTracks,
+    resolvedTracks,
     loadingPreview,
     buildingQueue,
     setLoadingPreview,
@@ -259,23 +262,32 @@ function ArtistDetailsPage() {
     }
   };
 
-  const getDefaultTrackPlaylistName = (track: PlaylistTrackIdentity | null | undefined) =>
+  const getDefaultTrackPlaylistName = (
+    entry: ResolvedPopularTrack | PlaylistTrackIdentity | null | undefined,
+  ) =>
     reserveUniquePlaylistName(
       staticPlaylists,
-      `${artist?.name || artistNameFromNav || track?.artistName || "Artist"} Picks`,
+      `${
+        artist?.name ||
+        artistNameFromNav ||
+        (entry && "artistName" in entry ? entry.artistName : undefined) ||
+        "Artist"
+      } Picks`,
     );
 
-  const buildPreviewTrackPayload = (track: ArtistPreviewTrack) =>
+  const buildPreviewTrackPayload = ({ track, owned }: ResolvedPopularTrack) =>
     buildStaticPlaylistTrackPayload({
       artistName: artist?.name || artistNameFromNav || "",
       trackName: track.title,
-      albumName: track.album || "",
+      albumName: track.album || owned?.album || "",
       artistMbid: mbid || "",
-      albumMbid: track.albumMbid || "",
-      trackMbid: track.trackMbid || "",
+      albumMbid: track.albumMbid || owned?.albumMbid || "",
+      trackMbid: track.trackMbid || owned?.trackMbid || "",
       releaseYear: null,
-      durationMs: track?.duration_ms,
-      reason: "Artist preview",
+      durationMs: owned?.durationMs ?? track?.duration_ms,
+      libraryTrackId: owned?.libraryTrackId ?? null,
+      libraryAlbumId: owned?.libraryAlbumId ?? null,
+      reason: owned ? null : "Artist preview",
     });
 
   const saveTrackToPlaylist = async (
@@ -330,10 +342,9 @@ function ArtistDetailsPage() {
     }
   };
 
-  const handlePreviewTrackAdd = (track: ArtistPreviewTrack, target: PlaylistSelection) => {
-    const payload = buildPreviewTrackPayload(track);
-    const savingKey = String(track?.id ?? track?.title ?? "");
-    return saveTrackToPlaylist(payload, target, savingKey);
+  const handlePreviewTrackAdd = (entry: ResolvedPopularTrack, target: PlaylistSelection) => {
+    const payload = buildPreviewTrackPayload(entry);
+    return saveTrackToPlaylist(payload, target, entry.id);
   };
 
   const heroWash = useArtworkWash(getCoverImage(coverImages));
@@ -427,13 +438,13 @@ function ArtistDetailsPage() {
           mbid={mbid!}
           artistName={artist?.name || artistNameFromNav || ""}
           loadingPreview={loadingPreview}
-          previewTracks={previewTracks}
+          resolvedTracks={resolvedTracks}
           playingPreviewId={playingPreviewId}
           isArtistPlaybackActive={isArtistPlaybackActive}
           handlePreviewPlay={handlePreviewPlay}
           onAddTrackToPlaylist={handlePreviewTrackAdd}
-          onAddTrackToLibrary={(track, trackKey) =>
-            addTrackToLibrary(buildPreviewTrackPayload(track), trackKey)
+          onAddTrackToLibrary={(entry, trackKey) =>
+            addTrackToLibrary(buildPreviewTrackPayload(entry), trackKey)
           }
           libraryTrackSavingKeys={libraryTrackSavingKeys}
           resolveMembershipTrack={buildPreviewTrackPayload}
