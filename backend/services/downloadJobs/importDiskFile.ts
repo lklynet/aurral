@@ -168,7 +168,7 @@ export async function importDiskFileToJob(
     playlistId,
     sanitizePathPart(job.artistName, "Unknown Artist"),
     sanitizePathPart(job.albumName, "Unknown Album"),
-    { ephemeral: Boolean(flowPlaylistConfig.getFlow(playlistId)) },
+    { ephemeral: Boolean(flowPlaylistConfig.getFlow(playlistId)), root: downloadRoot, album: job },
   );
   const finalPath = path.join(
     joinUnderRoot(downloadRoot, destination),

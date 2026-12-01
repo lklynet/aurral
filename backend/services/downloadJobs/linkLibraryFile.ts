@@ -2,6 +2,8 @@ import { withDownloadImportLock } from "./downloadLocks.ts";
 import { restoreDownloadJobCancellations } from "./downloadCancellation.ts";
 import fs from "fs/promises";
 import path from "path";
+import type { LibraryMediaFilesRow } from "../../db/rows.ts";
+import { classifyLibraryFileQuality } from "../qualityProfile.ts";
 import { db } from "../../config/db-sqlite.ts";
 import { downloadTracker, type DownloadJob } from "./downloadTracker.ts";
 import { noPlaylistDownloadedFile, refreshPlaylistAfterReuse } from "./fileReuse.ts";
@@ -89,8 +91,11 @@ export async function linkLibraryFileToJob(jobId: string, fileId: number) {
     throw new LinkLibraryFileError("Only a missing track can be linked to a file", 409);
   }
   const file = db
-    .prepare<[number], { path: string; source: string; albumTitle: string | null }>(
-      `SELECT f.path AS path, f.source AS source, a.title AS albumTitle
+    .prepare<
+      [number],
+      Pick<LibraryMediaFilesRow, "path" | "source" | "quality_json"> & { albumTitle: string | null }
+    >(
+      `SELECT f.path, f.source, f.quality_json, a.title AS albumTitle
          FROM library_media_files f
          LEFT JOIN library_albums a ON a.id = f.album_id
         WHERE f.id = ? AND f.available = 1`,
@@ -114,7 +119,10 @@ export async function linkLibraryFileToJob(jobId: string, fileId: number) {
       finalPath,
       file.albumTitle || current.albumName || null,
       file.source === "aurral" ? null : file.path,
-      { reusedLibraryFile: noPlaylistDownloadedFile(finalPath, current.id) },
+      {
+        reusedLibraryFile: noPlaylistDownloadedFile(finalPath, current.id),
+        quality: { ...classifyLibraryFileQuality(file), upgradeCheckedAt: null },
+      },
     );
     if (!linked) throw new LinkLibraryFileError("The track changed. Reload and try again.", 409);
   });

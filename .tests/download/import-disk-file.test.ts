@@ -136,6 +136,52 @@ test("imports an audio file from disk for a missing track and keeps the original
   assert.equal(tags.artist, "Link Artist");
 });
 
+test("imports audio and artwork into the requested same-titled release folder", async () => {
+  const artist = libraryStore.upsertLibraryArtist({
+    identityKey: "mbid:link-artist",
+    mbid: "link-artist",
+    name: "Link Artist",
+  });
+  for (const [group, releaseDate] of [
+    ["first", "1994-05-10"],
+    ["second", "2001-05-15"],
+  ] as const) {
+    libraryStore.upsertLibraryAlbum({
+      identityKey: `release-group:${group}`,
+      releaseGroupMbid: group,
+      artistId: artist.id,
+      title: "Same Title",
+      releaseDate,
+      metadata: { librarySource: "aurral" },
+    });
+  }
+  const jobId = downloadTracker.addJob(
+    {
+      artistName: "Link Artist",
+      artistMbid: "link-artist",
+      albumName: "Same Title",
+      albumMbid: "second",
+      trackName: "Second Release",
+    },
+    "library",
+  );
+  assert.ok(jobId);
+  downloadTracker.setFailed(jobId, "No matching source result");
+
+  const source = path.join(externalRoot, "Second Release", "track.flac");
+  await fs.mkdir(path.dirname(source), { recursive: true });
+  await writeFlacFixture(source, {}, { seconds: 2 });
+  await fs.writeFile(path.join(path.dirname(source), "cover.jpg"), "second cover");
+
+  const response = await importFile(jobId, source);
+  assert.equal(response.status, 200, await response.text());
+  const finalPath = downloadTracker.getJob(jobId)?.finalPath;
+  assert.ok(finalPath);
+  const albumFolder = path.join(managedRoot, "Link Artist", "Same Title (2001)");
+  assert.equal(path.dirname(finalPath), albumFolder);
+  assert.equal(await fs.readFile(path.join(albumFolder, "cover.jpg"), "utf8"), "second cover");
+});
+
 test("disk import and Library linking cannot both complete the same track", async () => {
   const source = path.join(externalRoot, "Concurrent.flac");
   await fs.mkdir(externalRoot, { recursive: true });

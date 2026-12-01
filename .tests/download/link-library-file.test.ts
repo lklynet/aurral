@@ -82,6 +82,7 @@ async function addLibraryFile(artistName: string, albumTitle: string, title: str
     albumId: album.id,
     source: "aurral",
     path: filePath,
+    quality: { format: "flac", sampleRate: 44100, bitsPerSample: 16 },
   });
   return filePath;
 }
@@ -129,6 +130,34 @@ test("links a missing track to a Library file it finds by name", async () => {
   assert.equal(job?.finalPath, filePath);
   assert.equal(job?.albumName, "Live Album");
   assert.equal(job?.reusedLibraryFile, true);
+});
+
+test("replaces stale quality when linking a previously completed track", async () => {
+  await addLibraryFile("Link Artist", "Quality Album", "Quality Match");
+  const jobId = addFailedJob("Quality Match");
+  downloadTracker.setDone(jobId, "/old/track.mp3", null, null, {
+    quality: {
+      tier: "mp3-320",
+      format: "mp3",
+      bitrateKbps: 320,
+      checkedAt: 1,
+      upgradeCheckedAt: 2,
+    },
+  });
+  downloadTracker.setFailed(jobId, "File is missing");
+  const [file] = await searchFiles(jobId, "quality match");
+  assert.ok(file);
+
+  const response = await linkFile(jobId, file.fileId);
+  assert.equal(response.status, 200, await response.text());
+  const job = downloadTracker.getJob(jobId);
+  assert.equal(job?.qualityTier, "flac-standard");
+  assert.equal(job?.qualityFormat, "flac");
+  assert.equal(job?.qualityBitrateKbps, null);
+  assert.equal(job?.qualitySampleRate, 44100);
+  assert.equal(job?.qualityBitDepth, 16);
+  assert.ok((job.qualityCheckedAt ?? 0) > 1);
+  assert.equal(job.qualityUpgradeCheckedAt, null);
 });
 
 test("finds a file under a slightly different name, best match first", async () => {

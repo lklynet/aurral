@@ -2,6 +2,7 @@ import { useState, type FormEvent } from "react";
 import { useMutation, useQuery } from "@tanstack/react-query";
 import { parseResponse } from "hono/client";
 import { ArrowUp, Folder, Music } from "../../components/icons";
+import { Select } from "../../components/Select.tsx";
 import { DotLoader } from "../../components/DotLoader.tsx";
 import { playlistJobsClient } from "../../utils/api/clients/playlistJobs.ts";
 import { getApiErrorMessage } from "../../utils/api/errors.ts";
@@ -39,6 +40,10 @@ export function DiskFilePanel({
     staleTime: 10_000,
   });
   const data = listing.data;
+  const roots = data?.roots ?? [];
+  const currentRoot = roots
+    .filter((root) => data?.path === root || data?.path.startsWith(`${root.replace(/\/$/, "")}/`))
+    .sort((left, right) => right.length - left.length)[0];
 
   const pathCheck = useMutation({
     mutationFn: (filePath: string) =>
@@ -99,6 +104,18 @@ export function DiskFilePanel({
       </form>
 
       <div className="disk-file-panel__browser" aria-busy={listing.isFetching}>
+        {roots.length > 1 ? (
+          <Select
+            aria-label="Storage root"
+            value={currentRoot ?? ""}
+            options={roots.map((root) => ({ value: root, label: root }))}
+            disabled={busy}
+            onChange={(root) => {
+              pathCheck.reset();
+              setFolder(root);
+            }}
+          />
+        ) : null}
         <p className="disk-file-panel__location">{data?.displayPath || "Storage"}</p>
         <ul className="disk-file-panel__list" aria-label="Folders and audio files">
           {data?.parent ? (
