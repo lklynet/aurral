@@ -215,11 +215,13 @@ export function DiskFilePanel({
               <p className="disk-file-panel__status">
                 <DotLoader size="sm" label={null} /> Searching…
               </p>
-            ) : results.entries.length === 0 ? (
+            ) : results.entries.length === 0 && results.complete ? (
               <p className="disk-file-panel__status">No folders or audio files match.</p>
             ) : !results.complete ? (
               <p className="disk-file-panel__status">
-                Showing the closest matches found so far. Open a folder to search inside it.
+                {results.entries.length === 0
+                  ? "Search stopped before checking every folder. Open a folder to search inside it."
+                  : "Showing the closest matches found so far. Open a folder to search inside it."}
               </p>
             ) : null}
           </>

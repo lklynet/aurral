@@ -85,7 +85,7 @@ const folderCache = new Map<string, { readAt: number; entries: DiskEntry[] }>();
 async function readFolder(folder: string): Promise<DiskEntry[]> {
   const cached = folderCache.get(folder);
   if (cached && Date.now() - cached.readAt < FOLDER_CACHE_MS) return cached.entries;
-  const entries = (await fs.readdir(folder, { withFileTypes: true }).catch(() => []))
+  const entries = (await fs.readdir(folder, { withFileTypes: true }))
     .filter((entry) => !entry.name.startsWith("."))
     .filter((entry) => entry.isDirectory() || (entry.isFile() && isAudioFile(entry.name)))
     .map((entry) => ({
@@ -98,6 +98,31 @@ async function readFolder(folder: string): Promise<DiskEntry[]> {
     folderCache.delete(folderCache.keys().next().value!);
   }
   return entries;
+}
+
+async function waitUntilBudget<T>(
+  operation: Promise<T>,
+  remainingMs: number,
+  signal?: AbortSignal,
+): Promise<{ timedOut: true } | { timedOut: false; value: T }> {
+  if (signal?.aborted || remainingMs <= 0) return { timedOut: true };
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  let onAbort: (() => void) | undefined;
+  try {
+    return await Promise.race([
+      operation.then((value) => ({ timedOut: false as const, value })),
+      new Promise<{ timedOut: true }>((resolve) => {
+        timer = setTimeout(() => resolve({ timedOut: true }), remainingMs);
+        if (signal) {
+          onAbort = () => resolve({ timedOut: true });
+          signal.addEventListener("abort", onAbort, { once: true });
+        }
+      }),
+    ]);
+  } finally {
+    if (timer) clearTimeout(timer);
+    if (signal && onAbort) signal.removeEventListener("abort", onAbort);
+  }
 }
 
 const foldText = (value: string) => value.normalize("NFKD").replace(/\p{M}/gu, "").toLowerCase();
@@ -137,9 +162,26 @@ export async function searchDiskFiles(requestedPath: unknown, query: string, sig
         break;
       }
       const batch = pending.slice(index, index + SEARCH_CONCURRENCY);
-      const listings = await Promise.all(batch.map(({ folder }) => readFolder(folder)));
-      batch.forEach(({ folder, relative, depth }, batchIndex) => {
-        for (const entry of listings[batchIndex]!) {
+      const settled = await waitUntilBudget(
+        Promise.allSettled(batch.map(({ folder }) => readFolder(folder))),
+        deadline - Date.now(),
+        signal,
+      );
+      if (settled.timedOut) {
+        complete = false;
+        pending = [];
+        break;
+      }
+      for (let batchIndex = 0; batchIndex < batch.length; batchIndex++) {
+        const item = batch[batchIndex]!;
+        const listing = settled.value[batchIndex]!;
+        if (listing.status === "rejected") {
+          if (item.depth === 0) throw listing.reason;
+          complete = false;
+          continue;
+        }
+        const { folder, relative, depth } = item;
+        for (const entry of listing.value) {
           const entryRelative = relative ? `${relative}/${entry.name}` : entry.name;
           const foldedName = foldText(entry.name);
           const foldedPath = foldText(entryRelative);
@@ -174,7 +216,7 @@ export async function searchDiskFiles(requestedPath: unknown, query: string, sig
             });
           }
         }
-      });
+      }
     }
     if (pending.length) pending = next;
   }
