@@ -262,6 +262,7 @@ const sourceSearchReset = () => ({
   queueUuids: null,
   pendingId: null,
   downloadedPath: null,
+  nzbId: null,
   workerExits: 0,
 });
 
