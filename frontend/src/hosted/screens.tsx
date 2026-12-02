@@ -522,8 +522,8 @@ function ChooseServer({ bridge }: { bridge: AurralDesktop }) {
           onSetupLocal={onThisComputer ? undefined : (session) => void runHere(session)}
           onSignedOut={(message) => {
             setSavedSession(null);
-            if (message) setError(message);
             back();
+            if (message) setError(message);
           }}
         />
       );
