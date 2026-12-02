@@ -70,3 +70,72 @@
   min-width: 0;
   padding: 0.75rem 1rem 0.75rem 0.25rem;
 }
+
+.downloads-slskd-prompt-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem;
+}
+
+.downloads-slskd-status {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4375rem;
+  font-size: var(--aurral-font-sm);
+  font-weight: 500;
+  color: var(--aurral-text);
+}
+
+.downloads-slskd-status--muted {
+  color: var(--aurral-text-muted);
+}
+
+.downloads-slskd-status--warning {
+  color: var(--aurral-warning);
+}
+
+.downloads-slskd-status--error {
+  color: var(--aurral-danger);
+}
+
+.downloads-slskd-dot {
+  width: 0.4375rem;
+  height: 0.4375rem;
+  flex-shrink: 0;
+  border-radius: var(--aurral-radius-round);
+  background: var(--aurral-success);
+}
+
+.downloads-slskd-dot--muted {
+  background: var(--aurral-text-subtle);
+}
+
+.downloads-slskd-dot--warning {
+  background: var(--aurral-warning);
+}
+
+.downloads-slskd-dot--error {
+  background: var(--aurral-danger);
+}
+
+.downloads-slskd-mono {
+  font-family: var(--font-mono);
+  font-size: var(--aurral-font-sm);
+  color: var(--aurral-text);
+}
+
+.downloads-slskd-switch {
+  align-self: flex-start;
+  padding: 0;
+  color: var(--aurral-text-subtle);
+  font-size: var(--aurral-font-sm);
+  text-decoration: underline;
+  text-underline-offset: 0.1875rem;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .downloads-slskd-switch:hover {
+    color: var(--aurral-text);
+  }
+}

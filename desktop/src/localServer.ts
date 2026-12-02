@@ -98,6 +98,7 @@ export function createLocalServer(options: Options) {
           ...process.env,
           PATH: pathEnv,
           PORT: String(options.port),
+          AURRAL_DESKTOP: "1",
           AURRAL_HOST: shareOnNetwork ? "0.0.0.0" : "127.0.0.1",
           AURRAL_DATA_DIR: options.dataDir,
           ELECTRON_RUN_AS_NODE: "1",

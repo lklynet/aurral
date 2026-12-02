@@ -129,6 +129,9 @@ export async function forwardWorkerBroadcast(message: WorkerMessage) {
   if (message.channel === "library" && message.data?.type === "library_scan_completed") {
     const { invalidateLibraryQueryCache } = await import("./libraryQueryService.ts");
     invalidateLibraryQueryCache({ persistedGenres: false });
+    void import("./managedSlskd.ts")
+      .then(({ scheduleManagedSlskdShareRescan }) => scheduleManagedSlskdShareRescan())
+      .catch(() => undefined);
   }
   websocketService.broadcast(message.channel, message.data, { userId });
 }
@@ -204,6 +207,12 @@ export function startBackgroundWorkers({ logger = console }: { logger?: RuntimeL
               asAppError(error)?.message || error,
             );
           });
+        return;
+      }
+      if (message?.type === "rescan-managed-slskd-shares") {
+        void import("./managedSlskd.ts")
+          .then(({ scheduleManagedSlskdShareRescan }) => scheduleManagedSlskdShareRescan())
+          .catch(() => undefined);
         return;
       }
       if (message?.type === "cache-invalidate" && message.cache === "playlists") {

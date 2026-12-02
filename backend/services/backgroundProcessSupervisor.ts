@@ -29,6 +29,7 @@ export type WorkerMessage =
   | { type: "log"; entry: LogEntry }
   | { type: "cache-invalidate"; cache: "playlists" | "news" }
   | { type: "sync-share-listener" }
+  | { type: "rescan-managed-slskd-shares" }
   | {
       type: "websocket-broadcast";
       channel: string;

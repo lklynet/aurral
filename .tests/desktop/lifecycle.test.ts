@@ -59,9 +59,11 @@ test("removeLocalServerData removes only server state inside userData/server and
   const musicDir = makeTempDir();
   const musicFile = path.join(musicDir, "track.flac");
   fs.mkdirSync(path.join(serverDir, "logs"), { recursive: true });
+  fs.mkdirSync(path.join(serverDir, "slskd"), { recursive: true });
   fs.writeFileSync(path.join(serverDir, "aurral.db"), "db");
   fs.writeFileSync(path.join(serverDir, "aurral.db-wal"), "wal");
   fs.writeFileSync(path.join(serverDir, "logs", "server.log"), "log");
+  fs.writeFileSync(path.join(serverDir, "slskd", "slskd"), "bin");
   fs.writeFileSync(keepFile, "{}");
   fs.writeFileSync(musicFile, "audio");
 

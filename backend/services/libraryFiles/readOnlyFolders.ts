@@ -91,6 +91,9 @@ async function applyFolderChange(folders: string[]) {
   scheduleLibraryScan({ includeReadOnly: true });
   const { refreshLibraryFileWatcher } = await import("../libraryFileWatcher.ts");
   await refreshLibraryFileWatcher();
+  void import("../managedSlskd.ts")
+    .then(({ syncManagedSlskd }) => syncManagedSlskd())
+    .catch(() => undefined);
 }
 
 export async function addReadOnlyFolder(requested: unknown) {

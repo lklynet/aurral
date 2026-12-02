@@ -22,6 +22,7 @@ import { QualityGroup, QualityProfileDetail } from "./downloads/QualityProfileDe
 import { PathMappingDetail, PathMappingsTable, resolveMappingItem } from "./downloads/PathMappings";
 import { pluginStatus, usePlugins } from "./PluginsSection";
 import { DownloadSourceList, type DownloadSourceRow } from "./downloads/DownloadSources";
+import { ManagedSlskdPrompt, SlskdDetail, useManagedSlskd } from "./downloads/SlskdDetail";
 
 const SOURCE_IDS: Partial<Record<string, string>> = { nzbget: "usenet", sabnzbd: "usenet" };
 const sourceId = (row: DownloadSourceRow) =>
@@ -71,10 +72,23 @@ export function DownloadsSection() {
   );
   const activeClient = clients.find((definition) => definition.key === item);
   const mapping = resolveMappingItem(settings, item);
+  const managedSlskd = useManagedSlskd().data;
+  const slskdEnabled = enabledClients.some((definition) => definition.key === "slskd");
+  const onlyYtdlp = sources.length === 1 && sources[0]?.id === "ytdlp";
 
+  if (activeClient?.key === "slskd") {
+    return <SlskdDetail key={activeClient.key} definition={activeClient} />;
+  }
   if (activeClient)
     return <DownloadClientDetail key={activeClient.key} definition={activeClient} />;
-  if (item === "add-client") return <AddDownloadClient available={availableClients} />;
+  if (item === "add-client") {
+    return (
+      <AddDownloadClient
+        available={availableClients}
+        managedSlskdAvailable={managedSlskd?.supported === true}
+      />
+    );
+  }
   if (item === "prowlarr") return <ProwlarrDetail />;
   if (item === "quality") return <QualityProfileDetail />;
   if (mapping) return <PathMappingDetail key={item} index={mapping.index} />;
@@ -109,6 +123,7 @@ export function DownloadsSection() {
         )}
         <DownloadSourceList rows={sources} />
       </SettingsGroup>
+      <ManagedSlskdPrompt onlyYtdlp={onlyYtdlp} slskdEnabled={slskdEnabled} />
       <SettingsGroup title="Indexers">
         <SettingsServiceRow
           to="downloads/prowlarr"
