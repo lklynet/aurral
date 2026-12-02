@@ -257,11 +257,34 @@ export const deemixSource = {
       return searchTracks(track, denied);
     },
     async manualSearch(track) {
-      const query = [trackSearchArtist(track), track.trackName, track.albumName]
+      const primaryQuery = [trackSearchArtist(track), track.trackName, track.albumName]
         .filter(Boolean)
         .join(" ");
-      const found = await deemix().search(query, { limit: MANUAL_RESULTS });
-      return found.filter((result) => result.readable).map(toResult);
+      const queries = [
+        ...new Set([primaryQuery, ...buildDeemixSearchQueries(track)].filter(Boolean)),
+      ];
+      const found: DeemixTrack[] = [];
+      const seen = new Set<string>();
+      let lastError = "";
+      for (const query of queries) {
+        try {
+          const results = await deemix().search(query, { limit: MANUAL_RESULTS });
+          mergeSearchResults(
+            found,
+            seen,
+            results.filter((result) => result.readable),
+            (result) => result.id,
+          );
+          if (hasUsableSearchCandidates({ source: "deemix", results: found, request: track })) {
+            break;
+          }
+        } catch (error) {
+          lastError = safeLogDiagnostic(error);
+          logger.warn("deemix", "deemix search failed", { query, error: lastError });
+        }
+      }
+      if (lastError && found.length === 0) throw new DownloadSourceError(lastError);
+      return found.map(toResult);
     },
     async download({ result }) {
       const parsed = v.safeParse(queuedTrack, result);

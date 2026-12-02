@@ -254,3 +254,17 @@ test("a compilation track searches with its own artist, never Various Artists", 
   ] as const)
     assert.equal(buildDeemixSearchQueries({ ...track, artistAliases: [...aliases] })[0], deezer);
 });
+
+test("deemix search queries fall back to artist aliases and title-only for non-Latin artists (#2426)", () => {
+  const queries = buildDeemixSearchQueries({
+    artistName: "Grazhdanskaya Oborona",
+    artistAliases: ["Гражданская Оборона", "Various Artists"],
+    trackName: "Дембельская",
+  });
+  assert.deepEqual(queries, [
+    'artist:"Grazhdanskaya Oborona" track:"Дембельская"',
+    "Grazhdanskaya Oborona Дембельская",
+    'artist:"Гражданская Оборона" track:"Дембельская"',
+    'track:"Дембельская"',
+  ]);
+});

@@ -1000,13 +1000,38 @@ export async function getAlbumByMbid(
   return releases.length ? { ...album, releases } : album;
 }
 
+function withCachedFallbackReleases(albumMbid: string, album: NormalizedAlbum | null) {
+  if (!album || album.releases.length > 0) return album;
+  const releases = musicbrainzAlbumReleasesCache.get(albumMbid);
+  return releases?.length ? { ...album, releases } : album;
+}
+
 export async function getCachedAlbumByMbid(albumMbid: string) {
   const cached = await readCachedMetadata(
     `${getMetadataBaseUrl()}/v1/album/${albumMbid}:{}`,
     albumSchema,
   );
-  if (cached) return toNormalizedAlbum(cached.value);
-  return musicbrainzAlbumFallbackCache.get(albumMbid) ?? null;
+  const album = cached
+    ? toNormalizedAlbum(cached.value)
+    : (musicbrainzAlbumFallbackCache.get(albumMbid) ?? null);
+  return withCachedFallbackReleases(albumMbid, album);
+}
+
+export function getCachedAlbumByMbidSync(albumMbid: string) {
+  const cacheKey = `${getMetadataBaseUrl()}/v1/album/${albumMbid}:{}`;
+  let entry =
+    (metadataHotCache.get(cacheKey) as
+      | CachedMetadata<v.InferOutput<typeof albumSchema>>
+      | undefined) ?? null;
+  if (!entry) {
+    entry = readStoredMetadata(cacheKey, albumSchema, dbOps.getMetadataResponse(cacheKey));
+    if (entry) metadataHotCache.set(cacheKey, entry);
+  }
+  const album =
+    entry && entry.staleUntil >= Date.now()
+      ? toNormalizedAlbum(entry.value)
+      : (musicbrainzAlbumFallbackCache.get(albumMbid) ?? null);
+  return withCachedFallbackReleases(albumMbid, album);
 }
 
 export async function getGenreBySlug(slug: string, { signal }: MetadataRequestOptions = {}) {
