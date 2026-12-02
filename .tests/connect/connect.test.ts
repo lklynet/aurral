@@ -5,7 +5,18 @@ import * as v from "valibot";
 import { afterAll, afterEach, beforeAll, beforeEach, test, vi } from "vite-plus/test";
 import { WebSocket } from "ws";
 import { generateEd25519KeyPair, signConnectToken } from "../../lib/connectTokens.ts";
-import { TUNNEL_CLOSE_REPLACED } from "../../lib/connectTunnel.ts";
+import {
+  FRAME_REQ_HEAD,
+  FRAME_RES_DATA,
+  FRAME_RES_END,
+  FRAME_RES_HEAD,
+  FRAME_STREAM_PAUSE,
+  FRAME_STREAM_RESUME,
+  TUNNEL_CLOSE_REPLACED,
+  decodeFrame,
+  encodeFrame,
+  encodeJsonFrame,
+} from "../../lib/connectTunnel.ts";
 import { createRelayServer } from "../../relay/src/relay.ts";
 import {
   applyIsolatedBackendEnv,
@@ -514,5 +525,223 @@ test("duplicate tunnel connection replaces the previous instance with close code
   } finally {
     first.close();
     second.close();
+  }
+});
+
+test("relay shapes per-tunnel bandwidth via pause/resume without dropping bytes and allows disabling shaping", async () => {
+  let clockMs = Date.now();
+  const shapedRelay = createRelayServer({
+    connectDomain: "aurral.dev",
+    appOrigin: "https://music.aurral.org",
+    hubOrigin: SHARE_ORIGIN,
+    publicKeys: [keyPair.publicJwk],
+    maxBufferedBytes: 1_024,
+    maxBytesPerSecondPerTunnel: 100_000,
+    burstBytesPerTunnel: 1_000,
+    now: () => clockMs,
+  });
+  const zeroBurstRelay = createRelayServer({
+    connectDomain: "aurral.dev",
+    appOrigin: "https://music.aurral.org",
+    hubOrigin: SHARE_ORIGIN,
+    publicKeys: [keyPair.publicJwk],
+    maxBytesPerSecondPerTunnel: 100_000,
+    burstBytesPerTunnel: 0,
+  });
+  const unshapedRelay = createRelayServer({
+    connectDomain: "aurral.dev",
+    appOrigin: "https://music.aurral.org",
+    hubOrigin: SHARE_ORIGIN,
+    publicKeys: [keyPair.publicJwk],
+    maxBytesPerSecondPerTunnel: 0,
+  });
+
+  const shapedPort = await shapedRelay.listen(0, "127.0.0.1");
+  const zeroBurstPort = await zeroBurstRelay.listen(0, "127.0.0.1");
+  const unshapedPort = await unshapedRelay.listen(0, "127.0.0.1");
+
+  const connectMockTunnel = async (port: number, slug: string) => {
+    const ticket = await signTicket(slug);
+    const ws = new WebSocket(`ws://127.0.0.1:${port}/tunnel`, {
+      headers: { authorization: `Bearer ${ticket}` },
+    });
+    await new Promise<void>((resolve, reject) => {
+      ws.once("open", () => resolve());
+      ws.once("error", reject);
+    });
+    return ws;
+  };
+
+  const shapedWs = await connectMockTunnel(shapedPort, "shaped-box");
+  const zeroBurstWs = await connectMockTunnel(zeroBurstPort, "zero-burst-box");
+  const unshapedWs = await connectMockTunnel(unshapedPort, "unshaped-box");
+
+  try {
+    const pauses: number[] = [];
+    const resumes: number[] = [];
+    let waitForReq: ((id: number) => void) | null = null;
+    let waitForPauseCount = 0;
+    let waitForPauses: (() => void) | null = null;
+    let waitForResumeCount = 0;
+    let waitForResumes: (() => void) | null = null;
+
+    shapedWs.on("message", (raw, isBinary) => {
+      if (!isBinary) return;
+      const buf = Buffer.isBuffer(raw) ? raw : Buffer.from(raw as ArrayBuffer);
+      const frame = decodeFrame(new Uint8Array(buf.buffer, buf.byteOffset, buf.byteLength));
+      if (!frame) return;
+      if (frame.type === FRAME_REQ_HEAD) {
+        waitForReq?.(frame.streamId);
+        waitForReq = null;
+      } else if (frame.type === FRAME_STREAM_PAUSE) {
+        pauses.push(frame.streamId);
+        if (waitForPauses && pauses.length >= waitForPauseCount) {
+          const resolve = waitForPauses;
+          waitForPauses = null;
+          resolve();
+        }
+      } else if (frame.type === FRAME_STREAM_RESUME) {
+        resumes.push(frame.streamId);
+        if (waitForResumes && resumes.length >= waitForResumeCount) {
+          const resolve = waitForResumes;
+          waitForResumes = null;
+          resolve();
+        }
+      }
+    });
+
+    const nextReqId = () =>
+      new Promise<number>((resolve) => {
+        waitForReq = resolve;
+      });
+
+    const smallReqIdPromise = nextReqId();
+    const smallResPromise = rawHttp(shapedPort, {
+      path: "/api/small",
+      host: "shaped-box.aurral.dev",
+    });
+    const smallId = await smallReqIdPromise;
+    shapedWs.send(encodeJsonFrame(FRAME_RES_HEAD, smallId, { status: 200, headers: [] }));
+    shapedWs.send(encodeFrame(FRAME_RES_DATA, smallId, new Uint8Array(512).fill(65)));
+    shapedWs.send(encodeFrame(FRAME_RES_END, smallId));
+    const smallRes = await smallResPromise;
+    assert.equal(smallRes.status, 200);
+    assert.equal(smallRes.body.length, 512);
+    assert.equal(pauses.length, 0);
+
+    const streamAIdPromise = nextReqId();
+    const resAPromise = rawHttp(shapedPort, {
+      path: "/api/stream-a",
+      host: "shaped-box.aurral.dev",
+    });
+    const streamAId = await streamAIdPromise;
+
+    const streamBIdPromise = nextReqId();
+    const resBPromise = rawHttp(shapedPort, {
+      path: "/api/stream-b",
+      host: "shaped-box.aurral.dev",
+    });
+    const streamBId = await streamBIdPromise;
+
+    let streamBSettled = false;
+    void resBPromise.then(() => {
+      streamBSettled = true;
+    });
+
+    const bothPaused = new Promise<void>((resolve) => {
+      waitForPauseCount = 2;
+      waitForPauses = resolve;
+    });
+    const streamAResumed = new Promise<void>((resolve) => {
+      waitForResumeCount = 1;
+      waitForResumes = resolve;
+    });
+
+    shapedWs.send(encodeJsonFrame(FRAME_RES_HEAD, streamAId, { status: 200, headers: [] }));
+    shapedWs.send(encodeJsonFrame(FRAME_RES_HEAD, streamBId, { status: 200, headers: [] }));
+    shapedWs.send(encodeFrame(FRAME_RES_DATA, streamAId, new Uint8Array(2048).fill(66)));
+    shapedWs.send(encodeFrame(FRAME_RES_DATA, streamBId, new Uint8Array(512).fill(67)));
+    shapedWs.send(encodeFrame(FRAME_RES_END, streamBId));
+
+    await bothPaused;
+    assert.equal(streamBSettled, false);
+    assert.deepEqual(
+      pauses.sort((a, b) => a - b),
+      [streamAId, streamBId].sort((a, b) => a - b),
+    );
+
+    for (let i = 0; i < 6; i += 1) {
+      shapedWs.send(encodeFrame(FRAME_RES_DATA, streamAId, new Uint8Array(1024).fill(66)));
+    }
+
+    const advanceInterval = setInterval(() => {
+      clockMs += 50;
+    }, 10);
+    let resA: Awaited<typeof resAPromise>;
+    let resB: Awaited<typeof resBPromise>;
+    try {
+      [, resB] = await Promise.all([streamAResumed, resBPromise]);
+      assert.deepEqual(resumes, [streamAId]);
+
+      shapedWs.send(encodeFrame(FRAME_RES_DATA, streamAId, new Uint8Array(256).fill(68)));
+      shapedWs.send(encodeFrame(FRAME_RES_END, streamAId));
+
+      resA = await resAPromise;
+    } finally {
+      clearInterval(advanceInterval);
+    }
+
+    assert.equal(resA.body, "B".repeat(2048 + 6144) + "D".repeat(256));
+    assert.equal(resB.body, "C".repeat(512));
+
+    const zeroBurstReqId = new Promise<number>((resolve) => {
+      zeroBurstWs.on("message", (raw, isBinary) => {
+        if (!isBinary) return;
+        const buf = Buffer.isBuffer(raw) ? raw : Buffer.from(raw as ArrayBuffer);
+        const frame = decodeFrame(new Uint8Array(buf.buffer, buf.byteOffset, buf.byteLength));
+        if (!frame) return;
+        if (frame.type === FRAME_REQ_HEAD) resolve(frame.streamId);
+      });
+    });
+    const zeroBurstResPromise = rawHttp(zeroBurstPort, {
+      path: "/api/zero-burst",
+      host: "zero-burst-box.aurral.dev",
+    });
+    const zeroId = await zeroBurstReqId;
+    zeroBurstWs.send(encodeJsonFrame(FRAME_RES_HEAD, zeroId, { status: 200, headers: [] }));
+    zeroBurstWs.send(encodeFrame(FRAME_RES_DATA, zeroId, new Uint8Array(1024).fill(90)));
+    zeroBurstWs.send(encodeFrame(FRAME_RES_END, zeroId));
+    const zeroBurstRes = await zeroBurstResPromise;
+    assert.equal(zeroBurstRes.body.length, 1024);
+
+    const unshapedPauses: number[] = [];
+    const unshapedReqId = new Promise<number>((resolve) => {
+      unshapedWs.on("message", (raw, isBinary) => {
+        if (!isBinary) return;
+        const buf = Buffer.isBuffer(raw) ? raw : Buffer.from(raw as ArrayBuffer);
+        const frame = decodeFrame(new Uint8Array(buf.buffer, buf.byteOffset, buf.byteLength));
+        if (!frame) return;
+        if (frame.type === FRAME_REQ_HEAD) resolve(frame.streamId);
+        if (frame.type === FRAME_STREAM_PAUSE) unshapedPauses.push(frame.streamId);
+      });
+    });
+    const unshapedResPromise = rawHttp(unshapedPort, {
+      path: "/api/unshaped",
+      host: "unshaped-box.aurral.dev",
+    });
+    const unshapedId = await unshapedReqId;
+    unshapedWs.send(encodeJsonFrame(FRAME_RES_HEAD, unshapedId, { status: 200, headers: [] }));
+    unshapedWs.send(encodeFrame(FRAME_RES_DATA, unshapedId, new Uint8Array(4096).fill(68)));
+    unshapedWs.send(encodeFrame(FRAME_RES_END, unshapedId));
+    const unshapedRes = await unshapedResPromise;
+    assert.equal(unshapedRes.body.length, 4096);
+    assert.deepEqual(unshapedPauses, []);
+  } finally {
+    shapedWs.close();
+    zeroBurstWs.close();
+    unshapedWs.close();
+    await shapedRelay.close();
+    await zeroBurstRelay.close();
+    await unshapedRelay.close();
   }
 });
