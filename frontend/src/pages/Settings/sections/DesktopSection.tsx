@@ -18,6 +18,7 @@ import { useToast } from "../../../contexts/ToastContext";
 import { useDesktopUpdate } from "../../../hooks/useDesktopUpdate.ts";
 import { connectStatusQueryOptions } from "../../../queryOptions.ts";
 import { connectClient } from "../../../utils/api/clients/connect.ts";
+import { libraryFilesClient } from "../../../utils/api/clients/libraryFiles.ts";
 import { settingsClient } from "../../../utils/api/clients/settings.ts";
 import { desktop, onThisComputer, openThisComputer } from "../../../utils/desktop.ts";
 import { forgetActiveServer, forgetServer } from "../../../utils/server.ts";
@@ -73,10 +74,14 @@ function ServerOnThisComputer({
   const removeLocalServer = async () => {
     setRemoving(true);
     try {
-      const serverSettings = await parseResponse(settingsClient.$get()).catch(() => null);
-      const preservePaths = serverSettings?.downloadFolderPath
-        ? [serverSettings.downloadFolderPath]
-        : [];
+      const [serverSettings, readOnlyFolders] = await Promise.all([
+        parseResponse(settingsClient.$get()),
+        parseResponse(libraryFilesClient.files["read-only-folders"].$get()),
+      ]);
+      const preservePaths = [
+        ...(serverSettings.downloadFolderPath ? [serverSettings.downloadFolderPath] : []),
+        ...readOnlyFolders.folders.map((folder) => folder.path),
+      ];
       if (connect?.enabled) {
         await parseResponse(connectClient.disable.$post()).catch(() => null);
       }
