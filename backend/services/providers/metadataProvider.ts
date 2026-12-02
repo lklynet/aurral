@@ -127,6 +127,13 @@ const musicbrainzReleaseSchema = v.looseObject({
   status: v.nullish(v.string()),
   date: v.optional(v.string()),
   country: v.nullish(v.string()),
+  "release-group": v.optional(
+    v.looseObject({
+      id: v.optional(v.string()),
+      title: v.optional(v.string()),
+      "first-release-date": v.optional(v.string()),
+    }),
+  ),
   "label-info": v.optional(
     v.array(v.looseObject({ label: v.nullish(v.looseObject({ name: v.optional(v.string()) })) })),
   ),
@@ -228,6 +235,32 @@ const musicbrainzAlbumSearchCache = createCache<v.InferOutput<typeof releaseGrou
   MUSICBRAINZ_FALLBACK_CACHE_TTL_SECONDS,
   500,
 );
+export type RecordingReleasePlacement = {
+  releaseMbid: string;
+  releaseGroupMbid: string;
+  releaseTitle: string | null;
+  releaseGroupTitle: string | null;
+  status: string | null;
+  releaseDate: string | null;
+  firstReleaseDate: string | null;
+  tracks: { id: string; trackNumber: number | null; discNumber: number }[];
+};
+export type RecordingReleaseLookup = {
+  placements: RecordingReleasePlacement[];
+  complete: boolean;
+};
+const musicbrainzRecordingReleasesCache = createCache<RecordingReleaseLookup | null>(
+  MUSICBRAINZ_FALLBACK_CACHE_TTL_SECONDS,
+  500,
+);
+const musicbrainzTrackReleaseCache = createCache<{
+  releaseMbid: string;
+  releaseGroupMbid: string | null;
+} | null>(MUSICBRAINZ_FALLBACK_CACHE_TTL_SECONDS, 500);
+const musicbrainzReleaseDetailCache = createCache<{
+  releaseGroupMbid: string | null;
+  release: NormalizedRelease;
+} | null>(MUSICBRAINZ_FALLBACK_CACHE_TTL_SECONDS, 500);
 const providerInflightRequests: InflightRequests = new Map();
 const METADATA_MAX_RETRIES = 1;
 const metadataPause = createOutagePause("AurralBrainz");
@@ -255,6 +288,9 @@ export function clearMetadataProviderCaches() {
   musicbrainzFallbackErrors.flushAll();
   musicbrainzAlbumReleasesCache.flushAll();
   musicbrainzAlbumSearchCache.flushAll();
+  musicbrainzRecordingReleasesCache.flushAll();
+  musicbrainzTrackReleaseCache.flushAll();
+  musicbrainzReleaseDetailCache.flushAll();
   providerInflightRequests.clear();
 }
 
@@ -1031,6 +1067,178 @@ export async function lookupIds(keys: string[], { signal }: MetadataRequestOptio
     }
   }
   return found;
+}
+
+const MUSICBRAINZ_RELEASE_BROWSE_LIMIT = 100;
+
+const musicbrainzRecordingReleaseBrowseSchema = v.looseObject({
+  "release-count": v.optional(v.number()),
+  releases: v.optional(v.array(musicbrainzReleaseSchema)),
+});
+
+export async function getRecordingReleases(
+  recordingMbid: string,
+  { signal }: MetadataRequestOptions = {},
+): Promise<RecordingReleaseLookup | null> {
+  const id = String(recordingMbid || "")
+    .trim()
+    .toLowerCase();
+  if (!id) return null;
+  const cached = musicbrainzRecordingReleasesCache.get(id);
+  if (cached !== undefined) return cached;
+  try {
+    const result = await runSharedInflight(
+      providerInflightRequests,
+      `musicbrainz:recording-releases:${id}`,
+      async (sharedSignal: AbortSignal) => {
+        const raw = await musicbrainzGet(
+          musicbrainzRecordingReleaseBrowseSchema,
+          "/release",
+          {
+            recording: id,
+            inc: "release-groups+recordings",
+            limit: MUSICBRAINZ_RELEASE_BROWSE_LIMIT,
+          },
+          { signal: sharedSignal },
+        );
+        const rawReleases = raw.releases ?? [];
+        const releaseCount = typeof raw["release-count"] === "number" ? raw["release-count"] : null;
+        const complete = releaseCount !== null && rawReleases.length >= releaseCount;
+        const placements = rawReleases.flatMap((release): RecordingReleasePlacement[] => {
+          const releaseGroupMbid = String(release["release-group"]?.id || "").trim();
+          if (!release.id || !releaseGroupMbid) return [];
+          const tracks = (release.media ?? []).flatMap((medium) => {
+            const discNumber = Number(medium.position) || 1;
+            return (medium.tracks ?? [])
+              .filter(
+                (track) =>
+                  String(track.recording?.id || "")
+                    .trim()
+                    .toLowerCase() === id,
+              )
+              .map((track) => ({
+                id: String(track.id || "").trim(),
+                trackNumber: Number(track.position) || null,
+                discNumber,
+              }));
+          });
+          return [
+            {
+              releaseMbid: release.id,
+              releaseGroupMbid,
+              releaseTitle: String(release.title || "").trim() || null,
+              releaseGroupTitle: String(release["release-group"]?.title || "").trim() || null,
+              status: release.status ?? null,
+              releaseDate: String(release.date || "").trim() || null,
+              firstReleaseDate:
+                String(release["release-group"]?.["first-release-date"] || "").trim() || null,
+              tracks,
+            },
+          ];
+        });
+        return { placements, complete };
+      },
+      { signal },
+    );
+    musicbrainzRecordingReleasesCache.set(id, result);
+    return result;
+  } catch (error) {
+    signal?.throwIfAborted();
+    if (asAppError(error)?.response?.status === 404) {
+      musicbrainzRecordingReleasesCache.set(id, null, METADATA_NOT_FOUND_CACHE_TTL_SECONDS);
+      return null;
+    }
+    throw error;
+  }
+}
+
+export async function getReleaseByTrackMbid(
+  releaseTrackMbid: string,
+  { signal }: MetadataRequestOptions = {},
+): Promise<{ releaseMbid: string; releaseGroupMbid: string | null } | null> {
+  const id = String(releaseTrackMbid || "")
+    .trim()
+    .toLowerCase();
+  if (!id) return null;
+  const cached = musicbrainzTrackReleaseCache.get(id);
+  if (cached !== undefined) return cached;
+  try {
+    const resolved = await runSharedInflight(
+      providerInflightRequests,
+      `musicbrainz:release-by-track:${id}`,
+      async (sharedSignal: AbortSignal) => {
+        const raw = await musicbrainzGet(
+          musicbrainzRecordingReleaseBrowseSchema,
+          "/release",
+          { track: id, inc: "release-groups" },
+          { signal: sharedSignal },
+        );
+        const releases = (raw.releases ?? []).filter((release) => Boolean(release.id));
+        const groups = new Set(
+          releases
+            .map((release) => String(release["release-group"]?.id || "").trim())
+            .filter(Boolean),
+        );
+        if (releases.length === 0 || groups.size > 1) return null;
+        const [first] = releases;
+        if (!first) return null;
+        return {
+          releaseMbid: first.id,
+          releaseGroupMbid: String(first["release-group"]?.id || "").trim() || null,
+        };
+      },
+      { signal },
+    );
+    musicbrainzTrackReleaseCache.set(id, resolved);
+    return resolved;
+  } catch (error) {
+    signal?.throwIfAborted();
+    if (asAppError(error)?.response?.status === 404) {
+      musicbrainzTrackReleaseCache.set(id, null, METADATA_NOT_FOUND_CACHE_TTL_SECONDS);
+      return null;
+    }
+    throw error;
+  }
+}
+
+export async function getReleaseByMbid(
+  releaseMbid: string,
+  { signal }: MetadataRequestOptions = {},
+): Promise<{ releaseGroupMbid: string | null; release: NormalizedRelease } | null> {
+  const id = String(releaseMbid || "")
+    .trim()
+    .toLowerCase();
+  if (!UUID_REGEX.test(id)) return null;
+  const cached = musicbrainzReleaseDetailCache.get(id);
+  if (cached !== undefined) return cached;
+  try {
+    const resolved = await runSharedInflight(
+      providerInflightRequests,
+      `musicbrainz:release-detail:${id}`,
+      async (sharedSignal: AbortSignal) => {
+        const raw = await musicbrainzGet(
+          musicbrainzReleaseSchema,
+          `/release/${id}`,
+          { inc: "recordings+artist-credits+labels+release-groups" },
+          { signal: sharedSignal },
+        );
+        return {
+          releaseGroupMbid: String(raw["release-group"]?.id || "").trim() || null,
+          release: toNormalizedMusicbrainzRelease(raw),
+        };
+      },
+      { signal },
+    );
+    musicbrainzReleaseDetailCache.set(id, resolved);
+    return resolved;
+  } catch (error) {
+    signal?.throwIfAborted();
+    if (asAppError(error)?.response?.status === 404) {
+      musicbrainzReleaseDetailCache.set(id, null, METADATA_NOT_FOUND_CACHE_TTL_SECONDS);
+      return null;
+    }
+    throw error;
+  }
 }
 
 export async function getAlbumTracksByAlbumMbid(

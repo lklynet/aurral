@@ -16,7 +16,12 @@ import {
 } from "../libraryReadModel.ts";
 import { getLibraryForArtistReferences, getLibraryTrackTitle } from "../libraryQueryService.ts";
 import { findLibraryCopies, year } from "../libraryTrackLookup.ts";
-import { getIndexedLibraryFile, getLibraryMediaFile } from "../libraryMediaStore.ts";
+import {
+  getIndexedLibraryFile,
+  getLibraryMediaFile,
+  isSameLibraryName,
+} from "../libraryMediaStore.ts";
+import { parseFile } from "../musicMetadata.ts";
 import type { LibraryMediaFilesRow } from "../../db/rows.ts";
 import { classifyLibraryFileQuality } from "../qualityProfile.ts";
 import { removeSidecars } from "../libraryFiles/fileTransfer.ts";
@@ -26,8 +31,12 @@ import {
   scheduleLibraryScan as scheduleLibraryScanJob,
 } from "../libraryScanWorker.ts";
 import {
+  buildTrackFileName,
   commitDownloadedFile,
   joinUnderRoot,
+  MAX_PATH_COMPONENT_BYTES,
+  MAX_SANITIZED_PART_BYTES,
+  MAX_TRACK_FILENAME_BYTES,
   normalizePositiveInteger,
   sanitizePathPart,
 } from "../downloadUtils.ts";
@@ -177,6 +186,99 @@ function isTrackFileBaseName(
   );
 }
 
+const TRUNCATED_HASH_MARKER = /~[0-9a-f]{6}$/;
+
+const couldHaveBeenTruncated = (value: string, limit: number) => {
+  if (TRUNCATED_HASH_MARKER.test(value)) return true;
+  const bytes = Buffer.byteLength(value, "utf8");
+  return bytes >= limit - 3 && bytes <= limit;
+};
+
+const legacySanitizedPart = (value: unknown, fallback: string) =>
+  String(value || "")
+    .replace(/[<>:"/\\|?*]/g, "_")
+    .replace(/^[\s.]+|[\s.]+$/g, "") || fallback;
+
+async function truncatedFileMatchesTrack(
+  filePath: string,
+  track: DownloadTrackInput,
+  {
+    titleTruncated,
+    artistTruncated,
+    albumTruncated,
+    requireRecordingMbid = false,
+  }: {
+    titleTruncated: boolean;
+    artistTruncated: boolean;
+    albumTruncated: boolean;
+    requireRecordingMbid?: boolean;
+  },
+) {
+  try {
+    const { common } = await parseFile(filePath, { skipCovers: true, duration: false });
+    const fileRecordingMbid = String(common.mbRecordingId || "")
+      .trim()
+      .toLowerCase();
+    const wantedRecordingMbids = new Set(
+      [
+        track?.trackMbid,
+        ...(Array.isArray(track?.recordingMbidAliases) ? track.recordingMbidAliases : []),
+      ]
+        .map((id) =>
+          String(id || "")
+            .trim()
+            .toLowerCase(),
+        )
+        .filter(Boolean),
+    );
+    const recordingMatches = Boolean(
+      fileRecordingMbid && wantedRecordingMbids.has(fileRecordingMbid),
+    );
+    if (requireRecordingMbid && !recordingMatches) return false;
+    if (fileRecordingMbid && wantedRecordingMbids.size > 0 && !recordingMatches) return false;
+    const fileTitle = String(common.title || "").trim();
+    const wantedTitle = String(track?.trackName || "").trim();
+    if (!recordingMatches) {
+      if (titleTruncated) {
+        if (!fileTitle || !wantedTitle || !isSameLibraryName(fileTitle, wantedTitle)) return false;
+      } else if (fileTitle && wantedTitle && !isSameLibraryName(fileTitle, wantedTitle)) {
+        return false;
+      }
+    }
+    const fileArtist = String(common.albumArtist || common.artist || "").trim();
+    const wantedArtist = String(track?.artistName || "").trim();
+    if (artistTruncated) {
+      if (!fileArtist || !wantedArtist || !isSameLibraryName(fileArtist, wantedArtist)) {
+        return false;
+      }
+    } else if (fileArtist && wantedArtist && !isSameLibraryName(fileArtist, wantedArtist)) {
+      return false;
+    }
+    const fileAlbum = String(common.album || "").trim();
+    const wantedAlbum = String(track?.albumName || "").trim();
+    const fileAlbumMbid = String(common.mbReleaseGroupId || "")
+      .trim()
+      .toLowerCase();
+    const wantedAlbumMbid = String(track?.albumMbid || "")
+      .trim()
+      .toLowerCase();
+    const albumMbidMatches = Boolean(
+      fileAlbumMbid && wantedAlbumMbid && fileAlbumMbid === wantedAlbumMbid,
+    );
+    if (fileAlbumMbid && wantedAlbumMbid && !albumMbidMatches) return false;
+    if (!albumMbidMatches) {
+      if (albumTruncated) {
+        if (!fileAlbum || !wantedAlbum || !isSameLibraryName(fileAlbum, wantedAlbum)) return false;
+      } else if (fileAlbum && wantedAlbum && !isSameLibraryName(fileAlbum, wantedAlbum)) {
+        return false;
+      }
+    }
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 async function findLocalExistingSource(
   track: DownloadTrackInput,
   options: SourceOptions = {},
@@ -189,39 +291,122 @@ async function findLocalExistingSource(
 
   const artistDir = sanitizePathPart(track?.artistName, "Unknown Artist");
   const albumDir = sanitizePathPart(track?.albumName, "Unknown Album");
-  const expectedBaseName = sanitizePathPart(track?.trackName, "Unknown Track");
+  const legacyArtistDir = legacySanitizedPart(track?.artistName, "Unknown Artist");
+  const legacyAlbumDir = legacySanitizedPart(track?.albumName, "Unknown Album");
+  const legacyBaseName = legacySanitizedPart(track?.trackName, "Unknown Track");
+  const hasTruncatedArtist = legacyArtistDir !== artistDir;
+  const hasTruncatedAlbum = legacyAlbumDir !== albumDir;
+  const legacyArtistUsable =
+    hasTruncatedArtist && Buffer.byteLength(legacyArtistDir, "utf8") <= MAX_PATH_COMPONENT_BYTES;
+  const legacyAlbumUsable =
+    hasTruncatedAlbum && Buffer.byteLength(legacyAlbumDir, "utf8") <= MAX_PATH_COMPONENT_BYTES;
   const trackNumber = normalizePositiveInteger(track?.trackNumber);
   const discNumber = normalizePositiveInteger(track?.discNumber);
 
-  const candidateDirs = [
+  const dirFor = (artist: string, album: string) =>
     ephemeral
-      ? path.resolve(root, AURRAL_FLOWS_DIR, targetPlaylistType, artistDir, albumDir)
-      : path.resolve(root, artistDir, albumDir),
-  ];
+      ? path.resolve(root, AURRAL_FLOWS_DIR, targetPlaylistType, artist, album)
+      : path.resolve(root, artist, album);
+  const seenDirs = new Set<string>();
+  const candidateDirs: { dir: string; artistTruncated: boolean; albumTruncated: boolean }[] = [];
+  const pushDir = (
+    artist: string,
+    album: string,
+    artistTruncated: boolean,
+    albumTruncated: boolean,
+  ) => {
+    const dir = dirFor(artist, album);
+    if (seenDirs.has(dir)) return;
+    seenDirs.add(dir);
+    candidateDirs.push({ dir, artistTruncated, albumTruncated });
+  };
+  pushDir(artistDir, albumDir, hasTruncatedArtist, hasTruncatedAlbum);
+  if (legacyArtistUsable && legacyAlbumUsable) {
+    pushDir(legacyArtistDir, legacyAlbumDir, false, false);
+  }
+  if (legacyArtistUsable) {
+    pushDir(legacyArtistDir, albumDir, false, hasTruncatedAlbum);
+  }
+  if (legacyAlbumUsable) {
+    pushDir(artistDir, legacyAlbumDir, hasTruncatedArtist, false);
+  }
 
-  for (const destinationDir of candidateDirs) {
+  for (const { dir: destinationDir, artistTruncated, albumTruncated } of candidateDirs) {
     if (!isPathInsideRoot(destinationDir, root)) continue;
     try {
       const files = await fs.readdir(destinationDir);
       for (const file of files) {
         const ext = path.extname(file).toLowerCase();
         const baseName = path.basename(file, ext);
-        if (
-          isTrackFileBaseName(baseName, expectedBaseName, trackNumber, discNumber) &&
-          VALID_AUDIO_EXTENSIONS.has(ext)
-        ) {
+        const expectedFileBaseName = path.basename(buildTrackFileName(track, ext), ext);
+        const posMatch = !trackNumber ? /^(?:(\d+)-)?(\d{2,3}) - /.exec(baseName) : null;
+        const fileTrackNumber = posMatch?.[2] ? Number(posMatch[2]) : null;
+        const fileDiscNumber = posMatch?.[1] ? Number(posMatch[1]) : null;
+        const hasRecordingMbid = Boolean(
+          String(track?.trackMbid || "").trim() ||
+          (Array.isArray(track?.recordingMbidAliases) && track.recordingMbidAliases.length > 0),
+        );
+        const requireRecordingMbid = Boolean(
+          !discNumber && fileDiscNumber !== null && fileDiscNumber > 1,
+        );
+        const discMatches = discNumber
+          ? (fileDiscNumber ?? 1) === discNumber
+          : !requireRecordingMbid || hasRecordingMbid;
+        const expectedAtFilePosition =
+          fileTrackNumber && discMatches
+            ? path.basename(
+                buildTrackFileName(
+                  {
+                    ...track,
+                    trackNumber: fileTrackNumber,
+                    discNumber: fileDiscNumber ?? discNumber,
+                  },
+                  ext,
+                ),
+                ext,
+              )
+            : null;
+        const legacyMatch = isTrackFileBaseName(baseName, legacyBaseName, trackNumber, discNumber);
+        const canonicalMatch =
+          baseName === expectedFileBaseName ||
+          (expectedAtFilePosition !== null && baseName === expectedAtFilePosition);
+        if ((canonicalMatch || legacyMatch) && VALID_AUDIO_EXTENSIONS.has(ext)) {
           const filePath = path.join(destinationDir, file);
           const resolvedFilePath = path.resolve(filePath);
           if (!isPathInsideRoot(resolvedFilePath, root)) continue;
           const stat = await fs.stat(resolvedFilePath);
-          if (stat.isFile()) {
-            return {
-              sourceType: "aurral",
-              sourcePath: resolvedFilePath,
-              sourceJob: null,
-              albumName: track?.albumName || null,
-            };
+          if (!stat.isFile() || stat.size === 0) continue;
+          const bareBaseName = baseName.replace(/^(?:\d+-)?\d{2,3} - /, "");
+          const titleAmbiguous =
+            (canonicalMatch && !legacyMatch) ||
+            couldHaveBeenTruncated(bareBaseName, MAX_SANITIZED_PART_BYTES) ||
+            couldHaveBeenTruncated(`${baseName}${ext}`, MAX_TRACK_FILENAME_BYTES);
+          const artistAmbiguous =
+            artistTruncated ||
+            couldHaveBeenTruncated(
+              path.basename(path.dirname(destinationDir)),
+              MAX_SANITIZED_PART_BYTES,
+            );
+          const albumAmbiguous =
+            albumTruncated ||
+            couldHaveBeenTruncated(path.basename(destinationDir), MAX_SANITIZED_PART_BYTES);
+          if (
+            (titleAmbiguous || artistAmbiguous || albumAmbiguous || requireRecordingMbid) &&
+            !(await truncatedFileMatchesTrack(resolvedFilePath, track, {
+              titleTruncated: titleAmbiguous,
+              artistTruncated: artistAmbiguous,
+              albumTruncated: albumAmbiguous,
+              requireRecordingMbid,
+            }))
+          ) {
+            continue;
           }
+          return {
+            sourceType: "aurral",
+            sourcePath: resolvedFilePath,
+            sourceJob: null,
+            albumName: track?.albumName || null,
+          };
         }
       }
     } catch (error) {

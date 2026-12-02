@@ -370,7 +370,13 @@ function resultIdentities(item: SearchItem) {
     ].filter((key) => key !== null);
   }
   if (item.type === "album") {
-    return [item.id ? `id:${item.id}` : `text:${matchText(item.artistName, item.title)}`];
+    return [
+      item.id
+        ? `id:${item.id}`
+        : item.libraryId
+          ? `library:${item.libraryId}`
+          : `text:${matchText(item.artistName, item.title)}`,
+    ];
   }
   if (item.type === "artist") {
     return [item.id ? `id:${item.id}` : `text:${matchText(item.name)}`];
