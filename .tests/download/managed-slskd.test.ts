@@ -43,6 +43,11 @@ for (let i = 0; i < args.length; i += 1) {
 }
 const port = Number(argValue("--http-port") || 0);
 const host = argValue("--http-ip-address") || "127.0.0.1";
+const contentPath = path.join(process.cwd(), "wwwroot");
+if (!fs.existsSync(contentPath) || !fs.statSync(contentPath).isDirectory()) {
+  console.error(\`The ContentPath field specifies a non-existent directory '\${contentPath}'.\`);
+  process.exit(1);
+}
 const apiKey = process.env.SLSKD_API_KEY || "";
 const controlFile = ${JSON.stringify(controlFile)};
 let rescanCount = 0;

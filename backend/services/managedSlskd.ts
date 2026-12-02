@@ -1092,10 +1092,12 @@ async function launchManagedProcess(config: {
   const appDir = slskdAppDir();
   const downloadsDir = slskdDownloadsDir();
   const incompleteDir = slskdIncompleteDir();
+  const wwwrootDir = path.join(path.dirname(binary), "wwwroot");
   await Promise.all([
     fsPromises.mkdir(appDir, { recursive: true }),
     fsPromises.mkdir(downloadsDir, { recursive: true }),
     fsPromises.mkdir(incompleteDir, { recursive: true }),
+    fsPromises.mkdir(wwwrootDir, { recursive: true }),
   ]);
 
   if (stopping) {
