@@ -7,7 +7,6 @@ import { FriendsDialog } from "../../../components/PlayerFriends";
 import { useAuth } from "../../../contexts/AuthContext";
 import { useToast } from "../../../contexts/ToastContext";
 import { queryKeys } from "../../../queryClient.ts";
-import { authClient } from "../../../utils/api/clients/auth.ts";
 import { hubLinkClient } from "../../../utils/api/clients/hubLink.ts";
 import { readApiError } from "../../../utils/api/errors.ts";
 import { isReauthRequiredError, promptReauth } from "../../../utils/reauth.ts";
@@ -126,25 +125,20 @@ export function HubLinkGroup() {
   const [confirmUnlink, setConfirmUnlink] = useState(false);
   const [managingFriends, setManagingFriends] = useState(false);
   const { status, settle, start, queryKey } = useHubLinkStatus();
-  const sessions = useQuery({
-    queryKey: queryKeys.mySessions(user?.id),
-    queryFn: ({ signal }) => parseResponse(authClient.sessions.$get({}, { init: { signal } })),
-    enabled: user?.id != null,
-  });
   const share = useMutation({
     mutationFn: (shared: boolean) =>
       parseResponse(hubLinkClient.sharing.$put({ json: { shared } })),
     onSuccess: (next) => queryClient.setQueryData(queryKey, next),
     onError: (error) => showError(readApiError(error).error || "Couldn't reach aurral.org."),
   });
-  const signInToggle = useMutation({
-    mutationFn: async (allowSignIn: boolean) => {
+  const enableSignIn = useMutation({
+    mutationFn: async () => {
       try {
-        return await parseResponse(hubLinkClient["sign-in"].$put({ json: { allowSignIn } }));
+        return await parseResponse(hubLinkClient["sign-in"].$put({ json: { allowSignIn: true } }));
       } catch (err) {
         if (!isReauthRequiredError(err)) throw err;
         if (!(await promptReauth())) return null;
-        return parseResponse(hubLinkClient["sign-in"].$put({ json: { allowSignIn } }));
+        return parseResponse(hubLinkClient["sign-in"].$put({ json: { allowSignIn: true } }));
       }
     },
     onSuccess: (next) => {
@@ -176,18 +170,12 @@ export function HubLinkGroup() {
   if (!link.available && !linked) return null;
   const host = new URL(link.origin).host;
   const signInRequired = link.state === "linked" && link.allowSignIn && !link.canRemoveSignIn;
-  const allowSignInChecked =
-    link.state === "linked"
-      ? signInToggle.isPending
-        ? signInToggle.variables
-        : link.allowSignIn
-      : false;
 
   return (
     <SettingsGroup title="aurral.org account">
       <HubLinkStartRow
         label="Not linked"
-        help="Free and optional. Sign in with Google, GitHub, Discord, or email, add friends on other servers, and publish playlists."
+        help="Free and optional. Lets you sign in to this server with your Aurral account, add friends, and publish playlists."
       />
       {linked ? (
         <SettingsRow
@@ -233,27 +221,19 @@ export function HubLinkGroup() {
           Set a password before unlinking. It&apos;s how you&apos;ll sign in here after.
         </SettingsNote>
       ) : null}
-      {link.state === "linked" && link.available ? (
+      {link.state === "linked" && link.available && !link.allowSignIn ? (
         <SettingsRow
           label="Sign in to this server"
-          htmlFor="hub-allow-signin"
-          help={
-            signInRequired
-              ? "Set a password to turn this off."
-              : allowSignInChecked
-                ? sessions.data?.hubSignIn
-                  ? `Use @${link.handle} to sign in here and on music.aurral.org.`
-                  : `Use @${link.handle} to sign in on this server.`
-                : "Off. This link is only for friends and playlists."
-          }
+          help={`Off from an earlier link. Allow @${link.handle} to sign in to this server without a password.`}
         >
-          <PillToggle
-            id="hub-allow-signin"
-            checked={allowSignInChecked}
-            disabled={signInToggle.isPending || signInRequired}
-            aria-label="Sign in to this server"
-            onChange={(event) => signInToggle.mutate(event.target.checked)}
-          />
+          <button
+            type="button"
+            className="btn btn-secondary btn-sm"
+            disabled={enableSignIn.isPending}
+            onClick={() => enableSignIn.mutate()}
+          >
+            Allow sign-in
+          </button>
         </SettingsRow>
       ) : null}
       {link.state === "linked" && link.available ? (

@@ -196,7 +196,7 @@ export async function startHubLink(user: { id: number; username: string }) {
     const sharing = existing?.share_listening ?? 1;
     const result = forgetHubLinkTx(user.id, { force: true });
     db.prepare<[number, string, string, string, number, number]>(
-      "INSERT INTO hub_links (user_id, origin, token, user_code, expires_at, share_listening, allow_sign_in) VALUES (?, ?, ?, ?, ?, ?, 0)",
+      "INSERT INTO hub_links (user_id, origin, token, user_code, expires_at, share_listening, allow_sign_in) VALUES (?, ?, ?, ?, ?, ?, 1)",
     ).run(user.id, SHARE_ORIGIN, token, started.output.userCode, started.output.expiresAt, sharing);
     return result;
   })();

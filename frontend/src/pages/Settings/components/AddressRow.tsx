@@ -9,17 +9,19 @@ export function AddressRow({
   label,
   address,
   help,
+  copyLabel = "Copy address",
 }: {
   label: string;
   address: string;
   help?: string;
+  copyLabel?: string;
 }) {
   const { showError } = useToast();
   const [copied, setCopied] = useState(false);
 
   const copy = async () => {
     if (!(await copyText(address))) {
-      showError("Couldn't copy the address.");
+      showError("Couldn't copy to clipboard.");
       return;
     }
     setCopied(true);
@@ -30,7 +32,7 @@ export function AddressRow({
     <SettingsRow label={label} help={help} stack>
       <code className="settings-code">{address}</code>
       <TooltipButton
-        label={copied ? "Copied" : "Copy address"}
+        label={copied ? "Copied" : copyLabel}
         className="btn btn-ghost btn-icon btn-sm"
         onClick={copy}
       >

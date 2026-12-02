@@ -558,23 +558,35 @@ test("sharing sends now playing and top plays, Off clears aurral.org, and relink
   await revoked(1);
 });
 
-test("direct hub sign-in requires opt-in, verifies the live link and browser cookie, and sets recent auth", async () => {
+test("direct hub sign-in enables on new links, preserves legacy opt-out, verifies the live link and browser cookie, and sets recent auth", async () => {
   const { resetHubSignInStateForTests } = await import("../../backend/services/hubSignIn.ts");
   const { createSession, getSessionByToken } =
     await import("../../backend/config/session-helpers.ts");
   resetHubSignInStateForTests();
 
+  const anonApp = signedInAs(undefined).route("/", api);
+  const bootstrapUnlinked = (await (await anonApp.request("/health/bootstrap")).json()) as {
+    hubSignInEnabled?: boolean;
+  };
+  assert.equal(bootstrapUnlinked.hubSignInEnabled, false);
+
   const pending = await link.startHubLink(lee);
   await approve(pending.state === "pending" ? pending.code : "", "account-signin", "lee_signin");
   const linked = await link.hubLinkStatus(lee.id);
   assert.equal(linked.state, "linked");
-  assert.equal("allowSignIn" in linked ? linked.allowSignIn : null, false);
+  assert.equal("allowSignIn" in linked ? linked.allowSignIn : null, true);
 
-  const anonApp = signedInAs(undefined).route("/", api);
-  const bootstrapBefore = (await (await anonApp.request("/health/bootstrap")).json()) as {
+  const bootstrapAfterLink = (await (await anonApp.request("/health/bootstrap")).json()) as {
     hubSignInEnabled?: boolean;
   };
-  assert.equal(bootstrapBefore.hubSignInEnabled, false);
+  assert.equal(bootstrapAfterLink.hubSignInEnabled, true);
+
+  // Legacy links created before link=sign-in stay opt-in until explicitly enabled.
+  db.prepare<[number]>("UPDATE hub_links SET allow_sign_in = 0 WHERE user_id = ?").run(lee.id);
+  const bootstrapLegacyOff = (await (await anonApp.request("/health/bootstrap")).json()) as {
+    hubSignInEnabled?: boolean;
+  };
+  assert.equal(bootstrapLegacyOff.hubSignInEnabled, false);
 
   const enabled = await link.setHubLinkSignIn(lee.id, true);
   assert.equal(enabled.state, "linked");
@@ -716,7 +728,6 @@ test("desktop hub sign-in requires loopback returnTo, verifies state and verifie
     "lee_desktop",
   );
   await link.hubLinkStatus(lee.id);
-  await link.setHubLinkSignIn(lee.id, true);
 
   for (const invalidReturnTo of [
     "https://evil.example/api/auth/hub/callback",

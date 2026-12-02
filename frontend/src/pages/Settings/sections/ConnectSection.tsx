@@ -4,7 +4,6 @@ import { parseResponse, type InferResponseType } from "hono/client";
 import { CONNECT_SLUG_PATTERN } from "../../../../../lib/connectTokens.ts";
 import { ConfirmModal } from "../../../components/ConfirmModal";
 import { DotLoader } from "../../../components/DotLoader";
-import PillToggle from "../../../components/PillToggle";
 import { ExternalLink } from "../../../components/icons";
 import { useHubLink } from "../../../components/PlayerFriends";
 import { useAuth } from "../../../contexts/AuthContext";
@@ -16,6 +15,7 @@ import { connectClient } from "../../../utils/api/clients/connect.ts";
 import { readApiError } from "../../../utils/api/errors.ts";
 import { HOSTED } from "../../../utils/server.ts";
 import { AddressRow } from "../components/AddressRow";
+import { useMyIdentities } from "../components/ConnectedAccountsSection";
 import { HubLinkStartRow } from "../components/HubLinkGroup";
 import { SettingsCommitInput, SettingsInput } from "../components/SettingsField";
 import {
@@ -42,9 +42,6 @@ const SLUG_ERROR_CODES = new Set([
   "slug_not_allowed",
   "slug_taken",
 ]);
-
-const HUB_SIGN_IN_HELP =
-  "People here who link their Aurral account can sign in on music.aurral.org and Aurral Desktop without a password.";
 
 const normalizeSlugInput = (value: string) => value.trim().toLowerCase();
 
@@ -132,19 +129,14 @@ function SetupConnect({
   const { showSuccess } = useToast();
   const [name, setName] = useState(status.name || "Home Server");
   const [slug, setSlug] = useState(status.slug || handle.replace(/_/g, "-"));
-  const [allowHubSignIn, setAllowHubSignIn] = useState(true);
   const [slugError, setSlugError] = useState<string | null>(null);
   const [formError, setFormError] = useState<string | null>(null);
 
   const accountQuery = useConnectAccount(userId);
 
   const enable = useMutation({
-    mutationFn: (payload: {
-      name: string;
-      slug: string;
-      allowHubSignIn: boolean;
-      startTrial: boolean;
-    }) => parseResponse(connectClient.enable.$post({ json: payload })),
+    mutationFn: (payload: { name: string; slug: string; startTrial: boolean }) =>
+      parseResponse(connectClient.enable.$post({ json: payload })),
     onSuccess: (next) => {
       setSlugError(null);
       setFormError(null);
@@ -182,7 +174,6 @@ function SetupConnect({
     enable.mutate({
       name: name.trim(),
       slug: normalizedSlug,
-      allowHubSignIn,
       startTrial: !alreadySubscribed && trialAvailable,
     });
   };
@@ -235,18 +226,6 @@ function SetupConnect({
               setSlug(event.target.value);
               if (slugError) setSlugError(null);
             }}
-          />
-        </SettingsRow>
-        <SettingsRow
-          label="Sign in with Aurral"
-          htmlFor={`${formId}-hub-signin`}
-          help={HUB_SIGN_IN_HELP}
-        >
-          <PillToggle
-            id={`${formId}-hub-signin`}
-            checked={allowHubSignIn}
-            aria-label="Sign in with Aurral"
-            onChange={(event) => setAllowHubSignIn(event.target.checked)}
           />
         </SettingsRow>
         {formError ? (
@@ -302,7 +281,10 @@ function ActiveConnect({
   onUpdated: (next: ConnectStatus) => void;
 }) {
   const formId = useId();
+  const { user } = useAuth();
+  const identities = useMyIdentities();
   const accountQuery = useConnectAccount(userId);
+  const hasLocalPassword = identities.data?.hasLocalPassword !== false;
   const planStatus = accountQuery.data?.account?.entitlement.status;
   const paidPlan = planStatus === "active" || planStatus === "past_due";
   const { showSuccess, showError } = useToast();
@@ -471,17 +453,41 @@ function ActiveConnect({
         <SettingsGroup title="Where to use it">
           <SettingsRow
             label="In a browser or Aurral Desktop"
-            help={`Open ${appHost} or Aurral Desktop and enter this address${
-              status.allowHubSignIn ? ", or choose Continue with Aurral" : ""
-            }.`}
+            help={
+              status.allowHubSignIn
+                ? `Open ${appHost} or Aurral Desktop and sign in with Aurral, or enter this address.`
+                : `Open ${appHost} or Aurral Desktop and enter this address.`
+            }
           />
-          <SettingsRow
-            label="Subsonic apps"
-            help="Use this address with your username and password, not an API key."
-          />
+          {!identities.isPending && !hasLocalPassword ? (
+            <SettingsRow
+              label="Subsonic apps"
+              help={
+                user?.username
+                  ? `Set a local password to connect Subsonic apps like Amperfy, Symfonium, or Feishin (username: ${user.username}).`
+                  : "Set a local password to connect Subsonic apps like Amperfy, Symfonium, or Feishin."
+              }
+            >
+              <SettingsLink to="profile" className="btn btn-primary btn-sm">
+                Set password
+              </SettingsLink>
+            </SettingsRow>
+          ) : user?.username ? (
+            <AddressRow
+              label="Subsonic apps"
+              address={user.username}
+              copyLabel="Copy username"
+              help="Use the Connect address above with this username and your password, not an API key."
+            />
+          ) : (
+            <SettingsRow
+              label="Subsonic apps"
+              help="Use this address with your username and password, not an API key."
+            />
+          )}
           <SettingsRow
             label="People on this server"
-            help="Send them this address. They sign in with their username and password, at no extra cost."
+            help="Send them this address. They sign in with their username and password, or with a linked Aurral account, at no extra cost."
           />
         </SettingsGroup>
       ) : null}
@@ -542,23 +548,21 @@ function ActiveConnect({
             }}
           />
         </SettingsRow>
-        <SettingsRow
-          label="Sign in with Aurral"
-          htmlFor={`${formId}-hub-signin`}
-          help={HUB_SIGN_IN_HELP}
-        >
-          <PillToggle
-            id={`${formId}-hub-signin`}
-            checked={
-              update.isPending && update.variables.allowHubSignIn !== undefined
-                ? update.variables.allowHubSignIn
-                : status.allowHubSignIn
-            }
-            disabled={update.isPending}
-            aria-label="Sign in with Aurral"
-            onChange={(event) => update.mutate({ allowHubSignIn: event.target.checked })}
-          />
-        </SettingsRow>
+        {!status.allowHubSignIn ? (
+          <SettingsRow
+            label="Sign in with Aurral"
+            help="Off from an earlier setting. Allow linked Aurral accounts to sign in on music.aurral.org and Aurral Desktop."
+          >
+            <button
+              type="button"
+              className="btn btn-secondary btn-sm"
+              disabled={update.isPending}
+              onClick={() => update.mutate({ allowHubSignIn: true })}
+            >
+              Enable
+            </button>
+          </SettingsRow>
+        ) : null}
       </SettingsGroup>
 
       <SettingsGroup>

@@ -224,6 +224,7 @@ function UsersGroup({ users }: { users: ReturnType<typeof useSettingsUsers> }) {
 function SignInGroup() {
   const { settings } = useServerSettings();
   const google: GoogleSettings = settings.integrations.google ?? {};
+  if (!google.enabled && !google.clientId && !google.clientSecret) return null;
 
   return (
     <SettingsGroup title="Sign-in">
