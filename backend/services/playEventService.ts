@@ -12,8 +12,12 @@ import { userOps } from "../db/helpers/index.ts";
 import { emitPluginEvent } from "./plugins/pluginEvents.ts";
 import { logger } from "./logger.ts";
 import { asAppError } from "../../lib/errors.ts";
-import { artistNames } from "../../lib/artistCredit.ts";
-import { MBID_PATTERN } from "../../lib/mbid.ts";
+import {
+  artistMbidsFromTag,
+  artistNames,
+  isVariousArtistsCredit,
+  VARIOUS_ARTISTS_MBID,
+} from "../../lib/artistCredit.ts";
 
 type PlayEventInput = {
   trackId?: unknown;
@@ -43,9 +47,10 @@ const resolveAlbumKeyStmt = db.prepare<[string, string, string, string], { ident
 `);
 const libraryTrackStmt = db.prepare<
   [string, string],
-  Pick<LibraryTracksRow, "metadata_json"> & Pick<LibraryAlbumsRow, "mbid" | "release_group_mbid">
+  Pick<LibraryTracksRow, "artist_mbid" | "artist_mbids_json" | "metadata_json"> &
+    Pick<LibraryAlbumsRow, "mbid" | "release_group_mbid">
 >(`
-  SELECT track.metadata_json, album.mbid, album.release_group_mbid
+  SELECT track.artist_mbid, track.artist_mbids_json, track.metadata_json, album.mbid, album.release_group_mbid
   FROM library_albums AS album
   JOIN library_album_tracks AS link ON link.album_id = album.id
   JOIN library_tracks AS track ON track.id = link.track_id
@@ -64,7 +69,9 @@ const getArtistsStmt = db.prepare<
     last_played_at: number;
   }
 >(`
-  SELECT artist, MAX(artist_mbid) AS artist_mbid, COUNT(*) AS play_count,
+  SELECT artist,
+         MAX(CASE WHEN LOWER(COALESCE(artist_mbid, '')) != '${VARIOUS_ARTISTS_MBID}' THEN artist_mbid END) AS artist_mbid,
+         COUNT(*) AS play_count,
          MAX(played_at) AS last_played_at
   FROM play_events
   WHERE user_id = ?
@@ -118,21 +125,23 @@ const trackTagsSchema = v.looseObject({
   ),
 });
 
-const tagMbids = (value: unknown) => [
-  ...new Set(
-    [value].flat().flatMap((id) => {
-      const normalized = text(id, 100).toLowerCase();
-      return MBID_PATTERN.test(normalized) ? [normalized] : [];
-    }),
-  ),
-];
-
 const libraryListenIds = (albumKey: string | null, title: string) => {
   const matches = albumKey ? libraryTrackStmt.all(albumKey, title) : [];
   const [track] = matches;
   if (!track || matches.length > 1) return {};
   const tags = dbHelpers.readJSON(trackTagsSchema, track.metadata_json, "library track tags")?.tags;
-  const artistMbids = tagMbids(tags?.mbArtistId ?? tags?.musicbrainz_artistid);
+  let storedArtistMbids: string[] = [];
+  if (track.artist_mbids_json) {
+    try {
+      storedArtistMbids = artistMbidsFromTag(JSON.parse(track.artist_mbids_json));
+    } catch {}
+  }
+  if (!storedArtistMbids.length && track.artist_mbid) {
+    storedArtistMbids = artistMbidsFromTag(track.artist_mbid);
+  }
+  const artistMbids = storedArtistMbids.length
+    ? storedArtistMbids
+    : artistMbidsFromTag(tags?.mbArtistId ?? tags?.musicbrainz_artistid);
   const names = artistNames(tags?.artists);
   return {
     albumMbid: track.release_group_mbid,
@@ -172,12 +181,16 @@ export const getPlayHistory = (
 
 export const getTopPlayedArtists = (userId: number, { limit = 20 }: { limit?: unknown } = {}) => {
   const safeLimit = Math.min(100, Math.max(1, positiveInt(limit, 20)));
-  return getArtistsStmt.all(userId, safeLimit).map((row) => ({
-    artistName: row.artist,
-    mbid: row.artist_mbid || null,
-    playcount: Number(row.play_count) || 0,
-    lastPlayedAt: Number(row.last_played_at) || null,
-  }));
+  return getArtistsStmt
+    .all(userId, safeLimit + 10)
+    .filter((row) => !isVariousArtistsCredit(row.artist))
+    .slice(0, safeLimit)
+    .map((row) => ({
+      artistName: row.artist,
+      mbid: row.artist_mbid || null,
+      playcount: Number(row.play_count) || 0,
+      lastPlayedAt: Number(row.last_played_at) || null,
+    }));
 };
 
 const insertEventStmt = db.prepare<
@@ -218,6 +231,8 @@ export const recordPlayEvent = (userId: number, input: PlayEventInput = {}) => {
     : Date.now();
   const albumKey = resolveAlbumKey(input);
   const connections = scrobbleConnectionStore.getConnections(userId);
+  const rawArtistMbid = text(input.artistMbid, 100) || null;
+  const artistMbid = isVariousArtistsCredit(null, rawArtistMbid) ? null : rawArtistMbid;
   const eventId = db.transaction(() => {
     const row = insertEventStmt.get(
       userId,
@@ -226,7 +241,7 @@ export const recordPlayEvent = (userId: number, input: PlayEventInput = {}) => {
       artist,
       text(input.album, 500) || null,
       albumKey,
-      text(input.artistMbid, 100) || null,
+      artistMbid,
       text(input.albumMbid, 100) || null,
       text(input.trackMbid, 100) || null,
       positiveInt(input.durationMs),
@@ -255,7 +270,7 @@ export const recordPlayEvent = (userId: number, input: PlayEventInput = {}) => {
       artist,
       album: text(input.album, 500) || null,
       durationMs: positiveInt(input.durationMs),
-      artistMbid: text(input.artistMbid, 100) || null,
+      artistMbid,
       albumMbid: text(input.albumMbid, 100) || null,
       trackMbid: text(input.trackMbid, 100) || null,
     },
@@ -295,13 +310,15 @@ export const sendNowPlaying = (
   const artist = text(input.artist, 500);
   if (!title || !artist) throw new Error("title and artist are required");
   const connections = Object.values(scrobbleConnectionStore.getConnections(userId));
+  const rawArtistMbid = text(input.artistMbid, 100) || null;
+  const artistMbid = isVariousArtistsCredit(null, rawArtistMbid) ? null : rawArtistMbid;
   const listen = {
     listenType: "playing_now",
     title,
     artist,
     album: text(input.album, 500) || null,
     durationMs: positiveInt(input.durationMs),
-    artistMbids: [text(input.artistMbid, 100) || null],
+    artistMbids: [artistMbid],
     albumMbid: text(input.albumMbid, 100) || null,
     trackMbid: text(input.trackMbid, 100) || null,
     ...(connections.length > 0 && libraryListenIds(resolveAlbumKey(input), title)),
@@ -361,7 +378,7 @@ export const deliverPlayEvent = async ({
     return;
   await sendListen(connection, {
     ...event,
-    artistMbids: [event.artistMbid],
+    artistMbids: artistMbidsFromTag(event.artistMbid),
     ...libraryListenIds(event.albumKey, event.title),
     listenType: "single",
   });

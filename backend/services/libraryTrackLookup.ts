@@ -13,7 +13,11 @@ import {
   tracksShareMembership,
   type PlaylistTrackInput,
 } from "./playlists/playlistTracks.ts";
-import { albumTrackArtist } from "../../lib/artistCredit.ts";
+import {
+  albumTrackArtist,
+  artistMbidsFromTag,
+  isVariousArtistsCredit,
+} from "../../lib/artistCredit.ts";
 import { compareRecording, parseListingTitle } from "./trackMatching/nativeMatcher.ts";
 
 export type StarredAt = Map<string, string>;
@@ -50,25 +54,47 @@ export const findArtistForAlbum = (
   album: LibraryAlbum | null | undefined,
 ) => (album ? library.artistsById.get(album.artistId) : undefined) || null;
 
-export const indexFocusedLibrary = (library: LibraryInput, viewer: Viewer = library) => ({
-  ...library,
-  starredAt: viewer.starredAt,
-  ratings: viewer.ratings,
-  customAlbumArtwork: getCustomArtworkMap(
-    "album",
-    library.albums.map((album) => album.id),
-  ),
-  customTrackArtwork: getCustomArtworkMap(
-    "track",
-    library.tracks.map((track) => track.id),
-  ),
-  artistsById: new Map(library.artists.map((artist) => [artist.id, artist])),
-  albumsById: new Map(library.albums.map((album) => [album.id, album])),
-  tracksById: new Map(library.tracks.map((track) => [track.id, track])),
-  artistsByIdentity: new Map(library.artists.map((artist) => [artist.identityKey, artist])),
-  albumsByIdentity: new Map(library.albums.map((album) => [album.identityKey, album])),
-  tracksByIdentity: new Map(library.tracks.map((track) => [track.identityKey, track])),
-});
+const artistIdentitiesByIdsStmt = db.prepare<[string], { id: number; identity_key: string }>(
+  "SELECT id, identity_key FROM library_artists WHERE id IN (SELECT value FROM json_each(?))",
+);
+
+export const indexFocusedLibrary = (library: LibraryInput, viewer: Viewer = library) => {
+  const artistIdentityById = new Map(
+    library.artists.map((artist) => [artist.id, artist.identityKey] as const),
+  );
+  const missingPerformerIds = [
+    ...new Set(
+      library.tracks
+        .map((track) => track.libraryArtistId)
+        .filter((id): id is number => id != null && !artistIdentityById.has(id)),
+    ),
+  ];
+  if (missingPerformerIds.length) {
+    for (const row of artistIdentitiesByIdsStmt.all(JSON.stringify(missingPerformerIds))) {
+      artistIdentityById.set(row.id, row.identity_key);
+    }
+  }
+  return {
+    ...library,
+    starredAt: viewer.starredAt,
+    ratings: viewer.ratings,
+    customAlbumArtwork: getCustomArtworkMap(
+      "album",
+      library.albums.map((album) => album.id),
+    ),
+    customTrackArtwork: getCustomArtworkMap(
+      "track",
+      library.tracks.map((track) => track.id),
+    ),
+    artistsById: new Map(library.artists.map((artist) => [artist.id, artist])),
+    artistIdentityById,
+    albumsById: new Map(library.albums.map((album) => [album.id, album])),
+    tracksById: new Map(library.tracks.map((track) => [track.id, track])),
+    artistsByIdentity: new Map(library.artists.map((artist) => [artist.identityKey, artist])),
+    albumsByIdentity: new Map(library.albums.map((album) => [album.identityKey, album])),
+    tracksByIdentity: new Map(library.tracks.map((track) => [track.identityKey, track])),
+  };
+};
 
 const isSameTrack = (
   left: PlaylistTrackInput | null | undefined,
@@ -85,7 +111,8 @@ export const trackFromLibrary = (
     artistName: albumTrackArtist(owner?.name, owner?.mbid, track?.artistName),
     trackName: track?.title,
     albumName: album?.title,
-    artistMbid: owner?.mbid,
+    artistMbid:
+      track?.artistMbid || (isVariousArtistsCredit(owner?.name, owner?.mbid) ? null : owner?.mbid),
     albumMbid: album?.releaseGroupMbid || album?.mbid,
     trackMbid: track?.mbid,
     releaseYear: year(album?.releaseDate),
@@ -115,12 +142,18 @@ const libraryTagsByPathStmt = db.prepare<
     path: string;
     title: string;
     track_artist: string | null;
+    track_artist_mbid: string | null;
+    track_artist_mbids_json: string | null;
     album_title: string;
     album_artist: string;
+    album_artist_mbid: string | null;
   }
 >(`
-  SELECT media.path, track.title, track.artist_name AS track_artist, album.title AS album_title,
-         artist.name AS album_artist
+  SELECT media.path, track.title, track.artist_name AS track_artist,
+         track.artist_mbid AS track_artist_mbid,
+         track.artist_mbids_json AS track_artist_mbids_json,
+         album.title AS album_title,
+         artist.name AS album_artist, artist.mbid AS album_artist_mbid
   FROM library_media_files AS media
   JOIN library_tracks AS track ON track.id = media.track_id
   JOIN library_album_tracks AS album_track
@@ -133,16 +166,48 @@ const libraryTagsByPathStmt = db.prepare<
   ORDER BY media.album_id IS NULL, album.id
 `);
 
+function parseStoredArtistMbids(raw: string | null) {
+  if (!raw) return undefined;
+  try {
+    const parsed = artistMbidsFromTag(JSON.parse(raw));
+    return parsed.length ? parsed : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
 export function libraryTagsByPath(paths: (string | null | undefined)[]) {
   const wanted = [...new Set(paths.filter((value): value is string => Boolean(value)))];
-  const tags = new Map<string, { trackName: string; artistName: string; albumName: string }>();
+  const tags = new Map<
+    string,
+    {
+      trackName: string;
+      artistName: string;
+      albumName: string;
+      artistMbid?: string | null;
+      artistMbids?: string[];
+    }
+  >();
   if (!wanted.length) return tags;
   for (const row of libraryTagsByPathStmt.all(JSON.stringify(wanted))) {
     if (tags.has(row.path)) continue;
+    const trackArtist = row.track_artist?.trim() || "";
+    const creditedToAlbumArtist =
+      !trackArtist || trackArtist.toLowerCase() === row.album_artist.toLowerCase();
+    const artistMbids = parseStoredArtistMbids(row.track_artist_mbids_json);
+    const artistMbid =
+      row.track_artist_mbid ??
+      (isVariousArtistsCredit(row.album_artist, row.album_artist_mbid)
+        ? null
+        : creditedToAlbumArtist && row.album_artist_mbid
+          ? row.album_artist_mbid
+          : undefined);
     tags.set(row.path, {
       trackName: row.title,
-      artistName: row.track_artist?.trim() || row.album_artist,
+      artistName: trackArtist || row.album_artist,
       albumName: row.album_title,
+      ...(artistMbid !== undefined && { artistMbid }),
+      ...(artistMbids?.length && { artistMbids }),
     });
   }
   return tags;
@@ -242,9 +307,26 @@ const fitsRecording = (requested: Recording, offered: Recording) => {
   return contradictions.length === 0 && evidence.includes("artist");
 };
 
-export function findLibraryCopies(track: PlaylistTrackInput) {
+const normalizedAlbumTitle = (value: unknown) =>
+  String(value || "")
+    .toLowerCase()
+    .replace(/&/g, " and ")
+    .replace(/\(.*?\)|\[.*?\]/g, " ")
+    .replace(/[^\p{L}\p{N}\s]/gu, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+
+export function findLibraryCopies(track: PlaylistTrackInput & { artistAliases?: string[] | null }) {
   const wanted = normalizePlaylistTrack(track);
   if (!wanted) return [];
+  const wantedArtistName =
+    isVariousArtistsCredit(wanted.artistName, wanted.artistMbid) && track.artistAliases?.length
+      ? track.artistAliases.find((alias) => alias && !isVariousArtistsCredit(alias)) ||
+        wanted.artistName
+      : wanted.artistName;
+  const wantedForMatch =
+    wantedArtistName === wanted.artistName ? wanted : { ...wanted, artistName: wantedArtistName };
+  const wantedAlbumKey = normalizedAlbumTitle(wanted.albumName);
   // Together the two conditions scan every album track. Apart, each uses its index.
   const libraries = [{ mbids: [wanted.trackMbid] }, { titles: [wanted.trackName] }].map((keys) =>
     getLibraryForTrackMatches({ source: "all", availableOnly: true, ...keys }),
@@ -273,6 +355,11 @@ export function findLibraryCopies(track: PlaylistTrackInput) {
         });
         if (!copy) return [];
         const sameRecording = Boolean(wanted.trackMbid) && copy.trackMbid === wanted.trackMbid;
+        const sameAlbum = Boolean(
+          (wanted.albumMbid &&
+            [album.releaseGroupMbid, album.mbid].some((mbid) => mbid === wanted.albumMbid)) ||
+          (wantedAlbumKey && normalizedAlbumTitle(album.title) === wantedAlbumKey),
+        );
         const names = [copy.artistName, albumTrackArtist(owner.name, owner.mbid, copy.artistName)];
         const offered = {
           ...copy,
@@ -282,20 +369,23 @@ export function findLibraryCopies(track: PlaylistTrackInput) {
         };
         const matches =
           sameRecording ||
-          (names.some((artistName) => tracksShareMembership(wanted, { ...copy, artistName })) &&
-            fitsRecording(wanted, offered) &&
-            fitsRecording(offered, wanted));
+          (names.some((artistName) =>
+            tracksShareMembership(wantedForMatch, { ...copy, artistName }),
+          ) &&
+            fitsRecording(wantedForMatch, offered) &&
+            fitsRecording(offered, wantedForMatch));
         if (!matches) return [];
         const lengthGap =
           wanted.durationMs && copy.durationMs
             ? Math.abs(wanted.durationMs - copy.durationMs)
             : Infinity;
-        return [{ file, album, place, sameRecording, lengthGap }];
+        return [{ file, album, place, sameRecording, sameAlbum, lengthGap }];
       }),
     )
     .sort(
       (left, right) =>
         Number(right.sameRecording) - Number(left.sameRecording) ||
+        Number(right.sameAlbum) - Number(left.sameAlbum) ||
         Number(left.lengthGap > right.lengthGap) - Number(left.lengthGap < right.lengthGap) ||
         Number(left.file.source !== "aurral") - Number(right.file.source !== "aurral"),
     );

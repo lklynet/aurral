@@ -453,6 +453,8 @@ export interface LibraryTracksRow {
   mbid: string | null;
   title: string;
   artist_name: string | null;
+  artist_mbid: string | null;
+  artist_mbids_json: string | null;
   metadata_json: string | null;
   created_at: number;
   updated_at: number;

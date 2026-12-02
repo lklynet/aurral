@@ -23,6 +23,7 @@ import {
   type WrappedPeriod,
   type WrappedPlay,
 } from "./metrics.ts";
+import { isVariousArtistsCredit } from "../../../lib/artistCredit.ts";
 import { isRecord } from "../../../lib/isRecord.ts";
 
 const MAX_PLAYS = 100_000;
@@ -67,8 +68,17 @@ export async function readWrappedSource(source: Source, readPage: (page: number)
 
 export function readLocalWrappedHistory(userId: number, period: Period) {
   return db
-    .prepare<[number, number, number, number], PlayEventsRow>(
-      "SELECT * FROM play_events WHERE user_id = ? AND played_at >= ? AND played_at < ? ORDER BY played_at, id LIMIT ?",
+    .prepare<
+      [number, number, number, number],
+      PlayEventsRow & { resolved_album_artist: string | null }
+    >(
+      `SELECT play.*, COALESCE(album_artist.name, album.album_artist) AS resolved_album_artist
+       FROM play_events AS play
+       LEFT JOIN library_albums AS album
+         ON play.album_key IS NOT NULL AND album.identity_key = play.album_key
+       LEFT JOIN library_artists AS album_artist ON album_artist.id = album.artist_id
+       WHERE play.user_id = ? AND play.played_at >= ? AND play.played_at < ?
+       ORDER BY play.played_at, play.id LIMIT ?`,
     )
     .all(userId, period.start, period.end, MAX_PLAYS + 1)
     .map((row): WrappedPlay => ({
@@ -78,7 +88,9 @@ export function readLocalWrappedHistory(userId: number, period: Period) {
       playedAt: row.played_at,
       title: row.title,
       artist: row.artist,
+      albumArtist: row.resolved_album_artist,
       album: row.album,
+      albumKey: row.album_key,
       trackMbid: row.track_mbid,
       artistMbid: row.artist_mbid,
       albumMbid: row.album_mbid,
@@ -196,7 +208,11 @@ export async function collectWrappedHistory(userId: number, period: Period) {
   };
 }
 
-function enrichFromLibrary(plays: WrappedPlay[]) {
+export function enrichWrappedPlaysFromLibrary(
+  plays: WrappedPlay[],
+  { includeGenres = true }: { includeGenres?: boolean } = {},
+) {
+  if (!plays.length) return;
   const library = getLibraryForTrackMatches({
     mbids: plays.map((play) => play.trackMbid),
     titles: plays.map((play) => play.title),
@@ -204,27 +220,55 @@ function enrichFromLibrary(plays: WrappedPlay[]) {
   const byMbid = new Map(
     library.tracks.flatMap((track) => (track.mbid ? [[track.mbid, track] as const] : [])),
   );
+  const artists = new Map(library.artists.map((artist) => [artist.id, artist]));
+  const albums = new Map(library.albums.map((album) => [album.id, album]));
   const byName = new Map<string, (typeof library.tracks)[number][]>();
+  const byAlbumTitle = new Map<string, (typeof library.tracks)[number][]>();
   for (const track of library.tracks) {
     const key = `${wrappedKey(track.artistName || "")}\u0000${wrappedKey(track.title)}`;
     byName.set(key, [...(byName.get(key) ?? []), track]);
+    for (const link of track.albums) {
+      const album = albums.get(link.albumId);
+      if (!album) continue;
+      const albumKey = `${wrappedKey(album.title)}\u0000${wrappedKey(track.title)}`;
+      byAlbumTitle.set(albumKey, [...(byAlbumTitle.get(albumKey) ?? []), track]);
+    }
   }
-  const albums = new Map(library.albums.map((album) => [album.id, album]));
   const genres = new Map<string, string[]>();
-  for (const row of db
-    .prepare<[], Pick<LibraryEntityGenresRow, "entity_kind" | "entity_id" | "name">>(
-      "SELECT entity_kind, entity_id, name FROM library_entity_genres",
-    )
-    .all()) {
-    const key = `${row.entity_kind}:${row.entity_id}`;
-    genres.set(key, [...(genres.get(key) ?? []), row.name]);
+  if (includeGenres) {
+    for (const row of db
+      .prepare<[], Pick<LibraryEntityGenresRow, "entity_kind" | "entity_id" | "name">>(
+        "SELECT entity_kind, entity_id, name FROM library_entity_genres",
+      )
+      .all()) {
+      const key = `${row.entity_kind}:${row.entity_id}`;
+      genres.set(key, [...(genres.get(key) ?? []), row.name]);
+    }
   }
   for (const play of plays) {
     const named = byName.get(`${wrappedKey(play.artist)}\u0000${wrappedKey(play.title)}`);
+    const compilationNamed =
+      isVariousArtistsCredit(play.artist, play.artistMbid) && play.album
+        ? byAlbumTitle.get(`${wrappedKey(play.album)}\u0000${wrappedKey(play.title)}`)
+        : undefined;
     const track =
       (play.trackMbid ? byMbid.get(play.trackMbid) : undefined) ??
-      (named?.length === 1 ? named[0] : undefined);
+      (named?.length === 1 ? named[0] : undefined) ??
+      (compilationNamed?.length === 1 ? compilationNamed[0] : undefined);
     if (!track) continue;
+    if (
+      isVariousArtistsCredit(play.artist, play.artistMbid) &&
+      track.artistName &&
+      !isVariousArtistsCredit(track.artistName)
+    ) {
+      play.albumArtist ||= play.artist;
+      play.artist = track.artistName;
+      play.artistMbid = track.artistMbid ?? null;
+    } else if (isVariousArtistsCredit(null, play.artistMbid)) {
+      play.artistMbid = track.artistMbid ?? null;
+    } else {
+      play.artistMbid ||= track.artistMbid ?? null;
+    }
     const linkedAlbums = track.albums
       .map((link) => albums.get(link.albumId))
       .filter((album): album is NonNullable<typeof album> => Boolean(album));
@@ -251,20 +295,24 @@ function enrichFromLibrary(plays: WrappedPlay[]) {
       play.libraryAlbumId = libraryAlbumId;
     }
     if (!album) continue;
+    const albumArtistName = artists.get(album.artistId)?.name || album.albumArtist || null;
+    if (albumArtistName) play.albumArtist = albumArtistName;
     play.album ||= album.title;
     play.albumMbid ||= album.releaseGroupMbid || null;
     const cover = album.metadata?.images?.find((image) =>
       /^https?:/.test(image.remoteUrl || image.url || ""),
     );
     play.artwork ||= cover?.remoteUrl || cover?.url;
-    play.genres = [
-      ...new Set([
-        ...(play.genres ?? []),
-        ...(genres.get(`tracks:${track.id}`) ?? []),
-        ...(genres.get(`albums:${album.id}`) ?? []),
-        ...(genres.get(`artists:${album.artistId}`) ?? []),
-      ]),
-    ];
+    if (includeGenres) {
+      play.genres = [
+        ...new Set([
+          ...(play.genres ?? []),
+          ...(genres.get(`tracks:${track.id}`) ?? []),
+          ...(genres.get(`albums:${album.id}`) ?? []),
+          ...(genres.get(`artists:${album.artistId}`) ?? []),
+        ]),
+      ];
+    }
   }
 }
 
@@ -336,7 +384,7 @@ async function artistPhoto({
 
 export async function buildWrappedSummary(userId: number, period: Period) {
   const history = await collectWrappedHistory(userId, period);
-  const summary = calculateWrapped(history.plays, period, enrichFromLibrary);
+  const summary = calculateWrapped(history.plays, period, enrichWrappedPlaysFromLibrary);
   const customPaths = new Map<string, string>();
   const cover = async (
     row: { artwork: string | null },
@@ -376,7 +424,11 @@ export async function buildWrappedSummary(userId: number, period: Period) {
     album &&
     summary.topSongs.find(
       (song) =>
-        song.album && `${wrappedKey(song.artist)}\u0000${wrappedKey(song.album)}` === album.key,
+        (album.mbid &&
+          song.albumMbid &&
+          song.albumMbid.toLowerCase() === album.mbid.toLowerCase()) ||
+        (album.libraryAlbumId != null && song.libraryAlbumId === album.libraryAlbumId) ||
+        (song.album && `${wrappedKey(song.artist)}\u0000${wrappedKey(song.album)}` === album.key),
     );
   for (const song of [artistSong, albumSong])
     if (song && !featured.includes(song)) featured.push(song);

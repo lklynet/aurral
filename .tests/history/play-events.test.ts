@@ -288,3 +288,95 @@ test("a Koito connection without a server URL is not connected, so its plays nev
     "http://koito.local:4110",
   );
 });
+
+test("now playing strips Various Artists MBID even when legacy track metadata tags carry it", async (t: import("vite-plus/test").TestContext) => {
+  const store = await import("../../backend/services/libraryMediaStore.ts");
+  const vaMbid = "89ad4ac3-39f7-470e-963a-56509c546377";
+  const va = store.upsertLibraryArtist({
+    identityKey: `mbid:${vaMbid}`,
+    mbid: vaMbid,
+    name: "Various Artists",
+  });
+  const album = store.upsertLibraryAlbum({
+    identityKey: "release-group:eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee",
+    releaseGroupMbid: "eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee",
+    artistId: va.id,
+    title: "Compilation",
+    albumArtist: "Various Artists",
+  });
+  const track = store.upsertLibraryTrack({
+    identityKey: "recording:ffffffff-ffff-4fff-8fff-ffffffffffff",
+    title: "VA Track",
+    artistName: "Performer",
+    metadata: { tags: { mbArtistId: [vaMbid] } },
+  });
+  store.linkLibraryAlbumTrack({ albumId: album.id, trackId: track.id, trackNumber: 1 });
+
+  const originalFetch = globalThis.fetch;
+  const bodies = new Map<string, string>();
+  globalThis.fetch = async (url, options) => {
+    bodies.set(new URL(String(url)).host, String(options?.body));
+    return new Response("{}", { status: 200, headers: { "content-type": "application/json" } });
+  };
+  t.onTestFinished(() => {
+    globalThis.fetch = originalFetch;
+  });
+  scrobbleStore.scrobbleConnectionStore.saveConnection(1, "listenbrainz", {
+    token: "listenbrainz-token",
+  });
+
+  await playEvents.sendNowPlaying(1, {
+    trackId: `song:${track.id}`,
+    title: "VA Track",
+    artist: "Performer",
+    album: "Compilation",
+    albumKey: album.identity_key,
+    artistMbid: vaMbid,
+  });
+
+  const sent = JSON.parse(requireFixture(bodies.get("api.listenbrainz.org"))) as {
+    payload: { track_metadata: { additional_info?: { artist_mbids?: string[] } } }[];
+  };
+  assert.equal(sent.payload[0]?.track_metadata.additional_info?.artist_mbids, undefined);
+
+  bodies.clear();
+  const userId = Number(
+    db.prepare("INSERT INTO users (username, password_hash) VALUES (?, ?)").run("va-scrobble", "pw")
+      .lastInsertRowid,
+  );
+  scrobbleStore.scrobbleConnectionStore.saveConnection(userId, "listenbrainz", {
+    token: "listenbrainz-token",
+  });
+  const persisted = db
+    .prepare(
+      `INSERT INTO play_events
+         (user_id, track_id, title, artist, album, artist_mbid, played_at, source, created_at)
+       VALUES (?, 'song:old', 'Old VA Song', 'Performer', 'Unmatched Comp', ?, ?, 'aurral', ?)`,
+    )
+    .run(userId, vaMbid, Date.now(), Date.now());
+  const connection = requireFixture(
+    scrobbleStore.scrobbleConnectionStore.getConnection(userId, "listenbrainz"),
+  );
+  await playEvents.deliverPlayEvent({
+    eventId: Number(persisted.lastInsertRowid),
+    userId,
+    provider: "listenbrainz",
+    connectionRevision: requireFixture(connection.connectionRevision),
+  });
+  const delivered = JSON.parse(requireFixture(bodies.get("api.listenbrainz.org"))) as {
+    payload: { track_metadata: { additional_info?: { artist_mbids?: string[] } } }[];
+  };
+  assert.equal(delivered.payload[0]?.track_metadata.additional_info?.artist_mbids, undefined);
+
+  const performerMbid = "11111111-1111-4111-8111-111111111111";
+  db.prepare(
+    `INSERT INTO play_events
+       (user_id, track_id, title, artist, album, artist_mbid, played_at, source, created_at)
+     VALUES (?, 'song:real', 'Real Song', 'Performer', 'Solo Album', ?, ?, 'aurral', ?),
+            (?, 'song:va', 'VA Only', 'Various Artists', 'Comp', ?, ?, 'aurral', ?)`,
+  ).run(userId, performerMbid, Date.now(), Date.now(), userId, vaMbid, Date.now(), Date.now());
+  assert.deepEqual(
+    playEvents.getTopPlayedArtists(userId).map((row) => [row.artistName, row.mbid, row.playcount]),
+    [["Performer", performerMbid, 2]],
+  );
+});

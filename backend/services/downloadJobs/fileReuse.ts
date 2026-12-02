@@ -252,11 +252,16 @@ function tracksShareLibraryMembership(left: DownloadTrackInput, right: DownloadT
   return tracksShareMembership(left, right);
 }
 
+const requiresSameAlbum = (options: SourceOptions) =>
+  options.anyAlbum === false ||
+  (String(options.targetPlaylistType || "").trim() === "library" && !options.anyAlbum);
+
 async function findAurralSource(
   track: DownloadTrackInput,
   options: SourceOptions = {},
 ): Promise<ReuseSource | null> {
   const targetPlaylistType = String(options.targetPlaylistType || "").trim();
+  const strictAlbum = targetPlaylistType === "library" || options.anyAlbum === false;
   const excludeJobIds = new Set(
     (Array.isArray(options.excludeJobIds) ? options.excludeJobIds : [])
       .map((id) => String(id || "").trim())
@@ -266,10 +271,9 @@ async function findAurralSource(
   for (const job of downloadTracker.getDoneByTrackName(track.trackName)) {
     if (excludeJobIds.has(String(job.id || ""))) continue;
     if (!job.finalPath || typeof job.finalPath !== "string") continue;
-    const matches =
-      targetPlaylistType === "library"
-        ? tracksShareLibraryMembership(track, job)
-        : tracksShareMembership(track, job);
+    const matches = strictAlbum
+      ? tracksShareLibraryMembership(track, job)
+      : tracksShareMembership(track, job);
     if (!matches) continue;
     if (targetPlaylistType && String(job.playlistType || "") === targetPlaylistType) {
       continue;
@@ -503,7 +507,8 @@ async function findLibraryFolderSource(
 ): Promise<ReuseSource | null> {
   const { label, external } = FOLDER_SOURCES[source];
   const readOnlyFolders = external ? readOnlyFolderPaths() : [];
-  const strictAlbum = options.targetPlaylistType === "library";
+  const strictAlbum =
+    String(options.targetPlaylistType || "").trim() === "library" || options.anyAlbum === false;
   const library = getLibraryForArtistReferences({
     source,
     availableOnly: false,
@@ -582,31 +587,73 @@ async function findLibraryFolderSource(
   return null;
 }
 
-async function findCopySource(track: DownloadTrackInput): Promise<ReuseSource | null> {
+function albumMatchesRequested(
+  album: { mbid: string | null; releaseGroupMbid: string | null; title: string },
+  track: DownloadTrackInput,
+) {
+  const albumMbid = String(track?.albumMbid || "").trim();
+  if (albumMbid) {
+    return [album.mbid, album.releaseGroupMbid].some(
+      (value) => String(value || "").trim() === albumMbid,
+    );
+  }
+  const albumName = normalizeText(track?.albumName);
+  return !albumName || normalizeText(album.title) === albumName;
+}
+
+async function findCopySource(
+  track: DownloadTrackInput,
+  {
+    sameAlbumOnly = false,
+    crossAlbumMetadata = false,
+  }: { sameAlbumOnly?: boolean; crossAlbumMetadata?: boolean } = {},
+): Promise<ReuseSource | null> {
   const readOnlyFolders = readOnlyFolderPaths();
-  for (const { file, album, place } of findLibraryCopies(track)) {
+  const albumSpecified = Boolean(
+    String(track?.albumMbid || "").trim() || normalizeText(track?.albumName),
+  );
+  const requestedTrackMbid = sameAlbumOnly ? String(track?.trackMbid || "").trim() : "";
+  const requestedTrackNumber =
+    sameAlbumOnly && track?.requestGroupId ? normalizePositiveInteger(track.trackNumber) : null;
+  const requestedDiscNumber = normalizePositiveInteger(track?.discNumber) || 1;
+  for (const { file, album, place, sameRecording } of findLibraryCopies(track)) {
+    const matchesAlbum = albumMatchesRequested(album, track);
+    if (sameAlbumOnly && !matchesAlbum) continue;
+    if (requestedTrackMbid && !sameRecording) continue;
+    if (
+      requestedTrackNumber &&
+      !sameRecording &&
+      place.trackNumber &&
+      (place.trackNumber !== requestedTrackNumber ||
+        (place.discNumber || 1) !== requestedDiscNumber)
+    ) {
+      continue;
+    }
     const sourcePath = path.resolve(file.path);
     const external = file.source === "readonly";
     if (external && !readOnlyFolders.some((folder) => isPathWithin(folder, sourcePath))) continue;
     if (!(await fileExists(sourcePath))) continue;
-    const library = getIndexedLibraryFile(file.path);
+    const needsAlbumMetadata = crossAlbumMetadata && !(albumSpecified && matchesAlbum);
+    const library = needsAlbumMetadata ? getIndexedLibraryFile(file.path) : null;
     return {
       sourceType: file.source,
       sourcePath,
       ...(external && { externalPath: file.path }),
       albumName: album.title,
-      albumMetadata: {
-        albumName: album.title,
-        artistMbid: library?.artistMbid ?? null,
-        albumMbid: library?.albumMbid ?? null,
-        trackMbid: library?.trackMbid ?? null,
-        releaseMbid: null,
-        releaseYear: year(album.releaseDate),
-        trackNumber: place.trackNumber,
-        discNumber: place.discNumber,
-        albumTrackCount: null,
-        albumTrackTitles: [],
-      },
+      ...(needsAlbumMetadata && {
+        albumMetadata: {
+          albumName: album.title,
+          artistMbid: library?.artistMbid ?? null,
+          albumMbid: library?.albumMbid ?? null,
+          trackMbid: library?.trackMbid ?? null,
+          releaseMbid: null,
+          releaseYear: year(album.releaseDate),
+          trackNumber: place.trackNumber,
+          discNumber: place.discNumber,
+          albumTrackCount: null,
+          albumTrackTitles: [],
+        },
+      }),
     };
   }
   return null;
@@ -633,7 +680,10 @@ export async function resolveReusableTrackSource(
   if (aurralSource) return { source: aurralSource, reason: null };
   const folderSource = await findFolderSource(track, options);
   if (folderSource) return { source: folderSource, reason: null };
-  const copySource = options.anyAlbum ? await findCopySource(track) : null;
+  const copySource = await findCopySource(track, {
+    sameAlbumOnly: requiresSameAlbum(options),
+    crossAlbumMetadata: Boolean(options.anyAlbum),
+  });
   if (copySource) return { source: copySource, reason: null };
   return { source: null, reason: "No reusable Library or read-only folder file found" };
 }
@@ -649,6 +699,11 @@ export async function resolveRepairTrackSource(
   if (folderSource) return { source: folderSource, reason: null };
   const aurralSource = await findAurralSource(track, options);
   if (aurralSource) return { source: aurralSource, reason: null };
+  const copySource = await findCopySource(track, {
+    sameAlbumOnly: requiresSameAlbum(options),
+    crossAlbumMetadata: false,
+  });
+  if (copySource) return { source: copySource, reason: null };
   return { source: null, reason: "No reusable Library or read-only folder file found" };
 }
 

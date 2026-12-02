@@ -1775,3 +1775,105 @@ test("play queues and playlists keep the album copy a client put in them", async
     remove();
   }
 });
+
+test("Subsonic compilation songs resolve the performer's real artist ID and playlist tag refresh updates performer MBIDs", () => {
+  const vaMbid = "89ad4ac3-39f7-470e-963a-56509c546377";
+  const cartiMbid = "2baf3276-ed6a-4349-8d2e-f4601e7b2167";
+  const va = libraryStore.upsertLibraryArtist({
+    identityKey: `mbid:${vaMbid}`,
+    mbid: vaMbid,
+    name: "Various Artists",
+  });
+  const carti = libraryStore.upsertLibraryArtist({
+    identityKey: "artist:custom-carti",
+    mbid: cartiMbid,
+    name: "Playboi Carti",
+  });
+  const cartiAlbum = libraryStore.upsertLibraryAlbum({
+    identityKey: "release-group:55555555-5555-4555-8555-555555555554",
+    artistId: carti.id,
+    title: "Whole Lotta Red",
+  });
+  const cartiOwnTrack = libraryStore.upsertLibraryTrack({
+    identityKey: "recording:66666666-6666-4666-8666-666666666665",
+    title: "Rockstar Made",
+    artistName: "Playboi Carti",
+    artistMbids: [cartiMbid],
+  });
+  libraryStore.linkLibraryAlbumTrack({
+    albumId: cartiAlbum.id,
+    trackId: cartiOwnTrack.id,
+    trackNumber: 1,
+  });
+  libraryStore.upsertLibraryMediaFile({
+    trackId: cartiOwnTrack.id,
+    albumId: cartiAlbum.id,
+    source: "aurral",
+    path: "/test/subsonic-carti/01.flac",
+    format: "flac",
+    available: true,
+  });
+  const comp = libraryStore.upsertLibraryAlbum({
+    identityKey: "release-group:55555555-5555-4555-8555-555555555555",
+    artistId: va.id,
+    title: "GTA VI Soundtrack",
+    albumArtist: "Various Artists",
+  });
+  const track = libraryStore.upsertLibraryTrack({
+    identityKey: "recording:66666666-6666-4666-8666-666666666666",
+    mbid: "66666666-6666-4666-8666-666666666666",
+    title: "AHH YEA",
+    artistName: "Playboi Carti",
+    artistMbids: [cartiMbid],
+  });
+  const untagged = libraryStore.upsertLibraryTrack({
+    identityKey: "recording:77777777-7777-4777-8777-777777777777",
+    title: "Untagged Cut",
+    artistName: "Mystery Performer",
+  });
+  libraryStore.linkLibraryAlbumTrack({ albumId: comp.id, trackId: track.id, trackNumber: 1 });
+  libraryStore.linkLibraryAlbumTrack({ albumId: comp.id, trackId: untagged.id, trackNumber: 2 });
+  const taggedPath = "/test/subsonic-va/01.flac";
+  const untaggedPath = "/test/subsonic-va/02.flac";
+  libraryStore.upsertLibraryMediaFile({
+    trackId: track.id,
+    albumId: comp.id,
+    source: "aurral",
+    path: taggedPath,
+    format: "flac",
+    available: true,
+  });
+  libraryStore.upsertLibraryMediaFile({
+    trackId: untagged.id,
+    albumId: comp.id,
+    source: "aurral",
+    path: untaggedPath,
+    format: "flac",
+    available: true,
+  });
+
+  const resolved = subsonic.resolveSong(idFor("song", track.identity_key));
+  assert.ok(resolved != null);
+  assert.equal(resolved.song.artist, "Playboi Carti");
+  assert.equal(resolved.song.artists[0]?.musicBrainzId, cartiMbid);
+  assert.equal(resolved.song.artists[0]?.id, idFor("artist", carti.identity_key));
+  assert.equal(resolved.artistMbid, cartiMbid);
+  const artistPage = subsonic.getArtist(resolved.song.artists[0]!.id);
+  assert.equal(artistPage?.name, "Playboi Carti");
+
+  assert.deepEqual(Object.fromEntries(libraryTagsByPath([taggedPath, untaggedPath])), {
+    [taggedPath]: {
+      trackName: "AHH YEA",
+      artistName: "Playboi Carti",
+      albumName: "GTA VI Soundtrack",
+      artistMbid: cartiMbid,
+      artistMbids: [cartiMbid],
+    },
+    [untaggedPath]: {
+      trackName: "Untagged Cut",
+      artistName: "Mystery Performer",
+      albumName: "GTA VI Soundtrack",
+      artistMbid: null,
+    },
+  });
+});
