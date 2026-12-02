@@ -286,8 +286,9 @@ export function resolveLibraryTracks(
     if (!byTitle.has(title)) byTitle.set(title, []);
     byTitle.get(title)!.push(track);
     if (track.mbid) {
-      if (!byMbid.has(track.mbid)) byMbid.set(track.mbid, []);
-      byMbid.get(track.mbid)!.push(track);
+      const mbidKey = track.mbid.toLowerCase();
+      if (!byMbid.has(mbidKey)) byMbid.set(mbidKey, []);
+      byMbid.get(mbidKey)!.push(track);
     }
     for (const file of track.files ?? []) {
       if (
@@ -364,9 +365,9 @@ export function resolveLibraryTracks(
       };
     }
     // A shared recording MBID identifies the track even when the titles differ (remaster, typo).
-    const idPlacements = (track.trackMbid ? byMbid.get(track.trackMbid) || [] : []).flatMap(
-      playablePlacements,
-    );
+    const idPlacements = (
+      track.trackMbid ? byMbid.get(track.trackMbid.toLowerCase()) || [] : []
+    ).flatMap(playablePlacements);
     if (idPlacements.length > 0) {
       const chosen = pickBestPlacement(idPlacements, track)!;
       return {
@@ -381,7 +382,11 @@ export function resolveLibraryTracks(
       playablePlacements(entry).filter(
         ({ album }) =>
           matchesLibraryTrack(track, library, entry, album) &&
-          !(track.trackMbid && entry.mbid && track.trackMbid !== entry.mbid) &&
+          !(
+            track.trackMbid &&
+            entry.mbid &&
+            track.trackMbid.toLowerCase() !== entry.mbid.toLowerCase()
+          ) &&
           !albumsConflict(album, track),
       ),
     );
