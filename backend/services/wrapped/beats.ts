@@ -1,5 +1,5 @@
 import { spawn } from "node:child_process";
-import { parseFile } from "music-metadata";
+import { parseFile } from "../musicMetadata.ts";
 import { getDeezerPreviewLink } from "../apiClients/deezer.ts";
 import { parseFriendMediaPath } from "../friendLibraries/friendLibraryStore.ts";
 import { resolveLibraryTrackPath } from "../libraryReadModel.ts";
