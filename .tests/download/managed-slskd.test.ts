@@ -432,11 +432,18 @@ test("managed slskd setup, scan retry on busy/fault/idle-not-ready, startup forc
   assert.equal(deps.dbOps.getSettings().integrations?.slskd?.password, "my-password");
 
   const saved = await deps.saveAppSettings({
-    integrations: { slskd: { priority: 15, enabled: true } },
+    integrations: { slskd: { priority: 15, albumPriority: 25, enabled: true } },
   });
   assert.equal("error" in saved, false);
   assert.equal(deps.dbOps.getSettings().integrations?.slskd?.password, "my-password");
   assert.equal(deps.dbOps.getSettings().integrations?.slskd?.mode, "managed");
+  assert.equal(deps.dbOps.getSettings().integrations?.slskd?.albumPriority, 25);
+
+  const clearedAlbumPriority = await deps.saveAppSettings({
+    integrations: { slskd: { albumPriority: null } },
+  });
+  assert.equal("error" in clearedAlbumPriority, false);
+  assert.equal(deps.dbOps.getSettings().integrations?.slskd?.albumPriority, undefined);
 
   await writeFile(controlFile, JSON.stringify({ scanning: true, ready: false }), "utf8");
   const whileBusy = await deps.rescanManagedSlskdShares();

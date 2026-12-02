@@ -30,7 +30,13 @@ export type ManagedSlskdStatus = InferResponseType<
   200
 >;
 
-export function useManagedSlskd({ poll = false }: { poll?: boolean } = {}) {
+export function useManagedSlskd({
+  poll = false,
+  desiredEnabled,
+}: {
+  poll?: boolean;
+  desiredEnabled?: boolean;
+} = {}) {
   return useQuery({
     queryKey: queryKeys.managedSlskd,
     queryFn: () => parseResponse(downloadClientSettingsClient.slskd.managed.$get()),
@@ -38,6 +44,13 @@ export function useManagedSlskd({ poll = false }: { poll?: boolean } = {}) {
       if (!poll) return false;
       const data = query.state.data;
       if (!data?.supported) return false;
+      if (
+        desiredEnabled !== undefined &&
+        data.mode === "managed" &&
+        data.enabled !== desiredEnabled
+      ) {
+        return 1000;
+      }
       if (
         data.status === "installing" ||
         data.status === "starting" ||
@@ -150,7 +163,9 @@ export function SlskdDetail({ definition }: { definition: DownloadClientDefiniti
   const { settings, updateSettings, fetchSettings, showSuccess, showError, showInfo } =
     useServerSettings();
   const queryClient = useQueryClient();
-  const { data: managed, isPending } = useManagedSlskd({ poll: true });
+  const config = clientConfig(settings, definition);
+  const enabled = isClientEnabled(definition, config);
+  const { data: managed, isPending } = useManagedSlskd({ poll: true, desiredEnabled: enabled });
   const [manualOverride, setManualOverride] = useState<boolean | null>(null);
   const [editingAccount, setEditingAccount] = useState(false);
   const [username, setUsername] = useState("");
@@ -166,8 +181,6 @@ export function SlskdDetail({ definition }: { definition: DownloadClientDefiniti
   const [uninstalling, setUninstalling] = useState(false);
   const [uninstallError, setUninstallError] = useState<string | null>(null);
   const [switchingManual, setSwitchingManual] = useState(false);
-
-  const config = clientConfig(settings, definition);
 
   if (isPending) {
     return (
@@ -220,18 +233,16 @@ export function SlskdDetail({ definition }: { definition: DownloadClientDefiniti
     );
   }
 
-  const updateSlskd = (patch: Partial<typeof settings.integrations.slskd>) => {
+  const updateSlskd = (patch: Record<string, unknown>) => {
     setTestStatus(null);
     updateSettings({
       ...settings,
       integrations: {
         ...settings.integrations,
-        slskd: { ...settings.integrations.slskd, ...patch },
+        [definition.key]: { ...config, ...patch },
       },
     });
   };
-
-  const enabled = isClientEnabled(definition, config);
 
   if (!isManagedConfigured || editingAccount) {
     const isUpdating = isManagedConfigured && editingAccount;
@@ -367,9 +378,6 @@ export function SlskdDetail({ definition }: { definition: DownloadClientDefiniti
 
   const handleToggleEnabled = (nextEnabled: boolean) => {
     updateSlskd({ enabled: nextEnabled });
-    window.setTimeout(() => {
-      void queryClient.invalidateQueries({ queryKey: queryKeys.managedSlskd });
-    }, 600);
   };
 
   const handleRescan = async () => {
@@ -601,7 +609,7 @@ export function SlskdDetail({ definition }: { definition: DownloadClientDefiniti
             value={String(config.albumPriority ?? "")}
             onChange={(event) => {
               const next = event.target.value;
-              updateSlskd({ albumPriority: next === "" ? undefined : Number(next) });
+              updateSlskd({ albumPriority: next === "" ? null : Number(next) });
             }}
           />
         </SettingsRow>

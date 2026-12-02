@@ -1103,6 +1103,7 @@ async function launchManagedProcess(config: {
   }
 
   const sharedDirs = await resolveManagedShareDirs(shutdownController.signal);
+  const mirrorGeneration = rescanGeneration;
   const mirror = await syncManagedShareMirror({ signal: shutdownController.signal });
   const savedFingerprint = await readSavedShareFingerprint();
   const forceShareScan = mirror.changed || savedFingerprint !== mirror.fingerprint;
@@ -1167,6 +1168,47 @@ async function launchManagedProcess(config: {
     spawnFailure = error;
   });
 
+  let committed = false;
+  let exitHandled = false;
+  const handleExit = (code: number | null, signal: NodeJS.Signals | null) => {
+    if (!committed || exitHandled) return;
+    exitHandled = true;
+    if (running !== proc) return;
+    running = null;
+    proc.activeScanGeneration = null;
+    proc.activeScanFingerprint = null;
+    if (stopping) {
+      runtimeState = "stopped";
+      return;
+    }
+    const livedMs = Date.now() - proc.startedAt;
+    const isFastCrash = livedMs < FAST_CRASH_WINDOW_MS;
+    restartAttempts = isFastCrash ? restartAttempts + 1 : 1;
+    const lastLine = proc.tail.trim().split(/\r?\n/).filter(Boolean).at(-1);
+    logger.warn("slskd", `Managed slskd stopped (${signal || code})`, {
+      attempt: restartAttempts,
+      detail: lastLine,
+    });
+    if (restartAttempts > MAX_FAST_CRASHES) {
+      runtimeState = "error";
+      runtimeError =
+        process.platform === "win32"
+          ? "slskd stopped repeatedly. Check Windows Security protection history or your Soulseek login, then try again."
+          : lastLine || "Managed slskd stopped repeatedly. Check logs and try again.";
+      return;
+    }
+    runtimeState = "starting";
+    const delay =
+      RESTART_DELAYS_MS[Math.min(restartAttempts - 1, RESTART_DELAYS_MS.length - 1)] ?? 5_000;
+    clearRestartTimer();
+    restartTimer = setTimeout(() => {
+      restartTimer = null;
+      void syncManagedSlskd();
+    }, delay);
+    restartTimer.unref?.();
+  };
+  child.once("exit", handleExit);
+
   const deadline = Date.now() + STARTUP_TIMEOUT_MS;
   let readyProbe: Awaited<ReturnType<typeof probeLive>> = null;
   while (Date.now() < deadline) {
@@ -1187,7 +1229,13 @@ async function launchManagedProcess(config: {
     await waitOrAbort(STARTUP_POLL_MS, shutdownController.signal);
   }
 
-  if (!readyProbe || running !== proc || stopping) {
+  if (
+    !readyProbe ||
+    running !== proc ||
+    stopping ||
+    child.exitCode !== null ||
+    child.signalCode !== null
+  ) {
     if (running === proc) running = null;
     if (child.exitCode === null && child.signalCode === null) {
       try {
@@ -1258,6 +1306,12 @@ async function launchManagedProcess(config: {
 
   runtimeState = "running";
   runtimeError = null;
+  committed = true;
+
+  if (child.exitCode !== null || child.signalCode !== null) {
+    handleExit(child.exitCode, child.signalCode);
+    return null;
+  }
 
   if (forceShareScan) {
     const startupScanDone =
@@ -1267,11 +1321,13 @@ async function launchManagedProcess(config: {
       !readyProbe.sharesCancelled &&
       readyProbe.sharedFiles === mirror.linked;
     if (startupScanDone) {
-      ackedRescanGeneration = Math.max(ackedRescanGeneration, rescanGeneration);
+      ackedRescanGeneration = Math.max(ackedRescanGeneration, mirrorGeneration);
       await writeSavedShareFingerprint(mirror.fingerprint);
+      if (running === proc && !stopping && hasPendingRescan(proc)) {
+        scheduleNextRescanTimer(RESCAN_RETRY_MS);
+      }
     } else {
-      rescanGeneration += 1;
-      proc.activeScanGeneration = rescanGeneration;
+      proc.activeScanGeneration = mirrorGeneration;
       proc.activeScanFingerprint = mirror.fingerprint;
       scheduleNextRescanTimer(RESCAN_RETRY_MS);
     }
@@ -1279,43 +1335,7 @@ async function launchManagedProcess(config: {
     scheduleNextRescanTimer(RESCAN_RETRY_MS);
   }
 
-  child.once("exit", (code, signal) => {
-    if (running !== proc) return;
-    running = null;
-    proc.activeScanGeneration = null;
-    proc.activeScanFingerprint = null;
-    if (stopping) {
-      runtimeState = "stopped";
-      return;
-    }
-    const livedMs = Date.now() - proc.startedAt;
-    const isFastCrash = livedMs < FAST_CRASH_WINDOW_MS;
-    restartAttempts = isFastCrash ? restartAttempts + 1 : 1;
-    const lastLine = proc.tail.trim().split(/\r?\n/).filter(Boolean).at(-1);
-    logger.warn("slskd", `Managed slskd stopped (${signal || code})`, {
-      attempt: restartAttempts,
-      detail: lastLine,
-    });
-    if (restartAttempts > MAX_FAST_CRASHES) {
-      runtimeState = "error";
-      runtimeError =
-        process.platform === "win32"
-          ? "slskd stopped repeatedly. Check Windows Security protection history or your Soulseek login, then try again."
-          : lastLine || "Managed slskd stopped repeatedly. Check logs and try again.";
-      return;
-    }
-    runtimeState = "starting";
-    const delay =
-      RESTART_DELAYS_MS[Math.min(restartAttempts - 1, RESTART_DELAYS_MS.length - 1)] ?? 5_000;
-    clearRestartTimer();
-    restartTimer = setTimeout(() => {
-      restartTimer = null;
-      void syncManagedSlskd();
-    }, delay);
-    restartTimer.unref?.();
-  });
-
-  return { url, port };
+  return running === proc ? { url, port } : null;
 }
 
 function sameStringList(left: readonly string[], right: readonly string[]) {
