@@ -1,5 +1,5 @@
 import { getApiErrorBody } from "./api/errors.ts";
-import { asApiError } from "./api/core.ts";
+import { asApiError, setStoredAuth } from "./api/core.ts";
 import { parseResponse } from "hono/client";
 import { authClient } from "./api/clients/auth.ts";
 import { usersClient } from "./api/clients/users.ts";
@@ -119,14 +119,24 @@ export async function promptReauth() {
   const password = window.prompt("Enter your password to continue:");
   if (!password) return false;
   try {
-    await parseResponse(authClient.reauth.$post({ json: { currentPassword: password } }));
+    const res = await parseResponse(
+      authClient.reauth.$post({ json: { currentPassword: password } }),
+    );
+    if ("token" in res && typeof res.token === "string" && res.token) {
+      setStoredAuth({ token: res.token });
+    }
     return true;
   } catch (err) {
+    const status = asApiError(err)?.response?.status;
     const body = getApiErrorBody(err);
     window.alert(
-      body?.error === "no_local_password"
-        ? body.message || "This account has no local password. Sign out and back in to continue."
-        : "That password wasn't correct.",
+      status === 429
+        ? body?.message || "Too many attempts. Wait a bit before trying again."
+        : body?.error === "no_local_password"
+          ? body.message || "This account has no local password. Sign out and back in to continue."
+          : body?.error === "password_sign_in_disabled"
+            ? body.message || "Password sign-in is turned off. Sign in with SSO."
+            : "That password wasn't correct.",
     );
     return false;
   }

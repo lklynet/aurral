@@ -64,6 +64,7 @@ export function createConnectApp() {
     .use(rateLimit({ windowMs: FIFTEEN_MINUTES, limit: 5000 }))
     .use(authenticateConnect)
     .use("/api/auth/login", signInLimit)
+    .use("/api/auth/reauth", signInLimit)
     .use("/api/auth/pair", signInLimit)
     .use("/api/auth/connect-exchange", signInLimit)
     .use("/api/users/me/password", signInLimit)

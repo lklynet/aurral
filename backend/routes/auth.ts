@@ -249,11 +249,8 @@ export default new Hono<AppEnv>()
   })
   .post("/reauth", requireAuth, validate("json", reauthBody), (c) => {
     const token = bearerToken(c);
-    if (!token) {
-      return c.json({ error: "Reauthentication requires an active session" }, 400);
-    }
     const user = userOps.getUserById(c.var.user.id);
-    if (!user) {
+    if (!user || user.status !== "active") {
       return c.json({ error: "Current password is incorrect" }, 400);
     }
     if (!user.hasLocalPassword) {
@@ -269,8 +266,26 @@ export default new Hono<AppEnv>()
     if (!verifyPassword(c.req.valid("json").currentPassword || "", user.passwordHash)) {
       return c.json({ error: "Current password is incorrect" }, 400);
     }
-    touchReauth(token);
-    return c.json({ success: true }, 200);
+    if (token && getSessionByToken(token)) {
+      touchReauth(token);
+      return c.json({ success: true }, 200);
+    }
+    if (isOidcOnly()) {
+      return c.json(
+        {
+          error: "password_sign_in_disabled",
+          message: "Password sign-in is turned off. Sign in with SSO.",
+        },
+        403,
+      );
+    }
+    const session = createSession(
+      user.id,
+      c.var.clientIp || null,
+      c.req.header("user-agent") || null,
+      { reauthenticated: true },
+    );
+    return c.json({ success: true, token: session.token }, 200);
   })
   .get("/api-key", requireAuth, requireAdmin, (c) =>
     c.json({ apiKey: getApiKey(), managedByEnv: isApiKeyManagedByEnv() }, 200),

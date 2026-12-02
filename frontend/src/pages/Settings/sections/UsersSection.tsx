@@ -221,9 +221,14 @@ function UsersGroup({ users }: { users: ReturnType<typeof useSettingsUsers> }) {
   );
 }
 
+export function isGoogleOAuthConfigured(google: GoogleSettings | undefined) {
+  return Boolean(google?.enabled || google?.clientId || google?.clientSecret);
+}
+
 function SignInGroup() {
   const { settings } = useServerSettings();
   const google: GoogleSettings = settings.integrations.google ?? {};
+  if (!isGoogleOAuthConfigured(google)) return null;
 
   return (
     <SettingsGroup title="Sign-in">
@@ -347,10 +352,13 @@ function HubAccountsGroup({ users }: { users: ReturnType<typeof useSettingsUsers
 export function UsersSection() {
   const item = useSettingsItem();
   const { user: me } = useAuth();
+  const { settings } = useServerSettings();
   const users = useSettingsUsers();
 
   if (item === "new") return <NewUserPage />;
-  if (item === "google") return <GooglePage />;
+  if (item === "google" && isGoogleOAuthConfigured(settings.integrations.google)) {
+    return <GooglePage />;
+  }
   if (item === "defaults") return <DefaultPermissionsPage />;
   if (item && /^\d+$/.test(item)) {
     const user = users.data?.find((entry) => String(entry.id) === item && entry.id !== me?.id);

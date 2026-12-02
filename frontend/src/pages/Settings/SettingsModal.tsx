@@ -14,7 +14,11 @@ import {
 } from "./settingsSections";
 import { SettingsLink, useSettingsRoute } from "../../navigation/settingsRoute";
 import { SettingsScrollContext, SettingsShell } from "./SettingsLayout";
-import { ServerSettingsGate, ServerSettingsProvider } from "./SettingsProviders";
+import {
+  ServerSettingsGate,
+  ServerSettingsProvider,
+  useOptionalServerSettings,
+} from "./SettingsProviders";
 import { ProfileSection } from "./sections/ProfileSection";
 import { ListeningSection } from "./sections/ListeningSection";
 import { AppearanceSection } from "./sections/AppearanceSection";
@@ -22,7 +26,7 @@ import { DesktopSection } from "./sections/DesktopSection";
 import { SharedLinksSection } from "./sections/SharedLinksSection";
 import { GeneralSection } from "./sections/GeneralSection";
 import { ConnectSection, useConnectNeedsAttention } from "./sections/ConnectSection";
-import { UsersSection } from "./sections/UsersSection";
+import { UsersSection, isGoogleOAuthConfigured } from "./sections/UsersSection";
 import { LibrarySection } from "./sections/LibrarySection";
 import { MonitoringSection } from "./sections/MonitoringSection";
 import { DownloadsSection } from "./sections/DownloadsSection";
@@ -56,10 +60,31 @@ const isEditable = (target: EventTarget | null) =>
   (target.isContentEditable || ["INPUT", "SELECT", "TEXTAREA"].includes(target.tagName));
 
 export default function SettingsModal() {
-  const { hasPermission, bootstrap } = useAuth();
+  const { hasPermission } = useAuth();
   const route = useSettingsRoute();
   const isAdmin = hasPermission("accessSettings");
   const { section } = resolveSettingsPath(route.path, isAdmin, desktop !== null);
+
+  if (isAdmin) {
+    return (
+      <ServerSettingsProvider section={section.id}>
+        <SettingsModalContent isAdmin={isAdmin} section={section} />
+      </ServerSettingsProvider>
+    );
+  }
+  return <SettingsModalContent isAdmin={isAdmin} section={section} />;
+}
+
+function SettingsModalContent({
+  isAdmin,
+  section,
+}: {
+  isAdmin: boolean;
+  section: ReturnType<typeof resolveSettingsPath>["section"];
+}) {
+  const { bootstrap } = useAuth();
+  const serverSettings = useOptionalServerSettings();
+  const route = useSettingsRoute();
   const sections = visibleSettingsSections(isAdmin, desktop !== null);
   const groups = SETTINGS_GROUPS.filter((group) =>
     sections.some((entry) => entry.group === group.id),
@@ -69,15 +94,19 @@ export default function SettingsModal() {
   const pluginsHaveUpdates = usePluginsHaveUpdates({ enabled: isAdmin });
   const searchRef = useRef<HTMLInputElement>(null);
   const [query, setQuery] = useState("");
+  const googleOAuth = serverSettings?.settingsLoaded
+    ? isGoogleOAuthConfigured(serverSettings.settings.integrations.google)
+    : Boolean(bootstrap?.googleLoginEnabled);
   const results = useMemo(
     () =>
       searchSettings(query, {
         canManageServer: isAdmin,
         desktop: desktop !== null,
         signInMethods: Boolean(bootstrap?.oidcEnabled || bootstrap?.googleLoginEnabled),
+        googleOAuth,
         sidebarArt: resolveSidebarStageBackdropVariant() !== null,
       }),
-    [query, isAdmin, bootstrap?.oidcEnabled, bootstrap?.googleLoginEnabled],
+    [query, isAdmin, bootstrap?.oidcEnabled, bootstrap?.googleLoginEnabled, googleOAuth],
   );
   const [target, setTarget] = useState<SettingsSearchResult | null>(null);
   const scrolled = useCallback(() => setTarget(null), []);
@@ -213,13 +242,7 @@ export default function SettingsModal() {
         </>
       }
     >
-      <SettingsScrollContext.Provider value={scroll}>
-        {isAdmin ? (
-          <ServerSettingsProvider section={section.id}>{pane}</ServerSettingsProvider>
-        ) : (
-          pane
-        )}
-      </SettingsScrollContext.Provider>
+      <SettingsScrollContext.Provider value={scroll}>{pane}</SettingsScrollContext.Provider>
     </SettingsShell>
   );
 }

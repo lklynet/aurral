@@ -6,7 +6,8 @@ import { useAuth } from "../../../contexts/AuthContext";
 import { useToast } from "../../../contexts/ToastContext";
 import { queryKeys } from "../../../queryClient.ts";
 import { usersClient } from "../../../utils/api/clients/users.ts";
-import { setStoredAuth } from "../../../utils/api/core.ts";
+import { clearAuthStorage, setStoredAuth } from "../../../utils/api/core.ts";
+import { invalidateBootstrapCache } from "../../../utils/appHealth.ts";
 import {
   isReauthRequiredError,
   promptReauth,
@@ -58,7 +59,7 @@ function useConnectedNotice() {
 
 function PasswordGroup() {
   const formId = useId();
-  const { user, logout } = useAuth();
+  const { user, bootstrap, logout, refreshAuth } = useAuth();
   const { showSuccess, showError } = useToast();
   const queryClient = useQueryClient();
   const identities = useMyIdentities();
@@ -71,6 +72,7 @@ function PasswordGroup() {
   if (identities.isPending) return null;
 
   const hasLocalPassword = identities.data?.hasLocalPassword !== false;
+  const oidcOnly = Boolean(bootstrap?.oidcEnabled && bootstrap?.oidcOnly);
   const mismatch = confirmPassword.length > 0 && confirmPassword !== newPassword;
   const ready =
     newPassword.length > 0 &&
@@ -83,8 +85,10 @@ function PasswordGroup() {
         json: { currentPassword: hasLocalPassword ? currentPassword : undefined, newPassword },
       }),
     );
+    if (oidcOnly) return "oidc_reauth" as const;
     const session = await logIn(user?.username, newPassword);
     if (session?.token) setStoredAuth({ token: session.token });
+    return "signed_in" as const;
   };
 
   const handleSubmit = async (event: FormEvent) => {
@@ -92,8 +96,9 @@ function PasswordGroup() {
     if (!ready) return;
     setSaving(true);
     try {
+      let outcome: "oidc_reauth" | "signed_in";
       try {
-        await save();
+        outcome = await save();
       } catch (err) {
         if (!isReauthRequiredError(err)) throw err;
         if (!hasLocalPassword) {
@@ -101,11 +106,22 @@ function PasswordGroup() {
           return;
         }
         if (!(await promptReauth())) return;
-        await save();
+        outcome = await save();
       }
       setCurrentPassword("");
       setNewPassword("");
       setConfirmPassword("");
+      if (outcome === "oidc_reauth") {
+        clearAuthStorage();
+        invalidateBootstrapCache();
+        showSuccess(
+          hasLocalPassword
+            ? "Password changed. Sign in with SSO to continue."
+            : "Password set. Sign in with SSO to continue.",
+        );
+        await refreshAuth();
+        return;
+      }
       showSuccess(hasLocalPassword ? "Password changed" : "Password set");
       await Promise.all([
         queryClient.invalidateQueries({ queryKey: queryKeys.myIdentities(user?.id) }),

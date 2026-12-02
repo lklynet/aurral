@@ -558,23 +558,35 @@ test("sharing sends now playing and top plays, Off clears aurral.org, and relink
   await revoked(1);
 });
 
-test("direct hub sign-in requires opt-in, verifies the live link and browser cookie, and sets recent auth", async () => {
+test("direct hub sign-in enables on new links, preserves legacy opt-out, verifies the live link and browser cookie, and sets recent auth", async () => {
   const { resetHubSignInStateForTests } = await import("../../backend/services/hubSignIn.ts");
   const { createSession, getSessionByToken } =
     await import("../../backend/config/session-helpers.ts");
   resetHubSignInStateForTests();
 
+  const anonApp = signedInAs(undefined).route("/", api);
+  const bootstrapUnlinked = (await (await anonApp.request("/health/bootstrap")).json()) as {
+    hubSignInEnabled?: boolean;
+  };
+  assert.equal(bootstrapUnlinked.hubSignInEnabled, false);
+
   const pending = await link.startHubLink(lee);
   await approve(pending.state === "pending" ? pending.code : "", "account-signin", "lee_signin");
   const linked = await link.hubLinkStatus(lee.id);
   assert.equal(linked.state, "linked");
-  assert.equal("allowSignIn" in linked ? linked.allowSignIn : null, false);
+  assert.equal("allowSignIn" in linked ? linked.allowSignIn : null, true);
 
-  const anonApp = signedInAs(undefined).route("/", api);
-  const bootstrapBefore = (await (await anonApp.request("/health/bootstrap")).json()) as {
+  const bootstrapAfterLink = (await (await anonApp.request("/health/bootstrap")).json()) as {
     hubSignInEnabled?: boolean;
   };
-  assert.equal(bootstrapBefore.hubSignInEnabled, false);
+  assert.equal(bootstrapAfterLink.hubSignInEnabled, true);
+
+  // Legacy links created before link=sign-in stay opt-in until explicitly enabled.
+  db.prepare<[number]>("UPDATE hub_links SET allow_sign_in = 0 WHERE user_id = ?").run(lee.id);
+  const bootstrapLegacyOff = (await (await anonApp.request("/health/bootstrap")).json()) as {
+    hubSignInEnabled?: boolean;
+  };
+  assert.equal(bootstrapLegacyOff.hubSignInEnabled, false);
 
   const enabled = await link.setHubLinkSignIn(lee.id, true);
   assert.equal(enabled.state, "linked");
@@ -716,7 +728,6 @@ test("desktop hub sign-in requires loopback returnTo, verifies state and verifie
     "lee_desktop",
   );
   await link.hubLinkStatus(lee.id);
-  await link.setHubLinkSignIn(lee.id, true);
 
   for (const invalidReturnTo of [
     "https://evil.example/api/auth/hub/callback",
@@ -857,4 +868,41 @@ test("an Aurral-only user cannot unlink, disable sign-in, or turn off aurral.org
   assert.equal("allowSignIn" in turnedOff ? turnedOff.allowSignIn : null, false);
   link.forgetHubLink(cloudAdmin.id);
   userOps.deleteUser(cloudAdmin.id);
+});
+
+test("POST /api/hub-link requires recent authentication before starting a sign-in link", async () => {
+  const { createSession } = await import("../../backend/config/session-helpers.ts");
+  const { hashPassword } = await import("../../backend/services/passwordHash.ts");
+  const bypassUser = userOps.createUser("lan_admin", hashPassword("secret-pass-123"), "admin");
+  assert.ok(bypassUser);
+  const stale = createSession(lee.id, null, null, { reauthenticated: false });
+  const authed = signedInAs(userOps.getUserById(lee.id) || undefined).route("/", api);
+
+  const staleRes = await authed.request("/hub-link", {
+    method: "POST",
+    headers: { authorization: `Bearer ${stale.token}` },
+  });
+  assert.equal(staleRes.status, 401);
+  assert.equal(((await staleRes.json()) as { error?: string }).error, "reauth_required");
+
+  const bypassApp = signedInAs(userOps.getUserById(bypassUser.id) || undefined).route("/", api);
+  const bypassNoToken = await bypassApp.request("/hub-link", { method: "POST" });
+  assert.equal(bypassNoToken.status, 401);
+
+  const reauthRes = await bypassApp.request("/auth/reauth", {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ currentPassword: "secret-pass-123" }),
+  });
+  assert.equal(reauthRes.status, 200);
+  const { token: mintedToken } = (await reauthRes.json()) as { token?: string };
+  assert.ok(mintedToken);
+
+  const freshRes = await bypassApp.request("/hub-link", {
+    method: "POST",
+    headers: { authorization: `Bearer ${mintedToken}` },
+  });
+  assert.equal(freshRes.status, 200);
+  assert.equal(((await freshRes.json()) as { state?: string }).state, "pending");
+  userOps.deleteUser(bypassUser.id);
 });

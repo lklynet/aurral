@@ -1,5 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { parseResponse } from "hono/client";
+import { useAuth } from "../../../contexts/AuthContext";
 import { useToast } from "../../../contexts/ToastContext";
 import { queryKeys } from "../../../queryClient.ts";
 import { authClient } from "../../../utils/api/clients/auth.ts";
@@ -8,6 +9,7 @@ import { formatRelativeTime } from "../../../utils/dateTime.ts";
 import { HOSTED, serverUrl } from "../../../utils/server.ts";
 import { SettingsGroup, SettingsRow } from "../SettingsLayout";
 import { AddressRow } from "./AddressRow";
+import { useMyIdentities } from "./ConnectedAccountsSection";
 
 const HTTPS_DOCS = "https://docs.aurral.org/using/music-aurral-org/";
 
@@ -37,7 +39,10 @@ const deviceName = (userAgent: string | null) => {
 };
 
 export function DevicesGroup({ userId }: { userId: number }) {
+  const { user } = useAuth();
   const { showError } = useToast();
+  const identities = useMyIdentities();
+  const hasLocalPassword = identities.data?.hasLocalPassword !== false;
   const queryClient = useQueryClient();
   const queryKey = queryKeys.mySessions(userId);
   const sessions = useQuery({
@@ -104,7 +109,13 @@ export function DevicesGroup({ userId }: { userId: number }) {
         <AddressRow
           label="Connect address"
           address={connectUrl}
-          help="For Subsonic apps away from home, with your username and password."
+          help={
+            !identities.isPending && !hasLocalPassword
+              ? `For Subsonic apps away from home${user?.username ? ` (username: ${user.username})` : ""}. Set a password above first.`
+              : user?.username
+                ? `For Subsonic apps away from home. Username: ${user.username}, with your password.`
+                : "For Subsonic apps away from home, with your username and password."
+          }
         />
       ) : null}
       {rows.map((session) => (

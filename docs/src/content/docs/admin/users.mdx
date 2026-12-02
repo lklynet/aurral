@@ -108,24 +108,15 @@ Later SSO sign-ins open this account. Aurral refuses the link if the SSO account
 
 ## Sign in with Google
 
-Google sign-in lets a user sign in to an account that already exists. It never creates an account and never changes a role. A user must link the Google account first, while signed in another way.
-
-### Set up Google sign-in
-
-1. In the Google Cloud Console, create an OAuth client. Add the redirect URI `https://aurral.example.com/sso/google/callback`, with your Aurral host.
-2. In Aurral, open **Settings > Users > Google**.
-3. Enter the **Client ID**, **Client secret**, and **Redirect URI**.
-4. Turn on **Enabled**.
-
-Each user then opens **Settings > Profile > Sign-in methods** and selects **Add** next to **Google**. After that, the user can select **Sign in with Google** on the sign-in page.
+To sign in with Google, link a free [aurral.org account](/using/accounts/) in **Settings > Profile** and sign in with Google there. For a self-hosted identity provider, use [Single sign-on (OIDC)](#single-sign-on-oidc) above. Servers that already configured a standalone Google OAuth client keep working and can manage or disable it in **Settings > Users > Google**.
 
 ### Plex sign-in was removed
 
-Aurral no longer offers Sign in with Plex. Users who signed in with Plex use their password, Google, or single sign-on instead. An admin can set a password for a user in **Settings > Users**. If the admin signed in with Plex too, [reset the admin password](#reset-the-admin-password) from the server.
+Aurral no longer offers Sign in with Plex. Users who signed in with Plex use their password, an aurral.org account, or single sign-on instead. An admin can set a password for a user in **Settings > Users**. If the admin signed in with Plex too, [reset the admin password](#reset-the-admin-password) from the server.
 
 ### Manage connected accounts
 
-**Settings > Profile > Sign-in methods** lists the SSO and Google identities linked to your account. To remove one, select **Remove**.
+**Settings > Profile > Sign-in methods** lists any SSO identities linked to your account. To remove one, select **Remove**.
 
 You cannot remove your last way to sign in. If your account has no local password, set a password or link another account first.
 
@@ -134,7 +125,7 @@ You cannot remove your last way to sign in. If your account has no local passwor
 Some account changes need a recent sign-in:
 
 - Change your password
-- Add or remove Google
+- Add or remove a connected sign-in method
 
 If you signed in more than 15 minutes ago, Aurral asks for your current password first. If your account has no local password, sign out and sign in again, then retry.
 
