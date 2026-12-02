@@ -274,6 +274,7 @@ async function* walkAudioFiles(
   rootPath: string,
   isExcluded: (filePath: string) => boolean = () => false,
   followSymlinks = false,
+  onUnreadable: (filePath: string) => void = () => {},
 ): AsyncGenerator<string> {
   const entries = await fs.readdir(rootPath, { withFileTypes: true });
   for (const entry of entries) {
@@ -286,13 +287,14 @@ async function* walkAudioFiles(
         const target = await fs.stat(entryPath);
         isFile = target.isFile();
       } catch (error) {
-        if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
+        if ((error as NodeJS.ErrnoException).code === "ENOENT") continue;
+        onUnreadable(entryPath);
         continue;
       }
     }
     if (isDirectory) {
       if (isLibraryScanExcludedDirectory(entry.name) || isExcluded(entryPath)) continue;
-      yield* walkAudioFiles(entryPath, isExcluded, followSymlinks);
+      yield* walkAudioFiles(entryPath, isExcluded, followSymlinks, onUnreadable);
       continue;
     }
     if (isFile && AUDIO_EXTENSIONS.has(path.extname(entry.name).toLowerCase())) {
@@ -531,7 +533,11 @@ export async function scanMusicRoot({
     null;
   const scanResult = await withLibraryScan(source, resolvedRoot, (scanId) => {
     const run = async () => {
-      const files = requestedFiles || walkAudioFiles(resolvedRoot, isExcluded, followSymlinks);
+      const files =
+        requestedFiles ||
+        walkAudioFiles(resolvedRoot, isExcluded, followSymlinks, (filePath) =>
+          failedPaths.add(filePath),
+        );
       for await (const filePath of files) {
         result.filesSeen += 1;
         try {
