@@ -80,10 +80,12 @@ function pluginSource(plugin: InstalledPlugin): DownloadSource {
     }),
     ...(manifest?.albums === true && {
       albums: {
-        search: async (album, { upgrade }) =>
-          (await searchAlbum(album, upgrade)).filter((result) =>
-            isSameCoreAlbum(result.title, album.title),
-          ),
+        search: async (album, { upgrade, release }) => {
+          const titles = [album.title, release?.groupTitle].filter(Boolean);
+          return (await searchAlbum(album, upgrade)).filter((result) =>
+            titles.some((title) => isSameCoreAlbum(result.title, title)),
+          );
+        },
         manualSearch: (album) => searchAlbum(album, null),
         download: ({ result, album, directory }) =>
           call(
