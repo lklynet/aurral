@@ -281,6 +281,7 @@
         navigator.userAgent ||
         ""
       ).toLowerCase();
+      const archHint = `${navigator.platform || ""} ${navigator.userAgent || ""}`.toLowerCase();
 
       if (primary) {
         if (platform.includes("mac")) {
@@ -291,7 +292,12 @@
           primary.dataset.asset = "win-x64.exe";
         } else if (platform.includes("linux") && !platform.includes("android")) {
           primary.textContent = "Download for Linux";
-          primary.dataset.asset = "linux-x86_64.AppImage";
+          const isArm64 = archHint.includes("arm64") || archHint.includes("aarch64");
+          const isX64 =
+            archHint.includes("x86_64") || archHint.includes("x64") || archHint.includes("amd64");
+          if (isArm64 || isX64) {
+            primary.dataset.asset = isArm64 ? "linux-arm64.AppImage" : "linux-x86_64.AppImage";
+          }
         }
       }
 
