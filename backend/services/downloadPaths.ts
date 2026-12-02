@@ -302,7 +302,7 @@ function sameTitleFolder(album: FolderAlbum, pendingYear: string | null = null) 
   };
   const held = new Set(
     rows
-      .map((row) => folderKey(albumDirName(row.title)))
+      .map((row) => folderClaimKey(albumDirName(row.title)))
       .filter((rowKey) => rowKey.startsWith(`${key} (`)),
   );
   const folders = new Map<number, string>();
