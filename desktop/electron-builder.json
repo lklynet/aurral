@@ -1,0 +1,80 @@
+{
+  "appId": "org.aurral.desktop",
+  "productName": "Aurral",
+  "artifactName": "Aurral-${version}-${os}-${arch}.${ext}",
+  "directories": {
+    "output": "release",
+    "buildResources": "assets"
+  },
+  "npmRebuild": false,
+  "files": ["dist/**", "assets/**", "package.json"],
+  "extraResources": [
+    {
+      "from": "build",
+      "to": ".",
+      "filter": ["server/**/*", "server/**/node_modules/**/*"]
+    },
+    {
+      "from": "../frontend/dist-hosted",
+      "to": "web"
+    }
+  ],
+  "mac": {
+    "category": "public.app-category.music",
+    "icon": "assets/icon-mac.png",
+    "target": ["dmg", "zip"],
+    "hardenedRuntime": true,
+    "entitlements": "assets/entitlements.mac.plist",
+    "entitlementsInherit": "assets/entitlements.mac.plist",
+    "extendInfo": {
+      "NSLocalNetworkUsageDescription": "Aurral connects to music servers and devices on your network."
+    }
+  },
+  "dmg": {
+    "title": "Aurral",
+    "background": "assets/dmg-background.png",
+    "iconSize": 96,
+    "contents": [
+      { "x": 125, "y": 140, "type": "file" },
+      { "x": 375, "y": 140, "type": "link", "path": "/Applications" }
+    ]
+  },
+  "win": {
+    "icon": "assets/icon.png",
+    "target": ["nsis"]
+  },
+  "nsis": {
+    "oneClick": true,
+    "perMachine": false
+  },
+  "linux": {
+    "executableName": "aurral",
+    "syncDesktopName": true,
+    "icon": "assets/icon.png",
+    "target": ["AppImage", "deb"],
+    "category": "Audio",
+    "maintainer": "Aurral <noreply@aurral.org>"
+  },
+  "appImage": {
+    "artifactName": "Aurral-${os}-${arch}.${ext}"
+  },
+  "deb": {
+    "depends": [
+      "libgtk-3-0",
+      "libnotify4",
+      "libnss3",
+      "libxss1",
+      "libxtst6",
+      "xdg-utils",
+      "libatspi2.0-0",
+      "libuuid1",
+      "libsecret-1-0",
+      "libasound2t64 | libasound2"
+    ]
+  },
+  "publish": {
+    "provider": "github",
+    "owner": "lklynet",
+    "repo": "aurral"
+  }
+}

@@ -10,12 +10,23 @@ import {
 import { createRoot } from "react-dom/client";
 import "@fontsource-variable/inter/opsz.css";
 import "../index.css";
+import {
+  DESKTOP_API_FEATURE,
+  DESKTOP_SERVER_PORT,
+  type AurralDesktop,
+  type LocalServerState,
+} from "../../../lib/desktop.ts";
 import { isRecord } from "../../../lib/isRecord.ts";
 import { DotLoader } from "../components/DotLoader";
 import { ChevronRight } from "../components/icons";
-import { useSiteLogo } from "../hooks/useSiteLogo.ts";
 import { initializeTheme } from "../utils/theme.ts";
-import { hostOf, normalizeAddress, saveServer } from "../utils/server.ts";
+import {
+  desktop,
+  onThisComputer,
+  openThisComputer,
+  whenLocalServerSettles,
+} from "../utils/desktop.ts";
+import { activeServer, hostOf, normalizeAddress, saveServer } from "../utils/server.ts";
 import { checkServer } from "./checkServer.ts";
 import {
   completeConnectCallback,
@@ -23,13 +34,21 @@ import {
   fetchConnectServers,
   readConnectSession,
   setHostedLoginNotice,
+  signInWithDesktop,
   signOutConnect,
   startConnectSignIn,
   type ConnectDiscoveredServer,
   type ConnectSession,
 } from "./connectAuth.ts";
+import { findMatchingLanServer } from "./lanPreference.ts";
+import { SuiteLockup } from "./SuiteLockup.tsx";
+
+type LocalServerFailure = Extract<LocalServerState, { status: "failed" }>;
 
 export type HostedScreen =
+  | { kind: "choose" }
+  | { kind: "localStarting" }
+  | { kind: "localFailed"; failure: LocalServerFailure }
   | { kind: "connect"; initialError?: string; address?: string }
   | { kind: "connectCallback"; code: string; state: string }
   | { kind: "pair"; code: string; address: string }
@@ -50,24 +69,28 @@ const continueAfterConnecting = () => {
 
 const useAnotherServer = () => window.location.assign("/connect");
 
+const probeOptional = (address: string, timeoutMs?: number) =>
+  checkServer(address, timeoutMs).catch(() => null);
+
+type Exit = { label: string; onExit: () => void };
+
 function Card({
   title,
   subtitle,
   address,
   children,
 }: {
-  title: string;
+  title?: string;
   subtitle?: ReactNode;
   address?: string;
   children: ReactNode;
 }) {
-  const logo = useSiteLogo();
   return (
-    <main className="login-page">
-      <div className="login-card">
-        <div className="login-header">
-          <img src={logo.src} alt="Aurral" className={`login-logo${logo.className}`} />
-          <h1 className="login-title">{title}</h1>
+    <main className="login-page hosted-page">
+      <div className="login-card hosted-card">
+        <div className="hosted-header">
+          <SuiteLockup suffix={desktop ? "Desktop" : undefined} />
+          {title ? <h1 className="login-title">{title}</h1> : null}
           {address ? <p className="hosted-address">{address}</p> : null}
           {subtitle ? <p className="login-subtitle">{subtitle}</p> : null}
         </div>
@@ -77,12 +100,21 @@ function Card({
   );
 }
 
-function UnreachableCauses({ isConnect }: { isConnect?: boolean }) {
+function UnreachableCauses({ isConnect, typed }: { isConnect?: boolean; typed?: boolean }) {
   if (isConnect) {
     return (
       <ul className="hosted-list">
         <li>The server is off or asleep</li>
         <li>Its internet connection dropped</li>
+      </ul>
+    );
+  }
+  if (desktop) {
+    return (
+      <ul className="hosted-list">
+        <li>The server is off, or this computer can&apos;t reach it</li>
+        {typed ? <li>A home network address usually needs http:// in front</li> : null}
+        <li>A sign-in proxy like Authelia or Authentik sits in front of it</li>
       </ul>
     );
   }
@@ -129,14 +161,351 @@ function UnreachableCard({
   );
 }
 
+function useBrowserSignIn() {
+  const [waiting, setWaiting] = useState(false);
+  const start = async (bridge: AurralDesktop) => {
+    setWaiting(true);
+    const result = await signInWithDesktop(bridge).catch(() => ({
+      ok: false as const,
+      cancelled: false,
+    }));
+    setWaiting(false);
+    return result;
+  };
+  return { waiting, start };
+}
+
+function BrowserSignInCard() {
+  return (
+    <Card
+      title="Finish in your browser"
+      subtitle="Sign in with your Aurral account in your browser, then come back here."
+    >
+      <div className="hosted-actions">
+        <button
+          type="button"
+          className="btn btn-secondary btn--full login-submit"
+          onClick={() => void desktop?.invoke("signIn:cancel")}
+        >
+          Cancel
+        </button>
+      </div>
+    </Card>
+  );
+}
+
+function ExitFooter({ exit }: { exit: Exit }) {
+  return (
+    <p className="hosted-footer">
+      <button type="button" className="hosted-footer__action" onClick={exit.onExit}>
+        {exit.label}
+      </button>
+    </p>
+  );
+}
+
+function LocalServerStarting({
+  firstStart,
+  onBack,
+}: {
+  firstStart?: boolean;
+  onBack?: () => void;
+}) {
+  return (
+    <Card
+      title="Starting Aurral"
+      subtitle={firstStart ? "The first start takes a little longer." : undefined}
+    >
+      <div className="hosted-actions">
+        <button type="button" className="btn btn-primary btn--full login-submit" disabled>
+          <DotLoader size="sm" label={null} />
+          Starting…
+        </button>
+        {onBack ? (
+          <button
+            type="button"
+            className="btn btn-secondary btn--full login-submit"
+            onClick={onBack}
+          >
+            Back
+          </button>
+        ) : null}
+      </div>
+    </Card>
+  );
+}
+
+function LocalServerFailed({
+  failure,
+  onRetry,
+  secondary,
+}: {
+  failure: LocalServerFailure;
+  onRetry: () => void;
+  secondary: { label: string; onClick: () => void };
+}) {
+  return (
+    <Card title="Couldn't start Aurral">
+      <p className="login-error" role="alert">
+        {failure.reason === "portInUse"
+          ? `Another app is using port ${DESKTOP_SERVER_PORT}. Quit it, then try again.`
+          : "Aurral couldn't finish starting."}
+      </p>
+      <div className="hosted-actions">
+        <button type="button" className="btn btn-primary btn--full login-submit" onClick={onRetry}>
+          Try again
+        </button>
+        <button
+          type="button"
+          className="btn btn-secondary btn--full login-submit"
+          onClick={secondary.onClick}
+        >
+          {secondary.label}
+        </button>
+      </div>
+      {failure.reason === "crashed" ? (
+        <p className="hosted-footer">
+          <button
+            type="button"
+            className="hosted-footer__action"
+            onClick={() => void desktop?.invoke("server:reveal", "log")}
+          >
+            Show log
+          </button>
+        </p>
+      ) : null}
+    </Card>
+  );
+}
+
+function CustomServerForm({
+  initialAddress = "",
+  error,
+  onError,
+}: {
+  initialAddress?: string;
+  error: string | null;
+  onError: (message: string | null) => void;
+}) {
+  const [address, setAddress] = useState(initialAddress);
+  const [checking, setChecking] = useState(false);
+  const attempt = useRef(0);
+
+  useEffect(
+    () => () => {
+      attempt.current += 1;
+    },
+    [],
+  );
+
+  const submit = async (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    const normalized = normalizeAddress(address);
+    if (!normalized) {
+      onError(desktop ? "Enter your server's address." : "Enter your server's HTTPS address.");
+      return;
+    }
+    const current = ++attempt.current;
+    onError(null);
+    setChecking(true);
+    const server = await checkServer(normalized).catch(() => null);
+    if (current !== attempt.current) return;
+    setChecking(false);
+    if (!server) {
+      onError(`Couldn't reach ${hostOf(normalized)}.`);
+      return;
+    }
+    if (desktop && !server.features.includes(DESKTOP_API_FEATURE)) {
+      onError(
+        `${hostOf(normalized)} runs Aurral ${server.version}, which this app doesn't support. Update the server first.`,
+      );
+      return;
+    }
+    saveServer({ address: normalized, token: "", username: "" });
+    continueAfterConnecting();
+  };
+
+  return (
+    <form className="login-form" onSubmit={submit}>
+      <div className="login-labeled">
+        <label htmlFor="server-address" className="login-label">
+          {desktop
+            ? "Custom server (Tailscale, local IP, or domain)"
+            : "Custom server (Tailscale or domain)"}
+        </label>
+        <div className="hosted-inline-form">
+          <div className="login-field">
+            <input
+              id="server-address"
+              type="text"
+              inputMode="url"
+              autoComplete="url"
+              autoCapitalize="none"
+              autoCorrect="off"
+              spellCheck={false}
+              className="login-input"
+              placeholder={
+                desktop
+                  ? "https://music.tailnet.ts.net or http://192.168.1.20:2875"
+                  : "https://music.tailnet.ts.net"
+              }
+              value={address}
+              onChange={(event) => setAddress(event.target.value)}
+            />
+          </div>
+          <button
+            type="submit"
+            className="btn btn-secondary hosted-inline-submit"
+            disabled={checking}
+          >
+            {checking ? <DotLoader size="sm" label={null} /> : null}
+            Connect
+          </button>
+        </div>
+        {!desktop ? (
+          <p className="hosted-hint">
+            Needs an HTTPS address this device can reach.{" "}
+            <a href={HTTPS_DOCS} target="_blank" rel="noopener noreferrer" className="hosted-link">
+              How to get one
+            </a>
+          </p>
+        ) : null}
+      </div>
+      {error ? (
+        <div className="login-error" role="alert">
+          {error}
+          {error.startsWith("Couldn't reach") ? <UnreachableCauses typed /> : null}
+        </div>
+      ) : null}
+    </form>
+  );
+}
+
+type ChooseView =
+  | { kind: "menu" }
+  | { kind: "starting" }
+  | { kind: "failed"; failure: LocalServerFailure }
+  | { kind: "picker"; session: ConnectSession; autoConnect: boolean };
+
+function ChooseServer({ bridge }: { bridge: AurralDesktop }) {
+  const [view, setView] = useState<ChooseView>({ kind: "menu" });
+  const [savedSession, setSavedSession] = useState<ConnectSession | null>(() =>
+    readConnectSession(),
+  );
+  const [error, setError] = useState<string | null>(null);
+  const browserSignIn = useBrowserSignIn();
+  const attempt = useRef(0);
+  const back = () => setView({ kind: "menu" });
+
+  const runHere = async () => {
+    const current = ++attempt.current;
+    setError(null);
+    setView({ kind: "starting" });
+    const state = await whenLocalServerSettles(bridge, "server:start");
+    if (current !== attempt.current) return;
+    if (state.status === "running") return openThisComputer();
+    setView(state.status === "failed" ? { kind: "failed", failure: state } : { kind: "menu" });
+  };
+
+  const stopAndGoBack = () => {
+    attempt.current += 1;
+    void bridge.invoke("server:stop");
+    back();
+  };
+
+  const openConnect = async () => {
+    setError(null);
+    const existing = readConnectSession();
+    if (existing) {
+      setSavedSession(existing);
+      setView({ kind: "picker", session: existing, autoConnect: false });
+      return;
+    }
+    const result = await browserSignIn.start(bridge);
+    if (result.ok) {
+      setSavedSession(result.session);
+      setView({ kind: "picker", session: result.session, autoConnect: true });
+    } else if (!result.cancelled) {
+      setError("Couldn't sign in with Aurral. Try again.");
+    }
+  };
+
+  if (browserSignIn.waiting) return <BrowserSignInCard />;
+
+  switch (view.kind) {
+    case "starting":
+      return <LocalServerStarting firstStart onBack={stopAndGoBack} />;
+    case "failed":
+      return (
+        <LocalServerFailed
+          failure={view.failure}
+          onRetry={() => void runHere()}
+          secondary={{ label: "Back", onClick: stopAndGoBack }}
+        />
+      );
+    case "picker":
+      return (
+        <ConnectPicker
+          session={view.session}
+          autoConnectSingle={view.autoConnect}
+          exit={{ label: "Back", onExit: back }}
+          onManualEntry={back}
+          onSignedOut={(message) => {
+            setSavedSession(null);
+            if (message) setError(message);
+            back();
+          }}
+        />
+      );
+    case "menu":
+      return (
+        <Card
+          subtitle={
+            onThisComputer
+              ? "Sign in with your Aurral account to add another server, or enter an address directly."
+              : activeServer
+                ? "Switch to this computer, sign in with your Aurral account, or enter a server address."
+                : "Start on this computer, or sign in with your Aurral account to connect your servers."
+          }
+        >
+          <div className="hosted-actions">
+            {onThisComputer ? null : (
+              <button
+                type="button"
+                className="btn btn-primary btn--full login-submit"
+                onClick={() => void runHere()}
+              >
+                Run on this computer
+              </button>
+            )}
+            <button
+              type="button"
+              className={`btn ${onThisComputer ? "btn-primary" : "btn-secondary"} btn--full login-submit`}
+              onClick={() => void openConnect()}
+            >
+              {savedSession ? "Choose from your servers" : "Continue with Aurral"}
+            </button>
+          </div>
+          <div className="login-divider">
+            <span>or connect directly</span>
+          </div>
+          <CustomServerForm error={error} onError={setError} />
+          {activeServer ? <ExitFooter exit={backToOpenServer} /> : null}
+        </Card>
+      );
+  }
+}
+
 function ConnectPicker({
   session,
   autoConnectSingle,
+  exit,
   onManualEntry,
   onSignedOut,
 }: {
   session: ConnectSession;
   autoConnectSingle: boolean;
+  exit?: Exit;
   onManualEntry: () => void;
   onSignedOut: (message?: string) => void;
 }) {
@@ -144,32 +513,58 @@ function ConnectPicker({
   const [loadFailed, setLoadFailed] = useState(false);
   const [handle, setHandle] = useState<string | null>(session.handle);
   const [servers, setServers] = useState<ConnectDiscoveredServer[]>([]);
-  const [connecting, setConnecting] = useState<ConnectDiscoveredServer | null>(null);
+  const [lanByInstance, setLanByInstance] = useState<Record<string, string>>({});
+  const [connecting, setConnecting] = useState<{
+    server: ConnectDiscoveredServer;
+    address: string;
+  } | null>(null);
   const [offlineServer, setOfflineServer] = useState<ConnectDiscoveredServer | null>(null);
   const [error, setError] = useState<string | null>(null);
   const attempt = useRef(0);
 
   const openServer = useCallback(
-    async (server: ConnectDiscoveredServer, linkedHandle: string | null) => {
+    async (
+      server: ConnectDiscoveredServer,
+      linkedHandle: string | null,
+      knownLanAddress?: string | null,
+    ) => {
       const current = ++attempt.current;
       setError(null);
       setOfflineServer(null);
-      setConnecting(server);
-      const result = await exchangeServerSession(session.token, server);
+      const initialLan = knownLanAddress ?? null;
+      setConnecting({ server, address: initialLan ?? server.connectUrl });
+
+      const lanAddress =
+        initialLan ??
+        (desktop && server.lanHints.length > 0
+          ? ((await findMatchingLanServer(server.lanHints, server.instanceId, probeOptional))
+              ?.address ?? null)
+          : null);
+      if (current !== attempt.current) return;
+      if (lanAddress && lanAddress !== initialLan) {
+        setConnecting({ server, address: lanAddress });
+      }
+
+      const result = await exchangeServerSession(session.token, server, {
+        preferredAddress: lanAddress,
+      });
       if (current !== attempt.current) return;
       if (result.ok) {
         saveServer({
-          address: server.connectUrl,
+          address: result.address,
           token: result.sessionToken,
           username: result.username,
           name: server.name,
+          instanceId: server.instanceId,
+          connectUrl: server.connectUrl,
+          lanHints: server.lanHints,
         });
         continueAfterConnecting();
         return;
       }
       setConnecting(null);
       if (result.reason === "unauthorized") {
-        onSignedOut("Your aurral.org sign-in expired. Sign in again.");
+        onSignedOut("Your Aurral sign-in expired. Sign in again.");
         return;
       }
       if (result.reason === "offline") {
@@ -181,14 +576,23 @@ function ConnectPicker({
         result.reason === "account_not_linked" ||
         result.reason === "ambiguous_link"
       ) {
-        const linkedAs = linkedHandle ? `@${linkedHandle}` : "Your aurral.org account";
+        const linkedAs = linkedHandle ? `@${linkedHandle}` : "Your Aurral account";
         const notice = {
-          sign_in_off: `${server.name} doesn't allow aurral.org sign-in. Use your username and password, or choose Use a code from Settings.`,
+          sign_in_off: `${server.name} doesn't allow Sign in with Aurral. Use your username and password, or choose Use a code from Settings.`,
           account_not_linked: `${linkedAs} isn't linked on ${server.name} yet. Sign in with your username and password or a code from Settings, then link it in Settings > Profile.`,
           ambiguous_link: `More than one account on ${server.name} is linked to ${linkedAs}. Sign in with the username and password you want, or choose Use a code from Settings.`,
         }[result.reason];
-        setHostedLoginNotice(server.connectUrl, notice);
-        saveServer({ address: server.connectUrl, token: "", username: "", name: server.name });
+        const targetAddress = lanAddress ?? server.connectUrl;
+        setHostedLoginNotice(targetAddress, notice);
+        saveServer({
+          address: targetAddress,
+          token: "",
+          username: "",
+          name: server.name,
+          instanceId: server.instanceId,
+          connectUrl: server.connectUrl,
+          lanHints: server.lanHints,
+        });
         continueAfterConnecting();
         return;
       }
@@ -213,11 +617,12 @@ function ConnectPicker({
       setLoadFailed(false);
       setError(null);
       setOfflineServer(null);
+      setLanByInstance({});
       const result = await fetchConnectServers(session.token);
       if (!result.ok) {
         setLoading(false);
         if (result.reason === "unauthorized") {
-          onSignedOut("Your aurral.org sign-in expired. Sign in again.");
+          onSignedOut("Your Aurral sign-in expired. Sign in again.");
           return;
         }
         setLoadFailed(true);
@@ -237,23 +642,49 @@ function ConnectPicker({
     void loadServers(autoConnectSingle);
   }, [autoConnectSingle, loadServers]);
 
+  useEffect(() => {
+    if (!desktop || servers.length === 0) return;
+    let active = true;
+    for (const server of servers) {
+      if (server.lanHints.length === 0) continue;
+      void findMatchingLanServer(server.lanHints, server.instanceId, probeOptional).then(
+        (match) => {
+          if (!active || !match) return;
+          setLanByInstance((prev) =>
+            prev[server.instanceId] === match.address
+              ? prev
+              : { ...prev, [server.instanceId]: match.address },
+          );
+        },
+      );
+    }
+    return () => {
+      active = false;
+    };
+  }, [servers]);
+
   const handleSignOut = async () => {
     await signOutConnect();
     onSignedOut();
   };
 
-  const footer = (
-    <p className="hosted-footer">
-      {handle ? `Signed in as @${handle}\u00A0·\u00A0` : null}
+  const accountBar = (
+    <div className="hosted-account-bar">
+      <span>
+        Signed in{handle ? " as " : " with "}
+        <strong>{handle ? `@${handle}` : "Aurral"}</strong>
+      </span>
       <button type="button" className="hosted-footer__action" onClick={() => void handleSignOut()}>
         Sign out
       </button>
-    </p>
+    </div>
   );
+
+  const footer = exit ? <ExitFooter exit={exit} /> : null;
 
   if (connecting) {
     return (
-      <Card title={`Opening ${connecting.name}…`} address={hostOf(connecting.connectUrl)}>
+      <Card title={`Opening ${connecting.server.name}…`} address={hostOf(connecting.address)}>
         <div className="hosted-actions">
           <button type="button" className="btn btn-primary btn--full login-submit" disabled>
             <DotLoader size="sm" label={null} />
@@ -280,7 +711,9 @@ function ConnectPicker({
         address={offlineServer.connectUrl}
         name={offlineServer.name}
         isConnect
-        onRetry={() => void openServer(offlineServer, handle)}
+        onRetry={() =>
+          void openServer(offlineServer, handle, lanByInstance[offlineServer.instanceId])
+        }
         onUseAnother={() => setOfflineServer(null)}
       />
     );
@@ -316,9 +749,10 @@ function ConnectPicker({
             className="btn btn-secondary btn--full login-submit"
             onClick={onManualEntry}
           >
-            Enter server address
+            Connect a custom server
           </button>
         </div>
+        {accountBar}
         {footer}
       </Card>
     );
@@ -328,15 +762,16 @@ function ConnectPicker({
     return (
       <Card
         title={handle ? `No servers for @${handle}` : "No servers yet"}
-        subtitle={`Link ${handle ? `@${handle}` : "your aurral.org account"} in Settings > Profile on a server with Aurral Connect. If you already did, ask the server's owner to check Aurral Connect, or enter the server's address.`}
+        subtitle={`Link ${handle ? `@${handle}` : "your Aurral account"} in Settings > Profile on a server with Aurral Connect. If you already did, ask the server's owner to check Aurral Connect, or enter the server's address.`}
       >
+        {accountBar}
         <div className="hosted-actions">
           <button
             type="button"
             className="btn btn-primary btn--full login-submit"
             onClick={onManualEntry}
           >
-            Enter server address
+            Connect a custom server
           </button>
           <button
             type="button"
@@ -353,33 +788,42 @@ function ConnectPicker({
 
   return (
     <Card title="Choose a server">
+      {accountBar}
       {error ? (
         <p className="login-error" role="alert">
           {error}
         </p>
       ) : null}
       <div className="hosted-server-list">
-        {servers.map((server) => (
-          <button
-            key={server.instanceId}
-            type="button"
-            className="hosted-server-row"
-            onClick={() => void openServer(server, handle)}
-          >
-            <span className="hosted-server-row__main">
-              <span
-                className={`hosted-server-row__name${server.online ? "" : " hosted-server-row__name--offline"}`}
-              >
-                {server.name}
+        {servers.map((server) => {
+          const lanAddress = lanByInstance[server.instanceId] ?? null;
+          const reachable = Boolean(lanAddress) || server.online;
+          return (
+            <button
+              key={server.instanceId}
+              type="button"
+              className="hosted-server-row"
+              onClick={() => void openServer(server, handle, lanAddress)}
+            >
+              <span className="hosted-server-row__main">
+                <span
+                  className={`hosted-server-row__name${reachable ? "" : " hosted-server-row__name--offline"}`}
+                >
+                  {server.name}
+                </span>
+                <span className="hosted-server-row__host">
+                  {hostOf(lanAddress ?? server.connectUrl)}
+                </span>
               </span>
-              <span className="hosted-server-row__host">{hostOf(server.connectUrl)}</span>
-            </span>
-            <span className="hosted-server-row__meta">
-              {!server.online ? <span>Offline</span> : null}
-              <ChevronRight aria-hidden="true" />
-            </span>
-          </button>
-        ))}
+              <span className="hosted-server-row__meta">
+                <span>
+                  {lanAddress ? "Local network" : server.online ? "Aurral Connect" : "Offline"}
+                </span>
+                <ChevronRight aria-hidden="true" />
+              </span>
+            </button>
+          );
+        })}
       </div>
       <div className="hosted-actions">
         <button
@@ -387,7 +831,7 @@ function ConnectPicker({
           className="btn btn-secondary btn--full login-submit"
           onClick={onManualEntry}
         >
-          Enter server address
+          Connect a custom server
         </button>
       </div>
       {footer}
@@ -399,27 +843,34 @@ function Connect({
   initialError,
   initialSession,
   initialAddress,
+  initialManual = false,
   autoConnectSingle = false,
+  exit,
 }: {
   initialError?: string;
   initialSession?: ConnectSession | null;
   initialAddress?: string;
+  initialManual?: boolean;
   autoConnectSingle?: boolean;
+  exit?: Exit;
 }) {
   const [session, setSession] = useState<ConnectSession | null>(
     () => initialSession ?? readConnectSession(),
   );
-  const [manual, setManual] = useState(Boolean(initialAddress));
-  const [address, setAddress] = useState(initialAddress ?? "");
+  const [manual, setManual] = useState(initialManual || Boolean(initialAddress));
+  const [autoConnect, setAutoConnect] = useState(autoConnectSingle);
   const [failed, setFailed] = useState<string | null>(initialError ?? null);
-  const [checking, setChecking] = useState(false);
   const [startingSignIn, setStartingSignIn] = useState(false);
+  const browserSignIn = useBrowserSignIn();
+
+  if (browserSignIn.waiting) return <BrowserSignInCard />;
 
   if (session && !manual) {
     return (
       <ConnectPicker
         session={session}
-        autoConnectSingle={autoConnectSingle}
+        autoConnectSingle={autoConnect}
+        exit={exit}
         onManualEntry={() => setManual(true)}
         onSignedOut={(message) => {
           setSession(null);
@@ -430,82 +881,41 @@ function Connect({
     );
   }
 
-  const submit = async (event: FormEvent<HTMLFormElement>) => {
-    event.preventDefault();
-    const normalized = normalizeAddress(address);
-    if (!normalized) return setFailed("Enter your server's HTTPS address.");
-    setFailed(null);
-    setChecking(true);
-    const server = await checkServer(normalized).catch(() => null);
-    setChecking(false);
-    if (!server) return setFailed(`Couldn't reach ${hostOf(normalized)}.`);
-    saveServer({ address: normalized, token: "", username: "" });
-    continueAfterConnecting();
-  };
-
   const handleSignIn = () => {
     if (startingSignIn) return;
-    setStartingSignIn(true);
     setFailed(null);
+    if (desktop) {
+      void browserSignIn.start(desktop).then((result) => {
+        if (result.ok) {
+          setSession(result.session);
+          setAutoConnect(true);
+          setManual(false);
+        } else if (!result.cancelled) {
+          setFailed("Couldn't sign in with Aurral. Try again.");
+        }
+      });
+      return;
+    }
+    setStartingSignIn(true);
     void startConnectSignIn().catch(() => {
       setStartingSignIn(false);
-      setFailed("Couldn't start aurral.org sign-in. Try again.");
+      setFailed("Couldn't start Aurral sign-in. Try again.");
     });
   };
 
   return (
-    <Card title="Open your Aurral">
-      <form className="login-form" onSubmit={submit}>
-        <div className="login-labeled">
-          <label htmlFor="server-address" className="login-label">
-            Server address
-          </label>
-          <div className="login-field">
-            <input
-              id="server-address"
-              type="text"
-              inputMode="url"
-              autoComplete="url"
-              autoCapitalize="none"
-              autoCorrect="off"
-              spellCheck={false}
-              className="login-input"
-              placeholder="https://music.example.com"
-              value={address}
-              onChange={(event) => setAddress(event.target.value)}
-            />
-          </div>
-        </div>
-        {failed ? (
-          <div className="login-error" role="alert">
-            {failed}
-            {failed.startsWith("Couldn't reach") ? <UnreachableCauses /> : null}
-          </div>
-        ) : null}
-        <button
-          type="submit"
-          className="btn btn-primary btn--full login-submit"
-          disabled={checking}
-        >
-          {checking ? <DotLoader size="sm" label={null} /> : null}
-          Continue
-        </button>
-      </form>
-      <p className="hosted-hint">
-        Needs an HTTPS address this device can reach, like an Aurral Connect address, Tailscale, or
-        your own domain.{" "}
-        <a href={HTTPS_DOCS} target="_blank" rel="noopener noreferrer" className="hosted-link">
-          How to get one
-        </a>
-      </p>
-      <div className="login-divider">
-        <span>or</span>
-      </div>
+    <Card
+      subtitle={
+        desktop
+          ? "Sign in with your Aurral account to auto-connect your servers, preferring LAN at home."
+          : "Sign in with your Aurral account to open your servers in the browser."
+      }
+    >
       <div className="hosted-actions">
         {session ? (
           <button
             type="button"
-            className="btn btn-secondary btn--full login-submit"
+            className="btn btn-primary btn--full login-submit"
             onClick={() => setManual(false)}
           >
             Choose from your servers
@@ -513,16 +923,20 @@ function Connect({
         ) : (
           <button
             type="button"
-            className="btn btn-secondary btn--full login-submit"
+            className="btn btn-primary btn--full login-submit"
             disabled={startingSignIn}
             onClick={handleSignIn}
           >
             {startingSignIn ? <DotLoader size="sm" label={null} /> : null}
-            {startingSignIn ? "Opening aurral.org…" : "Sign in with aurral.org"}
+            {startingSignIn ? "Opening aurral.org…" : "Continue with Aurral"}
           </button>
         )}
-        <p className="hosted-hint">For servers with Aurral Connect.</p>
       </div>
+      <div className="login-divider">
+        <span>or connect directly</span>
+      </div>
+      <CustomServerForm initialAddress={initialAddress} error={failed} onError={setFailed} />
+      {exit ? <ExitFooter exit={exit} /> : null}
     </Card>
   );
 }
@@ -548,7 +962,7 @@ function ConnectCallback({ code, state }: { code: string; state: string }) {
     return <Connect initialSession={result.session} autoConnectSingle />;
   }
   if (result.kind === "error") {
-    return <Connect initialError="Couldn't sign in. Try again." />;
+    return <Connect initialError="Couldn't sign in with Aurral. Try again." />;
   }
   return (
     <Card title="Signing in…">
@@ -593,8 +1007,7 @@ function Pair({ code, address }: { code: string; address: string }) {
   };
 
   return (
-    <Card title="Add this server?">
-      <p className="hosted-address">{address}</p>
+    <Card title="Add this server?" address={address}>
       {error ? (
         <p className="login-error" role="alert">
           {error}
@@ -639,10 +1052,33 @@ function OpenOwnAddress({ address }: { address: string }) {
   );
 }
 
+const backToOpenServer: Exit = { label: "Cancel", onExit: () => window.location.assign("/") };
+
+const retryLocalServer = () =>
+  void desktop?.invoke("server:start").then(() => window.location.reload());
+
 function Screen({ screen }: { screen: HostedScreen }) {
   switch (screen.kind) {
+    case "choose":
+      return desktop ? <ChooseServer bridge={desktop} /> : <Connect />;
+    case "localStarting":
+      return <LocalServerStarting />;
+    case "localFailed":
+      return (
+        <LocalServerFailed
+          failure={screen.failure}
+          onRetry={retryLocalServer}
+          secondary={{ label: "Use another server", onClick: useAnotherServer }}
+        />
+      );
     case "connect":
-      return <Connect initialError={screen.initialError} initialAddress={screen.address} />;
+      return (
+        <Connect
+          initialError={screen.initialError}
+          initialAddress={screen.address}
+          exit={desktop ? backToOpenServer : undefined}
+        />
+      );
     case "connectCallback":
       return <ConnectCallback code={screen.code} state={screen.state} />;
     case "pair":
@@ -665,22 +1101,25 @@ function Screen({ screen }: { screen: HostedScreen }) {
               ? `Finish setting up ${hostOf(screen.address)}`
               : `${hostOf(screen.address)} has sign-in turned off`
           }
-        >
-          <p className="login-subtitle">
-            {screen.setup
+          subtitle={
+            screen.setup
               ? "Create the first account at your server's own address, then come back."
-              : "A server without sign-in can only be used at its own address."}
-          </p>
+              : "A server without sign-in can only be used at its own address."
+          }
+        >
           <OpenOwnAddress address={screen.address} />
         </Card>
       );
     case "unsupported":
       return (
-        <Card title={`${hostOf(screen.address)} can't open here`}>
-          <p className="login-subtitle">
-            It runs Aurral {screen.version}, which music.aurral.org doesn&apos;t support. Update the
-            server, or open it at its own address.
-          </p>
+        <Card
+          title={`${hostOf(screen.address)} can't open here`}
+          subtitle={
+            desktop
+              ? `It runs Aurral ${screen.version}, which this app doesn't support. Update the server, or open it in your browser.`
+              : `It runs Aurral ${screen.version}, which music.aurral.org doesn't support. Update the server, or open it at its own address.`
+          }
+        >
           <OpenOwnAddress address={screen.address} />
         </Card>
       );

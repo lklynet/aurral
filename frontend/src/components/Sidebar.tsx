@@ -16,6 +16,8 @@ import { DEFAULT_SHOWS_FILTER } from "../navigation/showsNavConfig";
 import { DEFAULT_ACTIVITY_VIEW, buildActivityPath } from "../navigation/activityNavConfig";
 import { useSiteLogo } from "../hooks/useSiteLogo";
 import TooltipButton from "./TooltipButton";
+import DesktopHistoryButtons from "./DesktopHistoryButtons";
+import { desktop } from "../utils/desktop.ts";
 import SidebarPlayer from "./SidebarPlayer";
 import SidebarPlaylists from "./SidebarPlaylists";
 import { useSectionNav } from "../navigation/useSectionNav.ts";
@@ -149,6 +151,7 @@ function Sidebar({ mode, width = 208, onToggle, onRestorePlayer }: SidebarProps)
           <img src={logo.src} alt="Aurral logo" className={`sidebar-logo${logo.className}`} />
           <span className="sidebar-title">Aurral</span>
         </RouteLink>
+        {desktop ? <DesktopHistoryButtons platform={desktop.platform} /> : null}
       </div>
       <aside
         className={`sidebar-shell ${isIcons ? "sidebar-shell--icons" : "sidebar-shell--full"} sidebar-shell--new ${translateClass}`}

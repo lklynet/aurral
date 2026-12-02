@@ -1,3 +1,4 @@
+import type { AurralDesktop } from "../../../lib/desktop.ts";
 import { isRecord } from "../../../lib/isRecord.ts";
 
 export function connectAddressFromHash(hash: string): string | null {
@@ -48,7 +49,7 @@ export interface ConnectDiscoveryResult {
 }
 
 export type ConnectExchangeResult =
-  | { ok: true; sessionToken: string; username: string }
+  | { ok: true; address: string; sessionToken: string; username: string }
   | {
       ok: false;
       reason:
@@ -132,18 +133,30 @@ export function consumeHostedLoginNotice(address: string): string | null {
   return null;
 }
 
-export async function startConnectSignIn() {
+async function authorizeUrl(clientId: "hosted" | "desktop", redirectUri: string) {
   const codeVerifier = randomBase64Url(32);
-  const codeChallenge = await sha256Base64Url(codeVerifier);
   const state = randomBase64Url(16);
-  const redirectUri = connectRedirectUri();
   sessionStorage.setItem(PKCE_KEY, JSON.stringify({ codeVerifier, state, redirectUri }));
   const url = new URL(`${HUB_ORIGIN}/connect/authorize`);
-  url.searchParams.set("client_id", "hosted");
+  url.searchParams.set("client_id", clientId);
   url.searchParams.set("redirect_uri", redirectUri);
-  url.searchParams.set("code_challenge", codeChallenge);
+  url.searchParams.set("code_challenge", await sha256Base64Url(codeVerifier));
   url.searchParams.set("state", state);
-  window.location.assign(url.toString());
+  return url.toString();
+}
+
+export async function startConnectSignIn() {
+  window.location.assign(await authorizeUrl("hosted", connectRedirectUri()));
+}
+
+export async function signInWithDesktop(
+  bridge: AurralDesktop,
+): Promise<{ ok: true; session: ConnectSession } | { ok: false; cancelled: boolean }> {
+  const redirectUri = await bridge.invoke("signIn:begin");
+  const outcome = await bridge.invoke("signIn:finish", await authorizeUrl("desktop", redirectUri));
+  if ("error" in outcome) return { ok: false, cancelled: outcome.error === "cancelled" };
+  const result = await completeConnectCallback(outcome.code, outcome.state);
+  return result.ok ? result : { ok: false, cancelled: false };
 }
 
 export async function completeConnectCallback(
@@ -259,10 +272,38 @@ export async function signOutConnect() {
   }).catch(() => undefined);
 }
 
-export async function exchangeServerSession(
+async function postAssertionExchange(
+  baseUrl: string,
+  assertion: string,
+  timeoutMs: number,
+): Promise<Response | null> {
+  return fetch(`${baseUrl}/api/auth/connect-exchange`, {
+    method: "POST",
+    credentials: "omit",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ assertion }),
+    signal: AbortSignal.timeout(timeoutMs),
+  }).catch(() => null);
+}
+
+function parseSessionResponse(body: unknown): { sessionToken: string; username: string } | null {
+  const user = isRecord(body) && isRecord(body.user) ? body.user : null;
+  if (!isRecord(body) || typeof body.token !== "string" || typeof user?.username !== "string") {
+    return null;
+  }
+  return { sessionToken: body.token, username: user.username };
+}
+
+async function requestConnectAssertion(
   clientToken: string,
-  server: Pick<ConnectDiscoveredServer, "instanceId" | "connectUrl">,
-): Promise<ConnectExchangeResult> {
+  instanceId: string,
+): Promise<
+  | { ok: true; token: string }
+  | {
+      ok: false;
+      reason: "unauthorized" | "subscription_required" | "account_not_linked" | "failed";
+    }
+> {
   const assertionRes = await fetch(`${HUB_ORIGIN}/v1/connect/assertions`, {
     method: "POST",
     credentials: "omit",
@@ -270,7 +311,7 @@ export async function exchangeServerSession(
       Authorization: `Bearer ${clientToken}`,
       "Content-Type": "application/json",
     },
-    body: JSON.stringify({ instanceId: server.instanceId }),
+    body: JSON.stringify({ instanceId }),
     signal: AbortSignal.timeout(15_000),
   }).catch(() => null);
 
@@ -290,14 +331,29 @@ export async function exchangeServerSession(
   if (!isRecord(assertionBody) || typeof assertionBody.token !== "string") {
     return { ok: false, reason: "failed" };
   }
+  return { ok: true, token: assertionBody.token };
+}
 
-  const exchangeRes = await fetch(`${server.connectUrl}/api/auth/connect-exchange`, {
-    method: "POST",
-    credentials: "omit",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ assertion: assertionBody.token }),
-    signal: AbortSignal.timeout(15_000),
-  }).catch(() => null);
+export async function exchangeServerSession(
+  clientToken: string,
+  server: Pick<ConnectDiscoveredServer, "instanceId" | "connectUrl">,
+  options: { preferredAddress?: string | null } = {},
+): Promise<ConnectExchangeResult> {
+  let assertion = await requestConnectAssertion(clientToken, server.instanceId);
+  if (!assertion.ok) return assertion;
+
+  const preferred = options.preferredAddress?.trim() || null;
+  if (preferred && preferred !== server.connectUrl) {
+    const lanRes = await postAssertionExchange(preferred, assertion.token, 5_000);
+    if (lanRes?.ok) {
+      const parsed = parseSessionResponse(await lanRes.json().catch(() => null));
+      if (parsed) return { ok: true, address: preferred, ...parsed };
+    }
+    assertion = await requestConnectAssertion(clientToken, server.instanceId);
+    if (!assertion.ok) return assertion;
+  }
+
+  const exchangeRes = await postAssertionExchange(server.connectUrl, assertion.token, 15_000);
 
   if (!exchangeRes) return { ok: false, reason: "offline" };
   if (exchangeRes.status === 503) return { ok: false, reason: "offline" };
@@ -313,13 +369,7 @@ export async function exchangeServerSession(
     return { ok: false, reason: "failed" };
   }
 
-  const user = isRecord(exchangeBody) && isRecord(exchangeBody.user) ? exchangeBody.user : null;
-  if (
-    !isRecord(exchangeBody) ||
-    typeof exchangeBody.token !== "string" ||
-    typeof user?.username !== "string"
-  ) {
-    return { ok: false, reason: "failed" };
-  }
-  return { ok: true, sessionToken: exchangeBody.token, username: user.username };
+  const parsed = parseSessionResponse(exchangeBody);
+  if (!parsed) return { ok: false, reason: "failed" };
+  return { ok: true, address: server.connectUrl, ...parsed };
 }

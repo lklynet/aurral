@@ -12,6 +12,7 @@ import {
 
 const everything: SettingsSearchContext = {
   canManageServer: true,
+  desktop: true,
   signInMethods: true,
   sidebarArt: true,
 };

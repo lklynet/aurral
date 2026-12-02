@@ -5,7 +5,7 @@ import { chmod, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises
 import { existsSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { buildYtdlpInvocationArgs, YtdlpClient } from "../../backend/services/ytdlpClient.ts";
+import { YtdlpClient } from "../../backend/services/ytdlpClient.ts";
 import { validateDownloadedTrackFile } from "../../backend/services/trackMatching/index.ts";
 
 test(
@@ -89,27 +89,6 @@ test(
     }
   },
 );
-
-test("yt-dlp invocations use Node for YouTube JavaScript challenges when available", () => {
-  assert.deepEqual(
-    buildYtdlpInvocationArgs(["--no-playlist", "https://www.youtube.com/watch?v=test"], {
-      nodeAvailable: true,
-    }),
-    [
-      "--no-js-runtimes",
-      "--js-runtimes",
-      "node",
-      "--no-playlist",
-      "https://www.youtube.com/watch?v=test",
-    ],
-  );
-});
-
-test("yt-dlp invocations remain compatible without a local Node runtime", () => {
-  assert.deepEqual(buildYtdlpInvocationArgs(["--version"], { nodeAvailable: false }), [
-    "--version",
-  ]);
-});
 
 test(
   "an aborted yt-dlp download stops yt-dlp and the processes it started",

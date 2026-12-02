@@ -3,6 +3,7 @@ import { resolveSidebarStageBackdropVariant } from "../../components/SidebarStag
 import { Search } from "../../components/icons";
 import { useAuth } from "../../contexts/AuthContext";
 import { useStorageHealth } from "../../hooks/useStorageHealth";
+import { desktop } from "../../utils/desktop.ts";
 import {
   SETTINGS_GROUPS,
   resolveSettingsPath,
@@ -17,6 +18,7 @@ import { ServerSettingsGate, ServerSettingsProvider } from "./SettingsProviders"
 import { ProfileSection } from "./sections/ProfileSection";
 import { ListeningSection } from "./sections/ListeningSection";
 import { AppearanceSection } from "./sections/AppearanceSection";
+import { DesktopSection } from "./sections/DesktopSection";
 import { SharedLinksSection } from "./sections/SharedLinksSection";
 import { GeneralSection } from "./sections/GeneralSection";
 import { ConnectSection, useConnectNeedsAttention } from "./sections/ConnectSection";
@@ -34,6 +36,7 @@ const SECTION_COMPONENTS: Record<SettingsSectionId, ComponentType> = {
   profile: ProfileSection,
   listening: ListeningSection,
   appearance: AppearanceSection,
+  desktop: DesktopSection,
   "shared-links": SharedLinksSection,
   general: GeneralSection,
   connect: ConnectSection,
@@ -56,8 +59,8 @@ export default function SettingsModal() {
   const { hasPermission, bootstrap } = useAuth();
   const route = useSettingsRoute();
   const isAdmin = hasPermission("accessSettings");
-  const { section } = resolveSettingsPath(route.path, isAdmin);
-  const sections = visibleSettingsSections(isAdmin);
+  const { section } = resolveSettingsPath(route.path, isAdmin, desktop !== null);
+  const sections = visibleSettingsSections(isAdmin, desktop !== null);
   const groups = SETTINGS_GROUPS.filter((group) =>
     sections.some((entry) => entry.group === group.id),
   );
@@ -70,6 +73,7 @@ export default function SettingsModal() {
     () =>
       searchSettings(query, {
         canManageServer: isAdmin,
+        desktop: desktop !== null,
         signInMethods: Boolean(bootstrap?.oidcEnabled || bootstrap?.googleLoginEnabled),
         sidebarArt: resolveSidebarStageBackdropVariant() !== null,
       }),

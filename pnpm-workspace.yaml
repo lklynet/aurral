@@ -5,14 +5,18 @@ packages:
   - hub
   - hosted
   - relay
+  - desktop
 
 engineStrict: true
 
 overrides:
   workbox-build>glob: ^14.0.2
+  tar: ^8.0.4
 
 allowBuilds:
   bcrypt: true
+  electron: false
+  electron-winstaller: false
   fsevents: true
   better-sqlite3: false
   esbuild: false

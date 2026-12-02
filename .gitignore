@@ -27,3 +27,8 @@ coverage/
 /tasks/
 .wrangler/
 .dev.vars*
+
+# Desktop app
+/desktop/.data/
+/desktop/build/
+/desktop/release/

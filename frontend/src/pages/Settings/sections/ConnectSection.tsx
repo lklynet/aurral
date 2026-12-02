@@ -11,10 +11,11 @@ import { useAuth } from "../../../contexts/AuthContext";
 import { useToast } from "../../../contexts/ToastContext";
 import { SettingsLink } from "../../../navigation/settingsRoute";
 import { queryKeys } from "../../../queryClient.ts";
+import { connectStatusQueryOptions } from "../../../queryOptions.ts";
 import { connectClient } from "../../../utils/api/clients/connect.ts";
 import { readApiError } from "../../../utils/api/errors.ts";
 import { HOSTED } from "../../../utils/server.ts";
-import { ConnectAddressRow } from "../components/ConnectAddressRow";
+import { AddressRow } from "../components/AddressRow";
 import { HubLinkStartRow } from "../components/HubLinkGroup";
 import { SettingsCommitInput, SettingsInput } from "../components/SettingsField";
 import {
@@ -43,7 +44,7 @@ const SLUG_ERROR_CODES = new Set([
 ]);
 
 const HUB_SIGN_IN_HELP =
-  "People here who link their aurral.org account can sign in on music.aurral.org without a password.";
+  "People here who link their Aurral account can sign in on music.aurral.org and Aurral Desktop without a password.";
 
 const normalizeSlugInput = (value: string) => value.trim().toLowerCase();
 
@@ -57,12 +58,7 @@ const hostOfUrl = (url: string | null, slug: string | null, domain: string) => {
 };
 
 export function useConnectNeedsAttention({ enabled = true }: { enabled?: boolean } = {}) {
-  const query = useQuery({
-    queryKey: queryKeys.connectStatus,
-    queryFn: ({ signal }) => parseResponse(connectClient.$get({}, { init: { signal } })),
-    enabled,
-    staleTime: 60_000,
-  });
+  const query = useQuery({ ...connectStatusQueryOptions, enabled, staleTime: 60_000 });
   const data = query.data;
   return Boolean(
     data?.enabled &&
@@ -242,14 +238,14 @@ function SetupConnect({
           />
         </SettingsRow>
         <SettingsRow
-          label="Sign in with aurral.org"
+          label="Sign in with Aurral"
           htmlFor={`${formId}-hub-signin`}
           help={HUB_SIGN_IN_HELP}
         >
           <PillToggle
             id={`${formId}-hub-signin`}
             checked={allowHubSignIn}
-            aria-label="Sign in with aurral.org"
+            aria-label="Sign in with Aurral"
             onChange={(event) => setAllowHubSignIn(event.target.checked)}
           />
         </SettingsRow>
@@ -466,15 +462,17 @@ function ActiveConnect({
           />
         )}
 
-        {status.connectUrl ? <ConnectAddressRow connectUrl={status.connectUrl} /> : null}
+        {status.connectUrl ? (
+          <AddressRow label="Connect address" address={status.connectUrl} />
+        ) : null}
       </SettingsGroup>
 
       {status.state === "online" ? (
         <SettingsGroup title="Where to use it">
           <SettingsRow
-            label="In a browser"
-            help={`Open ${appHost} and enter this address${
-              status.allowHubSignIn ? ", or choose Sign in with aurral.org" : ""
+            label="In a browser or Aurral Desktop"
+            help={`Open ${appHost} or Aurral Desktop and enter this address${
+              status.allowHubSignIn ? ", or choose Continue with Aurral" : ""
             }.`}
           />
           <SettingsRow
@@ -545,7 +543,7 @@ function ActiveConnect({
           />
         </SettingsRow>
         <SettingsRow
-          label="Sign in with aurral.org"
+          label="Sign in with Aurral"
           htmlFor={`${formId}-hub-signin`}
           help={HUB_SIGN_IN_HELP}
         >
@@ -557,7 +555,7 @@ function ActiveConnect({
                 : status.allowHubSignIn
             }
             disabled={update.isPending}
-            aria-label="Sign in with aurral.org"
+            aria-label="Sign in with Aurral"
             onChange={(event) => update.mutate({ allowHubSignIn: event.target.checked })}
           />
         </SettingsRow>
@@ -616,8 +614,7 @@ export function ConnectSection() {
   const queryClient = useQueryClient();
   const hubLink = useHubLink();
   const statusQuery = useQuery({
-    queryKey: queryKeys.connectStatus,
-    queryFn: ({ signal }) => parseResponse(connectClient.$get({}, { init: { signal } })),
+    ...connectStatusQueryOptions,
     refetchInterval: (query) =>
       query.state.data?.enabled && RETRYING_STATES.has(query.state.data.state)
         ? STATUS_POLL_MS

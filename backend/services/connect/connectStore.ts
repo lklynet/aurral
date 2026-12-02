@@ -25,6 +25,16 @@ const DEFAULT_CONFIG: ConnectConfig = {
   hubOrigin: null,
 };
 
+let activeInstanceId: string | null = null;
+
+export function getActiveConnectInstanceId(): string | null {
+  return activeInstanceId;
+}
+
+export function setActiveConnectInstanceId(id: string | null) {
+  activeInstanceId = id;
+}
+
 export function getConnectConfig(): ConnectConfig {
   const stored = dbOps.getJSONSetting(SETTINGS_KEY, connectConfigSchema);
   return stored ? { ...DEFAULT_CONFIG, ...stored } : { ...DEFAULT_CONFIG };

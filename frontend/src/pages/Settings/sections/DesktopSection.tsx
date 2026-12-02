@@ -1,0 +1,238 @@
+import { useEffect, useState } from "react";
+import { useQuery } from "@tanstack/react-query";
+import {
+  DESKTOP_SERVER_ADDRESS,
+  type AurralDesktop,
+  type DesktopInfo,
+  type DesktopSettings,
+  type LocalServerState,
+} from "../../../../../lib/desktop.ts";
+import { releaseChannel, versionLabel } from "../../../../../lib/release-version.ts";
+import { DesktopUpdateButton } from "../../../components/DesktopUpdateButton";
+import PillToggle from "../../../components/PillToggle";
+import { Select } from "../../../components/Select";
+import { useAuth } from "../../../contexts/AuthContext";
+import { useDesktopUpdate } from "../../../hooks/useDesktopUpdate.ts";
+import { connectStatusQueryOptions } from "../../../queryOptions.ts";
+import { desktop, onThisComputer, openThisComputer } from "../../../utils/desktop.ts";
+import { forgetActiveServer, forgetServer } from "../../../utils/server.ts";
+import { AddressRow } from "../components/AddressRow";
+import { SettingsGroup, SettingsPage, SettingsRow, SettingsServiceRow } from "../SettingsLayout";
+import { configuredStatus } from "../utils/serviceStatus";
+
+type DesktopState = { settings: DesktopSettings; info: DesktopInfo; server: LocalServerState };
+
+function useDesktopState(bridge: AurralDesktop) {
+  const [state, setState] = useState<DesktopState | null>(null);
+
+  useEffect(() => {
+    let active = true;
+    void Promise.all([
+      bridge.invoke("settings:get"),
+      bridge.invoke("app:info"),
+      bridge.invoke("server:state"),
+    ]).then(([settings, info, server]) => {
+      if (active) setState({ settings, info, server });
+    });
+    const offServer = bridge.on("server:changed", (server) =>
+      setState((current) => current && { ...current, server }),
+    );
+    return () => {
+      active = false;
+      offServer();
+    };
+  }, [bridge]);
+
+  const setSettings = (settings: DesktopSettings) =>
+    setState((current) => current && { ...current, settings });
+
+  return [state, setSettings] as const;
+}
+
+function ServerOnThisComputer({
+  bridge,
+  state,
+  onSettings,
+}: {
+  bridge: AurralDesktop;
+  state: DesktopState;
+  onSettings: (settings: DesktopSettings) => void;
+}) {
+  const { data: connect } = useQuery(connectStatusQueryOptions);
+  const { settings, info, server } = state;
+  const networkAddress = server.status === "running" ? server.networkAddress : null;
+
+  return (
+    <SettingsGroup title="Server on this computer">
+      <SettingsRow
+        label="Share on your network"
+        help="Lets phones, browsers, and Subsonic apps on your network connect. Restarts the server."
+        htmlFor="desktop-share"
+      >
+        <PillToggle
+          id="desktop-share"
+          checked={settings.shareOnNetwork}
+          disabled={server.status === "starting"}
+          aria-label="Share on your network"
+          onChange={(event) =>
+            void bridge
+              .invoke("settings:update", { shareOnNetwork: event.target.checked })
+              .then(onSettings)
+          }
+        />
+      </SettingsRow>
+      {networkAddress ? (
+        <AddressRow label="Address on your network" address={networkAddress} />
+      ) : null}
+      <SettingsServiceRow
+        to="connect"
+        name="Aurral Connect"
+        detail="Listen away from home"
+        status={connect ? configuredStatus(connect.enabled) : null}
+      />
+      <SettingsRow label="Server data" help={info.dataDir}>
+        <button
+          type="button"
+          className="btn btn-secondary btn-sm"
+          onClick={() => void bridge.invoke("server:reveal", "data")}
+        >
+          Show
+        </button>
+      </SettingsRow>
+    </SettingsGroup>
+  );
+}
+
+function UpdatesGroup({
+  bridge,
+  settings,
+  onSettings,
+}: {
+  bridge: AurralDesktop;
+  settings: DesktopSettings;
+  onSettings: (settings: DesktopSettings) => void;
+}) {
+  const current = useDesktopUpdate();
+  if (!current) return null;
+  const { version, update } = current;
+  const waitingForStable =
+    settings.updateChannel === "stable" && releaseChannel(version) === "nightly";
+
+  return (
+    <SettingsGroup title="Updates">
+      <SettingsRow
+        label="Version"
+        help={`Aurral ${version}${update.status === "failed" ? ". Couldn't update here." : ""}`}
+      >
+        <DesktopUpdateButton
+          bridge={bridge}
+          update={update}
+          channel={settings.updateChannel}
+          availableLabel={(next) => `Update to ${versionLabel(next)}`}
+          restartWhenReady={false}
+        />
+      </SettingsRow>
+      {update.status === "off" ? null : (
+        <SettingsRow
+          label="Channel"
+          htmlFor="desktop-channel"
+          help={
+            waitingForStable
+              ? "You'll move to Stable at its next release."
+              : "Stable gets releases. Nightly gets every change as it lands, bugs included."
+          }
+        >
+          <Select
+            id="desktop-channel"
+            value={settings.updateChannel}
+            disabled={["checking", "downloading", "ready"].includes(update.status)}
+            onChange={(updateChannel) =>
+              void bridge.invoke("settings:update", { updateChannel }).then(onSettings)
+            }
+            options={[
+              { value: "stable", label: "Stable" },
+              { value: "nightly", label: "Nightly" },
+            ]}
+          />
+        </SettingsRow>
+      )}
+    </SettingsGroup>
+  );
+}
+
+function DesktopGroups({
+  bridge,
+  state,
+  setSettings,
+}: {
+  bridge: AurralDesktop;
+  state: DesktopState;
+  setSettings: (settings: DesktopSettings) => void;
+}) {
+  const { hasPermission } = useAuth();
+  const { settings, server } = state;
+  const trayName = bridge.platform === "darwin" ? "menu bar" : "tray";
+
+  const setRunServer = async (run: boolean) => {
+    if (run) {
+      await bridge.invoke("server:start");
+      openThisComputer();
+      return;
+    }
+    await bridge.invoke("server:stop");
+    if (onThisComputer) return forgetActiveServer();
+    forgetServer(DESKTOP_SERVER_ADDRESS);
+    setSettings({ ...settings, runServer: false });
+  };
+
+  return (
+    <>
+      <SettingsGroup title="App">
+        <SettingsRow
+          label="Open at login"
+          help={`Starts in the ${trayName}`}
+          htmlFor="desktop-login"
+        >
+          <PillToggle
+            id="desktop-login"
+            checked={settings.openAtLogin}
+            aria-label="Open at login"
+            onChange={(event) =>
+              void bridge
+                .invoke("settings:update", { openAtLogin: event.target.checked })
+                .then(setSettings)
+            }
+          />
+        </SettingsRow>
+        <SettingsRow
+          label="Run Aurral on this computer"
+          help="Keeps running when you close the window. Quitting Aurral stops it."
+          htmlFor="desktop-run"
+        >
+          <PillToggle
+            id="desktop-run"
+            checked={settings.runServer}
+            disabled={server.status === "starting"}
+            aria-label="Run Aurral on this computer"
+            onChange={(event) => void setRunServer(event.target.checked)}
+          />
+        </SettingsRow>
+      </SettingsGroup>
+      <UpdatesGroup bridge={bridge} settings={settings} onSettings={setSettings} />
+      {onThisComputer && hasPermission("accessSettings") ? (
+        <ServerOnThisComputer bridge={bridge} state={state} onSettings={setSettings} />
+      ) : null}
+    </>
+  );
+}
+
+export function DesktopSection() {
+  return (
+    <SettingsPage title="Desktop">{desktop ? <DesktopPage bridge={desktop} /> : null}</SettingsPage>
+  );
+}
+
+function DesktopPage({ bridge }: { bridge: AurralDesktop }) {
+  const [state, setSettings] = useDesktopState(bridge);
+  return state ? <DesktopGroups bridge={bridge} state={state} setSettings={setSettings} /> : null;
+}

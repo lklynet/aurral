@@ -55,7 +55,7 @@ FROM node-base AS tools
 
 RUN --mount=from=ffmpeg,target=/src \
     mkdir -p /ffmpeg/usr/local/bin && \
-    cp /src/ffmpeg /src/ffprobe /ffmpeg/usr/local/bin/ && \
+    cp /src/ffmpeg /ffmpeg/usr/local/bin/ && \
     find /ffmpeg -exec touch -d @0 {} +
 
 RUN --mount=from=cloudflared,target=/src \
@@ -93,7 +93,7 @@ COPY --link --from=tools /ffmpeg/ /
 COPY --link --from=tools /cloudflared/ /
 COPY --link --from=tools /yt-dlp/ /
 ENV AURRAL_YTDLP_ASSET=yt-dlp
-RUN yt-dlp --version && ffmpeg -version && ffprobe -version && cloudflared --version
+RUN yt-dlp --version && ffmpeg -version && cloudflared --version
 
 COPY --link --chown=0:0 --from=backend-deps /app/out/ /
 

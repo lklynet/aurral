@@ -1,4 +1,5 @@
 import { spawn } from "node:child_process";
+import { parseFile } from "music-metadata";
 import { getDeezerPreviewLink } from "../apiClients/deezer.ts";
 import { parseFriendMediaPath } from "../friendLibraries/friendLibraryStore.ts";
 import { resolveLibraryTrackPath } from "../libraryReadModel.ts";
@@ -227,19 +228,7 @@ export async function songBeats(song: {
     if (song.libraryTrackId === null || song.libraryAlbumId === null) return null;
     const path = resolveLibraryTrackPath(String(song.libraryAlbumId), String(song.libraryTrackId));
     if (!path || parseFriendMediaPath(path)) return null;
-    const duration = Number(
-      String(
-        await run("ffprobe", [
-          "-v",
-          "error",
-          "-show_entries",
-          "format=duration",
-          "-of",
-          "csv=p=0",
-          path,
-        ]),
-      ),
-    );
+    const { duration = 0 } = (await parseFile(path, { skipCovers: true, duration: true })).format;
     const start = duration > 60 ? Math.round(duration * 0.3) : 0;
     return await measure(start, ["-ss", String(start), "-i", path]);
   } catch {

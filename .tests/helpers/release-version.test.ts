@@ -4,6 +4,7 @@ import assert from "node:assert/strict";
 import {
   compareReleaseVersions,
   extractReleaseNoteItems,
+  nightlyAppVersion,
   parseNightlyVersion,
   parseReleaseVersion,
   releaseChannel,
@@ -69,6 +70,14 @@ test("suggestNextVersion bumps according to Conventional Commit titles", () => {
   assert.equal(suggestNextVersion(tags, ["fix: repair import", "feat(ui): add sharing"]), "2.1.0");
   assert.equal(suggestNextVersion(tags, ["fix: a", "feat!: drop old config", "feat: b"]), "3.0.0");
   assert.equal(suggestNextVersion([], ["feat: first"]), "0.1.0");
+});
+
+test("nightlyAppVersion sorts between the latest stable and any next stable", () => {
+  assert.equal(
+    nightlyAppVersion(41, ["v2.0.0", "v2.1.0", "v1.9.9", "nightly"]),
+    "2.1.1-nightly.41",
+  );
+  assert.equal(nightlyAppVersion(1, []), "0.0.0-nightly.1");
 });
 
 test("resolveNextRelease publishes the requested stable version", () => {

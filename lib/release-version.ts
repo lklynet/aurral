@@ -68,6 +68,17 @@ export function parseNightlyVersion(value: string | undefined) {
   return groups?.run && groups.sha ? { run: Number(groups.run), sha: groups.sha } : null;
 }
 
+export const versionLabel = (version: string) => parseNightlyVersion(version)?.sha ?? version;
+
+export function nightlyAppVersion(run: number, stableTags: string[]) {
+  const { major, minor, patch } = selectLatestRelease(stableTags)?.parsed ?? {
+    major: 0,
+    minor: 0,
+    patch: -1,
+  };
+  return `${major}.${minor}.${patch + 1}-nightly.${run}`;
+}
+
 export function releaseChannel(version: string | undefined) {
   if (parseReleaseVersion(version)) return "stable";
   if (parseNightlyVersion(version)) return "nightly";

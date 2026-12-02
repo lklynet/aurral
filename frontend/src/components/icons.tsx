@@ -75,6 +75,7 @@ export const Heart = createIcon(icons.Heart);
 export const ImagePlus = createIcon(icons.ImagePlus);
 export const Inbox = createIcon(icons.Inbox01);
 export const Info = createIcon(icons.InfoCircle);
+export const Laptop = createIcon(icons.Laptop01);
 export const LayoutBottom = createIcon(icons.LayoutBottom);
 export const LayoutGrid = createIcon(icons.LayoutGrid01);
 export const LayoutRight = createIcon(icons.LayoutRight);

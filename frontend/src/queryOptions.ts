@@ -2,6 +2,7 @@ import { queryOptions, skipToken } from "@tanstack/react-query";
 import { parseResponse } from "hono/client";
 import { queryKeys } from "./queryClient.ts";
 import { artistsClient } from "./utils/api/clients/artists.ts";
+import { connectClient } from "./utils/api/clients/connect.ts";
 import { discoveryClient } from "./utils/api/clients/discovery.ts";
 import type { BrowseProvider } from "../../lib/browsePlaylists.ts";
 import type { ShelfScope } from "../../backend/services/importLists/deezerPlaylists.ts";
@@ -18,6 +19,11 @@ import {
 
 type MaybeId = string | number | null | undefined;
 type MaybeText = string | null | undefined;
+
+export const connectStatusQueryOptions = queryOptions({
+  queryKey: queryKeys.connectStatus,
+  queryFn: ({ signal }) => parseResponse(connectClient.$get({}, { init: { signal } })),
+});
 
 export const discoveryQueryOptions = (userId: MaybeId) =>
   queryOptions({

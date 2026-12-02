@@ -56,6 +56,7 @@ import {
   mediaSessionArtwork,
   mediaSessionPosition,
 } from "../utils/mediaSession";
+import { desktop } from "../utils/desktop.ts";
 import { isRecord } from "../../../lib/isRecord.ts";
 import { getAppRoutePath } from "../utils/basePath.ts";
 
@@ -1196,6 +1197,19 @@ export function AudioQueueProvider({ children }: { children: ReactNode }) {
   }, [isActive, isPlayingOrStarting]);
 
   useEffect(() => {
+    desktop?.send(
+      "nowPlaying:set",
+      isActive && currentTrack
+        ? {
+            title: currentTrack.title || "",
+            artist: currentTrack.artist || "",
+            playing: isPlayingOrStarting,
+          }
+        : null,
+    );
+  }, [currentTrack, isActive, isPlayingOrStarting]);
+
+  useEffect(() => {
     updatePositionState();
   }, [
     currentTrack,
@@ -1240,6 +1254,11 @@ export function AudioQueueProvider({ children }: { children: ReactNode }) {
       else handlers[action]();
     };
     window.addEventListener("keydown", handleMediaKey);
+    const stopTrayCommands = desktop?.on("media:command", (command) => {
+      if (command === "toggle") togglePlayPause();
+      else if (command === "next") playNext();
+      else playPrevious();
+    });
     for (const [action, handler] of Object.entries(handlers) as [
       MediaSessionAction,
       MediaSessionActionHandler,
@@ -1250,6 +1269,7 @@ export function AudioQueueProvider({ children }: { children: ReactNode }) {
     }
     return () => {
       window.removeEventListener("keydown", handleMediaKey);
+      stopTrayCommands?.();
       for (const action of Object.keys(handlers) as MediaSessionAction[]) {
         try {
           mediaSession?.setActionHandler(action, null);
