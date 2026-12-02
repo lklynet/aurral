@@ -273,17 +273,17 @@ function followLibrarySymlinks() {
 async function* walkAudioFiles(
   rootPath: string,
   isExcluded: (filePath: string) => boolean = () => false,
+  followSymlinks = false,
 ): AsyncGenerator<string> {
-  const followSymlinks = followLibrarySymlinks();
   const entries = await fs.readdir(rootPath, { withFileTypes: true });
   for (const entry of entries) {
     const entryPath = path.join(rootPath, entry.name);
     let isDirectory = entry.isDirectory();
     let isFile = entry.isFile();
+    // file symlinks only: a directory link could point at an ancestor and recurse forever
     if (!isDirectory && !isFile && followSymlinks && entry.isSymbolicLink()) {
       try {
         const target = await fs.stat(entryPath);
-        isDirectory = target.isDirectory();
         isFile = target.isFile();
       } catch {
         continue;
@@ -291,7 +291,7 @@ async function* walkAudioFiles(
     }
     if (isDirectory) {
       if (isLibraryScanExcludedDirectory(entry.name) || isExcluded(entryPath)) continue;
-      yield* walkAudioFiles(entryPath, isExcluded);
+      yield* walkAudioFiles(entryPath, isExcluded, followSymlinks);
       continue;
     }
     if (isFile && AUDIO_EXTENSIONS.has(path.extname(entry.name).toLowerCase())) {
@@ -329,6 +329,7 @@ async function resolveChangedFiles(
   rootPath: string,
   changedPaths: string[] | null,
   isExcluded: (filePath: string) => boolean,
+  followSymlinks = false,
 ) {
   const filePaths = new Set<string>();
   const namedFilePaths = new Set<string>();
@@ -347,7 +348,7 @@ async function resolveChangedFiles(
     try {
       stat = await fs.lstat(changedPath);
       if (stat.isSymbolicLink()) {
-        if (!followLibrarySymlinks()) continue;
+        if (!followSymlinks) continue;
         stat = await fs.stat(changedPath);
       }
     } catch (error) {
@@ -361,7 +362,7 @@ async function resolveChangedFiles(
       if (isLibraryScanExcludedDirectory(relativeParts.at(-1))) continue;
       reconcilePaths.add(changedPath);
       try {
-        for await (const filePath of walkAudioFiles(changedPath, isExcluded))
+        for await (const filePath of walkAudioFiles(changedPath, isExcluded, followSymlinks))
           filePaths.add(filePath);
       } catch (error) {
         if (asAppError(error)?.code !== "ENOENT") reconcilePaths.delete(changedPath);
@@ -502,8 +503,9 @@ export async function scanMusicRoot({
   const resolvedRoot = path.resolve(String(rootPath || ""));
   if (source !== "readonly") await fs.mkdir(resolvedRoot, { recursive: true });
   mergeReleaseKeyedLibraryAlbums();
+  const followSymlinks = followLibrarySymlinks() && source === "readonly";
   const changed = Array.isArray(changedPaths)
-    ? await resolveChangedFiles(resolvedRoot, changedPaths, isExcluded)
+    ? await resolveChangedFiles(resolvedRoot, changedPaths, isExcluded, followSymlinks)
     : null;
   const requestedFiles = changed
     ? normalizeScanPaths(resolvedRoot, changed.filePaths).filter((filePath) =>
@@ -527,7 +529,7 @@ export async function scanMusicRoot({
     null;
   const scanResult = await withLibraryScan(source, resolvedRoot, (scanId) => {
     const run = async () => {
-      const files = requestedFiles || walkAudioFiles(resolvedRoot, isExcluded);
+      const files = requestedFiles || walkAudioFiles(resolvedRoot, isExcluded, followSymlinks);
       for await (const filePath of files) {
         result.filesSeen += 1;
         try {
@@ -800,7 +802,11 @@ export async function scanMusicRoots({
 
     try {
       const filePaths: string[] = [];
-      for await (const filePath of walkAudioFiles(rootPath, options.isExcluded)) {
+      for await (const filePath of walkAudioFiles(
+        rootPath,
+        options.isExcluded,
+        followLibrarySymlinks() && options.source === "readonly",
+      )) {
         filePaths.push(filePath);
       }
       if (

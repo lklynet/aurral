@@ -4138,44 +4138,6 @@ test("a targeted rescan ignores symbolic links", async () => {
   }
 });
 
-test("a targeted rescan follows symbolic links when the opt-in is set", async () => {
-  const roots = await Promise.all([
-    mkdtemp(path.join(tmpdir(), "aurral-library-symlink-opt-in-root-")),
-    mkdtemp(path.join(tmpdir(), "aurral-library-symlink-opt-in-target-")),
-  ]);
-  const source = `test-symlink-opt-in-${process.pid}`;
-  const previous = process.env.AURRAL_LIBRARY_FOLLOW_SYMLINKS;
-  let linkPath: string | undefined;
-  try {
-    const outsidePath = await createAudioFile(roots[1], "Artist/Album/01 Track.flac");
-    linkPath = path.join(roots[0], "linked.flac");
-    await symlink(outsidePath, linkPath);
-    process.env.AURRAL_LIBRARY_FOLLOW_SYMLINKS = "1";
-    let metadataReads = 0;
-
-    await scanMusicRoot({
-      rootPath: roots[0],
-      source,
-      changedPaths: [linkPath],
-      metadataReader: async () => {
-        metadataReads += 1;
-        return metadata;
-      },
-    });
-
-    assert.equal(metadataReads, 1);
-    assert.equal(
-      getLibrarySnapshot().files.some((file) => file.path === linkPath),
-      true,
-    );
-  } finally {
-    if (previous === undefined) delete process.env.AURRAL_LIBRARY_FOLLOW_SYMLINKS;
-    else process.env.AURRAL_LIBRARY_FOLLOW_SYMLINKS = previous;
-    if (linkPath) deleteIndexedFile(source, linkPath);
-    await Promise.all(roots.map((root) => rm(root, { recursive: true, force: true })));
-  }
-});
-
 test("a forced rescan of an unchanged folder does not rewrite library rows", async () => {
   const root = await mkdtemp(path.join(tmpdir(), "aurral-folder-unchanged-"));
   const filePath = await createAudioFile(root, "Stable Artist/Stable Album/01 Stable Track.flac");
@@ -4473,3 +4435,93 @@ function requireValue<T>(value: T | null | undefined): T {
   assert.ok(value != null);
   return value;
 }
+
+test("a targeted rescan follows symbolic links when the opt-in is set", async () => {
+  const roots = await Promise.all([
+    mkdtemp(path.join(tmpdir(), "aurral-library-symlink-opt-in-root-")),
+    mkdtemp(path.join(tmpdir(), "aurral-library-symlink-opt-in-target-")),
+  ]);
+  const source = "readonly";
+  const previous = process.env.AURRAL_LIBRARY_FOLLOW_SYMLINKS;
+  let linkPath: string | undefined;
+  try {
+    const outsidePath = await createAudioFile(roots[1], "Artist/Album/01 Track.flac");
+    linkPath = path.join(roots[0], "linked.flac");
+    await symlink(outsidePath, linkPath);
+    process.env.AURRAL_LIBRARY_FOLLOW_SYMLINKS = "1";
+    const unique = {
+      ...metadata,
+      common: {
+        ...metadata.common,
+        albumArtist: "Symlink Artist",
+        artist: "Symlink Artist",
+        album: "Symlink Album",
+        title: "Linked Track",
+        mbAlbumArtistId: ["99999999-9999-4999-8999-999999999999"],
+        mbReleaseGroupId: "88888888-8888-4888-8888-888888888888",
+        mbRecordingId: "77777777-7777-4777-8777-777777777777",
+      },
+    };
+    let metadataReads = 0;
+
+    await scanMusicRoot({
+      rootPath: roots[0],
+      source,
+      changedPaths: [linkPath],
+      metadataReader: async () => {
+        metadataReads += 1;
+        return unique;
+      },
+    });
+
+    assert.equal(metadataReads, 1);
+    assert.equal(
+      getLibrarySnapshot().files.some((file) => file.path === linkPath),
+      true,
+    );
+  } finally {
+    if (previous === undefined) delete process.env.AURRAL_LIBRARY_FOLLOW_SYMLINKS;
+    else process.env.AURRAL_LIBRARY_FOLLOW_SYMLINKS = previous;
+    if (linkPath) deleteIndexedFile(source, linkPath);
+    await Promise.all(roots.map((root) => rm(root, { recursive: true, force: true })));
+  }
+});
+
+test("symlink opt-in never follows directory links", async () => {
+  const root = await mkdtemp(path.join(tmpdir(), "aurral-symlink-dir-loop-"));
+  const previous = process.env.AURRAL_LIBRARY_FOLLOW_SYMLINKS;
+  try {
+    await createAudioFile(root, "Artist/01 Track.flac");
+    await symlink(root, path.join(root, "loop"));
+    process.env.AURRAL_LIBRARY_FOLLOW_SYMLINKS = "1";
+    const unique = {
+      ...metadata,
+      common: {
+        ...metadata.common,
+        albumArtist: "Symlink Artist",
+        artist: "Symlink Artist",
+        album: "Symlink Album",
+        title: "Linked Track",
+        mbAlbumArtistId: ["99999999-9999-4999-8999-999999999999"],
+        mbReleaseGroupId: "88888888-8888-4888-8888-888888888888",
+        mbRecordingId: "77777777-7777-4777-8777-777777777777",
+      },
+    };
+    let metadataReads = 0;
+
+    await scanMusicRoot({
+      rootPath: root,
+      source: "readonly",
+      metadataReader: async () => {
+        metadataReads += 1;
+        return unique;
+      },
+    });
+
+    assert.equal(metadataReads, 1);
+  } finally {
+    if (previous === undefined) delete process.env.AURRAL_LIBRARY_FOLLOW_SYMLINKS;
+    else process.env.AURRAL_LIBRARY_FOLLOW_SYMLINKS = previous;
+    await rm(root, { recursive: true, force: true });
+  }
+});
