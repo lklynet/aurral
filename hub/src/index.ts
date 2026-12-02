@@ -24,6 +24,7 @@ import {
   issueTunnelTicket,
   registerConnectServer,
   resolveConnectClientAccount,
+  resolveConnectClientSession,
   revokeConnectClientToken,
   updateConnectServer,
   updateRelayStatus,
@@ -596,15 +597,16 @@ const v1 = new Hono<Env>()
   })
   .post("/connect/assertions", json(connectAssertionSchema), async (c) => {
     const token = bearer(c);
-    const accountId = token && (await resolveConnectClientAccount(c.env.DB, token));
-    if (!accountId) return c.json({ error: "unauthorized" }, 401);
+    const client = token && (await resolveConnectClientSession(c.env.DB, token));
+    if (!client) return c.json({ error: "unauthorized" }, 401);
     const { connectDomain } = connectConfig(c.env);
     const issued = await issueConnectAssertion(c.env.DB, {
-      accountId,
+      accountId: client.accountId,
       instanceId: c.req.valid("json").instanceId,
       signingKey: c.env.CONNECT_SIGNING_KEY,
       hubOrigin: c.env.HUB_ORIGIN,
       connectDomain,
+      authTimeMs: client.createdAt,
     });
     if (!issued.ok) return c.json({ error: issued.error }, CONNECT_ERRORS[issued.error]);
     return c.json({

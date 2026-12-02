@@ -1,11 +1,10 @@
-import { useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { parseResponse } from "hono/client";
 import { useToast } from "../../../contexts/ToastContext";
 import { queryKeys } from "../../../queryClient.ts";
 import { authClient } from "../../../utils/api/clients/auth.ts";
 import { readApiError } from "../../../utils/api/errors.ts";
-import { formatRelativeTime, formatTime } from "../../../utils/dateTime.ts";
+import { formatRelativeTime } from "../../../utils/dateTime.ts";
 import { HOSTED, serverUrl } from "../../../utils/server.ts";
 import { SettingsGroup, SettingsRow } from "../SettingsLayout";
 import { AddressRow } from "./AddressRow";
@@ -51,13 +50,7 @@ export function DevicesGroup({ userId }: { userId: number }) {
     onSuccess: () => queryClient.invalidateQueries({ queryKey }),
     onError: (error) => showError(readApiError(error).error || "Couldn't sign that device out"),
   });
-  const [code, setCode] = useState<{ code: string; expiresAt: number } | null>(null);
   const issueCode = () => parseResponse(authClient["pairing-codes"].$post());
-  const getCode = useMutation({
-    mutationFn: issueCode,
-    onSuccess: setCode,
-    onError: (error) => showError(readApiError(error).error || "Couldn't make a code"),
-  });
   const rows = sessions.data?.sessions ?? [];
   const appOrigin = sessions.data?.appOrigin;
   const connectUrl = sessions.data?.connectUrl ?? null;
@@ -114,28 +107,6 @@ export function DevicesGroup({ userId }: { userId: number }) {
           help="For Subsonic apps away from home, with your username and password."
         />
       ) : null}
-      <SettingsRow
-        label="Pair a device"
-        help={
-          code ? (
-            <>
-              <span className="devices-code">{code.code}</span> works once, until{" "}
-              {formatTime(new Date(code.expiresAt), { hour: "numeric", minute: "2-digit" })}.
-            </>
-          ) : (
-            "A one-time code for another browser or app."
-          )
-        }
-      >
-        <button
-          type="button"
-          className="btn btn-secondary btn-sm"
-          disabled={getCode.isPending}
-          onClick={() => getCode.mutate()}
-        >
-          {code ? "New code" : "Get code"}
-        </button>
-      </SettingsRow>
       {rows.map((session) => (
         <SettingsRow
           key={session.id}

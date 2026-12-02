@@ -66,6 +66,18 @@ export const normalizeAddress = (input: string) => {
 
 export const hostOf = (address: string) => new URL(address).host;
 
+export const isConnectServer = (
+  server: Pick<SavedServer, "address" | "name" | "connectUrl"> | null | undefined,
+) => {
+  if (!server) return false;
+  if (server.connectUrl || server.name) return true;
+  try {
+    return hostOf(server.address).endsWith(".aurral.dev");
+  } catch {
+    return false;
+  }
+};
+
 export const serverLabel = (server: SavedServer) =>
   server.address === DESKTOP_SERVER_ADDRESS
     ? "This computer"

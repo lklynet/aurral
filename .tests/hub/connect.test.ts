@@ -644,6 +644,12 @@ test("PKCE client flow, CORS, server discovery, household cap, and relay status 
   assert.ok(verifiedAssertion);
   assert.equal(verifiedAssertion.sub, owner.accountId);
   assert.equal(verifiedAssertion.handle, "house_owner");
+  const tokenCreatedAt = await db
+    .prepare("SELECT created_at FROM connect_client_tokens WHERE token_hash = ?")
+    .bind(await sha256Hex(clientToken))
+    .first<number>("created_at");
+  assert.ok(tokenCreatedAt);
+  assert.equal(verifiedAssertion.auth_time, Math.floor(tokenCreatedAt / 1000));
 
   const members: { accountId: string; jar: Map<string, string> }[] = [];
   for (let index = 1; index <= 10; index += 1) {

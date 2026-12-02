@@ -7,7 +7,11 @@ import { useToast } from "../../../contexts/ToastContext";
 import { queryKeys } from "../../../queryClient.ts";
 import { usersClient } from "../../../utils/api/clients/users.ts";
 import { setStoredAuth } from "../../../utils/api/core.ts";
-import { isReauthRequiredError, promptReauth } from "../../../utils/reauth.ts";
+import {
+  isReauthRequiredError,
+  promptReauth,
+  reauthConnectSession,
+} from "../../../utils/reauth.ts";
 import { logIn } from "../../../utils/session.ts";
 import { DotLoader } from "../../../components/DotLoader";
 import PillToggle from "../../../components/PillToggle";
@@ -26,7 +30,7 @@ import {
   SettingsRow,
 } from "../SettingsLayout";
 import { readApiError } from "../../../utils/api/errors.ts";
-import { continueOnServer, HOSTED } from "../../../utils/server.ts";
+import { activeServer, continueOnServer, HOSTED, isConnectServer } from "../../../utils/server.ts";
 
 const CONNECTED_LABELS: Partial<Record<string, string>> = {
   google: "Google",
@@ -174,7 +178,30 @@ function PasswordGroup() {
         </SettingsRow>
         {needsSignIn ? (
           <SettingsNote tone="warning">
-            {HOSTED ? (
+            {HOSTED && isConnectServer(activeServer) ? (
+              <>
+                Confirm on aurral.org to set a password.{" "}
+                <button
+                  type="button"
+                  className="settings-link"
+                  onClick={() => {
+                    void reauthConnectSession({ id: user?.id, username: user?.username })
+                      .then((refreshed) => {
+                        if (refreshed) setNeedsSignIn(false);
+                      })
+                      .catch((err) =>
+                        showError(
+                          err instanceof Error
+                            ? err.message
+                            : "Couldn't start aurral.org sign-in. Try again.",
+                        ),
+                      );
+                  }}
+                >
+                  Continue on aurral.org
+                </button>
+              </>
+            ) : HOSTED ? (
               <>
                 Set a password on your server&apos;s own page.{" "}
                 <button type="button" className="settings-link" onClick={continueOnServer}>

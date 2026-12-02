@@ -15687,11 +15687,6 @@ button.section-show-all {
   margin-top: 1.5rem;
 }
 
-.devices-code {
-  color: var(--aurral-text);
-  font-family: var(--font-mono);
-}
-
 .login-labeled {
   display: grid;
   gap: 0.5rem;
