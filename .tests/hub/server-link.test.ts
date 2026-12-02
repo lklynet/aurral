@@ -872,8 +872,10 @@ test("an Aurral-only user cannot unlink, disable sign-in, or turn off aurral.org
 
 test("POST /api/hub-link requires recent authentication before starting a sign-in link", async () => {
   const { createSession } = await import("../../backend/config/session-helpers.ts");
+  const { hashPassword } = await import("../../backend/services/passwordHash.ts");
+  const bypassUser = userOps.createUser("lan_admin", hashPassword("secret-pass-123"), "admin");
+  assert.ok(bypassUser);
   const stale = createSession(lee.id, null, null, { reauthenticated: false });
-  const fresh = createSession(lee.id, null, null, { reauthenticated: true });
   const authed = signedInAs(userOps.getUserById(lee.id) || undefined).route("/", api);
 
   const staleRes = await authed.request("/hub-link", {
@@ -883,10 +885,24 @@ test("POST /api/hub-link requires recent authentication before starting a sign-i
   assert.equal(staleRes.status, 401);
   assert.equal(((await staleRes.json()) as { error?: string }).error, "reauth_required");
 
-  const freshRes = await authed.request("/hub-link", {
+  const bypassApp = signedInAs(userOps.getUserById(bypassUser.id) || undefined).route("/", api);
+  const bypassNoToken = await bypassApp.request("/hub-link", { method: "POST" });
+  assert.equal(bypassNoToken.status, 401);
+
+  const reauthRes = await bypassApp.request("/auth/reauth", {
     method: "POST",
-    headers: { authorization: `Bearer ${fresh.token}` },
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ currentPassword: "secret-pass-123" }),
+  });
+  assert.equal(reauthRes.status, 200);
+  const { token: mintedToken } = (await reauthRes.json()) as { token?: string };
+  assert.ok(mintedToken);
+
+  const freshRes = await bypassApp.request("/hub-link", {
+    method: "POST",
+    headers: { authorization: `Bearer ${mintedToken}` },
   });
   assert.equal(freshRes.status, 200);
   assert.equal(((await freshRes.json()) as { state?: string }).state, "pending");
+  userOps.deleteUser(bypassUser.id);
 });

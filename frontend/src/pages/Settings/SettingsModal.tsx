@@ -94,10 +94,9 @@ function SettingsModalContent({
   const pluginsHaveUpdates = usePluginsHaveUpdates({ enabled: isAdmin });
   const searchRef = useRef<HTMLInputElement>(null);
   const [query, setQuery] = useState("");
-  const googleOAuth = Boolean(
-    bootstrap?.googleLoginEnabled ||
-    isGoogleOAuthConfigured(serverSettings?.settings.integrations.google),
-  );
+  const googleOAuth = serverSettings?.settingsLoaded
+    ? isGoogleOAuthConfigured(serverSettings.settings.integrations.google)
+    : Boolean(bootstrap?.googleLoginEnabled);
   const results = useMemo(
     () =>
       searchSettings(query, {

@@ -6,7 +6,8 @@ import { useAuth } from "../../../contexts/AuthContext";
 import { useToast } from "../../../contexts/ToastContext";
 import { queryKeys } from "../../../queryClient.ts";
 import { usersClient } from "../../../utils/api/clients/users.ts";
-import { setStoredAuth } from "../../../utils/api/core.ts";
+import { clearAuthStorage, setStoredAuth } from "../../../utils/api/core.ts";
+import { invalidateBootstrapCache } from "../../../utils/appHealth.ts";
 import {
   isReauthRequiredError,
   promptReauth,
@@ -111,6 +112,8 @@ function PasswordGroup() {
       setNewPassword("");
       setConfirmPassword("");
       if (outcome === "oidc_reauth") {
+        clearAuthStorage();
+        invalidateBootstrapCache();
         showSuccess(
           hasLocalPassword
             ? "Password changed. Sign in with SSO to continue."

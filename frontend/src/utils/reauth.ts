@@ -1,5 +1,5 @@
 import { getApiErrorBody } from "./api/errors.ts";
-import { asApiError } from "./api/core.ts";
+import { asApiError, setStoredAuth } from "./api/core.ts";
 import { parseResponse } from "hono/client";
 import { authClient } from "./api/clients/auth.ts";
 import { usersClient } from "./api/clients/users.ts";
@@ -119,7 +119,12 @@ export async function promptReauth() {
   const password = window.prompt("Enter your password to continue:");
   if (!password) return false;
   try {
-    await parseResponse(authClient.reauth.$post({ json: { currentPassword: password } }));
+    const res = await parseResponse(
+      authClient.reauth.$post({ json: { currentPassword: password } }),
+    );
+    if ("token" in res && typeof res.token === "string" && res.token) {
+      setStoredAuth({ token: res.token });
+    }
     return true;
   } catch (err) {
     const body = getApiErrorBody(err);

@@ -58,6 +58,7 @@ test("settings search hides groups the page would not show", () => {
   const hidden = { ...everything, signInMethods: false, googleOAuth: false };
   assert.equal(paths("sign in methods", hidden).length, 0);
   assert.ok(!paths("google", hidden).includes("users/google"));
+  assert.ok(!paths("sso", hidden).includes("users"));
   const member = { ...hidden, canManageServer: false };
   assert.ok(paths("api key", member).includes("profile"));
   assert.ok(!paths("api key", member).includes("general"));
