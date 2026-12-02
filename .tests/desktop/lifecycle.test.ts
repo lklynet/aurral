@@ -52,14 +52,16 @@ test("desktopSettings persists windowMaximized alongside windowBounds", () => {
   assert.deepEqual(reloaded.windowBounds(), { x: 10, y: 20, width: 1200, height: 800 });
 });
 
-test("removeLocalServerData removes only the server directory inside userData", () => {
+test("removeLocalServerData removes only server state inside userData/server and preserves music folders", () => {
   const userData = makeTempDir();
   const serverDir = path.join(userData, "server");
   const keepFile = path.join(userData, "desktop.json");
   const musicDir = makeTempDir();
   const musicFile = path.join(musicDir, "track.flac");
-  fs.mkdirSync(serverDir, { recursive: true });
+  fs.mkdirSync(path.join(serverDir, "logs"), { recursive: true });
   fs.writeFileSync(path.join(serverDir, "aurral.db"), "db");
+  fs.writeFileSync(path.join(serverDir, "aurral.db-wal"), "wal");
+  fs.writeFileSync(path.join(serverDir, "logs", "server.log"), "log");
   fs.writeFileSync(keepFile, "{}");
   fs.writeFileSync(musicFile, "audio");
 
@@ -72,4 +74,17 @@ test("removeLocalServerData removes only the server directory inside userData", 
   assert.equal(fs.existsSync(serverDir), false);
   assert.equal(fs.existsSync(keepFile), true);
   assert.equal(fs.existsSync(musicFile), true);
+
+  const fallbackLibrary = path.join(serverDir, "downloads", "aurral");
+  const customInsideState = path.join(serverDir, "plugins", "my-music");
+  fs.mkdirSync(fallbackLibrary, { recursive: true });
+  fs.mkdirSync(customInsideState, { recursive: true });
+  fs.writeFileSync(path.join(serverDir, "aurral.db"), "db");
+  fs.writeFileSync(path.join(fallbackLibrary, "song.flac"), "audio");
+  fs.writeFileSync(path.join(customInsideState, "other.flac"), "audio");
+
+  removeLocalServerData(userData, serverDir, [customInsideState]);
+  assert.equal(fs.existsSync(path.join(serverDir, "aurral.db")), false);
+  assert.equal(fs.existsSync(path.join(fallbackLibrary, "song.flac")), true);
+  assert.equal(fs.existsSync(path.join(customInsideState, "other.flac")), true);
 });

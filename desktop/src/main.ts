@@ -491,10 +491,14 @@ function start() {
     await server.stop();
   };
 
-  const teardownServer = async () => {
+  const teardownServer = async (options?: unknown) => {
+    const preservePaths =
+      isRecord(options) && Array.isArray(options.preservePaths)
+        ? options.preservePaths.filter((entry): entry is string => typeof entry === "string")
+        : [];
     settings.update({ runServer: false });
     await server.stop();
-    removeLocalServerData(userData, dataDir);
+    removeLocalServerData(userData, dataDir, preservePaths);
   };
 
   const updateSettings = (patch: unknown) => {
@@ -545,7 +549,7 @@ function start() {
     "server:state": () => server.state(),
     "server:start": () => startServer(),
     "server:stop": () => stopServer(),
-    "server:teardown": () => teardownServer(),
+    "server:teardown": (options) => teardownServer(options),
     "server:reveal": (target) => {
       if (target === "log") shell.showItemInFolder(logFile);
       else void shell.openPath(dataDir);

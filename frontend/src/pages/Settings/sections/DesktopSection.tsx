@@ -18,6 +18,7 @@ import { useToast } from "../../../contexts/ToastContext";
 import { useDesktopUpdate } from "../../../hooks/useDesktopUpdate.ts";
 import { connectStatusQueryOptions } from "../../../queryOptions.ts";
 import { connectClient } from "../../../utils/api/clients/connect.ts";
+import { settingsClient } from "../../../utils/api/clients/settings.ts";
 import { desktop, onThisComputer, openThisComputer } from "../../../utils/desktop.ts";
 import { forgetActiveServer, forgetServer } from "../../../utils/server.ts";
 import { AddressRow } from "../components/AddressRow";
@@ -72,10 +73,14 @@ function ServerOnThisComputer({
   const removeLocalServer = async () => {
     setRemoving(true);
     try {
+      const serverSettings = await parseResponse(settingsClient.$get()).catch(() => null);
+      const preservePaths = serverSettings?.downloadFolderPath
+        ? [serverSettings.downloadFolderPath]
+        : [];
       if (connect?.enabled) {
         await parseResponse(connectClient.disable.$post()).catch(() => null);
       }
-      await bridge.invoke("server:teardown");
+      await bridge.invoke("server:teardown", { preservePaths });
       forgetActiveServer();
     } catch {
       setRemoving(false);

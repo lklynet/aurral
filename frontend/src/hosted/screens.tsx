@@ -926,6 +926,7 @@ function ConnectPicker({
         onSignedOut("Your Aurral sign-in expired. Sign in again.");
         return;
       }
+      setOfflineServer(null);
       setError("Couldn't remove that server. Try again.");
       return;
     }
