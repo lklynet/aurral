@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useState, type ReactNode } from "react";
 import { parseResponse } from "hono/client";
 import { downloadClientSettingsClient } from "../../../../utils/api/clients/downloadClientSettings.ts";
 import { DotLoader } from "../../../../components/DotLoader";
@@ -54,7 +54,13 @@ function missingRequiredFields(
     .map((key) => definition.fields.find((field) => field.key === key)?.label || key);
 }
 
-export function DownloadClientDetail({ definition }: { definition: DownloadClientDefinition }) {
+export function DownloadClientDetail({
+  definition,
+  footer,
+}: {
+  definition: DownloadClientDefinition;
+  footer?: ReactNode;
+}) {
   const { settings, updateSettings, handleSaveSettings, showSuccess, showError, showInfo } =
     useServerSettings();
   const [testing, setTesting] = useState(false);
@@ -141,22 +147,34 @@ export function DownloadClientDetail({ definition }: { definition: DownloadClien
           <SettingsNote tone="warning">{testStatus.message}</SettingsNote>
         ) : null}
       </SettingsGroup>
+      {footer}
     </SettingsPage>
   );
 }
 
-export function AddDownloadClient({ available }: { available: DownloadClientDefinition[] }) {
+export function AddDownloadClient({
+  available,
+  managedSlskdAvailable = false,
+}: {
+  available: DownloadClientDefinition[];
+  managedSlskdAvailable?: boolean;
+}) {
   const { settings, updateSettings } = useServerSettings();
   const route = useSettingsRoute();
 
   const add = (definition: DownloadClientDefinition) => {
-    updateSettings({
-      ...settings,
-      integrations: {
-        ...settings.integrations,
-        [definition.key]: { ...clientConfig(settings, definition), enabled: true },
-      },
-    });
+    const existing = clientConfig(settings, definition);
+    const openManagedSetup =
+      definition.key === "slskd" && managedSlskdAvailable && !String(existing.url || "").trim();
+    if (!openManagedSetup) {
+      updateSettings({
+        ...settings,
+        integrations: {
+          ...settings.integrations,
+          [definition.key]: { ...existing, enabled: true },
+        },
+      });
+    }
     route.open(`downloads/${definition.key}`);
   };
 

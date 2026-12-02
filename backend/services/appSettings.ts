@@ -84,11 +84,13 @@ export function readAppSettings() {
       enabled: settings?.security?.localNetworkBypass?.enabled === true,
     },
   };
+  const { password: _slskdPassword, ...publicSlskd } = settings.integrations?.slskd || {};
   return {
     ...settings,
     downloadFolderPath: settings.downloadFolderPath || resolveDownloadRoot(),
     integrations: {
       ...(settings.integrations || {}),
+      ...(settings.integrations?.slskd && { slskd: publicSlskd }),
       news: getNewsSettings(),
       ytdlp: {
         ...(settings.integrations?.ytdlp || {}),
@@ -198,8 +200,9 @@ function normalizeIntegrationPatch(
 
   const slskd = asObject(integrations.slskd);
   if (slskd) {
+    const existingSlskd = currentSettings.integrations?.slskd || {};
     const nextSlskd = {
-      ...(currentSettings.integrations?.slskd || {}),
+      ...existingSlskd,
       ...slskd,
     };
     const trimmedUrl = String(nextSlskd.url || "").trim();
@@ -214,6 +217,12 @@ function normalizeIntegrationPatch(
     nextSlskd.enabled = nextSlskd.enabled === true;
     nextSlskd.priority = clampedInteger(nextSlskd.priority, 1, 1000, 10);
     nextSlskd.albumPriority = optionalPriority(nextSlskd.albumPriority);
+    if (slskd.password === undefined && existingSlskd.password !== undefined) {
+      nextSlskd.password = existingSlskd.password;
+    }
+    if (nextSlskd.mode !== "managed" && nextSlskd.mode !== "external") {
+      Reflect.deleteProperty(nextSlskd, "mode");
+    }
     integrations.slskd = nextSlskd;
   }
 
@@ -467,7 +476,17 @@ export async function saveAppSettings(
     if (!accountsAfter) await synced;
   }
   downloadClientRegistry.updateConfig(updatedSettings.integrations);
-  if (path.resolve(resolveDownloadRoot()) !== libraryFolder) scheduleLibraryScan();
+  const folderChanged = path.resolve(resolveDownloadRoot()) !== libraryFolder;
+  if (folderChanged) scheduleLibraryScan();
+  if (integrations?.slskd !== undefined || folderChanged) {
+    void import("./managedSlskd.ts")
+      .then(({ syncManagedSlskd }) => syncManagedSlskd())
+      .catch((error) => {
+        logger.warn("slskd", "Failed to sync managed slskd:", {
+          message: asAppError(error)?.message,
+        });
+      });
+  }
   try {
     const { refreshLibraryFileWatcher } = await import("./libraryFileWatcher.ts");
     await refreshLibraryFileWatcher();
@@ -489,6 +508,10 @@ export async function saveAppSettings(
   const reconciled = reconcileLocalNetworkBypassSetting().settings;
   if (localBypassWasEnabled && reconciled?.security?.localNetworkBypass?.enabled !== true) {
     websocketService.reconcileAuthState();
+  }
+  if (reconciled?.integrations?.slskd) {
+    const { password: _slskdPassword, ...publicSlskd } = reconciled.integrations.slskd;
+    reconciled.integrations = { ...reconciled.integrations, slskd: publicSlskd };
   }
   return { settings: reconciled };
 }

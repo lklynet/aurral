@@ -29,8 +29,13 @@ export const integrationSettingsSchema = v.looseObject({
   webhooks: lenient(listOf(webhookSchema)),
   slskd: service({
     enabled: flag,
+    mode: lenient(v.picklist(["managed", "external"])),
     url: text,
     apiKey: text,
+    username: text,
+    password: text,
+    managedPort: count,
+    promptDismissed: flag,
     priority: count,
     albumPriority: count,
     preferredFormat: text,
