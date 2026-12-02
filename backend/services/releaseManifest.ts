@@ -253,10 +253,12 @@ export function toReleaseManifest(
     };
   };
 
+  const groupTitle = text(group?.title);
   return {
     releaseMbid,
     releaseGroupMbid: text(group?.id || release?.releaseGroupMbid) || null,
-    title: text(release?.title || release?.albumName || group?.title),
+    title: text(release?.title || release?.albumName || groupTitle),
+    ...(groupTitle && { groupTitle }),
     artistNames,
     compilation,
     secondaryTypes: unique(group?.secondaryTypes || []),

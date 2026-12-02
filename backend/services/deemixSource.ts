@@ -115,15 +115,21 @@ async function searchAlbums(
   denied: ReadonlySet<string>,
 ) {
   if (!release) return [];
-  const albumName = release.title || album.title;
+  const albumNames = [...new Set([release.title, release.groupTitle, album.title].filter(Boolean))];
   const checked = new Set<string>();
   const exact: { id: string; title: string; artist: string; tracks: number; fit: number }[] = [];
   let lastError = "";
-  const queries = buildDeemixAlbumSearchQueries({
-    artistName: album.artist,
-    albumName,
-    compilation: release.compilation,
-  });
+  const queries = [
+    ...new Set(
+      albumNames.flatMap((albumName) =>
+        buildDeemixAlbumSearchQueries({
+          artistName: album.artist,
+          albumName,
+          compilation: release.compilation,
+        }),
+      ),
+    ),
+  ];
   for (const query of queries) {
     const found = await deemix()
       .searchAlbums(query, { limit: SEARCH_LIMIT })
@@ -134,7 +140,9 @@ async function searchAlbums(
       });
     const fresh = found.filter(
       (entry) =>
-        !checked.has(entry.id) && !denied.has(entry.id) && isSameCoreAlbum(entry.title, albumName),
+        !checked.has(entry.id) &&
+        !denied.has(entry.id) &&
+        albumNames.some((albumName) => isSameCoreAlbum(entry.title, albumName)),
     );
     for (const entry of fresh.slice(0, MAX_ALBUMS)) {
       checked.add(entry.id);
