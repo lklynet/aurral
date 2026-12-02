@@ -37,6 +37,13 @@ type PendingLogin = {
   expiresAt: number;
 };
 
+type PendingDesktopLogin = {
+  requestId: string;
+  origin: string;
+  verifier: string;
+  expiresAt: number;
+};
+
 type PendingExchange = {
   transactionId: string;
   userId: number;
@@ -46,6 +53,7 @@ type PendingExchange = {
 };
 
 const pendingLogins = new Map<string, PendingLogin>();
+const pendingDesktopLogins = new Map<string, PendingDesktopLogin>();
 const pendingExchanges = new Map<string, PendingExchange>();
 
 export class HubSignInError extends Error {
@@ -61,6 +69,7 @@ export class HubSignInError extends Error {
 
 export function resetHubSignInStateForTests() {
   pendingLogins.clear();
+  pendingDesktopLogins.clear();
   pendingExchanges.clear();
 }
 
@@ -112,32 +121,31 @@ function normalizeBasePath(basePath: string | undefined): string {
   return basePath.replace(/\/+$/, "");
 }
 
-export async function startHubSignIn(params: {
-  origin: string;
-  basePath?: string;
-  secure: boolean;
-}) {
-  if (!isDirectHubSignInEnabled()) return null;
-
-  pruneExpired(pendingLogins);
-  if (pendingLogins.size >= MAX_PENDING_LOGINS) {
-    throw new HubSignInError(503, "Too many sign-in attempts in progress. Try again in a minute.");
-  }
-
-  let originUrl: URL;
+function isLoopbackDesktopReturnTo(raw: string): boolean {
+  if (!raw || raw.length > 512) return false;
+  let url: URL;
   try {
-    originUrl = new URL(params.origin);
+    url = new URL(raw);
   } catch {
-    throw new HubSignInError(400, "Invalid server origin.");
+    return false;
   }
-  if (originUrl.protocol !== "http:" && originUrl.protocol !== "https:") {
-    throw new HubSignInError(400, "Invalid server origin.");
-  }
+  const port = Number(url.port);
+  return (
+    url.protocol === "http:" &&
+    url.hostname === "127.0.0.1" &&
+    Number.isInteger(port) &&
+    port >= 1 &&
+    port <= 65535 &&
+    url.pathname === "/api/auth/hub/callback" &&
+    !url.search &&
+    !url.hash &&
+    !url.username &&
+    !url.password
+  );
+}
 
-  const basePath = normalizeBasePath(params.basePath);
-  const returnTo = `${originUrl.origin}${basePath}/api/auth/hub/callback`;
+async function requestHubSignIn(returnTo: string) {
   const { id: instanceId, secret } = getShareInstance();
-
   const response = await hubRequest(SHARE_ORIGIN, "/v1/sign-in", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
@@ -154,65 +162,25 @@ export async function startHubSignIn(params: {
     throw new HubSignInError(502, "Couldn't reach aurral.org to start sign-in.");
   }
 
-  const state = randomBytes(24).toString("base64url");
-  const transactionId = randomBytes(24).toString("base64url");
-  const expiresAt = Math.min(parsed.output.expiresAt, Date.now() + STATE_TTL_MS);
-
-  pendingLogins.set(state, {
-    requestId: parsed.output.requestId,
-    origin: SHARE_ORIGIN,
-    transactionId,
-    basePath,
-    expiresAt,
-  });
-
-  const authUrl = new URL(`${SHARE_ORIGIN}/sign-in`);
-  authUrl.searchParams.set("request", parsed.output.requestId);
-  authUrl.searchParams.set("state", state);
-
   return {
-    authUrl: authUrl.toString(),
-    cookie: transactionCookie(transactionId, params.secure, Math.ceil(STATE_TTL_MS / 1000)),
+    requestId: parsed.output.requestId,
+    expiresAt: Math.min(parsed.output.expiresAt, Date.now() + STATE_TTL_MS),
   };
 }
 
-export async function handleHubSignInCallback(params: {
-  code: string | undefined;
-  state: string | undefined;
-  cookieHeader: string | undefined;
-}): Promise<{ code: string; basePath: string }> {
-  pruneExpired(pendingLogins);
-  pruneExpired(pendingExchanges);
+function buildHubSignInUrl(origin: string, requestId: string, state: string): string {
+  const authUrl = new URL(`${origin}/sign-in`);
+  authUrl.searchParams.set("request", requestId);
+  authUrl.searchParams.set("state", state);
+  return authUrl.toString();
+}
 
-  const state = (params.state || "").trim();
-  const code = (params.code || "").trim();
-  const pending = state ? pendingLogins.get(state) : undefined;
-  if (state) pendingLogins.delete(state);
-  const basePath = pending?.basePath ?? "";
-
-  if (!pending || pending.expiresAt <= Date.now()) {
-    throw new HubSignInError(400, "That sign-in session expired. Try signing in again.", basePath);
-  }
-  if (!code) {
-    throw new HubSignInError(400, "Missing sign-in code from aurral.org.", basePath);
-  }
-  const cookie = getTransactionCookie(params.cookieHeader);
-  if (!cookie || !sameValue(cookie, pending.transactionId)) {
-    throw new HubSignInError(400, "Sign-in must finish in the browser that started it.", basePath);
-  }
-  if (!hubLinksEnabled() || isOidcOnly() || isProxyAuthEnabled()) {
-    throw new HubSignInError(
-      403,
-      "Sign in with aurral.org is turned off on this server.",
-      basePath,
-    );
-  }
-
+async function verifyHubSignInCode(origin: string, requestId: string, code: string, basePath = "") {
   const { id: instanceId, secret } = getShareInstance();
-  const response = await hubRequest(pending.origin, "/v1/sign-in/exchange", {
+  const response = await hubRequest(origin, "/v1/sign-in/exchange", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ instanceId, secret, requestId: pending.requestId, code }),
+    body: JSON.stringify({ instanceId, secret, requestId, code }),
   }).catch(() => null);
 
   if (!response) {
@@ -226,7 +194,7 @@ export async function handleHubSignInCallback(params: {
   }
 
   const { accountId, handle } = parsed.output;
-  const verified = await verifyLiveHubLinkForSignIn(pending.origin, accountId);
+  const verified = await verifyLiveHubLinkForSignIn(origin, accountId);
   if (verified.kind === "none") {
     throw new HubSignInError(
       403,
@@ -263,6 +231,171 @@ export async function handleHubSignInCallback(params: {
   if (!user || user.status !== "active") {
     throw new HubSignInError(403, "This account has been suspended or disabled.", basePath);
   }
+
+  return { accountId, handle, user };
+}
+
+function issueHubSignInSession(
+  user: NonNullable<ReturnType<typeof userOps.getUserById>>,
+  request: { ip: string | null; userAgent: string | null },
+) {
+  const session = createSession(user.id, request.ip, request.userAgent, { reauthenticated: true });
+  return {
+    token: session.token,
+    expiresAt: session.expiresAt,
+    user: {
+      id: user.id,
+      username: user.username,
+      role: user.role,
+      permissions: buildPermissions(user.role, user.permissions),
+    },
+  };
+}
+
+export async function startHubSignIn(params: {
+  origin: string;
+  basePath?: string;
+  secure: boolean;
+}) {
+  if (!isDirectHubSignInEnabled()) return null;
+
+  pruneExpired(pendingLogins);
+  if (pendingLogins.size >= MAX_PENDING_LOGINS) {
+    throw new HubSignInError(503, "Too many sign-in attempts in progress. Try again in a minute.");
+  }
+
+  let originUrl: URL;
+  try {
+    originUrl = new URL(params.origin);
+  } catch {
+    throw new HubSignInError(400, "Invalid server origin.");
+  }
+  if (originUrl.protocol !== "http:" && originUrl.protocol !== "https:") {
+    throw new HubSignInError(400, "Invalid server origin.");
+  }
+
+  const basePath = normalizeBasePath(params.basePath);
+  const returnTo = `${originUrl.origin}${basePath}/api/auth/hub/callback`;
+  const { requestId, expiresAt } = await requestHubSignIn(returnTo);
+
+  const state = randomBytes(24).toString("base64url");
+  const transactionId = randomBytes(24).toString("base64url");
+
+  pendingLogins.set(state, {
+    requestId,
+    origin: SHARE_ORIGIN,
+    transactionId,
+    basePath,
+    expiresAt,
+  });
+
+  return {
+    authUrl: buildHubSignInUrl(SHARE_ORIGIN, requestId, state),
+    cookie: transactionCookie(transactionId, params.secure, Math.ceil(STATE_TTL_MS / 1000)),
+  };
+}
+
+export async function startDesktopHubSignIn(params: { returnTo: string }) {
+  if (!isDirectHubSignInEnabled()) return null;
+
+  pruneExpired(pendingDesktopLogins);
+  if (pendingDesktopLogins.size >= MAX_PENDING_LOGINS) {
+    throw new HubSignInError(503, "Too many sign-in attempts in progress. Try again in a minute.");
+  }
+
+  const returnTo = params.returnTo.trim();
+  if (!isLoopbackDesktopReturnTo(returnTo)) {
+    throw new HubSignInError(400, "Invalid desktop sign-in callback address.");
+  }
+
+  const { requestId, expiresAt } = await requestHubSignIn(returnTo);
+  const state = randomBytes(24).toString("base64url");
+  const verifier = randomBytes(24).toString("base64url");
+
+  pendingDesktopLogins.set(state, {
+    requestId,
+    origin: SHARE_ORIGIN,
+    verifier,
+    expiresAt,
+  });
+
+  return {
+    authUrl: buildHubSignInUrl(SHARE_ORIGIN, requestId, state),
+    state,
+    verifier,
+  };
+}
+
+export async function completeDesktopHubSignIn(params: {
+  code: string;
+  state: string;
+  verifier: string;
+  ip: string | null;
+  userAgent: string | null;
+}) {
+  pruneExpired(pendingDesktopLogins);
+
+  const state = params.state.trim();
+  const code = params.code.trim();
+  const verifier = params.verifier.trim();
+  const pending = state ? pendingDesktopLogins.get(state) : undefined;
+  if (state) pendingDesktopLogins.delete(state);
+
+  if (!pending || pending.expiresAt <= Date.now()) {
+    throw new HubSignInError(400, "That sign-in session expired. Try signing in again.");
+  }
+  if (!code) {
+    throw new HubSignInError(400, "Missing sign-in code from aurral.org.");
+  }
+  if (!verifier || !sameValue(verifier, pending.verifier)) {
+    throw new HubSignInError(400, "Sign-in must finish in the app that started it.");
+  }
+  if (!hubLinksEnabled() || isOidcOnly() || isProxyAuthEnabled()) {
+    throw new HubSignInError(403, "Sign in with aurral.org is turned off on this server.");
+  }
+
+  const { user } = await verifyHubSignInCode(pending.origin, pending.requestId, code);
+  return issueHubSignInSession(user, { ip: params.ip, userAgent: params.userAgent });
+}
+
+export async function handleHubSignInCallback(params: {
+  code: string | undefined;
+  state: string | undefined;
+  cookieHeader: string | undefined;
+}): Promise<{ code: string; basePath: string }> {
+  pruneExpired(pendingLogins);
+  pruneExpired(pendingExchanges);
+
+  const state = (params.state || "").trim();
+  const code = (params.code || "").trim();
+  const pending = state ? pendingLogins.get(state) : undefined;
+  if (state) pendingLogins.delete(state);
+  const basePath = pending?.basePath ?? "";
+
+  if (!pending || pending.expiresAt <= Date.now()) {
+    throw new HubSignInError(400, "That sign-in session expired. Try signing in again.", basePath);
+  }
+  if (!code) {
+    throw new HubSignInError(400, "Missing sign-in code from aurral.org.", basePath);
+  }
+  const cookie = getTransactionCookie(params.cookieHeader);
+  if (!cookie || !sameValue(cookie, pending.transactionId)) {
+    throw new HubSignInError(400, "Sign-in must finish in the browser that started it.", basePath);
+  }
+  if (!hubLinksEnabled() || isOidcOnly() || isProxyAuthEnabled()) {
+    throw new HubSignInError(
+      403,
+      "Sign in with aurral.org is turned off on this server.",
+      basePath,
+    );
+  }
+
+  const { accountId, user } = await verifyHubSignInCode(
+    pending.origin,
+    pending.requestId,
+    code,
+    basePath,
+  );
 
   if (pendingExchanges.size >= MAX_PENDING_EXCHANGES) {
     throw new HubSignInError(
@@ -321,15 +454,5 @@ export function exchangeHubSignInCallback(
     throw new HubSignInError(403, "This account has been suspended or disabled.");
   }
 
-  const session = createSession(user.id, request.ip, request.userAgent, { reauthenticated: true });
-  return {
-    token: session.token,
-    expiresAt: session.expiresAt,
-    user: {
-      id: user.id,
-      username: user.username,
-      role: user.role,
-      permissions: buildPermissions(user.role, user.permissions),
-    },
-  };
+  return issueHubSignInSession(user, request);
 }

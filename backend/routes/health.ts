@@ -285,7 +285,7 @@ function buildBootstrapPayload(req: CredentialRequest) {
   if (connectInstanceId) payload.connectInstanceId = connectInstanceId;
 
   if (!currentUser) {
-    payload.hubSignInEnabled = isDirectHubSignInEnabled();
+    payload.hubSignInEnabled = !req.viaConnect && isDirectHubSignInEnabled();
   }
 
   if (currentUser) {

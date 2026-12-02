@@ -1,6 +1,5 @@
-import { shell } from "electron";
 import http from "node:http";
-import type { SignInCallback } from "../../lib/desktop.ts";
+import type { SignInCallback, SignInCallbackPath } from "../../lib/desktop.ts";
 
 const SIGN_IN_TIMEOUT_MS = 10 * 60_000;
 
@@ -9,12 +8,21 @@ const page = (message: string) =>
 
 type Pending = {
   server: http.Server;
+  callbackPath: SignInCallbackPath;
   redirectUri: string;
   settle: (result: SignInCallback) => void;
   result: Promise<SignInCallback>;
 };
 
-export function createSignIn({ hubOrigin, onReturn }: { hubOrigin: string; onReturn: () => void }) {
+export function createSignIn({
+  hubOrigin,
+  openExternal,
+  onReturn,
+}: {
+  hubOrigin: string;
+  openExternal: (url: string) => Promise<void>;
+  onReturn: () => void;
+}) {
   let pending: Pending | null = null;
 
   const cancel = () => {
@@ -23,7 +31,7 @@ export function createSignIn({ hubOrigin, onReturn }: { hubOrigin: string; onRet
     pending = null;
   };
 
-  const begin = async () => {
+  const begin = async (callbackPath: SignInCallbackPath = "/connect/callback") => {
     cancel();
     let settle: (result: SignInCallback) => void = () => {};
     const result = new Promise<SignInCallback>((resolve) => {
@@ -31,7 +39,7 @@ export function createSignIn({ hubOrigin, onReturn }: { hubOrigin: string; onRet
     });
     const server = http.createServer((request, response) => {
       const url = new URL(request.url ?? "/", "http://127.0.0.1");
-      if (url.pathname !== "/connect/callback") {
+      if (url.pathname !== callbackPath) {
         response.writeHead(404).end();
         return;
       }
@@ -56,8 +64,8 @@ export function createSignIn({ hubOrigin, onReturn }: { hubOrigin: string; onRet
     await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
     const address = server.address();
     const port = typeof address === "object" && address ? address.port : 0;
-    const redirectUri = `http://127.0.0.1:${port}/connect/callback`;
-    pending = { server, redirectUri, settle, result };
+    const redirectUri = `http://127.0.0.1:${port}${callbackPath}`;
+    pending = { server, callbackPath, redirectUri, settle, result };
     setTimeout(() => {
       if (pending?.server === server) cancel();
     }, SIGN_IN_TIMEOUT_MS).unref();
@@ -67,16 +75,29 @@ export function createSignIn({ hubOrigin, onReturn }: { hubOrigin: string; onRet
   const finish = async (authorizeUrl: string): Promise<SignInCallback> => {
     const current = pending;
     if (!current) return { error: "not_started" };
+    if (!URL.canParse(authorizeUrl)) {
+      cancel();
+      return { error: "invalid_request" };
+    }
     const url = new URL(authorizeUrl);
     const valid =
       url.origin === hubOrigin &&
-      url.pathname === "/connect/authorize" &&
-      url.searchParams.get("redirect_uri") === current.redirectUri;
+      (current.callbackPath === "/api/auth/hub/callback"
+        ? url.pathname === "/sign-in" &&
+          Boolean(url.searchParams.get("request")) &&
+          Boolean(url.searchParams.get("state"))
+        : url.pathname === "/connect/authorize" &&
+          url.searchParams.get("redirect_uri") === current.redirectUri);
     if (!valid) {
       cancel();
       return { error: "invalid_request" };
     }
-    await shell.openExternal(url.toString());
+    try {
+      await openExternal(url.toString());
+    } catch {
+      cancel();
+      return { error: "failed" };
+    }
     return current.result;
   };
 

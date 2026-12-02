@@ -1,4 +1,4 @@
-import { DESKTOP_API_FEATURE } from "../../lib/desktop.ts";
+import { DESKTOP_API_FEATURE, DESKTOP_HUB_SIGN_IN_FEATURE } from "../../lib/desktop.ts";
 
 export const API_CONTRACT: { version: number; features: string[] } = {
   version: 2,
@@ -23,5 +23,6 @@ export const API_CONTRACT: { version: number; features: string[] } = {
     "activityActions",
     "friendLibraries",
     DESKTOP_API_FEATURE,
+    DESKTOP_HUB_SIGN_IN_FEATURE,
   ],
 };

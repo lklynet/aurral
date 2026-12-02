@@ -40,9 +40,11 @@ import {
 } from "../services/googleAuth.ts";
 import {
   clearedHubTransactionCookie,
+  completeDesktopHubSignIn,
   exchangeHubSignInCallback,
   handleHubSignInCallback,
   HubSignInError,
+  startDesktopHubSignIn,
   startHubSignIn,
 } from "../services/hubSignIn.ts";
 import { requestCredentials } from "./shared/requestCredentials.ts";
@@ -94,6 +96,12 @@ const oidcLoginQuery = v.pipe(
 const pairBody = v.object({ code: v.string() });
 const connectExchangeBody = v.object({
   assertion: v.pipe(v.string(), v.minLength(16), v.maxLength(4096)),
+});
+const desktopHubStartBody = v.object({ returnTo: v.string() });
+const desktopHubCompleteBody = v.object({
+  code: v.string(),
+  state: v.string(),
+  verifier: v.string(),
 });
 const sessionParam = v.object({ id: v.pipe(v.string(), v.toNumber(), v.integer()) });
 
@@ -442,5 +450,44 @@ export default new Hono<AppEnv>()
       }
       const failure = asAppError(error);
       return c.json({ error: failure?.message || "Hub exchange failed" }, exchangeStatus(failure));
+    }
+  })
+  .post("/hub/desktop/start", validate("json", desktopHubStartBody), async (c) => {
+    try {
+      const started = await startDesktopHubSignIn({ returnTo: c.req.valid("json").returnTo });
+      if (!started) {
+        return c.json({ error: "Sign in with aurral.org is turned off on this server." }, 403);
+      }
+      return c.json(started, 200);
+    } catch (error) {
+      if (error instanceof HubSignInError) {
+        return c.json({ error: error.message }, error.status);
+      }
+      logger.warn("auth", "Desktop hub sign-in start failed:", {
+        message: asAppError(error)?.message,
+      });
+      return c.json({ error: "Couldn't start aurral.org sign-in." }, 500);
+    }
+  })
+  .post("/hub/desktop/complete", validate("json", desktopHubCompleteBody), async (c) => {
+    try {
+      const { code, state, verifier } = c.req.valid("json");
+      const result = await completeDesktopHubSignIn({
+        code,
+        state,
+        verifier,
+        ip: c.var.clientIp || null,
+        userAgent: c.req.header("user-agent") || null,
+      });
+      return c.json(result, 200);
+    } catch (error) {
+      if (error instanceof HubSignInError) {
+        return c.json({ error: error.message }, error.status);
+      }
+      const failure = asAppError(error);
+      return c.json(
+        { error: failure?.message || "Sign in with aurral.org failed." },
+        exchangeStatus(failure),
+      );
     }
   });
