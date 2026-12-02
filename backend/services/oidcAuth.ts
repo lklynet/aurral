@@ -200,6 +200,18 @@ export function resolveOidcRole(username: string | null | undefined, claims: Oid
     : "user";
 }
 
+function assertOidcGroupAllowed(claims: OidcClaims) {
+  const allowedGroups = parseCsv(process.env.OIDC_ALLOWED_GROUPS).map((g) => g.toLowerCase());
+  if (!allowedGroups.length) return;
+
+  const groupsClaim = getGroupsClaim();
+  const groups = groupsClaim ? normalizeGroups(claims[groupsClaim]) : [];
+  if (groups.some((g) => allowedGroups.includes(g))) return;
+  throw Object.assign(new Error("Your account is not in a group that can sign in to Aurral"), {
+    status: 403,
+  });
+}
+
 export function resolveOidcUsername(claims: OidcClaims = {}) {
   const claimName = getUsernameClaim();
   const primary = String(claims[claimName] || "").trim();
@@ -453,6 +465,7 @@ export async function handleOidcCallback(
   });
 
   const claims = await fetchEffectiveClaims(oidc, tokens, tokens.claims() || {});
+  assertOidcGroupAllowed(claims);
   const linked = pending.mode === "link";
   const user = linked
     ? linkOidcIdentity(config, claims, pending.linkUserId)
