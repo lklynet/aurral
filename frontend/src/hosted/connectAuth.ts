@@ -45,7 +45,7 @@ export interface ConnectDiscoveredServer {
 
 export interface ConnectDiscoveryResult {
   account: { id: string; handle: string | null };
-  hasLinkedServers: boolean;
+  hasLinkedServers: boolean | null;
   servers: ConnectDiscoveredServer[];
 }
 
@@ -334,7 +334,7 @@ export async function fetchConnectServers(
     .map(parseDiscoveredServer)
     .filter((entry): entry is ConnectDiscoveredServer => entry !== null);
   const hasLinkedServers =
-    typeof body.hasLinkedServers === "boolean" ? body.hasLinkedServers : servers.length > 0;
+    typeof body.hasLinkedServers === "boolean" ? body.hasLinkedServers : null;
   return { ok: true, data: { account: { id, handle }, hasLinkedServers, servers } };
 }
 

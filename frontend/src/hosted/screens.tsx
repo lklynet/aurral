@@ -419,6 +419,9 @@ async function prepareLocalOnboarding(
   }
   if (!approved.ok) return;
   await localServerFetch(hubLinkUrl, { method: "GET" }).catch(() => null);
+  if (isCancelled()) {
+    await localServerFetch(hubLinkUrl, { method: "DELETE" }).catch(() => null);
+  }
 }
 
 type ChooseView =
@@ -451,6 +454,10 @@ function ChooseServer({ bridge }: { bridge: AurralDesktop }) {
     const current = ++attempt.current;
     setError(null);
     setView({ kind: "starting", autoLinkSession });
+    if (preparingRef.current) {
+      await preparingRef.current.catch(() => null);
+      if (current !== attempt.current) return;
+    }
     const state = await whenLocalServerSettles(bridge, "server:start");
     if (current !== attempt.current) return;
     if (state.status === "running") {
@@ -827,7 +834,7 @@ function ConnectPicker({
         }
         if (
           result.data.servers.length === 0 &&
-          !result.data.hasLinkedServers &&
+          result.data.hasLinkedServers === false &&
           autoSetupLocalIfEmpty &&
           !reauth &&
           onSetupLocalRef.current

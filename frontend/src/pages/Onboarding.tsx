@@ -85,6 +85,18 @@ function Onboarding() {
   const adminComplete =
     !cancellingHub && (usingHub ? Boolean(authUser.trim()) : !hubPending && localComplete);
 
+  const restoredPendingRef = useRef(false);
+
+  const advanceDesktopHubOnboarding = useCallback((handle: string) => {
+    setAuthUser((prev) => (!prev.trim() || prev === "admin" ? handle : prev));
+    setStep((currentStepIndex) => (currentStepIndex === 0 ? 1 : currentStepIndex));
+    if (desktop) {
+      void desktop
+        .invoke("app:info")
+        .then(({ libraryDir }) => setDownloadFolderPath((cur) => cur || libraryDir));
+    }
+  }, []);
+
   useEffect(() => {
     const bridge = desktop;
     if (!bridge || !onThisComputer) return;
@@ -93,22 +105,19 @@ function Onboarding() {
       .then((current) => {
         if (!active) return;
         if (current.state === "pending") {
+          restoredPendingRef.current = true;
           setHubLink(current);
           return;
         }
         if (current.state !== "linked") return;
         setHubLink(current);
-        setAuthUser((prev) => (!prev.trim() || prev === "admin" ? current.handle : prev));
-        setStep((currentStepIndex) => (currentStepIndex === 0 ? 1 : currentStepIndex));
-        void bridge
-          .invoke("app:info")
-          .then(({ libraryDir }) => setDownloadFolderPath((cur) => cur || libraryDir));
+        advanceDesktopHubOnboarding(current.handle);
       })
       .catch(() => undefined);
     return () => {
       active = false;
     };
-  }, []);
+  }, [advanceDesktopHubOnboarding]);
 
   useEffect(() => {
     if (!hubPending) return undefined;
@@ -119,7 +128,14 @@ function Onboarding() {
         if (!active) return;
         setHubLink(next);
         if (next.state === "linked") {
-          setAuthUser((prev) => (!prev.trim() || prev === "admin" ? next.handle : prev));
+          if (restoredPendingRef.current) {
+            restoredPendingRef.current = false;
+            advanceDesktopHubOnboarding(next.handle);
+          } else {
+            setAuthUser((prev) => (!prev.trim() || prev === "admin" ? next.handle : prev));
+          }
+        } else if (next.state === "none") {
+          restoredPendingRef.current = false;
         }
       } catch {
         // Keep polling until approved or cancelled.
@@ -130,7 +146,7 @@ function Onboarding() {
       active = false;
       window.clearInterval(timer);
     };
-  }, [hubPending]);
+  }, [advanceDesktopHubOnboarding, hubPending]);
 
   const syncLogoPosition = useCallback(() => {
     const card = cardRef.current;
