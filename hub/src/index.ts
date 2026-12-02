@@ -629,8 +629,7 @@ const v1 = new Hono<Env>()
     }
     const approved = await approveLink(c.env.DB, code, accountId);
     if (!approved) return c.json({ error: "link_not_found" }, 404);
-    const handle = await handleOf(c.env.DB, accountId);
-    return c.json({ ok: true, handle });
+    return c.json({ ok: true });
   })
   .get("/connect/account", async (c) => {
     const token = bearer(c);

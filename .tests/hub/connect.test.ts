@@ -766,13 +766,37 @@ test("Connect client token approves a pending server link code once without a se
   });
   assert.equal(invalid.status, 400);
 
+  const beforeServers = await api("/v1/connect/servers", {
+    headers: { authorization: `Bearer ${clientToken}` },
+  });
+  assert.equal(beforeServers.status, 200);
+  assert.deepEqual(
+    v.parse(
+      v.object({ hasLinkedServers: v.boolean(), servers: v.array(v.unknown()) }),
+      await beforeServers.json(),
+    ),
+    { hasLinkedServers: false, servers: [] },
+  );
+
   const approved = await api("/v1/connect/links/approve", {
     method: "POST",
     headers: { authorization: `Bearer ${clientToken}`, "content-type": "application/json" },
     body: JSON.stringify({ code: started.userCode }),
   });
   assert.equal(approved.status, 200);
-  assert.deepEqual(await approved.json(), { ok: true, handle: "desktop_link" });
+  assert.deepEqual(await approved.json(), { ok: true });
+
+  const afterServers = await api("/v1/connect/servers", {
+    headers: { authorization: `Bearer ${clientToken}` },
+  });
+  assert.equal(afterServers.status, 200);
+  assert.deepEqual(
+    v.parse(
+      v.object({ hasLinkedServers: v.boolean(), servers: v.array(v.unknown()) }),
+      await afterServers.json(),
+    ),
+    { hasLinkedServers: true, servers: [] },
+  );
 
   const linkCheck = await api("/v1/link", {
     headers: { authorization: `Bearer ${serverLinkToken}` },

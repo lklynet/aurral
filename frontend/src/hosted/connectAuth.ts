@@ -45,6 +45,7 @@ export interface ConnectDiscoveredServer {
 
 export interface ConnectDiscoveryResult {
   account: { id: string; handle: string | null };
+  hasLinkedServers: boolean;
   servers: ConnectDiscoveredServer[];
 }
 
@@ -332,7 +333,9 @@ export async function fetchConnectServers(
   const servers = body.servers
     .map(parseDiscoveredServer)
     .filter((entry): entry is ConnectDiscoveredServer => entry !== null);
-  return { ok: true, data: { account: { id, handle }, servers } };
+  const hasLinkedServers =
+    typeof body.hasLinkedServers === "boolean" ? body.hasLinkedServers : servers.length > 0;
+  return { ok: true, data: { account: { id, handle }, hasLinkedServers, servers } };
 }
 
 export async function signOutConnect() {
@@ -459,7 +462,7 @@ export async function exchangeServerSession(
 export async function approveConnectLink(
   clientToken: string,
   code: string,
-): Promise<{ ok: true; handle: string | null } | { ok: false; reason: "unauthorized" | "failed" }> {
+): Promise<{ ok: true } | { ok: false; reason: "unauthorized" | "failed" }> {
   const response = await fetch(`${HUB_ORIGIN}/v1/connect/links/approve`, {
     method: "POST",
     credentials: "omit",
@@ -477,5 +480,5 @@ export async function approveConnectLink(
   }
   const body: unknown = response.ok ? await response.json().catch(() => null) : null;
   if (!isRecord(body) || body.ok !== true) return { ok: false, reason: "failed" };
-  return { ok: true, handle: typeof body.handle === "string" ? body.handle : null };
+  return { ok: true };
 }

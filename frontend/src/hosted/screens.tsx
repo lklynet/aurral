@@ -391,20 +391,32 @@ function CustomServerForm({
   );
 }
 
-async function prepareLocalOnboarding(bridge: AurralDesktop, session?: ConnectSession) {
+async function prepareLocalOnboarding(
+  bridge: AurralDesktop,
+  session: ConnectSession | undefined,
+  isCancelled: () => boolean,
+) {
   const probed = await bridge.invoke("server:probe", DESKTOP_SERVER_ADDRESS).catch(() => null);
-  if (!probed?.onboardingRequired) return;
+  if (!probed?.onboardingRequired || isCancelled()) return;
   const hubLinkUrl = `${DESKTOP_SERVER_ADDRESS}/api/onboarding/hub-link`;
   if (!session) {
     await localServerFetch(hubLinkUrl, { method: "DELETE" }).catch(() => null);
     return;
   }
   const startedRes = await localServerFetch(hubLinkUrl, { method: "POST" }).catch(() => null);
+  if (isCancelled()) {
+    await localServerFetch(hubLinkUrl, { method: "DELETE" }).catch(() => null);
+    return;
+  }
   const started: unknown = startedRes?.ok ? await startedRes.json().catch(() => null) : null;
   if (!isRecord(started) || started.state !== "pending" || typeof started.code !== "string") {
     return;
   }
   const approved = await approveConnectLink(session.token, started.code);
+  if (isCancelled()) {
+    await localServerFetch(hubLinkUrl, { method: "DELETE" }).catch(() => null);
+    return;
+  }
   if (!approved.ok) return;
   await localServerFetch(hubLinkUrl, { method: "GET" }).catch(() => null);
 }
@@ -429,6 +441,7 @@ function ChooseServer({ bridge }: { bridge: AurralDesktop }) {
   const [error, setError] = useState<string | null>(null);
   const browserSignIn = useBrowserSignIn();
   const attempt = useRef(0);
+  const preparingRef = useRef<Promise<void> | null>(null);
   const back = () => {
     setError(null);
     setView({ kind: "menu" });
@@ -441,7 +454,17 @@ function ChooseServer({ bridge }: { bridge: AurralDesktop }) {
     const state = await whenLocalServerSettles(bridge, "server:start");
     if (current !== attempt.current) return;
     if (state.status === "running") {
-      await prepareLocalOnboarding(bridge, autoLinkSession);
+      const prep = prepareLocalOnboarding(
+        bridge,
+        autoLinkSession,
+        () => current !== attempt.current,
+      );
+      preparingRef.current = prep;
+      try {
+        await prep;
+      } finally {
+        if (preparingRef.current === prep) preparingRef.current = null;
+      }
       if (current !== attempt.current) return;
       return openThisComputer();
     }
@@ -453,9 +476,16 @@ function ChooseServer({ bridge }: { bridge: AurralDesktop }) {
   };
 
   const stopAndGoBack = () => {
-    attempt.current += 1;
-    void bridge.invoke("server:stop");
+    const cancelled = ++attempt.current;
     back();
+    const pendingPrep = preparingRef.current;
+    if (pendingPrep) {
+      void pendingPrep.finally(() => {
+        if (attempt.current === cancelled) void bridge.invoke("server:stop");
+      });
+    } else {
+      void bridge.invoke("server:stop");
+    }
   };
 
   const openConnect = async () => {
@@ -797,6 +827,7 @@ function ConnectPicker({
         }
         if (
           result.data.servers.length === 0 &&
+          !result.data.hasLinkedServers &&
           autoSetupLocalIfEmpty &&
           !reauth &&
           onSetupLocalRef.current
@@ -932,7 +963,7 @@ function ConnectPicker({
           <button
             type="button"
             className="btn btn-primary btn--full login-submit"
-            onClick={() => void loadServers(Boolean(reauth))}
+            onClick={() => void loadServers(autoConnectSingle || Boolean(reauth))}
           >
             Try again
           </button>

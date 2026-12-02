@@ -386,15 +386,12 @@ test("approveConnectLink posts the link code with the client token and clears ex
   globalThis.fetch = async (_input, init) => {
     seenAuth = new Headers(init?.headers).get("authorization") ?? "";
     seenBody = JSON.parse(String(init?.body ?? "{}"));
-    return new Response(JSON.stringify({ ok: true, handle: "lee_k" }), {
+    return new Response(JSON.stringify({ ok: true }), {
       status: 200,
       headers: { "content-type": "application/json" },
     });
   };
-  assert.deepEqual(await approveConnectLink("client-tok", "ABCD-2345"), {
-    ok: true,
-    handle: "lee_k",
-  });
+  assert.deepEqual(await approveConnectLink("client-tok", "ABCD-2345"), { ok: true });
   assert.equal(seenAuth, "Bearer client-tok");
   assert.deepEqual(seenBody, { code: "ABCD-2345" });
 

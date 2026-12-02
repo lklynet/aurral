@@ -91,7 +91,12 @@ function Onboarding() {
     let active = true;
     void parseResponse(onboardingClient["hub-link"].$get())
       .then((current) => {
-        if (!active || current.state !== "linked") return;
+        if (!active) return;
+        if (current.state === "pending") {
+          setHubLink(current);
+          return;
+        }
+        if (current.state !== "linked") return;
         setHubLink(current);
         setAuthUser((prev) => (!prev.trim() || prev === "admin" ? current.handle : prev));
         setStep((currentStepIndex) => (currentStepIndex === 0 ? 1 : currentStepIndex));
