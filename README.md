@@ -12,7 +12,7 @@
   <a href="https://github.com/sponsors/lklynet/"><img src="https://img.shields.io/github/sponsors/lklynet?label=Sponsor&logo=GitHub-Sponsors&logoColor=fe8a76" alt="Sponsor" /></a>
 </p>
 
-<p align="center">Self-hosted music that doesn't feel like a chore. Desktop app or one Docker container, zero API keys, and you own every file.</p>
+<p align="center">Own your music. Skip the busywork. Discover, download, and listen anywhere. Desktop app or Docker container.</p>
 
 <p align="center">
   <a href="https://aurral.org">Website</a> ·

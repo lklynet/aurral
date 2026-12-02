@@ -51,7 +51,7 @@ export default defineConfig({
     starlight({
       title: "Aurral",
       description:
-        "Aurral docs. Self-hosted music that doesn't feel like a chore. Desktop app or one Docker container, zero API keys, and you own every file.",
+        "Aurral docs. Own your music. Skip the busywork. Discover, download, and listen anywhere. Desktop app or Docker container.",
       lastUpdated: true,
       head: [
         {
