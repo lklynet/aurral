@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { afterEach, beforeEach, test } from "vite-plus/test";
 import {
+  approveConnectLink,
   completeConnectCallback,
   connectAddressFromHash,
   consumeHostedLoginNotice,
@@ -376,4 +377,29 @@ test("LAN preference requires a matching connectInstanceId and switches between 
     { allowLan: true },
   );
   assert.equal(awayFromHome?.address, "https://home.aurral.dev");
+});
+
+test("approveConnectLink posts the link code with the client token and clears expired sessions on 401", async () => {
+  writeConnectSession({ token: "client-tok", expiresAt: Date.now() + 60_000, handle: "lee_k" });
+  let seenAuth = "";
+  let seenBody: unknown = null;
+  globalThis.fetch = async (_input, init) => {
+    seenAuth = new Headers(init?.headers).get("authorization") ?? "";
+    seenBody = JSON.parse(String(init?.body ?? "{}"));
+    return new Response(JSON.stringify({ ok: true }), {
+      status: 200,
+      headers: { "content-type": "application/json" },
+    });
+  };
+  assert.deepEqual(await approveConnectLink("client-tok", "ABCD-2345"), { ok: true });
+  assert.equal(seenAuth, "Bearer client-tok");
+  assert.deepEqual(seenBody, { code: "ABCD-2345" });
+
+  globalThis.fetch = async () =>
+    new Response(JSON.stringify({ error: "unauthorized" }), { status: 401 });
+  assert.deepEqual(await approveConnectLink("client-tok", "ABCD-2345"), {
+    ok: false,
+    reason: "unauthorized",
+  });
+  assert.equal(readConnectSession(), null);
 });

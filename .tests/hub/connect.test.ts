@@ -719,3 +719,99 @@ test("PKCE client flow, CORS, server discovery, household cap, and relay status 
     401,
   );
 });
+
+test("Connect client token approves a pending server link code once without a second browser flow", async () => {
+  await reset();
+  const { jar } = await createAccount(7901, "desktop_link");
+  const verifier = "v".repeat(48);
+  const challenge = await sha256Base64Url(verifier);
+  const redirectUri = "http://127.0.0.1:43210/connect/callback";
+  const approvePost = await form("/connect/authorize", jar, {
+    client_id: "desktop",
+    redirect_uri: redirectUri,
+    code_challenge: challenge,
+    state: "state-desktop-link",
+  });
+  assert.equal(approvePost.status, 302);
+  const authCode =
+    new URL(approvePost.headers.get("location") ?? "").searchParams.get("code") ?? "";
+  const exchanged = await api("/v1/connect/token", {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ code: authCode, codeVerifier: verifier, redirectUri }),
+  });
+  assert.equal(exchanged.status, 200);
+  const { token: clientToken } = v.parse(v.object({ token: v.string() }), await exchanged.json());
+
+  const inst = makeInstance(99);
+  const serverLinkToken = "desktop-auto-link-token".padEnd(43, "a").slice(0, 43);
+  const started = await startLink(db, {
+    instanceId: inst.instanceId,
+    userName: "admin",
+    tokenHash: await sha256Hex(serverLinkToken),
+  });
+  assert.ok(started);
+
+  const unauth = await api("/v1/connect/links/approve", {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ code: started.userCode }),
+  });
+  assert.equal(unauth.status, 401);
+
+  const invalid = await api("/v1/connect/links/approve", {
+    method: "POST",
+    headers: { authorization: `Bearer ${clientToken}`, "content-type": "application/json" },
+    body: JSON.stringify({ code: "1234" }),
+  });
+  assert.equal(invalid.status, 400);
+
+  const beforeServers = await api("/v1/connect/servers", {
+    headers: { authorization: `Bearer ${clientToken}` },
+  });
+  assert.equal(beforeServers.status, 200);
+  assert.deepEqual(
+    v.parse(
+      v.object({ hasLinkedServers: v.boolean(), servers: v.array(v.unknown()) }),
+      await beforeServers.json(),
+    ),
+    { hasLinkedServers: false, servers: [] },
+  );
+
+  const approved = await api("/v1/connect/links/approve", {
+    method: "POST",
+    headers: { authorization: `Bearer ${clientToken}`, "content-type": "application/json" },
+    body: JSON.stringify({ code: started.userCode }),
+  });
+  assert.equal(approved.status, 200);
+  assert.deepEqual(await approved.json(), { ok: true });
+
+  const afterServers = await api("/v1/connect/servers", {
+    headers: { authorization: `Bearer ${clientToken}` },
+  });
+  assert.equal(afterServers.status, 200);
+  assert.deepEqual(
+    v.parse(
+      v.object({ hasLinkedServers: v.boolean(), servers: v.array(v.unknown()) }),
+      await afterServers.json(),
+    ),
+    { hasLinkedServers: true, servers: [] },
+  );
+
+  const linkCheck = await api("/v1/link", {
+    headers: { authorization: `Bearer ${serverLinkToken}` },
+  });
+  assert.equal(linkCheck.status, 200);
+  const linkBody = v.parse(
+    v.object({ status: v.literal("linked"), handle: v.string(), accountId: v.string() }),
+    await linkCheck.json(),
+  );
+  assert.equal(linkBody.handle, "desktop_link");
+
+  const replayed = await api("/v1/connect/links/approve", {
+    method: "POST",
+    headers: { authorization: `Bearer ${clientToken}`, "content-type": "application/json" },
+    body: JSON.stringify({ code: started.userCode }),
+  });
+  assert.equal(replayed.status, 404);
+});

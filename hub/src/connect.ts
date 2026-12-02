@@ -1074,9 +1074,10 @@ export async function discoverConnectServers(
   params: { accountId: string; connectDomain: string; now?: number },
 ) {
   const now = params.now ?? Date.now();
-  const [handle, entitlement, rows] = await Promise.all([
+  const [handle, entitlement, hasLink, rows] = await Promise.all([
     handleOf(db, params.accountId),
     getEntitlement(db, params.accountId, now),
+    db.prepare("SELECT 1 FROM links WHERE account_id = ? LIMIT 1").bind(params.accountId).first(),
     db
       .prepare(
         `SELECT s.instance_id, s.owner_account_id, s.name, s.lan_hints, s.online, s.last_seen_at,
@@ -1141,6 +1142,7 @@ export async function discoverConnectServers(
   return {
     account: { id: params.accountId, handle },
     entitlement,
+    hasLinkedServers: Boolean(hasLink),
     servers,
   };
 }

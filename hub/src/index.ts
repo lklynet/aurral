@@ -219,6 +219,9 @@ const connectTokenSchema = v.object({
 const connectAssertionSchema = v.object({
   instanceId: v.pipe(v.string(), v.minLength(1), v.maxLength(64)),
 });
+const connectLinkApproveSchema = v.object({
+  code: v.pipe(v.string(), v.minLength(4), v.maxLength(32)),
+});
 const connectRelayStatusSchema = v.object({
   updates: v.pipe(
     v.array(v.object({ instanceId: v.string(), online: v.boolean() })),
@@ -614,6 +617,19 @@ const v1 = new Hono<Env>()
       expiresAt: issued.expiresAt,
       connectUrl: issued.connectUrl,
     });
+  })
+  .post("/connect/links/approve", json(connectLinkApproveSchema), async (c) => {
+    const token = bearer(c);
+    const accountId = token && (await resolveConnectClientAccount(c.env.DB, token));
+    if (!accountId) return c.json({ error: "unauthorized" }, 401);
+    const code = normalizeCode(c.req.valid("json").code);
+    if (!code) return c.json({ error: "invalid_code" }, 400);
+    if (!(await c.env.LINK_LIMITER.limit({ key: `connect-link:${accountId}` })).success) {
+      return c.json({ error: "rate_limited" }, 429);
+    }
+    const approved = await approveLink(c.env.DB, code, accountId);
+    if (!approved) return c.json({ error: "link_not_found" }, 404);
+    return c.json({ ok: true });
   })
   .get("/connect/account", async (c) => {
     const token = bearer(c);
