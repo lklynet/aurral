@@ -1,5 +1,5 @@
 import type Database from "better-sqlite3";
-import { gunzip, gzip } from "node:zlib";
+import { gunzip, gunzipSync, gzip } from "node:zlib";
 import { promisify } from "node:util";
 import * as v from "valibot";
 import { db, dbHelpers } from "../../config/db-sqlite.ts";
@@ -53,6 +53,7 @@ export interface CacheOps {
     mbid?: string | null,
   ) => { artistNameKey: string; mbid: string | null; updatedAt: number } | null;
   cleanOldMusicbrainzArtistMbidCache: (maxAgeDays?: number) => Database.RunResult;
+  getMetadataResponse: (cacheKey: string) => MetadataResponseEntry | null;
   getMetadataResponseAsync: (cacheKey: string) => Promise<MetadataResponseEntry | null>;
   getMetadataResponsesAsync: (cacheKeys: string[]) => Promise<Map<string, MetadataResponseEntry>>;
   setMetadataResponseAsync: (cacheKey: string, entry: MetadataResponseEntry) => Promise<void>;
@@ -251,6 +252,25 @@ export default function register(dbOps: CacheOps) {
     try {
       return {
         value: JSON.parse((await gunzipAsync(row.response)).toString("utf8")),
+        freshUntil: row.fresh_until,
+        staleUntil: row.stale_until,
+      };
+    } catch {
+      deleteMetadataResponseStmt.run(cacheKey);
+      return null;
+    }
+  };
+
+  dbOps.getMetadataResponse = function (cacheKey) {
+    const row = getMetadataResponseStmt.get(cacheKey);
+    if (!row) return null;
+    if (row.stale_until < Date.now()) {
+      deleteMetadataResponseStmt.run(cacheKey);
+      return null;
+    }
+    try {
+      return {
+        value: JSON.parse(gunzipSync(row.response).toString("utf8")),
         freshUntil: row.fresh_until,
         staleUntil: row.stale_until,
       };

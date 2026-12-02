@@ -184,3 +184,19 @@ export function otherProductMarker(
   }
   return null;
 }
+
+export function isDifferentSeriesInstallment(
+  left: string | null | undefined,
+  right: string | null | undefined,
+) {
+  const leftWords = plainWords(coreAlbumTitle(left));
+  const rightWords = plainWords(coreAlbumTitle(right));
+  if (!leftWords || !rightWords || leftWords === rightWords) return false;
+  const leftNumbers = leftWords.match(/\d+/g);
+  const rightNumbers = rightWords.match(/\d+/g);
+  if (!leftNumbers || !rightNumbers) return false;
+  return (
+    leftWords.replace(/\d+/g, "#") === rightWords.replace(/\d+/g, "#") &&
+    leftNumbers.join(",") !== rightNumbers.join(",")
+  );
+}

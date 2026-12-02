@@ -12,6 +12,7 @@ import {
 } from "./downloadSourceService.ts";
 import { downloadTracker, type DownloadJob } from "./downloadJobs/downloadTracker.ts";
 import { withCompilationCredit } from "./downloadJobs/compilationCredit.ts";
+import { fetchArtistAliases } from "./downloadJobs/trackSearchContext.ts";
 import { trackSearchArtist } from "./downloadJobs/trackSearchQueries.ts";
 import type { JsonObject } from "./jobs/queue.ts";
 import { contractSource } from "./download/nativeSources.ts";
@@ -161,7 +162,11 @@ async function searchContractSource(source: DownloadSource, jobId: string) {
   const job = downloadTracker.getJob(jobId);
   if (!job) throw new Error("This track is no longer tracked");
   if (source.tracks) {
-    const track = resolveTrack({}, job);
+    const baseTrack = resolveTrack({}, job);
+    const track =
+      !baseTrack.artistAliases.length && baseTrack.artistMbid
+        ? { ...baseTrack, artistAliases: await fetchArtistAliases(baseTrack.artistMbid) }
+        : baseTrack;
     const found = await (source.tracks.manualSearch?.(track) ??
       source.tracks.search(track, { upgrade: null, denied: new Set() }));
     return found.map((raw) => ({ raw, selection: { source: source.id, candidate: { raw } } }));

@@ -4,6 +4,7 @@ import { isDeepStrictEqual } from "node:util";
 import * as v from "valibot";
 import { artistNames } from "../../../lib/artistCredit.ts";
 import { asAppError } from "../../../lib/errors.ts";
+import { coreAlbumTitle, withoutRemasterLabel } from "../trackMatching/titleText.ts";
 import { dbOps } from "../../db/helpers/index.ts";
 import { downloadTracker, type DownloadJob, type DownloadTrackInput } from "./downloadTracker.ts";
 import { db } from "../../config/db-sqlite.ts";
@@ -95,14 +96,23 @@ const VALID_AUDIO_EXTENSIONS = new Set([
   ".ape",
 ]);
 
-function normalizeText(value: unknown) {
+function normalizeWords(value: unknown) {
   return String(value || "")
     .toLowerCase()
     .replace(/&/g, " and ")
-    .replace(/\(.*?\)|\[.*?\]/g, " ")
     .replace(/[^\p{L}\p{N}\s]/gu, " ")
     .replace(/\s+/g, " ")
     .trim();
+}
+
+function normalizeAlbumKey(value: unknown) {
+  const raw = String(value || "").trim();
+  return raw ? normalizeWords(coreAlbumTitle(raw)) : "";
+}
+
+function normalizeTrackTitleKey(value: unknown) {
+  const raw = String(value || "").trim();
+  return raw ? normalizeWords(withoutRemasterLabel(raw)) : "";
 }
 
 async function statFilesystemLocation(targetPath: string | null | undefined) {
@@ -430,8 +440,8 @@ function tracksShareLibraryMembership(left: DownloadTrackInput, right: DownloadT
   const rightAlbumMbid = String(right?.albumMbid || "").trim();
   if (leftAlbumMbid && rightAlbumMbid && leftAlbumMbid !== rightAlbumMbid) return false;
 
-  const leftAlbumName = normalizeText(left?.albumName);
-  const rightAlbumName = normalizeText(right?.albumName);
+  const leftAlbumName = normalizeAlbumKey(left?.albumName);
+  const rightAlbumName = normalizeAlbumKey(right?.albumName);
   if (leftAlbumName && rightAlbumName && leftAlbumName !== rightAlbumName) return false;
 
   return tracksShareMembership(left, right);
@@ -440,6 +450,18 @@ function tracksShareLibraryMembership(left: DownloadTrackInput, right: DownloadT
 const requiresSameAlbum = (options: SourceOptions) =>
   options.anyAlbum === false ||
   (String(options.targetPlaylistType || "").trim() === "library" && !options.anyAlbum);
+
+function jobAlbumMatchRank(job: DownloadJob, track: DownloadTrackInput) {
+  const wantedMbid = String(track?.albumMbid || "").trim();
+  const jobMbid = String(job.albumMbid || "").trim();
+  if (wantedMbid) {
+    if (jobMbid === wantedMbid) return 2;
+    if (jobMbid) return 0;
+  }
+  const wantedAlbum = normalizeAlbumKey(track?.albumName);
+  if (wantedAlbum && normalizeAlbumKey(job.albumName) === wantedAlbum) return 1;
+  return 0;
+}
 
 async function findAurralSource(
   track: DownloadTrackInput,
@@ -452,13 +474,17 @@ async function findAurralSource(
       .map((id) => String(id || "").trim())
       .filter(Boolean),
   );
+  const wantedTrackMbid = String(track?.trackMbid || "").trim();
   const candidates = [];
   for (const job of downloadTracker.getDoneByTrackName(track.trackName)) {
     if (excludeJobIds.has(String(job.id || ""))) continue;
     if (!job.finalPath || typeof job.finalPath !== "string") continue;
-    const matches = strictAlbum
-      ? tracksShareLibraryMembership(track, job)
-      : tracksShareMembership(track, job);
+    const sameRecording =
+      Boolean(wantedTrackMbid) && String(job.trackMbid || "").trim() === wantedTrackMbid;
+    const matches =
+      strictAlbum || !sameRecording
+        ? tracksShareLibraryMembership(track, job)
+        : tracksShareMembership(track, job);
     if (!matches) continue;
     if (targetPlaylistType && String(job.playlistType || "") === targetPlaylistType) {
       continue;
@@ -466,8 +492,16 @@ async function findAurralSource(
     if (!(await fileExists(job.finalPath))) continue;
     candidates.push(job);
   }
-  const staticJobs = candidates.filter((job) => !isFlowPlaylistType(job.playlistType));
-  const flowJobs = candidates.filter((job) => isFlowPlaylistType(job.playlistType));
+  const bestRank = candidates.reduce(
+    (best, job) => Math.max(best, jobAlbumMatchRank(job, track)),
+    0,
+  );
+  const pool =
+    bestRank > 0
+      ? candidates.filter((job) => jobAlbumMatchRank(job, track) === bestRank)
+      : candidates;
+  const staticJobs = pool.filter((job) => !isFlowPlaylistType(job.playlistType));
+  const flowJobs = pool.filter((job) => isFlowPlaylistType(job.playlistType));
   const sourceJob = sortReusableJobs(staticJobs)[0] || sortReusableJobs(flowJobs)[0];
   if (!sourceJob) return null;
   return {
@@ -628,9 +662,9 @@ function findMatchingArtist(artists: ReadArtist[], track: DownloadTrackInput) {
     if (match) return match;
   }
   for (const name of creditedNames(track?.artistName)) {
-    const artistKey = normalizeText(name);
+    const artistKey = normalizeWords(name);
     const match = artists.find(
-      (artist) => normalizeText(artist?.artistName || artist?.name) === artistKey,
+      (artist) => normalizeWords(artist?.artistName || artist?.name) === artistKey,
     );
     if (match) return match;
   }
@@ -642,12 +676,12 @@ const albumHasMbid = (album: ReadAlbum, albumMbid: string) =>
 
 function rankAlbums(albums: ReadAlbum[], track: DownloadTrackInput) {
   const albumMbid = String(track?.albumMbid || "").trim();
-  const albumKey = normalizeText(track?.albumName);
+  const albumKey = normalizeAlbumKey(track?.albumName);
   return [...albums].sort((left, right) => {
     const score = (album: ReadAlbum) => {
       let total = 0;
       if (albumMbid && albumHasMbid(album, albumMbid)) total += 100;
-      if (albumKey && normalizeText(album?.albumName || album?.title) === albumKey) {
+      if (albumKey && normalizeAlbumKey(album?.albumName || album?.title) === albumKey) {
         total += 50;
       }
       if (album?.statistics?.sizeOnDisk > 0) total += 5;
@@ -657,14 +691,21 @@ function rankAlbums(albums: ReadAlbum[], track: DownloadTrackInput) {
   });
 }
 
-function findMatchingTrack(tracks: ReadTrack[], track: DownloadTrackInput, strictAlbum = false) {
+function findMatchingTrack(
+  tracks: ReadTrack[],
+  track: DownloadTrackInput,
+  strictAlbum = false,
+  requireRecordingMbid = false,
+) {
   const trackMbid = String(track?.trackMbid || "").trim();
   if (trackMbid) {
     const match = tracks.find((entry) => String(entry?.mbid || "").trim() === trackMbid);
     if (match) return match;
-    if (strictAlbum) return null;
+    if (strictAlbum || requireRecordingMbid) return null;
+  } else if (requireRecordingMbid) {
+    return null;
   }
-  const trackKey = normalizeText(track?.trackName);
+  const trackKey = normalizeTrackTitleKey(track?.trackName);
   if (!trackKey) return null;
   const trackNumber = track?.requestGroupId ? normalizePositiveInteger(track.trackNumber) : null;
   const atPlace = (entry: ReadTrack) =>
@@ -674,7 +715,8 @@ function findMatchingTrack(tracks: ReadTrack[], track: DownloadTrackInput, stric
       (entry.discNumber || 1) === (normalizePositiveInteger(track.discNumber) || 1));
   return (
     tracks.find(
-      (entry) => normalizeText(entry?.trackName || entry?.title) === trackKey && atPlace(entry),
+      (entry) =>
+        normalizeTrackTitleKey(entry?.trackName || entry?.title) === trackKey && atPlace(entry),
     ) || null
   );
 }
@@ -719,28 +761,44 @@ async function findLibraryFolderSource(
     return null;
   }
 
-  const credit = normalizeText(track?.artistName);
+  const credit = normalizeWords(track?.artistName);
   const splitCredit =
-    normalizeText(artist.artistName || artist.name) !== credit &&
+    normalizeWords(artist.artistName || artist.name) !== credit &&
     !(track?.artistMbid && artist.mbid === track.artistMbid);
   const creditFits = (matched: ReadTrack) =>
     !splitCredit ||
     Boolean(track?.trackMbid && matched.mbid === track.trackMbid) ||
-    normalizeText(library.tracks.find((entry) => entry.id === matched.id)?.artistName) === credit;
+    normalizeWords(library.tracks.find((entry) => entry.id === matched.id)?.artistName) === credit;
 
+  const albumConflicts = (album: ReadAlbum) => {
+    const albumMbid = String(track?.albumMbid || "").trim();
+    if (albumMbid && albumHasMbid(album, albumMbid)) return false;
+    const candidateMbids = [album.mbid, album.releaseGroupMbid]
+      .map((value) => String(value || "").trim())
+      .filter(Boolean);
+    if (albumMbid && candidateMbids.length > 0) return true;
+    const wantedAlbum = normalizeAlbumKey(track?.albumName);
+    const candidateAlbum = normalizeAlbumKey(album?.albumName || album?.title);
+    return Boolean(wantedAlbum && candidateAlbum && wantedAlbum !== candidateAlbum);
+  };
   let foundTitleOnAnyAlbum = false;
   const rankedAlbums = rankAlbums(artistAlbums, track);
   const albumsToCheck = strictAlbum
     ? rankedAlbums.filter((album) => {
         const albumMbid = String(track?.albumMbid || "").trim();
         if (albumMbid) return albumHasMbid(album, albumMbid);
-        const albumName = normalizeText(track?.albumName);
-        return !albumName || normalizeText(album?.albumName || album?.title) === albumName;
+        const albumName = normalizeAlbumKey(track?.albumName);
+        return !albumName || normalizeAlbumKey(album?.albumName || album?.title) === albumName;
       })
     : rankedAlbums;
   for (const album of albumsToCheck) {
     const albumTracks = findLibraryTracksForAlbum(tracks, album.id);
-    const matchedTrack = findMatchingTrack(albumTracks.filter(creditFits), track, strictAlbum);
+    const matchedTrack = findMatchingTrack(
+      albumTracks.filter(creditFits),
+      track,
+      strictAlbum,
+      !strictAlbum && albumConflicts(album),
+    );
     if (!matchedTrack) continue;
     foundTitleOnAnyAlbum = true;
     if (matchedTrack.hasFile !== true || !matchedTrack.path) {
@@ -782,8 +840,8 @@ function albumMatchesRequested(
       (value) => String(value || "").trim() === albumMbid,
     );
   }
-  const albumName = normalizeText(track?.albumName);
-  return !albumName || normalizeText(album.title) === albumName;
+  const albumName = normalizeAlbumKey(track?.albumName);
+  return !albumName || normalizeAlbumKey(album.title) === albumName;
 }
 
 async function findCopySource(
@@ -795,7 +853,7 @@ async function findCopySource(
 ): Promise<ReuseSource | null> {
   const readOnlyFolders = readOnlyFolderPaths();
   const albumSpecified = Boolean(
-    String(track?.albumMbid || "").trim() || normalizeText(track?.albumName),
+    String(track?.albumMbid || "").trim() || normalizeAlbumKey(track?.albumName),
   );
   const requestedTrackMbid = sameAlbumOnly ? String(track?.trackMbid || "").trim() : "";
   const requestedTrackNumber =

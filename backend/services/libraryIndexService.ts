@@ -267,7 +267,12 @@ async function completeLibraryTrackLists() {
       metadata = album.filesChanged
         ? await getAlbumByMbid(album.releaseGroupMbid, { withFallbackReleases: true })
         : await getCachedAlbumByMbid(album.releaseGroupMbid);
-      if (!metadata && !album.filesChanged) return;
+      if (
+        !album.filesChanged &&
+        (!metadata || !metadata.releases.some((release) => release.tracks.length > 0))
+      ) {
+        return;
+      }
     } catch (error) {
       const failure = asAppError(error);
       if (failure?.response?.status !== 404) {

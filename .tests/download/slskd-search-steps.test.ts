@@ -791,3 +791,115 @@ for (const phase of ["search", "download"]) {
     assert.equal(transferHistoryCount(), 0);
   });
 }
+
+test("Soulseek reports closest found length vs expected length when results are rejected only for duration (#2322)", async (t) => {
+  const settings = dbOps.getSettings();
+  dbOps.updateSettings({
+    ...settings,
+    integrations: {
+      slskd: { enabled: true, url: "http://127.0.0.1:9" },
+    },
+  });
+  t.onTestFinished(() => dbOps.updateSettings(settings));
+  const wrongLengthResponses = [
+    {
+      username: "peer-1",
+      hasFreeUploadSlot: true,
+      uploadSpeed: 500000,
+      files: [
+        {
+          filename: "Music\\David Guetta\\Switch\\01 - Switch.flac",
+          size: 30000000,
+          length: 189,
+        },
+        {
+          filename: "Music\\David Guetta\\Switch\\02 - Switch.flac",
+          size: 20000000,
+          length: 120,
+        },
+      ],
+    },
+  ];
+  vi.spyOn(client, "createSearch").mockImplementation(async (query, options) => {
+    const id = `len-${Math.random()}`;
+    options?.onSearchCreated?.(id);
+    return { id, searchText: query };
+  });
+  vi.spyOn(client, "getSearch").mockResolvedValue({
+    state: "Completed, Succeeded",
+    fileCount: 2,
+    responses: wrongLengthResponses,
+  });
+  vi.spyOn(client, "deleteSearch").mockResolvedValue(true);
+  vi.spyOn(client, "cleanupAfterRun").mockResolvedValue({
+    searchesRemoved: 0,
+    transfersRemoved: 0,
+    downloadsRemoved: false,
+    cleanedSearchIds: [],
+  });
+
+  const jobId = createTrackedJob(
+    downloadTracker,
+    {
+      artistName: "David Guetta",
+      trackName: "Switch",
+      albumName: "Switch",
+      durationMs: 240_000,
+    },
+    "library",
+  );
+  let step: PipelinePayload | null = { phase: "search", source: "slskd", jobId };
+  for (let count = 0; count < 20 && step; count++) {
+    step = await processPipelinePayload(step);
+  }
+  const job = trackedJob(downloadTracker, jobId);
+  assert.equal(job.status, "failed");
+  assert.match(String(job.error), /closest length 03:09, expected 04:00/);
+
+  const deniedJobId = createTrackedJob(
+    downloadTracker,
+    {
+      artistName: "David Guetta",
+      trackName: "Switch",
+      albumName: "Switch",
+      durationMs: 240_000,
+    },
+    "library",
+  );
+  downloadTracker.recordDeniedSource(
+    deniedJobId,
+    "slskd",
+    "peer-1\0music\\david guetta\\switch\\01 - switch.flac",
+  );
+  let deniedStep: PipelinePayload | null = { phase: "search", source: "slskd", jobId: deniedJobId };
+  for (let count = 0; count < 20 && deniedStep; count++) {
+    deniedStep = await processPipelinePayload(deniedStep);
+  }
+  const deniedJob = trackedJob(downloadTracker, deniedJobId);
+  assert.equal(deniedJob.status, "failed");
+  assert.match(String(deniedJob.error), /closest length 02:00, expected 04:00/);
+
+  const { evaluateTrackCandidates, formatNoSuitableResultsReason } =
+    await import("../../backend/services/trackMatching/index.ts");
+  const ytEval = await evaluateTrackCandidates({
+    source: "ytdlp",
+    context: {
+      artistName: "David Guetta",
+      trackName: "Switch",
+      albumName: "Switch",
+      durationMs: 240_000,
+    },
+    candidates: [
+      {
+        id: "yt-1",
+        title: "David Guetta - Switch (Official Audio)",
+        uploader: "David Guetta",
+        durationSec: 189,
+      },
+    ],
+  });
+  assert.equal(
+    formatNoSuitableResultsReason("No suitable search results", ytEval, 240_000),
+    "No suitable search results (closest length 03:09, expected 04:00)",
+  );
+});
