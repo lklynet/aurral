@@ -13,6 +13,7 @@ import {
   getScopedLibrary,
   libraryArtistOrder,
   MAX_ARTIST_PROJECTION_PAGE_SIZE,
+  mediaSourcePredicate,
   normalizeLookupValues,
   normalizeSource,
   parseSources,
@@ -34,9 +35,10 @@ export function getLibraryArtistMbids({
   const sourceFilter = normalizeSource(source);
   const parameters: unknown[] = [...references];
   const conditions: string[] = [`artist.mbid IN (${references.map(() => "?").join(",")})`];
-  if (sourceFilter) {
-    conditions.push("media.source = ?");
-    parameters.push(sourceFilter);
+  const sourceClause = mediaSourcePredicate(sourceFilter, "media");
+  if (sourceClause.sql) {
+    conditions.push(sourceClause.sql);
+    parameters.push(...sourceClause.parameters);
   }
   if (availableOnly === true) conditions.push("media.available = 1");
   const rows = db
@@ -241,7 +243,7 @@ function buildLibraryArtistProjectionQuery({
       artist.created_at,
       COUNT(DISTINCT album.id) AS album_count,
       COUNT(DISTINCT album_track.track_id) AS track_count,
-      COALESCE(SUM(CASE WHEN media.available = 1 THEN media.size ELSE 0 END), 0) AS size_on_disk,
+      COALESCE(SUM(CASE WHEN media.available = 1 AND media.source != 'friend' THEN media.size ELSE 0 END), 0) AS size_on_disk,
       GROUP_CONCAT(DISTINCT media.source) AS sources,
       MAX(CASE WHEN media.available = 1 THEN 1 ELSE 0 END) AS available
     FROM artist_page AS artist
@@ -478,7 +480,7 @@ export function getLibraryAlbumsByReleaseDate({
       album.*,
       COUNT(DISTINCT album_track.track_id) AS track_count,
       COUNT(DISTINCT CASE WHEN media.available = 1 THEN album_track.track_id END) AS available_track_count,
-      COALESCE(SUM(CASE WHEN media.available = 1 THEN media.size ELSE 0 END), 0) AS size_on_disk,
+      COALESCE(SUM(CASE WHEN media.available = 1 AND media.source != 'friend' THEN media.size ELSE 0 END), 0) AS size_on_disk,
       GROUP_CONCAT(DISTINCT media.source) AS sources,
       MAX(media.available) AS available
     FROM date_albums AS album
@@ -621,9 +623,10 @@ export function getLibraryTrackOwnership({
   const sourceFilter = normalizeSource(source);
   const conditions: string[] = ["media.available = 1"];
   const parameters: unknown[] = [];
-  if (sourceFilter) {
-    conditions.push("media.source = ?");
-    parameters.push(sourceFilter);
+  const sourceClause = mediaSourcePredicate(sourceFilter, "media");
+  if (sourceClause.sql) {
+    conditions.push(sourceClause.sql);
+    parameters.push(...sourceClause.parameters);
   }
 
   const mbid = String(trackMbid || "").trim();
@@ -701,9 +704,10 @@ export function getLibraryTrackOwnershipBatch(
     const batch = values.slice(index, index + TRACK_OWNERSHIP_BATCH_SIZE);
     const conditions: string[] = ["media.available = 1"];
     const parameters: unknown[] = [];
-    if (sourceFilter) {
-      conditions.push("media.source = ?");
-      parameters.push(sourceFilter);
+    const sourceClause = mediaSourcePredicate(sourceFilter, "media");
+    if (sourceClause.sql) {
+      conditions.push(sourceClause.sql);
+      parameters.push(...sourceClause.parameters);
     }
     const mbids = [
       ...new Set(batch.flatMap((reference) => (reference.trackMbid ? [reference.trackMbid] : []))),
@@ -772,9 +776,10 @@ export function getLibraryTrackCount({ source = null, availableOnly = false }: L
   const sourceFilter = normalizeSource(source);
   const conditions: string[] = [];
   const parameters: unknown[] = [];
-  if (sourceFilter) {
-    conditions.push("media.source = ?");
-    parameters.push(sourceFilter);
+  const sourceClause = mediaSourcePredicate(sourceFilter, "media");
+  if (sourceClause.sql) {
+    conditions.push(sourceClause.sql);
+    parameters.push(...sourceClause.parameters);
   }
   if (availableOnly === true) conditions.push("media.available = 1");
   const where = conditions.length ? `WHERE ${conditions.join(" AND ")}` : "";
@@ -797,9 +802,10 @@ export function getLibraryTrackSample({
   const sourceFilter = normalizeSource(source);
   const conditions: string[] = [];
   const parameters: unknown[] = [];
-  if (sourceFilter) {
-    conditions.push("media.source = ?");
-    parameters.push(sourceFilter);
+  const sourceClause = mediaSourcePredicate(sourceFilter, "media");
+  if (sourceClause.sql) {
+    conditions.push(sourceClause.sql);
+    parameters.push(...sourceClause.parameters);
   }
   if (availableOnly === true) conditions.push("media.available = 1");
   const where = conditions.length ? `WHERE ${conditions.join(" AND ")}` : "";

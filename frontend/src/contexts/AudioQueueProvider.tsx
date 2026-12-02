@@ -207,6 +207,7 @@ async function fetchLibraryQueue(
   const { tracks, hasMore } = await parseResponse(
     libraryTracksClient.tracks.queue.$post({
       json: {
+        source: spec.source,
         query: spec.query,
         genre: spec.genre,
         status: spec.status,
@@ -467,6 +468,7 @@ export function AudioQueueProvider({ children }: { children: ReactNode }) {
       if (!enabled || !current || current.isPreview || !librarySpec?.partial) return;
       const request = ++libraryRequestRef.current;
       const shuffledSpec: LibraryQueueSpec = {
+        source: librarySpec.source,
         query: librarySpec.query,
         genre: librarySpec.genre,
         status: librarySpec.status,
@@ -609,6 +611,7 @@ export function AudioQueueProvider({ children }: { children: ReactNode }) {
       const shouldShuffle = shuffle || stateRef.current.isShuffleEnabled;
       const baseSpec: LibraryQueueSpec = shouldShuffle
         ? {
+            source: spec.source,
             query: spec.query,
             genre: spec.genre,
             status: spec.status,
@@ -1091,6 +1094,7 @@ export function AudioQueueProvider({ children }: { children: ReactNode }) {
             ...librarySource,
             libraryQueue: shuffle
               ? {
+                  source: librarySpec.source,
                   query: librarySpec.query,
                   genre: librarySpec.genre,
                   status: librarySpec.status,

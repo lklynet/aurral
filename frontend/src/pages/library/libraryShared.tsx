@@ -1,6 +1,7 @@
 import { useMemo, useState } from "react";
 import { parseResponse } from "hono/client";
 import ArtworkImage from "../../components/ArtworkImage";
+import { friendLibrariesQueryKeys } from "../../hooks/useFriendLibraries.ts";
 import { useWebSocketChannel } from "../../hooks/useWebSocket";
 import { queryClient, queryKeys } from "../../queryClient.ts";
 import { libraryClient } from "../../utils/api/clients/library.ts";
@@ -204,7 +205,12 @@ export async function waitForLibraryScan(jobId: number, isCurrent = () => true) 
 }
 
 const handleLibraryScanMessage = (message: WebSocketChannelMessage) => {
-  if (message?.type === "library_scan_completed") void invalidateLibraryViews();
+  if (message?.type === "library_scan_completed") {
+    void invalidateLibraryViews();
+  } else if (message?.type === "friend_libraries_updated") {
+    void invalidateLibraryViews();
+    void queryClient.invalidateQueries({ queryKey: friendLibrariesQueryKeys.all });
+  }
 };
 
 export const useLibraryScanRefresh = () => useWebSocketChannel("library", handleLibraryScanMessage);

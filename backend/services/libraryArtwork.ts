@@ -35,6 +35,8 @@ import { requestMediaWorker, shouldOffloadMedia } from "./mediaWorkerClient.ts";
 import { readLibraryMetadata } from "./libraryMetadata.ts";
 import { fetchReleaseGroupCoverUrl } from "./releaseGroupCoverService.ts";
 import { findDeezerAlbumCover } from "./apiClients/deezer.ts";
+import { parseFriendMediaPath } from "./friendLibraries/friendLibraryStore.ts";
+import { fetchFriendAlbumArtwork } from "./friendLibraries/peerClient.ts";
 
 export type LibraryArtworkKind = "album" | "artist";
 type Artwork = { buffer: Uint8Array; contentType: string };
@@ -292,7 +294,13 @@ async function readEmbeddedCover(filePath: string) {
 
 async function readFileArtwork(albumId: number) {
   const checkedFolders = new Set<string>();
+  let friendRef: { grantId: string; remoteAlbumId: number } | null = null;
   for (const file of albumFilesStmt.all(albumId)) {
+    const friendPath = parseFriendMediaPath(file.path);
+    if (friendPath) {
+      friendRef ??= { grantId: friendPath.grantId, remoteAlbumId: friendPath.remoteAlbumId };
+      continue;
+    }
     const embedded = await readEmbeddedCover(file.path);
     if (embedded) return embedded;
     const folder = path.dirname(file.path);
@@ -300,6 +308,14 @@ async function readFileArtwork(albumId: number) {
     checkedFolders.add(folder);
     const sidecar = await readSidecarCover(folder);
     if (sidecar) return sidecar;
+  }
+  if (friendRef) {
+    const remote = await fetchFriendAlbumArtwork(friendRef.grantId, friendRef.remoteAlbumId).catch(
+      () => null,
+    );
+    if (remote) {
+      return optimizeImageBuffer(remote.buffer, remote.contentType).catch(() => null);
+    }
   }
   return null;
 }

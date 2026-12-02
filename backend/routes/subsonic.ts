@@ -7,15 +7,12 @@ import { APP_NAME, APP_VERSION } from "../config/constants.ts";
 import { getSettingsEncryptionKey } from "../db/helpers/settings.ts";
 import { hasPermission, resolveSubsonicTokenUser, resolveUser } from "../services/auth.ts";
 import { getPlayQueue, getPlayQueueByIndex, savePlayQueue } from "../services/playQueueService.ts";
-import {
-  streamBitRate,
-  streamFormat,
-  streamOffset,
-  streamSubsonicAudio,
-} from "../services/subsonicTranscodeService.ts";
+import { streamBitRate, streamFormat, streamOffset } from "../services/subsonicTranscodeService.ts";
 import type { AppEnv } from "../middleware/requestUser.ts";
 import { getLyricsBySongId } from "../services/lyricsService.ts";
 import { sendAudioFile } from "../services/audioFileStream.ts";
+import { parseFriendMediaPath } from "../services/friendLibraries/friendLibraryStore.ts";
+import { streamLibraryAudioPath } from "../services/friendLibraries/peerClient.ts";
 import { sendFile } from "../services/fileResponses.ts";
 import { sendViaNode } from "./shared/sendViaNode.ts";
 import { sendImageFile } from "./shared/sendImageFile.ts";
@@ -438,7 +435,7 @@ async function handleSubsonicRequest(c: Context<AppEnv>, requestedMethod: string
     if (!maxBitRate.success) return fail(0, "maxBitRate must be zero or at least 8 kbps");
     const timeOffset = v.safeParse(streamOffset, getParameter(params, "timeOffset"));
     if (!timeOffset.success) return fail(0, "timeOffset must be a nonnegative number of seconds");
-    const sent = await sendViaNode(c, streamSubsonicAudio, filePath, {
+    const sent = await sendViaNode(c, streamLibraryAudioPath, filePath, {
       format: outputFormat.output,
       maxBitRate: maxBitRate.output,
       timeOffset: timeOffset.output,
@@ -846,6 +843,8 @@ async function handleSubsonicRequest(c: Context<AppEnv>, requestedMethod: string
   }
   if (method === "download") {
     const filePath = resolveStreamPath(getParameter(params, "id"), user);
+    if (parseFriendMediaPath(filePath))
+      return fail(50, "Friend library tracks cannot be downloaded via Subsonic");
     const sent = filePath && (await sendViaNode(c, sendAudioFile, filePath));
     return sent || notFound(c, "Track file missing");
   }

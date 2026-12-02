@@ -9,6 +9,7 @@ import {
   getScopedLibrary,
   libraryArtistOrder,
   libraryCache,
+  mediaSourcePredicate,
   normalizeLookupValues,
   normalizeSource,
   SOURCES,
@@ -276,9 +277,10 @@ export function getLibraryForAlbumReferences({
     albumMediaCondition("media", "album_track"),
   ];
   const parameters: unknown[] = [];
-  if (sourceFilter) {
-    mediaConditions.push("media.source = ?");
-    parameters.push(sourceFilter);
+  const sourceClause = mediaSourcePredicate(sourceFilter, "media");
+  if (sourceClause.sql) {
+    mediaConditions.push(sourceClause.sql);
+    parameters.push(...sourceClause.parameters);
   }
   if (availableOnly === true) mediaConditions.push("media.available = 1");
   parameters.push(...ids);
@@ -330,10 +332,10 @@ export function getLibrary({
   }
   const conditions: string[] = [];
   const parameters: unknown[] = [];
-
-  if (sourceFilter) {
-    conditions.push("media.source = ?");
-    parameters.push(sourceFilter);
+  const sourceClause = mediaSourcePredicate(sourceFilter, "media");
+  if (sourceClause.sql) {
+    conditions.push(sourceClause.sql);
+    parameters.push(...sourceClause.parameters);
   }
   if (availableOnly === true) conditions.push("media.available = 1");
   if (favoriteTargets) {

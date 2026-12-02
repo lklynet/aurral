@@ -82,6 +82,13 @@ async function fetchConnectKeys(origin: string, force = false): Promise<ConnectP
   return parsed.keys;
 }
 
+export async function fetchHubConnectKeys(
+  origin: string,
+  force = false,
+): Promise<ConnectPublicJwk[]> {
+  return fetchConnectKeys(origin, force);
+}
+
 export async function exchangeConnectAssertion(
   assertion: string,
   meta: { ip: string | null; userAgent: string | null },

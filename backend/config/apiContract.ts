@@ -19,5 +19,6 @@ export const API_CONTRACT: { version: number; features: string[] } = {
     "oidcAppRedirect",
     "streamFlac",
     "activityActions",
+    "friendLibraries",
   ],
 };

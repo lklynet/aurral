@@ -1,5 +1,6 @@
 import { spawn } from "node:child_process";
 import { getDeezerPreviewLink } from "../apiClients/deezer.ts";
+import { parseFriendMediaPath } from "../friendLibraries/friendLibraryStore.ts";
 import { resolveLibraryTrackPath } from "../libraryReadModel.ts";
 
 const RATE = 22050;
@@ -225,7 +226,7 @@ export async function songBeats(song: {
     }
     if (song.libraryTrackId === null || song.libraryAlbumId === null) return null;
     const path = resolveLibraryTrackPath(String(song.libraryAlbumId), String(song.libraryTrackId));
-    if (!path) return null;
+    if (!path || parseFriendMediaPath(path)) return null;
     const duration = Number(
       String(
         await run("ffprobe", [

@@ -103,7 +103,7 @@ function shareTracks(library: ReturnType<typeof loadLibrary>, preferredPaths = n
         const track = tracksById.get(trackId);
         const position = track?.albums.find((entry) => entry.albumId === album.id);
         const files = (track?.files || []).filter(
-          (file) => file.available && file.source !== "flow",
+          (file) => file.available && file.source !== "flow" && file.source !== "friend",
         );
         const file =
           files.find((entry) => entry.albumId === album.id && preferredPaths.has(entry.path)) ??

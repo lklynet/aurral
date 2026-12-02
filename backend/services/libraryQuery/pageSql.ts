@@ -8,6 +8,8 @@ import {
   DEFAULT_PAGE_SIZE,
   LIBRARY_VIEW,
   MAX_PAGE_SIZE,
+  mediaSourceLiteral,
+  mediaSourcePredicate,
   type LibraryAvailability,
   type PageSql,
 } from "./core.ts";
@@ -33,19 +35,18 @@ export type LibraryArtistAggregateRow = LibraryArtistPageRow & {
   track_count: number;
   size_on_disk: number;
   sources: string | null;
+  friend_library_ids?: string | null;
   available: number | null;
 };
 
 export const escapeLike = (value: string) => value.replace(/[\\%_]/g, "\\$&");
 
 export const mediaSourceClause = (sourceFilter: string | null, alias = "page_media") => {
-  const conditions: string[] = [];
-  const parameters: unknown[] = [];
-  if (sourceFilter) {
-    conditions.push(`${alias}.source = ?`);
-    parameters.push(sourceFilter);
-  }
-  return { conditions, parameters };
+  const predicate = mediaSourcePredicate(sourceFilter, alias);
+  return {
+    conditions: predicate.sql ? [predicate.sql] : [],
+    parameters: [...predicate.parameters],
+  };
 };
 
 export const recentMediaFilter = (
@@ -54,7 +55,8 @@ export const recentMediaFilter = (
   alias = "page_media",
 ) => {
   const conditions: string[] = [];
-  if (sourceFilter) conditions.push(`${alias}.source = '${sourceFilter}'`);
+  const sourceSql = mediaSourceLiteral(sourceFilter, alias);
+  if (sourceSql) conditions.push(sourceSql);
   if (availableOnly === true) conditions.push(`${alias}.available = 1`);
   return conditions.length ? ` AND ${conditions.join(" AND ")}` : "";
 };

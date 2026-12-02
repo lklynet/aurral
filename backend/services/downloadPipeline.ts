@@ -72,7 +72,13 @@ type SlskdStepPayload = Parameters<typeof processSlskdPipelinePayload>[0];
 type SourceError = { source: string; message: string };
 
 export type PipelinePayload = PipelineStep &
-  ({ source?: null } | { source: "share" } | SlskdStepPayload | SourcePayload) & {
+  (
+    | { source?: null }
+    | { source: "share" }
+    | { source: "friend-library" }
+    | SlskdStepPayload
+    | SourcePayload
+  ) & {
     exhaustedSources?: string[];
     sourceErrors?: SourceError[];
     releaseWaits?: number | null;
@@ -604,6 +610,10 @@ async function processSourcePayload(payload: PipelinePayload): Promise<PipelineP
   const inactiveOwner = deferForInactiveOwner(payload, currentJob);
   if (inactiveOwner) return inactiveOwner;
   if (payload.source === "share") return processShareDownload(payload);
+  if (payload.source === "friend-library") {
+    const { processFriendLibraryDownload } = await import("./friendLibraries/friendCopy.ts");
+    return processFriendLibraryDownload(payload);
+  }
   if (!isAnyDownloadSourceConfigured()) {
     const job = downloadTracker.getJob(payload.jobId);
     if (job) {

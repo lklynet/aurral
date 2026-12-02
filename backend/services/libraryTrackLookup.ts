@@ -180,7 +180,13 @@ export function resolveLibraryTracks(
     byTitle.get(title)!.push(track);
     if (track.mbid && !byMbid.has(track.mbid)) byMbid.set(track.mbid, track);
     for (const file of track.files ?? []) {
-      if (file.available && file.path && file.source !== "flow" && !byPath.has(file.path))
+      if (
+        file.available &&
+        file.path &&
+        file.source !== "flow" &&
+        file.source !== "friend" &&
+        !byPath.has(file.path)
+      )
         byPath.set(file.path, track);
     }
   }
@@ -256,7 +262,8 @@ export function findLibraryCopies(track: PlaylistTrackInput) {
         );
         const album = place && albums.get(place.albumId);
         const owner = album && artists.get(album.artistId);
-        if (!owner || !file.available || file.source === "flow") return [];
+        if (!owner || !file.available || file.source === "flow" || file.source === "friend")
+          return [];
         const copy = normalizePlaylistTrack({
           artistName: entry.artistName || owner.name,
           trackName: entry.title,

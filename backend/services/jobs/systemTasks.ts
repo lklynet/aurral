@@ -366,6 +366,16 @@ const SYSTEM_TASKS = {
       await shareAllTopPlays();
     },
   },
+  "friend-library-sync": {
+    queue: "system",
+    label: "Friend libraries sync",
+    description: "Refreshes connected friend libraries and hides offline servers from the Library.",
+    schedule: { everyMs: 5 * MINUTE },
+    async run() {
+      const { syncAllFriendLibraries } = await import("../friendLibraries/friendLibraryService.ts");
+      await syncAllFriendLibraries();
+    },
+  },
   "aurral-monitoring-reconcile": {
     queue: "system",
     schedule: { everyMs: 24 * HOUR },

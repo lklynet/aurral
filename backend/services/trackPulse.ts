@@ -1,5 +1,6 @@
 import { spawn } from "node:child_process";
 import PQueue from "p-queue";
+import { parseFriendMediaPath } from "./friendLibraries/friendLibraryStore.ts";
 import { resolveLibraryTrackPath } from "./libraryReadModel.ts";
 
 const RATE = 3000;
@@ -83,7 +84,7 @@ function cachedPulse(key: string, resolvePath: () => string | null) {
     return cached;
   }
   const path = resolvePath();
-  if (!path) return Promise.resolve(null);
+  if (!path || parseFriendMediaPath(path)) return Promise.resolve(null);
   const pending = decodes.add(() => filePulse(path)).then((pulse) => pulse ?? null);
   cache.set(key, pending);
   void pending.then((pulse) => {

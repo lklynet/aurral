@@ -102,14 +102,15 @@ const upsertLibraryMediaFileStmt = db.prepare<
     string | null,
     number,
     number,
-    number,
+    number | null,
+    string | null,
     number,
     number,
   ]
 >(
   `INSERT INTO library_media_files
-    (track_id, album_id, source, path, format, size, mtime_ms, duration_ms, quality_json, artist_tag, release_tagged, available, last_seen_scan_id, created_at, updated_at)
-   VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    (track_id, album_id, source, path, format, size, mtime_ms, duration_ms, quality_json, artist_tag, release_tagged, available, last_seen_scan_id, friend_library_id, created_at, updated_at)
+   VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
    ON CONFLICT(source, path) DO UPDATE SET
      track_id = excluded.track_id,
      album_id = COALESCE(excluded.album_id, library_media_files.album_id),
@@ -123,6 +124,7 @@ const upsertLibraryMediaFileStmt = db.prepare<
      release_tagged = excluded.release_tagged,
      available = excluded.available,
      last_seen_scan_id = excluded.last_seen_scan_id,
+     friend_library_id = COALESCE(excluded.friend_library_id, library_media_files.friend_library_id),
      updated_at = excluded.updated_at`,
 );
 
@@ -2637,23 +2639,25 @@ export function removeLibraryTrackIfNoAvailableMedia(trackId: number | string) {
 
     for (const albumId of albumIds) {
       const result = db
-        .prepare<[number, number]>(
+        .prepare<[number, number, number]>(
           `DELETE FROM library_albums
          WHERE id = ?
-           AND NOT EXISTS (SELECT 1 FROM library_album_tracks WHERE album_id = ?)`,
+           AND NOT EXISTS (SELECT 1 FROM library_album_tracks WHERE album_id = ?)
+           AND NOT EXISTS (SELECT 1 FROM library_management WHERE entity_kind = 'album' AND entity_id = ?)`,
         )
-        .run(albumId, albumId);
+        .run(albumId, albumId, albumId);
       if (result.changes > 0) removeLibrarySearchDocument("album", albumId);
       else touchLibraryAlbum(albumId);
     }
     for (const artistId of artistIds) {
       const result = db
-        .prepare<[number, number]>(
+        .prepare<[number, number, number]>(
           `DELETE FROM library_artists
          WHERE id = ?
-           AND NOT EXISTS (SELECT 1 FROM library_albums WHERE artist_id = ?)`,
+           AND NOT EXISTS (SELECT 1 FROM library_albums WHERE artist_id = ?)
+           AND NOT EXISTS (SELECT 1 FROM library_management WHERE entity_kind = 'artist' AND entity_id = ?)`,
         )
-        .run(artistId, artistId);
+        .run(artistId, artistId, artistId);
       if (result.changes > 0) removeLibrarySearchDocument("artist", artistId);
     }
     return true;
@@ -2756,6 +2760,7 @@ export function upsertLibraryMediaFile({
   releaseTagged = false,
   available = true,
   scanId,
+  friendLibraryId = null,
 }: {
   trackId: number;
   albumId?: number | null;
@@ -2770,6 +2775,7 @@ export function upsertLibraryMediaFile({
   releaseTagged?: boolean;
   available?: boolean;
   scanId?: number;
+  friendLibraryId?: string | null;
 }) {
   const filePath = normalizeText(path);
   const fileSource = normalizeText(source);
@@ -2785,6 +2791,8 @@ export function upsertLibraryMediaFile({
   const qualityText = stringify(quality);
   const normalizedArtistTag = normalizeText(artistTag) || null;
   const normalizedAvailable = available === true ? 1 : 0;
+  const normalizedFriendId = normalizeText(friendLibraryId) || null;
+  const normalizedScanId = Number.isSafeInteger(Number(scanId)) ? Number(scanId) : null;
   const existing = getLibraryMediaFileStmt.get(fileSource, filePath);
   if (
     existing &&
@@ -2797,7 +2805,8 @@ export function upsertLibraryMediaFile({
     (qualityText == null || qualityText === existing.quality_json) &&
     normalizedArtistTag === existing.artist_tag &&
     Number(releaseTagged) === existing.release_tagged &&
-    normalizedAvailable === existing.available
+    normalizedAvailable === existing.available &&
+    normalizedFriendId === existing.friend_library_id
   ) {
     return existing;
   }
@@ -2815,7 +2824,8 @@ export function upsertLibraryMediaFile({
     normalizedArtistTag,
     Number(releaseTagged),
     normalizedAvailable,
-    Number(scanId),
+    normalizedScanId,
+    normalizedFriendId,
     timestamp,
     timestamp,
   );
@@ -2915,7 +2925,25 @@ export function removeLibraryMediaFiles(source: string, paths: string[]) {
         "SELECT COUNT(*) AS count FROM library_media_files WHERE track_id = ? AND id != ?",
       )
       .get(file.track_id, file.id)!.count;
-    if (otherFiles === 0) {
+    const locallyManagedFriendTrack =
+      mediaSource === "friend" &&
+      Boolean(
+        db
+          .prepare<[number, number], number>(
+            `SELECT CASE WHEN EXISTS (
+               SELECT 1 FROM library_tracks WHERE id = ? AND monitored = 1
+             ) OR EXISTS (
+               SELECT 1
+               FROM library_album_tracks AS album_track
+               JOIN library_management AS management
+                 ON management.entity_kind = 'album' AND management.entity_id = album_track.album_id
+               WHERE album_track.track_id = ?
+             ) THEN 1 ELSE 0 END`,
+          )
+          .pluck()
+          .get(file.track_id, file.track_id),
+      );
+    if (otherFiles === 0 && !locallyManagedFriendTrack) {
       db.prepare<[number]>("UPDATE library_media_files SET available = 0 WHERE id = ?").run(
         file.id,
       );
@@ -2927,6 +2955,41 @@ export function removeLibraryMediaFiles(source: string, paths: string[]) {
   }
   if (removed > 0) invalidateLibraryCache();
   return removed;
+}
+
+export function setFriendLibraryMediaAvailable(friendLibraryId: string, available: boolean) {
+  const value = available ? 1 : 0;
+  const result = db
+    .prepare<[number, number, string, number]>(
+      `UPDATE library_media_files
+       SET available = ?, updated_at = ?
+       WHERE source = 'friend' AND friend_library_id = ? AND available != ?`,
+    )
+    .run(value, now(), friendLibraryId, value);
+  if (result.changes > 0) invalidateLibraryCache();
+  return result.changes;
+}
+
+export function hideAllFriendLibraryMedia() {
+  const result = db
+    .prepare<[number]>(
+      `UPDATE library_media_files
+       SET available = 0, updated_at = ?
+       WHERE source = 'friend' AND available != 0`,
+    )
+    .run(now());
+  if (result.changes > 0) invalidateLibraryCache();
+  return result.changes;
+}
+
+export function purgeFriendLibraryMedia(friendLibraryId: string) {
+  const paths = db
+    .prepare<[string], string>(
+      "SELECT path FROM library_media_files WHERE source = 'friend' AND friend_library_id = ?",
+    )
+    .pluck()
+    .all(friendLibraryId);
+  return removeLibraryMediaFiles("friend", paths);
 }
 
 export async function withLibraryScan<T extends LibraryScanCounts>(

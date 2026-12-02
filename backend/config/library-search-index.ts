@@ -8,7 +8,12 @@ const GENRE_STATS_SETTING_PREFIX = "libraryGenreStats:";
 const genreMediaExists = (kind: string, sourceFilter: string | null, availableOnly: boolean) => {
   const filters: string[] = [];
   const parameters: string[] = [];
-  if (sourceFilter) {
+  if (sourceFilter === "local") {
+    filters.push("page_media.source IN ('aurral', 'readonly')");
+  } else if (sourceFilter?.startsWith("friend:")) {
+    filters.push("page_media.source = 'friend' AND page_media.friend_library_id = ?");
+    parameters.push(sourceFilter.slice("friend:".length));
+  } else if (sourceFilter) {
     filters.push("page_media.source = ?");
     parameters.push(sourceFilter);
   }

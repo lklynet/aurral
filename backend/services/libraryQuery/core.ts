@@ -60,6 +60,7 @@ type LibraryCanonicalMedia =
       media_quality_json: LibraryMediaFilesRow["quality_json"];
       media_available: LibraryMediaFilesRow["available"];
       media_release_tagged: LibraryMediaFilesRow["release_tagged"];
+      media_friend_library_id: LibraryMediaFilesRow["friend_library_id"];
       media_created_at: LibraryMediaFilesRow["created_at"];
     }
   | {
@@ -74,6 +75,7 @@ type LibraryCanonicalMedia =
       media_quality_json: null;
       media_available: null;
       media_release_tagged: null;
+      media_friend_library_id: null;
       media_created_at: null;
     };
 
@@ -114,10 +116,12 @@ export type LibraryTrackFile = {
   durationMs: LibraryMediaFilesRow["duration_ms"];
   quality: v.InferOutput<typeof trackFileQualitySchema> | null;
   available: boolean;
+  friendLibraryId?: string | null;
   createdAt: LibraryMediaFilesRow["created_at"];
 };
 
-export const SOURCES = new Set(["aurral", "readonly", "flow"]);
+export const SOURCES = new Set(["aurral", "readonly", "flow", "friend", "local"]);
+const FRIEND_SOURCE_PATTERN = /^friend:[a-z0-9-]+$/i;
 export const libraryCache = new Map<string, LibraryCollection>();
 export const pageCountCache = new Map<string, number>();
 let pageCountVersion: number | undefined;
@@ -194,12 +198,40 @@ export const parseSources = (value: string | null): string[] =>
     .sort();
 
 export function normalizeSource(source: unknown): string | null {
-  const value = String(source || "")
-    .trim()
-    .toLowerCase();
+  const raw = String(source || "").trim();
+  const value = raw.toLowerCase();
   if (!value || value === "all") return null;
-  if (!SOURCES.has(value)) throw new Error(`Unsupported library source: ${value}`);
-  return value;
+  if (SOURCES.has(value)) return value;
+  if (FRIEND_SOURCE_PATTERN.test(raw)) return `friend:${raw.slice("friend:".length)}`;
+  throw new Error(`Unsupported library source: ${value}`);
+}
+
+export function mediaSourcePredicate(
+  sourceFilter: string | null,
+  alias = "media",
+): { sql: string | null; parameters: string[] } {
+  if (!sourceFilter) return { sql: null, parameters: [] };
+  if (sourceFilter === "local") {
+    return { sql: `${alias}.source IN ('aurral', 'readonly')`, parameters: [] };
+  }
+  if (sourceFilter.startsWith("friend:")) {
+    return {
+      sql: `${alias}.source = 'friend' AND ${alias}.friend_library_id = ?`,
+      parameters: [sourceFilter.slice("friend:".length)],
+    };
+  }
+  return { sql: `${alias}.source = ?`, parameters: [sourceFilter] };
+}
+
+export function mediaSourceLiteral(sourceFilter: string | null, alias = "media"): string | null {
+  if (!sourceFilter) return null;
+  if (sourceFilter === "local") return `${alias}.source IN ('aurral', 'readonly')`;
+  if (sourceFilter.startsWith("friend:")) {
+    const id = sourceFilter.slice("friend:".length);
+    if (!/^[a-z0-9-]+$/i.test(id)) return null;
+    return `${alias}.source = 'friend' AND ${alias}.friend_library_id = '${id}'`;
+  }
+  return `${alias}.source = '${sourceFilter}'`;
 }
 
 export const CANONICAL_SELECT = `SELECT
@@ -237,6 +269,7 @@ export const CANONICAL_SELECT = `SELECT
   media.quality_json AS media_quality_json,
   media.available AS media_available,
   media.release_tagged AS media_release_tagged,
+  media.friend_library_id AS media_friend_library_id,
   media.created_at AS media_created_at`;
 
 export const albumMediaCondition = (mediaAlias: string, albumTrackAlias: string) =>
@@ -271,6 +304,7 @@ export interface LibraryAlbum {
   trackIds: number[];
   sources: string[];
   source?: string | null;
+  friendLibraryIds?: string[];
   available: boolean;
   managed?: boolean;
   monitorMode?: string | null;
@@ -293,6 +327,7 @@ export interface LibraryTrack {
   files: LibraryTrackFile[];
   sources: string[];
   source?: string | null;
+  friendLibraryIds?: string[];
   available: boolean;
   managed?: boolean;
   monitorMode?: string | null;
@@ -309,6 +344,7 @@ export interface LibraryRowArtist {
   albumIds: number[];
   sources: string[];
   source?: string | null;
+  friendLibraryIds?: string[];
   available: boolean;
   managed?: boolean;
   monitorMode?: string | null;
@@ -434,6 +470,7 @@ export function buildLibraryFromRows(rows: Iterable<LibraryCanonicalRow>) {
           "library file quality",
         ),
         available: Boolean(row.media_available),
+        ...(row.media_friend_library_id && { friendLibraryId: row.media_friend_library_id }),
         createdAt: row.media_created_at,
       };
       if (!track.files.some((entry) => entry.id === file.id)) track.files.push(file);
@@ -442,6 +479,20 @@ export function buildLibraryFromRows(rows: Iterable<LibraryCanonicalRow>) {
         album.available = true;
         track.available = true;
         if (row.media_release_tagged) album.releaseTagged = true;
+        if (row.media_friend_library_id) {
+          if (!artist.friendLibraryIds) artist.friendLibraryIds = [];
+          if (!artist.friendLibraryIds.includes(row.media_friend_library_id)) {
+            artist.friendLibraryIds.push(row.media_friend_library_id);
+          }
+          if (!album.friendLibraryIds) album.friendLibraryIds = [];
+          if (!album.friendLibraryIds.includes(row.media_friend_library_id)) {
+            album.friendLibraryIds.push(row.media_friend_library_id);
+          }
+          if (!track.friendLibraryIds) track.friendLibraryIds = [];
+          if (!track.friendLibraryIds.includes(row.media_friend_library_id)) {
+            track.friendLibraryIds.push(row.media_friend_library_id);
+          }
+        }
       }
     }
   }
@@ -508,8 +559,15 @@ export function getScopedLibrary({
   const values: unknown[] = [...parameters];
   if (sourceFilter) {
     // Unary plus stops SQLite from starting at every media file in the source instead of the requested ids.
-    where.push("+media.source = ?");
-    values.push(sourceFilter);
+    if (sourceFilter === "local") {
+      where.push("+media.source IN ('aurral', 'readonly')");
+    } else if (sourceFilter.startsWith("friend:")) {
+      where.push("+media.source = 'friend' AND media.friend_library_id = ?");
+      values.push(sourceFilter.slice("friend:".length));
+    } else {
+      where.push("+media.source = ?");
+      values.push(sourceFilter);
+    }
   }
   if (availableOnly === true) where.push("media.available = 1");
   const rows = db

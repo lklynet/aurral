@@ -88,6 +88,7 @@ export const libraryListParams = (section: LibraryViewId, searchParams: URLSearc
   const requestedSort = searchParams.get("sort");
   const requestedPage = Number(searchParams.get("page"));
   const requestedStatus = searchParams.get("status");
+  const requestedSource = searchParams.get("source")?.trim() || "";
   return {
     sort:
       librarySortOptions(section).find((option) => option.value === requestedSort)?.value ??
@@ -96,6 +97,8 @@ export const libraryListParams = (section: LibraryViewId, searchParams: URLSearc
     pageIndex: Number.isSafeInteger(requestedPage) && requestedPage > 1 ? requestedPage : 1,
     artist: section === "tracks" ? searchParams.get("artist") || "" : "",
     status: section !== "genres" && isLibraryStatus(requestedStatus) ? requestedStatus : null,
+    source:
+      requestedSource === "local" || requestedSource.startsWith("friend:") ? requestedSource : "",
   };
 };
 
@@ -136,6 +139,7 @@ type LibraryViewRequest = {
   artist?: string;
   sort?: string;
   direction?: string;
+  source?: string;
 };
 
 const fetchLibraryPages = async (
@@ -150,11 +154,13 @@ const fetchLibraryPages = async (
     artist,
     sort,
     direction,
+    source,
   }: LibraryViewRequest,
   signal: AbortSignal,
 ) => {
   const tab = libraryTabForSection(section);
   const pageSize = LIBRARY_PAGE_SIZE;
+  const sourceParam = source || undefined;
   if (albumId) {
     return fetchLibraryPage(
       {
@@ -198,13 +204,21 @@ const fetchLibraryPages = async (
             page: 1,
             pageSize: HOME_RAIL_SIZE,
             sort: rail.sort,
+            source: sourceParam,
             availableOnly: "availableOnly" in rail ? rail.availableOnly : undefined,
           },
           { signal },
         ),
       ),
       fetchLibraryPage(
-        { kind: "tracks", page: 1, pageSize: 12, sort: "newest", availableOnly: true },
+        {
+          kind: "tracks",
+          page: 1,
+          pageSize: 12,
+          sort: "newest",
+          source: sourceParam,
+          availableOnly: true,
+        },
         { signal },
       ),
     ]);
@@ -222,6 +236,7 @@ const fetchLibraryPages = async (
             status,
             sort,
             direction,
+            source: sourceParam,
             favorite: true,
             availableOnly: kind === "tracks" ? true : undefined,
           },
@@ -241,6 +256,7 @@ const fetchLibraryPages = async (
       artistId: artist || undefined,
       sort,
       direction,
+      source: sourceParam,
       // Albums and artists omit the param, so the server shows what can be
       // played and what Aurral is fetching; tracks show playable files.
       availableOnly: tab === "tracks" ? true : undefined,
@@ -265,7 +281,8 @@ const finishLibraryView = (
     genre,
     status,
     artist,
-  }: Pick<LibraryViewRequest, "query" | "genre" | "status" | "artist">,
+    source,
+  }: Pick<LibraryViewRequest, "query" | "genre" | "status" | "artist" | "source">,
   { nextData, pageResults, library, favoriteIds }: Required<Omit<LibraryViewData, "isPreview">>,
 ): LibraryViewData => {
   const usePreview =
@@ -275,6 +292,7 @@ const finishLibraryView = (
     !genre &&
     !status &&
     !artist &&
+    !source &&
     library.artists.length === 0 &&
     library.albums.length === 0 &&
     library.tracks.length === 0;
@@ -299,6 +317,7 @@ export function libraryViewQueryOptions({
   artist = "",
   sort = "name",
   direction = "asc",
+  source = "",
 }: {
   preview?: boolean;
   section?: LibraryViewId;
@@ -311,11 +330,23 @@ export function libraryViewQueryOptions({
   artist?: string;
   sort?: string;
   direction?: string;
+  source?: string;
 } = {}) {
-  const view =
+  const view: LibraryViewRequest & { preview: boolean } =
     albumId || artistId
       ? { preview, albumId: albumId || null, artistId: albumId ? null : artistId || null }
-      : { preview, section, pageIndex, query, genre, status, artist, sort, direction };
+      : {
+          preview,
+          section,
+          pageIndex,
+          query,
+          genre,
+          status,
+          artist,
+          sort,
+          direction,
+          ...(source && { source }),
+        };
   return queryOptions({
     queryKey: queryKeys.libraryView(view),
     enabled: !preview,
@@ -323,7 +354,7 @@ export function libraryViewQueryOptions({
     queryFn: async ({ signal }) => {
       const [nextData, genres] = await Promise.all([
         fetchLibraryPages(view, signal),
-        getLibraryPage({ kind: "genres", page: 1, pageSize: 1 }),
+        getLibraryPage({ kind: "genres", page: 1, pageSize: 1, ...(source && { source }) }),
       ]);
       const pageResults = Array.isArray(nextData) ? nextData : [nextData];
       return finishLibraryView(view, {

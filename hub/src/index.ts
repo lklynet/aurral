@@ -28,6 +28,13 @@ import {
   updateRelayStatus,
   type ConnectClientId,
 } from "./connect.ts";
+import {
+  acceptFriendLibrary,
+  listFriendLibraries,
+  mintFriendLibraryToken,
+  offerFriendLibrary,
+  removeFriendLibrary,
+} from "./friendLibraries.ts";
 import { friendLists, removeFriend, requestFriend } from "./friends.ts";
 import { claimHandle, deleteAccount, handleOf } from "./handles.ts";
 import {
@@ -317,6 +324,21 @@ const setsSessionCookie = (headers: Headers) =>
     );
   });
 
+const linkDetailsOf = async (c: Context<Env>) => {
+  const token = bearer(c);
+  return token ? linkedLinkDetails(c.env.DB, await sha256Hex(token)) : null;
+};
+
+const FRIEND_LIBRARY_ERRORS = {
+  no_account: 404,
+  self: 422,
+  not_friends: 403,
+  connect_limit_reached: 403,
+  not_found: 404,
+  not_accepted: 403,
+  signing_unconfigured: 503,
+} as const;
+
 const v1 = new Hono<Env>()
   .get("/health", (c) => c.json({ ok: true }))
   .on(["GET", "POST"], "/auth/*", async (c) => {
@@ -449,6 +471,58 @@ const v1 = new Hono<Env>()
     if (!accountId) return linkRevoked(c);
     await removeFriend(c.env.DB, accountId, c.req.param("handle"));
     return c.body(null, 204);
+  })
+  .get("/friend-libraries", async (c) => {
+    const link = await linkDetailsOf(c);
+    if (!link) return linkRevoked(c);
+    return c.json(await listFriendLibraries(c.env.DB, link, connectConfig(c.env).connectDomain));
+  })
+  .put("/friend-libraries/:handle", async (c) => {
+    const link = await linkDetailsOf(c);
+    if (!link) return linkRevoked(c);
+    const result = await offerFriendLibrary(c.env.DB, link, c.req.param("handle"));
+    if (!result.ok) {
+      return c.json({ error: result.error }, FRIEND_LIBRARY_ERRORS[result.error]);
+    }
+    return c.json(result.share);
+  })
+  .post("/friend-libraries/:grantId/accept", async (c) => {
+    const accountId = await accountOfLink(c);
+    if (!accountId) return linkRevoked(c);
+    const result = await acceptFriendLibrary(
+      c.env.DB,
+      accountId,
+      c.req.param("grantId"),
+      connectConfig(c.env).connectDomain,
+    );
+    if (!result.ok) {
+      return c.json({ error: result.error }, FRIEND_LIBRARY_ERRORS[result.error]);
+    }
+    return c.json(result.share);
+  })
+  .delete("/friend-libraries/:grantId", async (c) => {
+    const link = await linkDetailsOf(c);
+    if (!link) return linkRevoked(c);
+    await removeFriendLibrary(c.env.DB, link, c.req.param("grantId"));
+    return c.body(null, 204);
+  })
+  .post("/friend-libraries/:grantId/token", async (c) => {
+    const accountId = await accountOfLink(c);
+    if (!accountId) return linkRevoked(c);
+    const hubOrigin = (c.env.HUB_ORIGIN ?? new URL(c.req.url).origin).replace(/\/+$/, "");
+    const result = await mintFriendLibraryToken(
+      c.env.DB,
+      accountId,
+      c.req.param("grantId"),
+      c.env.CONNECT_SIGNING_KEY,
+      hubOrigin,
+      connectConfig(c.env).connectDomain,
+    );
+    if (!result.ok) {
+      return c.json({ error: result.error }, FRIEND_LIBRARY_ERRORS[result.error]);
+    }
+    const { ok: _, ...payload } = result;
+    return c.json(payload);
   })
   .put("/listening/now-playing", json(nowPlayingSchema), async (c) => {
     const linkId = await linkOf(c);

@@ -773,6 +773,59 @@ const allowHubSignInPerLink: Migration = (db) => {
   db.exec("ALTER TABLE hub_links ADD COLUMN allow_sign_in INTEGER NOT NULL DEFAULT 0");
 };
 
+const addFriendLibraries: Migration = (db) => {
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS friend_library_grants (
+      grant_id TEXT NOT NULL PRIMARY KEY,
+      account_id TEXT NOT NULL UNIQUE,
+      handle TEXT NOT NULL,
+      accepted INTEGER NOT NULL DEFAULT 0,
+      created_at INTEGER NOT NULL
+    );
+
+    CREATE TABLE IF NOT EXISTS connected_friend_libraries (
+      id TEXT NOT NULL PRIMARY KEY,
+      handle TEXT NOT NULL,
+      instance_id TEXT NOT NULL,
+      server_name TEXT,
+      color_slot INTEGER NOT NULL,
+      tunnel_url TEXT,
+      last_revision INTEGER NOT NULL DEFAULT 0,
+      status TEXT NOT NULL DEFAULT 'syncing',
+      track_count INTEGER NOT NULL DEFAULT 0,
+      last_synced_at INTEGER,
+      last_error TEXT,
+      created_at INTEGER NOT NULL,
+      updated_at INTEGER NOT NULL
+    );
+
+    CREATE TABLE IF NOT EXISTS friend_library_downloads (
+      job_id TEXT NOT NULL PRIMARY KEY,
+      grant_id TEXT NOT NULL,
+      remote_album_id INTEGER NOT NULL,
+      remote_track_id INTEGER NOT NULL,
+      format TEXT,
+      created_at INTEGER NOT NULL
+    );
+  `);
+  if (
+    !db
+      .prepare(
+        "SELECT 1 FROM pragma_table_info('library_media_files') WHERE name = 'friend_library_id'",
+      )
+      .get()
+  ) {
+    db.exec(
+      "ALTER TABLE library_media_files ADD COLUMN friend_library_id TEXT REFERENCES connected_friend_libraries(id) ON DELETE CASCADE",
+    );
+  }
+  db.exec(`
+    CREATE INDEX IF NOT EXISTS idx_library_media_files_friend_available
+      ON library_media_files (friend_library_id, available)
+      WHERE friend_library_id IS NOT NULL;
+  `);
+};
+
 export const migrations: Migration[] = [
   createAurral3Schema,
   indexFinishedDownloadNames,
@@ -821,6 +874,7 @@ export const migrations: Migration[] = [
   indexDownloadAlbumKeys,
   indexDownloadQualityTiers,
   allowHubSignInPerLink,
+  addFriendLibraries,
 ];
 
 export function migrate(db: Database.Database, steps: readonly Migration[] = migrations) {

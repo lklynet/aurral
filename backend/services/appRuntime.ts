@@ -195,6 +195,17 @@ export function startBackgroundWorkers({ logger = console }: { logger?: RuntimeL
         mediaRelay.noteYoutubeRateLimit(message.errorRetryUntil);
         return;
       }
+      if (message?.type === "sync-share-listener") {
+        void import("./shareLinks/shareListener.ts")
+          .then(({ syncShareListener }) => syncShareListener())
+          .catch((error) => {
+            logger.warn?.(
+              "[AppRuntime] Could not sync share listener:",
+              asAppError(error)?.message || error,
+            );
+          });
+        return;
+      }
       if (message?.type === "cache-invalidate" && message.cache === "playlists") {
         void import("./playlists/flowPlaylistConfig.ts")
           .then(({ invalidateFlowPlaylistConfigCache }) => {

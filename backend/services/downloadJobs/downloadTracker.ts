@@ -28,6 +28,7 @@ import { isPlaylistOwnerActive } from "./playlistOwnerStatus.ts";
 import { isDownloadOwnerProcess, requestDownloadOwner } from "./downloadOwnerClient.ts";
 import { logger } from "../logger.ts";
 import { getShareDownload } from "../shareLinks/downloadStore.ts";
+import { getFriendLibraryDownload } from "../friendLibraries/friendLibraryStore.ts";
 import { recordAlbumGrabQueued, recordAlbumTrackState } from "../albumGrabActivity.ts";
 import { mapRequest, type ReleaseManifest } from "../releaseManifest.ts";
 import {
@@ -1212,12 +1213,12 @@ export class DownloadTracker {
   // resolved to none. A track that can search by release is never queued
   // without it, so no caller skips the one place that chooses a release.
   enqueueDownloadPipeline(jobId: string, { release }: { release?: TrackerRelease | null } = {}) {
-    if (getShareDownload(jobId)) {
+    if (getShareDownload(jobId) || getFriendLibraryDownload(jobId)) {
       const job = this.getJob(jobId);
       if (!job || job.status !== "pending" || this.isSlskdDispatched(jobId)) return false;
       const payload: PipelinePayload = {
         ...buildPipelinePayload(job),
-        source: "share",
+        source: getShareDownload(jobId) ? "share" : "friend-library",
         manualSelection: true,
       };
       if (!isPipelinePayloadActive(payload)) return false;

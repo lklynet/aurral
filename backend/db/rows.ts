@@ -27,6 +27,22 @@ export interface AurralHistoryRow {
   created_at: number;
 }
 
+export interface ConnectedFriendLibrariesRow {
+  id: string;
+  handle: string;
+  instance_id: string;
+  server_name: string | null;
+  color_slot: number;
+  tunnel_url: string | null;
+  last_revision: number;
+  status: string;
+  track_count: number;
+  last_synced_at: number | null;
+  last_error: string | null;
+  created_at: number;
+  updated_at: number;
+}
+
 export interface CustomArtworkRow {
   entity_kind: string;
   entity_id: string;
@@ -141,6 +157,23 @@ export interface DownloadProviderWorkRow {
   provider: string;
   work_id: string;
   username: string;
+  created_at: number;
+}
+
+export interface FriendLibraryDownloadsRow {
+  job_id: string;
+  grant_id: string;
+  remote_album_id: number;
+  remote_track_id: number;
+  format: string | null;
+  created_at: number;
+}
+
+export interface FriendLibraryGrantsRow {
+  grant_id: string;
+  account_id: string;
+  handle: string;
+  accepted: number;
   created_at: number;
 }
 
@@ -296,6 +329,11 @@ export interface LibraryEntityGenresRow {
   genre_key: string;
 }
 
+export interface LibraryExportRevisionRow {
+  id: number;
+  revision: number;
+}
+
 export interface LibraryFileOperationItemsRow {
   operation_id: number;
   position: number;
@@ -347,6 +385,7 @@ export interface LibraryMediaFilesRow {
   updated_at: number;
   artist_tag: string | null;
   release_tagged: number;
+  friend_library_id: string | null;
 }
 
 export interface LibraryMonitoringExclusionsRow {

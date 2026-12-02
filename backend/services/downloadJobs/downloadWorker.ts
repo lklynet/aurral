@@ -43,6 +43,7 @@ import {
 import { isPipelinePayloadActive } from "./downloadCancellation.ts";
 import { asAppError } from "../../../lib/errors.ts";
 import { getShareDownload } from "../shareLinks/downloadStore.ts";
+import { getFriendLibraryDownload } from "../friendLibraries/friendLibraryStore.ts";
 import { getDownloadClient } from "../download/downloadClientSettings.ts";
 import { recordTrackJobFailed, recordTrackJobRequeued } from "../aurralHistoryService.ts";
 import { recordRequestGroupDownloaded } from "../aurralHistoryRequests.ts";
@@ -638,7 +639,7 @@ export class DownloadWorker {
     }
 
     try {
-      if (getShareDownload(job.id)) {
+      if (getShareDownload(job.id) || getFriendLibraryDownload(job.id)) {
         if (!downloadTracker.enqueueDownloadPipeline(job.id))
           throw new Error("Could not queue the shared file transfer.");
         return;

@@ -6,6 +6,7 @@ import { getManagementMap } from "../libraryManagementStore.ts";
 import {
   albumMediaCondition,
   LIBRARY_VIEW,
+  mediaSourcePredicate,
   normalizeSource,
   parseSources,
   type LibraryAlbumTrackArtist,
@@ -81,6 +82,7 @@ export function getLibraryArtistPage({
   const shownAlbums = availableOnly === LIBRARY_VIEW ? visibleAlbum(sourceFilter) : null;
   if (!includeStats) {
     const filterAlbums = !shownAlbums && (Boolean(sourceFilter) || availableOnly === true);
+    const albumSourceClause = filterAlbums ? mediaSourcePredicate(sourceFilter, "media") : null;
     const albumJoin = filterAlbums ? "JOIN" : "LEFT JOIN";
     const albumFilter = filterAlbums
       ? `AND EXISTS (
@@ -90,7 +92,7 @@ export function getLibraryArtistPage({
             ON media.track_id = album_track.track_id
             AND ${albumMediaCondition("media", "album_track")}
           WHERE album_track.album_id = album.id
-            ${sourceFilter ? "AND media.source = ?" : ""}
+            ${albumSourceClause?.sql ? `AND ${albumSourceClause.sql}` : ""}
             ${availableOnly === true ? "AND media.available = 1" : ""}
         )`
       : "";
@@ -111,11 +113,7 @@ export function getLibraryArtistPage({
          ${albumFilter}
        GROUP BY artist.id`,
       )
-      .all(
-        ...(shownAlbums?.parameters || []),
-        ...ids,
-        ...(filterAlbums && sourceFilter ? [sourceFilter] : []),
-      );
+      .all(...(shownAlbums?.parameters || []), ...ids, ...(albumSourceClause?.parameters || []));
     const byId = new Map(
       rows.map((row) => {
         const metadata = readLibraryMetadata(row.artist_metadata_json);
@@ -154,9 +152,10 @@ export function getLibraryArtistPage({
     "media.track_id = album_track.track_id",
     albumMediaCondition("media", "album_track"),
   ];
-  if (sourceFilter) {
-    mediaConditions.push("media.source = ?");
-    aggregateParameters.push(sourceFilter);
+  const aggregateSourceClause = mediaSourcePredicate(sourceFilter, "media");
+  if (aggregateSourceClause.sql) {
+    mediaConditions.push(aggregateSourceClause.sql);
+    aggregateParameters.push(...aggregateSourceClause.parameters);
   }
   if (availableOnly === true) mediaConditions.push("media.available = 1");
   const mediaJoin = sourceFilter || availableOnly === true ? "JOIN" : "LEFT JOIN";
@@ -177,8 +176,9 @@ export function getLibraryArtistPage({
        artist.metadata_json AS artist_metadata_json,
        COUNT(DISTINCT album_track.album_id) AS album_count,
        COUNT(DISTINCT album_track.track_id) AS track_count,
-       COALESCE(SUM(media.size), 0) AS size_on_disk,
+       COALESCE(SUM(CASE WHEN media.source != 'friend' THEN media.size ELSE 0 END), 0) AS size_on_disk,
        GROUP_CONCAT(DISTINCT media.source) AS sources,
+       GROUP_CONCAT(DISTINCT CASE WHEN media.available = 1 THEN media.friend_library_id END) AS friend_library_ids,
        MAX(media.available) AS available
      FROM library_artists AS artist
      ${albumJoin}
@@ -193,6 +193,7 @@ export function getLibraryArtistPage({
     rows.map((row) => {
       const metadata = readLibraryMetadata(row.artist_metadata_json);
       const sources = parseSources(row.sources);
+      const friendLibraryIds = parseSources(row.friend_library_ids ?? null);
       return [
         row.artist_id,
         {
@@ -210,6 +211,7 @@ export function getLibraryArtistPage({
           monitorMode: artistManagement.get(row.artist_id)?.monitorMode ?? null,
           sources,
           source: sources.length === 1 ? sources[0] : null,
+          ...(friendLibraryIds.length && { friendLibraryIds }),
           monitored: metadata?.monitored === true,
           available: Boolean(row.available),
         },

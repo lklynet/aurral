@@ -5,8 +5,10 @@ export const CONNECT_SLUG_HOLD_MS = 90 * 24 * 60 * 60 * 1000;
 export const CONNECT_TRIAL_MS = 14 * 24 * 60 * 60 * 1000;
 export const CONNECT_TICKET_TTL_MS = 15 * 60 * 1000;
 export const CONNECT_ASSERTION_TTL_MS = 60 * 1000;
+export const FRIEND_LIBRARY_TOKEN_TTL_MS = 10 * 60 * 1000;
 export const CONNECT_MAX_SERVERS_DEFAULT = 3;
 export const CONNECT_MAX_USERS_PER_SERVER = 10;
+export const CONNECT_MAX_FRIEND_SHARES = 5;
 
 const CLOCK_SKEW_SECONDS = 30;
 const BASE64URL_PATTERN = /^[A-Za-z0-9_-]+$/;
@@ -44,6 +46,16 @@ export interface AuthAssertionPayload {
   sub: string;
   handle: string;
   jti: string;
+  iat: number;
+  exp: number;
+}
+
+export interface FriendLibraryTokenPayload {
+  typ: "aurral-friend-library";
+  iss: string;
+  aud: string;
+  sub: string;
+  grantId: string;
   iat: number;
   exp: number;
 }
@@ -151,6 +163,30 @@ export function parseAuthAssertion(value: unknown): AuthAssertionPayload | null 
     sub: value.sub,
     handle: value.handle,
     jti: value.jti,
+    iat: value.iat,
+    exp: value.exp,
+  };
+}
+
+export function parseFriendLibraryToken(value: unknown): FriendLibraryTokenPayload | null {
+  if (!isRecord(value)) return null;
+  if (
+    value.typ !== "aurral-friend-library" ||
+    !isNonEmptyString(value.iss) ||
+    !isNonEmptyString(value.aud, 64) ||
+    !isNonEmptyString(value.sub, 128) ||
+    !isNonEmptyString(value.grantId, 128) ||
+    !isFiniteNumber(value.iat) ||
+    !isFiniteNumber(value.exp)
+  ) {
+    return null;
+  }
+  return {
+    typ: "aurral-friend-library",
+    iss: value.iss,
+    aud: value.aud,
+    sub: value.sub,
+    grantId: value.grantId,
     iat: value.iat,
     exp: value.exp,
   };

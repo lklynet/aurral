@@ -57,6 +57,7 @@ export const Copy = createIcon(icons.Copy01);
 export const CornerUpLeft = createIcon(icons.CornerUpLeft);
 export const Database = createIcon(icons.Database01);
 export const Download = createIcon(icons.Download01);
+export const DownloadCloud = createIcon(icons.DownloadCloud01);
 export const Drop = createIcon(icons.Drop);
 export const Ellipsis = createIcon(icons.DotsHorizontal);
 export const ExternalLink = createIcon(icons.LinkExternal01);

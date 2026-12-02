@@ -29,6 +29,7 @@ type DiscoveryUpdateFields = {
 
 export type WebSocketChannelPayload =
   | { type: "library_scan_completed" }
+  | { type: "friend_libraries_updated" }
   | { type: "release_metadata_refreshed" }
   | { type: "playlist_status"; status: ReturnType<typeof getPlaylistStatusSnapshot> }
   | ({ type: "discovery_update" } & DiscoveryUpdateFields)

@@ -1,8 +1,11 @@
 import { Fragment, useCallback, useEffect, useMemo, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { useLocation, useNavigate, useParams, useSearchParams } from "react-router";
-import { AlertCircle, EyeOff, Share } from "../../components/icons";
+import { AlertCircle, DownloadCloud, EyeOff, Share } from "../../components/icons";
 import AddActionButton from "../../components/AddActionButton";
+import { DotLoader } from "../../components/DotLoader";
+import { FriendDot } from "../../components/FriendSourceDot";
+import TooltipButton from "../../components/TooltipButton";
 import { formatReleaseWait, isAwaitingRelease } from "../../utils/albumStatus.ts";
 import { AlbumDownloadStatus, AlbumEditionNote } from "../../components/AlbumDownloadStatus";
 import ReleaseWaitBadge from "../../components/ReleaseWaitBadge";
@@ -26,6 +29,12 @@ import { useAudioQueue } from "../../contexts/audioQueueContext";
 import { useDiscoverRecent } from "../../contexts/DiscoverRecentProvider";
 import { useToast } from "../../contexts/ToastContext";
 import { useDocumentTitle } from "../../hooks/useDocumentTitle";
+import {
+  resolveEntityFriend,
+  resolveTrackFriend,
+  useConnectedFriendLibraries,
+  useCopyFromFriend,
+} from "../../hooks/useFriendLibraries.ts";
 import { useQueueTrackActions } from "../../hooks/useQueueTrackActions";
 import { useShareAction } from "../../hooks/useShareAction";
 import { readAlbumRouteState } from "../../navigation/albumRoute.tsx";
@@ -326,6 +335,19 @@ function AlbumPage() {
     onLibraryAlbumRequested: albumState.markAlbumRequested,
   });
 
+  const { byId: connectedFriendsById } = useConnectedFriendLibraries(!isPreviewLibrary);
+  const { busyKey: friendCopyBusyKey, copyFromFriend } = useCopyFromFriend();
+  const albumFriend = resolveEntityFriend(libraryAlbum, connectedFriendsById);
+  const albumCopyFriend = useMemo(() => {
+    if (albumFriend) return albumFriend;
+    for (const track of albumTracks) {
+      const friend = resolveTrackFriend(track, libraryAlbum?.id ?? null, connectedFriendsById);
+      if (friend) return friend;
+    }
+    return null;
+  }, [albumFriend, albumTracks, connectedFriendsById, libraryAlbum?.id]);
+  const albumCopyBusy = libraryAlbum != null && friendCopyBusyKey === String(libraryAlbum.id);
+
   const sections = [
     ...albumDiscHeadings(listed),
     ...extras.map((_, index) => (index ? null : "From other editions")),
@@ -345,7 +367,15 @@ function AlbumPage() {
       };
     }
     const track = entry.libraryTrack;
-    const row = actions.buildLibraryTrackRow(track, albumTracks.indexOf(track), albumTracks);
+    const trackFriend = resolveTrackFriend(track, libraryAlbum?.id ?? null, connectedFriendsById);
+    const hideFriendDot = Boolean(albumFriend && trackFriend && albumFriend.id === trackFriend.id);
+    const row = actions.buildLibraryTrackRow(
+      track,
+      albumTracks.indexOf(track),
+      albumTracks,
+      undefined,
+      { hideFriendDot },
+    );
     const hasFile = Boolean(firstAvailableFile(track));
     const previewPlayback =
       !hasFile && entry.releaseTrack
@@ -372,7 +402,7 @@ function AlbumPage() {
           : isAlbumArtistCredit(track, libraryArtist)
             ? null
             : row.subtitle,
-      ...(hasFile && hasMissingTracks && { trailing: <OwnedTrackMark /> }),
+      ...(hasFile && hasMissingTracks && !row.trailing && { trailing: <OwnedTrackMark /> }),
       time: hasFile
         ? row.time
         : formatDuration(trackDurationMs(track)) ||
@@ -609,9 +639,15 @@ function AlbumPage() {
             <SkeletonText width="11em" />
           ) : (
             <>
+              {albumFriend ? (
+                <span className="native-library-detail__meta-item friend-header-source">
+                  <FriendDot colorSlot={albumFriend.colorSlot} />
+                  <span>From @{albumFriend.handle}</span>
+                </span>
+              ) : null}
               {meta.map((segment, index) => (
                 <Fragment key={segment.edition ? "edition" : segment.text}>
-                  {index ? " · " : null}
+                  {index || albumFriend ? " · " : null}
                   <span className="native-library-detail__meta-item">
                     {segment.edition ? (
                       editions.select
@@ -686,6 +722,28 @@ function AlbumPage() {
                 label={title || "album"}
                 onClick={() => actions.toggleFavorite("album", libraryAlbum)}
               />
+            ) : null}
+            {libraryAlbum && albumCopyFriend && actions.canAddTracks ? (
+              <TooltipButton
+                className="btn btn-ghost btn-icon friend-copy-btn"
+                data-slot={albumCopyFriend.colorSlot}
+                label={`Copy from @${albumCopyFriend.handle}`}
+                aria-label={`Copy ${title || "album"} from @${albumCopyFriend.handle}`}
+                disabled={albumCopyBusy}
+                onClick={() =>
+                  void copyFromFriend({
+                    albumId: libraryAlbum.id,
+                    friendLibraryId: albumCopyFriend.id,
+                    label: title || "album",
+                  })
+                }
+              >
+                {albumCopyBusy ? (
+                  <DotLoader size="sm" label={null} />
+                ) : (
+                  <DownloadCloud aria-hidden="true" />
+                )}
+              </TooltipButton>
             ) : null}
             {awaitingRelease ? (
               <ReleaseWaitBadge releaseDate={awaitingReleaseDate} />

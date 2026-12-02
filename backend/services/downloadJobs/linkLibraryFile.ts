@@ -72,7 +72,7 @@ export function searchLibraryFiles(query: string, limit = SEARCH_LIMIT): Library
            FROM library_media_files f
            JOIN library_tracks t ON t.id = f.track_id
            LEFT JOIN library_albums a ON a.id = f.album_id
-          WHERE f.available = 1)
+          WHERE f.available = 1 AND f.source != 'friend')
         WHERE score > 0
         ORDER BY score DESC, title COLLATE NOCASE, artistName COLLATE NOCASE, fileId
         LIMIT ?`,
@@ -118,7 +118,7 @@ export async function linkLibraryFileToJob(jobId: string, fileId: number) {
       `SELECT f.path, f.source, f.quality_json, a.title AS albumTitle
          FROM library_media_files f
          LEFT JOIN library_albums a ON a.id = f.album_id
-        WHERE f.id = ? AND f.available = 1`,
+        WHERE f.id = ? AND f.available = 1 AND f.source != 'friend'`,
     )
     .get(fileId);
   if (!file) throw new LinkLibraryFileError("Library file not found", 404);

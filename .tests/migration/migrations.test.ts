@@ -902,7 +902,11 @@ test("upgrading finishes album deletes that left an album behind for sharing son
   const kept = () => ({
     links: db.prepare("SELECT * FROM library_album_tracks WHERE album_id = 1").all(),
     track: db.prepare("SELECT * FROM library_tracks WHERE id = 1").get(),
-    file: db.prepare("SELECT * FROM library_media_files WHERE track_id = 1").all(),
+    file: db
+      .prepare(
+        "SELECT id, track_id, album_id, source, path, format, size, mtime_ms, duration_ms, quality_json, available, last_seen_scan_id, artist_tag, created_at, updated_at FROM library_media_files WHERE track_id = 1",
+      )
+      .all(),
   });
   const before = kept();
 

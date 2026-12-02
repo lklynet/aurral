@@ -72,6 +72,7 @@ const trackMonitoringInput = v.object({ monitored: v.optional(v.boolean()) });
 const queueQuery = v.object({ page: v.optional(v.string()), pageSize: v.optional(v.string()) });
 
 const trackQueueInput = v.object({
+  source: v.optional(v.string()),
   query: v.optional(v.string()),
   genre: v.optional(v.string()),
   status: v.optional(v.picklist(LIBRARY_STATUSES)),
@@ -172,6 +173,7 @@ export default new Hono<AppEnv>()
     const input = c.req.valid("json");
     const user = c.var.user;
     const { trackIds, hasMore } = getLibraryTrackQueueIds({
+      source: input.source ?? null,
       query: input.query,
       genre: input.genre,
       status: input.status ?? null,

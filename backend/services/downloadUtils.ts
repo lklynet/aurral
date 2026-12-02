@@ -18,6 +18,7 @@ const AURRAL_IDENTITY_PREFIX = `${AURRAL_IDENTITY_TAG}=`;
 
 export type DownloadTrackFields = {
   artistName?: string | null;
+  albumArtist?: string | null;
   trackName?: string | null;
   albumName?: string | null;
   artistMbid?: string | null;
@@ -390,7 +391,7 @@ export async function writeAudioMetadata(filePath: string, fields: DownloadTrack
   const albumArtists = Array.isArray(album?.artists) ? album.artists : [];
   const mainArtist =
     albumArtists.find((entry) => entry.id === album?.artistId) || albumArtists[0] || null;
-  const albumArtist = mainArtist?.name || metadata.artistName;
+  const albumArtist = mainArtist?.name || metadata.albumArtist || metadata.artistName;
   const albumArtistMbid = mainArtist?.id || metadata.artistMbid;
   return writeAudioTags(
     filePath,
