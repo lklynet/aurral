@@ -957,10 +957,7 @@ export async function disableConnect(
         `/v1/connect/servers/${encodeURIComponent(instanceId)}`,
         authorized(link, "DELETE"),
       ).catch(() => null);
-      if (
-        options.requireHubConfirm &&
-        (!response || (!response.ok && response.status !== 404 && response.status !== 401))
-      ) {
+      if (options.requireHubConfirm && (!response || !response.ok)) {
         throw new ConnectServiceError(
           502,
           "hub_unreachable",

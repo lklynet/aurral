@@ -275,7 +275,9 @@ function SavedUnreachableScreen({
       const match = result.data.servers.find(
         (entry) =>
           entry.isOwner &&
-          (entry.instanceId === activeServer?.instanceId || entry.connectUrl === address),
+          (activeServer?.instanceId
+            ? entry.instanceId === activeServer.instanceId
+            : entry.connectUrl === address),
       );
       if (match) setOwned({ session, server: match });
     });

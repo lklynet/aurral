@@ -169,14 +169,21 @@ function SetupConnect({
   });
 
   const loadingAccount = accountQuery.isPending;
+  const accountUnavailable = !loadingAccount && !accountQuery.data?.account;
   const entitlement = accountQuery.data?.account?.entitlement ?? null;
   const serverCount = accountQuery.data?.account?.serverCount ?? 0;
   const alreadySubscribed = entitlement?.active === true;
   const trialAvailable = entitlement ? entitlement.trialAvailable : true;
   const normalizedSlug = normalizeSlugInput(effectiveSlug);
   const slugValid = CONNECT_SLUG_PATTERN.test(normalizedSlug);
-  const canSubmit = !loadingAccount && name.trim().length > 0 && slugValid && !enable.isPending;
-  const mustSubscribe = !loadingAccount && !alreadySubscribed && !trialAvailable;
+  const canSubmit =
+    !loadingAccount &&
+    !accountUnavailable &&
+    name.trim().length > 0 &&
+    slugValid &&
+    !enable.isPending;
+  const mustSubscribe =
+    !loadingAccount && !accountUnavailable && !alreadySubscribed && !trialAvailable;
   const showFields = customizing || Boolean(slugError) || !slugValid;
 
   useEffect(() => {
@@ -184,8 +191,12 @@ function SetupConnect({
     const onFocus = () => {
       void refetchAccount();
     };
+    const deadline = window.setTimeout(() => setAwaitingCheckout(false), 5 * 60_000);
     window.addEventListener("focus", onFocus);
-    return () => window.removeEventListener("focus", onFocus);
+    return () => {
+      window.clearTimeout(deadline);
+      window.removeEventListener("focus", onFocus);
+    };
   }, [awaitingCheckout, refetchAccount]);
 
   useEffect(() => {
@@ -295,6 +306,14 @@ function SetupConnect({
             </button>
           </SettingsRow>
         )}
+        {accountUnavailable ? (
+          <SettingsNote tone="error">
+            Couldn&apos;t reach aurral.org to check your account.{" "}
+            <button type="button" className="settings-link" onClick={() => void refetchAccount()}>
+              Try again
+            </button>
+          </SettingsNote>
+        ) : null}
         {formError ? (
           <SettingsNote tone="error">
             {formError}{" "}
@@ -335,7 +354,21 @@ function SetupConnect({
                     : "Start 14-day free trial"}
             </button>
           )}
-          <span className="settings-group__note">{ctaNote}</span>
+          <span className="settings-group__note">
+            {ctaNote}
+            {awaitingCheckout ? (
+              <>
+                {" "}
+                <button
+                  type="button"
+                  className="settings-link"
+                  onClick={() => setAwaitingCheckout(false)}
+                >
+                  Cancel
+                </button>
+              </>
+            ) : null}
+          </span>
         </SettingsActions>
       </form>
     </SettingsGroup>

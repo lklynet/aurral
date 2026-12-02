@@ -66,16 +66,15 @@ export function removeLocalServerData(
     .map(canonicalPath);
 
   for (const entry of fs.readdirSync(resolvedData)) {
-    const isFile = isServerStateFile(entry);
-    const isDir = isServerStateDir(entry);
-    if (!isFile && !isDir) continue;
     const rawPath = path.join(resolvedData, entry);
+    const entryIsDir = fs.lstatSync(rawPath).isDirectory();
+    if (entryIsDir ? !isServerStateDir(entry) : !isServerStateFile(entry)) continue;
     const entryPath = canonicalPath(rawPath);
-    const isProtected = isDir
+    const isProtected = entryIsDir
       ? protectedPaths.some((protectedPath) => overlaps(entryPath, protectedPath))
       : protectedPaths.some((protectedPath) => isSameOrWithin(protectedPath, entryPath));
     if (isProtected) continue;
-    fs.rmSync(rawPath, { recursive: true, force: true });
+    fs.rmSync(rawPath, { recursive: entryIsDir, force: true });
   }
 
   if (fs.readdirSync(resolvedData).length === 0) {

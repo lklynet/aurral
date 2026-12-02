@@ -96,9 +96,13 @@ test("removeLocalServerData removes only server state inside userData/server and
   assert.equal(fs.existsSync(path.join(customInsideState, "other.flac")), true);
 
   fs.mkdirSync(logsDir, { recursive: true });
+  const deceptiveDir = path.join(serverDir, "aurral.db.music");
+  fs.mkdirSync(deceptiveDir, { recursive: true });
   fs.writeFileSync(path.join(serverDir, "aurral.db"), "db");
   fs.writeFileSync(path.join(logsDir, "nested.flac"), "audio");
+  fs.writeFileSync(path.join(deceptiveDir, "album.flac"), "audio");
   removeLocalServerData(userData, serverDir, [serverDir]);
   assert.equal(fs.existsSync(path.join(serverDir, "aurral.db")), false);
   assert.equal(fs.existsSync(path.join(logsDir, "nested.flac")), true);
+  assert.equal(fs.existsSync(path.join(deceptiveDir, "album.flac")), true);
 });
