@@ -43,7 +43,7 @@ export default new Hono<AppEnv>()
   .basePath("/hub-link")
   .use(requireAuth, requireUserAccount)
   .get("/", async (c) => c.json(await hubLinkStatus(c.var.user.id)))
-  .post("/", async (c) => {
+  .post("/", requireRecentAuth(), async (c) => {
     try {
       return c.json(await startHubLink(c.var.user));
     } catch (error) {

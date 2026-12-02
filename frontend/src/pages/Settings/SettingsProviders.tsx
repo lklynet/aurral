@@ -36,6 +36,10 @@ export function ServerSettingsProvider({
   );
 }
 
+export function useOptionalServerSettings() {
+  return useContext(ServerSettingsContext);
+}
+
 export function useServerSettings() {
   const value = useContext(ServerSettingsContext);
   if (!value) throw new Error("useServerSettings must be used inside ServerSettingsProvider");

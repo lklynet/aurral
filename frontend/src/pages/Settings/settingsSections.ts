@@ -73,6 +73,7 @@ export type SettingsSearchContext = {
   canManageServer: boolean;
   desktop: boolean;
   signInMethods: boolean;
+  googleOAuth: boolean;
   sidebarArt: boolean;
 };
 
@@ -135,7 +136,11 @@ const SETTINGS_SEARCH: Record<SettingsSectionId, Record<string, SettingsSearchEn
     "Sign-in": "SSO OIDC single sign-on login form",
     "Local network auto-login": "LAN bypass authentication",
     "aurral.org accounts": "link publish community playlists friends Aurral Connect turn off",
-    Google: { item: "google", keywords: "OAuth sign in client ID secret redirect" },
+    Google: {
+      item: "google",
+      keywords: "OAuth sign in client ID secret redirect",
+      when: "googleOAuth",
+    },
     "Default permissions": { item: "defaults", keywords: "new users permissions SSO register" },
   },
   library: {

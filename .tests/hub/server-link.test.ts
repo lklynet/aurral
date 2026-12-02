@@ -869,3 +869,24 @@ test("an Aurral-only user cannot unlink, disable sign-in, or turn off aurral.org
   link.forgetHubLink(cloudAdmin.id);
   userOps.deleteUser(cloudAdmin.id);
 });
+
+test("POST /api/hub-link requires recent authentication before starting a sign-in link", async () => {
+  const { createSession } = await import("../../backend/config/session-helpers.ts");
+  const stale = createSession(lee.id, null, null, { reauthenticated: false });
+  const fresh = createSession(lee.id, null, null, { reauthenticated: true });
+  const authed = signedInAs(userOps.getUserById(lee.id) || undefined).route("/", api);
+
+  const staleRes = await authed.request("/hub-link", {
+    method: "POST",
+    headers: { authorization: `Bearer ${stale.token}` },
+  });
+  assert.equal(staleRes.status, 401);
+  assert.equal(((await staleRes.json()) as { error?: string }).error, "reauth_required");
+
+  const freshRes = await authed.request("/hub-link", {
+    method: "POST",
+    headers: { authorization: `Bearer ${fresh.token}` },
+  });
+  assert.equal(freshRes.status, 200);
+  assert.equal(((await freshRes.json()) as { state?: string }).state, "pending");
+});

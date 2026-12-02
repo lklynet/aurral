@@ -46,8 +46,18 @@ function useHubLinkStatus() {
     void queryClient.invalidateQueries({ queryKey: queryKeys.friends(user?.id) });
   };
   const start = useMutation({
-    mutationFn: () => parseResponse(hubLinkClient.$post()),
-    onSuccess: settle,
+    mutationFn: async () => {
+      try {
+        return await parseResponse(hubLinkClient.$post());
+      } catch (err) {
+        if (!isReauthRequiredError(err)) throw err;
+        if (!(await promptReauth())) return null;
+        return parseResponse(hubLinkClient.$post());
+      }
+    },
+    onSuccess: (next) => {
+      if (next) settle(next);
+    },
     onError: (error) => {
       const apiErr = readApiError(error);
       showError(apiErr.message || apiErr.error || "Couldn't reach aurral.org.");
