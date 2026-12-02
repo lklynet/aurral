@@ -6,7 +6,7 @@
     <title>Aurral: self-hosted music server, discovery, and player</title>
     <meta
       name="description"
-      content="Find music you'll actually like, download it automatically, and play it anywhere. One container, zero API keys, and you own every file."
+      content="Find music you'll actually like, download it automatically, and play it anywhere. Desktop app or one Docker container, zero API keys, and you own every file."
     />
     <meta name="theme-color" content="#000000" />
     <link rel="canonical" href="https://aurral.org/" />
@@ -18,7 +18,7 @@
     <meta property="og:title" content="Aurral: self-hosted music server, discovery, and player" />
     <meta
       property="og:description"
-      content="Find music you'll actually like, download it automatically, and play it anywhere. One container, zero API keys, and you own every file."
+      content="Find music you'll actually like, download it automatically, and play it anywhere. Desktop app or one Docker container, zero API keys, and you own every file."
     />
     <meta property="og:image" content="https://aurral.org/screenshots/discover.webp" />
     <meta property="og:image:alt" content="The Aurral Discover page" />
@@ -56,13 +56,13 @@
             "name": "Aurral",
             "applicationCategory": "MultimediaApplication",
             "applicationSubCategory": "Self-hosted music server",
-            "operatingSystem": "Linux, macOS, Windows (Docker)",
+            "operatingSystem": "macOS, Windows, Linux (Desktop app and Docker)",
             "softwareVersion": "3.2.0",
             "license": "https://github.com/lklynet/aurral/blob/main/LICENSE",
             "url": "https://aurral.org/",
             "downloadUrl": "https://github.com/lklynet/aurral/releases",
             "screenshot": "https://aurral.org/screenshots/discover.webp",
-            "description": "Self-hosted music app for discovery, automated downloads, library management, playlists, and playback in one Docker container.",
+            "description": "Self-hosted music app for discovery, automated downloads, library management, playlists, and playback as a desktop app or in one Docker container.",
             "publisher": { "@id": "https://aurral.org/#organization" },
             "offers": {
               "@type": "Offer",
@@ -762,6 +762,46 @@
         transition: color 150ms ease;
       }
 
+      /* Suite */
+
+      .suite-rows {
+        border-top: 1px solid var(--border);
+      }
+
+      .suite-row {
+        align-items: center;
+        border-bottom: 1px solid var(--border);
+        display: grid;
+        gap: 10px 24px;
+        padding: 18px 0;
+      }
+
+      .suite-row .lockup {
+        display: block;
+        flex: none;
+        height: 24px;
+        width: auto;
+      }
+
+      .suite-row p {
+        color: var(--text-muted);
+        font-size: 15px;
+        line-height: 1.5;
+        text-wrap: pretty;
+      }
+
+      .suite-row .status {
+        color: var(--text-subtle);
+        font-size: 15px;
+        white-space: nowrap;
+      }
+
+      @media (min-width: 720px) {
+        .suite-row {
+          grid-template-columns: 220px minmax(0, 1fr) auto;
+        }
+      }
+
       /* Install */
 
       .install .wrap {
@@ -936,6 +976,10 @@
         gap: 8px;
       }
 
+      .footer li.dim {
+        color: var(--text-subtle);
+      }
+
       .footer a {
         transition: color 150ms ease;
       }
@@ -975,7 +1019,7 @@
         }
 
         .footer .wrap {
-          grid-template-columns: 2fr repeat(2, minmax(0, 1fr));
+          grid-template-columns: 1.8fr repeat(3, minmax(0, 1fr));
         }
 
         .footer .about {
@@ -1111,8 +1155,10 @@
         </a>
         <nav aria-label="Primary">
           <ul>
+            <li><a href="/desktop">Desktop</a></li>
+            <li><a href="/connect">Connect</a></li>
             <li><a href="https://docs.aurral.org/">Docs</a></li>
-            <li><a href="https://docs.aurral.org/faq/">FAQ</a></li>
+            <li class="hide-narrow"><a href="https://docs.aurral.org/faq/">FAQ</a></li>
             <li>
               <a href="https://github.com/lklynet/aurral"
                 >GitHub <span data-stat="stars">2.6K</span><span class="sr"> stars</span></a
@@ -1126,18 +1172,24 @@
 
     <main id="main">
       <section class="wrap hero" aria-labelledby="hero-title">
-        <h1 id="hero-title">Self-hosted music<br />that doesn't feel<br />like a chore.</h1>
+        <h1 id="hero-title">Own your music.<br />Skip the busywork.</h1>
         <p class="lede">
-          Find music you'll actually like, download it automatically, and play it anywhere. One
-          container, zero API keys, and you own every file.
+          Discover, download, and listen anywhere. Desktop app or Docker container.
         </p>
         <div class="actions">
           <a class="button primary" href="https://docs.aurral.org/getting-started/docker/"
-            >Get started</a
+            >Run with Docker</a
           >
-          <a class="button" href="https://github.com/lklynet/aurral">View on GitHub</a>
+          <a class="button" href="/desktop">Download Desktop</a>
         </div>
-        <p class="meta">Free and MIT licensed · <span data-stat="version">v3.2.0</span></p>
+        <p class="meta">
+          Free and MIT licensed · <span data-stat="version">v3.2.0</span> · Also on mobile:
+          <a
+            href="https://github.com/dylfrancis/aurral-pocket"
+            style="text-decoration: underline; text-underline-offset: 3px"
+            >Aurral Pocket</a
+          >
+        </p>
       </section>
 
       <div class="wrap">
@@ -1377,11 +1429,12 @@
               </a>
             </li>
             <li>
-              <a href="https://docs.aurral.org/using/connect/">
+              <a href="https://docs.aurral.org/using/friends/#friend-libraries">
                 <svg class="icon" aria-hidden="true"><use href="#i-globe" /></svg>
-                <h3>Aurral Connect</h3>
+                <h3>Friend libraries</h3>
                 <p>
-                  Your server at its own address, from anywhere. No router setup. Optional, paid.
+                  Share your Library read-only with mutual friends to browse, stream, and copy
+                  tracks.
                 </p>
               </a>
             </li>
@@ -1431,7 +1484,7 @@
               <a href="https://docs.aurral.org/admin/users/">
                 <svg class="icon" aria-hidden="true"><use href="#i-users" /></svg>
                 <h3>Multi-user</h3>
-                <p>Profiles, permissions, SSO, and native OIDC.</p>
+                <p>Profiles, permissions, optional aurral.org sign-in, SSO, and native OIDC.</p>
               </a>
             </li>
             <li>
@@ -1451,7 +1504,7 @@
             <h2 id="stack-title">Every integration is optional.</h2>
             <p class="body">
               Already running Navidrome, Plex, or Jellyfin? Aurral plays nice with all of them.
-              Running none? One container is enough.
+              Running none? Aurral works on its own.
             </p>
           </div>
           <div class="groups">
@@ -1540,27 +1593,113 @@
         </div>
       </section>
 
+      <section class="chapter suite" aria-labelledby="suite-title">
+        <div class="wrap">
+          <div class="lead">
+            <h2 id="suite-title">One Library, everywhere you listen.</h2>
+            <p class="body">
+              Every app talks to the same server. The software is free, and Connect is the one paid
+              add-on.
+            </p>
+          </div>
+          <div class="suite-rows">
+            <div class="suite-row">
+              <a href="/desktop" aria-label="Aurral Desktop">
+                <img
+                  class="lockup"
+                  src="suite/aurral-desktop-on-dark.svg"
+                  width="2963"
+                  height="390"
+                  loading="lazy"
+                  alt="Aurral Desktop"
+                />
+              </a>
+              <p>
+                Aurral as an app on macOS, Windows, and Linux. Run the whole server on your
+                computer, or connect to one you already have.
+              </p>
+              <a class="link" href="/desktop"
+                >Nightly <svg class="icon" aria-hidden="true"><use href="#i-arrow" /></svg
+              ></a>
+            </div>
+            <div class="suite-row">
+              <a href="/connect" aria-label="Aurral Connect">
+                <img
+                  class="lockup"
+                  src="suite/aurral-connect-on-dark.svg"
+                  width="2993"
+                  height="390"
+                  loading="lazy"
+                  alt="Aurral Connect"
+                />
+              </a>
+              <p>
+                Reach your server from anywhere with no port forwarding. $5/month or $50/year after
+                14 days free.
+              </p>
+              <a class="link" href="/connect"
+                >Learn more <svg class="icon" aria-hidden="true"><use href="#i-arrow" /></svg
+              ></a>
+            </div>
+            <div class="suite-row">
+              <a href="https://github.com/dylfrancis/aurral-pocket" aria-label="Aurral Pocket">
+                <img
+                  class="lockup"
+                  src="suite/aurral-pocket-on-dark.svg"
+                  width="2720"
+                  height="390"
+                  loading="lazy"
+                  alt="Aurral Pocket"
+                />
+              </a>
+              <p>
+                The mobile app for iOS and Android. Discover music, manage your Library, and listen
+                online or offline.
+              </p>
+              <a class="link" href="https://github.com/dylfrancis/aurral-pocket"
+                >GitHub <svg class="icon" aria-hidden="true"><use href="#i-arrow" /></svg
+              ></a>
+            </div>
+            <div class="suite-row">
+              <a href="https://github.com/lklynet/aurralbrainz" aria-label="AurralBrainz">
+                <img
+                  class="lockup"
+                  src="suite/aurralbrainz-on-dark.svg"
+                  width="2553"
+                  height="390"
+                  loading="lazy"
+                  alt="AurralBrainz"
+                />
+              </a>
+              <p>The open metadata server behind every Aurral install, at data.aurral.org.</p>
+              <a class="link" href="https://github.com/lklynet/aurralbrainz"
+                >GitHub <svg class="icon" aria-hidden="true"><use href="#i-arrow" /></svg
+              ></a>
+            </div>
+          </div>
+        </div>
+      </section>
+
       <section class="chapter install" aria-labelledby="install-title">
         <div class="wrap">
           <div class="copy">
             <h2 id="install-title">Up in 60 seconds.</h2>
             <p class="body">
-              One container, with a built-in fallback downloader ready out of the box and lossless
-              clients whenever you connect them. Run <code>docker compose up -d</code>, open
-              <code>http://localhost:3001</code> on the Docker host, and stop babysitting a
-              five&#8209;app music stack.
+              Run <code>docker compose up -d</code> and open <code>http://localhost:3001</code> on
+              the Docker host, or skip Docker and run the whole server inside
+              <a href="/desktop" style="text-decoration: underline; text-underline-offset: 3px"
+                >Aurral Desktop</a
+              >.
             </p>
             <div class="links">
               <a class="link" href="https://docs.aurral.org/getting-started/docker/"
                 >Setup guide <svg class="icon" aria-hidden="true"><use href="#i-arrow" /></svg
               ></a>
-              <a class="link" href="https://docs.aurral.org/getting-started/storage/"
-                >Filesystem and mounts
-                <svg class="icon" aria-hidden="true"><use href="#i-arrow" /></svg
+              <a class="link" href="/desktop"
+                >Aurral Desktop <svg class="icon" aria-hidden="true"><use href="#i-arrow" /></svg
               ></a>
               <a class="link" href="https://docs.aurral.org/faq/"
-                >Aurral self-hosted music FAQ
-                <svg class="icon" aria-hidden="true"><use href="#i-arrow" /></svg
+                >FAQ <svg class="icon" aria-hidden="true"><use href="#i-arrow" /></svg
               ></a>
             </div>
           </div>
@@ -1593,8 +1732,11 @@
           <img src="favicon.svg" alt="" width="65" height="48" />
           <h2 id="closing-title">Free and open source.</h2>
           <p class="lede">
-            MIT licensed and funded by the people who run it. Aurral Connect is an optional paid
-            add-on.
+            MIT licensed and funded by the people who run it.
+            <a href="/connect" style="text-decoration: underline; text-underline-offset: 3px"
+              >Aurral Connect</a
+            >
+            is an optional paid add-on.
           </p>
           <div class="actions">
             <a class="button primary" href="https://docs.aurral.org/getting-started/docker/"
@@ -1617,15 +1759,24 @@
           </a>
           <p>Own your music. Skip the busywork.</p>
         </div>
+        <nav aria-labelledby="footer-suite">
+          <p class="footer-heading" id="footer-suite">Suite</p>
+          <ul>
+            <li><a href="/desktop">Aurral Desktop</a></li>
+            <li><a href="/connect">Aurral Connect</a></li>
+            <li><a href="https://github.com/dylfrancis/aurral-pocket">Aurral Pocket</a></li>
+            <li><a href="https://github.com/lklynet/aurralbrainz">AurralBrainz</a></li>
+          </ul>
+        </nav>
         <nav aria-labelledby="footer-docs">
           <p class="footer-heading" id="footer-docs">Docs</p>
           <ul>
-            <li><a href="https://docs.aurral.org/">Aurral documentation</a></li>
+            <li><a href="https://docs.aurral.org/">Documentation</a></li>
             <li>
-              <a href="https://docs.aurral.org/getting-started/docker/">Docker install guide</a>
+              <a href="https://docs.aurral.org/getting-started/docker/">Docker install</a>
             </li>
             <li><a href="https://docs.aurral.org/integrations/slskd/">Integrations</a></li>
-            <li><a href="https://docs.aurral.org/using/connect/">Aurral Connect</a></li>
+            <li><a href="https://docs.aurral.org/admin/plugins/">Plugins</a></li>
             <li><a href="https://docs.aurral.org/api/overview/">API</a></li>
             <li><a href="https://docs.aurral.org/faq/">FAQ</a></li>
           </ul>

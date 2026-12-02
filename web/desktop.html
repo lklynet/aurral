@@ -1,0 +1,339 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="theme-color" content="#000000" />
+    <title>Aurral Desktop · Aurral</title>
+    <meta
+      name="description"
+      content="Aurral as a native app for macOS, Windows, and Linux. Run a full Aurral server on your computer with no Docker, or connect to one you already have."
+    />
+    <link rel="canonical" href="https://aurral.org/desktop" />
+    <link rel="icon" type="image/svg+xml" href="favicon.svg" />
+    <link rel="stylesheet" href="product.css" />
+    <meta property="og:type" content="website" />
+    <meta property="og:url" content="https://aurral.org/desktop" />
+    <meta property="og:site_name" content="Aurral" />
+    <meta property="og:title" content="Aurral Desktop" />
+    <meta
+      property="og:description"
+      content="Run a full Aurral server on macOS, Windows, or Linux with no Docker, or connect to a server you already run."
+    />
+    <meta property="og:image" content="https://aurral.org/screenshots/discover.webp" />
+    <meta name="twitter:card" content="summary_large_image" />
+  </head>
+  <body>
+    <a class="skip" href="#main">Skip to content</a>
+
+    <svg width="0" height="0" style="position: absolute" aria-hidden="true">
+      <defs>
+        <symbol id="i-arrow" viewBox="0 0 24 24">
+          <path d="M5 12h14m-6-6 6 6-6 6" />
+        </symbol>
+      </defs>
+    </svg>
+
+    <header class="nav">
+      <div class="wrap">
+        <a class="brand" href="/" aria-label="Aurral home">
+          <img src="favicon.svg" alt="" width="27" height="20" />
+          Aurral
+        </a>
+        <nav aria-label="Primary">
+          <ul>
+            <li><a href="/desktop" aria-current="page">Desktop</a></li>
+            <li><a href="/connect">Connect</a></li>
+            <li><a href="https://docs.aurral.org/">Docs</a></li>
+            <li class="hide-narrow"><a href="https://docs.aurral.org/faq/">FAQ</a></li>
+            <li><a href="https://github.com/lklynet/aurral">GitHub</a></li>
+            <li class="hide-narrow"><a href="https://discord.gg/cpPYfgVURJ">Discord</a></li>
+          </ul>
+        </nav>
+      </div>
+    </header>
+
+    <main id="main">
+      <section class="narrow hero" aria-label="Aurral Desktop">
+        <h1 class="lockup-title">
+          <img
+            src="suite/aurral-desktop-on-dark.svg"
+            width="2963"
+            height="390"
+            alt="Aurral Desktop"
+          />
+        </h1>
+        <p class="lede">
+          Run a full Aurral server on macOS, Windows, or Linux, or connect to one you already have.
+        </p>
+        <div class="actions">
+          <a
+            class="button primary"
+            href="https://github.com/lklynet/aurral/releases/tag/nightly"
+            data-primary-download
+            >Download nightly</a
+          >
+          <a class="button" href="https://docs.aurral.org/using/desktop/">Desktop docs</a>
+        </div>
+        <p class="meta" data-nightly-meta>
+          Nightly builds are live now. Stable builds join the next release.
+        </p>
+      </section>
+
+      <section class="narrow" aria-labelledby="channel-title">
+        <div class="channel">
+          <div class="channel-head">
+            <h3 id="channel-title">Nightly channel</h3>
+            <p>Desktop builds ship on nightly first. Expect rough edges while stable catches up.</p>
+          </div>
+          <ul class="platforms">
+            <li>
+              <a
+                href="https://github.com/lklynet/aurral/releases/tag/nightly"
+                data-asset="mac-arm64.dmg"
+              >
+                <b>macOS</b>
+                <span class="arch">Apple silicon (.dmg)</span>
+                <span class="go"
+                  >Download <svg class="icon" aria-hidden="true"><use href="#i-arrow" /></svg
+                ></span>
+              </a>
+            </li>
+            <li>
+              <a
+                href="https://github.com/lklynet/aurral/releases/tag/nightly"
+                data-asset="win-x64.exe"
+              >
+                <b>Windows</b>
+                <span class="arch">x64 (.exe)</span>
+                <span class="go"
+                  >Download <svg class="icon" aria-hidden="true"><use href="#i-arrow" /></svg
+                ></span>
+              </a>
+            </li>
+            <li>
+              <div class="platform-row">
+                <b>Linux x64</b>
+                <span class="arch">AppImage or Debian package</span>
+                <span class="format-links">
+                  <a
+                    href="https://github.com/lklynet/aurral/releases/tag/nightly"
+                    data-asset="linux-x86_64.AppImage"
+                    >AppImage</a
+                  >
+                  <a
+                    href="https://github.com/lklynet/aurral/releases/tag/nightly"
+                    data-asset="linux-amd64.deb"
+                    >.deb</a
+                  >
+                </span>
+              </div>
+            </li>
+            <li>
+              <div class="platform-row">
+                <b>Linux arm64</b>
+                <span class="arch">AppImage or Debian package</span>
+                <span class="format-links">
+                  <a
+                    href="https://github.com/lklynet/aurral/releases/tag/nightly"
+                    data-asset="linux-arm64.AppImage"
+                    >AppImage</a
+                  >
+                  <a
+                    href="https://github.com/lklynet/aurral/releases/tag/nightly"
+                    data-asset="linux-arm64.deb"
+                    >.deb</a
+                  >
+                </span>
+              </div>
+            </li>
+          </ul>
+          <div class="links">
+            <a class="link" href="https://github.com/lklynet/aurral/releases/tag/nightly"
+              >All nightly files on GitHub
+              <svg class="icon" aria-hidden="true"><use href="#i-arrow" /></svg
+            ></a>
+            <a class="link" href="https://docs.aurral.org/getting-started/docker/"
+              >Run with Docker instead
+              <svg class="icon" aria-hidden="true"><use href="#i-arrow" /></svg
+            ></a>
+            <a class="link" href="https://discord.gg/cpPYfgVURJ"
+              >Follow along in Discord
+              <svg class="icon" aria-hidden="true"><use href="#i-arrow" /></svg
+            ></a>
+          </div>
+        </div>
+      </section>
+
+      <section class="narrow chapter" aria-labelledby="modes-title">
+        <div class="lead">
+          <h2 id="modes-title">Local server, or remote client.</h2>
+        </div>
+        <dl class="facts">
+          <div>
+            <dt>Sign in with Aurral</dt>
+            <dd>
+              Fresh installs connect straight to your existing servers. No server yet? Desktop
+              starts one here, links your account, and asks for your music folder.
+            </dd>
+          </div>
+          <div>
+            <dt>Run on this computer</dt>
+            <dd>
+              Full server inside the app, with ffmpeg and yt-dlp bundled. Stays running in the menu
+              bar or tray when you close the window, with optional LAN sharing.
+            </dd>
+          </div>
+          <div>
+            <dt>Connect to any server</dt>
+            <dd>
+              With
+              <a href="/connect" style="text-decoration: underline; text-underline-offset: 3px"
+                >Aurral Connect</a
+              >, Desktop streams over your home network at home and switches to Connect away. Or use
+              offline, Tailscale, or any custom address.
+            </dd>
+          </div>
+          <div>
+            <dt>Updates and clean removal</dt>
+            <dd>
+              Switch between Stable and Nightly in Settings &gt; Desktop. Removing the local server
+              clears its database without touching your music folders.
+            </dd>
+          </div>
+        </dl>
+      </section>
+
+      <section class="narrow chapter tight" aria-labelledby="unsigned-title">
+        <div class="note">
+          <h3 id="unsigned-title">Unsigned builds</h3>
+          <p>
+            Desktop builds aren't signed by Apple or Microsoft yet, so your computer warns you the
+            first time. On macOS, open
+            <strong>System Settings &gt; Privacy &amp; Security</strong> and choose
+            <strong>Open Anyway</strong>. On Windows, choose <strong>More info</strong>, then
+            <strong>Run anyway</strong>.
+          </p>
+        </div>
+      </section>
+    </main>
+
+    <footer class="footer">
+      <div class="wrap">
+        <div class="about">
+          <a class="brand" href="/">
+            <img src="favicon.svg" alt="" width="27" height="20" />
+            Aurral
+          </a>
+          <p>Own your music. Skip the busywork.</p>
+        </div>
+        <nav aria-labelledby="footer-suite">
+          <p class="footer-heading" id="footer-suite">Suite</p>
+          <ul>
+            <li><a href="/desktop">Aurral Desktop</a></li>
+            <li><a href="/connect">Aurral Connect</a></li>
+            <li><a href="https://github.com/dylfrancis/aurral-pocket">Aurral Pocket</a></li>
+            <li><a href="https://github.com/lklynet/aurralbrainz">AurralBrainz</a></li>
+          </ul>
+        </nav>
+        <nav aria-labelledby="footer-docs">
+          <p class="footer-heading" id="footer-docs">Docs</p>
+          <ul>
+            <li><a href="https://docs.aurral.org/">Documentation</a></li>
+            <li><a href="https://docs.aurral.org/getting-started/docker/">Docker install</a></li>
+            <li><a href="https://docs.aurral.org/integrations/slskd/">Integrations</a></li>
+            <li><a href="https://docs.aurral.org/admin/plugins/">Plugins</a></li>
+            <li><a href="https://docs.aurral.org/api/overview/">API</a></li>
+            <li><a href="https://docs.aurral.org/faq/">FAQ</a></li>
+          </ul>
+        </nav>
+        <nav aria-labelledby="footer-project">
+          <p class="footer-heading" id="footer-project">Project</p>
+          <ul>
+            <li><a href="https://github.com/lklynet/aurral">GitHub</a></li>
+            <li><a href="https://discord.gg/cpPYfgVURJ">Discord</a></li>
+            <li><a href="https://github.com/lklynet/aurral/releases">Releases</a></li>
+            <li><a href="https://github.com/lklynet/aurral/issues">Issues</a></li>
+            <li><a href="https://github.com/sponsors/lklynet/">Sponsor</a></li>
+            <li><a href="/about">About</a></li>
+            <li><a href="/privacy">Privacy</a></li>
+            <li><a href="/terms">Terms</a></li>
+          </ul>
+        </nav>
+        <p class="meta">
+          Powered by open music data from
+          <a href="https://metabrainz.org/">MetaBrainz</a>.
+        </p>
+      </div>
+    </footer>
+
+    <script type="module">
+      const RELEASE_URL = "https://github.com/lklynet/aurral/releases/tag/nightly";
+      const API_URL = "https://api.github.com/repos/lklynet/aurral/releases/tags/nightly";
+      const CACHE_KEY = "aurral:desktop-nightly:v1";
+      const CACHE_TTL_MS = 10 * 60 * 1000;
+
+      const primary = document.querySelector("[data-primary-download]");
+      const meta = document.querySelector("[data-nightly-meta]");
+      const platform = (
+        navigator.userAgentData?.platform ||
+        navigator.platform ||
+        navigator.userAgent ||
+        ""
+      ).toLowerCase();
+
+      if (primary) {
+        if (platform.includes("mac")) {
+          primary.textContent = "Download for macOS";
+          primary.dataset.asset = "mac-arm64.dmg";
+        } else if (platform.includes("win")) {
+          primary.textContent = "Download for Windows";
+          primary.dataset.asset = "win-x64.exe";
+        } else if (platform.includes("linux") && !platform.includes("android")) {
+          primary.textContent = "Download for Linux";
+          primary.dataset.asset = "linux-x86_64.AppImage";
+        }
+      }
+
+      const formatAge = (iso) => {
+        const mins = Math.max(1, Math.round((Date.now() - Date.parse(iso)) / 60000));
+        const rtf = new Intl.RelativeTimeFormat("en", { numeric: "auto" });
+        if (mins < 60) return rtf.format(-mins, "minute");
+        const hrs = Math.round(mins / 60);
+        if (hrs < 48) return rtf.format(-hrs, "hour");
+        return rtf.format(-Math.round(hrs / 24), "day");
+      };
+
+      const loadRelease = async () => {
+        try {
+          const cached = JSON.parse(sessionStorage.getItem(CACHE_KEY) || "null");
+          if (cached && Date.now() - cached.at < CACHE_TTL_MS) return cached.data;
+        } catch {}
+        const res = await fetch(API_URL, { headers: { Accept: "application/vnd.github+json" } });
+        if (!res.ok) return null;
+        const data = await res.json();
+        try {
+          sessionStorage.setItem(CACHE_KEY, JSON.stringify({ at: Date.now(), data }));
+        } catch {}
+        return data;
+      };
+
+      loadRelease()
+        .then((release) => {
+          if (!release) return;
+          const assets = Array.isArray(release.assets) ? release.assets : [];
+          for (const link of document.querySelectorAll("a[data-asset]")) {
+            const suffix = link.dataset.asset;
+            const match = assets.find(
+              (a) => typeof a.name === "string" && a.name.endsWith(`-${suffix}`),
+            );
+            link.href = match?.browser_download_url || RELEASE_URL;
+          }
+          if (meta && release.published_at) {
+            meta.textContent = `Nightly build updated ${formatAge(release.published_at)}. Stable builds join the next release.`;
+          }
+        })
+        .catch(() => {});
+    </script>
+  </body>
+</html>
