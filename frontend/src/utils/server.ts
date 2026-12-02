@@ -153,6 +153,22 @@ export const forgetServer = (address: string) => {
   });
 };
 
+export const forgetServerByInstance = (instanceId: string, connectUrl: string) => {
+  const { active, servers } = readServers();
+  const matches = (server: SavedServer) =>
+    server.instanceId
+      ? server.instanceId === instanceId
+      : server.connectUrl === connectUrl || server.address === connectUrl;
+  const rest = servers.filter((server) => !matches(server));
+  const activeRemoved = servers.some((server) => server.address === active && matches(server));
+  writeServers({
+    active: activeRemoved
+      ? ((rest.find((server) => server.token) ?? rest[0])?.address ?? null)
+      : active,
+    servers: rest,
+  });
+};
+
 export const forgetActiveServer = () => {
   forgetServer(activeServer?.address ?? "");
   window.location.assign("/");

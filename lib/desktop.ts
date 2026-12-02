@@ -98,6 +98,7 @@ export type DesktopInvoke = {
   "server:state": () => LocalServerState;
   "server:start": () => LocalServerState;
   "server:stop": () => void;
+  "server:teardown": (options?: { preservePaths?: string[] }) => void;
   "server:reveal": (target: "data" | "log") => void;
   "server:probe": (address: string, timeoutMs?: number) => ServerProbe | null;
   "server:request": (request: LocalRequest) => LocalResponse | null;

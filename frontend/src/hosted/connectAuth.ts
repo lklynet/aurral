@@ -482,3 +482,24 @@ export async function approveConnectLink(
   if (!isRecord(body) || body.ok !== true) return { ok: false, reason: "failed" };
   return { ok: true };
 }
+
+export async function removeConnectServer(
+  clientToken: string,
+  instanceId: string,
+): Promise<{ ok: true } | { ok: false; reason: "unauthorized" | "failed" }> {
+  const response = await fetch(
+    `${HUB_ORIGIN}/v1/connect/servers/${encodeURIComponent(instanceId)}`,
+    {
+      method: "DELETE",
+      credentials: "omit",
+      headers: { Authorization: `Bearer ${clientToken}` },
+      signal: AbortSignal.timeout(15_000),
+    },
+  ).catch(() => null);
+  if (!response) return { ok: false, reason: "failed" };
+  if (response.status === 401) {
+    writeConnectSession(null);
+    return { ok: false, reason: "unauthorized" };
+  }
+  return response.ok ? { ok: true } : { ok: false, reason: "failed" };
+}

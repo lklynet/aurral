@@ -15724,6 +15724,23 @@ button.section-show-all {
   border-bottom: 1px solid var(--aurral-border);
 }
 
+.hosted-server-item {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  border-top: 1px solid var(--aurral-border);
+}
+
+.hosted-server-item:first-child {
+  border-top: 0;
+}
+
+.hosted-server-item > .hosted-server-row {
+  flex: 1;
+  min-width: 0;
+  border-top: 0;
+}
+
 .hosted-server-row {
   display: flex;
   width: 100%;

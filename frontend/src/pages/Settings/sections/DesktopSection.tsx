@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
+import { parseResponse } from "hono/client";
 import {
   DESKTOP_SERVER_ADDRESS,
   type AurralDesktop,
@@ -8,12 +9,18 @@ import {
   type LocalServerState,
 } from "../../../../../lib/desktop.ts";
 import { releaseChannel, versionLabel } from "../../../../../lib/release-version.ts";
+import { ConfirmModal } from "../../../components/ConfirmModal";
 import { DesktopUpdateButton } from "../../../components/DesktopUpdateButton";
 import PillToggle from "../../../components/PillToggle";
 import { Select } from "../../../components/Select";
 import { useAuth } from "../../../contexts/AuthContext";
+import { useToast } from "../../../contexts/ToastContext";
 import { useDesktopUpdate } from "../../../hooks/useDesktopUpdate.ts";
 import { connectStatusQueryOptions } from "../../../queryOptions.ts";
+import { connectClient } from "../../../utils/api/clients/connect.ts";
+import { libraryFilesClient } from "../../../utils/api/clients/libraryFiles.ts";
+import { settingsClient } from "../../../utils/api/clients/settings.ts";
+import { readApiError } from "../../../utils/api/errors.ts";
 import { desktop, onThisComputer, openThisComputer } from "../../../utils/desktop.ts";
 import { forgetActiveServer, forgetServer } from "../../../utils/server.ts";
 import { AddressRow } from "../components/AddressRow";
@@ -59,8 +66,36 @@ function ServerOnThisComputer({
   onSettings: (settings: DesktopSettings) => void;
 }) {
   const { data: connect } = useQuery(connectStatusQueryOptions);
+  const { showError } = useToast();
+  const [confirmRemove, setConfirmRemove] = useState(false);
+  const [removing, setRemoving] = useState(false);
   const { settings, info, server } = state;
   const networkAddress = server.status === "running" ? server.networkAddress : null;
+
+  const removeLocalServer = async () => {
+    setRemoving(true);
+    try {
+      const [serverSettings, readOnlyFolders, connectStatus] = await Promise.all([
+        parseResponse(settingsClient.$get()),
+        parseResponse(libraryFilesClient.files["read-only-folders"].$get()),
+        parseResponse(connectClient.$get()),
+      ]);
+      const preservePaths = [
+        ...(serverSettings.downloadFolderPath ? [serverSettings.downloadFolderPath] : []),
+        ...readOnlyFolders.folders.map((folder) => folder.path),
+      ];
+      if (connectStatus.enabled) {
+        await parseResponse(connectClient.disable.$post({ query: { requireHubConfirm: "1" } }));
+      }
+      await bridge.invoke("server:teardown", { preservePaths });
+      forgetActiveServer();
+    } catch (error) {
+      setRemoving(false);
+      setConfirmRemove(false);
+      const failure = readApiError(error);
+      showError(failure.message || failure.error || "Couldn't remove the local server. Try again.");
+    }
+  };
 
   return (
     <SettingsGroup title="Server on this computer">
@@ -99,6 +134,30 @@ function ServerOnThisComputer({
           Show
         </button>
       </SettingsRow>
+      <SettingsRow
+        label="Remove server on this computer"
+        help="Turns off Connect, stops the local server, and deletes its database. Your music files stay untouched."
+      >
+        <button
+          type="button"
+          className="btn btn-danger btn-sm"
+          disabled={removing}
+          onClick={() => setConfirmRemove(true)}
+        >
+          Remove
+        </button>
+      </SettingsRow>
+      <ConfirmModal
+        open={confirmRemove}
+        title="Remove server on this computer?"
+        body="This stops the local server, turns off Aurral Connect for it if enabled, and deletes its database and settings. Your music files stay untouched."
+        confirmLabel="Remove server"
+        busyLabel="Removing…"
+        tone="danger"
+        busy={removing}
+        onCancel={() => setConfirmRemove(false)}
+        onConfirm={() => void removeLocalServer()}
+      />
     </SettingsGroup>
   );
 }

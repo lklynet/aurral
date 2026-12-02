@@ -75,9 +75,24 @@ export default new Hono<AppEnv>()
       throw error;
     }
   })
-  .post("/disable", requireUserAccount, async (c) =>
-    c.json(
-      await disableConnect(c.var.user.id, { deferTransportChange: c.var.viaConnect === true }),
-      200,
-    ),
+  .post(
+    "/disable",
+    requireUserAccount,
+    validate("query", v.object({ requireHubConfirm: v.optional(v.literal("1")) })),
+    async (c) => {
+      try {
+        return c.json(
+          await disableConnect(c.var.user.id, {
+            deferTransportChange: c.var.viaConnect === true,
+            requireHubConfirm: c.req.valid("query").requireHubConfirm === "1",
+          }),
+          200,
+        );
+      } catch (error) {
+        if (error instanceof ConnectServiceError) {
+          return c.json({ error: error.code, message: error.message }, error.status);
+        }
+        throw error;
+      }
+    },
   );
