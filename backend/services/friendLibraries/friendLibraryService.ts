@@ -86,6 +86,8 @@ const peerManifestSchema = v.object({
       mbid: v.nullable(v.string()),
       title: v.string(),
       artistName: v.nullable(v.string()),
+      artistMbid: v.optional(v.nullable(v.string())),
+      artistMbids: v.optional(v.array(v.string())),
       artistTag: v.nullable(v.string()),
       discNumber: v.number(),
       trackNumber: v.number(),
@@ -757,6 +759,8 @@ async function runSyncConnectedFriendLibrary(
               mbid: track.mbid,
               title: track.title,
               artistName,
+              artistMbid: track.artistMbid ?? null,
+              artistMbids: track.artistMbids ?? null,
               monitored: false,
             });
         if (!localAlbumEntry.protected) {

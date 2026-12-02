@@ -9,6 +9,7 @@ import {
   jobStatusSchema,
 } from "../../../services/downloadJobs/downloadTracker.ts";
 import { activityCauseKey } from "../../../../lib/activity.ts";
+import { isVariousArtistsCredit } from "../../../../lib/artistCredit.ts";
 import { flowPlaylistConfig } from "../../../services/playlists/flowPlaylistConfig.ts";
 import { orderJobsByPlaylistTracks } from "../../../services/playlists/playlistTracks.ts";
 import { trackAdders } from "../../../services/playlists/playlistMembers.ts";
@@ -324,9 +325,13 @@ export default new Hono<AppEnv>()
       return c.json(
         accessibleJobs.map((job, index) => {
           const currentTags = job.finalPath ? libraryTags.get(job.finalPath) : undefined;
+          const publicJob = toPublicJob(job, profile, readOnlyRoots);
           return {
-            ...toPublicJob(job, profile, readOnlyRoots),
+            ...publicJob,
             ...currentTags,
+            ...(currentTags &&
+              currentTags.artistMbid === undefined &&
+              isVariousArtistsCredit(null, publicJob.artistMbid) && { artistMbid: null }),
             libraryOwned: libraryOwnership[index] === true || Boolean(currentTags),
             favoriteId: favoriteIds[index],
             ...(addedBy && { addedBy: addedBy.get(job.id) ?? null }),

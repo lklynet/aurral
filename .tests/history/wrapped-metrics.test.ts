@@ -130,3 +130,152 @@ test("the calendar counts each local day and albums count the songs heard from t
   assert.deepEqual(summary.calendar, [0, 2, 0, 1]);
   assert.equal(summary.topAlbums[0]?.songs, 2);
 });
+
+test("Various Artists plays are excluded from top artists and compilation tracks share one album entry", () => {
+  const albumMbid = "dddddddd-dddd-4ddd-8ddd-dddddddddddd";
+  const summary = calculateWrapped(
+    [
+      play({ artist: "Various Artists", title: "Track 1", playedAt: at("2026-02-01T12:00:00Z") }),
+      play({ artist: "Various Artists", title: "Track 2", playedAt: at("2026-02-02T12:00:00Z") }),
+      play({
+        artist: "Blue Swede",
+        albumArtist: "Various Artists",
+        album: "Awesome Mix",
+        albumMbid,
+        libraryAlbumId: 42,
+        title: "Hooked on a Feeling",
+        playedAt: at("2026-02-03T12:00:00Z"),
+      }),
+      play({
+        artist: "Redbone",
+        albumArtist: "Various Artists",
+        album: "Awesome Mix",
+        libraryAlbumId: 42,
+        albumKey: "album:awesome-mix",
+        title: "Come and Get Your Love",
+        playedAt: at("2026-02-04T12:00:00Z"),
+      }),
+      play({
+        artist: "David Bowie",
+        albumArtist: "Various Artists",
+        album: "Awesome Mix",
+        albumKey: "album:awesome-mix",
+        title: "Moonage Daydream",
+        playedAt: at("2026-02-05T12:00:00Z"),
+      }),
+      play({
+        artist: "Elvin Bishop",
+        albumArtist: "Various Artists",
+        album: "Awesome Mix",
+        title: "Fooled Around and Fell in Love",
+        playedAt: at("2026-02-06T12:00:00Z"),
+      }),
+    ],
+    wrappedPeriod(2026, "UTC", at("2026-03-01T00:00:00Z")),
+  );
+  assert.equal(summary.totalPlays, 6);
+  assert.equal(summary.uniqueArtists, 4);
+  assert.equal(summary.uniqueAlbums, 1);
+  assert.deepEqual(
+    summary.topArtists.map((artist) => artist.name),
+    ["Blue Swede", "David Bowie", "Elvin Bishop", "Redbone"],
+  );
+  assert.equal(summary.topAlbums[0]?.name, "Awesome Mix");
+  assert.equal(summary.topAlbums[0]?.artist, "Various Artists");
+  assert.equal(summary.topAlbums[0]?.songs, 4);
+  assert.equal(summary.months[1]?.topArtist?.name, "Blue Swede");
+
+  const viaKey = calculateWrapped(
+    [
+      play({
+        artist: "Blue Swede",
+        albumArtist: "Various Artists",
+        album: "Awesome Mix",
+        albumMbid,
+        albumKey: "album:awesome-mix",
+        title: "Hooked on a Feeling",
+        playedAt: at("2026-02-03T12:00:00Z"),
+      }),
+      play({
+        artist: "Redbone",
+        albumArtist: "Various Artists",
+        album: "Awesome Mix",
+        libraryAlbumId: 42,
+        albumKey: "album:awesome-mix",
+        title: "Come and Get Your Love",
+        playedAt: at("2026-02-04T12:00:00Z"),
+      }),
+      play({
+        artist: "David Bowie",
+        albumArtist: "Various Artists",
+        album: "Awesome Mix",
+        libraryAlbumId: 42,
+        title: "Moonage Daydream",
+        playedAt: at("2026-02-05T12:00:00Z"),
+      }),
+      play({
+        artist: "Elvin Bishop",
+        albumArtist: "Various Artists",
+        album: "Awesome Mix",
+        title: "Fooled Around and Fell in Love",
+        playedAt: at("2026-02-06T12:00:00Z"),
+      }),
+    ],
+    wrappedPeriod(2026, "UTC", at("2026-03-01T00:00:00Z")),
+  );
+  assert.equal(viaKey.uniqueAlbums, 1);
+  assert.equal(viaKey.topAlbums[0]?.songs, 4);
+
+  const untitledBridge = calculateWrapped(
+    [
+      play({
+        artist: "Blue Swede",
+        albumMbid,
+        albumKey: "album:awesome-mix",
+        title: "Bridge Track",
+        playedAt: at("2026-02-01T12:00:00Z"),
+      }),
+      play({
+        artist: "Redbone",
+        albumArtist: "Various Artists",
+        album: "Awesome Mix",
+        albumKey: "album:awesome-mix",
+        title: "Come and Get Your Love",
+        playedAt: at("2026-02-02T12:00:00Z"),
+      }),
+      play({
+        artist: "David Bowie",
+        albumArtist: "Various Artists",
+        album: "Awesome Mix",
+        albumMbid,
+        title: "Moonage Daydream",
+        playedAt: at("2026-02-03T12:00:00Z"),
+      }),
+    ],
+    wrappedPeriod(2026, "UTC", at("2026-03-01T00:00:00Z")),
+  );
+  assert.equal(untitledBridge.uniqueAlbums, 1);
+
+  const keyAndTitleOnly = calculateWrapped(
+    [
+      play({
+        artist: "Blue Swede",
+        albumArtist: "Various Artists",
+        album: "Awesome Mix",
+        albumKey: "album:awesome-mix",
+        title: "Hooked on a Feeling",
+        playedAt: at("2026-02-01T12:00:00Z"),
+      }),
+      play({
+        artist: "Redbone",
+        albumArtist: "Various Artists",
+        album: "Awesome Mix",
+        title: "Come and Get Your Love",
+        playedAt: at("2026-02-02T12:00:00Z"),
+      }),
+    ],
+    wrappedPeriod(2026, "UTC", at("2026-03-01T00:00:00Z")),
+  );
+  assert.equal(keyAndTitleOnly.uniqueAlbums, 1);
+  assert.equal(keyAndTitleOnly.topAlbums[0]?.songs, 2);
+});

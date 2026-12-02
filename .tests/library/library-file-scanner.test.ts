@@ -136,3 +136,72 @@ test("a release date tagged day or month first is stored year first", () => {
     "2022",
   );
 });
+
+test("buildMetadataRecord preserves ordered track artist MBIDs and drops Various Artists", async () => {
+  const { artistMbidsFromTag } = await import("../../lib/artistCredit.ts");
+  const firstId = "860b2707-1111-4111-8111-111111111111";
+  const secondId = "cacbe57b-2222-4222-8222-222222222222";
+  const ids = (mbArtistId: string[]) =>
+    buildMetadataRecord(
+      {
+        common: {
+          albumArtist: "Various Artists",
+          mbAlbumArtistId: [VARIOUS_ARTISTS_MBID],
+          artist: "Justice feat. Michael McDonald",
+          mbArtistId,
+        },
+      },
+      "/music/Various Artists/Comp/01 Song.flac",
+      "/music",
+    ).trackArtistMbids;
+
+  assert.deepEqual(ids([firstId.toUpperCase(), secondId, firstId]), [firstId, secondId]);
+  assert.deepEqual(ids([VARIOUS_ARTISTS_MBID, firstId]), [firstId]);
+  assert.deepEqual(artistMbidsFromTag(`${firstId.toUpperCase()};${secondId}`), [firstId, secondId]);
+  assert.deepEqual(artistMbidsFromTag(`${firstId}\0\uFEFF${secondId}`), [firstId, secondId]);
+  assert.deepEqual(artistMbidsFromTag(`${firstId}/${secondId}`), [firstId, secondId]);
+});
+
+test("schema migration backfills track artist MBIDs from existing metadata tags", async () => {
+  const { default: Database } = await import("better-sqlite3");
+  const { createAurral3Schema } = await import("../../backend/config/aurral-3-schema.ts");
+  const firstId = "860b2707-1111-4111-8111-111111111111";
+  const secondId = "cacbe57b-2222-4222-8222-222222222222";
+  const mem = new Database(":memory:");
+  try {
+    mem.exec("CREATE TABLE settings (key TEXT PRIMARY KEY, value TEXT)");
+    createAurral3Schema(mem);
+    mem.prepare("DELETE FROM settings WHERE key = 'migration:track-artist-mbids-v1'").run();
+    mem
+      .prepare(
+        `INSERT INTO library_tracks (identity_key, mbid, title, artist_name, metadata_json, created_at, updated_at)
+         VALUES ('recording:test', 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa', 'Song', 'Justice feat. Michael McDonald', ?, 1, 1)`,
+      )
+      .run(JSON.stringify({ tags: { mbArtistId: [firstId, secondId] } }));
+    mem
+      .prepare(
+        `INSERT INTO library_tracks (identity_key, title, artist_name, metadata_json, created_at, updated_at)
+         VALUES ('recording:legacy-num', 'Legacy Song', 'Artist', ?, 1, 1)`,
+      )
+      .run(JSON.stringify({ tags: { mbArtistId: 42 } }));
+
+    createAurral3Schema(mem);
+
+    const row = mem
+      .prepare<[], { artist_mbid: string | null; artist_mbids_json: string | null }>(
+        "SELECT artist_mbid, artist_mbids_json FROM library_tracks WHERE identity_key = 'recording:test'",
+      )
+      .get();
+    const legacyRow = mem
+      .prepare<[], { artist_mbid: string | null; artist_mbids_json: string | null }>(
+        "SELECT artist_mbid, artist_mbids_json FROM library_tracks WHERE identity_key = 'recording:legacy-num'",
+      )
+      .get();
+    assert.equal(row?.artist_mbid, firstId);
+    assert.equal(row?.artist_mbids_json, JSON.stringify([firstId, secondId]));
+    assert.equal(legacyRow?.artist_mbid, null);
+    assert.equal(legacyRow?.artist_mbids_json, null);
+  } finally {
+    mem.close();
+  }
+});

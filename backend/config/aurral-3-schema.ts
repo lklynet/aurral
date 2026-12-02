@@ -1,5 +1,6 @@
 import type Database from "better-sqlite3";
 import * as v from "valibot";
+import { artistMbidsFromTag } from "../../lib/artistCredit.ts";
 import { asAppError } from "../../lib/errors.ts";
 import type { SettingsRow } from "../db/rows.ts";
 import { JOB_TABLES_SQL } from "./job-queue-migration.ts";
@@ -439,6 +440,8 @@ export function createAurral3Schema(db: Database.Database) {
     mbid TEXT,
     title TEXT NOT NULL,
     artist_name TEXT,
+    artist_mbid TEXT,
+    artist_mbids_json TEXT,
     metadata_json TEXT,
     created_at INTEGER NOT NULL,
     updated_at INTEGER NOT NULL,
@@ -898,6 +901,50 @@ export function createAurral3Schema(db: Database.Database) {
     `);
     }
     db.exec(`DELETE FROM library_tracks WHERE id IN (${silentTracks})`);
+  }).immediate();
+
+  tryAddColumn("ALTER TABLE library_tracks ADD COLUMN artist_mbid TEXT");
+  tryAddColumn("ALTER TABLE library_tracks ADD COLUMN artist_mbids_json TEXT");
+
+  const trackArtistMbidsMigrationKey = "migration:track-artist-mbids-v1";
+  db.transaction(() => {
+    const claimed = db
+      .prepare("INSERT OR IGNORE INTO settings (key, value) VALUES (?, ?)")
+      .run(trackArtistMbidsMigrationKey, "1");
+    if (claimed.changes === 0) return;
+    const rows = db
+      .prepare<[], { id: number; raw_ids: unknown }>(`
+        SELECT id,
+          COALESCE(
+            json_extract(metadata_json, '$.tags.mbArtistId'),
+            json_extract(metadata_json, '$.tags.musicbrainz_artistid')
+          ) AS raw_ids
+        FROM library_tracks
+        WHERE artist_mbid IS NULL
+          AND metadata_json IS NOT NULL
+          AND json_valid(metadata_json)
+          AND COALESCE(
+            json_extract(metadata_json, '$.tags.mbArtistId'),
+            json_extract(metadata_json, '$.tags.musicbrainz_artistid')
+          ) IS NOT NULL
+      `)
+      .all();
+    const update = db.prepare<[string, string, number]>(
+      "UPDATE library_tracks SET artist_mbid = ?, artist_mbids_json = ? WHERE id = ?",
+    );
+    for (const row of rows) {
+      if (typeof row.raw_ids !== "string") continue;
+      let parsed: unknown = row.raw_ids;
+      if (row.raw_ids.startsWith("[")) {
+        try {
+          parsed = JSON.parse(row.raw_ids);
+        } catch {
+          parsed = row.raw_ids;
+        }
+      }
+      const mbids = artistMbidsFromTag(parsed);
+      if (mbids.length > 0) update.run(mbids[0]!, JSON.stringify(mbids), row.id);
+    }
   }).immediate();
 
   migrateStaticPlaylistsToLibrary(db);

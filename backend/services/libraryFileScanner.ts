@@ -44,6 +44,7 @@ import { logger, safeLogDiagnostic } from "./logger.ts";
 import { isPathWithin } from "./libraryFolders.ts";
 import { yearFirstReleaseDate } from "../../lib/releaseDate.ts";
 import {
+  artistMbidsFromTag,
   tagValues,
   trackArtistCreditFromTags,
   VARIOUS_ARTISTS_MBID,
@@ -151,7 +152,7 @@ const applyMetadataEnrichment = (
     date: trusted.releaseYear,
     trackNumber: trusted.trackNumber,
     discNumber: trusted.discNumber,
-    mbArtistId: trusted.artistMbid,
+    mbArtistId: isVariousArtistsCredit(null, trusted.artistMbid) ? null : trusted.artistMbid,
     mbAlbumArtistId: isVariousArtistsCredit(tagValues(common.albumArtist)[0])
       ? null
       : trusted.artistMbid,
@@ -231,6 +232,7 @@ function buildMetadataRecord(metadata: ScannedMetadata, filePath: string, rootPa
     trackKey,
     trackMbid,
     trackArtistName: trackArtistCreditFromTags(common.artist, common.artists),
+    trackArtistMbids: artistMbidsFromTag(common.mbArtistId),
     title,
     trackNumber,
     discNumber,
@@ -618,6 +620,7 @@ export async function scanMusicRoot({
             artistName:
               trackPerformerStmt.get(trackKey, filePath, filePath, record.trackArtistName || null)
                 ?.artist_tag ?? (trackCreditedStmt.get(trackKey) ? null : record.artistName),
+            artistMbids: record.trackArtistMbids.length ? record.trackArtistMbids : null,
             metadata: {
               ...readRawLibraryMetadata(listedTrack?.metadata_json),
               ...record.trackMetadata,

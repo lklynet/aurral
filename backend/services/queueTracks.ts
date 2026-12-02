@@ -1,3 +1,4 @@
+import { isVariousArtistsCredit } from "../../lib/artistCredit.ts";
 import { selectCanonicalFile } from "./canonicalFileSelector.ts";
 import { getLibraryForArtistReferences, getLibraryForTrackIds } from "./libraryQueryService.ts";
 import { buildPublicLibrary } from "./publicLibrary.ts";
@@ -6,6 +7,9 @@ export type QueueTrackRecord = {
   id: number;
   title: string | null;
   artistName: string | null;
+  trackArtistMbid?: string | null;
+  trackArtistMbids?: string[] | null;
+  trackLibraryArtistId?: number | null;
   mbid: string | null;
   albumId: number;
   albumTitle: string | null;
@@ -23,8 +27,18 @@ export type QueueTrackRecord = {
 
 export function buildQueueTrack(record: QueueTrackRecord) {
   const creditedToArtist =
-    !record.artistName ||
-    record.artistName.toLowerCase() === (record.ownerArtistName ?? "").toLowerCase();
+    !isVariousArtistsCredit(record.ownerArtistName, record.artistMbid) &&
+    (!record.artistName ||
+      record.artistName.toLowerCase() === (record.ownerArtistName ?? "").toLowerCase());
+  const trackArtistMbid = record.trackArtistMbid ?? null;
+  const artistMbid = trackArtistMbid || (creditedToArtist ? (record.artistMbid ?? null) : null);
+  const artistMbids = record.trackArtistMbids?.length ? record.trackArtistMbids : undefined;
+  const libraryArtistId = trackArtistMbid
+    ? (record.trackLibraryArtistId ??
+      (trackArtistMbid === record.artistMbid ? (record.artistId ?? null) : null))
+    : creditedToArtist
+      ? (record.artistId ?? null)
+      : null;
   return {
     id: String(record.id),
     title: record.title || "Unknown Track",
@@ -34,12 +48,13 @@ export function buildQueueTrack(record: QueueTrackRecord) {
     streamFormat: record.streamFormat || null,
     quality: record.quality?.quality?.name || record.quality?.audioFormat || null,
     durationMs: record.durationMs ?? null,
-    artistMbid: creditedToArtist ? (record.artistMbid ?? null) : null,
+    artistMbid,
+    ...(artistMbids && { artistMbids }),
     albumMbid: record.albumReleaseGroupMbid || record.albumMbid || null,
     trackMbid: record.mbid ?? null,
     libraryTrackId: record.id,
     libraryAlbumId: record.albumId,
-    libraryArtistId: creditedToArtist ? (record.artistId ?? null) : null,
+    libraryArtistId,
     artworkUrl: record.trackArtworkUrl || record.albumCoverUrl,
     artworkSource: record.trackArtworkUrl ? ("track" as const) : ("album" as const),
   };
@@ -67,6 +82,9 @@ export function toQueueTracks(trackIds: number[]) {
         id: track.id,
         title: track.title,
         artistName: track.artistName,
+        trackArtistMbid: track.artistMbid ?? null,
+        trackArtistMbids: track.artistMbids ?? null,
+        trackLibraryArtistId: track.libraryArtistId ?? null,
         mbid: track.mbid,
         albumId: album.id,
         albumTitle: album.title,

@@ -1149,3 +1149,213 @@ test("jobs follow the Library files a scan changed", async () => {
   assert.equal(deletedJob.qualityTier, "flac-standard");
   assert.deepEqual(playlistSync.mock.calls, [[["library", borrower.id]], [["library"]]]);
 });
+
+test("tracks in read-only Various Artists compilations are reused for playlists, album requests, and repairs (#2441)", async () => {
+  const roRoot = path.join(isolatedState.baseDir, "readonly-va");
+  const compFile = path.join(roRoot, "Various Artists", "IOTDXI", "110-blawan-bohla-bnp.mp3");
+  await fs.mkdir(path.dirname(compFile), { recursive: true });
+  await fs.writeFile(compFile, "audio");
+  dbOps.setJSONSetting("readOnlyFolders", [roRoot]);
+
+  const va = libraryStore.upsertLibraryArtist({
+    identityKey: "mbid:89ad4ac3-39f7-470e-963a-56509c546377",
+    mbid: "89ad4ac3-39f7-470e-963a-56509c546377",
+    name: "Various Artists",
+  });
+  const compAlbum = libraryStore.upsertLibraryAlbum({
+    identityKey: "release-group:aaaaaaaa-1111-4111-8111-111111111111",
+    releaseGroupMbid: "aaaaaaaa-1111-4111-8111-111111111111",
+    artistId: va.id,
+    title: "IOTDXI",
+    albumArtist: "Various Artists",
+  });
+  const blawanTrack = libraryStore.upsertLibraryTrack({
+    identityKey: "recording:f9b8b07e-14ec-4034-ba50-a89cf4a5a0dd",
+    mbid: "f9b8b07e-14ec-4034-ba50-a89cf4a5a0dd",
+    title: "Bohla",
+    artistName: "Blawan",
+    artistMbid: "c27d4389-390e-497c-9a41-dd446ace742c",
+  });
+  libraryStore.linkLibraryAlbumTrack({
+    albumId: compAlbum.id,
+    trackId: blawanTrack.id,
+    trackNumber: 10,
+  });
+  libraryStore.upsertLibraryMediaFile({
+    trackId: blawanTrack.id,
+    albumId: compAlbum.id,
+    source: "readonly",
+    path: compFile,
+    format: "mp3",
+    available: true,
+  });
+
+  const jobInput = {
+    artistName: "Blawan",
+    artistMbid: "c27d4389-390e-497c-9a41-dd446ace742c",
+    trackName: "Bohla",
+    trackMbid: "f9b8b07e-14ec-4034-ba50-a89cf4a5a0dd",
+    albumName: "IOTDXI",
+    albumMbid: "aaaaaaaa-1111-4111-8111-111111111111",
+  };
+
+  const sameAlbumReuse = await reuseModule.resolveReusableTrackSource(jobInput, {
+    targetPlaylistType: "library",
+    anyAlbum: false,
+  });
+  assert.equal(sameAlbumReuse.source?.sourceType, "readonly");
+  assert.equal(sameAlbumReuse.source?.sourcePath, path.resolve(compFile));
+  assert.equal(sameAlbumReuse.source?.albumMetadata, undefined);
+
+  const repairReuse = await reuseModule.resolveRepairTrackSource(jobInput, {
+    targetPlaylistType: "library",
+  });
+  assert.equal(repairReuse.source?.sourceType, "readonly");
+  assert.equal(repairReuse.source?.sourcePath, path.resolve(compFile));
+
+  const differentAlbumStrict = await reuseModule.resolveReusableTrackSource(
+    {
+      ...jobInput,
+      albumName: "Wet Will Always Dry",
+      albumMbid: "bbbbbbbb-2222-4222-8222-222222222222",
+    },
+    {
+      targetPlaylistType: "library",
+      anyAlbum: false,
+    },
+  );
+  assert.equal(differentAlbumStrict.source, null);
+
+  const differentAlbumPlaylist = await reuseModule.resolveReusableTrackSource(
+    {
+      ...jobInput,
+      albumName: "Wet Will Always Dry",
+      albumMbid: "bbbbbbbb-2222-4222-8222-222222222222",
+    },
+    {
+      targetPlaylistType: "library",
+      anyAlbum: true,
+    },
+  );
+  assert.equal(differentAlbumPlaylist.source?.sourcePath, path.resolve(compFile));
+  assert.equal(
+    differentAlbumPlaylist.source?.albumMetadata?.artistMbid,
+    "c27d4389-390e-497c-9a41-dd446ace742c",
+  );
+
+  const blawan = libraryStore.upsertLibraryArtist({
+    identityKey: "mbid:c27d4389-390e-497c-9a41-dd446ace742c",
+    mbid: "c27d4389-390e-497c-9a41-dd446ace742c",
+    name: "Blawan",
+  });
+  const ownAlbum = libraryStore.upsertLibraryAlbum({
+    identityKey: "release-group:cccccccc-3333-4333-8333-333333333333",
+    releaseGroupMbid: "cccccccc-3333-4333-8333-333333333333",
+    artistId: blawan.id,
+    title: "Other Album",
+  });
+  const ownFile = path.join(downloadRoot, "Blawan", "Other Album", "Bohla.flac");
+  await fs.mkdir(path.dirname(ownFile), { recursive: true });
+  await fs.writeFile(ownFile, "audio");
+  libraryStore.linkLibraryAlbumTrack({ albumId: ownAlbum.id, trackId: blawanTrack.id });
+  libraryStore.upsertLibraryMediaFile({
+    trackId: blawanTrack.id,
+    albumId: ownAlbum.id,
+    source: "aurral",
+    path: ownFile,
+    format: "flac",
+    available: true,
+  });
+
+  const nonLibrarySameAlbumOnly = await reuseModule.resolveReusableTrackSource(
+    {
+      ...jobInput,
+      albumName: "Wet Will Always Dry",
+      albumMbid: "bbbbbbbb-2222-4222-8222-222222222222",
+    },
+    {
+      targetPlaylistType: "static-playlist",
+      anyAlbum: false,
+    },
+  );
+  assert.equal(nonLibrarySameAlbumOnly.source, null);
+
+  const wrongDiscRequest = {
+    artistName: "Blawan",
+    artistMbid: "c27d4389-390e-497c-9a41-dd446ace742c",
+    trackName: "Bohla",
+    albumName: "IOTDXI",
+    albumMbid: "aaaaaaaa-1111-4111-8111-111111111111",
+    discNumber: 2,
+    trackNumber: 1,
+    requestGroupId: "iotdxi-request",
+  };
+  assert.equal(
+    (
+      await reuseModule.resolveReusableTrackSource(wrongDiscRequest, {
+        targetPlaylistType: "library",
+        anyAlbum: false,
+      })
+    ).source,
+    null,
+  );
+  assert.equal(
+    (
+      await reuseModule.resolveRepairTrackSource(wrongDiscRequest, {
+        targetPlaylistType: "library",
+        anyAlbum: false,
+      })
+    ).source,
+    null,
+  );
+
+  const untaggedCompTrack = libraryStore.upsertLibraryTrack({
+    identityKey: "name:blawan:iotdxi:1:11:untagged cut",
+    title: "Untagged Cut",
+    artistName: "Blawan",
+  });
+  const untaggedCompFile = path.join(roRoot, "Various Artists", "IOTDXI", "11-untagged-cut.mp3");
+  await fs.writeFile(untaggedCompFile, "audio");
+  libraryStore.linkLibraryAlbumTrack({
+    albumId: compAlbum.id,
+    trackId: untaggedCompTrack.id,
+    trackNumber: 11,
+  });
+  libraryStore.upsertLibraryMediaFile({
+    trackId: untaggedCompTrack.id,
+    albumId: compAlbum.id,
+    source: "readonly",
+    path: untaggedCompFile,
+    format: "mp3",
+    available: true,
+  });
+  const taggedRequest = {
+    artistName: "Blawan",
+    artistMbid: "c27d4389-390e-497c-9a41-dd446ace742c",
+    trackName: "Untagged Cut",
+    trackMbid: "11111111-1111-4111-8111-111111111111",
+    albumName: "IOTDXI",
+    albumMbid: "aaaaaaaa-1111-4111-8111-111111111111",
+    discNumber: 1,
+    trackNumber: 11,
+    requestGroupId: "iotdxi-request",
+  };
+  assert.equal(
+    (
+      await reuseModule.resolveReusableTrackSource(taggedRequest, {
+        targetPlaylistType: "library",
+        anyAlbum: false,
+      })
+    ).source,
+    null,
+  );
+  assert.equal(
+    (
+      await reuseModule.resolveRepairTrackSource(taggedRequest, {
+        targetPlaylistType: "library",
+        anyAlbum: false,
+      })
+    ).source,
+    null,
+  );
+});

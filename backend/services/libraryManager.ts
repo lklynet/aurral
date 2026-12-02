@@ -2277,11 +2277,15 @@ export class LibraryManager {
 
       for (const track of tracks) {
         const aliases = compilation ? trackArtist(track)?.aliases : undefined;
+        const creditedIds = track.credits?.length
+          ? track.credits.map((credit) => credit.mbid)
+          : [track.artistId || (compilation ? null : artist.mbid)];
         const trackRecord = upsertLibraryTrack({
           identityKey: buildIdentityKey("recording", track.trackMbid),
           mbid: track.trackMbid,
           title: track.title,
           artistName: trackArtistName(track) || artist.name || providerArtist?.name || null,
+          artistMbids: creditedIds,
           metadata: {
             id: track.trackMbid,
             foreignRecordingId: track.trackMbid,

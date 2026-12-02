@@ -1,4 +1,5 @@
 import type { WrappedBeats } from "./beats.ts";
+import { isVariousArtistsCredit } from "../../../lib/artistCredit.ts";
 import { genreKey } from "../../../lib/genreKey.ts";
 export const WRAPPED_SOURCES = [
   "aurral",
@@ -18,7 +19,9 @@ export type WrappedPlay = {
   playedAt: number;
   title: string;
   artist: string;
+  albumArtist?: string | null;
   album?: string | null;
+  albumKey?: string | null;
   trackMbid?: string | null;
   artistMbid?: string | null;
   albumMbid?: string | null;
@@ -118,6 +121,7 @@ export function mergeWrappedPlays(input: WrappedPlay[]) {
       continue;
     }
     mirror.origins.add(origin);
+    mirror.albumArtist ||= play.albumArtist;
     mirror.album ||= play.album;
     mirror.trackMbid ||= play.trackMbid;
     mirror.artistMbid ||= play.artistMbid;
@@ -229,6 +233,49 @@ export function calculateWrapped(
     target.set(key, row);
   };
 
+  const albumParent = new Map<string, string>();
+  const rankKey = (key: string) =>
+    key.startsWith("mbid:") ? 0 : key.startsWith("library:") ? 1 : 2;
+  const findAlbumRoot = (key: string): string => {
+    let root = key;
+    while (albumParent.has(root) && albumParent.get(root) !== root) root = albumParent.get(root)!;
+    let current = key;
+    while (current !== root) {
+      const next = albumParent.get(current)!;
+      albumParent.set(current, root);
+      current = next;
+    }
+    return root;
+  };
+  const unionAlbumKeys = (left: string, right: string) => {
+    const rootLeft = findAlbumRoot(left);
+    const rootRight = findAlbumRoot(right);
+    if (rootLeft === rootRight) return;
+    if (rankKey(rootLeft) <= rankKey(rootRight)) albumParent.set(rootRight, rootLeft);
+    else albumParent.set(rootLeft, rootRight);
+  };
+  const playAlbumKeys = (play: WrappedPlay) => {
+    const keys: string[] = [];
+    if (play.albumMbid) keys.push(`mbid:${play.albumMbid.toLowerCase()}`);
+    if (play.libraryAlbumId != null) keys.push(`library:${play.libraryAlbumId}`);
+    if (play.albumKey) keys.push(`key:${play.albumKey}`);
+    return keys;
+  };
+  for (const play of plays) {
+    const keys = playAlbumKeys(play);
+    for (let index = 1; index < keys.length; index++) unionAlbumKeys(keys[0]!, keys[index]!);
+  }
+  const albumIdsByName = new Map<string, Set<string>>();
+  for (const play of plays) {
+    if (!play.album) continue;
+    const [first] = playAlbumKeys(play);
+    if (!first) continue;
+    const canonical = findAlbumRoot(first);
+    const albumArtist = play.albumArtist || play.artist;
+    const nameKey = `${wrappedKey(albumArtist)}\u0000${wrappedKey(play.album)}`;
+    albumIdsByName.set(nameKey, (albumIdsByName.get(nameKey) ?? new Set()).add(canonical));
+  }
+
   for (const play of plays) {
     const duration = positive(play.listenedMs)
       ? play.listenedMs
@@ -241,11 +288,36 @@ export function calculateWrapped(
       timedMs += duration;
     }
     const artistKey = wrappedKey(play.artist);
-    tally(artists, artistKey, play.artist, play, duration, play.artistMbid);
+    const isCompilationArtist = isVariousArtistsCredit(play.artist, play.artistMbid);
+    if (!isCompilationArtist) {
+      tally(artists, artistKey, play.artist, play, duration, play.artistMbid);
+    }
     tally(songs, songKey(play), play.title, play, duration, play.trackMbid);
     if (play.album) {
-      const albumKey = `${artistKey}\u0000${wrappedKey(play.album)}`;
-      tally(albums, albumKey, play.album, play, duration, play.albumMbid);
+      const albumArtist = play.albumArtist || play.artist;
+      const nameKey = `${wrappedKey(albumArtist)}\u0000${wrappedKey(play.album)}`;
+      const knownIds = albumIdsByName.get(nameKey);
+      const [first] = playAlbumKeys(play);
+      const canonical = first ? findAlbumRoot(first) : null;
+      const strongIds = knownIds ? [...knownIds].filter((id) => !id.startsWith("key:")) : [];
+      const albumKey =
+        canonical && !canonical.startsWith("key:")
+          ? canonical
+          : strongIds.length === 1
+            ? strongIds[0]!
+            : (canonical ?? (knownIds?.size === 1 ? [...knownIds][0]! : nameKey));
+      const existingAlbum = albums.get(albumKey);
+      tally(
+        albums,
+        albumKey,
+        play.album,
+        { ...play, artist: albumArtist },
+        duration,
+        play.albumMbid,
+      );
+      if (existingAlbum && play.albumArtist && existingAlbum.artist !== play.albumArtist) {
+        existingAlbum.artist = play.albumArtist;
+      }
       albumSongs.set(albumKey, (albumSongs.get(albumKey) ?? new Set()).add(songKey(play)));
     }
 
@@ -256,7 +328,9 @@ export function calculateWrapped(
     days.set(date, day);
     const month = months.get(date.slice(0, 7)) ?? { plays: 0, artists: new Map() };
     month.plays++;
-    month.artists.set(artistKey, (month.artists.get(artistKey) ?? 0) + 1);
+    if (!isCompilationArtist) {
+      month.artists.set(artistKey, (month.artists.get(artistKey) ?? 0) + 1);
+    }
     months.set(date.slice(0, 7), month);
     const hour = Number(hourOf.format(play.playedAt)) % 24;
     hours[hour] = (hours[hour] ?? 0) + 1;

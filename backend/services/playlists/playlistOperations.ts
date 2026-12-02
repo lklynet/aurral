@@ -188,7 +188,10 @@ const indexedFileStmt = db.prepare<
 >(`
   SELECT media.path, media.source, media.duration_ms, media.quality_json, track.title, track.mbid AS track_mbid,
     COALESCE(track.artist_name, artist.name) AS artist_name,
-    CASE WHEN track.artist_name IS NULL OR track.artist_name = artist.name THEN artist.mbid END AS artist_mbid,
+    COALESCE(
+      track.artist_mbid,
+      CASE WHEN track.artist_name IS NULL OR track.artist_name = artist.name THEN artist.mbid END
+    ) AS artist_mbid,
     album.title AS album_title, album.release_group_mbid AS album_mbid,
     link.track_number, link.disc_number
   FROM library_media_files AS media
