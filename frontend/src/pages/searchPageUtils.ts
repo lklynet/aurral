@@ -65,6 +65,7 @@ export function getSearchAlbumState(
 
 interface SearchAlbum {
   id?: string | number | null;
+  libraryId?: string | number | null;
   primaryType?: string | null;
   secondaryTypes?: string[] | null;
 }
@@ -105,10 +106,15 @@ export function dedupeArtists<T extends SearchArtist>(artists: T[]): T[] {
 }
 
 export function dedupeAlbums<T extends SearchAlbum>(albums: T[]): T[] {
-  const seen = new Set();
+  const seen = new Set<string>();
   return albums.filter((album) => {
-    if (!album?.id || seen.has(album.id)) return false;
-    seen.add(album.id);
+    const key = album?.id
+      ? `id:${album.id}`
+      : album?.libraryId
+        ? `library:${album.libraryId}`
+        : null;
+    if (!key || seen.has(key)) return false;
+    seen.add(key);
     return true;
   });
 }

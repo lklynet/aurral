@@ -1,4 +1,6 @@
+import { createHash, randomUUID } from "node:crypto";
 import path from "path";
+import Database from "better-sqlite3";
 import * as v from "valibot";
 import fs from "fs/promises";
 import { createReadStream, createWriteStream } from "fs";
@@ -65,25 +67,71 @@ type BlockedJobFields = {
   releaseTitle?: string | null;
 };
 
+export const MAX_PATH_COMPONENT_BYTES = 255;
+export const MAX_SANITIZED_PART_BYTES = 200;
+export const MAX_TRACK_FILENAME_BYTES = 230;
+export const TRUNCATED_HASH_MARKER = /~[0-9a-f]{6}$/;
+const TRUNCATED_HASH_SUFFIX_BYTES = 7;
+
+const pathHashKey = (value: string) =>
+  value
+    .normalize("NFKC")
+    .toLowerCase()
+    .replace(/[\u2018\u2019\u02bc`]/g, "'")
+    .replace(/[\u2010-\u2015]/g, "-");
+
+// Linux ext4 enforces 255 UTF-8 bytes per path component. Truncating by code
+// points keeps UTF-8 valid, leaves room for suffixes and sidecars, and appends
+// a short hash so distinct long titles do not collapse onto one another or onto
+// a shorter title.
+export function truncatePathBytes(value: string, maxBytes: number) {
+  if (maxBytes <= 0) return "";
+  if (Buffer.byteLength(value, "utf8") <= maxBytes) return value;
+  const suffix =
+    maxBytes >= TRUNCATED_HASH_SUFFIX_BYTES + 2
+      ? `~${createHash("sha256").update(pathHashKey(value)).digest("hex").slice(0, 6)}`
+      : "";
+  const headBudget = maxBytes - Buffer.byteLength(suffix, "utf8");
+  let result = "";
+  let bytes = 0;
+  for (const char of value) {
+    const charBytes = Buffer.byteLength(char, "utf8");
+    if (bytes + charBytes > headBudget) break;
+    result += char;
+    bytes += charBytes;
+  }
+  const head = result.replace(/[\s.]+$/g, "");
+  return head ? `${head}${suffix}` : suffix.slice(1);
+}
+
 // A leading dot hides a file or folder from most scanners, and SMB and NTFS
 // reject a name ending in a dot, so names never start or end with one.
-export function sanitizePathPart(value: unknown, fallback = "Unknown") {
+export function sanitizePathPart(
+  value: unknown,
+  fallback = "Unknown",
+  maxBytes = MAX_SANITIZED_PART_BYTES,
+) {
   const text = String(value || "")
     .replace(/[<>:"/\\|?*]/g, "_")
     .replace(/^[\s.]+|[\s.]+$/g, "");
-  return text || fallback;
+  const bounded = truncatePathBytes(text, maxBytes);
+  return bounded || truncatePathBytes(fallback, maxBytes);
 }
 
 // "07 - Title.flac" when the album position is known, or "2-07 - Title.flac"
 // past the first disc, so a folder lists in album order and two tracks with
 // one title keep distinct names.
 export function buildTrackFileName(job: DownloadTrackFields, ext: string) {
-  const title = sanitizePathPart(job?.trackName, "Unknown Track");
   const track = normalizePositiveInteger(job?.trackNumber);
   const disc = normalizePositiveInteger(job?.discNumber);
   const position = track
     ? `${disc !== null && disc > 1 ? `${disc}-` : ""}${String(track).padStart(2, "0")} - `
     : "";
+  const titleBudget = Math.max(
+    1,
+    MAX_TRACK_FILENAME_BYTES - Buffer.byteLength(position, "utf8") - Buffer.byteLength(ext, "utf8"),
+  );
+  const title = sanitizePathPart(job?.trackName, "Unknown Track", titleBudget);
   return `${position}${title}${ext}`;
 }
 
@@ -243,26 +291,144 @@ export function joinUnderRoot(root: string, relativePath: unknown, fileName: str
   return resolvedPath;
 }
 
-async function fileExists(filePath: string) {
-  try {
-    await fs.access(filePath);
-    return true;
-  } catch {
-    return false;
+function suffixedFileName(base: string, suffix: string, ext: string) {
+  const tail = `${suffix}${ext}`;
+  const budget = Math.max(1, MAX_PATH_COMPONENT_BYTES - Buffer.byteLength(tail, "utf8"));
+  const head = truncatePathBytes(base, budget) || "file";
+  return `${head}${tail}`;
+}
+
+const LINK_UNSUPPORTED = new Set<string | undefined>([
+  "EPERM",
+  "ENOTSUP",
+  "EOPNOTSUPP",
+  "ENOSYS",
+  "EMLINK",
+]);
+
+let publishLockDb: InstanceType<typeof Database> | null = null;
+let publishQueue: Promise<void> = Promise.resolve();
+const PUBLISH_LOCK_TIMEOUT_MS = 30_000;
+
+function getPublishLockDb() {
+  if (publishLockDb) return publishLockDb;
+  const dbName = db.name;
+  if (!dbName || dbName === ":memory:") return null;
+  publishLockDb = new Database(`${dbName}.publish-lock`);
+  publishLockDb.pragma("busy_timeout = 0");
+  return publishLockDb;
+}
+
+const isSqliteLockError = (error: unknown) => {
+  const code = asAppError(error)?.code;
+  return code === "SQLITE_BUSY" || code === "SQLITE_LOCKED";
+};
+
+async function acquirePublishLock(lockDb: InstanceType<typeof Database>) {
+  const deadline = Date.now() + PUBLISH_LOCK_TIMEOUT_MS;
+  let delayMs = 10;
+  while (true) {
+    try {
+      lockDb.exec("BEGIN IMMEDIATE");
+      return;
+    } catch (error) {
+      if (!isSqliteLockError(error) || Date.now() >= deadline) throw error;
+    }
+    await new Promise<void>((resolve) => setTimeout(resolve, delayMs));
+    delayMs = Math.min(delayMs * 2, 50);
   }
 }
 
-async function resolveAvailableTargetPath(targetPath: string) {
-  if (!(await fileExists(targetPath))) return targetPath;
+// Serializes file publication across async callers and Aurral worker processes
+// via a dedicated SQLite BEGIN IMMEDIATE lock (nonblocking with async retries)
+// so the link-unsupported rename fallback can never overwrite a concurrent file,
+// the event loop stays responsive, and the OS releases the lock if a process dies.
+export async function withExclusivePublish<T>(fn: () => Promise<T>): Promise<T> {
+  const previous = publishQueue;
+  let releaseQueue!: () => void;
+  publishQueue = new Promise<void>((resolve) => {
+    releaseQueue = resolve;
+  });
+  await previous;
+  let lockDb: InstanceType<typeof Database> | null = null;
+  let locked = false;
+  try {
+    lockDb = getPublishLockDb();
+    if (lockDb) {
+      await acquirePublishLock(lockDb);
+      locked = true;
+    }
+    const result = await fn();
+    if (locked && lockDb) {
+      lockDb.exec("COMMIT");
+      locked = false;
+    }
+    return result;
+  } catch (error) {
+    if (locked && lockDb) {
+      try {
+        lockDb.exec("ROLLBACK");
+      } catch {}
+    }
+    throw error;
+  } finally {
+    releaseQueue();
+  }
+}
+
+function* candidateTargetPaths(targetPath: string) {
   const dir = path.dirname(targetPath);
   const ext = path.extname(targetPath);
   const base = path.basename(targetPath, ext);
+  yield Buffer.byteLength(path.basename(targetPath), "utf8") <= MAX_PATH_COMPONENT_BYTES
+    ? targetPath
+    : path.join(dir, suffixedFileName(base, "", ext));
   for (let index = 2; index < 1000; index += 1) {
-    const candidate = path.join(dir, `${base} (${index})${ext}`);
-    if (!(await fileExists(candidate))) return candidate;
+    yield path.join(dir, suffixedFileName(base, ` (${index})`, ext));
   }
-  return path.join(dir, `${base} (${Date.now()})${ext}`);
+  for (let attempt = 0; attempt < 32; attempt += 1) {
+    const suffix =
+      attempt === 0 ? ` (${Date.now()})` : ` (${Date.now()}-${randomUUID().slice(0, 8)})`;
+    yield path.join(dir, suffixedFileName(base, suffix, ext));
+  }
 }
+
+async function publishReadyFile(
+  readyPath: string,
+  targetPath: string,
+  { removeReady = false }: { removeReady?: boolean } = {},
+) {
+  for (const candidate of candidateTargetPaths(targetPath)) {
+    const placed = await withExclusivePublish(async () => {
+      try {
+        await fs.link(readyPath, candidate);
+      } catch (error) {
+        const code = asAppError(error)?.code;
+        if (code === "EEXIST") return null;
+        if (code === "EXDEV") throw error;
+        if (!LINK_UNSUPPORTED.has(String(code))) throw error;
+        if (await fs.lstat(candidate).catch(() => null)) return null;
+        await fs.rename(readyPath, candidate);
+        return candidate;
+      }
+      if (removeReady) {
+        await fs.rm(readyPath, { force: true }).catch((error: unknown) => {
+          logger.warn(
+            "downloads",
+            "Imported a download but could not remove the original from the download folder. Check that Aurral may delete files there.",
+            { sourcePath: readyPath, reason: safeLogDiagnostic(error) },
+          );
+        });
+      }
+      return candidate;
+    });
+    if (placed) return placed;
+  }
+  throw new Error(`Could not reserve a unique filename for ${targetPath}`);
+}
+
+const buildImportTempPath = (targetPath: string) =>
+  path.join(path.dirname(targetPath), `.aurral-import-${process.pid}-${randomUUID()}.tmp`);
 
 // Node's copyFile also copies the mode, so it fails on a share that refuses
 // chmod, like some NFS mounts, although the data was written.
@@ -271,6 +437,20 @@ async function copyDownloadedFile(from: string, to: string) {
     if (asAppError(error)?.code !== "EPERM") throw error;
     await pipeline(createReadStream(from), createWriteStream(to));
   });
+}
+
+async function copyAndPublish(sourcePath: string, targetPath: string) {
+  const tempTarget = buildImportTempPath(targetPath);
+  try {
+    await copyDownloadedFile(sourcePath, tempTarget);
+    const [sourceStat, tempStat] = await Promise.all([fs.stat(sourcePath), fs.stat(tempTarget)]);
+    if (sourceStat.size !== tempStat.size) {
+      throw new Error("Imported file copy did not match source size");
+    }
+    return await publishReadyFile(tempTarget, targetPath);
+  } finally {
+    await fs.rm(tempTarget, { force: true }).catch(() => {});
+  }
 }
 
 export async function commitDownloadedFile(
@@ -282,43 +462,16 @@ export async function commitDownloadedFile(
   if (path.resolve(sourcePath) === path.resolve(targetPath)) {
     return targetPath;
   }
-  const resolvedTarget = await resolveAvailableTargetPath(targetPath);
+  await fs.stat(sourcePath);
   if (preserveSource) {
-    const tempTarget = path.join(
-      path.dirname(resolvedTarget),
-      `.aurral-import-${process.pid}-${Date.now()}-${path.basename(resolvedTarget)}.tmp`,
-    );
-    try {
-      await copyDownloadedFile(sourcePath, tempTarget);
-      const [sourceStat, tempStat] = await Promise.all([fs.stat(sourcePath), fs.stat(tempTarget)]);
-      if (sourceStat.size !== tempStat.size) {
-        throw new Error("Imported file copy did not match source size");
-      }
-      await fs.rename(tempTarget, resolvedTarget);
-    } finally {
-      await fs.rm(tempTarget, { force: true }).catch(() => {});
-    }
-    return resolvedTarget;
+    return await copyAndPublish(sourcePath, targetPath);
   }
   try {
-    await fs.rename(sourcePath, resolvedTarget);
+    return await publishReadyFile(sourcePath, targetPath, { removeReady: true });
   } catch (error) {
     const failure = asAppError(error);
     if (failure?.code !== "EXDEV") throw error;
-    const tempTarget = path.join(
-      path.dirname(resolvedTarget),
-      `.aurral-import-${process.pid}-${Date.now()}-${path.basename(resolvedTarget)}.tmp`,
-    );
-    try {
-      await copyDownloadedFile(sourcePath, tempTarget);
-      const [sourceStat, tempStat] = await Promise.all([fs.stat(sourcePath), fs.stat(tempTarget)]);
-      if (sourceStat.size !== tempStat.size) {
-        throw new Error("Imported file copy did not match source size");
-      }
-      await fs.rename(tempTarget, resolvedTarget);
-    } finally {
-      await fs.rm(tempTarget, { force: true }).catch(() => {});
-    }
+    const resolvedTarget = await copyAndPublish(sourcePath, targetPath);
     // The copy is already in place. Failing here would retry the import and
     // add the same file again beside it, so a source Aurral may not delete,
     // as in a download client's folder owned by another user, stays behind.
@@ -329,8 +482,8 @@ export async function commitDownloadedFile(
         { sourcePath, reason: safeLogDiagnostic(error) },
       );
     });
+    return resolvedTarget;
   }
-  return resolvedTarget;
 }
 
 // Tags a file that is already at its final location. Tagging writes a copy of

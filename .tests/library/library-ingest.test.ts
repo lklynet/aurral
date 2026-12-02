@@ -1230,6 +1230,61 @@ test("files Aurral cannot place are skipped with a reason and left alone", async
   assert.equal(await exists(loose), true);
 });
 
+test("ingest ignores non-artist album_artist placeholders and falls back on Unknown Album tags", async () => {
+  const source = newSource();
+  await makeTrack(path.join(source, "flat", "url.flac"), {
+    artist: "FamicomBit",
+    album_artist: "https://example.invalid/rips",
+    album: "Nine",
+    title: "Shadow of the Ninja",
+    track: "7",
+  });
+  await makeTrack(path.join(source, "flat", "year.flac"), {
+    artist: "Croatia Squad",
+    album_artist: "2014",
+    date: "2014",
+    album: "Be Good to Me",
+    title: "Be Good To Me",
+    track: "1",
+  });
+  await makeTrack(path.join(source, "FamicomBit", "Nine", "08.flac"), {
+    artist: "FamicomBit",
+    album_artist: "Unknown Artist",
+    album: "Unknown Album",
+    title: "Ending",
+    track: "8",
+  });
+  await makeTrack(path.join(source, "Real Artist", "Real Album", "02.flac"), {
+    album_artist: "2014",
+    date: "2014",
+    album: "Real Album",
+    title: "Folder Artist Fallback",
+    track: "2",
+  });
+  await makeTrack(path.join(source, "solo.flac"), {
+    artist: "Only Artist",
+    title: "No Album Tag",
+  });
+
+  const items = await apply(await ingest(source, "copy"));
+  const bySource = (name: string) => items.find((entry) => entry.source.endsWith(name));
+  assert.equal(
+    bySource("url.flac")?.target,
+    path.join("FamicomBit", "Nine", "07 - Shadow of the Ninja.flac"),
+  );
+  assert.equal(
+    bySource("year.flac")?.target,
+    path.join("Croatia Squad", "Be Good to Me", "01 - Be Good To Me.flac"),
+  );
+  assert.equal(bySource("08.flac")?.target, path.join("FamicomBit", "Nine", "08 - Ending.flac"));
+  assert.equal(
+    bySource("02.flac")?.target,
+    path.join("Real Artist", "Real Album", "02 - Folder Artist Fallback.flac"),
+  );
+  assert.equal(bySource("solo.flac")?.status, "skipped");
+  assert.match(requireValue(bySource("solo.flac")?.reason), /^Album unknown/i);
+});
+
 test("a file whose saved plan Aurral can't read is left where it is, and the rest are filed", async () => {
   const source = newSource();
   const tags = { artist: "Saved Artist", album: "Saved Album" };

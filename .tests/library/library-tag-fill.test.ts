@@ -1,5 +1,5 @@
 import { requireFixture } from "../playlists/fixtures.ts";
-import { stubMissingMusicbrainz } from "../helpers/stubFetch.ts";
+import { json, stubFetch, stubMissingMusicbrainz } from "../helpers/stubFetch.ts";
 import type * as Rows from "../../backend/db/rows.ts";
 import { test, beforeEach, afterAll, vi } from "vite-plus/test";
 import assert from "node:assert/strict";
@@ -175,7 +175,9 @@ const metadataServer = await createMockHttpServer((request, response) => {
       JSON.stringify({ ...album, id: outageReleaseGroup, title: "Outage Album" }),
     );
   }
-  if (pathname === `/v1/album/${releaseGroup}`) return response.end(JSON.stringify(album));
+  if (pathname === `/v1/album/${releaseGroup}` || pathname === `/v1/album/${radioEdit}`) {
+    return response.end(JSON.stringify(album));
+  }
   if (pathname === `/v1/album/${laterReleaseGroup}`)
     return response.end(JSON.stringify(laterAlbum));
   if (pathname === `/v1/album/${twoDiscGroup}`) return response.end(JSON.stringify(twoDiscAlbum));
@@ -192,6 +194,46 @@ const metadataServer = await createMockHttpServer((request, response) => {
         })),
       }),
     );
+  }
+  if (pathname === "/v1/search/track") {
+    const q = (url.searchParams.get("q") || "").toLowerCase();
+    if (q.includes("song one")) {
+      return response.end(
+        JSON.stringify({
+          tracks: [
+            {
+              recordingId: recording(1),
+              title: "Song One",
+              artistId: artistMbid,
+              artistName: "Fill Artist",
+              albumId: releaseGroup,
+              albumTitle: "Fill Album",
+              durationMs: 200,
+              listeners: 100,
+            },
+          ],
+        }),
+      );
+    }
+    if (q.includes("ambiguous")) {
+      return response.end(
+        JSON.stringify({
+          tracks: [
+            {
+              recordingId: recording(8),
+              title: "Ambiguous",
+              artistId: artistMbid,
+              artistName: "Fill Artist",
+              albumId: releaseGroup,
+              albumTitle: "Fill Album",
+              durationMs: 200,
+              listeners: 100,
+            },
+          ],
+        }),
+      );
+    }
+    return response.end(JSON.stringify({ tracks: [] }));
   }
   response.writeHead(404);
   response.end(JSON.stringify({ error: "not found" }));
@@ -763,6 +805,558 @@ test("clean up says the metadata provider was unreachable instead of calling an 
     "done",
   );
   assert.equal((await parseFile(tagged)).common.mbReleaseGroupId, outageReleaseGroup);
+});
+
+test("ingest resolves missing album from artist + title, embedded track MBIDs, placeholders, and disc tags without stale cache misses", async (t) => {
+  const releaseTrackMbid = "4f4f4f4f-0000-4000-8000-0000000000f2";
+  const hiddenEditionMbid = "4f4f4f4f-0000-4000-8000-0000000000e8";
+  const hiddenTrackMbid = "4f4f4f4f-0000-4000-8000-0000000000f8";
+  const discTwoEditionMbid = "4f4f4f4f-0000-4000-8000-0000000000e7";
+  const radioRelease = album.releases.find((entry) => entry.id === radioEdit)!;
+  const radioTrackTwo = radioRelease.tracks[1]!;
+  const originalRadioTrackTwoId = radioTrackTwo.id;
+  radioTrackTwo.id = releaseTrackMbid;
+  const discTwoEdition = {
+    id: discTwoEditionMbid,
+    status: "Official",
+    tracks: [
+      {
+        id: `${discTwoEditionMbid}-track-1`,
+        recordingId: recording(2),
+        title: "Song Two",
+        artistId: artistMbid,
+        durationMs: 200,
+        trackPosition: 1,
+        mediumNumber: 2,
+      },
+    ],
+  };
+  album.releases.push(discTwoEdition);
+  t.onTestFinished(() => {
+    radioTrackTwo.id = originalRadioTrackTwoId;
+    const index = album.releases.indexOf(discTwoEdition);
+    if (index >= 0) album.releases.splice(index, 1);
+  });
+
+  const previousFetch = globalThis.fetch;
+  stubFetch(t, (url, init) => {
+    if (url.hostname === "musicbrainz.org") {
+      if (
+        url.pathname === "/ws/2/release" &&
+        url.searchParams.get("recording") === recording(1) &&
+        url.searchParams.get("inc") === "release-groups+recordings"
+      ) {
+        return json({
+          "release-count": 1,
+          releases: [
+            {
+              id: release,
+              status: "Official",
+              date: "2011-05-20",
+              "release-group": { id: releaseGroup, "first-release-date": "2011-05-20" },
+              media: [
+                {
+                  position: 1,
+                  tracks: [
+                    { id: `${release}-track-1`, position: 1, recording: { id: recording(1) } },
+                  ],
+                },
+              ],
+            },
+          ],
+        });
+      }
+      if (
+        url.pathname === "/ws/2/release" &&
+        url.searchParams.get("recording") === recording(8) &&
+        url.searchParams.get("inc") === "release-groups+recordings"
+      ) {
+        return json({
+          "release-count": 2,
+          releases: [
+            {
+              id: release,
+              status: "Official",
+              date: "2011-05-20",
+              "release-group": { id: releaseGroup, "first-release-date": "2011-05-20" },
+              media: [
+                {
+                  position: 1,
+                  tracks: [
+                    { id: "single-or-album-1", position: 1, recording: { id: recording(8) } },
+                  ],
+                },
+              ],
+            },
+            {
+              id: "4f4f4f4f-0000-4000-8000-0000000000e9",
+              status: "Official",
+              date: "2011-05-20",
+              "release-group": { id: laterReleaseGroup, "first-release-date": "2011-05-20" },
+              media: [
+                {
+                  position: 1,
+                  tracks: [
+                    { id: "single-or-album-2", position: 1, recording: { id: recording(8) } },
+                  ],
+                },
+              ],
+            },
+          ],
+        });
+      }
+      if (
+        url.pathname === "/ws/2/release" &&
+        url.searchParams.get("recording") === recording(9) &&
+        url.searchParams.get("inc") === "release-groups+recordings"
+      ) {
+        return json({
+          "release-count": 101,
+          releases: [
+            {
+              id: release,
+              status: "Official",
+              date: "2011-05-20",
+              "release-group": { id: releaseGroup, "first-release-date": "2011-05-20" },
+              media: [
+                {
+                  position: 1,
+                  tracks: [{ id: "capped-track", position: 1, recording: { id: recording(9) } }],
+                },
+              ],
+            },
+          ],
+        });
+      }
+      if (
+        url.pathname === "/ws/2/release" &&
+        url.searchParams.get("recording") === twoDiscRecording &&
+        url.searchParams.get("inc") === "release-groups+recordings"
+      ) {
+        return json({
+          "release-count": 1,
+          releases: [
+            {
+              id: "4f4f4f4f-0000-4000-8000-0000000000e6",
+              status: "Official",
+              date: "1992-08-04",
+              "release-group": { id: twoDiscGroup, "first-release-date": "1992-08-04" },
+              media: [
+                {
+                  position: 2,
+                  tracks: [
+                    { id: "two-disc-track", position: 1, recording: { id: twoDiscRecording } },
+                  ],
+                },
+              ],
+            },
+          ],
+        });
+      }
+      if (
+        url.pathname === "/ws/2/release" &&
+        url.searchParams.get("track") === releaseTrackMbid &&
+        url.searchParams.get("inc") === "release-groups"
+      ) {
+        return json({
+          releases: [
+            {
+              id: radioEdit,
+              "release-group": { id: releaseGroup },
+            },
+          ],
+        });
+      }
+      if (url.pathname === `/ws/2/release/${hiddenEditionMbid}`) {
+        return json({
+          id: hiddenEditionMbid,
+          title: "Fill Album",
+          status: "Official",
+          date: "2011-05-20",
+          "release-group": { id: releaseGroup, "first-release-date": "2011-05-20" },
+          media: [
+            {
+              position: 1,
+              tracks: [
+                {
+                  id: hiddenTrackMbid,
+                  position: 4,
+                  title: "Song Two",
+                  length: 200,
+                  recording: { id: recording(2), title: "Song Two", length: 200 },
+                },
+                {
+                  id: "hidden-recording-only-track",
+                  position: 5,
+                  title: "Hidden Bonus",
+                  length: 200,
+                  recording: { id: recording(6), title: "Hidden Bonus", length: 200 },
+                },
+              ],
+            },
+          ],
+        });
+      }
+      if (
+        url.pathname === "/ws/2/release" &&
+        url.searchParams.get("recording") === recording(6) &&
+        url.searchParams.get("inc") === "release-groups+recordings"
+      ) {
+        return json({
+          "release-count": 1,
+          releases: [
+            {
+              id: hiddenEditionMbid,
+              status: "Official",
+              date: "2011-05-20",
+              "release-group": { id: releaseGroup, "first-release-date": "2011-05-20" },
+              media: [
+                {
+                  position: 1,
+                  tracks: [
+                    {
+                      id: "hidden-recording-only-track",
+                      position: 5,
+                      recording: { id: recording(6) },
+                    },
+                  ],
+                },
+              ],
+            },
+          ],
+        });
+      }
+      return json({}, 404);
+    }
+    return previousFetch(url, init);
+  });
+
+  const source = path.join(isolatedState.baseDir, `source-${(sources += 1)}`);
+  await makeTrack(
+    path.join(source, "a-wrong-length.flac"),
+    { artist: "Fill Artist", title: "Song One" },
+    { seconds: 25 },
+  );
+  await makeTrack(path.join(source, "b-good-length.flac"), {
+    artist: "Fill Artist",
+    title: "Song One",
+  });
+  await makeTrack(path.join(source, "c-placeholder-tags.flac"), {
+    artist: "Unknown Artist",
+    album: "Unknown Album",
+    title: "Song Two",
+    MUSICBRAINZ_ALBUMID: radioEdit,
+  });
+  await makeTrack(path.join(source, "d-ambiguous-single-vs-album.flac"), {
+    artist: "Fill Artist",
+    title: "Ambiguous",
+  });
+  await makeTrack(path.join(source, "e-disc-two-from-recording.flac"), {
+    title: "Hey Jealousy",
+    track: "1",
+    MUSICBRAINZ_TRACKID: twoDiscRecording,
+  });
+  await makeTrack(path.join(source, "f-capped-recording.flac"), {
+    title: "Bonus Intro",
+    MUSICBRAINZ_TRACKID: recording(9),
+  });
+
+  const { items } = await checkAndRun(
+    await operations.startIngest({ sourcePath: source, mode: "copy", fillTags: true }),
+  );
+  const bySource = (name: string) => items.find((entry) => entry.source.endsWith(name));
+
+  assert.equal(bySource("a-wrong-length.flac")?.status, "skipped");
+  assert.equal(bySource("b-good-length.flac")?.status, "done");
+  assert.equal(
+    bySource("b-good-length.flac")?.target,
+    path.join("Fill Artist", "Fill Album", "01 - Song One.flac"),
+  );
+
+  assert.equal(bySource("c-placeholder-tags.flac")?.status, "done");
+  assert.equal(
+    bySource("c-placeholder-tags.flac")?.target,
+    path.join("Fill Artist", "Fill Album", "02 - Song Two.flac"),
+  );
+  const placeholderTags = (
+    await parseFile(path.join(root, "Fill Artist", "Fill Album", "02 - Song Two.flac"))
+  ).common;
+  assert.equal(placeholderTags.artist, "Fill Artist");
+  assert.equal(placeholderTags.album, "Fill Album");
+
+  assert.equal(bySource("d-ambiguous-single-vs-album.flac")?.status, "skipped");
+  assert.match(
+    requireValue(bySource("d-ambiguous-single-vs-album.flac")?.reason),
+    /^Album unknown/i,
+  );
+
+  assert.equal(bySource("e-disc-two-from-recording.flac")?.status, "done");
+  assert.equal(
+    bySource("e-disc-two-from-recording.flac")?.target,
+    path.join("Fill Artist", "Two Disc Album", "2-01 - Hey Jealousy.flac"),
+  );
+  assert.equal(bySource("f-capped-recording.flac")?.status, "skipped");
+
+  await makeTrack(path.join(root, "Fill Artist", "Fill Album", "01 - Song One.flac"), {
+    artist: "Fill Artist",
+    album: "Fill Album",
+    title: "Song One",
+    track: "1",
+    MUSICBRAINZ_TRACKID: recording(1),
+  });
+  await scanMusicRoot({ rootPath: root, source: "aurral" });
+  const compilationSource = path.join(isolatedState.baseDir, `source-${(sources += 1)}`);
+  await makeTrack(path.join(compilationSource, "comp.flac"), {
+    artist: "Fill Artist",
+    album: "Greatest Hits",
+    title: "Song One",
+    track: "1",
+    MUSICBRAINZ_TRACKID: recording(1),
+  });
+  const compItems = (
+    await checkAndRun(
+      await operations.startIngest({
+        sourcePath: compilationSource,
+        mode: "copy",
+        fillTags: false,
+      }),
+    )
+  ).items;
+  assert.equal(compItems[0]?.status, "done");
+  assert.equal(
+    compItems[0]?.target,
+    path.join("Fill Artist", "Greatest Hits", "01 - Song One.flac"),
+  );
+
+  await rm(root, { recursive: true, force: true });
+  resetDatabase(db);
+  clearMetadataProviderCaches();
+
+  const editionSource = path.join(isolatedState.baseDir, `source-${(sources += 1)}`);
+  await makeTrack(path.join(editionSource, "edition-by-release-track.flac"), {
+    artist: "Fill Artist",
+    album: "Fill Album",
+    title: "Song Two",
+    MUSICBRAINZ_TRACKID: recording(2),
+    MUSICBRAINZ_RELEASETRACKID: releaseTrackMbid,
+  });
+  await makeTrack(path.join(editionSource, "conflicting-release-and-track.flac"), {
+    artist: "Fill Artist",
+    album: "Fill Album",
+    title: "Song Two",
+    MUSICBRAINZ_ALBUMID: release,
+    MUSICBRAINZ_TRACKID: recording(2),
+    MUSICBRAINZ_RELEASETRACKID: releaseTrackMbid,
+  });
+  const editionItems = (
+    await checkAndRun(
+      await operations.startIngest({ sourcePath: editionSource, mode: "copy", fillTags: true }),
+    )
+  ).items;
+  const editionBySource = (name: string) =>
+    editionItems.find((entry) => entry.source.endsWith(name));
+  assert.equal(editionBySource("edition-by-release-track.flac")?.status, "done");
+  const editionTags = (
+    await parseFile(path.join(root, "Fill Artist", "Fill Album", "02 - Song Two.flac"))
+  ).common;
+  assert.equal(editionTags.mbReleaseId, radioEdit);
+  assert.equal(editionBySource("conflicting-release-and-track.flac")?.status, "done");
+  assert.equal(
+    editionBySource("conflicting-release-and-track.flac")?.target,
+    path.join("Fill Artist", "Fill Album", "Song Two.flac"),
+  );
+  assert.match(
+    requireValue(editionBySource("conflicting-release-and-track.flac")?.reason),
+    /No confident track match/i,
+  );
+  const conflictingTags = (
+    await parseFile(path.join(root, "Fill Artist", "Fill Album", "Song Two.flac"))
+  ).common;
+  assert.equal(conflictingTags.mbReleaseId, release);
+  assert.equal(conflictingTags.mbReleaseGroupId, undefined);
+
+  await rm(root, { recursive: true, force: true });
+  resetDatabase(db);
+  clearMetadataProviderCaches();
+
+  const noFillSource = path.join(isolatedState.baseDir, `source-${(sources += 1)}`);
+  await makeTrack(path.join(noFillSource, "by-recording-only.flac"), {
+    title: "Song One",
+    MUSICBRAINZ_TRACKID: recording(1),
+  });
+  await makeTrack(path.join(noFillSource, "by-release-track-only.flac"), {
+    title: "Song Two",
+    MUSICBRAINZ_RELEASETRACKID: releaseTrackMbid,
+  });
+
+  const noFill = await checkAndRun(
+    await operations.startIngest({ sourcePath: noFillSource, mode: "copy", fillTags: false }),
+  );
+  const noFillBySource = (name: string) =>
+    noFill.items.find((entry) => entry.source.endsWith(name));
+  assert.equal(noFillBySource("by-recording-only.flac")?.status, "done");
+  assert.equal(
+    noFillBySource("by-recording-only.flac")?.target,
+    path.join("Fill Artist", "Fill Album", "Song One.flac"),
+  );
+  assert.equal(noFillBySource("by-release-track-only.flac")?.status, "done");
+  assert.equal(
+    noFillBySource("by-release-track-only.flac")?.target,
+    path.join("Fill Artist", "Fill Album", "Song Two.flac"),
+  );
+
+  await rm(root, { recursive: true, force: true });
+  resetDatabase(db);
+  clearMetadataProviderCaches();
+
+  const edgeSource = path.join(isolatedState.baseDir, `source-${(sources += 1)}`);
+  await mkdir(edgeSource, { recursive: true });
+  const aiffPath = path.join(edgeSource, "aiff-by-recording.aiff");
+  const aiffGen = spawnSync(
+    "ffmpeg",
+    [
+      "-y",
+      "-v",
+      "error",
+      "-nostdin",
+      "-f",
+      "lavfi",
+      "-i",
+      "anullsrc",
+      "-t",
+      "0.2",
+      "-c:a",
+      "pcm_s16be",
+      "-write_id3v2",
+      "1",
+      "-metadata",
+      "title=Song One",
+      "-metadata",
+      `MusicBrainz Release Track Id=${releaseTrackMbid}`,
+      aiffPath,
+    ],
+    { encoding: "utf8" },
+  );
+  assert.equal(aiffGen.status, 0, aiffGen.stderr);
+  const aiffItems = (
+    await checkAndRun(
+      await operations.startIngest({ sourcePath: edgeSource, mode: "copy", fillTags: false }),
+    )
+  ).items;
+  assert.equal(aiffItems[0]?.status, "done");
+  assert.equal(aiffItems[0]?.target, path.join("Fill Artist", "Fill Album", "Song One.aiff"));
+
+  await rm(root, { recursive: true, force: true });
+  resetDatabase(db);
+  clearMetadataProviderCaches();
+
+  const editionEdgeSource = path.join(isolatedState.baseDir, `source-${(sources += 1)}`);
+  await makeTrack(path.join(editionEdgeSource, "hidden-edition.flac"), {
+    title: "Song Two",
+    MUSICBRAINZ_RELEASEGROUPID: releaseGroup.toUpperCase(),
+    MUSICBRAINZ_ALBUMID: hiddenEditionMbid.toUpperCase(),
+    MUSICBRAINZ_RELEASETRACKID: hiddenTrackMbid.toUpperCase(),
+  });
+  await makeTrack(path.join(editionEdgeSource, "hidden-recording-only.flac"), {
+    title: "Hidden Bonus",
+    MUSICBRAINZ_TRACKID: recording(6).toUpperCase(),
+  });
+  await makeTrack(path.join(editionEdgeSource, "disc-two-recording.flac"), {
+    artist: "Fill Artist",
+    album: "Fill Album",
+    title: "Song Two",
+    disc: "2",
+    MUSICBRAINZ_TRACKID: recording(2),
+  });
+  const editionEdgeItems = (
+    await checkAndRun(
+      await operations.startIngest({ sourcePath: editionEdgeSource, mode: "copy", fillTags: true }),
+    )
+  ).items;
+  const edgeBySource = (name: string) =>
+    editionEdgeItems.find((entry) => entry.source.endsWith(name));
+  assert.equal(edgeBySource("hidden-edition.flac")?.status, "done");
+  assert.equal(
+    edgeBySource("hidden-edition.flac")?.target,
+    path.join("Fill Artist", "Fill Album", "04 - Song Two.flac"),
+  );
+  assert.equal(edgeBySource("hidden-recording-only.flac")?.status, "done");
+  assert.equal(
+    edgeBySource("hidden-recording-only.flac")?.target,
+    path.join("Fill Artist", "Fill Album", "05 - Hidden Bonus.flac"),
+  );
+  assert.equal(edgeBySource("disc-two-recording.flac")?.status, "done");
+  assert.equal(
+    edgeBySource("disc-two-recording.flac")?.target,
+    path.join("Fill Artist", "Fill Album", "2-01 - Song Two.flac"),
+  );
+  const discTwoTags = (
+    await parseFile(path.join(root, "Fill Artist", "Fill Album", "2-01 - Song Two.flac"))
+  ).common;
+  assert.equal(discTwoTags.mbReleaseId, discTwoEditionMbid);
+
+  await rm(root, { recursive: true, force: true });
+  resetDatabase(db);
+  clearMetadataProviderCaches();
+
+  const filenameAndGuestSource = path.join(isolatedState.baseDir, `source-${(sources += 1)}`);
+  await makeTrack(path.join(filenameAndGuestSource, "99 - Song One.flac"), {
+    title: "Song One",
+    MUSICBRAINZ_RELEASEGROUPID: releaseGroup,
+    MUSICBRAINZ_TRACKID: recording(1),
+  });
+  await makeTrack(path.join(filenameAndGuestSource, "guest-bonus.flac"), {
+    artist: "Guest Artist",
+    album: "Fill Album",
+    title: "Bonus Intro",
+    MUSICBRAINZ_RELEASEGROUPID: releaseGroup,
+    MUSICBRAINZ_ALBUMID: deluxe,
+  });
+  const filenameAndGuestItems = (
+    await checkAndRun(
+      await operations.startIngest({
+        sourcePath: filenameAndGuestSource,
+        mode: "copy",
+        fillTags: true,
+      }),
+    )
+  ).items;
+  const fgBySource = (name: string) =>
+    filenameAndGuestItems.find((entry) => entry.source.endsWith(name));
+  assert.equal(fgBySource("99 - Song One.flac")?.status, "done");
+  assert.equal(
+    fgBySource("99 - Song One.flac")?.target,
+    path.join("Fill Artist", "Fill Album", "01 - Song One.flac"),
+  );
+  assert.equal(
+    (await parseFile(path.join(root, "Fill Artist", "Fill Album", "01 - Song One.flac"))).common
+      .trackNumber,
+    1,
+  );
+  assert.equal(fgBySource("guest-bonus.flac")?.status, "done");
+  assert.equal(
+    fgBySource("guest-bonus.flac")?.target,
+    path.join("Fill Artist", "Fill Album", "01 - Bonus Intro.flac"),
+  );
+
+  await rm(root, { recursive: true, force: true });
+  resetDatabase(db);
+  clearMetadataProviderCaches();
+
+  const outageSource = path.join(isolatedState.baseDir, `source-${(sources += 1)}`);
+  await makeTrack(path.join(outageSource, "missing-album-during-outage.flac"), {
+    artist: "Fill Artist",
+    title: "Outage Song",
+  });
+  providerDown = true;
+  const outageItems = (
+    await checkAndRun(
+      await operations.startIngest({ sourcePath: outageSource, mode: "copy", fillTags: true }),
+    )
+  ).items;
+  providerDown = false;
+  assert.equal(outageItems[0]?.status, "skipped");
+  assert.match(requireValue(outageItems[0]?.reason), /Metadata provider unavailable/);
 });
 
 function requireValue<T>(value: T | null | undefined): T {

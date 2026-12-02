@@ -24,9 +24,11 @@ type LibraryFileRecord = Pick<
   | "title"
   | "trackKey"
   | "trackMbid"
+  | "releaseTrackMbid"
   | "trackNumber"
   | "discNumber"
->;
+> &
+  Partial<Pick<ReturnType<typeof buildMetadataRecord>, "releaseDate">>;
 
 type LibraryTrackLink = LibraryTracksRow &
   Pick<LibraryAlbumTracksRow, "disc_number" | "track_number">;
@@ -75,6 +77,39 @@ function findAlbum(record: LibraryFileRecord, artist: LibraryArtistsRow | null |
         .get(record.albumMbid, `album:${record.albumMbid}`);
     if (byRelease) return byRelease;
   }
+  if (
+    !record.releaseGroupMbid &&
+    !record.albumMbid &&
+    !record.releaseTrackMbid &&
+    record.trackMbid &&
+    record.albumName === "Unknown Album"
+  ) {
+    const byTrack = db
+      .prepare<[string], LibraryAlbumsRow>(
+        `SELECT DISTINCT album.*
+         FROM library_tracks AS track
+         JOIN library_album_tracks AS link ON link.track_id = track.id
+         JOIN library_albums AS album ON album.id = link.album_id
+         WHERE track.mbid = ?
+         ORDER BY album.id
+         LIMIT 2`,
+      )
+      .all(record.trackMbid);
+    if (byTrack.length === 1) {
+      const candidate = byTrack[0]!;
+      const recordYear = /^\d{4}/.exec(String(record.releaseDate ?? ""))?.[0] ?? null;
+      const candidateYear = /^\d{4}/.exec(String(candidate.release_date ?? ""))?.[0] ?? null;
+      if (recordYear && candidateYear && recordYear !== candidateYear) return null;
+      if (record.artistName === "Unknown Artist" && !record.artistMbid) return candidate;
+      const candidateArtist = db
+        .prepare<[number], LibraryArtistsRow>("SELECT * FROM library_artists WHERE id = ?")
+        .get(candidate.artist_id);
+      const sameArtist =
+        (record.artistMbid && candidateArtist?.mbid === record.artistMbid) ||
+        (candidateArtist && isSameLibraryName(candidateArtist.name, record.artistName));
+      if (sameArtist) return candidate;
+    }
+  }
   if (record.releaseGroupMbid || record.albumMbid || !artist) return null;
   return findLibraryAlbumByArtistTitle(artist.id, record.albumName, record.title);
 }
@@ -114,16 +149,17 @@ export function matchLibraryRecord(record: LibraryFileRecord) {
         .get(album.artist_id)
     : artistByRecord;
   const track = album ? findTrack(record, album) : null;
-  const files = track
-    ? db
-        .prepare<[number], Pick<LibraryMediaFilesRow, "path">>(
-          `SELECT path FROM library_media_files
-       WHERE track_id = ? AND source = 'aurral' AND available = 1
-       ORDER BY id`,
-        )
-        .all(track.id)
-        .map((file) => file.path)
-    : [];
+  const files =
+    album && track
+      ? db
+          .prepare<[number, number], Pick<LibraryMediaFilesRow, "path">>(
+            `SELECT path FROM library_media_files
+         WHERE track_id = ? AND album_id = ? AND source = 'aurral' AND available = 1
+         ORDER BY id`,
+          )
+          .all(track.id, album.id)
+          .map((file) => file.path)
+      : [];
   return {
     artistName: artist?.name || record.artistName,
     artistMbid: artist?.mbid || record.artistMbid || null,

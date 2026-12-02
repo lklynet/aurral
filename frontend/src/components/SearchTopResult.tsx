@@ -94,7 +94,7 @@ function AlbumAction({
   pendingAlbumIds,
   onAlbumAction,
 }: AlbumProps & { album: SearchAlbum }) {
-  const state = useSearchAlbumState(album, !!pendingAlbumIds[album.id]);
+  const state = useSearchAlbumState(album, Boolean(album.id && pendingAlbumIds[album.id]));
   return (
     <>
       <SearchAlbumStatus state={state} releaseDate={album.releaseDate} />
