@@ -265,20 +265,37 @@ function buildMetadataRecord(metadata: ScannedMetadata, filePath: string, rootPa
   };
 }
 
+function followLibrarySymlinks() {
+  const value = (process.env.AURRAL_LIBRARY_FOLLOW_SYMLINKS ?? "").trim().toLowerCase();
+  return value === "1" || value === "true";
+}
+
 async function* walkAudioFiles(
   rootPath: string,
   isExcluded: (filePath: string) => boolean = () => false,
 ): AsyncGenerator<string> {
+  const followSymlinks = followLibrarySymlinks();
   const entries = await fs.readdir(rootPath, { withFileTypes: true });
   for (const entry of entries) {
-    if (entry.isDirectory()) {
-      const directory = path.join(rootPath, entry.name);
-      if (isLibraryScanExcludedDirectory(entry.name) || isExcluded(directory)) continue;
-      yield* walkAudioFiles(directory, isExcluded);
+    const entryPath = path.join(rootPath, entry.name);
+    let isDirectory = entry.isDirectory();
+    let isFile = entry.isFile();
+    if (!isDirectory && !isFile && followSymlinks && entry.isSymbolicLink()) {
+      try {
+        const target = await fs.stat(entryPath);
+        isDirectory = target.isDirectory();
+        isFile = target.isFile();
+      } catch {
+        continue;
+      }
+    }
+    if (isDirectory) {
+      if (isLibraryScanExcludedDirectory(entry.name) || isExcluded(entryPath)) continue;
+      yield* walkAudioFiles(entryPath, isExcluded);
       continue;
     }
-    if (entry.isFile() && AUDIO_EXTENSIONS.has(path.extname(entry.name).toLowerCase())) {
-      yield path.join(rootPath, entry.name);
+    if (isFile && AUDIO_EXTENSIONS.has(path.extname(entry.name).toLowerCase())) {
+      yield entryPath;
     }
   }
 }
@@ -329,7 +346,10 @@ async function resolveChangedFiles(
     let missing = false;
     try {
       stat = await fs.lstat(changedPath);
-      if (stat.isSymbolicLink()) continue;
+      if (stat.isSymbolicLink()) {
+        if (!followLibrarySymlinks()) continue;
+        stat = await fs.stat(changedPath);
+      }
     } catch (error) {
       missing = asAppError(error)?.code === "ENOENT";
       if (!missing && !AUDIO_EXTENSIONS.has(path.extname(changedPath).toLowerCase())) {
