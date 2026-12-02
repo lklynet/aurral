@@ -105,4 +105,11 @@ test("removeLocalServerData removes only server state inside userData/server and
   assert.equal(fs.existsSync(path.join(serverDir, "aurral.db")), false);
   assert.equal(fs.existsSync(path.join(logsDir, "nested.flac")), true);
   assert.equal(fs.existsSync(path.join(deceptiveDir, "album.flac")), true);
+
+  const symlinkRoot = makeTempDir();
+  const externalTarget = makeTempDir();
+  fs.writeFileSync(path.join(externalTarget, "aurral.db"), "keep");
+  fs.symlinkSync(externalTarget, path.join(symlinkRoot, "server"));
+  assert.throws(() => removeLocalServerData(symlinkRoot, path.join(symlinkRoot, "server")));
+  assert.equal(fs.existsSync(path.join(externalTarget, "aurral.db")), true);
 });

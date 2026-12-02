@@ -210,6 +210,7 @@ function SetupConnect({
       return;
     }
     autoStartedRef.current = true;
+    setAwaitingCheckout(false);
     enable.mutate({
       name: name.trim(),
       slug: normalizedSlug,
@@ -356,7 +357,7 @@ function SetupConnect({
           )}
           <span className="settings-group__note">
             {ctaNote}
-            {awaitingCheckout ? (
+            {awaitingCheckout && !enable.isPending && !alreadySubscribed ? (
               <>
                 {" "}
                 <button

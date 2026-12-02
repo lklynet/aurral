@@ -59,6 +59,18 @@ export function removeLocalServerData(
     throw new Error(`Refusing to remove unexpected server data path: ${resolvedData}`);
   }
   if (!fs.existsSync(resolvedData)) return;
+  const dataStat = fs.lstatSync(resolvedData);
+  const realRoot = canonicalPath(resolvedRoot);
+  const realData = canonicalPath(resolvedData);
+  if (
+    dataStat.isSymbolicLink() ||
+    !dataStat.isDirectory() ||
+    realData === realRoot ||
+    !isSameOrWithin(realData, realRoot) ||
+    path.basename(realData) !== "server"
+  ) {
+    throw new Error(`Refusing to remove unexpected server data path: ${resolvedData}`);
+  }
 
   const protectedPaths = preservePaths
     .map((entry) => entry.trim())
