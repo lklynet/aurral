@@ -195,6 +195,7 @@ function Onboarding() {
 
   const handleStartHubLink = async () => {
     if (startingHub || cancellingHub) return;
+    restoredPendingRef.current = false;
     setStartingHub(true);
     setError("");
     try {
@@ -212,6 +213,7 @@ function Onboarding() {
 
   const handleCancelHubLink = async () => {
     if (cancellingHub) return;
+    restoredPendingRef.current = false;
     setCancellingHub(true);
     setHubLink({ state: "none", origin: "" });
     setError("");
