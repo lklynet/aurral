@@ -5,6 +5,7 @@ import path from "node:path";
 import { afterEach, test } from "vite-plus/test";
 import { nextRendererReloadDelay } from "../../desktop/src/desktopLifecycle.ts";
 import { createDesktopSettings } from "../../desktop/src/desktopSettings.ts";
+import { removeLocalServerData } from "../../desktop/src/desktopTeardown.ts";
 
 const tempDirs: string[] = [];
 
@@ -49,4 +50,26 @@ test("desktopSettings persists windowMaximized alongside windowBounds", () => {
   const reloaded = createDesktopSettings(dir, "stable");
   assert.equal(reloaded.windowMaximized(), true);
   assert.deepEqual(reloaded.windowBounds(), { x: 10, y: 20, width: 1200, height: 800 });
+});
+
+test("removeLocalServerData removes only the server directory inside userData", () => {
+  const userData = makeTempDir();
+  const serverDir = path.join(userData, "server");
+  const keepFile = path.join(userData, "desktop.json");
+  const musicDir = makeTempDir();
+  const musicFile = path.join(musicDir, "track.flac");
+  fs.mkdirSync(serverDir, { recursive: true });
+  fs.writeFileSync(path.join(serverDir, "aurral.db"), "db");
+  fs.writeFileSync(keepFile, "{}");
+  fs.writeFileSync(musicFile, "audio");
+
+  assert.throws(() => removeLocalServerData(userData, userData));
+  assert.throws(() => removeLocalServerData(userData, musicDir));
+  assert.throws(() => removeLocalServerData(userData, path.join(userData, "other")));
+  assert.equal(fs.existsSync(musicFile), true);
+
+  removeLocalServerData(userData, serverDir);
+  assert.equal(fs.existsSync(serverDir), false);
+  assert.equal(fs.existsSync(keepFile), true);
+  assert.equal(fs.existsSync(musicFile), true);
 });

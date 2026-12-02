@@ -567,7 +567,7 @@ const v1 = new Hono<Env>()
     if (origin === appOrigin || origin === DESKTOP_ORIGIN) {
       c.header("access-control-allow-origin", origin);
       if (c.req.method === "OPTIONS") {
-        c.header("access-control-allow-methods", "GET, POST, OPTIONS");
+        c.header("access-control-allow-methods", "GET, POST, DELETE, OPTIONS");
         c.header("access-control-allow-headers", "Content-Type, Authorization");
         c.header("access-control-max-age", "600");
         return c.body(null, 204);
@@ -635,7 +635,7 @@ const v1 = new Hono<Env>()
     const token = bearer(c);
     const link = token && (await linkedLinkDetails(c.env.DB, await sha256Hex(token)));
     if (!link) return linkRevoked(c);
-    return c.json(await getConnectAccountSummary(c.env.DB, link.account_id));
+    return c.json(await getConnectAccountSummary(c.env.DB, link.account_id, link.instance_id));
   })
   .post("/connect/servers", json(connectRegisterSchema), async (c) => {
     const token = bearer(c);
@@ -682,13 +682,20 @@ const v1 = new Hono<Env>()
   })
   .delete("/connect/servers/:instanceId", async (c) => {
     const token = bearer(c);
-    const link = token && (await linkedLinkDetails(c.env.DB, await sha256Hex(token)));
-    if (!link) return linkRevoked(c);
+    if (!token) return linkRevoked(c);
     const instanceId = c.req.param("instanceId");
-    if (link.instance_id !== instanceId) return c.json({ error: "wrong_instance" }, 403);
+    let ownerAccountId: string | null = null;
+    const link = await linkedLinkDetails(c.env.DB, await sha256Hex(token));
+    if (link) {
+      if (link.instance_id !== instanceId) return c.json({ error: "wrong_instance" }, 403);
+      ownerAccountId = link.account_id;
+    } else {
+      ownerAccountId = await resolveConnectClientAccount(c.env.DB, token);
+      if (!ownerAccountId) return c.json({ error: "unauthorized" }, 401);
+    }
     const disabled = await disableConnectServer(c.env.DB, {
       instanceId,
-      ownerAccountId: link.account_id,
+      ownerAccountId,
     });
     if (!disabled.ok) return c.json({ error: disabled.error }, CONNECT_ERRORS[disabled.error]);
     return c.body(null, 204);

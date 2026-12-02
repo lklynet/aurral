@@ -1,4 +1,4 @@
-import { useId, useState, type FormEvent } from "react";
+import { useEffect, useId, useRef, useState, type FormEvent } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { parseResponse, type InferResponseType } from "hono/client";
 import { CONNECT_SLUG_PATTERN } from "../../../../../lib/connectTokens.ts";
@@ -13,6 +13,7 @@ import { queryKeys } from "../../../queryClient.ts";
 import { connectStatusQueryOptions } from "../../../queryOptions.ts";
 import { connectClient } from "../../../utils/api/clients/connect.ts";
 import { readApiError } from "../../../utils/api/errors.ts";
+import { onThisComputer } from "../../../utils/desktop.ts";
 import { HOSTED } from "../../../utils/server.ts";
 import { AddressRow } from "../components/AddressRow";
 import { useMyIdentities } from "../components/ConnectedAccountsSection";
@@ -127,12 +128,20 @@ function SetupConnect({
 }) {
   const formId = useId();
   const { showSuccess } = useToast();
-  const [name, setName] = useState(status.name || "Home Server");
+  const [name, setName] = useState(
+    status.name || (onThisComputer ? "This computer" : "Home Server"),
+  );
   const [slug, setSlug] = useState(status.slug || handle.replace(/_/g, "-"));
+  const [slugEdited, setSlugEdited] = useState(false);
+  const [customizing, setCustomizing] = useState(false);
+  const [awaitingCheckout, setAwaitingCheckout] = useState(false);
   const [slugError, setSlugError] = useState<string | null>(null);
   const [formError, setFormError] = useState<string | null>(null);
+  const autoStartedRef = useRef(false);
 
   const accountQuery = useConnectAccount(userId);
+  const suggestedSlug = accountQuery.data?.account?.suggestedSlug ?? null;
+  const effectiveSlug = !slugEdited && !status.slug && suggestedSlug ? suggestedSlug : slug;
 
   const enable = useMutation({
     mutationFn: (payload: { name: string; slug: string; startTrial: boolean }) =>
@@ -140,12 +149,15 @@ function SetupConnect({
     onSuccess: (next) => {
       setSlugError(null);
       setFormError(null);
+      setAwaitingCheckout(false);
       onEnabled(next);
       showSuccess("Aurral Connect is on");
     },
     onError: (error) => {
+      setAwaitingCheckout(false);
       const info = connectErrorInfo(error);
       if (info.isSlugError) {
+        setCustomizing(true);
         setSlugError(info.message);
         setFormError(null);
       } else {
@@ -158,14 +170,34 @@ function SetupConnect({
   const serverCount = accountQuery.data?.account?.serverCount ?? 0;
   const alreadySubscribed = entitlement?.active === true;
   const trialAvailable = entitlement ? entitlement.trialAvailable : true;
-  const normalizedSlug = normalizeSlugInput(slug);
+  const normalizedSlug = normalizeSlugInput(effectiveSlug);
   const slugValid = CONNECT_SLUG_PATTERN.test(normalizedSlug);
   const canSubmit = name.trim().length > 0 && slugValid && !enable.isPending;
   const mustSubscribe = !alreadySubscribed && !trialAvailable;
+  const showFields = customizing || Boolean(slugError) || !slugValid;
+
+  useEffect(() => {
+    if (
+      !awaitingCheckout ||
+      !alreadySubscribed ||
+      autoStartedRef.current ||
+      !canSubmit ||
+      enable.isPending
+    ) {
+      return;
+    }
+    autoStartedRef.current = true;
+    enable.mutate({
+      name: name.trim(),
+      slug: normalizedSlug,
+      startTrial: false,
+    });
+  }, [alreadySubscribed, awaitingCheckout, canSubmit, enable, name, normalizedSlug]);
 
   const handleSubmit = (event: FormEvent) => {
     event.preventDefault();
     if (!slugValid) {
+      setCustomizing(true);
       setSlugError(`Use ${SLUG_HELP}`);
       return;
     }
@@ -182,52 +214,75 @@ function SetupConnect({
   const ctaNote = alreadySubscribed
     ? `Linked as @${handle}${entitlement ? `\u00A0·\u00A0${serverCount} of ${entitlement.maxServers} servers used` : ""}`
     : mustSubscribe
-      ? `$5/month or $50/year. Come back here once you've subscribed. ${linkedAs}`
+      ? awaitingCheckout
+        ? "Waiting for your subscription on aurral.org. Come back here once checkout finishes."
+        : `$5/month or $50/year. Come back here once you've subscribed. ${linkedAs}`
       : `No card needed. Then $5/month or $50/year to keep it. ${linkedAs}`;
 
   return (
-    <SettingsGroup title="Set up Aurral Connect" note={<SetupIntro />}>
+    <SettingsGroup title="Listen away from home" note={<SetupIntro />}>
       <form onSubmit={handleSubmit}>
-        <SettingsRow
-          label="Server name"
-          htmlFor={`${formId}-name`}
-          help="Shown when you pick a server on music.aurral.org."
-        >
-          <SettingsInput
-            id={`${formId}-name`}
-            type="text"
-            maxLength={64}
-            autoComplete="off"
-            value={name}
-            onChange={(event) => setName(event.target.value)}
-          />
-        </SettingsRow>
-        <SettingsRow
-          label="Address"
-          htmlFor={`${formId}-slug`}
-          help={
-            slugError ??
-            (normalizedSlug
-              ? `Your server will be at https://${normalizedSlug}.${status.connectDomain}.`
-              : SLUG_HELP)
-          }
-          tone={slugError ? "error" : "default"}
-        >
-          <SettingsInput
-            id={`${formId}-slug`}
-            type="text"
-            maxLength={32}
-            autoCapitalize="none"
-            autoCorrect="off"
-            spellCheck={false}
-            suffix={`.${status.connectDomain}`}
-            value={slug}
-            onChange={(event) => {
-              setSlug(event.target.value);
-              if (slugError) setSlugError(null);
-            }}
-          />
-        </SettingsRow>
+        {showFields ? (
+          <>
+            <SettingsRow
+              label="Server name"
+              htmlFor={`${formId}-name`}
+              help="Shown when you pick a server on music.aurral.org and Aurral Desktop."
+            >
+              <SettingsInput
+                id={`${formId}-name`}
+                type="text"
+                maxLength={64}
+                autoComplete="off"
+                value={name}
+                onChange={(event) => setName(event.target.value)}
+              />
+            </SettingsRow>
+            <SettingsRow
+              label="Address"
+              htmlFor={`${formId}-slug`}
+              help={
+                slugError ??
+                (normalizedSlug
+                  ? `Your server will be at https://${normalizedSlug}.${status.connectDomain}.`
+                  : SLUG_HELP)
+              }
+              tone={slugError ? "error" : "default"}
+            >
+              <SettingsInput
+                id={`${formId}-slug`}
+                type="text"
+                maxLength={32}
+                autoCapitalize="none"
+                autoCorrect="off"
+                spellCheck={false}
+                suffix={`.${status.connectDomain}`}
+                value={effectiveSlug}
+                onChange={(event) => {
+                  setSlugEdited(true);
+                  setSlug(event.target.value);
+                  if (slugError) setSlugError(null);
+                }}
+              />
+            </SettingsRow>
+          </>
+        ) : (
+          <SettingsRow
+            label={name.trim() || "This computer"}
+            help={`https://${normalizedSlug}.${status.connectDomain}`}
+          >
+            <button
+              type="button"
+              className="btn btn-secondary btn-sm"
+              onClick={() => {
+                setSlug(effectiveSlug);
+                setCustomizing(true);
+              }}
+            >
+              Customize
+            </button>
+          </SettingsRow>
+        )}
         {formError ? (
           <SettingsNote tone="error">
             {formError}{" "}
@@ -248,6 +303,10 @@ function SetupConnect({
               target="_blank"
               rel="noopener noreferrer"
               className="btn btn-primary btn-sm"
+              onClick={() => {
+                autoStartedRef.current = false;
+                setAwaitingCheckout(true);
+              }}
             >
               Subscribe on aurral.org
               <ExternalLink aria-hidden="true" />

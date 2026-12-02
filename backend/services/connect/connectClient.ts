@@ -697,6 +697,7 @@ const connectAccountSchema = v.object({
     trialAvailable: v.boolean(),
   }),
   serverCount: v.number(),
+  suggestedSlug: v.optional(v.nullable(v.string()), null),
 });
 
 export function getConnectStatus() {

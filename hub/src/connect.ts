@@ -181,19 +181,67 @@ export async function getEntitlement(
   };
 }
 
+function baseSlugFromHandle(handle: string | null): string {
+  const cleaned = (handle ?? "")
+    .toLowerCase()
+    .replace(/[^a-z0-9-]+/g, "-")
+    .replace(/^-+|-+$/g, "")
+    .replace(/-{2,}/g, "-")
+    .slice(0, 26)
+    .replace(/-+$/, "");
+  return cleaned.length >= 3 ? cleaned : "home";
+}
+
+async function suggestConnectSlug(
+  db: D1Database,
+  claimant: SlugClaimant,
+  now: number,
+): Promise<string | null> {
+  const handle = await handleOf(db, claimant.ownerAccountId);
+  const base = baseSlugFromHandle(handle);
+  const candidates = [base, `${base}-2`, `${base}-3`, `${base}-4`, `${base}-5`];
+  const rows = (
+    await db
+      .prepare(
+        "SELECT slug, instance_id, released_at, released_by FROM connect_slugs WHERE slug IN (?, ?, ?, ?, ?)",
+      )
+      .bind(...candidates)
+      .all<SlugRow & { slug: string }>()
+  ).results;
+  const bySlug = new Map(rows.map((row) => [row.slug, row]));
+  for (const candidate of candidates) {
+    if (
+      checkSlug(candidate) === null &&
+      !isSlugHeld(bySlug.get(candidate) ?? null, claimant, now)
+    ) {
+      return candidate;
+    }
+  }
+  const suffix = toBase64Url(crypto.getRandomValues(new Uint8Array(4)))
+    .toLowerCase()
+    .replace(/[^a-z0-9]/g, "")
+    .slice(0, 5);
+  const fallback = `${base.slice(0, 22).replace(/-+$/, "") || "home"}-${suffix || "home"}`;
+  return checkSlug(fallback) === null ? fallback : null;
+}
+
 export async function getConnectAccountSummary(
   db: D1Database,
   accountId: string,
+  instanceId?: string,
   now = Date.now(),
 ) {
-  const [entitlement, count] = await Promise.all([
+  const [entitlement, count, suggestedSlug] = await Promise.all([
     getEntitlement(db, accountId, now),
     db
       .prepare("SELECT COUNT(*) AS count FROM connect_servers WHERE owner_account_id = ?")
       .bind(accountId)
       .first<number>("count"),
+    instanceId
+      ? suggestConnectSlug(db, { instanceId, ownerAccountId: accountId }, now)
+      : Promise.resolve(null),
   ]);
-  return { entitlement, serverCount: count ?? 0 };
+  return { entitlement, serverCount: count ?? 0, suggestedSlug };
 }
 
 function normalizeBillingInterval(value: string | null | undefined): PolarBillingInterval | null {

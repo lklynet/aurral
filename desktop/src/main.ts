@@ -41,6 +41,7 @@ import {
   stopZygotesBeforeExit,
 } from "./desktopLifecycle.ts";
 import { createDesktopSettings, type WindowBounds } from "./desktopSettings.ts";
+import { removeLocalServerData } from "./desktopTeardown.ts";
 import { createLocalServer, type ServerLayout } from "./localServer.ts";
 import { createMacSelfReplaceUpdater, resolveMacAppBundle } from "./macUpdater.ts";
 import { createSignIn } from "./signIn.ts";
@@ -490,6 +491,12 @@ function start() {
     await server.stop();
   };
 
+  const teardownServer = async () => {
+    settings.update({ runServer: false });
+    await server.stop();
+    removeLocalServerData(userData, dataDir);
+  };
+
   const updateSettings = (patch: unknown) => {
     if (!isRecord(patch)) return settings.get();
     const before = settings.get();
@@ -538,6 +545,7 @@ function start() {
     "server:state": () => server.state(),
     "server:start": () => startServer(),
     "server:stop": () => stopServer(),
+    "server:teardown": () => teardownServer(),
     "server:reveal": (target) => {
       if (target === "log") shell.showItemInFolder(logFile);
       else void shell.openPath(dataDir);

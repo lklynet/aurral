@@ -28,15 +28,23 @@ import {
   openThisComputer,
   whenLocalServerSettles,
 } from "../utils/desktop.ts";
-import { activeServer, hostOf, normalizeAddress, saveServer } from "../utils/server.ts";
+import {
+  activeServer,
+  forgetServerByInstance,
+  hostOf,
+  normalizeAddress,
+  saveServer,
+} from "../utils/server.ts";
 import { checkServer } from "./checkServer.ts";
 import {
+  HUB_ORIGIN,
   approveConnectLink,
   completeConnectCallback,
   exchangeServerSession,
   fetchConnectServers,
   normalizeConnectReturnTo,
   readConnectSession,
+  removeConnectServer,
   setHostedLoginNotice,
   signInWithDesktop,
   signOutConnect,
@@ -144,12 +152,14 @@ function UnreachableCard({
   isConnect,
   onRetry,
   onUseAnother,
+  onRemove,
 }: {
   address: string;
   name?: string;
   isConnect?: boolean;
   onRetry: () => void;
   onUseAnother: () => void;
+  onRemove?: () => void;
 }) {
   const host = hostOf(address);
   return (
@@ -166,6 +176,15 @@ function UnreachableCard({
         >
           Use another server
         </button>
+        {onRemove ? (
+          <button
+            type="button"
+            className="btn btn-danger btn--full login-submit"
+            onClick={onRemove}
+          >
+            Remove server
+          </button>
+        ) : null}
       </div>
     </Card>
   );
@@ -673,6 +692,8 @@ function ConnectPicker({
     address: string;
   } | null>(null);
   const [offlineServer, setOfflineServer] = useState<ConnectDiscoveredServer | null>(null);
+  const [confirmRemove, setConfirmRemove] = useState<ConnectDiscoveredServer | null>(null);
+  const [removing, setRemoving] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const attempt = useRef(0);
   const onSetupLocalRef = useRef(onSetupLocal);
@@ -892,6 +913,28 @@ function ConnectPicker({
     onSignedOut();
   };
 
+  const handleConfirmRemove = async () => {
+    if (!confirmRemove || removing) return;
+    const target = confirmRemove;
+    setRemoving(true);
+    setError(null);
+    const result = await removeConnectServer(session.token, target.instanceId);
+    setRemoving(false);
+    if (!result.ok) {
+      setConfirmRemove(null);
+      if (result.reason === "unauthorized") {
+        onSignedOut("Your Aurral sign-in expired. Sign in again.");
+        return;
+      }
+      setError("Couldn't remove that server. Try again.");
+      return;
+    }
+    forgetServerByInstance(target.instanceId, target.connectUrl);
+    setServers((prev) => prev.filter((entry) => entry.instanceId !== target.instanceId));
+    setOfflineServer((prev) => (prev?.instanceId === target.instanceId ? null : prev));
+    setConfirmRemove(null);
+  };
+
   const accountBar = (
     <div className="hosted-account-bar">
       <span>
@@ -905,6 +948,43 @@ function ConnectPicker({
   );
 
   const footer = exit ? <ExitFooter exit={exit} /> : null;
+
+  if (confirmRemove) {
+    const host = hostOf(confirmRemove.connectUrl);
+    return (
+      <Card
+        title={`Remove ${confirmRemove.name}?`}
+        address={host}
+        subtitle={`This turns off Aurral Connect for ${host} and removes it from your account. Music and files on that computer stay untouched.`}
+      >
+        <div className="hosted-actions">
+          <button
+            type="button"
+            className="btn btn-danger btn--full login-submit"
+            disabled={removing}
+            onClick={() => void handleConfirmRemove()}
+          >
+            {removing ? (
+              <>
+                <DotLoader size="sm" label={null} />
+                Removing…
+              </>
+            ) : (
+              "Remove server"
+            )}
+          </button>
+          <button
+            type="button"
+            className="btn btn-secondary btn--full login-submit"
+            disabled={removing}
+            onClick={() => setConfirmRemove(null)}
+          >
+            Cancel
+          </button>
+        </div>
+      </Card>
+    );
+  }
 
   if (connecting) {
     return (
@@ -944,6 +1024,9 @@ function ConnectPicker({
         }
         onUseAnother={() =>
           reauth ? continueAfterConnecting(reauth.returnTo ?? "/") : setOfflineServer(null)
+        }
+        onRemove={
+          offlineServer.isOwner && !reauth ? () => setConfirmRemove(offlineServer) : undefined
         }
       />
     );
@@ -1071,29 +1154,39 @@ function ConnectPicker({
           const lanAddress = lanByInstance[server.instanceId] ?? null;
           const reachable = Boolean(lanAddress) || server.online;
           return (
-            <button
-              key={server.instanceId}
-              type="button"
-              className="hosted-server-row"
-              onClick={() => void openServer(server, handle, lanAddress)}
-            >
-              <span className="hosted-server-row__main">
-                <span
-                  className={`hosted-server-row__name${reachable ? "" : " hosted-server-row__name--offline"}`}
+            <div key={server.instanceId} className="hosted-server-item">
+              <button
+                type="button"
+                className="hosted-server-row"
+                onClick={() => void openServer(server, handle, lanAddress)}
+              >
+                <span className="hosted-server-row__main">
+                  <span
+                    className={`hosted-server-row__name${reachable ? "" : " hosted-server-row__name--offline"}`}
+                  >
+                    {server.name}
+                  </span>
+                  <span className="hosted-server-row__host">
+                    {hostOf(lanAddress ?? server.connectUrl)}
+                  </span>
+                </span>
+                <span className="hosted-server-row__meta">
+                  <span>
+                    {lanAddress ? "Local network" : server.online ? "Aurral Connect" : "Offline"}
+                  </span>
+                  <ChevronRight aria-hidden="true" />
+                </span>
+              </button>
+              {server.isOwner && !reachable ? (
+                <button
+                  type="button"
+                  className="btn btn-ghost-danger btn-sm"
+                  onClick={() => setConfirmRemove(server)}
                 >
-                  {server.name}
-                </span>
-                <span className="hosted-server-row__host">
-                  {hostOf(lanAddress ?? server.connectUrl)}
-                </span>
-              </span>
-              <span className="hosted-server-row__meta">
-                <span>
-                  {lanAddress ? "Local network" : server.online ? "Aurral Connect" : "Offline"}
-                </span>
-                <ChevronRight aria-hidden="true" />
-              </span>
-            </button>
+                  Remove
+                </button>
+              ) : null}
+            </div>
           );
         })}
       </div>
@@ -1114,6 +1207,14 @@ function ConnectPicker({
             Set up on this computer
           </button>
         ) : null}
+        <a
+          href={`${HUB_ORIGIN}/account`}
+          target="_blank"
+          rel="noopener noreferrer"
+          className="login-local-toggle"
+        >
+          Manage on aurral.org
+        </a>
       </div>
       {footer}
     </Card>

@@ -9,6 +9,7 @@ import {
   fetchConnectServers,
   normalizeConnectReturnTo,
   readConnectSession,
+  removeConnectServer,
   setHostedLoginNotice,
   signInWithDesktop,
   writeConnectSession,
@@ -398,6 +399,32 @@ test("approveConnectLink posts the link code with the client token and clears ex
   globalThis.fetch = async () =>
     new Response(JSON.stringify({ error: "unauthorized" }), { status: 401 });
   assert.deepEqual(await approveConnectLink("client-tok", "ABCD-2345"), {
+    ok: false,
+    reason: "unauthorized",
+  });
+  assert.equal(readConnectSession(), null);
+});
+
+test("removeConnectServer sends DELETE with client token and clears session on 401", async () => {
+  writeConnectSession({ token: "client-tok", expiresAt: Date.now() + 60_000, handle: "lee_k" });
+  let seenMethod = "";
+  let seenUrl = "";
+  let seenAuth = "";
+  globalThis.fetch = async (input, init) => {
+    seenUrl = String(input);
+    seenMethod = init?.method ?? "GET";
+    seenAuth = new Headers(init?.headers).get("authorization") ?? "";
+    return new Response(null, { status: 204 });
+  };
+
+  assert.deepEqual(await removeConnectServer("client-tok", "inst-42"), { ok: true });
+  assert.equal(seenMethod, "DELETE");
+  assert.ok(seenUrl.endsWith("/v1/connect/servers/inst-42"));
+  assert.equal(seenAuth, "Bearer client-tok");
+
+  globalThis.fetch = async () =>
+    new Response(JSON.stringify({ error: "unauthorized" }), { status: 401 });
+  assert.deepEqual(await removeConnectServer("client-tok", "inst-42"), {
     ok: false,
     reason: "unauthorized",
   });
