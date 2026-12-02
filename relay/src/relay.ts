@@ -54,6 +54,8 @@ export interface RelayOptions {
   publicKeys?: readonly ConnectPublicJwk[];
   maxStreamsPerTunnel?: number;
   maxBufferedBytes?: number;
+  maxBytesPerSecondPerTunnel?: number;
+  burstBytesPerTunnel?: number;
   expiryCheckIntervalMs?: number;
   now?: () => number;
   fetchImpl?: typeof fetch;
@@ -64,6 +66,10 @@ type PendingHttpStream = {
   res: ServerResponse;
   headersSent: boolean;
   backpressured: boolean;
+  shaped: boolean;
+  ended: boolean;
+  pendingChunks: Uint8Array[];
+  pendingBytes: number;
 };
 
 type PendingWsStream = {
@@ -81,10 +87,20 @@ type ActiveTunnel = {
   expiresAtMs: number;
   nextStreamId: number;
   streams: Map<number, PendingHttpStream | PendingWsStream>;
+  bucketTokens: number;
+  bucketUpdatedAtMs: number;
+  pendingShapedBytes: number;
+  shapedResumeTimer: ReturnType<typeof setTimeout> | null;
 };
 
 const JWKS_CACHE_TTL_MS = 60 * 60 * 1000;
 const JWKS_MIN_REFRESH_MS = 30 * 1000;
+const DEFAULT_MAX_BYTES_PER_SECOND_PER_TUNNEL = 2_500_000;
+const DEFAULT_BURST_SECONDS = 10;
+const MAX_SHAPED_QUEUE_BYTES_PER_STREAM = 16 * 1024 * 1024;
+const MAX_SHAPED_QUEUE_BYTES_PER_TUNNEL = 32 * 1024 * 1024;
+const SHAPING_FLUSH_SLICE_MS = 50;
+const MIN_SHAPING_RESUME_DELAY_MS = 10;
 const MAX_PENDING_WS_FRAMES = 64;
 const MAX_PENDING_WS_BYTES = 256 * 1024;
 const REQUEST_HEADER_STRIP = new Set([
@@ -157,6 +173,28 @@ export function createRelayServer(options: RelayOptions = {}) {
   const maxStreams = options.maxStreamsPerTunnel ?? 200;
   const maxBufferedBytes = options.maxBufferedBytes ?? 1024 * 1024;
   const maxStreamResponseBytes = maxBufferedBytes * 4;
+  const maxBytesPerSecond = Math.max(
+    0,
+    options.maxBytesPerSecondPerTunnel ?? DEFAULT_MAX_BYTES_PER_SECOND_PER_TUNNEL,
+  );
+  const burstBytes =
+    maxBytesPerSecond > 0
+      ? options.burstBytesPerTunnel !== undefined && options.burstBytesPerTunnel > 0
+        ? options.burstBytesPerTunnel
+        : maxBytesPerSecond * DEFAULT_BURST_SECONDS
+      : 0;
+  const maxShapedQueueBytes = Math.max(maxStreamResponseBytes, MAX_SHAPED_QUEUE_BYTES_PER_STREAM);
+  const maxShapedQueueBytesPerTunnel = Math.max(
+    maxShapedQueueBytes,
+    MAX_SHAPED_QUEUE_BYTES_PER_TUNNEL,
+  );
+  const shapingFlushTargetBytes =
+    maxBytesPerSecond > 0
+      ? Math.min(
+          burstBytes,
+          Math.max(1, Math.floor((maxBytesPerSecond * SHAPING_FLUSH_SLICE_MS) / 1000)),
+        )
+      : 0;
   const now = options.now ?? (() => Date.now());
   const fetchImpl = options.fetchImpl ?? fetch;
 
@@ -267,7 +305,207 @@ export function createRelayServer(options: RelayOptions = {}) {
     tunnel.streams.clear();
   }
 
+  function clearShapedResumeTimer(tunnel: ActiveTunnel) {
+    if (tunnel.shapedResumeTimer !== null) {
+      clearTimeout(tunnel.shapedResumeTimer);
+      tunnel.shapedResumeTimer = null;
+    }
+  }
+
+  function refillBucket(tunnel: ActiveTunnel, currentMs: number) {
+    if (maxBytesPerSecond <= 0) return;
+    const elapsedMs = Math.max(0, currentMs - tunnel.bucketUpdatedAtMs);
+    if (elapsedMs > 0) {
+      tunnel.bucketTokens = Math.min(
+        burstBytes,
+        tunnel.bucketTokens + (elapsedMs / 1000) * maxBytesPerSecond,
+      );
+      tunnel.bucketUpdatedAtMs = currentMs;
+    }
+  }
+
+  function dropPendingShapedBytes(tunnel: ActiveTunnel, stream: PendingHttpStream) {
+    if (stream.pendingBytes > 0) {
+      tunnel.pendingShapedBytes = Math.max(0, tunnel.pendingShapedBytes - stream.pendingBytes);
+      stream.pendingBytes = 0;
+      stream.pendingChunks.length = 0;
+    }
+  }
+
+  function pauseHttpStreamForShaping(
+    tunnel: ActiveTunnel,
+    streamId: number,
+    stream: PendingHttpStream,
+  ) {
+    if (!stream.shaped) {
+      const alreadyPaused = stream.backpressured;
+      stream.shaped = true;
+      if (!alreadyPaused && tunnel.ws.readyState === WebSocket.OPEN) {
+        tunnel.ws.send(encodeFrame(FRAME_STREAM_PAUSE, streamId));
+      }
+    }
+  }
+
+  function writeHttpChunk(
+    tunnel: ActiveTunnel,
+    streamId: number,
+    stream: PendingHttpStream,
+    chunk: Uint8Array,
+  ): boolean {
+    if (stream.res.writableEnded) return false;
+    if (stream.res.writableLength + chunk.byteLength > maxStreamResponseBytes) {
+      resetHttpStream(tunnel, streamId, stream);
+      return false;
+    }
+    const ok = stream.res.write(chunk);
+    if (!ok && !stream.backpressured) {
+      const alreadyPaused = stream.shaped;
+      stream.backpressured = true;
+      if (!alreadyPaused && tunnel.ws.readyState === WebSocket.OPEN) {
+        tunnel.ws.send(encodeFrame(FRAME_STREAM_PAUSE, streamId));
+      }
+      stream.res.once("drain", () => {
+        stream.backpressured = false;
+        if (tunnel.streams.get(streamId) !== stream) return;
+        if (stream.pendingChunks.length > 0) {
+          flushShapedStreams(tunnel);
+          return;
+        }
+        if (!stream.shaped && tunnel.ws.readyState === WebSocket.OPEN) {
+          tunnel.ws.send(encodeFrame(FRAME_STREAM_RESUME, streamId));
+        }
+      });
+    }
+    return true;
+  }
+
+  function flushShapedStreams(tunnel: ActiveTunnel) {
+    if (maxBytesPerSecond <= 0 || tunnel.ws.readyState !== WebSocket.OPEN) return;
+    refillBucket(tunnel, now());
+
+    let progressed = true;
+    while (Math.floor(tunnel.bucketTokens) >= 1 && progressed) {
+      progressed = false;
+      for (const [streamId, entry] of [...tunnel.streams]) {
+        const available = Math.floor(tunnel.bucketTokens);
+        if (available < 1) break;
+        if (entry.kind !== "http" || entry.backpressured || entry.pendingChunks.length === 0) {
+          continue;
+        }
+        const head = entry.pendingChunks[0];
+        if (!head) continue;
+        let toWrite: Uint8Array;
+        if (head.byteLength <= available) {
+          entry.pendingChunks.shift();
+          toWrite = head;
+        } else {
+          toWrite = head.subarray(0, available);
+          entry.pendingChunks[0] = head.subarray(available);
+        }
+        entry.pendingBytes -= toWrite.byteLength;
+        tunnel.pendingShapedBytes = Math.max(0, tunnel.pendingShapedBytes - toWrite.byteLength);
+        if (!writeHttpChunk(tunnel, streamId, entry, toWrite)) {
+          progressed = true;
+          continue;
+        }
+        tunnel.bucketTokens -= toWrite.byteLength;
+        progressed = true;
+        if (entry.pendingChunks.length === 0 && entry.ended) {
+          tunnel.streams.delete(streamId);
+          if (!entry.res.writableEnded) entry.res.end();
+        }
+      }
+    }
+
+    let hasReadyPending = false;
+    let hasShapedStreams = false;
+    for (const [streamId, entry] of tunnel.streams) {
+      if (entry.kind !== "http") continue;
+      if (entry.pendingChunks.length > 0 && !entry.backpressured) {
+        hasReadyPending = true;
+      }
+      if (entry.shaped) {
+        if (tunnel.bucketTokens >= 1 && entry.pendingChunks.length === 0) {
+          entry.shaped = false;
+          if (!entry.backpressured) {
+            tunnel.ws.send(encodeFrame(FRAME_STREAM_RESUME, streamId));
+          }
+        } else {
+          hasShapedStreams = true;
+        }
+      }
+    }
+
+    if (hasReadyPending || (hasShapedStreams && tunnel.bucketTokens < 1)) {
+      scheduleShapedResume(tunnel);
+    }
+  }
+
+  function scheduleShapedResume(tunnel: ActiveTunnel) {
+    if (maxBytesPerSecond <= 0 || tunnel.shapedResumeTimer !== null) return;
+    const needed = Math.max(1, shapingFlushTargetBytes - tunnel.bucketTokens);
+    const delayMs = Math.max(
+      MIN_SHAPING_RESUME_DELAY_MS,
+      Math.ceil((needed / maxBytesPerSecond) * 1000),
+    );
+    tunnel.shapedResumeTimer = setTimeout(() => {
+      tunnel.shapedResumeTimer = null;
+      flushShapedStreams(tunnel);
+    }, delayMs);
+    tunnel.shapedResumeTimer.unref();
+  }
+
+  function forwardOrShapeHttpData(
+    tunnel: ActiveTunnel,
+    streamId: number,
+    stream: PendingHttpStream,
+    payload: Uint8Array,
+  ) {
+    if (maxBytesPerSecond <= 0) {
+      writeHttpChunk(tunnel, streamId, stream, payload);
+      return;
+    }
+    refillBucket(tunnel, now());
+    let remaining = payload;
+    if (stream.pendingChunks.length === 0 && !stream.backpressured) {
+      const available = Math.floor(tunnel.bucketTokens);
+      if (available >= remaining.byteLength) {
+        if (!writeHttpChunk(tunnel, streamId, stream, remaining)) return;
+        tunnel.bucketTokens -= remaining.byteLength;
+        if (tunnel.bucketTokens < 1) {
+          pauseHttpStreamForShaping(tunnel, streamId, stream);
+          scheduleShapedResume(tunnel);
+        }
+        return;
+      }
+      if (available >= 1) {
+        const slice = remaining.subarray(0, available);
+        if (!writeHttpChunk(tunnel, streamId, stream, slice)) return;
+        tunnel.bucketTokens -= slice.byteLength;
+        remaining = remaining.subarray(available);
+      }
+    }
+    const nextPendingBytes = stream.pendingBytes + remaining.byteLength;
+    if (
+      (stream.backpressured &&
+        stream.res.writableLength + nextPendingBytes > maxStreamResponseBytes) ||
+      nextPendingBytes > maxShapedQueueBytes ||
+      tunnel.pendingShapedBytes + remaining.byteLength > maxShapedQueueBytesPerTunnel
+    ) {
+      resetHttpStream(tunnel, streamId, stream);
+      return;
+    }
+    stream.pendingChunks.push(remaining);
+    stream.pendingBytes = nextPendingBytes;
+    tunnel.pendingShapedBytes += remaining.byteLength;
+    pauseHttpStreamForShaping(tunnel, streamId, stream);
+    if (!stream.backpressured) {
+      scheduleShapedResume(tunnel);
+    }
+  }
+
   function unregisterTunnel(tunnel: ActiveTunnel, notifyOffline: boolean) {
+    clearShapedResumeTimer(tunnel);
     if (tunnelsBySlug.get(tunnel.slug) === tunnel) tunnelsBySlug.delete(tunnel.slug);
     if (tunnelsByInstance.get(tunnel.instanceId) === tunnel) {
       tunnelsByInstance.delete(tunnel.instanceId);
@@ -277,6 +515,7 @@ export function createRelayServer(options: RelayOptions = {}) {
   }
 
   function resetHttpStream(tunnel: ActiveTunnel, streamId: number, stream: PendingHttpStream) {
+    dropPendingShapedBytes(tunnel, stream);
     tunnel.streams.delete(streamId);
     if (!stream.headersSent && !stream.res.writableEnded) {
       try {
@@ -312,6 +551,10 @@ export function createRelayServer(options: RelayOptions = {}) {
       expiresAtMs: ticket.exp * 1000,
       nextStreamId: 1,
       streams: new Map(),
+      bucketTokens: burstBytes,
+      bucketUpdatedAtMs: now(),
+      pendingShapedBytes: 0,
+      shapedResumeTimer: null,
     };
     tunnelsBySlug.set(tunnel.slug, tunnel);
     tunnelsByInstance.set(tunnel.instanceId, tunnel);
@@ -372,35 +615,22 @@ export function createRelayServer(options: RelayOptions = {}) {
           return;
         }
         if (frame.type === FRAME_RES_DATA) {
-          if (!stream.headersSent || stream.res.writableEnded) return;
-          if (stream.res.writableLength + frame.payload.byteLength > maxStreamResponseBytes) {
-            resetHttpStream(tunnel, frame.streamId, stream);
-            return;
-          }
-          const ok = stream.res.write(frame.payload);
-          if (!ok && !stream.backpressured) {
-            stream.backpressured = true;
-            if (ws.readyState === WebSocket.OPEN) {
-              ws.send(encodeFrame(FRAME_STREAM_PAUSE, frame.streamId));
-            }
-            stream.res.once("drain", () => {
-              stream.backpressured = false;
-              if (
-                tunnel.streams.get(frame.streamId) === stream &&
-                ws.readyState === WebSocket.OPEN
-              ) {
-                ws.send(encodeFrame(FRAME_STREAM_RESUME, frame.streamId));
-              }
-            });
-          }
+          if (!stream.headersSent || stream.res.writableEnded || stream.ended) return;
+          if (frame.payload.byteLength === 0) return;
+          forwardOrShapeHttpData(tunnel, frame.streamId, stream, frame.payload);
           return;
         }
         if (frame.type === FRAME_RES_END) {
+          if (stream.pendingChunks.length > 0) {
+            stream.ended = true;
+            return;
+          }
           tunnel.streams.delete(frame.streamId);
           if (!stream.res.writableEnded) stream.res.end();
           return;
         }
         if (frame.type === FRAME_STREAM_RST) {
+          dropPendingShapedBytes(tunnel, stream);
           tunnel.streams.delete(frame.streamId);
           if (!stream.headersSent && !stream.res.writableEnded) {
             stream.res.writeHead(502, { "content-type": "application/json" });
@@ -535,7 +765,16 @@ export function createRelayServer(options: RelayOptions = {}) {
       return;
     }
 
-    tunnel.streams.set(streamId, { kind: "http", res, headersSent: false, backpressured: false });
+    tunnel.streams.set(streamId, {
+      kind: "http",
+      res,
+      headersSent: false,
+      backpressured: false,
+      shaped: false,
+      ended: false,
+      pendingChunks: [],
+      pendingBytes: 0,
+    });
 
     const remoteIp = resolveClientIp(req);
 
@@ -579,6 +818,8 @@ export function createRelayServer(options: RelayOptions = {}) {
       }
     });
     res.on("close", () => {
+      const existing = tunnel.streams.get(streamId);
+      if (existing?.kind === "http") dropPendingShapedBytes(tunnel, existing);
       if (
         !res.writableEnded &&
         tunnel.streams.delete(streamId) &&
@@ -716,6 +957,7 @@ export function createRelayServer(options: RelayOptions = {}) {
     async close() {
       clearInterval(expiryTimer);
       for (const tunnel of [...tunnelsBySlug.values()]) {
+        clearShapedResumeTimer(tunnel);
         tunnel.ws.terminate();
       }
       for (const client of tunnelWss.clients) client.terminate();
