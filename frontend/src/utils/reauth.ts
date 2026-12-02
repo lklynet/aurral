@@ -127,13 +127,16 @@ export async function promptReauth() {
     }
     return true;
   } catch (err) {
+    const status = asApiError(err)?.response?.status;
     const body = getApiErrorBody(err);
     window.alert(
-      body?.error === "no_local_password"
-        ? body.message || "This account has no local password. Sign out and back in to continue."
-        : body?.error === "password_sign_in_disabled"
-          ? body.message || "Password sign-in is turned off. Sign in with SSO."
-          : "That password wasn't correct.",
+      status === 429
+        ? body?.message || "Too many attempts. Wait a bit before trying again."
+        : body?.error === "no_local_password"
+          ? body.message || "This account has no local password. Sign out and back in to continue."
+          : body?.error === "password_sign_in_disabled"
+            ? body.message || "Password sign-in is turned off. Sign in with SSO."
+            : "That password wasn't correct.",
     );
     return false;
   }
