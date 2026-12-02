@@ -900,7 +900,7 @@ function LibraryPage() {
           ? pageData.tracks.length
           : filteredTracks.length;
       const loaded = filteredTracks.length;
-      const pageStart = (pageIndex - 1) * LIBRARY_PAGE_SIZE;
+      const pageStart = (pageIndex - 1) * listPageSize;
       const hasMore =
         pageData && "hasMore" in pageData && pageData.kind === "tracks" ? pageData.hasMore : false;
       return {
@@ -920,7 +920,7 @@ function LibraryPage() {
       const total = favoritePages?.tracks?.total ?? favoriteTracks.length;
       const pageCount = favoritePages?.tracks?.tracks?.length ?? favoriteTracks.length;
       const loaded = favoriteTracks.length;
-      const pageStart = (pageIndex - 1) * LIBRARY_PAGE_SIZE;
+      const pageStart = (pageIndex - 1) * listPageSize;
       const hasMore = favoritePages?.tracks?.hasMore ?? false;
       return {
         favorite: true,
@@ -950,6 +950,7 @@ function LibraryPage() {
     ownedLibraryTracks.length,
     pageData,
     pageIndex,
+    listPageSize,
     section,
     selectedArtist,
     selectedGenre,
