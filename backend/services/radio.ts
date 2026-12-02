@@ -5,6 +5,8 @@ import { isSameArtist, matchesArtistKeys } from "../../lib/artistMatch.ts";
 import { getBlockedArtistKeys } from "./discovery/feedback.ts";
 import { getBlockedTagKeys, hasBlockedTag } from "./discovery/blockedTags.ts";
 import { discoverLinks } from "./discovery/discoverLinks.ts";
+import { pluginRadioTrackIds, radioPlugin } from "./plugins/pluginRadio.ts";
+import type { RequestUser } from "../middleware/requestUser.ts";
 
 export type RadioArtistRef = { id?: string | null; mbid?: string | null; name?: string | null };
 
@@ -18,6 +20,7 @@ type SimilarArtist = { mbid: string | null; name: string; match: number };
 
 type RadioOptions = {
   userId: number | null;
+  user?: RequestUser;
   seed: RadioSeed;
   exclude?: string[];
   limit?: number;
@@ -49,6 +52,9 @@ const MAIN_GENRE_SHARE = 0.2;
 const RECENT_PLAY_MS = 24 * 60 * 60 * 1000;
 const RECENT_PENALTY = 0.15;
 const FALLBACK_SCORE = 0.05;
+
+const radioSize = (limit: number) =>
+  Math.max(1, Math.min(MAX_LIMIT, Math.floor(limit) || DEFAULT_LIMIT));
 
 const placeholders = (values: readonly unknown[]) => values.map(() => "?").join(",");
 
@@ -529,8 +535,51 @@ function choose(
   return spreadArtists(picked);
 }
 
+async function pluginRadio({
+  userId,
+  user,
+  seed,
+  exclude = [],
+  limit = DEFAULT_LIMIT,
+}: RadioOptions) {
+  if (userId == null || !user || uniqueText(seed.albumIds).length || seed.artists?.length) {
+    return null;
+  }
+  const plugin = radioPlugin();
+  if (!plugin) return null;
+  const resolved = resolveSeed(seed, false);
+  const [seedTrackId, ...otherSeedTracks] = resolved.trackIds;
+  if (seedTrackId === undefined || otherSeedTracks.length) return null;
+  const size = radioSize(limit);
+  const answer = await withinBudget(pluginRadioTrackIds(plugin, user, seedTrackId, size), null);
+  if (!answer) return null;
+  const excluded = new Set([...positiveIds(exclude), seedTrackId]);
+  const wanted = [...new Set(answer)].filter((trackId) => !excluded.has(trackId));
+  const playable = db
+    .prepare<number[], Candidate>(
+      `SELECT ${CANDIDATE_COLUMNS} ${CANDIDATE_FROM}
+         AND track.id IN (${placeholders(wanted)})
+       GROUP BY track.id`,
+    )
+    .all(...wanted);
+  const artistOf = new Map(playable.map((track) => [track.trackId, track.artistId]));
+  const seedArtistIds = new Set(resolved.artists.map((artist) => artist.id));
+  const blocked = withoutBlockedArtists(
+    new Map(playable.map((track) => [track.artistId, 1])),
+    seedArtistIds,
+    userId,
+  );
+  const trackIds = wanted
+    .filter((trackId) => {
+      const artistId = artistOf.get(trackId);
+      return artistId !== undefined && !blocked.has(artistId);
+    })
+    .slice(0, size);
+  return trackIds.length >= Math.ceil(size / 2) ? trackIds : null;
+}
+
 export async function buildRadio(options: RadioOptions) {
-  return (await radioPicks(options)).map((pick) => pick.trackId);
+  return (await pluginRadio(options)) ?? (await radioPicks(options)).map((pick) => pick.trackId);
 }
 
 export async function radioPicks({
@@ -543,7 +592,7 @@ export async function radioPicks({
   similarArtists = withDiscoverLinks(userId),
   fill = true,
 }: RadioOptions) {
-  const size = Math.max(1, Math.min(MAX_LIMIT, Math.floor(limit) || DEFAULT_LIMIT));
+  const size = radioSize(limit);
   const resolved = resolveSeed(seed, fill);
   if (!resolved.artists.length && !resolved.external.length) return [];
   const seedArtistIds = new Set(resolved.artists.map((artist) => artist.id));

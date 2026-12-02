@@ -830,7 +830,12 @@ export async function getSimilarSongs(
   const seed = radioSeedFor(parseId(value), artistOnly);
   if (!seed) return [];
   const userId = user && user.id > 0 ? user.id : null;
-  const trackIds = await buildRadio({ userId, seed, limit: normalizeLimit(count, 50) });
+  const trackIds = await buildRadio({
+    userId,
+    user: user ?? undefined,
+    seed,
+    limit: normalizeLimit(count, 50),
+  });
   const library = indexFocusedLibrary(
     getLibraryForTrackIds({ ids: trackIds, source: "all", availableOnly: true }),
     viewerFor(user),

@@ -36,6 +36,7 @@ Aurral calls one function with one object and waits for its answer.
   "events": ["playlist.changed"],
   "downloadSource": null,
   "importList": null,
+  "radio": false,
   "schedule": null,
   "apiAccess": false
 }
@@ -56,6 +57,7 @@ Aurral calls one function with one object and waits for its answer.
 | `events`         | Events the plugin receives. See [Events](#events).                                                                                                                                                                                                               |
 | `downloadSource` | `{}` for a track source. Add `"albums": true` to download albums, `"tracks": false` for an album-only source, `"files": true` to download one track from an album, and `"upgrades": true` to supply quality upgrades. See [Download sources](#download-sources). |
 | `importList`     | `{ "label": "Bandcamp", "hosts": ["bandcamp.com"] }` to import playlists from links on those hosts. See [Import lists](#import-lists).                                                                                                                           |
+| `radio`          | `true` to pick the tracks for a song's radio. See [Song radio](#song-radio).                                                                                                                                                                                     |
 | `schedule`       | `"15m"`, `"1h"`, `"6h"`, or `"24h"` to run `scheduled` that often. See [Schedules](#schedules).                                                                                                                                                                  |
 | `apiAccess`      | `true` to get a key to Aurral's API. See [Aurral's API](#aurrals-api).                                                                                                                                                                                           |
 
@@ -92,7 +94,7 @@ export default {
 };
 ```
 
-Each manifest entry needs its function: `test`, `actions.<id>`, `events["<event>"]`, `downloadSource.search` and the rest, `importList.fetch`, or `scheduled`. A missing function counts as broken.
+Each manifest entry needs its function: `test`, `actions.<id>`, `events["<event>"]`, `downloadSource.search` and the rest, `importList.fetch`, `radio`, or `scheduled`. A missing function counts as broken.
 
 ## Test
 
@@ -237,6 +239,12 @@ Set `"keeps": true` in `downloadSource` when the client keeps every album Aurral
 The plugin shows as a source in **Import playlist**. A user pastes a link on one of the `hosts` (subdomains count) and Aurral calls `importList.fetch({ url })`. Return `{ name, artworkUrl, tracks }`. Each track needs `artist` and `title` and can have `album`, `durationMs`, and `mbid`. Return up to 5000 tracks. When the user keeps the playlist synced, Aurral calls `fetch` again on its schedule. A fetch has 2 minutes.
 
 Add `"sync": false` when a link's playlist never changes, such as a playlist the plugin builds once. Aurral then imports it once and doesn't offer sync.
+
+## Song radio
+
+Set `"radio": true` and export `radio`. When someone starts radio from a single Library song, Aurral calls `radio({ user, seed, count })`. `user` is as in actions, `seed.trackId` is the song's Library track `id`, and `count` is how many tracks Aurral wants. Return `{ trackIds }` with Library track ids in play order, up to 500, or `null` to leave the radio to Aurral. When more than one radio plugin is on, Aurral asks only the first by id.
+
+Aurral keeps your order and drops repeats, the seed song, songs already in the queue, songs it can't play, and artists the user blocked. It plays its own radio instead when fewer than half of `count` are left, when `radio` throws, or when there's no answer within 2.5 seconds. A call that takes longer than 10 seconds counts as broken. Album and artist radio don't call plugins.
 
 ## Install and update
 
