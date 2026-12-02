@@ -367,4 +367,16 @@ test("now playing strips Various Artists MBID even when legacy track metadata ta
     payload: { track_metadata: { additional_info?: { artist_mbids?: string[] } } }[];
   };
   assert.equal(delivered.payload[0]?.track_metadata.additional_info?.artist_mbids, undefined);
+
+  const performerMbid = "11111111-1111-4111-8111-111111111111";
+  db.prepare(
+    `INSERT INTO play_events
+       (user_id, track_id, title, artist, album, artist_mbid, played_at, source, created_at)
+     VALUES (?, 'song:real', 'Real Song', 'Performer', 'Solo Album', ?, ?, 'aurral', ?),
+            (?, 'song:va', 'VA Only', 'Various Artists', 'Comp', ?, ?, 'aurral', ?)`,
+  ).run(userId, performerMbid, Date.now(), Date.now(), userId, vaMbid, Date.now(), Date.now());
+  assert.deepEqual(
+    playEvents.getTopPlayedArtists(userId).map((row) => [row.artistName, row.mbid, row.playcount]),
+    [["Performer", performerMbid, 2]],
+  );
 });

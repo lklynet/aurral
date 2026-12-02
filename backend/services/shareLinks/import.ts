@@ -122,7 +122,6 @@ function saveTrack(track: SharedTrack) {
     mbid: track.trackMbid,
     title: track.title,
     artistName: track.artistName,
-    artistMbid: track.artistMbid,
     monitored: existing?.monitored === 1,
   });
   linkLibraryAlbumTrack({

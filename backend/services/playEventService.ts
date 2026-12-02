@@ -12,7 +12,12 @@ import { userOps } from "../db/helpers/index.ts";
 import { emitPluginEvent } from "./plugins/pluginEvents.ts";
 import { logger } from "./logger.ts";
 import { asAppError } from "../../lib/errors.ts";
-import { artistMbidsFromTag, artistNames, isVariousArtistsCredit } from "../../lib/artistCredit.ts";
+import {
+  artistMbidsFromTag,
+  artistNames,
+  isVariousArtistsCredit,
+  VARIOUS_ARTISTS_MBID,
+} from "../../lib/artistCredit.ts";
 
 type PlayEventInput = {
   trackId?: unknown;
@@ -64,7 +69,9 @@ const getArtistsStmt = db.prepare<
     last_played_at: number;
   }
 >(`
-  SELECT artist, MAX(artist_mbid) AS artist_mbid, COUNT(*) AS play_count,
+  SELECT artist,
+         MAX(CASE WHEN LOWER(COALESCE(artist_mbid, '')) != '${VARIOUS_ARTISTS_MBID}' THEN artist_mbid END) AS artist_mbid,
+         COUNT(*) AS play_count,
          MAX(played_at) AS last_played_at
   FROM play_events
   WHERE user_id = ?
@@ -176,7 +183,7 @@ export const getTopPlayedArtists = (userId: number, { limit = 20 }: { limit?: un
   const safeLimit = Math.min(100, Math.max(1, positiveInt(limit, 20)));
   return getArtistsStmt
     .all(userId, safeLimit + 10)
-    .filter((row) => !isVariousArtistsCredit(row.artist, row.artist_mbid))
+    .filter((row) => !isVariousArtistsCredit(row.artist))
     .slice(0, safeLimit)
     .map((row) => ({
       artistName: row.artist,
