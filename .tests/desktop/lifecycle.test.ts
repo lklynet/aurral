@@ -76,15 +76,29 @@ test("removeLocalServerData removes only server state inside userData/server and
   assert.equal(fs.existsSync(musicFile), true);
 
   const fallbackLibrary = path.join(serverDir, "downloads", "aurral");
-  const customInsideState = path.join(serverDir, "plugins", "my-music");
+  const customInsideState = path.join(serverDir, "plugins", "..records");
+  const logsDir = path.join(serverDir, "logs");
   fs.mkdirSync(fallbackLibrary, { recursive: true });
   fs.mkdirSync(customInsideState, { recursive: true });
+  fs.mkdirSync(logsDir, { recursive: true });
   fs.writeFileSync(path.join(serverDir, "aurral.db"), "db");
+  fs.writeFileSync(path.join(serverDir, "aurral.pre-job-queue.db"), "old1");
+  fs.writeFileSync(path.join(serverDir, "aurral.pre-lidarr-conversion.db"), "old2");
   fs.writeFileSync(path.join(fallbackLibrary, "song.flac"), "audio");
   fs.writeFileSync(path.join(customInsideState, "other.flac"), "audio");
+  fs.writeFileSync(path.join(logsDir, "nested.flac"), "audio");
 
   removeLocalServerData(userData, serverDir, [customInsideState]);
   assert.equal(fs.existsSync(path.join(serverDir, "aurral.db")), false);
+  assert.equal(fs.existsSync(path.join(serverDir, "aurral.pre-job-queue.db")), false);
+  assert.equal(fs.existsSync(path.join(serverDir, "aurral.pre-lidarr-conversion.db")), false);
   assert.equal(fs.existsSync(path.join(fallbackLibrary, "song.flac")), true);
   assert.equal(fs.existsSync(path.join(customInsideState, "other.flac")), true);
+
+  fs.mkdirSync(logsDir, { recursive: true });
+  fs.writeFileSync(path.join(serverDir, "aurral.db"), "db");
+  fs.writeFileSync(path.join(logsDir, "nested.flac"), "audio");
+  removeLocalServerData(userData, serverDir, [serverDir]);
+  assert.equal(fs.existsSync(path.join(serverDir, "aurral.db")), false);
+  assert.equal(fs.existsSync(path.join(logsDir, "nested.flac")), true);
 });

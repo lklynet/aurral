@@ -937,17 +937,37 @@ export async function updateConnect(
 
 export async function disableConnect(
   userId: number,
-  options: { deferTransportChange?: boolean } = {},
+  options: { deferTransportChange?: boolean; requireHubConfirm?: boolean } = {},
 ) {
   const link = linkedLink(userId);
   const config = getConnectConfig();
-  if (link && config.enabled) {
-    const { id: instanceId } = getShareInstance();
-    await hubRequest(
-      link.origin,
-      `/v1/connect/servers/${encodeURIComponent(instanceId)}`,
-      authorized(link, "DELETE"),
-    ).catch(() => null);
+  if (config.enabled) {
+    if (!link) {
+      if (options.requireHubConfirm) {
+        throw new ConnectServiceError(
+          409,
+          "link_required",
+          "Turn off Aurral Connect before removing this server.",
+        );
+      }
+    } else {
+      const { id: instanceId } = getShareInstance();
+      const response = await hubRequest(
+        link.origin,
+        `/v1/connect/servers/${encodeURIComponent(instanceId)}`,
+        authorized(link, "DELETE"),
+      ).catch(() => null);
+      if (
+        options.requireHubConfirm &&
+        (!response || (!response.ok && response.status !== 404 && response.status !== 401))
+      ) {
+        throw new ConnectServiceError(
+          502,
+          "hub_unreachable",
+          "Couldn't turn off Aurral Connect on aurral.org. Check your connection and try again.",
+        );
+      }
+    }
   }
   clearDeferredTransport();
   setConnectConfig({ enabled: false, allowHubSignIn: false });

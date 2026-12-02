@@ -150,6 +150,7 @@ function UnreachableCard({
   address,
   name,
   isConnect,
+  error,
   onRetry,
   onUseAnother,
   onRemove,
@@ -157,6 +158,7 @@ function UnreachableCard({
   address: string;
   name?: string;
   isConnect?: boolean;
+  error?: string | null;
   onRetry: () => void;
   onUseAnother: () => void;
   onRemove?: () => void;
@@ -164,6 +166,11 @@ function UnreachableCard({
   const host = hostOf(address);
   return (
     <Card title={`Couldn't reach ${name || host}`} address={name ? host : undefined}>
+      {error ? (
+        <p className="login-error" role="alert">
+          {error}
+        </p>
+      ) : null}
       <UnreachableCauses isConnect={isConnect} />
       <div className="hosted-actions">
         <button type="button" className="btn btn-primary btn--full login-submit" onClick={onRetry}>
@@ -187,6 +194,137 @@ function UnreachableCard({
         ) : null}
       </div>
     </Card>
+  );
+}
+
+function ConfirmRemoveServerCard({
+  server,
+  removing,
+  onConfirm,
+  onCancel,
+}: {
+  server: ConnectDiscoveredServer;
+  removing: boolean;
+  onConfirm: () => void;
+  onCancel: () => void;
+}) {
+  const host = hostOf(server.connectUrl);
+  return (
+    <Card
+      title={`Remove ${server.name}?`}
+      address={host}
+      subtitle={`This turns off Aurral Connect for ${host} and removes it from your account. Music and files on that computer stay untouched.`}
+    >
+      <div className="hosted-actions">
+        <button
+          type="button"
+          className="btn btn-danger btn--full login-submit"
+          disabled={removing}
+          onClick={onConfirm}
+        >
+          {removing ? (
+            <>
+              <DotLoader size="sm" label={null} />
+              Removing…
+            </>
+          ) : (
+            "Remove server"
+          )}
+        </button>
+        <button
+          type="button"
+          className="btn btn-secondary btn--full login-submit"
+          disabled={removing}
+          onClick={onCancel}
+        >
+          Cancel
+        </button>
+      </div>
+    </Card>
+  );
+}
+
+function SavedUnreachableScreen({
+  address,
+  name,
+  isConnect,
+  onRetry,
+  onUseAnother,
+}: {
+  address: string;
+  name?: string;
+  isConnect?: boolean;
+  onRetry: () => void;
+  onUseAnother: () => void;
+}) {
+  const [owned, setOwned] = useState<{
+    session: ConnectSession;
+    server: ConnectDiscoveredServer;
+  } | null>(null);
+  const [confirming, setConfirming] = useState(false);
+  const [removing, setRemoving] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!isConnect) return;
+    const session = readConnectSession();
+    if (!session) return;
+    let active = true;
+    void fetchConnectServers(session.token).then((result) => {
+      if (!active || !result.ok) return;
+      const match = result.data.servers.find(
+        (entry) =>
+          entry.isOwner &&
+          (entry.instanceId === activeServer?.instanceId || entry.connectUrl === address),
+      );
+      if (match) setOwned({ session, server: match });
+    });
+    return () => {
+      active = false;
+    };
+  }, [address, isConnect]);
+
+  const handleRemove = async () => {
+    if (!owned || removing) return;
+    setRemoving(true);
+    setError(null);
+    const result = await removeConnectServer(owned.session.token, owned.server.instanceId);
+    setRemoving(false);
+    if (!result.ok) {
+      setConfirming(false);
+      if (result.reason === "unauthorized") {
+        setOwned(null);
+        setError("Your Aurral sign-in expired. Use another server to sign in again.");
+        return;
+      }
+      setError("Couldn't remove that server. Try again.");
+      return;
+    }
+    forgetServerByInstance(owned.server.instanceId, owned.server.connectUrl);
+    window.location.assign("/");
+  };
+
+  if (confirming && owned) {
+    return (
+      <ConfirmRemoveServerCard
+        server={owned.server}
+        removing={removing}
+        onConfirm={() => void handleRemove()}
+        onCancel={() => setConfirming(false)}
+      />
+    );
+  }
+
+  return (
+    <UnreachableCard
+      address={address}
+      name={name}
+      isConnect={isConnect}
+      error={error}
+      onRetry={onRetry}
+      onUseAnother={onUseAnother}
+      onRemove={owned ? () => setConfirming(true) : undefined}
+    />
   );
 }
 
@@ -951,39 +1089,13 @@ function ConnectPicker({
   const footer = exit ? <ExitFooter exit={exit} /> : null;
 
   if (confirmRemove) {
-    const host = hostOf(confirmRemove.connectUrl);
     return (
-      <Card
-        title={`Remove ${confirmRemove.name}?`}
-        address={host}
-        subtitle={`This turns off Aurral Connect for ${host} and removes it from your account. Music and files on that computer stay untouched.`}
-      >
-        <div className="hosted-actions">
-          <button
-            type="button"
-            className="btn btn-danger btn--full login-submit"
-            disabled={removing}
-            onClick={() => void handleConfirmRemove()}
-          >
-            {removing ? (
-              <>
-                <DotLoader size="sm" label={null} />
-                Removing…
-              </>
-            ) : (
-              "Remove server"
-            )}
-          </button>
-          <button
-            type="button"
-            className="btn btn-secondary btn--full login-submit"
-            disabled={removing}
-            onClick={() => setConfirmRemove(null)}
-          >
-            Cancel
-          </button>
-        </div>
-      </Card>
+      <ConfirmRemoveServerCard
+        server={confirmRemove}
+        removing={removing}
+        onConfirm={() => void handleConfirmRemove()}
+        onCancel={() => setConfirmRemove(null)}
+      />
     );
   }
 
@@ -1517,7 +1629,7 @@ function Screen({ screen }: { screen: HostedScreen }) {
       return <Pair code={screen.code} address={screen.address} />;
     case "unreachable":
       return (
-        <UnreachableCard
+        <SavedUnreachableScreen
           address={screen.address}
           name={screen.name}
           isConnect={screen.isConnect}

@@ -17,13 +17,16 @@ const SERVER_STATE_DIRS = new Set([
   "yt-dlp",
 ]);
 
-const isServerStateEntry = (name: string) =>
-  SERVER_STATE_DIRS.has(name) ||
+const isServerStateFile = (name: string) =>
   name === "aurral.db" ||
   name.startsWith("aurral.db-") ||
   name.startsWith("aurral.db.") ||
   name === ".backup-snapshot.db" ||
-  name.startsWith("before-restore-");
+  name.startsWith("aurral.pre-job-queue.db") ||
+  name.startsWith("aurral.pre-lidarr-conversion.db");
+
+const isServerStateDir = (name: string) =>
+  SERVER_STATE_DIRS.has(name) || name.startsWith("before-restore-");
 
 const canonicalPath = (target: string) => {
   const resolved = path.resolve(target);
@@ -36,8 +39,10 @@ const canonicalPath = (target: string) => {
 
 const isSameOrWithin = (candidate: string, container: string) => {
   const rel = path.relative(container, candidate);
-  return rel === "" || (!rel.startsWith("..") && !path.isAbsolute(rel));
+  return rel === "" || (rel !== ".." && !rel.startsWith(`..${path.sep}`) && !path.isAbsolute(rel));
 };
+
+const overlaps = (a: string, b: string) => isSameOrWithin(a, b) || isSameOrWithin(b, a);
 
 export function removeLocalServerData(
   userData: string,
@@ -61,12 +66,16 @@ export function removeLocalServerData(
     .map(canonicalPath);
 
   for (const entry of fs.readdirSync(resolvedData)) {
-    if (!isServerStateEntry(entry)) continue;
-    const entryPath = canonicalPath(path.join(resolvedData, entry));
-    if (protectedPaths.some((protectedPath) => isSameOrWithin(protectedPath, entryPath))) {
-      continue;
-    }
-    fs.rmSync(path.join(resolvedData, entry), { recursive: true, force: true });
+    const isFile = isServerStateFile(entry);
+    const isDir = isServerStateDir(entry);
+    if (!isFile && !isDir) continue;
+    const rawPath = path.join(resolvedData, entry);
+    const entryPath = canonicalPath(rawPath);
+    const isProtected = isDir
+      ? protectedPaths.some((protectedPath) => overlaps(entryPath, protectedPath))
+      : protectedPaths.some((protectedPath) => isSameOrWithin(protectedPath, entryPath));
+    if (isProtected) continue;
+    fs.rmSync(rawPath, { recursive: true, force: true });
   }
 
   if (fs.readdirSync(resolvedData).length === 0) {

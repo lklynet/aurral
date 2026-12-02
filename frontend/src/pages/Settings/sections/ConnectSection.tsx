@@ -106,12 +106,13 @@ function SetupIntro() {
   );
 }
 
-function useConnectAccount(userId: number | undefined) {
+function useConnectAccount(userId: number | undefined, polling = false) {
   return useQuery({
     queryKey: queryKeys.connectAccount(userId),
     queryFn: ({ signal }) => parseResponse(connectClient.account.$get({}, { init: { signal } })),
     enabled: userId != null,
     refetchOnWindowFocus: "always",
+    refetchInterval: polling ? 3000 : false,
   });
 }
 
@@ -139,7 +140,8 @@ function SetupConnect({
   const [formError, setFormError] = useState<string | null>(null);
   const autoStartedRef = useRef(false);
 
-  const accountQuery = useConnectAccount(userId);
+  const accountQuery = useConnectAccount(userId, awaitingCheckout);
+  const { refetch: refetchAccount } = accountQuery;
   const suggestedSlug = accountQuery.data?.account?.suggestedSlug ?? null;
   const effectiveSlug = !slugEdited && !status.slug && suggestedSlug ? suggestedSlug : slug;
 
@@ -166,15 +168,25 @@ function SetupConnect({
     },
   });
 
+  const loadingAccount = accountQuery.isPending;
   const entitlement = accountQuery.data?.account?.entitlement ?? null;
   const serverCount = accountQuery.data?.account?.serverCount ?? 0;
   const alreadySubscribed = entitlement?.active === true;
   const trialAvailable = entitlement ? entitlement.trialAvailable : true;
   const normalizedSlug = normalizeSlugInput(effectiveSlug);
   const slugValid = CONNECT_SLUG_PATTERN.test(normalizedSlug);
-  const canSubmit = name.trim().length > 0 && slugValid && !enable.isPending;
-  const mustSubscribe = !alreadySubscribed && !trialAvailable;
+  const canSubmit = !loadingAccount && name.trim().length > 0 && slugValid && !enable.isPending;
+  const mustSubscribe = !loadingAccount && !alreadySubscribed && !trialAvailable;
   const showFields = customizing || Boolean(slugError) || !slugValid;
+
+  useEffect(() => {
+    if (!awaitingCheckout) return undefined;
+    const onFocus = () => {
+      void refetchAccount();
+    };
+    window.addEventListener("focus", onFocus);
+    return () => window.removeEventListener("focus", onFocus);
+  }, [awaitingCheckout, refetchAccount]);
 
   useEffect(() => {
     if (
@@ -313,12 +325,14 @@ function SetupConnect({
             </a>
           ) : (
             <button type="submit" className="btn btn-primary btn-sm" disabled={!canSubmit}>
-              {enable.isPending ? <DotLoader size="xs" label={null} /> : null}
+              {enable.isPending || loadingAccount ? <DotLoader size="xs" label={null} /> : null}
               {enable.isPending
                 ? "Turning on…"
-                : alreadySubscribed
-                  ? "Turn on Aurral Connect"
-                  : "Start 14-day free trial"}
+                : loadingAccount
+                  ? "Checking account…"
+                  : alreadySubscribed
+                    ? "Turn on Aurral Connect"
+                    : "Start 14-day free trial"}
             </button>
           )}
           <span className="settings-group__note">{ctaNote}</span>
@@ -387,7 +401,7 @@ function ActiveConnect({
   });
 
   const disable = useMutation({
-    mutationFn: () => parseResponse(connectClient.disable.$post()),
+    mutationFn: () => parseResponse(connectClient.disable.$post({ query: {} })),
     onSuccess: (next) => {
       setConfirmTurnOff(false);
       onUpdated(next);

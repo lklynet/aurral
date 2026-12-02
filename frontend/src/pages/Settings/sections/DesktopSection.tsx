@@ -20,6 +20,7 @@ import { connectStatusQueryOptions } from "../../../queryOptions.ts";
 import { connectClient } from "../../../utils/api/clients/connect.ts";
 import { libraryFilesClient } from "../../../utils/api/clients/libraryFiles.ts";
 import { settingsClient } from "../../../utils/api/clients/settings.ts";
+import { readApiError } from "../../../utils/api/errors.ts";
 import { desktop, onThisComputer, openThisComputer } from "../../../utils/desktop.ts";
 import { forgetActiveServer, forgetServer } from "../../../utils/server.ts";
 import { AddressRow } from "../components/AddressRow";
@@ -74,23 +75,25 @@ function ServerOnThisComputer({
   const removeLocalServer = async () => {
     setRemoving(true);
     try {
-      const [serverSettings, readOnlyFolders] = await Promise.all([
+      const [serverSettings, readOnlyFolders, connectStatus] = await Promise.all([
         parseResponse(settingsClient.$get()),
         parseResponse(libraryFilesClient.files["read-only-folders"].$get()),
+        parseResponse(connectClient.$get()),
       ]);
       const preservePaths = [
         ...(serverSettings.downloadFolderPath ? [serverSettings.downloadFolderPath] : []),
         ...readOnlyFolders.folders.map((folder) => folder.path),
       ];
-      if (connect?.enabled) {
-        await parseResponse(connectClient.disable.$post()).catch(() => null);
+      if (connectStatus.enabled) {
+        await parseResponse(connectClient.disable.$post({ query: { requireHubConfirm: "1" } }));
       }
       await bridge.invoke("server:teardown", { preservePaths });
       forgetActiveServer();
-    } catch {
+    } catch (error) {
       setRemoving(false);
       setConfirmRemove(false);
-      showError("Couldn't remove the local server. Try again.");
+      const failure = readApiError(error);
+      showError(failure.message || failure.error || "Couldn't remove the local server. Try again.");
     }
   };
 
