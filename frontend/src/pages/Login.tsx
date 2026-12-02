@@ -15,7 +15,7 @@ import {
   updateActiveServer,
 } from "../utils/server.ts";
 import { consumeHostedLoginNotice } from "../hosted/connectAuth.ts";
-import { asApiError, setStoredAuth } from "../utils/api/core.ts";
+import { asApiError } from "../utils/api/core.ts";
 import { authClient } from "../utils/api/clients/auth.ts";
 import { parseResponse } from "hono/client";
 import { DESKTOP_HUB_SIGN_IN_FEATURE } from "../../../lib/desktop.ts";
@@ -36,8 +36,6 @@ const Login = () => {
   const [submitting, setSubmitting] = useState(false);
   const [startingSso, setStartingSso] = useState(false);
   const [hubPhase, setHubPhase] = useState<"idle" | "starting" | "browser" | "completing">("idle");
-  const [usingCode, setUsingCode] = useState(false);
-  const [code, setCode] = useState("");
   const hubAttemptRef = useRef(0);
   const hubSignInActiveRef = useRef(false);
   const [connectNotice] = useState(() =>
@@ -70,25 +68,6 @@ const Login = () => {
     },
     [],
   );
-
-  const handleCodeSubmit = async (e: FormEvent<HTMLFormElement>) => {
-    e.preventDefault();
-    if (submitting) return;
-    setSubmitting(true);
-    try {
-      const { token } = await parseResponse(authClient.pair.$post({ json: { code } }));
-      setStoredAuth({ token });
-      window.location.reload();
-    } catch (failure) {
-      setError(
-        asApiError(failure)?.response?.status === 429
-          ? "Too many sign-in attempts. Wait a few minutes, then try again."
-          : "That code is wrong or has expired",
-      );
-      setSubmitting(false);
-    }
-  };
-
   const handleSubmit = async (e: FormEvent<HTMLFormElement>) => {
     e.preventDefault();
     if (submitting) return;
@@ -289,44 +268,7 @@ const Login = () => {
           </div>
         )}
 
-        {usingCode ? (
-          <form className="login-form" onSubmit={handleCodeSubmit}>
-            <div className="login-field">
-              <label htmlFor="pairing-code" className="sr-only">
-                Code
-              </label>
-              <input
-                id="pairing-code"
-                name="code"
-                type="text"
-                required
-                autoComplete="one-time-code"
-                autoCapitalize="characters"
-                autoCorrect="off"
-                spellCheck={false}
-                className="login-input"
-                placeholder="Code from Settings, Profile"
-                value={code}
-                onChange={(e) => setCode(e.target.value)}
-                aria-invalid={error ? "true" : undefined}
-                aria-describedby={error ? "login-error" : undefined}
-              />
-            </div>
-            {error && (
-              <p id="login-error" className="login-error" role="alert">
-                {error}
-              </p>
-            )}
-            <button
-              type="submit"
-              disabled={submitting}
-              className="btn btn-primary btn--full login-submit"
-            >
-              {submitting ? <DotLoader size="sm" label={null} /> : null}
-              {submitting ? "Signing in…" : "Sign in"}
-            </button>
-          </form>
-        ) : localFormVisible ? (
+        {localFormVisible ? (
           <form className="login-form" onSubmit={handleSubmit}>
             <div className="login-fields">
               <div className="login-field">
@@ -408,19 +350,6 @@ const Login = () => {
 
         {HOSTED && (
           <div className="hosted-actions login-hosted">
-            <div className="login-divider">
-              <span>or</span>
-            </div>
-            <button
-              type="button"
-              className="btn btn-secondary btn--full login-submit"
-              onClick={() => {
-                setError("");
-                setUsingCode(!usingCode);
-              }}
-            >
-              {usingCode ? "Use a password" : "Use a code from Settings"}
-            </button>
             <button
               type="button"
               className="login-local-toggle"

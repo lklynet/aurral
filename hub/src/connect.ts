@@ -1019,16 +1019,26 @@ export async function exchangeConnectAuthCode(
   return { token, expiresAt, accountId: row.account_id };
 }
 
+export async function resolveConnectClientSession(
+  db: D1Database,
+  token: string,
+  now = Date.now(),
+): Promise<{ accountId: string; createdAt: number } | null> {
+  const row = await db
+    .prepare(
+      "SELECT account_id, created_at FROM connect_client_tokens WHERE token_hash = ? AND expires_at > ?",
+    )
+    .bind(await sha256Hex(token), now)
+    .first<{ account_id: string; created_at: number }>();
+  return row ? { accountId: row.account_id, createdAt: row.created_at } : null;
+}
+
 export async function resolveConnectClientAccount(
   db: D1Database,
   token: string,
   now = Date.now(),
 ): Promise<string | null> {
-  const row = await db
-    .prepare("SELECT account_id FROM connect_client_tokens WHERE token_hash = ? AND expires_at > ?")
-    .bind(await sha256Hex(token), now)
-    .first<string>("account_id");
-  return row ?? null;
+  return (await resolveConnectClientSession(db, token, now))?.accountId ?? null;
 }
 
 export async function revokeConnectClientToken(db: D1Database, token: string) {
@@ -1143,6 +1153,7 @@ export async function issueConnectAssertion(
     signingKey: string | undefined;
     hubOrigin: string;
     connectDomain: string;
+    authTimeMs?: number;
     now?: number;
   },
 ) {
@@ -1188,6 +1199,10 @@ export async function issueConnectAssertion(
 
   const iat = Math.floor(now / 1000);
   const exp = Math.floor((now + CONNECT_ASSERTION_TTL_MS) / 1000);
+  const authTime =
+    params.authTimeMs !== undefined && Number.isFinite(params.authTimeMs) && params.authTimeMs > 0
+      ? Math.floor(params.authTimeMs / 1000)
+      : undefined;
   const token = await signConnectToken(params.signingKey, {
     typ: "aurral-connect-auth" as const,
     iss: params.hubOrigin,
@@ -1197,6 +1212,7 @@ export async function issueConnectAssertion(
     jti: crypto.randomUUID(),
     iat,
     exp,
+    ...(authTime !== undefined && { auth_time: authTime }),
   });
   return {
     ok: true as const,

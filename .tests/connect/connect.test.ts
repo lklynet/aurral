@@ -406,6 +406,102 @@ test("Connect listener enforces never-local auth, exchanges Ed25519 assertions o
   }
 });
 
+test("passwordless Connect user can set a local password for Subsonic only with a fresh auth_time", async () => {
+  const nopass = userOps.createUser(
+    "nopass",
+    hashPassword("unused-random-hash-only"),
+    "user",
+    null,
+    false,
+    false,
+    null,
+  );
+  assert.ok(nopass);
+  const instanceId = getShareInstance().id;
+  db.prepare(
+    "INSERT INTO hub_links (user_id, origin, token, handle, account_id, linked_at, broken) VALUES (?, ?, ?, ?, ?, ?, 0)",
+  ).run(nopass.id, SHARE_ORIGIN, "n".repeat(43), "nopass_h", "acct_nopass_1", Date.now());
+
+  const tunnel = await openConnectedTunnel("nopass-home");
+  try {
+    const iat = Math.floor(Date.now() / 1000);
+    const exchangeWith = async (jti: string, authTime?: number) => {
+      const assertion = await signConnectToken(keyPair.privateJwk, {
+        typ: "aurral-connect-auth",
+        iss: SHARE_ORIGIN,
+        aud: instanceId,
+        sub: "acct_nopass_1",
+        handle: "nopass_h",
+        jti,
+        iat,
+        exp: iat + 60,
+        ...(authTime !== undefined && { auth_time: authTime }),
+      });
+      const res = await rawHttp(relayPort, {
+        method: "POST",
+        path: "/api/auth/connect-exchange",
+        host: "nopass-home.aurral.dev",
+        headers: { "content-type": "application/json", origin: "https://music.aurral.org" },
+        body: JSON.stringify({ assertion }),
+      });
+      assert.equal(res.status, 200);
+      return v.parse(v.object({ token: v.string() }), JSON.parse(res.body)).token;
+    };
+
+    const setPassword = (token: string, newPassword: string) =>
+      rawHttp(relayPort, {
+        method: "POST",
+        path: "/api/users/me/password",
+        host: "nopass-home.aurral.dev",
+        headers: {
+          "content-type": "application/json",
+          authorization: `Bearer ${token}`,
+          origin: "https://music.aurral.org",
+        },
+        body: JSON.stringify({ newPassword }),
+      });
+
+    const withoutAuthTimeToken = await exchangeWith("jti-nopass-no-time");
+    const rejectedNoTime = await setPassword(withoutAuthTimeToken, "subsonicPass123!");
+    assert.equal(rejectedNoTime.status, 401);
+    assert.equal(
+      v.parse(v.object({ error: v.string() }), JSON.parse(rejectedNoTime.body)).error,
+      "reauth_required",
+    );
+
+    const staleToken = await exchangeWith("jti-nopass-stale", iat - 20 * 60);
+    const rejectedStale = await setPassword(staleToken, "subsonicPass123!");
+    assert.equal(rejectedStale.status, 401);
+    assert.equal(
+      v.parse(v.object({ error: v.string() }), JSON.parse(rejectedStale.body)).error,
+      "reauth_required",
+    );
+
+    const freshToken = await exchangeWith("jti-nopass-fresh", iat);
+    const saved = await setPassword(freshToken, "subsonicPass123!");
+    assert.equal(saved.status, 200);
+
+    const salt = "freshsalt";
+    const subsonicToken = createHash("md5").update(`subsonicPass123!${salt}`).digest("hex");
+    const ping = await rawHttp(relayPort, {
+      path: `/rest/ping.view?v=1.16.1&c=test&f=json&u=nopass&t=${subsonicToken}&s=${salt}`,
+      host: "nopass-home.aurral.dev",
+    });
+    assert.equal(ping.status, 200);
+    assert.equal(
+      v.parse(
+        v.object({ "subsonic-response": v.object({ status: v.string() }) }),
+        JSON.parse(ping.body),
+      )["subsonic-response"].status,
+      "ok",
+    );
+  } finally {
+    tunnel.close();
+    db.prepare("DELETE FROM hub_links WHERE user_id = ?").run(nopass.id);
+    userOps.deleteUser(nopass.id);
+  }
+});
+
 test("duplicate tunnel connection replaces the previous instance with close code 4009", async () => {
   const first = await openConnectedTunnel("dup-box");
   const firstClosed = new Promise<number>((resolve) => {

@@ -32,12 +32,14 @@ import {
   completeConnectCallback,
   exchangeServerSession,
   fetchConnectServers,
+  normalizeConnectReturnTo,
   readConnectSession,
   setHostedLoginNotice,
   signInWithDesktop,
   signOutConnect,
   startConnectSignIn,
   type ConnectDiscoveredServer,
+  type ConnectReauthTarget,
   type ConnectSession,
 } from "./connectAuth.ts";
 import { findMatchingLanServer } from "./lanPreference.ts";
@@ -58,7 +60,12 @@ export type HostedScreen =
 
 const HTTPS_DOCS = "https://docs.aurral.org/using/music-aurral-org/";
 
-const continueAfterConnecting = () => {
+const continueAfterConnecting = (returnTo?: string | null) => {
+  const safeReturnTo = normalizeConnectReturnTo(returnTo);
+  if (safeReturnTo) {
+    window.location.assign(safeReturnTo);
+    return;
+  }
   const { pathname } = window.location;
   if (pathname === "/connect" || pathname === "/connect/callback" || pathname === "/pair") {
     window.location.assign("/");
@@ -499,12 +506,14 @@ function ChooseServer({ bridge }: { bridge: AurralDesktop }) {
 function ConnectPicker({
   session,
   autoConnectSingle,
+  reauth,
   exit,
   onManualEntry,
   onSignedOut,
 }: {
   session: ConnectSession;
   autoConnectSingle: boolean;
+  reauth?: ConnectReauthTarget | null;
   exit?: Exit;
   onManualEntry: () => void;
   onSignedOut: (message?: string) => void;
@@ -522,12 +531,28 @@ function ConnectPicker({
   const [error, setError] = useState<string | null>(null);
   const attempt = useRef(0);
 
+  const matchesReauthServer = useCallback(
+    (server: ConnectDiscoveredServer) => {
+      if (!reauth) return true;
+      if (reauth.instanceId) return server.instanceId === reauth.instanceId;
+      if (reauth.serverAddress) return server.connectUrl === reauth.serverAddress;
+      return true;
+    },
+    [reauth],
+  );
+
   const openServer = useCallback(
     async (
       server: ConnectDiscoveredServer,
       linkedHandle: string | null,
       knownLanAddress?: string | null,
     ) => {
+      if (reauth && !matchesReauthServer(server)) {
+        setError(
+          "That aurral.org account isn't linked to your current server. Sign out below and use the matching account.",
+        );
+        return;
+      }
       const current = ++attempt.current;
       setError(null);
       setOfflineServer(null);
@@ -550,6 +575,19 @@ function ConnectPicker({
       });
       if (current !== attempt.current) return;
       if (result.ok) {
+        if (reauth) {
+          const userMismatch =
+            (reauth.expectedUserId !== null && result.userId !== reauth.expectedUserId) ||
+            (reauth.expectedUsername !== null &&
+              result.username.toLowerCase() !== reauth.expectedUsername);
+          if (userMismatch) {
+            setConnecting(null);
+            setError(
+              "That aurral.org account belongs to a different user on this server. Sign out below and use the matching account.",
+            );
+            return;
+          }
+        }
         saveServer({
           address: result.address,
           token: result.sessionToken,
@@ -559,7 +597,7 @@ function ConnectPicker({
           connectUrl: server.connectUrl,
           lanHints: server.lanHints,
         });
-        continueAfterConnecting();
+        continueAfterConnecting(reauth ? reauth.returnTo : null);
         return;
       }
       setConnecting(null);
@@ -578,9 +616,9 @@ function ConnectPicker({
       ) {
         const linkedAs = linkedHandle ? `@${linkedHandle}` : "Your Aurral account";
         const notice = {
-          sign_in_off: `${server.name} doesn't allow Sign in with Aurral. Use your username and password, or choose Use a code from Settings.`,
-          account_not_linked: `${linkedAs} isn't linked on ${server.name} yet. Sign in with your username and password or a code from Settings, then link it in Settings > Profile.`,
-          ambiguous_link: `More than one account on ${server.name} is linked to ${linkedAs}. Sign in with the username and password you want, or choose Use a code from Settings.`,
+          sign_in_off: `${server.name} doesn't allow Sign in with Aurral. Use your username and password.`,
+          account_not_linked: `${linkedAs} isn't linked on ${server.name} yet. Sign in with your username and password, then link it in Settings > Profile.`,
+          ambiguous_link: `More than one account on ${server.name} is linked to ${linkedAs}. Sign in with the username and password you want.`,
         }[result.reason];
         const targetAddress = lanAddress ?? server.connectUrl;
         setHostedLoginNotice(targetAddress, notice);
@@ -608,7 +646,7 @@ function ConnectPicker({
       }
       setError(`Couldn't sign in to ${server.name}. Try again.`);
     },
-    [onSignedOut, session.token],
+    [matchesReauthServer, onSignedOut, reauth, session.token],
   );
 
   const loadServers = useCallback(
@@ -631,11 +669,28 @@ function ConnectPicker({
       setHandle(result.data.account.handle);
       setServers(result.data.servers);
       setLoading(false);
-      if (allowAuto && result.data.servers.length === 1 && result.data.servers[0]?.online) {
-        void openServer(result.data.servers[0], result.data.account.handle);
+      if (allowAuto) {
+        if (reauth && (reauth.instanceId || reauth.serverAddress)) {
+          const matched = result.data.servers.find(matchesReauthServer);
+          if (!matched) {
+            setError(
+              "That aurral.org account isn't linked to your current server. Sign out below and use the matching account.",
+            );
+            return;
+          }
+          if (!matched.online) {
+            setOfflineServer(matched);
+            return;
+          }
+          void openServer(matched, result.data.account.handle);
+          return;
+        }
+        if (result.data.servers.length === 1 && result.data.servers[0]?.online) {
+          void openServer(result.data.servers[0], result.data.account.handle);
+        }
       }
     },
-    [onSignedOut, openServer, session.token],
+    [matchesReauthServer, onSignedOut, openServer, reauth, session.token],
   );
 
   useEffect(() => {
@@ -695,10 +750,14 @@ function ConnectPicker({
             className="btn btn-secondary btn--full login-submit"
             onClick={() => {
               attempt.current += 1;
+              if (reauth) {
+                continueAfterConnecting(reauth.returnTo ?? "/");
+                return;
+              }
               setConnecting(null);
             }}
           >
-            Choose another server
+            {reauth ? "Back to Aurral" : "Choose another server"}
           </button>
         </div>
       </Card>
@@ -714,7 +773,9 @@ function ConnectPicker({
         onRetry={() =>
           void openServer(offlineServer, handle, lanByInstance[offlineServer.instanceId])
         }
-        onUseAnother={() => setOfflineServer(null)}
+        onUseAnother={() =>
+          reauth ? continueAfterConnecting(reauth.returnTo ?? "/") : setOfflineServer(null)
+        }
       />
     );
   }
@@ -740,19 +801,52 @@ function ConnectPicker({
           <button
             type="button"
             className="btn btn-primary btn--full login-submit"
-            onClick={() => void loadServers(false)}
+            onClick={() => void loadServers(Boolean(reauth))}
           >
             Try again
           </button>
           <button
             type="button"
             className="btn btn-secondary btn--full login-submit"
-            onClick={onManualEntry}
+            onClick={reauth ? () => continueAfterConnecting(reauth.returnTo ?? "/") : onManualEntry}
           >
-            Connect a custom server
+            {reauth ? "Back to Aurral" : "Connect a custom server"}
           </button>
         </div>
         {accountBar}
+        {footer}
+      </Card>
+    );
+  }
+
+  if (reauth) {
+    const matched = servers.find(matchesReauthServer) ?? null;
+    return (
+      <Card title="Couldn't confirm sign-in">
+        {accountBar}
+        {error ? (
+          <p className="login-error" role="alert">
+            {error}
+          </p>
+        ) : null}
+        <div className="hosted-actions">
+          {matched ? (
+            <button
+              type="button"
+              className="btn btn-primary btn--full login-submit"
+              onClick={() => void openServer(matched, handle, lanByInstance[matched.instanceId])}
+            >
+              Try again
+            </button>
+          ) : null}
+          <button
+            type="button"
+            className="btn btn-secondary btn--full login-submit"
+            onClick={() => continueAfterConnecting(reauth.returnTo ?? "/")}
+          >
+            Back to Aurral
+          </button>
+        </div>
         {footer}
       </Card>
     );
@@ -845,6 +939,7 @@ function Connect({
   initialAddress,
   initialManual = false,
   autoConnectSingle = false,
+  reauth = null,
   exit,
 }: {
   initialError?: string;
@@ -852,6 +947,7 @@ function Connect({
   initialAddress?: string;
   initialManual?: boolean;
   autoConnectSingle?: boolean;
+  reauth?: ConnectReauthTarget | null;
   exit?: Exit;
 }) {
   const [session, setSession] = useState<ConnectSession | null>(
@@ -870,6 +966,7 @@ function Connect({
       <ConnectPicker
         session={session}
         autoConnectSingle={autoConnect}
+        reauth={reauth}
         exit={exit}
         onManualEntry={() => setManual(true)}
         onSignedOut={(message) => {
@@ -897,11 +994,44 @@ function Connect({
       return;
     }
     setStartingSignIn(true);
-    void startConnectSignIn().catch(() => {
+    void startConnectSignIn(reauth ?? undefined).catch(() => {
       setStartingSignIn(false);
       setFailed("Couldn't start Aurral sign-in. Try again.");
     });
   };
+
+  if (reauth) {
+    return (
+      <Card
+        title="Confirm sign-in"
+        subtitle="Sign in with the Aurral account linked to your current server."
+      >
+        {failed ? (
+          <p className="login-error" role="alert">
+            {failed}
+          </p>
+        ) : null}
+        <div className="hosted-actions">
+          <button
+            type="button"
+            className="btn btn-primary btn--full login-submit"
+            disabled={startingSignIn}
+            onClick={handleSignIn}
+          >
+            {startingSignIn ? <DotLoader size="sm" label={null} /> : null}
+            {startingSignIn ? "Opening aurral.org…" : "Continue with Aurral"}
+          </button>
+          <button
+            type="button"
+            className="btn btn-secondary btn--full login-submit"
+            onClick={() => continueAfterConnecting(reauth.returnTo ?? "/")}
+          >
+            Back to Aurral
+          </button>
+        </div>
+      </Card>
+    );
+  }
 
   return (
     <Card
@@ -943,15 +1073,28 @@ function Connect({
 
 function ConnectCallback({ code, state }: { code: string; state: string }) {
   const [result, setResult] = useState<
-    { kind: "pending" } | { kind: "ready"; session: ConnectSession } | { kind: "error" }
+    | { kind: "pending" }
+    | {
+        kind: "ready";
+        session: ConnectSession;
+        reauth: ConnectReauthTarget | null;
+      }
+    | { kind: "error" }
   >({ kind: "pending" });
 
   useEffect(() => {
     let active = true;
     void completeConnectCallback(code, state).then((outcome) => {
       if (!active) return;
-      if (outcome.ok) setResult({ kind: "ready", session: outcome.session });
-      else setResult({ kind: "error" });
+      if (outcome.ok) {
+        setResult({
+          kind: "ready",
+          session: outcome.session,
+          reauth: outcome.reauth,
+        });
+      } else {
+        setResult({ kind: "error" });
+      }
     });
     return () => {
       active = false;
@@ -959,7 +1102,7 @@ function ConnectCallback({ code, state }: { code: string; state: string }) {
   }, [code, state]);
 
   if (result.kind === "ready") {
-    return <Connect initialSession={result.session} autoConnectSingle />;
+    return <Connect initialSession={result.session} autoConnectSingle reauth={result.reauth} />;
   }
   if (result.kind === "error") {
     return <Connect initialError="Couldn't sign in with Aurral. Try again." />;

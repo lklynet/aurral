@@ -48,8 +48,16 @@ export interface ConnectDiscoveryResult {
   servers: ConnectDiscoveredServer[];
 }
 
+export interface ConnectReauthTarget {
+  returnTo: string | null;
+  instanceId: string | null;
+  serverAddress: string | null;
+  expectedUserId: number | null;
+  expectedUsername: string | null;
+}
+
 export type ConnectExchangeResult =
-  | { ok: true; address: string; sessionToken: string; username: string }
+  | { ok: true; address: string; sessionToken: string; username: string; userId?: number }
   | {
       ok: false;
       reason:
@@ -133,10 +141,54 @@ export function consumeHostedLoginNotice(address: string): string | null {
   return null;
 }
 
-async function authorizeUrl(clientId: "hosted" | "desktop", redirectUri: string) {
+export function normalizeConnectReturnTo(path: string | null | undefined): string | null {
+  if (!path || !path.startsWith("/") || path.startsWith("//") || /[\r\n\\]/.test(path)) {
+    return null;
+  }
+  const pathname = path.split(/[?#]/, 1)[0] ?? "";
+  if (pathname === "/connect" || pathname === "/connect/callback" || pathname === "/pair") {
+    return null;
+  }
+  return path;
+}
+
+async function authorizeUrl(
+  clientId: "hosted" | "desktop",
+  redirectUri: string,
+  options?: Partial<ConnectReauthTarget>,
+) {
   const codeVerifier = randomBase64Url(32);
   const state = randomBase64Url(16);
-  sessionStorage.setItem(PKCE_KEY, JSON.stringify({ codeVerifier, state, redirectUri }));
+  const returnTo = normalizeConnectReturnTo(options?.returnTo);
+  const instanceId =
+    typeof options?.instanceId === "string" && options.instanceId.trim()
+      ? options.instanceId.trim()
+      : null;
+  const serverAddress =
+    typeof options?.serverAddress === "string" && options.serverAddress.trim()
+      ? options.serverAddress.trim()
+      : null;
+  const expectedUserId =
+    typeof options?.expectedUserId === "number" && Number.isInteger(options.expectedUserId)
+      ? options.expectedUserId
+      : null;
+  const expectedUsername =
+    typeof options?.expectedUsername === "string" && options.expectedUsername.trim()
+      ? options.expectedUsername.trim().toLowerCase()
+      : null;
+  sessionStorage.setItem(
+    PKCE_KEY,
+    JSON.stringify({
+      codeVerifier,
+      state,
+      redirectUri,
+      returnTo,
+      instanceId,
+      serverAddress,
+      expectedUserId,
+      expectedUsername,
+    }),
+  );
   const url = new URL(`${HUB_ORIGIN}/connect/authorize`);
   url.searchParams.set("client_id", clientId);
   url.searchParams.set("redirect_uri", redirectUri);
@@ -145,8 +197,8 @@ async function authorizeUrl(clientId: "hosted" | "desktop", redirectUri: string)
   return url.toString();
 }
 
-export async function startConnectSignIn() {
-  window.location.assign(await authorizeUrl("hosted", connectRedirectUri()));
+export async function startConnectSignIn(options?: Partial<ConnectReauthTarget>) {
+  window.location.assign(await authorizeUrl("hosted", connectRedirectUri(), options));
 }
 
 export async function signInWithDesktop(
@@ -156,13 +208,20 @@ export async function signInWithDesktop(
   const outcome = await bridge.invoke("signIn:finish", await authorizeUrl("desktop", redirectUri));
   if ("error" in outcome) return { ok: false, cancelled: outcome.error === "cancelled" };
   const result = await completeConnectCallback(outcome.code, outcome.state);
-  return result.ok ? result : { ok: false, cancelled: false };
+  return result.ok ? { ok: true, session: result.session } : { ok: false, cancelled: false };
 }
 
 export async function completeConnectCallback(
   code: string,
   state: string,
-): Promise<{ ok: true; session: ConnectSession } | { ok: false }> {
+): Promise<
+  | {
+      ok: true;
+      session: ConnectSession;
+      reauth: ConnectReauthTarget | null;
+    }
+  | { ok: false }
+> {
   let stored: unknown = null;
   try {
     stored = JSON.parse(sessionStorage.getItem(PKCE_KEY) || "null");
@@ -197,7 +256,23 @@ export async function completeConnectCallback(
   }
   const session: ConnectSession = { token: body.token, expiresAt: body.expiresAt, handle: null };
   writeConnectSession(session);
-  return { ok: true, session };
+  const returnTo =
+    typeof stored.returnTo === "string" ? normalizeConnectReturnTo(stored.returnTo) : null;
+  const instanceId = typeof stored.instanceId === "string" ? stored.instanceId : null;
+  const serverAddress = typeof stored.serverAddress === "string" ? stored.serverAddress : null;
+  const expectedUserId =
+    typeof stored.expectedUserId === "number" && Number.isInteger(stored.expectedUserId)
+      ? stored.expectedUserId
+      : null;
+  const expectedUsername =
+    typeof stored.expectedUsername === "string" && stored.expectedUsername.trim()
+      ? stored.expectedUsername.trim().toLowerCase()
+      : null;
+  const reauth =
+    returnTo || instanceId || serverAddress || expectedUserId !== null || expectedUsername
+      ? { returnTo, instanceId, serverAddress, expectedUserId, expectedUsername }
+      : null;
+  return { ok: true, session, reauth };
 }
 
 const parseDiscoveredServer = (value: unknown): ConnectDiscoveredServer | null => {
@@ -286,12 +361,19 @@ async function postAssertionExchange(
   }).catch(() => null);
 }
 
-function parseSessionResponse(body: unknown): { sessionToken: string; username: string } | null {
+function parseSessionResponse(
+  body: unknown,
+): { sessionToken: string; username: string; userId?: number } | null {
   const user = isRecord(body) && isRecord(body.user) ? body.user : null;
   if (!isRecord(body) || typeof body.token !== "string" || typeof user?.username !== "string") {
     return null;
   }
-  return { sessionToken: body.token, username: user.username };
+  const userId = typeof user.id === "number" && Number.isInteger(user.id) ? user.id : undefined;
+  return {
+    sessionToken: body.token,
+    username: user.username,
+    ...(userId !== undefined && { userId }),
+  };
 }
 
 async function requestConnectAssertion(

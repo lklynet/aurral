@@ -48,6 +48,7 @@ export interface AuthAssertionPayload {
   jti: string;
   iat: number;
   exp: number;
+  auth_time?: number;
 }
 
 export interface FriendLibraryTokenPayload {
@@ -152,7 +153,11 @@ export function parseAuthAssertion(value: unknown): AuthAssertionPayload | null 
     value.jti.length < 8 ||
     value.jti.length > 128 ||
     !isFiniteNumber(value.iat) ||
-    !isFiniteNumber(value.exp)
+    !isFiniteNumber(value.exp) ||
+    (value.auth_time !== undefined &&
+      (!isFiniteNumber(value.auth_time) ||
+        !Number.isInteger(value.auth_time) ||
+        value.auth_time <= 0))
   ) {
     return null;
   }
@@ -165,6 +170,7 @@ export function parseAuthAssertion(value: unknown): AuthAssertionPayload | null 
     jti: value.jti,
     iat: value.iat,
     exp: value.exp,
+    ...(value.auth_time !== undefined && { auth_time: value.auth_time }),
   };
 }
 

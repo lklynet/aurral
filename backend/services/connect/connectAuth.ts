@@ -15,6 +15,8 @@ import { getConnectConfig } from "./connectStore.ts";
 const JWKS_TTL_MS = 60 * 60 * 1000;
 const JWKS_MIN_REFRESH_MS = 30 * 1000;
 const MAX_TRACKED_JTIS = 5000;
+const RECENT_AUTH_MS = 15 * 60 * 1000;
+const AUTH_TIME_SKEW_MS = 30 * 1000;
 
 let cachedKeys: { origin: string; fetchedAt: number; keys: ConnectPublicJwk[] } | null = null;
 const usedJtis = new Map<string, number>();
@@ -159,7 +161,15 @@ export async function exchangeConnectAssertion(
     );
   }
 
-  const session = createSession(user.id, meta.ip, meta.userAgent, { reauthenticated: false });
+  const authTimeMs = typeof verified.auth_time === "number" ? verified.auth_time * 1000 : null;
+  const reauthenticatedAt =
+    authTimeMs !== null &&
+    authTimeMs <= now + AUTH_TIME_SKEW_MS &&
+    now - authTimeMs <= RECENT_AUTH_MS
+      ? Math.min(authTimeMs, now)
+      : 0;
+
+  const session = createSession(user.id, meta.ip, meta.userAgent, { reauthenticatedAt });
   return {
     token: session.token,
     expiresAt: session.expiresAt,

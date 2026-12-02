@@ -6,6 +6,7 @@ import {
   consumeHostedLoginNotice,
   exchangeServerSession,
   fetchConnectServers,
+  normalizeConnectReturnTo,
   readConnectSession,
   setHostedLoginNotice,
   signInWithDesktop,
@@ -114,6 +115,11 @@ test("completeConnectCallback rejects mismatched state and stores valid sessions
       codeVerifier: "verifier-123",
       state: "expected-state",
       redirectUri: "https://music.aurral.org/connect/callback",
+      returnTo: "/settings/profile",
+      instanceId: "inst_1",
+      serverAddress: "https://home.aurral.dev",
+      expectedUserId: 7,
+      expectedUsername: "Lee",
     }),
   );
   globalThis.fetch = async () =>
@@ -124,7 +130,28 @@ test("completeConnectCallback rejects mismatched state and stores valid sessions
 
   const ok = await completeConnectCallback("code-1", "expected-state");
   assert.equal(ok.ok, true);
+  if (ok.ok) {
+    assert.deepEqual(ok.reauth, {
+      returnTo: "/settings/profile",
+      instanceId: "inst_1",
+      serverAddress: "https://home.aurral.dev",
+      expectedUserId: 7,
+      expectedUsername: "lee",
+    });
+  }
   assert.equal(readConnectSession()?.token, "client-tok");
+
+  for (const [candidate, expected] of [
+    ["/settings/profile", "/settings/profile"],
+    ["/settings/profile?tab=1", "/settings/profile?tab=1"],
+    ["//evil.example/settings", null],
+    ["https://evil.example/settings", null],
+    ["/connect", null],
+    ["/connect/callback?code=1", null],
+    ["/pair", null],
+  ] as const) {
+    assert.equal(normalizeConnectReturnTo(candidate), expected, candidate);
+  }
 });
 
 test("desktop sign-in sends aurral.org back to the app's loopback callback and keeps the session", async () => {
@@ -214,7 +241,13 @@ test("fetchConnectServers clears expired session on 401 and exchangeServerSessio
   });
   assert.deepEqual(
     await mapCase(200, { token: "local-session", user: { id: 1, username: "lee", role: "admin" } }),
-    { ok: true, address: server.connectUrl, sessionToken: "local-session", username: "lee" },
+    {
+      ok: true,
+      address: server.connectUrl,
+      sessionToken: "local-session",
+      username: "lee",
+      userId: 1,
+    },
   );
 });
 
@@ -245,6 +278,7 @@ test("exchangeServerSession prefers a verified LAN address and falls back to con
     address: lan,
     sessionToken: "lan-session",
     username: "lee",
+    userId: 1,
   });
   assert.equal(
     seen.some((url) => url.startsWith(server.connectUrl)),
@@ -280,6 +314,7 @@ test("exchangeServerSession prefers a verified LAN address and falls back to con
     address: server.connectUrl,
     sessionToken: "relay-session",
     username: "lee",
+    userId: 1,
   });
   assert.ok(seen.some((url) => url.startsWith(lan)));
   assert.ok(seen.some((url) => url.startsWith(server.connectUrl)));
