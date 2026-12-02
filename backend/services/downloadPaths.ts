@@ -89,19 +89,31 @@ function matchesTruncatedBase(entryName: string, targetName: string) {
   );
 }
 
+function matchesTruncatedSuffix(entrySuffix: string, targetSuffix: string) {
+  if (folderKey(entrySuffix) === folderKey(targetSuffix)) return true;
+  if (!TRUNCATED_HASH_MARKER.test(targetSuffix)) return false;
+  return matchesTruncatedBase(entrySuffix, targetSuffix);
+}
+
 function matchesTruncatedFolder(entryName: string, targetName: string) {
   if (matchesTruncatedBase(entryName, targetName)) return true;
   const targetSplit = splitFolderSuffix(targetName);
   const entrySplit = splitFolderSuffix(entryName);
   if (!targetSplit || !entrySplit) return false;
-  if (folderKey(entrySplit.suffix) !== folderKey(targetSplit.suffix)) return false;
-  return matchesTruncatedBase(entrySplit.base, targetSplit.base);
+  if (!matchesTruncatedSuffix(entrySplit.suffix, targetSplit.suffix)) return false;
+  return (
+    folderKey(entrySplit.base) === folderKey(targetSplit.base) ||
+    matchesTruncatedBase(entrySplit.base, targetSplit.base)
+  );
 }
 
 function hasTruncatedHash(name: string) {
   if (TRUNCATED_HASH_MARKER.test(name)) return true;
   const split = splitFolderSuffix(name);
-  return split !== null && TRUNCATED_HASH_MARKER.test(split.base);
+  return (
+    split !== null &&
+    (TRUNCATED_HASH_MARKER.test(split.base) || TRUNCATED_HASH_MARKER.test(split.suffix))
+  );
 }
 
 function existingEntryName(directory: string, name: string, isKind: (entry: Dirent) => boolean) {
@@ -238,7 +250,8 @@ function isAlbumName(name: string, title: string, disambiguation: string | null)
     (nameKey.startsWith(key) && /^ \(\d{4}\)$/.test(nameKey.slice(key.length))) ||
     (split !== null && /^\d{4}$/.test(split.suffix) && matchesTruncatedBase(split.base, title)) ||
     (disambiguation !== null &&
-      (nameKey === folderKey(suffixedAlbumDirName(title, disambiguation)) ||
+      (nameKey === folderKey(`${title} (${disambiguation})`) ||
+        nameKey === folderKey(suffixedAlbumDirName(title, disambiguation)) ||
         matchesTruncatedFolder(name, suffixedAlbumDirName(title, disambiguation))))
   );
 }
@@ -282,8 +295,8 @@ function sameTitleFolder(album: FolderAlbum, pendingYear: string | null = null) 
   const folderClaimKey = (name: string) => {
     if (matchesTruncatedBase(name, title)) return key;
     const split = splitFolderSuffix(name);
-    if (split && matchesTruncatedBase(split.base, title)) {
-      return `${key} (${folderKey(split.suffix)})`;
+    if (split && (folderKey(split.base) === key || matchesTruncatedBase(split.base, title))) {
+      return `${key} (${folderKey(truncatePathBytes(split.suffix, MAX_ALBUM_SUFFIX_BYTES))})`;
     }
     return folderKey(name);
   };

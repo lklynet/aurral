@@ -1,4 +1,8 @@
-import { isMissingAudioTagValue, readAudioTagsForPlanning } from "../audioTags.ts";
+import {
+  isMissingAudioTagValue,
+  readAudioTagsForPlanning,
+  UnsupportedTagFormatError,
+} from "../audioTags.ts";
 import { isSameLibraryName } from "../libraryMediaStore.ts";
 import {
   getAlbumByMbid,
@@ -536,7 +540,10 @@ export async function planTagFill(
   let current: Awaited<ReturnType<typeof readAudioTagsForPlanning>> & Record<string, unknown>;
   try {
     current = await readAudioTagsForPlanning(filePath, { probeWritable });
-  } catch {
+  } catch (error) {
+    if (error instanceof UnsupportedTagFormatError) {
+      return { reason: `${error.message}, so its tags stay as they are.` };
+    }
     return { reason: "Aurral could not read this file's tags." };
   }
   if (requireWritable && current.unsupportedReason) {
@@ -550,17 +557,16 @@ export async function planTagFill(
   const releaseMbid = currentReleaseMbid || normalizeMbid(album.releaseMbid) || "";
   const releaseTrackMbid = currentReleaseTrackMbid || "";
   const recordingMbid = currentRecordingMbid || "";
+  const artistName = artist.name && artist.name !== "Unknown Artist" ? artist.name : "";
   const normalizedArtist: TagFillArtist = {
-    ...artist,
+    name: artistName,
     mbid: normalizeMbid(artist.mbid),
   };
   const explicitTrackNumber = current.trackNumber > 0 ? current.trackNumber : null;
   const explicitDiscNumber = current.discNumber > 0 ? current.discNumber : null;
   const albumTitle = album.title && album.title !== "Unknown Album" ? album.title : "";
   const needsTrackLookup =
-    !releaseGroupMbid &&
-    !releaseMbid &&
-    (!albumTitle || (!normalizedArtist.name && !normalizedArtist.mbid));
+    !releaseGroupMbid && !releaseMbid && (!albumTitle || (!artistName && !normalizedArtist.mbid));
   const trackLookupKey = needsTrackLookup
     ? JSON.stringify([
         releaseTrackMbid,
@@ -578,7 +584,7 @@ export async function planTagFill(
     releaseGroupMbid,
     releaseMbid,
     !releaseGroupMbid && !releaseMbid ? releaseTrackMbid : "",
-    normalizedArtist.mbid || normalizedArtist.name || "",
+    normalizedArtist.mbid || artistName || "",
     albumTitle,
     trackLookupKey,
     yearOf(album.year),
