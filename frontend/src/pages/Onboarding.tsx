@@ -86,6 +86,26 @@ function Onboarding() {
     !cancellingHub && (usingHub ? Boolean(authUser.trim()) : !hubPending && localComplete);
 
   useEffect(() => {
+    const bridge = desktop;
+    if (!bridge || !onThisComputer) return;
+    let active = true;
+    void parseResponse(onboardingClient["hub-link"].$get())
+      .then((current) => {
+        if (!active || current.state !== "linked") return;
+        setHubLink(current);
+        setAuthUser((prev) => (!prev.trim() || prev === "admin" ? current.handle : prev));
+        setStep((currentStepIndex) => (currentStepIndex === 0 ? 1 : currentStepIndex));
+        void bridge
+          .invoke("app:info")
+          .then(({ libraryDir }) => setDownloadFolderPath((cur) => cur || libraryDir));
+      })
+      .catch(() => undefined);
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  useEffect(() => {
     if (!hubPending) return undefined;
     let active = true;
     const poll = async () => {

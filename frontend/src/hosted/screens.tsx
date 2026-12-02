@@ -12,6 +12,7 @@ import "@fontsource-variable/inter/opsz.css";
 import "../index.css";
 import {
   DESKTOP_API_FEATURE,
+  DESKTOP_SERVER_ADDRESS,
   DESKTOP_SERVER_PORT,
   type AurralDesktop,
   type LocalServerState,
@@ -22,6 +23,7 @@ import { ChevronRight } from "../components/icons";
 import { initializeTheme } from "../utils/theme.ts";
 import {
   desktop,
+  localServerFetch,
   onThisComputer,
   openThisComputer,
   whenLocalServerSettles,
@@ -29,6 +31,7 @@ import {
 import { activeServer, hostOf, normalizeAddress, saveServer } from "../utils/server.ts";
 import { checkServer } from "./checkServer.ts";
 import {
+  approveConnectLink,
   completeConnectCallback,
   exchangeServerSession,
   fetchConnectServers,
@@ -388,11 +391,35 @@ function CustomServerForm({
   );
 }
 
+async function prepareLocalOnboarding(bridge: AurralDesktop, session?: ConnectSession) {
+  const probed = await bridge.invoke("server:probe", DESKTOP_SERVER_ADDRESS).catch(() => null);
+  if (!probed?.onboardingRequired) return;
+  const hubLinkUrl = `${DESKTOP_SERVER_ADDRESS}/api/onboarding/hub-link`;
+  if (!session) {
+    await localServerFetch(hubLinkUrl, { method: "DELETE" }).catch(() => null);
+    return;
+  }
+  const startedRes = await localServerFetch(hubLinkUrl, { method: "POST" }).catch(() => null);
+  const started: unknown = startedRes?.ok ? await startedRes.json().catch(() => null) : null;
+  if (!isRecord(started) || started.state !== "pending" || typeof started.code !== "string") {
+    return;
+  }
+  const approved = await approveConnectLink(session.token, started.code);
+  if (!approved.ok) return;
+  await localServerFetch(hubLinkUrl, { method: "GET" }).catch(() => null);
+}
+
 type ChooseView =
   | { kind: "menu" }
-  | { kind: "starting" }
-  | { kind: "failed"; failure: LocalServerFailure }
-  | { kind: "picker"; session: ConnectSession; autoConnect: boolean };
+  | { kind: "custom" }
+  | { kind: "starting"; autoLinkSession?: ConnectSession }
+  | { kind: "failed"; failure: LocalServerFailure; autoLinkSession?: ConnectSession }
+  | {
+      kind: "picker";
+      session: ConnectSession;
+      autoConnect: boolean;
+      autoSetupLocalIfEmpty: boolean;
+    };
 
 function ChooseServer({ bridge }: { bridge: AurralDesktop }) {
   const [view, setView] = useState<ChooseView>({ kind: "menu" });
@@ -402,16 +429,27 @@ function ChooseServer({ bridge }: { bridge: AurralDesktop }) {
   const [error, setError] = useState<string | null>(null);
   const browserSignIn = useBrowserSignIn();
   const attempt = useRef(0);
-  const back = () => setView({ kind: "menu" });
+  const back = () => {
+    setError(null);
+    setView({ kind: "menu" });
+  };
 
-  const runHere = async () => {
+  const runHere = async (autoLinkSession?: ConnectSession) => {
     const current = ++attempt.current;
     setError(null);
-    setView({ kind: "starting" });
+    setView({ kind: "starting", autoLinkSession });
     const state = await whenLocalServerSettles(bridge, "server:start");
     if (current !== attempt.current) return;
-    if (state.status === "running") return openThisComputer();
-    setView(state.status === "failed" ? { kind: "failed", failure: state } : { kind: "menu" });
+    if (state.status === "running") {
+      await prepareLocalOnboarding(bridge, autoLinkSession);
+      if (current !== attempt.current) return;
+      return openThisComputer();
+    }
+    setView(
+      state.status === "failed"
+        ? { kind: "failed", failure: state, autoLinkSession }
+        : { kind: "menu" },
+    );
   };
 
   const stopAndGoBack = () => {
@@ -425,13 +463,23 @@ function ChooseServer({ bridge }: { bridge: AurralDesktop }) {
     const existing = readConnectSession();
     if (existing) {
       setSavedSession(existing);
-      setView({ kind: "picker", session: existing, autoConnect: false });
+      setView({
+        kind: "picker",
+        session: existing,
+        autoConnect: false,
+        autoSetupLocalIfEmpty: false,
+      });
       return;
     }
     const result = await browserSignIn.start(bridge);
     if (result.ok) {
       setSavedSession(result.session);
-      setView({ kind: "picker", session: result.session, autoConnect: true });
+      setView({
+        kind: "picker",
+        session: result.session,
+        autoConnect: true,
+        autoSetupLocalIfEmpty: !activeServer,
+      });
     } else if (!result.cancelled) {
       setError("Couldn't sign in with Aurral. Try again.");
     }
@@ -446,17 +494,32 @@ function ChooseServer({ bridge }: { bridge: AurralDesktop }) {
       return (
         <LocalServerFailed
           failure={view.failure}
-          onRetry={() => void runHere()}
+          onRetry={() => void runHere(view.autoLinkSession)}
           secondary={{ label: "Back", onClick: stopAndGoBack }}
         />
+      );
+    case "custom":
+      return (
+        <Card
+          title="Connect to a server"
+          subtitle="Enter the address of an Aurral server on your network or the web."
+        >
+          <CustomServerForm error={error} onError={setError} />
+          <ExitFooter exit={{ label: "Back", onExit: back }} />
+        </Card>
       );
     case "picker":
       return (
         <ConnectPicker
           session={view.session}
           autoConnectSingle={view.autoConnect}
+          autoSetupLocalIfEmpty={view.autoSetupLocalIfEmpty}
           exit={{ label: "Back", onExit: back }}
-          onManualEntry={back}
+          onManualEntry={() => {
+            setError(null);
+            setView({ kind: "custom" });
+          }}
+          onSetupLocal={onThisComputer ? undefined : (session) => void runHere(session)}
           onSignedOut={(message) => {
             setSavedSession(null);
             if (message) setError(message);
@@ -465,39 +528,80 @@ function ChooseServer({ bridge }: { bridge: AurralDesktop }) {
         />
       );
     case "menu":
+      if (!activeServer) {
+        return (
+          <Card
+            title="Sign in to get started"
+            subtitle="Finds your servers, or sets up Aurral on this computer in one step."
+          >
+            {error ? (
+              <p className="login-error" role="alert">
+                {error}
+              </p>
+            ) : null}
+            <div className="hosted-actions">
+              <button
+                type="button"
+                className="btn btn-primary btn--full login-submit"
+                onClick={() => void openConnect()}
+              >
+                {savedSession ? "Choose from your servers" : "Sign in with Aurral"}
+              </button>
+              <div className="login-divider">
+                <span>or</span>
+              </div>
+              <button
+                type="button"
+                className="btn btn-secondary btn--full login-submit"
+                onClick={() => void runHere()}
+              >
+                Use offline on this computer
+              </button>
+              <button
+                type="button"
+                className="login-local-toggle"
+                onClick={() => {
+                  setError(null);
+                  setView({ kind: "custom" });
+                }}
+              >
+                Connect to a server address
+              </button>
+            </div>
+          </Card>
+        );
+      }
       return (
         <Card
           subtitle={
             onThisComputer
               ? "Sign in with your Aurral account to add another server, or enter an address directly."
-              : activeServer
-                ? "Switch to this computer, sign in with your Aurral account, or enter a server address."
-                : "Start on this computer, or sign in with your Aurral account to connect your servers."
+              : "Sign in with your Aurral account, switch to this computer, or enter a server address."
           }
         >
           <div className="hosted-actions">
+            <button
+              type="button"
+              className="btn btn-primary btn--full login-submit"
+              onClick={() => void openConnect()}
+            >
+              {savedSession ? "Choose from your servers" : "Sign in with Aurral"}
+            </button>
             {onThisComputer ? null : (
               <button
                 type="button"
-                className="btn btn-primary btn--full login-submit"
+                className="btn btn-secondary btn--full login-submit"
                 onClick={() => void runHere()}
               >
                 Run on this computer
               </button>
             )}
-            <button
-              type="button"
-              className={`btn ${onThisComputer ? "btn-primary" : "btn-secondary"} btn--full login-submit`}
-              onClick={() => void openConnect()}
-            >
-              {savedSession ? "Choose from your servers" : "Continue with Aurral"}
-            </button>
           </div>
           <div className="login-divider">
             <span>or connect directly</span>
           </div>
           <CustomServerForm error={error} onError={setError} />
-          {activeServer ? <ExitFooter exit={backToOpenServer} /> : null}
+          <ExitFooter exit={backToOpenServer} />
         </Card>
       );
   }
@@ -506,16 +610,20 @@ function ChooseServer({ bridge }: { bridge: AurralDesktop }) {
 function ConnectPicker({
   session,
   autoConnectSingle,
+  autoSetupLocalIfEmpty = false,
   reauth,
   exit,
   onManualEntry,
+  onSetupLocal,
   onSignedOut,
 }: {
   session: ConnectSession;
   autoConnectSingle: boolean;
+  autoSetupLocalIfEmpty?: boolean;
   reauth?: ConnectReauthTarget | null;
   exit?: Exit;
   onManualEntry: () => void;
+  onSetupLocal?: (session: ConnectSession) => void;
   onSignedOut: (message?: string) => void;
 }) {
   const [loading, setLoading] = useState(true);
@@ -530,6 +638,8 @@ function ConnectPicker({
   const [offlineServer, setOfflineServer] = useState<ConnectDiscoveredServer | null>(null);
   const [error, setError] = useState<string | null>(null);
   const attempt = useRef(0);
+  const onSetupLocalRef = useRef(onSetupLocal);
+  onSetupLocalRef.current = onSetupLocal;
 
   const matchesReauthServer = useCallback(
     (server: ConnectDiscoveredServer) => {
@@ -685,12 +795,33 @@ function ConnectPicker({
           void openServer(matched, result.data.account.handle);
           return;
         }
+        if (
+          result.data.servers.length === 0 &&
+          autoSetupLocalIfEmpty &&
+          !reauth &&
+          onSetupLocalRef.current
+        ) {
+          onSetupLocalRef.current({
+            token: session.token,
+            expiresAt: session.expiresAt,
+            handle: result.data.account.handle,
+          });
+          return;
+        }
         if (result.data.servers.length === 1 && result.data.servers[0]?.online) {
           void openServer(result.data.servers[0], result.data.account.handle);
         }
       }
     },
-    [matchesReauthServer, onSignedOut, openServer, reauth, session.token],
+    [
+      autoSetupLocalIfEmpty,
+      matchesReauthServer,
+      onSignedOut,
+      openServer,
+      reauth,
+      session.expiresAt,
+      session.token,
+    ],
   );
 
   useEffect(() => {
@@ -860,9 +991,18 @@ function ConnectPicker({
       >
         {accountBar}
         <div className="hosted-actions">
+          {onSetupLocal ? (
+            <button
+              type="button"
+              className="btn btn-primary btn--full login-submit"
+              onClick={() => onSetupLocal({ ...session, handle })}
+            >
+              Set up Aurral on this computer
+            </button>
+          ) : null}
           <button
             type="button"
-            className="btn btn-primary btn--full login-submit"
+            className={`btn ${onSetupLocal ? "btn-secondary" : "btn-primary"} btn--full login-submit`}
             onClick={onManualEntry}
           >
             Connect a custom server
@@ -927,6 +1067,15 @@ function ConnectPicker({
         >
           Connect a custom server
         </button>
+        {onSetupLocal ? (
+          <button
+            type="button"
+            className="login-local-toggle"
+            onClick={() => onSetupLocal({ ...session, handle })}
+          >
+            Set up on this computer
+          </button>
+        ) : null}
       </div>
       {footer}
     </Card>

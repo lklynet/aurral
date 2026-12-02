@@ -455,3 +455,27 @@ export async function exchangeServerSession(
   if (!parsed) return { ok: false, reason: "failed" };
   return { ok: true, address: server.connectUrl, ...parsed };
 }
+
+export async function approveConnectLink(
+  clientToken: string,
+  code: string,
+): Promise<{ ok: true; handle: string | null } | { ok: false; reason: "unauthorized" | "failed" }> {
+  const response = await fetch(`${HUB_ORIGIN}/v1/connect/links/approve`, {
+    method: "POST",
+    credentials: "omit",
+    headers: {
+      Authorization: `Bearer ${clientToken}`,
+      "Content-Type": "application/json",
+    },
+    body: JSON.stringify({ code }),
+    signal: AbortSignal.timeout(15_000),
+  }).catch(() => null);
+  if (!response) return { ok: false, reason: "failed" };
+  if (response.status === 401) {
+    writeConnectSession(null);
+    return { ok: false, reason: "unauthorized" };
+  }
+  const body: unknown = response.ok ? await response.json().catch(() => null) : null;
+  if (!isRecord(body) || body.ok !== true) return { ok: false, reason: "failed" };
+  return { ok: true, handle: typeof body.handle === "string" ? body.handle : null };
+}
