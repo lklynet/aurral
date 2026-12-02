@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import type { FormEvent } from "react";
 import { useAuth } from "../contexts/AuthContext";
 import { useDocumentTitle } from "../hooks/useDocumentTitle";
@@ -6,12 +6,19 @@ import { useSiteLogo } from "../hooks/useSiteLogo";
 import { getAppBasePath } from "../utils/basePath.ts";
 import { DotLoader } from "../components/DotLoader";
 import { rememberShareImport } from "../utils/shareLink.ts";
-import { onThisComputer } from "../utils/desktop.ts";
-import { activeServer, forgetActiveServer, HOSTED, hostOf } from "../utils/server.ts";
+import { desktop, onThisComputer } from "../utils/desktop.ts";
+import {
+  activeServer,
+  forgetActiveServer,
+  HOSTED,
+  hostOf,
+  updateActiveServer,
+} from "../utils/server.ts";
 import { consumeHostedLoginNotice } from "../hosted/connectAuth.ts";
 import { asApiError, setStoredAuth } from "../utils/api/core.ts";
 import { authClient } from "../utils/api/clients/auth.ts";
 import { parseResponse } from "hono/client";
+import { DESKTOP_HUB_SIGN_IN_FEATURE } from "../../../lib/desktop.ts";
 
 const buildApiUrl = (path: string) => {
   const basePath = getAppBasePath();
@@ -28,15 +35,22 @@ const Login = () => {
   const [showLocalForm, setShowLocalForm] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [startingSso, setStartingSso] = useState(false);
+  const [hubPhase, setHubPhase] = useState<"idle" | "starting" | "browser" | "completing">("idle");
   const [usingCode, setUsingCode] = useState(false);
   const [code, setCode] = useState("");
+  const hubAttemptRef = useRef(0);
+  const hubSignInActiveRef = useRef(false);
   const [connectNotice] = useState(() =>
     HOSTED && activeServer ? consumeHostedLoginNotice(activeServer.address) : null,
   );
   const { login, bootstrap } = useAuth();
   const oidcEnabled = !HOSTED && !!bootstrap?.oidcEnabled;
   const googleEnabled = !HOSTED && !!bootstrap?.googleLoginEnabled;
-  const hubEnabled = !HOSTED && !!bootstrap?.hubSignInEnabled;
+  const desktopHubEnabled =
+    desktop !== null &&
+    !!bootstrap?.hubSignInEnabled &&
+    Boolean(bootstrap?.api?.features?.includes(DESKTOP_HUB_SIGN_IN_FEATURE));
+  const hubEnabled = (!HOSTED && !!bootstrap?.hubSignInEnabled) || desktopHubEnabled;
   const hasSsoOption = oidcEnabled || googleEnabled;
   const hasAuthButton = hasSsoOption || hubEnabled;
   const passwordSignIn = !(oidcEnabled && bootstrap?.oidcOnly);
@@ -45,6 +59,17 @@ const Login = () => {
     activeServer && !onThisComputer
       ? `Sign in to ${activeServer.name || hostOf(activeServer.address)}`
       : "Sign in";
+
+  useEffect(
+    () => () => {
+      hubAttemptRef.current += 1;
+      if (hubSignInActiveRef.current) {
+        hubSignInActiveRef.current = false;
+        void desktop?.invoke("signIn:cancel");
+      }
+    },
+    [],
+  );
 
   const handleCodeSubmit = async (e: FormEvent<HTMLFormElement>) => {
     e.preventDefault();
@@ -95,14 +120,108 @@ const Login = () => {
     window.location.assign(buildApiUrl("/api/auth/google/login"));
   };
 
-  const handleHubLogin = () => {
+  const handleHubLogin = async () => {
     if (startingSso) return;
+    if (!desktopHubEnabled || !desktop) {
+      setStartingSso(true);
+      rememberShareImport();
+      const basePath = getAppBasePath();
+      const query =
+        basePath && basePath !== "/" ? `?base_path=${encodeURIComponent(basePath)}` : "";
+      window.location.assign(buildApiUrl(`/api/auth/hub/login${query}`));
+      return;
+    }
+
+    const attempt = ++hubAttemptRef.current;
+    const isCurrent = () => hubAttemptRef.current === attempt;
+    let completed = false;
     setStartingSso(true);
-    rememberShareImport();
-    const basePath = getAppBasePath();
-    const query = basePath && basePath !== "/" ? `?base_path=${encodeURIComponent(basePath)}` : "";
-    window.location.assign(buildApiUrl(`/api/auth/hub/login${query}`));
+    setHubPhase("starting");
+    setError("");
+    hubSignInActiveRef.current = true;
+    try {
+      const redirectUri = await desktop.invoke("signIn:begin", "/api/auth/hub/callback");
+      if (!isCurrent()) {
+        void desktop.invoke("signIn:cancel");
+        return;
+      }
+      const started = await parseResponse(
+        authClient.hub.desktop.start.$post({ json: { returnTo: redirectUri } }),
+      );
+      if (!isCurrent()) {
+        void desktop.invoke("signIn:cancel");
+        return;
+      }
+      setHubPhase("browser");
+      const outcome = await desktop.invoke("signIn:finish", started.authUrl);
+      if (!isCurrent()) return;
+      if ("error" in outcome) {
+        if (outcome.error !== "cancelled") {
+          setError("Sign in with Aurral didn't finish. Try again.");
+        }
+        return;
+      }
+      if (outcome.state !== started.state) {
+        setError("Sign in with Aurral didn't finish. Try again.");
+        return;
+      }
+      setHubPhase("completing");
+      const session = await parseResponse(
+        authClient.hub.desktop.complete.$post({
+          json: { code: outcome.code, state: outcome.state, verifier: started.verifier },
+        }),
+      );
+      if (!isCurrent()) return;
+      completed = true;
+      hubSignInActiveRef.current = false;
+      updateActiveServer({ token: session.token, username: session.user.username });
+      window.location.reload();
+    } catch (failure) {
+      if (!isCurrent()) return;
+      void desktop.invoke("signIn:cancel");
+      const apiError = asApiError(failure);
+      const data = apiError?.response?.data;
+      const serverMessage =
+        data && typeof data === "object" && typeof data.error === "string" ? data.error : null;
+      setError(
+        apiError?.response?.status === 429
+          ? "Too many sign-in attempts. Wait a few minutes, then try again."
+          : serverMessage || "Couldn't sign in with Aurral. Try again.",
+      );
+    } finally {
+      if (isCurrent() && !completed) {
+        hubSignInActiveRef.current = false;
+        setHubPhase("idle");
+        setStartingSso(false);
+      }
+    }
   };
+
+  if (hubPhase === "browser") {
+    return (
+      <main className="login-page">
+        <div className="login-card">
+          <div className="login-header">
+            <img src={logo.src} alt="Aurral" className={`login-logo${logo.className}`} />
+            <h1 className="login-title">Finish in your browser</h1>
+            <p className="login-subtitle">
+              Sign in with your Aurral account in your browser. It will return to a local 127.0.0.1
+              address on this computer, then bring you back here.
+            </p>
+          </div>
+          <div className="hosted-actions">
+            <button
+              type="button"
+              className="btn btn-secondary btn--full login-submit"
+              onClick={() => void desktop?.invoke("signIn:cancel")}
+            >
+              Cancel
+            </button>
+          </div>
+        </div>
+      </main>
+    );
+  }
 
   return (
     <main className="login-page">
@@ -122,7 +241,7 @@ const Login = () => {
               <button
                 type="button"
                 className="btn btn-secondary btn--full login-sso-button"
-                onClick={handleHubLogin}
+                onClick={() => void handleHubLogin()}
                 disabled={startingSso}
               >
                 {startingSso ? (
@@ -135,7 +254,11 @@ const Login = () => {
                     className={`auth-brand-mark${logo.className}`}
                   />
                 )}
-                {startingSso ? "Opening aurral.org…" : "Sign in with Aurral"}
+                {hubPhase === "completing"
+                  ? "Signing in…"
+                  : startingSso
+                    ? "Opening aurral.org…"
+                    : "Sign in with Aurral"}
               </button>
             )}
             {oidcEnabled && (

@@ -23,6 +23,7 @@ import {
   DESKTOP_SERVER_ADDRESS,
   DESKTOP_SERVER_PORT,
   desktopDownloadUrl,
+  isSignInCallbackPath,
   type DesktopEvents,
   type DesktopInvoke,
   type LocalResponse,
@@ -260,7 +261,11 @@ function start() {
     },
   });
 
-  const signIn = createSignIn({ hubOrigin: HUB_ORIGIN, onReturn: () => showWindow() });
+  const signIn = createSignIn({
+    hubOrigin: HUB_ORIGIN,
+    openExternal: (url) => shell.openExternal(url),
+    onReturn: () => showWindow(),
+  });
 
   const cancelRelease = () => {
     if (releaseTimer) clearTimeout(releaseTimer);
@@ -544,11 +549,14 @@ function start() {
     "server:request": (request) => requestLocalServer(request),
     "settings:get": () => settings.get(),
     "settings:update": (patch) => updateSettings(patch),
-    "signIn:begin": () => signIn.begin(),
+    "signIn:begin": (callbackPath) =>
+      signIn.begin(
+        typeof callbackPath === "string" && isSignInCallbackPath(callbackPath)
+          ? callbackPath
+          : "/connect/callback",
+      ),
     "signIn:finish": (url) =>
-      typeof url === "string" && URL.canParse(url)
-        ? signIn.finish(url)
-        : { error: "invalid_request" },
+      typeof url === "string" ? signIn.finish(url) : { error: "invalid_request" },
     "signIn:cancel": () => signIn.cancel(),
     "folder:choose": () => chooseFolder(),
   };

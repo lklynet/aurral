@@ -27,6 +27,7 @@ const [
   friends,
   playEvents,
   inbox,
+  { app },
 ] = await setupIsolatedBackend(
   "server-link",
   () => import("../../backend/config/db-sqlite.ts"),
@@ -40,6 +41,7 @@ const [
   () => import("../../backend/services/hubFriends.ts"),
   () => import("../../backend/services/playEventService.ts"),
   () => import("../../backend/services/inboxService.ts"),
+  () => import("../../backend/app.ts"),
 );
 afterAll(async () => {
   await local.dispose();
@@ -683,6 +685,131 @@ test("direct hub sign-in requires opt-in, verifies the live link and browser coo
   assert.match(revokedCallback.headers.get("location") ?? "", /unlinked/i);
   assert.equal((await link.hubLinkStatus(lee.id)).state, "broken");
   assert.ok(txCookie.length > 0);
+});
+
+test("desktop hub sign-in requires loopback returnTo, verifies state and verifier without cookies, and checks the live link", async () => {
+  const { resetHubSignInStateForTests } = await import("../../backend/services/hubSignIn.ts");
+  const { getSessionByToken } = await import("../../backend/config/session-helpers.ts");
+  resetHubSignInStateForTests();
+
+  const postJson = (path: string, body: unknown) =>
+    app.request(
+      `/api${path}`,
+      {
+        method: "POST",
+        headers: { "content-type": "application/json", origin: "aurral://app" },
+        body: JSON.stringify(body),
+      },
+      { incoming: { headers: {}, socket: { remoteAddress: "127.0.0.1" } } },
+    );
+
+  const beforeOptIn = await postJson("/auth/hub/desktop/start", {
+    returnTo: "http://127.0.0.1:43210/api/auth/hub/callback",
+  });
+  assert.equal(beforeOptIn.status, 403);
+  assert.equal(beforeOptIn.headers.get("access-control-allow-origin"), "aurral://app");
+
+  const pending = await link.startHubLink(lee);
+  await approve(
+    pending.state === "pending" ? pending.code : "",
+    "account-desktop-signin",
+    "lee_desktop",
+  );
+  await link.hubLinkStatus(lee.id);
+  await link.setHubLinkSignIn(lee.id, true);
+
+  for (const invalidReturnTo of [
+    "https://evil.example/api/auth/hub/callback",
+    "http://localhost:43210/api/auth/hub/callback",
+    "http://127.0.0.1/api/auth/hub/callback",
+    "http://127.0.0.1:43210/connect/callback",
+    "http://127.0.0.1:43210/api/auth/hub/callback?foo=1",
+  ]) {
+    const rejected = await postJson("/auth/hub/desktop/start", { returnTo: invalidReturnTo });
+    assert.equal(rejected.status, 400, `expected 400 for ${invalidReturnTo}`);
+  }
+
+  const startRes = await postJson("/auth/hub/desktop/start", {
+    returnTo: "http://127.0.0.1:43210/api/auth/hub/callback",
+  });
+  assert.equal(startRes.status, 200);
+  const started = (await startRes.json()) as { authUrl: string; state: string; verifier: string };
+  const authUrl = new URL(started.authUrl);
+  assert.equal(authUrl.origin, HUB);
+  assert.equal(authUrl.pathname, "/sign-in");
+  assert.equal(authUrl.searchParams.get("state"), started.state);
+
+  const approved1 = await approveServerSignIn(hubEnv.DB, {
+    requestId: authUrl.searchParams.get("request") ?? "",
+    accountId: "account-desktop-signin",
+  });
+  assert.ok(approved1);
+
+  const badVerifier = await postJson("/auth/hub/desktop/complete", {
+    code: approved1.code,
+    state: started.state,
+    verifier: "wrong-verifier",
+  });
+  assert.equal(badVerifier.status, 400);
+
+  const replayedAfterBadVerifier = await postJson("/auth/hub/desktop/complete", {
+    code: approved1.code,
+    state: started.state,
+    verifier: started.verifier,
+  });
+  assert.equal(replayedAfterBadVerifier.status, 400);
+
+  const startRes2 = await postJson("/auth/hub/desktop/start", {
+    returnTo: "http://127.0.0.1:43210/api/auth/hub/callback",
+  });
+  assert.equal(startRes2.status, 200);
+  const started2 = (await startRes2.json()) as { authUrl: string; state: string; verifier: string };
+  const authUrl2 = new URL(started2.authUrl);
+  const approved2 = await approveServerSignIn(hubEnv.DB, {
+    requestId: authUrl2.searchParams.get("request") ?? "",
+    accountId: "account-desktop-signin",
+  });
+  assert.ok(approved2);
+
+  const completed = await postJson("/auth/hub/desktop/complete", {
+    code: approved2.code,
+    state: started2.state,
+    verifier: started2.verifier,
+  });
+  assert.equal(completed.status, 200);
+  const body = (await completed.json()) as {
+    token: string;
+    user: { id: number; username: string };
+  };
+  assert.equal(body.user.id, lee.id);
+  assert.equal(body.user.username, lee.username);
+  const session = getSessionByToken(body.token);
+  assert.ok(session && session.reauthenticatedAt > 0);
+
+  const linkId = await hubEnv.DB.prepare(
+    "SELECT id FROM links WHERE account_id = 'account-desktop-signin'",
+  ).first<string>("id");
+  await unlinkForAccount(hubEnv.DB, "account-desktop-signin", linkId ?? "");
+
+  const startRes3 = await postJson("/auth/hub/desktop/start", {
+    returnTo: "http://127.0.0.1:43210/api/auth/hub/callback",
+  });
+  assert.equal(startRes3.status, 200);
+  const started3 = (await startRes3.json()) as { authUrl: string; state: string; verifier: string };
+  const authUrl3 = new URL(started3.authUrl);
+  const approved3 = await approveServerSignIn(hubEnv.DB, {
+    requestId: authUrl3.searchParams.get("request") ?? "",
+    accountId: "account-desktop-signin",
+  });
+  assert.ok(approved3);
+
+  const revokedComplete = await postJson("/auth/hub/desktop/complete", {
+    code: approved3.code,
+    state: started3.state,
+    verifier: started3.verifier,
+  });
+  assert.equal(revokedComplete.status, 403);
+  assert.equal((await link.hubLinkStatus(lee.id)).state, "broken");
 });
 
 test("duplicate aurral.org links are rejected on the second local user", async () => {

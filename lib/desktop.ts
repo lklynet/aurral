@@ -8,6 +8,15 @@ export const DESKTOP_SERVER_ADDRESS = `http://127.0.0.1:${DESKTOP_SERVER_PORT}`;
 
 export const DESKTOP_API_FEATURE = "desktopApp";
 
+export const DESKTOP_HUB_SIGN_IN_FEATURE = "desktopHubSignIn";
+
+export const SIGN_IN_CALLBACK_PATHS = ["/connect/callback", "/api/auth/hub/callback"] as const;
+
+export type SignInCallbackPath = (typeof SIGN_IN_CALLBACK_PATHS)[number];
+
+export const isSignInCallbackPath = (value: string): value is SignInCallbackPath =>
+  SIGN_IN_CALLBACK_PATHS.some((path) => path === value);
+
 export type LocalServerState =
   | { status: "off" }
   | { status: "starting" }
@@ -96,7 +105,7 @@ export type DesktopInvoke = {
   "settings:update": (
     patch: Partial<Pick<DesktopSettings, "shareOnNetwork" | "openAtLogin" | "updateChannel">>,
   ) => DesktopSettings;
-  "signIn:begin": () => string;
+  "signIn:begin": (path?: SignInCallbackPath) => string;
   "signIn:finish": (authorizeUrl: string) => SignInCallback;
   "signIn:cancel": () => void;
   "folder:choose": () => string | null;
