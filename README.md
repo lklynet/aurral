@@ -12,10 +12,12 @@
   <a href="https://github.com/sponsors/lklynet/"><img src="https://img.shields.io/github/sponsors/lklynet?label=Sponsor&logo=GitHub-Sponsors&logoColor=fe8a76" alt="Sponsor" /></a>
 </p>
 
-<p align="center">Self-hosted music that doesn't feel like a chore. One container, zero API keys, and you own every file.</p>
+<p align="center">Own your music. Skip the busywork. Discover, download, and listen anywhere. Desktop app or Docker container.</p>
 
 <p align="center">
   <a href="https://aurral.org">Website</a> ·
+  <a href="https://aurral.org/desktop">Desktop</a> ·
+  <a href="https://aurral.org/connect">Connect</a> ·
   <a href="https://docs.aurral.org/">Docs</a> ·
   <a href="https://docs.aurral.org/faq/">FAQ</a> ·
   <a href="https://discord.gg/cpPYfgVURJ">Discord</a> ·
@@ -31,15 +33,28 @@
 - **Flows** turn your taste into scheduled playlists that grab their own tracks and rotate on autopilot. Daily mixes build from what you play.
 - **Import** playlists from Spotify, YouTube Music, Last.fm, ListenBrainz, and M3U files.
 - **Library** managed for you, with real audio verification, automatic tagging, and read-only folder support for music you don't want touched.
-- **Listen** with synced lyrics and radio in the built-in player, from any browser at [music.aurral.org](https://music.aurral.org), or in any Subsonic app. Already on Navidrome, Plex, or Jellyfin? Aurral writes M3U playlists and plays nice with all of them.
-- **Aurral Connect** gives your server its own address, like `home.aurral.dev`, so it works away from home with no router setup. Optional and paid. Your own domain or [Tailscale](https://docs.aurral.org/using/music-aurral-org/#your-server-needs-an-https-address) does the same for free. [How it works](https://docs.aurral.org/using/connect/).
-- **Friends** see what people on your server and your aurral.org friends are playing, and Blends mix your taste with theirs.
-- **Share** tracks, albums, and playlists as links, publish public playlists, or let friends play straight from your Library.
+- **Listen** with synced lyrics and radio in the built-in player, in [Aurral Desktop](https://aurral.org/desktop), from any browser at [music.aurral.org](https://music.aurral.org), or in any Subsonic app. Already on Navidrome, Plex, or Jellyfin? Aurral writes M3U playlists and plays nice with all of them.
+- **Aurral Connect** gives your server its own address, like `home.aurral.dev`, so it works away from home with no router setup. Optional and paid ($5/month or $50/year after a 14-day free trial). Your own domain or [Tailscale](https://docs.aurral.org/using/music-aurral-org/#your-server-needs-an-https-address) does the same for free. [See what Connect includes](https://aurral.org/connect).
+- **Friends** see what people on your server and your aurral.org friends are playing, mix taste with Blends, and share read-only Libraries to browse, stream, and copy from each other.
+- **Share** tracks, albums, and playlists as links, or publish public playlists.
 - **Plugins** add download sources, imports, and actions when you want them.
 
 Connect slskd, Usenet, qBittorrent, Tidarr, deemix, or download plugins for lossless music, with built-in yt-dlp ready as a fallback out of the box. Every integration is optional. [Read the docs](https://docs.aurral.org/) for the full tour, or check the [FAQ](https://docs.aurral.org/faq/).
 
+## The Aurral suite
+
+| Product                                                                                                                                                                                              | What it is                                                                                                                                                                     |
+| ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| <picture><source media="(prefers-color-scheme: dark)" srcset="web/suite/aurral-desktop-on-dark.svg" /><img src="web/suite/aurral-desktop-on-light.svg" height="24" alt="Aurral Desktop" /></picture> | Native app for macOS, Windows, and Linux. Run the whole server from your menu bar or tray, or connect to one you already have. [Download nightly](https://aurral.org/desktop). |
+| <picture><source media="(prefers-color-scheme: dark)" srcset="web/suite/aurral-connect-on-dark.svg" /><img src="web/suite/aurral-connect-on-light.svg" height="24" alt="Aurral Connect" /></picture> | Reach your server away from home at `home.aurral.dev` with no port forwarding. Optional, $5/month or $50/year. [Learn more](https://aurral.org/connect).                       |
+| <picture><source media="(prefers-color-scheme: dark)" srcset="web/suite/aurral-pocket-on-dark.svg" /><img src="web/suite/aurral-pocket-on-light.svg" height="24" alt="Aurral Pocket" /></picture>    | Mobile app for iOS and Android. Discover music, manage your Library, and listen online or offline. [View on GitHub](https://github.com/dylfrancis/aurral-pocket).              |
+| <picture><source media="(prefers-color-scheme: dark)" srcset="web/suite/aurralbrainz-on-dark.svg" /><img src="web/suite/aurralbrainz-on-light.svg" height="24" alt="AurralBrainz" /></picture>       | Open metadata server behind every Aurral install, at `data.aurral.org`. Self-hostable. [View on GitHub](https://github.com/lklynet/aurralbrainz).                              |
+
 ## Quick start
+
+**Desktop app (nightly):** Grab [Aurral Desktop](https://aurral.org/desktop) for macOS (Apple silicon), Windows, or Linux from the [nightly release](https://github.com/lklynet/aurral/releases/tag/nightly) to run Aurral right on your computer with no Docker setup.
+
+**Docker:**
 
 ```yaml
 services:
@@ -56,7 +71,7 @@ services:
       - ./data:/data
 ```
 
-Run `docker compose up -d`, open `http://localhost:3001`, and create your admin account. No companion containers required to start. Want the latest changes early? Use the [`nightly`](https://docs.aurral.org/getting-started/docker/#choose-an-image-tag) tag.
+Run `docker compose up -d`, open `http://localhost:3001`, and sign in with an optional aurral.org account or create a local admin account. No companion containers required to start. Want the latest changes early? Use the [`nightly`](https://docs.aurral.org/getting-started/docker/#choose-an-image-tag) tag.
 
 ## Thanks
 
