@@ -2716,6 +2716,68 @@ test("library cleanup does not fold a tagged recording into a different guest pe
     )
     .get(emptyCachedFilePath);
   assert.equal(storedEvidenceAfterRefresh?.track_id, emptyCachedFileTrack.id);
+
+  const featuringListedMbid = uuid("f0f0f0f0", 361);
+  const featuringFileMbid = uuid("f0f0f0f0", 362);
+  const featuringAlbum = upsertLibraryAlbum({
+    identityKey: `release-group:${uuid("f0f0f0f0", 360)}`,
+    artistId: artist.id,
+    title: "Reasonable Woman (Featuring Word)",
+    syncSearch: false,
+  });
+  const featuringFileTrack = upsertLibraryTrack({
+    identityKey: `recording:${featuringFileMbid}`,
+    mbid: featuringFileMbid,
+    title: "Immortal Queen",
+    artistName: "Sia featuring Chaka Khan",
+    syncSearch: false,
+  });
+  linkLibraryAlbumTrack({
+    albumId: featuringAlbum.id,
+    trackId: featuringFileTrack.id,
+    discNumber: 1,
+    trackNumber: 1,
+    syncSearch: false,
+  });
+  const featuringFilePath = `/tmp/guest-featuring-${process.pid}/01 - Immortal Queen.flac`;
+  upsertLibraryMediaFile({
+    trackId: featuringFileTrack.id,
+    albumId: featuringAlbum.id,
+    source: "aurral",
+    path: featuringFilePath,
+    format: "flac",
+    durationMs: 201000,
+    available: true,
+  });
+  storeLibraryAlbumTrackList(featuringAlbum.id, {
+    release: {
+      id: uuid("f0f0f0f0", 363),
+      title: "Reasonable Woman (Featuring Word)",
+      tracks: [
+        {
+          id: featuringListedMbid,
+          recordingId: featuringListedMbid,
+          oldRecordingIds: [],
+          title: "Immortal Queen",
+          mediumNumber: 1,
+          trackNumber: 1,
+          trackPosition: 1,
+          durationMs: 201000,
+          artistId: null,
+          credits: [
+            { name: "Sia", mbid: null, joinPhrase: " feat. " },
+            { name: "Chaka Khan", mbid: null, joinPhrase: "" },
+          ],
+        },
+      ],
+    },
+  });
+  const featuringRecordings = db
+    .prepare<[number], { recordings: string }>(
+      "SELECT json_extract(metadata_json, '$.trackList.recordings') AS recordings FROM library_albums WHERE id = ?",
+    )
+    .get(featuringAlbum.id);
+  assert.deepEqual(JSON.parse(featuringRecordings?.recordings ?? "[]"), [featuringFileMbid]);
 });
 
 test("an album lists its release group only when the group holds one of its files, by recording and title when the group is another artist's", async (t: import("vite-plus/test").TestContext) => {

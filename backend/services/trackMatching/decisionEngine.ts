@@ -350,7 +350,7 @@ export function formatNoSuitableResultsReason<Raw extends RawSearchResult>(
     if (entry.titleSimilarity < MATCH_POLICY.minTitleSimilarity) continue;
     const candidateDuration = Number(entry.candidate.durationMs);
     if (!Number.isFinite(candidateDuration) || candidateDuration <= 0) continue;
-    const diff = entry.aurralEvidence.duration?.diffMs ?? Math.abs(candidateDuration - expected);
+    const diff = Math.abs(candidateDuration - expected);
     if (diff < smallestDiffMs) {
       smallestDiffMs = diff;
       closestDurationMs = candidateDuration;

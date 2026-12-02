@@ -85,11 +85,6 @@ export const jobAlbumConflicts = (
   track: PlaylistTrackInput | null | undefined,
 ) => {
   if (!job || !track || sameRecording(job, track)) return false;
-  const trackAlbumMbid = String(
-    track.albumMbid ?? track.releaseGroupMbid ?? track.albumId ?? "",
-  ).trim();
-  const jobAlbumMbid = String(job.albumMbid || "").trim();
-  if (trackAlbumMbid && jobAlbumMbid && trackAlbumMbid !== jobAlbumMbid) return true;
   const trackAlbumName = String(track.albumName ?? track.album ?? "").trim();
   return isDifferentSeriesInstallment(job.albumName, trackAlbumName);
 };

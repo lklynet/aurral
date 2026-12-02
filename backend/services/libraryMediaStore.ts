@@ -1742,7 +1742,9 @@ function creditNames(
 
 function splitPerformerNames(source: string) {
   return source
-    .split(/\s*(?:[,;]|&|\/|\band\b|\bfeat\.?|\bft\.?|\bfeaturing\b|\bwith\b|\bx\b|×)\s*/iu)
+    .split(
+      /\s*(?:[,;]|&|\/|\band\b|\bfeaturing\b|\bfeat(?:\.|\b)|\bft(?:\.|\b)|\bwith\b|\bx\b|×)\s*/iu,
+    )
     .map((part) => libraryNameKey(part).replace(/^the(?=\S)/u, ""))
     .filter((part) => Boolean(part) && !isVariousArtistsCredit(part));
 }

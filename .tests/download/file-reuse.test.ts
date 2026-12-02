@@ -1631,8 +1631,8 @@ test("playlist file reuse preserves parenthesized episode qualifiers and prefers
       {
         artistName: "Armin van Buuren",
         trackName: "Track Recap",
-        albumName: "A State of Trance Episode 1300",
-        albumMbid: "other-release-group-mbid",
+        albumName: "A State of Trance Episode 1400",
+        albumMbid: "asot-1400",
         canonicalJobId: existingLibraryJobId,
         artistMbid: null,
         trackMbid: null,
