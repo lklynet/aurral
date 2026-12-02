@@ -285,7 +285,8 @@ async function* walkAudioFiles(
       try {
         const target = await fs.stat(entryPath);
         isFile = target.isFile();
-      } catch {
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
         continue;
       }
     }
@@ -350,6 +351,7 @@ async function resolveChangedFiles(
       if (stat.isSymbolicLink()) {
         if (!followSymlinks) continue;
         stat = await fs.stat(changedPath);
+        if (!stat.isFile()) continue;
       }
     } catch (error) {
       missing = asAppError(error)?.code === "ENOENT";

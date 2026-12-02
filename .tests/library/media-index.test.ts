@@ -4525,3 +4525,35 @@ test("symlink opt-in never follows directory links", async () => {
     await rm(root, { recursive: true, force: true });
   }
 });
+
+test("symlink opt-in never indexes a targeted symlinked directory", async () => {
+  const roots = await Promise.all([
+    mkdtemp(path.join(tmpdir(), "aurral-symlink-dir-target-root-")),
+    mkdtemp(path.join(tmpdir(), "aurral-symlink-dir-target-src-")),
+  ]);
+  const previous = process.env.AURRAL_LIBRARY_FOLLOW_SYMLINKS;
+  let dirLink: string | undefined;
+  try {
+    await createAudioFile(roots[1], "Artist/01 Track.flac");
+    dirLink = path.join(roots[0], "linked-dir");
+    await symlink(roots[1], dirLink);
+    process.env.AURRAL_LIBRARY_FOLLOW_SYMLINKS = "1";
+    let metadataReads = 0;
+
+    await scanMusicRoot({
+      rootPath: roots[0],
+      source: "readonly",
+      changedPaths: [dirLink],
+      metadataReader: async () => {
+        metadataReads += 1;
+        return metadata;
+      },
+    });
+
+    assert.equal(metadataReads, 0);
+  } finally {
+    if (previous === undefined) delete process.env.AURRAL_LIBRARY_FOLLOW_SYMLINKS;
+    else process.env.AURRAL_LIBRARY_FOLLOW_SYMLINKS = previous;
+    await Promise.all(roots.map((root) => rm(root, { recursive: true, force: true })));
+  }
+});
