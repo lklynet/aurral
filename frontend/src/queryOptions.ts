@@ -52,14 +52,10 @@ export const listeningHistoryQueryOptions = (userId: MaybeId) =>
     staleTime: 30_000,
   });
 
-export const playlistOrderQueryOptions = (userId: MaybeId) =>
-  queryOptions({
-    queryKey: queryKeys.myPlaylistOrder(userId),
-    queryFn: ({ signal }) =>
-      parseResponse(usersClient.me["playlist-order"].$get({}, { init: { signal } })),
-    enabled: userId != null,
-    staleTime: Infinity,
-  });
+export {
+  playlistOrderQueryOptions,
+  playlistStatusQueryOptions,
+} from "./utils/playlistOrderQuery.ts";
 
 export const spotifyHistoryQueryOptions = (userId: MaybeId) =>
   queryOptions({
@@ -166,14 +162,6 @@ export const releaseGroupDetailsQueryOptions = (releaseMbid: MaybeText) =>
       ),
     enabled: Boolean(releaseMbid),
     staleTime: 5 * 60 * 1000,
-  });
-
-export const playlistStatusQueryOptions = () =>
-  queryOptions({
-    queryKey: queryKeys.playlistStatus,
-    queryFn: ({ signal }) =>
-      parseResponse(playlistJobsClient.status.$get(undefined, { init: { signal } })),
-    staleTime: 4_000,
   });
 
 type ContainingTrack = Parameters<typeof playlistJobsClient.containing.$get>[0]["query"];

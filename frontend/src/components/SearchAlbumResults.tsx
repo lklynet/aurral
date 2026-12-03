@@ -13,7 +13,7 @@ import { resolveLibraryArtistPath } from "../navigation/resolveLinks.ts";
 import { getSearchAlbumState, type SearchAlbumState } from "../pages/searchPageUtils.ts";
 import { OptionalLink } from "./RouteLink";
 import Tooltip from "./Tooltip";
-import { artworkHoverTint } from "../utils/imageColors.ts";
+import { artworkHoverTint } from "../utils/artworkHoverTint.ts";
 
 export type SearchAlbum = {
   id?: string | null;

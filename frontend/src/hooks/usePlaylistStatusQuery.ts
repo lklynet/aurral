@@ -1,7 +1,7 @@
 import { useCallback, useEffect } from "react";
 import { useQuery, type UseQueryResult } from "@tanstack/react-query";
 import { useWebSocketChannel } from "./useWebSocket";
-import { playlistStatusQueryOptions } from "../queryOptions.ts";
+import { playlistStatusQueryOptions } from "../utils/playlistOrderQuery.ts";
 import { queryClient, queryKeys } from "../queryClient.ts";
 import type { PlaylistStatus } from "../utils/playlistStats.ts";
 import type { WebSocketChannelMessage } from "../../../backend/services/websocketService.ts";

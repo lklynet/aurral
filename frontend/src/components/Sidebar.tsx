@@ -1,6 +1,14 @@
 import { useLocation } from "react-router";
 import RouteLink from "./RouteLink";
-import { useState, useEffect, useCallback, useMemo, type SyntheticEvent } from "react";
+import {
+  lazy,
+  Suspense,
+  useState,
+  useEffect,
+  useCallback,
+  useMemo,
+  type SyntheticEvent,
+} from "react";
 import {
   Activity,
   AudioWaveform,
@@ -18,14 +26,16 @@ import { useSiteLogo } from "../hooks/useSiteLogo";
 import TooltipButton from "./TooltipButton";
 import DesktopHistoryButtons from "./DesktopHistoryButtons";
 import { desktop } from "../utils/desktop.ts";
-import SidebarPlayer from "./SidebarPlayer";
 import SidebarPlaylists from "./SidebarPlaylists";
+
+const SidebarPlayer = lazy(() => import("./SidebarPlayer"));
+const SidebarStageBackdrop = lazy(() => import("./SidebarStageBackdrop"));
 import { useSectionNav } from "../navigation/useSectionNav.ts";
-import SidebarStageBackdrop, {
+import {
   getSidebarStageBackdropEnabled,
   resolveSidebarStageBackdropVariant,
   SIDEBAR_STAGE_BACKDROP_EVENT,
-} from "./SidebarStageBackdrop";
+} from "../utils/sidebarStageBackdrop.ts";
 
 type SidebarProps = {
   mode: "hidden" | "icons" | "full";
@@ -138,7 +148,11 @@ function Sidebar({ mode, width = 208, onToggle, onRestorePlayer }: SidebarProps)
       <div
         className={`sidebar-brand${stageBackdropVariant ? ` sidebar-brand--${stageBackdropVariant}` : ""}${isIcons ? " sidebar-brand--icons" : ""}`}
       >
-        {stageBackdropVariant ? <SidebarStageBackdrop variant={stageBackdropVariant} /> : null}
+        {stageBackdropVariant ? (
+          <Suspense fallback={null}>
+            <SidebarStageBackdrop variant={stageBackdropVariant} />
+          </Suspense>
+        ) : null}
         <TooltipButton
           label={isIcons ? "Expand sidebar" : "Collapse to icons"}
           type="button"
@@ -225,11 +239,13 @@ function Sidebar({ mode, width = 208, onToggle, onRestorePlayer }: SidebarProps)
 
           {onRestorePlayer ? (
             <div className="sidebar-player-group">
-              <SidebarPlayer
-                iconsOnly={isIcons}
-                onRestore={onRestorePlayer}
-                onTooltip={isIcons ? positionSidebarTooltip : undefined}
-              />
+              <Suspense fallback={null}>
+                <SidebarPlayer
+                  iconsOnly={isIcons}
+                  onRestore={onRestorePlayer}
+                  onTooltip={isIcons ? positionSidebarTooltip : undefined}
+                />
+              </Suspense>
             </div>
           ) : null}
         </div>

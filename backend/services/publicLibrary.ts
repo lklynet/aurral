@@ -1,6 +1,11 @@
 import { buildCustomArtworkUrl, getCustomArtworkMap } from "./customArtworkService.ts";
 import { buildLibraryArtworkUrl, getLibraryArtworkVersions } from "./libraryArtwork.ts";
-import type { getLibrary, getLibraryPage, LibraryArtist } from "./libraryQueryService.ts";
+import type {
+  getLibrary,
+  getLibraryHome,
+  getLibraryPage,
+  LibraryArtist,
+} from "./libraryQueryService.ts";
 
 const isFilesystemPathKey = (key: string) => key.toLowerCase().endsWith("path");
 
@@ -134,20 +139,43 @@ export function toPublicLibrary(
 
 export function toPublicLibraryPage(page: LibraryPage, favoriteKeys: Set<string> | null = null) {
   const collections = toPublicLibrary(page, favoriteKeys);
-  const stripped = stripFilesystemPaths(page);
-  switch (stripped.kind) {
+  const base = {
+    page: page.page,
+    pageSize: page.pageSize,
+    total: page.total,
+    hasMore: page.hasMore,
+    genres: page.genres,
+  };
+  switch (page.kind) {
     case "artists":
-      return { ...stripped, ...collections, items: collections.artists };
+      return { ...base, kind: page.kind, ...collections, items: collections.artists };
     case "albums":
-      return { ...stripped, ...collections, items: collections.albums };
+      return { ...base, kind: page.kind, ...collections, items: collections.albums };
     case "tracks":
-      return { ...stripped, ...collections, items: collections.tracks };
+      return { ...base, kind: page.kind, ...collections, items: collections.tracks };
     case "genres":
-      return { ...stripped, ...collections, items: stripped.items };
+      return { ...base, kind: page.kind, ...collections, items: page.items };
   }
+}
+
+export function toPublicLibraryHome(home: LibraryHome, favoriteKeys: Set<string> | null = null) {
+  const collections = toPublicLibrary(
+    { artists: home.artists, albums: home.albums, tracks: [] },
+    favoriteKeys,
+  );
+  return {
+    rails: home.rails,
+    artists: collections.artists,
+    albums: collections.albums,
+    genres: home.genres,
+    total: home.total,
+    trackTotal: home.trackTotal,
+    hasItems: home.hasItems,
+  };
 }
 
 type LibraryCollections = Pick<ReturnType<typeof getLibrary>, "albums" | "tracks"> & {
   artists: LibraryArtist[];
 };
 type LibraryPage = ReturnType<typeof getLibraryPage>;
+type LibraryHome = ReturnType<typeof getLibraryHome>;

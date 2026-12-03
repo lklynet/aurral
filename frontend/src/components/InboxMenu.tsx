@@ -18,6 +18,7 @@ import { parseResponse, type InferResponseType } from "hono/client";
 import { inboxClient } from "../utils/api/clients/inbox.ts";
 import { useAuth } from "../contexts/AuthContext.tsx";
 import { useToast } from "../contexts/ToastContext";
+import { useAfterPaint } from "../hooks/useAfterPaint.ts";
 import TooltipButton from "./TooltipButton";
 import { DotLoader } from "./DotLoader";
 import { queryClient, queryKeys } from "../queryClient.ts";
@@ -235,13 +236,14 @@ function InboxMenu() {
     return () => window.removeEventListener("aurral:settings-updated", handleSettingsUpdated);
   }, []);
 
+  const afterPaint = useAfterPaint();
   const userId = Number.isInteger(Number(user?.id)) && Number(user!.id) > 0 ? user!.id : null;
   const queryKey = queryKeys.inbox(userId);
   const inboxQuery = useQuery({
     queryKey,
     queryFn: ({ signal }) =>
       parseResponse(inboxClient.$get({ query: { limit: "50" } }, { init: { signal } })),
-    enabled: inboxEnabled && userId != null,
+    enabled: (afterPaint || open) && inboxEnabled && userId != null,
     refetchInterval: 60 * 1000,
     staleTime: 30 * 1000,
   });

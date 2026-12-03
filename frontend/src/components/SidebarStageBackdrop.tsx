@@ -1,36 +1,19 @@
 import { useId } from "react";
-import { serverScoped } from "../utils/server.ts";
+import {
+  getSidebarStageBackdropEnabled,
+  resolveSidebarStageBackdropVariant,
+  setSidebarStageBackdropEnabled,
+  SIDEBAR_STAGE_BACKDROP_EVENT,
+} from "../utils/sidebarStageBackdrop.ts";
 
 const STAGE_BACKDROP_VIEW_BOX = "0 0 8192 96";
-const SIDEBAR_STAGE_BACKDROP_EVENT = "aurral:sidebar-stage-backdrop";
 
-const getSidebarStageBackdropStorageKey = (userId: number | null | undefined) =>
-  serverScoped(`sidebar-stage-backdrop:${userId ?? "anonymous"}`);
-
-export function getSidebarStageBackdropEnabled(userId: number | null | undefined) {
-  if (typeof window === "undefined") return true;
-  try {
-    return window.localStorage.getItem(getSidebarStageBackdropStorageKey(userId)) !== "false";
-  } catch {
-    return true;
-  }
-}
-
-export function setSidebarStageBackdropEnabled(
-  userId: number | null | undefined,
-  enabled: boolean,
-) {
-  if (typeof window === "undefined") return enabled;
-  try {
-    window.localStorage.setItem(getSidebarStageBackdropStorageKey(userId), String(enabled));
-  } catch {
-    return enabled;
-  }
-  window.dispatchEvent(new CustomEvent(SIDEBAR_STAGE_BACKDROP_EVENT, { detail: { userId } }));
-  return enabled;
-}
-
-export { SIDEBAR_STAGE_BACKDROP_EVENT };
+export {
+  getSidebarStageBackdropEnabled,
+  resolveSidebarStageBackdropVariant,
+  setSidebarStageBackdropEnabled,
+  SIDEBAR_STAGE_BACKDROP_EVENT,
+};
 
 const NIGHTLY_STARS = [
   { cx: 14, cy: 10, r: 0.6, opacity: 0.85 },
@@ -57,17 +40,6 @@ const NIGHTLY_SPARKLES = [
   { x: 160, y: 36 },
   { x: 246, y: 26 },
 ];
-
-export function resolveSidebarStageBackdropVariant(
-  channel = import.meta.env.VITE_RELEASE_CHANNEL,
-): "nightly" | "preview" | null {
-  const normalized = String(channel || "stable")
-    .trim()
-    .toLowerCase();
-  if (normalized === "nightly") return "nightly";
-  if (normalized === "preview") return "preview";
-  return null;
-}
 
 function NightlySkyArt() {
   const idPrefix = useId().replaceAll(":", "");

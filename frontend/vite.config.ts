@@ -65,7 +65,10 @@ const hostedSite = (): Plugin => {
     },
     transformIndexHtml: {
       order: "pre",
-      handler: (html) => html.replace("/src/main.tsx", "/src/hosted/entry.ts"),
+      handler: (html) =>
+        html
+          .replace("/src/main.tsx", "/src/hosted/entry.ts")
+          .replace('src="%BASE_URL%theme.js"', 'src="%BASE_URL%theme.js" data-hosted="1"'),
     },
     closeBundle: {
       order: "post",
@@ -151,13 +154,23 @@ export default defineConfig(({ mode }) => {
     build: {
       outDir: hosted ? `${HOSTED_SITE_DIR}${hostedBuildPath(appVersion)}` : "dist",
       emptyOutDir: true,
+      manifest: !hosted,
       modulePreload: { polyfill: false },
       rolldownOptions: {
         output: {
           codeSplitting: {
             groups: [
-              { name: "startup-vendor", tags: ["$initial"], test: /node_modules/ },
+              {
+                name: "startup-vendor",
+                tags: ["$initial"],
+                test: /node_modules\/.*\.(?:m?js|cjs|ts|tsx)$/,
+              },
               { name: "startup", tags: ["$initial"] },
+              {
+                name: "library-shared",
+                minShareCount: 2,
+                test: /src\/(?:pages\/library\/(?:libraryShared|useLibraryActions)|pages\/playlists\/playlistPageUtils|pages\/DiscoverPlaylistSection|pages\/usePlaylistShelf|pages\/ArtistDetails\/hooks\/useResponsiveReleaseLimit|utils\/(?:libraryViewQuery|libraryPageData|libraryPreviewData|albumStatus|monitoring|artistMonitoring|favoriteUndo|staticPlaylists|trackDownloadLabel|artworkHoverTint)|hooks\/(?:useDocumentTitle|useFriendLibraries|usePlaylistArtwork|useShareAction|useQueueTrackActions)|components\/(?:ArtistMonitoringButtons|DiscoverRail|FriendSourceDot|FavoriteButton|PlaylistCard|Select|ConfirmModal|Skeletons))|lib\/artistCredit/,
+              },
             ],
           },
         },

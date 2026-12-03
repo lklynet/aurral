@@ -28,3 +28,87 @@ try {
   root.dataset.theme = mode;
   root.style.colorScheme = mode;
 } catch {}
+
+try {
+  const script = document.currentScript;
+  if (
+    !script?.dataset?.hosted &&
+    !location.pathname.endsWith("/oauth.html") &&
+    typeof fetch === "function"
+  ) {
+    const base = script?.src
+      ? new URL(script.src, location.href).pathname.replace(/\/theme\.js$/, "")
+      : "";
+    const apiBase = base + "/api";
+    let token = "";
+    try {
+      token = localStorage.getItem("auth_token") || sessionStorage.getItem("auth_token") || "";
+    } catch {}
+    const headers = token ? { Authorization: "Bearer " + token } : {};
+    const boot = {
+      bootstrap: null,
+      bootstrapValue: null,
+      bootstrapInvalidated: false,
+      abortBootstrap: null,
+      libraryHome: null,
+      libraryHomeValue: null,
+      libraryHomeSource: "",
+      libraryHomeInvalidated: false,
+      abortLibraryHome: null,
+    };
+    const fetchBootJson = (url, isInvalidated, onAbort, onData) => {
+      const controller = typeof AbortController === "function" ? new AbortController() : null;
+      const timer = controller ? setTimeout(() => controller.abort(), 15000) : null;
+      if (controller) onAbort(() => controller.abort());
+      return fetch(url, controller ? { headers, signal: controller.signal } : { headers })
+        .then((res) => (res.ok && !isInvalidated() ? res.json() : null))
+        .then((data) => {
+          if (isInvalidated()) return null;
+          onData(data);
+          return data;
+        })
+        .catch(() => null)
+        .finally(() => {
+          if (timer !== null) clearTimeout(timer);
+        });
+    };
+    boot.bootstrap = fetchBootJson(
+      apiBase + "/health/bootstrap",
+      () => boot.bootstrapInvalidated,
+      (abort) => {
+        boot.abortBootstrap = abort;
+      },
+      (data) => {
+        boot.bootstrapValue = data;
+      },
+    );
+    const routePath =
+      base && location.pathname.startsWith(base)
+        ? location.pathname.slice(base.length) || "/"
+        : location.pathname;
+    if (
+      routePath === "/library" ||
+      routePath === "/library/" ||
+      routePath === "/library/home" ||
+      routePath === "/library/home/"
+    ) {
+      const search = new URLSearchParams(location.search);
+      if (search.get("preview") !== "1") {
+        const rawSource = (search.get("source") || "").trim();
+        const source = rawSource === "local" || rawSource.startsWith("friend:") ? rawSource : "";
+        boot.libraryHomeSource = source;
+        boot.libraryHome = fetchBootJson(
+          apiBase + "/library/home?source=" + encodeURIComponent(source || "all"),
+          () => boot.libraryHomeInvalidated,
+          (abort) => {
+            boot.abortLibraryHome = abort;
+          },
+          (data) => {
+            boot.libraryHomeValue = data;
+          },
+        );
+      }
+    }
+    window.__AURRAL_BOOT__ = boot;
+  }
+} catch {}

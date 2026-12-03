@@ -5,6 +5,7 @@ import { BellRinging, User, Heart, LogOut, ExternalLink, GitHub, Settings } from
 import { useAuth } from "../contexts/AuthContext";
 import { useWrappedSeason } from "../hooks/useWrapped.ts";
 import { useStorageHealth } from "../hooks/useStorageHealth";
+import { useAfterPaint } from "../hooks/useAfterPaint.ts";
 import TooltipButton from "./TooltipButton";
 import { serverMenuItems } from "./serverMenuItems";
 import { HOSTED } from "../utils/server.ts";
@@ -15,9 +16,11 @@ function UserProfileMenu() {
   const menuRef = useRef<HTMLDivElement>(null);
   const triggerRef = useRef<HTMLButtonElement>(null);
   const { authRequired, canLogOut, logout, user } = useAuth();
+  const afterPaint = useAfterPaint();
   const wrappedSeason = useWrappedSeason();
   const { hasFailure: hasStorageFailure } = useStorageHealth({
-    enabled: user?.role === "admin" || !!user?.permissions?.accessSettings,
+    enabled:
+      (afterPaint || menuOpen) && (user?.role === "admin" || !!user?.permissions?.accessSettings),
   });
 
   useEffect(() => {

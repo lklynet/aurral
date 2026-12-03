@@ -6,7 +6,7 @@ import { getArtistRecordId } from "../utils/artistTaste";
 import Tooltip from "./Tooltip";
 import RouteLink from "./RouteLink";
 import type { ArtistFeedbackAction } from "../utils/artistTaste";
-import { artworkHoverTint } from "../utils/imageColors.ts";
+import { artworkHoverTint } from "../utils/artworkHoverTint.ts";
 import { getArtistCardPath } from "../utils/searchNavigation";
 
 type SearchArtistLifeSpan = {

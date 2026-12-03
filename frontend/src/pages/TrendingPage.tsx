@@ -28,7 +28,7 @@ import { getApiErrorMessage } from "../utils/api/errors.ts";
 import { TrendingArtistsRail } from "./TrendingArtistsRail";
 import { usePlaylistShelf } from "./usePlaylistShelf";
 import { useTrackSaveActions } from "../hooks/useTrackSaveActions";
-import { artworkHoverTint } from "../utils/imageColors.ts";
+import { artworkHoverTint } from "../utils/artworkHoverTint.ts";
 import "./TrendingPage.css";
 import StatePanel from "../components/StatePanel";
 import {
