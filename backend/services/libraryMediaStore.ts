@@ -207,12 +207,7 @@ function getScanResolvedArtists() {
   return scan.resolvedArtists;
 }
 
-function removeScanResolvedArtist(artistId: number) {
-  const scan = libraryScanContext.getStore();
-  if (!scan) {
-    resolvedArtistsVersion += 1;
-    return;
-  }
+function removeFromScanResolvedArtistMap(scan: LibraryScanStore, artistId: number) {
   if (!scan.resolvedArtists || !scan.resolvedArtistsById) return;
   const previous = scan.resolvedArtistsById.get(artistId);
   if (!previous) return;
@@ -224,25 +219,38 @@ function removeScanResolvedArtist(artistId: number) {
   else scan.resolvedArtists.delete(previous.key);
 }
 
-function indexScanResolvedArtist(row: { id: number; mbid: string | null; name: string }) {
+function removeScanResolvedArtist(artistId: number) {
+  const previousVersion = resolvedArtistsVersion;
+  resolvedArtistsVersion += 1;
   const scan = libraryScanContext.getStore();
-  if (!scan) {
-    resolvedArtistsVersion += 1;
-    return;
+  if (!scan?.resolvedArtists || !scan.resolvedArtistsById) return;
+  if (scan.resolvedArtistsVersion !== previousVersion) return;
+  removeFromScanResolvedArtistMap(scan, artistId);
+  scan.resolvedArtistsVersion = resolvedArtistsVersion;
+}
+
+function indexScanResolvedArtist(row: { id: number; mbid: string | null; name: string }) {
+  const previousVersion = resolvedArtistsVersion;
+  resolvedArtistsVersion += 1;
+  const scan = libraryScanContext.getStore();
+  if (!scan?.resolvedArtists || !scan.resolvedArtistsById) return;
+  if (scan.resolvedArtistsVersion !== previousVersion) return;
+  removeFromScanResolvedArtistMap(scan, row.id);
+  if (row.mbid && MBID_PATTERN.test(row.mbid)) {
+    const key = buildFallbackIdentityKey("artist", row.name);
+    if (key) {
+      const entry: ResolvedArtistEntry = { id: row.id, mbid: row.mbid, name: row.name, key };
+      const bucket = scan.resolvedArtists.get(key);
+      if (bucket) bucket.push(entry);
+      else scan.resolvedArtists.set(key, [entry]);
+      scan.resolvedArtistsById.set(row.id, entry);
+    }
   }
-  if (!scan.resolvedArtists || !scan.resolvedArtistsById) return;
-  removeScanResolvedArtist(row.id);
-  if (!row.mbid || !MBID_PATTERN.test(row.mbid)) return;
-  const key = buildFallbackIdentityKey("artist", row.name);
-  if (!key) return;
-  const entry: ResolvedArtistEntry = { id: row.id, mbid: row.mbid, name: row.name, key };
-  const bucket = scan.resolvedArtists.get(key);
-  if (bucket) bucket.push(entry);
-  else scan.resolvedArtists.set(key, [entry]);
-  scan.resolvedArtistsById.set(row.id, entry);
+  scan.resolvedArtistsVersion = resolvedArtistsVersion;
 }
 
 export function resetLibraryScanArtistCache() {
+  resolvedArtistsVersion += 1;
   const scan = libraryScanContext.getStore();
   if (!scan) return;
   scan.resolvedArtists = undefined;
