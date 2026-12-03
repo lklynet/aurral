@@ -54,10 +54,19 @@ type ImportPlaylist = {
   sourceType?: string | null;
 };
 const importApi = playlistImportsClient.import;
-const youtubeFetch = apiFetchWithin(5 * 60 * 1000);
+const externalImportFetch = apiFetchWithin(5 * 60 * 1000);
 
 type ImportPreview = InferResponseType<(typeof importApi)["preview"]["$post"], 200>;
 type ImportReference = InferRequestType<(typeof importApi)["preview"]["$post"]>["json"];
+export function previewSelectedPlaylist(reference: ImportReference) {
+  return parseResponse(
+    importApi.preview.$post(
+      { json: reference },
+      reference.provider === "spotify-playlist" ? { fetch: externalImportFetch } : undefined,
+    ),
+  );
+}
+
 type SpotifyTokens = {
   accessToken: string;
   refreshToken: string;
@@ -321,9 +330,9 @@ export function PlaylistImportModal({
 
   const linkPreview = useMutation({
     mutationFn: (reference: ImportReference) =>
-      parseResponse(importApi.preview.$post({ json: reference }, { fetch: youtubeFetch })).then(
-        validLinkPreview,
-      ),
+      parseResponse(
+        importApi.preview.$post({ json: reference }, { fetch: externalImportFetch }),
+      ).then(validLinkPreview),
   });
   const resetLinkPreview = linkPreview.reset;
   const pluginImportLists = useQuery(
@@ -422,11 +431,7 @@ export function PlaylistImportModal({
       username: source === "lastfm" ? lastfmUsername : null,
     }),
     queryFn: () =>
-      parseResponse(
-        importApi.preview.$post({
-          json: importReference(source, pickedPlaylist!, lastfmUsername),
-        }),
-      ),
+      previewSelectedPlaylist(importReference(source, pickedPlaylist!, lastfmUsername)),
     enabled: ["spotify", "listenbrainz", "lastfm"].includes(source) && Boolean(pickedPlaylist?.id),
   });
 
@@ -659,7 +664,7 @@ export function PlaylistImportModal({
               keepRemovedTracks,
             },
           },
-          { fetch: youtubeFetch },
+          { fetch: externalImportFetch },
         ),
       );
     externalImport.mutate(runImport, {
