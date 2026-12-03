@@ -8,6 +8,7 @@ import { buildCustomArtworkUrl, getCustomArtworkMap } from "./customArtworkServi
 import { selectBestArtistImage } from "./imageRanking.ts";
 import { buildLibraryArtworkUrl, getLibraryArtworkVersions } from "./libraryArtwork.ts";
 import {
+  getLibraryAlbumIdsByReference,
   getLibraryArtistMbids,
   getLibrarySearchPage,
   getLibraryTrackOwnershipBatch,
@@ -279,12 +280,16 @@ async function searchCatalog(text: string, signal: AbortSignal | undefined) {
 
 function withLibraryState(catalog: Catalog, limit: number): Catalog {
   const artists = catalog.artists.slice(0, limit);
+  const albums = catalog.albums.slice(0, limit);
   const tracks = catalog.tracks.slice(0, limit);
   const ownedArtists = getLibraryArtistMbids({
     source: "all",
     availableOnly: false,
     mbids: [...artists, catalog.top].flatMap((item) => (item?.type === "artist" ? [item.id] : [])),
   });
+  const ownedAlbums = getLibraryAlbumIdsByReference(
+    [...albums, catalog.top].flatMap((item) => (item?.type === "album" ? [item.id] : [])),
+  );
   const songs = catalog.top?.type === "track" ? [...tracks, catalog.top] : tracks;
   const ownedSongs = getLibraryTrackOwnershipBatch(
     songs.map((song) => ({
@@ -296,6 +301,7 @@ function withLibraryState(catalog: Catalog, limit: number): Catalog {
   const ownedSongKeys = new Set(songs.filter((_, index) => ownedSongs[index]).map((s) => s.key));
   const mark = <T extends UnifiedSearchItem | null>(item: T): T =>
     (item?.type === "artist" && ownedArtists.has(item.id)) ||
+    (item?.type === "album" && Boolean(item.id && ownedAlbums.has(item.id))) ||
     (item?.type === "track" && ownedSongKeys.has(item.key))
       ? { ...item, inLibrary: true }
       : item;
@@ -308,7 +314,7 @@ function withLibraryState(catalog: Catalog, limit: number): Catalog {
   return {
     top: mark(top),
     artists: artists.map(mark),
-    albums: withCoverUrls(catalog.albums.slice(0, limit), listed),
+    albums: withCoverUrls(albums, listed).map(mark),
     tracks: tracks.map(mark),
   };
 }

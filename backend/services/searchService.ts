@@ -2,6 +2,8 @@ import { getTagArtists } from "./musicDataSource/index.ts";
 import { buildImageProxyUrl } from "./imageProxyService.ts";
 import { selectBestArtistImage } from "./imageRanking.ts";
 import { withCoverUrls } from "./releaseGroupCoverService.ts";
+import { getLibraryArtistMbids } from "./libraryQueryService.ts";
+import { getLibraryReadModelForAlbumReferences } from "./libraryReadModel.ts";
 import {
   searchAlbums as providerSearchAlbums,
   searchArtists as providerSearchArtists,
@@ -84,6 +86,36 @@ function normalizeAlbumItem(item: ProviderAlbum) {
   };
 }
 
+function albumStatusesByReference(references: string[]) {
+  const statuses = new Map<string, "available" | "partial">();
+  if (!references.length) return statuses;
+  const { albums, tracks } = getLibraryReadModelForAlbumReferences({
+    source: "all",
+    availableOnly: false,
+    references,
+  });
+  const trackCounts = new Map<string, { total: number; available: number }>();
+  for (const track of tracks) {
+    const key = String(track.albumId);
+    const current = trackCounts.get(key) ?? { total: 0, available: 0 };
+    current.total += 1;
+    if (track.available) current.available += 1;
+    trackCounts.set(key, current);
+  }
+  for (const album of albums) {
+    const counts = trackCounts.get(String(album.id)) ?? { total: 0, available: 0 };
+    const status: "available" | "partial" =
+      album.trackListComplete === false || counts.total > counts.available || counts.available === 0
+        ? "partial"
+        : "available";
+    for (const ref of [album.mbid, album.releaseGroupMbid, album.identityKey]) {
+      const value = String(ref || "").trim();
+      if (value && !statuses.has(value)) statuses.set(value, status);
+    }
+  }
+  return statuses;
+}
+
 export async function searchArtists(query: unknown, limit: unknown = 24, offset: unknown = 0) {
   const limitInt = parsePositiveInt(limit, 24);
   const offsetInt = Math.max(0, Number.parseInt(String(offset), 10) || 0);
@@ -91,12 +123,20 @@ export async function searchArtists(query: unknown, limit: unknown = 24, offset:
     limit: limitInt,
     offset: offsetInt,
   });
+  const ownedArtists = getLibraryArtistMbids({
+    source: "all",
+    availableOnly: false,
+    mbids: result.items.map((item) => item.id),
+  });
   return {
     scope: "artist",
     query,
     count: result.count,
     offset: result.offset,
-    items: result.items.map(normalizeArtistItem),
+    items: result.items.map((item) => ({
+      ...normalizeArtistItem(item),
+      inLibrary: ownedArtists.has(item.id),
+    })),
   };
 }
 
@@ -117,6 +157,9 @@ export async function searchAlbums(
     releaseTypes: selectedReleaseTypes,
     sort: normalizedSort,
   });
+  const statuses = albumStatusesByReference(
+    result.items.map((item) => item.id).filter((id): id is string => Boolean(id)),
+  );
   return {
     scope: "album",
     query,
@@ -124,7 +167,16 @@ export async function searchAlbums(
     count: result.count,
     offset: result.offset,
     hasMore: result.offset + result.items.length < result.count,
-    items: withCoverUrls(result.items.map(normalizeAlbumItem)),
+    items: withCoverUrls(
+      result.items.map((item) => {
+        const status = item.id ? statuses.get(item.id) : undefined;
+        return {
+          ...normalizeAlbumItem(item),
+          inLibrary: status !== undefined,
+          status: status ?? "missing",
+        };
+      }),
+    ),
   };
 }
 
@@ -168,7 +220,15 @@ export async function searchTags(query: unknown, limit: unknown = 24, offset: un
   }
 
   const { artists, hasMore } = await getTagArtists(tag, { limit: limitInt, offset: offsetInt });
-  const items = artists.map((artist) => toTagArtistItem(artist, tag));
+  const ownedArtists = getLibraryArtistMbids({
+    source: "all",
+    availableOnly: false,
+    mbids: artists.map((artist) => artist.mbid).filter(Boolean),
+  });
+  const items = artists.map((artist) => ({
+    ...toTagArtistItem(artist, tag),
+    inLibrary: Boolean(artist.mbid && ownedArtists.has(artist.mbid)),
+  }));
   return {
     scope: "tag",
     query: tag,
