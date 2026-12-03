@@ -19,7 +19,7 @@ const OUTPUT_FORMATS = {
 export const streamFormat = v.pipe(
   v.string(),
   v.toLowerCase(),
-  v.picklist(["", "raw", "mp3", "opus", "aac", "flac"]),
+  v.picklist(["", "raw", "mp3", "opus", "aac", "flac", "mp4"]),
 );
 export const streamBitRate = v.pipe(
   v.string(),
@@ -67,9 +67,9 @@ async function planAudio(filePath: string, { format, maxBitRate, timeOffset }: S
     if (isMissing(error)) return "missing";
     throw error;
   }
-  if (format === "flac" && !timeOffset) {
-    return path.extname(filePath).toLowerCase() === ".flac" ? "raw" : "flac";
-  }
+  const isFlac = path.extname(filePath).toLowerCase() === ".flac";
+  if (format === "mp4") return isFlac ? "mp4" : "raw";
+  if (format === "flac" && !timeOffset) return isFlac ? "raw" : "flac";
   const output = OUTPUT_FORMATS[format || "mp3"];
   const args = ["-hide_banner", "-loglevel", "error", "-nostdin"];
   if (timeOffset) args.push("-ss", String(timeOffset));
@@ -95,11 +95,12 @@ export async function streamSubsonicAudio(
   const plan = await planAudio(filePath, options);
   if (plan === "raw") return sendAudioFile(req, res, filePath);
   if (plan === "missing") return false;
-  if (plan === "flac") {
-    const copy = await flacCopy(filePath).catch((error: unknown) => error);
+  if (plan === "flac" || plan === "mp4") {
+    const copy = await flacCopy(filePath, plan).catch((error: unknown) => error);
     if (typeof copy !== "string") {
-      logger.warn("library", "Could not convert a track to FLAC for playback", {
+      logger.warn("library", "Could not convert a track for playback", {
         path: filePath,
+        format: plan,
         error: asAppError(copy)?.message,
       });
       return sendTranscodeFailure(res, copy);
