@@ -20,45 +20,79 @@ import { extractZipEntry, readZipEntries } from "./zip.ts";
 export const MANAGED_SLSKD_VERSION = "0.26.2";
 
 type PlatformAsset = {
+  suffix: string;
   asset: string;
   sha256: string;
   executable: string;
 };
 
 const RELEASES_BASE = `https://github.com/slskd/slskd/releases/download/${MANAGED_SLSKD_VERSION}`;
+const LATEST_RELEASE_API_URL = "https://api.github.com/repos/slskd/slskd/releases/latest";
+const SLSKD_VERSION_PATTERN = /^\d+(?:\.\d+)+$/u;
+const SHA256_DIGEST_PATTERN = /^sha256:([a-f0-9]{64})$/i;
+const SLSKD_LATEST_RELEASE_SETTING = "slskd:latest-release";
+const UPDATE_CHECK_TIMEOUT_MS = 15_000;
 
 const PLATFORM_ASSETS: Record<string, PlatformAsset> = {
   "darwin-arm64": {
+    suffix: "osx-arm64",
     asset: `slskd-${MANAGED_SLSKD_VERSION}-osx-arm64.zip`,
     sha256: "18d3ebf7760cd93296b61f640c87b383b41a142cd445a04a633d3b596313ef85",
     executable: "slskd",
   },
   "darwin-x64": {
+    suffix: "osx-x64",
     asset: `slskd-${MANAGED_SLSKD_VERSION}-osx-x64.zip`,
     sha256: "1df5c0cbe3b44dd6fae78f2461b5dd3353930a3c5b4128a8309d63b6bd435d95",
     executable: "slskd",
   },
   "linux-x64": {
+    suffix: "linux-x64",
     asset: `slskd-${MANAGED_SLSKD_VERSION}-linux-x64.zip`,
     sha256: "53102e91e0123f62d17627d5e02a24d9dcd08a165e75182c0f1d76d087510f37",
     executable: "slskd",
   },
   "linux-arm64": {
+    suffix: "linux-arm64",
     asset: `slskd-${MANAGED_SLSKD_VERSION}-linux-arm64.zip`,
     sha256: "b8acb302df08f7751f2068c779380dec136882adb5af82a081cd0ead8f028a51",
     executable: "slskd",
   },
   "win32-x64": {
+    suffix: "win-x64",
     asset: `slskd-${MANAGED_SLSKD_VERSION}-win-x64.zip`,
     sha256: "ffe186ecbedce15bf19b6a690c6213c669f34acc793ef53aa92390a5cd9c48f0",
     executable: "slskd.exe",
   },
   "win32-arm64": {
+    suffix: "win-arm64",
     asset: `slskd-${MANAGED_SLSKD_VERSION}-win-arm64.zip`,
     sha256: "9ec6903048fa6484cbda1a428302b326be163a0d901eed17988507e53a39e9cc",
     executable: "slskd.exe",
   },
 };
+
+const slskdLatestReleaseSchema = v.object({
+  version: v.string(),
+  url: v.string(),
+});
+
+const githubReleaseSchema = v.looseObject({
+  tag_name: v.string(),
+  html_url: v.optional(v.string()),
+  assets: v.optional(
+    v.array(
+      v.looseObject({
+        name: v.string(),
+        browser_download_url: v.string(),
+        digest: v.optional(v.nullable(v.string())),
+      }),
+    ),
+  ),
+});
+
+const compareSlskdVersions = (left: string, right: string) =>
+  left.localeCompare(right, "en", { numeric: true });
 
 const PREFERRED_PORT = 5030;
 const UPLOAD_SLOTS = 3;
@@ -100,6 +134,9 @@ export type ManagedSlskdStatus = {
   enabled: boolean;
   status: ManagedSlskdRuntimeState;
   version: string | null;
+  latestVersion: string | null;
+  updateAvailable: boolean;
+  updateUrl: string | null;
   username: string;
   promptDismissed: boolean;
   connected: boolean;
@@ -190,7 +227,9 @@ export function isManagedSlskdSupported() {
 }
 
 const slskdRootDir = () => path.join(resolveAurralDataDir(), "slskd");
-const slskdBinDir = () => path.join(slskdRootDir(), "bin", MANAGED_SLSKD_VERSION);
+const slskdBinRootDir = () => path.join(slskdRootDir(), "bin");
+const slskdBinDir = (version: string = MANAGED_SLSKD_VERSION) =>
+  path.join(slskdBinRootDir(), version);
 const slskdAppDir = () => path.join(slskdRootDir(), "app");
 const slskdDownloadsDir = () => path.join(slskdRootDir(), "downloads");
 const slskdIncompleteDir = () => path.join(slskdRootDir(), "incomplete");
@@ -198,24 +237,55 @@ const slskdFingerprintPath = () => path.join(slskdRootDir(), "share-fingerprint"
 const slskdVolumeMirrorRecordPath = () => path.join(slskdRootDir(), "volume-mirror-path");
 export const managedSlskdShareDir = () => path.join(slskdRootDir(), "shared");
 
-export function managedSlskdBinaryPath() {
-  const override = String(process.env.AURRAL_MANAGED_SLSKD_BIN || "").trim();
-  if (override) return override;
+function managedSlskdExecutableName() {
   const asset = managedSlskdAsset();
-  const exe = asset?.executable ?? (process.platform === "win32" ? "slskd.exe" : "slskd");
-  return path.join(slskdBinDir(), exe);
+  return asset?.executable ?? (process.platform === "win32" ? "slskd.exe" : "slskd");
 }
 
-export function isManagedSlskdInstalled() {
-  const binary = managedSlskdBinaryPath();
+function isExecutableFile(file: string) {
   try {
-    const stat = fs.statSync(binary);
+    const stat = fs.statSync(file);
     if (!stat.isFile()) return false;
-    if (process.platform !== "win32") fs.accessSync(binary, fs.constants.X_OK);
+    if (process.platform !== "win32") fs.accessSync(file, fs.constants.X_OK);
     return true;
   } catch {
     return false;
   }
+}
+
+const PENDING_VERSION_MARKER = ".pending";
+
+export function installedManagedSlskdVersion(): string | null {
+  if (String(process.env.AURRAL_MANAGED_SLSKD_BIN || "").trim()) return null;
+  const exe = managedSlskdExecutableName();
+  try {
+    const versions = fs
+      .readdirSync(slskdBinRootDir())
+      .filter((name) => SLSKD_VERSION_PATTERN.test(name))
+      .sort((left, right) => compareSlskdVersions(right, left));
+    return (
+      versions.find(
+        (version) =>
+          !fs.existsSync(path.join(slskdBinDir(version), PENDING_VERSION_MARKER)) &&
+          isExecutableFile(path.join(slskdBinDir(version), exe)),
+      ) ?? null
+    );
+  } catch {
+    return null;
+  }
+}
+
+export function managedSlskdBinaryPath(version?: string) {
+  const override = String(process.env.AURRAL_MANAGED_SLSKD_BIN || "").trim();
+  if (override) return override;
+  const targetVersion = version ?? installedManagedSlskdVersion() ?? MANAGED_SLSKD_VERSION;
+  return path.join(slskdBinDir(targetVersion), managedSlskdExecutableName());
+}
+
+export function isManagedSlskdInstalled() {
+  const override = String(process.env.AURRAL_MANAGED_SLSKD_BIN || "").trim();
+  if (override) return isExecutableFile(override);
+  return installedManagedSlskdVersion() !== null;
 }
 
 export function validateManagedCredentials(rawUsername: unknown, rawPassword: unknown) {
@@ -330,9 +400,34 @@ const waitOrAbort = (ms: number, signal: AbortSignal) =>
     signal.addEventListener("abort", onAbort, { once: true });
   });
 
-async function downloadAndExtractBinary() {
-  if (stopping) throw new ManagedSlskdError(503, "Aurral is shutting down.");
-  if (isManagedSlskdInstalled()) return managedSlskdBinaryPath();
+type SlskdDownloadTarget = {
+  version: string;
+  assetName: string;
+  downloadUrl: string;
+  sha256: string;
+  executable: string;
+  cleanupOld?: boolean;
+  markPending?: boolean;
+};
+
+async function cleanupOldBinVersions(keepVersion: string) {
+  const binParent = slskdBinRootDir();
+  const exe = managedSlskdExecutableName();
+  const siblings = await fsPromises.readdir(binParent).catch(() => []);
+  for (const entry of siblings) {
+    if (entry !== keepVersion) {
+      const siblingDir = path.join(binParent, entry);
+      try {
+        await fsPromises.rm(path.join(siblingDir, exe), { force: true });
+      } catch {
+        continue;
+      }
+      await fsPromises.rm(siblingDir, { recursive: true, force: true }).catch(() => undefined);
+    }
+  }
+}
+
+async function fetchLatestSlskdRelease(): Promise<SlskdDownloadTarget & { url: string }> {
   const asset = managedSlskdAsset();
   if (!asset) {
     throw new ManagedSlskdError(
@@ -340,18 +435,134 @@ async function downloadAndExtractBinary() {
       `Automatic slskd setup is not available for ${process.platform}-${process.arch}.`,
     );
   }
+  const response = await fetch(LATEST_RELEASE_API_URL, {
+    headers: {
+      Accept: "application/vnd.github+json",
+      "User-Agent": "Aurral",
+    },
+    signal: AbortSignal.any([
+      AbortSignal.timeout(UPDATE_CHECK_TIMEOUT_MS),
+      shutdownController.signal,
+    ]),
+  });
+  if (!response.ok) {
+    throw new ManagedSlskdError(
+      502,
+      `Could not check for slskd updates (GitHub answered ${response.status}).`,
+    );
+  }
+  const parsed = v.safeParse(githubReleaseSchema, await response.json().catch(() => null));
+  if (!parsed.success) {
+    throw new ManagedSlskdError(502, "Could not read the latest slskd release from GitHub.");
+  }
+  const version = parsed.output.tag_name.replace(/^v/i, "").trim();
+  if (!SLSKD_VERSION_PATTERN.test(version)) {
+    throw new ManagedSlskdError(502, `Unexpected slskd release version: ${parsed.output.tag_name}`);
+  }
+  const assetName = `slskd-${version}-${asset.suffix}.zip`;
+  const match = parsed.output.assets?.find((entry) => entry.name === assetName);
+  if (!match) {
+    throw new ManagedSlskdError(
+      502,
+      `slskd ${version} does not include an archive for ${process.platform}-${process.arch}.`,
+    );
+  }
+  const digestMatch = match.digest ? SHA256_DIGEST_PATTERN.exec(match.digest) : null;
+  const sha256 =
+    digestMatch?.[1]?.toLowerCase() ?? (version === MANAGED_SLSKD_VERSION ? asset.sha256 : null);
+  if (!sha256) {
+    throw new ManagedSlskdError(
+      502,
+      `slskd ${version} is missing a SHA-256 digest on GitHub and cannot be verified.`,
+    );
+  }
+  return {
+    version,
+    assetName,
+    downloadUrl: match.browser_download_url,
+    sha256,
+    executable: asset.executable,
+    url: parsed.output.html_url || `https://github.com/slskd/slskd/releases/tag/${version}`,
+  };
+}
+
+export async function checkManagedSlskdUpdate() {
+  if (!isManagedSlskdSupported() || String(process.env.AURRAL_MANAGED_SLSKD_BIN || "").trim()) {
+    return null;
+  }
+  if (stopping) return null;
+  try {
+    const latest = await fetchLatestSlskdRelease();
+    const record = { version: latest.version, url: latest.url };
+    dbOps.setJSONSetting(SLSKD_LATEST_RELEASE_SETTING, record);
+    return record;
+  } catch (error) {
+    logger.debug("slskd", "Could not check GitHub for slskd updates", {
+      message: asAppError(error)?.message || String(error),
+    });
+    return null;
+  }
+}
+
+export function getManagedSlskdAvailableUpdate() {
+  if (!isManagedSlskdSupported() || String(process.env.AURRAL_MANAGED_SLSKD_BIN || "").trim()) {
+    return null;
+  }
+  const slskd = dbOps.getSettings().integrations?.slskd;
+  if (slskd?.mode !== "managed" || slskd.enabled !== true) return null;
+  const current = installedManagedSlskdVersion();
+  if (!current) return null;
+  const cached = dbOps.getJSONSetting(SLSKD_LATEST_RELEASE_SETTING, slskdLatestReleaseSchema);
+  if (!cached || compareSlskdVersions(cached.version, current) <= 0) return null;
+  return {
+    current,
+    latest: cached.version,
+    url: cached.url,
+  };
+}
+
+async function downloadAndExtractBinary(customTarget?: SlskdDownloadTarget) {
+  if (stopping) throw new ManagedSlskdError(503, "Aurral is shutting down.");
+  if (!customTarget && isManagedSlskdInstalled()) return managedSlskdBinaryPath();
+
+  let target: SlskdDownloadTarget;
+  if (customTarget) {
+    target = customTarget;
+  } else {
+    const asset = managedSlskdAsset();
+    if (!asset) {
+      throw new ManagedSlskdError(
+        400,
+        `Automatic slskd setup is not available for ${process.platform}-${process.arch}.`,
+      );
+    }
+    target = {
+      version: MANAGED_SLSKD_VERSION,
+      assetName: asset.asset,
+      downloadUrl: `${RELEASES_BASE}/${asset.asset}`,
+      sha256: asset.sha256,
+      executable: asset.executable,
+    };
+  }
 
   const root = slskdRootDir();
-  const targetDir = slskdBinDir();
-  const targetPath = path.join(targetDir, asset.executable);
+  const targetDir = slskdBinDir(target.version);
+  const targetPath = path.join(targetDir, target.executable);
+  const pendingMarker = path.join(targetDir, PENDING_VERSION_MARKER);
+  if (isExecutableFile(targetPath) && !fs.existsSync(pendingMarker)) {
+    if (target.cleanupOld !== false) await cleanupOldBinVersions(target.version);
+    return targetPath;
+  }
   await fsPromises.mkdir(targetDir, { recursive: true });
+  if (target.markPending) {
+    await fsPromises.writeFile(pendingMarker, "", "utf8");
+  }
   const tempZip = path.join(root, `.slskd-${crypto.randomUUID()}.zip`);
-  const tempBin = path.join(targetDir, `.${asset.executable}-${crypto.randomUUID()}.tmp`);
+  const tempBin = path.join(targetDir, `.${target.executable}-${crypto.randomUUID()}.tmp`);
 
   try {
-    const url = `${RELEASES_BASE}/${asset.asset}`;
-    logger.info("slskd", `Downloading slskd ${MANAGED_SLSKD_VERSION}`, { asset: asset.asset });
-    const response = await fetch(url, {
+    logger.info("slskd", `Downloading slskd ${target.version}`, { asset: target.assetName });
+    const response = await fetch(target.downloadUrl, {
       signal: AbortSignal.any([
         AbortSignal.timeout(DOWNLOAD_TIMEOUT_MS),
         shutdownController.signal,
@@ -382,7 +593,7 @@ async function downloadAndExtractBinary() {
       await fileHandle.close();
     }
     const actualSha = hash.digest("hex");
-    if (actualSha !== asset.sha256) {
+    if (actualSha !== target.sha256) {
       throw new ManagedSlskdError(
         502,
         "The downloaded slskd archive failed checksum verification. Try again.",
@@ -391,10 +602,10 @@ async function downloadAndExtractBinary() {
 
     const entries = await readZipEntries(tempZip);
     const exeEntry = entries.find(
-      (entry) => entry.name === asset.executable || entry.name === `./${asset.executable}`,
+      (entry) => entry.name === target.executable || entry.name === `./${target.executable}`,
     );
     if (!exeEntry) {
-      throw new ManagedSlskdError(500, `The slskd archive did not contain ${asset.executable}.`);
+      throw new ManagedSlskdError(500, `The slskd archive did not contain ${target.executable}.`);
     }
     await extractZipEntry(tempZip, exeEntry, tempBin, { allowDeflate: true });
     if (process.platform !== "win32") {
@@ -402,12 +613,8 @@ async function downloadAndExtractBinary() {
     }
     await fsPromises.rename(tempBin, targetPath);
 
-    const binParent = path.dirname(targetDir);
-    const siblings = await fsPromises.readdir(binParent).catch(() => []);
-    for (const entry of siblings) {
-      if (entry !== MANAGED_SLSKD_VERSION) {
-        await fsPromises.rm(path.join(binParent, entry), { recursive: true, force: true });
-      }
+    if (target.cleanupOld !== false) {
+      await cleanupOldBinVersions(target.version);
     }
     return targetPath;
   } catch (error) {
@@ -1079,12 +1286,13 @@ async function launchManagedProcess(config: {
   apiKey: string;
   preferredPort?: number;
   commitMode: LaunchCommitMode;
+  version?: string;
 }) {
   if (stopping) {
     throw new ManagedSlskdError(503, "Aurral is shutting down.");
   }
-  const binary = managedSlskdBinaryPath();
-  if (!isManagedSlskdInstalled()) {
+  const binary = managedSlskdBinaryPath(config.version);
+  if ((!config.version && !isManagedSlskdInstalled()) || !isExecutableFile(binary)) {
     runtimeState = "not_installed";
     throw new ManagedSlskdError(400, "Managed slskd is not installed yet.");
   }
@@ -1485,6 +1693,153 @@ function assertManagedModeForMutation() {
   }
 }
 
+export async function updateManagedSlskd() {
+  assertManagedModeForMutation();
+  if (String(process.env.AURRAL_MANAGED_SLSKD_BIN || "").trim()) {
+    throw new ManagedSlskdError(
+      400,
+      "Managed slskd binary is overridden by AURRAL_MANAGED_SLSKD_BIN.",
+    );
+  }
+  return serialize(async () => {
+    assertManagedModeForMutation();
+    if (stopping) throw new ManagedSlskdError(503, "Aurral is shutting down.");
+
+    const latest = await fetchLatestSlskdRelease();
+    dbOps.setJSONSetting(SLSKD_LATEST_RELEASE_SETTING, {
+      version: latest.version,
+      url: latest.url,
+    });
+
+    const currentVersion = installedManagedSlskdVersion();
+    if (currentVersion && compareSlskdVersions(latest.version, currentVersion) <= 0) {
+      return getManagedSlskdStatus();
+    }
+
+    const initialSlskd = dbOps.getSettings().integrations?.slskd;
+    const initialUsername = String(initialSlskd?.username || "").trim();
+    const initialPassword = String(initialSlskd?.password || "");
+    if (initialSlskd?.enabled !== true || !initialUsername || !initialPassword) {
+      throw new ManagedSlskdError(400, "Enable managed slskd before updating it.");
+    }
+
+    await downloadAndExtractBinary({ ...latest, cleanupOld: false, markPending: true });
+    const pendingDir = slskdBinDir(latest.version);
+    const pendingBinary = path.join(pendingDir, latest.executable);
+    const pendingMarker = path.join(pendingDir, PENDING_VERSION_MARKER);
+    const wasRunning = running !== null && running.child.exitCode === null;
+    await stopCurrentProcess();
+
+    const slskd = dbOps.getSettings().integrations?.slskd;
+    const username = String(slskd?.username || "").trim();
+    const password = String(slskd?.password || "");
+
+    const removePendingVersion = async () => {
+      try {
+        await fsPromises.rm(pendingBinary, { force: true });
+      } catch {
+        return;
+      }
+      await fsPromises.rm(pendingDir, { recursive: true, force: true }).catch(() => undefined);
+    };
+
+    if (slskd?.mode !== "managed" || slskd.enabled !== true || !username || !password) {
+      await removePendingVersion();
+      throw new ManagedSlskdError(409, "slskd was disabled before the update finished.");
+    }
+
+    restartAttempts = 0;
+    const apiKey =
+      String(slskd.apiKey || "").trim().length >= 16
+        ? String(slskd.apiKey).trim()
+        : crypto.randomBytes(32).toString("hex");
+    const preferredPort =
+      typeof slskd.managedPort === "number" && Number.isInteger(slskd.managedPort)
+        ? slskd.managedPort
+        : undefined;
+
+    const rollbackUpdate = async () => {
+      await removePendingVersion();
+      const after = dbOps.getSettings().integrations?.slskd;
+      if (
+        wasRunning &&
+        currentVersion &&
+        !stopping &&
+        after?.mode === "managed" &&
+        after.enabled === true
+      ) {
+        await launchManagedProcess({
+          username,
+          password,
+          apiKey,
+          preferredPort,
+          commitMode: "sync",
+          version: currentVersion,
+        }).catch(() => undefined);
+      }
+    };
+
+    let launched: { url: string; port: number } | null;
+    try {
+      launched = await launchManagedProcess({
+        username,
+        password,
+        apiKey,
+        preferredPort,
+        commitMode: "sync",
+        version: latest.version,
+      });
+    } catch (error) {
+      await rollbackUpdate();
+      throw error;
+    }
+
+    if (!launched) {
+      await rollbackUpdate();
+      const after = dbOps.getSettings().integrations?.slskd;
+      if (!stopping && after?.mode === "managed" && after.enabled === true) {
+        throw new ManagedSlskdError(500, "Updated slskd exited right after starting.");
+      }
+      return getManagedSlskdStatus();
+    }
+
+    const launchedProc = running;
+    const isStillRunning = () =>
+      launchedProc !== null &&
+      running === launchedProc &&
+      launchedProc.child.exitCode === null &&
+      launchedProc.child.signalCode === null;
+
+    const settleDeadline = Date.now() + LOGIN_SETTLE_MS;
+    while (!stopping && isStillRunning() && Date.now() < settleDeadline) {
+      const probe = await probeLive(launched.url, apiKey);
+      if (probe?.connected && probe.loggedIn) break;
+      await waitOrAbort(400, shutdownController.signal);
+    }
+
+    if (!stopping && !isStillRunning()) {
+      clearRestartTimer();
+      await rollbackUpdate();
+      throw new ManagedSlskdError(500, "Updated slskd exited right after starting.");
+    }
+
+    try {
+      await fsPromises.rm(pendingMarker, { force: true });
+    } catch (error) {
+      await stopCurrentProcess();
+      await rollbackUpdate();
+      throw error;
+    }
+    await cleanupOldBinVersions(latest.version);
+
+    logger.info("slskd", `Updated managed slskd to ${latest.version}`, {
+      from: currentVersion,
+      to: latest.version,
+    });
+    return getManagedSlskdStatus();
+  });
+}
+
 export async function uninstallManagedSlskd() {
   assertManagedModeForMutation();
   return serialize(async () => {
@@ -1710,13 +2065,22 @@ export async function getManagedSlskdStatus(): Promise<ManagedSlskdStatus> {
     live = await probeLive(`http://127.0.0.1:${running.port}`, running.apiKey);
   }
 
+  const installedVersion = installed
+    ? (installedManagedSlskdVersion() ?? MANAGED_SLSKD_VERSION)
+    : null;
+  const currentVersion = live?.version ?? installedVersion;
+  const availableUpdate = getManagedSlskdAvailableUpdate();
+
   return {
     supported,
     mode,
     installed,
     enabled,
     status,
-    version: live?.version ?? (installed ? MANAGED_SLSKD_VERSION : null),
+    version: currentVersion,
+    latestVersion: availableUpdate?.latest ?? null,
+    updateAvailable: availableUpdate !== null,
+    updateUrl: availableUpdate?.url ?? null,
     username,
     promptDismissed,
     connected: live?.connected ?? false,

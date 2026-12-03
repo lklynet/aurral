@@ -73,6 +73,7 @@ test("startup only queues bootstrap work once", () => {
     "news-refresh",
     "trending-charts-refresh",
     "ytdlp-update",
+    "managed-slskd-update-check",
   ]);
 });
 

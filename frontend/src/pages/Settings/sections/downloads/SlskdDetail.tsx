@@ -5,7 +5,10 @@ import { ConfirmModal } from "../../../../components/ConfirmModal";
 import { DotLoader } from "../../../../components/DotLoader";
 import PillToggle from "../../../../components/PillToggle";
 import { queryKeys } from "../../../../queryClient.ts";
-import { downloadClientSettingsClient } from "../../../../utils/api/clients/downloadClientSettings.ts";
+import {
+  downloadClientSettingsClient,
+  managedSlskdInstallClient,
+} from "../../../../utils/api/clients/downloadClientSettings.ts";
 import { readApiError } from "../../../../utils/api/errors.ts";
 import { useSettingsRoute } from "../../../../navigation/settingsRoute";
 import { useServerSettings } from "../../SettingsProviders";
@@ -181,6 +184,7 @@ export function SlskdDetail({ definition }: { definition: DownloadClientDefiniti
   const [uninstalling, setUninstalling] = useState(false);
   const [uninstallError, setUninstallError] = useState<string | null>(null);
   const [switchingManual, setSwitchingManual] = useState(false);
+  const [updatingSlskd, setUpdatingSlskd] = useState(false);
 
   if (isPending) {
     return (
@@ -380,6 +384,26 @@ export function SlskdDetail({ definition }: { definition: DownloadClientDefiniti
     updateSlskd({ enabled: nextEnabled });
   };
 
+  const handleUpdateSlskd = async () => {
+    setUpdatingSlskd(true);
+    try {
+      const nextStatus = await parseResponse(managedSlskdInstallClient.update.$post());
+      queryClient.setQueryData(queryKeys.managedSlskd, nextStatus);
+      await Promise.all([
+        refreshSettings(),
+        queryClient.invalidateQueries({ queryKey: ["updates"] }),
+      ]);
+      showSuccess(
+        nextStatus.version ? `Updated slskd to ${nextStatus.version}.` : "Managed slskd updated.",
+      );
+    } catch (error) {
+      const failure = readApiError(error);
+      showError(failure.message || failure.error || "Could not update slskd.");
+    } finally {
+      setUpdatingSlskd(false);
+    }
+  };
+
   const handleRescan = async () => {
     setRescanning(true);
     try {
@@ -531,10 +555,21 @@ export function SlskdDetail({ definition }: { definition: DownloadClientDefiniti
           <SettingsNote tone="warning">{testStatus.message}</SettingsNote>
         ) : null}
         <SettingsActions status={testStatus?.tone === "warning" ? null : testStatus}>
+          {managed.updateAvailable && managed.latestVersion ? (
+            <button
+              type="button"
+              className="btn btn-primary btn-sm"
+              disabled={updatingSlskd || uninstalling}
+              onClick={handleUpdateSlskd}
+            >
+              {updatingSlskd ? <DotLoader size="xs" label={null} /> : null}
+              {updatingSlskd ? "Updating…" : `Update to ${managed.latestVersion}`}
+            </button>
+          ) : null}
           <button
             type="button"
             className="btn btn-secondary btn-sm"
-            disabled={testing || managed.status !== "running"}
+            disabled={testing || updatingSlskd || managed.status !== "running"}
             onClick={handleTest}
           >
             {testing ? <DotLoader size="xs" label={null} /> : null}
