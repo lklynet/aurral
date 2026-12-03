@@ -28,6 +28,8 @@ import {
   Search,
 } from "./icons";
 import Sidebar from "./Sidebar";
+import DesktopHistoryButtons from "./DesktopHistoryButtons";
+import { desktop } from "../utils/desktop.ts";
 import { PlayerRail, usePlayerRail } from "./PlayerRailShell";
 import UserProfileMenu from "./UserProfileMenu";
 import { useAfterPaint } from "../hooks/useAfterPaint.ts";
@@ -571,6 +573,8 @@ function Layout({ children, headerActions }: LayoutProps) {
               <ChevronLeft aria-hidden="true" />
             </button>
           ) : null}
+
+          {desktop ? <DesktopHistoryButtons platform={desktop.platform} /> : null}
 
           {sectionNav ? (
             <nav className="app-topbar-tabs" aria-label={sectionNav.label}>

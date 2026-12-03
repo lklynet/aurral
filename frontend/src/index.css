@@ -2068,12 +2068,14 @@ textarea:disabled {
 .sidebar-brand .app-nav-toggle {
   position: relative;
   z-index: var(--aurral-z-raised);
+  flex-shrink: 0;
 }
 
 .sidebar-logo-link {
   position: relative;
   z-index: var(--aurral-z-raised);
   display: flex;
+  flex-shrink: 0;
   align-items: center;
   gap: 0.5rem;
 }
@@ -2099,9 +2101,10 @@ textarea:disabled {
 }
 
 .sidebar-history {
-  position: relative;
-  z-index: var(--aurral-z-raised);
-  display: flex;
+  display: none;
+  align-items: center;
+  align-self: center;
+  flex-shrink: 0;
   gap: 0.125rem;
 }
 
@@ -2120,12 +2123,13 @@ textarea:disabled {
   --desktop-controls-start: 4.25rem;
 }
 
-:root[data-desktop] .app-shell {
-  --sidebar-brand-width: calc(15rem + var(--desktop-controls-start));
+:root[data-desktop="darwin"] .app-shell {
+  --sidebar-brand-width: 13rem;
 }
 
-:root[data-desktop] .sidebar-brand {
-  padding-inline-start: calc(0.75rem + var(--desktop-controls-start));
+:root[data-desktop="darwin"] .sidebar-brand {
+  gap: 0.5rem;
+  padding-inline: calc(0.5rem + var(--desktop-controls-start)) 0.5rem;
 }
 
 :root[data-desktop] .app-topbar {
@@ -3720,7 +3724,8 @@ textarea:disabled {
   }
 
   .sidebar-shell,
-  .sidebar-brand {
+  .sidebar-brand,
+  .sidebar-history {
     display: flex;
   }
 
