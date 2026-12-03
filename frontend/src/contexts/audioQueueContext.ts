@@ -9,6 +9,46 @@ import type {
   RepeatMode,
 } from "../utils/audioQueue.ts";
 
+export type AudioVolumeValue = {
+  volume: number;
+  muted: boolean;
+  setVolume: (volume: number) => void;
+  setMuted: (muted: boolean) => void;
+  toggleMute: () => void;
+};
+
+export type AudioQueueActionsValue = Pick<
+  AudioQueueValue,
+  | "getPosition"
+  | "getBufferedEnd"
+  | "subscribeSeek"
+  | "seek"
+  | "setVolume"
+  | "setMuted"
+  | "toggleMute"
+  | "setShuffleEnabled"
+  | "toggleRepeat"
+  | "setAutoplayEnabled"
+  | "setLevelingEnabled"
+  | "startRadio"
+  | "startLibraryQueue"
+  | "playQueue"
+  | "playTrack"
+  | "togglePlayPause"
+  | "playNext"
+  | "playPrevious"
+  | "clearQueue"
+  | "skipTo"
+  | "toggleShuffle"
+  | "queueNext"
+  | "addToQueue"
+  | "removeFromQueue"
+  | "reorderUpcoming"
+  | "clearUpcoming"
+  | "updateQueueArtwork"
+  | "pickUpQueueElsewhere"
+>;
+
 export type AudioQueueValue = {
   queue: QueueEntry[];
   upcoming: { index: number; track: QueueEntry }[];
@@ -24,9 +64,8 @@ export type AudioQueueValue = {
   duration: number;
   getPosition: () => number;
   getBufferedEnd: () => number;
+  subscribeSeek: (listener: () => void) => () => void;
   seek: (position: number) => void;
-  volume: number;
-  muted: boolean;
   setVolume: (volume: number) => void;
   setMuted: (muted: boolean) => void;
   toggleMute: () => void;
@@ -92,11 +131,34 @@ export type AudioQueueValue = {
 };
 
 export const AudioQueueContext = createContext<AudioQueueValue | null>(null);
+export const AudioVolumeContext = createContext<AudioVolumeValue | null>(null);
+export const AudioActiveContext = createContext<boolean>(false);
+export const AudioQueueActionsContext = createContext<AudioQueueActionsValue | null>(null);
 
 export function useAudioQueue() {
   const context = useContext(AudioQueueContext);
   if (!context) {
     throw new Error("useAudioQueue must be used within AudioQueueProvider");
+  }
+  return context;
+}
+
+export function useAudioVolume() {
+  const context = useContext(AudioVolumeContext);
+  if (!context) {
+    throw new Error("useAudioVolume must be used within AudioQueueProvider");
+  }
+  return context;
+}
+
+export function useAudioActive() {
+  return useContext(AudioActiveContext);
+}
+
+export function useAudioQueueActions() {
+  const context = useContext(AudioQueueActionsContext);
+  if (!context) {
+    throw new Error("useAudioQueueActions must be used within AudioQueueProvider");
   }
   return context;
 }

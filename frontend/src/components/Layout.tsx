@@ -32,7 +32,7 @@ import { PlayerRail, usePlayerRail } from "./PlayerRailShell";
 import UserProfileMenu from "./UserProfileMenu";
 import { useAfterPaint } from "../hooks/useAfterPaint.ts";
 import { useAuth } from "../contexts/AuthContext";
-import { useAudioQueue } from "../contexts/audioQueueContext";
+import { useAudioActive } from "../contexts/audioQueueContext";
 import { SettingsLink, readSettingsPath, withoutSettingsParam } from "../navigation/settingsRoute";
 import { useModalDialog } from "../hooks/useModalDialog.ts";
 import { useMediaQuery } from "../hooks/useMediaQuery.ts";
@@ -157,7 +157,7 @@ function Layout({ children, headerActions }: LayoutProps) {
   const { isDiscoverSectionActive } = useDiscoverRecent();
   const sectionBarRef = useRef<HTMLElement>(null);
   const { authRequired, canLogOut, logout, user, bootstrap } = useAuth();
-  const { isActive: isPlayerActive } = useAudioQueue();
+  const isPlayerActive = useAudioActive();
   const isArtistDetailsRoute = /^\/artist\/[^/]+(\/(albums|appears-on))?$/.test(location.pathname);
   const settingsOpen = readSettingsPath(location.search) !== null;
   const pageSearch = withoutSettingsParam(location.search);

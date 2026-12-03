@@ -30,7 +30,12 @@ import type {
   QueueTrackInput,
   RadioSeed,
 } from "../utils/audioQueue";
-import { AudioQueueContext } from "./audioQueueContext";
+import {
+  AudioActiveContext,
+  AudioQueueActionsContext,
+  AudioQueueContext,
+  AudioVolumeContext,
+} from "./audioQueueContext";
 import { useAuth } from "./AuthContext";
 import { useToast } from "./ToastContext";
 import { apiPathOf, getRequestToken } from "../utils/api/core";
@@ -117,7 +122,10 @@ function useSharedVolume() {
       if (event.type === "storage" && !SHARED_AUDIO_KEYS.includes((event as StorageEvent).key)) {
         return;
       }
-      setAudio(readStoredAudio());
+      const next = readStoredAudio();
+      setAudio((previous) =>
+        previous.volume === next.volume && previous.muted === next.muted ? previous : next,
+      );
     };
 
     window.addEventListener(SHARED_VOLUME_EVENT, handleVolumeChange);
@@ -131,7 +139,9 @@ function useSharedVolume() {
 
   const update = useCallback((change: Partial<StoredAudio>) => {
     const next = { ...readStoredAudio(), ...change };
-    setAudio(next);
+    setAudio((previous) =>
+      previous.volume === next.volume && previous.muted === next.muted ? previous : next,
+    );
     writeStoredAudio(next);
   }, []);
 
@@ -144,8 +154,9 @@ function useSharedVolume() {
   );
 
   const setMuted = useCallback((muted: boolean) => update({ muted: Boolean(muted) }), [update]);
+  const toggleMute = useCallback(() => update({ muted: !readStoredAudio().muted }), [update]);
 
-  return { ...audio, setVolume, setMuted };
+  return { ...audio, setVolume, setMuted, toggleMute };
 }
 
 function readFlag(key: string) {
@@ -312,7 +323,7 @@ export function AudioQueueProvider({ children }: { children: ReactNode }) {
   remoteOfferRef.current = remoteOffer;
   const pullsRef = useRef(0);
 
-  const { volume, muted, setVolume, setMuted } = useSharedVolume();
+  const { volume, muted, setVolume, setMuted, toggleMute } = useSharedVolume();
   const [autoplayEnabled, setAutoplayState] = useState(() => readFlag(AUTOPLAY_KEY));
   const [levelingEnabled, setLevelingState] = useState(() => readFlag(LEVELING_KEY));
   const autoplayRef = useRef(autoplayEnabled);
@@ -452,8 +463,6 @@ export function AudioQueueProvider({ children }: { children: ReactNode }) {
     setLevelingState(enabled);
     writeFlag(LEVELING_KEY, enabled);
   }, []);
-
-  const toggleMute = useCallback(() => setMuted(!muted), [muted, setMuted]);
 
   const setShuffleEnabled = useCallback(
     (enabled: boolean) => {
@@ -1304,6 +1313,78 @@ export function AudioQueueProvider({ children }: { children: ReactNode }) {
     };
   }, [remoteOffer]);
 
+  const volumeValue = useMemo(
+    () => ({
+      volume,
+      muted,
+      setVolume,
+      setMuted,
+      toggleMute,
+    }),
+    [muted, setMuted, setVolume, toggleMute, volume],
+  );
+
+  const actionsValue = useMemo(
+    () => ({
+      getPosition: engine.getPosition,
+      getBufferedEnd: engine.getBufferedEnd,
+      subscribeSeek: engine.subscribeSeek,
+      seek,
+      setVolume,
+      setMuted,
+      toggleMute,
+      setShuffleEnabled,
+      toggleRepeat,
+      setAutoplayEnabled,
+      setLevelingEnabled,
+      startRadio,
+      startLibraryQueue,
+      playQueue,
+      playTrack,
+      togglePlayPause,
+      playNext,
+      playPrevious,
+      clearQueue,
+      skipTo,
+      toggleShuffle,
+      queueNext,
+      addToQueue,
+      removeFromQueue,
+      reorderUpcoming,
+      clearUpcoming,
+      updateQueueArtwork,
+      pickUpQueueElsewhere: pickUpRemote,
+    }),
+    [
+      addToQueue,
+      clearQueue,
+      clearUpcoming,
+      engine,
+      pickUpRemote,
+      playNext,
+      playPrevious,
+      playQueue,
+      playTrack,
+      queueNext,
+      removeFromQueue,
+      reorderUpcoming,
+      seek,
+      setAutoplayEnabled,
+      setLevelingEnabled,
+      setMuted,
+      setShuffleEnabled,
+      setVolume,
+      skipTo,
+      startLibraryQueue,
+      startRadio,
+      toggleMute,
+      togglePlayPause,
+      toggleRepeat,
+      toggleShuffle,
+      updateQueueArtwork,
+    ],
+  );
+
   const value = useMemo(
     () => ({
       queue: state.queue,
@@ -1318,91 +1399,44 @@ export function AudioQueueProvider({ children }: { children: ReactNode }) {
       isLoading: playback.isLoading,
       isStarting: playback.isStarting,
       duration: playback.duration,
-      getPosition: engine.getPosition,
-      getBufferedEnd: engine.getBufferedEnd,
-      seek,
-      volume,
-      muted,
-      setVolume,
-      setMuted,
-      toggleMute,
+      ...actionsValue,
       isShuffleEnabled: state.isShuffleEnabled,
-      setShuffleEnabled,
       repeatMode: state.repeatMode,
-      toggleRepeat,
       autoplayEnabled,
-      setAutoplayEnabled,
       levelingEnabled,
-      setLevelingEnabled,
-      startRadio,
-      startLibraryQueue,
-      playQueue,
-      playTrack,
-      togglePlayPause,
-      playNext,
-      playPrevious,
-      clearQueue,
-      skipTo,
-      toggleShuffle,
       matchesSource,
-      queueNext,
-      addToQueue,
-      removeFromQueue,
-      reorderUpcoming,
-      clearUpcoming,
-      updateQueueArtwork,
       queueElsewhere,
-      pickUpQueueElsewhere: pickUpRemote,
     }),
     [
-      addToQueue,
+      actionsValue,
       queueElsewhere,
-      pickUpRemote,
       autoplayEnabled,
-      clearQueue,
-      clearUpcoming,
-      setAutoplayEnabled,
       levelingEnabled,
-      setLevelingEnabled,
-      startRadio,
-      startLibraryQueue,
-      updateQueueArtwork,
-      queueNext,
-      removeFromQueue,
-      reorderUpcoming,
       upcoming,
-      skipTo,
       currentTrack,
       isActive,
       matchesSource,
       activeSource,
-      playNext,
-      playPrevious,
-      playQueue,
-      playTrack,
-      engine,
       playback.duration,
       playback.isLoading,
       playback.isPlaying,
       playback.isStarting,
-      seek,
-      muted,
-      setMuted,
-      setVolume,
-      setShuffleEnabled,
-      toggleMute,
-      volume,
       state.queue,
       state.currentIndex,
       state.error,
       state.source,
       state.isShuffleEnabled,
       state.repeatMode,
-      togglePlayPause,
-      toggleRepeat,
-      toggleShuffle,
     ],
   );
 
-  return <AudioQueueContext.Provider value={value}>{children}</AudioQueueContext.Provider>;
+  return (
+    <AudioActiveContext.Provider value={isActive}>
+      <AudioQueueActionsContext.Provider value={actionsValue}>
+        <AudioVolumeContext.Provider value={volumeValue}>
+          <AudioQueueContext.Provider value={value}>{children}</AudioQueueContext.Provider>
+        </AudioVolumeContext.Provider>
+      </AudioQueueActionsContext.Provider>
+    </AudioActiveContext.Provider>
+  );
 }

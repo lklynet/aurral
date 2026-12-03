@@ -31,7 +31,7 @@ const ManualMissingSearchModal = lazy(() => import("../activity/ManualMissingSea
 const LibraryInfoModal = lazy(() => import("../LibraryInfoModal.tsx"));
 const ArtworkEditorModal = lazy(() => import("../../components/ArtworkEditorModal.tsx"));
 import { useAuth } from "../../contexts/AuthContext.tsx";
-import { useAudioQueue } from "../../contexts/audioQueueContext.ts";
+import { useAudioQueueActions } from "../../contexts/audioQueueContext.ts";
 import { getTrackSearchAction } from "../../utils/trackAvailability.ts";
 import type { Flow, StaticPlaylist } from "../../utils/playlistStats.ts";
 import type { PlaylistTrackRow } from "./playlistPageUtils.ts";
@@ -90,7 +90,7 @@ export function PlaylistTracks({
   const share = useShareAction();
   const bulkActions = usePlaylistBulkActions();
   const { hasPermission } = useAuth();
-  const { updateQueueArtwork } = useAudioQueue();
+  const { updateQueueArtwork } = useAudioQueueActions();
   const navigate = useNavigate();
   const toast = useToast();
   const { showSuccess, showError } = toast;

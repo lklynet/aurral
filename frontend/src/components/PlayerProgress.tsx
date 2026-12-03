@@ -22,7 +22,16 @@ const SEEK_KEY_OFFSETS: Partial<Record<string, number>> = {
 };
 
 function usePlaybackProgress() {
-  const { isActive, isPlaying, isLoading, getPosition, getBufferedEnd } = useAudioQueue();
+  const {
+    isActive,
+    isPlaying,
+    isLoading,
+    currentTrack,
+    getPosition,
+    getBufferedEnd,
+    subscribeSeek,
+  } = useAudioQueue();
+  const trackKey = currentTrack?.entryId ?? currentTrack?.id ?? null;
   const [progress, setProgress] = useState({ position: 0, buffered: 0 });
 
   useEffect(() => {
@@ -40,9 +49,14 @@ function usePlaybackProgress() {
       );
     };
     tick();
+    const unsubscribeSeek = subscribeSeek(tick);
+    if (!isPlaying && !isLoading) return unsubscribeSeek;
     const interval = window.setInterval(tick, TICK_MS);
-    return () => window.clearInterval(interval);
-  }, [getBufferedEnd, getPosition, isActive, isLoading, isPlaying]);
+    return () => {
+      unsubscribeSeek();
+      window.clearInterval(interval);
+    };
+  }, [getBufferedEnd, getPosition, isActive, isLoading, isPlaying, subscribeSeek, trackKey]);
 
   const setPosition = (position: number) => setProgress((previous) => ({ ...previous, position }));
   return [progress, setPosition] as const;

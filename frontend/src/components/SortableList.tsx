@@ -48,6 +48,7 @@ export function SortableList<Id extends UniqueIdentifier>({
   onReorder,
   overlay,
   onPickUp,
+  onDrop,
   children,
 }: {
   ids: Id[];
@@ -55,6 +56,7 @@ export function SortableList<Id extends UniqueIdentifier>({
   onReorder: (ids: Id[]) => void;
   overlay?: (id: UniqueIdentifier) => ReactNode;
   onPickUp?: (id: UniqueIdentifier) => void;
+  onDrop?: () => void;
   children: ReactNode;
 }) {
   const [activeId, setActiveId] = useState<UniqueIdentifier | null>(null);
@@ -76,6 +78,7 @@ export function SortableList<Id extends UniqueIdentifier>({
 
   const handleDragEnd = ({ active, over }: DragEndEvent) => {
     setActiveId(null);
+    onDrop?.();
     if (!over || active.id === over.id) return;
     const from = indexOf(active.id);
     const to = indexOf(over.id);
@@ -95,7 +98,10 @@ export function SortableList<Id extends UniqueIdentifier>({
         onPickUp?.(event.active.id);
       }}
       onDragEnd={handleDragEnd}
-      onDragCancel={() => setActiveId(null)}
+      onDragCancel={() => {
+        setActiveId(null);
+        onDrop?.();
+      }}
     >
       <SortableContext items={ids} strategy={verticalListSortingStrategy}>
         {children}

@@ -1,10 +1,23 @@
 import ArtworkImage from "./ArtworkImage";
-import { memo, useId, useState } from "react";
+import {
+  memo,
+  useCallback,
+  useId,
+  useLayoutEffect,
+  useMemo,
+  useState,
+  type CSSProperties,
+} from "react";
+import { defaultRangeExtractor, useVirtualizer } from "@tanstack/react-virtual";
 import { useSortable } from "@dnd-kit/sortable";
 import { CSS } from "@dnd-kit/utilities";
 import { SortableList } from "./SortableList";
 import { GripVertical, ListMusic, Music, Plus, X } from "./icons";
-import { useAudioQueue, type AudioQueueValue } from "../contexts/audioQueueContext";
+import {
+  useAudioQueue,
+  useAudioQueueActions,
+  type AudioQueueValue,
+} from "../contexts/audioQueueContext";
 import { useToast } from "../contexts/ToastContext";
 import TooltipButton from "./TooltipButton";
 import PlayerLyrics from "./PlayerLyrics";
@@ -48,14 +61,38 @@ function QueueArt({ src }: { src?: string | null }) {
   );
 }
 
+const QUEUE_VIRTUALIZE_THRESHOLD = 30;
+const QUEUE_ROW_HEIGHT_ESTIMATE = 48;
+
+function findScrollContainer(node: HTMLElement | null): HTMLElement | null {
+  let current = node?.parentElement ?? null;
+  while (current) {
+    const overflowY = window.getComputedStyle(current).overflowY;
+    if (overflowY === "auto" || overflowY === "scroll") return current;
+    current = current.parentElement;
+  }
+  return null;
+}
+
 interface QueueRowProps {
-  entry: QueueEntry;
+  track: QueueTrack;
+  queueIndex: number;
+  itemIndex?: number;
+  measureRef?: (node: HTMLElement | null) => void;
+  pinnedTop?: number;
   onPlay: (index: number) => void;
   onRemove: (entryId: string) => void;
 }
 
-function QueueRow({ entry, onPlay, onRemove }: QueueRowProps) {
-  const { track } = entry;
+const QueueRow = memo(function QueueRow({
+  track,
+  queueIndex,
+  itemIndex,
+  measureRef,
+  pinnedTop,
+  onPlay,
+  onRemove,
+}: QueueRowProps) {
   const {
     attributes,
     listeners,
@@ -66,12 +103,30 @@ function QueueRow({ entry, onPlay, onRemove }: QueueRowProps) {
     isDragging,
   } = useSortable({ id: track.entryId });
   const title = track.title || "Track";
+  const setRefs = useCallback(
+    (node: HTMLLIElement | null) => {
+      setNodeRef(node);
+      measureRef?.(node);
+    },
+    [measureRef, setNodeRef],
+  );
+  const style: CSSProperties =
+    pinnedTop !== undefined
+      ? {
+          position: "absolute",
+          insetInline: 0,
+          top: pinnedTop,
+          transform: CSS.Transform.toString(transform),
+          transition,
+        }
+      : { transform: CSS.Transform.toString(transform), transition };
 
   return (
     <li
-      ref={setNodeRef}
+      ref={setRefs}
+      data-index={itemIndex}
       className={`player-queue__item${isDragging ? " is-dragging" : ""}`}
-      style={{ transform: CSS.Transform.toString(transform), transition }}
+      style={style}
     >
       <button
         type="button"
@@ -83,7 +138,7 @@ function QueueRow({ entry, onPlay, onRemove }: QueueRowProps) {
       >
         <GripVertical aria-hidden="true" />
       </button>
-      <button type="button" className="player-queue__track" onClick={() => onPlay(entry.index)}>
+      <button type="button" className="player-queue__track" onClick={() => onPlay(queueIndex)}>
         <QueueArt src={track.artwork} />
         <span className="player-queue__copy">
           <span className="player-queue__name">{title}</span>
@@ -100,7 +155,7 @@ function QueueRow({ entry, onPlay, onRemove }: QueueRowProps) {
       </TooltipButton>
     </li>
   );
-}
+});
 
 interface QueueListProps {
   entries: QueueEntry[];
@@ -108,27 +163,141 @@ interface QueueListProps {
   onReorder: (entryIds: string[]) => void;
 }
 
-function QueueList({ entries, className = "", onReorder }: QueueListProps) {
-  const { skipTo, removeFromQueue } = useAudioQueue();
+const QueueList = memo(function QueueList({ entries, className = "", onReorder }: QueueListProps) {
+  const { skipTo, removeFromQueue } = useAudioQueueActions();
+  const [listNode, setListNode] = useState<HTMLOListElement | null>(null);
+  const [scrollElement, setScrollElement] = useState<HTMLElement | null>(null);
+  const [scrollMargin, setScrollMargin] = useState(0);
+  const [pickedId, setPickedId] = useState<string | null>(null);
+
+  const ids = useMemo(() => entries.map(({ track }) => track.entryId), [entries]);
+  const titleById = useMemo(
+    () => new Map(entries.map(({ track }) => [track.entryId, track.title || "Track"])),
+    [entries],
+  );
+  const titleOf = useCallback(
+    (id: string | number) => titleById.get(String(id)) ?? "Track",
+    [titleById],
+  );
+  const pickedIndex =
+    pickedId === null ? -1 : entries.findIndex(({ track }) => track.entryId === pickedId);
+
+  useLayoutEffect(() => {
+    setScrollElement(findScrollContainer(listNode));
+  }, [listNode]);
+
+  const windowed = entries.length > QUEUE_VIRTUALIZE_THRESHOLD && scrollElement !== null;
+
+  useLayoutEffect(() => {
+    if (!windowed || !listNode || !scrollElement) return undefined;
+    const update = () =>
+      setScrollMargin(
+        listNode.getBoundingClientRect().top -
+          scrollElement.getBoundingClientRect().top +
+          scrollElement.scrollTop,
+      );
+    update();
+    if (typeof ResizeObserver === "undefined") return undefined;
+    const observer = new ResizeObserver(update);
+    observer.observe(listNode);
+    observer.observe(scrollElement);
+    const upcomingContainer = listNode.closest(".player-queue__upcoming");
+    if (
+      upcomingContainer &&
+      upcomingContainer !== listNode &&
+      upcomingContainer !== scrollElement
+    ) {
+      observer.observe(upcomingContainer);
+    }
+    return () => observer.disconnect();
+  }, [entries.length, listNode, scrollElement, windowed]);
+
+  const getItemKey = useCallback(
+    (index: number) => entries[index]?.track.entryId ?? index,
+    [entries],
+  );
+  const virtualizer = useVirtualizer({
+    count: entries.length,
+    enabled: windowed,
+    getScrollElement: () => scrollElement,
+    initialOffset: () => scrollElement?.scrollTop ?? 0,
+    getItemKey,
+    estimateSize: () => QUEUE_ROW_HEIGHT_ESTIMATE,
+    overscan: 8,
+    scrollMargin,
+    rangeExtractor: (range) => {
+      const indexes = defaultRangeExtractor(range);
+      return pickedIndex < 0 || indexes.includes(pickedIndex)
+        ? indexes
+        : [...indexes, pickedIndex].sort((left, right) => left - right);
+    },
+  });
+
+  const virtualItems = windowed ? virtualizer.getVirtualItems() : [];
+  const pinned = virtualItems.find(
+    (item) =>
+      item.index === pickedIndex &&
+      !virtualItems.some((other) => Math.abs(other.index - pickedIndex) === 1),
+  );
+  const shown = virtualItems.filter((item) => item !== pinned);
+  const first = shown[0];
+  const last = shown.at(-1);
+  const measureRef = windowed ? virtualizer.measureElement : undefined;
+
   return (
     <SortableList
-      ids={entries.map(({ track }) => track.entryId)}
-      titleOf={(id) => entries.find(({ track }) => track.entryId === id)?.track.title || "Track"}
+      ids={ids}
+      titleOf={titleOf}
       onReorder={onReorder}
+      onPickUp={(id) => setPickedId(String(id))}
+      onDrop={() => setPickedId(null)}
     >
-      <ol className={`player-queue__list ${className}`.trim()}>
-        {entries.map((entry) => (
-          <QueueRow
-            key={entry.track.entryId}
-            entry={entry}
-            onPlay={skipTo}
-            onRemove={removeFromQueue}
-          />
-        ))}
+      <ol
+        ref={setListNode}
+        className={`player-queue__list ${className}`.trim()}
+        style={
+          windowed
+            ? {
+                position: "relative",
+                paddingTop: first ? first.start - scrollMargin : 0,
+                paddingBottom: Math.max(
+                  0,
+                  virtualizer.getTotalSize() - (last ? last.end - scrollMargin : 0),
+                ),
+              }
+            : undefined
+        }
+      >
+        {windowed
+          ? virtualItems.map((item) => {
+              const entry = entries[item.index];
+              if (!entry) return null;
+              return (
+                <QueueRow
+                  key={entry.track.entryId}
+                  track={entry.track}
+                  queueIndex={entry.index}
+                  itemIndex={item.index}
+                  measureRef={measureRef}
+                  pinnedTop={pinned?.index === item.index ? pinned.start - scrollMargin : undefined}
+                  onPlay={skipTo}
+                  onRemove={removeFromQueue}
+                />
+              );
+            })
+          : entries.map((entry) => (
+              <QueueRow
+                key={entry.track.entryId}
+                track={entry.track}
+                queueIndex={entry.index}
+                onPlay={skipTo}
+                onRemove={removeFromQueue}
+              />
+            ))}
       </ol>
     </SortableList>
   );
-}
+});
 
 const entryIdsOf = (entries: QueueEntry[]) => entries.map(({ track }) => track.entryId);
 
@@ -191,8 +360,19 @@ export function UpNextQueue({ className = "" }: { className?: string }) {
   const { addToast } = useToast();
   const headingId = useId();
   const autoplayHeadingId = useId();
-  const queued = upcoming.filter(({ track }) => !isAutoplayEntry(track));
-  const autoplayed = upcoming.filter(({ track }) => isAutoplayEntry(track));
+  const queued = useMemo(() => upcoming.filter(({ track }) => !isAutoplayEntry(track)), [upcoming]);
+  const autoplayed = useMemo(
+    () => upcoming.filter(({ track }) => isAutoplayEntry(track)),
+    [upcoming],
+  );
+  const reorderQueued = useCallback(
+    (order: string[]) => reorderUpcoming([...order, ...entryIdsOf(autoplayed)]),
+    [autoplayed, reorderUpcoming],
+  );
+  const reorderAutoplayed = useCallback(
+    (order: string[]) => reorderUpcoming([...entryIdsOf(queued), ...order]),
+    [queued, reorderUpcoming],
+  );
   const savable = [
     ...(currentTrack && !isAutoplayEntry(currentTrack) ? [currentTrack] : []),
     ...queued.map(({ track }) => track),
@@ -231,10 +411,7 @@ export function UpNextQueue({ className = "" }: { className?: string }) {
         {queued.length === 0 ? (
           <p className="player-queue__empty">Use Play next or Add to queue in a track menu.</p>
         ) : (
-          <QueueList
-            entries={queued}
-            onReorder={(order) => reorderUpcoming([...order, ...entryIdsOf(autoplayed)])}
-          />
+          <QueueList entries={queued} onReorder={reorderQueued} />
         )}
       </section>
       <section className="player-queue__section" aria-labelledby={autoplayHeadingId}>
@@ -253,7 +430,7 @@ export function UpNextQueue({ className = "" }: { className?: string }) {
           <QueueList
             entries={autoplayed}
             className="player-queue__list--autoplay"
-            onReorder={(order) => reorderUpcoming([...entryIdsOf(queued), ...order])}
+            onReorder={reorderAutoplayed}
           />
         ) : null}
       </section>

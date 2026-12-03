@@ -221,9 +221,8 @@ function UsersGroup({ users }: { users: ReturnType<typeof useSettingsUsers> }) {
   );
 }
 
-export function isGoogleOAuthConfigured(google: GoogleSettings | undefined) {
-  return Boolean(google?.enabled || google?.clientId || google?.clientSecret);
-}
+import { isGoogleOAuthConfigured } from "../settingsIndicators";
+export { isGoogleOAuthConfigured } from "../settingsIndicators";
 
 function SignInGroup() {
   const { settings } = useServerSettings();
