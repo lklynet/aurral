@@ -891,6 +891,20 @@ const indexLibraryJobNames: Migration = (db) => {
   `);
 };
 
+const indexFriendLibraryMedia: Migration = (db) => {
+  db.exec(`
+    CREATE INDEX IF NOT EXISTS idx_library_media_files_friend_album_available
+      ON library_media_files (friend_library_id, album_id, available, created_at DESC)
+      WHERE source = 'friend' AND friend_library_id IS NOT NULL;
+    CREATE INDEX IF NOT EXISTS idx_library_media_files_friend_available_created
+      ON library_media_files (friend_library_id, available, created_at DESC, album_id, track_id)
+      WHERE source = 'friend' AND friend_library_id IS NOT NULL;
+    CREATE INDEX IF NOT EXISTS idx_library_media_files_friend_track_available
+      ON library_media_files (friend_library_id, track_id, available, created_at DESC)
+      WHERE source = 'friend' AND friend_library_id IS NOT NULL;
+  `);
+};
+
 export const migrations: Migration[] = [
   createAurral3Schema,
   indexFinishedDownloadNames,
@@ -943,6 +957,7 @@ export const migrations: Migration[] = [
   addTrackArtistMbids,
   indexMediaCreatedAt,
   indexLibraryJobNames,
+  indexFriendLibraryMedia,
 ];
 
 export function migrate(db: Database.Database, steps: readonly Migration[] = migrations) {

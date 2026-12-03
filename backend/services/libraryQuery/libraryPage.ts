@@ -1391,6 +1391,37 @@ function sampleHomeRandomAlbumIds(sourceFilter: string | null, limit: number): n
 }
 
 function queryHomeReleasedAlbumIds(sourceFilter: string | null, limit: number): number[] {
+  if (sourceFilter?.startsWith("friend:")) {
+    const friendId = sourceFilter.slice("friend:".length);
+    const dated = db
+      .prepare<[string, number], { page_id: number }>(
+        `WITH friend_albums AS (
+           SELECT DISTINCT album_id
+           FROM library_media_files INDEXED BY idx_library_media_files_friend_available_created
+           WHERE source = 'friend'
+             AND friend_library_id = ?
+             AND available = 1
+             AND album_id IS NOT NULL
+         )
+         SELECT album.id AS page_id
+         FROM friend_albums
+         JOIN library_albums AS album ON album.id = friend_albums.album_id
+         WHERE album.release_date >= '0' AND album.release_date < ':'
+           AND album.release_date GLOB '[0-9][0-9][0-9][0-9]*'
+         ORDER BY album.release_date DESC, album.id
+         LIMIT ?`,
+      )
+      .all(friendId, limit)
+      .map((row) => row.page_id);
+    if (dated.length >= limit) return dated;
+    return queryHomeAlbumIds({
+      sort: "released",
+      sourceFilter,
+      availableOnly: true,
+      userId: null,
+      limit,
+    });
+  }
   const media = pageMediaExists("albums", sourceFilter, true);
   const dated = db
     .prepare<unknown[], { page_id: number }>(
@@ -1415,6 +1446,29 @@ function queryHomeReleasedAlbumIds(sourceFilter: string | null, limit: number): 
 }
 
 function queryHomeNewestAlbumIds(sourceFilter: string | null, limit: number): number[] {
+  if (sourceFilter?.startsWith("friend:")) {
+    const friendId = sourceFilter.slice("friend:".length);
+    const rows = db
+      .prepare<[string], { album_id: number }>(
+        `SELECT album_id
+         FROM library_media_files INDEXED BY idx_library_media_files_friend_available_created
+         WHERE source = 'friend'
+           AND friend_library_id = ?
+           AND available = 1
+           AND album_id IS NOT NULL
+         ORDER BY created_at DESC`,
+      )
+      .iterate(friendId);
+    const collected: number[] = [];
+    const seen = new Set<number>();
+    for (const row of rows) {
+      if (seen.has(row.album_id)) continue;
+      seen.add(row.album_id);
+      collected.push(row.album_id);
+      if (collected.length >= limit) break;
+    }
+    return collected;
+  }
   const hasNullAlbumMedia = Boolean(
     db
       .prepare<[], { found: number }>(

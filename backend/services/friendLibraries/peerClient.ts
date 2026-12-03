@@ -70,10 +70,19 @@ type CachedPeerToken = {
 };
 
 const tokenCache = new Map<string, CachedPeerToken>();
+const tokenRefreshInFlight = new Map<string, Promise<CachedPeerToken | null>>();
 
 export function clearPeerTokenCache(grantId?: string) {
-  if (grantId) tokenCache.delete(grantId);
-  else tokenCache.clear();
+  if (grantId) {
+    tokenCache.delete(grantId);
+    const prefix = `${grantId}:`;
+    for (const key of tokenRefreshInFlight.keys()) {
+      if (key.startsWith(prefix)) tokenRefreshInFlight.delete(key);
+    }
+  } else {
+    tokenCache.clear();
+    tokenRefreshInFlight.clear();
+  }
 }
 
 const findAdminLinkStmt = db.prepare<[], HubLinksRow>(`
@@ -173,32 +182,46 @@ export async function getPeerAccess(
     return cached;
   }
 
-  const response = await callFriendHub(link, "POST", `/v1/friend-libraries/${grantId}/token`).catch(
-    () => null,
-  );
-  if (!response) return null;
-  const parsed = v.safeParse(tokenResponseSchema, await response.json().catch(() => null));
-  if (!parsed.success) return null;
+  const refreshKey = `${grantId}:${link.token}`;
+  const inFlight = tokenRefreshInFlight.get(refreshKey);
+  if (inFlight) return inFlight;
 
-  const activeAfter = resolveFriendHubLink();
-  if (!activeAfter || activeAfter.user_id !== link.user_id || activeAfter.token !== link.token) {
-    return null;
-  }
+  const request = (async (): Promise<CachedPeerToken | null> => {
+    const response = await callFriendHub(
+      link,
+      "POST",
+      `/v1/friend-libraries/${grantId}/token`,
+    ).catch(() => null);
+    if (!response) return null;
+    const parsed = v.safeParse(tokenResponseSchema, await response.json().catch(() => null));
+    if (!parsed.success) return null;
 
-  const tunnelUrl =
-    parsed.output.tunnelUrl || getConnectedFriendLibrary(grantId)?.tunnel_url || null;
-  if (!tunnelUrl) return null;
+    const activeAfter = resolveFriendHubLink();
+    if (!activeAfter || activeAfter.user_id !== link.user_id || activeAfter.token !== link.token) {
+      return null;
+    }
 
-  const normalizedUrl = tunnelUrl.replace(/\/+$/, "");
-  updateConnectedFriendTunnelUrl(grantId, normalizedUrl);
-  const entry: CachedPeerToken = {
-    linkToken: link.token,
-    token: parsed.output.token,
-    tunnelUrl: normalizedUrl,
-    expiresAt: parsed.output.expiresAt,
-  };
-  tokenCache.set(grantId, entry);
-  return entry;
+    const tunnelUrl =
+      parsed.output.tunnelUrl || getConnectedFriendLibrary(grantId)?.tunnel_url || null;
+    if (!tunnelUrl) return null;
+
+    const normalizedUrl = tunnelUrl.replace(/\/+$/, "");
+    updateConnectedFriendTunnelUrl(grantId, normalizedUrl);
+    const entry: CachedPeerToken = {
+      linkToken: link.token,
+      token: parsed.output.token,
+      tunnelUrl: normalizedUrl,
+      expiresAt: parsed.output.expiresAt,
+    };
+    tokenCache.set(grantId, entry);
+    return entry;
+  })().finally(() => {
+    if (tokenRefreshInFlight.get(refreshKey) === request) {
+      tokenRefreshInFlight.delete(refreshKey);
+    }
+  });
+  tokenRefreshInFlight.set(refreshKey, request);
+  return request;
 }
 
 export async function fetchPeer(
@@ -208,6 +231,7 @@ export async function fetchPeer(
     headers = {},
     method = "GET",
     timeoutMs = PEER_FETCH_TIMEOUT_MS,
+    retryOnFailure = true,
     signal,
     userId,
     link,
@@ -215,6 +239,7 @@ export async function fetchPeer(
     headers?: Record<string, string>;
     method?: "GET" | "HEAD";
     timeoutMs?: number;
+    retryOnFailure?: boolean;
     signal?: AbortSignal;
     userId?: number;
     link?: HubLinksRow;
@@ -242,6 +267,9 @@ export async function fetchPeer(
 
   const first = await attempt(false);
   if (first && first.status !== 401 && first.status !== 502 && first.status !== 503) {
+    return first;
+  }
+  if (!retryOnFailure && first?.status !== 401) {
     return first;
   }
   tokenCache.delete(grantId);
@@ -330,7 +358,8 @@ export async function fetchFriendAlbumArtwork(
 ): Promise<{ buffer: Uint8Array; contentType: string } | null> {
   const query = width > 0 ? `?w=${Math.round(width)}` : "";
   const response = await fetchPeer(grantId, `/share/library/artwork/${remoteAlbumId}${query}`, {
-    timeoutMs: 12_000,
+    timeoutMs: 8_000,
+    retryOnFailure: false,
   });
   if (!response?.ok) return null;
   const contentType = response.headers.get("content-type")?.split(";")[0]?.trim() ?? "";

@@ -68,6 +68,7 @@ const STORED_CONTENT_TYPES = Object.fromEntries(
 const missingArtwork = createCache(MISSING_TTL_SECONDS, 10_000);
 const lookups = new Map<string, Promise<StoredArtwork | null>>();
 const localArtworkQueue = new PQueue({ concurrency: 2 });
+const friendArtworkQueue = new PQueue({ concurrency: 12 });
 
 const albumVersionsStmt = db.prepare<
   [string],
@@ -296,8 +297,28 @@ async function readEmbeddedCover(filePath: string) {
   }
 }
 
-async function readFileArtwork(albumId: number) {
+async function readLocalFileArtwork(filePaths: readonly string[]) {
   const checkedFolders = new Set<string>();
+  for (const filePath of filePaths) {
+    const embedded = await readEmbeddedCover(filePath);
+    if (embedded) return embedded;
+    const folder = path.dirname(filePath);
+    if (checkedFolders.has(folder)) continue;
+    checkedFolders.add(folder);
+    const sidecar = await readSidecarCover(folder);
+    if (sidecar) return sidecar;
+  }
+  return null;
+}
+
+async function readFriendArtwork(grantId: string, remoteAlbumId: number) {
+  const remote = await fetchFriendAlbumArtwork(grantId, remoteAlbumId).catch(() => null);
+  if (!remote) return null;
+  return renderCover(remote.buffer, remote.contentType);
+}
+
+async function readFileArtwork(albumId: number) {
+  const localFiles: string[] = [];
   let friendRef: { grantId: string; remoteAlbumId: number } | null = null;
   for (const file of albumFilesStmt.all(albumId)) {
     const friendPath = parseFriendMediaPath(file.path);
@@ -305,21 +326,15 @@ async function readFileArtwork(albumId: number) {
       friendRef ??= { grantId: friendPath.grantId, remoteAlbumId: friendPath.remoteAlbumId };
       continue;
     }
-    const embedded = await readEmbeddedCover(file.path);
-    if (embedded) return embedded;
-    const folder = path.dirname(file.path);
-    if (checkedFolders.has(folder)) continue;
-    checkedFolders.add(folder);
-    const sidecar = await readSidecarCover(folder);
-    if (sidecar) return sidecar;
+    localFiles.push(file.path);
+  }
+  if (localFiles.length > 0) {
+    const local = await localArtworkQueue.add(() => readLocalFileArtwork(localFiles));
+    if (local) return local;
   }
   if (friendRef) {
-    const remote = await fetchFriendAlbumArtwork(friendRef.grantId, friendRef.remoteAlbumId).catch(
-      () => null,
-    );
-    if (remote) {
-      return optimizeImageBuffer(remote.buffer, remote.contentType).catch(() => null);
-    }
+    const { grantId, remoteAlbumId } = friendRef;
+    return friendArtworkQueue.add(() => readFriendArtwork(grantId, remoteAlbumId));
   }
   return null;
 }
@@ -358,7 +373,7 @@ async function findDeezerCover(artistName: string, albumTitle: string): Promise<
 }
 
 async function findAlbumCover(albumId: number): Promise<ArtworkLookup> {
-  const fileArtwork = await localArtworkQueue.add(() => readFileArtwork(albumId));
+  const fileArtwork = await readFileArtwork(albumId);
   if (fileArtwork) return { artwork: fileArtwork, fromFiles: true };
   const album = albumStmt.get(albumId);
   if (!album) return { artwork: null };

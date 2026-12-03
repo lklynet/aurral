@@ -68,6 +68,9 @@ export const TRACK_PLAYS = `FROM play_events AS play
 export const TRACK_PLAY_COUNT = `(SELECT COUNT(*) ${TRACK_PLAYS})`;
 export const TRACK_PLAYED = `EXISTS (SELECT 1 ${TRACK_PLAYS})`;
 
+const friendLibraryIdOf = (sourceFilter: string | null) =>
+  sourceFilter?.startsWith("friend:") ? sourceFilter.slice("friend:".length) : null;
+
 export const recentMediaOrder = (
   kind: string,
   sourceFilter: string | null,
@@ -76,6 +79,31 @@ export const recentMediaOrder = (
 ) => {
   const orderDirection = direction === "desc" ? "ASC" : "DESC";
   const mediaFilter = recentMediaFilter(sourceFilter, availableOnly);
+  if (friendLibraryIdOf(sourceFilter)) {
+    if (kind === "artists") {
+      return `COALESCE((
+        SELECT MAX(page_media.created_at)
+        FROM library_albums AS page_album
+        JOIN library_media_files AS page_media INDEXED BY idx_library_media_files_friend_album_available
+          ON page_media.album_id = page_album.id
+        WHERE page_album.artist_id = artist.id${mediaFilter}
+      ), CASE WHEN json_valid(artist.metadata_json)
+        THEN unixepoch(json_extract(artist.metadata_json, '$.added'), 'subsec') * 1000
+      END, artist.created_at, 0) ${orderDirection}, artist.name COLLATE NOCASE ${direction === "desc" ? "DESC" : "ASC"}`;
+    }
+    if (kind === "albums") {
+      return `COALESCE((
+        SELECT MAX(page_media.created_at)
+        FROM library_media_files AS page_media INDEXED BY idx_library_media_files_friend_album_available
+        WHERE page_media.album_id = album.id${mediaFilter}
+      ), 0) ${orderDirection}, album.title COLLATE NOCASE ${direction === "desc" ? "DESC" : "ASC"}`;
+    }
+    return `COALESCE((
+      SELECT MAX(page_media.created_at)
+      FROM library_media_files AS page_media INDEXED BY idx_library_media_files_friend_track_available
+      WHERE page_media.track_id = track.id${mediaFilter}
+    ), 0) ${orderDirection}, track.title COLLATE NOCASE ${direction === "desc" ? "DESC" : "ASC"}`;
+  }
   if (kind === "artists") {
     return `COALESCE((
       SELECT MAX(page_media.created_at)
@@ -127,6 +155,60 @@ export const pageMediaExists = (
   sourceFilter: string | null,
   availableOnly: LibraryAvailability,
 ): PageSql => {
+  const friendId = friendLibraryIdOf(sourceFilter);
+  if (friendId) {
+    const availableSql =
+      availableOnly === true || availableOnly === LIBRARY_VIEW
+        ? " AND page_media.available = 1"
+        : "";
+    if (kind === "artists") {
+      return {
+        sql: `artist.id IN (
+          SELECT DISTINCT page_album.artist_id
+          FROM library_media_files AS page_media INDEXED BY idx_library_media_files_friend_available_created
+          JOIN library_albums AS page_album ON page_album.id = page_media.album_id
+          WHERE page_media.source = 'friend'
+            AND page_media.friend_library_id = ?${availableSql}
+            AND page_media.album_id IS NOT NULL
+        )`,
+        parameters: [friendId],
+      };
+    }
+    if (kind === "albums") {
+      return {
+        sql: `album.id IN (
+          SELECT DISTINCT page_media.album_id
+          FROM library_media_files AS page_media INDEXED BY idx_library_media_files_friend_available_created
+          WHERE page_media.source = 'friend'
+            AND page_media.friend_library_id = ?${availableSql}
+            AND page_media.album_id IS NOT NULL
+        )`,
+        parameters: [friendId],
+      };
+    }
+    if (kind === "songs") {
+      return {
+        sql: `EXISTS (
+          SELECT 1
+          FROM library_media_files AS page_media INDEXED BY idx_library_media_files_friend_track_available
+          WHERE page_media.source = 'friend'
+            AND page_media.friend_library_id = ?
+            AND page_media.track_id = track.id${availableSql}
+            AND ${albumMediaCondition("page_media", "album_track")}
+        )`,
+        parameters: [friendId],
+      };
+    }
+    return {
+      sql: `track.id IN (
+        SELECT DISTINCT page_media.track_id
+        FROM library_media_files AS page_media INDEXED BY idx_library_media_files_friend_available_created
+        WHERE page_media.source = 'friend'
+          AND page_media.friend_library_id = ?${availableSql}
+      )`,
+      parameters: [friendId],
+    };
+  }
   if (availableOnly === LIBRARY_VIEW) {
     if (kind === "tracks" || kind === "songs") return pageMediaExists(kind, sourceFilter, true);
     const album = visibleAlbum(sourceFilter);
