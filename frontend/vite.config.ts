@@ -85,7 +85,13 @@ export default defineConfig(({ mode }) => {
       VitePWA({
         disable: hosted,
         registerType: "autoUpdate",
-        includeAssets: ["arralogo*.svg", "icons/*.png", "spotify-oauth-callback.js"],
+        includeAssets: [
+          "arralogo*.svg",
+          "favicon.ico",
+          "favicon.svg",
+          "icons/*.png",
+          "spotify-oauth-callback.js",
+        ],
         workbox: {
           navigateFallback: null,
           directoryIndex: null,

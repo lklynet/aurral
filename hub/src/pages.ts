@@ -48,12 +48,15 @@ const layout = (title: string, body: Page) =>
         <meta name="viewport" content="width=device-width, initial-scale=1" />
         <meta name="robots" content="noindex, nofollow" />
         <title>${title} · Aurral</title>
+        <link rel="icon" href="/favicon.ico" sizes="any" />
         <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
+        <link rel="icon" type="image/png" sizes="192x192" href="/icon-192.png" />
+        <link rel="apple-touch-icon" sizes="180x180" href="/apple-touch-icon.png" />
         <link rel="stylesheet" href="/account/style.css" />
       </head>
       <body>
         <div class="top">
-          <a href="/"><img src="/favicon.svg" width="27" height="20" alt="" />Aurral</a>
+          <a href="/"><img src="/logo.svg" width="27" height="20" alt="" />Aurral</a>
         </div>
         <main>${body}</main>
       </body>
