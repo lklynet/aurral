@@ -1803,6 +1803,26 @@ export async function updateManagedSlskd() {
       return getManagedSlskdStatus();
     }
 
+    const launchedProc = running;
+    const isStillRunning = () =>
+      launchedProc !== null &&
+      running === launchedProc &&
+      launchedProc.child.exitCode === null &&
+      launchedProc.child.signalCode === null;
+
+    const settleDeadline = Date.now() + LOGIN_SETTLE_MS;
+    while (!stopping && isStillRunning() && Date.now() < settleDeadline) {
+      const probe = await probeLive(launched.url, apiKey);
+      if (probe?.connected && probe.loggedIn) break;
+      await waitOrAbort(400, shutdownController.signal);
+    }
+
+    if (!stopping && !isStillRunning()) {
+      clearRestartTimer();
+      await rollbackUpdate();
+      throw new ManagedSlskdError(500, "Updated slskd exited right after starting.");
+    }
+
     try {
       await fsPromises.rm(pendingMarker, { force: true });
     } catch (error) {
@@ -1811,13 +1831,6 @@ export async function updateManagedSlskd() {
       throw error;
     }
     await cleanupOldBinVersions(latest.version);
-
-    const settleDeadline = Date.now() + LOGIN_SETTLE_MS;
-    while (!stopping && Date.now() < settleDeadline) {
-      const probe = await probeLive(launched.url, apiKey);
-      if (probe?.connected && probe.loggedIn) break;
-      await waitOrAbort(400, shutdownController.signal);
-    }
 
     logger.info("slskd", `Updated managed slskd to ${latest.version}`, {
       from: currentVersion,
