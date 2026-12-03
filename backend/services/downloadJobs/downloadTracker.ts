@@ -77,6 +77,27 @@ export type DownloadCause = {
   kind: JobCause["kind"] | "upgrade" | "flow";
   playlistId: string | null;
 };
+const linkPlaylistTracksToMediaByPathStmt = db.prepare<[string, string, string, string]>(`
+  UPDATE playlist_tracks
+  SET library_track_id = (
+        SELECT track_id FROM library_media_files
+        WHERE path = ? AND available = 1
+        ORDER BY (source != 'flow') DESC, (source = 'aurral') DESC, id
+        LIMIT 1
+      ),
+      library_album_id = coalesce(
+        (
+          SELECT album_id FROM library_media_files
+          WHERE path = ? AND available = 1
+          ORDER BY (source != 'flow') DESC, (source = 'aurral') DESC, id
+          LIMIT 1
+        ),
+        library_album_id
+      )
+  WHERE canonical_job_id = ?
+    AND EXISTS (SELECT 1 FROM library_media_files WHERE path = ? AND available = 1)
+`);
+
 type PendingOptions = { asRetryCycle?: boolean; cause?: JobCause };
 type QualityUpdate = {
   tier?: string | null;
@@ -2038,6 +2059,7 @@ export class DownloadTracker {
   ) {
     const job = this.getJob(id);
     if (!job || this._isCancelledAlbumJob(job)) return false;
+    const previousStatus = job.status;
     this.clearSlskdPipelineState(id, { clearDownloadMetadata: false });
     job.status = "done";
     job.retryCycle = false;
@@ -2055,6 +2077,9 @@ export class DownloadTracker {
       job.albumName = null;
     }
     this._update(job);
+    if (previousStatus === "downloading" || previousStatus === "blocked") {
+      linkPlaylistTracksToMediaByPathStmt.run(job.finalPath, job.finalPath, job.id, job.finalPath);
+    }
     return true;
   }
 

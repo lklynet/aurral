@@ -1,8 +1,17 @@
 import type Database from "better-sqlite3";
-import { createHash } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import path from "node:path";
 import { createAurral3Schema } from "./aurral-3-schema.ts";
 import { NOTIFICATION_EVENTS } from "../../lib/notificationEvents.ts";
+import {
+  DEFAULT_FLOW_SIZE,
+  normalizeFlowMix,
+  normalizeScheduleDays,
+  normalizeScheduleTime,
+  normalizeTextList,
+  normalizeYearRange,
+  type FlowSource,
+} from "../../lib/flows.ts";
 import { isRecord } from "../../lib/isRecord.ts";
 import {
   artistMbidsFromTag,
@@ -11,6 +20,10 @@ import {
   VARIOUS_ARTISTS_MBID,
 } from "../../lib/artistCredit.ts";
 import { yearFirstReleaseDate } from "../../lib/releaseDate.ts";
+import {
+  dedupePlaylistTracks,
+  type PlaylistTrackInput,
+} from "../services/playlists/playlistTracks.ts";
 import type { LibraryAlbumsRow, LibraryTracksRow, SettingsRow, UsersRow } from "../db/rows.ts";
 
 type Migration = (db: Database.Database) => void;
@@ -905,6 +918,302 @@ const indexFriendLibraryMedia: Migration = (db) => {
   `);
 };
 
+const storePlaylistsInTables: Migration = (db) => {
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS flows (
+      id TEXT PRIMARY KEY,
+      name TEXT NOT NULL,
+      owner_user_id INTEGER,
+      enabled INTEGER NOT NULL DEFAULT 0,
+      auto_download INTEGER NOT NULL DEFAULT 1,
+      record_history INTEGER NOT NULL DEFAULT 1,
+      show_in_library INTEGER NOT NULL DEFAULT 0,
+      schedule_days_json TEXT NOT NULL DEFAULT '[]',
+      schedule_time TEXT NOT NULL DEFAULT '04:00',
+      deep_dive INTEGER NOT NULL DEFAULT 0,
+      recent_listening INTEGER NOT NULL DEFAULT 0,
+      year_from INTEGER,
+      year_to INTEGER,
+      next_run_at INTEGER,
+      last_run_at INTEGER,
+      size INTEGER NOT NULL DEFAULT 25,
+      mix_json TEXT NOT NULL,
+      tags_json TEXT NOT NULL DEFAULT '[]',
+      exclude_tags_json TEXT NOT NULL DEFAULT '[]',
+      related_artists_json TEXT NOT NULL DEFAULT '[]',
+      discover_preset_id TEXT,
+      description TEXT,
+      lidarr_feed_token TEXT,
+      created_at INTEGER NOT NULL,
+      position INTEGER NOT NULL DEFAULT 0
+    );
+    CREATE INDEX IF NOT EXISTS idx_flows_owner ON flows (owner_user_id);
+    CREATE INDEX IF NOT EXISTS idx_flows_due ON flows (enabled, next_run_at) WHERE enabled = 1 AND next_run_at IS NOT NULL;
+
+    CREATE TABLE IF NOT EXISTS playlists (
+      id TEXT PRIMARY KEY,
+      name TEXT NOT NULL,
+      owner_user_id INTEGER,
+      source_name TEXT,
+      source_flow_id TEXT,
+      discover_preset_id TEXT,
+      description TEXT,
+      import_source_json TEXT,
+      record_history INTEGER NOT NULL DEFAULT 1,
+      show_track_availability INTEGER NOT NULL DEFAULT 0,
+      imported_at INTEGER NOT NULL,
+      created_at INTEGER NOT NULL,
+      updated_at INTEGER NOT NULL,
+      position INTEGER NOT NULL DEFAULT 0
+    );
+    CREATE INDEX IF NOT EXISTS idx_playlists_owner ON playlists (owner_user_id);
+
+    CREATE TABLE IF NOT EXISTS playlist_members (
+      playlist_id TEXT NOT NULL REFERENCES playlists(id) ON DELETE CASCADE,
+      user_id INTEGER NOT NULL,
+      PRIMARY KEY (playlist_id, user_id)
+    );
+    CREATE INDEX IF NOT EXISTS idx_playlist_members_user ON playlist_members (user_id);
+
+    CREATE TABLE IF NOT EXISTS playlist_tracks (
+      membership_id TEXT NOT NULL,
+      playlist_id TEXT NOT NULL REFERENCES playlists(id) ON DELETE CASCADE,
+      position INTEGER NOT NULL,
+      library_track_id INTEGER REFERENCES library_tracks(id) ON DELETE SET NULL,
+      library_album_id INTEGER REFERENCES library_albums(id) ON DELETE SET NULL,
+      canonical_job_id TEXT,
+      artist_name TEXT NOT NULL,
+      track_name TEXT NOT NULL,
+      album_name TEXT,
+      artist_mbid TEXT,
+      album_mbid TEXT,
+      track_mbid TEXT,
+      release_mbid TEXT,
+      release_year TEXT,
+      duration_ms INTEGER,
+      track_number INTEGER,
+      disc_number INTEGER,
+      artist_aliases_json TEXT NOT NULL DEFAULT '[]',
+      reason TEXT,
+      added_by_user_id INTEGER,
+      PRIMARY KEY (playlist_id, membership_id)
+    );
+    CREATE INDEX IF NOT EXISTS idx_playlist_tracks_playlist_position
+      ON playlist_tracks (playlist_id, position);
+    CREATE INDEX IF NOT EXISTS idx_playlist_tracks_canonical_job
+      ON playlist_tracks (canonical_job_id) WHERE canonical_job_id IS NOT NULL;
+    CREATE INDEX IF NOT EXISTS idx_playlist_tracks_library_track
+      ON playlist_tracks (library_track_id) WHERE library_track_id IS NOT NULL;
+
+    CREATE TABLE IF NOT EXISTS playlists_revision (
+      id INTEGER PRIMARY KEY CHECK (id = 1),
+      revision INTEGER NOT NULL DEFAULT 0
+    );
+    INSERT OR IGNORE INTO playlists_revision (id, revision) VALUES (1, 0);
+  `);
+
+  const readSetting = db.prepare<[string], Pick<SettingsRow, "value">>(
+    "SELECT value FROM settings WHERE key = ?",
+  );
+  const parseArray = (key: string): Record<string, unknown>[] => {
+    const raw = readSetting.get(key)?.value;
+    if (!raw) return [];
+    try {
+      const parsed: unknown = JSON.parse(raw);
+      return Array.isArray(parsed) ? parsed.filter(isRecord) : [];
+    } catch {
+      return [];
+    }
+  };
+  const positiveInt = (value: unknown) => {
+    if (value == null) return null;
+    const n = Number(value);
+    return Number.isSafeInteger(n) && n > 0 ? n : null;
+  };
+  const finiteInt = (value: unknown) =>
+    value != null && Number.isFinite(Number(value)) ? Math.trunc(Number(value)) : null;
+
+  const insertFlow = db.prepare(`
+    INSERT OR REPLACE INTO flows (
+      id, name, owner_user_id, enabled, auto_download, record_history, show_in_library,
+      schedule_days_json, schedule_time, deep_dive, recent_listening, year_from, year_to,
+      next_run_at, last_run_at, size, mix_json, tags_json, exclude_tags_json,
+      related_artists_json, discover_preset_id, description, lidarr_feed_token,
+      created_at, position
+    ) VALUES (
+      ?, ?, ?, ?, ?, ?, ?,
+      ?, ?, ?, ?, ?, ?,
+      ?, ?, ?, ?, ?, ?,
+      ?, ?, ?, ?,
+      ?, ?
+    )
+  `);
+  const storedFlows = parseArray("flows");
+  storedFlows.forEach((flow, position) => {
+    const id = String(flow.id || "").trim() || randomUUID();
+    const name = String(flow.name || "").trim() || "Flow";
+    const rawSize = Number(flow.size);
+    const size = Number.isFinite(rawSize) ? Math.max(Math.round(rawSize), 1) : DEFAULT_FLOW_SIZE;
+    const mix = normalizeFlowMix(
+      isRecord(flow.mix) ? (flow.mix as Partial<Record<FlowSource, unknown>>) : null,
+    );
+    const { yearFrom, yearTo } = normalizeYearRange(flow.yearFrom, flow.yearTo);
+    const createdAt = finiteInt(flow.createdAt) ?? Date.now();
+    insertFlow.run(
+      id,
+      name,
+      positiveInt(flow.ownerUserId),
+      flow.enabled === true ? 1 : 0,
+      flow.autoDownload !== false ? 1 : 0,
+      flow.recordHistory !== false ? 1 : 0,
+      flow.showInLibrary === true ? 1 : 0,
+      JSON.stringify(normalizeScheduleDays(flow.scheduleDays)),
+      normalizeScheduleTime(flow.scheduleTime),
+      flow.deepDive === true ? 1 : 0,
+      flow.recentListening === true ? 1 : 0,
+      yearFrom,
+      yearTo,
+      finiteInt(flow.nextRunAt),
+      finiteInt(flow.lastRunAt),
+      size,
+      JSON.stringify(mix),
+      JSON.stringify(normalizeTextList(flow.tags)),
+      JSON.stringify(normalizeTextList(flow.excludeTags)),
+      JSON.stringify(normalizeTextList(flow.relatedArtists)),
+      String(flow.discoverPresetId || "").trim() || null,
+      String(flow.description || "").trim() || null,
+      String(flow.lidarrFeedToken || "").trim() || null,
+      createdAt,
+      position,
+    );
+  });
+
+  const insertPlaylist = db.prepare(`
+    INSERT OR REPLACE INTO playlists (
+      id, name, owner_user_id, source_name, source_flow_id, discover_preset_id,
+      description, import_source_json, record_history, show_track_availability,
+      imported_at, created_at, updated_at, position
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+  `);
+  const insertMember = db.prepare(
+    "INSERT OR IGNORE INTO playlist_members (playlist_id, user_id) VALUES (?, ?)",
+  );
+  const insertTrack = db.prepare(`
+    INSERT OR REPLACE INTO playlist_tracks (
+      membership_id, playlist_id, position, library_track_id, library_album_id,
+      canonical_job_id, artist_name, track_name, album_name, artist_mbid, album_mbid,
+      track_mbid, release_mbid, release_year, duration_ms, track_number, disc_number,
+      artist_aliases_json, reason, added_by_user_id
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+  `);
+  const libraryMediaByJob = db.prepare<[string], { track_id: number; album_id: number | null }>(`
+    SELECT media.track_id, media.album_id
+    FROM download_jobs AS job
+    JOIN library_media_files AS media ON media.path = job.final_path AND media.available = 1
+    WHERE job.id = ? AND job.final_path IS NOT NULL
+    ORDER BY (media.source != 'flow') DESC, (media.source = 'aurral') DESC, media.id
+    LIMIT 1
+  `);
+  const hasTrackStmt = db.prepare<[number], { 1: number }>(
+    "SELECT 1 FROM library_tracks WHERE id = ?",
+  );
+  const hasAlbumStmt = db.prepare<[number], { 1: number }>(
+    "SELECT 1 FROM library_albums WHERE id = ?",
+  );
+
+  const storedPlaylists = parseArray("staticPlaylists");
+  const usedMembershipIds = new Set<string>();
+  storedPlaylists.forEach((playlist, position) => {
+    const id = String(playlist.id || "").trim() || randomUUID();
+    const name = String(playlist.name || "").trim() || "Playlist";
+    const ownerUserId = positiveInt(playlist.ownerUserId);
+    const createdAt = finiteInt(playlist.createdAt) ?? Date.now();
+    const importedAt = finiteInt(playlist.importedAt) ?? Date.now();
+    const updatedAt = finiteInt(playlist.updatedAt) ?? createdAt;
+    const importSourceJson =
+      playlist.importSource && isRecord(playlist.importSource)
+        ? JSON.stringify(playlist.importSource)
+        : null;
+    insertPlaylist.run(
+      id,
+      name,
+      ownerUserId,
+      String(playlist.sourceName || "").trim() || null,
+      String(playlist.sourceFlowId || "").trim() || null,
+      String(playlist.discoverPresetId || "").trim() || null,
+      String(playlist.description || "").trim() || null,
+      importSourceJson,
+      playlist.recordHistory !== false ? 1 : 0,
+      playlist.showTrackAvailability === true ? 1 : 0,
+      importedAt,
+      createdAt,
+      updatedAt,
+      position,
+    );
+    if (Array.isArray(playlist.memberUserIds)) {
+      for (const rawMemberId of playlist.memberUserIds) {
+        const memberId = positiveInt(rawMemberId);
+        if (memberId != null && memberId !== ownerUserId) {
+          insertMember.run(id, memberId);
+        }
+      }
+    }
+    const rawTracks = Array.isArray(playlist.tracks)
+      ? (playlist.tracks as PlaylistTrackInput[])
+      : [];
+    const tracks = dedupePlaylistTracks(rawTracks);
+    tracks.forEach((track, trackPosition) => {
+      const membershipId =
+        track.membershipId && !usedMembershipIds.has(track.membershipId)
+          ? track.membershipId
+          : randomUUID();
+      usedMembershipIds.add(membershipId);
+      let libraryTrackId =
+        track.libraryTrackId && hasTrackStmt.get(track.libraryTrackId)
+          ? track.libraryTrackId
+          : null;
+      let libraryAlbumId =
+        track.libraryAlbumId && hasAlbumStmt.get(track.libraryAlbumId)
+          ? track.libraryAlbumId
+          : null;
+      if (libraryTrackId == null && track.canonicalJobId) {
+        const linked = libraryMediaByJob.get(track.canonicalJobId);
+        if (linked) {
+          libraryTrackId = linked.track_id;
+          libraryAlbumId = linked.album_id;
+        }
+      }
+      insertTrack.run(
+        membershipId,
+        id,
+        trackPosition,
+        libraryTrackId,
+        libraryAlbumId,
+        track.canonicalJobId ?? null,
+        track.artistName,
+        track.trackName,
+        track.albumName,
+        track.artistMbid,
+        track.albumMbid,
+        track.trackMbid,
+        track.releaseMbid ?? null,
+        track.releaseYear,
+        track.durationMs,
+        track.trackNumber ?? null,
+        track.discNumber ?? null,
+        JSON.stringify(track.artistAliases),
+        track.reason,
+        track.addedByUserId ?? null,
+      );
+    });
+  });
+
+  if (storedFlows.length > 0 || storedPlaylists.length > 0) {
+    db.exec("UPDATE playlists_revision SET revision = revision + 1 WHERE id = 1");
+  }
+  db.exec("DELETE FROM settings WHERE key IN ('flows', 'staticPlaylists')");
+};
+
 export const migrations: Migration[] = [
   createAurral3Schema,
   indexFinishedDownloadNames,
@@ -958,6 +1267,7 @@ export const migrations: Migration[] = [
   indexMediaCreatedAt,
   indexLibraryJobNames,
   indexFriendLibraryMedia,
+  storePlaylistsInTables,
 ];
 
 export function migrate(db: Database.Database, steps: readonly Migration[] = migrations) {

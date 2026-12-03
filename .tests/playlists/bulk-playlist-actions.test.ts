@@ -189,7 +189,7 @@ test("failed destination persistence keeps source membership and owner", async (
     target: { playlistId: target.id },
   });
   db.exec(
-    "CREATE TRIGGER reject_membership BEFORE INSERT ON settings WHEN NEW.key = 'staticPlaylists' BEGIN SELECT RAISE(ABORT, 'fixture persistence failure'); END",
+    "CREATE TRIGGER reject_membership BEFORE UPDATE ON playlists_revision BEGIN SELECT RAISE(ABORT, 'fixture persistence failure'); END",
   );
   try {
     await assert.rejects(
@@ -291,7 +291,7 @@ test("failed source commit leaves completed source media intact", async (t) => {
     selections: f.selections,
   });
   db.exec(
-    "CREATE TRIGGER reject_source_commit BEFORE INSERT ON settings WHEN NEW.key = 'staticPlaylists' BEGIN SELECT RAISE(ABORT, 'fixture source failure'); END",
+    "CREATE TRIGGER reject_source_commit BEFORE UPDATE ON playlists_revision BEGIN SELECT RAISE(ABORT, 'fixture source failure'); END",
   );
   try {
     await assert.rejects(
@@ -454,7 +454,7 @@ test("a failed source commit after provider cleanup leaves a recoverable active 
     selections: f.selections,
   });
   db.exec(
-    "CREATE TRIGGER reject_pending_commit BEFORE INSERT ON settings WHEN NEW.key = 'staticPlaylists' BEGIN SELECT RAISE(ABORT, 'fixture pending failure'); END",
+    "CREATE TRIGGER reject_pending_commit BEFORE UPDATE ON playlists_revision BEGIN SELECT RAISE(ABORT, 'fixture pending failure'); END",
   );
   try {
     await assert.rejects(

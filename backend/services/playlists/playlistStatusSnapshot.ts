@@ -1,6 +1,5 @@
 import { getPlaylistArtworkRevisions } from "../playlistArtworkState.ts";
 import { staticPlaylistJobs } from "./playlistJobs.ts";
-import { createHash } from "node:crypto";
 import { downloadTracker } from "../downloadJobs/downloadTracker.ts";
 import type { DownloadJob } from "../downloadJobs/downloadTracker.ts";
 import { downloadWorker } from "../downloadJobs/downloadWorker.ts";
@@ -18,13 +17,9 @@ import { playlistOperationQueue } from "./playlistOperationQueue.ts";
 import { getPlaylistOperationWorkerStatus } from "./playlistOperationWorker.ts";
 import { getDownloadClient } from "../download/downloadClientSettings.ts";
 import { userOps } from "../../db/helpers/index.ts";
-import { db, getDatabaseRevision } from "../../config/db-sqlite.ts";
+import { getDatabaseRevision } from "../../config/db-sqlite.ts";
 import type { RequestUser } from "../../middleware/requestUser.ts";
-import type { SettingsRow } from "../../db/rows.ts";
 
-const playlistSettingsStmt = db.prepare<[], Pick<SettingsRow, "value"> & { key: string }>(
-  "SELECT key, value FROM settings WHERE key IN ('flows', 'staticPlaylists') ORDER BY key",
-);
 type MembershipSummary = {
   trackIdentities: Set<string>;
   coreIdentities: Set<string>;
@@ -32,7 +27,7 @@ type MembershipSummary = {
 };
 const membershipCache = new Map<string, MembershipSummary>();
 const MEMBERSHIP_CACHE_LIMIT = 128;
-let cachedSettings: string | null = null;
+let cachedPlaylistRevision: number | null = null;
 let cachedJobRevision: ReturnType<typeof downloadTracker.getRevision> | null = null;
 let cachedDatabaseRevision: string | null = null;
 let cacheCleanupTimer: ReturnType<typeof setTimeout> | null = null;
@@ -41,31 +36,23 @@ export function clearPlaylistStatusCache() {
   if (cacheCleanupTimer) clearTimeout(cacheCleanupTimer);
   cacheCleanupTimer = null;
   membershipCache.clear();
-  cachedSettings = null;
+  cachedPlaylistRevision = null;
   cachedJobRevision = null;
   cachedDatabaseRevision = null;
-}
-
-function readPlaylistSettingsVersion() {
-  const hash = createHash("sha256");
-  for (const { key, value } of playlistSettingsStmt.all()) {
-    hash.update(`${key.length}:${key}:${value.length}:`).update(value);
-  }
-  return hash.digest("hex");
 }
 
 function refreshMembershipCache() {
   const databaseRevision = getDatabaseRevision();
   if (databaseRevision === cachedDatabaseRevision) return;
-  const settings = readPlaylistSettingsVersion();
+  const playlistRevision = flowPlaylistConfig.getRevision();
   const revision = downloadTracker.getRevision();
-  if (settings !== cachedSettings) {
+  if (playlistRevision !== cachedPlaylistRevision) {
     invalidateFlowPlaylistConfigCache();
   }
-  if (settings !== cachedSettings || revision !== cachedJobRevision) {
+  if (playlistRevision !== cachedPlaylistRevision || revision !== cachedJobRevision) {
     membershipCache.clear();
   }
-  cachedSettings = settings;
+  cachedPlaylistRevision = playlistRevision;
   cachedJobRevision = revision;
   cachedDatabaseRevision = databaseRevision;
 }

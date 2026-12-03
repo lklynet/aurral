@@ -6,14 +6,12 @@ import { setupIsolatedBackend, cleanupIsolatedState } from "../helpers/backendTe
 
 const [
   state,
-  { db },
   { dbOps },
   { flowPlaylistConfig },
   { downloadTracker },
   { getPlaylistStatusSnapshot, getPlaylistsContainingTrack },
 ] = await setupIsolatedBackend(
   "status-snapshot-process",
-  () => import("../../backend/config/db-sqlite.ts"),
   () => import("../../backend/db/helpers/index.ts"),
   () => import("../../backend/services/playlists/flowPlaylistConfig.ts"),
   () => import("../../backend/services/downloadJobs/downloadTracker.ts"),
@@ -72,21 +70,18 @@ test("production snapshots refresh persisted membership and access changes witho
     assert.deepEqual(containing("Changed track"), [{ id: playlist.id, jobId }]);
     assert.equal(updated.staticPlaylistStats[playlist.id]?.failed, 1);
 
-    const stored = JSON.parse(
-      requireFixture(
-        db
-          .prepare<unknown[], { value: import("../../backend/db/rows.ts").SettingsRow["value"] }>(
-            "SELECT value FROM settings WHERE key = 'staticPlaylists'",
-          )
-          .get(),
-      ).value,
-    );
-    stored[0].name = "Renamed elsewhere";
-    stored[0].tracks = [{ artistName: "Manual artist", trackName: "Manual track" }];
-    writeFromAnotherProcess("UPDATE settings SET value = ? WHERE key = ?", [
-      JSON.stringify(stored),
-      "staticPlaylists",
+    writeFromAnotherProcess("UPDATE playlists SET name = ? WHERE id = ?", [
+      "Renamed elsewhere",
+      playlist.id,
     ]);
+    writeFromAnotherProcess(
+      "UPDATE playlist_tracks SET artist_name = ?, track_name = ?, canonical_job_id = NULL WHERE playlist_id = ?",
+      ["Manual artist", "Manual track", playlist.id],
+    );
+    writeFromAnotherProcess(
+      "UPDATE playlists_revision SET revision = revision + 1 WHERE id = 1",
+      [],
+    );
     const renamed = requireFixture(read().staticPlaylists[0]);
     assert.equal(renamed.name, "Renamed elsewhere");
     assert.deepEqual(containing("Manual track", "Manual artist"), [
@@ -99,17 +94,18 @@ test("production snapshots refresh persisted membership and access changes witho
       { id: playlist.id, jobId: null },
     ]);
 
-    stored[0].ownerUserId = 2;
-    writeFromAnotherProcess("UPDATE settings SET value = ? WHERE key = ?", [
-      JSON.stringify(stored),
-      "staticPlaylists",
-    ]);
+    writeFromAnotherProcess("UPDATE playlists SET owner_user_id = 2 WHERE id = ?", [playlist.id]);
+    writeFromAnotherProcess(
+      "UPDATE playlists_revision SET revision = revision + 1 WHERE id = 1",
+      [],
+    );
     assert.deepEqual([...read().staticPlaylists], []);
 
-    writeFromAnotherProcess("UPDATE settings SET value = ? WHERE key = ?", [
-      "[]",
-      "staticPlaylists",
-    ]);
+    writeFromAnotherProcess("DELETE FROM playlists", []);
+    writeFromAnotherProcess(
+      "UPDATE playlists_revision SET revision = revision + 1 WHERE id = 1",
+      [],
+    );
     assert.deepEqual([...getPlaylistStatusSnapshot().staticPlaylists], []);
   } finally {
     process.env.NODE_ENV = previousMode;
