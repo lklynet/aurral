@@ -85,12 +85,11 @@ function PreviewDownloadButton({
   tooltipPlacement?: "top";
 }) {
   const { savingKeys, addTrackToLibrary } = useAddTrackToLibrary();
-  const { isAlbumDownloading, isTrackDownloading } = useActiveDownloads();
+  const { isTrackDownloading } = useActiveDownloads();
   if (!payload.artistName || !payload.trackName) return null;
   const key = payload.id;
   const sending = savingKeys.has(key);
-  const busy =
-    sending || isTrackDownloading(payload) || isAlbumDownloading(payload.albumMbid || null);
+  const busy = sending || isTrackDownloading(payload);
   const label = busy
     ? trackDownloadActionLabel(sending ? "submitting" : "downloading")
     : "Download full track";
