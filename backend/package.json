@@ -22,7 +22,7 @@
     "bcrypt": "^6.0.0",
     "better-sqlite3": "^13.2.0",
     "content-disposition": "^2.0.1",
-    "fast-xml-parser": "^5.12.0",
+    "fast-xml-parser": "^5.12.1",
     "fastest-levenshtein": "^1.0.16",
     "hono": "^4.13.23",
     "html-entities": "^2.6.0",
