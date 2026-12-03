@@ -439,6 +439,8 @@ export function createAurral3Schema(db: Database.Database) {
     mbid TEXT,
     title TEXT NOT NULL,
     artist_name TEXT,
+    artist_mbid TEXT,
+    artist_mbids_json TEXT,
     metadata_json TEXT,
     created_at INTEGER NOT NULL,
     updated_at INTEGER NOT NULL,

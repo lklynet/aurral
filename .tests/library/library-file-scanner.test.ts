@@ -136,3 +136,28 @@ test("a release date tagged day or month first is stored year first", () => {
     "2022",
   );
 });
+
+test("buildMetadataRecord preserves ordered track artist MBIDs and drops Various Artists", async () => {
+  const { artistMbidsFromTag } = await import("../../lib/artistCredit.ts");
+  const firstId = "860b2707-1111-4111-8111-111111111111";
+  const secondId = "cacbe57b-2222-4222-8222-222222222222";
+  const ids = (mbArtistId: string[]) =>
+    buildMetadataRecord(
+      {
+        common: {
+          albumArtist: "Various Artists",
+          mbAlbumArtistId: [VARIOUS_ARTISTS_MBID],
+          artist: "Justice feat. Michael McDonald",
+          mbArtistId,
+        },
+      },
+      "/music/Various Artists/Comp/01 Song.flac",
+      "/music",
+    ).trackArtistMbids;
+
+  assert.deepEqual(ids([firstId.toUpperCase(), secondId, firstId]), [firstId, secondId]);
+  assert.deepEqual(ids([VARIOUS_ARTISTS_MBID, firstId]), [firstId]);
+  assert.deepEqual(artistMbidsFromTag(`${firstId.toUpperCase()};${secondId}`), [firstId, secondId]);
+  assert.deepEqual(artistMbidsFromTag(`${firstId}\0\uFEFF${secondId}`), [firstId, secondId]);
+  assert.deepEqual(artistMbidsFromTag(`${firstId}/${secondId}`), [firstId, secondId]);
+});

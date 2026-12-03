@@ -4,6 +4,7 @@
 // trackMatching engine, so this module only owns how Aurral asks Deezer for
 // candidates.
 
+import { isVariousArtistsCredit } from "../../../lib/artistCredit.ts";
 import { normalizeReleaseText } from "../providers/metadataRanking.ts";
 import { titleMatchText } from "../trackMatching/nativeMatcher.ts";
 import { stripReleaseTypeSuffix, trackSearchArtist } from "./trackSearchQueries.ts";
@@ -68,6 +69,13 @@ export function buildDeemixSearchQueries(context: DeemixTrackContext) {
     // Deezer's advanced search syntax keeps the first pass tight.
     queries.push(`artist:"${quote(artistName)}" track:"${quote(trackName)}"`);
     queries.push(`${artistName} ${trackName}`);
+    for (const rawAlias of context?.artistAliases ?? []) {
+      const alias = String(rawAlias || "").trim();
+      if (!alias || isVariousArtistsCredit(alias)) continue;
+      if (alias.toLowerCase() === artistName.toLowerCase()) continue;
+      queries.push(`artist:"${quote(alias)}" track:"${quote(trackName)}"`);
+    }
+    queries.push(`track:"${quote(trackName)}"`);
   } else {
     queries.push(trackName);
   }

@@ -463,3 +463,142 @@ test("ListenBrainz release MBIDs stay distinct from release-group MBIDs and reso
   assert.equal(ownedAlbum?.mbid, groupMbid);
   assert.equal(unownedAlbum?.mbid, null);
 });
+
+test("Wrapped and topPlays credit Various Artists plays to track performers while keeping one compilation album", async () => {
+  const store = await import("../../backend/services/libraryMediaStore.ts");
+  const { topPlaysOf } = await import("../../backend/services/wrapped/topPlays.ts");
+  const vaMbid = "89ad4ac3-39f7-470e-963a-56509c546377";
+  const blueSwedeMbid = "f98a61b4-0000-4000-8000-000000000001";
+  const redboneMbid = "f98a61b4-0000-4000-8000-000000000002";
+  const albumMbid = "dddddddd-dddd-4ddd-8ddd-dddddddddddd";
+  const recordingMbid1 = "cccccccc-cccc-4ccc-8ccc-ccccccccccc1";
+  const recordingMbid2 = "cccccccc-cccc-4ccc-8ccc-ccccccccccc2";
+  const va = store.upsertLibraryArtist({
+    identityKey: `mbid:${vaMbid}`,
+    mbid: vaMbid,
+    name: "Various Artists",
+  });
+  const album = store.upsertLibraryAlbum({
+    identityKey: `release-group:${albumMbid}`,
+    releaseGroupMbid: albumMbid,
+    artistId: va.id,
+    title: "Awesome Mix",
+    albumArtist: "Various Artists",
+  });
+  const track1 = store.upsertLibraryTrack({
+    identityKey: `recording:${recordingMbid1}`,
+    mbid: recordingMbid1,
+    title: "Hooked on a Feeling",
+    artistName: "Blue Swede",
+    artistMbid: blueSwedeMbid,
+  });
+  const track2 = store.upsertLibraryTrack({
+    identityKey: `recording:${recordingMbid2}`,
+    mbid: recordingMbid2,
+    title: "Come and Get Your Love",
+    artistName: "Redbone",
+    artistMbid: redboneMbid,
+  });
+  for (const [index, track] of [track1, track2].entries()) {
+    store.linkLibraryAlbumTrack({ albumId: album.id, trackId: track.id, trackNumber: index + 1 });
+    store.upsertLibraryMediaFile({
+      trackId: track.id,
+      albumId: album.id,
+      source: "aurral",
+      path: `/library/Various Artists/Awesome Mix/0${index + 1}.flac`,
+      available: true,
+    });
+  }
+
+  db.prepare(
+    `INSERT INTO play_events
+      (user_id, track_id, title, artist, album, artist_mbid, album_mbid, track_mbid, played_at, source, created_at)
+     VALUES (?, 't1', 'Hooked on a Feeling', 'Various Artists', 'Awesome Mix', ?, ?, ?, ?, 'aurral', ?),
+            (?, 't2', 'Come and Get Your Love', 'Various Artists', 'Awesome Mix', ?, ?, ?, ?, 'aurral', ?)`,
+  ).run(
+    one.id,
+    vaMbid,
+    albumMbid,
+    recordingMbid1,
+    period.start + 1000,
+    period.start + 1000,
+    one.id,
+    vaMbid,
+    albumMbid,
+    recordingMbid2,
+    period.start + 2000,
+    period.start + 2000,
+  );
+
+  const summary = await history.buildWrappedSummary(one.id, period);
+  assert.deepEqual(
+    summary.topArtists.map((artist) => [artist.name, artist.mbid]),
+    [
+      ["Blue Swede", blueSwedeMbid],
+      ["Redbone", redboneMbid],
+    ],
+  );
+  assert.equal(summary.uniqueAlbums, 1);
+  assert.equal(summary.topAlbums[0]?.name, "Awesome Mix");
+  assert.equal(summary.topAlbums[0]?.artist, "Various Artists");
+  assert.equal(summary.topAlbums[0]?.songs, 2);
+
+  const stats = topPlaysOf(one.id, period.start + 5000);
+  assert.deepEqual(
+    stats.artists.map((artist) => [artist.name, artist.mbid]),
+    [
+      ["Blue Swede", blueSwedeMbid],
+      ["Redbone", redboneMbid],
+    ],
+  );
+  assert.equal(stats.albums.length, 1);
+  assert.equal(stats.albums[0]?.title, "Awesome Mix");
+  assert.equal(stats.albums[0]?.artist, "Various Artists");
+
+  db.prepare("DELETE FROM play_events WHERE user_id = ?").run(one.id);
+  db.prepare(
+    `INSERT INTO play_events
+      (user_id, track_id, title, artist, album, artist_mbid, track_mbid, played_at, source, created_at)
+     VALUES (?, 't1', 'Hooked on a Feeling', 'Blue Swede', 'Awesome Mix', ?, ?, ?, 'aurral', ?),
+            (?, 't2', 'Come and Get Your Love', 'Redbone', 'Awesome Mix', ?, ?, ?, 'aurral', ?)`,
+  ).run(
+    one.id,
+    blueSwedeMbid,
+    recordingMbid1,
+    period.start + 1000,
+    period.start + 1000,
+    one.id,
+    redboneMbid,
+    recordingMbid2,
+    period.start + 2000,
+    period.start + 2000,
+  );
+  const performerCreditedStats = topPlaysOf(one.id, period.start + 5000);
+  assert.equal(performerCreditedStats.albums.length, 1);
+  assert.equal(performerCreditedStats.albums[0]?.title, "Awesome Mix");
+  assert.equal(performerCreditedStats.albums[0]?.artist, "Various Artists");
+
+  db.prepare("DELETE FROM play_events WHERE user_id = ?").run(one.id);
+  db.prepare(
+    `INSERT INTO play_events
+      (user_id, track_id, title, artist, album, album_key, artist_mbid, track_mbid, played_at, source, created_at)
+     VALUES (?, 't1', 'Hooked on a Feeling', 'Blue Swede', 'Awesome Mix', ?, ?, ?, ?, 'aurral', ?),
+            (?, 't2', 'Come and Get Your Love', 'Redbone', 'Awesome Mix', NULL, ?, ?, ?, 'aurral', ?)`,
+  ).run(
+    one.id,
+    album.identity_key,
+    blueSwedeMbid,
+    recordingMbid1,
+    period.start + 1000,
+    period.start + 1000,
+    one.id,
+    redboneMbid,
+    recordingMbid2,
+    period.start + 2000,
+    period.start + 2000,
+  );
+  const mixedStats = topPlaysOf(one.id, period.start + 5000);
+  assert.equal(mixedStats.albums.length, 1);
+  assert.equal(mixedStats.albums[0]?.title, "Awesome Mix");
+  assert.equal(mixedStats.albums[0]?.artist, "Various Artists");
+});

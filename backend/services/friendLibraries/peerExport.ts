@@ -30,6 +30,8 @@ export type PeerManifestTrack = {
   mbid: string | null;
   title: string;
   artistName: string | null;
+  artistMbid?: string | null;
+  artistMbids?: string[];
   artistTag: string | null;
   discNumber: number;
   trackNumber: number;
@@ -70,6 +72,8 @@ type ExportTrackRow = {
   track_mbid: LibraryTracksRow["mbid"];
   track_title: LibraryTracksRow["title"];
   track_artist_name: LibraryTracksRow["artist_name"];
+  track_artist_mbid: LibraryTracksRow["artist_mbid"];
+  track_artist_mbids_json: LibraryTracksRow["artist_mbids_json"];
   disc_number: number;
   track_number: number;
   media_source: LibraryMediaFilesRow["source"];
@@ -97,6 +101,8 @@ const exportRowsStmt = db.prepare<[], ExportTrackRow>(`
     track.mbid AS track_mbid,
     track.title AS track_title,
     track.artist_name AS track_artist_name,
+    track.artist_mbid AS track_artist_mbid,
+    track.artist_mbids_json AS track_artist_mbids_json,
     album_track.disc_number,
     album_track.track_number,
     media.source AS media_source,
@@ -175,12 +181,23 @@ export function buildPeerLibraryManifest(): PeerLibraryManifest {
         releaseDate: row.album_release_date,
       });
     }
+    let trackArtistMbids: string[] | undefined;
+    if (row.track_artist_mbids_json) {
+      try {
+        const parsed: unknown = JSON.parse(row.track_artist_mbids_json);
+        if (Array.isArray(parsed)) {
+          trackArtistMbids = parsed.filter((entry): entry is string => typeof entry === "string");
+        }
+      } catch {}
+    }
     tracks.push({
       id: row.track_id,
       albumId: row.album_id,
       mbid: row.track_mbid,
       title: row.track_title,
       artistName: row.track_artist_name,
+      ...(row.track_artist_mbid && { artistMbid: row.track_artist_mbid }),
+      ...(trackArtistMbids?.length && { artistMbids: trackArtistMbids }),
       artistTag: row.media_artist_tag,
       discNumber: row.disc_number,
       trackNumber: row.track_number,

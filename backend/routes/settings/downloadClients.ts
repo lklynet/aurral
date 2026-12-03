@@ -12,6 +12,15 @@ import {
 import { asAppError, errorResponseText, type AppError } from "../../../lib/errors.ts";
 import { isErrorStatus } from "../shared/errorStatus.ts";
 import { prowlarrClient } from "../../services/prowlarrClient.ts";
+import {
+  dismissManagedSlskdPrompt,
+  getManagedSlskdStatus,
+  ManagedSlskdError,
+  rescanManagedSlskdShares,
+  setupManagedSlskd,
+  switchManagedSlskdToManual,
+  uninstallManagedSlskd,
+} from "../../services/managedSlskd.ts";
 
 function validateDownloadClientTestConfig(key: string, config: Record<string, unknown>) {
   const definition = Object.entries(getDownloadClientSettings()).find(
@@ -64,11 +73,25 @@ async function clientTestResponse<
 }
 
 const clientConfig = v.record(v.string(), v.unknown());
+const managedSlskdSetupBody = v.object({
+  username: v.string(),
+  password: v.string(),
+  updateOnly: v.optional(v.boolean()),
+});
 const webhookTarget = v.object({
   url: v.optional(v.string()),
   headers: v.optional(v.array(v.object({ key: v.string(), value: v.string() }))),
   body: v.optional(v.nullable(v.string())),
 });
+
+function managedSlskdErrorResponse<E extends AppEnv>(c: Context<E>, error: unknown) {
+  if (error instanceof ManagedSlskdError) {
+    const status = isErrorStatus(error.status) ? error.status : 500;
+    return c.json({ error: error.message, message: error.message }, status);
+  }
+  const message = asAppError(error)?.message || "Managed slskd request failed";
+  return c.json({ error: message, message }, 500);
+}
 
 export default new Hono<AppEnv>()
   .basePath("/settings")
@@ -106,6 +129,59 @@ export default new Hono<AppEnv>()
       { warning: true },
     ),
   )
+  .get("/slskd/managed", requireAuth, requireAdmin, async (c) => {
+    try {
+      return c.json(await getManagedSlskdStatus(), 200);
+    } catch (error) {
+      return managedSlskdErrorResponse(c, error);
+    }
+  })
+  .post(
+    "/slskd/managed/setup",
+    requireAuth,
+    requireAdmin,
+    validate("json", managedSlskdSetupBody),
+    async (c) => {
+      try {
+        const status = await setupManagedSlskd(c.req.valid("json"));
+        return c.json(status, 200);
+      } catch (error) {
+        return managedSlskdErrorResponse(c, error);
+      }
+    },
+  )
+  .post("/slskd/managed/rescan", requireAuth, requireAdmin, async (c) => {
+    try {
+      const status = await rescanManagedSlskdShares();
+      return c.json(status, 200);
+    } catch (error) {
+      return managedSlskdErrorResponse(c, error);
+    }
+  })
+  .post("/slskd/managed/uninstall", requireAuth, requireAdmin, async (c) => {
+    try {
+      const status = await uninstallManagedSlskd();
+      return c.json(status, 200);
+    } catch (error) {
+      return managedSlskdErrorResponse(c, error);
+    }
+  })
+  .post("/slskd/managed/switch-manual", requireAuth, requireAdmin, async (c) => {
+    try {
+      const status = await switchManagedSlskdToManual();
+      return c.json(status, 200);
+    } catch (error) {
+      return managedSlskdErrorResponse(c, error);
+    }
+  })
+  .post("/slskd/managed/dismiss-prompt", requireAuth, requireAdmin, (c) => {
+    try {
+      dismissManagedSlskdPrompt();
+      return c.json({ ok: true }, 200);
+    } catch (error) {
+      return managedSlskdErrorResponse(c, error);
+    }
+  })
   .post("/prowlarr/test", requireAuth, requireAdmin, (c) =>
     clientTestResponse(c, "Prowlarr", async () => {
       return prowlarrClient.testConnection({ force: true });

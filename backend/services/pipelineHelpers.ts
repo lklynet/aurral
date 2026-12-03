@@ -206,6 +206,9 @@ export async function recordPipelineJobSuccess({
       includeReadOnly: false,
       changedPaths: [committedFinalPath],
     });
+    void import("./managedSlskd.ts")
+      .then(({ scheduleManagedSlskdShareRescan }) => scheduleManagedSlskdShareRescan())
+      .catch(() => undefined);
   }
 
   if (onSuccess) await onSuccess();

@@ -22,6 +22,7 @@ import {
 import { readRawLibraryMetadata, type LibraryMetadata } from "./libraryMetadata.ts";
 import { albumIsMonitored } from "./albumOwnership.ts";
 import type { RequestUser } from "../middleware/requestUser.ts";
+import { isRecord } from "../../lib/isRecord.ts";
 import { selectCanonicalFile } from "./canonicalFileSelector.ts";
 import { scheduleLibraryScan } from "./libraryScanWorker.ts";
 import {
@@ -33,6 +34,7 @@ import {
   buildIdentityKey,
   chooseLibraryAlbumEdition,
   getLibraryMediaFile,
+  LIBRARY_TRACK_LIST_RULE,
   linkLibraryAlbumTrack,
   markLibraryMediaFilesUnavailable,
   removeLibraryAlbumTracksWithoutAvailableMedia,
@@ -128,7 +130,7 @@ type AlbumMetadata = LibraryMetadata & {
   edition?: string | null;
   requestedRelease?: string | null;
   trackListComplete?: boolean;
-  trackList?: { release?: string | null } | null;
+  trackList?: { release?: string | null; rule?: number | null } | null;
   secondaryTypes?: string[];
   genres?: string[];
   images?: unknown[] | null;
@@ -2247,6 +2249,71 @@ export class LibraryManager {
       (userRequest ? "monitored" : getLibraryManagementEntry("album", existing?.id)?.monitorMode) ||
       null;
     const saveAlbum = () => {
+      const existingTrackMetaStmt = db.prepare<[string | null], { metadata_json: string | null }>(
+        "SELECT metadata_json FROM library_tracks WHERE identity_key = ?",
+      );
+      const preparedTracks = tracks.map((track) => {
+        const identityKey = buildIdentityKey("recording", track.trackMbid);
+        const existingMetadataJson = existingTrackMetaStmt.get(identityKey)?.metadata_json ?? null;
+        let storedDurationMs: number | null = null;
+        let storedCredits: string[] = [];
+        if (existingMetadataJson) {
+          try {
+            const parsed: unknown = JSON.parse(existingMetadataJson);
+            if (isRecord(parsed)) {
+              const ms = Number(parsed.durationMs);
+              if (Number.isFinite(ms) && ms > 0) storedDurationMs = ms;
+              if (Array.isArray(parsed.credits)) {
+                storedCredits = parsed.credits
+                  .map((credit) =>
+                    String(
+                      typeof credit === "string"
+                        ? credit
+                        : (isRecord(credit) ? credit.name : "") || "",
+                    ).trim(),
+                  )
+                  .filter((name) => Boolean(name) && !isVariousArtistsCredit(name));
+              }
+            }
+          } catch {}
+        }
+        const incomingCredits = (track.credits ?? [])
+          .map((credit) => String(credit?.name || "").trim())
+          .filter((name) => Boolean(name) && !isVariousArtistsCredit(name));
+        const durationMs =
+          track.durationMs != null && Number(track.durationMs) > 0
+            ? Number(track.durationMs)
+            : storedDurationMs;
+        const credits = incomingCredits.length > 0 ? incomingCredits : storedCredits;
+        return { track, identityKey, durationMs, credits };
+      });
+      const liveAlbumMetadata = db
+        .prepare<[string | null], { metadata_json: string | null }>(
+          "SELECT metadata_json FROM library_albums WHERE identity_key = ?",
+        )
+        .get(buildIdentityKey("release-group", normalizedAlbumMbid))?.metadata_json;
+      const existingTrackList = (() => {
+        if (liveAlbumMetadata) {
+          try {
+            const parsed: unknown = JSON.parse(liveAlbumMetadata);
+            if (isRecord(parsed) && isRecord(parsed.trackList)) {
+              return {
+                release:
+                  typeof parsed.trackList.release === "string" ? parsed.trackList.release : null,
+                rule: typeof parsed.trackList.rule === "number" ? parsed.trackList.rule : null,
+              };
+            }
+          } catch {}
+        }
+        return existingAlbum?.metadata?.trackList;
+      })();
+      const isLegacyAlbum =
+        Boolean(existingTrackList?.release) &&
+        (existingTrackList?.rule ?? 0) < LIBRARY_TRACK_LIST_RULE;
+      const trackListRule =
+        isLegacyAlbum && preparedTracks.some((entry) => entry.durationMs == null)
+          ? (existingTrackList?.rule ?? 2)
+          : LIBRARY_TRACK_LIST_RULE;
       const albumRecord = upsertLibraryAlbum({
         identityKey: buildIdentityKey("release-group", normalizedAlbumMbid),
         releaseGroupMbid: normalizedAlbumMbid,
@@ -2265,6 +2332,7 @@ export class LibraryManager {
           requestedRelease: selectedRelease?.id || null,
           trackList: {
             release: selectedRelease?.id || null,
+            rule: trackListRule,
             recordings: tracks.map((track) => track.trackMbid),
           },
           albumType: metadata?.type || "Album",
@@ -2275,19 +2343,24 @@ export class LibraryManager {
         },
       });
 
-      for (const track of tracks) {
+      for (const { track, identityKey, durationMs, credits } of preparedTracks) {
         const aliases = compilation ? trackArtist(track)?.aliases : undefined;
+        const creditedIds = track.credits?.length
+          ? track.credits.map((credit) => credit.mbid)
+          : [track.artistId || (compilation ? null : artist.mbid)];
         const trackRecord = upsertLibraryTrack({
-          identityKey: buildIdentityKey("recording", track.trackMbid),
+          identityKey,
           mbid: track.trackMbid,
           title: track.title,
           artistName: trackArtistName(track) || artist.name || providerArtist?.name || null,
+          artistMbids: creditedIds,
           metadata: {
             id: track.trackMbid,
             foreignRecordingId: track.trackMbid,
             foreignTrackId: track.id || track.trackMbid,
             librarySource: "aurral",
-            durationMs: track.durationMs,
+            ...(durationMs != null && { durationMs }),
+            ...(credits.length > 0 && { credits }),
             mediumNumber: track.mediumNumber,
             trackNumber: track.trackPosition || track.trackNumber || 0,
             ...(aliases?.length && { artistAliases: aliases }),
@@ -2324,7 +2397,7 @@ export class LibraryManager {
             return saveAlbum();
           })
           .immediate()
-      : saveAlbum();
+      : db.transaction(saveAlbum).immediate();
     if (!albumRecord) return { status: "skipped" };
     return this._finishAlbum(albumRecord.id, options);
   }

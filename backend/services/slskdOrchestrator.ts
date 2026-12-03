@@ -19,6 +19,7 @@ import {
 import {
   buildSourceCandidates,
   buildSoulseekCandidates,
+  formatNoSuitableResultsReason,
   prefilterCandidates,
   toPipelineCandidate,
   usableEvaluationEntries,
@@ -1189,7 +1190,15 @@ async function handleSearch(payload: SlskdPayload, helpers: SlskdHelpers) {
     return helpers.failOrTryNextSource(
       payload,
       job,
-      failure ?? "No suitable slskd search results",
+      failure ??
+        formatNoSuitableResultsReason(
+          "No suitable slskd search results",
+          evaluation,
+          resolvedTrack.durationMs,
+          deniedSourceKeys.size > 0
+            ? (entry) => !isDeniedSoulseekFile(entry.candidate.raw, deniedSourceKeys)
+            : undefined,
+        ),
       {
         queryCount,
         rawResultCount: aggregated.length,

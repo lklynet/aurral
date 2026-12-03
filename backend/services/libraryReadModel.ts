@@ -49,6 +49,9 @@ type LibraryTrackRecord = {
   mbid: string | null;
   title: string;
   artistName: string | null;
+  artistMbid?: string | null;
+  artistMbids?: string[];
+  libraryArtistId?: number | null;
   metadata: LibraryMetadata | null;
   monitored: boolean;
   albums: { albumId: number; discNumber: number; trackNumber: number }[];
@@ -175,6 +178,9 @@ const buildTrack = (track: LibraryTrackRecord, album: ReadAlbum) => {
     trackName: track.title,
     title: track.title,
     artistName: track.artistName || null,
+    artistMbid: track.artistMbid ?? null,
+    ...(track.artistMbids?.length && { artistMbids: track.artistMbids }),
+    libraryArtistId: track.libraryArtistId ?? null,
     durationMs: file?.durationMs ?? null,
     trackNumber: relation?.trackNumber || 0,
     discNumber: relation?.discNumber || 0,

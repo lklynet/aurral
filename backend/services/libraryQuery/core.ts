@@ -98,6 +98,8 @@ export type LibraryCanonicalRow = {
   track_mbid: LibraryTracksRow["mbid"];
   track_title: LibraryTracksRow["title"];
   track_artist_name: LibraryTracksRow["artist_name"];
+  track_artist_mbid: LibraryTracksRow["artist_mbid"];
+  track_artist_mbids_json: LibraryTracksRow["artist_mbids_json"];
   track_monitored: LibraryTracksRow["monitored"];
   track_created_at: LibraryTracksRow["created_at"];
   track_metadata_json: LibraryTracksRow["metadata_json"];
@@ -165,6 +167,9 @@ const albumCreditsStmt = db.prepare<[string], LibraryAlbumCreditsRow>(
   `SELECT album_id, artist_mbid FROM library_album_credits
    WHERE album_id IN (SELECT value FROM json_each(?))
    ORDER BY album_id, artist_mbid`,
+);
+const artistIdsByMbidsStmt = db.prepare<[string], Pick<LibraryArtistsRow, "id" | "mbid">>(
+  "SELECT id, mbid FROM library_artists WHERE mbid IN (SELECT value FROM json_each(?))",
 );
 
 export const metadataByIds = (
@@ -253,6 +258,8 @@ export const CANONICAL_SELECT = `SELECT
   track.mbid AS track_mbid,
   track.title AS track_title,
   track.artist_name AS track_artist_name,
+  track.artist_mbid AS track_artist_mbid,
+  track.artist_mbids_json AS track_artist_mbids_json,
   track.monitored AS track_monitored,
   track.created_at AS track_created_at,
   track.metadata_json AS track_metadata_json,
@@ -320,6 +327,9 @@ export interface LibraryTrack {
   mbid: string | null;
   title: string;
   artistName: string | null;
+  artistMbid?: string | null;
+  artistMbids?: string[];
+  libraryArtistId?: number | null;
   createdAt: number;
   metadata: Record<string, unknown> | null;
   monitored: boolean;
@@ -415,12 +425,26 @@ export function buildLibraryFromRows(rows: Iterable<LibraryCanonicalRow>) {
     let track = tracks.get(row.track_id);
     if (!track) {
       const trackMetadata = readLibraryMetadata(row.track_metadata_json);
+      let trackArtistMbids: string[] | undefined;
+      if (row.track_artist_mbids_json) {
+        try {
+          const parsed: unknown = JSON.parse(row.track_artist_mbids_json);
+          if (Array.isArray(parsed)) {
+            trackArtistMbids = parsed.filter((entry): entry is string => typeof entry === "string");
+          }
+        } catch {}
+      }
+      if (!trackArtistMbids?.length && row.track_artist_mbid) {
+        trackArtistMbids = [row.track_artist_mbid];
+      }
       track = {
         id: row.track_id,
         identityKey: row.track_identity_key,
         mbid: row.track_mbid,
         title: row.track_title,
         artistName: row.track_artist_name,
+        ...(row.track_artist_mbid && { artistMbid: row.track_artist_mbid }),
+        ...(trackArtistMbids?.length && { artistMbids: trackArtistMbids }),
         createdAt: row.track_created_at,
         metadata: trackMetadata,
         monitored: row.track_monitored !== 0,
@@ -518,7 +542,27 @@ export function buildLibraryFromRows(rows: Iterable<LibraryCanonicalRow>) {
       entity.source = entity.sources.length === 1 ? entity.sources[0] : null;
     }
   }
+  const artistIdByMbid = new Map<string, number>();
+  for (const artist of artists.values()) {
+    if (artist.mbid) artistIdByMbid.set(artist.mbid, artist.id);
+  }
+  const missingTrackArtistMbids = [
+    ...new Set(
+      [...tracks.values()].flatMap((track) =>
+        track.artistMbid && !artistIdByMbid.has(track.artistMbid) ? [track.artistMbid] : [],
+      ),
+    ),
+  ];
+  if (missingTrackArtistMbids.length > 0) {
+    for (const row of artistIdsByMbidsStmt.all(JSON.stringify(missingTrackArtistMbids))) {
+      if (row.mbid) artistIdByMbid.set(row.mbid, row.id);
+    }
+  }
   for (const track of tracks.values()) {
+    if (track.artistMbid) {
+      const resolvedArtistId = artistIdByMbid.get(track.artistMbid);
+      if (resolvedArtistId !== undefined) track.libraryArtistId = resolvedArtistId;
+    }
     track.files.sort((left, right) =>
       String(left.path || "").localeCompare(String(right.path || "")),
     );

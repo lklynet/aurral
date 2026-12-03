@@ -646,3 +646,56 @@ test("a filed album waits for the Library index, and scans the read-only folders
     /download failed: finished, but Aurral didn't find the album in a read-only folder/,
   );
 });
+
+test("an album plugin result titled after the release group matches even when the selected pressing has a different title", async (t) => {
+  await installSource(
+    {},
+    { tracks: false, albums: true },
+    `export default { downloadSource: {
+      searchAlbum: ({ album }) => [
+        { id: "wrong", title: "Woman", artist: album.artist },
+        { id: album.releaseGroupMbid, title: "✝", artist: album.artist },
+      ],
+      downloadAlbum: ({ result }) => ({ pending: result.id }),
+      status: () => ({ done: false }),
+      discard: () => {},
+    } };`,
+  );
+  await serveGroups(t, [
+    brainzmashGroup({
+      id: "cross-group",
+      title: "✝",
+      artist: "Justice",
+      releases: [
+        {
+          id: "cross-digital",
+          title: "Justice",
+          tracks: ["Genesis", "D.A.N.C.E"].map((title) => ({ title, durationMs: 1000 })),
+        },
+      ],
+    }),
+  ]);
+  const jobId = createTrackedJob(
+    downloadTracker,
+    {
+      artistName: "Justice",
+      trackName: "Genesis",
+      albumName: "✝",
+      albumMbid: "cross-group",
+      releaseMbid: "cross-digital",
+      trackNumber: 1,
+      durationMs: 1000,
+    },
+    "library",
+  );
+  const { payload } = await runSteps(jobId, "download", {
+    albumGrab: true,
+    albumGroupJobIds: [jobId],
+    releaseMbid: "cross-digital",
+  });
+  assert.equal(payload?.phase, "download");
+  assert.deepEqual(
+    payload?.candidates?.map((candidate) => candidate.raw.id),
+    ["cross-group"],
+  );
+});

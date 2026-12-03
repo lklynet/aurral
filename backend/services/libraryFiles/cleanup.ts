@@ -13,6 +13,7 @@ import {
   libraryPathKey,
   resolveDownloadRoot,
 } from "../downloadPaths.ts";
+import { withExclusivePublish } from "../downloadUtils.ts";
 import { downloadTracker } from "../downloadJobs/downloadTracker.ts";
 import { writeAudioTags } from "../audioTags.ts";
 import { AUDIO_EXTENSIONS, buildMetadataRecord } from "../libraryFileScanner.ts";
@@ -257,7 +258,7 @@ async function planAlbum(albumId: number, context: CleanupPlanContext) {
   const artist = db
     .prepare<[number], LibraryArtistsRow>("SELECT * FROM library_artists WHERE id = ?")
     .get(album.artist_id);
-  const folder = libraryAlbumFolder(album) ?? album.title;
+  const allocatedFolder = libraryAlbumFolder(album);
   const items = [];
   const settled = new Set<string>();
   const winners = new Map<string, string>();
@@ -275,7 +276,8 @@ async function planAlbum(albumId: number, context: CleanupPlanContext) {
       context.root,
       {
         artistName: artist?.name,
-        albumName: folder,
+        albumFolder: allocatedFolder,
+        albumName: album.title,
         trackName: file.title,
         trackNumber: file.track_number,
         discNumber: file.disc_number,
@@ -409,32 +411,37 @@ const LINK_FALLBACK = new Set<string | undefined>([
 
 async function renameLibraryFile(from: string, to: string) {
   await fs.mkdir(path.dirname(to), { recursive: true });
-  let keptOld = false;
-  let linked = false;
-  try {
-    await fs.link(from, to);
-    keptOld = linked = true;
-  } catch (error) {
-    const failure = asAppError(error);
-    if (failure?.code === "EEXIST") {
-      const [a, b] = await Promise.all([fs.stat(from), fs.stat(to)]);
-      if (a.ino !== b.ino || a.dev !== b.dev) {
-        throw Object.assign(new Error(TAKEN_NAME_REASON), { code: "EEXIST" });
+  const outcome = await withExclusivePublish(async () => {
+    try {
+      await fs.link(from, to);
+      return { kind: "done" as const, keptOld: true, linked: true };
+    } catch (error) {
+      const failure = asAppError(error);
+      if (failure?.code === "EEXIST") {
+        const [a, b] = await Promise.all([fs.stat(from), fs.stat(to)]);
+        if (a.ino !== b.ino || a.dev !== b.dev) {
+          throw Object.assign(new Error(TAKEN_NAME_REASON), { code: "EEXIST" });
+        }
+        if (libraryPathKey(from) === libraryPathKey(to)) {
+          await fs.rename(from, to);
+          return { kind: "done" as const, keptOld: false, linked: false };
+        }
+        return { kind: "done" as const, keptOld: true, linked: false };
       }
-      if (libraryPathKey(from) === libraryPathKey(to)) await fs.rename(from, to);
-      else keptOld = true;
-    } else if (LINK_FALLBACK.has(String(failure?.code))) {
-      await placeFile(from, to, "move");
-    } else {
+      if (LINK_FALLBACK.has(String(failure?.code))) {
+        return { kind: "fallback" as const, keptOld: false, linked: false };
+      }
       throw error;
     }
-  }
-  if (keptOld) {
+  });
+  if (outcome.kind === "fallback") {
+    await placeFile(from, to, "move");
+  } else if (outcome.keptOld) {
     try {
       await fs.unlink(from);
     } catch (error) {
       if (asAppError(error)?.code !== "ENOENT") {
-        if (linked) await fs.unlink(to).catch(() => {});
+        if (outcome.linked) await fs.unlink(to).catch(() => {});
         throw error;
       }
     }

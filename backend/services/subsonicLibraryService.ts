@@ -404,10 +404,26 @@ const toSong = (
   const relation = track.albums?.find((entry) => entry.albumId === album?.id);
   const artistValue = protocolArtist(artist, track.artistName || "Unknown Artist");
   const trackArtistName = track.artistName?.trim();
+  const performerIdentity =
+    track.libraryArtistId != null ? library.artistIdentityById.get(track.libraryArtistId) : null;
   const trackArtistValue =
     trackArtistName && trackArtistName !== artistValue.name
-      ? protocolArtist(null, trackArtistName)
-      : artistValue;
+      ? track.artistMbid || performerIdentity
+        ? {
+            id: idFor(
+              "artist",
+              performerIdentity ||
+                (track.artistMbid && track.artistMbid === artist?.mbid
+                  ? artist.identityKey
+                  : `name:artist:${trackArtistName.toLocaleLowerCase()}`),
+            ),
+            name: trackArtistName,
+            musicBrainzId: track.artistMbid || "",
+          }
+        : protocolArtist(null, trackArtistName)
+      : track.artistMbid && !artistValue.musicBrainzId
+        ? { ...artistValue, musicBrainzId: track.artistMbid }
+        : artistValue;
   const format = String(file?.format || "mp3").toLowerCase();
   const albumId = album ? idFor("album", album.identityKey) : undefined;
   const song: LibrarySong = {

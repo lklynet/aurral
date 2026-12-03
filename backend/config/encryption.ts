@@ -41,6 +41,7 @@ export function decryptWithKey(text: string | null | undefined, key: Buffer) {
 const SENSITIVE_PATHS = [
   ["general", "authPassword"],
   ["slskd", "apiKey"],
+  ["slskd", "password"],
   ["prowlarr", "apiKey"],
   ["nzbget", "password"],
   ["tidarr", "apiKey"],

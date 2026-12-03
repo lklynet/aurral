@@ -963,3 +963,38 @@ test("upgrading keeps old downloads findable by their playlist and their file", 
     ],
   );
 });
+
+test("upgrading adds artist_mbid and artist_mbids_json to library_tracks and backfills them from stored tags", () => {
+  const db = new Database(":memory:");
+  db.exec("CREATE TABLE settings (key TEXT PRIMARY KEY, value TEXT NOT NULL)");
+  migrate(db, migrations.slice(0, -1));
+  db.exec(`
+    ALTER TABLE library_tracks DROP COLUMN artist_mbid;
+    ALTER TABLE library_tracks DROP COLUMN artist_mbids_json;
+  `);
+  const blawan = "c27d4389-390e-497c-9a41-dd446ace742c";
+  const partner = "11111111-2222-4333-8444-555555555555";
+  const insert = db.prepare(
+    `INSERT INTO library_tracks (identity_key, title, artist_name, metadata_json, created_at, updated_at)
+     VALUES (?, ?, ?, ?, 0, 0)`,
+  );
+  insert.run("t1", "Bohla", "Blawan", JSON.stringify({ tags: { mbArtistId: [blawan, partner] } }));
+  insert.run("t2", "Solo", "Blawan", JSON.stringify({ tags: { musicbrainz_artistid: blawan } }));
+  insert.run("t3", "Untagged", "Someone", null);
+
+  migrate(db);
+
+  assert.deepEqual(
+    db
+      .prepare(
+        "SELECT identity_key, artist_mbid, artist_mbids_json FROM library_tracks ORDER BY id",
+      )
+      .raw()
+      .all(),
+    [
+      ["t1", blawan, JSON.stringify([blawan, partner])],
+      ["t2", blawan, JSON.stringify([blawan])],
+      ["t3", null, null],
+    ],
+  );
+});
