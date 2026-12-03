@@ -161,3 +161,72 @@ test("buildMetadataRecord preserves ordered track artist MBIDs and drops Various
   assert.deepEqual(artistMbidsFromTag(`${firstId}\0\uFEFF${secondId}`), [firstId, secondId]);
   assert.deepEqual(artistMbidsFromTag(`${firstId}/${secondId}`), [firstId, secondId]);
 });
+
+test("scanMusicRoot isolates per-file errors within a batch and resolves untagged files to MBID artists", async () => {
+  const { mkdtemp, mkdir, rm, writeFile } = await import("node:fs/promises");
+  const os = await import("node:os");
+  const path = await import("node:path");
+  const { scanMusicRoot } = await import("../../backend/services/libraryFileScanner.ts");
+  const { getLibraryMediaFile } = await import("../../backend/services/libraryMediaStore.ts");
+  const root = await mkdtemp(path.join(os.tmpdir(), "aurral-scan-batch-"));
+  try {
+    const dirA = path.join(root, "Artist A", "Album 1");
+    const dirB = path.join(root, "Artist A", "Album 2");
+    await mkdir(dirA, { recursive: true });
+    await mkdir(dirB, { recursive: true });
+    const taggedPath = path.join(dirA, "01 Tagged.flac");
+    const brokenPath = path.join(dirA, "02 Broken.flac");
+    const untaggedPath = path.join(dirB, "01 Untagged.flac");
+    await writeFile(taggedPath, "tagged");
+    await writeFile(brokenPath, "broken");
+    await writeFile(untaggedPath, "untagged");
+
+    const artistMbid = "77777777-7777-4777-8777-777777777777";
+    const result = await scanMusicRoot({
+      rootPath: root,
+      source: "aurral",
+      metadataReader: async (filePath) => {
+        if (filePath === brokenPath) throw new Error("corrupt header");
+        if (filePath === taggedPath) {
+          return {
+            common: {
+              albumArtist: "Batch Artist",
+              artist: "Batch Artist",
+              album: "Tagged Album",
+              title: "Tagged Track",
+              mbAlbumArtistId: [artistMbid],
+            },
+            format: { duration: 180 },
+          };
+        }
+        return {
+          common: {
+            albumArtist: "Batch Artist",
+            artist: "Batch Artist",
+            album: "Untagged Album",
+            title: "Untagged Track",
+          },
+          format: { duration: 200 },
+        };
+      },
+    });
+
+    assert.equal(result.filesSeen, 3);
+    assert.equal(result.filesIndexed, 2);
+    assert.equal(result.filesFailed, 1);
+    const taggedFile = getLibraryMediaFile({ source: "aurral", path: taggedPath });
+    const untaggedFile = getLibraryMediaFile({ source: "aurral", path: untaggedPath });
+    assert.ok(taggedFile?.album_id);
+    assert.ok(untaggedFile?.album_id);
+    const { db } = await import("../../backend/config/db-sqlite.ts");
+    const albumArtists = db
+      .prepare<[number, number], { id: number; artist_id: number }>(
+        "SELECT id, artist_id FROM library_albums WHERE id IN (?, ?)",
+      )
+      .all(taggedFile.album_id, untaggedFile.album_id);
+    assert.equal(albumArtists.length, 2);
+    assert.equal(albumArtists[0]!.artist_id, albumArtists[1]!.artist_id);
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});

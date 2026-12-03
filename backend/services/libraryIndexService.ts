@@ -138,6 +138,7 @@ async function syncLibraryFlowFiles(
   force: boolean,
   changedPaths: string[] | null,
   changedFiles: Set<string>,
+  searchState: { synced: boolean },
 ): Promise<FolderScan> {
   const targeted = Array.isArray(changedPaths);
   const matchesScope = targeted ? createPathScopeMatcher(changedPaths) : () => true;
@@ -148,8 +149,9 @@ async function syncLibraryFlowFiles(
     filePaths: flowPaths,
     force: force || targeted,
     metadataEnricher: (_metadata, filePath) => jobMetadataByPath.get(path.resolve(filePath)),
-    syncSearch: targeted,
+    syncSearch: targeted ? true : "auto",
     changedFiles,
+    searchState,
   });
   const included = new Set(flowPaths);
   const removedPaths = [...getLibraryMediaPaths("flow")].filter(
@@ -324,12 +326,14 @@ async function scanReadOnlyFolders(
     force,
     isExcluded,
     changedFiles,
+    searchState,
   }: {
     within: string | null;
     changedPaths: string[] | null;
     force: boolean;
     isExcluded: ReturnType<typeof createLibraryScanExclusion>;
     changedFiles: Set<string>;
+    searchState: { synced: boolean };
   },
 ): Promise<FolderScan> {
   const scanned = within ? roots.filter((root) => isPathWithin(within, root)) : roots;
@@ -340,9 +344,10 @@ async function scanReadOnlyFolders(
           changedPaths,
           force,
           source: "readonly",
-          syncSearch: Array.isArray(changedPaths),
+          syncSearch: Array.isArray(changedPaths) ? true : "auto",
           isExcluded,
           changedFiles,
+          searchState,
         })
       : skippedScan();
   if (Array.isArray(changedPaths) || within) return scan;
@@ -383,6 +388,7 @@ export async function scanConfiguredLibrary({
   let artistsResolved = false;
   let albumsMatched = false;
   let tracksListed = false;
+  const searchState = { synced: true };
   const readOnlyRoots = readOnlyFolderPaths();
   const folders = { downloadRoot: musicRoot, readOnlyRoots };
   try {
@@ -396,9 +402,10 @@ export async function scanConfiguredLibrary({
             force,
             metadataEnricher: (_metadata, filePath) =>
               jobMetadataByPath.get(path.resolve(filePath)),
-            syncSearch: targeted,
+            syncSearch: targeted ? true : "auto",
             isExcluded: createLibraryScanExclusion("aurral", folders),
             changedFiles,
+            searchState,
           });
     if (!targeted || localPaths.length > 0) {
       flow = await syncLibraryFlowFiles(
@@ -407,6 +414,7 @@ export async function scanConfiguredLibrary({
         force,
         targeted ? localPaths : null,
         changedFiles,
+        searchState,
       );
     }
     if (!targeted || localPaths.length > 0) {
@@ -419,6 +427,7 @@ export async function scanConfiguredLibrary({
         force,
         isExcluded: createLibraryScanExclusion("readonly", folders),
         changedFiles,
+        searchState,
       });
     } catch (error) {
       scanFailed = true;
@@ -452,13 +461,7 @@ export async function scanConfiguredLibrary({
       readOnly?.changed ||
       flow?.changed
     ) {
-      if (
-        !targeted ||
-        scanFailed ||
-        artistsResolved ||
-        (flow?.removed !== undefined && flow.removed > 0)
-      )
-        rebuildLibrarySearchIndex();
+      if (scanFailed || !searchState.synced) rebuildLibrarySearchIndex();
       if (!targeted) rebuildLibraryGenreStats();
     }
   }
