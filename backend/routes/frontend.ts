@@ -32,11 +32,11 @@ type EncodedHtml = { raw: Buffer; br: Buffer; gz: Buffer };
 
 const ROUTE_ENTRIES: [RegExp, string][] = [
   [/^\/$/, "src/pages/DiscoverPage.tsx"],
-  [/^\/library\/playlists\/[^/]+$/, "src/pages/PlaylistDetailPage.tsx"],
-  [/^\/library\/playlists\/?$/, "src/pages/PlaylistsPage.tsx"],
+  [/^\/library\/playlists\/[^/]+$/, "src/pages/playlists/PlaylistDetailPage.tsx"],
+  [/^\/library\/playlists\/?$/, "src/pages/playlists/PlaylistsPage.tsx"],
   [/^\/library(?:\/.*)?$/, "src/pages/LibraryPage.tsx"],
-  [/^\/flows\/[^/]+$/, "src/pages/FlowDetailPage.tsx"],
-  [/^\/flows\/?$/, "src/pages/FlowsPage.tsx"],
+  [/^\/flows\/[^/]+$/, "src/pages/playlists/FlowDetailPage.tsx"],
+  [/^\/flows\/?$/, "src/pages/playlists/FlowsPage.tsx"],
   [/^\/album\/[^/]+$/, "src/pages/album/AlbumPage.tsx"],
   [/^\/artist\/[^/]+$/, "src/pages/ArtistDetails/ArtistDetailsPage.tsx"],
   [/^\/search\/?$/, "src/pages/SearchResultsPage.tsx"],

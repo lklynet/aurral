@@ -98,6 +98,10 @@ test("injects route modulepreload links from the Vite manifest", async () => {
           file: "assets/LibraryPage.js",
           imports: ["index.html", "_library-shared.js"],
         },
+        "src/pages/playlists/PlaylistDetailPage.tsx": {
+          file: "assets/PlaylistDetailPage.js",
+          imports: ["index.html"],
+        },
       }),
     );
     manifestServer = await createMockHttpServer(
@@ -134,6 +138,12 @@ test("injects route modulepreload links from the Vite manifest", async () => {
       /<link rel="stylesheet" crossorigin href="\/assets\/library-shared\.css">/,
     );
     assert.equal(libraryHtml.match(/\/assets\/vendor\.js/g)?.length, 1);
+
+    const playlistBr = await fetchRaw("/library/playlists/abc", "br");
+    assert.match(
+      brotliDecompressSync(playlistBr.buf).toString("utf8"),
+      /<link rel="modulepreload" crossorigin href="\/assets\/PlaylistDetailPage\.js">/,
+    );
 
     const unmatched = await fetchRaw("/settings", "identity");
     assert.equal(unmatched.encoding, undefined);

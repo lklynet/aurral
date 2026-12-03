@@ -2,7 +2,7 @@ import type { ComponentProps, ReactNode } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { useSearchParams } from "react-router";
 import { Info, Pause, Play, Shuffle, Sparkles } from "../../components/icons";
-import { useCollectionTint } from "../../components/CollectionHeader";
+import { useCollectionTint } from "../../hooks/useCollectionTint.ts";
 import { LibraryItemMenu, type LibraryMenuItem } from "../../components/LibraryItemMenu";
 import { FavoriteButton, TrackList } from "../../components/TrackList";
 import TooltipButton from "../../components/TooltipButton";

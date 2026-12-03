@@ -1,5 +1,5 @@
 import { useEffect } from "react";
-import { useArtistTint } from "../components/CollectionHeader";
+import { useArtistTint } from "../hooks/useCollectionTint.ts";
 
 export default function DiscoverArtistTint({
   image,

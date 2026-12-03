@@ -11,6 +11,7 @@ import {
   getBootBootstrapPromise,
   getBootDiscoverHomePromise,
   getBootLibraryHomePromise,
+  getBootResponsePromises,
 } from "./utils/bootPrefetch.ts";
 
 const UPDATE_RELOAD_AT_KEY = "aurral:update-reload-at";
@@ -51,19 +52,24 @@ if (!window.location.pathname.endsWith("/oauth.html")) {
   const bootstrapReady = getBootBootstrapPromise();
   const libraryHomeReady = getBootLibraryHomePromise(bootSource);
   const discoverHomeReady = getBootDiscoverHomePromise();
-  void waitBriefly([routeModuleReady, bootstrapReady, libraryHomeReady, discoverHomeReady]).then(
-    () => {
-      prefetchCurrentRoute().catch(() => {});
-      ReactDOM.createRoot(document.getElementById("root")!, {
-        onCaughtError: (error, { componentStack }) => {
-          console.error(error);
-          reportClientError("react", error, componentStack);
-        },
-      }).render(
-        <React.StrictMode>
-          <App />
-        </React.StrictMode>,
-      );
-    },
-  );
+  const routeResponsesReady = getBootResponsePromises();
+  void waitBriefly([
+    routeModuleReady,
+    bootstrapReady,
+    libraryHomeReady,
+    discoverHomeReady,
+    ...routeResponsesReady,
+  ]).then(() => {
+    prefetchCurrentRoute().catch(() => {});
+    ReactDOM.createRoot(document.getElementById("root")!, {
+      onCaughtError: (error, { componentStack }) => {
+        console.error(error);
+        reportClientError("react", error, componentStack);
+      },
+    }).render(
+      <React.StrictMode>
+        <App />
+      </React.StrictMode>,
+    );
+  });
 }

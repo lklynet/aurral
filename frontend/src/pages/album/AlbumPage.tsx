@@ -1,4 +1,4 @@
-import { Fragment, useCallback, useEffect, useMemo, useState } from "react";
+import { Fragment, lazy, Suspense, useCallback, useEffect, useMemo, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { useLocation, useNavigate, useParams, useSearchParams } from "react-router";
 import { AlertCircle, DownloadCloud, EyeOff, Share } from "../../components/icons";
@@ -29,6 +29,7 @@ import { useAudioQueue } from "../../contexts/audioQueueContext";
 import { useDiscoverRecent } from "../../contexts/DiscoverRecentProvider";
 import { useToast } from "../../contexts/ToastContext";
 import { useDocumentTitle } from "../../hooks/useDocumentTitle";
+import { useAfterPaint } from "../../hooks/useAfterPaint.ts";
 import {
   resolveEntityFriend,
   resolveTrackFriend,
@@ -73,13 +74,15 @@ import { OwnedTrackMark, useReleasePreviewQueue, useReleaseTracks } from "./rele
 import { useAlbumDownload } from "./useAlbumDownload.ts";
 import { useLibraryAlbumState } from "./useLibraryAlbumState.ts";
 import { useReleaseCover } from "./useReleaseCover.ts";
-import ArtworkLightbox from "../../components/ArtworkLightbox.tsx";
 import { useAlbumEditions } from "./useAlbumEditions.tsx";
-import StatePanel from "../../components/StatePanel";
 import { getApiErrorMessage } from "../../utils/api/errors.ts";
+
+const ArtworkLightbox = lazy(() => import("../../components/ArtworkLightbox.tsx"));
+const StatePanel = lazy(() => import("../../components/StatePanel"));
 
 function AlbumPage() {
   const { ref: routeRef } = useParams();
+  const afterPaint = useAfterPaint();
   const location = useLocation();
   const navigate = useNavigate();
   const [searchParams] = useSearchParams();
@@ -143,7 +146,16 @@ function AlbumPage() {
     onRemoved: handleLibraryEntityRemoved,
   });
   const libraryArtist = libraryAlbum ? actions.getArtistForAlbum(libraryAlbum) || null : null;
-  const albumState = useLibraryAlbumState({ libraryAlbum, actions, isPreviewLibrary });
+  const firstLibraryPage = queryData?.pageResults?.[0];
+  const libraryTracksComplete = Boolean(
+    firstLibraryPage && "hasMore" in firstLibraryPage && firstLibraryPage.hasMore === false,
+  );
+  const albumState = useLibraryAlbumState({
+    libraryAlbum,
+    actions,
+    isPreviewLibrary,
+    tracksLoaded: libraryTracksComplete,
+  });
   const albumTracks = albumState.albumTracks;
 
   const releaseGroupMbid = libraryAlbum
@@ -188,7 +200,7 @@ function AlbumPage() {
   const editions = useAlbumEditions({
     releaseGroupMbid,
     libraryAlbumId: libraryAlbum?.id ?? null,
-    enabled: !libraryLoading,
+    enabled: afterPaint && !libraryLoading,
     canChoose: canAddAlbum,
     onChosen: () =>
       Promise.all([
@@ -583,34 +595,36 @@ function AlbumPage() {
     const status = asApiError(failed?.error)?.response?.status;
     const notFound = !failed?.isError || status === 404 || status === 400;
     return (
-      <StatePanel
-        role="alert"
-        icon={<AlertCircle />}
-        heading="h1"
-        title={notFound ? "Not found" : "Couldn’t load this album"}
-        message={
-          !albumRef
-            ? "This album link is not valid."
-            : notFound
-              ? albumRef.kind === "library"
-                ? "This item is no longer in the Library."
-                : "This album doesn’t exist on MusicBrainz."
-              : getApiErrorMessage(
-                  failed?.error,
-                  "The server didn’t respond. Try again in a moment.",
-                )
-        }
-        onRetry={
-          notFound
-            ? undefined
-            : () =>
-                void queryClient.refetchQueries({
-                  type: "active",
-                  predicate: (query) => query.state.status === "error",
-                })
-        }
-        retrying={failed?.isFetching}
-      />
+      <Suspense fallback={null}>
+        <StatePanel
+          role="alert"
+          icon={<AlertCircle />}
+          heading="h1"
+          title={notFound ? "Not found" : "Couldn’t load this album"}
+          message={
+            !albumRef
+              ? "This album link is not valid."
+              : notFound
+                ? albumRef.kind === "library"
+                  ? "This item is no longer in the Library."
+                  : "This album doesn’t exist on MusicBrainz."
+                : getApiErrorMessage(
+                    failed?.error,
+                    "The server didn’t respond. Try again in a moment.",
+                  )
+          }
+          onRetry={
+            notFound
+              ? undefined
+              : () =>
+                  void queryClient.refetchQueries({
+                    type: "active",
+                    predicate: (query) => query.state.status === "error",
+                  })
+          }
+          retrying={failed?.isFetching}
+        />
+      </Suspense>
     );
   }
 
@@ -787,12 +801,11 @@ function AlbumPage() {
           <span>No tracks available</span>
         </div>
       )}
-      <ArtworkLightbox
-        open={lightboxOpen}
-        src={artwork}
-        alt={title}
-        onClose={() => setLightboxOpen(false)}
-      />
+      {lightboxOpen ? (
+        <Suspense fallback={null}>
+          <ArtworkLightbox open src={artwork} alt={title} onClose={() => setLightboxOpen(false)} />
+        </Suspense>
+      ) : null}
     </CollectionPage>
   );
 }

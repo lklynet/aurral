@@ -1,5 +1,5 @@
 import { useParams } from "react-router";
-import { useCollectionTint } from "../components/CollectionHeader";
+import { useCollectionTint } from "../hooks/useCollectionTint.ts";
 import { AlertCircle } from "../components/icons";
 import PlaylistCard from "../components/PlaylistCard";
 import RouteLink from "../components/RouteLink";

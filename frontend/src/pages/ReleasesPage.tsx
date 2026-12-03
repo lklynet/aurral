@@ -2,7 +2,7 @@ import { useEffect, useRef } from "react";
 import { useSearchParams } from "react-router";
 import { useInfiniteQuery } from "@tanstack/react-query";
 import { parseResponse } from "hono/client";
-import { useCollectionTint } from "../components/CollectionHeader";
+import { useCollectionTint } from "../hooks/useCollectionTint.ts";
 import { DotLoader } from "../components/DotLoader";
 import { AlertCircle, Music } from "../components/icons";
 import { SkeletonLibraryGrid, SkeletonStatus } from "../components/Skeletons";

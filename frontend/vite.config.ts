@@ -169,17 +169,32 @@ export default defineConfig(({ mode }) => {
               {
                 name: "shared-ui",
                 minShareCount: 2,
-                test: /src\/(?:pages\/(?:DiscoverPlaylistSection|usePlaylistShelf|playlists\/playlistPageUtils)|utils\/(?:albumStatus|artworkHoverTint|activeDownloads)|hooks\/(?:useDocumentTitle|useActiveDownloads)|components\/(?:DiscoverRail|PlaylistCard|Skeletons))/,
+                test: /src\/(?:pages\/(?:DiscoverPlaylistSection|usePlaylistShelf|playlists\/playlistPageUtils)|utils\/(?:albumStatus|artworkHoverTint|activeDownloads|normalizeMediaUrl|playlistQueryOptions)|hooks\/(?:useDocumentTitle|useActiveDownloads)|components\/(?:DiscoverRail|PlaylistCard|Skeletons|SearchLibraryCheck|AddActionButton)|navigation\/resolveLinks)|lib\/(?:uuid|numberFormat)/,
               },
               {
                 name: "discover-shared",
                 minShareCount: 2,
-                test: /src\/(?:pages\/(?:DiscoverCards|TrendingArtistsRail|recommendedRails|useReleaseAlbumAction|useDiscoveryRecommendations)|components\/(?:DiscoverFeed|ArtistImage|ArtistContextMenu|SearchLibraryCheck|ReleaseWaitBadge|RelativeTime)|hooks\/(?:useNearbyShows|useLibraryNews|useArtistTasteFeedback)|utils\/(?:discoveryFeedback|artistTaste|albumAddAction|searchNavigation|normalizeMediaUrl|api\/endpoints\/(?:artists|shows))|navigation\/resolveLinks)|lib\/(?:uuid|numberFormat)|@tanstack\/react-query\/build\/modern\/useInfiniteQuery/,
+                test: /src\/(?:pages\/(?:DiscoverCards|TrendingArtistsRail|recommendedRails|useReleaseAlbumAction|useDiscoveryRecommendations)|components\/(?:DiscoverFeed|ArtistImage|ArtistContextMenu|ReleaseWaitBadge|RelativeTime)|hooks\/(?:useNearbyShows|useLibraryNews|useArtistTasteFeedback)|utils\/(?:discoveryFeedback|artistTaste|albumAddAction|searchNavigation|api\/endpoints\/(?:artists|shows)))|@tanstack\/react-query\/build\/modern\/useInfiniteQuery/,
               },
               {
                 name: "library-shared",
                 minShareCount: 2,
                 test: /src\/(?:pages\/library\/(?:libraryShared|useLibraryActions)|pages\/ArtistDetails\/hooks\/useResponsiveReleaseLimit|utils\/(?:libraryViewQuery|libraryPageData|libraryPreviewData|monitoring|artistMonitoring|favoriteUndo|staticPlaylists|trackDownloadLabel)|hooks\/(?:useFriendLibraries|usePlaylistArtwork|useShareAction|useQueueTrackActions)|components\/(?:ArtistMonitoringButtons|FriendSourceDot|FavoriteButton|Select|ConfirmModal))|lib\/artistCredit/,
+              },
+              {
+                name: "collection-shared",
+                minShareCount: 2,
+                test: /src\/(?:components\/(?:TrackList|TrackPlaylistMenu|CollectionHeader|PreviewChip)|hooks\/useAlbumTrackListToolbar|utils\/api\/clients\/requests)|@tanstack\/(?:react-virtual|virtual-core)/,
+              },
+              {
+                name: "release-shared",
+                minShareCount: 2,
+                test: /src\/(?:components\/ReleaseCoverImage|hooks\/(?:useAddTrackToLibrary|useReleaseGroupTracks)|pages\/album\/releaseTracks|pages\/ArtistDetails\/(?:utils|artistVideosSetting|components\/ArtistReleaseCard))/,
+              },
+              {
+                name: "playlist-shared",
+                minShareCount: 2,
+                test: /src\/(?:pages\/playlists\/(?:PlaylistTracks|usePlaylistStatus|usePublicPlaylist|flowPageUtils|FlowEnabledSwitch|components\/(?:playlistTrackComponents|PlaylistTrackCount))|components\/(?:PlaylistArtworkThumb|PillToggle)|utils\/(?:shareLink|api\/clients\/(?:flows|hubLink)))/,
               },
             ],
           },
