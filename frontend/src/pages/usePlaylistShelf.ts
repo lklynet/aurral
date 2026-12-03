@@ -45,8 +45,11 @@ export function useMadeForYou({ enabled = true } = {}) {
 }
 
 export function useCommunityPlaylists() {
-  const { user } = useAuth();
-  return useQuery(communityPlaylistsQueryOptions(user?.id));
+  const { user, hasFeature } = useAuth();
+  return useQuery({
+    ...communityPlaylistsQueryOptions(user?.id),
+    enabled: hasFeature("communityPlaylists"),
+  });
 }
 
 export function usePlaylistCategories() {

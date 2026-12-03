@@ -7,7 +7,6 @@ import path from "node:path";
 import { promisify } from "node:util";
 import { brotliCompress, constants, gzip } from "node:zlib";
 import { resolveAppVersion } from "../lib/app-version.ts";
-import { hostedBuildPath } from "../lib/hostedBuild.ts";
 import { normalizeBasePathWithTrailingSlash } from "./src/utils/basePath.ts";
 
 const appVersion = resolveAppVersion({
@@ -54,41 +53,21 @@ const precompress = (): Plugin => {
 
 const HOSTED_SITE_DIR = "dist-hosted";
 
-const hostedSite = (): Plugin => {
-  let root = "";
-  let outDir = "";
-  return {
-    name: "aurral-hosted-site",
-    configResolved: (config) => {
-      root = config.root;
-      outDir = path.resolve(config.root, config.build.outDir);
-    },
-    transformIndexHtml: {
-      order: "pre",
-      handler: (html) =>
-        html
-          .replace("/src/main.tsx", "/src/hosted/entry.ts")
-          .replace('src="%BASE_URL%theme.js"', 'src="%BASE_URL%theme.js" data-hosted="1"'),
-    },
-    closeBundle: {
-      order: "post",
-      sequential: true,
-      handler: async () => {
-        const site = path.resolve(root, HOSTED_SITE_DIR);
-        await fs.cp(path.join(outDir, "assets"), path.join(site, "assets"), { recursive: true });
-        await fs.rm(path.join(outDir, "assets"), { recursive: true });
-        await fs.copyFile(path.join(outDir, "index.html"), path.join(site, "index.html"));
-      },
-    },
-  };
-};
+const hostedSite = (): Plugin => ({
+  name: "aurral-hosted-site",
+  transformIndexHtml: {
+    order: "pre",
+    handler: (html) =>
+      html
+        .replace("/src/main.tsx", "/src/hosted/entry.ts")
+        .replace('src="%BASE_URL%theme.js"', 'src="%BASE_URL%theme.js" data-hosted="1"'),
+  },
+});
 
 export default defineConfig(({ mode }) => {
   const env = loadEnv(mode, cwd(), "");
   const hosted = mode === "hosted";
-  const basePath = hosted
-    ? hostedBuildPath(appVersion)
-    : normalizeBasePathWithTrailingSlash(env.VITE_BASE_PATH || "/");
+  const basePath = hosted ? "/" : normalizeBasePathWithTrailingSlash(env.VITE_BASE_PATH || "/");
   const isDev = mode === "development";
   const apiTarget = env.AURRAL_API_PROXY_TARGET || "http://localhost:3001";
 
@@ -147,12 +126,8 @@ export default defineConfig(({ mode }) => {
       }),
       !hosted && precompress(),
     ],
-    experimental: {
-      renderBuiltUrl: (filename, { type }) =>
-        hosted && type === "asset" ? `/${filename}` : undefined,
-    },
     build: {
-      outDir: hosted ? `${HOSTED_SITE_DIR}${hostedBuildPath(appVersion)}` : "dist",
+      outDir: hosted ? HOSTED_SITE_DIR : "dist",
       emptyOutDir: true,
       manifest: !hosted,
       modulePreload: { polyfill: false },

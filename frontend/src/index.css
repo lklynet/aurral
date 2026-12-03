@@ -12419,6 +12419,15 @@ button.playlist-detail__cover {
   background: color-mix(in srgb, var(--aurral-warning) 8%, var(--aurral-surface-raised));
 }
 
+.app-status-banner--dismissible {
+  align-items: center;
+  padding: 0.75rem 0.75rem 0.75rem 1rem;
+}
+
+.app-status-banner__version {
+  font-family: var(--font-mono);
+}
+
 .app-status-banner__icon {
   width: 1.25rem;
   height: 1.25rem;

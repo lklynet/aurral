@@ -22,7 +22,9 @@ const isServerMessage = (value: unknown): value is WebSocketServerMessage =>
   isRecord(value) && typeof value.type === "string";
 
 const reloadIfServerChanged = (serverVersion: string) => {
-  if (serverVersion === import.meta.env.VITE_APP_VERSION) return false;
+  if (import.meta.env.VITE_HOSTED || serverVersion === import.meta.env.VITE_APP_VERSION) {
+    return false;
+  }
   try {
     if (sessionStorage.getItem(RELOADED_FOR_VERSION_KEY) === serverVersion) return false;
     sessionStorage.setItem(RELOADED_FOR_VERSION_KEY, serverVersion);

@@ -6,9 +6,6 @@ on:
       version:
         required: true
         type: string
-      channel:
-        required: true
-        type: string
 
 permissions:
   contents: read
@@ -27,7 +24,6 @@ jobs:
       CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
       WRANGLER_SEND_METRICS: "false"
       HOSTED_VERSION: ${{ inputs.version }}
-      HOSTED_CHANNEL: ${{ inputs.channel }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -43,7 +39,7 @@ jobs:
       - name: Build
         env:
           VITE_APP_VERSION: ${{ inputs.version }}
-          VITE_RELEASE_CHANNEL: ${{ inputs.channel }}
+          VITE_RELEASE_CHANNEL: stable
         run: pnpm --filter aurral-frontend run build:hosted
 
       - name: Publish and deploy

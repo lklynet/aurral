@@ -1,12 +1,10 @@
-import { net, protocol } from "electron";
+import { protocol } from "electron";
 import fs from "node:fs/promises";
 import path from "node:path";
 
 export const APP_SCHEME = "aurral";
 export const APP_URL = `${APP_SCHEME}://app/`;
 
-const REMOTE_ORIGIN = "https://music.aurral.org";
-const REMOTE_PATH = /^\/(?:assets\/[\w.-]+|r\/[\w.-]+\/(?:[\w-]+\/)*[\w.-]*)$/;
 const CONTENT_SECURITY_POLICY = "script-src 'self'; object-src 'none'; base-uri 'none'";
 
 const TYPES: Record<string, string> = {
@@ -60,29 +58,15 @@ const read = async (root: string, pathname: string) => {
   return body ? respond(body, file) : null;
 };
 
-const fetchRemote = async (cacheRoot: string, pathname: string) => {
-  const file = fileIn(cacheRoot, pathname);
-  if (!file || !REMOTE_PATH.test(pathname)) return null;
-  const response = await net.fetch(`${REMOTE_ORIGIN}${pathname}`).catch(() => null);
-  if (!response?.ok) return null;
-  const body = Buffer.from(await response.arrayBuffer());
-  await fs.mkdir(path.dirname(file), { recursive: true });
-  const temp = `${file}.${process.pid}.tmp`;
-  await fs.writeFile(temp, body);
-  await fs.rename(temp, file);
-  return respond(body, file);
-};
-
-export const handleAppProtocol = ({ webRoot, cacheRoot }: { webRoot: string; cacheRoot: string }) =>
+export const handleAppProtocol = ({ webRoot }: { webRoot: string }) =>
   protocol.handle(APP_SCHEME, async (request) => {
     const url = new URL(request.url);
     if (url.host !== "app") return new Response(null, { status: 404 });
     const pathname = decodeURIComponent(url.pathname);
     const local = await read(webRoot, pathname);
     if (local) return local;
-    if (pathname.startsWith("/assets/") || pathname.startsWith("/r/")) {
-      const cached = (await read(cacheRoot, pathname)) ?? (await fetchRemote(cacheRoot, pathname));
-      return cached ?? new Response(null, { status: 404 });
+    if (pathname.startsWith("/assets/")) {
+      return new Response(null, { status: 404 });
     }
     return (await read(webRoot, "/index.html")) ?? new Response(null, { status: 404 });
   });

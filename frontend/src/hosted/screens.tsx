@@ -10,6 +10,7 @@ import {
 import { createRoot } from "react-dom/client";
 import "@fontsource-variable/inter/opsz.css";
 import "../index.css";
+import { API_VERSION } from "../../../lib/apiContract.ts";
 import {
   DESKTOP_API_FEATURE,
   DESKTOP_SERVER_ADDRESS,
@@ -67,7 +68,12 @@ export type HostedScreen =
   | { kind: "pair"; code: string; address: string }
   | { kind: "unreachable"; address: string; name?: string; isConnect?: boolean }
   | { kind: "ownAddress"; address: string; setup: boolean }
-  | { kind: "unsupported"; address: string; version: string };
+  | {
+      kind: "unsupported";
+      address: string;
+      version: string;
+      reason: "server_too_old" | "client_too_old";
+    };
 
 const HTTPS_DOCS = "https://docs.aurral.org/using/music-aurral-org/";
 
@@ -484,9 +490,18 @@ function CustomServerForm({
       onError(`Couldn't reach ${hostOf(normalized)}.`);
       return;
     }
-    if (desktop && !server.features.includes(DESKTOP_API_FEATURE)) {
+    if (
+      (desktop && !server.features.includes(DESKTOP_API_FEATURE)) ||
+      server.apiVersion < API_VERSION
+    ) {
       onError(
-        `${hostOf(normalized)} runs Aurral ${server.version}, which this app doesn't support. Update the server first.`,
+        `${hostOf(normalized)} runs Aurral ${server.version}, which is too old for ${desktop ? "this app" : "music.aurral.org"}. Update the server first.`,
+      );
+      return;
+    }
+    if (server.apiVersion > API_VERSION) {
+      onError(
+        `${hostOf(normalized)} runs Aurral ${server.version}, which needs a newer version of ${desktop ? "Aurral Desktop" : "music.aurral.org"}.`,
       );
       return;
     }
@@ -1661,9 +1676,13 @@ function Screen({ screen }: { screen: HostedScreen }) {
         <Card
           title={`${hostOf(screen.address)} can't open here`}
           subtitle={
-            desktop
-              ? `It runs Aurral ${screen.version}, which this app doesn't support. Update the server, or open it in your browser.`
-              : `It runs Aurral ${screen.version}, which music.aurral.org doesn't support. Update the server, or open it at its own address.`
+            screen.reason === "client_too_old"
+              ? desktop
+                ? `It runs Aurral ${screen.version}, which needs a newer version of Aurral Desktop. Update the app, or open the server in your browser.`
+                : `It runs Aurral ${screen.version}, which needs a newer version of music.aurral.org. Open it at its own address.`
+              : desktop
+                ? `It runs Aurral ${screen.version}, which is too old for this app. Update the server, or open it in your browser.`
+                : `It runs Aurral ${screen.version}, which is too old for music.aurral.org. Update the server, or open it at its own address.`
           }
         >
           <OpenOwnAddress address={screen.address} />

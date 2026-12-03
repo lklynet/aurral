@@ -327,6 +327,7 @@ test("exchangeServerSession prefers a verified LAN address and falls back to con
 test("LAN preference requires a matching connectInstanceId and switches between LAN and Connect", async () => {
   const mkProbe = (connectInstanceId?: string): ServerProbe => ({
     version: "1.0.0",
+    apiVersion: 2,
     authRequired: true,
     onboardingRequired: false,
     features: [DESKTOP_API_FEATURE],

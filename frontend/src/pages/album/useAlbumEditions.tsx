@@ -2,6 +2,7 @@ import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { useLocation, useSearchParams } from "react-router";
 import { Select } from "../../components/Select";
+import { useAuth } from "../../contexts/AuthContext";
 import { useToast } from "../../contexts/ToastContext";
 import { queryClient, queryKeys } from "../../queryClient.ts";
 import { getReleaseGroupEditions } from "../../utils/api/endpoints/artists.ts";
@@ -25,12 +26,13 @@ export function useAlbumEditions({
 }) {
   const location = useLocation();
   const [searchParams, setSearchParams] = useSearchParams();
+  const { hasFeature } = useAuth();
   const { showError } = useToast();
   const [saving, setSaving] = useState(false);
   const { data } = useQuery({
     queryKey: [...queryKeys.releaseGroupEditions(releaseGroupMbid), libraryAlbumId],
     queryFn: ({ signal }) => getReleaseGroupEditions(releaseGroupMbid ?? "", { signal }),
-    enabled: enabled && Boolean(releaseGroupMbid),
+    enabled: enabled && hasFeature("albumEditions") && Boolean(releaseGroupMbid),
     staleTime: 5 * 60 * 1000,
   });
   const editions = data?.editions ?? NO_EDITIONS;

@@ -596,7 +596,7 @@ function start() {
     ALLOWED_PERMISSIONS.has(permission),
   );
 
-  handleAppProtocol({ webRoot: webRoot(), cacheRoot: path.join(userData, "web-cache") });
+  handleAppProtocol({ webRoot: webRoot() });
 
   const adjustZoom = (delta: number | null) => {
     if (!window || window.isDestroyed()) return;

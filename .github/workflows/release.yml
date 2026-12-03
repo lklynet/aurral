@@ -193,7 +193,6 @@ jobs:
     uses: ./.github/workflows/hosted.yml
     with:
       version: ${{ needs.prepare.outputs.version }}
-      channel: stable
     secrets: inherit
 
   desktop:
