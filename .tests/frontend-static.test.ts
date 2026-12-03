@@ -3,6 +3,7 @@ import fs from "node:fs/promises";
 import http from "node:http";
 import os from "node:os";
 import path from "node:path";
+import { brotliDecompressSync } from "node:zlib";
 import { getRequestListener } from "@hono/node-server";
 import { afterAll, beforeAll, test } from "vite-plus/test";
 import { serveFrontend } from "../backend/routes/frontend.ts";
@@ -70,5 +71,85 @@ test("serves the best precompressed file the client accepts", async () => {
     assert.equal(res.encoding, encoding, label);
     assert.equal(res.vary, "Accept-Encoding", label);
     assert.match(res.type ?? "", pathname.endsWith(".js") ? /javascript/ : /html/, label);
+  }
+});
+
+test("injects route modulepreload links from the Vite manifest", async () => {
+  const manifestDist = await fs.mkdtemp(path.join(os.tmpdir(), "aurral-frontend-manifest-"));
+  let manifestServer: Awaited<ReturnType<typeof createMockHttpServer>> | undefined;
+  try {
+    await fs.mkdir(path.join(manifestDist, ".vite"), { recursive: true });
+    await fs.mkdir(path.join(manifestDist, "assets"), { recursive: true });
+    await fs.writeFile(
+      path.join(manifestDist, "index.html"),
+      '<!doctype html><html><head><script type="module" crossorigin src="/assets/index.js"></script><link rel="modulepreload" crossorigin href="/assets/vendor.js"></head><body></body></html>',
+    );
+    await fs.writeFile(
+      path.join(manifestDist, ".vite", "manifest.json"),
+      JSON.stringify({
+        "index.html": { file: "assets/index.js", imports: ["_vendor.js"] },
+        "_vendor.js": { file: "assets/vendor.js" },
+        "_library-shared.js": {
+          file: "assets/library-shared.js",
+          imports: ["_vendor.js"],
+          css: ["assets/library-shared.css"],
+        },
+        "src/pages/LibraryPage.tsx": {
+          file: "assets/LibraryPage.js",
+          imports: ["index.html", "_library-shared.js"],
+        },
+        "src/pages/playlists/PlaylistDetailPage.tsx": {
+          file: "assets/PlaylistDetailPage.js",
+          imports: ["index.html"],
+        },
+      }),
+    );
+    manifestServer = await createMockHttpServer(
+      getRequestListener(serveFrontend(manifestDist).fetch),
+    );
+
+    const fetchRaw = (pathname: string, acceptEncoding?: string) =>
+      new Promise<{ buf: Buffer; encoding?: string }>((resolve, reject) => {
+        const headers = acceptEncoding === undefined ? {} : { "Accept-Encoding": acceptEncoding };
+        http
+          .get(`${manifestServer!.url}${pathname}`, { headers }, (res) => {
+            const chunks: Buffer[] = [];
+            res.on("data", (chunk: Buffer) => chunks.push(chunk));
+            res.on("end", () =>
+              resolve({ buf: Buffer.concat(chunks), encoding: res.headers["content-encoding"] }),
+            );
+          })
+          .on("error", reject);
+      });
+
+    const br = await fetchRaw("/library", "br, gzip");
+    assert.equal(br.encoding, "br");
+    const libraryHtml = brotliDecompressSync(br.buf).toString("utf8");
+    assert.match(
+      libraryHtml,
+      /<link rel="modulepreload" crossorigin href="\/assets\/LibraryPage\.js">/,
+    );
+    assert.match(
+      libraryHtml,
+      /<link rel="modulepreload" crossorigin href="\/assets\/library-shared\.js">/,
+    );
+    assert.match(
+      libraryHtml,
+      /<link rel="stylesheet" crossorigin href="\/assets\/library-shared\.css">/,
+    );
+    assert.equal(libraryHtml.match(/\/assets\/vendor\.js/g)?.length, 1);
+
+    const playlistBr = await fetchRaw("/library/playlists/abc", "br");
+    assert.match(
+      brotliDecompressSync(playlistBr.buf).toString("utf8"),
+      /<link rel="modulepreload" crossorigin href="\/assets\/PlaylistDetailPage\.js">/,
+    );
+
+    const unmatched = await fetchRaw("/settings", "identity");
+    assert.equal(unmatched.encoding, undefined);
+    assert.equal(unmatched.buf.toString("utf8").includes("LibraryPage.js"), false);
+  } finally {
+    await manifestServer?.close();
+    await fs.rm(manifestDist, { recursive: true, force: true });
   }
 });

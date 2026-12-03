@@ -66,6 +66,14 @@ const waitUntilReady = (child: ChildProcess) =>
     child.once("exit", onExit);
   });
 
+const DESKTOP_YTDLP_ASSETS: Record<string, string> = {
+  "darwin-arm64": "yt-dlp_macos.zip",
+  "darwin-x64": "yt-dlp_macos.zip",
+  "linux-x64": "yt-dlp_linux",
+  "linux-arm64": "yt-dlp_linux_aarch64",
+  "win32-x64": "yt-dlp_win.zip",
+};
+
 export function createLocalServer(options: Options) {
   let state: LocalServerState = { status: "off" };
   let child: ChildProcess | null = null;
@@ -88,6 +96,7 @@ export function createLocalServer(options: Options) {
       log.write(chunk);
       tail = (tail + chunk.toString()).slice(-OUTPUT_TAIL_CHARS);
     };
+    const desktopYtdlpAsset = DESKTOP_YTDLP_ASSETS[`${process.platform}-${process.arch}`];
     const pathEnv = [layout.binDir, process.env.PATH].filter(Boolean).join(path.delimiter);
     const server = spawn(
       layout.node,
@@ -102,6 +111,9 @@ export function createLocalServer(options: Options) {
           AURRAL_HOST: shareOnNetwork ? "0.0.0.0" : "127.0.0.1",
           AURRAL_DATA_DIR: options.dataDir,
           ELECTRON_RUN_AS_NODE: "1",
+          ...(layout.binDir &&
+            process.env.AURRAL_YTDLP_ASSET === undefined &&
+            desktopYtdlpAsset && { AURRAL_YTDLP_ASSET: desktopYtdlpAsset }),
           ...(process.platform === "darwin" &&
             !process.env.PANGOCAIRO_BACKEND && { PANGOCAIRO_BACKEND: "fontconfig" }),
           ...(options.version && { APP_VERSION: options.version }),

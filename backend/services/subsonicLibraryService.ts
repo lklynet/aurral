@@ -8,7 +8,8 @@ import { dbOps, userOps } from "../db/helpers/index.ts";
 import { db } from "../config/db-sqlite.ts";
 import {
   getAlbumStats,
-  getLibraryAlbumPage,
+  getLibraryAlbumSummariesByIds,
+  getLibraryAlbumSummaryPage,
   getLibraryArtistPage,
   getLibraryFavoriteTargetKeys,
   getLibraryGenres,
@@ -23,6 +24,7 @@ import {
   getLibraryIndexLastModified,
   getLibraryTrack,
   getLibraryTrackPage,
+  type LibraryAlbumSummary,
 } from "./libraryQueryService.ts";
 import { fetchReleaseGroupCoverUrl } from "./releaseGroupCoverService.ts";
 import { getLibraryArtwork } from "./libraryArtwork.ts";
@@ -260,7 +262,7 @@ const readField = (value: unknown, key: string): unknown =>
 
 // Clients match the lowercase names Picard writes to RELEASETYPE, so types
 // from MusicBrainz are lowercased too.
-const albumReleaseTypes = ({ metadata }: LibraryAlbum) => {
+const albumReleaseTypes = ({ metadata }: Pick<LibraryAlbum, "metadata">) => {
   const primary = metadata?.albumType || metadata?.releaseType;
   const types = primary
     ? [primary, readField(metadata, "secondaryTypes")]
@@ -688,6 +690,52 @@ const albumData = (library: IndexedLibrary, album: LibraryAlbum) => {
 
 const toAlbumSummary = (library: IndexedLibrary, album: LibraryAlbum) =>
   albumData(library, album).value;
+
+const toSubsonicAlbumSummaries = (summaries: LibraryAlbumSummary[], viewer: Viewer) => {
+  if (!summaries.length) return [];
+  const customAlbumArtwork = getCustomArtworkMap(
+    "album",
+    summaries.map((album) => String(album.id)),
+  );
+  return summaries.map((album) => {
+    const artistValue = {
+      id: idFor("artist", album.artist.identityKey),
+      name: album.artist.name,
+      musicBrainzId: album.artist.mbid || "",
+    };
+    const genres = [
+      ...entityGenres(album.artist),
+      ...entityGenres(album),
+      ...album.trackMetadataList.flatMap((metadata) => entityGenres({ metadata })),
+    ].filter((genre, index, values) => values.indexOf(genre) === index);
+    const updatedAt = customAlbumArtwork.get(String(album.id));
+    const value: SubsonicAlbum = {
+      id: idFor("album", album.identityKey),
+      name: album.title,
+      artist: artistValue.name,
+      artistId: artistValue.id,
+      artists: [artistValue],
+      created: isoDate(album.createdAt),
+      coverArt: updatedAt
+        ? customArtworkId("album", album.id, updatedAt)
+        : idFor("album", album.identityKey),
+      songCount: album.songCount,
+      duration: album.durationSec,
+      starred: viewer.starredAt?.get(`album:${album.identityKey}`),
+      ...ratingFields(viewer, `album:${album.identityKey}`),
+      musicBrainzId: album.mbid || "",
+    };
+    const releaseYear = year(album.releaseDate);
+    if (releaseYear != null) value.year = releaseYear;
+    if (genres.length) {
+      value.genre = genres[0];
+      value.genres = genres.map((name) => ({ name }));
+    }
+    const types = albumReleaseTypes({ metadata: album.metadata });
+    if (types.length) value.releaseTypes = types;
+    return value;
+  });
+};
 
 const toAlbum = (library: IndexedLibrary, album: LibraryAlbum) => {
   const { tracks, value } = albumData(library, album);
@@ -1261,20 +1309,17 @@ export function getAlbumList(options: SubsonicQuery = {}, user: RequestUser | nu
   // Aurral does not currently store per-user ratings. Returning no albums is
   // accurate; falling through would falsely label an alphabetical list as rated.
   if (type === "highest") return [];
-  const library = indexFocusedLibrary(
-    getLibraryAlbumPage({
-      source: "all",
-      availableOnly: true,
-      type,
-      genre: options.genre,
-      fromYear: options.fromYear,
-      toYear: options.toYear,
-      offset,
-      limit,
-    }),
-    viewerFor(user),
-  );
-  return library.albums.map((album) => toAlbumSummary(library, album));
+  const summaries = getLibraryAlbumSummaryPage({
+    source: "all",
+    availableOnly: true,
+    type,
+    genre: options.genre,
+    fromYear: options.fromYear,
+    toYear: options.toYear,
+    offset,
+    limit,
+  });
+  return toSubsonicAlbumSummaries(summaries, viewerFor(user));
 }
 
 export function getSongsByGenre(
@@ -1306,8 +1351,8 @@ const getStarsStmt = db.prepare<[number], StarRow>(
   "SELECT entity_kind, entity_key, created_at FROM subsonic_stars WHERE user_id = ? ORDER BY created_at DESC, entity_kind, entity_key",
 );
 const preparePlayedAlbumsStmt = (orderBy: string) =>
-  db.prepare<[number, number, number], Pick<LibraryAlbumsRow, "identity_key">>(`
-  SELECT album.identity_key
+  db.prepare<[number, number, number], Pick<LibraryAlbumsRow, "id">>(`
+  SELECT album.id
   FROM play_album_stats AS played
   JOIN library_albums AS album
     ON album.identity_key = played.album_key
@@ -1351,21 +1396,12 @@ function getPlayedAlbums(
   { offset, limit }: { offset: number; limit: number },
 ) {
   if (!user?.id || limit === 0) return [];
-  const albumKeys = playedAlbumsStmts[type]
-    .all(user.id, limit, offset)
-    .map((row) => row.identity_key);
-  if (!albumKeys.length) return [];
-  const library = indexFocusedLibrary(
-    getLibrary({
-      availableOnly: true,
-      favoriteKeys: albumKeys.map((key) => ({ kind: "album", key })),
-    }),
+  const albumIds = playedAlbumsStmts[type].all(user.id, limit, offset).map((row) => row.id);
+  if (!albumIds.length) return [];
+  return toSubsonicAlbumSummaries(
+    getLibraryAlbumSummariesByIds({ source: "all", availableOnly: true, ids: albumIds }),
     viewerFor(user),
   );
-  return albumKeys
-    .map((key) => library.albumsByIdentity.get(key))
-    .filter((album): album is NonNullable<typeof album> => Boolean(album))
-    .map((album) => toAlbumSummary(library, album));
 }
 
 // Clients compare lastModified for equality/greater-than, so a star change must land strictly after
@@ -1413,6 +1449,50 @@ const resolvePlaylistSong = (user: SubsonicUser, value: string) => {
   if (!playlistOwnsJob(playlist, job) && job?.playlistType !== "library") return null;
   const track = trackFromJob(job);
   return track ? { kind, playlist, job, track } : null;
+};
+
+const libraryTrackIdsByKeysStmt = db
+  .prepare<[string], number>(
+    "SELECT id FROM library_tracks WHERE identity_key IN (SELECT value FROM json_each(?))",
+  )
+  .pluck();
+
+const resolveSubsonicTracks = (user: SubsonicUser, values: readonly string[]) => {
+  const results: ReturnType<typeof resolveSubsonicTrack>[] = Array.from(
+    { length: values.length },
+    () => null,
+  );
+  const songRequests: { index: number; parsed: { kind: "song"; key: string; albumId?: number } }[] =
+    [];
+  for (let index = 0; index < values.length; index += 1) {
+    const value = values[index]!;
+    const playlistSong = resolvePlaylistSong(user, value);
+    if (playlistSong) {
+      results[index] = playlistSong;
+      continue;
+    }
+    const parsed = parseId(value);
+    if (parsed?.kind === "song") {
+      songRequests.push({ index, parsed });
+    }
+  }
+  if (!songRequests.length) return results;
+  const keys = [...new Set(songRequests.map(({ parsed }) => parsed.key))];
+  const ids = libraryTrackIdsByKeysStmt.all(JSON.stringify(keys));
+  if (!ids.length) return results;
+  const library = indexFocusedLibrary(
+    getLibraryForTrackIds({ ids, source: "all", availableOnly: false }),
+  );
+  for (const { index, parsed } of songRequests) {
+    const track = findLibraryEntry(library, parsed);
+    const normalized = trackFromLibrary(
+      library,
+      track,
+      findCopyAlbum(library, track, parsed.albumId),
+    );
+    results[index] = normalized ? { kind: "song", track: normalized, libraryTrack: track } : null;
+  }
+  return results;
 };
 
 const resolveSubsonicTrack = (user: SubsonicUser, value: string) => {
@@ -1551,7 +1631,7 @@ export async function createSubsonicPlaylist(
   if (!hasPermission(user, "accessPlaylists")) return null;
   const safeName = String(name || "").trim();
   if (!safeName) return null;
-  const resolved = songIds.map((id) => resolveSubsonicTrack(user, id));
+  const resolved = resolveSubsonicTracks(user, songIds);
   if (resolved.some((entry) => !entry)) return null;
   const playlist = flowPlaylistConfig.createStaticPlaylist({
     id: randomUUID(),
@@ -1637,7 +1717,7 @@ export async function updateSubsonicPlaylist(
             }
             return entry;
           });
-    const resolvedAdds = (songIds ?? songIdsToAdd).map((id) => resolveSubsonicTrack(user, id));
+    const resolvedAdds = resolveSubsonicTracks(user, songIds ?? songIdsToAdd);
     if (!resolvedAdds.every((entry) => entry !== null)) return null;
     const removedIndexes = new Set(removedEntries.map(({ trackIndex }) => trackIndex));
     const keptTracks =

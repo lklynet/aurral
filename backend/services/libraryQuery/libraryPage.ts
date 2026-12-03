@@ -15,6 +15,7 @@ import {
   DEFAULT_PAGE_SIZE,
   getPageTotal,
   isPageKind,
+  LIBRARY_VIEW,
   MAX_ARTIST_PROJECTION_PAGE_SIZE,
   MAX_PAGE_SIZE,
   mediaSourcePredicate,
@@ -24,6 +25,7 @@ import {
   type LibraryAvailability,
   type LibraryCanonicalRow,
   type LibraryGenre,
+  type LibraryRowArtist,
   type LibraryScope,
   type LibraryTrack,
 } from "./core.ts";
@@ -37,8 +39,6 @@ import {
   statusPredicate,
   text,
   TRACK_PLAY_COUNT,
-  TRACK_PLAYED,
-  TRACK_PLAYS,
 } from "./pageSql.ts";
 import { getLibraryGenreStats } from "./genres.ts";
 import { artistAlbumIdsSql, resolveLibraryReferenceIds } from "./scoped.ts";
@@ -168,8 +168,16 @@ function buildPageQuery({
       parameters.push(Number(albumId));
     }
     if (sort === "played" || sort === "plays") {
-      where.push(TRACK_PLAYED);
-      parameters.push(userId ?? -1);
+      from += `
+        JOIN (
+          SELECT title, artist, MAX(played_at) AS last_played_at
+          FROM play_events
+          WHERE user_id = ?
+          GROUP BY title COLLATE NOCASE, artist COLLATE NOCASE
+        ) AS played
+          ON track.title = played.title COLLATE NOCASE
+          AND (track.artist_name = played.artist COLLATE NOCASE OR artist.name = played.artist COLLATE NOCASE)`;
+      joinParameters.push(userId ?? -1);
     }
   }
 
@@ -227,8 +235,7 @@ function buildPageQuery({
   } else if (kind === "artists" && sort === "plays") {
     orderBy = `played.play_count ${latestFirst}, played.last_played_at ${latestFirst}, artist.id`;
   } else if (kind === "tracks" && sort === "played") {
-    orderBy = `(SELECT MAX(play.played_at) ${TRACK_PLAYS}) ${latestFirst}, track.id`;
-    orderParameters.push(userId ?? -1);
+    orderBy = `MAX(played.last_played_at) ${latestFirst}, track.id`;
   } else if (sort === "released" && kind !== "genres") {
     const dated = (alias: string) =>
       `CASE WHEN ${alias}.release_date GLOB '[0-9][0-9][0-9][0-9]*' THEN ${alias}.release_date END`;
@@ -333,6 +340,7 @@ type AlbumTrackPageOptions = {
   sort?: string;
   direction?: string;
   artistId?: string | number | null;
+  includeGenres?: boolean;
 };
 
 function buildAlbumTrackPageQuery(
@@ -583,7 +591,10 @@ function getAlbumTrackPage(
     artists: summary.artist ? [summary.artist] : [],
     albums,
     tracks: pageItems,
-    genres: getLibraryGenreStats({ sourceFilter, availableOnly: false }),
+    genres:
+      options.includeGenres === false
+        ? []
+        : getLibraryGenreStats({ sourceFilter, availableOnly: false }),
   };
 }
 
@@ -644,6 +655,7 @@ type LibraryPageOptions = LibraryScope & {
   albumId?: string | number | null;
   userId?: number | null;
   favorites?: LibraryFavorites | null;
+  includeGenres?: boolean;
 };
 
 type LibraryPageItems = {
@@ -668,6 +680,48 @@ type LibraryPage<Kind extends keyof LibraryPageItems = keyof LibraryPageItems> =
   };
 }[Kind];
 
+function queryReleasedTrackIds({
+  sourceFilter,
+  availableOnly,
+  limit,
+  offset,
+}: {
+  sourceFilter: string | null;
+  availableOnly: LibraryAvailability;
+  limit: number;
+  offset: number;
+}): number[] | null {
+  const needed = offset + limit;
+  if (needed > 1000) return null;
+  const media = pageMediaExists("tracks", sourceFilter, availableOnly);
+  const trackMediaWhere = media.sql.replace(/\btrack\.id\b/g, "album_track.track_id");
+  const rows = db
+    .prepare<unknown[], { track_id: number; release_date: string }>(
+      `SELECT album_track.track_id, album.release_date
+       FROM library_albums AS album INDEXED BY idx_library_albums_release_date
+       JOIN library_album_tracks AS album_track ON album_track.album_id = album.id
+       WHERE album.release_date GLOB '[0-9][0-9][0-9][0-9]*'
+         AND ${trackMediaWhere}
+       ORDER BY album.release_date DESC`,
+    )
+    .iterate(...media.parameters);
+  const seen = new Map<number, string>();
+  let cutoffDate: string | null = null;
+  for (const row of rows) {
+    if (cutoffDate !== null && row.release_date < cutoffDate) break;
+    if (seen.has(row.track_id)) continue;
+    seen.set(row.track_id, row.release_date);
+    if (cutoffDate === null && seen.size >= needed) {
+      cutoffDate = row.release_date;
+    }
+  }
+  if (seen.size < needed) return null;
+  return [...seen.entries()]
+    .sort((left, right) => (right[1] < left[1] ? -1 : right[1] > left[1] ? 1 : left[0] - right[0]))
+    .slice(offset, offset + limit)
+    .map(([id]) => id);
+}
+
 export function getLibraryPage<Kind extends keyof LibraryPageItems>(
   options: LibraryPageOptions & { kind: Kind },
 ): LibraryPage<Kind>;
@@ -691,6 +745,7 @@ export function getLibraryPage({
   albumId: albumReference = null,
   userId = null,
   favorites = null,
+  includeGenres = true,
 }: LibraryPageOptions = {}): LibraryPage {
   const albumId =
     text(albumReference) && !/^\d+$/.test(text(albumReference))
@@ -754,6 +809,7 @@ export function getLibraryPage({
       sort: normalizedSort,
       direction: normalizedDirection,
       artistId,
+      includeGenres,
     });
   }
 
@@ -771,12 +827,43 @@ export function getLibraryPage({
     userId,
     favorites,
   });
-  const total = getPageTotal(
-    `SELECT COUNT(DISTINCT ${queryDefinition.idExpression}) AS total
-     ${queryDefinition.from}
-     WHERE ${queryDefinition.where}`,
-    queryDefinition.parameters,
-  );
+  const unfilteredTrackRelationsOnlyForSort =
+    normalizedKind === "tracks" &&
+    !artistId &&
+    !albumId &&
+    !genre &&
+    !status &&
+    !favorites &&
+    !normalizedQuery &&
+    normalizedSort !== "played" &&
+    normalizedSort !== "plays";
+  const countMedia = unfilteredTrackRelationsOnlyForSort
+    ? pageMediaExists("tracks", sourceFilter, availableOnly)
+    : null;
+  const total = countMedia
+    ? getPageTotal(
+        `SELECT COUNT(*) AS total
+         FROM library_tracks AS track
+         WHERE ${countMedia.sql}`,
+        countMedia.parameters,
+      )
+    : getPageTotal(
+        `SELECT COUNT(DISTINCT ${queryDefinition.idExpression}) AS total
+         ${queryDefinition.from}
+         WHERE ${queryDefinition.where}`,
+        queryDefinition.parameters,
+      );
+  const fastReleasedTrackIds =
+    unfilteredTrackRelationsOnlyForSort &&
+    normalizedSort === "released" &&
+    normalizedDirection !== "desc"
+      ? queryReleasedTrackIds({
+          sourceFilter,
+          availableOnly,
+          limit: currentPageSize,
+          offset: currentOffset,
+        })
+      : null;
   const matchingIds = `SELECT ${queryDefinition.idExpression} AS page_id
      ${queryDefinition.from}
      WHERE ${queryDefinition.where}`;
@@ -800,18 +887,20 @@ export function getLibraryPage({
     : `${matchingIds}
      ${queryDefinition.groupBy ? `GROUP BY ${queryDefinition.groupBy}` : ""}
      ORDER BY ${queryDefinition.orderBy}`;
-  const ids = db
-    .prepare<unknown[], { page_id: number }>(
-      `${pageQuery}
-     LIMIT ? OFFSET ?`,
-    )
-    .all(
-      ...queryDefinition.parameters,
-      ...queryDefinition.orderParameters,
-      currentPageSize,
-      currentOffset,
-    )
-    .map((row) => row.page_id);
+  const ids =
+    fastReleasedTrackIds ??
+    db
+      .prepare<unknown[], { page_id: number }>(
+        `${pageQuery}
+       LIMIT ? OFFSET ?`,
+      )
+      .all(
+        ...queryDefinition.parameters,
+        ...queryDefinition.orderParameters,
+        currentPageSize,
+        currentOffset,
+      )
+      .map((row) => row.page_id);
   if (normalizedKind === "artists") {
     const library = getLibraryArtistPage({
       source: sourceFilter,
@@ -833,7 +922,7 @@ export function getLibraryPage({
       artists: items,
       albums: [],
       tracks: [],
-      genres: getLibraryGenreStats({ sourceFilter, availableOnly }),
+      genres: includeGenres ? getLibraryGenreStats({ sourceFilter, availableOnly }) : [],
     };
   }
   const library = getPageLibrary(normalizedKind, ids, sourceFilter, availableOnly, albumId);
@@ -892,7 +981,7 @@ export function getLibraryPage({
     );
   }
 
-  const genres = getLibraryGenreStats({ sourceFilter, availableOnly });
+  const genres = includeGenres ? getLibraryGenreStats({ sourceFilter, availableOnly }) : [];
   if (normalizedKind === "albums") {
     return {
       kind: normalizedKind,
@@ -1087,5 +1176,393 @@ export function getLibraryTrackQueueIds({
   return {
     trackIds: rows.slice(0, boundedLimit),
     hasMore: rows.length > boundedLimit,
+  };
+}
+
+type AlbumCardRow = AlbumTrackSummaryRow & {
+  track_count: number;
+  available_track_count: number;
+};
+
+function hydrateAlbumCards(albumIds: number[], sourceFilter: string | null) {
+  if (!albumIds.length) return { artists: [] as LibraryRowArtist[], albums: [] as LibraryAlbum[] };
+  const mediaConditions = [
+    "media.track_id = album_track.track_id",
+    albumMediaCondition("media", "album_track"),
+  ];
+  const parameters: unknown[] = [];
+  const sourceClause = mediaSourcePredicate(sourceFilter, "media");
+  if (sourceClause.sql) {
+    mediaConditions.push(sourceClause.sql);
+    parameters.push(...sourceClause.parameters);
+  }
+  parameters.push(...albumIds);
+  const rows = db
+    .prepare<unknown[], AlbumCardRow>(
+      `SELECT
+       artist.id AS artist_id,
+       artist.identity_key AS artist_identity_key,
+       artist.mbid AS artist_mbid,
+       artist.name AS artist_name,
+       artist.sort_name AS artist_sort_name,
+       artist.metadata_json AS artist_metadata_json,
+       album.id AS album_id,
+       album.identity_key AS album_identity_key,
+       album.mbid AS album_mbid,
+       album.release_group_mbid AS album_release_group_mbid,
+       album.title AS album_title,
+       album.album_artist AS album_artist,
+       album.release_date AS album_release_date,
+       album.created_at AS album_created_at,
+       album.metadata_json AS album_metadata_json,
+       GROUP_CONCAT(DISTINCT media.source) AS sources,
+       GROUP_CONCAT(DISTINCT CASE WHEN media.available = 1 THEN media.friend_library_id END) AS friend_library_ids,
+       MAX(media.available) AS available,
+       MAX(media.available AND media.release_tagged) AS release_tagged,
+       COUNT(DISTINCT album_track.track_id) AS track_count,
+       COUNT(DISTINCT CASE WHEN media.available = 1 THEN album_track.track_id END) AS available_track_count
+     FROM library_albums AS album
+     JOIN library_artists AS artist ON artist.id = album.artist_id
+     LEFT JOIN library_album_tracks AS album_track ON album_track.album_id = album.id
+     LEFT JOIN library_media_files AS media ON ${mediaConditions.join(" AND ")}
+     WHERE album.id IN (${albumIds.map(() => "?").join(",")})
+     GROUP BY album.id`,
+    )
+    .all(...parameters);
+
+  const artistManagement = getManagementMap("artist");
+  const albumManagement = getManagementMap("album");
+  const albumCredits = creditsByAlbumIds(rows.map((row) => row.album_id));
+  const artists = new Map<number, LibraryRowArtist>();
+  const albums: LibraryAlbum[] = [];
+
+  for (const row of rows) {
+    const sources = parseSources(row.sources);
+    const friendLibraryIds = parseSources(row.friend_library_ids ?? null);
+    const available = Boolean(row.available);
+
+    let artist = artists.get(row.artist_id);
+    if (!artist) {
+      const artistMeta = readLibraryMetadata(row.artist_metadata_json);
+      const management = artistManagement.get(row.artist_id);
+      artist = {
+        id: row.artist_id,
+        identityKey: row.artist_identity_key,
+        mbid: row.artist_mbid,
+        name: row.artist_name,
+        sortName: row.artist_sort_name,
+        metadata: artistMeta,
+        monitored: artistMeta?.monitored === true,
+        albumIds: [],
+        managed: Boolean(management),
+        monitorMode: management?.monitorMode ?? null,
+        sources: [],
+        available: false,
+      };
+      artists.set(row.artist_id, artist);
+    }
+    if (!artist.albumIds.includes(row.album_id)) artist.albumIds.push(row.album_id);
+    for (const source of sources) {
+      if (!artist.sources.includes(source)) artist.sources.push(source);
+    }
+    if (available) artist.available = true;
+    if (friendLibraryIds.length) {
+      artist.friendLibraryIds ??= [];
+      for (const id of friendLibraryIds) {
+        if (!artist.friendLibraryIds.includes(id)) artist.friendLibraryIds.push(id);
+      }
+    }
+
+    const albumMeta = readLibraryMetadata(row.album_metadata_json);
+    const management = albumManagement.get(row.album_id);
+    const credits = albumCredits.get(row.album_id);
+    albums.push({
+      id: row.album_id,
+      identityKey: row.album_identity_key,
+      mbid: row.album_mbid,
+      releaseGroupMbid: row.album_release_group_mbid,
+      artistId: row.artist_id,
+      title: row.album_title,
+      albumArtist: row.album_artist,
+      releaseDate: row.album_release_date,
+      createdAt: row.album_created_at,
+      metadata: albumMeta,
+      monitored: isAlbumMonitored(albumMeta, management),
+      ...(credits?.length && { creditedArtistMbids: credits }),
+      ...(row.release_tagged && { releaseTagged: true as const }),
+      trackIds: [],
+      trackCount: Number(row.track_count || 0),
+      availableTrackCount: Number(row.available_track_count || 0),
+      managed: Boolean(management),
+      monitorMode: management?.monitorMode ?? null,
+      sources,
+      source: sources.length === 1 ? sources[0] : null,
+      ...(friendLibraryIds.length && { friendLibraryIds }),
+      available,
+    });
+  }
+
+  for (const artist of artists.values()) {
+    artist.sources.sort();
+    artist.source = artist.sources.length === 1 ? artist.sources[0] : null;
+  }
+
+  return { artists: [...artists.values()], albums };
+}
+
+function queryHomeAlbumIds({
+  sort,
+  sourceFilter,
+  availableOnly,
+  userId,
+  limit,
+}: {
+  sort: string;
+  sourceFilter: string | null;
+  availableOnly: LibraryAvailability;
+  userId: number | null;
+  limit: number;
+}): number[] {
+  const queryDefinition = buildPageQuery({
+    kind: "albums",
+    sourceFilter,
+    availableOnly,
+    query: "",
+    genre: "",
+    status: null,
+    sort,
+    direction: "asc",
+    artistId: null,
+    albumId: null,
+    userId,
+    favorites: null,
+  });
+  return db
+    .prepare<unknown[], { page_id: number }>(
+      `SELECT ${queryDefinition.idExpression} AS page_id
+       ${queryDefinition.from}
+       WHERE ${queryDefinition.where}
+       ORDER BY ${queryDefinition.orderBy}
+       LIMIT ?`,
+    )
+    .all(...queryDefinition.parameters, ...queryDefinition.orderParameters, limit)
+    .map((row) => row.page_id);
+}
+
+function sampleHomeRandomAlbumIds(sourceFilter: string | null, limit: number): number[] {
+  const maxId = Number(
+    db
+      .prepare<[], { maximum: number | null }>("SELECT max(id) AS maximum FROM library_albums")
+      .get()?.maximum || 0,
+  );
+  if (maxId <= 0) return [];
+  const probeSize = Math.min(maxId, Math.max(limit * 6, 160), 400);
+  const probes: number[] = [];
+  if (maxId <= probeSize) {
+    for (let id = 1; id <= maxId; id += 1) probes.push(id);
+  } else {
+    const picked = new Set<number>();
+    const maxAttempts = probeSize * 6;
+    for (let attempt = 0; attempt < maxAttempts && picked.size < probeSize; attempt += 1) {
+      picked.add(Math.floor(Math.random() * maxId) + 1);
+    }
+    probes.push(...picked);
+  }
+  const media = pageMediaExists("albums", sourceFilter, true);
+  const rows = db
+    .prepare<unknown[], { id: number }>(
+      `SELECT album.id
+       FROM library_albums AS album
+       WHERE album.id IN (${probes.map(() => "?").join(",")})
+         AND ${media.sql}`,
+    )
+    .all(...probes, ...media.parameters)
+    .map((row) => row.id);
+  if (rows.length >= limit || maxId <= probeSize) {
+    return shuffle(rows).slice(0, limit);
+  }
+  return queryHomeAlbumIds({
+    sort: "random",
+    sourceFilter,
+    availableOnly: true,
+    userId: null,
+    limit,
+  });
+}
+
+function queryHomeReleasedAlbumIds(sourceFilter: string | null, limit: number): number[] {
+  const media = pageMediaExists("albums", sourceFilter, true);
+  const dated = db
+    .prepare<unknown[], { page_id: number }>(
+      `SELECT album.id AS page_id
+       FROM library_albums AS album INDEXED BY idx_library_albums_release_date
+       WHERE album.release_date >= '0' AND album.release_date < ':'
+         AND album.release_date GLOB '[0-9][0-9][0-9][0-9]*'
+         AND ${media.sql}
+       ORDER BY album.release_date DESC
+       LIMIT ?`,
+    )
+    .all(...media.parameters, limit)
+    .map((row) => row.page_id);
+  if (dated.length >= limit) return dated;
+  return queryHomeAlbumIds({
+    sort: "released",
+    sourceFilter,
+    availableOnly: true,
+    userId: null,
+    limit,
+  });
+}
+
+function queryHomeNewestAlbumIds(sourceFilter: string | null, limit: number): number[] {
+  const hasNullAlbumMedia = Boolean(
+    db
+      .prepare<[], { found: number }>(
+        "SELECT 1 AS found FROM library_media_files WHERE album_id IS NULL LIMIT 1",
+      )
+      .get()?.found,
+  );
+  if (hasNullAlbumMedia) {
+    return queryHomeAlbumIds({
+      sort: "newest",
+      sourceFilter,
+      availableOnly: LIBRARY_VIEW,
+      userId: null,
+      limit,
+    });
+  }
+  const conditions = ["album_id IS NOT NULL"];
+  const parameters: unknown[] = [];
+  const sourceClause = mediaSourcePredicate(sourceFilter, "library_media_files");
+  if (sourceClause.sql) {
+    conditions.push(sourceClause.sql);
+    parameters.push(...sourceClause.parameters);
+  }
+  const visible = pageMediaExists("albums", sourceFilter, LIBRARY_VIEW);
+  const checkVisibleStmt = db.prepare<unknown[], { found: number }>(
+    `SELECT 1 AS found FROM library_albums AS album WHERE album.id = ? AND ${visible.sql}`,
+  );
+  const rows = db
+    .prepare<unknown[], { album_id: number; available: number }>(
+      `SELECT album_id, available
+       FROM library_media_files INDEXED BY idx_library_media_files_created_album
+       WHERE ${conditions.join(" AND ")}
+       ORDER BY created_at DESC`,
+    )
+    .iterate(...parameters);
+
+  const collected: number[] = [];
+  const seen = new Set<number>();
+  for (const row of rows) {
+    if (seen.has(row.album_id)) continue;
+    seen.add(row.album_id);
+    if (row.available === 1 || checkVisibleStmt.get(row.album_id, ...visible.parameters)?.found) {
+      collected.push(row.album_id);
+      if (collected.length >= limit) break;
+    }
+  }
+  if (collected.length >= limit) return collected;
+  return queryHomeAlbumIds({
+    sort: "newest",
+    sourceFilter,
+    availableOnly: LIBRARY_VIEW,
+    userId: null,
+    limit,
+  });
+}
+
+function getHomeTotals(sourceFilter: string | null): { total: number; trackTotal: number } {
+  const albumQuery = buildPageQuery({
+    kind: "albums",
+    sourceFilter,
+    availableOnly: LIBRARY_VIEW,
+    query: "",
+    genre: "",
+    status: null,
+    sort: "newest",
+    direction: "asc",
+    artistId: null,
+    albumId: null,
+    userId: null,
+    favorites: null,
+  });
+  const trackQuery = buildPageQuery({
+    kind: "tracks",
+    sourceFilter,
+    availableOnly: true,
+    query: "",
+    genre: "",
+    status: null,
+    sort: "newest",
+    direction: "asc",
+    artistId: null,
+    albumId: null,
+    userId: null,
+    favorites: null,
+  });
+  const albumTotal = getPageTotal(
+    `SELECT COUNT(DISTINCT ${albumQuery.idExpression}) AS total
+     ${albumQuery.from}
+     WHERE ${albumQuery.where}`,
+    albumQuery.parameters,
+  );
+  const trackTotal = getPageTotal(
+    `SELECT COUNT(DISTINCT ${trackQuery.idExpression}) AS total
+     ${trackQuery.from}
+     WHERE ${trackQuery.where}`,
+    trackQuery.parameters,
+  );
+  return { total: albumTotal + trackTotal, trackTotal };
+}
+
+export function getLibraryHome({
+  source = null,
+  userId = null,
+  limit = 20,
+}: {
+  source?: unknown;
+  userId?: number | null;
+  limit?: number;
+} = {}) {
+  const sourceFilter = normalizeSource(source);
+  const railLimit = pageSize(limit, MAX_PAGE_SIZE);
+  const plays =
+    userId == null
+      ? []
+      : queryHomeAlbumIds({
+          sort: "plays",
+          sourceFilter,
+          availableOnly: LIBRARY_VIEW,
+          userId,
+          limit: railLimit,
+        });
+  const played =
+    userId == null
+      ? []
+      : queryHomeAlbumIds({
+          sort: "played",
+          sourceFilter,
+          availableOnly: LIBRARY_VIEW,
+          userId,
+          limit: railLimit,
+        });
+  const random = sampleHomeRandomAlbumIds(sourceFilter, railLimit);
+  const newest = queryHomeNewestAlbumIds(sourceFilter, railLimit);
+  const released = queryHomeReleasedAlbumIds(sourceFilter, railLimit);
+
+  const uniqueAlbumIds = [...new Set([...plays, ...random, ...newest, ...played, ...released])];
+  const { artists, albums } = hydrateAlbumCards(uniqueAlbumIds, sourceFilter);
+  const genres = getLibraryGenreStats({ sourceFilter, availableOnly: LIBRARY_VIEW });
+  const { total, trackTotal } = getHomeTotals(sourceFilter);
+  const hasItems = total > 0 || uniqueAlbumIds.length > 0 || genres.length > 0;
+
+  return {
+    rails: { plays, random, newest, played, released },
+    artists,
+    albums,
+    genres,
+    total,
+    trackTotal,
+    hasItems,
   };
 }

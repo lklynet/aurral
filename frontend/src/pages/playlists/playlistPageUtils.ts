@@ -2,7 +2,7 @@ import { useCallback, useMemo } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { Circle, CircleDot, Square, SquareCheck } from "../../components/icons";
 import { queryClient, queryKeys } from "../../queryClient.ts";
-import { playlistJobsQueryOptions } from "../../queryOptions.ts";
+import { playlistJobsQueryOptions } from "../../utils/playlistQueryOptions.ts";
 import { getPlaylistRunActivity } from "./playlistRunActivity";
 import lastfmLogo from "../../../images/logos/last-fm-color.svg";
 import listenbrainzLogo from "../../../images/logos/listenbrainz-color.svg";

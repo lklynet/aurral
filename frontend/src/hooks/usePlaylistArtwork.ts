@@ -1,6 +1,6 @@
 import { useCallback } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { playlistStatusQueryOptions } from "../queryOptions.ts";
+import { playlistStatusQueryOptions } from "../utils/playlistOrderQuery.ts";
 import { getPlaylistArtworkUrl } from "../utils/api/playlistUrls.ts";
 import { queryClient, queryKeys } from "../queryClient.ts";
 

@@ -248,26 +248,38 @@ function mainGenres(artistIds: number[]) {
   if (!artistIds.length) return main;
   const rows = db
     .prepare<number[], { artistId: number; genre: string | null; tracks: number }>(
-      `WITH artist_tracks AS (
-         SELECT album.artist_id AS artistId, album.id AS albumId, link.track_id AS trackId
+      `WITH artist_tracks AS MATERIALIZED (
+         SELECT DISTINCT album.artist_id AS artistId, album.id AS albumId, link.track_id AS trackId
          FROM library_albums AS album
          JOIN library_album_tracks AS link ON link.album_id = album.id
          WHERE album.artist_id IN (${placeholders(artistIds)})
        ),
-       track_genres AS (
-         SELECT own.artistId, own.trackId, genres.genre_key AS genre FROM artist_tracks AS own
+       direct_genres AS MATERIALIZED (
+         SELECT DISTINCT own.artistId, own.trackId, genres.genre_key AS genre
+         FROM artist_tracks AS own
          JOIN library_entity_genres AS genres
            ON genres.entity_kind = 'tracks' AND genres.entity_id = own.trackId
-         UNION
-         SELECT own.artistId, own.trackId, genres.genre_key FROM artist_tracks AS own
-         JOIN library_entity_genres AS genres
-           ON genres.entity_kind = 'albums' AND genres.entity_id = own.albumId
+       ),
+       untagged_tracks AS MATERIALIZED (
+         SELECT own.artistId, own.albumId, own.trackId
+         FROM artist_tracks AS own
          WHERE ${untagged("tracks", "own.trackId")}
-         UNION
-         SELECT own.artistId, own.trackId, genres.genre_key FROM artist_tracks AS own
-         JOIN library_entity_genres AS genres
-           ON genres.entity_kind = 'artists' AND genres.entity_id = own.artistId
-         WHERE ${untagged("tracks", "own.trackId")} AND ${untagged("albums", "own.albumId")}
+       ),
+       track_genres AS MATERIALIZED (
+         SELECT artistId, trackId, genre FROM direct_genres
+         UNION ALL
+         SELECT artistId, trackId, genre FROM (
+           SELECT own.artistId, own.trackId, genres.genre_key AS genre
+           FROM untagged_tracks AS own
+           JOIN library_entity_genres AS genres
+             ON genres.entity_kind = 'albums' AND genres.entity_id = own.albumId
+           UNION
+           SELECT own.artistId, own.trackId, genres.genre_key
+           FROM untagged_tracks AS own
+           JOIN library_entity_genres AS genres
+             ON genres.entity_kind = 'artists' AND genres.entity_id = own.artistId
+           WHERE ${untagged("albums", "own.albumId")}
+         )
        )
        SELECT artistId, genre, COUNT(*) AS tracks FROM track_genres GROUP BY artistId, genre
        UNION ALL

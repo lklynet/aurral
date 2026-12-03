@@ -1,5 +1,12 @@
 import { getAppBasePath } from "../basePath.ts";
 import { activeServer, HOSTED, updateActiveServer } from "../server.ts";
+import {
+  clearBootBootstrap,
+  clearBootDiscoverHome,
+  clearBootLibraryHome,
+  clearBootResponses,
+  consumeBootResponse,
+} from "../bootPrefetch.ts";
 
 const getDefaultApiBaseUrl = () => {
   if (HOSTED) return `${activeServer?.address ?? ""}/api`;
@@ -102,9 +109,42 @@ async function ensureOk(res: Response, url: string) {
   throw error;
 }
 
+const awaitWithSignal = <T>(promise: Promise<T>, signal?: AbortSignal | null): Promise<T> => {
+  if (!signal) return promise;
+  if (signal.aborted) {
+    return Promise.reject(
+      signal.reason ?? new DOMException("The operation was aborted.", "AbortError"),
+    );
+  }
+  return new Promise<T>((resolve, reject) => {
+    const onAbort = () =>
+      reject(signal.reason ?? new DOMException("The operation was aborted.", "AbortError"));
+    signal.addEventListener("abort", onAbort, { once: true });
+    promise.then(
+      (value) => {
+        signal.removeEventListener("abort", onAbort);
+        resolve(value);
+      },
+      (err) => {
+        signal.removeEventListener("abort", onAbort);
+        reject(err);
+      },
+    );
+  });
+};
+
 export const apiFetchWithin =
   (timeoutMs: number) =>
   async (input: RequestInfo | URL, init: RequestInit = {}) => {
+    const url = input instanceof Request ? input.url : String(input);
+    const method = (init.method || (input instanceof Request ? input.method : "GET")).toUpperCase();
+    if (method === "GET") {
+      const preloaded = consumeBootResponse(url);
+      if (preloaded) {
+        const res = await awaitWithSignal(preloaded, init.signal);
+        if (res) return ensureOk(res, url);
+      }
+    }
     const headers = new Headers(init.headers);
     const token = getRequestToken();
     if (token) headers.set("Authorization", `Bearer ${token}`);
@@ -115,7 +155,7 @@ export const apiFetchWithin =
       signal: init.signal ? AbortSignal.any([init.signal, timeout]) : timeout,
       redirect: "manual",
     });
-    return ensureOk(res, input instanceof Request ? input.url : String(input));
+    return ensureOk(res, url);
   };
 
 export const apiFetch = apiFetchWithin(REQUEST_TIMEOUT_MS);
@@ -153,6 +193,10 @@ export const setStoredAuth = ({ token = "" }: { token?: string } = {}) => {
 };
 
 export const clearAuthStorage = () => {
+  clearBootBootstrap();
+  clearBootLibraryHome();
+  clearBootDiscoverHome();
+  clearBootResponses();
   if (HOSTED) return updateActiveServer({ token: "" });
   globalThis?.sessionStorage?.removeItem(AUTH_TOKEN_KEY);
   globalThis?.localStorage?.removeItem(AUTH_TOKEN_KEY);

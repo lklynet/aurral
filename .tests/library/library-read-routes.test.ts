@@ -342,3 +342,172 @@ test("library track queue shuffles across the entire library, excludes seen trac
     db.prepare("DELETE FROM users WHERE id = ?").run(user.id);
   }
 });
+
+test("GET /api/library/home returns ordered rails, deduplicated albums, recent tracks, and strips paths", async () => {
+  const root = await mkdtemp(path.join(tmpdir(), "aurral-library-home-route-"));
+  const user = { id: 98_201, username: "home-route-user", role: "user" as const };
+  const artistIds: number[] = [];
+  const albumIds: number[] = [];
+  const trackIds: number[] = [];
+
+  try {
+    db.prepare(
+      "INSERT OR REPLACE INTO users (id, username, password_hash, role, permissions) VALUES (?, ?, 'hash', 'user', '{}')",
+    ).run(user.id, user.username);
+
+    const artist = upsertLibraryArtist({
+      identityKey: "home-route:artist",
+      mbid: "81111111-1111-4111-8111-111111111111",
+      name: "Home Route Artist",
+    });
+    artistIds.push(artist.id);
+
+    const specs = [
+      {
+        slug: "older",
+        title: "Older Release",
+        releaseDate: "2020-01-10",
+        createdAt: "2025-01-01T00:00:00.000Z",
+        plays: 3,
+        playedAt: Date.parse("2026-01-01T00:00:00.000Z"),
+      },
+      {
+        slug: "newer",
+        title: "Newer Release",
+        releaseDate: "2024-06-15",
+        createdAt: "2026-06-01T00:00:00.000Z",
+        plays: 1,
+        playedAt: Date.parse("2026-06-02T00:00:00.000Z"),
+      },
+      {
+        slug: "undated",
+        title: "Undated Release",
+        releaseDate: null,
+        createdAt: "2025-06-01T00:00:00.000Z",
+        plays: 0,
+        playedAt: null,
+      },
+    ];
+
+    const bySlug = new Map<string, number>();
+    for (const [index, spec] of specs.entries()) {
+      const album = upsertLibraryAlbum({
+        identityKey: `home-route:album:${spec.slug}`,
+        artistId: artist.id,
+        title: spec.title,
+        albumArtist: artist.name,
+        releaseDate: spec.releaseDate,
+        metadata: { genres: ["HomeJazz"] },
+      });
+      albumIds.push(album.id);
+      bySlug.set(spec.slug, album.id);
+
+      const track = upsertLibraryTrack({
+        identityKey: `home-route:track:${spec.slug}`,
+        title: `Home Track ${spec.slug}`,
+        artistName: artist.name,
+      });
+      trackIds.push(track.id);
+      linkLibraryAlbumTrack({ albumId: album.id, trackId: track.id, trackNumber: index + 1 });
+
+      const filePath = path.join(root, `${spec.slug}.flac`);
+      await writeFile(filePath, "fixture");
+      const media = upsertLibraryMediaFile({
+        trackId: track.id,
+        albumId: album.id,
+        source: "aurral",
+        path: filePath,
+        format: "flac",
+        size: 7,
+      });
+      db.prepare("UPDATE library_media_files SET created_at = ? WHERE id = ?").run(
+        spec.createdAt,
+        requireFixture(media).id,
+      );
+
+      if (spec.plays > 0 && spec.playedAt !== null) {
+        db.prepare(
+          "INSERT OR REPLACE INTO play_album_stats (user_id, album_key, play_count, last_played_at) VALUES (?, ?, ?, ?)",
+        ).run(user.id, `home-route:album:${spec.slug}`, spec.plays, spec.playedAt);
+      }
+    }
+
+    const asUser = signedInAs(testUser(user.id, { username: user.username })).route("/", api);
+    const res = await asUser.request("/library/home?source=local");
+    assert.equal(res.status, 200);
+    const payload = (await res.json()) as {
+      hasItems: boolean;
+      total: number;
+      trackTotal: number;
+      rails: Record<"plays" | "random" | "newest" | "played" | "released", number[]>;
+      albums: { id: number; title: string; availableTracks?: number }[];
+      artists: { id: number; name: string }[];
+      genres: { name: string; albums: number }[];
+    };
+
+    assert.equal(payload.hasItems, true);
+    assert.equal(JSON.stringify(payload).includes(root), false);
+
+    const albumIdSet = new Set(payload.albums.map((album) => album.id));
+    assert.equal(albumIdSet.size, payload.albums.length);
+    for (const ids of Object.values(payload.rails)) {
+      for (const id of ids) assert.equal(albumIdSet.has(id), true);
+    }
+
+    const olderId = requireFixture(bySlug.get("older"));
+    const newerId = requireFixture(bySlug.get("newer"));
+    const undatedId = requireFixture(bySlug.get("undated"));
+
+    assert.deepEqual(
+      payload.rails.plays.filter((id) => albumIds.includes(id)),
+      [olderId, newerId],
+    );
+    assert.deepEqual(
+      payload.rails.played.filter((id) => albumIds.includes(id)),
+      [newerId, olderId],
+    );
+    assert.deepEqual(
+      payload.rails.released.filter((id) => albumIds.includes(id)),
+      [newerId, olderId, undatedId],
+    );
+    assert.deepEqual(
+      payload.rails.newest.filter((id) => albumIds.includes(id)),
+      [newerId, undatedId, olderId],
+    );
+    assert.equal(
+      payload.genres.some((genre) => genre.name === "HomeJazz"),
+      true,
+    );
+    assert.equal(
+      payload.artists.some((entry) => entry.name === "Home Route Artist"),
+      true,
+    );
+    assert.ok(payload.albums.length >= 3);
+    assert.ok(payload.total >= 6);
+    assert.ok(payload.trackTotal >= 3);
+  } finally {
+    db.prepare("DELETE FROM play_album_stats WHERE user_id = ?").run(user.id);
+    if (trackIds.length > 0) {
+      const placeholders = trackIds.map(() => "?").join(",");
+      db.prepare(`DELETE FROM library_media_files WHERE track_id IN (${placeholders})`).run(
+        ...trackIds,
+      );
+      db.prepare(`DELETE FROM library_album_tracks WHERE track_id IN (${placeholders})`).run(
+        ...trackIds,
+      );
+      db.prepare(`DELETE FROM library_tracks WHERE id IN (${placeholders})`).run(...trackIds);
+    }
+    if (albumIds.length > 0) {
+      db.prepare(
+        `DELETE FROM library_albums WHERE id IN (${albumIds.map(() => "?").join(",")})`,
+      ).run(...albumIds);
+    }
+    if (artistIds.length > 0) {
+      db.prepare(
+        `DELETE FROM library_artists WHERE id IN (${artistIds.map(() => "?").join(",")})`,
+      ).run(...artistIds);
+    }
+    db.prepare("DELETE FROM users WHERE id = ?").run(user.id);
+    await rm(root, { recursive: true, force: true });
+  }
+});

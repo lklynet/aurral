@@ -1,9 +1,11 @@
 import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
 import fs from "node:fs";
 import { chmod, mkdir, mkdtemp, rm, symlink, utimes, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
-import { afterAll, afterEach, test } from "vite-plus/test";
+import { afterAll, afterEach, test, vi } from "vite-plus/test";
+import { planZip, zipStream } from "../../backend/services/zip.ts";
 import { cleanupIsolatedState, setupIsolatedBackend } from "../helpers/backendTestHarness.ts";
 
 const [isolatedState, deps] = await setupIsolatedBackend("managed-slskd", async () => {
@@ -553,4 +555,124 @@ test("managed slskd setup, scan retry on busy/fault/idle-not-ready, startup forc
   assert.equal(uninstalled.enabled, false);
   assert.equal(uninstalled.username, "");
   assert.equal(fs.existsSync(path.join(isolatedState.dataDir, "slskd")), false);
+});
+
+test("managed slskd checks GitHub for updates and upgrades cleanly without dropping running process on checksum failure", async () => {
+  process.env.AURRAL_DESKTOP = "1";
+  delete process.env.AURRAL_MANAGED_SLSKD_BIN;
+  const asset = deps.managedSlskdAsset();
+  assert.ok(asset, "current test platform should have a managed slskd asset");
+
+  const buildFakeSlskdScript = (version: string) => `#!/usr/bin/env node
+import http from "node:http";
+const args = process.argv.slice(2);
+const portIndex = args.indexOf("--http-port");
+const port = Number(portIndex >= 0 ? args[portIndex + 1] : 0);
+const apiKey = process.env.SLSKD_API_KEY || "";
+const server = http.createServer((req, res) => {
+  if (req.headers["x-api-key"] !== apiKey) { res.writeHead(401); res.end(); return; }
+  res.writeHead(200, { "Content-Type": "application/json" });
+  if (req.url === "/api/v0/application") {
+    res.end(JSON.stringify({
+      version: { current: ${JSON.stringify(`${version}.0`)} },
+      server: { state: "Connected, LoggedIn", isConnected: true, isLoggedIn: true },
+      shares: { files: 0, directories: 0, scanning: false, ready: true },
+    }));
+    return;
+  }
+  res.end(JSON.stringify({ local: [] }));
+});
+server.listen(port, "127.0.0.1");
+process.on("SIGTERM", () => server.close(() => process.exit(0)));
+`;
+
+  const oldBinPath = deps.managedSlskdBinaryPath("0.26.2");
+  await mkdir(path.dirname(oldBinPath), { recursive: true });
+  await writeFile(oldBinPath, buildFakeSlskdScript("0.26.2"), "utf8");
+  await chmod(oldBinPath, 0o755);
+
+  const initial = await deps.setupManagedSlskd({ username: "leekelly", password: "my-password" });
+  assert.equal(initial.status, "running");
+  assert.equal(initial.version, "0.26.2");
+  assert.equal(initial.updateAvailable, false);
+
+  const buildZip = async (scriptBody: string) => {
+    const stage = await mkdtemp(path.join(os.tmpdir(), "aurral-slskd-zip-"));
+    tempDirs.push(stage);
+    const exeSrc = path.join(stage, asset.executable);
+    await writeFile(exeSrc, scriptBody, "utf8");
+    const plan = await planZip([{ name: asset.executable, path: exeSrc }]);
+    const chunks: Uint8Array[] = [];
+    for await (const chunk of zipStream(plan)) {
+      if (chunk instanceof Uint8Array) chunks.push(chunk);
+    }
+    const buffer = Buffer.concat(chunks);
+    return { buffer, digest: createHash("sha256").update(buffer).digest("hex") };
+  };
+
+  const brokenZip = await buildZip(
+    "#!/usr/bin/env node\nconsole.error('boom');\nprocess.exit(1);\n",
+  );
+  const goodZip = await buildZip(buildFakeSlskdScript("0.26.3"));
+  const newAssetName = `slskd-0.26.3-${asset.suffix}.zip`;
+  const downloadUrl = `https://github.com/slskd/slskd/releases/download/0.26.3/${newAssetName}`;
+
+  let servedZip = goodZip.buffer;
+  let servedDigest = `sha256:${"0".repeat(64)}`;
+  const realFetch = globalThis.fetch;
+  const fetchSpy = vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
+    const url = String(input);
+    if (url === "https://api.github.com/repos/slskd/slskd/releases/latest") {
+      return new Response(
+        JSON.stringify({
+          tag_name: "0.26.3",
+          html_url: "https://github.com/slskd/slskd/releases/tag/0.26.3",
+          assets: [{ name: newAssetName, browser_download_url: downloadUrl, digest: servedDigest }],
+        }),
+        { status: 200, headers: { "Content-Type": "application/json" } },
+      );
+    }
+    if (url === downloadUrl) {
+      return new Response(servedZip, { status: 200 });
+    }
+    return realFetch(input, init);
+  });
+
+  try {
+    await deps.checkManagedSlskdUpdate();
+    const available = deps.getManagedSlskdAvailableUpdate();
+    assert.deepEqual(available, {
+      current: "0.26.2",
+      latest: "0.26.3",
+      url: "https://github.com/slskd/slskd/releases/tag/0.26.3",
+    });
+
+    const beforeUpdate = await deps.getManagedSlskdStatus();
+    assert.equal(beforeUpdate.updateAvailable, true);
+    assert.equal(beforeUpdate.latestVersion, "0.26.3");
+
+    await assert.rejects(() => deps.updateManagedSlskd(), /checksum/i);
+    const stillRunning = await deps.getManagedSlskdStatus();
+    assert.equal(stillRunning.status, "running");
+    assert.equal(stillRunning.version, "0.26.2");
+
+    servedZip = brokenZip.buffer;
+    servedDigest = `sha256:${brokenZip.digest}`;
+    await assert.rejects(() => deps.updateManagedSlskd(), /boom/i);
+    const rolledBack = await deps.getManagedSlskdStatus();
+    assert.equal(rolledBack.status, "running");
+    assert.equal(rolledBack.version, "0.26.2");
+    assert.equal(rolledBack.updateAvailable, true);
+
+    servedZip = goodZip.buffer;
+    servedDigest = `sha256:${goodZip.digest}`;
+    const afterUpdate = await deps.updateManagedSlskd();
+    assert.equal(afterUpdate.status, "running");
+    assert.equal(afterUpdate.version, "0.26.3");
+    assert.equal(afterUpdate.updateAvailable, false);
+    assert.equal(deps.getManagedSlskdAvailableUpdate(), null);
+    assert.equal(fs.existsSync(path.dirname(oldBinPath)), false);
+  } finally {
+    fetchSpy.mockRestore();
+  }
 });

@@ -1,5 +1,7 @@
 import ArtworkImage from "./ArtworkImage";
 import {
+  lazy,
+  Suspense,
   use,
   useCallback,
   useEffect,
@@ -9,11 +11,8 @@ import {
   useState,
   type ChangeEventHandler,
   type ComponentProps,
-  type CSSProperties,
   type ReactNode,
 } from "react";
-import { useSortable } from "@dnd-kit/sortable";
-import { CSS } from "@dnd-kit/utilities";
 import { defaultRangeExtractor, measureElement, useVirtualizer } from "@tanstack/react-virtual";
 import {
   AlertTriangle,
@@ -22,11 +21,11 @@ import {
   Clock,
   Flame,
   GripVertical,
-  Heart,
   Pause,
   Play,
 } from "./icons";
-import { SortableList } from "./SortableList";
+import { FavoriteButton } from "./FavoriteButton";
+import type { SortableTrackRowComponent, TrackRowDrag } from "./SortableTrackList.tsx";
 import { DotLoader } from "./DotLoader";
 import PreviewChip from "./PreviewChip";
 import type { To } from "react-router";
@@ -35,6 +34,8 @@ import Tooltip from "./Tooltip";
 import TooltipButton from "./TooltipButton";
 import RouteLink from "./RouteLink";
 import { MainScrollContext } from "../contexts/mainScrollContext.ts";
+
+const SortableTrackList = lazy(() => import("./SortableTrackList.tsx"));
 
 const SORTABLE_HEADINGS = {
   number: "index",
@@ -59,6 +60,7 @@ type TrackSort = {
 
 type TrackSelection = {
   allSelected: boolean;
+  disabled?: boolean;
   onToggleAll: ChangeEventHandler<HTMLInputElement>;
 };
 
@@ -104,32 +106,7 @@ export type TrackListRow = {
   favorite?: { active: boolean; pending: boolean; onToggle: () => void } | null;
 };
 
-export function FavoriteButton({
-  active,
-  pending,
-  label,
-  onClick,
-  className = "",
-}: {
-  active: boolean;
-  pending: boolean;
-  label: string;
-  onClick: () => void;
-  className?: string;
-}) {
-  return (
-    <TooltipButton
-      className={"native-library-favorite " + className + (active ? " is-active" : "")}
-      onClick={onClick}
-      disabled={pending}
-      label={active ? "Remove from favorites" : "Add to favorites"}
-      aria-label={active ? "Remove " + label + " from favorites" : "Add " + label + " to favorites"}
-      aria-pressed={active}
-    >
-      <Heart aria-hidden="true" fill={active ? "currentColor" : "none"} />
-    </TooltipButton>
-  );
-}
+export { FavoriteButton } from "./FavoriteButton";
 
 export function PlayingIndicator({ row }: { row: Pick<TrackListRow, "loading" | "playing"> }) {
   const state = row.loading ? "loading" : row.playing ? "playing" : "paused";
@@ -229,50 +206,6 @@ function TrackLink({ link, className }: { link?: TrackLinkField | null; classNam
       {link.label}
     </button>
   );
-}
-
-type RowDrag = {
-  ref: (node: HTMLElement | null) => void;
-  style: CSSProperties;
-  dragging: boolean;
-  handle: ReactNode;
-};
-
-function SortableTrackRow({
-  id,
-  title,
-  children,
-}: {
-  id: TrackListRow["key"];
-  title: string;
-  children: (drag: RowDrag) => ReactNode;
-}) {
-  const {
-    attributes,
-    listeners,
-    setNodeRef,
-    setActivatorNodeRef,
-    transform,
-    transition,
-    isDragging,
-  } = useSortable({ id });
-  return children({
-    ref: setNodeRef,
-    style: { transform: CSS.Transform.toString(transform), transition },
-    dragging: isDragging,
-    handle: (
-      <button
-        type="button"
-        ref={setActivatorNodeRef}
-        className="native-library-track__grip"
-        aria-label={`Reorder ${title}`}
-        {...attributes}
-        {...listeners}
-      >
-        <GripVertical aria-hidden="true" />
-      </button>
-    ),
-  });
 }
 
 function HeadingCell({
@@ -419,7 +352,7 @@ export function TrackList({
     return () => window.clearTimeout(timeout);
   }, [flashKey]);
 
-  const renderRow = (row: TrackListRow, index: number | null, drag: RowDrag | null) => {
+  const renderRow = (row: TrackListRow, index: number | null, drag: TrackRowDrag | null) => {
     const playLabel = row.playing
       ? `Pause ${row.title}`
       : row.previewOnly
@@ -454,6 +387,7 @@ export function TrackList({
             <input
               type="checkbox"
               checked={Boolean(row.selected)}
+              disabled={selection.disabled}
               onChange={row.onToggleSelected}
               aria-label={`Select ${row.title}`}
             />
@@ -576,7 +510,7 @@ export function TrackList({
     );
   };
 
-  const renderItem = (index: number) => {
+  const renderItem = (index: number, SortableRow: SortableTrackRowComponent | null) => {
     const item = items[index];
     if (!item) return null;
     if (item.section) {
@@ -592,9 +526,9 @@ export function TrackList({
         </div>
       );
     }
-    if (!onReorder) return renderRow(item.row, index, null);
+    if (!SortableRow) return renderRow(item.row, index, null);
     return (
-      <SortableTrackRow key={item.key} id={item.row.key} title={item.row.title}>
+      <SortableRow key={item.key} id={item.row.key} title={item.row.title}>
         {(drag) =>
           renderRow(
             item.row,
@@ -612,7 +546,7 @@ export function TrackList({
               : drag,
           )
         }
-      </SortableTrackRow>
+      </SortableRow>
     );
   };
 
@@ -625,7 +559,7 @@ export function TrackList({
   const shown = virtualItems.filter((item) => item !== pinned);
   const first = shown[0];
   const last = shown.at(-1);
-  const list = (
+  const renderList = (SortableRow: SortableTrackRowComponent | null) => (
     <div
       ref={setListNode}
       role="list"
@@ -641,8 +575,8 @@ export function TrackList({
       }
     >
       {windowed
-        ? virtualItems.map((item) => renderItem(item.index))
-        : items.map((_, index) => renderItem(index))}
+        ? virtualItems.map((item) => renderItem(item.index, SortableRow))
+        : items.map((_, index) => renderItem(index, SortableRow))}
     </div>
   );
 
@@ -675,6 +609,7 @@ export function TrackList({
               <input
                 type="checkbox"
                 checked={selection.allSelected}
+                disabled={selection.disabled}
                 onChange={selection.onToggleAll}
                 aria-label="Select all tracks"
               />
@@ -705,17 +640,19 @@ export function TrackList({
         </div>
       )}
       {onReorder ? (
-        <SortableList
-          ids={ids}
-          titleOf={(id) => rows.find((row) => row.key === id)?.title || "Track"}
-          onReorder={onReorder}
-          overlay={overlayRow}
-          onPickUp={(id) => setPickedKey(String(id))}
-        >
-          {list}
-        </SortableList>
+        <Suspense fallback={renderList(null)}>
+          <SortableTrackList
+            ids={ids}
+            titleOf={(id) => rows.find((row) => row.key === id)?.title || "Track"}
+            onReorder={onReorder}
+            overlay={overlayRow}
+            onPickUp={(id) => setPickedKey(String(id))}
+          >
+            {(SortableRow) => renderList(SortableRow)}
+          </SortableTrackList>
+        </Suspense>
       ) : (
-        list
+        renderList(null)
       )}
     </div>
   );

@@ -42,14 +42,18 @@ export {
 export { getLibraryGenres, rebuildLibraryGenreStats } from "./libraryQuery/genres.ts";
 export {
   getLibraryAlbumPage,
+  getLibraryAlbumSummariesByIds,
+  getLibraryAlbumSummaryPage,
   getLibraryArtistPage,
   getLibrarySearchPage,
   getLibraryTopTracks,
   getLibraryTrackPage,
+  type LibraryAlbumSummary,
   type LibraryArtist,
 } from "./libraryQuery/subsonicPages.ts";
 export {
   getAlbumStats,
+  getLibraryHome,
   getLibraryPage,
   getLibraryTrackQueueIds,
   type LibraryFavorites,

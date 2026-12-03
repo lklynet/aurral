@@ -416,10 +416,11 @@ export class DownloadWorker {
 
   async researchMissingTracks(playlistTypes: string[]) {
     const wanted = new Set(playlistTypes);
-    const isUnmonitored = indexUnmonitoredJobs();
-    const missing = downloadTracker
+    const failed = downloadTracker
       .getByStatus("failed")
-      .filter((job) => wanted.has(job.playlistType) && !isUnmonitored(job));
+      .filter((job) => wanted.has(job.playlistType));
+    const isUnmonitored = indexUnmonitoredJobs(failed);
+    const missing = failed.filter((job) => !isUnmonitored(job));
     const requeueBatch = db.transaction((batch: DownloadJob[]) => {
       let count = 0;
       for (const { id } of batch) {

@@ -22,7 +22,7 @@ export function useDiscoveryStatus({ enabled = true } = {}) {
     queryFn: ({ signal }) =>
       parseResponse(discoveryClient.status.$get(undefined, { init: { signal } })),
     enabled,
-    staleTime: 0,
+    staleTime: 5_000,
     refetchOnWindowFocus: true,
     refetchInterval: (current) => (current.state.data?.isUpdating ? UPDATING_POLL_MS : false),
   });

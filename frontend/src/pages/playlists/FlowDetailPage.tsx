@@ -31,11 +31,10 @@ import { useDocumentTitle } from "../../hooks/useDocumentTitle";
 import { parseResponse } from "hono/client";
 import { flowsClient } from "../../utils/api/clients/flows.ts";
 import { getApiErrorMessage } from "../../utils/api/errors.ts";
-import { ConfirmModal } from "../../components/ConfirmModal.tsx";
 import { PlaylistArtworkThumb } from "../../components/PlaylistArtworkThumb.tsx";
 import { useFlowEnabled } from "./FlowEnabledSwitch.tsx";
 import { getFlowDisplayTrackCount } from "../../utils/playlistStats";
-import { formatAlbumDuration } from "../ArtistDetails/utils";
+import { formatAlbumDuration } from "../library/libraryShared.tsx";
 import { describeFlowRecipe, formatFlowFreshness, formatFlowSchedule } from "./flowPageUtils";
 import { PlaylistTracks } from "./PlaylistTracks.tsx";
 import { joinMeta, PlaylistTrackCount } from "./components/PlaylistTrackCount.tsx";
@@ -51,11 +50,15 @@ import { normalizeNameKey, reserveUniqueName } from "../../utils/staticPlaylists
 import { serverUrl } from "../../utils/server.ts";
 
 const FlowEditor = lazy(() => import("./FlowEditor.tsx"));
+const ConfirmModal = lazy(() =>
+  import("../../components/ConfirmModal.tsx").then((m) => ({ default: m.ConfirmModal })),
+);
 
 export default function FlowDetailPage() {
   const { flowId } = useParams();
   const { status, loading, error, fetchStatus, flows } = usePlaylistStatus();
   const flow = flows.find((entry) => entry.id === flowId) || null;
+  usePlaylistTracks(flowId);
   useDocumentTitle(flow?.name || "Flow");
 
   if (!flow) {
@@ -344,10 +347,12 @@ function FlowDetail({ flow }: { flow: Flow }) {
               label={flow.name}
               contextMenu={false}
               items={[
+                ...(enabled || tracks.length > 0 ? playback.queueMenuItems : []),
                 {
                   id: "edit",
                   label: "Edit flow",
                   icon: Pencil,
+                  separatorBefore: enabled || tracks.length > 0,
                   onSelect: () => setEditOpen(true),
                 },
                 ...(savedCount > 0
@@ -442,16 +447,20 @@ function FlowDetail({ flow }: { flow: Flow }) {
         </Suspense>
       ) : null}
       {onOff.confirmModal}
-      <ConfirmModal
-        open={confirmDelete}
-        title={`Delete ${flow.name}?`}
-        body="Removes this flow, its tracks, and its schedule."
-        confirmLabel="Delete flow"
-        busyLabel="Deleting…"
-        busy={deleting}
-        onCancel={() => setConfirmDelete(false)}
-        onConfirm={handleDelete}
-      />
+      {confirmDelete ? (
+        <Suspense fallback={null}>
+          <ConfirmModal
+            open
+            title={`Delete ${flow.name}?`}
+            body="Removes this flow, its tracks, and its schedule."
+            confirmLabel="Delete flow"
+            busyLabel="Deleting…"
+            busy={deleting}
+            onCancel={() => setConfirmDelete(false)}
+            onConfirm={handleDelete}
+          />
+        </Suspense>
+      ) : null}
     </CollectionPage>
   );
 }

@@ -3,7 +3,7 @@ import ArtworkImage from "./ArtworkImage";
 import { Check, ListMusic, RefreshCw } from "./icons";
 import RouteLink from "./RouteLink";
 import Tooltip from "./Tooltip";
-import { artworkHoverTint } from "../utils/imageColors.ts";
+import { artworkHoverTint } from "../utils/artworkHoverTint.ts";
 
 export function ClaimBadge({ claim }: { claim: "synced" | "saved" }) {
   const label = claim === "synced" ? "Synced to your playlists" : "In your playlists";

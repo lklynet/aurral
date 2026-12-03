@@ -58,6 +58,15 @@ export const formatDuration = (durationMs: number | null | undefined) => {
   return Math.floor(seconds / 60) + ":" + String(seconds % 60).padStart(2, "0");
 };
 
+export const formatAlbumDuration = (durationMs: number) => {
+  if (!Number.isFinite(durationMs) || durationMs <= 0) return "";
+  const totalSeconds = Math.floor(durationMs / 1000);
+  const hours = Math.floor(totalSeconds / 3600);
+  const minutes = Math.floor((totalSeconds % 3600) / 60);
+  if (hours > 0) return `${hours} hr ${minutes} min`;
+  return `${minutes} min`;
+};
+
 export const TRACK_DOWNLOAD_ACTIVE_STATUSES = new Set([
   "submitting",
   "pending",

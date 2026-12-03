@@ -24,10 +24,12 @@ export function useLibraryAlbumState({
   libraryAlbum,
   actions,
   isPreviewLibrary,
+  tracksLoaded = false,
 }: {
   libraryAlbum: LibraryAlbum | null;
   actions: LibraryActions;
   isPreviewLibrary: boolean;
+  tracksLoaded?: boolean;
 }) {
   const {
     getAlbumTracks,
@@ -64,9 +66,9 @@ export function useLibraryAlbumState({
   });
 
   useEffect(() => {
-    if (!libraryAlbum || isPreviewLibrary) return;
+    if (!libraryAlbum || isPreviewLibrary || tracksLoaded) return;
     loadAlbumTracks(libraryAlbum).catch(() => {});
-  }, [isPreviewLibrary, libraryAlbum, loadAlbumTracks]);
+  }, [isPreviewLibrary, libraryAlbum, loadAlbumTracks, tracksLoaded]);
 
   const patchAlbum = useCallback(
     (albumId: string | number, patch: Partial<LibraryAlbum>) => {

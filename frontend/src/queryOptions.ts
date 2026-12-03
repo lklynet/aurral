@@ -1,4 +1,4 @@
-import { queryOptions, skipToken } from "@tanstack/react-query";
+import { queryOptions } from "@tanstack/react-query";
 import { parseResponse } from "hono/client";
 import { queryKeys } from "./queryClient.ts";
 import { artistsClient } from "./utils/api/clients/artists.ts";
@@ -7,15 +7,14 @@ import { discoveryClient } from "./utils/api/clients/discovery.ts";
 import type { BrowseProvider } from "../../lib/browsePlaylists.ts";
 import type { ShelfScope } from "../../backend/services/importLists/deezerPlaylists.ts";
 import { normalizeDiscoveryData } from "./utils/discoverUtils.ts";
-import { playlistJobsClient } from "./utils/api/clients/playlistJobs.ts";
-import { pluginsClient } from "./utils/api/clients/plugins.ts";
 import { settingsClient } from "./utils/api/clients/settings.ts";
 import { usersClient } from "./utils/api/clients/users.ts";
 import { lookupAlbumsInLibraryBatch } from "./utils/api/endpoints/library.ts";
-import {
-  getPlaylistTrackStreamUrl,
-  withAuthenticatedTrackArtwork,
-} from "./utils/api/playlistUrls.ts";
+export {
+  playlistJobsQueryOptions,
+  playlistsContainingQueryOptions,
+  pluginImportListsQueryOptions,
+} from "./utils/playlistQueryOptions.ts";
 
 type MaybeId = string | number | null | undefined;
 type MaybeText = string | null | undefined;
@@ -35,14 +34,6 @@ export const discoveryQueryOptions = (userId: MaybeId) =>
     staleTime: 30_000,
   });
 
-export const pluginImportListsQueryOptions = (enabled: boolean) =>
-  queryOptions({
-    queryKey: queryKeys.pluginImportLists,
-    queryFn: ({ signal }) =>
-      parseResponse(pluginsClient["import-lists"].$get({}, { init: { signal } })),
-    enabled,
-  });
-
 export const listeningHistoryQueryOptions = (userId: MaybeId) =>
   queryOptions({
     queryKey: queryKeys.listeningHistory(userId),
@@ -52,14 +43,10 @@ export const listeningHistoryQueryOptions = (userId: MaybeId) =>
     staleTime: 30_000,
   });
 
-export const playlistOrderQueryOptions = (userId: MaybeId) =>
-  queryOptions({
-    queryKey: queryKeys.myPlaylistOrder(userId),
-    queryFn: ({ signal }) =>
-      parseResponse(usersClient.me["playlist-order"].$get({}, { init: { signal } })),
-    enabled: userId != null,
-    staleTime: Infinity,
-  });
+export {
+  playlistOrderQueryOptions,
+  playlistStatusQueryOptions,
+} from "./utils/playlistOrderQuery.ts";
 
 export const spotifyHistoryQueryOptions = (userId: MaybeId) =>
   queryOptions({
@@ -166,50 +153,4 @@ export const releaseGroupDetailsQueryOptions = (releaseMbid: MaybeText) =>
       ),
     enabled: Boolean(releaseMbid),
     staleTime: 5 * 60 * 1000,
-  });
-
-export const playlistStatusQueryOptions = () =>
-  queryOptions({
-    queryKey: queryKeys.playlistStatus,
-    queryFn: ({ signal }) =>
-      parseResponse(playlistJobsClient.status.$get(undefined, { init: { signal } })),
-    staleTime: 4_000,
-  });
-
-type ContainingTrack = Parameters<typeof playlistJobsClient.containing.$get>[0]["query"];
-
-export const playlistsContainingQueryOptions = (track: ContainingTrack | null) =>
-  queryOptions({
-    queryKey: queryKeys.playlistsContaining(track),
-    queryFn: track
-      ? ({ signal }) =>
-          parseResponse(
-            playlistJobsClient.containing.$get({ query: track }, { init: { signal } }),
-          ).then((result) => new Map(result.playlists.map((entry) => [entry.id, entry.jobId])))
-      : skipToken,
-    staleTime: 0,
-  });
-
-export const playlistJobsQueryOptions = (playlistId: MaybeText) =>
-  queryOptions({
-    queryKey: queryKeys.playlistJobs(playlistId),
-    queryFn: ({ signal }) =>
-      parseResponse(
-        playlistJobsClient.jobs[":playlistId"].$get(
-          { param: { playlistId: encodeURIComponent(playlistId ?? "") }, query: {} },
-          { init: { signal } },
-        ),
-      ).then((jobs) =>
-        jobs.map((job) => ({
-          ...withAuthenticatedTrackArtwork(job),
-          albumName: job.albumName || null,
-          reason: job.reason || null,
-          streamUrl:
-            (job.status === "done" || job.status === "saved") && job.id
-              ? getPlaylistTrackStreamUrl(job.id)
-              : null,
-        })),
-      ),
-    enabled: Boolean(playlistId),
-    staleTime: 15_000,
   });

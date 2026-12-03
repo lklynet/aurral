@@ -4,20 +4,37 @@ import App from "./App.tsx";
 import "@fontsource-variable/inter/opsz.css";
 import "./index.css";
 import { reportClientError, startErrorReporting } from "./utils/errorReporting.ts";
-import { initializeTheme } from "./utils/theme.ts";
 import { getBootstrapStatus } from "./utils/appHealth.ts";
 import { getAppRoutePath } from "./utils/basePath.ts";
-import { prefetchRoute } from "./navigation/routePrefetch.ts";
+import { prefetchRoute, prefetchRouteModule } from "./navigation/routePrefetch.ts";
+import {
+  getBootBootstrapPromise,
+  getBootDiscoverHomePromise,
+  getBootLibraryHomePromise,
+  getBootResponsePromises,
+} from "./utils/bootPrefetch.ts";
 
 const UPDATE_RELOAD_AT_KEY = "aurral:update-reload-at";
 const UPDATE_RELOAD_COOLDOWN_MS = 30000;
-
-initializeTheme();
+const PRELOAD_WAIT_MS = 250;
 
 const prefetchCurrentRoute = async () => {
+  const routePath = getAppRoutePath();
+  prefetchRouteModule(routePath);
   const bootstrap = await getBootstrapStatus();
   if (bootstrap.onboardingRequired || (bootstrap.authRequired && !bootstrap.user)) return;
-  await prefetchRoute(getAppRoutePath(), { userId: bootstrap.user?.id ?? null });
+  await prefetchRoute(routePath, { userId: bootstrap.user?.id ?? null });
+};
+
+const waitBriefly = (promises: (Promise<unknown> | null)[]) => {
+  const active = promises.filter((entry): entry is Promise<unknown> => entry !== null);
+  if (!active.length) return Promise.resolve();
+  return Promise.race([
+    Promise.all(active),
+    new Promise<void>((resolve) => {
+      window.setTimeout(resolve, PRELOAD_WAIT_MS);
+    }),
+  ]);
 };
 
 if (!window.location.pathname.endsWith("/oauth.html")) {
@@ -28,15 +45,31 @@ if (!window.location.pathname.endsWith("/oauth.html")) {
     window.location.reload();
   });
   startErrorReporting();
-  prefetchCurrentRoute().catch(() => {});
-  ReactDOM.createRoot(document.getElementById("root")!, {
-    onCaughtError: (error, { componentStack }) => {
-      console.error(error);
-      reportClientError("react", error, componentStack);
-    },
-  }).render(
-    <React.StrictMode>
-      <App />
-    </React.StrictMode>,
-  );
+  const routePath = getAppRoutePath();
+  const rawSource = (new URLSearchParams(window.location.search).get("source") || "").trim();
+  const bootSource = rawSource === "local" || rawSource.startsWith("friend:") ? rawSource : "";
+  const routeModuleReady = prefetchRouteModule(routePath);
+  const bootstrapReady = getBootBootstrapPromise();
+  const libraryHomeReady = getBootLibraryHomePromise(bootSource);
+  const discoverHomeReady = getBootDiscoverHomePromise();
+  const routeResponsesReady = getBootResponsePromises();
+  void waitBriefly([
+    routeModuleReady,
+    bootstrapReady,
+    libraryHomeReady,
+    discoverHomeReady,
+    ...routeResponsesReady,
+  ]).then(() => {
+    prefetchCurrentRoute().catch(() => {});
+    ReactDOM.createRoot(document.getElementById("root")!, {
+      onCaughtError: (error, { componentStack }) => {
+        console.error(error);
+        reportClientError("react", error, componentStack);
+      },
+    }).render(
+      <React.StrictMode>
+        <App />
+      </React.StrictMode>,
+    );
+  });
 }

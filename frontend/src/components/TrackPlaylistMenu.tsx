@@ -12,7 +12,7 @@ import TooltipButton from "./TooltipButton";
 import { useSubmenuPanelPosition } from "./LibraryItemMenu";
 import Tooltip from "./Tooltip";
 import type { StaticPlaylist } from "../utils/playlistStats.ts";
-import { playlistsContainingQueryOptions } from "../queryOptions.ts";
+import { playlistsContainingQueryOptions } from "../utils/playlistQueryOptions.ts";
 import { useHiddenPlaylistTracks } from "../contexts/PlaylistBulkActions.ts";
 
 export type SharedPlaylist = StaticPlaylist;

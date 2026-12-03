@@ -9,7 +9,7 @@ import RelativeTime from "../components/RelativeTime";
 import RouteLink from "../components/RouteLink";
 import StatePanel from "../components/StatePanel";
 import Tooltip from "../components/Tooltip";
-import { useCollectionTint } from "../components/CollectionHeader";
+import { useCollectionTint } from "../hooks/useCollectionTint.ts";
 import { FriendButton } from "../components/FriendButton";
 import { FriendArt, friendArtSrc, useFriends, useHubLink } from "../components/PlayerFriends";
 import { PlayingIndicator } from "../components/TrackList";

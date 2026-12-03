@@ -1,7 +1,7 @@
 import { Fragment, useEffect, useMemo, useState } from "react";
 import { Navigate, useParams } from "react-router";
 import ArtistImage from "../components/ArtistImage";
-import { useArtistTint } from "../components/CollectionHeader";
+import { useArtistTint } from "../hooks/useCollectionTint.ts";
 import { DiscoverRail } from "../components/DiscoverRail";
 import { DotLoader } from "../components/DotLoader";
 import { Pause, Play, ThumbsDown, ThumbsUp } from "../components/icons";

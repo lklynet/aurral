@@ -1,14 +1,18 @@
-import { createContext, useCallback, useContext, useMemo, useState } from "react";
+import { createContext, lazy, Suspense, useCallback, useContext, useMemo, useState } from "react";
 import type { ComponentProps, ReactNode } from "react";
-import { ShareModal } from "../components/ShareModal";
+import type { ShareModal as ShareModalType } from "../components/ShareModal";
 import type { ShareItem } from "../utils/shareLink";
+
+const ShareModal = lazy(() =>
+  import("../components/ShareModal").then((module) => ({ default: module.ShareModal })),
+);
 
 type ShareContextValue = { openShare: (item: ShareItem, label?: string) => void };
 
 const ShareContext = createContext<ShareContextValue | null>(null);
 
 export function ShareProvider({ children }: { children: ReactNode }) {
-  const [request, setRequest] = useState<ComponentProps<typeof ShareModal>["request"]>(null);
+  const [request, setRequest] = useState<ComponentProps<typeof ShareModalType>["request"]>(null);
   const openShare = useCallback(
     (item: ShareItem, label?: string) => setRequest({ item, label }),
     [],
@@ -19,7 +23,11 @@ export function ShareProvider({ children }: { children: ReactNode }) {
   return (
     <ShareContext.Provider value={value}>
       {children}
-      <ShareModal request={request} onClose={close} />
+      {request ? (
+        <Suspense fallback={null}>
+          <ShareModal request={request} onClose={close} />
+        </Suspense>
+      ) : null}
     </ShareContext.Provider>
   );
 }

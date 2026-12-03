@@ -1,6 +1,6 @@
 import { useState } from "react";
 import ArtworkImage from "../components/ArtworkImage";
-import { useCollectionTint } from "../components/CollectionHeader";
+import { useCollectionTint } from "../hooks/useCollectionTint.ts";
 import { AlertCircle } from "../components/icons";
 import RouteLink from "../components/RouteLink";
 import { SkeletonShape, SkeletonStatus } from "../components/Skeletons";

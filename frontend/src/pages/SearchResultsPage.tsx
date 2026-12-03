@@ -25,7 +25,7 @@ import SearchArtistResults from "../components/SearchArtistResults";
 import { TrackPlaylistMenu, type QueueMenuItem } from "../components/TrackPlaylistMenu";
 import { buildSearchSections, type SearchItem } from "../utils/searchNavigation";
 import SearchUnifiedResults, { hasUnifiedResults } from "./SearchUnifiedResults";
-import { useCollectionTint } from "../components/CollectionHeader";
+import { useCollectionTint } from "../hooks/useCollectionTint.ts";
 import { topResultArtwork } from "../components/SearchTopResult";
 import { useAuth } from "../contexts/AuthContext";
 import { useToast } from "../contexts/ToastContext";

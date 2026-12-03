@@ -407,15 +407,16 @@ const libraryTagsByPathStmt = db.prepare<
          track.artist_mbids_json AS track_artist_mbids_json,
          album.title AS album_title,
          artist.name AS album_artist, artist.mbid AS album_artist_mbid
-  FROM library_media_files AS media
+  FROM json_each(?) AS wanted
+  CROSS JOIN library_media_files AS media
   JOIN library_tracks AS track ON track.id = media.track_id
   JOIN library_album_tracks AS album_track
     ON album_track.track_id = track.id
     AND ${albumMediaCondition("media", "album_track")}
   JOIN library_albums AS album ON album.id = album_track.album_id
   JOIN library_artists AS artist ON artist.id = album.artist_id
-  WHERE media.source IN ('aurral', 'readonly') AND media.available = 1
-    AND media.path IN (SELECT value FROM json_each(?))
+  WHERE media.source IN ('aurral', 'readonly') AND media.path = wanted.value
+    AND media.available = 1
   ORDER BY media.album_id IS NULL, album.id
 `);
 

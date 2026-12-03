@@ -101,9 +101,34 @@
   gap: 0.25rem;
 }
 
+.fullscreen-player__title-row {
+  display: flex;
+  min-width: 0;
+  align-items: center;
+  gap: 0.5rem;
+}
+
+.fullscreen-player__tabbed .fullscreen-player__title-row {
+  justify-content: space-between;
+}
+
+.fullscreen-player__split .fullscreen-player__title-row {
+  justify-content: center;
+}
+
+.fullscreen-player__favorite {
+  flex: none;
+  color: var(--aurral-text-muted);
+}
+
+.fullscreen-player__favorite.is-active {
+  color: var(--aurral-text);
+}
+
 .fullscreen-player__title,
 .fullscreen-player__subtitle {
   margin: 0;
+  min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -162,13 +187,23 @@
   text-wrap: balance;
 }
 
+.fullscreen-player__lyric-group {
+  animation: fullscreen-player-line var(--aurral-duration-slower) var(--aurral-ease-out);
+}
+
 .fullscreen-player__lyric-now {
   margin: 0;
   font-size: var(--aurral-font-display);
   font-weight: 700;
   letter-spacing: var(--aurral-tracking-display);
   line-height: 1.08;
-  animation: fullscreen-player-line var(--aurral-duration-slower) var(--aurral-ease-out);
+}
+
+.fullscreen-player__lyric-sub {
+  margin: 0.5rem 0 0;
+  color: var(--aurral-text-muted);
+  font-size: var(--aurral-font-xl);
+  font-weight: 500;
 }
 
 .fullscreen-player__lyric-next {
@@ -275,8 +310,18 @@
   line-height: 1.2;
 }
 
+.player-lyrics--stage .player-lyrics__secondary {
+  margin-top: 0.25rem;
+  font-size: var(--aurral-font-xl);
+  letter-spacing: normal;
+}
+
 .fullscreen-player[data-layout="split"] .player-lyrics--stage .player-lyrics__line {
   font-size: var(--aurral-font-2xl);
+}
+
+.fullscreen-player[data-layout="split"] .player-lyrics--stage .player-lyrics__secondary {
+  font-size: var(--aurral-font-lg);
 }
 
 @media (max-width: 767px) {
@@ -330,10 +375,14 @@
   .player-lyrics--stage .player-lyrics__line {
     font-size: var(--aurral-font-2xl);
   }
+
+  .player-lyrics--stage .player-lyrics__secondary {
+    font-size: var(--aurral-font-md);
+  }
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .fullscreen-player__lyric-now {
+  .fullscreen-player__lyric-group {
     animation: none;
   }
 }

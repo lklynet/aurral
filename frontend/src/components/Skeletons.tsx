@@ -1,6 +1,5 @@
 import { Play } from "./icons";
 import type { ElementType, ReactNode, Ref } from "react";
-import { CollectionHeader } from "./CollectionHeader";
 import type { DiscoverFeedStyle } from "../../../lib/discoverLayout.ts";
 
 type LibraryCardKind = "album" | "artist" | "playlist";
@@ -501,23 +500,35 @@ export function SkeletonCollectionHeader({
   icons?: number;
 }) {
   return (
-    <CollectionHeader
-      cover={<SkeletonShape className="skeleton-fill" />}
-      title={<SkeletonText width="8em" />}
-      subtitle={
-        description ? (
-          <p className="collection-header__description">
-            <SkeletonText width="24em" />
-          </p>
+    <header className="native-library-detail__hero collection-header">
+      <div className="native-library-detail__cover">
+        <SkeletonShape className="skeleton-fill" />
+      </div>
+      <div className="native-library-detail__body">
+        <h1 className="collection-header__title">
+          <SkeletonText width="8em" />
+        </h1>
+        {description ? (
+          <div className="collection-header__subtitle">
+            <p className="collection-header__description">
+              <SkeletonText width="24em" />
+            </p>
+          </div>
         ) : subtitle ? (
-          <span className="native-library-detail__artist">
-            <SkeletonText width="7em" />
-          </span>
-        ) : null
-      }
-      meta={<SkeletonText width="11em" />}
-      actions={<SkeletonPlayButtons icons={icons} />}
-    />
+          <div className="collection-header__subtitle">
+            <span className="native-library-detail__artist">
+              <SkeletonText width="7em" />
+            </span>
+          </div>
+        ) : null}
+        <p className="native-library-detail__meta">
+          <SkeletonText width="11em" />
+        </p>
+        <div className="native-library-detail__actions">
+          <SkeletonPlayButtons icons={icons} />
+        </div>
+      </div>
+    </header>
   );
 }
 

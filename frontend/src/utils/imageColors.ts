@@ -138,7 +138,7 @@ export function useArtworkWash(src: string | null | undefined) {
   return wash;
 }
 
-function tintCard(card: HTMLElement) {
+export function tintCardElement(card: HTMLElement) {
   if (!getThemeDocument().matchArtwork) {
     card.style.removeProperty("--card-tint-surface");
     card.style.removeProperty("--card-tint-text");
@@ -161,7 +161,7 @@ function tintCard(card: HTMLElement) {
 
 export const artworkHoverTint = {
   onPointerEnter: (event: PointerEvent<HTMLElement>) => {
-    if (event.pointerType !== "touch") tintCard(event.currentTarget);
+    if (event.pointerType !== "touch") tintCardElement(event.currentTarget);
   },
-  onFocus: (event: FocusEvent<HTMLElement>) => tintCard(event.currentTarget),
+  onFocus: (event: FocusEvent<HTMLElement>) => tintCardElement(event.currentTarget),
 };

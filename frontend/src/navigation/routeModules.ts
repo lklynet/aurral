@@ -1,11 +1,30 @@
-const trackLoad = <T>(load: () => Promise<T>) => {
+export type TrackedModule<T> = (() => Promise<T>) & {
+  isLoaded: () => boolean;
+  getResolved: () => T | null;
+};
+
+const trackLoad = <T>(load: () => Promise<T>): TrackedModule<T> => {
   let loaded = false;
-  const importModule = () =>
-    load().then((module) => {
-      loaded = true;
-      return module;
-    });
+  let resolved: T | null = null;
+  let inflight: Promise<T> | null = null;
+  const importModule = (() => {
+    if (resolved) return Promise.resolve(resolved);
+    if (!inflight) {
+      inflight = load()
+        .then((module) => {
+          loaded = true;
+          resolved = module;
+          return module;
+        })
+        .catch((error) => {
+          inflight = null;
+          throw error;
+        });
+    }
+    return inflight;
+  }) as TrackedModule<T>;
   importModule.isLoaded = () => loaded;
+  importModule.getResolved = () => resolved;
   return importModule;
 };
 

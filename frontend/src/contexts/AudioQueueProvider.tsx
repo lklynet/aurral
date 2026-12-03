@@ -48,7 +48,6 @@ import { useWebSocketChannel } from "../hooks/useWebSocket";
 import { playEventsClient } from "../utils/api/clients/playEvents.ts";
 import { libraryRadioClient } from "../utils/api/clients/libraryRadio.ts";
 import { libraryTracksClient } from "../utils/api/clients/libraryTracks.ts";
-import { getReleaseGroupCover } from "../utils/api/endpoints/artists";
 import { createAudioEngine, flacFallback } from "../utils/audioEngine";
 import {
   MEDIA_SESSION_SEEK_SECONDS,
@@ -1161,10 +1160,13 @@ export function AudioQueueProvider({ children }: { children: ReactNode }) {
   useEffect(() => {
     if (!missingArtworkMbid) return undefined;
     let cancelled = false;
-    getReleaseGroupCover(missingArtworkMbid, {
-      artistName: currentArtist,
-      albumTitle: currentAlbum,
-    })
+    void import("../utils/api/endpoints/artists.ts")
+      .then(({ getReleaseGroupCover }) =>
+        getReleaseGroupCover(missingArtworkMbid, {
+          artistName: currentArtist,
+          albumTitle: currentAlbum,
+        }),
+      )
       .then(({ images }) => {
         const artwork = images[0]?.image;
         if (!cancelled && artwork) {
