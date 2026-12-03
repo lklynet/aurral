@@ -55,6 +55,10 @@ try {
       libraryHomeSource: "",
       libraryHomeInvalidated: false,
       abortLibraryHome: null,
+      discoverHome: null,
+      discoverHomeValue: null,
+      discoverHomeInvalidated: false,
+      abortDiscoverHome: null,
     };
     const fetchBootJson = (url, isInvalidated, onAbort, onData) => {
       const controller = typeof AbortController === "function" ? new AbortController() : null;
@@ -86,7 +90,18 @@ try {
       base && location.pathname.startsWith(base)
         ? location.pathname.slice(base.length) || "/"
         : location.pathname;
-    if (
+    if (routePath === "/") {
+      boot.discoverHome = fetchBootJson(
+        apiBase + "/discover/home",
+        () => boot.discoverHomeInvalidated,
+        (abort) => {
+          boot.abortDiscoverHome = abort;
+        },
+        (data) => {
+          boot.discoverHomeValue = data;
+        },
+      );
+    } else if (
       routePath === "/library" ||
       routePath === "/library/" ||
       routePath === "/library/home" ||

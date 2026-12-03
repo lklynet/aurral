@@ -1,4 +1,12 @@
-import { useEffect, useMemo, useCallback, type ComponentProps } from "react";
+import {
+  lazy,
+  Suspense,
+  useEffect,
+  useMemo,
+  useCallback,
+  useState,
+  type ComponentProps,
+} from "react";
 import {
   lookupArtistsInLibraryBatch,
   readLibraryLookupCache,
@@ -19,15 +27,13 @@ import {
 import { resolveLibraryArtistPath } from "../navigation/resolveLinks.ts";
 import DiscoveryStatusPill from "../components/DiscoveryStatusPill";
 import { useDocumentTitle } from "../hooks/useDocumentTitle";
+import { useAfterPaint } from "../hooks/useAfterPaint.ts";
 import { useAuth } from "../contexts/AuthContext";
 import { getArtistFeedbackFlags } from "../utils/discoveryFeedback";
 import { getArtistRecordId } from "../utils/artistTaste";
-import NearbyLocationControl from "../components/NearbyLocationControl";
 import { NewsFeedTile, ShowFeedTile } from "../components/DiscoverFeed";
 import { useToast } from "../contexts/ToastContext";
 import { DiscoverRail } from "../components/DiscoverRail";
-import { DiscoverHistoryPrompt } from "./DiscoverHistoryPrompt";
-import { DiscoverLayoutModal } from "./DiscoverLayoutModal";
 import { DiscoverPlaylistSection } from "./DiscoverPlaylistSection";
 import { useMadeForYou, usePlaylistShelf } from "./usePlaylistShelf";
 import { TrendingArtistsRail } from "./TrendingArtistsRail";
@@ -52,11 +58,19 @@ import { formatDate, formatRelativeTime } from "../utils/dateTime.ts";
 import TooltipButton from "../components/TooltipButton";
 import RouteLink from "../components/RouteLink";
 import { SettingsLink } from "../navigation/settingsRoute";
-import { useArtistTint } from "../components/CollectionHeader";
 import { lastRecommendedPath, recommendedListPath } from "../navigation/recommendedPath";
 import { recommendationReason, seedNameSet } from "./recommendedRails";
-import StatePanel from "../components/StatePanel";
 import { asApiError, resolveAuthenticatedApiAssetUrl } from "../utils/api/core.ts";
+
+const NearbyLocationControl = lazy(() => import("../components/NearbyLocationControl"));
+const DiscoverHistoryPrompt = lazy(() =>
+  import("./DiscoverHistoryPrompt").then((module) => ({ default: module.DiscoverHistoryPrompt })),
+);
+const DiscoverLayoutModal = lazy(() =>
+  import("./DiscoverLayoutModal").then((module) => ({ default: module.DiscoverLayoutModal })),
+);
+const DiscoverArtistTint = lazy(() => import("./DiscoverArtistTint.tsx"));
+const StatePanel = lazy(() => import("../components/StatePanel"));
 const getArtistId = (artist: DiscoverCardArtist) => getArtistRecordId(artist);
 
 const loadServerLayout = () => parseResponse(usersClient.me["discover-layout"].$get());
@@ -84,6 +98,8 @@ const SECTION_CARD_KINDS = new Map<
 
 function DiscoverPage() {
   useDocumentTitle("Discover");
+  const afterPaint = useAfterPaint();
+  const [tint, setTint] = useState<string | null>(null);
   const { user: authUser, bootstrap, hasPermission } = useAuth();
   const canManageServer = hasPermission("accessSettings");
   const { showSuccess, showError } = useToast();
@@ -94,10 +110,17 @@ function DiscoverPage() {
     error: newsError,
     refresh: newsRefresh,
     disableFeed: disableNewsFeed,
-  } = useLibraryNews({ enabled: newsConfigured, limit: 12, mode: "top", userId: authUser?.id });
+  } = useLibraryNews({
+    enabled: afterPaint && newsConfigured,
+    limit: 12,
+    mode: "top",
+    userId: authUser?.id,
+  });
 
   const {
     data,
+    hasInitialServerLayout,
+    initialServerLayout,
     recentlyAdded,
     recentlyAddedPending,
     recentReleases,
@@ -131,6 +154,8 @@ function DiscoverPage() {
   } = useDiscoverLayoutState({
     defaultSections: DEFAULT_DISCOVER_SECTIONS,
     userId: authUser?.id,
+    hasInitialServerLayout,
+    initialServerLayout,
     normalizeLayout: normalizeDiscoverLayout,
     readStoredLayout: readStoredDiscoverLayout,
     writeStoredLayout: writeStoredDiscoverLayout,
@@ -199,9 +224,16 @@ function DiscoverPage() {
 
   const { recommendations = [], topGenres = [], basedOn = [] } = data || {};
   const seeds = useMemo(() => seedNameSet(basedOn), [basedOn]);
-  const { data: playlistShelf, isPending: playlistShelfPending } = usePlaylistShelf("featured");
-  const { data: madeForYouData, isPending: madeForYouPending } = useMadeForYou();
-  const { data: trending } = useQuery(trendingChartsQueryOptions(authUser?.id));
+  const { data: playlistShelf, isPending: playlistShelfPending } = usePlaylistShelf("featured", {
+    enabled: afterPaint,
+  });
+  const { data: madeForYouData, isPending: madeForYouPending } = useMadeForYou({
+    enabled: afterPaint,
+  });
+  const { data: trending } = useQuery({
+    ...trendingChartsQueryOptions(authUser?.id),
+    enabled: afterPaint,
+  });
   const trendingArtists = trending?.artists;
 
   const nearbyShows: NonNullable<typeof nearbyShowsData>["shows"][number][] =
@@ -503,15 +535,17 @@ function DiscoverPage() {
       const zipModeActive = nearbyLocationMode === "zip";
       const nearbyHeaderActions =
         nearbyShowsData?.configured !== false ? (
-          <NearbyLocationControl
-            locationMode={nearbyLocationMode}
-            appliedZip={appliedNearbyZip}
-            appliedCountry={appliedNearbyCountry}
-            location={nearbyShowsData?.location}
-            onSelectYourLocation={() => setNearbyLocationMode("ip")}
-            onStartCustomLocation={() => setNearbyLocationMode("zip")}
-            onApplyZip={setAppliedNearbyZip}
-          />
+          <Suspense fallback={null}>
+            <NearbyLocationControl
+              locationMode={nearbyLocationMode}
+              appliedZip={appliedNearbyZip}
+              appliedCountry={appliedNearbyCountry}
+              location={nearbyShowsData?.location}
+              onSelectYourLocation={() => setNearbyLocationMode("ip")}
+              onStartCustomLocation={() => setNearbyLocationMode("zip")}
+              onApplyZip={setAppliedNearbyZip}
+            />
+          </Suspense>
         ) : null;
       if (nearbyShowsData?.configured === false) {
         return (
@@ -712,7 +746,6 @@ function DiscoverPage() {
   );
   const leadArtwork =
     leadSection && !sectionPending.get(leadSection.id) ? sectionArtwork(leadSection.id) : null;
-  const tint = useArtistTint(leadArtwork?.image, leadArtwork?.mbid, leadArtwork?.name);
 
   const sectionMayRender = (id: string) =>
     (id !== "news" || newsConfigured) && (id !== "recommendedShows" || ticketmasterConfigured);
@@ -749,19 +782,35 @@ function DiscoverPage() {
 
   if (error) {
     return (
-      <StatePanel
-        role="alert"
-        icon={<AlertCircle />}
-        title="Couldn’t load Discover"
-        message={error}
-        onRetry={() => window.location.reload()}
-      />
+      <Suspense fallback={null}>
+        <StatePanel
+          role="alert"
+          icon={<AlertCircle />}
+          title="Couldn’t load Discover"
+          message={error}
+          onRetry={() => window.location.reload()}
+        />
+      </Suspense>
     );
   }
 
   return (
     <div className="artist-discover-page" style={tint ? { "--collection-tint": tint } : undefined}>
-      <DiscoverHistoryPrompt userId={authUser?.id} />
+      {afterPaint && leadArtwork ? (
+        <Suspense fallback={null}>
+          <DiscoverArtistTint
+            image={leadArtwork.image}
+            mbid={leadArtwork.mbid}
+            name={leadArtwork.name}
+            onTint={setTint}
+          />
+        </Suspense>
+      ) : null}
+      {afterPaint ? (
+        <Suspense fallback={null}>
+          <DiscoverHistoryPrompt userId={authUser?.id} />
+        </Suspense>
+      ) : null}
       <section className="artist-discover-hero">
         <div className="artist-discover-hero__content">
           <div className="artist-discover-hero__header">
@@ -804,16 +853,20 @@ function DiscoverPage() {
 
       {discoverSections.filter((section) => section.enabled).map(renderSection)}
 
-      <DiscoverLayoutModal
-        open={showDiscoverModal}
-        sections={draftSections}
-        onSectionsChange={setDraftSections}
-        sectionAvailability={sectionAvailability}
-        isSaving={isSavingDiscoverLayout}
-        onClose={() => setShowDiscoverModal(false)}
-        onSave={handleDiscoverSave}
-        onReset={handleDiscoverReset}
-      />
+      {showDiscoverModal ? (
+        <Suspense fallback={null}>
+          <DiscoverLayoutModal
+            open={showDiscoverModal}
+            sections={draftSections}
+            onSectionsChange={setDraftSections}
+            sectionAvailability={sectionAvailability}
+            isSaving={isSavingDiscoverLayout}
+            onClose={() => setShowDiscoverModal(false)}
+            onSave={handleDiscoverSave}
+            onReset={handleDiscoverReset}
+          />
+        </Suspense>
+      ) : null}
     </div>
   );
 }

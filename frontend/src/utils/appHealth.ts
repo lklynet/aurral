@@ -2,7 +2,12 @@ import { parseResponse, type InferResponseType } from "hono/client";
 import { healthClient } from "./api/clients/health.ts";
 import { queryClient, queryKeys } from "../queryClient.ts";
 import { activeServer, HOSTED, updateActiveServer } from "./server.ts";
-import { clearBootBootstrap, clearBootLibraryHome, consumeBootBootstrap } from "./bootPrefetch.ts";
+import {
+  clearBootBootstrap,
+  clearBootDiscoverHome,
+  clearBootLibraryHome,
+  consumeBootBootstrap,
+} from "./bootPrefetch.ts";
 
 export type BootstrapPayload = InferResponseType<typeof healthClient.bootstrap.$get, 200>;
 export type HealthResponse = InferResponseType<typeof healthClient.$get, 200>;
@@ -20,6 +25,7 @@ export const refetchHealth = () =>
 export const invalidateBootstrapCache = () => {
   clearBootBootstrap();
   clearBootLibraryHome();
+  clearBootDiscoverHome();
   queryClient.removeQueries({ queryKey: queryKeys.authBootstrap });
 };
 

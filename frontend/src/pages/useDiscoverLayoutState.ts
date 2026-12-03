@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import type { DiscoverSection, DiscoverUserId } from "../utils/discoverUtils";
 import { getApiErrorText } from "../utils/api/errors.ts";
 
@@ -9,6 +9,8 @@ interface DiscoverLayoutResponse {
 export function useDiscoverLayoutState({
   defaultSections,
   userId,
+  hasInitialServerLayout = false,
+  initialServerLayout = null,
   normalizeLayout,
   readStoredLayout,
   writeStoredLayout,
@@ -19,6 +21,8 @@ export function useDiscoverLayoutState({
 }: {
   defaultSections: DiscoverSection[];
   userId: DiscoverUserId;
+  hasInitialServerLayout?: boolean;
+  initialServerLayout?: unknown;
   normalizeLayout: (value: unknown) => DiscoverSection[] | null;
   readStoredLayout: (userId: DiscoverUserId) => DiscoverSection[] | null;
   writeStoredLayout: (layout: DiscoverSection[], userId: DiscoverUserId) => void;
@@ -33,18 +37,37 @@ export function useDiscoverLayoutState({
     () => defaultSections.map((item) => ({ ...item })),
     [defaultSections],
   );
-  const [discoverSections, setDiscoverSections] = useState(getDefaultSections);
+  const initialNormalized = useMemo(
+    () => (initialServerLayout ? normalizeLayout(initialServerLayout) : null),
+    [initialServerLayout, normalizeLayout],
+  );
+  const [discoverSections, setDiscoverSections] = useState(
+    () => initialNormalized || readStoredLayout(userId) || getDefaultSections(),
+  );
   const [draftSections, setDraftSections] = useState(getDefaultSections);
   const [showDiscoverModal, setShowDiscoverModal] = useState(false);
   const [isSavingDiscoverLayout, setIsSavingDiscoverLayout] = useState(false);
+  const [seededUserId] = useState(() => (hasInitialServerLayout ? userId : undefined));
 
   useEffect(() => {
+    if (hasInitialServerLayout && userId === seededUserId) {
+      if (initialNormalized) writeStoredLayout(initialNormalized, userId);
+      return;
+    }
     const stored = readStoredLayout(userId);
     setDiscoverSections(stored || getDefaultSections());
-  }, [getDefaultSections, readStoredLayout, userId]);
+  }, [
+    getDefaultSections,
+    hasInitialServerLayout,
+    initialNormalized,
+    readStoredLayout,
+    seededUserId,
+    userId,
+    writeStoredLayout,
+  ]);
 
   useEffect(() => {
-    if (!userId) return;
+    if (!userId || (hasInitialServerLayout && userId === seededUserId)) return;
     let cancelled = false;
     const loadDiscoverLayout = async () => {
       try {
@@ -68,9 +91,11 @@ export function useDiscoverLayoutState({
     };
   }, [
     getDefaultSections,
+    hasInitialServerLayout,
     loadServerLayout,
     normalizeLayout,
     readStoredLayout,
+    seededUserId,
     userId,
     writeStoredLayout,
   ]);
