@@ -100,7 +100,7 @@ export const getLibraryAlbumHrefsByPath = (paths: string[]) => {
     .all(...unique);
   for (const row of rows) {
     if (hrefs.has(row.path)) continue;
-    const ref = row.release_group_mbid || row.mbid || `local:${row.id}`;
+    const ref = row.release_group_mbid || row.mbid || String(row.id);
     hrefs.set(row.path, albumPath(ref));
   }
   return hrefs;
@@ -127,7 +127,7 @@ export const buildTrackJobHref = (
   if (job?.finalPath) {
     const album = libraryAlbumByPathStmt.get(job.finalPath);
     if (album) {
-      const ref = album.release_group_mbid || album.mbid || `local:${album.id}`;
+      const ref = album.release_group_mbid || album.mbid || String(album.id);
       return albumPath(ref);
     }
   }

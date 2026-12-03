@@ -71,22 +71,31 @@ export async function processStaticPlaylistBulkOperation(operationId: unknown) {
   const rejected: BulkOperationOutcome[] = [];
   for (const selection of record.selections.filter((entry) => !finished.has(entry.jobId))) {
     const job = downloadTracker.getJob(selection.jobId);
-    if (!job || !isStaticPlaylistSelectionCurrent(selection, source, job)) {
+    const directTrack = job
+      ? null
+      : (source.tracks.find(
+          (track) =>
+            !track.canonicalJobId &&
+            track.membershipId === selection.jobId &&
+            (!selection.membershipId || track.membershipId === selection.membershipId),
+        ) ?? null);
+    const candidate = job ?? directTrack;
+    if (!candidate || !isStaticPlaylistSelectionCurrent(selection, source, job)) {
       rejected.push({
         jobId: selection.jobId,
-        status: job ? "failed" : "alreadyAbsent",
-        ...(job && { message: "The selected membership changed. Select the track again." }),
+        status: candidate ? "failed" : "alreadyAbsent",
+        ...(candidate && { message: "The selected membership changed. Select the track again." }),
       });
     } else if (
       !destinationSaved &&
-      target?.tracks.some((track) => tracksShareMembership(track, job))
+      target?.tracks.some((track) => tracksShareMembership(track, candidate))
     ) {
       rejected.push({
         jobId: selection.jobId,
         status: "failed",
         message: "Track already in the destination. Source kept.",
       });
-    } else if (target && isArtistBlockedForUser(target.ownerUserId, job)) {
+    } else if (target && isArtistBlockedForUser(target.ownerUserId, candidate)) {
       rejected.push({
         jobId: selection.jobId,
         status: "failed",

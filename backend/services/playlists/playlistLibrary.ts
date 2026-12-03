@@ -201,15 +201,17 @@ export async function linkTracksToLibrary(
     number,
     { libraryTrackId: number; libraryAlbumId?: number; albumName?: string | null }
   >();
-  tracks.forEach((track, i) => {
-    if (track.canonicalJobId || !track.libraryTrackId) return;
-    if (pickPinnedLibraryPath(pinnedPaths, track)) {
+  for (let i = 0; i < tracks.length; i += 1) {
+    const track = tracks[i]!;
+    if (track.canonicalJobId || !track.libraryTrackId) continue;
+    const pinned = pickPinnedLibraryPath(pinnedPaths, track);
+    if (pinned && (await fileExists(pinned))) {
       directLibraryByIndex.set(i, {
         libraryTrackId: track.libraryTrackId,
         libraryAlbumId: track.libraryAlbumId,
       });
     }
-  });
+  }
   const referencedByIndex = new Map<number, DownloadJob>();
   const unreferencedNames: string[] = [];
   const referencedIds = [

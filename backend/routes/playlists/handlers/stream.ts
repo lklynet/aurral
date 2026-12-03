@@ -1,5 +1,7 @@
 import { Hono } from "hono";
 import { downloadTracker } from "../../../services/downloadJobs/downloadTracker.ts";
+import { flowPlaylistConfig } from "../../../services/playlists/flowPlaylistConfig.ts";
+import { resolveDirectLibraryPlaylistTrack } from "../../../services/playlists/playlistJobs.ts";
 import { requireStreamAuth } from "../../../middleware/guards.ts";
 import { noCache } from "../../../middleware/cacheHeaders.ts";
 import { validate } from "../../../middleware/validate.ts";
@@ -18,8 +20,27 @@ export default new Hono<AppEnv>()
     requirePlaylistAccessIfSignedIn,
     validate("query", streamQuery),
     async (c) => {
-      const job = downloadTracker.getJob(c.req.param("jobId"));
-      if (!job || !canAccessJob(c.get("user"), job)) {
+      const jobId = c.req.param("jobId");
+      const job = downloadTracker.getJob(jobId);
+      if (!job) {
+        const direct = resolveDirectLibraryPlaylistTrack(jobId);
+        const playlist = direct ? flowPlaylistConfig.getStaticPlaylist(direct.playlistId) : null;
+        if (
+          !direct ||
+          !playlist ||
+          !flowPlaylistConfig.canUserAccessStaticPlaylist(c.get("user"), playlist)
+        ) {
+          return c.json({ error: "Track not found" }, 404);
+        }
+        const sent = await sendViaNode(
+          c,
+          streamSubsonicAudio,
+          direct.finalPath,
+          c.req.valid("query"),
+        );
+        return sent || c.json({ error: "Track file missing" }, 404);
+      }
+      if (!canAccessJob(c.get("user"), job)) {
         return c.json({ error: "Track not found" }, 404);
       }
       if (job.status === "saved") {

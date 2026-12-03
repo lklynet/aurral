@@ -190,6 +190,26 @@ export function staticPlaylistJobs(playlist: { tracks?: PlaylistTrackInput[] } |
   return resolveStaticEntries(playlist?.tracks ?? [], true).map(({ job }) => job);
 }
 
+const directStreamByMembershipStmt = db.prepare<[string], { playlist_id: string; path: string }>(`
+  SELECT pt.playlist_id, media.path
+  FROM playlist_tracks AS pt
+  JOIN library_media_files AS media
+    ON media.track_id = pt.library_track_id AND media.available = 1 AND media.source != 'flow'
+  WHERE pt.membership_id = ?
+    AND pt.canonical_job_id IS NULL
+    AND pt.library_track_id IS NOT NULL
+  ORDER BY
+    (pt.library_album_id IS NOT NULL AND media.album_id = pt.library_album_id) DESC,
+    (media.source = 'aurral') DESC,
+    media.path
+  LIMIT 1
+`);
+
+export function resolveDirectLibraryPlaylistTrack(membershipId: string) {
+  const row = directStreamByMembershipStmt.get(membershipId);
+  return row ? { playlistId: row.playlist_id, finalPath: row.path } : null;
+}
+
 export function playlistJobEntries(
   playlist: { id: string; tracks?: PlaylistTrackInput[] } | null | undefined,
 ) {
