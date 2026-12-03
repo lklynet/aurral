@@ -160,6 +160,34 @@ export interface DownloadProviderWorkRow {
   created_at: number;
 }
 
+export interface FlowsRow {
+  id: string | null;
+  name: string;
+  owner_user_id: number | null;
+  enabled: number;
+  auto_download: number;
+  record_history: number;
+  show_in_library: number;
+  schedule_days_json: string;
+  schedule_time: string;
+  deep_dive: number;
+  recent_listening: number;
+  year_from: number | null;
+  year_to: number | null;
+  next_run_at: number | null;
+  last_run_at: number | null;
+  size: number;
+  mix_json: string;
+  tags_json: string;
+  exclude_tags_json: string;
+  related_artists_json: string;
+  discover_preset_id: string | null;
+  description: string | null;
+  lidarr_feed_token: string | null;
+  created_at: number;
+  position: number;
+}
+
 export interface FriendLibraryDownloadsRow {
   job_id: string;
   grant_id: string;
@@ -523,6 +551,56 @@ export interface PlayEventsRow {
   source: string;
   created_at: number;
   external_id: string | null;
+}
+
+export interface PlaylistMembersRow {
+  playlist_id: string;
+  user_id: number;
+}
+
+export interface PlaylistTracksRow {
+  membership_id: string;
+  playlist_id: string;
+  position: number;
+  library_track_id: number | null;
+  library_album_id: number | null;
+  canonical_job_id: string | null;
+  artist_name: string;
+  track_name: string;
+  album_name: string | null;
+  artist_mbid: string | null;
+  album_mbid: string | null;
+  track_mbid: string | null;
+  release_mbid: string | null;
+  release_year: string | null;
+  duration_ms: number | null;
+  track_number: number | null;
+  disc_number: number | null;
+  artist_aliases_json: string;
+  reason: string | null;
+  added_by_user_id: number | null;
+}
+
+export interface PlaylistsRow {
+  id: string | null;
+  name: string;
+  owner_user_id: number | null;
+  source_name: string | null;
+  source_flow_id: string | null;
+  discover_preset_id: string | null;
+  description: string | null;
+  import_source_json: string | null;
+  record_history: number;
+  show_track_availability: number;
+  imported_at: number;
+  created_at: number;
+  updated_at: number;
+  position: number;
+}
+
+export interface PlaylistsRevisionRow {
+  id: number;
+  revision: number;
 }
 
 export interface PluginDevKeysRow {

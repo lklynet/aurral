@@ -10,6 +10,7 @@ import {
 import { normalizeDateTimeFormat } from "../../config/constants.ts";
 import type { defaultData } from "../../config/constants.ts";
 import { normalizeQualityProfile } from "../../services/qualityProfileModel.ts";
+import { flowPlaylistConfig } from "../../services/playlists/flowPlaylistConfig.ts";
 import type { SettingsRow } from "../rows.ts";
 import type { CacheOps } from "./cache.ts";
 import type { DiscoveryCacheOps } from "./discovery.ts";
@@ -336,10 +337,10 @@ export const dbOps = {
         syncPathMappings(normalizedMappings);
       }
       if (settings.flows !== undefined) {
-        upsertSettingStmt.run("flows", dbHelpers.stringifyJSON(settings.flows));
+        flowPlaylistConfig.replaceFlows(settings.flows);
       }
       if (settings.staticPlaylists !== undefined) {
-        upsertSettingStmt.run("staticPlaylists", dbHelpers.stringifyJSON(settings.staticPlaylists));
+        flowPlaylistConfig.replaceStaticPlaylists(settings.staticPlaylists);
       }
       if (settings.playlistWorker !== undefined) {
         upsertSettingStmt.run(

@@ -77,6 +77,16 @@ export type DownloadCause = {
   kind: JobCause["kind"] | "upgrade" | "flow";
   playlistId: string | null;
 };
+const mediaForCompletedPathStmt = db.prepare<
+  [string],
+  { track_id: number; album_id: number | null }
+>(`
+  SELECT track_id, album_id FROM library_media_files
+  WHERE path = ? AND available = 1
+  ORDER BY (source != 'flow') DESC, (source = 'aurral') DESC, id
+  LIMIT 1
+`);
+
 type PendingOptions = { asRetryCycle?: boolean; cause?: JobCause };
 type QualityUpdate = {
   tier?: string | null;
@@ -2038,6 +2048,7 @@ export class DownloadTracker {
   ) {
     const job = this.getJob(id);
     if (!job || this._isCancelledAlbumJob(job)) return false;
+    const previousStatus = job.status;
     this.clearSlskdPipelineState(id, { clearDownloadMetadata: false });
     job.status = "done";
     job.retryCycle = false;
@@ -2055,6 +2066,12 @@ export class DownloadTracker {
       job.albumName = null;
     }
     this._update(job);
+    if (previousStatus === "downloading" || previousStatus === "blocked") {
+      const media = mediaForCompletedPathStmt.get(job.finalPath);
+      if (media) {
+        flowPlaylistConfig.linkLibraryTrackForJob(job.id, media.track_id, media.album_id);
+      }
+    }
     return true;
   }
 

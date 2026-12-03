@@ -11,6 +11,10 @@ import {
 import { activityCauseKey } from "../../../../lib/activity.ts";
 import { isVariousArtistsCredit } from "../../../../lib/artistCredit.ts";
 import { flowPlaylistConfig } from "../../../services/playlists/flowPlaylistConfig.ts";
+import {
+  pickPinnedLibraryPath,
+  pinnedLibraryPaths,
+} from "../../../services/playlists/libraryTrackPin.ts";
 import { orderJobsByPlaylistTracks } from "../../../services/playlists/playlistTracks.ts";
 import { trackAdders } from "../../../services/playlists/playlistMembers.ts";
 import {
@@ -313,6 +317,13 @@ export default new Hono<AppEnv>()
           ? Math.floor(parsedLimit)
           : null;
       const staticPlaylist = flowPlaylistConfig.getStaticPlaylist(playlistId);
+      const trackByJobId = staticPlaylist
+        ? new Map(
+            staticPlaylist.tracks
+              .filter((track) => track.canonicalJobId && track.libraryTrackId)
+              .map((track) => [track.canonicalJobId!, track]),
+          )
+        : null;
       const jobs = staticPlaylist
         ? orderJobsByPlaylistTracks(staticPlaylistJobs(staticPlaylist), staticPlaylist.tracks)
             .slice(0, limit ?? undefined)
@@ -321,8 +332,33 @@ export default new Hono<AppEnv>()
       const profile = getQualityProfile();
       const readOnlyRoots = readOnlyFolderPaths();
       const downloadRoot = path.resolve(resolveDownloadRoot());
-      const accessibleJobs = filterJobsForUser(user, jobs);
-      const libraryTags = libraryTagsByPath(accessibleJobs.map((job) => job.finalPath));
+      let accessibleJobs = filterJobsForUser(user, jobs);
+      let libraryTags = libraryTagsByPath(accessibleJobs.map((job) => job.finalPath));
+      if (trackByJobId?.size) {
+        const staleLinkedTracks = accessibleJobs
+          .filter(
+            (job) =>
+              (!job.finalPath || !libraryTags.has(job.finalPath)) && trackByJobId.has(job.id),
+          )
+          .map((job) => trackByJobId.get(job.id)!);
+        if (staleLinkedTracks.length) {
+          const livePathsByTrack = pinnedLibraryPaths(staleLinkedTracks);
+          const refreshedPaths: string[] = [];
+          accessibleJobs = accessibleJobs.map((job) => {
+            if (job.finalPath && libraryTags.has(job.finalPath)) return job;
+            const linked = trackByJobId.get(job.id);
+            const livePath = linked ? pickPinnedLibraryPath(livePathsByTrack, linked) : null;
+            if (!livePath || livePath === job.finalPath) return job;
+            refreshedPaths.push(livePath);
+            return { ...job, finalPath: livePath };
+          });
+          if (refreshedPaths.length) {
+            for (const [filePath, tag] of libraryTagsByPath(refreshedPaths)) {
+              libraryTags.set(filePath, tag);
+            }
+          }
+        }
+      }
       const untaggedIndices: number[] = [];
       const untaggedJobs: DownloadJob[] = [];
       accessibleJobs.forEach((job, index) => {

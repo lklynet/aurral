@@ -496,15 +496,14 @@ test("upgrading gives ownerless playlists and flows to the first admin and turns
 
   migrate(db);
 
-  const owners = (key: string) =>
-    db
-      .prepare<[string], string>(
-        "SELECT json_group_array(item.value ->> '$.ownerUserId') FROM settings, json_each(settings.value) AS item WHERE settings.key = ?",
-      )
-      .pluck()
-      .get(key);
-  assert.equal(owners("staticPlaylists"), "[2,1]");
-  assert.equal(owners("flows"), "[2]");
+  assert.deepEqual(
+    db.prepare("SELECT owner_user_id FROM playlists ORDER BY position").pluck().all(),
+    [2, 1],
+  );
+  assert.deepEqual(
+    db.prepare("SELECT owner_user_id FROM flows ORDER BY position").pluck().all(),
+    [2],
+  );
   assert.deepEqual(db.prepare("SELECT DISTINCT blend FROM users").pluck().all(), [1]);
 });
 
@@ -1002,5 +1001,87 @@ test("upgrading adds artist_mbid and artist_mbids_json to library_tracks and bac
       ["t2", blawan, JSON.stringify([blawan])],
       ["t3", null, null],
     ],
+  );
+});
+
+test("upgrading moves flows and static playlists out of settings and links library tracks", () => {
+  const db = new Database(":memory:");
+  db.pragma("foreign_keys = ON");
+  db.exec("CREATE TABLE settings (key TEXT PRIMARY KEY, value TEXT NOT NULL)");
+  migrate(
+    db,
+    migrations.slice(
+      0,
+      migrations.findIndex((step) => step.name === "storePlaylistsInTables"),
+    ),
+  );
+  db.exec(`
+    INSERT INTO library_artists (id, identity_key, name, created_at, updated_at)
+      VALUES (10, 'artist:1', 'Burial', 1, 1);
+    INSERT INTO library_albums (id, identity_key, artist_id, title, created_at, updated_at)
+      VALUES (20, 'album:1', 10, 'Untrue', 1, 1);
+    INSERT INTO library_tracks (id, identity_key, title, artist_name, created_at, updated_at)
+      VALUES (30, 'track:1', 'Archangel', 'Burial', 1, 1);
+    INSERT INTO library_media_files (track_id, album_id, source, path, size, available, created_at, updated_at)
+      VALUES (30, 20, 'aurral', '/music/Burial/Untrue/02 Archangel.flac', 100, 1, 1, 1);
+    INSERT INTO download_jobs (id, artist_name, track_name, owner_id, owner_type, status, final_path, created_at)
+      VALUES ('job-1', 'Burial', 'Archangel', 'library', 'library', 'done', '/music/Burial/Untrue/02 Archangel.flac', 1);
+  `);
+  const store = db.prepare<[string, string]>(
+    "INSERT OR REPLACE INTO settings (key, value) VALUES (?, ?)",
+  );
+  store.run(
+    "flows",
+    JSON.stringify([{ id: "flow-1", name: "Night Drive", ownerUserId: 1, enabled: true }]),
+  );
+  store.run(
+    "staticPlaylists",
+    JSON.stringify([
+      {
+        id: "pl-1",
+        name: "Late Night",
+        ownerUserId: 1,
+        memberUserIds: [2],
+        tracks: [
+          {
+            membershipId: "m-1",
+            artistName: "Burial",
+            trackName: "Archangel",
+            canonicalJobId: "job-1",
+          },
+        ],
+      },
+    ]),
+  );
+
+  migrate(db);
+
+  assert.equal(
+    db
+      .prepare("SELECT count(*) FROM settings WHERE key IN ('flows', 'staticPlaylists')")
+      .pluck()
+      .get(),
+    0,
+  );
+  assert.deepEqual(db.prepare("SELECT id, name, enabled FROM flows").raw().all(), [
+    ["flow-1", "Night Drive", 1],
+  ]);
+  assert.deepEqual(db.prepare("SELECT playlist_id, user_id FROM playlist_members").raw().all(), [
+    ["pl-1", 2],
+  ]);
+  assert.deepEqual(
+    db
+      .prepare(
+        "SELECT membership_id, library_track_id, library_album_id, canonical_job_id FROM playlist_tracks",
+      )
+      .raw()
+      .all(),
+    [["m-1", 30, 20, "job-1"]],
+  );
+
+  db.prepare("DELETE FROM library_tracks WHERE id = 30").run();
+  assert.deepEqual(
+    db.prepare("SELECT membership_id, library_track_id FROM playlist_tracks").raw().all(),
+    [["m-1", null]],
   );
 });

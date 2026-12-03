@@ -43,8 +43,28 @@ function job(trackName: string, owner: string, finalPath?: string) {
 }
 
 function migrate() {
+  const existingSetting = db
+    .prepare<[], { value: string }>("SELECT value FROM settings WHERE key = 'staticPlaylists'")
+    .get();
+  if (!existingSetting) {
+    db.prepare("INSERT OR REPLACE INTO settings (key, value) VALUES ('staticPlaylists', ?)").run(
+      JSON.stringify(flowPlaylistConfig.getStaticPlaylists()),
+    );
+  }
   db.prepare("DELETE FROM settings WHERE key LIKE 'migration:static-playlists-%'").run();
   migrateStaticPlaylistsToLibrary(db);
+  const migratedSetting = db
+    .prepare<[], { value: string }>("SELECT value FROM settings WHERE key = 'staticPlaylists'")
+    .get();
+  if (migratedSetting) {
+    try {
+      const parsed: unknown = JSON.parse(migratedSetting.value);
+      if (Array.isArray(parsed)) flowPlaylistConfig.replaceStaticPlaylists(parsed);
+    } catch {
+      // Leave unreadable test fixture untouched.
+    }
+    db.prepare("DELETE FROM settings WHERE key = 'staticPlaylists'").run();
+  }
   dbOps.invalidateSettingsCache();
   invalidateFlowPlaylistConfigCache();
   downloadTracker.reconcileCommittedJobs();
@@ -151,7 +171,7 @@ test("files a playlist reused from the Library are not marked as its own", () =>
 });
 
 test("unreadable stored data does not stop startup", () => {
-  db.prepare("UPDATE settings SET value = '{' WHERE key = 'staticPlaylists'").run();
+  db.prepare("INSERT OR REPLACE INTO settings (key, value) VALUES ('staticPlaylists', '{')").run();
   assert.doesNotThrow(migrate);
 
   flowPlaylistConfig.createStaticPlaylist({ id: "mix", name: "Mix", tracks: [] });

@@ -1,8 +1,9 @@
 import { randomBytes, randomUUID } from "crypto";
-import * as v from "valibot";
-import { dbOps } from "../../db/helpers/index.ts";
+import { db } from "../../config/db-sqlite.ts";
 import { getDiscoverPlaylistPreset } from "../../config/discoverPlaylistPresets.ts";
 import { isImportProvider } from "../../../lib/importProviders.ts";
+import { isRecord } from "../../../lib/isRecord.ts";
+import { UUID_REGEX } from "../../../lib/uuid.ts";
 import { deletePlaylistArtworkState } from "../playlistArtworkState.ts";
 import {
   DEFAULT_FLOW_SIZE,
@@ -20,9 +21,16 @@ import {
   dedupePlaylistTracks,
   filterMissingPlaylistTracks,
   tracksShareMembership,
+  type PlaylistTrack,
   type PlaylistTrackInput,
 } from "./playlistTracks.ts";
 import type { RequestUser } from "../../middleware/requestUser.ts";
+import type {
+  FlowsRow,
+  PlaylistsRevisionRow,
+  PlaylistsRow,
+  PlaylistTracksRow,
+} from "../../db/rows.ts";
 
 type AccessUser = (Pick<RequestUser, "id"> & Partial<Pick<RequestUser, "role">>) | null | undefined;
 type OwnedEntity = { ownerUserId?: number | null };
@@ -30,7 +38,7 @@ type SharedEntity = OwnedEntity & { memberUserIds?: readonly number[] };
 
 type FlowMixInput = Partial<Record<FlowSource, unknown>>;
 
-interface StoredFlow {
+export interface StoredFlow {
   id?: string;
   name?: unknown;
   ownerUserId?: unknown;
@@ -92,7 +100,7 @@ interface StoredImportSource {
   lastSyncTrackCount?: unknown;
 }
 
-interface StoredStaticPlaylist {
+export interface StoredStaticPlaylist {
   id?: string;
   name?: unknown;
   ownerUserId?: unknown;
@@ -126,6 +134,7 @@ export interface StaticPlaylistUpdates {
 }
 
 const DAY_MS = 24 * 60 * 60 * 1000;
+
 let cachedFlows: FlowConfig[] | null = null;
 let cachedStaticPlaylists: StaticPlaylist[] | null = null;
 let flowsCachedAt = 0;
@@ -134,12 +143,20 @@ const childCacheExpired = (cachedAt: number) =>
   !!process.env.AURRAL_BACKGROUND_WORKER_GROUP && Date.now() - cachedAt >= 2000;
 
 export function invalidateFlowPlaylistConfigCache() {
-  dbOps.invalidateSettingsCache();
   cachedFlows = null;
   cachedStaticPlaylists = null;
   flowsCachedAt = 0;
   staticPlaylistsCachedAt = 0;
 }
+
+const parseJson = (text: string | null | undefined): unknown => {
+  if (!text) return null;
+  try {
+    return JSON.parse(text);
+  } catch {
+    return null;
+  }
+};
 
 const clampSize = (value: unknown) => {
   const n = Number(value);
@@ -301,7 +318,7 @@ export function normalizeImportSource(value: StoredImportSource | null | undefin
 
 const normalizeStaticPlaylist = (playlist: StoredStaticPlaylist | null | undefined) => {
   const name = String(playlist?.name || "").trim();
-  const membershipIds = new Set();
+  const membershipIds = new Set<string>();
   const tracks = dedupePlaylistTracks(playlist?.tracks).map((track) => {
     const membershipId =
       track.membershipId && !membershipIds.has(track.membershipId)
@@ -359,42 +376,479 @@ const isSameEdit = (left: StaticPlaylist, right: StaticPlaylist) =>
 const stampEdit = (current: StaticPlaylist, next: StaticPlaylist) =>
   isSameEdit(current, next) ? next : { ...next, updatedAt: Date.now() };
 
-const getStoredFlows = () => {
-  if (cachedFlows && !childCacheExpired(flowsCachedAt)) {
-    return cachedFlows;
-  }
-  flowsCachedAt = Date.now();
-  const stored = dbOps.getJSONSetting("flows", v.unknown());
-  cachedFlows = Array.isArray(stored) ? stored.map(normalizeFlow) : [];
-  return cachedFlows;
-};
+const bumpRevisionStmt = db.prepare(
+  "UPDATE playlists_revision SET revision = revision + 1 WHERE id = 1",
+);
+const readRevisionStmt = db.prepare<[], Pick<PlaylistsRevisionRow, "revision">>(
+  "SELECT revision FROM playlists_revision WHERE id = 1",
+);
 
-const setFlows = (flows: FlowConfig[]) => {
-  cachedFlows = flows;
-  flowsCachedAt = Date.now();
-  dbOps.updateSettings({ flows });
-};
+const selectFlowsStmt = db.prepare<[], FlowsRow>(
+  "SELECT * FROM flows ORDER BY position, created_at, id",
+);
+const selectFlowByIdStmt = db.prepare<[string], FlowsRow>("SELECT * FROM flows WHERE id = ?");
+const selectDueFlowsStmt = db.prepare<[number], FlowsRow>(
+  "SELECT * FROM flows WHERE enabled = 1 AND next_run_at IS NOT NULL AND next_run_at <= ? ORDER BY position, created_at, id",
+);
+const nextFlowPositionStmt = db.prepare<[], { next_pos: number }>(
+  "SELECT coalesce(max(position), -1) + 1 AS next_pos FROM flows",
+);
+const upsertFlowStmt = db.prepare(`
+  INSERT INTO flows (
+    id, name, owner_user_id, enabled, auto_download, record_history, show_in_library,
+    schedule_days_json, schedule_time, deep_dive, recent_listening, year_from, year_to,
+    next_run_at, last_run_at, size, mix_json, tags_json, exclude_tags_json,
+    related_artists_json, discover_preset_id, description, lidarr_feed_token,
+    created_at, position
+  ) VALUES (
+    ?, ?, ?, ?, ?, ?, ?,
+    ?, ?, ?, ?, ?, ?,
+    ?, ?, ?, ?, ?, ?,
+    ?, ?, ?, ?,
+    ?, ?
+  )
+  ON CONFLICT(id) DO UPDATE SET
+    name = excluded.name,
+    owner_user_id = excluded.owner_user_id,
+    enabled = excluded.enabled,
+    auto_download = excluded.auto_download,
+    record_history = excluded.record_history,
+    show_in_library = excluded.show_in_library,
+    schedule_days_json = excluded.schedule_days_json,
+    schedule_time = excluded.schedule_time,
+    deep_dive = excluded.deep_dive,
+    recent_listening = excluded.recent_listening,
+    year_from = excluded.year_from,
+    year_to = excluded.year_to,
+    next_run_at = excluded.next_run_at,
+    last_run_at = excluded.last_run_at,
+    size = excluded.size,
+    mix_json = excluded.mix_json,
+    tags_json = excluded.tags_json,
+    exclude_tags_json = excluded.exclude_tags_json,
+    related_artists_json = excluded.related_artists_json,
+    discover_preset_id = excluded.discover_preset_id,
+    description = excluded.description,
+    lidarr_feed_token = excluded.lidarr_feed_token,
+    created_at = excluded.created_at
+`);
+const deleteFlowStmt = db.prepare<[string]>("DELETE FROM flows WHERE id = ?");
+const deleteAllFlowsStmt = db.prepare("DELETE FROM flows");
 
-const getStoredStaticPlaylists = () => {
-  if (cachedStaticPlaylists && !childCacheExpired(staticPlaylistsCachedAt)) {
-    return cachedStaticPlaylists;
-  }
-  staticPlaylistsCachedAt = Date.now();
-  const stored = dbOps.getJSONSetting("staticPlaylists", v.unknown());
-  cachedStaticPlaylists = Array.isArray(stored) ? stored.map(normalizeStaticPlaylist) : [];
-  return cachedStaticPlaylists;
-};
+type PlaylistWithMembersRow = PlaylistsRow & { members_json: string | null };
 
-const setStaticPlaylists = (playlists: StaticPlaylist[]) => {
-  cachedStaticPlaylists = playlists;
-  staticPlaylistsCachedAt = Date.now();
-  try {
-    dbOps.updateSettings({ staticPlaylists: playlists });
-  } catch (error) {
-    invalidateFlowPlaylistConfigCache();
-    throw error;
+const selectPlaylistsStmt = db.prepare<[], PlaylistWithMembersRow>(`
+  SELECT p.*,
+    (SELECT json_group_array(m.user_id) FROM playlist_members AS m WHERE m.playlist_id = p.id) AS members_json
+  FROM playlists AS p
+  ORDER BY p.position, p.created_at, p.id
+`);
+const selectPlaylistByIdStmt = db.prepare<[string], PlaylistWithMembersRow>(`
+  SELECT p.*,
+    (SELECT json_group_array(m.user_id) FROM playlist_members AS m WHERE m.playlist_id = p.id) AS members_json
+  FROM playlists AS p
+  WHERE p.id = ?
+`);
+const selectAllTracksStmt = db.prepare<[], PlaylistTracksRow>(
+  "SELECT * FROM playlist_tracks ORDER BY playlist_id, position",
+);
+const selectTracksByPlaylistStmt = db.prepare<[string], PlaylistTracksRow>(
+  "SELECT * FROM playlist_tracks WHERE playlist_id = ? ORDER BY position",
+);
+const nextPlaylistPositionStmt = db.prepare<[], { next_pos: number }>(
+  "SELECT coalesce(max(position), -1) + 1 AS next_pos FROM playlists",
+);
+const upsertPlaylistStmt = db.prepare(`
+  INSERT INTO playlists (
+    id, name, owner_user_id, source_name, source_flow_id, discover_preset_id,
+    description, import_source_json, record_history, show_track_availability,
+    imported_at, created_at, updated_at, position
+  ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+  ON CONFLICT(id) DO UPDATE SET
+    name = excluded.name,
+    owner_user_id = excluded.owner_user_id,
+    source_name = excluded.source_name,
+    source_flow_id = excluded.source_flow_id,
+    discover_preset_id = excluded.discover_preset_id,
+    description = excluded.description,
+    import_source_json = excluded.import_source_json,
+    record_history = excluded.record_history,
+    show_track_availability = excluded.show_track_availability,
+    imported_at = excluded.imported_at,
+    created_at = excluded.created_at,
+    updated_at = excluded.updated_at
+`);
+const deleteMembersForPlaylistStmt = db.prepare<[string]>(
+  "DELETE FROM playlist_members WHERE playlist_id = ?",
+);
+const insertMembersBatchStmt = db.prepare<[string, string]>(`
+  INSERT OR IGNORE INTO playlist_members (playlist_id, user_id)
+  SELECT ?, CAST(value AS INTEGER) FROM json_each(?)
+`);
+const deleteTracksForPlaylistStmt = db.prepare<[string]>(
+  "DELETE FROM playlist_tracks WHERE playlist_id = ?",
+);
+const insertTracksBatchStmt = db.prepare<[string, string]>(`
+  INSERT INTO playlist_tracks (
+    membership_id, playlist_id, position, library_track_id, library_album_id,
+    canonical_job_id, artist_name, track_name, album_name, artist_mbid, album_mbid,
+    track_mbid, release_mbid, release_year, duration_ms, track_number, disc_number,
+    artist_aliases_json, reason, added_by_user_id
+  )
+  SELECT
+    json_extract(value, '$.membershipId'),
+    ?,
+    json_extract(value, '$.position'),
+    json_extract(value, '$.libraryTrackId'),
+    json_extract(value, '$.libraryAlbumId'),
+    json_extract(value, '$.canonicalJobId'),
+    json_extract(value, '$.artistName'),
+    json_extract(value, '$.trackName'),
+    json_extract(value, '$.albumName'),
+    json_extract(value, '$.artistMbid'),
+    json_extract(value, '$.albumMbid'),
+    json_extract(value, '$.trackMbid'),
+    json_extract(value, '$.releaseMbid'),
+    json_extract(value, '$.releaseYear'),
+    json_extract(value, '$.durationMs'),
+    json_extract(value, '$.trackNumber'),
+    json_extract(value, '$.discNumber'),
+    json_extract(value, '$.artistAliasesJson'),
+    json_extract(value, '$.reason'),
+    json_extract(value, '$.addedByUserId')
+  FROM json_each(?)
+`);
+const deletePlaylistStmt = db.prepare<[string]>("DELETE FROM playlists WHERE id = ?");
+const deleteAllPlaylistsStmt = db.prepare("DELETE FROM playlists");
+
+const hasLibraryTrackStmt = db.prepare<[number], { 1: number }>(
+  "SELECT 1 FROM library_tracks WHERE id = ?",
+);
+const hasLibraryAlbumStmt = db.prepare<[number], { 1: number }>(
+  "SELECT 1 FROM library_albums WHERE id = ?",
+);
+const existingLibraryTracksStmt = db.prepare<[string], { id: number }>(
+  "SELECT id FROM library_tracks WHERE id IN (SELECT value FROM json_each(?))",
+);
+const existingLibraryAlbumsStmt = db.prepare<[string], { id: number }>(
+  "SELECT id FROM library_albums WHERE id IN (SELECT value FROM json_each(?))",
+);
+const libraryMediaByJobsStmt = db.prepare<
+  [string],
+  { job_id: string; track_id: number; album_id: number | null }
+>(`
+  SELECT job.id AS job_id, media.track_id, media.album_id
+  FROM json_each(?) AS wanted
+  JOIN download_jobs AS job ON job.id = wanted.value AND job.final_path IS NOT NULL
+  JOIN library_media_files AS media ON media.path = job.final_path AND media.available = 1
+  ORDER BY job.id, (media.source != 'flow') DESC, (media.source = 'aurral') DESC, media.id
+`);
+const linkLibraryTrackForJobStmt = db.prepare<[number, number | null, string]>(`
+  UPDATE playlist_tracks
+  SET library_track_id = ?, library_album_id = coalesce(?, library_album_id)
+  WHERE canonical_job_id = ?
+`);
+const reconcileUnlinkedLibraryTracksStmt = db.prepare(`
+  UPDATE playlist_tracks
+  SET library_track_id = (
+        SELECT media.track_id
+        FROM download_jobs AS job
+        JOIN library_media_files AS media ON media.path = job.final_path AND media.available = 1
+        WHERE job.id = playlist_tracks.canonical_job_id AND job.final_path IS NOT NULL
+        ORDER BY (media.source != 'flow') DESC, (media.source = 'aurral') DESC, media.id
+        LIMIT 1
+      ),
+      library_album_id = coalesce(
+        (
+          SELECT media.album_id
+          FROM download_jobs AS job
+          JOIN library_media_files AS media ON media.path = job.final_path AND media.available = 1
+          WHERE job.id = playlist_tracks.canonical_job_id AND job.final_path IS NOT NULL
+          ORDER BY (media.source != 'flow') DESC, (media.source = 'aurral') DESC, media.id
+          LIMIT 1
+        ),
+        library_album_id
+      )
+  WHERE library_track_id IS NULL
+    AND canonical_job_id IS NOT NULL
+    AND EXISTS (
+      SELECT 1
+      FROM download_jobs AS job
+      JOIN library_media_files AS media ON media.path = job.final_path AND media.available = 1
+      WHERE job.id = playlist_tracks.canonical_job_id AND job.final_path IS NOT NULL
+    )
+`);
+
+function rowToFlow(row: FlowsRow): FlowConfig {
+  const rawMix = parseJson(row.mix_json);
+  return {
+    id: row.id || "",
+    name: row.name,
+    ownerUserId: row.owner_user_id,
+    enabled: row.enabled === 1,
+    autoDownload: row.auto_download === 1,
+    recordHistory: row.record_history === 1,
+    showInLibrary: row.show_in_library === 1,
+    scheduleDays: normalizeScheduleDays(parseJson(row.schedule_days_json)),
+    scheduleTime: normalizeScheduleTime(row.schedule_time),
+    deepDive: row.deep_dive === 1,
+    recentListening: row.recent_listening === 1,
+    yearFrom: row.year_from,
+    yearTo: row.year_to,
+    nextRunAt: row.next_run_at,
+    lastRunAt: row.last_run_at,
+    size: row.size,
+    mix: normalizeFlowMix(isRecord(rawMix) ? (rawMix as FlowMixInput) : null),
+    tags: normalizeTextList(parseJson(row.tags_json)),
+    excludeTags: normalizeTextList(parseJson(row.exclude_tags_json)),
+    relatedArtists: normalizeTextList(parseJson(row.related_artists_json)),
+    discoverPresetId: row.discover_preset_id,
+    description: row.description || resolvePresetDescription(row.discover_preset_id),
+    lidarrFeedToken: row.lidarr_feed_token,
+    createdAt: row.created_at,
+  };
+}
+
+function rowToTrack(row: PlaylistTracksRow): PlaylistTrack & { membershipId: string } {
+  const parsedAliases = parseJson(row.artist_aliases_json);
+  const artistAliases = Array.isArray(parsedAliases)
+    ? parsedAliases.map((entry) => String(entry || "").trim()).filter(Boolean)
+    : [];
+  return {
+    artistName: row.artist_name,
+    trackName: row.track_name,
+    albumName: row.album_name,
+    artistMbid: row.artist_mbid,
+    albumMbid: row.album_mbid,
+    trackMbid: row.track_mbid,
+    releaseYear: row.release_year,
+    durationMs: row.duration_ms,
+    artistAliases,
+    reason: row.reason,
+    ...(row.release_mbid && UUID_REGEX.test(row.release_mbid) && { releaseMbid: row.release_mbid }),
+    ...(row.track_number != null && row.track_number > 0 && { trackNumber: row.track_number }),
+    ...(row.disc_number != null && row.disc_number > 0 && { discNumber: row.disc_number }),
+    ...(row.canonical_job_id && { canonicalJobId: row.canonical_job_id }),
+    ...(row.library_track_id != null && { libraryTrackId: row.library_track_id }),
+    ...(row.library_album_id != null && { libraryAlbumId: row.library_album_id }),
+    membershipId: row.membership_id || randomUUID(),
+    ...(row.added_by_user_id != null && { addedByUserId: row.added_by_user_id }),
+  };
+}
+
+function rowToStaticPlaylist(
+  row: PlaylistsRow,
+  memberUserIds: number[],
+  tracks: (PlaylistTrack & { membershipId: string })[],
+): StaticPlaylist {
+  const rawImportSource = parseJson(row.import_source_json);
+  const importSource = isRecord(rawImportSource)
+    ? normalizeImportSource(rawImportSource as StoredImportSource)
+    : null;
+  return {
+    id: row.id || "",
+    name: row.name,
+    ownerUserId: row.owner_user_id,
+    ...(memberUserIds.length > 0 && { memberUserIds }),
+    sourceName: row.source_name,
+    sourceFlowId: row.source_flow_id,
+    discoverPresetId: row.discover_preset_id,
+    description: row.description || resolvePresetDescription(row.discover_preset_id),
+    importSource,
+    recordHistory: row.record_history === 1,
+    showTrackAvailability: row.show_track_availability === 1,
+    importedAt: row.imported_at,
+    createdAt: row.created_at,
+    updatedAt: row.updated_at,
+    tracks,
+    trackCount: tracks.length,
+  };
+}
+
+function writeFlowRow(flow: FlowConfig, position: number) {
+  upsertFlowStmt.run(
+    flow.id,
+    flow.name,
+    flow.ownerUserId,
+    flow.enabled ? 1 : 0,
+    flow.autoDownload ? 1 : 0,
+    flow.recordHistory ? 1 : 0,
+    flow.showInLibrary ? 1 : 0,
+    JSON.stringify(flow.scheduleDays),
+    flow.scheduleTime,
+    flow.deepDive ? 1 : 0,
+    flow.recentListening ? 1 : 0,
+    flow.yearFrom,
+    flow.yearTo,
+    flow.nextRunAt,
+    flow.lastRunAt,
+    flow.size,
+    JSON.stringify(flow.mix),
+    JSON.stringify(flow.tags),
+    JSON.stringify(flow.excludeTags),
+    JSON.stringify(flow.relatedArtists),
+    flow.discoverPresetId,
+    flow.description,
+    flow.lidarrFeedToken,
+    flow.createdAt,
+    position,
+  );
+}
+
+function resolveLibraryLinks(tracks: readonly PlaylistTrack[]) {
+  const explicitTrackIds = [
+    ...new Set(
+      tracks.map((track) => track.libraryTrackId).filter((id): id is number => id != null),
+    ),
+  ];
+  const explicitAlbumIds = [
+    ...new Set(
+      tracks.map((track) => track.libraryAlbumId).filter((id): id is number => id != null),
+    ),
+  ];
+  const validTrackIds = explicitTrackIds.length
+    ? new Set(existingLibraryTracksStmt.all(JSON.stringify(explicitTrackIds)).map((r) => r.id))
+    : new Set<number>();
+  const validAlbumIds = explicitAlbumIds.length
+    ? new Set(existingLibraryAlbumsStmt.all(JSON.stringify(explicitAlbumIds)).map((r) => r.id))
+    : new Set<number>();
+  const jobIdsToLookup = [
+    ...new Set(
+      tracks
+        .filter(
+          (track) =>
+            !(track.libraryTrackId != null && validTrackIds.has(track.libraryTrackId)) &&
+            Boolean(track.canonicalJobId),
+        )
+        .map((track) => track.canonicalJobId!),
+    ),
+  ];
+  const mediaByJob = new Map<string, { trackId: number; albumId: number | null }>();
+  if (jobIdsToLookup.length) {
+    for (const row of libraryMediaByJobsStmt.all(JSON.stringify(jobIdsToLookup))) {
+      if (!mediaByJob.has(row.job_id)) {
+        mediaByJob.set(row.job_id, { trackId: row.track_id, albumId: row.album_id });
+      }
+    }
   }
-};
+  return tracks.map((track) => {
+    let libraryTrackId =
+      track.libraryTrackId != null && validTrackIds.has(track.libraryTrackId)
+        ? track.libraryTrackId
+        : null;
+    let libraryAlbumId =
+      track.libraryAlbumId != null && validAlbumIds.has(track.libraryAlbumId)
+        ? track.libraryAlbumId
+        : null;
+    if (libraryTrackId == null && track.canonicalJobId) {
+      const linked = mediaByJob.get(track.canonicalJobId);
+      if (linked) {
+        libraryTrackId = linked.trackId;
+        libraryAlbumId = linked.albumId;
+      }
+    }
+    return { libraryTrackId, libraryAlbumId };
+  });
+}
+
+function writeStaticPlaylistRow(playlist: StaticPlaylist, position: number) {
+  upsertPlaylistStmt.run(
+    playlist.id,
+    playlist.name,
+    playlist.ownerUserId,
+    playlist.sourceName,
+    playlist.sourceFlowId,
+    playlist.discoverPresetId,
+    playlist.description,
+    playlist.importSource ? JSON.stringify(playlist.importSource) : null,
+    playlist.recordHistory ? 1 : 0,
+    playlist.showTrackAvailability ? 1 : 0,
+    playlist.importedAt,
+    playlist.createdAt,
+    playlist.updatedAt,
+    position,
+  );
+  deleteMembersForPlaylistStmt.run(playlist.id);
+  if (playlist.memberUserIds?.length) {
+    insertMembersBatchStmt.run(playlist.id, JSON.stringify(playlist.memberUserIds));
+  }
+  deleteTracksForPlaylistStmt.run(playlist.id);
+  const links = resolveLibraryLinks(playlist.tracks);
+  const savedTracks: (PlaylistTrack & { membershipId: string })[] = [];
+  if (playlist.tracks.length) {
+    const batch = playlist.tracks.map((track, trackPosition) => {
+      const { libraryTrackId, libraryAlbumId } = links[trackPosition]!;
+      savedTracks.push({
+        ...track,
+        ...(libraryTrackId != null && { libraryTrackId }),
+        ...(libraryAlbumId != null && { libraryAlbumId }),
+      });
+      return {
+        membershipId: track.membershipId,
+        position: trackPosition,
+        libraryTrackId,
+        libraryAlbumId,
+        canonicalJobId: track.canonicalJobId ?? null,
+        artistName: track.artistName,
+        trackName: track.trackName,
+        albumName: track.albumName,
+        artistMbid: track.artistMbid,
+        albumMbid: track.albumMbid,
+        trackMbid: track.trackMbid,
+        releaseMbid: track.releaseMbid ?? null,
+        releaseYear: track.releaseYear,
+        durationMs: track.durationMs,
+        trackNumber: track.trackNumber ?? null,
+        discNumber: track.discNumber ?? null,
+        artistAliasesJson: JSON.stringify(track.artistAliases),
+        reason: track.reason,
+        addedByUserId: track.addedByUserId ?? null,
+      };
+    });
+    insertTracksBatchStmt.run(playlist.id, JSON.stringify(batch));
+  }
+  return { ...playlist, tracks: savedTracks, trackCount: savedTracks.length };
+}
+
+const saveFlowTx = db.transaction((flow: FlowConfig) => {
+  const existing = selectFlowByIdStmt.get(flow.id);
+  const position = existing ? existing.position : (nextFlowPositionStmt.get()?.next_pos ?? 0);
+  writeFlowRow(flow, position);
+  bumpRevisionStmt.run();
+  invalidateFlowPlaylistConfigCache();
+});
+
+const replaceFlowsTx = db.transaction((rawFlows: readonly StoredFlow[]) => {
+  deleteAllFlowsStmt.run();
+  rawFlows.map(normalizeFlow).forEach((flow, position) => writeFlowRow(flow, position));
+  bumpRevisionStmt.run();
+  invalidateFlowPlaylistConfigCache();
+});
+
+const saveStaticPlaylistTx = db.transaction((playlist: StaticPlaylist) => {
+  const existing = selectPlaylistByIdStmt.get(playlist.id);
+  const position = existing ? existing.position : (nextPlaylistPositionStmt.get()?.next_pos ?? 0);
+  const saved = writeStaticPlaylistRow(playlist, position);
+  bumpRevisionStmt.run();
+  if (cachedStaticPlaylists) {
+    const idx = cachedStaticPlaylists.findIndex((entry) => entry.id === saved.id);
+    cachedStaticPlaylists =
+      idx >= 0
+        ? cachedStaticPlaylists.map((entry, i) => (i === idx ? saved : entry))
+        : [...cachedStaticPlaylists, saved];
+    staticPlaylistsCachedAt = Date.now();
+  }
+  return saved;
+});
+
+const replaceStaticPlaylistsTx = db.transaction((rawPlaylists: readonly StoredStaticPlaylist[]) => {
+  deleteAllPlaylistsStmt.run();
+  rawPlaylists
+    .map(normalizeStaticPlaylist)
+    .forEach((playlist, position) => writeStaticPlaylistRow(playlist, position));
+  bumpRevisionStmt.run();
+  invalidateFlowPlaylistConfigCache();
+});
 
 const canUserAccessOwnerScopedEntity = (user: AccessUser, ownerUserId: number | null) => {
   if (user?.role === "admin") return true;
@@ -409,6 +863,46 @@ const isOwnedByUser = (entity: OwnedEntity | null | undefined, userId: number | 
   Number(entity?.ownerUserId) === Number(userId);
 
 export const flowPlaylistConfig = {
+  getRevision() {
+    return readRevisionStmt.get()?.revision ?? 0;
+  },
+
+  replaceFlows(flows: unknown) {
+    const list = Array.isArray(flows) ? flows.filter(isRecord) : [];
+    replaceFlowsTx(list as StoredFlow[]);
+  },
+
+  replaceStaticPlaylists(playlists: unknown) {
+    const list = Array.isArray(playlists) ? playlists.filter(isRecord) : [];
+    replaceStaticPlaylistsTx(list as StoredStaticPlaylist[]);
+  },
+
+  linkLibraryTrackForJob(
+    canonicalJobId: string | null | undefined,
+    libraryTrackId: number | null | undefined,
+    libraryAlbumId: number | null | undefined = null,
+  ) {
+    const jobId = String(canonicalJobId || "").trim();
+    if (!jobId || !libraryTrackId || !hasLibraryTrackStmt.get(libraryTrackId)) return 0;
+    const validAlbumId =
+      libraryAlbumId && hasLibraryAlbumStmt.get(libraryAlbumId) ? libraryAlbumId : null;
+    const result = linkLibraryTrackForJobStmt.run(libraryTrackId, validAlbumId, jobId);
+    if (result.changes > 0) {
+      bumpRevisionStmt.run();
+      invalidateFlowPlaylistConfigCache();
+    }
+    return result.changes;
+  },
+
+  reconcileUnlinkedLibraryTracks() {
+    const result = reconcileUnlinkedLibraryTracksStmt.run();
+    if (result.changes > 0) {
+      bumpRevisionStmt.run();
+      invalidateFlowPlaylistConfigCache();
+    }
+    return result.changes;
+  },
+
   canUserAccessFlow<T extends OwnedEntity>(user: AccessUser, flow: T | null | undefined) {
     return canUserAccessOwnerScopedEntity(user, flow?.ownerUserId ?? null);
   },
@@ -423,19 +917,30 @@ export const flowPlaylistConfig = {
   },
 
   getFlows() {
-    return getStoredFlows();
+    if (cachedFlows && !childCacheExpired(flowsCachedAt)) {
+      return cachedFlows;
+    }
+    flowsCachedAt = Date.now();
+    cachedFlows = selectFlowsStmt.all().map(rowToFlow);
+    return cachedFlows;
   },
 
   getFlowsForUser(user: AccessUser) {
-    return getStoredFlows().filter((flow) => this.canUserAccessFlow(user, flow));
+    return this.getFlows().filter((flow) => this.canUserAccessFlow(user, flow));
   },
 
   getFlowsOwnedByUser(userId: number | null) {
-    return getStoredFlows().filter((flow) => isOwnedByUser(flow, userId));
+    return this.getFlows().filter((flow) => isOwnedByUser(flow, userId));
   },
 
   getFlow(flowId: string | null | undefined) {
-    return getStoredFlows().find((flow) => flow.id === flowId) || null;
+    const id = String(flowId || "").trim();
+    if (!id) return null;
+    if (cachedFlows && !childCacheExpired(flowsCachedAt)) {
+      return cachedFlows.find((flow) => flow.id === id) ?? null;
+    }
+    const row = selectFlowByIdStmt.get(id);
+    return row ? rowToFlow(row) : null;
   },
 
   getFlowForUser(user: AccessUser, flowId: string) {
@@ -444,17 +949,14 @@ export const flowPlaylistConfig = {
   },
 
   ensureLidarrFeedToken(flowId: string) {
-    const flows = getStoredFlows();
-    const index = flows.findIndex((flow) => flow.id === flowId);
-    const current = flows[index];
+    const current = this.getFlow(flowId);
     if (!current) return null;
     if (current.lidarrFeedToken) return current;
     const next = normalizeFlow({
       ...current,
       lidarrFeedToken: randomBytes(24).toString("hex"),
     });
-    flows[index] = next;
-    setFlows(flows);
+    saveFlowTx(next);
     return next;
   },
 
@@ -482,7 +984,6 @@ export const flowPlaylistConfig = {
     discoverPresetId = null,
     description = null,
   }: CreateFlowInput) {
-    const flows = getStoredFlows();
     const normalizedOwnerUserId = normalizeOwnerUserId(ownerUserId);
     const flow = normalizeFlow({
       id: randomUUID(),
@@ -507,15 +1008,12 @@ export const flowPlaylistConfig = {
       nextRunAt: null,
       lastRunAt: null,
     });
-    flows.push(flow);
-    setFlows(flows);
+    saveFlowTx(flow);
     return flow;
   },
 
   updateFlow(flowId: string, updates?: FlowUpdates | null) {
-    const flows = getStoredFlows();
-    const index = flows.findIndex((flow) => flow.id === flowId);
-    const current = flows[index];
+    const current = this.getFlow(flowId);
     if (!current) return null;
     const nextName = updates?.name ?? current.name;
     const currentSchedule = normalizeScheduleDays(current.scheduleDays);
@@ -562,53 +1060,46 @@ export const flowPlaylistConfig = {
       next.scheduleDays = effectiveSchedule;
       next.nextRunAt = computeNextRunAt(effectiveSchedule, nextScheduleTime, now);
     }
-    flows[index] = next;
-    setFlows(flows);
+    saveFlowTx(next);
     return next;
   },
 
   deleteFlow(flowId: string) {
-    const flows = getStoredFlows();
-    const next = flows.filter((flow) => flow.id !== flowId);
-    if (next.length === flows.length) return false;
-    setFlows(next);
-    deletePlaylistArtworkState(flowId);
+    const id = String(flowId || "").trim();
+    if (!id) return false;
+    const result = deleteFlowStmt.run(id);
+    if (result.changes === 0) return false;
+    bumpRevisionStmt.run();
+    invalidateFlowPlaylistConfigCache();
+    deletePlaylistArtworkState(id);
     return true;
   },
 
   setEnabled(flowId: string, enabled: boolean) {
-    const flows = getStoredFlows();
-    const index = flows.findIndex((flow) => flow.id === flowId);
-    const stored = flows[index];
+    const stored = this.getFlow(flowId);
     if (!stored) return null;
     const flow = { ...stored, enabled: enabled === true };
     if (!flow.enabled) {
       flow.nextRunAt = null;
     }
-    flows[index] = flow;
-    setFlows(flows);
+    saveFlowTx(flow);
     return flow;
   },
 
   markLastRunAt(flowId: string, lastRunAt = Date.now()) {
-    const flows = getStoredFlows();
-    const index = flows.findIndex((flow) => flow.id === flowId);
-    const stored = flows[index];
+    const stored = this.getFlow(flowId);
     if (!stored) return null;
     const flow = { ...stored };
     flow.lastRunAt = Math.max(
       lastRunAt != null && Number.isFinite(Number(lastRunAt)) ? Number(lastRunAt) : Date.now(),
       (flow.lastRunAt ?? 0) + 1,
     );
-    flows[index] = flow;
-    setFlows(flows);
+    saveFlowTx(flow);
     return flow;
   },
 
   scheduleNextRun(flowId: string) {
-    const flows = getStoredFlows();
-    const index = flows.findIndex((flow) => flow.id === flowId);
-    const stored = flows[index];
+    const stored = this.getFlow(flowId);
     if (!stored) return null;
     const now = Date.now();
     const flow = { ...stored };
@@ -617,41 +1108,95 @@ export const flowPlaylistConfig = {
       normalizedSchedule.length > 0 ? normalizedSchedule : [getDefaultScheduleDay(now)];
     flow.scheduleTime = normalizeScheduleTime(flow.scheduleTime);
     flow.nextRunAt = computeNextRunAt(flow.scheduleDays, flow.scheduleTime, now);
-    flows[index] = flow;
-    setFlows(flows);
+    saveFlowTx(flow);
     return flow;
   },
 
   getDueForRefresh() {
-    const now = Date.now();
-    return getStoredFlows().filter(
-      (flow) => flow.enabled === true && flow.nextRunAt != null && flow.nextRunAt <= now,
-    );
+    return selectDueFlowsStmt.all(Date.now()).map(rowToFlow);
   },
 
   getStaticPlaylists() {
-    return getStoredStaticPlaylists();
+    if (cachedStaticPlaylists && !childCacheExpired(staticPlaylistsCachedAt)) {
+      return cachedStaticPlaylists;
+    }
+    staticPlaylistsCachedAt = Date.now();
+    const rows = selectPlaylistsStmt.all();
+    if (rows.length === 0) {
+      cachedStaticPlaylists = [];
+      return cachedStaticPlaylists;
+    }
+    const tracksByPlaylist = new Map<string, (PlaylistTrack & { membershipId: string })[]>();
+    for (const track of selectAllTracksStmt.all()) {
+      const list = tracksByPlaylist.get(track.playlist_id);
+      const mapped = rowToTrack(track);
+      if (list) list.push(mapped);
+      else tracksByPlaylist.set(track.playlist_id, [mapped]);
+    }
+    cachedStaticPlaylists = rows.map((row) => {
+      const parsedMembers = parseJson(row.members_json);
+      const members = Array.isArray(parsedMembers)
+        ? parsedMembers.filter(
+            (id): id is number => typeof id === "number" && Number.isSafeInteger(id),
+          )
+        : [];
+      return rowToStaticPlaylist(row, members, tracksByPlaylist.get(row.id || "") ?? []);
+    });
+    return cachedStaticPlaylists;
   },
 
   getStaticPlaylistIdsUsingJobs(jobIds: Iterable<string>) {
-    const ids = new Set(jobIds);
-    return getStoredStaticPlaylists()
-      .filter((playlist) => playlist.tracks.some((track) => ids.has(track.canonicalJobId ?? "")))
-      .map((playlist) => playlist.id);
+    const ids = [...new Set([...jobIds].map((id) => String(id || "").trim()).filter(Boolean))];
+    if (ids.length === 0) return [];
+    if (cachedStaticPlaylists && !childCacheExpired(staticPlaylistsCachedAt)) {
+      const idSet = new Set(ids);
+      return cachedStaticPlaylists
+        .filter((playlist) =>
+          playlist.tracks.some((track) => idSet.has(track.canonicalJobId ?? "")),
+        )
+        .map((playlist) => playlist.id);
+    }
+    const found = new Set<string>();
+    const chunkSize = 500;
+    for (let i = 0; i < ids.length; i += chunkSize) {
+      const chunk = ids.slice(i, i + chunkSize);
+      const placeholders = chunk.map(() => "?").join(", ");
+      const rows = db
+        .prepare<string[], { playlist_id: string }>(
+          `SELECT DISTINCT playlist_id FROM playlist_tracks WHERE canonical_job_id IN (${placeholders})`,
+        )
+        .all(...chunk);
+      for (const row of rows) found.add(row.playlist_id);
+    }
+    return [...found];
   },
 
   getStaticPlaylistsForUser(user: AccessUser) {
-    return getStoredStaticPlaylists().filter((playlist) =>
+    return this.getStaticPlaylists().filter((playlist) =>
       this.canUserAccessStaticPlaylist(user, playlist),
     );
   },
 
   getStaticPlaylistsOwnedByUser(userId: number | null) {
-    return getStoredStaticPlaylists().filter((playlist) => isOwnedByUser(playlist, userId));
+    return this.getStaticPlaylists().filter((playlist) => isOwnedByUser(playlist, userId));
   },
 
   getStaticPlaylist(playlistId: string) {
-    return getStoredStaticPlaylists().find((playlist) => playlist.id === playlistId) || null;
+    const id = String(playlistId || "").trim();
+    if (!id) return null;
+    if (cachedStaticPlaylists && !childCacheExpired(staticPlaylistsCachedAt)) {
+      return cachedStaticPlaylists.find((playlist) => playlist.id === id) ?? null;
+    }
+    const row = selectPlaylistByIdStmt.get(id);
+    if (!row) return null;
+    const parsedMembers = parseJson(row.members_json);
+    const members = Array.isArray(parsedMembers)
+      ? parsedMembers.filter(
+          (userId): userId is number => typeof userId === "number" && Number.isSafeInteger(userId),
+        )
+      : [];
+    const tracks = selectTracksByPlaylistStmt.all(id).map(rowToTrack);
+    return rowToStaticPlaylist(row, members, tracks);
   },
 
   getStaticPlaylistForUser(user: AccessUser, playlistId: string) {
@@ -682,7 +1227,6 @@ export const flowPlaylistConfig = {
     description?: unknown;
     recordHistory?: boolean;
   }) {
-    const playlists = getStoredStaticPlaylists();
     const normalizedOwnerUserId = normalizeOwnerUserId(ownerUserId);
     const playlist = normalizeStaticPlaylist({
       id: String(id || "").trim() || randomUUID(),
@@ -698,9 +1242,7 @@ export const flowPlaylistConfig = {
       importedAt: Date.now(),
       createdAt: Date.now(),
     });
-    playlists.push(playlist);
-    setStaticPlaylists(playlists);
-    return playlist;
+    return saveStaticPlaylistTx(playlist);
   },
 
   appendStaticPlaylistTracks(
@@ -708,9 +1250,7 @@ export const flowPlaylistConfig = {
     tracks: PlaylistTrackInput[],
     actorUserId: number | null = null,
   ) {
-    const playlists = getStoredStaticPlaylists();
-    const index = playlists.findIndex((playlist) => playlist.id === playlistId);
-    const current = playlists[index];
+    const current = this.getStaticPlaylist(playlistId);
     if (!current) return null;
     const appendedTracks = filterMissingPlaylistTracks(current.tracks, tracks).map((track) => ({
       ...track,
@@ -726,15 +1266,11 @@ export const flowPlaylistConfig = {
         createdAt: current.createdAt,
       }),
     );
-    playlists[index] = next;
-    setStaticPlaylists(playlists);
-    return next;
+    return saveStaticPlaylistTx(next);
   },
 
   updateStaticPlaylist(playlistId: string, updates?: StaticPlaylistUpdates) {
-    const playlists = getStoredStaticPlaylists();
-    const index = playlists.findIndex((playlist) => playlist.id === playlistId);
-    const current = playlists[index];
+    const current = this.getStaticPlaylist(playlistId);
     if (!current) return null;
     const nextName = updates?.name ?? current.name;
     const next = stampEdit(
@@ -766,6 +1302,8 @@ export const flowPlaylistConfig = {
               );
               return {
                 ...track,
+                libraryTrackId: track.libraryTrackId ?? previous?.libraryTrackId,
+                libraryAlbumId: track.libraryAlbumId ?? previous?.libraryAlbumId,
                 membershipId: previous?.membershipId || randomUUID(),
                 addedByUserId:
                   track.addedByUserId ??
@@ -777,17 +1315,17 @@ export const flowPlaylistConfig = {
         createdAt: current.createdAt,
       }),
     );
-    playlists[index] = next;
-    setStaticPlaylists(playlists);
-    return next;
+    return saveStaticPlaylistTx(next);
   },
 
   deleteStaticPlaylist(playlistId: string) {
-    const playlists = getStoredStaticPlaylists();
-    const next = playlists.filter((playlist) => playlist.id !== playlistId);
-    if (next.length === playlists.length) return false;
-    setStaticPlaylists(next);
-    deletePlaylistArtworkState(playlistId);
+    const id = String(playlistId || "").trim();
+    if (!id) return false;
+    const result = deletePlaylistStmt.run(id);
+    if (result.changes === 0) return false;
+    bumpRevisionStmt.run();
+    invalidateFlowPlaylistConfigCache();
+    deletePlaylistArtworkState(id);
     return true;
   },
 };
