@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { parseResponse } from "hono/client";
 import { Eye, EyeOff } from "./icons";
 
@@ -23,12 +23,131 @@ export interface LibraryAlbumRef extends AlbumMonitoredRef {
   title?: string;
 }
 
-interface AlbumMonitoringOptions {
-  album: LibraryAlbumRef | null;
+interface AlbumListMonitoringOptions {
   enabled: boolean;
   canChange: boolean;
-  hasMissingTracks: boolean;
+  scopedAlbumId?: AlbumId | null;
   onChanged?: (albumId: AlbumId, result: MonitoringResult) => void;
+}
+
+interface AlbumMonitoringOptions extends Omit<AlbumListMonitoringOptions, "scopedAlbumId"> {
+  album: LibraryAlbumRef | null;
+  hasMissingTracks: boolean;
+}
+
+export function useAlbumListMonitoring({
+  enabled,
+  canChange,
+  scopedAlbumId,
+  onChanged,
+}: AlbumListMonitoringOptions) {
+  const { showSuccess, showError } = useToast();
+  const [pending, setPending] = useState<{ albumId: AlbumId; monitored: boolean } | null>(null);
+  const [checking, setChecking] = useState(false);
+  const [confirming, setConfirming] = useState<LibraryAlbumRef | null>(null);
+  const scopedAlbumIdRef = useRef(scopedAlbumId);
+  scopedAlbumIdRef.current = scopedAlbumId;
+  const activeConfirming =
+    confirming !== null &&
+    (scopedAlbumId === undefined || String(confirming.id) === String(scopedAlbumId))
+      ? confirming
+      : null;
+
+  const getMonitored = (album: LibraryAlbumRef | null) => {
+    const saved = enabled ? getAlbumMonitoredState(album) : null;
+    if (saved === null) return null;
+    return pending && String(pending.albumId) === String(album?.id) ? pending.monitored : saved;
+  };
+
+  const apply = async (target: LibraryAlbumRef, nextMonitored: boolean) => {
+    if (pending) return;
+    setPending({ albumId: target.id, monitored: nextMonitored });
+    setConfirming(null);
+    try {
+      const result = await setAlbumMonitoring(target.id, nextMonitored);
+      const { message, warning } = describeAlbumMonitoringResult(result);
+      (warning ? showError : showSuccess)(message);
+      onChanged?.(target.id, result);
+      await queryClient.invalidateQueries({ queryKey: queryKeys.albumStatus(target.id) });
+    } catch (error) {
+      showError(
+        `Could not ${nextMonitored ? "monitor" : "stop monitoring"} ${target.title || "this album"}. Nothing changed. ${getApiErrorMessage(error, "Try again.")}`,
+      );
+    } finally {
+      setPending(null);
+    }
+  };
+
+  const toggle = async (target: LibraryAlbumRef, monitored: boolean) => {
+    if (pending || checking || activeConfirming) return;
+    if (!monitored) return apply(target, true);
+    setChecking(true);
+    try {
+      const status = await queryClient
+        .fetchQuery({
+          queryKey: queryKeys.albumStatus(target.id),
+          queryFn: ({ signal }) =>
+            parseResponse(
+              libraryAlbumsClient.albums[":albumId"].status.$get(
+                { param: { albumId: encodeURIComponent(target.id) } },
+                { init: { signal } },
+              ),
+            ),
+        })
+        .catch(() => null);
+      if (
+        scopedAlbumIdRef.current !== undefined &&
+        String(target.id) !== String(scopedAlbumIdRef.current)
+      ) {
+        return;
+      }
+      if (shouldConfirmUnmonitor(status?.status)) setConfirming(target);
+      else await apply(target, false);
+    } finally {
+      setChecking(false);
+    }
+  };
+
+  const getMenuItem = (
+    album: LibraryAlbumRef | null,
+    { hasMissingTracks = false }: { hasMissingTracks?: boolean } = {},
+  ) => {
+    if (!canChange || !album) return null;
+    const monitored = getMonitored(album);
+    if (monitored === null) return null;
+    const action = getMonitoringMenuAction({ monitored, hasMissing: hasMissingTracks });
+    if (!action) return null;
+    return {
+      id: "monitoring",
+      label: monitored ? "Stop monitoring album" : "Monitor album",
+      icon: monitored ? EyeOff : Eye,
+      separatorBefore: true,
+      disabled: pending !== null || checking || activeConfirming !== null,
+      closeBeforeSelect: true,
+      onSelect: () => toggle(album, monitored),
+    };
+  };
+
+  return {
+    getMonitored,
+    getMenuItem,
+    dialog: (
+      <ConfirmModal
+        open={activeConfirming !== null}
+        title={
+          activeConfirming?.title
+            ? `Stop monitoring ${activeConfirming.title}?`
+            : "Stop monitoring this album?"
+        }
+        body="Stops searches and upgrades for this album, skips it in artist downloads, and cancels unfinished downloads. Library tracks stay."
+        confirmLabel="Stop monitoring"
+        busyLabel="Stopping"
+        busy={pending !== null}
+        onCancel={() => setConfirming(null)}
+        onConfirm={() => activeConfirming && apply(activeConfirming, false)}
+      />
+    ),
+  };
 }
 
 export function useAlbumMonitoring({
@@ -38,84 +157,18 @@ export function useAlbumMonitoring({
   hasMissingTracks,
   onChanged,
 }: AlbumMonitoringOptions) {
-  const { showSuccess, showError } = useToast();
-  const [pending, setPending] = useState(false);
-  const [confirmingId, setConfirmingId] = useState<AlbumId | null>(null);
-  const [override, setOverride] = useState<{ albumId: AlbumId; monitored: boolean } | null>(null);
-  const savedMonitored = enabled ? getAlbumMonitoredState(album) : null;
-  const monitored =
-    savedMonitored !== null && override?.albumId === album?.id
-      ? override!.monitored
-      : savedMonitored;
-
+  const list = useAlbumListMonitoring({
+    enabled,
+    canChange,
+    scopedAlbumId: album?.id ?? null,
+    onChanged,
+  });
+  const monitored = list.getMonitored(album);
   if (monitored === null) return { monitored: null, menuItem: null, dialog: null };
   if (!canChange) return { monitored, menuItem: null, dialog: null };
-
-  const currentAlbum = album!;
-  const albumId = currentAlbum.id;
-  const apply = async (nextMonitored: boolean) => {
-    if (pending) return;
-    setPending(true);
-    setConfirmingId(null);
-    setOverride({ albumId, monitored: nextMonitored });
-    try {
-      const result = await setAlbumMonitoring(albumId, nextMonitored);
-      const { message, warning } = describeAlbumMonitoringResult(result);
-      (warning ? showError : showSuccess)(message);
-      onChanged?.(albumId, result);
-      await queryClient.invalidateQueries({ queryKey: queryKeys.albumStatus(albumId) });
-    } catch (error) {
-      showError(
-        `Could not ${nextMonitored ? "monitor" : "stop monitoring"} ${currentAlbum.title || "this album"}. Nothing changed. ${getApiErrorMessage(error, "Try again.")}`,
-      );
-    } finally {
-      setOverride(null);
-      setPending(false);
-    }
-  };
-
-  const toggle = async () => {
-    if (!monitored) return apply(true);
-    const status = await queryClient
-      .fetchQuery({
-        queryKey: queryKeys.albumStatus(albumId),
-        queryFn: ({ signal }) =>
-          parseResponse(
-            libraryAlbumsClient.albums[":albumId"].status.$get(
-              { param: { albumId: encodeURIComponent(albumId) } },
-              { init: { signal } },
-            ),
-          ),
-      })
-      .catch(() => null);
-    if (shouldConfirmUnmonitor(status?.status)) setConfirmingId(albumId);
-    else apply(false);
-  };
-
-  const action = getMonitoringMenuAction({ monitored, hasMissing: hasMissingTracks });
-
   return {
     monitored,
-    menuItem: action && {
-      id: "monitoring",
-      label: monitored ? "Stop monitoring album" : "Monitor album",
-      icon: monitored ? EyeOff : Eye,
-      separatorBefore: true,
-      disabled: pending,
-      closeBeforeSelect: true,
-      onSelect: toggle,
-    },
-    dialog: (
-      <ConfirmModal
-        open={confirmingId === albumId}
-        title="Stop monitoring this album?"
-        body="Stops searches and upgrades for this album, skips it in artist downloads, and cancels unfinished downloads. Library tracks stay."
-        confirmLabel="Stop monitoring"
-        busyLabel="Stopping"
-        busy={pending}
-        onCancel={() => setConfirmingId(null)}
-        onConfirm={() => apply(false)}
-      />
-    ),
+    menuItem: list.getMenuItem(album, { hasMissingTracks }),
+    dialog: list.dialog,
   };
 }

@@ -47,6 +47,7 @@ import {
 
 const playlistRoutes = staticPlaylistsClient["static-playlists"];
 const trackArtwork = playlistArtworkClient["track-artwork"][":jobId"];
+const FAVORITES_RESTORE_LIMIT = 500;
 
 type FavoriteSongs = Partial<Pick<LibraryFavoritesResponse, "songIds">>;
 
@@ -449,6 +450,79 @@ export function PlaylistTracks({
     }
   };
 
+  const handleBulkFavorite = async (
+    selected: PlaylistTrackRow[],
+    nextStarred: boolean,
+  ): Promise<Set<string> | null> => {
+    const targetIds = Array.from(
+      new Set(
+        selected
+          .map((track) => getTrackFavoriteId(track))
+          .filter((id) => Boolean(id) && favoriteTrackIds.has(id) !== nextStarred),
+      ),
+    );
+    if (targetIds.length === 0 || bulkActionLoading) return null;
+    const favoriteQueryKey = queryKeys.libraryFavorites;
+    const applyIds = (ids: string[], starred: boolean) => {
+      const idSet = new Set(ids);
+      queryClient.setQueryData<FavoriteSongs>(favoriteQueryKey, (current = {}) => {
+        const rest = (current.songIds ?? []).filter((songId) => !idSet.has(songId));
+        return { ...current, songIds: starred ? [...rest, ...ids] : rest };
+      });
+    };
+    const refreshLibraryViews = () => {
+      void queryClient.invalidateQueries({ queryKey: queryKeys.libraryViewPrefix }).catch(() => {});
+    };
+
+    setBulkActionLoading(true);
+    const appliedIds: string[] = [];
+    try {
+      await queryClient.cancelQueries({ queryKey: favoriteQueryKey });
+      applyIds(targetIds, nextStarred);
+      const result = await updateLibraryFavorites(targetIds, nextStarred, {
+        onApplied: (changed) => appliedIds.push(...changed),
+      });
+      const changedIds = Array.isArray(result?.changedIds) ? result.changedIds : appliedIds;
+      const removedEntries = Array.isArray(result?.removed) ? result.removed : [];
+      const label = trackCountLabel(changedIds.length);
+      if (nextStarred) {
+        showSuccess(`Added ${label} to favorites`);
+      } else {
+        showFavoriteRemoved(toast, {
+          name: label,
+          removed: removedEntries.length <= FAVORITES_RESTORE_LIMIT ? removedEntries : undefined,
+          restore: () => applyIds(changedIds, true),
+          revert: () => applyIds(changedIds, false),
+          onRestored: refreshLibraryViews,
+        });
+      }
+      return null;
+    } catch (err) {
+      const appliedSet = new Set(appliedIds);
+      const remainingIds = targetIds.filter((id) => !appliedSet.has(id));
+      if (remainingIds.length > 0) {
+        applyIds(remainingIds, !nextStarred);
+      }
+      void queryClient.invalidateQueries({ queryKey: favoriteQueryKey }).catch(() => {});
+      const partial =
+        appliedIds.length > 0
+          ? `${trackCountLabel(appliedIds.length)} updated before an error.`
+          : "Nothing changed.";
+      showError(
+        `Could not ${nextStarred ? "add" : "remove"} ${trackCountLabel(targetIds.length)} ${nextStarred ? "to" : "from"} favorites. ${partial} ${getApiErrorMessage(err, "Try again.")}`,
+      );
+      const remainingIdSet = new Set(remainingIds);
+      return new Set(
+        selected
+          .filter((track) => remainingIdSet.has(getTrackFavoriteId(track)))
+          .map((track) => track.id),
+      );
+    } finally {
+      refreshLibraryViews();
+      setBulkActionLoading(false);
+    }
+  };
+
   return (
     <>
       <PlaylistTracksPanel
@@ -466,7 +540,7 @@ export function PlaylistTracks({
           recordHistory,
         }}
         emptyMessage={emptyMessage}
-        allowBulkEdit={!isFlow}
+        allowBulkEdit
         bulkActionLoading={bulkActionLoading}
         onBulkDelete={isFlow ? undefined : (selected) => bulkActions.removeTracks(entry, selected)}
         onBulkAddToPlaylist={
@@ -475,6 +549,7 @@ export function PlaylistTracks({
         onBulkMoveToPlaylist={
           isFlow ? undefined : (selected, target) => moveTracks(selected, target)
         }
+        onBulkFavorite={handleBulkFavorite}
         onReorder={canReorder ? handleReorder : undefined}
         onMoveTrack={canReorder ? handleMoveTrack : undefined}
         playlists={staticPlaylists}

@@ -14,15 +14,22 @@ const openFavoritesHarness = async (t: import("vite-plus/test").TestContext) => 
   const favorites = await import("../../frontend/src/utils/api/endpoints/library.ts");
   const { queryClient, queryKeys } = await import("../../frontend/src/queryClient.ts");
   const originalFetch = globalThis.fetch;
-  const requests: { method: string; resolve: (value: Response | PromiseLike<Response>) => void }[] =
-    [];
+  const requests: {
+    method: string;
+    body: string | null;
+    resolve: (value: Response | PromiseLike<Response>) => void;
+  }[] = [];
   t.onTestFinished(() => {
     globalThis.fetch = originalFetch;
     queryClient.clear();
   });
   globalThis.fetch = async (_url, init = {}) =>
     new Promise<Response>((resolve) => {
-      requests.push({ method: init.method || "GET", resolve });
+      requests.push({
+        method: init.method || "GET",
+        body: typeof init.body === "string" ? init.body : null,
+        resolve,
+      });
     });
   const waitForRequests = async (count: number) => {
     while (requests.length < count) await new Promise<void>((resolve) => setImmediate(resolve));
@@ -144,5 +151,37 @@ test("a failed favorite refresh does not block the next queued mutation", async 
   const freshFavorites = { version: "new" };
   requireFixture(requests[3]).resolve(jsonResponse(freshFavorites));
   await secondMutation;
+  assert.deepEqual(queryClient.getQueryData(queryKeys.libraryFavorites), freshFavorites);
+});
+
+test("large favorite updates send 100-item batches and refresh favorites once", async (t) => {
+  const { updateLibraryFavorites, queryClient, queryKeys, requests, waitForRequests } =
+    await openFavoritesHarness(t);
+  const ids = Array.from({ length: 120 }, (_, index) => `song:${index + 1}`);
+  const applied: string[] = [];
+
+  const mutation = updateLibraryFavorites(ids, true, {
+    onApplied: (changed) => applied.push(...changed),
+  });
+
+  await waitForRequests(1);
+  assert.equal(requests[0]?.method, "POST");
+  assert.equal(requests[0]?.body, JSON.stringify({ ids: ids.slice(0, 100), starred: true }));
+  requireFixture(requests[0]).resolve(jsonResponse({ changedIds: ids.slice(0, 100) }));
+
+  await waitForRequests(2);
+  assert.equal(requests[1]?.method, "POST");
+  assert.equal(requests[1]?.body, JSON.stringify({ ids: ids.slice(100), starred: true }));
+  requireFixture(requests[1]).resolve(jsonResponse({ changedIds: ids.slice(100) }));
+
+  await waitForRequests(3);
+  assert.equal(requests[2]?.method, "GET");
+  const freshFavorites = { version: "batched" };
+  requireFixture(requests[2]).resolve(jsonResponse(freshFavorites));
+
+  const result = await mutation;
+  assert.equal(requests.length, 3);
+  assert.deepEqual(applied, ids);
+  assert.deepEqual(result.changedIds, ids);
   assert.deepEqual(queryClient.getQueryData(queryKeys.libraryFavorites), freshFavorites);
 });

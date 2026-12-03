@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { parseResponse } from "hono/client";
 import { AlertCircle, Mic } from "./icons";
@@ -6,6 +6,7 @@ import StatePanel from "./StatePanel";
 import { useAudioQueue } from "../contexts/audioQueueContext";
 import { queryKeys } from "../queryClient";
 import { lyricsClient } from "../utils/api/clients/lyrics";
+import { groupLyricLines } from "../utils/lyricsGroups.ts";
 
 const TICK_MS = 250;
 const MANUAL_SCROLL_HOLD_MS = 3000;
@@ -51,8 +52,9 @@ export function useTrackLyrics(track: PlayerTrack) {
     staleTime: Infinity,
   });
   const lyrics = lyricsQuery.data?.lyrics;
-  const lines = lyrics?.lines ?? [];
+  const rawLines = lyrics?.lines;
   const synced = lyrics?.synced === true;
+  const lines = useMemo(() => groupLyricLines(rawLines ?? [], synced), [rawLines, synced]);
   const [active, setActive] = useActiveLine(lines, synced);
   return { lookup, lyricsQuery, lines, synced, active, setActive };
 }
@@ -156,7 +158,18 @@ export default function PlayerLyrics({
                 setActive(index);
               }}
             >
-              {text}
+              {line.secondary.length > 0 ? (
+                <>
+                  <span className="player-lyrics__primary">{text}</span>
+                  {line.secondary.map((sub, subIndex) => (
+                    <span key={subIndex} className="player-lyrics__secondary">
+                      {sub}
+                    </span>
+                  ))}
+                </>
+              ) : (
+                text
+              )}
             </button>
           </li>
         );

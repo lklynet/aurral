@@ -344,10 +344,12 @@ function FlowDetail({ flow }: { flow: Flow }) {
               label={flow.name}
               contextMenu={false}
               items={[
+                ...(enabled || tracks.length > 0 ? playback.queueMenuItems : []),
                 {
                   id: "edit",
                   label: "Edit flow",
                   icon: Pencil,
+                  separatorBefore: enabled || tracks.length > 0,
                   onSelect: () => setEditOpen(true),
                 },
                 ...(savedCount > 0
