@@ -19,6 +19,7 @@ import {
 } from "../download/downloadSource.ts";
 import { callPlugin, PluginError, stopPlugin, watchPluginLogs } from "./pluginHost.ts";
 import { playlistResult } from "./pluginImportList.ts";
+import { radioResult } from "./pluginRadio.ts";
 import {
   PLUGIN_API_VERSION,
   PLUGIN_MAIN,
@@ -114,7 +115,7 @@ export const PLUGIN_MCP_TOOLS: { name: ToolName; description: string; inputSchem
   {
     name: "test_plugin",
     description:
-      "Calls one exported function, such as actions.send, events.track.played, downloadSource.search, importList.fetch, scheduled, or test. Aurral adds settings, libraryFolder, dataFolder, api when the manifest asks for it, and a directory for downloads. Works while the plugin is off. Returns the answer, or the error Aurral would show, plus the plugin's log lines.",
+      "Calls one exported function, such as actions.send, events.track.played, downloadSource.search, importList.fetch, radio, scheduled, or test. Aurral adds settings, libraryFolder, dataFolder, api when the manifest asks for it, and a directory for downloads. Works while the plugin is off. Returns the answer, or the error Aurral would show, plus the plugin's log lines.",
     inputSchema: objectSchema(
       {
         id: { type: "string" },
@@ -153,6 +154,7 @@ const answerSchema = (call: string) => {
   if (call === "downloadSource.status") return statusResult;
   if (call === "downloadSource.listFiles") return fileResults;
   if (call === "importList.fetch") return playlistResult;
+  if (call === "radio") return radioResult;
   return v.unknown();
 };
 
