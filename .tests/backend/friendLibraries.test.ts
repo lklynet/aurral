@@ -533,4 +533,218 @@ describe("friend libraries", () => {
     });
     assert.equal(albumsAfterUnlink.total, 2);
   });
+
+  it("persists scoped friend genre stats, queries friend home rails, and deduplicates peer token fetches", async () => {
+    const { db } = await import("../../backend/config/db-sqlite.ts");
+    const { SHARE_ORIGIN } = await import("../../backend/services/shareLinks/store.ts");
+    const { userOps } = await import("../../backend/db/helpers/index.ts");
+    const { rebuildLibrarySearchIndex } =
+      await import("../../backend/services/librarySearchIndex.ts");
+    const {
+      getLibraryHome,
+      getLibraryPage,
+      invalidateLibraryQueryCache,
+      rebuildLibraryGenreStats,
+    } = await import("../../backend/services/libraryQueryService.ts");
+    const { upsertConnectedFriendLibrary } =
+      await import("../../backend/services/friendLibraries/friendLibraryStore.ts");
+    const { clearPeerTokenCache, getPeerAccess } =
+      await import("../../backend/services/friendLibraries/peerClient.ts");
+    const {
+      buildIdentityKey,
+      linkLibraryAlbumTrack,
+      upsertLibraryAlbum,
+      upsertLibraryArtist,
+      upsertLibraryMediaFile,
+      upsertLibraryTrack,
+    } = await import("../../backend/services/libraryMediaStore.ts");
+
+    const admin = userOps.createUser("admin-perf-friend", "password123", "admin");
+    assert.ok(admin);
+    db.prepare(
+      "INSERT INTO hub_links (user_id, origin, token, handle, account_id, linked_at, broken) VALUES (?, ?, ?, ?, ?, ?, 0)",
+    ).run(admin.id, SHARE_ORIGIN, "c".repeat(43), "lee", "acct-lee", Date.now() - 10_000);
+
+    upsertConnectedFriendLibrary({
+      id: "grant-alpha",
+      handle: "alpha",
+      instanceId: "inst-alpha",
+      tunnelUrl: "https://alpha.trycloudflare.com",
+    });
+    upsertConnectedFriendLibrary({
+      id: "grant-beta",
+      handle: "beta",
+      instanceId: "inst-beta",
+      tunnelUrl: "https://beta.trycloudflare.com",
+    });
+
+    const localArtist = upsertLibraryArtist({
+      identityKey: buildIdentityKey("mbid", "perf-artist-local"),
+      mbid: "perf-artist-local",
+      name: "Local Artist",
+      metadata: { genres: ["Post-Rock"] },
+    });
+    const localAlbum = upsertLibraryAlbum({
+      identityKey: buildIdentityKey("release-group", "perf-rg-local"),
+      artistId: localArtist.id,
+      title: "Local Album",
+      releaseDate: "2024-01-01",
+      metadata: { genres: ["Post-Rock"] },
+    });
+    const localTrack = upsertLibraryTrack({
+      identityKey: buildIdentityKey("recording", "perf-track-local"),
+      title: "Local Track",
+      artistName: "Local Artist",
+    });
+    linkLibraryAlbumTrack({
+      albumId: localAlbum.id,
+      trackId: localTrack.id,
+      discNumber: 1,
+      trackNumber: 1,
+    });
+    upsertLibraryMediaFile({
+      trackId: localTrack.id,
+      albumId: localAlbum.id,
+      source: "aurral",
+      path: path.join(statePaths.dataDir, "local.flac"),
+      format: "flac",
+      size: 1000,
+    });
+
+    const alphaArtist = upsertLibraryArtist({
+      identityKey: buildIdentityKey("mbid", "perf-artist-alpha"),
+      mbid: "perf-artist-alpha",
+      name: "Alpha Artist",
+      metadata: { genres: ["Ambient"] },
+    });
+    const alphaAlbum = upsertLibraryAlbum({
+      identityKey: buildIdentityKey("release-group", "perf-rg-alpha"),
+      artistId: alphaArtist.id,
+      title: "Alpha Album",
+      releaseDate: "2025-05-01",
+      metadata: { genres: ["Ambient"] },
+    });
+    const alphaTrack = upsertLibraryTrack({
+      identityKey: buildIdentityKey("recording", "perf-track-alpha"),
+      title: "Alpha Track",
+      artistName: "Alpha Artist",
+    });
+    linkLibraryAlbumTrack({
+      albumId: alphaAlbum.id,
+      trackId: alphaTrack.id,
+      discNumber: 1,
+      trackNumber: 1,
+    });
+    upsertLibraryMediaFile({
+      trackId: alphaTrack.id,
+      albumId: alphaAlbum.id,
+      source: "friend",
+      path: "friend://grant-alpha/10/100",
+      format: "flac",
+      size: 1000,
+      friendLibraryId: "grant-alpha",
+    });
+
+    const betaArtist = upsertLibraryArtist({
+      identityKey: buildIdentityKey("mbid", "perf-artist-beta"),
+      mbid: "perf-artist-beta",
+      name: "Beta Artist",
+      metadata: { genres: ["Jazz"] },
+    });
+    const betaAlbum = upsertLibraryAlbum({
+      identityKey: buildIdentityKey("release-group", "perf-rg-beta"),
+      artistId: betaArtist.id,
+      title: "Beta Album",
+      releaseDate: "2023-03-03",
+      metadata: { genres: ["Jazz"] },
+    });
+    const betaTrack = upsertLibraryTrack({
+      identityKey: buildIdentityKey("recording", "perf-track-beta"),
+      title: "Beta Track",
+      artistName: "Beta Artist",
+    });
+    linkLibraryAlbumTrack({
+      albumId: betaAlbum.id,
+      trackId: betaTrack.id,
+      discNumber: 1,
+      trackNumber: 1,
+    });
+    upsertLibraryMediaFile({
+      trackId: betaTrack.id,
+      albumId: betaAlbum.id,
+      source: "friend",
+      path: "friend://grant-beta/20/200",
+      format: "flac",
+      size: 1000,
+      friendLibraryId: "grant-beta",
+    });
+
+    rebuildLibrarySearchIndex();
+    rebuildLibraryGenreStats();
+
+    const alphaHome = getLibraryHome({
+      source: "friend:grant-alpha",
+      userId: admin.id,
+      limit: 10,
+    });
+    assert.deepEqual(alphaHome.rails.newest, [alphaAlbum.id]);
+    assert.deepEqual(alphaHome.rails.released, [alphaAlbum.id]);
+    assert.deepEqual(
+      alphaHome.genres.map((genre) => genre.name),
+      ["Ambient"],
+    );
+
+    const alphaArtists = getLibraryPage({
+      kind: "artists",
+      page: 1,
+      pageSize: 10,
+      source: "friend:grant-alpha",
+      sort: "newest",
+      availableOnly: "library",
+    });
+    assert.deepEqual(
+      alphaArtists.artists.map((artist) => artist.name),
+      ["Alpha Artist"],
+    );
+
+    const storedSetting = db
+      .prepare<[string], { value: string }>("SELECT value FROM settings WHERE key = ?")
+      .get("libraryGenreStats:friend:grant-alpha:available");
+    assert.ok(storedSetting?.value);
+
+    invalidateLibraryQueryCache({ persistedGenres: false });
+    const storedAfterSoftInvalidate = db
+      .prepare<[string], { value: string }>("SELECT value FROM settings WHERE key = ?")
+      .get("libraryGenreStats:friend:grant-alpha:available");
+    assert.ok(storedAfterSoftInvalidate?.value);
+
+    clearPeerTokenCache();
+    let tokenRequests = 0;
+    vi.stubGlobal("fetch", async (input: string | URL | Request) => {
+      const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
+      if (url.endsWith("/v1/friend-libraries/grant-alpha/token")) {
+        tokenRequests += 1;
+        await Promise.resolve();
+        return Response.json({
+          grantId: "grant-alpha",
+          instanceId: "inst-alpha",
+          handle: "alpha",
+          tunnelUrl: "https://alpha.trycloudflare.com",
+          token: "dedup-token",
+          expiresAt: Date.now() + 600_000,
+        });
+      }
+      throw new Error(`Unexpected fetch: ${url}`);
+    });
+
+    const [a, b, c] = await Promise.all([
+      getPeerAccess("grant-alpha"),
+      getPeerAccess("grant-alpha"),
+      getPeerAccess("grant-alpha"),
+    ]);
+    assert.equal(tokenRequests, 1);
+    assert.equal(a?.token, "dedup-token");
+    assert.equal(b?.token, "dedup-token");
+    assert.equal(c?.token, "dedup-token");
+  });
 });

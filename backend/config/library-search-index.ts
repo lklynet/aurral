@@ -5,50 +5,21 @@ import { genreNameSql } from "./library-genre-index.ts";
 const SEARCH_INDEX_VERSION = "3";
 const GENRE_STATS_SETTING_PREFIX = "libraryGenreStats:";
 
-const genreMediaExists = (kind: string, sourceFilter: string | null, availableOnly: boolean) => {
+const genreMediaFilter = (sourceFilter: string | null, availableOnly: boolean) => {
   const filters: string[] = [];
   const parameters: string[] = [];
   if (sourceFilter === "local") {
-    filters.push("page_media.source IN ('aurral', 'readonly')");
+    filters.push("source IN ('aurral', 'readonly')");
   } else if (sourceFilter?.startsWith("friend:")) {
-    filters.push("page_media.source = 'friend' AND page_media.friend_library_id = ?");
+    filters.push("source = 'friend' AND friend_library_id = ?");
     parameters.push(sourceFilter.slice("friend:".length));
   } else if (sourceFilter) {
-    filters.push("page_media.source = ?");
+    filters.push("source = ?");
     parameters.push(sourceFilter);
   }
-  if (availableOnly) filters.push("page_media.available = 1");
-  const filterSql = filters.length ? filters.join(" AND ") : "1 = 1";
-  if (kind === "artists") {
-    return {
-      sql: `EXISTS (
-        SELECT 1 FROM library_albums AS page_album
-        JOIN library_album_tracks AS page_album_track ON page_album_track.album_id = page_album.id
-        JOIN library_media_files AS page_media
-          ON page_media.track_id = page_album_track.track_id
-          AND (page_media.album_id = page_album_track.album_id OR page_media.album_id IS NULL)
-        WHERE page_album.artist_id = artist.id AND ${filterSql}
-      )`,
-      parameters,
-    };
-  }
-  if (kind === "albums") {
-    return {
-      sql: `EXISTS (
-        SELECT 1 FROM library_album_tracks AS page_album_track
-        JOIN library_media_files AS page_media
-          ON page_media.track_id = page_album_track.track_id
-          AND (page_media.album_id = page_album_track.album_id OR page_media.album_id IS NULL)
-        WHERE page_album_track.album_id = album.id AND ${filterSql}
-      )`,
-      parameters,
-    };
-  }
+  if (availableOnly) filters.push("available = 1");
   return {
-    sql: `EXISTS (
-      SELECT 1 FROM library_media_files AS page_media
-      WHERE page_media.track_id = track.id AND ${filterSql}
-    )`,
+    sql: filters.length ? filters.join(" AND ") : "1 = 1",
     parameters,
   };
 };
@@ -60,44 +31,65 @@ export function computeLibraryGenreStats(
     availableOnly = false,
   }: { sourceFilter?: string | null; availableOnly?: boolean } = {},
 ) {
-  const entities = [
-    ["artists", "library_artists AS artist", "artist.id"],
-    [
-      "albums",
-      "library_albums AS album JOIN library_artists AS artist ON artist.id = album.artist_id",
-      "album.id",
-    ],
-    ["tracks", "library_tracks AS track", "track.id"],
-  ] as const;
-  const parameters: string[] = [];
-  const rows = entities.map(([kind, from, id]) => {
-    const media = genreMediaExists(kind, sourceFilter, availableOnly);
-    parameters.push(...media.parameters);
-    return `SELECT '${kind}' AS entity_kind, ${id} AS entity_id,
-      genres.genre_key
-      FROM ${from}
-      JOIN library_entity_genres AS genres
-        ON genres.entity_kind = '${kind}' AND genres.entity_id = ${id}
-      WHERE ${media.sql}`;
-  });
+  const media = genreMediaFilter(sourceFilter, availableOnly);
   return db
     .prepare<
       string[],
       { name: string; artists: number | null; albums: number | null; tracks: number | null }
     >(
-      `WITH genre_entities AS (
-       SELECT DISTINCT entity_kind, entity_id, genre_key
-       FROM (${rows.join(" UNION ALL ")})
-     )
-     SELECT ${genreNameSql("genre_entities.genre_key")} AS name,
-       SUM(entity_kind = 'artists') AS artists,
-       SUM(entity_kind = 'albums') AS albums,
-       SUM(entity_kind = 'tracks') AS tracks
-     FROM genre_entities
-     GROUP BY genre_key
-     ORDER BY name COLLATE NOCASE`,
+      `WITH eligible_media AS MATERIALIZED (
+         SELECT track_id, album_id
+         FROM library_media_files
+         WHERE ${media.sql}
+       ),
+       eligible_tracks AS MATERIALIZED (
+         SELECT DISTINCT track_id AS id
+         FROM eligible_media
+       ),
+       eligible_albums AS MATERIALIZED (
+         SELECT DISTINCT media.album_id AS id
+         FROM eligible_media AS media
+         JOIN library_album_tracks AS album_track
+           ON album_track.album_id = media.album_id
+           AND album_track.track_id = media.track_id
+         WHERE media.album_id IS NOT NULL
+         UNION
+         SELECT DISTINCT album_track.album_id AS id
+         FROM eligible_media AS media
+         JOIN library_album_tracks AS album_track
+           ON album_track.track_id = media.track_id
+         WHERE media.album_id IS NULL
+       ),
+       eligible_artists AS MATERIALIZED (
+         SELECT DISTINCT album.artist_id AS id
+         FROM eligible_albums AS eligible
+         JOIN library_albums AS album ON album.id = eligible.id
+       ),
+       genre_entities AS (
+         SELECT DISTINCT 'artists' AS entity_kind, eligible.id AS entity_id, genres.genre_key
+         FROM eligible_artists AS eligible
+         JOIN library_entity_genres AS genres
+           ON genres.entity_kind = 'artists' AND genres.entity_id = eligible.id
+         UNION ALL
+         SELECT DISTINCT 'albums' AS entity_kind, eligible.id AS entity_id, genres.genre_key
+         FROM eligible_albums AS eligible
+         JOIN library_entity_genres AS genres
+           ON genres.entity_kind = 'albums' AND genres.entity_id = eligible.id
+         UNION ALL
+         SELECT DISTINCT 'tracks' AS entity_kind, eligible.id AS entity_id, genres.genre_key
+         FROM eligible_tracks AS eligible
+         JOIN library_entity_genres AS genres
+           ON genres.entity_kind = 'tracks' AND genres.entity_id = eligible.id
+       )
+       SELECT ${genreNameSql("genre_entities.genre_key")} AS name,
+         SUM(entity_kind = 'artists') AS artists,
+         SUM(entity_kind = 'albums') AS albums,
+         SUM(entity_kind = 'tracks') AS tracks
+       FROM genre_entities
+       GROUP BY genre_key
+       ORDER BY name COLLATE NOCASE`,
     )
-    .all(...parameters)
+    .all(...media.parameters)
     .map((row) => ({
       name: row.name,
       artists: Number(row.artists || 0),
@@ -107,12 +99,34 @@ export function computeLibraryGenreStats(
 }
 
 export function rebuildStoredLibraryGenreStats(db: Database.Database) {
+  const upsert = db.prepare("INSERT OR REPLACE INTO settings (key, value) VALUES (?, ?)");
   for (const availableOnly of [false, true]) {
     const cacheKey = `all:${availableOnly ? "available" : "all"}`;
     const stats = computeLibraryGenreStats(db, { availableOnly });
-    db.prepare("INSERT OR REPLACE INTO settings (key, value) VALUES (?, ?)").run(
-      `${GENRE_STATS_SETTING_PREFIX}${cacheKey}`,
-      JSON.stringify(stats),
+    upsert.run(`${GENRE_STATS_SETTING_PREFIX}${cacheKey}`, JSON.stringify(stats));
+  }
+  const hasFriendLibrariesTable = Boolean(
+    db
+      .prepare(
+        "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'connected_friend_libraries'",
+      )
+      .get(),
+  );
+  if (!hasFriendLibrariesTable) return;
+  const friendIds = db
+    .prepare<[], string>("SELECT id FROM connected_friend_libraries")
+    .pluck()
+    .all();
+  if (!friendIds.length) return;
+  upsert.run(
+    `${GENRE_STATS_SETTING_PREFIX}local:available`,
+    JSON.stringify(computeLibraryGenreStats(db, { sourceFilter: "local", availableOnly: true })),
+  );
+  for (const friendId of friendIds) {
+    const sourceFilter = `friend:${friendId}`;
+    upsert.run(
+      `${GENRE_STATS_SETTING_PREFIX}${sourceFilter}:available`,
+      JSON.stringify(computeLibraryGenreStats(db, { sourceFilter, availableOnly: true })),
     );
   }
 }

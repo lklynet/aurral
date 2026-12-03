@@ -28,6 +28,7 @@ import {
   upsertLibraryTrack,
   withLibraryScan,
 } from "../libraryMediaStore.ts";
+import { rebuildLibraryGenreStats } from "../libraryQueryService.ts";
 import { rebuildLibrarySearchIndex } from "../librarySearchIndex.ts";
 import { logger } from "../logger.ts";
 import { syncShareListener } from "../shareLinks/shareListener.ts";
@@ -198,6 +199,11 @@ function notifyFriendLibrariesUpdated() {
   websocketService.broadcast("library", { type: "friend_libraries_updated" });
 }
 
+function refreshFriendLibraryIndexes() {
+  rebuildLibrarySearchIndex();
+  rebuildLibraryGenreStats();
+}
+
 function reconcileLocalGrants(
   outgoing: {
     id: string;
@@ -271,7 +277,7 @@ function disconnectLocalFriendLibrary(grantId: string) {
   purgeFriendLibraryMedia(grantId);
   deleteConnectedFriendLibrary(grantId);
   forgetOfferNotice.run(`${OFFER_NOTICE_PREFIX}${grantId}`);
-  rebuildLibrarySearchIndex();
+  refreshFriendLibraryIndexes();
   notifyFriendLibrariesUpdated();
 }
 
@@ -549,7 +555,7 @@ async function runSyncConnectedFriendLibrary(
   if (!response) {
     const applied = applyStatusTx(false, "offline", "Server is offline or unreachable.");
     if (!applied) return { status: "missing" as const };
-    if (applied.mediaChanged > 0) rebuildLibrarySearchIndex();
+    if (applied.mediaChanged > 0) refreshFriendLibraryIndexes();
     if (applied.mediaChanged > 0 || applied.statusChanged) notifyFriendLibrariesUpdated();
     return { status: "offline" as const };
   }
@@ -557,7 +563,7 @@ async function runSyncConnectedFriendLibrary(
   if (response.status === 401 || response.status === 403) {
     const applied = applyStatusTx(false, "offline", "Access denied by friend's server.");
     if (!applied) return { status: "missing" as const };
-    if (applied.mediaChanged > 0) rebuildLibrarySearchIndex();
+    if (applied.mediaChanged > 0) refreshFriendLibraryIndexes();
     if (applied.mediaChanged > 0 || applied.statusChanged) notifyFriendLibrariesUpdated();
     return { status: "offline" as const };
   }
@@ -565,7 +571,7 @@ async function runSyncConnectedFriendLibrary(
   if (response.status === 304) {
     const applied = applyStatusTx(true, "online", null, Date.now());
     if (!applied) return { status: "missing" as const };
-    if (applied.mediaChanged > 0) rebuildLibrarySearchIndex();
+    if (applied.mediaChanged > 0) refreshFriendLibraryIndexes();
     if (applied.mediaChanged > 0 || applied.statusChanged) notifyFriendLibrariesUpdated();
     return { status: "online" as const, changed: applied.mediaChanged > 0 };
   }
@@ -573,7 +579,7 @@ async function runSyncConnectedFriendLibrary(
   if (!response.ok) {
     const applied = applyStatusTx(false, "offline", `Friend server returned ${response.status}.`);
     if (!applied) return { status: "missing" as const };
-    if (applied.mediaChanged > 0) rebuildLibrarySearchIndex();
+    if (applied.mediaChanged > 0) refreshFriendLibraryIndexes();
     if (applied.mediaChanged > 0 || applied.statusChanged) notifyFriendLibrariesUpdated();
     return { status: "offline" as const };
   }
@@ -589,7 +595,7 @@ async function runSyncConnectedFriendLibrary(
       "Received an invalid catalog from friend's server.",
     );
     if (!applied) return { status: "missing" as const };
-    if (applied.mediaChanged > 0) rebuildLibrarySearchIndex();
+    if (applied.mediaChanged > 0) refreshFriendLibraryIndexes();
     if (applied.mediaChanged > 0 || applied.statusChanged) notifyFriendLibrariesUpdated();
     return { status: "offline" as const };
   }
@@ -822,7 +828,7 @@ async function runSyncConnectedFriendLibrary(
   });
 
   if (!appliedManifest) return { status: "missing" as const };
-  rebuildLibrarySearchIndex();
+  refreshFriendLibraryIndexes();
   notifyFriendLibrariesUpdated();
   return { status: "online" as const, changed: true, trackCount: seenPaths.size };
 }
@@ -836,7 +842,7 @@ export async function syncAllFriendLibraries() {
       hubLinksEnabled() ? "aurral.org account unlinked." : "aurral.org accounts are turned off.",
     );
     clearPeerTokenCache();
-    if (mediaHidden > 0) rebuildLibrarySearchIndex();
+    if (mediaHidden > 0) refreshFriendLibraryIndexes();
     if (grantsRemoved > 0) await syncShareListener();
     if (grantsRemoved > 0 || mediaHidden > 0 || librariesMarkedOffline > 0) {
       notifyFriendLibrariesUpdated();
