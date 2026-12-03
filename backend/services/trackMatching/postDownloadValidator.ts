@@ -429,7 +429,23 @@ export async function validateDownloadedTrackFile({
   const hasOriginalIdentityTags = Boolean(
     readTagText(parsed?.common?.title) || readTagText(parsed?.common?.artist),
   );
+  const fileReleaseGroupMbid = readTagText(parsed?.common?.mbReleaseGroupId);
+  const requestedReleaseGroupMbid = String(
+    options.release?.releaseGroupMbid || trackRequest.albumMbid || "",
+  ).trim();
+  const sameReleaseGroup = Boolean(
+    fileReleaseGroupMbid &&
+    requestedReleaseGroupMbid &&
+    fileReleaseGroupMbid.toLowerCase() === requestedReleaseGroupMbid.toLowerCase(),
+  );
+  const isEditionMismatch =
+    sameReleaseGroup &&
+    verification.contradictions.length > 0 &&
+    verification.contradictions.every(
+      (entry) => entry === "recording-mbid" || entry === "isrc-recording-mbid",
+    );
   const contradictions = verification.contradictions.map((entry) => {
+    if (isEditionMismatch) return "edition-mismatch";
     if (entry === "recording-mbid") return "recording-mbid-conflict";
     if (entry === "variant" || entry === "filename-variant") {
       const namedVariant = [
@@ -517,11 +533,13 @@ export async function validateDownloadedTrackFile({
   const reason =
     decision === POST_DOWNLOAD_DECISIONS.VERIFIED
       ? null
-      : reviewReason
-        ? reviewReason
-        : contradictions.length
-          ? `downloaded file contradicts the requested recording: ${contradictions.join(", ")}`
-          : "downloaded file has no original identity tags";
+      : isEditionMismatch
+        ? "edition-mismatch: downloaded file is from another edition of the requested release group"
+        : reviewReason
+          ? reviewReason
+          : contradictions.length
+            ? `downloaded file contradicts the requested recording: ${contradictions.join(", ")}`
+            : "downloaded file has no original identity tags";
   logger.debug("matcher", "post-download validation", {
     source,
     stage: "post-download",

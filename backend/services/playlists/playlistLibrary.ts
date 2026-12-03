@@ -19,7 +19,7 @@ import { findLibraryCopies } from "../libraryTrackLookup.ts";
 import { removeLibraryMediaFiles } from "../libraryMediaStore.ts";
 import { removeSidecars } from "../libraryFiles/fileTransfer.ts";
 import { logger } from "../logger.ts";
-import { coreAlbumTitle, isDifferentSeriesInstallment } from "../trackMatching/titleText.ts";
+import { isDifferentSeriesInstallment, normalizeAlbumKey } from "../trackMatching/titleText.ts";
 import { flowPlaylistConfig, invalidateFlowPlaylistConfigCache } from "./flowPlaylistConfig.ts";
 import { pickPinnedLibraryPath, pinnedLibraryPaths } from "./libraryTrackPin.ts";
 import {
@@ -78,18 +78,6 @@ function libraryJobIndex(trackNames?: readonly (string | null | undefined)[]) {
   return index;
 }
 
-const albumKey = (value: string | null | undefined) => {
-  const raw = String(value || "").trim();
-  return raw
-    ? coreAlbumTitle(raw)
-        .toLowerCase()
-        .replace(/&/g, " and ")
-        .replace(/[^\p{L}\p{N}\s]/gu, " ")
-        .replace(/\s+/g, " ")
-        .trim()
-    : "";
-};
-
 const sameRecording = (job: Pick<JobSummary, "trackMbid">, track: PlaylistTrackInput) => {
   const trackMbid = String(
     track.trackMbid ?? track.recordingMbid ?? track.recordingId ?? track.mbid ?? "",
@@ -127,8 +115,8 @@ const jobAlbumMatchRank = (job: JobSummary, track: PlaylistTrack) => {
     if (job.albumMbid === track.albumMbid) return 2;
     if (job.albumMbid) return 0;
   }
-  const wanted = albumKey(track.albumName);
-  if (wanted && albumKey(job.albumName) === wanted) return 1;
+  const wanted = normalizeAlbumKey(track.albumName);
+  if (wanted && normalizeAlbumKey(job.albumName) === wanted) return 1;
   return 0;
 };
 

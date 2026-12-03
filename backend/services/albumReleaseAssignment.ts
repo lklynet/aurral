@@ -56,9 +56,33 @@ export async function assignDownloadedAlbumFiles({
     manifest,
   );
   const verdict = judgeRelease(manifest, { files });
-  if (!verified && unreadableCount) return failedRelease("The album contains unreadable audio");
-  if (!verified && verdict.kind !== "exact") return failedRelease(verdict.reason);
   const { wanted } = mapRequest(manifest, jobs);
+  const allWantedMatched =
+    wanted.size > 0 &&
+    [...wanted.keys()].every((trackIndex) => verdict.fileForTrack[trackIndex] != null);
+  const albumConfirmed =
+    verdict.assignment.pairs.length >= Math.min(2, manifest.tracks.length) ||
+    [...wanted.keys()].every((trackIndex) => {
+      const fileIndex = verdict.fileForTrack[trackIndex];
+      const file = fileIndex != null ? files[fileIndex] : null;
+      const track = manifest.tracks[trackIndex];
+      const expectedIds = new Set(
+        [track?.recordingMbid, ...(track?.recordingMbidAliases ?? [])].filter(Boolean),
+      );
+      if (expectedIds.size === 0) return false;
+      return Boolean(
+        (file?.recordingMbid && expectedIds.has(file.recordingMbid)) ||
+        (file?.isrcRecordingMbid && expectedIds.has(file.isrcRecordingMbid)),
+      );
+    });
+  if (!verified && unreadableCount) return failedRelease("The album contains unreadable audio");
+  if (
+    !verified &&
+    verdict.kind !== "exact" &&
+    !(verdict.reason === "missing-tracks" && allWantedMatched && albumConfirmed)
+  ) {
+    return failedRelease(verdict.reason);
+  }
   const accepted = [];
   const rejected = [];
   for (const pair of verdict.assignment.pairs) {

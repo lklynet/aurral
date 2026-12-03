@@ -2399,7 +2399,7 @@ test("a Soulseek album queued before candidates said a listing proved their rele
   );
 });
 
-test("a Usenet album needs every track of the pinned release, imports only the wanted ones, and tries the next release", async (t) => {
+test("a Usenet album skips a release missing a wanted track, imports only the wanted ones, and tries the next release", async (t) => {
   const group = "usenet-next-release";
   const titles = Array.from({ length: 10 }, (_, index) => `Song ${index + 1}`);
   const wanted = ["Song 4", "Song 9"];
@@ -2407,7 +2407,7 @@ test("a Usenet album needs every track of the pinned release, imports only the w
     partial: join(state.baseDir, `${group}-partial`),
     complete: join(state.baseDir, `${group}-complete`),
   };
-  await writeTracks(folders.partial, wanted, [4, 9]);
+  await writeTracks(folders.partial, ["Song 4"], [4]);
   await writeTracks(folders.complete, titles);
   const ids = addAlbumJobs(group, titles, wanted);
   assert.ok(ids.every((value) => value != null));
@@ -2476,14 +2476,14 @@ test("a Usenet album needs every track of the pinned release, imports only the w
   ]);
 });
 
-test("one playlist track outside any album request tries the next Usenet release after one that failed and one short of its release", async (t) => {
+test("one playlist track outside any album request tries the next Usenet release after one that failed and one missing the wanted track", async (t) => {
   const group = "usenet-single-track";
   const titles = ["First", "Second", "Third"];
   const folders = {
     short: join(state.baseDir, `${group}-short`),
     whole: join(state.baseDir, `${group}-whole`),
   };
-  await writeTracks(folders.short, titles.slice(0, 2));
+  await writeTracks(folders.short, ["First"], [1]);
   await writeTracks(folders.whole, titles);
   const [jobId] = addAlbumJobs(group, titles, ["Second"], {
     requestGroupId: null,
