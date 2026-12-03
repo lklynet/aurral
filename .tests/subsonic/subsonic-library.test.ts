@@ -1453,7 +1453,7 @@ test("albums report their release types, preferring MusicBrainz over the file's 
 
 const compilationArtist = "Compilation Copies";
 
-function addSharedRecording() {
+function addSharedRecording({ root = "/test/copies" }: { root?: string } = {}) {
   const artist = upsertLibraryArtist({
     identityKey: "copies:artist",
     name: compilationArtist,
@@ -1482,7 +1482,7 @@ function addSharedRecording() {
         albumId: album.id,
         trackId: track.id,
         source: "lidarr",
-        path: `/test/copies/${title}/${song.title}.flac`,
+        path: `${root}/${title}/${song.title}.flac`,
         format: "flac",
         available: true,
       });
@@ -1699,7 +1699,12 @@ test("play queues and playlists keep the album copy a client put in them", async
   const { playlistManager } = await import("../../backend/services/playlists/playlistManager.ts");
   vi.spyOn(playlistManager, "requestPlaylistSync").mockImplementation(() => {});
   vi.spyOn(playlistManager, "scheduleScanLibrary").mockReturnValue(0);
-  const { compilation, plainId, remove, key } = addSharedRecording();
+  const copiesRoot = path.join(isolatedState.dataDir, "copies");
+  for (const albumTitle of ["Anthology", "Zenith"]) {
+    await mkdir(path.join(copiesRoot, albumTitle), { recursive: true });
+    await writeFile(path.join(copiesRoot, albumTitle, "Copied Anthem.flac"), "audio");
+  }
+  const { compilation, plainId, remove, key } = addSharedRecording({ root: copiesRoot });
   const user = createTestUser("subsonic-album-copies", "admin");
   const { savePlayQueue, getPlayQueue, getPlayQueueByIndex } =
     await import("../../backend/services/playQueueService.ts");
