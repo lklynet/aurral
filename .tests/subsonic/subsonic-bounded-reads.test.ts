@@ -189,25 +189,30 @@ test("saving a long playlist queue looks up the Library once, not once per track
   vi.restoreAllMocks();
 });
 
-test("Subsonic newest album summaries break created_at ties by album id and match getAlbum fields", () => {
+test("Subsonic newest album summaries break created_at ties by title before album id and match getAlbum fields", () => {
   const artist = libraryStore.upsertLibraryArtist({
     identityKey: "summary-tie:artist",
     name: "Tie Artist",
     metadata: { genres: ["Ambient"] },
   });
-  const albumA = libraryStore.upsertLibraryAlbum({
+  const albumLaterTitle = libraryStore.upsertLibraryAlbum({
+    identityKey: "summary-tie:z",
+    artistId: artist.id,
+    title: "Tie Z",
+    releaseDate: "2022-05-01",
+    metadata: { genres: ["Synth"], albumType: "EP" },
+  });
+  const albumEarlierTitle = libraryStore.upsertLibraryAlbum({
     identityKey: "summary-tie:a",
     artistId: artist.id,
     title: "Tie A",
     releaseDate: "2023-05-01",
     metadata: { genres: ["Electronic"], albumType: "Album" },
   });
-  const albumB = libraryStore.upsertLibraryAlbum({
-    identityKey: "summary-tie:b",
-    artistId: artist.id,
-    title: "Tie B",
-    releaseDate: "2022-05-01",
-    metadata: { genres: ["Synth"], albumType: "EP" },
+  const trackZ = libraryStore.upsertLibraryTrack({
+    identityKey: "summary-tie:track-z",
+    title: "Track Z",
+    artistName: artist.name,
   });
   const trackA = libraryStore.upsertLibraryTrack({
     identityKey: "summary-tie:track-a",
@@ -215,39 +220,34 @@ test("Subsonic newest album summaries break created_at ties by album id and matc
     artistName: artist.name,
     metadata: { genres: ["Drone"] },
   });
-  const trackB = libraryStore.upsertLibraryTrack({
-    identityKey: "summary-tie:track-b",
-    title: "Track B",
-    artistName: artist.name,
+  libraryStore.linkLibraryAlbumTrack({ albumId: albumLaterTitle.id, trackId: trackZ.id });
+  libraryStore.linkLibraryAlbumTrack({ albumId: albumEarlierTitle.id, trackId: trackA.id });
+  libraryStore.upsertLibraryMediaFile({
+    trackId: trackZ.id,
+    albumId: albumLaterTitle.id,
+    source: "aurral",
+    path: "/tmp/tie-z.flac",
+    durationMs: 90_600,
   });
-  libraryStore.linkLibraryAlbumTrack({ albumId: albumA.id, trackId: trackA.id });
-  libraryStore.linkLibraryAlbumTrack({ albumId: albumB.id, trackId: trackB.id });
   libraryStore.upsertLibraryMediaFile({
     trackId: trackA.id,
-    albumId: albumA.id,
+    albumId: albumEarlierTitle.id,
     source: "aurral",
     path: "/tmp/tie-a.flac",
     durationMs: 123_400,
   });
-  libraryStore.upsertLibraryMediaFile({
-    trackId: trackB.id,
-    albumId: albumB.id,
-    source: "aurral",
-    path: "/tmp/tie-b.flac",
-    durationMs: 90_600,
-  });
   const tiedCreatedAt = 9_999_999_999_000;
   db.prepare("UPDATE library_media_files SET created_at = ? WHERE path IN (?, ?)").run(
     tiedCreatedAt,
+    "/tmp/tie-z.flac",
     "/tmp/tie-a.flac",
-    "/tmp/tie-b.flac",
   );
 
   const page1 = subsonic.getAlbumList({ type: "newest", offset: "0", size: "1" });
   const page2 = subsonic.getAlbumList({ type: "newest", offset: "1", size: "1" });
   assert.deepEqual(
     [...page1, ...page2].map((entry) => entry.name),
-    ["Tie A", "Tie B"],
+    ["Tie A", "Tie Z"],
   );
   const fullA = subsonic.getAlbum(`album:${encodeURIComponent("summary-tie:a")}`);
   assert.ok(fullA);

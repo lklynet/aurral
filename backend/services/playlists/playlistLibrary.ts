@@ -255,16 +255,11 @@ export async function linkTracksToLibrary(
     : new Map<string, JobSummary[]>();
   const reuseBatch = createReuseBatchContext(downloadWorker.downloadRoot);
   const preparedByIndex = new Map<number, PreparedTrackReuse | null>();
-  const plannedTracksByKey = new Map<string, PlaylistTrack[]>();
   for (let i = 0; i < tracks.length; i += 1) {
     if (referencedByIndex.has(i)) continue;
     const track = tracks[i]!;
     if (bestLibraryJob(index, track)) continue;
-    const key = buildCoreTrackIdentity(track);
-    const planned = key ? (plannedTracksByKey.get(key) ?? []) : [];
-    if (planned.some((candidate) => jobFitsPlaylistTrack(candidate, track))) continue;
     preparedByIndex.set(i, await prepareLibraryTrackReuse(track, { cause, reuseBatch }));
-    if (key) plannedTracksByKey.set(key, [...planned, track]);
   }
   const linked: PlaylistTrack[] = [];
   const queued = new Set<string>();
@@ -274,7 +269,13 @@ export async function linkTracksToLibrary(
     db.transaction(() => {
       for (let i = 0; i < tracks.length; i += 1) {
         const track = tracks[i]!;
-        const referenced = referencedByIndex.get(i) ?? null;
+        const referencedJob = track.canonicalJobId
+          ? downloadTracker.getJob(track.canonicalJobId)
+          : null;
+        const referenced =
+          isLibraryJob(referencedJob) && jobFitsPlaylistTrack(referencedJob, track)
+            ? referencedJob
+            : null;
         const existing = referenced ?? bestLibraryJob(index, track);
         if (existing) {
           keepFor(existing, startedByPlaylist);

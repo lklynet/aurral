@@ -238,6 +238,18 @@ const hasAvailableAlbumlessMediaStmt = db.prepare<[], { found: number }>(
   "SELECT 1 AS found FROM library_media_files WHERE album_id IS NULL AND available = 1 LIMIT 1",
 );
 
+const albumTitlesByIdsStmt = db.prepare<[string], Pick<LibraryAlbumsRow, "id" | "title">>(
+  "SELECT id, title FROM library_albums WHERE id IN (SELECT value FROM json_each(?))",
+);
+
+const asciiLower = (value: string) => value.replace(/[A-Z]/g, (ch) => ch.toLowerCase());
+
+const compareSqliteNoCase = (left: string, right: string) => {
+  const a = asciiLower(left);
+  const b = asciiLower(right);
+  return a < b ? -1 : a > b ? 1 : 0;
+};
+
 const albumSummaryHeaderStmt = db.prepare<
   [string],
   Pick<
@@ -339,7 +351,26 @@ function queryNewestAvailableAlbumIds(
     entries.push({ albumId: row.album_id, createdAt: row.created_at });
     if (entries.length === needed) cutoffCreatedAt = row.created_at;
   }
-  entries.sort((left, right) => right.createdAt - left.createdAt || left.albumId - right.albumId);
+  const tiedIds: number[] = [];
+  for (let i = 0; i < entries.length; i += 1) {
+    const prev = entries[i - 1];
+    const curr = entries[i]!;
+    const next = entries[i + 1];
+    if (prev?.createdAt === curr.createdAt || next?.createdAt === curr.createdAt) {
+      tiedIds.push(curr.albumId);
+    }
+  }
+  const titleById = tiedIds.length
+    ? new Map(albumTitlesByIdsStmt.all(JSON.stringify(tiedIds)).map((row) => [row.id, row.title]))
+    : null;
+  entries.sort(
+    (left, right) =>
+      right.createdAt - left.createdAt ||
+      (titleById
+        ? compareSqliteNoCase(titleById.get(left.albumId) ?? "", titleById.get(right.albumId) ?? "")
+        : 0) ||
+      left.albumId - right.albumId,
+  );
   return entries.slice(offset, needed).map((entry) => entry.albumId);
 }
 
