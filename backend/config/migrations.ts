@@ -1346,6 +1346,18 @@ const simplifyDownloadJobState: Migration = (db) => {
   }
 };
 
+// Scans stored a WMA file's cover in the tags of its artist, album, and track,
+// megabytes of JSON per row that every Library query parsing tags reads.
+const dropStoredCovers: Migration = (db) => {
+  for (const table of ["library_artists", "library_albums", "library_tracks"] as const) {
+    db.exec(`
+      UPDATE ${table} SET metadata_json = json_remove(metadata_json, '$.tags.picture')
+      WHERE instr(metadata_json, '"picture"') > 0
+        AND CASE WHEN json_valid(metadata_json) THEN json_type(metadata_json, '$.tags.picture') END IS NOT NULL
+    `);
+  }
+};
+
 export const migrations: Migration[] = [
   createAurral3Schema,
   indexFinishedDownloadNames,
@@ -1401,6 +1413,7 @@ export const migrations: Migration[] = [
   indexFriendLibraryMedia,
   storePlaylistsInTables,
   simplifyDownloadJobState,
+  dropStoredCovers,
 ];
 
 export function migrate(db: Database.Database, steps: readonly Migration[] = migrations) {

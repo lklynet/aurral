@@ -40,6 +40,7 @@ import {
 } from "../../backend/services/libraryFileScanner.ts";
 import { scanConfiguredLibrary } from "../../backend/services/libraryIndexService.ts";
 import { classifyLibraryFileQuality } from "../../backend/services/qualityProfile.ts";
+import { writeAudioCover } from "../../backend/services/audioTags.ts";
 import { getQualityState } from "../../backend/services/qualityProfileModel.ts";
 import { libraryManager } from "../../backend/services/libraryManager.ts";
 import { downloadTracker } from "../../backend/services/downloadJobs/downloadTracker.ts";
@@ -539,7 +540,7 @@ test("scanMusicRoot stores the duration of an Ogg file longer than music-metadat
   }
 });
 
-test("scanMusicRoot indexes a WMA file as playable and below the quality cutoff", async () => {
+test("scanMusicRoot indexes a WMA file as playable and below the quality cutoff, without its cover", async () => {
   const root = await mkdtemp(path.join(tmpdir(), "aurral-library-wma-"));
   const source = `test-wma-${process.pid}`;
   const filePath = path.join(root, "Aurral Fixture/Playback Roadmap/01 First Step.wma");
@@ -550,6 +551,7 @@ test("scanMusicRoot indexes a WMA file as playable and below the quality cutoff"
       ...["-f", "lavfi", "-i", "sine=frequency=440:duration=2"],
       ...["-c:a", "wmav2", "-b:a", "192k", filePath],
     ]);
+    await writeAudioCover(filePath, new Uint8Array(4096).fill(7), "image/jpeg");
 
     await scanMusicRoot({ rootPath: root, source });
 
@@ -559,6 +561,22 @@ test("scanMusicRoot indexes a WMA file as playable and below the quality cutoff"
       getQualityState(classifyLibraryFileQuality(file), { cutoff: "mp3-128" }),
       "below-floor",
     );
+    const stored = db
+      .prepare<[string], { track: string | null; album: string | null; artist: string | null }>(
+        `SELECT json_type(track.metadata_json, '$.tags.picture') IS NOT NULL
+             OR json_type(track.metadata_json, '$.tags') IS NULL AS track,
+           json_type(album.metadata_json, '$.tags.picture') IS NOT NULL
+             OR json_type(album.metadata_json, '$.tags') IS NULL AS album,
+           json_type(artist.metadata_json, '$.tags.picture') IS NOT NULL
+             OR json_type(artist.metadata_json, '$.tags') IS NULL AS artist
+         FROM library_media_files AS media
+         JOIN library_tracks AS track ON track.id = media.track_id
+         JOIN library_albums AS album ON album.id = media.album_id
+         JOIN library_artists AS artist ON artist.id = album.artist_id
+         WHERE media.path = ?`,
+      )
+      .get(filePath);
+    assert.deepEqual(stored, { track: 0, album: 0, artist: 0 });
   } finally {
     deleteIndexedFile(source, filePath);
     await rm(root, { recursive: true, force: true });
