@@ -1391,7 +1391,7 @@ function queryHomeNewestAlbumIds(sourceFilter: string | null, limit: number): nu
   });
 }
 
-function getHomeTotal(sourceFilter: string | null): number {
+function getHomeTotals(sourceFilter: string | null): { total: number; trackTotal: number } {
   const albumQuery = buildPageQuery({
     kind: "albums",
     sourceFilter,
@@ -1432,7 +1432,7 @@ function getHomeTotal(sourceFilter: string | null): number {
      WHERE ${trackQuery.where}`,
     trackQuery.parameters,
   );
-  return albumTotal + trackTotal;
+  return { total: albumTotal + trackTotal, trackTotal };
 }
 
 export function getLibraryHome({
@@ -1473,7 +1473,7 @@ export function getLibraryHome({
   const uniqueAlbumIds = [...new Set([...plays, ...random, ...newest, ...played, ...released])];
   const { artists, albums } = hydrateAlbumCards(uniqueAlbumIds, sourceFilter);
   const genres = getLibraryGenreStats({ sourceFilter, availableOnly: LIBRARY_VIEW });
-  const total = getHomeTotal(sourceFilter);
+  const { total, trackTotal } = getHomeTotals(sourceFilter);
   const hasItems = total > 0 || uniqueAlbumIds.length > 0 || genres.length > 0;
 
   return {
@@ -1482,6 +1482,7 @@ export function getLibraryHome({
     albums,
     genres,
     total,
+    trackTotal,
     hasItems,
   };
 }

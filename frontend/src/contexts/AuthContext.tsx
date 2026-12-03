@@ -242,6 +242,7 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
       if (!result?.token) return { ok: false };
       authResolvedRef.current = true;
       clearFavoritesCache();
+      invalidateBootstrapCache();
       queryClient.clear();
       setStoredAuth({ token: result.token });
       setUser(result.user || null);

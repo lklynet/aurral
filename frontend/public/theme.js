@@ -48,17 +48,40 @@ try {
     const boot = {
       bootstrap: null,
       bootstrapValue: null,
+      bootstrapInvalidated: false,
+      abortBootstrap: null,
       libraryHome: null,
       libraryHomeValue: null,
       libraryHomeSource: "",
+      libraryHomeInvalidated: false,
+      abortLibraryHome: null,
     };
-    boot.bootstrap = fetch(apiBase + "/health/bootstrap", { headers })
-      .then((res) => (res.ok ? res.json() : null))
-      .then((data) => {
+    const fetchBootJson = (url, isInvalidated, onAbort, onData) => {
+      const controller = typeof AbortController === "function" ? new AbortController() : null;
+      const timer = controller ? setTimeout(() => controller.abort(), 15000) : null;
+      if (controller) onAbort(() => controller.abort());
+      return fetch(url, controller ? { headers, signal: controller.signal } : { headers })
+        .then((res) => (res.ok && !isInvalidated() ? res.json() : null))
+        .then((data) => {
+          if (isInvalidated()) return null;
+          onData(data);
+          return data;
+        })
+        .catch(() => null)
+        .finally(() => {
+          if (timer !== null) clearTimeout(timer);
+        });
+    };
+    boot.bootstrap = fetchBootJson(
+      apiBase + "/health/bootstrap",
+      () => boot.bootstrapInvalidated,
+      (abort) => {
+        boot.abortBootstrap = abort;
+      },
+      (data) => {
         boot.bootstrapValue = data;
-        return data;
-      })
-      .catch(() => null);
+      },
+    );
     const routePath =
       base && location.pathname.startsWith(base)
         ? location.pathname.slice(base.length) || "/"
@@ -74,16 +97,16 @@ try {
         const rawSource = (search.get("source") || "").trim();
         const source = rawSource === "local" || rawSource.startsWith("friend:") ? rawSource : "";
         boot.libraryHomeSource = source;
-        boot.libraryHome = fetch(
+        boot.libraryHome = fetchBootJson(
           apiBase + "/library/home?source=" + encodeURIComponent(source || "all"),
-          { headers },
-        )
-          .then((res) => (res.ok ? res.json() : null))
-          .then((data) => {
+          () => boot.libraryHomeInvalidated,
+          (abort) => {
+            boot.abortLibraryHome = abort;
+          },
+          (data) => {
             boot.libraryHomeValue = data;
-            return data;
-          })
-          .catch(() => null);
+          },
+        );
       }
     }
     window.__AURRAL_BOOT__ = boot;

@@ -915,7 +915,8 @@ function LibraryPage() {
   const libraryQueueSpec = useMemo<LibraryQueueSpec | null>(() => {
     if (isPreviewLibrary) return null;
     if (section === "home") {
-      const total = homeTracksPage?.total ?? ownedLibraryTracks.length;
+      const total =
+        queryData?.homeData?.trackTotal ?? homeTracksPage?.total ?? ownedLibraryTracks.length;
       const loaded = ownedLibraryTracks.length;
       return {
         ...(effectiveSource && { source: effectiveSource }),
@@ -983,6 +984,7 @@ function LibraryPage() {
     ownedLibraryTracks.length,
     pageData,
     pageIndex,
+    queryData?.homeData?.trackTotal,
     listPageSize,
     section,
     selectedArtist,
@@ -1566,6 +1568,7 @@ function LibraryPage() {
   const libraryPlayable =
     !libraryUpdating &&
     (collectionPlayable ||
+      (section === "home" && (queryData?.homeData?.trackTotal ?? 0) > 0) ||
       (section === "tracks" && pageData?.kind === "tracks" && pageData.total > 0) ||
       (section === "favorites" && favoriteTotals.tracks > 0));
   const playLibrary = (shuffle = false) => {

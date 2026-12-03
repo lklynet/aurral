@@ -438,6 +438,7 @@ test("GET /api/library/home returns ordered rails, deduplicated albums, recent t
     const payload = (await res.json()) as {
       hasItems: boolean;
       total: number;
+      trackTotal: number;
       rails: Record<"plays" | "random" | "newest" | "played" | "released", number[]>;
       albums: { id: number; title: string; availableTracks?: number }[];
       artists: { id: number; name: string }[];
@@ -483,6 +484,7 @@ test("GET /api/library/home returns ordered rails, deduplicated albums, recent t
     );
     assert.ok(payload.albums.length >= 3);
     assert.ok(payload.total >= 6);
+    assert.ok(payload.trackTotal >= 3);
   } finally {
     db.prepare("DELETE FROM play_album_stats WHERE user_id = ?").run(user.id);
     if (trackIds.length > 0) {

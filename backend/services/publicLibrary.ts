@@ -169,6 +169,7 @@ export function toPublicLibraryHome(home: LibraryHome, favoriteKeys: Set<string>
     albums: collections.albums,
     genres: home.genres,
     total: home.total,
+    trackTotal: home.trackTotal,
     hasItems: home.hasItems,
   };
 }
