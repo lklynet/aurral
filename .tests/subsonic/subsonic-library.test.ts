@@ -1891,6 +1891,8 @@ test("Subsonic songs expose each credited artist separately with resolvable arti
   const scannedRightMbid = "95959595-9595-4959-8959-959595959595";
   const unopenableMbid = "96969696-9696-4969-8969-969696969696";
   const conflictingScrewMbid = "97979797-9797-4979-8979-979797979797";
+  const albumTagOnlyLeftMbid = "98989898-9898-4989-8989-989898989898";
+  const albumTagOnlyRightMbid = "99999999-9999-4999-8999-999999999998";
 
   const adi = libraryStore.upsertLibraryArtist({
     identityKey: `mbid:${adiMbid}`,
@@ -1989,6 +1991,22 @@ test("Subsonic songs expose each credited artist separately with resolvable arti
     metadata: { tags: { mbAlbumArtistId: [scannedLeftMbid, scannedRightMbid] } },
   });
   libraryStore.setLibraryAlbumCredits(unnamedCreditsAlbum.id, [scannedLeftMbid, scannedRightMbid]);
+  const singleTrackCreditCollabAlbum = libraryStore.upsertLibraryAlbum({
+    identityKey: "multi-artist:album:album-tags-only",
+    artistId: scannedJoint.id,
+    title: "Album Tag Duo",
+    albumArtist: "Alpha & Beta",
+    metadata: {
+      tags: {
+        albumArtists: ["Alpha", "Beta"],
+        mbAlbumArtistId: [albumTagOnlyLeftMbid, albumTagOnlyRightMbid],
+      },
+    },
+  });
+  libraryStore.setLibraryAlbumCredits(singleTrackCreditCollabAlbum.id, [
+    albumTagOnlyLeftMbid,
+    albumTagOnlyRightMbid,
+  ]);
 
   const addPlayableTrack = (
     albumId: number,
@@ -2128,6 +2146,18 @@ test("Subsonic songs expose each credited artist separately with resolvable arti
     artistName: "Scanned One, Scanned Two",
     artistMbids: [scannedLeftMbid],
     metadata: { tags: { artists: ["Scanned One", "Scanned Two"] } },
+  });
+  const scannedReversedTrackMbidTrack = addPlayableTrack(scannedCollabAlbum.id, 5, {
+    identityKey: "multi-artist:track:scanned-collab-reversed-mbids",
+    title: "SCANNED REVERSED MBIDS",
+    artistName: "Scanned One, Scanned Two",
+    artistMbids: [scannedRightMbid, scannedLeftMbid],
+    metadata: { tags: { artists: ["Scanned One", "Scanned Two"] } },
+  });
+  const albumTagOnlyTrack = addPlayableTrack(singleTrackCreditCollabAlbum.id, 1, {
+    identityKey: "multi-artist:track:album-tag-only",
+    title: "SINGLE CREDIT TRACK",
+    artistName: "Alpha & Beta",
   });
   const unmatchedPartialTrackMbidTrack = addPlayableTrack(scannedCollabAlbum.id, 4, {
     identityKey: "multi-artist:track:scanned-collab-unmatched-mbid",
@@ -2288,6 +2318,7 @@ test("Subsonic songs expose each credited artist separately with resolvable arti
       scannedCollabTrack,
       scannedAlbumCreditOnlyTrack,
       scannedPartialTrackMbidTrack,
+      scannedReversedTrackMbidTrack,
     ]) {
       const scannedCollabSong = getSong(idFor("song", track.identity_key));
       assert.ok(scannedCollabSong);
@@ -2326,6 +2357,9 @@ test("Subsonic songs expose each credited artist separately with resolvable arti
       { id: idFor("artist", "name:artist:scanned two"), name: "Scanned Two", musicBrainzId: "" },
     ]);
 
+    assert.equal(getArtist(idFor("artist", `mbid:${albumTagOnlyLeftMbid}`))?.name, "Alpha");
+    assert.equal(getArtist(idFor("artist", `mbid:${albumTagOnlyRightMbid}`))?.name, "Beta");
+
     const unrelatedSong = getSong(idFor("song", unrelatedPerformersTrack.identity_key));
     assert.ok(unrelatedSong);
     assert.deepEqual(unrelatedSong.artists, [
@@ -2341,6 +2375,7 @@ test("Subsonic songs expose each credited artist separately with resolvable arti
       bjorkAlbum,
       scannedCollabAlbum,
       unnamedCreditsAlbum,
+      singleTrackCreditCollabAlbum,
     ]) {
       db.prepare("DELETE FROM library_media_files WHERE album_id = ?").run(album.id);
       db.prepare("DELETE FROM library_album_tracks WHERE album_id = ?").run(album.id);
@@ -2367,6 +2402,8 @@ test("Subsonic songs expose each credited artist separately with resolvable arti
       scannedCollabTrack,
       scannedAlbumCreditOnlyTrack,
       scannedPartialTrackMbidTrack,
+      scannedReversedTrackMbidTrack,
+      albumTagOnlyTrack,
       unmatchedPartialTrackMbidTrack,
       unrelatedPerformersTrack,
     ]) {

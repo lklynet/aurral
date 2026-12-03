@@ -442,17 +442,24 @@ const matchCreditNamesWithMbids = (
   library: IndexedLibrary,
   creditNames: readonly string[],
   mbids: readonly string[],
+  albumMbids: ReadonlyMap<string, string> | null = null,
 ) => {
   const matchedMbidByIndex = new Map<number, string>();
   const usedMbids = new Set<string>();
   let inOrder = true;
   for (const [mbidIndex, mbid] of mbids.entries()) {
     const known = library.artistByMbid.get(mbid);
-    if (!known) continue;
-    const knownKey = asciiLower(known.name);
-    const matchedIndex = creditNames.findIndex(
-      (name, index) => !matchedMbidByIndex.has(index) && asciiLower(name) === knownKey,
-    );
+    const matchedIndex = known
+      ? creditNames.findIndex(
+          (name, index) =>
+            !matchedMbidByIndex.has(index) && asciiLower(name) === asciiLower(known.name),
+        )
+      : albumMbids
+        ? creditNames.findIndex(
+            (name, index) =>
+              !matchedMbidByIndex.has(index) && albumMbids.get(asciiLower(name)) === mbid,
+          )
+        : -1;
     if (matchedIndex === -1) continue;
     matchedMbidByIndex.set(matchedIndex, mbid);
     usedMbids.add(mbid);
@@ -506,29 +513,18 @@ const resolveMultiTrackArtists = (
       : [];
   const creditNames = trackCreditedArtistNames(track);
   if (creditNames.length > 1) {
+    const albumMbids = album ? albumCreditMbidByName(library, album) : null;
     const { matchedMbidByIndex: matched, usedMbids } = matchCreditNamesWithMbids(
       library,
       creditNames,
       mbids,
+      albumMbids,
     );
-    if (matched.size < creditNames.length && album) {
-      const albumMbids = albumCreditMbidByName(library, album);
-      if (usedMbids.size < mbids.length) {
-        for (const [index, name] of creditNames.entries()) {
-          if (matched.has(index)) continue;
-          const fromAlbum = albumMbids.get(asciiLower(name));
-          if (fromAlbum && mbids.includes(fromAlbum) && !usedMbids.has(fromAlbum)) {
-            matched.set(index, fromAlbum);
-            usedMbids.add(fromAlbum);
-          }
-        }
-      }
-      if (usedMbids.size === mbids.length) {
-        for (const [index, name] of creditNames.entries()) {
-          if (matched.has(index)) continue;
-          const fromAlbum = albumMbids.get(asciiLower(name));
-          if (fromAlbum) matched.set(index, fromAlbum);
-        }
+    if (matched.size < creditNames.length && albumMbids && usedMbids.size === mbids.length) {
+      for (const [index, name] of creditNames.entries()) {
+        if (matched.has(index)) continue;
+        const fromAlbum = albumMbids.get(asciiLower(name));
+        if (fromAlbum) matched.set(index, fromAlbum);
       }
     }
     const allTrackMbidsAccountedFor = usedMbids.size === mbids.length;
@@ -552,7 +548,13 @@ const resolveMultiTrackArtists = (
       .filter((name): name is string => Boolean(name));
     const splitNames = splitCreditNameForMbidCount(track.artistName, mbids.length, knownNames);
     if (splitNames.length === mbids.length) {
-      const { matchedMbidByIndex: matched } = matchCreditNamesWithMbids(library, splitNames, mbids);
+      const albumMbids = album ? albumCreditMbidByName(library, album) : null;
+      const { matchedMbidByIndex: matched } = matchCreditNamesWithMbids(
+        library,
+        splitNames,
+        mbids,
+        albumMbids,
+      );
       return dedupeProtocolArtists(
         splitNames.map((name, index) =>
           resolveCreditedArtist(library, name, matched.get(index) ?? null),
@@ -975,6 +977,16 @@ const creditedOnlyArtist = (mbid: string, viewer: Viewer) => {
     if (matched?.name) {
       name = matched.name;
       break;
+    }
+  }
+  if (!name) {
+    for (const album of library.albums) {
+      const tagCredits = albumTagCredits(album);
+      const index = tagCredits.mbids.indexOf(mbid);
+      if (index !== -1 && tagCredits.names[index]) {
+        name = tagCredits.names[index];
+        break;
+      }
     }
   }
   const artist: LibraryArtist = {
