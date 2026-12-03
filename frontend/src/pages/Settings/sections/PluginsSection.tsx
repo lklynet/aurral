@@ -43,18 +43,8 @@ const errorText = (error: unknown, fallback: string) => {
   return failure.error || failure.text || fallback;
 };
 
-export function usePlugins(enabled = true) {
-  return useQuery({
-    queryKey: queryKeys.plugins,
-    queryFn: ({ signal }) => parseResponse(pluginsClient.$get({}, { init: { signal } })),
-    enabled,
-  });
-}
-
-export function usePluginsHaveUpdates({ enabled = true }: { enabled?: boolean } = {}) {
-  const query = usePlugins(enabled);
-  return Boolean(query.data?.plugins.some((plugin) => Boolean(plugin.update)));
-}
+import { usePlugins } from "../settingsIndicators";
+export { usePlugins, usePluginsHaveUpdates } from "../settingsIndicators";
 
 function useRefreshPlugins() {
   const queryClient = useQueryClient();

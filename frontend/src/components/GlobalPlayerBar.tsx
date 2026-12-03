@@ -38,7 +38,7 @@ import {
   Volume2,
   VolumeX,
 } from "./icons";
-import { useAudioQueue } from "../contexts/audioQueueContext";
+import { useAudioQueue, useAudioVolume } from "../contexts/audioQueueContext";
 import { useToast } from "../contexts/ToastContext.tsx";
 import { useAuth } from "../contexts/AuthContext.tsx";
 import { usePlayerFavorite } from "../hooks/usePlayerFavorite.ts";
@@ -147,6 +147,44 @@ type GlobalPlayerBarProps = {
   rail: PlayerRailState;
 };
 
+function PlayerVolumeControl() {
+  const { volume, muted, setVolume, toggleMute } = useAudioVolume();
+  const volumePercent = muted ? 0 : Math.round(volume * 100);
+  const handleVolumeChange = (event: ChangeEvent<HTMLInputElement>) => {
+    const nextVolume = Math.min(Math.max(Number(event.target.value) || 0, 0), 100);
+    setVolume(nextVolume / 100);
+  };
+  return (
+    <>
+      <TooltipButton
+        tooltipPlacement="top"
+        title={`${volumePercent <= 0 ? "Unmute" : "Mute"} (${PLAYER_SHORTCUTS.mute.label})`}
+        aria-label={volumePercent <= 0 ? "Unmute" : "Mute"}
+        aria-keyshortcuts={PLAYER_SHORTCUTS.mute.keys}
+        onClick={toggleMute}
+        className="btn btn-ghost btn-icon btn-xs global-player__volume-toggle"
+      >
+        {volumePercent <= 0 ? (
+          <VolumeX className="artist-icon-sm" />
+        ) : (
+          <Volume2 className="artist-icon-sm" />
+        )}
+      </TooltipButton>
+      <input
+        type="range"
+        min="0"
+        max="100"
+        step="1"
+        value={volumePercent}
+        onChange={handleVolumeChange}
+        className="volume-slider global-player__volume"
+        style={{ "--volume-percent": `${volumePercent}%` }}
+        aria-label="Volume"
+      />
+    </>
+  );
+}
+
 function GlobalPlayerBar({ minimized, onMinimizedChange, rail }: GlobalPlayerBarProps) {
   const [failedArtwork, setFailedArtwork] = useState<string | null>(null);
   const {
@@ -157,9 +195,6 @@ function GlobalPlayerBar({ minimized, onMinimizedChange, rail }: GlobalPlayerBar
     isLoading,
     isStarting,
     duration,
-    volume,
-    muted,
-    setVolume,
     toggleMute,
     isShuffleEnabled,
     repeatMode,
@@ -342,7 +377,6 @@ function GlobalPlayerBar({ minimized, onMinimizedChange, rail }: GlobalPlayerBar
     );
   }
 
-  const volumePercent = muted ? 0 : Math.round(volume * 100);
   const artistMbid = String(currentTrack.artistMbid || "").trim();
   const albumMbid = String(currentTrack.albumMbid || "").trim();
   const artistLabel = currentTrack.artist || "";
@@ -449,11 +483,6 @@ function GlobalPlayerBar({ minimized, onMinimizedChange, rail }: GlobalPlayerBar
         label
       )
     ) : null;
-
-  const handleVolumeChange = (event: ChangeEvent<HTMLInputElement>) => {
-    const nextVolume = Math.min(Math.max(Number(event.target.value) || 0, 0), 100);
-    setVolume(nextVolume / 100);
-  };
 
   const handleSheetPointerDown = (event: PointerEvent<HTMLDivElement>) => {
     if (event.pointerType === "mouse" && event.button !== 0) return;
@@ -955,31 +984,7 @@ function GlobalPlayerBar({ minimized, onMinimizedChange, rail }: GlobalPlayerBar
             additionalItemsAfter={playlistItemAfter}
             renderAdditionalItems={renderPlaylistItem}
           />
-          <TooltipButton
-            tooltipPlacement="top"
-            title={`${volumePercent <= 0 ? "Unmute" : "Mute"} (${PLAYER_SHORTCUTS.mute.label})`}
-            aria-label={volumePercent <= 0 ? "Unmute" : "Mute"}
-            aria-keyshortcuts={PLAYER_SHORTCUTS.mute.keys}
-            onClick={toggleMute}
-            className="btn btn-ghost btn-icon btn-xs global-player__volume-toggle"
-          >
-            {volumePercent <= 0 ? (
-              <VolumeX className="artist-icon-sm" />
-            ) : (
-              <Volume2 className="artist-icon-sm" />
-            )}
-          </TooltipButton>
-          <input
-            type="range"
-            min="0"
-            max="100"
-            step="1"
-            value={volumePercent}
-            onChange={handleVolumeChange}
-            className="volume-slider global-player__volume"
-            style={{ "--volume-percent": `${volumePercent}%` }}
-            aria-label="Volume"
-          />
+          <PlayerVolumeControl />
           <TooltipButton
             tooltipPlacement="top"
             title={`Full screen (${PLAYER_SHORTCUTS.fullscreen.label})`}

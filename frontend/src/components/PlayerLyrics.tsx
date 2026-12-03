@@ -3,7 +3,7 @@ import { useQuery } from "@tanstack/react-query";
 import { parseResponse } from "hono/client";
 import { AlertCircle, Mic } from "./icons";
 import StatePanel from "./StatePanel";
-import { useAudioQueue } from "../contexts/audioQueueContext";
+import { useAudioQueue, useAudioQueueActions } from "../contexts/audioQueueContext";
 import { queryKeys } from "../queryClient";
 import { lyricsClient } from "../utils/api/clients/lyrics";
 import { groupLyricLines } from "../utils/lyricsGroups.ts";
@@ -28,7 +28,7 @@ function lyricsLookup(track: PlayerTrack) {
 }
 
 function useActiveLine(lines: { start?: number }[], synced: boolean) {
-  const { getPosition } = useAudioQueue();
+  const { getPosition, isPlaying, subscribeSeek } = useAudioQueue();
   const [active, setActive] = useState(-1);
   useEffect(() => {
     if (!synced) return undefined;
@@ -37,9 +37,14 @@ function useActiveLine(lines: { start?: number }[], synced: boolean) {
       setActive(lines.findLastIndex((line) => (line.start ?? 0) <= position));
     };
     tick();
+    const unsubscribeSeek = subscribeSeek(tick);
+    if (!isPlaying) return unsubscribeSeek;
     const interval = window.setInterval(tick, TICK_MS);
-    return () => window.clearInterval(interval);
-  }, [getPosition, lines, synced]);
+    return () => {
+      unsubscribeSeek();
+      window.clearInterval(interval);
+    };
+  }, [getPosition, isPlaying, lines, subscribeSeek, synced]);
   return [active, setActive] as const;
 }
 
@@ -66,7 +71,7 @@ export default function PlayerLyrics({
   track: PlayerTrack;
   variant: "panel" | "sheet" | "stage";
 }) {
-  const { seek } = useAudioQueue();
+  const { seek } = useAudioQueueActions();
   const { lookup, lyricsQuery, lines, synced, active, setActive } = useTrackLyrics(track);
   const listRef = useRef<HTMLOListElement>(null);
   const manualScrollAt = useRef(0);

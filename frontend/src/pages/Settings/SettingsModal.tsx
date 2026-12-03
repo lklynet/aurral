@@ -1,4 +1,14 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type ComponentType } from "react";
+import {
+  lazy,
+  Suspense,
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type ComponentType,
+  type LazyExoticComponent,
+} from "react";
 import { resolveSidebarStageBackdropVariant } from "../../components/SidebarStageBackdrop";
 import { Search } from "../../components/icons";
 import { useAuth } from "../../contexts/AuthContext";
@@ -19,40 +29,38 @@ import {
   ServerSettingsProvider,
   useOptionalServerSettings,
 } from "./SettingsProviders";
-import { ProfileSection } from "./sections/ProfileSection";
-import { ListeningSection } from "./sections/ListeningSection";
-import { AppearanceSection } from "./sections/AppearanceSection";
-import { DesktopSection } from "./sections/DesktopSection";
-import { SharedLinksSection } from "./sections/SharedLinksSection";
-import { GeneralSection } from "./sections/GeneralSection";
-import { ConnectSection, useConnectNeedsAttention } from "./sections/ConnectSection";
-import { UsersSection, isGoogleOAuthConfigured } from "./sections/UsersSection";
-import { LibrarySection } from "./sections/LibrarySection";
-import { MonitoringSection } from "./sections/MonitoringSection";
-import { DownloadsSection } from "./sections/DownloadsSection";
-import { DiscoverySection } from "./sections/DiscoverySection";
-import { NotificationsSection } from "./sections/NotificationsSection";
-import { PluginsSection, usePluginsHaveUpdates } from "./sections/PluginsSection";
-import { StatusSection } from "./sections/StatusSection";
-import { MetadataSection } from "./sections/MetadataSection";
+import {
+  isGoogleOAuthConfigured,
+  useConnectNeedsAttention,
+  usePluginsHaveUpdates,
+} from "./settingsIndicators";
 
-const SECTION_COMPONENTS: Record<SettingsSectionId, ComponentType> = {
-  profile: ProfileSection,
-  listening: ListeningSection,
-  appearance: AppearanceSection,
-  desktop: DesktopSection,
-  "shared-links": SharedLinksSection,
-  general: GeneralSection,
-  connect: ConnectSection,
-  users: UsersSection,
-  library: LibrarySection,
-  monitoring: MonitoringSection,
-  downloads: DownloadsSection,
-  discovery: DiscoverySection,
-  notifications: NotificationsSection,
-  plugins: PluginsSection,
-  status: StatusSection,
-  metadata: MetadataSection,
+const lazySection = <K extends string>(
+  loader: () => Promise<Record<K, ComponentType>>,
+  exportName: K,
+): LazyExoticComponent<ComponentType> =>
+  lazy(() => loader().then((module) => ({ default: module[exportName] })));
+
+const SECTION_COMPONENTS: Record<SettingsSectionId, LazyExoticComponent<ComponentType>> = {
+  profile: lazySection(() => import("./sections/ProfileSection"), "ProfileSection"),
+  listening: lazySection(() => import("./sections/ListeningSection"), "ListeningSection"),
+  appearance: lazySection(() => import("./sections/AppearanceSection"), "AppearanceSection"),
+  desktop: lazySection(() => import("./sections/DesktopSection"), "DesktopSection"),
+  "shared-links": lazySection(() => import("./sections/SharedLinksSection"), "SharedLinksSection"),
+  general: lazySection(() => import("./sections/GeneralSection"), "GeneralSection"),
+  connect: lazySection(() => import("./sections/ConnectSection"), "ConnectSection"),
+  users: lazySection(() => import("./sections/UsersSection"), "UsersSection"),
+  library: lazySection(() => import("./sections/LibrarySection"), "LibrarySection"),
+  monitoring: lazySection(() => import("./sections/MonitoringSection"), "MonitoringSection"),
+  downloads: lazySection(() => import("./sections/DownloadsSection"), "DownloadsSection"),
+  discovery: lazySection(() => import("./sections/DiscoverySection"), "DiscoverySection"),
+  notifications: lazySection(
+    () => import("./sections/NotificationsSection"),
+    "NotificationsSection",
+  ),
+  plugins: lazySection(() => import("./sections/PluginsSection"), "PluginsSection"),
+  status: lazySection(() => import("./sections/StatusSection"), "StatusSection"),
+  metadata: lazySection(() => import("./sections/MetadataSection"), "MetadataSection"),
 };
 
 const isEditable = (target: EventTarget | null) =>
@@ -131,13 +139,16 @@ function SettingsModalContent({
   }, []);
 
   const Section = SECTION_COMPONENTS[section.id];
+  const sectionNode = (
+    <Suspense fallback={null}>
+      <Section />
+    </Suspense>
+  );
   const pane =
     section.group === "server" ? (
-      <ServerSettingsGate title={section.label}>
-        <Section />
-      </ServerSettingsGate>
+      <ServerSettingsGate title={section.label}>{sectionNode}</ServerSettingsGate>
     ) : (
-      <Section />
+      sectionNode
     );
 
   return (

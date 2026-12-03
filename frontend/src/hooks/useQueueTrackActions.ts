@@ -1,6 +1,6 @@
 import { useCallback } from "react";
 import { ListEnd, ListStart, Radio } from "../components/icons";
-import { useAudioQueue } from "../contexts/audioQueueContext";
+import { useAudioQueueActions } from "../contexts/audioQueueContext";
 import { useToast } from "../contexts/ToastContext";
 import {
   normalizeQueueTrack,
@@ -11,7 +11,7 @@ import {
 import type { PlaybackSource } from "./useAlbumTrackListToolbar";
 
 export function useStartRadio() {
-  const { startRadio } = useAudioQueue();
+  const { startRadio } = useAudioQueueActions();
   const { showError } = useToast();
   return useCallback(
     (seed: RadioSeed, options: { label: string; first?: QueueTrackInput | null }) =>
@@ -25,7 +25,7 @@ export function useStartRadio() {
 }
 
 export function useQueueTrackActions() {
-  const { queueNext, addToQueue } = useAudioQueue();
+  const { queueNext, addToQueue } = useAudioQueueActions();
   const { showSuccess } = useToast();
   const startRadio = useStartRadio();
 

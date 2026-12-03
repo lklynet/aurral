@@ -55,17 +55,7 @@ const hostOfUrl = (url: string | null, slug: string | null, domain: string) => {
   return slug ? `${slug}.${domain}` : domain;
 };
 
-export function useConnectNeedsAttention({ enabled = true }: { enabled?: boolean } = {}) {
-  const query = useQuery({ ...connectStatusQueryOptions, enabled, staleTime: 60_000 });
-  const data = query.data;
-  return Boolean(
-    data?.enabled &&
-    (!data.available ||
-      data.state === "subscription_required" ||
-      data.state === "replaced" ||
-      data.state === "error"),
-  );
-}
+export { useConnectNeedsAttention } from "../settingsIndicators";
 
 function connectErrorInfo(error: unknown) {
   const failure = readApiError(error);

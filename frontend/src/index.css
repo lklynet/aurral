@@ -7903,6 +7903,8 @@ textarea:disabled {
 
 .native-library-card {
   min-width: 0;
+  content-visibility: auto;
+  contain-intrinsic-block-size: auto 15rem;
 }
 
 .native-library-card__cover-wrap {
@@ -8390,6 +8392,7 @@ button.native-library-card__artist:focus-visible {
   padding: 0.6rem 0.5rem;
   border-bottom: 1px solid var(--aurral-border);
   border-radius: var(--aurral-radius-sm);
+  contain-intrinsic-block-size: auto 4.75rem;
 }
 
 .native-library-grid.is-list .native-library-card:focus-within {

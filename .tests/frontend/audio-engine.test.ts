@@ -140,6 +140,10 @@ test("preloading the next track adds no audio element", () => {
 
 test("the persistent element keeps normal pause, resume, seek, volume, and mute behavior", () => {
   const { engine, nodes } = setup();
+  const seenPositions: number[] = [];
+  const unsubscribeSeek = engine.subscribeSeek(() => {
+    seenPositions.push(engine.getPosition());
+  });
   engine.setVolume(0.4);
   engine.setMuted(true);
 
@@ -150,11 +154,13 @@ test("the persistent element keeps normal pause, resume, seek, volume, and mute 
   });
   const active = nodes[0];
   assert.ok(active);
+  engine.seek(50);
+  assert.deepEqual(seenPositions, [50]);
   active.readyState = 1;
   active.dispatchEvent(new Event("loadedmetadata"));
   active.dispatchEvent(new Event("canplay"));
 
-  assert.equal(active.currentTime, 42);
+  assert.equal(active.currentTime, 50);
   assert.equal(active.volume, 0.4);
   assert.equal(active.muted, true);
   assert.equal(state(engine), "idle");
@@ -164,8 +170,16 @@ test("the persistent element keeps normal pause, resume, seek, volume, and mute 
   assert.equal(state(engine), "playing");
   engine.seek(75);
   assert.equal(active.currentTime, 75);
+  assert.deepEqual(seenPositions, [50, 75]);
   engine.pause();
   assert.equal(state(engine), "idle");
+
+  active.currentTime = 90;
+  active.dispatchEvent(new Event("seeked"));
+  assert.deepEqual(seenPositions, [50, 75, 90]);
+  unsubscribeSeek();
+  engine.seek(100);
+  assert.deepEqual(seenPositions, [50, 75, 90]);
 });
 
 test("playback state stays truthful through every kind of pause", async () => {

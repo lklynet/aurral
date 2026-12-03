@@ -105,7 +105,12 @@ export function createAudioEngine(createNode: () => HTMLAudioElement = () => new
   let snapshot: AudioSnapshot = IDLE_SNAPSHOT;
   let playAttempt = 0;
   const listeners = new Set<() => void>();
+  const seekListeners = new Set<() => void>();
   const loudnessCache = new Map<string, number>();
+
+  const emitSeek = () => {
+    for (const listener of seekListeners) listener();
+  };
 
   const readSnapshot = (): AudioSnapshot => {
     if (!current) return IDLE_SNAPSHOT;
@@ -244,6 +249,7 @@ export function createAudioEngine(createNode: () => HTMLAudioElement = () => new
   for (const event of ["waiting", "seeked", "durationchange"]) {
     node.addEventListener(event, emit);
   }
+  node.addEventListener("seeked", emitSeek);
 
   const discardPreload = () => {
     if (!preloaded) return;
@@ -255,6 +261,12 @@ export function createAudioEngine(createNode: () => HTMLAudioElement = () => new
     subscribe(listener: () => void) {
       listeners.add(listener);
       return () => listeners.delete(listener);
+    },
+    subscribeSeek(listener: () => void) {
+      seekListeners.add(listener);
+      return () => {
+        seekListeners.delete(listener);
+      };
     },
     getSnapshot() {
       return snapshot;
@@ -328,11 +340,13 @@ export function createAudioEngine(createNode: () => HTMLAudioElement = () => new
       const target = Math.max(0, position);
       if (!current.loaded || node.readyState < HAVE_METADATA) {
         current.startAt = target;
+        emitSeek();
         return;
       }
       try {
         node.currentTime = target;
       } catch {}
+      emitSeek();
     },
     getPosition() {
       if (!current) return 0;
