@@ -139,11 +139,7 @@ export function createAudioEngine(createNode: () => HTMLAudioElement = () => new
 
   const requestLoudness = (entry: { src: string; loudness: Loudness | null }) => {
     if (!leveling || entry.loudness || !isOwnStream(entry.src)) return;
-    const cached = loudnessCache.get(entry.src);
-    if (cached !== undefined) {
-      entry.loudness = { controller: new AbortController(), lufs: Promise.resolve(cached) };
-      return;
-    }
+    if (loudnessCache.has(entry.src)) return;
     entry.loudness = fetchLoudness(entry.src);
     rememberLoudness(entry.src, entry.loudness);
   };

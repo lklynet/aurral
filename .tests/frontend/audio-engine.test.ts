@@ -299,6 +299,7 @@ test("replaying a track applies its cached loudness without another HEAD request
   assert.equal(answers.length, 2);
   engine.load({ src: first });
   assert.equal(answers.length, 2);
+  assert.equal(active.volume, levelled);
   await flushPromises();
 
   assert.equal(active.volume, levelled);
@@ -343,6 +344,7 @@ test("repeat-one applies cached loudness when the same src loads again", async (
 
   active.finish();
   assert.equal(answers.length, 1);
+  assert.equal(active.volume, levelled);
   await flushPromises();
 
   assert.equal(active.volume, levelled);
