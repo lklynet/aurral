@@ -141,11 +141,15 @@ type LibraryScanStore = {
   changed: boolean;
   resolvedArtists?: Map<string, ResolvedArtistEntry[]>;
   resolvedArtistsById?: Map<number, ResolvedArtistEntry>;
+  resolvedArtistsVersion?: number;
+  resolvedArtistsDataVersion?: number;
 };
 
 let libraryScanDepth = 0;
 let libraryCacheInvalidationPending = false;
+let resolvedArtistsVersion = 0;
 const libraryScanContext = new AsyncLocalStorage<LibraryScanStore>();
+const readDataVersion = () => Number(db.pragma("data_version", { simple: true }) || 0);
 
 const invalidateLibraryCache = () => {
   const scan = libraryScanContext.getStore();
@@ -178,7 +182,12 @@ const selectAllResolvedArtistsStmt = db.prepare<
 function getScanResolvedArtists() {
   const scan = libraryScanContext.getStore();
   if (!scan) return null;
-  if (!scan.resolvedArtists) {
+  const dataVersion = readDataVersion();
+  if (
+    !scan.resolvedArtists ||
+    scan.resolvedArtistsVersion !== resolvedArtistsVersion ||
+    scan.resolvedArtistsDataVersion !== dataVersion
+  ) {
     const byKey = new Map<string, ResolvedArtistEntry[]>();
     const byId = new Map<number, ResolvedArtistEntry>();
     for (const row of selectAllResolvedArtistsStmt.iterate(MBID_GLOB)) {
@@ -192,13 +201,19 @@ function getScanResolvedArtists() {
     }
     scan.resolvedArtists = byKey;
     scan.resolvedArtistsById = byId;
+    scan.resolvedArtistsVersion = resolvedArtistsVersion;
+    scan.resolvedArtistsDataVersion = dataVersion;
   }
   return scan.resolvedArtists;
 }
 
 function removeScanResolvedArtist(artistId: number) {
   const scan = libraryScanContext.getStore();
-  if (!scan?.resolvedArtists || !scan.resolvedArtistsById) return;
+  if (!scan) {
+    resolvedArtistsVersion += 1;
+    return;
+  }
+  if (!scan.resolvedArtists || !scan.resolvedArtistsById) return;
   const previous = scan.resolvedArtistsById.get(artistId);
   if (!previous) return;
   scan.resolvedArtistsById.delete(artistId);
@@ -211,7 +226,11 @@ function removeScanResolvedArtist(artistId: number) {
 
 function indexScanResolvedArtist(row: { id: number; mbid: string | null; name: string }) {
   const scan = libraryScanContext.getStore();
-  if (!scan?.resolvedArtists || !scan.resolvedArtistsById) return;
+  if (!scan) {
+    resolvedArtistsVersion += 1;
+    return;
+  }
+  if (!scan.resolvedArtists || !scan.resolvedArtistsById) return;
   removeScanResolvedArtist(row.id);
   if (!row.mbid || !MBID_PATTERN.test(row.mbid)) return;
   const key = buildFallbackIdentityKey("artist", row.name);
@@ -228,6 +247,8 @@ export function resetLibraryScanArtistCache() {
   if (!scan) return;
   scan.resolvedArtists = undefined;
   scan.resolvedArtistsById = undefined;
+  scan.resolvedArtistsVersion = undefined;
+  scan.resolvedArtistsDataVersion = undefined;
 }
 
 type LibraryScanCounts = { filesSeen?: number; filesIndexed?: number; filesFailed?: number };
@@ -514,6 +535,7 @@ export function setLibraryArtistMbid(artistId: number, mbid: string | null) {
     };
   })();
   if (result.artist) {
+    resolvedArtistsVersion += 1;
     syncLibrarySearchArtist(result.artist.id);
     invalidateLibraryCache();
   }
