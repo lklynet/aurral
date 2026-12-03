@@ -211,3 +211,91 @@ test("merging a fallback artist into its resolved artist updates moved album and
     undefined,
   );
 });
+
+test("full scans with small changes sync search incrementally and keep FTS triggers intact after rebuild", async () => {
+  const { getLibraryPage } = await import("../../backend/services/libraryQueryService.ts");
+  const { scanConfiguredLibrary } = await import("../../backend/services/libraryIndexService.ts");
+  const root = path.join(isolatedState.dataDir, "music-small-delta");
+  await mkdir(root, { recursive: true });
+  const filePath = path.join(root, "delta.flac");
+  const word = (value: number) => {
+    const buffer = Buffer.alloc(4);
+    buffer.writeUInt32LE(value);
+    return buffer;
+  };
+  const writeTrack = async (title: string) => {
+    const tags = [
+      "ARTIST=Delta Artist",
+      "ALBUM=Delta Album",
+      `TITLE=${title}`,
+      "MUSICBRAINZ_ALBUMARTISTID=12121212-1212-4121-8121-121212121212",
+      "MUSICBRAINZ_ALBUMID=34343434-3434-4343-8343-343434343434",
+      "MUSICBRAINZ_TRACKID=56565656-5656-4565-8565-565656565656",
+    ];
+    const comment = Buffer.concat([
+      word(0),
+      word(tags.length),
+      ...tags.flatMap((tag) => {
+        const buffer = Buffer.from(tag);
+        return [word(buffer.length), buffer];
+      }),
+    ]);
+    const streamInfo = Buffer.alloc(34);
+    streamInfo.writeUInt16BE(4096, 0);
+    streamInfo.writeUInt16BE(4096, 2);
+    streamInfo.writeUInt32BE((44100 << 12) | (1 << 9) | (15 << 4), 10);
+    const header = Buffer.alloc(4);
+    header[0] = 0x84;
+    header.writeUIntBE(comment.length, 1, 3);
+    await writeFile(
+      filePath,
+      Buffer.concat([Buffer.from("fLaC"), Buffer.from([0, 0, 0, 34]), streamInfo, header, comment]),
+    );
+  };
+
+  await writeTrack("Before Full Scan");
+  await scanConfiguredLibrary({ musicRoot: root, includeReadOnly: false });
+  assert.equal(
+    getLibraryPage({ kind: "tracks", query: "Before Full Scan", pageSize: 10 }).total,
+    1,
+  );
+
+  // A sentinel search doc proves a small full scan did not wipe and rebuild the whole FTS table.
+  db.prepare(
+    "INSERT INTO library_search_documents (entity_kind, entity_id, title) VALUES ('artist', 999991, 'Sentinel Artist')",
+  ).run();
+  await writeTrack("After Full Scan");
+  await scanConfiguredLibrary({
+    musicRoot: root,
+    includeReadOnly: false,
+    force: true,
+  });
+  assert.equal(getLibraryPage({ kind: "tracks", query: "After Full Scan", pageSize: 10 }).total, 1);
+  assert.equal(
+    getLibraryPage({ kind: "tracks", query: "Before Full Scan", pageSize: 10 }).total,
+    0,
+  );
+  assert.ok(
+    db
+      .prepare<unknown[], { "1": unknown }>(
+        "SELECT 1 FROM library_search_documents WHERE entity_kind = 'artist' AND entity_id = 999991",
+      )
+      .get(),
+  );
+
+  assert.equal(searchIndex.rebuildLibrarySearchIndex(), true);
+  assert.equal(
+    db
+      .prepare<[], { count: number }>(
+        `SELECT COUNT(*) AS count FROM sqlite_master
+         WHERE type = 'trigger' AND name IN (
+           'library_search_documents_ai',
+           'library_search_documents_au',
+           'library_search_documents_ad'
+         )`,
+      )
+      .get()!.count,
+    3,
+  );
+  assert.equal(getLibraryPage({ kind: "tracks", query: "After Full Scan", pageSize: 10 }).total, 1);
+});

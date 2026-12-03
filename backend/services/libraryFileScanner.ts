@@ -17,8 +17,8 @@ import {
   findHandMatchedLibraryAlbum,
   followLibraryFileIdentity,
   getLibraryMediaFile,
+  getLibraryMediaFileStates,
   getAvailableLibraryMediaPaths,
-  getLibraryMediaPaths,
   linkLibraryAlbumTrack,
   markLibraryMediaFilesUnavailable,
   mergeReleaseKeyedLibraryAlbums,
@@ -32,7 +32,9 @@ import {
   upsertLibraryMediaFile,
   upsertLibraryTrack,
   withLibraryScan,
+  type LibraryMediaFileState,
 } from "./libraryMediaStore.ts";
+import { mapWithConcurrency } from "./discovery/helpers.ts";
 import { getLibraryManagementEntry, setLibraryManagement } from "./libraryManagementStore.ts";
 import {
   readAurralIdentity,
@@ -71,10 +73,18 @@ type ScanOptions = {
   force?: boolean;
   metadataReader?: (filePath: string, options: IOptions) => Promise<ScannedMetadata>;
   metadataEnricher?: MetadataEnricher | null;
-  syncSearch?: boolean;
+  syncSearch?: boolean | "auto";
   isExcluded?: (filePath: string) => boolean;
   changedFiles?: Set<string>;
+  existingStates?: Map<string, LibraryMediaFileState> | null;
+  searchState?: { synced: boolean };
 };
+
+const WALK_CONCURRENCY = 16;
+const STAT_CONCURRENCY = 16;
+const PARSE_CONCURRENCY = 6;
+const WRITE_BATCH_SIZE = 25;
+const INCREMENTAL_SEARCH_LIMIT = 250;
 
 const AUDIO_EXTENSIONS = new Set([
   ".aac",
@@ -295,22 +305,63 @@ function buildMetadataRecord(metadata: ScannedMetadata, filePath: string, rootPa
   };
 }
 
-async function* walkAudioFiles(
+async function* walkAudioFileWaves(
   rootPath: string,
   isExcluded: (filePath: string) => boolean = () => false,
-): AsyncGenerator<string> {
-  const entries = await fs.readdir(rootPath, { withFileTypes: true });
-  for (const entry of entries) {
-    if (entry.isDirectory()) {
-      const directory = path.join(rootPath, entry.name);
-      if (isLibraryScanExcludedDirectory(entry.name) || isExcluded(directory)) continue;
-      yield* walkAudioFiles(directory, isExcluded);
-      continue;
+): AsyncGenerator<string[]> {
+  const pendingDirs: string[] = [rootPath];
+  let waveLimit = 1;
+  let isRoot = true;
+
+  while (pendingDirs.length > 0) {
+    const batchDirs: string[] = [];
+    while (batchDirs.length < waveLimit && pendingDirs.length > 0) {
+      const dir = pendingDirs.pop()!;
+      if (!isRoot && isExcluded(dir)) continue;
+      batchDirs.push(dir);
     }
-    if (entry.isFile() && AUDIO_EXTENSIONS.has(path.extname(entry.name).toLowerCase())) {
-      yield path.join(rootPath, entry.name);
+    isRoot = false;
+    if (batchDirs.length === 0) continue;
+
+    const dirEntries = await Promise.all(
+      batchDirs.map(async (dir) => ({
+        dir,
+        entries: await fs.readdir(dir, { withFileTypes: true }),
+      })),
+    );
+    const waveFiles: string[] = [];
+    for (const { dir, entries } of dirEntries) {
+      const subdirs: string[] = [];
+      for (const entry of entries) {
+        if (entry.isDirectory()) {
+          if (isLibraryScanExcludedDirectory(entry.name)) continue;
+          subdirs.push(path.join(dir, entry.name));
+          continue;
+        }
+        if (entry.isFile() && AUDIO_EXTENSIONS.has(path.extname(entry.name).toLowerCase())) {
+          waveFiles.push(path.join(dir, entry.name));
+        }
+      }
+      for (let index = subdirs.length - 1; index >= 0; index -= 1) {
+        pendingDirs.push(subdirs[index]!);
+      }
+    }
+    if (waveFiles.length > 0) {
+      yield waveFiles;
+      waveLimit = Math.min(WALK_CONCURRENCY, waveLimit * 4);
     }
   }
+}
+
+async function collectAudioFiles(
+  rootPath: string,
+  isExcluded: (filePath: string) => boolean = () => false,
+): Promise<string[]> {
+  const files: string[] = [];
+  for await (const wave of walkAudioFileWaves(rootPath, isExcluded)) {
+    for (const filePath of wave) files.push(filePath);
+  }
+  return files;
 }
 
 const normalizePathKey = (value: unknown) => {
@@ -371,8 +422,9 @@ async function resolveChangedFiles(
       if (isLibraryScanExcludedDirectory(relativeParts.at(-1))) continue;
       reconcilePaths.add(changedPath);
       try {
-        for await (const filePath of walkAudioFiles(changedPath, isExcluded))
+        for (const filePath of await collectAudioFiles(changedPath, isExcluded)) {
           filePaths.add(filePath);
+        }
       } catch (error) {
         if (asAppError(error)?.code !== "ENOENT") reconcilePaths.delete(changedPath);
       }
@@ -497,6 +549,10 @@ function claimUnownedAlbum(
   });
 }
 
+const legacyArtistIdStmt = db.prepare<[number], Pick<LibraryAlbumsRow, "artist_id">>(
+  "SELECT artist_id FROM library_albums WHERE id = ?",
+);
+
 export async function scanMusicRoot({
   rootPath,
   source = "aurral",
@@ -508,6 +564,8 @@ export async function scanMusicRoot({
   syncSearch = true,
   isExcluded = () => false,
   changedFiles = new Set(),
+  existingStates = null,
+  searchState,
 }: Partial<ScanOptions> = {}) {
   const resolvedRoot = path.resolve(String(rootPath || ""));
   if (source !== "readonly") await fs.mkdir(resolvedRoot, { recursive: true });
@@ -527,7 +585,8 @@ export async function scanMusicRoot({
       : null;
   const reconcilePaths = changed?.reconcilePaths || null;
   const result = { filesSeen: 0, filesIndexed: 0, filesFailed: 0 };
-  const unseenPaths = requestedFiles ? null : getLibraryMediaPaths(source);
+  const mediaStates = existingStates ?? (requestedFiles ? null : getLibraryMediaFileStates(source));
+  const unseenPaths = requestedFiles ? null : new Set(mediaStates!.keys());
   const legacyKeyed = findLegacyKeyedLibraryFiles(source);
   const legacyMoves: Parameters<typeof splitLegacyKeyedLibraryRows>[0] = [];
   const seenPaths = new Set<string>();
@@ -535,171 +594,251 @@ export async function scanMusicRoot({
   const missingFilePaths = new Set<string>();
   let firstFailure: { filePath: string; reason: ReturnType<typeof safeLogDiagnostic> } | null =
     null;
+  let pendingParsedCount = 0;
+  let effectiveSyncSearch =
+    syncSearch === "auto" ? legacyKeyed.paths.size === 0 : syncSearch === true;
+  if (!effectiveSyncSearch && searchState) searchState.synced = false;
+  const recordFileFailure = (filePath: string, error: unknown) => {
+    result.filesFailed += 1;
+    if (asAppError(error)?.code === "ENOENT") missingFilePaths.add(filePath);
+    else {
+      failedPaths.add(filePath);
+      firstFailure ||= { filePath, reason: safeLogDiagnostic(error) };
+    }
+  };
   const scanResult = await withLibraryScan(source, resolvedRoot, (scanId) => {
     const run = async () => {
-      const files = requestedFiles || walkAudioFiles(resolvedRoot, isExcluded);
-      for await (const filePath of files) {
-        result.filesSeen += 1;
-        try {
-          const stat = await fs.stat(filePath);
-          const existing = getLibraryMediaFile({ source, path: filePath });
-          if (
-            force !== true &&
-            !changed?.namedFilePaths.has(filePath) &&
-            !legacyKeyed.paths.has(filePath) &&
-            existing?.available === 1 &&
-            Number(existing.size) === stat.size &&
-            Number(existing.mtime_ms) === stat.mtimeMs
-          ) {
-            unseenPaths?.delete(filePath);
-            seenPaths.add(filePath);
-            result.filesIndexed += 1;
-            continue;
-          }
-          let metadata = await metadataReader(filePath, { skipCovers: true });
-          if (!(Number(metadata.format?.duration) > 0))
-            metadata = await metadataReader(filePath, { skipCovers: true, duration: true }).catch(
-              () => metadata,
-            );
-          const enrichment =
-            typeof metadataEnricher === "function"
-              ? await metadataEnricher(metadata, filePath)
-              : null;
-          const enrichedMetadata = applyMetadataEnrichment(metadata, enrichment);
-          const downloadedByAurral =
-            Boolean(enrichment) || Object.keys(readEmbeddedAurralIdentity(metadata)).length > 0;
-          const record = buildMetadataRecord(enrichedMetadata, filePath, resolvedRoot);
-          const legacyArtistId =
-            existing?.album_id && legacyKeyed.paths.has(filePath)
-              ? db
-                  .prepare<[number], Pick<LibraryAlbumsRow, "artist_id">>(
-                    "SELECT artist_id FROM library_albums WHERE id = ?",
-                  )
-                  .get(existing.album_id)?.artist_id
-              : null;
-          const artist = upsertLibraryArtist({
-            identityKey: record.artistKey,
-            mbid: record.artistMbid,
-            creditedMbids: record.artistMbids,
-            name: record.artistName,
-            metadata: record.artistMetadata,
-            syncSearch,
+      const indexParsedFile = (
+        filePath: string,
+        stat: { size: number; mtimeMs: number },
+        record: ReturnType<typeof buildMetadataRecord>,
+        downloadedByAurral: boolean,
+      ) => {
+        const existing = getLibraryMediaFile({ source, path: filePath });
+        const legacyArtistId =
+          existing?.album_id && legacyKeyed.paths.has(filePath)
+            ? legacyArtistIdStmt.get(existing.album_id)?.artist_id
+            : null;
+        const artist = upsertLibraryArtist({
+          identityKey: record.artistKey,
+          mbid: record.artistMbid,
+          creditedMbids: record.artistMbids,
+          name: record.artistName,
+          metadata: record.artistMetadata,
+          syncSearch: effectiveSyncSearch,
+        });
+        const untagged = !record.releaseGroupMbid && !record.albumMbid;
+        const matchedAlbum =
+          untagged && existing?.album_id ? findHandMatchedLibraryAlbum(existing.album_id) : null;
+        const titledAlbum =
+          untagged && !matchedAlbum
+            ? findLibraryAlbumByArtistTitle(artist.id, record.albumName, record.title)
+            : null;
+        const namedAlbum =
+          matchedAlbum ||
+          (titledAlbum && legacyKeyed.albumIds.has(titledAlbum.id) ? null : titledAlbum);
+        const releaseAlbum = findLibraryAlbumByReleaseMbid(record.releaseGroupMbid) || namedAlbum;
+        const albumKey = releaseAlbum?.identity_key || record.albumKey;
+        const unchangedFile = Boolean(
+          existing &&
+          Number(existing.size) === stat.size &&
+          Number(existing.mtime_ms) === stat.mtimeMs,
+        );
+        const listedTrack =
+          record.trackMbid || legacyKeyed.paths.has(filePath)
+            ? null
+            : (unchangedFile && existing?.album_id && existing.track_id && albumKey
+                ? existingEditionTrackStmt.get(existing.album_id, existing.track_id, albumKey)
+                : null) || findLibraryAlbumTrack(albumKey, record);
+        const trackKey = listedTrack?.identity_key || record.trackKey;
+        const before =
+          existing && !legacyKeyed.paths.has(filePath)
+            ? followLibraryFileIdentity(existing, {
+                artistId: artist.id,
+                albumKey,
+                albumTitle: namedAlbum?.title || record.albumName,
+                trackKey,
+                title: record.title,
+              })
+            : null;
+        const album = upsertLibraryAlbum({
+          identityKey: albumKey,
+          mbid: releaseAlbum?.mbid || record.albumMbid,
+          releaseGroupMbid: releaseAlbum?.release_group_mbid || record.releaseGroupMbid,
+          artistId: matchedAlbum?.artist_id ?? artist.id,
+          title: namedAlbum?.title || editionTitleStmt.get(albumKey)?.title || record.albumName,
+          albumArtist: record.albumArtist,
+          releaseDate: record.releaseDate,
+          metadata: record.albumMetadata,
+          syncSearch: effectiveSyncSearch,
+        });
+        if (record.artistMbids.length) setLibraryAlbumCredits(album.id, record.artistMbids);
+        if (source === "aurral" || source === "readonly") claimUnownedAlbum(album);
+        const adoptedTrackTitle =
+          trackKey === record.trackKey
+            ? editionTrackTitleStmt.get(album.id, trackKey)?.title
+            : null;
+        const track = upsertLibraryTrack({
+          identityKey: trackKey,
+          mbid: listedTrack?.mbid || record.trackMbid,
+          title:
+            trackKey !== record.trackKey
+              ? listedTrack!.title
+              : adoptedTrackTitle && !isUnknownTitle(adoptedTrackTitle)
+                ? adoptedTrackTitle
+                : record.title,
+          artistName:
+            trackPerformerStmt.get(trackKey, filePath, filePath, record.trackArtistName || null)
+              ?.artist_tag ?? (trackCreditedStmt.get(trackKey) ? null : record.artistName),
+          artistMbids: record.trackArtistMbids.length ? record.trackArtistMbids : null,
+          metadata: {
+            ...readRawLibraryMetadata(listedTrack?.metadata_json),
+            ...record.trackMetadata,
+          },
+          monitored: source === "readonly" ? false : source !== "aurral" || downloadedByAurral,
+          syncSearch: effectiveSyncSearch,
+        });
+        linkLibraryAlbumTrack({
+          albumId: album.id,
+          trackId: track.id,
+          discNumber: record.discNumber,
+          trackNumber: record.trackNumber,
+          keepPosition: true,
+          syncSearch: effectiveSyncSearch,
+        });
+        upsertLibraryMediaFile({
+          trackId: track.id,
+          albumId: album.id,
+          source,
+          path: filePath,
+          format: path.extname(filePath).slice(1).toLowerCase(),
+          size: stat.size,
+          mtimeMs: stat.mtimeMs,
+          durationMs: record.durationMs,
+          quality: record.quality,
+          artistTag: record.trackArtistName,
+          releaseTagged: !untagged,
+          scanId,
+        });
+        if (before) releaseLibraryFileRows(before, { albumId: album.id, trackId: track.id });
+        if (legacyKeyed.paths.has(filePath) && existing) {
+          legacyMoves.push({
+            fromTrackId: existing.track_id,
+            toTrackId: track.id,
+            fromAlbumId: existing.album_id,
+            toAlbumId: album.id,
+            fromArtistId: legacyArtistId,
+            toArtistId: artist.id,
           });
-          const untagged = !record.releaseGroupMbid && !record.albumMbid;
-          const matchedAlbum =
-            untagged && existing?.album_id ? findHandMatchedLibraryAlbum(existing.album_id) : null;
-          const titledAlbum =
-            untagged && !matchedAlbum
-              ? findLibraryAlbumByArtistTitle(artist.id, record.albumName, record.title)
-              : null;
-          const namedAlbum =
-            matchedAlbum ||
-            (titledAlbum && legacyKeyed.albumIds.has(titledAlbum.id) ? null : titledAlbum);
-          const releaseAlbum = findLibraryAlbumByReleaseMbid(record.releaseGroupMbid) || namedAlbum;
-          const albumKey = releaseAlbum?.identity_key || record.albumKey;
-          const unchangedFile = Boolean(
-            existing &&
-            Number(existing.size) === stat.size &&
-            Number(existing.mtime_ms) === stat.mtimeMs,
-          );
-          const listedTrack =
-            record.trackMbid || legacyKeyed.paths.has(filePath)
-              ? null
-              : (unchangedFile && existing?.album_id && existing.track_id && albumKey
-                  ? existingEditionTrackStmt.get(existing.album_id, existing.track_id, albumKey)
-                  : null) || findLibraryAlbumTrack(albumKey, record);
-          const trackKey = listedTrack?.identity_key || record.trackKey;
-          const before =
-            existing && !legacyKeyed.paths.has(filePath)
-              ? followLibraryFileIdentity(existing, {
-                  artistId: artist.id,
-                  albumKey,
-                  albumTitle: namedAlbum?.title || record.albumName,
-                  trackKey,
-                  title: record.title,
-                })
-              : null;
-          const album = upsertLibraryAlbum({
-            identityKey: albumKey,
-            mbid: releaseAlbum?.mbid || record.albumMbid,
-            releaseGroupMbid: releaseAlbum?.release_group_mbid || record.releaseGroupMbid,
-            artistId: matchedAlbum?.artist_id ?? artist.id,
-            title: namedAlbum?.title || editionTitleStmt.get(albumKey)?.title || record.albumName,
-            albumArtist: record.albumArtist,
-            releaseDate: record.releaseDate,
-            metadata: record.albumMetadata,
-            syncSearch,
-          });
-          if (record.artistMbids.length) setLibraryAlbumCredits(album.id, record.artistMbids);
-          if (source === "aurral" || source === "readonly") claimUnownedAlbum(album);
-          const adoptedTrackTitle =
-            trackKey === record.trackKey
-              ? editionTrackTitleStmt.get(album.id, trackKey)?.title
-              : null;
-          const track = upsertLibraryTrack({
-            identityKey: trackKey,
-            mbid: listedTrack?.mbid || record.trackMbid,
-            title:
-              trackKey !== record.trackKey
-                ? listedTrack!.title
-                : adoptedTrackTitle && !isUnknownTitle(adoptedTrackTitle)
-                  ? adoptedTrackTitle
-                  : record.title,
-            artistName:
-              trackPerformerStmt.get(trackKey, filePath, filePath, record.trackArtistName || null)
-                ?.artist_tag ?? (trackCreditedStmt.get(trackKey) ? null : record.artistName),
-            artistMbids: record.trackArtistMbids.length ? record.trackArtistMbids : null,
-            metadata: {
-              ...readRawLibraryMetadata(listedTrack?.metadata_json),
-              ...record.trackMetadata,
+        }
+        unseenPaths?.delete(filePath);
+        seenPaths.add(filePath);
+        changedFiles.add(filePath);
+        result.filesIndexed += 1;
+      };
+
+      const indexSingleFile = db.transaction(
+        (
+          filePath: string,
+          stat: { size: number; mtimeMs: number },
+          record: ReturnType<typeof buildMetadataRecord>,
+          downloadedByAurral: boolean,
+        ) => {
+          indexParsedFile(filePath, stat, record, downloadedByAurral);
+        },
+      );
+
+      const processWave = async (waveFiles: string[]) => {
+        result.filesSeen += waveFiles.length;
+        const statEntries = await mapWithConcurrency(
+          waveFiles,
+          STAT_CONCURRENCY,
+          async (filePath) => {
+            try {
+              const stat = await fs.stat(filePath);
+              const state = mediaStates
+                ? mediaStates.get(filePath)
+                : getLibraryMediaFile({ source, path: filePath });
+              if (
+                force !== true &&
+                !changed?.namedFilePaths.has(filePath) &&
+                !legacyKeyed.paths.has(filePath) &&
+                state?.available === 1 &&
+                Number(state.size) === stat.size &&
+                Number(state.mtime_ms) === stat.mtimeMs
+              ) {
+                unseenPaths?.delete(filePath);
+                seenPaths.add(filePath);
+                result.filesIndexed += 1;
+                return null;
+              }
+              return { filePath, stat };
+            } catch (error) {
+              recordFileFailure(filePath, error);
+              return null;
+            }
+          },
+        );
+        const pendingFiles = statEntries.filter((entry) => entry !== null);
+        if (pendingFiles.length === 0) return;
+        pendingParsedCount += pendingFiles.length;
+        if (
+          syncSearch === "auto" &&
+          effectiveSyncSearch &&
+          pendingParsedCount > INCREMENTAL_SEARCH_LIMIT
+        ) {
+          effectiveSyncSearch = false;
+          if (searchState) searchState.synced = false;
+        }
+        for (let offset = 0; offset < pendingFiles.length; offset += WRITE_BATCH_SIZE) {
+          const chunk = pendingFiles.slice(offset, offset + WRITE_BATCH_SIZE);
+          const parsedChunk = await mapWithConcurrency(
+            chunk,
+            PARSE_CONCURRENCY,
+            async ({ filePath, stat }) => {
+              try {
+                let metadata = await metadataReader(filePath, { skipCovers: true });
+                if (!(Number(metadata.format?.duration) > 0))
+                  metadata = await metadataReader(filePath, {
+                    skipCovers: true,
+                    duration: true,
+                  }).catch(() => metadata);
+                const enrichment =
+                  typeof metadataEnricher === "function"
+                    ? await metadataEnricher(metadata, filePath)
+                    : null;
+                const enrichedMetadata = applyMetadataEnrichment(metadata, enrichment);
+                const downloadedByAurral =
+                  Boolean(enrichment) ||
+                  Object.keys(readEmbeddedAurralIdentity(metadata)).length > 0;
+                const record = buildMetadataRecord(enrichedMetadata, filePath, resolvedRoot);
+                return { filePath, stat, record, downloadedByAurral, error: null };
+              } catch (error) {
+                return { filePath, stat, record: null, downloadedByAurral: false, error };
+              }
             },
-            monitored: source === "readonly" ? false : source !== "aurral" || downloadedByAurral,
-            syncSearch,
-          });
-          linkLibraryAlbumTrack({
-            albumId: album.id,
-            trackId: track.id,
-            discNumber: record.discNumber,
-            trackNumber: record.trackNumber,
-            keepPosition: true,
-            syncSearch,
-          });
-          upsertLibraryMediaFile({
-            trackId: track.id,
-            albumId: album.id,
-            source,
-            path: filePath,
-            format: path.extname(filePath).slice(1).toLowerCase(),
-            size: stat.size,
-            mtimeMs: stat.mtimeMs,
-            durationMs: record.durationMs,
-            quality: record.quality,
-            artistTag: record.trackArtistName,
-            releaseTagged: !untagged,
-            scanId,
-          });
-          if (before) releaseLibraryFileRows(before, { albumId: album.id, trackId: track.id });
-          if (legacyKeyed.paths.has(filePath) && existing) {
-            legacyMoves.push({
-              fromTrackId: existing.track_id,
-              toTrackId: track.id,
-              fromAlbumId: existing.album_id,
-              toAlbumId: album.id,
-              fromArtistId: legacyArtistId,
-              toArtistId: artist.id,
-            });
-          }
-          unseenPaths?.delete(filePath);
-          seenPaths.add(filePath);
-          changedFiles.add(filePath);
-          result.filesIndexed += 1;
-        } catch (error) {
-          result.filesFailed += 1;
-          if (asAppError(error)?.code === "ENOENT") missingFilePaths.add(filePath);
-          else {
-            failedPaths.add(filePath);
-            firstFailure ||= { filePath, reason: safeLogDiagnostic(error) };
-          }
+          );
+          db.transaction(() => {
+            for (const item of parsedChunk) {
+              if (item.error !== null || !item.record) {
+                recordFileFailure(item.filePath, item.error);
+                continue;
+              }
+              try {
+                indexSingleFile(item.filePath, item.stat, item.record, item.downloadedByAurral);
+              } catch (error) {
+                recordFileFailure(item.filePath, error);
+              }
+            }
+          })();
+        }
+      };
+
+      if (requestedFiles) {
+        await processWave(requestedFiles);
+      } else {
+        for await (const wave of walkAudioFileWaves(resolvedRoot, isExcluded)) {
+          await processWave(wave);
         }
       }
       if (firstFailure) {
@@ -746,7 +885,10 @@ export async function scanMusicRoot({
     // Files already filed under rows of their own keep what the shared rows
     // had, even when the walk stops partway.
     return run().finally(() => {
-      if (legacyMoves.length > 0) splitLegacyKeyedLibraryRows(legacyMoves);
+      if (legacyMoves.length > 0) {
+        if (searchState) searchState.synced = false;
+        splitLegacyKeyedLibraryRows(legacyMoves);
+      }
       reconcileLibraryAlbums();
     });
   });
@@ -785,12 +927,14 @@ export async function scanMusicRoots({
         result.changed ||= scan.changed;
       } catch {
         result.filesFailed += 1;
+        if (options.searchState) options.searchState.synced = false;
       }
     }
     return result;
   }
   const source = options.source || "aurral";
-  const unseenPaths = getLibraryMediaPaths(source);
+  const mediaStates = getLibraryMediaFileStates(source);
+  const unseenPaths = new Set(mediaStates.keys());
   const result = { filesSeen: 0, filesIndexed: 0, filesFailed: 0, rootsMissed: 0, changed: false };
   const scannedRoots = [];
   let rootsUnmounted = 0;
@@ -810,16 +954,19 @@ export async function scanMusicRoots({
     }
 
     try {
-      const filePaths: string[] = [];
-      for await (const filePath of walkAudioFiles(rootPath, options.isExcluded)) {
-        filePaths.push(filePath);
-      }
+      const filePaths = await collectAudioFiles(rootPath, options.isExcluded);
       if (
         [...unseenPaths].some((filePath) => isPathWithin(rootPath, filePath)) &&
         (await looksUnmounted(rootPath))
       )
         rootsUnmounted += 1;
-      const scan = await scanMusicRoot({ ...options, changedFiles, rootPath, filePaths });
+      const scan = await scanMusicRoot({
+        ...options,
+        changedFiles,
+        rootPath,
+        filePaths,
+        existingStates: mediaStates,
+      });
       result.filesSeen += scan.filesSeen;
       result.filesIndexed += scan.filesIndexed;
       result.filesFailed += scan.filesFailed;
@@ -828,6 +975,7 @@ export async function scanMusicRoots({
       scannedRoots.push(rootPath);
     } catch {
       result.filesFailed += 1;
+      if (options.searchState) options.searchState.synced = false;
     }
   }
 

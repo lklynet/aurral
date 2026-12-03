@@ -1,6 +1,10 @@
 import type { Statement } from "better-sqlite3";
 import { db } from "../config/db-sqlite.ts";
-import { populateLibrarySearchDocuments } from "../config/library-search-index.ts";
+import {
+  createLibrarySearchTriggers,
+  dropLibrarySearchTriggers,
+  populateLibrarySearchDocuments,
+} from "../config/library-search-index.ts";
 import { parseSearchQuery, searchDocument, searchKey } from "./searchText.ts";
 import type {
   LibraryAlbumsRow,
@@ -180,9 +184,11 @@ export function removeLibrarySearchDocument(entityKind: unknown, entityId: unkno
 export function rebuildLibrarySearchIndex() {
   if (!indexAvailable) return false;
   db.transaction(() => {
+    dropLibrarySearchTriggers(db);
     db.prepare("DELETE FROM library_search_documents").run();
     populateLibrarySearchDocuments(db);
     db.prepare("INSERT INTO library_search_fts(library_search_fts) VALUES ('rebuild')").run();
+    createLibrarySearchTriggers(db);
   })();
   return true;
 }

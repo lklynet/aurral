@@ -131,6 +131,39 @@ export function rebuildStoredLibraryGenreStats(db: Database.Database) {
   }
 }
 
+export const dropLibrarySearchTriggers = (db: Database.Database) => {
+  db.exec(`
+    DROP TRIGGER IF EXISTS library_search_documents_ai;
+    DROP TRIGGER IF EXISTS library_search_documents_au;
+    DROP TRIGGER IF EXISTS library_search_documents_ad;
+  `);
+};
+
+export const createLibrarySearchTriggers = (db: Database.Database) => {
+  db.exec(`
+    CREATE TRIGGER IF NOT EXISTS library_search_documents_ai
+    AFTER INSERT ON library_search_documents
+    BEGIN
+      INSERT INTO library_search_fts(rowid, search_text) VALUES (new.id, new.search_text);
+    END;
+
+    CREATE TRIGGER IF NOT EXISTS library_search_documents_au
+    AFTER UPDATE ON library_search_documents
+    BEGIN
+      INSERT INTO library_search_fts(library_search_fts, rowid, search_text)
+      VALUES ('delete', old.id, old.search_text);
+      INSERT INTO library_search_fts(rowid, search_text) VALUES (new.id, new.search_text);
+    END;
+
+    CREATE TRIGGER IF NOT EXISTS library_search_documents_ad
+    AFTER DELETE ON library_search_documents
+    BEGIN
+      INSERT INTO library_search_fts(library_search_fts, rowid, search_text)
+      VALUES ('delete', old.id, old.search_text);
+    END;
+  `);
+};
+
 const createSearchSchema = (db: Database.Database) => {
   const fts5Enabled = db
     .prepare<[string], { enabled: number }>("SELECT sqlite_compileoption_used(?) AS enabled")
@@ -160,28 +193,8 @@ const createSearchSchema = (db: Database.Database) => {
       tokenize='trigram',
       detail='none'
     );
-
-    CREATE TRIGGER IF NOT EXISTS library_search_documents_ai
-    AFTER INSERT ON library_search_documents
-    BEGIN
-      INSERT INTO library_search_fts(rowid, search_text) VALUES (new.id, new.search_text);
-    END;
-
-    CREATE TRIGGER IF NOT EXISTS library_search_documents_au
-    AFTER UPDATE ON library_search_documents
-    BEGIN
-      INSERT INTO library_search_fts(library_search_fts, rowid, search_text)
-      VALUES ('delete', old.id, old.search_text);
-      INSERT INTO library_search_fts(rowid, search_text) VALUES (new.id, new.search_text);
-    END;
-
-    CREATE TRIGGER IF NOT EXISTS library_search_documents_ad
-    AFTER DELETE ON library_search_documents
-    BEGIN
-      INSERT INTO library_search_fts(library_search_fts, rowid, search_text)
-      VALUES ('delete', old.id, old.search_text);
-    END;
   `);
+  createLibrarySearchTriggers(db);
   return true;
 };
 
