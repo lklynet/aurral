@@ -25,9 +25,9 @@ import {
 import { DotLoader } from "../components/DotLoader";
 import { FriendDot, FriendSourceDot } from "../components/FriendSourceDot";
 import { LibraryItemMenu, type LibraryMenuItem } from "../components/LibraryItemMenu";
+import Pagination from "../components/Pagination";
 import { Select, type SelectOption } from "../components/Select";
 import TooltipButton from "../components/TooltipButton";
-import Pagination from "../components/Pagination";
 import { FavoriteButton, TrackList } from "../components/TrackList";
 import { useCollectionTint } from "../components/CollectionHeader";
 import RouteLink from "../components/RouteLink";
@@ -63,12 +63,14 @@ import { LIBRARY_VIEWS } from "../navigation/libraryNavConfig";
 import {
   HOME_ALBUM_RAILS,
   LIBRARY_PAGE_SIZE,
+  LIBRARY_PAGE_SIZES,
   LIBRARY_STATUS_LABELS,
   LIBRARY_STATUS_OPTIONS,
   libraryDefaultSort,
   libraryListParams,
   librarySortOptions,
   libraryTabForSection,
+  pageSizeParams,
   libraryViewQueryOptions,
   resolveLibrarySection,
   type LibraryViewLibrary,
@@ -313,6 +315,7 @@ function LibraryPage() {
     sort: sortMode,
     direction: sortDirection,
     pageIndex,
+    pageSize: listPageSize,
     artist: selectedArtist,
     status: selectedStatus,
     source: selectedSource,
@@ -401,6 +404,7 @@ function LibraryPage() {
         section,
         artistId: routeArtistId || null,
         pageIndex,
+        pageSize: listPageSize,
         query: normalizedQuery,
         genre: selectedGenre,
         status: selectedStatus,
@@ -414,6 +418,7 @@ function LibraryPage() {
       forcePreview,
       normalizedQuery,
       pageIndex,
+      listPageSize,
       routeArtistId,
       section,
       selectedArtist,
@@ -479,14 +484,14 @@ function LibraryPage() {
       tracks: tracks?.kind === "tracks" ? tracks : null,
     };
   }, [isPreviewLibrary, queryData?.nextData, section]);
-  const totalPages = favoritePages
-    ? Math.ceil(
-        Math.max(...Object.values(favoritePages).map((page) => page?.total ?? 0)) /
-          LIBRARY_PAGE_SIZE,
-      )
+  // Pages at the chosen size: the total is the same at any size, so a new size
+  // counts its pages before its first page arrives.
+  const listTotal = favoritePages
+    ? Math.max(...Object.values(favoritePages).map((page) => Number(page?.total) || 0))
     : pageData && "pageSize" in pageData && pageData.kind === tab && tab !== "genres"
-      ? Math.ceil(pageData.total / pageData.pageSize)
+      ? Number(pageData.total) || 0
       : 0;
+  const totalPages = Math.ceil(listTotal / listPageSize);
   const lastPage = Math.max(totalPages, 1);
   const pagesLoaded = Boolean(pageData || favoritePages);
 
@@ -895,7 +900,7 @@ function LibraryPage() {
           ? pageData.tracks.length
           : filteredTracks.length;
       const loaded = filteredTracks.length;
-      const pageStart = (pageIndex - 1) * LIBRARY_PAGE_SIZE;
+      const pageStart = (pageIndex - 1) * listPageSize;
       const hasMore =
         pageData && "hasMore" in pageData && pageData.kind === "tracks" ? pageData.hasMore : false;
       return {
@@ -915,7 +920,7 @@ function LibraryPage() {
       const total = favoritePages?.tracks?.total ?? favoriteTracks.length;
       const pageCount = favoritePages?.tracks?.tracks?.length ?? favoriteTracks.length;
       const loaded = favoriteTracks.length;
-      const pageStart = (pageIndex - 1) * LIBRARY_PAGE_SIZE;
+      const pageStart = (pageIndex - 1) * listPageSize;
       const hasMore = favoritePages?.tracks?.hasMore ?? false;
       return {
         favorite: true,
@@ -945,6 +950,7 @@ function LibraryPage() {
     ownedLibraryTracks.length,
     pageData,
     pageIndex,
+    listPageSize,
     section,
     selectedArtist,
     selectedGenre,
@@ -1778,12 +1784,18 @@ function LibraryPage() {
           {content}
         </div>
       )}
-      {!loading && !error && (
+      {!loading && !error && listTotal > LIBRARY_PAGE_SIZES[0] && (
         <Pagination
-          page={pageIndex}
-          pageCount={totalPages}
           label={sectionLabel + " pages"}
+          page={pageIndex}
+          pageCount={lastPage}
           onChange={setPageIndex}
+          numbered={{
+            total: favoritePages ? null : listTotal,
+            pageSize: listPageSize,
+            pageSizes: LIBRARY_PAGE_SIZES,
+            onPageSize: (size) => updateViewParams(pageSizeParams(pageIndex, listPageSize, size)),
+          }}
         />
       )}
     </div>

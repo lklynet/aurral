@@ -26,6 +26,8 @@ import {
 import type { SelectOption } from "../components/Select.tsx";
 
 export const LIBRARY_PAGE_SIZE = 100;
+// Page sizes a Library list offers; the server serves at most 100 a page.
+export const LIBRARY_PAGE_SIZES = [25, 50, 100] as const;
 
 const SORTS = [
   { value: "name", label: "Name" },
@@ -87,6 +89,7 @@ export const HOME_ALBUM_RAILS = [
 export const libraryListParams = (section: LibraryViewId, searchParams: URLSearchParams) => {
   const requestedSort = searchParams.get("sort");
   const requestedPage = Number(searchParams.get("page"));
+  const requestedSize = Number(searchParams.get("size"));
   const requestedStatus = searchParams.get("status");
   const requestedSource = searchParams.get("source")?.trim() || "";
   return {
@@ -95,6 +98,9 @@ export const libraryListParams = (section: LibraryViewId, searchParams: URLSearc
       libraryDefaultSort(section),
     direction: searchParams.get("dir") === "desc" ? "desc" : "asc",
     pageIndex: Number.isSafeInteger(requestedPage) && requestedPage > 1 ? requestedPage : 1,
+    pageSize: (LIBRARY_PAGE_SIZES as readonly number[]).includes(requestedSize)
+      ? requestedSize
+      : LIBRARY_PAGE_SIZE,
     artist: section === "tracks" ? searchParams.get("artist") || "" : "",
     status: section !== "genres" && isLibraryStatus(requestedStatus) ? requestedStatus : null,
     source:
@@ -128,11 +134,22 @@ const favoriteIdsFromPages = (pages: LibraryPage[]) =>
     ),
   );
 
+// The address for a new page size: the page that keeps the first item of the
+// current page in view.
+export const pageSizeParams = (pageIndex: number, pageSize: number, nextSize: number) => {
+  const nextPage = Math.floor(((pageIndex - 1) * pageSize) / nextSize) + 1;
+  return {
+    size: nextSize === LIBRARY_PAGE_SIZE ? null : nextSize,
+    page: nextPage > 1 ? nextPage : null,
+  };
+};
+
 type LibraryViewRequest = {
   section?: LibraryViewId;
   albumId?: string | null;
   artistId?: string | null;
   pageIndex?: number;
+  pageSize?: number;
   query?: string;
   genre?: string;
   status?: LibraryStatus | null;
@@ -148,6 +165,7 @@ const fetchLibraryPages = async (
     albumId,
     artistId,
     pageIndex,
+    pageSize: listPageSize = LIBRARY_PAGE_SIZE,
     query,
     genre,
     status,
@@ -230,7 +248,7 @@ const fetchLibraryPages = async (
           {
             kind,
             page: pageIndex,
-            pageSize,
+            pageSize: listPageSize,
             query,
             genre,
             status,
@@ -249,7 +267,7 @@ const fetchLibraryPages = async (
     {
       kind: tab,
       page: pageIndex,
-      pageSize,
+      pageSize: listPageSize,
       query,
       genre,
       status,
@@ -311,6 +329,7 @@ export function libraryViewQueryOptions({
   albumId = null,
   artistId = null,
   pageIndex = 1,
+  pageSize = LIBRARY_PAGE_SIZE,
   query = "",
   genre = "",
   status = null,
@@ -324,6 +343,7 @@ export function libraryViewQueryOptions({
   albumId?: string | null;
   artistId?: string | null;
   pageIndex?: number;
+  pageSize?: number;
   query?: string;
   genre?: string;
   status?: LibraryStatus | null;
@@ -339,6 +359,7 @@ export function libraryViewQueryOptions({
           preview,
           section,
           pageIndex,
+          pageSize,
           query,
           genre,
           status,
