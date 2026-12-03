@@ -1,3 +1,5 @@
+import { MBID_PATTERN } from "./mbid.ts";
+
 export type ArtistCredit = { name: string; mbid: string | null; joinPhrase: string }[];
 
 export const formatArtistCredit = (credit: ArtistCredit) =>
@@ -61,6 +63,18 @@ export function isVariousArtistsCredit(
     )
   );
 }
+
+export const artistMbidsFromTag = (value: unknown) => {
+  const seen = new Set<string>();
+  return tagValues(value)
+    .flatMap((entry) => entry.split(/[;,/\s]+/))
+    .map((entry) => entry.trim().toLowerCase())
+    .filter((id) => {
+      if (!MBID_PATTERN.test(id) || id === VARIOUS_ARTISTS_MBID || seen.has(id)) return false;
+      seen.add(id);
+      return true;
+    });
+};
 
 // Only a compilation names each track for its own artist. A featured credit,
 // like "Daft Punk feat. Pharrell", keeps the album's artist.

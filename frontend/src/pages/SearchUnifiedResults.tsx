@@ -43,20 +43,22 @@ const HERO_SONGS = 4;
 const RAIL_SHOW_ALL_AT = 7;
 
 export function hasUnifiedResults(sections: Sections, filter: UnifiedFilter) {
+  const albums = sections.albums.filter(isSearchAlbum);
+  const singles = sections.singles.filter(isSearchAlbum);
   if (filter === "all") {
     return Boolean(
       sections.top ||
       sections.songs.length ||
-      sections.albums.length ||
-      sections.singles.length ||
+      albums.length ||
+      singles.length ||
       sections.artists.length ||
       sections.playlists.length,
     );
   }
   const items = {
     tracks: sections.songs,
-    albums: sections.albums,
-    singles: sections.singles,
+    albums,
+    singles,
     artists: sections.artists,
     playlists: sections.playlists,
   }[filter];
@@ -206,7 +208,7 @@ export default function SearchUnifiedResults({
               <div key={getSearchResultKey(album)} className="artist-discover-shelf-card">
                 <SearchAlbumCard
                   album={album}
-                  isPending={!!pendingAlbumIds[album.id]}
+                  isPending={Boolean(album.id && pendingAlbumIds[album.id])}
                   canAddAlbum={canAddAlbum}
                   onAlbumAction={onAlbumAction}
                 />

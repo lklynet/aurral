@@ -427,6 +427,7 @@ test("the official catalog reads catalog.json from the latest release, falls bac
           downloadSource: null,
           events: [],
           importList: null,
+          radio: false,
           schedule: null,
           settings: [],
           test: false,

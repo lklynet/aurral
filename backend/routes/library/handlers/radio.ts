@@ -33,6 +33,6 @@ export default new Hono<AppEnv>()
   .post("/radio", requireAuth, noCache, validate("json", radioInput), async (c) => {
     const { exclude, limit, ...seed } = c.req.valid("json");
     const userId = c.var.user.id > 0 ? c.var.user.id : null;
-    const trackIds = await buildRadio({ userId, seed, exclude, limit });
+    const trackIds = await buildRadio({ userId, user: c.var.user, seed, exclude, limit });
     return c.json({ tracks: toQueueTracks(trackIds) }, 200);
   });

@@ -14,11 +14,13 @@ import { jobDownloadedItsFile, reuseTrackForPlaylist } from "../downloadJobs/fil
 import { removeLibraryMediaFiles } from "../libraryMediaStore.ts";
 import { removeSidecars } from "../libraryFiles/fileTransfer.ts";
 import { logger } from "../logger.ts";
+import { coreAlbumTitle, isDifferentSeriesInstallment } from "../trackMatching/titleText.ts";
 import { flowPlaylistConfig, invalidateFlowPlaylistConfigCache } from "./flowPlaylistConfig.ts";
 import {
   buildCoreTrackIdentity,
   tracksShareMembership,
   type PlaylistTrack,
+  type PlaylistTrackInput,
 } from "./playlistTracks.ts";
 
 const LIBRARY = "library";
@@ -59,14 +61,68 @@ function libraryJobIndex() {
   return index;
 }
 
+const albumKey = (value: string | null | undefined) => {
+  const raw = String(value || "").trim();
+  return raw
+    ? coreAlbumTitle(raw)
+        .toLowerCase()
+        .replace(/&/g, " and ")
+        .replace(/[^\p{L}\p{N}\s]/gu, " ")
+        .replace(/\s+/g, " ")
+        .trim()
+    : "";
+};
+
+const sameRecording = (job: Pick<JobSummary, "trackMbid">, track: PlaylistTrackInput) => {
+  const trackMbid = String(
+    track.trackMbid ?? track.recordingMbid ?? track.recordingId ?? track.mbid ?? "",
+  ).trim();
+  return Boolean(trackMbid) && String(job.trackMbid || "").trim() === trackMbid;
+};
+
+export const jobAlbumConflicts = (
+  job: Pick<JobSummary, "albumName" | "albumMbid" | "trackMbid"> | null | undefined,
+  track: PlaylistTrackInput | null | undefined,
+) => {
+  if (!job || !track || sameRecording(job, track)) return false;
+  const trackAlbumName = String(track.albumName ?? track.album ?? "").trim();
+  return isDifferentSeriesInstallment(job.albumName, trackAlbumName);
+};
+
+export const jobFitsPlaylistTrack = (
+  job:
+    | Pick<JobSummary, "artistName" | "trackName" | "albumName" | "albumMbid" | "trackMbid">
+    | null
+    | undefined,
+  track: PlaylistTrackInput | null | undefined,
+) => {
+  if (!job || !track || !tracksShareMembership(job, track)) return false;
+  const trackMbid = String(
+    track.trackMbid ?? track.recordingMbid ?? track.recordingId ?? track.mbid ?? "",
+  ).trim();
+  const jobTrackMbid = String(job.trackMbid || "").trim();
+  if (trackMbid && jobTrackMbid && trackMbid !== jobTrackMbid) return false;
+  return !jobAlbumConflicts(job, track);
+};
+
+const jobAlbumMatchRank = (job: JobSummary, track: PlaylistTrack) => {
+  if (track.albumMbid) {
+    if (job.albumMbid === track.albumMbid) return 2;
+    if (job.albumMbid) return 0;
+  }
+  const wanted = albumKey(track.albumName);
+  if (wanted && albumKey(job.albumName) === wanted) return 1;
+  return 0;
+};
+
 const bestLibraryJob = (index: Map<string, JobSummary[]>, track: PlaylistTrack) =>
   (index.get(buildCoreTrackIdentity(track)) ?? [])
-    .filter(
-      (job) =>
-        tracksShareMembership(job, track) &&
-        !(job.trackMbid && track.trackMbid && job.trackMbid !== track.trackMbid),
-    )
-    .sort((a, b) => (STATUS_RANK[a.status] ?? 9) - (STATUS_RANK[b.status] ?? 9))[0] ?? null;
+    .filter((job) => jobFitsPlaylistTrack(job, track))
+    .sort(
+      (a, b) =>
+        jobAlbumMatchRank(b, track) - jobAlbumMatchRank(a, track) ||
+        (STATUS_RANK[a.status] ?? 9) - (STATUS_RANK[b.status] ?? 9),
+    )[0] ?? null;
 
 function keepFor(job: JobSummary, startedByPlaylist: string | null) {
   if (job.startedByPlaylist && job.startedByPlaylist !== startedByPlaylist)
@@ -140,7 +196,7 @@ export async function linkTracksToLibrary(
     for (const track of tracks) {
       const referenced = downloadTracker.getJob(track.canonicalJobId);
       const existing =
-        isLibraryJob(referenced) && tracksShareMembership(referenced, track)
+        isLibraryJob(referenced) && jobFitsPlaylistTrack(referenced, track)
           ? referenced
           : bestLibraryJob(index, track);
       if (existing) {

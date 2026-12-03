@@ -82,6 +82,8 @@ Optional role mapping:
 - `OIDC_GROUPS_CLAIM`: the ID-token claim that holds group membership.
 - `OIDC_ADMIN_GROUPS`: the groups in that claim that give the admin role.
 
+To limit who can sign in through OIDC, set `OIDC_ALLOWED_GROUPS` to a comma-separated list of groups. Only members of a listed group can sign in or link SSO. This also applies to admins from `OIDC_ADMIN_USERS` or `OIDC_ADMIN_GROUPS`, so they must be in a listed group too. The group must be in the `OIDC_GROUPS_CLAIM` claim of the ID token. If `OIDC_GROUPS_CLAIM` is empty, nobody can sign in through OIDC. Local password, Google, and reverse-proxy sign-in are not affected, and existing sessions stay active.
+
 See [Environment variables](/admin/environment/#authentication) for every OIDC variable.
 
 The sign-in page shows **Sign in with SSO**. Aurral starts the sign-in at `/api/auth/oidc/login`, receives the result at `/sso/callback`, and then creates a normal Aurral session. The username comes from the `OIDC_USERNAME_CLAIM` claim, which is `preferred_username` by default. If that claim is missing, Aurral uses `email`.

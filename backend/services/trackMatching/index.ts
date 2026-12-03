@@ -21,7 +21,11 @@ export {
   stripPromoDescriptors,
 } from "./semanticPolicy.ts";
 export { MATCH_POLICY } from "./nativeMatcher.ts";
-export { evaluateTrackCandidates, prefilterCandidates } from "./decisionEngine.ts";
+export {
+  evaluateTrackCandidates,
+  formatNoSuitableResultsReason,
+  prefilterCandidates,
+} from "./decisionEngine.ts";
 export {
   validateDownloadedTrackFile,
   selectVerifiedDownloadedFile,

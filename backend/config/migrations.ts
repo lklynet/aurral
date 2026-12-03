@@ -5,6 +5,7 @@ import { createAurral3Schema } from "./aurral-3-schema.ts";
 import { NOTIFICATION_EVENTS } from "../../lib/notificationEvents.ts";
 import { isRecord } from "../../lib/isRecord.ts";
 import {
+  artistMbidsFromTag,
   tagValues,
   trackArtistCreditFromTags,
   VARIOUS_ARTISTS_MBID,
@@ -826,6 +827,51 @@ const addFriendLibraries: Migration = (db) => {
   `);
 };
 
+const addTrackArtistMbids: Migration = (db) => {
+  const hasColumn = db.prepare<[string]>(
+    "SELECT 1 FROM pragma_table_info('library_tracks') WHERE name = ?",
+  );
+  if (!hasColumn.get("artist_mbid")) {
+    db.exec("ALTER TABLE library_tracks ADD COLUMN artist_mbid TEXT");
+  }
+  if (!hasColumn.get("artist_mbids_json")) {
+    db.exec("ALTER TABLE library_tracks ADD COLUMN artist_mbids_json TEXT");
+  }
+  const rows = db
+    .prepare<[], { id: number; raw_ids: unknown }>(`
+      SELECT id,
+        COALESCE(
+          json_extract(metadata_json, '$.tags.mbArtistId'),
+          json_extract(metadata_json, '$.tags.musicbrainz_artistid')
+        ) AS raw_ids
+      FROM library_tracks
+      WHERE artist_mbid IS NULL
+        AND metadata_json IS NOT NULL
+        AND json_valid(metadata_json)
+        AND COALESCE(
+          json_extract(metadata_json, '$.tags.mbArtistId'),
+          json_extract(metadata_json, '$.tags.musicbrainz_artistid')
+        ) IS NOT NULL
+    `)
+    .all();
+  const update = db.prepare<[string, string, number]>(
+    "UPDATE library_tracks SET artist_mbid = ?, artist_mbids_json = ? WHERE id = ?",
+  );
+  for (const row of rows) {
+    if (typeof row.raw_ids !== "string") continue;
+    let parsed: unknown = row.raw_ids;
+    if (row.raw_ids.startsWith("[")) {
+      try {
+        parsed = JSON.parse(row.raw_ids);
+      } catch {
+        parsed = row.raw_ids;
+      }
+    }
+    const mbids = artistMbidsFromTag(parsed);
+    if (mbids.length > 0) update.run(mbids[0]!, JSON.stringify(mbids), row.id);
+  }
+};
+
 export const migrations: Migration[] = [
   createAurral3Schema,
   indexFinishedDownloadNames,
@@ -875,6 +921,7 @@ export const migrations: Migration[] = [
   indexDownloadQualityTiers,
   allowHubSignInPerLink,
   addFriendLibraries,
+  addTrackArtistMbids,
 ];
 
 export function migrate(db: Database.Database, steps: readonly Migration[] = migrations) {

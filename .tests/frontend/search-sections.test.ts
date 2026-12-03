@@ -9,7 +9,9 @@ import {
   getTrackArtistLink,
   type SearchItem,
 } from "../../frontend/src/utils/searchNavigation.ts";
-import { getSearchAlbumState } from "../../frontend/src/pages/searchPageUtils.ts";
+import { dedupeAlbums, getSearchAlbumState } from "../../frontend/src/pages/searchPageUtils.ts";
+import { isSearchAlbum } from "../../frontend/src/components/SearchAlbumResults.tsx";
+import { hasUnifiedResults } from "../../frontend/src/pages/SearchUnifiedResults.tsx";
 
 const libraryAlbum = {
   type: "album",
@@ -179,6 +181,18 @@ describe("album and artist card links", () => {
   test.each([
     { name: "a Library album with no artist MBID", album: ownedAlbum, to: "/album/rg-ok" },
     {
+      name: "a Library album with no MusicBrainz IDs at all",
+      album: {
+        ...ownedAlbum,
+        id: null,
+        artistMbid: null,
+        libraryId: "42",
+        key: "library-album:42",
+        title: "Local Tape",
+      },
+      to: "/album/42",
+    },
+    {
       name: "a Library album with no artist MBID that the catalog also found",
       album: buildSearchSections<SearchItem>({
         library: { albums: [{ ...ownedAlbum, artistMbid: null }] },
@@ -237,5 +251,50 @@ describe("album and artist card links", () => {
     },
   ])("$name opens $to", ({ artist, to }) => {
     assert.equal(getArtistCardPath(artist), to);
+  });
+});
+
+describe("Library albums without MusicBrainz IDs", () => {
+  const localAlbum = (libraryId: string, title: string): SearchItem => ({
+    type: "album",
+    source: "library",
+    id: null,
+    libraryId,
+    key: `library-album:${libraryId}`,
+    title,
+    artistName: "Local Artist",
+    artistMbid: null,
+    status: "available",
+    inLibrary: true,
+  });
+
+  test("pass isSearchAlbum, dedupe by libraryId, and stay distinct in buildSearchSections", () => {
+    const first = localAlbum("42", "Live (1999)");
+    const second = localAlbum("43", "Live (2001)");
+    assert.equal(isSearchAlbum(first), true);
+    assert.equal(isSearchAlbum({ id: null, title: "Missing id" }), false);
+    assert.equal(isSearchAlbum({ id: "", title: "Empty id" }), false);
+
+    assert.deepEqual(
+      dedupeAlbums([first, { ...first }, second]).map((album) => album.libraryId),
+      ["42", "43"],
+    );
+
+    const sections = buildSearchSections<SearchItem>({
+      library: { albums: [first, second] },
+      catalog: null,
+    });
+    assert.deepEqual(
+      sections.albums.filter(isSearchAlbum).map((album) => album.libraryId),
+      ["42", "43"],
+    );
+    assert.equal(hasUnifiedResults(sections, "all"), true);
+    assert.equal(hasUnifiedResults(sections, "albums"), true);
+
+    const unrenderable = buildSearchSections<SearchItem>({
+      library: { albums: [{ type: "album", source: "metadata", id: null, title: "Broken" }] },
+      catalog: null,
+    });
+    assert.equal(hasUnifiedResults(unrenderable, "albums"), false);
   });
 });

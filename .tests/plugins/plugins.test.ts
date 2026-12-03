@@ -34,6 +34,9 @@ const [
   { playlistOperationQueue },
   { logger },
   { default: importRoutes },
+  libraryStore,
+  { buildRadio },
+  { addDiscoveryFeedback },
 ] = await setupIsolatedBackend(
   "plugins",
   () => import("../../backend/config/db-sqlite.ts"),
@@ -54,6 +57,9 @@ const [
   () => import("../../backend/services/playlists/playlistOperationQueue.ts"),
   () => import("../../backend/services/logger.ts"),
   () => import("../../backend/routes/playlists/handlers/imports.ts"),
+  () => import("../../backend/services/libraryMediaStore.ts"),
+  () => import("../../backend/services/radio.ts"),
+  () => import("../../backend/services/discovery/feedback.ts"),
 );
 
 const admin = testUser(1, { username: "admin", role: "admin" });
@@ -581,4 +587,124 @@ test("a plugin's API key acts as an admin only while the plugin can run", async 
   await turnOn("helper", { capabilities: { api: true } });
   setSafeMode(true);
   assert.equal(userFor(key), null);
+});
+
+function libraryTracks(artistName: string, count: number) {
+  const artist = libraryStore.upsertLibraryArtist({
+    identityKey: `artist:${artistName}`,
+    name: artistName,
+    mbid: null,
+    metadata: null,
+  });
+  const album = libraryStore.upsertLibraryAlbum({
+    identityKey: `album:${artistName}`,
+    artistId: artist.id,
+    title: `${artistName} LP`,
+    metadata: null,
+  });
+  return Array.from({ length: count }, (_, index) => {
+    const track = libraryStore.upsertLibraryTrack({
+      identityKey: `track:${artistName}:${index}`,
+      title: `${artistName} ${index}`,
+      artistName,
+      metadata: null,
+    });
+    libraryStore.linkLibraryAlbumTrack({
+      albumId: album.id,
+      trackId: track.id,
+      trackNumber: index + 1,
+    });
+    libraryStore.upsertLibraryMediaFile({
+      trackId: track.id,
+      albumId: album.id,
+      source: "aurral",
+      path: `/music/${artistName}/${index}.flac`,
+      format: "flac",
+    });
+    return track.id;
+  });
+}
+
+const radioReturning = (body: string) => `export default { radio: (input) => ${body} };`;
+const radioFor = (trackId: number, extra: { exclude?: string[]; limit?: number } = {}) =>
+  buildRadio({
+    userId: owner.id,
+    user: owner,
+    seed: { trackIds: [String(trackId)] },
+    limit: 4,
+    similarArtists: async () => [],
+    ...extra,
+  });
+
+test("a radio plugin picks a song's radio, minus tracks Aurral can't play there", async () => {
+  const [seed, queued, first, second, third] = libraryTracks("Portishead", 5);
+  const [blocked] = libraryTracks("Morcheeba", 1);
+  addDiscoveryFeedback(owner.id, { action: "block_artist", artistName: "Morcheeba" });
+  const answer = [third, seed, queued, 999_999, first, third, blocked, second];
+  await install(
+    "mix",
+    { radio: true },
+    radioReturning(
+      `input.seed.trackId === ${seed} && input.count === 4 && input.user.id === ${owner.id}
+        ? { trackIds: ${JSON.stringify(answer)} }
+        : null`,
+    ),
+  );
+  await turnOn("mix");
+
+  assert.deepEqual(await radioFor(seed!, { exclude: [String(queued)] }), [third, first, second]);
+});
+
+for (const [name, body] of [
+  ["returns null", "null"],
+  ["returns too few tracks", "({ trackIds: [] })"],
+  ["throws", "{ throw new Error('server is down') }"],
+]) {
+  test(`song radio falls back to Aurral's own when the plugin ${name}`, async () => {
+    const [seed, ...others] = libraryTracks("Portishead", 5);
+    const code = name === "throws" ? `export default { radio() ${body} };` : radioReturning(body!);
+    await install("mix", { radio: true }, code);
+    await turnOn("mix");
+
+    assert.deepEqual((await radioFor(seed!)).sort(), others.sort());
+  });
+}
+
+test("song radio doesn't wait for a slow plugin", async () => {
+  const [seed, ...others] = libraryTracks("Portishead", 5);
+  await install("mix", { radio: true }, radioReturning("new Promise(() => {})"));
+  await turnOn("mix");
+
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+  try {
+    let picks: number[] | undefined;
+    const radio = radioFor(seed!).then((trackIds) => (picks = trackIds));
+    for (let waited = 0; !picks && waited < 3000; waited += 100) {
+      await vi.advanceTimersByTimeAsync(100);
+    }
+    await radio;
+    assert.deepEqual(picks?.sort(), others.sort());
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+test("artist radio and a turned-off radio capability don't call the plugin", async () => {
+  const [seed] = libraryTracks("Portishead", 5);
+  await install("mix", { radio: true }, radioReturning("{ throw new Error('called') }"));
+  await turnOn("mix");
+  const lastError = () =>
+    db.prepare<[], { error: string | null }>("SELECT last_error AS error FROM plugins").get()
+      ?.error;
+
+  await buildRadio({
+    userId: owner.id,
+    user: owner,
+    seed: { artists: [{ name: "Portishead" }] },
+    similarArtists: async () => [],
+  });
+  await turnOn("mix", { capabilities: { radio: false } });
+  await radioFor(seed!);
+
+  assert.equal(lastError(), null);
 });

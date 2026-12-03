@@ -79,6 +79,7 @@ export const queryKeys = {
   appSettings: ["settings", "app"],
   playlistFileSettings: ["settings", "playlist-files"],
   downloadClientSettings: ["settings", "download-clients"],
+  managedSlskd: ["settings", "slskd-managed"],
   activityRequests: (userId: MaybeId): QueryKey => ["activity", "requests", userId || null],
   libraryActivityRequests: (userId: MaybeId): QueryKey => [
     "library",

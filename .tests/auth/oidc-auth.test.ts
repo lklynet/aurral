@@ -109,6 +109,7 @@ function resetOidcEnv() {
   delete process.env.OIDC_ADMIN_USERS;
   delete process.env.OIDC_GROUPS_CLAIM;
   delete process.env.OIDC_ADMIN_GROUPS;
+  delete process.env.OIDC_ALLOWED_GROUPS;
   delete process.env.OIDC_LOGOUT_URL;
   delete process.env.OIDC_ONLY;
   delete process.env.OIDC_TOKEN_ENDPOINT_AUTH_METHOD;
@@ -612,6 +613,26 @@ test("OIDC groups claim ignores UserInfo-only admin groups", async () => {
     assert.equal(callback.user.username, "userinfo-user");
     assert.ok(callback.user);
     assert.equal(callback.user.role, "user");
+  } finally {
+    await pending.close();
+  }
+});
+
+test("OIDC callback rejects a user outside the allowed groups without creating an account", async () => {
+  process.env.OIDC_GROUPS_CLAIM = "groups";
+  process.env.OIDC_ALLOWED_GROUPS = "media";
+  const pending = await createPendingOidcLogin({
+    idTokenClaims: { preferred_username: "outsider", groups: ["other"] },
+    userInfo: { sub: "oidc-subject", groups: ["media"] },
+  });
+
+  try {
+    await assert.rejects(
+      () =>
+        handleOidcCallback({ state: pending.state, code: "authorization-code" }, pending.cookie),
+      { status: 403 },
+    );
+    assert.equal(userOps.getUserByUsername("outsider"), null);
   } finally {
     await pending.close();
   }
