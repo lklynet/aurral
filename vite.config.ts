@@ -121,6 +121,28 @@ export default defineConfig({
         rules: { "import/extensions": ["error", "always", { ignorePackages: true }] },
       },
       {
+        files: ["backend/**", "lib/**"],
+        rules: {
+          "no-restricted-imports": [
+            "error",
+            {
+              paths: [
+                {
+                  name: "music-metadata",
+                  allowTypeImports: true,
+                  message:
+                    "Import music-metadata through backend/services/musicMetadata.ts so tag parsing and sanitization stay in one boundary.",
+                },
+              ],
+            },
+          ],
+        },
+      },
+      {
+        files: ["backend/services/musicMetadata.ts"],
+        rules: { "no-restricted-imports": "off" },
+      },
+      {
         files: [".tests/**"],
         rules: { "aurral/no-chained-type-assertion": "off" },
       },

@@ -720,3 +720,128 @@ test("library search and track pages return a compilation track's own artist, MB
   assert.deepEqual(pageTrack.artistMbids, [cartiMbid]);
   assert.equal(pageTrack.libraryArtistId, carti.id);
 });
+
+test("unified and scoped search report inLibrary and album status from the Library (#2467)", async () => {
+  const artistMbid = "8f6bd1e4-fbe1-4f50-aa9b-94c450ec0f11";
+  const ownedAlbumMbid = "48140466-cff6-3222-bd55-63c27e43190d";
+  const partialAlbumMbid = "9a222222-2222-4222-8222-222222222222";
+  const missingAlbumMbid = "9a333333-3333-4333-8333-333333333333";
+
+  const artist = libraryStore.upsertLibraryArtist({
+    identityKey: `mbid:${artistMbid}`,
+    mbid: artistMbid,
+    name: "Portishead",
+  });
+  const ownedAlbum = libraryStore.upsertLibraryAlbum({
+    identityKey: `rg:${ownedAlbumMbid}`,
+    artistId: artist.id,
+    releaseGroupMbid: ownedAlbumMbid,
+    title: "Dummy",
+  });
+  const ownedTrack = libraryStore.upsertLibraryTrack({
+    identityKey: "portishead:mysterons",
+    artistName: "Portishead",
+    title: "Mysterons",
+  });
+  libraryStore.linkLibraryAlbumTrack({ albumId: ownedAlbum.id, trackId: ownedTrack.id });
+  libraryStore.upsertLibraryMediaFile({
+    trackId: ownedTrack.id,
+    albumId: ownedAlbum.id,
+    source: "aurral",
+    path: "/library/Portishead/Dummy/01 - Mysterons.flac",
+    format: "flac",
+    available: true,
+  });
+
+  const partialAlbum = libraryStore.upsertLibraryAlbum({
+    identityKey: `rg:${partialAlbumMbid}`,
+    artistId: artist.id,
+    releaseGroupMbid: partialAlbumMbid,
+    title: "Third",
+  });
+  const presentTrack = libraryStore.upsertLibraryTrack({
+    identityKey: "portishead:silence",
+    artistName: "Portishead",
+    title: "Silence",
+  });
+  const missingTrack = libraryStore.upsertLibraryTrack({
+    identityKey: "portishead:hunter",
+    artistName: "Portishead",
+    title: "Hunter",
+  });
+  libraryStore.linkLibraryAlbumTrack({ albumId: partialAlbum.id, trackId: presentTrack.id });
+  libraryStore.linkLibraryAlbumTrack({ albumId: partialAlbum.id, trackId: missingTrack.id });
+  libraryStore.upsertLibraryMediaFile({
+    trackId: presentTrack.id,
+    albumId: partialAlbum.id,
+    source: "aurral",
+    path: "/library/Portishead/Third/01 - Silence.flac",
+    format: "flac",
+    available: true,
+  });
+
+  serveCatalogSearch({
+    artists: [{ id: artistMbid, name: "Portishead", listeners: 50000 }],
+    albums: [
+      {
+        id: ownedAlbumMbid,
+        title: "Dummy",
+        type: "Album",
+        artistName: "Portishead",
+        listeners: 40000,
+      },
+      {
+        id: partialAlbumMbid,
+        title: "Third",
+        type: "Album",
+        artistName: "Portishead",
+        listeners: 30000,
+      },
+      {
+        id: missingAlbumMbid,
+        title: "Roseland",
+        type: "Album",
+        artistName: "Portishead",
+        listeners: 20000,
+      },
+    ],
+  });
+
+  const unifiedRes = await fetch(`${app.url}/api/search/unified?q=Portishead+Dummy`);
+  assert.equal(unifiedRes.status, 200);
+  const unifiedBody = (await unifiedRes.json()) as {
+    albums: { id: string; inLibrary: boolean }[];
+  };
+  assert.deepEqual(
+    unifiedBody.albums.map((album) => [album.id, album.inLibrary]),
+    [
+      [ownedAlbumMbid, true],
+      [partialAlbumMbid, true],
+      [missingAlbumMbid, false],
+    ],
+  );
+
+  const albumRes = await fetch(`${app.url}/api/search?q=Portishead&scope=album`);
+  assert.equal(albumRes.status, 200);
+  const albumBody = (await albumRes.json()) as {
+    items: { id: string; inLibrary: boolean; status: string }[];
+  };
+  assert.deepEqual(
+    albumBody.items.map((album) => [album.id, album.inLibrary, album.status]),
+    [
+      [ownedAlbumMbid, true, "available"],
+      [partialAlbumMbid, true, "partial"],
+      [missingAlbumMbid, false, "missing"],
+    ],
+  );
+
+  const artistRes = await fetch(`${app.url}/api/search?q=Portishead&scope=artist`);
+  assert.equal(artistRes.status, 200);
+  const artistBody = (await artistRes.json()) as {
+    items: { id: string; inLibrary: boolean }[];
+  };
+  assert.deepEqual(
+    artistBody.items.map((entry) => [entry.id, entry.inLibrary]),
+    [[artistMbid, true]],
+  );
+});
