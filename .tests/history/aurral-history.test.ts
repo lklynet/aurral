@@ -862,3 +862,63 @@ test("activity tells each viewer which downloads they can control and review", a
     [removed]: neither,
   });
 });
+
+test("completed library downloads without an album MBID link to their indexed Library album", async () => {
+  const artist = upsertLibraryArtist({
+    identityKey: "name:local-artist",
+    name: "Local Artist",
+  });
+  const album = upsertLibraryAlbum({
+    identityKey: `artist:${artist.id}:local-album`,
+    artistId: artist.id,
+    title: "Local Album",
+  });
+  const track = upsertLibraryTrack({
+    identityKey: `artist:${artist.id}:local-song`,
+    artistName: "Local Artist",
+    title: "Local Song",
+  });
+  linkLibraryAlbumTrack({ albumId: album.id, trackId: track.id });
+  const filePath = "/tmp/local-artist/local-album/01-local-song.flac";
+  const now = Date.now();
+  db.prepare(
+    `INSERT INTO library_media_files (track_id, album_id, path, source, available, created_at, updated_at)
+     VALUES (?, ?, ?, 'aurral', 1, ?, ?)`,
+  ).run(track.id, album.id, filePath, now, now);
+
+  const jobId = downloadTracker.addJob(
+    { artistName: "Local Artist", trackName: "Local Song" },
+    "library",
+  );
+  assert.ok(jobId != null);
+  downloadTracker.setDone(jobId, filePath, "Local Album");
+  const job = requireFixture(downloadTracker.getJob(jobId));
+  const completed = recordTrackJobCompleted(job);
+  assert.equal(completed?.href, `/album/${album.id}`);
+
+  const entries = await getAurralHistoryRequests();
+  assert.equal(entries.find((item) => item.jobId === jobId)?.href, `/album/${album.id}`);
+
+  db.prepare("UPDATE aurral_history SET href = NULL WHERE id = ?").run(
+    requireFixture(completed).id,
+  );
+  const backfilled = await getAurralHistoryRequests();
+  assert.equal(backfilled.find((item) => item.jobId === jobId)?.href, `/album/${album.id}`);
+
+  upsertAurralHistory({
+    referenceId: jobId,
+    kind: "track_download",
+    title: "Downloaded Local Song",
+    status: "completed",
+    href: `/album/${album.id}`,
+    metadata: { jobId, trackName: "Local Song", artistName: "Local Artist", playlistId: "library" },
+  });
+  const updated = upsertAurralHistory({
+    referenceId: jobId,
+    kind: "track_download",
+    title: "Downloaded Local Song again",
+    status: "completed",
+    metadata: { jobId, trackName: "Local Song", artistName: "Local Artist", playlistId: "library" },
+  });
+  assert.equal(updated?.href, `/album/${album.id}`);
+});

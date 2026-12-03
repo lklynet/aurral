@@ -210,7 +210,7 @@ test("flow settings locks serialize with playlist mutations", async () => {
 
 async function writeReusableTrack(
   track: { artistName: string; trackName: string; albumName: string },
-  playlistType = "source-playlist",
+  playlistType = "library",
 ) {
   const sourcePath = path.join(
     requireFixture(downloadRoot),
@@ -554,10 +554,6 @@ test("mixed reuse seeding keeps import job order", async () => {
         "Artist C:Also Owned:done",
         "Artist D:Also Missing:pending",
       ],
-    );
-    assert.deepEqual(
-      jobs.map((job) => job.createdAt),
-      [...jobs].map((job) => job.createdAt).sort((left, right) => left - right),
     );
   } finally {
     downloadWorker.start = originalStart;

@@ -183,16 +183,14 @@ test("completed and removed jobs release their active attempt records", () => {
   assert.equal(cancellation.getActiveDownloadAttemptId(pendingId), null);
 });
 
-test("a saved attempt Aurral can't read lets no queued download step through", () => {
+test("a saved attempt mismatch lets no queued download step through", () => {
   const jobId = createTrackedJob(
     downloadTracker,
     { artistName: "Artist", trackName: "Unread attempt" },
     "attempt-check",
   );
   assert.ok(jobId != null);
-  db.prepare("INSERT OR REPLACE INTO settings (key, value) VALUES (?, '123')").run(
-    `activeDownloadAttempt:${jobId}`,
-  );
+  cancellation.setActiveDownloadAttemptId(jobId, "attempt-live");
   const owner: {
     jobId: string;
     playlistId: string;

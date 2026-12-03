@@ -130,6 +130,15 @@ const nameUsenetDownloadsBySource: Migration = (db) => {
       AND coalesce(download_client_id, '') <> ''
       AND instr(download_client_id, ':') = 0;
   `);
+  if (
+    !db
+      .prepare(
+        "SELECT 1 FROM pragma_table_info('download_jobs') WHERE name = 'denied_remote_sources'",
+      )
+      .get()
+  ) {
+    return;
+  }
   const rows = db
     .prepare<[], { id: string; denied: string }>(
       `SELECT id, denied_remote_sources AS denied FROM download_jobs
@@ -1214,6 +1223,129 @@ const storePlaylistsInTables: Migration = (db) => {
   db.exec("DELETE FROM settings WHERE key IN ('flows', 'staticPlaylists')");
 };
 
+const simplifyDownloadJobState: Migration = (db) => {
+  const hasColumn = db.prepare<[string], { 1: number }>(
+    "SELECT 1 FROM pragma_table_info('download_jobs') WHERE name = ?",
+  );
+  if (!hasColumn.get("active_attempt_id")) {
+    db.exec("ALTER TABLE download_jobs ADD COLUMN active_attempt_id TEXT");
+  }
+  if (!hasColumn.get("cancelled_at")) {
+    db.exec("ALTER TABLE download_jobs ADD COLUMN cancelled_at INTEGER");
+  }
+
+  db.exec(`
+    DROP TRIGGER IF EXISTS download_attempt_delete;
+    DROP TRIGGER IF EXISTS download_attempt_complete;
+
+    CREATE TABLE IF NOT EXISTS rejected_download_sources (
+      target_key TEXT NOT NULL,
+      source TEXT NOT NULL,
+      candidate_key TEXT NOT NULL,
+      created_at INTEGER NOT NULL,
+      PRIMARY KEY (target_key, source, candidate_key)
+    );
+  `);
+
+  const attemptRows = db
+    .prepare<[], Pick<SettingsRow, "key" | "value">>(
+      "SELECT key, value FROM settings WHERE key LIKE 'activeDownloadAttempt:%'",
+    )
+    .all();
+  const setAttempt = db.prepare<[string | null, string]>(
+    "UPDATE download_jobs SET active_attempt_id = ? WHERE id = ?",
+  );
+  for (const row of attemptRows) {
+    const jobId = String(row.key || "").slice("activeDownloadAttempt:".length);
+    if (!jobId) continue;
+    let parsed: unknown = null;
+    try {
+      parsed = JSON.parse(row.value);
+    } catch {
+      parsed = null;
+    }
+    if (typeof parsed === "string" && parsed.trim()) {
+      setAttempt.run(parsed.trim(), jobId);
+    }
+  }
+  db.exec("DELETE FROM settings WHERE key LIKE 'activeDownloadAttempt:%'");
+
+  if (
+    db
+      .prepare(
+        "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'download_job_cancellations'",
+      )
+      .get()
+  ) {
+    db.exec(`
+      UPDATE download_jobs
+      SET cancelled_at = (
+        SELECT cancelled_at FROM download_job_cancellations
+        WHERE download_job_cancellations.job_id = download_jobs.id
+      )
+      WHERE id IN (SELECT job_id FROM download_job_cancellations);
+      DROP TABLE download_job_cancellations;
+    `);
+  }
+
+  if (hasColumn.get("denied_remote_sources")) {
+    const deniedRows = db
+      .prepare<
+        [],
+        {
+          artist_name: string;
+          track_name: string;
+          track_mbid: string | null;
+          album_mbid: string | null;
+          denied_remote_sources: string;
+        }
+      >(
+        `SELECT artist_name, track_name, track_mbid, album_mbid, denied_remote_sources
+         FROM download_jobs
+         WHERE denied_remote_sources IS NOT NULL AND denied_remote_sources != '' AND denied_remote_sources != '[]'`,
+      )
+      .all();
+    const insertRejected = db.prepare<[string, string, string, number]>(
+      `INSERT OR IGNORE INTO rejected_download_sources (target_key, source, candidate_key, created_at)
+       VALUES (?, ?, ?, ?)`,
+    );
+    const now = Date.now();
+    for (const row of deniedRows) {
+      let entries: unknown;
+      try {
+        entries = JSON.parse(row.denied_remote_sources);
+      } catch {
+        continue;
+      }
+      if (!Array.isArray(entries)) continue;
+      const trackMbid = String(row.track_mbid || "")
+        .trim()
+        .toLowerCase();
+      const albumMbid = String(row.album_mbid || "")
+        .trim()
+        .toLowerCase();
+      const trackKey = trackMbid
+        ? `recording:${trackMbid}`
+        : `track:${String(row.artist_name || "")
+            .trim()
+            .toLowerCase()}\0${String(row.track_name || "")
+            .trim()
+            .toLowerCase()}`;
+      for (const entry of entries) {
+        if (!Array.isArray(entry) || entry.length < 2) continue;
+        const source = String(entry[0] || "")
+          .trim()
+          .toLowerCase();
+        const key = String(entry[1] || "").trim();
+        if (!source || !key) continue;
+        const targetKey = key.startsWith("album:") && albumMbid ? `album:${albumMbid}` : trackKey;
+        insertRejected.run(targetKey, source, key, now);
+      }
+    }
+    db.exec("ALTER TABLE download_jobs DROP COLUMN denied_remote_sources");
+  }
+};
+
 export const migrations: Migration[] = [
   createAurral3Schema,
   indexFinishedDownloadNames,
@@ -1268,6 +1400,7 @@ export const migrations: Migration[] = [
   indexLibraryJobNames,
   indexFriendLibraryMedia,
   storePlaylistsInTables,
+  simplifyDownloadJobState,
 ];
 
 export function migrate(db: Database.Database, steps: readonly Migration[] = migrations) {

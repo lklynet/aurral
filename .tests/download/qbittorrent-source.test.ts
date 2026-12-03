@@ -633,6 +633,7 @@ test("a finished torrent Aurral can't take files from fails with the cause and i
     },
   ];
   for (const { prepare, error } of cases) {
+    db.exec("DELETE FROM rejected_download_sources");
     await rm(folder, { recursive: true, force: true });
     await mkdir(folder);
     fake.torrents = [];

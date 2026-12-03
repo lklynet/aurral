@@ -332,32 +332,37 @@ test("upgrading names a Usenet job's download by its client and its turned-down 
 
   assert.deepEqual(
     db
-      .prepare(
-        "SELECT id, download_client, download_client_id, denied_remote_sources FROM download_jobs ORDER BY id",
-      )
+      .prepare("SELECT id, download_client, download_client_id FROM download_jobs ORDER BY id")
       .all(),
     [
       {
         id: "nzbget",
         download_client: "usenet",
         download_client_id: "nzbget:42",
-        denied_remote_sources: JSON.stringify([["usenet", "album:guid-a"]]),
       },
       {
         id: "qbittorrent",
         download_client: "qbittorrent",
         download_client_id: "aurral-tag",
-        denied_remote_sources: null,
       },
       {
         id: "tidarr",
         download_client: "tidarr",
         download_client_id: "tidarr:SABnzbd_nzo_1",
-        denied_remote_sources: JSON.stringify([
-          ["tidarr", "album:tidarr:123"],
-          ["slskd", "user\0file"],
-        ]),
       },
+    ],
+  );
+  assert.deepEqual(
+    db
+      .prepare(
+        "SELECT source, candidate_key FROM rejected_download_sources ORDER BY source, candidate_key",
+      )
+      .raw()
+      .all(),
+    [
+      ["slskd", "user\0file"],
+      ["tidarr", "album:tidarr:123"],
+      ["usenet", "album:guid-a"],
     ],
   );
 });
@@ -1083,5 +1088,72 @@ test("upgrading moves flows and static playlists out of settings and links libra
   assert.deepEqual(
     db.prepare("SELECT membership_id, library_track_id FROM playlist_tracks").raw().all(),
     [["m-1", null]],
+  );
+});
+
+test("upgrading moves download attempts, cancellations, and rejected sources out of legacy storage", () => {
+  const db = new Database(":memory:");
+  db.exec("CREATE TABLE settings (key TEXT PRIMARY KEY, value TEXT NOT NULL)");
+  migrate(
+    db,
+    migrations.slice(
+      0,
+      migrations.findIndex((step) => step.name === "simplifyDownloadJobState"),
+    ),
+  );
+  db.exec(`
+    INSERT INTO download_jobs (
+      id, artist_name, track_name, track_mbid, album_mbid, owner_id, status,
+      denied_remote_sources, created_at
+    ) VALUES (
+      'job-1', 'Burial', 'Archangel', 'rec-1', 'alb-1', 'library', 'downloading',
+      '[["slskd","peer\\u0000bad.flac"],["usenet","album:guid-1"]]', 1
+    );
+    INSERT INTO settings (key, value) VALUES ('activeDownloadAttempt:job-1', '"attempt-42"');
+    INSERT INTO download_job_cancellations (job_id, cancelled_at) VALUES ('job-1', 999);
+  `);
+
+  migrate(db);
+
+  assert.equal(
+    db
+      .prepare("SELECT count(*) FROM settings WHERE key LIKE 'activeDownloadAttempt:%'")
+      .pluck()
+      .get(),
+    0,
+  );
+  assert.equal(
+    db
+      .prepare(
+        "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'download_job_cancellations'",
+      )
+      .get(),
+    undefined,
+  );
+  assert.equal(
+    db
+      .prepare(
+        "SELECT 1 FROM pragma_table_info('download_jobs') WHERE name = 'denied_remote_sources'",
+      )
+      .get(),
+    undefined,
+  );
+  assert.deepEqual(
+    db
+      .prepare("SELECT active_attempt_id, cancelled_at FROM download_jobs WHERE id = 'job-1'")
+      .get(),
+    { active_attempt_id: "attempt-42", cancelled_at: 999 },
+  );
+  assert.deepEqual(
+    db
+      .prepare(
+        "SELECT target_key, source, candidate_key FROM rejected_download_sources ORDER BY source",
+      )
+      .raw()
+      .all(),
+    [
+      ["recording:rec-1", "slskd", "peer\0bad.flac"],
+      ["album:alb-1", "usenet", "album:guid-1"],
+    ],
   );
 });

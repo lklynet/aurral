@@ -51,9 +51,11 @@ export function captureStaticPlaylistSelection(
   playlist: StaticPlaylist,
   jobId: string,
 ): StaticPlaylistSelection | null {
-  const job = downloadTracker.getJob(jobId);
-  const track = playlist.tracks.find((entry) => entry.canonicalJobId === jobId);
-  if (!job || !track) return null;
+  const track = playlist.tracks.find(
+    (entry) => (entry.canonicalJobId || entry.membershipId) === jobId,
+  );
+  if (!track) return null;
+  if (track.canonicalJobId && !downloadTracker.getJob(track.canonicalJobId)) return null;
   return {
     jobId,
     membershipId: track?.membershipId || null,
@@ -66,10 +68,11 @@ export function isStaticPlaylistSelectionCurrent(
   job: DownloadJob | null | undefined,
 ) {
   return Boolean(
-    job &&
     playlist.tracks.some(
       (track) =>
-        track.canonicalJobId === job.id &&
+        (track.canonicalJobId
+          ? job && track.canonicalJobId === job.id
+          : track.membershipId === selection.jobId) &&
         (!selection.membershipId || track.membershipId === selection.membershipId),
     ),
   );

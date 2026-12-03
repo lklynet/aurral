@@ -1,5 +1,6 @@
 import { asAppError } from "../../lib/errors.ts";
 import crypto from "crypto";
+import { db } from "../config/db-sqlite.ts";
 import { dbOps } from "../db/helpers/index.ts";
 import { resolveBlockedJobReleaseTitle, resolveBlockedJobSourceFilename } from "./downloadUtils.ts";
 import { flowPlaylistConfig } from "./playlists/flowPlaylistConfig.ts";
@@ -28,8 +29,12 @@ export type HistoryJob = Pick<DownloadJob, "id"> &
   JobFields<
     | "trackName"
     | "artistName"
+    | "artistMbid"
     | "albumName"
     | "albumMbid"
+    | "finalPath"
+    | "startedByPlaylist"
+    | "cause"
     | "playlistId"
     | "playlistType"
     | "requestGroupId"
@@ -62,12 +67,74 @@ export const buildPlaylistHref = (playlistId: string | null | undefined) => {
   return `/playlists?selected=${encodeURIComponent(id)}`;
 };
 
+const libraryAlbumByPathStmt = db.prepare<
+  [string],
+  { id: number; release_group_mbid: string | null; mbid: string | null }
+>(`
+  SELECT album.id, album.release_group_mbid, album.mbid
+  FROM library_media_files AS media
+  JOIN library_albums AS album ON album.id = media.album_id
+  WHERE media.path = ? AND media.available = 1
+  ORDER BY (media.source != 'flow') DESC, media.id
+  LIMIT 1
+`);
+
+export const getLibraryAlbumHrefsByPath = (paths: string[]) => {
+  const unique = [...new Set(paths.map((p) => p.trim()).filter(Boolean))];
+  const hrefs = new Map<string, string>();
+  if (unique.length === 0) return hrefs;
+  const placeholders = unique.map(() => "?").join(", ");
+  const rows = db
+    .prepare<
+      string[],
+      { path: string; id: number; release_group_mbid: string | null; mbid: string | null }
+    >(
+      `
+        SELECT media.path, album.id, album.release_group_mbid, album.mbid
+        FROM library_media_files AS media
+        JOIN library_albums AS album ON album.id = media.album_id
+        WHERE media.path IN (${placeholders}) AND media.available = 1
+        ORDER BY (media.source != 'flow') DESC, media.id
+      `,
+    )
+    .all(...unique);
+  for (const row of rows) {
+    if (hrefs.has(row.path)) continue;
+    const ref = row.release_group_mbid || row.mbid || String(row.id);
+    hrefs.set(row.path, albumPath(ref));
+  }
+  return hrefs;
+};
+
 export const buildTrackJobHref = (
-  job: Pick<HistoryJob, "playlistId" | "playlistType" | "albumMbid"> | null | undefined,
+  job:
+    | Pick<
+        HistoryJob,
+        | "playlistId"
+        | "playlistType"
+        | "albumMbid"
+        | "artistMbid"
+        | "finalPath"
+        | "startedByPlaylist"
+        | "cause"
+      >
+    | null
+    | undefined,
 ) => {
   const playlistId = job?.playlistId || job?.playlistType;
   if (playlistId !== "library") return buildPlaylistHref(playlistId);
-  return job?.albumMbid ? albumPath(job.albumMbid) : null;
+  if (job?.albumMbid) return albumPath(job.albumMbid);
+  if (job?.finalPath) {
+    const album = libraryAlbumByPathStmt.get(job.finalPath);
+    if (album) {
+      const ref = album.release_group_mbid || album.mbid || String(album.id);
+      return albumPath(ref);
+    }
+  }
+  const artistHref = buildArtistHref(job?.artistMbid);
+  if (artistHref) return artistHref;
+  const sourcePlaylistId = job?.startedByPlaylist || job?.cause?.playlistId;
+  return sourcePlaylistId ? buildPlaylistHref(sourcePlaylistId) : null;
 };
 
 const buildArtistHref = (artistMbid: string | null | undefined) => {
@@ -204,7 +271,7 @@ export const upsertAurralHistory = (entry: HistoryEntryInput = {}) => {
     subtitle: entry.subtitle ? String(entry.subtitle).trim() : null,
     status: String(entry.status || "completed").trim(),
     statusLabel: entry.statusLabel ? String(entry.statusLabel).trim() : null,
-    href: entry.href ? String(entry.href).trim() : null,
+    href: entry.href ? String(entry.href).trim() : (existing?.href ?? null),
     metadata: existing?.metadata?.albumGrabId
       ? { ...existing.metadata, ...entry.metadata }
       : entry.metadata && typeof entry.metadata === "object"

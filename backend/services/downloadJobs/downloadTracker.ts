@@ -3,7 +3,6 @@ import { asAppError } from "../../../lib/errors.ts";
 import path from "node:path";
 import * as v from "valibot";
 import { db, dbHelpers } from "../../config/db-sqlite.ts";
-import { listOf } from "../../db/helpers/storedSchemas.ts";
 import type { DownloadJobsRevisionRow, DownloadJobsRow } from "../../db/rows.ts";
 import { downloadPipelineQueue } from "../jobs/queues.ts";
 import type { PipelinePayload } from "../downloadPipeline.ts";
@@ -41,6 +40,12 @@ import {
   isDownloadJobCancelled,
   isPipelinePayloadActive,
 } from "./downloadCancellation.ts";
+import {
+  clearRejectedSources,
+  getRejectedSourcesForTarget,
+  recordRejectedSource,
+  type RejectedSourceEntry,
+} from "./rejectedSources.ts";
 import { discardReviewFile, discardHeldFile } from "./reviewFiles.ts";
 
 export const NO_RELEASE_REASON =
@@ -69,7 +74,6 @@ type TrackerStats = Record<JobStatus | "total", number>;
 export type DownloadJobState =
   | { status: "done"; finalPath: string }
   | { status: Exclude<JobStatus, "done">; finalPath: string | null };
-type DeniedRemoteSource = [source: string, key: string];
 type JobRedirect = { fromJobId: string; toJobId: string; dispatched: boolean };
 const STORED_CAUSES = ["request", "monitoring", "missing", "playlist", "share"] as const;
 export type JobCause = { kind: (typeof STORED_CAUSES)[number]; playlistId: string | null };
@@ -143,10 +147,6 @@ type TextMetadataKey =
   | "releaseMbid"
   | "trackMbid"
   | "releaseYear";
-
-const parseDeniedSources = (raw: string | null): DeniedRemoteSource[] =>
-  dbHelpers.readJSON(listOf(v.tuple([v.string(), v.string()])), raw, "denied download sources") ??
-  [];
 
 const JOBS_TABLE = "download_jobs";
 const persistedRevisionStmt = db.prepare<[], Pick<DownloadJobsRevisionRow, "revision">>(
@@ -432,10 +432,6 @@ const selectStatsStmt = db.prepare<[], { owner_type: string; status: string; cou
 const selectPlaylistStatsStmt = db.prepare<[string], { status: string; count: number }>(
   `SELECT status, COUNT(*) AS count FROM ${JOBS_TABLE} WHERE owner_type = ? GROUP BY status`,
 );
-const selectHasActivePlaylistStmt = db.prepare<[string]>(
-  `SELECT 1 FROM ${JOBS_TABLE} WHERE owner_type = ?
-   AND status IN ('pending', 'downloading') LIMIT 1`,
-);
 const selectActiveByPlaylistTypeStmt = db.prepare<[string], DownloadJobsRow>(
   `SELECT * FROM ${JOBS_TABLE}
    WHERE owner_type = ? AND status IN ('pending', 'downloading')
@@ -572,7 +568,6 @@ function rowToJob(row: DownloadJobsRow) {
     slskdBatchId: row.slskd_batch_id || null,
     remoteUsername: row.remote_username || null,
     remoteFilename: row.remote_filename || null,
-    deniedRemoteSources: parseDeniedSources(row.denied_remote_sources),
     qualityTier: row.quality_tier || null,
     qualityFormat: row.quality_format || null,
     qualityBitrateKbps: row.quality_bitrate_kbps ?? null,
@@ -584,7 +579,21 @@ function rowToJob(row: DownloadJobsRow) {
     manualReplacementSearch: row.manual_replacement_search === 1,
     retryCycle: row.status === "pending" && row.retry_cycle === 1,
   };
-  return Object.assign(job, storedJobState(row));
+  const result = Object.assign(job, storedJobState(row)) as typeof job &
+    DownloadJobState & { readonly deniedRemoteSources: RejectedSourceEntry[] };
+  Object.defineProperty(result, "deniedRemoteSources", {
+    enumerable: false,
+    configurable: true,
+    get() {
+      return getRejectedSourcesForTarget({
+        artistName: result.artistName,
+        trackName: result.trackName,
+        trackMbid: result.trackMbid,
+        albumMbid: result.albumMbid,
+      });
+    },
+  });
+  return result;
 }
 
 type RowJob = ReturnType<typeof rowToJob>;
@@ -703,7 +712,8 @@ const updateStmt = db.prepare(`
       cause = ?,
       cause_playlist_id = ?,
       retry_cycle = CASE WHEN ? = 1 THEN retry_cycle ELSE 0 END,
-      queue_rank = CASE WHEN ? = 1 THEN queue_rank ELSE 0 END
+      queue_rank = CASE WHEN ? = 1 THEN queue_rank ELSE 0 END,
+      active_attempt_id = CASE WHEN ? = 1 THEN NULL ELSE active_attempt_id END
   WHERE id = ?
 `);
 
@@ -776,12 +786,6 @@ const DOWNLOAD_METADATA_KEYS = [
   "remoteUsername",
   "remoteFilename",
 ] as const;
-
-const updateDeniedSourcesStmt = db.prepare(`
-  UPDATE ${JOBS_TABLE}
-  SET denied_remote_sources = ?
-  WHERE id = ?
-`);
 
 const sortByCreatedAt = <T extends DownloadJob>(jobs: T[]): T[] =>
   jobs.sort((a, b) => {
@@ -1585,6 +1589,7 @@ export class DownloadTracker {
       job.cause?.playlistId ?? null,
       keepQueueOrder,
       keepQueueOrder,
+      job.status === "done" ? 1 : 0,
       job.id,
     );
     if (ENDED_STATUSES.has(job.status)) this._dropHeldForReview(job);
@@ -1695,9 +1700,7 @@ export class DownloadTracker {
     });
     const job = this.getJob(id!)!;
     job.upgradeForJobId = sourceJob.id;
-    job.deniedRemoteSources = [...(sourceJob.deniedRemoteSources ?? [])];
     this._update(job);
-    updateDeniedSourcesStmt.run(JSON.stringify(job.deniedRemoteSources), id);
     return id;
   }
 
@@ -2116,18 +2119,7 @@ export class DownloadTracker {
   ) {
     const job = this.getJob(id);
     if (!job) return false;
-    const safeSource = String(source || "").trim();
-    const safeKey = String(key || "").trim();
-    if (!safeSource || !safeKey) return false;
-    if (job.upgradeForJobId) this.recordDeniedSource(job.upgradeForJobId, safeSource, safeKey);
-    const sources = Array.isArray(job.deniedRemoteSources) ? [...job.deniedRemoteSources] : [];
-    const duplicate = sources.some(
-      (entry) => Array.isArray(entry) && entry[0] === safeSource && entry[1] === safeKey,
-    );
-    if (duplicate) return false;
-    sources.push([safeSource, safeKey]);
-    updateDeniedSourcesStmt.run(JSON.stringify(sources), id);
-    return true;
+    return recordRejectedSource(job, source, key);
   }
 
   getByPlaylistType(playlistType: string, limit: number | null = null) {
@@ -2214,10 +2206,6 @@ export class DownloadTracker {
         keys.has(albumMbidKey(job.albumMbid)),
       ),
     );
-  }
-
-  hasActiveJobsForPlaylist(playlistType: string) {
-    return Boolean(selectHasActivePlaylistStmt.get(playlistType));
   }
 
   getAll() {
@@ -2427,6 +2415,7 @@ export class DownloadTracker {
     discardReviewFiles(jobs);
     this.slskdDispatched.clear();
     deleteAllStmt.run();
+    clearRejectedSources();
     return jobs.length;
   }
 

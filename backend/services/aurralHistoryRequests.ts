@@ -27,6 +27,7 @@ import {
   buildPlaylistHref,
   buildTrackJobHref,
   downloadClientSuffix,
+  getLibraryAlbumHrefsByPath,
   recordAlbumSearchCompleted,
   recordDiscoveryRefreshFailed,
   recordTrackJobBlocked,
@@ -387,6 +388,7 @@ export interface RequestItem {
 }
 
 type HistoryRequestOptions = {
+  href?: string | null;
   sourceFilename?: string | null;
   trackName?: string | null;
   releaseTitle?: string | null;
@@ -432,12 +434,16 @@ export const toHistoryRequestItem = (
       discNumber: entry.metadata?.discNumber || null,
     }),
     href:
-      kind === "track_download"
-        ? buildTrackJobHref({
-            playlistId: entry.metadata?.playlistId,
-            albumMbid: entry.metadata?.albumMbid,
-          })
-        : entry.href || null,
+      options.href !== undefined
+        ? options.href
+        : kind === "track_download"
+          ? buildTrackJobHref({
+              playlistId: entry.metadata?.playlistId,
+              albumMbid: entry.metadata?.albumMbid,
+            }) ||
+            entry.href ||
+            null
+          : entry.href || null,
     kind,
     playlistId: entry.metadata?.playlistId || null,
     playlistName: entry.metadata?.playlistName || null,
@@ -580,6 +586,15 @@ export const getAurralHistoryRequests = async (user: RequestUser | null = null) 
       entry.metadata?.canonicalAlbumId || !albumMbid ? [] : [albumMbid],
     ),
   );
+  const libraryAlbumHrefsByPath = getLibraryAlbumHrefsByPath(
+    visible.flatMap(({ entry, job, albumMbid }) => {
+      if (entry.kind !== "track_download" || albumMbid || !job?.finalPath) return [];
+      const playlistId = entry.metadata?.playlistId || job.playlistId || job.playlistType;
+      if (playlistId !== "library") return [];
+      if (entry.href?.startsWith("/album/")) return [];
+      return [job.finalPath];
+    }),
+  );
   const describeCause = causeDescriber();
   return visible.map(({ entry, job, jobId, manifest: grab, albumMbid }) => {
     const manifest = grab ?? (job ? queuedAlbums.get(job.id) : undefined);
@@ -594,6 +609,22 @@ export const getAurralHistoryRequests = async (user: RequestUser | null = null) 
     }
     const libraryAlbumId =
       entry.metadata?.canonicalAlbumId || (albumMbid && libraryAlbumIds.get(albumMbid)) || null;
+    const resolvedHref =
+      entry.kind === "track_download"
+        ? buildTrackJobHref({
+            playlistId: entry.metadata?.playlistId || job?.playlistId || job?.playlistType,
+            albumMbid: albumMbid ?? undefined,
+          }) ||
+          (job?.finalPath ? libraryAlbumHrefsByPath.get(job.finalPath) : null) ||
+          entry.href ||
+          buildTrackJobHref({
+            playlistId: entry.metadata?.playlistId || job?.playlistId || job?.playlistType,
+            artistMbid: job?.artistMbid,
+            startedByPlaylist: job?.startedByPlaylist,
+            cause: job?.cause,
+          }) ||
+          null
+        : entry.href || null;
     const blockedJob = entry.status === "blocked" ? job : null;
     const sourceFilename =
       (blockedJob && resolveBlockedJobSourceFilename(blockedJob)) || entry.metadata?.sourceFilename;
@@ -619,6 +650,7 @@ export const getAurralHistoryRequests = async (user: RequestUser | null = null) 
       entry.statusLabel = isReused ? "Reused" : "Downloaded";
     }
     return toHistoryRequestItem(entry, {
+      href: resolvedHref,
       sourceFilename,
       releaseTitle,
       albumName,

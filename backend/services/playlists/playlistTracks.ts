@@ -167,7 +167,8 @@ export const pairJobsWithPlaylistTracks = <T extends PlaylistJob>(
   const unmatchedJobs = new Map(sortJobsByCreatedAt(jobs).map((job) => [job.id, job]));
   const trackList = Array.isArray(tracks) ? tracks : [];
   const pairedJobs = trackList.map((track) => {
-    const job = unmatchedJobs.get(String(track?.canonicalJobId || ""));
+    const key = String(track?.canonicalJobId || track?.membershipId || "");
+    const job = unmatchedJobs.get(key);
     if (!job || recordingsConflict(job, track)) return null;
     unmatchedJobs.delete(job.id);
     return job;

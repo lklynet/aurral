@@ -129,7 +129,10 @@ export function trackAdders(playlist: StaticPlaylist) {
   return new Map(
     playlist.tracks.map((track) => {
       const userId = track.addedByUserId ?? playlist.ownerUserId;
-      return [track.canonicalJobId, userId == null ? null : usernameOf(userId)] as const;
+      return [
+        track.canonicalJobId || track.membershipId,
+        userId == null ? null : usernameOf(userId),
+      ] as const;
     }),
   );
 }

@@ -726,11 +726,12 @@ test("an upgrade skips the files and releases its track or an earlier upgrade re
   ];
   assert.deepEqual(trackedJob(tracker, upgradeId).deniedRemoteSources, denied);
   const stored = db
-    .prepare<[string], { denied_remote_sources: string | null }>(
-      "SELECT denied_remote_sources FROM download_jobs WHERE id = ?",
+    .prepare<[], { source: string; candidate_key: string }>(
+      "SELECT source, candidate_key FROM rejected_download_sources ORDER BY created_at, rowid",
     )
-    .get(upgradeId);
-  assert.deepEqual(JSON.parse(stored?.denied_remote_sources ?? "null"), denied);
+    .all()
+    .map((row) => [row.source, row.candidate_key]);
+  assert.deepEqual(stored, denied);
 
   tracker.recordDeniedSource(upgradeId, "slskd", "other\0Album\\08 - Other Song.flac");
   tracker.removeJob(upgradeId);

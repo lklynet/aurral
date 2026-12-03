@@ -1786,7 +1786,7 @@ export async function starMany(
     playlistSongs.flatMap((song) => (song ? [song.track] : [])),
     { startedByPlaylist: null },
   );
-  if (linked.tracks.some((track) => !track.canonicalJobId)) {
+  if (linked.tracks.some((track) => !track.canonicalJobId && !track.libraryTrackId)) {
     await discardLibraryJobs(linked.createdJobIds);
     return false;
   }

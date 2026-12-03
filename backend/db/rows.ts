@@ -78,11 +78,6 @@ export interface DownloadCancellationsRow {
   changed_at: number;
 }
 
-export interface DownloadJobCancellationsRow {
-  job_id: string | null;
-  cancelled_at: number;
-}
-
 export interface DownloadJobsRow {
   id: string | null;
   artist_name: string;
@@ -121,7 +116,6 @@ export interface DownloadJobsRow {
   slskd_batch_id: string | null;
   remote_username: string | null;
   remote_filename: string | null;
-  denied_remote_sources: string | null;
   external_path: string | null;
   quality_tier: string | null;
   quality_format: string | null;
@@ -144,6 +138,8 @@ export interface DownloadJobsRow {
   cause_playlist_id: string | null;
   queue_rank: number;
   retry_cycle: number;
+  active_attempt_id: string | null;
+  cancelled_at: number | null;
 }
 
 export interface DownloadJobsRevisionRow {
@@ -625,6 +621,13 @@ export interface PluginsRow {
   broken_in_a_row: number;
   update_manifest: string | null;
   updated_at: number;
+}
+
+export interface RejectedDownloadSourcesRow {
+  target_key: string;
+  source: string;
+  candidate_key: string;
+  created_at: number;
 }
 
 export interface ReleaseFeedRow {

@@ -22,7 +22,11 @@ import {
   splitCreditNameForMbidCount,
 } from "../../lib/artistCredit.ts";
 import { compareRecording, parseListingTitle } from "./trackMatching/nativeMatcher.ts";
-import { coreAlbumTitle, isDifferentSeriesInstallment } from "./trackMatching/titleText.ts";
+import {
+  coreAlbumTitle,
+  isDifferentSeriesInstallment,
+  withoutRemasterLabel,
+} from "./trackMatching/titleText.ts";
 
 export type StarredAt = Map<string, string>;
 export type Rating = { userRating?: number; averageRating: number };
@@ -336,6 +340,8 @@ export const trackFromLibrary = (
     releaseYear: year(album?.releaseDate),
     durationMs: firstFile(track, album?.id, album?.managed)?.durationMs,
     trackNumber: track?.albums.find((entry) => entry.albumId === album?.id)?.trackNumber,
+    libraryTrackId: track?.id,
+    libraryAlbumId: album?.id,
   });
 };
 
@@ -647,6 +653,19 @@ const fitsRecording = (requested: Recording, offered: Recording) => {
   return contradictions.length === 0 && evidence.includes("artist");
 };
 
+const escapeLikePrefix = (value: string) => value.replace(/[\\%_]/g, (match) => `\\${match}`);
+
+const variantTitlesByArtistStmt = db.prepare<[string, string, string], { title: string }>(`
+  SELECT DISTINCT track.title
+  FROM library_tracks AS track
+  LEFT JOIN library_album_tracks AS link ON link.track_id = track.id
+  LEFT JOIN library_albums AS album ON album.id = link.album_id
+  LEFT JOIN library_artists AS artist ON artist.id = album.artist_id
+  WHERE track.title LIKE ? ESCAPE '\\'
+    AND (track.artist_name COLLATE NOCASE = ? OR artist.name COLLATE NOCASE = ?)
+  LIMIT 25
+`);
+
 export function findLibraryCopies(track: PlaylistTrackInput & { artistAliases?: string[] | null }) {
   const wanted = normalizePlaylistTrack(track);
   if (!wanted) return [];
@@ -657,8 +676,20 @@ export function findLibraryCopies(track: PlaylistTrackInput & { artistAliases?: 
       : wanted.artistName;
   const wantedForMatch =
     wantedArtistName === wanted.artistName ? wanted : { ...wanted, artistName: wantedArtistName };
+  const strippedTitle = withoutRemasterLabel(wanted.trackName)?.trim() ?? "";
+  const titleCandidates = new Set<string>([wanted.trackName]);
+  if (strippedTitle) titleCandidates.add(strippedTitle);
+  if (strippedTitle && wantedArtistName) {
+    for (const row of variantTitlesByArtistStmt.all(
+      `${escapeLikePrefix(strippedTitle)}%`,
+      wantedArtistName,
+      wantedArtistName,
+    )) {
+      titleCandidates.add(row.title);
+    }
+  }
   // Together the two conditions scan every album track. Apart, each uses its index.
-  const libraries = [{ mbids: [wanted.trackMbid] }, { titles: [wanted.trackName] }].map((keys) =>
+  const libraries = [{ mbids: [wanted.trackMbid] }, { titles: [...titleCandidates] }].map((keys) =>
     getLibraryForTrackMatches({ source: "all", availableOnly: true, ...keys }),
   );
   const byId = <T extends { id: number }>(entities: T[]) =>
@@ -706,10 +737,18 @@ export function findLibraryCopies(track: PlaylistTrackInput & { artistAliases?: 
           fileNameTitle: parseListingTitle(file.path, { album: album.title }).title,
           path: file.path,
         };
+        const wantedMembership = strippedTitle
+          ? { ...wantedForMatch, trackName: strippedTitle }
+          : wantedForMatch;
+        const copyTrackName = withoutRemasterLabel(copy.trackName)?.trim() || copy.trackName;
         const matches =
           sameRecording ||
           (names.some((artistName) =>
-            tracksShareMembership(wantedForMatch, { ...copy, artistName }),
+            tracksShareMembership(wantedMembership, {
+              ...copy,
+              artistName,
+              trackName: copyTrackName,
+            }),
           ) &&
             fitsRecording(wantedForMatch, offered) &&
             fitsRecording(offered, wantedForMatch));
@@ -719,7 +758,7 @@ export function findLibraryCopies(track: PlaylistTrackInput & { artistAliases?: 
             ? Math.abs(wanted.durationMs - copy.durationMs)
             : Infinity;
         const albumRank = albumMatchRank(album, wanted);
-        return [{ file, album, place, sameRecording, albumRank, lengthGap }];
+        return [{ trackId: entry.id, file, album, place, sameRecording, albumRank, lengthGap }];
       }),
     )
     .sort(
