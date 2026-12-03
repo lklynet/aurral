@@ -967,7 +967,13 @@ test("upgrading keeps old downloads findable by their playlist and their file", 
 test("upgrading adds artist_mbid and artist_mbids_json to library_tracks and backfills them from stored tags", () => {
   const db = new Database(":memory:");
   db.exec("CREATE TABLE settings (key TEXT PRIMARY KEY, value TEXT NOT NULL)");
-  migrate(db, migrations.slice(0, -1));
+  migrate(
+    db,
+    migrations.slice(
+      0,
+      migrations.findIndex((step) => step.name === "addTrackArtistMbids"),
+    ),
+  );
   db.exec(`
     ALTER TABLE library_tracks DROP COLUMN artist_mbid;
     ALTER TABLE library_tracks DROP COLUMN artist_mbids_json;

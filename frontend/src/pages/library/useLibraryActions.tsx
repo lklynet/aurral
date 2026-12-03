@@ -1,4 +1,4 @@
-import { useCallback, useMemo, useRef, useState } from "react";
+import { lazy, Suspense, useCallback, useMemo, useRef, useState } from "react";
 import { parseResponse } from "hono/client";
 import {
   Download,
@@ -26,7 +26,6 @@ import { DotLoader } from "../../components/DotLoader";
 import { FriendSourceDot } from "../../components/FriendSourceDot";
 import TooltipButton from "../../components/TooltipButton";
 import type { TrackListRow } from "../../components/TrackList";
-import ArtworkEditorModal from "../../components/ArtworkEditorModal.tsx";
 import { useAuth } from "../../contexts/AuthContext";
 import { useAudioQueue } from "../../contexts/audioQueueContext";
 import type { LibraryQueueSpec } from "../../utils/audioQueue";
@@ -84,20 +83,45 @@ import {
   type libraryViewQueryOptions,
   type LibraryViewLibrary,
 } from "../../utils/libraryViewQuery.ts";
-import {
-  TrackPlaylistRemoveSubmenu,
-  TrackPlaylistSubmenu,
-  type PlaylistSelection as PlaylistTarget,
-} from "../../components/TrackPlaylistMenu";
-import { DeleteAlbumModal } from "../ArtistDetails/components/DeleteAlbumModal";
-import { DeleteArtistModal } from "../ArtistDetails/components/DeleteArtistModal";
-import { DeleteTrackModal } from "../ArtistDetails/components/DeleteTrackModal";
-import LibraryInfoModal from "../LibraryInfoModal";
-import { AlbumMatchModal, TrackMatchModal } from "./MatchModal";
-import ManualMissingSearchModal, {
-  type ManualSearchJob,
-} from "../activity/ManualMissingSearchModal.tsx";
+import type { PlaylistSelection as PlaylistTarget } from "../../components/TrackPlaylistMenu";
+import type { ManualSearchJob } from "../activity/ManualMissingSearchModal.tsx";
 import { queryClient, queryKeys } from "../../queryClient.ts";
+
+const TrackPlaylistSubmenu = lazy(() =>
+  import("../../components/TrackPlaylistMenu").then((module) => ({
+    default: module.TrackPlaylistSubmenu,
+  })),
+);
+const TrackPlaylistRemoveSubmenu = lazy(() =>
+  import("../../components/TrackPlaylistMenu").then((module) => ({
+    default: module.TrackPlaylistRemoveSubmenu,
+  })),
+);
+
+const ArtworkEditorModal = lazy(() => import("../../components/ArtworkEditorModal.tsx"));
+const DeleteAlbumModal = lazy(() =>
+  import("../ArtistDetails/components/DeleteAlbumModal").then((module) => ({
+    default: module.DeleteAlbumModal,
+  })),
+);
+const DeleteArtistModal = lazy(() =>
+  import("../ArtistDetails/components/DeleteArtistModal").then((module) => ({
+    default: module.DeleteArtistModal,
+  })),
+);
+const DeleteTrackModal = lazy(() =>
+  import("../ArtistDetails/components/DeleteTrackModal").then((module) => ({
+    default: module.DeleteTrackModal,
+  })),
+);
+const LibraryInfoModal = lazy(() => import("../LibraryInfoModal"));
+const AlbumMatchModal = lazy(() =>
+  import("./MatchModal").then((module) => ({ default: module.AlbumMatchModal })),
+);
+const TrackMatchModal = lazy(() =>
+  import("./MatchModal").then((module) => ({ default: module.TrackMatchModal })),
+);
+const ManualMissingSearchModal = lazy(() => import("../activity/ManualMissingSearchModal.tsx"));
 import { usePluginActions } from "../../hooks/usePluginActions.ts";
 import { showFavoriteRemoved } from "../../utils/favoriteUndo.ts";
 import { libraryAlbumPath as albumLink } from "../../../../lib/albumPath.ts";
@@ -1369,25 +1393,27 @@ export function useLibraryActions({
     renderAdditionalItems: ({ closeMenu }: { closeMenu: () => void }) => (
       <>
         <div className="native-library-item-menu__separator" />
-        <TrackPlaylistSubmenu
-          label="Add to playlist"
-          playlists={staticPlaylists}
-          loading={playlistsLoading}
-          saving={playlistSavingKey === key}
-          error={playlistsError}
-          defaultNewPlaylistName={reserveUniquePlaylistName(staticPlaylists, defaultName)}
-          onSelect={(target: PlaylistTarget) =>
-            withCollection(load, ({ tracks, lookup }) =>
-              saveLibraryTracksToPlaylist(
-                tracks.filter((track) => firstAvailableFile(track)),
-                target,
-                { key, label, defaultName, lookup },
-              ),
-            )
-          }
-          onClose={closeMenu}
-          toggleOnClick
-        />
+        <Suspense fallback={null}>
+          <TrackPlaylistSubmenu
+            label="Add to playlist"
+            playlists={staticPlaylists}
+            loading={playlistsLoading}
+            saving={playlistSavingKey === key}
+            error={playlistsError}
+            defaultNewPlaylistName={reserveUniquePlaylistName(staticPlaylists, defaultName)}
+            onSelect={(target: PlaylistTarget) =>
+              withCollection(load, ({ tracks, lookup }) =>
+                saveLibraryTracksToPlaylist(
+                  tracks.filter((track) => firstAvailableFile(track)),
+                  target,
+                  { key, label, defaultName, lookup },
+                ),
+              )
+            }
+            onClose={closeMenu}
+            toggleOnClick
+          />
+        </Suspense>
       </>
     ),
   });
@@ -1683,29 +1709,31 @@ export function useLibraryActions({
         renderAdditionalItems: ({ closeMenu }) => (
           <>
             <div className="native-library-item-menu__separator" />
-            <TrackPlaylistSubmenu
-              label="Add to playlist"
-              track={track}
-              playlists={staticPlaylists}
-              loading={playlistsLoading}
-              saving={playlistSavingKey === String(track.id)}
-              error={playlistsError}
-              defaultNewPlaylistName={getDefaultTrackPlaylistName(track)}
-              onSelect={(target: PlaylistTarget) => addLibraryTrackToPlaylist(track, target)}
-              onClose={closeMenu}
-              toggleOnClick
-            />
-            <TrackPlaylistRemoveSubmenu
-              track={track}
-              playlists={staticPlaylists}
-              saving={playlistSavingKey === String(track.id)}
-              error={playlistsError}
-              onSelect={(target: PlaylistRemoveTarget) =>
-                removeLibraryTrackFromPlaylist(track, target)
-              }
-              onClose={closeMenu}
-              toggleOnClick
-            />
+            <Suspense fallback={null}>
+              <TrackPlaylistSubmenu
+                label="Add to playlist"
+                track={track}
+                playlists={staticPlaylists}
+                loading={playlistsLoading}
+                saving={playlistSavingKey === String(track.id)}
+                error={playlistsError}
+                defaultNewPlaylistName={getDefaultTrackPlaylistName(track)}
+                onSelect={(target: PlaylistTarget) => addLibraryTrackToPlaylist(track, target)}
+                onClose={closeMenu}
+                toggleOnClick
+              />
+              <TrackPlaylistRemoveSubmenu
+                track={track}
+                playlists={staticPlaylists}
+                saving={playlistSavingKey === String(track.id)}
+                error={playlistsError}
+                onSelect={(target: PlaylistRemoveTarget) =>
+                  removeLibraryTrackFromPlaylist(track, target)
+                }
+                onClose={closeMenu}
+                toggleOnClick
+              />
+            </Suspense>
           </>
         ),
       },
@@ -1721,110 +1749,147 @@ export function useLibraryActions({
     <>
       {trackMonitoring.dialog}
       {albumMonitoring.dialog}
-      <ManualMissingSearchModal
-        job={manualReplacement}
-        mode="replacement"
-        onClose={() => setManualReplacement(null)}
-        onQueued={(job) => {
-          showSuccess(`Replacing ${job.trackName || "selected track"}`);
-          refreshLibraryActivity();
-        }}
-      />
-      <DeleteArtistModal
-        show={libraryRemoval?.kind === "artist"}
-        artistName={libraryRemoval?.kind === "artist" ? libraryRemoval.entity.name : undefined}
-        sources={libraryRemoval?.kind === "artist" ? libraryRemoval.entity.sources : undefined}
-        deleteFiles={deleteFiles}
-        onDeleteFilesChange={setDeleteFiles}
-        onCancel={() => setLibraryRemoval(null)}
-        onConfirm={handleLibraryRemovalConfirm}
-        deleting={deletingLibraryEntity}
-      />
-      <DeleteAlbumModal
-        show={libraryRemoval?.kind === "album"}
-        title={libraryRemoval?.kind === "album" ? libraryRemoval.entity.title : undefined}
-        deleteFiles={deleteFiles}
-        onDeleteFilesChange={setDeleteFiles}
-        onCancel={() => setLibraryRemoval(null)}
-        onConfirm={handleLibraryRemovalConfirm}
-        removing={deletingLibraryEntity}
-      />
-      <DeleteTrackModal
-        show={libraryRemoval?.kind === "track"}
-        title={libraryRemoval?.kind === "track" ? libraryRemoval.entity.title : undefined}
-        hasFile={Boolean(
-          firstAvailableFile(libraryRemoval?.kind === "track" ? libraryRemoval.entity : null),
-        )}
-        onCancel={() => setLibraryRemoval(null)}
-        onConfirm={handleLibraryRemovalConfirm}
-        deleting={deletingLibraryEntity}
-      />
-      <LibraryInfoModal item={libraryInfo} onClose={() => setLibraryInfo(null)} />
-      <ArtworkEditorModal
-        open={Boolean(artworkEditor)}
-        title={artworkEditor?.title || "Library item"}
-        currentArtwork={artworkEditor?.currentArtwork}
-        hasCustomArtwork={artworkEditor?.hasCustomArtwork}
-        onClose={() => setArtworkEditor(null)}
-        onUpload={(file) =>
-          parseResponse(
-            libraryArtworkClient.artwork[":kind"][":id"].$put(
-              { param: { kind: artworkEditor!.kind, id: encodeURIComponent(artworkEditor!.id) } },
-              {
-                init: { body: file },
-                headers: { "Content-Type": file.type || "application/octet-stream" },
-              },
-            ),
-          )
-        }
-        onSaveUrl={(url) =>
-          parseResponse(
-            libraryArtworkClient.artwork[":kind"][":id"].url.$put({
-              param: { kind: artworkEditor!.kind, id: encodeURIComponent(artworkEditor!.id) },
-              json: { url },
-            }),
-          )
-        }
-        onRemove={() =>
-          parseResponse(
-            libraryArtworkClient.artwork[":kind"][":id"].$delete({
-              param: { kind: artworkEditor!.kind, id: encodeURIComponent(artworkEditor!.id) },
-            }),
-          )
-        }
-        onSaved={handleArtworkSaved}
-      />
+      {manualReplacement ? (
+        <Suspense fallback={null}>
+          <ManualMissingSearchModal
+            job={manualReplacement}
+            mode="replacement"
+            onClose={() => setManualReplacement(null)}
+            onQueued={(job) => {
+              showSuccess(`Replacing ${job.trackName || "selected track"}`);
+              refreshLibraryActivity();
+            }}
+          />
+        </Suspense>
+      ) : null}
+      {libraryRemoval?.kind === "artist" ? (
+        <Suspense fallback={null}>
+          <DeleteArtistModal
+            show
+            artistName={libraryRemoval.entity.name}
+            sources={libraryRemoval.entity.sources}
+            deleteFiles={deleteFiles}
+            onDeleteFilesChange={setDeleteFiles}
+            onCancel={() => setLibraryRemoval(null)}
+            onConfirm={handleLibraryRemovalConfirm}
+            deleting={deletingLibraryEntity}
+          />
+        </Suspense>
+      ) : null}
+      {libraryRemoval?.kind === "album" ? (
+        <Suspense fallback={null}>
+          <DeleteAlbumModal
+            show
+            title={libraryRemoval.entity.title}
+            deleteFiles={deleteFiles}
+            onDeleteFilesChange={setDeleteFiles}
+            onCancel={() => setLibraryRemoval(null)}
+            onConfirm={handleLibraryRemovalConfirm}
+            removing={deletingLibraryEntity}
+          />
+        </Suspense>
+      ) : null}
+      {libraryRemoval?.kind === "track" ? (
+        <Suspense fallback={null}>
+          <DeleteTrackModal
+            show
+            title={libraryRemoval.entity.title}
+            hasFile={Boolean(firstAvailableFile(libraryRemoval.entity))}
+            onCancel={() => setLibraryRemoval(null)}
+            onConfirm={handleLibraryRemovalConfirm}
+            deleting={deletingLibraryEntity}
+          />
+        </Suspense>
+      ) : null}
+      {libraryInfo ? (
+        <Suspense fallback={null}>
+          <LibraryInfoModal item={libraryInfo} onClose={() => setLibraryInfo(null)} />
+        </Suspense>
+      ) : null}
+      {artworkEditor ? (
+        <Suspense fallback={null}>
+          <ArtworkEditorModal
+            open
+            title={artworkEditor.title || "Library item"}
+            currentArtwork={artworkEditor.currentArtwork}
+            hasCustomArtwork={artworkEditor.hasCustomArtwork}
+            onClose={() => setArtworkEditor(null)}
+            onUpload={(file) =>
+              parseResponse(
+                libraryArtworkClient.artwork[":kind"][":id"].$put(
+                  {
+                    param: {
+                      kind: artworkEditor.kind,
+                      id: encodeURIComponent(artworkEditor.id),
+                    },
+                  },
+                  {
+                    init: { body: file },
+                    headers: { "Content-Type": file.type || "application/octet-stream" },
+                  },
+                ),
+              )
+            }
+            onSaveUrl={(url) =>
+              parseResponse(
+                libraryArtworkClient.artwork[":kind"][":id"].url.$put({
+                  param: {
+                    kind: artworkEditor.kind,
+                    id: encodeURIComponent(artworkEditor.id),
+                  },
+                  json: { url },
+                }),
+              )
+            }
+            onRemove={() =>
+              parseResponse(
+                libraryArtworkClient.artwork[":kind"][":id"].$delete({
+                  param: {
+                    kind: artworkEditor.kind,
+                    id: encodeURIComponent(artworkEditor.id),
+                  },
+                }),
+              )
+            }
+            onSaved={handleArtworkSaved}
+          />
+        </Suspense>
+      ) : null}
       {matchAlbum ? (
-        <AlbumMatchModal
-          key={matchAlbum.album.id}
-          album={matchAlbum.album}
-          artist={matchAlbum.artist}
-          onClose={() => setMatchAlbum(null)}
-          onSaved={(result) => {
-            setMatchAlbum(null);
-            void invalidateLibraryViews();
-            showSuccess(
-              result.merged
-                ? `Merged ${matchAlbum.album.title || "Album"} into ${result.title}`
-                : result.releaseGroupMbid
-                  ? `Matched ${matchAlbum.album.title || "Album"} to ${result.musicbrainzTitle || "MusicBrainz"}`
-                  : `Removed the match from ${matchAlbum.album.title || "Album"}`,
-            );
-          }}
-        />
+        <Suspense fallback={null}>
+          <AlbumMatchModal
+            key={matchAlbum.album.id}
+            album={matchAlbum.album}
+            artist={matchAlbum.artist}
+            onClose={() => setMatchAlbum(null)}
+            onSaved={(result) => {
+              setMatchAlbum(null);
+              void invalidateLibraryViews();
+              showSuccess(
+                result.merged
+                  ? `Merged ${matchAlbum.album.title || "Album"} into ${result.title}`
+                  : result.releaseGroupMbid
+                    ? `Matched ${matchAlbum.album.title || "Album"} to ${result.musicbrainzTitle || "MusicBrainz"}`
+                    : `Removed the match from ${matchAlbum.album.title || "Album"}`,
+              );
+            }}
+          />
+        </Suspense>
       ) : null}
       {matchTrack ? (
-        <TrackMatchModal
-          key={matchTrack.track.id}
-          track={matchTrack.track}
-          album={matchTrack.album}
-          onClose={() => setMatchTrack(null)}
-          onSaved={(result) => {
-            setMatchTrack(null);
-            void invalidateLibraryViews();
-            showSuccess(`Matched ${matchTrack.track.title || "Track"} to ${result.title}`);
-          }}
-        />
+        <Suspense fallback={null}>
+          <TrackMatchModal
+            key={matchTrack.track.id}
+            track={matchTrack.track}
+            album={matchTrack.album}
+            onClose={() => setMatchTrack(null)}
+            onSaved={(result) => {
+              setMatchTrack(null);
+              void invalidateLibraryViews();
+              showSuccess(`Matched ${matchTrack.track.title || "Track"} to ${result.title}`);
+            }}
+          />
+        </Suspense>
       ) : null}
     </>
   );

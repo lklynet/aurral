@@ -872,6 +872,13 @@ const addTrackArtistMbids: Migration = (db) => {
   }
 };
 
+const indexMediaCreatedAt: Migration = (db) => {
+  db.exec(`
+    CREATE INDEX IF NOT EXISTS idx_library_media_files_created_album
+      ON library_media_files (created_at DESC, album_id, source, available);
+  `);
+};
+
 export const migrations: Migration[] = [
   createAurral3Schema,
   indexFinishedDownloadNames,
@@ -922,6 +929,7 @@ export const migrations: Migration[] = [
   allowHubSignInPerLink,
   addFriendLibraries,
   addTrackArtistMbids,
+  indexMediaCreatedAt,
 ];
 
 export function migrate(db: Database.Database, steps: readonly Migration[] = migrations) {

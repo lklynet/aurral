@@ -28,3 +28,64 @@ try {
   root.dataset.theme = mode;
   root.style.colorScheme = mode;
 } catch {}
+
+try {
+  const script = document.currentScript;
+  if (
+    !script?.dataset?.hosted &&
+    !location.pathname.endsWith("/oauth.html") &&
+    typeof fetch === "function"
+  ) {
+    const base = script?.src
+      ? new URL(script.src, location.href).pathname.replace(/\/theme\.js$/, "")
+      : "";
+    const apiBase = base + "/api";
+    let token = "";
+    try {
+      token = localStorage.getItem("auth_token") || sessionStorage.getItem("auth_token") || "";
+    } catch {}
+    const headers = token ? { Authorization: "Bearer " + token } : {};
+    const boot = {
+      bootstrap: null,
+      bootstrapValue: null,
+      libraryHome: null,
+      libraryHomeValue: null,
+      libraryHomeSource: "",
+    };
+    boot.bootstrap = fetch(apiBase + "/health/bootstrap", { headers })
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data) => {
+        boot.bootstrapValue = data;
+        return data;
+      })
+      .catch(() => null);
+    const routePath =
+      base && location.pathname.startsWith(base)
+        ? location.pathname.slice(base.length) || "/"
+        : location.pathname;
+    if (
+      routePath === "/library" ||
+      routePath === "/library/" ||
+      routePath === "/library/home" ||
+      routePath === "/library/home/"
+    ) {
+      const search = new URLSearchParams(location.search);
+      if (search.get("preview") !== "1") {
+        const rawSource = (search.get("source") || "").trim();
+        const source = rawSource === "local" || rawSource.startsWith("friend:") ? rawSource : "";
+        boot.libraryHomeSource = source;
+        boot.libraryHome = fetch(
+          apiBase + "/library/home?source=" + encodeURIComponent(source || "all"),
+          { headers },
+        )
+          .then((res) => (res.ok ? res.json() : null))
+          .then((data) => {
+            boot.libraryHomeValue = data;
+            return data;
+          })
+          .catch(() => null);
+      }
+    }
+    window.__AURRAL_BOOT__ = boot;
+  }
+} catch {}

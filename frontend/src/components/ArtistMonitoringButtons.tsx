@@ -1,9 +1,14 @@
-import { useRef, useState, type ReactNode } from "react";
+import { lazy, Suspense, useRef, useState, type ReactNode } from "react";
 import { skipToken, useQuery } from "@tanstack/react-query";
 import { parseResponse, type InferResponseType } from "hono/client";
 import { Eye, MoreVertical, Plus, SlidersHorizontal } from "./icons";
-import { ArtistMonitoringRulesDialog } from "./ArtistMonitoringRulesDialog";
 import { DotLoader } from "./DotLoader";
+
+const ArtistMonitoringRulesDialog = lazy(() =>
+  import("./ArtistMonitoringRulesDialog").then((module) => ({
+    default: module.ArtistMonitoringRulesDialog,
+  })),
+);
 import { LibraryItemMenu } from "./LibraryItemMenu";
 import Tooltip from "./Tooltip";
 import { useToast } from "../contexts/ToastContext";
@@ -138,20 +143,23 @@ export function useArtistMonitoring({
           item.id === "monitor:rules" ? { ...item, icon: SlidersHorizontal } : item,
         )
       : [],
-    dialog: mbid ? (
-      <ArtistMonitoringRulesDialog
-        open={rulesOpen}
-        mbid={mbid}
-        artistName={name}
-        state={state}
-        saving={pending}
-        onClose={() => setRulesOpen(false)}
-        onError={showError}
-        onSave={async (monitoring) => {
-          if (await choose({ monitoring })) setRulesOpen(false);
-        }}
-      />
-    ) : null,
+    dialog:
+      mbid && rulesOpen ? (
+        <Suspense fallback={null}>
+          <ArtistMonitoringRulesDialog
+            open={rulesOpen}
+            mbid={mbid}
+            artistName={name}
+            state={state}
+            saving={pending}
+            onClose={() => setRulesOpen(false)}
+            onError={showError}
+            onSave={async (monitoring) => {
+              if (await choose({ monitoring })) setRulesOpen(false);
+            }}
+          />
+        </Suspense>
+      ) : null,
   };
 }
 

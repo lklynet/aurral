@@ -719,6 +719,7 @@ function render({ animate = false }: { animate?: boolean } = {}) {
   root.style.colorScheme = mode;
   paint(root, palette, { animate, fallback: getThemePalette(theme, mode) });
   if (!preview) writePaintCache(document, theme);
+  globalThis.dispatchEvent?.(new Event("aurral:theme-changed"));
 }
 
 let initialized = false;

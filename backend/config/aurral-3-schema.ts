@@ -774,6 +774,8 @@ export function createAurral3Schema(db: Database.Database) {
     ON library_media_files (track_id, album_id, source, available);
   CREATE INDEX IF NOT EXISTS idx_library_media_files_track_album_source_available_created
     ON library_media_files (track_id, album_id, source, available, created_at DESC);
+  CREATE INDEX IF NOT EXISTS idx_library_media_files_created_album
+    ON library_media_files (created_at DESC, album_id, source, available);
 `);
 
   tryAddColumn("ALTER TABLE download_jobs ADD COLUMN started_by_playlist TEXT");

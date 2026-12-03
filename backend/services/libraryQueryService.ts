@@ -50,6 +50,7 @@ export {
 } from "./libraryQuery/subsonicPages.ts";
 export {
   getAlbumStats,
+  getLibraryHome,
   getLibraryPage,
   getLibraryTrackQueueIds,
   type LibraryFavorites,

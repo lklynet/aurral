@@ -1,21 +1,12 @@
 import { matchPath, type Params } from "react-router";
 import type { FetchQueryOptions, QueryKey } from "@tanstack/react-query";
 import { queryClient } from "../queryClient.ts";
-import {
-  discoveryQueryOptions,
-  browsePlaylistQueryOptions,
-  madeForYouQueryOptions,
-  playlistShelfQueryOptions,
-  playlistJobsQueryOptions,
-  playlistStatusQueryOptions,
-  trendingChartsQueryOptions,
-  trendingGenreQueryOptions,
-} from "../queryOptions.ts";
 import { canPrefetchInBackground } from "../utils/requestScheduling.ts";
-import { resolveLinkQueryOptions } from "./resolveLinks.ts";
 import { routeModules } from "./routeModules.ts";
 import { parseAlbumRef } from "../../../lib/albumPath.ts";
 import { isBrowseProvider } from "../../../lib/browsePlaylists.ts";
+
+const loadQueryOptions = () => import("../queryOptions.ts");
 
 const FAILURE_COOLDOWN_MS = 30_000;
 
@@ -65,61 +56,79 @@ const ROUTES = [
   {
     path: "/discover/playlists/:provider/:playlistId",
     module: routeModules.browsePlaylist,
-    queries: ({ provider, playlistId }: Params<string>, { userId }: RouteContext) =>
-      isBrowseProvider(provider) && playlistId
-        ? [prefetchable(browsePlaylistQueryOptions(userId, provider, playlistId))]
-        : [],
+    queries: async ({ provider, playlistId }: Params<string>, { userId }: RouteContext) => {
+      if (!isBrowseProvider(provider) || !playlistId) return [];
+      const { browsePlaylistQueryOptions } = await loadQueryOptions();
+      return [prefetchable(browsePlaylistQueryOptions(userId, provider, playlistId))];
+    },
   },
   {
     path: "/discover/playlists/:categoryId",
     module: routeModules.discoverPlaylistCategory,
-    queries: ({ categoryId }: Params<string>, { userId }: RouteContext) => [
-      categoryId === "made-for-you"
-        ? prefetchable(madeForYouQueryOptions(userId))
-        : prefetchable(playlistShelfQueryOptions(userId)),
-    ],
+    queries: async ({ categoryId }: Params<string>, { userId }: RouteContext) => {
+      const { madeForYouQueryOptions, playlistShelfQueryOptions } = await loadQueryOptions();
+      return [
+        categoryId === "made-for-you"
+          ? prefetchable(madeForYouQueryOptions(userId))
+          : prefetchable(playlistShelfQueryOptions(userId)),
+      ];
+    },
   },
   {
     path: "/discover/playlists",
     module: routeModules.discoverPlaylists,
-    queries: (_params: Params<string>, { userId }: RouteContext) => [
-      prefetchable(madeForYouQueryOptions(userId)),
-      prefetchable(playlistShelfQueryOptions(userId)),
-    ],
+    queries: async (_params: Params<string>, { userId }: RouteContext) => {
+      const { madeForYouQueryOptions, playlistShelfQueryOptions } = await loadQueryOptions();
+      return [
+        prefetchable(madeForYouQueryOptions(userId)),
+        prefetchable(playlistShelfQueryOptions(userId)),
+      ];
+    },
   },
   { path: "/discover/news", module: routeModules.news },
   { path: "/discover/releases", module: routeModules.releases },
   {
     path: "/discover/recommended/:view?",
     module: routeModules.recommended,
-    queries: (_params: Params<string>, { userId }: RouteContext) => [
-      prefetchable(discoveryQueryOptions(userId)),
-    ],
+    queries: async (_params: Params<string>, { userId }: RouteContext) => {
+      const { discoveryQueryOptions } = await loadQueryOptions();
+      return [prefetchable(discoveryQueryOptions(userId))];
+    },
   },
   {
     path: "/discover/trending/genres/:genreId",
     module: routeModules.trendingGenre,
-    queries: ({ genreId }: Params<string>) => [prefetchable(trendingGenreQueryOptions(genreId!))],
+    queries: async ({ genreId }: Params<string>) => {
+      const { trendingGenreQueryOptions } = await loadQueryOptions();
+      return [prefetchable(trendingGenreQueryOptions(genreId!))];
+    },
   },
   {
     path: "/discover/trending",
     module: routeModules.trending,
-    queries: (_params: Params<string>, { userId }: RouteContext) => [
-      prefetchable(trendingChartsQueryOptions(userId)),
-    ],
+    queries: async (_params: Params<string>, { userId }: RouteContext) => {
+      const { trendingChartsQueryOptions } = await loadQueryOptions();
+      return [prefetchable(trendingChartsQueryOptions(userId))];
+    },
   },
   {
     path: "/library/playlists/:playlistId",
     module: routeModules.playlist,
-    queries: ({ playlistId }: Params<string>) => [
-      prefetchable(playlistStatusQueryOptions()),
-      prefetchable(playlistJobsQueryOptions(playlistId)),
-    ],
+    queries: async ({ playlistId }: Params<string>) => {
+      const { playlistJobsQueryOptions, playlistStatusQueryOptions } = await loadQueryOptions();
+      return [
+        prefetchable(playlistStatusQueryOptions()),
+        prefetchable(playlistJobsQueryOptions(playlistId)),
+      ];
+    },
   },
   {
     path: "/library/playlists",
     module: routeModules.playlists,
-    queries: () => [prefetchable(playlistStatusQueryOptions())],
+    queries: async () => {
+      const { playlistStatusQueryOptions } = await loadQueryOptions();
+      return [prefetchable(playlistStatusQueryOptions())];
+    },
   },
   {
     path: "/album/:ref",
@@ -142,15 +151,21 @@ const ROUTES = [
   {
     path: "/flows/:flowId",
     module: routeModules.flow,
-    queries: ({ flowId }: Params<string>) => [
-      prefetchable(playlistStatusQueryOptions()),
-      prefetchable(playlistJobsQueryOptions(flowId)),
-    ],
+    queries: async ({ flowId }: Params<string>) => {
+      const { playlistJobsQueryOptions, playlistStatusQueryOptions } = await loadQueryOptions();
+      return [
+        prefetchable(playlistStatusQueryOptions()),
+        prefetchable(playlistJobsQueryOptions(flowId)),
+      ];
+    },
   },
   {
     path: "/flows",
     module: routeModules.flows,
-    queries: () => [prefetchable(playlistStatusQueryOptions())],
+    queries: async () => {
+      const { playlistStatusQueryOptions } = await loadQueryOptions();
+      return [prefetchable(playlistStatusQueryOptions())];
+    },
   },
   { path: "/artist/:mbid/albums", module: routeModules.artistReleases },
   { path: "/artist/:mbid/appears-on", module: routeModules.artistReleases },
@@ -161,9 +176,10 @@ const ROUTES = [
   {
     path: "/go/:kind",
     module: routeModules.resolveLink,
-    queries: ({ kind }: Params<string>, { search }: RouteContext) => [
-      prefetchable(resolveLinkQueryOptions(kind!, search)),
-    ],
+    queries: async ({ kind }: Params<string>, { search }: RouteContext) => {
+      const { resolveLinkQueryOptions } = await import("./resolveLinks.ts");
+      return [prefetchable(resolveLinkQueryOptions(kind!, search))];
+    },
   },
 ];
 
@@ -190,6 +206,13 @@ export function isRouteModuleLoaded(to: string) {
   const target = parseTarget(to);
   const matched = target ? matchRoute(target.pathname) : null;
   return Boolean(matched?.route.module.isLoaded());
+}
+
+export function prefetchRouteModule(to: unknown): Promise<unknown> | null {
+  const target = parseTarget(to);
+  if (!target) return null;
+  const matched = matchRoute(target.pathname);
+  return matched ? matched.route.module().catch(() => null) : null;
 }
 
 export async function prefetchRoute(

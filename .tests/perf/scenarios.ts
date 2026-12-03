@@ -13,16 +13,6 @@ export type PerfContext = {
 const library = (params: Record<string, string | number | boolean>) =>
   `/api/library?${new URLSearchParams(Object.entries(params).map(([key, value]) => [key, String(value)]))}`;
 
-const homeRails = ["plays", "random", "newest", "played", "released"].map((sort) =>
-  library({
-    kind: "albums",
-    page: 1,
-    pageSize: 20,
-    sort,
-    ...((sort === "random" || sort === "released") && { availableOnly: true }),
-  }),
-);
-
 export type Scenario = {
   name: string;
   random?: true;
@@ -41,10 +31,7 @@ export const scenarios: Scenario[] = [
   {
     name: "library home",
     random: true,
-    requests: () => [
-      ...homeRails,
-      library({ kind: "tracks", page: 1, pageSize: 12, sort: "newest", availableOnly: true }),
-    ],
+    requests: () => ["/api/library/home"],
   },
   {
     name: "library albums",

@@ -13,12 +13,23 @@ import { libraryDownloadsClient } from "../clients/libraryDownloads.ts";
 import { libraryMatchesClient } from "../clients/libraryMatches.ts";
 import { libraryMiscClient } from "../clients/libraryMisc.ts";
 import { libraryTracksClient } from "../clients/libraryTracks.ts";
-import { bumpLibraryPageGeneration, queryClient, queryKeys } from "../../../queryClient.ts";
+import {
+  bumpLibraryFavoritesGeneration,
+  bumpLibraryPageGeneration,
+  getLibraryFavoritesGeneration,
+  queryClient,
+  queryKeys,
+} from "../../../queryClient.ts";
 import {
   addActiveDownload,
   normalizeActiveDownloads,
   type ActiveDownloads,
 } from "../../activeDownloads.ts";
+import {
+  clearBootLibraryHome,
+  consumeBootLibraryHome,
+  peekBootLibraryHome,
+} from "../../bootPrefetch.ts";
 import type { requestLibraryTrack } from "../../../../../backend/services/libraryTrackRequests.ts";
 import type { LibraryStatus } from "../../../../../lib/libraryStatus.ts";
 
@@ -63,6 +74,7 @@ type ActiveDownloadStart = {
 };
 
 export type LibraryPageResponse = InferResponseType<typeof libraryClient.$get, 200>;
+export type LibraryHomeResponse = InferResponseType<typeof libraryClient.home.$get, 200>;
 export type LibraryFavoritesResponse = InferResponseType<typeof libraryClient.favorites.$get, 200>;
 export type ArtistsInLibrary = InferResponseType<typeof libraryMiscClient.lookup.batch.$post, 200>;
 
@@ -159,6 +171,38 @@ const withAuthenticatedLibraryArtwork = (library: LibraryPageResponse): LibraryP
   ...authenticatedCollections(library),
 });
 
+const withAuthenticatedLibraryHomeArtwork = (home: LibraryHomeResponse): LibraryHomeResponse => ({
+  ...home,
+  ...authenticatedCollections(home),
+});
+
+export function peekPreloadedLibraryHome(source?: string): LibraryHomeResponse | null {
+  const raw = peekBootLibraryHome(source || "");
+  if (!raw || typeof raw !== "object" || !("rails" in raw)) return null;
+  return withAuthenticatedLibraryHomeArtwork(raw as LibraryHomeResponse);
+}
+
+export async function fetchLibraryHome(
+  { source, limit }: { source?: string; limit?: number } = {},
+  { signal }: SignalOptions = {},
+): Promise<LibraryHomeResponse> {
+  const normalizedSource = source || "";
+  if (limit === undefined || limit === 20) {
+    const preloaded = consumeBootLibraryHome(normalizedSource);
+    const preloadedData = preloaded ? await preloaded : null;
+    if (preloadedData && typeof preloadedData === "object" && "rails" in preloadedData) {
+      return withAuthenticatedLibraryHomeArtwork(preloadedData as LibraryHomeResponse);
+    }
+  }
+  const query: { source?: string; limit?: string } = {
+    source: normalizedSource || "all",
+    ...(limit !== undefined && { limit: String(limit) }),
+  };
+  return parseResponse(libraryClient.home.$get({ query }, { init: { signal } })).then(
+    withAuthenticatedLibraryHomeArtwork,
+  );
+}
+
 type LibraryPageKind = LibraryPageResponse["kind"];
 type LibraryPageOf<Kind extends LibraryPageKind> = Extract<LibraryPageResponse, { kind: Kind }>;
 
@@ -204,6 +248,7 @@ export function getLibraryPage(
 }
 
 export const clearLibraryPageCache = () => {
+  clearBootLibraryHome();
   bumpLibraryPageGeneration();
   return queryClient.removeQueries({
     queryKey: queryKeys.libraryPagePrefix,
@@ -292,8 +337,10 @@ export const getLibraryCustomArtworkUrl = (
     { v: version },
   );
 
-let libraryFavoritesGeneration = 0;
-let latestLibraryFavorites: LibraryFavoritesResponse | null = null;
+let latestLibraryFavorites: {
+  generation: number;
+  data: LibraryFavoritesResponse;
+} | null = null;
 let libraryFavoritesRefresh: Promise<unknown> | null = null;
 let libraryFavoritesWrite: Promise<unknown> = Promise.resolve();
 
@@ -337,7 +384,7 @@ const waitForLibraryFavoritesRefresh = async () => {
 };
 
 export const getLibraryFavorites = async ({ signal }: SignalOptions = {}) => {
-  const generation = libraryFavoritesGeneration;
+  const generation = getLibraryFavoritesGeneration();
   const data = await queryClient.fetchQuery({
     queryKey: queryKeys.libraryFavorites,
     queryFn: ({ signal: querySignal }) =>
@@ -345,38 +392,40 @@ export const getLibraryFavorites = async ({ signal }: SignalOptions = {}) => {
     staleTime: 30_000,
   });
   const waitedForRefresh = await waitForLibraryFavoritesRefresh();
-  if (generation === libraryFavoritesGeneration && !waitedForRefresh) return data;
-  const repaired =
-    latestLibraryFavorites || queryClient.getQueryData(queryKeys.libraryFavorites) || data;
+  const currentGeneration = getLibraryFavoritesGeneration();
+  if (generation === currentGeneration && !waitedForRefresh) return data;
+  const latest =
+    latestLibraryFavorites?.generation === currentGeneration ? latestLibraryFavorites.data : null;
+  const repaired = latest || queryClient.getQueryData(queryKeys.libraryFavorites) || data;
   queryClient.setQueryData(queryKeys.libraryFavorites, repaired);
   return repaired;
 };
 
 export const clearLibraryFavoritesCache = () => {
-  libraryFavoritesGeneration += 1;
+  bumpLibraryFavoritesGeneration();
   latestLibraryFavorites = null;
 };
 
 const writeLibraryFavorites = <T>(send: () => Promise<T>): Promise<T> => {
-  const generation = ++libraryFavoritesGeneration;
+  const generation = bumpLibraryFavoritesGeneration();
   const write = libraryFavoritesWrite.then(async () => {
     try {
       const data = await send();
-      if (generation !== libraryFavoritesGeneration) return data;
+      if (generation !== getLibraryFavoritesGeneration()) return data;
       try {
         const refreshed = await fetchLibraryFavorites();
-        if (generation !== libraryFavoritesGeneration) return data;
-        latestLibraryFavorites = refreshed;
+        if (generation !== getLibraryFavoritesGeneration()) return data;
+        latestLibraryFavorites = { generation, data: refreshed };
         queryClient.setQueryData(queryKeys.libraryFavorites, refreshed);
       } catch {
-        if (generation === libraryFavoritesGeneration) {
+        if (generation === getLibraryFavoritesGeneration()) {
           latestLibraryFavorites = null;
           queryClient.invalidateQueries({ queryKey: queryKeys.libraryFavorites });
         }
       }
       return data;
     } catch (error) {
-      if (generation === libraryFavoritesGeneration) {
+      if (generation === getLibraryFavoritesGeneration()) {
         latestLibraryFavorites = null;
       }
       throw error;

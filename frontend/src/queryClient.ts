@@ -21,9 +21,17 @@ const LIBRARY_PAGE_QUERY_KEY: QueryKey = ["library", "page"];
 const LIBRARY_VIEW_QUERY_KEY = ["library", "view"] as const;
 const LIBRARY_ALBUM_TRACKS_QUERY_KEY = ["library", "tracks"];
 let libraryPageGeneration = 0;
+let libraryFavoritesGeneration = 0;
 
 export const bumpLibraryPageGeneration = () => {
   libraryPageGeneration += 1;
+};
+
+export const getLibraryFavoritesGeneration = () => libraryFavoritesGeneration;
+
+export const bumpLibraryFavoritesGeneration = () => {
+  libraryFavoritesGeneration += 1;
+  return libraryFavoritesGeneration;
 };
 
 export const queryClient = new QueryClient({

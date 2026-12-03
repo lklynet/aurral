@@ -14,7 +14,7 @@ import { getReleaseNavigationTarget } from "../utils/searchNavigation";
 import { getAlbumAddAction } from "../utils/albumAddAction";
 import { isUnreleased } from "../../../lib/releaseDate.ts";
 import { formatDate, formatRelativeTime, parseCalendarDate } from "../utils/dateTime.ts";
-import { artworkHoverTint } from "../utils/imageColors.ts";
+import { artworkHoverTint } from "../utils/artworkHoverTint.ts";
 import Tooltip from "../components/Tooltip";
 import RouteLink from "../components/RouteLink";
 import type { DiscoverArtist } from "../utils/discoverUtils";
