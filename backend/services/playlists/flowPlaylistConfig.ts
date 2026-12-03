@@ -548,6 +548,36 @@ const linkLibraryTrackForJobStmt = db.prepare<[number, number | null, string]>(`
   SET library_track_id = ?, library_album_id = coalesce(?, library_album_id)
   WHERE canonical_job_id = ?
 `);
+const reconcileUnlinkedLibraryTracksStmt = db.prepare(`
+  UPDATE playlist_tracks
+  SET library_track_id = (
+        SELECT media.track_id
+        FROM download_jobs AS job
+        JOIN library_media_files AS media ON media.path = job.final_path AND media.available = 1
+        WHERE job.id = playlist_tracks.canonical_job_id AND job.final_path IS NOT NULL
+        ORDER BY (media.source != 'flow') DESC, (media.source = 'aurral') DESC, media.id
+        LIMIT 1
+      ),
+      library_album_id = coalesce(
+        (
+          SELECT media.album_id
+          FROM download_jobs AS job
+          JOIN library_media_files AS media ON media.path = job.final_path AND media.available = 1
+          WHERE job.id = playlist_tracks.canonical_job_id AND job.final_path IS NOT NULL
+          ORDER BY (media.source != 'flow') DESC, (media.source = 'aurral') DESC, media.id
+          LIMIT 1
+        ),
+        library_album_id
+      )
+  WHERE library_track_id IS NULL
+    AND canonical_job_id IS NOT NULL
+    AND EXISTS (
+      SELECT 1
+      FROM download_jobs AS job
+      JOIN library_media_files AS media ON media.path = job.final_path AND media.available = 1
+      WHERE job.id = playlist_tracks.canonical_job_id AND job.final_path IS NOT NULL
+    )
+`);
 
 function rowToFlow(row: FlowsRow): FlowConfig {
   const rawMix = parseJson(row.mix_json);
@@ -857,6 +887,15 @@ export const flowPlaylistConfig = {
     const validAlbumId =
       libraryAlbumId && hasLibraryAlbumStmt.get(libraryAlbumId) ? libraryAlbumId : null;
     const result = linkLibraryTrackForJobStmt.run(libraryTrackId, validAlbumId, jobId);
+    if (result.changes > 0) {
+      bumpRevisionStmt.run();
+      invalidateFlowPlaylistConfigCache();
+    }
+    return result.changes;
+  },
+
+  reconcileUnlinkedLibraryTracks() {
+    const result = reconcileUnlinkedLibraryTracksStmt.run();
     if (result.changes > 0) {
       bumpRevisionStmt.run();
       invalidateFlowPlaylistConfigCache();

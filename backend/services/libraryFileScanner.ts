@@ -3,6 +3,7 @@ import path from "path";
 import type { ICommonTagsResult, IFormat, IOptions } from "music-metadata";
 import { parseFile } from "./musicMetadata.ts";
 import { db } from "../config/db-sqlite.ts";
+import { flowPlaylistConfig } from "./playlists/flowPlaylistConfig.ts";
 import { readRawLibraryMetadata } from "./libraryMetadata.ts";
 import { asAppError } from "../../lib/errors.ts";
 import type { LibraryAlbumsRow, LibraryTracksRow } from "../db/rows.ts";
@@ -927,6 +928,9 @@ export async function scanMusicRoot({
       reconcileLibraryAlbums();
     });
   });
+  if (scanResult.filesIndexed > 0) {
+    flowPlaylistConfig.reconcileUnlinkedLibraryTracks();
+  }
   return scanResult;
 }
 
