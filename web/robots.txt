@@ -2,7 +2,7 @@ User-agent: *
 Allow: /
 Disallow: /account
 Disallow: /link
-Disallow: /connect
+Disallow: /connect/
 Disallow: /v1/
 
 Sitemap: https://aurral.org/sitemap.xml

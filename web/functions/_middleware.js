@@ -1,5 +1,8 @@
 export async function onRequest(context) {
   const url = new URL(context.request.url);
+  if (url.pathname === "/docs" || url.pathname === "/docs/" || url.pathname === "/docs.html") {
+    return Response.redirect("https://docs.aurral.org/", 301);
+  }
   if (url.hostname === "www.aurral.org") {
     url.protocol = "https:";
     url.hostname = "aurral.org";
