@@ -31,7 +31,7 @@ import {
 import { selectAlbumRelease } from "./providers/metadataRanking.ts";
 import type { NormalizedAlbum } from "./providers/metadataMappers.ts";
 import { mapWithConcurrency } from "./discovery/helpers.ts";
-import { isVariousArtistsCredit } from "../../lib/artistCredit.ts";
+import { COMBINED_ARTIST_CREDIT_PATTERN, isVariousArtistsCredit } from "../../lib/artistCredit.ts";
 import { flowPlaylistConfig } from "./playlists/flowPlaylistConfig.ts";
 import { removePlaylistTracksWithoutDownloads } from "./playlists/trackRemoval.ts";
 import { rebuildLibrarySearchIndex } from "./librarySearchIndex.ts";
@@ -172,26 +172,29 @@ async function canonicalizeArtistNames(
     if (Array.isArray(paths) && !paths.some((rootPath) => isPathWithin(rootPath, filePath)))
       continue;
     const artistMbid = String(metadata?.artistMbid || "").trim();
-    const artistName = String(metadata?.artistName || "").trim();
-    if (!artistMbid || !/[;,×!]/.test(artistName) || candidates.has(artistMbid)) continue;
+    if (!artistMbid || candidates.has(artistMbid)) continue;
     candidates.add(artistMbid);
   }
 
+  let changed = false;
   for (const artistMbid of candidates) {
     const existing = db
-      .prepare<[string], Pick<LibraryArtistsRow, "id">>(
-        "SELECT id FROM library_artists WHERE mbid = ?",
+      .prepare<[string], Pick<LibraryArtistsRow, "id" | "identity_key" | "name">>(
+        "SELECT id, identity_key, name FROM library_artists WHERE mbid = ?",
       )
       .get(artistMbid);
-    if (!existing) continue;
+    if (!existing || !COMBINED_ARTIST_CREDIT_PATTERN.test(existing.name)) continue;
     const artistName = await musicbrainzGetArtistNameByMbid(artistMbid).catch(() => null);
-    if (!artistName) continue;
+    if (!artistName || artistName === existing.name) continue;
     upsertLibraryArtist({
-      identityKey: `mbid:${artistMbid}`,
+      identityKey: existing.identity_key,
       mbid: artistMbid,
       name: artistName,
+      overwriteName: true,
     });
+    changed = true;
   }
+  return changed;
 }
 
 function logProviderUnavailable(message: string, error: unknown) {
@@ -418,7 +421,9 @@ export async function scanConfiguredLibrary({
       );
     }
     if (!targeted || localPaths.length > 0) {
-      await canonicalizeArtistNames(jobMetadataByPath, targeted ? localPaths : null);
+      artistsResolved =
+        (await canonicalizeArtistNames(jobMetadataByPath, targeted ? localPaths : null)) ||
+        artistsResolved;
     }
     try {
       readOnly = await scanReadOnlyFolders(readOnlyRoots, {
@@ -437,7 +442,7 @@ export async function scanConfiguredLibrary({
       });
       readOnly = { ...skippedScan(), skipped: false, error: failure?.message || String(error) };
     }
-    artistsResolved = await resolveUnmatchedLibraryArtists();
+    artistsResolved = (await resolveUnmatchedLibraryArtists()) || artistsResolved;
     albumsMatched = await matchUntaggedLibraryAlbums(force);
     tracksListed = await completeLibraryTrackLists();
     if (tracksListed) reconcileLibraryAlbums();

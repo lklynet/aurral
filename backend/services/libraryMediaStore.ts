@@ -562,15 +562,14 @@ const selectArtistIdentityByKeyStmt = db.prepare<[string], ArtistIdentity>(
 const selectFallbackArtistStmt = db.prepare<[string | null], ArtistIdentity>(
   "SELECT id, identity_key FROM library_artists WHERE identity_key = ? AND mbid IS NULL",
 );
-const selectExactResolvedArtistStmt = db.prepare<[string, string, string], LibraryArtistsRow>(
+const selectExactResolvedArtistStmt = db.prepare<[string, string], LibraryArtistsRow>(
   `SELECT * FROM library_artists
    WHERE lower(mbid) GLOB ? AND name = ? COLLATE NOCASE
-     AND mbid NOT IN (SELECT value FROM json_each(?))
    ORDER BY id
    LIMIT 2`,
 );
-const selectResolvedArtistsForLookupStmt = db.prepare<[string, string], LibraryArtistsRow>(
-  "SELECT * FROM library_artists WHERE lower(mbid) GLOB ? AND mbid NOT IN (SELECT value FROM json_each(?))",
+const selectResolvedArtistsForLookupStmt = db.prepare<[string], LibraryArtistsRow>(
+  "SELECT * FROM library_artists WHERE lower(mbid) GLOB ?",
 );
 const rekeyFallbackArtistStmt = db.prepare<[string, number, number]>(
   "UPDATE library_artists SET identity_key = ?, updated_at = ? WHERE id = ?",
@@ -591,19 +590,19 @@ const upsertLibraryArtistStmt = db.prepare<
 export function upsertLibraryArtist({
   identityKey,
   mbid = null,
-  creditedMbids = [],
   name,
   sortName = null,
   metadata = null,
   syncSearch = true,
+  overwriteName = false,
 }: {
   identityKey: string | null;
   mbid?: string | null;
-  creditedMbids?: string[];
   name: string;
   sortName?: string | null;
   metadata?: Record<string, unknown> | null;
   syncSearch?: boolean;
+  overwriteName?: boolean;
 }) {
   const timestamp = now();
   const key = normalizeText(identityKey);
@@ -622,10 +621,8 @@ export function upsertLibraryArtist({
         if (!fallbackKey) return null;
         const candidates = scanIndex.get(fallbackKey);
         if (!candidates || candidates.length === 0) return null;
-        const excluded = creditedMbids.length > 0 ? new Set(creditedMbids) : null;
         const liveRows: LibraryArtistsRow[] = [];
         for (const entry of candidates) {
-          if (excluded?.has(entry.mbid)) continue;
           const row = selectArtistByIdStmt.get(entry.id);
           if (!row) {
             removeScanResolvedArtist(entry.id);
@@ -634,7 +631,6 @@ export function upsertLibraryArtist({
           if (
             row.mbid &&
             MBID_PATTERN.test(row.mbid) &&
-            !excluded?.has(row.mbid) &&
             buildFallbackIdentityKey("artist", row.name) === fallbackKey
           ) {
             liveRows.push(row);
@@ -646,11 +642,10 @@ export function upsertLibraryArtist({
         if (exact.length === 1) return exact[0]!;
         return liveRows.length === 1 ? liveRows[0]! : null;
       }
-      const credited = JSON.stringify(creditedMbids);
-      const exact = selectExactResolvedArtistStmt.all(MBID_GLOB, artistName, credited);
+      const exact = selectExactResolvedArtistStmt.all(MBID_GLOB, artistName);
       if (exact.length === 1) return exact[0];
       const matches = selectResolvedArtistsForLookupStmt
-        .all(MBID_GLOB, credited)
+        .all(MBID_GLOB)
         .filter((row) => buildFallbackIdentityKey("artist", row.name) === fallbackKey);
       return matches.length === 1 ? matches[0] : null;
     };
@@ -679,6 +674,15 @@ export function upsertLibraryArtist({
       }
     }
     const existing = selectArtistByKeyStmt.get(key);
+    const preserveName = Boolean(
+      existing &&
+      !overwriteName &&
+      existing.mbid &&
+      existing.name &&
+      !/^unknown(?:\s+artist)?$/i.test(existing.name),
+    );
+    const nextName = preserveName ? existing!.name : artistName;
+    const nextSortName = preserveName ? null : artistSortName;
     const mergedMetadataText =
       existing && metadata
         ? stringify({ ...readRawLibraryMetadata(existing.metadata_json), ...metadata })
@@ -686,8 +690,8 @@ export function upsertLibraryArtist({
     if (
       existing &&
       (artistMbid == null || artistMbid === existing.mbid) &&
-      artistName === existing.name &&
-      (artistSortName == null || artistSortName === existing.sort_name) &&
+      nextName === existing.name &&
+      (nextSortName == null || nextSortName === existing.sort_name) &&
       (mergedMetadataText == null || mergedMetadataText === existing.metadata_json)
     ) {
       if (syncSearch) syncLibrarySearchArtist(existing.id);
@@ -696,8 +700,8 @@ export function upsertLibraryArtist({
     upsertLibraryArtistStmt.run(
       key,
       artistMbid,
-      artistName,
-      artistSortName,
+      nextName,
+      nextSortName,
       mergedMetadataText,
       timestamp,
       timestamp,
@@ -737,6 +741,18 @@ export function setLibraryAlbumCredits(albumId: number, artistMbids: string[]) {
 const selectAlbumTrackIdsStmt = db.prepare<[number], Pick<LibraryAlbumTracksRow, "track_id">>(
   "SELECT track_id FROM library_album_tracks WHERE album_id = ?",
 );
+const reparentLibraryAlbumStmt = db.prepare<[number, number, number, number]>(
+  "UPDATE library_albums SET artist_id = ?, updated_at = ? WHERE id = ? AND artist_id <> ?",
+);
+
+export function reparentLibraryAlbum(albumId: number, artistId: number) {
+  const changed = reparentLibraryAlbumStmt.run(artistId, now(), albumId, artistId).changes > 0;
+  if (changed) {
+    syncLibrarySearchAlbumAndTracks(albumId);
+    invalidateLibraryCache();
+  }
+  return changed;
+}
 const selectAlbumByKeyStmt = db.prepare<[string], LibraryAlbumsRow>(
   "SELECT * FROM library_albums WHERE identity_key = ?",
 );
@@ -917,7 +933,7 @@ export function upsertLibraryTrack({
   const key = normalizeText(identityKey);
   const trackTitle = normalizeText(title);
   const trackMbid = mbid || null;
-  const trackArtistName = artistName || null;
+  const trackArtistName = artistName && !isVariousArtistsCredit(artistName) ? artistName : null;
   const normalizedArtistMbids = artistMbidsFromTag(artistMbids !== null ? artistMbids : artistMbid);
   const trackArtistMbid = normalizedArtistMbids[0] ?? null;
   const trackArtistMbidsJson = normalizedArtistMbids.length
@@ -928,12 +944,7 @@ export function upsertLibraryTrack({
   let libraryChanged = false;
   const track = db.transaction(() => {
     const existing = selectTrackByKeyStmt.get(key);
-    // "Various Artists" credits a compilation, not a performer, so it never
-    // replaces a track's own artist.
-    const nextArtistName =
-      existing?.artist_name && isVariousArtistsCredit(trackArtistName)
-        ? existing.artist_name
-        : trackArtistName;
+    const nextArtistName = trackArtistName;
     if (
       existing &&
       (trackMbid == null || trackMbid === existing.mbid) &&

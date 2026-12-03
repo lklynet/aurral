@@ -6,10 +6,17 @@ import path from "node:path";
 import type { ICommonTagsResult } from "music-metadata";
 import { db } from "../../backend/config/db-sqlite.ts";
 import { getArtistLibraryLookup } from "../../backend/routes/library/handlers/misc.ts";
+import { musicbrainzArtistNameCache } from "../../backend/services/apiClients/musicbrainz.ts";
 import { scanMusicRoot } from "../../backend/services/libraryFileScanner.ts";
+import { scanConfiguredLibrary } from "../../backend/services/libraryIndexService.ts";
 import { libraryManager } from "../../backend/services/libraryManager.ts";
+import {
+  upsertLibraryArtist,
+  upsertLibraryTrack,
+} from "../../backend/services/libraryMediaStore.ts";
 import { getLibraryPage } from "../../backend/services/libraryQueryService.ts";
 import { getArtist, idFor } from "../../backend/services/subsonicLibraryService.ts";
+import { resolveTrackPerformer, VARIOUS_ARTISTS_MBID } from "../../lib/artistCredit.ts";
 import { requireFixture } from "../playlists/fixtures.ts";
 
 const credit = "Carpenter Brut, Danger, The Toxic Avenger, LORN, Scattle, Waveshaper & Kn1ght";
@@ -100,30 +107,42 @@ async function createLibrary(t: TestContext, seed: number) {
 const titles = (albums: { title?: string | null; name?: string | null }[]) =>
   albums.map((album) => album.title || album.name).sort();
 
-test("a release credited to several artists gets its own artist instead of joining and renaming the first", async (t) => {
+test("a release credited to several artists files under the lead artist without renaming it or creating a fake credit artist", async (t) => {
   const { lead, solo, soundtrack, scan, albumOwners } = await createLibrary(t, 1);
 
   await scan([solo, soundtrack]);
 
   assert.deepEqual(albumOwners(), [
-    { title: "Furi", name: credit, mbid: null },
+    { title: "Furi", name: "Carpenter Brut", mbid: lead },
     { title: "Trilogy", name: "Carpenter Brut", mbid: lead },
   ]);
+  const collabAlbum = db
+    .prepare<[string], { album_artist: string | null }>(
+      "SELECT album_artist FROM library_albums WHERE release_group_mbid = ?",
+    )
+    .get(soundtrack.common.mbReleaseGroupId);
+  assert.equal(collabAlbum?.album_artist, credit);
 });
 
-test("a full scan moves a release credited to several artists off the first artist it renamed", async (t) => {
+test("a release with one album artist ID does not rename an existing artist, and a full scan links all credited artists once present", async (t) => {
   const { lead, solo, soundtrack, scan, albumOwners } = await createLibrary(t, 2);
   await scan([solo]);
   await scan([{ ...soundtrack, common: { ...soundtrack.common, mbAlbumArtistId: [lead] } }]);
   assert.deepEqual(albumOwners(), [
-    { title: "Furi", name: credit, mbid: lead },
-    { title: "Trilogy", name: credit, mbid: lead },
+    { title: "Furi", name: "Carpenter Brut", mbid: lead },
+    { title: "Trilogy", name: "Carpenter Brut", mbid: lead },
   ]);
+  const collabAlbum = db
+    .prepare<[string], { album_artist: string | null }>(
+      "SELECT album_artist FROM library_albums WHERE release_group_mbid = ?",
+    )
+    .get(soundtrack.common.mbReleaseGroupId);
+  assert.equal(collabAlbum?.album_artist, credit);
 
   await scan([soundtrack, solo]);
 
   assert.deepEqual(albumOwners(), [
-    { title: "Furi", name: credit, mbid: null },
+    { title: "Furi", name: "Carpenter Brut", mbid: lead },
     { title: "Trilogy", name: "Carpenter Brut", mbid: lead },
   ]);
 });
@@ -187,13 +206,99 @@ test("a guest on one track keeps an album without album artist IDs under its art
   assert.deepEqual(albumOwners(), [{ title: "Leather Teeth", name: "Carpenter Brut", mbid: lead }]);
 });
 
-test("deleting a credited artist keeps a release credited to several artists", async (t) => {
-  const { lead, solo, soundtrack, scan, albumOwners } = await createLibrary(t, 4);
+test("deleting a credited artist reparents and keeps a release credited to several artists", async (t) => {
+  const { lead, solo, danger, soundtrack, scan, albumOwners } = await createLibrary(t, 4);
   await scan([solo, soundtrack]);
 
   const deleted = await libraryManager.deleteArtist(lead, true);
 
   assert.equal(deleted.success, true);
-  assert.deepEqual(albumOwners(), [{ title: "Furi", name: credit, mbid: null }]);
+  assert.deepEqual(albumOwners(), [
+    { title: "Furi", name: "Danger", mbid: requireFixture(danger.common.mbAlbumArtistId[0]) },
+  ]);
   await access(soundtrack.path);
+});
+
+test("scanning a multi-artist collab release first names the lead artist individually", async (t) => {
+  const { lead, soundtrack, scan, albumOwners } = await createLibrary(t, 7);
+
+  await scan([soundtrack]);
+
+  assert.deepEqual(albumOwners(), [{ title: "Furi", name: "Carpenter Brut", mbid: lead }]);
+});
+
+test("a library scan restores an artist previously renamed to a combined ampersand credit", async (t) => {
+  const root = await mkdtemp(path.join(tmpdir(), "aurral-collab-heal-"));
+  const mbid = "90000000-0000-4000-8000-000000000007";
+  const jobId = `collab-heal-${process.pid}`;
+  const finalPath = path.join(root, "Protomartyr", "Split", "01.flac");
+  t.onTestFinished(async () => {
+    musicbrainzArtistNameCache.delete(mbid);
+    db.prepare<[string]>("DELETE FROM download_jobs WHERE id = ?").run(jobId);
+    db.prepare<[string]>("DELETE FROM library_artists WHERE mbid = ?").run(mbid);
+    await rm(root, { recursive: true, force: true });
+  });
+  await mkdir(path.dirname(finalPath), { recursive: true });
+
+  upsertLibraryArtist({
+    identityKey: `mbid:${mbid}`,
+    mbid,
+    name: "Protomartyr & Spray Paint",
+    syncSearch: false,
+  });
+  db.prepare<[string, string, string, number]>(
+    `INSERT INTO download_jobs (id, owner_id, owner_type, status, artist_name, track_name, artist_mbid, final_path, created_at)
+     VALUES (?, 'library', 'library', 'done', 'Protomartyr', 'Irony Prompts', ?, ?, ?)`,
+  ).run(jobId, mbid, finalPath, Date.now());
+  musicbrainzArtistNameCache.set(mbid, "Protomartyr");
+
+  await scanConfiguredLibrary({ musicRoot: root, includeReadOnly: false });
+
+  const artist = db
+    .prepare<[string], { name: string }>("SELECT name FROM library_artists WHERE mbid = ?")
+    .get(mbid);
+  assert.equal(artist?.name, "Protomartyr");
+});
+
+test("track performer resolution and track storage never leak Various Artists as a performer", (t) => {
+  const identityKey = `va-performer-invariant-${process.pid}`;
+  t.onTestFinished(() => {
+    db.prepare<[string]>("DELETE FROM library_tracks WHERE identity_key = ?").run(identityKey);
+  });
+
+  const stored = upsertLibraryTrack({
+    identityKey,
+    title: "Compilation Song",
+    artistName: "Various Artists",
+    artistMbid: VARIOUS_ARTISTS_MBID,
+    syncSearch: false,
+  });
+  assert.equal(stored.artist_name, null);
+  assert.equal(stored.artist_mbid, null);
+
+  assert.deepEqual(
+    resolveTrackPerformer(
+      { artistName: "Queen", artistMbid: null },
+      { artistName: "Various Artists", artistMbid: VARIOUS_ARTISTS_MBID },
+    ),
+    { name: "Queen", mbid: null, inheritedAlbumArtist: false },
+  );
+  assert.deepEqual(
+    resolveTrackPerformer(
+      { artistName: null, artistMbid: null },
+      { artistName: "Various Artists", artistMbid: VARIOUS_ARTISTS_MBID },
+    ),
+    { name: null, mbid: null, inheritedAlbumArtist: false },
+  );
+  assert.deepEqual(
+    resolveTrackPerformer(
+      { artistName: "Daft Punk", artistMbid: null },
+      { artistName: "Daft Punk", artistMbid: "11111111-1111-4111-8111-111111111111" },
+    ),
+    {
+      name: "Daft Punk",
+      mbid: "11111111-1111-4111-8111-111111111111",
+      inheritedAlbumArtist: true,
+    },
+  );
 });

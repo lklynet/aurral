@@ -1,4 +1,4 @@
-import { isVariousArtistsCredit } from "../../lib/artistCredit.ts";
+import { resolveTrackPerformer } from "../../lib/artistCredit.ts";
 import { hasPermission } from "./auth.ts";
 import type { RequestUser } from "../middleware/requestUser.ts";
 import createCache from "./apiClients/simpleCache.ts";
@@ -547,16 +547,12 @@ export function searchLibrary(
       ?.map((entry) => albumsById.get(String(entry.albumId)))
       .find((entry) => entry !== undefined);
     const details = album ? describeAlbum(album) : null;
-    const creditedToAlbumArtist =
-      !isVariousArtistsCredit(details?.artistName, details?.artistMbid) &&
-      (!track.artistName ||
-        track.artistName.toLowerCase() === (details?.artistName ?? "").toLowerCase());
-    const artistMbid =
-      track.artistMbid || (creditedToAlbumArtist ? details?.artistMbid || null : null);
+    const performer = resolveTrackPerformer(track, details);
+    const artistMbid = performer.mbid;
     const libraryArtistId =
       track.libraryArtistId != null
         ? String(track.libraryArtistId)
-        : !track.artistMbid && creditedToAlbumArtist && album
+        : !track.artistMbid && performer.inheritedAlbumArtist && album
           ? String(album.artistId)
           : null;
     return {

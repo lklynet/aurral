@@ -18,6 +18,8 @@ import {
   artistMbidsFromTag,
   artistNames,
   isVariousArtistsCredit,
+  resolveTrackPerformer,
+  splitCreditNameForMbidCount,
 } from "../../lib/artistCredit.ts";
 import { compareRecording, parseListingTitle } from "./trackMatching/nativeMatcher.ts";
 import { coreAlbumTitle, isDifferentSeriesInstallment } from "./trackMatching/titleText.ts";
@@ -64,55 +66,10 @@ export type LibraryArtistRef = {
   openable: boolean;
 };
 
+export { splitCreditNameForMbidCount };
+
 const readField = (value: unknown, key: string): unknown =>
   typeof value === "object" && value !== null ? Reflect.get(value, key) : undefined;
-
-const EXPLICIT_CREDIT_JOINER_SOURCE = "\\s*(?:;|\\s+(?:feat\\.?|ft\\.?|featuring|with)\\s+)\\s*";
-const ALL_CREDIT_JOINER_SOURCE =
-  "\\s*(?:,|;|\\s+&\\s+|\\s+and\\s+|\\s+(?:feat\\.?|ft\\.?|featuring|with|x|×)\\s+)\\s*";
-const EXPLICIT_CREDIT_JOINER = new RegExp(EXPLICIT_CREDIT_JOINER_SOURCE, "iu");
-const ALL_CREDIT_JOINER = new RegExp(ALL_CREDIT_JOINER_SOURCE, "iu");
-const escapeRegExp = (value: string) => value.replace(/[.*+?^${}()|[\]\\]/gu, "\\$&");
-
-const protectKnownArtistNames = (value: string, knownNames: readonly string[]) => {
-  const uniqueKnown = [...new Set(knownNames.map((name) => name.trim()).filter(Boolean))].sort(
-    (left, right) => right.length - left.length,
-  );
-  const placeholders: string[] = [];
-  let text = value;
-  for (const name of uniqueKnown) {
-    const pattern = new RegExp(
-      `(^|${ALL_CREDIT_JOINER_SOURCE})(${escapeRegExp(name)})(?=$|${ALL_CREDIT_JOINER_SOURCE})`,
-      "giu",
-    );
-    text = text.replace(pattern, (_match, prefix: string, matched: string) => {
-      const token = `\uE000${placeholders.length}\uE001`;
-      placeholders.push(matched);
-      return `${prefix}${token}`;
-    });
-  }
-  const restore = (segment: string) =>
-    segment.replace(/\uE000(\d+)\uE001/gu, (_, index: string) => placeholders[Number(index)] ?? "");
-  return { text, restore };
-};
-
-export const splitCreditNameForMbidCount = (
-  artistName: string | null | undefined,
-  count: number,
-  knownNames: readonly string[] = [],
-) => {
-  const value = String(artistName ?? "").trim();
-  if (!value || count < 2) return [];
-  const { text, restore } = protectKnownArtistNames(value, knownNames);
-  for (const pattern of [EXPLICIT_CREDIT_JOINER, ALL_CREDIT_JOINER]) {
-    const parts = text
-      .split(pattern)
-      .map((part) => restore(part).trim())
-      .filter((part) => Boolean(part) && !isVariousArtistsCredit(part));
-    if (parts.length === count) return parts;
-  }
-  return [];
-};
 
 export const trackCreditedArtistNames = (track: Pick<LibraryTrack, "metadata">) => {
   const tags = readField(track.metadata, "tags");
@@ -140,6 +97,11 @@ export const albumTagCredits = (album: Pick<LibraryAlbum, "metadata"> | null | u
     const names = artistNames(raw).filter((name) => !isVariousArtistsCredit(name));
     if (names.length === mbids.length) return { names, mbids };
   }
+  const split = splitCreditNameForMbidCount(
+    String(readField(tags, "albumArtist") ?? ""),
+    mbids.length,
+  );
+  if (split.length === mbids.length) return { names: split, mbids };
   return { names: [] as string[], mbids: [] as string[] };
 };
 
@@ -359,12 +321,16 @@ export const trackFromLibrary = (
   album: LibraryAlbum | null = findAlbumForTrack(library, track),
 ) => {
   const owner = findArtistForAlbum(library, album);
+  const artistName = albumTrackArtist(owner?.name, owner?.mbid, track?.artistName);
+  const performer = resolveTrackPerformer(
+    { artistName, artistMbid: track?.artistMbid },
+    owner ? { artistName: owner.name, artistMbid: owner.mbid } : null,
+  );
   return normalizePlaylistTrack({
-    artistName: albumTrackArtist(owner?.name, owner?.mbid, track?.artistName),
+    artistName,
     trackName: track?.title,
     albumName: album?.title,
-    artistMbid:
-      track?.artistMbid || (isVariousArtistsCredit(owner?.name, owner?.mbid) ? null : owner?.mbid),
+    artistMbid: performer.mbid,
     albumMbid: album?.releaseGroupMbid || album?.mbid,
     trackMbid: track?.mbid,
     releaseYear: year(album?.releaseDate),
@@ -446,16 +412,17 @@ export function libraryTagsByPath(paths: (string | null | undefined)[]) {
   for (const row of libraryTagsByPathStmt.all(JSON.stringify(wanted))) {
     if (tags.has(row.path)) continue;
     const trackArtist = row.track_artist?.trim() || "";
-    const creditedToAlbumArtist =
-      !trackArtist || trackArtist.toLowerCase() === row.album_artist.toLowerCase();
+    const performer = resolveTrackPerformer(
+      { artistName: trackArtist, artistMbid: row.track_artist_mbid },
+      { artistName: row.album_artist, artistMbid: row.album_artist_mbid },
+    );
     const artistMbids = parseStoredArtistMbids(row.track_artist_mbids_json);
     const artistMbid =
-      row.track_artist_mbid ??
-      (isVariousArtistsCredit(row.album_artist, row.album_artist_mbid)
-        ? null
-        : creditedToAlbumArtist && row.album_artist_mbid
-          ? row.album_artist_mbid
-          : undefined);
+      performer.mbid !== null
+        ? performer.mbid
+        : isVariousArtistsCredit(row.album_artist, row.album_artist_mbid)
+          ? null
+          : undefined;
     tags.set(row.path, {
       trackName: row.title,
       artistName: trackArtist || row.album_artist,
