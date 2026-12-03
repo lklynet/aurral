@@ -5,6 +5,7 @@ import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { chmod, mkdir, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { cleanupIsolatedState, setupIsolatedBackend } from "../helpers/backendTestHarness.ts";
+import { planZip, zipStream } from "../../backend/services/zip.ts";
 
 const [state, { updatedYtdlp, updateYtdlp }, { resolveAurralDataDir }] = await setupIsolatedBackend(
   "ytdlp-update",
@@ -131,4 +132,43 @@ test("Aurral leaves the admin's own yt-dlp alone", async () => {
   await updateYtdlp();
   assert.deepEqual(requests, []);
   assert.equal(updatedYtdlp(), undefined);
+});
+
+test("Aurral extracts Desktop zip bundles and verifies their checksum", async () => {
+  process.env.AURRAL_YTDLP_ASSET = "yt-dlp_macos.zip";
+  const stageDir = path.join(state.baseDir, "zip-stage");
+  await mkdir(path.join(stageDir, "_internal"), { recursive: true });
+  const exeSrc = path.join(stageDir, "yt-dlp_macos");
+  const libSrc = path.join(stageDir, "_internal", "helper.txt");
+  await writeFile(exeSrc, script("2026.12.02"));
+  await writeFile(libSrc, "ok");
+
+  const plan = await planZip([
+    { name: "yt-dlp_macos", path: exeSrc },
+    { name: "_internal/helper.txt", path: libSrc },
+  ]);
+  const chunks: Uint8Array[] = [];
+  for await (const chunk of zipStream(plan)) {
+    if (chunk instanceof Uint8Array) chunks.push(chunk);
+  }
+  const zipBuffer = Buffer.concat(chunks);
+  const digest = createHash("sha256").update(zipBuffer).digest("hex");
+  const base = "https://github.com/yt-dlp/yt-dlp/releases";
+
+  vi.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
+    const url = String(input);
+    if (url === `${base}/latest`)
+      return new Response(null, { status: 302, headers: { location: `${base}/tag/2026.12.02` } });
+    if (url === `${base}/download/2026.12.02/SHA2-256SUMS`)
+      return new Response(`${digest}  yt-dlp_macos.zip\n`);
+    if (url === `${base}/download/2026.12.02/yt-dlp_macos.zip`) return new Response(zipBuffer);
+    return new Response("missing", { status: 404 });
+  });
+
+  await updateYtdlp();
+  assert.equal(updatedYtdlp(), updated("2026.12.02"));
+  assert.equal(
+    readFileSync(path.join(updates, "2026.12.02", "_internal", "helper.txt"), "utf8"),
+    "ok",
+  );
 });

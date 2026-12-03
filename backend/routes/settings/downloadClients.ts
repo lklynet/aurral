@@ -20,6 +20,7 @@ import {
   setupManagedSlskd,
   switchManagedSlskdToManual,
   uninstallManagedSlskd,
+  updateManagedSlskd,
 } from "../../services/managedSlskd.ts";
 
 function validateDownloadClientTestConfig(key: string, config: Record<string, unknown>) {
@@ -153,6 +154,14 @@ export default new Hono<AppEnv>()
   .post("/slskd/managed/rescan", requireAuth, requireAdmin, async (c) => {
     try {
       const status = await rescanManagedSlskdShares();
+      return c.json(status, 200);
+    } catch (error) {
+      return managedSlskdErrorResponse(c, error);
+    }
+  })
+  .post("/slskd/managed/update", requireAuth, requireAdmin, async (c) => {
+    try {
+      const status = await updateManagedSlskd();
       return c.json(status, 200);
     } catch (error) {
       return managedSlskdErrorResponse(c, error);

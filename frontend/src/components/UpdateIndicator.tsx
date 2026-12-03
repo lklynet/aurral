@@ -1,19 +1,27 @@
 import { useEffect, useRef, useState } from "react";
-import { useQuery } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { parseResponse } from "hono/client";
 import { desktopDownloadUrl } from "../../../lib/desktop.ts";
 import { releaseChannel, versionLabel } from "../../../lib/release-version.ts";
+import { useToast } from "../contexts/ToastContext";
 import { DesktopUpdateButton } from "./DesktopUpdateButton";
+import { DotLoader } from "./DotLoader";
 import { Download, ExternalLink } from "./icons";
 import TooltipButton from "./TooltipButton";
 import { useDesktopUpdate } from "../hooks/useDesktopUpdate.ts";
+import { queryKeys } from "../queryClient.ts";
+import { managedSlskdInstallClient } from "../utils/api/clients/downloadClientSettings.ts";
 import { updatesClient } from "../utils/api/clients/updates.ts";
+import { readApiError } from "../utils/api/errors.ts";
 import { desktop, onThisComputer } from "../utils/desktop.ts";
 
 const UpdateIndicator = ({ visible = true }: { visible?: boolean }) => {
   const [menuOpen, setMenuOpen] = useState(false);
+  const [updatingSlskd, setUpdatingSlskd] = useState(false);
   const indicatorRef = useRef<HTMLDivElement | null>(null);
   const triggerRef = useRef<HTMLButtonElement | null>(null);
+  const queryClient = useQueryClient();
+  const { showSuccess, showError } = useToast();
   const { data } = useQuery({
     queryKey: ["updates"],
     queryFn: ({ signal }) => parseResponse(updatesClient.$get({}, { init: { signal } })),
@@ -22,6 +30,7 @@ const UpdateIndicator = ({ visible = true }: { visible?: boolean }) => {
     staleTime: 5 * 60 * 1000,
   });
   const serverUpdate = visible ? (data?.update ?? null) : null;
+  const slskdUpdate = visible ? (data?.slskdUpdate ?? null) : null;
   const app = useDesktopUpdate();
   const appLatest = app && "version" in app.update ? app.update.version : null;
   const appChannel = (appLatest && releaseChannel(appLatest)) || "stable";
@@ -59,10 +68,30 @@ const UpdateIndicator = ({ visible = true }: { visible?: boolean }) => {
     };
   }, [menuOpen]);
 
-  if (!updateInfo) return null;
+  if (!updateInfo && !slskdUpdate) return null;
 
-  const updateLabel = `Update available: ${updateInfo.latest}`;
+  const updateLabel = updateInfo
+    ? `Update available: ${updateInfo.latest}`
+    : `slskd update available: ${slskdUpdate?.latest}`;
   const notesTitle = "What's changed";
+
+  const handleUpdateSlskd = async () => {
+    setUpdatingSlskd(true);
+    try {
+      const nextStatus = await parseResponse(managedSlskdInstallClient.update.$post());
+      queryClient.setQueryData(queryKeys.managedSlskd, nextStatus);
+      await queryClient.invalidateQueries({ queryKey: ["updates"] });
+      showSuccess(
+        nextStatus.version ? `Updated slskd to ${nextStatus.version}.` : "Managed slskd updated.",
+      );
+      if (!updateInfo) setMenuOpen(false);
+    } catch (error) {
+      const failure = readApiError(error);
+      showError(failure.message || failure.error || "Could not update slskd.");
+    } finally {
+      setUpdatingSlskd(false);
+    }
+  };
 
   return (
     <div ref={indicatorRef} className="app-update-indicator">
@@ -79,46 +108,84 @@ const UpdateIndicator = ({ visible = true }: { visible?: boolean }) => {
 
       {menuOpen && (
         <div className="app-update-indicator__popover" role="dialog" aria-label="Update preview">
-          <div>
-            <p className="app-update-indicator__title">Update available</p>
-            <p className="app-update-indicator__version">
-              {updateInfo.current} <span aria-hidden="true">→</span> {updateInfo.latest}
-            </p>
-          </div>
+          {updateInfo ? (
+            <>
+              <div>
+                <p className="app-update-indicator__title">Update available</p>
+                <p className="app-update-indicator__version">
+                  {updateInfo.current} <span aria-hidden="true">→</span> {updateInfo.latest}
+                </p>
+              </div>
 
-          <div className="app-update-indicator__preview">
-            <p className="app-update-indicator__preview-title">{notesTitle}</p>
-            {updateInfo.notes.length > 0 ? (
-              <ul className="app-update-indicator__notes">
-                {updateInfo.notes.map((note, index) => (
-                  <li key={`${note}-${index}`}>{note}</li>
-                ))}
-              </ul>
-            ) : (
-              <p className="app-update-indicator__empty">Release notes are available on GitHub.</p>
-            )}
-          </div>
+              <div className="app-update-indicator__preview">
+                <p className="app-update-indicator__preview-title">{notesTitle}</p>
+                {updateInfo.notes.length > 0 ? (
+                  <ul className="app-update-indicator__notes">
+                    {updateInfo.notes.map((note, index) => (
+                      <li key={`${note}-${index}`}>{note}</li>
+                    ))}
+                  </ul>
+                ) : (
+                  <p className="app-update-indicator__empty">
+                    Release notes are available on GitHub.
+                  </p>
+                )}
+              </div>
 
-          <div className="app-update-indicator__actions">
-            {desktop && app && appUpdate ? (
-              <DesktopUpdateButton
-                bridge={desktop}
-                update={app.update}
-                channel={appChannel}
-                availableLabel={() => "Update and restart"}
-                restartWhenReady
-              />
-            ) : null}
-            <a
-              href={updateInfo.url}
-              target="_blank"
-              rel="noreferrer"
-              className={`btn btn-sm ${appUpdate ? "btn-secondary" : "btn-primary"}`}
-            >
-              View {updateInfo.channel === "nightly" ? "changes" : "release"}
-              <ExternalLink aria-hidden="true" />
-            </a>
-          </div>
+              <div className="app-update-indicator__actions">
+                {desktop && app && appUpdate ? (
+                  <DesktopUpdateButton
+                    bridge={desktop}
+                    update={app.update}
+                    channel={appChannel}
+                    availableLabel={() => "Update and restart"}
+                    restartWhenReady
+                  />
+                ) : null}
+                <a
+                  href={updateInfo.url}
+                  target="_blank"
+                  rel="noreferrer"
+                  className={`btn btn-sm ${appUpdate ? "btn-secondary" : "btn-primary"}`}
+                >
+                  View {updateInfo.channel === "nightly" ? "changes" : "release"}
+                  <ExternalLink aria-hidden="true" />
+                </a>
+              </div>
+            </>
+          ) : null}
+
+          {slskdUpdate ? (
+            <>
+              <div>
+                <p className="app-update-indicator__title">slskd update available</p>
+                <p className="app-update-indicator__version">
+                  {slskdUpdate.current} <span aria-hidden="true">→</span> {slskdUpdate.latest}
+                </p>
+              </div>
+
+              <div className="app-update-indicator__actions">
+                <button
+                  type="button"
+                  className={`btn btn-sm ${updateInfo ? "btn-secondary" : "btn-primary"}`}
+                  disabled={updatingSlskd}
+                  onClick={handleUpdateSlskd}
+                >
+                  {updatingSlskd ? <DotLoader size="xs" label={null} /> : null}
+                  {updatingSlskd ? "Updating…" : "Update slskd"}
+                </button>
+                <a
+                  href={slskdUpdate.url}
+                  target="_blank"
+                  rel="noreferrer"
+                  className="btn btn-sm btn-secondary"
+                >
+                  View release
+                  <ExternalLink aria-hidden="true" />
+                </a>
+              </div>
+            </>
+          ) : null}
         </div>
       )}
     </div>

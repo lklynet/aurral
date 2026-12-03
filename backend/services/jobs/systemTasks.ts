@@ -311,6 +311,21 @@ const SYSTEM_TASKS = {
       await updateYtdlp();
     },
   },
+  "managed-slskd-update-check": {
+    queue: "maintenance",
+    label: "slskd update check",
+    description: "Checks GitHub for a newer managed slskd release.",
+    schedule: { everyMs: 12 * HOUR },
+    startup: { delayMs: 30_000, priority: -5 },
+    async run() {
+      const { dbOps } = await import("../../db/helpers/index.ts");
+      if (dbOps.getSettings().integrations?.slskd?.mode !== "managed") return;
+      const { checkManagedSlskdUpdate, isManagedSlskdInstalled, isManagedSlskdSupported } =
+        await import("../managedSlskd.ts");
+      if (!isManagedSlskdSupported() || !isManagedSlskdInstalled()) return;
+      await checkManagedSlskdUpdate();
+    },
+  },
   "plugin-schedules": {
     queue: "maintenance",
     schedule: { everyMs: 15 * MINUTE },
