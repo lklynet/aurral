@@ -70,6 +70,7 @@ function stubParsed(
       trackNumber: tags.track ?? undefined,
       discNumber: tags.disc ?? undefined,
       mbRecordingId: tags.mbid,
+      mbReleaseGroupId: tags.mbReleaseGroupId,
       isrcs: tags.isrc,
     },
     format: {
@@ -893,6 +894,39 @@ test("native validation verifies original tags without a Python runtime", async 
   });
   assert.equal(outcome.decision, POST_DOWNLOAD_DECISIONS.VERIFIED);
   assert.equal(outcome.valid, true);
+});
+
+test("recording MBID conflict on a sibling edition in the same release group is classified as edition-mismatch (#2460)", async () => {
+  const outcome = await validateDownloadedTrackFile({
+    request: {
+      artistName: "J. Cole",
+      trackName: "No Role Modelz",
+      albumName: "2014 Forest Hills Drive",
+      albumMbid: "5995738d-4b6f-4db6-847b-310a9dc67085",
+      trackMbid: "0e18916e-9e1d-435f-925f-512589f9233b",
+      durationMs: 292000,
+    },
+    filePath: "/tmp/09 - No Role Modelz.flac",
+    source: "soulseek",
+    options: {
+      parseFile: stubParseFile(
+        stubParsed(
+          {
+            title: "No Role Modelz",
+            artist: "J. Cole",
+            album: "2014 Forest Hills Drive",
+            mbid: "2b872eb4-dfd4-4a05-b81c-090e452b8115",
+            mbReleaseGroupId: "5995738d-4b6f-4db6-847b-310a9dc67085",
+          },
+          292,
+        ),
+      ),
+    },
+  });
+  assert.equal(outcome.decision, POST_DOWNLOAD_DECISIONS.CONFLICTED);
+  assert.equal(outcome.valid, false);
+  assert.deepEqual(outcome.contradictions, ["edition-mismatch"]);
+  assert.match(String(outcome.reason), /^edition-mismatch:/);
 });
 
 const ffmpegFixtureDir = hasFfmpeg ? mkdtempSync(join(tmpdir(), "aurral-postdownload-")) : null;

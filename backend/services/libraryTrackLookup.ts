@@ -23,8 +23,8 @@ import {
 } from "../../lib/artistCredit.ts";
 import { compareRecording, parseListingTitle } from "./trackMatching/nativeMatcher.ts";
 import {
-  coreAlbumTitle,
   isDifferentSeriesInstallment,
+  normalizeAlbumKey,
   withoutRemasterLabel,
 } from "./trackMatching/titleText.ts";
 
@@ -440,18 +440,6 @@ export function libraryTagsByPath(paths: (string | null | undefined)[]) {
   return tags;
 }
 
-const normalizedAlbum = (value: string | null | undefined) => {
-  const raw = String(value || "").trim();
-  return raw
-    ? coreAlbumTitle(raw)
-        .toLowerCase()
-        .replace(/&/g, " and ")
-        .replace(/[^\p{L}\p{N}\s]/gu, " ")
-        .replace(/\s+/g, " ")
-        .trim()
-    : "";
-};
-
 const albumMatchRank = (
   album: LibraryAlbum | null,
   track: NonNullable<ReturnType<typeof normalizePlaylistTrack>>,
@@ -462,8 +450,8 @@ const albumMatchRank = (
     if (albumMbids.some((mbid) => mbid === track.albumMbid)) return 2;
     if (albumMbids.length > 0) return 0;
   }
-  const wantedAlbum = normalizedAlbum(track.albumName);
-  if (wantedAlbum && normalizedAlbum(album.title) === wantedAlbum) return 1;
+  const wantedAlbum = normalizeAlbumKey(track.albumName);
+  if (wantedAlbum && normalizeAlbumKey(album.title) === wantedAlbum) return 1;
   return 0;
 };
 
@@ -475,8 +463,8 @@ const albumsConflict = (
   if (albumMatchRank(album, track) > 0) return false;
   const albumMbids = [album.releaseGroupMbid, album.mbid].filter(Boolean);
   if (track.albumMbid && albumMbids.length > 0) return true;
-  const wantedAlbum = normalizedAlbum(track.albumName);
-  const candidateAlbum = normalizedAlbum(album.title);
+  const wantedAlbum = normalizeAlbumKey(track.albumName);
+  const candidateAlbum = normalizeAlbumKey(album.title);
   return Boolean(wantedAlbum && candidateAlbum && wantedAlbum !== candidateAlbum);
 };
 
@@ -722,7 +710,8 @@ export function findLibraryCopies(track: PlaylistTrackInput & { artistAliases?: 
           albumMbids.length > 0 &&
           !albumMbids.includes(wanted.albumMbid!);
         const sameAlbumTitle =
-          !wanted.albumName || normalizedAlbum(wanted.albumName) === normalizedAlbum(album.title);
+          !wanted.albumName ||
+          normalizeAlbumKey(wanted.albumName) === normalizeAlbumKey(album.title);
         if (
           !sameRecording &&
           ((albumMbidConflicts && sameAlbumTitle) ||

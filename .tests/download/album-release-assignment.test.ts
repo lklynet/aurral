@@ -719,3 +719,51 @@ test("album assignment accepts files whose ISRC names the requested recordings",
     await rm(root, { recursive: true, force: true });
   }
 });
+
+test("a partial-album download accepts matched wanted tracks when an unrequested track is missing (#2482)", async () => {
+  const root = await mkdtemp(join(tmpdir(), "aurral-partial-album-"));
+  try {
+    const paths = ["01 Ain't Wastin' Time No More.flac", "02 Blue Sky.flac"].map((name) =>
+      join(root, name),
+    );
+    for (const filePath of paths) await audioFixture(filePath);
+    const manifest = pinned("eat-a-peach-release", [
+      { title: "Ain't Wastin' Time No More", trackNumber: 1, durationMs: 220000 },
+      { title: "Blue Sky", trackNumber: 2, durationMs: 311000 },
+      { title: "Mountain Jam", trackNumber: 3, durationMs: 2018000 },
+    ]);
+    const jobs = [
+      {
+        id: "wanted-blue-sky",
+        artistName: "The Band",
+        albumName: "Album",
+        trackName: "Blue Sky",
+        durationMs: 311000,
+        trackNumber: 2,
+        discNumber: 1,
+        albumTrackTitles: manifest.tracks.map((track) => track.title),
+      },
+    ];
+    const parsed = new Map([
+      [paths[0]!, fileTags("Ain't Wastin' Time No More", 1, 220)],
+      [paths[1]!, fileTags("Blue Sky", 2, 311)],
+    ]);
+    const result = await assignDownloadedAlbumFiles({
+      jobs,
+      filePaths: paths,
+      source: "qbittorrent",
+      manifest,
+      parseAudio: async (filePath) => {
+        const tags = parsed.get(filePath);
+        assert.ok(tags);
+        return tags;
+      },
+    });
+    assert.deepEqual(
+      result.accepted.map(({ jobId, filePath }) => [jobId, filePath]),
+      [["wanted-blue-sky", paths[1]]],
+    );
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});

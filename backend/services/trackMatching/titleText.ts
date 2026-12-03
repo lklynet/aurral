@@ -57,6 +57,18 @@ export function coreAlbumTitle(value: string | null | undefined) {
   return core || String(value || "").trim();
 }
 
+export function normalizeAlbumKey(value: unknown) {
+  const raw = String(value || "").trim();
+  return raw
+    ? coreAlbumTitle(raw)
+        .toLowerCase()
+        .replace(/&/g, " and ")
+        .replace(/[^\p{L}\p{N}\s]/gu, " ")
+        .replace(/\s+/g, " ")
+        .trim()
+    : "";
+}
+
 const REMASTER_WORD = /^re-?master(?:ed)?$/u;
 const REMASTER_LABEL_WORD =
   /^(?:re-?master(?:ed)?|digital(?:ly)?|version|edition|deluxe|anniversary|\d{4}|\d+(?:st|nd|rd|th))$/u;

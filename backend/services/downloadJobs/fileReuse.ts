@@ -3,7 +3,7 @@ import path from "path";
 import { isDeepStrictEqual } from "node:util";
 import * as v from "valibot";
 import { asAppError } from "../../../lib/errors.ts";
-import { coreAlbumTitle } from "../trackMatching/titleText.ts";
+import { normalizeAlbumKey } from "../trackMatching/titleText.ts";
 import { dbOps } from "../../db/helpers/index.ts";
 import {
   downloadTracker,
@@ -90,20 +90,6 @@ const VALID_AUDIO_EXTENSIONS = new Set([
   ".aac",
   ".ape",
 ]);
-
-function normalizeWords(value: unknown) {
-  return String(value || "")
-    .toLowerCase()
-    .replace(/&/g, " and ")
-    .replace(/[^\p{L}\p{N}\s]/gu, " ")
-    .replace(/\s+/g, " ")
-    .trim();
-}
-
-function normalizeAlbumKey(value: unknown) {
-  const raw = String(value || "").trim();
-  return raw ? normalizeWords(coreAlbumTitle(raw)) : "";
-}
 
 async function statFilesystemLocation(targetPath: string | null | undefined) {
   const resolved = path.resolve(String(targetPath || ""));

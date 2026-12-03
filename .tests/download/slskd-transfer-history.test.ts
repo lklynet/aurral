@@ -91,13 +91,22 @@ test("quality-profile rejections never blacklist a peer or penalize its queue po
       "quality-not-an-upgrade: current=flac-standard, candidate=flac-hires",
     );
   }
+  for (let index = 0; index < 4; index += 1) {
+    recordOutcome(
+      "siblingEditionPeer",
+      "validation_failed",
+      "edition-mismatch: downloaded file is from another edition of the requested release group",
+    );
+  }
 
   const options = buildSlskdRankingHistoryOptions();
 
   assert.equal(options.isUserBlacklisted("hiresOnlyPeer"), false);
   assert.equal(options.isUserBlacklisted("noUpgradePeer"), false);
+  assert.equal(options.isUserBlacklisted("siblingEditionPeer"), false);
   assert.equal(options.getUserQueuePenalty("hiresOnlyPeer"), 0);
   assert.equal(options.getUserQueuePenalty("noUpgradePeer"), 0);
+  assert.equal(options.getUserQueuePenalty("siblingEditionPeer"), 0);
 });
 
 test("unreadable and mismatched files still count against a peer", () => {
