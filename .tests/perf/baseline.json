@@ -279,8 +279,8 @@
   },
   "playlist tracks": {
     "queries": {
-      "cold": 23,
-      "warm": 23
+      "cold": 20,
+      "warm": 20
     },
     "bytes": 681353,
     "scans": []
@@ -295,8 +295,8 @@
   },
   "activity wanted": {
     "queries": {
-      "cold": 10,
-      "warm": 10
+      "cold": 8,
+      "warm": 8
     },
     "bytes": 1206,
     "scans": []
@@ -379,8 +379,8 @@
   },
   "subsonic getAlbumList2": {
     "queries": {
-      "cold": 43,
-      "warm": 43
+      "cold": 31,
+      "warm": 31
     },
     "bytes": 147682,
     "scans": []
@@ -451,8 +451,8 @@
   },
   "subsonic edit playlist": {
     "queries": {
-      "cold": 939,
-      "warm": 966
+      "cold": 323,
+      "warm": 359
     },
     "bytes": 22607,
     "scans": []

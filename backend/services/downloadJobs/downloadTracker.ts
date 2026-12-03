@@ -248,6 +248,23 @@ const selectCutoffCandidatesStmt = db.prepare<[string], DownloadJobsRow>(
      AND (quality_tier IS NULL OR quality_tier NOT IN (SELECT value FROM json_each(?)))
    ORDER BY created_at DESC, rowid DESC`,
 );
+const selectCutoffCandidatesInRootStmt = db.prepare<
+  [string, string, string, string],
+  DownloadJobsRow
+>(
+  `SELECT * FROM ${JOBS_TABLE} INDEXED BY idx_download_jobs_done_quality
+   WHERE status = 'done'
+     AND upgrade_for_job_id IS NULL
+     AND final_path IS NOT NULL
+     AND (quality_tier IS NULL OR quality_tier NOT IN (SELECT value FROM json_each(?)))
+     AND (
+       final_path = ?
+       OR substr(final_path, 1, length(?)) = ?
+       OR instr(final_path, '..') > 0
+       OR (substr(final_path, 1, 1) != '/' AND substr(final_path, 2, 1) != ':')
+     )
+   ORDER BY created_at DESC, rowid DESC`,
+);
 const selectActiveUpgradeTargetsStmt = db.prepare<
   [],
   Pick<DownloadJobsRow, "owner_id" | "owner_type"> & {
@@ -285,6 +302,22 @@ const selectPlaylistSummariesStmt = db.prepare<[string], SummaryRow>(
 const selectPlaylistSummariesByStatusStmt = db.prepare<[string, string], SummaryRow>(
   `SELECT ${SUMMARY_COLUMNS.join(", ")} FROM ${JOBS_TABLE}
    WHERE owner_type = ? AND status IN (SELECT value FROM json_each(?))
+   ORDER BY created_at ASC, rowid ASC`,
+);
+const selectLibrarySummariesByNamesStmt = db.prepare<[string], SummaryRow>(
+  `SELECT ${SUMMARY_COLUMNS.map((col) => `job.${col}`).join(", ")}
+   FROM json_each(?) AS wanted
+   CROSS JOIN ${JOBS_TABLE} AS job INDEXED BY idx_download_jobs_library_name
+   WHERE job.owner_type = 'library'
+     AND job.upgrade_for_job_id IS NULL
+     AND lower(trim(coalesce(job.track_name, ''))) = wanted.value
+   ORDER BY job.created_at ASC, job.rowid ASC`,
+);
+const selectLibraryUnicodeSummariesStmt = db.prepare<[], SummaryRow>(
+  `SELECT ${SUMMARY_COLUMNS.join(", ")} FROM ${JOBS_TABLE} INDEXED BY idx_download_jobs_library_unicode_name
+   WHERE owner_type = 'library'
+     AND upgrade_for_job_id IS NULL
+     AND (track_name GLOB '*[^ -~]*' OR length(track_name) <> length(CAST(track_name AS BLOB)))
    ORDER BY created_at ASC, rowid ASC`,
 );
 const NEXT_PENDING_RANK_SQL = `
@@ -2100,11 +2133,21 @@ export class DownloadTracker {
     return this._toJobs(selectByStatusStmt.all(JSON.stringify(statuses)));
   }
 
-  getWantedCandidates(preferredTiers: readonly string[]) {
-    return [
-      ...this._toJobs(selectMissingCandidatesStmt.all()),
-      ...this._toJobs(selectCutoffCandidatesStmt.all(JSON.stringify(preferredTiers))),
-    ];
+  getWantedCandidates(
+    preferredTiers: readonly string[],
+    { downloadRoot }: { downloadRoot?: string } = {},
+  ) {
+    const tiersJson = JSON.stringify(preferredTiers);
+    const cutoffRows = downloadRoot
+      ? (() => {
+          const resolvedRoot = path.resolve(downloadRoot);
+          const prefix = resolvedRoot.endsWith(path.sep)
+            ? resolvedRoot
+            : `${resolvedRoot}${path.sep}`;
+          return selectCutoffCandidatesInRootStmt.all(tiersJson, resolvedRoot, prefix, prefix);
+        })()
+      : selectCutoffCandidatesStmt.all(tiersJson);
+    return [...this._toJobs(selectMissingCandidatesStmt.all()), ...this._toJobs(cutoffRows)];
   }
 
   getActiveUpgradeTargets() {
@@ -2176,8 +2219,15 @@ export class DownloadTracker {
     return Boolean(selectJobStmt.get(id ?? null));
   }
 
-  getActiveReuseJobsByTrackName(trackName: string | null | undefined) {
-    return this._jobsNamed(selectActiveReuseNamesStmt.all(), trackNameKey(trackName));
+  getActiveReuseNameRows() {
+    return selectActiveReuseNamesStmt.all();
+  }
+
+  getActiveReuseJobsByTrackName(
+    trackName: string | null | undefined,
+    activeRows?: Pick<DownloadJobsRow, "id" | "track_name">[],
+  ) {
+    return this._jobsNamed(activeRows ?? selectActiveReuseNamesStmt.all(), trackNameKey(trackName));
   }
 
   getDoneByTrackName(trackName: string | null | undefined) {
@@ -2211,6 +2261,43 @@ export class DownloadTracker {
     const rows = statuses
       ? selectPlaylistSummariesByStatusStmt.all(playlistType, JSON.stringify(statuses))
       : selectPlaylistSummariesStmt.all(playlistType);
+    return rows.map(rowToSummary);
+  }
+
+  getLibrarySummariesByTrackNames(trackNames: readonly (string | null | undefined)[]) {
+    const normalized = [
+      ...new Set(
+        trackNames
+          .map((name) =>
+            String(name || "")
+              .trim()
+              .toLowerCase(),
+          )
+          .filter(Boolean),
+      ),
+    ];
+    if (!normalized.length) return [];
+    const asciiNames = normalized.filter((name) => !/[^\x20-\x7e]/.test(name));
+    const hasUnicode = asciiNames.length < normalized.length;
+    const rows = asciiNames.length
+      ? selectLibrarySummariesByNamesStmt.all(JSON.stringify(asciiNames))
+      : [];
+    if (!hasUnicode) return rows.map(rowToSummary);
+    const wanted = new Set(normalized);
+    const seen = new Set(rows.map((row) => row.id));
+    for (const row of selectLibraryUnicodeSummariesStmt.all()) {
+      if (
+        !seen.has(row.id) &&
+        wanted.has(
+          String(row.track_name || "")
+            .trim()
+            .toLowerCase(),
+        )
+      ) {
+        seen.add(row.id);
+        rows.push(row);
+      }
+    }
     return rows.map(rowToSummary);
   }
 

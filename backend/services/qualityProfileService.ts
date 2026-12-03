@@ -98,7 +98,7 @@ function hasUpgradeSource() {
 
 function upgradeBlocker(
   job: QualityJob | null | undefined,
-  isUnmonitored = indexUnmonitoredJobs(),
+  isUnmonitored = indexUnmonitoredJobs(job ? [job] : []),
 ) {
   if (!job?.id || job.status !== "done" || !isAurralOwnedPath(job.finalPath)) return "ineligible";
   if (getQualityState({ tier: job.qualityTier }, getQualityProfile()) === "preferred")
@@ -115,7 +115,7 @@ function upgradeBlocker(
 // Returns what adding the upgrade of a done track needs, or why it has none.
 async function prepareQualityUpgrade(
   job: QualityJob | null | undefined,
-  isUnmonitored = indexUnmonitoredJobs(),
+  isUnmonitored = indexUnmonitoredJobs(job ? [job] : []),
 ) {
   if (!job?.id || job.status !== "done" || !isAurralOwnedPath(job.finalPath)) {
     return { status: "ineligible" };
@@ -132,9 +132,10 @@ async function addUpgradesAtOnce(
   { aheadOfWaiting = false }: { aheadOfWaiting?: boolean } = {},
 ) {
   const queuedIds: string[] = [];
-  const isUnmonitored = indexUnmonitoredJobs();
-  const statuses = prepared.map(({ sourceJobId }) => {
-    const source = downloadTracker.getJob(sourceJobId);
+  const sources = prepared.map(({ sourceJobId }) => downloadTracker.getJob(sourceJobId));
+  const isUnmonitored = indexUnmonitoredJobs(sources);
+  const statuses = prepared.map(({ sourceJobId }, index) => {
+    const source = sources[index];
     const blocker = upgradeBlocker(source, isUnmonitored);
     if (blocker) return blocker;
     const upgradeJobId = downloadTracker.addUpgradeJob(source);

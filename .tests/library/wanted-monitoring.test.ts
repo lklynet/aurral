@@ -453,6 +453,34 @@ test("a Library track opens a manual replacement search on the job that filed it
   assert.ok(sources.sources.some((source) => source.id === "slskd"));
 });
 
+test("Wanted skips external done files outside the Library folder while keeping owned ones", async () => {
+  const ownedId = await createLibraryJob();
+  const externalId = downloadTracker.addJob(
+    { artistName: "External Artist", trackName: "External Song" },
+    "library",
+  );
+  assert.ok(externalId);
+  downloadTracker.setDone(externalId, "/outside/external-song.mp3");
+
+  const candidates = downloadTracker.getWantedCandidates(["flac-hires", "flac-standard"], {
+    downloadRoot: managedRoot,
+  });
+  assert.equal(
+    candidates.some((job) => job.id === ownedId),
+    true,
+  );
+  assert.equal(
+    candidates.some((job) => job.id === externalId),
+    false,
+  );
+
+  const wanted = await request<{ id: string }[]>("/api/playlists/wanted");
+  assert.deepEqual(
+    wanted.map((job) => job.id),
+    [ownedId],
+  );
+});
+
 function getJob(id: Parameters<typeof downloadTracker.getJob>[0]) {
   const job = downloadTracker.getJob(id);
   assert.ok(job, `Expected download job ${id}`);

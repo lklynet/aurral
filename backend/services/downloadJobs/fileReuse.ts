@@ -6,7 +6,12 @@ import { artistNames } from "../../../lib/artistCredit.ts";
 import { asAppError } from "../../../lib/errors.ts";
 import { coreAlbumTitle, withoutRemasterLabel } from "../trackMatching/titleText.ts";
 import { dbOps } from "../../db/helpers/index.ts";
-import { downloadTracker, type DownloadJob, type DownloadTrackInput } from "./downloadTracker.ts";
+import {
+  downloadTracker,
+  type DownloadJob,
+  type DownloadTrackInput,
+  type JobCause,
+} from "./downloadTracker.ts";
 import { db } from "../../config/db-sqlite.ts";
 import { flowPlaylistConfig } from "../playlists/flowPlaylistConfig.ts";
 import { tracksShareMembership } from "../playlists/playlistTracks.ts";
@@ -52,15 +57,59 @@ import { playlistManager } from "../playlists/playlistManager.ts";
 import { isPathWithin, readOnlyFolderPaths } from "../libraryFolders.ts";
 
 type FolderSource = keyof typeof FOLDER_SOURCES;
+export type ReuseBatchContext = {
+  downloadRoot: string;
+  readOnlyFolders?: string[];
+  activeReuseNames?: ReturnType<typeof downloadTracker.getActiveReuseNameRows>;
+  folderModels: Map<
+    string,
+    {
+      library: ReturnType<typeof getLibraryForArtistReferences>;
+      model: LibraryReadModel;
+    }
+  >;
+  pendingRefresh: {
+    playlistTypes: Set<string>;
+    shouldScheduleLibraryScan: boolean;
+    changedPaths: Set<string> | null;
+  };
+};
+
+export function createReuseBatchContext(downloadRoot?: string | null): ReuseBatchContext {
+  return {
+    downloadRoot: path.resolve(downloadRoot || resolveDownloadRoot()),
+    folderModels: new Map(),
+    pendingRefresh: {
+      playlistTypes: new Set(),
+      shouldScheduleLibraryScan: false,
+      changedPaths: new Set(),
+    },
+  };
+}
+
+export function flushReuseBatchRefresh(batch: ReuseBatchContext) {
+  const { playlistTypes, shouldScheduleLibraryScan, changedPaths } = batch.pendingRefresh;
+  if (playlistTypes.size === 0 && !shouldScheduleLibraryScan) return;
+  refreshPlaylistAfterReuse(
+    [...playlistTypes],
+    shouldScheduleLibraryScan,
+    changedPaths ? [...changedPaths] : null,
+  ).catch((error) => {
+    console.warn(`[FileReuse] Failed to refresh playlists: ${asAppError(error)?.message || error}`);
+  });
+}
+
 type SourceOptions = {
   targetPlaylistType?: string | null;
   downloadRoot?: string | null;
   excludeJobIds?: string[] | null;
   anyAlbum?: boolean;
+  batch?: ReuseBatchContext;
 };
 type ReuseTrackOptions = SourceOptions & {
   existingJobId?: string | null;
   skipHistory?: boolean;
+  isPlaylistRequest?: boolean;
 };
 type RestoreOptions = SourceOptions & {
   requeueOnMissing?: boolean;
@@ -733,15 +782,31 @@ async function findLibraryFolderSource(
   source: FolderSource,
 ): Promise<ReuseSource | null> {
   const { label, external } = FOLDER_SOURCES[source];
-  const readOnlyFolders = external ? readOnlyFolderPaths() : [];
+  const readOnlyFolders = external
+    ? (options.batch?.readOnlyFolders ??
+      (() => {
+        const folders = readOnlyFolderPaths();
+        if (options.batch) options.batch.readOnlyFolders = folders;
+        return folders;
+      })())
+    : [];
   const strictAlbum =
     String(options.targetPlaylistType || "").trim() === "library" || options.anyAlbum === false;
-  const library = getLibraryForArtistReferences({
-    source,
-    availableOnly: false,
-    references: [track?.artistMbid, ...creditedNames(track?.artistName)],
-  });
-  const { artists, albums, tracks } = buildLibraryReadModel(library);
+  const references = [track?.artistMbid, ...creditedNames(track?.artistName)];
+  const cacheKey = options.batch ? `${source}\0${JSON.stringify(references)}` : null;
+  const cached = cacheKey ? options.batch!.folderModels.get(cacheKey) : undefined;
+  const library =
+    cached?.library ??
+    getLibraryForArtistReferences({
+      source,
+      availableOnly: false,
+      references,
+    });
+  const model = cached?.model ?? buildLibraryReadModel(library);
+  if (cacheKey && !cached) {
+    options.batch!.folderModels.set(cacheKey, { library, model });
+  }
+  const { artists, albums, tracks } = model;
   const artist =
     findLibraryArtist(artists, track?.artistMbid) || findMatchingArtist(artists, track);
   if (!artist) {
@@ -1346,12 +1411,33 @@ const isPlaylistRequest = (job: DownloadJob | null) =>
   job?.requestKind === "track" &&
   Boolean(job.startedByPlaylist || job.cause?.kind === "playlist");
 
-export async function reuseTrackForPlaylist(
+export type PreparedTrackReuse = {
+  source: ReuseSource;
+  library: ReturnType<typeof getIndexedLibraryFile>;
+  finalPath: string;
+  targetPlaylistType: string;
+};
+
+export type ReuseTrackResult = {
+  reused: boolean;
+  deferred?: boolean;
+  sourceJobId?: string;
+  reason?: string | null;
+  jobId?: string;
+  sourceType?: string;
+  sourcePath?: string;
+  finalPath?: string;
+  albumName?: string | null;
+};
+
+export async function prepareReuseTrackForPlaylist(
   track: DownloadTrackInput,
   playlistType: string,
   options: ReuseTrackOptions = {},
-) {
-  const downloadRoot = path.resolve(options.downloadRoot || resolveDownloadRoot());
+): Promise<{ prepared: PreparedTrackReuse } | { prepared: null; result: ReuseTrackResult }> {
+  const batch = options.batch;
+  const downloadRoot =
+    batch?.downloadRoot ?? path.resolve(options.downloadRoot || resolveDownloadRoot());
   const targetPlaylistType = String(options.targetPlaylistType || playlistType || "").trim();
   if (targetPlaylistType === "library") {
     const excluded = new Set(
@@ -1359,15 +1445,27 @@ export async function reuseTrackForPlaylist(
         .map((id) => String(id || "").trim())
         .filter(Boolean),
     );
-    const activeSource = sortReusableJobs(
-      downloadTracker.getActiveReuseJobsByTrackName(track.trackName),
-    ).find((job) => !excluded.has(job.id) && tracksShareLibraryMembership(track, job));
+    const activeRows =
+      batch?.activeReuseNames ??
+      (() => {
+        const rows = downloadTracker.getActiveReuseNameRows();
+        if (batch) batch.activeReuseNames = rows;
+        return rows;
+      })();
+    const activeSource = activeRows.length
+      ? sortReusableJobs(
+          downloadTracker.getActiveReuseJobsByTrackName(track.trackName, activeRows),
+        ).find((job) => !excluded.has(job.id) && tracksShareLibraryMembership(track, job))
+      : undefined;
     if (activeSource) {
       return {
-        reused: false,
-        deferred: true,
-        sourceJobId: activeSource.id,
-        reason: "Waiting for an existing acquisition",
+        prepared: null,
+        result: {
+          reused: false,
+          deferred: true,
+          sourceJobId: activeSource.id,
+          reason: "Waiting for an existing acquisition",
+        },
       };
     }
   }
@@ -1378,9 +1476,10 @@ export async function reuseTrackForPlaylist(
     anyAlbum:
       options.anyAlbum !== false &&
       targetPlaylistType === "library" &&
-      isPlaylistRequest(downloadTracker.getJob(options.existingJobId)),
+      (options.isPlaylistRequest ??
+        isPlaylistRequest(downloadTracker.getJob(options.existingJobId))),
   });
-  if (!source) return { reused: false, reason };
+  if (!source) return { prepared: null, result: { reused: false, reason } };
 
   const library = getIndexedLibraryFile(source.sourcePath);
   const finalPath =
@@ -1390,17 +1489,34 @@ export async function reuseTrackForPlaylist(
         }))!
       : path.resolve(source.sourcePath);
   if (!(await fileExists(finalPath))) {
-    return { reused: false, reason: "Source file is missing" };
+    return { prepared: null, result: { reused: false, reason: "Source file is missing" } };
   }
+  return { prepared: { source, library, finalPath, targetPlaylistType } };
+}
 
-  const jobId = options.existingJobId || downloadTracker.addJob(track, playlistType);
+export function commitPreparedReuse(
+  prepared: PreparedTrackReuse,
+  track: DownloadTrackInput,
+  playlistType: string,
+  options: ReuseTrackOptions & { cause?: JobCause } = {},
+): ReuseTrackResult {
+  const { source, library, finalPath, targetPlaylistType } = prepared;
+  const batch = options.batch;
+  const jobId =
+    options.existingJobId ||
+    downloadTracker.addJob(track, playlistType, {
+      saved: true,
+      ...(options.cause && { cause: options.cause }),
+    });
   if (!jobId) {
     return { reused: false, reason: "Failed to create reuse job" };
   }
+  const metadataPatch = source.albumMetadata ?? knownIds(track, source, library);
+  const hasMetadataPatch = Object.keys(metadataPatch).length > 0;
   // A scan in another process fills a file's missing tags from its done job,
   // so the job describes the file before it is done.
   const complete = () => {
-    downloadTracker.updateMetadata(jobId, source.albumMetadata ?? knownIds(track, source, library));
+    if (hasMetadataPatch) downloadTracker.updateMetadata(jobId, metadataPatch);
     downloadTracker.setDone(
       jobId,
       finalPath,
@@ -1412,8 +1528,9 @@ export async function reuseTrackForPlaylist(
       },
     );
   };
-  if (!source.albumMetadata) {
-    complete();
+  if (!source.albumMetadata || !options.existingJobId) {
+    if (db.inTransaction) complete();
+    else db.transaction(complete)();
   } else if (
     // An album request in another process can take the job over while the
     // file checks above run.
@@ -1425,7 +1542,10 @@ export async function reuseTrackForPlaylist(
       })
       .immediate()
   ) {
-    return { reused: false, reason: "The request changed while the Library was checked" };
+    return {
+      reused: false as const,
+      reason: "The request changed while the Library was checked",
+    };
   }
   console.log(
     `[FileReuse] Reused ${source.sourceType} track for ${playlistType}: ${track.artistName} - ${track.trackName}`,
@@ -1441,25 +1561,48 @@ export async function reuseTrackForPlaylist(
     finalPath === path.resolve(source.sourcePath)
       ? []
       : downloadTracker.getDoneByFinalPath(finalPath);
-  refreshPlaylistAfterReuse(
-    [
-      playlistType,
-      ...movedFrom.map((job) => job.playlistType),
-      ...flowPlaylistConfig.getStaticPlaylistIdsUsingJobs([jobId]),
-    ],
-    targetPlaylistType === "library",
-    track.requestGroupId ? [finalPath] : null,
-  ).catch((error) => {
-    console.warn(
-      `[FileReuse] Failed to refresh playlist ${playlistType}: ${asAppError(error)?.message || error}`,
-    );
-  });
+  const refreshTypes = [
+    playlistType,
+    ...movedFrom.map((job) => job.playlistType),
+    ...flowPlaylistConfig.getStaticPlaylistIdsUsingJobs([jobId]),
+  ];
+  if (batch) {
+    for (const type of refreshTypes) batch.pendingRefresh.playlistTypes.add(type);
+    if (targetPlaylistType === "library") {
+      batch.pendingRefresh.shouldScheduleLibraryScan = true;
+      if (track.requestGroupId) {
+        batch.pendingRefresh.changedPaths?.add(finalPath);
+      } else {
+        batch.pendingRefresh.changedPaths = null;
+      }
+    }
+  } else {
+    refreshPlaylistAfterReuse(
+      refreshTypes,
+      targetPlaylistType === "library",
+      track.requestGroupId ? [finalPath] : null,
+    ).catch((error) => {
+      console.warn(
+        `[FileReuse] Failed to refresh playlist ${playlistType}: ${asAppError(error)?.message || error}`,
+      );
+    });
+  }
   return {
-    reused: true,
+    reused: true as const,
     jobId,
     sourceType: source.sourceType,
     sourcePath: finalPath,
     finalPath,
     albumName: source.albumName || track.albumName || null,
   };
+}
+
+export async function reuseTrackForPlaylist(
+  track: DownloadTrackInput,
+  playlistType: string,
+  options: ReuseTrackOptions = {},
+): Promise<ReuseTrackResult> {
+  const outcome = await prepareReuseTrackForPlaylist(track, playlistType, options);
+  if (!outcome.prepared) return outcome.result;
+  return commitPreparedReuse(outcome.prepared, track, playlistType, options);
 }
