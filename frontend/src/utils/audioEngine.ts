@@ -134,6 +134,8 @@ export function createAudioEngine(createNode: () => HTMLAudioElement = () => new
   const rememberLoudness = (src: string, loudness: Loudness) => {
     void loudness.lufs.then((lufs) => {
       if (lufs !== null) loudnessCache.set(src, lufs);
+      if (current?.loudness === loudness) current.loudness = null;
+      if (preloaded?.loudness === loudness) preloaded.loudness = null;
     });
   };
 
@@ -146,7 +148,7 @@ export function createAudioEngine(createNode: () => HTMLAudioElement = () => new
 
   const levelWhenKnown = (entry: AudioEntry) => {
     void entry.loudness?.lufs.then((lufs) => {
-      if (lufs === null || current !== entry) return;
+      if (lufs === null || current !== entry || entry.started) return;
       entry.gain = levelingGain(lufs);
       applyVolume();
     });

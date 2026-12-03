@@ -212,7 +212,7 @@ test("playback state stays truthful through every kind of pause", async () => {
   assert.equal(state(engine), "idle");
 });
 
-test("a queued track is levelled whenever its loudness arrives", async (t) => {
+test("a queued track is levelled only when its loudness arrives before it plays", async (t) => {
   vi.stubGlobal("window", {
     location: { href: "https://aurral.test/", origin: "https://aurral.test" },
   });
@@ -235,7 +235,7 @@ test("a queued track is levelled whenever its loudness arrives", async (t) => {
   for (const [answeredAt, volume] of [
     ["before the track loads", levelled],
     ["while it is starting", levelled],
-    ["after it started", levelled],
+    ["after it started", 0.5],
   ] as const) {
     answers.length = 0;
     const { engine, nodes } = setup();
@@ -293,7 +293,7 @@ test("replaying a track applies its cached loudness without another HEAD request
   active.start();
   answers[0]?.();
   await flushPromises();
-  assert.equal(active.volume, levelled);
+  assert.equal(active.volume, 0.5);
 
   engine.load({ src: "https://aurral.test/api/tracks/second" });
   assert.equal(answers.length, 2);
@@ -357,6 +357,43 @@ test("repeat-one keeps loudness when the same src loads again", async (t) => {
 
     assert.equal(active.volume, levelled, answeredAt);
   }
+});
+
+test("repeat-one retries loudness after a failed HEAD request", async (t) => {
+  vi.stubGlobal("window", {
+    location: { href: "https://aurral.test/", origin: "https://aurral.test" },
+  });
+  let calls = 0;
+  vi.stubGlobal("fetch", () => {
+    calls += 1;
+    if (calls === 1) return Promise.reject(new Error("offline"));
+    return Promise.resolve(new Response(null, { headers: { "X-Aurral-Loudness": "-6.0" } }));
+  });
+  t.onTestFinished(() => {
+    vi.unstubAllGlobals();
+  });
+  const levelled = 0.5 * levelingGain(-6);
+  const src = "https://aurral.test/api/tracks/retry";
+  const { engine, nodes } = setup();
+  engine.setLeveling(true);
+  engine.setVolume(0.5);
+  engine.load({
+    src,
+    onEnd: () => {
+      engine.load({ src });
+    },
+  });
+  const active = nodes[0];
+  assert.ok(active);
+  active.start();
+  await flushPromises();
+  assert.equal(calls, 1);
+  assert.equal(active.volume, 0.5);
+
+  active.finish();
+  await flushPromises();
+  assert.equal(calls, 2);
+  assert.equal(active.volume, levelled);
 });
 
 test("Deezer preview URLs skip loudness HEAD checks and loudness fetches do not follow redirects", async (t) => {
