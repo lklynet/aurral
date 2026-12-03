@@ -3,6 +3,7 @@ import fs from "node:fs/promises";
 import path from "node:path";
 import { createHash, randomUUID } from "node:crypto";
 import { asAppError } from "../../../lib/errors.ts";
+import { withExclusivePublish } from "../downloadUtils.ts";
 
 export const TRANSFER_MODES = new Set<unknown>(["move", "copy", "hardlink"]);
 
@@ -60,16 +61,19 @@ const temporaryPath = (target: string) =>
   path.join(path.dirname(target), `.aurral-transfer-${process.pid}-${randomUUID()}.tmp`);
 
 async function linkOrRenameNew(from: string, target: string) {
-  try {
-    await fs.link(from, target);
-    await fs.unlink(from);
-  } catch (error) {
-    if (!LINK_UNSUPPORTED.has(String(asAppError(error)?.code))) throw error;
-    if (await fs.lstat(target).catch(() => null)) {
-      throw Object.assign(new Error(`File exists: ${target}`), { code: "EEXIST" });
+  await withExclusivePublish(async () => {
+    try {
+      await fs.link(from, target);
+    } catch (error) {
+      if (!LINK_UNSUPPORTED.has(String(asAppError(error)?.code))) throw error;
+      if (await fs.lstat(target).catch(() => null)) {
+        throw Object.assign(new Error(`File exists: ${target}`), { code: "EEXIST" });
+      }
+      await fs.rename(from, target);
+      return;
     }
-    await fs.rename(from, target);
-  }
+    await fs.unlink(from);
+  });
 }
 
 async function copyNew(source: string, target: string) {
@@ -89,7 +93,7 @@ async function copyNew(source: string, target: string) {
 export async function placeFile(source: string, target: string, mode: TransferMode) {
   await fs.mkdir(path.dirname(target), { recursive: true });
   if (mode === "hardlink") {
-    await fs.link(source, target);
+    await withExclusivePublish(() => fs.link(source, target));
     return;
   }
   if (mode === "copy") {

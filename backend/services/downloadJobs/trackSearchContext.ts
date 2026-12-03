@@ -122,7 +122,7 @@ function matchesAlbumTitle(
   );
 }
 
-async function fetchArtistAliases(artistMbid: string | null | undefined) {
+export async function fetchArtistAliases(artistMbid: string | null | undefined) {
   const key = String(artistMbid || "").trim();
   if (!key || isVariousArtistsCredit(null, key)) return [];
   const cachedAliases = artistAliasCache.get(key);

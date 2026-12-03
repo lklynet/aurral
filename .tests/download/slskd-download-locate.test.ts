@@ -10,7 +10,12 @@ import {
   parseSlskdRemoteFile,
   predictSlskdLocalPathCandidates,
 } from "../../backend/services/slskdOrchestrator.ts";
-import { commitDownloadedFile } from "../../backend/services/downloadUtils.ts";
+import {
+  buildTrackFileName,
+  commitDownloadedFile,
+  sanitizePathPart,
+} from "../../backend/services/downloadUtils.ts";
+import { buildLibraryTrackPath } from "../../backend/services/downloadPaths.ts";
 
 test("parseSlskdRemoteFile reads parent folder and basename from remote paths", () => {
   assert.deepEqual(parseSlskdRemoteFile("Eir Aoi\\Best - A -\\03. Eir Aoi - IGNITE.flac"), {
@@ -148,6 +153,11 @@ test("commitDownloadedFile keeps a copy made across filesystems when the downloa
   const target = path.join(root, "aurral", "Track.flac");
   await fs.mkdir(path.dirname(source), { recursive: true });
   await fs.writeFile(source, "downloaded-audio", "utf8");
+  const link = fs.link.bind(fs);
+  vi.spyOn(fs, "link").mockImplementation(async (from, to) => {
+    if (from === source) throw Object.assign(new Error("cross-device link"), { code: "EXDEV" });
+    return link(from, to);
+  });
   const rename = fs.rename.bind(fs);
   vi.spyOn(fs, "rename").mockImplementation(async (from, to) => {
     if (from === source) throw Object.assign(new Error("cross-device link"), { code: "EXDEV" });
@@ -169,6 +179,12 @@ test("commitDownloadedFile copies to a share that refuses chmod", async (t: impo
   t.onTestFinished(async () => {
     vi.restoreAllMocks();
     await fs.rm(root, { recursive: true, force: true });
+  });
+  const link = fs.link.bind(fs);
+  vi.spyOn(fs, "link").mockImplementation(async (from, to) => {
+    if (String(from).includes("staging"))
+      throw Object.assign(new Error("cross-device link"), { code: "EXDEV" });
+    return link(from, to);
   });
   const rename = fs.rename.bind(fs);
   vi.spyOn(fs, "rename").mockImplementation(async (from, to) => {
@@ -209,4 +225,125 @@ test("commitDownloadedFile can preserve a shared source for another consumer", a
   assert.equal(await fs.readFile(finalPath, "utf8"), "shared-audio");
   assert.equal(await fs.readFile(source, "utf8"), "shared-audio");
   await fs.rm(root, { recursive: true, force: true });
+});
+
+test("sanitizePathPart, buildTrackFileName, and commitDownloadedFile bound long ASCII and multibyte names to filesystem limits", async (t: import("vite-plus/test").TestContext) => {
+  const root = await fs.mkdtemp(path.join(os.tmpdir(), "aurral-long-name-"));
+  t.onTestFinished(() => fs.rm(root, { recursive: true, force: true }));
+
+  const fionaApple =
+    "When the Pawn Hits the Conflicts He Thinks Like a King What He Knows Throws the Blows When He Goes to the Fight and He’ll Win the Whole Thing ’Fore He Enters the Ring There’s No Body to Batter When Your Mind Is Your Might So When You Go Solo, You Hold Your Own Hand and Remember That Depth Is the Greatest of Heights and If You Know Where You Stand, Then You Know Where to Land and If You Fall It Won’t Matter, Cuz You’ll Know That You’re Right";
+  const japanese = "音楽".repeat(60);
+
+  assert.equal(sanitizePathPart("OK Computer"), "OK Computer");
+  const safeFiona = sanitizePathPart(fionaApple, "Unknown Album");
+  const safeJapanese = sanitizePathPart(japanese, "Unknown Album");
+  assert.ok(Buffer.byteLength(safeFiona, "utf8") <= 200);
+  assert.ok(Buffer.byteLength(safeJapanese, "utf8") <= 200);
+  assert.equal(safeJapanese.endsWith("."), false);
+  assert.equal(Buffer.from(safeJapanese, "utf8").toString("utf8"), safeJapanese);
+  assert.notEqual(
+    sanitizePathPart(`${"a".repeat(205)} One`, "Unknown Album"),
+    sanitizePathPart(`${"a".repeat(205)} Two`, "Unknown Album"),
+  );
+  assert.notEqual(
+    sanitizePathPart(`${"a".repeat(195)}.....B`, "Unknown Album"),
+    sanitizePathPart("a".repeat(195), "Unknown Album"),
+  );
+
+  const longFileName = buildTrackFileName(
+    { trackName: `${japanese} ${fionaApple}`, trackNumber: 12, discNumber: 2 },
+    ".flac",
+  );
+  assert.ok(Buffer.byteLength(longFileName, "utf8") <= 230);
+  assert.ok(longFileName.startsWith("2-12 - "));
+  assert.ok(longFileName.endsWith(".flac"));
+
+  const source = path.join(root, "staging", "track.flac");
+  await fs.mkdir(path.dirname(source), { recursive: true });
+  await fs.writeFile(source, "audio-one", "utf8");
+  const target = path.join(root, "Fiona Apple", safeFiona, longFileName);
+  const first = await commitDownloadedFile(source, target, { preserveSource: true });
+  assert.equal(first, target);
+  assert.equal(await fs.readFile(first, "utf8"), "audio-one");
+
+  const second = await commitDownloadedFile(source, target, { preserveSource: true });
+  assert.notEqual(second, first);
+  assert.ok(Buffer.byteLength(path.basename(second), "utf8") <= 255);
+  assert.equal(await fs.readFile(second, "utf8"), "audio-one");
+
+  const nearLimitTarget = path.join(root, safeJapanese, `${"a".repeat(240)}.flac`);
+  await fs.mkdir(path.dirname(nearLimitTarget), { recursive: true });
+  await fs.writeFile(nearLimitTarget, "existing", "utf8");
+  const collided = await commitDownloadedFile(source, nearLimitTarget, { preserveSource: true });
+  assert.ok(Buffer.byteLength(path.basename(collided), "utf8") <= 255);
+  assert.equal(await fs.readFile(collided, "utf8"), "audio-one");
+
+  const sourceA = path.join(root, "staging", "a.flac");
+  const sourceB = path.join(root, "staging", "b.flac");
+  await fs.writeFile(sourceA, "audio-a", "utf8");
+  await fs.writeFile(sourceB, "audio-b", "utf8");
+  const sharedTarget = path.join(root, "Fiona Apple", safeFiona, "01 - Same.flac");
+  const [pathA, pathB] = await Promise.all([
+    commitDownloadedFile(sourceA, sharedTarget),
+    commitDownloadedFile(sourceB, sharedTarget),
+  ]);
+  assert.notEqual(pathA, pathB);
+  assert.deepEqual(
+    (await Promise.all([fs.readFile(pathA, "utf8"), fs.readFile(pathB, "utf8")])).sort(),
+    ["audio-a", "audio-b"],
+  );
+
+  const sourceC = path.join(root, "staging", "c.flac");
+  const sourceD = path.join(root, "staging", "d.flac");
+  await fs.writeFile(sourceC, "audio-c", "utf8");
+  await fs.writeFile(sourceD, "audio-d", "utf8");
+  const linkSpy = vi
+    .spyOn(fs, "link")
+    .mockRejectedValue(Object.assign(new Error("too many links"), { code: "EMLINK" }));
+  try {
+    const sharedFallbackTarget = path.join(root, "Fiona Apple", safeFiona, "02 - Fallback.flac");
+    const [pathC, pathD] = await Promise.all([
+      commitDownloadedFile(sourceC, sharedFallbackTarget),
+      commitDownloadedFile(sourceD, sharedFallbackTarget),
+    ]);
+    assert.notEqual(pathC, pathD);
+    assert.deepEqual(
+      (await Promise.all([fs.readFile(pathC, "utf8"), fs.readFile(pathD, "utf8")])).sort(),
+      ["audio-c", "audio-d"],
+    );
+  } finally {
+    linkSpy.mockRestore();
+  }
+
+  const suffixedFolder = `${safeFiona} (1999)`;
+  assert.ok(Buffer.byteLength(suffixedFolder, "utf8") > 200);
+  const libraryPath = buildLibraryTrackPath(
+    root,
+    {
+      artistName: "Fiona Apple",
+      albumFolder: suffixedFolder,
+      albumName: fionaApple,
+      trackName: "Fast as You Can",
+      trackNumber: 2,
+    },
+    ".flac",
+  );
+  assert.equal(path.basename(path.dirname(libraryPath)), suffixedFolder);
+
+  const legacyLongArtist = `Artist ${"x".repeat(180)}’s ${"z".repeat(30)}`;
+  const legacyLongAlbum = `Album ${"y".repeat(205)}`;
+  const legacyDir = path.join(root, legacyLongArtist, legacyLongAlbum);
+  await fs.mkdir(legacyDir, { recursive: true });
+  const reusedLegacyPath = buildLibraryTrackPath(
+    root,
+    {
+      artistName: legacyLongArtist.replace("’", "'"),
+      albumName: legacyLongAlbum,
+      trackName: "Track One",
+      trackNumber: 1,
+    },
+    ".flac",
+  );
+  assert.equal(path.dirname(reusedLegacyPath), legacyDir);
 });

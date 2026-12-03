@@ -19,6 +19,7 @@ export type SearchItem = {
   albumTitle?: string | null;
   artistName?: string | null;
   artistMbid?: string | null;
+  libraryArtistId?: string | null;
   artistInLibrary?: boolean | null;
   albumMbid?: string | null;
   libraryAlbumId?: string | null;
@@ -238,6 +239,12 @@ export function getTrackAlbumLink(item: SearchItem) {
 }
 
 export function getTrackArtistLink(item: SearchItem) {
+  if (item.libraryArtistId) {
+    return {
+      to: `/library/artist/${encodeURIComponent(item.libraryArtistId)}`,
+      state: { artistName: item.artistName },
+    };
+  }
   if (item.artistMbid) {
     return { to: `/artist/${item.artistMbid}`, state: { artistName: item.artistName } };
   }
@@ -363,7 +370,13 @@ function resultIdentities(item: SearchItem) {
     ].filter((key) => key !== null);
   }
   if (item.type === "album") {
-    return [item.id ? `id:${item.id}` : `text:${matchText(item.artistName, item.title)}`];
+    return [
+      item.id
+        ? `id:${item.id}`
+        : item.libraryId
+          ? `library:${item.libraryId}`
+          : `text:${matchText(item.artistName, item.title)}`,
+    ];
   }
   if (item.type === "artist") {
     return [item.id ? `id:${item.id}` : `text:${matchText(item.name)}`];

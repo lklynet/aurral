@@ -97,7 +97,7 @@ import { queryClient, queryKeys } from "../../queryClient.ts";
 import { usePluginActions } from "../../hooks/usePluginActions.ts";
 import { showFavoriteRemoved } from "../../utils/favoriteUndo.ts";
 import { libraryAlbumPath as albumLink } from "../../../../lib/albumPath.ts";
-import { albumTrackArtist } from "../../../../lib/artistCredit.ts";
+import { albumTrackArtist, isVariousArtistsCredit } from "../../../../lib/artistCredit.ts";
 import {
   type LibraryPageTrack,
   type LibraryRemoval,
@@ -152,7 +152,20 @@ type SaveTracksOptions = {
 };
 
 const trackArtistMbid = (track: LibraryTrack, artist: LibraryArtist | null | undefined) =>
-  isAlbumArtistCredit(track, artist) ? artist?.mbid || null : null;
+  track.artistMbid ||
+  (!isVariousArtistsCredit(artist?.name, artist?.mbid) && isAlbumArtistCredit(track, artist)
+    ? artist?.mbid || null
+    : null);
+
+const trackLibraryArtistId = (track: LibraryTrack, artist: LibraryArtist | null | undefined) =>
+  track.libraryArtistId ??
+  (track.artistMbid
+    ? track.artistMbid === artist?.mbid
+      ? (artist?.id ?? null)
+      : null
+    : !isVariousArtistsCredit(artist?.name, artist?.mbid) && isAlbumArtistCredit(track, artist)
+      ? (artist?.id ?? null)
+      : null);
 
 const hasAurralTrackFile = (track: LibraryTrack) =>
   (track?.files || []).some((file) => file.source === "aurral");
@@ -438,7 +451,7 @@ export function useLibraryActions({
             artistName: albumTrackArtist(artist?.name, artist?.mbid, track?.artistName),
             trackName: track?.title || "",
             albumName: album?.title || "",
-            artistMbid: artist?.mbid || "",
+            artistMbid: trackArtistMbid(track, artist) || "",
             albumMbid: album?.releaseGroupMbid || album?.mbid || "",
             trackMbid: track?.mbid || "",
             releaseYear: yearOf(album?.releaseDate),
@@ -648,10 +661,10 @@ export function useLibraryActions({
       const artist = getArtistForAlbum(album);
       const relation = track?.albums?.find((entry) => String(entry.albumId) === String(album?.id));
       const payload = {
-        artistName: artist?.name || track?.artistName || "",
+        artistName: albumTrackArtist(artist?.name, artist?.mbid, track?.artistName),
         trackName: track?.title || "",
         albumName: album?.title || track?.albumName || "",
-        artistMbid: artist?.mbid || "",
+        artistMbid: trackArtistMbid(track, artist) || "",
         albumMbid: album?.releaseGroupMbid || album?.mbid || "",
         trackMbid: track?.mbid || "",
         releaseYear: yearOf(album?.releaseDate),
@@ -806,7 +819,7 @@ export function useLibraryActions({
         trackMbid: track.mbid || null,
         libraryTrackId: file && album ? track.id : null,
         libraryAlbumId: file && album ? album.id : null,
-        libraryArtistId: isAlbumArtistCredit(track, artist) ? (artist?.id ?? null) : null,
+        libraryArtistId: trackLibraryArtistId(track, artist),
         durationMs: Number(track.durationMs || file?.durationMs || 0) || null,
         recordHistory: true,
         artwork: track.artworkUrl || album?.coverUrl || "",
@@ -1488,6 +1501,8 @@ export function useLibraryActions({
           ]
         : []),
     ];
+    const resolvedArtistId = trackLibraryArtistId(track, artist);
+    const resolvedArtistMbid = trackArtistMbid(track, artist);
     return {
       key: track.id,
       number: index + 1,
@@ -1501,7 +1516,12 @@ export function useLibraryActions({
       subtitle: artistName,
       artist: {
         label: artistName,
-        to: isAlbumArtistCredit(track, artist) ? libraryArtistPath(artist) : null,
+        to:
+          resolvedArtistId != null
+            ? libraryArtistPath({ id: resolvedArtistId })
+            : resolvedArtistMbid
+              ? `/artist/${encodeURIComponent(resolvedArtistMbid)}`
+              : null,
       },
       album: { label: albumName, to: libraryAlbumPath(album) },
       cover: {

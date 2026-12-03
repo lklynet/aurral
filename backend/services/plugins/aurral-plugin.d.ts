@@ -224,5 +224,8 @@ export interface AurralPlugin {
   events?: { [Name in keyof Events]?: (input: EventInput<Name>) => Answer<unknown> };
   downloadSource?: DownloadSource;
   importList?: { fetch(input: Base & { url: string }): Answer<ImportedPlaylist> };
+  radio?(
+    input: Base & { user: User; seed: { trackId: number }; count: number },
+  ): Answer<{ trackIds: number[] } | null>;
   scheduled?(input: Base): Answer<unknown>;
 }

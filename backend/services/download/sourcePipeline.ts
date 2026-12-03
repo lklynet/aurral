@@ -48,6 +48,7 @@ import {
 } from "../pipelineHelpers.ts";
 import {
   buildSourceCandidates,
+  formatNoSuitableResultsReason,
   selectVerifiedDownloadedFile,
   toPipelineCandidate,
   usableEvaluationEntries,
@@ -325,10 +326,19 @@ async function handleSearch(
   });
   const candidates = usableEvaluationEntries(evaluation).map(toPipelineCandidate);
   if (candidates.length === 0)
-    return helpers.failOrTryNextSource(payload, job, "No suitable search results", {
-      rawResultCount: results.length,
-      rankedCount: evaluation.evaluations.length,
-    });
+    return helpers.failOrTryNextSource(
+      payload,
+      job,
+      formatNoSuitableResultsReason(
+        "No suitable search results",
+        evaluation,
+        resolvedTrack.durationMs,
+      ),
+      {
+        rawResultCount: results.length,
+        rankedCount: evaluation.evaluations.length,
+      },
+    );
   return {
     ...payload,
     phase: "download",

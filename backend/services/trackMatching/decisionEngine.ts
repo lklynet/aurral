@@ -133,16 +133,15 @@ function evaluate<Raw extends RawSearchResult>(
     typeof providerEvidence === "function"
       ? providerEvidence(candidate, index)
       : providerEvidence?.[index] || null;
-  const assessed = decideRecording(
-    recordingRequest(request),
-    normalized.map((candidate, index) =>
-      matcherCandidate(candidate, request, evidenceFor(candidate, index)),
-    ),
+  const matchedInputs = normalized.map((candidate, index) =>
+    matcherCandidate(candidate, request, evidenceFor(candidate, index)),
   );
+  const assessed = decideRecording(recordingRequest(request), matchedInputs);
   const evaluations = assessed.candidates
     .flatMap((match, index) => {
       const candidate = normalized[index];
       if (!candidate) return [];
+      const matchedInput = matchedInputs[index];
       const evidence = evidenceFor(candidate, index);
       const locked = candidate.provider?.locked === true;
       const expectedTrackNumber = Number(request.trackNumber || 0);
@@ -219,7 +218,7 @@ function evaluate<Raw extends RawSearchResult>(
                 : null,
           reasons: [
             ...match.contradictions,
-            ...(!candidate.artists?.length && !evidence?.folder?.artistScore
+            ...(!matchedInput?.artists?.length && !evidence?.folder?.artistScore
               ? ["requested artist missing"]
               : []),
           ],
@@ -231,6 +230,7 @@ function evaluate<Raw extends RawSearchResult>(
           ],
           distance: 1 - match.score,
           rawDistance: 1 - match.score,
+          titleSimilarity: match.titleSimilarity,
           recommendation:
             decision === "accept" ? "strong" : decision === "verify" ? "medium" : "none",
           aurralEvidence: {
@@ -320,6 +320,45 @@ export type TrackEvaluation<Raw extends RawSearchResult = RawSearchResult> = Ret
 >;
 export type CandidateEvaluation<Raw extends RawSearchResult = RawSearchResult> =
   TrackEvaluation<Raw>["evaluations"][number];
+
+function formatLength(durationMs: number) {
+  const totalSeconds = Math.max(0, Math.round(durationMs / 1000));
+  const hours = Math.floor(totalSeconds / 3600);
+  const minutes = Math.floor((totalSeconds % 3600) / 60);
+  const seconds = totalSeconds % 60;
+  const pad = (value: number) => String(value).padStart(2, "0");
+  return hours > 0 ? `${hours}:${pad(minutes)}:${pad(seconds)}` : `${pad(minutes)}:${pad(seconds)}`;
+}
+
+export function formatNoSuitableResultsReason<Raw extends RawSearchResult>(
+  baseReason: string,
+  evaluation: TrackEvaluation<Raw> | null | undefined,
+  expectedDurationMs: number | null | undefined,
+  include?: (entry: CandidateEvaluation<Raw>) => boolean,
+) {
+  const expected = Number(expectedDurationMs);
+  if (!evaluation?.evaluations?.length || !Number.isFinite(expected) || expected <= 0) {
+    return baseReason;
+  }
+  let closestDurationMs: number | null = null;
+  let smallestDiffMs = Infinity;
+  for (const entry of evaluation.evaluations) {
+    if (include && !include(entry)) continue;
+    if (entry.reason === "locked") continue;
+    if (entry.contradictions.length !== 1 || entry.contradictions[0] !== "duration") continue;
+    if (entry.reasons.includes("requested artist missing")) continue;
+    if (entry.titleSimilarity < MATCH_POLICY.minTitleSimilarity) continue;
+    const candidateDuration = Number(entry.candidate.durationMs);
+    if (!Number.isFinite(candidateDuration) || candidateDuration <= 0) continue;
+    const diff = Math.abs(candidateDuration - expected);
+    if (diff < smallestDiffMs) {
+      smallestDiffMs = diff;
+      closestDurationMs = candidateDuration;
+    }
+  }
+  if (closestDurationMs == null) return baseReason;
+  return `${baseReason} (closest length ${formatLength(closestDurationMs)}, expected ${formatLength(expected)})`;
+}
 
 export async function evaluateTrackCandidates<Raw extends RawSearchResult = RawSearchResult>({
   request,

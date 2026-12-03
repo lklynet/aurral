@@ -44,6 +44,7 @@ import { logger, safeLogDiagnostic } from "./logger.ts";
 import { isPathWithin } from "./libraryFolders.ts";
 import { yearFirstReleaseDate } from "../../lib/releaseDate.ts";
 import {
+  artistMbidsFromTag,
   tagValues,
   trackArtistCreditFromTags,
   VARIOUS_ARTISTS_MBID,
@@ -151,7 +152,7 @@ const applyMetadataEnrichment = (
     date: trusted.releaseYear,
     trackNumber: trusted.trackNumber,
     discNumber: trusted.discNumber,
-    mbArtistId: trusted.artistMbid,
+    mbArtistId: isVariousArtistsCredit(null, trusted.artistMbid) ? null : trusted.artistMbid,
     mbAlbumArtistId: isVariousArtistsCredit(tagValues(common.albumArtist)[0])
       ? null
       : trusted.artistMbid,
@@ -180,11 +181,44 @@ function readPathFallback(filePath: string, rootPath: string) {
   };
 }
 
+const UNKNOWN_ARTIST_TAG = /^unknown(?:\s+artist)?$/i;
+const UNKNOWN_ALBUM_TAG = /^unknown(?:\s+album)?$/i;
+const URL_TAG = /^(?:https?:\/\/|www\.)/i;
+const YEAR_TAG = /^(?:19|20)\d{2}$/;
+
 function buildMetadataRecord(metadata: ScannedMetadata, filePath: string, rootPath: string) {
   const common = normalizeMetadata(metadata);
   const fallback = readPathFallback(filePath, rootPath);
-  const [taggedAlbumArtist = ""] = tagValues(common.albumArtist);
-  const albumName = text(common.album) || fallback.albumName;
+  const releaseDate = yearFirstReleaseDate(
+    text(
+      common.originalDate ||
+        common.originalYear ||
+        common.releaseDate ||
+        common.date ||
+        common.year,
+    ),
+  );
+  const releaseYear = /^\d{4}/.exec(releaseDate ?? "")?.[0] || "";
+  const rawAlbumArtist =
+    tagValues(common.albumArtist)[0] || tagValues(common.albumArtists)[0] || "";
+  const rawTrackArtist = tagValues(common.artist)[0] || tagValues(common.artists)[0] || "";
+  const usableTrackArtist =
+    rawTrackArtist && !UNKNOWN_ARTIST_TAG.test(rawTrackArtist) ? rawTrackArtist : "";
+  const fallbackArtist = fallback.artistName !== "Unknown Artist" ? fallback.artistName : "";
+  const alternateArtist = usableTrackArtist || fallbackArtist;
+  const albumArtistInvalid =
+    UNKNOWN_ARTIST_TAG.test(rawAlbumArtist) ||
+    (!common.mbAlbumArtistId &&
+      (URL_TAG.test(rawAlbumArtist) ||
+        (Boolean(alternateArtist) &&
+          YEAR_TAG.test(rawAlbumArtist) &&
+          rawAlbumArtist === releaseYear &&
+          !alternateArtist.includes(rawAlbumArtist))));
+  const taggedAlbumArtist = rawAlbumArtist && !albumArtistInvalid ? rawAlbumArtist : "";
+  const rawAlbum = text(common.album);
+  const taggedAlbum = rawAlbum && !UNKNOWN_ALBUM_TAG.test(rawAlbum) ? rawAlbum : "";
+  const albumName = taggedAlbum || fallback.albumName;
+  const albumFromFolder = !taggedAlbum && fallback.albumName !== "Unknown Album";
   const title = text(common.title) || fallback.title;
   const trackNumber = numberPart(common.trackNumber, fallback.trackNumber);
   const discNumber = numberPart(common.discNumber, fallback.discNumber) || 1;
@@ -204,10 +238,11 @@ function buildMetadataRecord(metadata: ScannedMetadata, filePath: string, rootPa
   const artistName =
     artistMbid === VARIOUS_ARTISTS_MBID
       ? "Various Artists"
-      : taggedAlbumArtist || tagValues(common.artist)[0] || fallback.artistName;
+      : taggedAlbumArtist || usableTrackArtist || fallback.artistName;
   const albumMbid = normalizeMbid(common.mbReleaseId);
   const releaseGroupMbid = normalizeMbid(common.mbReleaseGroupId);
   const trackMbid = normalizeMbid(common.mbRecordingId);
+  const releaseTrackMbid = normalizeMbid(common.mbReleaseTrackId);
   const artistKey =
     (artistMbid && buildIdentityKey("mbid", artistMbid)) ||
     buildFallbackIdentityKey("artist", artistName);
@@ -228,22 +263,17 @@ function buildMetadataRecord(metadata: ScannedMetadata, filePath: string, rootPa
     albumMbid,
     releaseGroupMbid,
     albumName,
+    albumFromFolder,
     trackKey,
     trackMbid,
+    releaseTrackMbid,
     trackArtistName: trackArtistCreditFromTags(common.artist, common.artists),
+    trackArtistMbids: artistMbidsFromTag(common.mbArtistId),
     title,
     trackNumber,
     discNumber,
     albumArtist: taggedAlbumArtist || artistName,
-    releaseDate: yearFirstReleaseDate(
-      text(
-        common.originalDate ||
-          common.originalYear ||
-          common.releaseDate ||
-          common.date ||
-          common.year,
-      ),
-    ),
+    releaseDate,
     artistMetadata: { tags: common },
     albumMetadata: { tags: common },
     trackMetadata: { tags: common },
@@ -618,6 +648,7 @@ export async function scanMusicRoot({
             artistName:
               trackPerformerStmt.get(trackKey, filePath, filePath, record.trackArtistName || null)
                 ?.artist_tag ?? (trackCreditedStmt.get(trackKey) ? null : record.artistName),
+            artistMbids: record.trackArtistMbids.length ? record.trackArtistMbids : null,
             metadata: {
               ...readRawLibraryMetadata(listedTrack?.metadata_json),
               ...record.trackMetadata,

@@ -1,7 +1,7 @@
 import { constants } from "fs";
 import fs from "fs/promises";
 import path from "path";
-import { parseFile } from "music-metadata";
+import { parseFile } from "../musicMetadata.ts";
 import { downloadTracker } from "./downloadTracker.ts";
 import { isDownloadJobCancelled, restoreDownloadJobCancellations } from "./downloadCancellation.ts";
 import { withDownloadImportLock } from "./downloadLocks.ts";

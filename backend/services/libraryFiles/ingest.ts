@@ -20,7 +20,7 @@ import {
 } from "../downloadPaths.ts";
 import { AUDIO_EXTENSIONS, buildMetadataRecord } from "../libraryFileScanner.ts";
 import { isPathWithin, readOnlyFolderPaths } from "../libraryFolders.ts";
-import { getLibraryMediaFile } from "../libraryMediaStore.ts";
+import { getLibraryMediaFile, isSameLibraryName } from "../libraryMediaStore.ts";
 import { invalidateLibraryQueryCache } from "../libraryQueryService.ts";
 import { logger, safeLogDiagnostic } from "../logger.ts";
 import {
@@ -177,8 +177,27 @@ async function listSourceFiles(operation: LibraryFileOperation) {
   if (files.length) addLibraryFileOperationItems(operation.id, files);
 }
 
-const unknownIdentity = (record: LibraryFileRecord) =>
-  record.artistName === "Unknown Artist" || record.albumName === "Unknown Album";
+const hasUnknownArtist = (artistName: string) => artistName === "Unknown Artist";
+const hasUnknownAlbum = (albumName: string) => albumName === "Unknown Album";
+const unknownIdentity = (record: { artistName: string; albumName: string }) =>
+  hasUnknownArtist(record.artistName) || hasUnknownAlbum(record.albumName);
+
+function unknownIdentityReason(
+  record: { artistName: string; albumName: string },
+  triedLookup = false,
+) {
+  const missingArtist = hasUnknownArtist(record.artistName);
+  const missingAlbum = hasUnknownAlbum(record.albumName);
+  if (missingArtist && missingAlbum) {
+    return "Artist and album unknown. Add tags or use an Artist/Album folder.";
+  }
+  if (missingAlbum) {
+    return triedLookup
+      ? "Album unknown and MusicBrainz had no confident match. Add an Album tag or use an Artist/Album folder."
+      : "Album unknown. Add an Album tag, use an Artist/Album folder, or enable Fill in missing tags.";
+  }
+  return "Artist unknown. Add an Artist tag or use an Artist/Album folder.";
+}
 
 async function planFill(
   item: LibraryFileItem,
@@ -186,24 +205,43 @@ async function planFill(
   match: LibraryMatch,
   metadata: IAudioMetadata,
   albums: TagFillAlbums,
+  recording: Recording,
+  {
+    allowTrackLookup = false,
+    probeWritable = false,
+  }: { allowTrackLookup?: boolean; probeWritable?: boolean } = {},
 ) {
   const durationS = Number(metadata.format?.duration);
+  const albumTitleFromFolderWithMbid = Boolean(
+    record.albumFromFolder &&
+    !match.album &&
+    (record.releaseGroupMbid || record.albumMbid || record.releaseTrackMbid || record.trackMbid),
+  );
   return planTagFill(
     {
       filePath: item.sourcePath,
       album: {
         releaseGroupMbid: record.releaseGroupMbid || match.album?.release_group_mbid || null,
         releaseMbid: record.albumMbid || match.album?.mbid || null,
-        title: match.albumName,
-        year: metadata.common?.year || match.album?.release_date || null,
+        title:
+          hasUnknownAlbum(match.albumName) || albumTitleFromFolderWithMbid ? "" : match.albumName,
+        year: record.releaseDate || metadata.common?.year || match.album?.release_date || null,
       },
-      artist: { name: match.artistName, mbid: match.artistMbid },
+      artist: {
+        name: hasUnknownArtist(match.artistName) ? "" : match.artistName,
+        mbid: match.artistMbid,
+      },
       file: {
         title: record.title,
         trackNumber: record.trackNumber || null,
         discNumber: record.discNumber || null,
-        durationMs: Number.isFinite(durationS) ? Math.round(durationS * 1000) : null,
+        durationMs:
+          recording.durationMs ??
+          (Number.isFinite(durationS) ? Math.round(durationS * 1000) : null),
       },
+      allowTrackLookup,
+      requireWritable: false,
+      probeWritable,
     },
     albums,
   );
@@ -254,18 +292,57 @@ async function compareWithLibrary(source: Recording, candidates: string[], title
   };
 }
 
-const tagText = (value: unknown) => (typeof value === "string" ? value : null);
+const tagText = (value: unknown) =>
+  typeof value === "string" && value.trim() ? value.trim() : null;
 
-const plannedIdentity = (record: LibraryFileRecord, tags: TagFillTags = {}) => {
+const tagNumber = (value: unknown) => {
+  const parsed = Number(value);
+  return Number.isSafeInteger(parsed) && parsed > 0 ? parsed : null;
+};
+
+const plannedIdentity = (
+  record: LibraryFileRecord,
+  tags: TagFillTags = {},
+  { applyAlbumArtist = false }: { applyAlbumArtist?: boolean } = {},
+) => {
+  const resolvedAlbumArtist = tagText(tags.albumArtist);
+  const resolvedArtist = resolvedAlbumArtist || tagText(tags.artist);
+  const resolvedAlbum = tagText(tags.album);
+  const useAlbumArtist = applyAlbumArtist && Boolean(resolvedAlbumArtist);
   const planned = {
     ...record,
+    artistName:
+      (hasUnknownArtist(record.artistName) && resolvedArtist) ||
+      (useAlbumArtist && resolvedAlbumArtist) ||
+      record.artistName,
+    artistMbid:
+      (useAlbumArtist ? tagText(tags.albumArtistMbid) : null) ||
+      record.artistMbid ||
+      tagText(tags.albumArtistMbid) ||
+      tagText(tags.artistMbid) ||
+      null,
+    albumName:
+      (hasUnknownAlbum(record.albumName) || record.albumFromFolder) && resolvedAlbum
+        ? resolvedAlbum
+        : record.albumName,
+    trackNumber: record.trackNumber || tagNumber(tags.trackNumber) || 0,
+    discNumber: tagNumber(tags.discNumber) || record.discNumber,
     trackMbid: record.trackMbid || tagText(tags.recordingMbid) || null,
     releaseGroupMbid: record.releaseGroupMbid || tagText(tags.releaseGroupMbid) || null,
     albumMbid: record.albumMbid || tagText(tags.releaseMbid) || null,
   };
-  const changed = (["trackMbid", "releaseGroupMbid", "albumMbid"] as const).some(
-    (field) => planned[field] !== record[field],
-  );
+  const changed = (
+    [
+      "artistName",
+      "artistMbid",
+      "albumName",
+      "trackNumber",
+      "discNumber",
+      "trackMbid",
+      "releaseGroupMbid",
+      "albumMbid",
+    ] as const
+  ).some((field) => planned[field] !== record[field]);
   return changed ? planned : null;
 };
 
@@ -279,6 +356,10 @@ async function placeRecord(
   metadata: IAudioMetadata,
   albums: TagFillAlbums,
   recording: Recording,
+  {
+    allowTrackLookup = false,
+    fillTags = false,
+  }: { allowTrackLookup?: boolean; fillTags?: boolean } = {},
 ) {
   const sameTrack = async (found: LibraryMatch) => {
     const files = [];
@@ -287,11 +368,89 @@ async function placeRecord(
     return { ...found, files };
   };
   const match = await sameTrack(matchLibraryRecord(record));
-  if (match.files.length) return { match, fill: null };
-  const fill = await planFill(item, record, match, metadata, albums);
-  const planned = plannedIdentity(record, fill.tags);
+  const recordingOnlyMatch = Boolean(
+    match.album &&
+    !record.releaseGroupMbid &&
+    !record.albumMbid &&
+    !record.releaseTrackMbid &&
+    hasUnknownAlbum(record.albumName) &&
+    record.trackMbid,
+  );
+  const folderMatchWithReleaseTrack = Boolean(
+    match.album &&
+    record.albumFromFolder &&
+    !record.releaseGroupMbid &&
+    !record.albumMbid &&
+    record.releaseTrackMbid,
+  );
+  const provisionalAlbumMatch = recordingOnlyMatch || folderMatchWithReleaseTrack;
+  if (match.files.length && !record.releaseTrackMbid && !provisionalAlbumMatch) {
+    return { match, fill: null };
+  }
+  const fillMatch = provisionalAlbumMatch
+    ? {
+        ...match,
+        album: null,
+        albumName: record.albumFromFolder ? "Unknown Album" : record.albumName,
+        artistName: record.artistName,
+        artistMbid: record.artistMbid ?? null,
+      }
+    : match;
+  const fill = await planFill(item, record, fillMatch, metadata, albums, recording, {
+    allowTrackLookup,
+    probeWritable: fillTags,
+  });
+  const resolvedGroup = tagText(fill.tags?.releaseGroupMbid)?.toLowerCase() ?? null;
+  const matchedGroup = match.album?.release_group_mbid?.trim().toLowerCase() ?? null;
+  const resolvedAlbum = tagText(fill.tags?.album);
+  const differentAlbum = Boolean(
+    (resolvedGroup && matchedGroup && resolvedGroup !== matchedGroup) ||
+    (resolvedGroup &&
+      !matchedGroup &&
+      resolvedAlbum &&
+      !isSameLibraryName(resolvedAlbum, match.albumName)),
+  );
+  const canWriteAlbumArtist = Boolean(
+    fillTags && fill.writable !== false && tagText(fill.tags?.albumArtist),
+  );
+  const planned = plannedIdentity(record, fill.tags, { applyAlbumArtist: canWriteAlbumArtist });
   const byIds = planned ? await sameTrack(matchLibraryRecord(planned)) : null;
-  const better = byIds && (byIds.files.length || (byIds.album && !match.album));
+  if (match.files.length) {
+    if (provisionalAlbumMatch) {
+      if (differentAlbum && byIds) return { match: byIds, fill };
+      if (recordingOnlyMatch && fill.unmatched) return { match, fill };
+    }
+    return {
+      match: fill.unmatched ? { ...match, files: [] } : match,
+      fill,
+    };
+  }
+  if (provisionalAlbumMatch) {
+    if (differentAlbum && byIds) return { match: byIds, fill };
+    if (!fill.tags) return { match: fillMatch, fill };
+  }
+  const resolvedUnknown =
+    byIds !== null &&
+    ((hasUnknownArtist(match.artistName) && !hasUnknownArtist(byIds.artistName)) ||
+      (hasUnknownAlbum(match.albumName) && !hasUnknownAlbum(byIds.albumName)));
+  const resolvedFolderAlbum =
+    byIds !== null &&
+    !match.album &&
+    record.albumFromFolder &&
+    Boolean(resolvedAlbum) &&
+    !isSameLibraryName(match.albumName, byIds.albumName);
+  const resolvedAlbumArtist =
+    byIds !== null &&
+    !match.album &&
+    canWriteAlbumArtist &&
+    !isSameLibraryName(match.artistName, byIds.artistName);
+  const better =
+    byIds &&
+    (byIds.files.length ||
+      (byIds.album && !match.album) ||
+      resolvedUnknown ||
+      resolvedFolderAlbum ||
+      resolvedAlbumArtist);
   return { match: better ? byIds : match, fill };
 }
 
@@ -312,19 +471,45 @@ async function planItem(
     return { status: "skipped", reason: "Aurral could not read this file." };
   }
   const record = buildMetadataRecord(metadata, item.sourcePath, sourceRoot);
-  if (unknownIdentity(record)) {
+  const hasEmbeddedMbid = Boolean(
+    record.releaseGroupMbid || record.albumMbid || record.trackMbid || record.releaseTrackMbid,
+  );
+  const canLookupMissingAlbum =
+    operation.options.fillTags === true &&
+    !hasUnknownArtist(record.artistName) &&
+    hasUnknownAlbum(record.albumName) &&
+    Boolean(record.title);
+  if (unknownIdentity(record) && !hasEmbeddedMbid && !canLookupMissingAlbum) {
     return {
       status: "skipped",
-      reason: "Artist and album unknown. Add tags or use an Artist/Album folder.",
+      reason: unknownIdentityReason(record),
     };
   }
   const recording = await readRecording(item.sourcePath, metadata);
-  const { match, fill } = await placeRecord(item, record, metadata, albums, recording);
+  const { match, fill } = await placeRecord(item, record, metadata, albums, recording, {
+    allowTrackLookup: canLookupMissingAlbum,
+    fillTags: operation.options.fillTags === true,
+  });
+  if (unknownIdentity({ artistName: match.artistName, albumName: match.albumName })) {
+    const planningReason = fill?.reason && !fill.unmatched ? fill.reason : null;
+    return {
+      status: "skipped",
+      reason:
+        planningReason ||
+        unknownIdentityReason(
+          { artistName: match.artistName, albumName: match.albumName },
+          canLookupMissingAlbum || hasEmbeddedMbid,
+        ),
+    };
+  }
+  const canWriteTags = Boolean(operation.options.fillTags && fill?.tags && fill.writable !== false);
+  const trackNumber = (canWriteTags && tagNumber(fill?.tags?.trackNumber)) || record.trackNumber;
+  const discNumber = (canWriteTags && tagNumber(fill?.tags?.discNumber)) || record.discNumber;
   const details = {
     artistName: match.artistName,
     albumName: match.albumName,
     title: record.title,
-    trackNumber: record.trackNumber || null,
+    trackNumber: trackNumber || null,
     existingAlbum: Boolean(match.album),
   };
   const libraryCopy = async (candidates: string[]) => {
@@ -356,10 +541,11 @@ async function planItem(
     root,
     {
       artistName: match.artistName,
-      albumName: libraryAlbumFolder(match.album) ?? match.albumName,
+      albumFolder: libraryAlbumFolder(match.album),
+      albumName: match.albumName,
       trackName: record.title,
-      trackNumber: record.trackNumber,
-      discNumber: record.discNumber,
+      trackNumber,
+      discNumber,
     },
     path.extname(item.sourcePath),
   );
@@ -373,19 +559,21 @@ async function planItem(
   const taken = findLibraryFileVariant(target);
   if (taken) {
     if (await libraryCopy([taken])) return identicalCopy(taken);
-    const occupant = findLibraryTrackAtPath(taken, {
-      ...record,
-      artistName: match.artistName,
-      albumName: match.albumName,
-    });
+    const conflictingReleaseTrack = Boolean(record.releaseTrackMbid && fill?.unmatched);
+    const occupant = conflictingReleaseTrack
+      ? null
+      : findLibraryTrackAtPath(taken, {
+          ...record,
+          artistName: match.artistName,
+          albumName: match.albumName,
+          trackNumber,
+          discNumber,
+        });
     if (occupant) return sameRecording([taken], occupant.title);
     return { status: "skipped", targetPath: taken, reason: TAKEN_NAME_REASON, details };
   }
   if (plannedTargets.has(libraryPathKey(target))) {
-    const claim = [
-      record.discNumber > 1 && `disc ${record.discNumber}`,
-      record.trackNumber && `track ${record.trackNumber}`,
-    ]
+    const claim = [discNumber > 1 && `disc ${discNumber}`, trackNumber && `track ${trackNumber}`]
       .filter(Boolean)
       .join(", ");
     return {
@@ -406,7 +594,7 @@ async function planItem(
     details: {
       ...details,
       action: "file",
-      ...(fill!.tags && {
+      ...(canWriteTags && {
         actions: ["file", "tags"],
         tags: fill!.tags,
         tagFields: fill!.fields,
@@ -496,7 +684,7 @@ async function removeKeptSource(item: FiledItem) {
   };
 }
 
-async function fileItem(operation: LibraryFileOperation, item: FiledItem) {
+async function fileItem(operation: LibraryFileOperation, item: FiledItem, retryOnExist = true) {
   const { mode } = operation.options;
   const source = item.sourcePath;
   const target = item.targetPath;
@@ -521,7 +709,7 @@ async function fileItem(operation: LibraryFileOperation, item: FiledItem) {
       await placeFile(source, target, mode);
     } catch (error) {
       const failure = asAppError(error);
-      if (failure?.code === "EEXIST") return fileItem(operation, item);
+      if (failure?.code === "EEXIST" && retryOnExist) return fileItem(operation, item, false);
       return {
         status: "failed",
         reason: `Aurral could not ${mode} this file: ${failure?.code || failure?.message}`,

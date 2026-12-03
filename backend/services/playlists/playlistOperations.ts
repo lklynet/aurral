@@ -53,7 +53,13 @@ import type {
   LibraryMediaFilesRow,
   LibraryTracksRow,
 } from "../../db/rows.ts";
-import { discardLibraryJobs, linkTracksToLibrary, releaseLibraryJobs } from "./playlistLibrary.ts";
+import {
+  discardLibraryJobs,
+  jobAlbumConflicts,
+  jobFitsPlaylistTrack,
+  linkTracksToLibrary,
+  releaseLibraryJobs,
+} from "./playlistLibrary.ts";
 import { unknownList } from "../../../lib/unknownList.ts";
 import { isRecord } from "../../../lib/isRecord.ts";
 import { reorderInPlace } from "../../../lib/reorderInPlace.ts";
@@ -188,7 +194,10 @@ const indexedFileStmt = db.prepare<
 >(`
   SELECT media.path, media.source, media.duration_ms, media.quality_json, track.title, track.mbid AS track_mbid,
     COALESCE(track.artist_name, artist.name) AS artist_name,
-    CASE WHEN track.artist_name IS NULL OR track.artist_name = artist.name THEN artist.mbid END AS artist_mbid,
+    COALESCE(
+      track.artist_mbid,
+      CASE WHEN track.artist_name IS NULL OR track.artist_name = artist.name THEN artist.mbid END
+    ) AS artist_mbid,
     album.title AS album_title, album.release_group_mbid AS album_mbid,
     link.track_number, link.disc_number
   FROM library_media_files AS media
@@ -575,6 +584,27 @@ async function appendStaticPlaylistTracks({
   };
 }
 
+function mergePreservedPlaylistTrack(
+  current: StaticPlaylist["tracks"][number],
+  track: PlaylistTrack,
+) {
+  const sameTrack =
+    buildImportTrackIdentity(track) === buildImportTrackIdentity(current) ||
+    (!track.albumName &&
+      !track.albumMbid &&
+      buildCoreTrackIdentity(track) === buildCoreTrackIdentity(current));
+  return {
+    ...track,
+    ...(sameTrack && {
+      albumName: track.albumName || current.albumName,
+      artistMbid: track.artistMbid || current.artistMbid,
+      albumMbid: track.albumMbid || current.albumMbid,
+      trackMbid: track.trackMbid || current.trackMbid,
+      releaseYear: track.releaseYear || current.releaseYear,
+    }),
+  };
+}
+
 function matchCurrentTracks(
   current: StaticPlaylist["tracks"],
   incoming: PlaylistTrack[],
@@ -588,7 +618,7 @@ function matchCurrentTracks(
   const assigned = new Map<number, StaticPlaylist["tracks"][number]>();
   const referencedJob = (track: PlaylistTrackInput) => {
     const job = downloadTracker.getJob(String(track.canonicalJobId || ""));
-    return job && tracksShareMembership(job, track) ? job.id : "";
+    return job && jobFitsPlaylistTrack(job, track) ? job.id : "";
   };
   for (const key of [referencedJob, ...matchKeys]) {
     const byKey = new Map<string, number[]>();
@@ -601,7 +631,9 @@ function matchCurrentTracks(
       const match = byKey.get(key(track))?.find((candidate) => {
         const current = unused.get(candidate);
         if (!current || recordingsConflict(current, track)) return false;
-        return !recordingsConflict(downloadTracker.getJob(current.canonicalJobId), track);
+        const merged = mergePreservedPlaylistTrack(current, track);
+        const job = downloadTracker.getJob(current.canonicalJobId);
+        return Boolean(job) && !recordingsConflict(job, merged) && !jobAlbumConflicts(job, merged);
       });
       if (match === undefined) return;
       assigned.set(index, unused.get(match)!);
@@ -671,20 +703,8 @@ async function updateStaticPlaylistLocked({
     const nextTracks = normalizedTracks.map((track, index) => {
       const current = assigned.get(index);
       if (!current) return linkedTracks.shift()!;
-      const sameTrack =
-        buildImportTrackIdentity(track) === buildImportTrackIdentity(current) ||
-        (!track.albumName &&
-          !track.albumMbid &&
-          buildCoreTrackIdentity(track) === buildCoreTrackIdentity(current));
       return {
-        ...track,
-        ...(sameTrack && {
-          albumName: track.albumName || current.albumName,
-          artistMbid: track.artistMbid || current.artistMbid,
-          albumMbid: track.albumMbid || current.albumMbid,
-          trackMbid: track.trackMbid || current.trackMbid,
-          releaseYear: track.releaseYear || current.releaseYear,
-        }),
+        ...mergePreservedPlaylistTrack(current, track),
         canonicalJobId: current.canonicalJobId,
       };
     });

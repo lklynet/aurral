@@ -32,7 +32,14 @@ export function wrappedAlbumSong(summary: WrappedRecap) {
   return (
     (album &&
       summary.topSongs.find(
-        (song) => playable(song) && same(song.album, album.name) && same(song.artist, album.artist),
+        (song) =>
+          playable(song) &&
+          ((typeof album.mbid === "string" &&
+            typeof song.albumMbid === "string" &&
+            same(song.albumMbid, album.mbid)) ||
+            (typeof album.libraryAlbumId === "number" &&
+              song.libraryAlbumId === album.libraryAlbumId) ||
+            (same(song.album, album.name) && same(song.artist, album.artist))),
       )) ??
     null
   );

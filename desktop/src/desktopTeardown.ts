@@ -14,6 +14,7 @@ const SERVER_STATE_DIRS = new Set([
   "plugins",
   "restore",
   "share-downloads",
+  "slskd",
   "yt-dlp",
 ]);
 

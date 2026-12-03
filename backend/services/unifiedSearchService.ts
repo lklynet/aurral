@@ -1,3 +1,4 @@
+import { isVariousArtistsCredit } from "../../lib/artistCredit.ts";
 import { hasPermission } from "./auth.ts";
 import type { RequestUser } from "../middleware/requestUser.ts";
 import createCache from "./apiClients/simpleCache.ts";
@@ -84,6 +85,8 @@ export type TrackSearchResult = {
   streamPath: string | null;
   trackMbid?: string | null;
   artistMbid?: string | null;
+  artistMbids?: string[];
+  libraryArtistId?: string | null;
   releaseYear?: string | null;
   durationMs?: number | null;
   coverUrl?: string | null;
@@ -544,18 +547,32 @@ export function searchLibrary(
       ?.map((entry) => albumsById.get(String(entry.albumId)))
       .find((entry) => entry !== undefined);
     const details = album ? describeAlbum(album) : null;
+    const creditedToAlbumArtist =
+      !isVariousArtistsCredit(details?.artistName, details?.artistMbid) &&
+      (!track.artistName ||
+        track.artistName.toLowerCase() === (details?.artistName ?? "").toLowerCase());
+    const artistMbid =
+      track.artistMbid || (creditedToAlbumArtist ? details?.artistMbid || null : null);
+    const libraryArtistId =
+      track.libraryArtistId != null
+        ? String(track.libraryArtistId)
+        : !track.artistMbid && creditedToAlbumArtist && album
+          ? String(album.artistId)
+          : null;
     return {
       type: "track",
       source: "library",
       id: String(track.id),
       key: `library-track:${track.id}`,
       title: track.title,
-      artistName: details?.artistName || track.artistName || "Unknown Artist",
+      artistName: track.artistName || details?.artistName || "Unknown Artist",
       albumTitle: details?.title || null,
       albumMbid: details?.releaseGroupMbid || null,
       libraryAlbumId: details?.libraryId || null,
       trackMbid: track.mbid || null,
-      artistMbid: details?.artistMbid || null,
+      artistMbid,
+      ...(track.artistMbids?.length && { artistMbids: track.artistMbids }),
+      ...(libraryArtistId && { libraryArtistId }),
       durationMs: track.files?.find((file) => Number(file.durationMs) > 0)?.durationMs ?? null,
       releaseYear: String(details?.releaseDate || "").match(/^\d{4}/)?.[0] || null,
       coverUrl: album ? albumCover(album.id) : null,

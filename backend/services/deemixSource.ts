@@ -115,15 +115,21 @@ async function searchAlbums(
   denied: ReadonlySet<string>,
 ) {
   if (!release) return [];
-  const albumName = release.title || album.title;
+  const albumNames = [...new Set([release.title, release.groupTitle, album.title].filter(Boolean))];
   const checked = new Set<string>();
   const exact: { id: string; title: string; artist: string; tracks: number; fit: number }[] = [];
   let lastError = "";
-  const queries = buildDeemixAlbumSearchQueries({
-    artistName: album.artist,
-    albumName,
-    compilation: release.compilation,
-  });
+  const queries = [
+    ...new Set(
+      albumNames.flatMap((albumName) =>
+        buildDeemixAlbumSearchQueries({
+          artistName: album.artist,
+          albumName,
+          compilation: release.compilation,
+        }),
+      ),
+    ),
+  ];
   for (const query of queries) {
     const found = await deemix()
       .searchAlbums(query, { limit: SEARCH_LIMIT })
@@ -134,7 +140,9 @@ async function searchAlbums(
       });
     const fresh = found.filter(
       (entry) =>
-        !checked.has(entry.id) && !denied.has(entry.id) && isSameCoreAlbum(entry.title, albumName),
+        !checked.has(entry.id) &&
+        !denied.has(entry.id) &&
+        albumNames.some((albumName) => isSameCoreAlbum(entry.title, albumName)),
     );
     for (const entry of fresh.slice(0, MAX_ALBUMS)) {
       checked.add(entry.id);
@@ -249,11 +257,34 @@ export const deemixSource = {
       return searchTracks(track, denied);
     },
     async manualSearch(track) {
-      const query = [trackSearchArtist(track), track.trackName, track.albumName]
+      const primaryQuery = [trackSearchArtist(track), track.trackName, track.albumName]
         .filter(Boolean)
         .join(" ");
-      const found = await deemix().search(query, { limit: MANUAL_RESULTS });
-      return found.filter((result) => result.readable).map(toResult);
+      const queries = [
+        ...new Set([primaryQuery, ...buildDeemixSearchQueries(track)].filter(Boolean)),
+      ];
+      const found: DeemixTrack[] = [];
+      const seen = new Set<string>();
+      let lastError = "";
+      for (const query of queries) {
+        try {
+          const results = await deemix().search(query, { limit: MANUAL_RESULTS });
+          mergeSearchResults(
+            found,
+            seen,
+            results.filter((result) => result.readable),
+            (result) => result.id,
+          );
+          if (hasUsableSearchCandidates({ source: "deemix", results: found, request: track })) {
+            break;
+          }
+        } catch (error) {
+          lastError = safeLogDiagnostic(error);
+          logger.warn("deemix", "deemix search failed", { query, error: lastError });
+        }
+      }
+      if (lastError && found.length === 0) throw new DownloadSourceError(lastError);
+      return found.map(toResult);
     },
     async download({ result }) {
       const parsed = v.safeParse(queuedTrack, result);

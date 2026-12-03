@@ -122,6 +122,16 @@ function normalize(field: AudioTagField, value: unknown) {
   }
 }
 const isEmpty = (value: unknown) => (Array.isArray(value) ? value.length === 0 : !value);
+const UNKNOWN_ARTIST_TAG = /^unknown(?:\s+artist)?$/i;
+const UNKNOWN_ALBUM_TAG = /^unknown(?:\s+album)?$/i;
+
+export function isMissingAudioTagValue(field: string, value: unknown) {
+  if (isEmpty(value)) return true;
+  if (typeof value !== "string") return false;
+  if (field === "artist" || field === "albumArtist") return UNKNOWN_ARTIST_TAG.test(value);
+  if (field === "album") return UNKNOWN_ALBUM_TAG.test(value);
+  return false;
+}
 const same = (left: unknown, right: unknown) => JSON.stringify(left) === JSON.stringify(right);
 
 function readFields(metadata: IAudioMetadata) {
@@ -193,7 +203,7 @@ function planChanges(
       same(wanted, [text(values.artist) || current.artist])
     )
       continue;
-    if (fillOnly && !isEmpty(current[field])) continue;
+    if (fillOnly && !isMissingAudioTagValue(field, current[field])) continue;
     changes[field] = wanted;
   }
   if (!fillOnly && values.releaseGroupMbid && current.releaseMbid && !values.releaseMbid) {
@@ -436,6 +446,26 @@ export async function readAudioTags(filePath: string) {
   // Parsing supports more formats and tag variants than the writer can edit.
   await updateTags(filePath, metadata, {}, true);
   return { ...readFields(metadata), identity: readIdentity(metadata) };
+}
+
+export async function readAudioTagsForPlanning(
+  filePath: string,
+  { probeWritable = true }: { probeWritable?: boolean } = {},
+) {
+  const metadata = await readMetadata(filePath);
+  let unsupportedReason: string | null = null;
+  if (probeWritable) {
+    try {
+      await updateTags(filePath, metadata, {}, true);
+    } catch (error) {
+      if (error instanceof UnsupportedTagFormatError) {
+        unsupportedReason = `${error.message}, so its tags stay as they are.`;
+      } else {
+        throw error;
+      }
+    }
+  }
+  return { ...readFields(metadata), identity: readIdentity(metadata), unsupportedReason };
 }
 
 export const writeAudioCover = async (filePath: string, data: Uint8Array, format: string) =>

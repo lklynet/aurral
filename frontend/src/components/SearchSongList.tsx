@@ -55,6 +55,7 @@ function songQueueTrack(song: SearchItem) {
       artistName: song.artistName,
       libraryTrackId: song.id,
       libraryAlbumId: song.libraryAlbumId,
+      libraryArtistId: song.libraryArtistId ?? null,
       streamPath: song.streamPath,
     });
   }
