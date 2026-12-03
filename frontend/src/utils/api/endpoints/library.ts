@@ -375,6 +375,11 @@ const writeLibraryFavorites = <T>(send: () => Promise<T>): Promise<T> => {
         }
       }
       return data;
+    } catch (error) {
+      if (generation === libraryFavoritesGeneration) {
+        latestLibraryFavorites = null;
+      }
+      throw error;
     } finally {
       clearLibraryPageCache();
     }
@@ -388,14 +393,34 @@ const writeLibraryFavorites = <T>(send: () => Promise<T>): Promise<T> => {
   return write;
 };
 
+const FAVORITES_BATCH_SIZE = 100;
+
 const postLibraryFavorites = (ids: string[], starred: boolean) =>
   parseResponse(libraryClient.favorites.$post({ json: { ids, starred } }));
 
 export const updateLibraryFavorites = (
   ids: string[],
   starred: boolean,
+  options?: { onApplied?: (changedIds: string[]) => void },
 ): Promise<WithAbsentKeys<Awaited<ReturnType<typeof postLibraryFavorites>>>> =>
-  writeLibraryFavorites(() => postLibraryFavorites(ids, starred));
+  writeLibraryFavorites(async () => {
+    if (ids.length <= FAVORITES_BATCH_SIZE) {
+      const result = await postLibraryFavorites(ids, starred);
+      options?.onApplied?.(Array.isArray(result?.changedIds) ? result.changedIds : ids);
+      return result;
+    }
+    const changedIds: string[] = [];
+    const removed: { id: string; starredAt: number }[] = [];
+    for (let offset = 0; offset < ids.length; offset += FAVORITES_BATCH_SIZE) {
+      const batch = ids.slice(offset, offset + FAVORITES_BATCH_SIZE);
+      const result = await postLibraryFavorites(batch, starred);
+      const applied = Array.isArray(result?.changedIds) ? result.changedIds : batch;
+      changedIds.push(...applied);
+      options?.onApplied?.(applied);
+      if (Array.isArray(result?.removed)) removed.push(...result.removed);
+    }
+    return { changedIds, removed: removed.length > 0 ? removed : undefined };
+  });
 
 export const restoreLibraryFavorites = (
   favorites: NonNullable<

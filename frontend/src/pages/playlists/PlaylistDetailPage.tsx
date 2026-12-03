@@ -511,10 +511,12 @@ function PlaylistDetail({ playlist, stats, staticPlaylists, fetchStatus }: Playl
               label={playlist.name}
               contextMenu={false}
               items={[
+                ...playback.queueMenuItems,
                 {
                   id: "share",
                   label: "Share playlist",
                   icon: Share,
+                  separatorBefore: true,
                   onSelect: () =>
                     share(
                       { kind: "playlist", playlistId: playlist.id, title: playlist.name },

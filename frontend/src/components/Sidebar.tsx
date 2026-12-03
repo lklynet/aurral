@@ -216,13 +216,12 @@ function Sidebar({ mode, width = 208, onToggle, onRestorePlayer }: SidebarProps)
             </nav>
           </div>
 
-          {hasFlowAccess ? (
-            <SidebarPlaylists
-              status={playlistStatus}
-              iconsOnly={isIcons}
-              onTooltip={isIcons ? positionSidebarTooltip : undefined}
-            />
-          ) : null}
+          <SidebarPlaylists
+            status={hasFlowAccess ? playlistStatus : undefined}
+            hasPlaylistAccess={hasFlowAccess}
+            iconsOnly={isIcons}
+            onTooltip={isIcons ? positionSidebarTooltip : undefined}
+          />
 
           {onRestorePlayer ? (
             <div className="sidebar-player-group">

@@ -977,6 +977,7 @@ function LibraryPage() {
 
   const renderArtistCard = (artist: LibraryArtist) => {
     const isFavorite = favoriteIds.has(favoriteId("artist", artist));
+    const artistMonitoringItem = actions.artistMonitoringMenuItem(artist);
     return (
       <article
         className="native-library-card native-library-card--artist"
@@ -1010,6 +1011,7 @@ function LibraryPage() {
               },
               discoverArtistMenuItem(artist),
               ...artistMbidMenuItems(artist),
+              ...(artistMonitoringItem ? [artistMonitoringItem] : []),
               ...actions.pluginMenuItems("artist", { artistId: artist.id }),
               ...(actions.canDeleteArtist && canRemoveLibraryArtist(artist)
                 ? [
@@ -1084,6 +1086,7 @@ function LibraryPage() {
         coverUrl: album.coverUrl || null,
       },
     };
+    const albumMonitoringItem = actions.albumMonitoringMenuItem(album);
     return (
       <article
         className="native-library-card"
@@ -1118,7 +1121,9 @@ function LibraryPage() {
                 seed: { albumIds: [String(album.id)] },
                 label: album.title || "Album",
               }),
-              ...actions.albumMenuItems(album, artist),
+              ...actions.albumMenuItems(album, artist, {
+                extra: albumMonitoringItem ? [albumMonitoringItem] : [],
+              }),
             ]}
           />
         </div>

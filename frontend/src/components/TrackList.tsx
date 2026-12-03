@@ -59,6 +59,7 @@ type TrackSort = {
 
 type TrackSelection = {
   allSelected: boolean;
+  disabled?: boolean;
   onToggleAll: ChangeEventHandler<HTMLInputElement>;
 };
 
@@ -454,6 +455,7 @@ export function TrackList({
             <input
               type="checkbox"
               checked={Boolean(row.selected)}
+              disabled={selection.disabled}
               onChange={row.onToggleSelected}
               aria-label={`Select ${row.title}`}
             />
@@ -675,6 +677,7 @@ export function TrackList({
               <input
                 type="checkbox"
                 checked={selection.allSelected}
+                disabled={selection.disabled}
                 onChange={selection.onToggleAll}
                 aria-label="Select all tracks"
               />

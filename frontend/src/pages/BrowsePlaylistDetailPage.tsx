@@ -17,6 +17,7 @@ import {
   CollectionPage,
   CollectionPlayButtons,
 } from "../components/CollectionHeader";
+import { LibraryItemMenu } from "../components/LibraryItemMenu";
 import TooltipButton from "../components/TooltipButton";
 import Tooltip from "../components/Tooltip";
 import RouteLink from "../components/RouteLink";
@@ -297,6 +298,13 @@ function BrowsePlaylistDetail({
               >
                 {adding ? <DotLoader size="sm" label={null} /> : <Plus aria-hidden="true" />}
               </TooltipButton>
+            ) : null}
+            {ready ? (
+              <LibraryItemMenu
+                label={shown.name || "Playlist"}
+                contextMenu={false}
+                items={playback.queueMenuItems}
+              />
             ) : null}
           </>
         }
