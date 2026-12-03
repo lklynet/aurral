@@ -34,7 +34,6 @@ const liveLibraryTrackStmt = db.prepare<
   LEFT JOIN library_artists AS artist ON artist.id = album.artist_id
   WHERE media.track_id = ? AND media.available = 1 AND media.source != 'flow'
   ORDER BY (media.album_id IS ?) DESC, (media.source = 'aurral') DESC, media.path
-  LIMIT 1
 `);
 
 async function resolveStaticTrackEntry(
@@ -42,8 +41,11 @@ async function resolveStaticTrackEntry(
   job: ReturnType<typeof playlistJobEntries>[number]["job"] | undefined,
 ) {
   if (track.libraryTrackId) {
-    const live = liveLibraryTrackStmt.get(track.libraryTrackId, track.libraryAlbumId ?? null);
-    if (live && (await isFile(live.path))) {
+    for (const live of liveLibraryTrackStmt.all(
+      track.libraryTrackId,
+      track.libraryAlbumId ?? null,
+    )) {
+      if (!(await isFile(live.path))) continue;
       const artist = String(live.artist_name || live.album_artist || track.artistName || "").trim();
       const title = String(live.title || track.trackName || "").trim();
       const album = String(live.album_title || track.albumName || "").trim();

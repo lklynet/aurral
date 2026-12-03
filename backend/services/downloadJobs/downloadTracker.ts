@@ -77,25 +77,14 @@ export type DownloadCause = {
   kind: JobCause["kind"] | "upgrade" | "flow";
   playlistId: string | null;
 };
-const linkPlaylistTracksToMediaByPathStmt = db.prepare<[string, string, string, string]>(`
-  UPDATE playlist_tracks
-  SET library_track_id = (
-        SELECT track_id FROM library_media_files
-        WHERE path = ? AND available = 1
-        ORDER BY (source != 'flow') DESC, (source = 'aurral') DESC, id
-        LIMIT 1
-      ),
-      library_album_id = coalesce(
-        (
-          SELECT album_id FROM library_media_files
-          WHERE path = ? AND available = 1
-          ORDER BY (source != 'flow') DESC, (source = 'aurral') DESC, id
-          LIMIT 1
-        ),
-        library_album_id
-      )
-  WHERE canonical_job_id = ?
-    AND EXISTS (SELECT 1 FROM library_media_files WHERE path = ? AND available = 1)
+const mediaForCompletedPathStmt = db.prepare<
+  [string],
+  { track_id: number; album_id: number | null }
+>(`
+  SELECT track_id, album_id FROM library_media_files
+  WHERE path = ? AND available = 1
+  ORDER BY (source != 'flow') DESC, (source = 'aurral') DESC, id
+  LIMIT 1
 `);
 
 type PendingOptions = { asRetryCycle?: boolean; cause?: JobCause };
@@ -2078,7 +2067,10 @@ export class DownloadTracker {
     }
     this._update(job);
     if (previousStatus === "downloading" || previousStatus === "blocked") {
-      linkPlaylistTracksToMediaByPathStmt.run(job.finalPath, job.finalPath, job.id, job.finalPath);
+      const media = mediaForCompletedPathStmt.get(job.finalPath);
+      if (media) {
+        flowPlaylistConfig.linkLibraryTrackForJob(job.id, media.track_id, media.album_id);
+      }
     }
     return true;
   }
