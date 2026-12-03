@@ -1353,9 +1353,7 @@ export function useLibraryActions({
     const downloadKey = trackDownloadIdentity(track);
     const downloadState = trackDownloadStates[downloadKey];
     const backgroundDownload =
-      !file &&
-      (isTrackDownloading({ ...track, artistName: artist?.name || track.artistName }) ||
-        isAlbumDownloading(album?.releaseGroupMbid || album?.mbid));
+      !file && isTrackDownloading({ ...track, artistName: artist?.name || track.artistName });
     const downloadPending =
       TRACK_DOWNLOAD_ACTIVE_STATUSES.has(downloadState?.status ?? "") || backgroundDownload;
     const downloadLabel = trackDownloadActionLabel(

@@ -394,10 +394,8 @@ export const TrackPlaylistMenu = forwardRef<TrackPlaylistMenuHandle, TrackPlayli
     const menuRef = useRef<HTMLDivElement>(null);
     const panelRef = useRef<HTMLDivElement>(null);
     const buttonRef = useRef<HTMLButtonElement>(null);
-    const { isAlbumDownloading, isTrackDownloading } = useActiveDownloads();
-    const downloading =
-      Boolean(onAddToLibrary) &&
-      (isTrackDownloading(track) || isAlbumDownloading(track?.albumMbid));
+    const { isTrackDownloading } = useActiveDownloads();
+    const downloading = Boolean(onAddToLibrary) && isTrackDownloading(track);
 
     useEffect(() => {
       if (!open) return undefined;
