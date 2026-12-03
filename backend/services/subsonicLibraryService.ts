@@ -13,6 +13,7 @@ import {
   getLibraryFavoriteTargetKeys,
   getLibraryGenres,
   getLibrary,
+  getLibraryForAlbumIds,
   getLibraryForAlbumReferences,
   getLibraryForArtistReferences,
   getLibraryForTrackIds,
@@ -37,16 +38,21 @@ import { playlistManager } from "./playlists/playlistManager.ts";
 import { getPlaylistArtworkRevisions, getPlaylistArtworkState } from "./playlistArtworkState.ts";
 import { hasPermission } from "./auth.ts";
 import {
+  albumTagCredits,
+  asciiLower,
   findArtistForAlbum,
   firstFile,
   indexFocusedLibrary,
   resolveLibraryTracks,
+  splitCreditNameForMbidCount,
+  trackCreditedArtistNames,
   trackFromLibrary,
   year,
   type IndexedLibrary,
   type Rating,
   type Viewer,
 } from "./libraryTrackLookup.ts";
+import { readLibraryMetadata } from "./libraryMetadata.ts";
 import type {
   LibraryAlbum,
   LibraryArtist,
@@ -387,6 +393,176 @@ const playlistCopyAlbum = (
   );
 };
 
+const resolveCreditedArtist = (
+  library: IndexedLibrary,
+  name: string,
+  mbid: string | null,
+  allowNameLookup = true,
+): ProtocolArtist => {
+  const byMbid = mbid ? library.artistByMbid.get(mbid) : undefined;
+  if (byMbid?.openable) {
+    return {
+      id: idFor("artist", byMbid.identityKey),
+      name,
+      musicBrainzId: mbid || byMbid.mbid || "",
+    };
+  }
+  if (mbid && library.creditedAlbumArtistMbids.has(mbid)) {
+    return {
+      id: idFor("artist", `mbid:${mbid}`),
+      name,
+      musicBrainzId: mbid,
+    };
+  }
+  const byName = allowNameLookup ? library.artistByName.get(asciiLower(name)) : undefined;
+  if (byName?.openable && (!mbid || !byName.mbid || byName.mbid === mbid)) {
+    return {
+      id: idFor("artist", byName.identityKey),
+      name,
+      musicBrainzId: mbid || byName.mbid || "",
+    };
+  }
+  return {
+    id: idFor("artist", mbid ? `mbid:${mbid}` : `name:artist:${name.toLocaleLowerCase()}`),
+    name,
+    musicBrainzId: mbid || "",
+  };
+};
+
+const dedupeProtocolArtists = (entries: ProtocolArtist[]) => {
+  const seen = new Set<string>();
+  return entries.filter((entry) => {
+    if (seen.has(entry.id)) return false;
+    seen.add(entry.id);
+    return true;
+  });
+};
+
+const matchCreditNamesWithMbids = (
+  library: IndexedLibrary,
+  creditNames: readonly string[],
+  mbids: readonly string[],
+) => {
+  const matchedMbidByIndex = new Map<number, string>();
+  const usedMbids = new Set<string>();
+  let inOrder = true;
+  for (const [mbidIndex, mbid] of mbids.entries()) {
+    const known = library.artistByMbid.get(mbid);
+    if (!known) continue;
+    const knownKey = asciiLower(known.name);
+    const matchedIndex = creditNames.findIndex(
+      (name, index) => !matchedMbidByIndex.has(index) && asciiLower(name) === knownKey,
+    );
+    if (matchedIndex === -1) continue;
+    matchedMbidByIndex.set(matchedIndex, mbid);
+    usedMbids.add(mbid);
+    if (matchedIndex !== mbidIndex) inOrder = false;
+  }
+  const unmatchedIndices = creditNames
+    .map((_, index) => index)
+    .filter((index) => !matchedMbidByIndex.has(index));
+  const remainingMbids = mbids.filter((mbid) => !usedMbids.has(mbid));
+  if (
+    unmatchedIndices.length === remainingMbids.length &&
+    (unmatchedIndices.length === 1 || (inOrder && unmatchedIndices.length > 0))
+  ) {
+    for (const [offset, index] of unmatchedIndices.entries()) {
+      const mbid = remainingMbids[offset]!;
+      matchedMbidByIndex.set(index, mbid);
+      usedMbids.add(mbid);
+    }
+  }
+  return { matchedMbidByIndex, usedMbids };
+};
+
+const albumCreditMbidByName = (library: IndexedLibrary, album: LibraryAlbum | null) => {
+  const byName = new Map<string, string>();
+  const tagCredits = albumTagCredits(album);
+  if (tagCredits.names.length === tagCredits.mbids.length) {
+    for (const [index, name] of tagCredits.names.entries()) {
+      const key = asciiLower(name);
+      if (!byName.has(key)) byName.set(key, tagCredits.mbids[index]!);
+    }
+  }
+  for (const mbid of album?.creditedArtistMbids ?? []) {
+    const known = library.artistByMbid.get(mbid);
+    if (known) {
+      const key = asciiLower(known.name);
+      if (!byName.has(key)) byName.set(key, mbid);
+    }
+  }
+  return byName;
+};
+
+const resolveMultiTrackArtists = (
+  library: IndexedLibrary,
+  track: LibraryTrack,
+  album: LibraryAlbum | null = null,
+): ProtocolArtist[] => {
+  const mbids = track.artistMbids?.length
+    ? track.artistMbids
+    : track.artistMbid
+      ? [track.artistMbid]
+      : [];
+  const creditNames = trackCreditedArtistNames(track);
+  if (creditNames.length > 1) {
+    const { matchedMbidByIndex: matched, usedMbids } = matchCreditNamesWithMbids(
+      library,
+      creditNames,
+      mbids,
+    );
+    if (matched.size < creditNames.length && album) {
+      const albumMbids = albumCreditMbidByName(library, album);
+      if (usedMbids.size < mbids.length) {
+        for (const [index, name] of creditNames.entries()) {
+          if (matched.has(index)) continue;
+          const fromAlbum = albumMbids.get(asciiLower(name));
+          if (fromAlbum && mbids.includes(fromAlbum) && !usedMbids.has(fromAlbum)) {
+            matched.set(index, fromAlbum);
+            usedMbids.add(fromAlbum);
+          }
+        }
+      }
+      if (usedMbids.size === mbids.length) {
+        for (const [index, name] of creditNames.entries()) {
+          if (matched.has(index)) continue;
+          const fromAlbum = albumMbids.get(asciiLower(name));
+          if (fromAlbum) matched.set(index, fromAlbum);
+        }
+      }
+    }
+    const allTrackMbidsAccountedFor = usedMbids.size === mbids.length;
+    return dedupeProtocolArtists(
+      creditNames.map((name, index) =>
+        resolveCreditedArtist(library, name, matched.get(index) ?? null, allTrackMbidsAccountedFor),
+      ),
+    );
+  }
+  if (mbids.length > 1) {
+    const resolvedByMbid = mbids.map((mbid) => library.artistByMbid.get(mbid));
+    if (resolvedByMbid.every((entry): entry is NonNullable<typeof entry> => Boolean(entry))) {
+      return dedupeProtocolArtists(
+        resolvedByMbid.map((entry, index) =>
+          resolveCreditedArtist(library, entry.name, mbids[index] ?? entry.mbid ?? null),
+        ),
+      );
+    }
+    const knownNames = resolvedByMbid
+      .map((entry) => entry?.name)
+      .filter((name): name is string => Boolean(name));
+    const splitNames = splitCreditNameForMbidCount(track.artistName, mbids.length, knownNames);
+    if (splitNames.length === mbids.length) {
+      const { matchedMbidByIndex: matched } = matchCreditNamesWithMbids(library, splitNames, mbids);
+      return dedupeProtocolArtists(
+        splitNames.map((name, index) =>
+          resolveCreditedArtist(library, name, matched.get(index) ?? null),
+        ),
+      );
+    }
+  }
+  return [];
+};
+
 const toSong = (
   library: IndexedLibrary,
   track: LibraryTrack,
@@ -424,6 +600,8 @@ const toSong = (
       : track.artistMbid && !artistValue.musicBrainzId
         ? { ...artistValue, musicBrainzId: track.artistMbid }
         : artistValue;
+  const multiArtists = resolveMultiTrackArtists(library, track, album);
+  const trackArtists = multiArtists.length > 0 ? multiArtists : [trackArtistValue];
   const format = String(file?.format || "mp3").toLowerCase();
   const albumId = album ? idFor("album", album.identityKey) : undefined;
   const song: LibrarySong = {
@@ -437,7 +615,7 @@ const toSong = (
     albumId,
     artistId: artistValue.id,
     albumArtists: [artistValue],
-    artists: [trackArtistValue],
+    artists: trackArtists,
     contentType: audioContentType(format),
     created: isoDate(track.createdAt ?? file?.createdAt ?? file?.mtimeMs),
     track: Number(relation?.trackNumber) || 0,
@@ -736,6 +914,84 @@ export function listArtists(user: SubsonicUser) {
   );
 }
 
+const artistRowByIdStmt = db.prepare<
+  [number],
+  Pick<LibraryArtistsRow, "id" | "identity_key" | "mbid" | "name" | "sort_name" | "metadata_json">
+>(
+  "SELECT id, identity_key, mbid, name, sort_name, metadata_json FROM library_artists WHERE id = ?",
+);
+
+const artistRowByIdentityStmt = db.prepare<
+  [string],
+  Pick<LibraryArtistsRow, "id" | "identity_key" | "mbid" | "name" | "sort_name" | "metadata_json">
+>(
+  "SELECT id, identity_key, mbid, name, sort_name, metadata_json FROM library_artists WHERE identity_key = ?",
+);
+
+const albumIdsByCreditedArtistMbidStmt = db.prepare<[string], { album_id: number }>(
+  "SELECT album_id FROM library_album_credits WHERE artist_mbid = ?",
+);
+
+const sharedOnlyArtist = (
+  library: IndexedLibrary,
+  parsed: ParsedId,
+  namedId?: number,
+): LibraryArtist | undefined => {
+  const row =
+    namedId != null ? artistRowByIdStmt.get(namedId) : artistRowByIdentityStmt.get(parsed.key);
+  if (!row?.mbid) return undefined;
+  const artist: LibraryArtist = {
+    id: row.id,
+    identityKey: row.identity_key,
+    mbid: row.mbid,
+    name: row.name,
+    sortName: row.sort_name,
+    metadata: readLibraryMetadata(row.metadata_json),
+    monitored: false,
+    albumIds: [],
+    sources: [],
+    available: true,
+  };
+  return artistAlbums(library, artist).length > 0 ? artist : undefined;
+};
+
+const creditedOnlyArtist = (mbid: string, viewer: Viewer) => {
+  const albumIds = albumIdsByCreditedArtistMbidStmt.all(mbid).map((row) => row.album_id);
+  if (!albumIds.length) return null;
+  const library = indexFocusedLibrary(
+    getLibraryForAlbumIds({ source: "all", availableOnly: true, ids: albumIds }),
+    viewer,
+  );
+  if (!library.albums.length) return null;
+  let name: string | undefined;
+  for (const track of library.tracks) {
+    const trackAlbum =
+      track.albums
+        .map(({ albumId }) => library.albumsById.get(albumId))
+        .find((entry) => entry?.creditedArtistMbids?.includes(mbid)) ?? null;
+    const matched = resolveMultiTrackArtists(library, track, trackAlbum).find(
+      (entry) => entry.musicBrainzId === mbid,
+    );
+    if (matched?.name) {
+      name = matched.name;
+      break;
+    }
+  }
+  const artist: LibraryArtist = {
+    id: -1,
+    identityKey: `mbid:${mbid}`,
+    mbid,
+    name: name || library.albums[0]?.albumArtist || "Unknown Artist",
+    sortName: null,
+    metadata: null,
+    monitored: false,
+    albumIds: [],
+    sources: [],
+    available: true,
+  };
+  return artistAlbums(library, artist).length > 0 ? toArtist(library, artist) : null;
+};
+
 export function getArtist(value: string, user?: SubsonicUser) {
   const parsed = parseId(value);
   if (parsed?.kind !== "artist") return null;
@@ -746,6 +1002,7 @@ export function getArtist(value: string, user?: SubsonicUser) {
         )
         .get(parsed.key.slice("name:artist:".length))
     : undefined;
+  const viewer = viewerFor(user);
   const library = indexFocusedLibrary(
     getLibraryForArtistReferences({
       source: "all",
@@ -753,11 +1010,17 @@ export function getArtist(value: string, user?: SubsonicUser) {
       references: named ? [parsed.key, String(named.id)] : [parsed.key],
       includeSharedAlbums: true,
     }),
-    viewerFor(user),
+    viewer,
   );
   const artist =
-    findLibraryEntry(library, parsed) || (named ? library.artistsById.get(named.id) : undefined);
-  return artist?.identityKey ? toArtist(library, artist) : null;
+    findLibraryEntry(library, parsed) ||
+    (named ? library.artistsById.get(named.id) : undefined) ||
+    (library.albums.length > 0 ? sharedOnlyArtist(library, parsed, named?.id) : undefined);
+  if (artist?.identityKey) return toArtist(library, artist);
+  if (library.albums.length === 0 && parsed.key.startsWith("mbid:")) {
+    return creditedOnlyArtist(parsed.key.slice("mbid:".length), viewer);
+  }
+  return null;
 }
 
 export function getAlbum(value: string, user?: SubsonicUser) {

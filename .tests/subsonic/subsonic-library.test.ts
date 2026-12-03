@@ -1877,3 +1877,513 @@ test("Subsonic compilation songs resolve the performer's real artist ID and play
     },
   });
 });
+
+test("Subsonic songs expose each credited artist separately with resolvable artist IDs", () => {
+  const adiMbid = "12121212-1212-4121-8121-121212121212";
+  const screwMbid = "34343434-3434-4343-8343-343434343434";
+  const sharedMbid = "56565656-5656-4565-8565-565656565656";
+  const tylerMbid = "78787878-7878-4787-8787-787878787878";
+  const simonMbid = "90909090-9090-4909-8909-909090909090";
+  const missingGuestMbid = "91919191-9191-4919-8919-919191919191";
+  const missingDuoMbid = "92929292-9292-4929-8929-929292929292";
+  const bjorkMbid = "93939393-9393-4939-8939-939393939393";
+  const scannedLeftMbid = "94949494-9494-4949-8949-949494949494";
+  const scannedRightMbid = "95959595-9595-4959-8959-959595959595";
+  const unopenableMbid = "96969696-9696-4969-8969-969696969696";
+  const conflictingScrewMbid = "97979797-9797-4979-8979-979797979797";
+
+  const adi = libraryStore.upsertLibraryArtist({
+    identityKey: `mbid:${adiMbid}`,
+    mbid: adiMbid,
+    name: "Adi T",
+  });
+  const screw = libraryStore.upsertLibraryArtist({
+    identityKey: "artist:custom-screw",
+    mbid: screwMbid,
+    name: "SCREW",
+  });
+  const sharedOnly = libraryStore.upsertLibraryArtist({
+    identityKey: `mbid:${sharedMbid}`,
+    mbid: sharedMbid,
+    name: "Shared Co-Artist",
+  });
+  const tyler = libraryStore.upsertLibraryArtist({
+    identityKey: `mbid:${tylerMbid}`,
+    mbid: tylerMbid,
+    name: "Tyler, the Creator",
+  });
+  const simonGarfunkel = libraryStore.upsertLibraryArtist({
+    identityKey: `mbid:${simonMbid}`,
+    mbid: simonMbid,
+    name: "Simon & Garfunkel",
+  });
+  const bjork = libraryStore.upsertLibraryArtist({
+    identityKey: `mbid:${bjorkMbid}`,
+    mbid: bjorkMbid,
+    name: "Björk",
+  });
+  const scannedJoint = libraryStore.upsertLibraryArtist({
+    identityKey: "artist:scanned-collab-duo",
+    name: "Scanned One & Scanned Two",
+  });
+  const unopenableShadow = libraryStore.upsertLibraryArtist({
+    identityKey: "artist:unopenable-scanned-one",
+    name: "Scanned One",
+  });
+  const unopenableMbidArtist = libraryStore.upsertLibraryArtist({
+    identityKey: "artist:custom-unopenable-mbid",
+    mbid: unopenableMbid,
+    name: "Empty MBID Artist",
+  });
+
+  const adiAlbum = libraryStore.upsertLibraryAlbum({
+    identityKey: "multi-artist:album:adi",
+    artistId: adi.id,
+    title: "Liquor Store EP",
+    albumArtist: "Adi T",
+  });
+  libraryStore.setLibraryAlbumCredits(adiAlbum.id, [adiMbid, sharedMbid]);
+
+  const screwAlbum = libraryStore.upsertLibraryAlbum({
+    identityKey: "multi-artist:album:screw",
+    artistId: screw.id,
+    title: "Screw Solo",
+    albumArtist: "SCREW",
+  });
+  const tylerAlbum = libraryStore.upsertLibraryAlbum({
+    identityKey: "multi-artist:album:tyler",
+    artistId: tyler.id,
+    title: "IGOR",
+    albumArtist: "Tyler, the Creator",
+  });
+  const simonAlbum = libraryStore.upsertLibraryAlbum({
+    identityKey: "multi-artist:album:simon",
+    artistId: simonGarfunkel.id,
+    title: "Bridge Over Troubled Water",
+    albumArtist: "Simon & Garfunkel",
+  });
+  const bjorkAlbum = libraryStore.upsertLibraryAlbum({
+    identityKey: "multi-artist:album:bjork",
+    artistId: bjork.id,
+    title: "Homogenic",
+    albumArtist: "Björk",
+  });
+  const scannedCollabAlbum = libraryStore.upsertLibraryAlbum({
+    identityKey: "multi-artist:album:scanned-collab",
+    artistId: scannedJoint.id,
+    title: "Collab Tape",
+    albumArtist: "Scanned One & Scanned Two",
+    metadata: {
+      tags: {
+        albumArtists: ["Scanned One", "Scanned Two"],
+        mbAlbumArtistId: [scannedLeftMbid, scannedRightMbid],
+      },
+    },
+  });
+  libraryStore.setLibraryAlbumCredits(scannedCollabAlbum.id, [scannedLeftMbid, scannedRightMbid]);
+  const unnamedCreditsAlbum = libraryStore.upsertLibraryAlbum({
+    identityKey: "multi-artist:album:unnamed-credits",
+    artistId: scannedJoint.id,
+    title: "Unnamed Credits Comp",
+    albumArtist: "Scanned One & Scanned Two",
+    metadata: { tags: { mbAlbumArtistId: [scannedLeftMbid, scannedRightMbid] } },
+  });
+  libraryStore.setLibraryAlbumCredits(unnamedCreditsAlbum.id, [scannedLeftMbid, scannedRightMbid]);
+
+  const addPlayableTrack = (
+    albumId: number,
+    trackNumber: number,
+    options: Parameters<typeof libraryStore.upsertLibraryTrack>[0],
+  ) => {
+    const track = libraryStore.upsertLibraryTrack(options);
+    libraryStore.linkLibraryAlbumTrack({ albumId, trackId: track.id, trackNumber });
+    libraryStore.upsertLibraryMediaFile({
+      albumId,
+      trackId: track.id,
+      source: "aurral",
+      path: `/test/multi-artist/${options.identityKey}.flac`,
+      format: "flac",
+      available: true,
+    });
+    return track;
+  };
+
+  const taggedTrack = addPlayableTrack(adiAlbum.id, 1, {
+    identityKey: "multi-artist:track:tagged",
+    title: "LIQUOR STORE",
+    artistName: "Adi T, SCREW",
+    artistMbids: [adiMbid, screwMbid],
+    metadata: { tags: { artist: "Adi T", artists: ["Adi T", "SCREW"] } },
+  });
+  const creditsNoMbidTrack = addPlayableTrack(adiAlbum.id, 2, {
+    identityKey: "multi-artist:track:credits",
+    title: "AFTER HOURS",
+    artistName: "Adi T & SCREW",
+    metadata: { credits: ["Adi T", "SCREW"] },
+  });
+  const partialMbidTrack = addPlayableTrack(adiAlbum.id, 3, {
+    identityKey: "multi-artist:track:guest",
+    title: "GUEST VERSE",
+    artistName: "Adi T feat. Guest MC",
+    artistMbids: [adiMbid],
+    metadata: { tags: { artists: ["Adi T", "Guest MC"] } },
+  });
+  const mbidsOnlyTrack = addPlayableTrack(adiAlbum.id, 4, {
+    identityKey: "multi-artist:track:mbids-only",
+    title: "MBIDS ONLY",
+    artistName: "Adi T, Shared Co-Artist",
+    artistMbids: [adiMbid, sharedMbid],
+  });
+  const screwSoloTrack = addPlayableTrack(screwAlbum.id, 1, {
+    identityKey: "multi-artist:track:screw-solo",
+    title: "Solo Cut",
+    artistName: "SCREW",
+    artistMbids: [screwMbid],
+  });
+  const tylerTrack = addPlayableTrack(tylerAlbum.id, 1, {
+    identityKey: "multi-artist:track:tyler",
+    title: "EARFQUAKE",
+    artistName: "Tyler, the Creator",
+    artistMbids: [tylerMbid],
+  });
+  const reversedMbidsTrack = addPlayableTrack(adiAlbum.id, 5, {
+    identityKey: "multi-artist:track:reversed-mbids",
+    title: "REVERSED ORDER",
+    artistName: "Adi T, SCREW",
+    artistMbids: [screwMbid, adiMbid],
+    metadata: { tags: { artists: ["Adi T", "SCREW"] } },
+  });
+  const knownAmpersandTrack = addPlayableTrack(adiAlbum.id, 6, {
+    identityKey: "multi-artist:track:simon-guest",
+    title: "KNOWN DUO GUEST",
+    artistName: "Simon & Garfunkel, Guest",
+    artistMbids: [simonMbid, missingGuestMbid],
+  });
+  const ambiguousAmpersandTrack = addPlayableTrack(adiAlbum.id, 7, {
+    identityKey: "multi-artist:track:ambiguous-duo",
+    title: "AMBIGUOUS DUO GUEST",
+    artistName: "Hall & Oates, Guest",
+    artistMbids: [missingDuoMbid, missingGuestMbid],
+  });
+  const unicodeNameTrack = addPlayableTrack(adiAlbum.id, 8, {
+    identityKey: "multi-artist:track:unicode-case",
+    title: "UNICODE COLLAB",
+    artistName: "Adi T, björk",
+    metadata: { credits: ["Adi T", "björk"] },
+  });
+  const bjorkSoloTrack = addPlayableTrack(bjorkAlbum.id, 1, {
+    identityKey: "multi-artist:track:bjork-solo",
+    title: "Jóga",
+    artistName: "Björk",
+    artistMbids: [bjorkMbid],
+  });
+  const simonSoloTrack = addPlayableTrack(simonAlbum.id, 1, {
+    identityKey: "multi-artist:track:simon-solo",
+    title: "The Boxer",
+    artistName: "Simon & Garfunkel",
+    artistMbids: [simonMbid],
+  });
+  const blankArtistNameTrack = addPlayableTrack(adiAlbum.id, 9, {
+    identityKey: "multi-artist:track:blank-artist-name",
+    title: "NO ARTIST NAME",
+    artistName: null,
+    metadata: { credits: ["Adi T", "SCREW"] },
+  });
+  const unopenableMbidTrack = addPlayableTrack(adiAlbum.id, 10, {
+    identityKey: "multi-artist:track:unopenable-mbid",
+    title: "UNOPENABLE MBID",
+    artistName: "Adi T, Empty MBID Artist",
+    artistMbids: [adiMbid, unopenableMbid],
+  });
+  const conflictingMbidTrack = addPlayableTrack(adiAlbum.id, 11, {
+    identityKey: "multi-artist:track:conflicting-mbid",
+    title: "CONFLICTING MBID",
+    artistName: "Adi T, SCREW",
+    artistMbids: [adiMbid, conflictingScrewMbid],
+    metadata: { tags: { artists: ["Adi T", "SCREW"] } },
+  });
+  const conflictingPartialMbidTrack = addPlayableTrack(adiAlbum.id, 12, {
+    identityKey: "multi-artist:track:conflicting-partial-mbid",
+    title: "CONFLICTING PARTIAL MBID",
+    artistName: "Adi T, SCREW",
+    artistMbids: [conflictingScrewMbid],
+    metadata: { tags: { artists: ["Adi T", "SCREW"] } },
+  });
+  const scannedCollabTrack = addPlayableTrack(scannedCollabAlbum.id, 1, {
+    identityKey: "multi-artist:track:scanned-collab",
+    title: "SCANNED COLLAB",
+    artistName: "Scanned One, Scanned Two",
+    artistMbids: [scannedLeftMbid, scannedRightMbid],
+    metadata: { tags: { artists: ["Scanned One", "Scanned Two"] } },
+  });
+  const scannedAlbumCreditOnlyTrack = addPlayableTrack(scannedCollabAlbum.id, 2, {
+    identityKey: "multi-artist:track:scanned-collab-no-track-mbids",
+    title: "SCANNED ALBUM CREDITS ONLY",
+    artistName: "Scanned One, Scanned Two",
+    metadata: { tags: { artists: ["Scanned One", "Scanned Two"] } },
+  });
+  const scannedPartialTrackMbidTrack = addPlayableTrack(scannedCollabAlbum.id, 3, {
+    identityKey: "multi-artist:track:scanned-collab-partial-mbid",
+    title: "SCANNED PARTIAL TRACK MBID",
+    artistName: "Scanned One, Scanned Two",
+    artistMbids: [scannedLeftMbid],
+    metadata: { tags: { artists: ["Scanned One", "Scanned Two"] } },
+  });
+  const unmatchedPartialTrackMbidTrack = addPlayableTrack(scannedCollabAlbum.id, 4, {
+    identityKey: "multi-artist:track:scanned-collab-unmatched-mbid",
+    title: "SCANNED UNMATCHED PARTIAL MBID",
+    artistName: "Scanned One, Scanned Two",
+    artistMbids: [conflictingScrewMbid],
+    metadata: { tags: { artists: ["Scanned One", "Scanned Two"] } },
+  });
+  const unrelatedPerformersTrack = addPlayableTrack(unnamedCreditsAlbum.id, 1, {
+    identityKey: "multi-artist:track:unrelated-performers",
+    title: "UNRELATED PERFORMERS",
+    artistName: "Other One, Other Two",
+    metadata: { tags: { artists: ["Other One", "Other Two"] } },
+  });
+
+  try {
+    const expectedAdiScrew = [
+      { id: idFor("artist", adi.identity_key), name: "Adi T", musicBrainzId: adiMbid },
+      { id: idFor("artist", screw.identity_key), name: "SCREW", musicBrainzId: screwMbid },
+    ];
+
+    const album = getAlbum(idFor("album", adiAlbum.identity_key));
+    assert.ok(album);
+    const taggedFromAlbum = album.song.find(
+      (song) => song.id === idFor("song", taggedTrack.identity_key),
+    );
+    const taggedFromSong = getSong(idFor("song", taggedTrack.identity_key));
+    for (const song of [taggedFromAlbum, taggedFromSong]) {
+      assert.ok(song);
+      assert.equal(song.artist, "Adi T, SCREW");
+      assert.deepEqual(song.artists, expectedAdiScrew);
+    }
+    assert.equal(getArtist(expectedAdiScrew[0]!.id)?.name, "Adi T");
+    assert.equal(getArtist(expectedAdiScrew[1]!.id)?.name, "SCREW");
+
+    const creditsSong = getSong(idFor("song", creditsNoMbidTrack.identity_key));
+    assert.ok(creditsSong);
+    assert.equal(creditsSong.artist, "Adi T & SCREW");
+    assert.deepEqual(creditsSong.artists, expectedAdiScrew);
+
+    const guestSong = getSong(idFor("song", partialMbidTrack.identity_key));
+    assert.ok(guestSong);
+    assert.equal(guestSong.artist, "Adi T feat. Guest MC");
+    assert.deepEqual(guestSong.artists, [
+      expectedAdiScrew[0],
+      { id: idFor("artist", "name:artist:guest mc"), name: "Guest MC", musicBrainzId: "" },
+    ]);
+
+    const mbidsOnlySong = getSong(idFor("song", mbidsOnlyTrack.identity_key));
+    assert.ok(mbidsOnlySong);
+    assert.equal(mbidsOnlySong.artist, "Adi T, Shared Co-Artist");
+    assert.deepEqual(mbidsOnlySong.artists, [
+      expectedAdiScrew[0],
+      {
+        id: idFor("artist", sharedOnly.identity_key),
+        name: "Shared Co-Artist",
+        musicBrainzId: sharedMbid,
+      },
+    ]);
+    const openedShared = getArtist(mbidsOnlySong.artists[1]!.id);
+    assert.equal(openedShared?.id, idFor("artist", sharedOnly.identity_key));
+    assert.equal(openedShared?.name, "Shared Co-Artist");
+    assert.deepEqual(
+      openedShared?.album.map((entry) => entry.name),
+      ["Liquor Store EP"],
+    );
+
+    const tylerSong = getSong(idFor("song", tylerTrack.identity_key));
+    assert.ok(tylerSong);
+    assert.deepEqual(tylerSong.artists, [
+      {
+        id: idFor("artist", tyler.identity_key),
+        name: "Tyler, the Creator",
+        musicBrainzId: tylerMbid,
+      },
+    ]);
+
+    const reversedSong = getSong(idFor("song", reversedMbidsTrack.identity_key));
+    assert.ok(reversedSong);
+    assert.deepEqual(reversedSong.artists, expectedAdiScrew);
+
+    const knownAmpersandSong = getSong(idFor("song", knownAmpersandTrack.identity_key));
+    assert.ok(knownAmpersandSong);
+    assert.deepEqual(knownAmpersandSong.artists, [
+      {
+        id: idFor("artist", simonGarfunkel.identity_key),
+        name: "Simon & Garfunkel",
+        musicBrainzId: simonMbid,
+      },
+      {
+        id: idFor("artist", `mbid:${missingGuestMbid}`),
+        name: "Guest",
+        musicBrainzId: missingGuestMbid,
+      },
+    ]);
+    assert.equal(getArtist(knownAmpersandSong.artists[0]!.id)?.name, "Simon & Garfunkel");
+    assert.equal(getArtist(knownAmpersandSong.artists[1]!.id), null);
+
+    const ambiguousSong = getSong(idFor("song", ambiguousAmpersandTrack.identity_key));
+    assert.ok(ambiguousSong);
+    assert.deepEqual(ambiguousSong.artists, [
+      {
+        id: idFor("artist", "name:artist:hall & oates, guest"),
+        name: "Hall & Oates, Guest",
+        musicBrainzId: missingDuoMbid,
+      },
+    ]);
+
+    const unicodeSong = getSong(idFor("song", unicodeNameTrack.identity_key));
+    assert.ok(unicodeSong);
+    assert.deepEqual(unicodeSong.artists, [
+      expectedAdiScrew[0],
+      {
+        id: idFor("artist", bjork.identity_key),
+        name: "björk",
+        musicBrainzId: bjorkMbid,
+      },
+    ]);
+    assert.equal(getArtist(unicodeSong.artists[1]!.id)?.name, "Björk");
+
+    const blankArtistSong = getSong(idFor("song", blankArtistNameTrack.identity_key));
+    assert.ok(blankArtistSong);
+    assert.equal(blankArtistSong.artist, "Adi T");
+    assert.deepEqual(blankArtistSong.artists, expectedAdiScrew);
+
+    const unopenableMbidSong = getSong(idFor("song", unopenableMbidTrack.identity_key));
+    assert.ok(unopenableMbidSong);
+    assert.deepEqual(unopenableMbidSong.artists, [
+      expectedAdiScrew[0],
+      {
+        id: idFor("artist", `mbid:${unopenableMbid}`),
+        name: "Empty MBID Artist",
+        musicBrainzId: unopenableMbid,
+      },
+    ]);
+    assert.equal(getArtist(unopenableMbidSong.artists[1]!.id), null);
+
+    const conflictingMbidSong = getSong(idFor("song", conflictingMbidTrack.identity_key));
+    assert.ok(conflictingMbidSong);
+    assert.deepEqual(conflictingMbidSong.artists, [
+      expectedAdiScrew[0],
+      {
+        id: idFor("artist", `mbid:${conflictingScrewMbid}`),
+        name: "SCREW",
+        musicBrainzId: conflictingScrewMbid,
+      },
+    ]);
+    assert.equal(getArtist(conflictingMbidSong.artists[1]!.id), null);
+
+    const conflictingPartialSong = getSong(idFor("song", conflictingPartialMbidTrack.identity_key));
+    assert.ok(conflictingPartialSong);
+    assert.deepEqual(conflictingPartialSong.artists, [
+      { id: idFor("artist", "name:artist:adi t"), name: "Adi T", musicBrainzId: "" },
+      { id: idFor("artist", "name:artist:screw"), name: "SCREW", musicBrainzId: "" },
+    ]);
+
+    for (const track of [
+      scannedCollabTrack,
+      scannedAlbumCreditOnlyTrack,
+      scannedPartialTrackMbidTrack,
+    ]) {
+      const scannedCollabSong = getSong(idFor("song", track.identity_key));
+      assert.ok(scannedCollabSong);
+      assert.deepEqual(scannedCollabSong.artists, [
+        {
+          id: idFor("artist", `mbid:${scannedLeftMbid}`),
+          name: "Scanned One",
+          musicBrainzId: scannedLeftMbid,
+        },
+        {
+          id: idFor("artist", `mbid:${scannedRightMbid}`),
+          name: "Scanned Two",
+          musicBrainzId: scannedRightMbid,
+        },
+      ]);
+      for (const [entry, expectedName] of [
+        [scannedCollabSong.artists[0]!, "Scanned One"],
+        [scannedCollabSong.artists[1]!, "Scanned Two"],
+      ] as const) {
+        const opened = getArtist(entry.id);
+        assert.equal(opened?.id, entry.id);
+        assert.equal(opened?.name, expectedName);
+        assert.deepEqual(
+          opened?.album.map((item) => item.name),
+          ["Collab Tape", "Unnamed Credits Comp"],
+        );
+      }
+    }
+
+    const unmatchedPartialSong = getSong(
+      idFor("song", unmatchedPartialTrackMbidTrack.identity_key),
+    );
+    assert.ok(unmatchedPartialSong);
+    assert.deepEqual(unmatchedPartialSong.artists, [
+      { id: idFor("artist", "name:artist:scanned one"), name: "Scanned One", musicBrainzId: "" },
+      { id: idFor("artist", "name:artist:scanned two"), name: "Scanned Two", musicBrainzId: "" },
+    ]);
+
+    const unrelatedSong = getSong(idFor("song", unrelatedPerformersTrack.identity_key));
+    assert.ok(unrelatedSong);
+    assert.deepEqual(unrelatedSong.artists, [
+      { id: idFor("artist", "name:artist:other one"), name: "Other One", musicBrainzId: "" },
+      { id: idFor("artist", "name:artist:other two"), name: "Other Two", musicBrainzId: "" },
+    ]);
+  } finally {
+    for (const album of [
+      adiAlbum,
+      screwAlbum,
+      tylerAlbum,
+      simonAlbum,
+      bjorkAlbum,
+      scannedCollabAlbum,
+      unnamedCreditsAlbum,
+    ]) {
+      db.prepare("DELETE FROM library_media_files WHERE album_id = ?").run(album.id);
+      db.prepare("DELETE FROM library_album_tracks WHERE album_id = ?").run(album.id);
+      db.prepare("DELETE FROM library_album_credits WHERE album_id = ?").run(album.id);
+      db.prepare("DELETE FROM library_albums WHERE id = ?").run(album.id);
+    }
+    for (const track of [
+      taggedTrack,
+      creditsNoMbidTrack,
+      partialMbidTrack,
+      mbidsOnlyTrack,
+      screwSoloTrack,
+      tylerTrack,
+      reversedMbidsTrack,
+      knownAmpersandTrack,
+      ambiguousAmpersandTrack,
+      unicodeNameTrack,
+      bjorkSoloTrack,
+      simonSoloTrack,
+      blankArtistNameTrack,
+      unopenableMbidTrack,
+      conflictingMbidTrack,
+      conflictingPartialMbidTrack,
+      scannedCollabTrack,
+      scannedAlbumCreditOnlyTrack,
+      scannedPartialTrackMbidTrack,
+      unmatchedPartialTrackMbidTrack,
+      unrelatedPerformersTrack,
+    ]) {
+      db.prepare("DELETE FROM library_tracks WHERE id = ?").run(track.id);
+    }
+    for (const artist of [
+      adi,
+      screw,
+      sharedOnly,
+      tyler,
+      simonGarfunkel,
+      bjork,
+      scannedJoint,
+      unopenableShadow,
+      unopenableMbidArtist,
+    ]) {
+      db.prepare("DELETE FROM library_artists WHERE id = ?").run(artist.id);
+    }
+  }
+});
