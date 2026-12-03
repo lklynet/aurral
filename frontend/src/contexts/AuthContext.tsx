@@ -7,6 +7,7 @@ import {
   useRef,
   useState,
 } from "react";
+import type { ApiFeature } from "../../../lib/apiContract.ts";
 import { asApiError, clearAuthStorage, getStoredAuth, setStoredAuth } from "../utils/api/core.ts";
 import { parseResponse } from "hono/client";
 import { authClient } from "../utils/api/clients/auth.ts";
@@ -135,6 +136,7 @@ type AuthContextValue = {
   onboardingRequired: boolean;
   refreshAuth: () => Promise<boolean>;
   hasPermission: (perm: string) => boolean;
+  hasFeature: (feature: ApiFeature) => boolean;
 };
 
 const AuthContext = createContext<AuthContextValue | null>(null);
@@ -296,6 +298,16 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
     [user],
   );
 
+  const serverFeatures = useMemo(
+    () => new Set(bootstrap?.api?.features ?? []),
+    [bootstrap?.api?.features],
+  );
+
+  const hasFeature = useCallback(
+    (feature: ApiFeature) => !HOSTED || serverFeatures.has(feature),
+    [serverFeatures],
+  );
+
   const canLogOut = HOSTED || !bootstrap?.proxyAuthEnabled || !!bootstrap?.proxyLogoutUrl;
 
   return (
@@ -313,6 +325,7 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
           onboardingRequired,
           refreshAuth: checkAuthStatus,
           hasPermission,
+          hasFeature,
         }),
         [
           isAuthenticated,
@@ -326,6 +339,7 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
           onboardingRequired,
           checkAuthStatus,
           hasPermission,
+          hasFeature,
         ],
       )}
     >

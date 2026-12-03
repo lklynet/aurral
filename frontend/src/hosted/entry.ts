@@ -1,5 +1,5 @@
+import { API_VERSION } from "../../../lib/apiContract.ts";
 import { DESKTOP_API_FEATURE } from "../../../lib/desktop.ts";
-import { hostedBuildPath } from "../../../lib/hostedBuild.ts";
 import { desktop, onThisComputer, whenLocalServerSettles } from "../utils/desktop.ts";
 import {
   activeServer,
@@ -42,21 +42,6 @@ const connectCallbackScreen = (): HostedScreen => {
     return { kind: "connect", initialError: "Couldn't sign in. Try again." };
   }
   return { kind: "connectCallback", code, state };
-};
-
-const loadBuild = async (version: string) => {
-  const response = await fetch(hostedBuildPath(version));
-  if (!response.ok) return false;
-  const page = new DOMParser().parseFromString(await response.text(), "text/html");
-  document.documentElement.dataset.aurralBuild = version;
-  for (const source of page.head.querySelectorAll(
-    'link[rel="stylesheet"], link[rel="modulepreload"], script[type="module"]',
-  )) {
-    const node = document.createElement(source.tagName);
-    for (const { name, value } of source.attributes) node.setAttribute(name, value);
-    document.head.append(node);
-  }
-  return true;
 };
 
 const start = async () => {
@@ -106,22 +91,27 @@ const start = async () => {
   }
   const { address, server } = resolved;
   if (desktop && !server.features.includes(DESKTOP_API_FEATURE)) {
-    return show({ kind: "unsupported", address, version: server.version });
+    return show({
+      kind: "unsupported",
+      address,
+      version: server.version,
+      reason: "server_too_old",
+    });
+  }
+  if (server.apiVersion !== API_VERSION) {
+    return show({
+      kind: "unsupported",
+      address,
+      version: server.version,
+      reason: server.apiVersion < API_VERSION ? "server_too_old" : "client_too_old",
+    });
   }
   const setUpHere = onThisComputer && server.onboardingRequired;
   if (!setUpHere && (server.onboardingRequired || !server.authRequired)) {
     return show({ kind: "ownAddress", address, setup: server.onboardingRequired });
   }
-  if (server.version === import.meta.env.VITE_APP_VERSION) {
-    reloadWhenServerChanges();
-    return import("../main.tsx");
-  }
-  const loaded =
-    !document.documentElement.dataset.aurralBuild &&
-    (await loadBuild(server.version).catch(() => false));
-  if (!loaded) {
-    return show({ kind: "unsupported", address, version: server.version });
-  }
+  reloadWhenServerChanges();
+  return import("../main.tsx");
 };
 
 void start();

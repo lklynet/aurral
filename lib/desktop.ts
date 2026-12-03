@@ -52,6 +52,7 @@ export type DesktopInfo = {
 
 export type ServerProbe = {
   version: string;
+  apiVersion: number;
   authRequired: boolean;
   onboardingRequired: boolean;
   features: string[];
@@ -60,14 +61,19 @@ export type ServerProbe = {
 
 export const parseServerProbe = (body: unknown): ServerProbe | null => {
   if (!isRecord(body) || typeof body.appVersion !== "string") return null;
-  const features: unknown[] =
-    isRecord(body.api) && Array.isArray(body.api.features) ? body.api.features : [];
+  const api = isRecord(body.api) ? body.api : null;
+  const apiVersion =
+    api && typeof api.version === "number" && Number.isInteger(api.version) && api.version > 0
+      ? api.version
+      : 1;
+  const features: unknown[] = api && Array.isArray(api.features) ? api.features : [];
   const connectInstanceId =
     typeof body.connectInstanceId === "string" && body.connectInstanceId
       ? body.connectInstanceId
       : undefined;
   return {
     version: body.appVersion,
+    apiVersion,
     authRequired: body.authRequired === true,
     onboardingRequired: body.onboardingRequired === true,
     features: features.filter((feature) => typeof feature === "string"),

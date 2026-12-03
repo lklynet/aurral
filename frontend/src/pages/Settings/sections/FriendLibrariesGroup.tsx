@@ -6,6 +6,7 @@ import { DotLoader } from "../../../components/DotLoader";
 import { FriendDot } from "../../../components/FriendSourceDot";
 import { Select } from "../../../components/Select";
 import TooltipButton from "../../../components/TooltipButton";
+import { useAuth } from "../../../contexts/AuthContext";
 import {
   refreshFriendLibraries,
   useFriendLibrariesOverview,
@@ -25,10 +26,12 @@ const countLabel = (count: number, word: string) =>
   `${count.toLocaleString()} ${word}${count === 1 ? "" : "s"}`;
 
 export function FriendLibrariesGroup() {
+  const { hasFeature } = useAuth();
+  const supported = hasFeature("friendLibraries");
   const { showError } = useServerSettings();
-  const query = useFriendLibrariesOverview();
+  const query = useFriendLibrariesOverview(supported);
   useWebSocketChannel("library", (message) => {
-    if (message?.type === "friend_libraries_updated") void refreshFriendLibraries();
+    if (supported && message?.type === "friend_libraries_updated") void refreshFriendLibraries();
   });
   const [selectedFriend, setSelectedFriend] = useState("");
   const [busyId, setBusyId] = useState<string | null>(null);
@@ -37,6 +40,8 @@ export function FriendLibrariesGroup() {
     handle: string;
     kind: "connected" | "outgoing";
   } | null>(null);
+
+  if (!supported) return null;
 
   const data = query.data;
   const eligible = data?.eligibleFriends ?? [];

@@ -1,6 +1,7 @@
 import { useMemo, useState } from "react";
 import { parseResponse, type InferResponseType } from "hono/client";
 import { useQuery } from "@tanstack/react-query";
+import { useAuth } from "../contexts/AuthContext";
 import { useToast } from "../contexts/ToastContext";
 import { queryClient } from "../queryClient.ts";
 import { friendLibrariesClient } from "../utils/api/clients/friendLibraries.ts";
@@ -30,9 +31,10 @@ export function refreshFriendLibraries() {
 const EMPTY_LIBRARIES: ConnectedFriendLibrary[] = [];
 
 export function useConnectedFriendLibraries(enabled = true) {
+  const { hasFeature } = useAuth();
   const query = useQuery({
     queryKey: friendLibrariesQueryKeys.connected,
-    enabled,
+    enabled: enabled && hasFeature("friendLibraries"),
     staleTime: 60_000,
     queryFn: ({ signal }) =>
       parseResponse(friendLibrariesClient.connected.$get({}, { init: { signal } })),
@@ -46,9 +48,10 @@ export function useConnectedFriendLibraries(enabled = true) {
 }
 
 export function useFriendLibrariesOverview(enabled = true) {
+  const { hasFeature } = useAuth();
   return useQuery({
     queryKey: friendLibrariesQueryKeys.overview,
-    enabled,
+    enabled: enabled && hasFeature("friendLibraries"),
     staleTime: 15_000,
     queryFn: ({ signal }) => parseResponse(friendLibrariesClient.$get({}, { init: { signal } })),
   });
