@@ -299,6 +299,7 @@ const MAPPED_ID3_TXXX = new Set([
 ]);
 
 const stripNulls = (value: string) => value.replace(/\0\uFEFF?/g, "");
+const ID3_LANGUAGE = /^[a-zA-Z]{3}$/;
 
 function cleanNested(value: unknown): unknown {
   if (typeof value === "string") return value.includes("\0") ? stripNulls(value) : value;
@@ -311,8 +312,22 @@ function cleanNested(value: unknown): unknown {
   return value;
 }
 
+function cleanLanguageEntry(value: unknown) {
+  const cleaned = cleanNested(value);
+  if (
+    cleaned &&
+    typeof cleaned === "object" &&
+    "language" in cleaned &&
+    (typeof cleaned.language !== "string" || !ID3_LANGUAGE.test(cleaned.language))
+  ) {
+    return Object.fromEntries(Object.entries(cleaned).filter(([key]) => key !== "language"));
+  }
+  return cleaned;
+}
+
 // ID3v2.3 multi-value frames from editors like Mp3tag carry raw NUL/BOM bytes in
-// common text fields, which ID3v2.4 serialization rejects as invalid text.
+// common text fields, and legacy COMM/USLT frames often carry empty or malformed
+// 3-byte language codes, both of which ID3v2.4 serialization rejects.
 function cleanLegacyCommon(common: ICommonTagsResult): TagPatch {
   const cleaned: Record<string, unknown> = {};
   for (const key of Object.keys(common) as (keyof ICommonTagsResult)[]) {
@@ -322,12 +337,13 @@ function cleanLegacyCommon(common: ICommonTagsResult): TagPatch {
       const clean = value.includes("\0") ? tagValues(value)[0] : value;
       if (clean !== undefined) cleaned[key] = clean;
     } else if (Array.isArray(value)) {
+      const cleanObject = key === "comments" || key === "lyrics" ? cleanLanguageEntry : cleanNested;
       const items = value.flatMap((entry) =>
         typeof entry === "string"
           ? entry.includes("\0")
             ? tagValues(entry)
             : [entry]
-          : [cleanNested(entry)],
+          : [cleanObject(entry)],
       );
       if (items.length) cleaned[key] = items;
     } else {
@@ -426,9 +442,18 @@ async function updateTags(
         if (existing && existing !== key) delete native[existing];
         native[key] = value;
       }
+      const comments = Array.isArray(patch.comments)
+        ? (patch.comments as readonly NonNullable<ICommonTagsResult["comments"]>[number][]).map(
+            ({ language, descriptor, text: commentText }) => ({
+              ...(descriptor !== undefined && { descriptor: stripNulls(descriptor) }),
+              ...(commentText !== undefined && { text: stripNulls(commentText) }),
+              ...(language !== undefined && ID3_LANGUAGE.test(language) && { language }),
+            }),
+          )
+        : undefined;
       await updateFile(
         filePath,
-        { ...cleanLegacyCommon(source.common), ...patch, native },
+        { ...cleanLegacyCommon(source.common), ...patch, ...(comments && { comments }), native },
         { replaceId3: true, dryRun },
       );
     } else {
