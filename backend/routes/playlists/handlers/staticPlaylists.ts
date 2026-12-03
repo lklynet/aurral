@@ -487,7 +487,9 @@ const staticPlaylistRoutes = new Hono<AppEnv>()
       if (!playlist) {
         return c.json({ error: "Playlist not found" }, 404);
       }
-      if (!playlist.tracks.some((track) => track.canonicalJobId === jobId)) {
+      if (
+        !playlist.tracks.some((track) => (track.canonicalJobId || track.membershipId) === jobId)
+      ) {
         return c.json({ error: "Track not found" }, 404);
       }
       const result = await playlistOperationQueue.enqueuePayload({

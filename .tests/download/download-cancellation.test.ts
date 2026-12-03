@@ -78,7 +78,6 @@ const { nzbgetClient } = nzbgetModule;
 
 beforeEach(async () => {
   await resetDatabase(db);
-  db.exec("DELETE FROM download_job_cancellations");
   db.exec("DELETE FROM download_cancellations");
   downloadTracker.clearAll();
   downloadWorker.stop();
@@ -152,7 +151,6 @@ test("playlist deletion invalidates queued payloads across recreation", () => {
   const playlistId = "shared-playlist";
   const firstGeneration = activatePlaylistDownloadGeneration(playlistId);
   const payload = {
-    jobId: "job-one",
     playlistId,
     playlistGeneration: firstGeneration,
   };
@@ -168,7 +166,6 @@ test("playlist deletion invalidates queued payloads across recreation", () => {
   assert.equal(
     isPipelinePayloadActive({
       ...payload,
-      jobId: "job-two",
       playlistGeneration: recreatedGeneration,
     }),
     true,

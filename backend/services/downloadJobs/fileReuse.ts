@@ -2,9 +2,8 @@ import fs from "fs/promises";
 import path from "path";
 import { isDeepStrictEqual } from "node:util";
 import * as v from "valibot";
-import { artistNames } from "../../../lib/artistCredit.ts";
 import { asAppError } from "../../../lib/errors.ts";
-import { coreAlbumTitle, withoutRemasterLabel } from "../trackMatching/titleText.ts";
+import { coreAlbumTitle } from "../trackMatching/titleText.ts";
 import { dbOps } from "../../db/helpers/index.ts";
 import {
   downloadTracker,
@@ -15,12 +14,7 @@ import {
 import { db } from "../../config/db-sqlite.ts";
 import { flowPlaylistConfig } from "../playlists/flowPlaylistConfig.ts";
 import { tracksShareMembership } from "../playlists/playlistTracks.ts";
-import {
-  buildLibraryReadModel,
-  findLibraryArtist,
-  findLibraryTracksForAlbum,
-} from "../libraryReadModel.ts";
-import { getLibraryForArtistReferences, getLibraryTrackTitle } from "../libraryQueryService.ts";
+import { getLibraryTrackTitle } from "../libraryQueryService.ts";
 import { findLibraryCopies, year } from "../libraryTrackLookup.ts";
 import {
   getIndexedLibraryFile,
@@ -56,55 +50,11 @@ import { recordTrackReused } from "../aurralHistoryService.ts";
 import { playlistManager } from "../playlists/playlistManager.ts";
 import { isPathWithin, readOnlyFolderPaths } from "../libraryFolders.ts";
 
-type FolderSource = keyof typeof FOLDER_SOURCES;
-export type ReuseBatchContext = {
-  downloadRoot: string;
-  readOnlyFolders?: string[];
-  activeReuseNames?: ReturnType<typeof downloadTracker.getActiveReuseNameRows>;
-  folderModels: Map<
-    string,
-    {
-      library: ReturnType<typeof getLibraryForArtistReferences>;
-      model: LibraryReadModel;
-    }
-  >;
-  pendingRefresh: {
-    playlistTypes: Set<string>;
-    shouldScheduleLibraryScan: boolean;
-    changedPaths: Set<string> | null;
-  };
-};
-
-export function createReuseBatchContext(downloadRoot?: string | null): ReuseBatchContext {
-  return {
-    downloadRoot: path.resolve(downloadRoot || resolveDownloadRoot()),
-    folderModels: new Map(),
-    pendingRefresh: {
-      playlistTypes: new Set(),
-      shouldScheduleLibraryScan: false,
-      changedPaths: new Set(),
-    },
-  };
-}
-
-export function flushReuseBatchRefresh(batch: ReuseBatchContext) {
-  const { playlistTypes, shouldScheduleLibraryScan, changedPaths } = batch.pendingRefresh;
-  if (playlistTypes.size === 0 && !shouldScheduleLibraryScan) return;
-  refreshPlaylistAfterReuse(
-    [...playlistTypes],
-    shouldScheduleLibraryScan,
-    changedPaths ? [...changedPaths] : null,
-  ).catch((error) => {
-    console.warn(`[FileReuse] Failed to refresh playlists: ${asAppError(error)?.message || error}`);
-  });
-}
-
 type SourceOptions = {
   targetPlaylistType?: string | null;
   downloadRoot?: string | null;
   excludeJobIds?: string[] | null;
   anyAlbum?: boolean;
-  batch?: ReuseBatchContext;
 };
 type ReuseTrackOptions = SourceOptions & {
   existingJobId?: string | null;
@@ -123,10 +73,6 @@ type ReuseSource = {
   albumName: string | null;
   albumMetadata?: DownloadTrackInput;
 };
-type LibraryReadModel = ReturnType<typeof buildLibraryReadModel>;
-type ReadArtist = LibraryReadModel["artists"][number];
-type ReadAlbum = LibraryReadModel["albums"][number];
-type ReadTrack = LibraryReadModel["tracks"][number];
 export type RemovedFolderRequeue = {
   downloadRoot?: string;
   removedFolders?: string[];
@@ -157,11 +103,6 @@ function normalizeWords(value: unknown) {
 function normalizeAlbumKey(value: unknown) {
   const raw = String(value || "").trim();
   return raw ? normalizeWords(coreAlbumTitle(raw)) : "";
-}
-
-function normalizeTrackTitleKey(value: unknown) {
-  const raw = String(value || "").trim();
-  return raw ? normalizeWords(withoutRemasterLabel(raw)) : "";
 }
 
 async function statFilesystemLocation(targetPath: string | null | undefined) {
@@ -697,204 +638,6 @@ export async function removePlaylistFileIfUnshared(
   return { action: "deleted" };
 }
 
-// A multi-artist credit like "Artist A, Artist B" belongs to the Library
-// artist of any name in it, but a name with a comma in it comes first.
-const creditedNames = (credit: unknown) => {
-  const whole = String(credit || "").trim();
-  return whole ? [...new Set([whole, ...artistNames(whole.split(","))])] : [];
-};
-
-function findMatchingArtist(artists: ReadArtist[], track: DownloadTrackInput) {
-  const artistMbid = String(track?.artistMbid || "").trim();
-  if (artistMbid) {
-    const match = artists.find((artist) => String(artist?.mbid || "").trim() === artistMbid);
-    if (match) return match;
-  }
-  for (const name of creditedNames(track?.artistName)) {
-    const artistKey = normalizeWords(name);
-    const match = artists.find(
-      (artist) => normalizeWords(artist?.artistName || artist?.name) === artistKey,
-    );
-    if (match) return match;
-  }
-  return null;
-}
-
-const albumHasMbid = (album: ReadAlbum, albumMbid: string) =>
-  [album.mbid, album.releaseGroupMbid].some((value) => String(value || "").trim() === albumMbid);
-
-function rankAlbums(albums: ReadAlbum[], track: DownloadTrackInput) {
-  const albumMbid = String(track?.albumMbid || "").trim();
-  const albumKey = normalizeAlbumKey(track?.albumName);
-  return [...albums].sort((left, right) => {
-    const score = (album: ReadAlbum) => {
-      let total = 0;
-      if (albumMbid && albumHasMbid(album, albumMbid)) total += 100;
-      if (albumKey && normalizeAlbumKey(album?.albumName || album?.title) === albumKey) {
-        total += 50;
-      }
-      if (album?.statistics?.sizeOnDisk > 0) total += 5;
-      return total;
-    };
-    return score(right) - score(left);
-  });
-}
-
-function findMatchingTrack(
-  tracks: ReadTrack[],
-  track: DownloadTrackInput,
-  strictAlbum = false,
-  requireRecordingMbid = false,
-) {
-  const trackMbid = String(track?.trackMbid || "").trim();
-  if (trackMbid) {
-    const match = tracks.find((entry) => String(entry?.mbid || "").trim() === trackMbid);
-    if (match) return match;
-    if (strictAlbum || requireRecordingMbid) return null;
-  } else if (requireRecordingMbid) {
-    return null;
-  }
-  const trackKey = normalizeTrackTitleKey(track?.trackName);
-  if (!trackKey) return null;
-  const trackNumber = track?.requestGroupId ? normalizePositiveInteger(track.trackNumber) : null;
-  const atPlace = (entry: ReadTrack) =>
-    !trackNumber ||
-    !entry.trackNumber ||
-    (entry.trackNumber === trackNumber &&
-      (entry.discNumber || 1) === (normalizePositiveInteger(track.discNumber) || 1));
-  return (
-    tracks.find(
-      (entry) =>
-        normalizeTrackTitleKey(entry?.trackName || entry?.title) === trackKey && atPlace(entry),
-    ) || null
-  );
-}
-
-const FOLDER_SOURCES = {
-  aurral: { label: "Library", external: false },
-  readonly: { label: "Read-only folder", external: true },
-};
-
-// Indexed files stay where they are, so a playlist uses the file in place.
-async function findLibraryFolderSource(
-  track: DownloadTrackInput,
-  options: SourceOptions = {},
-  source: FolderSource,
-): Promise<ReuseSource | null> {
-  const { label, external } = FOLDER_SOURCES[source];
-  const readOnlyFolders = external
-    ? (options.batch?.readOnlyFolders ??
-      (() => {
-        const folders = readOnlyFolderPaths();
-        if (options.batch) options.batch.readOnlyFolders = folders;
-        return folders;
-      })())
-    : [];
-  const strictAlbum =
-    String(options.targetPlaylistType || "").trim() === "library" || options.anyAlbum === false;
-  const references = [track?.artistMbid, ...creditedNames(track?.artistName)];
-  const cacheKey = options.batch ? `${source}\0${JSON.stringify(references)}` : null;
-  const cached = cacheKey ? options.batch!.folderModels.get(cacheKey) : undefined;
-  const library =
-    cached?.library ??
-    getLibraryForArtistReferences({
-      source,
-      availableOnly: false,
-      references,
-    });
-  const model = cached?.model ?? buildLibraryReadModel(library);
-  if (cacheKey && !cached) {
-    options.batch!.folderModels.set(cacheKey, { library, model });
-  }
-  const { artists, albums, tracks } = model;
-  const artist =
-    findLibraryArtist(artists, track?.artistMbid) || findMatchingArtist(artists, track);
-  if (!artist) {
-    console.log(
-      `[FileReuse] ${label}: no artist match for "${track?.artistName}" (mbid ${track?.artistMbid || "none"}, ${artists.length} artists checked)`,
-    );
-    return null;
-  }
-  const artistId = artist.id;
-  if (!artistId) return null;
-
-  const artistAlbums = albums.filter((album) => String(album.artistId) === String(artist.id));
-  if (!artistAlbums.length) {
-    console.log(
-      `[FileReuse] ${label}: artist "${artist.artistName}" (id ${artistId}) matched but has 0 albums`,
-    );
-    return null;
-  }
-
-  const credit = normalizeWords(track?.artistName);
-  const splitCredit =
-    normalizeWords(artist.artistName || artist.name) !== credit &&
-    !(track?.artistMbid && artist.mbid === track.artistMbid);
-  const creditFits = (matched: ReadTrack) =>
-    !splitCredit ||
-    Boolean(track?.trackMbid && matched.mbid === track.trackMbid) ||
-    normalizeWords(library.tracks.find((entry) => entry.id === matched.id)?.artistName) === credit;
-
-  const albumConflicts = (album: ReadAlbum) => {
-    const albumMbid = String(track?.albumMbid || "").trim();
-    if (albumMbid && albumHasMbid(album, albumMbid)) return false;
-    const candidateMbids = [album.mbid, album.releaseGroupMbid]
-      .map((value) => String(value || "").trim())
-      .filter(Boolean);
-    if (albumMbid && candidateMbids.length > 0) return true;
-    const wantedAlbum = normalizeAlbumKey(track?.albumName);
-    const candidateAlbum = normalizeAlbumKey(album?.albumName || album?.title);
-    return Boolean(wantedAlbum && candidateAlbum && wantedAlbum !== candidateAlbum);
-  };
-  let foundTitleOnAnyAlbum = false;
-  const rankedAlbums = rankAlbums(artistAlbums, track);
-  const albumsToCheck = strictAlbum
-    ? rankedAlbums.filter((album) => {
-        const albumMbid = String(track?.albumMbid || "").trim();
-        if (albumMbid) return albumHasMbid(album, albumMbid);
-        const albumName = normalizeAlbumKey(track?.albumName);
-        return !albumName || normalizeAlbumKey(album?.albumName || album?.title) === albumName;
-      })
-    : rankedAlbums;
-  for (const album of albumsToCheck) {
-    const albumTracks = findLibraryTracksForAlbum(tracks, album.id);
-    const matchedTrack = findMatchingTrack(
-      albumTracks.filter(creditFits),
-      track,
-      strictAlbum,
-      !strictAlbum && albumConflicts(album),
-    );
-    if (!matchedTrack) continue;
-    foundTitleOnAnyAlbum = true;
-    if (matchedTrack.hasFile !== true || !matchedTrack.path) {
-      console.log(
-        `[FileReuse] ${label}: "${track.trackName}" found on album "${album.albumName}" (id ${album.id}) but hasFile=${matchedTrack.hasFile} path=${matchedTrack.path || "none"}`,
-      );
-      continue;
-    }
-    const sourcePath = path.resolve(matchedTrack.path);
-    if (external && !readOnlyFolders.some((folder) => isPathWithin(folder, sourcePath))) continue;
-    if (!(await fileExists(sourcePath))) {
-      console.warn(
-        `[FileReuse] ${label} track exists but file is not accessible from Aurral: ${matchedTrack.path} (resolved to ${sourcePath})`,
-      );
-      continue;
-    }
-    return {
-      sourceType: source,
-      sourcePath,
-      ...(external && { externalPath: matchedTrack.path }),
-      albumName: album.albumName || track.albumName || null,
-    };
-  }
-  if (!foundTitleOnAnyAlbum) {
-    console.log(
-      `[FileReuse] ${label}: artist "${artist.artistName}" matched (${artistAlbums.length} albums checked) but no album's tracklist contained "${track.trackName}"`,
-    );
-  }
-  return null;
-}
-
 function albumMatchesRequested(
   album: { mbid: string | null; releaseGroupMbid: string | null; title: string },
   track: DownloadTrackInput,
@@ -914,9 +657,14 @@ async function findCopySource(
   {
     sameAlbumOnly = false,
     crossAlbumMetadata = false,
-  }: { sameAlbumOnly?: boolean; crossAlbumMetadata?: boolean } = {},
+    readOnlyFolders: cachedReadOnlyFolders,
+  }: {
+    sameAlbumOnly?: boolean;
+    crossAlbumMetadata?: boolean;
+    readOnlyFolders?: string[];
+  } = {},
 ): Promise<ReuseSource | null> {
-  const readOnlyFolders = readOnlyFolderPaths();
+  const readOnlyFolders = cachedReadOnlyFolders ?? readOnlyFolderPaths();
   const albumSpecified = Boolean(
     String(track?.albumMbid || "").trim() || normalizeAlbumKey(track?.albumName),
   );
@@ -967,16 +715,6 @@ async function findCopySource(
   return null;
 }
 
-async function findFolderSource(
-  track: DownloadTrackInput,
-  options: SourceOptions,
-): Promise<ReuseSource | null> {
-  return (
-    (await findLibraryFolderSource(track, options, "aurral")) ||
-    findLibraryFolderSource(track, options, "readonly")
-  );
-}
-
 export async function resolveReusableTrackSource(
   track: DownloadTrackInput,
   options: SourceOptions = {},
@@ -986,8 +724,6 @@ export async function resolveReusableTrackSource(
 
   const aurralSource = await findAurralSource(track, options);
   if (aurralSource) return { source: aurralSource, reason: null };
-  const folderSource = await findFolderSource(track, options);
-  if (folderSource) return { source: folderSource, reason: null };
   const copySource = await findCopySource(track, {
     sameAlbumOnly: requiresSameAlbum(options),
     crossAlbumMetadata: Boolean(options.anyAlbum),
@@ -1003,15 +739,13 @@ export async function resolveRepairTrackSource(
   const localSource = await findLocalExistingSource(track, options);
   if (localSource) return { source: localSource, reason: null };
 
-  const folderSource = await findFolderSource(track, options);
-  if (folderSource) return { source: folderSource, reason: null };
-  const aurralSource = await findAurralSource(track, options);
-  if (aurralSource) return { source: aurralSource, reason: null };
   const copySource = await findCopySource(track, {
     sameAlbumOnly: requiresSameAlbum(options),
     crossAlbumMetadata: false,
   });
   if (copySource) return { source: copySource, reason: null };
+  const aurralSource = await findAurralSource(track, options);
+  if (aurralSource) return { source: aurralSource, reason: null };
   return { source: null, reason: "No reusable Library or read-only folder file found" };
 }
 
@@ -1110,10 +844,8 @@ const sameQuality = (job: DownloadJob, quality: ReturnType<typeof classifyLibrar
   (job.qualitySampleRate ?? null) === quality.sampleRate &&
   (job.qualityBitDepth ?? null) === quality.bitDepth;
 
-const resolveReplacedFileSource: typeof resolveRepairTrackSource = async (track, options) => {
-  const source = await findLibraryFolderSource(track, options, "aurral");
-  return source ? { source, reason: null } : resolveRepairTrackSource(track, options);
-};
+const resolveReplacedFileSource: typeof resolveRepairTrackSource = (track, options) =>
+  resolveRepairTrackSource(track, options);
 
 // Jobs whose file left the Library, for the tracks of the files a scan indexed.
 function jobsMissingIndexedTrack(changed: Set<string>) {
@@ -1411,13 +1143,6 @@ const isPlaylistRequest = (job: DownloadJob | null) =>
   job?.requestKind === "track" &&
   Boolean(job.startedByPlaylist || job.cause?.kind === "playlist");
 
-export type PreparedTrackReuse = {
-  source: ReuseSource;
-  library: ReturnType<typeof getIndexedLibraryFile>;
-  finalPath: string;
-  targetPlaylistType: string;
-};
-
 export type ReuseTrackResult = {
   reused: boolean;
   deferred?: boolean;
@@ -1430,14 +1155,12 @@ export type ReuseTrackResult = {
   albumName?: string | null;
 };
 
-export async function prepareReuseTrackForPlaylist(
+export async function reuseTrackForPlaylist(
   track: DownloadTrackInput,
   playlistType: string,
-  options: ReuseTrackOptions = {},
-): Promise<{ prepared: PreparedTrackReuse } | { prepared: null; result: ReuseTrackResult }> {
-  const batch = options.batch;
-  const downloadRoot =
-    batch?.downloadRoot ?? path.resolve(options.downloadRoot || resolveDownloadRoot());
+  options: ReuseTrackOptions & { cause?: JobCause } = {},
+): Promise<ReuseTrackResult> {
+  const downloadRoot = path.resolve(options.downloadRoot || resolveDownloadRoot());
   const targetPlaylistType = String(options.targetPlaylistType || playlistType || "").trim();
   if (targetPlaylistType === "library") {
     const excluded = new Set(
@@ -1445,13 +1168,7 @@ export async function prepareReuseTrackForPlaylist(
         .map((id) => String(id || "").trim())
         .filter(Boolean),
     );
-    const activeRows =
-      batch?.activeReuseNames ??
-      (() => {
-        const rows = downloadTracker.getActiveReuseNameRows();
-        if (batch) batch.activeReuseNames = rows;
-        return rows;
-      })();
+    const activeRows = downloadTracker.getActiveReuseNameRows();
     const activeSource = activeRows.length
       ? sortReusableJobs(
           downloadTracker.getActiveReuseJobsByTrackName(track.trackName, activeRows),
@@ -1459,13 +1176,10 @@ export async function prepareReuseTrackForPlaylist(
       : undefined;
     if (activeSource) {
       return {
-        prepared: null,
-        result: {
-          reused: false,
-          deferred: true,
-          sourceJobId: activeSource.id,
-          reason: "Waiting for an existing acquisition",
-        },
+        reused: false,
+        deferred: true,
+        sourceJobId: activeSource.id,
+        reason: "Waiting for an existing acquisition",
       };
     }
   }
@@ -1479,7 +1193,7 @@ export async function prepareReuseTrackForPlaylist(
       (options.isPlaylistRequest ??
         isPlaylistRequest(downloadTracker.getJob(options.existingJobId))),
   });
-  if (!source) return { prepared: null, result: { reused: false, reason } };
+  if (!source) return { reused: false, reason };
 
   const library = getIndexedLibraryFile(source.sourcePath);
   const finalPath =
@@ -1489,19 +1203,8 @@ export async function prepareReuseTrackForPlaylist(
         }))!
       : path.resolve(source.sourcePath);
   if (!(await fileExists(finalPath))) {
-    return { prepared: null, result: { reused: false, reason: "Source file is missing" } };
+    return { reused: false, reason: "Source file is missing" };
   }
-  return { prepared: { source, library, finalPath, targetPlaylistType } };
-}
-
-export function commitPreparedReuse(
-  prepared: PreparedTrackReuse,
-  track: DownloadTrackInput,
-  playlistType: string,
-  options: ReuseTrackOptions & { cause?: JobCause } = {},
-): ReuseTrackResult {
-  const { source, library, finalPath, targetPlaylistType } = prepared;
-  const batch = options.batch;
   const jobId =
     options.existingJobId ||
     downloadTracker.addJob(track, playlistType, {
@@ -1566,27 +1269,15 @@ export function commitPreparedReuse(
     ...movedFrom.map((job) => job.playlistType),
     ...flowPlaylistConfig.getStaticPlaylistIdsUsingJobs([jobId]),
   ];
-  if (batch) {
-    for (const type of refreshTypes) batch.pendingRefresh.playlistTypes.add(type);
-    if (targetPlaylistType === "library") {
-      batch.pendingRefresh.shouldScheduleLibraryScan = true;
-      if (track.requestGroupId) {
-        batch.pendingRefresh.changedPaths?.add(finalPath);
-      } else {
-        batch.pendingRefresh.changedPaths = null;
-      }
-    }
-  } else {
-    refreshPlaylistAfterReuse(
-      refreshTypes,
-      targetPlaylistType === "library",
-      track.requestGroupId ? [finalPath] : null,
-    ).catch((error) => {
-      console.warn(
-        `[FileReuse] Failed to refresh playlist ${playlistType}: ${asAppError(error)?.message || error}`,
-      );
-    });
-  }
+  refreshPlaylistAfterReuse(
+    refreshTypes,
+    targetPlaylistType === "library",
+    track.requestGroupId ? [finalPath] : null,
+  ).catch((error) => {
+    console.warn(
+      `[FileReuse] Failed to refresh playlist ${playlistType}: ${asAppError(error)?.message || error}`,
+    );
+  });
   return {
     reused: true as const,
     jobId,
@@ -1595,14 +1286,4 @@ export function commitPreparedReuse(
     finalPath,
     albumName: source.albumName || track.albumName || null,
   };
-}
-
-export async function reuseTrackForPlaylist(
-  track: DownloadTrackInput,
-  playlistType: string,
-  options: ReuseTrackOptions = {},
-): Promise<ReuseTrackResult> {
-  const outcome = await prepareReuseTrackForPlaylist(track, playlistType, options);
-  if (!outcome.prepared) return outcome.result;
-  return commitPreparedReuse(outcome.prepared, track, playlistType, options);
 }

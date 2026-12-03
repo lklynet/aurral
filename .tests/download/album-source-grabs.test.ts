@@ -10,7 +10,7 @@ import {
   usenetIndexer,
   usenetRelease,
 } from "./fixtures.ts";
-import { test, afterAll, vi, type TestContext } from "vite-plus/test";
+import { test, afterAll, afterEach, vi, type TestContext } from "vite-plus/test";
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
@@ -84,6 +84,10 @@ const [
   () => import("../../backend/services/jobs/systemTasks.ts"),
   () => import("../../backend/services/jobs/queues.ts"),
 );
+
+afterEach(() => {
+  db.exec("DELETE FROM rejected_download_sources");
+});
 
 afterAll(async () => {
   await downloadWorker.stopAndDrain();

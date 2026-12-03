@@ -784,16 +784,14 @@ test("a Subsonic playlist reuses the album owner's Library job for a featured so
     [[libraryJobId, "Job Owner"]],
   );
   assert.deepEqual(
-    playlist.tracks.map((track) => [track.artistName, track.canonicalJobId]),
-    [["Job Owner", libraryJobId]],
+    playlist.tracks.map((track) => [track.artistName, track.libraryTrackId, track.canonicalJobId]),
+    [["Job Owner", libraryTrack.id, undefined]],
   );
 });
 
 test("a Subsonic playlist reuses a Library file tagged with release and release group MBIDs", async (t: import("vite-plus/test").TestContext) => {
   const { scanMusicRoot } = await import("../../backend/services/libraryFileScanner.ts");
   const { getLibrary } = await import("../../backend/services/libraryQueryService.ts");
-  const { downloadTracker } =
-    await import("../../backend/services/downloadJobs/downloadTracker.ts");
   const { playlistManager } = await import("../../backend/services/playlists/playlistManager.ts");
   vi.spyOn(playlistManager, "requestPlaylistSync").mockImplementation(() => {});
   vi.spyOn(playlistManager, "scheduleScanLibrary").mockReturnValue(0);
@@ -835,8 +833,11 @@ test("a Subsonic playlist reuses a Library file tagged with release and release 
   });
   assert.ok(playlist != null);
 
-  const job = downloadTracker.getJob(playlist.tracks[0]?.canonicalJobId);
+  const { staticPlaylistJobs } = await import("../../backend/services/playlists/playlistJobs.ts");
+  const job = staticPlaylistJobs(playlist)[0];
   assert.deepEqual([job?.status, job?.finalPath], ["done", file]);
+  assert.equal(playlist.tracks[0]?.libraryTrackId, libraryTrack.id);
+  assert.equal(playlist.tracks[0]?.canonicalJobId, undefined);
 });
 
 test("favorite reads preserve shared relationships, media filters, and user isolation", async () => {
@@ -1734,15 +1735,6 @@ test("play queues and playlists keep the album copy a client put in them", async
       playlist.tracks.map((track) => track.albumName),
       ["Anthology", "Zenith"],
     );
-    const { downloadTracker } =
-      await import("../../backend/services/downloadJobs/downloadTracker.ts");
-    for (const track of playlist.tracks) {
-      downloadTracker.setDone(
-        requireFixture(track.canonicalJobId),
-        "/test/copies/Zenith/Copied Anthem.flac",
-        "Zenith",
-      );
-    }
     assert.deepEqual(
       requireFixture(subsonic.getSubsonicPlaylist(idFor("shared", playlist.id), user)).entry.map(
         (song) => [song.id, song.album],

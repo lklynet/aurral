@@ -97,7 +97,7 @@ export async function processStaticPlaylistBulkOperation(operationId: unknown) {
   const selected = (track: StaticPlaylist["tracks"][number]) =>
     eligible.some(
       (selection) =>
-        track.canonicalJobId === selection.jobId &&
+        (track.canonicalJobId || track.membershipId) === selection.jobId &&
         (!selection.membershipId || track.membershipId === selection.membershipId),
     );
   if (target && eligible.length && !destinationSaved) {

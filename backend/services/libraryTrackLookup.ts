@@ -336,6 +336,8 @@ export const trackFromLibrary = (
     releaseYear: year(album?.releaseDate),
     durationMs: firstFile(track, album?.id, album?.managed)?.durationMs,
     trackNumber: track?.albums.find((entry) => entry.albumId === album?.id)?.trackNumber,
+    libraryTrackId: track?.id,
+    libraryAlbumId: album?.id,
   });
 };
 
@@ -719,7 +721,7 @@ export function findLibraryCopies(track: PlaylistTrackInput & { artistAliases?: 
             ? Math.abs(wanted.durationMs - copy.durationMs)
             : Infinity;
         const albumRank = albumMatchRank(album, wanted);
-        return [{ file, album, place, sameRecording, albumRank, lengthGap }];
+        return [{ trackId: entry.id, file, album, place, sameRecording, albumRank, lengthGap }];
       }),
     )
     .sort(

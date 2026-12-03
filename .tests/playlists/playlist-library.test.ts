@@ -161,14 +161,15 @@ async function createPlaylist(
   });
   assert.ok(result && typeof result === "object" && "playlist" in result);
   const playlist = requireFixture(result.playlist);
-  const jobFor = (track: { trackName: string }) =>
-    requireFixture(
-      downloadTracker.getJob(
-        requireFixture(config.flowPlaylistConfig.getStaticPlaylist(playlist.id)).tracks.find(
-          (entry) => entry.trackName === track.trackName,
-        )?.canonicalJobId,
-      ),
+  const { staticPlaylistJobs } = await import("../../backend/services/playlists/playlistJobs.ts");
+  const jobFor = (track: { trackName: string }) => {
+    const current = requireFixture(config.flowPlaylistConfig.getStaticPlaylist(playlist.id));
+    const entry = current.tracks.find((candidate) => candidate.trackName === track.trackName);
+    if (entry?.canonicalJobId) return requireFixture(downloadTracker.getJob(entry.canonicalJobId));
+    return requireFixture(
+      staticPlaylistJobs(current).find((job) => job.id === entry?.membershipId),
     );
+  };
   return { playlist, jobFor };
 }
 
@@ -478,18 +479,13 @@ test("an imported track links the Library file at its path even when its names d
   assert.equal(job.albumName, "Fly or Die");
   assert.equal(job.qualityTier, "flac-standard");
 
-  const [newestLibraryJob] = ["library", "flow"].map((playlistType) => {
-    const id = downloadTracker.addJob(
-      { artistName: "N.E.R.D", trackName: "Thrasher" },
-      playlistType,
-    );
-    downloadTracker.setDone(id!, libraryFile, "Fly or Die");
-    return id;
-  });
   const again = await createPlaylist([
     { artistName: "N.E.R.D.", trackName: "Thrasher", path: libraryFile },
   ]);
-  assert.equal(again.jobFor({ trackName: "Thrasher" }).id, newestLibraryJob);
+  const linkedAgain = again.jobFor({ trackName: "Thrasher" });
+  assert.equal(linkedAgain.finalPath, libraryFile);
+  assert.equal(again.playlist.tracks[0]?.canonicalJobId, undefined);
+  assert.ok(again.playlist.tracks[0]?.libraryTrackId);
 });
 
 const studioId = "11111111-1111-4111-8111-111111111111";
@@ -857,13 +853,20 @@ test("a playlist track uses a copy from a connected read-only folder when the Li
 test("a replacement search from a Library copy's row looks for the file's album", async () => {
   const { playlist, job } = await linkOnBestOf(bestOfTags);
   dbOps.updateSettings({ integrations: { slskd: { enabled: true, url: "http://127.0.0.1:9" } } });
-  await operations.processPlaylistOperation({
+  const result = await operations.processPlaylistOperation({
     kind: "static-playlist-research-track",
     playlistId: playlist.id,
     jobId: job().id,
   });
-  const [replacement] = downloadTracker.getUpgradesForJob(job().id);
-  assert.deepEqual(albumOf(requireFixture(replacement)), bestOf);
+  assert.ok(result && typeof result === "object" && "jobId" in result);
+  const replacement = downloadTracker.getJob(String(result.jobId));
+  assert.partialDeepStrictEqual(albumOf(requireFixture(replacement)), {
+    albumMbid: bestOf.albumMbid,
+    albumName: bestOf.albumName,
+    discNumber: bestOf.discNumber,
+    releaseYear: bestOf.releaseYear,
+    trackNumber: bestOf.trackNumber,
+  });
 });
 
 test("a playlist drops a Library copy without its file and finds it again after a failure", async (t) => {
@@ -987,7 +990,10 @@ for (const { name, create, idOnly, shared, albumId, blocked, jobTitle } of pinne
     await operations.processPlaylistOperation(payload);
     const saved = config.flowPlaylistConfig.getStaticPlaylist(String(payload.playlistId));
     const entry = requireFixture(saved?.tracks[0]);
-    assert.equal(downloadTracker.getJob(entry.canonicalJobId)?.finalPath, wanted);
+    const { staticPlaylistJobs } = await import("../../backend/services/playlists/playlistJobs.ts");
+    assert.equal(staticPlaylistJobs(saved)[0]?.finalPath, wanted);
+    assert.equal(entry.libraryTrackId, media.trackId);
+    assert.equal(entry.canonicalJobId, undefined);
     assert.equal(entry.albumName, shared ? "Various Hits" : "Own Record");
   });
 }

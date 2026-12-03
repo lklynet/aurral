@@ -6,8 +6,10 @@ import type { JobsRow, DownloadJobsRow, SettingsRow } from "../../db/rows.ts";
 import { flowPlaylistConfig } from "../playlists/flowPlaylistConfig.ts";
 import {
   beginDownloadAttempt,
+  cancelDownloadJob,
   getActiveDownloadAttemptId,
   isDownloadJobCancelled,
+  setActiveDownloadAttemptId,
 } from "./downloadCancellation.ts";
 import { buildTrackDestination } from "../downloadPaths.ts";
 import { sanitizePathPart } from "../downloadUtils.ts";
@@ -252,7 +254,7 @@ export function replaceAlbumDownloadLeaderInTransaction(
     throw new Error("No held album peer can take over this download");
   const previousAttempt = getActiveDownloadAttemptId(jobId);
   const attempt = previousAttempt || beginDownloadAttempt(jobId);
-  saveSettingStmt.run(`activeDownloadAttempt:${peerId}`, JSON.stringify(attempt));
+  setActiveDownloadAttemptId(peerId, attempt);
   const columns: (keyof DownloadJobsRow)[] = [
     "download_source",
     "download_client",
@@ -273,9 +275,7 @@ export function replaceAlbumDownloadLeaderInTransaction(
     `UPDATE download_jobs SET ${columns.map((column) => `${column} = ?`).join(", ")} WHERE id = ?`,
   ).run(...columns.map((column) => row[column]), peerId);
   recordTransfer(from, peer, previousAttempt, attempt);
-  db.prepare(
-    "INSERT OR IGNORE INTO download_job_cancellations (job_id, cancelled_at) VALUES (?, ?)",
-  ).run(jobId, Date.now());
+  if (retainCancelled) cancelDownloadJob(jobId);
   if (!retainCancelled) db.prepare("DELETE FROM download_jobs WHERE id = ?").run(jobId);
   return {
     fromJobId: jobId,

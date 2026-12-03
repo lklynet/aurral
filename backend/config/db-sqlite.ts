@@ -99,14 +99,6 @@ function prepareDatabase() {
     process.exit(1);
   }
   migrate(db);
-
-  db.exec(`
-    DELETE FROM settings WHERE key LIKE 'activeDownloadAttempt:%'
-      AND NOT EXISTS (
-        SELECT 1 FROM download_jobs
-        WHERE id = substr(settings.key, length('activeDownloadAttempt:') + 1) AND status != 'done'
-      );
-  `);
   initializeLibraryGenreIndex(db);
   initializeLibrarySearchIndex(db);
   initializeLibraryRevision(db);

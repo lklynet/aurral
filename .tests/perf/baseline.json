@@ -9,15 +9,15 @@
   },
   "library home": {
     "queries": {
-      "cold": 23,
-      "warm": 21
+      "cold": 27,
+      "warm": 23
     },
-    "bytes": 73936,
+    "bytes": 74118,
     "scans": []
   },
   "library albums": {
     "queries": {
-      "cold": 19,
+      "cold": 20,
       "warm": 19
     },
     "bytes": 132128,
@@ -49,7 +49,7 @@
   },
   "library tracks": {
     "queries": {
-      "cold": 20,
+      "cold": 21,
       "warm": 20
     },
     "bytes": 127588,
@@ -57,7 +57,7 @@
   },
   "library artist and track sorts": {
     "queries": {
-      "cold": 65,
+      "cold": 64,
       "warm": 62
     },
     "bytes": 423044,
@@ -121,10 +121,10 @@
   },
   "search": {
     "queries": {
-      "cold": 22,
+      "cold": 24,
       "warm": 21
     },
-    "bytes": 11814,
+    "bytes": 12226,
     "scans": []
   },
   "missing track Library file search": {
@@ -178,7 +178,7 @@
       "cold": 50,
       "warm": 45
     },
-    "bytes": 2197,
+    "bytes": 2215,
     "scans": [],
     "calls": {
       "metadata": {
@@ -282,7 +282,7 @@
       "cold": 20,
       "warm": 20
     },
-    "bytes": 681353,
+    "bytes": 684461,
     "scans": []
   },
   "activity queue": {
@@ -422,7 +422,7 @@
       "cold": 15,
       "warm": 15
     },
-    "bytes": 44960,
+    "bytes": 44546,
     "scans": []
   },
   "subsonic getGenres": {
@@ -443,23 +443,23 @@
   },
   "subsonic playlists": {
     "queries": {
-      "cold": 48,
-      "warm": 48
+      "cold": 49,
+      "warm": 49
     },
     "bytes": 417280,
     "scans": []
   },
   "subsonic edit playlist": {
     "queries": {
-      "cold": 323,
-      "warm": 359
+      "cold": 64,
+      "warm": 66
     },
     "bytes": 22607,
     "scans": []
   },
   "album match": {
     "queries": {
-      "cold": 7,
+      "cold": 6,
       "warm": 4
     },
     "bytes": 35,
@@ -505,10 +505,10 @@
   },
   "subsonic getSimilarSongs": {
     "queries": {
-      "cold": 25,
-      "warm": 25
+      "cold": 27,
+      "warm": 27
     },
-    "bytes": 44274,
+    "bytes": 43923,
     "scans": []
   }
 }

@@ -276,7 +276,6 @@ function listWantedJobs(user: RequestUser | undefined) {
       albumTrackTitles: _albumTrackTitles,
       artistAliases: _artistAliases,
       quickSearchedSources: _quickSearchedSources,
-      deniedRemoteSources: _deniedRemoteSources,
       ...wantedJob
     } = publicJob;
     return {
