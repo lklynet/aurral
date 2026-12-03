@@ -47,7 +47,7 @@ const hydratedMediaByTrackIdsStmt = db.prepare<[string], HydratedMediaRow>(`
          link.track_number, link.disc_number
   FROM json_each(?) AS wanted
   JOIN library_media_files AS media
-    ON media.track_id = wanted.value AND media.available = 1 AND media.source != 'flow'
+    ON media.track_id = wanted.value AND media.available = 1 AND media.source NOT IN ('flow', 'friend')
   JOIN library_tracks AS track ON track.id = media.track_id
   LEFT JOIN library_albums AS album ON album.id = media.album_id
   LEFT JOIN library_artists AS artist ON artist.id = album.artist_id
@@ -194,7 +194,7 @@ const directStreamByMembershipStmt = db.prepare<[string], { playlist_id: string;
   SELECT pt.playlist_id, media.path
   FROM playlist_tracks AS pt
   JOIN library_media_files AS media
-    ON media.track_id = pt.library_track_id AND media.available = 1 AND media.source != 'flow'
+    ON media.track_id = pt.library_track_id AND media.available = 1 AND media.source NOT IN ('flow', 'friend')
   WHERE pt.membership_id = ?
     AND pt.canonical_job_id IS NULL
     AND pt.library_track_id IS NOT NULL

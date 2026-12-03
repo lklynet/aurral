@@ -737,10 +737,18 @@ export function findLibraryCopies(track: PlaylistTrackInput & { artistAliases?: 
           fileNameTitle: parseListingTitle(file.path, { album: album.title }).title,
           path: file.path,
         };
+        const wantedMembership = strippedTitle
+          ? { ...wantedForMatch, trackName: strippedTitle }
+          : wantedForMatch;
+        const copyTrackName = withoutRemasterLabel(copy.trackName)?.trim() || copy.trackName;
         const matches =
           sameRecording ||
           (names.some((artistName) =>
-            tracksShareMembership(wantedForMatch, { ...copy, artistName }),
+            tracksShareMembership(wantedMembership, {
+              ...copy,
+              artistName,
+              trackName: copyTrackName,
+            }),
           ) &&
             fitsRecording(wantedForMatch, offered) &&
             fitsRecording(offered, wantedForMatch));
