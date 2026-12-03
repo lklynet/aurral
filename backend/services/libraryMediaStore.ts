@@ -223,6 +223,13 @@ function indexScanResolvedArtist(row: { id: number; mbid: string | null; name: s
   scan.resolvedArtistsById.set(row.id, entry);
 }
 
+export function resetLibraryScanArtistCache() {
+  const scan = libraryScanContext.getStore();
+  if (!scan) return;
+  scan.resolvedArtists = undefined;
+  scan.resolvedArtistsById = undefined;
+}
+
 type LibraryScanCounts = { filesSeen?: number; filesIndexed?: number; filesFailed?: number };
 
 export function beginLibraryScan({

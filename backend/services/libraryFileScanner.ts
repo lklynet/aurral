@@ -25,6 +25,7 @@ import {
   reconcileLibraryAlbums,
   releaseLibraryFileRows,
   removeMissingLibraryMediaFiles,
+  resetLibraryScanArtistCache,
   setLibraryAlbumCredits,
   splitLegacyKeyedLibraryRows,
   upsertLibraryAlbum,
@@ -422,11 +423,19 @@ async function resolveChangedFiles(
       if (isLibraryScanExcludedDirectory(relativeParts.at(-1))) continue;
       reconcilePaths.add(changedPath);
       try {
-        for (const filePath of await collectAudioFiles(changedPath, isExcluded)) {
-          filePaths.add(filePath);
+        for await (const wave of walkAudioFileWaves(changedPath, isExcluded)) {
+          for (const filePath of wave) filePaths.add(filePath);
         }
       } catch (error) {
-        if (asAppError(error)?.code !== "ENOENT") reconcilePaths.delete(changedPath);
+        const stillExists =
+          asAppError(error)?.code === "ENOENT" &&
+          (await fs.stat(changedPath).then(
+            () => true,
+            () => false,
+          ));
+        if (asAppError(error)?.code !== "ENOENT" || stillExists) {
+          reconcilePaths.delete(changedPath);
+        }
       }
       continue;
     }
@@ -827,6 +836,7 @@ export async function scanMusicRoot({
               try {
                 indexSingleFile(item.filePath, item.stat, item.record, item.downloadedByAurral);
               } catch (error) {
+                resetLibraryScanArtistCache();
                 recordFileFailure(item.filePath, error);
               }
             }
