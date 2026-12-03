@@ -219,12 +219,47 @@ test("deleting a credited artist reparents and keeps a release credited to sever
   await access(soundtrack.path);
 });
 
-test("scanning a multi-artist collab release first names the lead artist individually", async (t) => {
-  const { lead, soundtrack, scan, albumOwners } = await createLibrary(t, 7);
+test("scanning a multi-artist collab release first names the lead artist individually and never poisons an MBID when splitting fails", async (t) => {
+  const { lead, danger, soundtrack, scan, albumOwners } = await createLibrary(t, 7);
 
   await scan([soundtrack]);
-
   assert.deepEqual(albumOwners(), [{ title: "Furi", name: "Carpenter Brut", mbid: lead }]);
+
+  const slashRelease = {
+    ...soundtrack,
+    common: {
+      ...soundtrack.common,
+      albumArtist: "Alpha / Beta",
+      mbAlbumArtistId: [
+        "a0000000-0000-4000-8000-000000000007",
+        "b0000000-0000-4000-8000-000000000007",
+      ],
+      mbReleaseGroupId: "c0000000-0000-4000-8000-000000000007",
+    },
+  };
+  await scan([slashRelease]);
+  const alpha = db
+    .prepare<[string], { name: string }>("SELECT name FROM library_artists WHERE mbid = ?")
+    .get("a0000000-0000-4000-8000-000000000007");
+  assert.equal(alpha?.name, "Alpha");
+
+  const unsplittable = {
+    ...danger,
+    common: {
+      ...danger.common,
+      albumArtist: "Unsplittable::Credit",
+      mbAlbumArtistId: [
+        "d0000000-0000-4000-8000-000000000007",
+        "e0000000-0000-4000-8000-000000000007",
+      ],
+      mbReleaseGroupId: "f0000000-0000-4000-8000-000000000007",
+    },
+  };
+  await scan([unsplittable]);
+  const poisoned = db
+    .prepare<[string], { name: string }>("SELECT name FROM library_artists WHERE mbid = ?")
+    .get("d0000000-0000-4000-8000-000000000007");
+  assert.equal(poisoned, undefined);
 });
 
 test("a library scan restores an artist previously renamed to a combined ampersand credit", async (t) => {

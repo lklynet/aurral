@@ -19,6 +19,7 @@ import {
   getLibraryMediaFile,
   getLibraryMediaFileStates,
   getAvailableLibraryMediaPaths,
+  hasLibraryArtistByKey,
   linkLibraryAlbumTrack,
   markLibraryMediaFilesUnavailable,
   mergeReleaseKeyedLibraryAlbums,
@@ -269,6 +270,7 @@ function buildMetadataRecord(metadata: ScannedMetadata, filePath: string, rootPa
     artistMbid === VARIOUS_ARTISTS_MBID
       ? "Various Artists"
       : multiAlbumArtistNames[0] || taggedAlbumArtist || usableTrackArtist || fallback.artistName;
+  const leadArtistNameResolved = artistMbids.length <= 1 || Boolean(multiAlbumArtistNames[0]);
   const albumMbid = normalizeMbid(common.mbReleaseId);
   const releaseGroupMbid = normalizeMbid(common.mbReleaseGroupId);
   const trackMbid = normalizeMbid(common.mbRecordingId);
@@ -289,6 +291,7 @@ function buildMetadataRecord(metadata: ScannedMetadata, filePath: string, rootPa
     artistMbid,
     artistMbids,
     artistName,
+    leadArtistNameResolved,
     albumKey,
     albumMbid,
     releaseGroupMbid,
@@ -647,10 +650,14 @@ export async function scanMusicRoot({
           existing?.album_id && legacyKeyed.paths.has(filePath)
             ? legacyArtistIdStmt.get(existing.album_id)?.artist_id
             : null;
+        const useLeadArtist =
+          record.leadArtistNameResolved || hasLibraryArtistByKey(record.artistKey);
         const artist = upsertLibraryArtist({
-          identityKey: record.artistKey,
-          mbid: record.artistMbid,
-          name: record.artistName,
+          identityKey: useLeadArtist
+            ? record.artistKey
+            : buildFallbackIdentityKey("artist", record.albumArtist),
+          mbid: useLeadArtist ? record.artistMbid : null,
+          name: useLeadArtist ? record.artistName : record.albumArtist,
           metadata: record.artistMetadata,
           syncSearch: effectiveSyncSearch,
         });

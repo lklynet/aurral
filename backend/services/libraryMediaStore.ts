@@ -587,6 +587,11 @@ const upsertLibraryArtistStmt = db.prepare<
      updated_at = excluded.updated_at`,
 );
 
+export function hasLibraryArtistByKey(identityKey: string | null) {
+  const key = normalizeText(identityKey);
+  return Boolean(key && selectArtistIdentityByKeyStmt.get(key));
+}
+
 export function upsertLibraryArtist({
   identityKey,
   mbid = null,

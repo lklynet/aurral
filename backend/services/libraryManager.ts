@@ -31,6 +31,7 @@ import {
   type JobCause,
 } from "./downloadJobs/downloadTracker.ts";
 import {
+  buildFallbackIdentityKey,
   buildIdentityKey,
   chooseLibraryAlbumEdition,
   getLibraryMediaFile,
@@ -2055,13 +2056,25 @@ export class LibraryManager {
           const orderedMbids = tagCredits.mbids.filter((mbid) => mbid !== artist.mbid);
           const nextMbid = orderedMbids[0] ?? otherCreditedMbids[0]!;
           const tagIndex = tagCredits.mbids.indexOf(nextMbid);
-          const nextName =
-            (tagIndex >= 0 ? tagCredits.names[tagIndex] : null) || album.albumArtist || artist.name;
-          targetArtistId = upsertLibraryArtist({
-            identityKey: buildIdentityKey("mbid", nextMbid),
-            mbid: nextMbid,
-            name: nextName,
-          }).id;
+          let nextName = tagIndex >= 0 ? (tagCredits.names[tagIndex] ?? null) : null;
+          if (!nextName) {
+            const lookedUp = await metadataLookups
+              .add(() => getMetadataArtistByMbid(nextMbid))
+              .catch(() => null);
+            nextName = lookedUp?.name?.trim() || null;
+          }
+          const fallbackName = album.albumArtist || artist.name;
+          targetArtistId = nextName
+            ? upsertLibraryArtist({
+                identityKey: buildIdentityKey("mbid", nextMbid),
+                mbid: nextMbid,
+                name: nextName,
+              }).id
+            : upsertLibraryArtist({
+                identityKey: buildFallbackIdentityKey("artist", fallbackName),
+                mbid: null,
+                name: fallbackName,
+              }).id;
         }
         reparentLibraryAlbum(album.id, targetArtistId);
         continue;

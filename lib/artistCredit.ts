@@ -92,7 +92,7 @@ export const COMBINED_ARTIST_CREDIT_PATTERN =
 
 const EXPLICIT_CREDIT_JOINER_SOURCE = "\\s*(?:;|\\s+(?:feat\\.?|ft\\.?|featuring|with)\\s+)\\s*";
 const ALL_CREDIT_JOINER_SOURCE =
-  "\\s*(?:,|;|\\s+&\\s+|\\s+and\\s+|\\s+(?:feat\\.?|ft\\.?|featuring|with|x|×)\\s+)\\s*";
+  "\\s*(?:,|;|\\s+[&/+]\\s+|\\s+and\\s+|\\s+(?:feat\\.?|ft\\.?|featuring|with|vs\\.?|x|×)\\s+)\\s*";
 const EXPLICIT_CREDIT_JOINER = new RegExp(EXPLICIT_CREDIT_JOINER_SOURCE, "iu");
 const ALL_CREDIT_JOINER = new RegExp(ALL_CREDIT_JOINER_SOURCE, "iu");
 const escapeRegExp = (value: string) => value.replace(/[.*+?^${}()|[\]\\]/gu, "\\$&");
