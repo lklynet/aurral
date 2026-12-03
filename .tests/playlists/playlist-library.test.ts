@@ -1181,3 +1181,21 @@ for (const { name, tags, otherTags, deletes = "album", keepFiles = false, away =
     assert.equal(downloadTracker.getJob(renamedJobId), null);
   });
 }
+
+test("linkTracksToLibrary matches Unicode library job names and deduplicates repeated tracks in one batch", async () => {
+  const existingId = requireFixture(
+    downloadTracker.addJob({ artistName: "Air", trackName: "Été" }, "library"),
+  );
+  const linked = await linkTracksToLibrary(
+    [
+      normalizePlaylistTrack({ artistName: "Air", trackName: "été" })!,
+      normalizePlaylistTrack({ artistName: "Air", trackName: "La Femme d'Argent" })!,
+      normalizePlaylistTrack({ artistName: "Air", trackName: "La Femme d'Argent" })!,
+    ],
+    { startedByPlaylist: "unicode-batch", download: false },
+  );
+  assert.equal(linked.tracks[0]!.canonicalJobId, existingId);
+  assert.ok(linked.tracks[1]!.canonicalJobId);
+  assert.equal(linked.tracks[2]!.canonicalJobId, linked.tracks[1]!.canonicalJobId);
+  assert.equal(linked.createdJobIds.length, 1);
+});

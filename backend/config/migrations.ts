@@ -879,6 +879,18 @@ const indexMediaCreatedAt: Migration = (db) => {
   `);
 };
 
+const indexLibraryJobNames: Migration = (db) => {
+  db.exec(`
+    CREATE INDEX IF NOT EXISTS idx_download_jobs_library_name
+      ON download_jobs (lower(trim(coalesce(track_name, ''))))
+      WHERE owner_type = 'library' AND upgrade_for_job_id IS NULL;
+    CREATE INDEX IF NOT EXISTS idx_download_jobs_library_unicode_name
+      ON download_jobs (id)
+      WHERE owner_type = 'library' AND upgrade_for_job_id IS NULL
+        AND (track_name GLOB '*[^ -~]*' OR length(track_name) <> length(CAST(track_name AS BLOB)));
+  `);
+};
+
 export const migrations: Migration[] = [
   createAurral3Schema,
   indexFinishedDownloadNames,
@@ -930,6 +942,7 @@ export const migrations: Migration[] = [
   addFriendLibraries,
   addTrackArtistMbids,
   indexMediaCreatedAt,
+  indexLibraryJobNames,
 ];
 
 export function migrate(db: Database.Database, steps: readonly Migration[] = migrations) {

@@ -52,12 +52,23 @@ export function getQualityProfile() {
 export function isAurralOwnedPath(
   filePath: string | null | undefined,
   readOnlyRoots = readOnlyFolderPaths(),
+  downloadRoot?: string,
 ) {
   if (!filePath) return false;
-  return libraryFolderOwner(filePath, { readOnlyRoots }) === "aurral";
+  return (
+    libraryFolderOwner(filePath, {
+      readOnlyRoots,
+      ...(downloadRoot !== undefined && { downloadRoot }),
+    }) === "aurral"
+  );
 }
 
-function getJobQuality(job: QualityJob, profile: QualityProfile, readOnlyRoots: string[]) {
+function getJobQuality(
+  job: QualityJob,
+  profile: QualityProfile,
+  readOnlyRoots: string[],
+  downloadRoot?: string,
+) {
   const quality = {
     tier: job.qualityTier || null,
     format: job.qualityFormat || null,
@@ -65,7 +76,7 @@ function getJobQuality(job: QualityJob, profile: QualityProfile, readOnlyRoots: 
     sampleRate: job.qualitySampleRate ?? null,
     bitDepth: job.qualityBitDepth ?? null,
   };
-  const owned = isAurralOwnedPath(job.finalPath, readOnlyRoots);
+  const owned = isAurralOwnedPath(job.finalPath, readOnlyRoots, downloadRoot);
   const qualityState: QualityState | null =
     job.status === "done" ? (owned ? getQualityState(quality, profile) : "external") : null;
   return {
@@ -79,8 +90,12 @@ export function decorateJobQuality<T extends QualityJob>(
   job: T,
   profile = getQualityProfile(),
   readOnlyRoots = readOnlyFolderPaths(),
+  downloadRoot?: string,
 ) {
-  return { ...job, ...(!job.upgradeForJobId && getJobQuality(job, profile, readOnlyRoots)) };
+  return {
+    ...job,
+    ...(!job.upgradeForJobId && getJobQuality(job, profile, readOnlyRoots, downloadRoot)),
+  };
 }
 
 const storedQualitySchema = v.looseObject({

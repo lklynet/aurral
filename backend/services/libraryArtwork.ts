@@ -123,17 +123,21 @@ const changedAlbumsStmt = db.prepare<
   [string],
   { album_id: NonNullable<LibraryMediaFilesRow["album_id"]> }
 >(
-  `SELECT DISTINCT album_id FROM library_media_files
-  WHERE source = 'aurral' AND available = 1 AND album_id IS NOT NULL
-    AND path IN (SELECT value FROM json_each(?))`,
+  `SELECT DISTINCT media.album_id
+  FROM json_each(?) AS wanted
+  CROSS JOIN library_media_files AS media
+  WHERE media.source = 'aurral' AND media.path = wanted.value
+    AND media.available = 1 AND media.album_id IS NOT NULL`,
 );
 const albumsByPathStmt = db.prepare<
   [string],
   Pick<LibraryMediaFilesRow, "path"> & { album_id: NonNullable<LibraryMediaFilesRow["album_id"]> }
 >(
-  `SELECT path, album_id FROM library_media_files
-  WHERE source IN ('aurral', 'readonly', 'flow') AND available = 1 AND album_id IS NOT NULL
-    AND path IN (SELECT value FROM json_each(?))`,
+  `SELECT media.path, media.album_id
+  FROM json_each(?) AS wanted
+  CROSS JOIN library_media_files AS media
+  WHERE media.source IN ('aurral', 'readonly', 'flow') AND media.path = wanted.value
+    AND media.available = 1 AND media.album_id IS NOT NULL`,
 );
 const artistStmt = db.prepare<[number], Pick<LibraryArtistsRow, "mbid" | "name">>(
   "SELECT mbid, name FROM library_artists WHERE id = ?",
