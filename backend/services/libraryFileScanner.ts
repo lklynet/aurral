@@ -19,6 +19,7 @@ import {
   getLibraryMediaFile,
   getLibraryMediaFileStates,
   getAvailableLibraryMediaPaths,
+  hasLibraryArtistByKey,
   linkLibraryAlbumTrack,
   markLibraryMediaFilesUnavailable,
   mergeReleaseKeyedLibraryAlbums,
@@ -48,6 +49,9 @@ import { isPathWithin } from "./libraryFolders.ts";
 import { yearFirstReleaseDate } from "../../lib/releaseDate.ts";
 import {
   artistMbidsFromTag,
+  artistNames,
+  COMBINED_ARTIST_CREDIT_PATTERN,
+  splitCreditNameForMbidCount,
   tagValues,
   trackArtistCreditFromTags,
   VARIOUS_ARTISTS_MBID,
@@ -155,6 +159,11 @@ const applyMetadataEnrichment = (
   const trusted = withJobRelease({ ...embedded, ...(enrichment || {}) });
   const taggedGroup = normalizeMbid(common.mbReleaseGroupId);
   const otherGroup = taggedGroup !== null && taggedGroup !== normalizeMbid(trusted.albumMbid);
+  const existingAlbumArtist = tagValues(common.albumArtist)[0] || "";
+  const combinedUnmatchedAlbumArtist =
+    Boolean(existingAlbumArtist) &&
+    existingAlbumArtist.toLowerCase() !== text(trusted.artistName).toLowerCase() &&
+    COMBINED_ARTIST_CREDIT_PATTERN.test(existingAlbumArtist);
   const fallbackFields = {
     albumArtist: trusted.artistName,
     artist: trusted.artistName,
@@ -164,9 +173,10 @@ const applyMetadataEnrichment = (
     trackNumber: trusted.trackNumber,
     discNumber: trusted.discNumber,
     mbArtistId: isVariousArtistsCredit(null, trusted.artistMbid) ? null : trusted.artistMbid,
-    mbAlbumArtistId: isVariousArtistsCredit(tagValues(common.albumArtist)[0])
-      ? null
-      : trusted.artistMbid,
+    mbAlbumArtistId:
+      isVariousArtistsCredit(existingAlbumArtist) || combinedUnmatchedAlbumArtist
+        ? null
+        : trusted.artistMbid,
     mbReleaseId: otherGroup ? null : trusted.releaseMbid,
     mbReleaseGroupId: trusted.albumMbid,
     mbRecordingId: trusted.trackMbid,
@@ -245,11 +255,22 @@ function buildMetadataRecord(metadata: ScannedMetadata, filePath: string, rootPa
     : isVariousArtistsCredit(taggedAlbumArtist)
       ? [VARIOUS_ARTISTS_MBID]
       : [normalizeMbid(common.mbArtistId)].filter((mbid) => mbid !== null);
-  const artistMbid = artistMbids.length === 1 ? artistMbids[0] : null;
+  const artistMbid = artistMbids[0] ?? null;
+  const multiAlbumArtistNames =
+    artistMbids.length > 1
+      ? (() => {
+          const tagged = artistNames(common.albumArtists).filter(
+            (name) => !isVariousArtistsCredit(name),
+          );
+          if (tagged.length === artistMbids.length) return tagged;
+          return splitCreditNameForMbidCount(taggedAlbumArtist, artistMbids.length);
+        })()
+      : [];
   const artistName =
     artistMbid === VARIOUS_ARTISTS_MBID
       ? "Various Artists"
-      : taggedAlbumArtist || usableTrackArtist || fallback.artistName;
+      : multiAlbumArtistNames[0] || taggedAlbumArtist || usableTrackArtist || fallback.artistName;
+  const leadArtistNameResolved = artistMbids.length <= 1 || Boolean(multiAlbumArtistNames[0]);
   const albumMbid = normalizeMbid(common.mbReleaseId);
   const releaseGroupMbid = normalizeMbid(common.mbReleaseGroupId);
   const trackMbid = normalizeMbid(common.mbRecordingId);
@@ -270,6 +291,7 @@ function buildMetadataRecord(metadata: ScannedMetadata, filePath: string, rootPa
     artistMbid,
     artistMbids,
     artistName,
+    leadArtistNameResolved,
     albumKey,
     albumMbid,
     releaseGroupMbid,
@@ -628,11 +650,14 @@ export async function scanMusicRoot({
           existing?.album_id && legacyKeyed.paths.has(filePath)
             ? legacyArtistIdStmt.get(existing.album_id)?.artist_id
             : null;
+        const useLeadArtist =
+          record.leadArtistNameResolved || hasLibraryArtistByKey(record.artistKey);
         const artist = upsertLibraryArtist({
-          identityKey: record.artistKey,
-          mbid: record.artistMbid,
-          creditedMbids: record.artistMbids,
-          name: record.artistName,
+          identityKey: useLeadArtist
+            ? record.artistKey
+            : buildFallbackIdentityKey("artist", record.albumArtist),
+          mbid: useLeadArtist ? record.artistMbid : null,
+          name: useLeadArtist ? record.artistName : record.albumArtist,
           metadata: record.artistMetadata,
           syncSearch: effectiveSyncSearch,
         });

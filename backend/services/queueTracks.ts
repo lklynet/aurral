@@ -1,4 +1,4 @@
-import { isVariousArtistsCredit } from "../../lib/artistCredit.ts";
+import { resolveTrackPerformer } from "../../lib/artistCredit.ts";
 import { selectCanonicalFile } from "./canonicalFileSelector.ts";
 import { getLibraryForArtistReferences, getLibraryForTrackIds } from "./libraryQueryService.ts";
 import { buildPublicLibrary } from "./publicLibrary.ts";
@@ -26,17 +26,17 @@ export type QueueTrackRecord = {
 };
 
 export function buildQueueTrack(record: QueueTrackRecord) {
-  const creditedToArtist =
-    !isVariousArtistsCredit(record.ownerArtistName, record.artistMbid) &&
-    (!record.artistName ||
-      record.artistName.toLowerCase() === (record.ownerArtistName ?? "").toLowerCase());
+  const performer = resolveTrackPerformer(
+    { artistName: record.artistName, artistMbid: record.trackArtistMbid },
+    { artistName: record.ownerArtistName, artistMbid: record.artistMbid },
+  );
   const trackArtistMbid = record.trackArtistMbid ?? null;
-  const artistMbid = trackArtistMbid || (creditedToArtist ? (record.artistMbid ?? null) : null);
+  const artistMbid = performer.mbid;
   const artistMbids = record.trackArtistMbids?.length ? record.trackArtistMbids : undefined;
   const libraryArtistId = trackArtistMbid
     ? (record.trackLibraryArtistId ??
       (trackArtistMbid === record.artistMbid ? (record.artistId ?? null) : null))
-    : creditedToArtist
+    : performer.inheritedAlbumArtist
       ? (record.artistId ?? null)
       : null;
   return {

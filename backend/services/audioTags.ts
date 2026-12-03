@@ -114,6 +114,7 @@ function normalize(field: AudioTagField, value: unknown) {
       return list(value);
     case "artists":
     case "artistMbid":
+    case "albumArtistMbid":
     case "label":
     case "catalogNumber":
       return texts(value);
@@ -147,7 +148,7 @@ function readFields(metadata: IAudioMetadata) {
     discNumber: positive(c.discNumber),
     genres: list(c.genres),
     artistMbid: texts(c.mbArtistId),
-    albumArtistMbid: first(c.mbAlbumArtistId),
+    albumArtistMbid: texts(c.mbAlbumArtistId),
     releaseGroupMbid: first(c.mbReleaseGroupId),
     releaseMbid: first(c.mbReleaseId),
     recordingMbid: first(c.mbRecordingId),
@@ -524,6 +525,7 @@ export async function writeAudioTags(
     else if (
       field === "artists" ||
       field === "artistMbid" ||
+      field === "albumArtistMbid" ||
       field === "genres" ||
       field === "label" ||
       field === "catalogNumber"

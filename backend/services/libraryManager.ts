@@ -31,6 +31,7 @@ import {
   type JobCause,
 } from "./downloadJobs/downloadTracker.ts";
 import {
+  buildFallbackIdentityKey,
   buildIdentityKey,
   chooseLibraryAlbumEdition,
   getLibraryMediaFile,
@@ -40,10 +41,12 @@ import {
   removeLibraryAlbumTracksWithoutAvailableMedia,
   removeLibraryArtistIfEmpty,
   removeLibraryTrackIfNoAvailableMedia,
+  reparentLibraryAlbum,
   upsertLibraryAlbum,
   upsertLibraryArtist,
   upsertLibraryTrack,
 } from "./libraryMediaStore.ts";
+import { albumTagCredits } from "./libraryTrackLookup.ts";
 import {
   clearLibraryManagement,
   getLibraryManagementEntry,
@@ -730,6 +733,7 @@ export class LibraryManager {
       mbid: normalizedMbid,
       name,
       sortName: metadata?.sortName || name,
+      overwriteName: Boolean(metadata?.name),
       metadata: {
         ...(metadata || {}),
         id: normalizedMbid,
@@ -2033,6 +2037,48 @@ export class LibraryManager {
     });
     const library = libraryForArtist(artist.id);
     for (const album of library.albums) {
+      const otherCreditedMbids = (album.creditedArtistMbids ?? []).filter(
+        (mbid) => mbid && mbid !== artist.mbid,
+      );
+      if (otherCreditedMbids.length > 0) {
+        const existingTarget = otherCreditedMbids
+          .map((mbid) =>
+            db
+              .prepare<[string], Pick<LibraryArtistsRow, "id">>(
+                "SELECT id FROM library_artists WHERE mbid = ?",
+              )
+              .get(mbid),
+          )
+          .find((row): row is Pick<LibraryArtistsRow, "id"> => Boolean(row));
+        let targetArtistId = existingTarget?.id ?? null;
+        if (targetArtistId === null) {
+          const tagCredits = albumTagCredits(album);
+          const orderedMbids = tagCredits.mbids.filter((mbid) => mbid !== artist.mbid);
+          const nextMbid = orderedMbids[0] ?? otherCreditedMbids[0]!;
+          const tagIndex = tagCredits.mbids.indexOf(nextMbid);
+          let nextName = tagIndex >= 0 ? (tagCredits.names[tagIndex] ?? null) : null;
+          if (!nextName) {
+            const lookedUp = await metadataLookups
+              .add(() => getMetadataArtistByMbid(nextMbid))
+              .catch(() => null);
+            nextName = lookedUp?.name?.trim() || null;
+          }
+          const fallbackName = album.albumArtist || artist.name;
+          targetArtistId = nextName
+            ? upsertLibraryArtist({
+                identityKey: buildIdentityKey("mbid", nextMbid),
+                mbid: nextMbid,
+                name: nextName,
+              }).id
+            : upsertLibraryArtist({
+                identityKey: buildFallbackIdentityKey("artist", fallbackName),
+                mbid: null,
+                name: fallbackName,
+              }).id;
+        }
+        reparentLibraryAlbum(album.id, targetArtistId);
+        continue;
+      }
       const result = await this._removeAlbumContents(album, library, deleteFiles);
       if (result.error) {
         return {
