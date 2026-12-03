@@ -458,12 +458,15 @@ function page({
     <meta property="og:description" content="${escapeHtml(description)}" />
     <meta property="og:url" content="${escapeHtml(url)}" />
     ${metaImage}
+    <link rel="icon" href="/favicon.ico" sizes="any" />
     <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
+    <link rel="icon" type="image/png" sizes="192x192" href="/icon-192.png" />
+    <link rel="apple-touch-icon" sizes="180x180" href="/apple-touch-icon.png" />
     <link rel="stylesheet" href="/share-page.css" />
   </head>
   <body>
     <header class="top">
-      <a class="brand" href="/"><img src="/favicon.svg" alt="" width="27" height="20" />Aurral</a>
+      <a class="brand" href="/"><img src="/logo.svg" alt="" width="27" height="20" />Aurral</a>
       ${menu}
     </header>
     <main>${body}</main>
