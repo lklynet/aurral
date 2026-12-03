@@ -1157,3 +1157,40 @@ test("upgrading moves download attempts, cancellations, and rejected sources out
     ],
   );
 });
+
+test("upgrading drops covers stored in Library tags and keeps everything else", () => {
+  const db = new Database(":memory:");
+  db.exec("CREATE TABLE settings (key TEXT PRIMARY KEY, value TEXT NOT NULL)");
+  migrate(db, migrations.slice(0, 54));
+  const cover = '{"title":"Song","picture":[{"format":"image/jpeg","data":{"0":255,"1":216}}]}';
+  const kept = [
+    '{"tags":{"title":"Song"}}',
+    '{"tags":{"title":"A picture of you"}}',
+    '{"tags":"picture"',
+    null,
+  ];
+  db.prepare(
+    `INSERT INTO library_artists (id, identity_key, name, metadata_json, created_at, updated_at)
+     VALUES (1, 'artist', 'Artist', ?, 0, 0)`,
+  ).run(`{"tags":${cover}}`);
+  db.prepare(
+    `INSERT INTO library_albums (id, identity_key, artist_id, title, metadata_json, created_at, updated_at)
+     VALUES (1, 'album', 1, 'Album', ?, 0, 0)`,
+  ).run(`{"tags":${cover},"trackList":{"release":"r","recordings":["a"]}}`);
+  const track = db.prepare<[number, string, string | null]>(
+    `INSERT INTO library_tracks (id, identity_key, title, metadata_json, created_at, updated_at)
+     VALUES (?, ?, 'Song', ?, 0, 0)`,
+  );
+  track.run(1, "track:1", `{"tags":${cover}}`);
+  kept.forEach((metadata, index) => track.run(index + 2, `track:${index + 2}`, metadata));
+
+  migrate(db);
+
+  const stored = (table: string) =>
+    db.prepare(`SELECT metadata_json FROM ${table} ORDER BY id`).pluck().all();
+  assert.deepEqual(stored("library_artists"), ['{"tags":{"title":"Song"}}']);
+  assert.deepEqual(stored("library_albums"), [
+    '{"tags":{"title":"Song"},"trackList":{"release":"r","recordings":["a"]}}',
+  ]);
+  assert.deepEqual(stored("library_tracks"), ['{"tags":{"title":"Song"}}', ...kept]);
+});

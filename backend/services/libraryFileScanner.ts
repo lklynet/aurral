@@ -139,9 +139,14 @@ const normalizeMbid = (value: unknown) => {
   return MBID_PATTERN.test(id) ? id : null;
 };
 
+// music-metadata keeps a WMA file's cover despite skipCovers. Stored as JSON,
+// a cover is megabytes on every artist, album, and track the file indexes.
 const normalizeMetadata = (
   metadata: ScannedMetadata | null | undefined,
-): Partial<ICommonTagsResult> => metadata?.common || {};
+): Partial<ICommonTagsResult> => {
+  const { picture: _cover, ...common } = metadata?.common || {};
+  return common;
+};
 
 const readEmbeddedAurralIdentity = (metadata: ScannedMetadata): AurralIdentity =>
   readAurralIdentity(metadata) || {};
