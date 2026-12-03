@@ -3,7 +3,7 @@ import { useMutation, useQuery } from "@tanstack/react-query";
 import { parseResponse, type InferResponseType } from "hono/client";
 import { ArrowDown, ArrowUp, Check, Pause, Play, Plus } from "../components/icons";
 import ArtworkImage from "../components/ArtworkImage";
-import { useCollectionTint } from "../components/CollectionHeader";
+import { useCollectionTint } from "../hooks/useCollectionTint.ts";
 import { DiscoverRail } from "../components/DiscoverRail";
 import { DotLoader } from "../components/DotLoader";
 import RouteLink from "../components/RouteLink";

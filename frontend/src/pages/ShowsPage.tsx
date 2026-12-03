@@ -9,7 +9,7 @@ import RouteLink from "../components/RouteLink";
 import { DiscoverRail } from "../components/DiscoverRail";
 import { ShowFeedTile, ShowLead } from "../components/DiscoverFeed";
 import { useNearbyShows } from "../hooks/useNearbyShows";
-import { useCollectionTint } from "../components/CollectionHeader";
+import { useCollectionTint } from "../hooks/useCollectionTint.ts";
 import {
   DEFAULT_SHOWS_FILTER,
   normalizeShowsFilter,

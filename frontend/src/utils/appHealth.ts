@@ -6,6 +6,7 @@ import {
   clearBootBootstrap,
   clearBootDiscoverHome,
   clearBootLibraryHome,
+  clearBootResponses,
   consumeBootBootstrap,
 } from "./bootPrefetch.ts";
 
@@ -26,6 +27,7 @@ export const invalidateBootstrapCache = () => {
   clearBootBootstrap();
   clearBootLibraryHome();
   clearBootDiscoverHome();
+  clearBootResponses();
   queryClient.removeQueries({ queryKey: queryKeys.authBootstrap });
 };
 

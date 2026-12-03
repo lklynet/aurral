@@ -27,6 +27,7 @@ import {
 } from "../../activeDownloads.ts";
 import {
   clearBootLibraryHome,
+  clearBootResponses,
   consumeBootLibraryHome,
   peekBootLibraryHome,
 } from "../../bootPrefetch.ts";
@@ -249,6 +250,7 @@ export function getLibraryPage(
 
 export const clearLibraryPageCache = () => {
   clearBootLibraryHome();
+  clearBootResponses();
   bumpLibraryPageGeneration();
   return queryClient.removeQueries({
     queryKey: queryKeys.libraryPagePrefix,

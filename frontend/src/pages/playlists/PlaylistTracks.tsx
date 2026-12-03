@@ -1,5 +1,5 @@
 import { usePlaylistBulkActions } from "../../contexts/PlaylistBulkActions.ts";
-import { useMemo, useState } from "react";
+import { lazy, Suspense, useMemo, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { parseResponse } from "hono/client";
 import { useNavigate } from "react-router";
@@ -27,9 +27,9 @@ import {
   type PlaylistTrackTarget,
 } from "./components/playlistTrackComponents.tsx";
 import { trackCountLabel } from "../../utils/playlistTrackChanges.ts";
-import ManualMissingSearchModal from "../activity/ManualMissingSearchModal.tsx";
-import LibraryInfoModal from "../LibraryInfoModal.tsx";
-import ArtworkEditorModal from "../../components/ArtworkEditorModal.tsx";
+const ManualMissingSearchModal = lazy(() => import("../activity/ManualMissingSearchModal.tsx"));
+const LibraryInfoModal = lazy(() => import("../LibraryInfoModal.tsx"));
+const ArtworkEditorModal = lazy(() => import("../../components/ArtworkEditorModal.tsx"));
 import { useAuth } from "../../contexts/AuthContext.tsx";
 import { useAudioQueue } from "../../contexts/audioQueueContext.ts";
 import { getTrackSearchAction } from "../../utils/trackAvailability.ts";
@@ -601,46 +601,60 @@ export function PlaylistTracks({
         getAlbumLink={getAlbumLink}
         showTrackAvailability={showTrackAvailability}
       />
-      <LibraryInfoModal item={trackInfo} onClose={() => setTrackInfo(null)} />
-      <ArtworkEditorModal
-        open={Boolean(artworkEditor)}
-        title={artworkEditor?.title || "Track"}
-        currentArtwork={artworkEditor?.currentArtwork}
-        hasCustomArtwork={artworkEditor?.hasCustomArtwork}
-        onClose={() => setArtworkEditor(null)}
-        onUpload={(file) =>
-          parseResponse(
-            trackArtwork.$put(trackArtworkRequest(artworkEditor!.id), {
-              headers: { "Content-Type": file.type || "application/octet-stream" },
-              init: { body: file },
-            }),
-          )
-        }
-        onSaveUrl={(url) =>
-          parseResponse(
-            trackArtwork.url.$put({ ...trackArtworkRequest(artworkEditor!.id), json: { url } }),
-          )
-        }
-        onRemove={() => parseResponse(trackArtwork.$delete(trackArtworkRequest(artworkEditor!.id)))}
-        onSaved={handleArtworkSaved}
-      />
-      <ManualMissingSearchModal
-        onLocalFile={(job) => {
-          showSuccess(`Added ${job.trackName || "selected track"}`);
-          void refreshAll();
-        }}
-        job={manualReplacement}
-        mode={manualReplacement?.status === "done" ? "replacement" : "missing"}
-        localOnly={manualReplacement?.status !== "failed"}
-        playlistId={manualReplacement ? entry.id : null}
-        onClose={() => setManualReplacement(null)}
-        onQueued={(job) => {
-          showSuccess(
-            `${manualReplacement?.status === "done" ? "Replacing" : "Downloading"} ${job.trackName || "selected track"}`,
-          );
-          void refreshAll();
-        }}
-      />
+      {trackInfo ? (
+        <Suspense fallback={null}>
+          <LibraryInfoModal item={trackInfo} onClose={() => setTrackInfo(null)} />
+        </Suspense>
+      ) : null}
+      {artworkEditor ? (
+        <Suspense fallback={null}>
+          <ArtworkEditorModal
+            open
+            title={artworkEditor.title || "Track"}
+            currentArtwork={artworkEditor.currentArtwork}
+            hasCustomArtwork={artworkEditor.hasCustomArtwork}
+            onClose={() => setArtworkEditor(null)}
+            onUpload={(file) =>
+              parseResponse(
+                trackArtwork.$put(trackArtworkRequest(artworkEditor.id), {
+                  headers: { "Content-Type": file.type || "application/octet-stream" },
+                  init: { body: file },
+                }),
+              )
+            }
+            onSaveUrl={(url) =>
+              parseResponse(
+                trackArtwork.url.$put({ ...trackArtworkRequest(artworkEditor.id), json: { url } }),
+              )
+            }
+            onRemove={() =>
+              parseResponse(trackArtwork.$delete(trackArtworkRequest(artworkEditor.id)))
+            }
+            onSaved={handleArtworkSaved}
+          />
+        </Suspense>
+      ) : null}
+      {manualReplacement ? (
+        <Suspense fallback={null}>
+          <ManualMissingSearchModal
+            onLocalFile={(job) => {
+              showSuccess(`Added ${job.trackName || "selected track"}`);
+              void refreshAll();
+            }}
+            job={manualReplacement}
+            mode={manualReplacement.status === "done" ? "replacement" : "missing"}
+            localOnly={manualReplacement.status !== "failed"}
+            playlistId={entry.id}
+            onClose={() => setManualReplacement(null)}
+            onQueued={(job) => {
+              showSuccess(
+                `${manualReplacement.status === "done" ? "Replacing" : "Downloading"} ${job.trackName || "selected track"}`,
+              );
+              void refreshAll();
+            }}
+          />
+        </Suspense>
+      ) : null}
     </>
   );
 }

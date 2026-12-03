@@ -1,5 +1,11 @@
 import { HOSTED } from "./server.ts";
 
+type BootBufferedResponse = {
+  status: number;
+  contentType: string;
+  body: string;
+};
+
 type BootPrefetchBag = {
   bootstrap?: Promise<unknown> | null;
   bootstrapValue?: unknown;
@@ -14,6 +20,9 @@ type BootPrefetchBag = {
   discoverHomeValue?: unknown;
   discoverHomeInvalidated?: boolean;
   abortDiscoverHome?: (() => void) | null;
+  responses?: Record<string, Promise<BootBufferedResponse | null>>;
+  responsesInvalidated?: boolean;
+  responseAborts?: (() => void)[];
 };
 
 const getBootBag = (): BootPrefetchBag | null => {
@@ -113,4 +122,48 @@ export function consumeBootDiscoverHome(): Promise<unknown> | null {
   const promise = bag.discoverHome;
   bag.discoverHome = null;
   return promise.then((data) => (bag.discoverHomeInvalidated ? null : data));
+}
+
+const normalizeBootKey = (url: string) => {
+  if (typeof window === "undefined") return url;
+  try {
+    const parsed = new URL(url, window.location.href);
+    if (parsed.origin !== window.location.origin) return null;
+    return parsed.pathname + parsed.search;
+  } catch {
+    return null;
+  }
+};
+
+export function getBootResponsePromises(): Promise<unknown>[] {
+  const bag = getBootBag();
+  if (!bag?.responses || bag.responsesInvalidated) return [];
+  return Object.values(bag.responses);
+}
+
+export function consumeBootResponse(url: string): Promise<Response | null> | null {
+  const bag = getBootBag();
+  if (!bag?.responses || bag.responsesInvalidated) return null;
+  const key = normalizeBootKey(url);
+  if (!key) return null;
+  const pending = bag.responses[key];
+  if (!pending) return null;
+  delete bag.responses[key];
+  return pending.then((buffered) => {
+    if (!buffered || bag.responsesInvalidated) return null;
+    return new Response(buffered.body, {
+      status: buffered.status,
+      headers: { "content-type": buffered.contentType },
+    });
+  });
+}
+
+export function clearBootResponses() {
+  const bag = getBootBag();
+  if (!bag) return;
+  bag.responsesInvalidated = true;
+  bag.responses = {};
+  const aborts = bag.responseAborts ?? [];
+  bag.responseAborts = [];
+  for (const abort of aborts) abort();
 }

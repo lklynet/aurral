@@ -7,7 +7,7 @@ import { useLibraryNews } from "../hooks/useLibraryNews";
 import { DiscoverRail } from "../components/DiscoverRail";
 import { NewsFeedRow, NewsFeedTile, NewsLead } from "../components/DiscoverFeed";
 import { DotLoader } from "../components/DotLoader";
-import { useArtistTint } from "../components/CollectionHeader";
+import { useArtistTint } from "../hooks/useCollectionTint.ts";
 import { SkeletonFeedPage } from "../components/Skeletons";
 import StatePanel from "../components/StatePanel";
 import { newsDayLabel, splitFeed } from "../utils/feedSections.ts";
