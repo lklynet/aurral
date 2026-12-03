@@ -4,6 +4,7 @@ import { parseResponse, type InferResponseType } from "hono/client";
 import { libraryMiscClient } from "../utils/api/clients/libraryMisc.ts";
 import type { ArtistsInLibrary } from "../utils/api/endpoints/library.ts";
 import { useNearbyShows } from "../hooks/useNearbyShows";
+import { useAfterPaint } from "../hooks/useAfterPaint.ts";
 import {
   readStoredRecentlyAdded,
   writeStoredRecentlyAdded,
@@ -12,6 +13,7 @@ import {
   getStoredRecentlyAddedAt,
   getStoredRecentReleasesAt,
 } from "../utils/discoverUtils";
+import { hydrateBootDiscoverHome } from "../utils/discoverHomeHydrate.ts";
 import { useDiscoveryRecommendations } from "./useDiscoveryRecommendations";
 
 import { useWebSocketChannel } from "../hooks/useWebSocket";
@@ -25,7 +27,9 @@ type RecentlyAdded = InferResponseType<typeof libraryMiscClient.recent.$get, 200
 export function useDiscoverData() {
   const { user: authUser, bootstrap } = useAuth();
   const { showError } = useToast();
-  const [ticketmasterConfigured, setTicketmasterConfigured] = useState(true);
+  const afterPaint = useAfterPaint();
+  const [hydratedHome] = useState(() => hydrateBootDiscoverHome(authUser?.id));
+  const ticketmasterConfigured = bootstrap?.ticketmasterConfigured === true;
   const {
     data: nearbyShowsData,
     loading: nearbyShowsLoading,
@@ -35,7 +39,7 @@ export function useDiscoverData() {
     appliedCountry: appliedNearbyCountry,
     setLocationMode: setNearbyLocationMode,
     setAppliedZip: setAppliedNearbyZip,
-  } = useNearbyShows({ enabled: ticketmasterConfigured });
+  } = useNearbyShows({ enabled: afterPaint && ticketmasterConfigured });
 
   const { data, error, discoveryStatus, artistFeedbackLookup, handleDiscoveryFeedback } =
     useDiscoveryRecommendations();
@@ -67,7 +71,9 @@ export function useDiscoverData() {
   });
   const recentlyAdded: RecentlyAdded = recentlyAddedQuery.data || [];
   const recentReleases: RecentRelease[] = recentReleasesQuery.data || [];
-  const [libraryLookup, setLibraryLookup] = useState<ArtistsInLibrary>({});
+  const [libraryLookup, setLibraryLookup] = useState<ArtistsInLibrary>(
+    () => hydratedHome?.libraryLookup ?? {},
+  );
 
   useEffect(() => {
     if (recentlyAddedQuery.data) writeStoredRecentlyAdded(recentlyAddedQuery.data, authUser?.id);
@@ -97,15 +103,11 @@ export function useDiscoverData() {
       showError(recentReleasesQuery.error?.message || "Failed to load recent releases");
   }, [recentReleasesQuery.error, showError]);
 
-  useEffect(() => {
-    if (bootstrap) {
-      setTicketmasterConfigured(!!bootstrap.ticketmasterConfigured);
-    }
-  }, [bootstrap]);
-
   return {
     authUser,
     data,
+    hasInitialServerLayout: hydratedHome !== null,
+    initialServerLayout: hydratedHome?.layout ?? null,
     recentlyAdded,
     recentlyAddedPending: recentlyAddedQuery.isPending,
     recentReleases,

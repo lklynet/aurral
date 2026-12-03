@@ -167,9 +167,19 @@ export default defineConfig(({ mode }) => {
               },
               { name: "startup", tags: ["$initial"] },
               {
+                name: "shared-ui",
+                minShareCount: 2,
+                test: /src\/(?:pages\/(?:DiscoverPlaylistSection|usePlaylistShelf|playlists\/playlistPageUtils)|utils\/(?:albumStatus|artworkHoverTint|activeDownloads)|hooks\/(?:useDocumentTitle|useActiveDownloads)|components\/(?:DiscoverRail|PlaylistCard|Skeletons))/,
+              },
+              {
+                name: "discover-shared",
+                minShareCount: 2,
+                test: /src\/(?:pages\/(?:DiscoverCards|TrendingArtistsRail|recommendedRails|useReleaseAlbumAction|useDiscoveryRecommendations)|components\/(?:DiscoverFeed|ArtistImage|ArtistContextMenu|SearchLibraryCheck|ReleaseWaitBadge|RelativeTime)|hooks\/(?:useNearbyShows|useLibraryNews|useArtistTasteFeedback)|utils\/(?:discoveryFeedback|artistTaste|albumAddAction|searchNavigation|normalizeMediaUrl|api\/endpoints\/(?:artists|shows))|navigation\/resolveLinks)|lib\/(?:uuid|numberFormat)|@tanstack\/react-query\/build\/modern\/useInfiniteQuery/,
+              },
+              {
                 name: "library-shared",
                 minShareCount: 2,
-                test: /src\/(?:pages\/library\/(?:libraryShared|useLibraryActions)|pages\/playlists\/playlistPageUtils|pages\/DiscoverPlaylistSection|pages\/usePlaylistShelf|pages\/ArtistDetails\/hooks\/useResponsiveReleaseLimit|utils\/(?:libraryViewQuery|libraryPageData|libraryPreviewData|albumStatus|monitoring|artistMonitoring|favoriteUndo|staticPlaylists|trackDownloadLabel|artworkHoverTint)|hooks\/(?:useDocumentTitle|useFriendLibraries|usePlaylistArtwork|useShareAction|useQueueTrackActions)|components\/(?:ArtistMonitoringButtons|DiscoverRail|FriendSourceDot|FavoriteButton|PlaylistCard|Select|ConfirmModal|Skeletons))|lib\/artistCredit/,
+                test: /src\/(?:pages\/library\/(?:libraryShared|useLibraryActions)|pages\/ArtistDetails\/hooks\/useResponsiveReleaseLimit|utils\/(?:libraryViewQuery|libraryPageData|libraryPreviewData|monitoring|artistMonitoring|favoriteUndo|staticPlaylists|trackDownloadLabel)|hooks\/(?:useFriendLibraries|usePlaylistArtwork|useShareAction|useQueueTrackActions)|components\/(?:ArtistMonitoringButtons|FriendSourceDot|FavoriteButton|Select|ConfirmModal))|lib\/artistCredit/,
               },
             ],
           },

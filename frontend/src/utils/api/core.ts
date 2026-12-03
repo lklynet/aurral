@@ -1,6 +1,10 @@
 import { getAppBasePath } from "../basePath.ts";
 import { activeServer, HOSTED, updateActiveServer } from "../server.ts";
-import { clearBootBootstrap, clearBootLibraryHome } from "../bootPrefetch.ts";
+import {
+  clearBootBootstrap,
+  clearBootDiscoverHome,
+  clearBootLibraryHome,
+} from "../bootPrefetch.ts";
 
 const getDefaultApiBaseUrl = () => {
   if (HOSTED) return `${activeServer?.address ?? ""}/api`;
@@ -156,6 +160,7 @@ export const setStoredAuth = ({ token = "" }: { token?: string } = {}) => {
 export const clearAuthStorage = () => {
   clearBootBootstrap();
   clearBootLibraryHome();
+  clearBootDiscoverHome();
   if (HOSTED) return updateActiveServer({ token: "" });
   globalThis?.sessionStorage?.removeItem(AUTH_TOKEN_KEY);
   globalThis?.localStorage?.removeItem(AUTH_TOKEN_KEY);

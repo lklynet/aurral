@@ -163,6 +163,16 @@
       "library_artists"
     ]
   },
+  "discover home": {
+    "queries": {
+      "cold": 47,
+      "warm": 47
+    },
+    "bytes": 25021,
+    "scans": [
+      "library_artists"
+    ]
+  },
   "discover artist": {
     "queries": {
       "cold": 50,

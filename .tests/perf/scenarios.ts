@@ -135,6 +135,7 @@ export const scenarios: Scenario[] = [
       "/api/library/releases?when=upcoming&limit=24",
     ],
   },
+  { name: "discover home", requests: () => ["/api/discover/home"] },
   {
     name: "discover artist",
     requests: () => [

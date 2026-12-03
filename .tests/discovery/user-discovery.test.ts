@@ -161,3 +161,49 @@ test("each user keeps their own discovery mode", async () => {
   assert.equal((await (await preferencesOf(2).$get()).json()).discoveryMode, "balanced");
   assert.equal(discovery.getDiscoveryMode(1), "deeper");
 });
+
+test("GET /api/discover/home bundles discovery, status, feedback, layout, library rails, and lookup", async () => {
+  const userId = 9;
+  const inLibMbid = "91111111-1111-4111-8111-111111111111";
+  const missingMbid = "92222222-2222-4222-8222-222222222222";
+  dbOps.updateDiscoveryCache({
+    recommendations: [
+      { id: inLibMbid, name: "Owned Artist", discoveryDepth: 1 },
+      { id: missingMbid, name: "New Artist", discoveryDepth: 1 },
+    ],
+    topGenres: ["Ambient"],
+  });
+  persistedDiscovery.reloadDiscoveryPersistedCache();
+  db.prepare(
+    "INSERT OR REPLACE INTO library_artists (identity_key, mbid, name, created_at, updated_at) VALUES (?, ?, ?, 1, 1)",
+  ).run(`mbid:${inLibMbid}`, inLibMbid, "Owned Artist");
+
+  try {
+    const unauthed = await api.request("/discover/home");
+    assert.equal(unauthed.status, 401);
+
+    const response = await signedInAs(testUser(userId)).route("/", api).request("/discover/home");
+    assert.equal(response.status, 200);
+    const body = (await response.json()) as {
+      discover: { recommendations: { id: string; name: string }[]; topGenres: string[] };
+      status: { isUpdating: boolean };
+      feedback: unknown[];
+      layout: unknown;
+      recentlyAdded: unknown[];
+      recentReleases: unknown[];
+      libraryLookup: Record<string, boolean>;
+    };
+    assert.deepEqual(
+      body.discover.recommendations.map((artist) => artist.name),
+      ["New Artist"],
+    );
+    assert.deepEqual(body.discover.topGenres, ["Ambient"]);
+    assert.equal(typeof body.status.isUpdating, "boolean");
+    assert.equal(Array.isArray(body.feedback), true);
+    assert.equal(Array.isArray(body.recentlyAdded), true);
+    assert.equal(Array.isArray(body.recentReleases), true);
+    assert.equal(body.libraryLookup[missingMbid], false);
+  } finally {
+    db.prepare("DELETE FROM library_artists WHERE mbid = ?").run(inLibMbid);
+  }
+});

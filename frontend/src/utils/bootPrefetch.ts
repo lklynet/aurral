@@ -10,6 +10,10 @@ type BootPrefetchBag = {
   libraryHomeSource?: string;
   libraryHomeInvalidated?: boolean;
   abortLibraryHome?: (() => void) | null;
+  discoverHome?: Promise<unknown> | null;
+  discoverHomeValue?: unknown;
+  discoverHomeInvalidated?: boolean;
+  abortDiscoverHome?: (() => void) | null;
 };
 
 const getBootBag = (): BootPrefetchBag | null => {
@@ -79,4 +83,34 @@ export function consumeBootLibraryHome(source: string): Promise<unknown> | null 
   const promise = bag.libraryHome;
   bag.libraryHome = null;
   return promise.then((data) => (bag.libraryHomeInvalidated ? null : data));
+}
+
+export function peekBootDiscoverHome(): unknown {
+  const bag = getBootBag();
+  if (!bag?.discoverHomeValue || bag.discoverHomeInvalidated) return null;
+  return bag.discoverHomeValue;
+}
+
+export function getBootDiscoverHomePromise(): Promise<unknown> | null {
+  const bag = getBootBag();
+  if (!bag?.discoverHome || bag.discoverHomeInvalidated) return null;
+  return bag.discoverHome;
+}
+
+export function clearBootDiscoverHome() {
+  const bag = getBootBag();
+  if (!bag) return;
+  bag.discoverHomeInvalidated = true;
+  bag.discoverHome = null;
+  bag.discoverHomeValue = null;
+  bag.abortDiscoverHome?.();
+  bag.abortDiscoverHome = null;
+}
+
+export function consumeBootDiscoverHome(): Promise<unknown> | null {
+  const bag = getBootBag();
+  if (!bag?.discoverHome || bag.discoverHomeInvalidated) return null;
+  const promise = bag.discoverHome;
+  bag.discoverHome = null;
+  return promise.then((data) => (bag.discoverHomeInvalidated ? null : data));
 }
