@@ -2421,3 +2421,50 @@ test("Subsonic songs expose each credited artist separately with resolvable arti
     }
   }
 });
+
+test("a built playlist is kept until it expires or the viewer's own changes show", async () => {
+  const { downloadTracker } =
+    await import("../../backend/services/downloadJobs/downloadTracker.ts");
+  const { flowPlaylistConfig } =
+    await import("../../backend/services/playlists/flowPlaylistConfig.ts");
+  const user = createTestUser("subsonic-playlist-cache", "admin");
+  const playlistId = "subsonic-playlist-cache";
+  const jobId = downloadTracker.addJob(
+    { artistName: "Cache Artist", trackName: "Before" },
+    "library",
+  );
+  assert.ok(jobId != null);
+  downloadTracker.setDone(jobId, "/music/cache-artist/before.flac", "Cache Album");
+  flowPlaylistConfig.createStaticPlaylist({
+    id: playlistId,
+    name: "Cache Mix",
+    ownerUserId: user.id,
+    tracks: [{ artistName: "Cache Artist", trackName: "Before", canonicalJobId: jobId }],
+  });
+  const read = () => requireFixture(subsonic.getSubsonicPlaylist(`shared:${playlistId}`, user));
+  const songId = idFor("shared-song", `${playlistId}:${jobId}`);
+
+  vi.useFakeTimers({ toFake: ["Date"], now: Date.now() });
+  try {
+    const first = read();
+    assert.equal(first.entry[0]?.title, "Before");
+    first.entry[0]!.title = "Changed by the caller";
+    assert.equal(read().entry[0]?.title, "Before", "a caller can't change what is kept");
+
+    // Anything the key doesn't hold shows only once the kept playlist expires.
+    db.prepare("UPDATE download_jobs SET track_name = 'After' WHERE id = ?").run(jobId);
+    assert.equal(read().entry[0]?.title, "Before");
+    vi.advanceTimersByTime(16 * 60_000);
+    assert.equal(read().entry[0]?.title, "After");
+
+    // The viewer's own stars show at once.
+    db.prepare("UPDATE download_jobs SET track_name = 'Later' WHERE id = ?").run(jobId);
+    assert.equal(read().entry[0]?.starred, undefined);
+    assert.equal(await starMany(user, [songId]), true);
+    const starred = read();
+    assert.ok(starred.entry[0]?.starred);
+    assert.equal(starred.entry[0]?.title, "Later");
+  } finally {
+    vi.useRealTimers();
+  }
+});
