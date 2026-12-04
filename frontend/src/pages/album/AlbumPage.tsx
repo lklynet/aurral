@@ -641,6 +641,7 @@ function AlbumPage() {
               src={artwork}
               label={title}
               thumbnail={false}
+              loading="eager"
               onError={libraryCover ? undefined : cover.onError}
               onOpen={() => setLightboxOpen(true)}
             />

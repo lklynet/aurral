@@ -111,6 +111,7 @@ export function Cover({
   round = false,
   compact = false,
   thumbnail = true,
+  loading = "lazy",
   onError,
   onOpen,
 }: {
@@ -119,6 +120,7 @@ export function Cover({
   round?: boolean;
   compact?: boolean;
   thumbnail?: boolean;
+  loading?: "eager" | "lazy";
   onError?: () => void;
   onOpen?: () => void;
 }) {
@@ -129,7 +131,8 @@ export function Cover({
         src={src}
         thumbnail={thumbnail}
         alt=""
-        loading="lazy"
+        loading={loading}
+        fetchPriority={loading === "eager" ? "high" : undefined}
         decoding="async"
         onError={() => {
           setFailedSrc(src);
