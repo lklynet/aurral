@@ -11,6 +11,7 @@ import {
 } from "./pluginContext.ts";
 import { callPlugin, PluginError, stopPlugin } from "./pluginHost.ts";
 import {
+  DEFAULT_PLUGIN_PRIORITY,
   pluginCapabilities,
   pluginDataFolder,
   pluginFolder,
@@ -41,7 +42,7 @@ const ACTION_TIMEOUT_MS = 2 * 60_000;
 const BACKGROUND_ACTION_TIMEOUT_MS = 30 * 60_000;
 const TEST_TIMEOUT_MS = 30_000;
 const MAX_TEXT_SETTING = 2000;
-export const DEFAULT_PLUGIN_PRIORITY = 30;
+export { DEFAULT_PLUGIN_PRIORITY };
 
 export const messageResult = v.nullish(
   v.looseObject({ message: v.optional(v.pipe(v.string(), v.maxLength(500))) }),
@@ -80,7 +81,7 @@ export async function listPlugins() {
         enabled: installed?.enabled ?? false,
         ready: installed ? isPluginReady(installed) : false,
         settings: installed?.settings ?? {},
-        priority: installed?.priority ?? DEFAULT_PLUGIN_PRIORITY,
+        priority: installed?.priority ?? folder.manifest?.priority ?? DEFAULT_PLUGIN_PRIORITY,
         lastError: installed?.lastError ?? null,
         sourceUrl: plugin?.sourceUrl ?? null,
         update:
