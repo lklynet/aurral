@@ -11,7 +11,7 @@ import { lookupArtistInLibrary } from "../../../utils/api/endpoints/library.ts";
 import { queryClient, queryKeys } from "../../../queryClient.ts";
 import { useWebSocketChannel } from "../../../hooks/useWebSocket.ts";
 import { getApiErrorMessage } from "../../../utils/api/errors.ts";
-import { allReleaseTypes, emptyArtistShape } from "../constants";
+import { emptyArtistShape } from "../constants";
 import type { ArtistCoverImage } from "../utils";
 
 export type ArtistDetails = Partial<ArtistDetailsResponse>;
@@ -48,7 +48,7 @@ export function useArtistDetails(
 
   const detailsQuery = useQuery({
     queryKey: queryKeys.artistDetails(mbid, {
-      releaseTypes: allReleaseTypes,
+      mode: "discography",
       appearsOnLimit: APPEARS_ON_PAGE_SIZE,
     }),
     queryFn: mbid
@@ -59,7 +59,7 @@ export function useArtistDetails(
                 param,
                 query: {
                   artistName: artistNameFromNav || undefined,
-                  releaseTypes: allReleaseTypes.join(","),
+                  mode: "discography",
                   appearsOnLimit: String(APPEARS_ON_PAGE_SIZE),
                 },
               },

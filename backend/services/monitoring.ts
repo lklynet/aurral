@@ -20,10 +20,11 @@ const EDITIONS = new Set(["standard", "expanded"]);
 export const MAX_LATEST_RELEASES = 10;
 export const MAX_TOP_TRACKS = 50;
 
-type MonitoredRelease = Pick<
+type ReleaseClassification = Pick<
   ReturnType<typeof toNormalizedArtistAlbum>,
-  "id" | "type" | "secondaryTypes" | "releaseStatuses" | "firstReleaseDate"
+  "type" | "typeKnown" | "secondaryTypes" | "releaseStatuses"
 >;
+type MonitoredRelease = ReleaseClassification & { id: string; firstReleaseDate: string | null };
 
 export type MonitorRules = {
   catalog: "none" | "all" | "since" | "latest";
@@ -143,12 +144,13 @@ export const storedRules = (value: unknown): MonitorRules =>
 export const sameRules = (left: unknown, right: unknown) =>
   JSON.stringify(left) === JSON.stringify(right);
 
-export function releaseMatchesRules(release: MonitoredRelease, rules: MonitorRules) {
-  if (!rules.types.includes(lower(release?.type))) return false;
-  const secondaryTypes = Array.isArray(release.secondaryTypes) ? release.secondaryTypes : [];
-  if (!secondaryTypes.every((type) => rules.extraTypes.includes(lower(type)))) return false;
-  const statuses = Array.isArray(release.releaseStatuses) ? release.releaseStatuses : [];
-  return statuses.length === 0 || statuses.includes("Official");
+export function releaseMatchesRules(release: ReleaseClassification, rules: MonitorRules) {
+  return (
+    release.typeKnown &&
+    release.releaseStatuses.includes("Official") &&
+    rules.types.includes(lower(release.type)) &&
+    release.secondaryTypes.every((type) => rules.extraTypes.includes(lower(type)))
+  );
 }
 
 export const isStudioAlbum = (release: MonitoredRelease) =>

@@ -18,6 +18,7 @@ import {
   seedPerfPlaylistJobs,
 } from "./seed.ts";
 import type { PerfContext, Scenario } from "./scenarios.ts";
+import { DISCOVER_ARTIST } from "./scenarios.ts";
 
 const SUBSONIC_AUTH = { u: "test", p: "password", v: "1.16.1", c: "perf", f: "json" };
 // Pin the perf clock off December so Wrapped season does not shift app shell bytes across calendar boundaries.
@@ -115,6 +116,14 @@ export type ScenarioResult = {
 
 async function startFakeMetadata() {
   let calls = 0;
+  const discography = Array.from({ length: 65 }, (_, index) => ({
+    id: `80000000-0000-4000-8000-${String(index).padStart(12, "0")}`,
+    title: index === 0 ? "Perf Studio Album" : `Perf Live Album ${index}`,
+    type: "Album",
+    secondaryTypes: index === 0 ? [] : ["Live"],
+    releaseStatuses: ["Official"],
+    firstReleaseDate: "2000-01-01",
+  }));
   const server = await createMockHttpServer((request, response) => {
     calls += 1;
     const pathname = new URL(request.url ?? "/", "http://metadata").pathname;
@@ -135,7 +144,7 @@ async function startFakeMetadata() {
                       id,
                       name: "Perf Metadata Artist",
                       genres: ["Rock"],
-                      albums: [],
+                      albums: id === DISCOVER_ARTIST ? discography : [],
                       appearsOn: [],
                       topTracks: [],
                       similar: [

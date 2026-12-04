@@ -1,6 +1,7 @@
 import { Hono } from "hono";
 import * as v from "valibot";
 import { UUID_REGEX } from "../../../../lib/uuid.ts";
+import { artistReleaseKind } from "../../../../lib/artistDiscography.ts";
 import { logger } from "../../../services/logger.ts";
 import { dbOps } from "../../../db/helpers/index.ts";
 import { cacheFor } from "../../../middleware/cacheHeaders.ts";
@@ -14,7 +15,10 @@ import {
   queryText,
   releaseTypesQuery,
 } from "../utils.ts";
-import { getArtistByMbid } from "../../../services/providers/metadataProvider.ts";
+import {
+  getArtistByMbid,
+  isMetadataNotFoundError,
+} from "../../../services/providers/metadataProvider.ts";
 import {
   getDirectOrCachedArtistImages,
   invalidateArtistImage,
@@ -49,20 +53,26 @@ async function loadArtistDetails(
     cacheMbid,
     artistName,
     coreOnly,
+    discographyOnly,
     selectedReleaseTypes,
     appearsOnLimit,
   }: {
     cacheMbid: string;
     artistName: string;
     coreOnly: boolean;
+    discographyOnly: boolean;
     selectedReleaseTypes: string[] | null;
     appearsOnLimit: number | null;
   },
 ) {
   const metadataArtist = await getArtistByMbid(mbid).catch(() => null);
   const name = artistName || metadataArtist?.name || "Unknown Artist";
+  const albums = filterByReleaseTypes(metadataArtist?.albums ?? [], selectedReleaseTypes);
+  const discography = discographyOnly
+    ? albums.filter((album) => artistReleaseKind(album) !== "archive")
+    : albums;
   const releaseGroups = metadataArtist
-    ? filterByReleaseTypes(metadataArtist.albums, selectedReleaseTypes).map((album) =>
+    ? discography.map((album) =>
         toArtistReleaseGroup(album, { id: metadataArtist.id, name: metadataArtist.name || name }),
       )
     : [];
@@ -82,6 +92,7 @@ async function loadArtistDetails(
     "appears-on-has-more": !coreOnly && totalAppearsOn.length > appearsOnSlice.length,
     "release-group-count": releaseGroups.length,
     "release-count": releaseGroups.length,
+    ...(discographyOnly && { hasArchive: discography.length < albums.length }),
   };
 }
 
@@ -93,6 +104,21 @@ const detailsQuery = v.object({
   releaseTypes: releaseTypesQuery,
   appearsOnLimit: appearsOnLimitQuery,
 });
+
+const archiveQuery = v.object({
+  q: v.optional(v.pipe(v.string(), v.trim(), v.maxLength(120)), ""),
+  page: v.optional(v.pipe(v.string(), v.toNumber(), v.safeInteger(), v.minValue(1)), "1"),
+  sort: v.optional(v.picklist(["date", "name", "popularity"]), "date"),
+  dir: v.optional(v.picklist(["asc", "desc"])),
+});
+
+const archivePageSize = 24;
+const archiveSearchWords = (text: string) =>
+  text
+    .toLowerCase()
+    .normalize("NFKD")
+    .replace(/\p{Mark}/gu, "")
+    .match(/[\p{Letter}\p{Number}]+/gu) ?? [];
 
 const overridesBody = v.object({
   musicbrainzId: v.nullish(v.pipe(v.string(), v.trim())),
@@ -166,6 +192,51 @@ export default new Hono<AppEnv>()
     invalidateArtistImage(mbid);
     return c.json(saved, 200);
   })
+  .get("/:mbid/archive", cacheFor(300), validate("query", archiveQuery), async (c) => {
+    const mbid = c.req.param("mbid");
+    if (!UUID_REGEX.test(mbid)) return c.json(invalidMbid(mbid), 400);
+    const {
+      page: requestedPage,
+      q,
+      sort,
+      dir = sort === "name" ? "asc" : "desc",
+    } = c.req.valid("query");
+    const resolvedMbid = dbOps.getArtistOverride(mbid)?.musicbrainzId || mbid;
+    try {
+      const artist = await getArtistByMbid(resolvedMbid, { signal: c.req.raw.signal });
+      const words = archiveSearchWords(q);
+      const matching = artist.albums.filter((album) => {
+        if (artistReleaseKind(album) !== "archive") return false;
+        if (!words.length) return true;
+        const text = archiveSearchWords(`${album.title} ${album.firstReleaseDate ?? ""}`).join(" ");
+        return words.every((word) => text.includes(word));
+      });
+      const total = matching.length;
+      const pageCount = Math.ceil(total / archivePageSize);
+      const page = Math.min(requestedPage, Math.max(pageCount, 1));
+      const offset = (page - 1) * archivePageSize;
+      const items = matching
+        .sort((left, right) => {
+          const titleOrder = left.title.localeCompare(right.title);
+          const order =
+            sort === "name"
+              ? titleOrder
+              : sort === "popularity"
+                ? left.listeners - right.listeners
+                : (left.firstReleaseDate ?? "").localeCompare(right.firstReleaseDate ?? "");
+          return (dir === "asc" ? order : -order) || titleOrder || left.id.localeCompare(right.id);
+        })
+        .slice(offset, offset + archivePageSize)
+        .map((album) => toArtistReleaseGroup(album, artist));
+      return c.json(
+        { items: withCoverUrls(items, listedReleaseGroup), page, pageCount, total },
+        200,
+      );
+    } catch (error) {
+      if (isMetadataNotFoundError(error)) return c.json({ error: "Artist not found" }, 404);
+      return c.json({ error: "Couldn't load the release archive" }, 503);
+    }
+  })
   .get("/:mbid", cacheFor(300), validate("query", detailsQuery), async (c) => {
     try {
       const mbid = c.req.param("mbid");
@@ -214,6 +285,7 @@ export default new Hono<AppEnv>()
         cacheMbid: mbid,
         artistName: query.artistName,
         coreOnly,
+        discographyOnly: responseMode === "discography",
         selectedReleaseTypes,
         appearsOnLimit,
       });
@@ -236,6 +308,7 @@ export default new Hono<AppEnv>()
             "appears-on-has-more": false,
             "release-group-count": 0,
             "release-count": 0,
+            ...(responseMode === "discography" && { hasArchive: false }),
           },
           200,
         );

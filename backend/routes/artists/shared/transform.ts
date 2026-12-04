@@ -21,6 +21,7 @@ export function toArtistReleaseGroup(
     "first-release-date": album.firstReleaseDate || null,
     "primary-type": album.type || "Album",
     "secondary-types": Array.isArray(album.secondaryTypes) ? album.secondaryTypes : [],
+    ...(!album.typeKnown && { typeKnown: false }),
     rating: album.rating || null,
     listenerCount: album.listeners > 0 ? album.listeners : null,
     coverUrl: buildImageProxyUrl(album.cover),
@@ -41,6 +42,7 @@ export type AppearsOnReleaseGroup = {
   "first-release-date": string | null;
   "primary-type": string;
   "secondary-types": string[];
+  typeKnown?: boolean;
   rating: { count: number; value: number } | null;
   listenerCount?: number | null;
   coverUrl?: string | null;
@@ -56,6 +58,7 @@ export function toAppearsOnReleaseGroup(album: NormalizedAppearsOnAlbum): Appear
     "first-release-date": album.firstReleaseDate || null,
     "primary-type": album.type || "Album",
     "secondary-types": Array.isArray(album.secondaryTypes) ? album.secondaryTypes : [],
+    ...(!album.typeKnown && { typeKnown: false }),
     rating: album.rating || null,
     listenerCount: album.listeners > 0 ? album.listeners : null,
     coverUrl: buildImageProxyUrl(album.cover),

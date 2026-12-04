@@ -164,6 +164,32 @@ export const artistSimilarQueryOptions = (mbid: string, artistName = "", limit =
     staleTime: 5 * 60 * 1000,
   });
 
+export const artistArchiveQueryOptions = (
+  mbid: string,
+  {
+    q = "",
+    page = 1,
+    sort = "date",
+    dir = sort === "name" ? "asc" : "desc",
+  }: {
+    q?: string;
+    page?: number;
+    sort?: "date" | "name" | "popularity";
+    dir?: "asc" | "desc";
+  } = {},
+) =>
+  queryOptions({
+    queryKey: queryKeys.artistArchive(mbid, { q, page, sort, dir }),
+    queryFn: ({ signal }) =>
+      parseResponse(
+        artistsClient[":mbid"].archive.$get(
+          { param: { mbid }, query: { q, page: String(page), sort, dir } },
+          { init: { signal } },
+        ),
+      ),
+    staleTime: 5 * 60_000,
+  });
+
 export const artistPlaylistsQueryOptions = (mbid: string, artistName: string) =>
   queryOptions({
     queryKey: queryKeys.artistPlaylists(mbid, artistName),
@@ -273,6 +299,7 @@ export const updateArtistOverrides = async (
   await queryClient.invalidateQueries({ queryKey: queryKeys.artistDetailsPrefix });
   await queryClient.invalidateQueries({ queryKey: queryKeys.artistSimilarPrefix });
   await queryClient.invalidateQueries({ queryKey: queryKeys.artistAppearsOn(mbid) });
+  await queryClient.invalidateQueries({ queryKey: queryKeys.artistArchive(mbid) });
   await queryClient.invalidateQueries({ queryKey: queryKeys.artistPlaylistsPrefix });
   return result;
 };

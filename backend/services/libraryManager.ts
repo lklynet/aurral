@@ -1541,10 +1541,8 @@ export class LibraryManager {
         const exclusions = indexArtistExclusions(mbid);
         const eligible = selectMonitoredReleases(
           news.map((release) => ({
+            ...release,
             id: release.releaseGroupMbid,
-            type: release.type,
-            secondaryTypes: release.secondaryTypes,
-            releaseStatuses: [],
             firstReleaseDate: release.releaseDate,
           })),
           effective.rules,

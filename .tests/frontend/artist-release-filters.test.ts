@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 import {
   matchesReleaseGroupSearch,
   matchesReleaseGroupTab,
-  preferStudioReleases,
+  matchesDiscographyTab,
 } from "../../frontend/src/pages/ArtistDetails/releaseFilters.ts";
 
 const release = (
@@ -25,6 +25,7 @@ test("hiding other releases applies across the regular release tabs", () => {
   const studioEp = release("EP");
   const liveEp = release("EP", ["Live"]);
   const liveCompilation = release("Album", ["Compilation", "Live"]);
+  const unclassified = { ...studioAlbum, typeKnown: false };
 
   assert.equal(matchesReleaseGroupTab(studioAlbum, "albums"), true);
   assert.equal(matchesReleaseGroupTab(liveAlbum, "all"), true);
@@ -38,19 +39,22 @@ test("hiding other releases applies across the regular release tabs", () => {
   assert.equal(matchesReleaseGroupTab(liveEp, "singles", false), false);
   assert.equal(matchesReleaseGroupTab(liveCompilation, "compilations"), true);
   assert.equal(matchesReleaseGroupTab(liveCompilation, "compilations", false), false);
+  assert.equal(matchesReleaseGroupTab(unclassified, "albums"), false);
+  assert.equal(matchesReleaseGroupTab(unclassified, "all"), true);
+  assert.equal(matchesReleaseGroupTab(unclassified, "all", false), false);
 });
 
-test("studio releases fill a shelf unless the artist has none of that kind", () => {
+test("studio albums, singles, and compilations use the same categories on both artist views", () => {
   const studioAlbum = release("Album", [], "Studio");
   const liveAlbum = release("Album", ["Live"], "Live");
   const remixSingle = release("Single", ["Remix"], "Remix");
-  const titles = (releaseGroups: { title: string }[]) => releaseGroups.map(({ title }) => title);
-
-  assert.deepEqual(titles(preferStudioReleases([studioAlbum, liveAlbum], "albums")), ["Studio"]);
-  assert.deepEqual(titles(preferStudioReleases([liveAlbum, remixSingle], "albums")), ["Live"]);
-  assert.deepEqual(titles(preferStudioReleases([studioAlbum, liveAlbum, remixSingle], "singles")), [
-    "Remix",
-  ]);
+  const compilation = release("Album", ["Compilation"]);
+  const liveCompilation = release("Album", ["Live", "Compilation"]);
+  assert.equal(matchesDiscographyTab(studioAlbum, "albums"), true);
+  assert.equal(matchesDiscographyTab(liveAlbum, "albums"), false);
+  assert.equal(matchesDiscographyTab(remixSingle, "singles"), false);
+  assert.equal(matchesDiscographyTab(compilation, "compilations"), true);
+  assert.equal(matchesDiscographyTab(liveCompilation, "compilations"), false);
 });
 
 test("release search matches titles without case or surrounding whitespace", () => {

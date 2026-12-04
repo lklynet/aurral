@@ -12,12 +12,16 @@ const v1RatingSchema = v.nullish(
   v.looseObject({ count: v.nullish(v.number()), value: v.nullish(v.number()) }),
 );
 
-export const artistAlbumSchema = v.looseObject({
-  id: v.string(),
-  title: text,
+const releaseClassificationEntries = {
   type: text,
   secondaryTypes: texts,
   releaseStatuses: texts,
+};
+
+export const artistAlbumSchema = v.looseObject({
+  id: v.string(),
+  title: text,
+  ...releaseClassificationEntries,
   firstReleaseDate: text,
   rating: v1RatingSchema,
   cover: text,
@@ -141,8 +145,7 @@ export const genreSchema = v.looseObject({
 const freshReleaseSchema = v.looseObject({
   id: v.string(),
   title: text,
-  type: text,
-  secondaryTypes: texts,
+  ...releaseClassificationEntries,
   releaseDate: v.string(),
   cover: text,
   artistIds: v.array(v.string()),
@@ -316,13 +319,25 @@ export function getLinkedDeezerArtistId(links: { target: string }[] = []) {
   return original;
 }
 
+function normalizeReleaseClassification({
+  type,
+  secondaryTypes,
+  releaseStatuses,
+}: Pick<v.InferOutput<typeof artistAlbumSchema>, "type" | "secondaryTypes" | "releaseStatuses">) {
+  const knownSecondaryTypes = cleanList(secondaryTypes);
+  return {
+    type: normalizeType(type),
+    typeKnown: Boolean(clean(type)) && secondaryTypes?.length === knownSecondaryTypes.length,
+    secondaryTypes: knownSecondaryTypes,
+    releaseStatuses: cleanList(releaseStatuses),
+  };
+}
+
 export function toNormalizedArtistAlbum(raw: v.InferOutput<typeof artistAlbumSchema>) {
   return {
     id: raw.id,
     title: clean(raw.title),
-    type: normalizeType(raw.type),
-    secondaryTypes: cleanList(raw.secondaryTypes),
-    releaseStatuses: cleanList(raw.releaseStatuses),
+    ...normalizeReleaseClassification(raw),
     firstReleaseDate: clean(raw.firstReleaseDate) || null,
     rating: toRating(raw.rating),
     cover: clean(raw.cover) || null,
@@ -503,8 +518,7 @@ export function toNormalizedFreshReleases(raw: v.InferOutput<typeof freshRelease
   return raw.releases.map((release) => ({
     releaseGroupMbid: release.id,
     title: clean(release.title),
-    type: normalizeType(release.type),
-    secondaryTypes: cleanList(release.secondaryTypes),
+    ...normalizeReleaseClassification(release),
     releaseDate: release.releaseDate,
     coverUrl: clean(release.cover) || null,
     artistMbids: release.artistIds,

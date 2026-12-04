@@ -238,6 +238,10 @@ export const queryKeys = {
   ],
   artistSimilarPrefix: ["artists", "similar"],
   artistAppearsOn: (mbid: MaybeText): QueryKey => ["artists", "appears-on", mbid || null],
+  artistArchive: (
+    mbid: MaybeText,
+    options?: { q: string; page: number; sort: string; dir: string },
+  ): QueryKey => ["artists", "archive", mbid || null, ...(options ? [options] : [])],
   artistPlaylists: (mbid: MaybeText, artistName: MaybeText): QueryKey => [
     "artists",
     "playlists",

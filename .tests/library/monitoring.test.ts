@@ -107,7 +107,7 @@ type ReleaseFixture = {
   title: string;
   type: string;
   date: string;
-  secondary?: string[];
+  secondary?: string[] | null;
   statuses?: string[];
   artistMbid?: string;
   deluxe?: boolean;
@@ -146,7 +146,7 @@ function artistPayload(mbid: string = artistMbid) {
       id: release.id,
       title: release.title,
       type: release.type,
-      secondaryTypes: release.secondary || [],
+      secondaryTypes: release.secondary === undefined ? [] : release.secondary,
       releaseStatuses: release.statuses || ["Official"],
       firstReleaseDate: release.date,
     })),
@@ -494,6 +494,12 @@ test.each(["aurral", "readonly"])(
 
 test("custom rules choose release types and how much of the back catalogue to take", async () => {
   await addArtist();
+  metadataState.extraReleases = [
+    { ...releases.firstAlbum, id: "a2222222-2222-4222-8222-222222222209", statuses: [] },
+    { ...releases.secondAlbum, id: "a2222222-2222-4222-8222-222222222210", secondary: null },
+    { ...releases.secondAlbum, id: "a2222222-2222-4222-8222-222222222211", type: "" },
+  ];
+  clearMetadataProviderCaches();
 
   const cases = [
     [
@@ -784,6 +790,8 @@ test("daily reconciliation queues new releases once, saves upcoming ones for rel
                 id: release.id,
                 title: release.title,
                 type: release.type,
+                secondaryTypes: [],
+                releaseStatuses: ["Official"],
                 releaseDate: release.date,
                 artistIds: [release.artistMbid],
               }),
@@ -860,8 +868,14 @@ test("daily reconciliation wakes every monitored artist on a collaboration relea
 
   const providerGet = http.get.bind(http);
   let freshReleases = [
-    { ...excludedSingle, artistIds: [artistMbid] },
-    { ...excludedAlbum, artistIds: [artistMbid] },
+    { ...excludedSingle, artistIds: [artistMbid], releaseStatuses: ["Official"] },
+    { ...excludedAlbum, artistIds: [artistMbid], releaseStatuses: ["Official"] },
+    {
+      ...excludedAlbum,
+      id: "a6666666-6666-4666-8666-666666666604",
+      artistIds: [artistMbid],
+      releaseStatuses: ["Promotion"],
+    },
   ];
   vi.spyOn(http, "get").mockImplementation(async (url, options) =>
     url.endsWith("/v1/fresh-releases")
@@ -874,6 +888,8 @@ test("daily reconciliation wakes every monitored artist on a collaboration relea
               id: release.id,
               title: release.title,
               type: release.type,
+              secondaryTypes: [],
+              releaseStatuses: release.releaseStatuses,
               releaseDate: release.date,
               artistIds: release.artistIds,
             })),
@@ -889,7 +905,9 @@ test("daily reconciliation wakes every monitored artist on a collaboration relea
 
   metadataState.extraReleases = [collabRelease];
   metadataState.otherReleases = [{ ...collabRelease, artistMbid: otherArtistMbid }];
-  freshReleases = [{ ...collabRelease, artistIds: [artistMbid, otherArtistMbid] }];
+  freshReleases = [
+    { ...collabRelease, artistIds: [artistMbid, otherArtistMbid], releaseStatuses: ["Official"] },
+  ];
   vi.setSystemTime(Date.now() + 7 * 60 * 60 * 1000);
   metadataState.artistRequests = [];
   await processSystemTask({ kind: "aurral-monitoring-reconcile" });

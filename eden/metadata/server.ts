@@ -51,6 +51,19 @@ const withFreshDate = (album: CatalogueAlbum) => {
   };
 };
 
+function artistAlbumClassification(
+  album?: CatalogueAlbum | null,
+  ref?: NonNullable<CatalogueArtist["Albums"]>[number],
+) {
+  return {
+    type: album?.type ?? ref?.Type ?? "Album",
+    secondaryTypes: album?.secondarytypes ?? ref?.SecondaryTypes ?? [],
+    releaseStatuses: ref?.ReleaseStatuses ?? [
+      ...new Set((album?.releases ?? []).map((release) => release.status).filter(Boolean)),
+    ],
+  };
+}
+
 function buildAppearsOn(catalogueData: typeof catalogue, indexed: Music) {
   const byArtist = new Map<string, Map<string, CatalogueAlbum>>();
   for (const album of catalogueData.albums.values()) {
@@ -82,11 +95,7 @@ function buildAppearsOn(catalogueData: typeof catalogue, indexed: Music) {
         return {
           id: album.id,
           title: album.title,
-          type: album.type ?? "Album",
-          secondaryTypes: album.secondarytypes ?? [],
-          releaseStatuses: [
-            ...new Set((album.releases ?? []).map((r) => r.status).filter(Boolean)),
-          ],
+          ...artistAlbumClassification(album),
           firstReleaseDate: album.releasedate ?? null,
           rating: toV1Rating(album.rating),
           cover: selectAlbumCover(images)?.url ?? null,
@@ -118,9 +127,7 @@ function buildV1Artist(artist: CatalogueArtist) {
     return {
       id: ref.Id,
       title: album?.title ?? ref.Title ?? "",
-      type: album?.type ?? ref.Type ?? "Album",
-      secondaryTypes: album?.secondarytypes ?? ref.SecondaryTypes ?? [],
-      releaseStatuses: ref.ReleaseStatuses ?? [],
+      ...artistAlbumClassification(album, ref),
       firstReleaseDate: album?.releasedate ?? null,
       rating: toV1Rating(album?.rating),
       cover: selectAlbumCover(images)?.url ?? null,
@@ -234,16 +241,19 @@ createServer((request, response) => {
   }
   if (url.pathname === "/v1/fresh-releases") {
     return send(response, 200, {
-      releases: music.fresh.map((album) => ({
-        id: album.id,
-        title: album.title,
-        type: album.type,
-        secondaryTypes: [],
-        releaseDate: releaseDate(album),
-        cover: null,
-        artistIds: [album.artist.id],
-        artistName: album.artist.name,
-      })),
+      releases: music.fresh.map((album) => {
+        const artist = catalogue.artists.get(album.artist.id);
+        const ref = artist?.Albums?.find(({ Id }) => Id === album.id);
+        return {
+          id: album.id,
+          title: album.title,
+          ...artistAlbumClassification(catalogue.albums.get(album.id), ref),
+          releaseDate: releaseDate(album),
+          cover: null,
+          artistIds: [album.artist.id],
+          artistName: album.artist.name,
+        };
+      }),
     });
   }
   const [, rawSlug] = /^\/v1\/genre\/([^/]+)$/.exec(url.pathname) ?? [];

@@ -113,3 +113,106 @@ test("artist details return release listener counts and dates from the v1 artist
   assert.equal(artist["appears-on-release-groups"].length, 1);
   assert.equal(artist["appears-on-has-more"], true);
 });
+
+test("the compact artist view leaves archive releases in searchable, ordered pages", async (t) => {
+  const mbid = "7e54d133-2525-4bc0-ae94-000000000003";
+  const makeRelease = (index: number, title: string, secondaryTypes: string[]) => ({
+    id: `80000000-0000-4000-8000-${String(index).padStart(12, "0")}`,
+    type: "Album",
+    title,
+    secondaryTypes,
+    firstReleaseDate: `${2000 + index}-01-01`,
+  });
+  const studio = makeRelease(0, "Studio", []);
+  const keyboard = makeRelease(27, "Keyboard Sessions", ["Remix"]);
+  const soundtrack = makeRelease(28, "Film", ["Soundtrack"]);
+  const archive = Array.from({ length: 26 }, (_, index) =>
+    makeRelease(
+      index + 1,
+      index === 22 ? "Québec City" : `Concert ${index + 1}`,
+      index === 22 ? ["Live", "Compilation"] : ["Live"],
+    ),
+  );
+  let metadataCalls = 0;
+  stubFetch(t, (url) => {
+    if (url.pathname !== `/v1/artist/${mbid}`) return json({}, 404);
+    metadataCalls += 1;
+    return json({
+      id: mbid,
+      name: "Archive Artist",
+      albums: [studio, ...archive, keyboard, soundtrack],
+    });
+  });
+
+  const compact = await detailsClient.artists[":mbid"].$get({
+    param: { mbid },
+    query: { mode: "discography" },
+  });
+  const compactData = await compact.json();
+  assert.ok("release-groups" in compactData);
+  assert.deepEqual(
+    compactData["release-groups"].map(({ id }) => id),
+    [studio.id],
+  );
+  assert.equal("hasArchive" in compactData && compactData.hasArchive, true);
+
+  const first = await detailsClient.artists[":mbid"].archive.$get({
+    param: { mbid },
+    query: {},
+  });
+  assert.equal(first.status, 200);
+  const pageOne = await first.json();
+  assert.ok("items" in pageOne);
+  assert.equal(pageOne.pageCount, 2);
+  assert.equal(pageOne.total, 28);
+  assert.deepEqual(
+    pageOne.items.map(({ id }) => id),
+    [...archive, keyboard, soundtrack]
+      .slice(4)
+      .reverse()
+      .map(({ id }) => id),
+  );
+
+  const second = await detailsClient.artists[":mbid"].archive.$get({
+    param: { mbid },
+    query: { page: "2" },
+  });
+  const pageTwo = await second.json();
+  assert.ok("items" in pageTwo);
+  assert.deepEqual(
+    pageTwo.items.map(({ id }) => id),
+    archive
+      .slice(0, 4)
+      .reverse()
+      .map(({ id }) => id),
+  );
+
+  const search = await detailsClient.artists[":mbid"].archive.$get({
+    param: { mbid },
+    query: { q: "quebec 2023" },
+  });
+  const searchData = await search.json();
+  assert.ok("items" in searchData);
+  assert.deepEqual(
+    searchData.items.map(({ title }) => title),
+    ["Québec City"],
+  );
+
+  const sorted = await detailsClient.artists[":mbid"].archive.$get({
+    param: { mbid },
+    query: { sort: "name", dir: "desc" },
+  });
+  const sortedData = await sorted.json();
+  assert.ok("items" in sortedData);
+  assert.deepEqual(
+    sortedData.items.slice(0, 3).map(({ title }) => title),
+    ["Québec City", "Keyboard Sessions", "Film"],
+  );
+
+  const legacy = await detailsClient.artists[":mbid"].$get({ param: { mbid }, query: {} });
+  const legacyData = await legacy.json();
+  assert.ok("release-groups" in legacyData);
+  assert.equal(legacyData["release-groups"].length, 29);
+  assert.equal("hasArchive" in legacyData, false);
+  assert.equal(metadataCalls, 1);
+});

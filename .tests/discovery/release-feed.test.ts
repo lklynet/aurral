@@ -45,22 +45,26 @@ test("the release feed merges Library and recommended albums and EPs into dated 
     [22, "Recommended Single", "2026-11-09", "Single"],
     [23, "Recommended Live", "2026-11-11", "Album", "Live"],
     [24, "Recommended Latest", "2026-11-11", "EP"],
+    [25, "Recommended Promo", "2026-11-11", "Album", undefined, ["Promotion"]],
   ] as const;
   vi.spyOn(http, "get").mockResolvedValue({
     status: 200,
     statusText: "OK",
     headers: {},
     data: {
-      releases: recommended.map(([index, title, releaseDate, type, secondaryType]) => ({
-        id: mbid(index),
-        title,
-        artistName: "Recommended Artist",
-        artistIds: [RECOMMENDED],
-        type,
-        secondaryTypes: secondaryType ? [secondaryType] : [],
-        releaseDate,
-        cover: index === 20 ? RECOMMENDED_COVER : null,
-      })),
+      releases: recommended.map(
+        ([index, title, releaseDate, type, secondaryType, releaseStatuses]) => ({
+          id: mbid(index),
+          title,
+          artistName: "Recommended Artist",
+          artistIds: [RECOMMENDED],
+          type,
+          secondaryTypes: secondaryType ? [secondaryType] : [],
+          releaseStatuses: releaseStatuses ?? ["Official"],
+          releaseDate,
+          cover: index === 20 ? RECOMMENDED_COVER : null,
+        }),
+      ),
     },
   });
   const now = Date.parse("2026-11-12T12:00:00Z");
