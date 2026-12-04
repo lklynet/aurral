@@ -9,6 +9,7 @@ import {
 } from "./semanticPolicy.ts";
 import { foldDiacritics, symbolText } from "../providers/metadataRanking.ts";
 import { discFolderNumber, withoutFeaturedArtists } from "./titleText.ts";
+import { scriptRenditions } from "./scriptRenditions.ts";
 import { isVariousArtistsCredit } from "../../../lib/artistCredit.ts";
 import { implausibleBitrateKbps } from "./candidateNormalizer.ts";
 import type { NameList, ReleaseTrack } from "./semanticPolicy.ts";
@@ -218,7 +219,7 @@ function creditedArtists(credit: string | null | undefined) {
     .split(/\s*[,;]\s*|\s+(?:&|\/|x|×)\s+/iu)
     .map((part) => part.trim())
     .filter(Boolean);
-  return [...new Set([whole, ...parts])];
+  return [...new Set([whole, ...scriptRenditions(whole), ...parts])];
 }
 
 function artistKey(name: string | null | undefined) {
@@ -246,7 +247,9 @@ function keyedArtistSimilarity(requestedKeys: string[][], credits: NameList) {
 const requestedArtistKeys = (names: NameList) =>
   asNames(names)
     .filter((name) => !isVariousArtistsCredit(name))
-    .map((name) => artistKeys(coreArtist(name)));
+    .flatMap((name) =>
+      scriptRenditions(name).map((rendition) => artistKeys(coreArtist(rendition))),
+    );
 
 export function bestArtistSimilarity(requestedNames: NameList, credits: NameList) {
   return keyedArtistSimilarity(requestedArtistKeys(requestedNames), credits);
@@ -259,6 +262,23 @@ function nonLatinTitleContradiction(
   const a = normalizeMatchText(coreMatchTitle(left));
   const b = normalizeMatchText(coreMatchTitle(right));
   return Boolean(a && b && a !== b && /(?!\p{Script=Latin})\p{L}/u.test(`${a} ${b}`));
+}
+
+// A title that mixes scripts also stands for its Latin and its other-script
+// parts, so a file tagged in one script can match it. Two titles that both mix
+// scripts differ in their non-Latin words, so only their whole texts compare.
+function comparableRenditions(left: string | null | undefined, right: string | null | undefined) {
+  const wanted = scriptRenditions(left);
+  const offered = scriptRenditions(right);
+  return wanted.length > 1 && offered.length > 1
+    ? [wanted.slice(0, 1), offered.slice(0, 1)]
+    : [wanted, offered];
+}
+
+function titleContradiction(left: string | null | undefined, right: string | null | undefined) {
+  const [wanted, offered] = comparableRenditions(left, right);
+  if (!wanted?.length || !offered?.length) return nonLatinTitleContradiction(left, right);
+  return wanted.every((a) => offered.every((b) => nonLatinTitleContradiction(a, b)));
 }
 
 function asNames<T>(value: T | T[] | null | undefined): T[] {
@@ -289,7 +309,6 @@ export function prepareRecordingRequest(request: RecordingRequest) {
       secondaryTypes: asNames(request.secondaryTypes),
       releaseTracks: request.releaseTracks,
     }),
-    titleKey: titleKey(request.title),
     performerKeys: requestedArtistKeys(requestPerformers(request)),
   };
 }
@@ -349,7 +368,7 @@ export function compareRecording(
   labels: Map<string, string[][] | null> = new Map(),
 ) {
   const contradictions: string[] = [];
-  if (nonLatinTitleContradiction(request.title, candidate.title)) contradictions.push("title");
+  if (titleContradiction(request.title, candidate.title)) contradictions.push("title");
   // MusicBrainz merges duplicate recordings, and files tagged before a merge
   // carry an ID that the recording keeps as an alias.
   const requestIds = [
@@ -396,7 +415,7 @@ export function compareRecording(
   )
     contradictions.push("implausible-file");
 
-  const title = keySimilarity(prepared.titleKey, titleKey(candidate.title));
+  const title = titleSimilarity(request.title, candidate.title);
   const artist = keyedArtistSimilarity(
     prepared.performerKeys,
     candidate.artists || candidate.artist,
@@ -669,7 +688,7 @@ export function verifyDownloadedRecording(
   if (
     observed.fileNameTitle &&
     !result.evidence.includes("isrc") &&
-    (nonLatinTitleContradiction(request.title, observed.fileNameTitle) ||
+    (titleContradiction(request.title, observed.fileNameTitle) ||
       (result.titleSimilarity >= policy.minTitleSimilarity &&
         titleMatchText(observed.fileNameTitle) &&
         titleSimilarity(request.title, observed.fileNameTitle) < policy.minTitleSimilarity))
@@ -713,7 +732,15 @@ export function titleSimilarity(
   requested: string | null | undefined,
   offered: string | null | undefined,
 ) {
-  return keySimilarity(titleKey(requested), titleKey(offered));
+  const [wanted, found] = comparableRenditions(requested, offered);
+  const foundKeys = found?.map(titleKey) ?? [];
+  return Math.max(
+    0,
+    ...(wanted ?? []).flatMap((text) => {
+      const key = titleKey(text);
+      return foundKeys.map((other) => keySimilarity(key, other));
+    }),
+  );
 }
 
 const spelledOut = (title: string | null | undefined) =>

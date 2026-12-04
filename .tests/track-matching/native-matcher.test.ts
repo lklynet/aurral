@@ -88,6 +88,31 @@ test("script-safe identity preserves canonical equivalents and allowed title suf
   }
 });
 
+test("a credit written in two scripts matches a file tagged in either one", () => {
+  const credited = {
+    title: "Geet Govind - Mangal Geet  गीत गोविन्द - मंगल गीत",
+    artists: ["Manoj Bub : मनोज बुब : KrishnYog"],
+    durationMs: 289000,
+  };
+  for (const file of [
+    { title: "Mangal Geet", artists: ["Manoj Bub"] },
+    { title: "Mangal Geet", artists: ["Manoj Bub : मनोज बुब"] },
+    { title: "मंगल गीत", artists: ["मनोज बुब"] },
+  ]) {
+    const candidate = { ...file, durationMs: 289000 };
+    assert.equal(decideRecording(credited, [candidate]).decision, "selectable", file.title);
+    assert.equal(verifyDownloadedRecording(credited, candidate).decision, "matched", file.title);
+  }
+  for (const other of [
+    { title: "Hanuman Chalisa", artists: ["Manoj Bub"], durationMs: 289000 },
+    { title: "Geet Govind Mangal Geet", artists: ["Shyam Parida"], durationMs: 578000 },
+    { title: "Mangal Geet भजन", artists: ["Manoj Bub"], durationMs: 289000 },
+  ]) {
+    assert.notEqual(decideRecording(credited, [other]).decision, "selectable", other.title);
+    assert.notEqual(verifyDownloadedRecording(credited, other).decision, "matched", other.title);
+  }
+});
+
 test("oversized provider titles are not scored or selected", () => {
   const title = "Song ".repeat(110);
   const result = decideRecording({ title, artists: ["The Band"], durationMs: 180000 }, [
