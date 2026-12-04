@@ -503,11 +503,23 @@ function retargetJobsToPath(oldPath: string, newPath: string, albumName: string 
   const resolvedNew = path.resolve(newPath);
   if (resolvedOld === resolvedNew) return;
   for (const job of downloadTracker.getDoneByFinalPath(resolvedOld)) {
+    const existingQuality =
+      job.qualityCheckedAt != null
+        ? {
+            tier: job.qualityTier,
+            format: job.qualityFormat,
+            bitrateKbps: job.qualityBitrateKbps,
+            sampleRate: job.qualitySampleRate,
+            bitDepth: job.qualityBitDepth,
+            checkedAt: job.qualityCheckedAt,
+          }
+        : undefined;
     downloadTracker.setDone(
       job.id,
       resolvedNew,
       albumName || job.albumName || null,
       job.externalPath || null,
+      existingQuality ? { quality: existingQuality } : undefined,
     );
   }
 }
