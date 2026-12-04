@@ -369,13 +369,12 @@ export const deliverPlayEvent = async ({
 }: v.InferOutput<typeof playEventDeliverySchema>) => {
   const event = toPublicEvent(getEventStmt.get(eventId));
   const connection = scrobbleConnectionStore.getConnection(userId, provider);
-  if (
-    !event ||
-    !connection ||
-    !connectionRevision ||
-    connection.connectionRevision !== connectionRevision
-  )
-    return;
+  const skip = (reason: string) =>
+    logger.info("scrobbling", `${provider} play was not sent`, { eventId, userId, reason });
+  if (!event) return skip("the play no longer exists");
+  if (!connection) return skip("the connection is gone or incomplete");
+  if (!connectionRevision || connection.connectionRevision !== connectionRevision)
+    return skip("the connection was saved again after the play");
   await sendListen(connection, {
     ...event,
     artistMbids: artistMbidsFromTag(event.artistMbid),
