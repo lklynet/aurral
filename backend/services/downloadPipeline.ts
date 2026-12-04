@@ -32,6 +32,7 @@ import {
   resolveReleaseManifest,
 } from "./releaseResolver.ts";
 import {
+  getAlbumShare,
   getDownloadSourceNotConfiguredMessage,
   getEnabledDownloadSources,
   isAlbumGrabSource,
@@ -245,12 +246,43 @@ export function buildNextSourcePayload(
     Array.isArray(payload?.exhaustedSources) ? payload.exhaustedSources : [],
   );
   const untried = sources.filter((source) => !tried.has(source.id));
-  const next = untried.find((source) => !exhausted.has(source.id)) || untried[0];
+  const fresh = untried.filter((source) => !exhausted.has(source.id));
+  // Only the first source of a new album download rotates; after it misses, the album falls back
+  // in priority order.
+  const spread =
+    payload?.albumGrab === true && payload.upgrade !== true && tried.size === 0
+      ? pickAlbumShareSource(fresh.map((source) => source.id))
+      : null;
+  const next = fresh.find((source) => source.id === spread) || fresh[0] || untried[0];
   if (!next) return null;
   const step = { ...payload, ...sourceSearchReset(), triedSources: [...tried], sourceErrors };
   const { id } = next;
   return { ...step, source: id };
 }
+
+// Bulk album requests all start with the top-ranked album source, so one service carries the whole
+// backlog. A source with `albumShare` set in its integration settings (a whole number, 1 and up)
+// takes that share of the first-source picks among the sources that have one, by smooth weighted
+// round-robin. With fewer than two such sources, the order is plain priority.
+const albumShareCredit = new Map<string, number>();
+
+export function pickAlbumShareSource(ids: string[]) {
+  const weighted = ids
+    .map((id) => ({ id, share: getAlbumShare(id) }))
+    .filter((entry) => entry.share > 0);
+  if (weighted.length < 2) return null;
+  const total = weighted.reduce((sum, entry) => sum + entry.share, 0);
+  let best = { id: weighted[0]!.id, credit: -Infinity };
+  for (const { id, share } of weighted) {
+    const credit = (albumShareCredit.get(id) ?? 0) + share;
+    albumShareCredit.set(id, credit);
+    if (credit > best.credit) best = { id, credit };
+  }
+  albumShareCredit.set(best.id, best.credit - total);
+  return best.id;
+}
+
+export const resetAlbumShareRotation = () => albumShareCredit.clear();
 
 const sourceSearchReset = () => ({
   ...SEARCH_RESET,
