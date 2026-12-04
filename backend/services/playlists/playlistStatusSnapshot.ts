@@ -367,9 +367,10 @@ export function getPlaylistStatusSnapshot({ user = null }: { user?: RequestUser 
     isAdmin || !rawCurrentJob || accessibleOwnerIds.has(String(currentJobOwner))
       ? rawCurrentJob
       : null;
+  const { activeJobIds: _activeJobIds, ...publicWorkerStatus } = workerStatus;
   return {
     worker: {
-      ...workerStatus,
+      ...publicWorkerStatus,
       currentJob,
       stats,
     },

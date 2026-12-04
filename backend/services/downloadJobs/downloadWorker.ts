@@ -880,11 +880,13 @@ export class DownloadWorker {
   getStatus() {
     const settings = this.getWorkerSettings();
     const completedTracks = Number(this.downloadMetrics.completedTracks || 0);
+    const activeJobIds = [...this.activeJobs.keys()];
     return mergeActiveDownloadStatus(
       {
         running: this.running,
         processing: this.activeCount > 0,
         activeCount: 0,
+        activeJobIds,
         currentJob: this.currentJob,
         lastJobMetrics: this.lastJobMetrics,
         downloadMetrics: {
@@ -900,7 +902,7 @@ export class DownloadWorker {
         },
         settings,
       },
-      this.activeJobs.keys(),
+      activeJobIds,
     );
   }
 }
@@ -910,6 +912,7 @@ function mergeActiveDownloadStatus<
     running: boolean;
     processing: boolean;
     activeCount: number;
+    activeJobIds?: string[];
     currentJob: CurrentJob | null;
   },
 >(status: T, localActiveIds: Iterable<string> = []) {
@@ -918,10 +921,19 @@ function mergeActiveDownloadStatus<
     Number(stats.downloading || 0) > 0 ? downloadTracker.getByStatus("downloading") : [];
   const activeIds = new Set<string>(localActiveIds);
   for (const job of downloadingJobs) activeIds.add(job.id);
-  if (activeIds.size === 0 && status.running && status.currentJob) {
-    const stored = downloadTracker.getJob(status.currentJob.id);
-    if (!stored || stored.status === "pending") {
-      activeIds.add(status.currentJob.id);
+  if (status.running) {
+    const candidateIds =
+      Array.isArray(status.activeJobIds) && status.activeJobIds.length > 0
+        ? status.activeJobIds
+        : status.currentJob
+          ? [status.currentJob.id]
+          : [];
+    for (const id of candidateIds) {
+      if (activeIds.has(id)) continue;
+      const stored = downloadTracker.getJob(id);
+      if (!stored || stored.status === "pending") {
+        activeIds.add(id);
+      }
     }
   }
   const activeCount = activeIds.size;
@@ -977,6 +989,7 @@ function createRemoteDownloadWorker() {
           running: false,
           processing: false,
           activeCount: 0,
+          activeJobIds: [] as string[],
           currentJob: null,
           settings: reader.getWorkerSettings(),
         },
