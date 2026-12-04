@@ -148,6 +148,12 @@ function sortReusableJobs<T extends DownloadJob>(jobs: T[]): T[] {
   });
 }
 
+function selectPreferredJob<T extends DownloadJob>(jobs: T[]): T | undefined {
+  const staticJobs = jobs.filter((job) => !isFlowPlaylistType(job.playlistType));
+  const flowJobs = jobs.filter((job) => isFlowPlaylistType(job.playlistType));
+  return sortReusableJobs(staticJobs)[0] || sortReusableJobs(flowJobs)[0];
+}
+
 function isFlowPlaylistType(playlistType: string) {
   return Boolean(flowPlaylistConfig.getFlow(String(playlistType || "").trim()));
 }
@@ -322,8 +328,9 @@ async function findLocalExistingSource(
     try {
       const files = await fs.readdir(destinationDir);
       for (const file of files) {
-        const ext = path.extname(file).toLowerCase();
-        const baseName = path.basename(file, ext);
+        const rawExt = path.extname(file);
+        const ext = rawExt.toLowerCase();
+        const baseName = path.basename(file, rawExt);
         const expectedFileBaseName = path.basename(buildTrackFileName(track, ext), ext);
         const posMatch = !trackNumber ? /^(?:(\d+)-)?(\d{2,3}) - /.exec(baseName) : null;
         const fileTrackNumber = posMatch?.[2] ? Number(posMatch[2]) : null;
@@ -476,9 +483,7 @@ async function findAurralSource(
     bestRank > 0
       ? candidates.filter((job) => jobAlbumMatchRank(job, track) === bestRank)
       : candidates;
-  const staticJobs = pool.filter((job) => !isFlowPlaylistType(job.playlistType));
-  const flowJobs = pool.filter((job) => isFlowPlaylistType(job.playlistType));
-  const sourceJob = sortReusableJobs(staticJobs)[0] || sortReusableJobs(flowJobs)[0];
+  const sourceJob = selectPreferredJob(pool);
   if (!sourceJob) return null;
   return {
     sourceType: "aurral",
@@ -591,7 +596,7 @@ export async function relocateSharedFilesBeforePlaylistRemoval(
 
   let relocated = 0;
   for (const [oldPath, jobs] of byPath) {
-    const [survivor] = sortReusableJobs(jobs);
+    const survivor = selectPreferredJob(jobs);
     if (!survivor) continue;
     const nextPath = await adoptFileIntoPlaylist(oldPath, survivor.playlistType, downloadRoot, {
       track: survivor,
@@ -624,7 +629,7 @@ export async function removePlaylistFileIfUnshared(
   const matchingJobs = downloadTracker.getDoneByFinalPath(resolved);
   if (matchingJobs.some((job) => job.externalPath)) return { action: "skipped" };
   const others = matchingJobs.filter((job) => !excludeJobIds.has(String(job.id || "")));
-  const [survivor] = sortReusableJobs(others);
+  const survivor = selectPreferredJob(others);
   if (survivor) {
     const nextPath = await adoptFileIntoPlaylist(resolved, survivor.playlistType, downloadRoot, {
       track: survivor,

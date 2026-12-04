@@ -44,7 +44,12 @@ export const yearFirstReleaseDate = (value: string) => {
       : Number(second) > 12
         ? [second, first]
         : [];
-  return day && month && Number(month) <= 12
+  if (!day || !month) return year;
+  const y = Number(year);
+  const m = Number(month);
+  const d = Number(day);
+  const utc = new Date(Date.UTC(y, m - 1, d));
+  return utc.getUTCFullYear() === y && utc.getUTCMonth() === m - 1 && utc.getUTCDate() === d
     ? `${year}-${month.padStart(2, "0")}-${day.padStart(2, "0")}`
     : year;
 };

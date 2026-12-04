@@ -1,4 +1,4 @@
-const RELEASE_TAG_RE = /^v?(?<major>\d+)\.(?<minor>\d+)\.(?<patch>\d+)$/;
+const RELEASE_TAG_RE = /^(?<major>\d+)\.(?<minor>\d+)\.(?<patch>\d+)$/;
 const NIGHTLY_VERSION_RE = /^nightly\.(?<run>\d+)\+(?<sha>[0-9a-f]{7,40})$/;
 const CONVENTIONAL_SUBJECT_RE = /^(?<type>[a-z]+)(?:\([^)]*\))?(?<breaking>!)?:/i;
 const RELEASE_NOTE_ITEM_RE = /^(?:[-*+]\s+|\d+[.)]\s+)/;

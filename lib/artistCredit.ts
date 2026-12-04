@@ -32,7 +32,7 @@ export const artistNames = (value: unknown) => {
 };
 
 export function trackArtistCreditFromTags(artist: unknown, artists: unknown) {
-  const primary = text(artist);
+  const primary = tagValues(artist).join(", ");
   const names = artistNames(artists);
   const normalizedPrimary = primary.toLocaleLowerCase();
   if (
@@ -150,8 +150,15 @@ export function resolveTrackPerformer(
   const albumIsVa = isVariousArtistsCredit(album?.artistName, album?.artistMbid ?? null);
   const albumName = albumIsVa ? null : text(album?.artistName) || null;
   const albumMbid = albumIsVa ? null : text(album?.artistMbid) || null;
+  const hasUsableAlbum = albumName !== null || albumMbid !== null;
+  const mbidConflict =
+    validTrackMbid !== null &&
+    albumMbid !== null &&
+    validTrackMbid.toLowerCase() !== albumMbid.toLowerCase();
   const inheritedAlbumArtist =
     !albumIsVa &&
+    hasUsableAlbum &&
+    !mbidConflict &&
     (!validTrackName ||
       (albumName !== null && validTrackName.toLowerCase() === albumName.toLowerCase()));
   return {
