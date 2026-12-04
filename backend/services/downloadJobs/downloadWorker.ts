@@ -55,6 +55,10 @@ const SEARCH_SLOT_RECHECK_MS = 2000;
 const RESEARCH_BATCH_SIZE = 500;
 const MIN_CONCURRENCY = 1;
 const MAX_CONCURRENCY = 3;
+// Bulk album requests can keep every slot busy for days, so flow mixes (Discover Weekly, mood
+// mixes) never started. When the normal slots are full, up to this many more open for flow-mix
+// songs only. Static playlists and library requests never use them.
+export const MIX_RESERVED_SLOTS = 2;
 const JOB_COOLDOWN_MS = 750;
 const REUSE_REPAIR_INTERVAL_MS = 30 * 60 * 1000;
 const WORKER_STOPPED_CODE = "WORKER_STOPPED";
@@ -66,6 +70,12 @@ const RELEASE_WAIT_REASON = "Waiting for metadata to read the album release";
 function countSearchingPipelineJobs() {
   return downloadPipelineQueue.list().filter((entry) => entry.payload?.phase === "search").length;
 }
+
+const currentFlowIds = () => new Set(flowPlaylistConfig.getFlows().map((flow) => String(flow.id)));
+const isMixJob = (job: DownloadJob | null | undefined, flowIds: Set<string>) =>
+  Boolean(job) &&
+  !job?.upgradeForJobId &&
+  flowIds.has(String(job?.playlistId || job?.playlistType || ""));
 
 type WorkerSettings = ReturnType<DownloadWorker["getWorkerSettings"]>;
 type CurrentJob = Pick<
@@ -287,6 +297,37 @@ export class DownloadWorker {
     const parsed = Number(value);
     if (!Number.isFinite(parsed)) return DEFAULT_CONCURRENCY;
     return Math.min(MAX_CONCURRENCY, Math.max(MIN_CONCURRENCY, Math.floor(parsed)));
+  }
+
+  // Mix songs that hold a slot: running in this worker or searching in the pipeline.
+  _countMixJobsInFlight(flowIds: Set<string>) {
+    let busy = 0;
+    for (const id of this.activeJobs.keys()) {
+      if (isMixJob(downloadTracker.getJob(id), flowIds)) busy += 1;
+    }
+    for (const entry of downloadPipelineQueue.list()) {
+      const jobId = typeof entry.payload?.jobId === "string" ? entry.payload.jobId : null;
+      if (entry.payload?.phase !== "search" || !jobId || this.activeJobs.has(jobId)) continue;
+      if (isMixJob(downloadTracker.getJob(jobId), flowIds)) busy += 1;
+    }
+    return busy;
+  }
+
+  // Next flow-mix song for a reserved slot, or null when the reserved slots are taken.
+  _getReservedMixJob() {
+    const flowIds = currentFlowIds();
+    if (flowIds.size === 0 || this._countMixJobsInFlight(flowIds) >= MIX_RESERVED_SLOTS) {
+      return null;
+    }
+    const now = Date.now();
+    return downloadTracker.getNextPendingMatching(
+      (job) =>
+        isMixJob(job, flowIds) &&
+        !this.activeJobs.has(job.id) &&
+        !((this.releaseWaits.get(job.id)?.readyAt ?? 0) > now) &&
+        isPlaylistOwnerActive(job?.playlistId || job?.playlistType),
+      null,
+    );
   }
 
   _getNextReadyPendingJob(lastPlaylistType: string | null = null) {
@@ -520,15 +561,23 @@ export class DownloadWorker {
         this._maybeStopWhenIdle();
         return;
       }
-      while (this.activeCount < concurrency) {
-        if (this.activeCount + countSearchingPipelineJobs() >= concurrency) {
-          this._scheduleProcessIn(SEARCH_SLOT_RECHECK_MS);
-          break;
-        }
-        const job = this._getNextReadyPendingJob(this.lastDequeuedPlaylistType);
-        if (!job) {
-          this._scheduleReleaseWaits();
-          break;
+      while (this.activeCount < concurrency + MIX_RESERVED_SLOTS) {
+        let job: DownloadJob | null | undefined;
+        if (
+          this.activeCount >= concurrency ||
+          this.activeCount + countSearchingPipelineJobs() >= concurrency
+        ) {
+          job = this._getReservedMixJob();
+          if (!job) {
+            this._scheduleProcessIn(SEARCH_SLOT_RECHECK_MS);
+            break;
+          }
+        } else {
+          job = this._getNextReadyPendingJob(this.lastDequeuedPlaylistType);
+          if (!job) {
+            this._scheduleReleaseWaits();
+            break;
+          }
         }
         this.lastDequeuedPlaylistType = job.playlistType;
         if (this._isPlaylistBlocked(job.playlistType)) {
