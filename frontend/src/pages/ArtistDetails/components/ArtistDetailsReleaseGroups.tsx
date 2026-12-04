@@ -1,28 +1,36 @@
 import { useMemo, useState } from "react";
-import { RefreshCw } from "../../../components/icons";
+import { useQuery } from "@tanstack/react-query";
+import { AlertCircle, RefreshCw } from "../../../components/icons";
 import { DotLoader } from "../../../components/DotLoader";
+import { SkeletonReleaseCard, SkeletonStatus } from "../../../components/Skeletons";
+import StatePanel from "../../../components/StatePanel";
 import { useActiveDownloads } from "../../../hooks/useActiveDownloads";
 import { getReleaseGroupLink } from "../../../utils/searchNavigation";
 import {
   getReleaseMetric,
   getPopularReleaseGroups,
   getReleaseGroupCoverUrl,
+  getReleaseTypeLabel,
   type LibraryReleaseGroup,
   type ReleaseGroup,
 } from "../utils";
-import type { ArtistDetailsResponse } from "../../../utils/api/endpoints/artists.ts";
+import {
+  artistArchiveQueryOptions,
+  type ArtistDetailsResponse,
+} from "../../../utils/api/endpoints/artists.ts";
 import type { ArtistDetailsLibrary } from "../hooks/useArtistDetailsLibrary";
 import { useArtistReleaseShelf } from "../hooks/useResponsiveReleaseLimit";
 import RouteLink from "../../../components/RouteLink";
 import { albumPath } from "../../../../../lib/albumPath.ts";
-import { preferStudioReleases } from "../releaseFilters.ts";
+import { matchesDiscographyTab } from "../releaseFilters.ts";
 import { ArtistReleaseCard } from "./ArtistReleaseCard";
 
 const viewModes = [
   { value: "popular", label: "Popular" },
   { value: "albums", label: "Albums" },
-  { value: "singles", label: "Singles and EPs" },
+  { value: "singles", label: "Singles & EPs" },
   { value: "compilations", label: "Compilations" },
+  { value: "archive", label: "Live & more" },
   { value: "library", label: "In Library" },
 ] as const;
 
@@ -39,7 +47,8 @@ const releasesForMode = (
   viewMode: ReleaseViewMode,
 ) => {
   if (viewMode === "library") return libraryReleaseGroups;
-  return preferStudioReleases(releaseGroups, viewMode === "popular" ? "all" : viewMode);
+  if (viewMode === "popular") return releaseGroups;
+  return releaseGroups.filter((release) => matchesDiscographyTab(release, viewMode));
 };
 
 export function ArtistDetailsReleaseGroups({
@@ -72,16 +81,11 @@ export function ArtistDetailsReleaseGroups({
   viewAllLink: { to: string; state?: object };
 }) {
   const { isAlbumDownloading } = useActiveDownloads();
-  const [selectedViewMode, setViewMode] = useState<ReleaseViewMode>("popular");
+  const [selectedViewMode, setViewMode] = useState<ReleaseViewMode | null>(null);
   const [releaseGridRef, previewLimit] = useArtistReleaseShelf();
   const releaseGroups = useMemo(() => artist["release-groups"] || [], [artist]);
   const hasLibrary = libraryReleaseGroups.length > 0;
-  const viewMode: ReleaseViewMode =
-    selectedViewMode === "library" && !hasLibrary
-      ? "popular"
-      : hasLibrary && !loadingReleases && releaseGroups.length === 0
-        ? "library"
-        : selectedViewMode;
+  const hasArchive = artist.hasArchive;
   const counts = useMemo(
     () =>
       Object.fromEntries(
@@ -92,14 +96,32 @@ export function ArtistDetailsReleaseGroups({
       ) as Record<ReleaseViewMode, number>,
     [libraryReleaseGroups, releaseGroups],
   );
-  const visibleReleaseGroups = useMemo(() => {
+  const defaultMode =
+    loadingReleases || releaseGroups.length > 0
+      ? "popular"
+      : hasArchive
+        ? "archive"
+        : hasLibrary
+          ? "library"
+          : "popular";
+  const viewMode =
+    selectedViewMode && (selectedViewMode === "archive" ? hasArchive : counts[selectedViewMode] > 0)
+      ? selectedViewMode
+      : defaultMode;
+  const archiveMode = viewMode === "archive";
+  const archive = useQuery({
+    ...artistArchiveQueryOptions(artist.id ?? ""),
+    enabled: archiveMode && Boolean(artist.id),
+  });
+  const visibleReleaseGroups = useMemo<LibraryReleaseGroup[]>(() => {
+    if (archiveMode) return (archive.data?.items ?? []).slice(0, previewLimit);
     const releases = releasesForMode(releaseGroups, libraryReleaseGroups, viewMode);
     return viewMode === "popular"
       ? getPopularReleaseGroups(releases, previewLimit)
       : sortLatest(releases).slice(0, previewLimit);
-  }, [libraryReleaseGroups, previewLimit, releaseGroups, viewMode]);
+  }, [archive.data, archiveMode, libraryReleaseGroups, previewLimit, releaseGroups, viewMode]);
 
-  if (releaseGroups.length === 0 && !hasLibrary && !loadingReleases) return null;
+  if (releaseGroups.length === 0 && !hasLibrary && !hasArchive && !loadingReleases) return null;
 
   const showFindMissing =
     onReSearchMissingDownloads && (missingDownloadCount > 0 || reSearchingMissingAlbums);
@@ -131,7 +153,11 @@ export function ArtistDetailsReleaseGroups({
             </button>
           ) : null}
           <RouteLink
-            to={viewMode === "library" ? `${viewAllLink.to}?tab=library` : viewAllLink.to}
+            to={
+              viewMode === "library" || viewMode === "archive"
+                ? `${viewAllLink.to}?tab=${viewMode}`
+                : viewAllLink.to
+            }
             state={viewAllLink.state}
             className="section-show-all"
           >
@@ -142,7 +168,11 @@ export function ArtistDetailsReleaseGroups({
 
       <div className="artist-filters" role="group" aria-label="Release types">
         {viewModes.map((mode) =>
-          mode.value !== "popular" && counts[mode.value] === 0 ? null : (
+          (
+            mode.value === "archive"
+              ? !hasArchive
+              : mode.value !== "popular" && counts[mode.value] === 0
+          ) ? null : (
             <button
               key={mode.value}
               type="button"
@@ -151,7 +181,7 @@ export function ArtistDetailsReleaseGroups({
               aria-pressed={viewMode === mode.value}
             >
               {mode.label}
-              {mode.value === "popular" ? null : (
+              {mode.value === "popular" || mode.value === "archive" ? null : (
                 <span className="artist-filter__count">{counts[mode.value]}</span>
               )}
             </button>
@@ -159,41 +189,61 @@ export function ArtistDetailsReleaseGroups({
         )}
       </div>
 
-      <div
-        ref={releaseGridRef}
-        className="artist-release-row"
-        style={{ "--artist-release-columns": previewLimit }}
-      >
-        {visibleReleaseGroups.map((releaseGroup) => {
-          const coverUrl = getReleaseGroupCoverUrl(releaseGroup);
-          return (
-            <ArtistReleaseCard
-              key={releaseGroup.id}
-              releaseGroup={releaseGroup}
-              coverUrl={coverUrl}
-              fallbackCoverUrl={artistCoverImage}
-              link={
-                releaseGroup.libraryAlbumId
-                  ? { to: albumPath(releaseGroup.libraryAlbumId) }
-                  : getReleaseGroupLink(releaseGroup, {
-                      artistMbid: artist?.id,
-                      artistName: artistName || artist?.name || "",
-                      coverUrl: coverUrl || artistCoverImage || "",
-                    })
-              }
-              type={releaseGroup["primary-type"]}
-              metric={getReleaseMetric(releaseGroup)}
-              status={getAlbumStatus(releaseGroup.id)}
-              busy={requestingAlbum === releaseGroup.id || isAlbumDownloading(releaseGroup.id)}
-              onDownload={
-                canAddAlbum
-                  ? () => handleRequestAlbum(releaseGroup.id, releaseGroup.title ?? "")
-                  : null
-              }
-            />
-          );
-        })}
-      </div>
+      {archiveMode && archive.isError ? (
+        <StatePanel
+          role="alert"
+          icon={<AlertCircle />}
+          title="Couldn't load live releases and extras"
+          onRetry={archive.refetch}
+        />
+      ) : (
+        <div
+          ref={releaseGridRef}
+          className="artist-release-row"
+          style={{ "--artist-release-columns": previewLimit }}
+        >
+          {archiveMode && archive.isPending && (
+            <SkeletonStatus label="Loading live releases and extras">
+              <div className="artist-release-row">
+                {Array.from({ length: previewLimit }, (_, index) => (
+                  <SkeletonReleaseCard key={index} index={index} />
+                ))}
+              </div>
+            </SkeletonStatus>
+          )}
+          {visibleReleaseGroups.map((releaseGroup) => {
+            const coverUrl = getReleaseGroupCoverUrl(releaseGroup);
+            return (
+              <ArtistReleaseCard
+                key={releaseGroup.id}
+                releaseGroup={releaseGroup}
+                coverUrl={coverUrl}
+                fallbackCoverUrl={artistCoverImage}
+                link={
+                  releaseGroup.libraryAlbumId
+                    ? { to: albumPath(releaseGroup.libraryAlbumId) }
+                    : getReleaseGroupLink(releaseGroup, {
+                        artistMbid: artist?.id,
+                        artistName: artistName || artist?.name || "",
+                        coverUrl: coverUrl || artistCoverImage || "",
+                      })
+                }
+                type={
+                  archiveMode ? getReleaseTypeLabel(releaseGroup) : releaseGroup["primary-type"]
+                }
+                metric={getReleaseMetric(releaseGroup)}
+                status={getAlbumStatus(releaseGroup.id)}
+                busy={requestingAlbum === releaseGroup.id || isAlbumDownloading(releaseGroup.id)}
+                onDownload={
+                  canAddAlbum
+                    ? () => handleRequestAlbum(releaseGroup.id, releaseGroup.title ?? "")
+                    : null
+                }
+              />
+            );
+          })}
+        </div>
+      )}
     </section>
   );
 }

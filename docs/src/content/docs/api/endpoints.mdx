@@ -207,6 +207,7 @@ album, and responds with `monitored: true`.
 | Method | Path                                        | Purpose                                                           |
 | ------ | ------------------------------------------- | ----------------------------------------------------------------- |
 | `GET`  | `/api/artists/:mbid`                        | Artist details and releases                                       |
+| `GET`  | `/api/artists/:mbid/archive`                | Search live releases, soundtracks, and other releases             |
 | `GET`  | `/api/artists/:mbid/overrides`              | Get metadata-provider overrides                                   |
 | `PUT`  | `/api/artists/:mbid/overrides`              | Set metadata-provider overrides                                   |
 | `GET`  | `/api/artists/:mbid/similar`                | Similar artists                                                   |
@@ -223,6 +224,8 @@ album, and responds with `monitored: true`.
 
 `GET /api/artists` returns `404`. Use `/api/search` or an artist
 detail route instead.
+
+With the `artistReleaseArchive` feature, `GET /api/artists/:mbid?mode=discography` returns the regular discography and a `hasArchive` flag. Get live releases, soundtracks, and other releases together from `GET /api/artists/:mbid/archive`. It accepts `q` to search by title or date, `page` for pages of 24, and `sort` and `dir` to change the order.
 
 ## Search and requests
 

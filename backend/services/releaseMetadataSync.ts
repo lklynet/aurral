@@ -19,16 +19,7 @@ const feedDay = (at: number) => new Date(at).toISOString().slice(0, 10);
 
 async function fetchFeed() {
   const releases = (await fetchFreshReleases(FEED_DAYS)).filter((release) =>
-    releaseMatchesRules(
-      {
-        id: release.releaseGroupMbid,
-        type: release.type,
-        secondaryTypes: release.secondaryTypes,
-        releaseStatuses: [],
-        firstReleaseDate: release.releaseDate,
-      },
-      FACTORY_MONITOR_RULES,
-    ),
+    releaseMatchesRules(release, FACTORY_MONITOR_RULES),
   );
   if (releases.length === 0) throw new Error("AurralBrainz listed no fresh releases");
   return releases;

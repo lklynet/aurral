@@ -58,8 +58,15 @@ function freshRelease(
     id = randomUUID(),
     type = "Album",
     secondaryType,
+    releaseStatuses = ["Official"],
     cover = null,
-  }: { id?: string; type?: string; secondaryType?: string; cover?: string | null } = {},
+  }: {
+    id?: string;
+    type?: string;
+    secondaryType?: string;
+    releaseStatuses?: string[];
+    cover?: string | null;
+  } = {},
 ) {
   return {
     id,
@@ -68,6 +75,7 @@ function freshRelease(
     artistIds: artistMbids,
     type,
     secondaryTypes: secondaryType ? [secondaryType] : [],
+    releaseStatuses,
     cover,
     releaseDate,
   };
@@ -393,6 +401,7 @@ test("the calendar lists library artists' albums and EPs from one AurralBrainz r
       freshRelease([first.mbid, second.mbid], "Together", "2030-04-05"),
       freshRelease([first.mbid], "Just A Single", "2030-04-06", { type: "Single" }),
       freshRelease([first.mbid], "Greatest Hits", "2030-04-07", { secondaryType: "Compilation" }),
+      freshRelease([first.mbid], "Promo", "2030-04-08", { releaseStatuses: ["Promotion"] }),
       freshRelease([randomUUID()], "Someone Else", "2030-04-08"),
       freshRelease([laterMbid], "Later Album", "2030-04-09"),
     ]),

@@ -19,6 +19,7 @@ export type ReleaseGroup = Partial<
   Omit<LegacyReleaseGroupSummary, "artist-credit" | "listenerCount">
 > & {
   "artist-credit"?: { name?: string; artist?: { id?: string; name?: string } }[];
+  typeKnown?: boolean;
   mbid?: string | null;
   releaseDate?: string | null;
   firstReleaseDate?: string | null;
@@ -260,9 +261,9 @@ export const sumTrackDurationMs = (tracks: ReleaseTrack[] | null | undefined = [
 
 export { formatAlbumDuration };
 
-const getReleaseTypeLabel = (release: ReleaseGroup | null | undefined) => {
+export const getReleaseTypeLabel = (release: ReleaseGroup | null | undefined) => {
   const types = [
-    release?.["primary-type"],
+    release?.typeKnown === false ? null : release?.["primary-type"],
     ...(Array.isArray(release?.["secondary-types"]) ? release["secondary-types"] : []),
   ].filter(Boolean);
   return types.length ? types.join(" · ") : null;

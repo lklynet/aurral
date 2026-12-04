@@ -1,5 +1,3 @@
-import { allReleaseTypes } from "../../frontend/src/pages/ArtistDetails/constants.ts";
-
 export type PerfContext = {
   artistId: number;
   albumId: number;
@@ -20,7 +18,7 @@ export type Scenario = {
   requests: (context: PerfContext) => string[];
 };
 
-const DISCOVER_ARTIST = "90000000-0000-4000-8000-000000000001";
+export const DISCOVER_ARTIST = "90000000-0000-4000-8000-000000000001";
 const DISCOVER_ALBUM = "90000000-0000-4000-8000-000000000002";
 const SIMILAR_ARTIST = "90000000-0000-4000-8000-000000000003";
 
@@ -139,12 +137,16 @@ export const scenarios: Scenario[] = [
   {
     name: "discover artist",
     requests: () => [
-      `/api/artists/${DISCOVER_ARTIST}?${new URLSearchParams({ releaseTypes: allReleaseTypes.join(","), appearsOnLimit: "24" })}`,
+      `/api/artists/${DISCOVER_ARTIST}?mode=discography&appearsOnLimit=24`,
       `/api/artists/${DISCOVER_ARTIST}/playlists`,
       `/api/artists/${DISCOVER_ARTIST}/shows`,
       `/api/artists/${DISCOVER_ARTIST}/listening?artistName=${encodeURIComponent("Perf Artist 00001")}`,
       `/api/library/lookup/${DISCOVER_ARTIST}`,
     ],
+  },
+  {
+    name: "artist release archive",
+    requests: () => [`/api/artists/${DISCOVER_ARTIST}/archive?page=2`],
   },
   { name: "discover album", requests: () => [`/api/artists/release-group/${DISCOVER_ALBUM}`] },
   {

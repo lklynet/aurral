@@ -55,6 +55,7 @@ test(
               title: "Isolated Release",
               type: "Album",
               secondaryTypes: [],
+              releaseStatuses: ["Official"],
               releaseDate: new Date().toISOString().slice(0, 10),
               cover: null,
               artistIds: [mbid],

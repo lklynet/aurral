@@ -12,11 +12,10 @@ const recommendedReleases = (userId: number | null) => {
     ? getFreshReleasesByArtists(ids).filter((release) =>
         releaseMatchesRules(
           {
-            id: release.releaseGroupMbid,
             type: release.albumType,
+            typeKnown: release.typeKnown,
             secondaryTypes: release.secondaryTypes,
-            releaseStatuses: [],
-            firstReleaseDate: release.releaseDate,
+            releaseStatuses: release.releaseStatuses,
           },
           FACTORY_MONITOR_RULES,
         ),
