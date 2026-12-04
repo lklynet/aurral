@@ -116,7 +116,9 @@ import {
   useLibraryScanRefresh,
   useLibraryViewData,
   waitForLibraryScan,
+  type LibraryScanStatus,
 } from "./library/libraryShared.tsx";
+import { LibraryScanProgress } from "./library/LibraryScanProgress.tsx";
 import { getApiErrorMessage, getApiErrorText } from "../utils/api/errors.ts";
 import { genreKey } from "../../../lib/genreKey.ts";
 
@@ -204,6 +206,7 @@ function LibraryPage() {
   const [filtersOpen, setFiltersOpen] = useState<boolean | null>(null);
   const filterButtonRef = useRef<HTMLButtonElement>(null);
   const [refreshing, setRefreshing] = useState(false);
+  const [scanStatus, setScanStatus] = useState<LibraryScanStatus | null>(null);
   const refreshAttemptRef = useRef(0);
   const [mbidArtist, setMbidArtist] = useState<LibraryArtist | null | undefined>(null);
   const [homeAlbumsGridRef, homeAlbumColumns] = useResponsiveReleaseLimit({
@@ -221,7 +224,11 @@ function LibraryPage() {
 
   const pollLibraryRefresh = useCallback(
     async (jobId: number, attempt: number, successMessage = "") => {
-      const done = await waitForLibraryScan(jobId, () => refreshAttemptRef.current === attempt);
+      const done = await waitForLibraryScan(
+        jobId,
+        () => refreshAttemptRef.current === attempt,
+        setScanStatus,
+      );
       if (done && successMessage) showSuccess(successMessage);
     },
     [showSuccess],
@@ -252,7 +259,10 @@ function LibraryPage() {
             );
           }
         } finally {
-          if (refreshAttemptRef.current === attempt) setRefreshing(false);
+          if (refreshAttemptRef.current === attempt) {
+            setRefreshing(false);
+            setScanStatus(null);
+          }
         }
       } catch {}
     };
@@ -287,7 +297,10 @@ function LibraryPage() {
           );
         }
       } finally {
-        if (refreshAttemptRef.current === attempt) setRefreshing(false);
+        if (refreshAttemptRef.current === attempt) {
+          setRefreshing(false);
+          setScanStatus(null);
+        }
       }
     },
     [pollLibraryRefresh, refreshing, showError],
@@ -1668,6 +1681,7 @@ function LibraryPage() {
             )}
           </div>
         </div>
+        {refreshing && <LibraryScanProgress status={scanStatus} />}
         {showToolbar && (
           <>
             <div className="native-library-toolbar">

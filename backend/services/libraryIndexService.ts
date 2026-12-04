@@ -4,7 +4,12 @@ import { asAppError } from "../../lib/errors.ts";
 import { isServiceUnavailable } from "../../lib/http.ts";
 import type { LibraryArtistsRow, DownloadJobsRow } from "../db/rows.ts";
 import { resolveDownloadRoot } from "./downloadPaths.ts";
-import { createPathScopeMatcher, scanMusicRoot, scanMusicRoots } from "./libraryFileScanner.ts";
+import {
+  countAudioFiles,
+  createPathScopeMatcher,
+  scanMusicRoot,
+  scanMusicRoots,
+} from "./libraryFileScanner.ts";
 import {
   assignLibraryArtistMbid,
   getAvailableLibraryMediaPaths,
@@ -40,6 +45,7 @@ import type { LibraryScanRequest } from "./libraryScanRequest.ts";
 import { musicbrainzGetArtistNameByMbid } from "./apiClients/index.ts";
 import { matchLibraryArtist } from "./artistMatch.ts";
 import { logger } from "./logger.ts";
+import { untrackedLibraryScan, type LibraryScanProgressTracker } from "./libraryScanProgress.ts";
 import { createLibraryScanExclusion, readOnlyFolderPaths, isPathWithin } from "./libraryFolders.ts";
 
 interface JobMetadata {
@@ -139,6 +145,7 @@ async function syncLibraryFlowFiles(
   changedPaths: string[] | null,
   changedFiles: Set<string>,
   searchState: { synced: boolean },
+  progress: LibraryScanProgressTracker,
 ): Promise<FolderScan> {
   const targeted = Array.isArray(changedPaths);
   const matchesScope = targeted ? createPathScopeMatcher(changedPaths) : () => true;
@@ -152,6 +159,7 @@ async function syncLibraryFlowFiles(
     syncSearch: targeted ? true : "auto",
     changedFiles,
     searchState,
+    progress: progress.part("flow"),
   });
   const included = new Set(flowPaths);
   const removedPaths = [...getLibraryMediaPaths("flow")].filter(
@@ -330,6 +338,7 @@ async function scanReadOnlyFolders(
     isExcluded,
     changedFiles,
     searchState,
+    progress,
   }: {
     within: string | null;
     changedPaths: string[] | null;
@@ -337,9 +346,10 @@ async function scanReadOnlyFolders(
     isExcluded: ReturnType<typeof createLibraryScanExclusion>;
     changedFiles: Set<string>;
     searchState: { synced: boolean };
+    progress: LibraryScanProgressTracker;
   },
 ): Promise<FolderScan> {
-  const scanned = within ? roots.filter((root) => isPathWithin(within, root)) : roots;
+  const scanned = readOnlyRootsScanned(roots, within);
   const scan =
     scanned.length > 0
       ? await scanMusicRoots({
@@ -351,6 +361,7 @@ async function scanReadOnlyFolders(
           isExcluded,
           changedFiles,
           searchState,
+          progressFor: (rootPath) => progress.part(`readonly:${rootPath}`),
         })
       : skippedScan();
   if (Array.isArray(changedPaths) || within) return scan;
@@ -362,6 +373,50 @@ async function scanReadOnlyFolders(
   if (removed.length > 0) reconcileLibraryAlbums();
   return { ...scan, changed: scan.changed || removed.length > 0 };
 }
+
+const readOnlyRootsScanned = (roots: string[], within: string | null) =>
+  within ? roots.filter((root) => isPathWithin(within, root)) : roots;
+
+const completedScanStmt = db.prepare<[string, string], { done: 1 }>(
+  `SELECT 1 AS done FROM library_scan_runs
+   WHERE status = 'complete' AND source = ? AND root_path = ? LIMIT 1`,
+);
+const indexedFileCountStmt = db.prepare<[string, string, string], { count: number }>(
+  `SELECT COUNT(*) AS count FROM library_media_files
+   WHERE source = ? AND available = 1 AND path > ? AND path < ?`,
+);
+
+const indexedFileCount = (source: string, rootPath: string) =>
+  indexedFileCountStmt.get(
+    source,
+    rootPath + path.sep,
+    rootPath + String.fromCharCode(path.sep.charCodeAt(0) + 1),
+  )?.count ?? 0;
+
+// A folder scanned before expects the files the index holds for it. A folder
+// never scanned to the end is counted first, so the first scan has a total too.
+async function expectScanTotals(
+  progress: LibraryScanProgressTracker,
+  folders: {
+    key: string;
+    source: string;
+    rootPath: string;
+    isExcluded: (filePath: string) => boolean;
+  }[],
+) {
+  const unscanned = folders.filter(
+    (folder) => !completedScanStmt.get(folder.source, folder.rootPath),
+  );
+  const counts = unscanned.length > 0 ? await countAudioFiles(unscanned, progress.counted) : [];
+  for (const folder of folders) {
+    const counted = unscanned.indexOf(folder);
+    progress
+      .part(folder.key)
+      .total(counted >= 0 ? counts[counted]! : indexedFileCount(folder.source, folder.rootPath));
+  }
+}
+
+export const LIBRARY_INDEX_FINISHING_STEPS = 5;
 
 const skippedScan = () => ({
   skipped: true,
@@ -377,9 +432,11 @@ export async function scanConfiguredLibrary({
   changedPaths = null,
   force = false,
   changedFiles = new Set(),
+  progress = untrackedLibraryScan,
 }: LibraryScanRequest & {
   musicRoot?: string;
   changedFiles?: Set<string>;
+  progress?: LibraryScanProgressTracker;
 } = {}) {
   const jobMetadataByPath = getJobMetadataByPath();
   const targeted = Array.isArray(changedPaths);
@@ -394,7 +451,31 @@ export async function scanConfiguredLibrary({
   const searchState = { synced: true };
   const readOnlyRoots = readOnlyFolderPaths();
   const folders = { downloadRoot: musicRoot, readOnlyRoots };
+  const libraryExclusion = createLibraryScanExclusion("aurral", folders);
+  const readOnlyExclusion = createLibraryScanExclusion("readonly", folders);
+  const readOnlyWithin = targeted || includeReadOnly ? null : musicRoot;
   try {
+    if (!targeted && progress !== untrackedLibraryScan) {
+      await expectScanTotals(progress, [
+        {
+          key: "aurral",
+          source: "aurral",
+          rootPath: path.resolve(musicRoot),
+          isExcluded: libraryExclusion,
+        },
+        ...[
+          ...new Set(
+            readOnlyRootsScanned(readOnlyRoots, readOnlyWithin).map((root) => path.resolve(root)),
+          ),
+        ].map((rootPath) => ({
+          key: `readonly:${rootPath}`,
+          source: "readonly",
+          rootPath,
+          isExcluded: readOnlyExclusion,
+        })),
+      ]);
+      progress.part("flow").total(pathsWithin(musicRoot, getLibraryFlowPaths()).length);
+    }
     local =
       targeted && localPaths.length === 0
         ? skippedScan()
@@ -406,9 +487,10 @@ export async function scanConfiguredLibrary({
             metadataEnricher: (_metadata, filePath) =>
               jobMetadataByPath.get(path.resolve(filePath)),
             syncSearch: targeted ? true : "auto",
-            isExcluded: createLibraryScanExclusion("aurral", folders),
+            isExcluded: libraryExclusion,
             changedFiles,
             searchState,
+            progress: progress.part("aurral"),
           });
     if (!targeted || localPaths.length > 0) {
       flow = await syncLibraryFlowFiles(
@@ -418,6 +500,7 @@ export async function scanConfiguredLibrary({
         targeted ? localPaths : null,
         changedFiles,
         searchState,
+        progress,
       );
     }
     if (!targeted || localPaths.length > 0) {
@@ -427,12 +510,13 @@ export async function scanConfiguredLibrary({
     }
     try {
       readOnly = await scanReadOnlyFolders(readOnlyRoots, {
-        within: targeted || includeReadOnly ? null : musicRoot,
+        within: readOnlyWithin,
         changedPaths: targeted ? changedPaths : null,
         force,
-        isExcluded: createLibraryScanExclusion("readonly", folders),
+        isExcluded: readOnlyExclusion,
         changedFiles,
         searchState,
+        progress,
       });
     } catch (error) {
       scanFailed = true;
@@ -443,9 +527,12 @@ export async function scanConfiguredLibrary({
       readOnly = { ...skippedScan(), skipped: false, error: failure?.message || String(error) };
     }
     artistsResolved = (await resolveUnmatchedLibraryArtists()) || artistsResolved;
+    progress.step();
     albumsMatched = await matchUntaggedLibraryAlbums(force);
+    progress.step();
     tracksListed = await completeLibraryTrackLists();
     if (tracksListed) reconcileLibraryAlbums();
+    progress.step();
     if (!targeted) {
       await removePlaylistTracksWithoutDownloads().catch((error) => {
         logger.warn("library", "Could not remove missing tracks from playlists", {
@@ -453,6 +540,7 @@ export async function scanConfiguredLibrary({
         });
       });
     }
+    progress.step();
   } catch (error) {
     scanFailed = true;
     throw error;
@@ -470,5 +558,6 @@ export async function scanConfiguredLibrary({
       if (!targeted) rebuildLibraryGenreStats();
     }
   }
+  progress.step();
   return { local, readOnly, flow };
 }

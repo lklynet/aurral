@@ -25,6 +25,7 @@ const {
   scheduleLibraryScan,
   stopLibraryScanWorker,
 } = await import("../../backend/services/libraryScanWorker.ts");
+const { createLibraryScanProgress } = await import("../../backend/services/libraryScanProgress.ts");
 const { dbOps } = await import("../../backend/db/helpers/index.ts");
 const { db } = await import("../../backend/config/db-sqlite.ts");
 const libraryStore = await import("../../backend/services/libraryMediaStore.ts");
@@ -454,11 +455,18 @@ test("paths queued during a full scan follow it as a targeted scan", () => {
     assert.equal(claimScheduledLibraryScanJob(fullJob), true);
     beginLibraryScanJob(fullJob, { force: true, includeReadOnly: true, changedPaths: null });
     scheduleLibraryScan({ includeReadOnly: false, changedPaths: ["/data/music/Album"] });
+    createLibraryScanProgress(fullJob, 1).part("aurral").total(7);
+    assert.deepEqual(getLibraryScanStatus(fullJob)?.progress, {
+      stage: "files",
+      done: 0,
+      total: 7,
+    });
     assert.equal(claimed.ack(), true);
     assert.equal(getLibraryScanStatus(fullJob)?.status, "running");
 
     onLibraryScanSuccess(null, { id: fullJob });
     assert.equal(getLibraryScanStatus(fullJob)?.status, "completed");
+    assert.equal(getLibraryScanStatus(fullJob)?.progress, null);
 
     followUp = getScheduledLibraryScanJobId();
     const payload = v.parse(
