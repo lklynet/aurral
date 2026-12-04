@@ -88,6 +88,61 @@ test("script-safe identity preserves canonical equivalents and allowed title suf
   }
 });
 
+test("a credit written in two scripts matches a file tagged in either one", () => {
+  const credited = {
+    title: "Geet Govind - Mangal Geet  गीत गोविन्द - मंगल गीत",
+    artists: ["Manoj Bub : मनोज बुब : KrishnYog"],
+    durationMs: 289000,
+  };
+  for (const file of [
+    { title: "Mangal Geet", artists: ["Manoj Bub"] },
+    { title: "मंगल गीत", artists: ["मनोज बुब"] },
+  ]) {
+    const candidate = { ...file, durationMs: 289000 };
+    assert.equal(decideRecording(credited, [candidate]).decision, "selectable", file.title);
+    assert.equal(verifyDownloadedRecording(credited, candidate).decision, "matched", file.title);
+  }
+  for (const other of [
+    { title: "Hanuman Chalisa", artists: ["Manoj Bub"], durationMs: 289000 },
+    { title: "Geet Govind Mangal Geet", artists: ["Shyam Parida"], durationMs: 578000 },
+    { title: "Mangal Geet भजन", artists: ["Manoj Bub"], durationMs: 289000 },
+  ]) {
+    assert.notEqual(decideRecording(credited, [other]).decision, "selectable", other.title);
+    assert.notEqual(verifyDownloadedRecording(credited, other).decision, "matched", other.title);
+  }
+});
+
+test("a script rendition keeps its numbers and never comes from a guest, a version, or another mixed credit", () => {
+  const pick = (request: { title: string; artists: string[] }, file: typeof request) =>
+    decideRecording({ ...request, durationMs: 200000 }, [{ ...file, durationMs: 200000 }]).decision;
+  const numbered = { title: "Geet 1 गीत 1", artists: ["X"] };
+  assert.equal(pick(numbered, { title: "गीत 1", artists: ["X"] }), "selectable");
+  assert.equal(pick(numbered, { title: "Geet 1", artists: ["X"] }), "selectable");
+  assert.notEqual(pick(numbered, { title: "गीत 2", artists: ["X"] }), "selectable");
+
+  assert.notEqual(
+    pick({ title: "花", artists: ["X"] }, { title: "Rain (feat. 花)", artists: ["X"] }),
+    "selectable",
+  );
+  assert.notEqual(
+    pick({ title: "Live", artists: ["X"] }, { title: "別の曲 - Live", artists: ["X"] }),
+    "selectable",
+  );
+  assert.equal(
+    pick({ title: "Rain", artists: ["X"] }, { title: "Rain (feat. 花)", artists: ["X"] }),
+    "selectable",
+  );
+
+  const band = { title: "Song", artists: ["The Band (feat. 山田)"] };
+  assert.notEqual(pick(band, { title: "Song", artists: ["山田"] }), "selectable");
+  assert.equal(pick(band, { title: "Song", artists: ["The Band"] }), "selectable");
+
+  const dj = { title: "Song", artists: ["DJ 田中太郎"] };
+  assert.notEqual(pick(dj, { title: "Song", artists: ["DJ アレックス"] }), "selectable");
+  assert.equal(pick(dj, { title: "Song", artists: ["DJ 田中太郎"] }), "selectable");
+  assert.equal(pick(dj, { title: "Song", artists: ["田中太郎"] }), "selectable");
+});
+
 test("oversized provider titles are not scored or selected", () => {
   const title = "Song ".repeat(110);
   const result = decideRecording({ title, artists: ["The Band"], durationMs: 180000 }, [
