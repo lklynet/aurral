@@ -486,6 +486,74 @@ test("Wanted skips external done files outside the Library folder while keeping 
   );
 });
 
+test("reused Library files inherit quality and upgrade checks heal unclassified duplicates sharing a path", async () => {
+  const originalId = await createLibraryJob();
+  const original = getJob(originalId);
+  assert.ok(original.finalPath);
+  downloadTracker.updateQuality(originalId, {
+    tier: "flac-standard",
+    format: "flac",
+    sampleRate: 44100,
+    bitDepth: 16,
+    checkedAt: Date.now(),
+  });
+
+  const reusedId = downloadTracker.addJob(
+    {
+      artistName: original.artistName,
+      trackName: original.trackName,
+      albumName: original.albumName,
+    },
+    "library",
+  );
+  assert.ok(reusedId);
+  downloadTracker.setDone(reusedId, original.finalPath, original.albumName, null, {
+    reusedLibraryFile: true,
+  });
+  assert.equal(getJob(reusedId).qualityTier, "flac-standard");
+  assert.ok(getJob(reusedId).qualityCheckedAt != null);
+
+  db.prepare(
+    "UPDATE download_jobs SET quality_tier = NULL, quality_checked_at = NULL WHERE id = ?",
+  ).run(reusedId);
+  const wantedBefore = await request<{ id: string }[]>("/api/playlists/wanted");
+  assert.deepEqual(
+    wantedBefore.map((job) => job.id),
+    [reusedId],
+  );
+
+  const { runQualityUpgradeCheck } =
+    await import("../../backend/services/qualityProfileService.ts");
+  await runQualityUpgradeCheck({ force: true, playlistIds: ["library"], limit: null });
+  assert.equal(getJob(reusedId).qualityTier, "flac-standard");
+  assert.ok(getJob(reusedId).qualityCheckedAt != null);
+
+  const wantedAfter = await request<{ id: string }[]>("/api/playlists/wanted");
+  assert.deepEqual(wantedAfter, []);
+
+  const mediaOnlyJobId = await createLibraryJob();
+  const mediaOnlyJob = getJob(mediaOnlyJobId);
+  assert.ok(mediaOnlyJob.finalPath);
+  downloadTracker.removeJob(mediaOnlyJobId);
+  db.prepare("UPDATE library_media_files SET quality_json = ? WHERE path = ?").run(
+    JSON.stringify({ format: "flac", sampleRate: 44100, bitsPerSample: 16 }),
+    mediaOnlyJob.finalPath,
+  );
+  const reusedFromMediaId = downloadTracker.addJob(
+    {
+      artistName: mediaOnlyJob.artistName,
+      trackName: mediaOnlyJob.trackName,
+      albumName: mediaOnlyJob.albumName,
+    },
+    "library",
+  );
+  assert.ok(reusedFromMediaId);
+  downloadTracker.setDone(reusedFromMediaId, mediaOnlyJob.finalPath, mediaOnlyJob.albumName, null, {
+    reusedLibraryFile: true,
+  });
+  assert.equal(getJob(reusedFromMediaId).qualityTier, "flac-standard");
+});
+
 function getJob(id: Parameters<typeof downloadTracker.getJob>[0]) {
   const job = downloadTracker.getJob(id);
   assert.ok(job, `Expected download job ${id}`);

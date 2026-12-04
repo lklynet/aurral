@@ -209,20 +209,39 @@ async function listUpgradeCandidatesByAlbum({
     albums.set(albumKey, [...(albums.get(albumKey) || []), candidate]);
   const seen = new Set();
   const readOnlyRoots = readOnlyFolderPaths();
+  const unclassifiedPaths = downloadTracker.getUnclassifiedDonePaths();
   for (const job of listCompletedTracks()) {
     if (owners && !owners.has(job.playlistType)) continue;
     if (!isPlaylistOwnerActive(job.playlistId || job.playlistType)) continue;
     const filePath = path.resolve(job.finalPath);
     if (seen.has(filePath)) continue;
-    seen.add(filePath);
     if (!isAurralOwnedPath(filePath, readOnlyRoots) || isUnmonitored(job)) continue;
+    seen.add(filePath);
     collect(job.albumMbid || `job:${job.id}`, {
       owner: job.playlistType,
       add: async () => {
         let current = downloadTracker.getJob(job.id);
-        if (!current?.qualityCheckedAt) {
-          await classifyQualityJob(job);
+        if (!current?.qualityCheckedAt || unclassifiedPaths.has(filePath)) {
+          const knownQuality = current?.qualityTier
+            ? {
+                tier: current.qualityTier,
+                format: current.qualityFormat,
+                bitrateKbps: current.qualityBitrateKbps,
+                sampleRate: current.qualitySampleRate,
+                bitDepth: current.qualityBitDepth,
+                checkedAt: current.qualityCheckedAt,
+              }
+            : downloadTracker.getKnownQualityForPath(filePath, job.id);
+          if (knownQuality) {
+            downloadTracker.propagateQualityToUnclassified(filePath, knownQuality);
+            if (!current?.qualityTier) {
+              downloadTracker.updateQuality(job.id, knownQuality);
+            }
+          } else {
+            await classifyQualityJob(job);
+          }
           current = downloadTracker.getJob(job.id);
+          unclassifiedPaths.delete(filePath);
         }
         if (getQualityState({ tier: current?.qualityTier }, profile) === "preferred") return {};
         if (!force && Number(current?.qualityUpgradeCheckedAt || 0) > dueBefore) return {};
