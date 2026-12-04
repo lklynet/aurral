@@ -1,3 +1,4 @@
+import { trackLibraryRescan } from "./libraryRescans.ts";
 import { lazy, Suspense, useCallback, useMemo, useRef, useState } from "react";
 import { parseResponse } from "hono/client";
 import {
@@ -1241,12 +1242,15 @@ export function useLibraryActions({
         icon: ScanSearch,
         closeBeforeSelect: true,
         onSelect: async () => {
+          const rescan = trackLibraryRescan(label);
           try {
             const queued = await parseResponse(libraryClient.refresh.$post({ json: scope }));
-            showSuccess(`Rescanning ${label}`);
-            if (await waitForLibraryScan(queued.jobId)) showSuccess(`Rescanned ${label}`);
+            if (await waitForLibraryScan(queued.jobId, undefined, rescan.update))
+              showSuccess(`Rescanned ${label}`);
           } catch (requestError) {
             showError(getApiErrorMessage(requestError, `Could not rescan ${label}`));
+          } finally {
+            rescan.end();
           }
         },
       },

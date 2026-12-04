@@ -47,6 +47,7 @@ import {
 } from "./downloadUtils.ts";
 import { logger, safeLogDiagnostic } from "./logger.ts";
 import { isPathWithin } from "./libraryFolders.ts";
+import type { LibraryScanPart } from "./libraryScanProgress.ts";
 import { yearFirstReleaseDate } from "../../lib/releaseDate.ts";
 import {
   artistMbidsFromTag,
@@ -84,6 +85,7 @@ type ScanOptions = {
   changedFiles?: Set<string>;
   existingStates?: Map<string, LibraryMediaFileState> | null;
   searchState?: { synced: boolean };
+  progress?: LibraryScanPart;
 };
 
 const WALK_CONCURRENCY = 16;
@@ -382,6 +384,38 @@ async function* walkAudioFileWaves(
   }
 }
 
+// Counts what a scan of each root will walk, one top-level folder at a time so
+// the count itself can report progress.
+export async function countAudioFiles(
+  roots: { rootPath: string; isExcluded?: (filePath: string) => boolean }[],
+  onProgress: (done: number, total: number) => void = () => {},
+) {
+  const counts = roots.map(() => 0);
+  const folders: { root: number; folder: string; isExcluded?: (filePath: string) => boolean }[] =
+    [];
+  for (const [root, { rootPath, isExcluded = () => false }] of roots.entries()) {
+    const resolvedRoot = path.resolve(rootPath);
+    const entries = await fs.readdir(resolvedRoot, { withFileTypes: true }).catch(() => []);
+    for (const entry of entries) {
+      if (entry.isDirectory()) {
+        const folder = path.join(resolvedRoot, entry.name);
+        if (!isLibraryScanExcludedDirectory(entry.name) && !isExcluded(folder))
+          folders.push({ root, folder, isExcluded });
+      } else if (entry.isFile() && AUDIO_EXTENSIONS.has(path.extname(entry.name).toLowerCase())) {
+        counts[root]! += 1;
+      }
+    }
+  }
+  onProgress(0, folders.length);
+  for (const [index, { root, folder, isExcluded }] of folders.entries()) {
+    try {
+      for await (const wave of walkAudioFileWaves(folder, isExcluded)) counts[root]! += wave.length;
+    } catch {}
+    onProgress(index + 1, folders.length);
+  }
+  return counts;
+}
+
 async function collectAudioFiles(
   rootPath: string,
   isExcluded: (filePath: string) => boolean = () => false,
@@ -603,6 +637,7 @@ export async function scanMusicRoot({
   changedFiles = new Set(),
   existingStates = null,
   searchState,
+  progress,
 }: Partial<ScanOptions> = {}) {
   const resolvedRoot = path.resolve(String(rootPath || ""));
   if (source !== "readonly") await fs.mkdir(resolvedRoot, { recursive: true });
@@ -621,6 +656,7 @@ export async function scanMusicRoot({
         )
       : null;
   const reconcilePaths = changed?.reconcilePaths || null;
+  if (requestedFiles) progress?.total(requestedFiles.length);
   const result = { filesSeen: 0, filesIndexed: 0, filesFailed: 0 };
   const mediaStates = existingStates ?? (requestedFiles ? null : getLibraryMediaFileStates(source));
   const unseenPaths = requestedFiles ? null : new Set(mediaStates!.keys());
@@ -820,6 +856,7 @@ export async function scanMusicRoot({
           },
         );
         const pendingFiles = statEntries.filter((entry) => entry !== null);
+        progress?.done(waveFiles.length - pendingFiles.length);
         if (pendingFiles.length === 0) return;
         pendingParsedCount += pendingFiles.length;
         if (
@@ -872,6 +909,7 @@ export async function scanMusicRoot({
               }
             }
           })();
+          progress?.done(chunk.length);
         }
       };
 
@@ -881,6 +919,7 @@ export async function scanMusicRoot({
         for await (const wave of walkAudioFileWaves(resolvedRoot, isExcluded)) {
           await processWave(wave);
         }
+        progress?.total(result.filesSeen);
       }
       if (firstFailure) {
         logger.warn("library", "Library scan could not index files", {
@@ -943,8 +982,12 @@ export async function scanMusicRoots({
   rootPaths = [],
   changedPaths = null,
   changedFiles = new Set(),
+  progressFor = () => undefined,
   ...options
-}: Omit<ScanOptions, "rootPath"> & { rootPaths?: (string | null | undefined)[] } = {}) {
+}: Omit<ScanOptions, "rootPath" | "progress"> & {
+  rootPaths?: (string | null | undefined)[];
+  progressFor?: (rootPath: string) => LibraryScanPart | undefined;
+} = {}) {
   const roots = [
     ...new Set(
       (Array.isArray(rootPaths) ? rootPaths : [])
@@ -964,6 +1007,7 @@ export async function scanMusicRoots({
           changedFiles,
           rootPath,
           changedPaths: paths,
+          progress: progressFor(rootPath),
         });
         result.filesSeen += scan.filesSeen;
         result.filesIndexed += scan.filesIndexed;
@@ -988,11 +1032,13 @@ export async function scanMusicRoots({
     try {
       rootStat = await fs.stat(rootPath);
     } catch (error) {
+      progressFor(rootPath)?.total(0);
       if (asAppError(error)?.code === "ENOENT") continue;
       result.filesFailed += 1;
       continue;
     }
     if (!rootStat.isDirectory()) {
+      progressFor(rootPath)?.total(0);
       result.filesFailed += 1;
       continue;
     }
@@ -1010,6 +1056,7 @@ export async function scanMusicRoots({
         rootPath,
         filePaths,
         existingStates: mediaStates,
+        progress: progressFor(rootPath),
       });
       result.filesSeen += scan.filesSeen;
       result.filesIndexed += scan.filesIndexed;
@@ -1018,6 +1065,7 @@ export async function scanMusicRoots({
       for (const filePath of filePaths) unseenPaths.delete(filePath);
       scannedRoots.push(rootPath);
     } catch {
+      progressFor(rootPath)?.total(0);
       result.filesFailed += 1;
       if (options.searchState) options.searchState.synced = false;
     }
