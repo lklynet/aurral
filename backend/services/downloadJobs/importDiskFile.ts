@@ -21,6 +21,7 @@ import { validateParsedQuality } from "../qualityProfile.ts";
 import {
   formatBrowseDisplayPath,
   getFilesystemBrowseRoots,
+  resolveBrowseParent,
   resolveExistingBrowsePath,
 } from "../downloadFolderConfig.ts";
 import { AUDIO_EXTENSIONS } from "../libraryFileScanner.ts";
@@ -49,9 +50,7 @@ export async function listDiskFiles(requestedPath: unknown) {
   }
   const current = resolveExistingBrowsePath(requestedPath, roots);
   if (!current) throw new Error("No browsable storage path is available.");
-  const parent = roots.includes(current)
-    ? null
-    : resolveExistingBrowsePath(path.dirname(current), roots);
+  const parent = resolveBrowseParent(current, roots);
   const entries = (await fs.readdir(current, { withFileTypes: true }))
     .filter((entry) => !entry.name.startsWith("."))
     .filter((entry) => entry.isDirectory() || (entry.isFile() && isAudioFile(entry.name)))

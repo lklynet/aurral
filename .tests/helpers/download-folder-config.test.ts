@@ -133,8 +133,15 @@ test("listBrowseDirectory only exposes directories within browse roots", async (
   const { listBrowseDirectory } = await import("../../backend/services/downloadFolderConfig.ts");
   const listing = listBrowseDirectory(tempDir);
   assert.equal(listing.path, fs.realpathSync(tempDir));
+  assert.equal(listing.parent, null);
   assert.equal(listing.entries.length, 1);
   assert.equal(listing.entries[0]?.name, "aurral");
+
+  process.env.FILE_BROWSE_ROOTS = path.join(tempDir, "missing-root");
+  const { getFilesystemBrowseRoots, resolveSafeBrowsePath } =
+    await import("../../backend/services/downloadFolderConfig.ts");
+  assert.deepEqual(getFilesystemBrowseRoots(), []);
+  assert.equal(resolveSafeBrowsePath(tempDir), null);
   if (previousRoots === undefined) delete process.env.FILE_BROWSE_ROOTS;
   else process.env.FILE_BROWSE_ROOTS = previousRoots;
 });
@@ -146,15 +153,22 @@ test("getFilesystemBrowseRoots returns dedicated roots before filesystem root", 
   delete process.env.FILE_BROWSE_ROOTS;
   process.env.DOWNLOAD_FOLDER = path.join(tempDir, "downloads", "tmp");
   fs.mkdirSync(process.env.DOWNLOAD_FOLDER, { recursive: true });
-  const { getFilesystemBrowseRoots } =
+  const { getFilesystemBrowseRoots, listBrowseDirectory, ensureDownloadFolderPath } =
     await import("../../backend/services/downloadFolderConfig.ts");
   const roots = getFilesystemBrowseRoots();
   const downloadRoot = fs.realpathSync(process.env.DOWNLOAD_FOLDER);
   assert.ok(roots.includes(downloadRoot), `roots=${roots.join(", ")}`);
+  assert.equal(roots.at(-1), path.resolve("/"));
   assert.ok(
     roots.some((root) => root !== path.resolve("/")),
     "expected dedicated roots instead of only filesystem root",
   );
+  const listing = listBrowseDirectory(downloadRoot);
+  assert.equal(listing.parent, path.dirname(downloadRoot));
+  const siblingTarget = path.join(tempDir, "music", "aurral");
+  const ensured = ensureDownloadFolderPath(siblingTarget);
+  assert.equal(ensured.valid, true);
+  assert.equal(fs.existsSync(siblingTarget), true);
   if (previousRoots === undefined) delete process.env.FILE_BROWSE_ROOTS;
   else process.env.FILE_BROWSE_ROOTS = previousRoots;
   if (previousDownloadFolder === undefined) delete process.env.DOWNLOAD_FOLDER;

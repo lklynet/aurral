@@ -254,6 +254,33 @@ async function retriedUploads(incoming: PlaylistFile[], removals: string[]) {
   return retries;
 }
 
+// Plex can't resolve relative `../` entries inside M3U files, so expand them
+// into a temporary hidden copy beside the playlist during upload.
+async function withAbsolutePlaylistFile<T>(
+  filePath: string,
+  run: (uploadPath: string) => Promise<T>,
+) {
+  const content = await fs.readFile(filePath, "utf8");
+  const directory = path.dirname(filePath);
+  let hasRelative = false;
+  const expanded = content.split(/\r?\n/).map((line) => {
+    if (!line || line.startsWith("#") || path.isAbsolute(line)) return line;
+    hasRelative = true;
+    return path.resolve(directory, line);
+  });
+  if (!hasRelative) return run(filePath);
+  const stagingDir = path.join(directory, ".plex");
+  const stagedPath = path.join(stagingDir, path.basename(filePath));
+  await fs.mkdir(stagingDir, { recursive: true });
+  await fs.writeFile(stagedPath, expanded.join("\n"), "utf8");
+  try {
+    return await run(stagedPath);
+  } finally {
+    await fs.rm(stagedPath, { force: true }).catch(() => {});
+    await fs.rmdir(stagingDir).catch(() => {});
+  }
+}
+
 // Plex reads each file from its own disk, so it has to see the Library folder
 // at the same path as Aurral. A file with no track Plex knows fails with a 500,
 // which also happens until Plex scans new tracks, so those files stay pending.
@@ -289,12 +316,14 @@ export async function sendPlaylistsToPlex(
     note = section.note;
     for (const file of files) {
       if (!stillSending()) return;
-      const { status } = await http.post(`${server.url}/playlists/upload`, null, {
-        query: { sectionID: section.key, path: file.path },
-        headers: plexHeaders(server.token),
-        timeoutMs: TIMEOUT_MS,
-        okStatus: (code) => code === 500 || (code >= 200 && code < 300),
-      });
+      const { status } = await withAbsolutePlaylistFile(file.path, (uploadPath) =>
+        http.post(`${server.url}/playlists/upload`, null, {
+          query: { sectionID: section.key, path: uploadPath },
+          headers: plexHeaders(server.token),
+          timeoutMs: TIMEOUT_MS,
+          okStatus: (code) => code === 500 || (code >= 200 && code < 300),
+        }),
+      );
       if (status !== 500) {
         pending.delete(file.path);
         continue;
