@@ -101,6 +101,26 @@ const toResults = (results: YtdlpResult[]) =>
       durationMs: result.durationSec ? result.durationSec * 1000 : null,
     }));
 
+const YOUTUBE_HOSTS = new Set([
+  "youtube.com",
+  "www.youtube.com",
+  "m.youtube.com",
+  "music.youtube.com",
+  "youtu.be",
+]);
+
+// A link the user pasted names the video they want, so it skips the search
+// and its matching.
+export async function lookupYoutubeLink(link: string) {
+  const url = URL.canParse(link) ? new URL(link) : null;
+  if (!url || url.protocol !== "https:" || !YOUTUBE_HOSTS.has(url.hostname)) {
+    throw new DownloadSourceError("Paste a YouTube link, like https://youtu.be/…");
+  }
+  const found = toResults(await ytdlpClient.lookup(url.href));
+  if (!found.length) throw new DownloadSourceError("yt-dlp found no video at that link");
+  return found.slice(0, 1);
+}
+
 async function searchTrack(track: ResolvedTrack, denied: ReadonlySet<string>) {
   assertYoutubeReady();
   const { queries, fallbackQuery } = buildYtdlpSearchQueries(track);

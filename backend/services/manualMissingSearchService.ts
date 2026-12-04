@@ -19,6 +19,7 @@ import { contractSource } from "./download/nativeSources.ts";
 import { albumOf, isSourceContractId, resolveTrack } from "./download/sourcePipeline.ts";
 import { attemptRelease } from "./releaseResolver.ts";
 import type { DownloadSource } from "./download/downloadSource.ts";
+import { lookupYoutubeLink } from "./ytdlpSource.ts";
 
 const SESSION_TTL_MS = 10 * 60 * 1000;
 const MAX_RESULTS = 100;
@@ -210,21 +211,26 @@ export async function createManualMissingSearch({
   actorId,
   mode = "missing",
   playlistId = null,
+  link = "",
 }: {
   job: ManualSearchJob;
   sourceId: string;
   actorId: string | number;
   mode?: ManualSearchMode;
   playlistId?: string | null;
+  link?: string;
 }) {
   pruneSessions();
   const sourceOption = getManualDownloadSources(job, mode).find(
     (entry) => entry.id === text(sourceId),
   );
   if (!sourceOption) throw new Error("That download client is not currently available");
-  const query = buildQuery((await withCompilationCredit(job.id)) ?? job);
+  if (link && sourceOption.source !== "ytdlp") throw new Error("Only yt-dlp downloads links");
+  const query = link || buildQuery((await withCompilationCredit(job.id)) ?? job);
   if (!query) throw new Error("This track has no searchable artist or title");
-  const found = await searchSource(sourceOption.source, query, { jobId: job.id, playlistId });
+  const found = link
+    ? manualResults("ytdlp", await lookupYoutubeLink(link))
+    : await searchSource(sourceOption.source, query, { jobId: job.id, playlistId });
   return storeManualMissingSearch({
     jobId: job.id,
     actorId,
