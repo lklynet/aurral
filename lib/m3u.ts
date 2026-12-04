@@ -36,7 +36,7 @@ function splitDisplay(display: string) {
 function decodePath(location: string) {
   if (!/^file:/i.test(location)) return location;
   try {
-    return decodeURIComponent(location.replace(/^file:(?:\/\/localhost)?\/*/i, "/"));
+    return decodeURIComponent(location.replace(/^file:(?:\/\/localhost(?=\/|$))?\/*/i, "/"));
   } catch {
     return location;
   }

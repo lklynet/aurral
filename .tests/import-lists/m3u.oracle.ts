@@ -63,7 +63,13 @@ import { parseM3u, type M3uTrack } from "../../lib/m3u.ts";
 
 type M3uLocation =
   | { kind: "posix-full"; artist: string; album: string; file: string }
-  | { kind: "file-uri"; host: "" | "localhost"; artist: string; album: string; file: string }
+  | {
+      kind: "file-uri";
+      host: "" | "localhost" | "localhost-server";
+      artist: string;
+      album: string;
+      file: string;
+    }
   | { kind: "relative-dots"; dots: ".." | "."; album: string; file: string }
   | { kind: "windows-drive"; folder: string; file: string }
   | { kind: "flat-file"; file: string }
@@ -218,7 +224,9 @@ function modelLocationInfo(loc: M3uLocation): {
     const album = modelUnescape(loc.album);
     const title = cleanBase(loc.file);
     const named = title ? modelSplitDisplay(title) : null;
-    const rawPath = `/music/${loc.artist}/${loc.album}/${loc.file}`;
+    const hostPrefix =
+      loc.kind === "file-uri" && loc.host !== "" && loc.host !== "localhost" ? `/${loc.host}` : "";
+    const rawPath = `${hostPrefix}/music/${loc.artist}/${loc.album}/${loc.file}`;
     if (named && named.artistName.toLowerCase() === artist.toLowerCase()) {
       return {
         artistName: named.artistName,
@@ -334,7 +342,7 @@ const locationArb: fc.Arbitrary<M3uLocation> = fc.oneof(
   }),
   fc.record({
     kind: fc.constant("file-uri" as const),
-    host: fc.constantFrom("" as const, "localhost" as const),
+    host: fc.constantFrom("" as const, "localhost" as const, "localhost-server" as const),
     artist: fc.constantFrom(...NAMES),
     album: fc.constantFrom(...ALBUMS),
     file: fc.constantFrom(...FILES),
