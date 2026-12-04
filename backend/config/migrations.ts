@@ -1358,6 +1358,15 @@ const dropStoredCovers: Migration = (db) => {
   }
 };
 
+const addJobClaimGeneration: Migration = (db) => {
+  const hasColumn = db
+    .prepare<[string]>("SELECT 1 FROM pragma_table_info('jobs') WHERE name = ?")
+    .get("claim_generation");
+  if (!hasColumn) {
+    db.exec("ALTER TABLE jobs ADD COLUMN claim_generation INTEGER NOT NULL DEFAULT 0");
+  }
+};
+
 export const migrations: Migration[] = [
   createAurral3Schema,
   indexFinishedDownloadNames,
@@ -1414,6 +1423,7 @@ export const migrations: Migration[] = [
   storePlaylistsInTables,
   simplifyDownloadJobState,
   dropStoredCovers,
+  addJobClaimGeneration,
 ];
 
 export function migrate(db: Database.Database, steps: readonly Migration[] = migrations) {

@@ -10,6 +10,7 @@ function plainWords(value: string | null | undefined) {
     .trim();
 }
 
+const ANY_LETTER = /\p{L}/u;
 const NON_LATIN_LETTER = /(?!\p{Script=Latin})\p{L}/u;
 
 export function hasNonLatinLetter(value: string | null | undefined) {
@@ -19,7 +20,10 @@ export function hasNonLatinLetter(value: string | null | undefined) {
 // Names in different scripts, such as "Кино" and "Kino", cannot be compared,
 // so neither contradicts the other.
 export function inOtherScript(left: string | null | undefined, right: string | null | undefined) {
-  return hasNonLatinLetter(left) !== hasNonLatinLetter(right);
+  const a = String(left || "");
+  const b = String(right || "");
+  if (!ANY_LETTER.test(a) || !ANY_LETTER.test(b)) return false;
+  return hasNonLatinLetter(a) !== hasNonLatinLetter(b);
 }
 
 // MusicBrainz titles the gap and pregap tracks of a release "[silence]".
@@ -42,12 +46,22 @@ export function withoutFeaturedArtists(value: string | null | undefined) {
 // Soundtrack" lose the edition and soundtrack wording; "Album (Part 2)" does
 // not.
 export function coreAlbumTitle(value: string | null | undefined) {
-  const text = String(value || "")
-    .replace(/\s+(?:-|–|—)\s+(?:single|ep|album)\s*$/iu, "")
-    .replace(/\s+[[(](?:single|ep|album)[)\]]\s*$/iu, "")
-    .replace(/\s*[[(]([^\])]*)[\])]/gu, (segment: string, inner: string) =>
-      EDITION_WORDS.test(inner) || SOUNDTRACK_WORDS.test(inner) ? " " : segment,
-    );
+  let text = String(value || "").trim();
+  while (text) {
+    const next = text
+      .replace(/\s*[[(]([^\])]*)[\])]/gu, (segment: string, inner: string) =>
+        EDITION_WORDS.test(inner) || SOUNDTRACK_WORDS.test(inner) ? " " : segment,
+      )
+      .replace(/\s+(?:-|–|—)\s+(?:single|ep|album)\s*$/iu, "")
+      .replace(/\s+[[(](?:single|ep|album)[)\]]\s*$/iu, "")
+      .replace(/(?:\s*:\s+|\s+(?:-|–|—)\s+)([^:–—-]+)$/u, (segment: string, tail: string) =>
+        EDITION_WORDS.test(tail) || SOUNDTRACK_WORDS.test(tail) ? "" : segment,
+      )
+      .replace(/\s+/g, " ")
+      .trim();
+    if (next === text) break;
+    text = next;
+  }
   const segments = text.split(/\s*:\s+|\s+(?:-|–|—)\s+/u);
   const kept = segments.filter(
     (segment, index) =>
@@ -86,7 +100,7 @@ export function withoutRemasterLabel(value: string | null | undefined) {
     .filter(Boolean);
   return words.some((word) => REMASTER_WORD.test(word)) &&
     words.every((word) => REMASTER_LABEL_WORD.test(word))
-    ? match[1]
+    ? (match[1] ?? "").trim()
     : title;
 }
 
@@ -207,8 +221,9 @@ export function isDifferentSeriesInstallment(
   const leftNumbers = leftWords.match(/\d+/g);
   const rightNumbers = rightWords.match(/\d+/g);
   if (!leftNumbers || !rightNumbers) return false;
+  const stripZeros = (num: string) => num.replace(/^0+(?=\d)/, "");
   return (
     leftWords.replace(/\d+/g, "#") === rightWords.replace(/\d+/g, "#") &&
-    leftNumbers.join(",") !== rightNumbers.join(",")
+    leftNumbers.map(stripZeros).join(",") !== rightNumbers.map(stripZeros).join(",")
   );
 }

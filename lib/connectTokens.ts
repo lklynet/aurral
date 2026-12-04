@@ -216,6 +216,7 @@ export function toBase64Url(bytes: Uint8Array): string {
 }
 
 export function fromBase64Url(value: string): Uint8Array<ArrayBuffer> | null {
+  if (value === "") return new Uint8Array(0);
   if (!BASE64URL_PATTERN.test(value)) return null;
   const padded =
     value.replace(/-/g, "+").replace(/_/g, "/") + "=".repeat((4 - (value.length % 4)) % 4);
@@ -284,13 +285,12 @@ export async function signConnectToken<T extends object>(
   const key =
     typeof privateJwkRaw === "string"
       ? await parseEd25519PrivateJwk(privateJwkRaw)
-      : {
-          privateJwk: {
-            ...privateJwkRaw,
-            kid: privateJwkRaw.kid ?? (await computeKid(privateJwkRaw.x)),
-          },
-        };
+      : (() => {
+          const parsed = parseConnectPrivateJwk(privateJwkRaw);
+          return parsed ? { privateJwk: parsed } : null;
+        })();
   if (!key) throw new Error("Invalid Connect Ed25519 signing key");
+  const kid = key.privateJwk.kid ?? (await computeKid(key.privateJwk.x));
   const cryptoKey = await crypto.subtle.importKey(
     "jwk",
     {
@@ -303,9 +303,7 @@ export async function signConnectToken<T extends object>(
     false,
     ["sign"],
   );
-  const headerPart = toBase64Url(
-    encoder.encode(JSON.stringify({ alg: "EdDSA", typ: "JWT", kid: key.privateJwk.kid })),
-  );
+  const headerPart = toBase64Url(encoder.encode(JSON.stringify({ alg: "EdDSA", typ: "JWT", kid })));
   const payloadPart = toBase64Url(encoder.encode(JSON.stringify(payload)));
   const signingInput = encoder.encode(`${headerPart}.${payloadPart}`);
   const signature = await crypto.subtle.sign("Ed25519", cryptoKey, signingInput);
@@ -369,6 +367,7 @@ export async function verifyConnectToken<
   if (!payload) return null;
 
   const nowSeconds = Math.floor((options.nowMs ?? Date.now()) / 1000);
+  if (payload.exp <= payload.iat) return null;
   if (payload.exp <= nowSeconds - CLOCK_SKEW_SECONDS) return null;
   if (payload.iat > nowSeconds + CLOCK_SKEW_SECONDS) return null;
   if (options.expectedIss && payload.iss !== options.expectedIss) return null;
@@ -391,6 +390,7 @@ export function normalizeLanHints(hints: readonly string[]): string[] {
     if (url.protocol !== "http:" && url.protocol !== "https:") continue;
     if (url.username || url.password || url.search || url.hash) continue;
     if (url.pathname && url.pathname !== "/") continue;
+    if (url.origin.length > 128) continue;
     if (seen.has(url.origin)) continue;
     seen.add(url.origin);
     normalized.push(url.origin);
