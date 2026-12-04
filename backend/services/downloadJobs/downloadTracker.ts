@@ -263,16 +263,24 @@ const selectMissingCandidatesStmt = db.prepare<[], DownloadJobsRow>(
    WHERE status = 'failed' AND upgrade_for_job_id IS NULL
    ORDER BY created_at DESC, rowid DESC`,
 );
-const selectCutoffCandidatesStmt = db.prepare<[string], DownloadJobsRow>(
+const selectCutoffCandidatesStmt = db.prepare<[string, string], DownloadJobsRow>(
   `SELECT * FROM ${JOBS_TABLE} INDEXED BY idx_download_jobs_done_quality
    WHERE status = 'done'
      AND upgrade_for_job_id IS NULL
      AND final_path IS NOT NULL
      AND (quality_tier IS NULL OR quality_tier NOT IN (SELECT value FROM json_each(?)))
+     AND NOT EXISTS (
+       SELECT 1 FROM ${JOBS_TABLE} AS preferred
+       WHERE preferred.status = 'done'
+         AND preferred.upgrade_for_job_id IS NULL
+         AND preferred.final_path = ${JOBS_TABLE}.final_path
+         AND preferred.quality_tier IN (SELECT value FROM json_each(?))
+         AND COALESCE(preferred.quality_checked_at, 0) >= COALESCE(${JOBS_TABLE}.quality_checked_at, 0)
+     )
    ORDER BY created_at DESC, rowid DESC`,
 );
 const selectCutoffCandidatesInRootStmt = db.prepare<
-  [string, string, string, string],
+  [string, string, string, string, string],
   DownloadJobsRow
 >(
   `SELECT * FROM ${JOBS_TABLE} INDEXED BY idx_download_jobs_done_quality
@@ -280,6 +288,14 @@ const selectCutoffCandidatesInRootStmt = db.prepare<
      AND upgrade_for_job_id IS NULL
      AND final_path IS NOT NULL
      AND (quality_tier IS NULL OR quality_tier NOT IN (SELECT value FROM json_each(?)))
+     AND NOT EXISTS (
+       SELECT 1 FROM ${JOBS_TABLE} AS preferred
+       WHERE preferred.status = 'done'
+         AND preferred.upgrade_for_job_id IS NULL
+         AND preferred.final_path = ${JOBS_TABLE}.final_path
+         AND preferred.quality_tier IN (SELECT value FROM json_each(?))
+         AND COALESCE(preferred.quality_checked_at, 0) >= COALESCE(${JOBS_TABLE}.quality_checked_at, 0)
+     )
      AND (
        final_path = ?
        OR substr(final_path, 1, length(?)) = ?
@@ -288,14 +304,31 @@ const selectCutoffCandidatesInRootStmt = db.prepare<
      )
    ORDER BY created_at DESC, rowid DESC`,
 );
+const updateQualityByPathStmt = db.prepare<
+  [string | null, string | null, number | null, number | null, number | null, number, string]
+>(
+  `UPDATE ${JOBS_TABLE}
+   SET quality_tier = ?, quality_format = ?, quality_bitrate_kbps = ?,
+       quality_sample_rate_hz = ?, quality_bit_depth = ?, quality_checked_at = ?
+   WHERE status = 'done' AND final_path = ?`,
+);
+const markQualityUpgradeCheckedByPathStmt = db.prepare<[number | null, string]>(
+  `UPDATE ${JOBS_TABLE}
+   SET quality_upgrade_checked_at = ?
+   WHERE status = 'done' AND final_path = ?`,
+);
 const selectActiveUpgradeTargetsStmt = db.prepare<
   [],
-  Pick<DownloadJobsRow, "owner_id" | "owner_type"> & {
+  Pick<DownloadJobsRow, "owner_id" | "owner_type" | "status"> & {
     upgrade_for_job_id: NonNullable<DownloadJobsRow["upgrade_for_job_id"]>;
+    final_path: string | null;
   }
 >(
-  `SELECT upgrade_for_job_id, owner_id, owner_type FROM ${JOBS_TABLE}
-   WHERE upgrade_for_job_id IS NOT NULL AND status IN ('pending', 'downloading')`,
+  `SELECT upgrade.upgrade_for_job_id, upgrade.owner_id, upgrade.owner_type, upgrade.status, source.final_path
+   FROM ${JOBS_TABLE} AS upgrade
+   LEFT JOIN ${JOBS_TABLE} AS source ON source.id = upgrade.upgrade_for_job_id
+   WHERE upgrade.upgrade_for_job_id IS NOT NULL
+     AND upgrade.status IN ('pending', 'downloading', 'blocked')`,
 );
 const SUMMARY_COLUMNS = [
   "id",
@@ -1762,9 +1795,41 @@ export class DownloadTracker {
   updateQuality(id: string, quality: QualityUpdate = {}) {
     const job = this.getJob(id);
     if (!job) return false;
+    if (job.status === "done" && job.finalPath) {
+      return this.updateQualityByPath(job.finalPath, quality) > 0;
+    }
     this._applyQuality(job, quality);
     this._store(job);
     return true;
+  }
+
+  updateQualityByPath(finalPath: string, quality: QualityUpdate = {}) {
+    const resolved = path.resolve(finalPath);
+    const checkedAt = quality.checkedAt ?? Date.now();
+    return db.transaction(() => {
+      const result = updateQualityByPathStmt.run(
+        quality.tier || null,
+        quality.format || null,
+        quality.bitrateKbps ?? null,
+        quality.sampleRate ?? null,
+        quality.bitDepth ?? null,
+        checkedAt,
+        resolved,
+      );
+      if (quality.upgradeCheckedAt !== undefined) {
+        markQualityUpgradeCheckedByPathStmt.run(quality.upgradeCheckedAt, resolved);
+      }
+      return Number(result.changes || 0);
+    })();
+  }
+
+  syncQualityForPath(finalPath: string) {
+    return db.transaction(() => {
+      const knownQuality = this.getKnownQualityForPath(finalPath);
+      if (!knownQuality) return false;
+      this.updateQualityByPath(finalPath, knownQuality);
+      return true;
+    })();
   }
 
   getUnclassifiedDonePaths() {
@@ -1773,24 +1838,13 @@ export class DownloadTracker {
     );
   }
 
-  propagateQualityToUnclassified(finalPath: string, quality: QualityUpdate) {
-    const resolved = path.resolve(finalPath);
-    let updated = 0;
-    for (const sibling of this.getDoneByFinalPath(resolved)) {
-      if (sibling.qualityCheckedAt != null) continue;
-      this._applyQuality(sibling, quality);
-      this._store(sibling);
-      updated += 1;
-    }
-    return updated;
-  }
-
   getKnownQualityForPath(
     finalPath: string,
     excludeJobId?: string,
     readMedia?: () => { quality_json: string | null } | undefined,
   ): QualityUpdate | null {
     const resolvedPath = path.resolve(finalPath);
+    let latestSibling: DownloadJob | null = null;
     for (const sibling of this.getDoneByFinalPath(resolvedPath)) {
       if (
         sibling.id === excludeJobId ||
@@ -1799,13 +1853,21 @@ export class DownloadTracker {
       ) {
         continue;
       }
+      if (!latestSibling || sibling.qualityCheckedAt >= (latestSibling.qualityCheckedAt ?? 0)) {
+        latestSibling = sibling;
+      }
+    }
+    if (latestSibling) {
       return {
-        tier: sibling.qualityTier,
-        format: sibling.qualityFormat,
-        bitrateKbps: sibling.qualityBitrateKbps,
-        sampleRate: sibling.qualitySampleRate,
-        bitDepth: sibling.qualityBitDepth,
-        checkedAt: sibling.qualityCheckedAt,
+        tier: latestSibling.qualityTier,
+        format: latestSibling.qualityFormat,
+        bitrateKbps: latestSibling.qualityBitrateKbps,
+        sampleRate: latestSibling.qualitySampleRate,
+        bitDepth: latestSibling.qualityBitDepth,
+        checkedAt: latestSibling.qualityCheckedAt,
+        ...(latestSibling.qualityUpgradeCheckedAt != null && {
+          upgradeCheckedAt: latestSibling.qualityUpgradeCheckedAt,
+        }),
       };
     }
     const row = readMedia ? readMedia() : mediaForCompletedPathStmt.get(resolvedPath);
@@ -1830,6 +1892,14 @@ export class DownloadTracker {
   markQualityUpgradeChecked(id: string, checkedAt = Date.now()) {
     const job = this.getJob(id);
     if (!job) return false;
+    if (job.status === "done" && job.finalPath) {
+      return (
+        Number(
+          markQualityUpgradeCheckedByPathStmt.run(checkedAt, path.resolve(job.finalPath)).changes ||
+            0,
+        ) > 0
+      );
+    }
     job.qualityUpgradeCheckedAt = checkedAt;
     this._store(job);
     return true;
@@ -2152,28 +2222,36 @@ export class DownloadTracker {
       }
       return media;
     };
-    if (quality) {
-      this._applyQuality(job, quality);
-    } else if (!job.qualityCheckedAt || resolvedPath !== previousPath) {
-      const knownQuality = this.getKnownQualityForPath(resolvedPath, job.id, readMedia);
-      if (knownQuality) {
-        this._applyQuality(job, knownQuality);
-      } else if (resolvedPath !== previousPath) {
-        job.qualityTier = null;
-        job.qualityFormat = null;
-        job.qualityBitrateKbps = null;
-        job.qualitySampleRate = null;
-        job.qualityBitDepth = null;
-        job.qualityCheckedAt = null;
-      }
-    }
     const safeAlbum = String(albumName || "").trim();
     if (safeAlbum) {
       job.albumName = safeAlbum;
     } else if (!job.albumName) {
       job.albumName = null;
     }
-    this._update(job);
+    const appliedQuality = quality
+      ? { ...quality, checkedAt: quality.checkedAt ?? Date.now() }
+      : null;
+    db.transaction(() => {
+      if (appliedQuality) {
+        this._applyQuality(job, appliedQuality);
+      } else if (!job.qualityCheckedAt || resolvedPath !== previousPath) {
+        const knownQuality = this.getKnownQualityForPath(resolvedPath, job.id, readMedia);
+        if (knownQuality) {
+          this._applyQuality(job, knownQuality);
+        } else if (resolvedPath !== previousPath) {
+          job.qualityTier = null;
+          job.qualityFormat = null;
+          job.qualityBitrateKbps = null;
+          job.qualitySampleRate = null;
+          job.qualityBitDepth = null;
+          job.qualityCheckedAt = null;
+        }
+      }
+      this._update(job);
+      if (appliedQuality) {
+        this.updateQualityByPath(resolvedPath, appliedQuality);
+      }
+    })();
     if (needsMediaLink) {
       const linkedMedia = readMedia();
       if (linkedMedia) {
@@ -2262,15 +2340,23 @@ export class DownloadTracker {
           const prefix = resolvedRoot.endsWith(path.sep)
             ? resolvedRoot
             : `${resolvedRoot}${path.sep}`;
-          return selectCutoffCandidatesInRootStmt.all(tiersJson, resolvedRoot, prefix, prefix);
+          return selectCutoffCandidatesInRootStmt.all(
+            tiersJson,
+            tiersJson,
+            resolvedRoot,
+            prefix,
+            prefix,
+          );
         })()
-      : selectCutoffCandidatesStmt.all(tiersJson);
+      : selectCutoffCandidatesStmt.all(tiersJson, tiersJson);
     return [...this._toJobs(selectMissingCandidatesStmt.all()), ...this._toJobs(cutoffRows)];
   }
 
   getActiveUpgradeTargets() {
     return selectActiveUpgradeTargetsStmt.all().map((row) => ({
       upgradeForJobId: row.upgrade_for_job_id,
+      finalPath: row.final_path ? path.resolve(row.final_path) : null,
+      status: row.status,
       playlistId: row.owner_id,
       playlistType: row.owner_type || row.owner_id,
     }));

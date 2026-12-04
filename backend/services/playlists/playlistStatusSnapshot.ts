@@ -324,7 +324,10 @@ export function getPlaylistStatusSnapshot({ user = null }: { user?: RequestUser 
       Number(workerStatus?.stats?.pending || 0) > 0 &&
       downloadTracker
         .getActiveUpgradeTargets()
-        .some((target) => accessibleOwnerIds.has(String(target.playlistId))));
+        .some(
+          (target) =>
+            target.status === "pending" && accessibleOwnerIds.has(String(target.playlistId)),
+        ));
   if (operationQueue.processing) {
     phase = "preparing";
     if (queueLabel.startsWith("enable:") || queueLabel.startsWith("scheduled:")) {

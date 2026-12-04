@@ -68,9 +68,7 @@ export async function classifyQualityJob(
     };
   }
   const checkedAt = Date.now();
-  for (const linked of downloadTracker.getDoneByFinalPath(filePath)) {
-    downloadTracker.updateQuality(linked.id, { ...quality, checkedAt });
-  }
+  downloadTracker.updateQualityByPath(filePath, { ...quality, checkedAt });
   return quality;
 }
 
@@ -222,22 +220,7 @@ async function listUpgradeCandidatesByAlbum({
       add: async () => {
         let current = downloadTracker.getJob(job.id);
         if (!current?.qualityCheckedAt || unclassifiedPaths.has(filePath)) {
-          const knownQuality = current?.qualityTier
-            ? {
-                tier: current.qualityTier,
-                format: current.qualityFormat,
-                bitrateKbps: current.qualityBitrateKbps,
-                sampleRate: current.qualitySampleRate,
-                bitDepth: current.qualityBitDepth,
-                checkedAt: current.qualityCheckedAt,
-              }
-            : downloadTracker.getKnownQualityForPath(filePath, job.id);
-          if (knownQuality) {
-            downloadTracker.propagateQualityToUnclassified(filePath, knownQuality);
-            if (!current?.qualityTier) {
-              downloadTracker.updateQuality(job.id, knownQuality);
-            }
-          } else {
+          if (!downloadTracker.syncQualityForPath(filePath)) {
             await classifyQualityJob(job);
           }
           current = downloadTracker.getJob(job.id);
