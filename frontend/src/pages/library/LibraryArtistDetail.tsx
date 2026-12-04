@@ -71,6 +71,7 @@ export function LibraryArtistDetail({
   menuItems,
   loadTracks,
   renderAlbumCard,
+  scanProgress,
 }: {
   modals?: ReactNode;
   artist: LibraryArtist;
@@ -82,6 +83,7 @@ export function LibraryArtistDetail({
   menuItems: LibraryMenuItem[];
   loadTracks: () => Promise<LibraryCollection>;
   renderAlbumCard: RenderAlbumCard;
+  scanProgress?: ReactNode;
 }) {
   const [searchParams] = useSearchParams();
   const detailTint = useCollectionTint(artist.coverUrl);
@@ -137,6 +139,7 @@ export function LibraryArtistDetail({
             <div className="library-artist__body">
               <h1 className="library-artist__name">{name}</h1>
               {meta.length ? <p className="library-artist__meta">{meta.join(" · ")}</p> : null}
+              {scanProgress}
               <div className="library-artist__actions native-library-detail__actions">
                 <TooltipButton
                   className="btn btn-accent btn-round-lg library-artist__play"

@@ -7533,6 +7533,7 @@ textarea:disabled {
 .native-library-scan {
   display: grid;
   max-width: 20rem;
+  margin-top: 0.25rem;
   gap: 0.5rem;
   color: var(--aurral-text-muted);
   font-size: var(--aurral-font-xs);

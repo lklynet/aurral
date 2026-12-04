@@ -119,6 +119,7 @@ import {
   type LibraryScanStatus,
 } from "./library/libraryShared.tsx";
 import { LibraryScanProgress } from "./library/LibraryScanProgress.tsx";
+import { useLibraryRescan } from "./library/libraryRescans.ts";
 import { getApiErrorMessage, getApiErrorText } from "../utils/api/errors.ts";
 import { genreKey } from "../../../lib/genreKey.ts";
 
@@ -207,6 +208,7 @@ function LibraryPage() {
   const filterButtonRef = useRef<HTMLButtonElement>(null);
   const [refreshing, setRefreshing] = useState(false);
   const [scanStatus, setScanStatus] = useState<LibraryScanStatus | null>(null);
+  const rescan = useLibraryRescan();
   const refreshAttemptRef = useRef(0);
   const [mbidArtist, setMbidArtist] = useState<LibraryArtist | null | undefined>(null);
   const [homeAlbumsGridRef, homeAlbumColumns] = useResponsiveReleaseLimit({
@@ -1363,6 +1365,12 @@ function LibraryPage() {
     </div>
   );
 
+  const scanProgress = refreshing ? (
+    <LibraryScanProgress status={scanStatus} />
+  ) : rescan ? (
+    <LibraryScanProgress status={rescan.status} subject={rescan.label} />
+  ) : null;
+
   const renderLibraryArtistDetail = (modals: ReactNode) =>
     libraryArtist ? (
       <Suspense
@@ -1384,6 +1392,7 @@ function LibraryPage() {
           actions={actions}
           loadTracks={() => loadArtistTracks(libraryArtist)}
           renderAlbumCard={renderAlbumCard}
+          scanProgress={scanProgress}
           menu={artistMenuProps(libraryArtist)}
           menuItems={[
             discoverArtistMenuItem(libraryArtist),
@@ -1681,7 +1690,7 @@ function LibraryPage() {
             )}
           </div>
         </div>
-        {refreshing && <LibraryScanProgress status={scanStatus} />}
+        {scanProgress}
         {showToolbar && (
           <>
             <div className="native-library-toolbar">
