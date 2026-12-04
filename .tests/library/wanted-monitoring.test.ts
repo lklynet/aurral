@@ -324,20 +324,25 @@ test("/api/playlists/wanted returns only missing and cutoff-unmet jobs with acti
       {
         id: string;
         monitored: boolean;
-        upgradeQueued: boolean;
         albumTrackTitles?: unknown;
       }[]
     >("/api/playlists/wanted");
 
     assert.deepEqual(
       wanted.map((job) => job.id),
-      [unclassifiedCutoffJob, cutoffJob, upgradedCutoffJob, missingJob],
+      [unclassifiedCutoffJob, cutoffJob, missingJob],
     );
     const byId = new Map(wanted.map((job) => [job.id, job]));
-    assert.equal(byId.get(upgradedCutoffJob)?.upgradeQueued, true);
-    assert.equal(byId.get(cutoffJob)?.upgradeQueued, false);
-    assert.equal(byId.get(missingJob)?.upgradeQueued, false);
+    assert.equal(byId.has(upgradedCutoffJob), false);
+    assert.equal(byId.has(cutoffJob), true);
     assert.equal("albumTrackTitles" in byId.get(missingJob)!, false);
+
+    downloadTracker.setFailed(activeUpgrade, "No upgrade found");
+    const wantedAfterFailure = await request<{ id: string }[]>("/api/playlists/wanted");
+    assert.deepEqual(
+      wantedAfterFailure.map((job) => job.id),
+      [unclassifiedCutoffJob, cutoffJob, upgradedCutoffJob, missingJob],
+    );
   } finally {
     saveReadOnlyFolderPaths([]);
   }

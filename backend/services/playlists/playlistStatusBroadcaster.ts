@@ -2,6 +2,7 @@ import { createHash } from "node:crypto";
 import { websocketService, type WebSocketChannelPayload } from "../websocketService.ts";
 import { logger } from "../logger.ts";
 import { asAppError } from "../../../lib/errors.ts";
+import { downloadTracker } from "../downloadJobs/downloadTracker.ts";
 import {
   clearPlaylistStatusCache,
   getPlaylistStatusSnapshot,
@@ -31,6 +32,10 @@ export function startPlaylistStatusBroadcasts({ websocket = websocketService, lo
       }
       const version = getPlaylistStatusVersion();
       if (!force && version === lastVersion) return;
+      const sharedQueueStats = downloadTracker.getStatsByPlaylistType([
+        "library",
+        "quality-upgrade",
+      ]);
       const payloadByAudience = new Map<
         string,
         { hash: string; message: Extract<WebSocketChannelPayload, { type: "playlist_status" }> }
@@ -45,8 +50,15 @@ export function startPlaylistStatusBroadcasts({ websocket = websocketService, lo
         let cached = payloadByAudience.get(cacheKey);
         if (!cached) {
           const status = getPlaylistStatusSnapshot({ user: client?.user || null });
+          const latestUpgradeCheckedAt = downloadTracker.getLatestUpgradeCheckedAt([
+            "library",
+            ...status.flows.map((flow) => flow.id),
+            ...status.staticPlaylists.map((playlist) => playlist.id),
+          ]);
           cached = {
-            hash: createHash("sha256").update(JSON.stringify(status)).digest("hex"),
+            hash: createHash("sha256")
+              .update(JSON.stringify([status, sharedQueueStats, latestUpgradeCheckedAt]))
+              .digest("hex"),
             message: { type: "playlist_status", status },
           };
           payloadByAudience.set(cacheKey, cached);

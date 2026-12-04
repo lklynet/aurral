@@ -273,3 +273,25 @@ test("saved cover changes reach connected clients through playlist status", (t) 
     ?.status.flows.find((entry) => entry.id === flow.id)?.artworkRevision;
   assert.ok(firstRevision && nextRevision && nextRevision > firstRevision);
 });
+
+test("quality-upgrade queued and failed between ticks still broadcasts while another download stays active", async (t) => {
+  const { finalizeQualityUpgradeFailure } =
+    await import("../../backend/services/qualityUpgradeOutcome.ts");
+  const activeId = downloadTracker.addJob({ artistName: "A", trackName: "Active" }, "library");
+  const sourceId = downloadTracker.addJob({ artistName: "B", trackName: "Source" }, "library");
+  assert.ok(activeId && sourceId);
+  downloadTracker.setDownloading(activeId);
+  downloadTracker.setDone(sourceId, "/tmp/source.mp3");
+
+  const socket = new SocketTransport();
+  const client = socket.connect("first", { id: 1, role: "admin" });
+  start(t, socket);
+  const beforeCount = client.messages.length;
+
+  const upgradeId = downloadTracker.addUpgradeJob(downloadTracker.getJob(sourceId)!);
+  assert.ok(upgradeId != null);
+  await finalizeQualityUpgradeFailure(downloadTracker.getJob(upgradeId)!, "No upgrade found");
+
+  vi.advanceTimersByTime(4000);
+  assert.equal(client.messages.length, beforeCount + 1);
+});

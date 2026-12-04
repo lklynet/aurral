@@ -243,9 +243,15 @@ function listWantedJobs(user: RequestUser | undefined) {
     downloadTracker.getWantedCandidates(getPreferredQualityTiers(profile), { downloadRoot }),
   );
   if (candidates.length === 0) return [];
+  const activeUpgradeIds = new Set(
+    filterJobsForUser(user, downloadTracker.getActiveUpgradeTargets()).map((target) =>
+      String(target.upgradeForJobId),
+    ),
+  );
   const readOnlyRoots = readOnlyFolderPaths();
   const potentialWanted: { job: DownloadJob; publicJob: ReturnType<typeof toPublicJob> }[] = [];
   for (const job of candidates) {
+    if (job.status === "done" && activeUpgradeIds.has(String(job.id))) continue;
     const publicJob = toPublicJob(job, profile, readOnlyRoots, downloadRoot);
     const isWanted =
       job.status === "failed"
@@ -265,11 +271,6 @@ function listWantedJobs(user: RequestUser | undefined) {
       Number(right.job.createdAt || 0) - Number(left.job.createdAt || 0) ||
       String(left.job.trackName || "").localeCompare(String(right.job.trackName || "")),
   );
-  const activeUpgradeIds = new Set(
-    filterJobsForUser(user, downloadTracker.getActiveUpgradeTargets()).map((target) =>
-      String(target.upgradeForJobId),
-    ),
-  );
   const trackArtwork = trackArtworkFor(wantedJobs.map(({ job }) => job));
   return wantedJobs.map(({ job, publicJob }) => {
     const {
@@ -281,7 +282,7 @@ function listWantedJobs(user: RequestUser | undefined) {
     return {
       ...wantedJob,
       monitored: true,
-      upgradeQueued: activeUpgradeIds.has(String(job.id)),
+      upgradeQueued: false,
       ...trackArtwork(job, job.playlistType || job.playlistId),
     };
   });
