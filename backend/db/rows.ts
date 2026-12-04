@@ -298,6 +298,7 @@ export interface JobsRow {
   state: string;
   run_at: number;
   attempts: number;
+  claim_generation: number;
   max_attempts: number;
   worker_id: string | null;
   lease_until: number | null;

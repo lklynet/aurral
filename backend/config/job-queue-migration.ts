@@ -14,6 +14,7 @@ export const JOB_TABLES_SQL = `
     state TEXT NOT NULL CHECK (state IN ('pending', 'running', 'done', 'failed', 'cancelled')),
     run_at INTEGER NOT NULL,
     attempts INTEGER NOT NULL DEFAULT 0,
+    claim_generation INTEGER NOT NULL DEFAULT 0,
     max_attempts INTEGER NOT NULL,
     worker_id TEXT,
     lease_until INTEGER,

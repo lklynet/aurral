@@ -41,7 +41,12 @@ export function createDefaultQualityProfile(slskd: SlskdSettings = {}) {
 }
 
 export function normalizeIntervalDays(value: unknown, fallback: number): number {
-  const parsed = Number(value);
+  const parsed =
+    typeof value === "number"
+      ? value
+      : typeof value === "string" && value.trim() !== ""
+        ? Number(value)
+        : Number.NaN;
   return Number.isFinite(parsed) ? Math.min(365, Math.max(1, Math.round(parsed))) : fallback;
 }
 
@@ -115,12 +120,12 @@ function classifyLossyTier(family: "mp3" | "m4a", bitrateKbps: number | null) {
 
 export function classifyAudioQuality(parsed: ParsedAudio, filePath: string) {
   const family = readAudioFamily(parsed, filePath);
-  const sampleRate = Number(parsed?.format?.sampleRate);
-  const bitDepth = Number(parsed?.format?.bitsPerSample);
-  const bitrate = Number(parsed?.format?.bitrate);
-  const bitrateKbps = Number.isFinite(bitrate) && bitrate > 0 ? Math.round(bitrate / 1000) : null;
+  const sampleRate = positiveNumber(parsed?.format?.sampleRate);
+  const bitDepth = positiveNumber(parsed?.format?.bitsPerSample);
+  const bitrate = positiveNumber(parsed?.format?.bitrate);
+  const bitrateKbps = bitrate !== null ? Math.round(bitrate / 1000) : null;
   let tier = null;
-  if (family === "flac" && Number.isFinite(sampleRate) && Number.isFinite(bitDepth)) {
+  if (family === "flac" && sampleRate !== null && bitDepth !== null) {
     tier = bitDepth > 16 || sampleRate > 48000 ? "flac-hires" : "flac-standard";
   } else if (family === "mp3" || family === "m4a") {
     tier = classifyLossyTier(family, bitrateKbps);
@@ -129,8 +134,8 @@ export function classifyAudioQuality(parsed: ParsedAudio, filePath: string) {
     tier,
     format: family,
     bitrateKbps,
-    sampleRate: Number.isFinite(sampleRate) ? Math.round(sampleRate) : null,
-    bitDepth: Number.isFinite(bitDepth) ? Math.round(bitDepth) : null,
+    sampleRate: sampleRate !== null ? Math.round(sampleRate) : null,
+    bitDepth: bitDepth !== null ? Math.round(bitDepth) : null,
   };
 }
 
@@ -167,7 +172,9 @@ export function isQualityUpgrade(
   const candidateTier = String(candidate?.tier || "");
   if (!candidateTier || !enabled.has(candidateTier)) return false;
   const rank = normalized.order.indexOf(candidateTier);
-  if (!currentTier) return rank <= normalized.order.indexOf(normalized.cutoff);
+  if (!currentTier || !TIER_BY_ID.has(currentTier)) {
+    return rank <= normalized.order.indexOf(normalized.cutoff);
+  }
   if (!enabled.has(currentTier)) return true;
   return rank < normalized.order.indexOf(currentTier);
 }
@@ -224,6 +231,15 @@ function advertisedFlacTier(text: string, advertised: AdvertisedAudio | null) {
     : "flac-standard";
 }
 
+function advertisedLossyBitrate(text: string, bitrate: unknown): number | null {
+  const textBitrate =
+    /\b(\d{2,3})\s*k(?:bps|bits?(?:\/s)?|b(?:\/s)?)?\b|\b(?:mp3|aac|m4a)[\s._-]*(\d{2,3})\b/.exec(
+      text,
+    );
+  const tagged = positiveNumber(textBitrate?.[1] ?? textBitrate?.[2]);
+  return tagged ?? positiveNumber(bitrate);
+}
+
 export function classifyAdvertisedQuality(
   fileName: unknown,
   bitrate: unknown = null,
@@ -233,14 +249,8 @@ export function classifyAdvertisedQuality(
   if (/\.flac\b|\bflac\b/.test(text)) return advertisedFlacTier(text, advertised);
   const family = advertisedLossyFamily(text);
   if (!family) return null;
-  const textBitrate =
-    /\b(128|192|256|320)\s*k(?:bps|bits?(?:\/s)?|b(?:\/s)?)?\b|\b(?:mp3|aac|m4a)[\s._-]*(128|192|256|320)\b/.exec(
-      text,
-    );
-  const measured = Number(bitrate);
-  const value = Number(
-    textBitrate?.[1] || textBitrate?.[2] || (Number.isFinite(measured) ? measured : 0),
-  );
+  const value = advertisedLossyBitrate(text, bitrate);
+  if (value === null) return null;
   if (value >= 320) return `${family}-320`;
   if (value >= 256) return `${family}-256`;
   if (value >= 192) return `${family}-192`;
@@ -271,7 +281,9 @@ export function isAdvertisedQualityEligible(
   if (!tier) {
     const name = String(fileName || "").trim();
     if (NEVER_TIERED_ADVERTISED_EXTENSION.test(name)) return false;
-    const family = advertisedLossyFamily(name.toLowerCase());
+    const text = splitGluedSourceCodec(name.toLowerCase());
+    const family = advertisedLossyFamily(text);
+    if (family && advertisedLossyBitrate(text, bitrate) !== null) return false;
     // A codec the title names but no bitrate it gives is still out when the
     // profile enables none of that codec's tiers.
     return (

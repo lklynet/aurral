@@ -104,6 +104,17 @@ export function truncatePathBytes(value: string, maxBytes: number) {
   return head ? `${head}${suffix}` : suffix.slice(1);
 }
 
+const UNSAFE_PATH_CHARS = new Set(["<", ">", ":", '"', "/", "\\", "|", "?", "*"]);
+
+function replaceUnsafePathChars(value: string) {
+  let out = "";
+  for (const char of value) {
+    const code = char.charCodeAt(0);
+    out += code <= 0x1f || code === 0x7f || UNSAFE_PATH_CHARS.has(char) ? "_" : char;
+  }
+  return out;
+}
+
 // A leading dot hides a file or folder from most scanners, and SMB and NTFS
 // reject a name ending in a dot, so names never start or end with one.
 export function sanitizePathPart(
@@ -111,9 +122,7 @@ export function sanitizePathPart(
   fallback = "Unknown",
   maxBytes = MAX_SANITIZED_PART_BYTES,
 ) {
-  const text = String(value || "")
-    .replace(/[<>:"/\\|?*]/g, "_")
-    .replace(/^[\s.]+|[\s.]+$/g, "");
+  const text = replaceUnsafePathChars(String(value || "")).replace(/^[\s.]+|[\s.]+$/g, "");
   const bounded = truncatePathBytes(text, maxBytes);
   return bounded || truncatePathBytes(fallback, maxBytes);
 }
@@ -136,8 +145,18 @@ export function buildTrackFileName(job: DownloadTrackFields, ext: string) {
 }
 
 export function normalizePositiveInteger(value: unknown) {
-  if (value == null || !Number.isFinite(Number(value))) return null;
-  const normalized = Math.floor(Number(value));
+  let numeric: number;
+  if (typeof value === "number") {
+    numeric = value;
+  } else if (typeof value === "string") {
+    const trimmed = value.trim();
+    if (!trimmed) return null;
+    numeric = Number(trimmed);
+  } else {
+    return null;
+  }
+  if (!Number.isFinite(numeric)) return null;
+  const normalized = Math.floor(numeric);
   return normalized > 0 ? normalized : null;
 }
 

@@ -21,3 +21,6 @@ allowBuilds:
   better-sqlite3: false
   esbuild: false
   workerd: false
+
+minimumReleaseAgeExclude:
+  - "@tanstack/oracles@0.0.1"
