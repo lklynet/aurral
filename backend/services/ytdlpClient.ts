@@ -311,24 +311,34 @@ async function searchFor(
     ],
     { config, timeoutMs },
   );
-  return readJsonLines(stdout).flatMap((entry) => {
-    const id = String(entry.id || entry.url || "").trim();
-    if (!id) return [];
-    return [
-      {
-        id,
-        title: String(entry.title || "").trim(),
-        url:
-          String(entry.webpage_url || entry.url || "").trim() ||
-          `https://www.youtube.com/watch?v=${id}`,
-        channel: String(entry.channel || entry.uploader || "").trim(),
-        durationSec: readDurationSec(entry.duration),
-        liveStatus: String(entry.live_status || "")
-          .trim()
-          .toLowerCase(),
-      },
-    ];
-  });
+  return readJsonLines(stdout).flatMap(readVideo);
+}
+
+function readVideo(entry: YtdlpJsonEntry) {
+  const id = String(entry.id || entry.url || "").trim();
+  if (!id) return [];
+  return [
+    {
+      id,
+      title: String(entry.title || "").trim(),
+      url:
+        String(entry.webpage_url || entry.url || "").trim() ||
+        `https://www.youtube.com/watch?v=${id}`,
+      channel: String(entry.channel || entry.uploader || "").trim(),
+      durationSec: readDurationSec(entry.duration),
+      liveStatus: String(entry.live_status || "")
+        .trim()
+        .toLowerCase(),
+    },
+  ];
+}
+
+async function lookupFor(config: YtdlpSettings | null, videoUrl: string) {
+  const { stdout } = await runYtdlp(
+    ["--dump-json", "--no-download", "--no-playlist", "--no-warnings", "--", videoUrl],
+    { config, timeoutMs: 60000 },
+  );
+  return readJsonLines(stdout).flatMap(readVideo);
 }
 
 async function findDownloadedAudio(dir: string) {
@@ -426,6 +436,10 @@ export class YtdlpClient {
 
   search(query: string, options?: Parameters<typeof searchFor>[2]) {
     return searchFor(this._config, query, options);
+  }
+
+  lookup(videoUrl: string) {
+    return lookupFor(this._config, videoUrl);
   }
 
   stagingRoot() {

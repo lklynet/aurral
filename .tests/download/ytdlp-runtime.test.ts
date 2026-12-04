@@ -159,6 +159,66 @@ test(
 );
 
 test(
+  "a pasted YouTube link is looked up as one video and other links never reach yt-dlp",
+  {
+    skip: process.platform === "win32",
+  },
+  async () => {
+    const tempDir = await mkdtemp(path.join(os.tmpdir(), "aurral-ytdlp-link-"));
+    const binaryPath = path.join(tempDir, "yt-dlp");
+    const callsPath = path.join(tempDir, "calls");
+    const previousPath = process.env.PATH;
+    await writeFile(
+      binaryPath,
+      [
+        `#!${process.execPath}`,
+        "const fs = require('node:fs');",
+        "const args = process.argv.slice(2);",
+        `fs.appendFileSync(${JSON.stringify(callsPath)}, JSON.stringify(args) + "\\n");`,
+        "const url = args.at(-1);",
+        "console.log(JSON.stringify({ id: 'abc123DEF45', title: 'Song (Extended Mix)', channel: 'Artist', duration: 412, webpage_url: url }));",
+      ].join("\n"),
+    );
+    await chmod(binaryPath, 0o755);
+    process.env.PATH = `${tempDir}${path.delimiter}${previousPath || ""}`;
+    try {
+      const link = "https://www.youtube.com/watch?v=abc123DEF45&list=PL123";
+      assert.deepEqual(await new YtdlpClient({ enabled: true }).lookup(link), [
+        {
+          id: "abc123DEF45",
+          title: "Song (Extended Mix)",
+          url: link,
+          channel: "Artist",
+          durationSec: 412,
+          liveStatus: "",
+        },
+      ]);
+      const [args] = (await readFile(callsPath, "utf8"))
+        .trim()
+        .split("\n")
+        .map((line): unknown => JSON.parse(line))
+        .filter((line): line is string[] => Array.isArray(line));
+      assert.ok(args?.includes("--no-playlist"));
+      assert.deepEqual(args?.slice(-2), ["--", link]);
+
+      const { lookupYoutubeLink } = await import("../../backend/services/ytdlpSource.ts");
+      for (const other of [
+        "https://vimeo.com/123",
+        "http://www.youtube.com/watch?v=abc123DEF45",
+        "https://youtube.com.example.com/watch?v=abc123DEF45",
+        "--exec=touch /tmp/x",
+      ]) {
+        await assert.rejects(lookupYoutubeLink(other), /Paste a YouTube link/);
+      }
+      assert.equal((await readFile(callsPath, "utf8")).trim().split("\n").length, 1);
+    } finally {
+      process.env.PATH = previousPath;
+      await rm(tempDir, { recursive: true, force: true });
+    }
+  },
+);
+
+test(
   "a yt-dlp download refused with HTTP 403 runs once more with fresh media URLs",
   {
     skip: process.platform === "win32",

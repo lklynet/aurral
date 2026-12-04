@@ -83,6 +83,7 @@ export default function ManualMissingSearchModal({
   });
   const files = filesQuery.data?.files ?? [];
   const [selectedSourceId, setSelectedSourceId] = useState("");
+  const [link, setLink] = useState("");
   const [searching, setSearching] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [search, setSearch] = useState<InferResponseType<typeof manualSearch.$post, 200> | null>(
@@ -111,6 +112,8 @@ export default function ManualMissingSearchModal({
   const sourceId = sources.some((source) => source.id === selectedSourceId)
     ? selectedSourceId
     : sources[0]?.id || "";
+  const takesLink = sourceId === "ytdlp";
+  const searchLink = takesLink ? link.trim() : "";
   const error =
     actionError ||
     (sourcesQuery.error
@@ -126,6 +129,7 @@ export default function ManualMissingSearchModal({
     setSelectedId("");
     setActionError("");
     setSelectedSourceId("");
+    setLink("");
     setSource("clients");
     const initial = defaultQuery({ id: jobId, artistName: jobArtist, trackName: jobTrack });
     setDraft(initial);
@@ -152,12 +156,19 @@ export default function ManualMissingSearchModal({
         manualSearch.$post(
           {
             param: { jobId: encodeURIComponent(jobId) },
-            json: { sourceId, mode, ...(playlistId && { playlistId }) },
+            json: {
+              sourceId,
+              mode,
+              ...(playlistId && { playlistId }),
+              ...(searchLink && { link: searchLink }),
+            },
           },
           { fetch: searchFetch },
         ),
       );
-      if (searchRequestRef.current === requestId) setSearch(result);
+      if (searchRequestRef.current !== requestId) return;
+      setSearch(result);
+      if (searchLink && result.results.length === 1) setSelectedId(result.results[0]!.id);
     } catch (requestError) {
       if (searchRequestRef.current === requestId) {
         setActionError(
@@ -332,6 +343,26 @@ export default function ManualMissingSearchModal({
                 Search
               </button>
             </div>
+            {takesLink ? (
+              <>
+                <label className="artist-field-label" htmlFor="manual-search-link">
+                  YouTube link (optional)
+                </label>
+                <input
+                  id="manual-search-link"
+                  type="url"
+                  inputMode="url"
+                  className="input input--tall"
+                  value={link}
+                  onChange={(event) => setLink(event.target.value)}
+                  onKeyDown={(event) => {
+                    if (event.key === "Enter") void runSearch();
+                  }}
+                  placeholder="https://youtu.be/…"
+                  disabled={busy}
+                />
+              </>
+            ) : null}
           </div>
 
           {loadingSources ? (
