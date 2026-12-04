@@ -30,6 +30,8 @@ import { getShareDownload } from "../shareLinks/downloadStore.ts";
 import { getFriendLibraryDownload } from "../friendLibraries/friendLibraryStore.ts";
 import { recordAlbumGrabQueued, recordAlbumTrackState } from "../albumGrabActivity.ts";
 import { mapRequest, type ReleaseManifest } from "../releaseManifest.ts";
+import { classifyAudioQuality } from "../qualityProfileModel.ts";
+import { lenient } from "../../db/helpers/storedSchemas.ts";
 import {
   cancelDownloadJob,
   beginDownloadAttempt,
@@ -81,11 +83,18 @@ export type DownloadCause = {
   kind: JobCause["kind"] | "upgrade" | "flow";
   playlistId: string | null;
 };
+const storedMediaQualitySchema = v.object({
+  format: lenient(v.optional(v.string())),
+  bitrate: lenient(v.optional(v.number())),
+  sampleRate: lenient(v.optional(v.number())),
+  bitsPerSample: lenient(v.optional(v.number())),
+});
+
 const mediaForCompletedPathStmt = db.prepare<
   [string],
-  { track_id: number; album_id: number | null }
+  { track_id: number; album_id: number | null; quality_json: string | null }
 >(`
-  SELECT track_id, album_id FROM library_media_files
+  SELECT track_id, album_id, quality_json FROM library_media_files
   WHERE path = ? AND available = 1
   ORDER BY (source != 'flow') DESC, (source = 'aurral') DESC, id
   LIMIT 1
@@ -176,6 +185,10 @@ const selectDoneByFinalPathStmt = db.prepare<[string], DownloadJobsRow>(
   `SELECT * FROM ${JOBS_TABLE}
    WHERE status = 'done' AND final_path = ?
    ORDER BY created_at ASC, rowid ASC`,
+);
+const selectUnclassifiedDonePathsStmt = db.prepare<[], { final_path: string }>(
+  `SELECT DISTINCT final_path FROM ${JOBS_TABLE}
+   WHERE status = 'done' AND upgrade_for_job_id IS NULL AND quality_checked_at IS NULL AND final_path IS NOT NULL`,
 );
 const selectDoneByFinalPathsStmt = db.prepare<[string], DownloadJobsRow>(
   `SELECT * FROM ${JOBS_TABLE} INDEXED BY idx_download_jobs_final_path
@@ -1754,6 +1767,66 @@ export class DownloadTracker {
     return true;
   }
 
+  getUnclassifiedDonePaths() {
+    return new Set(
+      selectUnclassifiedDonePathsStmt.all().map((row) => path.resolve(row.final_path)),
+    );
+  }
+
+  propagateQualityToUnclassified(finalPath: string, quality: QualityUpdate) {
+    const resolved = path.resolve(finalPath);
+    let updated = 0;
+    for (const sibling of this.getDoneByFinalPath(resolved)) {
+      if (sibling.qualityCheckedAt != null) continue;
+      this._applyQuality(sibling, quality);
+      this._store(sibling);
+      updated += 1;
+    }
+    return updated;
+  }
+
+  getKnownQualityForPath(
+    finalPath: string,
+    excludeJobId?: string,
+    readMedia?: () => { quality_json: string | null } | undefined,
+  ): QualityUpdate | null {
+    const resolvedPath = path.resolve(finalPath);
+    for (const sibling of this.getDoneByFinalPath(resolvedPath)) {
+      if (
+        sibling.id === excludeJobId ||
+        sibling.qualityCheckedAt == null ||
+        sibling.qualityTier == null
+      ) {
+        continue;
+      }
+      return {
+        tier: sibling.qualityTier,
+        format: sibling.qualityFormat,
+        bitrateKbps: sibling.qualityBitrateKbps,
+        sampleRate: sibling.qualitySampleRate,
+        bitDepth: sibling.qualityBitDepth,
+        checkedAt: sibling.qualityCheckedAt,
+      };
+    }
+    const row = readMedia ? readMedia() : mediaForCompletedPathStmt.get(resolvedPath);
+    if (!row?.quality_json) return null;
+    const stored = dbHelpers.readJSON(storedMediaQualitySchema, row.quality_json, resolvedPath);
+    if (!stored) return null;
+    const classified = classifyAudioQuality(
+      {
+        format: {
+          codec: stored.format,
+          bitrate: stored.bitrate,
+          sampleRate: stored.sampleRate,
+          bitsPerSample: stored.bitsPerSample,
+        },
+      },
+      resolvedPath,
+    );
+    if (!classified.tier) return null;
+    return { ...classified, checkedAt: Date.now() };
+  }
+
   markQualityUpgradeChecked(id: string, checkedAt = Date.now()) {
     const job = this.getJob(id);
     if (!job) return false;
@@ -2062,10 +2135,38 @@ export class DownloadTracker {
     job.error = null;
     job.completedAt = Date.now();
     this._setAlbumGrabFailures(job, 0);
-    job.finalPath = path.resolve(finalPath);
+    const previousPath = job.finalPath;
+    const resolvedPath = path.resolve(finalPath);
+    job.finalPath = resolvedPath;
     job.externalPath = externalPath ?? null;
     if (reusedLibraryFile !== undefined) job.reusedLibraryFile = reusedLibraryFile === true;
-    if (quality) this._applyQuality(job, quality);
+    const needsMediaLink = previousStatus === "downloading" || previousStatus === "blocked";
+    let mediaLoaded = false;
+    let media:
+      | { track_id: number; album_id: number | null; quality_json: string | null }
+      | undefined;
+    const readMedia = () => {
+      if (!mediaLoaded) {
+        mediaLoaded = true;
+        media = mediaForCompletedPathStmt.get(resolvedPath);
+      }
+      return media;
+    };
+    if (quality) {
+      this._applyQuality(job, quality);
+    } else if (!job.qualityCheckedAt || resolvedPath !== previousPath) {
+      const knownQuality = this.getKnownQualityForPath(resolvedPath, job.id, readMedia);
+      if (knownQuality) {
+        this._applyQuality(job, knownQuality);
+      } else if (resolvedPath !== previousPath) {
+        job.qualityTier = null;
+        job.qualityFormat = null;
+        job.qualityBitrateKbps = null;
+        job.qualitySampleRate = null;
+        job.qualityBitDepth = null;
+        job.qualityCheckedAt = null;
+      }
+    }
     const safeAlbum = String(albumName || "").trim();
     if (safeAlbum) {
       job.albumName = safeAlbum;
@@ -2073,10 +2174,14 @@ export class DownloadTracker {
       job.albumName = null;
     }
     this._update(job);
-    if (previousStatus === "downloading" || previousStatus === "blocked") {
-      const media = mediaForCompletedPathStmt.get(job.finalPath);
-      if (media) {
-        flowPlaylistConfig.linkLibraryTrackForJob(job.id, media.track_id, media.album_id);
+    if (needsMediaLink) {
+      const linkedMedia = readMedia();
+      if (linkedMedia) {
+        flowPlaylistConfig.linkLibraryTrackForJob(
+          job.id,
+          linkedMedia.track_id,
+          linkedMedia.album_id,
+        );
       }
     }
     return true;
