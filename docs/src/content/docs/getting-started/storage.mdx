@@ -146,7 +146,7 @@ services:
       - ./config:/config
 ```
 
-Then add `/music` in **Settings > Library > Read-only folders**. To pick it with **Browse folders**, set `FILE_BROWSE_ROOTS=/data,/music`. You can also type the path.
+Then add `/music` in **Settings > Library > Read-only folders**.
 
 Aurral plays the folder's music itself and serves it to Subsonic clients. A media server plays a read-only track from a playlist file only when it also has the folder in a library, mounted at the same path as in Aurral.
 
@@ -225,7 +225,7 @@ A native Windows service can report a path such as `N:\ServerFolders\Music`. Mou
 
 ### Media servers see a different path
 
-Navidrome, Plex, and Jellyfin have no path mappings. Playlist files list each track by its full path in Aurral, so mount the Library folder and any read-only folders at the same container paths as in Aurral. A server that sees them at other paths imports each playlist without its tracks.
+Navidrome, Plex, and Jellyfin have no path mappings. Playlist files use paths relative to `_playlists` for tracks inside the Library folder, so Navidrome and Jellyfin can mount the Library folder at any path. Tracks from read-only folders use their full path in Aurral, and Plex always needs full paths, so mount read-only folders (and the Library folder for Plex) at the same container paths as in Aurral.
 
 ## Windows and mixed Docker setups
 

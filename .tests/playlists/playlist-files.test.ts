@@ -89,16 +89,35 @@ function pendingSyncs() {
   );
 }
 
-test("writes a playlist file with full paths and rewrites it once later", async () => {
+test("writes relative paths for Library tracks, keeps external paths absolute, and rewrites once later", async () => {
   const playlist = flowPlaylistConfig.createStaticPlaylist({ name: "Road: Trip" });
   await addDownloadedTrack(playlist.id, "Song A");
+
+  const externalDir = path.join(state.baseDir, "readonly-music");
+  const externalFile = path.join(externalDir, "Band", "External.flac");
+  await fs.mkdir(path.dirname(externalFile), { recursive: true });
+  await fs.writeFile(externalFile, "External");
+  const externalTrack = {
+    artistName: "Band",
+    trackName: "External",
+    albumName: "Album",
+    durationMs: 120_000,
+  };
+  const externalJobId = downloadTracker.addJob(externalTrack, "library");
+  assert.ok(externalJobId != null);
+  downloadTracker.setDone(externalJobId, externalFile, "Album");
+  assert.ok(
+    flowPlaylistConfig.appendStaticPlaylistTracks(playlist.id, [
+      { ...externalTrack, canonicalJobId: externalJobId },
+    ]),
+  );
 
   await playlistManager.syncPlaylists({ entityIds: [playlist.id] });
 
   assert.deepEqual(await playlistFiles(), ["Road_ Trip.m3u"]);
   assert.equal(
     await fs.readFile(path.join(libraryRoot, "Road_ Trip.m3u"), "utf8"),
-    `#EXTM3U\n#EXTINF:61,Artist - Song A\n${path.join(downloadRoot, "Artist", "Album", "Song A.flac")}\n`,
+    `#EXTM3U\n#EXTINF:61,Artist - Song A\n../Artist/Album/Song A.flac\n#EXTINF:120,Band - External\n${externalFile}\n`,
   );
   const [rewrite] = pendingSyncs();
   assert.ok(rewrite);
@@ -199,6 +218,7 @@ const defaultSections = () => [
 
 function fakePlex({ uploadStatus = 200, sections = defaultSections() } = {}) {
   const requests: string[] = [];
+  const uploadedContents = new Map<string, string>();
   const playlists = new Map<string, string>();
   const fail = { deletes: false, unscanned: new Set<string>() };
   globalThis.fetch = async (input, init) => {
@@ -213,6 +233,7 @@ function fakePlex({ uploadStatus = 200, sections = defaultSections() } = {}) {
       const title = path.basename(file, ".m3u");
       const status = fail.unscanned.has(title) ? 500 : uploadStatus;
       requests.push(`upload ${url.searchParams.get("sectionID")} ${path.basename(file)}`);
+      if (file) uploadedContents.set(title, await fs.readFile(file, "utf8"));
       if (status === 200) playlists.set(title, String(playlists.size + 1));
       return new Response(null, { status });
     }
@@ -232,7 +253,7 @@ function fakePlex({ uploadStatus = 200, sections = defaultSections() } = {}) {
     }
     return new Response(null, { status: 404 });
   };
-  return { requests, playlists, fail };
+  return { requests, uploadedContents, playlists, fail };
 }
 
 test("Plex gets each changed playlist file and loses renamed or emptied ones", async () => {
@@ -249,6 +270,11 @@ test("Plex gets each changed playlist file and loses renamed or emptied ones", a
 
   assert.deepEqual(fake.requests, ["upload 3 Old.m3u", "delete Old", "upload 3 New.m3u"]);
   assert.deepEqual([...fake.playlists.keys()], ["New"]);
+  assert.equal(
+    fake.uploadedContents.get("New"),
+    `#EXTM3U\n#EXTINF:61,Artist - Song A\n${path.join(downloadRoot, "Artist", "Album", "Song A.flac")}\n`,
+  );
+  await assert.rejects(fs.access(path.join(libraryRoot, ".plex")));
   assert.equal(plex.plexPlaylistStatus().error, null);
 });
 

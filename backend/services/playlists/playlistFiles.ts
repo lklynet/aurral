@@ -2,6 +2,7 @@ import * as v from "valibot";
 import fs from "node:fs/promises";
 import path from "node:path";
 import { parseFriendMediaPath } from "../friendLibraries/friendLibraryStore.ts";
+import { isPathWithin } from "../libraryFolders.ts";
 import { dbOps, userOps } from "../../db/helpers/index.ts";
 
 export const PLAYLIST_FILE_EXTENSION = ".m3u";
@@ -48,13 +49,20 @@ export function playlistDisplayNames(entities: readonly NamedEntity[]) {
   return names;
 }
 
-export function buildPlaylistFile(tracks: readonly PlaylistFileTrack[]) {
+export function buildPlaylistFile(
+  tracks: readonly PlaylistFileTrack[],
+  { directory, relativeRoot }: { directory?: string; relativeRoot?: string } = {},
+) {
   const lines = ["#EXTM3U"];
   for (const track of tracks) {
     if (parseFriendMediaPath(track.path)) continue;
     const seconds = Math.max(0, Math.round((track.durationMs ?? 0) / 1000));
     lines.push(`#EXTINF:${seconds},${track.artist} - ${track.title}`);
-    lines.push(track.path);
+    const trackPath =
+      directory && relativeRoot && isPathWithin(relativeRoot, track.path)
+        ? path.relative(directory, track.path).split(path.sep).join("/")
+        : track.path;
+    lines.push(trackPath);
   }
   return `${lines.join("\n")}\n`;
 }

@@ -57,7 +57,7 @@ An album whose files all went missing from disk leaves the list. If that happene
 
 ## Browse folders does not show my media folder
 
-By default, **Browse folders** opens only `/data`, the app data folder, and the Library folder. If your media mount is at another path, such as `/music`, set `FILE_BROWSE_ROOTS=/music` and recreate the container. See [Environment variables](/admin/environment/#mounts-and-permissions).
+Navigate up to `/` to see your container mounts. If you set `FILE_BROWSE_ROOTS`, add your media mount to it (for example `FILE_BROWSE_ROOTS=/music`) or remove the variable and recreate the container. See [Environment variables](/admin/environment/#mounts-and-permissions).
 
 ## Files or playlists do not appear in a media server
 
@@ -73,11 +73,10 @@ Completed slskd or Usenet files can stay in their download folders while the dow
 
 1. Mount the parent host folder that your download clients use into Aurral, for example `N:/ServerFolders/Music:/music`. Do not use separate mounts for the library and the downloads.
 2. Set **Library folder > Path** under that mount, for example `/music/Aurral`.
-3. Set `FILE_BROWSE_ROOTS=/music`, so that **Browse folders** can open the mount.
-4. After you change `volumes` or `environment` in the Compose file, recreate the container: `docker compose up -d --force-recreate`.
-5. Run **Settings > Status > Storage > Run checks**. A failed check shows the exact path that Aurral cannot read.
-6. If necessary, add a mapping in **Settings > Downloads > Remote path mappings**, or set `PATH_MAPPINGS=N:/ServerFolders/Music|/music`.
-7. For NZBGet on Windows, open **Settings > Downloads > NZBGet**. If Aurral cannot find the finished downloads, set **Completed download path**.
+3. After you change `volumes` or `environment` in the Compose file, recreate the container: `docker compose up -d --force-recreate`.
+4. Run **Settings > Status > Storage > Run checks**. A failed check shows the exact path that Aurral cannot read.
+5. If necessary, add a mapping in **Settings > Downloads > Remote path mappings**, or set `PATH_MAPPINGS=N:/ServerFolders/Music|/music`.
+6. For NZBGet on Windows, open **Settings > Downloads > NZBGet**. If Aurral cannot find the finished downloads, set **Completed download path**.
 
 See [Windows and mixed Docker setups](/getting-started/storage/#windows-and-mixed-docker-setups).
 

@@ -83,6 +83,9 @@ export function getFilesystemBrowseRoots(): string[] {
   }
 
   const roots = [];
+  if (storedDownloadFolderPath && isExistingDirectory(storedDownloadFolderPath)) {
+    roots.push(fs.realpathSync(storedDownloadFolderPath));
+  }
   if (isExistingDirectory("/data")) {
     roots.push(fs.realpathSync("/data"));
   }
@@ -101,14 +104,10 @@ export function getFilesystemBrowseRoots(): string[] {
   if (isExistingDirectory(process.cwd())) {
     roots.push(fs.realpathSync(process.cwd()));
   }
-  const uniqueRoots = [...new Set(roots)];
-  if (uniqueRoots.length) {
-    return uniqueRoots;
-  }
   if (isExistingDirectory("/")) {
-    return [path.resolve("/")];
+    roots.push(path.resolve("/"));
   }
-  return [];
+  return [...new Set(roots)];
 }
 
 export function formatBrowseDisplayPath(pathValue: string) {
@@ -303,6 +302,17 @@ export function resolveExistingBrowsePath(
   return null;
 }
 
+export function resolveBrowseParent(
+  currentPath: string,
+  allowedRoots: string[] = getFilesystemBrowseRoots(),
+) {
+  const parentDir = path.dirname(currentPath);
+  if (parentDir === currentPath) return null;
+  return resolveSafeBrowsePath(parentDir, allowedRoots)
+    ? resolveExistingBrowsePath(parentDir, allowedRoots)
+    : null;
+}
+
 export function listBrowseDirectory(
   requestedPath: unknown,
   _roots: string[] = getFilesystemBrowseRoots(),
@@ -318,9 +328,7 @@ export function listBrowseDirectory(
     throw new Error("No browsable storage path is available.");
   }
 
-  const parent = allowedRoots.some((root) => pathValue === root)
-    ? null
-    : resolveExistingBrowsePath(path.dirname(pathValue), allowedRoots);
+  const parent = resolveBrowseParent(pathValue, allowedRoots);
 
   const entries = fs
     .readdirSync(pathValue, { withFileTypes: true })
