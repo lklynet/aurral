@@ -72,27 +72,28 @@
         <div class="actions">
           <a
             class="button primary"
-            href="https://github.com/lklynet/aurral/releases/tag/nightly"
+            href="https://github.com/lklynet/aurral/releases/latest"
             data-primary-download
-            >Download nightly</a
+            >Download</a
           >
           <a class="button" href="https://docs.aurral.org/using/desktop/">Desktop docs</a>
         </div>
-        <p class="meta" data-nightly-meta>
-          Nightly builds are live now. Stable builds join the next release.
-        </p>
+        <p class="meta" data-release-meta>Stable release for macOS, Windows, and Linux.</p>
       </section>
 
       <section class="narrow" aria-labelledby="channel-title">
         <div class="channel">
           <div class="channel-head">
-            <h3 id="channel-title">Nightly channel</h3>
-            <p>Desktop builds ship on nightly first. Expect rough edges while stable catches up.</p>
+            <h3 id="channel-title">Stable release</h3>
+            <p>
+              Recommended for most people. You can switch between Stable and Nightly anytime in
+              Settings.
+            </p>
           </div>
           <ul class="platforms">
             <li>
               <a
-                href="https://github.com/lklynet/aurral/releases/tag/nightly"
+                href="https://github.com/lklynet/aurral/releases/latest"
                 data-asset="mac-arm64.dmg"
               >
                 <b>macOS</b>
@@ -103,10 +104,7 @@
               </a>
             </li>
             <li>
-              <a
-                href="https://github.com/lklynet/aurral/releases/tag/nightly"
-                data-asset="win-x64.exe"
-              >
+              <a href="https://github.com/lklynet/aurral/releases/latest" data-asset="win-x64.exe">
                 <b>Windows</b>
                 <span class="arch">x64 (.exe)</span>
                 <span class="go"
@@ -120,12 +118,12 @@
                 <span class="arch">AppImage or Debian package</span>
                 <span class="format-links">
                   <a
-                    href="https://github.com/lklynet/aurral/releases/tag/nightly"
+                    href="https://github.com/lklynet/aurral/releases/latest"
                     data-asset="linux-x86_64.AppImage"
                     >AppImage</a
                   >
                   <a
-                    href="https://github.com/lklynet/aurral/releases/tag/nightly"
+                    href="https://github.com/lklynet/aurral/releases/latest"
                     data-asset="linux-amd64.deb"
                     >.deb</a
                   >
@@ -138,12 +136,12 @@
                 <span class="arch">AppImage or Debian package</span>
                 <span class="format-links">
                   <a
-                    href="https://github.com/lklynet/aurral/releases/tag/nightly"
+                    href="https://github.com/lklynet/aurral/releases/latest"
                     data-asset="linux-arm64.AppImage"
                     >AppImage</a
                   >
                   <a
-                    href="https://github.com/lklynet/aurral/releases/tag/nightly"
+                    href="https://github.com/lklynet/aurral/releases/latest"
                     data-asset="linux-arm64.deb"
                     >.deb</a
                   >
@@ -152,9 +150,12 @@
             </li>
           </ul>
           <div class="links">
-            <a class="link" href="https://github.com/lklynet/aurral/releases/tag/nightly"
-              >All nightly files on GitHub
+            <a class="link" href="https://github.com/lklynet/aurral/releases/latest"
+              >All release files on GitHub
               <svg class="icon" aria-hidden="true"><use href="#i-arrow" /></svg
+            ></a>
+            <a class="link" href="https://github.com/lklynet/aurral/releases/tag/nightly"
+              >Nightly builds <svg class="icon" aria-hidden="true"><use href="#i-arrow" /></svg
             ></a>
             <a class="link" href="https://docs.aurral.org/getting-started/docker/"
               >Run with Docker instead
@@ -271,13 +272,13 @@
     </footer>
 
     <script type="module">
-      const RELEASE_URL = "https://github.com/lklynet/aurral/releases/tag/nightly";
-      const API_URL = "https://api.github.com/repos/lklynet/aurral/releases/tags/nightly";
-      const CACHE_KEY = "aurral:desktop-nightly:v1";
+      const RELEASE_URL = "https://github.com/lklynet/aurral/releases/latest";
+      const API_URL = "https://api.github.com/repos/lklynet/aurral/releases/latest";
+      const CACHE_KEY = "aurral:desktop-stable:v1";
       const CACHE_TTL_MS = 10 * 60 * 1000;
 
       const primary = document.querySelector("[data-primary-download]");
-      const meta = document.querySelector("[data-nightly-meta]");
+      const meta = document.querySelector("[data-release-meta]");
       const platform = (
         navigator.userAgentData?.platform ||
         navigator.platform ||
@@ -338,8 +339,11 @@
             );
             link.href = match?.browser_download_url || RELEASE_URL;
           }
-          if (meta && release.published_at) {
-            meta.textContent = `Nightly build updated ${formatAge(release.published_at)}. Stable builds join the next release.`;
+          if (meta && (release.tag_name || release.published_at)) {
+            const parts = [];
+            if (release.tag_name) parts.push(`Stable ${release.tag_name}`);
+            if (release.published_at) parts.push(`released ${formatAge(release.published_at)}`);
+            meta.textContent = `${parts.join(", ")}.`;
           }
         })
         .catch(() => {});
