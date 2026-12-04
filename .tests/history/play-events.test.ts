@@ -17,6 +17,7 @@ const [isolatedState, playEvents, scrobbleStore] = await setupIsolatedBackend(
 );
 const { db } = await import("../../backend/config/db-sqlite.ts");
 const media = await import("../../backend/services/libraryMediaStore.ts");
+const { logger } = await import("../../backend/services/logger.ts");
 
 beforeEach(() => {
   resetDatabase(db);
@@ -67,7 +68,7 @@ test("records local plays and aggregates artists without provider access", () =>
   );
 });
 
-test("pins each scrobble delivery to the connection active when the play was recorded", () => {
+test("pins each scrobble delivery to the connection active when the play was recorded", async () => {
   const userId = db
     .prepare<unknown[], { id: import("../../backend/db/rows.ts").UsersRow["id"] }>(
       "SELECT id FROM users WHERE username = ?",
@@ -92,6 +93,43 @@ test("pins each scrobble delivery to the connection active when the play was rec
 
   assert.equal(JSON.parse(row.payload).eventId, event.id);
   assert.equal(JSON.parse(row.payload).connectionRevision, connection.connectionRevision);
+
+  const info = vi.spyOn(logger, "info").mockImplementation(() => {});
+  const delivery = v.parse(playEvents.playEventDeliverySchema, JSON.parse(row.payload));
+  const skipped = () =>
+    info.mock.calls
+      .filter(([category, message]) => category === "scrobbling" && /was not sent/.test(message))
+      .map(([, , data]) => data);
+  const because = (...reasons: string[]) =>
+    reasons.map((reason) => ({ eventId: event.id, userId, reason }));
+
+  scrobbleStore.scrobbleConnectionStore.saveConnection(userId, "listenbrainz", {
+    token: connection.token,
+    displayName: "listener",
+  });
+  await playEvents.deliverPlayEvent(delivery);
+  assert.deepEqual(skipped(), because("the connection was saved again after the play"));
+
+  scrobbleStore.scrobbleConnectionStore.deleteConnection(userId, "listenbrainz");
+  await playEvents.deliverPlayEvent(delivery);
+  assert.deepEqual(
+    skipped(),
+    because(
+      "the connection was saved again after the play",
+      "the connection is gone or incomplete",
+    ),
+  );
+
+  db.prepare("DELETE FROM play_events WHERE id = ?").run(event.id);
+  await playEvents.deliverPlayEvent(delivery);
+  assert.deepEqual(
+    skipped(),
+    because(
+      "the connection was saved again after the play",
+      "the connection is gone or incomplete",
+      "the play no longer exists",
+    ),
+  );
 });
 
 test("a Library play credits the song's own artists and the release it was played from", async (t: import("vite-plus/test").TestContext) => {
