@@ -410,13 +410,14 @@ export function selectRankedUsenetCandidates(
 const PROWLARR_MUSIC_QUERY = /^\{artist:/iu;
 
 // Lidarr's query title: no leading "The", no accents, and each run of
-// characters other than letters, digits, and apostrophes becomes a space.
-// "AC/DC Back in Black" found 2 releases on a test indexer set; "AC DC Back
-// in Black" found 75.
+// characters other than letters, digits, marks, and apostrophes becomes a
+// space. "AC/DC Back in Black" found 2 releases on a test indexer set; "AC DC
+// Back in Black" found 75. Marks stay because they are part of a word: the
+// vowel signs of Devanagari turned "हनुमान" into "हन म न" and found nothing.
 export function newznabQueryText(value: string | null | undefined) {
   const text = foldDiacritics(String(value || ""))
     .replace(/[\u0060\u00B4\u2018\u2019]/gu, "'")
-    .replace(/[^\p{L}\p{N}']+/gu, " ")
+    .replace(/[^\p{L}\p{N}\p{M}']+/gu, " ")
     .replace(/^the\s+/iu, "")
     .replace(/\s+/g, " ")
     .trim();
