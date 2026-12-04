@@ -8,8 +8,14 @@ const CACHE_DIR = path.join(resolveAurralDataDir(), "flac-cache");
 const MAX_CACHE_BYTES = 1024 ** 3;
 const pending = new Map<string, Promise<string>>();
 const partials = new Set<string>();
+const OUTPUT_ARGS = {
+  flac: ["-c:a", "flac", "-f", "flac"],
+  // Older ffmpeg releases mux FLAC into MP4 only with -strict experimental.
+  mp4: ["-c:a", "copy", "-strict", "experimental", "-f", "mp4", "-movflags", "+faststart"],
+};
+export type FlacContainer = keyof typeof OUTPUT_ARGS;
 
-async function convert(source: string, target: string) {
+async function convert(source: string, target: string, container: FlacContainer) {
   const partial = `${target}.part`;
   partials.add(partial);
   await fs.mkdir(CACHE_DIR, { recursive: true });
@@ -17,7 +23,7 @@ async function convert(source: string, target: string) {
     "ffmpeg",
     [
       ...["-hide_banner", "-loglevel", "error", "-nostdin", "-y", "-i", source],
-      ...["-map", "0:a:0", "-vn", "-c:a", "flac", "-f", "flac", partial],
+      ...["-map", "0:a:0", "-vn", ...OUTPUT_ARGS[container], partial],
     ],
     { stdio: ["ignore", "ignore", "ignore"] },
   );
@@ -58,24 +64,25 @@ async function prune(keep: string, maxBytes: number) {
   }
 }
 
-async function cachedCopy(source: string, maxBytes: number) {
+async function cachedCopy(source: string, container: FlacContainer, maxBytes: number) {
   const stat = await fs.stat(source);
   const key = createHash("sha256").update(`${source}\0${stat.size}\0${stat.mtimeMs}`).digest("hex");
-  const target = path.join(CACHE_DIR, `${key}.flac`);
+  const target = path.join(CACHE_DIR, `${key}.${container}`);
   try {
     const cached = await fs.stat(target);
     await fs.utimes(target, new Date(), cached.mtime);
     return target;
   } catch {}
-  await convert(source, target);
+  await convert(source, target, container);
   await prune(target, maxBytes).catch(() => {});
   return target;
 }
 
-export function flacCopy(source: string, maxBytes = MAX_CACHE_BYTES) {
-  const existing = pending.get(source);
+export function flacCopy(source: string, container: FlacContainer, maxBytes = MAX_CACHE_BYTES) {
+  const id = `${container}\0${source}`;
+  const existing = pending.get(id);
   if (existing) return existing;
-  const next = cachedCopy(source, maxBytes).finally(() => pending.delete(source));
-  pending.set(source, next);
+  const next = cachedCopy(source, container, maxBytes).finally(() => pending.delete(id));
+  pending.set(id, next);
   return next;
 }
