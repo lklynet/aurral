@@ -24,7 +24,7 @@ const [
   { SabnzbdClient, sabnzbdClient },
   { TidarrClient },
   { getEnabledDownloadSources },
-  { rankUsenetReleases, selectRankedUsenetCandidates },
+  { newznabQueryText, rankUsenetReleases, selectRankedUsenetCandidates },
   { dbOps },
   { db },
 ] = await setupIsolatedBackend(
@@ -395,6 +395,20 @@ test("Usenet sends Prowlarr a music search where supported, then cleaned text", 
     assert.deepEqual(guids(candidates), ["normal-isnt"]);
     await usenetSource.albums.manualSearch(albumOf(null, puscifer), resolveTrack({}, puscifer));
     assert.equal(requests.at(-1)?.query, "Puscifer Self Evident Normal Isnt");
+
+    requests.length = 0;
+    const hanumanId = createTrackedJob(
+      downloadTracker,
+      { artistName: "Shreya Ghoshal", albumName: "हनुमान चालीसा", trackName: "हनुमान चालीसा" },
+      "usenet-combining-marks",
+    );
+    await searchUntilDone({ phase: "search", source: "usenet", jobId: hanumanId, albumGrab: true });
+    assert.deepEqual(
+      requests.map(({ query }) => query),
+      ["{artist:Shreya Ghoshal}{album:हनुमान चालीसा}", "Shreya Ghoshal हनुमान चालीसा"],
+    );
+    assert.equal(newznabQueryText("मंगल गीत"), "मंगल गीत");
+    assert.equal(newznabQueryText("Björk"), "Bjork");
   } finally {
     await server.close();
   }
