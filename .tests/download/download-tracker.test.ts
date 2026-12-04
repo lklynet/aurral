@@ -1250,7 +1250,7 @@ test("returns complete playlist job lists unless a caller explicitly limits them
   assert.equal(tracker.getByPlaylistType("large-static-playlist", 500).length, 500);
 });
 
-test("drops orphaned upgrade jobs on restart and updates every shared file reference", () => {
+test("keeps valid pending upgrade jobs on restart, drops orphaned ones, and updates every shared file reference", () => {
   const tracker = new DownloadTracker();
   const firstId = createTrackedJob(
     tracker,
@@ -1271,21 +1271,35 @@ test("drops orphaned upgrade jobs on restart and updates every shared file refer
   const upgradeId = tracker.addUpgradeJob(trackedJob(tracker, firstId));
   assert.ok(upgradeId);
   assert.equal(tracker.addUpgradeJob(trackedJob(tracker, secondId)), null);
-  const reloaded = new DownloadTracker();
-  assert.equal(reloaded.getJob(upgradeId), null);
-  const reloadedUpgradeId = reloaded.addUpgradeJob(trackedJob(reloaded, secondId));
-  assert.ok(reloadedUpgradeId);
 
-  const changed = reloaded.replaceFinalPath(
+  const reloaded = new DownloadTracker();
+  assert.equal(reloaded.getJob(upgradeId)?.status, "pending");
+  assert.equal(reloaded.addUpgradeJob(trackedJob(reloaded, secondId)), null);
+
+  const orphanSourceId = createTrackedJob(
+    reloaded,
+    { artistName: "Artist", trackName: "Orphan", albumName: "Album" },
+    "library",
+  );
+  reloaded.setDone(orphanSourceId, "/library/Orphan.mp3", "Album");
+  const orphanUpgradeId = requireFixture(
+    reloaded.addUpgradeJob(trackedJob(reloaded, orphanSourceId)),
+  );
+  reloaded.removeJob(orphanSourceId);
+  const afterOrphanReload = new DownloadTracker();
+  assert.equal(afterOrphanReload.getJob(orphanUpgradeId), null);
+  assert.equal(afterOrphanReload.getJob(upgradeId)?.status, "pending");
+
+  const changed = afterOrphanReload.replaceFinalPath(
     "/library/Song.mp3",
     "/library/Song.flac",
     { tier: "flac-standard", format: "flac", sampleRate: 44100, bitDepth: 16 },
-    reloadedUpgradeId,
+    upgradeId,
   );
   assert.equal(changed.length, 2);
-  assert.equal(reloaded.getJob(firstId)?.finalPath, "/library/Song.flac");
-  assert.equal(reloaded.getJob(firstId)?.downloadSource, "ytdlp");
-  assert.equal(reloaded.getJob(secondId)?.qualityTier, "flac-standard");
+  assert.equal(afterOrphanReload.getJob(firstId)?.finalPath, "/library/Song.flac");
+  assert.equal(afterOrphanReload.getJob(firstId)?.downloadSource, "ytdlp");
+  assert.equal(afterOrphanReload.getJob(secondId)?.qualityTier, "flac-standard");
 });
 
 test("a stored job reads as failed when it is done without a file or has an unknown status", () => {

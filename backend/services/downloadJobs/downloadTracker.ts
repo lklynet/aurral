@@ -451,9 +451,12 @@ const selectInterruptedStmt = db.prepare<[], DownloadJobsRow>(
    WHERE status IN ('downloading', 'cancel_requested')
    ORDER BY created_at ASC, rowid ASC`,
 );
-const selectStalePendingUpgradesStmt = db.prepare<[], Pick<DownloadJobsRow, "id">>(
-  `SELECT id FROM ${JOBS_TABLE}
-   WHERE status = 'pending' AND upgrade_for_job_id IS NOT NULL AND manual_replacement_search = 0`,
+const selectOrphanedPendingUpgradesStmt = db.prepare<[], Pick<DownloadJobsRow, "id">>(
+  `SELECT upgrade.id FROM ${JOBS_TABLE} AS upgrade
+   LEFT JOIN ${JOBS_TABLE} AS source ON source.id = upgrade.upgrade_for_job_id
+   WHERE upgrade.status = 'pending'
+     AND upgrade.upgrade_for_job_id IS NOT NULL
+     AND (source.id IS NULL OR source.status != 'done' OR coalesce(source.final_path, '') = '')`,
 );
 const selectEndedWithHeldReviewStmt = db.prepare<[], DownloadJobsRow>(
   `SELECT * FROM ${JOBS_TABLE}
@@ -1542,7 +1545,7 @@ export class DownloadTracker {
     for (const row of selectEndedWithHeldReviewStmt.all()) {
       this._dropHeldForReview(this._toJob(row));
     }
-    for (const row of selectStalePendingUpgradesStmt.all()) {
+    for (const row of selectOrphanedPendingUpgradesStmt.all()) {
       this.removeJob(row.id!);
     }
   }

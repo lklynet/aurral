@@ -659,7 +659,7 @@ async function startUpgradeSearch(artistName: string) {
     jobId: upgradeId,
     upgradeForJobId: doneId,
   });
-  return { upgradeId, searching };
+  return { doneId, upgradeId, searching };
 }
 
 function trackedSlskdSearchIds() {
@@ -672,10 +672,10 @@ function trackedSlskdSearchIds() {
     .map((row) => row.work_id);
 }
 
-test("a restart that drops an upgrade deletes the upgrade's running search from slskd", async (t) => {
+test("a restart that drops an orphaned upgrade deletes the upgrade's running search from slskd", async (t) => {
   const soulseek = await startSoulseek(t);
   soulseek.loggedIn = true;
-  const { upgradeId, searching } = await startUpgradeSearch("Restart Band");
+  const { doneId, upgradeId, searching } = await startUpgradeSearch("Restart Band");
   assert.ok(isStepFrom(searching, "slskd"));
   const searchId = searching.activeSearch!.id;
   const trackedSearches = () =>
@@ -691,6 +691,7 @@ test("a restart that drops an upgrade deletes the upgrade's running search from 
   assert.equal(trackedSearches(), 1);
 
   downloadTracker.resetDownloadingToPending();
+  downloadTracker.removeJob(doneId);
   const restarted = new DownloadTracker();
   assert.equal(restarted.getJob(upgradeId), null);
 
@@ -703,7 +704,7 @@ test("a restart that drops an upgrade deletes the upgrade's running search from 
 test("after a restart Aurral resumes downloads first, then deletes only its slskd searches whose jobs no longer exist", async (t) => {
   const soulseek = await startSoulseek(t);
   soulseek.loggedIn = true;
-  const { searching: dropped } = await startUpgradeSearch("Orphan Band");
+  const { doneId: orphanSourceId, searching: dropped } = await startUpgradeSearch("Orphan Band");
   vi.advanceTimersByTime(5000);
   const liveId = createTrackedJob(
     downloadTracker,
@@ -720,6 +721,7 @@ test("after a restart Aurral resumes downloads first, then deletes only its slsk
   assert.equal(soulseek.searches.length, 2);
 
   downloadTracker.resetDownloadingToPending();
+  downloadTracker.removeJob(orphanSourceId);
   new DownloadTracker();
   const workerStarts = vi.spyOn(downloadWorker, "start").mockImplementation(async () => {});
   const heldDelete = new Promise<(status: number) => void>((resolve) => {
