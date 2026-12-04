@@ -313,6 +313,18 @@ export function getPlaylistStatusSnapshot({ user = null }: { user?: RequestUser 
   };
   let phase = "idle";
   let message = "Idle";
+  const isAdmin = !user || user.role === "admin";
+  const accessibleOwnerIds = new Set([...flowIds, ...staticPlaylistIds, "library"]);
+  const hasAccessiblePending =
+    Number(stats?.pending || 0) > 0 ||
+    Number(staticStats?.pending || 0) > 0 ||
+    Number(scopedStats.library?.pending || 0) > 0 ||
+    (isAdmin && Number(workerStatus?.stats?.pending || 0) > 0) ||
+    (!isAdmin &&
+      Number(workerStatus?.stats?.pending || 0) > 0 &&
+      downloadTracker
+        .getActiveUpgradeTargets()
+        .some((target) => accessibleOwnerIds.has(String(target.playlistId))));
   if (operationQueue.processing) {
     phase = "preparing";
     if (queueLabel.startsWith("enable:") || queueLabel.startsWith("scheduled:")) {
@@ -327,7 +339,7 @@ export function getPlaylistStatusSnapshot({ user = null }: { user?: RequestUser 
   } else if (workerStatus?.processing) {
     phase = "downloading";
     message = "Downloading track";
-  } else if (Number(stats?.pending || 0) > 0) {
+  } else if (hasAccessiblePending) {
     phase = "queued";
     message = "Tracks queued and waiting";
   } else if (
@@ -345,9 +357,21 @@ export function getPlaylistStatusSnapshot({ user = null }: { user?: RequestUser 
     flowStats[flowId] = scopedStats[flowId] || aggregateStats({}, []);
   }
   const retryCyclePausedByPlaylist = downloadWorker.getRetryCyclePausedMap(flowIds);
+  const rawCurrentJob = workerStatus?.currentJob ?? null;
+  const currentJobOwner = rawCurrentJob
+    ? rawCurrentJob.playlistType === "quality-upgrade"
+      ? rawCurrentJob.playlistId
+      : rawCurrentJob.playlistType
+    : null;
+  const currentJob =
+    isAdmin || !rawCurrentJob || accessibleOwnerIds.has(String(currentJobOwner))
+      ? rawCurrentJob
+      : null;
+  const { activeJobIds: _activeJobIds, ...publicWorkerStatus } = workerStatus;
   return {
     worker: {
-      ...workerStatus,
+      ...publicWorkerStatus,
+      currentJob,
       stats,
     },
     slskd: getDownloadClient("slskd").getStatus(),

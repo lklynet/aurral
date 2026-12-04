@@ -432,6 +432,10 @@ const selectStatsStmt = db.prepare<[], { owner_type: string; status: string; cou
 const selectPlaylistStatsStmt = db.prepare<[string], { status: string; count: number }>(
   `SELECT status, COUNT(*) AS count FROM ${JOBS_TABLE} WHERE owner_type = ? GROUP BY status`,
 );
+const selectLatestUpgradeCheckedAtStmt = db.prepare<[string], { latest: number | null }>(
+  `SELECT MAX(quality_upgrade_checked_at) AS latest FROM ${JOBS_TABLE}
+   WHERE owner_type IN (SELECT value FROM json_each(?))`,
+);
 const selectActiveByPlaylistTypeStmt = db.prepare<[string], DownloadJobsRow>(
   `SELECT * FROM ${JOBS_TABLE}
    WHERE owner_type = ? AND status IN ('pending', 'downloading')
@@ -2357,6 +2361,11 @@ export class DownloadTracker {
 
   getStats() {
     return this._collectStats().totals;
+  }
+
+  getLatestUpgradeCheckedAt(playlistTypes: string[]) {
+    if (playlistTypes.length === 0) return null;
+    return selectLatestUpgradeCheckedAtStmt.get(JSON.stringify(playlistTypes))?.latest ?? null;
   }
 
   getStatsByPlaylistType(playlistTypes: string[] = []) {

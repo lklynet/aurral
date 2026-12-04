@@ -68,7 +68,10 @@ function countSearchingPipelineJobs() {
 }
 
 type WorkerSettings = ReturnType<DownloadWorker["getWorkerSettings"]>;
-type CurrentJob = Pick<DownloadJob, "id" | "playlistType" | "artistName" | "trackName"> & {
+type CurrentJob = Pick<
+  DownloadJob,
+  "id" | "playlistId" | "playlistType" | "artistName" | "trackName"
+> & {
   progressPct: number;
   startedAt: number;
 };
@@ -539,6 +542,7 @@ export class DownloadWorker {
         this.activeCount++;
         this.currentJob = {
           id: job.id,
+          playlistId: job.playlistId,
           playlistType: job.playlistType,
           artistName: job.artistName,
           trackName: job.trackName,
@@ -876,27 +880,84 @@ export class DownloadWorker {
   getStatus() {
     const settings = this.getWorkerSettings();
     const completedTracks = Number(this.downloadMetrics.completedTracks || 0);
-    return {
-      running: this.running,
-      processing: this.activeCount > 0,
-      activeCount: this.activeCount,
-      stats: downloadTracker.getStats(),
-      currentJob: this.currentJob,
-      lastJobMetrics: this.lastJobMetrics,
-      downloadMetrics: {
-        completedTracks,
-        avgAttemptsPerTrack:
-          completedTracks > 0
-            ? Number((this.downloadMetrics.completedTrackAttempts / completedTracks).toFixed(2))
-            : 0,
-        avgSuccessLatencyMs:
-          completedTracks > 0
-            ? Math.round(this.downloadMetrics.completedTrackLatencyMs / completedTracks)
-            : 0,
+    const activeJobIds = [...this.activeJobs.keys()];
+    return mergeActiveDownloadStatus(
+      {
+        running: this.running,
+        processing: this.activeCount > 0,
+        activeCount: 0,
+        activeJobIds,
+        currentJob: this.currentJob,
+        lastJobMetrics: this.lastJobMetrics,
+        downloadMetrics: {
+          completedTracks,
+          avgAttemptsPerTrack:
+            completedTracks > 0
+              ? Number((this.downloadMetrics.completedTrackAttempts / completedTracks).toFixed(2))
+              : 0,
+          avgSuccessLatencyMs:
+            completedTracks > 0
+              ? Math.round(this.downloadMetrics.completedTrackLatencyMs / completedTracks)
+              : 0,
+        },
+        settings,
       },
-      settings,
+      activeJobIds,
+    );
+  }
+}
+
+function mergeActiveDownloadStatus<
+  T extends {
+    running: boolean;
+    processing: boolean;
+    activeCount: number;
+    activeJobIds?: string[];
+    currentJob: CurrentJob | null;
+  },
+>(status: T, localActiveIds: Iterable<string> = []) {
+  const stats = downloadTracker.getStats();
+  const downloadingJobs =
+    Number(stats.downloading || 0) > 0 ? downloadTracker.getByStatus("downloading") : [];
+  const activeIds = new Set<string>(localActiveIds);
+  for (const job of downloadingJobs) activeIds.add(job.id);
+  if (status.running) {
+    const candidateIds =
+      Array.isArray(status.activeJobIds) && status.activeJobIds.length > 0
+        ? status.activeJobIds
+        : status.currentJob
+          ? [status.currentJob.id]
+          : [];
+    for (const id of candidateIds) {
+      if (activeIds.has(id)) continue;
+      const stored = downloadTracker.getJob(id);
+      if (!stored || stored.status === "pending") {
+        activeIds.add(id);
+      }
+    }
+  }
+  const activeCount = activeIds.size;
+  let currentJob =
+    status.currentJob && activeIds.has(status.currentJob.id) ? status.currentJob : null;
+  const firstDownloading = downloadingJobs[0];
+  if (!currentJob && firstDownloading) {
+    currentJob = {
+      id: firstDownloading.id,
+      playlistId: firstDownloading.playlistId,
+      playlistType: firstDownloading.playlistType,
+      artistName: firstDownloading.artistName,
+      trackName: firstDownloading.trackName,
+      progressPct: 0,
+      startedAt: firstDownloading.startedAt || firstDownloading.createdAt || Date.now(),
     };
   }
+  return {
+    ...status,
+    processing: activeCount > 0,
+    activeCount,
+    stats,
+    currentJob,
+  };
 }
 
 function createRemoteDownloadWorker() {
@@ -923,15 +984,15 @@ function createRemoteDownloadWorker() {
       return getDownloadOwnerStatus()?.running === true;
     },
     getStatus() {
-      return (
+      return mergeActiveDownloadStatus(
         getDownloadOwnerStatus() || {
           running: false,
           processing: false,
           activeCount: 0,
+          activeJobIds: [] as string[],
           currentJob: null,
-          stats: downloadTracker.getStats(),
           settings: reader.getWorkerSettings(),
-        }
+        },
       );
     },
     getWorkerSettings: (...args: Parameters<DownloadWorker["getWorkerSettings"]>) =>

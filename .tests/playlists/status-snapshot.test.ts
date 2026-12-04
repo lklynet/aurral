@@ -173,3 +173,45 @@ test("review count includes Library jobs and respects playlist ownership", async
   assert.equal(getPlaylistStatusSnapshot({ user }).reviewCount, 0);
   assert.equal(hasReviewActivity(getPlaylistStatusSnapshot({ user })), false);
 });
+
+test("worker status and hint reflect in-flight pipeline downloads, queued jobs, and private flow access", async () => {
+  const { downloadTracker } =
+    await import("../../backend/services/downloadJobs/downloadTracker.ts");
+  const { downloadWorker } = await import("../../backend/services/downloadJobs/downloadWorker.ts");
+  const privateFlow = flowPlaylistConfig.createFlow({ name: "Private Flow", ownerUserId: 2 });
+  const jobId = downloadTracker.addJob(
+    { artistName: "Artist", trackName: "Pipeline Track" },
+    privateFlow.id,
+  );
+  assert.ok(jobId != null);
+
+  const admin = { id: 1, role: "admin", username: "admin", permissions: {} };
+  const owner = { id: 2, role: "user", username: "owner", permissions: {} };
+  const other = { id: 3, role: "user", username: "other", permissions: {} };
+
+  assert.equal(getPlaylistStatusSnapshot({ user: admin }).hint.phase, "queued");
+  assert.equal(getPlaylistStatusSnapshot({ user: owner }).hint.phase, "queued");
+  assert.equal(getPlaylistStatusSnapshot({ user: other }).hint.phase, "idle");
+
+  downloadTracker.setDownloading(jobId);
+  assert.equal(downloadWorker.running, false);
+
+  const adminStatus = getPlaylistStatusSnapshot({ user: admin });
+  assert.equal(adminStatus.worker.processing, true);
+  assert.equal(adminStatus.worker.activeCount, 1);
+  assert.equal(adminStatus.worker.currentJob?.id, jobId);
+  assert.equal(adminStatus.hint.phase, "downloading");
+
+  assert.equal(getPlaylistStatusSnapshot({ user: other }).worker.currentJob, null);
+  assert.equal(getPlaylistStatusSnapshot({ user: owner }).worker.currentJob?.id, jobId);
+
+  downloadTracker.setDone(jobId, "/tmp/private-track.mp3");
+  const upgradeId = downloadTracker.addUpgradeJob(downloadTracker.getJob(jobId)!);
+  assert.ok(upgradeId != null);
+  assert.equal(getPlaylistStatusSnapshot({ user: owner }).hint.phase, "queued");
+  assert.equal(getPlaylistStatusSnapshot({ user: other }).hint.phase, "idle");
+
+  downloadTracker.setDownloading(upgradeId);
+  assert.equal(getPlaylistStatusSnapshot({ user: other }).worker.currentJob, null);
+  assert.equal(getPlaylistStatusSnapshot({ user: owner }).worker.currentJob?.id, upgradeId);
+});

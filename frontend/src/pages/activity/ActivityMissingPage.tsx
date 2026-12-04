@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useMemo, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { getApiErrorMessage, getApiErrorText } from "../../utils/api/errors.ts";
 import {
@@ -36,8 +36,6 @@ import Pagination from "../../components/Pagination";
 import { useClampPage, usePageParam } from "../../hooks/usePageParam.ts";
 
 const WANTED_PAGE_SIZE = 25;
-
-type MissingActionState = "working" | "queued";
 
 const fetchMissingJobs = (signal?: AbortSignal) =>
   parseResponse(playlistJobsClient.wanted.$get(undefined, { init: { signal } })).then((jobs) =>
@@ -88,43 +86,37 @@ const formatJobDate = (value: JobDateInput) => {
 function MissingJobRow({
   job,
   playlist,
-  actionState,
+  isWorking,
   onAction,
   onInfo,
   onManualSearch,
 }: {
   job: MissingPageJob;
   playlist: PlaylistInfo | undefined;
-  actionState: MissingActionState | "";
+  isWorking: boolean;
   onAction: (job: MissingPageJob) => void;
   onInfo: (job: MissingInfoJob) => void;
   onManualSearch: (job: MissingPageJob) => void;
 }) {
   const isMissing = isMissingJob(job);
-  const isWorking = actionState === "working";
-  const isQueued = actionState === "queued";
   const operationLabel = playlist?.name || "Aurral operation";
   const meta = [job.artistName, job.albumName].filter(Boolean).join(" · ") || operationLabel;
   const hint = isWorking
     ? isMissing
       ? "Adding re-search to Queue"
       : "Adding upgrade search to Queue"
-    : isQueued
-      ? "Upgrade search is in Queue"
-      : isMissing
-        ? job.error || operationLabel
-        : `${job.qualityLabel || "Unknown quality"} · ${
-            job.qualityState === "below-floor" ? "Below cutoff" : "Upgrade available"
-          }`;
+    : isMissing
+      ? job.error || operationLabel
+      : `${job.qualityLabel || "Unknown quality"} · ${
+          job.qualityState === "below-floor" ? "Below cutoff" : "Upgrade available"
+        }`;
   const statusLabel = isWorking
     ? isMissing
       ? "Re-searching"
       : "Queuing upgrade"
     : isMissing
       ? "Missing"
-      : isQueued
-        ? "Upgrade queued"
-        : "Cutoff unmet";
+      : "Cutoff unmet";
   const StatusIcon = isMissing ? AlertCircle : ArrowUpCircle;
 
   return (
@@ -170,15 +162,9 @@ function MissingJobRow({
         <TooltipButton
           className="native-library-icon-button"
           onClick={() => onAction(job)}
-          disabled={isWorking || isQueued}
+          disabled={isWorking}
           label={
-            isWorking
-              ? "Queuing search"
-              : isMissing
-                ? "Re-search track"
-                : isQueued
-                  ? "Upgrade queued"
-                  : "Search for upgrade"
+            isWorking ? "Queuing search" : isMissing ? "Re-search track" : "Search for upgrade"
           }
         >
           {isWorking ? (
@@ -206,7 +192,7 @@ export default function ActivityMissingPage() {
   const { showError, showSuccess } = useToast();
   const [infoJob, setInfoJob] = useState<MissingInfoJob | null>(null);
   const [manualSearchJob, setManualSearchJob] = useState<MissingPageJob | null>(null);
-  const [actionStates, setActionStates] = useState<Record<string, MissingActionState>>({});
+  const [workingIds, setWorkingIds] = useState<Record<string, boolean>>({});
   const [filterValue, setFilterValue] = useState("");
   const [searchingAll, setSearchingAll] = useState(false);
   const [pageIndex, setPageIndex] = usePageParam();
@@ -240,21 +226,6 @@ export default function ActivityMissingPage() {
     />
   );
 
-  useEffect(() => {
-    const jobsByKey = new Map(jobs.map((job) => [getMissingJobKey(job), job]));
-    setActionStates((current) => {
-      const next: Record<string, MissingActionState> = {};
-      for (const [id, state] of Object.entries(current)) {
-        if (state === "working") next[id] = state;
-        else if (jobsByKey.get(id)?.upgradeQueued) next[id] = "queued";
-      }
-      for (const job of jobs) {
-        if (job.upgradeQueued) next[getMissingJobKey(job)] = "queued";
-      }
-      return next;
-    });
-  }, [jobs]);
-
   const loadJobs = useCallback(async () => {
     await Promise.all([jobsQuery.refetch(), statusQuery.fetchStatus()]);
   }, [jobsQuery, statusQuery]);
@@ -281,20 +252,16 @@ export default function ActivityMissingPage() {
     setFilterValue(value);
     if (pageIndex > 1) setPageIndex(1, { replace: true });
   };
-  const hasWantedJobs = jobs.some((job) =>
+  const actionableJobs = jobs.filter((job) =>
     showingCutoff ? isCutoffUnmetJob(job) : isMissingJob(job),
   );
-  const actionableJobs = jobs.filter((job) =>
-    showingCutoff ? isCutoffUnmetJob(job) && !job.upgradeQueued : isMissingJob(job),
-  );
   const hasActionableJobs = actionableJobs.length > 0;
-  const allUpgradesQueued = showingCutoff && hasWantedJobs && !hasActionableJobs;
 
   const handleAction = async (job: MissingPageJob) => {
     const id = getMissingJobKey(job);
-    if (!id || actionStates[id]) return;
+    if (!id || workingIds[id]) return;
     const isMissing = isMissingJob(job);
-    setActionStates((current) => ({ ...current, [id]: "working" }));
+    setWorkingIds((current) => ({ ...current, [id]: true }));
     try {
       if (isMissing) {
         const playlist = playlistInfo.get(String(job.playlistType));
@@ -309,15 +276,6 @@ export default function ActivityMissingPage() {
                 param: { flowId: playlistId, jobId },
               }),
         );
-        queryClient.setQueryData<MissingPageJob[]>(jobsQueryKey, (current) =>
-          (current ?? []).filter((entry) => getMissingJobKey(entry) !== id),
-        );
-        setActionStates((current) => {
-          const next = { ...current };
-          delete next[id];
-          return next;
-        });
-        showSuccess(`Re-searching ${job.trackName || "track"}`);
       } else {
         await parseResponse(
           playlistJobsClient["quality-upgrades"][":playlistId"][":jobId"].$post({
@@ -327,11 +285,22 @@ export default function ActivityMissingPage() {
             },
           }),
         );
-        setActionStates((current) => ({ ...current, [id]: "queued" }));
-        showSuccess(`Upgrade search queued for ${job.trackName || "track"}`);
       }
+      queryClient.setQueryData<MissingPageJob[]>(jobsQueryKey, (current) =>
+        (current ?? []).filter((entry) => getMissingJobKey(entry) !== id),
+      );
+      setWorkingIds((current) => {
+        const next = { ...current };
+        delete next[id];
+        return next;
+      });
+      showSuccess(
+        isMissing
+          ? `Re-searching ${job.trackName || "track"}`
+          : `Upgrade search queued for ${job.trackName || "track"}`,
+      );
     } catch (requestError) {
-      setActionStates((current) => {
+      setWorkingIds((current) => {
         const next = { ...current };
         delete next[id];
         return next;
@@ -348,27 +317,29 @@ export default function ActivityMissingPage() {
   const handleSearchAll = useCallback(async () => {
     if (searchingAll || !hasActionableJobs) return;
     setSearchingAll(true);
-    setActionStates((current) =>
+    setWorkingIds((current) =>
       Object.fromEntries([
         ...Object.entries(current),
-        ...actionableJobs.map((job) => [getMissingJobKey(job), "working"] as const),
+        ...actionableJobs.map((job) => [getMissingJobKey(job), true] as const),
       ]),
     );
     try {
+      const ids = new Set(actionableJobs.map(getMissingJobKey));
       if (showingCutoff) {
         await parseResponse(playlistJobsClient["quality-upgrades"].$post());
-        setActionStates((current) => ({
-          ...current,
-          ...Object.fromEntries(actionableJobs.map((job) => [getMissingJobKey(job), "queued"])),
-        }));
+        setWorkingIds((current) => {
+          const next = { ...current };
+          for (const id of ids) delete next[id];
+          return next;
+        });
+        void jobsQuery.refetch();
         showSuccess("Searching for upgrades in the background");
       } else {
         await parseResponse(playlistJobsClient["research-missing"].$post());
-        const ids = new Set(actionableJobs.map(getMissingJobKey));
         queryClient.setQueryData<MissingPageJob[]>(queryKeys.wantedJobs, (current) =>
           (current ?? []).filter((entry) => !ids.has(getMissingJobKey(entry))),
         );
-        setActionStates((current) => {
+        setWorkingIds((current) => {
           const next = { ...current };
           for (const id of ids) delete next[id];
           return next;
@@ -376,11 +347,10 @@ export default function ActivityMissingPage() {
         showSuccess(`Re-searching ${ids.size} missing track${ids.size === 1 ? "" : "s"}`);
       }
     } catch (requestError) {
-      setActionStates((current) => {
+      setWorkingIds((current) => {
         const next = { ...current };
         for (const job of actionableJobs) {
-          const id = getMissingJobKey(job);
-          if (next[id] === "working") delete next[id];
+          delete next[getMissingJobKey(job)];
         }
         return next;
       });
@@ -393,7 +363,15 @@ export default function ActivityMissingPage() {
     } finally {
       setSearchingAll(false);
     }
-  }, [actionableJobs, hasActionableJobs, searchingAll, showingCutoff, showError, showSuccess]);
+  }, [
+    actionableJobs,
+    hasActionableJobs,
+    jobsQuery,
+    searchingAll,
+    showingCutoff,
+    showError,
+    showSuccess,
+  ]);
 
   const searchAllButton = (
     <button
@@ -411,13 +389,7 @@ export default function ActivityMissingPage() {
         <RotateCcw aria-hidden="true" />
       )}
       <span>
-        {searchingAll
-          ? showingCutoff
-            ? "Queuing upgrades"
-            : "Re-searching all"
-          : allUpgradesQueued
-            ? "Upgrades queued"
-            : "Search all"}
+        {searchingAll ? (showingCutoff ? "Queuing upgrades" : "Re-searching all") : "Search all"}
       </span>
     </button>
   );
@@ -472,7 +444,7 @@ export default function ActivityMissingPage() {
             hasFilter
               ? `${showingCutoff ? "No cutoff-unmet" : "No missing"} tracks match your filter.`
               : showingCutoff
-                ? "All Aurral tracks meet the quality cutoff."
+                ? "Every track meets the quality cutoff or has an upgrade in progress."
                 : "Every requested track is available or in progress."
           }
         />
@@ -485,9 +457,7 @@ export default function ActivityMissingPage() {
               key={getMissingJobKey(job)}
               job={job}
               playlist={playlistInfo.get(String(job.playlistType))}
-              actionState={
-                actionStates[getMissingJobKey(job)] || (job.upgradeQueued ? "queued" : "")
-              }
+              isWorking={workingIds[getMissingJobKey(job)] === true}
               onAction={handleAction}
               onInfo={setInfoJob}
               onManualSearch={setManualSearchJob}
