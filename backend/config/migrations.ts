@@ -1367,6 +1367,15 @@ const addJobClaimGeneration: Migration = (db) => {
   }
 };
 
+const indexLibraryUpdatedAt: Migration = (db) => {
+  db.exec(`
+    CREATE INDEX IF NOT EXISTS idx_library_artists_updated_at ON library_artists (updated_at);
+    CREATE INDEX IF NOT EXISTS idx_library_albums_updated_at ON library_albums (updated_at);
+    CREATE INDEX IF NOT EXISTS idx_library_tracks_updated_at ON library_tracks (updated_at);
+    CREATE INDEX IF NOT EXISTS idx_library_media_files_updated_at ON library_media_files (updated_at);
+  `);
+};
+
 export const migrations: Migration[] = [
   createAurral3Schema,
   indexFinishedDownloadNames,
@@ -1424,6 +1433,7 @@ export const migrations: Migration[] = [
   simplifyDownloadJobState,
   dropStoredCovers,
   addJobClaimGeneration,
+  indexLibraryUpdatedAt,
 ];
 
 export function migrate(db: Database.Database, steps: readonly Migration[] = migrations) {
