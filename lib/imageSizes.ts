@@ -12,6 +12,9 @@ const DEEZER =
   /^(https?:\/\/[\w-]+\.dzcdn\.net\/images\/[a-z]+\/[0-9a-f]+\/)(\d+)x\d+(-[^/?#]*\.(?:jpg|png))$/i;
 const DEEZER_MAX_WIDTH = 1000;
 const DEEZER_WIDTHS = [120, 250, 500, DEEZER_MAX_WIDTH];
+const APPLE_COVER =
+  /^(https:\/\/is\d+(?:-ssl)?\.mzstatic\.com\/image\/thumb\/[^?#]+\/)600x600(bb\.[a-z]+)$/i;
+const APPLE_COVER_WIDTHS = [100, 250, 500, 600];
 const CAA_COVER =
   /^(https?:\/\/coverartarchive\.org\/release\/[^/?#]+\/[^/?#]+)-(?:250|500|1200)(\.[a-z]+)$/i;
 const LIDARR_COVER =
@@ -56,6 +59,13 @@ export function imageSizes(url: string): ImageSize[] {
   if (deezer) {
     return DEEZER_WIDTHS.map((width) => ({
       url: `${deezer[1]}${width}x${width}${deezer[3]}`,
+      width,
+    }));
+  }
+  const apple = url.match(APPLE_COVER);
+  if (apple) {
+    return APPLE_COVER_WIDTHS.map((width) => ({
+      url: `${apple[1]}${width}x${width}${apple[2]}`,
       width,
     }));
   }

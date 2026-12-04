@@ -24,6 +24,13 @@ test("artwork from fanart, Deezer, the Lidarr image cache, AudioDB artist photos
     500: "https://coverartarchive.org/release/r/1-500.jpg",
     1200: "https://coverartarchive.org/release/r/1-1200.jpg",
   });
+  const appleCover = "https://is1-ssl.mzstatic.com/image/thumb/Music124/v4/art.jpg/";
+  assert.deepEqual(urlsByWidth(appleCover + "600x600bb.jpg"), {
+    100: appleCover + "100x100bb.jpg",
+    250: appleCover + "250x250bb.jpg",
+    500: appleCover + "500x500bb.jpg",
+    600: appleCover + "600x600bb.jpg",
+  });
   assert.deepEqual(urlsByWidth("https://imagecache.lidarr.audio/v1/caa/r/1-1200.jpg"), {
     250: "https://imagecache.lidarr.audio/v1/caa/r/1-250.jpg",
     500: "https://imagecache.lidarr.audio/v1/caa/r/1-500.jpg",

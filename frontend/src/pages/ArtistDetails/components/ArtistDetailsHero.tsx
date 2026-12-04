@@ -56,6 +56,7 @@ export function ArtistDetailsHero({
               alt=""
               className="artist-hero__image"
               loading="eager"
+              fetchPriority="high"
               decoding="async"
               onError={() => {
                 if (!retryImage && heroImage) {

@@ -132,7 +132,13 @@ export function LibraryArtistDetail({
         <section className="library-artist">
           <div className="library-artist__hero" data-library-menu-target>
             <div className="library-artist__photo" style={artworkStyle}>
-              <Cover src={artist.coverUrl} label={artist.name} thumbnail={false} round />
+              <Cover
+                src={artist.coverUrl}
+                label={artist.name}
+                thumbnail={false}
+                loading="eager"
+                round
+              />
             </div>
             <div className="library-artist__body">
               <h1 className="library-artist__name">{name}</h1>
