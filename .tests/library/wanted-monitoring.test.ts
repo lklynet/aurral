@@ -517,10 +517,7 @@ test("reused Library files inherit quality and upgrade checks heal unclassified 
     "UPDATE download_jobs SET quality_tier = NULL, quality_checked_at = NULL WHERE id = ?",
   ).run(reusedId);
   const wantedBefore = await request<{ id: string }[]>("/api/playlists/wanted");
-  assert.deepEqual(
-    wantedBefore.map((job) => job.id),
-    [reusedId],
-  );
+  assert.deepEqual(wantedBefore, []);
 
   const { runQualityUpgradeCheck } =
     await import("../../backend/services/qualityProfileService.ts");
@@ -552,6 +549,40 @@ test("reused Library files inherit quality and upgrade checks heal unclassified 
     reusedLibraryFile: true,
   });
   assert.equal(getJob(reusedFromMediaId).qualityTier, "flac-standard");
+});
+
+test("Cutoff unmet deduplicates by file path and hides all siblings while any upgrade for that file is active", async () => {
+  const firstId = await createLibraryJob();
+  const first = getJob(firstId);
+  assert.ok(first.finalPath);
+
+  const siblingId = downloadTracker.addJob(
+    { artistName: first.artistName, trackName: first.trackName, albumName: first.albumName },
+    "library",
+  );
+  assert.ok(siblingId);
+  downloadTracker.setDone(siblingId, first.finalPath, first.albumName, null, {
+    reusedLibraryFile: true,
+  });
+
+  downloadTracker.updateQuality(firstId, { tier: "mp3-192", format: "mp3", bitrateKbps: 192 });
+  assert.equal(getJob(siblingId).qualityTier, "mp3-192");
+
+  const wantedBefore = await request<{ id: string }[]>("/api/playlists/wanted");
+  assert.equal(wantedBefore.length, 1);
+
+  const upgradeId = downloadTracker.addUpgradeJob(getJob(firstId));
+  assert.ok(upgradeId);
+  const wantedWhilePending = await request<{ id: string }[]>("/api/playlists/wanted");
+  assert.deepEqual(wantedWhilePending, []);
+
+  downloadTracker.setBlocked(upgradeId, "Needs review");
+  const wantedWhileBlocked = await request<{ id: string }[]>("/api/playlists/wanted");
+  assert.deepEqual(wantedWhileBlocked, []);
+
+  downloadTracker.setFailed(upgradeId, "No upgrade found");
+  const wantedAfterFailure = await request<{ id: string }[]>("/api/playlists/wanted");
+  assert.equal(wantedAfterFailure.length, 1);
 });
 
 function getJob(id: Parameters<typeof downloadTracker.getJob>[0]) {

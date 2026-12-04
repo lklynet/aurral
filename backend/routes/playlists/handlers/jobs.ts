@@ -243,15 +243,21 @@ function listWantedJobs(user: RequestUser | undefined) {
     downloadTracker.getWantedCandidates(getPreferredQualityTiers(profile), { downloadRoot }),
   );
   if (candidates.length === 0) return [];
-  const activeUpgradeIds = new Set(
-    filterJobsForUser(user, downloadTracker.getActiveUpgradeTargets()).map((target) =>
-      String(target.upgradeForJobId),
-    ),
+  const activeUpgradePaths = new Set(
+    downloadTracker
+      .getActiveUpgradeTargets()
+      .flatMap((target) => (target.finalPath ? [target.finalPath] : [])),
   );
   const readOnlyRoots = readOnlyFolderPaths();
   const potentialWanted: { job: DownloadJob; publicJob: ReturnType<typeof toPublicJob> }[] = [];
   for (const job of candidates) {
-    if (job.status === "done" && activeUpgradeIds.has(String(job.id))) continue;
+    if (
+      job.status === "done" &&
+      job.finalPath &&
+      activeUpgradePaths.has(path.resolve(job.finalPath))
+    ) {
+      continue;
+    }
     const publicJob = toPublicJob(job, profile, readOnlyRoots, downloadRoot);
     const isWanted =
       job.status === "failed"
@@ -264,13 +270,21 @@ function listWantedJobs(user: RequestUser | undefined) {
   }
   if (potentialWanted.length === 0) return [];
   const isUnmonitored = indexUnmonitoredJobs(potentialWanted.map(({ job }) => job));
-  const wantedJobs = potentialWanted.filter(({ job }) => !isUnmonitored(job));
-  if (wantedJobs.length === 0) return [];
-  wantedJobs.sort(
+  const monitoredWanted = potentialWanted.filter(({ job }) => !isUnmonitored(job));
+  if (monitoredWanted.length === 0) return [];
+  monitoredWanted.sort(
     (left, right) =>
       Number(right.job.createdAt || 0) - Number(left.job.createdAt || 0) ||
       String(left.job.trackName || "").localeCompare(String(right.job.trackName || "")),
   );
+  const seenCutoffPaths = new Set<string>();
+  const wantedJobs = monitoredWanted.filter(({ job }) => {
+    if (job.status !== "done" || !job.finalPath) return true;
+    const resolvedPath = path.resolve(job.finalPath);
+    if (seenCutoffPaths.has(resolvedPath)) return false;
+    seenCutoffPaths.add(resolvedPath);
+    return true;
+  });
   const trackArtwork = trackArtworkFor(wantedJobs.map(({ job }) => job));
   return wantedJobs.map(({ job, publicJob }) => {
     const {
