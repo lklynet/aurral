@@ -136,6 +136,12 @@ test("listBrowseDirectory only exposes directories within browse roots", async (
   assert.equal(listing.parent, null);
   assert.equal(listing.entries.length, 1);
   assert.equal(listing.entries[0]?.name, "aurral");
+
+  process.env.FILE_BROWSE_ROOTS = path.join(tempDir, "missing-root");
+  const { getFilesystemBrowseRoots, resolveSafeBrowsePath } =
+    await import("../../backend/services/downloadFolderConfig.ts");
+  assert.deepEqual(getFilesystemBrowseRoots(), []);
+  assert.equal(resolveSafeBrowsePath(tempDir), null);
   if (previousRoots === undefined) delete process.env.FILE_BROWSE_ROOTS;
   else process.env.FILE_BROWSE_ROOTS = previousRoots;
 });

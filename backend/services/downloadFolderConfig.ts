@@ -72,13 +72,14 @@ function isExistingDirectory(targetPath: string) {
 }
 
 export function getFilesystemBrowseRoots(): string[] {
-  const configured = String(process.env.FILE_BROWSE_ROOTS || "")
+  const rawConfigured = String(process.env.FILE_BROWSE_ROOTS || "")
     .split(",")
     .map((entry) => entry.trim())
-    .filter(Boolean)
-    .map((entry) => resolvePathValue(entry) as string)
-    .filter((entry) => isExistingDirectory(entry));
-  if (configured.length) {
+    .filter(Boolean);
+  if (rawConfigured.length) {
+    const configured = rawConfigured
+      .map((entry) => resolvePathValue(entry) as string)
+      .filter((entry) => isExistingDirectory(entry));
     return [...new Set(configured.map((entry) => fs.realpathSync(entry)))];
   }
 
