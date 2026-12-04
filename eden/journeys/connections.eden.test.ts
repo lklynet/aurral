@@ -60,6 +60,29 @@ test.skipIf(!has("navidrome", "jellyfin"))("both media servers are history serve
   assert.ok(providers.includes("jellyfin"));
 });
 
+test.skipIf(!has("navidrome"))(
+  "a regular user connects and disconnects Navidrome history",
+  async () => {
+    const listener = new AurralApi(ports);
+    await listener.login(LISTENER);
+    await listener.put("/history-servers/navidrome", {
+      url: local(ports.navidrome),
+      username: "admin",
+      secret: "password",
+    });
+
+    const { servers } = v.parse(
+      v.object({ servers: v.array(v.looseObject({ provider: v.string() })) }),
+      await listener.get("/history-servers"),
+    );
+    assert.deepEqual(
+      servers.map((server) => server.provider),
+      ["navidrome"],
+    );
+    await listener.request("DELETE", "/history-servers/navidrome?deletePlays=true");
+  },
+);
+
 test.skipIf(!has("plugins"))(
   "the fixture plugin passes its test and hears about a play",
   async () => {

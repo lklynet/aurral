@@ -1,6 +1,6 @@
 import { Hono } from "hono";
 import * as v from "valibot";
-import { requireAuth, requirePermission, requireUserAccount } from "../middleware/guards.ts";
+import { requireAuth, requireUserAccount } from "../middleware/guards.ts";
 import type { AppEnv } from "../middleware/requestUser.ts";
 import { validate } from "../middleware/validate.ts";
 import { validateExternalUrl } from "../services/urlValidator.ts";
@@ -53,7 +53,7 @@ export default new Hono<AppEnv>()
   )
   .put(
     "/:provider",
-    requirePermission("accessSettings"),
+    requireAuth,
     requireUserAccount,
     validate("param", loginProviderParam),
     validate("json", connectBody),
