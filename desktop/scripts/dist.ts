@@ -392,9 +392,14 @@ const stableTags = () =>
 
 const appVersion = nightly ? nightlyAppVersion(nightly.run, stableTags()) : version;
 
+const frontendEnv = {
+  VITE_APP_VERSION: version,
+  VITE_RELEASE_CHANNEL: nightly ? "nightly" : "stable",
+};
+
 fs.rmSync(path.join(repo, "frontend", "dist-hosted"), { recursive: true, force: true });
-run("pnpm", ["run", "build"], desktop, { VITE_APP_VERSION: version });
-run("pnpm", ["--filter", "aurral-frontend", "run", "build"], repo, { VITE_APP_VERSION: version });
+run("pnpm", ["run", "build"], desktop, frontendEnv);
+run("pnpm", ["--filter", "aurral-frontend", "run", "build"], repo, frontendEnv);
 run("pnpm", ["run", "build:backend"], repo);
 stageServer();
 if (bundlesNode) await stageNode();
