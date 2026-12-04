@@ -92,6 +92,9 @@ const SIGNING_ENV = [
   "APPLE_ID",
   "APPLE_APP_SPECIFIC_PASSWORD",
   "APPLE_TEAM_ID",
+  "APPLE_API_KEY",
+  "APPLE_API_KEY_ID",
+  "APPLE_API_ISSUER",
 ];
 // CI passes a missing secret as "", and electron-builder reads an empty CSC_LINK as a path.
 const signingEnv = Object.fromEntries(
