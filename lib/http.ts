@@ -22,6 +22,7 @@ export interface HttpOptions {
   okStatus?: (status: number) => boolean;
   publicOnly?: boolean;
   keepMethodOnRedirect?: boolean;
+  validateRedirect?: (nextUrl: string, currentUrl: string) => boolean | Promise<boolean>;
 }
 
 export interface HttpResponse {
@@ -557,6 +558,13 @@ async function request(inputUrl: string, options: HttpOptions = {}): Promise<Htt
         );
       }
       const nextUrl = new URL(location, url).href;
+      if (options.validateRedirect && !(await options.validateRedirect(nextUrl, url))) {
+        throw new HttpError(
+          "Refusing unsafe redirect target",
+          { method, url },
+          { code: "UNSAFE_REDIRECT" },
+        );
+      }
       const crossesOrigin = new URL(url).origin !== new URL(nextUrl).origin;
       if (crossesOrigin) {
         removeHeaders(headers, SENSITIVE_REDIRECT_HEADERS);

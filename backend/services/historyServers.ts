@@ -3,6 +3,7 @@ import { unknownList } from "../../lib/unknownList.ts";
 import * as v from "valibot";
 import { http } from "../../lib/http.ts";
 import { asAppError } from "../../lib/errors.ts";
+import { resolvePublicUrl } from "../../lib/publicUrl.ts";
 import { db } from "../config/db-sqlite.ts";
 import { decryptWithKey, encryptWithKey } from "../config/encryption.ts";
 import { getSettingsEncryptionKey } from "../db/helpers/settings.ts";
@@ -11,6 +12,7 @@ import { getPlexServer } from "./plex.ts";
 import type { ImportedFavorite } from "./subsonicLibraryService.ts";
 import { requestUserDiscoveryRefresh } from "./discovery/index.ts";
 import { importFavorites } from "./subsonicLibraryService.ts";
+import { validateExternalUrl } from "./urlValidator.ts";
 
 export const HISTORY_SERVER_PROVIDERS = ["navidrome", "plex", "jellyfin"] as const;
 export type HistoryServerProvider = (typeof HISTORY_SERVER_PROVIDERS)[number];
@@ -53,12 +55,24 @@ const sameName = (left: unknown, right: string) => text(left).toLowerCase() === 
 
 export class HistoryServerError extends Error {}
 
+const validateHistoryServerRedirect = async (nextUrl: string, currentUrl: string) => {
+  if (new URL(nextUrl).origin === new URL(currentUrl).origin) return true;
+  if (!validateExternalUrl(nextUrl).valid) return false;
+  try {
+    await resolvePublicUrl(nextUrl);
+    return true;
+  } catch {
+    return false;
+  }
+};
+const safeRedirects = { validateRedirect: validateHistoryServerRedirect };
+
 async function navidromeToken({ url, username, secret }: Connection) {
   try {
     const { data } = await http.post(
       `${url}/auth/login`,
       { username, password: secret },
-      { timeoutMs: TIMEOUT_MS },
+      { timeoutMs: TIMEOUT_MS, ...safeRedirects },
     );
     const token = text(object(data).token);
     if (!token) throw new HistoryServerError("Navidrome did not accept the login");
@@ -90,6 +104,7 @@ const navidrome: Provider = {
       const { data } = await http.get(`${connection.url}/api/scrobble?${query}`, {
         headers,
         timeoutMs: TIMEOUT_MS,
+        ...safeRedirects,
       });
       if (!Array.isArray(data)) throw new HistoryServerError("Navidrome history is unavailable");
       const rows = data.map(object);
@@ -103,6 +118,7 @@ const navidrome: Provider = {
         const found = await http.get(`${connection.url}/api/song?${ids}`, {
           headers,
           timeoutMs: TIMEOUT_MS,
+          ...safeRedirects,
         });
         for (const song of unknownList(found.data).map(object)) songs.set(text(song.id), song);
       }
@@ -141,6 +157,7 @@ async function navidromeFavorites({
       f: "json",
     },
     timeoutMs: TIMEOUT_MS,
+    ...safeRedirects,
   });
   const response = object(object(data)["subsonic-response"]);
   if (response.status !== "ok") {
@@ -200,6 +217,7 @@ const readPlex: Reader = async function* ({ url, secret, accountId }, since, unt
       },
       headers: plexHeaders(secret),
       timeoutMs: TIMEOUT_MS,
+      ...safeRedirects,
     });
     const container = object(object(data).MediaContainer);
     if (!Array.isArray(container.Metadata) && container.size !== 0)
@@ -228,7 +246,7 @@ async function playbackReporting({ url, secret }: Connection, sql: string) {
     const { data } = await http.post(
       `${url}/user_usage_stats/submit_custom_query`,
       { CustomQueryString: sql, ReplaceUserId: false },
-      { headers: jellyfinHeaders(secret), timeoutMs: TIMEOUT_MS },
+      { headers: jellyfinHeaders(secret), timeoutMs: TIMEOUT_MS, ...safeRedirects },
     );
     const result = object(data);
     if (!Array.isArray(result.results)) throw new Error(text(result.message));
@@ -256,6 +274,7 @@ const jellyfin: Provider = {
     const { data } = await http.get(`${connection.url}/Users`, {
       headers: jellyfinHeaders(connection.secret),
       timeoutMs: TIMEOUT_MS,
+      ...safeRedirects,
     });
     const user = unknownList(data)
       .map(object)
@@ -285,6 +304,7 @@ const jellyfin: Provider = {
           },
           headers: jellyfinHeaders(connection.secret),
           timeoutMs: TIMEOUT_MS,
+          ...safeRedirects,
         });
         for (const item of unknownList(object(data).Items).map(object))
           items.set(text(item.Id), item);

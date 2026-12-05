@@ -54,6 +54,7 @@ afterAll(async () => {
 });
 
 const serverList = v.object({ servers: v.array(v.object({ username: v.string() })) });
+const loginBody = v.object({ password: v.string() });
 
 const importedPlays = () =>
   db
@@ -99,6 +100,67 @@ test("admin and non-admin users connect and see only their own Navidrome history
       .servers.map((server) => server.username),
     ["admin-navidrome"],
   );
+});
+
+test("Navidrome redirects cannot reach private, loopback, or metadata targets", async () => {
+  for (const target of [
+    "http://127.0.0.1/auth/login",
+    "http://10.0.0.8/auth/login",
+    "http://169.254.169.254/latest/meta-data",
+  ]) {
+    let reachedTarget = false;
+    globalThis.fetch = async (input) => {
+      const url = new URL(String(input));
+      if (url.hostname === "navidrome.test") {
+        return new Response(null, {
+          status: 307,
+          headers: { location: "http://8.8.8.8/hop" },
+        });
+      }
+      if (url.host === "8.8.8.8") {
+        return new Response(null, { status: 307, headers: { location: target } });
+      }
+      reachedTarget = true;
+      return Response.json({ token: "native-token" });
+    };
+
+    await assert.rejects(
+      servers.connectHistoryServer(userId, "navidrome", {
+        url: "http://navidrome.test",
+        username: "listener",
+        secret: "password",
+      }),
+      (error) => error instanceof Error && error.message.includes("redirect"),
+    );
+    assert.equal(reachedTarget, false);
+  }
+});
+
+test("Navidrome follows a redirect to a public target", async () => {
+  let reachedTarget = false;
+  globalThis.fetch = async (input, init) => {
+    const url = new URL(String(input));
+    if (url.hostname === "navidrome.test") {
+      return new Response(null, {
+        status: 307,
+        headers: { location: "http://8.8.8.8/auth/login" },
+      });
+    }
+    reachedTarget = true;
+    assert.equal(url.host, "8.8.8.8");
+    assert.equal(
+      v.parse(loginBody, JSON.parse(String(init?.body)) as unknown).password,
+      "password",
+    );
+    return Response.json({ token: "native-token" });
+  };
+
+  await servers.connectHistoryServer(userId, "navidrome", {
+    url: "http://navidrome.test",
+    username: "listener",
+    secret: "password",
+  });
+  assert.equal(reachedTarget, true);
 });
 
 test("Navidrome plays import once, stay out of the app's play list, and stay on disconnect unless deleted", async () => {
