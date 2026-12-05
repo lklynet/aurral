@@ -39,7 +39,7 @@ Pull requests receive one automatic `size:*` label based on changed lines.
 
 We are most likely to accept:
 
-- Small, focused bug fixes.
+- Small, focused bug fixes that solve the problem at its root or boundary rather than tacking on workarounds.
 - Reliability and performance fixes.
 - Tests, documentation, and focused maintenance.
 - A feature that has been discussed and approved before implementation.
@@ -50,6 +50,7 @@ Keep each pull request about one problem or one closely related change. If you h
 
 We are unlikely to accept:
 
+- Bandaids that hide a symptom instead of fixing the root cause or boundary, such as caching around a slow query, bypassing a limit instead of fixing the scheduler, or layering special-case filters and fallback glue on top of a broken design.
 - Several new features bundled into one pull request.
 - Unapproved feature work.
 - New settings where one good default would do.
