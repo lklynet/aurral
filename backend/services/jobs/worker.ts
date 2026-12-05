@@ -231,7 +231,16 @@ export function createJobWorker<Payload extends object>(
     }
     const heartbeat = setInterval(
       () => {
-        const state = job.heartbeat();
+        let state: ReturnType<typeof job.heartbeat>;
+        try {
+          state = job.heartbeat();
+        } catch (error) {
+          // A long write elsewhere (a Library scan) can hold the database past the busy timeout.
+          // Skip this beat instead of letting the timer throw and take the whole worker down;
+          // the lease outlasts several beats, and a lease that does run out is reported as "lost".
+          if (String((error as { code?: unknown })?.code ?? "").startsWith("SQLITE_BUSY")) return;
+          throw error;
+        }
         if (state === "lost") controller.abort(jobInterruption("Background job claim lost"));
         if (state === "cancelled") {
           controller.abort(Object.assign(new Error("Job cancelled"), { code: CANCELLED }));

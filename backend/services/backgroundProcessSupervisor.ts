@@ -289,7 +289,9 @@ export function createBackgroundProcessSupervisor({
         logger.error?.(`[BackgroundWorkers] Could not handle ${group} message:`, error);
       }
     });
-    child.once("error", (error) => {
+    // "on", not "once": a child that is exiting can fail more than one IPC write (EPIPE), and an
+    // "error" event with no listener is thrown in the main process and stops the whole app.
+    child.on("error", (error) => {
       logger.error?.(`[BackgroundWorkers] ${group} process error:`, error);
     });
     let exited = false;
