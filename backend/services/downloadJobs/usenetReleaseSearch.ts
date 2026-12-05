@@ -30,7 +30,11 @@ import { stripSearchApostrophes } from "../usenetClientCommon.ts";
 
 const AUDIO_CATEGORY_MIN = 3000;
 const AUDIO_CATEGORY_MAX = 3999;
+const AUDIO_VIDEO_CATEGORY = 3020;
 const DEFAULT_MAX_RELEASE_SIZE_MB = 2500;
+const AUDIO_FORMAT_MARKER = /\b(?:flac|mp3|aac|m4a|ogg|wav|opus|alac|ape|wma|lossless)\b/u;
+const VIDEO_RESOLUTION_MARKER = /\b(?:720|1080|2160)p\b/u;
+const VIDEO_CODEC_OR_SOURCE_MARKER = /\b(?:x264|x265|h264|h265|hevc|hdtv|web dl|webdl|webrip)\b/u;
 
 export interface UsenetRelease {
   guid?: string | null;
@@ -68,8 +72,25 @@ function hasAudioCategory(release: UsenetRelease) {
   if (categories.length === 0) return true;
   return categories.some((category) => {
     const id = Number(category);
-    return Number.isFinite(id) && id >= AUDIO_CATEGORY_MIN && id <= AUDIO_CATEGORY_MAX;
+    return (
+      Number.isFinite(id) &&
+      id >= AUDIO_CATEGORY_MIN &&
+      id <= AUDIO_CATEGORY_MAX &&
+      id !== AUDIO_VIDEO_CATEGORY
+    );
   });
+}
+
+// Resolution alone can be a title word, and a codec alone can be a scene
+// group name. Together they describe a video release unless an audio format
+// is named too.
+function hasVideoOnlyTitle(title: string) {
+  const text = splitGluedSourceCodec(titleWords(title).join(" "));
+  return (
+    !AUDIO_FORMAT_MARKER.test(text) &&
+    VIDEO_RESOLUTION_MARKER.test(text) &&
+    VIDEO_CODEC_OR_SOURCE_MARKER.test(text)
+  );
 }
 
 function hasConflictingYear(title: string, expectedYear: string | null) {
@@ -323,7 +344,7 @@ export function rankUsenetReleases<Release extends UsenetRelease>(
       }
     }
     const { hasAlbum, hasArtist, hasTrack } = matched;
-    const admissible = hasAudioCategory(release) && matched.admissible;
+    const admissible = hasAudioCategory(release) && !hasVideoOnlyTitle(title) && matched.admissible;
     if (!admissible) {
       ranked.push({
         raw,

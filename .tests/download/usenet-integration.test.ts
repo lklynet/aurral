@@ -892,6 +892,54 @@ test("Usenet matcher prefers matching audio releases and keeps fallback candidat
   }
 });
 
+test("release ranking leaves video-only Prowlarr categories and clear video titles out", () => {
+  const context = {
+    artistName: "Example Artist",
+    trackName: "Signal Fire",
+    albumName: "Bright Static",
+  };
+  const rankedRelease = (categories: number[], title = "Example Artist - Signal Fire") =>
+    rankUsenetReleases(
+      [
+        {
+          title,
+          protocol: "torrent",
+          downloadUrl: "https://indexer/download/1",
+          indexerId: 1,
+          categories,
+          size: 100 * 1024 * 1024,
+        },
+      ],
+      context,
+      { protocol: "torrent" },
+    )[0];
+
+  for (const categories of [[3020], [2000], [5000], [3020, 5000]]) {
+    assert.equal(rankedRelease(categories)?.releaseAdmissible, false, categories.join("+"));
+  }
+  for (const categories of [[3000, 3020], [3010], []]) {
+    assert.equal(rankedRelease(categories)?.releaseAdmissible, true, categories.join("+"));
+  }
+
+  for (const title of [
+    "Example Artist-Signal Fire-DDC-1080p-x264-2021-GROUP",
+    "Example Artist - Signal Fire (The Late Show 2021-04-29) 1080p HDTV",
+    "Example Artist - Signal Fire 2160p HEVC WEB-DL",
+  ]) {
+    assert.equal(rankedRelease([], title)?.releaseAdmissible, false, title);
+  }
+  for (const title of [
+    "Example Artist - Signal Fire 1080p FLAC",
+    "Example Artist - Signal Fire 1080p x264 (FLAC)",
+    "Example Artist - Signal Fire 1080p MP3",
+    "Example Artist - Signal Fire 1080p",
+    "Example Artist - Signal Fire x264",
+    "Example Artist-Bright Static-WEBDL-2024-GRP",
+  ]) {
+    assert.equal(rankedRelease([], title)?.releaseAdmissible, true, title);
+  }
+});
+
 for (const albumGrab of [false, true]) {
   test(`Usenet continues past ${albumGrab ? "track-only album-grab" : "denied"} results`, async () => {
     vi.spyOn(prowlarrClient, "getEnabledUsenetIndexers").mockImplementation(async () => [
