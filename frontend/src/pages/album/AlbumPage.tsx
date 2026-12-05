@@ -76,6 +76,8 @@ import { useLibraryAlbumState } from "./useLibraryAlbumState.ts";
 import { useReleaseCover } from "./useReleaseCover.ts";
 import { useAlbumEditions } from "./useAlbumEditions.tsx";
 import { getApiErrorMessage } from "../../utils/api/errors.ts";
+import { LibraryScanProgress } from "../library/LibraryScanProgress.tsx";
+import { useLibraryRescan } from "../library/libraryRescans.ts";
 
 const ArtworkLightbox = lazy(() => import("../../components/ArtworkLightbox.tsx"));
 const StatePanel = lazy(() => import("../../components/StatePanel"));
@@ -137,6 +139,7 @@ function AlbumPage() {
     },
     [libraryAlbum?.id, navigate, previewQuery],
   );
+  const rescan = useLibraryRescan();
   const actions = useLibraryActions({
     libraryQueryKey: libraryQueryOptions.queryKey,
     library,
@@ -688,7 +691,9 @@ function AlbumPage() {
           )
         }
         status={
-          showStatus && libraryAlbum ? (
+          rescan ? (
+            <LibraryScanProgress status={rescan.status} subject={rescan.label} />
+          ) : showStatus && libraryAlbum ? (
             <AlbumDownloadStatus
               key={libraryAlbum.id}
               album={libraryAlbum}

@@ -116,7 +116,10 @@ import {
   useLibraryScanRefresh,
   useLibraryViewData,
   waitForLibraryScan,
+  type LibraryScanStatus,
 } from "./library/libraryShared.tsx";
+import { LibraryScanProgress } from "./library/LibraryScanProgress.tsx";
+import { useLibraryRescan } from "./library/libraryRescans.ts";
 import { getApiErrorMessage, getApiErrorText } from "../utils/api/errors.ts";
 import { genreKey } from "../../../lib/genreKey.ts";
 
@@ -204,6 +207,8 @@ function LibraryPage() {
   const [filtersOpen, setFiltersOpen] = useState<boolean | null>(null);
   const filterButtonRef = useRef<HTMLButtonElement>(null);
   const [refreshing, setRefreshing] = useState(false);
+  const [scanStatus, setScanStatus] = useState<LibraryScanStatus | null>(null);
+  const rescan = useLibraryRescan();
   const refreshAttemptRef = useRef(0);
   const [mbidArtist, setMbidArtist] = useState<LibraryArtist | null | undefined>(null);
   const [homeAlbumsGridRef, homeAlbumColumns] = useResponsiveReleaseLimit({
@@ -221,7 +226,11 @@ function LibraryPage() {
 
   const pollLibraryRefresh = useCallback(
     async (jobId: number, attempt: number, successMessage = "") => {
-      const done = await waitForLibraryScan(jobId, () => refreshAttemptRef.current === attempt);
+      const done = await waitForLibraryScan(
+        jobId,
+        () => refreshAttemptRef.current === attempt,
+        setScanStatus,
+      );
       if (done && successMessage) showSuccess(successMessage);
     },
     [showSuccess],
@@ -252,7 +261,10 @@ function LibraryPage() {
             );
           }
         } finally {
-          if (refreshAttemptRef.current === attempt) setRefreshing(false);
+          if (refreshAttemptRef.current === attempt) {
+            setRefreshing(false);
+            setScanStatus(null);
+          }
         }
       } catch {}
     };
@@ -287,7 +299,10 @@ function LibraryPage() {
           );
         }
       } finally {
-        if (refreshAttemptRef.current === attempt) setRefreshing(false);
+        if (refreshAttemptRef.current === attempt) {
+          setRefreshing(false);
+          setScanStatus(null);
+        }
       }
     },
     [pollLibraryRefresh, refreshing, showError],
@@ -1350,6 +1365,12 @@ function LibraryPage() {
     </div>
   );
 
+  const scanProgress = refreshing ? (
+    <LibraryScanProgress status={scanStatus} />
+  ) : rescan ? (
+    <LibraryScanProgress status={rescan.status} subject={rescan.label} />
+  ) : null;
+
   const renderLibraryArtistDetail = (modals: ReactNode) =>
     libraryArtist ? (
       <Suspense
@@ -1371,6 +1392,7 @@ function LibraryPage() {
           actions={actions}
           loadTracks={() => loadArtistTracks(libraryArtist)}
           renderAlbumCard={renderAlbumCard}
+          scanProgress={scanProgress}
           menu={artistMenuProps(libraryArtist)}
           menuItems={[
             discoverArtistMenuItem(libraryArtist),
@@ -1668,6 +1690,7 @@ function LibraryPage() {
             )}
           </div>
         </div>
+        {scanProgress}
         {showToolbar && (
           <>
             <div className="native-library-toolbar">

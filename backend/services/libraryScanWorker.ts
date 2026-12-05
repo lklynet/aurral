@@ -17,6 +17,7 @@ import { readOnlyFolderPaths } from "./libraryFolders.ts";
 import { scheduleReleaseMetadataRefresh } from "./releaseMetadataSync.ts";
 import { logger, safeLogDiagnostic } from "./logger.ts";
 import { websocketService } from "./websocketService.ts";
+import { createLibraryScanProgress, readLibraryScanProgress } from "./libraryScanProgress.ts";
 import { unknownList } from "../../lib/unknownList.ts";
 
 const LIBRARY_SCAN_REGISTRY_KEY = "pendingLibraryScanJob";
@@ -454,16 +455,18 @@ export function getLibraryScanStatus(jobId: string | number) {
   const normalizedJobId = Number(jobId);
   if (!Number.isSafeInteger(normalizedJobId) || normalizedJobId <= 0) return null;
   const job = libraryScanQueue.getJob(normalizedJobId);
-  if (!job) return { jobId: normalizedJobId, status: "unknown", error: null };
+  if (!job) return { jobId: normalizedJobId, status: "unknown", error: null, progress: null };
   const registry = getScanRegistry();
   const handingOff =
     job.state === "done" &&
     normalizeJobId(registry.jobId) === normalizedJobId &&
     registry.inFlightActive === true;
+  const status = handingOff ? SCAN_STATUS.running : SCAN_STATUS[job.state];
   return {
     jobId: normalizedJobId,
-    status: handingOff ? SCAN_STATUS.running : SCAN_STATUS[job.state],
+    status,
     error: job.state === "failed" || job.state === "cancelled" ? job.last_error : null,
+    progress: status === SCAN_STATUS.running ? readLibraryScanProgress(normalizedJobId) : null,
   };
 }
 
@@ -527,15 +530,18 @@ const {
     return claimScheduledLibraryScanJob(job.id, job.payload);
   },
   processJob: async (payload, job) => {
-    const { scanConfiguredLibrary } = await import("./libraryIndexService.ts");
+    const { scanConfiguredLibrary, LIBRARY_INDEX_FINISHING_STEPS } =
+      await import("./libraryIndexService.ts");
     const { includeReadOnly, force, changedPaths } = beginLibraryScanJob(job.id, payload);
     const changedFiles = new Set<string>();
     const startedAt = Date.now();
+    const progress = createLibraryScanProgress(job.id, LIBRARY_INDEX_FINISHING_STEPS + 4);
     const { readOnly } = await scanConfiguredLibrary({
       includeReadOnly,
       changedPaths,
       force,
       changedFiles,
+      progress,
     });
     if (!readOnly.error && !readOnly.rootsMissed)
       noteLibraryScanned({ includeReadOnly, changedPaths, startedAt });
@@ -543,13 +549,17 @@ const {
       const { resolveChangedAlbumCovers } = await import("./libraryArtwork.ts");
       await resolveChangedAlbumCovers(changedFiles);
     }
+    progress.step();
     await followChangedJobFiles(changedFiles);
+    progress.step();
     const { settleIngestedMusic } = await import("./libraryFiles/ingest.ts");
     await settleIngestedMusic();
+    progress.step();
     const { pruneLibraryArtwork } = await import("./libraryArtwork.ts");
     await pruneLibraryArtwork().catch((error) =>
       console.error("[libraryScanWorker] Could not prune library artwork:", error),
     );
+    progress.step();
     websocketService.broadcast("library", { type: "library_scan_completed" });
   },
   resolveRetry(error, job) {

@@ -513,6 +513,7 @@ async function handleSubsonicRequest(c: Context<AppEnv>, requestedMethod: string
     return ok({
       scanStatus: {
         scanning: status?.status === "queued" || status?.status === "running",
+        ...(status?.progress?.stage === "files" && { count: status.progress.done }),
       },
     });
   }
