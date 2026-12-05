@@ -55,6 +55,7 @@ const range = (value: string) => ({ headers: { Range: value } });
 
 test("a format named like an Object method gets a generic audio type", () => {
   assert.equal(audioContentType("FLAC"), "audio/flac");
+  assert.equal(audioContentType("aif"), "audio/x-aiff");
   assert.equal(audioContentType("constructor"), "audio/constructor");
   assert.equal(audioContentType("toString"), "audio/tostring");
 });
