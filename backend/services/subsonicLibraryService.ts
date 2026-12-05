@@ -3,6 +3,8 @@ import { lenientCount, lenientText } from "./integrationData.ts";
 import { audioContentType } from "./audioFileStream.ts";
 import { playlistJobEntries, staticPlaylistJobs } from "./playlists/playlistJobs.ts";
 import { randomUUID } from "node:crypto";
+import { performance } from "node:perf_hooks";
+import { logger } from "./logger.ts";
 import type { RequestUser } from "../middleware/requestUser.ts";
 import { dbOps, userOps } from "../db/helpers/index.ts";
 import { db } from "../config/db-sqlite.ts";
@@ -2253,21 +2255,91 @@ export function getSubsonicPlaylists(user: SubsonicUser) {
   return [...flows, ...staticPlaylists];
 }
 
+// Building a playlist reads the viewer's stars, a ratings average over every row, and looks up
+// every song in the Library, about 20 ms a song. That is 1 to 2 s for a 50-song mix while
+// downloads are running, and it blocks every other request meanwhile. The built playlist is kept
+// per user and playlist. The key holds everything a viewer can change and expect to see at once:
+// the playlist itself, its jobs, this user's stars, everyone's ratings, and artwork revisions. A
+// change that only touches the Library (a scan matching a song to a Library track) shows once the
+// entry expires, and the song plays from its download either way.
+const PLAYLIST_CACHE_TTL_MS = 15 * 60_000;
+const PLAYLIST_CACHE_LIMIT = 200;
+const SLOW_PLAYLIST_MS = 750;
+type BuiltPlaylist = NonNullable<ReturnType<typeof buildSubsonicPlaylist>>;
+const playlistCache = new Map<string, { key: string; at: number; value: BuiltPlaylist }>();
+const ratingsStampStmt = db.prepare<[], { n: number; at: number | null; total: number | null }>(
+  "SELECT COUNT(*) AS n, MAX(updated_at) AS at, SUM(rating) AS total FROM subsonic_ratings",
+);
+
 export function getSubsonicPlaylist(value: string, user: SubsonicUser) {
+  const started = performance.now();
   const parsed = parseId(value);
   const kind = parsed?.kind === "shared" ? "shared" : "flow";
   const playlist = playlistFromId(user, value);
   if (!playlist || (kind === "flow" && !flowPlaylistConfig.isEnabled(playlist.id))) return null;
   const entries = playlistJobEntries(playlist).filter(({ job }) => isPlayableJob(job));
+  const ratings = ratingsStampStmt.get();
+  const key = JSON.stringify([
+    playlist,
+    entries.map(({ job, trackIndex }) => [
+      job.id,
+      trackIndex,
+      job.finalPath ?? null,
+      job.completedAt ?? null,
+    ]),
+    user?.id ? Number(getStarsChangedStmt.get(user.id)?.changed_at) || 0 : 0,
+    [ratings?.n ?? 0, ratings?.at ?? 0, ratings?.total ?? 0],
+    getCustomArtworkRevision("playlist-track"),
+    getCustomArtworkRevision("album"),
+    getCustomArtworkRevision("track"),
+    getPlaylistArtworkState(playlist.id)?.revision ?? 0,
+    userOps.getUserById(playlist.ownerUserId)?.username || "",
+  ]);
+  const slot = `${user?.id ?? 0}:${kind}:${playlist.id}`;
+  const hit = playlistCache.get(slot);
+  if (hit && hit.key === key && Date.now() - hit.at < PLAYLIST_CACHE_TTL_MS) {
+    playlistCache.delete(slot);
+    playlistCache.set(slot, hit);
+    return structuredClone(hit.value);
+  }
+  const keyed = performance.now();
+  const built = buildSubsonicPlaylist(kind, playlist, entries, user, started, keyed);
+  playlistCache.delete(slot);
+  playlistCache.set(slot, { key, at: Date.now(), value: built });
+  while (playlistCache.size > PLAYLIST_CACHE_LIMIT) {
+    playlistCache.delete(playlistCache.keys().next().value!);
+  }
+  return structuredClone(built);
+}
+
+function buildSubsonicPlaylist(
+  kind: "flow" | "shared",
+  playlist: NonNullable<ReturnType<typeof playlistFromId>>,
+  entries: ReturnType<typeof playlistJobEntries>,
+  user: SubsonicUser,
+  started: number,
+  keyed: number,
+) {
   const jobs = entries.map(({ job }) => job);
   const viewer = viewerFor(user);
+  const viewed = performance.now();
   const owned = resolveLibraryTracks(jobs.map((job) => trackFromJob(job)));
+  const resolved = performance.now();
   const customArtwork = getCustomArtworkMap(
     "playlist-track",
     jobs.map((job) => job.id),
   );
   const artworkChangedAt = latestArtworkChange(customArtwork);
   const coverRevision = getPlaylistArtworkState(playlist.id)?.revision;
+  const total = performance.now() - started;
+  if (total >= SLOW_PLAYLIST_MS) {
+    logger.info(
+      "subsonic",
+      `getPlaylist ${playlist.id} built in ${Math.round(total)} ms (${jobs.length} songs: ` +
+        `key ${Math.round(keyed - started)}, viewer ${Math.round(viewed - keyed)}, ` +
+        `library ${Math.round(resolved - viewed)}, rest ${Math.round(performance.now() - resolved)})`,
+    );
+  }
   return {
     id: idFor(kind, playlist.id),
     name: playlist.name,
