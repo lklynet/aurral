@@ -38,6 +38,7 @@ export const integrationSettingsSchema = v.looseObject({
     promptDismissed: flag,
     priority: count,
     albumPriority: count,
+    albumShare: count,
     preferredFormat: text,
     preferredFormatStrict: flag,
   }),
@@ -63,6 +64,7 @@ export const integrationSettingsSchema = v.looseObject({
     category: text,
     priority: count,
     albumPriority: count,
+    albumShare: count,
     completedPath: text,
   }),
   sabnzbd: service({
@@ -72,6 +74,7 @@ export const integrationSettingsSchema = v.looseObject({
     category: text,
     priority: count,
     albumPriority: count,
+    albumShare: count,
   }),
   tidarr: service({
     enabled: flag,
@@ -79,6 +82,7 @@ export const integrationSettingsSchema = v.looseObject({
     apiKey: text,
     priority: count,
     albumPriority: count,
+    albumShare: count,
   }),
   qbittorrent: service({
     enabled: flag,
@@ -88,6 +92,7 @@ export const integrationSettingsSchema = v.looseObject({
     category: text,
     priority: count,
     albumPriority: count,
+    albumShare: count,
   }),
   ytdlp: service({ enabled: flag, priority: count, stagingPath: text, cookiesPath: text }),
   deemix: service({
@@ -96,6 +101,7 @@ export const integrationSettingsSchema = v.looseObject({
     bitrate: count,
     priority: count,
     albumPriority: count,
+    albumShare: count,
   }),
   ticketmaster: service({
     apiKey: text,

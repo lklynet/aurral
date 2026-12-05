@@ -1,4 +1,5 @@
 import { isOwnKey } from "../../lib/ownKey.ts";
+import { isRecord } from "../../lib/isRecord.ts";
 import { dbOps } from "../db/helpers/index.ts";
 import { prowlarrClient } from "./prowlarrClient.ts";
 import { getDownloadClient, getUsenetClient } from "./download/downloadClientSettings.ts";
@@ -63,6 +64,15 @@ function getDeemixPriority() {
 function getYtdlpPriority() {
   const ytdlp = getIntegrations().ytdlp || {};
   return normalizePriority(ytdlp.priority, 50);
+}
+
+// A source's share of the first source for new album downloads (0 when unset). See
+// pickAlbumShareSource in downloadPipeline.ts.
+export function getAlbumShare(sourceId: string) {
+  const key = sourceId === "usenet" ? getUsenetClient().key : sourceId;
+  const entry: unknown = Reflect.get(getIntegrations(), key);
+  const parsed = Number(isRecord(entry) ? entry.albumShare : undefined);
+  return Number.isFinite(parsed) && parsed > 0 ? Math.floor(parsed) : 0;
 }
 
 export function getDownloadSourceStatus() {
