@@ -74,7 +74,15 @@ async function startFake() {
     unavailable: new Set<string>(),
     added: [] as FormData[],
     deleted: [] as string[],
+    tagList: [] as string[],
+    offeredTags: [] as string[],
+    deletedTags: [] as string[],
+    failTagDeletion: false,
     onAdd: (_tag: string) => {},
+  };
+  const rememberTags = (value: string) => {
+    for (const tag of value.split(",").map((entry) => entry.trim()))
+      if (tag && !fake.tagList.includes(tag)) fake.tagList.push(tag);
   };
   const byHash = (hash: string | null) => fake.torrents.find((torrent) => torrent.hash === hash);
   const server = await createMockHttpServer(async (request, response) => {
@@ -125,6 +133,9 @@ async function startFake() {
           headers: { "content-type": String(request.headers["content-type"]) },
           body: payload,
         }).formData();
+        const tag = String(form.get("tags") ?? "");
+        rememberTags(tag);
+        fake.offeredTags.push(tag);
         if (
           fake.added.some((added) => added.get("urls") === form.get("urls") && form.get("urls"))
         ) {
@@ -138,11 +149,35 @@ async function startFake() {
       if (url.pathname === "/api/v2/torrents/addTags") {
         const form = new URLSearchParams(payload.toString());
         const torrent = byHash(form.get("hashes"));
+        rememberTags(String(form.get("tags") ?? ""));
         if (torrent) torrent.tags = [torrent.tags, form.get("tags")].filter(Boolean).join(", ");
         return response.end();
       }
+      if (url.pathname === "/api/v2/torrents/tags") return json(response, fake.tagList);
+      if (url.pathname === "/api/v2/torrents/deleteTags") {
+        if (fake.failTagDeletion) {
+          response.writeHead(500);
+          return response.end();
+        }
+        const tags = String(new URLSearchParams(payload.toString()).get("tags") ?? "")
+          .split(",")
+          .map((tag) => tag.trim())
+          .filter(Boolean);
+        fake.deletedTags.push(...tags);
+        fake.tagList = fake.tagList.filter((tag) => !tags.includes(tag));
+        for (const torrent of fake.torrents)
+          torrent.tags = torrent.tags
+            .split(",")
+            .map((tag) => tag.trim())
+            .filter((tag) => tag && !tags.includes(tag))
+            .join(", ");
+        return response.end();
+      }
       if (url.pathname === "/api/v2/torrents/delete") {
-        fake.deleted.push(String(new URLSearchParams(payload.toString()).get("hashes")));
+        const hashes = String(new URLSearchParams(payload.toString()).get("hashes"));
+        fake.deleted.push(hashes);
+        const removed = new Set(hashes.split("|"));
+        fake.torrents = fake.torrents.filter((torrent) => !removed.has(torrent.hash));
         return response.end();
       }
     }
@@ -341,6 +376,7 @@ test("a download hands qBittorrent the torrent file, or the magnet Prowlarr's li
     qbittorrentSource.albums!.download({ result: magnet, album: ALBUM, directory, signal }),
     (error) => error instanceof DownloadSourceError && /didn't add/.test(error.message),
   );
+  assert.deepEqual(fake.deletedTags, [fake.offeredTags[2]]);
 });
 
 test("status waits for the torrent, signs in again when its session ends, then links the kept audio files into the download folder, and a connection test always checks the password", async () => {
@@ -400,18 +436,35 @@ test("discard removes an unfinished torrent and leaves a finished one seeding, m
   const torrent = { name: "", state: "downloading", save_path: "", files: [] };
   fake.torrents = [
     { ...torrent, hash: "other", progress: 0.1, tags: "" },
-    { ...torrent, hash: "partial", progress: 0.4, tags: "a" },
-    { ...torrent, hash: "done", state: "uploading", progress: 1, tags: "b" },
+    { ...torrent, hash: "partial", progress: 0.4, tags: "aurral-a" },
+    { ...torrent, hash: "done", state: "uploading", progress: 1, tags: "aurral-b" },
   ];
 
-  await qbittorrentSource.discard!("a");
-  await qbittorrentSource.discard!("b");
+  await qbittorrentSource.discard!("aurral-a");
+  await qbittorrentSource.discard!("aurral-b");
 
   assert.deepEqual(fake.deleted, ["partial"]);
-  assert.equal(
-    fake.torrents.find((torrent) => torrent.hash === "done")?.tags,
-    "b, aurral-rejected",
-  );
+  assert.deepEqual(fake.deletedTags, ["aurral-a", "aurral-b"]);
+  assert.equal(fake.torrents.find((torrent) => torrent.hash === "done")?.tags, "aurral-rejected");
+});
+
+test("a tag deletion failure doesn't fail a discard", async () => {
+  fake.failTagDeletion = true;
+  fake.torrents = [
+    {
+      hash: "done",
+      name: "",
+      state: "uploading",
+      progress: 1,
+      tags: "aurral-done",
+      save_path: "",
+      files: [],
+    },
+  ];
+
+  await qbittorrentSource.discard!("aurral-done");
+
+  assert.equal(fake.torrents[0]?.tags, "aurral-done, aurral-rejected");
 });
 
 test("cleanup removes imported and rejected torrents once qBittorrent stops seeding them", async () => {
@@ -429,6 +482,38 @@ test("cleanup removes imported and rejected torrents once qBittorrent stops seed
   await removeSeededTorrents();
 
   assert.deepEqual(fake.deleted, ["stopped|paused|rejected"]);
+  assert.deepEqual(fake.deletedTags, ["aurral-1", "aurral-2", "aurral-5"]);
+});
+
+test("cleanup removes Aurral download tags no torrent carries, but keeps its cleanup tags", async () => {
+  fake.tagList = [
+    "aurral-orphan",
+    "aurral-imported",
+    "aurral-rejected",
+    "aurral-live",
+    "unrelated",
+  ];
+  fake.torrents = [
+    {
+      hash: "live",
+      name: "",
+      state: "downloading",
+      progress: 0.2,
+      tags: "aurral-live, unrelated",
+      save_path: "",
+      files: [],
+    },
+  ];
+
+  await removeSeededTorrents();
+
+  assert.deepEqual(fake.deletedTags, ["aurral-orphan"]);
+  assert.deepEqual(fake.tagList, [
+    "aurral-imported",
+    "aurral-rejected",
+    "aurral-live",
+    "unrelated",
+  ]);
 });
 
 // An album torrent of Lowlands whose files are on disk, as qBittorrent

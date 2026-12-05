@@ -233,6 +233,12 @@ export class QbittorrentClient {
     return response.status !== 409 && !/fails/iu.test(String(response.data ?? ""));
   }
 
+  async torrents() {
+    const endpoint = "/api/v2/torrents/info";
+    const response = await this._request(endpoint);
+    return readMany(torrentSchema, response.data, { service: "qBittorrent", endpoint });
+  }
+
   // Older qBittorrent ignores the tag filter, so the tags are checked here too.
   async torrentsTagged(tag: string) {
     const endpoint = "/api/v2/torrents/info";
@@ -244,6 +250,12 @@ export class QbittorrentClient {
           .map((entry) => entry.trim())
           .includes(tag),
     );
+  }
+
+  async tags() {
+    const endpoint = "/api/v2/torrents/tags";
+    const response = await this._request(endpoint);
+    return readMany(v.string(), response.data, { service: "qBittorrent", endpoint });
   }
 
   // Older qBittorrent leaves out the index, which is the file's position.
@@ -280,6 +292,14 @@ export class QbittorrentClient {
     await this._request("/api/v2/torrents/addTags", {
       method: "POST",
       body: new URLSearchParams({ hashes: hash, tags: tag }),
+    });
+  }
+
+  async deleteTags(tags: string[]) {
+    if (tags.length === 0) return;
+    await this._request("/api/v2/torrents/deleteTags", {
+      method: "POST",
+      body: new URLSearchParams({ tags: tags.join(",") }),
     });
   }
 
