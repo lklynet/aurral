@@ -190,6 +190,44 @@ test("saving one setting keeps the others, and an empty value clears it", async 
   assert.deepEqual(await stored(), { token: "secret" });
 });
 
+test("a new plugin starts at the priority its manifest asks for, and an admin's choice outlasts an update", async () => {
+  const priorityOf = async (id: string) =>
+    (await listPlugins()).plugins.find((plugin) => plugin.id === id)?.priority;
+  const lastResort = (extra: Record<string, unknown> = {}) => ({
+    priority: 60,
+    settings: [{ key: "gap", label: "Gap", type: "number", placeholder: "5" }],
+    ...extra,
+  });
+
+  await install("plain", {}, "export default {};");
+  await install("late", lastResort(), "export default {};");
+  assert.equal(await priorityOf("plain"), 30);
+  assert.equal(await priorityOf("late"), 60);
+  assert.equal(
+    (await listPlugins()).plugins.find((plugin) => plugin.id === "late")?.manifest?.settings[0]
+      ?.placeholder,
+    "5",
+  );
+
+  await routes(admin).request("/plugins/late", json("PUT", { priority: 40 }));
+  await install("late", lastResort({ priority: 70, version: "1.1.0" }), "export default {};");
+  assert.equal(await priorityOf("late"), 40);
+
+  await install("loud", { priority: 5000 }, "export default {};");
+  await install(
+    "hint",
+    { settings: [{ key: "a", label: "A", type: "text", placeholder: "x".repeat(61) }] },
+    "export default {};",
+  );
+  const errors = Object.fromEntries(
+    (await listPlugins()).plugins
+      .filter((plugin) => ["loud", "hint"].includes(plugin.id))
+      .map((plugin) => [plugin.id, plugin.error]),
+  );
+  assert.match(errors.loud ?? "", /priority/);
+  assert.match(errors.hint ?? "", /placeholder/);
+});
+
 test("an admin-only action is hidden from other users and refused for them", async () => {
   await install(
     "retag",

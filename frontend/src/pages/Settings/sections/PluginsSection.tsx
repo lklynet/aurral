@@ -119,6 +119,7 @@ function SettingField({
         type={setting.type === "text" ? "text" : setting.type}
         autoComplete="off"
         spellCheck={false}
+        placeholder={setting.placeholder}
         value={value === undefined ? "" : String(value)}
         onCommit={(next) =>
           save(setting.type === "number" && next.trim() !== "" ? Number(next) : next.trim())
