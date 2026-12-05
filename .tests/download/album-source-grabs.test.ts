@@ -2164,7 +2164,11 @@ test("one Soulseek batch fills two sibling jobs", async (t) => {
   const album = await makeAlbum(t, "soulseek-grab");
   useSlskd();
   const client = getDownloadClient("slskd");
-  const remoteFiles = album.files.map((filePath) => ({ file: filePath, size: 0 }));
+  const remoteFiles = album.files.map((filePath, index) => ({
+    file: filePath,
+    size: 0,
+    jobId: album.ids[index],
+  }));
   const transfers = album.files.map((filePath, index) => ({
     id: `transfer-${index}`,
     username: "peer",
@@ -2202,6 +2206,13 @@ test("one Soulseek batch fills two sibling jobs", async (t) => {
   assert.ok(queued != null);
   assert.equal(enqueue.mock.calls.length, 1);
   assert.equal(enqueue.mock.calls[0]?.[0].files.length, 2);
+  for (const [index, id] of album.ids.entries()) {
+    const job = trackedJob(downloadTracker, id);
+    assert.deepEqual(
+      [job.remoteUsername, job.remoteFilename, job.downloadClientId],
+      ["peer", album.files[index], `transfer-${index}`],
+    );
+  }
   const polled = await processPipelinePayload(queued);
   assert.ok(polled != null);
   assert.equal(polled.phase, "finalize");
