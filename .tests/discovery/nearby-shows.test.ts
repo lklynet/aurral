@@ -1,7 +1,7 @@
 import { test, vi } from "vite-plus/test";
 import { testClient } from "hono/testing";
 import assert from "node:assert/strict";
-import { http } from "../../lib/http.ts";
+import { http, HttpError } from "../../lib/http.ts";
 
 import showsApp, {
   buildShowsResponseCacheKey,
@@ -428,4 +428,83 @@ test("lists an artist's own dates and pins the nearest one within the search rad
     ],
   );
   assert.deepEqual(keywords, ["Radiohead", "Radiohead"]);
+});
+
+test("falls back to ipwho.is, backs off for an hour after 429, and caches IP locations for 24h", async () => {
+  const lookups: string[] = [];
+  let now = Date.now() - 25 * 60 * 60 * 1000;
+  let rateLimited = true;
+  const nowSpy = vi.spyOn(Date, "now").mockImplementation(() => now);
+  try {
+    vi.spyOn(http, "get").mockImplementation(async (url) => {
+      lookups.push(url);
+      if (url.startsWith("https://ipapi.co/")) {
+        if (rateLimited) {
+          throw new HttpError(
+            "Request to ipapi.co failed with status code 429",
+            { method: "GET", url },
+            {
+              response: { status: 429, statusText: "Too Many Requests", headers: {}, data: null },
+            },
+          );
+        }
+        return ok({
+          city: "Denver",
+          region: "Colorado",
+          region_code: "CO",
+          country_code: "US",
+          postal: "80202",
+          latitude: 39.7392,
+          longitude: -104.9903,
+        });
+      }
+      if (url === "https://ipwho.is/198.51.100.30") {
+        return ok({
+          success: true,
+          city: "Austin",
+          region: "Texas",
+          region_code: "TX",
+          country_code: "US",
+          postal: "78701",
+          latitude: 30.2672,
+          longitude: -97.7431,
+        });
+      }
+      if (url === "https://ipwho.is/198.51.100.31") {
+        return ok({
+          success: true,
+          city: "Seattle",
+          region: "Washington",
+          region_code: "WA",
+          country_code: "US",
+          postal: "98101",
+          latitude: 47.6062,
+          longitude: -122.3321,
+        });
+      }
+      throw new Error(`Unexpected request: ${url}`);
+    });
+
+    const first = await getNearbyShows({ req: { ip: "198.51.100.30" } });
+    const second = await getNearbyShows({ req: { ip: "198.51.100.31" } });
+
+    now += 61 * 60 * 1000;
+    rateLimited = false;
+    const cachedFirst = await getNearbyShows({ req: { ip: "198.51.100.30" } });
+    const afterCooldown = await getNearbyShows({ req: { ip: "198.51.100.32" } });
+
+    assert.equal(first.location.city, "Austin");
+    assert.equal(first.location.countryCode, "US");
+    assert.equal(second.location.city, "Seattle");
+    assert.equal(cachedFirst.location.city, "Austin");
+    assert.equal(afterCooldown.location.city, "Denver");
+    assert.deepEqual(lookups, [
+      "https://ipapi.co/198.51.100.30/json/",
+      "https://ipwho.is/198.51.100.30",
+      "https://ipwho.is/198.51.100.31",
+      "https://ipapi.co/198.51.100.32/json/",
+    ]);
+  } finally {
+    nowSpy.mockRestore();
+  }
 });
