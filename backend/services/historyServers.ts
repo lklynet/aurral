@@ -56,7 +56,15 @@ const sameName = (left: unknown, right: string) => text(left).toLowerCase() === 
 export class HistoryServerError extends Error {}
 
 const validateHistoryServerRedirect = async (nextUrl: string, currentUrl: string) => {
-  if (new URL(nextUrl).origin === new URL(currentUrl).origin) return true;
+  const next = new URL(nextUrl);
+  const current = new URL(currentUrl);
+  if (next.origin === current.origin) return true;
+  if (
+    current.protocol === "http:" &&
+    next.protocol === "https:" &&
+    next.hostname === current.hostname
+  )
+    return true;
   if (!validateExternalUrl(nextUrl).valid) return false;
   try {
     await resolvePublicUrl(nextUrl);

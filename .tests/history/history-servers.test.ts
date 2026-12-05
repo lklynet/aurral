@@ -163,6 +163,30 @@ test("Navidrome follows a redirect to a public target", async () => {
   assert.equal(reachedTarget, true);
 });
 
+test("Navidrome follows an HTTPS upgrade for the same hostname", async () => {
+  globalThis.fetch = async (input, init) => {
+    const url = new URL(String(input));
+    assert.equal(url.hostname, "navidrome.test");
+    if (url.protocol === "http:") {
+      return new Response(null, {
+        status: 307,
+        headers: { location: "https://navidrome.test/auth/login" },
+      });
+    }
+    assert.equal(
+      v.parse(loginBody, JSON.parse(String(init?.body)) as unknown).password,
+      "password",
+    );
+    return Response.json({ token: "native-token" });
+  };
+
+  await servers.connectHistoryServer(userId, "navidrome", {
+    url: "http://navidrome.test",
+    username: "listener",
+    secret: "password",
+  });
+});
+
 test("Navidrome plays import once, stay out of the app's play list, and stay on disconnect unless deleted", async () => {
   const now = Math.floor(Date.now() / 1000);
   const navidrome = createFakeNavidrome({
