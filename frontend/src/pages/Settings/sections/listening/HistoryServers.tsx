@@ -58,6 +58,15 @@ const FIELDS: Record<
 
 export const historyServerLabel = (provider: HistoryServerProvider) => LABELS[provider];
 
+export const historyServerVisible = (
+  provider: HistoryServerProvider,
+  {
+    connected,
+    plexServerConnected,
+    canConnectServer,
+  }: { connected: boolean; plexServerConnected?: boolean; canConnectServer?: boolean },
+) => provider !== "plex" || connected || plexServerConnected === true || canConnectServer === true;
+
 export function useHistoryServers() {
   const { user } = useAuth();
   return useQuery({
@@ -83,13 +92,12 @@ export const historyNote = (server: HistoryServer) =>
   ].join(". ");
 
 export function HistoryServerDetail({ provider }: { provider: LoginHistoryServer }) {
-  const { user, hasPermission } = useAuth();
+  const { user } = useAuth();
   const { showSuccess, showError } = useToast();
   const queryClient = useQueryClient();
   const servers = useHistoryServers();
   const server = servers.data?.servers.find((entry) => entry.provider === provider);
   const fields = FIELDS[provider];
-  const canConnect = hasPermission("accessSettings");
   const [draft, setDraft] = useState<{ url?: string; username?: string; secret: string }>({
     secret: "",
   });
@@ -172,76 +180,61 @@ export function HistoryServerDetail({ provider }: { provider: LoginHistoryServer
       ) : null}
       {server?.lastError ? <SettingsNote tone="warning">{server.lastError}</SettingsNote> : null}
       <SettingsGroup title="History" note={server ? historyNote(server) : fields.help}>
-        {canConnect ? (
-          <form
-            onSubmit={(event) => {
-              event.preventDefault();
-              connect.mutate();
-            }}
-          >
-            <SettingsRow label="Server URL" htmlFor="history-server-url">
-              <SettingsInput
-                id="history-server-url"
-                type="url"
-                placeholder={fields.url}
-                autoComplete="off"
-                value={url}
-                onChange={(event) => setDraft({ ...draft, url: event.target.value })}
-              />
-            </SettingsRow>
-            <SettingsRow label={fields.username} htmlFor="history-server-username">
-              <SettingsInput
-                id="history-server-username"
-                type="text"
-                autoComplete="off"
-                value={username}
-                onChange={(event) => setDraft({ ...draft, username: event.target.value })}
-              />
-            </SettingsRow>
-            <SettingsRow label={fields.secret} htmlFor="history-server-secret">
-              <SettingsInput
-                id="history-server-secret"
-                type="password"
-                autoComplete="off"
-                placeholder={server ? "••••••••••••" : undefined}
-                value={draft.secret}
-                onChange={(event) => setDraft({ ...draft, secret: event.target.value })}
-              />
-            </SettingsRow>
-            <SettingsActions>
-              <button
-                type="submit"
-                className="btn btn-secondary btn-sm"
-                disabled={busy || !url.trim() || !username.trim() || (!server && !draft.secret)}
-              >
-                {server ? `Update ${fields.label}` : `Connect ${fields.label}`}
-              </button>
-              {server ? (
-                <HistoryServerActions
-                  busy={busy}
-                  disconnecting={disconnect.isPending}
-                  onSync={() => sync.mutate()}
-                  onImportFavorites={importFavorites}
-                  onDisconnect={(deletePlays) => disconnect.mutate(deletePlays)}
-                  label={fields.label}
-                />
-              ) : null}
-            </SettingsActions>
-          </form>
-        ) : server ? (
-          <SettingsActions>
-            <HistoryServerActions
-              busy={busy}
-              disconnecting={disconnect.isPending}
-              onSync={() => sync.mutate()}
-              onImportFavorites={importFavorites}
-              onDisconnect={(deletePlays) => disconnect.mutate(deletePlays)}
-              label={fields.label}
+        <form
+          onSubmit={(event) => {
+            event.preventDefault();
+            connect.mutate();
+          }}
+        >
+          <SettingsRow label="Server URL" htmlFor="history-server-url">
+            <SettingsInput
+              id="history-server-url"
+              type="url"
+              placeholder={fields.url}
+              autoComplete="off"
+              value={url}
+              onChange={(event) => setDraft({ ...draft, url: event.target.value })}
             />
+          </SettingsRow>
+          <SettingsRow label={fields.username} htmlFor="history-server-username">
+            <SettingsInput
+              id="history-server-username"
+              type="text"
+              autoComplete="off"
+              value={username}
+              onChange={(event) => setDraft({ ...draft, username: event.target.value })}
+            />
+          </SettingsRow>
+          <SettingsRow label={fields.secret} htmlFor="history-server-secret">
+            <SettingsInput
+              id="history-server-secret"
+              type="password"
+              autoComplete="off"
+              placeholder={server ? "••••••••••••" : undefined}
+              value={draft.secret}
+              onChange={(event) => setDraft({ ...draft, secret: event.target.value })}
+            />
+          </SettingsRow>
+          <SettingsActions>
+            <button
+              type="submit"
+              className="btn btn-secondary btn-sm"
+              disabled={busy || !url.trim() || !username.trim() || (!server && !draft.secret)}
+            >
+              {server ? `Update ${fields.label}` : `Connect ${fields.label}`}
+            </button>
+            {server ? (
+              <HistoryServerActions
+                busy={busy}
+                disconnecting={disconnect.isPending}
+                onSync={() => sync.mutate()}
+                onImportFavorites={importFavorites}
+                onDisconnect={(deletePlays) => disconnect.mutate(deletePlays)}
+                label={fields.label}
+              />
+            ) : null}
           </SettingsActions>
-        ) : (
-          <SettingsNote>Only admins can connect {fields.label}.</SettingsNote>
-        )}
+        </form>
       </SettingsGroup>
     </SettingsPage>
   );

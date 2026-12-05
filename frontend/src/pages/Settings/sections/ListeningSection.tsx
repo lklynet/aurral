@@ -21,6 +21,7 @@ import {
   HistoryServerDetail,
   historyServerLabel,
   historyServerStatus,
+  historyServerVisible,
   useHistoryServers,
 } from "./listening/HistoryServers";
 import { PlexDetail, usePlex } from "./listening/PlexDetail";
@@ -464,11 +465,12 @@ export function ListeningSection() {
   const plex = usePlex();
   const historyServer = HISTORY_SERVERS.find((id) => id === item);
   const blocklistStatus = useBlocklistStatus();
-  const shownHistoryServers = HISTORY_SERVERS.filter(
-    (id) =>
-      hasPermission("accessSettings") ||
-      (id === "plex" && plex.data?.connected) ||
-      historyServers.data?.servers.some((server) => server.provider === id),
+  const shownHistoryServers = HISTORY_SERVERS.filter((id) =>
+    historyServerVisible(id, {
+      connected: Boolean(historyServers.data?.servers.some((server) => server.provider === id)),
+      plexServerConnected: plex.data?.connected,
+      canConnectServer: hasPermission("accessSettings"),
+    }),
   );
 
   if (provider) return <ServiceDetail provider={provider} />;

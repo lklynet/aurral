@@ -269,6 +269,89 @@ test("uses environment proxy settings when NODE_USE_ENV_PROXY is enabled", async
   }
 });
 
+test("a pinned public redirect does not reconnect when DNS changes to a private address", () => {
+  const moduleUrl = new URL("../../lib/http.ts", import.meta.url).href;
+  const result = spawnSync(
+    process.execPath,
+    [
+      "--input-type=module",
+      "--eval",
+      `
+    import dnsCallback from "node:dns";
+    import dns from "node:dns/promises";
+    import net from "node:net";
+    import { createServer } from "node:http";
+
+    process.env.NODE_USE_ENV_PROXY = "1";
+    dns.lookup = async () => [{ address: "8.8.8.8", family: 4 }];
+    dnsCallback.lookup = (_hostname, options, callback) => {
+      if (typeof options === "function") {
+        callback = options;
+      }
+      queueMicrotask(() => callback(null, "127.0.0.1", 4));
+    };
+
+    let connectedAddress = "";
+    let usedPinnedLookup = false;
+    const originalConnect = net.Socket.prototype.connect;
+    net.Socket.prototype.connect = function (options, ...rest) {
+      if (typeof options !== "object") return originalConnect.call(this, options, ...rest);
+      const connectOptions = Array.isArray(options) ? options[0] : options;
+      const hostname = connectOptions.hostname || connectOptions.host;
+      if (net.isIP(hostname)) return originalConnect.call(this, options, ...rest);
+      const lookup =
+        connectOptions.lookup ||
+        ((host, lookupOptions, lookupCallback) => {
+          if (typeof lookupOptions === "function") {
+            lookupCallback = lookupOptions;
+          }
+          dnsCallback.lookup(host, lookupOptions, lookupCallback);
+        });
+      usedPinnedLookup = Boolean(connectOptions.lookup);
+      lookup(hostname, { all: false }, (_error, address) => {
+        connectedAddress = address;
+        queueMicrotask(() =>
+          this.emit(
+            "error",
+            Object.assign(new Error("intercepted redirected connect"), { code: "EINJECTED" }),
+          ),
+        );
+      });
+      return this;
+    };
+
+    const source = createServer((_request, response) => {
+      response.writeHead(307, { location: "http://rebinding.test/auth/login" }).end();
+    });
+    await new Promise((resolve) => source.listen(0, "127.0.0.1", resolve));
+    const sourcePort = source.address().port;
+
+    const { http } = await import(${JSON.stringify(moduleUrl)});
+    try {
+      await http.get("http://127.0.0.1:" + sourcePort + "/start", {
+        timeoutMs: 1000,
+        validateRedirect: () => ({ valid: true, publicOnly: true }),
+      });
+      console.log(JSON.stringify({ connectedAddress, usedPinnedLookup, completed: true }));
+    } catch (error) {
+      console.log(JSON.stringify({ connectedAddress, usedPinnedLookup, completed: false, code: error.code }));
+    } finally {
+      source.close();
+    }
+  `,
+    ],
+    { encoding: "utf8" },
+  );
+
+  assert.equal(result.status, 0, result.stderr);
+  assert.deepEqual(JSON.parse(result.stdout), {
+    connectedAddress: "8.8.8.8",
+    usedPinnedLookup: true,
+    completed: false,
+    code: "EINJECTED",
+  });
+});
+
 test("public-only transport rejects socket failures without an uncaught exception", () => {
   const moduleUrl = new URL("../../lib/http.ts", import.meta.url).href;
   const result = spawnSync(

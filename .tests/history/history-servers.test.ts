@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import * as v from "valibot";
 import { afterAll, afterEach, beforeEach, test, vi } from "vite-plus/test";
 import {
   cleanupIsolatedState,
@@ -6,17 +7,28 @@ import {
   setupIsolatedBackend,
 } from "../helpers/backendTestHarness.ts";
 import { createFakeNavidrome } from "../helpers/fakeNavidrome.ts";
+import { signedInAs } from "../helpers/honoApp.ts";
+import { testUser } from "../helpers/userFixtures.ts";
 
-const [state, { db }, { userOps }, servers, { getPlayHistory }, plex, libraryStore] =
-  await setupIsolatedBackend(
-    "history-servers",
-    () => import("../../backend/config/db-sqlite.ts"),
-    () => import("../../backend/db/helpers/index.ts"),
-    () => import("../../backend/services/historyServers.ts"),
-    () => import("../../backend/services/playEventService.ts"),
-    () => import("../../backend/services/plex.ts"),
-    () => import("../../backend/services/libraryMediaStore.ts"),
-  );
+const [
+  state,
+  { db },
+  { userOps },
+  servers,
+  { getPlayHistory },
+  plex,
+  libraryStore,
+  { default: historyServerRoutes },
+] = await setupIsolatedBackend(
+  "history-servers",
+  () => import("../../backend/config/db-sqlite.ts"),
+  () => import("../../backend/db/helpers/index.ts"),
+  () => import("../../backend/services/historyServers.ts"),
+  () => import("../../backend/services/playEventService.ts"),
+  () => import("../../backend/services/plex.ts"),
+  () => import("../../backend/services/libraryMediaStore.ts"),
+  () => import("../../backend/routes/historyServers.ts"),
+);
 
 const originalFetch = globalThis.fetch;
 const DAY = 24 * 60 * 60;
@@ -41,12 +53,139 @@ afterAll(async () => {
   await cleanupIsolatedState(state);
 });
 
+const serverList = v.object({ servers: v.array(v.object({ username: v.string() })) });
+const loginBody = v.object({ password: v.string() });
+
 const importedPlays = () =>
   db
     .prepare<[number], { title: string; source: string; track_id: string; played_at: number }>(
       "SELECT title, source, track_id, played_at FROM play_events WHERE user_id = ? ORDER BY played_at",
     )
     .all(userId);
+
+test("admin and non-admin users connect and see only their own Navidrome history", async () => {
+  globalThis.fetch = createFakeNavidrome().fetch;
+  const admin = userOps.createUser("admin", "hash", "admin")!;
+  const asUser = (user: { id: number; username: string; role: string }) =>
+    signedInAs(testUser(user.id, { username: user.username, role: user.role })).route(
+      "/",
+      historyServerRoutes,
+    );
+  const memberApp = asUser({ id: userId, username: "listener", role: "user" });
+  const adminApp = asUser(admin);
+  const connect = (app: typeof memberApp, username: string) =>
+    app.request("/history-servers/navidrome", {
+      method: "PUT",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ url: "http://navidrome.test", username, secret: "password" }),
+    });
+
+  const memberConnect = await connect(memberApp, "member-navidrome");
+  assert.equal(memberConnect.status, 200);
+  const adminConnect = await connect(adminApp, "admin-navidrome");
+  assert.equal(adminConnect.status, 200);
+
+  const memberList = await memberApp.request("/history-servers");
+  assert.equal(memberList.status, 200);
+  assert.deepEqual(
+    v
+      .parse(serverList, (await memberList.json()) as unknown)
+      .servers.map((server) => server.username),
+    ["member-navidrome"],
+  );
+  const adminList = await adminApp.request("/history-servers");
+  assert.deepEqual(
+    v
+      .parse(serverList, (await adminList.json()) as unknown)
+      .servers.map((server) => server.username),
+    ["admin-navidrome"],
+  );
+});
+
+test("Navidrome redirects cannot reach private, loopback, or metadata targets", async () => {
+  for (const target of [
+    "http://127.0.0.1/auth/login",
+    "http://10.0.0.8/auth/login",
+    "http://169.254.169.254/latest/meta-data",
+  ]) {
+    let reachedTarget = false;
+    globalThis.fetch = async (input) => {
+      const url = new URL(String(input));
+      if (url.hostname === "navidrome.test") {
+        return new Response(null, {
+          status: 307,
+          headers: { location: "http://8.8.8.8/hop" },
+        });
+      }
+      if (url.host === "8.8.8.8") {
+        return new Response(null, { status: 307, headers: { location: target } });
+      }
+      reachedTarget = true;
+      return Response.json({ token: "native-token" });
+    };
+
+    await assert.rejects(
+      servers.connectHistoryServer(userId, "navidrome", {
+        url: "http://navidrome.test",
+        username: "listener",
+        secret: "password",
+      }),
+      (error) => error instanceof Error && error.message.includes("redirect"),
+    );
+    assert.equal(reachedTarget, false);
+  }
+});
+
+test("Navidrome follows a redirect to a public target", async () => {
+  let reachedTarget = false;
+  globalThis.fetch = async (input, init) => {
+    const url = new URL(String(input));
+    if (url.hostname === "navidrome.test") {
+      return new Response(null, {
+        status: 307,
+        headers: { location: "http://8.8.8.8/auth/login" },
+      });
+    }
+    reachedTarget = true;
+    assert.equal(url.host, "8.8.8.8");
+    assert.equal(
+      v.parse(loginBody, JSON.parse(String(init?.body)) as unknown).password,
+      "password",
+    );
+    return Response.json({ token: "native-token" });
+  };
+
+  await servers.connectHistoryServer(userId, "navidrome", {
+    url: "http://navidrome.test",
+    username: "listener",
+    secret: "password",
+  });
+  assert.equal(reachedTarget, true);
+});
+
+test("Navidrome follows an HTTPS upgrade for the same hostname", async () => {
+  globalThis.fetch = async (input, init) => {
+    const url = new URL(String(input));
+    assert.equal(url.hostname, "navidrome.test");
+    if (url.protocol === "http:") {
+      return new Response(null, {
+        status: 307,
+        headers: { location: "https://navidrome.test/auth/login" },
+      });
+    }
+    assert.equal(
+      v.parse(loginBody, JSON.parse(String(init?.body)) as unknown).password,
+      "password",
+    );
+    return Response.json({ token: "native-token" });
+  };
+
+  await servers.connectHistoryServer(userId, "navidrome", {
+    url: "http://navidrome.test",
+    username: "listener",
+    secret: "password",
+  });
+});
 
 test("Navidrome plays import once, stay out of the app's play list, and stay on disconnect unless deleted", async () => {
   const now = Math.floor(Date.now() / 1000);
