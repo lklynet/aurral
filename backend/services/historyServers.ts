@@ -1,9 +1,10 @@
 import { createHash, randomBytes } from "node:crypto";
+import net from "node:net";
 import { unknownList } from "../../lib/unknownList.ts";
 import * as v from "valibot";
 import { http } from "../../lib/http.ts";
 import { asAppError } from "../../lib/errors.ts";
-import { resolvePublicUrl } from "../../lib/publicUrl.ts";
+import { isPublicUrl } from "../../lib/publicUrl.ts";
 import { db } from "../config/db-sqlite.ts";
 import { decryptWithKey, encryptWithKey } from "../config/encryption.ts";
 import { getSettingsEncryptionKey } from "../db/helpers/settings.ts";
@@ -66,12 +67,8 @@ const validateHistoryServerRedirect = async (nextUrl: string, currentUrl: string
   )
     return true;
   if (!validateExternalUrl(nextUrl).valid) return false;
-  try {
-    await resolvePublicUrl(nextUrl);
-    return true;
-  } catch {
-    return false;
-  }
+  if (net.isIP(next.hostname)) return isPublicUrl(nextUrl);
+  return { valid: true, publicOnly: true };
 };
 const safeRedirects = { validateRedirect: validateHistoryServerRedirect };
 

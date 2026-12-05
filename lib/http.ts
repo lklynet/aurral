@@ -8,6 +8,7 @@ import { resolveAppVersion } from "./app-version.ts";
 import { DEFAULT_METADATA_BASE_URL, MUSICBRAINZ_API } from "../backend/config/constants.ts";
 
 type HttpQuery = Record<string, string | number | boolean | null | undefined>;
+type RedirectValidation = boolean | { valid: boolean; publicOnly?: boolean };
 
 export interface HttpOptions {
   method?: string;
@@ -22,7 +23,10 @@ export interface HttpOptions {
   okStatus?: (status: number) => boolean;
   publicOnly?: boolean;
   keepMethodOnRedirect?: boolean;
-  validateRedirect?: (nextUrl: string, currentUrl: string) => boolean | Promise<boolean>;
+  validateRedirect?: (
+    nextUrl: string,
+    currentUrl: string,
+  ) => RedirectValidation | Promise<RedirectValidation>;
 }
 
 export interface HttpResponse {
@@ -470,6 +474,7 @@ const causeCode = (error: unknown) => {
 async function request(inputUrl: string, options: HttpOptions = {}): Promise<HttpResponse> {
   const method = String(options.method || "GET").toUpperCase();
   let url = appendQuery(inputUrl, options.query);
+  let publicOnly = options.publicOnly === true;
 
   const headers = { ...options.headers };
   if (!Object.keys(headers).some((key) => key.toLowerCase() === "user-agent")) {
@@ -523,10 +528,9 @@ async function request(inputUrl: string, options: HttpOptions = {}): Promise<Htt
     for (let redirectCount = 0; ; redirectCount += 1) {
       const nativeFetch = usesNativeFetch();
       if (nativeFetch) refuseSharedHostInTests(url);
-      const useEnvProxy =
-        nativeFetch && !options.publicOnly && process.env.NODE_USE_ENV_PROXY === "1";
-      if (nativeFetch && (options.publicOnly || useEnvProxy)) {
-        const lookup = options.publicOnly ? await createPublicLookup(url) : undefined;
+      const useEnvProxy = nativeFetch && !publicOnly && process.env.NODE_USE_ENV_PROXY === "1";
+      if (nativeFetch && (publicOnly || useEnvProxy)) {
+        const lookup = publicOnly ? await createPublicLookup(url) : undefined;
         response = await sendViaNodeHttp(url, {
           method: requestMethod,
           headers,
@@ -536,7 +540,7 @@ async function request(inputUrl: string, options: HttpOptions = {}): Promise<Htt
           lookup,
         });
       } else {
-        if (options.publicOnly) await resolvePublicUrl(url);
+        if (publicOnly) await resolvePublicUrl(url);
         response = await globalThis.fetch(url, {
           method: requestMethod,
           headers,
@@ -558,12 +562,17 @@ async function request(inputUrl: string, options: HttpOptions = {}): Promise<Htt
         );
       }
       const nextUrl = new URL(location, url).href;
-      if (options.validateRedirect && !(await options.validateRedirect(nextUrl, url))) {
-        throw new HttpError(
-          "Refusing unsafe redirect target",
-          { method, url },
-          { code: "UNSAFE_REDIRECT" },
-        );
+      if (options.validateRedirect) {
+        const validation = await options.validateRedirect(nextUrl, url);
+        const valid = typeof validation === "object" ? validation.valid : validation !== false;
+        if (!valid) {
+          throw new HttpError(
+            "Refusing unsafe redirect target",
+            { method, url },
+            { code: "UNSAFE_REDIRECT" },
+          );
+        }
+        if (typeof validation === "object" && validation.publicOnly) publicOnly = true;
       }
       const crossesOrigin = new URL(url).origin !== new URL(nextUrl).origin;
       if (crossesOrigin) {
