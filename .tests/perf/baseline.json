@@ -159,9 +159,7 @@
       "warm": 27
     },
     "bytes": 33081,
-    "scans": [
-      "library_artists"
-    ]
+    "scans": []
   },
   "discover home": {
     "queries": {
@@ -169,9 +167,7 @@
       "warm": 47
     },
     "bytes": 25021,
-    "scans": [
-      "library_artists"
-    ]
+    "scans": []
   },
   "discover artist": {
     "queries": {
