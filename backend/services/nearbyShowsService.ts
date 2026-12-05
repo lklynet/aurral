@@ -1,7 +1,7 @@
 import * as v from "valibot";
 import { BlockList, isIP } from "node:net";
 import { isDeepStrictEqual } from "node:util";
-import { http, type HttpOptions } from "../../lib/http.ts";
+import { http, HttpError, type HttpOptions } from "../../lib/http.ts";
 import { dbOps } from "../db/helpers/index.ts";
 import createCache from "./apiClients/simpleCache.ts";
 import { getTicketmasterApiKey } from "./apiClients/index.ts";
@@ -108,6 +108,8 @@ const nominatimSearchSchema = v.array(
 const ipLookupSchema = v.looseObject({
   error: v.optional(v.unknown()),
   reason: v.nullish(v.string()),
+  success: v.optional(v.boolean()),
+  message: v.nullish(v.string()),
   postal: v.nullish(v.string()),
   city: v.nullish(v.string()),
   region: v.nullish(v.string()),
@@ -144,7 +146,7 @@ export const getRememberedNearbyLocation = (userId: number) =>
   dbOps.getJSONSetting(nearbyLocationKey(userId), nearbyLocationSchema);
 
 const ticketmasterEventCache = createCache<ReturnType<typeof toEventRecord>[]>(15 * 60);
-const ipLocationCache = createCache<NearbyLocation>(30 * 60);
+const ipLocationCache = createCache<NearbyLocation>(24 * 60 * 60);
 const zipLocationCache = createCache<NearbyLocation>(24 * 60 * 60);
 const nearbyShowsResponseCache = createCache<{
   location: NearbyLocation;
@@ -439,36 +441,75 @@ const resolveZipLocation = async (zipCode: unknown, countryCode: unknown) => {
   });
 };
 
+const IPAPI_COOLDOWN_MS = 60 * 60 * 1000;
+const IP_LOOKUP_HEADERS = {
+  Accept: "application/json",
+  "User-Agent": "Aurral/1.0 (+https://github.com/lklynet/aurral)",
+};
+let ipapiCooldownUntil = 0;
+
+const toIpLocation = (data: v.InferOutput<typeof ipLookupSchema>): NearbyLocation => {
+  const location: NearbyLocation = {
+    source: "ip",
+    resolved: true,
+    postalCode: sanitizeZipCode(data.postal),
+    city: data.city || null,
+    region: data.region || null,
+    regionCode: data.region_code || null,
+    countryCode: data.country_code || null,
+    latitude: data.latitude != null ? Number(data.latitude) : null,
+    longitude: data.longitude != null ? Number(data.longitude) : null,
+  };
+  location.label = buildLocationLabel(location);
+  return location;
+};
+
+const fetchIpApiLocation = async (publicIp: string, signal: AbortSignal) => {
+  const endpoint = publicIp ? `/${publicIp}/json/` : "/json/";
+  const response = await http.get(`https://ipapi.co${endpoint}`, {
+    timeoutMs: 5000,
+    headers: IP_LOOKUP_HEADERS,
+    signal,
+  });
+  const data = readOne(ipLookupSchema, response.data, { service: "ipapi", endpoint });
+  if (data.error) {
+    throw new Error(data.reason || "IP lookup failed");
+  }
+  return toIpLocation(data);
+};
+
+const fetchIpWhoisLocation = async (publicIp: string, signal: AbortSignal) => {
+  const endpoint = publicIp ? `/${publicIp}` : "/";
+  const response = await http.get(`https://ipwho.is${endpoint}`, {
+    timeoutMs: 5000,
+    headers: IP_LOOKUP_HEADERS,
+    signal,
+  });
+  const data = readOne(ipLookupSchema, response.data, { service: "ipwho.is", endpoint });
+  if (data.success === false) {
+    throw new Error(data.message || "IP lookup failed");
+  }
+  return toIpLocation(data);
+};
+
 const resolveIpLocation = async (publicIp: string) => {
   const cacheKey = publicIp || "server";
   const cached = ipLocationCache.get(cacheKey);
   if (cached) return cached;
-  const endpoint = publicIp ? `/${publicIp}/json/` : "/json/";
   return runSharedInflight(nearbyShowsInflight, `ip:${cacheKey}`, async (signal) => {
-    const response = await http.get(`https://ipapi.co${endpoint}`, {
-      timeoutMs: 5000,
-      headers: {
-        Accept: "application/json",
-        "User-Agent": "Aurral/1.0 (+https://github.com/lklynet/aurral)",
-      },
-      signal,
-    });
-    const data = readOne(ipLookupSchema, response.data, { service: "ipapi", endpoint });
-    if (data.error) {
-      throw new Error(data.reason || "IP lookup failed");
+    let location: NearbyLocation;
+    if (Date.now() < ipapiCooldownUntil) {
+      location = await fetchIpWhoisLocation(publicIp, signal);
+    } else {
+      try {
+        location = await fetchIpApiLocation(publicIp, signal);
+      } catch (error) {
+        if (error instanceof HttpError && error.response?.status === 429) {
+          ipapiCooldownUntil = Date.now() + IPAPI_COOLDOWN_MS;
+        }
+        location = await fetchIpWhoisLocation(publicIp, signal);
+      }
     }
-    const location: NearbyLocation = {
-      source: "ip",
-      resolved: true,
-      postalCode: sanitizeZipCode(data.postal),
-      city: data.city || null,
-      region: data.region || null,
-      regionCode: data.region_code || null,
-      countryCode: data.country_code || null,
-      latitude: data.latitude != null ? Number(data.latitude) : null,
-      longitude: data.longitude != null ? Number(data.longitude) : null,
-    };
-    location.label = buildLocationLabel(location);
     ipLocationCache.set(cacheKey, location);
     return location;
   });
