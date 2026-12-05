@@ -1267,6 +1267,16 @@ async function handleDownload(payload: SlskdPayload, helpers: SlskdHelpers) {
           remoteUsername: username,
           remoteFilename: files[0]?.file,
         });
+        for (const [index, file] of files.entries()) {
+          if (!file.jobId) continue;
+          downloadTracker.updateDownloadMetadata(file.jobId, {
+            downloadSource: "slskd",
+            downloadClient: "slskd",
+            downloadClientId: readTransferId(transfers[index]),
+            remoteUsername: username,
+            remoteFilename: file.file,
+          });
+        }
         return transfers;
       });
     } catch (error) {
