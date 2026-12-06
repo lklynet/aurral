@@ -84,6 +84,7 @@ type ScanOptions = {
   isExcluded?: (filePath: string) => boolean;
   changedFiles?: Set<string>;
   mergedAlbumIds?: Set<number>;
+  reconciledAlbumIds?: Set<number>;
   existingStates?: Map<string, LibraryMediaFileState> | null;
   searchState?: { synced: boolean };
   progress?: LibraryScanPart;
@@ -637,6 +638,7 @@ export async function scanMusicRoot({
   isExcluded = () => false,
   changedFiles = new Set(),
   mergedAlbumIds,
+  reconciledAlbumIds,
   existingStates = null,
   searchState,
   progress,
@@ -971,7 +973,7 @@ export async function scanMusicRoot({
         if (searchState) searchState.synced = false;
         splitLegacyKeyedLibraryRows(legacyMoves);
       }
-      reconcileLibraryAlbums();
+      reconcileLibraryAlbums(reconciledAlbumIds);
     });
   });
   if (scanResult.filesIndexed > 0) {
@@ -1085,7 +1087,7 @@ export async function scanMusicRoots({
   for (const filePath of forgotten) changedFiles.add(filePath);
   if (forgotten.length > 0) {
     result.changed = true;
-    reconcileLibraryAlbums();
+    reconcileLibraryAlbums(options.reconciledAlbumIds);
   }
 
   result.rootsMissed = roots.length - scannedRoots.length + rootsUnmounted;

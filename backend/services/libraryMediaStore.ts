@@ -1405,6 +1405,23 @@ type MatchableTrack = Pick<
   "id" | "title" | "identity_key" | "disc_number" | "track_number"
 >;
 
+const albumFilesForListingStmt = db.prepare<
+  [number],
+  Pick<LibraryTracksRow, "mbid" | "title"> &
+    Pick<LibraryMediaFilesRow, "path"> & { mtimeMs: number | null }
+>(
+  `SELECT DISTINCT track.mbid, track.title, media.path, media.mtime_ms AS mtimeMs
+   FROM library_album_tracks AS link
+   JOIN library_tracks AS track ON track.id = link.track_id
+   JOIN library_media_files AS media ON media.track_id = track.id
+     AND (media.album_id = link.album_id OR media.album_id IS NULL)
+   WHERE link.album_id = ?
+   ORDER BY media.path`,
+);
+
+const albumFileMembership = (albumId: number) =>
+  JSON.stringify(albumFilesForListingStmt.all(albumId).map((file) => [file.path, file.mtimeMs]));
+
 const albumTracksStmt = db.prepare<[number], LibraryAlbumTrack>(
   `SELECT track.*, link.disc_number, link.track_number,
      EXISTS (
@@ -1556,6 +1573,7 @@ function foldLibraryAlbum(
   tracks: LibraryAlbumTrack[],
   target: LibraryAlbumsRow,
 ) {
+  const beforeMembership = albumFileMembership(target.id);
   const targetTracks = albumTracksStmt.all(target.id);
   const dropped = [];
   for (const track of tracks) {
@@ -1577,6 +1595,7 @@ function foldLibraryAlbum(
   ).run(album.id, target.id);
   rekeyLibraryAlbum(album.id, target.identity_key);
   for (const trackId of dropped) unlinkFilelessAlbumTrack(target.id, trackId);
+  return albumFileMembership(target.id) !== beforeMembership;
 }
 
 const releaseTaggedAlbumStmt = db.prepare<[number], { 1: number }>(
@@ -1732,19 +1751,7 @@ export function getLibraryAlbumsToList(albumIds: Iterable<number> | null = null)
   const albums = scopedAlbumIds
     ? scopedLibraryAlbumsToListStmt.iterate(JSON.stringify(scopedAlbumIds))
     : libraryAlbumsToListStmt.iterate();
-  const albumFiles = db.prepare<
-    [number],
-    Pick<LibraryTracksRow, "mbid" | "title"> &
-      Pick<LibraryMediaFilesRow, "path"> & { mtimeMs: number | null }
-  >(
-    `SELECT DISTINCT track.mbid, track.title, media.path, media.mtime_ms AS mtimeMs
-     FROM library_album_tracks AS link
-     JOIN library_tracks AS track ON track.id = link.track_id
-     JOIN library_media_files AS media ON media.track_id = track.id
-       AND (media.album_id = link.album_id OR media.album_id IS NULL)
-     WHERE link.album_id = ?
-     ORDER BY media.path`,
-  );
+  const albumFiles = albumFilesForListingStmt;
   const pending = [];
   for (const { listedFor, listedRule, ...album } of albums) {
     const songs = albumFiles.all(album.id);
@@ -2687,7 +2694,10 @@ const artistAlbumsStmt = db.prepare<[number, number], LibraryAlbumsRow>(
   "SELECT * FROM library_albums WHERE artist_id = ? AND id != ? ORDER BY id",
 );
 
-function planAlbumTidy({ id, owned, has_files }: { id: number; owned: number; has_files: number }) {
+function planAlbumTidy(
+  { id, owned, has_files }: { id: number; owned: number; has_files: number },
+  reconciledAlbumIds?: Set<number>,
+) {
   if (!has_files && owned) return null;
   const album = albumStmt.get(id);
   if (!album) return null;
@@ -2702,8 +2712,13 @@ function planAlbumTidy({ id, owned, has_files }: { id: number; owned: number; ha
   );
   const target = chooseLibraryAlbum(siblings, titles);
   if ((!target && hasFiles) || (!hasFiles && album.owned)) return null;
-  return () =>
-    target ? foldLibraryAlbum(album, tracks, target) : removeEmptyLibraryAlbum(album, tracks);
+  return () => {
+    if (!target) {
+      removeEmptyLibraryAlbum(album, tracks);
+      return;
+    }
+    if (foldLibraryAlbum(album, tracks, target)) reconciledAlbumIds?.add(target.id);
+  };
 }
 
 const markLibraryTidiedStmt = db.prepare<[number, number]>(
@@ -2713,7 +2728,7 @@ const markLibraryTidiedStmt = db.prepare<[number, number]>(
 // Removed rows take their timestamps with them, so a tidy that changed
 // anything stamps a time after the Library's last one, or Subsonic clients
 // asking whether the index changed keep what was removed.
-export function reconcileLibraryAlbums() {
+export function reconcileLibraryAlbums(reconciledAlbumIds?: Set<number>) {
   const indexedAt = getLibraryIndexLastModified() ?? 0;
   let changed = 0;
   // A tidy reads the whole Library outside any write, so it never keeps other
@@ -2742,7 +2757,7 @@ export function reconcileLibraryAlbums() {
   };
   try {
     changed += repairLibraryFileAlbums();
-    tidyAlbums(untidyAlbumsStmt.all(), planAlbumTidy);
+    tidyAlbums(untidyAlbumsStmt.all(), (album) => planAlbumTidy(album, reconciledAlbumIds));
     tidyAlbums(trackCopyAlbumsStmt.all(), planTrackCopyFolds);
     tidyAlbums(unfiledAlbumsStmt.all(), planUnfiledTrackDrops);
   } finally {
