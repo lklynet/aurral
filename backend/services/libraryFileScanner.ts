@@ -863,6 +863,7 @@ export async function scanMusicRoot({
               ) {
                 unseenPaths?.delete(filePath);
                 seenPaths.add(filePath);
+                if (force === true) changedFiles.add(filePath);
                 result.filesIndexed += 1;
                 return null;
               }

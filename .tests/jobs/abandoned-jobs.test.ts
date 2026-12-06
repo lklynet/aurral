@@ -34,8 +34,8 @@ const [
 );
 
 // What a scan attempt does when it reads a file: record it under a new scan run.
-function readLibraryFile(name: string) {
-  const scanId = libraryStore.beginLibraryScan({ source: "aurral" });
+function readLibraryFile(name: string, source = "aurral") {
+  const scanId = libraryStore.beginLibraryScan({ source });
   const artist = libraryStore.upsertLibraryArtist({ identityKey: "artist:resume", name: "A" });
   const album = libraryStore.upsertLibraryAlbum({
     identityKey: "album:resume",
@@ -46,7 +46,7 @@ function readLibraryFile(name: string) {
   libraryStore.upsertLibraryMediaFile({
     trackId: track.id,
     albumId: album.id,
-    source: "aurral",
+    source,
     path: path.resolve("test-library", name),
     scanId,
   });
@@ -123,10 +123,15 @@ test("a full rescan whose worker dies on its last attempt is not revived by the 
   for (let attempt = 0; attempt < 3; attempt += 1) {
     assert.equal(queue.claim("worker:killed")?.id, jobId);
     beginLibraryScanJob(jobId, { force: true, includeReadOnly: true });
+    readLibraryFile(`friend-${attempt}.flac`, "friend");
     await recoverAbandonedJobs("worker stopped responding", "worker");
   }
   assert.equal(queue.getJob(jobId)?.state, "failed");
-  assert.equal(getScheduledLibraryScanJobId(), null, "a scan that read nothing is not continued");
+  assert.equal(
+    getScheduledLibraryScanJobId(),
+    null,
+    "a scan that read nothing is not continued, even if a friend's Library was read meanwhile",
+  );
 
   nextJobId = scheduleLibraryScan({ changedPaths: [changedPath] });
   assert.notEqual(nextJobId, jobId);
@@ -239,9 +244,29 @@ test("a full rescan that stopped for good reports how far it got until a fresh o
   createLibraryScanProgress(jobId, 1).step();
   assert.deepEqual(getUnfinishedFullScan(), { percent: 50 }, "scan progress keeps it");
 
+  assert.equal(queue.claim("worker:killed"), null);
+  begin();
+  finishLibraryScanAttempt({ force: true, complete: false });
+  assert.deepEqual(
+    getUnfinishedFullScan(),
+    { percent: 50 },
+    "a full scan that missed a folder keeps the files it did not read",
+  );
+
   forgetUnfinishedFullScan();
   assert.equal(getUnfinishedFullScan(), null);
   assert.ok(begin().readSince! > first.readSince!, "the next full scan reads every file again");
+  for (const file of libraryStore.getLibraryMediaFileStates("aurral").values())
+    libraryStore.markLibraryMediaFilesRead(
+      [file.id],
+      libraryStore.beginLibraryScan({ source: "aurral" }),
+    );
+  finishLibraryScanAttempt({ force: true, complete: false });
+  assert.equal(
+    getUnfinishedFullScan(),
+    null,
+    "one that missed a folder with no Library files in it is finished",
+  );
 });
 
 test("a download step counts each time its worker died running it", async (t: import("vite-plus/test").TestContext) => {

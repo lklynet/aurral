@@ -149,7 +149,8 @@ const scanResumeSchema = v.object({
 const getScanResume = () => dbOps.getJSONSetting(LIBRARY_SCAN_RESUME_KEY, scanResumeSchema) ?? {};
 const anyFileReadSinceStmt = db
   .prepare<[number, number], number>(
-    `SELECT EXISTS (SELECT 1 FROM library_media_files WHERE last_seen_scan_id > ?)
+    `SELECT EXISTS (SELECT 1 FROM library_media_files
+                    WHERE last_seen_scan_id > ? AND source IN ('aurral', 'readonly', 'flow'))
        OR EXISTS (SELECT 1 FROM library_scan_reads WHERE scan_id > ?)`,
   )
   .pluck();
@@ -452,12 +453,22 @@ export function beginLibraryScanJob(jobId: number, payload: unknown) {
     .immediate();
 }
 
-export function finishLibraryScanAttempt({ force }: { force: boolean }) {
+// A full rescan that missed a read-only folder stays unfinished while that
+// folder still has Library files it did not read.
+export function finishLibraryScanAttempt({
+  force,
+  complete = true,
+}: {
+  force: boolean;
+  complete?: boolean;
+}) {
   const { fullRescanFrom } = getScanResume();
-  if (force) forgetLibraryScanReads();
+  const finished =
+    force && (complete || fullRescanFrom == null || everyFileReadSince(fullRescanFrom));
+  if (finished) forgetLibraryScanReads();
   dbOps.setJSONSetting(
     LIBRARY_SCAN_RESUME_KEY,
-    force || fullRescanFrom == null ? {} : { fullRescanFrom },
+    finished || fullRescanFrom == null ? {} : { fullRescanFrom },
   );
 }
 
@@ -545,6 +556,11 @@ const fullRescanReadStmt = db.prepare<[number, number], { read: number; total: n
      LEFT JOIN library_scan_reads r ON r.media_file_id = f.id
     WHERE f.available = 1 AND f.source IN ('aurral', 'readonly', 'flow')`,
 );
+
+const everyFileReadSince = (scanId: number) => {
+  const { read, total } = fullRescanReadStmt.get(scanId, scanId)!;
+  return read === total;
+};
 
 // A full rescan that stopped partway and is not running, with the share of
 // the Library's files it read. The next full scan resumes it unless the
@@ -662,8 +678,8 @@ const {
       changedFiles,
       progress,
     });
-    if (!readOnly.error && !readOnly.rootsMissed)
-      noteLibraryScanned({ includeReadOnly, changedPaths, startedAt });
+    const complete = !readOnly.error && !readOnly.rootsMissed;
+    if (complete) noteLibraryScanned({ includeReadOnly, changedPaths, startedAt });
     if (changedPaths) {
       const { resolveChangedAlbumCovers } = await import("./libraryArtwork.ts");
       await resolveChangedAlbumCovers(changedFiles);
@@ -679,7 +695,7 @@ const {
       console.error("[libraryScanWorker] Could not prune library artwork:", error),
     );
     progress.step();
-    finishLibraryScanAttempt({ force });
+    finishLibraryScanAttempt({ force, complete });
     websocketService.broadcast("library", { type: "library_scan_completed" });
   },
   resolveRetry(error, job) {

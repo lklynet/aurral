@@ -276,12 +276,24 @@ test("a full rescan resumed after it stopped reads only files it has not read si
     await writeFile(added, "audio");
     await writeFile(newFolder, "audio");
     reads.length = 0;
-    await scanMusicRoot({ rootPath: root, force: true, readSince: fullRescanFrom, metadataReader });
+    const changedFiles = new Set<string>();
+    await scanMusicRoot({
+      rootPath: root,
+      force: true,
+      readSince: fullRescanFrom,
+      metadataReader,
+      changedFiles,
+    });
     assert.deepEqual(
       reads.toSorted(),
       [changed, unread, added, newFolder]
         .map((filePath) => path.relative(root, filePath))
         .toSorted(),
+    );
+    assert.deepEqual(
+      [...changedFiles].toSorted(),
+      [read, changed, unread, added, newFolder].toSorted(),
+      "downloads still follow the files the stopped attempt read",
     );
   } finally {
     await rm(root, { recursive: true, force: true });
