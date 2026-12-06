@@ -1071,6 +1071,104 @@ function listedAlbum(
   };
 }
 
+test("a single-file scan lists only its album, while multi-file and full scans list every scanned album", async () => {
+  const root = await mkdtemp(path.join(tmpdir(), "aurral-scoped-track-list-"));
+  const artist = `Scoped List ${process.pid}`;
+  const artistMbid = uuid("dddddddd", 36);
+  const first = listedAlbum(artist, artistMbid, `Scoped First ${process.pid}`, 360, ["One", "Two"]);
+  const other = listedAlbum(artist, artistMbid, `Scoped Other ${process.pid}`, 361, [
+    "Other One",
+    "Other Two",
+  ]);
+  const firstFile = path.join(root, artist, first.group.title, "01 One.flac");
+  const otherFile = path.join(root, artist, other.group.title, "01 Other One.flac");
+  const markStale = (title: string) => {
+    const updated = db
+      .prepare<[string, string]>(
+        "UPDATE library_albums SET metadata_json = json_set(metadata_json, '$.trackList.for', ?) WHERE title = ?",
+      )
+      .run(`stale-${title}`, title);
+    assert.equal(updated.changes, 1);
+  };
+  const sortedRequests = (requests: string[]) => [...requests].sort();
+  try {
+    await first.file(root, "One");
+    await other.file(root, "Other One");
+    await withReleaseGroups(
+      {
+        [first.releaseGroup]: first.group,
+        [other.releaseGroup]: other.group,
+      },
+      async (provider) => {
+        await scanConfiguredLibrary({ musicRoot: root, includeReadOnly: false });
+        clearMetadataProviderCaches();
+        markStale(other.group.title);
+        provider.requests.length = 0;
+
+        const addedFile = await first.file(root, "Two");
+        await scanConfiguredLibrary({
+          musicRoot: root,
+          includeReadOnly: false,
+          changedPaths: [addedFile],
+        });
+        assert.deepEqual(sortedRequests(provider.requests), [first.releaseGroup]);
+        assert.deepEqual(albumListing(first.group.title), [
+          ["One", "have"],
+          ["Two", "have"],
+        ]);
+
+        markStale(first.group.title);
+        markStale(other.group.title);
+        clearMetadataProviderCaches();
+        provider.requests.length = 0;
+        await scanConfiguredLibrary({
+          musicRoot: root,
+          includeReadOnly: false,
+          changedPaths: [firstFile, otherFile],
+        });
+        assert.deepEqual(sortedRequests(provider.requests), [
+          first.releaseGroup,
+          other.releaseGroup,
+        ]);
+
+        markStale(first.group.title);
+        markStale(other.group.title);
+        clearMetadataProviderCaches();
+        provider.requests.length = 0;
+        await scanConfiguredLibrary({
+          musicRoot: root,
+          includeReadOnly: false,
+          changedPaths: [path.dirname(firstFile)],
+        });
+        assert.deepEqual(sortedRequests(provider.requests), [first.releaseGroup]);
+
+        markStale(first.group.title);
+        markStale(other.group.title);
+        clearMetadataProviderCaches();
+        provider.requests.length = 0;
+        await scanConfiguredLibrary({ musicRoot: root, includeReadOnly: false });
+        assert.deepEqual(sortedRequests(provider.requests), [
+          first.releaseGroup,
+          other.releaseGroup,
+        ]);
+
+        await rm(addedFile);
+        clearMetadataProviderCaches();
+        provider.requests.length = 0;
+        await scanConfiguredLibrary({
+          musicRoot: root,
+          includeReadOnly: false,
+          changedPaths: [addedFile],
+        });
+        assert.deepEqual(sortedRequests(provider.requests), [first.releaseGroup]);
+      },
+    );
+  } finally {
+    removeArtistsNamed(artist);
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
 test("an album lists every track of the edition its files come from, including the ones it is missing, whatever edition a file is tagged with", async () => {
   const root = await mkdtemp(path.join(tmpdir(), "aurral-track-list-"));
   const artist = `Track List ${process.pid}`;

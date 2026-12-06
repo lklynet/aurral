@@ -15,6 +15,7 @@ import {
   getAvailableLibraryMediaPaths,
   getLibraryMediaPaths,
   chooseLibraryAlbumRelease,
+  getLibraryAlbumIdsForMediaScopes,
   getLibraryAlbumsToList,
   getUnresolvedLibraryArtists,
   getUntaggedLibraryAlbums,
@@ -270,10 +271,11 @@ async function matchUntaggedLibraryAlbums(retry: boolean) {
 // metadata when only the listing rules changed. A release group
 // MusicBrainz does not have, or one that is not the album's, as files tagged
 // by a wrong guess carry, lists only the album's files.
-async function completeLibraryTrackLists() {
+async function completeLibraryTrackLists(albumIds: Iterable<number> | null = null) {
   let changed = false;
   let unavailable: unknown = null;
-  await mapWithConcurrency(getLibraryAlbumsToList(), 4, async (album: LibraryAlbumToList) => {
+  const albums = getLibraryAlbumsToList(albumIds);
+  await mapWithConcurrency(albums, 4, async (album: LibraryAlbumToList) => {
     if (unavailable) return;
     let metadata = null;
     try {
@@ -418,6 +420,8 @@ async function expectScanTotals(
 
 export const LIBRARY_INDEX_FINISHING_STEPS = 5;
 
+const SCAN_MEDIA_SOURCES = ["aurral", "readonly", "flow"] as const;
+
 const skippedScan = () => ({
   skipped: true,
   filesSeen: 0,
@@ -440,6 +444,9 @@ export async function scanConfiguredLibrary({
 } = {}) {
   const jobMetadataByPath = getJobMetadataByPath();
   const targeted = Array.isArray(changedPaths);
+  const albumIdsToList = targeted
+    ? getLibraryAlbumIdsForMediaScopes(changedPaths, SCAN_MEDIA_SOURCES)
+    : null;
   const localPaths = pathsWithin(musicRoot, changedPaths);
   let local: FolderScan | undefined;
   let flow: FolderScan = skippedScan();
@@ -530,7 +537,12 @@ export async function scanConfiguredLibrary({
     progress.step();
     albumsMatched = await matchUntaggedLibraryAlbums(force);
     progress.step();
-    tracksListed = await completeLibraryTrackLists();
+    if (albumIdsToList !== null) {
+      for (const albumId of getLibraryAlbumIdsForMediaScopes(changedFiles, SCAN_MEDIA_SOURCES)) {
+        albumIdsToList.add(albumId);
+      }
+    }
+    tracksListed = await completeLibraryTrackLists(albumIdsToList);
     if (tracksListed) reconcileLibraryAlbums();
     progress.step();
     if (!targeted) {

@@ -1648,32 +1648,90 @@ function planUnfiledTrackDrops({ id: albumId }: { id: number }) {
 // never asks the metadata provider about the whole Library.
 export const LIBRARY_TRACK_LIST_RULE = 3;
 
+const albumIdsForMediaScopeStmt = db.prepare<
+  [string, string, string, string, string],
+  { albumId: number }
+>(
+  `SELECT link.album_id AS albumId
+   FROM library_media_files AS media
+   JOIN library_album_tracks AS link ON link.track_id = media.track_id
+     AND (media.album_id = link.album_id OR media.album_id IS NULL)
+   WHERE media.source = ? AND media.path = ?
+   UNION
+   SELECT link.album_id AS albumId
+   FROM library_media_files AS media
+   JOIN library_album_tracks AS link ON link.track_id = media.track_id
+     AND (media.album_id = link.album_id OR media.album_id IS NULL)
+   WHERE media.source = ? AND media.path >= ? AND media.path < ?`,
+);
+export function getLibraryAlbumIdsForMediaScopes(
+  scopes: Iterable<string> | null | undefined,
+  sources: Iterable<string>,
+) {
+  const albumIds = new Set<number>();
+  const mediaScopes = new Set(
+    [...(scopes || [])]
+      .map((scope) => normalizeText(scope))
+      .filter(Boolean)
+      .map((scope) => path.resolve(scope)),
+  );
+  const mediaSources = new Set([...sources].map(normalizeText).filter(Boolean));
+  for (const scope of mediaScopes) {
+    const prefix = scope.endsWith(path.sep) ? scope : `${scope}${path.sep}`;
+    const upperBound = `${prefix.slice(0, -1)}${String.fromCharCode(path.sep.charCodeAt(0) + 1)}`;
+    for (const source of mediaSources) {
+      for (const row of albumIdsForMediaScopeStmt.iterate(
+        source,
+        scope,
+        source,
+        prefix,
+        upperBound,
+      )) {
+        albumIds.add(row.albumId);
+      }
+    }
+  }
+  return albumIds;
+}
+
+type LibraryAlbumToListRow = Pick<LibraryAlbumsRow, "id" | "mbid"> & {
+  releaseGroupMbid: string;
+  artistMbid: string | null;
+  listedFor: string | null;
+  listedRule: number | null;
+};
+
+const libraryAlbumsToListSelect = `SELECT album.id, album.mbid, album.release_group_mbid AS releaseGroupMbid, artist.mbid AS artistMbid,
+   CASE WHEN json_valid(album.metadata_json) THEN json_extract(album.metadata_json, '$.trackList.for') END AS listedFor,
+   CASE WHEN json_valid(album.metadata_json) THEN json_extract(album.metadata_json, '$.trackList.rule') END AS listedRule
+ FROM library_albums AS album
+ LEFT JOIN library_artists AS artist ON artist.id = album.artist_id`;
+const libraryAlbumsToListFilter = `WHERE album.release_group_mbid IS NOT NULL
+   AND NOT (json_valid(album.metadata_json)
+     AND COALESCE(json_extract(album.metadata_json, '$.trackListComplete'), 0) = 1)
+ ORDER BY album.id`;
+const libraryAlbumsToListStmt = db.prepare<[], LibraryAlbumToListRow>(
+  `${libraryAlbumsToListSelect} ${libraryAlbumsToListFilter}`,
+);
+const scopedLibraryAlbumsToListStmt = db.prepare<[string], LibraryAlbumToListRow>(
+  `${libraryAlbumsToListSelect}
+   JOIN json_each(?) AS scope ON scope.value = album.id
+   ${libraryAlbumsToListFilter}`,
+);
+
 // Albums with a MusicBrainz release group whose track list Aurral has not
 // stored, or stored for other files or before they were retagged, with their
 // artist and the songs of their files. A requested album already has the
 // track list it was requested with.
-export function getLibraryAlbumsToList() {
-  const albums = db
-    .prepare<
-      [],
-      Pick<LibraryAlbumsRow, "id" | "mbid"> & {
-        releaseGroupMbid: string;
-        artistMbid: string | null;
-        listedFor: string | null;
-        listedRule: number | null;
-      }
-    >(
-      `SELECT album.id, album.mbid, album.release_group_mbid AS releaseGroupMbid, artist.mbid AS artistMbid,
-       CASE WHEN json_valid(album.metadata_json) THEN json_extract(album.metadata_json, '$.trackList.for') END AS listedFor,
-       CASE WHEN json_valid(album.metadata_json) THEN json_extract(album.metadata_json, '$.trackList.rule') END AS listedRule
-     FROM library_albums AS album
-     LEFT JOIN library_artists AS artist ON artist.id = album.artist_id
-     WHERE album.release_group_mbid IS NOT NULL
-       AND NOT (json_valid(album.metadata_json)
-         AND COALESCE(json_extract(album.metadata_json, '$.trackListComplete'), 0) = 1)
-     ORDER BY album.id`,
-    )
-    .iterate();
+export function getLibraryAlbumsToList(albumIds: Iterable<number> | null = null) {
+  const scopedAlbumIds =
+    albumIds == null
+      ? null
+      : [...new Set([...albumIds].map(Number).filter((id) => Number.isSafeInteger(id) && id > 0))];
+  if (scopedAlbumIds?.length === 0) return [];
+  const albums = scopedAlbumIds
+    ? scopedLibraryAlbumsToListStmt.iterate(JSON.stringify(scopedAlbumIds))
+    : libraryAlbumsToListStmt.iterate();
   const albumFiles = db.prepare<
     [number],
     Pick<LibraryTracksRow, "mbid" | "title"> &
