@@ -342,7 +342,16 @@ test("Usenet sends Prowlarr a music search where supported, then cleaned text", 
         protocol: "usenet",
         downloadUrl: "/1",
       };
-      sendJson(res, 200, url.searchParams.get("query") === "Puscifer Normal Isnt" ? [release] : []);
+      const spelledOut = {
+        guid: "gruesse",
+        title: "Kraeftig - Gruesse aus Uebersee FLAC",
+        protocol: "usenet",
+        downloadUrl: "/2",
+      };
+      const query = url.searchParams.get("query");
+      if (query === "Puscifer Normal Isnt") sendJson(res, 200, [release]);
+      else if (query === "Kraeftig Gruesse aus Uebersee") sendJson(res, 200, [spelledOut]);
+      else sendJson(res, 200, []);
       return;
     }
     sendJson(res, 404, {});
@@ -407,6 +416,29 @@ test("Usenet sends Prowlarr a music search where supported, then cleaned text", 
       requests.map(({ query }) => query),
       ["{artist:Shreya Ghoshal}{album:हनुमान चालीसा}", "Shreya Ghoshal हनुमान चालीसा"],
     );
+
+    requests.length = 0;
+    const umlautId = createTrackedJob(
+      downloadTracker,
+      { artistName: "Kräftig", albumName: "Grüße aus Übersee", trackName: "Morgenröte" },
+      "usenet-umlauts",
+    );
+    const umlautCandidates = await searchUntilDone({
+      phase: "search",
+      source: "usenet",
+      jobId: umlautId,
+      albumGrab: true,
+    });
+    assert.deepEqual(
+      requests.map(({ query }) => query),
+      [
+        "{artist:Kraftig}{album:Grusse aus Ubersee}",
+        "Kraftig Grusse aus Ubersee",
+        "{artist:Kraeftig}{album:Gruesse aus Uebersee}",
+        "Kraeftig Gruesse aus Uebersee",
+      ],
+    );
+    assert.deepEqual(guids(umlautCandidates), ["gruesse"]);
     assert.equal(newznabQueryText("मंगल गीत"), "मंगल गीत");
     assert.equal(newznabQueryText("Björk"), "Bjork");
   } finally {
@@ -1231,6 +1263,50 @@ test("Usenet release titles match by their words, not by overall similarity", ()
       [release, "album"],
     ]);
   }
+
+  const gruesse = admitted(
+    [
+      "Kraeftig - Gruesse aus Uebersee FLAC",
+      "Kräftig - Grüße aus Übersee FLAC",
+      "Kraftig - Grusse aus Ubersee FLAC",
+      "Kraeftig - Gruesst aus Uebersee FLAC",
+      "Kraeftig - Gruesse aus Uebersee Acoustic FLAC",
+    ],
+    { artistName: "Kra\u0308ftig", albumName: "Grüße aus Übersee" },
+  );
+  assert.deepEqual(gruesse.map(([title]) => title).sort(), [
+    "Kraeftig - Gruesse aus Uebersee FLAC",
+    "Kraftig - Grusse aus Ubersee FLAC",
+    "Kräftig - Grüße aus Übersee FLAC",
+  ]);
+  for (const [albumName, release] of [
+    ["Isn't Grüße", "Kraeftig - Isnt Gruesse FLAC"],
+    ["Schön's", "Kraeftig - Schoens FLAC"],
+    ["Schön's", "Kraeftig.Schoen.s.FLAC"],
+    ["Kraeftig", "Kraeftig - Kraeftig FLAC"],
+    ["Kraeftig Isn't", "Kraeftig - Kraeftig Isnt FLAC"],
+  ] as const) {
+    assert.deepEqual(admitted([release], { artistName: "Kräftig", albumName }), [
+      [release, "album"],
+    ]);
+  }
+  assert.deepEqual(
+    admitted(["Kraftig - Gruesse aus Ubersee FLAC"], {
+      artistName: "Kräftig",
+      albumName: "Grüße aus Übersee",
+    }),
+    [["Kraftig - Gruesse aus Ubersee FLAC", "album"]],
+  );
+  assert.deepEqual(
+    admitted(["Kraeftig - Gruesse (2020) FLAC"], {
+      artistName: "Various Artists",
+      compilation: true,
+      artistAliases: ["Kräftig"],
+      albumName: "Sommerlieder",
+      trackName: "Grüße",
+    }),
+    [["Kraeftig - Gruesse (2020) FLAC", "track"]],
+  );
 
   const lemonade = admitted(
     [
