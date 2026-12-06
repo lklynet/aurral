@@ -1,6 +1,8 @@
 import { useState } from "react";
 import { ConfirmModal } from "./ConfirmModal";
+import { Check, Clock, Plus, X } from "./icons";
 import { useFriendActions, useFriends, useHubLink } from "./PlayerFriends";
+import TooltipButton from "./TooltipButton";
 import { SettingsLink } from "../navigation/settingsRoute";
 
 export function FriendButton({ handle, local = false }: { handle: string; local?: boolean }) {
@@ -17,26 +19,23 @@ export function FriendButton({ handle, local = false }: { handle: string; local?
       </SettingsLink>
     );
   }
-  if (link.data.state === "linked" && link.data.handle === handle) {
-    return local ? null : (
-      <SettingsLink to="profile" className="btn btn-secondary btn-sm">
-        Edit in Profile
-      </SettingsLink>
-    );
-  }
+  if (link.data.state === "linked" && link.data.handle === handle) return null;
   const has = (rows: { handle: string }[]) => rows.some((row) => row.handle === handle);
   const name = `@${handle}`;
 
   if (has(data.friends)) {
     return (
       <>
-        <button
-          type="button"
-          className="btn btn-secondary btn-sm"
+        <TooltipButton
+          label="Unfriend"
+          tooltipPlacement="top"
+          tooltipDelay={0}
+          className="btn btn-ghost btn-icon friend-button__action--added friend-button__action--swap"
           onClick={() => setConfirming(true)}
         >
-          Remove friend
-        </button>
+          <Check className="friend-button__icon--rest" aria-hidden="true" />
+          <X className="friend-button__icon--hover" aria-hidden="true" />
+        </TooltipButton>
         <ConfirmModal
           open={confirming}
           title={`Remove ${name}?`}
@@ -84,27 +83,28 @@ export function FriendButton({ handle, local = false }: { handle: string; local?
   }
   if (has(data.outgoing)) {
     return (
-      <span className="friend-button">
-        <span className="friend-button__note">Requested</span>
-        <button
-          type="button"
-          className="btn btn-secondary btn-sm"
-          disabled={busy}
-          onClick={() => remove.mutate({ handle, done: `Canceled your request to ${name}.` })}
-        >
-          Cancel request
-        </button>
-      </span>
+      <TooltipButton
+        label="Cancel request"
+        tooltipPlacement="top"
+        tooltipDelay={0}
+        className="btn btn-ghost btn-icon friend-button__action--swap"
+        disabled={busy}
+        onClick={() => remove.mutate({ handle, done: `Canceled your request to ${name}.` })}
+      >
+        <Clock className="friend-button__icon--rest" aria-hidden="true" />
+        <X className="friend-button__icon--hover" aria-hidden="true" />
+      </TooltipButton>
     );
   }
   return (
-    <button
-      type="button"
-      className="btn btn-primary btn-sm"
+    <TooltipButton
+      label="Add friend"
+      tooltipPlacement="top"
+      className="btn btn-ghost btn-icon"
       disabled={busy}
       onClick={() => add.mutate(handle)}
     >
-      Add friend
-    </button>
+      <Plus aria-hidden="true" />
+    </TooltipButton>
   );
 }
