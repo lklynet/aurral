@@ -167,7 +167,7 @@ describe("profile telemetry math", () => {
     expect(merged?.stats?.heatmap?.[10]).toBe(6);
     expect(merged?.stats?.genres?.[0]).toEqual({ key: "shoegaze", name: "Shoegaze", share: 0.4 });
     expect(merged?.stats?.decades?.[0]).toEqual({ decade: 1990, share: 0.7 });
-    expect(merged?.stats?.obscurity?.medianListeners).toBe(3000);
+    expect(merged?.stats?.obscurity?.medianListeners).toBe(2000);
     expect(merged?.stats?.obscurity?.deepest?.name).toBe("Duster");
     expect(merged?.stats?.obscurity?.mainstream?.name).toBe("Radiohead");
   });

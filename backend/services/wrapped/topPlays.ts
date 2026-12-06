@@ -73,7 +73,7 @@ function enrichTopPlayCredits(plays: WrappedPlay[]) {
   enrichWrappedPlaysFromLibrary(candidates, { includeGenres: false });
 }
 
-function loadEntityGenres(kind: "artist" | "album", ids: number[]) {
+function loadEntityGenres(kind: "artists" | "albums", ids: number[]) {
   const map = new Map<number, string[]>();
   const unique = [...new Set(ids)];
   for (let i = 0; i < unique.length; i += SQL_CHUNK) {
@@ -131,6 +131,20 @@ function computeHeatmap(plays: WrappedPlay[], timeZone: string) {
   return heatmap;
 }
 
+function sameAlbum(a: WrappedPlay, b: WrappedPlay) {
+  if (a.albumMbid && b.albumMbid) return a.albumMbid.toLowerCase() === b.albumMbid.toLowerCase();
+  if (a.libraryAlbumId !== undefined && b.libraryAlbumId !== undefined) {
+    return a.libraryAlbumId === b.libraryAlbumId;
+  }
+  if (a.albumKey && b.albumKey) return a.albumKey.toLowerCase() === b.albumKey.toLowerCase();
+  const albumA = a.album?.trim().toLowerCase();
+  const albumB = b.album?.trim().toLowerCase();
+  if (!albumA || !albumB || albumA !== albumB) return false;
+  const artistA = (a.albumArtist || a.artist).trim().toLowerCase();
+  const artistB = (b.albumArtist || b.artist).trim().toLowerCase();
+  return artistA === artistB;
+}
+
 function computeAlbumPlayRate(plays: WrappedPlay[]) {
   if (!plays.length) return 0;
   const sorted = [...plays].sort((a, b) => a.playedAt - b.playedAt);
@@ -139,9 +153,7 @@ function computeAlbumPlayRate(plays: WrappedPlay[]) {
     const prev = sorted[i - 1];
     const curr = sorted[i];
     if (!prev || !curr) continue;
-    const prevAlbum = prev.album?.trim().toLowerCase();
-    const currAlbum = curr.album?.trim().toLowerCase();
-    if (!prevAlbum || !currAlbum || prevAlbum !== currAlbum) continue;
+    if (!sameAlbum(prev, curr)) continue;
     if (prev.title.trim().toLowerCase() === curr.title.trim().toLowerCase()) continue;
     if (curr.playedAt - prev.playedAt <= ALBUM_SESSION_GAP_MS) {
       inSession.add(i - 1);
@@ -267,15 +279,16 @@ function collectTop(userId: number, now: number, range: ProfileRange = "30d") {
     end: now,
   };
   const rawPlays = readLocalWrappedHistory(userId, period);
-  const top = calculateWrapped(rawPlays, period, enrichTopPlayCredits);
+  enrichTopPlayCredits(rawPlays);
+  const top = calculateWrapped(rawPlays, period);
   const artistIds = rawPlays.flatMap((play) =>
     play.libraryArtistId !== undefined ? [play.libraryArtistId] : [],
   );
   const albumIds = rawPlays.flatMap((play) =>
     play.libraryAlbumId !== undefined ? [play.libraryAlbumId] : [],
   );
-  const artistGenres = loadEntityGenres("artist", artistIds);
-  const albumGenres = loadEntityGenres("album", albumIds);
+  const artistGenres = loadEntityGenres("artists", artistIds);
+  const albumGenres = loadEntityGenres("albums", albumIds);
   const previouslyHeard = loadPreviouslyHeardArtists(
     userId,
     period.start,

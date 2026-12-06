@@ -218,21 +218,33 @@ const mergeStats = (snapshots: TopPlays[]) => {
     each.obscurity ? [{ obscurity: each.obscurity, weight: Math.max(1, each.plays) }] : [],
   );
   const mergedObscurity = obscurities.length
-    ? {
-        medianListeners: Math.round(
-          obscurities.reduce((acc, row) => acc + row.obscurity.medianListeners * row.weight, 0) /
-            obscurities.reduce((acc, row) => acc + row.weight, 0),
-        ),
-        sampledArtists: Math.max(...obscurities.map((row) => row.obscurity.sampledArtists)),
-        deepest:
-          obscurities
-            .flatMap((row) => (row.obscurity.deepest ? [row.obscurity.deepest] : []))
-            .sort((a, b) => a.listeners - b.listeners)[0] ?? null,
-        mainstream:
-          obscurities
-            .flatMap((row) => (row.obscurity.mainstream ? [row.obscurity.mainstream] : []))
-            .sort((a, b) => b.listeners - a.listeners)[0] ?? null,
-      }
+    ? (() => {
+        const ordered = [...obscurities].sort(
+          (a, b) => a.obscurity.medianListeners - b.obscurity.medianListeners,
+        );
+        const totalWeight = ordered.reduce((acc, row) => acc + row.weight, 0);
+        let cumulative = 0;
+        let medianListeners = ordered[0]?.obscurity.medianListeners ?? 0;
+        for (const row of ordered) {
+          cumulative += row.weight;
+          if (cumulative * 2 >= totalWeight) {
+            medianListeners = row.obscurity.medianListeners;
+            break;
+          }
+        }
+        return {
+          medianListeners,
+          sampledArtists: Math.max(...obscurities.map((row) => row.obscurity.sampledArtists)),
+          deepest:
+            obscurities
+              .flatMap((row) => (row.obscurity.deepest ? [row.obscurity.deepest] : []))
+              .sort((a, b) => a.listeners - b.listeners)[0] ?? null,
+          mainstream:
+            obscurities
+              .flatMap((row) => (row.obscurity.mainstream ? [row.obscurity.mainstream] : []))
+              .sort((a, b) => b.listeners - a.listeners)[0] ?? null,
+        };
+      })()
     : undefined;
   const uniqueTracks = stats.flatMap((each) =>
     each.uniqueTracks !== undefined ? [each.uniqueTracks] : [],
@@ -269,7 +281,7 @@ const mergeStats = (snapshots: TopPlays[]) => {
         (each) => each.plays,
       ),
     }),
-    ...(heatmaps.length && {
+    ...(heatmaps.length === stats.length && {
       heatmap: Array.from({ length: 168 }, (_, slot) =>
         heatmaps.reduce((total, each) => total + (each[slot] ?? 0), 0),
       ),
