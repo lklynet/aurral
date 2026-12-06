@@ -3372,6 +3372,25 @@ export function upsertLibraryMediaFile({
   return getLibraryMediaFileStmt.get(fileSource, filePath);
 }
 
+// A full rescan records the files it read and found unchanged, which
+// upserting them leaves as they were, so one that stops partway resumes past
+// them. A changed file records its scan in last_seen_scan_id instead.
+const markLibraryMediaFilesReadStmt = db.prepare<[number, string]>(
+  `INSERT INTO library_scan_reads (media_file_id, scan_id)
+   SELECT value, ? FROM json_each(?) WHERE true
+   ON CONFLICT (media_file_id) DO UPDATE SET scan_id = excluded.scan_id`,
+);
+const libraryMediaFilesReadSinceStmt = db
+  .prepare<[number], number>("SELECT media_file_id FROM library_scan_reads WHERE scan_id > ?")
+  .pluck();
+
+export function markLibraryMediaFilesRead(ids: number[], scanId: number) {
+  if (ids.length > 0) markLibraryMediaFilesReadStmt.run(scanId, JSON.stringify(ids));
+}
+
+export const libraryMediaFilesReadSince = (scanId: number) =>
+  new Set(libraryMediaFilesReadSinceStmt.all(scanId));
+
 export function getAvailableLibraryMediaPaths(source: string, scopes: string[] | null = null) {
   const mediaSource = normalizeText(source);
   const paths = new Set<string>();
@@ -3405,11 +3424,11 @@ export function getAvailableLibraryMediaPaths(source: string, scopes: string[] |
 
 export type LibraryMediaFileState = Pick<
   LibraryMediaFilesRow,
-  "path" | "available" | "size" | "mtime_ms"
+  "id" | "path" | "available" | "size" | "mtime_ms" | "last_seen_scan_id"
 >;
 
 const getLibraryMediaFileStatesStmt = db.prepare<[string], LibraryMediaFileState>(
-  "SELECT path, available, size, mtime_ms FROM library_media_files WHERE source = ?",
+  "SELECT id, path, available, size, mtime_ms, last_seen_scan_id FROM library_media_files WHERE source = ?",
 );
 
 export function getLibraryMediaFileStates(source: string) {

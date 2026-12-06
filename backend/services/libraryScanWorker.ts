@@ -136,6 +136,30 @@ function hasLiveScanJob(jobId: number) {
   return !job?.cancel_requested && (job?.state === "pending" || job?.state === "running");
 }
 
+// attemptFrom is the last scan run before the current attempt began, so a scan
+// out of attempts can tell whether its last one read anything. fullRescanFrom
+// is the last scan run before an unfinished full rescan began. Both outlive the
+// registry, which a scan that fails for good clears, so the next full rescan
+// resumes where that one stopped.
+const LIBRARY_SCAN_RESUME_KEY = "libraryScanResume";
+const scanResumeSchema = v.object({
+  attemptFrom: v.optional(v.number()),
+  fullRescanFrom: v.optional(v.number()),
+});
+const getScanResume = () => dbOps.getJSONSetting(LIBRARY_SCAN_RESUME_KEY, scanResumeSchema) ?? {};
+const anyFileReadSinceStmt = db
+  .prepare<[number, number], number>(
+    `SELECT EXISTS (SELECT 1 FROM library_media_files WHERE last_seen_scan_id > ?)
+       OR EXISTS (SELECT 1 FROM library_scan_reads WHERE scan_id > ?)`,
+  )
+  .pluck();
+const anyLibraryFileReadSince = (scanId: number) => anyFileReadSinceStmt.get(scanId, scanId) === 1;
+const forgetScanReadsStmt = db.prepare("DELETE FROM library_scan_reads");
+const forgetLibraryScanReads = () => forgetScanReadsStmt.run();
+const latestScanRunStmt = db
+  .prepare<[], number | null>("SELECT MAX(id) FROM library_scan_runs")
+  .pluck();
+
 // When the last finished scan of every folder began. A file missing since
 // before then is in none of them.
 const LIBRARY_SCANNED_AT_KEY = "libraryScannedAt";
@@ -407,33 +431,96 @@ export function beginLibraryScanJob(jobId: number, payload: unknown) {
           fullRescanPending: false,
         });
       }
-      return { includeReadOnly, force, changedPaths };
+      const resume = getScanResume();
+      const latestScanRun = latestScanRunStmt.get() ?? 0;
+      if (force && resume.fullRescanFrom == null) forgetLibraryScanReads();
+      const fullRescanFrom = force
+        ? (resume.fullRescanFrom ?? latestScanRun)
+        : resume.fullRescanFrom;
+      dbOps.setJSONSetting(LIBRARY_SCAN_RESUME_KEY, {
+        attemptFrom: latestScanRun,
+        ...(fullRescanFrom != null && { fullRescanFrom }),
+      });
+      return {
+        includeReadOnly,
+        force,
+        changedPaths,
+        readSince: force ? (fullRescanFrom ?? null) : null,
+        resumed: resume.attemptFrom != null,
+      };
+    })
+    .immediate();
+}
+
+export function finishLibraryScanAttempt({ force }: { force: boolean }) {
+  const { fullRescanFrom } = getScanResume();
+  if (force) forgetLibraryScanReads();
+  dbOps.setJSONSetting(
+    LIBRARY_SCAN_RESUME_KEY,
+    force || fullRescanFrom == null ? {} : { fullRescanFrom },
+  );
+}
+
+// A scan out of attempts that was still reading files carries on as a new
+// job, so a long scan cut short again and again still finishes. One whose
+// last attempt read nothing stops, as before.
+export function settleFailedLibraryScan(jobId: number) {
+  const { attemptFrom } = getScanResume();
+  if (attemptFrom == null || !anyLibraryFileReadSince(attemptFrom)) {
+    clearScheduledLibraryScan(jobId);
+    return null;
+  }
+  return db
+    .transaction(() => {
+      const registry = getScanRegistry();
+      if (Number(registry.jobId) !== Number(jobId)) return null;
+      // Settled after this when its worker died, so it still reads as live.
+      const { jobId: _failedJobId, ...restored } = restoredScanRegistry(registry, jobId);
+      setScanRegistry(restored);
+      const nextJobId = registerLibraryScan({
+        force: restored.force === true,
+        includeReadOnly: restored.includeReadOnly === true,
+        changedPaths: "changedPaths" in restored ? restored.changedPaths : null,
+      });
+      logger.info(
+        "library",
+        "Library scan ran out of attempts while still reading files; continuing it",
+        {
+          jobId,
+          nextJobId,
+        },
+      );
+      return nextJobId;
     })
     .immediate();
 }
 
 export function onLibraryScanFinalFailure(job: { id: number }) {
-  clearScheduledLibraryScan(job.id);
+  settleFailedLibraryScan(job.id);
+}
+
+function restoredScanRegistry(registry: ScanRegistry, jobId: number) {
+  const active = registry.inFlightActive === true;
+  const fullScan =
+    registry.fullRescanPending === true ||
+    (active && !Array.isArray(registry.inFlightPaths)) ||
+    (!active && !("changedPaths" in registry));
+  const nextRegistry: ScanRegistry = {
+    jobId,
+    includeReadOnly: registry.includeReadOnly === true,
+  };
+  if (registry.force === true) nextRegistry.force = true;
+  if (!fullScan) {
+    nextRegistry.changedPaths = mergeChangedPaths(registry.changedPaths, registry.inFlightPaths);
+  }
+  return nextRegistry;
 }
 
 export function restoreLibraryScanAfterWorkerExit(jobId: number) {
   db.transaction(() => {
     const registry = getScanRegistry();
     if (Number(registry.jobId) !== Number(jobId)) return;
-    const active = registry.inFlightActive === true;
-    const fullScan =
-      registry.fullRescanPending === true ||
-      (active && !Array.isArray(registry.inFlightPaths)) ||
-      (!active && !("changedPaths" in registry));
-    const nextRegistry: ScanRegistry = {
-      jobId,
-      includeReadOnly: registry.includeReadOnly === true,
-    };
-    if (registry.force === true) nextRegistry.force = true;
-    if (!fullScan) {
-      nextRegistry.changedPaths = mergeChangedPaths(registry.changedPaths, registry.inFlightPaths);
-    }
-    setScanRegistry(nextRegistry);
+    setScanRegistry(restoredScanRegistry(registry, jobId));
   }).immediate();
 }
 
@@ -449,6 +536,33 @@ export function isLibraryScanActive() {
   const jobId = getScheduledLibraryScanJobId();
   const status = jobId == null ? null : getLibraryScanStatus(jobId)?.status;
   return status === "queued" || status === "running";
+}
+
+const fullRescanReadStmt = db.prepare<[number, number], { read: number; total: number }>(
+  `SELECT count(*) AS total,
+          coalesce(sum(f.last_seen_scan_id > ? OR r.scan_id > ?), 0) AS read
+     FROM library_media_files f
+     LEFT JOIN library_scan_reads r ON r.media_file_id = f.id
+    WHERE f.available = 1 AND f.source IN ('aurral', 'readonly', 'flow')`,
+);
+
+// A full rescan that stopped partway and is not running, with the share of
+// the Library's files it read. The next full scan resumes it unless the
+// person starting it asks to start over.
+export function getUnfinishedFullScan() {
+  const { fullRescanFrom } = getScanResume();
+  if (fullRescanFrom == null || isLibraryScanActive()) return null;
+  const { read, total } = fullRescanReadStmt.get(fullRescanFrom, fullRescanFrom)!;
+  if (read === 0 || total === 0) return null;
+  return { percent: Math.min(99, Math.floor((read / total) * 100)) };
+}
+
+export function forgetUnfinishedFullScan() {
+  db.transaction(() => {
+    if (isLibraryScanActive()) return;
+    dbOps.setJSONSetting(LIBRARY_SCAN_RESUME_KEY, {});
+    forgetLibraryScanReads();
+  }).immediate();
 }
 
 export function getLibraryScanStatus(jobId: string | number) {
@@ -532,7 +646,10 @@ const {
   processJob: async (payload, job) => {
     const { scanConfiguredLibrary, LIBRARY_INDEX_FINISHING_STEPS } =
       await import("./libraryIndexService.ts");
-    const { includeReadOnly, force, changedPaths } = beginLibraryScanJob(job.id, payload);
+    const { includeReadOnly, force, changedPaths, readSince, resumed } = beginLibraryScanJob(
+      job.id,
+      payload,
+    );
     const changedFiles = new Set<string>();
     const startedAt = Date.now();
     const progress = createLibraryScanProgress(job.id, LIBRARY_INDEX_FINISHING_STEPS + 4);
@@ -540,6 +657,8 @@ const {
       includeReadOnly,
       changedPaths,
       force,
+      readSince,
+      resumed,
       changedFiles,
       progress,
     });
@@ -560,6 +679,7 @@ const {
       console.error("[libraryScanWorker] Could not prune library artwork:", error),
     );
     progress.step();
+    finishLibraryScanAttempt({ force });
     websocketService.broadcast("library", { type: "library_scan_completed" });
   },
   resolveRetry(error, job) {
