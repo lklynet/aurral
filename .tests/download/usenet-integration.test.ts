@@ -1283,6 +1283,8 @@ test("Usenet release titles match by their words, not by overall similarity", ()
     ["Isn't Grüße", "Kraeftig - Isnt Gruesse FLAC"],
     ["Schön's", "Kraeftig - Schoens FLAC"],
     ["Schön's", "Kraeftig.Schoen.s.FLAC"],
+    ["Kraeftig", "Kraeftig - Kraeftig FLAC"],
+    ["Kraeftig Isn't", "Kraeftig - Kraeftig Isnt FLAC"],
   ] as const) {
     assert.deepEqual(admitted([release], { artistName: "Kräftig", albumName }), [
       [release, "album"],
