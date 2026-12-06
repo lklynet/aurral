@@ -232,17 +232,26 @@ const mergeStats = (snapshots: TopPlays[]) => {
             break;
           }
         }
+        const deepest =
+          obscurities
+            .flatMap((row) => (row.obscurity.deepest ? [row.obscurity.deepest] : []))
+            .sort((a, b) => a.listeners - b.listeners)[0] ?? null;
+        const mainstreamCandidate =
+          obscurities
+            .flatMap((row) => {
+              const candidate = row.obscurity.mainstream ?? row.obscurity.deepest;
+              return candidate ? [candidate] : [];
+            })
+            .sort((a, b) => b.listeners - a.listeners)[0] ?? null;
+        const mainstream =
+          mainstreamCandidate && (!deepest || mainstreamCandidate.name !== deepest.name)
+            ? mainstreamCandidate
+            : null;
         return {
           medianListeners,
           sampledArtists: Math.max(...obscurities.map((row) => row.obscurity.sampledArtists)),
-          deepest:
-            obscurities
-              .flatMap((row) => (row.obscurity.deepest ? [row.obscurity.deepest] : []))
-              .sort((a, b) => a.listeners - b.listeners)[0] ?? null,
-          mainstream:
-            obscurities
-              .flatMap((row) => (row.obscurity.mainstream ? [row.obscurity.mainstream] : []))
-              .sort((a, b) => b.listeners - a.listeners)[0] ?? null,
+          deepest,
+          mainstream,
         };
       })()
     : undefined;

@@ -7,7 +7,7 @@ import type { LibraryEntityGenresRow } from "../../db/rows.ts";
 import type { TopPlays } from "../friendArt.ts";
 import { getCachedArtistsByMbid } from "../providers/metadataProvider.ts";
 import { enrichWrappedPlaysFromLibrary, readLocalWrappedHistory } from "./history.ts";
-import { calculateWrapped, wrappedKey, type WrappedPlay } from "./metrics.ts";
+import { calculateWrapped, mergeWrappedPlays, wrappedKey, type WrappedPlay } from "./metrics.ts";
 
 const TOP_PLAYS_DAYS = 30;
 const SIX_MONTHS_DAYS = 180;
@@ -279,12 +279,13 @@ function collectTop(userId: number, now: number, range: ProfileRange = "30d") {
     end: now,
   };
   const rawPlays = readLocalWrappedHistory(userId, period);
-  enrichTopPlayCredits(rawPlays);
-  const top = calculateWrapped(rawPlays, period);
-  const artistIds = rawPlays.flatMap((play) =>
+  const plays = mergeWrappedPlays(rawPlays);
+  enrichTopPlayCredits(plays);
+  const top = calculateWrapped(plays, period);
+  const artistIds = plays.flatMap((play) =>
     play.libraryArtistId !== undefined ? [play.libraryArtistId] : [],
   );
-  const albumIds = rawPlays.flatMap((play) =>
+  const albumIds = plays.flatMap((play) =>
     play.libraryAlbumId !== undefined ? [play.libraryAlbumId] : [],
   );
   const artistGenres = loadEntityGenres("artists", artistIds);
@@ -292,25 +293,25 @@ function collectTop(userId: number, now: number, range: ProfileRange = "30d") {
   const previouslyHeard = loadPreviouslyHeardArtists(
     userId,
     period.start,
-    rawPlays.map((play) => play.artist),
+    plays.map((play) => play.artist),
   );
   const discoveryRate =
-    period.start > 0 && rawPlays.length > 0
+    period.start > 0 && plays.length > 0
       ? Math.round(
-          (rawPlays.filter((play) => !previouslyHeard.has(play.artist.toLowerCase())).length /
-            rawPlays.length) *
+          (plays.filter((play) => !previouslyHeard.has(play.artist.toLowerCase())).length /
+            plays.length) *
             1000,
         ) / 1000
       : undefined;
   return {
-    rawPlays,
+    rawPlays: plays,
     top,
     artistGenres,
     albumGenres,
-    heatmap: rawPlays.length ? computeHeatmap(rawPlays, period.timeZone) : undefined,
-    albumPlayRate: rawPlays.length ? computeAlbumPlayRate(rawPlays) : undefined,
+    heatmap: plays.length ? computeHeatmap(plays, period.timeZone) : undefined,
+    albumPlayRate: plays.length ? computeAlbumPlayRate(plays) : undefined,
     discoveryRate,
-    decades: computeDecades(rawPlays, now),
+    decades: computeDecades(plays, now),
   };
 }
 
