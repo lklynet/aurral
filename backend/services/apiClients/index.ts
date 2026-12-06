@@ -13,6 +13,7 @@ export {
   listenbrainzRequest,
   listenbrainzSubmit,
   listenbrainzValidateToken,
+  normalizeListenbrainzBaseUrl,
 } from "./listenbrainz.ts";
 
 export {

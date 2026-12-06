@@ -64,16 +64,17 @@ const getRateLimitWaitMs = (error: unknown) => {
   return Math.min(seconds, LISTENBRAINZ_MAX_RATE_LIMIT_WAIT_SECONDS) * 1000 + 250;
 };
 
-const normalizeListenbrainzBaseUrl = (baseUrl: string | null | undefined) => {
+export const normalizeListenbrainzBaseUrl = (baseUrl: string | null | undefined) => {
   const candidate =
     String(baseUrl || "")
       .trim()
       .replace(/\/+$/, "") || LISTENBRAINZ_API;
   try {
     const parsed = new URL(candidate);
-    return ["http:", "https:"].includes(parsed.protocol) && parsed.host
-      ? candidate
-      : LISTENBRAINZ_API;
+    if (!["http:", "https:"].includes(parsed.protocol) || !parsed.host) return LISTENBRAINZ_API;
+    parsed.search = "";
+    parsed.hash = "";
+    return parsed.toString().replace(/\/+$/, "");
   } catch {
     return LISTENBRAINZ_API;
   }

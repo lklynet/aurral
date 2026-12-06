@@ -296,7 +296,7 @@ const sendListen = async (connection: ScrobbleConnection, listen: ListenbrainzSu
     baseUrl:
       connection.provider === "koito"
         ? getKoitoListenBrainzBaseUrl(connection.baseUrl || "")
-        : undefined,
+        : connection.baseUrl || undefined,
     event: listen,
   });
 };
