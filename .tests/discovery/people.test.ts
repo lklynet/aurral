@@ -35,7 +35,7 @@ test("people on this server see each other's listening only while both share", a
     testClient(signedInAs(userOps.getUserById(user.id) || undefined).route("/", peopleRoutes))
       .people;
   const profile = async (user: typeof lee, username: string) =>
-    (await as(user)[":username"].$get({ param: { username } })).status;
+    (await as(user)[":username"].$get({ param: { username }, query: {} })).status;
   const people = async (user: typeof lee) => {
     const body = await (await as(user).$get()).json();
     return {

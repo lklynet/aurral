@@ -15,13 +15,12 @@ import { useQuery } from "@tanstack/react-query";
 import { parseResponse } from "hono/client";
 import { usersClient } from "../utils/api/clients/users.ts";
 
-import { AlertCircle, LayoutTemplate } from "../components/icons";
+import { AlertCircle } from "../components/icons";
 import { DotLoader } from "../components/DotLoader";
 import {
   SkeletonDiscoverCard,
   SkeletonFeedTile,
   SkeletonRail,
-  SkeletonShape,
   SkeletonStatus,
 } from "../components/Skeletons";
 import { resolveLibraryArtistPath } from "../navigation/resolveLinks.ts";
@@ -55,7 +54,6 @@ import { useReleaseAlbumAction } from "./useReleaseAlbumAction.ts";
 import type { DiscoverFeedStyle, DiscoverSectionId } from "../../../lib/discoverLayout.ts";
 import { useLibraryNews } from "../hooks/useLibraryNews";
 import { formatDate, formatRelativeTime } from "../utils/dateTime.ts";
-import TooltipButton from "../components/TooltipButton";
 import RouteLink from "../components/RouteLink";
 import { SettingsLink } from "../navigation/settingsRoute";
 import { lastRecommendedPath, recommendedListPath } from "../navigation/recommendedPath";
@@ -765,7 +763,6 @@ function DiscoverPage() {
                   <DiscoveryStatusPill isUpdating updateProgressMessage={loadingMessage} />
                 </div>
               </div>
-              <SkeletonShape className="btn btn-icon-square btn-surface discover-page__customize-btn" />
             </div>
           </div>
         </section>
@@ -824,16 +821,6 @@ function DiscoverPage() {
                 />
               </div>
             </div>
-
-            <TooltipButton
-              type="button"
-              onClick={openDiscoverModal}
-              className="btn btn-icon-square btn-surface discover-page__customize-btn"
-              aria-label="Customize Discover"
-              title="Customize Discover"
-            >
-              <LayoutTemplate className="artist-discover-hero__customize-icon" />
-            </TooltipButton>
           </div>
           {topGenres.length > 0 && (
             <div className="discover-tags">
@@ -852,6 +839,12 @@ function DiscoverPage() {
       </section>
 
       {discoverSections.filter((section) => section.enabled).map(renderSection)}
+
+      <footer className="discover-page__footer">
+        <button type="button" onClick={openDiscoverModal} className="discover-page__customize-link">
+          Customize Discover
+        </button>
+      </footer>
 
       {showDiscoverModal ? (
         <Suspense fallback={null}>

@@ -1,4 +1,4 @@
-import { test } from "vite-plus/test";
+import { test, vi } from "vite-plus/test";
 import assert from "node:assert/strict";
 import {
   applyMetadataEnrichment,
@@ -227,6 +227,127 @@ test("scanMusicRoot isolates per-file errors within a batch and resolves untagge
     assert.equal(albumArtists.length, 2);
     assert.equal(albumArtists[0]!.artist_id, albumArtists[1]!.artist_id);
   } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test("a full rescan resumed after it stopped reads only files it has not read since it began, including ones added or changed since", async () => {
+  const { mkdtemp, mkdir, rm, writeFile } = await import("node:fs/promises");
+  const os = await import("node:os");
+  const path = await import("node:path");
+  const { scanMusicRoot } = await import("../../backend/services/libraryFileScanner.ts");
+  const { db } = await import("../../backend/config/db-sqlite.ts");
+  const root = await mkdtemp(path.join(os.tmpdir(), "aurral-scan-resume-"));
+  try {
+    const album = path.join(root, "Resume Artist", "First Album");
+    await mkdir(album, { recursive: true });
+    const read = path.join(album, "01 Read.flac");
+    const changed = path.join(album, "02 Changed.flac");
+    const unread = path.join(album, "03 Unread.flac");
+    for (const filePath of [read, changed, unread]) await writeFile(filePath, "audio");
+    const reads: string[] = [];
+    const metadataReader = async (filePath: string) => {
+      reads.push(path.relative(root, filePath));
+      return {
+        common: { albumArtist: "Resume Artist", title: path.basename(filePath, ".flac") },
+        format: { duration: 60 },
+      };
+    };
+    await scanMusicRoot({ rootPath: root, metadataReader });
+
+    const fullRescanFrom = db
+      .prepare<[], number>("SELECT MAX(id) FROM library_scan_runs")
+      .pluck()
+      .get()!;
+    reads.length = 0;
+    await scanMusicRoot({
+      rootPath: root,
+      filePaths: [read, changed],
+      force: true,
+      readSince: fullRescanFrom,
+      metadataReader,
+    });
+    assert.equal(reads.length, 2, "the stopped attempt read two unchanged files");
+
+    await writeFile(changed, "audio, retagged");
+    const added = path.join(album, "04 Added.flac");
+    const newFolder = path.join(root, "Resume Artist", "Second Album", "01 New.flac");
+    await mkdir(path.dirname(newFolder));
+    await writeFile(added, "audio");
+    await writeFile(newFolder, "audio");
+    reads.length = 0;
+    const changedFiles = new Set<string>();
+    await scanMusicRoot({
+      rootPath: root,
+      force: true,
+      readSince: fullRescanFrom,
+      metadataReader,
+      changedFiles,
+    });
+    assert.deepEqual(
+      reads.toSorted(),
+      [changed, unread, added, newFolder]
+        .map((filePath) => path.relative(root, filePath))
+        .toSorted(),
+    );
+    assert.deepEqual(
+      [...changedFiles].toSorted(),
+      [read, changed, unread, added, newFolder].toSorted(),
+      "downloads still follow the files the stopped attempt read",
+    );
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test("a full rescan records the unchanged files it read every few seconds, so a slow one cut short keeps them", async () => {
+  const { mkdtemp, mkdir, rm, writeFile } = await import("node:fs/promises");
+  const os = await import("node:os");
+  const path = await import("node:path");
+  const { scanMusicRoot } = await import("../../backend/services/libraryFileScanner.ts");
+  const { db } = await import("../../backend/config/db-sqlite.ts");
+  const root = await mkdtemp(path.join(os.tmpdir(), "aurral-scan-marks-"));
+  try {
+    const album = path.join(root, "Slow Artist", "Slow Album");
+    await mkdir(album, { recursive: true });
+    const files = Array.from({ length: 30 }, (_, index) =>
+      path.join(album, `${String(index + 1).padStart(2, "0")} Song.flac`),
+    );
+    for (const filePath of files) await writeFile(filePath, "audio");
+    const readMarks = () =>
+      db.prepare<[], number>("SELECT COUNT(*) FROM library_scan_reads").pluck().get() ?? 0;
+    const tags = (filePath: string) => ({
+      common: { albumArtist: "Slow Artist", title: path.basename(filePath, ".flac") },
+      format: { duration: 60 },
+    });
+    await scanMusicRoot({ rootPath: root, metadataReader: async (filePath) => tags(filePath) });
+    db.prepare("DELETE FROM library_scan_reads").run();
+
+    const fullRescanFrom = db
+      .prepare<[], number>("SELECT MAX(id) FROM library_scan_runs")
+      .pluck()
+      .get()!;
+    vi.useFakeTimers({ toFake: ["Date"] });
+    let marksWhenLastFileRead = -1;
+    await scanMusicRoot({
+      rootPath: root,
+      force: true,
+      readSince: fullRescanFrom,
+      metadataReader: async (filePath) => {
+        vi.setSystemTime(Date.now() + 1000);
+        if (filePath === files.at(-1)) marksWhenLastFileRead = readMarks();
+        return tags(filePath);
+      },
+    });
+    assert.equal(
+      marksWhenLastFileRead,
+      25,
+      "the first 25 files were recorded before the scan ended",
+    );
+    assert.equal(readMarks(), 30);
+  } finally {
+    vi.useRealTimers();
+    db.prepare("DELETE FROM library_scan_reads").run();
     await rm(root, { recursive: true, force: true });
   }
 });

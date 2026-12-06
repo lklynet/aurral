@@ -601,4 +601,8 @@ test("Wrapped and topPlays credit Various Artists plays to track performers whil
   assert.equal(mixedStats.albums.length, 1);
   assert.equal(mixedStats.albums[0]?.title, "Awesome Mix");
   assert.equal(mixedStats.albums[0]?.artist, "Various Artists");
+  assert.equal(mixedStats.stats?.albumPlayRate, 1);
+  assert.equal(mixedStats.stats?.discoveryRate, 1);
+  assert.equal(mixedStats.stats?.uniqueTracks, 2);
+  assert.equal(mixedStats.stats?.heatmap?.length, 168);
 });

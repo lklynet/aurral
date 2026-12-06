@@ -509,7 +509,7 @@ export function ConnectOnboardingWizard({
               </div>
 
               <p className="aurral-acct-legal">
-                Manage connected servers and billing anytime in{" "}
+                Manage servers using Connect and billing anytime in{" "}
                 <button
                   type="button"
                   className="aurral-acct-link"
@@ -518,7 +518,7 @@ export function ConnectOnboardingWizard({
                     onOpenManageAccount();
                   }}
                 >
-                  Manage account
+                  Aurral account
                 </button>
                 .
               </p>
@@ -555,11 +555,20 @@ export function ConnectOnboardingWizard({
                   onClick={() => void handleApplyPublish()}
                 >
                   {applying ? <DotLoader size="xs" label={null} /> : null}
-                  {needsCheckout
-                    ? "Subscribe & continue"
-                    : willEnableConnect
-                      ? "Turn on & continue"
-                      : "Continue"}
+                  {needsCheckout ? (
+                    <>
+                      Subscribe to Aurral Connect
+                      <ExternalLink size={12} aria-hidden="true" />
+                    </>
+                  ) : willEnableConnect ? (
+                    alreadySubscribed ? (
+                      "Turn on Aurral Connect"
+                    ) : (
+                      "Start 14-day free trial"
+                    )
+                  ) : (
+                    "Continue"
+                  )}
                 </button>
               </>
             ) : (
