@@ -142,6 +142,7 @@ async function syncLibraryFlowFiles(
   musicRoot: string,
   jobMetadataByPath: Map<string, JobMetadata>,
   force: boolean,
+  readSince: number | null,
   changedPaths: string[] | null,
   changedFiles: Set<string>,
   searchState: { synced: boolean },
@@ -155,6 +156,7 @@ async function syncLibraryFlowFiles(
     source: "flow",
     filePaths: flowPaths,
     force: force || targeted,
+    readSince: force ? readSince : null,
     metadataEnricher: (_metadata, filePath) => jobMetadataByPath.get(path.resolve(filePath)),
     syncSearch: targeted ? true : "auto",
     changedFiles,
@@ -335,6 +337,7 @@ async function scanReadOnlyFolders(
     within,
     changedPaths,
     force,
+    readSince,
     isExcluded,
     changedFiles,
     searchState,
@@ -343,6 +346,7 @@ async function scanReadOnlyFolders(
     within: string | null;
     changedPaths: string[] | null;
     force: boolean;
+    readSince: number | null;
     isExcluded: ReturnType<typeof createLibraryScanExclusion>;
     changedFiles: Set<string>;
     searchState: { synced: boolean };
@@ -356,6 +360,7 @@ async function scanReadOnlyFolders(
           rootPaths: scanned,
           changedPaths,
           force,
+          readSince,
           source: "readonly",
           syncSearch: Array.isArray(changedPaths) ? true : "auto",
           isExcluded,
@@ -431,12 +436,19 @@ export async function scanConfiguredLibrary({
   includeReadOnly = true,
   changedPaths = null,
   force = false,
+  readSince = null,
+  resumed = false,
   changedFiles = new Set(),
   progress = untrackedLibraryScan,
 }: LibraryScanRequest & {
   musicRoot?: string;
   changedFiles?: Set<string>;
   progress?: LibraryScanProgressTracker;
+  // See scanMusicRoot.
+  readSince?: number | null;
+  // An earlier attempt stopped partway, so its changes may be missing from
+  // the search index and genre stats.
+  resumed?: boolean;
 } = {}) {
   const jobMetadataByPath = getJobMetadataByPath();
   const targeted = Array.isArray(changedPaths);
@@ -448,7 +460,7 @@ export async function scanConfiguredLibrary({
   let artistsResolved = false;
   let albumsMatched = false;
   let tracksListed = false;
-  const searchState = { synced: true };
+  const searchState = { synced: !resumed };
   const readOnlyRoots = readOnlyFolderPaths();
   const folders = { downloadRoot: musicRoot, readOnlyRoots };
   const libraryExclusion = createLibraryScanExclusion("aurral", folders);
@@ -484,6 +496,7 @@ export async function scanConfiguredLibrary({
             source: "aurral",
             changedPaths: targeted ? localPaths : null,
             force,
+            readSince,
             metadataEnricher: (_metadata, filePath) =>
               jobMetadataByPath.get(path.resolve(filePath)),
             syncSearch: targeted ? true : "auto",
@@ -497,6 +510,7 @@ export async function scanConfiguredLibrary({
         musicRoot,
         jobMetadataByPath,
         force,
+        readSince,
         targeted ? localPaths : null,
         changedFiles,
         searchState,
@@ -513,6 +527,7 @@ export async function scanConfiguredLibrary({
         within: readOnlyWithin,
         changedPaths: targeted ? changedPaths : null,
         force,
+        readSince,
         isExcluded: readOnlyExclusion,
         changedFiles,
         searchState,
@@ -547,6 +562,7 @@ export async function scanConfiguredLibrary({
   } finally {
     if (
       scanFailed ||
+      resumed ||
       artistsResolved ||
       albumsMatched ||
       tracksListed ||
