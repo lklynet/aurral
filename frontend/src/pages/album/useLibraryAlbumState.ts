@@ -3,7 +3,10 @@ import { useQuery } from "@tanstack/react-query";
 import { parseResponse } from "hono/client";
 import { useAlbumMonitoring } from "../../components/AlbumMonitoring";
 import { requestsClient } from "../../utils/api/clients/requests.ts";
-import type { MonitoringResult } from "../../utils/api/endpoints/library.ts";
+import {
+  invalidateLibraryViews,
+  type MonitoringResult,
+} from "../../utils/api/endpoints/library.ts";
 import { firstAvailableFile, type LibraryAlbum } from "../../utils/libraryPageData.ts";
 import { canDownloadAlbum } from "../../utils/monitoring.ts";
 import { queryClient, queryKeys } from "../../queryClient.ts";
@@ -11,7 +14,6 @@ import type { ActivityRequest } from "../../../../lib/activity.ts";
 import type { useLibraryActions } from "../library/useLibraryActions.tsx";
 import {
   activityDownloadStatus,
-  invalidateLibraryViews,
   sameTrackText,
   TRACK_DOWNLOAD_ACTIVE_STATUSES,
   trackDownloadIdentity,

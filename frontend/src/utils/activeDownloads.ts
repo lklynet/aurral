@@ -1,3 +1,10 @@
+import type {
+  LibraryDownloadRef,
+  LibraryDownloadsChange,
+} from "../../../backend/services/downloadJobs/libraryDownloadEvents.ts";
+import type { InferResponseType } from "hono/client";
+import type { libraryDownloadsClient } from "./api/clients/libraryDownloads.ts";
+
 export interface ActiveDownloadTrack {
   id?: string | number | null;
   mbid?: string | null;
@@ -10,13 +17,34 @@ export interface ActiveDownloadTrack {
   title?: string | null;
 }
 
-export interface ActiveDownloads {
-  albums: string[];
-  artists: string[];
-  tracks: ActiveDownloadTrack[];
+export interface ActiveJob {
+  mbid: string | null;
+  artistName: string | null;
+  trackName: string | null;
+  albumMbid: string | null;
+  artistMbid: string | null;
+  grouped: boolean;
 }
 
-const EMPTY_ACTIVE_DOWNLOADS: ActiveDownloads = { albums: [], artists: [], tracks: [] };
+type ActiveDownloadsList = InferResponseType<
+  typeof libraryDownloadsClient.downloads.active.$get,
+  200
+>;
+
+export interface ActiveDownloads {
+  jobs: Map<string, ActiveJob>;
+  version: number;
+}
+
+// `jobs` is mutated in place, so `version` is the only change replaceEqualDeep sees.
+const next = (state: ActiveDownloads): ActiveDownloads => ({
+  jobs: state.jobs,
+  version: state.version + 1,
+});
+
+const OPTIMISTIC_PREFIX = "optimistic:";
+
+export const createActiveDownloads = (): ActiveDownloads => ({ jobs: new Map(), version: 0 });
 
 const normalizeName = (value: string | null | undefined) =>
   String(value || "")
@@ -31,52 +59,124 @@ const trackNameKey = (
   return artist && track ? `${artist}\u0000${track}` : "";
 };
 
-export const normalizeActiveDownloads = (
-  data: Partial<ActiveDownloads> | null | undefined,
-): ActiveDownloads => ({
-  albums: Array.isArray(data?.albums) ? data.albums : [],
-  artists: Array.isArray(data?.artists) ? data.artists : [],
-  tracks: Array.isArray(data?.tracks) ? data.tracks : [],
+const toJob = (ref: LibraryDownloadRef): ActiveJob => ({
+  mbid: ref.mbid ?? null,
+  artistName: ref.artistName ?? null,
+  trackName: ref.trackName ?? null,
+  albumMbid: ref.albumMbid ?? null,
+  artistMbid: ref.artistMbid ?? null,
+  grouped: Boolean(ref.requestGroupId),
 });
 
-export const indexActiveDownloads = (
-  data: Partial<ActiveDownloads> | null | undefined = EMPTY_ACTIVE_DOWNLOADS,
-) => {
-  const active = normalizeActiveDownloads(data);
-  const trackMbids = new Set<string>();
-  const trackNames = new Set<string>();
-  for (const track of active.tracks) {
-    if (track?.mbid) trackMbids.add(String(track.mbid));
-    const key = trackNameKey(track?.artistName, track?.trackName);
-    if (key) trackNames.add(key);
+const keepOptimistic = (jobs: Map<string, ActiveJob>, previous: ActiveDownloads | undefined) => {
+  for (const [id, job] of previous?.jobs ?? []) {
+    if (id.startsWith(OPTIMISTIC_PREFIX)) jobs.set(id, job);
   }
-  return {
-    albums: new Set(active.albums.map(String)),
-    artists: new Set(active.artists.map(String)),
-    trackMbids,
-    trackNames,
-  };
+  return { jobs, version: 0 };
 };
 
-type ActiveDownloadIndex = ReturnType<typeof indexActiveDownloads>;
+export const activeDownloadsFromRefs = (
+  refs: Iterable<LibraryDownloadRef>,
+  previous?: ActiveDownloads,
+) => keepOptimistic(new Map([...refs].map((ref) => [ref.id, toJob(ref)] as const)), previous);
 
-export const isAlbumDownloading = (
-  index: ActiveDownloadIndex,
-  albumMbid: string | null | undefined,
-) => Boolean(albumMbid) && index.albums.has(String(albumMbid));
+export const activeDownloadsFromList = (
+  { albums, artists, tracks }: ActiveDownloadsList,
+  previous?: ActiveDownloads,
+) => {
+  const jobs = new Map<string, ActiveJob>();
+  const blank = { mbid: null, artistName: null, trackName: null };
+  for (const albumMbid of albums) {
+    jobs.set(`album:${albumMbid}`, { ...blank, albumMbid, artistMbid: null, grouped: true });
+  }
+  for (const artistMbid of artists) {
+    jobs.set(`artist:${artistMbid}`, { ...blank, albumMbid: null, artistMbid, grouped: true });
+  }
+  for (const [index, track] of tracks.entries()) {
+    jobs.set(`track:${index}`, { ...track, albumMbid: null, artistMbid: null, grouped: false });
+  }
+  return keepOptimistic(jobs, previous);
+};
+
+export const applyActiveDownloadsChange = (
+  state: ActiveDownloads,
+  change: Partial<LibraryDownloadsChange>,
+): ActiveDownloads => {
+  let changed = false;
+  for (const id of change.finished ?? []) changed = state.jobs.delete(id) || changed;
+  for (const ref of change.started ?? []) {
+    if (state.jobs.has(ref.id)) continue;
+    state.jobs.set(ref.id, toJob(ref));
+    changed = true;
+  }
+  return changed ? next(state) : state;
+};
+
+export const addOptimisticDownload = (
+  state: ActiveDownloads,
+  id: string,
+  {
+    albumMbid,
+    artistMbid,
+    track,
+  }: { albumMbid?: string | null; artistMbid?: string | null; track?: ActiveDownloadTrack } = {},
+): ActiveDownloads => {
+  state.jobs.set(id, {
+    mbid: track?.mbid ?? null,
+    artistName: track?.artistName ?? null,
+    trackName: track?.trackName ?? null,
+    albumMbid: albumMbid ?? null,
+    artistMbid: artistMbid ?? null,
+    grouped: Boolean(albumMbid || artistMbid),
+  });
+  return next(state);
+};
+
+export const removeActiveDownload = (state: ActiveDownloads, id: string): ActiveDownloads =>
+  state.jobs.delete(id) ? next(state) : state;
+
+const indexes = new WeakMap<ActiveDownloads, ReturnType<typeof buildIndex>>();
+
+const buildIndex = (state: ActiveDownloads) => {
+  const albums = new Set<string>();
+  const artists = new Set<string>();
+  const trackMbids = new Set<string>();
+  const trackNames = new Set<string>();
+  for (const job of state.jobs.values()) {
+    if (job.grouped && job.albumMbid) albums.add(job.albumMbid);
+    if (job.grouped && job.artistMbid) artists.add(job.artistMbid);
+    if (job.mbid) trackMbids.add(job.mbid);
+    const key = trackNameKey(job.artistName, job.trackName);
+    if (key) trackNames.add(key);
+  }
+  return { albums, artists, trackMbids, trackNames };
+};
+
+const indexOf = (state: ActiveDownloads) => {
+  let index = indexes.get(state);
+  if (!index) {
+    index = buildIndex(state);
+    indexes.set(state, index);
+  }
+  return index;
+};
+
+export const isAlbumDownloading = (state: ActiveDownloads, albumMbid: string | null | undefined) =>
+  Boolean(albumMbid) && indexOf(state).albums.has(String(albumMbid));
 
 export const isArtistDownloading = (
-  index: ActiveDownloadIndex,
+  state: ActiveDownloads,
   artistMbid: string | null | undefined,
-) => Boolean(artistMbid) && index.artists.has(String(artistMbid));
+) => Boolean(artistMbid) && indexOf(state).artists.has(String(artistMbid));
 
 const MBID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 export const isTrackDownloading = (
-  index: ActiveDownloadIndex,
+  state: ActiveDownloads,
   track: ActiveDownloadTrack | null | undefined,
 ) => {
   if (!track) return false;
+  const { trackMbids, trackNames } = indexOf(state);
   const mbids: (string | number | null | undefined)[] = [
     track.trackMbid,
     track.mbid,
@@ -85,44 +185,10 @@ export const isTrackDownloading = (
   ];
   if (MBID_PATTERN.test(String(track.id || ""))) mbids.push(track.id);
   return (
-    mbids.some((mbid) => mbid && index.trackMbids.has(String(mbid))) ||
-    index.trackNames.has(
-      trackNameKey(track.artistName ?? track.artist, track.trackName ?? track.title),
-    )
+    mbids.some((mbid) => mbid && trackMbids.has(String(mbid))) ||
+    trackNames.has(trackNameKey(track.artistName ?? track.artist, track.trackName ?? track.title))
   );
 };
 
-export const hasActiveDownloads = (data: Partial<ActiveDownloads> | null | undefined) => {
-  const active = normalizeActiveDownloads(data);
-  return active.albums.length > 0 || active.artists.length > 0 || active.tracks.length > 0;
-};
-
-export const addActiveDownload = (
-  data: Partial<ActiveDownloads> | null | undefined,
-  {
-    albumMbid,
-    artistMbid,
-    track,
-  }: { albumMbid?: string | null; artistMbid?: string | null; track?: ActiveDownloadTrack } = {},
-) => {
-  const active = normalizeActiveDownloads(data);
-  return {
-    albums: albumMbid ? [...new Set([...active.albums, albumMbid])] : active.albums,
-    artists: artistMbid ? [...new Set([...active.artists, artistMbid])] : active.artists,
-    tracks: track ? [...active.tracks, track] : active.tracks,
-  };
-};
-
-export const finishedActiveDownloads = (
-  previous: Partial<ActiveDownloads> | null | undefined,
-  next: Partial<ActiveDownloads> | null | undefined,
-) => {
-  const before = indexActiveDownloads(previous);
-  const after = indexActiveDownloads(next);
-  const missing = (from: Set<string>, to: Set<string>) => [...from].some((key) => !to.has(key));
-  return (
-    missing(before.albums, after.albums) ||
-    missing(before.trackMbids, after.trackMbids) ||
-    missing(before.trackNames, after.trackNames)
-  );
-};
+export const hasActiveDownloads = (state: ActiveDownloads | null | undefined) =>
+  Boolean(state && state.jobs.size > 0);

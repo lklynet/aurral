@@ -3,9 +3,9 @@ import { parseResponse, type InferResponseType } from "hono/client";
 import ArtworkImage from "../../components/ArtworkImage";
 import { friendLibrariesQueryKeys } from "../../hooks/useFriendLibraries.ts";
 import { useWebSocketChannel } from "../../hooks/useWebSocket";
-import { queryClient, queryKeys } from "../../queryClient.ts";
+import { queryClient } from "../../queryClient.ts";
 import { libraryClient } from "../../utils/api/clients/library.ts";
-import { clearLibraryPageCache } from "../../utils/api/endpoints/library.ts";
+import { invalidateLibraryViews } from "../../utils/api/endpoints/library.ts";
 import { EMPTY_LIBRARY } from "../../utils/libraryPageData.ts";
 import { libraryPreviewData, libraryPreviewFavorites } from "../../utils/libraryPreviewData";
 import type { LibraryViewData } from "../../utils/libraryViewQuery.ts";
@@ -176,18 +176,6 @@ export function EmptyState({ title, message }: { title: string; message: string 
     </div>
   );
 }
-
-export const invalidateLibraryViews = () => {
-  clearLibraryPageCache();
-  void queryClient.invalidateQueries({
-    queryKey: queryKeys.libraryAlbumTracksPrefix,
-    refetchType: "none",
-  });
-  return Promise.all([
-    queryClient.invalidateQueries({ queryKey: queryKeys.libraryPagePrefix }),
-    queryClient.invalidateQueries({ queryKey: queryKeys.libraryViewPrefix }),
-  ]);
-};
 
 const wait = (durationMs: number) => new Promise((resolve) => setTimeout(resolve, durationMs));
 

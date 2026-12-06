@@ -11,6 +11,7 @@ import assert from "node:assert/strict";
 import { mkdir, writeFile } from "node:fs/promises";
 import { execFileSync } from "node:child_process";
 import path from "node:path";
+import { EventEmitter } from "node:events";
 import Database from "better-sqlite3";
 
 import {
@@ -20,6 +21,7 @@ import {
 } from "../helpers/backendTestHarness.ts";
 import { brainzmashGroup, releaseManifest, serveGroups } from "../helpers/releaseFixture.ts";
 import { requireFixture } from "../playlists/fixtures.ts";
+import { libraryDownloadStream } from "../helpers/libraryDownloadStream.ts";
 
 const [
   isolatedState,
@@ -31,6 +33,8 @@ const [
   orchestratorWorker,
   queues,
   { finalizeQualityUpgradeSuccess },
+  { startLibraryDownloadSnapshots },
+  { websocketService },
 ] = await setupIsolatedBackend(
   "download-tracker",
   () => import("../../backend/config/db-sqlite.ts"),
@@ -41,7 +45,10 @@ const [
   () => import("../../backend/services/downloadPipelineWorker.ts"),
   () => import("../../backend/services/jobs/queues.ts"),
   () => import("../../backend/services/qualityUpgradeOutcome.ts"),
+  () => import("../../backend/services/downloadJobs/libraryDownloadSnapshots.ts"),
+  () => import("../../backend/services/websocketService.ts"),
 );
+const stream = libraryDownloadStream(websocketService);
 
 const { DownloadTracker } = trackerModule;
 const { DownloadWorker } = workerModule;
@@ -53,11 +60,13 @@ const enqueuePipeline = (payload: PipelinePayload) => insertJob(db, "download-pi
 beforeEach(async () => {
   await resetDatabase(db);
   trackerModule.downloadTracker.clearAll();
+  await stream.reset();
   vi.spyOn(trackerModule.downloadTracker, "enqueuePipeline").mockImplementation(enqueuePipeline);
   vi.spyOn(workerModule.downloadWorker, "start").mockImplementation(async () => {});
 });
 
 afterAll(async () => {
+  stream.stop();
   db.close();
   await cleanupIsolatedState(isolatedState);
 });
@@ -1793,4 +1802,372 @@ test("newly added pending jobs queue behind a deferred job across connections", 
   } finally {
     otherDb.close();
   }
+});
+
+const { cancelDownloadJob } =
+  await import("../../backend/services/downloadJobs/downloadCancellation.ts");
+
+test("library downloads announce when a job joins or leaves the active set", async () => {
+  const tracker = new DownloadTracker({ enqueuePipeline });
+  const settled = stream.settled;
+  const track = { artistName: "Artist", trackName: "Song", trackMbid: "t1", albumMbid: "a1" };
+  const grouped = { ...track, artistMbid: "r1", requestGroupId: "g1" };
+
+  const added = createTrackedJob(tracker, grouped, "library");
+  assert.deepEqual(await settled(), [{ started: [added], finished: [] }]);
+
+  assert.equal(tracker.setDownloading(added), true);
+  assert.deepEqual(await settled(), []);
+  assert.equal(tracker.setPending(added, "retry"), true);
+  assert.deepEqual(await settled(), []);
+
+  assert.equal(tracker.setDone(added, "/music/a.flac"), true);
+  assert.deepEqual(await settled(), [{ started: [], finished: [added] }]);
+  assert.equal(tracker.setPending(added), true);
+  assert.deepEqual(await settled(), [{ started: [added], finished: [] }]);
+
+  assert.equal(tracker.setFailed(added, "no source"), true);
+  assert.deepEqual(await settled(), [{ started: [], finished: [added] }]);
+  tracker.setPending(added);
+  await settled();
+  assert.equal(tracker.setCancelled(added), true);
+  assert.deepEqual(await settled(), [{ started: [], finished: [added] }]);
+  tracker.setPending(added);
+  await settled();
+  assert.equal(tracker.setBlocked(added, "held"), true);
+  assert.deepEqual(await settled(), [{ started: [], finished: [added] }]);
+  tracker.setPending(added);
+  await settled();
+  assert.equal(tracker.setSaved(added), true);
+  assert.deepEqual(await settled(), [{ started: [], finished: [added] }]);
+  assert.equal(tracker.setPending(added), true);
+  assert.deepEqual(await settled(), [{ started: [added], finished: [] }]);
+});
+
+test("a library download announces its album, artist and track identifiers", async () => {
+  const tracker = new DownloadTracker({ enqueuePipeline });
+  const id = createTrackedJob(
+    tracker,
+    {
+      artistName: "Artist",
+      trackName: "Song",
+      trackMbid: "t1",
+      albumMbid: "a1",
+      artistMbid: "r1",
+      requestGroupId: "g1",
+    },
+    "library",
+  );
+  assert.deepEqual(await stream.changes(), [
+    {
+      started: [
+        {
+          id,
+          mbid: "t1",
+          artistName: "Artist",
+          trackName: "Song",
+          albumMbid: "a1",
+          artistMbid: "r1",
+          requestGroupId: "g1",
+        },
+      ],
+      finished: [],
+    },
+  ]);
+});
+
+test("a write that rolls back announces nothing, and one that commits announces once", async () => {
+  const tracker = new DownloadTracker({ enqueuePipeline });
+  const settled = stream.settled;
+  const id = createTrackedJob(tracker, { artistName: "Artist", trackName: "Song" }, "library");
+  await settled();
+
+  assert.throws(() =>
+    db.transaction(() => {
+      tracker.setDone(id, "/music/a.flac");
+      throw new Error("rolled back");
+    })(),
+  );
+  assert.equal(trackedJob(tracker, id).status, "pending");
+  assert.deepEqual(await settled(), []);
+
+  assert.throws(() =>
+    db.transaction(() => {
+      createTrackedJob(tracker, { artistName: "Artist", trackName: "Never stored" }, "library");
+      throw new Error("rolled back");
+    })(),
+  );
+  assert.deepEqual(await settled(), []);
+
+  db.prepare("UPDATE download_jobs SET status = 'pending' WHERE id = ?").run(id);
+  db.transaction(() => tracker.setDone(id, "/music/a.flac"))();
+  assert.deepEqual(await settled(), [{ started: [], finished: [id] }]);
+});
+
+test("a job that is added and finished in one tick announces nothing", async () => {
+  const tracker = new DownloadTracker({ enqueuePipeline });
+  const settled = stream.settled;
+  const id = createTrackedJob(tracker, { artistName: "Artist", trackName: "Song" }, "library");
+  tracker.setDone(id, "/music/a.flac");
+  assert.deepEqual(await settled(), []);
+});
+
+test("a stale job object stored inactive announces the finish another process activated", async () => {
+  const tracker = new DownloadTracker({ enqueuePipeline });
+  const settled = stream.settled;
+  const id = createTrackedJob(tracker, { artistName: "Artist", trackName: "Song" }, "library");
+  tracker.setDone(id, "/music/a.flac");
+  await settled();
+  const stale = trackedJob(tracker, id);
+
+  db.prepare("UPDATE download_jobs SET status = 'pending', completed_at = NULL WHERE id = ?").run(
+    id,
+  );
+  tracker._store({ ...stale, status: "failed" });
+  assert.deepEqual(await settled(), [{ started: [], finished: [id] }]);
+});
+
+test("a started job that another process finished and a retry announces again", async () => {
+  const tracker = new DownloadTracker({ enqueuePipeline });
+  const settled = stream.settled;
+  const id = createTrackedJob(tracker, { artistName: "Artist", trackName: "Song" }, "library");
+  assert.deepEqual(await settled(), [{ started: [id], finished: [] }]);
+
+  tracker.libraryChanges.observe({ started: [], finished: [id] });
+  db.prepare("UPDATE download_jobs SET status = 'failed' WHERE id = ?").run(id);
+  tracker.setPending(id);
+  assert.deepEqual(await settled(), [{ started: [id], finished: [] }]);
+});
+
+test("an update that changes no row announces nothing", async () => {
+  const tracker = new DownloadTracker({ enqueuePipeline });
+  const settled = stream.settled;
+  const id = createTrackedJob(tracker, { artistName: "Artist", trackName: "Song" }, "library");
+  tracker.setDone(id, "/music/a.flac");
+  await settled();
+  const job = trackedJob(tracker, id);
+  db.prepare("DELETE FROM download_jobs WHERE id = ?").run(id);
+
+  tracker._store({ ...job, status: "pending" });
+  assert.deepEqual(await settled(), []);
+});
+
+test("only active library jobs announce deletions", async () => {
+  const tracker = new DownloadTracker({ enqueuePipeline });
+  const settled = stream.settled;
+  const track = (trackName: string) => ({ artistName: "Artist", trackName });
+  const [byId, byPlaylist, queued, done, upgraded, other] = [
+    createTrackedJob(tracker, track("One"), "library"),
+    createTrackedJob(tracker, track("Two"), "library", { playlistId: "list" }),
+    createTrackedJob(tracker, track("Three"), "library"),
+    createTrackedJob(tracker, track("Four"), "library"),
+    createTrackedJob(tracker, track("Five"), "library"),
+    createTrackedJob(tracker, track("Six"), "discover"),
+  ];
+  tracker.setDone(done, "/music/four.flac");
+  const upgrade = requireFixture(tracker.addUpgradeJob(trackedJob(tracker, done)));
+  await settled();
+
+  tracker.removeJob(byId);
+  assert.deepEqual(await settled(), [{ started: [], finished: [byId] }]);
+  tracker.clearByPlaylistId("list");
+  assert.deepEqual(await settled(), [{ started: [], finished: [byPlaylist] }]);
+  tracker.clearPendingByPlaylistType("library");
+  assert.deepEqual(await settled(), [{ started: [], finished: [queued, upgraded] }]);
+  tracker.setPending(done);
+  await settled();
+  tracker.removeJob(other);
+  tracker.removeJob(upgrade);
+  tracker.clearAll();
+  assert.deepEqual(await settled(), [{ started: [], finished: [done] }]);
+});
+
+test("a cancelled album job that a late result reaches announces nothing", async () => {
+  const tracker = new DownloadTracker({ enqueuePipeline });
+  const settled = stream.settled;
+  const id = createTrackedJob(
+    tracker,
+    { artistName: "Artist", trackName: "Song", albumMbid: "a1", requestGroupId: "g1" },
+    "library",
+  );
+  await settled();
+  cancelDownloadJob(id);
+
+  assert.equal(tracker.setDone(id, "/music/a.flac"), false);
+  assert.equal(tracker.setFailed(id, "late"), false);
+  assert.equal(tracker.setBlocked(id, "late"), false);
+  assert.equal(tracker.setPending(id), false);
+  assert.deepEqual(await settled(), []);
+});
+
+test("jobs from other owners and upgrades announce nothing", async () => {
+  const tracker = new DownloadTracker({ enqueuePipeline });
+  const settled = stream.settled;
+  const flow = createTrackedJob(tracker, { artistName: "Artist", trackName: "Flow" }, "discover");
+  tracker.setDone(flow, "/music/flow.flac");
+  const upgrade = requireFixture(tracker.addUpgradeJob(trackedJob(tracker, flow)));
+  tracker.setDownloading(upgrade);
+  tracker.setDone(upgrade, "/music/flow-upgrade.flac");
+  tracker.clearAll();
+  assert.deepEqual(await settled(), []);
+});
+
+test("a batch of library jobs announces in chunks", async () => {
+  const tracker = new DownloadTracker({ enqueuePipeline });
+  const settled = stream.settled;
+  const ids = tracker.addJobs(
+    Array.from({ length: 1201 }, (_, index) => ({
+      artistName: "Artist",
+      trackName: `Song ${index}`,
+    })),
+    "library",
+  );
+  const [first] = ids;
+  assert.ok(first);
+  tracker.setDone(first, "/music/first.flac");
+
+  const messages = await settled();
+  assert.deepEqual(
+    messages.map((message) => [message.started.length, message.finished.length]),
+    [
+      [500, 0],
+      [500, 0],
+      [200, 0],
+    ],
+  );
+  assert.equal(new Set(messages.flatMap((message) => message.started)).size, 1200);
+  assert.ok(!messages.some((message) => message.started.includes(first)));
+});
+
+const subscribeClient = (channels: string[]) => {
+  const sent: Record<string, unknown>[] = [];
+  const websocket = Object.assign(new EventEmitter(), {
+    send: (_client: unknown, message: Record<string, unknown>) => sent.push(message),
+  });
+  const stop = startLibraryDownloadSnapshots({
+    websocket: websocket as unknown as NonNullable<
+      Parameters<typeof startLibraryDownloadSnapshots>[0]
+    >["websocket"],
+  });
+  const subscribe = (...subscribed: string[]) => websocket.emit("subscribed", {}, subscribed);
+  subscribe(...channels);
+  return { sent, subscribe, stop };
+};
+
+test("subscribing to library-downloads sends the active Library jobs in chunks that end with a marker", () => {
+  const tracker = new DownloadTracker({ enqueuePipeline });
+  const ids = tracker.addJobs(
+    Array.from({ length: 1001 }, (_, index) => ({
+      artistName: "Artist",
+      trackName: `Song ${index}`,
+    })),
+    "library",
+  );
+  tracker.setDone(requireFixture(ids[0]), "/music/first.flac");
+  tracker.addJob({ artistName: "Artist", trackName: "Flow" }, "discover");
+
+  const { sent, subscribe, stop } = subscribeClient(["library-downloads"]);
+  assert.deepEqual(
+    sent.map((message) => [
+      message.type,
+      message.channel,
+      (message.jobs as unknown[]).length,
+      message.first,
+      message.complete,
+    ]),
+    [
+      ["library_downloads_snapshot", "library-downloads", 500, true, false],
+      ["library_downloads_snapshot", "library-downloads", 500, false, true],
+    ],
+  );
+  const jobs = sent.flatMap((message) => message.jobs as { id: string }[]);
+  assert.deepEqual(
+    jobs.map((job) => job.id),
+    ids.slice(1),
+  );
+  assert.deepEqual(jobs[0], {
+    id: ids[1],
+    mbid: null,
+    artistName: "Artist",
+    trackName: "Song 1",
+    albumMbid: null,
+    artistMbid: null,
+    requestGroupId: null,
+  });
+
+  sent.length = 0;
+  subscribe("playlists");
+  assert.deepEqual(sent, []);
+  subscribe("library-downloads");
+  assert.equal(sent.length, 2);
+  stop();
+  subscribe("library-downloads");
+  assert.equal(sent.length, 2);
+});
+
+test("an empty list still sends one complete snapshot, and a wildcard subscriber gets none", () => {
+  const { sent, subscribe, stop } = subscribeClient(["*"]);
+  assert.deepEqual(sent, []);
+  subscribe("library-downloads");
+  assert.deepEqual(
+    sent.map(({ type, jobs, first, complete }) => ({ type, jobs, first, complete })),
+    [{ type: "library_downloads_snapshot", jobs: [], first: true, complete: true }],
+  );
+  stop();
+});
+
+test("a wildcard subscriber receives no library download changes, and an explicit one does", async () => {
+  const wildcard = libraryDownloadStream(websocketService);
+  await wildcard.reset();
+  wildcard.client.subscriptions.clear();
+  wildcard.client.subscriptions.add("*");
+  try {
+    const tracker = new DownloadTracker({ enqueuePipeline });
+    const id = createTrackedJob(tracker, { artistName: "Artist", trackName: "Song" }, "library");
+    assert.deepEqual(await stream.settled(), [{ started: [id], finished: [] }]);
+    assert.deepEqual(await wildcard.settled(), []);
+    websocketService.broadcast("status", { type: "library_scan_completed" });
+    assert.deepEqual(
+      wildcard.received.map((message) => message.channel),
+      ["status"],
+    );
+  } finally {
+    wildcard.stop();
+  }
+});
+
+test("a snapshot comes first and the changes made after it follow on the same stream", async () => {
+  const tracker = new DownloadTracker({ enqueuePipeline });
+  const before = createTrackedJob(tracker, { artistName: "Artist", trackName: "A" }, "library");
+  await stream.drain();
+  stream.client.subscriptions.clear();
+  stream.received.length = 0;
+  const stop = startLibraryDownloadSnapshots();
+
+  websocketService.handleSubscribe(stream.client, ["library-downloads"]);
+  const after = createTrackedJob(tracker, { artistName: "Artist", trackName: "B" }, "library");
+  tracker.setDone(before, "/music/a.flac");
+  await stream.drain();
+  stop();
+
+  const sent = stream.received.filter((message) => message.channel === "library-downloads");
+  assert.deepEqual(
+    sent.map((message) => message.type),
+    ["library_downloads_snapshot", "library_downloads_changed"],
+  );
+  assert.deepEqual(
+    sent
+      .flatMap((message) =>
+        message.type === "library_downloads_snapshot" ? (message.jobs as { id: string }[]) : [],
+      )
+      .map((job) => job.id),
+    [before],
+  );
+  assert.deepEqual(
+    sent[1] && {
+      started: (sent[1].started as { id: string }[]).map((ref) => ref.id),
+      finished: sent[1].finished,
+    },
+    { started: [after], finished: [before] },
+  );
 });

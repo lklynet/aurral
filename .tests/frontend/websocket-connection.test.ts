@@ -80,6 +80,52 @@ test("a late close from an old WebSocket cannot orphan its replacement", async (
   unsubscribeStatus();
 });
 
+test("the status is connecting until the socket opens, and closed only after a failure or close", async (t: import("vite-plus/test").TestContext) => {
+  const sockets: StatusWebSocket[] = [];
+
+  class StatusWebSocket {
+    readyState = 0;
+    onopen?: () => void;
+    onerror?: () => void;
+    onclose?: () => void;
+    static CONNECTING = 0;
+    static OPEN = 1;
+    static CLOSING = 2;
+
+    constructor() {
+      sockets.push(this);
+    }
+
+    send() {}
+
+    close() {
+      this.readyState = StatusWebSocket.CLOSING;
+    }
+  }
+
+  vi.stubGlobal("sessionStorage", createStorage());
+  vi.stubGlobal("localStorage", createStorage());
+  vi.stubGlobal("window", browserWindow());
+  vi.stubGlobal("WebSocket", StatusWebSocket);
+  t.onTestFinished(() => {
+    vi.unstubAllGlobals();
+  });
+
+  vi.resetModules();
+  const webSocketConnection = await import("../../frontend/src/utils/webSocketConnection.ts");
+  const seen: string[] = [];
+  const unsubscribe = webSocketConnection.subscribeToStatus((status) => seen.push(status));
+  const socket = requireFixture(sockets[0]);
+  assert.equal(webSocketConnection.getConnectionStatus(), "connecting");
+
+  socket.readyState = StatusWebSocket.OPEN;
+  socket.onopen?.();
+  socket.onerror?.();
+  assert.deepEqual(seen, ["connecting", "open", "closed"]);
+  assert.equal(webSocketConnection.getConnectionStatus(), "closed");
+  unsubscribe();
+});
+
 test("a missed WebSocket heartbeat retires the dead socket for reconnection", async (t: import("vite-plus/test").TestContext) => {
   const originalGlobals = {
     clearTimeout: globalThis.clearTimeout,

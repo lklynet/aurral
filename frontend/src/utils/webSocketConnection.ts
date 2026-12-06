@@ -14,7 +14,8 @@ function getWsUrl() {
 }
 
 type ChannelListener = (message: WebSocketChannelMessage) => void;
-type StatusListener = (isConnected: boolean) => void;
+export type ConnectionStatus = "connecting" | "open" | "closed";
+type StatusListener = (status: ConnectionStatus) => void;
 
 const RELOADED_FOR_VERSION_KEY = "aurral:reloaded-for-version";
 
@@ -54,9 +55,12 @@ let closeWhenPossible = false;
 const channelListeners = new Map<string, Set<ChannelListener>>();
 const statusListeners = new Set<StatusListener>();
 
+let connectionStatus: ConnectionStatus = "connecting";
+
 const notifyConnectionState = (isConnected: boolean) => {
+  connectionStatus = isConnected ? "open" : "closed";
   for (const listener of statusListeners) {
-    listener(isConnected);
+    listener(connectionStatus);
   }
 };
 
@@ -301,7 +305,7 @@ export const subscribeToChannel = (channel: string, listener: ChannelListener) =
 export const subscribeToStatus = (listener: StatusListener) => {
   clearCloseTimer();
   statusListeners.add(listener);
-  listener(socket?.readyState === OPEN);
+  listener(connectionStatus);
   connectSocket();
 
   return () => {
@@ -311,3 +315,5 @@ export const subscribeToStatus = (listener: StatusListener) => {
 };
 
 export const isWebSocketOpen = () => socket?.readyState === OPEN;
+
+export const getConnectionStatus = () => connectionStatus;

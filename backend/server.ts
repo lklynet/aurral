@@ -10,6 +10,7 @@ import { getEnvApiKey, isProxyAuthEnabled } from "./services/auth.ts";
 import { isOidcEnabled } from "./services/oidcAuth.ts";
 import { logger, logUnhandledRejection } from "./services/logger.ts";
 import { websocketService } from "./services/websocketService.ts";
+import { startLibraryDownloadSnapshots } from "./services/downloadJobs/libraryDownloadSnapshots.ts";
 import { startPlaylistStatusBroadcasts } from "./services/playlists/playlistStatusBroadcaster.ts";
 
 import { warnAboutConfigDeprecations } from "./services/deprecatedUsage.ts";
@@ -70,6 +71,7 @@ const httpServer = createServer(getRequestListener(app.fetch, { overrideGlobalOb
 websocketService.initialize(httpServer);
 
 const stopPlaylistStatusBroadcasts = startPlaylistStatusBroadcasts();
+const stopLibraryDownloadSnapshots = startLibraryDownloadSnapshots();
 
 let shuttingDown = false;
 
@@ -78,6 +80,7 @@ const gracefulShutdown = async (signal: NodeJS.Signals | "disconnect") => {
   shuttingDown = true;
   logger.info("system", `Received ${signal}, shutting down...`);
   stopPlaylistStatusBroadcasts();
+  stopLibraryDownloadSnapshots();
   stopAllPlugins();
   await Promise.all([shutdownJobWorkers({ timeoutMs: 5000 }), stopManagedSlskd()]);
   await stopConnect();

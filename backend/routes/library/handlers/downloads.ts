@@ -11,6 +11,7 @@ import { requestLibraryTrack } from "../../../services/libraryTrackRequests.ts";
 import { resolveAurralOwnedTrackJob } from "../../../services/libraryTrackResearchService.ts";
 import { playlistOperationQueue } from "../../../services/playlists/playlistOperationQueue.ts";
 import { downloadTracker } from "../../../services/downloadJobs/downloadTracker.ts";
+import { getActiveLibraryRefs } from "../../../services/downloadJobs/libraryDownloadEvents.ts";
 import {
   getDownloadSourceNotConfiguredMessage,
   isAnyDownloadSourceConfigured,
@@ -23,12 +24,8 @@ export const getActiveLibraryDownloads = () => {
   const albums = new Set<string>();
   const artists = new Set<string>();
   const tracks = [];
-  for (const job of downloadTracker.getActiveByPlaylistType("library")) {
-    tracks.push({
-      mbid: job.trackMbid || null,
-      artistName: job.artistName,
-      trackName: job.trackName,
-    });
+  for (const job of getActiveLibraryRefs()) {
+    tracks.push({ mbid: job.mbid, artistName: job.artistName, trackName: job.trackName });
     if (!job.requestGroupId) continue;
     if (job.albumMbid) albums.add(job.albumMbid);
     if (job.artistMbid) artists.add(job.artistMbid);

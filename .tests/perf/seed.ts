@@ -16,7 +16,8 @@ const GENRES = [
 ];
 
 const pad = (value: number, width: number) => String(value).padStart(width, "0");
-const uuid = (prefix: number, value: number) => `${prefix}0000000-0000-4000-8000-${pad(value, 12)}`;
+export const uuid = (prefix: number, value: number) =>
+  `${prefix}0000000-0000-4000-8000-${pad(value, 12)}`;
 
 export type PerfLibrary = ReturnType<typeof seedPerfLibrary>;
 

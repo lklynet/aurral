@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import {
-  isWebSocketOpen,
+  getConnectionStatus,
   subscribeToChannel,
   subscribeToStatus,
 } from "../utils/webSocketConnection.ts";
@@ -13,16 +13,16 @@ export function useWebSocketChannel(
 ) {
   const { enabled = true } = options;
   const onMessageRef = useRef(onMessage);
-  const [isConnected, setIsConnected] = useState(isWebSocketOpen);
+  const [status, setStatus] = useState(getConnectionStatus);
   onMessageRef.current = onMessage;
 
   useEffect(() => {
     if (!enabled) {
-      setIsConnected(false);
+      setStatus("closed");
       return undefined;
     }
 
-    const unsubscribeStatus = subscribeToStatus(setIsConnected);
+    const unsubscribeStatus = subscribeToStatus(setStatus);
     const unsubscribeChannel = subscribeToChannel(channel, (message: WebSocketChannelMessage) => {
       onMessageRef.current?.(message);
     });
@@ -33,5 +33,5 @@ export function useWebSocketChannel(
     };
   }, [channel, enabled]);
 
-  return { isConnected };
+  return { isConnected: status === "open", isDisconnected: status === "closed" };
 }

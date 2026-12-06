@@ -627,6 +627,37 @@ const tracksMissingJobFilesStmt = db
   )
   .pluck();
 
+const changedFileMbidsStmt = db.prepare<
+  [string],
+  Pick<LibraryMediaFilesRow, "path"> & {
+    album_mbid: string | null;
+    release_group_mbid: string | null;
+    artist_mbid: string | null;
+  }
+>(
+  `SELECT media.path, album.mbid AS album_mbid, album.release_group_mbid, artist.mbid AS artist_mbid
+   FROM json_each(?) AS wanted
+   JOIN library_media_files media ON media.path = wanted.value
+   JOIN library_albums album ON album.id = media.album_id
+   LEFT JOIN library_artists artist ON artist.id = album.artist_id`,
+);
+
+export function changedFileMbids(changedFiles: Set<string>, metadataResolved: boolean) {
+  if (metadataResolved) return { albumMbids: null, artistMbids: null };
+  const albumMbids = new Set<string>();
+  const artistMbids = new Set<string>();
+  const resolved = new Set<string>();
+  if (changedFiles.size > 0) {
+    for (const row of changedFileMbidsStmt.all(JSON.stringify([...changedFiles]))) {
+      resolved.add(row.path);
+      for (const mbid of [row.album_mbid, row.release_group_mbid]) if (mbid) albumMbids.add(mbid);
+      if (row.artist_mbid) artistMbids.add(row.artist_mbid);
+    }
+  }
+  if (resolved.size < changedFiles.size) return { albumMbids: null, artistMbids: null };
+  return { albumMbids: [...albumMbids], artistMbids: [...artistMbids] };
+}
+
 async function followChangedJobFiles(changedFiles: Set<string>) {
   if (changedFiles.size === 0) return;
   const paths = [
@@ -670,7 +701,7 @@ const {
     const changedFiles = new Set<string>();
     const startedAt = Date.now();
     const progress = createLibraryScanProgress(job.id, LIBRARY_INDEX_FINISHING_STEPS + 4);
-    const { readOnly } = await scanConfiguredLibrary({
+    const { readOnly, metadataResolved } = await scanConfiguredLibrary({
       includeReadOnly,
       changedPaths,
       force,
@@ -697,7 +728,10 @@ const {
     );
     progress.step();
     finishLibraryScanAttempt({ force, complete });
-    websocketService.broadcast("library", { type: "library_scan_completed" });
+    websocketService.broadcast("library", {
+      type: "library_scan_completed",
+      ...changedFileMbids(changedFiles, metadataResolved),
+    });
   },
   resolveRetry(error, job) {
     const message = asAppError(error)?.message || String(error);

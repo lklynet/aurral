@@ -44,3 +44,52 @@ test("completed child scans invalidate the API's library cache", async () => {
   });
   assert.equal(artistName(), "After Scan");
 });
+
+test("a completed scan names the albums and artists of the files it changed, or none when it can't", async () => {
+  const { changedFileMbids } = await import("../../backend/services/libraryScanWorker.ts");
+  const { linkLibraryAlbumTrack, upsertLibraryAlbum, upsertLibraryArtist } =
+    await import("../../backend/services/libraryMediaStore.ts");
+  const { upsertLibraryMediaFile, upsertLibraryTrack } =
+    await import("../../backend/services/libraryMediaStore.ts");
+  const key = `scan-ids-${process.pid}-${Date.now()}`;
+  const artist = upsertLibraryArtist({
+    identityKey: `${key}:artist`,
+    name: "Named",
+    mbid: "m-artist",
+  });
+  const album = upsertLibraryAlbum({
+    identityKey: `${key}:album`,
+    artistId: artist.id,
+    title: "Album",
+    mbid: "m-album",
+    releaseGroupMbid: "m-group",
+  });
+  const track = upsertLibraryTrack({
+    identityKey: `${key}:track`,
+    title: "Track",
+    artistName: "Named",
+  });
+  linkLibraryAlbumTrack({ albumId: album.id, trackId: track.id, trackNumber: 1 });
+  upsertLibraryMediaFile({
+    trackId: track.id,
+    albumId: album.id,
+    source: "aurral",
+    path: `/${key}.flac`,
+    available: true,
+  });
+
+  assert.deepEqual(changedFileMbids(new Set([`/${key}.flac`]), false), {
+    albumMbids: ["m-album", "m-group"],
+    artistMbids: ["m-artist"],
+  });
+  assert.deepEqual(changedFileMbids(new Set(), false), { albumMbids: [], artistMbids: [] });
+  assert.deepEqual(changedFileMbids(new Set(), true), { albumMbids: null, artistMbids: null });
+  assert.deepEqual(changedFileMbids(new Set([`/${key}.flac`]), true), {
+    albumMbids: null,
+    artistMbids: null,
+  });
+  assert.deepEqual(changedFileMbids(new Set([`/${key}.flac`, `/${key}-gone.flac`]), false), {
+    albumMbids: null,
+    artistMbids: null,
+  });
+});

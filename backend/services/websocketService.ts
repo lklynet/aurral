@@ -13,6 +13,10 @@ import {
   resolveSessionUserFromToken,
   resolveProxyUser,
 } from "./auth.ts";
+import type {
+  LibraryDownloadRef,
+  LibraryDownloadsChange,
+} from "./downloadJobs/libraryDownloadEvents.ts";
 import type { getPlaylistStatusSnapshot } from "./playlists/playlistStatusSnapshot.ts";
 
 type DiscoveryUpdateFields = {
@@ -28,7 +32,14 @@ type DiscoveryUpdateFields = {
 };
 
 export type WebSocketChannelPayload =
-  | { type: "library_scan_completed" }
+  | { type: "library_scan_completed"; albumMbids?: string[] | null; artistMbids?: string[] | null }
+  | ({ type: "library_downloads_changed" } & LibraryDownloadsChange)
+  | {
+      type: "library_downloads_snapshot";
+      jobs: LibraryDownloadRef[];
+      first: boolean;
+      complete: boolean;
+    }
   | { type: "friend_libraries_updated" }
   | { type: "release_metadata_refreshed" }
   | { type: "playlist_status"; status: ReturnType<typeof getPlaylistStatusSnapshot> }
@@ -53,9 +64,15 @@ const clientMessageSchema = v.fallback(
   {},
 );
 
+const EXPLICIT_CHANNELS = new Set(["library-downloads"]);
+
+const isSubscribed = (client: { subscriptions: Set<string> }, channel: string) =>
+  client.subscriptions.has(channel) ||
+  (client.subscriptions.has("*") && !EXPLICIT_CHANNELS.has(channel));
+
 type ClientUser = NonNullable<ReturnType<typeof resolveSessionUserFromToken>>;
 
-type WebSocketClient = {
+export type WebSocketClient = {
   id: string;
   ws: WebSocket;
   user: ClientUser | null;
@@ -212,6 +229,7 @@ class WebSocketService extends EventEmitter {
       channels,
       subscriptions: Array.from(client.subscriptions),
     });
+    this.emit("subscribed", client, channels);
     this.emit("subscriptions-changed");
   }
 
@@ -255,7 +273,7 @@ class WebSocketService extends EventEmitter {
     let sent = 0;
     for (const client of this.clients) {
       if (targetUserId != null && Number(client.user?.id) !== targetUserId) continue;
-      if (client.subscriptions.has(channel) || client.subscriptions.has("*")) {
+      if (isSubscribed(client, channel)) {
         if (client.ws.readyState === 1) {
           client.ws.send(message);
           sent++;
@@ -272,9 +290,7 @@ class WebSocketService extends EventEmitter {
   ) {
     let sent = 0;
     for (const client of this.clients) {
-      if (!(client.subscriptions.has(channel) || client.subscriptions.has("*"))) {
-        continue;
-      }
+      if (!isSubscribed(client, channel)) continue;
       if (client.ws.readyState !== 1) {
         continue;
       }

@@ -21,10 +21,12 @@ import {
   queryKeys,
 } from "../../../queryClient.ts";
 import {
-  addActiveDownload,
-  normalizeActiveDownloads,
+  addOptimisticDownload,
+  createActiveDownloads,
+  removeActiveDownload,
   type ActiveDownloads,
 } from "../../activeDownloads.ts";
+import { isWebSocketOpen } from "../../webSocketConnection.ts";
 import {
   clearBootLibraryHome,
   clearBootResponses,
@@ -256,6 +258,19 @@ export const clearLibraryPageCache = () => {
     queryKey: queryKeys.libraryPagePrefix,
     predicate: (query) => query.state.fetchStatus !== "fetching",
   });
+};
+
+export const invalidateLibraryViews = ({ refetch = true } = {}) => {
+  clearLibraryPageCache();
+  void queryClient.invalidateQueries({
+    queryKey: queryKeys.libraryAlbumTracksPrefix,
+    refetchType: "none",
+  });
+  const refetchType = refetch ? "active" : "none";
+  return Promise.all([
+    queryClient.invalidateQueries({ queryKey: queryKeys.libraryPagePrefix, refetchType }),
+    queryClient.invalidateQueries({ queryKey: queryKeys.libraryViewPrefix, refetchType }),
+  ]);
 };
 
 export const updateLibraryArtistMbid = async (artistId: string | number, mbid: string | null) => {
@@ -588,14 +603,35 @@ export const lookupAlbumsInLibraryBatch = (
   });
 };
 
-export const refreshActiveDownloads = () =>
-  queryClient.invalidateQueries({ queryKey: queryKeys.activeDownloads });
+const refreshActiveDownloads = () =>
+  isWebSocketOpen()
+    ? Promise.resolve()
+    : queryClient.invalidateQueries({ queryKey: queryKeys.activeDownloads });
+
+let optimisticDownloads = 0;
+
+const addOptimisticActiveDownload = (started: ActiveDownloadStart) => {
+  const id = `optimistic:${++optimisticDownloads}`;
+  queryClient.setQueryData<ActiveDownloads>(queryKeys.activeDownloads, (current) =>
+    addOptimisticDownload(current ?? createActiveDownloads(), id, started),
+  );
+  return id;
+};
+
+const settleOptimisticActiveDownload = async (id: string, refresh: boolean) => {
+  try {
+    if (refresh) await refreshActiveDownloads();
+  } finally {
+    queryClient.setQueryData<ActiveDownloads>(
+      queryKeys.activeDownloads,
+      (current) => current && removeActiveDownload(current, id),
+    );
+  }
+};
 
 const markDownloadStarted = (started: ActiveDownloadStart) => {
-  queryClient.setQueryData<ActiveDownloads>(queryKeys.activeDownloads, (current) =>
-    addActiveDownload(current, started),
-  );
-  void refreshActiveDownloads();
+  if (isWebSocketOpen()) return;
+  void settleOptimisticActiveDownload(addOptimisticActiveDownload(started), true);
 };
 
 const refreshActiveDownloadsAfter = async <T>(request: Promise<T>): Promise<T> => {
@@ -630,29 +666,17 @@ export type AlbumRequestResult = WithAbsentKeys<
 export const requestAlbumFromSearch = async (
   payload: AlbumRequestPayload,
 ): Promise<AlbumRequestResult> => {
-  const started = { albumMbid: payload?.albumMbid, artistMbid: payload?.artistMbid };
-  const previous = queryClient.getQueryData(queryKeys.activeDownloads);
-  const optimistic = queryClient.setQueryData<ActiveDownloads>(
-    queryKeys.activeDownloads,
-    (current) => addActiveDownload(current, started),
-  );
+  const optimisticId = addOptimisticActiveDownload({
+    albumMbid: payload?.albumMbid,
+    artistMbid: payload?.artistMbid,
+  });
+  let requested = false;
   try {
     const result = await postAlbumRequest(payload);
-    if (result?.status === "available") {
-      void refreshActiveDownloads();
-    } else {
-      markDownloadStarted(started);
-    }
+    requested = true;
     return result;
-  } catch (error) {
-    if (queryClient.getQueryData(queryKeys.activeDownloads) === optimistic) {
-      queryClient.setQueryData(
-        queryKeys.activeDownloads,
-        previous ?? normalizeActiveDownloads(previous),
-      );
-    }
-    void refreshActiveDownloads();
-    throw error;
+  } finally {
+    await settleOptimisticActiveDownload(optimisticId, requested);
   }
 };
 

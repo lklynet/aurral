@@ -55,6 +55,7 @@ import {
   clearLibraryPageCache,
   getLibraryPage,
   getDownloadStatus,
+  invalidateLibraryViews,
 } from "../utils/api/endpoints/library.ts";
 import { asApiError } from "../utils/api/core.ts";
 import {
@@ -112,7 +113,6 @@ import {
   Cover,
   EmptyState,
   hasMbid,
-  invalidateLibraryViews,
   text,
   useLibraryScanRefresh,
   useLibraryViewData,
@@ -760,7 +760,7 @@ function LibraryPage() {
     artistName: libraryArtist?.name,
     canChange: actions.canChangeMonitoring,
     canAdd: actions.canEditArtistMbid,
-    onChanged: invalidateLibraryViews,
+    onChanged: () => invalidateLibraryViews(),
   });
   const libraryArtistMonitoringItems = (() => {
     if (!libraryArtist?.mbid || isPreviewLibrary) return [];

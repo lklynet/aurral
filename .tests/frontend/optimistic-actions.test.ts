@@ -42,7 +42,13 @@ test("an album request shows as downloading at once and stops if the server refu
   const { requestAlbumFromSearch } =
     await import("../../frontend/src/utils/api/endpoints/library.ts");
   const activeAlbums = () =>
-    queryClient.getQueryData<{ albums: string[] }>(queryKeys.activeDownloads)?.albums || [];
+    [
+      ...(queryClient
+        .getQueryData<{ jobs: Map<string, { albumMbid: string | null }> }>(
+          queryKeys.activeDownloads,
+        )
+        ?.jobs.values() ?? []),
+    ].map((job) => job.albumMbid);
 
   const request = requestAlbumFromSearch({
     albumMbid: "album-1",
@@ -56,6 +62,83 @@ test("an album request shows as downloading at once and stops if the server refu
   requireFixture(requests[0]).resolve(json({ error: "Lidarr is unreachable" }, 502));
   await assert.rejects(request);
   assert.deepEqual(activeAlbums(), []);
+});
+
+test("with the socket down a request that the server accepts settles its optimistic entry too", async (t) => {
+  const { queryClient, queryKeys, requests, waitForRequests } = await openHarness(t);
+  const { requestAlbumFromSearch } =
+    await import("../../frontend/src/utils/api/endpoints/library.ts");
+  const optimisticIds = () => [
+    ...(queryClient
+      .getQueryData<{ jobs: Map<string, unknown> }>(queryKeys.activeDownloads)
+      ?.jobs.keys() ?? []),
+  ];
+
+  const request = requestAlbumFromSearch({
+    albumMbid: "album-1",
+    artistMbid: "artist-1",
+    albumName: "Album",
+    artistName: "Artist",
+  });
+  await waitForRequests(1);
+  assert.deepEqual(optimisticIds(), ["optimistic:1"]);
+  requireFixture(requests[0]).resolve(json({ status: "queued" }));
+  await request;
+  assert.deepEqual(optimisticIds(), []);
+});
+
+test("with the socket open an album request settles without refetching the active list, and a job that arrived keeps it shown", async (t) => {
+  const { queryClient, queryKeys, requests, waitForRequests } = await openHarness(t);
+  vi.doMock("../../frontend/src/utils/webSocketConnection.ts", async (original) => ({
+    ...(await original<typeof import("../../frontend/src/utils/webSocketConnection.ts")>()),
+    isWebSocketOpen: () => true,
+  }));
+  t.onTestFinished(() => vi.doUnmock("../../frontend/src/utils/webSocketConnection.ts"));
+  const { requestAlbumFromSearch } =
+    await import("../../frontend/src/utils/api/endpoints/library.ts");
+  const { createActiveDownloads, applyActiveDownloadsChange, isAlbumDownloading } =
+    await import("../../frontend/src/utils/activeDownloads.ts");
+  type State = ReturnType<typeof createActiveDownloads>;
+  const albumShown = () =>
+    isAlbumDownloading(
+      queryClient.getQueryData<State>(queryKeys.activeDownloads) ?? createActiveDownloads(),
+      "album-1",
+    );
+  const payload = {
+    albumMbid: "album-1",
+    artistMbid: "artist-1",
+    albumName: "Album",
+    artistName: "Artist",
+  };
+
+  const request = requestAlbumFromSearch(payload);
+  await waitForRequests(1);
+  assert.equal(albumShown(), true);
+  requireFixture(requests[0]).resolve(json({ status: "queued" }));
+  await request;
+  assert.equal(albumShown(), false);
+
+  const second = requestAlbumFromSearch(payload);
+  await waitForRequests(2);
+  queryClient.setQueryData<State>(queryKeys.activeDownloads, (current) =>
+    applyActiveDownloadsChange(current ?? createActiveDownloads(), {
+      started: [
+        {
+          id: "job-1",
+          mbid: null,
+          artistName: "Artist",
+          trackName: "Song",
+          albumMbid: "album-1",
+          artistMbid: "artist-1",
+          requestGroupId: "group-1",
+        },
+      ],
+    }),
+  );
+  requireFixture(requests[1]).resolve(json({ status: "queued" }));
+  await second;
+  assert.equal(albumShown(), true);
+  assert.equal(requests.length, 2);
 });
 
 test("undoing an unfavorite sends the removed stars back and reverts if the restore fails", async (t) => {

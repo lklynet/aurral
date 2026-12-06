@@ -276,7 +276,10 @@ export function replaceAlbumDownloadLeaderInTransaction(
   ).run(...columns.map((column) => row[column]), peerId);
   recordTransfer(from, peer, previousAttempt, attempt);
   if (retainCancelled) cancelDownloadJob(jobId);
-  if (!retainCancelled) db.prepare("DELETE FROM download_jobs WHERE id = ?").run(jobId);
+  if (!retainCancelled) {
+    const deleted = db.prepare("DELETE FROM download_jobs WHERE id = ?").run(jobId);
+    if (deleted.changes > 0) downloadTracker.libraryChanges.noteDeleted(from);
+  }
   return {
     fromJobId: jobId,
     toJobId: peerId,

@@ -126,6 +126,13 @@ export async function forwardWorkerBroadcast(message: WorkerMessage) {
       );
     }
   }
+  if (
+    message.channel === "library-downloads" &&
+    message.data.type === "library_downloads_changed"
+  ) {
+    const { downloadTracker } = await import("./downloadJobs/downloadTracker.ts");
+    downloadTracker.libraryChanges.observe(message.data);
+  }
   if (message.channel === "library" && message.data?.type === "library_scan_completed") {
     const { invalidateLibraryQueryCache } = await import("./libraryQueryService.ts");
     invalidateLibraryQueryCache({ persistedGenres: false });

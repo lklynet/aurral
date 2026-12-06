@@ -1,5 +1,6 @@
 import { createTrackedJob, trackedJob } from "./fixtures.ts";
 import { insertJob } from "../helpers/jobs.ts";
+import { libraryDownloadStream } from "../helpers/libraryDownloadStream.ts";
 import { test, beforeEach, afterAll } from "vite-plus/test";
 import assert from "node:assert/strict";
 import {
@@ -8,22 +9,36 @@ import {
   resetDatabase,
 } from "../helpers/backendTestHarness.ts";
 
-const [state, { db }, { dbOps }, { downloadTracker }, ownership, cancellation, libraryStore] =
-  await setupIsolatedBackend(
-    "download-ownership",
-    () => import("../../backend/config/db-sqlite.ts"),
-    () => import("../../backend/db/helpers/index.ts"),
-    () => import("../../backend/services/downloadJobs/downloadTracker.ts"),
-    () => import("../../backend/services/downloadJobs/downloadOwnership.ts"),
-    () => import("../../backend/services/downloadJobs/downloadCancellation.ts"),
-    () => import("../../backend/services/libraryMediaStore.ts"),
-  );
-beforeEach(() => {
+const [
+  state,
+  { db },
+  { dbOps },
+  { downloadTracker },
+  ownership,
+  cancellation,
+  libraryStore,
+  { websocketService },
+] = await setupIsolatedBackend(
+  "download-ownership",
+  () => import("../../backend/config/db-sqlite.ts"),
+  () => import("../../backend/db/helpers/index.ts"),
+  () => import("../../backend/services/downloadJobs/downloadTracker.ts"),
+  () => import("../../backend/services/downloadJobs/downloadOwnership.ts"),
+  () => import("../../backend/services/downloadJobs/downloadCancellation.ts"),
+  () => import("../../backend/services/libraryMediaStore.ts"),
+  () => import("../../backend/services/websocketService.ts"),
+);
+const stream = libraryDownloadStream(websocketService);
+beforeEach(async () => {
   resetDatabase(db);
   downloadTracker.clearAll();
+  await stream.reset();
   dbOps.updateSettings({ integrations: {}, flows: [], staticPlaylists: [] });
 });
-afterAll(() => cleanupIsolatedState(state));
+afterAll(() => {
+  stream.stop();
+  return cleanupIsolatedState(state);
+});
 
 function albumPeers(trackName: string) {
   const [leader, peer] = ["Lead", "Held"].map((role) =>
@@ -289,4 +304,11 @@ test("albums of one artist that share a title download into their own folders, e
 
   album("live", "Weezer (2001)", "2001-11-01");
   assert.equal(destination("green"), "Weezer/Weezer (Green Album)");
+});
+
+test("handing an album over to its held peer announces the removed leader as finished", async () => {
+  const peers = albumPeers("Announced");
+  await stream.settled();
+  db.transaction(() => handOff(peers))();
+  assert.deepEqual(await stream.settled(), [{ started: [], finished: [peers.leader] }]);
 });

@@ -575,5 +575,10 @@ export async function scanConfiguredLibrary({
     }
   }
   progress.step();
-  return { local, readOnly, flow };
+  return {
+    local,
+    readOnly,
+    flow,
+    metadataResolved: artistsResolved || albumsMatched || tracksListed,
+  };
 }

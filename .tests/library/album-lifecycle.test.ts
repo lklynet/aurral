@@ -1034,6 +1034,15 @@ test("active downloads list in-flight albums, artists, and tracks so buttons sur
         "single-track-mbid",
       ].sort(),
     );
+    assert.deepEqual(Object.keys(response.body).sort(), ["albums", "artists", "tracks"]);
+    assert.deepEqual(
+      response.body.tracks.map((track) => Object.keys(track).sort()),
+      [
+        ["artistName", "mbid", "trackName"],
+        ["artistName", "mbid", "trackName"],
+        ["artistName", "mbid", "trackName"],
+      ],
+    );
     const { response: webResponse } = await callRouteAsWebProcess<ActiveDownloadsBody>(
       t,
       "/library/downloads/active",

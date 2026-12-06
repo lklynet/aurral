@@ -24,6 +24,7 @@ export const API_FEATURES = [
   "activityActions",
   "friendLibraries",
   "streamMp4",
+  "downloadEvents",
   DESKTOP_API_FEATURE,
   DESKTOP_HUB_SIGN_IN_FEATURE,
 ] as const;

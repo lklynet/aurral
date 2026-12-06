@@ -135,6 +135,14 @@
     "bytes": 3728,
     "scans": []
   },
+  "active downloads": {
+    "queries": {
+      "cold": 4,
+      "warm": 4
+    },
+    "bytes": 2363725,
+    "scans": []
+  },
   "discover recently added": {
     "queries": {
       "cold": 28,

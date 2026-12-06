@@ -50,6 +50,7 @@ import {
   type RejectedSourceEntry,
 } from "./rejectedSources.ts";
 import { discardReviewFile, discardHeldFile } from "./reviewFiles.ts";
+import { LibraryDownloadChanges } from "./libraryDownloadEvents.ts";
 
 export const NO_RELEASE_REASON =
   "The requested release could not be resolved; searching for the track";
@@ -497,11 +498,6 @@ const selectLatestUpgradeCheckedAtStmt = db.prepare<[string], { latest: number |
   `SELECT MAX(quality_upgrade_checked_at) AS latest FROM ${JOBS_TABLE}
    WHERE owner_type IN (SELECT value FROM json_each(?))`,
 );
-const selectActiveByPlaylistTypeStmt = db.prepare<[string], DownloadJobsRow>(
-  `SELECT * FROM ${JOBS_TABLE}
-   WHERE owner_type = ? AND status IN ('pending', 'downloading')
-   ORDER BY created_at ASC, rowid ASC`,
-);
 // Album MBIDs match trimmed and in any case. The first half finds plain ASCII
 // values through idx_download_jobs_album_key; any value with other characters
 // comes from the second half and is checked by albumMbidKey in getByAlbumMbids.
@@ -785,9 +781,9 @@ const updateStmt = db.prepare(`
 `);
 
 const deleteStmt = db.prepare(`DELETE FROM ${JOBS_TABLE} WHERE id = ?`);
-const deleteJobRows = db.transaction((ids: string[]) => {
-  for (const id of ids) deleteStmt.run(id);
-});
+const deleteJobRows = db.transaction((ids: string[]) =>
+  ids.filter((id) => deleteStmt.run(id).changes > 0),
+);
 const updateStartedByPlaylistStmt = db.prepare<[string | null, string]>(
   `UPDATE ${JOBS_TABLE} SET started_by_playlist = ? WHERE id = ?`,
 );
@@ -1030,6 +1026,7 @@ export class DownloadTracker {
   declare slskdDispatched: Set<string>;
   declare pendingWorkListener: (() => unknown) | null;
   declare pendingWorkAnnounced: boolean;
+  declare libraryChanges: LibraryDownloadChanges;
 
   constructor({
     enqueuePipeline = (payload) => downloadPipelineQueue.enqueue(payload),
@@ -1038,6 +1035,7 @@ export class DownloadTracker {
     this.slskdDispatched = new Set();
     this.pendingWorkListener = pendingWorkListenerForProcess();
     this.pendingWorkAnnounced = false;
+    this.libraryChanges = new LibraryDownloadChanges();
     if (isDownloadOwnerProcess()) this._load();
   }
 
@@ -1580,7 +1578,7 @@ export class DownloadTracker {
   _insert(job: DownloadJob) {
     const createdAt = job.createdAt ?? Date.now();
     job.createdAt = createdAt;
-    insertStmt.run(
+    const inserted = insertStmt.run(
       job.id,
       job.artistName,
       job.trackName,
@@ -1625,6 +1623,9 @@ export class DownloadTracker {
       job.cause?.playlistId ?? null,
       job.status === "pending" && !job.manualReplacementSearch ? 1 : 0,
     );
+    if (inserted.changes > 0 && job.playlistType === "library") {
+      this.libraryChanges.note(job.id, { created: true });
+    }
   }
 
   _update(job: DownloadJob) {
@@ -1634,7 +1635,7 @@ export class DownloadTracker {
 
   _store(job: DownloadJob) {
     const keepQueueOrder = job.status === "pending" && !job.manualReplacementSearch ? 1 : 0;
-    updateStmt.run(
+    const updated = updateStmt.run(
       job.status,
       job.stagingPath ?? null,
       job.finalPath ?? null,
@@ -1673,6 +1674,7 @@ export class DownloadTracker {
       job.id,
     );
     if (ENDED_STATUSES.has(job.status)) this._dropHeldForReview(job);
+    if (updated.changes > 0 && job.playlistType === "library") this.libraryChanges.note(job.id);
   }
 
   addJob(
@@ -2066,7 +2068,7 @@ export class DownloadTracker {
     discardReviewFiles([job]);
     cancelDownloadJob(id);
     this.clearSlskdPipelineState(id);
-    deleteStmt.run(id);
+    if (deleteStmt.run(id).changes > 0) this.libraryChanges.noteDeleted(job);
     return true;
   }
 
@@ -2419,10 +2421,6 @@ export class DownloadTracker {
     return count;
   }
 
-  getActiveByPlaylistType(playlistType: string) {
-    return this._toJobs(selectActiveByPlaylistTypeStmt.all(playlistType));
-  }
-
   getByAlbumMbids(albumMbids: Iterable<unknown>) {
     const keys = new Set([...albumMbids].map(albumMbidKey).filter(Boolean));
     if (!keys.size) return [];
@@ -2617,7 +2615,8 @@ export class DownloadTracker {
     const ids = jobs.map((job) => job.id);
     discardReviewFiles(jobs);
     cancelDownloadJobs(ids);
-    deleteJobRows(ids);
+    const deleted = new Set(deleteJobRows(ids));
+    for (const job of jobs) if (deleted.has(job.id)) this.libraryChanges.noteDeleted(job);
     for (const id of ids) {
       this.slskdDispatched.delete(id);
     }
@@ -2645,6 +2644,7 @@ export class DownloadTracker {
     discardReviewFiles(jobs);
     this.slskdDispatched.clear();
     deleteAllStmt.run();
+    for (const job of jobs) this.libraryChanges.noteDeleted(job);
     clearRejectedSources();
     return jobs.length;
   }

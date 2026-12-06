@@ -16,6 +16,7 @@ import {
   seedPerfListening,
   seedPerfNeighbor,
   seedPerfPlaylistJobs,
+  uuid,
 } from "./seed.ts";
 import type { PerfContext, Scenario } from "./scenarios.ts";
 import { DISCOVER_ARTIST } from "./scenarios.ts";
@@ -335,7 +336,40 @@ export async function startPerfApp({ artists }: { artists: number }) {
       return Buffer.byteLength(body);
     }
 
+    const insertActiveJob = db.prepare(
+      `INSERT INTO download_jobs
+        (id, artist_name, track_name, album_name, album_mbid, artist_mbid, track_mbid, request_group_id, owner_id, owner_type, status, created_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'library', 'library', ?, ?)`,
+    );
+    const seedActiveJobs = db.transaction((count: number) => {
+      for (let index = 0; index < count; index += 1) {
+        const album = Math.floor(index / 10);
+        insertActiveJob.run(
+          `perf-active-${index}`,
+          `Active Artist ${Math.floor(album / 2)}`,
+          `Active Song ${index}`,
+          `Active Album ${album}`,
+          uuid(7, album),
+          uuid(8, Math.floor(album / 2)),
+          uuid(6, index),
+          `perf-group-${album}`,
+          index % 50 === 0 ? "downloading" : "pending",
+          Date.UTC(2026, 0, 2) + index,
+        );
+      }
+    });
+
     async function run(scenario: Scenario): Promise<ScenarioResult> {
+      if (scenario.activeJobs) seedActiveJobs(scenario.activeJobs);
+      try {
+        return await measure(scenario);
+      } finally {
+        if (scenario.activeJobs)
+          db.prepare("DELETE FROM download_jobs WHERE id LIKE 'perf-active-%'").run();
+      }
+    }
+
+    async function measure(scenario: Scenario): Promise<ScenarioResult> {
       statements.take();
       takeCalls(metadata, listenbrainz);
       const started = performance.now();

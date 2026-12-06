@@ -61,6 +61,7 @@ import {
   updateLibraryFavorites,
   type MonitoringResult,
   type CustomArtworkResult,
+  invalidateLibraryViews,
 } from "../../utils/api/endpoints/library.ts";
 import { buildAuthenticatedApiUrl } from "../../utils/api/core.ts";
 import {
@@ -133,7 +134,6 @@ import {
   type LibraryTarget,
   type TrackDownloadState,
   formatDuration,
-  invalidateLibraryViews,
   isAlbumArtistCredit,
   TRACK_DOWNLOAD_ACTIVE_STATUSES,
   trackDownloadIdentity,

@@ -1,67 +1,38 @@
 import { useMemo } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { parseResponse } from "hono/client";
-import { queryClient, queryKeys } from "../queryClient.ts";
-import { libraryDownloadsClient } from "../utils/api/clients/libraryDownloads.ts";
-import { clearLibraryPageCache } from "../utils/api/endpoints/library.ts";
 import type { ActiveDownloadTrack } from "../utils/activeDownloads.ts";
 import {
-  finishedActiveDownloads,
-  hasActiveDownloads,
-  indexActiveDownloads,
+  createActiveDownloads,
   isAlbumDownloading,
   isArtistDownloading,
   isTrackDownloading,
-  normalizeActiveDownloads,
 } from "../utils/activeDownloads.ts";
+import {
+  activeDownloadsQuery,
+  handleDownloadsMessage,
+  handleScanMessage,
+} from "../utils/activeDownloadsSync.ts";
+import { useWebSocketChannel } from "./useWebSocket.ts";
 
-const ACTIVE_POLL_MS = 5_000;
-
-const refreshFinishedDownloads = () => {
-  clearLibraryPageCache();
-  void queryClient.invalidateQueries({ queryKey: queryKeys.libraryPrefix });
-  void queryClient.invalidateQueries({ queryKey: ["search"] });
-  void queryClient.invalidateQueries({ queryKey: queryKeys.artistDetailsPrefix });
-};
-
-const fetchActiveDownloads = async ({ signal }: { signal: AbortSignal }) => {
-  const previous = queryClient.getQueryData(queryKeys.activeDownloads);
-  const next = normalizeActiveDownloads(
-    await parseResponse(
-      libraryDownloadsClient.downloads.active.$get(undefined, { init: { signal } }),
-    ),
-  );
-  if (previous && finishedActiveDownloads(previous, next)) refreshFinishedDownloads();
-  return next;
-};
-
-const indexes = new WeakMap<object, ReturnType<typeof indexActiveDownloads>>();
-
-const sharedIndex = (data: Parameters<typeof indexActiveDownloads>[0]) => {
-  if (!data) return indexActiveDownloads(data);
-  const cached = indexes.get(data);
-  if (cached) return cached;
-  const index = indexActiveDownloads(data);
-  indexes.set(data, index);
-  return index;
-};
+export function useActiveDownloadsSync(enabled: boolean) {
+  const { isDisconnected } = useWebSocketChannel("library-downloads", handleDownloadsMessage, {
+    enabled,
+  });
+  useWebSocketChannel("library", handleScanMessage, { enabled });
+  useQuery({ ...activeDownloadsQuery, enabled: enabled && isDisconnected });
+}
 
 export function useActiveDownloads() {
-  const { data } = useQuery({
-    queryKey: queryKeys.activeDownloads,
-    queryFn: fetchActiveDownloads,
-    staleTime: ACTIVE_POLL_MS,
-    refetchInterval: (query) => (hasActiveDownloads(query.state.data) ? ACTIVE_POLL_MS : false),
-  });
+  const { data } = useQuery({ ...activeDownloadsQuery, enabled: false });
   return useMemo(() => {
-    const index = sharedIndex(data);
+    const state = data ?? createActiveDownloads();
     return {
       isAlbumDownloading: (albumMbid: string | null | undefined) =>
-        isAlbumDownloading(index, albumMbid),
+        isAlbumDownloading(state, albumMbid),
       isArtistDownloading: (artistMbid: string | null | undefined) =>
-        isArtistDownloading(index, artistMbid),
+        isArtistDownloading(state, artistMbid),
       isTrackDownloading: (track: ActiveDownloadTrack | null | undefined) =>
-        isTrackDownloading(index, track),
+        isTrackDownloading(state, track),
     };
   }, [data]);
 }

@@ -9,7 +9,6 @@ import {
 } from "../../../utils/api/endpoints/artists.ts";
 import { lookupArtistInLibrary } from "../../../utils/api/endpoints/library.ts";
 import { queryClient, queryKeys } from "../../../queryClient.ts";
-import { useWebSocketChannel } from "../../../hooks/useWebSocket.ts";
 import { getApiErrorMessage } from "../../../utils/api/errors.ts";
 import { emptyArtistShape } from "../constants";
 import type { ArtistCoverImage } from "../utils";
@@ -158,16 +157,6 @@ export function useArtistDetails(
       : skipToken,
     staleTime: 15_000,
   });
-
-  useWebSocketChannel(
-    "library",
-    (message) => {
-      if (message?.type === "library_scan_completed") {
-        void queryClient.invalidateQueries({ queryKey: lookupKey, exact: true });
-      }
-    },
-    { enabled: Boolean(mbid) },
-  );
 
   const appearsOnPages = appearsOnQuery.data?.pages;
   const artist = useMemo<ArtistDetails | null>(() => {
