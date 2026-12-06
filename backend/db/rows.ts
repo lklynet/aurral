@@ -444,6 +444,11 @@ export interface LibraryRevisionRow {
   revision: number;
 }
 
+export interface LibraryScanReadsRow {
+  media_file_id: number;
+  scan_id: number;
+}
+
 export interface LibraryScanRunsRow {
   id: number;
   source: string;
