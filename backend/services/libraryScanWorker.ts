@@ -576,7 +576,8 @@ export function getUnfinishedFullScan() {
 export function forgetUnfinishedFullScan() {
   db.transaction(() => {
     if (isLibraryScanActive()) return;
-    dbOps.setJSONSetting(LIBRARY_SCAN_RESUME_KEY, {});
+    const { attemptFrom } = getScanResume();
+    dbOps.setJSONSetting(LIBRARY_SCAN_RESUME_KEY, attemptFrom != null ? { attemptFrom } : {});
     forgetLibraryScanReads();
   }).immediate();
 }
