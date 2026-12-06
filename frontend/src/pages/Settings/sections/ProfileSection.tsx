@@ -2,9 +2,12 @@ import { useEffect, useId, useState, type FormEvent } from "react";
 import { Link, useLocation, useNavigate } from "react-router";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { parseResponse } from "hono/client";
+import { useAurralAccount } from "../../../contexts/AurralAccountContext";
 import { useAuth } from "../../../contexts/AuthContext";
 import { useToast } from "../../../contexts/ToastContext";
+import { useSettingsRoute } from "../../../navigation/settingsRoute";
 import { queryKeys } from "../../../queryClient.ts";
+import { connectStatusQueryOptions } from "../../../queryOptions.ts";
 import { authClient } from "../../../utils/api/clients/auth.ts";
 import { shareLinksClient } from "../../../utils/api/clients/shareLinks.ts";
 import { usersClient } from "../../../utils/api/clients/users.ts";
@@ -16,6 +19,7 @@ import {
   reauthConnectSession,
 } from "../../../utils/reauth.ts";
 import { logIn } from "../../../utils/session.ts";
+import { AurralAccountView } from "../../../components/aurralAccount/AurralAccountView";
 import { DotLoader } from "../../../components/DotLoader";
 import PillToggle from "../../../components/PillToggle";
 import { useHubLink } from "../../../components/PlayerFriends";
@@ -364,6 +368,86 @@ function SecurityGroup({ userId }: { userId: number }) {
   );
 }
 
+function AurralAccountSubpage() {
+  const { hasPermission } = useAuth();
+  const isAdmin = hasPermission("accessSettings");
+  const settingsRoute = useSettingsRoute();
+  const hubLink = useHubLink();
+  const {
+    session,
+    focusConnectSection,
+    clearFocusConnect,
+    hydrateSession,
+    clearSession,
+    notifyAccountChanged,
+    signIn,
+  } = useAurralAccount();
+  const connectStatus = useQuery({
+    ...connectStatusQueryOptions,
+    enabled: isAdmin,
+  });
+
+  const hubOrigin = hubLink.data?.origin ?? null;
+  const [hydrated, setHydrated] = useState(Boolean(session));
+
+  useEffect(() => {
+    let active = true;
+    void hydrateSession(hubOrigin).finally(() => {
+      if (active) setHydrated(true);
+    });
+    return () => {
+      active = false;
+    };
+  }, [hubOrigin, hydrateSession]);
+
+  const lockedInstanceId =
+    hubLink.data?.state === "linked" &&
+    hubLink.data.allowSignIn &&
+    !hubLink.data.canRemoveSignIn &&
+    hubLink.data.instanceId
+      ? hubLink.data.instanceId
+      : null;
+
+  const promptSignIn = (forceFresh = false) => {
+    void signIn({
+      hubOrigin,
+      forceFresh,
+      title: "Sign in to manage account",
+      subtitle: "Sign in to manage your Aurral account, Connect add-on, and linked servers.",
+    });
+  };
+
+  return (
+    <SettingsPage title="Aurral account" back="Profile">
+      {!hydrated && !session ? (
+        <SettingsGroup>
+          <p className="settings-loading">
+            <DotLoader size="sm" label={null} /> Loading Aurral account…
+          </p>
+        </SettingsGroup>
+      ) : (
+        <AurralAccountView
+          session={session}
+          hubOrigin={hubOrigin}
+          currentConnectUrl={connectStatus.data?.connectUrl ?? null}
+          lockedInstanceId={lockedInstanceId}
+          canConfigureConnect={isAdmin}
+          focusConnect={focusConnectSection}
+          onFocusHandled={clearFocusConnect}
+          onOpenConnectSettings={isAdmin ? () => settingsRoute.open("connect") : undefined}
+          onAccountChanged={notifyAccountChanged}
+          onSignIn={() => promptSignIn(false)}
+          onSignedOut={clearSession}
+          onRequireSignIn={() => {
+            clearSession();
+            promptSignIn(true);
+          }}
+        />
+      )}
+    </SettingsPage>
+  );
+}
+
 export function ProfileSection() {
   const { user } = useAuth();
   const item = useSettingsItem();
@@ -375,6 +459,7 @@ export function ProfileSection() {
   });
   useConnectedNotice();
 
+  if (item === "aurral-account") return <AurralAccountSubpage />;
   if (item === "shared-links") return <SharedLinksSection back="Profile" />;
   if (item === "password" && user?.id != null) {
     return (

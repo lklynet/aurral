@@ -9,10 +9,17 @@ import {
   type ReactNode,
 } from "react";
 import { useQueryClient } from "@tanstack/react-query";
-import { useNavigate } from "react-router";
+import { useLocation, useNavigate } from "react-router";
 import { parseResponse } from "hono/client";
 import type { AurralSignInModalProps } from "../components/aurralAccount/AurralSignInModal";
-import type { ManageAccountTab } from "../components/aurralAccount/ManageAccountModal";
+import type { ConnectSession } from "../hosted/connectAuth.ts";
+import { queryKeys } from "../queryClient.ts";
+import { connectClient } from "../utils/api/clients/connect.ts";
+import { hubLinkClient } from "../utils/api/clients/hubLink.ts";
+import { readApiError } from "../utils/api/errors.ts";
+import { isReauthRequiredError, promptReauth } from "../utils/reauth.ts";
+import { useAuth } from "./AuthContext";
+import { useToast } from "./ToastContext";
 
 const AurralSignInModal = lazy(() =>
   import("../components/aurralAccount/AurralSignInModal").then((m) => ({
@@ -24,19 +31,6 @@ const ConnectOnboardingWizard = lazy(() =>
     default: m.ConnectOnboardingWizard,
   })),
 );
-const ManageAccountModal = lazy(() =>
-  import("../components/aurralAccount/ManageAccountModal").then((m) => ({
-    default: m.ManageAccountModal,
-  })),
-);
-import type { ConnectSession } from "../hosted/connectAuth.ts";
-import { queryKeys } from "../queryClient.ts";
-import { connectClient } from "../utils/api/clients/connect.ts";
-import { hubLinkClient } from "../utils/api/clients/hubLink.ts";
-import { readApiError } from "../utils/api/errors.ts";
-import { isReauthRequiredError, promptReauth } from "../utils/reauth.ts";
-import { useAuth } from "./AuthContext";
-import { useToast } from "./ToastContext";
 
 interface SignInRequest {
   hubOrigin?: string | null;
@@ -50,46 +44,55 @@ interface SignInRequest {
 
 interface AurralAccountContextValue {
   session: ConnectSession | null;
+  focusConnectSection: boolean;
+  clearFocusConnect: () => void;
+  hydrateSession: (hubOrigin?: string | null) => Promise<ConnectSession | null>;
+  clearSession: () => void;
+  notifyAccountChanged: () => void;
   signIn: (options?: Omit<SignInRequest, "resolve">) => Promise<ConnectSession | null>;
   linkServerAccount: (options?: {
     hubOrigin?: string | null;
     showWizard?: boolean;
     forceFresh?: boolean;
   }) => Promise<boolean>;
-  openManageAccount: (options?: { tab?: ManageAccountTab; hubOrigin?: string | null }) => void;
+  openManageAccount: (options?: { focus?: "connect"; hubOrigin?: string | null }) => void;
+  openConnectCheckout: (hubOrigin?: string | null) => Promise<boolean>;
   openConnectWizard: (session?: ConnectSession | null, hubOrigin?: string | null) => void;
 }
 
 const AurralAccountContext = createContext<AurralAccountContextValue | null>(null);
 
 export function AurralAccountProvider({ children }: { children: ReactNode }) {
-  const { user } = useAuth();
+  const { user, hasPermission } = useAuth();
+  const canManageServer = hasPermission("accessSettings");
   const { showError, showSuccess } = useToast();
   const queryClient = useQueryClient();
   const navigate = useNavigate();
+  const location = useLocation();
 
   const [session, setSession] = useState<ConnectSession | null>(null);
+  const [focusConnectSection, setFocusConnectSection] = useState(false);
   const [signInReq, setSignInReq] = useState<SignInRequest | null>(null);
   const [wizardState, setWizardState] = useState<{
     open: boolean;
     session: ConnectSession | null;
     hubOrigin: string | null;
   }>({ open: false, session: null, hubOrigin: null });
-  const [manageState, setManageState] = useState<{
-    open: boolean;
-    tab: ManageAccountTab;
-    hubOrigin: string | null;
-    currentConnectUrl: string | null;
-    lockedInstanceId: string | null;
-  }>({
-    open: false,
-    tab: "connect",
-    hubOrigin: null,
-    currentConnectUrl: null,
-    lockedInstanceId: null,
-  });
 
   const signInResolverRef = useRef<((session: ConnectSession | null) => void) | null>(null);
+
+  const openSettingsPath = useCallback(
+    (path: string) => {
+      const params = new URLSearchParams(location.search);
+      params.set("settings", path);
+      const state: unknown = location.state;
+      void navigate(
+        { pathname: location.pathname, search: `?${params}`, hash: location.hash },
+        { state },
+      );
+    },
+    [location.hash, location.pathname, location.search, location.state, navigate],
+  );
 
   const signIn = useCallback(
     (options: Omit<SignInRequest, "resolve"> = {}) =>
@@ -100,6 +103,22 @@ export function AurralAccountProvider({ children }: { children: ReactNode }) {
       }),
     [],
   );
+
+  const hydrateSession = useCallback(async (hubOrigin?: string | null) => {
+    const { normalizeHubOrigin, readConnectSession } = await import("../hosted/connectAuth.ts");
+    const origin = normalizeHubOrigin(hubOrigin);
+    const existing = readConnectSession(origin);
+    setSession(existing);
+    return existing;
+  }, []);
+
+  const clearSession = useCallback(() => {
+    setSession(null);
+  }, []);
+
+  const clearFocusConnect = useCallback(() => {
+    setFocusConnectSection(false);
+  }, []);
 
   const openConnectWizard = useCallback(
     (explicitSession?: ConnectSession | null, hubOrigin?: string | null) => {
@@ -119,61 +138,74 @@ export function AurralAccountProvider({ children }: { children: ReactNode }) {
   );
 
   const openManageAccount = useCallback(
-    (options: { tab?: ManageAccountTab; hubOrigin?: string | null } = {}) => {
+    (options: { focus?: "connect"; hubOrigin?: string | null } = {}) => {
       void (async () => {
         const { normalizeHubOrigin, readConnectSession } = await import("../hosted/connectAuth.ts");
         const origin = normalizeHubOrigin(options.hubOrigin);
-        const tab = options.tab ?? "profile";
-        const currentConnect =
-          queryClient.getQueryData<{ connectUrl?: string | null }>(queryKeys.connectStatus)
-            ?.connectUrl ?? null;
-        const currentLink =
-          queryClient.getQueryData<{
-            state?: string;
-            instanceId?: string;
-            allowSignIn?: boolean;
-            canRemoveSignIn?: boolean;
-          }>(queryKeys.hubLink(user?.id)) ??
-          (user?.id != null ? await parseResponse(hubLinkClient.$get()).catch(() => null) : null);
-        const lockedInstanceId =
-          currentLink &&
-          currentLink.state === "linked" &&
-          currentLink.allowSignIn &&
-          currentLink.canRemoveSignIn === false &&
-          typeof currentLink.instanceId === "string"
-            ? currentLink.instanceId
-            : null;
-
         const existing = readConnectSession(origin);
         if (existing) {
           setSession(existing);
-          setManageState({
-            open: true,
-            tab,
-            hubOrigin: origin,
-            currentConnectUrl: currentConnect,
-            lockedInstanceId,
-          });
+          setFocusConnectSection(options.focus === "connect");
+          openSettingsPath("profile/aurral-account");
           return;
         }
 
         const next = await signIn({
           hubOrigin: origin,
           title: "Sign in to manage account",
-          subtitle: "Sign in to manage your Aurral account, linked servers, and Connect.",
+          subtitle: "Sign in to manage your Aurral account, Connect add-on, and linked servers.",
         });
         if (!next) return;
         setSession(next);
-        setManageState({
-          open: true,
-          tab,
-          hubOrigin: origin,
-          currentConnectUrl: currentConnect,
-          lockedInstanceId,
-        });
+        setFocusConnectSection(options.focus === "connect");
+        openSettingsPath("profile/aurral-account");
       })();
     },
-    [queryClient, signIn, user?.id],
+    [openSettingsPath, signIn],
+  );
+
+  const openConnectCheckout = useCallback(
+    async (hubOrigin?: string | null) => {
+      const { createHubBillingCheckoutUrl, normalizeHubOrigin, readConnectSession } =
+        await import("../hosted/connectAuth.ts");
+      const origin = normalizeHubOrigin(hubOrigin);
+      let active = readConnectSession(origin);
+      if (!active) {
+        active = await signIn({
+          hubOrigin: origin,
+          title: "Sign in to subscribe",
+          subtitle: "Sign in to your Aurral account to subscribe to Aurral Connect in Polar.",
+        });
+        if (!active) return false;
+      }
+      setSession(active);
+      let checkout = await createHubBillingCheckoutUrl(active.token, "monthly", {
+        hubOrigin: origin,
+        returnUrl: window.location.href,
+      });
+      if (!checkout.ok && checkout.reason === "unauthorized") {
+        setSession(null);
+        const refreshed = await signIn({
+          hubOrigin: origin,
+          forceFresh: true,
+          title: "Sign in to subscribe",
+          subtitle: "Your Aurral sign-in expired. Sign in again to open Polar checkout.",
+        });
+        if (!refreshed) return false;
+        setSession(refreshed);
+        checkout = await createHubBillingCheckoutUrl(refreshed.token, "monthly", {
+          hubOrigin: origin,
+          returnUrl: window.location.href,
+        });
+      }
+      if (!checkout.ok) {
+        showError("Couldn't open checkout right now. Try again.");
+        return false;
+      }
+      window.open(checkout.url, "_blank", "noopener,noreferrer");
+      return true;
+    },
+    [showError, signIn],
   );
 
   const linkServerAccount = useCallback(
@@ -270,24 +302,32 @@ export function AurralAccountProvider({ children }: { children: ReactNode }) {
     [openConnectWizard, queryClient, showError, showSuccess, signIn, user?.id],
   );
 
-  const handleAccountChanged = useCallback(() => {
+  const notifyAccountChanged = useCallback(() => {
     void queryClient.invalidateQueries({ queryKey: queryKeys.hubLink(user?.id) });
-    void queryClient.invalidateQueries({ queryKey: queryKeys.connectAccount(user?.id) });
-    void queryClient.invalidateQueries({ queryKey: queryKeys.connectStatus });
     void queryClient.invalidateQueries({ queryKey: queryKeys.friends(user?.id) });
     void queryClient.invalidateQueries({ queryKey: queryKeys.publicPlaylists(user?.id) });
-    void parseResponse(connectClient.$get())
-      .then((next) => queryClient.setQueryData(queryKeys.connectStatus, next))
-      .catch(() => null);
-  }, [queryClient, user?.id]);
+    if (canManageServer) {
+      void queryClient.invalidateQueries({ queryKey: queryKeys.connectAccount(user?.id) });
+      void queryClient.invalidateQueries({ queryKey: queryKeys.connectStatus });
+      void parseResponse(connectClient.$get())
+        .then((next) => queryClient.setQueryData(queryKeys.connectStatus, next))
+        .catch(() => null);
+    }
+  }, [canManageServer, queryClient, user?.id]);
 
   return (
     <AurralAccountContext.Provider
       value={{
         session,
+        focusConnectSection,
+        clearFocusConnect,
+        hydrateSession,
+        clearSession,
+        notifyAccountChanged,
         signIn,
         linkServerAccount,
         openManageAccount,
+        openConnectCheckout,
         openConnectWizard,
       }}
     >
@@ -325,32 +365,9 @@ export function AurralAccountProvider({ children }: { children: ReactNode }) {
             session={wizardState.session}
             hubOrigin={wizardState.hubOrigin}
             onOpenManageAccount={() =>
-              openManageAccount({ tab: "connect", hubOrigin: wizardState.hubOrigin })
+              openManageAccount({ focus: "connect", hubOrigin: wizardState.hubOrigin })
             }
             onClose={() => setWizardState({ open: false, session: null, hubOrigin: null })}
-          />
-        ) : null}
-
-        {manageState.open ? (
-          <ManageAccountModal
-            open
-            session={session}
-            hubOrigin={manageState.hubOrigin}
-            initialTab={manageState.tab}
-            currentConnectUrl={manageState.currentConnectUrl}
-            lockedInstanceId={manageState.lockedInstanceId}
-            onOpenConnectSettings={() => {
-              void navigate({ search: "?settings=connect" });
-            }}
-            onAccountChanged={handleAccountChanged}
-            onSignedOut={() => setSession(null)}
-            onRequireSignIn={() => {
-              setSession(null);
-              const { tab, hubOrigin } = manageState;
-              setManageState((prev) => ({ ...prev, open: false }));
-              openManageAccount({ tab, hubOrigin });
-            }}
-            onClose={() => setManageState((prev) => ({ ...prev, open: false }))}
           />
         ) : null}
       </Suspense>
