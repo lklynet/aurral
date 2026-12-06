@@ -1,4 +1,5 @@
 import { test, afterAll } from "vite-plus/test";
+import * as v from "valibot";
 import assert from "node:assert/strict";
 import { signedInAs, listen } from "../helpers/honoApp.ts";
 import { testUser } from "../helpers/userFixtures.ts";
@@ -54,6 +55,16 @@ test("a custom ListenBrainz-compatible server validates the token there and is s
   const connection = scrobbleConnectionStore.getConnection(user.id, "listenbrainz");
   assert.equal(connection?.token, "custom-token");
   assert.equal(connection?.baseUrl, url);
+
+  const statusResponse = await signedInAs(testUser(user.id))
+    .route("/", api)
+    .request("/scrobbling/status");
+  const statusJson: unknown = await statusResponse.json();
+  const status = v.parse(
+    v.looseObject({ listenbrainz: v.looseObject({ baseUrl: v.string() }) }),
+    statusJson,
+  );
+  assert.equal(status.listenbrainz.baseUrl, url);
 });
 
 test("an invalid custom ListenBrainz server URL is rejected", async () => {
