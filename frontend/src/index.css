@@ -5214,22 +5214,34 @@ textarea:disabled {
   }
 }
 
-.discover-page__customize-btn {
-  margin-top: 0;
-  flex-shrink: 0;
-  align-self: flex-start;
+.discover-page__footer {
+  display: flex;
+  justify-content: center;
+  margin-top: 1.5rem;
+  padding: 0.75rem 0 0.25rem;
+}
+
+.discover-page__customize-link {
+  padding: 0.25rem 0;
+  border: 0;
+  background: none;
+  color: var(--aurral-text-muted);
+  font-family: inherit;
+  font-size: var(--aurral-font-sm);
+  font-weight: 500;
+  text-decoration: underline dotted var(--aurral-text-subtle);
+  text-underline-offset: 4px;
+  cursor: pointer;
+  transition:
+    color var(--aurral-duration-fast) var(--aurral-ease-standard),
+    text-decoration-color var(--aurral-duration-fast) var(--aurral-ease-standard);
 }
 
 @media (hover: hover) and (pointer: fine) {
-  .discover-page__customize-btn:hover:not(:disabled) {
-    background-color: var(--aurral-surface-hover);
+  .discover-page__customize-link:hover:not(:disabled) {
     color: var(--aurral-text);
+    text-decoration-color: var(--aurral-text);
   }
-}
-
-.artist-discover-hero__customize-icon {
-  width: 1rem;
-  height: 1rem;
 }
 
 .artist-discover-card {
