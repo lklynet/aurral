@@ -3,6 +3,13 @@ export async function onRequest(context) {
   if (url.pathname === "/docs" || url.pathname === "/docs/" || url.pathname === "/docs.html") {
     return Response.redirect("https://docs.aurral.org/", 301);
   }
+  if (
+    url.pathname === "/desktop" ||
+    url.pathname === "/desktop/" ||
+    url.pathname === "/desktop.html"
+  ) {
+    return Response.redirect(new URL("/download", url).toString(), 301);
+  }
   if (url.hostname === "www.aurral.org") {
     url.protocol = "https:";
     url.hostname = "aurral.org";
