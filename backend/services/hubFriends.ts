@@ -290,7 +290,7 @@ export async function shareNowPlaying(userId: number, { albumMbid, ...track }: S
 
 async function shareTopPlays(link: HubLinksRow) {
   const { sharedTopPlaysOf } = await import("./wrapped/topPlays.ts");
-  const snapshot = sharedTopPlaysOf(link.user_id);
+  const snapshot = await sharedTopPlaysOf(link.user_id);
   await callHub(link, "PUT", "/v1/listening/top-plays", snapshot).catch(quietly("top plays"));
 }
 

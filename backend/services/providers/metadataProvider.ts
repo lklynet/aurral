@@ -190,6 +190,9 @@ const METADATA_ENTITY_STALE_TTL_SECONDS = 30 * 24 * 60 * 60;
 const METADATA_SEARCH_CACHE_TTL_SECONDS = 24 * 60 * 60;
 const FRESH_RELEASES_PATH = "/v1/fresh-releases";
 const FRESH_RELEASES_CACHE_TTL_SECONDS = 60 * 60;
+const POOL_STATS_PATH = "/v1/pool-stats";
+const POOL_STATS_CACHE_TTL_SECONDS = 7 * 24 * 60 * 60;
+const POOL_STATS_STALE_TTL_SECONDS = 30 * 24 * 60 * 60;
 const ID_LOOKUP_PATH = "/v1/ids";
 const ID_LOOKUP_KEYS = 100;
 const METADATA_NOT_FOUND_CACHE_TTL_SECONDS = 24 * 60 * 60;
@@ -372,6 +375,12 @@ function getMetadataCachePolicy(path: string, value?: unknown) {
           ? INCOMPLETE_ALBUM_CACHE_TTL_SECONDS
           : METADATA_ENTITY_CACHE_TTL_SECONDS,
       staleTtlSeconds: METADATA_ENTITY_STALE_TTL_SECONDS,
+    };
+  }
+  if (path === POOL_STATS_PATH) {
+    return {
+      freshTtlSeconds: POOL_STATS_CACHE_TTL_SECONDS,
+      staleTtlSeconds: POOL_STATS_STALE_TTL_SECONDS,
     };
   }
   return {
@@ -1047,6 +1056,31 @@ export async function getGenreBySlug(slug: string, { signal }: MetadataRequestOp
     signal?.throwIfAborted();
     if (isMetadataNotFoundError(error)) return null;
     throw error;
+  }
+}
+
+const poolStatsSchema = v.object({
+  version: v.number(),
+  artists: v.object({
+    total: v.number(),
+    medianListeners: v.number(),
+    percentiles: v.array(v.object({ p: v.number(), listeners: v.number() })),
+    buckets: v.array(v.object({ min: v.number(), max: v.nullable(v.number()), share: v.number() })),
+  }),
+  genres: v.array(v.object({ key: v.string(), name: v.string(), share: v.number() })),
+  decades: v.array(v.object({ decade: v.number(), share: v.number() })),
+});
+
+export async function getPoolStats({ signal }: MetadataRequestOptions = {}) {
+  try {
+    return await request(poolStatsSchema, POOL_STATS_PATH, {}, { signal });
+  } catch (error) {
+    signal?.throwIfAborted();
+    if (isMetadataNotFoundError(error)) return null;
+    logger.info("metadata", "Pool stats unavailable", {
+      error: asAppError(error)?.message ?? String(error),
+    });
+    return null;
   }
 }
 

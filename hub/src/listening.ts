@@ -16,9 +16,17 @@ const text = v.pipe(
 );
 const plays = v.pipe(v.number(), v.integer(), v.minValue(1));
 const count = v.pipe(v.number(), v.integer(), v.minValue(0));
+const rate = v.pipe(v.number(), v.minValue(0), v.maxValue(1));
 const mbid = v.nullish(v.pipe(v.string(), v.regex(MBID_PATTERN)));
 const top = <Entries extends v.ObjectEntries>(entries: Entries) =>
   v.pipe(v.array(v.object({ ...entries, plays })), v.maxLength(TOP_LIMIT));
+const obscurityArtistSchema = v.object({ name: text, listeners: count });
+const obscuritySchema = v.object({
+  medianListeners: count,
+  sampledArtists: count,
+  deepest: v.nullish(obscurityArtistSchema),
+  mainstream: v.nullish(obscurityArtistSchema),
+});
 
 export const nowPlayingSchema = v.object({
   title: text,
@@ -38,6 +46,26 @@ export const topPlaysSchema = v.object({
       minutes: count,
       artists: count,
       hours: v.pipe(v.array(count), v.length(24)),
+      uniqueTracks: v.optional(count),
+      streakDays: v.optional(count),
+      albumPlayRate: v.optional(rate),
+      discoveryRate: v.optional(rate),
+      heatmap: v.optional(v.pipe(v.array(count), v.length(168))),
+      genres: v.optional(
+        v.pipe(v.array(v.object({ key: text, name: text, share: rate })), v.maxLength(12)),
+      ),
+      decades: v.optional(
+        v.pipe(
+          v.array(
+            v.object({
+              decade: v.pipe(v.number(), v.integer(), v.minValue(1900), v.maxValue(2100)),
+              share: rate,
+            }),
+          ),
+          v.maxLength(12),
+        ),
+      ),
+      obscurity: v.optional(v.nullish(obscuritySchema)),
     }),
   ),
 });
@@ -139,16 +167,133 @@ const sum = <Entry extends { plays: number }>(
 
 const lower = (...parts: string[]) => parts.map((part) => part.toLowerCase()).join("\u0000");
 
+const weightedAverage = <Entry>(
+  items: Entry[],
+  value: (entry: Entry) => number | undefined,
+  weight: (entry: Entry) => number,
+) => {
+  let sumValue = 0;
+  let sumWeight = 0;
+  for (const item of items) {
+    const v = value(item);
+    if (v === undefined) continue;
+    const w = Math.max(1, weight(item));
+    sumValue += v * w;
+    sumWeight += w;
+  }
+  return sumWeight > 0 ? Math.round((sumValue / sumWeight) * 1000) / 1000 : undefined;
+};
+
 const mergeStats = (snapshots: TopPlays[]) => {
   const stats = snapshots.flatMap((top) => (top.stats ? [top.stats] : []));
   if (!stats.length) return null;
+  const totalPlays = stats.reduce((total, each) => total + each.plays, 0);
+  const heatmaps = stats.flatMap((each) => (each.heatmap ? [each.heatmap] : []));
+  const genreTotals = new Map<string, { key: string; name: string; weight: number }>();
+  let genreWeight = 0;
+  for (const each of stats) {
+    if (!each.genres?.length) continue;
+    const w = Math.max(1, each.plays);
+    genreWeight += w;
+    for (const genre of each.genres) {
+      const prev = genreTotals.get(genre.key);
+      genreTotals.set(genre.key, {
+        key: genre.key,
+        name: prev?.name ?? genre.name,
+        weight: (prev?.weight ?? 0) + genre.share * w,
+      });
+    }
+  }
+  const decadeTotals = new Map<number, number>();
+  let decadeWeight = 0;
+  for (const each of stats) {
+    if (!each.decades?.length) continue;
+    const w = Math.max(1, each.plays);
+    decadeWeight += w;
+    for (const decade of each.decades) {
+      decadeTotals.set(decade.decade, (decadeTotals.get(decade.decade) ?? 0) + decade.share * w);
+    }
+  }
+  const obscurities = stats.flatMap((each) =>
+    each.obscurity ? [{ obscurity: each.obscurity, weight: Math.max(1, each.plays) }] : [],
+  );
+  const mergedObscurity = obscurities.length
+    ? {
+        medianListeners: Math.round(
+          obscurities.reduce((acc, row) => acc + row.obscurity.medianListeners * row.weight, 0) /
+            obscurities.reduce((acc, row) => acc + row.weight, 0),
+        ),
+        sampledArtists: Math.max(...obscurities.map((row) => row.obscurity.sampledArtists)),
+        deepest:
+          obscurities
+            .flatMap((row) => (row.obscurity.deepest ? [row.obscurity.deepest] : []))
+            .sort((a, b) => a.listeners - b.listeners)[0] ?? null,
+        mainstream:
+          obscurities
+            .flatMap((row) => (row.obscurity.mainstream ? [row.obscurity.mainstream] : []))
+            .sort((a, b) => b.listeners - a.listeners)[0] ?? null,
+      }
+    : undefined;
+  const uniqueTracks = stats.flatMap((each) =>
+    each.uniqueTracks !== undefined ? [each.uniqueTracks] : [],
+  );
+  const streaks = stats.flatMap((each) => (each.streakDays !== undefined ? [each.streakDays] : []));
   return {
-    plays: stats.reduce((total, each) => total + each.plays, 0),
+    plays: totalPlays,
     minutes: stats.reduce((total, each) => total + each.minutes, 0),
     artists: Math.max(...stats.map((each) => each.artists)),
     hours: Array.from({ length: 24 }, (_, hour) =>
       stats.reduce((total, each) => total + (each.hours[hour] ?? 0), 0),
     ),
+    ...(uniqueTracks.length && { uniqueTracks: Math.max(...uniqueTracks) }),
+    ...(streaks.length && { streakDays: Math.max(...streaks) }),
+    ...(weightedAverage(
+      stats,
+      (each) => each.albumPlayRate,
+      (each) => each.plays,
+    ) !== undefined && {
+      albumPlayRate: weightedAverage(
+        stats,
+        (each) => each.albumPlayRate,
+        (each) => each.plays,
+      ),
+    }),
+    ...(weightedAverage(
+      stats,
+      (each) => each.discoveryRate,
+      (each) => each.plays,
+    ) !== undefined && {
+      discoveryRate: weightedAverage(
+        stats,
+        (each) => each.discoveryRate,
+        (each) => each.plays,
+      ),
+    }),
+    ...(heatmaps.length && {
+      heatmap: Array.from({ length: 168 }, (_, slot) =>
+        heatmaps.reduce((total, each) => total + (each[slot] ?? 0), 0),
+      ),
+    }),
+    ...(genreWeight > 0 && {
+      genres: [...genreTotals.values()]
+        .map((entry) => ({
+          key: entry.key,
+          name: entry.name,
+          share: Math.round((entry.weight / genreWeight) * 10000) / 10000,
+        }))
+        .sort((a, b) => b.share - a.share || a.key.localeCompare(b.key))
+        .slice(0, 12),
+    }),
+    ...(decadeWeight > 0 && {
+      decades: [...decadeTotals.entries()]
+        .map(([decade, weight]) => ({
+          decade,
+          share: Math.round((weight / decadeWeight) * 10000) / 10000,
+        }))
+        .sort((a, b) => a.decade - b.decade)
+        .slice(0, 12),
+    }),
+    ...(mergedObscurity && { obscurity: mergedObscurity }),
   };
 };
 

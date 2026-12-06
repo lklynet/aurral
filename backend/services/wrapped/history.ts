@@ -70,9 +70,20 @@ export function readLocalWrappedHistory(userId: number, period: Period) {
   return db
     .prepare<
       [number, number, number, number],
-      PlayEventsRow & { resolved_album_artist: string | null }
+      PlayEventsRow & {
+        resolved_album_artist: string | null;
+        resolved_release_date: string | null;
+        resolved_album_id: number | null;
+        resolved_artist_id: number | null;
+        resolved_artist_mbid: string | null;
+      }
     >(
-      `SELECT play.*, COALESCE(album_artist.name, album.album_artist) AS resolved_album_artist
+      `SELECT play.*,
+         COALESCE(album_artist.name, album.album_artist) AS resolved_album_artist,
+         album.release_date AS resolved_release_date,
+         album.id AS resolved_album_id,
+         album.artist_id AS resolved_artist_id,
+         album_artist.mbid AS resolved_artist_mbid
        FROM play_events AS play
        LEFT JOIN library_albums AS album
          ON play.album_key IS NOT NULL AND album.identity_key = play.album_key
@@ -92,9 +103,12 @@ export function readLocalWrappedHistory(userId: number, period: Period) {
       album: row.album,
       albumKey: row.album_key,
       trackMbid: row.track_mbid,
-      artistMbid: row.artist_mbid,
+      artistMbid: row.artist_mbid ?? row.resolved_artist_mbid,
       albumMbid: row.album_mbid,
       durationMs: row.duration_ms,
+      releaseDate: row.resolved_release_date,
+      libraryAlbumId: row.resolved_album_id ?? undefined,
+      libraryArtistId: row.resolved_artist_id ?? undefined,
     }));
 }
 
