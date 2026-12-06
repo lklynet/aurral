@@ -115,7 +115,7 @@ test("skipping untimes the rest of the line and restarting clears every mark fro
   );
 });
 
-test("the saved LRC is enhanced: each word ends where the next starts, and the last word ends at the next line or 0.6 s later", () => {
+test("the saved LRC is enhanced: each word ends where the next starts, and the last word ends at the next line, at most 2 s in, or 0.6 s later", () => {
   const { lrc, timedLines, omitted } = buildSyncedLrc([
     line({
       start: 1000,
@@ -135,8 +135,8 @@ test("the saved LRC is enhanced: each word ends where the next starts, and the l
   assert.equal(
     lrc,
     [
-      "[00:01.00]<00:01.00>Salt <00:01.50>air<00:04.00>",
-      "[00:04.00]v1:<00:04.00>Tide <00:04.50>line<00:09.00>",
+      "[00:01.00]<00:01.00>Salt <00:01.50>air<00:03.50>",
+      "[00:04.00]v1:<00:04.00>Tide <00:04.50>line<00:06.50>",
       "[00:09.00]<00:09.00>Last<00:09.60>",
       "",
     ].join("\n"),
@@ -301,4 +301,15 @@ test("a quick tap is not a hold: the word runs on to the next mark", () => {
     buildSyncedLrc(state.lines).lrc,
     "[00:01.00]<00:01.00>Salt <00:02.00>air<00:02.60>\n",
   );
+});
+
+test("a tapped last word stops 2 s in, a held one runs to where it was let go", () => {
+  const lines = (): SyncState => ({
+    lines: draftFromLines([{ value: "Salt" }, { start: 20000, value: "Tide" }]),
+    cursor: 0,
+  });
+  const tapped = markNext(lines(), 1000);
+  assert.match(buildSyncedLrc(tapped.lines).lrc, /^\[00:01\.00\]<00:01\.00>Salt<00:03\.00>\n/);
+  const held = releaseMark(markNext(lines(), 1000), 6000);
+  assert.match(buildSyncedLrc(held.lines).lrc, /^\[00:01\.00\]<00:01\.00>Salt<00:06\.00>\n/);
 });

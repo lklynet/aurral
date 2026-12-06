@@ -51,6 +51,7 @@ const DUET_PREFIX = /^v\d+:/;
 const CJK = /[぀-ヿ㐀-鿿豈-﫿가-힯]/;
 const CLOSING_PUNCTUATION = /[、。，．！？!?,.;:…」』）)\]]/;
 const TAIL_MS = 600;
+const TAP_TAIL_MAX_MS = 2000;
 
 const pad = (value: number) => String(value).padStart(2, "0");
 
@@ -378,13 +379,17 @@ export function timeDraft(lines: readonly SyncLine[]): { lines: TimedLine[]; omi
     const segments = draft.segments;
     const lastStart = segments.at(-1)!.start;
     const nextStart = drafts[index + 1]?.start;
-    const lineEnd = nextStart ?? lastStart + TAIL_MS;
+    // A tapped last word runs to the next line, but not through a long instrumental. A held one
+    // ends where it was let go, up to the next line.
+    const lineEnd = Math.min(nextStart ?? lastStart + TAIL_MS, lastStart + TAP_TAIL_MAX_MS);
+    const lineLimit = nextStart ?? Number.POSITIVE_INFINITY;
     const marked = segments.map((segment, wordIndex) => {
-      const next = segments[wordIndex + 1]?.start ?? Math.max(lineEnd, lastStart);
+      const following = segments[wordIndex + 1]?.start;
+      const next = following ?? Math.max(lineEnd, lastStart);
       const held = segment.end != null && segment.end > segment.start ? segment.end : null;
       return {
         start: segment.start,
-        end: held === null ? next : Math.min(held, next),
+        end: held === null ? next : Math.min(held, following ?? lineLimit),
         value: segment.text + segment.gap,
       };
     });
