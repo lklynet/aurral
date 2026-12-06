@@ -10,7 +10,8 @@ import { parseFriendMediaPath } from "./friendLibraries/friendLibraryStore.ts";
 import { libraryFolderOwner } from "./libraryFolders.ts";
 
 type LyricWord = { start: number; end?: number; value: string };
-type LyricLine = { start?: number; value: string; words?: LyricWord[] };
+type LyricAgent = "v1" | "v2" | "v1000";
+type LyricLine = { start?: number; value: string; words?: LyricWord[]; agent?: LyricAgent };
 type Lyrics = { lang: string; synced: boolean; offset?: number; line: LyricLine[] };
 type LyricsLookup = {
   filePath?: string | null;
@@ -46,25 +47,50 @@ function lineWords(text: string): LyricWord[] | undefined {
   return words.length ? words : undefined;
 }
 
+// Singer prefix right after a line's timestamp: "v1:", "v2: ", "v1000:" (any case). v1 is the
+// lead singer, v2 a second singer, v1000 everyone together.
+const AGENT_PREFIX = /^v(1000|1|2)\s*:\s*/i;
+function splitAgent(text: string): { agent?: LyricAgent; text: string } {
+  const match = AGENT_PREFIX.exec(text);
+  if (!match) return { text };
+  return { agent: `v${match[1]}` as LyricAgent, text: text.slice(match[0].length) };
+}
+
+// Word timings keep the prefix only when it landed inside the first word's text.
+function withoutAgentPrefix(words: LyricWord[] | undefined, agent?: LyricAgent) {
+  const [first, ...rest] = words ?? [];
+  if (!agent || !first) return words;
+  const value = first.value.replace(AGENT_PREFIX, "");
+  if (value === first.value) return words;
+  const kept = value.trim() ? [{ ...first, value }, ...rest] : rest;
+  return kept.length ? kept : undefined;
+}
+
 function parseTimedLyrics(rawLines: string[], lines: string[]) {
-  const timed: { start: number; value: string; words?: LyricWord[] }[] = [];
+  const timed: { start: number; value: string; words?: LyricWord[]; agent?: LyricAgent }[] = [];
   let offset = 0;
   for (const [index, line] of lines.entries()) {
     const offsetTag = /\[offset:([+-]?\d+)\]/i.exec(line);
     if (offsetTag) offset = Number(offsetTag[1]);
     const timestamps = [...line.matchAll(/\[(\d+):([0-5]\d)(?:\.(\d{1,3}))?\]/g)];
-    const value = line.replace(/\[(\d+):([0-5]\d)(?:\.(\d{1,3}))?\]/g, "").trim();
+    const { agent, text: value } = splitAgent(
+      line.replace(/\[(\d+):([0-5]\d)(?:\.(\d{1,3}))?\]/g, "").trim(),
+    );
     // A line repeated under several timestamps can't share one word timing.
     const rawLine = rawLines[index] ?? "";
     const words =
       timestamps.length === 1
-        ? lineWords(rawLine.replace(/\[(\d+):([0-5]\d)(?:\.(\d{1,3}))?\]/g, ""))
+        ? withoutAgentPrefix(
+            lineWords(rawLine.replace(/\[(\d+):([0-5]\d)(?:\.(\d{1,3}))?\]/g, "")),
+            agent,
+          )
         : undefined;
     for (const match of timestamps) {
       timed.push({
         start: stampMs(match[1], match[2], match[3]),
         value,
         ...(words && { words }),
+        ...(agent && { agent }),
       });
     }
   }
@@ -98,12 +124,14 @@ function embeddedLyrics(tag: ILyricsTag): Omit<Lyrics, "lang"> | null {
           entry.timestamp >= 0,
       );
     const line: LyricLine[] = synchronized.map((entry) => {
-      const text = withoutWordTimestamps(entry.text);
-      const words = synced ? lineWords(entry.text) : undefined;
+      const plain = withoutWordTimestamps(entry.text);
+      const { agent, text } = synced ? splitAgent(plain) : { text: plain };
+      const words = synced ? withoutAgentPrefix(lineWords(entry.text), agent) : undefined;
       return {
         ...(synced && { start: entry.timestamp }),
-        value: text === entry.text ? text : text.trim(),
+        value: text === plain && plain === entry.text ? text : text.trim(),
         ...(words && { words }),
+        ...(agent && { agent }),
       };
     });
     if (synced) line.sort((a, b) => (a.start ?? 0) - (b.start ?? 0));
@@ -149,9 +177,10 @@ export async function findTrackLyrics(lookup: LyricsLookup) {
   const offset = lyrics.offset ?? 0;
   return {
     synced: lyrics.synced,
-    lines: lyrics.line.map(({ start, value, words }) => ({
+    lines: lyrics.line.map(({ start, value, words, agent }) => ({
       start: start === undefined ? undefined : Math.max(0, start - offset),
       value,
+      ...(agent && { agent }),
       ...(words && {
         words: words.map((word) => ({
           start: Math.max(0, word.start - offset),

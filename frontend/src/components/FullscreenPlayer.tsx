@@ -15,6 +15,7 @@ import ArtworkImage from "./ArtworkImage";
 import { groupMenuItems, LibraryItemMenu } from "./LibraryItemMenu";
 import PlayerDevicesButton from "./PlayerDevicesButton";
 import PlayerLyrics, { KaraokeWords, useTrackLyrics } from "./PlayerLyrics";
+import { isDuetLyrics } from "../utils/lyricsGroups.ts";
 import PlayerOriginLink from "./PlayerOriginLink";
 import { PlayerMiniProgress, PlayerSeek } from "./PlayerProgress";
 import { UpNextQueue } from "./PlayerQueue";
@@ -308,10 +309,10 @@ function CurrentLyric({ track }: { track: PlayerTrack }) {
   const { lines, synced, active } = useTrackLyrics(track);
   const line = synced ? lines[active] : undefined;
   if (!line) return null;
-  const next = lines[active + 1]?.value;
+  const next = lines[active + 1];
   return (
-    <div className="fullscreen-player__lyric">
-      <div key={active} className="fullscreen-player__lyric-group">
+    <div className={`fullscreen-player__lyric${isDuetLyrics(lines) ? " is-duet" : ""}`}>
+      <div key={active} className="fullscreen-player__lyric-group" data-agent={line.agent}>
         <p className="fullscreen-player__lyric-now">
           {line.words ? <KaraokeWords words={line.words} /> : line.value || "♪"}
         </p>
@@ -321,7 +322,11 @@ function CurrentLyric({ track }: { track: PlayerTrack }) {
           </p>
         ))}
       </div>
-      {next ? <p className="fullscreen-player__lyric-next">{next}</p> : null}
+      {next?.value ? (
+        <p className="fullscreen-player__lyric-next" data-agent={next.agent}>
+          {next.value}
+        </p>
+      ) : null}
     </div>
   );
 }

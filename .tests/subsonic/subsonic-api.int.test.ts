@@ -1003,6 +1003,20 @@ test("returns sidecar and embedded lyrics through both Subsonic lyrics endpoints
     assert.equal(legacy.value, "Earlier\nEarlier\nLater [echo]");
     const xml = await request("getLyricsBySongId", { id: song.id, f: "xml" });
     assert.match(xml.body, /<line start="1234">Earlier<\/line>/);
+    await writeFile(
+      sidecar,
+      "[00:04.00]v2: Second singer\n[00:05.00]V1000:<00:05.00>Both <00:05.50>now\n",
+    );
+    const duet = responseJson(await request("getLyricsBySongId", { id: song.id })).lyricsList
+      .structuredLyrics;
+    assert.deepEqual(duet[0]?.line, [
+      { start: 4000, value: "Second singer" },
+      { start: 5000, value: "Both now" },
+    ]);
+    assert.doesNotMatch(
+      (await request("getLyricsBySongId", { id: song.id, f: "xml" })).body,
+      /v2|v1000|agent/i,
+    );
     await rm(sidecar);
     const payload = Buffer.from("\x03eng\x00First line\nSecond line");
     const frame = Buffer.alloc(10);

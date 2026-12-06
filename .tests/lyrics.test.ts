@@ -123,6 +123,73 @@ test("a sidecar's offset moves its word timestamps too, and a line under two tim
   });
 });
 
+test("singer prefixes set each line's agent and come off the text and the words", async () => {
+  lrclib(null);
+  await fs.writeFile(
+    path.join(dir, "01 Low Tide.lrc"),
+    [
+      "[00:12.00]v1:<00:12.00>Hello <00:12.40>there<00:13.00>",
+      "[00:13.10]v2: <00:13.10>General <00:13.80>Kenobi<00:14.50>",
+      "[00:15.00]v1000:Both together",
+      "[00:15.00]ryoukai",
+      "[00:16.00]V2:Plain",
+      "[00:17.00]v3:Not a singer prefix",
+      "[00:18.00]Unprefixed line",
+      "",
+    ].join("\n"),
+  );
+  assert.deepEqual(await findTrackLyrics({ ...track, filePath }), {
+    synced: true,
+    lines: [
+      {
+        start: 12000,
+        value: "Hello there",
+        agent: "v1",
+        words: [
+          { start: 12000, end: 12400, value: "Hello " },
+          { start: 12400, end: 13000, value: "there" },
+        ],
+      },
+      {
+        start: 13100,
+        value: "General Kenobi",
+        agent: "v2",
+        words: [
+          { start: 13100, end: 13800, value: "General " },
+          { start: 13800, end: 14500, value: "Kenobi" },
+        ],
+      },
+      { start: 15000, value: "Both together", agent: "v1000" },
+      { start: 15000, value: "ryoukai" },
+      { start: 16000, value: "Plain", agent: "v2" },
+      { start: 17000, value: "v3:Not a singer prefix" },
+      { start: 18000, value: "Unprefixed line" },
+    ],
+  });
+});
+
+test("singer prefixes in embedded text lyrics work the same way", async () => {
+  lrclib(null);
+  const flac = await writeFlacFixture(path.join(dir, "duet.flac"), {
+    LYRICS: "[00:12.00]v2: <00:12.00>Hi <00:12.50>there<00:13.00>\n[00:14.00]V1000:Together",
+  });
+  assert.deepEqual(await findTrackLyrics({ ...track, filePath: flac }), {
+    synced: true,
+    lines: [
+      {
+        start: 12000,
+        value: "Hi there",
+        agent: "v2",
+        words: [
+          { start: 12000, end: 12500, value: "Hi " },
+          { start: 12500, end: 13000, value: "there" },
+        ],
+      },
+      { start: 14000, value: "Together", agent: "v1000" },
+    ],
+  });
+});
+
 test("a track with no local lyrics is looked up on LRCLIB by what the player knows", async () => {
   const requests = lrclib({ plainLyrics: "Salt on the window\nLow tide" });
   assert.deepEqual(await findTrackLyrics(track), {

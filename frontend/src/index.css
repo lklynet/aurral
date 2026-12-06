@@ -10575,6 +10575,19 @@ button.playlist-detail__cover {
   display: block;
 }
 
+/* Duets: v2 sings on the right, v1000 (everyone) in the center. Only in letters with a v2 or v1000 line. */
+.player-lyrics.is-duet .player-lyrics__line[data-agent="v2"] {
+  margin-inline-start: auto;
+  max-width: 88%;
+  text-align: end;
+}
+
+.player-lyrics.is-duet .player-lyrics__line[data-agent="v1000"] {
+  margin-inline: auto;
+  max-width: 88%;
+  text-align: center;
+}
+
 /* Karaoke: a word fills from left to right while it is sung. */
 .player-lyrics__word {
   --karaoke-fill: 0%;

@@ -210,6 +210,14 @@
   animation: fullscreen-player-line var(--aurral-duration-slower) var(--aurral-ease-out);
 }
 
+.fullscreen-player__lyric.is-duet [data-agent="v2"] {
+  text-align: end;
+}
+
+.fullscreen-player__lyric.is-duet [data-agent="v1000"] {
+  text-align: center;
+}
+
 .fullscreen-player__lyric-now {
   margin: 0;
   font-family: var(--font-display);

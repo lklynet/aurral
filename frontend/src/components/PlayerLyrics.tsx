@@ -6,7 +6,7 @@ import StatePanel from "./StatePanel";
 import { useAudioQueue, useAudioQueueActions } from "../contexts/audioQueueContext";
 import { queryKeys } from "../queryClient";
 import { lyricsClient } from "../utils/api/clients/lyrics";
-import { groupLyricLines, type LyricWord } from "../utils/lyricsGroups.ts";
+import { groupLyricLines, isDuetLyrics, type LyricWord } from "../utils/lyricsGroups.ts";
 
 const TICK_MS = 100;
 const MANUAL_SCROLL_HOLD_MS = 3000;
@@ -187,7 +187,7 @@ export default function PlayerLyrics({
   return (
     <ol
       ref={listRef}
-      className={`${className}${synced ? " is-synced" : ""}`}
+      className={`${className}${synced ? " is-synced" : ""}${isDuetLyrics(lines) ? " is-duet" : ""}`}
       aria-label={`Lyrics for ${track.title}`}
       onWheel={holdAutoScroll}
       onTouchMove={holdAutoScroll}
@@ -210,6 +210,7 @@ export default function PlayerLyrics({
             <button
               type="button"
               className={`player-lyrics__line${state}`}
+              data-agent={line.agent}
               aria-current={index === active || undefined}
               onClick={() => {
                 manualScrollAt.current = 0;
