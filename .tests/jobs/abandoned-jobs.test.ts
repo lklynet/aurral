@@ -269,6 +269,48 @@ test("a full rescan that stopped for good reports how far it got until a fresh o
   );
 });
 
+test("starting a fresh full scan after an interrupted attempt still marks the next scan as resumed", async (t: import("vite-plus/test").TestContext) => {
+  finishLibraryScanAttempt({ force: true });
+  db.prepare("DELETE FROM library_media_files").run();
+  for (const name of ["fresh-1.flac", "fresh-2.flac"]) readLibraryFile(name);
+  const jobId = queue.enqueue({ force: true, includeReadOnly: true });
+  t.onTestFinished(() => {
+    queue.cancel(jobId);
+    finishLibraryScanAttempt({ force: true });
+  });
+  dbOps.setJSONSetting("pendingLibraryScanJob", { jobId, includeReadOnly: true, force: true });
+  const begin = () => beginLibraryScanJob(jobId, { force: true, includeReadOnly: true });
+
+  assert.equal(queue.claim("worker:killed")?.id, jobId);
+  const first = begin();
+  const file = libraryStore.getLibraryMediaFile({
+    source: "aurral",
+    path: path.resolve("test-library", "fresh-1.flac"),
+  })!;
+  libraryStore.markLibraryMediaFilesRead(
+    [file.id],
+    libraryStore.beginLibraryScan({ source: "aurral" }),
+  );
+  for (let attempt = 0; attempt < 3; attempt += 1) {
+    if (attempt > 0) {
+      assert.equal(queue.claim("worker:killed")?.id, jobId);
+      begin();
+    }
+    await recoverAbandonedJobs("worker stopped responding", "worker");
+  }
+  assert.deepEqual(getUnfinishedFullScan(), { percent: 50 });
+
+  forgetUnfinishedFullScan();
+  assert.equal(getUnfinishedFullScan(), null);
+  const fresh = begin();
+  assert.ok(fresh.readSince! > first.readSince!, "the fresh scan reads every file again");
+  assert.equal(
+    fresh.resumed,
+    true,
+    "the fresh scan still knows an earlier attempt was interrupted",
+  );
+});
+
 test("a download step counts each time its worker died running it", async (t: import("vite-plus/test").TestContext) => {
   const jobId = downloadPipelineQueue.enqueue({ phase: "search", source: "slskd", jobId: "hung" });
   t.onTestFinished(() => {
