@@ -10575,6 +10575,21 @@ button.playlist-detail__cover {
   display: block;
 }
 
+/* Karaoke: a word fills from left to right while it is sung. */
+.player-lyrics__word {
+  --karaoke-fill: 0%;
+  background-image: linear-gradient(
+    90deg,
+    var(--aurral-text) var(--karaoke-fill),
+    var(--aurral-text-subtle) var(--karaoke-fill)
+  );
+  background-clip: text;
+  -webkit-background-clip: text;
+  -webkit-text-fill-color: transparent;
+  -webkit-box-decoration-break: clone;
+  box-decoration-break: clone;
+}
+
 .player-lyrics__secondary {
   display: block;
   margin-top: 0.125rem;

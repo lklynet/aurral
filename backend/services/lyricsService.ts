@@ -9,7 +9,8 @@ import { lrclibGetLyrics } from "./apiClients/lrclib.ts";
 import { parseFriendMediaPath } from "./friendLibraries/friendLibraryStore.ts";
 import { libraryFolderOwner } from "./libraryFolders.ts";
 
-type LyricLine = { start?: number; value: string };
+type LyricWord = { start: number; end?: number; value: string };
+type LyricLine = { start?: number; value: string; words?: LyricWord[] };
 type Lyrics = { lang: string; synced: boolean; offset?: number; line: LyricLine[] };
 type LyricsLookup = {
   filePath?: string | null;
@@ -23,20 +24,47 @@ const WORD_TIMESTAMP = / ?<\d+:[0-5]\d(?:\.\d{1,3})?> ?/g;
 const withoutWordTimestamps = (text: string) =>
   text.replace(WORD_TIMESTAMP, (stamp) => (stamp.trim() === stamp ? "" : " "));
 
-function parseTimedLyrics(lines: string[]) {
-  const timed: { start: number; value: string }[] = [];
+const WORD_STAMP_SPLIT = /<(\d+):([0-5]\d)(?:\.(\d{1,3}))?>/;
+const stampMs = (minutes: string | undefined, seconds: string | undefined, fraction = "") =>
+  (Number(minutes) * 60 + Number(seconds)) * 1000 + Number(fraction.padEnd(3, "0"));
+
+// Enhanced LRC: "<00:01.00>Is <00:01.50>this<00:02.00>". A stamp with no text after it ends the
+// word before it. Lines without word stamps get no words.
+function lineWords(text: string): LyricWord[] | undefined {
+  const parts = text.split(WORD_STAMP_SPLIT);
+  if (parts.length < 5) return undefined;
+  const words: LyricWord[] = [];
+  for (let index = 1; index < parts.length; index += 4) {
+    const start = stampMs(parts[index], parts[index + 1], parts[index + 2]);
+    const value = parts[index + 3] ?? "";
+    const previous = words.at(-1);
+    if (previous && previous.end === undefined) previous.end = start;
+    if (value.trim()) words.push({ start, value: words.length ? value : value.trimStart() });
+  }
+  const last = words.at(-1);
+  if (last) last.value = last.value.trimEnd();
+  return words.length ? words : undefined;
+}
+
+function parseTimedLyrics(rawLines: string[], lines: string[]) {
+  const timed: { start: number; value: string; words?: LyricWord[] }[] = [];
   let offset = 0;
-  for (const line of lines) {
+  for (const [index, line] of lines.entries()) {
     const offsetTag = /\[offset:([+-]?\d+)\]/i.exec(line);
     if (offsetTag) offset = Number(offsetTag[1]);
     const timestamps = [...line.matchAll(/\[(\d+):([0-5]\d)(?:\.(\d{1,3}))?\]/g)];
     const value = line.replace(/\[(\d+):([0-5]\d)(?:\.(\d{1,3}))?\]/g, "").trim();
+    // A line repeated under several timestamps can't share one word timing.
+    const rawLine = rawLines[index] ?? "";
+    const words =
+      timestamps.length === 1
+        ? lineWords(rawLine.replace(/\[(\d+):([0-5]\d)(?:\.(\d{1,3}))?\]/g, ""))
+        : undefined;
     for (const match of timestamps) {
       timed.push({
-        start:
-          (Number(match[1]) * 60 + Number(match[2])) * 1000 +
-          Number((match[3] || "").padEnd(3, "0")),
+        start: stampMs(match[1], match[2], match[3]),
         value,
+        ...(words && { words }),
       });
     }
   }
@@ -44,10 +72,11 @@ function parseTimedLyrics(lines: string[]) {
 }
 
 function textLyrics(text: string | undefined): Omit<Lyrics, "lang"> | null {
-  const lines = withoutWordTimestamps(String(text || ""))
+  const rawLines = String(text || "")
     .replace(/^\uFEFF/, "")
     .split(/\r?\n/);
-  const timed = parseTimedLyrics(lines);
+  const lines = rawLines.map(withoutWordTimestamps);
+  const timed = parseTimedLyrics(rawLines, lines);
   if (timed) return { synced: true, ...timed };
   const line = lines
     .filter((value) => !/^\s*\[[a-z]+:.*\]\s*$/i.test(value))
@@ -70,9 +99,11 @@ function embeddedLyrics(tag: ILyricsTag): Omit<Lyrics, "lang"> | null {
       );
     const line: LyricLine[] = synchronized.map((entry) => {
       const text = withoutWordTimestamps(entry.text);
+      const words = synced ? lineWords(entry.text) : undefined;
       return {
         ...(synced && { start: entry.timestamp }),
         value: text === entry.text ? text : text.trim(),
+        ...(words && { words }),
       };
     });
     if (synced) line.sort((a, b) => (a.start ?? 0) - (b.start ?? 0));
@@ -118,9 +149,16 @@ export async function findTrackLyrics(lookup: LyricsLookup) {
   const offset = lyrics.offset ?? 0;
   return {
     synced: lyrics.synced,
-    lines: lyrics.line.map(({ start, value }) => ({
+    lines: lyrics.line.map(({ start, value, words }) => ({
       start: start === undefined ? undefined : Math.max(0, start - offset),
       value,
+      ...(words && {
+        words: words.map((word) => ({
+          start: Math.max(0, word.start - offset),
+          ...(word.end !== undefined && { end: Math.max(0, word.end - offset) }),
+          value: word.value,
+        })),
+      }),
     })),
   };
 }
@@ -140,6 +178,7 @@ export async function getLyricsBySongId(id: string, user: RequestUser) {
     displayArtist: song.artist,
     displayTitle: song.title,
     ...entry,
+    line: entry.line.map(({ start, value }) => ({ start, value })),
   }));
 }
 

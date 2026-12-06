@@ -6,7 +6,7 @@ import StatePanel from "./StatePanel";
 import { useAudioQueue, useAudioQueueActions } from "../contexts/audioQueueContext";
 import { queryKeys } from "../queryClient";
 import { lyricsClient } from "../utils/api/clients/lyrics";
-import { groupLyricLines } from "../utils/lyricsGroups.ts";
+import { groupLyricLines, type LyricWord } from "../utils/lyricsGroups.ts";
 
 const TICK_MS = 100;
 const MANUAL_SCROLL_HOLD_MS = 3000;
@@ -46,6 +46,54 @@ function useActiveLine(lines: { start?: number }[], synced: boolean) {
     };
   }, [getPosition, isPlaying, lines, subscribeSeek, synced]);
   return [active, setActive] as const;
+}
+
+// Fills each word of the sung line as playback reaches it. Painting through refs on every frame
+// keeps React out of the loop; with reduced motion a word lights up whole when it starts.
+export function KaraokeWords({ words }: { words: readonly LyricWord[] }) {
+  const { getPosition, isPlaying, subscribeSeek } = useAudioQueue();
+  const wordRefs = useRef<(HTMLSpanElement | null)[]>([]);
+  useEffect(() => {
+    const reduceMotion = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    const paint = () => {
+      const position = getPosition() * 1000;
+      words.forEach((word, index) => {
+        const end = word.end ?? words[index + 1]?.start ?? word.start + 400;
+        const progress = Math.min(
+          1,
+          Math.max(0, (position - word.start) / Math.max(1, end - word.start)),
+        );
+        const fill = reduceMotion ? Math.ceil(progress) : progress;
+        wordRefs.current[index]?.style.setProperty("--karaoke-fill", `${fill * 100}%`);
+      });
+    };
+    paint();
+    const unsubscribeSeek = subscribeSeek(paint);
+    if (!isPlaying) return unsubscribeSeek;
+    let frame = window.requestAnimationFrame(function loop() {
+      paint();
+      frame = window.requestAnimationFrame(loop);
+    });
+    return () => {
+      unsubscribeSeek();
+      window.cancelAnimationFrame(frame);
+    };
+  }, [getPosition, isPlaying, subscribeSeek, words]);
+  return (
+    <>
+      {words.map((word, index) => (
+        <span
+          key={index}
+          ref={(element) => {
+            wordRefs.current[index] = element;
+          }}
+          className="player-lyrics__word"
+        >
+          {word.value}
+        </span>
+      ))}
+    </>
+  );
 }
 
 export function useTrackLyrics(track: PlayerTrack) {
@@ -156,6 +204,7 @@ export default function PlayerLyrics({
         let state = "";
         if (index === active) state = " is-active";
         else if (index < active) state = " is-past";
+        const body = index === active && line.words ? <KaraokeWords words={line.words} /> : text;
         return (
           <li key={index} data-line={index}>
             <button
@@ -170,7 +219,7 @@ export default function PlayerLyrics({
             >
               {line.secondary.length > 0 ? (
                 <>
-                  <span className="player-lyrics__primary">{text}</span>
+                  <span className="player-lyrics__primary">{body}</span>
                   {line.secondary.map((sub, subIndex) => (
                     <span key={subIndex} className="player-lyrics__secondary">
                       {sub}
@@ -178,7 +227,7 @@ export default function PlayerLyrics({
                   ))}
                 </>
               ) : (
-                text
+                body
               )}
             </button>
           </li>

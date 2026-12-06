@@ -54,7 +54,7 @@ test("a sidecar .lrc wins over LRCLIB and its offset moves every line earlier", 
   assert.equal(requests.length, 0);
 });
 
-test("word timestamps in embedded and sidecar lyrics stay out of the text", async () => {
+test("word timestamps in embedded and sidecar lyrics stay out of the text and come back as words", async () => {
   const requests = lrclib(null);
   const text =
     "[00:19.73]<00:19.73>The <00:20.11>red\n[00:29.16] <00:29.16> Right <00:30.05> smack <00:30.63>\n[00:40.00]<00:40.00>The<00:40.50> sand<00:41.00>stone";
@@ -69,13 +69,58 @@ test("word timestamps in embedded and sidecar lyrics stay out of the text", asyn
     assert.deepEqual(await findTrackLyrics({ ...track, filePath: source }), {
       synced: true,
       lines: [
-        { start: 19730, value: "The red" },
-        { start: 29160, value: "Right smack" },
-        { start: 40000, value: "The sandstone" },
+        {
+          start: 19730,
+          value: "The red",
+          words: [
+            { start: 19730, end: 20110, value: "The " },
+            { start: 20110, value: "red" },
+          ],
+        },
+        {
+          start: 29160,
+          value: "Right smack",
+          words: [
+            { start: 29160, end: 30050, value: "Right " },
+            { start: 30050, end: 30630, value: " smack" },
+          ],
+        },
+        {
+          start: 40000,
+          value: "The sandstone",
+          words: [
+            { start: 40000, end: 40500, value: "The" },
+            { start: 40500, end: 41000, value: " sand" },
+            { start: 41000, value: "stone" },
+          ],
+        },
       ],
     });
   }
   assert.equal(requests.length, 0);
+});
+
+test("a sidecar's offset moves its word timestamps too, and a line under two timestamps has no words", async () => {
+  lrclib(null);
+  await fs.writeFile(
+    path.join(dir, "01 Low Tide.lrc"),
+    "[offset:500]\n[00:02.00]<00:02.00>Salt <00:02.60>on<00:03.00>\n[00:05.00][00:09.00]<00:05.00>Low <00:05.40>tide\n",
+  );
+  assert.deepEqual(await findTrackLyrics({ ...track, filePath }), {
+    synced: true,
+    lines: [
+      {
+        start: 1500,
+        value: "Salt on",
+        words: [
+          { start: 1500, end: 2100, value: "Salt " },
+          { start: 2100, end: 2500, value: "on" },
+        ],
+      },
+      { start: 4500, value: "Low tide" },
+      { start: 8500, value: "Low tide" },
+    ],
+  });
 });
 
 test("a track with no local lyrics is looked up on LRCLIB by what the player knows", async () => {

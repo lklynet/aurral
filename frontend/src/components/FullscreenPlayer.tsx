@@ -14,7 +14,7 @@ import { usePlayerFavorite } from "../hooks/useTrackFavorites.ts";
 import ArtworkImage from "./ArtworkImage";
 import { groupMenuItems, LibraryItemMenu } from "./LibraryItemMenu";
 import PlayerDevicesButton from "./PlayerDevicesButton";
-import PlayerLyrics, { useTrackLyrics } from "./PlayerLyrics";
+import PlayerLyrics, { KaraokeWords, useTrackLyrics } from "./PlayerLyrics";
 import PlayerOriginLink from "./PlayerOriginLink";
 import { PlayerMiniProgress, PlayerSeek } from "./PlayerProgress";
 import { UpNextQueue } from "./PlayerQueue";
@@ -312,7 +312,9 @@ function CurrentLyric({ track }: { track: PlayerTrack }) {
   return (
     <div className="fullscreen-player__lyric">
       <div key={active} className="fullscreen-player__lyric-group">
-        <p className="fullscreen-player__lyric-now">{line.value || "♪"}</p>
+        <p className="fullscreen-player__lyric-now">
+          {line.words ? <KaraokeWords words={line.words} /> : line.value || "♪"}
+        </p>
         {line.secondary.map((sub, index) => (
           <p key={index} className="fullscreen-player__lyric-sub">
             {sub}

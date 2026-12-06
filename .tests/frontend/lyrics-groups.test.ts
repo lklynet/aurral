@@ -45,3 +45,21 @@ test("leaves unsynced lyrics ungrouped", () => {
     { start: undefined, value: "Line 2", secondary: [] },
   ]);
 });
+
+test("a line's word timings stay with its group, even when a blank line came first", () => {
+  const words = [
+    { start: 1000, end: 1400, value: "Hello " },
+    { start: 1400, value: "there" },
+  ];
+  assert.deepEqual(
+    groupLyricLines(
+      [
+        { start: 1000, value: "" },
+        { start: 1000, value: "Hello there", words },
+        { start: 1000, value: "Hola" },
+      ],
+      true,
+    ),
+    [{ start: 1000, value: "Hello there", words, secondary: ["Hola"] }],
+  );
+});
