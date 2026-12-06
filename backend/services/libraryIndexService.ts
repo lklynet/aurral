@@ -25,6 +25,7 @@ import {
   removeLibraryMediaFiles,
   removeMissingLibraryMediaFiles,
   reconcileLibraryAlbums,
+  reconcileLibraryAlbumTrackCopies,
   storeLibraryAlbumTrackList,
   upsertLibraryArtist,
   type UntaggedLibraryAlbum,
@@ -579,6 +580,7 @@ export async function scanConfiguredLibrary({
       reconcileLibraryAlbums(followUpAlbumIds);
       if (albumIdsToList !== null && followUpAlbumIds.size > 0) {
         tracksListed = (await completeLibraryTrackLists(followUpAlbumIds)) || tracksListed;
+        reconcileLibraryAlbumTrackCopies(followUpAlbumIds);
       }
     }
     progress.step();

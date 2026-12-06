@@ -2725,6 +2725,34 @@ const markLibraryTidiedStmt = db.prepare<[number, number]>(
   "INSERT INTO library_scan_runs (source, status, started_at, completed_at) VALUES ('library-tidy', 'complete', ?, ?)",
 );
 
+// A bounded track-list refresh can make an existing file the copy of a song
+// the refresh just listed. Fold only albums whose membership brought them
+// into scope; the full reconcile remains the scan-wide cleanup.
+export function reconcileLibraryAlbumTrackCopies(albumIds: Iterable<number>) {
+  let changed = false;
+  for (const id of new Set(
+    [...albumIds].map(Number).filter((albumId) => Number.isSafeInteger(albumId) && albumId > 0),
+  )) {
+    try {
+      const tidied = db.transaction(() => {
+        const write = planTrackCopyFolds({ id });
+        write?.();
+        return Boolean(write);
+      })();
+      if (tidied) changed = true;
+    } catch (error) {
+      logger.warn("library", "Could not fold Library track copies", {
+        albumId: id,
+        reason: safeLogDiagnostic(error),
+      });
+    }
+  }
+  if (changed) {
+    invalidateLibraryManagementCache();
+    invalidateLibraryCache();
+  }
+}
+
 // Removed rows take their timestamps with them, so a tidy that changed
 // anything stamps a time after the Library's last one, or Subsonic clients
 // asking whether the index changed keep what was removed.
