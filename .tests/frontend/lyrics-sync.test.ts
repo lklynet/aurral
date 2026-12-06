@@ -4,6 +4,7 @@ import {
   buildSyncedLrc,
   draftFromLines,
   markNext,
+  projectWords,
   restartAt,
   skipLine,
   splitWords,
@@ -187,4 +188,67 @@ test("nothing to save gives an empty LRC, so the editor can't save it", () => {
     timedLines: 0,
     omitted: 1,
   });
+});
+
+test("the singer the server split off a duet line comes back as the prefix on save", () => {
+  const lines = draftFromLines([
+    { start: 1000, value: "Tell me something", agent: "v1" },
+    { start: 3000, value: "I'm off the deep end", agent: "v2" },
+  ]);
+  assert.deepEqual(
+    lines.map((line) => line.prefix),
+    ["v1:", "v2:"],
+  );
+  assert.equal(
+    buildSyncedLrc(lines).lrc,
+    "[00:01.00]v1:Tell me something\n[00:03.00]v2:I'm off the deep end\n",
+  );
+});
+
+test("marks on the romaji time the original line, which keeps its romaji under it", () => {
+  let state: SyncState = {
+    lines: draftFromLines([{ start: 1000, value: "悪魔です", secondary: ["akuma desu"] }], {
+      onRomaji: true,
+    }),
+    cursor: 0,
+  };
+  assert.deepEqual(
+    state.lines[0]!.words.map((word) => word.text),
+    ["akuma", "desu"],
+  );
+  state = markNext(state, 1000);
+  state = markNext(state, 2000);
+  assert.equal(
+    buildSyncedLrc(state.lines).lrc,
+    "[00:01.00]<00:01.00>悪<00:01.45>魔<00:01.90>で<00:02.26>す<00:02.60>\n[00:01.00]akuma desu\n",
+  );
+});
+
+test("an untouched line on the romaji is saved with its original text", () => {
+  const lines = draftFromLines([{ start: 1000, value: "悪魔", secondary: ["akuma"] }], {
+    onRomaji: true,
+  });
+  assert.equal(buildSyncedLrc(lines).lrc, "[00:01.00]悪魔\n[00:01.00]akuma\n");
+});
+
+test("projected words start at the share of the romaji sung by then", () => {
+  const own = [
+    { text: "a", gap: "", start: null },
+    { text: "b", gap: "", start: null },
+  ];
+  const words = projectWords(
+    own,
+    [
+      { start: 0, end: 1000, value: "xx " },
+      { start: 1000, end: 3000, value: "yy" },
+    ],
+    3000,
+  );
+  assert.deepEqual(
+    words.map((word) => [word.start, word.end]),
+    [
+      [0, 1000],
+      [1000, 3000],
+    ],
+  );
 });

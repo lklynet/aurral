@@ -51,10 +51,20 @@ export default function LyricsSyncEditor({
   }, [rate, setPlaybackRate]);
   useEffect(() => () => setPlaybackRate(1), [setPlaybackRate]);
   const queryClient = useQueryClient();
+  // Lines with romaji under them are marked on the romaji by default: it is what can be read along.
+  const hasRomaji = useMemo(
+    () => sourceLines.some((line) => line.secondary?.length && line.value.trim()),
+    [sourceLines],
+  );
+  const [onRomaji, setOnRomaji] = useState(hasRomaji);
   const [state, setState] = useState<SyncState>(() => ({
-    lines: draftFromLines(sourceLines),
+    lines: draftFromLines(sourceLines, { onRomaji: hasRomaji }),
     cursor: 0,
   }));
+  const markOn = (romaji: boolean) => {
+    setOnRomaji(romaji);
+    setState({ lines: draftFromLines(sourceLines, { onRomaji: romaji }), cursor: 0 });
+  };
   const [previewing, setPreviewing] = useState(false);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -159,6 +169,27 @@ export default function LyricsSyncEditor({
             </button>
           ))}
         </div>
+        {hasRomaji ? (
+          <div className="lyrics-sync__speed" role="group" aria-label="Mark on">
+            <span className="lyrics-sync__status">Mark on</span>
+            {(
+              [
+                [true, "Romaji"],
+                [false, "Original"],
+              ] as const
+            ).map(([romaji, label]) => (
+              <button
+                key={label}
+                type="button"
+                className={`btn btn-xs ${romaji === onRomaji ? "btn-primary" : "btn-ghost"}`}
+                aria-pressed={romaji === onRomaji}
+                onClick={() => romaji !== onRomaji && markOn(romaji)}
+              >
+                {label}
+              </button>
+            ))}
+          </div>
+        ) : null}
         <span className="lyrics-sync__status" aria-live="polite">
           {formatStamp(positionMs)} ·{" "}
           {nextWord
@@ -210,7 +241,14 @@ export default function LyricsSyncEditor({
                 >
                   Restart
                 </button>
-                <span className="lyrics-sync__text">{words}</span>
+                <span className="lyrics-sync__text">
+                  {words}
+                  {line.primary ? (
+                    <span className="lyrics-sync__original">
+                      {line.primary.map((word) => word.text + word.gap).join("")}
+                    </span>
+                  ) : null}
+                </span>
               </li>
             );
           })}

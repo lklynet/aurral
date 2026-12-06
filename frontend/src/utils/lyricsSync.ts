@@ -18,6 +18,9 @@ export interface SyncLine {
   words: SyncWord[];
   // Other lines under the same timestamp (romaji, translation). Saved as plain text.
   secondary: string[];
+  // Set when the marks are taken on the romaji instead: `words` are then the romaji words and
+  // these are the line's own words, which get their times from the romaji marks on save.
+  primary?: SyncWord[];
 }
 
 export interface SyncState {
@@ -81,7 +84,11 @@ export function splitWords(text: string): SyncWord[] {
 }
 
 // Lines that carry only a timestamp and no text are kept when they have a start or secondary lines.
-export function draftFromLines(lines: readonly SourceLine[]): SyncLine[] {
+// With `onRomaji`, a line that has a secondary line (its romaji) is marked on that text instead.
+export function draftFromLines(
+  lines: readonly SourceLine[],
+  { onRomaji = false }: { onRomaji?: boolean } = {},
+): SyncLine[] {
   return lines.flatMap((line) => {
     const prefix = DUET_PREFIX.exec(line.value)?.[0] ?? "";
     const secondary = (line.secondary ?? [])
@@ -97,6 +104,12 @@ export function draftFromLines(lines: readonly SourceLine[]): SyncLine[] {
         })
       : splitWords(line.value.slice(prefix.length));
     if (!words.length && line.start === undefined && !secondary.length) return [];
+    const guide = onRomaji && words.length && secondary[0] ? splitWords(secondary[0]) : [];
+    if (guide.length) {
+      return [
+        { prefix, start: line.start, marked: false, words: guide, secondary, primary: words },
+      ];
+    }
     return [{ prefix, start: line.start, marked: false, words, secondary }];
   });
 }
@@ -192,6 +205,46 @@ export function lineIndexOfCursor(state: SyncState) {
   return locate(state.lines, state.cursor)?.lineIndex ?? -1;
 }
 
+// The weight a piece of text has when a line is shared out by characters, as the player does it.
+const weightOf = (text: string) => Math.max(1, text.replace(/\s+/g, "").length);
+
+// Times the line's own words from marks taken on its romaji. Both texts are counted in characters:
+// a word starting a third into the line starts when a third of the romaji is sung, between the
+// marks around it. The player fills the romaji with the same count, so it lands on the marks.
+export function projectWords(
+  own: readonly SyncWord[],
+  marks: readonly LyricWord[],
+  lineEnd: number,
+): LyricWord[] {
+  const total = marks.reduce((sum, mark) => sum + weightOf(mark.value), 0);
+  const anchors: { at: number; time: number }[] = [];
+  let before = 0;
+  for (const mark of marks) {
+    anchors.push({ at: before / total, time: mark.start });
+    before += weightOf(mark.value);
+  }
+  anchors.push({ at: 1, time: Math.max(lineEnd, marks.at(-1)?.start ?? lineEnd) });
+  const timeAt = (share: number) => {
+    const index = anchors.findLastIndex((anchor) => anchor.at <= share);
+    const from = anchors[Math.max(0, index)]!;
+    const to = anchors[Math.min(anchors.length - 1, Math.max(0, index) + 1)]!;
+    if (to.at <= from.at) return from.time;
+    return Math.round(from.time + ((share - from.at) / (to.at - from.at)) * (to.time - from.time));
+  };
+  const ownTotal = own.reduce((sum, word) => sum + weightOf(word.text), 0);
+  let ownBefore = 0;
+  const starts = own.map((word) => {
+    const start = timeAt(ownBefore / ownTotal);
+    ownBefore += weightOf(word.text);
+    return start;
+  });
+  return own.map((word, index) => ({
+    start: starts[index]!,
+    end: starts[index + 1] ?? anchors.at(-1)!.time,
+    value: word.text + word.gap,
+  }));
+}
+
 const plainText = (words: readonly SyncWord[]) =>
   words
     .map((word) => `${word.text}${word.gap}`)
@@ -205,6 +258,7 @@ const plainText = (words: readonly SyncWord[]) =>
 export function timeDraft(lines: readonly SyncLine[]): { lines: TimedLine[]; omitted: number } {
   type Segment = { text: string; gap: string; start: number };
   type Draft = {
+    primary?: SyncWord[];
     prefix: string;
     secondary: string[];
     segments: Segment[] | null;
@@ -227,6 +281,7 @@ export function timeDraft(lines: readonly SyncLine[]): { lines: TimedLine[]; omi
         segments.push({ text: word.text, gap: word.gap, start: word.start });
       }
       drafts.push({
+        primary: line.primary,
         prefix: line.prefix,
         secondary: line.secondary,
         segments,
@@ -239,7 +294,7 @@ export function timeDraft(lines: readonly SyncLine[]): { lines: TimedLine[]; omi
         secondary: line.secondary,
         segments: null,
         start: line.start,
-        text: plainText(line.words),
+        text: plainText(line.primary ?? line.words),
       });
     }
   }
@@ -267,11 +322,12 @@ export function timeDraft(lines: readonly SyncLine[]): { lines: TimedLine[]; omi
     const lastStart = segments.at(-1)!.start;
     const nextStart = drafts[index + 1]?.start;
     const lineEnd = nextStart ?? lastStart + TAIL_MS;
-    const words = segments.map((segment, wordIndex) => ({
+    const marked = segments.map((segment, wordIndex) => ({
       start: segment.start,
       end: segments[wordIndex + 1]?.start ?? Math.max(lineEnd, lastStart),
       value: segment.text + segment.gap,
     }));
+    const words = draft.primary ? projectWords(draft.primary, marked, lineEnd) : marked;
     return {
       start: draft.start,
       prefix: draft.prefix,
