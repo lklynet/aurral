@@ -10,6 +10,7 @@ import {
   formatStamp,
   lineIndexOfCursor,
   markNext,
+  releaseMark,
   pendingWord,
   restartAt,
   skipLine,
@@ -33,7 +34,8 @@ interface LyricsSyncEditorProps {
   onClose: () => void;
 }
 
-// Word-by-word sync for the playing track. Space marks the word that is next, Backspace takes the
+// Word-by-word sync for the playing track. Hold Space while a word is sung and let go when it ends;
+// Backspace takes the
 // last mark back. The draft is saved as an enhanced .lrc next to the file.
 export default function LyricsSyncEditor({
   title,
@@ -99,8 +101,17 @@ export default function LyricsSyncEditor({
         setState((current) => undoMark(current));
       }
     };
+    const handleKeyUp = (event: KeyboardEvent) => {
+      if (event.key !== " ") return;
+      const position = getPositionRef.current() * 1000;
+      setState((current) => releaseMark(current, position));
+    };
     window.addEventListener("keydown", handleKeyDown);
-    return () => window.removeEventListener("keydown", handleKeyDown);
+    window.addEventListener("keyup", handleKeyUp);
+    return () => {
+      window.removeEventListener("keydown", handleKeyDown);
+      window.removeEventListener("keyup", handleKeyUp);
+    };
   }, []);
 
   const timed = useMemo(() => timeDraft(state.lines), [state.lines]);
@@ -110,6 +121,8 @@ export default function LyricsSyncEditor({
   const activeTimed = timed.lines.findLastIndex((line) => line.start <= positionMs);
 
   const mark = () => setState((current) => markNext(current, getPositionRef.current() * 1000));
+  const release = () =>
+    setState((current) => releaseMark(current, getPositionRef.current() * 1000));
   const undo = () => setState((current) => undoMark(current));
   const skip = () => setState((current) => skipLine(current));
   const restart = (lineIndex: number) => {
@@ -259,10 +272,13 @@ export default function LyricsSyncEditor({
         <button
           type="button"
           className="btn btn-primary lyrics-sync__mark"
-          onClick={mark}
+          onPointerDown={mark}
+          onPointerUp={release}
+          onPointerLeave={release}
+          onKeyDown={(event) => event.key === " " && event.preventDefault()}
           disabled={!nextWord}
         >
-          Mark (Space)
+          Hold while sung (Space)
         </button>
         <button
           type="button"

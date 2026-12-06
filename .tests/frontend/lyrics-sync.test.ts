@@ -4,6 +4,7 @@ import {
   buildSyncedLrc,
   draftFromLines,
   markNext,
+  releaseMark,
   projectWords,
   restartAt,
   skipLine,
@@ -251,4 +252,42 @@ test("projected words start at the share of the romaji sung by then", () => {
       [1000, 3000],
     ],
   );
+});
+
+test("holding Space times each word's end, and a pause before the next word is kept", () => {
+  let state: SyncState = { lines: draftFromLines([{ value: "Salt air" }]), cursor: 0 };
+  state = markNext(state, 1000);
+  state = releaseMark(state, 1400);
+  state = markNext(state, 2000);
+  state = releaseMark(state, 2500);
+  assert.equal(
+    buildSyncedLrc(state.lines).lrc,
+    "[00:01.00]<00:01.00>Salt <00:01.40><00:02.00>air<00:02.50>\n",
+  );
+});
+
+test("a release after a word already ended, or before it starts, changes nothing", () => {
+  let state: SyncState = { lines: draftFromLines([{ value: "Salt air" }]), cursor: 0 };
+  assert.equal(releaseMark(state, 500), state);
+  state = markNext(state, 1000);
+  state = releaseMark(state, 1400);
+  assert.equal(releaseMark(state, 1800), state);
+  state = undoMark(state);
+  assert.deepEqual(state.lines[0]!.words[0], { text: "Salt", gap: " ", start: null, end: null });
+});
+
+test("a pause held on the romaji is a pause in the original line too", () => {
+  let state: SyncState = {
+    lines: draftFromLines([{ start: 1000, value: "悪魔です", secondary: ["akuma desu"] }], {
+      onRomaji: true,
+    }),
+    cursor: 0,
+  };
+  state = markNext(state, 1000);
+  state = releaseMark(state, 1500);
+  state = markNext(state, 2000);
+  state = releaseMark(state, 2400);
+  const lrc = buildSyncedLrc(state.lines).lrc;
+  assert.match(lrc, /<00:01\.50><00:02\.00>で/);
+  assert.match(lrc, /<00:02\.40>\n\[00:01\.00\]akuma desu\n$/);
 });

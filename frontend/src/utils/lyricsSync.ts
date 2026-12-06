@@ -6,6 +6,8 @@ export interface SyncWord {
   // Separator written after the word: " " between spaced words, "" between CJK characters.
   gap: string;
   start: number | null;
+  // When the key was let go: the word ends there. Without it the word runs to the next one.
+  end?: number | null;
 }
 
 export interface SyncLine {
@@ -142,10 +144,29 @@ export function markNext(state: SyncState, ms: number): SyncState {
     state,
     (lines) => {
       const line = lines[position.lineIndex]!;
-      line.words[position.wordIndex]!.start = Math.round(ms);
+      const word = line.words[position.wordIndex]!;
+      word.start = Math.round(ms);
+      word.end = null;
       line.marked = true;
     },
     state.cursor + 1,
+  );
+}
+
+// Letting go of Space: the word marked last ends at `ms`, so a pause before the next word stays
+// a pause. A release before the word started, or a second one, changes nothing.
+export function releaseMark(state: SyncState, ms: number): SyncState {
+  if (state.cursor <= 0) return state;
+  const position = locate(state.lines, state.cursor - 1);
+  if (!position) return state;
+  const word = state.lines[position.lineIndex]!.words[position.wordIndex]!;
+  if (word.start == null || word.end != null || ms <= word.start) return state;
+  return withLines(
+    state,
+    (lines) => {
+      lines[position.lineIndex]!.words[position.wordIndex]!.end = Math.round(ms);
+    },
+    state.cursor,
   );
 }
 
@@ -159,7 +180,9 @@ export function undoMark(state: SyncState): SyncState {
     state,
     (lines) => {
       const line = lines[position.lineIndex]!;
-      line.words[position.wordIndex]!.start = null;
+      const word = line.words[position.wordIndex]!;
+      word.start = null;
+      word.end = null;
       if (position.wordIndex === 0) line.marked = false;
     },
     cursor,
@@ -174,7 +197,10 @@ export function skipLine(state: SyncState): SyncState {
     state,
     (lines) => {
       const line = lines[position.lineIndex]!;
-      for (const word of line.words.slice(position.wordIndex)) word.start = null;
+      for (const word of line.words.slice(position.wordIndex)) {
+        word.start = null;
+        word.end = null;
+      }
     },
     firstFlatOfLine(state.lines, position.lineIndex + 1),
   );
@@ -189,7 +215,10 @@ export function restartAt(state: SyncState, lineIndex: number): SyncState {
     (lines) => {
       for (const line of lines.slice(lineIndex)) {
         line.marked = false;
-        for (const word of line.words) word.start = null;
+        for (const word of line.words) {
+          word.start = null;
+          word.end = null;
+        }
       }
     },
     from,
@@ -216,31 +245,54 @@ export function projectWords(
   marks: readonly LyricWord[],
   lineEnd: number,
 ): LyricWord[] {
+  const ownTotal = own.reduce((sum, word) => sum + weightOf(word.text), 0);
+  const shares: number[] = [];
+  let ownBefore = 0;
+  for (const word of own) {
+    shares.push(ownBefore / ownTotal);
+    ownBefore += weightOf(word.text);
+  }
+  shares.push(1);
+  // A pause lands between two words of the original, at the boundary nearest to it.
+  const nearestBoundary = (share: number) =>
+    shares.reduce((best, at) => (Math.abs(at - share) < Math.abs(best - share) ? at : best));
+
   const total = marks.reduce((sum, mark) => sum + weightOf(mark.value), 0);
+  // Points (share of the romaji, time). A pause after a mark adds its end at the same share as the
+  // next start, so the original text waits there too.
   const anchors: { at: number; time: number }[] = [];
   let before = 0;
-  for (const mark of marks) {
-    anchors.push({ at: before / total, time: mark.start });
+  marks.forEach((mark, index) => {
+    const previous = marks[index - 1];
+    const afterPause = previous?.end !== undefined && previous.end < mark.start;
+    anchors.push({
+      at: afterPause ? nearestBoundary(before / total) : before / total,
+      time: mark.start,
+    });
     before += weightOf(mark.value);
+    const next = marks[index + 1];
+    if (next && mark.end !== undefined && mark.end < next.start) {
+      anchors.push({ at: nearestBoundary(before / total), time: mark.end });
+    }
+  });
+  for (let index = 1; index < anchors.length; index += 1) {
+    anchors[index]!.at = Math.max(anchors[index]!.at, anchors[index - 1]!.at);
   }
-  anchors.push({ at: 1, time: Math.max(lineEnd, marks.at(-1)?.start ?? lineEnd) });
-  const timeAt = (share: number) => {
-    const index = anchors.findLastIndex((anchor) => anchor.at <= share);
+  const last = marks.at(-1);
+  anchors.push({ at: 1, time: Math.max(last?.end ?? lineEnd, last?.start ?? lineEnd) });
+  // `early` takes the end of a pause, otherwise the start after it.
+  const timeAt = (share: number, early: boolean) => {
+    const same = anchors.filter((anchor) => Math.abs(anchor.at - share) < 1e-9);
+    if (same.length) return (early ? same[0] : same.at(-1))!.time;
+    const index = anchors.findLastIndex((anchor) => anchor.at < share);
     const from = anchors[Math.max(0, index)]!;
-    const to = anchors[Math.min(anchors.length - 1, Math.max(0, index) + 1)]!;
+    const to = anchors[Math.min(anchors.length - 1, index + 1)]!;
     if (to.at <= from.at) return from.time;
     return Math.round(from.time + ((share - from.at) / (to.at - from.at)) * (to.time - from.time));
   };
-  const ownTotal = own.reduce((sum, word) => sum + weightOf(word.text), 0);
-  let ownBefore = 0;
-  const starts = own.map((word) => {
-    const start = timeAt(ownBefore / ownTotal);
-    ownBefore += weightOf(word.text);
-    return start;
-  });
   return own.map((word, index) => ({
-    start: starts[index]!,
-    end: starts[index + 1] ?? anchors.at(-1)!.time,
+    start: timeAt(shares[index]!, false),
+    end: timeAt(shares[index + 1]!, true),
     value: word.text + word.gap,
   }));
 }
@@ -256,7 +308,7 @@ const plainText = (words: readonly SyncWord[]) =>
 // with no start and no mark is left out. Timed starts never go back in time. A word ends where the
 // next word starts, and the last word ends where the next line starts or 0.6 s later.
 export function timeDraft(lines: readonly SyncLine[]): { lines: TimedLine[]; omitted: number } {
-  type Segment = { text: string; gap: string; start: number };
+  type Segment = { text: string; gap: string; start: number; end: number | null };
   type Draft = {
     primary?: SyncWord[];
     prefix: string;
@@ -273,12 +325,14 @@ export function timeDraft(lines: readonly SyncLine[]): { lines: TimedLine[]; omi
         const previous = segments.at(-1);
         if (word.start == null) {
           if (previous) {
+            // An untimed word sung inside the one before: that word now runs to the next mark.
             previous.text += previous.gap + word.text;
             previous.gap = word.gap;
+            previous.end = null;
           }
           continue;
         }
-        segments.push({ text: word.text, gap: word.gap, start: word.start });
+        segments.push({ text: word.text, gap: word.gap, start: word.start, end: word.end ?? null });
       }
       drafts.push({
         primary: line.primary,
@@ -322,11 +376,15 @@ export function timeDraft(lines: readonly SyncLine[]): { lines: TimedLine[]; omi
     const lastStart = segments.at(-1)!.start;
     const nextStart = drafts[index + 1]?.start;
     const lineEnd = nextStart ?? lastStart + TAIL_MS;
-    const marked = segments.map((segment, wordIndex) => ({
-      start: segment.start,
-      end: segments[wordIndex + 1]?.start ?? Math.max(lineEnd, lastStart),
-      value: segment.text + segment.gap,
-    }));
+    const marked = segments.map((segment, wordIndex) => {
+      const next = segments[wordIndex + 1]?.start ?? Math.max(lineEnd, lastStart);
+      const held = segment.end != null && segment.end > segment.start ? segment.end : null;
+      return {
+        start: segment.start,
+        end: held === null ? next : Math.min(held, next),
+        value: segment.text + segment.gap,
+      };
+    });
     const words = draft.primary ? projectWords(draft.primary, marked, lineEnd) : marked;
     return {
       start: draft.start,
@@ -351,7 +409,12 @@ export function formatSyncedLrc(lines: readonly TimedLine[]) {
       const stamp = `[${formatStamp(line.start)}]`;
       const body = line.words.length
         ? `${line.prefix}${line.words
-            .map((word) => `<${formatStamp(word.start)}>${word.value}`)
+            .map((word, index) => {
+              const next = line.words[index + 1];
+              // A word that ends before the next starts closes with its own tag: a pause.
+              const pause = next && word.end !== undefined && word.end < next.start;
+              return `<${formatStamp(word.start)}>${word.value}${pause ? `<${formatStamp(word.end!)}>` : ""}`;
+            })
             .join("")}<${formatStamp(line.words.at(-1)!.end ?? line.words.at(-1)!.start)}>`
         : `${line.prefix}${line.text}`;
       return [`${stamp}${body}`, ...line.secondary.map((text) => `${stamp}${text}`)];
