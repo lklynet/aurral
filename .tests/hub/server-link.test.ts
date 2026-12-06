@@ -533,8 +533,16 @@ test("sharing sends now playing and top plays, Off clears aurral.org, and relink
   });
   assert.ok(stats);
   assert.deepEqual(
-    { ...stats, hours: stats.hours.reduce((total, count) => total + count) },
-    { plays: 3, minutes: 0, artists: 1, hours: 3 },
+    {
+      plays: stats.plays,
+      minutes: stats.minutes,
+      artists: stats.artists,
+      hours: stats.hours.reduce((total, count) => total + count),
+      uniqueTracks: stats.uniqueTracks,
+      streakDays: stats.streakDays,
+      heatmap: stats.heatmap?.reduce((total, count) => total + count),
+    },
+    { plays: 3, minutes: 0, artists: 1, hours: 3, uniqueTracks: 2, streakDays: 1, heatmap: 3 },
   );
 
   hubReachable = false;
