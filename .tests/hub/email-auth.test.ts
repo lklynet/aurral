@@ -303,3 +303,149 @@ test("email magic-link sign-in handles email send failures and rate limits", asy
   assert.equal(throttled.headers.get("location"), "/account?error=email_busy");
   assert.equal(sentEmails.length, 0);
 });
+
+test("in-app email OTP sign-in, handle claim, auth config, and self-hosted CORS", async () => {
+  await reset();
+  const selfHostedOrigin = "http://nas.local:2875";
+
+  const configRes = await api("/v1/connect/auth/config", {
+    headers: { origin: selfHostedOrigin },
+  });
+  assert.equal(configRes.status, 200);
+  assert.equal(configRes.headers.get("access-control-allow-origin"), selfHostedOrigin);
+  const configBody = (await configRes.json()) as {
+    providers: Array<{ id: string; label: string }>;
+    emailEnabled: boolean;
+  };
+  assert.equal(configBody.emailEnabled, true);
+  assert.deepEqual(
+    configBody.providers.map((p) => p.id),
+    ["github"],
+  );
+
+  const badOriginRes = await api("/v1/connect/auth/config", {
+    headers: { origin: "javascript:alert(1)" },
+  });
+  assert.equal(badOriginRes.headers.get("access-control-allow-origin"), null);
+
+  const badEmail = await api("/v1/connect/auth/email/start", {
+    method: "POST",
+    headers: { origin: selfHostedOrigin, "content-type": "application/json" },
+    body: JSON.stringify({ email: "fake@users.aurral.org" }),
+  });
+  assert.equal(badEmail.status, 400);
+  assert.equal(sentEmails.length, 0);
+
+  const startRes = await api("/v1/connect/auth/email/start", {
+    method: "POST",
+    headers: { origin: selfHostedOrigin, "content-type": "application/json" },
+    body: JSON.stringify({ email: "  InApp@Example.COM " }),
+  });
+  assert.equal(startRes.status, 200);
+  assert.equal(sentEmails.length, 1);
+  assert.equal(sentEmails[0]?.to, "inapp@example.com");
+  const codeMatch = /\b(\d{3})\s?(\d{3})\b/.exec(sentEmails[0]?.text ?? "");
+  assert.ok(codeMatch, `expected 6-digit OTP code in email text: ${sentEmails[0]?.text ?? ""}`);
+  const otpCode = `${codeMatch[1] ?? ""}${codeMatch[2] ?? ""}`;
+
+  const wrongCode = otpCode === "000000" ? "111111" : "000000";
+  for (let i = 0; i < 4; i++) {
+    const attempt = await api("/v1/connect/auth/email/verify", {
+      method: "POST",
+      headers: { origin: selfHostedOrigin, "content-type": "application/json" },
+      body: JSON.stringify({ email: "inapp@example.com", code: wrongCode }),
+    });
+    assert.equal(attempt.status, 400);
+    assert.equal(((await attempt.json()) as { error: string }).error, "invalid_code");
+  }
+  const fifthWrong = await api("/v1/connect/auth/email/verify", {
+    method: "POST",
+    headers: { origin: selfHostedOrigin, "content-type": "application/json" },
+    body: JSON.stringify({ email: "inapp@example.com", code: wrongCode }),
+  });
+  assert.equal(fifthWrong.status, 400);
+  assert.equal(((await fifthWrong.json()) as { error: string }).error, "code_expired");
+
+  const lockedOut = await api("/v1/connect/auth/email/verify", {
+    method: "POST",
+    headers: { origin: selfHostedOrigin, "content-type": "application/json" },
+    body: JSON.stringify({ email: "inapp@example.com", code: otpCode }),
+  });
+  assert.equal(lockedOut.status, 400);
+
+  sentEmails = [];
+  const restartRes = await api("/v1/connect/auth/email/start", {
+    method: "POST",
+    headers: { origin: selfHostedOrigin, "content-type": "application/json" },
+    body: JSON.stringify({ email: "inapp@example.com" }),
+  });
+  assert.equal(restartRes.status, 200);
+  const freshMatch = /\b(\d{3})\s?(\d{3})\b/.exec(sentEmails[0]?.text ?? "");
+  const freshCode = `${freshMatch?.[1] ?? ""}${freshMatch?.[2] ?? ""}`;
+  assert.equal(freshCode.length, 6);
+
+  const verified = await api("/v1/connect/auth/email/verify", {
+    method: "POST",
+    headers: { origin: selfHostedOrigin, "content-type": "application/json" },
+    body: JSON.stringify({ email: "inapp@example.com", code: freshCode }),
+  });
+  assert.equal(verified.status, 200);
+  const verifiedBody = (await verified.json()) as {
+    token: string;
+    account: { id: string; handle: string | null };
+  };
+  assert.ok(verifiedBody.token.length >= 32);
+  assert.equal(verifiedBody.account.handle, null);
+
+  const replay = await api("/v1/connect/auth/email/verify", {
+    method: "POST",
+    headers: { origin: selfHostedOrigin, "content-type": "application/json" },
+    body: JSON.stringify({ email: "inapp@example.com", code: freshCode }),
+  });
+  assert.equal(replay.status, 400);
+
+  const checkAvail = await api("/v1/connect/handle/check?handle=music_lover", {
+    headers: { authorization: `Bearer ${verifiedBody.token}` },
+  });
+  assert.equal(checkAvail.status, 200);
+  assert.deepEqual(await checkAvail.json(), { handle: "music_lover", status: "available" });
+
+  const checkReserved = await api("/v1/connect/handle/check?handle=admin", {
+    headers: { authorization: `Bearer ${verifiedBody.token}` },
+  });
+  assert.equal(checkReserved.status, 200);
+  assert.deepEqual(await checkReserved.json(), { handle: "admin", status: "reserved" });
+
+  const claimRes = await api("/v1/connect/handle", {
+    method: "POST",
+    headers: {
+      authorization: `Bearer ${verifiedBody.token}`,
+      "content-type": "application/json",
+    },
+    body: JSON.stringify({ handle: "@Music_Lover" }),
+  });
+  assert.equal(claimRes.status, 200);
+  assert.deepEqual(await claimRes.json(), { ok: true, handle: "music_lover" });
+
+  const claimAgain = await api("/v1/connect/handle", {
+    method: "POST",
+    headers: {
+      authorization: `Bearer ${verifiedBody.token}`,
+      "content-type": "application/json",
+    },
+    body: JSON.stringify({ handle: "another_handle" }),
+  });
+  assert.equal(claimAgain.status, 200);
+  assert.deepEqual(await claimAgain.json(), { ok: true, handle: "music_lover" });
+
+  await api("/v1/connect/auth/email/start", {
+    method: "POST",
+    headers: { origin: selfHostedOrigin, "content-type": "application/json" },
+    body: JSON.stringify({ email: "inapp@example.com" }),
+  });
+  await deleteAccount(db, verifiedBody.account.id);
+  const leftoverOtp = await db
+    .prepare("SELECT id FROM verifications WHERE identifier LIKE 'email-otp:%'")
+    .all<{ id: string }>();
+  assert.equal(leftoverOtp.results.length, 0);
+});

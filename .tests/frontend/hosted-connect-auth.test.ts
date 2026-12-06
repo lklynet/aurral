@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
 import { afterEach, beforeEach, test } from "vite-plus/test";
 import {
   approveConnectLink,
@@ -11,6 +12,7 @@ import {
   readConnectSession,
   removeConnectServer,
   setHostedLoginNotice,
+  sha256Base64Url,
   signInWithDesktop,
   writeConnectSession,
 } from "../../frontend/src/hosted/connectAuth.ts";
@@ -430,4 +432,28 @@ test("removeConnectServer sends DELETE with client token and clears session on 4
     reason: "unauthorized",
   });
   assert.equal(readConnectSession(), null);
+});
+
+test("sha256Base64Url matches RFC 7636 S256 when crypto.subtle is unavailable on plain HTTP LAN origins", async () => {
+  const sample = "dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk";
+  const expected = createHash("sha256").update(sample).digest("base64url");
+  assert.equal(await sha256Base64Url(sample), expected);
+
+  const originalCrypto = globalThis.crypto;
+  Object.defineProperty(globalThis, "crypto", {
+    value: { getRandomValues: originalCrypto.getRandomValues.bind(originalCrypto) },
+    configurable: true,
+  });
+  try {
+    assert.equal(await sha256Base64Url(sample), expected);
+    assert.equal(
+      await sha256Base64Url("a".repeat(130)),
+      createHash("sha256").update("a".repeat(130)).digest("base64url"),
+    );
+  } finally {
+    Object.defineProperty(globalThis, "crypto", {
+      value: originalCrypto,
+      configurable: true,
+    });
+  }
 });

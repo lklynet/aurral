@@ -22,6 +22,8 @@ export const HUB_ORIGIN = (import.meta.env.VITE_HUB_ORIGIN || "https://aurral.or
 );
 
 const SESSION_KEY = "aurral.connect.session";
+const LAST_METHOD_KEY = "aurral.connect.last-method";
+const ONBOARDING_OPTOUT_KEY = "aurral.connect.onboarding-opt-out";
 const PKCE_KEY = "aurral.connect.pkce";
 const LOGIN_NOTICE_KEY = "aurral.connect.login-notice";
 
@@ -29,7 +31,63 @@ export interface ConnectSession {
   token: string;
   expiresAt: number;
   handle: string | null;
+  accountId?: string | null;
+  origin?: string;
+  method?: string | null;
 }
+
+export interface HubAuthConfig {
+  emailEnabled: boolean;
+  providers: { id: string; label: string }[];
+}
+
+export interface HubAccountProfile {
+  account: {
+    id: string;
+    handle: string | null;
+    provider: string | null;
+    email: string | null;
+    signedInLabel: string;
+  };
+  entitlement: {
+    status: "none" | "trial" | "active" | "past_due" | "canceled";
+    active: boolean;
+    maxServers: number;
+    currentPeriodEnd: number | null;
+    trialAvailable: boolean;
+    polarCustomerId: string | null;
+    polarSubscriptionId: string | null;
+    cancelAtPeriodEnd: boolean;
+    billingInterval: "month" | "year" | null;
+  };
+  billing: {
+    hasMonthlyPlan: boolean;
+    hasYearlyPlan: boolean;
+    portalConfigured: boolean;
+    hasCustomerPortal: boolean;
+    hasManagedSubscription: boolean;
+  };
+  ownedServers: {
+    instanceId: string;
+    name: string;
+    slug: string;
+    connectUrl: string;
+    online: boolean;
+    lastSeenAt: number | null;
+  }[];
+  links: {
+    id: string;
+    instanceId: string;
+    userName: string;
+    linkedAt: number;
+    publicCount: number;
+  }[];
+}
+
+export type HandleAvailability = "available" | "invalid" | "reserved" | "not_allowed" | "taken";
+
+export const normalizeHubOrigin = (origin?: string | null) =>
+  (origin?.trim() || HUB_ORIGIN).replace(/\/+$/, "");
 
 export interface ConnectDiscoveredServer {
   instanceId: string;
@@ -84,14 +142,113 @@ function randomBase64Url(byteLength: number): string {
   return toBase64Url(bytes);
 }
 
-async function sha256Base64Url(value: string): Promise<string> {
-  const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(value));
-  return toBase64Url(new Uint8Array(digest));
+const SHA256_K = [
+  0x428a2f98, 0x71374491, 0xb5c0fbcf, 0xe9b5dba5, 0x3956c25b, 0x59f111f1, 0x923f82a4, 0xab1c5ed5,
+  0xd807aa98, 0x12835b01, 0x243185be, 0x550c7dc3, 0x72be5d74, 0x80deb1fe, 0x9bdc06a7, 0xc19bf174,
+  0xe49b69c1, 0xefbe4786, 0x0fc19dc6, 0x240ca1cc, 0x2de92c6f, 0x4a7484aa, 0x5cb0a9dc, 0x76f988da,
+  0x983e5152, 0xa831c66d, 0xb00327c8, 0xbf597fc7, 0xc6e00bf3, 0xd5a79147, 0x06ca6351, 0x14292967,
+  0x27b70a85, 0x2e1b2138, 0x4d2c6dfc, 0x53380d13, 0x650a7354, 0x766a0abb, 0x81c2c92e, 0x92722c85,
+  0xa2bfe8a1, 0xa81a664b, 0xc24b8b70, 0xc76c51a3, 0xd192e819, 0xd6990624, 0xf40e3585, 0x106aa070,
+  0x19a4c116, 0x1e376c08, 0x2748774c, 0x34b0bcb5, 0x391c0cb3, 0x4ed8aa4a, 0x5b9cca4f, 0x682e6ff3,
+  0x748f82ee, 0x78a5636f, 0x84c87814, 0x8cc70208, 0x90befffa, 0xa4506ceb, 0xbef9a3f7, 0xc67178f2,
+];
+
+function sha256BytesFallback(data: Uint8Array): Uint8Array {
+  const bitLen = data.length * 8;
+  const paddedLen = Math.ceil((data.length + 9) / 64) * 64;
+  const padded = new Uint8Array(paddedLen);
+  padded.set(data);
+  padded[data.length] = 0x80;
+  const view = new DataView(padded.buffer);
+  view.setUint32(paddedLen - 8, Math.floor(bitLen / 0x100000000), false);
+  view.setUint32(paddedLen - 4, bitLen >>> 0, false);
+
+  let h0 = 0x6a09e667;
+  let h1 = 0xbb67ae85;
+  let h2 = 0x3c6ef372;
+  let h3 = 0xa54ff53a;
+  let h4 = 0x510e527f;
+  let h5 = 0x9b05688c;
+  let h6 = 0x1f83d9ab;
+  let h7 = 0x5be0cd19;
+  const w = new Uint32Array(64);
+
+  for (let offset = 0; offset < paddedLen; offset += 64) {
+    for (let i = 0; i < 16; i += 1) w[i] = view.getUint32(offset + i * 4, false);
+    for (let i = 16; i < 64; i += 1) {
+      const s0 =
+        (((w[i - 15]! >>> 7) | (w[i - 15]! << 25)) ^
+          ((w[i - 15]! >>> 18) | (w[i - 15]! << 14)) ^
+          (w[i - 15]! >>> 3)) >>>
+        0;
+      const s1 =
+        (((w[i - 2]! >>> 17) | (w[i - 2]! << 15)) ^
+          ((w[i - 2]! >>> 19) | (w[i - 2]! << 13)) ^
+          (w[i - 2]! >>> 10)) >>>
+        0;
+      w[i] = (w[i - 16]! + s0 + w[i - 7]! + s1) >>> 0;
+    }
+    let a = h0;
+    let b = h1;
+    let c = h2;
+    let d = h3;
+    let e = h4;
+    let f = h5;
+    let g = h6;
+    let h = h7;
+    for (let i = 0; i < 64; i += 1) {
+      const S1 =
+        (((e >>> 6) | (e << 26)) ^ ((e >>> 11) | (e << 21)) ^ ((e >>> 25) | (e << 7))) >>> 0;
+      const ch = ((e & f) ^ (~e & g)) >>> 0;
+      const t1 = (h + S1 + ch + SHA256_K[i]! + w[i]!) >>> 0;
+      const S0 =
+        (((a >>> 2) | (a << 30)) ^ ((a >>> 13) | (a << 19)) ^ ((a >>> 22) | (a << 10))) >>> 0;
+      const maj = ((a & b) ^ (a & c) ^ (b & c)) >>> 0;
+      const t2 = (S0 + maj) >>> 0;
+      h = g;
+      g = f;
+      f = e;
+      e = (d + t1) >>> 0;
+      d = c;
+      c = b;
+      b = a;
+      a = (t1 + t2) >>> 0;
+    }
+    h0 = (h0 + a) >>> 0;
+    h1 = (h1 + b) >>> 0;
+    h2 = (h2 + c) >>> 0;
+    h3 = (h3 + d) >>> 0;
+    h4 = (h4 + e) >>> 0;
+    h5 = (h5 + f) >>> 0;
+    h6 = (h6 + g) >>> 0;
+    h7 = (h7 + h) >>> 0;
+  }
+
+  const out = new Uint8Array(32);
+  const outView = new DataView(out.buffer);
+  outView.setUint32(0, h0, false);
+  outView.setUint32(4, h1, false);
+  outView.setUint32(8, h2, false);
+  outView.setUint32(12, h3, false);
+  outView.setUint32(16, h4, false);
+  outView.setUint32(20, h5, false);
+  outView.setUint32(24, h6, false);
+  outView.setUint32(28, h7, false);
+  return out;
+}
+
+export async function sha256Base64Url(value: string): Promise<string> {
+  const bytes = new TextEncoder().encode(value);
+  if (globalThis.crypto?.subtle) {
+    const digest = await globalThis.crypto.subtle.digest("SHA-256", bytes);
+    return toBase64Url(new Uint8Array(digest));
+  }
+  return toBase64Url(sha256BytesFallback(bytes));
 }
 
 export const connectRedirectUri = () => `${window.location.origin}/connect/callback`;
 
-export function readConnectSession(): ConnectSession | null {
+export function readConnectSession(expectedOrigin?: string | null): ConnectSession | null {
   try {
     const parsed: unknown = JSON.parse(localStorage.getItem(SESSION_KEY) || "null");
     if (
@@ -100,10 +257,16 @@ export function readConnectSession(): ConnectSession | null {
       typeof parsed.expiresAt === "number" &&
       parsed.expiresAt > Date.now()
     ) {
+      const origin =
+        typeof parsed.origin === "string" ? normalizeHubOrigin(parsed.origin) : HUB_ORIGIN;
+      if (expectedOrigin && origin !== normalizeHubOrigin(expectedOrigin)) return null;
       return {
         token: parsed.token,
         expiresAt: parsed.expiresAt,
         handle: typeof parsed.handle === "string" ? parsed.handle : null,
+        accountId: typeof parsed.accountId === "string" ? parsed.accountId : null,
+        origin,
+        method: typeof parsed.method === "string" ? parsed.method : null,
       };
     }
   } catch {}
@@ -115,7 +278,53 @@ export function writeConnectSession(session: ConnectSession | null) {
     localStorage.removeItem(SESSION_KEY);
     return;
   }
-  localStorage.setItem(SESSION_KEY, JSON.stringify(session));
+  localStorage.setItem(
+    SESSION_KEY,
+    JSON.stringify({
+      ...session,
+      origin: normalizeHubOrigin(session.origin),
+    }),
+  );
+}
+
+export function readLastAuthMethod(): string | null {
+  try {
+    const value = localStorage.getItem(LAST_METHOD_KEY);
+    return value && value.trim() ? value.trim() : null;
+  } catch {
+    return null;
+  }
+}
+
+export function writeLastAuthMethod(method: string | null) {
+  try {
+    if (!method) {
+      localStorage.removeItem(LAST_METHOD_KEY);
+    } else {
+      localStorage.setItem(LAST_METHOD_KEY, method);
+    }
+  } catch {}
+}
+
+export function hasConnectOnboardingOptOut(accountId: string): boolean {
+  try {
+    const parsed: unknown = JSON.parse(localStorage.getItem(ONBOARDING_OPTOUT_KEY) || "[]");
+    return Array.isArray(parsed) && parsed.includes(accountId);
+  } catch {
+    return false;
+  }
+}
+
+export function setConnectOnboardingOptOut(accountId: string) {
+  try {
+    const parsed: unknown = JSON.parse(localStorage.getItem(ONBOARDING_OPTOUT_KEY) || "[]");
+    const list = Array.isArray(parsed)
+      ? parsed.filter((entry): entry is string => typeof entry === "string")
+      : [];
+    if (!list.includes(accountId)) {
+      localStorage.setItem(ONBOARDING_OPTOUT_KEY, JSON.stringify([...list, accountId]));
+    }
+  } catch {}
 }
 
 export function setHostedLoginNotice(address: string, message: string) {
@@ -156,8 +365,9 @@ export function normalizeConnectReturnTo(path: string | null | undefined): strin
 async function authorizeUrl(
   clientId: "hosted" | "desktop",
   redirectUri: string,
-  options?: Partial<ConnectReauthTarget>,
+  options?: Partial<ConnectReauthTarget> & { hubOrigin?: string | null; provider?: string | null },
 ) {
+  const origin = normalizeHubOrigin(options?.hubOrigin);
   const codeVerifier = randomBase64Url(32);
   const state = randomBase64Url(16);
   const returnTo = normalizeConnectReturnTo(options?.returnTo);
@@ -180,6 +390,7 @@ async function authorizeUrl(
   sessionStorage.setItem(
     PKCE_KEY,
     JSON.stringify({
+      origin,
       codeVerifier,
       state,
       redirectUri,
@@ -190,11 +401,12 @@ async function authorizeUrl(
       expectedUsername,
     }),
   );
-  const url = new URL(`${HUB_ORIGIN}/connect/authorize`);
+  const url = new URL(`${origin}/connect/authorize`);
   url.searchParams.set("client_id", clientId);
   url.searchParams.set("redirect_uri", redirectUri);
   url.searchParams.set("code_challenge", await sha256Base64Url(codeVerifier));
   url.searchParams.set("state", state);
+  if (options?.provider) url.searchParams.set("provider", options.provider);
   return url.toString();
 }
 
@@ -204,9 +416,13 @@ export async function startConnectSignIn(options?: Partial<ConnectReauthTarget>)
 
 export async function signInWithDesktop(
   bridge: AurralDesktop,
+  options?: { hubOrigin?: string | null; provider?: string | null },
 ): Promise<{ ok: true; session: ConnectSession } | { ok: false; cancelled: boolean }> {
   const redirectUri = await bridge.invoke("signIn:begin");
-  const outcome = await bridge.invoke("signIn:finish", await authorizeUrl("desktop", redirectUri));
+  const outcome = await bridge.invoke(
+    "signIn:finish",
+    await authorizeUrl("desktop", redirectUri, options),
+  );
   if ("error" in outcome) return { ok: false, cancelled: outcome.error === "cancelled" };
   const result = await completeConnectCallback(outcome.code, outcome.state);
   return result.ok ? { ok: true, session: result.session } : { ok: false, cancelled: false };
@@ -240,7 +456,8 @@ export async function completeConnectCallback(
     return { ok: false };
   }
 
-  const response = await fetch(`${HUB_ORIGIN}/v1/connect/token`, {
+  const origin = typeof stored.origin === "string" ? normalizeHubOrigin(stored.origin) : HUB_ORIGIN;
+  const response = await fetch(`${origin}/v1/connect/token`, {
     method: "POST",
     credentials: "omit",
     headers: { "Content-Type": "application/json" },
@@ -255,8 +472,18 @@ export async function completeConnectCallback(
   if (!isRecord(body) || typeof body.token !== "string" || typeof body.expiresAt !== "number") {
     return { ok: false };
   }
-  const session: ConnectSession = { token: body.token, expiresAt: body.expiresAt, handle: null };
+  const account = isRecord(body.account) ? body.account : null;
+  const method = account && typeof account.provider === "string" ? account.provider : null;
+  const session: ConnectSession = {
+    token: body.token,
+    expiresAt: body.expiresAt,
+    handle: account && typeof account.handle === "string" ? account.handle : null,
+    accountId: account && typeof account.id === "string" ? account.id : null,
+    origin,
+    method,
+  };
   writeConnectSession(session);
+  if (method) writeLastAuthMethod(method);
   const returnTo =
     typeof stored.returnTo === "string" ? normalizeConnectReturnTo(stored.returnTo) : null;
   const instanceId = typeof stored.instanceId === "string" ? stored.instanceId : null;
@@ -306,10 +533,12 @@ const parseDiscoveredServer = (value: unknown): ConnectDiscoveredServer | null =
 
 export async function fetchConnectServers(
   token: string,
+  hubOrigin?: string | null,
 ): Promise<
   { ok: true; data: ConnectDiscoveryResult } | { ok: false; reason: "unauthorized" | "failed" }
 > {
-  const response = await fetch(`${HUB_ORIGIN}/v1/connect/servers`, {
+  const origin = normalizeHubOrigin(hubOrigin);
+  const response = await fetch(`${origin}/v1/connect/servers`, {
     method: "GET",
     credentials: "omit",
     headers: { Authorization: `Bearer ${token}` },
@@ -326,9 +555,13 @@ export async function fetchConnectServers(
   }
   const handle = typeof body.account.handle === "string" ? body.account.handle : null;
   const id = typeof body.account.id === "string" ? body.account.id : "";
-  const existing = readConnectSession();
-  if (existing && existing.token === token && existing.handle !== handle) {
-    writeConnectSession({ ...existing, handle });
+  const existing = readConnectSession(origin);
+  if (
+    existing &&
+    existing.token === token &&
+    (existing.handle !== handle || existing.accountId !== id)
+  ) {
+    writeConnectSession({ ...existing, handle, accountId: id || existing.accountId });
   }
   const servers = body.servers
     .map(parseDiscoveredServer)
@@ -338,11 +571,12 @@ export async function fetchConnectServers(
   return { ok: true, data: { account: { id, handle }, hasLinkedServers, servers } };
 }
 
-export async function signOutConnect() {
-  const session = readConnectSession();
+export async function signOutConnect(hubOrigin?: string | null) {
+  const session = readConnectSession(hubOrigin);
   writeConnectSession(null);
   if (!session) return;
-  await fetch(`${HUB_ORIGIN}/v1/connect/sign-out`, {
+  const origin = normalizeHubOrigin(hubOrigin ?? session.origin);
+  await fetch(`${origin}/v1/connect/sign-out`, {
     method: "POST",
     credentials: "omit",
     headers: { Authorization: `Bearer ${session.token}` },
@@ -462,8 +696,10 @@ export async function exchangeServerSession(
 export async function approveConnectLink(
   clientToken: string,
   code: string,
-): Promise<{ ok: true } | { ok: false; reason: "unauthorized" | "failed" }> {
-  const response = await fetch(`${HUB_ORIGIN}/v1/connect/links/approve`, {
+  hubOrigin?: string | null,
+): Promise<{ ok: true } | { ok: false; reason: "unauthorized" | "handle_required" | "failed" }> {
+  const origin = normalizeHubOrigin(hubOrigin);
+  const response = await fetch(`${origin}/v1/connect/links/approve`, {
     method: "POST",
     credentials: "omit",
     headers: {
@@ -478,28 +714,556 @@ export async function approveConnectLink(
     writeConnectSession(null);
     return { ok: false, reason: "unauthorized" };
   }
-  const body: unknown = response.ok ? await response.json().catch(() => null) : null;
-  if (!isRecord(body) || body.ok !== true) return { ok: false, reason: "failed" };
+  const body: unknown = await response.json().catch(() => null);
+  if (response.status === 403 && isRecord(body) && body.error === "handle_required") {
+    return { ok: false, reason: "handle_required" };
+  }
+  if (!response.ok || !isRecord(body) || body.ok !== true) return { ok: false, reason: "failed" };
   return { ok: true };
 }
 
 export async function removeConnectServer(
   clientToken: string,
   instanceId: string,
+  hubOrigin?: string | null,
 ): Promise<{ ok: true } | { ok: false; reason: "unauthorized" | "failed" }> {
-  const response = await fetch(
-    `${HUB_ORIGIN}/v1/connect/servers/${encodeURIComponent(instanceId)}`,
-    {
-      method: "DELETE",
-      credentials: "omit",
-      headers: { Authorization: `Bearer ${clientToken}` },
-      signal: AbortSignal.timeout(15_000),
-    },
-  ).catch(() => null);
+  const origin = normalizeHubOrigin(hubOrigin);
+  const response = await fetch(`${origin}/v1/connect/servers/${encodeURIComponent(instanceId)}`, {
+    method: "DELETE",
+    credentials: "omit",
+    headers: { Authorization: `Bearer ${clientToken}` },
+    signal: AbortSignal.timeout(15_000),
+  }).catch(() => null);
   if (!response) return { ok: false, reason: "failed" };
   if (response.status === 401) {
     writeConnectSession(null);
     return { ok: false, reason: "unauthorized" };
   }
   return response.ok ? { ok: true } : { ok: false, reason: "failed" };
+}
+
+export async function fetchHubAuthConfig(hubOrigin?: string | null): Promise<HubAuthConfig | null> {
+  const origin = normalizeHubOrigin(hubOrigin);
+  const response = await fetch(`${origin}/v1/connect/auth/config`, {
+    method: "GET",
+    credentials: "omit",
+    signal: AbortSignal.timeout(10_000),
+  }).catch(() => null);
+  const body: unknown = response?.ok ? await response.json().catch(() => null) : null;
+  if (!isRecord(body) || typeof body.emailEnabled !== "boolean" || !Array.isArray(body.providers)) {
+    return null;
+  }
+  const providers = body.providers
+    .filter(
+      (entry): entry is { id: string; label: string } =>
+        isRecord(entry) && typeof entry.id === "string" && typeof entry.label === "string",
+    )
+    .map((entry) => ({ id: entry.id, label: entry.label }));
+  return { emailEnabled: body.emailEnabled, providers };
+}
+
+export async function startHubEmailOtp(
+  email: string,
+  hubOrigin?: string | null,
+): Promise<
+  | { ok: true; expiresAt: number }
+  | { ok: false; error: "email_invalid" | "rate_limited" | "email_unconfigured" | "failed" }
+> {
+  const origin = normalizeHubOrigin(hubOrigin);
+  const response = await fetch(`${origin}/v1/connect/auth/email/start`, {
+    method: "POST",
+    credentials: "omit",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ email }),
+    signal: AbortSignal.timeout(15_000),
+  }).catch(() => null);
+  if (!response) return { ok: false, error: "failed" };
+  const body: unknown = await response.json().catch(() => null);
+  if (!response.ok) {
+    const code = isRecord(body) && typeof body.error === "string" ? body.error : "";
+    if (code === "email_invalid") return { ok: false, error: "email_invalid" };
+    if (code === "rate_limited" || response.status === 429)
+      return { ok: false, error: "rate_limited" };
+    if (code === "email_unconfigured") return { ok: false, error: "email_unconfigured" };
+    return { ok: false, error: "failed" };
+  }
+  if (!isRecord(body) || typeof body.expiresAt !== "number") return { ok: false, error: "failed" };
+  return { ok: true, expiresAt: body.expiresAt };
+}
+
+export async function verifyHubEmailOtp(
+  email: string,
+  code: string,
+  options: { hubOrigin?: string | null; clientId?: "hosted" | "desktop" | "web" } = {},
+): Promise<
+  | { ok: true; session: ConnectSession }
+  | { ok: false; error: "invalid_code" | "code_expired" | "rate_limited" | "failed" }
+> {
+  const origin = normalizeHubOrigin(options.hubOrigin);
+  const response = await fetch(`${origin}/v1/connect/auth/email/verify`, {
+    method: "POST",
+    credentials: "omit",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ email, code, clientId: options.clientId ?? "web" }),
+    signal: AbortSignal.timeout(15_000),
+  }).catch(() => null);
+  if (!response) return { ok: false, error: "failed" };
+  const body: unknown = await response.json().catch(() => null);
+  if (!response.ok) {
+    const err = isRecord(body) && typeof body.error === "string" ? body.error : "";
+    if (err === "code_expired") return { ok: false, error: "code_expired" };
+    if (err === "invalid_code") return { ok: false, error: "invalid_code" };
+    if (err === "rate_limited" || response.status === 429)
+      return { ok: false, error: "rate_limited" };
+    return { ok: false, error: "failed" };
+  }
+  if (!isRecord(body) || typeof body.token !== "string" || typeof body.expiresAt !== "number") {
+    return { ok: false, error: "failed" };
+  }
+  const account = isRecord(body.account) ? body.account : null;
+  const session: ConnectSession = {
+    token: body.token,
+    expiresAt: body.expiresAt,
+    handle: account && typeof account.handle === "string" ? account.handle : null,
+    accountId: account && typeof account.id === "string" ? account.id : null,
+    origin,
+    method: "email",
+  };
+  writeConnectSession(session);
+  writeLastAuthMethod("email");
+  return { ok: true, session };
+}
+
+export async function signInWithHubOAuthPopup(
+  provider: string,
+  options: {
+    hubOrigin?: string | null;
+    clientId?: "hosted" | "web";
+    signal?: AbortSignal;
+  } = {},
+): Promise<
+  { ok: true; session: ConnectSession } | { ok: false; reason: "blocked" | "cancelled" | "failed" }
+> {
+  const origin = normalizeHubOrigin(options.hubOrigin);
+  const clientId = options.clientId ?? "web";
+  const openerOrigin = window.location.origin;
+  const codeVerifier = randomBase64Url(32);
+  const state = randomBase64Url(16);
+  const codeChallenge = await sha256Base64Url(codeVerifier);
+  const redirectUri = `popup:${openerOrigin}`;
+
+  const url = new URL(`${origin}/account/sign-in/${encodeURIComponent(provider)}`);
+  url.searchParams.set("popup", "1");
+  url.searchParams.set("client_id", clientId);
+  url.searchParams.set("origin", openerOrigin);
+  url.searchParams.set("code_challenge", codeChallenge);
+  url.searchParams.set("state", state);
+
+  if (options.signal?.aborted) return { ok: false, reason: "cancelled" };
+
+  const width = 480;
+  const height = 640;
+  const left = Math.max(0, Math.round(window.screenX + (window.outerWidth - width) / 2));
+  const top = Math.max(0, Math.round(window.screenY + (window.outerHeight - height) / 2));
+  const popup = window.open(
+    url.toString(),
+    "aurral-auth",
+    `popup=yes,width=${width},height=${height},left=${left},top=${top}`,
+  );
+  if (!popup) return { ok: false, reason: "blocked" };
+
+  const outcome = await new Promise<
+    { ok: true; code: string } | { ok: false; reason: "cancelled" | "failed" }
+  >((resolve) => {
+    let settled = false;
+    let closedPoll: number | null = null;
+    const onMessage = (event: MessageEvent) => {
+      if (event.origin !== origin) return;
+      const data: unknown = event.data;
+      if (!isRecord(data) || data.type !== "aurral-connect-auth" || data.state !== state) return;
+      if (data.ok === true && typeof data.code === "string") {
+        finish({ ok: true, code: data.code });
+      } else {
+        finish({
+          ok: false,
+          reason: data.error === "cancelled" ? "cancelled" : "failed",
+        });
+      }
+    };
+    const onAbort = () => finish({ ok: false, reason: "cancelled" });
+    const finish = (
+      result: { ok: true; code: string } | { ok: false; reason: "cancelled" | "failed" },
+    ) => {
+      if (settled) return;
+      settled = true;
+      window.removeEventListener("message", onMessage);
+      if (closedPoll !== null) window.clearInterval(closedPoll);
+      options.signal?.removeEventListener("abort", onAbort);
+      try {
+        if (!popup.closed) popup.close();
+      } catch {}
+      resolve(result);
+    };
+
+    if (options.signal?.aborted) {
+      finish({ ok: false, reason: "cancelled" });
+      return;
+    }
+    options.signal?.addEventListener("abort", onAbort);
+    window.addEventListener("message", onMessage);
+    closedPoll = window.setInterval(() => {
+      if (popup.closed) finish({ ok: false, reason: "cancelled" });
+    }, 400);
+  });
+
+  if (!outcome.ok) return outcome;
+  if (options.signal?.aborted) return { ok: false, reason: "cancelled" };
+
+  const exchangeSignal = options.signal
+    ? AbortSignal.any([options.signal, AbortSignal.timeout(15_000)])
+    : AbortSignal.timeout(15_000);
+  const response = await fetch(`${origin}/v1/connect/token`, {
+    method: "POST",
+    credentials: "omit",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ code: outcome.code, codeVerifier, redirectUri }),
+    signal: exchangeSignal,
+  }).catch(() => null);
+  if (options.signal?.aborted) return { ok: false, reason: "cancelled" };
+  const body: unknown = response?.ok ? await response.json().catch(() => null) : null;
+  if (!isRecord(body) || typeof body.token !== "string" || typeof body.expiresAt !== "number") {
+    return { ok: false, reason: "failed" };
+  }
+  const account = isRecord(body.account) ? body.account : null;
+  const session: ConnectSession = {
+    token: body.token,
+    expiresAt: body.expiresAt,
+    handle: account && typeof account.handle === "string" ? account.handle : null,
+    accountId: account && typeof account.id === "string" ? account.id : null,
+    origin,
+    method: provider,
+  };
+  writeConnectSession(session);
+  writeLastAuthMethod(provider);
+  return { ok: true, session };
+}
+
+export async function checkHubHandle(
+  token: string,
+  handle: string,
+  hubOrigin?: string | null,
+): Promise<{ ok: true; status: HandleAvailability } | { ok: false }> {
+  const origin = normalizeHubOrigin(hubOrigin);
+  const response = await fetch(
+    `${origin}/v1/connect/handle/check?handle=${encodeURIComponent(handle)}`,
+    {
+      method: "GET",
+      credentials: "omit",
+      headers: { Authorization: `Bearer ${token}` },
+      signal: AbortSignal.timeout(10_000),
+    },
+  ).catch(() => null);
+  const body: unknown = response?.ok ? await response.json().catch(() => null) : null;
+  if (
+    !isRecord(body) ||
+    (body.status !== "available" &&
+      body.status !== "invalid" &&
+      body.status !== "reserved" &&
+      body.status !== "not_allowed" &&
+      body.status !== "taken")
+  ) {
+    return { ok: false };
+  }
+  return { ok: true, status: body.status };
+}
+
+export async function claimHubHandle(
+  token: string,
+  handle: string,
+  hubOrigin?: string | null,
+): Promise<
+  | { ok: true; handle: string }
+  | { ok: false; error: Exclude<HandleAvailability, "available"> | "unauthorized" | "failed" }
+> {
+  const origin = normalizeHubOrigin(hubOrigin);
+  const response = await fetch(`${origin}/v1/connect/handle`, {
+    method: "POST",
+    credentials: "omit",
+    headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
+    body: JSON.stringify({ handle }),
+    signal: AbortSignal.timeout(15_000),
+  }).catch(() => null);
+  if (!response) return { ok: false, error: "failed" };
+  if (response.status === 401) {
+    writeConnectSession(null);
+    return { ok: false, error: "unauthorized" };
+  }
+  const body: unknown = await response.json().catch(() => null);
+  if (!response.ok) {
+    const err = isRecord(body) && typeof body.error === "string" ? body.error : "";
+    if (err === "invalid" || err === "reserved" || err === "not_allowed" || err === "taken") {
+      return { ok: false, error: err };
+    }
+    return { ok: false, error: "failed" };
+  }
+  if (!isRecord(body) || typeof body.handle !== "string") return { ok: false, error: "failed" };
+  const existing = readConnectSession(origin);
+  if (existing && existing.token === token) {
+    writeConnectSession({ ...existing, handle: body.handle });
+  }
+  return { ok: true, handle: body.handle };
+}
+
+export async function approveHubServerSignIn(
+  token: string,
+  requestId: string,
+  hubOrigin?: string | null,
+): Promise<
+  | { ok: true; code: string; expiresAt: number }
+  | { ok: false; reason: "unauthorized" | "handle_required" | "rate_limited" | "failed" }
+> {
+  const origin = normalizeHubOrigin(hubOrigin);
+  const response = await fetch(`${origin}/v1/connect/sign-in/approve`, {
+    method: "POST",
+    credentials: "omit",
+    headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
+    body: JSON.stringify({ requestId }),
+    signal: AbortSignal.timeout(15_000),
+  }).catch(() => null);
+  if (!response) return { ok: false, reason: "failed" };
+  if (response.status === 401) {
+    writeConnectSession(null);
+    return { ok: false, reason: "unauthorized" };
+  }
+  if (response.status === 429) return { ok: false, reason: "rate_limited" };
+  const body: unknown = await response.json().catch(() => null);
+  if (response.status === 403 && isRecord(body) && body.error === "handle_required") {
+    return { ok: false, reason: "handle_required" };
+  }
+  if (
+    !response.ok ||
+    !isRecord(body) ||
+    typeof body.code !== "string" ||
+    typeof body.expiresAt !== "number"
+  ) {
+    return { ok: false, reason: "failed" };
+  }
+  return { ok: true, code: body.code, expiresAt: body.expiresAt };
+}
+
+export async function fetchHubAccountProfile(
+  token: string,
+  hubOrigin?: string | null,
+): Promise<
+  { ok: true; profile: HubAccountProfile } | { ok: false; reason: "unauthorized" | "failed" }
+> {
+  const origin = normalizeHubOrigin(hubOrigin);
+  const response = await fetch(`${origin}/v1/connect/me`, {
+    method: "GET",
+    credentials: "omit",
+    headers: { Authorization: `Bearer ${token}` },
+    signal: AbortSignal.timeout(15_000),
+  }).catch(() => null);
+  if (!response) return { ok: false, reason: "failed" };
+  if (response.status === 401) {
+    writeConnectSession(null);
+    return { ok: false, reason: "unauthorized" };
+  }
+  const body: unknown = response.ok ? await response.json().catch(() => null) : null;
+  if (
+    !isRecord(body) ||
+    !isRecord(body.account) ||
+    !isRecord(body.entitlement) ||
+    !isRecord(body.billing)
+  ) {
+    return { ok: false, reason: "failed" };
+  }
+  const account = body.account;
+  const entitlement = body.entitlement;
+  const billing = body.billing;
+  const status =
+    entitlement.status === "trial" ||
+    entitlement.status === "active" ||
+    entitlement.status === "past_due" ||
+    entitlement.status === "canceled"
+      ? entitlement.status
+      : "none";
+  const ownedServers = Array.isArray(body.ownedServers)
+    ? body.ownedServers
+        .filter(
+          (entry): entry is HubAccountProfile["ownedServers"][number] =>
+            isRecord(entry) &&
+            typeof entry.instanceId === "string" &&
+            typeof entry.name === "string" &&
+            typeof entry.slug === "string" &&
+            typeof entry.connectUrl === "string" &&
+            typeof entry.online === "boolean",
+        )
+        .map((entry) => ({
+          instanceId: entry.instanceId,
+          name: entry.name,
+          slug: entry.slug,
+          connectUrl: entry.connectUrl,
+          online: entry.online,
+          lastSeenAt: typeof entry.lastSeenAt === "number" ? entry.lastSeenAt : null,
+        }))
+    : [];
+  const links = Array.isArray(body.links)
+    ? body.links
+        .filter(
+          (entry): entry is HubAccountProfile["links"][number] =>
+            isRecord(entry) &&
+            typeof entry.id === "string" &&
+            typeof entry.userName === "string" &&
+            typeof entry.linkedAt === "number" &&
+            typeof entry.publicCount === "number",
+        )
+        .map((entry) => ({
+          id: entry.id,
+          instanceId: typeof entry.instanceId === "string" ? entry.instanceId : "",
+          userName: entry.userName,
+          linkedAt: entry.linkedAt,
+          publicCount: entry.publicCount,
+        }))
+    : [];
+  const handle = typeof account.handle === "string" ? account.handle : null;
+  const id = typeof account.id === "string" ? account.id : "";
+  const existing = readConnectSession(origin);
+  if (
+    existing &&
+    existing.token === token &&
+    (existing.handle !== handle || existing.accountId !== id)
+  ) {
+    writeConnectSession({ ...existing, handle, accountId: id || existing.accountId });
+  }
+  return {
+    ok: true,
+    profile: {
+      account: {
+        id,
+        handle,
+        provider: typeof account.provider === "string" ? account.provider : null,
+        email: typeof account.email === "string" ? account.email : null,
+        signedInLabel:
+          typeof account.signedInLabel === "string" ? account.signedInLabel : "Signed in",
+      },
+      entitlement: {
+        status,
+        active: entitlement.active === true,
+        maxServers: typeof entitlement.maxServers === "number" ? entitlement.maxServers : 3,
+        currentPeriodEnd:
+          typeof entitlement.currentPeriodEnd === "number" ? entitlement.currentPeriodEnd : null,
+        trialAvailable: entitlement.trialAvailable === true,
+        polarCustomerId:
+          typeof entitlement.polarCustomerId === "string" ? entitlement.polarCustomerId : null,
+        polarSubscriptionId:
+          typeof entitlement.polarSubscriptionId === "string"
+            ? entitlement.polarSubscriptionId
+            : null,
+        cancelAtPeriodEnd: entitlement.cancelAtPeriodEnd === true,
+        billingInterval:
+          entitlement.billingInterval === "month" || entitlement.billingInterval === "year"
+            ? entitlement.billingInterval
+            : null,
+      },
+      billing: {
+        hasMonthlyPlan: billing.hasMonthlyPlan === true,
+        hasYearlyPlan: billing.hasYearlyPlan === true,
+        portalConfigured: billing.portalConfigured === true,
+        hasCustomerPortal: billing.hasCustomerPortal === true,
+        hasManagedSubscription: billing.hasManagedSubscription === true,
+      },
+      ownedServers,
+      links,
+    },
+  };
+}
+
+export async function unlinkHubAccountLink(
+  token: string,
+  linkId: string,
+  hubOrigin?: string | null,
+): Promise<{ ok: true } | { ok: false; reason: "unauthorized" | "failed" }> {
+  const origin = normalizeHubOrigin(hubOrigin);
+  const response = await fetch(`${origin}/v1/connect/links/${encodeURIComponent(linkId)}`, {
+    method: "DELETE",
+    credentials: "omit",
+    headers: { Authorization: `Bearer ${token}` },
+    signal: AbortSignal.timeout(15_000),
+  }).catch(() => null);
+  if (!response) return { ok: false, reason: "failed" };
+  if (response.status === 401) {
+    writeConnectSession(null);
+    return { ok: false, reason: "unauthorized" };
+  }
+  return response.ok ? { ok: true } : { ok: false, reason: "failed" };
+}
+
+export async function createHubBillingPortalUrl(
+  token: string,
+  options: { hubOrigin?: string | null; returnUrl?: string } = {},
+): Promise<{ ok: true; url: string } | { ok: false; reason: "unauthorized" | "failed" }> {
+  const origin = normalizeHubOrigin(options.hubOrigin);
+  const response = await fetch(`${origin}/v1/connect/billing/portal`, {
+    method: "POST",
+    credentials: "omit",
+    headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
+    body: JSON.stringify(options.returnUrl ? { returnUrl: options.returnUrl } : {}),
+    signal: AbortSignal.timeout(15_000),
+  }).catch(() => null);
+  if (!response) return { ok: false, reason: "failed" };
+  if (response.status === 401) {
+    writeConnectSession(null);
+    return { ok: false, reason: "unauthorized" };
+  }
+  const body: unknown = response.ok ? await response.json().catch(() => null) : null;
+  if (!isRecord(body) || typeof body.url !== "string") return { ok: false, reason: "failed" };
+  return { ok: true, url: body.url };
+}
+
+export async function createHubBillingCheckoutUrl(
+  token: string,
+  plan: "monthly" | "yearly",
+  options: { hubOrigin?: string | null; returnUrl?: string } = {},
+): Promise<{ ok: true; url: string } | { ok: false; reason: "unauthorized" | "failed" }> {
+  const origin = normalizeHubOrigin(options.hubOrigin);
+  const response = await fetch(`${origin}/v1/connect/billing/checkout`, {
+    method: "POST",
+    credentials: "omit",
+    headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
+    body: JSON.stringify({ plan, ...(options.returnUrl && { returnUrl: options.returnUrl }) }),
+    signal: AbortSignal.timeout(15_000),
+  }).catch(() => null);
+  if (!response) return { ok: false, reason: "failed" };
+  if (response.status === 401) {
+    writeConnectSession(null);
+    return { ok: false, reason: "unauthorized" };
+  }
+  const body: unknown = response.ok ? await response.json().catch(() => null) : null;
+  if (!isRecord(body) || typeof body.url !== "string") return { ok: false, reason: "failed" };
+  return { ok: true, url: body.url };
+}
+
+export async function deleteHubAccount(
+  token: string,
+  confirm: string,
+  hubOrigin?: string | null,
+): Promise<{ ok: true } | { ok: false; reason: "unauthorized" | "mismatch" | "failed" }> {
+  const origin = normalizeHubOrigin(hubOrigin);
+  const response = await fetch(`${origin}/v1/connect/account`, {
+    method: "DELETE",
+    credentials: "omit",
+    headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
+    body: JSON.stringify({ confirm }),
+    signal: AbortSignal.timeout(15_000),
+  }).catch(() => null);
+  if (!response) return { ok: false, reason: "failed" };
+  if (response.status === 401) {
+    writeConnectSession(null);
+    return { ok: false, reason: "unauthorized" };
+  }
+  if (response.status === 400) return { ok: false, reason: "mismatch" };
+  if (!response.ok) return { ok: false, reason: "failed" };
+  writeConnectSession(null);
+  return { ok: true };
 }

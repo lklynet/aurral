@@ -105,3 +105,29 @@ export async function sendMagicLinkEmail(
 </html>`,
   });
 }
+
+export async function sendEmailOtpEmail(
+  config: EmailConfig,
+  params: { to: string; code: string },
+): Promise<void> {
+  if (!config.binding) throw new Error("email_unconfigured");
+  const formatted = `${params.code.slice(0, 3)} ${params.code.slice(3)}`;
+  const safeFormatted = escapeHtml(formatted);
+  await config.binding.send({
+    from: config.from,
+    to: params.to,
+    subject: `${formatted} is your Aurral sign-in code`,
+    text: `Your Aurral sign-in code is: ${formatted}\n\nThis code expires in 10 minutes and can only be used once. If you didn't ask for it, you can ignore this email.`,
+    html: `<!doctype html>
+<html lang="en">
+  <body style="margin:0;padding:24px;background:#000;color:#fff;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif;font-size:14px;line-height:1.5">
+    <div style="max-width:400px;margin:0 auto">
+      <p style="margin:0 0 16px;font-size:17px;font-weight:600">Aurral</p>
+      <p style="margin:0 0 16px;color:#b4b4b4">Enter this code in Aurral to finish signing in. It expires in 10 minutes.</p>
+      <p style="margin:0 0 20px;padding:14px 16px;border-radius:8px;background:#151515;font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:28px;font-weight:700;letter-spacing:0.18em;text-align:center;color:#fff">${safeFormatted}</p>
+      <p style="margin:0;color:#737373;font-size:12px">If you didn't ask for this code, you can ignore this email.</p>
+    </div>
+  </body>
+</html>`,
+  });
+}

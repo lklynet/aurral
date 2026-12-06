@@ -11,6 +11,7 @@ import {
   applyPolarSubscriptionEvent,
   connectJwks,
   createConnectAuthCode,
+  createConnectClientToken,
   disableConnectServer,
   discoverConnectServers,
   exchangeConnectAuthCode,
@@ -19,6 +20,7 @@ import {
   getOwnedConnectServer,
   getOwnedConnectServers,
   hasManagedPolarSubscription,
+  isAllowedPopupOrigin,
   isAllowedRedirectUri,
   issueConnectAssertion,
   issueTunnelTicket,
@@ -38,7 +40,14 @@ import {
   removeFriendLibrary,
 } from "./friendLibraries.ts";
 import { friendLists, removeFriend, requestFriend } from "./friends.ts";
-import { claimHandle, deleteAccount, handleOf } from "./handles.ts";
+import {
+  checkHandleAvailability,
+  claimHandle,
+  deleteAccount,
+  handleOf,
+  normalizeHandle,
+} from "./handles.ts";
+import { createEmailOtp, verifyEmailOtp } from "./emailOtp.ts";
 import {
   clearListening,
   friendsBlendTracks,
@@ -90,6 +99,8 @@ import {
   handlePage,
   linkCodePage,
   linkConfirmPage,
+  popupApprovePage,
+  popupCompletePage,
   serverSignInPage,
   signInPage,
   STYLE,
@@ -98,9 +109,11 @@ import {
   type SignInError,
 } from "./pages.ts";
 import {
+  emailConfig,
   isEmailSignInConfigured,
   isSyntheticIdentityEmail,
   normalizeSignInEmail,
+  sendEmailOtpEmail,
   type EmailBinding,
 } from "./email.ts";
 import {
@@ -157,6 +170,7 @@ const CLIENT_LABELS: Record<ConnectClientId, string> = {
   hosted: "music.aurral.org",
   desktop: "Aurral Desktop",
   mobile: "Aurral",
+  web: "Aurral",
 };
 
 export const signInProviders = (env: Bindings) => [
@@ -222,6 +236,30 @@ const connectAssertionSchema = v.object({
 const connectLinkApproveSchema = v.object({
   code: v.pipe(v.string(), v.minLength(4), v.maxLength(32)),
 });
+const connectEmailStartSchema = v.object({
+  email: v.pipe(v.string(), v.trim(), v.minLength(3), v.maxLength(254)),
+});
+const connectEmailVerifySchema = v.object({
+  email: v.pipe(v.string(), v.trim(), v.minLength(3), v.maxLength(254)),
+  code: v.pipe(v.string(), v.trim(), v.minLength(6), v.maxLength(16)),
+  clientId: v.optional(v.picklist(["hosted", "desktop", "mobile", "web"])),
+});
+const connectHandleClaimSchema = v.object({
+  handle: v.pipe(v.string(), v.trim(), v.minLength(1), v.maxLength(32)),
+});
+const connectSignInApproveSchema = v.object({
+  requestId: TOKEN,
+});
+const connectBillingCheckoutSchema = v.object({
+  plan: v.picklist(["monthly", "yearly"]),
+  returnUrl: v.optional(v.pipe(v.string(), v.minLength(1), v.maxLength(512))),
+});
+const connectBillingPortalSchema = v.object({
+  returnUrl: v.optional(v.pipe(v.string(), v.minLength(1), v.maxLength(512))),
+});
+const connectDeleteAccountSchema = v.object({
+  confirm: v.pipe(v.string(), v.trim(), v.minLength(1), v.maxLength(32)),
+});
 const connectRelayStatusSchema = v.object({
   updates: v.pipe(
     v.array(v.object({ instanceId: v.string(), online: v.boolean() })),
@@ -242,6 +280,41 @@ async function sameSecret(left: string, right: string) {
     difference |= a.charCodeAt(index) ^ b.charCodeAt(index);
   }
   return difference === 0;
+}
+
+const toBase64UrlBytes = (bytes: Uint8Array) => {
+  let binary = "";
+  for (const byte of bytes) binary += String.fromCharCode(byte);
+  return btoa(binary).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/g, "");
+};
+
+const safeBillingReturnUrl = (raw: string | undefined, fallback: string) => {
+  if (!raw) return fallback;
+  try {
+    const parsed = new URL(raw);
+    if (parsed.protocol === "http:" || parsed.protocol === "https:") return parsed.toString();
+  } catch {}
+  return fallback;
+};
+
+async function accountIdentityDetails(db: D1Database, accountId: string) {
+  const [provider, email] = await Promise.all([
+    db
+      .prepare("SELECT provider FROM identities WHERE account_id = ?")
+      .bind(accountId)
+      .first<string>("provider"),
+    db.prepare("SELECT email FROM accounts WHERE id = ?").bind(accountId).first<string>("email"),
+  ]);
+  const signedInLabel = provider
+    ? `Signed in with ${PROVIDER_LABELS[provider] ?? "an unknown provider"}`
+    : email && !isSyntheticIdentityEmail(email)
+      ? `Signed in as ${email}`
+      : "Signed in with an unknown provider";
+  return {
+    provider: provider ?? (email && !isSyntheticIdentityEmail(email) ? "email" : null),
+    email: email && !isSyntheticIdentityEmail(email) ? email : null,
+    signedInLabel,
+  };
 }
 
 const rawBearer = (c: Context<Env>) => {
@@ -564,16 +637,87 @@ const v1 = new Hono<Env>()
     const { appOrigin } = connectConfig(c.env);
     const origin = c.req.header("origin") ?? "";
     c.header("vary", "Origin");
-    if (origin === appOrigin || origin === DESKTOP_ORIGIN) {
+    if (
+      origin === appOrigin ||
+      origin === DESKTOP_ORIGIN ||
+      isAllowedPopupOrigin(origin) !== null
+    ) {
       c.header("access-control-allow-origin", origin);
       if (c.req.method === "OPTIONS") {
-        c.header("access-control-allow-methods", "GET, POST, DELETE, OPTIONS");
+        c.header("access-control-allow-methods", "GET, POST, PUT, PATCH, DELETE, OPTIONS");
         c.header("access-control-allow-headers", "Content-Type, Authorization");
         c.header("access-control-max-age", "600");
         return c.body(null, 204);
       }
     }
     await next();
+  })
+  .get("/connect/auth/config", (c) =>
+    c.json(
+      {
+        emailEnabled: isEmailSignInConfigured(c.env),
+        providers: signInProviders(c.env).map((id) => ({
+          id,
+          label: PROVIDER_LABELS[id] ?? id,
+        })),
+      },
+      200,
+      { "cache-control": "public, max-age=60" },
+    ),
+  )
+  .post("/connect/auth/email/start", json(connectEmailStartSchema), async (c) => {
+    if (!isEmailSignInConfigured(c.env)) return c.json({ error: "email_unconfigured" }, 503);
+    const email = normalizeSignInEmail(c.req.valid("json").email);
+    if (!email) return c.json({ error: "email_invalid" }, 400);
+    const limiter = c.env.EMAIL_LIMITER ?? c.env.LINK_LIMITER;
+    const ip = c.req.header("cf-connecting-ip")?.trim();
+    const [emailLimit, ipLimit] = await Promise.all([
+      limiter.limit({ key: `otp-email:${email}` }),
+      ip ? limiter.limit({ key: `otp-ip:${ip}` }) : Promise.resolve({ success: true }),
+    ]);
+    if (!emailLimit.success || !ipLimit.success) {
+      return c.json({ error: "rate_limited" }, 429);
+    }
+    const { code, expiresAt } = await createEmailOtp(c.env.DB, email);
+    try {
+      await sendEmailOtpEmail(emailConfig(c.env), { to: email, code });
+    } catch {
+      return c.json({ error: "email_failed" }, 502);
+    }
+    return c.json({ ok: true, expiresAt });
+  })
+  .post("/connect/auth/email/verify", json(connectEmailVerifySchema), async (c) => {
+    if (!isEmailSignInConfigured(c.env)) return c.json({ error: "email_unconfigured" }, 503);
+    const body = c.req.valid("json");
+    const email = normalizeSignInEmail(body.email);
+    if (!email) return c.json({ error: "email_invalid" }, 400);
+    const ip = c.req.header("cf-connecting-ip")?.trim();
+    const [emailLimit, ipLimit] = await Promise.all([
+      c.env.LINK_LIMITER.limit({ key: `otp-verify:${email}` }),
+      ip
+        ? c.env.LINK_LIMITER.limit({ key: `otp-verify-ip:${ip}` })
+        : Promise.resolve({ success: true }),
+    ]);
+    if (!emailLimit.success || !ipLimit.success) {
+      return c.json({ error: "rate_limited" }, 429);
+    }
+    const verified = await verifyEmailOtp(c.env.DB, email, body.code);
+    if (!verified.ok) {
+      return c.json(
+        { error: verified.reason === "expired" ? "code_expired" : "invalid_code" },
+        400,
+      );
+    }
+    const issued = await createConnectClientToken(c.env.DB, {
+      accountId: verified.accountId,
+      clientId: body.clientId ?? "web",
+    });
+    const handle = await handleOf(c.env.DB, issued.accountId);
+    return c.json({
+      token: issued.token,
+      expiresAt: issued.expiresAt,
+      account: { id: issued.accountId, handle },
+    });
   })
   .get("/connect/keys", async (c) =>
     c.json({ keys: await connectJwks(c.env.CONNECT_SIGNING_KEY) }, 200, {
@@ -584,7 +728,169 @@ const v1 = new Hono<Env>()
     const body = c.req.valid("json");
     const exchanged = await exchangeConnectAuthCode(c.env.DB, body);
     if (!exchanged) return c.json({ error: "invalid_grant" }, 400);
-    return c.json({ token: exchanged.token, expiresAt: exchanged.expiresAt });
+    const [handle, identity] = await Promise.all([
+      handleOf(c.env.DB, exchanged.accountId),
+      accountIdentityDetails(c.env.DB, exchanged.accountId),
+    ]);
+    return c.json({
+      token: exchanged.token,
+      expiresAt: exchanged.expiresAt,
+      account: {
+        id: exchanged.accountId,
+        handle,
+        provider: identity.provider ?? (identity.email ? "email" : null),
+      },
+    });
+  })
+  .get("/connect/handle/check", async (c) => {
+    const token = bearer(c);
+    const accountId = token && (await resolveConnectClientAccount(c.env.DB, token));
+    if (!accountId) return c.json({ error: "unauthorized" }, 401);
+    const raw = c.req.query("handle") ?? "";
+    const status = await checkHandleAvailability(c.env.DB, raw);
+    return c.json({ handle: normalizeHandle(raw), status });
+  })
+  .post("/connect/handle", json(connectHandleClaimSchema), async (c) => {
+    const token = bearer(c);
+    const accountId = token && (await resolveConnectClientAccount(c.env.DB, token));
+    if (!accountId) return c.json({ error: "unauthorized" }, 401);
+    const existing = await handleOf(c.env.DB, accountId);
+    if (existing) return c.json({ ok: true, handle: existing });
+    const raw = c.req.valid("json").handle;
+    const claim = await claimHandle(c.env.DB, accountId, raw);
+    if (claim === "claimed") {
+      return c.json({ ok: true, handle: normalizeHandle(raw) });
+    }
+    return c.json({ error: claim }, 422);
+  })
+  .get("/connect/me", async (c) => {
+    const token = bearer(c);
+    const accountId = token && (await resolveConnectClientAccount(c.env.DB, token));
+    if (!accountId) return c.json({ error: "unauthorized" }, 401);
+    const polar = polarConfig(c.env);
+    const { connectDomain } = connectConfig(c.env);
+    const [handle, identity, links, entitlement, ownedServers] = await Promise.all([
+      handleOf(c.env.DB, accountId),
+      accountIdentityDetails(c.env.DB, accountId),
+      accountLinks(c.env.DB, accountId),
+      getConnectBillingSummary(c.env.DB, accountId),
+      getOwnedConnectServers(c.env.DB, accountId, connectDomain),
+    ]);
+    const billingReady = isPolarBillingConfigured(polar);
+    return c.json({
+      account: {
+        id: accountId,
+        handle,
+        provider: identity.provider,
+        email: identity.email,
+        signedInLabel: identity.signedInLabel,
+      },
+      entitlement,
+      billing: {
+        hasMonthlyPlan: Boolean(billingReady && polar.monthlyProductId),
+        hasYearlyPlan: Boolean(billingReady && polar.yearlyProductId),
+        portalConfigured: isPolarPortalConfigured(polar),
+        hasCustomerPortal: Boolean(entitlement.polarCustomerId && isPolarPortalConfigured(polar)),
+        hasManagedSubscription: hasManagedPolarSubscription(entitlement),
+      },
+      ownedServers,
+      links: links.map((link) => ({
+        id: link.id,
+        instanceId: link.instance_id,
+        userName: link.user_name,
+        linkedAt: link.linked_at,
+        publicCount: link.public_count,
+      })),
+    });
+  })
+  .delete("/connect/links/:id", async (c) => {
+    const token = bearer(c);
+    const accountId = token && (await resolveConnectClientAccount(c.env.DB, token));
+    if (!accountId) return c.json({ error: "unauthorized" }, 401);
+    await unlinkForAccount(c.env.DB, accountId, c.req.param("id"));
+    return c.body(null, 204);
+  })
+  .post("/connect/billing/portal", async (c) => {
+    const token = bearer(c);
+    const accountId = token && (await resolveConnectClientAccount(c.env.DB, token));
+    if (!accountId) return c.json({ error: "unauthorized" }, 401);
+    const rawBody: unknown = await c.req.json().catch(() => ({}));
+    const parsed = v.safeParse(connectBillingPortalSchema, rawBody);
+    const hubOrigin = c.env.HUB_ORIGIN.replace(/\/+$/, "");
+    const returnUrl = safeBillingReturnUrl(
+      parsed.success ? parsed.output.returnUrl : undefined,
+      `${hubOrigin}/account`,
+    );
+    const entitlement = await getConnectBillingSummary(c.env.DB, accountId);
+    const polar = polarConfig(c.env);
+    if (!entitlement.polarCustomerId) {
+      if (polar.portalUrl) return c.json({ url: polar.portalUrl });
+      return c.json({ error: "portal_unconfigured" }, 503);
+    }
+    const portal = await createPolarCustomerPortal(polar, {
+      polarCustomerId: entitlement.polarCustomerId,
+      returnUrl,
+    });
+    if (!portal.ok) {
+      return c.json(
+        { error: portal.error === "unconfigured" ? "portal_unconfigured" : "portal_failed" },
+        portal.error === "unconfigured" ? 503 : 502,
+      );
+    }
+    return c.json({ url: portal.url });
+  })
+  .post("/connect/billing/checkout", json(connectBillingCheckoutSchema), async (c) => {
+    const token = bearer(c);
+    const accountId = token && (await resolveConnectClientAccount(c.env.DB, token));
+    if (!accountId) return c.json({ error: "unauthorized" }, 401);
+    const body = c.req.valid("json");
+    const entitlement = await getConnectBillingSummary(c.env.DB, accountId);
+    if (hasManagedPolarSubscription(entitlement)) {
+      return c.json({ error: "already_subscribed" }, 409);
+    }
+    const polar = polarConfig(c.env);
+    const hubOrigin = c.env.HUB_ORIGIN.replace(/\/+$/, "");
+    const returnUrl = safeBillingReturnUrl(body.returnUrl, `${hubOrigin}/account`);
+    const checkout = await createPolarCheckout(polar, {
+      accountId,
+      plan: body.plan,
+      successUrl: returnUrl,
+      returnUrl,
+    });
+    if (!checkout.ok) {
+      return c.json(
+        { error: checkout.error === "unconfigured" ? "billing_unconfigured" : "checkout_failed" },
+        checkout.error === "unconfigured" ? 503 : 502,
+      );
+    }
+    return c.json({ url: checkout.url });
+  })
+  .delete("/connect/account", json(connectDeleteAccountSchema), async (c) => {
+    const token = bearer(c);
+    const accountId = token && (await resolveConnectClientAccount(c.env.DB, token));
+    if (!accountId) return c.json({ error: "unauthorized" }, 401);
+    const handle = await handleOf(c.env.DB, accountId);
+    const expected = handle ? handle.toLowerCase() : "delete";
+    const provided = c.req.valid("json").confirm.replace(/^@/, "").toLowerCase();
+    if (provided !== expected) return c.json({ error: "confirmation_mismatch" }, 400);
+    await deleteAccount(c.env.DB, accountId);
+    return c.body(null, 204);
+  })
+  .post("/connect/sign-in/approve", json(connectSignInApproveSchema), async (c) => {
+    const token = bearer(c);
+    const accountId = token && (await resolveConnectClientAccount(c.env.DB, token));
+    if (!accountId) return c.json({ error: "unauthorized" }, 401);
+    const handle = await handleOf(c.env.DB, accountId);
+    if (!handle) return c.json({ error: "handle_required" }, 403);
+    if (!(await c.env.LINK_LIMITER.limit({ key: `connect-signin:${accountId}` })).success) {
+      return c.json({ error: "rate_limited" }, 429);
+    }
+    const approved = await approveServerSignIn(c.env.DB, {
+      requestId: c.req.valid("json").requestId,
+      accountId,
+    });
+    if (!approved) return c.json({ error: "invalid_request" }, 404);
+    return c.json({ code: approved.code, expiresAt: approved.expiresAt });
   })
   .post("/connect/sign-out", async (c) => {
     const token = bearer(c);
@@ -622,6 +928,8 @@ const v1 = new Hono<Env>()
     const token = bearer(c);
     const accountId = token && (await resolveConnectClientAccount(c.env.DB, token));
     if (!accountId) return c.json({ error: "unauthorized" }, 401);
+    const handle = await handleOf(c.env.DB, accountId);
+    if (!handle) return c.json({ error: "handle_required" }, 403);
     const code = normalizeCode(c.req.valid("json").code);
     if (!code) return c.json({ error: "invalid_code" }, 400);
     if (!(await c.env.LINK_LIMITER.limit({ key: `connect-link:${accountId}` })).success) {
@@ -1095,9 +1403,269 @@ const pages = new Hono<Env>()
       return c.redirect(returnTo(code, "magic_link", next), 303);
     }
   })
+  .get("/account/popup-complete", async (c) => {
+    const tx = (c.req.query("tx") ?? "").trim();
+    const txCookie = getCookie(c, "aurral_popup_tx") ?? "";
+    if (!tx || tx.length > 128 || !txCookie || tx !== txCookie) {
+      return c.html(connectErrorPage("That sign-in request isn't valid. Try starting again."), 400);
+    }
+    const txHash = await sha256Hex(tx);
+    const row = await c.env.DB.prepare(
+      "SELECT id, value, expires_at FROM verifications WHERE identifier = ? LIMIT 1",
+    )
+      .bind(`popup-tx:${txHash}`)
+      .first<{ id: string; value: string; expires_at: string }>();
+    if (
+      !row ||
+      !Number.isFinite(Date.parse(row.expires_at)) ||
+      Date.parse(row.expires_at) <= Date.now()
+    ) {
+      if (row) await c.env.DB.prepare("DELETE FROM verifications WHERE id = ?").bind(row.id).run();
+      deleteCookie(c, "aurral_popup_tx", { path: "/account/popup-complete" });
+      return c.html(connectErrorPage("That sign-in request expired. Try starting again."), 400);
+    }
+    let stored: unknown = null;
+    try {
+      stored = JSON.parse(row.value);
+    } catch {}
+    if (
+      typeof stored !== "object" ||
+      stored === null ||
+      !("origin" in stored) ||
+      !("codeChallenge" in stored) ||
+      !("state" in stored) ||
+      !("clientId" in stored) ||
+      !("provider" in stored) ||
+      typeof stored.origin !== "string" ||
+      typeof stored.codeChallenge !== "string" ||
+      typeof stored.state !== "string" ||
+      (stored.clientId !== "hosted" && stored.clientId !== "web") ||
+      typeof stored.provider !== "string"
+    ) {
+      await c.env.DB.prepare("DELETE FROM verifications WHERE id = ?").bind(row.id).run();
+      deleteCookie(c, "aurral_popup_tx", { path: "/account/popup-complete" });
+      return c.html(connectErrorPage("That sign-in request isn't valid. Try starting again."), 400);
+    }
+    const origin = stored.origin;
+    const codeChallenge = stored.codeChallenge;
+    const state = stored.state;
+    const clientId = stored.clientId;
+    const provider = stored.provider;
+
+    const session = await sessionOf(c);
+    if (c.req.query("error") || !session) {
+      await c.env.DB.prepare("DELETE FROM verifications WHERE id = ?").bind(row.id).run();
+      deleteCookie(c, "aurral_popup_tx", { path: "/account/popup-complete" });
+      const nonce = toBase64UrlBytes(crypto.getRandomValues(new Uint8Array(16)));
+      c.header(
+        "content-security-policy",
+        `default-src 'none'; style-src 'self'; img-src 'self'; script-src 'nonce-${nonce}'; frame-ancestors 'none'; base-uri 'none'`,
+      );
+      return c.html(popupCompletePage(origin, { ok: false, error: "sign_in", state }, nonce));
+    }
+
+    const { appOrigin } = connectConfig(c.env);
+    if (origin !== appOrigin.replace(/\/+$/, "")) {
+      const boundAccountId =
+        "accountId" in stored && typeof stored.accountId === "string" ? stored.accountId : null;
+      if (boundAccountId && boundAccountId !== session.user.id) {
+        await c.env.DB.prepare("DELETE FROM verifications WHERE id = ?").bind(row.id).run();
+        deleteCookie(c, "aurral_popup_tx", { path: "/account/popup-complete" });
+        return c.html(
+          connectErrorPage("That sign-in request isn't valid. Try starting again."),
+          400,
+        );
+      }
+      if (!boundAccountId) {
+        const bound = await c.env.DB.prepare(
+          "UPDATE verifications SET value = ?, updated_at = ? WHERE id = ? AND json_extract(value, '$.accountId') IS NULL",
+        )
+          .bind(
+            JSON.stringify({
+              origin,
+              codeChallenge,
+              state,
+              clientId,
+              provider,
+              accountId: session.user.id,
+            }),
+            new Date().toISOString(),
+            row.id,
+          )
+          .run();
+        if (!bound.meta.changes) {
+          return c.html(
+            connectErrorPage("That sign-in request isn't valid. Try starting again."),
+            400,
+          );
+        }
+      }
+      const handle = await handleOf(c.env.DB, session.user.id);
+      return c.html(popupApprovePage(origin, handle, tx));
+    }
+
+    const consumed = await c.env.DB.prepare("DELETE FROM verifications WHERE id = ?")
+      .bind(row.id)
+      .run();
+    deleteCookie(c, "aurral_popup_tx", { path: "/account/popup-complete" });
+    if (!consumed.meta.changes) {
+      return c.html(connectErrorPage("That sign-in request was already used. Try again."), 400);
+    }
+    const nonce = toBase64UrlBytes(crypto.getRandomValues(new Uint8Array(16)));
+    c.header(
+      "content-security-policy",
+      `default-src 'none'; style-src 'self'; img-src 'self'; script-src 'nonce-${nonce}'; frame-ancestors 'none'; base-uri 'none'`,
+    );
+    const { code } = await createConnectAuthCode(c.env.DB, {
+      accountId: session.user.id,
+      clientId,
+      redirectUri: `popup:${origin}`,
+      codeChallenge,
+    });
+    return c.html(
+      popupCompletePage(origin, { ok: true, code, state, ...(provider && { provider }) }, nonce),
+    );
+  })
+  .post("/account/popup-complete", async (c) => {
+    const form = await c.req.formData();
+    const tx = String(form.get("tx") ?? "").trim();
+    const action = String(form.get("action") ?? "approve");
+    const txCookie = getCookie(c, "aurral_popup_tx") ?? "";
+    if (!tx || tx.length > 128 || !txCookie || tx !== txCookie) {
+      return c.html(connectErrorPage("That sign-in request isn't valid. Try starting again."), 400);
+    }
+    const txHash = await sha256Hex(tx);
+    const row = await c.env.DB.prepare(
+      "SELECT id, value, expires_at FROM verifications WHERE identifier = ? LIMIT 1",
+    )
+      .bind(`popup-tx:${txHash}`)
+      .first<{ id: string; value: string; expires_at: string }>();
+    deleteCookie(c, "aurral_popup_tx", { path: "/account/popup-complete" });
+    if (
+      !row ||
+      !Number.isFinite(Date.parse(row.expires_at)) ||
+      Date.parse(row.expires_at) <= Date.now()
+    ) {
+      if (row) await c.env.DB.prepare("DELETE FROM verifications WHERE id = ?").bind(row.id).run();
+      return c.html(connectErrorPage("That sign-in request expired. Try starting again."), 400);
+    }
+    const consumed = await c.env.DB.prepare("DELETE FROM verifications WHERE id = ?")
+      .bind(row.id)
+      .run();
+    if (!consumed.meta.changes) {
+      return c.html(connectErrorPage("That sign-in request was already used. Try again."), 400);
+    }
+    let stored: unknown = null;
+    try {
+      stored = JSON.parse(row.value);
+    } catch {}
+    if (
+      typeof stored !== "object" ||
+      stored === null ||
+      !("origin" in stored) ||
+      !("codeChallenge" in stored) ||
+      !("state" in stored) ||
+      !("clientId" in stored) ||
+      !("provider" in stored) ||
+      typeof stored.origin !== "string" ||
+      typeof stored.codeChallenge !== "string" ||
+      typeof stored.state !== "string" ||
+      (stored.clientId !== "hosted" && stored.clientId !== "web") ||
+      typeof stored.provider !== "string"
+    ) {
+      return c.html(connectErrorPage("That sign-in request isn't valid. Try starting again."), 400);
+    }
+    const storedAccountId =
+      "accountId" in stored && typeof stored.accountId === "string" ? stored.accountId : null;
+    const nonce = toBase64UrlBytes(crypto.getRandomValues(new Uint8Array(16)));
+    c.header(
+      "content-security-policy",
+      `default-src 'none'; style-src 'self'; img-src 'self'; script-src 'nonce-${nonce}'; frame-ancestors 'none'; base-uri 'none'`,
+    );
+    const session = await sessionOf(c);
+    if (
+      action !== "approve" ||
+      !session ||
+      !storedAccountId ||
+      session.user.id !== storedAccountId
+    ) {
+      return c.html(
+        popupCompletePage(
+          stored.origin,
+          { ok: false, error: action === "cancel" ? "cancelled" : "sign_in", state: stored.state },
+          nonce,
+        ),
+      );
+    }
+    const { code } = await createConnectAuthCode(c.env.DB, {
+      accountId: session.user.id,
+      clientId: stored.clientId,
+      redirectUri: `popup:${stored.origin}`,
+      codeChallenge: stored.codeChallenge,
+    });
+    return c.html(
+      popupCompletePage(
+        stored.origin,
+        {
+          ok: true,
+          code,
+          state: stored.state,
+          ...(stored.provider && { provider: stored.provider }),
+        },
+        nonce,
+      ),
+    );
+  })
   .get("/account/sign-in/:provider", async (c) => {
     const provider = c.req.param("provider");
     if (!signInProviders(c.env).includes(provider)) return c.notFound();
+    if (c.req.query("popup") === "1") {
+      const clientId = c.req.query("client_id") === "hosted" ? "hosted" : "web";
+      const origin = isAllowedPopupOrigin(c.req.query("origin") ?? "");
+      const codeChallenge = (c.req.query("code_challenge") ?? "").trim();
+      const state = (c.req.query("state") ?? "").trim();
+      if (!origin || !PKCE_CHALLENGE.test(codeChallenge) || !STATE_PATTERN.test(state)) {
+        return c.html(
+          connectErrorPage("That sign-in request isn't valid. Try starting again."),
+          400,
+        );
+      }
+      const tx = toBase64UrlBytes(crypto.getRandomValues(new Uint8Array(24)));
+      const txHash = await sha256Hex(tx);
+      const now = Date.now();
+      const nowIso = new Date(now).toISOString();
+      const expiresIso = new Date(now + 10 * 60 * 1000).toISOString();
+      const id = toBase64UrlBytes(crypto.getRandomValues(new Uint8Array(18)));
+      await c.env.DB.prepare(
+        "INSERT INTO verifications (id, identifier, value, expires_at, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?)",
+      )
+        .bind(
+          id,
+          `popup-tx:${txHash}`,
+          JSON.stringify({ origin, codeChallenge, state, clientId, provider }),
+          expiresIso,
+          nowIso,
+          nowIso,
+        )
+        .run();
+      const query = new URLSearchParams({ tx });
+      const callbackURL = `/account/popup-complete?${query}`;
+      const errorCallbackURL = `/account/popup-complete?${query}&error=sign_in`;
+      const { headers, response } = await authFor(c.env).api.signInSocial({
+        body: { provider, callbackURL, errorCallbackURL, disableRedirect: true },
+        returnHeaders: true,
+      });
+      if (!response.url) return c.redirect(errorCallbackURL);
+      forwardCookies(c, headers);
+      setCookie(c, "aurral_popup_tx", tx, {
+        httpOnly: true,
+        sameSite: "Lax",
+        secure: c.env.HUB_ORIGIN.startsWith("https://"),
+        path: "/account/popup-complete",
+        maxAge: 600,
+      });
+      return c.redirect(response.url);
+    }
     const code = normalizeCode(c.req.query("code"));
     const next = normalizeNext(c.req.query("next"));
     const { headers, response } = await authFor(c.env).api.signInSocial({
@@ -1263,6 +1831,16 @@ const pages = new Hono<Env>()
     );
     if (!params) {
       return c.html(connectErrorPage("That sign-in request isn't valid. Try starting again."), 400);
+    }
+    const requestedProvider = (c.req.query("provider") ?? "").trim();
+    if (requestedProvider && signInProviders(c.env).includes(requestedProvider)) {
+      const existingSession = await sessionOf(c);
+      if (!existingSession) {
+        return c.redirect(
+          `/account/sign-in/${encodeURIComponent(requestedProvider)}?next=${encodeURIComponent(params.next)}`,
+          302,
+        );
+      }
     }
     const user = await signedIn(c, null, params.next);
     if ("page" in user) return user.page;

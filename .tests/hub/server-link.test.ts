@@ -906,3 +906,155 @@ test("POST /api/hub-link requires recent authentication before starting a sign-i
   assert.equal(((await freshRes.json()) as { state?: string }).state, "pending");
   userOps.deleteUser(bypassUser.id);
 });
+
+test("in-app direct Aurral sign-in approves via client token and exchanges for a local session", async () => {
+  const { createConnectClientToken } = await import("../../hub/src/connect.ts");
+  const { getSessionByToken } = await import("../../backend/config/session-helpers.ts");
+
+  const pending = await link.startHubLink(lee);
+  await approve(pending.state === "pending" ? pending.code : "", "account-direct", "direct_user");
+  await link.hubLinkStatus(lee.id);
+  await link.setHubLinkSignIn(lee.id, true);
+
+  const { token: clientToken } = await createConnectClientToken(hubEnv.DB, {
+    accountId: "account-direct",
+    clientId: "web",
+  });
+
+  const postJson = (path: string, body?: unknown) =>
+    app.request(
+      `/api${path}`,
+      {
+        method: "POST",
+        headers: {
+          "content-type": "application/json",
+          host: "music.local:2875",
+        },
+        body: body === undefined ? undefined : JSON.stringify(body),
+      },
+      { incoming: { headers: {}, socket: { remoteAddress: "127.0.0.1" } } },
+    );
+
+  const startedRes = await postJson("/auth/hub/direct/start");
+  assert.equal(startedRes.status, 200);
+  const started = (await startedRes.json()) as {
+    requestId: string;
+    state: string;
+    verifier: string;
+    origin: string;
+  };
+  assert.equal(started.origin, HUB);
+  assert.ok(started.requestId && started.state && started.verifier);
+
+  const unauthApprove = await hub.request(
+    `${HUB}/v1/connect/sign-in/approve`,
+    {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ requestId: started.requestId }),
+    },
+    hubEnv,
+  );
+  assert.equal(unauthApprove.status, 401);
+
+  const approveRes = await hub.request(
+    `${HUB}/v1/connect/sign-in/approve`,
+    {
+      method: "POST",
+      headers: {
+        authorization: `Bearer ${clientToken}`,
+        "content-type": "application/json",
+      },
+      body: JSON.stringify({ requestId: started.requestId }),
+    },
+    hubEnv,
+  );
+  assert.equal(approveRes.status, 200);
+  const approved = (await approveRes.json()) as { code: string; expiresAt: number };
+  assert.ok(approved.code.length > 0 && approved.expiresAt > Date.now());
+
+  const badComplete = await postJson("/auth/hub/direct/complete", {
+    code: approved.code,
+    state: started.state,
+    verifier: "wrong-verifier",
+  });
+  assert.equal(badComplete.status, 400);
+
+  const startedRes2 = await postJson("/auth/hub/direct/start");
+  assert.equal(startedRes2.status, 200);
+  const started2 = (await startedRes2.json()) as {
+    requestId: string;
+    state: string;
+    verifier: string;
+  };
+  const approveRes2 = await hub.request(
+    `${HUB}/v1/connect/sign-in/approve`,
+    {
+      method: "POST",
+      headers: {
+        authorization: `Bearer ${clientToken}`,
+        "content-type": "application/json",
+      },
+      body: JSON.stringify({ requestId: started2.requestId }),
+    },
+    hubEnv,
+  );
+  assert.equal(approveRes2.status, 200);
+  const approved2 = (await approveRes2.json()) as { code: string };
+
+  const completed = await postJson("/auth/hub/direct/complete", {
+    code: approved2.code,
+    state: started2.state,
+    verifier: started2.verifier,
+  });
+  assert.equal(completed.status, 200);
+  const body = (await completed.json()) as {
+    token: string;
+    user: { id: number; username: string };
+  };
+  assert.equal(body.user.id, lee.id);
+  assert.equal(body.user.username, lee.username);
+  const session = getSessionByToken(body.token);
+  assert.ok(session && session.reauthenticatedAt > 0);
+
+  await link.setHubLinkSignIn(lee.id, false);
+  const blockedStart = await postJson("/auth/hub/direct/start");
+  assert.equal(blockedStart.status, 403);
+
+  const adminPending = await link.startHubLink(admin);
+  await approve(
+    adminPending.state === "pending" ? adminPending.code : "",
+    "account-direct-admin",
+    "direct_admin",
+  );
+  await link.hubLinkStatus(admin.id);
+  await link.setHubLinkSignIn(admin.id, true);
+
+  const startedRes3 = await postJson("/auth/hub/direct/start");
+  assert.equal(startedRes3.status, 200);
+  const started3 = (await startedRes3.json()) as {
+    requestId: string;
+    state: string;
+    verifier: string;
+  };
+  const approveRes3 = await hub.request(
+    `${HUB}/v1/connect/sign-in/approve`,
+    {
+      method: "POST",
+      headers: {
+        authorization: `Bearer ${clientToken}`,
+        "content-type": "application/json",
+      },
+      body: JSON.stringify({ requestId: started3.requestId }),
+    },
+    hubEnv,
+  );
+  assert.equal(approveRes3.status, 200);
+  const approved3 = (await approveRes3.json()) as { code: string };
+  const disabledComplete = await postJson("/auth/hub/direct/complete", {
+    code: approved3.code,
+    state: started3.state,
+    verifier: started3.verifier,
+  });
+  assert.equal(disabledComplete.status, 403);
+});

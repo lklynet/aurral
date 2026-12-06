@@ -22,7 +22,7 @@ import type { PolarBillingInterval, PolarSubscriptionEvent } from "./polar.ts";
 export const CONNECT_AUTH_CODE_MS = 2 * 60 * 1000;
 export const CONNECT_CLIENT_TOKEN_MS = 30 * 24 * 60 * 60 * 1000;
 
-export const CONNECT_CLIENTS = ["hosted", "desktop", "mobile"] as const;
+export const CONNECT_CLIENTS = ["hosted", "desktop", "mobile", "web"] as const;
 export type ConnectClientId = (typeof CONNECT_CLIENTS)[number];
 
 export type EntitlementStatus = "none" | "trial" | "active" | "past_due" | "canceled";
@@ -954,13 +954,39 @@ export async function updateRelayStatus(
   );
 }
 
+export function isAllowedPopupOrigin(raw: string): string | null {
+  if (!raw || raw.length > 256) return null;
+  let url: URL;
+  try {
+    url = new URL(raw);
+  } catch {
+    return null;
+  }
+  if (
+    (url.protocol !== "http:" && url.protocol !== "https:") ||
+    !url.hostname ||
+    url.username ||
+    url.password ||
+    url.pathname !== "/" ||
+    url.search ||
+    url.hash
+  ) {
+    return null;
+  }
+  return url.origin;
+}
+
 export function isAllowedRedirectUri(
   clientId: ConnectClientId,
   redirectUri: string,
   appOrigin: string,
 ): boolean {
   const normalizedApp = appOrigin.replace(/\/+$/, "");
+  if (redirectUri.startsWith("popup:") && (clientId === "web" || clientId === "hosted")) {
+    return isAllowedPopupOrigin(redirectUri.slice(6)) !== null;
+  }
   if (clientId === "hosted") return redirectUri === `${normalizedApp}/connect/callback`;
+  if (clientId === "web") return false;
   if (clientId === "mobile") return redirectUri === "aurral://connect/callback";
   if (redirectUri === "aurral://connect/callback") return true;
   let url: URL;
@@ -1018,6 +1044,29 @@ export async function createConnectAuthCode(
   return { code, expiresAt };
 }
 
+export async function createConnectClientToken(
+  db: D1Database,
+  params: {
+    accountId: string;
+    clientId: ConnectClientId;
+    now?: number;
+  },
+) {
+  const now = params.now ?? Date.now();
+  const token = randomToken();
+  const tokenHash = await sha256Hex(token);
+  const expiresAt = now + CONNECT_CLIENT_TOKEN_MS;
+  await db.batch([
+    db.prepare("DELETE FROM connect_client_tokens WHERE expires_at <= ?").bind(now),
+    db
+      .prepare(
+        "INSERT INTO connect_client_tokens (token_hash, account_id, client_id, created_at, expires_at) VALUES (?, ?, ?, ?, ?)",
+      )
+      .bind(tokenHash, params.accountId, params.clientId, now, expiresAt),
+  ]);
+  return { token, expiresAt, accountId: params.accountId };
+}
+
 export async function exchangeConnectAuthCode(
   db: D1Database,
   params: {
@@ -1036,7 +1085,7 @@ export async function exchangeConnectAuthCode(
     .bind(codeHash)
     .first<{
       account_id: string;
-      client_id: string;
+      client_id: ConnectClientId;
       redirect_uri: string;
       code_challenge: string;
       expires_at: number;
@@ -1053,18 +1102,11 @@ export async function exchangeConnectAuthCode(
     .run();
   if (!consumed.meta.changes) return null;
 
-  const token = randomToken();
-  const tokenHash = await sha256Hex(token);
-  const expiresAt = now + CONNECT_CLIENT_TOKEN_MS;
-  await db.batch([
-    db.prepare("DELETE FROM connect_client_tokens WHERE expires_at <= ?").bind(now),
-    db
-      .prepare(
-        "INSERT INTO connect_client_tokens (token_hash, account_id, client_id, created_at, expires_at) VALUES (?, ?, ?, ?, ?)",
-      )
-      .bind(tokenHash, row.account_id, row.client_id, now, expiresAt),
-  ]);
-  return { token, expiresAt, accountId: row.account_id };
+  return createConnectClientToken(db, {
+    accountId: row.account_id,
+    clientId: row.client_id,
+    now,
+  });
 }
 
 export async function resolveConnectClientSession(

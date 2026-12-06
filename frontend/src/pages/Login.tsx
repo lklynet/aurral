@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import type { FormEvent } from "react";
 import { useAuth } from "../contexts/AuthContext";
+import { useAurralAccount } from "../contexts/AurralAccountContext";
 import { useDocumentTitle } from "../hooks/useDocumentTitle";
 import { useSiteLogo } from "../hooks/useSiteLogo";
 import { getAppBasePath } from "../utils/basePath.ts";
@@ -14,8 +15,8 @@ import {
   hostOf,
   updateActiveServer,
 } from "../utils/server.ts";
-import { consumeHostedLoginNotice } from "../hosted/connectAuth.ts";
-import { asApiError } from "../utils/api/core.ts";
+import { approveHubServerSignIn, consumeHostedLoginNotice } from "../hosted/connectAuth.ts";
+import { asApiError, setStoredAuth } from "../utils/api/core.ts";
 import { authClient } from "../utils/api/clients/auth.ts";
 import { parseResponse } from "hono/client";
 import { DESKTOP_HUB_SIGN_IN_FEATURE } from "../../../lib/desktop.ts";
@@ -41,7 +42,8 @@ const Login = () => {
   const [connectNotice] = useState(() =>
     HOSTED && activeServer ? consumeHostedLoginNotice(activeServer.address) : null,
   );
-  const { login, bootstrap } = useAuth();
+  const { login, bootstrap, refreshAuth } = useAuth();
+  const { signIn } = useAurralAccount();
   const oidcEnabled = !HOSTED && !!bootstrap?.oidcEnabled;
   const googleEnabled = !HOSTED && !!bootstrap?.googleLoginEnabled;
   const desktopHubEnabled =
@@ -101,30 +103,85 @@ const Login = () => {
 
   const handleHubLogin = async () => {
     if (startingSso) return;
-    if (!desktopHubEnabled || !desktop) {
-      setStartingSso(true);
-      rememberShareImport();
-      const basePath = getAppBasePath();
-      const query =
-        basePath && basePath !== "/" ? `?base_path=${encodeURIComponent(basePath)}` : "";
-      window.location.assign(buildApiUrl(`/api/auth/hub/login${query}`));
-      return;
-    }
-
     const attempt = ++hubAttemptRef.current;
     const isCurrent = () => hubAttemptRef.current === attempt;
     let completed = false;
     setStartingSso(true);
     setHubPhase("starting");
     setError("");
-    hubSignInActiveRef.current = true;
+    rememberShareImport();
+
     try {
+      const started = await parseResponse(authClient.hub.direct.start.$post()).catch(() => null);
+      if (!isCurrent()) return;
+
+      if (started) {
+        setStartingSso(false);
+        setHubPhase("idle");
+        const signed = await signIn({
+          hubOrigin: started.origin,
+          title: "Sign in with Aurral",
+          subtitle:
+            activeServer && !onThisComputer
+              ? `Sign in to ${activeServer.name || hostOf(activeServer.address)}.`
+              : "Sign in with the Aurral account linked to this server.",
+          confirmLabel: (handle) => `Sign in as @${handle}`,
+        });
+        if (!isCurrent() || !signed) return;
+        setStartingSso(true);
+        setHubPhase("completing");
+        const approved = await approveHubServerSignIn(
+          signed.token,
+          started.requestId,
+          started.origin,
+        );
+        if (!isCurrent()) return;
+        if (!approved.ok) {
+          setError(
+            approved.reason === "rate_limited"
+              ? "Too many sign-in attempts. Wait a minute and try again."
+              : "Couldn't finish signing in with Aurral. Try again.",
+          );
+          return;
+        }
+        const session = await parseResponse(
+          authClient.hub.direct.complete.$post({
+            json: { code: approved.code, state: started.state, verifier: started.verifier },
+          }),
+        );
+        if (!isCurrent()) return;
+        if (activeServer) {
+          completed = true;
+          updateActiveServer({ token: session.token, username: session.user.username });
+          window.location.reload();
+        } else {
+          setStoredAuth({ token: session.token });
+          const authed = await refreshAuth();
+          if (!isCurrent()) return;
+          if (authed) {
+            completed = true;
+          } else {
+            setError("Couldn't finish signing in with Aurral. Try again.");
+          }
+        }
+        return;
+      }
+
+      if (!desktopHubEnabled || !desktop) {
+        const basePath = getAppBasePath();
+        const query =
+          basePath && basePath !== "/" ? `?base_path=${encodeURIComponent(basePath)}` : "";
+        window.location.assign(buildApiUrl(`/api/auth/hub/login${query}`));
+        return;
+      }
+
+      hubSignInActiveRef.current = true;
       const redirectUri = await desktop.invoke("signIn:begin", "/api/auth/hub/callback");
       if (!isCurrent()) {
         void desktop.invoke("signIn:cancel");
         return;
       }
-      const started = await parseResponse(
+      const desktopStarted = await parseResponse(
         authClient.hub.desktop.start.$post({ json: { returnTo: redirectUri } }),
       );
       if (!isCurrent()) {
@@ -132,7 +189,7 @@ const Login = () => {
         return;
       }
       setHubPhase("browser");
-      const outcome = await desktop.invoke("signIn:finish", started.authUrl);
+      const outcome = await desktop.invoke("signIn:finish", desktopStarted.authUrl);
       if (!isCurrent()) return;
       if ("error" in outcome) {
         if (outcome.error !== "cancelled") {
@@ -140,14 +197,18 @@ const Login = () => {
         }
         return;
       }
-      if (outcome.state !== started.state) {
+      if (outcome.state !== desktopStarted.state) {
         setError("Sign in with Aurral didn't finish. Try again.");
         return;
       }
       setHubPhase("completing");
       const session = await parseResponse(
         authClient.hub.desktop.complete.$post({
-          json: { code: outcome.code, state: outcome.state, verifier: started.verifier },
+          json: {
+            code: outcome.code,
+            state: outcome.state,
+            verifier: desktopStarted.verifier,
+          },
         }),
       );
       if (!isCurrent()) return;
@@ -157,7 +218,7 @@ const Login = () => {
       window.location.reload();
     } catch (failure) {
       if (!isCurrent()) return;
-      void desktop.invoke("signIn:cancel");
+      if (hubSignInActiveRef.current) void desktop?.invoke("signIn:cancel");
       const apiError = asApiError(failure);
       const data = apiError?.response?.data;
       const serverMessage =

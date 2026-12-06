@@ -93,7 +93,7 @@ const SETTINGS_SEARCH: Record<SettingsSectionId, Record<string, SettingsSearchEn
       when: "signInMethods",
     },
     "API access": "API key X-Api-Key api_key token copy rotate",
-    "aurral.org account": "link unlink handle community publish",
+    "Aurral account": "aurral.org link unlink handle community publish",
   },
   listening: {
     Services: "scrobbling listening history recommendations",

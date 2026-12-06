@@ -7,6 +7,7 @@ import { DotLoader } from "../../../components/DotLoader";
 import { ExternalLink } from "../../../components/icons";
 import { useHubLink } from "../../../components/PlayerFriends";
 import { useAuth } from "../../../contexts/AuthContext";
+import { useAurralAccount } from "../../../contexts/AurralAccountContext";
 import { useToast } from "../../../contexts/ToastContext";
 import { SettingsLink } from "../../../navigation/settingsRoute";
 import { queryKeys } from "../../../queryClient.ts";
@@ -65,21 +66,37 @@ function connectErrorInfo(error: unknown) {
 }
 
 function LinkedBillingHelp({ handle, hubOrigin }: { handle: string | null; hubOrigin: string }) {
-  const accountUrl = `${hubOrigin}/account`;
+  const { openManageAccount } = useAurralAccount();
   if (!handle) {
     return (
-      <a href={accountUrl} target="_blank" rel="noopener noreferrer" className="settings-link">
+      <button
+        type="button"
+        className="settings-link"
+        onClick={() => openManageAccount({ tab: "billing", hubOrigin })}
+      >
         Manage billing
-      </a>
+      </button>
     );
   }
   return (
     <>
       Linked as @{handle}
       {"\u00A0·\u00A0"}
-      <a href={accountUrl} target="_blank" rel="noopener noreferrer" className="settings-link">
-        Manage billing
-      </a>
+      <button
+        type="button"
+        className="settings-link"
+        onClick={() => openManageAccount({ tab: "connect", hubOrigin })}
+      >
+        Manage account
+      </button>
+      {"\u00A0·\u00A0"}
+      <button
+        type="button"
+        className="settings-link"
+        onClick={() => openManageAccount({ tab: "billing", hubOrigin })}
+      >
+        Billing
+      </button>
     </>
   );
 }
@@ -118,6 +135,7 @@ function SetupConnect({
   onEnabled: (next: ConnectStatus) => void;
 }) {
   const formId = useId();
+  const { openManageAccount } = useAurralAccount();
   const { showSuccess } = useToast();
   const [name, setName] = useState(
     status.name || (onThisComputer ? "This computer" : "Home Server"),
@@ -308,31 +326,28 @@ function SetupConnect({
         {formError ? (
           <SettingsNote tone="error">
             {formError}{" "}
-            <a
-              href={`${status.hubOrigin}/account`}
-              target="_blank"
-              rel="noopener noreferrer"
+            <button
+              type="button"
               className="settings-link"
+              onClick={() => openManageAccount({ tab: "connect", hubOrigin: status.hubOrigin })}
             >
-              Manage on aurral.org
-            </a>
+              Manage account
+            </button>
           </SettingsNote>
         ) : null}
         <SettingsActions>
           {mustSubscribe ? (
-            <a
-              href={`${status.hubOrigin}/account`}
-              target="_blank"
-              rel="noopener noreferrer"
+            <button
+              type="button"
               className="btn btn-primary btn-sm"
               onClick={() => {
                 autoStartedRef.current = false;
                 setAwaitingCheckout(true);
+                openManageAccount({ tab: "billing", hubOrigin: status.hubOrigin });
               }}
             >
-              Subscribe on aurral.org
-              <ExternalLink aria-hidden="true" />
-            </a>
+              Subscribe to Aurral Connect
+            </button>
           ) : (
             <button type="submit" className="btn btn-primary btn-sm" disabled={!canSubmit}>
               {enable.isPending || loadingAccount ? <DotLoader size="xs" label={null} /> : null}
@@ -378,6 +393,7 @@ function ActiveConnect({
   onUpdated: (next: ConnectStatus) => void;
 }) {
   const formId = useId();
+  const { openManageAccount } = useAurralAccount();
   const { user } = useAuth();
   const identities = useMyIdentities();
   const accountQuery = useConnectAccount(userId);
@@ -456,7 +472,6 @@ function ActiveConnect({
     setPendingSlug(candidate);
   };
 
-  const billingUrl = `${status.hubOrigin}/account`;
   const appHost = new URL(status.appOrigin).host;
   const turnOffWarning = `${currentHost} stops working. Nobody else can claim it for 90 days. Aurral keeps working at home.`;
 
@@ -510,14 +525,13 @@ function ActiveConnect({
             label="Subscription needed"
             help={handle ? `Linked as @${handle}` : undefined}
           >
-            <a
-              href={billingUrl}
-              target="_blank"
-              rel="noopener noreferrer"
+            <button
+              type="button"
               className="btn btn-primary btn-sm"
+              onClick={() => openManageAccount({ tab: "billing", hubOrigin: status.hubOrigin })}
             >
               Manage billing
-            </a>
+            </button>
           </SettingsRow>
         ) : status.state === "replaced" ? (
           <SettingsRow
@@ -801,6 +815,7 @@ export function ConnectSection() {
               label="aurral.org account"
               help="Free. Aurral Connect is a paid add-on to it."
               primary
+              showWizard={false}
             />
           )}
         </SettingsGroup>

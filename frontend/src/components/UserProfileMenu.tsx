@@ -1,11 +1,16 @@
 import { useState, useEffect, useRef } from "react";
 import { Link, useLocation } from "react-router";
+import { useQuery } from "@tanstack/react-query";
+import { parseResponse } from "hono/client";
 import { SettingsLink } from "../navigation/settingsRoute";
-import { BellRinging, User, Heart, LogOut, ExternalLink, GitHub, Settings } from "./icons";
+import { BellRinging, Globe, User, Heart, LogOut, ExternalLink, GitHub, Settings } from "./icons";
 import { useAuth } from "../contexts/AuthContext";
+import { useAurralAccount } from "../contexts/AurralAccountContext";
 import { useWrappedSeason } from "../hooks/useWrapped.ts";
 import { useStorageHealth } from "../hooks/useStorageHealth";
 import { useAfterPaint } from "../hooks/useAfterPaint.ts";
+import { queryKeys } from "../queryClient.ts";
+import { hubLinkClient } from "../utils/api/clients/hubLink.ts";
 import TooltipButton from "./TooltipButton";
 import { serverMenuItems } from "./serverMenuItems";
 import { HOSTED } from "../utils/server.ts";
@@ -16,12 +21,24 @@ function UserProfileMenu() {
   const menuRef = useRef<HTMLDivElement>(null);
   const triggerRef = useRef<HTMLButtonElement>(null);
   const { authRequired, canLogOut, logout, user } = useAuth();
+  const { linkServerAccount, openManageAccount } = useAurralAccount();
   const afterPaint = useAfterPaint();
   const wrappedSeason = useWrappedSeason();
   const { hasFailure: hasStorageFailure } = useStorageHealth({
     enabled:
       (afterPaint || menuOpen) && (user?.role === "admin" || !!user?.permissions?.accessSettings),
   });
+  const hubLinkQuery = useQuery({
+    queryKey: queryKeys.hubLink(user?.id),
+    queryFn: ({ signal }) => parseResponse(hubLinkClient.$get({}, { init: { signal } })),
+    enabled: menuOpen && user?.id != null,
+  });
+  const hubLink = hubLinkQuery.data;
+  const showAurralAccount =
+    user?.id != null &&
+    hubLink != null &&
+    (hubLink.available || hubLink.state === "linked" || hubLink.state === "broken");
+  const isHubLinked = hubLink?.state === "linked";
 
   useEffect(() => {
     if (!menuOpen) return undefined;
@@ -105,6 +122,35 @@ function UserProfileMenu() {
                 <span>Profile</span>
               </SettingsLink>
             </li>
+            {showAurralAccount ? (
+              <li role="none">
+                <button
+                  type="button"
+                  role="menuitem"
+                  className="app-profile-menu__item"
+                  onClick={() => {
+                    closeMenu();
+                    if (isHubLinked) {
+                      openManageAccount({ tab: "connect", hubOrigin: hubLink.origin });
+                    } else {
+                      void linkServerAccount({
+                        hubOrigin: hubLink?.origin,
+                        forceFresh: hubLink?.state === "broken",
+                      });
+                    }
+                  }}
+                >
+                  <Globe className="app-profile-menu__item-icon" />
+                  <span>
+                    {isHubLinked
+                      ? `Aurral (@${hubLink.handle})`
+                      : hubLink?.state === "broken"
+                        ? "Relink Aurral account"
+                        : "Sign in to Aurral"}
+                  </span>
+                </button>
+              </li>
+            ) : null}
             <li role="none">
               <SettingsLink
                 to={hasStorageFailure ? "status" : ""}

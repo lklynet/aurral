@@ -362,6 +362,7 @@ export async function hubLinkStatus(userId: number) {
     return {
       ...base,
       state: link.broken ? ("broken" as const) : ("linked" as const),
+      instanceId: getShareInstance().id,
       handle: link.handle,
       linkedAt: link.linked_at,
       sharing: link.share_listening === 1,
