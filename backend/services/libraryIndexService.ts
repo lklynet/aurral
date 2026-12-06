@@ -241,7 +241,7 @@ function holdsMostSongs(album: UntaggedLibraryAlbum, group: NormalizedAlbum) {
 // that holds at least half of its songs, so it lists its tracks like a tagged
 // album.
 async function matchUntaggedLibraryAlbums(retry: boolean) {
-  let changed = false;
+  const matchedAlbumIds: number[] = [];
   for (const album of getUntaggedLibraryAlbums({ retry })) {
     let releaseGroup;
     try {
@@ -260,10 +260,14 @@ async function matchUntaggedLibraryAlbums(retry: boolean) {
       );
       break;
     }
-    if (!releaseGroup) noteLibraryAlbumLookup(album.id, album.basis);
-    else if (assignLibraryAlbumReleaseGroup(album.id, releaseGroup) != null) changed = true;
+    if (!releaseGroup) {
+      noteLibraryAlbumLookup(album.id, album.basis);
+    } else {
+      const matchedAlbumId = assignLibraryAlbumReleaseGroup(album.id, releaseGroup);
+      if (matchedAlbumId != null) matchedAlbumIds.push(matchedAlbumId);
+    }
   }
-  return changed;
+  return matchedAlbumIds;
 }
 
 // Each album with a MusicBrainz release group lists the tracks of the release
@@ -535,10 +539,17 @@ export async function scanConfiguredLibrary({
     }
     artistsResolved = (await resolveUnmatchedLibraryArtists()) || artistsResolved;
     progress.step();
-    albumsMatched = await matchUntaggedLibraryAlbums(force);
+    const matchedAlbumIds = await matchUntaggedLibraryAlbums(force);
+    albumsMatched = matchedAlbumIds.length > 0;
     progress.step();
     if (albumIdsToList !== null) {
-      for (const albumId of getLibraryAlbumIdsForMediaScopes(changedFiles, SCAN_MEDIA_SOURCES)) {
+      for (const albumId of matchedAlbumIds) albumIdsToList.add(albumId);
+      // Scan-time album merges can move files that were already current, so the
+      // request paths need reading again after scanning as well as the changed files.
+      for (const albumId of getLibraryAlbumIdsForMediaScopes(
+        [...(changedPaths || []), ...changedFiles],
+        SCAN_MEDIA_SOURCES,
+      )) {
         albumIdsToList.add(albumId);
       }
     }

@@ -947,12 +947,12 @@ type TestReleaseGroup = {
 async function withReleaseGroups(
   releaseGroups: Record<string, TestReleaseGroup>,
   run: (state: { up: boolean; requests: string[] }) => Promise<void>,
+  artists: Record<string, { name: string; albums: string[] }> = {},
 ) {
   const state = { up: true, requests: [] as string[] };
   const server = await createMockHttpServer((request, response) => {
-    const id = new URL(requireValue(requireValue(request).url), "http://mock").pathname
-      .split("/")
-      .at(-1);
+    const pathname = new URL(requireValue(requireValue(request).url), "http://mock").pathname;
+    const id = pathname.split("/").at(-1);
     assert.ok(id != null);
     state.requests.push(id);
     const group = releaseGroups[id];
@@ -960,6 +960,26 @@ async function withReleaseGroups(
     if (!state.up) {
       response.writeHead(500);
       response.end("{}");
+      return;
+    }
+    if (pathname.startsWith("/v1/artist/")) {
+      const artist = artists[id];
+      response.end(
+        JSON.stringify({
+          id,
+          name: artist?.name || "",
+          sortName: artist?.name || "",
+          albums: (artist?.albums || []).map((albumId) => ({
+            id: albumId,
+            title: releaseGroups[albumId]?.title || "",
+            type: "Album",
+            secondaryTypes: [],
+          })),
+          appearsOn: [],
+          topTracks: [],
+          similar: [],
+        }),
+      );
       return;
     }
     if (!group) {
@@ -1165,6 +1185,205 @@ test("a single-file scan lists only its album, while multi-file and full scans l
     );
   } finally {
     removeArtistsNamed(artist);
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test("a targeted folder scan completes the surviving album after a legacy duplicate merge", async () => {
+  const root = await mkdtemp(path.join(tmpdir(), "aurral-legacy-merge-scope-"));
+  const artistName = `Legacy Merge ${process.pid}`;
+  const artistMbid = uuid("dddddddd", 37);
+  const title = `Legacy Merge Album ${process.pid}`;
+  const listed = listedAlbum(artistName, artistMbid, title, 370, ["One", "Two"]);
+  const releaseId = uuid("bbbbbbbb", 370);
+  const recording = requireFixture(listed.group.recordings.One);
+  try {
+    const filePath = await listed.file(root, "One", releaseId);
+    const fileStat = await stat(filePath);
+    const artist = upsertLibraryArtist({
+      identityKey: `mbid:${artistMbid}`,
+      mbid: artistMbid,
+      name: artistName,
+      syncSearch: false,
+    });
+    const surviving = upsertLibraryAlbum({
+      identityKey: `release-group:${listed.releaseGroup}`,
+      mbid: releaseId,
+      releaseGroupMbid: listed.releaseGroup,
+      artistId: artist.id,
+      title,
+      albumArtist: artistName,
+      syncSearch: false,
+    });
+    const duplicate = upsertLibraryAlbum({
+      identityKey: `release-group:${releaseId}`,
+      artistId: artist.id,
+      title,
+      albumArtist: artistName,
+      syncSearch: false,
+    });
+    const track = upsertLibraryTrack({
+      identityKey: `recording:${recording}`,
+      mbid: recording,
+      title: "One",
+      artistName,
+      syncSearch: false,
+    });
+    linkLibraryAlbumTrack({
+      albumId: duplicate.id,
+      trackId: track.id,
+      discNumber: 1,
+      trackNumber: 1,
+      syncSearch: false,
+    });
+    upsertLibraryMediaFile({
+      trackId: track.id,
+      albumId: duplicate.id,
+      source: "aurral",
+      path: filePath,
+      format: "flac",
+      size: fileStat.size,
+      mtimeMs: fileStat.mtimeMs,
+      releaseTagged: true,
+      available: true,
+    });
+
+    await withReleaseGroups({ [listed.releaseGroup]: listed.group }, async (provider) => {
+      await scanConfiguredLibrary({
+        musicRoot: root,
+        includeReadOnly: false,
+        changedPaths: [path.dirname(filePath)],
+      });
+
+      assert.deepEqual(provider.requests, [listed.releaseGroup]);
+      assert.deepEqual(albumListing(title), [
+        ["One", "have"],
+        ["Two", "missing"],
+      ]);
+      const moved = db
+        .prepare<[string], number>("SELECT album_id FROM library_media_files WHERE path = ?")
+        .pluck()
+        .get(filePath);
+      assert.equal(moved, surviving.id);
+    });
+  } finally {
+    removeArtistsNamed(artistName);
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test("a targeted scan completes an album newly matched outside its paths without listing unrelated albums", async () => {
+  const root = await mkdtemp(path.join(tmpdir(), "aurral-newly-matched-scope-"));
+  const artistName = `Newly Matched ${process.pid}`;
+  const artistMbid = uuid("dddddddd", 38);
+  const title = `Newly Matched Album ${process.pid}`;
+  const listed = listedAlbum(artistName, artistMbid, title, 380, ["One", "Two"]);
+  const recording = requireFixture(listed.group.recordings.One);
+  const unrelated = listedAlbum(
+    `Unrelated Scope ${process.pid}`,
+    uuid("dddddddd", 39),
+    `Unrelated Scope Album ${process.pid}`,
+    381,
+    ["Other"],
+  );
+  const inputFolder = path.join(root, "input");
+  const outsideFile = path.join(root, "outside", "01 One.flac");
+  try {
+    await mkdir(inputFolder, { recursive: true });
+    await makeTrack(outsideFile, {
+      ARTIST: artistName,
+      ALBUMARTIST: artistName,
+      ALBUM: title,
+      TITLE: "One",
+      TRACKNUMBER: 1,
+    });
+    const fileStat = await stat(outsideFile);
+    const artist = upsertLibraryArtist({
+      identityKey: `mbid:${artistMbid}`,
+      mbid: artistMbid,
+      name: artistName,
+      syncSearch: false,
+    });
+    const albumKey = buildFallbackIdentityKey("album", `mbid:${artistMbid}`, title);
+    const album = upsertLibraryAlbum({
+      identityKey: albumKey,
+      artistId: artist.id,
+      title,
+      albumArtist: artistName,
+      syncSearch: false,
+    });
+    const track = upsertLibraryTrack({
+      identityKey: `recording:${recording}`,
+      mbid: recording,
+      title: "One",
+      artistName,
+      syncSearch: false,
+    });
+    linkLibraryAlbumTrack({
+      albumId: album.id,
+      trackId: track.id,
+      discNumber: 1,
+      trackNumber: 1,
+      syncSearch: false,
+    });
+    upsertLibraryMediaFile({
+      trackId: track.id,
+      albumId: album.id,
+      source: "aurral",
+      path: outsideFile,
+      format: "flac",
+      size: fileStat.size,
+      mtimeMs: fileStat.mtimeMs,
+      available: true,
+    });
+    const unrelatedArtist = upsertLibraryArtist({
+      identityKey: `mbid:${unrelated.group.artistMbid}`,
+      mbid: unrelated.group.artistMbid,
+      name: unrelated.group.artist,
+      syncSearch: false,
+    });
+    upsertLibraryAlbum({
+      identityKey: `release-group:${unrelated.releaseGroup}`,
+      releaseGroupMbid: unrelated.releaseGroup,
+      artistId: unrelatedArtist.id,
+      title: unrelated.group.title,
+      albumArtist: unrelated.group.artist,
+      syncSearch: false,
+    });
+
+    await withReleaseGroups(
+      {
+        [listed.releaseGroup]: listed.group,
+        [unrelated.releaseGroup]: unrelated.group,
+      },
+      async (provider) => {
+        await scanConfiguredLibrary({
+          musicRoot: root,
+          includeReadOnly: false,
+          changedPaths: [inputFolder],
+        });
+
+        assert.equal(
+          db
+            .prepare<[string], string | null>(
+              "SELECT release_group_mbid FROM library_albums WHERE title = ?",
+            )
+            .pluck()
+            .get(title),
+          listed.releaseGroup,
+        );
+        assert.deepEqual(albumListing(title), [
+          ["One", "have"],
+          ["Two", "missing"],
+        ]);
+        assert.deepEqual(albumListing(unrelated.group.title), []);
+        assert.equal(provider.requests.includes(unrelated.releaseGroup), false);
+      },
+      { [artistMbid]: { name: artistName, albums: [listed.releaseGroup] } },
+    );
+  } finally {
+    removeArtistsNamed(artistName);
+    removeArtistsNamed(unrelated.group.artist);
     await rm(root, { recursive: true, force: true });
   }
 });
