@@ -84,3 +84,53 @@ test("an invalid custom ListenBrainz server URL is rejected", async () => {
   assert.equal(response.status, 400);
   assert.equal(scrobbleConnectionStore.getConnection(user.id, "listenbrainz"), null);
 });
+
+test("a custom ListenBrainz server URL with a trailing /1 is normalized", async () => {
+  const user = userOps.createUser("listener-custom-v1", "hash", "user");
+  assert.ok(user);
+  const url = await fakeListenbrainz("v1-token");
+
+  const response = await signedInAs(testUser(user.id))
+    .route("/", api)
+    .request("/scrobbling/listenbrainz/link", {
+      method: "PUT",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ url: `${url}/1/`, token: "v1-token" }),
+    });
+
+  assert.equal(response.status, 200);
+  const connection = scrobbleConnectionStore.getConnection(user.id, "listenbrainz");
+  assert.equal(connection?.baseUrl, url);
+});
+
+test("entering the default ListenBrainz URL stores null baseUrl and fills history username", async (t: import("vite-plus/test").TestContext) => {
+  const user = userOps.createUser("listener-default-url", "hash", "user");
+  assert.ok(user);
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = async (input) => {
+    const parsed = new URL(String(input));
+    if (
+      parsed.origin === "https://api.listenbrainz.org" &&
+      parsed.pathname === "/1/validate-token"
+    ) {
+      return Response.json({ valid: true, user_name: "public-listener" });
+    }
+    return new Response("not found", { status: 404 });
+  };
+  t.onTestFinished(() => {
+    globalThis.fetch = originalFetch;
+  });
+
+  const response = await signedInAs(testUser(user.id))
+    .route("/", api)
+    .request("/scrobbling/listenbrainz/link", {
+      method: "PUT",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ url: "https://api.listenbrainz.org/1/", token: "public-token" }),
+    });
+
+  assert.equal(response.status, 200);
+  const connection = scrobbleConnectionStore.getConnection(user.id, "listenbrainz");
+  assert.equal(connection?.baseUrl, null);
+  assert.equal(getListenHistory(user.id).listenbrainz, "public-listener");
+});

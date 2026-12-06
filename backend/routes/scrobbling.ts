@@ -1,5 +1,6 @@
 import { Hono } from "hono";
 import * as v from "valibot";
+import { LISTENBRAINZ_API } from "../config/constants.ts";
 import {
   listenbrainzValidateToken,
   normalizeListenbrainzBaseUrl,
@@ -61,7 +62,13 @@ export default new Hono<AppEnv>()
       if (urlValidation && !urlValidation.valid) {
         return c.json({ error: urlValidation.error }, 400);
       }
-      const baseUrl = urlValidation?.valid ? normalizeListenbrainzBaseUrl(urlValidation.url) : null;
+      const normalizedUrl = urlValidation?.valid
+        ? normalizeListenbrainzBaseUrl(urlValidation.url)
+        : null;
+      const baseUrl =
+        normalizedUrl && normalizedUrl !== normalizeListenbrainzBaseUrl(LISTENBRAINZ_API)
+          ? normalizedUrl
+          : null;
       let validation;
       try {
         validation = await listenbrainzValidateToken(token, baseUrl);
