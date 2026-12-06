@@ -191,6 +191,29 @@ function matchContractions(contractions: string[]) {
     });
 }
 
+const GERMAN_UMLAUTS = { ä: "ae", ö: "oe", ü: "ue", Ä: "Ae", Ö: "Oe", Ü: "Ue" };
+
+// Only German writes "ü" as "ue", so this is a second spelling to try, never a fold.
+function spellOutUmlauts(value: string) {
+  return value
+    .normalize("NFC")
+    .replace(/[äöüÄÖÜ]/gu, (letter) => GERMAN_UMLAUTS[letter as keyof typeof GERMAN_UMLAUTS]);
+}
+
+function matchSpelledOutUmlauts(names: string) {
+  const spellingKey = (word: string) => stripSearchApostrophes(foldDiacritics(word).toLowerCase());
+  const requested = new Map<string, string>();
+  for (const word of names.normalize("NFC").match(RELEASE_WORD) ?? []) {
+    for (const part of [word, ...word.split(/['`´‘’]/u)]) {
+      const spelled = spellOutUmlauts(part);
+      if (spelled !== part) requested.set(spellingKey(spelled), part);
+    }
+  }
+  if (requested.size === 0) return null;
+  return (title: string) =>
+    title.replace(RELEASE_WORD, (word) => requested.get(spellingKey(word)) ?? word);
+}
+
 function titleWords(value: string) {
   return foldDiacritics(String(value || ""))
     .toLowerCase()
@@ -307,6 +330,8 @@ export function rankUsenetReleases<Release extends UsenetRelease>(
   const names = [...request.artists, request.albumName, request.trackName].join(" ");
   const requestContractions = foldDiacritics(names).toLowerCase().match(CONTRACTION) ?? [];
   const comparisons = new Map<string, (title: string) => ReturnType<typeof matchReleaseTitle>>();
+  const unspell = matchSpelledOutUmlauts(names);
+  const unspelledRequest = unspell ? readReleaseRequest(context, unspell) : request;
   const expectedYear = getYear(context?.releaseYear);
   const seen = new Set();
   const ranked = [];
@@ -317,6 +342,7 @@ export function rankUsenetReleases<Release extends UsenetRelease>(
     if (seen.has(key)) continue;
     seen.add(key);
     const title = release.title;
+    const unspelled = unspell?.(title) ?? title;
     const raw = {
       release,
       file: title,
@@ -327,19 +353,26 @@ export function rankUsenetReleases<Release extends UsenetRelease>(
       guid: release.guid,
     };
     let matched = matchReleaseTitle(title, request);
+    if (unspelled !== title && (!matched.admissible || !matched.hasAlbum)) {
+      const alternative = matchReleaseTitle(unspelled, unspelledRequest);
+      if (alternative.admissible) matched = alternative;
+    }
     if (!matched.admissible || !matched.hasAlbum) {
       const contractions =
-        title.match(CONTRACTION)?.map((word) => foldDiacritics(word).toLowerCase()) ?? [];
+        unspelled.match(CONTRACTION)?.map((word) => foldDiacritics(word).toLowerCase()) ?? [];
       if (contractions.length || requestContractions.length) {
         const key = contractions.join(" ");
         let comparison = comparisons.get(key);
         if (!comparison) {
           const normalize = matchContractions([...requestContractions, ...contractions]);
-          const normalizedRequest = readReleaseRequest(context, normalize);
+          const normalizedRequest = readReleaseRequest(
+            context,
+            unspell ? (value) => normalize(unspell(value)) : normalize,
+          );
           comparison = (value) => matchReleaseTitle(normalize(value), normalizedRequest);
           comparisons.set(key, comparison);
         }
-        const alternative = comparison(title);
+        const alternative = comparison(unspelled);
         if (alternative.admissible) matched = alternative;
       }
     }
@@ -455,15 +488,27 @@ function creditedArtists(context: UsenetSearchContext) {
     .filter((name) => name && !isVariousArtistsCredit(name));
 }
 
+type UsenetQueryOptions = { musicSearch?: boolean; albumGrab?: boolean };
+
 export function buildUsenetSearchQueries(
   context: UsenetSearchContext,
-  {
-    musicSearch = false,
-    albumGrab = false,
-  }: {
-    musicSearch?: boolean;
-    albumGrab?: boolean;
-  } = {},
+  options: UsenetQueryOptions = {},
+) {
+  const spelledOut = {
+    ...context,
+    artistName: spellOutUmlauts(String(context?.artistName || "")),
+    artistAliases: (context?.artistAliases || []).map((name) =>
+      spellOutUmlauts(String(name || "")),
+    ),
+    albumName: spellOutUmlauts(String(context?.albumName || "")),
+    trackName: spellOutUmlauts(String(context?.trackName || "")),
+  };
+  return [...new Set([...searchQueries(context, options), ...searchQueries(spelledOut, options)])];
+}
+
+function searchQueries(
+  context: UsenetSearchContext,
+  { musicSearch = false, albumGrab = false }: UsenetQueryOptions,
 ) {
   const compilation = context?.compilation === true || isVariousArtistsCredit(context?.artistName);
   const artist = compilation ? "VA" : newznabQueryText(context?.artistName);
@@ -480,7 +525,7 @@ export function buildUsenetSearchQueries(
   if (artist && album) queries.push(join(artist, album, year));
   if (compilation && album) queries.push(album);
   if (trackArtist && track) queries.push(join(trackArtist, track));
-  return [...new Set(queries)];
+  return queries;
 }
 
 export function isProwlarrMusicQuery(query: string) {

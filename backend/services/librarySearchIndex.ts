@@ -21,6 +21,8 @@ const indexAvailable = Boolean(
     .get("library_search_fts"),
 );
 
+export const hasLibrarySearchIndex = () => indexAvailable;
+
 export function parseLibrarySearch(value: unknown) {
   const query = parseSearchQuery(value);
   if (!query) return null;
