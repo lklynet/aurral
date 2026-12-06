@@ -1,12 +1,17 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { parseResponse } from "hono/client";
 import { AlertCircle, Mic } from "./icons";
+import { KaraokeWords } from "./KaraokeWords";
+import LyricsSyncEditor from "./LyricsSyncEditor";
 import StatePanel from "./StatePanel";
 import { useAudioQueue, useAudioQueueActions } from "../contexts/audioQueueContext";
+import { useAuth } from "../contexts/AuthContext";
 import { queryKeys } from "../queryClient";
 import { lyricsClient } from "../utils/api/clients/lyrics";
-import { groupLyricLines, isDuetLyrics, type LyricWord } from "../utils/lyricsGroups.ts";
+import { groupLyricLines, isDuetLyrics } from "../utils/lyricsGroups.ts";
+
+export { KaraokeWords };
 
 const TICK_MS = 100;
 const MANUAL_SCROLL_HOLD_MS = 3000;
@@ -48,54 +53,6 @@ function useActiveLine(lines: { start?: number }[], synced: boolean) {
   return [active, setActive] as const;
 }
 
-// Fills each word of the sung line as playback reaches it. Painting through refs on every frame
-// keeps React out of the loop; with reduced motion a word lights up whole when it starts.
-export function KaraokeWords({ words }: { words: readonly LyricWord[] }) {
-  const { getPosition, isPlaying, subscribeSeek } = useAudioQueue();
-  const wordRefs = useRef<(HTMLSpanElement | null)[]>([]);
-  useEffect(() => {
-    const reduceMotion = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
-    const paint = () => {
-      const position = getPosition() * 1000;
-      words.forEach((word, index) => {
-        const end = word.end ?? words[index + 1]?.start ?? word.start + 400;
-        const progress = Math.min(
-          1,
-          Math.max(0, (position - word.start) / Math.max(1, end - word.start)),
-        );
-        const fill = reduceMotion ? Math.ceil(progress) : progress;
-        wordRefs.current[index]?.style.setProperty("--karaoke-fill", `${fill * 100}%`);
-      });
-    };
-    paint();
-    const unsubscribeSeek = subscribeSeek(paint);
-    if (!isPlaying) return unsubscribeSeek;
-    let frame = window.requestAnimationFrame(function loop() {
-      paint();
-      frame = window.requestAnimationFrame(loop);
-    });
-    return () => {
-      unsubscribeSeek();
-      window.cancelAnimationFrame(frame);
-    };
-  }, [getPosition, isPlaying, subscribeSeek, words]);
-  return (
-    <>
-      {words.map((word, index) => (
-        <span
-          key={index}
-          ref={(element) => {
-            wordRefs.current[index] = element;
-          }}
-          className="player-lyrics__word"
-        >
-          {word.value}
-        </span>
-      ))}
-    </>
-  );
-}
-
 export function useTrackLyrics(track: PlayerTrack) {
   const lookup = lyricsLookup(track);
   const lyricsQuery = useQuery({
@@ -109,7 +66,7 @@ export function useTrackLyrics(track: PlayerTrack) {
   const synced = lyrics?.synced === true;
   const lines = useMemo(() => groupLyricLines(rawLines ?? [], synced), [rawLines, synced]);
   const [active, setActive] = useActiveLine(lines, synced);
-  return { lookup, lyricsQuery, lines, synced, active, setActive };
+  return { lookup, lyricsQuery, lines, rawLines, synced, active, setActive };
 }
 
 export default function PlayerLyrics({
@@ -120,9 +77,11 @@ export default function PlayerLyrics({
   variant: "panel" | "sheet" | "stage";
 }) {
   const { seek } = useAudioQueueActions();
-  const { lookup, lyricsQuery, lines, synced, active, setActive } = useTrackLyrics(track);
+  const { user } = useAuth();
+  const { lookup, lyricsQuery, lines, rawLines, synced, active, setActive } = useTrackLyrics(track);
   const listRef = useRef<HTMLOListElement>(null);
   const manualScrollAt = useRef(0);
+  const [syncing, setSyncing] = useState(false);
 
   useEffect(() => {
     const list = listRef.current;
@@ -139,21 +98,56 @@ export default function PlayerLyrics({
   }, [active, variant]);
 
   const className = `player-lyrics player-lyrics--${variant}`;
+  // Admins can time a library track's lyrics word by word. The sheet on mobile stays read-only.
+  const syncable =
+    variant !== "sheet" &&
+    user?.role === "admin" &&
+    Boolean(lookup.libraryAlbumId && lookup.libraryTrackId);
+
+  const frame = (content: ReactNode) => {
+    if (!syncable) return content;
+    return (
+      <div className="player-lyrics-wrap">
+        {content}
+        {!syncing && lyricsQuery.isSuccess ? (
+          <button
+            type="button"
+            className="btn btn-secondary btn-xs player-lyrics__sync"
+            onClick={() => setSyncing(true)}
+          >
+            Sync lyrics
+          </button>
+        ) : null}
+      </div>
+    );
+  };
+
+  if (syncing && syncable) {
+    return frame(
+      <LyricsSyncEditor
+        title={track.title || ""}
+        libraryAlbumId={String(track.libraryAlbumId)}
+        libraryTrackId={String(track.libraryTrackId)}
+        lines={rawLines ?? []}
+        onClose={() => setSyncing(false)}
+      />,
+    );
+  }
 
   if (lyricsQuery.isPending) {
-    return (
+    return frame(
       <div className={className} aria-busy="true" aria-label="Loading lyrics">
         <div className="player-lyrics__skeleton">
           {[78, 60, 72, 48, 66].map((width) => (
             <span key={width} style={{ width: `${width}%` }} />
           ))}
         </div>
-      </div>
+      </div>,
     );
   }
 
   if (lyricsQuery.isError) {
-    return (
+    return frame(
       <div className={className}>
         <StatePanel
           icon={<AlertCircle />}
@@ -162,12 +156,12 @@ export default function PlayerLyrics({
           onRetry={() => lyricsQuery.refetch()}
           retrying={lyricsQuery.isFetching}
         />
-      </div>
+      </div>,
     );
   }
 
   if (!lines.length) {
-    return (
+    return frame(
       <div className={className}>
         <StatePanel
           icon={<Mic />}
@@ -176,7 +170,7 @@ export default function PlayerLyrics({
             lookup.libraryTrackId ? "Add a .lrc file next to the track to use your own." : null
           }
         />
-      </div>
+      </div>,
     );
   }
 
@@ -184,7 +178,7 @@ export default function PlayerLyrics({
     manualScrollAt.current = Date.now();
   };
 
-  return (
+  return frame(
     <ol
       ref={listRef}
       className={`${className}${synced ? " is-synced" : ""}${isDuetLyrics(lines) ? " is-duet" : ""}`}
@@ -234,6 +228,6 @@ export default function PlayerLyrics({
           </li>
         );
       })}
-    </ol>
+    </ol>,
   );
 }

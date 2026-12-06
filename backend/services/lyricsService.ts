@@ -1,4 +1,5 @@
-import { readFile, writeFile } from "node:fs/promises";
+import { randomUUID } from "node:crypto";
+import { readFile, rename, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
 import type { ILyricsTag } from "music-metadata";
 import { parseFile } from "./musicMetadata.ts";
@@ -234,6 +235,35 @@ export async function saveSidecarLyrics(
     await writeFile(sidecarPathOf(filePath), `${text.trim()}\n`, { flag: "wx" });
   } catch (error) {
     if (asAppError(error)?.code === "EEXIST") return false;
+    throw error;
+  }
+  return true;
+}
+
+export const SYNC_EDITOR_TAG = "[re:aurral-sync-editor]";
+export const MAX_SYNCED_LRC_BYTES = 512 * 1024;
+
+const withSyncEditorTag = (lrc: string) => {
+  const text = lrc.replace(/^\uFEFF/, "").trimEnd();
+  return `${/^\s*\[re:/im.test(text) ? text : `${SYNC_EDITOR_TAG}\n${text}`}\n`;
+};
+
+// Admin edits from the player's sync editor. Writes only inside the Library folder, keeps the
+// previous .lrc as .lrc.bak, and swaps the file in with a rename so a reader never sees half of it.
+export async function saveSyncedSidecar(filePath: string, lrc: string): Promise<boolean> {
+  if (libraryFolderOwner(filePath) !== "aurral") return false;
+  const sidecar = sidecarPathOf(filePath);
+  const previous = await readFile(sidecar, "utf8").catch((error) => {
+    if (asAppError(error)?.code === "ENOENT") return null;
+    throw error;
+  });
+  if (previous !== null) await writeFile(`${sidecar}.bak`, previous);
+  const temp = `${sidecar}.${randomUUID()}.tmp`;
+  try {
+    await writeFile(temp, withSyncEditorTag(lrc));
+    await rename(temp, sidecar);
+  } catch (error) {
+    await rm(temp, { force: true });
     throw error;
   }
   return true;

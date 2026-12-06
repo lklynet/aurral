@@ -11,6 +11,7 @@ export const PLAYER_SHORTCUTS = {
 };
 
 const PLAYER_STAGE = "[data-player-stage]";
+const LYRICS_SYNC_EDITOR = "[data-lyrics-sync-editor]";
 
 const KEY_HANDLERS = [
   "input:not([type='range'])",
@@ -110,7 +111,11 @@ export function focusedWithoutKeyboard(current: unknown, target: FocusTarget | n
 function shortcutFor(event: KeyboardEvent, pointerFocused: unknown) {
   const target = event.target instanceof Element ? event.target : null;
   if (isShortcutBlocked(event, target)) return null;
-  if (event.key === " ") return spaceShortcutFor(event, target, pointerFocused);
+  if (event.key === " ") {
+    // The lyrics sync editor uses Space to mark words while it is open.
+    if (document.querySelector(LYRICS_SYNC_EDITOR)) return null;
+    return spaceShortcutFor(event, target, pointerFocused);
+  }
   if (event.key === "ArrowLeft" || event.key === "ArrowRight") {
     return arrowShortcutFor(event, target);
   }
