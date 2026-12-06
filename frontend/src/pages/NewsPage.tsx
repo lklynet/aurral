@@ -88,7 +88,7 @@ export default function NewsPage() {
           }
         >
           {canManageServer ? (
-            <SettingsLink to="discovery/news" className="btn btn-primary">
+            <SettingsLink to="notifications/news" className="btn btn-primary">
               Open News settings
             </SettingsLink>
           ) : null}

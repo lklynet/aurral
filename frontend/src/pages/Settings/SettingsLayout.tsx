@@ -12,6 +12,7 @@ import { DotLoader } from "../../components/DotLoader";
 import TooltipButton from "../../components/TooltipButton";
 import { useModalDialog } from "../../hooks/useModalDialog.ts";
 import { SettingsLink, useSettingsRoute } from "../../navigation/settingsRoute";
+import { normalizeSettingsPath } from "./settingsSections";
 import "./settings.css";
 import { ModalBackdrop } from "../../components/ModalBackdrop";
 
@@ -351,5 +352,5 @@ export function SettingsActions({
 
 export function useSettingsItem() {
   const { path } = useSettingsRoute();
-  return path?.split("/")[1] || null;
+  return normalizeSettingsPath(path)?.split("/")[1] || null;
 }

@@ -48,7 +48,7 @@ function describeLink(link: ShareLinkResponse) {
     .join(" · ");
 }
 
-export function SharedLinksSection() {
+export function SharedLinksSection({ back }: { back?: string } = {}) {
   const { user } = useAuth();
   const { showSuccess, showError } = useToast();
   const queryClient = useQueryClient();
@@ -112,7 +112,7 @@ export function SharedLinksSection() {
       : null;
 
   return (
-    <SettingsPage title="Shared links">
+    <SettingsPage title="Shared links" back={back}>
       <SettingsGroup note="Stopping ends file access right away. A stopped playlist link stops working.">
         {links.isPending ? (
           <p className="settings-loading">

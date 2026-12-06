@@ -45,7 +45,7 @@ export function ManageAccountModal({
   open,
   session,
   hubOrigin,
-  initialTab = "connect",
+  initialTab = "profile",
   currentConnectUrl = null,
   lockedInstanceId = null,
   onOpenConnectSettings,
@@ -258,10 +258,10 @@ export function ManageAccountModal({
               <div className="aurral-acct-nav__list" role="tablist" aria-label="Account sections">
                 {(
                   [
-                    ["connect", "Aurral Connect"],
+                    ["profile", "Account"],
                     ["links", "Linked servers"],
+                    ["connect", "Connect"],
                     ["billing", "Billing"],
-                    ["profile", "Profile"],
                   ] as const
                 ).map(([id, label]) => (
                   <button
@@ -288,7 +288,7 @@ export function ManageAccountModal({
               onClick={() => void handleSignOut()}
             >
               <LogOut size={14} aria-hidden="true" />
-              <span>Sign out of Aurral</span>
+              <span>Sign out</span>
             </button>
           </aside>
 
@@ -298,11 +298,10 @@ export function ManageAccountModal({
                 <div className="aurral-acct-pane__head">
                   <div>
                     <h2 id={titleId} className="aurral-acct-pane__title">
-                      Aurral Connect
+                      Published servers
                     </h2>
                     <p className="aurral-acct-pane__desc">
-                      Servers published for away-from-home listening. Turn Connect on or off for
-                      this server in Settings &gt; Aurral Connect.
+                      Servers reachable away from home on aurral.dev.
                     </p>
                   </div>
                   <div className="aurral-acct-pane__actions">
@@ -357,8 +356,8 @@ export function ManageAccountModal({
                       {!profile || profile.ownedServers.length === 0 ? (
                         <div className="aurral-acct-empty">
                           <span>
-                            No servers are using Aurral Connect yet. Turn it on in Settings &gt;
-                            Aurral Connect.
+                            No servers published yet. Turn Connect on in Settings to listen away
+                            from home.
                           </span>
                           {onOpenConnectSettings ? (
                             <div>
@@ -370,7 +369,7 @@ export function ManageAccountModal({
                                   onOpenConnectSettings();
                                 }}
                               >
-                                Open Connect settings
+                                Open Settings
                               </button>
                             </div>
                           ) : null}
@@ -384,25 +383,22 @@ export function ManageAccountModal({
                           return (
                             <div key={server.instanceId} className="aurral-acct-server-block">
                               <div className="aurral-acct-server-row">
-                                <div className="aurral-acct-server-row__left">
-                                  <span className="aurral-acct-server-row__icon" aria-hidden="true">
+                                <div className="aurral-acct-server-row__copy">
+                                  <div className="aurral-acct-server-row__name">
                                     <span
                                       className={`aurral-acct-dot${server.online ? " aurral-acct-dot--online" : ""}`}
+                                      aria-hidden="true"
                                     />
-                                  </span>
-                                  <div className="aurral-acct-server-row__copy">
-                                    <div className="aurral-acct-server-row__name">
-                                      {server.name}
-                                    </div>
-                                    <div className="aurral-acct-server-row__meta">
-                                      {hostOf(server.connectUrl)}
-                                      {isCurrent ? " · This server" : ""} ·{" "}
-                                      {server.online
-                                        ? "Online"
-                                        : server.lastSeenAt
-                                          ? `Offline · Last seen ${shortDay(server.lastSeenAt)}`
-                                          : "Offline"}
-                                    </div>
+                                    <span>{server.name}</span>
+                                  </div>
+                                  <div className="aurral-acct-server-row__meta">
+                                    {hostOf(server.connectUrl)}
+                                    {isCurrent ? " · This server" : ""} ·{" "}
+                                    {server.online
+                                      ? "Online"
+                                      : server.lastSeenAt
+                                        ? `Offline · Last seen ${shortDay(server.lastSeenAt)}`
+                                        : "Offline"}
                                   </div>
                                 </div>
                                 <div className="aurral-acct-pane__actions">
@@ -420,7 +416,7 @@ export function ManageAccountModal({
                                   ) : null}
                                   <button
                                     type="button"
-                                    className="aurral-acct-btn-danger-outline"
+                                    className="btn btn-secondary btn-sm"
                                     disabled={busy}
                                     onClick={() =>
                                       setConfirmRemoveId(confirming ? null : server.instanceId)
@@ -435,7 +431,7 @@ export function ManageAccountModal({
                                 <div className="aurral-acct-confirm-inline">
                                   <h4>Remove {server.name}?</h4>
                                   <p>
-                                    Turns off Aurral Connect for {hostOf(server.connectUrl)} and
+                                    Turns off remote access for {hostOf(server.connectUrl)} and
                                     frees a server slot. Music and files on that machine stay
                                     untouched.
                                   </p>
@@ -525,7 +521,7 @@ export function ManageAccountModal({
                               </div>
                               <button
                                 type="button"
-                                className="aurral-acct-btn-danger-outline"
+                                className="btn btn-secondary btn-sm"
                                 disabled={busy || lockedCurrent}
                                 onClick={() => setConfirmUnlinkId(confirming ? null : link.id)}
                               >
@@ -578,9 +574,7 @@ export function ManageAccountModal({
                     <h2 id={titleId} className="aurral-acct-pane__title">
                       Billing
                     </h2>
-                    <p className="aurral-acct-pane__desc">
-                      Aurral Connect subscription managed through Polar.
-                    </p>
+                    <p className="aurral-acct-pane__desc">Subscription managed through Polar.</p>
                   </div>
                   <TooltipButton
                     label="Close"
@@ -723,7 +717,7 @@ export function ManageAccountModal({
                 <div className="aurral-acct-pane__head">
                   <div>
                     <h2 id={titleId} className="aurral-acct-pane__title">
-                      Profile
+                      Account
                     </h2>
                     <p className="aurral-acct-pane__desc">
                       Your free aurral.org identity, separate from your local server login.
@@ -790,7 +784,7 @@ export function ManageAccountModal({
                     </div>
                     <button
                       type="button"
-                      className="aurral-acct-btn-danger-outline"
+                      className="btn btn-danger btn-sm"
                       disabled={busy}
                       onClick={() => setConfirmDelete((prev) => !prev)}
                     >

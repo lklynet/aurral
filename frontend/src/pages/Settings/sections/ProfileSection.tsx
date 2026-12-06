@@ -5,6 +5,8 @@ import { parseResponse } from "hono/client";
 import { useAuth } from "../../../contexts/AuthContext";
 import { useToast } from "../../../contexts/ToastContext";
 import { queryKeys } from "../../../queryClient.ts";
+import { authClient } from "../../../utils/api/clients/auth.ts";
+import { shareLinksClient } from "../../../utils/api/clients/shareLinks.ts";
 import { usersClient } from "../../../utils/api/clients/users.ts";
 import { clearAuthStorage, setStoredAuth } from "../../../utils/api/core.ts";
 import { invalidateBootstrapCache } from "../../../utils/appHealth.ts";
@@ -29,7 +31,10 @@ import {
   SettingsNote,
   SettingsPage,
   SettingsRow,
+  SettingsServiceRow,
+  useSettingsItem,
 } from "../SettingsLayout";
+import { SharedLinksSection } from "./SharedLinksSection";
 import { readApiError } from "../../../utils/api/errors.ts";
 import { activeServer, continueOnServer, HOSTED, isConnectServer } from "../../../utils/server.ts";
 
@@ -138,7 +143,6 @@ function PasswordGroup() {
 
   return (
     <SettingsGroup
-      title="Password"
       note={
         hasLocalPassword
           ? undefined
@@ -292,9 +296,59 @@ function BlendRow({ userId }: { userId: number }) {
   );
 }
 
-function ApiAccessGroup({ userId }: { userId: number }) {
+function SecurityGroup({ userId }: { userId: number }) {
+  const { bootstrap } = useAuth();
+  const identities = useMyIdentities();
+  const sessions = useQuery({
+    queryKey: queryKeys.mySessions(userId),
+    queryFn: ({ signal }) => parseResponse(authClient.sessions.$get({}, { init: { signal } })),
+  });
+
+  const hasLocalPassword = identities.data?.hasLocalPassword;
+  const connectedCount = identities.data?.identities.length ?? 0;
+  const showSignInMethods = Boolean(
+    bootstrap?.oidcEnabled || bootstrap?.googleLoginEnabled || connectedCount > 0,
+  );
+  const deviceCount = sessions.data?.sessions.length;
+
   return (
-    <SettingsGroup title="API access">
+    <SettingsGroup title="Security & access">
+      <SettingsServiceRow
+        to="profile/password"
+        name="Password"
+        status={
+          hasLocalPassword === undefined
+            ? null
+            : hasLocalPassword
+              ? { label: "Set" }
+              : { label: "Not set", tone: "muted" }
+        }
+      />
+      {showSignInMethods ? (
+        <SettingsServiceRow
+          to="profile/sign-in"
+          name="Sign-in methods"
+          status={
+            identities.isPending
+              ? null
+              : connectedCount > 0
+                ? { label: `${connectedCount} connected` }
+                : { label: "Not set up", tone: "muted" }
+          }
+        />
+      ) : null}
+      <SettingsServiceRow
+        to="profile/devices"
+        name="Devices"
+        status={
+          deviceCount === undefined
+            ? null
+            : {
+                label: deviceCount === 1 ? "1 device" : `${deviceCount} devices`,
+                tone: deviceCount ? "default" : "muted",
+              }
+        }
+      />
       <ApiKeyRow
         queryKey={queryKeys.myApiKey(userId)}
         load={(signal) => parseResponse(usersClient.me["api-key"].$get({}, { init: { signal } }))}
@@ -312,12 +366,43 @@ function ApiAccessGroup({ userId }: { userId: number }) {
 
 export function ProfileSection() {
   const { user } = useAuth();
+  const item = useSettingsItem();
   const hubLink = useHubLink();
+  const shareLinks = useQuery({
+    queryKey: queryKeys.shareLinks(user?.id),
+    queryFn: ({ signal }) => parseResponse(shareLinksClient.$get(undefined, { init: { signal } })),
+    enabled: user?.id != null && item === null,
+  });
   useConnectedNotice();
+
+  if (item === "shared-links") return <SharedLinksSection back="Profile" />;
+  if (item === "password" && user?.id != null) {
+    return (
+      <SettingsPage title="Password" back="Profile">
+        <PasswordGroup />
+      </SettingsPage>
+    );
+  }
+  if (item === "sign-in" && user?.id != null) {
+    return (
+      <SettingsPage title="Sign-in methods" back="Profile">
+        <ConnectedAccountsSection showTitle={false} />
+      </SettingsPage>
+    );
+  }
+  if (item === "devices" && user?.id != null) {
+    return (
+      <SettingsPage title="Devices" back="Profile">
+        <DevicesGroup userId={user.id} showTitle={false} />
+      </SettingsPage>
+    );
+  }
+
   const profilePath =
     hubLink.data?.state === "linked"
       ? friendPath(hubLink.data.handle)
       : personPath(user?.username ?? "");
+  const shareLinkCount = shareLinks.data?.links.length;
 
   return (
     <SettingsPage title="Profile">
@@ -332,15 +417,25 @@ export function ProfileSection() {
             </>
           </SettingsRow>
           {user.id != null ? <BlendRow userId={user.id} /> : null}
+          {user.id != null ? (
+            <SettingsServiceRow
+              to="profile/shared-links"
+              name="Shared links"
+              status={
+                shareLinkCount === undefined
+                  ? null
+                  : shareLinkCount > 0
+                    ? { label: `${shareLinkCount} active` }
+                    : { label: "None", tone: "muted" }
+              }
+            />
+          ) : null}
         </SettingsGroup>
       ) : null}
       {user?.id != null ? (
         <>
-          <PasswordGroup />
-          <ConnectedAccountsSection />
           <HubLinkGroup />
-          <DevicesGroup userId={user.id} />
-          <ApiAccessGroup userId={user.id} />
+          <SecurityGroup userId={user.id} />
         </>
       ) : null}
     </SettingsPage>

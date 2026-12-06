@@ -216,7 +216,7 @@ export function HubLinkGroup() {
               <button
                 type="button"
                 className="btn btn-secondary btn-sm"
-                onClick={() => openManageAccount({ tab: "connect", hubOrigin: link.origin })}
+                onClick={() => openManageAccount({ hubOrigin: link.origin })}
               >
                 Manage account
               </button>

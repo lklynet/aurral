@@ -21,7 +21,7 @@ import { onThisComputer } from "../../utils/desktop.ts";
 import { isReauthRequiredError, promptReauth } from "../../utils/reauth.ts";
 import { activeServer, hostOf, HOSTED } from "../../utils/server.ts";
 import { DotLoader } from "../DotLoader";
-import { Check, ExternalLink, Globe, X } from "../icons";
+import { Check, ExternalLink, X } from "../icons";
 import { ModalBackdrop } from "../ModalBackdrop";
 import PillToggle from "../PillToggle";
 import TooltipButton from "../TooltipButton";
@@ -467,28 +467,23 @@ export function ConnectOnboardingWizard({
                     const current = isCurrentServer(server);
                     return (
                       <div key={server.instanceId} className="aurral-acct-server-row">
-                        <div className="aurral-acct-server-row__left">
-                          <span className="aurral-acct-server-row__icon" aria-hidden="true">
-                            <Globe size={15} />
-                          </span>
-                          <div className="aurral-acct-server-row__copy">
-                            <div className="aurral-acct-server-row__name">
-                              <span
-                                className={`aurral-acct-dot${server.online ? " aurral-acct-dot--online" : ""}`}
-                                aria-hidden="true"
-                              />
-                              <span>{server.name}</span>
-                            </div>
-                            <div className="aurral-acct-server-row__meta">
-                              {hostOf(server.connectUrl)} ·{" "}
-                              {current
-                                ? "This server"
-                                : server.online
-                                  ? "Online"
-                                  : server.lastSeenAt
-                                    ? `Last seen ${shortDate(server.lastSeenAt)}`
-                                    : "Offline"}
-                            </div>
+                        <div className="aurral-acct-server-row__copy">
+                          <div className="aurral-acct-server-row__name">
+                            <span
+                              className={`aurral-acct-dot${server.online ? " aurral-acct-dot--online" : ""}`}
+                              aria-hidden="true"
+                            />
+                            <span>{server.name}</span>
+                          </div>
+                          <div className="aurral-acct-server-row__meta">
+                            {hostOf(server.connectUrl)} ·{" "}
+                            {current
+                              ? "This server"
+                              : server.online
+                                ? "Online"
+                                : server.lastSeenAt
+                                  ? `Last seen ${shortDate(server.lastSeenAt)}`
+                                  : "Offline"}
                           </div>
                         </div>
                         {current ? (

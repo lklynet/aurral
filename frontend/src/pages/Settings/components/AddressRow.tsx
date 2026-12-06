@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useState, type ReactNode } from "react";
 import TooltipButton from "../../../components/TooltipButton";
 import { Check, Copy } from "../../../components/icons";
 import { useToast } from "../../../contexts/ToastContext";
@@ -13,7 +13,7 @@ export function AddressRow({
 }: {
   label: string;
   address: string;
-  help?: string;
+  help?: ReactNode;
   copyLabel?: string;
 }) {
   const { showError } = useToast();

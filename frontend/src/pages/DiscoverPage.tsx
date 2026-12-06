@@ -559,7 +559,7 @@ function DiscoverPage() {
               </p>
               {canManageServer ? (
                 <SettingsLink
-                  to="discovery/ticketmaster"
+                  to="notifications/ticketmaster"
                   className="btn btn-primary"
                   style={{ marginTop: "1rem" }}
                 >

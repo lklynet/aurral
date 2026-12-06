@@ -177,7 +177,7 @@ export function NewsDetail() {
   };
 
   return (
-    <SettingsPage title="News" back="Discovery">
+    <SettingsPage title="News" back="Notifications">
       <SettingsGroup>
         <SettingsRow label="Enabled" htmlFor="news-enabled" help="Artist news from RSS feeds.">
           <PillToggle

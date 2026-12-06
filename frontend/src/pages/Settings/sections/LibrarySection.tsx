@@ -19,9 +19,17 @@ import { settingsClient } from "../../../utils/api/clients/settings.ts";
 import { queryKeys } from "../../../queryClient.ts";
 import LibraryFileOperation from "../components/LibraryFileOperation";
 import { FriendLibrariesGroup } from "./FriendLibrariesGroup";
+import { DefaultRulesPage, MonitoringGroup, RemovedMonitoringPage } from "./MonitoringSection";
 import { Select } from "../../../components/Select";
 import { useServerSettings } from "../SettingsProviders";
-import { SettingsGroup, SettingsNote, SettingsPage, SettingsRow } from "../SettingsLayout";
+import {
+  SettingsGroup,
+  SettingsNote,
+  SettingsPage,
+  SettingsRow,
+  SettingsServiceRow,
+  useSettingsItem,
+} from "../SettingsLayout";
 import "./library.css";
 import { readApiError } from "../../../utils/api/errors.ts";
 
@@ -332,10 +340,7 @@ function ImportGroup({
   };
 
   return (
-    <SettingsGroup
-      title="Import a folder"
-      note="Imports music into the Library folder with Aurral naming. Existing files are never overwritten. To leave a folder unchanged, add it as a read-only folder instead."
-    >
+    <SettingsGroup note="Imports music into the Library folder with Aurral naming. Existing files are never overwritten. To leave a folder unchanged, add it as a read-only folder instead.">
       <SettingsRow
         label="Folder"
         htmlFor="library-ingest-source"
@@ -436,10 +441,7 @@ function CleanUpGroup({
   };
 
   return (
-    <SettingsGroup
-      title="Clean up Library"
-      note="Renames Library files to Aurral's naming and fills missing tags. Read-only folders stay untouched. Duplicates are removed only when you ask."
-    >
+    <SettingsGroup note="Renames Library files to Aurral's naming and fills missing tags. Read-only folders stay untouched. Duplicates are removed only when you ask.">
       <LibraryFileOperation
         operation={operation}
         onChanged={onChanged}
@@ -460,7 +462,15 @@ function CleanUpGroup({
   );
 }
 
+function operationRowStatus(operation: FileOperation | null) {
+  if (!operation) return null;
+  if (ACTIVE_LIBRARY_FILE_STATUSES.has(operation.status)) return { label: "Running" } as const;
+  if (operation.status === "failed") return { label: "Failed", tone: "error" } as const;
+  return null;
+}
+
 export function LibrarySection() {
+  const item = useSettingsItem();
   const files = useLibraryFiles();
   const operationQuery = useLibraryFileOperation(files.data?.operation?.id ?? null);
   const operation = operationQuery.data || files.data?.operation || null;
@@ -470,22 +480,52 @@ export function LibrarySection() {
     await refreshLibraryFiles();
   };
 
+  if (item === "monitoring") return <DefaultRulesPage />;
+  if (item === "excluded") return <RemovedMonitoringPage />;
+  if (item === "import") {
+    return (
+      <SettingsPage title="Import a folder" back="Library">
+        <ImportGroup
+          busy={busy}
+          operation={operation?.kind === "ingest" ? operation : null}
+          onChanged={refresh}
+        />
+      </SettingsPage>
+    );
+  }
+  if (item === "cleanup") {
+    return (
+      <SettingsPage title="Clean up Library" back="Library">
+        <CleanUpGroup
+          busy={busy}
+          operation={operation?.kind === "cleanup" ? operation : null}
+          onChanged={refresh}
+        />
+      </SettingsPage>
+    );
+  }
+
   return (
     <SettingsPage title="Library">
       <LibraryFolderGroup />
       <PlaylistFilesGroup />
       <ReadOnlyFoldersGroup onChanged={refresh} />
+      <MonitoringGroup />
       <FriendLibrariesGroup />
-      <ImportGroup
-        busy={busy}
-        operation={operation?.kind === "ingest" ? operation : null}
-        onChanged={refresh}
-      />
-      <CleanUpGroup
-        busy={busy}
-        operation={operation?.kind === "cleanup" ? operation : null}
-        onChanged={refresh}
-      />
+      <SettingsGroup title="Tools">
+        <SettingsServiceRow
+          to="library/import"
+          name="Import a folder"
+          detail="Bring existing music into the Library folder."
+          status={operationRowStatus(operation?.kind === "ingest" ? operation : null)}
+        />
+        <SettingsServiceRow
+          to="library/cleanup"
+          name="Clean up Library"
+          detail="Rename files and fill missing tags."
+          status={operationRowStatus(operation?.kind === "cleanup" ? operation : null)}
+        />
+      </SettingsGroup>
       {files.isError ? (
         <SettingsGroup>
           <SettingsNote tone="warning">

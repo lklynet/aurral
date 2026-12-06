@@ -22,6 +22,7 @@ import {
   Ticket,
   Workflow,
   Settings,
+  User,
   LogOut,
   ChevronLeft,
   Inbox,
@@ -33,6 +34,7 @@ import { desktop } from "../utils/desktop.ts";
 import { PlayerRail, usePlayerRail } from "./PlayerRailShell";
 import UserProfileMenu from "./UserProfileMenu";
 import { useAfterPaint } from "../hooks/useAfterPaint.ts";
+import { useMyProfileLink } from "../hooks/useMyProfileLink.ts";
 import { useAuth } from "../contexts/AuthContext";
 import { useAudioActive } from "../contexts/audioQueueContext";
 import { SettingsLink, readSettingsPath, withoutSettingsParam } from "../navigation/settingsRoute";
@@ -159,6 +161,7 @@ function Layout({ children, headerActions }: LayoutProps) {
   const { isDiscoverSectionActive } = useDiscoverRecent();
   const sectionBarRef = useRef<HTMLElement>(null);
   const { authRequired, canLogOut, logout, user, bootstrap } = useAuth();
+  const profileLink = useMyProfileLink(mobileMenuPresence !== "closed");
   const isPlayerActive = useAudioActive();
   const isArtistDetailsRoute = /^\/artist\/[^/]+(\/(albums|appears-on))?$/.test(location.pathname);
   const settingsOpen = readSettingsPath(location.search) !== null;
@@ -729,6 +732,18 @@ function Layout({ children, headerActions }: LayoutProps) {
                     </RouteLink>
                   );
                 })}
+                {profileLink ? (
+                  <RouteLink
+                    ref={mobileOverflowItems.length === 0 ? mobileMenuInitialFocusRef : undefined}
+                    to={profileLink.path}
+                    className={`app-mobile-menu__item${isActive(profileLink.path) ? " is-active" : ""}`}
+                    aria-current={isActive(profileLink.path) ? "page" : undefined}
+                    onClick={closeMobileMenu}
+                  >
+                    <User aria-hidden="true" />
+                    <span>{profileLink.label}</span>
+                  </RouteLink>
+                ) : null}
                 <SettingsLink to="" className="app-mobile-menu__item" onClick={closeMobileMenu}>
                   <Settings aria-hidden="true" />
                   <span>Settings</span>

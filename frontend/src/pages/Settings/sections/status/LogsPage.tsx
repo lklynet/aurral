@@ -376,7 +376,7 @@ export function LogsPage() {
   });
 
   return (
-    <SettingsPage title="Logs" back="Status">
+    <SettingsPage title="Logs" back="System">
       <div className="logs-view">
         <div className="logs-toolbar">
           <div className="artist-segmented" role="tablist" aria-label="Log views">

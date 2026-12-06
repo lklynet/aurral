@@ -224,54 +224,18 @@ function UsersGroup({ users }: { users: ReturnType<typeof useSettingsUsers> }) {
 import { isGoogleOAuthConfigured } from "../settingsIndicators";
 export { isGoogleOAuthConfigured } from "../settingsIndicators";
 
-function SignInGroup() {
-  const { settings } = useServerSettings();
-  const google: GoogleSettings = settings.integrations.google ?? {};
-  if (!isGoogleOAuthConfigured(google)) return null;
-
-  return (
-    <SettingsGroup title="Sign-in">
-      <SettingsServiceRow
-        to="users/google"
-        name="Google"
-        status={providerStatus(
-          google.enabled === true,
-          Boolean(google.clientId && google.clientSecret && google.redirectUri),
-        )}
-      />
-    </SettingsGroup>
-  );
-}
-
-function AutoLoginGroup() {
-  const { settings, health } = useServerSettings();
-  const saveSecurity = useSaveSecurity();
-  const { help, canToggle } = autoLoginState(health?.localNetworkBypass);
-
-  return (
-    <SettingsGroup title="Local network auto-login">
-      <SettingsRow label="Auto-login" htmlFor="users-auto-login" help={help}>
-        <PillToggle
-          id="users-auto-login"
-          checked={settings.security.localNetworkBypass.enabled === true}
-          disabled={!canToggle}
-          aria-label="Auto-login"
-          onChange={(event) =>
-            void saveSecurity({ localNetworkBypass: { enabled: event.target.checked } })
-          }
-        />
-      </SettingsRow>
-    </SettingsGroup>
-  );
-}
-
-function HubAccountsGroup({ users }: { users: ReturnType<typeof useSettingsUsers> }) {
+function SignInAndAccessGroup({ users }: { users: ReturnType<typeof useSettingsUsers> }) {
   const { user } = useAuth();
-  const { settings } = useServerSettings();
+  const { settings, health } = useServerSettings();
   const saveSecurity = useSaveSecurity();
   const queryClient = useQueryClient();
   const [confirmOff, setConfirmOff] = useState(false);
   const [saving, setSaving] = useState(false);
+  const google: GoogleSettings = settings.integrations.google ?? {};
+  const showGoogle = isGoogleOAuthConfigured(google);
+  const { help: autoLoginHelp, canToggle: canToggleAutoLogin } = autoLoginState(
+    health?.localNetworkBypass,
+  );
   const connect = useQuery({
     queryKey: queryKeys.connectStatus,
     queryFn: ({ signal }) => parseResponse(connectClient.$get({}, { init: { signal } })),
@@ -284,7 +248,7 @@ function HubAccountsGroup({ users }: { users: ReturnType<typeof useSettingsUsers
   ).length;
   const accountsOn = settings.security.aurralAccounts !== false;
 
-  const save = async (aurralAccounts: boolean) => {
+  const saveAccounts = async (aurralAccounts: boolean) => {
     setSaving(true);
     await saveSecurity({ aurralAccounts });
     setSaving(false);
@@ -306,14 +270,25 @@ function HubAccountsGroup({ users }: { users: ReturnType<typeof useSettingsUsers
   ];
 
   return (
-    <SettingsGroup title="aurral.org accounts">
+    <SettingsGroup title="Sign-in & access">
+      <SettingsRow label="Local network auto-login" htmlFor="users-auto-login" help={autoLoginHelp}>
+        <PillToggle
+          id="users-auto-login"
+          checked={settings.security.localNetworkBypass.enabled === true}
+          disabled={!canToggleAutoLogin}
+          aria-label="Local network auto-login"
+          onChange={(event) =>
+            void saveSecurity({ localNetworkBypass: { enabled: event.target.checked } })
+          }
+        />
+      </SettingsRow>
       <SettingsRow
         label="Allow aurral.org accounts"
         htmlFor="users-aurral-accounts"
         help={
           accountsOn && selfNeedsHub
             ? "Set a local password in Profile before turning this off."
-            : "People here can link a free aurral.org account for sign-in, friends, public playlists, and Aurral Connect. Turning this off also takes Aurral Connect offline."
+            : "People here can link a free aurral.org account for sign-in, friends, public playlists, and Connect. Turning this off also takes Connect offline."
         }
       >
         <PillToggle
@@ -328,11 +303,21 @@ function HubAccountsGroup({ users }: { users: ReturnType<typeof useSettingsUsers
             ) {
               setConfirmOff(true);
             } else {
-              void save(event.target.checked);
+              void saveAccounts(event.target.checked);
             }
           }}
         />
       </SettingsRow>
+      {showGoogle ? (
+        <SettingsServiceRow
+          to="users/google"
+          name="Google"
+          status={providerStatus(
+            google.enabled === true,
+            Boolean(google.clientId && google.clientSecret && google.redirectUri),
+          )}
+        />
+      ) : null}
       <ConfirmModal
         open={confirmOff}
         title="Turn off aurral.org accounts?"
@@ -342,7 +327,7 @@ function HubAccountsGroup({ users }: { users: ReturnType<typeof useSettingsUsers
         tone="danger"
         busy={saving}
         onCancel={() => setConfirmOff(false)}
-        onConfirm={() => void save(false)}
+        onConfirm={() => void saveAccounts(false)}
       />
     </SettingsGroup>
   );
@@ -376,9 +361,7 @@ export function UsersSection() {
   return (
     <SettingsPage title="Users">
       <UsersGroup users={users} />
-      <SignInGroup />
-      <AutoLoginGroup />
-      <HubAccountsGroup users={users} />
+      <SignInAndAccessGroup users={users} />
     </SettingsPage>
   );
 }

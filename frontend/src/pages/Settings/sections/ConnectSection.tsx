@@ -579,7 +579,7 @@ function ActiveConnect({
                   : "Set a local password to connect Subsonic apps like Amperfy, Symfonium, or Feishin."
               }
             >
-              <SettingsLink to="profile" className="btn btn-primary btn-sm">
+              <SettingsLink to="profile/password" className="btn btn-primary btn-sm">
                 Set password
               </SettingsLink>
             </SettingsRow>
@@ -746,7 +746,7 @@ export function ConnectSection() {
   const linkedHandle = hubLink.data?.state === "linked" ? hubLink.data.handle : null;
 
   return (
-    <SettingsPage title="Aurral Connect">
+    <SettingsPage title="Connect">
       {statusQuery.isPending ? (
         <SettingsGroup>
           <p className="settings-loading">
