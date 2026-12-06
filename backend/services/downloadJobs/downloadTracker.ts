@@ -5,6 +5,7 @@ import * as v from "valibot";
 import { db, dbHelpers } from "../../config/db-sqlite.ts";
 import type { DownloadJobsRevisionRow, DownloadJobsRow } from "../../db/rows.ts";
 import { downloadPipelineQueue } from "../jobs/queues.ts";
+import { WORKER_GROUP } from "../jobs/groups.ts";
 import type { PipelinePayload } from "../downloadPipeline.ts";
 import type { DownloadSource } from "../download/downloadSource.ts";
 import {
@@ -1000,6 +1001,17 @@ export const downloadCause = (
   return job.cause;
 };
 
+function pendingWorkListenerForProcess() {
+  if (!isDownloadOwnerProcess()) return () => requestDownloadOwner("startIfPending", []);
+  if (
+    process.env.AURRAL_BACKGROUND_WORKER_GROUP !== WORKER_GROUP &&
+    process.env.AURRAL_TEST_SERVER !== "1"
+  )
+    return null;
+  return () =>
+    import("./downloadWorker.ts").then(({ startWorkerIfPending }) => startWorkerIfPending());
+}
+
 export class DownloadTracker {
   declare enqueuePipeline: (payload: PipelinePayload) => unknown;
   declare slskdDispatched: Set<string>;
@@ -1011,9 +1023,7 @@ export class DownloadTracker {
   }: { enqueuePipeline?: (payload: PipelinePayload) => unknown } = {}) {
     this.enqueuePipeline = enqueuePipeline;
     this.slskdDispatched = new Set();
-    this.pendingWorkListener = isDownloadOwnerProcess()
-      ? null
-      : () => requestDownloadOwner("startIfPending", []);
+    this.pendingWorkListener = pendingWorkListenerForProcess();
     this.pendingWorkAnnounced = false;
     if (isDownloadOwnerProcess()) this._load();
   }

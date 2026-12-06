@@ -8,7 +8,6 @@ import { ClaimBadge } from "../components/PlaylistCard";
 import RelativeTime from "../components/RelativeTime";
 import RouteLink from "../components/RouteLink";
 import StatePanel from "../components/StatePanel";
-import Tooltip from "../components/Tooltip";
 import { useCollectionTint } from "../hooks/useCollectionTint.ts";
 import { FriendButton } from "../components/FriendButton";
 import { FriendArt, friendArtSrc, useFriends, useHubLink } from "../components/PlayerFriends";
@@ -30,6 +29,7 @@ import { resolveAlbumPath, resolveArtistPath } from "../navigation/resolveLinks.
 import { albumPath } from "../../../lib/albumPath.ts";
 import { deezerPreviewSearchPath } from "../../../lib/deezerPreview.ts";
 import { BLEND_MIX_PREFIX, FRIEND_BLEND_MIX_PREFIX } from "../../../lib/browsePlaylists.ts";
+import { ProfileOverlapStrip, ProfileTelemetry, usePoolStats } from "./ProfileTelemetry";
 
 const plays = (count: number) => `${count} ${count === 1 ? "play" : "plays"}`;
 const searchPath = (query: string) => `/search?${new URLSearchParams({ q: query })}`;
@@ -250,60 +250,6 @@ export function ProfileNotes({ notes }: { notes: (string | false | null)[] }) {
   );
 }
 
-const HOUR_MARKS = [0, 6, 12, 18];
-const hourName = (hour: number) => `${hour % 12 || 12}${hour < 12 ? "am" : "pm"}`;
-
-function ListeningStats({ stats }: { stats: NonNullable<TopPlays["stats"]> }) {
-  const peak = Math.max(1, ...stats.hours);
-  const peakHour = stats.hours.indexOf(peak);
-  const listened = stats.minutes >= 60 ? `${Math.round(stats.minutes / 60)}h` : `${stats.minutes}m`;
-  return (
-    <section
-      className="friend-page__section friend-stats"
-      aria-label="Listening in the last 30 days"
-    >
-      <div className="native-library-section-heading">
-        <h2>Last 30 days</h2>
-      </div>
-      <div className="friend-stats__totals">
-        <p>
-          <strong>{stats.plays}</strong> {stats.plays === 1 ? "play" : "plays"}
-        </p>
-        {stats.minutes ? (
-          <p>
-            <strong>{listened}</strong> listened
-          </p>
-        ) : null}
-        <p>
-          <strong>{stats.artists}</strong> {stats.artists === 1 ? "artist" : "artists"}
-        </p>
-      </div>
-      {peakHour >= 0 ? (
-        <p className="friend-stats__peak">Most plays around {hourName(peakHour)}</p>
-      ) : null}
-      <div className="friend-stats__hours">
-        {stats.hours.map((count, hour) => (
-          <Tooltip key={hour} placement="top" content={`${hourName(hour)} · ${plays(count)}`}>
-            <span
-              className="friend-stats__hour"
-              data-empty={count ? undefined : ""}
-              data-peak={hour === peakHour ? "" : undefined}
-              style={{ "--share": count / peak }}
-            />
-          </Tooltip>
-        ))}
-      </div>
-      <div className="friend-stats__axis" aria-hidden="true">
-        {HOUR_MARKS.map((hour) => (
-          <span key={hour} style={{ gridColumn: `${hour + 1} / span 6` }}>
-            {hourName(hour)}
-          </span>
-        ))}
-      </div>
-    </section>
-  );
-}
-
 function useTopTrackPreviews(id: string, name: string, tracks: TopPlays["tracks"]) {
   const { currentTrack, isPlaying, isStarting, isLoading, playTrack, togglePlayPause } =
     useAudioQueue();
@@ -337,55 +283,60 @@ function useTopTrackPreviews(id: string, name: string, tracks: TopPlays["tracks"
 
 export function TopPlayLists({ id, name, top }: { id: string; name: string; top: TopPlays }) {
   const previews = useTopTrackPreviews(id, name, top.tracks);
+  const poolStats = usePoolStats(!!top.stats?.plays);
+  const pool = poolStats.data?.pool ?? null;
   return (
-    <div className="friend-page__lists" data-stats={top.stats?.plays ? "" : undefined}>
-      {top.stats?.plays ? <ListeningStats stats={top.stats} /> : null}
-      <Ranked
-        title="Top artists"
-        rows={top.artists.map((artist) => ({
-          key: artist.name,
-          to: artist.mbid
-            ? `/artist/${artist.mbid}`
-            : (resolveArtistPath({ name: artist.name }) ?? searchPath(artist.name)),
-          name: artist.name,
-          note: plays(artist.plays),
-          art: artist.artworkUrl,
-          round: true,
-        }))}
-      />
-      <Ranked
-        title="Top albums"
-        rows={top.albums.map((album) => ({
-          key: `${album.artist}\u0000${album.title}`,
-          to: album.mbid
-            ? albumPath(album.mbid)
-            : (resolveAlbumPath({ artistName: album.artist, albumName: album.title }) ??
-              searchPath(album.title)),
-          name: album.title,
-          note: `${album.artist} · ${plays(album.plays)}`,
-          art: album.artworkUrl,
-        }))}
-      />
-      <Ranked
-        title="Top tracks"
-        className="friend-page__section friend-page__section--tracks"
-        rows={top.tracks.map((track, index) => ({
-          key: `${track.artist}\u0000${track.title}`,
-          to: track.albumMbid
-            ? albumPath(track.albumMbid, { track: track.mbid })
-            : searchPath(`${track.artist} ${track.title}`),
-          name: track.title,
-          note: `${track.artist} · ${plays(track.plays)}`,
-          play: previews[index],
-        }))}
-      />
-    </div>
+    <>
+      {top.stats?.plays ? <ProfileTelemetry stats={top.stats} pool={pool} /> : null}
+      <div className="friend-page__lists">
+        <Ranked
+          title="Top artists"
+          rows={top.artists.map((artist) => ({
+            key: artist.name,
+            to: artist.mbid
+              ? `/artist/${artist.mbid}`
+              : (resolveArtistPath({ name: artist.name }) ?? searchPath(artist.name)),
+            name: artist.name,
+            note: plays(artist.plays),
+            art: artist.artworkUrl,
+            round: true,
+          }))}
+        />
+        <Ranked
+          title="Top albums"
+          rows={top.albums.map((album) => ({
+            key: `${album.artist}\u0000${album.title}`,
+            to: album.mbid
+              ? albumPath(album.mbid)
+              : (resolveAlbumPath({ artistName: album.artist, albumName: album.title }) ??
+                searchPath(album.title)),
+            name: album.title,
+            note: `${album.artist} · ${plays(album.plays)}`,
+            art: album.artworkUrl,
+          }))}
+        />
+        <Ranked
+          title="Top tracks"
+          className="friend-page__section friend-page__section--tracks"
+          rows={top.tracks.map((track, index) => ({
+            key: `${track.artist}\u0000${track.title}`,
+            to: track.albumMbid
+              ? albumPath(track.albumMbid, { track: track.mbid })
+              : searchPath(`${track.artist} ${track.title}`),
+            name: track.title,
+            note: `${track.artist} · ${plays(track.plays)}`,
+            play: previews[index],
+          }))}
+        />
+      </div>
+    </>
   );
 }
 
 export function ProfilePage({
   title,
   action,
+  headerRight,
   listener,
   top,
   busy,
@@ -393,6 +344,7 @@ export function ProfilePage({
 }: {
   title: string;
   action: ReactNode;
+  headerRight?: ReactNode;
   listener: Listener | null | undefined;
   top: TopPlays | null | undefined;
   busy: boolean;
@@ -408,9 +360,12 @@ export function ProfilePage({
       aria-busy={busy}
     >
       <header className="native-library-header friend-page__header">
-        <div className="native-library-title-row friend-page__title">
-          <h1 className="page-title">{title}</h1>
-          {action}
+        <div className="friend-page__top-bar">
+          <div className="native-library-title-row friend-page__title">
+            <h1 className="page-title">{title}</h1>
+            {action}
+          </div>
+          {headerRight}
         </div>
         <FriendListening listener={listener} />
       </header>
@@ -419,15 +374,15 @@ export function ProfilePage({
   );
 }
 
-function useOwnTopPlays(enabled: boolean) {
+export function useOwnTopPlays(enabled: boolean, range: "30d" | "6m" | "all" = "30d") {
   const { user } = useAuth();
   const username = user?.username ?? "";
   return useQuery({
-    queryKey: queryKeys.person(user?.id, username),
+    queryKey: queryKeys.person(user?.id, username, range),
     queryFn: ({ signal }) =>
       parseResponse(
         peopleClient[":username"].$get(
-          { param: { username: encodeURIComponent(username) } },
+          { param: { username: encodeURIComponent(username) }, query: { range } },
           { init: { signal } },
         ),
       ),
@@ -457,7 +412,7 @@ export default function FriendPage() {
       ? friends.data.friends.find((row) => row.handle === handle)
       : null;
   const self = link.data?.state === "linked" && link.data.handle === handle;
-  const own = useOwnTopPlays(self);
+  const own = useOwnTopPlays(self || !!friend);
   const top = self ? own.data?.topPlays : friend?.topPlays;
   const name = `@${handle}`;
 
@@ -506,6 +461,9 @@ export default function FriendPage() {
               !!friend && !hasTopPlays(top) && `No top plays from ${name} yet.`,
             ]}
           />
+          {friend && !self && hasTopPlays(top) ? (
+            <ProfileOverlapStrip viewer={own.data?.topPlays} friend={top} />
+          ) : null}
           {(friend || self) && hasTopPlays(top) ? (
             <TopPlayLists id={`hub:${handle}`} name={name} top={top} />
           ) : null}

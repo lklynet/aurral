@@ -4889,6 +4889,40 @@ test("a forced rescan of an unchanged folder does not rewrite library rows", asy
       { artist: 1, album: 1, track: 1, media: 1 },
     );
 
+    const revisions = () =>
+      db
+        .prepare(
+          `SELECT (SELECT revision FROM library_revision) AS library,
+             (SELECT revision FROM library_export_revision) AS export`,
+        )
+        .get();
+    const revisionsBefore = revisions();
+    const fullRescanFrom = db
+      .prepare<[], number>("SELECT MAX(id) FROM library_scan_runs")
+      .pluck()
+      .get();
+    let reads = 0;
+    const resume = () =>
+      scanMusicRoots({
+        rootPaths: [root],
+        source: "readonly",
+        force: true,
+        readSince: fullRescanFrom,
+        metadataReader: async () => {
+          reads += 1;
+          return scanMetadata;
+        },
+        syncSearch: false,
+      });
+    await resume();
+    await resume();
+    assert.equal(reads, 1, "a resumed full rescan skips the unchanged file it already read");
+    assert.deepEqual(
+      revisions(),
+      revisionsBefore,
+      "recording what it read leaves the Library revisions alone",
+    );
+
     db.prepare("INSERT INTO settings (key, value) VALUES (?, ?)").run(genreStatsKey, "preserved");
     assert.equal(
       db
@@ -4900,6 +4934,7 @@ test("a forced rescan of an unchanged folder does not rewrite library rows", asy
     );
   } finally {
     db.prepare("DELETE FROM settings WHERE key = ?").run(genreStatsKey);
+    db.prepare("DELETE FROM library_scan_reads").run();
     deleteIndexedFile("readonly", filePath);
     await rm(root, { recursive: true, force: true });
   }

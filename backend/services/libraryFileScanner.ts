@@ -22,6 +22,8 @@ import {
   getAvailableLibraryMediaPaths,
   hasLibraryArtistByKey,
   linkLibraryAlbumTrack,
+  libraryMediaFilesReadSince,
+  markLibraryMediaFilesRead,
   markLibraryMediaFilesUnavailable,
   mergeReleaseKeyedLibraryAlbums,
   reconcileLibraryAlbums,
@@ -78,6 +80,9 @@ type ScanOptions = {
   filePaths?: string[] | null;
   changedPaths?: string[] | null;
   force?: boolean;
+  // A forced scan resuming a full rescan that began after this scan run: it
+  // skips an unchanged file a scan since then read.
+  readSince?: number | null;
   metadataReader?: (filePath: string, options: IOptions) => Promise<ScannedMetadata>;
   metadataEnricher?: MetadataEnricher | null;
   syncSearch?: boolean | "auto";
@@ -93,6 +98,11 @@ const STAT_CONCURRENCY = 16;
 const PARSE_CONCURRENCY = 6;
 const WRITE_BATCH_SIZE = 25;
 const INCREMENTAL_SEARCH_LIMIT = 250;
+// Unchanged files a full rescan read are recorded 500 at a time, a quarter of
+// the cost of recording each write of 25, or every 5 seconds on a slow drive.
+// A rescan cut short reads at most that many of them again.
+const READ_MARK_BATCH_SIZE = 500;
+const READ_MARK_INTERVAL_MS = 5000;
 
 const AUDIO_EXTENSIONS = new Set([
   ".aac",
@@ -630,6 +640,7 @@ export async function scanMusicRoot({
   filePaths = null,
   changedPaths = null,
   force = false,
+  readSince = null,
   metadataReader = parseFile,
   metadataEnricher = null,
   syncSearch = true,
@@ -680,6 +691,9 @@ export async function scanMusicRoot({
     }
   };
   const scanResult = await withLibraryScan(source, resolvedRoot, (scanId) => {
+    const unchangedReads: number[] = [];
+    const readIds = readSince == null ? null : libraryMediaFilesReadSince(readSince);
+    let readsMarkedAt = Date.now();
     const run = async () => {
       const indexParsedFile = (
         filePath: string,
@@ -782,7 +796,7 @@ export async function scanMusicRoot({
           keepPosition: true,
           syncSearch: effectiveSyncSearch,
         });
-        upsertLibraryMediaFile({
+        const media = upsertLibraryMediaFile({
           trackId: track.id,
           albumId: album.id,
           source,
@@ -811,6 +825,7 @@ export async function scanMusicRoot({
         seenPaths.add(filePath);
         changedFiles.add(filePath);
         result.filesIndexed += 1;
+        if (readIds && media && media.last_seen_scan_id !== scanId) unchangedReads.push(media.id);
       };
 
       const indexSingleFile = db.transaction(
@@ -836,7 +851,10 @@ export async function scanMusicRoot({
                 ? mediaStates.get(filePath)
                 : getLibraryMediaFile({ source, path: filePath });
               if (
-                force !== true &&
+                (force !== true ||
+                  (readSince != null &&
+                    state != null &&
+                    (Number(state.last_seen_scan_id) > readSince || readIds!.has(state.id)))) &&
                 !changed?.namedFilePaths.has(filePath) &&
                 !legacyKeyed.paths.has(filePath) &&
                 state?.available === 1 &&
@@ -845,6 +863,7 @@ export async function scanMusicRoot({
               ) {
                 unseenPaths?.delete(filePath);
                 seenPaths.add(filePath);
+                if (force === true) changedFiles.add(filePath);
                 result.filesIndexed += 1;
                 return null;
               }
@@ -910,6 +929,13 @@ export async function scanMusicRoot({
             }
           })();
           progress?.done(chunk.length);
+          if (
+            unchangedReads.length >= READ_MARK_BATCH_SIZE ||
+            (unchangedReads.length > 0 && Date.now() - readsMarkedAt >= READ_MARK_INTERVAL_MS)
+          ) {
+            markLibraryMediaFilesRead(unchangedReads.splice(0), scanId);
+            readsMarkedAt = Date.now();
+          }
         }
       };
 
@@ -965,6 +991,7 @@ export async function scanMusicRoot({
     // Files already filed under rows of their own keep what the shared rows
     // had, even when the walk stops partway.
     return run().finally(() => {
+      markLibraryMediaFilesRead(unchangedReads, scanId);
       if (legacyMoves.length > 0) {
         if (searchState) searchState.synced = false;
         splitLegacyKeyedLibraryRows(legacyMoves);
