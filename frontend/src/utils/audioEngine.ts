@@ -671,6 +671,13 @@ export function createAudioEngine(createNode: () => HTMLAudioElement = () => new
         syncRepeat();
       }
     },
+    // Slower or faster playback with the pitch kept. The default rate carries it over a new src.
+    setPlaybackRate(rate: number) {
+      const next = Number.isFinite(rate) && rate > 0 ? rate : 1;
+      node.preservesPitch = true;
+      node.defaultPlaybackRate = next;
+      node.playbackRate = next;
+    },
     unload() {
       clearTimeout(clipTimeout);
       smart.setTrack(null);

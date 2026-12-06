@@ -10627,6 +10627,11 @@ button.playlist-detail__cover {
   gap: 0.5rem;
 }
 
+.lyrics-sync__speed {
+  display: flex;
+  gap: 0.125rem;
+}
+
 .lyrics-sync__status,
 .lyrics-sync__note {
   color: var(--aurral-text-muted);

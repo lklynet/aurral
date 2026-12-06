@@ -20,6 +20,8 @@ import {
 } from "../utils/lyricsSync.ts";
 import { KaraokeWords } from "./KaraokeWords";
 
+const SPEEDS = [0.5, 0.75, 1] as const;
+
 const POSITION_TICK_MS = 250;
 const RESTART_LEAD_SEC = 3;
 
@@ -41,7 +43,13 @@ export default function LyricsSyncEditor({
   onClose,
 }: LyricsSyncEditorProps) {
   const { getPosition, isPlaying } = useAudioQueue();
-  const { seek, togglePlayPause } = useAudioQueueActions();
+  const { seek, setPlaybackRate, togglePlayPause } = useAudioQueueActions();
+  const [rate, setRate] = useState(1);
+  // A slower song is easier to tap along with. Normal speed comes back when the editor closes.
+  useEffect(() => {
+    setPlaybackRate(rate);
+  }, [rate, setPlaybackRate]);
+  useEffect(() => () => setPlaybackRate(1), [setPlaybackRate]);
   const queryClient = useQueryClient();
   const [state, setState] = useState<SyncState>(() => ({
     lines: draftFromLines(sourceLines),
@@ -138,6 +146,19 @@ export default function LyricsSyncEditor({
         >
           {isPlaying ? "Pause" : "Play"}
         </button>
+        <div className="lyrics-sync__speed" role="group" aria-label="Playback speed">
+          {SPEEDS.map((speed) => (
+            <button
+              key={speed}
+              type="button"
+              className={`btn btn-xs ${speed === rate ? "btn-primary" : "btn-ghost"}`}
+              aria-pressed={speed === rate}
+              onClick={() => setRate(speed)}
+            >
+              {speed}×
+            </button>
+          ))}
+        </div>
         <span className="lyrics-sync__status" aria-live="polite">
           {formatStamp(positionMs)} ·{" "}
           {nextWord

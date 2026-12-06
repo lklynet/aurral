@@ -29,8 +29,10 @@ class FakeAudio extends EventTarget {
   buffered = emptyRanges;
   played = emptyRanges;
   error = null;
-  playCalls = 0;
   playbackRate = 1;
+  defaultPlaybackRate = 1;
+  preservesPitch = false;
+  playCalls = 0;
   resolvePlay?: () => void;
 
   remove() {
@@ -997,4 +999,16 @@ test("pausing, resuming or skipping during a clip search keeps the latest choice
   await Promise.resolve();
   await Promise.resolve();
   assert.equal(node.src, "/next");
+});
+
+test("a slower playback rate keeps the pitch and carries over to the next track", () => {
+  const { engine, nodes } = setup();
+  engine.load({ src: "/one", autoplay: false });
+  engine.setPlaybackRate(0.5);
+  const node = nodes[0]!;
+  assert.equal(node.playbackRate, 0.5);
+  assert.equal(node.defaultPlaybackRate, 0.5);
+  assert.equal(node.preservesPitch, true);
+  engine.setPlaybackRate(Number.NaN);
+  assert.equal(node.playbackRate, 1);
 });

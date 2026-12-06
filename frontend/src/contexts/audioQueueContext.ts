@@ -60,6 +60,7 @@ export type AudioQueueActionsValue = Pick<
   | "capturePlayback"
   | "getPosition"
   | "getBufferedEnd"
+  | "setPlaybackRate"
   | "subscribeSeek"
   | "seek"
   | "setPlaybackRate"
@@ -107,6 +108,8 @@ export type AudioQueueValue = {
   duration: number;
   capturePlayback?: () => MediaStream | null;
   getPosition: () => number;
+  // 1 is normal speed. The lyrics sync editor slows a song down while it is open.
+  setPlaybackRate: (rate: number) => void;
   getBufferedEnd: () => number;
   subscribeSeek: (listener: () => void) => () => void;
   seek: (position: number) => void;
