@@ -7,17 +7,26 @@ import {
   restartAt,
   skipLine,
   splitWords,
-  timeDraft,
   undoMark,
+  type SyncLine,
   type SyncState,
 } from "../../frontend/src/utils/lyricsSync.ts";
 
 const starts = (state: SyncState) =>
   state.lines.map((line) => line.words.map((word) => word.start));
 
+const line = (overrides: Partial<SyncLine> & Pick<SyncLine, "words">): SyncLine => ({
+  prefix: "",
+  marked: false,
+  secondary: [],
+  ...overrides,
+});
+
+const word = (text: string, start: number | null = null, gap = "") => ({ text, gap, start });
+
 test("text splits on spaces, and Japanese or Chinese without spaces splits per character with punctuation attached", () => {
   assert.deepEqual(
-    splitWords(" Salt  on the window ").map((word) => [word.text, word.gap]),
+    splitWords(" Salt  on the window ").map((item) => [item.text, item.gap]),
     [
       ["Salt", " "],
       ["on", " "],
@@ -26,13 +35,13 @@ test("text splits on spaces, and Japanese or Chinese without spaces splits per c
     ],
   );
   assert.deepEqual(
-    splitWords("君の名は、きっと。").map((word) => word.text),
+    splitWords("君の名は、きっと。").map((item) => item.text),
     ["君", "の", "名", "は、", "き", "っ", "と。"],
   );
   assert.deepEqual(splitWords("   "), []);
 });
 
-test("the draft keeps existing word timings, the duet prefix, and a line start for untimed text", () => {
+test("the draft keeps the line timestamp, the duet prefix and secondary lines without their prefix, and words start untimed", () => {
   const draft = draftFromLines([
     {
       start: 1000,
@@ -41,24 +50,23 @@ test("the draft keeps existing word timings, the duet prefix, and a line start f
         { start: 1000, end: 1500, value: "Salt " },
         { start: 1500, value: "air" },
       ],
+      secondary: ["v2:salt air"],
     },
     { start: 4000, value: "Tide line" },
     { value: "" },
   ]);
   assert.deepEqual(draft[0], {
     prefix: "v1:",
-    words: [
-      { text: "Salt", gap: " ", start: 1000 },
-      { text: "air", gap: "", start: 1500 },
-    ],
+    start: 1000,
+    marked: false,
+    words: [word("Salt", null, " "), word("air")],
+    secondary: ["salt air"],
   });
   assert.deepEqual(
-    draft[1]?.words.map((word) => [word.text, word.start]),
-    [
-      ["Tide", 4000],
-      ["line", null],
-    ],
+    draft[1]?.words.map((item) => item.text),
+    ["Tide", "line"],
   );
+  assert.equal(draft[1]?.start, 4000);
   assert.equal(draft.length, 2);
 });
 
@@ -70,18 +78,22 @@ test("marking times the pending word and moves on, and undo takes the last mark 
   state = markNext(state, 1234.4);
   state = markNext(state, 2000);
   assert.deepEqual(starts(state), [[1234, 2000], [null]]);
+  assert.deepEqual(
+    state.lines.map((item) => item.marked),
+    [true, false],
+  );
   assert.equal(state.cursor, 2);
 
   state = undoMark(state);
   assert.deepEqual(starts(state), [[1234, null], [null]]);
-  assert.equal(state.cursor, 1);
-
-  state = undoMark(undoMark(state));
+  assert.equal(state.lines[0]?.marked, true);
+  state = undoMark(state);
+  assert.equal(state.lines[0]?.marked, false);
   assert.equal(state.cursor, 0);
   assert.equal(undoMark(state), state);
 });
 
-test("skipping leaves the rest of the line untimed and restarting clears every mark from that line on", () => {
+test("skipping untimes the rest of the line and restarting clears every mark from that line on", () => {
   let state: SyncState = {
     lines: draftFromLines([{ value: "One two" }, { value: "Three" }, { value: "Four" }]),
     cursor: 0,
@@ -95,25 +107,26 @@ test("skipping leaves the rest of the line untimed and restarting clears every m
   state = restartAt(state, 1);
   assert.equal(state.cursor, 2);
   assert.deepEqual(starts(state), [[1000, null], [null], [null]]);
+  assert.deepEqual(
+    state.lines.map((item) => item.marked),
+    [true, false, false],
+  );
 });
 
 test("the saved LRC is enhanced: each word ends where the next starts, and the last word ends at the next line or 0.6 s later", () => {
   const { lrc, timedLines, omitted } = buildSyncedLrc([
-    {
-      prefix: "",
-      words: [
-        { text: "Salt", gap: " ", start: 1000 },
-        { text: "air", gap: "", start: 1500 },
-      ],
-    },
-    {
+    line({
+      start: 1000,
+      marked: true,
+      words: [word("Salt", 1000, " "), word("air", 1500)],
+    }),
+    line({
       prefix: "v1:",
-      words: [
-        { text: "Tide", gap: " ", start: 4000 },
-        { text: "line", gap: "", start: 4500 },
-      ],
-    },
-    { prefix: "", words: [{ text: "Last", gap: "", start: 9000 }] },
+      start: 4000,
+      marked: true,
+      words: [word("Tide", 4000, " "), word("line", 4500)],
+    }),
+    line({ start: 9000, marked: true, words: [word("Last", 9000)] }),
   ]);
   assert.equal(timedLines, 3);
   assert.equal(omitted, 0);
@@ -128,40 +141,50 @@ test("the saved LRC is enhanced: each word ends where the next starts, and the l
   );
 });
 
-test("untimed lines are left out and counted, and a start that goes back in time is pulled forward", () => {
-  const result = timeDraft([
-    { prefix: "", words: [{ text: "Early", gap: "", start: 5000 }] },
-    { prefix: "", words: [{ text: "Untimed", gap: "", start: null }] },
-    { prefix: "", words: [{ text: "Late", gap: "", start: 2000 }] },
+test("a line nobody marked keeps its original start, without word timings, and its secondary lines share that timestamp", () => {
+  const { lrc, timedLines, omitted } = buildSyncedLrc([
+    line({
+      start: 56130,
+      marked: true,
+      words: [word("流", 56130), word("れ", 56400)],
+      secondary: ["nagare"],
+    }),
+    line({
+      start: 56800,
+      words: [word("Next", null, " "), word("line")],
+      secondary: ["tsugi"],
+    }),
+    line({ words: [word("Untimed")] }),
   ]);
-  assert.equal(result.omitted, 1);
-  assert.deepEqual(
-    result.lines.map((line) => line.start),
-    [5000, 5000],
+  assert.equal(timedLines, 2);
+  assert.equal(omitted, 1);
+  assert.equal(
+    lrc,
+    [
+      "[00:56.13]<00:56.13>流<00:56.40>れ<00:56.80>",
+      "[00:56.13]nagare",
+      "[00:56.80]Next line",
+      "[00:56.80]tsugi",
+      "",
+    ].join("\n"),
   );
 });
 
-test("a line whose later words are untimed keeps its text, joined to the word before", () => {
+test("untimed words inside a marked line join the word before them", () => {
   const { lrc } = buildSyncedLrc([
-    {
-      prefix: "",
-      words: [
-        { text: "Salt", gap: " ", start: 1000 },
-        { text: "on", gap: " ", start: null },
-        { text: "air", gap: "", start: 2000 },
-      ],
-    },
+    line({
+      start: 1000,
+      marked: true,
+      words: [word("Salt", 1000, " "), word("on", null, " "), word("air", 2000)],
+    }),
   ]);
   assert.equal(lrc, "[00:01.00]<00:01.00>Salt on <00:02.00>air<00:02.60>\n");
 });
 
-test("nothing timed gives an empty LRC, so the editor can't save it", () => {
-  assert.deepEqual(
-    buildSyncedLrc([{ prefix: "", words: [{ text: "Hi", gap: "", start: null }] }]),
-    {
-      lrc: "",
-      timedLines: 0,
-      omitted: 1,
-    },
-  );
+test("nothing to save gives an empty LRC, so the editor can't save it", () => {
+  assert.deepEqual(buildSyncedLrc([line({ words: [word("Hi")] })]), {
+    lrc: "",
+    timedLines: 0,
+    omitted: 1,
+  });
 });

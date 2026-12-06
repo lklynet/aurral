@@ -243,10 +243,27 @@ export async function saveSidecarLyrics(
 export const SYNC_EDITOR_TAG = "[re:aurral-sync-editor]";
 export const MAX_SYNCED_LRC_BYTES = 512 * 1024;
 
-const withSyncEditorTag = (lrc: string) => {
-  const text = lrc.replace(/^\uFEFF/, "").trimEnd();
-  return `${/^\s*\[re:/im.test(text) ? text : `${SYNC_EDITOR_TAG}\n${text}`}\n`;
-};
+const HEADER_LINE = /^\s*\[([a-z]+):[^\]]*\]\s*$/i;
+
+// Header tags of the .lrc being replaced ([re:], [ar:], [ti:] ...). [offset:] is left out because
+// the saved times already have it applied. The editor's own tag is added when it isn't there.
+function sidecarText(previous: string | null, lrc: string) {
+  const headers = [
+    ...new Set(
+      (previous ?? "")
+        .replace(/^\uFEFF/, "")
+        .split(/\r?\n/)
+        .filter((line) => {
+          const match = HEADER_LINE.exec(line);
+          return match !== null && match[1]!.toLowerCase() !== "offset";
+        })
+        .map((line) => line.trim()),
+    ),
+  ];
+  if (!headers.includes(SYNC_EDITOR_TAG)) headers.push(SYNC_EDITOR_TAG);
+  const body = lrc.replace(/^\uFEFF/, "").trimEnd();
+  return `${[...headers, body].join("\n")}\n`;
+}
 
 // Admin edits from the player's sync editor. Writes only inside the Library folder, keeps the
 // previous .lrc as .lrc.bak, and swaps the file in with a rename so a reader never sees half of it.
@@ -260,7 +277,7 @@ export async function saveSyncedSidecar(filePath: string, lrc: string): Promise<
   if (previous !== null) await writeFile(`${sidecar}.bak`, previous);
   const temp = `${sidecar}.${randomUUID()}.tmp`;
   try {
-    await writeFile(temp, withSyncEditorTag(lrc));
+    await writeFile(temp, sidecarText(previous, lrc));
     await rename(temp, sidecar);
   } catch (error) {
     await rm(temp, { force: true });

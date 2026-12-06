@@ -4,17 +4,16 @@ import { parseResponse } from "hono/client";
 import { useAudioQueue, useAudioQueueActions } from "../contexts/audioQueueContext";
 import { lyricsClient } from "../utils/api/clients/lyrics";
 import { getApiErrorMessage } from "../utils/api/errors";
-import type { LyricWord } from "../utils/lyricsGroups.ts";
 import {
   buildSyncedLrc,
   draftFromLines,
   formatStamp,
-  isLineTimed,
   lineIndexOfCursor,
   markNext,
   pendingWord,
   restartAt,
   skipLine,
+  type SourceLine,
   timeDraft,
   undoMark,
   type SyncState,
@@ -23,12 +22,6 @@ import { KaraokeWords } from "./KaraokeWords";
 
 const POSITION_TICK_MS = 250;
 const RESTART_LEAD_SEC = 3;
-
-interface SourceLine {
-  start?: number;
-  value: string;
-  words?: readonly LyricWord[];
-}
 
 interface LyricsSyncEditorProps {
   title: string;
@@ -157,10 +150,10 @@ export default function LyricsSyncEditor({
         <ol className="lyrics-sync__preview">
           {timed.lines.map((line, index) => (
             <li key={index} className={index === activeTimed ? "is-active" : undefined}>
-              {index === activeTimed ? (
+              {index === activeTimed && line.words.length ? (
                 <KaraokeWords words={line.words} />
               ) : (
-                line.words.map((word) => word.value).join("")
+                line.text
               )}
             </li>
           ))}
@@ -185,7 +178,7 @@ export default function LyricsSyncEditor({
               <li
                 key={lineIndex}
                 className={`lyrics-sync__line${lineIndex === cursorLine ? " is-current" : ""}${
-                  isLineTimed(line) ? "" : " is-untimed"
+                  line.marked ? "" : " is-untimed"
                 }`}
               >
                 <span className="lyrics-sync__number">{lineIndex + 1}</span>

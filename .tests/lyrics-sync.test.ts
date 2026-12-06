@@ -46,9 +46,34 @@ test("a saved sync is written as the sidecar, tagged by the editor, and read bac
   });
 });
 
-test("an existing [re:] header is kept as written and not repeated", async () => {
-  await saveSyncedSidecar(filePath, "[re:someone]\n[00:01.00]<00:01.00>Hi<00:02.00>\n");
-  assert.equal(await read(sidecar), "[re:someone]\n[00:01.00]<00:01.00>Hi<00:02.00>\n");
+test("header tags of the previous .lrc are carried over, offset is dropped, and the editor tag is added", async () => {
+  await fs.writeFile(
+    sidecar,
+    [
+      "\uFEFF[ar:Harbor Lights]",
+      "[re:aurral-romaji]",
+      "[offset:500]",
+      "[00:02.00]<00:02.00>Old<00:03.00>",
+      "[re:aurral-romaji]",
+      "",
+    ].join("\n"),
+  );
+  await saveSyncedSidecar(filePath, "[00:01.00]<00:01.00>Hi<00:02.00>\n[00:01.00]nagare\n");
+  assert.equal(
+    await read(sidecar),
+    [
+      "[ar:Harbor Lights]",
+      "[re:aurral-romaji]",
+      "[re:aurral-sync-editor]",
+      "[00:01.00]<00:01.00>Hi<00:02.00>",
+      "[00:01.00]nagare",
+      "",
+    ].join("\n"),
+  );
+  assert.deepEqual((await findTrackLyrics({ ...track, filePath }))?.lines, [
+    { start: 1000, value: "Hi", words: [{ start: 1000, end: 2000, value: "Hi" }] },
+    { start: 1000, value: "nagare" },
+  ]);
 });
 
 test("the previous sidecar is kept as .lrc.bak and a second save replaces that backup", async () => {

@@ -66,7 +66,7 @@ export function useTrackLyrics(track: PlayerTrack) {
   const synced = lyrics?.synced === true;
   const lines = useMemo(() => groupLyricLines(rawLines ?? [], synced), [rawLines, synced]);
   const [active, setActive] = useActiveLine(lines, synced);
-  return { lookup, lyricsQuery, lines, rawLines, synced, active, setActive };
+  return { lookup, lyricsQuery, lines, synced, active, setActive };
 }
 
 export default function PlayerLyrics({
@@ -78,7 +78,7 @@ export default function PlayerLyrics({
 }) {
   const { seek } = useAudioQueueActions();
   const { user } = useAuth();
-  const { lookup, lyricsQuery, lines, rawLines, synced, active, setActive } = useTrackLyrics(track);
+  const { lookup, lyricsQuery, lines, synced, active, setActive } = useTrackLyrics(track);
   const listRef = useRef<HTMLOListElement>(null);
   const manualScrollAt = useRef(0);
   const [syncing, setSyncing] = useState(false);
@@ -128,7 +128,7 @@ export default function PlayerLyrics({
         title={track.title || ""}
         libraryAlbumId={String(track.libraryAlbumId)}
         libraryTrackId={String(track.libraryTrackId)}
-        lines={rawLines ?? []}
+        lines={lines}
         onClose={() => setSyncing(false)}
       />,
     );

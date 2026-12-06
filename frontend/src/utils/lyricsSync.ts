@@ -11,7 +11,13 @@ export interface SyncWord {
 export interface SyncLine {
   // A duet marker such as "v1:" that sits right after the line timestamp. Kept as written.
   prefix: string;
+  // The line's timestamp as loaded. An unmarked line is saved with it and no word timings.
+  start?: number;
+  // Session marks always fill a line from its first word, so a marked line has its first word timed.
+  marked: boolean;
   words: SyncWord[];
+  // Other lines under the same timestamp (romaji, translation). Saved as plain text.
+  secondary: string[];
 }
 
 export interface SyncState {
@@ -20,14 +26,24 @@ export interface SyncState {
   cursor: number;
 }
 
+export interface SourceLine {
+  start?: number;
+  value: string;
+  words?: readonly LyricWord[];
+  secondary?: readonly string[];
+}
+
 export interface TimedLine {
   start: number;
   prefix: string;
+  // Word-timed when non-empty; a plain line otherwise.
   words: LyricWord[];
+  text: string;
+  secondary: string[];
 }
 
 const DUET_PREFIX = /^v\d+:/;
-const CJK = /[぀-ヿ㐀-鿿豈-﫿가-힯]/;
+const CJK = /[぀-ヿ㐀-鿿豈-﫿가-힯]/;
 const CLOSING_PUNCTUATION = /[、。，．！？!?,.;:…」』）)\]]/;
 const TAIL_MS = 600;
 
@@ -64,30 +80,25 @@ export function splitWords(text: string): SyncWord[] {
   return characters.map((word) => ({ text: word, gap: "", start: null }));
 }
 
-export function draftFromLines(
-  lines: readonly { start?: number; value: string; words?: readonly LyricWord[] }[],
-): SyncLine[] {
+// Lines that carry only a timestamp and no text are kept when they have a start or secondary lines.
+export function draftFromLines(lines: readonly SourceLine[]): SyncLine[] {
   return lines.flatMap((line) => {
     const prefix = DUET_PREFIX.exec(line.value)?.[0] ?? "";
-    if (line.words?.length) {
-      const words = line.words.flatMap((word, index, all) => {
-        const text = word.value.trim();
-        if (!text) return [];
-        const next = all[index + 1];
-        const gap = /\s$/.test(word.value) || (next && /^\s/.test(next.value)) ? " " : "";
-        return [{ text, gap, start: word.start }];
-      });
-      return words.length ? [{ prefix, words }] : [];
-    }
-    const words = splitWords(line.value.slice(prefix.length));
-    if (!words.length) return [];
-    if (line.start !== undefined && words[0]) words[0].start = line.start;
-    return [{ prefix, words }];
+    const secondary = (line.secondary ?? [])
+      .map((text) => text.replace(DUET_PREFIX, "").trim())
+      .filter(Boolean);
+    const words = line.words?.length
+      ? line.words.flatMap((word, index, all) => {
+          const text = word.value.trim();
+          if (!text) return [];
+          const next = all[index + 1];
+          const gap = /\s$/.test(word.value) || (next && /^\s/.test(next.value)) ? " " : "";
+          return [{ text, gap, start: null }];
+        })
+      : splitWords(line.value.slice(prefix.length));
+    if (!words.length && line.start === undefined && !secondary.length) return [];
+    return [{ prefix, start: line.start, marked: false, words, secondary }];
   });
-}
-
-export function flatWordCount(lines: readonly SyncLine[]) {
-  return lines.reduce((total, line) => total + line.words.length, 0);
 }
 
 // Line index and word index of a flat position, or null past the end.
@@ -117,7 +128,9 @@ export function markNext(state: SyncState, ms: number): SyncState {
   return withLines(
     state,
     (lines) => {
-      lines[position.lineIndex]!.words[position.wordIndex]!.start = Math.round(ms);
+      const line = lines[position.lineIndex]!;
+      line.words[position.wordIndex]!.start = Math.round(ms);
+      line.marked = true;
     },
     state.cursor + 1,
   );
@@ -132,17 +145,26 @@ export function undoMark(state: SyncState): SyncState {
   return withLines(
     state,
     (lines) => {
-      lines[position.lineIndex]!.words[position.wordIndex]!.start = null;
+      const line = lines[position.lineIndex]!;
+      line.words[position.wordIndex]!.start = null;
+      if (position.wordIndex === 0) line.marked = false;
     },
     cursor,
   );
 }
 
-// Skip: leave the rest of the current line untimed and move to the next line.
+// Skip: the rest of the current line stays untimed, and the editor moves to the next line.
 export function skipLine(state: SyncState): SyncState {
   const position = locate(state.lines, state.cursor);
   if (!position) return state;
-  return { lines: state.lines, cursor: firstFlatOfLine(state.lines, position.lineIndex + 1) };
+  return withLines(
+    state,
+    (lines) => {
+      const line = lines[position.lineIndex]!;
+      for (const word of line.words.slice(position.wordIndex)) word.start = null;
+    },
+    firstFlatOfLine(state.lines, position.lineIndex + 1),
+  );
 }
 
 // Restart from a line: forget every mark from that line on and time it again.
@@ -153,6 +175,7 @@ export function restartAt(state: SyncState, lineIndex: number): SyncState {
     state,
     (lines) => {
       for (const line of lines.slice(lineIndex)) {
+        line.marked = false;
         for (const word of line.words) word.start = null;
       }
     },
@@ -169,64 +192,113 @@ export function lineIndexOfCursor(state: SyncState) {
   return locate(state.lines, state.cursor)?.lineIndex ?? -1;
 }
 
-export function isLineTimed(line: SyncLine) {
-  return line.words[0]?.start != null;
-}
+const plainText = (words: readonly SyncWord[]) =>
+  words
+    .map((word) => `${word.text}${word.gap}`)
+    .join("")
+    .trim();
 
-// Turns the draft into timed lines. A line with no timed first word is left out. Unmarked words
-// inside a timed line join the word before them. Starts never go back in time. A word ends where
-// the next word starts, and the last word ends where the next line starts or 0.6 s later.
+// Turns the draft into lines to save. A marked line gets word timings: unmarked words inside it
+// join the word before them. A line nobody marked keeps its original start as a plain line. A line
+// with no start and no mark is left out. Timed starts never go back in time. A word ends where the
+// next word starts, and the last word ends where the next line starts or 0.6 s later.
 export function timeDraft(lines: readonly SyncLine[]): { lines: TimedLine[]; omitted: number } {
-  const segmented = lines.flatMap((line) => {
-    if (!isLineTimed(line)) return [];
-    const segments: { text: string; gap: string; start: number }[] = [];
-    for (const word of line.words) {
-      const previous = segments.at(-1);
-      if (word.start == null) {
-        if (previous) {
-          previous.text += previous.gap + word.text;
-          previous.gap = word.gap;
+  type Segment = { text: string; gap: string; start: number };
+  type Draft = {
+    prefix: string;
+    secondary: string[];
+    segments: Segment[] | null;
+    start: number;
+    text: string;
+  };
+  const drafts: Draft[] = [];
+  for (const line of lines) {
+    if (line.marked && line.words[0]?.start != null) {
+      const segments: Segment[] = [];
+      for (const word of line.words) {
+        const previous = segments.at(-1);
+        if (word.start == null) {
+          if (previous) {
+            previous.text += previous.gap + word.text;
+            previous.gap = word.gap;
+          }
+          continue;
         }
-        continue;
+        segments.push({ text: word.text, gap: word.gap, start: word.start });
       }
-      segments.push({ text: word.text, gap: word.gap, start: word.start });
-    }
-    return [{ prefix: line.prefix, segments }];
-  });
-
-  let last = 0;
-  for (const line of segmented) {
-    for (const segment of line.segments) {
-      segment.start = Math.max(segment.start, last);
-      last = segment.start;
+      drafts.push({
+        prefix: line.prefix,
+        secondary: line.secondary,
+        segments,
+        start: segments[0]!.start,
+        text: "",
+      });
+    } else if (line.start !== undefined) {
+      drafts.push({
+        prefix: line.prefix,
+        secondary: line.secondary,
+        segments: null,
+        start: line.start,
+        text: plainText(line.words),
+      });
     }
   }
 
-  const timed: TimedLine[] = segmented.map((line, index) => {
-    const lineStart = line.segments[0]!.start;
-    const nextStart = segmented[index + 1]?.segments[0]?.start;
-    const lineEnd = nextStart ?? line.segments.at(-1)!.start + TAIL_MS;
+  let last = 0;
+  for (const draft of drafts) {
+    for (const segment of draft.segments ?? []) {
+      segment.start = Math.max(segment.start, last);
+      last = segment.start;
+    }
+    if (draft.segments) draft.start = draft.segments[0]!.start;
+  }
+
+  const timed: TimedLine[] = drafts.map((draft, index) => {
+    if (!draft.segments) {
+      return {
+        start: draft.start,
+        prefix: draft.prefix,
+        words: [],
+        text: draft.text,
+        secondary: draft.secondary,
+      };
+    }
+    const segments = draft.segments;
+    const lastStart = segments.at(-1)!.start;
+    const nextStart = drafts[index + 1]?.start;
+    const lineEnd = nextStart ?? lastStart + TAIL_MS;
+    const words = segments.map((segment, wordIndex) => ({
+      start: segment.start,
+      end: segments[wordIndex + 1]?.start ?? Math.max(lineEnd, lastStart),
+      value: segment.text + segment.gap,
+    }));
     return {
-      start: lineStart,
-      prefix: line.prefix,
-      words: line.segments.map((segment, wordIndex) => ({
-        start: segment.start,
-        end: line.segments[wordIndex + 1]?.start ?? Math.max(lineEnd, line.segments.at(-1)!.start),
-        value: segment.text + segment.gap,
-      })),
+      start: draft.start,
+      prefix: draft.prefix,
+      words,
+      text: words
+        .map((word) => word.value)
+        .join("")
+        .trim(),
+      secondary: draft.secondary,
     };
   });
 
   return { lines: timed, omitted: lines.length - timed.length };
 }
 
-// The enhanced LRC the sync editor saves: "[mm:ss.xx]<mm:ss.xx>word <mm:ss.xx>word<mm:ss.xx>".
+// The LRC the sync editor saves. A word-timed line is "[mm:ss.xx]<mm:ss.xx>word <mm:ss.xx>word<mm:ss.xx>".
+// Secondary lines repeat the line's timestamp, with plain text.
 export function formatSyncedLrc(lines: readonly TimedLine[]) {
   return lines
-    .map((line) => {
-      const words = line.words.map((word) => `<${formatStamp(word.start)}>${word.value}`);
-      const end = line.words.at(-1)!.end ?? line.words.at(-1)!.start;
-      return `[${formatStamp(line.start)}]${line.prefix}${words.join("")}<${formatStamp(end)}>`;
+    .flatMap((line) => {
+      const stamp = `[${formatStamp(line.start)}]`;
+      const body = line.words.length
+        ? `${line.prefix}${line.words
+            .map((word) => `<${formatStamp(word.start)}>${word.value}`)
+            .join("")}<${formatStamp(line.words.at(-1)!.end ?? line.words.at(-1)!.start)}>`
+        : `${line.prefix}${line.text}`;
+      return [`${stamp}${body}`, ...line.secondary.map((text) => `${stamp}${text}`)];
     })
     .join("\n");
 }
