@@ -541,9 +541,10 @@
             `ghcr.io/lklynet/aurral:${CHANNELS[activeChannel].imageTag}`,
           );
         }
-        applyRelease(activeChannel, cache.get(activeChannel) || null);
-        loadChannel(activeChannel)
-          .then((release) => applyRelease(activeChannel, release))
+        const requestedChannel = activeChannel;
+        applyRelease(requestedChannel, cache.get(requestedChannel) || null);
+        loadChannel(requestedChannel)
+          .then((release) => applyRelease(requestedChannel, release))
           .catch(() => {});
       };
 
