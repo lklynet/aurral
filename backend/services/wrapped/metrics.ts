@@ -29,9 +29,11 @@ export type WrappedPlay = {
   durationMs?: number | null;
   listenedMs?: number | null;
   genres?: string[];
+  releaseDate?: string | null;
   artwork?: string | null;
   libraryTrackId?: number;
   libraryAlbumId?: number;
+  libraryArtistId?: number;
 };
 
 export type WrappedPeriod = ReturnType<typeof wrappedPeriod>;

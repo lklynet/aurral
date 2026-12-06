@@ -23,6 +23,7 @@ import {
   MoreVertical,
   Play,
   RefreshCw,
+  RotateCcw,
   ScanSearch,
   Search,
   Shuffle,
@@ -209,6 +210,7 @@ function LibraryPage() {
   const [refreshing, setRefreshing] = useState(false);
   const [scanStatus, setScanStatus] = useState<LibraryScanStatus | null>(null);
   const rescan = useLibraryRescan();
+  const [unfinishedFullScan, setUnfinishedFullScan] = useState<{ percent: number } | null>(null);
   const refreshAttemptRef = useRef(0);
   const [mbidArtist, setMbidArtist] = useState<LibraryArtist | null | undefined>(null);
   const [homeAlbumsGridRef, homeAlbumColumns] = useResponsiveReleaseLimit({
@@ -236,11 +238,19 @@ function LibraryPage() {
     [showSuccess],
   );
 
+  const loadUnfinishedFullScan = useCallback(async () => {
+    try {
+      const current = await parseResponse(libraryClient.refresh.$get());
+      setUnfinishedFullScan(current?.unfinishedFullScan ?? null);
+    } catch {}
+  }, []);
+
   useEffect(() => {
     let mounted = true;
     const restoreLibraryRefresh = async () => {
       try {
         const active = await parseResponse(libraryClient.refresh.$get());
+        if (mounted) setUnfinishedFullScan(active?.unfinishedFullScan ?? null);
         if (
           !mounted ||
           !active?.jobId ||
@@ -264,6 +274,7 @@ function LibraryPage() {
           if (refreshAttemptRef.current === attempt) {
             setRefreshing(false);
             setScanStatus(null);
+            void loadUnfinishedFullScan();
           }
         }
       } catch {}
@@ -272,17 +283,20 @@ function LibraryPage() {
     return () => {
       mounted = false;
     };
-  }, [pollLibraryRefresh, showError]);
+  }, [loadUnfinishedFullScan, pollLibraryRefresh, showError]);
 
   const refreshLibrary = useCallback(
-    async (mode: "quick" | "full") => {
+    async (mode: "quick" | "full", fresh = false) => {
       if (refreshing) return;
       const attempt = refreshAttemptRef.current + 1;
       refreshAttemptRef.current = attempt;
       setRefreshing(true);
+      if (mode === "full") setUnfinishedFullScan(null);
       try {
         clearLibraryPageCache();
-        const queued = await parseResponse(libraryClient.refresh.$post({ json: { mode } }));
+        const queued = await parseResponse(
+          libraryClient.refresh.$post({ json: { mode, ...(fresh && { fresh }) } }),
+        );
         const jobId = queued?.jobId;
         if (!jobId) throw new Error("Library refresh did not start");
         await pollLibraryRefresh(
@@ -302,10 +316,11 @@ function LibraryPage() {
         if (refreshAttemptRef.current === attempt) {
           setRefreshing(false);
           setScanStatus(null);
+          void loadUnfinishedFullScan();
         }
       }
     },
-    [pollLibraryRefresh, refreshing, showError],
+    [loadUnfinishedFullScan, pollLibraryRefresh, refreshing, showError],
   );
 
   const refreshControls = (
@@ -326,13 +341,32 @@ function LibraryPage() {
           disabled: refreshing,
           onSelect: () => void refreshLibrary("quick"),
         },
-        {
-          id: "full",
-          label: "Full scan (re-read every file)",
-          icon: ScanSearch,
-          disabled: refreshing,
-          onSelect: () => void refreshLibrary("full"),
-        },
+        ...(unfinishedFullScan
+          ? [
+              {
+                id: "full",
+                label: `Resume full scan from ${unfinishedFullScan.percent}%`,
+                icon: ScanSearch,
+                disabled: refreshing,
+                onSelect: () => void refreshLibrary("full"),
+              },
+              {
+                id: "full-fresh",
+                label: "Start a fresh full scan",
+                icon: RotateCcw,
+                disabled: refreshing,
+                onSelect: () => void refreshLibrary("full", true),
+              },
+            ]
+          : [
+              {
+                id: "full",
+                label: "Full scan (re-read every file)",
+                icon: ScanSearch,
+                disabled: refreshing,
+                onSelect: () => void refreshLibrary("full"),
+              },
+            ]),
       ]}
     />
   );
