@@ -21,12 +21,20 @@ import {
   resolveTrackPerformer,
   splitCreditNameForMbidCount,
 } from "../../lib/artistCredit.ts";
-import { compareRecording, parseListingTitle } from "./trackMatching/nativeMatcher.ts";
+import {
+  bestArtistSimilarity,
+  compareRecording,
+  MATCH_POLICY,
+  parseListingTitle,
+} from "./trackMatching/nativeMatcher.ts";
 import {
   isDifferentSeriesInstallment,
   normalizeAlbumKey,
+  withoutFeaturedArtists,
   withoutRemasterLabel,
 } from "./trackMatching/titleText.ts";
+import { searchKey } from "./searchText.ts";
+import { hasLibrarySearchIndex } from "./librarySearchIndex.ts";
 
 export type StarredAt = Map<string, string>;
 export type Rating = { userRating?: number; averageRating: number };
@@ -92,6 +100,49 @@ export const trackCreditedArtistNames = (track: Pick<LibraryTrack, "metadata">) 
 };
 
 export const asciiLower = (value: string) => value.replace(/[A-Z]/gu, (ch) => ch.toLowerCase());
+
+const TRAILING_WITH_CREDIT = /\s*[[(]\s*(?:feat\.?|ft\.?|featuring|with)\s+[^)\]]+[)\]]\s*$/iu;
+const TRAILING_FROM_SOUNDTRACK = /\s*[[(]\s*from\s+["'“”]?.+?["'“”]?\s+soundtrack\s*[)\]]\s*$/iu;
+
+const withoutDeezerTitleSuffixes = (title: string) => {
+  let current = title.trim();
+  for (;;) {
+    const next = withoutRemasterLabel(withoutFeaturedArtists(current))
+      .replace(TRAILING_WITH_CREDIT, "")
+      .replace(TRAILING_FROM_SOUNDTRACK, "")
+      .trim();
+    if (next === current) return current;
+    current = next;
+  }
+};
+
+const lookupTitleKeys = (title: string) => {
+  const exact = searchKey(title);
+  const core = searchKey(withoutDeezerTitleSuffixes(title));
+  return {
+    exact,
+    core,
+    keys: [...new Set([exact, core].filter((key) => Boolean(key)))],
+  };
+};
+
+const lookupTitleMatchRank = (wantedTitle: string, offeredTitle: string) => {
+  const wanted = lookupTitleKeys(wantedTitle);
+  const offered = lookupTitleKeys(offeredTitle);
+  if (wanted.exact && wanted.exact === offered.exact) return 2;
+  if (wanted.core && wanted.core === offered.core) return 1;
+  return 0;
+};
+
+const lookupIndexTitleKeys = (title: string) => {
+  const lookup = lookupTitleKeys(title);
+  return [...new Set([title.trim().toLowerCase(), ...lookup.keys].filter((key) => Boolean(key)))];
+};
+
+const lookupArtistsMatch = (wanted: string, offered: string) => {
+  const similarity = bestArtistSimilarity(wanted, offered);
+  return similarity !== null && similarity >= MATCH_POLICY.minArtistSimilarity;
+};
 
 export const albumTagCredits = (album: Pick<LibraryAlbum, "metadata"> | null | undefined) => {
   const tags = readField(album?.metadata, "tags");
@@ -346,18 +397,28 @@ export const trackFromLibrary = (
 };
 
 const matchesLibraryTrack = (
-  track: PlaylistTrackInput,
+  track: NonNullable<ReturnType<typeof normalizePlaylistTrack>>,
   library: IndexedLibrary,
   entry: LibraryTrack,
   album: LibraryAlbum | null = findAlbumForTrack(library, entry),
 ) => {
   const libraryTrack = trackFromLibrary(library, entry, album);
-  if (!libraryTrack) return false;
-  return (
-    isSameTrack(track, libraryTrack) ||
-    (Boolean(entry.artistName) &&
-      isSameTrack(track, { ...libraryTrack, artistName: entry.artistName }))
-  );
+  if (!libraryTrack) return 0;
+  const artistNames = [
+    ...new Set(
+      [libraryTrack.artistName, entry.artistName].filter((name): name is string => Boolean(name)),
+    ),
+  ];
+  if (artistNames.some((artistName) => isSameTrack(track, { ...libraryTrack, artistName }))) {
+    return 2;
+  }
+  const titleRank = lookupTitleMatchRank(String(track.trackName || ""), libraryTrack.trackName);
+  if (!titleRank) return 0;
+  return artistNames.some((artistName) =>
+    lookupArtistsMatch(String(track.artistName || ""), artistName),
+  )
+    ? titleRank
+    : 0;
 };
 
 // A playlist track saves its metadata when added, but the file it links to may be retagged since.
@@ -480,12 +541,20 @@ export function resolveLibraryTracks(
   );
   const present = items.filter((track): track is NonNullable<typeof track> => Boolean(track));
   if (!present.length) return items.map(() => null);
+  const titleLookups = items.map((track) => (track ? lookupTitleKeys(track.trackName) : null));
+  const useTitleKeys = hasLibrarySearchIndex();
   const library = indexFocusedLibrary(
     getLibraryForTrackMatches({
       source: "all",
       availableOnly: true,
       mbids: present.map((track) => track.trackMbid),
-      titles: present.map((track) => track.trackName),
+      titles: items.flatMap((track, index) => {
+        if (!track) return [];
+        return useTitleKeys && titleLookups[index]?.keys.length ? [] : [track.trackName];
+      }),
+      titleKeyPrefixes: useTitleKeys
+        ? [...new Set(titleLookups.flatMap((lookup) => (lookup?.core ? [lookup.core] : [])))]
+        : [],
       paths: descriptors.map((entry, index) => (items[index] ? entry?.filePath : null)),
     }),
   );
@@ -493,11 +562,10 @@ export function resolveLibraryTracks(
   const byMbid = new Map<string, LibraryTrack[]>();
   const byPath = new Map<string, LibraryTrack>();
   for (const track of library.tracks) {
-    const title = String(track.title || "")
-      .trim()
-      .toLowerCase();
-    if (!byTitle.has(title)) byTitle.set(title, []);
-    byTitle.get(title)!.push(track);
+    for (const title of lookupIndexTitleKeys(String(track.title || ""))) {
+      if (!byTitle.has(title)) byTitle.set(title, []);
+      byTitle.get(title)!.push(track);
+    }
     if (track.mbid) {
       const mbidKey = track.mbid.toLowerCase();
       if (!byMbid.has(mbidKey)) byMbid.set(mbidKey, []);
@@ -590,20 +658,41 @@ export function resolveLibraryTracks(
         albumName: chosen.album?.title,
       };
     }
-    const candidates = byTitle.get(track.trackName.toLowerCase()) || [];
-    const matchingPlacements = candidates.flatMap((entry) =>
-      playablePlacements(entry).filter(
-        ({ album }) =>
-          matchesLibraryTrack(track, library, entry, album) &&
-          !(
-            track.trackMbid &&
-            entry.mbid &&
-            track.trackMbid.toLowerCase() !== entry.mbid.toLowerCase()
-          ) &&
-          !albumsConflict(album, track),
+    const candidates = [
+      ...new Set(
+        lookupIndexTitleKeys(track.trackName).flatMap((title) => byTitle.get(title) || []),
       ),
+    ];
+    const matchingPlacements = candidates.flatMap((entry) =>
+      playablePlacements(entry).flatMap((placement) => {
+        const titleRank = matchesLibraryTrack(track, library, entry, placement.album);
+        if (
+          !titleRank ||
+          (track.trackMbid &&
+            entry.mbid &&
+            track.trackMbid.toLowerCase() !== entry.mbid.toLowerCase())
+        ) {
+          return [];
+        }
+        return [{ ...placement, titleRank }];
+      }),
     );
-    const chosen = pickBestPlacement(matchingPlacements, track);
+    const albumCompatible = matchingPlacements.filter(
+      (placement) => !albumsConflict(placement.album, track),
+    );
+    const matchingEntryCount = new Set(matchingPlacements.map((placement) => placement.entry.id))
+      .size;
+    const unscopedFallback = !track.trackMbid && !track.albumMbid && matchingEntryCount === 1;
+    const eligible = albumCompatible.length
+      ? albumCompatible
+      : unscopedFallback
+        ? matchingPlacements
+        : [];
+    const bestTitleRank = Math.max(0, ...eligible.map((placement) => placement.titleRank));
+    const chosen = pickBestPlacement(
+      eligible.filter((placement) => placement.titleRank === bestTitleRank),
+      track,
+    );
     if (!chosen) return null;
     return {
       file: chosen.file,

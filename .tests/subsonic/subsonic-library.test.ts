@@ -536,6 +536,187 @@ test("resolves playlist descriptors to library tracks in bulk", () => {
   assert.equal(libraryTagsByPath([retaggedPath]).size, 0);
 });
 
+test("playlist entries resolve library tracks across punctuation, Deezer suffixes, credits, and album scope", () => {
+  const addLookupTrack = ({
+    key,
+    artistName,
+    title,
+    albumTitle,
+    trackArtistName = artistName,
+  }: {
+    key: string;
+    artistName: string;
+    title: string;
+    albumTitle: string;
+    trackArtistName?: string;
+  }) => {
+    const artist = upsertLibraryArtist({
+      identityKey: `lookup-artist:${key}`,
+      name: artistName,
+    });
+    const album = upsertLibraryAlbum({
+      identityKey: `lookup-album:${key}`,
+      artistId: artist.id,
+      title: albumTitle,
+      albumArtist: artistName,
+    });
+    const track = upsertLibraryTrack({
+      identityKey: `lookup-track:${key}`,
+      title,
+      artistName: trackArtistName,
+    });
+    linkLibraryAlbumTrack({ albumId: album.id, trackId: track.id, trackNumber: 1 });
+    const filePath = `/lookup/${key}.flac`;
+    upsertLibraryMediaFile({
+      trackId: track.id,
+      albumId: album.id,
+      source: "aurral",
+      path: filePath,
+      format: "flac",
+      available: true,
+    });
+    return filePath;
+  };
+  const cases = [
+    {
+      key: "curly-apostrophe",
+      artistName: "Lookup Tracy Chapman",
+      libraryTitle: "Talkin’ Bout a Revolution",
+      requestedTitle: "Talkin' Bout a Revolution",
+      requestedArtist: "Lookup Tracy Chapman",
+    },
+    {
+      key: "missing-apostrophe",
+      artistName: "Lookup Bee Gees",
+      libraryTitle: "Stayin' Alive",
+      requestedTitle: "Stayin Alive",
+      requestedArtist: "Lookup Bee Gees",
+    },
+    {
+      key: "diacritic-artist",
+      artistName: "Beéle",
+      libraryTitle: "Frente al Mar",
+      requestedTitle: "Frente al Mar",
+      requestedArtist: "Beele",
+    },
+    {
+      key: "punctuation-artist",
+      artistName: "J. Balvin",
+      libraryTitle: "Punctuation Lookup Song",
+      requestedTitle: "Punctuation Lookup Song",
+      requestedArtist: "J Balvin",
+    },
+    {
+      key: "unicode-hyphen",
+      artistName: "Lookup Rudolph",
+      libraryTitle: "Red‐Nosed Lookup",
+      requestedTitle: "Red-Nosed Lookup",
+      requestedArtist: "Lookup Rudolph",
+    },
+    {
+      key: "library-featured-title",
+      artistName: "Lookup Heaven Artist",
+      libraryTitle: "Heaven Baby (feat. ZAYN)",
+      requestedTitle: "Heaven Baby",
+      requestedArtist: "Lookup Heaven Artist",
+    },
+    {
+      key: "requested-featured-title",
+      artistName: "Lookup Feature Artist",
+      libraryTitle: "Feature Lookup Song",
+      requestedTitle: "Feature Lookup Song (feat. ZAYN)",
+      requestedArtist: "Lookup Feature Artist",
+    },
+    {
+      key: "deezer-with-title",
+      artistName: "Lookup With Artist",
+      libraryTitle: "With Lookup Song",
+      requestedTitle: "With Lookup Song (with Guest)",
+      requestedArtist: "Lookup With Artist",
+    },
+    {
+      key: "deezer-remaster-title",
+      artistName: "Lookup Remaster Artist",
+      libraryTitle: "Remaster Lookup Song",
+      requestedTitle: "Remaster Lookup Song (Remastered 1999)",
+      requestedArtist: "Lookup Remaster Artist",
+    },
+    {
+      key: "deezer-soundtrack-title",
+      artistName: "Lookup Footloose Artist",
+      libraryTitle: "Footloose Lookup Song",
+      requestedTitle: 'Footloose Lookup Song (From "Footloose" Soundtrack)',
+      requestedArtist: "Lookup Footloose Artist",
+    },
+    {
+      key: "combined-credit",
+      artistName: "Enra & Sleepermane",
+      libraryTitle: "Combined Credit Lookup",
+      requestedTitle: "Combined Credit Lookup",
+      requestedArtist: "Enra",
+    },
+  ];
+  for (const testCase of cases) {
+    addLookupTrack({
+      key: testCase.key,
+      artistName: testCase.artistName,
+      title: testCase.libraryTitle,
+      albumTitle: `Lookup Album ${testCase.key}`,
+    });
+  }
+
+  const resolved = resolveLibraryTracks(
+    cases.map((testCase) => ({
+      artistName: testCase.requestedArtist,
+      trackName: testCase.requestedTitle,
+      albumName: `Lookup Album ${testCase.key}`,
+    })),
+  );
+
+  assert.deepEqual(
+    resolved.map((match) => match?.file?.path ?? null),
+    cases.map((testCase) => `/lookup/${testCase.key}.flac`),
+  );
+
+  const compilationPath = addLookupTrack({
+    key: "compilation-only",
+    artistName: "Lookup Compilation Artist",
+    title: "Compilation Lookup Song",
+    albumTitle: "Original Lookup Album",
+  });
+  const [compilationMatch] = resolveLibraryTracks([
+    {
+      artistName: "Lookup Compilation Artist",
+      trackName: "Compilation Lookup Song",
+      albumName: "Best of Lookup",
+    },
+  ]);
+  assert.equal(compilationMatch?.file?.path, compilationPath);
+
+  const seriesPaths = ["series-one", "series-two"].map((key, index) =>
+    addLookupTrack({
+      key,
+      artistName: "Lookup Series Artist",
+      title: "Series Lookup Song",
+      albumTitle: `Lookup Episode ${index + 1}`,
+    }),
+  );
+  const [episodeMatch, missingEpisode] = resolveLibraryTracks([
+    {
+      artistName: "Lookup Series Artist",
+      trackName: "Series Lookup Song",
+      albumName: "Lookup Episode 2",
+    },
+    {
+      artistName: "Lookup Series Artist",
+      trackName: "Series Lookup Song",
+      albumName: "Lookup Episode 3",
+    },
+  ]);
+  assert.equal(episodeMatch?.file?.path, seriesPaths[1]);
+  assert.equal(missingEpisode, null);
+});
+
 test("playlist entries resolve a featured library track by its performer or album owner", async (t: import("vite-plus/test").TestContext) => {
   const { scanMusicRoot } = await import("../../backend/services/libraryFileScanner.ts");
   const { getLibrary } = await import("../../backend/services/libraryQueryService.ts");
