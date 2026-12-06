@@ -57,6 +57,7 @@ export function AurralAccountView({
   const matchingSession = session && normalizeHubOrigin(session.origin) === origin ? session : null;
   const deleteInputId = useId();
   const connectGroupRef = useRef<HTMLDivElement>(null);
+  const loadGenRef = useRef(0);
 
   const [profile, setProfile] = useState<HubAccountProfile | null>(null);
   const [loading, setLoading] = useState(false);
@@ -83,9 +84,11 @@ export function AurralAccountView({
 
   const loadProfile = useCallback(async () => {
     if (!matchingSession) return;
+    const gen = ++loadGenRef.current;
     setLoading(true);
     setError(null);
     const result = await fetchHubAccountProfile(matchingSession.token, origin);
+    if (gen !== loadGenRef.current) return;
     setLoading(false);
     if (!result.ok) {
       if (result.reason === "unauthorized") {
@@ -99,8 +102,10 @@ export function AurralAccountView({
   }, [matchingSession, origin, onRequireSignIn]);
 
   useEffect(() => {
+    loadGenRef.current += 1;
     if (!matchingSession) {
       setProfile(null);
+      setLoading(false);
       setError(null);
       return;
     }
@@ -109,6 +114,9 @@ export function AurralAccountView({
     setPendingRemoveServer(null);
     setPendingUnlink(null);
     void loadProfile();
+    return () => {
+      loadGenRef.current += 1;
+    };
   }, [matchingSession, loadProfile]);
 
   useEffect(() => {
@@ -522,6 +530,12 @@ export function AurralAccountView({
             </SettingsRow>
             {confirmDelete ? (
               <div className="aurral-acct-delete-confirm">
+                {profile.billing.hasManagedSubscription ? (
+                  <p className="aurral-acct-delete-confirm__body">
+                    Cancel your Aurral Connect subscription in Manage billing before deleting your
+                    account. Deleting your account does not cancel your subscription.
+                  </p>
+                ) : null}
                 <p className="aurral-acct-delete-confirm__body">
                   This cannot be undone. If you sign in to a server with your Aurral account, set a
                   local password there first so you aren&apos;t locked out. Type{" "}

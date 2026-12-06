@@ -51,8 +51,9 @@ export function describeConnectBilling(
   }
 
   if (
-    (entitlement.status === "active" && entitlement.cancelAtPeriodEnd) ||
-    (entitlement.status === "canceled" && entitlement.active)
+    entitlement.active &&
+    (entitlement.status === "canceled" ||
+      (entitlement.status === "active" && entitlement.cancelAtPeriodEnd))
   ) {
     return {
       label: planName,

@@ -147,12 +147,14 @@ test("Polar-managed trial and expired managed subscription open billing portal i
   const elapsedManaged = baseProfile();
   elapsedManaged.entitlement.status = "active";
   elapsedManaged.entitlement.active = false;
+  elapsedManaged.entitlement.cancelAtPeriodEnd = true;
   elapsedManaged.entitlement.trialAvailable = false;
   elapsedManaged.entitlement.polarSubscriptionId = "sub_123";
   elapsedManaged.billing.hasManagedSubscription = true;
   elapsedManaged.billing.hasCustomerPortal = true;
 
   const elapsedView = describeConnectBilling(elapsedManaged, { formatDate });
+  assert.equal(elapsedView.status, null);
   assert.equal(elapsedView.primaryAction?.kind, "portal");
   assert.equal(elapsedView.primaryAction?.label, "Manage billing");
 });
