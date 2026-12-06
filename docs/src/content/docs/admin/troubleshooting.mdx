@@ -125,32 +125,22 @@ Library scans, discovery refreshes, playlist downloads, and other tasks run in t
 
 ## A background task restarts after it runs out of memory
 
-Each background process stops when its JavaScript heap reaches 2 GB. The log then shows a line like `[BackgroundWorkers] library exited (SIGABRT); running ...; restarting`. It names the job that was running and the memory that the process used at its last check, and Aurral starts the process again.
+Background workers cap their JavaScript heap at 512 MB by default (256 MB for the media worker). If a large library hits that limit, the log notes which job was running and Aurral restarts the worker automatically.
 
-If a large library needs more memory, raise `AURRAL_WORKER_MAX_HEAP_MB`. See [Environment variables](/admin/environment/#resource-tuning).
+Raise `AURRAL_WORKER_MAX_HEAP_MB` if a very large library scan needs more headroom. See [Environment variables](/admin/environment/#resource-tuning).
 
-To capture a heap snapshot for a bug report, create a `diagnostics` folder in your app data folder, set this variable, and restart Aurral:
+To capture a heap snapshot for a bug report, create a `diagnostics` folder in `/config`, add this to your environment, and restart Aurral (remove it once you have the snapshot):
 
 ```yaml
 environment:
   - NODE_OPTIONS=--heapsnapshot-near-heap-limit=1 --diagnostic-dir=/config/diagnostics
 ```
 
-Node then writes one `.heapsnapshot` file to `/config/diagnostics` when a process nears its limit. Writing it pauses the process and needs about as much free memory as the heap again, so remove the variable after you have the file.
-
 ## Docker memory looks high after you view cover art
 
-Aurral runs Sharp cover resizing in its background worker, which exits after it goes idle so the operating system reclaims all native image-processing memory. The Docker image also sets `MALLOC_ARENA_MAX=2` to keep native allocator overhead small on multi-core hosts.
+Aurral resizes cover art in a background worker that exits automatically once idle, and the Docker image uses `jemalloc` (`MALLOC_CONF`) so freed native memory returns to the OS quickly.
 
-Library artwork is stored once per album and artist as a 512 px WebP image in the `library-artwork` folder of the data directory. Aurral makes each copy the first time it is shown, in the web app or a Subsonic client, and serves it from disk after that. A copy is replaced when the album's files change and removed when the album or artist leaves the Library. When a Subsonic client asks for a smaller `size`, or the web app shows a playlist cover in a small slot, Aurral resizes the image on request, at most two at a time.
-
-Artwork outside the Library, such as Discover and Search, loads directly from the provider links, and the browser caches it. Fanart.tv and Deezer thumbnails use the smallest size the provider offers for the image's display size and screen density. Larger artwork uses the original image. If a preview is unavailable, Aurral retries the original before showing the existing fallback.
-
-A separate disk cache holds up to 256 MB of artwork outside the Library that Aurral serves itself, such as covers of playlist tracks you do not have, and removes the least recently used images first. Aurral downloads at most two covers at a time. Sharp does not retain an image-processing cache. To start from a clean memory baseline, restart Aurral.
-
-Aurral stores artwork links in SQLite, separately from the image files. When the cache removes an image, Aurral can fetch it again without a new metadata lookup.
-
-**Clear artwork cache** in **Settings > Discovery** removes the stored links, the cached image files, and the Library artwork copies. It keeps your recommendations. Aurral rebuilds the artwork when it needs it.
+Library artwork is cached on disk in `/config/library-artwork`, and external artwork uses a separate 256 MB disk cache. To clear cached artwork and let Aurral rebuild it on demand, select **Clear artwork cache** in **Settings > Discovery** (your recommendations stay intact).
 
 ## The container exits with code 137
 

@@ -1,88 +1,50 @@
 ---
 title: Activity
-description: Follow downloads, album requests, and playlist jobs, and fix missing tracks.
+description: Follow downloads, review uncertain matches, fix missing tracks, and trigger quality upgrades.
 ---
 
-**Activity** shows the work that Aurral does for you. It has two views:
+**Activity** is where you see everything Aurral is downloading and fix anything that got stuck.
 
-- **Queue** lists album requests, queued and active downloads, playlist imports, and tracks that wait for your review.
-- **History** lists finished, denied, and failed work.
-
-**Wanted** lists Aurral tracks that need more work. It has two views, shown as tabs in Activity:
-
-- **Missing** lists tracks whose download failed.
-- **Cutoff unmet** lists tracks with files below your quality cutoff.
+- **Queue:** Active and queued downloads, album requests, playlist imports, and tracks waiting for your review.
+- **History:** Finished, denied, and failed jobs.
+- **Wanted > Missing:** Monitored tracks whose downloads failed.
+- **Wanted > Cutoff unmet:** Monitored tracks below your quality cutoff.
 
 ![Aurral activity timeline](../../../../../web/screenshots/history.webp)
 
-To see the details of any row in Activity or Wanted, select its info action.
+Select the info button on any row to see full details, sources tried, and why something succeeded or failed.
 
-## Queue
+## Queue and album downloads
 
-**Queue** shows active work, including playlist imports that have not started yet. A track stays in the queue when it waits for your decision, for example when its duration or identity is unclear.
+- When Aurral downloads two or more missing tracks for the same album, they group into one expandable album row so you can track progress at a glance.
+- Quality upgrades show a rising arrow next to the status — hover it to see what quality is being replaced. Your existing file stays playable until the upgrade finishes.
 
-A quality upgrade searches for a better file of a track you already have, so that track can appear in the queue again. Its row shows a rising arrow before the status. Hover the arrow, or open the row's info, to see the quality it replaces. Your current file stays until the upgrade finishes.
+### Review queue
 
-For a track that Aurral downloads for an album, select **Open** to go to the album page. That page shows the download state and lets you cancel or retry.
+If Aurral downloads a track whose title matches but whose duration or artist credit looks slightly off, it tries other results and sources first. If nothing else verifies cleanly, it pauses the file in **Activity > Queue** for you to preview and **Approve** or **Deny**.
 
-### Album downloads
-
-When Aurral looks for two or more missing tracks of a Library album on one release, Activity shows those tracks in one album row. Expand the row to see each track's status and review controls.
-
-- The row shows how many tracks are ready.
-- The row stays in **Queue** while any track is active or waits for review.
-- In **History**, the row shows **Completed** only when every track is ready. A failed or missing track leaves the album incomplete.
-
-If the release leaves tracks unfilled, Aurral first tries the next ranked folder or release for them, and then the next download source that can supply the release. If Aurral then falls back to downloading tracks one by one, those tracks stay in the same album row. The info action shows the reason for the fallback and the download sources. Other requests show one row for each track.
-
-### Review a track
-
-Aurral holds a download for review when the file has the requested title but its duration or artist credit is a little off. A file from Soulseek, Usenet, deemix, or yt-dlp waits while Aurral tries the other results and download sources, and goes to review only if none of them verifies. The file stays with its track through a restart, and while an album download that failed starts again. If you deny it, Aurral searches for the track again from the start, its album's release included. Another song by the same artist is never held for review, and neither is an automatic upgrade: Aurral drops a file it cannot verify and keeps the one you have. Flow tracks never wait for review either, since you can't judge a recommendation you haven't heard. Aurral drops a flow file it cannot verify, and the track fails if no other result verifies.
-
-Each review row shows the requested track, artist, and album, the path of the downloaded file, the match scores, and the duration. Preview the track, then approve or deny it.
-
-Approving moves the file into the Library. Denying deletes it and searches again without that file. Removing a playlist, an album, or a track that waits for review deletes its file too. Aurral never deletes a file in the Library folder or a read-only folder this way, for example one that deemix saved there.
-
-A track that waits longer than three days is denied, and Aurral searches again without its file.
-
-## History
-
-**History** shows finished, denied, and failed work.
-
-When an album download fails, use **Retry** on the album page.
-
-Aurral stores who requested each album. Activity can show the requester, and other tools can filter requests by user.
+- **Approve** moves the file into your Library.
+- **Deny** deletes the candidate and re-searches without it.
+- Items left unreviewed for 3 days are automatically denied and retried.
+- Flow tracks and automatic upgrades never pause for review — Aurral simply skips unverified files.
 
 ## Wanted
 
-**Wanted** includes every Library track that Aurral manages, the tracks in your playlists, and the tracks in the flows that you can open. It leaves out [unmonitored tracks](/using/library/#albums-and-tracks).
+**Wanted** covers every monitored track in your Library, playlists, and flows (skipping [unmonitored tracks](/using/library/#albums-and-tracks)):
 
-- To search again for one missing track, select **Re-search track** on its row.
-- To search for a better file for one track, select **Search for upgrade** on its row in **Cutoff unmet**.
-- To search for every track in the current filter, select **Search all**.
-
-A row in **Cutoff unmet** changes to **Upgrade queued** at once, and keeps that state after a page refresh. Follow the searches in **Queue** and their results in **History**.
+- Click **Re-search track** on a missing track, or **Search for upgrade** on a cutoff-unmet track.
+- Click **Search all** to queue every track in the current filter.
 
 ### Choose a download yourself
 
-Automatic search picks a result for you. When it picks the wrong one, or none, you can choose the file yourself.
+If automatic search couldn't find a track — or grabbed the wrong version — you can pick the exact file yourself:
 
-1. In **Wanted > Missing**, or on a failed track in **Activity > History**, select **Choose a download manually**.
-2. In **Download client**, select a client. The list shows the configured clients: Soulseek, Tidarr, deemix, yt-dlp, qBittorrent, Usenet, and download source plugins. Usenet, Tidarr, qBittorrent, and plugins that download only albums list albums. Aurral downloads the album you choose and imports the track from it.
-3. Select **Search**. Aurral shows up to 100 results from that client.
-4. Select one result, then select **Download selected**.
+1. From **Wanted > Missing**, **Activity > History**, or a track's **Re-search > Manual** menu, open **Choose a download manually**.
+2. Pick a configured download client (Soulseek, Tidarr, deemix, yt-dlp, qBittorrent, Usenet, or a plugin), click **Search**, and choose a result.
+3. For a missing track, you can also switch to the **Library** tab to link a file Aurral already indexed, or (for admins) **File on disk** to copy an audio file straight into the Library.
 
-For a missing track, use the **Library** tab to link a file that Aurral has already indexed. An admin can also use **File on disk** to copy an audio file into the Library while keeping the original. Search the open folder by name to jump to a folder or file deep inside it.
-
-To replace a finished track in a flow or static playlist, right-click it and select **Re-search > Manual**. The same window opens.
-
-A manual choice works differently from an automatic search:
-
-- Aurral downloads only the result that you chose. If that download fails, the job fails. Aurral does not try other results or other clients.
-- Aurral does not check the title, artist, album, or duration of the file.
-- Aurral still requires readable audio with a known quality. It accepts quality tiers that your profile turns off.
-- Search results expire after 10 minutes. If they expire, search again.
+Manual picks skip Aurral's title/duration/quality-profile filters (as long as the file is valid audio) and don't fall back to other sources if that specific download fails. Search results expire after 10 minutes.
 
 ## Download client setup
 
-See [yt-dlp](/integrations/ytdlp/), [slskd](/integrations/slskd/), [Tidarr](/integrations/tidarr/), [deemix](/integrations/deemix/), and [Usenet](/integrations/usenet/).
+See [slskd](/integrations/slskd/), [yt-dlp](/integrations/ytdlp/), [qBittorrent](/integrations/qbittorrent/), [Usenet](/integrations/usenet/), [Tidarr](/integrations/tidarr/), and [deemix](/integrations/deemix/).

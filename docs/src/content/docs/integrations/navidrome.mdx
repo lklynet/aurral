@@ -1,75 +1,39 @@
 ---
 title: Navidrome and Subsonic server
-description: Connect Subsonic players to Aurral, or point Navidrome at the Library folder and its playlist files.
+description: Connect Subsonic apps directly to Aurral, or point Navidrome at your Library folder and playlists.
 sidebar:
   label: Navidrome and Subsonic
 ---
 
-Aurral has its own Subsonic server. Subsonic players such as Feishin and Music Assistant can connect to Aurral directly. Navidrome is optional.
+Aurral includes its own built-in Subsonic server at `/rest`, so Subsonic apps like Feishin, Symfonium, and Music Assistant can connect straight to Aurral with no extra container.
 
-To use Navidrome's apps, point Navidrome at the Library folder. Navidrome scans the music and imports the playlist files that Aurral writes for every flow and static playlist. Aurral does not connect to Navidrome for this. To bring your Navidrome plays into Wrapped and recommendations, connect it in **Settings > Listening**.
+If you already love Navidrome, you can keep using it too — just point Navidrome at Aurral's Library folder and it picks up your music and playlists automatically.
 
-## Aurral's Subsonic server
+## Aurral's built-in Subsonic server
 
-Aurral serves the Subsonic API at `/rest`, for example `/rest/ping.view`. It supports the OpenSubsonic extensions `formPost`, `topSongsByArtistId`, `songLyrics`, and `transcodeOffset`. The server offers:
-
-- XML and JSON responses
-- Browsing and search of Library artists, albums, and tracks
-- Artwork, genres, and direct streaming with byte ranges
-- Favorites and ratings for each user
-- Artist photos, and biographies of artists Aurral has already looked up
-- Playlists: `createPlaylist`, `updatePlaylist`, and `deletePlaylist`
-- Flows and static playlists through `getPlaylists` and `getPlaylist`
-- Play history through `scrobble.view`
-
-Aurral answers from its own index. It does not ask a metadata service while a client browses. A playlist entry can play while its file is readable.
-
-A recording on several albums is a separate song on each one, and a search by text lists it once. Its favorites, ratings, and plays are shared, so favoriting it on one album favorites it on all of them.
-
-Subsonic clients can save a personal play queue with `savePlayQueue` and restore it with `getPlayQueue`, including the current track and position. Library tracks, flow tracks, and static playlist tracks keep their order. Tracks that are no longer available are omitted. Saving without any track IDs clears the queue. The web player keeps its own queue.
-
-Subsonic `stream` can convert audio to MP3, Opus in an Ogg container, or AAC when a client requests `format=mp3`, `format=opus`, or `format=aac`. `format=flac` converts to FLAC, which keeps lossless quality and seeks like the original; a FLAC file plays as is. `format=mp4` copies a FLAC file into MP4 without re-encoding, so players that can't seek FLAC exactly, such as those on iPhone and Mac, seek it like any MP4; other files play as is. A lower `maxBitRate` converts to MP3 by default. `timeOffset` seeks in seconds when converting. `format=raw`, an unlimited request, or a bitrate limit above the source bitrate keeps the original file. `download` always sends the original file. Conversion requires ffmpeg, which is included in the Docker image.
-
-`getLyricsBySongId` returns local lyrics from a `.lrc` sidecar next to the audio file, then embedded lyrics tags. When a track has neither, Aurral looks it up on [LRCLIB](https://lrclib.net), a free lyrics database, using the track's artist, title, album, and length. Timed lyrics include millisecond timestamps. `getLyrics` returns the same text when the artist and title identify one Library track.
+Aurral's Subsonic API covers everything you'd expect: browsing and search, artwork, lyrics (local `.lrc`, embedded tags, and LRCLIB), per-user favorites and ratings, static playlists and flows, play-queue sync, instant mix / similar-songs radio, scrobbling, and on-the-fly transcoding (`mp3`, `opus`, `aac`, `flac`, and `mp4` container remuxing for smooth FLAC seeking on Apple devices).
 
 ### Connect a Subsonic client
 
-Point the client at the Aurral URL, and sign in with your local account's username and password. Away from home, the [Aurral Connect](/using/connect/) address works the same way.
+Point your app at your Aurral URL (or your [Aurral Connect](/using/connect/) address away from home) and sign in with your local **username and password** (not an API key):
 
-- Browser clients can use `/rest` without a `CORS_ORIGIN` setting.
-- **Feishin**: set the server type to `Subsonic`. Feishin uses token authentication by default. To use password authentication, set `LEGACY_AUTHENTICATION=true` in Feishin's environment. To lock the server settings, set `SERVER_LOCK=true`.
-- **Music Assistant**: add Aurral as a Subsonic provider, and turn on its legacy authentication option. Music Assistant then signs in with the password.
+- **Feishin:** Set server type to `Subsonic`. Uses token auth by default; set `LEGACY_AUTHENTICATION=true` if you prefer password auth.
+- **Music Assistant:** Add Aurral as a Subsonic provider and enable **legacy authentication**.
+- **Browser clients:** Work out of the box against `/rest` without setting `CORS_ORIGIN`.
 
-Token authentication uses the account's Aurral password. Before a token client can connect, these accounts need an extra step:
+:::tip
+If your account was created via OIDC, a reverse proxy, or aurral.org, set a local password in **Settings > Profile** (or ask an admin in **Settings > Users**) before connecting a Subsonic app. If token auth fails with error `41`, switch the client to password auth or set a local password. See [Subsonic authentication](/api/overview/#subsonic-authentication).
+:::
 
-- An account created before Aurral stored Subsonic credentials. Sign in to Aurral once, or ask an admin to reset the password.
-- An account created by a reverse proxy or by single sign-on. It has no local password until an admin sets one.
+### Playlists, favorites, and plays
 
-If token authentication fails, Aurral returns error `41` with a link to the [API overview](/api/overview/#subsonic-authentication). Switch the client to password authentication, or set a local password.
-
-### Playlists and favorites from Subsonic clients
-
-When a Subsonic client adds a flow track or static playlist track to a playlist, Aurral adds the track to the Library in the background. Several playlists that add the same track share one download. Removing a track from a playlist removes only that entry. It does not delete the file. A track the playlist downloaded itself stays in the Library.
-
-Subsonic clients can edit static playlists but not flows. Editing a flow returns error `50`. A client removes songs by their positions in the playlist it last loaded. If a position no longer exists, Aurral returns error `70` and changes nothing, so the client can reload the playlist and try again.
-
-When a Subsonic client favorites a flow track, Aurral also adds it to the Library.
-
-### Play history
-
-Aurral records each `scrobble.view` call from a Subsonic client as a play. The endpoint accepts repeated `id` and `time` parameters. Aurral records the play in its own history first, then sends it to the scrobbling services that the user connected. A call with `submission=false` only sends the track as now playing to those services.
-
-`getUser.view` reports `scrobblingEnabled=true`. This means that the server accepts scrobbles. It does not mean that the user connected a scrobbling service.
-
-The built-in player records plays in the same way. Aurral keeps its own history when ListenBrainz or Koito is down.
-
-## Scrobble without Navidrome
-
-To connect ListenBrainz or Koito, open **Settings > Listening**. Aurral sends plays to these services itself, so Navidrome is not required.
+- Editing static playlists works from Subsonic clients (flows are read-only; removing a track from a playlist keeps its file in your Library).
+- Favoriting a flow track in a Subsonic app saves it permanently to your Library.
+- Plays from Subsonic clients go straight into Aurral's listening history and forward to any ListenBrainz or Koito scrobbler you connected in **Settings > Listening** — no Navidrome needed.
 
 ## Use Navidrome with Aurral
 
-See [Filesystem and mounts](/getting-started/storage/) for the full layout. Mount the same host media root at `/data` in Aurral and Navidrome:
+Mount the same host media root at `/data` in both containers (set `ND_DATAFOLDER: /config` so Navidrome doesn't put its database inside your media mount):
 
 ```yaml
 # Aurral
@@ -86,62 +50,40 @@ volumes:
   - ./navidrome:/config
 ```
 
-Navidrome keeps its database in `/data` by default. `ND_DATAFOLDER` moves it out of the media mount, so Navidrome never scans its own database. If Navidrome already has a data folder, mount that folder at `/config` to keep your users and playlists.
-
-### Setup
-
-1. Mount the same media root in Aurral and Navidrome, at the same container path.
-2. In Navidrome, add a library for the Library folder, for example `/data/downloads/aurral`.
-3. If playlists use tracks from a read-only folder, such as `/data/music`, add that folder as a library too.
-
-Navidrome watches its libraries and picks up new files on its own.
+In Navidrome, add Aurral's Library folder (e.g. `/data/downloads/aurral`) as a music library — plus any read-only folders your playlists use. Navidrome watches its libraries and picks up new tracks on its own.
 
 ### Playlists
 
-Aurral writes an M3U file for each enabled flow and each static playlist to `_playlists` in the Library folder. Navidrome imports these files as playlists and updates a playlist when its file changes. **Settings > Library > Playlist files** shows the folder.
+Aurral writes an M3U file for every enabled flow and static playlist to `_playlists` inside your Library folder (see **Settings > Library > Playlist files**). Navidrome imports them automatically while `ND_AUTOIMPORTPLAYLISTS` is on (its default).
 
-- Navidrome imports playlist files only while `ND_AUTOIMPORTPLAYLISTS` is on, which is the default.
-- Tracks in the Library folder use paths relative to the playlist file, so Navidrome can mount the Library folder at any path. Tracks from read-only folders use their full path in Aurral, so mount read-only folders at the same path in both containers.
-- Navidrome gives imported playlists to its first admin user and keeps them private. To show a playlist to other users, make it public in Navidrome.
-- When a playlist is deleted, renamed, or its flow is turned off, Aurral removes its file. Navidrome keeps the old playlist with no tracks. Delete it in Navidrome.
-- Older versions of Aurral added an **Aurral Playlists** library to Navidrome. Aurral no longer uses it, so delete it in Navidrome's library settings.
+- Tracks in the Library folder use relative paths, so Navidrome can mount the Library folder anywhere. Tracks from read-only folders use full paths, so keep read-only folder paths identical in both containers.
+- Navidrome assigns imported playlists to its first admin as private; mark them public in Navidrome to share with other Navidrome users.
+- When you delete a playlist or turn off a flow, Aurral removes the M3U file (delete the empty leftover in Navidrome if you like).
 
-Each file is named after its playlist, like `Road Trip`. When another user already has a playlist with that name, the newer one starts with its owner's username, like `test - Road Trip`, so the older file keeps its name.
+### Listening history and favorites
 
-### Listening history
+Want your Navidrome plays and starred songs in Aurral?
 
 1. Open **Settings > Listening > Navidrome**.
-2. Enter the **Server URL**, your Navidrome **Username**, and **Password**.
-3. Select **Connect Navidrome**.
+2. Enter your Navidrome **Server URL**, **Username**, and **Password**, then click **Connect Navidrome**.
+3. Click **Import favorites** to bring over your starred artists, albums, and tracks.
 
-Aurral imports the plays of that Navidrome user, then checks for new plays every hour. Each Aurral user connects their own Navidrome account. Only admins can connect a server. **Disconnect** stops importing and keeps the plays Aurral imported unless you choose to delete them.
-
-Plays from a Subsonic client connected to Aurral are already in Aurral's history. Connect Navidrome for plays in Navidrome's own apps.
-
-### Favorites
-
-After you connect, select **Import favorites** to star the same artists, albums, and songs in Aurral. Aurral matches them by MusicBrainz ID, then by name, and tells you how many it couldn't find in the Library. Select it again to add favorites you starred since. Imported favorites are your own, so they stay when you disconnect.
+Aurral syncs new plays every hour. Each Aurral user connects their own Navidrome account.
 
 ### Bring a Navidrome playlist into Aurral
 
-1. In Navidrome, open the playlist and select **Export**.
-2. In Aurral, open **Library > Playlists**, open the create menu, and select **Import playlist**.
-3. Select **M3U** and choose the exported file.
-
-Aurral reads the artist and title of each track and downloads what the Library is missing.
+Export any playlist from Navidrome as M3U, then import it in Aurral under **Library > Playlists > Import playlist > M3U**.
 
 ## Remove missing tracks
 
-To make Navidrome remove files that no longer exist, set this variable in Navidrome's environment:
+To have Navidrome clean up rotated flow tracks or deleted files automatically, set:
 
 ```bash
 ND_SCANNER_PURGEMISSING=always
 ```
 
-After each scan, Navidrome then removes every missing file, including old flow tracks.
-
 :::caution
-`ND_SCANNER_PURGEMISSING=always` affects all of Navidrome. It also removes the ratings, play counts, and playlist entries of missing files. Use it only when missing files will not come back.
+`ND_SCANNER_PURGEMISSING=always` applies across all of Navidrome and also removes ratings, play counts, and playlist entries for missing files. Only enable it if missing files won't be coming back.
 :::
 
 For Plex and Jellyfin, see [Plex](/integrations/plex/) and [Jellyfin](/integrations/jellyfin/).

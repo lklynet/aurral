@@ -3,103 +3,43 @@ title: Usenet (Prowlarr and SABnzbd or NZBGet)
 description: Download tracks and albums from Usenet through Prowlarr and SABnzbd or NZBGet.
 ---
 
-Usenet downloads need two parts:
+Usenet downloads use two pieces:
 
-- **Prowlarr** searches your Usenet indexers. Connect it in **Settings > Downloads > Prowlarr**.
-- **SABnzbd** or **NZBGet** downloads the results. Connect one of them in **Settings > Downloads**. You need only one.
+- **Prowlarr** searches your Usenet audio indexers.
+- **SABnzbd** or **NZBGet** downloads the NZBs (you only need one).
 
 ## Setup
 
-1. Run Prowlarr with one or more Usenet audio indexers.
-2. Run SABnzbd or NZBGet with a category for Aurral. The default category is `aurral`.
-3. Mount the same media root in Aurral and SABnzbd or NZBGet, at the same container path, so that Aurral can read the completed files. See [Filesystem and mounts](/getting-started/storage/).
-4. Open **Settings > Downloads > Prowlarr**.
-5. Turn on **Enable Prowlarr**.
-6. Enter the Prowlarr URL and API key.
-7. Select **Test connection**.
-8. Select **Refresh indexers**.
-9. Turn on each indexer that Aurral can use.
-10. Open **Settings > Downloads**.
-11. Turn on **Enable SABnzbd** or **Enable NZBGet**.
-12. Enter the URL and credentials.
-13. Select **Test connection**.
-
-Settings save automatically after each change.
+1. Mount the same media root in Aurral and SABnzbd or NZBGet at the same container path. See [Filesystem and mounts](/getting-started/storage/).
+2. Open **Settings > Downloads > Prowlarr**, turn on **Enable Prowlarr**, enter your URL and API key, click **Test connection**, then **Refresh indexers** and toggle on the indexers you want Aurral to use.
+3. Open **Settings > Downloads > SABnzbd** or **NZBGet**, enable it, enter your URL, credentials, and category (default `aurral`), and click **Test connection**.
 
 ## Prowlarr
 
-**Settings > Downloads > Prowlarr** has these fields:
+Aurral searches audio category `3000` and its subcategories. After testing the connection, you can toggle individual Usenet and torrent indexers on or off, set indexer priority under **Advanced** (lower goes first), and optionally pin a Usenet indexer to SABnzbd or NZBGet instead of **Automatic**.
 
-- **Server URL**: the Prowlarr URL that Aurral can reach, for example `http://prowlarr:9696` in Docker.
-- **API key**: the Prowlarr API key.
+## SABnzbd and NZBGet
 
-Aurral searches the Newznab audio category, `3000`, and its subcategories.
+- **SABnzbd:** Needs **Server URL** (e.g. `http://sabnzbd:8080`), **API key**, and **Category** (default `aurral`).
+- **NZBGet:** Needs **Server URL** (e.g. `http://nzbget:6789`), **Username**, **Password**, and **Category** (default `aurral`). Only set **Completed download path** if Aurral can't detect it automatically. Aurral automatically bypasses NZBGet's duplicate check so multi-track upgrades from the same album aren't dropped.
 
-After the connection test, Aurral lists the Usenet and torrent indexers from Prowlarr. Turn off any that Aurral shouldn't use. Each indexer's **Priority** is under **Advanced**, and a lower number is searched first.
+If your client runs on Windows or uses different container paths, add a mapping in **Settings > Downloads > Remote path mappings**.
 
-Each Usenet indexer also has a **Download client**. **Automatic** sends its releases to SABnzbd, or to NZBGet when SABnzbd is not connected. Choose a client to send every release from that indexer to it, even from a manual search with another client.
+## How it works
 
-## SABnzbd
-
-**Settings > Downloads > SABnzbd** has these fields:
-
-- **Server URL**: the SABnzbd URL that Aurral can reach, for example `http://sabnzbd:8080` in Docker.
-- **API key**: the SABnzbd API key.
-- **Category**: the SABnzbd category for Aurral jobs. The default is `aurral`.
-
-## NZBGet
-
-**Settings > Downloads > NZBGet** has these fields:
-
-- **Server URL**: the NZBGet URL that Aurral can reach, for example `http://nzbget:6789` in Docker.
-- **Username** and **Password**.
-- **Category**: the NZBGet category for Aurral jobs. The default is `aurral`.
-- **Completed download path**: the folder of finished downloads. Set it only when Aurral cannot find that folder by itself.
-
-Aurral skips NZBGet's duplicate check for the releases it sends. Upgrading tracks one at a time can grab the same album release more than once, and NZBGet would otherwise delete the repeat as a duplicate.
-
-If NZBGet runs on Windows and reports host paths, mount the parent folder in Aurral. Then add a mapping in **Settings > Downloads > Remote path mappings**, with **Applies to** set to **NZBGet**.
-
-## Behavior
-
-Aurral searches the way Lidarr does. If an indexer supports music search by artist and album, Aurral sends it one first. Then it searches all indexers for the artist and album as text. For a track, it also searches for the artist and track title, to find singles. That is at most three Prowlarr searches for each request.
-
-Aurral cleans the text first: it drops a leading "The", removes accents, and replaces punctuation with spaces, so `AC/DC` is searched as `AC DC`. A compilation is searched as `VA` with the album title, and then by the title alone.
-
-A release matches when its title contains the artist and the album or track title. A compilation release needs only the album title. A release in another version does not match. A remix or radio edit single does not match the original track, unless the track or album you asked for names that version, or the artist is a karaoke, nightcore, or tribute act. A release whose title names a live, acoustic, instrumental, karaoke, or other version anywhere does not match the album or the track, unless the track or album you asked for names that version, or the artist is a karaoke, nightcore, or tribute act. That includes a note about extras, as in "Album (Deluxe & Live EP Bonus Edition)", and scene names such as "Artist-Album_Live-WEB-2013-GRP". A release group that MusicBrainz lists as live, remix, or demo names that version for both. A discography, box set, bootleg, or tribute release does not match either, and an album does not match a greatest-hits release, unless the request names one. Aurral checks every downloaded file before it imports it.
-
-Like Lidarr, Aurral downloads the NZB from Prowlarr itself and sends the file to SABnzbd or NZBGet, so the download client does not need to reach Prowlarr. If the indexer returns an error page instead of an NZB, Aurral tries the next release. If the indexer answers that it has reached its limit (HTTP 429), Aurral asks it for no more NZBs, for any track, until the time it gives, or for one hour when it gives none. Releases from other indexers are still tried.
-
-Aurral watches SABnzbd or NZBGet for up to a day while the client holds the download, including while it is paused. If Aurral can't reach the client, it keeps waiting for 30 minutes. If the download leaves the client without a history entry, Aurral tries the next release.
-
-For a track whose album Aurral knows, Aurral first searches for the album alone, even for a single track, a playlist track, a flow track, or an upgrade. A **Re-search** replacement skips this step. A release title does not show the tracklist, so Aurral downloads the NZB and then checks the downloaded files against the requested release. The download counts only when it holds every track of the release, each within 2 seconds of the track's length on the release, and no unreadable audio file. Aurral then imports the tracks you want and deletes the rest, bonus tracks included. A download that does not hold the release imports nothing, and Aurral does not offer that NZB again for any of the tracks. Aurral then tries the next release, and then the next download source that can supply the release.
-
-When no source has the release, Aurral searches for each track on its own. Among matching releases in one quality tier, a release of the requested album comes before a single. A release title does not show a track's length, so Aurral can check a release only after it downloads the NZB. To spare your indexers' grab limits, a track search downloads at most two releases, and then Aurral tries the next download source. Only a release that the download client accepts counts. A request does not count when the indexer answers with an error status, a Newznab error, or a file that is not a valid NZB, or when Aurral skips the indexer while it waits after HTTP 429.
-
-A release that fails to download, or that holds no file for the track, is not offered again for that track.
-
-When a download finishes, Aurral links or copies its audio files into its own folder, then removes the item from the client's history and deletes the client's copy. When a download fails or Aurral no longer needs it, Aurral removes the item from the client's queue and history. Aurral deletes only the folder NZBGet created for the download. If a post-processing script moved the files elsewhere, Aurral leaves them and the history item in place. When two NZBGet downloads have the same name, NZBGet puts both in one folder, and Aurral removes that folder only with the last of them.
-
-If a file has the requested title but its length or artist credit is a little off, Aurral holds it and tries the other releases and download sources first. If none of them verifies, the file waits in **Activity > Queue**, where you can preview, approve, or deny it. Aurral keeps that file until you approve, deny, or remove the song. Automatic upgrades never wait for review. See [Track matching](/development/track-matching/) for the rules.
-
-Upgrades that start together look for their album's release together and share one download of it, even when the tracks came from different requests or playlists. Automatic upgrades and **Search all** start all upgrades of an album together. An upgrade that starts while another upgrade downloads a release of the same album waits for that download to end, for up to 30 minutes, and then downloads its release in full. NZBGet puts two downloads of one NZB in one folder, and a release title does not name the pressing, so two releases of one album can be the same NZB. Tracks that search one by one and pick the same release share one download of it, and so do album downloads.
-
-## Quality and upgrades
-
-**Settings > Downloads > Quality** sets the accepted tiers and the cutoff. Aurral reads each downloaded file before it accepts its quality. A quality rejection does not go to Queue review.
-
-Usenet can supply missing tracks and upgrades. See [Track upgrades](/using/playlists/#track-upgrades).
+- Aurral fetches the NZB from Prowlarr itself and sends it to SABnzbd or NZBGet (your download client doesn't need direct access to Prowlarr).
+- For albums — and single tracks whose album Aurral knows — Aurral looks for the matching album release first, verifies every downloaded file against your [Quality](/using/playlists/#quality) profile, imports the tracks you asked for, and cleans up the client's copy and history entry when done.
+- If an indexer hits its rate limit (HTTP 429), Aurral backs off on that indexer and keeps trying your other indexers.
+- Tracks that need a closer look land in **Activity > Queue** for review (automatic upgrades never pause for review).
 
 ## Download source priority and fallback
 
-Aurral can use slskd, Usenet, Tidarr, deemix, qBittorrent, yt-dlp, and download source plugins together. It tries them in the order of **Settings > Downloads > Download clients**. Drag a client to change the order. Until you do, the order is slskd, deemix, Tidarr, SABnzbd or NZBGet, plugins, qBittorrent, then yt-dlp.
+Aurral can combine slskd, deemix, Tidarr, Usenet, qBittorrent, yt-dlp, and download plugins in any order. Open **Settings > Downloads > Download clients** and drag clients into the order you prefer. If one source fails or misses a track, Aurral moves down the list automatically.
 
-If a source fails, Aurral tries the next source for the same track.
+The default order is: **slskd → deemix → Tidarr → SABnzbd / NZBGet → plugins → qBittorrent → yt-dlp**.
 
-Each client's **Advanced** group has the numbers behind the order: **Track priority** (**Source priority** for yt-dlp, **Priority** for a plugin), where lower numbers go first, and an optional **Album priority** for slskd, Usenet, Tidarr, deemix, and qBittorrent. An album you download uses album priority, and so do upgrades that look for one release for several tracks of an album at once. Every other download uses track priority, as does a source whose album priority is empty. For example, to get albums from Usenet in one download while flow and playlist tracks come from Soulseek file by file, set slskd's album priority to `20` and Usenet's to `10`. Dragging changes only track priority.
+:::tip
+**Want different priorities for full albums vs. single tracks?** Open any client's **Advanced** settings to set separate **Track priority** and **Album priority** numbers (lower runs first). For example, give Usenet an Album priority of `10` and slskd `20` to grab full albums from Usenet while pulling individual flow and playlist tracks from Soulseek.
+:::
 
-Before Aurral searches for a single track, it looks for the exact release of the track's album on slskd, Usenet, Tidarr, deemix, and qBittorrent, in priority order. It does this for Library albums, static playlists, flows, single tracks, and quality upgrades whose album Aurral knows. **Re-search** replacements skip this step. yt-dlp cannot supply a release, so this step passes over it. When you download one track, or a playlist or flow adds one, and yt-dlp ranks above slskd, Usenet, Tidarr, deemix, and qBittorrent, Aurral searches yt-dlp for the track first and looks for the release only if yt-dlp has no match. An album you download never starts on yt-dlp.
-
-The release is the edition that Aurral asked for, with its full tracklist. A source supplies it only when its folder, album, or download holds every track of that release. Aurral leaves out a deluxe edition's bonus tracks, but a shorter edition is a different release. A second copy of a song in another format is fine. Aurral downloads or imports only the tracks you want from it. Tracks that no release fills continue on their own through all sources, in priority order. If the metadata service cannot be reached before the release step, Aurral checks again each minute for up to 30 minutes, then searches for each track. If it cannot be reached after a release has finished downloading, Aurral keeps the download and checks again each minute for up to 30 minutes before it searches for each track.
-
-See [Activity](/using/activity/) to follow the downloads.
+Follow downloads and fix anything missing in [Activity](/using/activity/).

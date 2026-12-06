@@ -1,28 +1,43 @@
 ---
 title: Player
-description: Lyrics, radio, the full screen player, and a queue that follows you between devices.
+description: Lyrics, radio, the full screen player, keyboard shortcuts, and a queue that follows you between devices.
 ---
 
-Aurral plays your Library in the browser. Play any track, album, artist, or playlist, and the player bar stays at the bottom while you browse. Minimize it to the sidebar when you want the room.
+Aurral plays your Library right in the browser or desktop app. The player bar stays at the bottom while you browse — click its cover art to minimize it into the sidebar when you want more room, and click it again to bring it back.
 
 ## Queue, lyrics, and friends
 
-**Queue**, **Lyrics**, and **Friends** share a panel on the right. Open it from the strip at the right edge of the page, and it stays open while you browse. Drag tracks in **Queue** to reorder them.
+**Queue**, **Lyrics**, and **Friends** share a collapsible panel on the right edge of the page that stays open while you browse.
 
-Lyrics come from the track's tags, an `.lrc` file beside it, or LRCLIB. Synced lyrics follow along as the track plays. When LRCLIB has lyrics for a new download that has none, Aurral saves them as an `.lrc` file beside it in the Library folder, so other players that read the folder show them too.
+- **Queue:** Drag tracks to reorder them, remove individual tracks, or select **Save as playlist** to keep what's playing and up next. Any track menu also has **Play next** and **Add to queue**.
+- **Lyrics:** Press **L** (or tap the cover art on mobile) to follow along. Aurral checks for a `.lrc` file beside the track first, then embedded tags, then [LRCLIB](https://lrclib.net). Click any synced line to jump straight to that spot. When LRCLIB has lyrics for a new download, Aurral saves an `.lrc` file beside it so other players get them too.
 
 ## Full screen
 
-Open the full screen player from the player bar, or press **F**. It shows the cover, lyrics, the queue, and a visualizer. With **Immersive mode** on in **Settings > Appearance**, its colors come from the cover.
+Press **F** (or click the full-screen button in the player) for a room-readable Now Playing view that keeps your screen awake while music plays. Use its settings button to switch layouts (just the current lyric, lyrics/queue tabs, or side by side) and pick a visualizer (**Chill** drifts slowly; **Beat** reacts to the bass). With **Immersive mode** on in **Settings > Appearance**, colors adapt to the album cover. Press **Esc** to exit.
+
+## Keyboard shortcuts
+
+| Key                   | Action                |
+| --------------------- | --------------------- |
+| `Space`               | Play / pause          |
+| `←` / `→`             | Seek 5 seconds        |
+| `Shift+←` / `Shift+→` | Previous / next track |
+| `M`                   | Mute                  |
+| `L`                   | Open lyrics           |
+| `F`                   | Full-screen player    |
 
 ## Radio and autoplay
 
-Select **Start radio** on a track, album, or artist to play similar music from your Library. When the queue ends, **Autoplay** keeps going with music like what you just played. Turn it off in **Queue**.
+- **Start radio** (in any track, album, or artist menu, or the radio button in the player) builds an endless station from your Library using similar artists, favoring your favorites and holding back recently played tracks and blocked artists.
+- **Autoplay** keeps music going when your queue ends. You can see upcoming autoplay tracks in **Queue** and toggle Autoplay off there.
+
+Subsonic clients get the same stations through their instant mix or similar songs feature.
 
 ## Pick up on another device
 
-Aurral saves your queue and position on the server. Pause on one device and a paused player on another picks up where you left off. A device that's playing is never interrupted. Subsonic clients like Feishin and Symfonium share the same queue. Previews and tracks outside your Library stay on the device that played them.
+Aurral saves your queue and position on the server. Pause on one device and open Aurral on another to pick up right where you left off — a device that's actively playing is never interrupted, and a devices button appears when another device has a newer queue you can pull over. Subsonic clients like Feishin and Symfonium share the same queue.
 
 ## Volume leveling
 
-Turn on **Volume leveling** in **Settings > Listening** to play every track at a similar loudness.
+**Volume leveling** (**Settings > Listening**) keeps loud and quiet tracks at a consistent loudness without needing ReplayGain tags — Aurral measures each track the first time it plays and remembers it. It's on by default per device. (iOS and iPadOS browsers don't allow web pages to adjust audio volume, so it has no effect there.)

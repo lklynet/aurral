@@ -47,23 +47,9 @@ Quality profiles, metadata profiles, and upgrades stay in Lidarr. The plugin's p
 
 ## Upgrade from Aurral 2
 
-In Aurral 2, a connected Lidarr managed the artists and albums you added. Aurral 3 manages all of them. The first time Aurral 3 starts on an install that used Lidarr, it converts the Library:
+Aurral 3 manages artists and albums natively instead of relying on Lidarr. On first start after upgrading from Aurral 2, Aurral automatically backs up your database (`aurral.pre-lidarr-conversion.db`), converts your Lidarr root folders into read-only folders so nothing disappears, and leaves converted artists **Not monitored** so Aurral and Lidarr don't both download the same albums.
 
-- Lidarr's root folders become read-only folders, so their music stays in the Library with its favorites, play counts, and playlists.
-- The artists and albums that Lidarr managed become Aurral's, **Not monitored**.
-- Album requests that were waiting on Lidarr show as requested. Lidarr keeps working on them, and Aurral plays what arrives in its folders.
-- Remote path mappings that applied to Lidarr are removed. The read-only folders keep the mapped paths.
-
-Aurral changes nothing in Lidarr. Before it converts, it saves a copy of its database as `aurral.pre-lidarr-conversion.db` in the data folder. If the conversion fails, Aurral stops before it changes anything and says why in the log.
-
-The first admin to open Aurral sees what changed. Lidarr keeps monitoring the artists it had, so every converted artist starts **Not monitored** in Aurral, and the two apps don't download the same albums. Artists you add from now on are Aurral's. To have Aurral monitor a converted artist instead, monitor it from its artist page, and stop monitoring it in Lidarr.
-
-After the upgrade:
-
-- To keep getting albums through Lidarr, select **Set up Lidarr plugin** in the report. Aurral installs the official Lidarr plugin with the Lidarr URL, API key, and root folder it had, tests it, and turns it on. If the test fails, the plugin stays off, and you can fix it under **Settings > Plugins > Lidarr**. Aurral forgets its old Lidarr settings when you close the report. See [Download through Lidarr](#download-through-lidarr).
-- If you added an Aurral webhook in **Lidarr > Settings > Connect**, remove it. Aurral no longer has that address.
-- If Aurral cannot read a Lidarr folder, the report and **Settings > Library** say so, and its tracks do not play. Mount the folder at that path, see [Mount a read-only folder](/getting-started/storage/#mount-a-read-only-folder), or remove it from the read-only folders.
-- A root folder that was inside the Library folder is listed as read-only too. When Lidarr no longer uses it, remove it from the read-only folders in **Settings > Library**, and Aurral manages those files like the rest of the Library folder.
+From the upgrade report, click **Set up Lidarr plugin** if you want to keep handing albums off to Lidarr, and remove any old Aurral webhook from **Lidarr > Settings > Connect**.
 
 ## Import list feeds
 

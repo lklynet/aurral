@@ -42,10 +42,9 @@ Aurral supports these sign-in methods:
 
 - A local username and password
 - Local-network auto-login, for a single admin on a home network
+- **Sign in with Aurral** (using a free [aurral.org account](/using/accounts/) with Google, GitHub, Discord, or email)
 - Native OpenID Connect (OIDC)
-- Google, for users who linked a Google account
 - Reverse-proxy authentication
-- **Sign in with Aurral** on music.aurral.org and Aurral Desktop, when the server has [Aurral Connect](/using/connect/) with it turned on
 
 A user can always sign in with their local password, if they have one.
 
@@ -110,11 +109,7 @@ Later SSO sign-ins open this account. Aurral refuses the link if the SSO account
 
 ## Sign in with Google
 
-To sign in with Google, link a free [aurral.org account](/using/accounts/) in **Settings > Profile** and sign in with Google there. For a self-hosted identity provider, use [Single sign-on (OIDC)](#single-sign-on-oidc) above. Servers that already configured a standalone Google OAuth client keep working and can manage or disable it in **Settings > Users > Google**.
-
-### Plex sign-in was removed
-
-Aurral no longer offers Sign in with Plex. Users who signed in with Plex use their password, an aurral.org account, or single sign-on instead. An admin can set a password for a user in **Settings > Users**. If the admin signed in with Plex too, [reset the admin password](#reset-the-admin-password) from the server.
+To sign in with Google, link a free [aurral.org account](/using/accounts/) in **Settings > Profile** and sign in with Google there. For a self-hosted identity provider, use [Native OIDC](#native-oidc) above. Servers that previously configured a standalone Google OAuth client keep working and can manage or disable it in **Settings > Users > Google**.
 
 ### Manage connected accounts
 
