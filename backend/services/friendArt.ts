@@ -146,6 +146,14 @@ const ranked = <Entries extends v.ObjectEntries>(entries: Entries) =>
   v.array(v.object({ ...entries, plays: v.number() }));
 const mbid = v.nullish(v.string());
 
+const obscurityArtistSchema = v.object({ name: v.string(), listeners: v.number() });
+const obscuritySchema = v.object({
+  medianListeners: v.number(),
+  sampledArtists: v.number(),
+  deepest: v.nullish(obscurityArtistSchema),
+  mainstream: v.nullish(obscurityArtistSchema),
+});
+
 export const topPlaysSchema = v.object({
   artists: ranked({ name: v.string(), mbid }),
   albums: ranked({ title: v.string(), artist: v.string(), mbid }),
@@ -156,6 +164,16 @@ export const topPlaysSchema = v.object({
       minutes: v.number(),
       artists: v.number(),
       hours: v.array(v.number()),
+      uniqueTracks: v.optional(v.number()),
+      streakDays: v.optional(v.number()),
+      albumPlayRate: v.optional(v.number()),
+      discoveryRate: v.optional(v.number()),
+      heatmap: v.optional(v.array(v.number())),
+      genres: v.optional(
+        v.array(v.object({ key: v.string(), name: v.string(), share: v.number() })),
+      ),
+      decades: v.optional(v.array(v.object({ decade: v.number(), share: v.number() }))),
+      obscurity: v.optional(v.nullish(obscuritySchema)),
     }),
   ),
 });

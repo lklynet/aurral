@@ -1,3 +1,4 @@
+import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { parseResponse } from "hono/client";
 import { useParams } from "react-router";
@@ -10,23 +11,27 @@ import { queryKeys } from "../queryClient";
 import { peopleClient } from "../utils/api/clients/people.ts";
 import { readApiError } from "../utils/api/errors.ts";
 import { BLEND_MIX_PREFIX } from "../../../lib/browsePlaylists.ts";
+import type { ProfileRange } from "../../../lib/profileTelemetry.ts";
 import {
   hasTopPlays,
   ProfileNotes,
   ProfilePage,
   ProfilePlaylists,
   TopPlayLists,
+  useOwnTopPlays,
 } from "./FriendPage";
+import { ProfileOverlapStrip, ProfileRangeTabs } from "./ProfileTelemetry";
 
 export default function PersonPage() {
   const { username = "" } = useParams();
   const { user } = useAuth();
+  const [range, setRange] = useState<ProfileRange>("30d");
   const profile = useQuery({
-    queryKey: queryKeys.person(user?.id, username),
+    queryKey: queryKeys.person(user?.id, username, range),
     queryFn: ({ signal }) =>
       parseResponse(
         peopleClient[":username"].$get(
-          { param: { username: encodeURIComponent(username) } },
+          { param: { username: encodeURIComponent(username) }, query: { range } },
           { init: { signal } },
         ),
       ),
@@ -44,6 +49,7 @@ export default function PersonPage() {
   const listener = listed?.nowPlaying || !hubFriend?.nowPlaying ? listed : hubFriend;
   const playlists = person?.playlists ?? [];
   const self = !!person && person.id === user?.id;
+  const own = useOwnTopPlays(!!person && !self, range);
   const hasBlend = playlists.some((playlist) => playlist.id.startsWith(BLEND_MIX_PREFIX));
   const note = !person
     ? null
@@ -63,6 +69,7 @@ export default function PersonPage() {
     <ProfilePage
       title={name}
       action={listed?.handle ? <FriendButton handle={listed.handle} local /> : null}
+      headerRight={person ? <ProfileRangeTabs value={range} onChange={setRange} /> : null}
       listener={listener}
       top={person?.topPlays}
       busy={profile.isPending}
@@ -81,13 +88,16 @@ export default function PersonPage() {
         )
       ) : person ? (
         <>
+          {!self && hasTopPlays(person.topPlays) ? (
+            <ProfileOverlapStrip viewer={own.data?.topPlays} friend={person.topPlays} />
+          ) : null}
+          {hasTopPlays(person.topPlays) ? (
+            <TopPlayLists id={`local:${person.username}`} name={name} top={person.topPlays} />
+          ) : null}
           <ProfilePlaylists title="Playlists" name={name} playlists={playlists} />
           <ProfileNotes
             notes={[note, !hasTopPlays(person.topPlays) && `No top plays from ${name} yet.`]}
           />
-          {hasTopPlays(person.topPlays) ? (
-            <TopPlayLists id={`local:${person.username}`} name={name} top={person.topPlays} />
-          ) : null}
         </>
       ) : null}
     </ProfilePage>

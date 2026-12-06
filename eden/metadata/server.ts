@@ -230,6 +230,56 @@ createServer((request, response) => {
     console.log(`not in the Eden catalogue: album ${id}`);
     return send(response, 404, { error: "Not in the Eden catalogue" });
   }
+  if (url.pathname === "/v1/pool-stats") {
+    return send(response, 200, {
+      version: 1,
+      artists: {
+        total: 412000,
+        medianListeners: 14000,
+        percentiles: [
+          { p: 10, listeners: 300 },
+          { p: 25, listeners: 2000 },
+          { p: 50, listeners: 14000 },
+          { p: 75, listeners: 50000 },
+          { p: 90, listeners: 120000 },
+          { p: 95, listeners: 200000 },
+          { p: 99, listeners: 400000 },
+        ],
+        buckets: [
+          { min: 10, max: 50, share: 0.032 },
+          { min: 50, max: 200, share: 0.068 },
+          { min: 200, max: 1000, share: 0.145 },
+          { min: 1000, max: 5000, share: 0.225 },
+          { min: 5000, max: 25000, share: 0.265 },
+          { min: 25000, max: 100000, share: 0.185 },
+          { min: 100000, max: null, share: 0.08 },
+        ],
+      },
+      genres: [
+        { key: "rock", name: "Rock", share: 0.184 },
+        { key: "pop", name: "Pop", share: 0.162 },
+        { key: "indie-rock", name: "Indie rock", share: 0.118 },
+        { key: "electronic", name: "Electronic", share: 0.112 },
+        { key: "hip-hop", name: "Hip hop", share: 0.095 },
+        { key: "alternative-rock", name: "Alternative rock", share: 0.081 },
+        { key: "metal", name: "Metal", share: 0.068 },
+        { key: "jazz", name: "Jazz", share: 0.044 },
+        { key: "ambient", name: "Ambient", share: 0.039 },
+        { key: "post-punk", name: "Post-punk", share: 0.035 },
+        { key: "shoegaze", name: "Shoegaze", share: 0.029 },
+        { key: "folk", name: "Folk", share: 0.033 },
+      ],
+      decades: [
+        { decade: 1960, share: 0.034 },
+        { decade: 1970, share: 0.088 },
+        { decade: 1980, share: 0.129 },
+        { decade: 1990, share: 0.181 },
+        { decade: 2000, share: 0.21 },
+        { decade: 2010, share: 0.198 },
+        { decade: 2020, share: 0.16 },
+      ],
+    });
+  }
   if (url.pathname === "/v1/genres") {
     return send(response, 200, { genres: genres.index });
   }

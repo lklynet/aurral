@@ -41,7 +41,7 @@ export function genreGroups(artists: DailyArtist[]) {
     }
   }
   const assigned = new Set<number>();
-  const groups: DailyArtist[][] = [];
+  const groups: { genre: string; seeds: DailyArtist[] }[] = [];
   for (const [genre] of [...weights].sort(([, left], [, right]) => right - left)) {
     if (groups.length >= DAILY_GROUPS) break;
     const members = artists.filter(
@@ -50,7 +50,7 @@ export function genreGroups(artists: DailyArtist[]) {
     if (members.length < 2) continue;
     const seeds = members.slice(0, DAILY_SEED_ARTISTS);
     for (const artist of seeds) assigned.add(artist.id);
-    groups.push(seeds);
+    groups.push({ genre, seeds });
   }
   return groups;
 }
