@@ -8,9 +8,18 @@ const EMAIL_OTP_PATTERN = /^\d{6}$/;
 
 const otpIdentifier = (email: string) => `email-otp:${email}`;
 
+const OTP_SPACE = 1_000_000;
+const OTP_MAX_UNBIASED = Math.floor(0x1_0000_0000 / OTP_SPACE) * OTP_SPACE;
+
 function randomSixDigitCode(): string {
-  const bytes = crypto.getRandomValues(new Uint32Array(1));
-  return String((bytes[0] ?? 0) % 1_000_000).padStart(6, "0");
+  const bytes = new Uint32Array(1);
+  while (true) {
+    crypto.getRandomValues(bytes);
+    const value = bytes[0] ?? 0;
+    if (value < OTP_MAX_UNBIASED) {
+      return String(value % OTP_SPACE).padStart(6, "0");
+    }
+  }
 }
 
 function sameHex(left: string, right: string): boolean {
@@ -99,19 +108,16 @@ export async function verifyEmailOtp(
 
   const candidateHash = await sha256Hex(`${email}:${code}`);
   if (!sameHex(candidateHash, stored.codeHash)) {
-    const nextAttempts = stored.attempts + 1;
-    if (nextAttempts >= EMAIL_OTP_MAX_ATTEMPTS) {
+    const updated = await db
+      .prepare(
+        "UPDATE verifications SET value = json_set(value, '$.attempts', COALESCE(CAST(json_extract(value, '$.attempts') AS INTEGER), 0) + 1), updated_at = ? WHERE id = ? AND COALESCE(CAST(json_extract(value, '$.attempts') AS INTEGER), 0) < ? RETURNING CAST(json_extract(value, '$.attempts') AS INTEGER) AS attempts",
+      )
+      .bind(new Date(now).toISOString(), row.id, EMAIL_OTP_MAX_ATTEMPTS)
+      .first<{ attempts: number }>();
+    if (!updated || updated.attempts >= EMAIL_OTP_MAX_ATTEMPTS) {
       await db.prepare("DELETE FROM verifications WHERE id = ?").bind(row.id).run();
       return { ok: false, reason: "expired" };
     }
-    await db
-      .prepare("UPDATE verifications SET value = ?, updated_at = ? WHERE id = ?")
-      .bind(
-        JSON.stringify({ codeHash: stored.codeHash, attempts: nextAttempts }),
-        new Date(now).toISOString(),
-        row.id,
-      )
-      .run();
     return { ok: false, reason: "invalid" };
   }
 

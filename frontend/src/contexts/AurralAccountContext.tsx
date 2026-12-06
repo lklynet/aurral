@@ -80,7 +80,14 @@ export function AurralAccountProvider({ children }: { children: ReactNode }) {
     tab: ManageAccountTab;
     hubOrigin: string | null;
     currentConnectUrl: string | null;
-  }>({ open: false, tab: "connect", hubOrigin: null, currentConnectUrl: null });
+    lockedInstanceId: string | null;
+  }>({
+    open: false,
+    tab: "connect",
+    hubOrigin: null,
+    currentConnectUrl: null,
+    lockedInstanceId: null,
+  });
 
   const signInResolverRef = useRef<((session: ConnectSession | null) => void) | null>(null);
 
@@ -120,6 +127,22 @@ export function AurralAccountProvider({ children }: { children: ReactNode }) {
         const currentConnect =
           queryClient.getQueryData<{ connectUrl?: string | null }>(queryKeys.connectStatus)
             ?.connectUrl ?? null;
+        const currentLink =
+          queryClient.getQueryData<{
+            state?: string;
+            instanceId?: string;
+            allowSignIn?: boolean;
+            canRemoveSignIn?: boolean;
+          }>(queryKeys.hubLink(user?.id)) ??
+          (user?.id != null ? await parseResponse(hubLinkClient.$get()).catch(() => null) : null);
+        const lockedInstanceId =
+          currentLink &&
+          currentLink.state === "linked" &&
+          currentLink.allowSignIn &&
+          currentLink.canRemoveSignIn === false &&
+          typeof currentLink.instanceId === "string"
+            ? currentLink.instanceId
+            : null;
 
         const existing = readConnectSession(origin);
         if (existing) {
@@ -129,6 +152,7 @@ export function AurralAccountProvider({ children }: { children: ReactNode }) {
             tab,
             hubOrigin: origin,
             currentConnectUrl: currentConnect,
+            lockedInstanceId,
           });
           return;
         }
@@ -136,7 +160,7 @@ export function AurralAccountProvider({ children }: { children: ReactNode }) {
         const next = await signIn({
           hubOrigin: origin,
           title: "Sign in to manage account",
-          subtitle: "Sign in to view your Aurral Connect servers, linked accounts, and billing.",
+          subtitle: "Sign in to view your Aurral Connect servers, linked servers, and billing.",
         });
         if (!next) return;
         setSession(next);
@@ -145,16 +169,29 @@ export function AurralAccountProvider({ children }: { children: ReactNode }) {
           tab,
           hubOrigin: origin,
           currentConnectUrl: currentConnect,
+          lockedInstanceId,
         });
       })();
     },
-    [queryClient, signIn],
+    [queryClient, signIn, user?.id],
   );
 
   const linkServerAccount = useCallback(
     async (
       options: { hubOrigin?: string | null; showWizard?: boolean; forceFresh?: boolean } = {},
     ) => {
+      let current;
+      try {
+        current = await parseResponse(hubLinkClient.$get());
+      } catch (err) {
+        const apiErr = readApiError(err);
+        showError(apiErr.message || apiErr.error || "Couldn't check your link status.");
+        return false;
+      }
+      if (current.state === "linked") {
+        queryClient.setQueryData(queryKeys.hubLink(user?.id), current);
+        return true;
+      }
       let pending;
       try {
         try {
@@ -181,7 +218,7 @@ export function AurralAccountProvider({ children }: { children: ReactNode }) {
       const signed = await signIn({
         hubOrigin: origin,
         title: "Sign in to Aurral",
-        subtitle: "Connect your servers, friends, and public playlists.",
+        subtitle: "Link your free Aurral account to this server — separate from your local login.",
         confirmLabel: (handle) => `Link as @${handle}`,
         forceFresh: options.forceFresh,
       });
@@ -301,6 +338,7 @@ export function AurralAccountProvider({ children }: { children: ReactNode }) {
             hubOrigin={manageState.hubOrigin}
             initialTab={manageState.tab}
             currentConnectUrl={manageState.currentConnectUrl}
+            lockedInstanceId={manageState.lockedInstanceId}
             onOpenConnectSettings={() => {
               void navigate({ search: "?settings=connect" });
             }}

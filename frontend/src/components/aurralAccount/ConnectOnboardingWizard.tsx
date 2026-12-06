@@ -18,6 +18,7 @@ import { connectClient } from "../../utils/api/clients/connect.ts";
 import { hubLinkClient } from "../../utils/api/clients/hubLink.ts";
 import { readApiError } from "../../utils/api/errors.ts";
 import { onThisComputer } from "../../utils/desktop.ts";
+import { isReauthRequiredError, promptReauth } from "../../utils/reauth.ts";
 import { activeServer, hostOf, HOSTED } from "../../utils/server.ts";
 import { DotLoader } from "../DotLoader";
 import { Check, ExternalLink, Globe, X } from "../icons";
@@ -54,7 +55,8 @@ export function ConnectOnboardingWizard({
   const isAdmin = user?.role === "admin";
 
   const [step, setStep] = useState<WizardStep>("publish");
-  const [canShowPublish, setCanShowPublish] = useState(false);
+  const [canConfigureConnect, setCanConfigureConnect] = useState(false);
+  const [connectEnabledHere, setConnectEnabledHere] = useState(false);
   const [loadingInit, setLoadingInit] = useState(true);
 
   const [enableConnect, setEnableConnect] = useState(true);
@@ -64,6 +66,7 @@ export function ConnectOnboardingWizard({
   const [shareListening, setShareListening] = useState(true);
   const [alreadySubscribed, setAlreadySubscribed] = useState(false);
   const [trialAvailable, setTrialAvailable] = useState(true);
+  const [awaitingCheckout, setAwaitingCheckout] = useState(false);
   const [currentConnectUrl, setCurrentConnectUrl] = useState<string | null>(null);
   const [dontShowAgain, setDontShowAgain] = useState(false);
   const [applying, setApplying] = useState(false);
@@ -92,25 +95,22 @@ export function ConnectOnboardingWizard({
     let cancelled = false;
     setError(null);
     setApplying(false);
+    setAwaitingCheckout(false);
     setDontShowAgain(false);
     setLoadingInit(true);
 
     const loadInitial = async () => {
-      if (!isAdmin) {
-        if (cancelled) return;
-        setCanShowPublish(false);
-        setStep("servers");
-        setLoadingInit(false);
-        return;
-      }
       const [status, accountRes, linkRes] = await Promise.all([
-        parseResponse(connectClient.$get()).catch(() => null),
-        parseResponse(connectClient.account.$get()).catch(() => null),
+        isAdmin ? parseResponse(connectClient.$get()).catch(() => null) : Promise.resolve(null),
+        isAdmin
+          ? parseResponse(connectClient.account.$get()).catch(() => null)
+          : Promise.resolve(null),
         parseResponse(hubLinkClient.$get()).catch(() => null),
       ]);
       if (cancelled) return;
 
       const connectAlreadyOn = Boolean(status?.enabled);
+      setConnectEnabledHere(connectAlreadyOn);
       setCurrentConnectUrl(status?.connectUrl ?? null);
       if (status?.name) setServerName(status.name);
       const suggested =
@@ -118,21 +118,19 @@ export function ConnectOnboardingWizard({
         accountRes?.account?.suggestedSlug ||
         (session.handle ? session.handle.replace(/_/g, "-") : "home");
       setSlug(suggested);
-      setAlreadySubscribed(accountRes?.account?.entitlement?.active === true);
-      setTrialAvailable(accountRes?.account?.entitlement?.trialAvailable ?? true);
+      const isSubscribed = accountRes?.account?.entitlement?.active === true;
+      const canStartTrial = accountRes?.account?.entitlement?.trialAvailable ?? true;
+      setAlreadySubscribed(isSubscribed);
+      setTrialAvailable(canStartTrial);
       if (linkRes?.state === "linked") {
         setAllowSignIn(linkRes.allowSignIn);
         setShareListening(linkRes.sharing);
       }
 
-      if (connectAlreadyOn) {
-        setCanShowPublish(false);
-        setStep("servers");
-      } else {
-        setCanShowPublish(true);
-        setEnableConnect(true);
-        setStep("publish");
-      }
+      const showConnectToggle = isAdmin && !connectAlreadyOn;
+      setCanConfigureConnect(showConnectToggle);
+      setEnableConnect(showConnectToggle && (isSubscribed || canStartTrial));
+      setStep("publish");
       setLoadingInit(false);
     };
 
@@ -141,6 +139,29 @@ export function ConnectOnboardingWizard({
       cancelled = true;
     };
   }, [open, session, isAdmin]);
+
+  useEffect(() => {
+    if (!open || !awaitingCheckout) return;
+    let active = true;
+    const checkEntitlement = async () => {
+      const accountRes = await parseResponse(connectClient.account.$get()).catch(() => null);
+      if (!active || !accountRes?.account) return;
+      const isSub = accountRes.account.entitlement?.active === true;
+      const canTrial = accountRes.account.entitlement?.trialAvailable ?? false;
+      setAlreadySubscribed(isSub);
+      setTrialAvailable(canTrial);
+      if (isSub) {
+        setAwaitingCheckout(false);
+        setError(null);
+      }
+    };
+    const onFocus = () => void checkEntitlement();
+    window.addEventListener("focus", onFocus);
+    return () => {
+      active = false;
+      window.removeEventListener("focus", onFocus);
+    };
+  }, [open, awaitingCheckout]);
 
   useEffect(() => {
     if (!open || !session || step !== "servers") return;
@@ -165,13 +186,17 @@ export function ConnectOnboardingWizard({
 
   const normalizedSlug = slug.trim().toLowerCase();
   const slugValid = CONNECT_SLUG_PATTERN.test(normalizedSlug);
-  const needsCheckout = enableConnect && !alreadySubscribed && !trialAvailable;
+  const willEnableConnect = canConfigureConnect && !connectEnabledHere && enableConnect;
+  const needsCheckout = willEnableConnect && !alreadySubscribed && !trialAvailable;
 
   const handleApplyPublish = async () => {
     if (applying) return;
     setError(null);
 
-    if (enableConnect) {
+    let effectiveSubscribed = alreadySubscribed;
+    let effectiveTrial = trialAvailable;
+
+    if (willEnableConnect) {
       if (!serverName.trim()) {
         setError("Enter a name for this server.");
         return;
@@ -180,53 +205,67 @@ export function ConnectOnboardingWizard({
         setError("Subdomain must be 3 to 32 lowercase letters, numbers, or hyphens.");
         return;
       }
-      if (needsCheckout) {
+      if (!effectiveSubscribed && !effectiveTrial) {
         setApplying(true);
-        const checkout = await createHubBillingCheckoutUrl(session.token, "monthly", {
-          hubOrigin: origin,
-          returnUrl: window.location.href,
-        });
-        setApplying(false);
-        if (checkout.ok) {
-          window.open(checkout.url, "_blank", "noopener,noreferrer");
-        } else {
-          setError("Couldn't open checkout right now. Try again in Billing.");
+        const refreshed = await parseResponse(connectClient.account.$get()).catch(() => null);
+        if (refreshed?.account) {
+          effectiveSubscribed = refreshed.account.entitlement?.active === true;
+          effectiveTrial = refreshed.account.entitlement?.trialAvailable ?? false;
+          setAlreadySubscribed(effectiveSubscribed);
+          setTrialAvailable(effectiveTrial);
         }
-        return;
+        if (!effectiveSubscribed && !effectiveTrial) {
+          const checkout = await createHubBillingCheckoutUrl(session.token, "monthly", {
+            hubOrigin: origin,
+            returnUrl: window.location.href,
+          });
+          setApplying(false);
+          if (checkout.ok) {
+            setAwaitingCheckout(true);
+            window.open(checkout.url, "_blank", "noopener,noreferrer");
+          } else {
+            setError("Couldn't open checkout right now. Try again in Billing.");
+          }
+          return;
+        }
+        setAwaitingCheckout(false);
       }
     }
 
     setApplying(true);
     try {
-      if (enableConnect) {
+      if (willEnableConnect) {
         const nextStatus = await parseResponse(
           connectClient.enable.$post({
             json: {
               name: serverName.trim(),
               slug: normalizedSlug,
-              startTrial: !alreadySubscribed && trialAvailable,
+              startTrial: !effectiveSubscribed && effectiveTrial,
               allowHubSignIn: allowSignIn,
             },
           }),
         );
+        setConnectEnabledHere(true);
         setCurrentConnectUrl(nextStatus.connectUrl ?? `https://${normalizedSlug}.aurral.dev`);
         queryClient.setQueryData(queryKeys.connectStatus, nextStatus);
         void queryClient.invalidateQueries({ queryKey: queryKeys.connectAccount(user?.id) });
         showSuccess("Aurral Connect is on");
-      } else {
-        await parseResponse(hubLinkClient["sign-in"].$put({ json: { allowSignIn } })).catch(
-          () => null,
-        );
       }
 
-      await parseResponse(hubLinkClient.sharing.$put({ json: { shared: shareListening } })).catch(
-        () => null,
-      );
+      try {
+        await parseResponse(hubLinkClient["sign-in"].$put({ json: { allowSignIn } }));
+      } catch (err) {
+        if (!isReauthRequiredError(err)) throw err;
+        if (!(await promptReauth())) return;
+        await parseResponse(hubLinkClient["sign-in"].$put({ json: { allowSignIn } }));
+      }
+
+      await parseResponse(hubLinkClient.sharing.$put({ json: { shared: shareListening } }));
       void queryClient.invalidateQueries({ queryKey: queryKeys.hubLink(user?.id) });
       setStep("servers");
     } catch (err) {
       const apiErr = readApiError(err);
-      setError(apiErr.message || apiErr.error || "Couldn't turn on Aurral Connect. Try again.");
+      setError(apiErr.message || apiErr.error || "Couldn't save your settings. Try again.");
     } finally {
       setApplying(false);
     }
@@ -261,11 +300,13 @@ export function ConnectOnboardingWizard({
           <div className="aurral-acct-modal__head">
             <div>
               <h2 id={titleId} className="aurral-acct-modal__title">
-                {step === "publish" ? "Set up Aurral Connect" : "Other servers on your account"}
+                {step === "publish"
+                  ? "Set up your Aurral account"
+                  : "Other servers on your account"}
               </h2>
               <p className="aurral-acct-modal__sub">
                 {step === "publish"
-                  ? `Choose what to turn on for this server as @${session.handle ?? "your account"}.`
+                  ? `Linked as @${session.handle ?? "your account"}. Choose what to turn on for this server.`
                   : `Servers attached to @${session.handle ?? "your account"}.`}
               </p>
             </div>
@@ -279,22 +320,20 @@ export function ConnectOnboardingWizard({
             </TooltipButton>
           </div>
 
-          {canShowPublish ? (
-            <div className="aurral-acct-wiz__steps" aria-label="Setup steps">
-              <span
-                className={`aurral-acct-wiz__step${step === "publish" ? " is-active" : " is-done"}`}
-              >
-                <span className="aurral-acct-wiz__dot">
-                  {step === "servers" ? <Check size={12} aria-hidden="true" /> : "1"}
-                </span>
-                This server
+          <div className="aurral-acct-wiz__steps" aria-label="Setup steps">
+            <span
+              className={`aurral-acct-wiz__step${step === "publish" ? " is-active" : " is-done"}`}
+            >
+              <span className="aurral-acct-wiz__dot">
+                {step === "servers" ? <Check size={12} aria-hidden="true" /> : "1"}
               </span>
-              <span className={`aurral-acct-wiz__step${step === "servers" ? " is-active" : ""}`}>
-                <span className="aurral-acct-wiz__dot">2</span>
-                Your other servers
-              </span>
-            </div>
-          ) : null}
+              This server
+            </span>
+            <span className={`aurral-acct-wiz__step${step === "servers" ? " is-active" : ""}`}>
+              <span className="aurral-acct-wiz__dot">2</span>
+              Your other servers
+            </span>
+          </div>
         </div>
 
         <div className="aurral-acct-wiz__body">
@@ -305,70 +344,75 @@ export function ConnectOnboardingWizard({
           ) : step === "publish" ? (
             <>
               <div className="aurral-acct-box-list">
-                <div className="aurral-acct-toggle-row">
-                  <div className="aurral-acct-toggle-row__copy">
-                    <p className="aurral-acct-toggle-row__title">Listen away from home</p>
-                    <p className="aurral-acct-toggle-row__desc">
-                      {alreadySubscribed
-                        ? "Give this server an aurral.dev address with no router setup."
-                        : trialAvailable
-                          ? "Give this server an aurral.dev address with no router setup. 14-day free trial, no card needed."
-                          : "Give this server an aurral.dev address ($5/month or $50/year)."}
-                    </p>
-                  </div>
-                  <PillToggle
-                    id={`${formId}-connect`}
-                    checked={enableConnect}
-                    disabled={applying}
-                    aria-label="Listen away from home"
-                    onChange={(event) => {
-                      setEnableConnect(event.target.checked);
-                      setError(null);
-                    }}
-                  />
-                </div>
-
-                {enableConnect ? (
-                  <div className="aurral-acct-slug-inline">
-                    <input
-                      type="text"
-                      className="aurral-acct-input aurral-acct-input--sm"
-                      placeholder="Home Server"
-                      aria-label="Server name"
-                      maxLength={64}
-                      value={serverName}
-                      disabled={applying}
-                      onChange={(event) => {
-                        setServerName(event.target.value);
-                        setError(null);
-                      }}
-                    />
-                    <div className="aurral-acct-handle-wrap aurral-acct-handle-wrap--sm">
-                      <input
-                        type="text"
-                        placeholder="home"
-                        aria-label="Subdomain"
-                        autoCapitalize="none"
-                        autoCorrect="off"
-                        spellCheck={false}
-                        maxLength={32}
-                        value={slug}
+                {canConfigureConnect && !connectEnabledHere ? (
+                  <>
+                    <div className="aurral-acct-toggle-row">
+                      <div className="aurral-acct-toggle-row__copy">
+                        <p className="aurral-acct-toggle-row__title">Aurral Connect</p>
+                        <p className="aurral-acct-toggle-row__desc">
+                          {alreadySubscribed
+                            ? "Listen away from home at an aurral.dev address with no router setup."
+                            : trialAvailable
+                              ? "Listen away from home at an aurral.dev address with no router setup. 14-day free trial, no card needed."
+                              : "Listen away from home at an aurral.dev address ($5/month or $50/year)."}
+                        </p>
+                      </div>
+                      <PillToggle
+                        id={`${formId}-connect`}
+                        checked={enableConnect}
                         disabled={applying}
+                        aria-label="Aurral Connect"
                         onChange={(event) => {
-                          setSlug(event.target.value.toLowerCase());
+                          setEnableConnect(event.target.checked);
                           setError(null);
                         }}
                       />
-                      <span className="aurral-acct-handle-suffix">.aurral.dev</span>
                     </div>
-                  </div>
+
+                    {enableConnect ? (
+                      <div className="aurral-acct-slug-inline">
+                        <input
+                          type="text"
+                          className="aurral-acct-input aurral-acct-input--sm"
+                          placeholder="Home Server"
+                          aria-label="Server name"
+                          maxLength={64}
+                          value={serverName}
+                          disabled={applying}
+                          onChange={(event) => {
+                            setServerName(event.target.value);
+                            setError(null);
+                          }}
+                        />
+                        <div className="aurral-acct-handle-wrap aurral-acct-handle-wrap--sm">
+                          <input
+                            type="text"
+                            placeholder="home"
+                            aria-label="Subdomain"
+                            autoCapitalize="none"
+                            autoCorrect="off"
+                            spellCheck={false}
+                            maxLength={32}
+                            value={slug}
+                            disabled={applying}
+                            onChange={(event) => {
+                              setSlug(event.target.value.toLowerCase());
+                              setError(null);
+                            }}
+                          />
+                          <span className="aurral-acct-handle-suffix">.aurral.dev</span>
+                        </div>
+                      </div>
+                    ) : null}
+                  </>
                 ) : null}
 
                 <div className="aurral-acct-toggle-row">
                   <div className="aurral-acct-toggle-row__copy">
                     <p className="aurral-acct-toggle-row__title">Sign in with Aurral</p>
                     <p className="aurral-acct-toggle-row__desc">
-                      Use your Aurral account to sign in to this server on any device.
+                      Use {session.handle ? `@${session.handle}` : "your Aurral account"} to sign in
+                      to this server instead of your local password.
                     </p>
                   </div>
                   <PillToggle
@@ -519,22 +563,20 @@ export function ConnectOnboardingWizard({
                   {applying ? <DotLoader size="xs" label={null} /> : null}
                   {needsCheckout
                     ? "Subscribe & continue"
-                    : enableConnect
+                    : willEnableConnect
                       ? "Turn on & continue"
                       : "Continue"}
                 </button>
               </>
             ) : (
               <>
-                {canShowPublish ? (
-                  <button
-                    type="button"
-                    className="btn btn-secondary btn-sm"
-                    onClick={() => setStep("publish")}
-                  >
-                    Back
-                  </button>
-                ) : null}
+                <button
+                  type="button"
+                  className="btn btn-secondary btn-sm"
+                  onClick={() => setStep("publish")}
+                >
+                  Back
+                </button>
                 <button type="button" className="btn btn-primary btn-sm" onClick={finishClose}>
                   Done
                 </button>

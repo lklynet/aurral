@@ -936,10 +936,25 @@ test("popup OAuth, handle_required link guard, and Manage Account client APIs", 
   assert.equal(oauthCb.status, 302);
   const authedJar = cookieJar(oauthCb, jar);
   const nextLoc = oauthCb.headers.get("location") ?? "";
-  assert.ok(nextLoc.includes("/account/popup-complete"));
+  assert.ok(nextLoc.includes("/account/popup-complete?tx="));
 
-  const popupPageRes = await api(nextLoc, {
+  const forgedDirect = await api(`/account/popup-complete?tx=forged`, {
     headers: { cookie: cookieHeader(authedJar) },
+  });
+  assert.equal(forgedDirect.status, 400);
+
+  const approvePromptRes = await api(nextLoc, {
+    headers: { cookie: cookieHeader(authedJar) },
+  });
+  assert.equal(approvePromptRes.status, 200);
+  const approveHtml = await approvePromptRes.text();
+  assert.match(approveHtml, /Continue to music\.myhome\.example/);
+  assert.doesNotMatch(approveHtml, /aurral-connect-auth/);
+
+  const txParam = new URL(nextLoc, ORIGIN).searchParams.get("tx") ?? "";
+  const popupPageRes = await form("/account/popup-complete", authedJar, {
+    tx: txParam,
+    action: "approve",
   });
   assert.equal(popupPageRes.status, 200);
   const popupHtml = await popupPageRes.text();
@@ -947,6 +962,12 @@ test("popup OAuth, handle_required link guard, and Manage Account client APIs", 
   assert.ok(popupHtml.includes(selfOrigin));
   const codeMatch = /"code":"([^"]+)"/.exec(popupHtml);
   assert.ok(codeMatch?.[1]);
+
+  const replayPopup = await form("/account/popup-complete", authedJar, {
+    tx: txParam,
+    action: "approve",
+  });
+  assert.equal(replayPopup.status, 400);
 
   const tokenRes = await api("/v1/connect/token", {
     method: "POST",
@@ -961,9 +982,10 @@ test("popup OAuth, handle_required link guard, and Manage Account client APIs", 
   assert.equal(tokenRes.headers.get("access-control-allow-origin"), selfOrigin);
   const tokenBody = (await tokenRes.json()) as {
     token: string;
-    account: { id: string; handle: string | null };
+    account: { id: string; handle: string | null; provider: string | null };
   };
   assert.equal(tokenBody.account.handle, null);
+  assert.equal(tokenBody.account.provider, "github");
 
   const inst = makeInstance(42);
   const startedLink = await startLink(db, {

@@ -150,13 +150,14 @@ const Login = () => {
           }),
         );
         if (!isCurrent()) return;
-        completed = true;
         if (activeServer) {
+          completed = true;
           updateActiveServer({ token: session.token, username: session.user.username });
           window.location.reload();
         } else {
           setStoredAuth({ token: session.token });
           await refreshAuth();
+          if (isCurrent()) completed = true;
         }
         return;
       }

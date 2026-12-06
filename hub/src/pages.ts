@@ -688,6 +688,29 @@ export const connectErrorPage = (message: string) =>
 const safeJsonForScript = (value: unknown) =>
   JSON.stringify(value).replace(/</g, "\\u003c").replace(/>/g, "\\u003e").replace(/&/g, "\\u0026");
 
+export const popupApprovePage = (targetOrigin: string, handle: string | null, tx: string) => {
+  const host = new URL(targetOrigin).host;
+  return layout(
+    `Continue to ${host}`,
+    html`<h1>Continue to ${host}?</h1>
+      <p class="muted">
+        ${
+          handle
+            ? html`Sign in to <strong>${host}</strong> with your Aurral account
+                <strong>@${handle}</strong>.`
+            : html`Sign in to <strong>${host}</strong> with your Aurral account.`
+        }
+      </p>
+      <form method="post" action="/account/popup-complete">
+        <input type="hidden" name="tx" value="${tx}" />
+        <button class="button primary" type="submit" name="action" value="approve">
+          ${handle ? `Continue as @${handle}` : "Continue"}
+        </button>
+        <button class="button" type="submit" name="action" value="cancel">Cancel</button>
+      </form>`,
+  );
+};
+
 export const popupCompletePage = (
   targetOrigin: string,
   payload:

@@ -65,7 +65,7 @@ export function AurralSignInModal({
   open,
   hubOrigin,
   title = "Sign in to Aurral",
-  subtitle = "Connect your servers, friends, and public playlists.",
+  subtitle = "Your free Aurral account — separate from your local server login.",
   confirmLabel = (handle) => `Continue as @${handle}`,
   forceFresh = false,
   requireHandle = true,
@@ -344,7 +344,10 @@ export function AurralSignInModal({
     setBusy(true);
 
     if (desktop) {
-      const result = await signInWithDesktop(desktop).catch(() => ({
+      const result = await signInWithDesktop(desktop, {
+        hubOrigin: origin,
+        provider: provider.id,
+      }).catch(() => ({
         ok: false as const,
         cancelled: false,
       }));
@@ -354,7 +357,7 @@ export function AurralSignInModal({
         if (!result.cancelled) setError(`Couldn't finish signing in with ${provider.label}.`);
         return;
       }
-      await finishWithSession({ ...result.session, origin, method: provider.id });
+      await finishWithSession(result.session);
       return;
     }
 
@@ -364,7 +367,8 @@ export function AurralSignInModal({
       hubOrigin: origin,
       clientId: HOSTED ? "hosted" : "web",
       signal: controller.signal,
-    });
+    }).catch(() => ({ ok: false as const, reason: "failed" as const }));
+    if (controller.signal.aborted || oauthAbortRef.current !== controller) return;
     oauthAbortRef.current = null;
     if (!result.ok) {
       setBusy(false);

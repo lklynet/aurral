@@ -47,10 +47,13 @@ export const corsHeaders = createMiddleware<AppEnv>(async (c, next) => {
   return c.body(null, 204);
 });
 
+const shareOrigin = (process.env.AURRAL_SHARE_ORIGIN || "https://aurral.org").replace(/\/+$/, "");
+
 const connectSources = [
   "'self'",
   "ws:",
   "wss:",
+  shareOrigin,
   process.env.AUTH_PROXY_DOMAIN,
   process.env.OIDC_DOMAIN,
 ].filter(Boolean);

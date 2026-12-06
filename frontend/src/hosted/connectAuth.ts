@@ -64,6 +64,7 @@ export interface HubAccountProfile {
     hasMonthlyPlan: boolean;
     hasYearlyPlan: boolean;
     portalConfigured: boolean;
+    hasCustomerPortal: boolean;
     hasManagedSubscription: boolean;
   };
   ownedServers: {
@@ -76,6 +77,7 @@ export interface HubAccountProfile {
   }[];
   links: {
     id: string;
+    instanceId: string;
     userName: string;
     linkedAt: number;
     publicCount: number;
@@ -140,9 +142,108 @@ function randomBase64Url(byteLength: number): string {
   return toBase64Url(bytes);
 }
 
-async function sha256Base64Url(value: string): Promise<string> {
-  const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(value));
-  return toBase64Url(new Uint8Array(digest));
+const SHA256_K = [
+  0x428a2f98, 0x71374491, 0xb5c0fbcf, 0xe9b5dba5, 0x3956c25b, 0x59f111f1, 0x923f82a4, 0xab1c5ed5,
+  0xd807aa98, 0x12835b01, 0x243185be, 0x550c7dc3, 0x72be5d74, 0x80deb1fe, 0x9bdc06a7, 0xc19bf174,
+  0xe49b69c1, 0xefbe4786, 0x0fc19dc6, 0x240ca1cc, 0x2de92c6f, 0x4a7484aa, 0x5cb0a9dc, 0x76f988da,
+  0x983e5152, 0xa831c66d, 0xb00327c8, 0xbf597fc7, 0xc6e00bf3, 0xd5a79147, 0x06ca6351, 0x14292967,
+  0x27b70a85, 0x2e1b2138, 0x4d2c6dfc, 0x53380d13, 0x650a7354, 0x766a0abb, 0x81c2c92e, 0x92722c85,
+  0xa2bfe8a1, 0xa81a664b, 0xc24b8b70, 0xc76c51a3, 0xd192e819, 0xd6990624, 0xf40e3585, 0x106aa070,
+  0x19a4c116, 0x1e376c08, 0x2748774c, 0x34b0bcb5, 0x391c0cb3, 0x4ed8aa4a, 0x5b9cca4f, 0x682e6ff3,
+  0x748f82ee, 0x78a5636f, 0x84c87814, 0x8cc70208, 0x90befffa, 0xa4506ceb, 0xbef9a3f7, 0xc67178f2,
+];
+
+function sha256BytesFallback(data: Uint8Array): Uint8Array {
+  const bitLen = data.length * 8;
+  const paddedLen = Math.ceil((data.length + 9) / 64) * 64;
+  const padded = new Uint8Array(paddedLen);
+  padded.set(data);
+  padded[data.length] = 0x80;
+  const view = new DataView(padded.buffer);
+  view.setUint32(paddedLen - 8, Math.floor(bitLen / 0x100000000), false);
+  view.setUint32(paddedLen - 4, bitLen >>> 0, false);
+
+  let h0 = 0x6a09e667;
+  let h1 = 0xbb67ae85;
+  let h2 = 0x3c6ef372;
+  let h3 = 0xa54ff53a;
+  let h4 = 0x510e527f;
+  let h5 = 0x9b05688c;
+  let h6 = 0x1f83d9ab;
+  let h7 = 0x5be0cd19;
+  const w = new Uint32Array(64);
+
+  for (let offset = 0; offset < paddedLen; offset += 64) {
+    for (let i = 0; i < 16; i += 1) w[i] = view.getUint32(offset + i * 4, false);
+    for (let i = 16; i < 64; i += 1) {
+      const s0 =
+        (((w[i - 15]! >>> 7) | (w[i - 15]! << 25)) ^
+          ((w[i - 15]! >>> 18) | (w[i - 15]! << 14)) ^
+          (w[i - 15]! >>> 3)) >>>
+        0;
+      const s1 =
+        (((w[i - 2]! >>> 17) | (w[i - 2]! << 15)) ^
+          ((w[i - 2]! >>> 19) | (w[i - 2]! << 13)) ^
+          (w[i - 2]! >>> 10)) >>>
+        0;
+      w[i] = (w[i - 16]! + s0 + w[i - 7]! + s1) >>> 0;
+    }
+    let a = h0;
+    let b = h1;
+    let c = h2;
+    let d = h3;
+    let e = h4;
+    let f = h5;
+    let g = h6;
+    let h = h7;
+    for (let i = 0; i < 64; i += 1) {
+      const S1 =
+        (((e >>> 6) | (e << 26)) ^ ((e >>> 11) | (e << 21)) ^ ((e >>> 25) | (e << 7))) >>> 0;
+      const ch = ((e & f) ^ (~e & g)) >>> 0;
+      const t1 = (h + S1 + ch + SHA256_K[i]! + w[i]!) >>> 0;
+      const S0 =
+        (((a >>> 2) | (a << 30)) ^ ((a >>> 13) | (a << 19)) ^ ((a >>> 22) | (a << 10))) >>> 0;
+      const maj = ((a & b) ^ (a & c) ^ (b & c)) >>> 0;
+      const t2 = (S0 + maj) >>> 0;
+      h = g;
+      g = f;
+      f = e;
+      e = (d + t1) >>> 0;
+      d = c;
+      c = b;
+      b = a;
+      a = (t1 + t2) >>> 0;
+    }
+    h0 = (h0 + a) >>> 0;
+    h1 = (h1 + b) >>> 0;
+    h2 = (h2 + c) >>> 0;
+    h3 = (h3 + d) >>> 0;
+    h4 = (h4 + e) >>> 0;
+    h5 = (h5 + f) >>> 0;
+    h6 = (h6 + g) >>> 0;
+    h7 = (h7 + h) >>> 0;
+  }
+
+  const out = new Uint8Array(32);
+  const outView = new DataView(out.buffer);
+  outView.setUint32(0, h0, false);
+  outView.setUint32(4, h1, false);
+  outView.setUint32(8, h2, false);
+  outView.setUint32(12, h3, false);
+  outView.setUint32(16, h4, false);
+  outView.setUint32(20, h5, false);
+  outView.setUint32(24, h6, false);
+  outView.setUint32(28, h7, false);
+  return out;
+}
+
+export async function sha256Base64Url(value: string): Promise<string> {
+  const bytes = new TextEncoder().encode(value);
+  if (globalThis.crypto?.subtle) {
+    const digest = await globalThis.crypto.subtle.digest("SHA-256", bytes);
+    return toBase64Url(new Uint8Array(digest));
+  }
+  return toBase64Url(sha256BytesFallback(bytes));
 }
 
 export const connectRedirectUri = () => `${window.location.origin}/connect/callback`;
@@ -264,8 +365,9 @@ export function normalizeConnectReturnTo(path: string | null | undefined): strin
 async function authorizeUrl(
   clientId: "hosted" | "desktop",
   redirectUri: string,
-  options?: Partial<ConnectReauthTarget>,
+  options?: Partial<ConnectReauthTarget> & { hubOrigin?: string | null; provider?: string | null },
 ) {
+  const origin = normalizeHubOrigin(options?.hubOrigin);
   const codeVerifier = randomBase64Url(32);
   const state = randomBase64Url(16);
   const returnTo = normalizeConnectReturnTo(options?.returnTo);
@@ -288,6 +390,7 @@ async function authorizeUrl(
   sessionStorage.setItem(
     PKCE_KEY,
     JSON.stringify({
+      origin,
       codeVerifier,
       state,
       redirectUri,
@@ -298,11 +401,12 @@ async function authorizeUrl(
       expectedUsername,
     }),
   );
-  const url = new URL(`${HUB_ORIGIN}/connect/authorize`);
+  const url = new URL(`${origin}/connect/authorize`);
   url.searchParams.set("client_id", clientId);
   url.searchParams.set("redirect_uri", redirectUri);
   url.searchParams.set("code_challenge", await sha256Base64Url(codeVerifier));
   url.searchParams.set("state", state);
+  if (options?.provider) url.searchParams.set("provider", options.provider);
   return url.toString();
 }
 
@@ -312,9 +416,13 @@ export async function startConnectSignIn(options?: Partial<ConnectReauthTarget>)
 
 export async function signInWithDesktop(
   bridge: AurralDesktop,
+  options?: { hubOrigin?: string | null; provider?: string | null },
 ): Promise<{ ok: true; session: ConnectSession } | { ok: false; cancelled: boolean }> {
   const redirectUri = await bridge.invoke("signIn:begin");
-  const outcome = await bridge.invoke("signIn:finish", await authorizeUrl("desktop", redirectUri));
+  const outcome = await bridge.invoke(
+    "signIn:finish",
+    await authorizeUrl("desktop", redirectUri, options),
+  );
   if ("error" in outcome) return { ok: false, cancelled: outcome.error === "cancelled" };
   const result = await completeConnectCallback(outcome.code, outcome.state);
   return result.ok ? { ok: true, session: result.session } : { ok: false, cancelled: false };
@@ -348,7 +456,8 @@ export async function completeConnectCallback(
     return { ok: false };
   }
 
-  const response = await fetch(`${HUB_ORIGIN}/v1/connect/token`, {
+  const origin = typeof stored.origin === "string" ? normalizeHubOrigin(stored.origin) : HUB_ORIGIN;
+  const response = await fetch(`${origin}/v1/connect/token`, {
     method: "POST",
     credentials: "omit",
     headers: { "Content-Type": "application/json" },
@@ -363,8 +472,18 @@ export async function completeConnectCallback(
   if (!isRecord(body) || typeof body.token !== "string" || typeof body.expiresAt !== "number") {
     return { ok: false };
   }
-  const session: ConnectSession = { token: body.token, expiresAt: body.expiresAt, handle: null };
+  const account = isRecord(body.account) ? body.account : null;
+  const method = account && typeof account.provider === "string" ? account.provider : null;
+  const session: ConnectSession = {
+    token: body.token,
+    expiresAt: body.expiresAt,
+    handle: account && typeof account.handle === "string" ? account.handle : null,
+    accountId: account && typeof account.id === "string" ? account.id : null,
+    origin,
+    method,
+  };
   writeConnectSession(session);
+  if (method) writeLastAuthMethod(method);
   const returnTo =
     typeof stored.returnTo === "string" ? normalizeConnectReturnTo(stored.returnTo) : null;
   const instanceId = typeof stored.instanceId === "string" ? stored.instanceId : null;
@@ -740,6 +859,8 @@ export async function signInWithHubOAuthPopup(
   url.searchParams.set("code_challenge", codeChallenge);
   url.searchParams.set("state", state);
 
+  if (options.signal?.aborted) return { ok: false, reason: "cancelled" };
+
   const width = 480;
   const height = 640;
   const left = Math.max(0, Math.round(window.screenX + (window.outerWidth - width) / 2));
@@ -755,27 +876,7 @@ export async function signInWithHubOAuthPopup(
     { ok: true; code: string } | { ok: false; reason: "cancelled" | "failed" }
   >((resolve) => {
     let settled = false;
-    const finish = (
-      result: { ok: true; code: string } | { ok: false; reason: "cancelled" | "failed" },
-    ) => {
-      if (settled) return;
-      settled = true;
-      window.removeEventListener("message", onMessage);
-      window.clearInterval(closedPoll);
-      options.signal?.removeEventListener("abort", onAbort);
-      try {
-        if (!popup.closed) popup.close();
-      } catch {}
-      resolve(result);
-    };
-
-    const onAbort = () => finish({ ok: false, reason: "cancelled" });
-    if (options.signal?.aborted) {
-      onAbort();
-      return;
-    }
-    options.signal?.addEventListener("abort", onAbort);
-
+    let closedPoll: number | null = null;
     const onMessage = (event: MessageEvent) => {
       if (event.origin !== origin) return;
       const data: unknown = event.data;
@@ -783,25 +884,52 @@ export async function signInWithHubOAuthPopup(
       if (data.ok === true && typeof data.code === "string") {
         finish({ ok: true, code: data.code });
       } else {
-        finish({ ok: false, reason: "failed" });
+        finish({
+          ok: false,
+          reason: data.error === "cancelled" ? "cancelled" : "failed",
+        });
       }
     };
+    const onAbort = () => finish({ ok: false, reason: "cancelled" });
+    const finish = (
+      result: { ok: true; code: string } | { ok: false; reason: "cancelled" | "failed" },
+    ) => {
+      if (settled) return;
+      settled = true;
+      window.removeEventListener("message", onMessage);
+      if (closedPoll !== null) window.clearInterval(closedPoll);
+      options.signal?.removeEventListener("abort", onAbort);
+      try {
+        if (!popup.closed) popup.close();
+      } catch {}
+      resolve(result);
+    };
 
+    if (options.signal?.aborted) {
+      finish({ ok: false, reason: "cancelled" });
+      return;
+    }
+    options.signal?.addEventListener("abort", onAbort);
     window.addEventListener("message", onMessage);
-    const closedPoll = window.setInterval(() => {
+    closedPoll = window.setInterval(() => {
       if (popup.closed) finish({ ok: false, reason: "cancelled" });
     }, 400);
   });
 
   if (!outcome.ok) return outcome;
+  if (options.signal?.aborted) return { ok: false, reason: "cancelled" };
 
+  const exchangeSignal = options.signal
+    ? AbortSignal.any([options.signal, AbortSignal.timeout(15_000)])
+    : AbortSignal.timeout(15_000);
   const response = await fetch(`${origin}/v1/connect/token`, {
     method: "POST",
     credentials: "omit",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ code: outcome.code, codeVerifier, redirectUri }),
-    signal: AbortSignal.timeout(15_000),
+    signal: exchangeSignal,
   }).catch(() => null);
+  if (options.signal?.aborted) return { ok: false, reason: "cancelled" };
   const body: unknown = response?.ok ? await response.json().catch(() => null) : null;
   if (!isRecord(body) || typeof body.token !== "string" || typeof body.expiresAt !== "number") {
     return { ok: false, reason: "failed" };
@@ -992,6 +1120,7 @@ export async function fetchHubAccountProfile(
         )
         .map((entry) => ({
           id: entry.id,
+          instanceId: typeof entry.instanceId === "string" ? entry.instanceId : "",
           userName: entry.userName,
           linkedAt: entry.linkedAt,
           publicCount: entry.publicCount,
@@ -1041,6 +1170,7 @@ export async function fetchHubAccountProfile(
         hasMonthlyPlan: billing.hasMonthlyPlan === true,
         hasYearlyPlan: billing.hasYearlyPlan === true,
         portalConfigured: billing.portalConfigured === true,
+        hasCustomerPortal: billing.hasCustomerPortal === true,
         hasManagedSubscription: billing.hasManagedSubscription === true,
       },
       ownedServers,

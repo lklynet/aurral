@@ -1139,112 +1139,152 @@ function ConnectPicker({
     );
   }
 
+  const manageModal = manageOpen ? (
+    <ManageAccountModal
+      open={manageOpen}
+      session={session}
+      onClose={() => setManageOpen(false)}
+      onSignedOut={() => {
+        setManageOpen(false);
+        onSignedOut();
+      }}
+      onRequireSignIn={() => {
+        setManageOpen(false);
+        onSignedOut("Your Aurral sign-in expired. Sign in again.");
+      }}
+      onAccountChanged={() => {
+        void loadServers(false);
+      }}
+    />
+  ) : null;
+
   if (loading) {
     return (
-      <Card title="Choose a server">
-        <button type="button" className="btn btn-primary btn--full login-submit" disabled>
-          <DotLoader size="sm" label={null} />
-          Loading servers…
-        </button>
-      </Card>
+      <>
+        <Card title="Choose a server">
+          <button type="button" className="btn btn-primary btn--full login-submit" disabled>
+            <DotLoader size="sm" label={null} />
+            Loading servers…
+          </button>
+        </Card>
+        {manageModal}
+      </>
     );
   }
 
   if (loadFailed) {
     return (
-      <Card title="Couldn't load your servers">
-        <p className="login-error" role="alert">
-          Couldn&apos;t reach aurral.org. Check your connection and try again.
-        </p>
-        <div className="hosted-actions">
-          <button
-            type="button"
-            className="btn btn-primary btn--full login-submit"
-            onClick={() => void loadServers(autoConnectSingle || Boolean(reauth))}
-          >
-            Try again
-          </button>
-          <button
-            type="button"
-            className="btn btn-secondary btn--full login-submit"
-            onClick={reauth ? () => continueAfterConnecting(reauth.returnTo ?? "/") : onManualEntry}
-          >
-            {reauth ? "Back to Aurral" : "Connect a custom server"}
-          </button>
-        </div>
-        {accountBar}
-        {footer}
-      </Card>
+      <>
+        <Card title="Couldn't load your servers">
+          <p className="login-error" role="alert">
+            Couldn&apos;t reach aurral.org. Check your connection and try again.
+          </p>
+          <div className="hosted-actions">
+            <button
+              type="button"
+              className="btn btn-primary btn--full login-submit"
+              onClick={() => void loadServers(autoConnectSingle || Boolean(reauth))}
+            >
+              Try again
+            </button>
+            <button
+              type="button"
+              className="btn btn-secondary btn--full login-submit"
+              onClick={
+                reauth ? () => continueAfterConnecting(reauth.returnTo ?? "/") : onManualEntry
+              }
+            >
+              {reauth ? "Back to Aurral" : "Connect a custom server"}
+            </button>
+          </div>
+          {accountBar}
+          {footer}
+        </Card>
+        {manageModal}
+      </>
     );
   }
 
   if (reauth) {
     const matched = servers.find(matchesReauthServer) ?? null;
     return (
-      <Card title="Couldn't confirm sign-in">
-        {accountBar}
-        {error ? (
-          <p className="login-error" role="alert">
-            {error}
-          </p>
-        ) : null}
-        <div className="hosted-actions">
-          {matched ? (
+      <>
+        <Card title="Couldn't confirm sign-in">
+          {accountBar}
+          {error ? (
+            <p className="login-error" role="alert">
+              {error}
+            </p>
+          ) : null}
+          <div className="hosted-actions">
+            {matched ? (
+              <button
+                type="button"
+                className="btn btn-primary btn--full login-submit"
+                onClick={() => void openServer(matched, handle, lanByInstance[matched.instanceId])}
+              >
+                Try again
+              </button>
+            ) : null}
             <button
               type="button"
-              className="btn btn-primary btn--full login-submit"
-              onClick={() => void openServer(matched, handle, lanByInstance[matched.instanceId])}
+              className="btn btn-secondary btn--full login-submit"
+              onClick={() => continueAfterConnecting(reauth.returnTo ?? "/")}
             >
-              Try again
+              Back to Aurral
             </button>
-          ) : null}
-          <button
-            type="button"
-            className="btn btn-secondary btn--full login-submit"
-            onClick={() => continueAfterConnecting(reauth.returnTo ?? "/")}
-          >
-            Back to Aurral
-          </button>
-        </div>
-        {footer}
-      </Card>
+          </div>
+          {footer}
+        </Card>
+        {manageModal}
+      </>
     );
   }
 
   if (servers.length === 0) {
     return (
-      <Card
-        title={handle ? `No servers for @${handle}` : "No servers yet"}
-        subtitle={`Link ${handle ? `@${handle}` : "your Aurral account"} in Settings > Profile on a server with Aurral Connect. If you already did, ask the server's owner to check Aurral Connect, or enter the server's address.`}
-      >
-        {accountBar}
-        <div className="hosted-actions">
-          {onSetupLocal ? (
+      <>
+        <Card
+          title={handle ? `No servers for @${handle}` : "No servers yet"}
+          subtitle={`Link ${handle ? `@${handle}` : "your Aurral account"} in Settings > Profile on a server with Aurral Connect. If you already did, ask the server's owner to check Aurral Connect, or enter the server's address.`}
+        >
+          {accountBar}
+          <div className="hosted-actions">
+            {onSetupLocal ? (
+              <button
+                type="button"
+                className="btn btn-primary btn--full login-submit"
+                onClick={() => onSetupLocal({ ...session, handle })}
+              >
+                Set up Aurral on this computer
+              </button>
+            ) : null}
             <button
               type="button"
-              className="btn btn-primary btn--full login-submit"
-              onClick={() => onSetupLocal({ ...session, handle })}
+              className={`btn ${onSetupLocal ? "btn-secondary" : "btn-primary"} btn--full login-submit`}
+              onClick={onManualEntry}
             >
-              Set up Aurral on this computer
+              Connect a custom server
             </button>
-          ) : null}
-          <button
-            type="button"
-            className={`btn ${onSetupLocal ? "btn-secondary" : "btn-primary"} btn--full login-submit`}
-            onClick={onManualEntry}
-          >
-            Connect a custom server
-          </button>
-          <button
-            type="button"
-            className="btn btn-secondary btn--full login-submit"
-            onClick={() => void loadServers(true)}
-          >
-            Check again
-          </button>
-        </div>
-        {footer}
-      </Card>
+            <button
+              type="button"
+              className="btn btn-secondary btn--full login-submit"
+              onClick={() => void loadServers(true)}
+            >
+              Check again
+            </button>
+            <button
+              type="button"
+              className="login-local-toggle"
+              onClick={() => setManageOpen(true)}
+            >
+              Manage account
+            </button>
+          </div>
+          {footer}
+        </Card>
+        {manageModal}
+      </>
     );
   }
 
@@ -1321,24 +1361,7 @@ function ConnectPicker({
         </div>
         {footer}
       </Card>
-      {manageOpen ? (
-        <ManageAccountModal
-          open={manageOpen}
-          session={session}
-          onClose={() => setManageOpen(false)}
-          onSignedOut={() => {
-            setManageOpen(false);
-            onSignedOut();
-          }}
-          onRequireSignIn={() => {
-            setManageOpen(false);
-            onSignedOut("Your Aurral sign-in expired. Sign in again.");
-          }}
-          onAccountChanged={() => {
-            void loadServers(false);
-          }}
-        />
-      ) : null}
+      {manageModal}
     </>
   );
 }

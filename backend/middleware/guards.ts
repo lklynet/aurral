@@ -92,6 +92,8 @@ const openPaths = new Set([
   "/api/auth/hub/exchange",
   "/api/auth/hub/desktop/start",
   "/api/auth/hub/desktop/complete",
+  "/api/auth/hub/direct/start",
+  "/api/auth/hub/direct/complete",
   "/api/mcp",
 ]);
 

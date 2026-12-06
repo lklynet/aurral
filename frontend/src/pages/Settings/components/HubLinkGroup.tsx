@@ -182,29 +182,18 @@ export function HubLinkGroup() {
   const signInRequired = link.state === "linked" && link.allowSignIn && !link.canRemoveSignIn;
 
   return (
-    <SettingsGroup title="aurral.org account">
+    <SettingsGroup title="Aurral account">
       <HubLinkStartRow
         label="Not linked"
-        help="Free and optional. Lets you sign in to this server with your Aurral account, add friends, and publish playlists."
+        help="Free and optional. Separate from your local server login — lets you sign in with Aurral, add friends, and turn on Aurral Connect."
       />
       {linked ? (
         <SettingsRow
           label={`@${link.handle}`}
           help={
-            link.state === "broken" ? (
-              `${host} no longer accepts this link.`
-            ) : (
-              <>
-                Linked {shortDate(link.linkedAt)} ·{" "}
-                <button
-                  type="button"
-                  className="settings-link"
-                  onClick={() => openManageAccount({ tab: "profile", hubOrigin: link.origin })}
-                >
-                  Manage account
-                </button>
-              </>
-            )
+            link.state === "broken"
+              ? `${host} no longer accepts this link.`
+              : `Linked ${shortDate(link.linkedAt)}`
           }
           tone={link.state === "broken" ? "error" : undefined}
         >

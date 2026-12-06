@@ -922,14 +922,18 @@ test("in-app direct Aurral sign-in approves via client token and exchanges for a
   });
 
   const postJson = (path: string, body?: unknown) =>
-    api.request(path, {
-      method: "POST",
-      headers: {
-        "content-type": "application/json",
-        host: "music.local:2875",
+    app.request(
+      `/api${path}`,
+      {
+        method: "POST",
+        headers: {
+          "content-type": "application/json",
+          host: "music.local:2875",
+        },
+        body: body === undefined ? undefined : JSON.stringify(body),
       },
-      body: body === undefined ? undefined : JSON.stringify(body),
-    });
+      { incoming: { headers: {}, socket: { remoteAddress: "127.0.0.1" } } },
+    );
 
   const startedRes = await postJson("/auth/hub/direct/start");
   assert.equal(startedRes.status, 200);

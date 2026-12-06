@@ -27,6 +27,7 @@ export interface ManageAccountModalProps {
   hubOrigin?: string | null;
   initialTab?: ManageAccountTab;
   currentConnectUrl?: string | null;
+  lockedInstanceId?: string | null;
   onOpenConnectSettings?: () => void;
   onAccountChanged?: () => void;
   onSignedOut: () => void;
@@ -46,6 +47,7 @@ export function ManageAccountModal({
   hubOrigin,
   initialTab = "connect",
   currentConnectUrl = null,
+  lockedInstanceId = null,
   onOpenConnectSettings,
   onAccountChanged,
   onSignedOut,
@@ -248,7 +250,7 @@ export function ManageAccountModal({
               <div className="aurral-acct-nav__head">
                 <div className="aurral-acct-nav__title">
                   <AurralBrandMark size={18} />
-                  <span>Account</span>
+                  <span>Aurral account</span>
                 </div>
                 {handle ? <span className="aurral-acct-nav__handle">@{handle}</span> : null}
               </div>
@@ -257,7 +259,7 @@ export function ManageAccountModal({
                 {(
                   [
                     ["connect", "Aurral Connect"],
-                    ["links", "Linked accounts"],
+                    ["links", "Linked servers"],
                     ["billing", "Billing"],
                     ["profile", "Profile"],
                   ] as const
@@ -286,7 +288,7 @@ export function ManageAccountModal({
               onClick={() => void handleSignOut()}
             >
               <LogOut size={14} aria-hidden="true" />
-              <span>Sign out</span>
+              <span>Sign out of Aurral</span>
             </button>
           </aside>
 
@@ -299,7 +301,8 @@ export function ManageAccountModal({
                       Aurral Connect
                     </h2>
                     <p className="aurral-acct-pane__desc">
-                      Servers published to your account for remote listening.
+                      Servers published for away-from-home listening. Turn Connect on or off for
+                      this server in Settings &gt; Aurral Connect.
                     </p>
                   </div>
                   <div className="aurral-acct-pane__actions">
@@ -353,8 +356,24 @@ export function ManageAccountModal({
                     <div className="aurral-acct-box-list">
                       {!profile || profile.ownedServers.length === 0 ? (
                         <div className="aurral-acct-empty">
-                          No servers are using Aurral Connect yet. Turn it on in Settings &gt;
-                          Aurral Connect.
+                          <span>
+                            No servers are using Aurral Connect yet. Turn it on in Settings &gt;
+                            Aurral Connect.
+                          </span>
+                          {onOpenConnectSettings ? (
+                            <div>
+                              <button
+                                type="button"
+                                className="btn btn-secondary btn-sm"
+                                onClick={() => {
+                                  onClose();
+                                  onOpenConnectSettings();
+                                }}
+                              >
+                                Open Connect settings
+                              </button>
+                            </div>
+                          ) : null}
                         </div>
                       ) : (
                         profile.ownedServers.map((server) => {
@@ -456,11 +475,11 @@ export function ManageAccountModal({
                 <div className="aurral-acct-pane__head">
                   <div>
                     <h2 id={titleId} className="aurral-acct-pane__title">
-                      Linked accounts
+                      Linked servers
                     </h2>
                     <p className="aurral-acct-pane__desc">
-                      Local server users linked to {handle ? `@${handle}` : "this account"} for
-                      friends, playlists, and sign-in.
+                      Local server logins linked to {handle ? `@${handle}` : "this account"} for
+                      sign-in, friends, and public playlists.
                     </p>
                   </div>
                   <TooltipButton
@@ -491,6 +510,8 @@ export function ManageAccountModal({
                       profile.links.map((link) => {
                         const confirming = confirmUnlinkId === link.id;
                         const unlinking = unlinkingId === link.id;
+                        const lockedCurrent =
+                          lockedInstanceId !== null && link.instanceId === lockedInstanceId;
                         return (
                           <div key={link.id} className="aurral-acct-server-block">
                             <div className="aurral-acct-server-row">
@@ -499,12 +520,13 @@ export function ManageAccountModal({
                                 <div className="aurral-acct-server-row__meta">
                                   Linked {shortDay(link.linkedAt)} · {link.publicCount}{" "}
                                   {link.publicCount === 1 ? "public playlist" : "public playlists"}
+                                  {lockedCurrent ? " · Set a local password first" : ""}
                                 </div>
                               </div>
                               <button
                                 type="button"
                                 className="aurral-acct-btn-danger-outline"
-                                disabled={busy}
+                                disabled={busy || lockedCurrent}
                                 onClick={() => setConfirmUnlinkId(confirming ? null : link.id)}
                               >
                                 Unlink
@@ -514,8 +536,10 @@ export function ManageAccountModal({
                               <div className="aurral-acct-confirm-inline">
                                 <h4>Unlink {link.userName}?</h4>
                                 <p>
-                                  Revokes this server&apos;s access to your account and removes its
-                                  public playlists from aurral.org.
+                                  Stops Aurral sign-in, friends, and public playlists for this
+                                  server. Your local account and music library stay untouched. If
+                                  you sign in to that server with your Aurral account, set a local
+                                  password there first so you aren&apos;t locked out.
                                 </p>
                                 <div className="aurral-acct-confirm-inline__actions">
                                   <button
@@ -627,7 +651,7 @@ export function ManageAccountModal({
                       </div>
                       <div className="aurral-acct-pane__actions">
                         {profile?.billing.hasManagedSubscription &&
-                        profile.billing.portalConfigured ? (
+                        profile.billing.hasCustomerPortal ? (
                           <button
                             type="button"
                             className="btn btn-primary btn-sm"
@@ -660,7 +684,21 @@ export function ManageAccountModal({
                                 $50 / year
                               </button>
                             ) : null}
-                            {!profile?.billing.hasMonthlyPlan && !profile?.billing.hasYearlyPlan ? (
+                            {profile?.billing.hasCustomerPortal ? (
+                              <button
+                                type="button"
+                                className="btn btn-secondary btn-sm"
+                                disabled={billingBusy}
+                                onClick={() => void handleOpenPortal()}
+                              >
+                                {billingBusy ? <DotLoader size="xs" label={null} /> : null}
+                                Billing history
+                                <ExternalLink size={12} aria-hidden="true" />
+                              </button>
+                            ) : null}
+                            {!profile?.billing.hasMonthlyPlan &&
+                            !profile?.billing.hasYearlyPlan &&
+                            !profile?.billing.hasCustomerPortal ? (
                               <a
                                 href={`${origin}/account`}
                                 target="_blank"
@@ -687,7 +725,9 @@ export function ManageAccountModal({
                     <h2 id={titleId} className="aurral-acct-pane__title">
                       Profile
                     </h2>
-                    <p className="aurral-acct-pane__desc">Your aurral.org identity.</p>
+                    <p className="aurral-acct-pane__desc">
+                      Your free aurral.org identity, separate from your local server login.
+                    </p>
                   </div>
                   <TooltipButton
                     label="Close"
@@ -722,6 +762,10 @@ export function ManageAccountModal({
                       <div className="aurral-acct-info-row__v">
                         {profile?.account.signedInLabel ?? "Signed in"}
                       </div>
+                      <div className="aurral-acct-info-row__sub">
+                        Signing out here only signs out of your Aurral account in this browser —
+                        your local server session stays signed in.
+                      </div>
                     </div>
                     <button
                       type="button"
@@ -740,7 +784,8 @@ export function ManageAccountModal({
                       </div>
                       <div className="aurral-acct-info-row__sub">
                         Deletes {handle ? `@${handle}` : "your account"}, revokes all linked
-                        servers, and removes public playlists.
+                        servers, and removes public playlists. Your local servers and music library
+                        are not touched.
                       </div>
                     </div>
                     <button
@@ -757,8 +802,17 @@ export function ManageAccountModal({
                     <div className="aurral-acct-confirm-inline">
                       <h4>Delete your Aurral account?</h4>
                       <p>
-                        This cannot be undone. Type <strong>{expectedDeleteText}</strong> to
-                        confirm.
+                        This cannot be undone. If you sign in to a server with your Aurral account,
+                        set a local password there first so you aren&apos;t locked out.
+                      </p>
+                      {profile?.billing.hasManagedSubscription ? (
+                        <p>
+                          Cancel your Aurral Connect subscription in Billing first so Polar stops
+                          charging you.
+                        </p>
+                      ) : null}
+                      <p>
+                        Type <strong>{expectedDeleteText}</strong> to confirm.
                       </p>
                       <input
                         type="text"
