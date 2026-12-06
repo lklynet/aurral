@@ -150,10 +150,17 @@ const deleteAurralHistoryOlderThanStmt = db.prepare<[number]>(
 const countAurralHistoryStmt = db.prepare<[], { count: number }>(
   "SELECT COUNT(*) as count FROM aurral_history",
 );
+// An album row counts its tracks from the album grab's list, and a re-grab refreshes only the
+// grab's timestamp, so the count limit keeps a track row while the grab that lists it is stored.
 const deleteOldestAurralHistoryStmt = db.prepare<[number]>(`
   DELETE FROM aurral_history
   WHERE id IN (
     SELECT id FROM aurral_history
+    WHERE coalesce(
+      CASE WHEN kind = 'track_download' AND json_valid(metadata)
+        THEN json_extract(metadata, '$.albumGrabId') END,
+      ''
+    ) NOT IN (SELECT id FROM aurral_history WHERE kind = 'album_grab')
     ORDER BY created_at ASC
     LIMIT ?
   )
