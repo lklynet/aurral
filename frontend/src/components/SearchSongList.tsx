@@ -66,7 +66,7 @@ function songQueueTrack(song: SearchItem) {
     {
       ...track,
       id: track.id || `search:${JSON.stringify([artistName, title])}`,
-      preview_url: deezerPreviewSearchPath(artistName, title),
+      preview_url: deezerPreviewSearchPath(artistName, title, song.durationMs),
     },
     artistName,
   );
