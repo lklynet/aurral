@@ -1376,6 +1376,17 @@ const indexLibraryUpdatedAt: Migration = (db) => {
   `);
 };
 
+// Files a full rescan read again and found unchanged, so one cut short
+// resumes past them. Kept apart from library_media_files, whose writes bump
+// the Library and friend-export revisions.
+const storeLibraryScanReads: Migration = (db) =>
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS library_scan_reads (
+      media_file_id INTEGER PRIMARY KEY,
+      scan_id INTEGER NOT NULL
+    );
+  `);
+
 export const migrations: Migration[] = [
   createAurral3Schema,
   indexFinishedDownloadNames,
@@ -1434,6 +1445,7 @@ export const migrations: Migration[] = [
   dropStoredCovers,
   addJobClaimGeneration,
   indexLibraryUpdatedAt,
+  storeLibraryScanReads,
 ];
 
 export function migrate(db: Database.Database, steps: readonly Migration[] = migrations) {
