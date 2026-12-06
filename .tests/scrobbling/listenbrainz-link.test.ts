@@ -5,12 +5,13 @@ import { signedInAs, listen } from "../helpers/honoApp.ts";
 import { testUser } from "../helpers/userFixtures.ts";
 import { setupIsolatedBackend, cleanupIsolatedState } from "../helpers/backendTestHarness.ts";
 
-const [isolatedState, { userOps }, { api }, { scrobbleConnectionStore }] =
+const [isolatedState, { userOps }, { api }, { scrobbleConnectionStore }, { getListenHistory }] =
   await setupIsolatedBackend(
     "listenbrainz-link",
     () => import("../../backend/db/helpers/index.ts"),
     () => import("../../backend/routes/api.ts"),
     () => import("../../backend/services/scrobbleConnectionStore.ts"),
+    () => import("../../backend/services/listeningHistory.ts"),
   );
 
 const servers: Awaited<ReturnType<typeof listen>>[] = [];
@@ -55,6 +56,7 @@ test("a custom ListenBrainz-compatible server validates the token there and is s
   const connection = scrobbleConnectionStore.getConnection(user.id, "listenbrainz");
   assert.equal(connection?.token, "custom-token");
   assert.equal(connection?.baseUrl, url);
+  assert.equal(getListenHistory(user.id).listenbrainz, null);
 
   const statusResponse = await signedInAs(testUser(user.id))
     .route("/", api)

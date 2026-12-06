@@ -84,7 +84,7 @@ export default new Hono<AppEnv>()
           displayName: validation.user_name,
           baseUrl,
         });
-        useForHistory(c.var.user.id, "listenbrainz", connection!.displayName);
+        if (!baseUrl) useForHistory(c.var.user.id, "listenbrainz", connection!.displayName);
         return c.json({ connected: true as const, displayName: connection!.displayName }, 200);
       } catch (error) {
         const failure = asAppError(error);
