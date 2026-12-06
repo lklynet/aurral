@@ -17,6 +17,7 @@ const providersOf = (value: unknown): v.InferOutput<typeof providersSchema> =>
 type PublicConnectionStatus = {
   connected: boolean;
   displayName: string | null;
+  baseUrl: string | null;
   connectedAt: number | null;
 };
 
@@ -98,9 +99,10 @@ export const scrobbleConnectionStore = {
         ? {
             connected: true,
             displayName: connection.displayName,
+            baseUrl: connection.baseUrl,
             connectedAt: connection.connectedAt,
           }
-        : { connected: false, displayName: null, connectedAt: null };
+        : { connected: false, displayName: null, baseUrl: null, connectedAt: null };
     };
     return {
       listenbrainz: status("listenbrainz"),

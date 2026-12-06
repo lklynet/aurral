@@ -272,6 +272,52 @@ test("now playing reaches a linked scrobbler without recording a play", async (t
   );
 });
 
+test("a ListenBrainz connection with a custom server sends listens and now playing there", async (t: import("vite-plus/test").TestContext) => {
+  const originalFetch = globalThis.fetch;
+  const bodies = new Map<string, string[]>();
+  globalThis.fetch = async (url, options) => {
+    const host = new URL(String(url)).host;
+    bodies.set(host, [...(bodies.get(host) ?? []), String(options?.body)]);
+    return new Response("{}", { status: 200, headers: { "content-type": "application/json" } });
+  };
+  t.onTestFinished(() => {
+    globalThis.fetch = originalFetch;
+  });
+  const { scrobbleConnectionStore } = scrobbleStore;
+  const userId = requireFixture(
+    db.prepare<[], { id: number }>("SELECT id FROM users WHERE username = 'listener'").get(),
+  ).id;
+  scrobbleConnectionStore.saveConnection(userId, "listenbrainz", {
+    token: "listenbrainz-token",
+    baseUrl: "http://listenbrainz.local:8080",
+  });
+
+  playEvents.recordPlayEvent(userId, { trackId: "song:one", title: "One", artist: "Artist A" });
+  const job = requireFixture(
+    db
+      .prepare<[], { payload: string }>("SELECT payload FROM jobs WHERE queue = 'play-events'")
+      .get(),
+  );
+  await playEvents.deliverPlayEvent(
+    v.parse(playEvents.playEventDeliverySchema, JSON.parse(job.payload)),
+  );
+  await playEvents.sendNowPlaying(userId, {
+    trackId: "song:one",
+    title: "One",
+    artist: "Artist A",
+  });
+
+  assert.equal(bodies.has("api.listenbrainz.org"), false);
+  const listenTypes = requireFixture(bodies.get("listenbrainz.local:8080")).map(
+    (body) =>
+      v.parse(
+        v.object({ listen_type: v.string(), payload: v.array(v.looseObject({})) }),
+        JSON.parse(body),
+      ).listen_type,
+  );
+  assert.deepEqual(listenTypes, ["single", "playing_now"]);
+});
+
 test("a scrobble shows as now playing only when the app never said what is playing", async () => {
   const NOW = Date.UTC(2026, 10, 5, 12);
   vi.spyOn(Date, "now").mockReturnValue(NOW);

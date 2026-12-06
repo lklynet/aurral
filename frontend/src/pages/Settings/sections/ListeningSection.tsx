@@ -136,6 +136,9 @@ function TokenDetail({
   const connected = status?.connected === true;
   const { busy, run, disconnect } = useScrobbleActions(provider);
   const [token, setToken] = useState("");
+  const [serverUrl, setServerUrl] = useState(
+    provider === "listenbrainz" ? (status?.baseUrl ?? "") : "",
+  );
   const label = PROVIDER_LABELS[provider];
 
   const connect = async () => {
@@ -143,7 +146,11 @@ function TokenDetail({
       () =>
         provider === "koito"
           ? parseResponse(scrobblingClient.koito.link.$put({ json: { token } }))
-          : parseResponse(scrobblingClient.listenbrainz.link.$put({ json: { token } })),
+          : parseResponse(
+              scrobblingClient.listenbrainz.link.$put({
+                json: { token, url: serverUrl.trim() || undefined },
+              }),
+            ),
       `${label} connected.`,
       `Couldn't connect ${label}`,
     );
@@ -167,6 +174,22 @@ function TokenDetail({
           void connect();
         }}
       >
+        {provider === "listenbrainz" ? (
+          <SettingsRow
+            label="Server URL"
+            htmlFor="scrobble-server-url"
+            help="Leave empty for ListenBrainz.org, or enter a compatible server URL."
+          >
+            <SettingsInput
+              id="scrobble-server-url"
+              type="url"
+              autoComplete="off"
+              placeholder="https://api.listenbrainz.org"
+              value={serverUrl}
+              onChange={(event) => setServerUrl(event.target.value)}
+            />
+          </SettingsRow>
+        ) : null}
         <SettingsRow
           label={provider === "koito" ? "API key" : "User token"}
           htmlFor="scrobble-token"

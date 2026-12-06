@@ -1,6 +1,9 @@
 import { Hono } from "hono";
 import * as v from "valibot";
-import { listenbrainzValidateToken } from "../services/apiClients/index.ts";
+import {
+  listenbrainzValidateToken,
+  normalizeListenbrainzBaseUrl,
+} from "../services/apiClients/index.ts";
 import { requireAuth, requireUserAccount } from "../middleware/guards.ts";
 import { validate } from "../middleware/validate.ts";
 import type { AppEnv } from "../middleware/requestUser.ts";
@@ -25,7 +28,7 @@ const useForHistory = (userId: number, provider: ListenHistoryProvider, account:
   updateListenHistory(userId, { [provider]: account });
   requestUserDiscoveryRefresh(userId, { reason: "listening_history" });
 };
-const tokenBody = v.object({ token: v.optional(v.string()) });
+const listenbrainzBody = v.object({ url: v.optional(v.string()), token: v.optional(v.string()) });
 const koitoBody = v.object({ url: v.optional(v.string()), token: v.optional(v.string()) });
 
 export default new Hono<AppEnv>()
@@ -36,7 +39,11 @@ export default new Hono<AppEnv>()
   .get("/listenbrainz/link", requireAuth, (c) => {
     const connection = scrobbleConnectionStore.getConnection(c.var.user.id, "listenbrainz");
     return c.json(
-      { connected: Boolean(connection), displayName: connection?.displayName || null },
+      {
+        connected: Boolean(connection),
+        displayName: connection?.displayName || null,
+        baseUrl: connection?.baseUrl || null,
+      },
       200,
     );
   })
@@ -44,13 +51,20 @@ export default new Hono<AppEnv>()
     "/listenbrainz/link",
     requireAuth,
     requireUserAccount,
-    validate("json", tokenBody),
+    validate("json", listenbrainzBody),
     async (c) => {
-      const token = (c.req.valid("json").token || "").trim();
+      const body = c.req.valid("json");
+      const token = (body.token || "").trim();
       if (!token) return c.json({ error: "Token is required" }, 400);
+      const rawUrl = (body.url || "").trim();
+      const urlValidation = rawUrl ? validateExternalUrl(rawUrl) : null;
+      if (urlValidation && !urlValidation.valid) {
+        return c.json({ error: urlValidation.error }, 400);
+      }
+      const baseUrl = urlValidation?.valid ? normalizeListenbrainzBaseUrl(urlValidation.url) : null;
       let validation;
       try {
-        validation = await listenbrainzValidateToken(token);
+        validation = await listenbrainzValidateToken(token, baseUrl);
       } catch (error) {
         const failure = asAppError(error);
         logger.warn("scrobbling", "ListenBrainz token validation failed", {
@@ -68,8 +82,9 @@ export default new Hono<AppEnv>()
         const connection = scrobbleConnectionStore.saveConnection(c.var.user.id, "listenbrainz", {
           token,
           displayName: validation.user_name,
+          baseUrl,
         });
-        useForHistory(c.var.user.id, "listenbrainz", connection!.displayName);
+        if (!baseUrl) useForHistory(c.var.user.id, "listenbrainz", connection!.displayName);
         return c.json({ connected: true as const, displayName: connection!.displayName }, 200);
       } catch (error) {
         const failure = asAppError(error);
