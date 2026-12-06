@@ -291,3 +291,14 @@ test("a pause held on the romaji is a pause in the original line too", () => {
   assert.match(lrc, /<00:01\.50><00:02\.00>で/);
   assert.match(lrc, /<00:02\.40>\n\[00:01\.00\]akuma desu\n$/);
 });
+
+test("a quick tap is not a hold: the word runs on to the next mark", () => {
+  let state: SyncState = { lines: draftFromLines([{ value: "Salt air" }]), cursor: 0 };
+  state = markNext(state, 1000);
+  state = releaseMark(state, 1050);
+  state = markNext(state, 2000);
+  assert.equal(
+    buildSyncedLrc(state.lines).lrc,
+    "[00:01.00]<00:01.00>Salt <00:02.00>air<00:02.60>\n",
+  );
+});

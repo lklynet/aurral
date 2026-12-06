@@ -153,14 +153,17 @@ export function markNext(state: SyncState, ms: number): SyncState {
   );
 }
 
+// A press shorter than this is a tap: the word runs on to the next mark, with no pause.
+export const HOLD_MIN_MS = 200;
+
 // Letting go of Space: the word marked last ends at `ms`, so a pause before the next word stays
-// a pause. A release before the word started, or a second one, changes nothing.
+// a pause. A tap, a release before the word started, or a second one changes nothing.
 export function releaseMark(state: SyncState, ms: number): SyncState {
   if (state.cursor <= 0) return state;
   const position = locate(state.lines, state.cursor - 1);
   if (!position) return state;
   const word = state.lines[position.lineIndex]!.words[position.wordIndex]!;
-  if (word.start == null || word.end != null || ms <= word.start) return state;
+  if (word.start == null || word.end != null || ms - word.start < HOLD_MIN_MS) return state;
   return withLines(
     state,
     (lines) => {
