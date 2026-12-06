@@ -18,7 +18,7 @@ const songs = v.object({
 });
 
 // Plays one Library track to the end, as a Subsonic client reports it.
-async function play(user: { username: string; password: string }) {
+async function play(user: { username: string; password: string }, submission = true) {
   const [song] = v.parse(
     songs,
     await subsonic(ports, user, "search3", [
@@ -29,7 +29,7 @@ async function play(user: { username: string; password: string }) {
   assert.ok(song);
   await subsonic(ports, user, "scrobble", [
     ["id", song.id],
-    ["submission", "true"],
+    ["submission", String(submission)],
   ]);
 }
 
@@ -51,7 +51,7 @@ test("a linked listener's play reaches ListenBrainz", async () => {
   });
 });
 
-test("a linked account's play reaches a custom ListenBrainz server", async () => {
+test("a linked account's now playing reaches a custom ListenBrainz server", async () => {
   const submissions: string[] = [];
   const server = createServer((request, response) => {
     let body = "";
@@ -85,9 +85,9 @@ test("a linked account's play reaches a custom ListenBrainz server", async () =>
     );
     assert.equal(status.listenbrainz.baseUrl, baseUrl);
 
-    await play(LOGIN);
-    await until("the play to reach the custom ListenBrainz server", async () =>
-      submissions.some((body) => body.includes('"listen_type":"single"')),
+    await play(LOGIN, false);
+    await until("now playing to reach the custom ListenBrainz server", async () =>
+      submissions.some((body) => body.includes('"listen_type":"playing_now"')),
     );
   } finally {
     await new Promise<void>((resolve, reject) =>
