@@ -314,7 +314,13 @@ export const queryKeys = {
     handle,
   ],
   people: (userId: MaybeId): QueryKey => ["people", userId || null],
-  person: (userId: MaybeId, username: string): QueryKey => ["people", userId || null, username],
+  person: (userId: MaybeId, username: string, range = "30d"): QueryKey => [
+    "people",
+    userId || null,
+    username,
+    range,
+  ],
+  poolStats: (): QueryKey => ["people", "pool-stats"],
   manualMissingSearchSources: (jobId: MaybeId, mode: string, playlistId: MaybeId): QueryKey => [
     "playlists",
     "manual-search-sources",

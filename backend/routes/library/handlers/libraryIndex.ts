@@ -23,8 +23,10 @@ import {
   unstarMany,
 } from "../../../services/subsonicLibraryService.ts";
 import {
+  forgetUnfinishedFullScan,
   getLibraryScanStatus,
   getScheduledLibraryScanJobId,
+  getUnfinishedFullScan,
   scheduleLibraryItemScan,
   scheduleLibraryScan,
 } from "../../../services/libraryScanWorker.ts";
@@ -73,6 +75,7 @@ const coverQuery = v.object({ v: v.optional(v.string()), w: v.optional(v.string(
 const libraryItemId = v.pipe(v.number(), v.integer(), v.minValue(1));
 const refreshInput = v.object({
   mode: v.optional(v.picklist(["quick", "full"])),
+  fresh: v.optional(v.boolean()),
   albumId: v.optional(libraryItemId),
   artistId: v.optional(libraryItemId),
 });
@@ -208,7 +211,8 @@ export default new Hono<AppEnv>()
     return c.json({ plays }, 200);
   })
   .post("/refresh", requireAuth, validate("json", refreshInput), (c) => {
-    const { mode, albumId, artistId } = c.req.valid("json");
+    const { mode, fresh, albumId, artistId } = c.req.valid("json");
+    if (mode === "full" && fresh === true && !albumId && !artistId) forgetUnfinishedFullScan();
     const jobId = albumId
       ? scheduleLibraryItemScan({ albumId })
       : artistId
@@ -219,7 +223,14 @@ export default new Hono<AppEnv>()
   })
   .get("/refresh", requireAuth, noCache, (c) => {
     const jobId = getScheduledLibraryScanJobId();
-    return c.json({ jobId, status: jobId == null ? null : getLibraryScanStatus(jobId) }, 200);
+    return c.json(
+      {
+        jobId,
+        status: jobId == null ? null : getLibraryScanStatus(jobId),
+        unfinishedFullScan: getUnfinishedFullScan(),
+      },
+      200,
+    );
   })
   .get("/refresh/:jobId", requireAuth, noCache, (c) => {
     const status = getLibraryScanStatus(c.req.param("jobId"));

@@ -38,6 +38,7 @@ function addArtist(
   trackCount: number,
   genres: string[] = [],
   mbid: string | null = null,
+  releaseDate: string | null = null,
 ) {
   const artist = store.upsertLibraryArtist({
     identityKey: `artist:${name}`,
@@ -49,6 +50,7 @@ function addArtist(
     identityKey: `album:${name}`,
     artistId: artist.id,
     title: `${name} LP`,
+    releaseDate,
   });
   const tracks = Array.from({ length: trackCount }, (_, index) => {
     const track = store.upsertLibraryTrack({
@@ -114,9 +116,11 @@ beforeEach(() => {
 });
 
 test("listening mixes rank Library tracks by when and how often they were played", async () => {
-  const boards = addArtist("Boards", 12);
-  const caribou = addArtist("Caribou", 12);
-  const daft = addArtist("Daft", 12);
+  const boards = addArtist("Boards", 12, ["idm"]);
+  const caribou = addArtist("Caribou", 12, ["idm"]);
+  const daft = addArtist("Daft", 12, ["idm"]);
+  addArtist("Aphex", 6, ["idm"]);
+  addArtist("Autechre", 6, ["idm"]);
   boards.tracks.forEach((track, index) => {
     const id =
       index % 3 === 0
@@ -252,6 +256,7 @@ test("Daily Mixes group the most played artists by shared genre", async () => {
   }
   addDiscoveryFeedback(userId, { action: "block_artist", artistName: "Brubeck" });
   addArtist("Liked Jazz", 12, ["jazz"]);
+  addArtist("Evans", 6, ["jazz"]);
   db.prepare(
     `INSERT INTO spotify_import_artists
        (user_id, artist, plays, score, liked_tracks, followed, imported_at)
@@ -327,9 +332,9 @@ test("Daily Mixes group artists AurralBrainz or Discover find similar, weigh thi
       play(String(track.id), track.title, name, plays, 3);
     }
   }
-  addArtist("Masego", 12, ["r&b"], mbidOf("Masego"));
-  await cacheArtist("Lianne La Havas", ["Snoh Aalegra", "Masego"]);
-  await cacheArtist("SiR", ["Snoh Aalegra", "Masego"]);
+  for (const name of ["Masego", "Cleo Sol", "SAULT"]) addArtist(name, 12, ["r&b"], mbidOf(name));
+  await cacheArtist("Lianne La Havas", ["Snoh Aalegra", "Masego", "Cleo Sol", "SAULT"]);
+  await cacheArtist("SiR", ["Snoh Aalegra", "Masego", "Cleo Sol", "SAULT"]);
   for (const [name, trackCount] of [
     ["Pale Jay", 10],
     ["Gotts Street Park", 11],
@@ -345,6 +350,7 @@ test("Daily Mixes group artists AurralBrainz or Discover find similar, weigh thi
       play(String(track.id), track.title, name, 1, 3);
     }
   }
+  addArtist("Evans", 6, ["jazz"]);
   db.prepare(
     `INSERT INTO spotify_import_artists
        (user_id, artist, plays, score, liked_tracks, followed, imported_at)
@@ -361,7 +367,7 @@ test("Daily Mixes group artists AurralBrainz or Discover find similar, weigh thi
   dbOps.updateDiscoveryCache(
     {
       recommendations: [
-        ...recommended(["Damso", "Booba", "Vald", "SCH"], ["Nekfeu", "PNL", ...french.slice(0, 2)]),
+        ...recommended(["Damso", "Booba", "Vald", "SCH"], ["Nekfeu", "PNL", ...french.slice(0, 3)]),
         ...recommended(["J. Cole", "JAY-Z", "Mac Miller"], ["Kendrick", "Common", ...american]),
         ...recommended(["Drake"], ["Nekfeu", "Kendrick"]),
         ...recommended(["Pharrell"], ["Daft Punk", "Kendrick"]),
@@ -377,12 +383,15 @@ test("Daily Mixes group artists AurralBrainz or Discover find similar, weigh thi
   assert.deepEqual(
     daily.map((mix) => [mix.description, [...new Set(mix.trackIds.map(artistOf))].sort()]),
     [
-      ["Lianne La Havas and Snoh Aalegra", ["Lianne La Havas", "Masego", "Snoh Aalegra"]],
-      ["Nekfeu and PNL", ["Alpha Wann", "Josman", "Nekfeu", "PNL"]],
+      [
+        "Lianne La Havas and Snoh Aalegra",
+        ["Cleo Sol", "Lianne La Havas", "Masego", "SAULT", "Snoh Aalegra"],
+      ],
+      ["Nekfeu and PNL", ["Alpha Wann", "Josman", "Laylow", "Nekfeu", "PNL"]],
       ["Kendrick and Common", ["Common", "Kendrick", ...american].sort()],
       ["Daft Punk", ["Daft Punk", ...house].sort()],
       ["Bonobo and Ólafur Arnalds", ["Bonobo", "Ólafur Arnalds", ...downtempo].sort()],
-      ["Birdie, Coltrane, Davis and Monk", ["Birdie", "Coltrane", "Davis", "Monk"]],
+      ["Birdie, Coltrane, Davis and Monk", ["Birdie", "Coltrane", "Davis", "Evans", "Monk"]],
     ],
   );
 });
@@ -416,6 +425,119 @@ test("a Daily Mix reads every seed's similar artists and credits tracks on compi
     daily.map((mix) => [...new Set(mix.trackIds.map(artistOf))].sort()),
     [[...seeds, "Tame Impala"].sort()],
   );
+});
+
+test("curated mixes enforce artist and album caps without padding from small pools or repeating artists back-to-back", async () => {
+  const addMultiAlbumArtist = (
+    name: string,
+    albums: number,
+    tracksPerAlbum: number,
+    genres: string[],
+    mbid: string | null = null,
+    releaseDate: string | null = null,
+  ) => {
+    const artist = store.upsertLibraryArtist({
+      identityKey: `artist:${name}`,
+      mbid,
+      name,
+      metadata: genres.length ? { genres } : null,
+    });
+    const tracks = [];
+    for (let albumIndex = 0; albumIndex < albums; albumIndex += 1) {
+      const album = store.upsertLibraryAlbum({
+        identityKey: `album:${name}:${albumIndex}`,
+        artistId: artist.id,
+        title: `${name} LP ${albumIndex}`,
+        releaseDate,
+      });
+      for (let trackIndex = 0; trackIndex < tracksPerAlbum; trackIndex += 1) {
+        const track = store.upsertLibraryTrack({
+          identityKey: `track:${name}:${albumIndex}:${trackIndex}`,
+          title: `${name} ${albumIndex}-${trackIndex}`,
+          artistName: name,
+        });
+        store.linkLibraryAlbumTrack({
+          albumId: album.id,
+          trackId: track.id,
+          trackNumber: trackIndex + 1,
+        });
+        store.upsertLibraryMediaFile({
+          trackId: track.id,
+          albumId: album.id,
+          source: "aurral",
+          path: `/music/${name}/${albumIndex}-${trackIndex}.flac`,
+          format: "flac",
+        });
+        tracks.push(track);
+      }
+    }
+    return { artist, tracks };
+  };
+
+  for (const name of ["Duo A", "Duo B"]) {
+    const { tracks } = addMultiAlbumArtist(name, 4, 8, ["niche-duo"], mbidOf(name));
+    for (const track of tracks.slice(0, 6)) play(String(track.id), track.title, name, 4, 2);
+  }
+  await cacheArtist("Duo A", ["Duo B"]);
+  await cacheArtist("Duo B", ["Duo A"]);
+
+  for (const name of ["Synth 1", "Synth 2"]) {
+    const { tracks } = addMultiAlbumArtist(
+      name,
+      2,
+      6,
+      name === "Synth 1" ? ["synthwave", "metal"] : ["synthwave"],
+      null,
+      "2015-01-01",
+    );
+    for (const track of tracks.slice(0, 3)) play(String(track.id), track.title, name, 2, 2);
+  }
+  addMultiAlbumArtist("Unrelated Metal", 2, 6, ["metal"], null, "2015-01-01");
+  for (const name of ["Synth 3", "Synth 4", "Synth 5", "Synth 6", "Synth 7", "Synth 8"]) {
+    addMultiAlbumArtist(name, 2, 6, ["synthwave"], null, "2015-01-01");
+  }
+
+  const albumOf = (trackId: number) =>
+    db
+      .prepare<[number], { albumId: number }>(
+        "SELECT MIN(album_id) AS albumId FROM library_album_tracks WHERE track_id = ?",
+      )
+      .get(trackId)!.albumId;
+
+  const mixes = await getUserMixes(userId, NOW);
+  const daily = mixes.filter((mix) => mix.id.startsWith("daily-"));
+  const radios = mixes.filter((mix) => mix.id.startsWith("radio-"));
+  const decade = mixes.find((mix) => mix.id === "decade-2010");
+
+  assert.equal(
+    daily.some((mix) => mix.trackIds.some((id) => ["Duo A", "Duo B"].includes(artistOf(id)))),
+    false,
+  );
+  assert.equal(
+    radios.some((mix) => ["Duo A Radio", "Duo B Radio"].includes(mix.name)),
+    false,
+  );
+  assert.equal(daily.length, 1);
+  assert.equal(
+    daily[0]!.trackIds.some((id) => artistOf(id) === "Unrelated Metal"),
+    false,
+  );
+  assert.ok(decade);
+
+  for (const mix of [...daily, ...radios, decade]) {
+    const artists = mix.trackIds.map(artistOf);
+    const byArtist = new Map<string, number>();
+    const byAlbum = new Map<number, number>();
+    for (const [index, id] of mix.trackIds.entries()) {
+      const artist = artists[index]!;
+      byArtist.set(artist, (byArtist.get(artist) ?? 0) + 1);
+      const album = albumOf(id);
+      byAlbum.set(album, (byAlbum.get(album) ?? 0) + 1);
+      if (index > 0) assert.notEqual(artist, artists[index - 1], `${mix.name} repeated ${artist}`);
+    }
+    assert.ok(Math.max(...byArtist.values()) <= 3, `${mix.name} exceeded artist cap`);
+    assert.ok(Math.max(...byAlbum.values()) <= 2, `${mix.name} exceeded album cap`);
+  }
 });
 
 test("Blends mix two people's plays with their 3 closest listeners until either turns it off", async () => {
