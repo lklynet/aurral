@@ -4670,8 +4670,8 @@ test("a targeted local rescan refreshes a named file even when its size and time
     const indexed = getLibrarySnapshot().files.find((file) => file.path === first);
     await utimes(
       first,
-      requireValue(indexed)!.mtime_ms! / 1000,
-      requireValue(indexed)!.mtime_ms! / 1000,
+      requireValue(indexed).mtime_ms! / 1000,
+      requireValue(indexed).mtime_ms! / 1000,
     );
     db.prepare("UPDATE library_media_files SET mtime_ms = ? WHERE source = ? AND path = ?").run(
       (await stat(first)).mtimeMs,
@@ -4687,7 +4687,7 @@ test("a targeted local rescan refreshes a named file even when its size and time
 
     assert.deepEqual(metadataReads, [first]);
     assert.equal(
-      requireValue(getLibrarySnapshot())!.tracks.find(
+      requireValue(getLibrarySnapshot()).tracks.find(
         (track) => track.id === requireValue(indexed).track_id,
       )!.title,
       "Updated Step",

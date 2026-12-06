@@ -119,7 +119,7 @@ function useSharedVolume() {
 
   useEffect(() => {
     const handleVolumeChange = (event: Event) => {
-      if (event.type === "storage" && !SHARED_AUDIO_KEYS.includes((event as StorageEvent).key)) {
+      if (event instanceof StorageEvent && !SHARED_AUDIO_KEYS.includes(event.key)) {
         return;
       }
       const next = readStoredAudio();
@@ -1270,10 +1270,17 @@ export function AudioQueueProvider({ children }: { children: ReactNode }) {
       else if (command === "next") playNext();
       else playPrevious();
     });
-    for (const [action, handler] of Object.entries(handlers) as [
-      MediaSessionAction,
-      MediaSessionActionHandler,
-    ][]) {
+    const actionEntries: readonly [MediaSessionAction, MediaSessionActionHandler][] = [
+      ["play", handlers.play],
+      ["pause", handlers.pause],
+      ["previoustrack", handlers.previoustrack],
+      ["nexttrack", handlers.nexttrack],
+      ["seekto", handlers.seekto],
+      ["seekforward", handlers.seekforward],
+      ["seekbackward", handlers.seekbackward],
+      ["stop", handlers.stop],
+    ];
+    for (const [action, handler] of actionEntries) {
       try {
         mediaSession?.setActionHandler(action, handler);
       } catch {}
@@ -1281,7 +1288,7 @@ export function AudioQueueProvider({ children }: { children: ReactNode }) {
     return () => {
       window.removeEventListener("keydown", handleMediaKey);
       stopTrayCommands?.();
-      for (const action of Object.keys(handlers) as MediaSessionAction[]) {
+      for (const [action] of actionEntries) {
         try {
           mediaSession?.setActionHandler(action, null);
         } catch {}

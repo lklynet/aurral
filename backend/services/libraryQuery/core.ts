@@ -376,6 +376,29 @@ export interface LibraryAlbumTrackArtist {
 
 export type LibraryGenre = ReturnType<typeof computeLibraryGenreStats>[number];
 
+function parseTrackArtistMbids(json: string | null, fallbackMbid: string | null) {
+  let trackArtistMbids: string[] | undefined;
+  if (json) {
+    try {
+      const parsed: unknown = JSON.parse(json);
+      if (Array.isArray(parsed)) {
+        trackArtistMbids = parsed.filter((entry): entry is string => typeof entry === "string");
+      }
+    } catch {}
+  }
+  if (!trackArtistMbids?.length && fallbackMbid) {
+    trackArtistMbids = [fallbackMbid];
+  }
+  return trackArtistMbids;
+}
+
+function addFriendLibraryId(target: { friendLibraryIds?: string[] }, friendLibraryId: string) {
+  target.friendLibraryIds ??= [];
+  if (!target.friendLibraryIds.includes(friendLibraryId)) {
+    target.friendLibraryIds.push(friendLibraryId);
+  }
+}
+
 export function buildLibraryFromRows(rows: Iterable<LibraryCanonicalRow>) {
   const artistManagement = getManagementMap("artist");
   const albumManagement = getManagementMap("album");
@@ -425,18 +448,10 @@ export function buildLibraryFromRows(rows: Iterable<LibraryCanonicalRow>) {
     let track = tracks.get(row.track_id);
     if (!track) {
       const trackMetadata = readLibraryMetadata(row.track_metadata_json);
-      let trackArtistMbids: string[] | undefined;
-      if (row.track_artist_mbids_json) {
-        try {
-          const parsed: unknown = JSON.parse(row.track_artist_mbids_json);
-          if (Array.isArray(parsed)) {
-            trackArtistMbids = parsed.filter((entry): entry is string => typeof entry === "string");
-          }
-        } catch {}
-      }
-      if (!trackArtistMbids?.length && row.track_artist_mbid) {
-        trackArtistMbids = [row.track_artist_mbid];
-      }
+      const trackArtistMbids = parseTrackArtistMbids(
+        row.track_artist_mbids_json,
+        row.track_artist_mbid,
+      );
       track = {
         id: row.track_id,
         identityKey: row.track_identity_key,
@@ -504,18 +519,9 @@ export function buildLibraryFromRows(rows: Iterable<LibraryCanonicalRow>) {
         track.available = true;
         if (row.media_release_tagged) album.releaseTagged = true;
         if (row.media_friend_library_id) {
-          if (!artist.friendLibraryIds) artist.friendLibraryIds = [];
-          if (!artist.friendLibraryIds.includes(row.media_friend_library_id)) {
-            artist.friendLibraryIds.push(row.media_friend_library_id);
-          }
-          if (!album.friendLibraryIds) album.friendLibraryIds = [];
-          if (!album.friendLibraryIds.includes(row.media_friend_library_id)) {
-            album.friendLibraryIds.push(row.media_friend_library_id);
-          }
-          if (!track.friendLibraryIds) track.friendLibraryIds = [];
-          if (!track.friendLibraryIds.includes(row.media_friend_library_id)) {
-            track.friendLibraryIds.push(row.media_friend_library_id);
-          }
+          addFriendLibraryId(artist, row.media_friend_library_id);
+          addFriendLibraryId(album, row.media_friend_library_id);
+          addFriendLibraryId(track, row.media_friend_library_id);
         }
       }
     }

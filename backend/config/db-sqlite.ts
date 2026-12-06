@@ -47,7 +47,15 @@ db.pragma("temp_store = FILE");
 // Worker processes share this file. A deferred transaction that reads before it writes
 // fails with SQLITE_BUSY without waiting when another process writes first.
 const createTransaction = db.transaction.bind(db);
-db.transaction = ((fn) => createTransaction(fn).immediate) as typeof db.transaction;
+db.transaction = (fn) => {
+  const tx = createTransaction(fn);
+  return Object.assign((...args: Parameters<typeof tx.immediate>) => tx.immediate(...args), {
+    default: tx.immediate,
+    deferred: tx.deferred,
+    immediate: tx.immediate,
+    exclusive: tx.exclusive,
+  });
+};
 
 function prepareDatabase() {
   const missingSteps = missingUpgradeSteps(db);

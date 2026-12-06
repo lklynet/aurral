@@ -404,12 +404,12 @@ export function groupSoulseekSearchResults<Item extends SoulseekListing>(
   }
   const grouped: Array<SoulseekFolder<Item> & { audioFiles: Item[] }> = [];
   for (const group of groups.values()) {
-    group.audioFiles = group.files.filter(
+    const audioFiles = group.files.filter(
       (item) =>
         !isLockedSearchResult(item) && (isAudioFile ? isAudioFile(String(item?.file || "")) : true),
     );
-    if (group.audioFiles.length === 0) continue;
-    grouped.push(group as SoulseekFolder<Item> & { audioFiles: Item[] });
+    if (audioFiles.length === 0) continue;
+    grouped.push({ ...group, audioFiles });
   }
   return grouped;
 }

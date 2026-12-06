@@ -1,6 +1,5 @@
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { Readable } from "node:stream";
-import type { ReadableStream as NodeReadableStream } from "node:stream/web";
 import { pipeline } from "node:stream/promises";
 import * as v from "valibot";
 import { db } from "../../config/db-sqlite.ts";
@@ -336,7 +335,7 @@ export async function streamLibraryAudioPath(
       return true;
     }
 
-    const body = Readable.fromWeb(upstream.body as NodeReadableStream<Uint8Array>);
+    const body = Readable.from(upstream.body);
     await pipeline(body, res).catch((error: unknown) => {
       if (!controller.signal.aborted && !res.destroyed) {
         logger.info("friends", "Friend audio stream stopped early", {

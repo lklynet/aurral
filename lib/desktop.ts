@@ -33,9 +33,13 @@ export type DesktopSettings = {
 };
 
 export type UpdateState =
-  | { status: "off" | "idle" | "checking" | "current" }
+  | { status: "off" }
+  | { status: "idle" }
+  | { status: "checking" }
+  | { status: "current" }
   | { status: "failed"; version: string | null }
-  | { status: "available" | "ready"; version: string }
+  | { status: "available"; version: string }
+  | { status: "ready"; version: string }
   | { status: "downloading"; version: string; percent: number };
 
 export const DESKTOP_RELEASES = "https://github.com/lklynet/aurral/releases";

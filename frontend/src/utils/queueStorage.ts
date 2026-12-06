@@ -1,5 +1,10 @@
 import { apiPathOf } from "./api/core.ts";
-import type { QueueAction, QueueSource, RepeatMode } from "./audioQueue.ts";
+import {
+  normalizeQueueTrack,
+  type QueueAction,
+  type QueueSource,
+  type RepeatMode,
+} from "./audioQueue.ts";
 import { isRecord } from "../../../lib/isRecord.ts";
 import { unknownList } from "../../../lib/unknownList.ts";
 import { serverScoped } from "./server.ts";
@@ -61,17 +66,55 @@ function storedTrack(track: QueueTrack) {
   return authFields.length > 0 ? { ...rest, authFields } : rest;
 }
 
-function restoredTrack(track: Record<string, unknown>, token: string | null | undefined) {
+const stringOrNull = (value: unknown) => (typeof value === "string" ? value : null);
+const idOrNull = (value: unknown) =>
+  typeof value === "string" || typeof value === "number" ? value : null;
+
+function restoredTrack(
+  track: Record<string, unknown> & { src: string },
+  token: string | null | undefined,
+): RestoreQueueAction["queue"][number] {
   const { authFields, ...rest } = track;
-  if (typeof rest.src === "string") {
-    rest.src = rest.src.replace("/library/canonical-stream/", "/library/stream/");
-  }
+  rest.src = track.src.replace("/library/canonical-stream/", "/library/stream/");
   for (const key of unknownList(authFields)) {
     if (typeof key !== "string") continue;
     const value = rest[key];
     if (typeof value === "string") rest[key] = withToken(value, token);
   }
-  return rest;
+  const normalized = normalizeQueueTrack({
+    id: idOrNull(rest.id),
+    trackId: idOrNull(rest.trackId),
+    mbid: stringOrNull(rest.mbid),
+    title: stringOrNull(rest.title),
+    trackName: stringOrNull(rest.trackName),
+    name: stringOrNull(rest.name),
+    artist: stringOrNull(rest.artist),
+    artistName: stringOrNull(rest.artistName),
+    artistId: idOrNull(rest.artistId),
+    artistMbid: idOrNull(rest.artistMbid),
+    album: stringOrNull(rest.album),
+    albumName: stringOrNull(rest.albumName),
+    albumId: idOrNull(rest.albumId),
+    albumMbid: idOrNull(rest.albumMbid),
+    releaseGroupMbid: stringOrNull(rest.releaseGroupMbid),
+    artwork: stringOrNull(rest.artwork),
+    artworkUrl: stringOrNull(rest.artworkUrl),
+    artworkSource: stringOrNull(rest.artworkSource),
+    coverUrl: stringOrNull(rest.coverUrl),
+    customArtworkUrl: stringOrNull(rest.customArtworkUrl),
+    src: stringOrNull(rest.src),
+    streamFormat: stringOrNull(rest.streamFormat),
+    finalPath: stringOrNull(rest.finalPath),
+    durationMs: typeof rest.durationMs === "number" ? rest.durationMs : null,
+    recordHistory: rest.recordHistory === true,
+    isPreview: rest.isPreview === true,
+    trackMbid: stringOrNull(rest.trackMbid),
+    libraryTrackId: idOrNull(rest.libraryTrackId),
+    libraryAlbumId: idOrNull(rest.libraryAlbumId),
+    libraryArtistId: idOrNull(rest.libraryArtistId),
+    favoriteId: stringOrNull(rest.favoriteId),
+  });
+  return { ...rest, ...normalized };
 }
 
 const positionOrZero = (position: number) =>
@@ -182,7 +225,7 @@ export function parseStoredQueue(
   )
     return null;
   return {
-    queue: tracks.map((track) => restoredTrack(track, token)) as RestoreQueueAction["queue"],
+    queue: tracks.map((track) => restoredTrack(track, token)),
     playbackOrder,
     currentIndex,
     isShuffleEnabled: stored.isShuffleEnabled === true,

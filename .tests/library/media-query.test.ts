@@ -1128,9 +1128,7 @@ test("library responses do not expose filesystem paths", () => {
     artists: [
       {
         ...readArtist({
-          metadata: { path: "/music/private", tags: { genre: "rock" } } as NonNullable<
-            Parameters<typeof readArtist>[0]
-          >["metadata"],
+          metadata: { path: "/music/private", tags: { genre: "rock" } },
         }),
         managed: false,
         monitorMode: null,
@@ -1140,9 +1138,7 @@ test("library responses do not expose filesystem paths", () => {
     ],
     albums: [
       readAlbum({
-        metadata: { rootFolderPath: "/music/private" } as NonNullable<
-          Parameters<typeof readAlbum>[0]
-        >["metadata"],
+        metadata: { rootFolderPath: "/music/private" },
       }),
     ],
     tracks: [

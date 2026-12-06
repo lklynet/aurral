@@ -751,11 +751,10 @@ export function getLibraryTrackOwnershipBatch(
       const trackName = String(row.track_title || "").trim();
       for (const credit of [row.track_artist_name, row.artist_name]) {
         const artistName = String(credit || "").trim();
-        if (artistName && trackName) {
-          const nameKey = `${artistName.toLowerCase()}\u0000${trackName.toLowerCase()}`;
-          ownedNames.add(nameKey);
-          if (!trackMbid) ownedUntaggedNames.add(nameKey);
-        }
+        if (!artistName || !trackName) continue;
+        const nameKey = `${artistName.toLowerCase()}\u0000${trackName.toLowerCase()}`;
+        ownedNames.add(nameKey);
+        if (!trackMbid) ownedUntaggedNames.add(nameKey);
       }
     }
   }

@@ -193,6 +193,7 @@ class WebSocketService extends EventEmitter {
         case "ping":
           this.send(client, { type: "pong", timestamp: Date.now() });
           break;
+        case undefined:
         default:
           logger.warn("system", "Unknown WebSocket message type", { messageType: message.type });
       }

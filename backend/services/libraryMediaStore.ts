@@ -53,11 +53,20 @@ const stringify = (value: unknown) => dbHelpers.stringifyJSON(value) || null;
 
 const normalizeText = (value: unknown) => String(value || "").trim();
 
-const LETTER_SPELLINGS = { æ: "ae", œ: "oe", ß: "ss", ø: "o", đ: "d", ð: "d", ł: "l", þ: "th" };
+const LETTER_SPELLINGS: Record<string, string> = {
+  æ: "ae",
+  œ: "oe",
+  ß: "ss",
+  ø: "o",
+  đ: "d",
+  ð: "d",
+  ł: "l",
+  þ: "th",
+};
 const spellLetters = (value: unknown) =>
   normalizeText(value)
     .toLowerCase()
-    .replace(/[æœßøđðłþ]/g, (letter) => LETTER_SPELLINGS[letter as keyof typeof LETTER_SPELLINGS]);
+    .replace(/[æœßøđðłþ]/g, (letter) => LETTER_SPELLINGS[letter] ?? letter);
 
 const hasNonLatinLetters = (value: unknown) =>
   /(?![a-z0-9])[\p{L}\p{N}]/u.test(
@@ -2759,15 +2768,20 @@ const legacyAlbumKeyBuilders = ({
   album_title: string;
   album_artist: string | null;
   artist_mbid: string | null;
-}) =>
-  [
-    albumArtist &&
-      ((part: KeyPart) =>
-        joinFallbackKey(part, ["album", joinFallbackKey(part, ["artist", albumArtist]), title])),
-    artistMbid &&
-      ((part: KeyPart) =>
-        joinFallbackKey(part, ["album", buildIdentityKey("mbid", artistMbid), title])),
-  ].filter(Boolean) as KeyBuilder[];
+}): KeyBuilder[] => {
+  const builders: KeyBuilder[] = [];
+  if (albumArtist) {
+    builders.push((part) =>
+      joinFallbackKey(part, ["album", joinFallbackKey(part, ["artist", albumArtist]), title]),
+    );
+  }
+  if (artistMbid) {
+    builders.push((part) =>
+      joinFallbackKey(part, ["album", buildIdentityKey("mbid", artistMbid), title]),
+    );
+  }
+  return builders;
+};
 
 const keyedByForeignIds = (table: string, prefixes: string[]) =>
   db
@@ -3005,7 +3019,9 @@ export function splitLegacyKeyedLibraryRows(moves: LegacyKeyedMove[]) {
     const read = db.prepare<[number], LibraryRowByTable[T]>(`SELECT * FROM ${table} WHERE id = ?`);
     return {
       row: read.get(fromId),
-      targets: [...toIds].map((id) => read.get(id)).filter(Boolean) as LibraryRowByTable[T][],
+      targets: [...toIds]
+        .map((id) => read.get(id))
+        .filter((target): target is LibraryRowByTable[T] => target !== undefined),
     };
   };
   const removed: { track: number[]; album: number[]; artist: number[] } = {

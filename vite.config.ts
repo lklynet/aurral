@@ -38,6 +38,15 @@ export default defineConfig({
       ],
       "typescript/no-floating-promises": "error",
       "typescript/no-explicit-any": "error",
+      "typescript/switch-exhaustiveness-check": "error",
+      "typescript/no-unnecessary-type-assertion": "error",
+      "typescript/no-unsafe-type-assertion": "error",
+      "typescript/no-redundant-type-constituents": "error",
+      "typescript/no-duplicate-type-constituents": "error",
+      "typescript/prefer-reduce-type-parameter": "error",
+      "max-depth": ["error", 4],
+      "no-else-return": "error",
+      complexity: ["off", { max: 12 }],
       "aurral/no-empty-conditional-spread": "error",
       "aurral/no-chained-type-assertion": "error",
       "typescript/ban-ts-comment": [
@@ -144,7 +153,10 @@ export default defineConfig({
       },
       {
         files: [".tests/**"],
-        rules: { "aurral/no-chained-type-assertion": "off" },
+        rules: {
+          "aurral/no-chained-type-assertion": "off",
+          "typescript/no-unsafe-type-assertion": "off",
+        },
       },
       {
         files: [

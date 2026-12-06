@@ -88,8 +88,9 @@ type ActivityStatusInput = {
 export function getActivityStatus(
   request: ActivityStatusInput | null | undefined,
 ): ActivityStatus | null {
-  const label = request?.statusLabel ?? "";
-  switch (request?.status) {
+  if (!request?.status) return null;
+  const label = request.statusLabel ?? "";
+  switch (request.status) {
     case "blocked":
       return "review";
     case "pending":

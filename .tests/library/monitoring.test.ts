@@ -697,7 +697,7 @@ test("an album override survives artist monitoring changes and unmonitoring keep
           .prepare<
             unknown[],
             { metadata_json: import("../../backend/db/rows.ts").LibraryAlbumsRow["metadata_json"] }
-          >("SELECT metadata_json FROM library_albums WHERE id = ?")!
+          >("SELECT metadata_json FROM library_albums WHERE id = ?")
           .get(album.id)!.metadata_json,
       ),
     ).monitored,

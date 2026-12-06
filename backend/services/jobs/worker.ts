@@ -1,6 +1,10 @@
 import * as v from "valibot";
 import { asAppError } from "../../../lib/errors.ts";
-import { getDatabaseDataVersion, loadDownloadFolderPath } from "../../config/db-sqlite.ts";
+import {
+  getDatabaseDataVersion,
+  isDatabaseBusy,
+  loadDownloadFolderPath,
+} from "../../config/db-sqlite.ts";
 import { logger, withLogContext } from "../logger.ts";
 import { onQueueWake, ownsQueueHere, type ClaimedJob, type Queue } from "./queue.ts";
 
@@ -238,7 +242,7 @@ export function createJobWorker<Payload extends object>(
           // A long write elsewhere (a Library scan) can hold the database past the busy timeout.
           // Skip this beat instead of letting the timer throw and take the whole worker down;
           // the lease outlasts several beats, and a lease that does run out is reported as "lost".
-          if (String((error as { code?: unknown })?.code ?? "").startsWith("SQLITE_BUSY")) return;
+          if (isDatabaseBusy(error)) return;
           throw error;
         }
         if (state === "lost") controller.abort(jobInterruption("Background job claim lost"));

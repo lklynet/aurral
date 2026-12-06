@@ -99,7 +99,7 @@ const toBridgeSeed = (bridge: DiscoveryRecommendation) => {
   );
   return {
     mbid: bridge.id || bridge.mbid || null,
-    artistName: bridge.name!,
+    artistName: bridge.name,
     source: isChartPick(bridge) ? STARTER_SEED_SOURCE : "similar",
     profileBucket: "two_hop_bridge",
     weight,

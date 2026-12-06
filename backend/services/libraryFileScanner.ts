@@ -374,12 +374,9 @@ async function* walkAudioFileWaves(
     for (const { dir, entries } of dirEntries) {
       const subdirs: string[] = [];
       for (const entry of entries) {
-        if (entry.isDirectory()) {
-          if (isLibraryScanExcludedDirectory(entry.name)) continue;
+        if (entry.isDirectory() && !isLibraryScanExcludedDirectory(entry.name)) {
           subdirs.push(path.join(dir, entry.name));
-          continue;
-        }
-        if (entry.isFile() && AUDIO_EXTENSIONS.has(path.extname(entry.name).toLowerCase())) {
+        } else if (entry.isFile() && AUDIO_EXTENSIONS.has(path.extname(entry.name).toLowerCase())) {
           waveFiles.push(path.join(dir, entry.name));
         }
       }
@@ -495,8 +492,8 @@ async function resolveChangedFiles(
       if (isLibraryScanExcludedDirectory(relativeParts.at(-1))) continue;
       reconcilePaths.add(changedPath);
       try {
-        for await (const wave of walkAudioFileWaves(changedPath, isExcluded)) {
-          for (const filePath of wave) filePaths.add(filePath);
+        for (const filePath of await collectAudioFiles(changedPath, isExcluded)) {
+          filePaths.add(filePath);
         }
       } catch (error) {
         const stillExists =

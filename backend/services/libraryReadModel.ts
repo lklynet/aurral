@@ -126,7 +126,7 @@ const buildAlbum = (
   const artist = artistsById.get(album.artistId);
   const albumTracks = album.trackIds
     .map((trackId) => tracksById.get(trackId))
-    .filter(Boolean) as LibraryTrackRecord[];
+    .filter((track): track is LibraryTrackRecord => Boolean(track));
   const sizeOnDisk = albumTracks.reduce((total, track) => {
     const file = selectCanonicalFile(track.files, album.id, album.managed);
     return total + (file?.available && file.source !== "friend" ? Number(file.size || 0) : 0);
@@ -221,11 +221,10 @@ export function buildLibraryReadModel(library: LibraryReadInput) {
     buildArtist(artist, albumsByArtistId, management.artist),
   );
   const readTracks = readAlbums.flatMap((album) =>
-    (
-      album.trackIds
-        .map((trackId) => tracksById.get(trackId))
-        .filter(Boolean) as LibraryTrackRecord[]
-    ).map((track) => buildTrack(track, album)),
+    album.trackIds
+      .map((trackId) => tracksById.get(trackId))
+      .filter((track): track is LibraryTrackRecord => Boolean(track))
+      .map((track) => buildTrack(track, album)),
   );
   return { artists: readArtists, albums: readAlbums, tracks: readTracks };
 }

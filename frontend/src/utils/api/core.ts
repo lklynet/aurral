@@ -209,69 +209,75 @@ export interface CoverCacheValue {
   coverUrl?: unknown;
 }
 
-export const coverResponseCache = new Map<string, { value: CoverCacheValue; expiresAt: number }>();
-export const coverInflightRequests = new Map<string, Promise<unknown>>();
 const MAX_COVER_CACHE_SIZE = 1000;
 const COVER_CACHE_TTL_MS = 30 * 60 * 1000;
 const EMPTY_COVER_CACHE_TTL_MS = 60 * 1000;
-export const setCoverCacheEntry = (key: string, value: CoverCacheValue) => {
-  if (!key) return;
-  const images = Array.isArray(value?.images) ? value.images : [];
-  const hasArtwork =
-    images.length > 0 || Boolean(value?.image || value?.imageUrl || value?.coverUrl);
-  const ttlMs = hasArtwork ? COVER_CACHE_TTL_MS : EMPTY_COVER_CACHE_TTL_MS;
-  if (coverResponseCache.has(key)) coverResponseCache.delete(key);
-  coverResponseCache.set(key, { value, expiresAt: Date.now() + ttlMs });
-  if (coverResponseCache.size > MAX_COVER_CACHE_SIZE) {
-    const oldestKey = coverResponseCache.keys().next().value;
-    if (oldestKey !== undefined) coverResponseCache.delete(oldestKey);
-  }
-};
 
-export const getCoverCacheEntry = <T extends CoverCacheValue>(key: string): T | null => {
-  const entry = coverResponseCache.get(key);
-  if (!entry) return null;
-  if (Date.now() >= Number(entry.expiresAt || 0)) {
-    coverResponseCache.delete(key);
-    return null;
-  }
-  return entry.value as T;
-};
+export function createCoverCache<T extends CoverCacheValue>() {
+  const entries = new Map<string, { value: T; expiresAt: number }>();
+  const inflight = new Map<string, Promise<T>>();
 
-export const fetchInflightOnce = async <T>(
-  store: Map<string, Promise<unknown>>,
-  key: string,
-  requestFactory: () => Promise<T>,
-): Promise<T> => {
-  if (store.has(key)) return store.get(key) as Promise<T>;
-  const request = requestFactory().finally(() => store.delete(key));
-  store.set(key, request);
-  return request;
-};
+  const get = (key: string): T | null => {
+    const entry = entries.get(key);
+    if (!entry) return null;
+    if (Date.now() >= entry.expiresAt) {
+      entries.delete(key);
+      return null;
+    }
+    return entry.value;
+  };
 
-export const fetchCoverWithMemo = async <T extends CoverCacheValue>(
-  key: string,
-  requestFactory: () => Promise<T>,
-  { bypassCache = false }: { bypassCache?: boolean } = {},
-): Promise<T> => {
-  const refreshKey = `${key}:refresh`;
-  if (!bypassCache) {
-    const refresh = coverInflightRequests.get(refreshKey);
-    if (refresh) return refresh as Promise<T>;
-    const cached = getCoverCacheEntry<T>(key);
-    if (cached) return cached;
-  } else {
-    const normal = coverInflightRequests.get(key);
-    if (normal) await normal.catch(() => undefined);
-  }
+  const set = (key: string, value: T) => {
+    if (!key) return;
+    const images = Array.isArray(value.images) ? value.images : [];
+    const hasArtwork =
+      images.length > 0 || Boolean(value.image || value.imageUrl || value.coverUrl);
+    const ttlMs = hasArtwork ? COVER_CACHE_TTL_MS : EMPTY_COVER_CACHE_TTL_MS;
+    if (entries.has(key)) entries.delete(key);
+    entries.set(key, { value, expiresAt: Date.now() + ttlMs });
+    if (entries.size > MAX_COVER_CACHE_SIZE) {
+      const oldestKey = entries.keys().next().value;
+      if (oldestKey !== undefined) entries.delete(oldestKey);
+    }
+  };
 
-  return fetchInflightOnce(coverInflightRequests, bypassCache ? refreshKey : key, () =>
-    requestFactory().then((response) => {
-      setCoverCacheEntry(key, response);
-      return response;
-    }),
-  );
-};
+  const fetch = async (
+    key: string,
+    requestFactory: () => Promise<T>,
+    {
+      bypassCache = false,
+      shouldCache = () => true,
+    }: { bypassCache?: boolean; shouldCache?: (value: T) => boolean } = {},
+  ): Promise<T> => {
+    const refreshKey = `${key}:refresh`;
+    if (!bypassCache) {
+      const refresh = inflight.get(refreshKey);
+      if (refresh) return refresh;
+      const cached = get(key);
+      if (cached) return cached;
+    } else {
+      const normal = inflight.get(key);
+      if (normal) await normal.catch(() => undefined);
+    }
+
+    const inflightKey = bypassCache ? refreshKey : key;
+    const existing = inflight.get(inflightKey);
+    if (existing) return existing;
+
+    const request = requestFactory()
+      .then((response) => {
+        if (shouldCache(response)) set(key, response);
+        return response;
+      })
+      .finally(() => {
+        inflight.delete(inflightKey);
+      });
+    inflight.set(inflightKey, request);
+    return request;
+  };
+
+  return { get, set, fetch };
+}
 
 const getApiBaseUrl = () => import.meta.env.VITE_API_URL || getDefaultApiBaseUrl();
 

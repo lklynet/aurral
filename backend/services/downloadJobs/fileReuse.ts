@@ -168,13 +168,12 @@ function isTrackFileBaseName(
   discNumber: number | null,
 ) {
   if (baseName === title) return true;
-  const position =
-    baseName.endsWith(` - ${title}`) &&
-    /^(?:(\d+)-)?(\d{2,3}) - $/.exec(baseName.slice(0, -title.length));
+  if (!baseName.endsWith(` - ${title}`)) return false;
+  const position = /^(?:(\d+)-)?(\d{2,3}) - $/.exec(baseName.slice(0, -title.length));
+  if (!position) return false;
   return (
-    Boolean(position) &&
-    (!trackNumber || Number((position as RegExpExecArray)[2]) === trackNumber) &&
-    Number((position as RegExpExecArray)[1] || 1) === (discNumber || 1)
+    (!trackNumber || Number(position[2]) === trackNumber) &&
+    Number(position[1] || 1) === (discNumber || 1)
   );
 }
 
@@ -363,44 +362,43 @@ async function findLocalExistingSource(
         const canonicalMatch =
           baseName === expectedFileBaseName ||
           (expectedAtFilePosition !== null && baseName === expectedAtFilePosition);
-        if ((canonicalMatch || legacyMatch) && VALID_AUDIO_EXTENSIONS.has(ext)) {
-          const filePath = path.join(destinationDir, file);
-          const resolvedFilePath = path.resolve(filePath);
-          if (!isPathInsideRoot(resolvedFilePath, root)) continue;
-          const stat = await fs.stat(resolvedFilePath);
-          if (!stat.isFile() || stat.size === 0) continue;
-          const bareBaseName = baseName.replace(/^(?:\d+-)?\d{2,3} - /, "");
-          const titleAmbiguous =
-            (canonicalMatch && !legacyMatch) ||
-            couldHaveBeenTruncated(bareBaseName, MAX_SANITIZED_PART_BYTES) ||
-            couldHaveBeenTruncated(`${baseName}${ext}`, MAX_TRACK_FILENAME_BYTES);
-          const artistAmbiguous =
-            artistTruncated ||
-            couldHaveBeenTruncated(
-              path.basename(path.dirname(destinationDir)),
-              MAX_SANITIZED_PART_BYTES,
-            );
-          const albumAmbiguous =
-            albumTruncated ||
-            couldHaveBeenTruncated(path.basename(destinationDir), MAX_SANITIZED_PART_BYTES);
-          if (
-            (titleAmbiguous || artistAmbiguous || albumAmbiguous || requireRecordingMbid) &&
-            !(await truncatedFileMatchesTrack(resolvedFilePath, track, {
-              titleTruncated: titleAmbiguous,
-              artistTruncated: artistAmbiguous,
-              albumTruncated: albumAmbiguous,
-              requireRecordingMbid,
-            }))
-          ) {
-            continue;
-          }
-          return {
-            sourceType: "aurral",
-            sourcePath: resolvedFilePath,
-            sourceJob: null,
-            albumName: track?.albumName || null,
-          };
+        if (!(canonicalMatch || legacyMatch) || !VALID_AUDIO_EXTENSIONS.has(ext)) continue;
+        const filePath = path.join(destinationDir, file);
+        const resolvedFilePath = path.resolve(filePath);
+        if (!isPathInsideRoot(resolvedFilePath, root)) continue;
+        const stat = await fs.stat(resolvedFilePath);
+        if (!stat.isFile() || stat.size === 0) continue;
+        const bareBaseName = baseName.replace(/^(?:\d+-)?\d{2,3} - /, "");
+        const titleAmbiguous =
+          (canonicalMatch && !legacyMatch) ||
+          couldHaveBeenTruncated(bareBaseName, MAX_SANITIZED_PART_BYTES) ||
+          couldHaveBeenTruncated(`${baseName}${ext}`, MAX_TRACK_FILENAME_BYTES);
+        const artistAmbiguous =
+          artistTruncated ||
+          couldHaveBeenTruncated(
+            path.basename(path.dirname(destinationDir)),
+            MAX_SANITIZED_PART_BYTES,
+          );
+        const albumAmbiguous =
+          albumTruncated ||
+          couldHaveBeenTruncated(path.basename(destinationDir), MAX_SANITIZED_PART_BYTES);
+        if (
+          (titleAmbiguous || artistAmbiguous || albumAmbiguous || requireRecordingMbid) &&
+          !(await truncatedFileMatchesTrack(resolvedFilePath, track, {
+            titleTruncated: titleAmbiguous,
+            artistTruncated: artistAmbiguous,
+            albumTruncated: albumAmbiguous,
+            requireRecordingMbid,
+          }))
+        ) {
+          continue;
         }
+        return {
+          sourceType: "aurral",
+          sourcePath: resolvedFilePath,
+          sourceJob: null,
+          albumName: track?.albumName || null,
+        };
       }
     } catch (error) {
       const failure = asAppError(error);

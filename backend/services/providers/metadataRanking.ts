@@ -23,7 +23,7 @@ type AlbumCandidate = {
   score?: unknown;
 };
 
-const UNDECOMPOSED_LETTERS = {
+const UNDECOMPOSED_LETTERS: Record<string, string> = {
   ø: "o",
   Ø: "O",
   æ: "ae",
@@ -40,17 +40,14 @@ const UNDECOMPOSED_LETTERS = {
   Þ: "TH",
   ß: "ss",
   ẞ: "SS",
-} satisfies Record<string, string>;
+};
 
 export function foldDiacritics(value: unknown) {
   return String(value || "")
     .normalize("NFD")
     .replace(/(\p{Script=Latin})\p{M}+/gu, "$1")
     .normalize("NFC")
-    .replace(
-      /[øØæÆœŒđĐðÐłŁþÞßẞ]/g,
-      (letter) => UNDECOMPOSED_LETTERS[letter as keyof typeof UNDECOMPOSED_LETTERS],
-    );
+    .replace(/[øØæÆœŒđĐðÐłŁþÞßẞ]/g, (letter) => UNDECOMPOSED_LETTERS[letter] ?? letter);
 }
 
 function normalizeText(value: unknown) {

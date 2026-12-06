@@ -50,7 +50,7 @@ const UpdateIndicator = ({ visible = true }: { visible?: boolean }) => {
   useEffect(() => {
     if (!menuOpen) return undefined;
     const handlePointerDown = (event: MouseEvent) => {
-      if (!indicatorRef.current?.contains(event.target as Node | null)) {
+      if (!(event.target instanceof Node) || !indicatorRef.current?.contains(event.target)) {
         setMenuOpen(false);
       }
     };

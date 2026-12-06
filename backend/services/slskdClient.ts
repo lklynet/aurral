@@ -620,8 +620,8 @@ class SearchMonitor {
         const previous = this.collected.get(key);
         if (
           !previous ||
-          (Object.keys(file) as (keyof SlskdSearchFile)[]).some(
-            (field) => !Object.is(file[field], previous[field]),
+          Object.entries(file).some(
+            ([field, value]) => !Object.is(value, Reflect.get(previous, field)),
           )
         ) {
           this.collected.set(key, file);

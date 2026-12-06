@@ -155,7 +155,10 @@ export function requestDownloadOwner<Command extends DownloadOwnerCommand>(
   args: Parameters<DownloadOwnerCommands[Command]>,
   { timeoutMs = 30000 }: { timeoutMs?: number } = {},
 ): Promise<CommandResult<Command>> {
-  // The owner runs exactly this command, so its reply has the command's result type.
-  if (requester) return requester(method, args, { timeoutMs }) as Promise<CommandResult<Command>>;
-  return sendWorkerClientRequest(method, args, timeoutMs) as Promise<CommandResult<Command>>;
+  const result = requester
+    ? requester(method, args, { timeoutMs })
+    : sendWorkerClientRequest(method, args, timeoutMs);
+  // The owner runs exactly this command, so its IPC reply has the command's result type.
+  // oxlint-disable-next-line typescript/no-unsafe-type-assertion
+  return result as Promise<CommandResult<Command>>;
 }

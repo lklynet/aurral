@@ -55,7 +55,7 @@ const queryPlan = (prepare: typeof db.prepare, sql: string) =>
 
 test("library search reads the trigram and title indexes", () => {
   const prepared: string[] = [];
-  const prepare = db.prepare.bind(db) as typeof db.prepare;
+  const prepare: typeof db.prepare = db.prepare.bind(db);
   vi.spyOn(db, "prepare").mockImplementation((sql) => {
     prepared.push(String(sql));
     return prepare(sql);
@@ -220,7 +220,7 @@ test("library page search uses FTS and genre reads use the stored scan snapshot"
     )
     .all();
   const prepared: string[] = [];
-  const prepare = db.prepare.bind(db) as typeof db.prepare;
+  const prepare: typeof db.prepare = db.prepare.bind(db);
   vi.spyOn(db, "prepare").mockImplementation((sql) => {
     prepared.push(String(sql));
     return prepare(sql);
@@ -267,7 +267,7 @@ test("search documents update transactionally and random reads use rowid samplin
   );
 
   const prepared: string[] = [];
-  const prepare = db.prepare.bind(db) as typeof db.prepare;
+  const prepare: typeof db.prepare = db.prepare.bind(db);
   vi.spyOn(db, "prepare").mockImplementation((sql) => {
     prepared.push(String(sql));
     return prepare(sql);
@@ -322,7 +322,7 @@ test("artist pages project a large discography without library row hydration", (
   }
 
   const prepared: string[] = [];
-  const prepare = db.prepare.bind(db) as typeof db.prepare;
+  const prepare: typeof db.prepare = db.prepare.bind(db);
   const spy = vi.spyOn(db, "prepare").mockImplementation((sql) => {
     prepared.push(String(sql));
     return prepare(sql);
@@ -392,7 +392,7 @@ test("album track pages count and hydrate only the requested track slice", () =>
   }
 
   const prepared: string[] = [];
-  const prepare = db.prepare.bind(db) as typeof db.prepare;
+  const prepare: typeof db.prepare = db.prepare.bind(db);
   const spy = vi.spyOn(db, "prepare").mockImplementation((sql) => {
     prepared.push(String(sql));
     return prepare(sql);

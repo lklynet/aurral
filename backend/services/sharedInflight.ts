@@ -4,24 +4,24 @@ const createAbortError = () => {
   return error;
 };
 
-type InflightEntry = {
+type InflightEntry<T = unknown> = {
   controller: AbortController;
   consumers: Set<object>;
   settled: boolean;
-  promise: Promise<unknown> | null;
+  promise: Promise<T> | null;
 };
 
-export type InflightRequests = Map<string, InflightEntry>;
+export type InflightRequests<T = unknown> = Map<string, InflightEntry<T>>;
 
 const getAbortReason = (signal: AbortSignal | undefined): unknown =>
   signal?.reason || createAbortError();
 
 export const runSharedInflight = <T>(
-  inflight: InflightRequests,
+  inflight: InflightRequests<T>,
   key: string,
-  task: (signal: AbortSignal) => T,
+  task: (signal: AbortSignal) => T | Promise<T>,
   { signal }: { signal?: AbortSignal } = {},
-): Promise<Awaited<T>> => {
+): Promise<T> => {
   if (signal?.aborted) {
     return Promise.reject(getAbortReason(signal));
   }
@@ -35,7 +35,7 @@ export const runSharedInflight = <T>(
       settled: false,
       promise: null,
     };
-    let taskResult;
+    let taskResult: T | Promise<T>;
     try {
       taskResult = task(controller.signal);
     } catch (error) {
@@ -53,7 +53,7 @@ export const runSharedInflight = <T>(
   const consumer = {};
   entry.consumers.add(consumer);
 
-  return new Promise<Awaited<T>>((resolve, reject) => {
+  return new Promise<T>((resolve, reject) => {
     let finished = false;
     const release = () => {
       if (finished) return;
@@ -74,8 +74,7 @@ export const runSharedInflight = <T>(
       (value) => {
         if (finished) return;
         release();
-        // A key only ever runs one kind of task, so its result has that task's type.
-        resolve(value as Awaited<T>);
+        resolve(value);
       },
       (error) => {
         if (finished) return;

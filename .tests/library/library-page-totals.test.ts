@@ -55,7 +55,7 @@ test("page totals stay exact after local writes, worker commits, and rollbacks, 
     assert.equal(read().total, 1);
 
     const counts: string[] = [];
-    const prepare = db.prepare.bind(db) as typeof db.prepare;
+    const prepare: typeof db.prepare = db.prepare.bind(db);
     const spy = vi.spyOn(db, "prepare").mockImplementation((sql) => {
       if (/^SELECT COUNT/.test(sql.trim())) counts.push(sql);
       return prepare(sql);
@@ -105,10 +105,11 @@ test("every table a page total counts clears the totals when it changes", () => 
           v.tuple([v.string(), v.array(v.unknown())]),
           JSON.parse(key),
         );
-        for (const { opcode, p2 } of db
+        const steps = db
           .prepare<unknown[], { opcode: string; p2: number }>(`EXPLAIN ${sql}`)
-          .all(...parameters)) {
-          if (opcode === "OpenRead") read.add(tableAt.get(p2)!);
+          .all(...parameters);
+        for (const step of steps.filter((entry) => entry.opcode === "OpenRead")) {
+          read.add(tableAt.get(step.p2)!);
         }
       }
     }

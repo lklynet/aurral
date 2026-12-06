@@ -810,7 +810,7 @@ export function findLibraryCopies(track: PlaylistTrackInput & { artistAliases?: 
         const albumMbidConflicts =
           Boolean(wanted.albumMbid) &&
           albumMbids.length > 0 &&
-          !albumMbids.includes(wanted.albumMbid!);
+          !albumMbids.includes(wanted.albumMbid);
         const sameAlbumTitle =
           !wanted.albumName ||
           normalizeAlbumKey(wanted.albumName) === normalizeAlbumKey(album.title);

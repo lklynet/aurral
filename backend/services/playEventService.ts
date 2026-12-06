@@ -84,13 +84,12 @@ const text = (value: unknown, max = 500) =>
   String(value || "")
     .trim()
     .slice(0, max);
-const positiveInt = <Fallback extends number | null = null>(
-  value: unknown,
-  fallback: Fallback = null as Fallback,
-) => {
+function positiveInt(value: unknown): number | null;
+function positiveInt(value: unknown, fallback: number): number;
+function positiveInt(value: unknown, fallback: number | null = null): number | null {
   const parsed = Number(value);
   return Number.isFinite(parsed) && parsed > 0 ? Math.trunc(parsed) : fallback;
-};
+}
 
 const albumReference = (value: unknown) => {
   const raw = text(value, 500);

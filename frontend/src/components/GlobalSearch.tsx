@@ -239,7 +239,7 @@ function GlobalSearch() {
     const handleClickOutside = (event: MouseEvent) => {
       if (
         searchContainerRef.current &&
-        !searchContainerRef.current.contains(event.target as Node | null)
+        (!(event.target instanceof Node) || !searchContainerRef.current.contains(event.target))
       ) {
         closeAutocomplete();
       }

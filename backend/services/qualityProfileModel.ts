@@ -72,7 +72,7 @@ export function normalizeQualityProfile(value: unknown, slskd: SlskdSettings = {
   const requestedCutoff = String(raw.cutoff || fallback.cutoff).trim();
   const cutoff = enabled.includes(requestedCutoff)
     ? requestedCutoff
-    : (order.find((id) => enabled.includes(id)) as string);
+    : (order.find((id) => enabled.includes(id)) ?? fallback.cutoff);
   return {
     order,
     enabled,

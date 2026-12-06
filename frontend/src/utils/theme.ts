@@ -151,12 +151,13 @@ export function createThemePalette(seed: ThemeSeed) {
 
   const accent = adjustLightnessForContrast(seed.accent, surface, 3);
   const accentContrast = readableOn(accent, [text, surface]);
-  const status = Object.fromEntries(
-    Object.entries(STATUS_DEFAULTS[dark ? "dark" : "light"]).map(([role, fallback]) => [
-      role,
-      adjustLightnessForContrast(seed[role as ThemeSeedRole] || fallback, surfacePopover, 4.5),
-    ]),
-  ) as Record<"danger" | "warning" | "success" | "info", HexColor>;
+  const defaults = STATUS_DEFAULTS[dark ? "dark" : "light"];
+  const status = {
+    danger: adjustLightnessForContrast(seed.danger || defaults.danger, surfacePopover, 4.5),
+    warning: adjustLightnessForContrast(seed.warning || defaults.warning, surfacePopover, 4.5),
+    success: adjustLightnessForContrast(seed.success || defaults.success, surfacePopover, 4.5),
+    info: adjustLightnessForContrast(seed.info || defaults.info, surfacePopover, 4.5),
+  };
 
   return {
     chrome,
@@ -250,7 +251,7 @@ function normalizeSeed(value: unknown, mode: ThemeMode, themeName: string): Them
   if (isDarkColor(seed.background) !== (mode === "dark")) {
     throw new Error(`${themeName} needs a ${mode} background for its ${mode} colors.`);
   }
-  return seed as ThemeSeed;
+  return { ...seed, background: seed.background, accent: seed.accent };
 }
 
 export function normalizeThemeName(value: unknown) {
@@ -276,8 +277,9 @@ export function normalizeTheme(value: unknown): Theme {
     if (value[mode] !== undefined && value[mode] !== null)
       theme[mode] = normalizeSeed(value[mode], mode, name);
   }
-  if (!theme.light && !theme.dark) throw new Error(`${name} needs light or dark colors.`);
-  return theme as Theme;
+  if (theme.light) return { ...theme, light: theme.light };
+  if (theme.dark) return { ...theme, dark: theme.dark };
+  throw new Error(`${name} needs light or dark colors.`);
 }
 
 export function createThemeId(name: unknown, takenIds: string[] = []) {
@@ -478,9 +480,10 @@ export function setImmersiveMode(enabled: unknown) {
 
 export function saveCustomTheme(value: StoredTheme, { select = true }: { select?: boolean } = {}) {
   const document = getThemeDocument();
-  const exists = document.themes.some((theme) => theme.id === value.id);
-  const id = exists
-    ? (value.id as string)
+  const existing = document.themes.find((theme) => theme.id === value.id);
+  const exists = Boolean(existing);
+  const id = existing
+    ? existing.id
     : createThemeId(
         value.name,
         document.themes.map((theme) => theme.id),
@@ -620,8 +623,10 @@ export function getPaintedThemeMode(): ThemeMode {
   return preview?.mode || resolveThemeMode();
 }
 
-function mixPaletteColor(from: string, to: string, amount: number) {
-  const rgb = mixColors(from.slice(0, 7) as HexColor, to.slice(0, 7) as HexColor, amount);
+function mixPaletteColor(from: string, to: string, amount: number): string {
+  const fromHex = normalizeHexColor(from.slice(0, 7)) ?? "#000000";
+  const toHex = normalizeHexColor(to.slice(0, 7)) ?? "#000000";
+  const rgb = mixColors(fromHex, toHex, amount);
   if (from.length === 7 && to.length === 7) return rgb;
   const alpha = (hex: string) => (hex.length === 9 ? Number.parseInt(hex.slice(7), 16) / 255 : 1);
   return withAlpha(rgb, alpha(from) + (alpha(to) - alpha(from)) * amount);
@@ -674,12 +679,9 @@ function paint(
     const progress = Math.min(1, (now - started) / 280);
     const eased = 1 - (1 - progress) ** 3;
     if (progress < 1) {
-      setVariables(
-        root,
-        Object.fromEntries(
-          THEME_COLOR_ROLES.map((role) => [role, mixPaletteColor(from[role], to[role], eased)]),
-        ) as ThemePalette,
-      );
+      for (const role of THEME_COLOR_ROLES) {
+        root.style.setProperty(cssVariable(role), mixPaletteColor(from[role], to[role], eased));
+      }
       tweenFrame = globalThis.requestAnimationFrame(step);
       return;
     }

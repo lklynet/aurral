@@ -93,11 +93,16 @@ type ArtistFocusState = {
   inLibrary?: boolean;
 };
 
-export function buildArtistFocusState<Overrides extends object = Record<never, never>>(
+export function buildArtistFocusState(item: SearchItem | null | undefined): ArtistFocusState;
+export function buildArtistFocusState<Overrides extends object>(
   item: SearchItem | null | undefined,
-  overrides: Overrides = {} as Overrides,
-) {
-  const state: ArtistFocusState & Overrides = { ...overrides };
+  overrides: Overrides,
+): ArtistFocusState & Overrides;
+export function buildArtistFocusState(
+  item: SearchItem | null | undefined,
+  overrides?: object,
+): ArtistFocusState {
+  const state: ArtistFocusState = { ...overrides };
   if (item?.artistName || item?.name) state.artistName = item.artistName || item.name;
   if (typeof item?.inLibrary === "boolean") state.inLibrary = item.inLibrary;
   return state;

@@ -132,7 +132,7 @@ function getAccessibleManualSearchJob(
     }
     const replacesLibraryFile =
       hasPermission(user, "addAlbum") &&
-      getLibraryMediaFile({ source: "aurral", path: job.finalPath! })?.available === 1;
+      getLibraryMediaFile({ source: "aurral", path: job.finalPath })?.available === 1;
     return replacesLibraryFile || canAccessJobThroughPlaylist(user, job, playlistId) ? job : null;
   }
   if (!canAccessJobThroughPlaylist(user, job, playlistId)) return null;

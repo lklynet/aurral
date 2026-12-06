@@ -170,7 +170,7 @@ let settingsCache: AppSettings | null = null;
 let settingsCacheTime = 0;
 const SETTINGS_CACHE_TTL = 60000;
 
-export const dbOps = {
+export const settingsOps: SettingsOps = {
   invalidateSettingsCache() {
     settingsCache = null;
     settingsCacheTime = 0;
@@ -185,24 +185,27 @@ export const dbOps = {
   },
 
   getUserDiscoverLayout(userId) {
-    return dbOps.getJSONSetting(`user:${parseInt(String(userId), 10)}:discoverLayout`, v.unknown());
+    return settingsOps.getJSONSetting(
+      `user:${parseInt(String(userId), 10)}:discoverLayout`,
+      v.unknown(),
+    );
   },
 
   setUserDiscoverLayout(userId, layout) {
-    dbOps.setJSONSetting(`user:${parseInt(String(userId), 10)}:discoverLayout`, layout);
+    settingsOps.setJSONSetting(`user:${parseInt(String(userId), 10)}:discoverLayout`, layout);
   },
 
   getUserTheme(userId) {
-    return dbOps.getJSONSetting(`user:${parseInt(String(userId), 10)}:theme`, v.unknown());
+    return settingsOps.getJSONSetting(`user:${parseInt(String(userId), 10)}:theme`, v.unknown());
   },
 
   setUserTheme(userId, theme) {
-    dbOps.setJSONSetting(`user:${parseInt(String(userId), 10)}:theme`, theme);
+    settingsOps.setJSONSetting(`user:${parseInt(String(userId), 10)}:theme`, theme);
   },
 
   getUserPlaylistOrder(userId) {
     return (
-      dbOps.getJSONSetting(
+      settingsOps.getJSONSetting(
         `user:${parseInt(String(userId), 10)}:playlistOrder`,
         v.array(v.string()),
       ) ?? []
@@ -210,7 +213,7 @@ export const dbOps = {
   },
 
   setUserPlaylistOrder(userId, ids) {
-    dbOps.setJSONSetting(`user:${parseInt(String(userId), 10)}:playlistOrder`, ids);
+    settingsOps.setJSONSetting(`user:${parseInt(String(userId), 10)}:playlistOrder`, ids);
   },
 
   deleteUserSettings(userId) {
@@ -354,7 +357,7 @@ export const dbOps = {
     });
     updateFn();
   },
-} as DbOps;
+};
 
 export function getSettingsEncryptionKey() {
   return getOrCreateEncryptionKey();

@@ -167,7 +167,7 @@ export function createLibraryFileOperation({ kind, options }: { kind: string; op
        VALUES (?, 'planning', ?, '{}', ?, ?)`,
         )
         .run(kind, JSON.stringify(options || {}), now, now);
-      return getLibraryFileOperation(result.lastInsertRowid as number);
+      return getLibraryFileOperation(Number(result.lastInsertRowid));
     })
     .immediate();
 }

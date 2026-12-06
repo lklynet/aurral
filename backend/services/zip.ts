@@ -185,6 +185,23 @@ export class ZipFormatError extends Error {}
 
 export type ZipFileEntry = Awaited<ReturnType<typeof readZipEntries>>[number];
 
+function applyZip64Extra(
+  central: Buffer,
+  nameEnd: number,
+  extraEnd: number,
+  values: [number, number, number],
+) {
+  for (let extra = nameEnd; extra + 4 <= extraEnd; extra += 4 + central.readUInt16LE(extra + 2)) {
+    if (central.readUInt16LE(extra) !== 0x0001) continue;
+    let field = extra + 4;
+    for (const [slot, value] of values.entries()) {
+      if (value !== MAX32) continue;
+      values[slot] = Number(central.readBigUInt64LE(field));
+      field += 8;
+    }
+  }
+}
+
 export async function readZipEntries(file: string) {
   const handle = await open(file, "r");
   const read = async (length: number, position: number) => {
@@ -228,19 +245,7 @@ export async function readZipEntries(file: string) {
         central.readUInt32LE(at + 20),
         central.readUInt32LE(at + 42),
       ];
-      for (
-        let extra = nameEnd;
-        extra + 4 <= extraEnd;
-        extra += 4 + central.readUInt16LE(extra + 2)
-      ) {
-        if (central.readUInt16LE(extra) !== 0x0001) continue;
-        let field = extra + 4;
-        for (const [slot, value] of values.entries()) {
-          if (value !== MAX32) continue;
-          values[slot] = Number(central.readBigUInt64LE(field));
-          field += 8;
-        }
-      }
+      applyZip64Extra(central, nameEnd, extraEnd, values);
       const [size, compressedSize, localOffset] = values;
       const local = await read(30, localOffset);
       if (local.readUInt32LE(0) !== 0x04034b50)

@@ -272,7 +272,7 @@ test("a queued album grab exposes durable membership without replacing track act
   assert.ok(
     requests.every(
       (item) => item.requestedAt === requireFixture(requests[0]).albumGrab!.requestedAt,
-    )!,
+    ),
   );
 });
 

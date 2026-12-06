@@ -2,7 +2,7 @@ import { readFile, readdir } from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import postcss from "postcss";
-import type { AtRule, Container, Declaration, Document, Rule } from "postcss";
+import type { Container, Declaration, Document, Rule } from "postcss";
 
 import { asAppError } from "../../lib/errors.ts";
 import { readAurralTokens } from "./ui-token-source.mts";
@@ -241,8 +241,10 @@ function isInsideHoverMedia(node: Rule) {
   for (let parent: Container | Document | undefined = node.parent; parent; parent = parent.parent) {
     if (
       parent.type === "atrule" &&
-      (parent as AtRule).name === "media" &&
-      /\(\s*hover\s*:\s*hover\s*\)/.test((parent as AtRule).params)
+      "name" in parent &&
+      "params" in parent &&
+      parent.name === "media" &&
+      /\(\s*hover\s*:\s*hover\s*\)/.test(String(parent.params))
     ) {
       return true;
     }

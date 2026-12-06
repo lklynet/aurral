@@ -1,7 +1,7 @@
 import { isRecord } from "../../lib/isRecord.ts";
 
 const DOCUMENT_VERSION = 2;
-const APPEARANCES: ReadonlySet<unknown> = new Set(["system", "light", "dark"]);
+const APPEARANCES = ["system", "light", "dark"] as const;
 const MODES = ["light", "dark"] as const;
 const SEED_ROLES = [
   "background",
@@ -64,7 +64,8 @@ export function normalizeUserThemeDocument(value: unknown) {
   if (!isRecord(value) || value.version !== DOCUMENT_VERSION) {
     throw new ThemeValidationError(`theme.version must be ${DOCUMENT_VERSION}`);
   }
-  if (!APPEARANCES.has(value.appearance))
+  const appearance = APPEARANCES.find((candidate) => candidate === value.appearance);
+  if (!appearance)
     throw new ThemeValidationError("theme.appearance must be system, light, or dark");
   if (typeof value.themeId !== "string" || !THEME_ID.test(value.themeId))
     throw new ThemeValidationError("theme.themeId is invalid");
@@ -78,7 +79,7 @@ export function normalizeUserThemeDocument(value: unknown) {
   return {
     version: DOCUMENT_VERSION,
     themeId: value.themeId,
-    appearance: value.appearance as "system" | "light" | "dark",
+    appearance,
     matchArtwork: value.matchArtwork === true,
     themes,
   };

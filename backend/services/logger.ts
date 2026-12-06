@@ -3,6 +3,7 @@ import { createHash } from "node:crypto";
 import { formatWithOptions } from "node:util";
 import * as v from "valibot";
 import { isVerboseConsoleEnabled } from "../config/constants.ts";
+import { isRecord } from "../../lib/isRecord.ts";
 
 const verboseEnabled = isVerboseConsoleEnabled();
 
@@ -44,11 +45,8 @@ export const logEntrySchema = v.object({
 export type LogEntry = v.InferOutput<typeof logEntrySchema>;
 type LogError = NonNullable<LogEntry["err"]>;
 
-type Diagnosable =
-  | { message?: unknown; statusCode?: unknown; response?: { status?: unknown } }
-  | null
-  | undefined;
-type ConsoleMethod = "debug" | "log" | "info" | "warn" | "error";
+const CONSOLE_METHODS = ["debug", "log", "info", "warn", "error"] as const;
+type ConsoleMethod = (typeof CONSOLE_METHODS)[number];
 
 const PROCESS_NAME = process.env.AURRAL_BACKGROUND_WORKER_GROUP || "main";
 const CONSOLE_LEVEL = {
@@ -74,14 +72,11 @@ function htmlErrorTitle(raw: string) {
 }
 
 export function safeLogDiagnostic(value: unknown) {
-  const raw =
-    typeof (value as Diagnosable)?.message === "string"
-      ? (value as { message: string }).message
-      : String(value ?? "");
+  const record = isRecord(value) ? value : null;
+  const raw = typeof record?.message === "string" ? record.message : String(value ?? "");
   const isHtml = /^\s*(?:<!doctype html|<html\b)/i.test(raw);
-  const status = Number(
-    (value as Diagnosable)?.statusCode ?? (value as Diagnosable)?.response?.status,
-  );
+  const response = record && isRecord(record.response) ? record.response : null;
+  const status = Number(record?.statusCode ?? response?.status);
   const title = isHtml ? htmlErrorTitle(raw) : null;
   const diagnostic = isHtml
     ? `Upstream HTML error${Number.isInteger(status) && status >= 400 ? ` (${status})` : ""}${title ? `: ${title}` : ""}`
@@ -302,7 +297,7 @@ const isAppProcess = () =>
 function captureConsole() {
   if (!isAppProcess() || globalThis.__aurralConsoleCaptured) return;
   globalThis.__aurralConsoleCaptured = true;
-  for (const method of Object.keys(CONSOLE_LEVEL) as ConsoleMethod[]) {
+  for (const method of CONSOLE_METHODS) {
     const original = console[method].bind(console);
     console[method] = (...args: unknown[]) => {
       if (echoing) return original(...args);

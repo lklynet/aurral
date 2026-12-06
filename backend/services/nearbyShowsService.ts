@@ -153,7 +153,10 @@ const nearbyShowsResponseCache = createCache<{
   shows: ReturnType<typeof matchShows>;
 }>(5 * 60, 100);
 const artistEventCache = createCache<ReturnType<typeof toEventRecord>[]>(6 * 60 * 60, 500);
-const nearbyShowsInflight: InflightRequests = new Map();
+const zipLocationInflight: InflightRequests<NearbyLocation | null> = new Map();
+const ipLocationInflight: InflightRequests<NearbyLocation> = new Map();
+const ticketmasterEventsInflight: InflightRequests<ReturnType<typeof toEventRecord>[]> = new Map();
+const artistEventsInflight: InflightRequests<ReturnType<typeof toEventRecord>[]> = new Map();
 
 const DEFAULT_RADIUS_MILES = 250;
 const EARTH_RADIUS_MILES = 3958.8;
@@ -358,7 +361,7 @@ const resolveZipLocation = async (zipCode: unknown, countryCode: unknown) => {
   const cacheKey = `${normalizedCountryCode || "auto"}:${normalizedZip}`;
   const cached = zipLocationCache.get(cacheKey);
   if (cached) return cached;
-  return runSharedInflight(nearbyShowsInflight, `zip:${cacheKey}`, async (signal) => {
+  return runSharedInflight(zipLocationInflight, cacheKey, async (signal) => {
     try {
       if (
         isLikelyUsZip(normalizedZip) &&
@@ -496,7 +499,7 @@ const resolveIpLocation = async (publicIp: string) => {
   const cacheKey = publicIp || "server";
   const cached = ipLocationCache.get(cacheKey);
   if (cached) return cached;
-  return runSharedInflight(nearbyShowsInflight, `ip:${cacheKey}`, async (signal) => {
+  return runSharedInflight(ipLocationInflight, cacheKey, async (signal) => {
     let location: NearbyLocation;
     if (Date.now() < ipapiCooldownUntil) {
       location = await fetchIpWhoisLocation(publicIp, signal);
@@ -533,7 +536,7 @@ const fetchTicketmasterEvents = async ({
   });
   const cached = ticketmasterEventCache.get(cacheKey);
   if (cached) return cached;
-  return runSharedInflight(nearbyShowsInflight, `events:${cacheKey}`, async (signal) => {
+  return runSharedInflight(ticketmasterEventsInflight, cacheKey, async (signal) => {
     const params = {
       apikey: apiKey,
       classificationName: "music",
@@ -688,7 +691,7 @@ export const getTicketmasterRadiusMiles = () => {
 const fetchArtistEvents = async (apiKey: string, artistName: string, artistKey: string) => {
   const cached = artistEventCache.get(artistKey);
   if (cached) return cached;
-  return runSharedInflight(nearbyShowsInflight, `artist:${artistKey}`, async (signal) => {
+  return runSharedInflight(artistEventsInflight, artistKey, async (signal) => {
     const query = {
       apikey: apiKey,
       keyword: artistName,

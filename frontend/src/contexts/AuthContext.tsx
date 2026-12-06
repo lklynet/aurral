@@ -45,8 +45,8 @@ function resolveInitialAuth(): {
   authRequired: boolean;
   onboardingRequired: boolean;
 } {
-  const raw = peekBootBootstrap();
-  if (!raw || typeof raw !== "object" || !("status" in raw)) {
+  const boot = peekBootBootstrap();
+  if (!boot || typeof boot !== "object" || !("status" in boot)) {
     return {
       resolved: false,
       bootstrap: null,
@@ -56,7 +56,6 @@ function resolveInitialAuth(): {
       onboardingRequired: false,
     };
   }
-  const boot = raw as BootstrapPayload;
   if (boot.onboardingRequired) {
     setDateTimeFormat(boot.dateTimeFormat);
     queryClient.setQueryData(queryKeys.authBootstrap, boot);

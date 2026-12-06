@@ -4,7 +4,7 @@ import { normalizeBaseUrl, normalizeInteger, sanitizeNzbName } from "./usenetCli
 import { http } from "../../lib/http.ts";
 import { removeNzbgetDownloadFolder } from "./nzbgetCleanup.ts";
 import { asAppError } from "../../lib/errors.ts";
-import { readOne } from "./integrationData.ts";
+import { lenient, lenientText, readOne } from "./integrationData.ts";
 import type { StoredIntegrations } from "../db/helpers/settings.ts";
 
 const rpcResponseSchema = v.looseObject({
@@ -87,31 +87,43 @@ type NzbgetConfig = NonNullable<StoredIntegrations["nzbget"]>;
 type NzbId = number | string | null | undefined;
 type NzbgetDirectories = Awaited<ReturnType<NzbgetClient["getDownloadDirectories"]>>;
 
-interface NzbgetStatus {
-  DownloadPaused?: boolean;
-  DownloadRateLo?: number;
-  DownloadRate?: number;
-}
+const nzbgetStatusSchema = v.fallback(
+  v.looseObject({
+    DownloadPaused: lenient(v.boolean()),
+    DownloadRateLo: lenient(v.number()),
+    DownloadRate: lenient(v.number()),
+  }),
+  {},
+);
 
-interface NzbgetConfigEntry {
-  Name?: string;
-  name?: string;
-  Value?: string;
-  value?: string;
-}
+const nzbgetConfigEntrySchema = v.looseObject({
+  Name: lenientText,
+  name: lenientText,
+  Value: lenientText,
+  value: lenientText,
+});
+type NzbgetConfigEntry = v.InferOutput<typeof nzbgetConfigEntrySchema>;
 
-interface NzbgetQueueItem {
-  NZBID?: number;
-  NZBName?: string;
-}
+const nzbgetQueueItemSchema = v.looseObject({
+  NZBID: lenient(v.number()),
+  NZBName: lenientText,
+});
 
-interface NzbgetHistoryItem extends NzbgetQueueItem {
-  ID?: number;
-  DestDir?: string;
-  FinalDir?: string | null;
-  Status?: string | null;
-  Category?: string | null;
-}
+const nzbgetHistoryItemSchema = v.looseObject({
+  NZBID: lenient(v.number()),
+  NZBName: lenientText,
+  ID: lenient(v.number()),
+  DestDir: lenientText,
+  FinalDir: lenient(v.nullish(v.string())),
+  Status: lenient(v.nullish(v.string())),
+  Category: lenient(v.nullish(v.string())),
+});
+type NzbgetHistoryItem = v.InferOutput<typeof nzbgetHistoryItemSchema>;
+
+const nzbgetVersionSchema = v.fallback(v.string(), "");
+const nzbgetConfigListSchema = v.fallback(v.array(nzbgetConfigEntrySchema), []);
+const nzbgetQueueListSchema = v.fallback(v.array(nzbgetQueueItemSchema), []);
+const nzbgetHistoryListSchema = v.fallback(v.array(nzbgetHistoryItemSchema), []);
 
 interface NzbgetConnection {
   ok: boolean;
@@ -206,7 +218,7 @@ export class NzbgetClient {
     };
   }
 
-  async rpc<T = unknown>(method: string, params: unknown[] = []): Promise<T> {
+  async rpc(method: string, params: unknown[] = []): Promise<unknown> {
     const { url, username, password } = this._getSettings();
     const rpcUrl = buildRpcUrl(url);
     if (!rpcUrl) throw new Error("NZBGet not configured");
@@ -238,29 +250,42 @@ export class NzbgetClient {
         `NZBGet ${method} failed: ${error.message || error.Message || JSON.stringify(error)}`,
       );
     }
-    return result as T;
+    return result;
   }
 
   async version() {
-    return this.rpc<string>("version", []);
+    return readOne(nzbgetVersionSchema, await this.rpc("version", []), {
+      service: "NZBGet",
+      endpoint: "version",
+    });
   }
 
   async status() {
-    return this.rpc<NzbgetStatus>("status", []);
+    return readOne(nzbgetStatusSchema, await this.rpc("status", []), {
+      service: "NZBGet",
+      endpoint: "status",
+    });
   }
 
   async config() {
-    return this.rpc<NzbgetConfigEntry[]>("config", []);
+    return readOne(nzbgetConfigListSchema, await this.rpc("config", []), {
+      service: "NZBGet",
+      endpoint: "config",
+    });
   }
 
   async listGroups() {
-    const result = await this.rpc<NzbgetQueueItem[]>("listgroups", [0]);
-    return Array.isArray(result) ? result : [];
+    return readOne(nzbgetQueueListSchema, await this.rpc("listgroups", [0]), {
+      service: "NZBGet",
+      endpoint: "listgroups",
+    });
   }
 
   async history(includeHidden = false) {
-    const result = await this.rpc<NzbgetHistoryItem[]>("history", [includeHidden === true]);
-    return Array.isArray(result) ? result : [];
+    return readOne(nzbgetHistoryListSchema, await this.rpc("history", [includeHidden === true]), {
+      service: "NZBGet",
+      endpoint: "history",
+    });
   }
 
   async appendNzb({

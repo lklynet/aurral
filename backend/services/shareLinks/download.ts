@@ -2,7 +2,6 @@ import fs from "node:fs/promises";
 import { createWriteStream } from "node:fs";
 import path from "node:path";
 import { Readable, Transform } from "node:stream";
-import type { ReadableStream as NodeReadableStream } from "node:stream/web";
 import { pipeline } from "node:stream/promises";
 import { parseFile } from "../musicMetadata.ts";
 import { resolveAurralDataDir } from "../../config/data-dir.ts";
@@ -76,11 +75,7 @@ export async function processShareDownload(payload: PipelinePayload) {
         done(null, chunk);
       },
     });
-    await pipeline(
-      Readable.fromWeb(response.body as NodeReadableStream<Uint8Array>),
-      limit,
-      createWriteStream(stagingPath),
-    );
+    await pipeline(Readable.from(response.body), limit, createWriteStream(stagingPath));
     if (!bytes || (file.size !== null && bytes !== file.size))
       throw new Error("The shared file transfer was incomplete. Retry the download.");
     const metadata = await parseFile(stagingPath);

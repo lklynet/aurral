@@ -2,7 +2,6 @@ import { getRequestListener } from "@hono/node-server";
 import { create as contentDisposition } from "content-disposition";
 import { Hono, type Context } from "hono";
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
-import type { AddressInfo } from "node:net";
 import path from "node:path";
 import { asAppError } from "../../../lib/errors.ts";
 import { userOps } from "../../db/helpers/index.ts";
@@ -272,12 +271,17 @@ async function applySchedule() {
   if (count > 0 || activePeerShares > 0) {
     if (!server) {
       server = await listen();
-      logger.info(
-        "share",
-        `Share listener running on 127.0.0.1:${(server.address() as AddressInfo).port}`,
-      );
+      const address = server.address();
+      if (!address || typeof address === "string") {
+        throw new Error("Share listener did not bind to a TCP port");
+      }
+      logger.info("share", `Share listener running on 127.0.0.1:${address.port}`);
     }
-    startShareTunnel((server.address() as AddressInfo).port);
+    const address = server.address();
+    if (!address || typeof address === "string") {
+      throw new Error("Share listener does not have a bound TCP port");
+    }
+    startShareTunnel(address.port);
   } else if (server) {
     const current = server;
     server = null;

@@ -406,12 +406,12 @@ export async function checkPluginUpdates(now = Date.now()) {
         const previousVersion = plugin.update?.version ?? null;
         const nextUpdate = latest && latest.version !== plugin.manifest?.version ? latest : null;
         savePluginUpdate(plugin.id, nextUpdate);
-        if (nextUpdate) {
-          if (nextUpdate.version !== previousVersion) {
-            notifyAdminsOfPluginUpdate(plugin.id, nextUpdate, plugin.manifest?.version ?? null);
-          }
-        } else {
+        if (!nextUpdate) {
           clearPluginUpdateNotifications(plugin.id);
+          continue;
+        }
+        if (nextUpdate.version !== previousVersion) {
+          notifyAdminsOfPluginUpdate(plugin.id, nextUpdate, plugin.manifest?.version ?? null);
         }
       }
     } catch (error) {

@@ -131,9 +131,20 @@ const queuedStepSchema = v.object({
   downloadAttemptId: v.string(),
   albumGroupJobIds: v.nullish(v.array(v.string()), []),
 });
+const albumGrabStepSchema = v.object({
+  albumGrab: v.literal(true),
+  jobId: v.string(),
+  downloadAttemptId: v.optional(v.string()),
+  albumGroupJobIds: v.array(v.string()),
+});
 type AlbumGrabAttempt = Omit<ReturnType<typeof downloadPipelineQueue.list>[number], "payload"> & {
-  payload: PipelineStep & { albumGroupJobIds: string[] };
+  payload: v.InferOutput<typeof albumGrabStepSchema>;
 };
+function isAlbumGrabAttempt(
+  entry: ReturnType<typeof downloadPipelineQueue.list>[number],
+): entry is AlbumGrabAttempt {
+  return v.safeParse(albumGrabStepSchema, entry.payload).success;
+}
 export type HeldForReview = {
   source: string;
   sourcePath: string;
@@ -633,19 +644,21 @@ function rowToJob(row: DownloadJobsRow) {
     manualReplacementSearch: row.manual_replacement_search === 1,
     retryCycle: row.status === "pending" && row.retry_cycle === 1,
   };
-  const result = Object.assign(job, storedJobState(row)) as typeof job &
-    DownloadJobState & { readonly deniedRemoteSources: RejectedSourceEntry[] };
-  Object.defineProperty(result, "deniedRemoteSources", {
-    enumerable: false,
-    configurable: true,
-    get() {
+  const result = {
+    ...job,
+    ...storedJobState(row),
+    get deniedRemoteSources(): RejectedSourceEntry[] {
       return getRejectedSourcesForTarget({
-        artistName: result.artistName,
-        trackName: result.trackName,
-        trackMbid: result.trackMbid,
-        albumMbid: result.albumMbid,
+        artistName: this.artistName,
+        trackName: this.trackName,
+        trackMbid: this.trackMbid,
+        albumMbid: this.albumMbid,
       });
     },
+  };
+  Object.defineProperty(result, "deniedRemoteSources", {
+    ...Object.getOwnPropertyDescriptor(result, "deniedRemoteSources"),
+    enumerable: false,
   });
   return result;
 }
@@ -1192,12 +1205,15 @@ export class DownloadTracker {
     const attemptId = getActiveDownloadAttemptId(jobId);
     if (!attemptId) return null;
     return (
-      (downloadPipelineQueue.list() as AlbumGrabAttempt[]).find(
-        (entry) =>
-          entry.payload?.albumGrab === true &&
-          entry.payload.downloadAttemptId === attemptId &&
-          entry.payload.albumGroupJobIds?.includes(jobId),
-      ) || null
+      downloadPipelineQueue
+        .list()
+        .filter(isAlbumGrabAttempt)
+        .find(
+          (entry) =>
+            entry.payload.albumGrab === true &&
+            entry.payload.downloadAttemptId === attemptId &&
+            entry.payload.albumGroupJobIds?.includes(jobId),
+        ) || null
     );
   }
 
@@ -1211,9 +1227,10 @@ export class DownloadTracker {
   // A track stops naming its attempt once it is done, so an attempt still
   // importing after its leading track landed is known by its queued step.
   leadsQueuedAlbumGrab(jobId: string) {
-    return (downloadPipelineQueue.list() as AlbumGrabAttempt[]).some(
-      ({ payload }) => payload?.albumGrab === true && payload.jobId === jobId,
-    );
+    return downloadPipelineQueue
+      .list()
+      .filter(isAlbumGrabAttempt)
+      .some(({ payload }) => payload.albumGrab === true && payload.jobId === jobId);
   }
 
   releaseFromAlbumGrab(id: string, reason: string | null = null, options: PendingOptions = {}) {
@@ -1761,7 +1778,7 @@ export class DownloadTracker {
       playlistId,
       playlistGeneration: sourceJob.playlistGeneration,
     });
-    const job = this.getJob(id!)!;
+    const job = this.getJob(id)!;
     job.upgradeForJobId = sourceJob.id;
     this._update(job);
     return id;
@@ -1786,7 +1803,7 @@ export class DownloadTracker {
       playlistId,
       playlistGeneration: getPlaylistDownloadGeneration(playlistId),
     });
-    const job = this.getJob(id!)!;
+    const job = this.getJob(id)!;
     job.upgradeForJobId = sourceJob.id;
     job.manualReplacementSearch = true;
     this._update(job);

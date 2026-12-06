@@ -57,7 +57,7 @@ test("library requests forward caller cancellation", async () => {
         assert.ok(init?.signal);
         requestSignal = init.signal;
         markStarted();
-        init.signal!.addEventListener("abort", () => reject(new Error("aborted")), { once: true });
+        init.signal.addEventListener("abort", () => reject(new Error("aborted")), { once: true });
       });
     try {
       const request = load(controller.signal);
@@ -88,7 +88,7 @@ test("library requests forward caller cancellation", async () => {
         assert.ok(init?.signal);
         requestSignal = init.signal;
         markStarted();
-        init.signal!.addEventListener("abort", () => reject(new Error("aborted")), { once: true });
+        init.signal.addEventListener("abort", () => reject(new Error("aborted")), { once: true });
       });
     try {
       const request = load();
