@@ -43,6 +43,7 @@ test("settings search opens services on their own page and groups on their secti
   assert.deepEqual(paths("slskd"), ["downloads/slskd"]);
   assert.deepEqual(paths("soulseek"), ["downloads/slskd"]);
   assert.ok(paths("sso").includes("users/google"));
+  assert.ok(paths("billing").includes("profile/aurral-account"));
   assert.equal(
     searchSettings("library folder", everything).find((result) => result.path === "library")?.group,
     "Library folder",

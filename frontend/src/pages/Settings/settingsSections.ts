@@ -98,6 +98,10 @@ type SettingsSearchEntry =
 const SETTINGS_SEARCH: Record<SettingsSectionId, Record<string, SettingsSearchEntry>> = {
   profile: {
     "Aurral account": "aurral.org link unlink handle community publish friends",
+    Billing: {
+      item: "aurral-account",
+      keywords: "aurral.org polar subscription plan invoice cancel trial connect servers",
+    },
     "Security & access": "API key X-Api-Key api_key token copy rotate",
     Password: { item: "password", keywords: "change current new confirm local" },
     "Sign-in methods": {
