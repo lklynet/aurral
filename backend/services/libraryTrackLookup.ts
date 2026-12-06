@@ -566,7 +566,7 @@ export function resolveLibraryTracks(
         return useTitleKeys && titleLookups[index]?.core ? [] : [track.trackName];
       }),
       titleKeyPrefixes: useTitleKeys
-        ? [...new Set(titleLookups.flatMap((lookup) => (lookup?.core ? [lookup.core] : [])))]
+        ? [...new Set(titleLookups.flatMap((lookup) => lookup?.keys ?? []))]
         : [],
       paths: descriptors.map((entry, index) => (items[index] ? entry?.filePath : null)),
     }),

@@ -762,6 +762,29 @@ test("playlist entries resolve library tracks across punctuation, Deezer suffixe
   ]);
   assert.equal(liveMatch?.file?.path, livePath);
 
+  addVersionedTrack(
+    "exact-versioned-feature-studio",
+    "Exact Versioned Lookup Song",
+    "Exact Versioned Lookup Studio Album",
+  );
+  addVersionedTrack(
+    "exact-versioned-feature-live",
+    "Exact Versioned Lookup Song (Live)",
+    "Exact Versioned Lookup Live Album",
+  );
+  const exactFeatureLivePath = addVersionedTrack(
+    "exact-versioned-feature-exact-live",
+    "Exact Versioned Lookup Song (feat. Lookup Guest) (Live)",
+    "Exact Versioned Lookup Feature Live Album",
+  );
+  const [exactFeatureLiveMatch] = resolveLibraryTracks([
+    {
+      artistName: versionedArtist.name,
+      trackName: "Exact Versioned Lookup Song (feat. Lookup Guest) (Live)",
+    },
+  ]);
+  assert.equal(exactFeatureLiveMatch?.file?.path, exactFeatureLivePath);
+
   const rawExactPath = addLookupTrack({
     key: "raw-exact-credit-title",
     artistName: "Lookup Raw Exact Artist",
