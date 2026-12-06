@@ -236,7 +236,7 @@ export function StoragePage() {
   const diskSpace = health?.system?.diskSpace ?? [];
 
   return (
-    <SettingsPage title="Storage" back="Status">
+    <SettingsPage title="Storage" back="System">
       <SettingsGroup
         title="Checks"
         actions={

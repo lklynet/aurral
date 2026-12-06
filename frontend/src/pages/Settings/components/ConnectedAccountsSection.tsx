@@ -34,7 +34,7 @@ export function useMyIdentities() {
   });
 }
 
-export function ConnectedAccountsSection() {
+export function ConnectedAccountsSection({ showTitle = true }: { showTitle?: boolean } = {}) {
   const { bootstrap, user } = useAuth();
   const { showSuccess, showError } = useToast();
   const queryClient = useQueryClient();
@@ -90,11 +90,17 @@ export function ConnectedAccountsSection() {
     googleAvailable && !identities.some((identity) => identity.providerType === "google");
 
   if (!identitiesQuery.isError && !identities.length && !canConnectOidc && !canConnectGoogle) {
-    return null;
+    return showTitle ? null : (
+      <SettingsGroup>
+        <p className="settings-group__note">
+          No external sign-in methods are enabled on this server.
+        </p>
+      </SettingsGroup>
+    );
   }
 
   return (
-    <SettingsGroup title="Sign-in methods">
+    <SettingsGroup title={showTitle ? "Sign-in methods" : undefined}>
       {identitiesQuery.isError ? (
         <SettingsNote tone="warning">
           Couldn&apos;t load your sign-in methods.{" "}

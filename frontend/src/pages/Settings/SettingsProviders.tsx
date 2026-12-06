@@ -9,7 +9,7 @@ type ServerSettings = ReturnType<typeof useSettingsData> & ReturnType<typeof use
 
 const ServerSettingsContext = createContext<ServerSettings | null>(null);
 
-const HEALTH_SECTIONS = new Set<SettingsSectionId>(["general", "status", "library", "discovery"]);
+const HEALTH_SECTIONS = new Set<SettingsSectionId>(["system", "library", "notifications"]);
 
 export function ServerSettingsProvider({
   section,

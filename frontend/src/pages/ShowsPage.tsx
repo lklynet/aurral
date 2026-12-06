@@ -129,7 +129,7 @@ function ShowsPage() {
           }
         >
           {canManageServer ? (
-            <SettingsLink to="discovery/ticketmaster" className="btn btn-primary">
+            <SettingsLink to="notifications/ticketmaster" className="btn btn-primary">
               Open Settings
             </SettingsLink>
           ) : null}

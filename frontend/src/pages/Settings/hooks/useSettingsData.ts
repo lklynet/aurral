@@ -388,7 +388,7 @@ export function useSettingsData(showSuccess: Toast, showError: Toast) {
   const clearCacheMutation = useMutation({
     mutationFn: () => parseResponse(discoveryClient.clear.$post()),
     onSuccess: async () => {
-      showSuccess("Artwork cache cleared.");
+      showSuccess("Cache cleared.");
       await refreshHealth();
     },
     onError: (err) => {
@@ -400,7 +400,11 @@ export function useSettingsData(showSuccess: Toast, showError: Toast) {
   const { mutate: clearCache } = clearCacheMutation;
 
   const handleClearCache = useCallback(() => {
-    if (!window.confirm("Clear cached artwork? It will reload as needed. Recommendations stay."))
+    if (
+      !window.confirm(
+        "Clear cached artwork and metadata? They reload as needed. Recommendations stay.",
+      )
+    )
       return;
     clearCache();
   }, [clearCache]);

@@ -16,6 +16,7 @@ import { useStorageHealth } from "../../hooks/useStorageHealth";
 import { desktop } from "../../utils/desktop.ts";
 import {
   SETTINGS_GROUPS,
+  normalizeSettingsPath,
   resolveSettingsPath,
   searchSettings,
   visibleSettingsSections,
@@ -46,20 +47,16 @@ const SECTION_COMPONENTS: Record<SettingsSectionId, LazyExoticComponent<Componen
   listening: lazySection(() => import("./sections/ListeningSection"), "ListeningSection"),
   appearance: lazySection(() => import("./sections/AppearanceSection"), "AppearanceSection"),
   desktop: lazySection(() => import("./sections/DesktopSection"), "DesktopSection"),
-  "shared-links": lazySection(() => import("./sections/SharedLinksSection"), "SharedLinksSection"),
-  general: lazySection(() => import("./sections/GeneralSection"), "GeneralSection"),
+  library: lazySection(() => import("./sections/LibrarySection"), "LibrarySection"),
+  downloads: lazySection(() => import("./sections/DownloadsSection"), "DownloadsSection"),
   connect: lazySection(() => import("./sections/ConnectSection"), "ConnectSection"),
   users: lazySection(() => import("./sections/UsersSection"), "UsersSection"),
-  library: lazySection(() => import("./sections/LibrarySection"), "LibrarySection"),
-  monitoring: lazySection(() => import("./sections/MonitoringSection"), "MonitoringSection"),
-  downloads: lazySection(() => import("./sections/DownloadsSection"), "DownloadsSection"),
-  discovery: lazySection(() => import("./sections/DiscoverySection"), "DiscoverySection"),
   notifications: lazySection(
     () => import("./sections/NotificationsSection"),
     "NotificationsSection",
   ),
   plugins: lazySection(() => import("./sections/PluginsSection"), "PluginsSection"),
-  status: lazySection(() => import("./sections/StatusSection"), "StatusSection"),
+  system: lazySection(() => import("./sections/SystemSection"), "SystemSection"),
   metadata: lazySection(() => import("./sections/MetadataSection"), "MetadataSection"),
 };
 
@@ -127,6 +124,14 @@ function SettingsModalContent({
     setTarget(result.group ? result : null);
   };
 
+  const { open: openSettingsRoute } = route;
+  const normalizedPath = normalizeSettingsPath(route.path);
+  useEffect(() => {
+    if (normalizedPath && route.path && normalizedPath !== route.path) {
+      openSettingsRoute(normalizedPath);
+    }
+  }, [normalizedPath, route.path, openSettingsRoute]);
+
   useEffect(() => {
     const handleKeyDown = (event: KeyboardEvent) => {
       if (event.key !== "/" || event.metaKey || event.ctrlKey || event.altKey) return;
@@ -145,7 +150,7 @@ function SettingsModalContent({
     </Suspense>
   );
   const pane =
-    section.group === "server" ? (
+    section.group !== "account" ? (
       <ServerSettingsGate title={section.label}>{sectionNode}</ServerSettingsGate>
     ) : (
       sectionNode
@@ -238,7 +243,7 @@ function SettingsModalContent({
                               <span className="sr-only">Plugin updates available</span>
                             </span>
                           ) : null}
-                          {entry.id === "status" && hasStorageFailure ? (
+                          {entry.id === "system" && hasStorageFailure ? (
                             <span className="settings-dialog__alert">
                               <span className="sr-only">Storage issues</span>
                             </span>

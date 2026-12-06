@@ -123,7 +123,7 @@ export function AurralAccountProvider({ children }: { children: ReactNode }) {
       void (async () => {
         const { normalizeHubOrigin, readConnectSession } = await import("../hosted/connectAuth.ts");
         const origin = normalizeHubOrigin(options.hubOrigin);
-        const tab = options.tab ?? "connect";
+        const tab = options.tab ?? "profile";
         const currentConnect =
           queryClient.getQueryData<{ connectUrl?: string | null }>(queryKeys.connectStatus)
             ?.connectUrl ?? null;
@@ -160,7 +160,7 @@ export function AurralAccountProvider({ children }: { children: ReactNode }) {
         const next = await signIn({
           hubOrigin: origin,
           title: "Sign in to manage account",
-          subtitle: "Sign in to view your Aurral Connect servers, linked servers, and billing.",
+          subtitle: "Sign in to manage your Aurral account, linked servers, and Connect.",
         });
         if (!next) return;
         setSession(next);

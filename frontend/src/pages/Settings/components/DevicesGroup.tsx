@@ -7,6 +7,7 @@ import { authClient } from "../../../utils/api/clients/auth.ts";
 import { readApiError } from "../../../utils/api/errors.ts";
 import { formatRelativeTime } from "../../../utils/dateTime.ts";
 import { HOSTED, serverUrl } from "../../../utils/server.ts";
+import { SettingsLink } from "../../../navigation/settingsRoute";
 import { SettingsGroup, SettingsRow } from "../SettingsLayout";
 import { AddressRow } from "./AddressRow";
 import { useMyIdentities } from "./ConnectedAccountsSection";
@@ -38,7 +39,13 @@ const deviceName = (userAgent: string | null) => {
   return system ? `${app} on ${system}` : app;
 };
 
-export function DevicesGroup({ userId }: { userId: number }) {
+export function DevicesGroup({
+  userId,
+  showTitle = true,
+}: {
+  userId: number;
+  showTitle?: boolean;
+}) {
   const { user } = useAuth();
   const { showError } = useToast();
   const identities = useMyIdentities();
@@ -77,7 +84,7 @@ export function DevicesGroup({ userId }: { userId: number }) {
     );
   };
   return (
-    <SettingsGroup title="Devices">
+    <SettingsGroup title={showTitle ? "Devices" : undefined}>
       {appOrigin && !HOSTED ? (
         <SettingsRow
           label={new URL(appOrigin).host}
@@ -110,11 +117,20 @@ export function DevicesGroup({ userId }: { userId: number }) {
           label="Connect address"
           address={connectUrl}
           help={
-            !identities.isPending && !hasLocalPassword
-              ? `For Subsonic apps away from home${user?.username ? ` (username: ${user.username})` : ""}. Set a password above first.`
-              : user?.username
-                ? `For Subsonic apps away from home. Username: ${user.username}, with your password.`
-                : "For Subsonic apps away from home, with your username and password."
+            !identities.isPending && !hasLocalPassword ? (
+              <>
+                For Subsonic apps away from home
+                {user?.username ? ` (username: ${user.username})` : ""}.{" "}
+                <SettingsLink to="profile/password" className="settings-link">
+                  Set a password first
+                </SettingsLink>
+                .
+              </>
+            ) : user?.username ? (
+              `For Subsonic apps away from home. Username: ${user.username}, with your password.`
+            ) : (
+              "For Subsonic apps away from home, with your username and password."
+            )
           }
         />
       ) : null}

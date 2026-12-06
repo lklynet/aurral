@@ -280,7 +280,7 @@ export function TasksPage() {
   const queue = tasks?.queue ?? [];
 
   return (
-    <SettingsPage title="Tasks" back="Status">
+    <SettingsPage title="Tasks" back="System">
       {loadError ? (
         <SettingsGroup>
           <SettingsNote tone="error">{loadError}</SettingsNote>
