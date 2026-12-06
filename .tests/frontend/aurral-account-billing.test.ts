@@ -129,3 +129,30 @@ test("past due emphasizes Update payment method and reflects actual access state
   assert.equal(view.primaryAction?.label, "Update payment method");
   assert.equal(view.primaryAction?.primary, true);
 });
+
+test("Polar-managed trial and expired managed subscription open billing portal instead of checkout", () => {
+  const managedTrial = baseProfile();
+  managedTrial.entitlement.status = "trial";
+  managedTrial.entitlement.active = true;
+  managedTrial.entitlement.trialAvailable = false;
+  managedTrial.entitlement.polarSubscriptionId = "sub_123";
+  managedTrial.entitlement.currentPeriodEnd = Date.UTC(2026, 11, 20);
+  managedTrial.billing.hasManagedSubscription = true;
+  managedTrial.billing.hasCustomerPortal = true;
+
+  const trialView = describeConnectBilling(managedTrial, { formatDate });
+  assert.equal(trialView.primaryAction?.kind, "portal");
+  assert.equal(trialView.primaryAction?.label, "Manage billing");
+
+  const elapsedManaged = baseProfile();
+  elapsedManaged.entitlement.status = "active";
+  elapsedManaged.entitlement.active = false;
+  elapsedManaged.entitlement.trialAvailable = false;
+  elapsedManaged.entitlement.polarSubscriptionId = "sub_123";
+  elapsedManaged.billing.hasManagedSubscription = true;
+  elapsedManaged.billing.hasCustomerPortal = true;
+
+  const elapsedView = describeConnectBilling(elapsedManaged, { formatDate });
+  assert.equal(elapsedView.primaryAction?.kind, "portal");
+  assert.equal(elapsedView.primaryAction?.label, "Manage billing");
+});

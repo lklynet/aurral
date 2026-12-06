@@ -95,6 +95,19 @@ export function describeConnectBilling(
   }
 
   if (entitlement.status === "trial" && entitlement.active) {
+    if (billing.hasManagedSubscription) {
+      return {
+        label: "14-day free trial",
+        status: { text: "Active", tone: "ok" },
+        help: `${
+          periodEndText ? `Trial ends ${periodEndText}. ` : ""
+        }Manage your subscription, update your payment method, or cancel in Polar.`,
+        primaryAction: billing.hasCustomerPortal
+          ? { kind: "portal", label: "Manage billing", primary: false, external: true }
+          : { kind: "hub-link", label: "Open aurral.org", primary: false, external: true },
+        secondaryAction: null,
+      };
+    }
     return {
       label: "14-day free trial",
       status: { text: "Active", tone: "ok" },
@@ -105,6 +118,18 @@ export function describeConnectBilling(
         ? { kind: "checkout", label: "Subscribe to Aurral Connect", primary: true, external: true }
         : { kind: "hub-link", label: "Open aurral.org", primary: true, external: true },
       secondaryAction: historyAction,
+    };
+  }
+
+  if (billing.hasManagedSubscription) {
+    return {
+      label: entitlement.status === "trial" ? "Trial ended" : "Subscription paused",
+      status: null,
+      help: "Manage your subscription or update your payment method in Polar to restore remote access.",
+      primaryAction: billing.hasCustomerPortal
+        ? { kind: "portal", label: "Manage billing", primary: true, external: true }
+        : { kind: "hub-link", label: "Open aurral.org", primary: true, external: true },
+      secondaryAction: null,
     };
   }
 

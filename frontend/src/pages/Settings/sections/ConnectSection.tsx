@@ -337,7 +337,10 @@ function SetupConnect({
               onClick={() => {
                 autoStartedRef.current = false;
                 setOpeningCheckout(true);
-                void openConnectCheckout(status.hubOrigin).then((opened) => {
+                void openConnectCheckout({
+                  hubOrigin: status.hubOrigin,
+                  expectedHandle: handle,
+                }).then((opened) => {
                   setOpeningCheckout(false);
                   if (opened) setAwaitingCheckout(true);
                 });

@@ -24,6 +24,7 @@ export interface AurralAccountViewProps {
   hubOrigin?: string | null;
   currentConnectUrl?: string | null;
   lockedInstanceId?: string | null;
+  disableUnlink?: boolean;
   canConfigureConnect?: boolean;
   focusConnect?: boolean;
   onFocusHandled?: () => void;
@@ -42,6 +43,7 @@ export function AurralAccountView({
   hubOrigin,
   currentConnectUrl = null,
   lockedInstanceId = null,
+  disableUnlink = false,
   canConfigureConnect = false,
   focusConnect = false,
   onFocusHandled,
@@ -52,6 +54,7 @@ export function AurralAccountView({
   onRequireSignIn,
 }: AurralAccountViewProps) {
   const origin = normalizeHubOrigin(hubOrigin ?? session?.origin);
+  const matchingSession = session && normalizeHubOrigin(session.origin) === origin ? session : null;
   const deleteInputId = useId();
   const connectGroupRef = useRef<HTMLDivElement>(null);
 
@@ -79,10 +82,10 @@ export function AurralAccountView({
   const busy = Boolean(removingServer || unlinking || billingBusy || deletingAccount);
 
   const loadProfile = useCallback(async () => {
-    if (!session) return;
+    if (!matchingSession) return;
     setLoading(true);
     setError(null);
-    const result = await fetchHubAccountProfile(session.token, origin);
+    const result = await fetchHubAccountProfile(matchingSession.token, origin);
     setLoading(false);
     if (!result.ok) {
       if (result.reason === "unauthorized") {
@@ -93,10 +96,10 @@ export function AurralAccountView({
       return;
     }
     setProfile(result.profile);
-  }, [session, origin, onRequireSignIn]);
+  }, [matchingSession, origin, onRequireSignIn]);
 
   useEffect(() => {
-    if (!session) {
+    if (!matchingSession) {
       setProfile(null);
       setError(null);
       return;
@@ -106,7 +109,7 @@ export function AurralAccountView({
     setPendingRemoveServer(null);
     setPendingUnlink(null);
     void loadProfile();
-  }, [session, loadProfile]);
+  }, [matchingSession, loadProfile]);
 
   useEffect(() => {
     if (!focusConnect || !profile) return;
@@ -115,7 +118,7 @@ export function AurralAccountView({
   }, [focusConnect, profile, onFocusHandled]);
 
   useEffect(() => {
-    if (!awaitingBillingReturn || !session) return;
+    if (!awaitingBillingReturn || !matchingSession) return;
     const refreshFromBilling = () => {
       setAwaitingBillingReturn(false);
       void loadProfile();
@@ -130,9 +133,9 @@ export function AurralAccountView({
       window.removeEventListener("focus", refreshFromBilling);
       document.removeEventListener("visibilitychange", onVisibility);
     };
-  }, [awaitingBillingReturn, session, loadProfile, onAccountChanged]);
+  }, [awaitingBillingReturn, matchingSession, loadProfile, onAccountChanged]);
 
-  if (!session) {
+  if (!matchingSession) {
     return (
       <SettingsGroup>
         <SettingsRow
@@ -149,7 +152,7 @@ export function AurralAccountView({
     );
   }
 
-  const handle = profile?.account.handle ?? session.handle;
+  const handle = profile?.account.handle ?? matchingSession.handle;
   const maxServers = profile?.entitlement.maxServers ?? 3;
   const serverCount = profile?.ownedServers.length ?? 0;
   const expectedDeleteText = handle ?? "DELETE";
@@ -164,7 +167,11 @@ export function AurralAccountView({
     if (!pendingRemoveServer) return;
     setRemovingServer(true);
     setError(null);
-    const result = await removeConnectServer(session.token, pendingRemoveServer.instanceId, origin);
+    const result = await removeConnectServer(
+      matchingSession.token,
+      pendingRemoveServer.instanceId,
+      origin,
+    );
     setRemovingServer(false);
     if (!result.ok) {
       setPendingRemoveServer(null);
@@ -184,7 +191,7 @@ export function AurralAccountView({
     if (!pendingUnlink) return;
     setUnlinking(true);
     setError(null);
-    const result = await unlinkHubAccountLink(session.token, pendingUnlink.id, origin);
+    const result = await unlinkHubAccountLink(matchingSession.token, pendingUnlink.id, origin);
     setUnlinking(false);
     if (!result.ok) {
       setPendingUnlink(null);
@@ -203,7 +210,7 @@ export function AurralAccountView({
   const handleOpenPortal = async () => {
     setBillingBusy(true);
     setError(null);
-    const result = await createHubBillingPortalUrl(session.token, {
+    const result = await createHubBillingPortalUrl(matchingSession.token, {
       hubOrigin: origin,
       returnUrl: window.location.href,
     });
@@ -224,7 +231,7 @@ export function AurralAccountView({
     setBillingBusy(true);
     setError(null);
     const plan = profile?.billing.hasMonthlyPlan ? "monthly" : "yearly";
-    const result = await createHubBillingCheckoutUrl(session.token, plan, {
+    const result = await createHubBillingCheckoutUrl(matchingSession.token, plan, {
       hubOrigin: origin,
       returnUrl: window.location.href,
     });
@@ -249,7 +256,7 @@ export function AurralAccountView({
   const handleDeleteAccount = async () => {
     setDeletingAccount(true);
     setError(null);
-    const result = await deleteHubAccount(session.token, deleteConfirmInput, origin);
+    const result = await deleteHubAccount(matchingSession.token, deleteConfirmInput, origin);
     setDeletingAccount(false);
     if (!result.ok) {
       if (result.reason === "unauthorized") {
@@ -484,7 +491,7 @@ export function AurralAccountView({
                     <button
                       type="button"
                       className="btn btn-secondary btn-sm"
-                      disabled={busy || lockedCurrent}
+                      disabled={busy || lockedCurrent || disableUnlink}
                       onClick={() => setPendingUnlink(link)}
                     >
                       Unlink

@@ -9,10 +9,10 @@ import {
   type ReactNode,
 } from "react";
 import { useQueryClient } from "@tanstack/react-query";
-import { useLocation, useNavigate } from "react-router";
 import { parseResponse } from "hono/client";
 import type { AurralSignInModalProps } from "../components/aurralAccount/AurralSignInModal";
 import type { ConnectSession } from "../hosted/connectAuth.ts";
+import { useSettingsRoute } from "../navigation/settingsRoute";
 import { queryKeys } from "../queryClient.ts";
 import { connectClient } from "../utils/api/clients/connect.ts";
 import { hubLinkClient } from "../utils/api/clients/hubLink.ts";
@@ -56,7 +56,10 @@ interface AurralAccountContextValue {
     forceFresh?: boolean;
   }) => Promise<boolean>;
   openManageAccount: (options?: { focus?: "connect"; hubOrigin?: string | null }) => void;
-  openConnectCheckout: (hubOrigin?: string | null) => Promise<boolean>;
+  openConnectCheckout: (options?: {
+    hubOrigin?: string | null;
+    expectedHandle?: string | null;
+  }) => Promise<boolean>;
   openConnectWizard: (session?: ConnectSession | null, hubOrigin?: string | null) => void;
 }
 
@@ -67,8 +70,7 @@ export function AurralAccountProvider({ children }: { children: ReactNode }) {
   const canManageServer = hasPermission("accessSettings");
   const { showError, showSuccess } = useToast();
   const queryClient = useQueryClient();
-  const navigate = useNavigate();
-  const location = useLocation();
+  const settingsRoute = useSettingsRoute();
 
   const [session, setSession] = useState<ConnectSession | null>(null);
   const [focusConnectSection, setFocusConnectSection] = useState(false);
@@ -81,18 +83,7 @@ export function AurralAccountProvider({ children }: { children: ReactNode }) {
 
   const signInResolverRef = useRef<((session: ConnectSession | null) => void) | null>(null);
 
-  const openSettingsPath = useCallback(
-    (path: string) => {
-      const params = new URLSearchParams(location.search);
-      params.set("settings", path);
-      const state: unknown = location.state;
-      void navigate(
-        { pathname: location.pathname, search: `?${params}`, hash: location.hash },
-        { state },
-      );
-    },
-    [location.hash, location.pathname, location.search, location.state, navigate],
-  );
+  const openSettingsPath = settingsRoute.open;
 
   const signIn = useCallback(
     (options: Omit<SignInRequest, "resolve"> = {}) =>
@@ -165,18 +156,32 @@ export function AurralAccountProvider({ children }: { children: ReactNode }) {
   );
 
   const openConnectCheckout = useCallback(
-    async (hubOrigin?: string | null) => {
+    async (options: { hubOrigin?: string | null; expectedHandle?: string | null } = {}) => {
       const { createHubBillingCheckoutUrl, normalizeHubOrigin, readConnectSession } =
         await import("../hosted/connectAuth.ts");
-      const origin = normalizeHubOrigin(hubOrigin);
+      const origin = normalizeHubOrigin(options.hubOrigin);
+      const expected = options.expectedHandle?.trim().replace(/^@/, "").toLowerCase() || null;
+      const matchesExpected = (candidate: ConnectSession | null) =>
+        Boolean(candidate) &&
+        (!expected ||
+          (candidate?.handle ?? "").trim().replace(/^@/, "").toLowerCase() === expected);
+
       let active = readConnectSession(origin);
-      if (!active) {
+      if (!active || !matchesExpected(active)) {
+        const hadOtherSession = Boolean(active);
         active = await signIn({
           hubOrigin: origin,
+          forceFresh: hadOtherSession,
           title: "Sign in to subscribe",
-          subtitle: "Sign in to your Aurral account to subscribe to Aurral Connect in Polar.",
+          subtitle: expected
+            ? `Sign in as @${expected} to subscribe to Aurral Connect in Polar.`
+            : "Sign in to your Aurral account to subscribe to Aurral Connect in Polar.",
         });
         if (!active) return false;
+      }
+      if (!matchesExpected(active)) {
+        showError(`Sign in as @${expected} to subscribe to Aurral Connect for this server.`);
+        return false;
       }
       setSession(active);
       let checkout = await createHubBillingCheckoutUrl(active.token, "monthly", {
@@ -189,9 +194,15 @@ export function AurralAccountProvider({ children }: { children: ReactNode }) {
           hubOrigin: origin,
           forceFresh: true,
           title: "Sign in to subscribe",
-          subtitle: "Your Aurral sign-in expired. Sign in again to open Polar checkout.",
+          subtitle: expected
+            ? `Your Aurral sign-in expired. Sign in as @${expected} to open Polar checkout.`
+            : "Your Aurral sign-in expired. Sign in again to open Polar checkout.",
         });
         if (!refreshed) return false;
+        if (!matchesExpected(refreshed)) {
+          showError(`Sign in as @${expected} to subscribe to Aurral Connect for this server.`);
+          return false;
+        }
         setSession(refreshed);
         checkout = await createHubBillingCheckoutUrl(refreshed.token, "monthly", {
           hubOrigin: origin,

@@ -5,6 +5,7 @@ import { parseResponse } from "hono/client";
 import { useAurralAccount } from "../../../contexts/AurralAccountContext";
 import { useAuth } from "../../../contexts/AuthContext";
 import { useToast } from "../../../contexts/ToastContext";
+import { normalizeHubOrigin } from "../../../hosted/connectAuth.ts";
 import { useSettingsRoute } from "../../../navigation/settingsRoute";
 import { queryKeys } from "../../../queryClient.ts";
 import { connectStatusQueryOptions } from "../../../queryOptions.ts";
@@ -388,17 +389,23 @@ function AurralAccountSubpage() {
   });
 
   const hubOrigin = hubLink.data?.origin ?? null;
-  const [hydrated, setHydrated] = useState(Boolean(session));
+  const targetOrigin = normalizeHubOrigin(hubOrigin);
+  const matchingSession =
+    session && normalizeHubOrigin(session.origin) === targetOrigin ? session : null;
+  const [hydratedOrigin, setHydratedOrigin] = useState<string | null>(
+    !hubLink.isPending && matchingSession ? targetOrigin : null,
+  );
 
   useEffect(() => {
+    if (hubLink.isPending) return;
     let active = true;
     void hydrateSession(hubOrigin).finally(() => {
-      if (active) setHydrated(true);
+      if (active) setHydratedOrigin(targetOrigin);
     });
     return () => {
       active = false;
     };
-  }, [hubOrigin, hydrateSession]);
+  }, [hubLink.isPending, hubOrigin, targetOrigin, hydrateSession]);
 
   const lockedInstanceId =
     hubLink.data?.state === "linked" &&
@@ -417,9 +424,12 @@ function AurralAccountSubpage() {
     });
   };
 
+  const waitingForSetup =
+    hubLink.isPending || (hydratedOrigin !== targetOrigin && !matchingSession);
+
   return (
     <SettingsPage title="Aurral account" back="Profile">
-      {!hydrated && !session ? (
+      {waitingForSetup ? (
         <SettingsGroup>
           <p className="settings-loading">
             <DotLoader size="sm" label={null} /> Loading Aurral account…
@@ -427,10 +437,11 @@ function AurralAccountSubpage() {
         </SettingsGroup>
       ) : (
         <AurralAccountView
-          session={session}
+          session={matchingSession}
           hubOrigin={hubOrigin}
           currentConnectUrl={connectStatus.data?.connectUrl ?? null}
           lockedInstanceId={lockedInstanceId}
+          disableUnlink={hubLink.isError}
           canConfigureConnect={isAdmin}
           focusConnect={focusConnectSection}
           onFocusHandled={clearFocusConnect}
