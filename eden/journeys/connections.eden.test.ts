@@ -75,8 +75,8 @@ test("a linked account's now playing reaches a custom ListenBrainz server", asyn
   assert.ok(address && typeof address === "object");
   const baseUrl = `http://127.0.0.1:${address.port}`;
 
+  const admin = new AurralApi(ports);
   try {
-    const admin = new AurralApi(ports);
     await admin.login(LOGIN);
     await admin.put("/scrobbling/listenbrainz/link", { url: baseUrl, token: "eden-custom" });
     const status = v.parse(
@@ -90,6 +90,7 @@ test("a linked account's now playing reaches a custom ListenBrainz server", asyn
       submissions.some((body) => body.includes('"listen_type":"playing_now"')),
     );
   } finally {
+    await admin.request("DELETE", "/scrobbling/listenbrainz/link").catch(() => null);
     await new Promise<void>((resolve, reject) =>
       server.close((error) => (error ? reject(error) : resolve())),
     );
