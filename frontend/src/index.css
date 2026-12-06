@@ -14619,6 +14619,42 @@ button.playlist-detail__cover {
   font-size: var(--aurral-font-sm);
 }
 
+.friend-button__icon--hover {
+  display: none;
+}
+
+.friend-button__action--added {
+  color: var(--aurral-success);
+}
+
+.friend-button__action--swap:focus-visible {
+  background-color: color-mix(in srgb, var(--aurral-danger) 12%, var(--aurral-surface));
+  color: var(--aurral-danger);
+}
+
+.friend-button__action--swap:focus-visible .friend-button__icon--rest {
+  display: none;
+}
+
+.friend-button__action--swap:focus-visible .friend-button__icon--hover {
+  display: block;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .friend-button__action--swap:hover:not(:disabled) {
+    background-color: color-mix(in srgb, var(--aurral-danger) 12%, var(--aurral-surface));
+    color: var(--aurral-danger);
+  }
+
+  .friend-button__action--swap:hover:not(:disabled) .friend-button__icon--rest {
+    display: none;
+  }
+
+  .friend-button__action--swap:hover:not(:disabled) .friend-button__icon--hover {
+    display: block;
+  }
+}
+
 .player-queue__tabs {
   display: flex;
   gap: 0.25rem;
