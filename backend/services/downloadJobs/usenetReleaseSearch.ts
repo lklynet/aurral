@@ -331,6 +331,7 @@ export function rankUsenetReleases<Release extends UsenetRelease>(
   const requestContractions = foldDiacritics(names).toLowerCase().match(CONTRACTION) ?? [];
   const comparisons = new Map<string, (title: string) => ReturnType<typeof matchReleaseTitle>>();
   const unspell = matchSpelledOutUmlauts(names);
+  const unspelledRequest = unspell ? readReleaseRequest(context, unspell) : request;
   const expectedYear = getYear(context?.releaseYear);
   const seen = new Set();
   const ranked = [];
@@ -353,7 +354,7 @@ export function rankUsenetReleases<Release extends UsenetRelease>(
     };
     let matched = matchReleaseTitle(title, request);
     if (unspelled !== title && (!matched.admissible || !matched.hasAlbum)) {
-      const alternative = matchReleaseTitle(unspelled, request);
+      const alternative = matchReleaseTitle(unspelled, unspelledRequest);
       if (alternative.admissible) matched = alternative;
     }
     if (!matched.admissible || !matched.hasAlbum) {
@@ -364,7 +365,10 @@ export function rankUsenetReleases<Release extends UsenetRelease>(
         let comparison = comparisons.get(key);
         if (!comparison) {
           const normalize = matchContractions([...requestContractions, ...contractions]);
-          const normalizedRequest = readReleaseRequest(context, normalize);
+          const normalizedRequest = readReleaseRequest(
+            context,
+            unspell ? (value) => normalize(unspell(value)) : normalize,
+          );
           comparison = (value) => matchReleaseTitle(normalize(value), normalizedRequest);
           comparisons.set(key, comparison);
         }
