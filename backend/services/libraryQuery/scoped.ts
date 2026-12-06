@@ -172,10 +172,17 @@ export function getLibraryForTrackMatches({
   mbids = [],
   titles = [],
   paths = [],
-}: LibraryScope & { mbids?: unknown[]; titles?: unknown[]; paths?: unknown[] } = {}) {
+  titleKeyPrefixes = [],
+}: LibraryScope & {
+  mbids?: unknown[];
+  titles?: unknown[];
+  paths?: unknown[];
+  titleKeyPrefixes?: unknown[];
+} = {}) {
   const mbidValues = normalizeLookupValues(mbids);
   const titleValues = normalizeLookupValues(titles);
   const pathValues = normalizeLookupValues(paths);
+  const titleKeyPrefixValues = normalizeLookupValues(titleKeyPrefixes);
   const placeholders = (values: unknown[]) => values.map(() => "?").join(",");
   const sources = [...SOURCES];
   const trackIds = chunked(pathValues).flatMap((chunk) =>
@@ -200,6 +207,22 @@ export function getLibraryForTrackMatches({
       sql: `track.title COLLATE NOCASE IN (${placeholders(chunk)})`,
       chunk,
     })),
+    ...(titleKeyPrefixValues.length
+      ? [
+          {
+            sql: `track.id IN (
+              WITH wanted(key) AS (SELECT value FROM json_each(?))
+              SELECT document.entity_id
+              FROM wanted
+              CROSS JOIN library_search_documents AS document
+              WHERE document.entity_kind = 'track'
+                AND document.title_key >= wanted.key
+                AND document.title_key < (wanted.key || char(1114111))
+            )`,
+            chunk: [JSON.stringify(titleKeyPrefixValues)],
+          },
+        ]
+      : []),
   ];
   if (!clauses.length) return { artists: [], albums: [], tracks: [] };
   const addMissingById = <T extends { id: number }>(target: Map<number, T>, entities: T[]) => {
