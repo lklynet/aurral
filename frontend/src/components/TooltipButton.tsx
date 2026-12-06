@@ -4,6 +4,7 @@ import Tooltip from "./Tooltip";
 type TooltipButtonProps = ComponentPropsWithoutRef<"button"> & {
   label?: string;
   tooltipPlacement?: "side" | "top";
+  tooltipDelay?: number;
 };
 
 const TooltipButton = forwardRef<HTMLButtonElement, TooltipButtonProps>(function TooltipButton(
@@ -15,6 +16,7 @@ const TooltipButton = forwardRef<HTMLButtonElement, TooltipButtonProps>(function
     disabled = false,
     title: tooltipTitle,
     tooltipPlacement,
+    tooltipDelay = 1000,
     "aria-label": ariaLabel,
     ...buttonProps
   },
@@ -23,7 +25,7 @@ const TooltipButton = forwardRef<HTMLButtonElement, TooltipButtonProps>(function
   const tooltipLabel = tooltipTitle ?? label;
 
   return (
-    <Tooltip content={tooltipLabel} placement={tooltipPlacement} delay={1000}>
+    <Tooltip content={tooltipLabel} placement={tooltipPlacement} delay={tooltipDelay}>
       <button
         {...buttonProps}
         ref={ref}
