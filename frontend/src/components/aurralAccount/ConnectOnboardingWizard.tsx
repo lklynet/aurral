@@ -241,7 +241,6 @@ export function ConnectOnboardingWizard({
               name: serverName.trim(),
               slug: normalizedSlug,
               startTrial: !effectiveSubscribed && effectiveTrial,
-              allowHubSignIn: true,
             },
           }),
         );
@@ -411,8 +410,8 @@ export function ConnectOnboardingWizard({
                   <div className="aurral-acct-toggle-row__copy">
                     <p className="aurral-acct-toggle-row__title">Sign in with Aurral</p>
                     <p className="aurral-acct-toggle-row__desc">
-                      Use {session.handle ? `@${session.handle}` : "your Aurral account"} to sign in
-                      to this server instead of your local password.
+                      Use {session.handle ? `@${session.handle}` : "your Aurral account"} on this
+                      server&apos;s login page instead of your local password.
                     </p>
                   </div>
                   <PillToggle

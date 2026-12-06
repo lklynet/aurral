@@ -208,10 +208,12 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
           const me = await parseResponse(authClient.me.$get());
           setUser(me.user || null);
           setIsAuthenticated(!!me.user);
+          return !!me.user;
         } catch {
           clearAuthStorage();
           setUser(null);
           setIsAuthenticated(false);
+          return false;
         }
       } else {
         setUser(null);
