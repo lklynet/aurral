@@ -15,6 +15,7 @@ import {
   getAvailableLibraryMediaPaths,
   getLibraryMediaPaths,
   chooseLibraryAlbumRelease,
+  getLibraryAlbumIdsForMediaScopes,
   getLibraryAlbumsToList,
   getUnresolvedLibraryArtists,
   getUntaggedLibraryAlbums,
@@ -24,6 +25,7 @@ import {
   removeLibraryMediaFiles,
   removeMissingLibraryMediaFiles,
   reconcileLibraryAlbums,
+  reconcileLibraryAlbumTrackCopies,
   storeLibraryAlbumTrackList,
   upsertLibraryArtist,
   type UntaggedLibraryAlbum,
@@ -144,6 +146,8 @@ async function syncLibraryFlowFiles(
   force: boolean,
   changedPaths: string[] | null,
   changedFiles: Set<string>,
+  mergedAlbumIds: Set<number>,
+  reconciledAlbumIds: Set<number>,
   searchState: { synced: boolean },
   progress: LibraryScanProgressTracker,
 ): Promise<FolderScan> {
@@ -158,6 +162,8 @@ async function syncLibraryFlowFiles(
     metadataEnricher: (_metadata, filePath) => jobMetadataByPath.get(path.resolve(filePath)),
     syncSearch: targeted ? true : "auto",
     changedFiles,
+    mergedAlbumIds,
+    reconciledAlbumIds,
     searchState,
     progress: progress.part("flow"),
   });
@@ -240,7 +246,7 @@ function holdsMostSongs(album: UntaggedLibraryAlbum, group: NormalizedAlbum) {
 // that holds at least half of its songs, so it lists its tracks like a tagged
 // album.
 async function matchUntaggedLibraryAlbums(retry: boolean) {
-  let changed = false;
+  const matchedAlbumIds: number[] = [];
   for (const album of getUntaggedLibraryAlbums({ retry })) {
     let releaseGroup;
     try {
@@ -259,10 +265,14 @@ async function matchUntaggedLibraryAlbums(retry: boolean) {
       );
       break;
     }
-    if (!releaseGroup) noteLibraryAlbumLookup(album.id, album.basis);
-    else if (assignLibraryAlbumReleaseGroup(album.id, releaseGroup) != null) changed = true;
+    if (!releaseGroup) {
+      noteLibraryAlbumLookup(album.id, album.basis);
+    } else {
+      const matchedAlbumId = assignLibraryAlbumReleaseGroup(album.id, releaseGroup);
+      if (matchedAlbumId != null) matchedAlbumIds.push(matchedAlbumId);
+    }
   }
-  return changed;
+  return matchedAlbumIds;
 }
 
 // Each album with a MusicBrainz release group lists the tracks of the release
@@ -270,10 +280,11 @@ async function matchUntaggedLibraryAlbums(retry: boolean) {
 // metadata when only the listing rules changed. A release group
 // MusicBrainz does not have, or one that is not the album's, as files tagged
 // by a wrong guess carry, lists only the album's files.
-async function completeLibraryTrackLists() {
+async function completeLibraryTrackLists(albumIds: Iterable<number> | null = null) {
   let changed = false;
   let unavailable: unknown = null;
-  await mapWithConcurrency(getLibraryAlbumsToList(), 4, async (album: LibraryAlbumToList) => {
+  const albums = getLibraryAlbumsToList(albumIds);
+  await mapWithConcurrency(albums, 4, async (album: LibraryAlbumToList) => {
     if (unavailable) return;
     let metadata = null;
     try {
@@ -337,6 +348,8 @@ async function scanReadOnlyFolders(
     force,
     isExcluded,
     changedFiles,
+    mergedAlbumIds,
+    reconciledAlbumIds,
     searchState,
     progress,
   }: {
@@ -345,6 +358,8 @@ async function scanReadOnlyFolders(
     force: boolean;
     isExcluded: ReturnType<typeof createLibraryScanExclusion>;
     changedFiles: Set<string>;
+    mergedAlbumIds: Set<number>;
+    reconciledAlbumIds: Set<number>;
     searchState: { synced: boolean };
     progress: LibraryScanProgressTracker;
   },
@@ -360,6 +375,8 @@ async function scanReadOnlyFolders(
           syncSearch: Array.isArray(changedPaths) ? true : "auto",
           isExcluded,
           changedFiles,
+          mergedAlbumIds,
+          reconciledAlbumIds,
           searchState,
           progressFor: (rootPath) => progress.part(`readonly:${rootPath}`),
         })
@@ -370,7 +387,7 @@ async function scanReadOnlyFolders(
   );
   const removed = removeMissingLibraryMediaFiles("readonly", leftPaths);
   for (const filePath of removed) changedFiles.add(filePath);
-  if (removed.length > 0) reconcileLibraryAlbums();
+  if (removed.length > 0) reconcileLibraryAlbums(reconciledAlbumIds);
   return { ...scan, changed: scan.changed || removed.length > 0 };
 }
 
@@ -418,6 +435,8 @@ async function expectScanTotals(
 
 export const LIBRARY_INDEX_FINISHING_STEPS = 5;
 
+const SCAN_MEDIA_SOURCES = ["aurral", "readonly", "flow"] as const;
+
 const skippedScan = () => ({
   skipped: true,
   filesSeen: 0,
@@ -440,6 +459,11 @@ export async function scanConfiguredLibrary({
 } = {}) {
   const jobMetadataByPath = getJobMetadataByPath();
   const targeted = Array.isArray(changedPaths);
+  const albumIdsToList = targeted
+    ? getLibraryAlbumIdsForMediaScopes(changedPaths, SCAN_MEDIA_SOURCES)
+    : null;
+  const mergedAlbumIds = new Set<number>();
+  const reconciledAlbumIds = new Set<number>();
   const localPaths = pathsWithin(musicRoot, changedPaths);
   let local: FolderScan | undefined;
   let flow: FolderScan = skippedScan();
@@ -489,6 +513,8 @@ export async function scanConfiguredLibrary({
             syncSearch: targeted ? true : "auto",
             isExcluded: libraryExclusion,
             changedFiles,
+            mergedAlbumIds,
+            reconciledAlbumIds,
             searchState,
             progress: progress.part("aurral"),
           });
@@ -499,6 +525,8 @@ export async function scanConfiguredLibrary({
         force,
         targeted ? localPaths : null,
         changedFiles,
+        mergedAlbumIds,
+        reconciledAlbumIds,
         searchState,
         progress,
       );
@@ -515,6 +543,8 @@ export async function scanConfiguredLibrary({
         force,
         isExcluded: readOnlyExclusion,
         changedFiles,
+        mergedAlbumIds,
+        reconciledAlbumIds,
         searchState,
         progress,
       });
@@ -528,10 +558,31 @@ export async function scanConfiguredLibrary({
     }
     artistsResolved = (await resolveUnmatchedLibraryArtists()) || artistsResolved;
     progress.step();
-    albumsMatched = await matchUntaggedLibraryAlbums(force);
+    const matchedAlbumIds = await matchUntaggedLibraryAlbums(force);
+    albumsMatched = matchedAlbumIds.length > 0;
     progress.step();
-    tracksListed = await completeLibraryTrackLists();
-    if (tracksListed) reconcileLibraryAlbums();
+    if (albumIdsToList !== null) {
+      for (const albumId of matchedAlbumIds) albumIdsToList.add(albumId);
+      for (const albumId of mergedAlbumIds) albumIdsToList.add(albumId);
+      for (const albumId of reconciledAlbumIds) albumIdsToList.add(albumId);
+      // Scan-time album merges can move files that were already current, so the
+      // request paths need reading again after scanning as well as the changed files.
+      for (const albumId of getLibraryAlbumIdsForMediaScopes(
+        [...(changedPaths || []), ...changedFiles],
+        SCAN_MEDIA_SOURCES,
+      )) {
+        albumIdsToList.add(albumId);
+      }
+    }
+    tracksListed = await completeLibraryTrackLists(albumIdsToList);
+    if (tracksListed) {
+      const followUpAlbumIds = new Set<number>();
+      reconcileLibraryAlbums(followUpAlbumIds);
+      if (albumIdsToList !== null && followUpAlbumIds.size > 0) {
+        tracksListed = (await completeLibraryTrackLists(followUpAlbumIds)) || tracksListed;
+        reconcileLibraryAlbumTrackCopies(followUpAlbumIds);
+      }
+    }
     progress.step();
     if (!targeted) {
       await removePlaylistTracksWithoutDownloads().catch((error) => {

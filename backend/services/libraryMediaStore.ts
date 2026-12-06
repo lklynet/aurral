@@ -1405,6 +1405,23 @@ type MatchableTrack = Pick<
   "id" | "title" | "identity_key" | "disc_number" | "track_number"
 >;
 
+const albumFilesForListingStmt = db.prepare<
+  [number],
+  Pick<LibraryTracksRow, "mbid" | "title"> &
+    Pick<LibraryMediaFilesRow, "path"> & { mtimeMs: number | null }
+>(
+  `SELECT DISTINCT track.mbid, track.title, media.path, media.mtime_ms AS mtimeMs
+   FROM library_album_tracks AS link
+   JOIN library_tracks AS track ON track.id = link.track_id
+   JOIN library_media_files AS media ON media.track_id = track.id
+     AND (media.album_id = link.album_id OR media.album_id IS NULL)
+   WHERE link.album_id = ?
+   ORDER BY media.path`,
+);
+
+const albumFileMembership = (albumId: number) =>
+  JSON.stringify(albumFilesForListingStmt.all(albumId).map((file) => [file.path, file.mtimeMs]));
+
 const albumTracksStmt = db.prepare<[number], LibraryAlbumTrack>(
   `SELECT track.*, link.disc_number, link.track_number,
      EXISTS (
@@ -1556,6 +1573,7 @@ function foldLibraryAlbum(
   tracks: LibraryAlbumTrack[],
   target: LibraryAlbumsRow,
 ) {
+  const beforeMembership = albumFileMembership(target.id);
   const targetTracks = albumTracksStmt.all(target.id);
   const dropped = [];
   for (const track of tracks) {
@@ -1577,6 +1595,7 @@ function foldLibraryAlbum(
   ).run(album.id, target.id);
   rekeyLibraryAlbum(album.id, target.identity_key);
   for (const trackId of dropped) unlinkFilelessAlbumTrack(target.id, trackId);
+  return albumFileMembership(target.id) !== beforeMembership;
 }
 
 const releaseTaggedAlbumStmt = db.prepare<[number], { 1: number }>(
@@ -1648,45 +1667,91 @@ function planUnfiledTrackDrops({ id: albumId }: { id: number }) {
 // never asks the metadata provider about the whole Library.
 export const LIBRARY_TRACK_LIST_RULE = 3;
 
+const albumIdsForMediaScopeStmt = db.prepare<
+  [string, string, string, string, string],
+  { albumId: number }
+>(
+  `SELECT link.album_id AS albumId
+   FROM library_media_files AS media
+   JOIN library_album_tracks AS link ON link.track_id = media.track_id
+     AND (media.album_id = link.album_id OR media.album_id IS NULL)
+   WHERE media.source = ? AND media.path = ?
+   UNION
+   SELECT link.album_id AS albumId
+   FROM library_media_files AS media
+   JOIN library_album_tracks AS link ON link.track_id = media.track_id
+     AND (media.album_id = link.album_id OR media.album_id IS NULL)
+   WHERE media.source = ? AND media.path >= ? AND media.path < ?`,
+);
+export function getLibraryAlbumIdsForMediaScopes(
+  scopes: Iterable<string> | null | undefined,
+  sources: Iterable<string>,
+) {
+  const albumIds = new Set<number>();
+  const mediaScopes = new Set(
+    [...(scopes || [])]
+      .map((scope) => normalizeText(scope))
+      .filter(Boolean)
+      .map((scope) => path.resolve(scope)),
+  );
+  const mediaSources = new Set([...sources].map(normalizeText).filter(Boolean));
+  for (const scope of mediaScopes) {
+    const prefix = scope.endsWith(path.sep) ? scope : `${scope}${path.sep}`;
+    const upperBound = `${prefix.slice(0, -1)}${String.fromCharCode(path.sep.charCodeAt(0) + 1)}`;
+    for (const source of mediaSources) {
+      for (const row of albumIdsForMediaScopeStmt.iterate(
+        source,
+        scope,
+        source,
+        prefix,
+        upperBound,
+      )) {
+        albumIds.add(row.albumId);
+      }
+    }
+  }
+  return albumIds;
+}
+
+type LibraryAlbumToListRow = Pick<LibraryAlbumsRow, "id" | "mbid"> & {
+  releaseGroupMbid: string;
+  artistMbid: string | null;
+  listedFor: string | null;
+  listedRule: number | null;
+};
+
+const libraryAlbumsToListSelect = `SELECT album.id, album.mbid, album.release_group_mbid AS releaseGroupMbid, artist.mbid AS artistMbid,
+   CASE WHEN json_valid(album.metadata_json) THEN json_extract(album.metadata_json, '$.trackList.for') END AS listedFor,
+   CASE WHEN json_valid(album.metadata_json) THEN json_extract(album.metadata_json, '$.trackList.rule') END AS listedRule
+ FROM library_albums AS album
+ LEFT JOIN library_artists AS artist ON artist.id = album.artist_id`;
+const libraryAlbumsToListFilter = `WHERE album.release_group_mbid IS NOT NULL
+   AND NOT (json_valid(album.metadata_json)
+     AND COALESCE(json_extract(album.metadata_json, '$.trackListComplete'), 0) = 1)
+ ORDER BY album.id`;
+const libraryAlbumsToListStmt = db.prepare<[], LibraryAlbumToListRow>(
+  `${libraryAlbumsToListSelect} ${libraryAlbumsToListFilter}`,
+);
+const scopedLibraryAlbumsToListStmt = db.prepare<[string], LibraryAlbumToListRow>(
+  `${libraryAlbumsToListSelect}
+   JOIN json_each(?) AS scope ON scope.value = album.id
+   ${libraryAlbumsToListFilter}`,
+);
+
 // Albums with a MusicBrainz release group whose track list Aurral has not
 // stored, or stored for other files or before they were retagged, with their
 // artist and the songs of their files. A requested album already has the
 // track list it was requested with.
-export function getLibraryAlbumsToList() {
-  const albums = db
-    .prepare<
-      [],
-      Pick<LibraryAlbumsRow, "id" | "mbid"> & {
-        releaseGroupMbid: string;
-        artistMbid: string | null;
-        listedFor: string | null;
-        listedRule: number | null;
-      }
-    >(
-      `SELECT album.id, album.mbid, album.release_group_mbid AS releaseGroupMbid, artist.mbid AS artistMbid,
-       CASE WHEN json_valid(album.metadata_json) THEN json_extract(album.metadata_json, '$.trackList.for') END AS listedFor,
-       CASE WHEN json_valid(album.metadata_json) THEN json_extract(album.metadata_json, '$.trackList.rule') END AS listedRule
-     FROM library_albums AS album
-     LEFT JOIN library_artists AS artist ON artist.id = album.artist_id
-     WHERE album.release_group_mbid IS NOT NULL
-       AND NOT (json_valid(album.metadata_json)
-         AND COALESCE(json_extract(album.metadata_json, '$.trackListComplete'), 0) = 1)
-     ORDER BY album.id`,
-    )
-    .iterate();
-  const albumFiles = db.prepare<
-    [number],
-    Pick<LibraryTracksRow, "mbid" | "title"> &
-      Pick<LibraryMediaFilesRow, "path"> & { mtimeMs: number | null }
-  >(
-    `SELECT DISTINCT track.mbid, track.title, media.path, media.mtime_ms AS mtimeMs
-     FROM library_album_tracks AS link
-     JOIN library_tracks AS track ON track.id = link.track_id
-     JOIN library_media_files AS media ON media.track_id = track.id
-       AND (media.album_id = link.album_id OR media.album_id IS NULL)
-     WHERE link.album_id = ?
-     ORDER BY media.path`,
-  );
+export function getLibraryAlbumsToList(albumIds: Iterable<number> | null = null) {
+  const scopedAlbumIds =
+    albumIds == null
+      ? null
+      : [...new Set([...albumIds].map(Number).filter((id) => Number.isSafeInteger(id) && id > 0))];
+  if (scopedAlbumIds?.length === 0) return [];
+  const albums = scopedAlbumIds
+    ? scopedLibraryAlbumsToListStmt.iterate(JSON.stringify(scopedAlbumIds))
+    : libraryAlbumsToListStmt.iterate();
+  const albumFiles = albumFilesForListingStmt;
   const pending = [];
   for (const { listedFor, listedRule, ...album } of albums) {
     const songs = albumFiles.all(album.id);
@@ -2629,7 +2694,10 @@ const artistAlbumsStmt = db.prepare<[number, number], LibraryAlbumsRow>(
   "SELECT * FROM library_albums WHERE artist_id = ? AND id != ? ORDER BY id",
 );
 
-function planAlbumTidy({ id, owned, has_files }: { id: number; owned: number; has_files: number }) {
+function planAlbumTidy(
+  { id, owned, has_files }: { id: number; owned: number; has_files: number },
+  reconciledAlbumIds?: Set<number>,
+) {
   if (!has_files && owned) return null;
   const album = albumStmt.get(id);
   if (!album) return null;
@@ -2644,18 +2712,51 @@ function planAlbumTidy({ id, owned, has_files }: { id: number; owned: number; ha
   );
   const target = chooseLibraryAlbum(siblings, titles);
   if ((!target && hasFiles) || (!hasFiles && album.owned)) return null;
-  return () =>
-    target ? foldLibraryAlbum(album, tracks, target) : removeEmptyLibraryAlbum(album, tracks);
+  return () => {
+    if (!target) {
+      removeEmptyLibraryAlbum(album, tracks);
+      return;
+    }
+    if (foldLibraryAlbum(album, tracks, target)) reconciledAlbumIds?.add(target.id);
+  };
 }
 
 const markLibraryTidiedStmt = db.prepare<[number, number]>(
   "INSERT INTO library_scan_runs (source, status, started_at, completed_at) VALUES ('library-tidy', 'complete', ?, ?)",
 );
 
+// A bounded track-list refresh can make an existing file the copy of a song
+// the refresh just listed. Fold only albums whose membership brought them
+// into scope; the full reconcile remains the scan-wide cleanup.
+export function reconcileLibraryAlbumTrackCopies(albumIds: Iterable<number>) {
+  let changed = false;
+  for (const id of new Set(
+    [...albumIds].map(Number).filter((albumId) => Number.isSafeInteger(albumId) && albumId > 0),
+  )) {
+    try {
+      const tidied = db.transaction(() => {
+        const write = planTrackCopyFolds({ id });
+        write?.();
+        return Boolean(write);
+      })();
+      if (tidied) changed = true;
+    } catch (error) {
+      logger.warn("library", "Could not fold Library track copies", {
+        albumId: id,
+        reason: safeLogDiagnostic(error),
+      });
+    }
+  }
+  if (changed) {
+    invalidateLibraryManagementCache();
+    invalidateLibraryCache();
+  }
+}
+
 // Removed rows take their timestamps with them, so a tidy that changed
 // anything stamps a time after the Library's last one, or Subsonic clients
 // asking whether the index changed keep what was removed.
-export function reconcileLibraryAlbums() {
+export function reconcileLibraryAlbums(reconciledAlbumIds?: Set<number>) {
   const indexedAt = getLibraryIndexLastModified() ?? 0;
   let changed = 0;
   // A tidy reads the whole Library outside any write, so it never keeps other
@@ -2684,7 +2785,7 @@ export function reconcileLibraryAlbums() {
   };
   try {
     changed += repairLibraryFileAlbums();
-    tidyAlbums(untidyAlbumsStmt.all(), planAlbumTidy);
+    tidyAlbums(untidyAlbumsStmt.all(), (album) => planAlbumTidy(album, reconciledAlbumIds));
     tidyAlbums(trackCopyAlbumsStmt.all(), planTrackCopyFolds);
     tidyAlbums(unfiledAlbumsStmt.all(), planUnfiledTrackDrops);
   } finally {
@@ -2700,7 +2801,7 @@ export function reconcileLibraryAlbums() {
 // Downloads once took an album's release ID for its release group, and the
 // scan filed them under a second album keyed by that release ID. Each such
 // album folds into the album the release belongs to.
-export function mergeReleaseKeyedLibraryAlbums() {
+export function mergeReleaseKeyedLibraryAlbums(mergedAlbumIds?: Set<number>) {
   const pairs = db
     .prepare<[], { duplicateId: number; duplicateKey: string; albumId: number; albumKey: string }>(
       `SELECT duplicate.id AS duplicateId, duplicate.identity_key AS duplicateKey,
@@ -2735,6 +2836,7 @@ export function mergeReleaseKeyedLibraryAlbums() {
       touchLibraryAlbum(pair.albumId);
     }
   })();
+  for (const pair of pairs) mergedAlbumIds?.add(pair.albumId);
   for (const pair of pairs) syncLibrarySearchAlbum(pair.albumId);
   invalidateLibraryCache();
   return pairs.length;
