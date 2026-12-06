@@ -2119,7 +2119,7 @@ test("Subsonic compilation songs resolve the performer's real artist ID and play
   assert.equal(resolved.song.artists[0]?.musicBrainzId, cartiMbid);
   assert.equal(resolved.song.artists[0]?.id, idFor("artist", carti.identity_key));
   assert.equal(resolved.artistMbid, cartiMbid);
-  const artistPage = subsonic.getArtist(resolved.song.artists[0]!.id);
+  const artistPage = subsonic.getArtist(resolved.song.artists[0].id);
   assert.equal(artistPage?.name, "Playboi Carti");
 
   assert.deepEqual(Object.fromEntries(libraryTagsByPath([taggedPath, untaggedPath])), {

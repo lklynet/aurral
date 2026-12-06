@@ -336,24 +336,23 @@ function runModel(history: QueueHistory): ModelOutcome {
       }
       case "claim": {
         for (const job of jobs.values()) {
-          if (job.state === "running" && job.leaseUntil !== null && job.leaseUntil <= now) {
-            if (job.cancelRequested) {
-              job.state = "cancelled";
-              job.finishedAt = now;
-              reached.add("expired-cancelled");
-            } else if (job.attempts >= job.maxAttempts) {
-              job.state = "failed";
-              job.finishedAt = now;
-              reached.add("expired-failed");
-            } else {
-              job.state = "pending";
-              job.finishedAt = null;
-              reached.add("expired-requeued");
-            }
-            job.lastError = "The worker stopped renewing its claim";
-            job.workerId = null;
-            job.leaseUntil = null;
+          if (job.state !== "running" || job.leaseUntil === null || job.leaseUntil > now) continue;
+          if (job.cancelRequested) {
+            job.state = "cancelled";
+            job.finishedAt = now;
+            reached.add("expired-cancelled");
+          } else if (job.attempts >= job.maxAttempts) {
+            job.state = "failed";
+            job.finishedAt = now;
+            reached.add("expired-failed");
+          } else {
+            job.state = "pending";
+            job.finishedAt = null;
+            reached.add("expired-requeued");
           }
+          job.lastError = "The worker stopped renewing its claim";
+          job.workerId = null;
+          job.leaseUntil = null;
         }
         const due = [...jobs.values()]
           .filter((j) => j.state === "pending" && j.runAt <= now)
@@ -393,164 +392,164 @@ function runModel(history: QueueHistory): ModelOutcome {
       case "ack": {
         if (handles.length === 0) {
           result = "no-handle";
+          break;
+        }
+        const handle = handles[action.handleIndex % handles.length]!;
+        const job = jobs.get(handle.jobId)!;
+        targetJobId = job.id;
+        handleAttempts = handle.attempts;
+        if (isHandleLive(job, handle, now)) {
+          if (job.cancelRequested) reached.add("ack-after-cancel");
+          if (action.viaWithPayload) reached.add("with-payload-mutator");
+          job.state = "done";
+          job.finishedAt = now;
+          job.leaseUntil = null;
+          result = true;
         } else {
-          const handle = handles[action.handleIndex % handles.length]!;
-          const job = jobs.get(handle.jobId)!;
-          targetJobId = job.id;
-          handleAttempts = handle.attempts;
-          if (isHandleLive(job, handle, now)) {
-            if (job.cancelRequested) reached.add("ack-after-cancel");
-            if (action.viaWithPayload) reached.add("with-payload-mutator");
-            job.state = "done";
-            job.finishedAt = now;
-            job.leaseUntil = null;
-            result = true;
-          } else {
-            if (
-              job.state === "running" &&
-              job.workerId === handle.workerId &&
-              job.claimGen === handle.claimGen &&
-              job.leaseUntil !== null &&
-              job.leaseUntil <= now
-            ) {
-              reached.add("stale-expired-before-claim");
-            } else if (
-              job.state === "running" &&
-              job.workerId === handle.workerId &&
-              job.claimGen !== handle.claimGen
-            ) {
-              reached.add("stale-same-worker-reclaim");
-            }
-            result = false;
+          if (
+            job.state === "running" &&
+            job.workerId === handle.workerId &&
+            job.claimGen === handle.claimGen &&
+            job.leaseUntil !== null &&
+            job.leaseUntil <= now
+          ) {
+            reached.add("stale-expired-before-claim");
+          } else if (
+            job.state === "running" &&
+            job.workerId === handle.workerId &&
+            job.claimGen !== handle.claimGen
+          ) {
+            reached.add("stale-same-worker-reclaim");
           }
+          result = false;
         }
         break;
       }
       case "fail": {
         if (handles.length === 0) {
           result = "no-handle";
+          break;
+        }
+        const handle = handles[action.handleIndex % handles.length]!;
+        const job = jobs.get(handle.jobId)!;
+        targetJobId = job.id;
+        handleAttempts = handle.attempts;
+        if (isHandleLive(job, handle, now)) {
+          if (job.cancelRequested) reached.add("fail-after-cancel");
+          job.state = "failed";
+          job.finishedAt = now;
+          job.leaseUntil = null;
+          job.lastError = action.error.slice(0, 2000);
+          result = true;
+          reached.add("fail-live");
         } else {
-          const handle = handles[action.handleIndex % handles.length]!;
-          const job = jobs.get(handle.jobId)!;
-          targetJobId = job.id;
-          handleAttempts = handle.attempts;
-          if (isHandleLive(job, handle, now)) {
-            if (job.cancelRequested) reached.add("fail-after-cancel");
-            job.state = "failed";
-            job.finishedAt = now;
-            job.leaseUntil = null;
-            job.lastError = action.error.slice(0, 2000);
-            result = true;
-            reached.add("fail-live");
-          } else {
-            result = false;
-            reached.add("fail-stale");
-          }
+          result = false;
+          reached.add("fail-stale");
         }
         break;
       }
       case "retry": {
         if (handles.length === 0) {
           result = "no-handle";
-        } else {
-          const handle = handles[action.handleIndex % handles.length]!;
-          const job = jobs.get(handle.jobId)!;
-          targetJobId = job.id;
-          handleAttempts = handle.attempts;
-          if (isHandleLive(job, handle, now)) {
-            if (job.cancelRequested) {
-              job.state = "cancelled";
-              job.finishedAt = now;
-              reached.add("retry-cancelled");
-            } else {
-              job.state = "pending";
-              job.finishedAt = null;
-              reached.add("retry-live");
-            }
-            job.workerId = null;
-            job.leaseUntil = null;
-            job.runAt = now + Math.max(0, action.delayMs);
-            job.lastError = action.error.slice(0, 2000);
-            result = true;
+          break;
+        }
+        const handle = handles[action.handleIndex % handles.length]!;
+        const job = jobs.get(handle.jobId)!;
+        targetJobId = job.id;
+        handleAttempts = handle.attempts;
+        if (isHandleLive(job, handle, now)) {
+          if (job.cancelRequested) {
+            job.state = "cancelled";
+            job.finishedAt = now;
+            reached.add("retry-cancelled");
           } else {
-            result = false;
-            reached.add("retry-stale");
+            job.state = "pending";
+            job.finishedAt = null;
+            reached.add("retry-live");
           }
+          job.workerId = null;
+          job.leaseUntil = null;
+          job.runAt = now + Math.max(0, action.delayMs);
+          job.lastError = action.error.slice(0, 2000);
+          result = true;
+        } else {
+          result = false;
+          reached.add("retry-stale");
         }
         break;
       }
       case "requeue": {
         if (handles.length === 0) {
           result = "no-handle";
-        } else {
-          const handle = handles[action.handleIndex % handles.length]!;
-          const job = jobs.get(handle.jobId)!;
-          targetJobId = job.id;
-          handleAttempts = handle.attempts;
-          if (isHandleLive(job, handle, now)) {
-            if (job.cancelRequested) {
-              job.state = "cancelled";
-              job.finishedAt = now;
-              reached.add("requeue-cancelled");
-            } else {
-              job.state = "pending";
-              job.finishedAt = null;
-            }
-            job.workerId = null;
-            job.leaseUntil = null;
-            job.runAt = now + 1000;
-            const refund = action.refundAttempt ?? true;
-            job.attempts = Math.max(0, job.attempts - (refund ? 1 : 0));
-            result = true;
+          break;
+        }
+        const handle = handles[action.handleIndex % handles.length]!;
+        const job = jobs.get(handle.jobId)!;
+        targetJobId = job.id;
+        handleAttempts = handle.attempts;
+        if (isHandleLive(job, handle, now)) {
+          if (job.cancelRequested) {
+            job.state = "cancelled";
+            job.finishedAt = now;
+            reached.add("requeue-cancelled");
           } else {
-            result = false;
+            job.state = "pending";
+            job.finishedAt = null;
           }
+          job.workerId = null;
+          job.leaseUntil = null;
+          job.runAt = now + 1000;
+          const refund = action.refundAttempt ?? true;
+          job.attempts = Math.max(0, job.attempts - (refund ? 1 : 0));
+          result = true;
+        } else {
+          result = false;
         }
         break;
       }
       case "adjustAttempts": {
         if (handles.length === 0) {
           result = "no-handle";
-        } else {
-          const handle = handles[action.handleIndex % handles.length]!;
-          const job = jobs.get(handle.jobId)!;
-          targetJobId = job.id;
-          if (isHandleLive(job, handle, now)) {
-            job.attempts = Math.max(0, job.attempts + action.delta);
-            handle.attempts = Math.max(0, handle.attempts + action.delta);
-            result = true;
-          } else {
-            result = false;
-          }
-          handleAttempts = handle.attempts;
+          break;
         }
+        const handle = handles[action.handleIndex % handles.length]!;
+        const job = jobs.get(handle.jobId)!;
+        targetJobId = job.id;
+        if (isHandleLive(job, handle, now)) {
+          job.attempts = Math.max(0, job.attempts + action.delta);
+          handle.attempts = Math.max(0, handle.attempts + action.delta);
+          result = true;
+        } else {
+          result = false;
+        }
+        handleAttempts = handle.attempts;
         break;
       }
       case "heartbeat": {
         if (handles.length === 0) {
           result = "no-handle";
+          break;
+        }
+        const handle = handles[action.handleIndex % handles.length]!;
+        const job = jobs.get(handle.jobId)!;
+        targetJobId = job.id;
+        handleAttempts = handle.attempts;
+        if (isHandleLive(job, handle, now)) {
+          if (action.viaWithPayload) reached.add("with-payload-mutator");
+          job.leaseUntil = now + LEASE_MS;
+          result = job.cancelRequested ? "cancelled" : "held";
+          if (job.cancelRequested) reached.add("heartbeat-cancelled");
         } else {
-          const handle = handles[action.handleIndex % handles.length]!;
-          const job = jobs.get(handle.jobId)!;
-          targetJobId = job.id;
-          handleAttempts = handle.attempts;
-          if (isHandleLive(job, handle, now)) {
-            if (action.viaWithPayload) reached.add("with-payload-mutator");
-            job.leaseUntil = now + LEASE_MS;
-            result = job.cancelRequested ? "cancelled" : "held";
-            if (job.cancelRequested) reached.add("heartbeat-cancelled");
-          } else {
-            if (
-              job.state === "running" &&
-              job.workerId === handle.workerId &&
-              job.claimGen === handle.claimGen &&
-              job.leaseUntil !== null &&
-              job.leaseUntil <= now
-            ) {
-              reached.add("stale-expired-before-claim");
-            }
-            result = "lost";
+          if (
+            job.state === "running" &&
+            job.workerId === handle.workerId &&
+            job.claimGen === handle.claimGen &&
+            job.leaseUntil !== null &&
+            job.leaseUntil <= now
+          ) {
+            reached.add("stale-expired-before-claim");
           }
+          result = "lost";
         }
         break;
       }
@@ -580,32 +579,34 @@ function runModel(history: QueueHistory): ModelOutcome {
       case "recoverAbandoned": {
         let count = 0;
         for (const job of jobs.values()) {
-          if (job.state === "running" && (action.group === null || action.group === "worker")) {
-            count += 1;
-            if (job.cancelRequested) {
-              job.state = "cancelled";
-              job.finishedAt = now;
-              reached.add("abandoned-cancelled");
-            } else if (job.attempts >= job.maxAttempts) {
-              job.state = "failed";
-              job.finishedAt = now;
-              reached.add("abandoned-failed");
-            } else {
-              job.state = "pending";
-              job.finishedAt = null;
-              reached.add("abandoned-requeued");
-            }
-            job.lastError = "Worker exited";
-            job.workerId = null;
-            job.leaseUntil = null;
+          if (job.state !== "running" || (action.group !== null && action.group !== "worker")) {
+            continue;
           }
+          count += 1;
+          if (job.cancelRequested) {
+            job.state = "cancelled";
+            job.finishedAt = now;
+            reached.add("abandoned-cancelled");
+          } else if (job.attempts >= job.maxAttempts) {
+            job.state = "failed";
+            job.finishedAt = now;
+            reached.add("abandoned-failed");
+          } else {
+            job.state = "pending";
+            job.finishedAt = null;
+            reached.add("abandoned-requeued");
+          }
+          job.lastError = "Worker exited";
+          job.workerId = null;
+          job.leaseUntil = null;
         }
         if (action.group === null) {
           locks.clear();
-        } else {
-          for (const [name, entry] of locks) {
-            if (entry.owner.startsWith(`${action.group}:`)) locks.delete(name);
-          }
+          result = count;
+          break;
+        }
+        for (const [name, entry] of locks) {
+          if (entry.owner.startsWith(`${action.group}:`)) locks.delete(name);
         }
         result = count;
         break;

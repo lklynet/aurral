@@ -78,8 +78,8 @@ export function getFilesystemBrowseRoots(): string[] {
     .filter(Boolean);
   if (rawConfigured.length) {
     const configured = rawConfigured
-      .map((entry) => resolvePathValue(entry) as string)
-      .filter((entry) => isExistingDirectory(entry));
+      .map((entry) => resolvePathValue(entry))
+      .filter((entry): entry is string => entry !== null && isExistingDirectory(entry));
     return [...new Set(configured.map((entry) => fs.realpathSync(entry)))];
   }
 
@@ -186,7 +186,7 @@ export function resolveSafeBrowsePath(
 ) {
   const allowedRoots = (Array.isArray(roots) ? roots : [])
     .map((entry) => resolvePathValue(entry))
-    .filter(Boolean) as string[];
+    .filter((entry): entry is string => Boolean(entry));
   const [fallback] = allowedRoots;
   if (!fallback) {
     return null;

@@ -84,7 +84,7 @@ const INVALID_GRANT = "invalid_grant";
 const playlistTrackCache = createCache<SpotifyPlaylistItem[]>(2 * 60, 200);
 const playlistTrackInflight = new Map<string, Promise<SpotifyPlaylistItem[]>>();
 const playlistTrackGeneration = new Map<string, number>();
-const tokenRefreshInflight: InflightRequests = new Map();
+const tokenRefreshInflight: InflightRequests<SpotifyConnection> = new Map();
 
 const getPlaylistTrackGeneration = (userId: number | string | undefined) =>
   playlistTrackGeneration.get(String(userId)) || 0;

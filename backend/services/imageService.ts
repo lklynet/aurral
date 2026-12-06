@@ -40,13 +40,11 @@ const buildCachedArtistImagePayload = (
   cachedImageUrl: string | null,
   cachedImages: CachedArtistImage[] | null = [],
 ) => {
-  const persistedImages = Array.isArray(cachedImages)
-    ? (cachedImages
-        .map((image) => {
-          const publicUrl = toPublicImageUrl(image?.image);
-          return publicUrl ? { ...image, image: publicUrl } : null;
-        })
-        .filter(Boolean) as CachedArtistImage[])
+  const persistedImages: CachedArtistImage[] = Array.isArray(cachedImages)
+    ? cachedImages.flatMap((image) => {
+        const publicUrl = toPublicImageUrl(image?.image);
+        return publicUrl ? [{ ...image, image: publicUrl }] : [];
+      })
     : [];
   if (persistedImages.length > 0) return persistedImages;
 

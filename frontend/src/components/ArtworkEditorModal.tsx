@@ -126,7 +126,14 @@ export default function ArtworkEditorModal({
     setBusy(true);
     setError("");
     try {
-      const result = source === "url" ? await onSaveUrl(url.trim()) : await onUpload(file as File);
+      let result;
+      if (source === "url") {
+        result = await onSaveUrl(url.trim());
+      } else if (file) {
+        result = await onUpload(file);
+      } else {
+        return;
+      }
       await onSaved?.(result);
       onClose();
     } catch (requestError) {

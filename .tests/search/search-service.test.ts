@@ -212,13 +212,10 @@ test("requestAlbumFromSearch preserves an addAlbum conflict status", async () =>
     artistName: "Boards of Canada",
     mbid: "artist-mbid",
   } as ReturnType<typeof libraryManager.getArtist>);
-  vi.spyOn(libraryManager, "addAlbum").mockImplementation(
-    async () =>
-      ({
-        error: "Album belongs to a different artist",
-        statusCode: 409,
-      }) as Awaited<ReturnType<typeof libraryManager.addAlbum>>,
-  );
+  vi.spyOn(libraryManager, "addAlbum").mockImplementation(async () => ({
+    error: "Album belongs to a different artist",
+    statusCode: 409,
+  }));
 
   await assert.rejects(
     () =>

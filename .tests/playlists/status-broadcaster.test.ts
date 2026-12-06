@@ -288,7 +288,7 @@ test("quality-upgrade queued and failed between ticks still broadcasts while ano
   start(t, socket);
   const beforeCount = client.messages.length;
 
-  const upgradeId = downloadTracker.addUpgradeJob(downloadTracker.getJob(sourceId)!);
+  const upgradeId = downloadTracker.addUpgradeJob(downloadTracker.getJob(sourceId));
   assert.ok(upgradeId != null);
   await finalizeQualityUpgradeFailure(downloadTracker.getJob(upgradeId)!, "No upgrade found");
 

@@ -96,18 +96,20 @@ type SubsonicUser = RequestUser | null | undefined;
 type PlaylistOwner = { id: string; tracks?: PlaylistTrack[] };
 type StarRow = Pick<SubsonicStarsRow, "entity_kind" | "entity_key" | "created_at">;
 type StarKey = Pick<StarRow, "entity_kind" | "entity_key">;
-type ParsedKind =
-  | "artist"
-  | "album"
-  | "song"
-  | "flow"
-  | "flow-song"
-  | "shared"
-  | "shared-song"
-  | "art-album"
-  | "art-track"
-  | "art-playlist"
-  | "art-playlist-track";
+const PARSED_KINDS = [
+  "artist",
+  "album",
+  "song",
+  "flow",
+  "flow-song",
+  "shared",
+  "shared-song",
+  "art-album",
+  "art-track",
+  "art-playlist",
+  "art-playlist-track",
+] as const;
+type ParsedKind = (typeof PARSED_KINDS)[number];
 type ParsedId = { [K in ParsedKind]: { kind: K; key: string; albumId?: number } }[ParsedKind];
 type StarredResult = { artist: SubsonicArtist[]; album: SubsonicAlbum[]; song: SubsonicSong[] };
 type SubsonicQuery = {
@@ -208,7 +210,10 @@ const parseId = (value: unknown): ParsedId | null => {
   if (!kind || !key) return null;
   try {
     const decoded = decodeURIComponent(key);
-    if (kind !== "album-song") return { kind: kind as ParsedKind, key: decoded };
+    if (kind !== "album-song") {
+      const parsedKind = PARSED_KINDS.find((candidate) => candidate === kind);
+      return parsedKind ? { kind: parsedKind, key: decoded } : null;
+    }
     const [, albumId, trackKey] = /^(\d+):(.+)$/.exec(decoded) ?? [];
     return albumId && trackKey ? { kind: "song", key: trackKey, albumId: Number(albumId) } : null;
   } catch {

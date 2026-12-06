@@ -99,6 +99,6 @@ export function describeDownloadCount({
   const parts = [
     releases > 0 ? plural(releases, "release") : null,
     tracks > 0 ? plural(tracks, "top track") : null,
-  ].filter(Boolean) as string[];
+  ].filter((part): part is string => part !== null);
   return parts.length ? joinWords(parts) : "";
 }

@@ -515,6 +515,53 @@ export function describeTagFields(tags: Record<string, unknown> = {}) {
 const TAG_IT_YOURSELF =
   "To fix it, tag the file with MusicBrainz Picard and run a full scan. See how [here](https://docs.aurral.org/using/library/#tag-a-file-yourself).";
 
+type RetryTrackMatchResult =
+  | {
+      ok: true;
+      album: ResolvedMusicBrainzAlbum["album"];
+      match: ReturnType<typeof matchMusicBrainzTrack>;
+    }
+  | { ok: false; reason: string };
+
+async function retryTrackMatch(
+  initialAlbum: ResolvedMusicBrainzAlbum["album"],
+  file: TagFillFile,
+  matchOptions: Parameters<typeof matchMusicBrainzTrack>[2],
+  wantedReleaseMbid: string | null,
+  releaseTrackMbid: string | null,
+  eligibleReleaseMbids: string[] | null,
+): Promise<RetryTrackMatchResult> {
+  let album = initialAlbum;
+  try {
+    if (wantedReleaseMbid) {
+      album = await ensureReleaseInAlbum(album, wantedReleaseMbid, { force: true });
+      return { ok: true, album, match: matchMusicBrainzTrack(album, file, matchOptions) };
+    }
+    if (releaseTrackMbid) {
+      const byTrack = await getReleaseByTrackMbid(releaseTrackMbid);
+      if (
+        byTrack?.releaseMbid &&
+        (!byTrack.releaseGroupMbid ||
+          normalizeMbid(byTrack.releaseGroupMbid) === normalizeMbid(album.id))
+      ) {
+        album = await ensureReleaseInAlbum(album, byTrack.releaseMbid, { force: true });
+        return { ok: true, album, match: matchMusicBrainzTrack(album, file, matchOptions) };
+      }
+      return { ok: true, album, match: null };
+    }
+    if (eligibleReleaseMbids?.length) {
+      for (const candidateId of eligibleReleaseMbids.slice(0, 3)) {
+        album = await ensureReleaseInAlbum(album, candidateId, { force: true });
+        const match = matchMusicBrainzTrack(album, file, matchOptions);
+        if (match) return { ok: true, album, match };
+      }
+    }
+    return { ok: true, album, match: null };
+  } catch {
+    return { ok: false, reason: "Metadata provider unavailable. Tags unchanged." };
+  }
+}
+
 // Which of a file's empty tags MusicBrainz can fill in. Tags the file already
 // has are never planned, and a file without a confident match gets none.
 export async function planTagFill(
@@ -641,34 +688,17 @@ export async function planTagFill(
   };
   let match = matchMusicBrainzTrack(hydratedAlbum, file, matchOptions);
   if (!match) {
-    try {
-      if (wantedReleaseMbid) {
-        hydratedAlbum = await ensureReleaseInAlbum(hydratedAlbum, wantedReleaseMbid, {
-          force: true,
-        });
-        match = matchMusicBrainzTrack(hydratedAlbum, file, matchOptions);
-      } else if (releaseTrackMbid) {
-        const byTrack = await getReleaseByTrackMbid(releaseTrackMbid);
-        if (
-          byTrack?.releaseMbid &&
-          (!byTrack.releaseGroupMbid ||
-            normalizeMbid(byTrack.releaseGroupMbid) === normalizeMbid(hydratedAlbum.id))
-        ) {
-          hydratedAlbum = await ensureReleaseInAlbum(hydratedAlbum, byTrack.releaseMbid, {
-            force: true,
-          });
-          match = matchMusicBrainzTrack(hydratedAlbum, file, matchOptions);
-        }
-      } else if (normalizedEligibleReleaseMbids?.length) {
-        for (const candidateId of normalizedEligibleReleaseMbids.slice(0, 3)) {
-          hydratedAlbum = await ensureReleaseInAlbum(hydratedAlbum, candidateId, { force: true });
-          match = matchMusicBrainzTrack(hydratedAlbum, file, matchOptions);
-          if (match) break;
-        }
-      }
-    } catch {
-      return { reason: "Metadata provider unavailable. Tags unchanged." };
-    }
+    const retried = await retryTrackMatch(
+      hydratedAlbum,
+      file,
+      matchOptions,
+      wantedReleaseMbid,
+      releaseTrackMbid,
+      normalizedEligibleReleaseMbids,
+    );
+    if (!retried.ok) return { reason: retried.reason };
+    hydratedAlbum = retried.album;
+    match = retried.match;
   }
   if (!match)
     return {

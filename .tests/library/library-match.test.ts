@@ -384,7 +384,7 @@ test("linking to an MBID already in the library merges the albums into that arti
     db
       .prepare<unknown[], { artist_id: number }>(
         "SELECT artist_id FROM library_albums WHERE id = ?",
-      )!
+      )
       .get(duplicate.album.id)!.artist_id,
     existing.artist.id,
   );
@@ -412,7 +412,7 @@ test("removing an MBID never merges two artists that share a name", async () => 
     db
       .prepare<unknown[], { artist_id: number }>(
         "SELECT artist_id FROM library_albums WHERE id = ?",
-      )!
+      )
       .get(tagged.album.id)!.artist_id,
     tagged.artist.id,
   );

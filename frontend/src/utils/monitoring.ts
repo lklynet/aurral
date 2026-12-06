@@ -101,8 +101,8 @@ export const describeMonitoringError = (
 
 export const getAlbumMonitoredState = (album: AlbumMonitoredRef | null) => {
   if (!album?.managed) return null;
-  const monitored = album!.monitored ?? album!.metadata?.monitored;
-  return monitored === true && album!.monitorMode !== "unmonitored";
+  const monitored = album.monitored ?? album.metadata?.monitored;
+  return monitored === true && album.monitorMode !== "unmonitored";
 };
 
 export const getMonitoringMenuAction = ({

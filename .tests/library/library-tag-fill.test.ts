@@ -801,7 +801,7 @@ test("clean up says the metadata provider was unreachable instead of calling an 
   const retried = await checkAndRun(await operations.startCleanup());
 
   assert.equal(
-    requireValue(retried)!.items.find((item) => path.resolve(root, item.source) === tagged)!.status,
+    requireValue(retried).items.find((item) => path.resolve(root, item.source) === tagged)!.status,
     "done",
   );
   assert.equal((await parseFile(tagged)).common.mbReleaseGroupId, outageReleaseGroup);

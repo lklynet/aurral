@@ -5,6 +5,7 @@ import { hasPermission } from "../services/auth.ts";
 import { requireAuth, requireUserAccount } from "../middleware/guards.ts";
 import type { AppEnv, RequestUser } from "../middleware/requestUser.ts";
 import { validate } from "../middleware/validate.ts";
+import { isOwnKey } from "../../lib/ownKey.ts";
 import { asAppError } from "../../lib/errors.ts";
 import { findSharedTrack, MAX_SHARE_BYTES, withoutShareFiles } from "../../lib/shareManifest.ts";
 import {
@@ -384,7 +385,7 @@ export default new Hono<AppEnv>()
       }
     }
     const expiresIn = shareFiles ? text(input.expiresIn) : "never";
-    if (!Object.hasOwn(EXPIRY_OPTIONS, expiresIn)) {
+    if (!isOwnKey(EXPIRY_OPTIONS, expiresIn)) {
       return c.json(
         {
           error: "invalid_request",
@@ -410,7 +411,7 @@ export default new Hono<AppEnv>()
         503,
       );
     }
-    const duration = EXPIRY_OPTIONS[expiresIn as keyof typeof EXPIRY_OPTIONS];
+    const duration = EXPIRY_OPTIONS[expiresIn];
     const link = createShareLink({
       ...target,
       userId,

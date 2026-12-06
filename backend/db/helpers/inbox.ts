@@ -183,8 +183,8 @@ const upsertInboxItemStmt = db.prepare<
     updated_at = excluded.updated_at
 `);
 
-export default function register(dbOps: InboxOps) {
-  dbOps.getInboxItems = function (userId, { limit = 50, unreadOnly = false, kinds = [] } = {}) {
+export const inboxOps: InboxOps = {
+  getInboxItems(userId, { limit = 50, unreadOnly = false, kinds = [] } = {}) {
     const safeLimit = Math.max(1, Math.min(50, Math.floor(Number(limit) || 50)));
     const selectedKinds = normalizeKinds(kinds);
     if (selectedKinds.length > 0) {
@@ -205,9 +205,9 @@ export default function register(dbOps: InboxOps) {
     }
     const statement = unreadOnly ? getUnreadInboxItemsStmt : getInboxItemsStmt;
     return statement.all(Number(userId), Date.now(), safeLimit).map(mapInboxRow);
-  };
+  },
 
-  dbOps.getInboxUnreadCount = function (userId, kinds = []) {
+  getInboxUnreadCount(userId, kinds = []) {
     const selectedKinds = normalizeKinds(kinds);
     if (selectedKinds.length > 0) {
       const statement = db.prepare<[number, number, ...string[]], { count: number }>(`
@@ -222,13 +222,13 @@ export default function register(dbOps: InboxOps) {
       return Number(statement.get(Number(userId), Date.now(), ...selectedKinds)?.count || 0);
     }
     return Number(getUnreadCountStmt.get(Number(userId), Date.now())?.count || 0);
-  };
+  },
 
-  dbOps.getInboxItem = function (userId, itemId) {
+  getInboxItem(userId, itemId) {
     return mapInboxRow(getItemStmt.get(Number(userId), String(itemId || "")));
-  };
+  },
 
-  dbOps.upsertInboxItem = function (item) {
+  upsertInboxItem(item) {
     const now = Date.now();
     const userId = Number(item?.userId);
     const kind = String(item?.kind || "").trim();
@@ -253,9 +253,9 @@ export default function register(dbOps: InboxOps) {
       now,
     );
     return mapInboxRow(getItemStmt.get(userId, id));
-  };
+  },
 
-  dbOps.updateInboxItem = function (userId, itemId, updates = {}) {
+  updateInboxItem(userId, itemId, updates = {}) {
     const current = getItemStmt.get(Number(userId), String(itemId || ""));
     if (!current) return null;
     const nextRead = updates.isRead === undefined ? current.is_read : updates.isRead ? 1 : 0;
@@ -281,9 +281,9 @@ export default function register(dbOps: InboxOps) {
       String(itemId),
     );
     return mapInboxRow(getItemStmt.get(Number(userId), String(itemId)));
-  };
+  },
 
-  dbOps.markAllInboxItemsRead = function (userId) {
+  markAllInboxItemsRead(userId) {
     return db
       .prepare<[number, number]>(`
       UPDATE inbox_items
@@ -291,16 +291,16 @@ export default function register(dbOps: InboxOps) {
       WHERE user_id = ? AND is_dismissed = 0 AND is_read = 0
     `)
       .run(Date.now(), Number(userId));
-  };
+  },
 
-  dbOps.deleteInboxItemsBySourcePrefix = function (kind, prefix) {
+  deleteInboxItemsBySourcePrefix(kind, prefix) {
     return db
       .prepare<[string, string, string]>(`
       DELETE FROM inbox_items
       WHERE kind = ? AND substr(source_key, 1, length(?)) = ?
     `)
       .run(String(kind), String(prefix), String(prefix));
-  };
-}
+  },
+};
 
 export { mapInboxRow };

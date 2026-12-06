@@ -49,24 +49,28 @@ const SENSITIVE_PATHS = [
   ["google", "clientSecret"],
 ];
 
-type JsonObject = Record<string, unknown>;
-
 function getAt(obj: object, path: string[]) {
   let cur: unknown = obj;
   for (const p of path) {
-    if (cur == null || typeof cur !== "object") return undefined;
-    cur = (cur as JsonObject)[p];
+    if (!isRecord(cur)) return undefined;
+    cur = cur[p];
   }
   return cur;
 }
 
 function setAt(obj: object, path: string[], value: unknown) {
   const last = path.at(-1);
-  if (last === undefined) return;
-  let cur = obj as JsonObject;
+  if (last === undefined || !isRecord(obj)) return;
+  let cur: Record<string, unknown> = obj;
   for (const p of path.slice(0, -1)) {
-    if (cur[p] == null) cur[p] = {};
-    cur = cur[p] as JsonObject;
+    const next = cur[p];
+    if (!isRecord(next)) {
+      const created: Record<string, unknown> = {};
+      cur[p] = created;
+      cur = created;
+    } else {
+      cur = next;
+    }
   }
   cur[last] = value;
 }

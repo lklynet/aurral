@@ -1,5 +1,4 @@
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
-import type { AddressInfo } from "node:net";
 import type { Duplex } from "node:stream";
 import { WebSocket, WebSocketServer, type RawData } from "ws";
 import {
@@ -596,16 +595,7 @@ export function createRelayServer(options: RelayOptions = {}) {
           }
           if (!stream.headersSent && !stream.res.writableEnded) {
             try {
-              for (const [name, value] of head.headers) {
-                const existing = stream.res.getHeader(name);
-                if (existing === undefined) {
-                  stream.res.setHeader(name, value);
-                } else if (Array.isArray(existing)) {
-                  stream.res.setHeader(name, [...existing, value]);
-                } else {
-                  stream.res.setHeader(name, [String(existing), value]);
-                }
-              }
+              applyResponseHeaders(stream.res, head.headers);
               stream.res.writeHead(head.status);
               stream.headersSent = true;
             } catch {
@@ -952,7 +942,11 @@ export function createRelayServer(options: RelayOptions = {}) {
           resolve();
         });
       });
-      return (server.address() as AddressInfo).port;
+      const address = server.address();
+      if (!address || typeof address === "string") {
+        throw new Error("Relay server did not bind to a TCP port");
+      }
+      return address.port;
     },
     async close() {
       clearInterval(expiryTimer);
@@ -970,4 +964,17 @@ export function createRelayServer(options: RelayOptions = {}) {
       });
     },
   };
+}
+
+function applyResponseHeaders(res: ServerResponse, headers: [string, string][]) {
+  for (const [name, value] of headers) {
+    const existing = res.getHeader(name);
+    if (existing === undefined) {
+      res.setHeader(name, value);
+    } else if (Array.isArray(existing)) {
+      res.setHeader(name, [...existing, value]);
+    } else {
+      res.setHeader(name, [String(existing), value]);
+    }
+  }
 }

@@ -191,13 +191,18 @@ function matchContractions(contractions: string[]) {
     });
 }
 
-const GERMAN_UMLAUTS = { ä: "ae", ö: "oe", ü: "ue", Ä: "Ae", Ö: "Oe", Ü: "Ue" };
+const GERMAN_UMLAUTS: Record<string, string> = {
+  ä: "ae",
+  ö: "oe",
+  ü: "ue",
+  Ä: "Ae",
+  Ö: "Oe",
+  Ü: "Ue",
+};
 
 // Only German writes "ü" as "ue", so this is a second spelling to try, never a fold.
 function spellOutUmlauts(value: string) {
-  return value
-    .normalize("NFC")
-    .replace(/[äöüÄÖÜ]/gu, (letter) => GERMAN_UMLAUTS[letter as keyof typeof GERMAN_UMLAUTS]);
+  return value.normalize("NFC").replace(/[äöüÄÖÜ]/gu, (letter) => GERMAN_UMLAUTS[letter] ?? letter);
 }
 
 function matchSpelledOutUmlauts(names: string) {

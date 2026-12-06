@@ -121,7 +121,7 @@ const albumState = () => {
   const albumId = db
     .prepare<unknown[], { id: number }>(
       "SELECT id FROM library_albums WHERE release_group_mbid = ?",
-    )!
+    )
     .get(albumMbid)!.id;
   const library = getLibraryForAlbumIds({ ids: [albumId] });
   const monitoredByMbid = Object.fromEntries(

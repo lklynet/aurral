@@ -1,6 +1,5 @@
 import { randomUUID } from "node:crypto";
 import { createServer, type Server } from "node:http";
-import type { AddressInfo } from "node:net";
 import { getRequestListener } from "@hono/node-server";
 import { Hono } from "hono";
 import { compress } from "hono/compress";
@@ -109,7 +108,11 @@ export async function startConnectListener(): Promise<ConnectListenerHandle> {
     });
   });
 
-  const { port } = server.address() as AddressInfo;
+  const address = server.address();
+  if (!address || typeof address === "string") {
+    throw new Error("Connect listener did not bind to a TCP port");
+  }
+  const { port } = address;
   return {
     port,
     async close() {

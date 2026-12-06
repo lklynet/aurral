@@ -62,9 +62,8 @@ export function ArtistDetailsHero({
                 if (!retryImage && heroImage) {
                   setRetryImage(withImageCacheBust(heroImage));
                   return;
-                } else {
-                  setImageFailed(true);
                 }
+                setImageFailed(true);
                 onCoverError?.();
               }}
             />

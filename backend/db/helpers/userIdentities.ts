@@ -75,7 +75,7 @@ export const userIdentityOps = {
       Date.now(),
     );
     return toIdentity({
-      id: result.lastInsertRowid as number,
+      id: Number(result.lastInsertRowid),
       user_id: userId,
       provider_type: providerType,
       provider_key: providerKey,

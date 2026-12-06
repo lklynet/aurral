@@ -258,7 +258,7 @@ test("library cache reflects ownership changed by another connection", async () 
     entityId: artist.id,
     monitorMode: "all",
   });
-  assert.equal(getLibrary()!.artists.find((entry) => entry.id === artist.id)!.monitorMode, "all");
+  assert.equal(getLibrary().artists.find((entry) => entry.id === artist.id)!.monitorMode, "all");
 
   const otherConnection = new Database(db.name);
   try {
@@ -267,10 +267,7 @@ test("library cache reflects ownership changed by another connection", async () 
         "UPDATE library_management SET monitor_mode = 'none' WHERE entity_kind = 'artist' AND entity_id = ?",
       )
       .run(artist.id);
-    assert.equal(
-      getLibrary()!.artists.find((entry) => entry.id === artist.id)!.monitorMode,
-      "none",
-    );
+    assert.equal(getLibrary().artists.find((entry) => entry.id === artist.id)!.monitorMode, "none");
   } finally {
     otherConnection.close();
   }

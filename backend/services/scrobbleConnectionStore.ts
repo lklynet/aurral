@@ -87,7 +87,10 @@ export const scrobbleConnectionStore = {
           const connection = normalize(provider, raw[provider]);
           return connection ? [provider, connection] : null;
         })
-        .filter(Boolean) as [ScrobbleProvider, NonNullable<ReturnType<typeof normalize>>][],
+        .filter(
+          (entry): entry is [ScrobbleProvider, NonNullable<ReturnType<typeof normalize>>] =>
+            entry !== null,
+        ),
     );
   },
 

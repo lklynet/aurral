@@ -180,7 +180,7 @@ const withAuthenticatedLibraryHomeArtwork = (home: LibraryHomeResponse): Library
 export function peekPreloadedLibraryHome(source?: string): LibraryHomeResponse | null {
   const raw = peekBootLibraryHome(source || "");
   if (!raw || typeof raw !== "object" || !("rails" in raw)) return null;
-  return withAuthenticatedLibraryHomeArtwork(raw as LibraryHomeResponse);
+  return withAuthenticatedLibraryHomeArtwork(raw);
 }
 
 export async function fetchLibraryHome(
@@ -192,7 +192,7 @@ export async function fetchLibraryHome(
     const preloaded = consumeBootLibraryHome(normalizedSource);
     const preloadedData = preloaded ? await preloaded : null;
     if (preloadedData && typeof preloadedData === "object" && "rails" in preloadedData) {
-      return withAuthenticatedLibraryHomeArtwork(preloadedData as LibraryHomeResponse);
+      return withAuthenticatedLibraryHomeArtwork(preloadedData);
     }
   }
   const query: { source?: string; limit?: string } = {

@@ -20,7 +20,8 @@ export const describeRequestCause = ({
 >) => {
   if (upgrade || cause?.kind === "upgrade")
     return upgrade?.fromQuality ? `Upgrade from ${upgrade.fromQuality}` : "Quality upgrade";
-  switch (cause?.kind) {
+  if (!cause) return null;
+  switch (cause.kind) {
     case "flow":
     case "playlist":
       return cause.name ? `For ${cause.name}` : null;

@@ -59,8 +59,8 @@ function normalizeSourceCandidates<Raw extends RawSearchResult>(
 ): NormalizedCandidate<Raw>[] {
   const capabilities = getCapabilities(source);
   const knownArtistNames = [request.artistName, ...(request.artistAliases || [])].filter(
-    Boolean,
-  ) as string[];
+    (name): name is string => Boolean(name),
+  );
   return candidates
     .map((entry) =>
       isNormalizedCandidate(entry)
@@ -72,7 +72,7 @@ function normalizeSourceCandidates<Raw extends RawSearchResult>(
             knownArtistNames,
           }),
     )
-    .filter(Boolean) as NormalizedCandidate<Raw>[];
+    .filter((entry): entry is NormalizedCandidate<Raw> => Boolean(entry));
 }
 
 function requestArtistNames(request: SearchTrackRequest) {

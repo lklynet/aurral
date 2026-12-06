@@ -75,7 +75,7 @@ export function flacFallback(src: string) {
 }
 
 function sameSnapshot(a: AudioSnapshot, b: AudioSnapshot) {
-  return (Object.keys(IDLE_SNAPSHOT) as (keyof AudioSnapshot)[]).every((key) => a[key] === b[key]);
+  return Object.entries(a).every(([key, value]) => Object.is(value, Reflect.get(b, key)));
 }
 
 function fetchLoudness(src: string): Loudness {

@@ -94,25 +94,17 @@ const OPTIMIZABLE_CONTENT_TYPES = new Set([
   "image/svg+xml",
 ]);
 
-const safeLookup = (
-  hostname: string,
-  options: dns.LookupOptions,
-  callback: (
-    err: NodeJS.ErrnoException | null,
-    address?: string | dns.LookupAddress[],
-    family?: number,
-  ) => void,
-) => {
+const safeLookup: LookupFunction = (hostname, options, callback) => {
   dns.lookup(hostname, { ...options, all: true }, (error, addresses) => {
-    if (error) return callback(error);
+    if (error) return callback(error, []);
     const publicAddresses = addresses.filter(({ address }) => !isPrivateAddress(address));
     const [first] = publicAddresses;
     if (!first) {
       const lookupError: NodeJS.ErrnoException = new Error("Refusing to connect to a private host");
       lookupError.code = "EHOSTUNREACH";
-      return callback(lookupError);
+      return callback(lookupError, []);
     }
-    if (options?.all) return callback(null, publicAddresses);
+    if (options.all) return callback(null, publicAddresses);
     return callback(null, first.address, first.family);
   });
 };
@@ -586,7 +578,7 @@ const fetchImageHopViaNode = (
         headers,
         signal,
         agent: isHttps ? imageProxyHttpsAgent : imageProxyHttpAgent,
-        lookup: safeLookup as LookupFunction,
+        lookup: safeLookup,
       },
       (res) => {
         const responseHeaders = new Headers();

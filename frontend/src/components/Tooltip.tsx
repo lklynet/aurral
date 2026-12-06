@@ -47,7 +47,7 @@ function needsTooltipLabel(element: ReactNode) {
 
   const { type, props } = element;
   const isControl =
-    ["a", "button", "input", "select", "textarea"].includes(type as string) ||
+    ["a", "button", "input", "select", "textarea"].includes(type) ||
     (["button", "checkbox", "link", "radio", "switch"] as (string | undefined)[]).includes(
       props.role,
     );

@@ -209,7 +209,10 @@ function ColorField({
           className="theme-settings__color-swatch"
           value={value || placeholder}
           aria-label={`${label} color picker`}
-          onChange={(event) => onChange(event.target.value as HexColor)}
+          onChange={(event) => {
+            const color = normalizeHexColor(event.target.value);
+            if (color) onChange(color);
+          }}
         />
         <input
           id={id}

@@ -56,6 +56,43 @@ type TrackListEntry =
       title: string;
     });
 
+async function fetchRemoteAlbumTracks(releaseGroupMbid: string): Promise<TrackListEntry[]> {
+  if (releaseGroupMbid.startsWith("dz-")) {
+    const dzTracks = await deezerGetAlbumTracks(releaseGroupMbid);
+    return dzTracks.map((t) => ({
+      ...t,
+      path: null,
+      hasFile: false,
+      size: 0,
+      quality: null,
+      addedAt: new Date().toISOString(),
+    }));
+  }
+  try {
+    const metadataTracks = await getAlbumTracksByAlbumMbid(releaseGroupMbid, {
+      chooseRelease: chooseLibraryRelease,
+    });
+    return metadataTracks.map((track) => ({
+      id: track.recordingId || track.id,
+      mbid: track.recordingId || track.id,
+      trackName: track.title,
+      trackNumber: track.trackPosition || track.trackNumber || 0,
+      discNumber: track.mediumNumber || 1,
+      releaseMbid: track.releaseMbid || null,
+      title: track.title,
+      path: null,
+      hasFile: false,
+      size: 0,
+      quality: null,
+      addedAt: new Date().toISOString(),
+    }));
+  } catch (mbError) {
+    const failure = asAppError(mbError);
+    logger.warn("library", `Failed to fetch tracks from metadata provider: ${failure?.message}`);
+    return [];
+  }
+}
+
 const requireTrackDeletion = createMiddleware<AppEnv>(async (c, next) => {
   const user = c.var.user;
   if (!hasPermission(user, "deleteTrack") && !hasPermission(user, "deleteAlbum")) {
@@ -205,45 +242,7 @@ export default new Hono<AppEnv>()
       }
 
       if (tracks.length === 0 && releaseGroupMbid) {
-        if (releaseGroupMbid.startsWith("dz-")) {
-          const dzTracks = await deezerGetAlbumTracks(releaseGroupMbid);
-          tracks = dzTracks.map((t) => ({
-            ...t,
-            path: null,
-            hasFile: false,
-            size: 0,
-            quality: null,
-            addedAt: new Date().toISOString(),
-          }));
-        } else {
-          try {
-            const metadataTracks = await getAlbumTracksByAlbumMbid(releaseGroupMbid, {
-              chooseRelease: chooseLibraryRelease,
-            });
-            if (metadataTracks.length > 0) {
-              tracks = metadataTracks.map((track) => ({
-                id: track.recordingId || track.id,
-                mbid: track.recordingId || track.id,
-                trackName: track.title,
-                trackNumber: track.trackPosition || track.trackNumber || 0,
-                discNumber: track.mediumNumber || 1,
-                releaseMbid: track.releaseMbid || null,
-                title: track.title,
-                path: null,
-                hasFile: false,
-                size: 0,
-                quality: null,
-                addedAt: new Date().toISOString(),
-              }));
-            }
-          } catch (mbError) {
-            const failure = asAppError(mbError);
-            logger.warn(
-              "library",
-              `Failed to fetch tracks from metadata provider: ${failure?.message}`,
-            );
-          }
-        }
+        tracks = await fetchRemoteAlbumTracks(releaseGroupMbid);
       }
 
       const formatted = tracks.map((track) => ({

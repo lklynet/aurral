@@ -56,7 +56,11 @@ function NearbyLocationControl({
     if (!menuOpen) return undefined;
     const close = (event: Event & Partial<Pick<KeyboardEvent, "key">>) => {
       if (event.type === "keydown" && event.key !== "Escape") return;
-      if (event.type === "mousedown" && wrapRef.current?.contains(event.target as Node | null)) {
+      if (
+        event.type === "mousedown" &&
+        event.target instanceof Node &&
+        wrapRef.current?.contains(event.target)
+      ) {
         return;
       }
       setMenuOpen(false);

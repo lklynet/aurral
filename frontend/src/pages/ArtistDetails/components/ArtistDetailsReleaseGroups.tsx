@@ -86,16 +86,18 @@ export function ArtistDetailsReleaseGroups({
   const releaseGroups = useMemo(() => artist["release-groups"] || [], [artist]);
   const hasLibrary = libraryReleaseGroups.length > 0;
   const hasArchive = artist.hasArchive;
-  const counts = useMemo(
-    () =>
-      Object.fromEntries(
-        viewModes.map(({ value }) => [
-          value,
-          releasesForMode(releaseGroups, libraryReleaseGroups, value).length,
-        ]),
-      ) as Record<ReleaseViewMode, number>,
-    [libraryReleaseGroups, releaseGroups],
-  );
+  const counts = useMemo((): Record<ReleaseViewMode, number> => {
+    const countFor = (mode: ReleaseViewMode) =>
+      releasesForMode(releaseGroups, libraryReleaseGroups, mode).length;
+    return {
+      popular: countFor("popular"),
+      albums: countFor("albums"),
+      singles: countFor("singles"),
+      compilations: countFor("compilations"),
+      library: countFor("library"),
+      archive: countFor("archive"),
+    };
+  }, [libraryReleaseGroups, releaseGroups]);
   const defaultMode =
     loadingReleases || releaseGroups.length > 0
       ? "popular"

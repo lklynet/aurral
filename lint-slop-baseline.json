@@ -1,0 +1,2262 @@
+{
+  "backend/config/db-sqlite.ts": {
+    "no-non-null-assertion": 4
+  },
+  "backend/config/encryption.ts": {
+    "no-unnecessary-condition": 2
+  },
+  "backend/config/job-queue-migration.ts": {
+    "complexity": 1
+  },
+  "backend/config/library-genre-index.ts": {
+    "no-non-null-assertion": 1
+  },
+  "backend/config/library-search-index.ts": {
+    "no-non-null-assertion": 1
+  },
+  "backend/config/migrations.ts": {
+    "complexity": 6,
+    "no-non-null-assertion": 1
+  },
+  "backend/config/session-helpers.ts": {
+    "no-nested-ternary": 1
+  },
+  "backend/config/static-playlist-library-migration.ts": {
+    "complexity": 1
+  },
+  "backend/db/helpers/cache.ts": {
+    "no-nested-ternary": 1,
+    "no-unnecessary-condition": 1
+  },
+  "backend/db/helpers/discovery.ts": {
+    "complexity": 2
+  },
+  "backend/db/helpers/history.ts": {
+    "no-unnecessary-condition": 2
+  },
+  "backend/db/helpers/inbox.ts": {
+    "complexity": 2,
+    "no-nested-ternary": 4,
+    "no-unnecessary-condition": 4
+  },
+  "backend/db/helpers/settings.ts": {
+    "complexity": 1
+  },
+  "backend/db/helpers/userIdentities.ts": {
+    "no-non-null-assertion": 1
+  },
+  "backend/db/helpers/users.ts": {
+    "complexity": 1,
+    "no-nested-ternary": 1,
+    "no-non-null-assertion": 1
+  },
+  "backend/middleware/guards.ts": {
+    "no-unnecessary-condition": 5
+  },
+  "backend/middleware/security.ts": {
+    "no-nested-ternary": 1
+  },
+  "backend/routes/artists/handlers/cover.ts": {
+    "no-unnecessary-condition": 1
+  },
+  "backend/routes/artists/handlers/details.ts": {
+    "complexity": 2,
+    "no-nested-ternary": 1
+  },
+  "backend/routes/artists/handlers/listening.ts": {
+    "no-unnecessary-condition": 1
+  },
+  "backend/routes/artists/handlers/releaseGroup.ts": {
+    "complexity": 4,
+    "no-unnecessary-condition": 7
+  },
+  "backend/routes/artists/handlers/shows.ts": {
+    "no-unnecessary-condition": 1
+  },
+  "backend/routes/artists/shared/transform.ts": {
+    "complexity": 2,
+    "no-unnecessary-condition": 1
+  },
+  "backend/routes/auth.ts": {
+    "complexity": 1
+  },
+  "backend/routes/discovery/handlers/main.ts": {
+    "complexity": 1,
+    "no-unnecessary-condition": 1
+  },
+  "backend/routes/discovery/handlers/shows.ts": {
+    "no-unnecessary-condition": 2
+  },
+  "backend/routes/discovery/handlers/tags.ts": {
+    "complexity": 2,
+    "no-nested-ternary": 1,
+    "no-unnecessary-condition": 1
+  },
+  "backend/routes/frontend.ts": {
+    "no-non-null-assertion": 1
+  },
+  "backend/routes/health.ts": {
+    "complexity": 2,
+    "no-unnecessary-condition": 3
+  },
+  "backend/routes/imageProxy.ts": {
+    "no-unnecessary-condition": 1
+  },
+  "backend/routes/inbox.ts": {
+    "complexity": 1,
+    "no-unnecessary-condition": 2
+  },
+  "backend/routes/library/handlers/albums.ts": {
+    "complexity": 2,
+    "no-unnecessary-condition": 15
+  },
+  "backend/routes/library/handlers/artists.ts": {
+    "no-unnecessary-condition": 4
+  },
+  "backend/routes/library/handlers/downloads.ts": {
+    "complexity": 1
+  },
+  "backend/routes/library/handlers/libraryIndex.ts": {
+    "complexity": 1,
+    "no-nested-ternary": 1
+  },
+  "backend/routes/library/handlers/matches.ts": {
+    "no-unnecessary-condition": 1
+  },
+  "backend/routes/library/handlers/misc.ts": {
+    "complexity": 1,
+    "no-nested-ternary": 1,
+    "no-unnecessary-condition": 6
+  },
+  "backend/routes/library/handlers/tracks.ts": {
+    "no-non-null-assertion": 1,
+    "no-unnecessary-condition": 5
+  },
+  "backend/routes/onboarding.ts": {
+    "complexity": 3,
+    "no-unnecessary-condition": 1
+  },
+  "backend/routes/playlists/handlers/flows.ts": {
+    "complexity": 1
+  },
+  "backend/routes/playlists/handlers/imports.ts": {
+    "complexity": 1,
+    "no-unnecessary-condition": 2
+  },
+  "backend/routes/playlists/handlers/jobs.ts": {
+    "complexity": 2,
+    "no-nested-ternary": 2,
+    "no-non-null-assertion": 3
+  },
+  "backend/routes/playlists/handlers/spotifyImport.ts": {
+    "complexity": 1,
+    "no-unnecessary-condition": 2
+  },
+  "backend/routes/playlists/handlers/staticPlaylists.ts": {
+    "complexity": 2,
+    "no-non-null-assertion": 2
+  },
+  "backend/routes/playlists/handlers/utils.ts": {
+    "no-unnecessary-condition": 10
+  },
+  "backend/routes/requests.ts": {
+    "no-unnecessary-condition": 2
+  },
+  "backend/routes/scrobbling.ts": {
+    "complexity": 2,
+    "no-non-null-assertion": 3,
+    "no-unnecessary-condition": 2
+  },
+  "backend/routes/shareLinks.ts": {
+    "complexity": 2,
+    "no-nested-ternary": 1,
+    "no-non-null-assertion": 2
+  },
+  "backend/routes/subsonic.ts": {
+    "complexity": 3,
+    "no-nested-ternary": 4,
+    "no-non-null-assertion": 1
+  },
+  "backend/routes/users.ts": {
+    "complexity": 2
+  },
+  "backend/scripts/resetAdminPassword.ts": {
+    "complexity": 1
+  },
+  "backend/server.ts": {
+    "no-unnecessary-condition": 1
+  },
+  "backend/services/albumGrab.ts": {
+    "complexity": 1,
+    "no-unnecessary-condition": 2
+  },
+  "backend/services/albumGrabActivity.ts": {
+    "complexity": 3,
+    "no-nested-ternary": 3,
+    "no-non-null-assertion": 1,
+    "no-unnecessary-condition": 1
+  },
+  "backend/services/albumJobs.ts": {
+    "complexity": 2,
+    "no-non-null-assertion": 3,
+    "no-unnecessary-condition": 1
+  },
+  "backend/services/albumReleaseAssignment.ts": {
+    "complexity": 1
+  },
+  "backend/services/albumReleaseSearch.ts": {
+    "complexity": 2,
+    "no-non-null-assertion": 1,
+    "no-unnecessary-condition": 5
+  },
+  "backend/services/apiClients/config.ts": {
+    "complexity": 1,
+    "no-unnecessary-condition": 11
+  },
+  "backend/services/apiClients/crossProvider.ts": {
+    "complexity": 1
+  },
+  "backend/services/apiClients/deezer.ts": {
+    "complexity": 4,
+    "no-unnecessary-condition": 20
+  },
+  "backend/services/apiClients/listenbrainz.ts": {
+    "complexity": 3
+  },
+  "backend/services/apiClients/musicbrainz.ts": {
+    "no-unnecessary-condition": 1
+  },
+  "backend/services/apiClients/simpleCache.ts": {
+    "no-unnecessary-condition": 1
+  },
+  "backend/services/apiClients/youtube.ts": {
+    "no-nested-ternary": 2,
+    "no-unnecessary-condition": 1
+  },
+  "backend/services/appRuntime.ts": {
+    "complexity": 2,
+    "no-non-null-assertion": 6,
+    "no-unnecessary-condition": 23
+  },
+  "backend/services/appSettings.ts": {
+    "complexity": 3,
+    "no-unnecessary-condition": 35
+  },
+  "backend/services/audioTags.ts": {
+    "complexity": 5,
+    "no-nested-ternary": 4,
+    "no-non-null-assertion": 2
+  },
+  "backend/services/aurralHistoryRequests.ts": {
+    "complexity": 7,
+    "no-nested-ternary": 7,
+    "no-unnecessary-condition": 6
+  },
+  "backend/services/aurralHistoryService.ts": {
+    "complexity": 6,
+    "no-nested-ternary": 1,
+    "no-unnecessary-condition": 5
+  },
+  "backend/services/auth.ts": {
+    "complexity": 2,
+    "no-unnecessary-condition": 17
+  },
+  "backend/services/authMethods.ts": {
+    "complexity": 1
+  },
+  "backend/services/backgroundProcessSupervisor.ts": {
+    "complexity": 2,
+    "no-unnecessary-condition": 22
+  },
+  "backend/services/backgroundWorkerProcess.ts": {
+    "complexity": 1,
+    "no-non-null-assertion": 8,
+    "no-unnecessary-condition": 2
+  },
+  "backend/services/boundedMap.ts": {
+    "no-non-null-assertion": 1
+  },
+  "backend/services/canonicalFileSelector.ts": {
+    "no-unnecessary-condition": 1
+  },
+  "backend/services/connect/connectAuth.ts": {
+    "complexity": 2
+  },
+  "backend/services/connect/connectClient.ts": {
+    "complexity": 2
+  },
+  "backend/services/connect/connectStore.ts": {
+    "complexity": 1,
+    "no-unnecessary-condition": 1
+  },
+  "backend/services/customArtworkService.ts": {
+    "no-non-null-assertion": 1,
+    "no-unnecessary-condition": 1
+  },
+  "backend/services/deemixClient.ts": {
+    "complexity": 3,
+    "no-unnecessary-condition": 23
+  },
+  "backend/services/deemixSource.ts": {
+    "no-unnecessary-condition": 1
+  },
+  "backend/services/discovery/browsePlaylists.ts": {
+    "no-nested-ternary": 1
+  },
+  "backend/services/discovery/discoveryPlaylists.ts": {
+    "no-unnecessary-condition": 2
+  },
+  "backend/services/discovery/editorialPlaylists.ts": {
+    "no-nested-ternary": 1,
+    "no-non-null-assertion": 1,
+    "no-unnecessary-condition": 3
+  },
+  "backend/services/discovery/feedback.ts": {
+    "complexity": 1
+  },
+  "backend/services/discovery/mixes.ts": {
+    "complexity": 2,
+    "no-nested-ternary": 1
+  },
+  "backend/services/discovery/persistence.ts": {
+    "complexity": 1,
+    "no-unnecessary-condition": 14
+  },
+  "backend/services/discovery/provider.ts": {
+    "complexity": 3,
+    "no-unnecessary-condition": 9
+  },
+  "backend/services/discovery/recentReleases.ts": {
+    "no-non-null-assertion": 2,
+    "no-unnecessary-condition": 4
+  },
+  "backend/services/discovery/recommendationPipeline.ts": {
+    "complexity": 8,
+    "no-nested-ternary": 11,
+    "no-unnecessary-condition": 79
+  },
+  "backend/services/discovery/recommendations.ts": {
+    "no-unnecessary-condition": 1
+  },
+  "backend/services/discovery/refreshScheduler.ts": {
+    "complexity": 2,
+    "no-unnecessary-condition": 4
+  },
+  "backend/services/discovery/tasteProfile.ts": {
+    "no-unnecessary-condition": 4
+  },
+  "backend/services/discovery/trendingCharts.ts": {
+    "complexity": 2
+  },
+  "backend/services/discovery/userDiscovery.ts": {
+    "complexity": 2,
+    "no-unnecessary-condition": 2
+  },
+  "backend/services/download/downloadClientSettings.ts": {
+    "no-unnecessary-condition": 2
+  },
+  "backend/services/download/sourcePipeline.ts": {
+    "complexity": 8,
+    "no-unnecessary-condition": 3
+  },
+  "backend/services/downloadJobs/blockedJobReview.ts": {
+    "no-nested-ternary": 1
+  },
+  "backend/services/downloadJobs/deemixSearch.ts": {
+    "complexity": 1,
+    "no-unnecessary-condition": 9
+  },
+  "backend/services/downloadJobs/downloadCancellation.ts": {
+    "complexity": 1
+  },
+  "backend/services/downloadJobs/downloadCancellationService.ts": {
+    "complexity": 3,
+    "no-unnecessary-condition": 19
+  },
+  "backend/services/downloadJobs/downloadOwnerClient.ts": {
+    "no-non-null-assertion": 1,
+    "no-unnecessary-condition": 1
+  },
+  "backend/services/downloadJobs/downloadOwnership.ts": {
+    "complexity": 2,
+    "no-non-null-assertion": 1,
+    "no-unnecessary-condition": 3
+  },
+  "backend/services/downloadJobs/downloadTracker.ts": {
+    "complexity": 9,
+    "no-non-null-assertion": 16,
+    "no-unnecessary-condition": 30
+  },
+  "backend/services/downloadJobs/downloadWorker.ts": {
+    "complexity": 2,
+    "no-nested-ternary": 1,
+    "no-unnecessary-condition": 22
+  },
+  "backend/services/downloadJobs/fileReuse.ts": {
+    "complexity": 12,
+    "no-non-null-assertion": 2,
+    "no-unnecessary-condition": 39
+  },
+  "backend/services/downloadJobs/importDiskFile.ts": {
+    "complexity": 1,
+    "no-nested-ternary": 2,
+    "no-non-null-assertion": 3
+  },
+  "backend/services/downloadJobs/jobAccess.ts": {
+    "no-unnecessary-condition": 1
+  },
+  "backend/services/downloadJobs/linkLibraryFile.ts": {
+    "complexity": 1
+  },
+  "backend/services/downloadJobs/reviewFiles.ts": {
+    "no-unnecessary-condition": 1
+  },
+  "backend/services/downloadJobs/trackSearchContext.ts": {
+    "complexity": 6,
+    "no-nested-ternary": 3,
+    "no-non-null-assertion": 1,
+    "no-unnecessary-condition": 42
+  },
+  "backend/services/downloadJobs/trackSearchQueries.ts": {
+    "complexity": 2,
+    "no-unnecessary-condition": 17
+  },
+  "backend/services/downloadJobs/usenetReleaseSearch.ts": {
+    "complexity": 5,
+    "no-unnecessary-condition": 34
+  },
+  "backend/services/downloadJobs/ytdlpSearch.ts": {
+    "complexity": 1
+  },
+  "backend/services/downloadPaths.ts": {
+    "complexity": 1,
+    "no-nested-ternary": 2,
+    "no-non-null-assertion": 1,
+    "no-unnecessary-condition": 3
+  },
+  "backend/services/downloadPipeline.ts": {
+    "complexity": 5,
+    "no-unnecessary-condition": 16
+  },
+  "backend/services/downloadPipelineWorker.ts": {
+    "complexity": 1,
+    "no-unnecessary-condition": 7
+  },
+  "backend/services/downloadSourceService.ts": {
+    "no-unnecessary-condition": 6
+  },
+  "backend/services/downloadUtils.ts": {
+    "complexity": 2,
+    "no-nested-ternary": 1,
+    "no-unnecessary-condition": 16
+  },
+  "backend/services/fileResponses.ts": {
+    "complexity": 1
+  },
+  "backend/services/flows/flowScheduler.ts": {
+    "no-unnecessary-condition": 1
+  },
+  "backend/services/flows/flowTemplates.ts": {
+    "complexity": 1,
+    "no-unnecessary-condition": 4
+  },
+  "backend/services/flows/flowTrackSource.ts": {
+    "complexity": 7,
+    "no-unnecessary-condition": 26
+  },
+  "backend/services/flows/staticPlaylistFromFlow.ts": {
+    "no-unnecessary-condition": 1
+  },
+  "backend/services/friendArt.ts": {
+    "complexity": 2,
+    "no-nested-ternary": 1,
+    "no-unnecessary-condition": 1
+  },
+  "backend/services/friendLibraries/friendCopy.ts": {
+    "complexity": 2,
+    "no-non-null-assertion": 1
+  },
+  "backend/services/friendLibraries/friendLibraryService.ts": {
+    "complexity": 3,
+    "no-nested-ternary": 1,
+    "no-non-null-assertion": 3,
+    "no-unnecessary-condition": 1
+  },
+  "backend/services/friendLibraries/friendLibraryStore.ts": {
+    "no-non-null-assertion": 1
+  },
+  "backend/services/friendLibraries/peerAuth.ts": {
+    "complexity": 1
+  },
+  "backend/services/friendLibraries/peerClient.ts": {
+    "complexity": 3
+  },
+  "backend/services/friendLibraries/peerExport.ts": {
+    "complexity": 1
+  },
+  "backend/services/googleAuth.ts": {
+    "complexity": 1,
+    "no-non-null-assertion": 1,
+    "no-unnecessary-condition": 2
+  },
+  "backend/services/historyServers.ts": {
+    "complexity": 1,
+    "no-non-null-assertion": 1
+  },
+  "backend/services/hubLink.ts": {
+    "complexity": 3,
+    "no-non-null-assertion": 2
+  },
+  "backend/services/hubSignIn.ts": {
+    "complexity": 4
+  },
+  "backend/services/imageProxyService.ts": {
+    "complexity": 5,
+    "no-non-null-assertion": 1,
+    "no-unnecessary-condition": 10
+  },
+  "backend/services/imageService.ts": {
+    "complexity": 1,
+    "no-nested-ternary": 1,
+    "no-non-null-assertion": 2,
+    "no-unnecessary-condition": 1
+  },
+  "backend/services/importLists/deezerPlaylists.ts": {
+    "complexity": 3,
+    "no-nested-ternary": 1,
+    "no-non-null-assertion": 1,
+    "no-unnecessary-condition": 8
+  },
+  "backend/services/importLists/importListSync.ts": {
+    "complexity": 2,
+    "no-unnecessary-condition": 12
+  },
+  "backend/services/importLists/lastfmTracks.ts": {
+    "complexity": 1
+  },
+  "backend/services/importLists/listenbrainzPlaylists.ts": {
+    "complexity": 1,
+    "no-unnecessary-condition": 3
+  },
+  "backend/services/importLists/listenbrainzTracks.ts": {
+    "complexity": 1
+  },
+  "backend/services/importLists/spotifyTracks.ts": {
+    "complexity": 1,
+    "no-unnecessary-condition": 4
+  },
+  "backend/services/importLists/youtubeMusicPlaylists.ts": {
+    "complexity": 2,
+    "no-nested-ternary": 1,
+    "no-unnecessary-condition": 13
+  },
+  "backend/services/inboxService.ts": {
+    "complexity": 4,
+    "no-nested-ternary": 1,
+    "no-non-null-assertion": 1,
+    "no-unnecessary-condition": 21
+  },
+  "backend/services/jobs/queue.ts": {
+    "complexity": 1,
+    "no-non-null-assertion": 1,
+    "no-unnecessary-condition": 1
+  },
+  "backend/services/jobs/status.ts": {
+    "complexity": 2,
+    "no-nested-ternary": 1
+  },
+  "backend/services/jobs/systemTasks.ts": {
+    "no-unnecessary-condition": 1
+  },
+  "backend/services/jobs/worker.ts": {
+    "complexity": 2,
+    "no-unnecessary-condition": 6
+  },
+  "backend/services/libraryArtwork.ts": {
+    "complexity": 2,
+    "no-unnecessary-condition": 5
+  },
+  "backend/services/libraryFiles/cleanup.ts": {
+    "complexity": 4,
+    "no-nested-ternary": 1,
+    "no-non-null-assertion": 2,
+    "no-unnecessary-condition": 1
+  },
+  "backend/services/libraryFiles/editionRetag.ts": {
+    "no-nested-ternary": 1,
+    "no-non-null-assertion": 1
+  },
+  "backend/services/libraryFiles/fileIdentity.ts": {
+    "complexity": 1
+  },
+  "backend/services/libraryFiles/ingest.ts": {
+    "complexity": 8,
+    "no-non-null-assertion": 6,
+    "no-unnecessary-condition": 4
+  },
+  "backend/services/libraryFiles/libraryMatch.ts": {
+    "complexity": 3,
+    "no-non-null-assertion": 1
+  },
+  "backend/services/libraryFiles/operations.ts": {
+    "complexity": 3,
+    "no-nested-ternary": 1,
+    "no-non-null-assertion": 2,
+    "no-unnecessary-condition": 3
+  },
+  "backend/services/libraryFiles/operationStore.ts": {
+    "no-non-null-assertion": 2
+  },
+  "backend/services/libraryFiles/readOnlyFolders.ts": {
+    "complexity": 1,
+    "no-non-null-assertion": 1
+  },
+  "backend/services/libraryFiles/recordings.ts": {
+    "complexity": 1,
+    "no-unnecessary-condition": 5
+  },
+  "backend/services/libraryFiles/tagFill.ts": {
+    "complexity": 4,
+    "no-nested-ternary": 1,
+    "no-non-null-assertion": 2,
+    "no-unnecessary-condition": 8
+  },
+  "backend/services/libraryFileScanner.ts": {
+    "complexity": 9,
+    "no-nested-ternary": 3,
+    "no-non-null-assertion": 11,
+    "no-unnecessary-condition": 7
+  },
+  "backend/services/libraryFileWatcher.ts": {
+    "complexity": 1,
+    "no-nested-ternary": 1,
+    "no-unnecessary-condition": 4
+  },
+  "backend/services/libraryIndexService.ts": {
+    "complexity": 3,
+    "no-non-null-assertion": 1,
+    "no-unnecessary-condition": 3
+  },
+  "backend/services/libraryManager.ts": {
+    "complexity": 19,
+    "no-nested-ternary": 5,
+    "no-non-null-assertion": 3,
+    "no-unnecessary-condition": 54
+  },
+  "backend/services/libraryMediaStore.ts": {
+    "complexity": 15,
+    "no-nested-ternary": 2,
+    "no-non-null-assertion": 17,
+    "no-unnecessary-condition": 28
+  },
+  "backend/services/libraryQuery/core.ts": {
+    "complexity": 1,
+    "no-non-null-assertion": 4
+  },
+  "backend/services/libraryQuery/libraryPage.ts": {
+    "complexity": 8,
+    "no-nested-ternary": 6
+  },
+  "backend/services/libraryQuery/pageSql.ts": {
+    "complexity": 2
+  },
+  "backend/services/libraryQuery/projections.ts": {
+    "complexity": 7,
+    "no-non-null-assertion": 8,
+    "no-unnecessary-condition": 1
+  },
+  "backend/services/libraryQuery/scoped.ts": {
+    "complexity": 3,
+    "no-non-null-assertion": 1,
+    "no-unnecessary-condition": 2
+  },
+  "backend/services/libraryQuery/subsonicPages.ts": {
+    "complexity": 6,
+    "no-nested-ternary": 2,
+    "no-non-null-assertion": 2,
+    "no-unnecessary-condition": 7
+  },
+  "backend/services/libraryReadModel.ts": {
+    "complexity": 3,
+    "no-unnecessary-condition": 2
+  },
+  "backend/services/libraryScanWorker.ts": {
+    "complexity": 3,
+    "no-nested-ternary": 1,
+    "no-non-null-assertion": 2,
+    "no-unnecessary-condition": 1
+  },
+  "backend/services/libraryTrackLookup.ts": {
+    "complexity": 6,
+    "no-nested-ternary": 4,
+    "no-non-null-assertion": 3,
+    "no-unnecessary-condition": 7
+  },
+  "backend/services/libraryTrackRequests.ts": {
+    "complexity": 1
+  },
+  "backend/services/libraryTrackResearchService.ts": {
+    "complexity": 1,
+    "no-non-null-assertion": 4,
+    "no-unnecessary-condition": 1
+  },
+  "backend/services/libraryWatchProcess.ts": {
+    "no-unnecessary-condition": 1
+  },
+  "backend/services/libraryWatchProcessChild.ts": {
+    "no-non-null-assertion": 2
+  },
+  "backend/services/logFile.ts": {
+    "complexity": 1
+  },
+  "backend/services/logger.ts": {
+    "complexity": 2,
+    "no-nested-ternary": 2
+  },
+  "backend/services/logs.ts": {
+    "no-unnecessary-condition": 1
+  },
+  "backend/services/lyricsService.ts": {
+    "complexity": 1,
+    "no-non-null-assertion": 3
+  },
+  "backend/services/managedSlskd.ts": {
+    "complexity": 14,
+    "no-nested-ternary": 3,
+    "no-non-null-assertion": 6,
+    "no-unnecessary-condition": 42
+  },
+  "backend/services/manualMissingSearchService.ts": {
+    "no-non-null-assertion": 1,
+    "no-unnecessary-condition": 6
+  },
+  "backend/services/mediaWorkerRelay.ts": {
+    "complexity": 1,
+    "no-unnecessary-condition": 1
+  },
+  "backend/services/missingTrackSearch.ts": {
+    "no-unnecessary-condition": 2
+  },
+  "backend/services/monitoring.ts": {
+    "complexity": 1,
+    "no-non-null-assertion": 2,
+    "no-unnecessary-condition": 3
+  },
+  "backend/services/musicDataSource/index.ts": {
+    "no-unnecessary-condition": 2
+  },
+  "backend/services/musicDataSource/listenbrainz.ts": {
+    "no-nested-ternary": 1,
+    "no-unnecessary-condition": 6
+  },
+  "backend/services/nearbyShowsService.ts": {
+    "complexity": 3,
+    "no-unnecessary-condition": 18
+  },
+  "backend/services/newsService.ts": {
+    "no-non-null-assertion": 1,
+    "no-unnecessary-condition": 8
+  },
+  "backend/services/notificationService.ts": {
+    "no-unnecessary-condition": 1
+  },
+  "backend/services/nzbgetCleanup.ts": {
+    "complexity": 1,
+    "no-non-null-assertion": 1
+  },
+  "backend/services/nzbgetClient.ts": {
+    "complexity": 2,
+    "no-non-null-assertion": 1,
+    "no-unnecessary-condition": 12
+  },
+  "backend/services/oidcAuth.ts": {
+    "no-nested-ternary": 1,
+    "no-non-null-assertion": 1
+  },
+  "backend/services/pipelineHelpers.ts": {
+    "complexity": 1,
+    "no-unnecessary-condition": 3
+  },
+  "backend/services/playEventService.ts": {
+    "complexity": 2,
+    "no-nested-ternary": 1
+  },
+  "backend/services/playlistArtworkGenerator.ts": {
+    "complexity": 1,
+    "no-nested-ternary": 1,
+    "no-unnecessary-condition": 1
+  },
+  "backend/services/playlistArtworkState.ts": {
+    "complexity": 1
+  },
+  "backend/services/playlistCoverTemplates.ts": {
+    "no-nested-ternary": 1
+  },
+  "backend/services/playlistMbidEnrichmentService.ts": {
+    "complexity": 3,
+    "no-unnecessary-condition": 20
+  },
+  "backend/services/playlists/bulkOperations.ts": {
+    "complexity": 1,
+    "no-non-null-assertion": 1
+  },
+  "backend/services/playlists/flowPlaylistConfig.ts": {
+    "complexity": 7,
+    "no-non-null-assertion": 2,
+    "no-unnecessary-condition": 27
+  },
+  "backend/services/playlists/libraryTrackPin.ts": {
+    "no-non-null-assertion": 1
+  },
+  "backend/services/playlists/playlistFileTracks.ts": {
+    "complexity": 2,
+    "no-non-null-assertion": 1
+  },
+  "backend/services/playlists/playlistJobs.ts": {
+    "complexity": 1,
+    "no-non-null-assertion": 1,
+    "no-unnecessary-condition": 11
+  },
+  "backend/services/playlists/playlistLibrary.ts": {
+    "complexity": 4,
+    "no-non-null-assertion": 3
+  },
+  "backend/services/playlists/playlistManager.ts": {
+    "complexity": 4
+  },
+  "backend/services/playlists/playlistMembers.ts": {
+    "no-nested-ternary": 2,
+    "no-non-null-assertion": 1
+  },
+  "backend/services/playlists/playlistOperations.ts": {
+    "complexity": 7,
+    "no-non-null-assertion": 5,
+    "no-unnecessary-condition": 6
+  },
+  "backend/services/playlists/playlistStatusBroadcaster.ts": {
+    "complexity": 1,
+    "no-nested-ternary": 1,
+    "no-unnecessary-condition": 5
+  },
+  "backend/services/playlists/playlistStatusSnapshot.ts": {
+    "complexity": 1,
+    "no-nested-ternary": 1,
+    "no-non-null-assertion": 1,
+    "no-unnecessary-condition": 30
+  },
+  "backend/services/playlists/playlistTracks.ts": {
+    "complexity": 2,
+    "no-unnecessary-condition": 6
+  },
+  "backend/services/playlists/trackRemoval.ts": {
+    "no-unnecessary-condition": 1
+  },
+  "backend/services/plex.ts": {
+    "complexity": 1,
+    "no-nested-ternary": 1,
+    "no-unnecessary-condition": 1
+  },
+  "backend/services/plugins/pluginContext.ts": {
+    "complexity": 1
+  },
+  "backend/services/plugins/pluginInstaller.ts": {
+    "complexity": 1
+  },
+  "backend/services/plugins/pluginManifest.ts": {
+    "no-nested-ternary": 1
+  },
+  "backend/services/plugins/pluginMcp.ts": {
+    "complexity": 1
+  },
+  "backend/services/plugins/pluginService.ts": {
+    "complexity": 1
+  },
+  "backend/services/providers/metadataMappers.ts": {
+    "complexity": 1,
+    "no-non-null-assertion": 2,
+    "no-unnecessary-condition": 3
+  },
+  "backend/services/providers/metadataProvider.ts": {
+    "complexity": 10,
+    "no-nested-ternary": 3,
+    "no-unnecessary-condition": 5
+  },
+  "backend/services/providers/metadataRanking.ts": {
+    "complexity": 2,
+    "no-nested-ternary": 2,
+    "no-non-null-assertion": 2,
+    "no-unnecessary-condition": 24
+  },
+  "backend/services/prowlarrClient.ts": {
+    "complexity": 4,
+    "no-nested-ternary": 1,
+    "no-unnecessary-condition": 3
+  },
+  "backend/services/publicPlaylists.ts": {
+    "complexity": 1
+  },
+  "backend/services/qbittorrentClient.ts": {
+    "complexity": 1,
+    "no-unnecessary-condition": 2
+  },
+  "backend/services/qbittorrentSource.ts": {
+    "complexity": 1
+  },
+  "backend/services/qualityProfile.ts": {
+    "complexity": 1,
+    "no-nested-ternary": 1,
+    "no-unnecessary-condition": 1
+  },
+  "backend/services/qualityProfileModel.ts": {
+    "complexity": 4,
+    "no-nested-ternary": 1,
+    "no-unnecessary-condition": 2
+  },
+  "backend/services/qualityProfileService.ts": {
+    "complexity": 3,
+    "no-non-null-assertion": 2
+  },
+  "backend/services/qualityUpgradeOutcome.ts": {
+    "complexity": 1,
+    "no-unnecessary-condition": 3
+  },
+  "backend/services/queueTracks.ts": {
+    "complexity": 2,
+    "no-nested-ternary": 1
+  },
+  "backend/services/radio.ts": {
+    "complexity": 4,
+    "no-non-null-assertion": 11
+  },
+  "backend/services/releaseCalendarStore.ts": {
+    "complexity": 2
+  },
+  "backend/services/releaseGroupCoverService.ts": {
+    "complexity": 1,
+    "no-unnecessary-condition": 1
+  },
+  "backend/services/releaseManifest.ts": {
+    "complexity": 4,
+    "no-unnecessary-condition": 50
+  },
+  "backend/services/releaseResolver.ts": {
+    "complexity": 2,
+    "no-non-null-assertion": 1,
+    "no-unnecessary-condition": 7
+  },
+  "backend/services/runtimeEntry.ts": {
+    "no-non-null-assertion": 1
+  },
+  "backend/services/sabnzbdCleanup.ts": {
+    "complexity": 1,
+    "no-nested-ternary": 1
+  },
+  "backend/services/sabnzbdClient.ts": {
+    "complexity": 1,
+    "no-unnecessary-condition": 14
+  },
+  "backend/services/scrobbleConnectionStore.ts": {
+    "complexity": 1,
+    "no-non-null-assertion": 1
+  },
+  "backend/services/searchService.ts": {
+    "complexity": 1
+  },
+  "backend/services/sharedInflight.ts": {
+    "no-non-null-assertion": 2
+  },
+  "backend/services/shareLinks/download.ts": {
+    "complexity": 1
+  },
+  "backend/services/shareLinks/import.ts": {
+    "complexity": 2,
+    "no-nested-ternary": 1,
+    "no-non-null-assertion": 2
+  },
+  "backend/services/shareLinks/library.ts": {
+    "complexity": 1
+  },
+  "backend/services/shareLinks/metadata.ts": {
+    "complexity": 2,
+    "no-nested-ternary": 3
+  },
+  "backend/services/shareLinks/open.ts": {
+    "complexity": 1
+  },
+  "backend/services/shareLinks/refresh.ts": {
+    "complexity": 1,
+    "no-non-null-assertion": 1
+  },
+  "backend/services/shareLinks/remote.ts": {
+    "complexity": 1
+  },
+  "backend/services/shareLinks/shareListener.ts": {
+    "complexity": 1
+  },
+  "backend/services/shareLinks/store.ts": {
+    "no-non-null-assertion": 3
+  },
+  "backend/services/slskdClient.ts": {
+    "complexity": 8,
+    "no-nested-ternary": 1,
+    "no-non-null-assertion": 2,
+    "no-unnecessary-condition": 9
+  },
+  "backend/services/slskdOrchestrator.ts": {
+    "complexity": 12,
+    "no-nested-ternary": 1,
+    "no-non-null-assertion": 2,
+    "no-unnecessary-condition": 65
+  },
+  "backend/services/slskdTransferHistory.ts": {
+    "complexity": 2,
+    "no-non-null-assertion": 2
+  },
+  "backend/services/spotify/spotifyClient.ts": {
+    "complexity": 2,
+    "no-non-null-assertion": 1,
+    "no-unnecessary-condition": 3
+  },
+  "backend/services/spotify/spotifyConnectionStore.ts": {
+    "complexity": 1,
+    "no-non-null-assertion": 1
+  },
+  "backend/services/storageHealthService.ts": {
+    "complexity": 2,
+    "no-nested-ternary": 2,
+    "no-unnecessary-condition": 5
+  },
+  "backend/services/streamingLinks.ts": {
+    "complexity": 1,
+    "no-non-null-assertion": 8
+  },
+  "backend/services/subsonicLibraryService.ts": {
+    "complexity": 12,
+    "no-nested-ternary": 6,
+    "no-non-null-assertion": 11,
+    "no-unnecessary-condition": 16
+  },
+  "backend/services/subsonicTranscodeService.ts": {
+    "complexity": 1
+  },
+  "backend/services/trackMatching/candidateNormalizer.ts": {
+    "complexity": 2,
+    "no-nested-ternary": 1,
+    "no-non-null-assertion": 1,
+    "no-unnecessary-condition": 2
+  },
+  "backend/services/trackMatching/decisionEngine.ts": {
+    "complexity": 4,
+    "no-nested-ternary": 9,
+    "no-unnecessary-condition": 23
+  },
+  "backend/services/trackMatching/isrcRecording.ts": {
+    "complexity": 1
+  },
+  "backend/services/trackMatching/nativeMatcher.ts": {
+    "complexity": 6,
+    "no-nested-ternary": 1,
+    "no-non-null-assertion": 2
+  },
+  "backend/services/trackMatching/postDownloadValidator.ts": {
+    "complexity": 4,
+    "no-nested-ternary": 6,
+    "no-non-null-assertion": 3,
+    "no-unnecessary-condition": 47
+  },
+  "backend/services/trackMatching/providers/soulseekProvider.ts": {
+    "complexity": 5,
+    "no-non-null-assertion": 1,
+    "no-unnecessary-condition": 17
+  },
+  "backend/services/trackMatching/releaseJudge.ts": {
+    "complexity": 2
+  },
+  "backend/services/trackMatching/semanticPolicy.ts": {
+    "complexity": 3,
+    "no-nested-ternary": 2
+  },
+  "backend/services/trackMatching/sourceSearch.ts": {
+    "no-unnecessary-condition": 4
+  },
+  "backend/services/unifiedSearchService.ts": {
+    "complexity": 2,
+    "no-nested-ternary": 1,
+    "no-unnecessary-condition": 2
+  },
+  "backend/services/usenetClientCommon.ts": {
+    "no-non-null-assertion": 1
+  },
+  "backend/services/usenetSource.ts": {
+    "complexity": 1,
+    "no-nested-ternary": 1
+  },
+  "backend/services/websocketService.ts": {
+    "complexity": 2,
+    "no-unnecessary-condition": 4
+  },
+  "backend/services/wrapped/beats.ts": {
+    "complexity": 3
+  },
+  "backend/services/wrapped/history.ts": {
+    "complexity": 1
+  },
+  "backend/services/wrapped/metrics.ts": {
+    "complexity": 3,
+    "no-nested-ternary": 3,
+    "no-non-null-assertion": 6
+  },
+  "backend/services/wrapped/reports.ts": {
+    "complexity": 1
+  },
+  "backend/services/wrapped/topPlays.ts": {
+    "complexity": 3,
+    "no-unnecessary-condition": 1
+  },
+  "backend/services/ytdlpClient.ts": {
+    "complexity": 1,
+    "no-non-null-assertion": 2,
+    "no-unnecessary-condition": 2
+  },
+  "backend/services/ytdlpSource.ts": {
+    "no-unnecessary-condition": 3
+  },
+  "backend/services/zip.ts": {
+    "complexity": 1,
+    "no-non-null-assertion": 2
+  },
+  "desktop/src/desktopTeardown.ts": {
+    "complexity": 1
+  },
+  "desktop/src/localServer.ts": {
+    "complexity": 1
+  },
+  "desktop/src/macUpdater.ts": {
+    "complexity": 1,
+    "no-nested-ternary": 1,
+    "no-unnecessary-condition": 1
+  },
+  "desktop/src/main.ts": {
+    "complexity": 2
+  },
+  "eden/catalogue/catalogue.ts": {
+    "complexity": 2
+  },
+  "eden/journeys/hub.eden.test.ts": {
+    "no-unnecessary-condition": 1
+  },
+  "eden/library/generate.ts": {
+    "complexity": 1
+  },
+  "eden/metadata/search.ts": {
+    "complexity": 2,
+    "no-unnecessary-condition": 1
+  },
+  "eden/metadata/server.ts": {
+    "complexity": 5
+  },
+  "eden/outside/deezer.ts": {
+    "complexity": 1
+  },
+  "eden/outside/listenbrainz.ts": {
+    "complexity": 1,
+    "no-nested-ternary": 1
+  },
+  "eden/outside/music.ts": {
+    "complexity": 1
+  },
+  "eden/outside/musicbrainz.ts": {
+    "complexity": 1
+  },
+  "eden/standins/oidc.ts": {
+    "complexity": 1
+  },
+  "eden/standins/world.ts": {
+    "complexity": 1
+  },
+  "frontend/lint-rules/anti-slop-rules.js": {
+    "no-nested-ternary": 1
+  },
+  "frontend/lint-rules/shared-control-rules.js": {
+    "complexity": 5
+  },
+  "frontend/lint-rules/ui-style-rules.js": {
+    "complexity": 1,
+    "no-nested-ternary": 1
+  },
+  "frontend/public/theme.js": {
+    "no-nested-ternary": 2,
+    "no-unnecessary-condition": 1
+  },
+  "frontend/scripts/lint-ui-css.mts": {
+    "complexity": 2
+  },
+  "frontend/scripts/ui-token-source.mts": {
+    "no-unnecessary-condition": 1
+  },
+  "frontend/src/App.tsx": {
+    "complexity": 1
+  },
+  "frontend/src/components/AddActionButton.tsx": {
+    "complexity": 1
+  },
+  "frontend/src/components/AlbumDownloadStatus.tsx": {
+    "complexity": 1,
+    "no-nested-ternary": 1
+  },
+  "frontend/src/components/ArtistContextMenu.tsx": {
+    "complexity": 1,
+    "no-non-null-assertion": 4
+  },
+  "frontend/src/components/ArtistImage.tsx": {
+    "complexity": 1
+  },
+  "frontend/src/components/ArtistMonitoringButtons.tsx": {
+    "complexity": 1,
+    "no-nested-ternary": 1
+  },
+  "frontend/src/components/ArtistMonitoringRulesDialog.tsx": {
+    "complexity": 1,
+    "no-nested-ternary": 1,
+    "no-unnecessary-condition": 4
+  },
+  "frontend/src/components/ArtworkEditorModal.tsx": {
+    "complexity": 1,
+    "no-nested-ternary": 2,
+    "no-unnecessary-condition": 2
+  },
+  "frontend/src/components/ArtworkImage.tsx": {
+    "no-nested-ternary": 1
+  },
+  "frontend/src/components/aurralAccount/AurralAccountView.tsx": {
+    "complexity": 1,
+    "no-nested-ternary": 3
+  },
+  "frontend/src/components/aurralAccount/AurralSignInModal.tsx": {
+    "complexity": 2,
+    "no-nested-ternary": 7
+  },
+  "frontend/src/components/aurralAccount/billingPresentation.ts": {
+    "complexity": 1,
+    "no-nested-ternary": 1
+  },
+  "frontend/src/components/aurralAccount/ConnectOnboardingWizard.tsx": {
+    "complexity": 3,
+    "no-nested-ternary": 9,
+    "no-unnecessary-condition": 8
+  },
+  "frontend/src/components/CollectionHeader.tsx": {
+    "no-nested-ternary": 1
+  },
+  "frontend/src/components/DesktopHistoryButtons.tsx": {
+    "no-nested-ternary": 1
+  },
+  "frontend/src/components/DiscoverFeed.tsx": {
+    "complexity": 1,
+    "no-nested-ternary": 1,
+    "no-unnecessary-condition": 6
+  },
+  "frontend/src/components/DiscoverRail.tsx": {
+    "no-unnecessary-condition": 1
+  },
+  "frontend/src/components/DownloadFolderField.tsx": {
+    "no-unnecessary-condition": 1
+  },
+  "frontend/src/components/DownloadFolderPickerModal.tsx": {
+    "no-unnecessary-condition": 1
+  },
+  "frontend/src/components/FriendButton.tsx": {
+    "complexity": 1
+  },
+  "frontend/src/components/FullscreenPlayer.tsx": {
+    "complexity": 1,
+    "no-nested-ternary": 2
+  },
+  "frontend/src/components/GlobalPlayerBar.tsx": {
+    "complexity": 1,
+    "no-nested-ternary": 5,
+    "no-non-null-assertion": 1,
+    "no-unnecessary-condition": 2
+  },
+  "frontend/src/components/GlobalSearch.tsx": {
+    "complexity": 2,
+    "no-nested-ternary": 2,
+    "no-non-null-assertion": 2,
+    "no-unnecessary-condition": 9
+  },
+  "frontend/src/components/InboxMenu.tsx": {
+    "complexity": 2,
+    "no-nested-ternary": 3,
+    "no-non-null-assertion": 3,
+    "no-unnecessary-condition": 5
+  },
+  "frontend/src/components/Layout.tsx": {
+    "complexity": 2,
+    "no-nested-ternary": 3,
+    "no-non-null-assertion": 2,
+    "no-unnecessary-condition": 7
+  },
+  "frontend/src/components/LibraryItemMenu.tsx": {
+    "complexity": 2,
+    "no-nested-ternary": 3,
+    "no-non-null-assertion": 3,
+    "no-unnecessary-condition": 2
+  },
+  "frontend/src/components/LidarrConversionReport.tsx": {
+    "complexity": 1
+  },
+  "frontend/src/components/NearbyLocationControl.tsx": {
+    "complexity": 1,
+    "no-unnecessary-condition": 1
+  },
+  "frontend/src/components/Pagination.tsx": {
+    "complexity": 1
+  },
+  "frontend/src/components/PlayerFriends.tsx": {
+    "complexity": 1,
+    "no-nested-ternary": 2
+  },
+  "frontend/src/components/PlayerInfoDialog.tsx": {
+    "complexity": 1,
+    "no-unnecessary-condition": 1
+  },
+  "frontend/src/components/PlayerLyrics.tsx": {
+    "no-nested-ternary": 1
+  },
+  "frontend/src/components/PlayerProgress.tsx": {
+    "complexity": 1,
+    "no-nested-ternary": 2
+  },
+  "frontend/src/components/PlayerQueue.tsx": {
+    "no-nested-ternary": 2,
+    "no-unnecessary-condition": 1
+  },
+  "frontend/src/components/PlayerRailShell.tsx": {
+    "no-unnecessary-condition": 2
+  },
+  "frontend/src/components/SearchAlbumResults.tsx": {
+    "no-nested-ternary": 1
+  },
+  "frontend/src/components/SearchArtistResults.tsx": {
+    "complexity": 1,
+    "no-nested-ternary": 1,
+    "no-unnecessary-condition": 14
+  },
+  "frontend/src/components/SearchSongList.tsx": {
+    "complexity": 1,
+    "no-nested-ternary": 2
+  },
+  "frontend/src/components/SearchTopResult.tsx": {
+    "no-nested-ternary": 3
+  },
+  "frontend/src/components/Select.tsx": {
+    "complexity": 2,
+    "no-unnecessary-condition": 3
+  },
+  "frontend/src/components/ServerVersionBanner.tsx": {
+    "no-unnecessary-condition": 1
+  },
+  "frontend/src/components/ShareModal.tsx": {
+    "complexity": 1,
+    "no-nested-ternary": 3,
+    "no-unnecessary-condition": 3
+  },
+  "frontend/src/components/Sidebar.tsx": {
+    "complexity": 1,
+    "no-nested-ternary": 1,
+    "no-unnecessary-condition": 3
+  },
+  "frontend/src/components/SidebarPlayer.tsx": {
+    "complexity": 1
+  },
+  "frontend/src/components/Skeletons.tsx": {
+    "no-nested-ternary": 1
+  },
+  "frontend/src/components/SpotifyReconnectNotice.tsx": {
+    "no-unnecessary-condition": 1
+  },
+  "frontend/src/components/ThemeSync.tsx": {
+    "no-non-null-assertion": 2
+  },
+  "frontend/src/components/Toast.tsx": {
+    "no-unnecessary-condition": 3
+  },
+  "frontend/src/components/Tooltip.tsx": {
+    "complexity": 1,
+    "no-nested-ternary": 1,
+    "no-non-null-assertion": 5
+  },
+  "frontend/src/components/TrackList.tsx": {
+    "complexity": 3,
+    "no-nested-ternary": 11,
+    "no-unnecessary-condition": 1
+  },
+  "frontend/src/components/TrackMonitoring.tsx": {
+    "no-unnecessary-condition": 1
+  },
+  "frontend/src/components/TrackPlaylistMenu.tsx": {
+    "complexity": 4,
+    "no-nested-ternary": 3,
+    "no-unnecessary-condition": 4
+  },
+  "frontend/src/components/UpdateIndicator.tsx": {
+    "complexity": 1
+  },
+  "frontend/src/components/UserProfileMenu.tsx": {
+    "complexity": 1,
+    "no-unnecessary-condition": 1
+  },
+  "frontend/src/contexts/AudioQueueProvider.tsx": {
+    "complexity": 5,
+    "no-nested-ternary": 1,
+    "no-unnecessary-condition": 10
+  },
+  "frontend/src/contexts/AurralAccountContext.tsx": {
+    "complexity": 2
+  },
+  "frontend/src/contexts/AuthContext.tsx": {
+    "no-unnecessary-condition": 7
+  },
+  "frontend/src/contexts/DiscoverRecentProvider.tsx": {
+    "complexity": 1,
+    "no-unnecessary-condition": 7
+  },
+  "frontend/src/hooks/useAddTrackToLibrary.ts": {
+    "no-nested-ternary": 1,
+    "no-unnecessary-condition": 2
+  },
+  "frontend/src/hooks/useArtistPreviewPlayback.ts": {
+    "no-unnecessary-condition": 2
+  },
+  "frontend/src/hooks/useArtistTasteFeedback.ts": {
+    "complexity": 1,
+    "no-unnecessary-condition": 2
+  },
+  "frontend/src/hooks/useLibraryFileOperation.ts": {
+    "no-non-null-assertion": 1
+  },
+  "frontend/src/hooks/useLibraryNews.ts": {
+    "complexity": 1,
+    "no-unnecessary-condition": 4
+  },
+  "frontend/src/hooks/useModalDialog.ts": {
+    "complexity": 1,
+    "no-unnecessary-condition": 2
+  },
+  "frontend/src/hooks/useNearbyShows.ts": {
+    "complexity": 1,
+    "no-nested-ternary": 1
+  },
+  "frontend/src/hooks/usePlayerFavorite.ts": {
+    "complexity": 1,
+    "no-nested-ternary": 1,
+    "no-unnecessary-condition": 2
+  },
+  "frontend/src/hooks/usePlayerShortcuts.ts": {
+    "complexity": 1,
+    "no-unnecessary-condition": 1
+  },
+  "frontend/src/hooks/usePlaylistStatusQuery.ts": {
+    "complexity": 1,
+    "no-unnecessary-condition": 5
+  },
+  "frontend/src/hooks/usePluginActions.ts": {
+    "no-unnecessary-condition": 1
+  },
+  "frontend/src/hooks/useQueueTrackActions.ts": {
+    "complexity": 1,
+    "no-non-null-assertion": 3,
+    "no-unnecessary-condition": 1
+  },
+  "frontend/src/hooks/useStaticPlaylists.ts": {
+    "complexity": 1
+  },
+  "frontend/src/hooks/useTrackSaveActions.ts": {
+    "complexity": 1,
+    "no-unnecessary-condition": 8
+  },
+  "frontend/src/hooks/useWebSocket.ts": {
+    "no-unnecessary-condition": 1
+  },
+  "frontend/src/hosted/connectAuth.ts": {
+    "complexity": 9,
+    "no-non-null-assertion": 14,
+    "no-unnecessary-condition": 2
+  },
+  "frontend/src/hosted/entry.ts": {
+    "complexity": 1
+  },
+  "frontend/src/hosted/lanPreference.ts": {
+    "complexity": 1
+  },
+  "frontend/src/hosted/screens.tsx": {
+    "complexity": 7,
+    "no-nested-ternary": 4,
+    "no-non-null-assertion": 1
+  },
+  "frontend/src/main.tsx": {
+    "no-non-null-assertion": 1,
+    "no-unnecessary-condition": 4
+  },
+  "frontend/src/navigation/resolveLinks.ts": {
+    "complexity": 1
+  },
+  "frontend/src/navigation/routePrefetch.ts": {
+    "no-non-null-assertion": 2
+  },
+  "frontend/src/navigation/settingsRoute.tsx": {
+    "no-nested-ternary": 1
+  },
+  "frontend/src/navigation/useSectionNav.ts": {
+    "complexity": 1,
+    "no-unnecessary-condition": 1
+  },
+  "frontend/src/pages/activity/ActivityCauses.tsx": {
+    "complexity": 1,
+    "no-nested-ternary": 1
+  },
+  "frontend/src/pages/activity/ActivityInfoModal.tsx": {
+    "complexity": 1,
+    "no-nested-ternary": 2
+  },
+  "frontend/src/pages/activity/activityListUtils.ts": {
+    "complexity": 2
+  },
+  "frontend/src/pages/activity/ActivityMissingPage.tsx": {
+    "complexity": 2,
+    "no-nested-ternary": 8
+  },
+  "frontend/src/pages/activity/activityMissingUtils.ts": {
+    "no-unnecessary-condition": 5
+  },
+  "frontend/src/pages/activity/ActivityRequestRow.tsx": {
+    "complexity": 2,
+    "no-nested-ternary": 1,
+    "no-unnecessary-condition": 1
+  },
+  "frontend/src/pages/activity/DiskFilePanel.tsx": {
+    "complexity": 1,
+    "no-nested-ternary": 4,
+    "no-non-null-assertion": 1
+  },
+  "frontend/src/pages/activity/ManualMissingSearchModal.tsx": {
+    "complexity": 1,
+    "no-nested-ternary": 5,
+    "no-non-null-assertion": 3,
+    "no-unnecessary-condition": 4
+  },
+  "frontend/src/pages/ActivityPage.tsx": {
+    "complexity": 2,
+    "no-nested-ternary": 5,
+    "no-unnecessary-condition": 4
+  },
+  "frontend/src/pages/album/AlbumPage.tsx": {
+    "complexity": 3,
+    "no-nested-ternary": 12,
+    "no-non-null-assertion": 2,
+    "no-unnecessary-condition": 12
+  },
+  "frontend/src/pages/album/mergeAlbumTracks.ts": {
+    "complexity": 1
+  },
+  "frontend/src/pages/album/releaseTracks.tsx": {
+    "complexity": 3,
+    "no-nested-ternary": 2,
+    "no-non-null-assertion": 1,
+    "no-unnecessary-condition": 16
+  },
+  "frontend/src/pages/album/useAlbumDownload.ts": {
+    "complexity": 1,
+    "no-unnecessary-condition": 2
+  },
+  "frontend/src/pages/album/useAlbumEditions.tsx": {
+    "complexity": 1
+  },
+  "frontend/src/pages/album/useLibraryAlbumState.ts": {
+    "no-unnecessary-condition": 7
+  },
+  "frontend/src/pages/album/useReleaseCover.ts": {
+    "no-nested-ternary": 1,
+    "no-non-null-assertion": 1
+  },
+  "frontend/src/pages/ArtistDetails/ArtistDetailsPage.tsx": {
+    "complexity": 4,
+    "no-non-null-assertion": 7,
+    "no-unnecessary-condition": 12
+  },
+  "frontend/src/pages/ArtistDetails/ArtistReleaseListPage.tsx": {
+    "complexity": 3,
+    "no-nested-ternary": 6,
+    "no-unnecessary-condition": 6
+  },
+  "frontend/src/pages/ArtistDetails/components/ArtistDetailsAbout.tsx": {
+    "complexity": 1,
+    "no-nested-ternary": 1,
+    "no-unnecessary-condition": 12
+  },
+  "frontend/src/pages/ArtistDetails/components/ArtistDetailsActionBar.tsx": {
+    "complexity": 1,
+    "no-nested-ternary": 1
+  },
+  "frontend/src/pages/ArtistDetails/components/ArtistDetailsAppearsOn.tsx": {
+    "no-unnecessary-condition": 4
+  },
+  "frontend/src/pages/ArtistDetails/components/ArtistDetailsDownloadTargets.tsx": {
+    "complexity": 1,
+    "no-nested-ternary": 1,
+    "no-non-null-assertion": 3
+  },
+  "frontend/src/pages/ArtistDetails/components/ArtistDetailsListening.tsx": {
+    "no-nested-ternary": 4
+  },
+  "frontend/src/pages/ArtistDetails/components/ArtistDetailsPreviewTracks.tsx": {
+    "complexity": 1
+  },
+  "frontend/src/pages/ArtistDetails/components/ArtistDetailsReleaseGroups.tsx": {
+    "complexity": 1,
+    "no-nested-ternary": 2,
+    "no-unnecessary-condition": 2
+  },
+  "frontend/src/pages/ArtistDetails/components/ArtistDetailsSimilar.tsx": {
+    "no-nested-ternary": 1,
+    "no-unnecessary-condition": 1
+  },
+  "frontend/src/pages/ArtistDetails/components/ArtistDetailsTour.tsx": {
+    "complexity": 1
+  },
+  "frontend/src/pages/ArtistDetails/components/ArtistTrackRow.tsx": {
+    "complexity": 1,
+    "no-nested-ternary": 1
+  },
+  "frontend/src/pages/ArtistDetails/components/DeleteTrackModal.tsx": {
+    "no-nested-ternary": 1
+  },
+  "frontend/src/pages/ArtistDetails/hooks/useArtistDetails.ts": {
+    "complexity": 1,
+    "no-nested-ternary": 2,
+    "no-unnecessary-condition": 8
+  },
+  "frontend/src/pages/ArtistDetails/hooks/useArtistDetailsLibrary.ts": {
+    "complexity": 2,
+    "no-unnecessary-condition": 14
+  },
+  "frontend/src/pages/ArtistDetails/hooks/usePreviewPlayer.ts": {
+    "complexity": 1,
+    "no-unnecessary-condition": 1
+  },
+  "frontend/src/pages/ArtistDetails/popularTracks.ts": {
+    "complexity": 1,
+    "no-nested-ternary": 2
+  },
+  "frontend/src/pages/ArtistDetails/releaseFilters.ts": {
+    "complexity": 1
+  },
+  "frontend/src/pages/ArtistDetails/utils.ts": {
+    "complexity": 3,
+    "no-nested-ternary": 1,
+    "no-non-null-assertion": 5,
+    "no-unnecessary-condition": 13
+  },
+  "frontend/src/pages/BrowsePlaylistDetailPage.tsx": {
+    "complexity": 1,
+    "no-nested-ternary": 2,
+    "no-non-null-assertion": 1
+  },
+  "frontend/src/pages/deezerPreviewTracks.ts": {
+    "complexity": 1
+  },
+  "frontend/src/pages/DiscoverCards.tsx": {
+    "complexity": 4,
+    "no-nested-ternary": 3,
+    "no-unnecessary-condition": 6
+  },
+  "frontend/src/pages/DiscoverPage.tsx": {
+    "complexity": 3,
+    "no-nested-ternary": 1,
+    "no-unnecessary-condition": 12
+  },
+  "frontend/src/pages/DiscoverPlaylistCategoryPage.tsx": {
+    "no-nested-ternary": 1
+  },
+  "frontend/src/pages/DiscoverPlaylistsPage.tsx": {
+    "complexity": 1
+  },
+  "frontend/src/pages/FriendPage.tsx": {
+    "complexity": 2,
+    "no-nested-ternary": 1
+  },
+  "frontend/src/pages/library/LibraryArtistDetail.tsx": {
+    "complexity": 1
+  },
+  "frontend/src/pages/library/LibraryHomePlaylists.tsx": {
+    "no-unnecessary-condition": 1
+  },
+  "frontend/src/pages/library/LibraryScanProgress.tsx": {
+    "complexity": 1
+  },
+  "frontend/src/pages/library/libraryShared.tsx": {
+    "complexity": 3,
+    "no-unnecessary-condition": 13
+  },
+  "frontend/src/pages/library/MatchModal.tsx": {
+    "complexity": 1,
+    "no-non-null-assertion": 1,
+    "no-unnecessary-condition": 2
+  },
+  "frontend/src/pages/library/useLibraryActions.tsx": {
+    "complexity": 12,
+    "no-nested-ternary": 7,
+    "no-unnecessary-condition": 67
+  },
+  "frontend/src/pages/LibraryInfoModal.tsx": {
+    "complexity": 3,
+    "no-nested-ternary": 2,
+    "no-non-null-assertion": 1,
+    "no-unnecessary-condition": 15
+  },
+  "frontend/src/pages/LibraryPage.tsx": {
+    "complexity": 6,
+    "no-nested-ternary": 20,
+    "no-unnecessary-condition": 18
+  },
+  "frontend/src/pages/Login.tsx": {
+    "complexity": 2,
+    "no-nested-ternary": 1,
+    "no-unnecessary-condition": 4
+  },
+  "frontend/src/pages/NewsPage.tsx": {
+    "complexity": 1,
+    "no-nested-ternary": 3,
+    "no-unnecessary-condition": 1
+  },
+  "frontend/src/pages/Onboarding.tsx": {
+    "complexity": 1,
+    "no-nested-ternary": 1,
+    "no-unnecessary-condition": 1
+  },
+  "frontend/src/pages/PersonPage.tsx": {
+    "complexity": 1,
+    "no-nested-ternary": 5
+  },
+  "frontend/src/pages/playlists/components/CommaTokenInput.tsx": {
+    "complexity": 2,
+    "no-unnecessary-condition": 1
+  },
+  "frontend/src/pages/playlists/components/playlistTrackComponents.tsx": {
+    "complexity": 3,
+    "no-nested-ternary": 12,
+    "no-non-null-assertion": 4,
+    "no-unnecessary-condition": 3
+  },
+  "frontend/src/pages/playlists/FlowDetailPage.tsx": {
+    "complexity": 1,
+    "no-nested-ternary": 4,
+    "no-unnecessary-condition": 15
+  },
+  "frontend/src/pages/playlists/FlowEditor.tsx": {
+    "complexity": 1,
+    "no-nested-ternary": 1,
+    "no-unnecessary-condition": 2
+  },
+  "frontend/src/pages/playlists/flowPageUtils.ts": {
+    "complexity": 1,
+    "no-nested-ternary": 9,
+    "no-unnecessary-condition": 1
+  },
+  "frontend/src/pages/playlists/FlowsPage.tsx": {
+    "no-nested-ternary": 1,
+    "no-unnecessary-condition": 1
+  },
+  "frontend/src/pages/playlists/import/PlaylistImportModal.tsx": {
+    "complexity": 3,
+    "no-nested-ternary": 16,
+    "no-non-null-assertion": 1,
+    "no-unnecessary-condition": 10
+  },
+  "frontend/src/pages/playlists/PlaylistDetailPage.tsx": {
+    "complexity": 1,
+    "no-nested-ternary": 3,
+    "no-non-null-assertion": 1,
+    "no-unnecessary-condition": 2
+  },
+  "frontend/src/pages/playlists/PlaylistEditModal.tsx": {
+    "complexity": 2,
+    "no-nested-ternary": 1,
+    "no-unnecessary-condition": 2
+  },
+  "frontend/src/pages/playlists/PlaylistMembersModal.tsx": {
+    "complexity": 1,
+    "no-nested-ternary": 5
+  },
+  "frontend/src/pages/playlists/playlistRunActivity.ts": {
+    "complexity": 1,
+    "no-unnecessary-condition": 5
+  },
+  "frontend/src/pages/playlists/PlaylistsPage.tsx": {
+    "no-non-null-assertion": 1,
+    "no-unnecessary-condition": 3
+  },
+  "frontend/src/pages/playlists/PlaylistTracks.tsx": {
+    "complexity": 6,
+    "no-nested-ternary": 1,
+    "no-unnecessary-condition": 40
+  },
+  "frontend/src/pages/playlists/usePlaylistStatus.ts": {
+    "no-unnecessary-condition": 2
+  },
+  "frontend/src/pages/playlists/usePublicPlaylist.tsx": {
+    "complexity": 1
+  },
+  "frontend/src/pages/ProfileTelemetry.tsx": {
+    "complexity": 3,
+    "no-nested-ternary": 3,
+    "no-unnecessary-condition": 1
+  },
+  "frontend/src/pages/RecommendedList.tsx": {
+    "no-nested-ternary": 1
+  },
+  "frontend/src/pages/RecommendedPage.tsx": {
+    "complexity": 2,
+    "no-nested-ternary": 3
+  },
+  "frontend/src/pages/ResolveLinkPage.tsx": {
+    "complexity": 1,
+    "no-nested-ternary": 2,
+    "no-non-null-assertion": 2
+  },
+  "frontend/src/pages/searchPageUtils.ts": {
+    "no-nested-ternary": 1,
+    "no-unnecessary-condition": 2
+  },
+  "frontend/src/pages/SearchResultsPage.tsx": {
+    "complexity": 2,
+    "no-nested-ternary": 12,
+    "no-unnecessary-condition": 17
+  },
+  "frontend/src/pages/SearchUnifiedResults.tsx": {
+    "complexity": 1
+  },
+  "frontend/src/pages/Settings/components/ApiKeyRow.tsx": {
+    "no-nested-ternary": 1
+  },
+  "frontend/src/pages/Settings/components/ConnectedAccountsSection.tsx": {
+    "complexity": 1,
+    "no-unnecessary-condition": 1
+  },
+  "frontend/src/pages/Settings/components/DevicesGroup.tsx": {
+    "complexity": 1,
+    "no-nested-ternary": 1
+  },
+  "frontend/src/pages/Settings/components/HubLinkGroup.tsx": {
+    "complexity": 1
+  },
+  "frontend/src/pages/Settings/components/LibraryFileOperation.tsx": {
+    "no-nested-ternary": 2,
+    "no-unnecessary-condition": 6
+  },
+  "frontend/src/pages/Settings/components/ThemeSettings.tsx": {
+    "no-nested-ternary": 3,
+    "no-non-null-assertion": 1,
+    "no-unnecessary-condition": 2
+  },
+  "frontend/src/pages/Settings/hooks/useSettingsData.ts": {
+    "complexity": 1,
+    "no-non-null-assertion": 1,
+    "no-unnecessary-condition": 1
+  },
+  "frontend/src/pages/Settings/sections/BackupGroup.tsx": {
+    "no-nested-ternary": 1
+  },
+  "frontend/src/pages/Settings/sections/ConnectSection.tsx": {
+    "complexity": 3,
+    "no-nested-ternary": 13,
+    "no-unnecessary-condition": 2
+  },
+  "frontend/src/pages/Settings/sections/discovery/NewsDetail.tsx": {
+    "no-nested-ternary": 1
+  },
+  "frontend/src/pages/Settings/sections/downloads/DownloadClients.tsx": {
+    "complexity": 1,
+    "no-unnecessary-condition": 7
+  },
+  "frontend/src/pages/Settings/sections/downloads/PathMappings.tsx": {
+    "no-unnecessary-condition": 3
+  },
+  "frontend/src/pages/Settings/sections/downloads/ProwlarrDetail.tsx": {
+    "complexity": 1,
+    "no-nested-ternary": 2,
+    "no-unnecessary-condition": 4
+  },
+  "frontend/src/pages/Settings/sections/downloads/SlskdDetail.tsx": {
+    "complexity": 2,
+    "no-nested-ternary": 4,
+    "no-unnecessary-condition": 3
+  },
+  "frontend/src/pages/Settings/sections/DownloadsSection.tsx": {
+    "complexity": 1,
+    "no-nested-ternary": 1,
+    "no-unnecessary-condition": 2
+  },
+  "frontend/src/pages/Settings/sections/FriendLibrariesGroup.tsx": {
+    "complexity": 1,
+    "no-nested-ternary": 6,
+    "no-unnecessary-condition": 1
+  },
+  "frontend/src/pages/Settings/sections/LibrarySection.tsx": {
+    "complexity": 2,
+    "no-nested-ternary": 3,
+    "no-unnecessary-condition": 1
+  },
+  "frontend/src/pages/Settings/sections/listening/Blocklist.tsx": {
+    "no-nested-ternary": 2,
+    "no-unnecessary-condition": 1
+  },
+  "frontend/src/pages/Settings/sections/listening/HistoryServers.tsx": {
+    "complexity": 1,
+    "no-nested-ternary": 1
+  },
+  "frontend/src/pages/Settings/sections/listening/PlexDetail.tsx": {
+    "complexity": 1,
+    "no-nested-ternary": 1
+  },
+  "frontend/src/pages/Settings/sections/ListeningSection.tsx": {
+    "complexity": 1,
+    "no-nested-ternary": 3
+  },
+  "frontend/src/pages/Settings/sections/MonitoringSection.tsx": {
+    "no-nested-ternary": 1,
+    "no-unnecessary-condition": 1
+  },
+  "frontend/src/pages/Settings/sections/NotificationsSection.tsx": {
+    "complexity": 1,
+    "no-unnecessary-condition": 1
+  },
+  "frontend/src/pages/Settings/sections/PluginsSection.tsx": {
+    "complexity": 1,
+    "no-nested-ternary": 3
+  },
+  "frontend/src/pages/Settings/sections/ProfileSection.tsx": {
+    "complexity": 5,
+    "no-nested-ternary": 4,
+    "no-unnecessary-condition": 2
+  },
+  "frontend/src/pages/Settings/sections/SharedLinksSection.tsx": {
+    "complexity": 1,
+    "no-nested-ternary": 3,
+    "no-unnecessary-condition": 3
+  },
+  "frontend/src/pages/Settings/sections/status/LogsPage.tsx": {
+    "no-nested-ternary": 1
+  },
+  "frontend/src/pages/Settings/sections/status/StoragePage.tsx": {
+    "no-nested-ternary": 1
+  },
+  "frontend/src/pages/Settings/sections/status/TasksPage.tsx": {
+    "complexity": 1,
+    "no-nested-ternary": 1,
+    "no-unnecessary-condition": 1
+  },
+  "frontend/src/pages/Settings/sections/SystemSection.tsx": {
+    "complexity": 1,
+    "no-nested-ternary": 1
+  },
+  "frontend/src/pages/Settings/sections/users/UserPages.tsx": {
+    "no-nested-ternary": 1
+  },
+  "frontend/src/pages/Settings/sections/UsersSection.tsx": {
+    "complexity": 1,
+    "no-nested-ternary": 2
+  },
+  "frontend/src/pages/Settings/SettingsLayout.tsx": {
+    "no-nested-ternary": 1
+  },
+  "frontend/src/pages/Settings/settingsSections.ts": {
+    "no-nested-ternary": 1
+  },
+  "frontend/src/pages/Settings/utils.ts": {
+    "complexity": 1,
+    "no-unnecessary-condition": 1
+  },
+  "frontend/src/pages/ShareImportPage.tsx": {
+    "complexity": 1,
+    "no-nested-ternary": 2
+  },
+  "frontend/src/pages/ShowsPage.tsx": {
+    "complexity": 1,
+    "no-nested-ternary": 5
+  },
+  "frontend/src/pages/SsoComplete.tsx": {
+    "no-nested-ternary": 1
+  },
+  "frontend/src/pages/TrendingArtistsRail.tsx": {
+    "no-nested-ternary": 1
+  },
+  "frontend/src/pages/TrendingGenrePage.tsx": {
+    "no-non-null-assertion": 1
+  },
+  "frontend/src/pages/TrendingPage.tsx": {
+    "complexity": 2,
+    "no-nested-ternary": 2,
+    "no-unnecessary-condition": 6
+  },
+  "frontend/src/pages/useDiscoverData.ts": {
+    "complexity": 1,
+    "no-unnecessary-condition": 2
+  },
+  "frontend/src/pages/useDiscoveryRecommendations.ts": {
+    "no-unnecessary-condition": 2
+  },
+  "frontend/src/pages/WrappedIntro.tsx": {
+    "complexity": 1
+  },
+  "frontend/src/pages/WrappedPage.tsx": {
+    "complexity": 3,
+    "no-nested-ternary": 3,
+    "no-unnecessary-condition": 4
+  },
+  "frontend/src/pages/wrappedReel.ts": {
+    "complexity": 3,
+    "no-nested-ternary": 2
+  },
+  "frontend/src/utils/activeDownloads.ts": {
+    "no-unnecessary-condition": 3
+  },
+  "frontend/src/utils/albumAddAction.ts": {
+    "complexity": 1
+  },
+  "frontend/src/utils/albumStatus.ts": {
+    "no-non-null-assertion": 1
+  },
+  "frontend/src/utils/api/core.ts": {
+    "complexity": 2,
+    "no-unnecessary-condition": 29
+  },
+  "frontend/src/utils/api/endpoints/artists.ts": {
+    "no-unnecessary-condition": 2
+  },
+  "frontend/src/utils/api/endpoints/library.ts": {
+    "complexity": 1,
+    "no-nested-ternary": 1,
+    "no-unnecessary-condition": 12
+  },
+  "frontend/src/utils/artistTaste.ts": {
+    "complexity": 1,
+    "no-unnecessary-condition": 1
+  },
+  "frontend/src/utils/audioEngine.ts": {
+    "complexity": 1
+  },
+  "frontend/src/utils/audioQueue.ts": {
+    "complexity": 4,
+    "no-nested-ternary": 1,
+    "no-non-null-assertion": 2,
+    "no-unnecessary-condition": 55
+  },
+  "frontend/src/utils/blocklistSearch.ts": {
+    "complexity": 1
+  },
+  "frontend/src/utils/dateTime.ts": {
+    "complexity": 1
+  },
+  "frontend/src/utils/discoverHomeHydrate.ts": {
+    "no-unnecessary-condition": 1
+  },
+  "frontend/src/utils/discoveryFeedback.ts": {
+    "no-unnecessary-condition": 2
+  },
+  "frontend/src/utils/globalSearchUtils.ts": {
+    "complexity": 3
+  },
+  "frontend/src/utils/imageColors.ts": {
+    "no-non-null-assertion": 6
+  },
+  "frontend/src/utils/libraryPageData.ts": {
+    "no-nested-ternary": 2,
+    "no-unnecessary-condition": 5
+  },
+  "frontend/src/utils/libraryTrackNavigation.ts": {
+    "no-unnecessary-condition": 6
+  },
+  "frontend/src/utils/libraryViewQuery.ts": {
+    "complexity": 2,
+    "no-nested-ternary": 1,
+    "no-unnecessary-condition": 2
+  },
+  "frontend/src/utils/mediaSession.ts": {
+    "no-nested-ternary": 1
+  },
+  "frontend/src/utils/monitoring.ts": {
+    "no-non-null-assertion": 1
+  },
+  "frontend/src/utils/monitoringRules.ts": {
+    "no-nested-ternary": 1
+  },
+  "frontend/src/utils/playlistStats.ts": {
+    "no-unnecessary-condition": 2
+  },
+  "frontend/src/utils/playlistTrackChanges.ts": {
+    "complexity": 2,
+    "no-unnecessary-condition": 7
+  },
+  "frontend/src/utils/queueStorage.ts": {
+    "complexity": 1
+  },
+  "frontend/src/utils/reauth.ts": {
+    "complexity": 2,
+    "no-nested-ternary": 4
+  },
+  "frontend/src/utils/searchNavigation.ts": {
+    "complexity": 6,
+    "no-nested-ternary": 3,
+    "no-unnecessary-condition": 1
+  },
+  "frontend/src/utils/server.ts": {
+    "complexity": 1
+  },
+  "frontend/src/utils/shareLink.ts": {
+    "no-unnecessary-condition": 1
+  },
+  "frontend/src/utils/shows.ts": {
+    "no-unnecessary-condition": 2
+  },
+  "frontend/src/utils/staticPlaylists.ts": {
+    "complexity": 2,
+    "no-unnecessary-condition": 1
+  },
+  "frontend/src/utils/theme.ts": {
+    "complexity": 5,
+    "no-nested-ternary": 1,
+    "no-non-null-assertion": 2,
+    "no-unnecessary-condition": 23
+  },
+  "frontend/src/utils/themeColor.ts": {
+    "complexity": 1
+  },
+  "frontend/src/utils/themeImport.ts": {
+    "complexity": 1,
+    "no-unnecessary-condition": 2
+  },
+  "frontend/src/utils/webSocketConnection.ts": {
+    "no-unnecessary-condition": 1
+  },
+  "frontend/vite.config.ts": {
+    "no-unnecessary-condition": 6
+  },
+  "hub/src/connect.ts": {
+    "complexity": 3
+  },
+  "hub/src/email.ts": {
+    "no-non-null-assertion": 2
+  },
+  "hub/src/emailOtp.ts": {
+    "complexity": 1,
+    "no-unnecessary-condition": 1
+  },
+  "hub/src/friendLibraries.ts": {
+    "no-unnecessary-condition": 2
+  },
+  "hub/src/index.ts": {
+    "complexity": 2,
+    "no-nested-ternary": 2,
+    "no-unnecessary-condition": 1
+  },
+  "hub/src/listening.ts": {
+    "complexity": 2
+  },
+  "hub/src/pages.ts": {
+    "complexity": 3,
+    "no-nested-ternary": 3
+  },
+  "hub/src/polar.ts": {
+    "complexity": 2
+  },
+  "hub/src/publications.ts": {
+    "no-unnecessary-condition": 1
+  },
+  "lib/activity.ts": {
+    "complexity": 2,
+    "no-nested-ternary": 12,
+    "no-non-null-assertion": 4,
+    "no-unnecessary-condition": 2
+  },
+  "lib/artistCredit.ts": {
+    "complexity": 1
+  },
+  "lib/connectTokens.ts": {
+    "complexity": 3
+  },
+  "lib/connectTunnel.ts": {
+    "complexity": 1
+  },
+  "lib/desktop.ts": {
+    "complexity": 1
+  },
+  "lib/discoverLayout.ts": {
+    "complexity": 1
+  },
+  "lib/discTitles.ts": {
+    "no-nested-ternary": 2
+  },
+  "lib/http.ts": {
+    "complexity": 2,
+    "no-nested-ternary": 5,
+    "no-non-null-assertion": 2,
+    "no-unnecessary-condition": 4
+  },
+  "lib/m3u.ts": {
+    "complexity": 2,
+    "no-non-null-assertion": 1
+  },
+  "lib/profileTelemetry.ts": {
+    "complexity": 2
+  },
+  "lib/release-version.ts": {
+    "no-unnecessary-condition": 3
+  },
+  "lib/releaseDate.ts": {
+    "complexity": 1,
+    "no-nested-ternary": 1
+  },
+  "lib/reorderInPlace.ts": {
+    "no-non-null-assertion": 3
+  },
+  "lib/shareManifest.ts": {
+    "complexity": 1,
+    "no-nested-ternary": 1
+  },
+  "lib/versionSkew.ts": {
+    "complexity": 1
+  },
+  "lib/youtubeTakeout.ts": {
+    "complexity": 1
+  },
+  "relay/src/relay.ts": {
+    "complexity": 5,
+    "no-nested-ternary": 1
+  },
+  "scripts/build-backend.mts": {
+    "no-non-null-assertion": 1
+  },
+  "scripts/db-types.mts": {
+    "complexity": 1,
+    "no-nested-ternary": 1
+  },
+  "scripts/perf.mts": {
+    "no-non-null-assertion": 1
+  },
+  "web/functions/api/shares/[id]/[token].js": {
+    "complexity": 1
+  },
+  "web/functions/api/shares/resolve.js": {
+    "complexity": 1,
+    "no-nested-ternary": 1
+  },
+  "web/functions/s/[[path]].js": {
+    "complexity": 5,
+    "no-nested-ternary": 8,
+    "no-unnecessary-condition": 2
+  },
+  "web/share-page.js": {
+    "no-unnecessary-condition": 1
+  }
+}

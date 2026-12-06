@@ -598,7 +598,7 @@ function rowToFlow(row: FlowsRow): FlowConfig {
     nextRunAt: row.next_run_at,
     lastRunAt: row.last_run_at,
     size: row.size,
-    mix: normalizeFlowMix(isRecord(rawMix) ? (rawMix as FlowMixInput) : null),
+    mix: normalizeFlowMix(isRecord(rawMix) ? rawMix : null),
     tags: normalizeTextList(parseJson(row.tags_json)),
     excludeTags: normalizeTextList(parseJson(row.exclude_tags_json)),
     relatedArtists: normalizeTextList(parseJson(row.related_artists_json)),
@@ -642,9 +642,7 @@ function rowToStaticPlaylist(
   tracks: (PlaylistTrack & { membershipId: string })[],
 ): StaticPlaylist {
   const rawImportSource = parseJson(row.import_source_json);
-  const importSource = isRecord(rawImportSource)
-    ? normalizeImportSource(rawImportSource as StoredImportSource)
-    : null;
+  const importSource = isRecord(rawImportSource) ? normalizeImportSource(rawImportSource) : null;
   return {
     id: row.id || "",
     name: row.name,
@@ -869,12 +867,12 @@ export const flowPlaylistConfig = {
 
   replaceFlows(flows: unknown) {
     const list = Array.isArray(flows) ? flows.filter(isRecord) : [];
-    replaceFlowsTx(list as StoredFlow[]);
+    replaceFlowsTx(list);
   },
 
   replaceStaticPlaylists(playlists: unknown) {
     const list = Array.isArray(playlists) ? playlists.filter(isRecord) : [];
-    replaceStaticPlaylistsTx(list as StoredStaticPlaylist[]);
+    replaceStaticPlaylistsTx(list);
   },
 
   linkLibraryTrackForJob(

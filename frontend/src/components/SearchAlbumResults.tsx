@@ -63,7 +63,7 @@ export function useSearchAlbumState(album: SearchAlbum, isPending: boolean) {
   const { isAlbumDownloading } = useActiveDownloads();
   return getSearchAlbumState(
     album,
-    isPending || (Boolean(album.id) && isAlbumDownloading(album.id!)),
+    isPending || (Boolean(album.id) && isAlbumDownloading(album.id)),
   );
 }
 

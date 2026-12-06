@@ -56,7 +56,10 @@ const hydratedMediaByTrackIdsStmt = db.prepare<[string], HydratedMediaRow>(`
   ORDER BY (media.source = 'aurral') DESC, media.path
 `);
 
-function synthesizeLibraryTrackJob(track: PlaylistTrack, media: HydratedMediaRow): DownloadJob {
+function synthesizeLibraryTrackJob(
+  track: PlaylistTrackInput & { artistName: string; trackName: string },
+  media: HydratedMediaRow,
+): DownloadJob {
   const quality = classifyLibraryFileQuality({
     path: media.path,
     quality_json: media.quality_json,
@@ -67,23 +70,31 @@ function synthesizeLibraryTrackJob(track: PlaylistTrack, media: HydratedMediaRow
   const trackName = String(track.trackName || media.title || "").trim();
   const albumName = String(media.album_title || "").trim() || null;
   const releaseYear = media.album_release_date?.slice(0, 4) || null;
+  const membershipId = typeof track.membershipId === "string" ? track.membershipId : "";
+  const reason = typeof track.reason === "string" ? track.reason : null;
+  const artistMbid = typeof track.artistMbid === "string" ? track.artistMbid : null;
+  const trackMbid = typeof track.trackMbid === "string" ? track.trackMbid : null;
+  const durationMs = typeof track.durationMs === "number" ? track.durationMs : null;
+  const artistAliases = Array.isArray(track.artistAliases)
+    ? track.artistAliases.filter((alias): alias is string => typeof alias === "string")
+    : [];
   return {
-    id: track.membershipId || `lib:${media.track_id}`,
+    id: membershipId || `lib:${media.track_id}`,
     artistName: artistName || track.artistName,
     trackName: trackName || track.trackName,
     albumName,
-    reason: track.reason,
-    artistMbid: media.track_artist_mbid || media.album_artist_mbid || track.artistMbid,
+    reason,
+    artistMbid: media.track_artist_mbid || media.album_artist_mbid || artistMbid,
     albumMbid: media.album_release_group_mbid || media.album_mbid || null,
     releaseMbid: null,
-    trackMbid: media.track_mbid || track.trackMbid,
+    trackMbid: media.track_mbid || trackMbid,
     releaseYear,
-    durationMs: media.duration_ms ?? track.durationMs,
+    durationMs: media.duration_ms ?? durationMs,
     trackNumber: media.track_number ?? null,
     discNumber: media.disc_number ?? null,
     albumTrackCount: null,
     albumTrackTitles: [],
-    artistAliases: track.artistAliases,
+    artistAliases,
     playlistId: "library",
     playlistType: "library",
     playlistGeneration: 0,
@@ -180,7 +191,15 @@ function resolveStaticEntries(tracks: readonly PlaylistTrackInput[], dedupeJobId
       typeof track.artistName === "string" &&
       typeof track.trackName === "string"
     ) {
-      return [{ job: synthesizeLibraryTrackJob(track as PlaylistTrack, media), trackIndex }];
+      return [
+        {
+          job: synthesizeLibraryTrackJob(
+            { ...track, artistName: track.artistName, trackName: track.trackName },
+            media,
+          ),
+          trackIndex,
+        },
+      ];
     }
     return [];
   });

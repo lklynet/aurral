@@ -736,7 +736,7 @@ async function ensureOwnedVolumeMirror(containerDir: string): Promise<string | n
   try {
     existing = await fsPromises.lstat(containerDir);
   } catch (error) {
-    if ((error as NodeJS.ErrnoException)?.code !== "ENOENT") return null;
+    if (asAppError(error)?.code !== "ENOENT") return null;
   }
 
   if (existing) {
@@ -761,7 +761,7 @@ async function ensureOwnedVolumeMirror(containerDir: string): Promise<string | n
     const filesStat = await fsPromises.lstat(filesDir);
     if (filesStat.isSymbolicLink() || !filesStat.isDirectory()) return null;
   } catch (error) {
-    if ((error as NodeJS.ErrnoException)?.code !== "ENOENT") return null;
+    if (asAppError(error)?.code !== "ENOENT") return null;
     try {
       await fsPromises.mkdir(filesDir);
     } catch {
@@ -894,7 +894,7 @@ async function ensureRealDirectoryPath(root: string, targetDir: string, signal?:
       const stat = await fsPromises.lstat(current);
       if (stat.isSymbolicLink() || !stat.isDirectory()) return false;
     } catch (error) {
-      if ((error as NodeJS.ErrnoException)?.code !== "ENOENT") return false;
+      if (asAppError(error)?.code !== "ENOENT") return false;
       try {
         await fsPromises.mkdir(current);
       } catch {
@@ -1023,7 +1023,7 @@ export async function syncManagedShareMirror(options?: {
       throw new ManagedSlskdError(500, "Managed slskd share directory is not a regular folder.");
     }
   } catch (error) {
-    if ((error as NodeJS.ErrnoException)?.code !== "ENOENT") throw error;
+    if (asAppError(error)?.code !== "ENOENT") throw error;
     await fsPromises.mkdir(dataMirrorDir);
     dataMirrorStat = await fsPromises.lstat(dataMirrorDir);
   }
@@ -1194,7 +1194,7 @@ export async function syncManagedShareMirror(options?: {
       manifestEntries.push(manifestEntry);
     } catch (error) {
       skippedFiles += 1;
-      const code = (error as NodeJS.ErrnoException)?.code;
+      const code = asAppError(error)?.code;
       if (code !== "EXDEV") {
         logger.info("slskd", "Skipped sharing audio file", {
           path: filePath,

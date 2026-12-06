@@ -8,7 +8,7 @@ import { ExternalLink } from "./icons";
 
 function updateAction(
   bridge: AurralDesktop,
-  update: UpdateState,
+  update: Exclude<UpdateState, { status: "off" | "failed" }>,
   availableLabel: (version: string) => string,
   restartWhenReady: boolean,
 ) {
@@ -26,7 +26,7 @@ function updateAction(
       return { label: "Checking…" };
     case "current":
       return { label: "Up to date" };
-    default:
+    case "idle":
       return { label: "Check for updates", run: () => bridge.invoke("update:check") };
   }
 }

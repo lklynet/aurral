@@ -445,7 +445,7 @@ function removeHeaders(headers: Record<string, string>, names: Set<string>) {
 
 async function createPublicLookup(url: string): Promise<LookupFunction> {
   const { addresses } = await resolvePublicUrl(url);
-  return ((_hostname, options, callback) => {
+  return (_hostname, options, callback) => {
     queueMicrotask(() => {
       if (typeof options === "object" && options?.all) {
         callback(null, addresses);
@@ -453,7 +453,7 @@ async function createPublicLookup(url: string): Promise<LookupFunction> {
         callback(null, addresses[0].address, addresses[0].family);
       }
     });
-  }) as LookupFunction;
+  };
 }
 
 const causeCode = (error: unknown) => {

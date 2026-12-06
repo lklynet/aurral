@@ -152,7 +152,7 @@ test("a compilation keeps Various Artists on the album and matches each track by
   const albumId = db
     .prepare<unknown[], { id: number }>(
       "SELECT id FROM library_albums WHERE release_group_mbid = ?",
-    )!
+    )
     .get(albumMbid)!.id;
   const library = getLibraryForAlbumIds({ ids: [albumId] });
   assert.deepEqual(library.tracks.map((track) => track.artistName).sort(), [
@@ -219,7 +219,7 @@ test("a compilation keeps Various Artists on the album and matches each track by
   const { common } = await parseFile(filePath);
   assert.deepEqual([common.artist, common.albumArtist], ["Blue Swede", "Various Artists"]);
   const hookedArtist = () =>
-    getLibraryForAlbumIds({ ids: [albumId] })!.tracks.find(
+    getLibraryForAlbumIds({ ids: [albumId] }).tracks.find(
       (track) => track.title === "Hooked on a Feeling",
     )!.artistName;
   await scanMusicRoot({ rootPath: root, source: "aurral" });

@@ -14,7 +14,7 @@ const LOOKUP_CACHE_TTL_SECONDS = 24 * 60 * 60;
 const DEEZER_NO_DATA_CODE = 800;
 const DEEZER_QUOTA_CODE = 4;
 
-const lookupCache = createCache(LOOKUP_CACHE_TTL_SECONDS, 2000);
+const lookupCache = createCache<LinkLookup>(LOOKUP_CACHE_TTL_SECONDS, 2000);
 
 const SERVICE_NAMES = {
   spotify: "Spotify",
@@ -473,7 +473,7 @@ const lookups: Record<Source, (link: StreamingLink) => Promise<LinkLookup>> = {
 };
 
 async function lookupLink(link: StreamingLink) {
-  const cached = lookupCache.get(link.cacheKey) as LinkLookup | undefined;
+  const cached = lookupCache.get(link.cacheKey);
   if (cached) return cached;
   const result = await lookups[link.source](link);
   if (

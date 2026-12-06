@@ -10,12 +10,11 @@ export type DiscoverHomePayload = InferResponseType<typeof discoveryClient.home.
 export function hydrateBootDiscoverHome(
   userId: number | null | undefined,
 ): DiscoverHomePayload | null {
-  const raw = peekBootDiscoverHome();
-  if (!raw || typeof raw !== "object" || !("discover" in raw) || !("recentlyAdded" in raw)) {
+  const home = peekBootDiscoverHome();
+  if (!home || typeof home !== "object" || !("discover" in home) || !("recentlyAdded" in home)) {
     return null;
   }
   clearBootDiscoverHome();
-  const home = raw as DiscoverHomePayload;
   queryClient.setQueryData(queryKeys.discovery(userId), normalizeDiscoveryData(home.discover));
   queryClient.setQueryData(queryKeys.discoveryStatus(userId), home.status);
   queryClient.setQueryData(

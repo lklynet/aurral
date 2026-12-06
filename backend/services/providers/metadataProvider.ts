@@ -265,7 +265,20 @@ const musicbrainzReleaseDetailCache = createCache<{
   releaseGroupMbid: string | null;
   release: NormalizedRelease;
 } | null>(MUSICBRAINZ_FALLBACK_CACHE_TTL_SECONDS, 500);
-const providerInflightRequests: InflightRequests = new Map();
+const metadataRefreshInflight: InflightRequests<unknown> = new Map();
+const musicbrainzArtistInflight: InflightRequests<NormalizedArtist | null> = new Map();
+const musicbrainzAlbumReleasesInflight: InflightRequests<NormalizedRelease[]> = new Map();
+const musicbrainzAlbumInflight: InflightRequests<NormalizedAlbum | null> = new Map();
+const musicbrainzRecordingReleasesInflight: InflightRequests<RecordingReleaseLookup | null> =
+  new Map();
+const musicbrainzReleaseByTrackInflight: InflightRequests<{
+  releaseMbid: string;
+  releaseGroupMbid: string | null;
+} | null> = new Map();
+const musicbrainzReleaseDetailInflight: InflightRequests<{
+  releaseGroupMbid: string | null;
+  release: NormalizedRelease;
+} | null> = new Map();
 const METADATA_MAX_RETRIES = 1;
 const metadataPause = createOutagePause("AurralBrainz");
 // The search service allows each address 60 uncached searches a minute. Work
@@ -295,7 +308,13 @@ export function clearMetadataProviderCaches() {
   musicbrainzRecordingReleasesCache.flushAll();
   musicbrainzTrackReleaseCache.flushAll();
   musicbrainzReleaseDetailCache.flushAll();
-  providerInflightRequests.clear();
+  metadataRefreshInflight.clear();
+  musicbrainzArtistInflight.clear();
+  musicbrainzAlbumReleasesInflight.clear();
+  musicbrainzAlbumInflight.clear();
+  musicbrainzRecordingReleasesInflight.clear();
+  musicbrainzReleaseByTrackInflight.clear();
+  musicbrainzReleaseDetailInflight.clear();
 }
 
 function getSettingsMetadata() {
@@ -431,9 +450,7 @@ async function readCachedMetadata<Schema extends v.GenericSchema>(
   const readHot = () =>
     persistent
       ? null
-      : // A cache key always holds output of the same schema.
-        ((metadataHotCache.get(cacheKey) as CachedMetadata<v.InferOutput<Schema>> | undefined) ??
-        null);
+      : readStoredMetadata(cacheKey, schema, metadataHotCache.get(cacheKey) ?? null);
   let entry = readHot();
   if (!entry) {
     const persisted = readStoredMetadata(
@@ -513,7 +530,7 @@ function refreshMetadata<Schema extends v.GenericSchema>(
   // A background send may be waiting its turn, so a request shares a send only
   // with other requests and never joins one that is standing in that line.
   return runSharedInflight(
-    providerInflightRequests,
+    metadataRefreshInflight,
     serving ? `request:${cacheKey}` : cacheKey,
     async (sharedSignal: AbortSignal) => {
       for (let attempt = 0; attempt <= METADATA_MAX_RETRIES; attempt += 1) {
@@ -578,7 +595,7 @@ function refreshMetadata<Schema extends v.GenericSchema>(
       throw new Error("Metadata provider request failed");
     },
     { signal },
-  );
+  ).then((refreshed) => v.parse(schema, refreshed));
 }
 
 async function request<Schema extends v.GenericSchema>(
@@ -703,7 +720,7 @@ async function getMusicbrainzArtistFallback(
   if (cached !== undefined) return cached;
   try {
     const artist = await runSharedInflight(
-      providerInflightRequests,
+      musicbrainzArtistInflight,
       `musicbrainz:artist:${mbid}`,
       async (sharedSignal: AbortSignal) => {
         const raw = await musicbrainzGet(
@@ -776,10 +793,11 @@ export async function getCachedArtistsByMbid(mbids: string[]) {
   const keys = new Map([...new Set(mbids)].map((mbid) => [mbid, artistCacheKey(mbid)]));
   const hot = new Map<string, CachedMetadata<v.InferOutput<typeof artistDetailSchema>>>();
   for (const cacheKey of keys.values()) {
-    // A cache key always holds output of the same schema.
-    const entry = metadataHotCache.get(cacheKey) as
-      | CachedMetadata<v.InferOutput<typeof artistDetailSchema>>
-      | undefined;
+    const entry = readStoredMetadata(
+      cacheKey,
+      artistDetailSchema,
+      metadataHotCache.get(cacheKey) ?? null,
+    );
     if (entry) hot.set(cacheKey, entry);
   }
   const stored = await dbOps.getMetadataResponsesAsync(
@@ -857,7 +875,7 @@ async function getMusicbrainzAlbumReleases(
   if (failed) throw failed.error;
   try {
     const releases = await runSharedInflight(
-      providerInflightRequests,
+      musicbrainzAlbumReleasesInflight,
       `musicbrainz:album-releases:${albumMbid}`,
       async (sharedSignal: AbortSignal) => {
         const data = await musicbrainzGet(
@@ -900,7 +918,7 @@ async function getMusicbrainzAlbumFallback(
   if (cached !== undefined) return cached;
   try {
     const album = await runSharedInflight(
-      providerInflightRequests,
+      musicbrainzAlbumInflight,
       `musicbrainz:album:${albumMbid}`,
       async (sharedSignal: AbortSignal) => {
         const raw = await musicbrainzGet(
@@ -1026,10 +1044,7 @@ export async function getCachedAlbumByMbid(albumMbid: string) {
 
 export function getCachedAlbumByMbidSync(albumMbid: string) {
   const cacheKey = `${getMetadataBaseUrl()}/v1/album/${albumMbid}:{}`;
-  let entry =
-    (metadataHotCache.get(cacheKey) as
-      | CachedMetadata<v.InferOutput<typeof albumSchema>>
-      | undefined) ?? null;
+  let entry = readStoredMetadata(cacheKey, albumSchema, metadataHotCache.get(cacheKey) ?? null);
   if (!entry) {
     entry = readStoredMetadata(cacheKey, albumSchema, dbOps.getMetadataResponse(cacheKey));
     if (entry) metadataHotCache.set(cacheKey, entry);
@@ -1145,7 +1160,7 @@ export async function getRecordingReleases(
   if (cached !== undefined) return cached;
   try {
     const result = await runSharedInflight(
-      providerInflightRequests,
+      musicbrainzRecordingReleasesInflight,
       `musicbrainz:recording-releases:${id}`,
       async (sharedSignal: AbortSignal) => {
         const raw = await musicbrainzGet(
@@ -1221,7 +1236,7 @@ export async function getReleaseByTrackMbid(
   if (cached !== undefined) return cached;
   try {
     const resolved = await runSharedInflight(
-      providerInflightRequests,
+      musicbrainzReleaseByTrackInflight,
       `musicbrainz:release-by-track:${id}`,
       async (sharedSignal: AbortSignal) => {
         const raw = await musicbrainzGet(
@@ -1270,7 +1285,7 @@ export async function getReleaseByMbid(
   if (cached !== undefined) return cached;
   try {
     const resolved = await runSharedInflight(
-      providerInflightRequests,
+      musicbrainzReleaseDetailInflight,
       `musicbrainz:release-detail:${id}`,
       async (sharedSignal: AbortSignal) => {
         const raw = await musicbrainzGet(

@@ -10,7 +10,6 @@ import {
   normalizeScheduleTime,
   normalizeTextList,
   normalizeYearRange,
-  type FlowSource,
 } from "../../lib/flows.ts";
 import { isRecord } from "../../lib/isRecord.ts";
 import {
@@ -20,10 +19,7 @@ import {
   VARIOUS_ARTISTS_MBID,
 } from "../../lib/artistCredit.ts";
 import { yearFirstReleaseDate } from "../../lib/releaseDate.ts";
-import {
-  dedupePlaylistTracks,
-  type PlaylistTrackInput,
-} from "../services/playlists/playlistTracks.ts";
+import { dedupePlaylistTracks } from "../services/playlists/playlistTracks.ts";
 import type { LibraryAlbumsRow, LibraryTracksRow, SettingsRow, UsersRow } from "../db/rows.ts";
 
 type Migration = (db: Database.Database) => void;
@@ -1063,9 +1059,7 @@ const storePlaylistsInTables: Migration = (db) => {
     const name = String(flow.name || "").trim() || "Flow";
     const rawSize = Number(flow.size);
     const size = Number.isFinite(rawSize) ? Math.max(Math.round(rawSize), 1) : DEFAULT_FLOW_SIZE;
-    const mix = normalizeFlowMix(
-      isRecord(flow.mix) ? (flow.mix as Partial<Record<FlowSource, unknown>>) : null,
-    );
+    const mix = normalizeFlowMix(isRecord(flow.mix) ? flow.mix : null);
     const { yearFrom, yearTo } = normalizeYearRange(flow.yearFrom, flow.yearTo);
     const createdAt = finiteInt(flow.createdAt) ?? Date.now();
     insertFlow.run(
@@ -1167,9 +1161,7 @@ const storePlaylistsInTables: Migration = (db) => {
         }
       }
     }
-    const rawTracks = Array.isArray(playlist.tracks)
-      ? (playlist.tracks as PlaylistTrackInput[])
-      : [];
+    const rawTracks = Array.isArray(playlist.tracks) ? playlist.tracks.filter(isRecord) : [];
     const tracks = dedupePlaylistTracks(rawTracks);
     tracks.forEach((track, trackPosition) => {
       const membershipId =

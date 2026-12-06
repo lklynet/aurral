@@ -374,12 +374,9 @@ async function* walkAudioFileWaves(
     for (const { dir, entries } of dirEntries) {
       const subdirs: string[] = [];
       for (const entry of entries) {
-        if (entry.isDirectory()) {
-          if (isLibraryScanExcludedDirectory(entry.name)) continue;
+        if (entry.isDirectory() && !isLibraryScanExcludedDirectory(entry.name)) {
           subdirs.push(path.join(dir, entry.name));
-          continue;
-        }
-        if (entry.isFile() && AUDIO_EXTENSIONS.has(path.extname(entry.name).toLowerCase())) {
+        } else if (entry.isFile() && AUDIO_EXTENSIONS.has(path.extname(entry.name).toLowerCase())) {
           waveFiles.push(path.join(dir, entry.name));
         }
       }
@@ -462,6 +459,16 @@ export function createPathScopeMatcher(scopes: unknown[] | null = []) {
   };
 }
 
+async function addAudioFilesFromDirectory(
+  rootPath: string,
+  isExcluded: (filePath: string) => boolean,
+  filePaths: Set<string>,
+) {
+  for await (const wave of walkAudioFileWaves(rootPath, isExcluded)) {
+    for (const filePath of wave) filePaths.add(filePath);
+  }
+}
+
 async function resolveChangedFiles(
   rootPath: string,
   changedPaths: string[] | null,
@@ -495,9 +502,7 @@ async function resolveChangedFiles(
       if (isLibraryScanExcludedDirectory(relativeParts.at(-1))) continue;
       reconcilePaths.add(changedPath);
       try {
-        for await (const wave of walkAudioFileWaves(changedPath, isExcluded)) {
-          for (const filePath of wave) filePaths.add(filePath);
-        }
+        await addAudioFilesFromDirectory(changedPath, isExcluded, filePaths);
       } catch (error) {
         const stillExists =
           asAppError(error)?.code === "ENOENT" &&

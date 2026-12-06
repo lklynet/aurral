@@ -208,8 +208,8 @@ test("removing an Aurral album without files keeps them on disk and clears its s
   assert.equal(response.statusCode, 200);
   assert.equal(albumRow(album.id), undefined);
   for (const track of tracks) assert.equal(trackRow(track.id), undefined);
-  assert.equal(await exists(requireFixture(tracks[0]).filePath!), true);
-  assert.equal(await exists(requireFixture(tracks[1]).filePath!), true);
+  assert.equal(await exists(requireFixture(tracks[0]).filePath), true);
+  assert.equal(await exists(requireFixture(tracks[1]).filePath), true);
   assert.equal(downloadTracker.getJob(pendingJob), null);
   assert.equal(managementStore.getLibraryManagementEntry("album", album.id), null);
 });
@@ -234,10 +234,10 @@ test("removing an Aurral album with files deletes its files, including ones a pl
   const response = await removeAlbum(album, true);
 
   assert.equal(response.statusCode, 200);
-  assert.equal(await exists(requireFixture(tracks[0]).filePath!), false);
-  assert.equal(await exists(requireFixture(tracks[1]).filePath!), false);
+  assert.equal(await exists(requireFixture(tracks[0]).filePath), false);
+  assert.equal(await exists(requireFixture(tracks[1]).filePath), false);
   assert.equal(downloadTracker.getJob(playlistJob), null);
-  assert.equal(await exists(requireFixture(other.tracks[0]).filePath!), true);
+  assert.equal(await exists(requireFixture(other.tracks[0]).filePath), true);
   assert.notEqual(albumRow(other.album.id), undefined);
   assert.equal(albumRow(album.id), undefined);
 });
@@ -256,8 +256,8 @@ test("removing a mixed album keeps the read-only file, its track, and the album"
   const response = await removeAlbum(album, true);
 
   assert.equal(response.statusCode, 200);
-  assert.equal(await exists(requireFixture(tracks[0]).filePath!), false);
-  assert.equal(await exists(requireFixture(tracks[1]).filePath!), false);
+  assert.equal(await exists(requireFixture(tracks[0]).filePath), false);
+  assert.equal(await exists(requireFixture(tracks[1]).filePath), false);
   assert.equal(trackRow(requireFixture(tracks[0]).id), undefined);
   assert.notEqual(trackRow(requireFixture(tracks[1]).id), undefined);
   assert.notEqual(albumRow(album.id), undefined);
@@ -287,7 +287,7 @@ test("album removal finishes while its download provider is disabled", async () 
 
   assert.equal(removed.statusCode, 200);
   assert.equal(albumRow(album.id), undefined);
-  assert.equal(await exists(requireFixture(tracks[0]).filePath!), false);
+  assert.equal(await exists(requireFixture(tracks[0]).filePath), false);
   assert.equal(downloadTracker.getJob(jobId), null);
 });
 
@@ -299,7 +299,7 @@ test("removing an album of a monitored artist records an exclusion, and read-onl
   assert.equal(removed.statusCode, 200);
   assert.equal(removed.body.excluded, true);
   assert.equal(albumRow(album.id), undefined);
-  assert.equal(await exists(requireFixture(tracks[0]).filePath!), false);
+  assert.equal(await exists(requireFixture(tracks[0]).filePath), false);
   assert.deepEqual(
     libraryManager
       .listMonitoringExclusions({ artistMbid: artist.mbid })
@@ -313,7 +313,7 @@ test("removing an album of a monitored artist records an exclusion, and read-onl
   const conflict = await removeAlbum(readOnly.album, true);
   assert.equal(conflict.statusCode, 409);
   assert.equal(conflict.body.code, "album_owner_conflict");
-  assert.equal(await exists(requireFixture(readOnly.tracks[0]).filePath!), true);
+  assert.equal(await exists(requireFixture(readOnly.tracks[0]).filePath), true);
   assert.notEqual(albumRow(readOnly.album.id), undefined);
 });
 
@@ -371,8 +371,8 @@ test("removing an Aurral artist without files keeps them on disk", async () => {
   assert.equal(response.statusCode, 200);
   assert.equal(artistRow(artist.id), undefined);
   assert.equal(albumRow(album.id), undefined);
-  assert.equal(await exists(requireFixture(tracks[0]).filePath!), true);
-  assert.equal(await exists(requireFixture(tracks[1]).filePath!), true);
+  assert.equal(await exists(requireFixture(tracks[0]).filePath), true);
+  assert.equal(await exists(requireFixture(tracks[1]).filePath), true);
 });
 
 function withoutMusicBrainzId(artist: import("../../backend/db/rows.ts").LibraryArtistsRow) {
@@ -431,7 +431,7 @@ test("artist removal finishes when its download provider fails", async () => {
     assert.equal(artistRow(first.artist.id), undefined);
     assert.equal(albumRow(first.album.id), undefined);
     assert.equal(albumRow(second.album.id), undefined);
-    assert.equal(await exists(requireFixture(second.tracks[0]).filePath!), false);
+    assert.equal(await exists(requireFixture(second.tracks[0]).filePath), false);
   } finally {
     clearSearch();
     await provider.close();
@@ -484,7 +484,7 @@ test("album removal never deletes a reused file outside the Library folder", asy
 
   assert.equal(response.statusCode, 200);
   assert.equal(await exists(reusedPath), true);
-  assert.equal(await exists(requireFixture(tracks[1]).filePath!), false);
+  assert.equal(await exists(requireFixture(tracks[1]).filePath), false);
   assert.equal(albumRow(album.id), undefined);
 });
 

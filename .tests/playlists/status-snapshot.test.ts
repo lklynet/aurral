@@ -60,7 +60,7 @@ test("status snapshot includes static playlist summaries without embedding track
   assert.equal(getStaticPlaylistTrackCount(shared, status.staticPlaylistStats[playlist.id]), 421);
   assert.equal("tracks" in shared, false);
   assert.equal("trackIdentities" in shared, false);
-  assert.deepEqual(getPlaylistsContainingTrack(null, tracks[420]!), [
+  assert.deepEqual(getPlaylistsContainingTrack(null, tracks[420]), [
     { id: playlist.id, jobId: null },
   ]);
   assert.equal(shared.sourceName, "Exported JSON");
@@ -206,7 +206,7 @@ test("worker status and hint reflect in-flight pipeline downloads, queued jobs, 
   assert.equal(getPlaylistStatusSnapshot({ user: owner }).worker.currentJob?.id, jobId);
 
   downloadTracker.setDone(jobId, "/tmp/private-track.mp3");
-  const upgradeId = downloadTracker.addUpgradeJob(downloadTracker.getJob(jobId)!);
+  const upgradeId = downloadTracker.addUpgradeJob(downloadTracker.getJob(jobId));
   assert.ok(upgradeId != null);
   assert.equal(getPlaylistStatusSnapshot({ user: owner }).hint.phase, "queued");
   assert.equal(getPlaylistStatusSnapshot({ user: other }).hint.phase, "idle");

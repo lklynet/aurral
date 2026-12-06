@@ -1106,19 +1106,19 @@ const formCode = async (c: Context<Env>) => {
   };
 };
 
-const SIGN_IN_ERROR_VALUES = new Set<SignInError>([
+const SIGN_IN_ERROR_VALUES: readonly SignInError[] = [
   "sign_in",
   "magic_link",
   "email_invalid",
   "email_busy",
   "email_failed",
-]);
+];
 
 const MAGIC_TOKEN_PATTERN = /^[A-Za-z0-9_-]{16,128}$/;
 
 const parseSignInError = (value: string | undefined): SignInError | null => {
   if (value === undefined) return null;
-  return SIGN_IN_ERROR_VALUES.has(value as SignInError) ? (value as SignInError) : "sign_in";
+  return SIGN_IN_ERROR_VALUES.find((candidate) => candidate === value) ?? "sign_in";
 };
 
 async function signedIn(c: Context<Env>, code: string | null, next: string | null = null) {
@@ -1196,12 +1196,10 @@ function formActionForRedirect(redirectUri: string) {
 
 const POLAR_FORM_ACTION = "'self' https://polar.sh https://buy.polar.sh https://sandbox.polar.sh";
 
-const BILLING_ERROR_VALUES = new Set<AccountBillingError>(["unconfigured", "checkout", "portal"]);
+const BILLING_ERROR_VALUES: readonly AccountBillingError[] = ["unconfigured", "checkout", "portal"];
 
 const parseBillingError = (value: string | undefined): AccountBillingError | null =>
-  value && BILLING_ERROR_VALUES.has(value as AccountBillingError)
-    ? (value as AccountBillingError)
-    : null;
+  BILLING_ERROR_VALUES.find((candidate) => candidate === value) ?? null;
 
 const isHostedAuthorizeNext = (next: string | null) =>
   next !== null && new URL(next, "https://aurral.local").searchParams.get("client_id") === "hosted";

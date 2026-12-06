@@ -628,7 +628,7 @@ export async function selectVerifiedDownloadedFile({
       parsedFiles.map(({ filePath, parsed }) =>
         downloadedFileEvidence(filePath, parsed, { album: release!.title }),
       ),
-      release!,
+      release,
     );
     parsedFiles.forEach(({ filePath }, index) => {
       const recording = files[index]?.isrcRecordingMbid;

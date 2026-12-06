@@ -2,7 +2,7 @@ import crypto from "crypto";
 import * as v from "valibot";
 import { db, dbHelpers } from "../../config/db-sqlite.ts";
 import { decryptWithKey, encryptWithKey } from "../../config/encryption.ts";
-import { dbOps, getSettingsEncryptionKey } from "./settings.ts";
+import { settingsOps as dbOps, getSettingsEncryptionKey } from "./settings.ts";
 import type { UsersRow } from "../rows.ts";
 
 export type UserPermissions = Record<string, unknown>;
@@ -225,7 +225,7 @@ export const userOps = {
         isProtected ? 1 : 0,
       );
       return {
-        id: result.lastInsertRowid as number,
+        id: Number(result.lastInsertRowid),
         username: un,
         role,
         permissions: perms,

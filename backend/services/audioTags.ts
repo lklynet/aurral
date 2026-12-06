@@ -49,10 +49,10 @@ const FIELDS = {
   releaseTrackMbid: "mbReleaseTrackId",
 } as const;
 type AudioTagField = keyof typeof FIELDS;
-export const AUDIO_TAG_FIELDS = Object.keys(FIELDS) as AudioTagField[];
 
-const isAudioTagField = (field: string): field is AudioTagField =>
-  AUDIO_TAG_FIELDS.some((candidate) => candidate === field);
+const isAudioTagField = (field: string): field is AudioTagField => Object.hasOwn(FIELDS, field);
+
+export const AUDIO_TAG_FIELDS: AudioTagField[] = Object.keys(FIELDS).filter(isAudioTagField);
 
 export class UnsupportedTagFormatError extends Error {
   declare code: string;
@@ -118,7 +118,18 @@ function normalize(field: AudioTagField, value: unknown) {
     case "label":
     case "catalogNumber":
       return texts(value);
-    default:
+    case "title":
+    case "artist":
+    case "albumArtist":
+    case "album":
+    case "releaseGroupMbid":
+    case "releaseMbid":
+    case "recordingMbid":
+    case "date":
+    case "releaseCountry":
+    case "media":
+    case "barcode":
+    case "releaseTrackMbid":
       return text(value);
   }
 }
@@ -331,8 +342,7 @@ function cleanLanguageEntry(value: unknown) {
 // 3-byte language codes, both of which ID3v2.4 serialization rejects.
 function cleanLegacyCommon(common: ICommonTagsResult): TagPatch {
   const cleaned: Record<string, unknown> = {};
-  for (const key of Object.keys(common) as (keyof ICommonTagsResult)[]) {
-    const value: unknown = common[key];
+  for (const [key, value] of Object.entries(common)) {
     if (value === undefined || typeof value === "function") continue;
     if (typeof value === "string") {
       const clean = value.includes("\0") ? tagValues(value)[0] : value;
@@ -351,7 +361,7 @@ function cleanLegacyCommon(common: ICommonTagsResult): TagPatch {
       cleaned[key] = cleanNested(value);
     }
   }
-  return cleaned as TagPatch;
+  return cleaned;
 }
 
 // TXXX descriptions written by Aurral's common patch fields, used to avoid

@@ -2,7 +2,6 @@ import fs from "node:fs/promises";
 import { createWriteStream } from "node:fs";
 import path from "node:path";
 import { Readable, Transform } from "node:stream";
-import type { ReadableStream as NodeReadableStream } from "node:stream/web";
 import { pipeline } from "node:stream/promises";
 import { resolveAurralDataDir } from "../../config/data-dir.ts";
 import { db } from "../../config/db-sqlite.ts";
@@ -235,11 +234,7 @@ export async function processFriendLibraryDownload(payload: PipelinePayload) {
         done(null, chunk);
       },
     });
-    await pipeline(
-      Readable.fromWeb(response.body as NodeReadableStream<Uint8Array>),
-      limit,
-      createWriteStream(stagingPath),
-    );
+    await pipeline(Readable.from(response.body), limit, createWriteStream(stagingPath));
     if (
       !bytes ||
       (Number.isFinite(expectedLength) && expectedLength > 0 && bytes !== expectedLength)

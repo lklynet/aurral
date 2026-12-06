@@ -71,7 +71,12 @@ function Sidebar({ mode, width = 208, onToggle, onRestorePlayer }: SidebarProps)
   useEffect(() => {
     setShowStageBackdrop(getSidebarStageBackdropEnabled(user?.id));
     const onPreferenceChange = (event: Event) => {
-      if ((event as CustomEvent<{ userId?: number | null }>).detail?.userId === user?.id) {
+      const detail: unknown = event instanceof CustomEvent ? event.detail : null;
+      const eventUserId =
+        typeof detail === "object" && detail !== null && "userId" in detail
+          ? detail.userId
+          : undefined;
+      if (eventUserId === user?.id) {
         setShowStageBackdrop(getSidebarStageBackdropEnabled(user?.id));
       }
     };

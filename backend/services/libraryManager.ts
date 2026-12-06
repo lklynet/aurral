@@ -897,7 +897,7 @@ export class LibraryManager {
           trackedJobIds.push(completedJob.id);
           scheduleLibraryScan({
             includeReadOnly: false,
-            changedPaths: [completedJob.finalPath!],
+            changedPaths: [completedJob.finalPath],
           });
           continue;
         }

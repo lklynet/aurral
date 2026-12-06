@@ -44,7 +44,7 @@ test("Tidarr and an indexer's known download client survive a save", async () =>
     },
   });
   assert.equal(saved.statusCode, 200);
-  const { tidarr, prowlarr } = dbOps.getSettings()!.integrations;
+  const { tidarr, prowlarr } = dbOps.getSettings().integrations;
   assert.deepEqual(tidarr, {
     enabled: true,
     url: "http://tidarr.local:8484",

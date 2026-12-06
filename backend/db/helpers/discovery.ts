@@ -133,16 +133,16 @@ const readCached = <Schema extends v.GenericSchema>(key: string, schema: Schema)
 const readMetadata = (prefix: string): DiscoveryMetadata =>
   readCached(`${prefix}metadata`, metadataSchema) ?? {};
 
-export default function register(dbOps: DiscoveryCacheOps) {
-  dbOps.getDiscoveryRefreshSource = function (cacheNamespace = null) {
+export const discoveryOps: DiscoveryCacheOps = {
+  getDiscoveryRefreshSource(cacheNamespace = null) {
     const prefix = cacheNamespace ? `${cacheNamespace}:` : "";
     return {
       metadata: readMetadata(prefix),
       lastUpdated: readLastUpdated(cacheNamespace, prefix),
     };
-  };
+  },
 
-  dbOps.getDiscoveryCache = function (cacheNamespace = null) {
+  getDiscoveryCache(cacheNamespace = null) {
     const prefix = cacheNamespace ? `${cacheNamespace}:` : "";
 
     if (cacheNamespace) {
@@ -182,9 +182,9 @@ export default function register(dbOps: DiscoveryCacheOps) {
     }
 
     return result;
-  };
+  },
 
-  dbOps.updateDiscoveryCache = function (discovery, cacheNamespace = null) {
+  updateDiscoveryCache(discovery, cacheNamespace = null) {
     const now = new Date().toISOString();
     const prefix = cacheNamespace ? `${cacheNamespace}:` : "";
     if (cacheNamespace) discoveryUserCache.delete(cacheNamespace);
@@ -254,16 +254,16 @@ export default function register(dbOps: DiscoveryCacheOps) {
       }
     });
     updateFn();
-  };
+  },
 
-  dbOps.invalidateDiscoveryCache = function (cacheNamespace) {
+  invalidateDiscoveryCache(cacheNamespace) {
     discoveryUserCache.delete(cacheNamespace);
-  };
+  },
 
-  dbOps.deleteDiscoveryCacheByPrefix = function (prefix) {
+  deleteDiscoveryCacheByPrefix(prefix) {
     for (const namespace of discoveryUserCache.keys()) {
       if (`${namespace}:`.startsWith(prefix)) discoveryUserCache.delete(namespace);
     }
     return db.prepare<[string]>("DELETE FROM discovery_cache WHERE key LIKE ?").run(`${prefix}%`);
-  };
-}
+  },
+};

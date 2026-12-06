@@ -1,6 +1,7 @@
 import { MEDIA_WORKER_GROUP, WORKER_GROUPS } from "./jobs/groups.ts";
 import { logger, safeLogDiagnostic, startLogSink } from "./logger.ts";
 import { asAppError } from "../../lib/errors.ts";
+import { isRecord } from "../../lib/isRecord.ts";
 import { isOwnKey } from "../../lib/ownKey.ts";
 
 const group = WORKER_GROUPS.find((name) => name === process.env.AURRAL_BACKGROUND_WORKER_GROUP);
@@ -53,6 +54,14 @@ let lastBusyAt = Date.now();
 type SupervisorMessage =
   | { type: "shutdown" | "retire" | "queue-wake" }
   | { type: "download-owner-command"; requestId: number; method: unknown; args?: unknown };
+
+function isSupervisorMessage(value: unknown): value is SupervisorMessage {
+  if (!isRecord(value) || typeof value.type !== "string") return false;
+  if (value.type === "shutdown" || value.type === "retire" || value.type === "queue-wake") {
+    return true;
+  }
+  return value.type === "download-owner-command" && typeof value.requestId === "number";
+}
 
 async function handleWorkerCommand(
   message: Extract<SupervisorMessage, { type: "download-owner-command" }>,
@@ -146,17 +155,17 @@ function isIdle() {
 }
 
 process.on("message", (received) => {
-  const message = received as SupervisorMessage;
-  if (message?.type === "shutdown") void stop();
-  if (message?.type === "download-owner-command") {
+  if (!isSupervisorMessage(received)) return;
+  if (received.type === "shutdown") void stop();
+  if (received.type === "download-owner-command") {
     ownerCommandsInFlight += 1;
-    void handleWorkerCommand(message).finally(() => {
+    void handleWorkerCommand(received).finally(() => {
       ownerCommandsInFlight -= 1;
       lastOwnerCommandAt = Date.now();
     });
   }
-  if (message?.type === "queue-wake") runtime?.wakeQueuedBackgroundWork();
-  if (message?.type === "retire") {
+  if (received.type === "queue-wake") runtime?.wakeQueuedBackgroundWork();
+  if (received.type === "retire") {
     if (isIdle()) void stop();
     else if (process.connected) process.send!({ type: "busy" });
   }

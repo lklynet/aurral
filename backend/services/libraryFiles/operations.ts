@@ -270,7 +270,7 @@ export function describeLibraryFileOperationItems(
     position: item.position,
     status: item.status,
     reason: item.reason,
-    source: relative(sourceRoot, item.sourcePath) as string,
+    source: relative(sourceRoot, item.sourcePath) ?? item.sourcePath,
     target: relative(downloadRoot, item.targetPath),
     actions: item.details.actions || [item.details.action].filter(Boolean),
     tagFields: item.details.tagFields || [],
