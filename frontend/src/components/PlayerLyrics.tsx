@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { parseResponse } from "hono/client";
 import { AlertCircle, Mic } from "./icons";
-import { KaraokeWords } from "./KaraokeWords";
+import { KaraokeFollow, KaraokeWords } from "./KaraokeWords";
 import LyricsSyncEditor from "./LyricsSyncEditor";
 import StatePanel from "./StatePanel";
 import { useAudioQueue, useAudioQueueActions } from "../contexts/audioQueueContext";
@@ -11,7 +11,7 @@ import { queryKeys } from "../queryClient";
 import { lyricsClient } from "../utils/api/clients/lyrics";
 import { groupLyricLines, isDuetLyrics } from "../utils/lyricsGroups.ts";
 
-export { KaraokeWords };
+export { KaraokeFollow, KaraokeWords };
 
 const TICK_MS = 100;
 const MANUAL_SCROLL_HOLD_MS = 3000;
@@ -217,7 +217,11 @@ export default function PlayerLyrics({
                   <span className="player-lyrics__primary">{body}</span>
                   {line.secondary.map((sub, subIndex) => (
                     <span key={subIndex} className="player-lyrics__secondary">
-                      {sub}
+                      {index === active && line.words ? (
+                        <KaraokeFollow words={line.words} text={sub} />
+                      ) : (
+                        sub
+                      )}
                     </span>
                   ))}
                 </>

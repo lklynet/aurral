@@ -14,7 +14,7 @@ import { usePlayerFavorite } from "../hooks/useTrackFavorites.ts";
 import ArtworkImage from "./ArtworkImage";
 import { groupMenuItems, LibraryItemMenu } from "./LibraryItemMenu";
 import PlayerDevicesButton from "./PlayerDevicesButton";
-import PlayerLyrics, { KaraokeWords, useTrackLyrics } from "./PlayerLyrics";
+import PlayerLyrics, { KaraokeFollow, KaraokeWords, useTrackLyrics } from "./PlayerLyrics";
 import { isDuetLyrics } from "../utils/lyricsGroups.ts";
 import PlayerOriginLink from "./PlayerOriginLink";
 import { PlayerMiniProgress, PlayerSeek } from "./PlayerProgress";
@@ -318,7 +318,7 @@ function CurrentLyric({ track }: { track: PlayerTrack }) {
         </p>
         {line.secondary.map((sub, index) => (
           <p key={index} className="fullscreen-player__lyric-sub">
-            {sub}
+            {line.words ? <KaraokeFollow words={line.words} text={sub} /> : sub}
           </p>
         ))}
       </div>
