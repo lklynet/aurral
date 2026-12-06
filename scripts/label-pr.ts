@@ -1,16 +1,39 @@
 import { readFile } from "node:fs/promises";
-import * as v from "valibot";
 import { env, github } from "./github.ts";
 
-const pullRequestEventSchema = v.object({
-  pull_request: v.object({
-    number: v.number(),
-    title: v.string(),
-    additions: v.number(),
-    deletions: v.number(),
-    labels: v.array(v.object({ name: v.string() })),
-  }),
-});
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+function parseLabelNames(raw: unknown): string[] {
+  if (!Array.isArray(raw)) throw new Error("Invalid GitHub pull_request labels payload");
+  return raw.map((label) => {
+    if (!isRecord(label) || typeof label.name !== "string") {
+      throw new Error("Invalid GitHub pull_request label entry");
+    }
+    return label.name;
+  });
+}
+
+function parsePullRequestEvent(raw: unknown) {
+  const pr = isRecord(raw) && isRecord(raw.pull_request) ? raw.pull_request : null;
+  if (
+    !pr ||
+    typeof pr.number !== "number" ||
+    typeof pr.title !== "string" ||
+    typeof pr.additions !== "number" ||
+    typeof pr.deletions !== "number"
+  ) {
+    throw new Error("Invalid GitHub pull_request event payload");
+  }
+  return {
+    number: pr.number,
+    title: pr.title,
+    additions: pr.additions,
+    deletions: pr.deletions,
+    labels: parseLabelNames(pr.labels),
+  };
+}
 
 const TYPE_LABELS = new Map([
   ["feat", "enhancement"],
@@ -26,12 +49,13 @@ const SIZE_LABELS = [
   { below: Infinity, label: "size:XXL" },
 ];
 
-const event = v.parse(
-  pullRequestEventSchema,
-  JSON.parse(await readFile(env("GITHUB_EVENT_PATH"), "utf8")),
-);
-const { number, title, additions, deletions } = event.pull_request;
-const current = event.pull_request.labels.map((label) => label.name);
+const {
+  number,
+  title,
+  additions,
+  deletions,
+  labels: current,
+} = parsePullRequestEvent(JSON.parse(await readFile(env("GITHUB_EVENT_PATH"), "utf8")));
 
 const type = /^(\w+)(?:\([^)]*\))?!?:\s/.exec(title)?.[1]?.toLowerCase();
 const typeLabel = type ? TYPE_LABELS.get(type) : undefined;

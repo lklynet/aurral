@@ -459,6 +459,16 @@ export function createPathScopeMatcher(scopes: unknown[] | null = []) {
   };
 }
 
+async function addAudioFilesFromDirectory(
+  rootPath: string,
+  isExcluded: (filePath: string) => boolean,
+  filePaths: Set<string>,
+) {
+  for await (const wave of walkAudioFileWaves(rootPath, isExcluded)) {
+    for (const filePath of wave) filePaths.add(filePath);
+  }
+}
+
 async function resolveChangedFiles(
   rootPath: string,
   changedPaths: string[] | null,
@@ -492,9 +502,7 @@ async function resolveChangedFiles(
       if (isLibraryScanExcludedDirectory(relativeParts.at(-1))) continue;
       reconcilePaths.add(changedPath);
       try {
-        for (const filePath of await collectAudioFiles(changedPath, isExcluded)) {
-          filePaths.add(filePath);
-        }
+        await addAudioFilesFromDirectory(changedPath, isExcluded, filePaths);
       } catch (error) {
         const stillExists =
           asAppError(error)?.code === "ENOENT" &&

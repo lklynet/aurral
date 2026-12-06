@@ -75,6 +75,43 @@ test("a reload brings back the same queue, order, and place, paused", () => {
     unshuffled.queue.map((track) => track.title),
     makeTracks(6).map((track) => track.title),
   );
+
+  const richTrack = {
+    id: "preview-1",
+    title: "Preview Song",
+    artist: "Artist",
+    album: "Album",
+    src: "https://cdn.example/preview.mp3",
+    isPreview: true,
+    quality: {
+      format: "FLAC",
+      bitrate: 960,
+      sampleRate: 44100,
+      bitsPerSample: 16,
+      audioFormat: "FLAC",
+      quality: { name: "FLAC" },
+    },
+    download: {
+      artistName: "Artist",
+      trackName: "Preview Song",
+      albumName: "Album",
+      artistMbid: "artist-mbid",
+      albumMbid: "album-mbid",
+      releaseMbid: "release-mbid",
+      trackMbid: "track-mbid",
+      releaseYear: "2024",
+      durationMs: 210_000,
+      trackNumber: 3,
+      discNumber: 1,
+      reason: null,
+      libraryTrackId: null,
+      libraryAlbumId: null,
+      artistAliases: [],
+    },
+  };
+  const restoredRich = restore(playing([richTrack]), { owner: "u1" });
+  assert.deepEqual(restoredRich?.queue[0]?.quality, richTrack.quality);
+  assert.deepEqual(restoredRich?.queue[0]?.download, richTrack.download);
 });
 
 test("the session token never reaches storage and the current one is used after a reload", () => {

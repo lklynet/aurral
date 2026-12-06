@@ -3,6 +3,7 @@ import {
   normalizeQueueTrack,
   type QueueAction,
   type QueueSource,
+  type QueueTrackInput,
   type RepeatMode,
 } from "./audioQueue.ts";
 import { isRecord } from "../../../lib/isRecord.ts";
@@ -67,8 +68,46 @@ function storedTrack(track: QueueTrack) {
 }
 
 const stringOrNull = (value: unknown) => (typeof value === "string" ? value : null);
+const numberOrNull = (value: unknown) => (typeof value === "number" ? value : null);
 const idOrNull = (value: unknown) =>
   typeof value === "string" || typeof value === "number" ? value : null;
+function restoredQuality(value: unknown): QueueTrackInput["quality"] {
+  if (typeof value === "string") return value;
+  if (!isRecord(value)) return null;
+  const nestedQuality = isRecord(value.quality)
+    ? { ...value.quality, name: stringOrNull(value.quality.name) }
+    : null;
+  return {
+    ...value,
+    format: stringOrNull(value.format),
+    bitrate: numberOrNull(value.bitrate),
+    sampleRate: numberOrNull(value.sampleRate),
+    bitsPerSample: numberOrNull(value.bitsPerSample),
+    audioFormat: stringOrNull(value.audioFormat),
+    quality: nestedQuality,
+  };
+}
+
+function restoredDownload(value: unknown): QueueTrackInput["download"] {
+  if (!isRecord(value)) return undefined;
+  return {
+    artistName: typeof value.artistName === "string" ? value.artistName : "",
+    trackName: typeof value.trackName === "string" ? value.trackName : "",
+    albumName: typeof value.albumName === "string" ? value.albumName : "",
+    artistMbid: typeof value.artistMbid === "string" ? value.artistMbid : "",
+    albumMbid: typeof value.albumMbid === "string" ? value.albumMbid : "",
+    releaseMbid: stringOrNull(value.releaseMbid),
+    trackMbid: typeof value.trackMbid === "string" ? value.trackMbid : "",
+    releaseYear: stringOrNull(value.releaseYear),
+    durationMs: numberOrNull(value.durationMs),
+    trackNumber: numberOrNull(value.trackNumber),
+    discNumber: numberOrNull(value.discNumber),
+    reason: stringOrNull(value.reason),
+    libraryTrackId: idOrNull(value.libraryTrackId),
+    libraryAlbumId: idOrNull(value.libraryAlbumId),
+    artistAliases: [],
+  };
+}
 
 function restoredTrack(
   track: Record<string, unknown> & { src: string },
@@ -104,10 +143,12 @@ function restoredTrack(
     customArtworkUrl: stringOrNull(rest.customArtworkUrl),
     src: stringOrNull(rest.src),
     streamFormat: stringOrNull(rest.streamFormat),
+    quality: restoredQuality(rest.quality),
     finalPath: stringOrNull(rest.finalPath),
-    durationMs: typeof rest.durationMs === "number" ? rest.durationMs : null,
+    durationMs: numberOrNull(rest.durationMs),
     recordHistory: rest.recordHistory === true,
     isPreview: rest.isPreview === true,
+    download: restoredDownload(rest.download),
     trackMbid: stringOrNull(rest.trackMbid),
     libraryTrackId: idOrNull(rest.libraryTrackId),
     libraryAlbumId: idOrNull(rest.libraryAlbumId),
