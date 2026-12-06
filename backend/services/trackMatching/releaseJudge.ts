@@ -359,9 +359,10 @@ function judgePair(
     (variant) => !RELEASE_MIX_VARIANTS.has(variant),
   );
   const gap = comparison.durationGapMs;
-  // The ISRC names the recording, but length still has to fit the selected
-  // track window, the same way it does for a recording ID.
-  if (gap != null && gap > policy.selectedDurationGapMs && !blockers.includes("duration"))
+  // An unambiguous ISRC names the recording, so its length only has to fit
+  // the matcher's full window. Other identity stays on the selected window.
+  const durationLimitMs = sameIsrc ? policy.maxDurationGapMs : policy.selectedDurationGapMs;
+  if (gap != null && gap > durationLimitMs && !blockers.includes("duration"))
     blockers.push("duration");
   const recording = comparison.evidence.includes("recording-mbid");
   const titleEvidence = comparison.evidence.includes("title");
