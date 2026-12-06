@@ -201,17 +201,17 @@ function spellOutUmlauts(value: string) {
 }
 
 function matchSpelledOutUmlauts(names: string) {
+  const spellingKey = (word: string) => stripSearchApostrophes(foldDiacritics(word).toLowerCase());
   const requested = new Map<string, string>();
-  for (const word of names.normalize("NFC").match(/[\p{L}\p{M}\p{N}]+/gu) ?? []) {
-    const spelled = spellOutUmlauts(word);
-    if (spelled !== word) requested.set(foldDiacritics(spelled).toLowerCase(), word);
+  for (const word of names.normalize("NFC").match(RELEASE_WORD) ?? []) {
+    for (const part of [word, ...word.split(/['`´‘’]/u)]) {
+      const spelled = spellOutUmlauts(part);
+      if (spelled !== part) requested.set(spellingKey(spelled), part);
+    }
   }
   if (requested.size === 0) return null;
   return (title: string) =>
-    title.replace(
-      /[\p{L}\p{M}\p{N}]+/gu,
-      (word) => requested.get(foldDiacritics(word).toLowerCase()) ?? word,
-    );
+    title.replace(RELEASE_WORD, (word) => requested.get(spellingKey(word)) ?? word);
 }
 
 function titleWords(value: string) {
