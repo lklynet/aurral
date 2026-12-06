@@ -299,6 +299,17 @@ export async function validateDownloadedTrackFile({
   // The caller resolves a folder's ISRCs once and passes each file's recording
   // here. A file without a resolved ISRC validates exactly as before.
   const isrcRecordingMbid = options.isrcRecordingMbid ?? null;
+  const requestedRecordingIds = new Set(
+    [trackRequest.recordingMbid, ...trackRequest.recordingMbidAliases]
+      .map(readRecordingMbid)
+      .filter((id): id is string => id !== null),
+  );
+  const isrcRecordingId = readRecordingMbid(isrcRecordingMbid);
+  const isrcNamesRequestedRecording =
+    isrcRecordingId !== null && requestedRecordingIds.has(isrcRecordingId);
+  const releaseDurationGapMs = isrcNamesRequestedRecording
+    ? MATCH_POLICY.maxDurationGapMs
+    : MATCH_POLICY.selectedDurationGapMs;
 
   const kbps = implausibleBitrateKbps({
     path: filePath,
@@ -422,9 +433,7 @@ export async function validateDownloadedTrackFile({
       trackNumber: actual.trackNumber,
       discNumber: actual.discNumber,
     },
-    options.release
-      ? { ...MATCH_POLICY, maxDurationGapMs: MATCH_POLICY.selectedDurationGapMs }
-      : MATCH_POLICY,
+    options.release ? { ...MATCH_POLICY, maxDurationGapMs: releaseDurationGapMs } : MATCH_POLICY,
   );
   const hasOriginalIdentityTags = Boolean(
     readTagText(parsed?.common?.title) || readTagText(parsed?.common?.artist),
@@ -487,7 +496,7 @@ export async function validateDownloadedTrackFile({
       isRequestedYoutubeAlbum(trackRequest, actual.album || rawString(actual.raw?.album));
   const exactIdentity = tagsConfirmIdentity && verification.titleSimilarity === 1 && releaseAudio;
   const maxDurationGapMs = options.release
-    ? MATCH_POLICY.selectedDurationGapMs
+    ? releaseDurationGapMs
     : exactIdentity
       ? MATCH_POLICY.maxDurationGapMs
       : strict && !tagsConfirmIdentity

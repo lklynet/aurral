@@ -1336,7 +1336,7 @@ test("an ISRC settles a non-Latin title contradiction on the requested recording
   assert.equal(imported.decision, POST_DOWNLOAD_DECISIONS.VERIFIED, JSON.stringify(imported));
 });
 
-test("an ISRC does not widen the track duration window", async () => {
+test("an unambiguous ISRC uses the full duration window, and an unresolved ISRC does not", async () => {
   const recording = "33333333-3333-4333-8333-333333333333";
   const release = {
     releaseMbid: "release",
@@ -1359,35 +1359,41 @@ test("an ISRC does not widen the track duration window", async () => {
       },
     ],
   };
-  const outcome = await validateDownloadedTrackFile({
-    request: {
-      artistName: "The Band",
-      trackName: "First Song",
-      albumName: "Album",
-      durationMs: 200000,
-      trackNumber: 1,
-      recordingMbid: recording,
-    },
-    filePath: "/staging/01 A Completely Different Title.flac",
-    source: "soulseek",
-    options: {
-      release,
-      isrcRecordingMbid: recording,
-      parseFile: stubParseFile(
-        stubParsed(
-          {
-            title: "A Completely Different Title",
-            artist: "The Band",
-            album: "Album",
-            isrc: ["XXABC2600012"],
-          },
-          205,
+  const validate = (durationSec: number, isrcRecordingMbid: string | null = recording) =>
+    validateDownloadedTrackFile({
+      request: {
+        artistName: "The Band",
+        trackName: "First Song",
+        albumName: "Album",
+        durationMs: 200000,
+        trackNumber: 1,
+        recordingMbid: recording,
+      },
+      filePath: "/staging/01 First Song.flac",
+      source: "tidarr",
+      options: {
+        release,
+        isrcRecordingMbid,
+        parseFile: stubParseFile(
+          stubParsed(
+            {
+              title: "First Song",
+              artist: "The Band",
+              album: "Album",
+              track: 1,
+              isrc: ["XXABC2600012"],
+            },
+            durationSec,
+          ),
         ),
-      ),
-    },
-  });
-  assert.equal(outcome.decision, POST_DOWNLOAD_DECISIONS.CONFLICTED, JSON.stringify(outcome));
-  assert.ok(outcome.contradictions?.includes("duration"));
+      },
+    });
+  const accepted = await validate(204.5);
+  assert.equal(accepted.decision, POST_DOWNLOAD_DECISIONS.VERIFIED, JSON.stringify(accepted));
+  for (const outcome of [await validate(204.5, null), await validate(211)]) {
+    assert.notEqual(outcome.decision, POST_DOWNLOAD_DECISIONS.VERIFIED, JSON.stringify(outcome));
+    assert.ok(outcome.contradictions?.includes("duration"), JSON.stringify(outcome));
+  }
 });
 
 test("an ISRC that names another recording contradicts the requested one", async () => {
