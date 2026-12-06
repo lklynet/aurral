@@ -715,6 +715,66 @@ test("playlist entries resolve library tracks across punctuation, Deezer suffixe
   ]);
   assert.equal(episodeMatch?.file?.path, seriesPaths[1]);
   assert.equal(missingEpisode, null);
+
+  const versionedArtist = upsertLibraryArtist({
+    identityKey: "lookup-artist:versioned-feature",
+    name: "Lookup Versioned Artist",
+  });
+  const addVersionedTrack = (key: string, title: string, albumTitle: string) => {
+    const album = upsertLibraryAlbum({
+      identityKey: `lookup-album:${key}`,
+      artistId: versionedArtist.id,
+      title: albumTitle,
+      albumArtist: versionedArtist.name,
+    });
+    const track = upsertLibraryTrack({
+      identityKey: `lookup-track:${key}`,
+      title,
+      artistName: versionedArtist.name,
+    });
+    linkLibraryAlbumTrack({ albumId: album.id, trackId: track.id, trackNumber: 1 });
+    const filePath = `/lookup/${key}.flac`;
+    upsertLibraryMediaFile({
+      trackId: track.id,
+      albumId: album.id,
+      source: "aurral",
+      path: filePath,
+      format: "flac",
+      available: true,
+    });
+    return filePath;
+  };
+  addVersionedTrack(
+    "versioned-feature-studio",
+    "Versioned Lookup Song",
+    "Versioned Lookup Studio Album",
+  );
+  const livePath = addVersionedTrack(
+    "versioned-feature-live",
+    "Versioned Lookup Song (Live)",
+    "Versioned Lookup Live Album",
+  );
+  const [liveMatch] = resolveLibraryTracks([
+    {
+      artistName: versionedArtist.name,
+      trackName: "Versioned Lookup Song feat. Lookup Guest (Live)",
+    },
+  ]);
+  assert.equal(liveMatch?.file?.path, livePath);
+
+  const rawExactPath = addLookupTrack({
+    key: "raw-exact-credit-title",
+    artistName: "Lookup Raw Exact Artist",
+    title: "\u{2661} (Remastered 2011)",
+    albumTitle: "Raw Exact Lookup Album",
+  });
+  const [rawExactMatch] = resolveLibraryTracks([
+    {
+      artistName: "Lookup Raw Exact Artist",
+      trackName: "\u{2661} (Remastered 2011)",
+    },
+  ]);
+  assert.equal(rawExactMatch?.file?.path, rawExactPath);
 });
 
 test("playlist entries resolve a featured library track by its performer or album owner", async (t: import("vite-plus/test").TestContext) => {

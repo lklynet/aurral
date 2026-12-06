@@ -30,7 +30,6 @@ import {
 import {
   isDifferentSeriesInstallment,
   normalizeAlbumKey,
-  withoutFeaturedArtists,
   withoutRemasterLabel,
 } from "./trackMatching/titleText.ts";
 import { searchKey } from "./searchText.ts";
@@ -103,11 +102,25 @@ export const asciiLower = (value: string) => value.replace(/[A-Z]/gu, (ch) => ch
 
 const TRAILING_WITH_CREDIT = /\s*[[(]\s*(?:feat\.?|ft\.?|featuring|with)\s+[^)\]]+[)\]]\s*$/iu;
 const TRAILING_FROM_SOUNDTRACK = /\s*[[(]\s*from\s+["'“”]?.+?["'“”]?\s+soundtrack\s*[)\]]\s*$/iu;
+const BRACKETED_FEATURED_CREDIT = /\s*[[(]\s*(?:feat\.?|ft\.?|featuring)\s+[^)\]]+[)\]]/giu;
+const UNBRACKETED_FEATURED_CREDIT = /\s+(?:feat\.?|ft\.?|featuring)\s+/iu;
+const TRAILING_BRACKETED_LABELS = /(?:\s*[[(][^)\]]+[)\]])+\s*$/u;
+
+// Remove only the credit, not a version label that follows it: "(feat. X) (Live)"
+// still names the live recording after the credit is gone.
+const withoutLookupFeaturedArtists = (title: string) => {
+  const withoutBracketedCredits = title.replace(BRACKETED_FEATURED_CREDIT, "");
+  const creditMatch = UNBRACKETED_FEATURED_CREDIT.exec(withoutBracketedCredits);
+  if (!creditMatch) return withoutBracketedCredits.trim();
+  const afterCredit = withoutBracketedCredits.slice(creditMatch.index + creditMatch[0].length);
+  const keptLabels = TRAILING_BRACKETED_LABELS.exec(afterCredit)?.[0] ?? "";
+  return `${withoutBracketedCredits.slice(0, creditMatch.index)}${keptLabels}`.trim();
+};
 
 const withoutDeezerTitleSuffixes = (title: string) => {
   let current = title.trim();
   for (;;) {
-    const next = withoutRemasterLabel(withoutFeaturedArtists(current))
+    const next = withoutRemasterLabel(withoutLookupFeaturedArtists(current))
       .replace(TRAILING_WITH_CREDIT, "")
       .replace(TRAILING_FROM_SOUNDTRACK, "")
       .trim();
@@ -550,7 +563,7 @@ export function resolveLibraryTracks(
       mbids: present.map((track) => track.trackMbid),
       titles: items.flatMap((track, index) => {
         if (!track) return [];
-        return useTitleKeys && titleLookups[index]?.keys.length ? [] : [track.trackName];
+        return useTitleKeys && titleLookups[index]?.core ? [] : [track.trackName];
       }),
       titleKeyPrefixes: useTitleKeys
         ? [...new Set(titleLookups.flatMap((lookup) => (lookup?.core ? [lookup.core] : [])))]
