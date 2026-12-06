@@ -241,7 +241,7 @@ export function ConnectOnboardingWizard({
               name: serverName.trim(),
               slug: normalizedSlug,
               startTrial: !effectiveSubscribed && effectiveTrial,
-              allowHubSignIn: allowSignIn,
+              allowHubSignIn: true,
             },
           }),
         );
@@ -549,7 +549,7 @@ export function ConnectOnboardingWizard({
                 <button
                   type="button"
                   className="btn btn-secondary btn-sm"
-                  disabled={applying}
+                  disabled={applying || loadingInit}
                   onClick={() => setStep("servers")}
                 >
                   Skip

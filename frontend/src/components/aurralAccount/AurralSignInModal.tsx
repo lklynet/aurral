@@ -99,7 +99,11 @@ export function AurralSignInModal({
   const { dialogRef, handleBackdropClick } = useModalDialog({
     open,
     onClose: () => {
-      oauthAbortRef.current?.abort();
+      if (oauthAbortRef.current) {
+        oauthAbortRef.current.abort();
+        oauthAbortRef.current = null;
+        if (desktop) void desktop.invoke("signIn:cancel");
+      }
       onClose();
     },
     closeDisabled: busy && step !== "oauth-waiting",
@@ -107,8 +111,11 @@ export function AurralSignInModal({
 
   useEffect(() => {
     if (!open) {
-      oauthAbortRef.current?.abort();
-      oauthAbortRef.current = null;
+      if (oauthAbortRef.current) {
+        oauthAbortRef.current.abort();
+        oauthAbortRef.current = null;
+        if (desktop) void desktop.invoke("signIn:cancel");
+      }
       return;
     }
     setError(null);
@@ -343,6 +350,9 @@ export function AurralSignInModal({
     setStep("oauth-waiting");
     setBusy(true);
 
+    const controller = new AbortController();
+    oauthAbortRef.current = controller;
+
     if (desktop) {
       const result = await signInWithDesktop(desktop, {
         hubOrigin: origin,
@@ -351,6 +361,8 @@ export function AurralSignInModal({
         ok: false as const,
         cancelled: false,
       }));
+      if (controller.signal.aborted || oauthAbortRef.current !== controller) return;
+      oauthAbortRef.current = null;
       if (!result.ok) {
         setBusy(false);
         setStep("signin");
@@ -361,8 +373,6 @@ export function AurralSignInModal({
       return;
     }
 
-    const controller = new AbortController();
-    oauthAbortRef.current = controller;
     const result = await signInWithHubOAuthPopup(provider.id, {
       hubOrigin: origin,
       clientId: HOSTED ? "hosted" : "web",

@@ -156,8 +156,13 @@ const Login = () => {
           window.location.reload();
         } else {
           setStoredAuth({ token: session.token });
-          await refreshAuth();
-          if (isCurrent()) completed = true;
+          const authed = await refreshAuth();
+          if (!isCurrent()) return;
+          if (authed) {
+            completed = true;
+          } else {
+            setError("Couldn't finish signing in with Aurral. Try again.");
+          }
         }
         return;
       }
