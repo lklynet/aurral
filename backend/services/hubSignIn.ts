@@ -295,6 +295,45 @@ export async function startHubSignIn(params: {
   };
 }
 
+export async function startDirectHubSignIn(params: { origin: string }) {
+  if (!isDirectHubSignInEnabled()) return null;
+
+  pruneExpired(pendingDesktopLogins);
+  if (pendingDesktopLogins.size >= MAX_PENDING_LOGINS) {
+    throw new HubSignInError(503, "Too many sign-in attempts in progress. Try again in a minute.");
+  }
+
+  let originUrl: URL;
+  try {
+    originUrl = new URL(params.origin);
+  } catch {
+    throw new HubSignInError(400, "Invalid server origin.");
+  }
+  if (originUrl.protocol !== "http:" && originUrl.protocol !== "https:") {
+    throw new HubSignInError(400, "Invalid server origin.");
+  }
+
+  const returnTo = `${originUrl.origin}/api/auth/hub/callback`;
+  const { requestId, expiresAt } = await requestHubSignIn(returnTo);
+  const state = randomBytes(24).toString("base64url");
+  const verifier = randomBytes(24).toString("base64url");
+
+  pendingDesktopLogins.set(state, {
+    requestId,
+    origin: SHARE_ORIGIN,
+    verifier,
+    expiresAt,
+  });
+
+  return {
+    requestId,
+    state,
+    verifier,
+    origin: SHARE_ORIGIN,
+    expiresAt,
+  };
+}
+
 export async function startDesktopHubSignIn(params: { returnTo: string }) {
   if (!isDirectHubSignInEnabled()) return null;
 

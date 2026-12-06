@@ -5,6 +5,7 @@ import { ConfirmModal } from "../../../components/ConfirmModal";
 import PillToggle from "../../../components/PillToggle";
 import { FriendsDialog } from "../../../components/PlayerFriends";
 import { useAuth } from "../../../contexts/AuthContext";
+import { useAurralAccount } from "../../../contexts/AurralAccountContext";
 import { useToast } from "../../../contexts/ToastContext";
 import { queryKeys } from "../../../queryClient.ts";
 import { hubLinkClient } from "../../../utils/api/clients/hubLink.ts";
@@ -45,24 +46,6 @@ function useHubLinkStatus() {
     queryClient.setQueryData(queryKey, next);
     void queryClient.invalidateQueries({ queryKey: queryKeys.friends(user?.id) });
   };
-  const start = useMutation({
-    mutationFn: async () => {
-      try {
-        return await parseResponse(hubLinkClient.$post());
-      } catch (err) {
-        if (!isReauthRequiredError(err)) throw err;
-        if (!(await promptReauth())) return null;
-        return parseResponse(hubLinkClient.$post());
-      }
-    },
-    onSuccess: (next) => {
-      if (next) settle(next);
-    },
-    onError: (error) => {
-      const apiErr = readApiError(error);
-      showError(apiErr.message || apiErr.error || "Couldn't reach aurral.org.");
-    },
-  });
   const cancel = useMutation({
     mutationFn: () => parseResponse(hubLinkClient.$delete()),
     onSuccess: settle,
@@ -71,36 +54,51 @@ function useHubLinkStatus() {
       showError(apiErr.message || apiErr.error || "Couldn't cancel.");
     },
   });
-  return { status, settle, start, cancel, queryKey };
+  return { status, settle, cancel, queryKey };
 }
 
 export function HubLinkStartRow({
   label,
   help,
   primary = false,
+  showWizard = true,
 }: {
   label: string;
   help: ReactNode;
   primary?: boolean;
+  showWizard?: boolean;
 }) {
-  const { status, start, cancel } = useHubLinkStatus();
+  const { linkServerAccount } = useAurralAccount();
+  const { status, cancel } = useHubLinkStatus();
+  const [linking, setLinking] = useState(false);
   const link = status.data;
+
+  const handleLink = async () => {
+    if (linking) return;
+    setLinking(true);
+    try {
+      await linkServerAccount({ hubOrigin: link?.origin, showWizard });
+    } finally {
+      setLinking(false);
+    }
+  };
+
   if (link?.state === "pending") {
     const host = new URL(link.origin).host;
     return (
       <SettingsRow
         label={link.code}
-        help={`Enter this at ${host}/link. Expires at ${clockTime(link.expiresAt)}.`}
+        help={`Waiting for approval on ${host}. Expires at ${clockTime(link.expiresAt)}.`}
       >
         <>
-          <a
+          <button
+            type="button"
             className="btn btn-primary btn-sm"
-            href={`${link.origin}/link?code=${link.code}`}
-            target="_blank"
-            rel="noreferrer"
+            disabled={linking}
+            onClick={() => void handleLink()}
           >
-            Open {host}
-          </a>
+            Sign in to Aurral
+          </button>
           <button
             type="button"
             className="btn btn-secondary btn-sm"
@@ -119,10 +117,10 @@ export function HubLinkStartRow({
       <button
         type="button"
         className={`btn ${primary ? "btn-primary" : "btn-secondary"} btn-sm`}
-        disabled={start.isPending}
-        onClick={() => start.mutate()}
+        disabled={linking}
+        onClick={() => void handleLink()}
       >
-        Link account
+        Sign in to Aurral
       </button>
     </SettingsRow>
   );
@@ -130,11 +128,13 @@ export function HubLinkStartRow({
 
 export function HubLinkGroup() {
   const { user } = useAuth();
+  const { linkServerAccount, openManageAccount } = useAurralAccount();
   const { showError, showSuccess } = useToast();
   const queryClient = useQueryClient();
   const [confirmUnlink, setConfirmUnlink] = useState(false);
   const [managingFriends, setManagingFriends] = useState(false);
-  const { status, settle, start, queryKey } = useHubLinkStatus();
+  const [relinking, setRelinking] = useState(false);
+  const { status, settle, queryKey } = useHubLinkStatus();
   const share = useMutation({
     mutationFn: (shared: boolean) =>
       parseResponse(hubLinkClient.sharing.$put({ json: { shared } })),
@@ -196,9 +196,13 @@ export function HubLinkGroup() {
             ) : (
               <>
                 Linked {shortDate(link.linkedAt)} ·{" "}
-                <a href={`${link.origin}/account`} target="_blank" rel="noreferrer">
-                  Manage on {host}
-                </a>
+                <button
+                  type="button"
+                  className="settings-link"
+                  onClick={() => openManageAccount({ tab: "profile", hubOrigin: link.origin })}
+                >
+                  Manage account
+                </button>
               </>
             )
           }
@@ -209,12 +213,25 @@ export function HubLinkGroup() {
               <button
                 type="button"
                 className="btn btn-secondary btn-sm"
-                disabled={start.isPending}
-                onClick={() => start.mutate()}
+                disabled={relinking}
+                onClick={() => {
+                  setRelinking(true);
+                  void linkServerAccount({ hubOrigin: link.origin, forceFresh: true }).finally(() =>
+                    setRelinking(false),
+                  );
+                }}
               >
                 Relink
               </button>
-            ) : null}
+            ) : (
+              <button
+                type="button"
+                className="btn btn-secondary btn-sm"
+                onClick={() => openManageAccount({ tab: "connect", hubOrigin: link.origin })}
+              >
+                Manage account
+              </button>
+            )}
             <button
               type="button"
               className="btn btn-secondary btn-sm"

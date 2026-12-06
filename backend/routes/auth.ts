@@ -45,6 +45,7 @@ import {
   handleHubSignInCallback,
   HubSignInError,
   startDesktopHubSignIn,
+  startDirectHubSignIn,
   startHubSignIn,
 } from "../services/hubSignIn.ts";
 import { requestCredentials } from "./shared/requestCredentials.ts";
@@ -485,6 +486,51 @@ export default new Hono<AppEnv>()
     }
   })
   .post("/hub/desktop/complete", validate("json", desktopHubCompleteBody), async (c) => {
+    try {
+      const { code, state, verifier } = c.req.valid("json");
+      const result = await completeDesktopHubSignIn({
+        code,
+        state,
+        verifier,
+        ip: c.var.clientIp || null,
+        userAgent: c.req.header("user-agent") || null,
+      });
+      return c.json(result, 200);
+    } catch (error) {
+      if (error instanceof HubSignInError) {
+        return c.json({ error: error.message }, error.status);
+      }
+      const failure = asAppError(error);
+      return c.json(
+        { error: failure?.message || "Sign in with aurral.org failed." },
+        exchangeStatus(failure),
+      );
+    }
+  })
+  .post("/hub/direct/start", async (c) => {
+    const trustedProxy = c.var.clientIp !== c.var.peerIp;
+    const forwardedHost = trustedProxy
+      ? (c.req.header("x-forwarded-host")?.split(",")[0] ?? "").trim()
+      : "";
+    const host = forwardedHost || (c.req.header("host") ?? "").trim();
+    const protocol = c.var.protocol === "https" ? "https" : "http";
+    try {
+      const started = await startDirectHubSignIn({ origin: `${protocol}://${host}` });
+      if (!started) {
+        return c.json({ error: "Sign in with aurral.org is turned off on this server." }, 403);
+      }
+      return c.json(started, 200);
+    } catch (error) {
+      if (error instanceof HubSignInError) {
+        return c.json({ error: error.message }, error.status);
+      }
+      logger.warn("auth", "Direct hub sign-in start failed:", {
+        message: asAppError(error)?.message,
+      });
+      return c.json({ error: "Couldn't start aurral.org sign-in." }, 500);
+    }
+  })
+  .post("/hub/direct/complete", validate("json", desktopHubCompleteBody), async (c) => {
     try {
       const { code, state, verifier } = c.req.valid("json");
       const result = await completeDesktopHubSignIn({

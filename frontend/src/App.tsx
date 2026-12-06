@@ -25,6 +25,7 @@ import { getAppBasePath } from "./utils/basePath.ts";
 import { DISCOVERY_MANUAL_REFRESH_KEY } from "./utils/discoverRecentNavigation.ts";
 import { ToastProvider, useToast } from "./contexts/ToastContext";
 import { AuthProvider, useAuth } from "./contexts/AuthContext";
+import { AurralAccountProvider } from "./contexts/AurralAccountContext";
 import { QueryClientProvider } from "@tanstack/react-query";
 import { queryClient, queryKeys } from "./queryClient";
 import { DiscoverRecentProvider } from "./contexts/DiscoverRecentProvider";
@@ -245,7 +246,11 @@ function AppContent() {
     };
   }, [appSocketConnected, isAuthenticated, refreshAuth]);
 
-  return <Outlet context={{ healthIssue, isHealthy, rootFolderConfigured }} />;
+  return (
+    <AurralAccountProvider>
+      <Outlet context={{ healthIssue, isHealthy, rootFolderConfigured }} />
+    </AurralAccountProvider>
+  );
 }
 
 function ProtectedLayout() {

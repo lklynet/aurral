@@ -6,6 +6,8 @@ import { onboardingClient } from "../utils/api/clients/onboarding.ts";
 import { setStoredAuth } from "../utils/api/core.ts";
 import { invalidateBootstrapCache } from "../utils/appHealth.ts";
 import { useAuth } from "../contexts/AuthContext";
+import { useAurralAccount } from "../contexts/AurralAccountContext";
+import { approveConnectLink } from "../hosted/connectAuth.ts";
 import { useDocumentTitle } from "../hooks/useDocumentTitle";
 import { useSiteLogo } from "../hooks/useSiteLogo";
 import { OnboardingStep, OnboardingStepHeader, OnboardingHint } from "./onboardingUtils.tsx";
@@ -70,6 +72,7 @@ function Onboarding() {
   const [animateStepHeight, setAnimateStepHeight] = useState(false);
   const [logoFlyout, setLogoFlyout] = useState<CSSProperties>({ opacity: 0 });
   const { refreshAuth } = useAuth();
+  const { signIn } = useAurralAccount();
   const navigate = useNavigate();
 
   const currentStep = STEPS[step];
@@ -201,8 +204,29 @@ function Onboarding() {
     try {
       const next = await parseResponse(onboardingClient["hub-link"].$post());
       setHubLink(next);
-      if (next.state === "pending") {
-        window.open(`${next.origin}/link?code=${next.code}`, "_blank", "noopener,noreferrer");
+      if (next.state !== "pending") return;
+      const signed = await signIn({
+        hubOrigin: next.origin,
+        title: "Sign in to Aurral",
+        subtitle: "Sign in to create your server admin account with Aurral.",
+        confirmLabel: (handle) => `Continue as @${handle}`,
+      });
+      if (!signed) {
+        await parseResponse(onboardingClient["hub-link"].$delete()).catch(() => null);
+        setHubLink({ state: "none", origin: next.origin });
+        return;
+      }
+      const approved = await approveConnectLink(signed.token, next.code, next.origin);
+      if (!approved.ok) {
+        await parseResponse(onboardingClient["hub-link"].$delete()).catch(() => null);
+        setHubLink({ state: "none", origin: next.origin });
+        setError("Couldn't finish linking your Aurral account. Try again.");
+        return;
+      }
+      const refreshed = await parseResponse(onboardingClient["hub-link"].$get());
+      setHubLink(refreshed);
+      if (refreshed.state === "linked") {
+        setAuthUser((prev) => (!prev.trim() || prev === "admin" ? refreshed.handle : prev));
       }
     } catch (e) {
       setError(getApiErrorMessage(e, "Couldn't reach aurral.org. Try again."));

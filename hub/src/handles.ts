@@ -41,13 +41,36 @@ export type HandleClaim = "claimed" | "invalid" | "reserved" | "not_allowed" | "
 
 export const normalizeHandle = (input: string) => input.trim().replace(/^@/, "").toLowerCase();
 
-export function checkHandle(handle: string): HandleClaim | null {
+export function checkHandle(handle: string): Exclude<HandleClaim, "claimed"> | null {
   if (!HANDLE.test(handle)) return "invalid";
   if (RESERVED.has(handle) || OFFICIAL_NAMES.some((name) => handle.includes(name))) {
     return "reserved";
   }
   if (profanity.hasMatch(handle)) return "not_allowed";
   return null;
+}
+
+export async function checkHandleAvailability(
+  db: D1Database,
+  input: string,
+  now = Date.now(),
+): Promise<"available" | Exclude<HandleClaim, "claimed">> {
+  const handle = normalizeHandle(input);
+  const problem = checkHandle(handle);
+  if (problem) return problem;
+  const row = await db
+    .prepare("SELECT account_id, released_at FROM handles WHERE handle = ?")
+    .bind(handle)
+    .first<{ account_id: string | null; released_at: number | null }>();
+  if (!row) return "available";
+  if (
+    row.account_id === null &&
+    row.released_at !== null &&
+    row.released_at <= now - HANDLE_HOLD_MS
+  ) {
+    return "available";
+  }
+  return "taken";
 }
 
 export async function claimHandle(
@@ -90,9 +113,10 @@ export const deleteAccount = (db: D1Database, accountId: string, now = Date.now(
     db
       .prepare(
         `DELETE FROM verifications
-         WHERE identifier LIKE 'magic-link:%'
-           AND json_valid(value)
-           AND LOWER(json_extract(value, '$.email')) = LOWER((SELECT email FROM accounts WHERE id = ?))`,
+         WHERE (identifier LIKE 'magic-link:%'
+                AND json_valid(value)
+                AND LOWER(json_extract(value, '$.email')) = LOWER((SELECT email FROM accounts WHERE id = ?1)))
+            OR LOWER(identifier) = LOWER('email-otp:' || (SELECT email FROM accounts WHERE id = ?1))`,
       )
       .bind(accountId),
     db.prepare("DELETE FROM accounts WHERE id = ?").bind(accountId),

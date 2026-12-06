@@ -1,8 +1,9 @@
 import { useState, useEffect, useRef } from "react";
 import { Link, useLocation } from "react-router";
 import { SettingsLink } from "../navigation/settingsRoute";
-import { BellRinging, User, Heart, LogOut, ExternalLink, GitHub, Settings } from "./icons";
+import { BellRinging, Globe, User, Heart, LogOut, ExternalLink, GitHub, Settings } from "./icons";
 import { useAuth } from "../contexts/AuthContext";
+import { useAurralAccount } from "../contexts/AurralAccountContext";
 import { useWrappedSeason } from "../hooks/useWrapped.ts";
 import { useStorageHealth } from "../hooks/useStorageHealth";
 import { useAfterPaint } from "../hooks/useAfterPaint.ts";
@@ -16,6 +17,7 @@ function UserProfileMenu() {
   const menuRef = useRef<HTMLDivElement>(null);
   const triggerRef = useRef<HTMLButtonElement>(null);
   const { authRequired, canLogOut, logout, user } = useAuth();
+  const { openManageAccount } = useAurralAccount();
   const afterPaint = useAfterPaint();
   const wrappedSeason = useWrappedSeason();
   const { hasFailure: hasStorageFailure } = useStorageHealth({
@@ -104,6 +106,20 @@ function UserProfileMenu() {
                 <User className="app-profile-menu__item-icon" />
                 <span>Profile</span>
               </SettingsLink>
+            </li>
+            <li role="none">
+              <button
+                type="button"
+                role="menuitem"
+                className="app-profile-menu__item"
+                onClick={() => {
+                  closeMenu();
+                  openManageAccount({ tab: "connect" });
+                }}
+              >
+                <Globe className="app-profile-menu__item-icon" />
+                <span>Aurral account</span>
+              </button>
             </li>
             <li role="none">
               <SettingsLink

@@ -1,4 +1,4 @@
-import { html } from "hono/html";
+import { html, raw } from "hono/html";
 import type { HtmlEscapedString } from "hono/utils/html";
 import {
   hasManagedPolarSubscription,
@@ -683,4 +683,38 @@ export const connectErrorPage = (message: string) =>
     html`<h1>Couldn't finish sign-in</h1>
       <p class="muted">${message}</p>
       <a class="button" href="/account">Back to account</a>`,
+  );
+
+const safeJsonForScript = (value: unknown) =>
+  JSON.stringify(value).replace(/</g, "\\u003c").replace(/>/g, "\\u003e").replace(/&/g, "\\u0026");
+
+export const popupCompletePage = (
+  targetOrigin: string,
+  payload:
+    | { ok: true; code: string; state: string; provider?: string }
+    | { ok: false; error: string; state: string },
+  nonce: string,
+) =>
+  layout(
+    payload.ok ? "Signed in" : "Sign in error",
+    html`<h1>${payload.ok ? "Signed in to Aurral" : "Couldn't finish sign-in"}</h1>
+      <p class="muted">
+        ${
+          payload.ok
+            ? "Returning to Aurral. You can close this window if it doesn't close on its own."
+            : "Sign-in didn't finish. You can close this window and try again."
+        }
+      </p>
+      <script nonce="${nonce}">
+        (function () {
+          var target = ${raw(safeJsonForScript(targetOrigin))};
+          var message = ${raw(safeJsonForScript({ type: "aurral-connect-auth", ...payload }))};
+          try {
+            if (window.opener && !window.opener.closed) {
+              window.opener.postMessage(message, target);
+            }
+          } catch {}
+          window.close();
+        })();
+      </script>`,
   );
