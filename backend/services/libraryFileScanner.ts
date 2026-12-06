@@ -96,6 +96,7 @@ const INCREMENTAL_SEARCH_LIMIT = 250;
 
 const AUDIO_EXTENSIONS = new Set([
   ".aac",
+  ".aif",
   ".aiff",
   ".ape",
   ".flac",
