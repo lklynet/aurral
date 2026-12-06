@@ -1076,6 +1076,32 @@ test("a started worker keeps its process busy only while downloads are pending",
   }
 });
 
+test("a restarted download process starts the worker when an album grab hands tracks back", async (t) => {
+  const previousGroup = process.env.AURRAL_BACKGROUND_WORKER_GROUP;
+  process.env.AURRAL_BACKGROUND_WORKER_GROUP = "worker";
+  t.onTestFinished(() => {
+    if (previousGroup === undefined) delete process.env.AURRAL_BACKGROUND_WORKER_GROUP;
+    else process.env.AURRAL_BACKGROUND_WORKER_GROUP = previousGroup;
+  });
+  const worker = localDownloadWorker(workerModule.downloadWorker);
+  worker.stop();
+  const start = vi.mocked(worker.start);
+  start.mockClear();
+  const tracker = new DownloadTracker();
+  const jobId = createTrackedJob(
+    tracker,
+    { artistName: "The Band", trackName: "Song" },
+    "library",
+    { saved: true },
+  );
+
+  tracker.setDownloading(jobId);
+  tracker.releaseFromAlbumGrab(jobId, "Album file failed verification: missing-tracks");
+  await new Promise<void>((resolve) => setImmediate(resolve));
+
+  assert.equal(start.mock.calls.length, 1);
+});
+
 test("stopping the worker returns its downloads to the queue and leaves it stopped", async () => {
   const tracker = trackerModule.downloadTracker;
   const worker = localDownloadWorker(workerModule.downloadWorker);
