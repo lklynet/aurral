@@ -145,6 +145,7 @@ async function syncLibraryFlowFiles(
   force: boolean,
   changedPaths: string[] | null,
   changedFiles: Set<string>,
+  mergedAlbumIds: Set<number>,
   searchState: { synced: boolean },
   progress: LibraryScanProgressTracker,
 ): Promise<FolderScan> {
@@ -159,6 +160,7 @@ async function syncLibraryFlowFiles(
     metadataEnricher: (_metadata, filePath) => jobMetadataByPath.get(path.resolve(filePath)),
     syncSearch: targeted ? true : "auto",
     changedFiles,
+    mergedAlbumIds,
     searchState,
     progress: progress.part("flow"),
   });
@@ -343,6 +345,7 @@ async function scanReadOnlyFolders(
     force,
     isExcluded,
     changedFiles,
+    mergedAlbumIds,
     searchState,
     progress,
   }: {
@@ -351,6 +354,7 @@ async function scanReadOnlyFolders(
     force: boolean;
     isExcluded: ReturnType<typeof createLibraryScanExclusion>;
     changedFiles: Set<string>;
+    mergedAlbumIds: Set<number>;
     searchState: { synced: boolean };
     progress: LibraryScanProgressTracker;
   },
@@ -366,6 +370,7 @@ async function scanReadOnlyFolders(
           syncSearch: Array.isArray(changedPaths) ? true : "auto",
           isExcluded,
           changedFiles,
+          mergedAlbumIds,
           searchState,
           progressFor: (rootPath) => progress.part(`readonly:${rootPath}`),
         })
@@ -451,6 +456,7 @@ export async function scanConfiguredLibrary({
   const albumIdsToList = targeted
     ? getLibraryAlbumIdsForMediaScopes(changedPaths, SCAN_MEDIA_SOURCES)
     : null;
+  const mergedAlbumIds = new Set<number>();
   const localPaths = pathsWithin(musicRoot, changedPaths);
   let local: FolderScan | undefined;
   let flow: FolderScan = skippedScan();
@@ -500,6 +506,7 @@ export async function scanConfiguredLibrary({
             syncSearch: targeted ? true : "auto",
             isExcluded: libraryExclusion,
             changedFiles,
+            mergedAlbumIds,
             searchState,
             progress: progress.part("aurral"),
           });
@@ -510,6 +517,7 @@ export async function scanConfiguredLibrary({
         force,
         targeted ? localPaths : null,
         changedFiles,
+        mergedAlbumIds,
         searchState,
         progress,
       );
@@ -526,6 +534,7 @@ export async function scanConfiguredLibrary({
         force,
         isExcluded: readOnlyExclusion,
         changedFiles,
+        mergedAlbumIds,
         searchState,
         progress,
       });
@@ -544,6 +553,7 @@ export async function scanConfiguredLibrary({
     progress.step();
     if (albumIdsToList !== null) {
       for (const albumId of matchedAlbumIds) albumIdsToList.add(albumId);
+      for (const albumId of mergedAlbumIds) albumIdsToList.add(albumId);
       // Scan-time album merges can move files that were already current, so the
       // request paths need reading again after scanning as well as the changed files.
       for (const albumId of getLibraryAlbumIdsForMediaScopes(

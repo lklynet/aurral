@@ -1272,6 +1272,115 @@ test("a targeted folder scan completes the surviving album after a legacy duplic
   }
 });
 
+test("a targeted scan completes a merged survivor outside unrelated request paths only", async () => {
+  const root = await mkdtemp(path.join(tmpdir(), "aurral-merge-survivor-scope-"));
+  const artistName = `Merge Survivor ${process.pid}`;
+  const artistMbid = uuid("dddddddd", 40);
+  const title = `Merge Survivor Album ${process.pid}`;
+  const listed = listedAlbum(artistName, artistMbid, title, 400, ["One", "Two"]);
+  const releaseId = uuid("bbbbbbbb", 400);
+  const recording = requireFixture(listed.group.recordings.One);
+  const unrelated = listedAlbum(
+    `Untouched Merge Scope ${process.pid}`,
+    uuid("dddddddd", 41),
+    `Untouched Merge Album ${process.pid}`,
+    401,
+    ["Other"],
+  );
+  const inputFolder = path.join(root, "input");
+  try {
+    await mkdir(inputFolder, { recursive: true });
+    const filePath = await listed.file(root, "One", releaseId);
+    const fileStat = await stat(filePath);
+    const artist = upsertLibraryArtist({
+      identityKey: `mbid:${artistMbid}`,
+      mbid: artistMbid,
+      name: artistName,
+      syncSearch: false,
+    });
+    upsertLibraryAlbum({
+      identityKey: `release-group:${listed.releaseGroup}`,
+      mbid: releaseId,
+      releaseGroupMbid: listed.releaseGroup,
+      artistId: artist.id,
+      title,
+      albumArtist: artistName,
+      syncSearch: false,
+    });
+    const duplicate = upsertLibraryAlbum({
+      identityKey: `release-group:${releaseId}`,
+      artistId: artist.id,
+      title,
+      albumArtist: artistName,
+      syncSearch: false,
+    });
+    const track = upsertLibraryTrack({
+      identityKey: `recording:${recording}`,
+      mbid: recording,
+      title: "One",
+      artistName,
+      syncSearch: false,
+    });
+    linkLibraryAlbumTrack({
+      albumId: duplicate.id,
+      trackId: track.id,
+      discNumber: 1,
+      trackNumber: 1,
+      syncSearch: false,
+    });
+    upsertLibraryMediaFile({
+      trackId: track.id,
+      albumId: duplicate.id,
+      source: "aurral",
+      path: filePath,
+      format: "flac",
+      size: fileStat.size,
+      mtimeMs: fileStat.mtimeMs,
+      releaseTagged: true,
+      available: true,
+    });
+    const unrelatedArtist = upsertLibraryArtist({
+      identityKey: `mbid:${unrelated.group.artistMbid}`,
+      mbid: unrelated.group.artistMbid,
+      name: unrelated.group.artist,
+      syncSearch: false,
+    });
+    upsertLibraryAlbum({
+      identityKey: `release-group:${unrelated.releaseGroup}`,
+      releaseGroupMbid: unrelated.releaseGroup,
+      artistId: unrelatedArtist.id,
+      title: unrelated.group.title,
+      albumArtist: unrelated.group.artist,
+      syncSearch: false,
+    });
+
+    await withReleaseGroups(
+      {
+        [listed.releaseGroup]: listed.group,
+        [unrelated.releaseGroup]: unrelated.group,
+      },
+      async (provider) => {
+        await scanConfiguredLibrary({
+          musicRoot: root,
+          includeReadOnly: false,
+          changedPaths: [inputFolder],
+        });
+
+        assert.deepEqual(provider.requests, [listed.releaseGroup]);
+        assert.deepEqual(albumListing(title), [
+          ["One", "have"],
+          ["Two", "missing"],
+        ]);
+        assert.deepEqual(albumListing(unrelated.group.title), []);
+      },
+    );
+  } finally {
+    removeArtistsNamed(artistName);
+    removeArtistsNamed(unrelated.group.artist);
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
 test("a targeted scan completes an album newly matched outside its paths without listing unrelated albums", async () => {
   const root = await mkdtemp(path.join(tmpdir(), "aurral-newly-matched-scope-"));
   const artistName = `Newly Matched ${process.pid}`;

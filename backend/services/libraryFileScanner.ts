@@ -83,6 +83,7 @@ type ScanOptions = {
   syncSearch?: boolean | "auto";
   isExcluded?: (filePath: string) => boolean;
   changedFiles?: Set<string>;
+  mergedAlbumIds?: Set<number>;
   existingStates?: Map<string, LibraryMediaFileState> | null;
   searchState?: { synced: boolean };
   progress?: LibraryScanPart;
@@ -635,13 +636,14 @@ export async function scanMusicRoot({
   syncSearch = true,
   isExcluded = () => false,
   changedFiles = new Set(),
+  mergedAlbumIds,
   existingStates = null,
   searchState,
   progress,
 }: Partial<ScanOptions> = {}) {
   const resolvedRoot = path.resolve(String(rootPath || ""));
   if (source !== "readonly") await fs.mkdir(resolvedRoot, { recursive: true });
-  mergeReleaseKeyedLibraryAlbums();
+  mergeReleaseKeyedLibraryAlbums(mergedAlbumIds);
   const changed = Array.isArray(changedPaths)
     ? await resolveChangedFiles(resolvedRoot, changedPaths, isExcluded)
     : null;

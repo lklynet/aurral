@@ -2758,7 +2758,7 @@ export function reconcileLibraryAlbums() {
 // Downloads once took an album's release ID for its release group, and the
 // scan filed them under a second album keyed by that release ID. Each such
 // album folds into the album the release belongs to.
-export function mergeReleaseKeyedLibraryAlbums() {
+export function mergeReleaseKeyedLibraryAlbums(mergedAlbumIds?: Set<number>) {
   const pairs = db
     .prepare<[], { duplicateId: number; duplicateKey: string; albumId: number; albumKey: string }>(
       `SELECT duplicate.id AS duplicateId, duplicate.identity_key AS duplicateKey,
@@ -2793,6 +2793,7 @@ export function mergeReleaseKeyedLibraryAlbums() {
       touchLibraryAlbum(pair.albumId);
     }
   })();
+  for (const pair of pairs) mergedAlbumIds?.add(pair.albumId);
   for (const pair of pairs) syncLibrarySearchAlbum(pair.albumId);
   invalidateLibraryCache();
   return pairs.length;
