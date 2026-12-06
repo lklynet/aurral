@@ -72,9 +72,9 @@ function LinkedBillingHelp({ handle, hubOrigin }: { handle: string | null; hubOr
       <button
         type="button"
         className="settings-link"
-        onClick={() => openManageAccount({ tab: "billing", hubOrigin })}
+        onClick={() => openManageAccount({ focus: "connect", hubOrigin })}
       >
-        Manage billing
+        View Connect subscription
       </button>
     );
   }
@@ -85,17 +85,9 @@ function LinkedBillingHelp({ handle, hubOrigin }: { handle: string | null; hubOr
       <button
         type="button"
         className="settings-link"
-        onClick={() => openManageAccount({ tab: "connect", hubOrigin })}
+        onClick={() => openManageAccount({ focus: "connect", hubOrigin })}
       >
-        Manage account
-      </button>
-      {"\u00A0·\u00A0"}
-      <button
-        type="button"
-        className="settings-link"
-        onClick={() => openManageAccount({ tab: "billing", hubOrigin })}
-      >
-        Billing
+        View Connect subscription
       </button>
     </>
   );
@@ -135,7 +127,7 @@ function SetupConnect({
   onEnabled: (next: ConnectStatus) => void;
 }) {
   const formId = useId();
-  const { openManageAccount } = useAurralAccount();
+  const { openConnectCheckout, openManageAccount } = useAurralAccount();
   const { showSuccess } = useToast();
   const [name, setName] = useState(
     status.name || (onThisComputer ? "This computer" : "Home Server"),
@@ -144,6 +136,7 @@ function SetupConnect({
   const [slugEdited, setSlugEdited] = useState(false);
   const [customizing, setCustomizing] = useState(false);
   const [awaitingCheckout, setAwaitingCheckout] = useState(false);
+  const [openingCheckout, setOpeningCheckout] = useState(false);
   const [slugError, setSlugError] = useState<string | null>(null);
   const [formError, setFormError] = useState<string | null>(null);
   const autoStartedRef = useRef(false);
@@ -247,8 +240,8 @@ function SetupConnect({
     ? `Linked as @${handle}${entitlement ? `\u00A0·\u00A0${serverCount} of ${entitlement.maxServers} servers used` : ""}`
     : mustSubscribe
       ? awaitingCheckout
-        ? "Waiting for your subscription on aurral.org. Come back here once checkout finishes."
-        : `$5/month or $50/year. Come back here once you've subscribed. ${linkedAs}`
+        ? "Waiting for your subscription in Polar. Come back here once checkout finishes."
+        : `$5/month or $50/year in Polar. Come back here once you've subscribed. ${linkedAs}`
       : `No card needed. Then $5/month or $50/year to keep it. ${linkedAs}`;
 
   return (
@@ -329,9 +322,9 @@ function SetupConnect({
             <button
               type="button"
               className="settings-link"
-              onClick={() => openManageAccount({ tab: "connect", hubOrigin: status.hubOrigin })}
+              onClick={() => openManageAccount({ focus: "connect", hubOrigin: status.hubOrigin })}
             >
-              Manage account
+              View Connect subscription
             </button>
           </SettingsNote>
         ) : null}
@@ -340,13 +333,22 @@ function SetupConnect({
             <button
               type="button"
               className="btn btn-primary btn-sm"
+              disabled={openingCheckout}
               onClick={() => {
                 autoStartedRef.current = false;
-                setAwaitingCheckout(true);
-                openManageAccount({ tab: "billing", hubOrigin: status.hubOrigin });
+                setOpeningCheckout(true);
+                void openConnectCheckout({
+                  hubOrigin: status.hubOrigin,
+                  expectedHandle: handle,
+                }).then((opened) => {
+                  setOpeningCheckout(false);
+                  if (opened) setAwaitingCheckout(true);
+                });
               }}
             >
+              {openingCheckout ? <DotLoader size="xs" label={null} /> : null}
               Subscribe to Aurral Connect
+              <ExternalLink aria-hidden="true" />
             </button>
           ) : (
             <button type="submit" className="btn btn-primary btn-sm" disabled={!canSubmit}>
@@ -528,9 +530,9 @@ function ActiveConnect({
             <button
               type="button"
               className="btn btn-primary btn-sm"
-              onClick={() => openManageAccount({ tab: "billing", hubOrigin: status.hubOrigin })}
+              onClick={() => openManageAccount({ focus: "connect", hubOrigin: status.hubOrigin })}
             >
-              Manage billing
+              View Connect subscription
             </button>
           </SettingsRow>
         ) : status.state === "replaced" ? (

@@ -339,10 +339,10 @@
   },
   "person profile": {
     "queries": {
-      "cold": 31,
-      "warm": 27
+      "cold": 35,
+      "warm": 31
     },
-    "bytes": 3077,
+    "bytes": 4078,
     "scans": []
   },
   "community playlists": {
