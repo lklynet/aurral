@@ -3,11 +3,11 @@ title: UI design system
 description: Aurral's design language, theme tokens, and shared controls.
 ---
 
-Aurral's interface puts the music first. Artwork supplies the color. Everything else is black, white, and gray, set in one typeface on a short type scale. This page is the reference for how Aurral looks and the tokens and controls that keep it consistent.
+Aurral's interface puts the music first. Surfaces and chrome stay monochrome so artwork supplies the color, while brand and semantic colors still do their normal UX jobs. Everything is set in one typeface on a short type scale. This page is the reference for how Aurral looks and the tokens and controls that keep it consistent.
 
 ## Principles
 
-- **Artwork is the color.** The interface is grayscale. Brand green is a rare signal, never a theme.
+- **Monochrome chrome, real UX color.** Keep surfaces and layout chrome neutral so artwork stands out, without stripping out color people rely on to scan the UI: the Aurral logo stays brand green (`#84cc16`), links and active controls use blue, positive states and actions use green, and destructive or failed states use red.
 - **Weight and size carry hierarchy.** Do not add a divider, box, or label to separate things that spacing and type can separate.
 - **Remove before adding.** Every border, badge, icon, and line of copy costs attention.
 - **One way to do each thing.** A page title, a section heading, a play button, and an empty state look the same on every page.
@@ -71,7 +71,14 @@ Fields sit one step above whatever holds them, so an input reads the same on the
 
 Text uses `--aurral-text` (white), `--aurral-text-muted` for secondary text, and `--aurral-text-subtle` for metadata and placeholders. `--aurral-accent` is white in the dark theme. Immersive mode tints it from artwork, so components use the token and never pick a color.
 
-Status colors are the exception to grayscale: `--aurral-success` for in the Library, `--aurral-warning` for incomplete or needs attention, `--aurral-danger` for failed, and `--aurral-scheduled` for an album that downloads on its release date. Friend libraries also use a small per-friend color from `--aurral-friend-1` through `--aurral-friend-6` for the inline source dot and the copy-from-friend action.
+Brand and semantic colors stay in color rather than being flattened to grayscale:
+
+- **Brand:** Keep the Aurral logo (`arralogo.svg`) in its brand green (`#84cc16`). Do not recolor it to white or monochrome unless it sits inside a single-color icon context.
+- **Interactive and links:** Use `--aurral-control-on` for active switches and controls, and `--aurral-info` for links and informational actions that need to read as clickable at a glance.
+- **Positive:** Use `--aurral-success` for in-Library indicators, connected states, and positive confirmations or actions.
+- **Warning and scheduled:** Use `--aurral-warning` for incomplete items or states that need attention, and `--aurral-scheduled` for an album that downloads on its release date.
+- **Negative and destructive:** Use `--aurral-danger` (and `.btn-danger` / `.btn-ghost-danger`) for failures, errors, and destructive actions like deleting, disconnecting, or revoking.
+- **Friends:** Friend libraries use a small per-friend color from `--aurral-friend-1` through `--aurral-friend-6` for the inline source dot and the copy-from-friend action.
 
 ## Shape
 
@@ -92,6 +99,7 @@ Artist images are circles. Album and playlist artwork uses `--aurral-radius`.
 - **Play** is round and filled with `--aurral-accent`. It is the only round button, and each view has at most one.
 - **Primary** (`.btn-primary`) inverts the page: white fill and black text in the dark theme. Use it for the one action that moves the user forward.
 - **Secondary** (`.btn-secondary`) is for alternatives and retries.
+- **Danger** (`.btn-danger`, `.btn-ghost-danger`) is for destructive actions like deleting, disconnecting, or revoking.
 - **Icon** buttons have no border or fill until hover. Give each one a label through `TooltipButton`.
 
 ## Icons
