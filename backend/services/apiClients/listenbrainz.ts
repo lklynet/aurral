@@ -72,6 +72,7 @@ export const normalizeListenbrainzBaseUrl = (baseUrl: string | null | undefined)
   try {
     const parsed = new URL(candidate);
     if (!["http:", "https:"].includes(parsed.protocol) || !parsed.host) return LISTENBRAINZ_API;
+    parsed.pathname = parsed.pathname.replace(/\/1\/?$/, "").replace(/\/+$/, "");
     parsed.search = "";
     parsed.hash = "";
     return parsed.toString().replace(/\/+$/, "");
