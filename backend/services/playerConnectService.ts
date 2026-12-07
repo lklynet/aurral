@@ -253,8 +253,8 @@ type PendingRequest = {
 };
 
 const PENDING_REQUEST_TTL_MS = 15_000;
-const STATE_RESYNC_DELAY_MS = 250;
-const MAX_STATE_RESYNC_ATTEMPTS = 5;
+const STATE_RESYNC_BASE_DELAY_MS = 250;
+const STATE_RESYNC_MAX_DELAY_MS = 5_000;
 
 function mergeStoredState(
   previous: ConnectPlayerState | null,
@@ -416,7 +416,11 @@ export class PlayerConnectRegistry {
   }
 
   private schedulePeerResync(peer: DeviceSession, hostClientId: string) {
-    if (peer.resyncTimer || peer.resyncAttempts >= MAX_STATE_RESYNC_ATTEMPTS) return;
+    if (peer.resyncTimer) return;
+    const delayMs = Math.min(
+      STATE_RESYNC_BASE_DELAY_MS * 2 ** Math.min(peer.resyncAttempts, 5),
+      STATE_RESYNC_MAX_DELAY_MS,
+    );
     peer.resyncAttempts += 1;
     const timer = setTimeout(() => {
       peer.resyncTimer = null;
@@ -431,7 +435,7 @@ export class PlayerConnectRegistry {
         return;
       }
       this.deliverStateToPeer(currentPeer, currentHost, currentHost.lastState, true);
-    }, STATE_RESYNC_DELAY_MS);
+    }, delayMs);
     timer.unref();
     peer.resyncTimer = timer;
   }
@@ -465,7 +469,7 @@ export class PlayerConnectRegistry {
       this.clearPeerResync(peer);
       return;
     }
-    if (outgoing.queueIncluded) {
+    if (outgoing.queueIncluded || peer.needsFullState) {
       peer.needsFullState = true;
       this.schedulePeerResync(peer, host.clientId);
     }
