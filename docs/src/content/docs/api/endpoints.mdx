@@ -204,23 +204,24 @@ album, and responds with `monitored: true`.
 
 ## Artist metadata
 
-| Method | Path                                        | Purpose                                                           |
-| ------ | ------------------------------------------- | ----------------------------------------------------------------- |
-| `GET`  | `/api/artists/:mbid`                        | Artist details and releases                                       |
-| `GET`  | `/api/artists/:mbid/archive`                | Search live releases, soundtracks, and other releases             |
-| `GET`  | `/api/artists/:mbid/overrides`              | Get metadata-provider overrides                                   |
-| `PUT`  | `/api/artists/:mbid/overrides`              | Set metadata-provider overrides                                   |
-| `GET`  | `/api/artists/:mbid/similar`                | Similar artists                                                   |
-| `GET`  | `/api/artists/:mbid/video`                  | Find a video for a named artist and track                         |
-| `GET`  | `/api/artists/:mbid/cover`                  | Artist image metadata; `refresh=true` retries a stale link        |
-| `GET`  | `/api/artists/:mbid/image`                  | Artist image: Library art, or a redirect; `w` picks a width       |
-| `GET`  | `/api/artists/:mbid/preview`                | An artist's top tracks and preview URLs                           |
-| `GET`  | `/api/deezer/preview/:trackId.mp3`          | Redirect to a current Deezer preview for a track                  |
-| `POST` | `/api/artists/:mbid/appears-on`             | Find releases that include an artist                              |
-| `GET`  | `/api/artists/release-group/:mbid`          | Release-group details                                             |
-| `GET`  | `/api/artists/release-group/:mbid/cover`    | Release-group cover metadata; `refresh=true` retries a stale link |
-| `GET`  | `/api/artists/release-group/:mbid/tracks`   | Release-group tracks; `release=` picks an edition                 |
-| `GET`  | `/api/artists/release-group/:mbid/editions` | The album's editions and the one the Library lists                |
+| Method | Path                                        | Purpose                                                             |
+| ------ | ------------------------------------------- | ------------------------------------------------------------------- |
+| `GET`  | `/api/artists/:mbid`                        | Artist details and releases                                         |
+| `GET`  | `/api/artists/:mbid/archive`                | Search live releases, soundtracks, and other releases               |
+| `GET`  | `/api/artists/:mbid/overrides`              | Get metadata-provider overrides                                     |
+| `PUT`  | `/api/artists/:mbid/overrides`              | Set metadata-provider overrides                                     |
+| `GET`  | `/api/artists/:mbid/similar`                | Similar artists                                                     |
+| `GET`  | `/api/artists/:mbid/video`                  | Find a music video for a named artist and track                     |
+| `GET`  | `/api/artists/:mbid/videos`                 | Curated music videos for an artist; `trackTitle` puts a track first |
+| `GET`  | `/api/artists/:mbid/cover`                  | Artist image metadata; `refresh=true` retries a stale link          |
+| `GET`  | `/api/artists/:mbid/image`                  | Artist image: Library art, or a redirect; `w` picks a width         |
+| `GET`  | `/api/artists/:mbid/preview`                | An artist's top tracks and preview URLs                             |
+| `GET`  | `/api/deezer/preview/:trackId.mp3`          | Redirect to a current Deezer preview for a track                    |
+| `POST` | `/api/artists/:mbid/appears-on`             | Find releases that include an artist                                |
+| `GET`  | `/api/artists/release-group/:mbid`          | Release-group details                                               |
+| `GET`  | `/api/artists/release-group/:mbid/cover`    | Release-group cover metadata; `refresh=true` retries a stale link   |
+| `GET`  | `/api/artists/release-group/:mbid/tracks`   | Release-group tracks; `release=` picks an edition                   |
+| `GET`  | `/api/artists/release-group/:mbid/editions` | The album's editions and the one the Library lists                  |
 
 `GET /api/artists` returns `404`. Use `/api/search` or an artist
 detail route instead.

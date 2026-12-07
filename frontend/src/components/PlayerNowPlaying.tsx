@@ -13,7 +13,11 @@ import { useLibraryShareAction, useShareAction } from "../hooks/useShareAction";
 import { useTrackLyrics } from "./PlayerLyrics";
 import { radioSeedFor, type QueueEntry } from "../utils/audioQueue";
 import { artistsClient } from "../utils/api/clients/artists";
-import { getArtistCover, getArtistVideos } from "../utils/api/endpoints/artists";
+import {
+  extractYoutubeChannelId,
+  getArtistCover,
+  getArtistVideos,
+} from "../utils/api/endpoints/artists";
 import { queryKeys } from "../queryClient";
 import { resolveArtistPath } from "../navigation/resolveLinks";
 import { useArtistVideos } from "../pages/ArtistDetails/artistVideosSetting";
@@ -290,36 +294,23 @@ function RelatedVideosCard({
   mbid,
   artistName,
   trackTitle,
-  topTracks,
+  channelId,
 }: {
   mbid: string;
   artistName: string;
   trackTitle: string;
-  topTracks: { title: string }[];
+  channelId?: string;
 }) {
   const { isPlaying } = useAudioQueue();
   const { togglePlayPause } = useAudioQueueActions();
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [playingId, setPlayingId] = useState<string | null>(null);
 
-  const candidateTracks = useMemo(() => {
-    const seen = new Set<string>();
-    const list: { title: string }[] = [];
-    for (const title of [trackTitle, ...topTracks.map((entry) => entry.title)]) {
-      const trimmed = title.trim();
-      const key = trimmed.toLowerCase();
-      if (!trimmed || seen.has(key)) continue;
-      seen.add(key);
-      list.push({ title: trimmed });
-      if (list.length >= 6) break;
-    }
-    return list;
-  }, [trackTitle, topTracks]);
-
   const videosQuery = useQuery({
-    queryKey: ["artists", "videos", mbid, artistName, candidateTracks.map((t) => t.title)],
-    queryFn: ({ signal }) => getArtistVideos(mbid, artistName, candidateTracks, { signal }),
-    enabled: candidateTracks.length > 0,
+    queryKey: ["artists", "videos", mbid, artistName, trackTitle, channelId ?? ""],
+    queryFn: ({ signal }) =>
+      getArtistVideos(mbid, artistName, { trackTitle, channelId, limit: 3, signal }),
+    enabled: Boolean(artistName.trim()),
     staleTime: 30 * 60_000,
   });
 
@@ -415,13 +406,6 @@ function fetchArtistCoreDetails(mbid: string, artistName: string, signal: AbortS
   );
 }
 
-function extractTopTracks(entries: readonly { title?: string | null }[] | undefined) {
-  if (!entries?.length) return [];
-  return entries
-    .map((entry) => ({ title: String(entry.title || "").trim() }))
-    .filter((entry) => Boolean(entry.title));
-}
-
 function extractArtistBio(bio: unknown) {
   return typeof bio === "string" ? bio.trim() : "";
 }
@@ -460,7 +444,7 @@ function useNowPlayingArtist(artistMbid: string, artistLabel: string) {
     () => (details ? buildArtistTags(details).slice(0, ARTIST_TAG_LIMIT) : []),
     [details],
   );
-  const topTracks = useMemo(() => extractTopTracks(details?.topTracks), [details?.topTracks]);
+  const youtubeChannelId = useMemo(() => extractYoutubeChannelId(details), [details]);
 
   return {
     hasValidMbid: Boolean(validMbid),
@@ -468,7 +452,7 @@ function useNowPlayingArtist(artistMbid: string, artistLabel: string) {
     artistImage: resolveArtistImage(inlineImage, coverQuery.data),
     bio: extractArtistBio(details?.bio),
     tags,
-    topTracks,
+    youtubeChannelId,
   };
 }
 
@@ -547,7 +531,7 @@ export default function PlayerNowPlaying({
           mbid={artistMbid}
           artistName={artistLabel}
           trackTitle={track.title || ""}
-          topTracks={artist.topTracks}
+          channelId={artist.youtubeChannelId}
         />
       ) : null}
     </div>

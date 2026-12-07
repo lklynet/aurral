@@ -1,7 +1,11 @@
 import { lazy, Suspense, useCallback, useId, useMemo, useState } from "react";
 import type { Dispatch, SetStateAction } from "react";
 import { useMutation, useQuery } from "@tanstack/react-query";
-import { getArtistPreview, updateArtistOverrides } from "../../utils/api/endpoints/artists.ts";
+import {
+  extractYoutubeChannelId,
+  getArtistPreview,
+  updateArtistOverrides,
+} from "../../utils/api/endpoints/artists.ts";
 import { useAddTrackToLibrary } from "../../hooks/useAddTrackToLibrary";
 import { useAfterPaint } from "../../hooks/useAfterPaint.ts";
 import { parseResponse } from "hono/client";
@@ -289,12 +293,10 @@ function ArtistSecondarySections({
   loadingReleases,
   loadingAppearsOn,
   loadingSimilar,
-  loadingPreview,
   showVideos,
   afterPaint,
   canAddAlbum,
   similarArtists,
-  previewTracks,
   library,
   onArtistFeedback,
   artistFeedbackLookup,
@@ -308,12 +310,10 @@ function ArtistSecondarySections({
   loadingReleases: boolean;
   loadingAppearsOn: boolean;
   loadingSimilar: boolean;
-  loadingPreview: boolean;
   showVideos: boolean;
   afterPaint: boolean;
   canAddAlbum: boolean;
   similarArtists: ReturnType<typeof useArtistDetails>["similarArtists"];
-  previewTracks: ReturnType<typeof usePreviewPlayer>["previewTracks"];
   library: ReturnType<typeof useArtistDetailsLibrary>;
   onArtistFeedback: (
     targetArtist: ArtistFeedbackSource,
@@ -330,7 +330,7 @@ function ArtistSecondarySections({
   ].some(Boolean);
   const showAppearsOn = loadingAppearsOn || Boolean(artist["appears-on-release-groups"]?.length);
   const showAfterPaintExtras = [afterPaint, Boolean(resolvedArtistName)].every(Boolean);
-  const showVideosSection = [showVideos, !loadingPreview, previewTracks.length > 0].every(Boolean);
+  const showVideosSection = showVideos && showAfterPaintExtras;
   const showSimilarSection = loadingSimilar || similarArtists.length > 0;
   const releaseViewState = { artistName: artist.name, inLibrary: existsInLibrary };
 
@@ -378,7 +378,6 @@ function ArtistSecondarySections({
         resolvedArtistName={resolvedArtistName}
         loadingSimilar={loadingSimilar}
         similarArtists={similarArtists}
-        previewTracks={previewTracks}
         onArtistFeedback={onArtistFeedback}
         artistFeedbackLookup={artistFeedbackLookup}
       />
@@ -398,7 +397,6 @@ function ArtistAfterPaintBlocks({
   resolvedArtistName,
   loadingSimilar,
   similarArtists,
-  previewTracks,
   onArtistFeedback,
   artistFeedbackLookup,
 }: {
@@ -411,7 +409,6 @@ function ArtistAfterPaintBlocks({
   resolvedArtistName: string;
   loadingSimilar: boolean;
   similarArtists: ReturnType<typeof useArtistDetails>["similarArtists"];
-  previewTracks: ReturnType<typeof usePreviewPlayer>["previewTracks"];
   onArtistFeedback: (
     targetArtist: ArtistFeedbackSource,
     action: keyof ReturnType<ReturnType<typeof useArtistTasteFeedback>["getFeedbackFlags"]>,
@@ -419,11 +416,16 @@ function ArtistAfterPaintBlocks({
   ) => Promise<unknown>;
   artistFeedbackLookup: ReturnType<typeof useArtistTasteFeedback>["lookup"];
 }) {
+  const youtubeChannelId = extractYoutubeChannelId(artist);
   return (
     <>
       {enabled ? <ArtistDetailsTour mbid={mbid} artistName={resolvedArtistName} /> : null}
       {showVideos ? (
-        <ArtistDetailsVideos mbid={mbid} artistName={artistDisplayName} tracks={previewTracks} />
+        <ArtistDetailsVideos
+          mbid={mbid}
+          artistName={artistDisplayName}
+          channelId={youtubeChannelId}
+        />
       ) : null}
       {showSimilar ? (
         <ArtistDetailsSimilar
@@ -745,12 +747,10 @@ function ArtistDetailsPage() {
         loadingReleases={loadingReleases}
         loadingAppearsOn={loadingAppearsOn}
         loadingSimilar={loadingSimilar}
-        loadingPreview={preview.loadingPreview}
         showVideos={showVideos}
         afterPaint={afterPaint}
         canAddAlbum={canAddAlbum}
         similarArtists={similarArtists}
-        previewTracks={preview.previewTracks}
         library={library}
         onArtistFeedback={handleArtistTasteFeedback}
         artistFeedbackLookup={artistFeedbackLookup}
