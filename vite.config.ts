@@ -86,6 +86,23 @@ export default defineConfig({
         files: ["frontend/src/**/*.ts", "frontend/src/**/*.tsx"],
         env: { browser: true, node: false },
         rules: {
+          "no-restricted-imports": [
+            "error",
+            {
+              patterns: [
+                {
+                  group: ["**/backend/routes/api.ts", "**/backend/routes/api"],
+                  message:
+                    "Do not import the root api router type in the frontend. Use a per-feature hc client in frontend/src/utils/api/clients/.",
+                },
+                {
+                  group: ["**/backend/**"],
+                  allowTypeImports: true,
+                  message: "Frontend code may only use type-only imports from backend/.",
+                },
+              ],
+            },
+          ],
           "typescript/no-floating-promises": "off",
           "no-empty": ["error", { allowEmptyCatch: true }],
           "preserve-caught-error": "error",
@@ -133,7 +150,7 @@ export default defineConfig({
         rules: { "import/extensions": ["error", "always", { ignorePackages: true }] },
       },
       {
-        files: ["backend/**", "lib/**"],
+        files: ["backend/**"],
         rules: {
           "no-restricted-imports": [
             "error",
@@ -146,12 +163,88 @@ export default defineConfig({
                     "Import music-metadata through backend/services/musicMetadata.ts so tag parsing and sanitization stay in one boundary.",
                 },
               ],
+              patterns: [
+                {
+                  group: ["**/config/constants.ts", "**/config/constants"],
+                  importNames: ["MUSICBRAINZ_API", "DEFAULT_METADATA_BASE_URL"],
+                  message:
+                    "Call MusicBrainz and AurralBrainz only through backend/services/providers/metadataProvider.ts or backend/services/apiClients/musicbrainzHttp.ts.",
+                },
+              ],
             },
           ],
         },
       },
       {
-        files: ["backend/services/musicMetadata.ts"],
+        files: ["backend/services/**"],
+        rules: {
+          "no-restricted-imports": [
+            "error",
+            {
+              paths: [
+                {
+                  name: "music-metadata",
+                  allowTypeImports: true,
+                  message:
+                    "Import music-metadata through backend/services/musicMetadata.ts so tag parsing and sanitization stay in one boundary.",
+                },
+              ],
+              patterns: [
+                {
+                  group: ["**/routes/**"],
+                  allowTypeImports: true,
+                  message:
+                    "Services must not import from backend/routes/. Move shared logic into backend/services/.",
+                },
+                {
+                  group: ["**/config/constants.ts", "**/config/constants"],
+                  importNames: ["MUSICBRAINZ_API", "DEFAULT_METADATA_BASE_URL"],
+                  message:
+                    "Call MusicBrainz and AurralBrainz only through backend/services/providers/metadataProvider.ts or backend/services/apiClients/musicbrainzHttp.ts.",
+                },
+              ],
+            },
+          ],
+        },
+      },
+      {
+        files: ["lib/**"],
+        rules: {
+          "no-restricted-imports": [
+            "error",
+            {
+              paths: [
+                {
+                  name: "music-metadata",
+                  allowTypeImports: true,
+                  message:
+                    "Import music-metadata through backend/services/musicMetadata.ts so tag parsing and sanitization stay in one boundary.",
+                },
+              ],
+              patterns: [
+                {
+                  group: ["**/frontend/**"],
+                  message: "lib/ is shared code and must not import from frontend/.",
+                },
+                {
+                  group: ["**/backend/**"],
+                  allowTypeImports: true,
+                  message: "lib/ is shared code and must not runtime-import from backend/.",
+                },
+              ],
+            },
+          ],
+        },
+      },
+      {
+        files: [
+          "backend/services/musicMetadata.ts",
+          "backend/services/apiClients/musicbrainzHttp.ts",
+          "backend/services/providers/metadataProvider.ts",
+          "backend/services/connect/connectListener.ts",
+          "backend/services/shareLinks/shareListener.ts",
+          "lib/http.ts",
+        ],
         rules: { "no-restricted-imports": "off" },
       },
       {

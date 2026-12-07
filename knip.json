@@ -1,0 +1,27 @@
+{
+  "$schema": "https://unpkg.com/knip@6/schema.json",
+  "ignoreBinaries": ["ffmpeg", "cloudflared", "wrangler"],
+  "ignoreDependencies": ["electron-builder", "wrangler"],
+  "workspaces": {
+    ".": {
+      "entry": [
+        "scripts/*.{ts,mts}",
+        "eden/catalogue/record.ts",
+        "eden/metadata/server.ts",
+        "eden/standins/*.ts",
+        "eden/plugins/**/*.js",
+        "web/share-page.js",
+        ".tests/track-matching/native-evaluation.mts"
+      ]
+    },
+    "backend": {
+      "entry": ["services/backgroundWorkerProcess.ts", "services/plugins/pluginRunner.ts"]
+    },
+    "frontend": {
+      "entry": ["src/hosted/entry.ts", "public/*.js"]
+    },
+    "docs": {
+      "entry": ["functions/_middleware.js", "src/scripts/*.js"]
+    }
+  }
+}
