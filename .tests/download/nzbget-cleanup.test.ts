@@ -419,7 +419,7 @@ async function pipelineFixture(
       "-f",
       "lavfi",
       "-i",
-      "anullsrc=r=44100:cl=stereo",
+      "sine=f=440:r=44100",
       "-t",
       "1",
       "-c:a",
