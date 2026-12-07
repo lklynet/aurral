@@ -190,7 +190,10 @@ test("artist previews play the artist file's top tracks, then the linked Deezer 
   };
 
   assert.deepEqual(await previewTracks(topTrackArtistMbid, "Top Track Band"), [
-    ["Bohemian Rhapsody", "/api/deezer/preview?artist=Top+Track+Band&track=Bohemian+Rhapsody"],
+    [
+      "Bohemian Rhapsody",
+      "/api/deezer/preview?artist=Top+Track+Band&track=Bohemian+Rhapsody&durationMs=354000",
+    ],
   ]);
   assert.deepEqual(requests, []);
 
