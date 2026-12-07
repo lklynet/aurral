@@ -44,7 +44,7 @@ export const formatShowTime = (value: string | null) => {
 };
 
 export const formatShowDate = (show: NearbyShow) => {
-  if (!show?.date && !show?.dateTime) return null;
+  if (!show.date && !show.dateTime) return null;
   const parsed = getShowDay(show);
   if (!parsed) return show.date || null;
   const dateLabel = formatDate(parsed, {

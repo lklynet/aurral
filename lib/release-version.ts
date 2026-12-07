@@ -56,7 +56,7 @@ function toReleases(tags: string[]) {
 export function selectLatestRelease(refs: ReleaseRef[]) {
   const latest = toReleases(
     (Array.isArray(refs) ? refs : []).map((ref) =>
-      typeof ref === "string" ? ref : ref?.tag_name || ref?.name || extractTagNameFromRef(ref?.ref),
+      typeof ref === "string" ? ref : ref.tag_name || ref.name || extractTagNameFromRef(ref.ref),
     ),
   )[0];
 

@@ -82,6 +82,155 @@ const passwordBody = v.object({
   newPassword: v.optional(v.string()),
 });
 
+function validateCreateUserInput(input: {
+  username?: string;
+  password?: string;
+  permissions?: unknown;
+}): { error: string; status: 400 | 409 } | { username: string; password: string } {
+  const un = (input.username || "").trim();
+  if (!un || !input.password) return { error: "Username and password required", status: 400 };
+  if (input.permissions && !isValidPermissions(input.permissions)) {
+    return { error: INVALID_PERMISSIONS_ERROR, status: 400 };
+  }
+  if (userOps.getUserByUsername(un)) return { error: "Username already exists", status: 409 };
+  const passwordValidation = requirePasswordStrength(input.password);
+  if (!passwordValidation.valid) {
+    return { error: passwordValidation.error || "Invalid password", status: 400 };
+  }
+  return { username: un, password: input.password };
+}
+
+function buildSelfPasswordUpdates(
+  body: { password?: string; currentPassword?: string },
+  existing: NonNullable<ReturnType<typeof userOps.getUserById>>,
+): { error: string; status: 400 } | { updates: UserUpdate } {
+  if (!body.password) return { updates: {} };
+  if (!body.currentPassword) {
+    return { error: "currentPassword required to change password", status: 400 };
+  }
+  if (!verifyPassword(body.currentPassword, existing.passwordHash)) {
+    return { error: "Current password is incorrect", status: 400 };
+  }
+  const passwordValidation = requirePasswordStrength(body.password);
+  if (!passwordValidation.valid) {
+    return { error: passwordValidation.error || "Invalid password", status: 400 };
+  }
+  return {
+    updates: {
+      passwordHash: hashPassword(body.password),
+      hasLocalPassword: true,
+      subsonicPassword: body.password,
+    },
+  };
+}
+
+function buildAdminUserUpdates(
+  body: {
+    password?: string;
+    permissions?: unknown;
+    role?: string;
+    status?: string;
+  },
+  existing: NonNullable<ReturnType<typeof userOps.getUserById>>,
+  isSelf: boolean,
+  authHeader: string | undefined,
+): { error: string; message?: string; status: 400 | 401 } | { updates: UserUpdate } {
+  const updates: UserUpdate = {};
+  if (body.password) {
+    if (!isSelf && !isRecentlyAuthenticated(authHeader)) {
+      return {
+        error: "reauth_required",
+        message: "Please confirm your credentials to continue",
+        status: 401,
+      };
+    }
+    const passwordValidation = requirePasswordStrength(body.password);
+    if (!passwordValidation.valid) {
+      return { error: passwordValidation.error || "Invalid password", status: 400 };
+    }
+    updates.passwordHash = hashPassword(body.password);
+    updates.hasLocalPassword = true;
+    updates.subsonicPassword = body.password;
+  }
+  if (body.permissions !== undefined) {
+    updates.permissions = isValidPermissions(body.permissions) ? body.permissions : {};
+  }
+  if (body.role !== undefined) {
+    updates.role = body.role;
+    updates.roleSource = "local";
+  }
+  if (body.status !== undefined) {
+    if (existing.isProtected && body.status !== "active") {
+      return {
+        error: "You cannot suspend or disable a protected recovery account",
+        status: 400,
+      };
+    }
+    updates.status = body.status;
+  }
+  return { updates };
+}
+
+function validateUserPatchFields(body: v.InferOutput<typeof updateUserBody>): string | null {
+  if (body.status !== undefined && !VALID_STATUSES.includes(body.status)) return "Invalid status";
+  if (body.permissions != null && !isValidPermissions(body.permissions)) {
+    return INVALID_PERMISSIONS_ERROR;
+  }
+  return null;
+}
+
+function executeSelfUserPatch(
+  id: number,
+  body: v.InferOutput<typeof updateUserBody>,
+  existing: NonNullable<ReturnType<typeof userOps.getUserById>>,
+) {
+  if (body.permissions !== undefined || body.role !== undefined || body.status !== undefined) {
+    return { status: 403 as const, body: { error: "Forbidden" } };
+  }
+  const built = buildSelfPasswordUpdates(body, existing);
+  if ("error" in built) return { status: built.status, body: { error: built.error } };
+  if (Object.keys(built.updates).length === 0) {
+    return { status: 200 as const, body: { id, username: existing.username, role: existing.role } };
+  }
+  const updated = userOps.updateUser(id, built.updates);
+  if (built.updates.passwordHash) deleteSessionsByUserId(id);
+  return { status: 200 as const, body: updated };
+}
+
+function executeAdminUserPatch(
+  id: number,
+  body: v.InferOutput<typeof updateUserBody>,
+  existing: NonNullable<ReturnType<typeof userOps.getUserById>>,
+  isSelf: boolean,
+  authHeader: string | undefined,
+) {
+  const built = buildAdminUserUpdates(body, existing, isSelf, authHeader);
+  if ("error" in built) {
+    return {
+      status: built.status,
+      body: built.message ? { error: built.error, message: built.message } : { error: built.error },
+    };
+  }
+  if (Object.keys(built.updates).length === 0) {
+    return {
+      status: 200 as const,
+      body: {
+        id: existing.id,
+        username: existing.username,
+        role: existing.role,
+        permissions: existing.permissions,
+      },
+    };
+  }
+  const updated = userOps.updateUser(id, built.updates);
+  if (built.updates.status && built.updates.status !== "active") {
+    deleteSessionsByUserId(id);
+    websocketService.disconnectUser(id);
+  }
+  reconcileLocalBypassAfterUserMutation();
+  return { status: 200 as const, body: updated };
+}
+
 export default new Hono<AppEnv>()
   .basePath("/users")
   .get("/", requireAuth, requireAdmin, async (c) => {
@@ -105,27 +254,22 @@ export default new Hono<AppEnv>()
   })
   .post("/", requireAuth, requireAdmin, validate("json", createUserBody), (c) => {
     try {
-      const { username, password, role = "user", permissions } = c.req.valid("json");
-      const un = (username || "").trim();
-      if (!un || !password) {
-        return c.json({ error: "Username and password required" }, 400);
-      }
-      if (permissions && !isValidPermissions(permissions)) {
-        return c.json({ error: INVALID_PERMISSIONS_ERROR }, 400);
-      }
-      if (userOps.getUserByUsername(un)) {
-        return c.json({ error: "Username already exists" }, 409);
-      }
-      const passwordValidation = requirePasswordStrength(password);
-      if (!passwordValidation.valid) {
-        return c.json({ error: passwordValidation.error }, 400);
-      }
-      const hash = hashPassword(password);
-      const perms = isValidPermissions(permissions) ? permissions : null;
-      const created = userOps.createUser(un, hash, role, perms, true, false, password);
-      if (!created) {
-        return c.json({ error: "Failed to create user" }, 500);
-      }
+      const body = c.req.valid("json");
+      const validated = validateCreateUserInput(body);
+      if ("error" in validated) return c.json({ error: validated.error }, validated.status);
+      const role = body.role ?? "user";
+      const hash = hashPassword(validated.password);
+      const perms = isValidPermissions(body.permissions) ? body.permissions : null;
+      const created = userOps.createUser(
+        validated.username,
+        hash,
+        role,
+        perms,
+        true,
+        false,
+        validated.password,
+      );
+      if (!created) return c.json({ error: "Failed to create user" }, 500);
       reconcileLocalBypassAfterUserMutation();
       return c.json(
         {
@@ -146,108 +290,16 @@ export default new Hono<AppEnv>()
       const id = parseInt(c.req.param("id"), 10);
       const isAdmin = c.var.user.role === "admin";
       const isSelf = c.var.user.id === id;
-      if (!isAdmin && !isSelf) {
-        return c.json({ error: "Forbidden" }, 403);
-      }
+      if (!isAdmin && !isSelf) return c.json({ error: "Forbidden" }, 403);
       const existing = userOps.getUserById(id);
-      if (!existing) {
-        return c.json({ error: "User not found" }, 404);
-      }
+      if (!existing) return c.json({ error: "User not found" }, 404);
       const body = c.req.valid("json");
-      const { password, permissions, role, status } = body;
-      if (status !== undefined && !VALID_STATUSES.includes(status)) {
-        return c.json({ error: "Invalid status" }, 400);
-      }
-      if (permissions != null && !isValidPermissions(permissions)) {
-        return c.json({ error: INVALID_PERMISSIONS_ERROR }, 400);
-      }
-      if (isSelf && !isAdmin) {
-        if (permissions !== undefined || role !== undefined || status !== undefined) {
-          return c.json({ error: "Forbidden" }, 403);
-        }
-        const updates: UserUpdate = {};
-        if (password) {
-          const { currentPassword } = body;
-          if (!currentPassword) {
-            return c.json({ error: "currentPassword required to change password" }, 400);
-          }
-          if (!verifyPassword(currentPassword, existing.passwordHash)) {
-            return c.json({ error: "Current password is incorrect" }, 400);
-          }
-          const passwordValidation = requirePasswordStrength(password);
-          if (!passwordValidation.valid) {
-            return c.json({ error: passwordValidation.error }, 400);
-          }
-          updates.passwordHash = hashPassword(password);
-          updates.hasLocalPassword = true;
-          updates.subsonicPassword = password;
-        }
-        if (Object.keys(updates).length === 0) {
-          return c.json(
-            {
-              id,
-              username: existing.username,
-              role: existing.role,
-            },
-            200,
-          );
-        }
-        const updated = userOps.updateUser(id, updates);
-        if (updates.passwordHash) {
-          deleteSessionsByUserId(id);
-        }
-        return c.json(updated, 200);
-      }
-      const updates: UserUpdate = {};
-      if (password) {
-        if (!isSelf && !isRecentlyAuthenticated(c.req.header("authorization"))) {
-          return c.json(
-            { error: "reauth_required", message: "Please confirm your credentials to continue" },
-            401,
-          );
-        }
-        const passwordValidation = requirePasswordStrength(password);
-        if (!passwordValidation.valid) {
-          return c.json({ error: passwordValidation.error }, 400);
-        }
-        updates.passwordHash = hashPassword(password);
-        updates.hasLocalPassword = true;
-        updates.subsonicPassword = password;
-      }
-      if (permissions !== undefined) {
-        updates.permissions = isValidPermissions(permissions) ? permissions : {};
-      }
-      if (role !== undefined) {
-        updates.role = role;
-        updates.roleSource = "local";
-      }
-      if (status !== undefined) {
-        if (existing.isProtected && status !== "active") {
-          return c.json(
-            { error: "You cannot suspend or disable a protected recovery account" },
-            400,
-          );
-        }
-        updates.status = status;
-      }
-      if (Object.keys(updates).length === 0) {
-        return c.json(
-          {
-            id: existing.id,
-            username: existing.username,
-            role: existing.role,
-            permissions: existing.permissions,
-          },
-          200,
-        );
-      }
-      const updated = userOps.updateUser(id, updates);
-      if (updates.status && updates.status !== "active") {
-        deleteSessionsByUserId(id);
-        websocketService.disconnectUser(id);
-      }
-      reconcileLocalBypassAfterUserMutation();
-      return c.json(updated, 200);
+      const fieldError = validateUserPatchFields(body);
+      if (fieldError) return c.json({ error: fieldError }, 400);
+      const result = isAdmin
+        ? executeAdminUserPatch(id, body, existing, isSelf, c.req.header("authorization"))
+        : executeSelfUserPatch(id, body, existing);
+      return c.json(result.body, result.status);
     } catch (e) {
       const failure = asAppError(e);
       return c.json({ error: "Failed to update user", message: failure?.message }, 500);

@@ -580,6 +580,7 @@ test("searching an album leaves cancelled tracks alone, including an older cance
     albumJobs(albumMbid).find((job) => job.trackMbid === requireFixture(tracks[2]).mbid)?.status,
     "pending",
   );
+  assert.ok(!("error" in result), JSON.stringify(result));
   assert.equal(result.queuedTrackCount, 2);
 });
 
@@ -636,7 +637,9 @@ test("an album asked for before it comes out waits, then is searched once when i
   try {
     await libraryManager.addAlbum(artist.id, requireFixture(albumMbid), album.title, {});
     assert.equal(albumJobs(albumMbid).length, 0);
-    assert.equal(libraryManager.getAlbumStatus(album.id).status, "unreleased");
+    const status = libraryManager.getAlbumStatus(album.id);
+    assert.ok(!("error" in status), JSON.stringify(status));
+    assert.equal(status.status, "unreleased");
     assert.equal(await runMissingTrackSearch(), 0);
 
     vi.useFakeTimers({ toFake: ["Date"], now: releasedAt });

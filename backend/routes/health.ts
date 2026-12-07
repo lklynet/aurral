@@ -63,6 +63,23 @@ async function resolveExistingFilesystemPath(targetPath: string) {
   }
 }
 
+async function readFilesystemSpace(statTarget: string) {
+  const stats = await fs.statfs(statTarget);
+  const blockSize = Number(stats.bsize || stats.frsize || 0);
+  const availableBlocks = Number(stats.bavail || stats.bfree || 0);
+  const totalBlocks = Number(stats.blocks || 0);
+  if (!Number.isFinite(blockSize) || blockSize <= 0 || totalBlocks <= 0) {
+    throw new Error("Filesystem did not report usable block counts");
+  }
+  const freeBytes = availableBlocks * blockSize;
+  const totalBytes = totalBlocks * blockSize;
+  const usedPercent = Math.min(
+    100,
+    Math.max(0, Math.round(((totalBytes - freeBytes) / totalBytes) * 100)),
+  );
+  return { freeBytes, totalBytes, usedPercent };
+}
+
 async function getDiskSpaceEntry(location: string, role: string | null = null) {
   const displayLocation = String(location || "").trim();
   if (!displayLocation) return null;
@@ -77,27 +94,8 @@ async function getDiskSpaceEntry(location: string, role: string | null = null) {
   }
 
   try {
-    const stats = await fs.statfs(statTarget);
-    const blockSize = Number(stats.bsize || stats.frsize || 0);
-    const availableBlocks = Number(stats.bavail ?? stats.bfree ?? 0);
-    const totalBlocks = Number(stats.blocks || 0);
-    if (!Number.isFinite(blockSize) || blockSize <= 0 || totalBlocks <= 0) {
-      throw new Error("Filesystem did not report usable block counts");
-    }
-    const freeBytes = availableBlocks * blockSize;
-    const totalBytes = totalBlocks * blockSize;
-    return {
-      location: displayLocation,
-      role,
-      statTarget,
-      available: true,
-      freeBytes,
-      totalBytes,
-      usedPercent: Math.min(
-        100,
-        Math.max(0, Math.round(((totalBytes - freeBytes) / totalBytes) * 100)),
-      ),
-    };
+    const space = await readFilesystemSpace(statTarget);
+    return { location: displayLocation, role, statTarget, available: true, ...space };
   } catch (error) {
     const failure = asAppError(error);
     return {
@@ -259,6 +257,27 @@ type BootstrapPayload = {
   };
 };
 
+function applySignedInBootstrap(
+  payload: BootstrapPayload,
+  currentUser: NonNullable<ReturnType<typeof resolveRequestUser>>,
+  settings: ReturnType<typeof dbOps.getSettings>,
+) {
+  payload.user = {
+    id: currentUser.id,
+    username: currentUser.username,
+    role: currentUser.role,
+    permissions: currentUser.permissions,
+  };
+  payload.authUser = currentUser.username;
+  const wrapped = currentUser.id > 0 ? wrappedSeason(APP_VERSION) : null;
+  if (wrapped) payload.wrapped = { year: wrapped.year, preview: wrapped.preview };
+  const lidarrConversion = currentUser.role === "admin" ? pendingLidarrConversion() : null;
+  if (lidarrConversion) payload.lidarrConversion = lidarrConversion;
+  payload.rootFolderConfigured = Boolean(resolveDownloadRoot());
+  payload.ticketmasterConfigured = !!getTicketmasterApiKey();
+  payload.inboxEnabled = Object.values(settings.inbox).some(Boolean);
+}
+
 function buildBootstrapPayload(req: CredentialRequest) {
   const settings = dbOps.getSettings();
   const onboardingDone = settings.onboardingComplete;
@@ -286,39 +305,25 @@ function buildBootstrapPayload(req: CredentialRequest) {
 
   if (!currentUser) {
     payload.hubSignInEnabled = !req.viaConnect && isDirectHubSignInEnabled();
+    return payload;
   }
 
-  if (currentUser) {
-    payload.user = {
-      id: currentUser.id,
-      username: currentUser.username,
-      role: currentUser.role,
-      permissions: currentUser.permissions,
-    };
-    payload.authUser = currentUser.username;
-    const wrapped = currentUser.id > 0 ? wrappedSeason(APP_VERSION) : null;
-    if (wrapped) payload.wrapped = { year: wrapped.year, preview: wrapped.preview };
-    const lidarrConversion = currentUser.role === "admin" ? pendingLidarrConversion() : null;
-    if (lidarrConversion) payload.lidarrConversion = lidarrConversion;
-    payload.rootFolderConfigured = Boolean(resolveDownloadRoot());
-    payload.ticketmasterConfigured = !!getTicketmasterApiKey();
-    payload.inboxEnabled = Object.values(settings.inbox).some(Boolean);
-    const newsSettings = getNewsSettings();
-    payload.newsConfigured =
-      newsSettings.enabled &&
-      newsSettings.feeds.some(
-        (feed) =>
-          feed.enabled && (feed.group === "custom" || newsSettings.groups[feed.group] !== false),
-      );
-    payload.metadataConfigured = !!settings.integrations?.metadata?.baseUrl;
-    payload.prowlarrConfigured = prowlarrClient.isConfigured();
-    payload.ytdlpConfigured = getDownloadClient("ytdlp").isConfigured();
-    payload.deemixConfigured = getDownloadClient("deemix").isConfigured();
-    payload.localNetworkBypass = getLocalNetworkBypassStatus(req);
-    payload.proxyLogoutUrl = process.env.AUTH_PROXY_LOGOUT_URL || null;
-    const proxySession = issueProxySession(req);
-    if (proxySession) payload.token = proxySession.token;
-  }
+  applySignedInBootstrap(payload, currentUser, settings);
+  const newsSettings = getNewsSettings();
+  payload.newsConfigured =
+    newsSettings.enabled &&
+    newsSettings.feeds.some(
+      (feed) =>
+        feed.enabled && (feed.group === "custom" || newsSettings.groups[feed.group] !== false),
+    );
+  payload.metadataConfigured = !!settings.integrations.metadata?.baseUrl;
+  payload.prowlarrConfigured = prowlarrClient.isConfigured();
+  payload.ytdlpConfigured = getDownloadClient("ytdlp").isConfigured();
+  payload.deemixConfigured = getDownloadClient("deemix").isConfigured();
+  payload.localNetworkBypass = getLocalNetworkBypassStatus(req);
+  payload.proxyLogoutUrl = process.env.AUTH_PROXY_LOGOUT_URL || null;
+  const proxySession = issueProxySession(req);
+  if (proxySession) payload.token = proxySession.token;
 
   return payload;
 }

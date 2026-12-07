@@ -89,7 +89,7 @@ const gracefulShutdown = async (signal: NodeJS.Signals | "disconnect") => {
 };
 
 registerShutdownHandler(async () => {
-  websocketService.close?.();
+  websocketService.close();
 });
 
 process.once("SIGTERM", () => {

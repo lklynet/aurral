@@ -33,7 +33,9 @@ export const corsHeaders = createMiddleware<AppEnv>(async (c, next) => {
   const publicRoute = isPublic(c);
   if (!publicRoute) c.res.headers.append("Vary", "Origin");
   const origin = c.req.header("origin") ?? "";
-  const allowOrigin = publicRoute ? "*" : isAllowed(origin, c.req.path) ? origin : null;
+  let allowOrigin: string | null = null;
+  if (publicRoute) allowOrigin = "*";
+  else if (isAllowed(origin, c.req.path)) allowOrigin = origin;
   if (!allowOrigin) return next();
   c.res.headers.set("Access-Control-Allow-Origin", allowOrigin);
   c.res.headers.set(

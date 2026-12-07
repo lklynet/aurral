@@ -16,6 +16,26 @@ const selectActiveHubSignInUsers = db.prepare<[], { user_id: number }>(
    WHERE l.linked_at IS NOT NULL AND l.broken = 0 AND l.allow_sign_in = 1 AND u.status = 'active'`,
 );
 
+function hasUsableExternalIdentity(userId: number, oidcOnly: boolean, excludeIdentityId?: number) {
+  const oidcIssuer = currentOidcIssuer();
+  const googleEnabled = !oidcOnly && isGoogleLoginEnabled();
+  return userIdentityOps.getForUser(userId).some((identity) => {
+    if (excludeIdentityId !== undefined && identity.id === excludeIdentityId) return false;
+    if (identity.providerType === "oidc") {
+      return Boolean(oidcIssuer && identity.providerKey === oidcIssuer);
+    }
+    return identity.providerType === "google" && googleEnabled;
+  });
+}
+
+function hasUsableHubSignIn(userId: number, oidcOnly: boolean, excludeHubSignIn?: boolean) {
+  if (excludeHubSignIn || oidcOnly || dbOps.getSettings().security.aurralAccounts === false) {
+    return false;
+  }
+  const link = selectHubLink.get(userId);
+  return Boolean(link?.linked_at && !link.broken && link.allow_sign_in === 1);
+}
+
 export function hasUsableSignInMethod(
   userId: number,
   options: { excludeIdentityId?: number; excludeHubSignIn?: boolean } = {},
@@ -25,34 +45,8 @@ export function hasUsableSignInMethod(
 
   const oidcOnly = isOidcOnly();
   if (user.hasLocalPassword && !oidcOnly) return true;
-
-  const oidcIssuer = currentOidcIssuer();
-  const googleEnabled = !oidcOnly && isGoogleLoginEnabled();
-  const identities = userIdentityOps.getForUser(userId);
-  for (const identity of identities) {
-    if (options.excludeIdentityId !== undefined && identity.id === options.excludeIdentityId) {
-      continue;
-    }
-    if (identity.providerType === "oidc" && oidcIssuer && identity.providerKey === oidcIssuer) {
-      return true;
-    }
-    if (identity.providerType === "google" && googleEnabled) {
-      return true;
-    }
-  }
-
-  if (
-    !options.excludeHubSignIn &&
-    !oidcOnly &&
-    dbOps.getSettings().security.aurralAccounts !== false
-  ) {
-    const link = selectHubLink.get(userId);
-    if (link?.linked_at && !link.broken && link.allow_sign_in === 1) {
-      return true;
-    }
-  }
-
-  return false;
+  if (hasUsableExternalIdentity(userId, oidcOnly, options.excludeIdentityId)) return true;
+  return hasUsableHubSignIn(userId, oidcOnly, options.excludeHubSignIn);
 }
 
 export function countUsersRequiringHubSignIn(excludeUserId?: number): number {

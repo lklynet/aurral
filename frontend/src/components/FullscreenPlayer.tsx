@@ -200,6 +200,34 @@ function StageMeta({ track, onLeave }: StageProps) {
   );
 }
 
+const REPEAT_LABELS = {
+  one: "Repeat one track",
+  all: "Repeat all tracks",
+  off: "Enable repeat",
+} as const;
+
+function StageRepeatButton({
+  repeatMode,
+  onToggle,
+}: {
+  repeatMode: "off" | "one" | "all";
+  onToggle: () => void;
+}) {
+  const RepeatIcon = repeatMode === "one" ? Repeat1 : Repeat;
+  const active = repeatMode !== "off";
+  return (
+    <button
+      type="button"
+      className={`now-playing__control now-playing__control--toggle${active ? " is-active" : ""}`}
+      onClick={onToggle}
+      aria-pressed={active}
+      aria-label={REPEAT_LABELS[repeatMode]}
+    >
+      <RepeatIcon aria-hidden="true" />
+    </button>
+  );
+}
+
 function StageControls({ compact = false }: { compact?: boolean }) {
   const {
     isPlaying,
@@ -215,13 +243,6 @@ function StageControls({ compact = false }: { compact?: boolean }) {
   } = useAudioQueue();
   const playing = isPlaying || isStarting;
   const PlayPauseIcon = playing ? Pause : Play;
-  const RepeatIcon = repeatMode === "one" ? Repeat1 : Repeat;
-  const repeatLabel =
-    repeatMode === "one"
-      ? "Repeat one track"
-      : repeatMode === "all"
-        ? "Repeat all tracks"
-        : "Enable repeat";
   return (
     <div
       className={`now-playing__controls fullscreen-player__controls${compact ? " fullscreen-player__controls--compact" : ""}`}
@@ -262,17 +283,7 @@ function StageControls({ compact = false }: { compact?: boolean }) {
       >
         <SkipForward aria-hidden="true" />
       </button>
-      {compact ? null : (
-        <button
-          type="button"
-          className={`now-playing__control now-playing__control--toggle${repeatMode !== "off" ? " is-active" : ""}`}
-          onClick={toggleRepeat}
-          aria-pressed={repeatMode !== "off"}
-          aria-label={repeatLabel}
-        >
-          <RepeatIcon aria-hidden="true" />
-        </button>
-      )}
+      {compact ? null : <StageRepeatButton repeatMode={repeatMode} onToggle={toggleRepeat} />}
     </div>
   );
 }
@@ -370,6 +381,20 @@ function SplitStage({ track, onLeave }: StageProps) {
   );
 }
 
+function FullscreenStageView({
+  view,
+  track,
+  onLeave,
+}: {
+  view: "minimal" | "tabbed" | "split";
+  track: PlayerTrack;
+  onLeave: () => void;
+}) {
+  if (view === "minimal") return <MinimalStage track={track} onLeave={onLeave} />;
+  if (view === "tabbed") return <TabbedStage track={track} onLeave={onLeave} />;
+  return <SplitStage track={track} onLeave={onLeave} />;
+}
+
 export default function FullscreenPlayer({
   track,
   onClose,
@@ -449,13 +474,7 @@ export default function FullscreenPlayer({
           <Minimize aria-hidden="true" />
         </TooltipButton>
       </div>
-      {view === "minimal" ? (
-        <MinimalStage track={track} onLeave={onClose} />
-      ) : view === "tabbed" ? (
-        <TabbedStage track={track} onLeave={onClose} />
-      ) : (
-        <SplitStage track={track} onLeave={onClose} />
-      )}
+      <FullscreenStageView view={view} track={track} onLeave={onClose} />
     </div>,
     document.body,
   );

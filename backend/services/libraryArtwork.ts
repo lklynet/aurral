@@ -351,7 +351,7 @@ function metadataImageUrl(metadataJson: string | null) {
   const metadata = readLibraryMetadata(metadataJson);
   return (
     (metadata?.images ?? [])
-      .map((image) => image?.remoteUrl || image?.imageUrl || image?.url)
+      .map((image) => image.remoteUrl || image.imageUrl || image.url)
       .find((url) => /^https?:\/\//i.test(url || "")) || null
   );
 }
@@ -372,6 +372,26 @@ async function findDeezerCover(artistName: string, albumTitle: string): Promise<
   }
 }
 
+async function findReleaseGroupCover(
+  album: NonNullable<ReturnType<typeof albumStmt.get>>,
+): Promise<ArtworkLookup> {
+  const releaseGroupMbid = album.release_group_mbid || album.mbid;
+  if (!releaseGroupMbid) return { artwork: null };
+  const releaseGroup = await fetchReleaseGroupCoverUrl(releaseGroupMbid, {
+    artistName: album.artist_name,
+    albumTitle: album.title,
+  });
+  if (!releaseGroup.imageUrl) {
+    return { artwork: null, transient: Boolean(releaseGroup.transientError) };
+  }
+  const downloaded = await downloadArtwork(releaseGroup.imageUrl);
+  if (downloaded.artwork) return downloaded;
+  return {
+    artwork: null,
+    transient: Boolean(releaseGroup.transientError || downloaded.transient),
+  };
+}
+
 async function findAlbumCover(albumId: number): Promise<ArtworkLookup> {
   const fileArtwork = await readFileArtwork(albumId);
   if (fileArtwork) return { artwork: fileArtwork, fromFiles: true };
@@ -380,26 +400,14 @@ async function findAlbumCover(albumId: number): Promise<ArtworkLookup> {
   const metadataUrl = metadataImageUrl(album.metadata_json);
   const fromMetadata = metadataUrl ? await downloadArtwork(metadataUrl) : null;
   if (fromMetadata?.artwork) return fromMetadata;
-  const releaseGroupMbid = album.release_group_mbid || album.mbid;
-  const releaseGroup = releaseGroupMbid
-    ? await fetchReleaseGroupCoverUrl(releaseGroupMbid, {
-        artistName: album.artist_name,
-        albumTitle: album.title,
-      })
-    : null;
-  const fromReleaseGroup = releaseGroup?.imageUrl
-    ? await downloadArtwork(releaseGroup.imageUrl)
-    : null;
-  if (fromReleaseGroup?.artwork) return fromReleaseGroup;
+  const fromReleaseGroup = await findReleaseGroupCover(album);
+  if (fromReleaseGroup.artwork) return fromReleaseGroup;
   const fromDeezer = await findDeezerCover(album.artist_name, album.title);
-  if (fromDeezer?.artwork) return fromDeezer;
+  if (fromDeezer.artwork) return fromDeezer;
   return {
     artwork: null,
     transient: Boolean(
-      fromMetadata?.transient ||
-      releaseGroup?.transientError ||
-      fromReleaseGroup?.transient ||
-      fromDeezer?.transient,
+      fromMetadata?.transient || fromReleaseGroup.transient || fromDeezer.transient,
     ),
   };
 }
@@ -523,6 +531,26 @@ async function loadArtwork(
   return created;
 }
 
+async function writeVerifiedThumbnail(
+  base: StoredArtwork,
+  before: { ino: number; mtimeMs: number; size: number },
+  filePath: string,
+  resized: Uint8Array,
+): Promise<StoredArtwork | null> {
+  try {
+    await writeAtomicFile(filePath, resized, { createDir: false });
+    const after = await fs.stat(base.filePath).catch(() => null);
+    if (!sameFile(before, after)) {
+      await fs.rm(filePath, { force: true }).catch(() => {});
+      return after?.isFile() ? base : null;
+    }
+    return { filePath, contentType: "image/webp" };
+  } catch {
+    const after = await fs.stat(base.filePath).catch(() => null);
+    return after?.isFile() ? base : null;
+  }
+}
+
 async function loadThumbnail(
   kind: LibraryArtworkKind,
   id: number,
@@ -544,19 +572,7 @@ async function loadThumbnail(
   if (!resized) return base;
   const current = await fs.stat(base.filePath).catch(() => null);
   if (!sameFile(before, current)) return current?.isFile() ? base : null;
-  const filePath = thumbnailPath(folder, baseVersion, width);
-  try {
-    await writeAtomicFile(filePath, resized, { createDir: false });
-    const after = await fs.stat(base.filePath).catch(() => null);
-    if (!sameFile(before, after)) {
-      await fs.rm(filePath, { force: true }).catch(() => {});
-      return after?.isFile() ? base : null;
-    }
-    return { filePath, contentType: "image/webp" };
-  } catch {
-    const after = await fs.stat(base.filePath).catch(() => null);
-    return after?.isFile() ? base : null;
-  }
+  return writeVerifiedThumbnail(base, before, thumbnailPath(folder, baseVersion, width), resized);
 }
 
 const albumFolders = (albumId: number) =>

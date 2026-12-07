@@ -25,7 +25,7 @@ export function LibraryHomePlaylists() {
             name={playlist.name}
             artworkUrl={artworkUrlFor(playlist.id)}
             meta={formatTrackTotal(
-              getStaticPlaylistTrackCount(playlist, status?.staticPlaylistStats?.[playlist.id]),
+              getStaticPlaylistTrackCount(playlist, status?.staticPlaylistStats[playlist.id]),
             )}
           />
         ))}

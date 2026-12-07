@@ -19,6 +19,28 @@ export function normalizeShareUrl(value: unknown) {
   return `${SHARE_ORIGIN}${url.pathname}`;
 }
 
+const REMOTE_SHARE_BASE_RE =
+  /^https:\/\/[a-z0-9-]+\.(?:trycloudflare\.com|aurral\.dev)\/share\/[A-Za-z0-9_-]{22}$/;
+
+function parseRemoteShareFiles(files: unknown) {
+  if (!files || typeof files !== "object") return null;
+  if (
+    !("base" in files) ||
+    typeof files.base !== "string" ||
+    !REMOTE_SHARE_BASE_RE.test(files.base)
+  )
+    return null;
+  if (!("allowDownload" in files) || files.allowDownload !== true) return null;
+  if (!("tracks" in files) || !Array.isArray(files.tracks)) return null;
+  return {
+    base: files.base,
+    tracks: files.tracks
+      .map((track: unknown) => parseShareTrack(track))
+      .filter((track) => track !== null)
+      .filter((track) => track.path !== null),
+  };
+}
+
 export async function loadRemoteShare(value: unknown) {
   const url = normalizeShareUrl(value);
   const segment = new URL(url).pathname.slice(3);
@@ -42,27 +64,7 @@ export async function loadRemoteShare(value: unknown) {
     throw new Error("This share is incomplete.");
   const manifest = parseShareManifest(body.manifest);
   if (!manifest) throw new Error("This share is incomplete.");
-  const files = "files" in body ? body.files : null;
-  const fileInfo =
-    files &&
-    typeof files === "object" &&
-    "base" in files &&
-    typeof files.base === "string" &&
-    /^https:\/\/[a-z0-9-]+\.(?:trycloudflare\.com|aurral\.dev)\/share\/[A-Za-z0-9_-]{22}$/.test(
-      files.base,
-    ) &&
-    "allowDownload" in files &&
-    files.allowDownload === true &&
-    "tracks" in files &&
-    Array.isArray(files.tracks)
-      ? {
-          base: files.base,
-          tracks: files.tracks
-            .map((track: unknown) => parseShareTrack(track))
-            .filter((track) => track !== null)
-            .filter((track) => track.path !== null),
-        }
-      : null;
+  const fileInfo = parseRemoteShareFiles("files" in body ? body.files : null);
   if (!manifest.tracks.length && fileInfo) manifest.tracks = fileInfo.tracks;
   return { url, manifest, files: fileInfo };
 }

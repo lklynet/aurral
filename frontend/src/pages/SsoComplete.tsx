@@ -32,6 +32,16 @@ const consumeSsoParams = () => {
   return consumedSsoParams;
 };
 
+const exchangeSsoCode = (provider: string, code: string) => {
+  if (provider === "google") {
+    return parseResponse(authClient.google.exchange.$post({ json: { code } }));
+  }
+  if (provider === "hub") {
+    return parseResponse(authClient.hub.exchange.$post({ json: { code } }));
+  }
+  return parseResponse(authClient.oidc.exchange.$post({ json: { code } }));
+};
+
 const SsoComplete = () => {
   useDocumentTitle("Signing in");
   const logo = useSiteLogo();
@@ -53,12 +63,7 @@ const SsoComplete = () => {
       return undefined;
     }
 
-    const exchange =
-      provider === "google"
-        ? parseResponse(authClient.google.exchange.$post({ json: { code } }))
-        : provider === "hub"
-          ? parseResponse(authClient.hub.exchange.$post({ json: { code } }))
-          : parseResponse(authClient.oidc.exchange.$post({ json: { code } }));
+    const exchange = exchangeSsoCode(provider, code);
 
     exchange
       .then((result) => {

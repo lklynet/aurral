@@ -180,7 +180,7 @@ const toEntry = (row: Omit<AurralHistoryRow, "id"> & { id: string }) => ({
 
 export const historyOps: AurralHistoryOps = {
   insertAurralHistory(entry) {
-    if (!entry?.id || !entry?.title) return null;
+    if (!entry.id || !entry.title) return null;
     insertAurralHistoryStmt.run(
       entry.id,
       entry.kind || "activity",

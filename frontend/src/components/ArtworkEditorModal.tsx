@@ -30,6 +30,65 @@ interface ArtworkEditorModalProps {
   onSaved?: (result: CustomArtworkResult) => void | Promise<void>;
 }
 
+function resolveNextSource(urlValue: string, hasFile: boolean): "file" | "url" | null {
+  if (urlValue.trim()) return "url";
+  if (hasFile) return "file";
+  return null;
+}
+
+function encodePreviewUrl(source: "file" | "url" | null, filePreview: string, urlPreview: string) {
+  let preview = "";
+  if (source === "file") preview = filePreview;
+  else if (source === "url") preview = urlPreview;
+  if (!preview) return "";
+  try {
+    return encodeURI(preview);
+  } catch {
+    return "";
+  }
+}
+
+function ArtworkEditorFooter({
+  hasCustomArtwork,
+  busy,
+  canSave,
+  onRemove,
+  onClose,
+  onSave,
+}: {
+  hasCustomArtwork: boolean;
+  busy: boolean;
+  canSave: boolean;
+  onRemove: () => void;
+  onClose: () => void;
+  onSave: () => void;
+}) {
+  return (
+    <div className="settings-page__modal-actions artwork-editor__actions">
+      {hasCustomArtwork ? (
+        <button type="button" className="btn btn-ghost-danger" onClick={onRemove} disabled={busy}>
+          Remove custom artwork
+        </button>
+      ) : (
+        <span />
+      )}
+      <div className="artwork-editor__actions-main">
+        <button type="button" className="btn btn-secondary" onClick={onClose} disabled={busy}>
+          Cancel
+        </button>
+        <button
+          type="button"
+          className="btn btn-primary"
+          onClick={onSave}
+          disabled={busy || !canSave}
+        >
+          {busy ? "Saving…" : "Save artwork"}
+        </button>
+      </div>
+    </div>
+  );
+}
+
 export default function ArtworkEditorModal({
   open,
   title,
@@ -95,7 +154,7 @@ export default function ArtworkEditorModal({
 
   const chooseFile = (nextFile: File | null | undefined) => {
     if (!nextFile) return;
-    if (!nextFile.type?.startsWith("image/")) {
+    if (!nextFile.type.startsWith("image/")) {
       setError("Choose an image file.");
       return;
     }
@@ -110,7 +169,7 @@ export default function ArtworkEditorModal({
     const value = event.target.value;
     setUrl(value);
     setUrlPreview("");
-    setSource(value.trim() ? "url" : file ? "file" : null);
+    setSource(resolveNextSource(value, Boolean(file)));
     setError("");
   };
 
@@ -161,15 +220,7 @@ export default function ArtworkEditorModal({
     }
   };
 
-  const preview = source === "file" ? filePreview : source === "url" ? urlPreview : "";
-  const encodedPreview = (() => {
-    if (!preview) return "";
-    try {
-      return encodeURI(preview);
-    } catch {
-      return "";
-    }
-  })();
+  const encodedPreview = encodePreviewUrl(source, filePreview, urlPreview);
 
   return (
     <ModalBackdrop onClick={handleBackdropClick}>
@@ -221,7 +272,7 @@ export default function ArtworkEditorModal({
                 onDragOver={(event) => event.preventDefault()}
                 onDrop={(event) => {
                   event.preventDefault();
-                  chooseFile(event.dataTransfer.files?.[0]);
+                  chooseFile(event.dataTransfer.files[0]);
                 }}
                 disabled={busy}
               >
@@ -278,33 +329,14 @@ export default function ArtworkEditorModal({
             </p>
           ) : null}
         </div>
-        <div className="settings-page__modal-actions artwork-editor__actions">
-          {hasCustomArtwork ? (
-            <button
-              type="button"
-              className="btn btn-ghost-danger"
-              onClick={handleRemove}
-              disabled={busy}
-            >
-              Remove custom artwork
-            </button>
-          ) : (
-            <span />
-          )}
-          <div className="artwork-editor__actions-main">
-            <button type="button" className="btn btn-secondary" onClick={onClose} disabled={busy}>
-              Cancel
-            </button>
-            <button
-              type="button"
-              className="btn btn-primary"
-              onClick={handleSave}
-              disabled={busy || !source}
-            >
-              {busy ? "Saving…" : "Save artwork"}
-            </button>
-          </div>
-        </div>
+        <ArtworkEditorFooter
+          hasCustomArtwork={hasCustomArtwork}
+          busy={busy}
+          canSave={Boolean(source)}
+          onRemove={handleRemove}
+          onClose={onClose}
+          onSave={handleSave}
+        />
       </div>
     </ModalBackdrop>
   );

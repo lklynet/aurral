@@ -197,7 +197,7 @@ function connectSocket() {
 
     if (closeWhenPossible && !hasActiveListeners()) {
       try {
-        socket?.close();
+        socket.close();
       } catch {}
     }
   };

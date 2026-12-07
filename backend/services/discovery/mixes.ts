@@ -173,6 +173,58 @@ const pick = (
     albumCap: PER_ALBUM,
   }).map((entry) => entry.trackId);
 
+function resolvePlaysByTrackId(byId: Map<number, TrackPlays>, resolved: Map<TrackPlays, number>) {
+  const ids = [...byId.keys()];
+  if (!ids.length) return;
+  const rows = db
+    .prepare<number[], { id: number }>(
+      `SELECT track.id FROM library_tracks AS track
+       WHERE track.id IN (${placeholders(ids)}) AND ${AVAILABLE}`,
+    )
+    .all(...ids);
+  for (const row of rows) {
+    const play = byId.get(row.id);
+    if (play) resolved.set(play, row.id);
+  }
+}
+
+function resolvePlaysByIdentity(
+  byIdentity: Map<string, TrackPlays>,
+  resolved: Map<TrackPlays, number>,
+) {
+  const identities = [...byIdentity.keys()];
+  if (!identities.length) return;
+  const rows = db
+    .prepare<string[], { id: number; identityKey: string }>(
+      `SELECT track.id, track.identity_key AS identityKey FROM library_tracks AS track
+       WHERE track.identity_key IN (${placeholders(identities)}) AND ${AVAILABLE}`,
+    )
+    .all(...identities);
+  for (const row of rows) {
+    const play = byIdentity.get(row.identityKey);
+    if (play) resolved.set(play, row.id);
+  }
+}
+
+function resolvePlaysByTitle(plays: TrackPlays[], resolved: Map<TrackPlays, number>) {
+  const byName = new Map(
+    plays
+      .filter((play) => !resolved.has(play))
+      .map((play) => [playKey(play.artist, play.title), play]),
+  );
+  const titles = [...new Set([...byName.values()].flatMap((play) => lowerForms(play.title)))];
+  if (!titles.length) return;
+  const rows = db
+    .prepare<string[], Candidate>(
+      `${CANDIDATES} AND lower(track.title) IN (${placeholders(titles)}) GROUP BY track.id`,
+    )
+    .all(...titles);
+  for (const row of rows) {
+    const play = byName.get(playKey(row.artist, row.title));
+    if (play && !resolved.has(play)) resolved.set(play, row.trackId);
+  }
+}
+
 function resolvePlays(plays: TrackPlays[]) {
   const byId = new Map<number, TrackPlays>();
   const byIdentity = new Map<string, TrackPlays>();
@@ -185,47 +237,9 @@ function resolvePlays(plays: TrackPlays[]) {
     }
   }
   const resolved = new Map<TrackPlays, number>();
-  const ids = [...byId.keys()];
-  for (const row of ids.length
-    ? db
-        .prepare<number[], { id: number }>(
-          `SELECT track.id FROM library_tracks AS track
-           WHERE track.id IN (${placeholders(ids)}) AND ${AVAILABLE}`,
-        )
-        .all(...ids)
-    : []) {
-    const play = byId.get(row.id);
-    if (play) resolved.set(play, row.id);
-  }
-  const identities = [...byIdentity.keys()];
-  for (const row of identities.length
-    ? db
-        .prepare<string[], { id: number; identityKey: string }>(
-          `SELECT track.id, track.identity_key AS identityKey FROM library_tracks AS track
-           WHERE track.identity_key IN (${placeholders(identities)}) AND ${AVAILABLE}`,
-        )
-        .all(...identities)
-    : []) {
-    const play = byIdentity.get(row.identityKey);
-    if (play) resolved.set(play, row.id);
-  }
-  const byName = new Map(
-    plays
-      .filter((play) => !resolved.has(play))
-      .map((play) => [playKey(play.artist, play.title), play]),
-  );
-  const titles = [...new Set([...byName.values()].flatMap((play) => lowerForms(play.title)))];
-  if (titles.length) {
-    const rows = db
-      .prepare<string[], Candidate>(
-        `${CANDIDATES} AND lower(track.title) IN (${placeholders(titles)}) GROUP BY track.id`,
-      )
-      .all(...titles);
-    for (const row of rows) {
-      const play = byName.get(playKey(row.artist, row.title));
-      if (play && !resolved.has(play)) resolved.set(play, row.trackId);
-    }
-  }
+  resolvePlaysByTrackId(byId, resolved);
+  resolvePlaysByIdentity(byIdentity, resolved);
+  resolvePlaysByTitle(plays, resolved);
   return resolved;
 }
 
@@ -336,23 +350,13 @@ const listNames = (names: string[]) =>
 const decadeName = (decade: number) =>
   decade >= 2000 ? `${decade}s Mix` : `${String(decade).slice(2)}s Mix`;
 
-async function buildMixes(userId: number, now: number): Promise<Mix[]> {
-  const day = Math.floor(now / DAY_MS);
-  const random = (id: string) => seededRandom(`${userId}:${day}:${id}`);
-  const plays = trackPlays(userId, now);
-  const played = new Map(plays.map((play) => [playKey(play.artist, play.title), play]));
-  const { artists, dailyArtists, playsByArtist } = topLibraryArtists(
-    plays,
-    getSpotifyImportPlayWeights(userId, now, TOP_ARTISTS * 2),
-  );
-  const artistWeight = (candidate: Candidate) => {
-    const entry = playsByArtist.get(candidate.artist);
-    return 1 + Math.log1p(entry ? entry.season || entry.total : 0);
-  };
-
+async function buildDailyMixes(
+  userId: number,
+  now: number,
+  seedable: LibraryArtist[],
+  random: (id: string) => () => number,
+) {
   const mixes: Mix[] = [];
-  const blocked = getBlockedArtistKeys(userId);
-  const seedable = dailyArtists.filter((artist) => !matchesArtistKeys(artist, blocked));
   const { similarGroups, similarTo } = await dailyMixGroups(userId, seedable);
   const inDailyMixes = new Set<number>();
   let daily = 0;
@@ -392,6 +396,26 @@ async function buildMixes(userId: number, now: number): Promise<Mix[]> {
     byGenre.push({ seeds: ungrouped.slice(0, DAILY_SEED_ARTISTS) });
   }
   for (const { seeds, genre } of byGenre) await addDailyMix(seeds, "genre", genre);
+  return mixes;
+}
+
+async function buildMixes(userId: number, now: number): Promise<Mix[]> {
+  const day = Math.floor(now / DAY_MS);
+  const random = (id: string) => seededRandom(`${userId}:${day}:${id}`);
+  const plays = trackPlays(userId, now);
+  const played = new Map(plays.map((play) => [playKey(play.artist, play.title), play]));
+  const { artists, dailyArtists, playsByArtist } = topLibraryArtists(
+    plays,
+    getSpotifyImportPlayWeights(userId, now, TOP_ARTISTS * 2),
+  );
+  const artistWeight = (candidate: Candidate) => {
+    const entry = playsByArtist.get(candidate.artist);
+    return 1 + Math.log1p(entry ? entry.season || entry.total : 0);
+  };
+
+  const blocked = getBlockedArtistKeys(userId);
+  const seedable = dailyArtists.filter((artist) => !matchesArtistKeys(artist, blocked));
+  const mixes: Mix[] = await buildDailyMixes(userId, now, seedable, random);
 
   const recentPlays = (artist: LibraryArtist) =>
     playsByArtist.get(nameKey(artist.name))?.recent ?? 0;
@@ -857,8 +881,10 @@ async function blendsWith(userId: number, partners: Partner[], now: number) {
           viewer: partner.friend.viewer,
           mine: 0,
         };
-    const reasonFor = (source: BlendSource) =>
-      source === "both" ? "You both play this" : source === mine ? "From you" : `From ${name}`;
+    const reasonFor = (source: BlendSource) => {
+      if (source === "both") return "You both play this";
+      return source === mine ? "From you" : `From ${name}`;
+    };
     mixes.push({
       id,
       name: `Blend with ${name}`,

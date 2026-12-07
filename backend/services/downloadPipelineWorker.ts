@@ -33,6 +33,16 @@ interface PipelineDependencies {
   failPipelineJob?: typeof failPipelineJob;
 }
 
+function recordActiveAlbumGrabStart(payload: PipelinePayload) {
+  if (payload.albumGrab !== true || !isPipelinePayloadActive(payload)) return;
+  const memberIds =
+    Array.isArray(payload.albumGroupJobIds) && payload.albumGroupJobIds.length
+      ? payload.albumGroupJobIds
+      : [payload.jobId];
+  recordAlbumGrabQueued(payload, [...downloadTracker.getJobs(memberIds).values()]);
+  recordAlbumGrabPhase(payload);
+}
+
 async function processLockedPipelineJob(
   payload: PipelinePayload,
   dependencies: PipelineDependencies = {},
@@ -41,23 +51,16 @@ async function processLockedPipelineJob(
   const continuePayload = dependencies.continuePipeline || continuePipeline;
   const failPayload = dependencies.failPipelineJob || failPipelineJob;
   try {
-    if (payload?.albumGrab === true && isPipelinePayloadActive(payload)) {
-      const memberIds =
-        Array.isArray(payload.albumGroupJobIds) && payload.albumGroupJobIds.length
-          ? payload.albumGroupJobIds
-          : [payload.jobId];
-      recordAlbumGrabQueued(payload, [...downloadTracker.getJobs(memberIds).values()]);
-      recordAlbumGrabPhase(payload);
-    }
+    recordActiveAlbumGrabStart(payload);
     const nextPayload = await processPayload(payload);
     if (nextPayload?.albumGrab === true) recordAlbumGrabPhase(nextPayload);
     await continuePayload(nextPayload);
   } catch (error) {
-    if (payload?.manualSelection !== true) throw error;
+    if (payload.manualSelection !== true) throw error;
     const message = safeLogDiagnostic(error) || "Manual download failed";
     logger.error("manual-search", "Selected manual download failed", {
-      jobId: payload?.jobId || null,
-      source: payload?.source || null,
+      jobId: payload.jobId || null,
+      source: payload.source || null,
       reason: message,
     });
     await failPayload(payload, message);
@@ -104,9 +107,9 @@ const {
     const failure = asAppError(error);
     const message = failure?.message || String(error);
     console.error("[downloadPipelineWorker] pipeline job failed:", {
-      jobId: job.payload?.jobId || null,
-      phase: job.payload?.phase || null,
-      candidateIndex: job.payload?.candidateIndex ?? null,
+      jobId: job.payload.jobId || null,
+      phase: job.payload.phase || null,
+      candidateIndex: job.payload.candidateIndex ?? null,
       message,
       stack: failure?.stack || null,
     });

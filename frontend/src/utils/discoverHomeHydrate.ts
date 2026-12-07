@@ -23,7 +23,7 @@ export function hydrateBootDiscoverHome(
   );
   queryClient.setQueryData(queryKeys.recentlyAdded(userId), home.recentlyAdded);
   queryClient.setQueryData(queryKeys.recentReleases(userId), home.recentReleases);
-  for (const [id, inLibrary] of Object.entries(home.libraryLookup || {})) {
+  for (const [id, inLibrary] of Object.entries(home.libraryLookup)) {
     queryClient.setQueryData(queryKeys.libraryLookup(id), inLibrary);
   }
   return home;

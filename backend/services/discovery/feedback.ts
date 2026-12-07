@@ -98,31 +98,39 @@ export type DiscoveryFeedbackInput = {
   seedContext?: string[] | null;
 };
 
+const trimOrNull = (value: unknown) => String(value || "").trim() || null;
+
+const createNormalizedFeedbackEntry = (
+  entry: Partial<DiscoveryFeedbackInput>,
+  action: string,
+  artistId: string | null,
+  artistName: string | null,
+) => ({
+  id: trimOrNull(entry.id) || `${Date.now()}-${Math.random().toString(36).slice(2, 10)}`,
+  artistId,
+  artistName,
+  action,
+  sourceContext: trimOrNull(entry.sourceContext),
+  tagContext: normalizeTextList(entry.tagContext).slice(0, 8),
+  seedContext: normalizeTextList(entry.seedContext).slice(0, 8),
+  createdAt: new Date().toISOString(),
+  expiresAt: null,
+});
+
 export const addDiscoveryFeedback = (
   userId: DiscoveryFeedbackUserId = "global",
   entry: Partial<DiscoveryFeedbackInput> = {},
 ) => {
   const action = normalizeFeedbackAction(entry.action);
   if (!action) throw new Error("Invalid discovery feedback action");
-  const artistId = String(entry.artistId || "").trim() || null;
-  const artistName = String(entry.artistName || "").trim() || null;
+  const artistId = trimOrNull(entry.artistId);
+  const artistName = trimOrNull(entry.artistName);
   if (!artistId && !artistName) {
     throw new Error("artistId or artistName is required");
   }
 
   const existing = getDiscoveryFeedback(userId);
-  const now = new Date();
-  const normalizedEntry = {
-    id: String(entry.id || "").trim() || `${Date.now()}-${Math.random().toString(36).slice(2, 10)}`,
-    artistId,
-    artistName,
-    action,
-    sourceContext: String(entry.sourceContext || "").trim() || null,
-    tagContext: normalizeTextList(entry.tagContext).slice(0, 8),
-    seedContext: normalizeTextList(entry.seedContext).slice(0, 8),
-    createdAt: now.toISOString(),
-    expiresAt: null,
-  };
+  const normalizedEntry = createNormalizedFeedbackEntry(entry, action, artistId, artistName);
   const deduped = existing.filter(
     (item) =>
       item.action !== action ||

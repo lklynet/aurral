@@ -87,14 +87,71 @@ export function getAlbumGrabActivity(jobId: string) {
   return typeof id === "string" ? getAlbumGrabManifestEntry(id)?.metadata || null : null;
 }
 
-export function recordAlbumGrabQueued(
+const albumTrackPositionStmt = db.prepare<
+  [string | null | undefined, string | null | undefined, string | null | undefined, number],
+  { discNumber: number; trackNumber: number }
+>(`
+  SELECT relation.disc_number AS discNumber, relation.track_number AS trackNumber
+  FROM library_album_tracks relation
+  JOIN library_albums album ON album.id = relation.album_id
+  JOIN library_tracks track ON track.id = relation.track_id
+  WHERE (album.mbid = ? OR album.release_group_mbid = ?) AND track.mbid = ?
+    AND relation.track_number = ?
+  ORDER BY relation.disc_number LIMIT 1
+`);
+
+function lookupAlbumTrackPosition(job: AlbumGrabJob) {
+  if (!job.trackMbid) return null;
+  return (
+    albumTrackPositionStmt.get(job.albumMbid, job.albumMbid, job.trackMbid, job.trackNumber || 0) ??
+    null
+  );
+}
+
+function resolveQueuedDiscNumber(
+  job: AlbumGrabJob,
+  position: { discNumber: number; trackNumber: number } | null,
+  existingMetadata: AurralHistoryEntry["metadata"] | undefined,
+) {
+  return job.discNumber || position?.discNumber || existingMetadata?.discNumber || null;
+}
+
+function recordAlbumGrabMemberQueued(job: AlbumGrabJob, albumGrabId: string, requestedAt: string) {
+  const existing = dbOps.getAurralHistoryById(trackHistoryId(job.id));
+  const position = lookupAlbumTrackPosition(job);
+  const existingMetadata = existing?.metadata;
+  dbOps.insertAurralHistory({
+    ...existing,
+    id: trackHistoryId(job.id),
+    kind: "track_download",
+    title: existing?.title || `Queued ${job.trackName}`,
+    status: existing?.status || "pending",
+    statusLabel: existing?.statusLabel || "Queued",
+    createdAt: existing?.createdAt || job.createdAt,
+    metadata: {
+      ...existingMetadata,
+      jobId: job.id,
+      playlistId: "library",
+      trackName: job.trackName,
+      artistName: job.artistName,
+      albumName: job.albumName,
+      discNumber: resolveQueuedDiscNumber(job, position, existingMetadata),
+      trackNumber: position?.trackNumber || job.trackNumber,
+      albumGrabId,
+      requestedAt,
+    },
+  });
+}
+
+function collectAlbumGrabMembers(
   payload: AlbumGrabPayload | null | undefined,
   jobs: AlbumGrabJob[],
 ) {
-  if (payload?.albumGrab !== true || !Array.isArray(payload.albumGroupJobIds)) return;
+  if (payload?.albumGrab !== true || !Array.isArray(payload.albumGroupJobIds)) return null;
   const leader = jobs.find((job) => job.id === payload.jobId);
-  if (!leader || leader.playlistType !== "library" || !leader.requestGroupId || !leader.albumMbid)
-    return;
+  if (!leader || leader.playlistType !== "library" || !leader.requestGroupId || !leader.albumMbid) {
+    return null;
+  }
   const members = payload.albumGroupJobIds
     .map((id) => jobs.find((job) => job.id === id))
     .filter(
@@ -104,7 +161,18 @@ export function recordAlbumGrabQueued(
         job.requestGroupId === leader.requestGroupId &&
         job.albumMbid === leader.albumMbid,
     );
-  if (members.length < 2) return;
+  return members.length >= 2
+    ? { leader, requestGroupId: leader.requestGroupId, albumMbid: leader.albumMbid, members }
+    : null;
+}
+
+export function recordAlbumGrabQueued(
+  payload: AlbumGrabPayload | null | undefined,
+  jobs: AlbumGrabJob[],
+) {
+  const group = collectAlbumGrabMembers(payload, jobs);
+  if (!group) return;
+  const { leader, requestGroupId, albumMbid, members } = group;
   try {
     const previous = getAlbumGrabActivity(leader.id);
     const id = previous?.id || `aurral-album_grab-${leader.id}`;
@@ -113,8 +181,8 @@ export function recordAlbumGrabQueued(
       new Date(Math.min(...members.map((job) => job.createdAt))).toISOString();
     const manifest = previous || {
       id,
-      requestGroupId: leader.requestGroupId,
-      albumMbid: leader.albumMbid,
+      requestGroupId,
+      albumMbid,
       memberJobIds: members.map((job) => job.id),
       requestedAt,
       phase: "search",
@@ -130,50 +198,7 @@ export function recordAlbumGrabQueued(
       createdAt: Date.now(),
     });
     for (const job of members) {
-      const existing = dbOps.getAurralHistoryById(trackHistoryId(job.id));
-      const position = job.trackMbid
-        ? db
-            .prepare<
-              [
-                string | null | undefined,
-                string | null | undefined,
-                string | null | undefined,
-                number,
-              ],
-              { discNumber: number; trackNumber: number }
-            >(`
-        SELECT relation.disc_number AS discNumber, relation.track_number AS trackNumber
-        FROM library_album_tracks relation
-        JOIN library_albums album ON album.id = relation.album_id
-        JOIN library_tracks track ON track.id = relation.track_id
-        WHERE (album.mbid = ? OR album.release_group_mbid = ?) AND track.mbid = ?
-          AND relation.track_number = ?
-        ORDER BY relation.disc_number LIMIT 1
-      `)
-            .get(job.albumMbid, job.albumMbid, job.trackMbid, job.trackNumber || 0)
-        : null;
-      dbOps.insertAurralHistory({
-        ...existing,
-        id: trackHistoryId(job.id),
-        kind: "track_download",
-        title: existing?.title || `Queued ${job.trackName}`,
-        status: existing?.status || "pending",
-        statusLabel: existing?.statusLabel || "Queued",
-        createdAt: existing?.createdAt || job.createdAt,
-        metadata: {
-          ...existing?.metadata,
-          jobId: job.id,
-          playlistId: "library",
-          trackName: job.trackName,
-          artistName: job.artistName,
-          albumName: job.albumName,
-          discNumber:
-            job.discNumber || position?.discNumber || existing?.metadata?.discNumber || null,
-          trackNumber: position?.trackNumber || job.trackNumber,
-          albumGrabId: id,
-          requestedAt,
-        },
-      });
+      recordAlbumGrabMemberQueued(job, id, requestedAt);
     }
   } catch (error) {
     logger.warn("history", "Could not record album download activity", {
@@ -182,33 +207,89 @@ export function recordAlbumGrabQueued(
   }
 }
 
+const ALBUM_TRACK_STATUS_LABELS: Record<string, string> = {
+  completed: "Downloaded",
+  failed: "Failed",
+  cancelled: "Cancelled",
+  blocked: "Review",
+  pending: "Queued",
+  processing: "Downloading",
+};
+
+function mapAlbumTrackHistoryStatus(jobStatus: string) {
+  if (jobStatus === "done") return "completed";
+  if (jobStatus === "downloading" || jobStatus === "cancel_requested") return "processing";
+  return jobStatus;
+}
+
+function resolveAlbumTrackDownloadMethod(
+  importedSource: string | null,
+  status: string,
+  previousMethod: unknown,
+) {
+  if (importedSource) return "album";
+  if (status !== "completed") return null;
+  return previousMethod || "track";
+}
+
+function resolveAlbumGrabCompletedAt(memberJobIds: string[]) {
+  const members = memberJobIds.map((id) => dbOps.getAurralHistoryById(trackHistoryId(id)));
+  const presentMembers = members.filter((entry): entry is AurralHistoryEntry => Boolean(entry));
+  const terminal =
+    presentMembers.length === members.length &&
+    presentMembers.every((entry) => ["completed", "failed", "cancelled"].includes(entry.status));
+  if (!terminal) return null;
+  return new Date(
+    Math.max(
+      ...presentMembers.map((entry) => {
+        const completedAt =
+          isRecord(entry.metadata) && typeof entry.metadata.completedAt === "string"
+            ? entry.metadata.completedAt
+            : "";
+        return Date.parse(completedAt) || entry.createdAt;
+      }),
+    ),
+  ).toISOString();
+}
+
+function buildUpdatedAlbumTrackMetadata(
+  existingMetadata: NonNullable<AurralHistoryEntry["metadata"]>,
+  job: AlbumGrabJob,
+  status: string,
+  importedSource: string | null,
+) {
+  const previousErrors = [
+    ...new Set(
+      [...(existingMetadata.previousErrors || []), job.error].filter((error): error is string =>
+        Boolean(error),
+      ),
+    ),
+  ].slice(-10);
+  const fallbackActualSource =
+    status === "completed" ? existingMetadata.actualDownloadSource : null;
+  return {
+    ...existingMetadata,
+    previousErrors,
+    actualDownloadSource: importedSource || job.downloadSource || fallbackActualSource || null,
+    completedAt: job.completedAt ? new Date(job.completedAt).toISOString() : null,
+    downloadMethod: resolveAlbumTrackDownloadMethod(
+      importedSource,
+      status,
+      existingMetadata.downloadMethod,
+    ),
+    downloadSource: importedSource || job.downloadSource || null,
+    downloadClient: job.downloadClient || null,
+  };
+}
+
 export function recordAlbumTrackState(job: AlbumGrabJob, importedSource: string | null = null) {
   try {
     const existing = dbOps.getAurralHistoryById(trackHistoryId(job.id));
     if (!existing?.metadata?.albumGrabId) return;
     const manifest = getAlbumGrabManifestEntry(existing.metadata.albumGrabId);
     if (!manifest) return;
-    const status =
-      job.status === "done"
-        ? "completed"
-        : ["downloading", "cancel_requested"].includes(job.status)
-          ? "processing"
-          : job.status;
-    const previousErrors = [
-      ...new Set(
-        [...(existing.metadata.previousErrors || []), job.error].filter((error): error is string =>
-          Boolean(error),
-        ),
-      ),
-    ].slice(-10);
-    const statusLabel = {
-      completed: "Downloaded",
-      failed: "Failed",
-      cancelled: "Cancelled",
-      blocked: "Review",
-      pending: "Queued",
-      processing: "Downloading",
-    }[status];
+    const status = mapAlbumTrackHistoryStatus(job.status);
+    const statusLabel = ALBUM_TRACK_STATUS_LABELS[status];
     dbOps.insertAurralHistory({
       ...existing,
       status,
@@ -216,49 +297,14 @@ export function recordAlbumTrackState(job: AlbumGrabJob, importedSource: string 
       title: `${statusLabel} ${job.trackName}`,
       subtitle: job.error || `${job.artistName} · library`,
       createdAt: Date.now(),
-      metadata: {
-        ...existing.metadata,
-        previousErrors,
-        actualDownloadSource:
-          importedSource ||
-          job.downloadSource ||
-          (status === "completed" ? existing.metadata.actualDownloadSource : null) ||
-          null,
-        completedAt: job.completedAt ? new Date(job.completedAt).toISOString() : null,
-        downloadMethod: importedSource
-          ? "album"
-          : status === "completed"
-            ? existing.metadata.downloadMethod || "track"
-            : null,
-        downloadSource: importedSource || job.downloadSource || null,
-        downloadClient: job.downloadClient || null,
-      },
+      metadata: buildUpdatedAlbumTrackMetadata(existing.metadata, job, status, importedSource),
     });
-    const members = manifest.metadata.memberJobIds.map((id) =>
-      dbOps.getAurralHistoryById(trackHistoryId(id)),
-    );
-    const presentMembers = members.filter((entry): entry is AurralHistoryEntry => Boolean(entry));
-    const terminal =
-      presentMembers.length === members.length &&
-      presentMembers.every((entry) => ["completed", "failed", "cancelled"].includes(entry.status));
     dbOps.insertAurralHistory({
       ...manifest,
       createdAt: Date.now(),
       metadata: {
         ...manifest.metadata,
-        completedAt: terminal
-          ? new Date(
-              Math.max(
-                ...presentMembers.map((entry) => {
-                  const completedAt =
-                    isRecord(entry.metadata) && typeof entry.metadata.completedAt === "string"
-                      ? entry.metadata.completedAt
-                      : "";
-                  return Date.parse(completedAt) || entry.createdAt;
-                }),
-              ),
-            ).toISOString()
-          : null,
+        completedAt: resolveAlbumGrabCompletedAt(manifest.metadata.memberJobIds),
       },
     });
   } catch (error) {
@@ -273,9 +319,10 @@ export function recordAlbumGrabPhase(
   fallbackReason: string | null = null,
 ) {
   try {
-    const activity = getAlbumGrabActivity(payload?.jobId);
+    const activity = getAlbumGrabActivity(payload.jobId);
     if (!activity) return;
-    const existing = dbOps.getAurralHistoryById(activity.id)!;
+    const existing = dbOps.getAurralHistoryById(activity.id);
+    if (!existing) return;
     dbOps.insertAurralHistory({
       ...existing,
       createdAt: Date.now(),
@@ -321,6 +368,31 @@ export function queuedAlbumGrabs(jobs: AlbumGrabJob[]) {
   return grabs;
 }
 
+function albumGrabIdFromHistoryEntry(entry: AurralHistoryEntry) {
+  if (entry.kind === "album_grab") return entry.id;
+  if (isRecord(entry.metadata) && typeof entry.metadata.albumGrabId === "string") {
+    return entry.metadata.albumGrabId;
+  }
+  return null;
+}
+
+function collectVisibleManifestMembers(
+  manifest: AlbumGrabManifest,
+  expanded: Map<string | null, AurralHistoryEntry>,
+  since: number,
+  canViewEntry: (entry: AurralHistoryEntry) => boolean,
+) {
+  const visibleMemberJobIds: string[] = [];
+  for (const jobId of manifest.memberJobIds) {
+    const id = trackHistoryId(jobId);
+    const entry = expanded.get(id) || dbOps.getAurralHistoryById(id);
+    if (entry && !canViewEntry(entry)) continue;
+    visibleMemberJobIds.push(jobId);
+    if (entry && entry.createdAt >= since) expanded.set(id, entry);
+  }
+  return visibleMemberJobIds;
+}
+
 export function expandAlbumGrabHistory(
   entries: AurralHistoryEntry[],
   since: number,
@@ -331,26 +403,13 @@ export function expandAlbumGrabHistory(
   );
   const manifests = new Map<string, AlbumGrabManifest>();
   for (const entry of entries) {
-    const id =
-      entry.kind === "album_grab"
-        ? entry.id
-        : isRecord(entry.metadata) && typeof entry.metadata.albumGrabId === "string"
-          ? entry.metadata.albumGrabId
-          : null;
+    const id = albumGrabIdFromHistoryEntry(entry);
     if (!id || manifests.has(id)) continue;
     const manifest = getAlbumGrabManifestEntry(id)?.metadata;
     if (manifest) manifests.set(id, manifest);
   }
   for (const manifest of manifests.values()) {
-    const visibleMemberJobIds: string[] = [];
-    for (const jobId of manifest.memberJobIds) {
-      const id = trackHistoryId(jobId);
-      const entry = expanded.get(id) || dbOps.getAurralHistoryById(id);
-      if (entry && !canViewEntry(entry)) continue;
-      visibleMemberJobIds.push(jobId);
-      if (entry && entry.createdAt >= since) expanded.set(id, entry);
-    }
-    manifest.memberJobIds = visibleMemberJobIds;
+    manifest.memberJobIds = collectVisibleManifestMembers(manifest, expanded, since, canViewEntry);
   }
   return { entries: [...expanded.values()], manifests };
 }

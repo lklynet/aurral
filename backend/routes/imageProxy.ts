@@ -22,9 +22,7 @@ export default new Hono<AppEnv>()
       }
       try {
         const cached = await warmImageProxy(src);
-        return cached?.localUrl
-          ? c.json({ url: cached.localUrl }, 200)
-          : c.json(imageNotFound, 404);
+        return cached.localUrl ? c.json({ url: cached.localUrl }, 200) : c.json(imageNotFound, 404);
       } catch {
         return c.json(imageNotFound, 404);
       }

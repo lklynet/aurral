@@ -160,12 +160,13 @@ function nzbSource(id: NzbSourceId) {
       : (await prowlarrClient.getEnabledUsenetIndexers().catch(() => [])).filter(
           (indexer) => indexer.musicSearch,
         );
-    const run = (query: string) =>
-      tidarr
-        ? getDownloadClient("tidarr").search(query)
-        : isProwlarrMusicQuery(query)
-          ? prowlarrClient.search(query, { type: "music", indexers })
-          : prowlarrClient.search(query);
+    const run = (query: string) => {
+      if (tidarr) return getDownloadClient("tidarr").search(query);
+      if (isProwlarrMusicQuery(query)) {
+        return prowlarrClient.search(query, { type: "music", indexers });
+      }
+      return prowlarrClient.search(query);
+    };
     const quality = {
       profile: getQualityProfile(),
       currentTier: upgrade?.currentTier ?? null,
@@ -195,25 +196,26 @@ function nzbSource(id: NzbSourceId) {
         return true;
       });
     };
+    const fetchQueryReleases = async (query: string) => {
+      const key = `${id}\0${query}`;
+      const cached = searchResults.get(key);
+      if (cached) return cached;
+      try {
+        const fetched = await run(query);
+        searchResults.set(key, fetched);
+        return fetched;
+      } catch (error) {
+        lastError = failure(error);
+        logger.warn("usenet", `${searchLabel} search failed`, { query, error: lastError });
+        return [];
+      }
+    };
     for (const query of buildUsenetSearchQueries(context, {
       musicSearch: indexers.length > 0,
       albumGrab,
     })) {
       if (ordered().length >= MIN_CANDIDATES) break;
-      const key = `${id}\0${query}`;
-      const releases =
-        searchResults.get(key) ??
-        (await run(query).then(
-          (fetched) => {
-            searchResults.set(key, fetched);
-            return fetched;
-          },
-          (error: unknown) => {
-            lastError = failure(error);
-            logger.warn("usenet", `${searchLabel} search failed`, { query, error: lastError });
-            return [];
-          },
-        ));
+      const releases = await fetchQueryReleases(query);
       mergeSearchResults(found, seen, releases.filter(allowed), releaseKey);
     }
     const candidates = selectRankedUsenetCandidates(ordered(), MAX_CANDIDATES);

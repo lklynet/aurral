@@ -83,7 +83,7 @@ export const listLogProblems = (since: number) =>
 
 function enabledIntegrations() {
   const names = new Set(
-    Object.entries(dbOps.getSettings().integrations ?? {})
+    Object.entries(dbOps.getSettings().integrations)
       .filter(([, service]) => {
         if (!service || typeof service !== "object") return false;
         const enabled: unknown = Reflect.get(service, "enabled");

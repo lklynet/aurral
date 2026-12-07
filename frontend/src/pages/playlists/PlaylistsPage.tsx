@@ -48,10 +48,10 @@ const PlaylistImportModal = lazy(() =>
 );
 
 function SyncedBadge({ importSource }: { importSource: StaticPlaylist["importSource"] }) {
-  const logo =
-    importSource?.syncEnabled === true ? getImportedProviderLogo(importSource.provider) : null;
+  if (importSource?.syncEnabled !== true) return null;
+  const logo = getImportedProviderLogo(importSource.provider);
   if (!logo) return null;
-  const label = `Synced from ${getImportedProviderLabel(importSource!.provider)}`;
+  const label = `Synced from ${getImportedProviderLabel(importSource.provider)}`;
   return (
     <Tooltip content={label}>
       <span className="playlists-page__synced" role="img" aria-label={label} tabIndex={0}>
@@ -114,7 +114,7 @@ export default function PlaylistsPage() {
       showSuccess(`Created ${name}`);
       setCreateOpen(false);
       await fetchStatus();
-      if (response?.playlistId) {
+      if (response.playlistId) {
         navigate(playlistPath(response.playlistId), { state: { created: true } });
       }
     } catch (err) {
@@ -287,7 +287,7 @@ export default function PlaylistsPage() {
         open={createOpen}
         defaultName={reserveUniqueName(
           new Set(
-            staticPlaylists.map((playlist) => normalizeNameKey(playlist?.name)).filter(Boolean),
+            staticPlaylists.map((playlist) => normalizeNameKey(playlist.name)).filter(Boolean),
           ),
           "Playlist",
         )}
@@ -308,7 +308,7 @@ export default function PlaylistsPage() {
             onImported={fetchStatus}
             showError={showError}
             showSuccess={showSuccess}
-            existingPlaylistNames={staticPlaylists.map((playlist) => playlist?.name)}
+            existingPlaylistNames={staticPlaylists.map((playlist) => playlist.name)}
           />
         </Suspense>
       ) : null}

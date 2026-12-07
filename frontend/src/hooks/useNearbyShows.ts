@@ -6,6 +6,22 @@ import { queryKeys } from "../queryClient.ts";
 import { asApiError } from "../utils/api/core.ts";
 import { readStoredNearbyLocation, writeStoredNearbyLocation } from "../utils/discoverUtils";
 
+function resolveNearbyShowsError(
+  active: boolean,
+  resolved: boolean | undefined,
+  queryError: Error | null,
+) {
+  if (!active) return null;
+  if (resolved === false) return "ZIP or postal code not found.";
+  const errorData = asApiError(queryError)?.response?.data;
+  const bodyMessage = typeof errorData === "object" && errorData ? errorData.message : undefined;
+  return bodyMessage || queryError?.message || null;
+}
+
+const formatNearbyLocationLabel = (
+  location: { label?: string | null; postalCode?: string | null } | null | undefined,
+) => location?.label || location?.postalCode || "your area";
+
 export function useNearbyShows({ enabled = true }: { enabled?: boolean } = {}) {
   const [storedLocation, setStoredLocation] = useState(readStoredNearbyLocation);
   const { mode: locationMode, zip: appliedZip, country: appliedCountry } = storedLocation;
@@ -43,24 +59,16 @@ export function useNearbyShows({ enabled = true }: { enabled?: boolean } = {}) {
     staleTime: 5 * 60 * 1000,
   });
   const data = active ? query.data : null;
-  const errorData = asApiError(query.error)?.response?.data;
-  const error = !active
-    ? null
-    : data?.location?.resolved === false
-      ? "ZIP or postal code not found."
-      : (typeof errorData === "object" && errorData ? errorData.message : undefined) ||
-        query.error?.message ||
-        null;
 
   return {
     data,
     loading: active && query.isLoading,
-    error,
+    error: resolveNearbyShowsError(active, data?.location?.resolved, query.error),
     locationMode,
     appliedZip,
     appliedCountry,
     setLocationMode,
     setAppliedZip,
-    locationLabel: data?.location?.label || data?.location?.postalCode || "your area",
+    locationLabel: formatNearbyLocationLabel(data?.location),
   };
 }

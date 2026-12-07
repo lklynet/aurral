@@ -24,6 +24,22 @@ export function useStartRadio() {
   );
 }
 
+function hasPlayableTrack(
+  track: QueueTrackInput | QueueTrackInput[] | null | undefined,
+): track is QueueTrackInput | QueueTrackInput[] {
+  if (!track) return false;
+  return Array.isArray(track) ? track.some((entry) => Boolean(entry.src)) : Boolean(track.src);
+}
+
+function buildRadioContext(track: QueueTrackInput | QueueTrackInput[]) {
+  const list = Array.isArray(track) ? track : [track];
+  const tracks = list.map((entry) => normalizeQueueTrack(entry));
+  const [first] = tracks;
+  const single = !Array.isArray(track) && first && !first.isPreview ? track : null;
+  const label = (Array.isArray(track) ? first?.album || first?.artist : first?.title) || "Track";
+  return { tracks, label, single };
+}
+
 export function useQueueTrackActions() {
   const { queueNext, addToQueue } = useAudioQueueActions();
   const { showSuccess } = useToast();
@@ -32,30 +48,23 @@ export function useQueueTrackActions() {
   return useCallback(
     (
       track: QueueTrackInput | QueueTrackInput[] | null | undefined,
-      {
-        source = null,
-        disabled = false,
-      }: { source?: PlaybackSource | null; disabled?: boolean } = {},
+      options: { source?: PlaybackSource | null; disabled?: boolean } = {},
     ) => {
-      if (Array.isArray(track) ? !track.some((entry) => entry?.src) : !track?.src) return [];
+      if (!hasPlayableTrack(track)) return [];
+      const source = options.source ?? null;
+      const disabled = options.disabled ?? false;
       const run =
         (
           insert: (
-            track: QueueTrackInput | QueueTrackInput[],
-            options: { source: PlaybackSource | null },
+            target: QueueTrackInput | QueueTrackInput[],
+            opts: { source: PlaybackSource | null },
           ) => unknown,
           message: string,
         ) =>
         () => {
-          if (insert(track!, { source }) === "queued") showSuccess(message);
+          if (insert(track, { source }) === "queued") showSuccess(message);
         };
-      const tracks = (Array.isArray(track) ? track : [track!]).map((entry) =>
-        normalizeQueueTrack(entry),
-      );
-      const [first] = tracks;
-      const single = !Array.isArray(track) && first && !first.isPreview ? track! : null;
-      const label =
-        (Array.isArray(track) ? first?.album || first?.artist : first?.title) || "Track";
+      const { tracks, label, single } = buildRadioContext(track);
       const radio = () => startRadio(radioSeedFor(tracks), { label, first: single });
       return [
         {

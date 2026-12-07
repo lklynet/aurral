@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useState, type ReactNode } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { parseResponse, type InferResponseType } from "hono/client";
 import { ConfirmModal } from "../../../components/ConfirmModal";
@@ -135,11 +135,12 @@ function PluginTest({ plugin }: { plugin: Plugin }) {
     mutationFn: () => parseResponse(pluginsClient[":id"].test.$post({ param: { id: plugin.id } })),
     onSettled: refresh,
   });
-  const status = test.isSuccess
-    ? { tone: "success" as const, message: test.data.message }
-    : test.isError
-      ? { tone: "error" as const, message: errorText(test.error, "The test failed") }
-      : null;
+  let status: { tone: "success" | "error"; message: string } | null = null;
+  if (test.isSuccess) {
+    status = { tone: "success", message: test.data.message };
+  } else if (test.isError) {
+    status = { tone: "error", message: errorText(test.error, "The test failed") };
+  }
   return (
     <SettingsActions status={status}>
       <button
@@ -636,6 +637,108 @@ function SafeModeGroup({ list }: { list: PluginList }) {
   );
 }
 
+function toneSuffix(tone: string) {
+  if (tone === "muted") return "--muted";
+  if (tone === "error") return "--error";
+  return "";
+}
+
+function PluginTileFooter({
+  plugin,
+  busy,
+  updatingAny,
+  statusLabel,
+  statusClass,
+  onUpdate,
+}: {
+  plugin: Plugin;
+  busy: boolean;
+  updatingAny: boolean;
+  statusLabel: ReactNode;
+  statusClass: string;
+  onUpdate: () => void;
+}) {
+  return (
+    <div className="plugin-tile__foot">
+      {plugin.update ? (
+        <button
+          type="button"
+          className="btn btn-secondary btn-sm plugins-btn-warn"
+          onClick={onUpdate}
+          disabled={updatingAny}
+        >
+          {busy ? <DotLoader size="xs" label={null} /> : null}
+          Update
+        </button>
+      ) : (
+        <span className={statusClass}>{statusLabel}</span>
+      )}
+      <SettingsLink to={`plugins/${plugin.id}`} className="btn btn-secondary btn-sm">
+        Settings
+      </SettingsLink>
+    </div>
+  );
+}
+
+function pluginTileClasses(tone: string | undefined, hasError: boolean) {
+  const suffix = toneSuffix(tone ?? "on");
+  return {
+    dotClass: suffix ? `plugin-status-dot plugin-status-dot${suffix}` : "plugin-status-dot",
+    statusClass: suffix
+      ? `plugin-tile__status plugin-tile__status${suffix}`
+      : "plugin-tile__status",
+    descClass: hasError ? "plugin-tile__desc plugin-tile__desc--error" : "plugin-tile__desc",
+  };
+}
+
+function InstalledPluginTile({
+  plugin,
+  busy,
+  updatingAny,
+  onUpdate,
+}: {
+  plugin: Plugin;
+  busy: boolean;
+  updatingAny: boolean;
+  onUpdate: () => void;
+}) {
+  const status = pluginStatus(plugin);
+  const { dotClass, statusClass, descClass } = pluginTileClasses(
+    status.tone,
+    Boolean(plugin.error),
+  );
+  const manifest = plugin.manifest;
+  const description = manifest?.description ?? plugin.error ?? "No description.";
+
+  return (
+    <article className="plugin-tile">
+      <div className="plugin-tile__top">
+        <span className="plugin-tile__name">
+          <span className={dotClass} aria-hidden="true" />
+          <span className="plugin-tile__name-text">{manifest?.name ?? plugin.id}</span>
+        </span>
+        {manifest?.version ? (
+          <span className="plugin-tile__version">{manifest.version}</span>
+        ) : null}
+      </div>
+      <p className={descClass}>{description}</p>
+      {plugin.update ? (
+        <p className="plugin-tile__update">
+          <UpdateLine update={plugin.update} />
+        </p>
+      ) : null}
+      <PluginTileFooter
+        plugin={plugin}
+        busy={busy}
+        updatingAny={updatingAny}
+        statusLabel={status.label}
+        statusClass={statusClass}
+        onUpdate={onUpdate}
+      />
+    </article>
+  );
+}
+
 function InstalledGrid({ list }: { list: PluginList }) {
   const refresh = useRefreshPlugins();
   const { showSuccess, showError } = useToast();
@@ -683,71 +786,15 @@ function InstalledGrid({ list }: { list: PluginList }) {
       }
     >
       <div className="plugins-grid plugins-grid--installed">
-        {list.plugins.map((plugin) => {
-          const status = pluginStatus(plugin);
-          const tone = status.tone ?? "on";
-          const busy = updateOne.isPending && updateOne.variables === plugin.id;
-          return (
-            <article key={plugin.id} className="plugin-tile">
-              <div className="plugin-tile__top">
-                <span className="plugin-tile__name">
-                  <span
-                    className={`plugin-status-dot${
-                      tone === "muted"
-                        ? " plugin-status-dot--muted"
-                        : tone === "error"
-                          ? " plugin-status-dot--error"
-                          : ""
-                    }`}
-                    aria-hidden="true"
-                  />
-                  <span className="plugin-tile__name-text">
-                    {plugin.manifest?.name ?? plugin.id}
-                  </span>
-                </span>
-                {plugin.manifest?.version ? (
-                  <span className="plugin-tile__version">{plugin.manifest.version}</span>
-                ) : null}
-              </div>
-              <p className={`plugin-tile__desc${plugin.error ? " plugin-tile__desc--error" : ""}`}>
-                {plugin.manifest?.description ?? plugin.error ?? "No description."}
-              </p>
-              {plugin.update ? (
-                <p className="plugin-tile__update">
-                  <UpdateLine update={plugin.update} />
-                </p>
-              ) : null}
-              <div className="plugin-tile__foot">
-                {plugin.update ? (
-                  <button
-                    type="button"
-                    className="btn btn-secondary btn-sm plugins-btn-warn"
-                    onClick={() => updateOne.mutate(plugin.id)}
-                    disabled={updateOne.isPending || updateAll.isPending}
-                  >
-                    {busy ? <DotLoader size="xs" label={null} /> : null}
-                    Update
-                  </button>
-                ) : (
-                  <span
-                    className={`plugin-tile__status${
-                      tone === "muted"
-                        ? " plugin-tile__status--muted"
-                        : tone === "error"
-                          ? " plugin-tile__status--error"
-                          : ""
-                    }`}
-                  >
-                    {status.label}
-                  </span>
-                )}
-                <SettingsLink to={`plugins/${plugin.id}`} className="btn btn-secondary btn-sm">
-                  Settings
-                </SettingsLink>
-              </div>
-            </article>
-          );
-        })}
+        {list.plugins.map((plugin) => (
+          <InstalledPluginTile
+            key={plugin.id}
+            plugin={plugin}
+            busy={updateOne.isPending && updateOne.variables === plugin.id}
+            updatingAny={updateOne.isPending || updateAll.isPending}
+            onUpdate={() => updateOne.mutate(plugin.id)}
+          />
+        ))}
       </div>
     </SettingsGroup>
   );

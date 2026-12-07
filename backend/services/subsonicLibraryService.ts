@@ -306,12 +306,12 @@ const protocolArtist = (artist: LibraryArtist | null | undefined, fallback = "Un
 });
 
 const albumTracks = (library: IndexedLibrary, album: LibraryAlbum) =>
-  (album?.trackIds || [])
+  album.trackIds
     .map((trackId) => library.tracksById.get(trackId))
     .filter((track): track is NonNullable<typeof track> => Boolean(track));
 
 const artistAlbums = (library: IndexedLibrary, artist: LibraryArtist) => {
-  const owned = (artist?.albumIds || [])
+  const owned = artist.albumIds
     .map((albumId) => library.albumsById.get(albumId))
     .filter((album): album is NonNullable<typeof album> => Boolean(album));
   const { mbid } = artist;
@@ -335,7 +335,7 @@ const customArtworkId = (
   );
 
 const coverArtForAlbum = (library: IndexedLibrary, album: LibraryAlbum) => {
-  const updatedAt = library.customAlbumArtwork?.get(String(album.id));
+  const updatedAt = library.customAlbumArtwork.get(String(album.id));
   return updatedAt
     ? customArtworkId("album", album.id, updatedAt)
     : idFor("album", album.identityKey);
@@ -346,12 +346,9 @@ const coverArtForTrack = (
   track: LibraryTrack,
   album: LibraryAlbum | null | undefined,
 ) => {
-  const updatedAt = library.customTrackArtwork?.get(String(track.id));
-  return updatedAt
-    ? customArtworkId("track", track.id, updatedAt)
-    : album
-      ? coverArtForAlbum(library, album)
-      : undefined;
+  const updatedAt = library.customTrackArtwork.get(String(track.id));
+  if (updatedAt) return customArtworkId("track", track.id, updatedAt);
+  return album ? coverArtForAlbum(library, album) : undefined;
 };
 
 const ratingFields = (library: Viewer, key: string) => {
@@ -400,35 +397,38 @@ const playlistCopyAlbum = (
   );
 };
 
+const resolveCreditedArtistByName = (
+  library: IndexedLibrary,
+  name: string,
+  mbid: string | null,
+): ProtocolArtist | null => {
+  const byName = library.artistByName.get(asciiLower(name));
+  if (!byName?.openable) return null;
+  if (mbid && byName.mbid && byName.mbid !== mbid) return null;
+  return {
+    id: idFor("artist", byName.identityKey),
+    name,
+    musicBrainzId: mbid || byName.mbid || "",
+  };
+};
+
 const resolveCreditedArtist = (
   library: IndexedLibrary,
   name: string,
   mbid: string | null,
   allowNameLookup = true,
 ): ProtocolArtist => {
-  const byMbid = mbid ? library.artistByMbid.get(mbid) : undefined;
-  if (byMbid?.openable) {
-    return {
-      id: idFor("artist", byMbid.identityKey),
-      name,
-      musicBrainzId: mbid || byMbid.mbid || "",
-    };
+  if (mbid) {
+    const byMbid = library.artistByMbid.get(mbid);
+    if (byMbid?.openable) {
+      return { id: idFor("artist", byMbid.identityKey), name, musicBrainzId: mbid };
+    }
+    if (library.creditedAlbumArtistMbids.has(mbid)) {
+      return { id: idFor("artist", `mbid:${mbid}`), name, musicBrainzId: mbid };
+    }
   }
-  if (mbid && library.creditedAlbumArtistMbids.has(mbid)) {
-    return {
-      id: idFor("artist", `mbid:${mbid}`),
-      name,
-      musicBrainzId: mbid,
-    };
-  }
-  const byName = allowNameLookup ? library.artistByName.get(asciiLower(name)) : undefined;
-  if (byName?.openable && (!mbid || !byName.mbid || byName.mbid === mbid)) {
-    return {
-      id: idFor("artist", byName.identityKey),
-      name,
-      musicBrainzId: mbid || byName.mbid || "",
-    };
-  }
+  const byName = allowNameLookup ? resolveCreditedArtistByName(library, name, mbid) : null;
+  if (byName) return byName;
   return {
     id: idFor("artist", mbid ? `mbid:${mbid}` : `name:artist:${name.toLocaleLowerCase()}`),
     name,
@@ -445,6 +445,24 @@ const dedupeProtocolArtists = (entries: ProtocolArtist[]) => {
   });
 };
 
+const findCreditNameIndexForMbid = (
+  creditNames: readonly string[],
+  matchedMbidByIndex: ReadonlyMap<number, string>,
+  mbid: string,
+  knownName: string | undefined,
+  albumMbids: ReadonlyMap<string, string> | null,
+) => {
+  if (knownName) {
+    return creditNames.findIndex(
+      (name, index) => !matchedMbidByIndex.has(index) && asciiLower(name) === asciiLower(knownName),
+    );
+  }
+  if (!albumMbids) return -1;
+  return creditNames.findIndex(
+    (name, index) => !matchedMbidByIndex.has(index) && albumMbids.get(asciiLower(name)) === mbid,
+  );
+};
+
 const matchCreditNamesWithMbids = (
   library: IndexedLibrary,
   creditNames: readonly string[],
@@ -456,17 +474,13 @@ const matchCreditNamesWithMbids = (
   let inOrder = true;
   for (const [mbidIndex, mbid] of mbids.entries()) {
     const known = library.artistByMbid.get(mbid);
-    const matchedIndex = known
-      ? creditNames.findIndex(
-          (name, index) =>
-            !matchedMbidByIndex.has(index) && asciiLower(name) === asciiLower(known.name),
-        )
-      : albumMbids
-        ? creditNames.findIndex(
-            (name, index) =>
-              !matchedMbidByIndex.has(index) && albumMbids.get(asciiLower(name)) === mbid,
-          )
-        : -1;
+    const matchedIndex = findCreditNameIndexForMbid(
+      creditNames,
+      matchedMbidByIndex,
+      mbid,
+      known?.name,
+      albumMbids,
+    );
     if (matchedIndex === -1) continue;
     matchedMbidByIndex.set(matchedIndex, mbid);
     usedMbids.add(mbid);
@@ -481,7 +495,8 @@ const matchCreditNamesWithMbids = (
     (unmatchedIndices.length === 1 || (inOrder && unmatchedIndices.length > 0))
   ) {
     for (const [offset, index] of unmatchedIndices.entries()) {
-      const mbid = remainingMbids[offset]!;
+      const mbid = remainingMbids[offset];
+      if (!mbid) continue;
       matchedMbidByIndex.set(index, mbid);
       usedMbids.add(mbid);
     }
@@ -495,7 +510,8 @@ const albumCreditMbidByName = (library: IndexedLibrary, album: LibraryAlbum | nu
   if (tagCredits.names.length === tagCredits.mbids.length) {
     for (const [index, name] of tagCredits.names.entries()) {
       const key = asciiLower(name);
-      if (!byName.has(key)) byName.set(key, tagCredits.mbids[index]!);
+      const mbid = tagCredits.mbids[index];
+      if (mbid && !byName.has(key)) byName.set(key, mbid);
     }
   }
   for (const mbid of album?.creditedArtistMbids ?? []) {
@@ -508,138 +524,133 @@ const albumCreditMbidByName = (library: IndexedLibrary, album: LibraryAlbum | nu
   return byName;
 };
 
+const resolveMultiTrackArtistsFromNames = (
+  library: IndexedLibrary,
+  creditNames: readonly string[],
+  mbids: readonly string[],
+  album: LibraryAlbum | null,
+): ProtocolArtist[] => {
+  const albumMbids = album ? albumCreditMbidByName(library, album) : null;
+  const { matchedMbidByIndex: matched, usedMbids } = matchCreditNamesWithMbids(
+    library,
+    creditNames,
+    mbids,
+    albumMbids,
+  );
+  if (matched.size < creditNames.length && albumMbids && usedMbids.size === mbids.length) {
+    for (const [index, name] of creditNames.entries()) {
+      if (matched.has(index)) continue;
+      const fromAlbum = albumMbids.get(asciiLower(name));
+      if (fromAlbum) matched.set(index, fromAlbum);
+    }
+  }
+  const allTrackMbidsAccountedFor = usedMbids.size === mbids.length;
+  return dedupeProtocolArtists(
+    creditNames.map((name, index) =>
+      resolveCreditedArtist(library, name, matched.get(index) ?? null, allTrackMbidsAccountedFor),
+    ),
+  );
+};
+
+const resolveMultiTrackArtistsFromMbids = (
+  library: IndexedLibrary,
+  track: LibraryTrack,
+  mbids: readonly string[],
+  album: LibraryAlbum | null,
+): ProtocolArtist[] => {
+  const resolvedByMbid = mbids.map((mbid) => library.artistByMbid.get(mbid));
+  if (resolvedByMbid.every((entry): entry is NonNullable<typeof entry> => Boolean(entry))) {
+    return dedupeProtocolArtists(
+      resolvedByMbid.map((entry, index) =>
+        resolveCreditedArtist(library, entry.name, mbids[index] ?? entry.mbid ?? null),
+      ),
+    );
+  }
+  const knownNames = resolvedByMbid
+    .map((entry) => entry?.name)
+    .filter((name): name is string => Boolean(name));
+  const splitNames = splitCreditNameForMbidCount(track.artistName, mbids.length, knownNames);
+  if (splitNames.length !== mbids.length) return [];
+  const albumMbids = album ? albumCreditMbidByName(library, album) : null;
+  const { matchedMbidByIndex: matched } = matchCreditNamesWithMbids(
+    library,
+    splitNames,
+    mbids,
+    albumMbids,
+  );
+  return dedupeProtocolArtists(
+    splitNames.map((name, index) =>
+      resolveCreditedArtist(library, name, matched.get(index) ?? null),
+    ),
+  );
+};
+
+const resolveTrackArtistMbids = (track: LibraryTrack): readonly string[] => {
+  if (track.artistMbids?.length) return track.artistMbids;
+  return track.artistMbid ? [track.artistMbid] : [];
+};
+
 const resolveMultiTrackArtists = (
   library: IndexedLibrary,
   track: LibraryTrack,
   album: LibraryAlbum | null = null,
 ): ProtocolArtist[] => {
-  const mbids = track.artistMbids?.length
-    ? track.artistMbids
-    : track.artistMbid
-      ? [track.artistMbid]
-      : [];
+  const mbids = resolveTrackArtistMbids(track);
   const creditNames = trackCreditedArtistNames(track);
   if (creditNames.length > 1) {
-    const albumMbids = album ? albumCreditMbidByName(library, album) : null;
-    const { matchedMbidByIndex: matched, usedMbids } = matchCreditNamesWithMbids(
-      library,
-      creditNames,
-      mbids,
-      albumMbids,
-    );
-    if (matched.size < creditNames.length && albumMbids && usedMbids.size === mbids.length) {
-      for (const [index, name] of creditNames.entries()) {
-        if (matched.has(index)) continue;
-        const fromAlbum = albumMbids.get(asciiLower(name));
-        if (fromAlbum) matched.set(index, fromAlbum);
-      }
-    }
-    const allTrackMbidsAccountedFor = usedMbids.size === mbids.length;
-    return dedupeProtocolArtists(
-      creditNames.map((name, index) =>
-        resolveCreditedArtist(library, name, matched.get(index) ?? null, allTrackMbidsAccountedFor),
-      ),
-    );
+    return resolveMultiTrackArtistsFromNames(library, creditNames, mbids, album);
   }
-  if (mbids.length > 1) {
-    const resolvedByMbid = mbids.map((mbid) => library.artistByMbid.get(mbid));
-    if (resolvedByMbid.every((entry): entry is NonNullable<typeof entry> => Boolean(entry))) {
-      return dedupeProtocolArtists(
-        resolvedByMbid.map((entry, index) =>
-          resolveCreditedArtist(library, entry.name, mbids[index] ?? entry.mbid ?? null),
-        ),
-      );
-    }
-    const knownNames = resolvedByMbid
-      .map((entry) => entry?.name)
-      .filter((name): name is string => Boolean(name));
-    const splitNames = splitCreditNameForMbidCount(track.artistName, mbids.length, knownNames);
-    if (splitNames.length === mbids.length) {
-      const albumMbids = album ? albumCreditMbidByName(library, album) : null;
-      const { matchedMbidByIndex: matched } = matchCreditNamesWithMbids(
-        library,
-        splitNames,
-        mbids,
-        albumMbids,
-      );
-      return dedupeProtocolArtists(
-        splitNames.map((name, index) =>
-          resolveCreditedArtist(library, name, matched.get(index) ?? null),
-        ),
-      );
-    }
-  }
+  if (mbids.length > 1) return resolveMultiTrackArtistsFromMbids(library, track, mbids, album);
   return [];
 };
 
-const toSong = (
+const resolvePerformerIdentityKey = (
   library: IndexedLibrary,
   track: LibraryTrack,
-  album: LibraryAlbum | null = findCopyAlbum(library, track),
-): LibrarySong => {
-  const id =
-    album && album.id !== findCopyAlbum(library, track)?.id
-      ? idFor("album-song", `${album.id}:${track.identityKey}`)
-      : idFor("song", track.identityKey);
-  const artist = findArtistForAlbum(library, album);
-  const file = firstFile(track, album?.id, album?.managed);
-  const genres = [
-    ...new Set([...entityGenres(artist), ...entityGenres(album), ...entityGenres(track)]),
-  ];
-  const relation = track.albums?.find((entry) => entry.albumId === album?.id);
-  const artistValue = protocolArtist(artist, track.artistName || "Unknown Artist");
-  const trackArtistName = track.artistName?.trim();
+  artist: LibraryArtist | null | undefined,
+  trackArtistName: string,
+) => {
   const performerIdentity =
     track.libraryArtistId != null ? library.artistIdentityById.get(track.libraryArtistId) : null;
-  const trackArtistValue =
-    trackArtistName && trackArtistName !== artistValue.name
-      ? track.artistMbid || performerIdentity
-        ? {
-            id: idFor(
-              "artist",
-              performerIdentity ||
-                (track.artistMbid && track.artistMbid === artist?.mbid
-                  ? artist.identityKey
-                  : `name:artist:${trackArtistName.toLocaleLowerCase()}`),
-            ),
-            name: trackArtistName,
-            musicBrainzId: track.artistMbid || "",
-          }
-        : protocolArtist(null, trackArtistName)
-      : track.artistMbid && !artistValue.musicBrainzId
-        ? { ...artistValue, musicBrainzId: track.artistMbid }
-        : artistValue;
-  const multiArtists = resolveMultiTrackArtists(library, track, album);
-  const trackArtists = multiArtists.length > 0 ? multiArtists : [trackArtistValue];
-  const format = String(file?.format || "mp3").toLowerCase();
-  const albumId = album ? idFor("album", album.identityKey) : undefined;
-  const song: LibrarySong = {
-    id,
-    parent: albumId,
-    isDir: false,
-    isVideo: false,
-    title: track.title,
-    album: album?.title || "Unknown Album",
-    artist: trackArtistValue.name,
-    albumId,
-    artistId: artistValue.id,
-    albumArtists: [artistValue],
-    artists: trackArtists,
-    contentType: audioContentType(format),
-    created: isoDate(track.createdAt ?? file?.createdAt ?? file?.mtimeMs),
-    track: Number(relation?.trackNumber) || 0,
-    discNumber: Number(relation?.discNumber) || 1,
-    coverArt: coverArtForTrack(library, track, album),
-    duration: seconds(file?.durationMs),
-    size: Number(file?.size || 0),
-    suffix: format,
-    path: id,
-    type: "music",
-    starred: library.starredAt?.get(`song:${track.identityKey}`),
-    ...ratingFields(library, `song:${track.identityKey}`),
-    musicBrainzId: track.mbid || "",
-    mediaType: "song",
+  if (performerIdentity) return performerIdentity;
+  if (!track.artistMbid) return null;
+  return track.artistMbid === artist?.mbid
+    ? artist.identityKey
+    : `name:artist:${trackArtistName.toLocaleLowerCase()}`;
+};
+
+const resolvePrimaryTrackArtist = (
+  library: IndexedLibrary,
+  track: LibraryTrack,
+  artist: LibraryArtist | null | undefined,
+  artistValue: ProtocolArtist,
+): ProtocolArtist => {
+  const trackArtistName = track.artistName?.trim();
+  if (!trackArtistName || trackArtistName === artistValue.name) {
+    return track.artistMbid && !artistValue.musicBrainzId
+      ? { ...artistValue, musicBrainzId: track.artistMbid }
+      : artistValue;
+  }
+  const identityKey = resolvePerformerIdentityKey(library, track, artist, trackArtistName);
+  if (!identityKey) return protocolArtist(null, trackArtistName);
+  return {
+    id: idFor("artist", identityKey),
+    name: trackArtistName,
+    musicBrainzId: track.artistMbid || "",
   };
+};
+
+const songProtocolId = (library: IndexedLibrary, track: LibraryTrack, album: LibraryAlbum | null) =>
+  album && album.id !== findCopyAlbum(library, track)?.id
+    ? idFor("album-song", `${album.id}:${track.identityKey}`)
+    : idFor("song", track.identityKey);
+
+const songOptionalMetadata = (
+  song: LibrarySong,
+  file: ReturnType<typeof firstFile>,
+  album: LibraryAlbum | null,
+  genres: string[],
+) => {
   const bitRate = bitRateKbps(file?.quality);
   if (bitRate) song.bitRate = bitRate;
   const releaseYear = year(album?.releaseDate);
@@ -649,6 +660,70 @@ const toSong = (
     song.genres = genres.map((name) => ({ name }));
   }
   return song;
+};
+
+const songFileMetrics = (file: ReturnType<typeof firstFile>) => {
+  const format = String(file?.format || "mp3").toLowerCase();
+  return {
+    format,
+    contentType: audioContentType(format),
+    duration: seconds(file?.durationMs),
+    size: Number(file?.size || 0),
+  };
+};
+
+const songPosition = (track: LibraryTrack, album: LibraryAlbum | null) => {
+  const relation = album ? track.albums.find((entry) => entry.albumId === album.id) : undefined;
+  return {
+    track: Number(relation?.trackNumber) || 0,
+    discNumber: Number(relation?.discNumber) || 1,
+  };
+};
+
+const toSong = (
+  library: IndexedLibrary,
+  track: LibraryTrack,
+  album: LibraryAlbum | null = findCopyAlbum(library, track),
+): LibrarySong => {
+  const id = songProtocolId(library, track, album);
+  const artist = findArtistForAlbum(library, album);
+  const file = firstFile(track, album?.id, album?.managed);
+  const genres = [
+    ...new Set([...entityGenres(artist), ...entityGenres(album), ...entityGenres(track)]),
+  ];
+  const artistValue = protocolArtist(artist, track.artistName || "Unknown Artist");
+  const trackArtistValue = resolvePrimaryTrackArtist(library, track, artist, artistValue);
+  const multiArtists = resolveMultiTrackArtists(library, track, album);
+  const { format, contentType, duration, size } = songFileMetrics(file);
+  const albumId = album ? idFor("album", album.identityKey) : undefined;
+  const starKey = `song:${track.identityKey}`;
+  const song: LibrarySong = {
+    id,
+    parent: albumId,
+    isDir: false,
+    isVideo: false,
+    title: track.title,
+    album: album ? album.title : "Unknown Album",
+    artist: trackArtistValue.name,
+    albumId,
+    artistId: artistValue.id,
+    albumArtists: [artistValue],
+    artists: multiArtists.length > 0 ? multiArtists : [trackArtistValue],
+    contentType,
+    created: isoDate(track.createdAt),
+    ...songPosition(track, album),
+    coverArt: coverArtForTrack(library, track, album),
+    duration,
+    size,
+    suffix: format,
+    path: id,
+    type: "music",
+    starred: library.starredAt?.get(starKey),
+    ...ratingFields(library, starKey),
+    musicBrainzId: track.mbid || "",
+    mediaType: "song",
+  };
+  return songOptionalMetadata(song, file, album, genres);
 };
 
 const albumData = (library: IndexedLibrary, album: LibraryAlbum) => {
@@ -836,6 +911,61 @@ function playlistFromId(user: SubsonicUser, value: unknown) {
   return flowPlaylistConfig.getStaticPlaylistForUser(user, parsed.key);
 }
 
+const jobAudioFormat = (finalPath: string | null | undefined) =>
+  String(finalPath || "")
+    .split(".")
+    .pop()
+    ?.toLowerCase() || "mp3";
+
+const playlistSongCoverArt = (
+  customCoverArt: string | null,
+  albumMbid: string | null | undefined,
+) => {
+  if (customCoverArt) return customCoverArt;
+  const trimmed = String(albumMbid || "").trim();
+  return trimmed ? idFor("album", `release-group:${trimmed}`) : undefined;
+};
+
+function buildUnmatchedPlaylistSong(
+  playlist: PlaylistOwner,
+  kind: string,
+  job: DownloadJob,
+  viewer: Viewer,
+  customCoverArt: string | null,
+): SubsonicSong {
+  const artist = protocolArtist(null, job.artistName || "Unknown Artist");
+  const format = jobAudioFormat(job.finalPath);
+  const songKind = kind === "flow" ? "flow-song" : "shared-song";
+  const id = idFor(songKind, `${playlist.id}:${job.id}`);
+  const song: SubsonicSong = {
+    id,
+    isDir: false,
+    isVideo: false,
+    title: job.trackName,
+    album: job.albumName || "Unknown Album",
+    artist: artist.name,
+    artistId: artist.id,
+    albumArtists: [artist],
+    artists: [artist],
+    coverArt: playlistSongCoverArt(customCoverArt, job.albumMbid),
+    contentType: audioContentType(format),
+    created: isoDate(job.createdAt),
+    // Stars on unmatched playlist songs stay keyed by the playlist song, not a library track.
+    starred: viewer.starredAt?.get(`${songKind}:${playlist.id}:${job.id}`),
+    track: job.trackNumber || 0,
+    discNumber: job.discNumber || 1,
+    duration: seconds(job.durationMs),
+    size: 0,
+    suffix: format,
+    path: id,
+    type: "music",
+    musicBrainzId: job.trackMbid || "",
+    mediaType: "song",
+  };
+  if (job.qualityBitrateKbps && job.qualityBitrateKbps > 0) song.bitRate = job.qualityBitrateKbps;
+  return song;
+}
+
 function toPlaylistSong(
   playlist: PlaylistOwner,
   kind: string,
@@ -861,43 +991,7 @@ function toPlaylistSong(
       ...(customCoverArt && { coverArt: customCoverArt }),
     };
   }
-  const artist = protocolArtist(null, job.artistName || "Unknown Artist");
-  const format =
-    String(job.finalPath || "")
-      .split(".")
-      .pop()
-      ?.toLowerCase() || "mp3";
-  const songKind = kind === "flow" ? "flow-song" : "shared-song";
-  const id = idFor(songKind, `${playlist.id}:${job.id}`);
-  const albumMbid = String(job.albumMbid || "").trim();
-  const song: SubsonicSong = {
-    id,
-    isDir: false,
-    isVideo: false,
-    title: job.trackName,
-    album: job.albumName || "Unknown Album",
-    artist: artist.name,
-    artistId: artist.id,
-    albumArtists: [artist],
-    artists: [artist],
-    coverArt:
-      customCoverArt || (albumMbid ? idFor("album", `release-group:${albumMbid}`) : undefined),
-    contentType: audioContentType(format),
-    created: isoDate(job.createdAt),
-    // Stars on unmatched playlist songs stay keyed by the playlist song, not a library track.
-    starred: viewer.starredAt?.get(`${songKind}:${playlist.id}:${job.id}`),
-    track: job.trackNumber || 0,
-    discNumber: job.discNumber || 1,
-    duration: seconds(job.durationMs),
-    size: 0,
-    suffix: format,
-    path: id,
-    type: "music",
-    musicBrainzId: job.trackMbid || "",
-    mediaType: "song",
-  };
-  if (job.qualityBitrateKbps && job.qualityBitrateKbps > 0) song.bitRate = job.qualityBitrateKbps;
-  return song;
+  return buildUnmatchedPlaylistSong(playlist, kind, job, viewer, customCoverArt);
 }
 
 const playlistJobs = (playlist: PlaylistOwner | null | undefined) =>
@@ -910,7 +1004,7 @@ function playlistOwnsJob(
   if (!playlist || !job) return false;
   if (String(job.playlistType || "") === String(playlist.id || "")) return true;
   return (playlist.tracks || []).some(
-    (track) => String(track?.canonicalJobId || "") === String(job.id || ""),
+    (track) => String(track.canonicalJobId || "") === String(job.id || ""),
   );
 }
 
@@ -1010,15 +1104,7 @@ const sharedOnlyArtist = (
   return artistAlbums(library, artist).length > 0 ? artist : undefined;
 };
 
-const creditedOnlyArtist = (mbid: string, viewer: Viewer) => {
-  const albumIds = albumIdsByCreditedArtistMbidStmt.all(mbid).map((row) => row.album_id);
-  if (!albumIds.length) return null;
-  const library = indexFocusedLibrary(
-    getLibraryForAlbumIds({ source: "all", availableOnly: true, ids: albumIds }),
-    viewer,
-  );
-  if (!library.albums.length) return null;
-  let name: string | undefined;
+const findCreditedArtistName = (library: IndexedLibrary, mbid: string): string | undefined => {
   for (const track of library.tracks) {
     const trackAlbum =
       track.albums
@@ -1027,21 +1113,25 @@ const creditedOnlyArtist = (mbid: string, viewer: Viewer) => {
     const matched = resolveMultiTrackArtists(library, track, trackAlbum).find(
       (entry) => entry.musicBrainzId === mbid,
     );
-    if (matched?.name) {
-      name = matched.name;
-      break;
-    }
+    if (matched?.name) return matched.name;
   }
-  if (!name) {
-    for (const album of library.albums) {
-      const tagCredits = albumTagCredits(album);
-      const index = tagCredits.mbids.indexOf(mbid);
-      if (index !== -1 && tagCredits.names[index]) {
-        name = tagCredits.names[index];
-        break;
-      }
-    }
+  for (const album of library.albums) {
+    const tagCredits = albumTagCredits(album);
+    const index = tagCredits.mbids.indexOf(mbid);
+    if (index !== -1 && tagCredits.names[index]) return tagCredits.names[index];
   }
+  return undefined;
+};
+
+const creditedOnlyArtist = (mbid: string, viewer: Viewer) => {
+  const albumIds = albumIdsByCreditedArtistMbidStmt.all(mbid).map((row) => row.album_id);
+  if (!albumIds.length) return null;
+  const library = indexFocusedLibrary(
+    getLibraryForAlbumIds({ source: "all", availableOnly: true, ids: albumIds }),
+    viewer,
+  );
+  if (!library.albums.length) return null;
+  const name = findCreditedArtistName(library, mbid);
   const artist: LibraryArtist = {
     id: -1,
     identityKey: `mbid:${mbid}`,
@@ -1057,15 +1147,27 @@ const creditedOnlyArtist = (mbid: string, viewer: Viewer) => {
   return artistAlbums(library, artist).length > 0 ? toArtist(library, artist) : null;
 };
 
+const artistByNameStmt = db.prepare<[string], Pick<LibraryArtistsRow, "id">>(
+  "SELECT id FROM library_artists WHERE name = ? COLLATE NOCASE ORDER BY id LIMIT 1",
+);
+
+function resolveArtistInFocusedLibrary(
+  library: IndexedLibrary,
+  parsed: { kind: "artist"; key: string },
+  namedId: number | undefined,
+) {
+  return (
+    findLibraryEntry(library, parsed) ||
+    (namedId !== undefined ? library.artistsById.get(namedId) : undefined) ||
+    (library.albums.length > 0 ? sharedOnlyArtist(library, parsed, namedId) : undefined)
+  );
+}
+
 export function getArtist(value: string, user?: SubsonicUser) {
   const parsed = parseId(value);
   if (parsed?.kind !== "artist") return null;
   const named = parsed.key.startsWith("name:artist:")
-    ? db
-        .prepare<[string], Pick<LibraryArtistsRow, "id">>(
-          "SELECT id FROM library_artists WHERE name = ? COLLATE NOCASE ORDER BY id LIMIT 1",
-        )
-        .get(parsed.key.slice("name:artist:".length))
+    ? artistByNameStmt.get(parsed.key.slice("name:artist:".length))
     : undefined;
   const viewer = viewerFor(user);
   const library = indexFocusedLibrary(
@@ -1077,10 +1179,7 @@ export function getArtist(value: string, user?: SubsonicUser) {
     }),
     viewer,
   );
-  const artist =
-    findLibraryEntry(library, parsed) ||
-    (named ? library.artistsById.get(named.id) : undefined) ||
-    (library.albums.length > 0 ? sharedOnlyArtist(library, parsed, named?.id) : undefined);
+  const artist = resolveArtistInFocusedLibrary(library, parsed, named?.id);
   if (artist?.identityKey) return toArtist(library, artist);
   if (library.albums.length === 0 && parsed.key.startsWith("mbid:")) {
     return creditedOnlyArtist(parsed.key.slice("mbid:".length), viewer);
@@ -1104,28 +1203,33 @@ export function getAlbum(value: string, user?: SubsonicUser) {
   return album?.identityKey ? toAlbum(library, album) : null;
 }
 
+function resolvePlaylistSongEntry(
+  playlistEntry: NonNullable<ReturnType<typeof playlistJobFromId>>,
+  user: SubsonicUser | undefined,
+) {
+  const { playlist, kind, job } = playlistEntry;
+  const owned = findAvailableLibraryTrack(trackFromJob(job));
+  const customArtwork = getCustomArtworkMap("playlist-track", [job.id]);
+  const song = toPlaylistSong(
+    playlist,
+    kind,
+    job,
+    viewerFor(user),
+    owned,
+    customArtwork.get(String(job.id)) || null,
+  );
+  return {
+    song,
+    trackId: owned ? idFor("song", owned.track.identityKey) : song.id,
+    entry: owned ? { trackId: owned.track.id } : { jobId: job.id },
+    albumMbid: owned ? playlistCopyAlbum(owned, job)?.releaseGroupMbid : job.albumMbid,
+    artistMbid: owned ? song.artists[0]?.musicBrainzId : job.artistMbid,
+  };
+}
+
 export function resolveSong(value: string, user?: SubsonicUser) {
   const playlistEntry = playlistJobFromId(user, value);
-  if (playlistEntry) {
-    const { playlist, kind, job } = playlistEntry;
-    const owned = findAvailableLibraryTrack(trackFromJob(job));
-    const customArtwork = getCustomArtworkMap("playlist-track", [job.id]);
-    const song = toPlaylistSong(
-      playlist,
-      kind,
-      job,
-      viewerFor(user),
-      owned,
-      customArtwork.get(String(job.id)) || null,
-    );
-    return {
-      song,
-      trackId: owned ? idFor("song", owned.track.identityKey) : song.id,
-      entry: owned ? { trackId: owned.track.id } : { jobId: job.id },
-      albumMbid: owned ? playlistCopyAlbum(owned, job)?.releaseGroupMbid : job.albumMbid,
-      artistMbid: owned ? song.artists[0]?.musicBrainzId : job.artistMbid,
-    };
-  }
+  if (playlistEntry) return resolvePlaylistSongEntry(playlistEntry, user);
 
   const parsed = parseId(value);
   if (parsed?.kind !== "song") return null;
@@ -1234,7 +1338,7 @@ export function getMusicDirectory(value: string, user?: SubsonicUser) {
   }
   if (parsed?.kind === "album") {
     const album = getAlbum(value, user);
-    return album ? { id: album.id, name: album.name, child: album.song || [] } : null;
+    return album ? { id: album.id, name: album.name, child: album.song } : null;
   }
   return null;
 }
@@ -1418,26 +1522,27 @@ const touchStars = (userId: number) => {
 };
 
 const trackFromJob = (job: DownloadJob | null | undefined) => {
+  if (!job) return null;
   const track = normalizePlaylistTrack({
-    artistName: job?.artistName,
-    trackName: job?.trackName,
-    albumName: job?.albumName,
-    artistMbid: job?.artistMbid,
-    albumMbid: job?.albumMbid,
-    releaseMbid: job?.releaseMbid,
-    trackMbid: job?.trackMbid,
-    releaseYear: job?.releaseYear,
-    durationMs: job?.durationMs,
-    trackNumber: job?.trackNumber,
-    discNumber: job?.discNumber,
-    artistAliases: job?.artistAliases,
+    artistName: job.artistName,
+    trackName: job.trackName,
+    albumName: job.albumName,
+    artistMbid: job.artistMbid,
+    albumMbid: job.albumMbid,
+    releaseMbid: job.releaseMbid,
+    trackMbid: job.trackMbid,
+    releaseYear: job.releaseYear,
+    durationMs: job.durationMs,
+    trackNumber: job.trackNumber,
+    discNumber: job.discNumber,
+    artistAliases: job.artistAliases,
   });
   return (
     track && {
       ...track,
-      filePath: job?.finalPath,
-      albumTrackCount: job?.albumTrackCount,
-      albumTrackTitles: job?.albumTrackTitles,
+      filePath: job.finalPath,
+      albumTrackCount: job.albumTrackCount,
+      albumTrackTitles: job.albumTrackTitles,
     }
   );
 };
@@ -1469,8 +1574,7 @@ const resolveSubsonicTracks = (user: SubsonicUser, values: readonly string[]) =>
   );
   const songRequests: { index: number; parsed: { kind: "song"; key: string; albumId?: number } }[] =
     [];
-  for (let index = 0; index < values.length; index += 1) {
-    const value = values[index]!;
+  for (const [index, value] of values.entries()) {
     const playlistSong = resolvePlaylistSong(user, value);
     if (playlistSong) {
       results[index] = playlistSong;
@@ -1552,7 +1656,7 @@ export function keepPlaylistStarsInLibrary(playlistId: string) {
   const owned = resolveLibraryTracks(jobs.map(trackFromJob));
   db.transaction(() => {
     jobs.forEach((job, index) => {
-      const identityKey = owned[index]?.track?.identityKey;
+      const identityKey = owned[index]?.track.identityKey;
       if (!identityKey) return;
       const key = `${playlistId}:${job.id}`;
       copyPlaylistSongStarsStmt.run(identityKey, kind, key);
@@ -1567,7 +1671,7 @@ const findAvailableLibraryTrack = (track: ReturnType<typeof trackFromJob>) =>
 // Map playlist-song star rows to their library song row when the entry is a library track.
 const libraryStarRows = <T extends StarKey>(user: SubsonicUser, rows: T[]) => {
   const playlistSongs = rows.map((row) =>
-    ["flow-song", "shared-song"].includes(row?.entity_kind)
+    ["flow-song", "shared-song"].includes(row.entity_kind)
       ? resolvePlaylistSong(user, idFor(row.entity_kind, row.entity_key))
       : null,
   );
@@ -1596,7 +1700,7 @@ const replaceSubsonicPlaylistTracks = async (
   tracks: PlaylistTrackInput[],
   updates: StaticPlaylistUpdates = {},
 ) => {
-  if (!playlist || !flowPlaylistConfig.canUserAccessStaticPlaylist(user, playlist)) return null;
+  if (!flowPlaylistConfig.canUserAccessStaticPlaylist(user, playlist)) return null;
   const linked = await linkTracksToLibrary(
     tracks.map(normalizePlaylistTrack).filter((track) => track !== null),
     { startedByPlaylist: playlist.id },
@@ -1633,23 +1737,20 @@ export async function createSubsonicPlaylist(
   user: SubsonicUser,
   { name, songIds = [] }: { name?: string; songIds?: string[] } = {},
 ) {
-  if (!hasPermission(user, "accessPlaylists")) return null;
+  if (!user || !hasPermission(user, "accessPlaylists")) return null;
   const safeName = String(name || "").trim();
   if (!safeName) return null;
   const resolved = resolveSubsonicTracks(user, songIds);
-  if (resolved.some((entry) => !entry)) return null;
+  const tracks = resolved.flatMap((entry) => (entry ? [entry.track] : []));
+  if (tracks.length !== resolved.length) return null;
   const playlist = flowPlaylistConfig.createStaticPlaylist({
     id: randomUUID(),
     name: safeName,
-    ownerUserId: user!.id,
+    ownerUserId: user.id,
     tracks: [],
   });
   try {
-    const updated = await replaceSubsonicPlaylistTracks(
-      user,
-      playlist,
-      resolved.map((entry) => entry!.track),
-    );
+    const updated = await replaceSubsonicPlaylistTracks(user, playlist, tracks);
     if (!updated) flowPlaylistConfig.deleteStaticPlaylist(playlist.id);
     return updated;
   } catch (error) {
@@ -1666,6 +1767,55 @@ const allowedUsers = (playlist: Pick<StaticPlaylist, "memberUserIds">) =>
 
 const ownerOnlyEdit = () =>
   playlistEditError("SUBSONIC_PLAYLIST_READ_ONLY", "Only the playlist owner can change this");
+
+function validateSubsonicPlaylistEdit(
+  user: SubsonicUser,
+  playlist: StaticPlaylist,
+  options: { name?: string; comment?: string; songIds?: string[] },
+) {
+  const renamed = options.name !== undefined && String(options.name || "").trim() !== playlist.name;
+  const described =
+    options.comment !== undefined &&
+    (String(options.comment || "").trim() || null) !== playlist.description;
+  if ((renamed || described) && !flowPlaylistConfig.canUserManageStaticPlaylist(user, playlist)) {
+    throw ownerOnlyEdit();
+  }
+  if (options.songIds !== undefined && playlist.memberUserIds) {
+    throw playlistEditError(
+      "SUBSONIC_PLAYLIST_READ_ONLY",
+      "Add or remove songs on a playlist with collaborators",
+    );
+  }
+}
+
+function selectRemovedPlaylistEntries(
+  visibleEntries: ReturnType<typeof playlistJobEntries>,
+  songIds: string[] | undefined,
+  songIndexesToRemove: (string | number)[],
+) {
+  if (songIds !== undefined) return visibleEntries;
+  return [...new Set(songIndexesToRemove)].map((index) => {
+    const entry =
+      typeof index === "number" && Number.isInteger(index) ? visibleEntries[index] : null;
+    if (!entry) {
+      throw playlistEditError(
+        "SUBSONIC_PLAYLIST_ENTRY_NOT_FOUND",
+        `Playlist has no song at index ${index}`,
+      );
+    }
+    return entry;
+  });
+}
+
+function buildStaticPlaylistMetadataUpdates(
+  name: string | undefined,
+  comment: string | undefined,
+): StaticPlaylistUpdates {
+  const updates: StaticPlaylistUpdates = {};
+  if (name !== undefined) updates.name = String(name || "").trim();
+  if (comment !== undefined) updates.description = String(comment || "").trim() || null;
+  return updates;
+}
 
 export async function updateSubsonicPlaylist(
   user: SubsonicUser,
@@ -1694,44 +1844,25 @@ export async function updateSubsonicPlaylist(
       normalizeStaticPlaylistId(playlistId),
     );
     if (!playlist || !hasPermission(user, "accessPlaylists")) return null;
-    const renamed = name !== undefined && String(name || "").trim() !== playlist.name;
-    const described =
-      comment !== undefined && (String(comment || "").trim() || null) !== playlist.description;
-    if ((renamed || described) && !flowPlaylistConfig.canUserManageStaticPlaylist(user, playlist)) {
-      throw ownerOnlyEdit();
-    }
-    if (songIds !== undefined && playlist.memberUserIds) {
-      throw playlistEditError(
-        "SUBSONIC_PLAYLIST_READ_ONLY",
-        "Add or remove songs on a playlist with collaborators",
-      );
-    }
-    const entries = playlistJobEntries(playlist);
-    const visibleEntries = entries.filter(({ job }) => isPlayableJob(job));
-    const removedEntries =
-      songIds !== undefined
-        ? visibleEntries
-        : [...new Set(songIndexesToRemove)].map((index) => {
-            const entry =
-              typeof index === "number" && Number.isInteger(index) ? visibleEntries[index] : null;
-            if (!entry) {
-              throw playlistEditError(
-                "SUBSONIC_PLAYLIST_ENTRY_NOT_FOUND",
-                `Playlist has no song at index ${index}`,
-              );
-            }
-            return entry;
-          });
+    validateSubsonicPlaylistEdit(user, playlist, { name, comment, songIds });
+    const visibleEntries = playlistJobEntries(playlist).filter(({ job }) => isPlayableJob(job));
+    const removedEntries = selectRemovedPlaylistEntries(
+      visibleEntries,
+      songIds,
+      songIndexesToRemove,
+    );
     const resolvedAdds = resolveSubsonicTracks(user, songIds ?? songIdsToAdd);
     if (!resolvedAdds.every((entry) => entry !== null)) return null;
     const removedIndexes = new Set(removedEntries.map(({ trackIndex }) => trackIndex));
     const keptTracks =
       songIds !== undefined ? [] : playlist.tracks.filter((_, index) => !removedIndexes.has(index));
     const nextTracks = [...keptTracks, ...resolvedAdds.map((entry) => entry.track)];
-    const updates: StaticPlaylistUpdates = {};
-    if (name !== undefined) updates.name = String(name || "").trim();
-    if (comment !== undefined) updates.description = String(comment || "").trim() || null;
-    return replaceSubsonicPlaylistTracks(user, playlist, nextTracks, updates);
+    return replaceSubsonicPlaylistTracks(
+      user,
+      playlist,
+      nextTracks,
+      buildStaticPlaylistMetadataUpdates(name, comment),
+    );
   });
 }
 
@@ -1759,14 +1890,10 @@ export function star(user: SubsonicUser, value: string) {
   return starMany(user, [value]);
 }
 
-export async function starMany(
-  user: SubsonicUser,
-  values: string[],
-  { skipLibraryValidation = false }: { skipLibraryValidation?: boolean } = {},
-) {
+function resolveStarTargets(user: SubsonicUser, values: string[], skipLibraryValidation: boolean) {
   const starTargets = values.map(starTarget);
   const parsed = starTargets.flatMap((target) => (target ? [target] : []));
-  if (!starTargets.length || parsed.length !== starTargets.length || !user?.id) return false;
+  if (!starTargets.length || parsed.length !== starTargets.length || !user?.id) return null;
   const libraryTargets = parsed
     .filter((target) => ["artist", "album", "song"].includes(target.kind))
     .map((target) => idFor(target.kind, target.key));
@@ -1779,14 +1906,23 @@ export async function starMany(
     ? null
     : getLibraryFavoriteTargetKeys(libraryTargets);
   if (libraryTargetKeys && libraryTargets.some((target) => !libraryTargetKeys.has(target))) {
-    return false;
+    return null;
   }
-  if (
-    parsed.some((target, index) =>
-      ["flow-song", "shared-song"].includes(target.kind) ? !playlistSongs[index] : false,
-    )
-  )
-    return false;
+  const missingPlaylistSong = parsed.some(
+    (target, index) => ["flow-song", "shared-song"].includes(target.kind) && !playlistSongs[index],
+  );
+  if (missingPlaylistSong) return null;
+  return { parsed, playlistSongs, userId: user.id };
+}
+
+export async function starMany(
+  user: SubsonicUser,
+  values: string[],
+  { skipLibraryValidation = false }: { skipLibraryValidation?: boolean } = {},
+) {
+  const resolved = resolveStarTargets(user, values, skipLibraryValidation);
+  if (!resolved) return false;
+  const { parsed, playlistSongs, userId } = resolved;
   const linked = await linkTracksToLibrary(
     playlistSongs.flatMap((song) => (song ? [song.track] : [])),
     { startedByPlaylist: null },
@@ -1801,9 +1937,9 @@ export async function starMany(
       let changed = false;
       for (const target of parsed) {
         changed =
-          addStarStmt.run(user.id, target.kind, target.key, Date.now()).changes > 0 || changed;
+          addStarStmt.run(userId, target.kind, target.key, Date.now()).changes > 0 || changed;
       }
-      if (changed) touchStars(user.id);
+      if (changed) touchStars(userId);
     });
   } catch (error) {
     await discardLibraryJobs(linked.createdJobIds);
@@ -1969,12 +2105,14 @@ export function importFavorites(userId: number, favorites: ImportedFavorite[]) {
     resolveLibraryTracks(songs).map((match, index) => [songs[index], match?.track.identityKey]),
   );
   const matches = favorites.flatMap((favorite) => {
-    const key =
-      favorite.kind === "artist"
-        ? artists.get(favorite.mbid) || artists.get(nameKey(favorite.artist) ?? "")
-        : favorite.kind === "album"
-          ? albums.get(favorite.mbid) || albums.get(nameKey(favorite.artist, favorite.album) ?? "")
-          : songKeys.get(favorite);
+    let key: string | undefined;
+    if (favorite.kind === "artist") {
+      key = artists.get(favorite.mbid) || artists.get(nameKey(favorite.artist) ?? "");
+    } else if (favorite.kind === "album") {
+      key = albums.get(favorite.mbid) || albums.get(nameKey(favorite.artist, favorite.album) ?? "");
+    } else {
+      key = songKeys.get(favorite);
+    }
     return key ? [{ kind: favorite.kind, key, starredAt: favorite.starredAt }] : [];
   });
   const addStars = db.transaction(() => {
@@ -2046,32 +2184,38 @@ export function getLibraryStars(user: SubsonicUser) {
   return { keys, favorites };
 }
 
+const appendStarredPlaylistSong = (
+  starred: StarredResult,
+  library: IndexedLibrary,
+  parsed: { kind: string; key: string },
+  user: SubsonicUser,
+) => {
+  const separator = parsed.key.indexOf(":");
+  if (separator <= 0) return;
+  const kind = parsed.kind === "flow-song" ? "flow" : "shared";
+  const playlist = playlistFromId(user, idFor(kind, parsed.key.slice(0, separator)));
+  const job = downloadTracker.getJob(parsed.key.slice(separator + 1));
+  if (!playlist || !job || !playlistOwnsJob(playlist, job)) return;
+  // Rows still flagged as playlist songs did not resolve to a library track above.
+  const updatedAt = getCustomArtworkMap("playlist-track", [job.id]).get(String(job.id));
+  starred.song.push(toPlaylistSong(playlist, kind, job, library, null, updatedAt || null));
+};
+
 const buildStarred = (library: IndexedLibrary, rows: StarRow[], user: SubsonicUser) => {
   const starred: StarredResult = { artist: [], album: [], song: [] };
   for (const row of rows) {
     const parsed = { kind: row.entity_kind, key: row.entity_key };
-    if (["flow-song", "shared-song"].includes(parsed.kind)) {
-      const separator = parsed.key.indexOf(":");
-      const kind = parsed.kind === "flow-song" ? "flow" : "shared";
-      const playlist =
-        separator > 0 ? playlistFromId(user, idFor(kind, parsed.key.slice(0, separator))) : null;
-      const job = separator > 0 ? downloadTracker.getJob(parsed.key.slice(separator + 1)) : null;
-      if (playlist && playlistOwnsJob(playlist, job)) {
-        // Rows still flagged as playlist songs did not resolve to a library track above.
-        const updatedAt = getCustomArtworkMap("playlist-track", [job!.id]).get(String(job!.id));
-        starred.song.push(toPlaylistSong(playlist, kind, job!, library, null, updatedAt || null));
-      }
+    if (parsed.kind === "flow-song" || parsed.kind === "shared-song") {
+      appendStarredPlaylistSong(starred, library, parsed, user);
       continue;
     }
     if (parsed.kind === "artist") {
       const artist = findLibraryEntry(library, { kind: parsed.kind, key: parsed.key });
       if (artist) starred.artist.push(toArtistSummary(artist, library));
-    }
-    if (parsed.kind === "album") {
+    } else if (parsed.kind === "album") {
       const album = findLibraryEntry(library, { kind: parsed.kind, key: parsed.key });
       if (album) starred.album.push(toAlbumSummary(library, album));
-    }
-    if (parsed.kind === "song") {
+    } else if (parsed.kind === "song") {
       const track = findLibraryEntry(library, { kind: parsed.kind, key: parsed.key });
       if (track) {
         starred.song.push(
@@ -2258,6 +2402,20 @@ export function getSubsonicPlaylists(user: SubsonicUser) {
   return [...flows, ...staticPlaylists];
 }
 
+type ResolvedSubsonicPlaylist = NonNullable<ReturnType<typeof playlistFromId>>;
+
+function playlistLastChangedAt(playlist: ResolvedSubsonicPlaylist, kind: "flow" | "shared") {
+  if (kind === "flow" && "lastRunAt" in playlist && playlist.lastRunAt) return playlist.lastRunAt;
+  if ("updatedAt" in playlist && playlist.updatedAt) return playlist.updatedAt;
+  return playlist.createdAt;
+}
+
+function playlistAllowedUserField(playlist: ResolvedSubsonicPlaylist) {
+  return "memberUserIds" in playlist && playlist.memberUserIds
+    ? { allowedUser: allowedUsers(playlist) }
+    : {};
+}
+
 export function getSubsonicPlaylist(value: string, user: SubsonicUser) {
   const parsed = parseId(value);
   const kind = parsed?.kind === "shared" ? "shared" : "flow";
@@ -2278,8 +2436,7 @@ export function getSubsonicPlaylist(value: string, user: SubsonicUser) {
     name: playlist.name,
     ...(playlist.description && { comment: playlist.description }),
     owner: userOps.getUserById(playlist.ownerUserId)?.username || "",
-    ...("memberUserIds" in playlist &&
-      playlist.memberUserIds && { allowedUser: allowedUsers(playlist) }),
+    ...playlistAllowedUserField(playlist),
     coverArt: playlistCoverArt(kind, playlist.id, coverRevision),
     songCount: jobs.length,
     duration: jobs.reduce((total, job) => total + seconds(job.durationMs), 0),
@@ -2287,13 +2444,7 @@ export function getSubsonicPlaylist(value: string, user: SubsonicUser) {
     created: new Date(playlist.createdAt || Date.now()).toISOString(),
     changed: new Date(
       Math.max(
-        epochMs(
-          (kind === "flow" && "lastRunAt" in playlist
-            ? playlist.lastRunAt
-            : "updatedAt" in playlist
-              ? playlist.updatedAt
-              : undefined) || playlist.createdAt,
-        ),
+        epochMs(playlistLastChangedAt(playlist, kind)),
         artworkChangedAt,
         getCustomArtworkRevision("playlist-track"),
         coverRevision || 0,
@@ -2418,7 +2569,7 @@ const customArtworkTargetSchema = v.fallback(
 );
 
 const customArtworkTarget = (parsed: ParsedId | null) => {
-  if (!parsed?.kind?.startsWith("art-")) return null;
+  if (!parsed?.kind.startsWith("art-")) return null;
   try {
     const value = v.parse(customArtworkTargetSchema, JSON.parse(parsed.key));
     const id = String(value.id || "").trim();
@@ -2439,12 +2590,12 @@ const customArtworkTarget = (parsed: ParsedId | null) => {
 export function resolveCustomArtwork(value: string, user: SubsonicUser) {
   const parsed = parseId(value);
   const target = customArtworkTarget(parsed);
-  if (!target) return null;
+  if (!parsed || !target) return null;
 
   let kind;
-  if (parsed!.kind === "art-album") kind = "album";
-  if (parsed!.kind === "art-track") kind = "track";
-  if (parsed!.kind === "art-playlist-track") {
+  if (parsed.kind === "art-album") kind = "album";
+  if (parsed.kind === "art-track") kind = "track";
+  if (parsed.kind === "art-playlist-track") {
     if (!["flow", "shared"].includes(target.playlistKind)) return null;
     const playlist = playlistFromId(user, idFor(target.playlistKind, target.playlistId));
     const job = downloadTracker.getJob(target.id);
@@ -2465,7 +2616,7 @@ export async function resolveArtworkUrl(value: string) {
   const cached = await cachedArtworkUrl(cacheKey);
   if (cached) return cached;
   const result = await fetchReleaseGroupCoverUrl(releaseGroupMbid);
-  if (!result?.imageUrl) return null;
+  if (!result.imageUrl) return null;
   const artwork = await warmPublicImageUrl(result.imageUrl, LIBRARY_IMAGE_PROFILE);
   if (artwork) dbOps.setImage(cacheKey, artwork);
   return artwork;

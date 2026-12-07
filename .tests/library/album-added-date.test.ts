@@ -93,7 +93,8 @@ test("re-adding an Aurral album keeps the date it was first added", async () => 
 
   try {
     const artist = await libraryManager.addArtist(artistMbid, "Aurral Artist");
-    await libraryManager.addAlbum(requireFixture(artist.id), albumMbid, "Aurral Album", {});
+    assert.ok(!("error" in artist), JSON.stringify(artist));
+    await libraryManager.addAlbum(artist.id, albumMbid, "Aurral Album", {});
 
     const firstAdded = "2020-01-02T03:04:05.000Z";
     const row = db
@@ -108,7 +109,7 @@ test("re-adding an Aurral album keeps the date it was first added", async () => 
     );
 
     downloadTracker.clearAll();
-    await libraryManager.addAlbum(requireFixture(artist.id), albumMbid, "Aurral Album", {});
+    await libraryManager.addAlbum(artist.id, albumMbid, "Aurral Album", {});
 
     const after = db
       .prepare<unknown[], { metadata_json: string | null }>(

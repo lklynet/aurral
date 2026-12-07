@@ -321,7 +321,7 @@ const SYSTEM_TASKS = {
     startup: { delayMs: 30_000, priority: -5 },
     async run() {
       const { dbOps } = await import("../../db/helpers/index.ts");
-      if (dbOps.getSettings().integrations?.slskd?.mode !== "managed") return;
+      if (dbOps.getSettings().integrations.slskd?.mode !== "managed") return;
       const { checkManagedSlskdUpdate, isManagedSlskdInstalled, isManagedSlskdSupported } =
         await import("../managedSlskd.ts");
       if (!isManagedSlskdSupported() || !isManagedSlskdInstalled()) return;

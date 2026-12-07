@@ -209,17 +209,24 @@ async function pluginLogs(pluginId: string, limit: number) {
   }));
 }
 
+async function preparePluginTestDirectory(pluginId: string, callPath: string) {
+  const downloads = callPath.startsWith("downloadSource.");
+  const directory = path.join(resolveAurralDataDir(), "_staging", "plugins", pluginId, "test");
+  if (callPath === "downloadSource.download" || callPath === "downloadSource.downloadAlbum") {
+    await fs.rm(directory, { recursive: true, force: true });
+  }
+  if (downloads) await fs.mkdir(directory, { recursive: true });
+  return { downloads, directory };
+}
+
 async function testPlugin(input: v.InferOutput<(typeof toolInputs)["test_plugin"]>) {
   const plugin = readPlugin(input.id);
   if (!plugin?.manifest) throw new PluginToolError("Write the plugin with write_plugin first");
-  if (isSafeMode())
+  if (isSafeMode()) {
     throw new PluginToolError("Safe mode is on, so no plugin runs. Ask the admin to turn it off.");
+  }
   const installed = { ...plugin, manifest: plugin.manifest };
-  const downloads = input.path.startsWith("downloadSource.");
-  const directory = path.join(resolveAurralDataDir(), "_staging", "plugins", plugin.id, "test");
-  if (input.path === "downloadSource.download" || input.path === "downloadSource.downloadAlbum")
-    await fs.rm(directory, { recursive: true, force: true });
-  if (downloads) await fs.mkdir(directory, { recursive: true });
+  const { downloads, directory } = await preparePluginTestDirectory(plugin.id, input.path);
   const call = {
     ...pluginInput(installed),
     ...(input.path.startsWith("actions.") && { user: SAMPLE_USER }),

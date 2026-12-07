@@ -37,7 +37,7 @@ const updateRequestsCache = (
 
 const buildRequestsResponse = async (user: RequestUser | null = null) =>
   (await getAurralHistoryRequests(user)).sort(
-    (a, b) => new Date(b.requestedAt ?? 0).getTime() - new Date(a.requestedAt ?? 0).getTime(),
+    (a, b) => new Date(b.requestedAt || 0).getTime() - new Date(a.requestedAt || 0).getTime(),
   );
 
 const refreshRequestsCache = async (user: RequestUser | null | undefined) => {

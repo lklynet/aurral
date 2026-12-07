@@ -33,6 +33,27 @@ export type ManagedSlskdStatus = InferResponseType<
   200
 >;
 
+function isManagedSlskdTransitioning(data: ManagedSlskdStatus) {
+  if (data.status === "installing" || data.status === "starting" || data.scanningShares) {
+    return true;
+  }
+  return data.status === "running" && !data.loggedIn;
+}
+
+function resolveManagedSlskdPollInterval(
+  data: ManagedSlskdStatus | undefined,
+  poll: boolean,
+  desiredEnabled: boolean | undefined,
+) {
+  if (!poll || !data?.supported) return false;
+  if (desiredEnabled !== undefined && data.mode === "managed" && data.enabled !== desiredEnabled) {
+    return 1000;
+  }
+  if (isManagedSlskdTransitioning(data)) return 3000;
+  if (data.mode === "managed" && data.enabled) return 10000;
+  return false;
+}
+
 export function useManagedSlskd({
   poll = false,
   desiredEnabled,
@@ -43,30 +64,8 @@ export function useManagedSlskd({
   return useQuery({
     queryKey: queryKeys.managedSlskd,
     queryFn: () => parseResponse(downloadClientSettingsClient.slskd.managed.$get()),
-    refetchInterval: (query) => {
-      if (!poll) return false;
-      const data = query.state.data;
-      if (!data?.supported) return false;
-      if (
-        desiredEnabled !== undefined &&
-        data.mode === "managed" &&
-        data.enabled !== desiredEnabled
-      ) {
-        return 1000;
-      }
-      if (
-        data.status === "installing" ||
-        data.status === "starting" ||
-        data.scanningShares ||
-        (data.status === "running" && !data.loggedIn)
-      ) {
-        return 3000;
-      }
-      if (data.mode === "managed" && data.enabled) {
-        return 10000;
-      }
-      return false;
-    },
+    refetchInterval: (query) =>
+      resolveManagedSlskdPollInterval(query.state.data, poll, desiredEnabled),
   });
 }
 
@@ -162,6 +161,531 @@ function sharedLibraryLabel(managed: ManagedSlskdStatus) {
   return { text: `${managed.sharedFiles.toLocaleString()} ${fileWord}`, warn: false };
 }
 
+type SlskdTestStatus =
+  | { tone: "success" | "error"; message: string }
+  | { tone: "warning"; message: string }
+  | null;
+
+function shouldShowManualSlskd(
+  manualOverride: boolean | null,
+  isManagedConfigured: boolean,
+  managed: ManagedSlskdStatus,
+  config: Record<string, unknown>,
+) {
+  if (manualOverride !== null) return manualOverride;
+  if (isManagedConfigured) return false;
+  return managed.mode === "external" && Boolean(String(config.url || "").trim());
+}
+
+function isManagedSlskdConfigured(managed: ManagedSlskdStatus) {
+  if (managed.mode !== "managed" || !managed.username) return false;
+  return (
+    managed.installed ||
+    managed.status === "running" ||
+    managed.status === "starting" ||
+    managed.status === "installing"
+  );
+}
+
+function managedSetupNote(isUpdating: boolean, enabled: boolean) {
+  if (!isUpdating) {
+    return "Aurral installs official slskd and shares your Library folder automatically. Enter a Soulseek login or pick a new username and password.";
+  }
+  return enabled
+    ? "Enter your Soulseek username and password. slskd restarts with the new login."
+    : "Enter your Soulseek username and password. slskd stays off until you enable it.";
+}
+
+function managedSetupSubmitLabel(installing: boolean, isUpdating: boolean, enabled: boolean) {
+  if (installing) {
+    if (!isUpdating) return "Installing slskd…";
+    return enabled ? "Reconnecting…" : "Saving…";
+  }
+  if (!isUpdating) return "Install and connect";
+  return enabled ? "Save and reconnect" : "Save login";
+}
+
+function ManagedSlskdSetupView({
+  definition,
+  isUpdating,
+  enabled,
+  username,
+  password,
+  installing,
+  installError,
+  onUsernameChange,
+  onPasswordChange,
+  onSubmit,
+  onCancelEdit,
+  onSwitchManual,
+}: {
+  definition: DownloadClientDefinition;
+  isUpdating: boolean;
+  enabled: boolean;
+  username: string;
+  password: string;
+  installing: boolean;
+  installError: string | null;
+  onUsernameChange: (value: string) => void;
+  onPasswordChange: (value: string) => void;
+  onSubmit: (event: FormEvent) => void;
+  onCancelEdit: () => void;
+  onSwitchManual: () => void;
+}) {
+  return (
+    <SettingsPage title={definition.label} back="Downloads">
+      <form onSubmit={onSubmit}>
+        <SettingsGroup note={managedSetupNote(isUpdating, enabled)}>
+          <SettingsRow label="Username" htmlFor="managed-slskd-username">
+            <SettingsInput
+              id="managed-slskd-username"
+              placeholder="username"
+              autoComplete="username"
+              required
+              disabled={installing}
+              value={username}
+              onChange={(event) => onUsernameChange(event.target.value)}
+            />
+          </SettingsRow>
+          <SettingsRow label="Password" htmlFor="managed-slskd-password">
+            <SettingsInput
+              id="managed-slskd-password"
+              type="password"
+              placeholder="password"
+              autoComplete="new-password"
+              required
+              disabled={installing}
+              value={password}
+              onChange={(event) => onPasswordChange(event.target.value)}
+            />
+          </SettingsRow>
+          <SettingsActions status={installError ? { tone: "error", message: installError } : null}>
+            <button type="submit" className="btn btn-primary btn-sm" disabled={installing}>
+              {installing ? <DotLoader size="xs" label={null} /> : null}
+              {managedSetupSubmitLabel(installing, isUpdating, enabled)}
+            </button>
+            {isUpdating ? (
+              <button
+                type="button"
+                className="btn btn-secondary btn-sm"
+                disabled={installing}
+                onClick={onCancelEdit}
+              >
+                Cancel
+              </button>
+            ) : null}
+          </SettingsActions>
+        </SettingsGroup>
+      </form>
+      {!isUpdating ? (
+        <button
+          type="button"
+          className="downloads-slskd-switch"
+          disabled={installing}
+          onClick={onSwitchManual}
+        >
+          Already running slskd? Connect manually
+        </button>
+      ) : null}
+    </SettingsPage>
+  );
+}
+
+function ManagedSlskdStatusNotes({
+  managed,
+  testStatus,
+}: {
+  managed: ManagedSlskdStatus;
+  testStatus: SlskdTestStatus;
+}) {
+  const showEmptyShareWarning =
+    managed.status === "running" &&
+    managed.sharedFiles === 0 &&
+    managed.skippedFiles === 0 &&
+    !managed.scanningShares;
+  return (
+    <>
+      {showEmptyShareWarning ? (
+        <SettingsNote tone="warning">
+          Your Library is empty. Some Soulseek peers block accounts with 0 shared files until music
+          lands.
+        </SettingsNote>
+      ) : null}
+      {managed.skippedFiles > 0 ? (
+        <SettingsNote tone="warning">
+          {managed.skippedFiles.toLocaleString()} Library{" "}
+          {managed.skippedFiles === 1 ? "file" : "files"} on another drive or unsupported filesystem
+          could not be shared.
+        </SettingsNote>
+      ) : null}
+      {managed.error ? <SettingsNote tone="error">{managed.error}</SettingsNote> : null}
+      {testStatus?.tone === "warning" ? (
+        <SettingsNote tone="warning">{testStatus.message}</SettingsNote>
+      ) : null}
+    </>
+  );
+}
+
+function ManagedSlskdStatusActions({
+  managed,
+  updatingSlskd,
+  uninstalling,
+  testing,
+  testStatus,
+  onUpdateSlskd,
+  onTest,
+  onEditAccount,
+  onRequestUninstall,
+}: {
+  managed: ManagedSlskdStatus;
+  updatingSlskd: boolean;
+  uninstalling: boolean;
+  testing: boolean;
+  testStatus: SlskdTestStatus;
+  onUpdateSlskd: () => void;
+  onTest: () => void;
+  onEditAccount: () => void;
+  onRequestUninstall: () => void;
+}) {
+  const actionStatus = testStatus?.tone === "warning" ? null : testStatus;
+  const showUpdateButton = Boolean(managed.updateAvailable && managed.latestVersion);
+  const showLoginButton = managed.status === "running" && !managed.loggedIn;
+
+  return (
+    <SettingsActions status={actionStatus}>
+      {showUpdateButton ? (
+        <button
+          type="button"
+          className="btn btn-primary btn-sm"
+          disabled={updatingSlskd || uninstalling}
+          onClick={onUpdateSlskd}
+        >
+          {updatingSlskd ? (
+            <>
+              <DotLoader size="xs" label={null} />
+              Updating…
+            </>
+          ) : (
+            `Update to ${managed.latestVersion}`
+          )}
+        </button>
+      ) : null}
+      <button
+        type="button"
+        className="btn btn-secondary btn-sm"
+        disabled={testing || updatingSlskd || managed.status !== "running"}
+        onClick={onTest}
+      >
+        {testing ? (
+          <>
+            <DotLoader size="xs" label={null} />
+            Testing…
+          </>
+        ) : (
+          "Test connection"
+        )}
+      </button>
+      {showLoginButton ? (
+        <button type="button" className="btn btn-secondary btn-sm" onClick={onEditAccount}>
+          Update login
+        </button>
+      ) : null}
+      <button
+        type="button"
+        className="btn btn-ghost-danger btn-sm"
+        disabled={uninstalling}
+        onClick={onRequestUninstall}
+      >
+        Uninstall slskd
+      </button>
+    </SettingsActions>
+  );
+}
+
+function ManagedSlskdStatusGroup({
+  managed,
+  rescanning,
+  updatingSlskd,
+  uninstalling,
+  testing,
+  testStatus,
+  onRescan,
+  onUpdateSlskd,
+  onTest,
+  onEditAccount,
+  onRequestUninstall,
+}: {
+  managed: ManagedSlskdStatus;
+  rescanning: boolean;
+  updatingSlskd: boolean;
+  uninstalling: boolean;
+  testing: boolean;
+  testStatus: SlskdTestStatus;
+  onRescan: () => void;
+  onUpdateSlskd: () => void;
+  onTest: () => void;
+  onEditAccount: () => void;
+  onRequestUninstall: () => void;
+}) {
+  const status = statusDisplay(managed);
+  const shared = sharedLibraryLabel(managed);
+  const scanning = rescanning || managed.scanningShares;
+  const toneSuffix = status.tone !== "ok" ? ` downloads-slskd-status--${status.tone}` : "";
+  const dotSuffix = status.tone !== "ok" ? ` downloads-slskd-dot--${status.tone}` : "";
+
+  return (
+    <SettingsGroup
+      title="Managed slskd"
+      actions={
+        <button
+          type="button"
+          className="btn btn-ghost btn-sm"
+          disabled={scanning || managed.status !== "running"}
+          onClick={onRescan}
+        >
+          {scanning ? "Scanning…" : "Rescan shares"}
+        </button>
+      }
+    >
+      <SettingsRow label="Status">
+        <span className={`downloads-slskd-status${toneSuffix}`}>
+          <span className={`downloads-slskd-dot${dotSuffix}`} aria-hidden="true" />
+          {status.label}
+        </span>
+      </SettingsRow>
+      <SettingsRow label="Account">
+        <span className="downloads-slskd-mono">{managed.username || "Not set"}</span>
+      </SettingsRow>
+      <SettingsRow label="Shared library">
+        <span
+          className={`downloads-slskd-status${shared.warn ? " downloads-slskd-status--warning" : ""}`}
+        >
+          {shared.text}
+        </span>
+      </SettingsRow>
+      <ManagedSlskdStatusNotes managed={managed} testStatus={testStatus} />
+      <ManagedSlskdStatusActions
+        managed={managed}
+        updatingSlskd={updatingSlskd}
+        uninstalling={uninstalling}
+        testing={testing}
+        testStatus={testStatus}
+        onUpdateSlskd={onUpdateSlskd}
+        onTest={onTest}
+        onEditAccount={onEditAccount}
+        onRequestUninstall={onRequestUninstall}
+      />
+    </SettingsGroup>
+  );
+}
+
+function ManagedSlskdAdvancedGroup({
+  config,
+  defaultPriority,
+  switchingManual,
+  onEditAccount,
+  onUpdateSlskd,
+  onSwitchManual,
+}: {
+  config: Record<string, unknown>;
+  defaultPriority: unknown;
+  switchingManual: boolean;
+  onEditAccount: () => void;
+  onUpdateSlskd: (patch: Record<string, unknown>) => void;
+  onSwitchManual: () => void;
+}) {
+  return (
+    <SettingsAdvancedGroup>
+      <SettingsRow label="Soulseek login" help="Change the account managed slskd signs in with.">
+        <button type="button" className="btn btn-secondary btn-sm" onClick={onEditAccount}>
+          Update login
+        </button>
+      </SettingsRow>
+      <SettingsRow label="Track priority" htmlFor="managed-slskd-priority">
+        <SettingsInput
+          id="managed-slskd-priority"
+          type="number"
+          min={1}
+          max={1000}
+          value={String(config.priority ?? defaultPriority)}
+          onChange={(event) => {
+            const next = event.target.value;
+            onUpdateSlskd({ priority: next === "" ? 10 : Number(next) });
+          }}
+        />
+      </SettingsRow>
+      <SettingsRow
+        label="Album priority"
+        htmlFor="managed-slskd-album-priority"
+        help="Empty uses track priority."
+      >
+        <SettingsInput
+          id="managed-slskd-album-priority"
+          type="number"
+          min={1}
+          max={1000}
+          value={String(config.albumPriority ?? "")}
+          onChange={(event) => {
+            const next = event.target.value;
+            onUpdateSlskd({ albumPriority: next === "" ? null : Number(next) });
+          }}
+        />
+      </SettingsRow>
+      <SettingsRow
+        label="Connection mode"
+        help="Stop the managed process and connect to your own slskd server instead."
+      >
+        <button
+          type="button"
+          className="btn btn-secondary btn-sm"
+          disabled={switchingManual}
+          onClick={onSwitchManual}
+        >
+          {switchingManual ? "Switching…" : "Switch to manual"}
+        </button>
+      </SettingsRow>
+    </SettingsAdvancedGroup>
+  );
+}
+
+function useManagedSlskdActions({
+  refreshSettings,
+  onClearedAccount,
+  onSwitchedManual,
+}: {
+  refreshSettings: () => Promise<void>;
+  onClearedAccount: () => void;
+  onSwitchedManual: () => void;
+}) {
+  const { showSuccess, showError, showInfo } = useServerSettings();
+  const queryClient = useQueryClient();
+  const [rescanning, setRescanning] = useState(false);
+  const [testing, setTesting] = useState(false);
+  const [testStatus, setTestStatus] = useState<SlskdTestStatus>(null);
+  const [confirmUninstall, setConfirmUninstall] = useState(false);
+  const [uninstalling, setUninstalling] = useState(false);
+  const [uninstallError, setUninstallError] = useState<string | null>(null);
+  const [switchingManual, setSwitchingManual] = useState(false);
+  const [updatingSlskd, setUpdatingSlskd] = useState(false);
+
+  const handleUpdateSlskd = async () => {
+    setUpdatingSlskd(true);
+    try {
+      const nextStatus = await parseResponse(managedSlskdInstallClient.update.$post());
+      queryClient.setQueryData(queryKeys.managedSlskd, nextStatus);
+      await Promise.all([
+        refreshSettings(),
+        queryClient.invalidateQueries({ queryKey: ["updates"] }),
+      ]);
+      showSuccess(
+        nextStatus.version ? `Updated slskd to ${nextStatus.version}.` : "Managed slskd updated.",
+      );
+    } catch (error) {
+      const failure = readApiError(error);
+      showError(failure.message || failure.error || "Could not update slskd.");
+    } finally {
+      setUpdatingSlskd(false);
+    }
+  };
+
+  const handleRescan = async () => {
+    setRescanning(true);
+    try {
+      const nextStatus = await parseResponse(
+        downloadClientSettingsClient.slskd.managed.rescan.$post(),
+      );
+      queryClient.setQueryData(queryKeys.managedSlskd, nextStatus);
+      showInfo("Share rescan started.");
+    } catch (error) {
+      const failure = readApiError(error);
+      showError(failure.message || failure.error || "Could not start share rescan.");
+    } finally {
+      setRescanning(false);
+    }
+  };
+
+  const handleTest = async () => {
+    setTestStatus(null);
+    setTesting(true);
+    try {
+      const result = await parseResponse(downloadClientSettingsClient.slskd.test.$post());
+      if (result.warning || ("soulseekConnected" in result && result.soulseekConnected === false)) {
+        const message = result.message || "slskd is running, but not connected to Soulseek yet.";
+        setTestStatus({ tone: "warning", message });
+        showInfo(message);
+      } else {
+        setTestStatus({ tone: "success", message: "Connected." });
+        showSuccess(result.message || "slskd connection OK");
+      }
+      void queryClient.invalidateQueries({ queryKey: queryKeys.managedSlskd });
+    } catch (error) {
+      const failure = readApiError(error);
+      const message = failure.message || failure.error || "slskd connection failed.";
+      setTestStatus({ tone: "error", message });
+      showError(message);
+    } finally {
+      setTesting(false);
+    }
+  };
+
+  const handleUninstall = async () => {
+    setUninstalling(true);
+    setUninstallError(null);
+    try {
+      const nextStatus = await parseResponse(
+        downloadClientSettingsClient.slskd.managed.uninstall.$post(),
+      );
+      queryClient.setQueryData(queryKeys.managedSlskd, nextStatus);
+      await refreshSettings();
+      setConfirmUninstall(false);
+      onClearedAccount();
+      showSuccess("Managed slskd uninstalled.");
+    } catch (error) {
+      const failure = readApiError(error);
+      setUninstallError(failure.message || failure.error || "Could not uninstall slskd.");
+    } finally {
+      setUninstalling(false);
+    }
+  };
+
+  const handleSwitchManual = async () => {
+    setSwitchingManual(true);
+    try {
+      const nextStatus = await parseResponse(
+        downloadClientSettingsClient.slskd.managed["switch-manual"].$post(),
+      );
+      queryClient.setQueryData(queryKeys.managedSlskd, nextStatus);
+      await refreshSettings();
+      onSwitchedManual();
+      showInfo("Switched to manual slskd configuration.");
+    } catch (error) {
+      const failure = readApiError(error);
+      showError(failure.message || failure.error || "Could not switch to manual setup.");
+    } finally {
+      setSwitchingManual(false);
+    }
+  };
+
+  return {
+    rescanning,
+    testing,
+    testStatus,
+    setTestStatus,
+    confirmUninstall,
+    setConfirmUninstall,
+    uninstalling,
+    uninstallError,
+    setUninstallError,
+    switchingManual,
+    updatingSlskd,
+    handleUpdateSlskd,
+    handleRescan,
+    handleTest,
+    handleUninstall,
+    handleSwitchManual,
+  };
+}
+
 export function SlskdDetail({ definition }: { definition: DownloadClientDefinition }) {
   const { settings, updateSettings, fetchSettings, showSuccess, showError, showInfo } =
     useServerSettings();
@@ -175,16 +699,22 @@ export function SlskdDetail({ definition }: { definition: DownloadClientDefiniti
   const [password, setPassword] = useState("");
   const [installing, setInstalling] = useState(false);
   const [installError, setInstallError] = useState<string | null>(null);
-  const [rescanning, setRescanning] = useState(false);
-  const [testing, setTesting] = useState(false);
-  const [testStatus, setTestStatus] = useState<
-    { tone: "success" | "error"; message: string } | { tone: "warning"; message: string } | null
-  >(null);
-  const [confirmUninstall, setConfirmUninstall] = useState(false);
-  const [uninstalling, setUninstalling] = useState(false);
-  const [uninstallError, setUninstallError] = useState<string | null>(null);
-  const [switchingManual, setSwitchingManual] = useState(false);
-  const [updatingSlskd, setUpdatingSlskd] = useState(false);
+
+  const refreshSettings = async () => {
+    await Promise.all([
+      fetchSettings(),
+      queryClient.invalidateQueries({ queryKey: queryKeys.managedSlskd }),
+    ]);
+  };
+
+  const actions = useManagedSlskdActions({
+    refreshSettings,
+    onClearedAccount: () => {
+      setUsername("");
+      setPassword("");
+    },
+    onSwitchedManual: () => setManualOverride(true),
+  });
 
   if (isPending) {
     return (
@@ -200,25 +730,8 @@ export function SlskdDetail({ definition }: { definition: DownloadClientDefiniti
     return <DownloadClientDetail definition={definition} />;
   }
 
-  const isManagedConfigured =
-    managed.mode === "managed" &&
-    Boolean(managed.username) &&
-    (managed.installed ||
-      managed.status === "running" ||
-      managed.status === "starting" ||
-      managed.status === "installing");
-  const isExternalConfigured =
-    managed.mode === "external" && Boolean(String(config.url || "").trim());
-  const showManual =
-    manualOverride === true ||
-    (manualOverride === null && !isManagedConfigured && isExternalConfigured);
-
-  const refreshSettings = async () => {
-    await Promise.all([
-      fetchSettings(),
-      queryClient.invalidateQueries({ queryKey: queryKeys.managedSlskd }),
-    ]);
-  };
+  const isManagedConfigured = isManagedSlskdConfigured(managed);
+  const showManual = shouldShowManualSlskd(manualOverride, isManagedConfigured, managed, config);
 
   if (showManual) {
     return (
@@ -238,7 +751,7 @@ export function SlskdDetail({ definition }: { definition: DownloadClientDefiniti
   }
 
   const updateSlskd = (patch: Record<string, unknown>) => {
-    setTestStatus(null);
+    actions.setTestStatus(null);
     updateSettings({
       ...settings,
       integrations: {
@@ -284,210 +797,38 @@ export function SlskdDetail({ definition }: { definition: DownloadClientDefiniti
     };
 
     return (
-      <SettingsPage title={definition.label} back="Downloads">
-        <form onSubmit={handleInstall}>
-          <SettingsGroup
-            note={
-              isUpdating
-                ? enabled
-                  ? "Enter your Soulseek username and password. slskd restarts with the new login."
-                  : "Enter your Soulseek username and password. slskd stays off until you enable it."
-                : "Aurral installs official slskd and shares your Library folder automatically. Enter a Soulseek login or pick a new username and password."
-            }
-          >
-            <SettingsRow label="Username" htmlFor="managed-slskd-username">
-              <SettingsInput
-                id="managed-slskd-username"
-                placeholder="username"
-                autoComplete="username"
-                required
-                disabled={installing}
-                value={username}
-                onChange={(event) => {
-                  setInstallError(null);
-                  setUsername(event.target.value);
-                }}
-              />
-            </SettingsRow>
-            <SettingsRow label="Password" htmlFor="managed-slskd-password">
-              <SettingsInput
-                id="managed-slskd-password"
-                type="password"
-                placeholder="password"
-                autoComplete="new-password"
-                required
-                disabled={installing}
-                value={password}
-                onChange={(event) => {
-                  setInstallError(null);
-                  setPassword(event.target.value);
-                }}
-              />
-            </SettingsRow>
-            <SettingsActions
-              status={installError ? { tone: "error", message: installError } : null}
-            >
-              <button type="submit" className="btn btn-primary btn-sm" disabled={installing}>
-                {installing ? <DotLoader size="xs" label={null} /> : null}
-                {installing
-                  ? isUpdating
-                    ? enabled
-                      ? "Reconnecting…"
-                      : "Saving…"
-                    : "Installing slskd…"
-                  : isUpdating
-                    ? enabled
-                      ? "Save and reconnect"
-                      : "Save login"
-                    : "Install and connect"}
-              </button>
-              {isUpdating ? (
-                <button
-                  type="button"
-                  className="btn btn-secondary btn-sm"
-                  disabled={installing}
-                  onClick={() => {
-                    setEditingAccount(false);
-                    setInstallError(null);
-                    setPassword("");
-                  }}
-                >
-                  Cancel
-                </button>
-              ) : null}
-            </SettingsActions>
-          </SettingsGroup>
-        </form>
-        {!isUpdating ? (
-          <button
-            type="button"
-            className="downloads-slskd-switch"
-            disabled={installing}
-            onClick={() => setManualOverride(true)}
-          >
-            Already running slskd? Connect manually
-          </button>
-        ) : null}
-      </SettingsPage>
+      <ManagedSlskdSetupView
+        definition={definition}
+        isUpdating={isUpdating}
+        enabled={enabled}
+        username={username}
+        password={password}
+        installing={installing}
+        installError={installError}
+        onUsernameChange={(value) => {
+          setInstallError(null);
+          setUsername(value);
+        }}
+        onPasswordChange={(value) => {
+          setInstallError(null);
+          setPassword(value);
+        }}
+        onSubmit={handleInstall}
+        onCancelEdit={() => {
+          setEditingAccount(false);
+          setInstallError(null);
+          setPassword("");
+        }}
+        onSwitchManual={() => setManualOverride(true)}
+      />
     );
   }
 
-  const status = statusDisplay(managed);
-  const shared = sharedLibraryLabel(managed);
-  const showEmptyShareWarning =
-    managed.status === "running" &&
-    managed.sharedFiles === 0 &&
-    managed.skippedFiles === 0 &&
-    !managed.scanningShares;
-
-  const handleToggleEnabled = (nextEnabled: boolean) => {
-    updateSlskd({ enabled: nextEnabled });
-  };
-
-  const handleUpdateSlskd = async () => {
-    setUpdatingSlskd(true);
-    try {
-      const nextStatus = await parseResponse(managedSlskdInstallClient.update.$post());
-      queryClient.setQueryData(queryKeys.managedSlskd, nextStatus);
-      await Promise.all([
-        refreshSettings(),
-        queryClient.invalidateQueries({ queryKey: ["updates"] }),
-      ]);
-      showSuccess(
-        nextStatus.version ? `Updated slskd to ${nextStatus.version}.` : "Managed slskd updated.",
-      );
-    } catch (error) {
-      const failure = readApiError(error);
-      showError(failure.message || failure.error || "Could not update slskd.");
-    } finally {
-      setUpdatingSlskd(false);
-    }
-  };
-
-  const handleRescan = async () => {
-    setRescanning(true);
-    try {
-      const nextStatus = await parseResponse(
-        downloadClientSettingsClient.slskd.managed.rescan.$post(),
-      );
-      queryClient.setQueryData(queryKeys.managedSlskd, nextStatus);
-      showInfo("Share rescan started.");
-    } catch (error) {
-      const failure = readApiError(error);
-      showError(failure.message || failure.error || "Could not start share rescan.");
-    } finally {
-      setRescanning(false);
-    }
-  };
-
-  const handleTest = async () => {
-    setTestStatus(null);
-    setTesting(true);
-    try {
-      const result = await parseResponse(downloadClientSettingsClient.slskd.test.$post());
-      if (!(result.success || result.ok)) {
-        const message = result.message || "slskd connection failed.";
-        setTestStatus({ tone: "error", message });
-        showError(message);
-      } else if (
-        result.warning ||
-        ("soulseekConnected" in result && result.soulseekConnected === false)
-      ) {
-        const message = result.message || "slskd is running, but not connected to Soulseek yet.";
-        setTestStatus({ tone: "warning", message });
-        showInfo(message);
-      } else {
-        setTestStatus({ tone: "success", message: "Connected." });
-        showSuccess(result.message || "slskd connection OK");
-      }
-      void queryClient.invalidateQueries({ queryKey: queryKeys.managedSlskd });
-    } catch (error) {
-      const failure = readApiError(error);
-      const message = failure.message || failure.error || "slskd connection failed.";
-      setTestStatus({ tone: "error", message });
-      showError(message);
-    } finally {
-      setTesting(false);
-    }
-  };
-
-  const handleUninstall = async () => {
-    setUninstalling(true);
-    setUninstallError(null);
-    try {
-      const nextStatus = await parseResponse(
-        downloadClientSettingsClient.slskd.managed.uninstall.$post(),
-      );
-      queryClient.setQueryData(queryKeys.managedSlskd, nextStatus);
-      await refreshSettings();
-      setConfirmUninstall(false);
-      setUsername("");
-      setPassword("");
-      showSuccess("Managed slskd uninstalled.");
-    } catch (error) {
-      const failure = readApiError(error);
-      setUninstallError(failure.message || failure.error || "Could not uninstall slskd.");
-    } finally {
-      setUninstalling(false);
-    }
-  };
-
-  const handleSwitchManual = async () => {
-    setSwitchingManual(true);
-    try {
-      const nextStatus = await parseResponse(
-        downloadClientSettingsClient.slskd.managed["switch-manual"].$post(),
-      );
-      queryClient.setQueryData(queryKeys.managedSlskd, nextStatus);
-      await refreshSettings();
-      setManualOverride(true);
-      showInfo("Switched to manual slskd configuration.");
-    } catch (error) {
-      const failure = readApiError(error);
-      showError(failure.message || failure.error || "Could not switch to manual setup.");
-    } finally {
-      setSwitchingManual(false);
-    }
+  const startEditAccount = () => {
+    setUsername(managed.username);
+    setPassword("");
+    setInstallError(null);
+    setEditingAccount(true);
   };
 
   return (
@@ -498,181 +839,47 @@ export function SlskdDetail({ definition }: { definition: DownloadClientDefiniti
             id="managed-slskd-enabled"
             checked={enabled}
             aria-label="Enable slskd"
-            onChange={(event) => handleToggleEnabled(event.target.checked)}
+            onChange={(event) => updateSlskd({ enabled: event.target.checked })}
           />
         </SettingsRow>
       </SettingsGroup>
 
-      <SettingsGroup
-        title="Managed slskd"
-        actions={
-          <button
-            type="button"
-            className="btn btn-ghost btn-sm"
-            disabled={rescanning || managed.status !== "running" || managed.scanningShares}
-            onClick={handleRescan}
-          >
-            {rescanning || managed.scanningShares ? "Scanning…" : "Rescan shares"}
-          </button>
-        }
-      >
-        <SettingsRow label="Status">
-          <span
-            className={`downloads-slskd-status${status.tone !== "ok" ? ` downloads-slskd-status--${status.tone}` : ""}`}
-          >
-            <span
-              className={`downloads-slskd-dot${status.tone !== "ok" ? ` downloads-slskd-dot--${status.tone}` : ""}`}
-              aria-hidden="true"
-            />
-            {status.label}
-          </span>
-        </SettingsRow>
-        <SettingsRow label="Account">
-          <span className="downloads-slskd-mono">{managed.username || "Not set"}</span>
-        </SettingsRow>
-        <SettingsRow label="Shared library">
-          <span
-            className={`downloads-slskd-status${shared.warn ? " downloads-slskd-status--warning" : ""}`}
-          >
-            {shared.text}
-          </span>
-        </SettingsRow>
-        {showEmptyShareWarning ? (
-          <SettingsNote tone="warning">
-            Your Library is empty. Some Soulseek peers block accounts with 0 shared files until
-            music lands.
-          </SettingsNote>
-        ) : null}
-        {managed.skippedFiles > 0 ? (
-          <SettingsNote tone="warning">
-            {managed.skippedFiles.toLocaleString()} Library{" "}
-            {managed.skippedFiles === 1 ? "file" : "files"} on another drive or unsupported
-            filesystem could not be shared.
-          </SettingsNote>
-        ) : null}
-        {managed.error ? <SettingsNote tone="error">{managed.error}</SettingsNote> : null}
-        {testStatus?.tone === "warning" ? (
-          <SettingsNote tone="warning">{testStatus.message}</SettingsNote>
-        ) : null}
-        <SettingsActions status={testStatus?.tone === "warning" ? null : testStatus}>
-          {managed.updateAvailable && managed.latestVersion ? (
-            <button
-              type="button"
-              className="btn btn-primary btn-sm"
-              disabled={updatingSlskd || uninstalling}
-              onClick={handleUpdateSlskd}
-            >
-              {updatingSlskd ? <DotLoader size="xs" label={null} /> : null}
-              {updatingSlskd ? "Updating…" : `Update to ${managed.latestVersion}`}
-            </button>
-          ) : null}
-          <button
-            type="button"
-            className="btn btn-secondary btn-sm"
-            disabled={testing || updatingSlskd || managed.status !== "running"}
-            onClick={handleTest}
-          >
-            {testing ? <DotLoader size="xs" label={null} /> : null}
-            {testing ? "Testing…" : "Test connection"}
-          </button>
-          {managed.status === "running" && !managed.loggedIn ? (
-            <button
-              type="button"
-              className="btn btn-secondary btn-sm"
-              onClick={() => {
-                setUsername(managed.username);
-                setPassword("");
-                setInstallError(null);
-                setEditingAccount(true);
-              }}
-            >
-              Update login
-            </button>
-          ) : null}
-          <button
-            type="button"
-            className="btn btn-ghost-danger btn-sm"
-            disabled={uninstalling}
-            onClick={() => {
-              setUninstallError(null);
-              setConfirmUninstall(true);
-            }}
-          >
-            Uninstall slskd
-          </button>
-        </SettingsActions>
-      </SettingsGroup>
+      <ManagedSlskdStatusGroup
+        managed={managed}
+        rescanning={actions.rescanning}
+        updatingSlskd={actions.updatingSlskd}
+        uninstalling={actions.uninstalling}
+        testing={actions.testing}
+        testStatus={actions.testStatus}
+        onRescan={actions.handleRescan}
+        onUpdateSlskd={actions.handleUpdateSlskd}
+        onTest={actions.handleTest}
+        onEditAccount={startEditAccount}
+        onRequestUninstall={() => {
+          actions.setUninstallError(null);
+          actions.setConfirmUninstall(true);
+        }}
+      />
 
-      <SettingsAdvancedGroup>
-        <SettingsRow label="Soulseek login" help="Change the account managed slskd signs in with.">
-          <button
-            type="button"
-            className="btn btn-secondary btn-sm"
-            onClick={() => {
-              setUsername(managed.username);
-              setPassword("");
-              setInstallError(null);
-              setEditingAccount(true);
-            }}
-          >
-            Update login
-          </button>
-        </SettingsRow>
-        <SettingsRow label="Track priority" htmlFor="managed-slskd-priority">
-          <SettingsInput
-            id="managed-slskd-priority"
-            type="number"
-            min={1}
-            max={1000}
-            value={String(config.priority ?? definition.defaults?.priority ?? 10)}
-            onChange={(event) => {
-              const next = event.target.value;
-              updateSlskd({ priority: next === "" ? 10 : Number(next) });
-            }}
-          />
-        </SettingsRow>
-        <SettingsRow
-          label="Album priority"
-          htmlFor="managed-slskd-album-priority"
-          help="Empty uses track priority."
-        >
-          <SettingsInput
-            id="managed-slskd-album-priority"
-            type="number"
-            min={1}
-            max={1000}
-            value={String(config.albumPriority ?? "")}
-            onChange={(event) => {
-              const next = event.target.value;
-              updateSlskd({ albumPriority: next === "" ? null : Number(next) });
-            }}
-          />
-        </SettingsRow>
-        <SettingsRow
-          label="Connection mode"
-          help="Stop the managed process and connect to your own slskd server instead."
-        >
-          <button
-            type="button"
-            className="btn btn-secondary btn-sm"
-            disabled={switchingManual}
-            onClick={handleSwitchManual}
-          >
-            {switchingManual ? "Switching…" : "Switch to manual"}
-          </button>
-        </SettingsRow>
-      </SettingsAdvancedGroup>
+      <ManagedSlskdAdvancedGroup
+        config={config}
+        defaultPriority={definition.defaults.priority}
+        switchingManual={actions.switchingManual}
+        onEditAccount={startEditAccount}
+        onUpdateSlskd={updateSlskd}
+        onSwitchManual={actions.handleSwitchManual}
+      />
 
       <ConfirmModal
-        open={confirmUninstall}
+        open={actions.confirmUninstall}
         title="Uninstall managed slskd?"
         body="This stops slskd, removes its downloaded binary and app data, and disconnects your Soulseek account from Aurral. Your Library files stay untouched."
         confirmLabel="Uninstall"
         busyLabel="Uninstalling…"
-        busy={uninstalling}
-        error={uninstallError}
-        onCancel={() => setConfirmUninstall(false)}
-        onConfirm={handleUninstall}
+        busy={actions.uninstalling}
+        error={actions.uninstallError}
+        onCancel={() => actions.setConfirmUninstall(false)}
+        onConfirm={actions.handleUninstall}
       />
     </SettingsPage>
   );

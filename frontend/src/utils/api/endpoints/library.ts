@@ -119,11 +119,7 @@ const libraryPageParams = (options: LibraryPageOptions = {}) =>
       // Tri-state: an explicit boolean forces the filter, while `undefined` omits
       // the param so the backend shows what can be played and what Aurral is fetching.
       availableOnly:
-        options.availableOnly === undefined || options.availableOnly === null
-          ? undefined
-          : options.availableOnly === true
-            ? "true"
-            : "false",
+        options.availableOnly == null ? undefined : String(options.availableOnly === true),
     }).filter(
       (entry): entry is [string, string | number] =>
         entry[1] !== undefined && entry[1] !== null && entry[1] !== "",
@@ -348,7 +344,7 @@ let libraryFavoritesWrite: Promise<unknown> = Promise.resolve();
 
 const fetchLibraryFavorites = ({ signal }: SignalOptions = {}) =>
   parseResponse(libraryClient.favorites.$get(undefined, { init: { signal } })).then((favorites) =>
-    favorites?.library
+    Object.hasOwn(favorites, "library")
       ? {
           ...favorites,
           library: { ...favorites.library, ...authenticatedCollections(favorites.library) },
@@ -457,7 +453,7 @@ export const updateLibraryFavorites = (
   writeLibraryFavorites(async () => {
     if (ids.length <= FAVORITES_BATCH_SIZE) {
       const result = await postLibraryFavorites(ids, starred);
-      options?.onApplied?.(Array.isArray(result?.changedIds) ? result.changedIds : ids);
+      options?.onApplied?.(Array.isArray(result.changedIds) ? result.changedIds : ids);
       return result;
     }
     const changedIds: string[] = [];
@@ -465,10 +461,10 @@ export const updateLibraryFavorites = (
     for (let offset = 0; offset < ids.length; offset += FAVORITES_BATCH_SIZE) {
       const batch = ids.slice(offset, offset + FAVORITES_BATCH_SIZE);
       const result = await postLibraryFavorites(batch, starred);
-      const applied = Array.isArray(result?.changedIds) ? result.changedIds : batch;
+      const applied = Array.isArray(result.changedIds) ? result.changedIds : batch;
       changedIds.push(...applied);
       options?.onApplied?.(applied);
-      if (Array.isArray(result?.removed)) removed.push(...result.removed);
+      if (Array.isArray(result.removed)) removed.push(...result.removed);
     }
     return { changedIds, removed: removed.length > 0 ? removed : undefined };
   });
@@ -526,7 +522,6 @@ export const readLibraryLookupCache = (mbids: string[] | null | undefined) => {
 };
 
 const writeLibraryLookupCache = (lookup: ArtistsInLibrary) => {
-  if (!lookup || typeof lookup !== "object") return;
   Object.entries(lookup).forEach(([id, value]) => {
     queryClient.setQueryData(queryKeys.libraryLookup(id), value);
   });
@@ -630,7 +625,7 @@ export type AlbumRequestResult = WithAbsentKeys<
 export const requestAlbumFromSearch = async (
   payload: AlbumRequestPayload,
 ): Promise<AlbumRequestResult> => {
-  const started = { albumMbid: payload?.albumMbid, artistMbid: payload?.artistMbid };
+  const started = { albumMbid: payload.albumMbid, artistMbid: payload.artistMbid };
   const previous = queryClient.getQueryData(queryKeys.activeDownloads);
   const optimistic = queryClient.setQueryData<ActiveDownloads>(
     queryKeys.activeDownloads,
@@ -638,7 +633,7 @@ export const requestAlbumFromSearch = async (
   );
   try {
     const result = await postAlbumRequest(payload);
-    if (result?.status === "available") {
+    if (result.status === "available") {
       void refreshActiveDownloads();
     } else {
       markDownloadStarted(started);
@@ -679,9 +674,9 @@ export const downloadTrackToLibrary = async (
   if (result.queued) {
     markDownloadStarted({
       track: {
-        mbid: track?.trackMbid || null,
-        artistName: track?.artistName,
-        trackName: track?.trackName,
+        mbid: track.trackMbid || null,
+        artistName: track.artistName,
+        trackName: track.trackName,
       },
     });
   } else {

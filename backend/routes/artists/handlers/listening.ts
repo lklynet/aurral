@@ -16,11 +16,7 @@ export default new Hono<AppEnv>()
     (c) => {
       const mbid = c.req.param("mbid");
       if (!UUID_REGEX.test(mbid)) return c.json(invalidMbid(mbid), 400);
-      const listening = getArtistListening(
-        c.var.user.id,
-        mbid,
-        c.req.valid("query").artistName ?? "",
-      );
+      const listening = getArtistListening(c.var.user.id, mbid, c.req.valid("query").artistName);
       c.header("Cache-Control", "private, no-cache");
       return c.json({ listening }, 200);
     },

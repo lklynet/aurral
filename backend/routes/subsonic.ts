@@ -151,25 +151,25 @@ function responseAttributes(status: "ok" | "failed") {
 
 const XML_OMIT_FIELDS = new Set(["albumArtists", "artists", "genres"]);
 
-function renderXmlElement(name: string, value: unknown): string {
-  if (Array.isArray(value)) return value.map((entry) => renderXmlElement(name, entry)).join("");
-  if (value == null) return "";
-  if (typeof value !== "object") {
-    return `<${name}>${escapeXml(value)}</${name}>`;
-  }
-
+function renderXmlObject(name: string, value: object): string {
   const text: unknown = Object.hasOwn(value, "value") ? Reflect.get(value, "value") : null;
-  const attributes = [];
-  const children = [];
+  const attributes: string[] = [];
+  const children: string[] = [];
   for (const [key, entry] of Object.entries(value)) {
-    if (XML_OMIT_FIELDS.has(key) || key === "value") continue;
-    if (entry == null || entry === undefined) continue;
+    if (XML_OMIT_FIELDS.has(key) || key === "value" || entry == null) continue;
     if (typeof entry === "object") children.push(renderXmlElement(key, entry));
     else attributes.push(`${key}="${escapeXml(entry)}"`);
   }
   const opening = `<${name}${attributes.length ? ` ${attributes.join(" ")}` : ""}>`;
   const body = [text == null ? "" : escapeXml(text), ...children].join("");
-  return body ? `${opening}${body}</${name}>` : opening.slice(0, -1) + "/>";
+  return body ? `${opening}${body}</${name}>` : `${opening.slice(0, -1)}/>`;
+}
+
+function renderXmlElement(name: string, value: unknown): string {
+  if (Array.isArray(value)) return value.map((entry) => renderXmlElement(name, entry)).join("");
+  if (value == null) return "";
+  if (typeof value !== "object") return `<${name}>${escapeXml(value)}</${name}>`;
+  return renderXmlObject(name, value);
 }
 
 // Most Subsonic fields are XML attributes, but artist info fields are child elements.
@@ -243,59 +243,56 @@ function requestedFormat(params: SubsonicParams) {
   return format === "xml" || format === "json" ? format : null;
 }
 
-function validateRequest(
+function validateProtocolVersion(rawVersion: string): SubsonicFailure | null {
+  const version = parseVersion(rawVersion);
+  if (!version || version.major < 1) {
+    return [20, "Incompatible Subsonic REST protocol version. Client must upgrade."];
+  }
+  if (version.major > 1 || (version.major === 1 && version.minor > 16)) {
+    return [30, "Incompatible Subsonic REST protocol version. Server must upgrade."];
+  }
+  return null;
+}
+
+function validateAuthParams(
   params: SubsonicParams,
-  format: SubsonicFormat | null,
-): SubsonicValidation {
-  if (!format)
-    return { format: "xml", error: [0, "Unsupported response format. Use xml or json."] };
-
+): { error: SubsonicFailure } | { password: string; token: string; salt: string } {
   const apiKey = getParameter(params, "apiKey");
-  for (const parameter of ["v", "c"]) {
-    if (!getParameter(params, parameter)) {
-      return { format, error: [10, `Required parameter is missing: ${parameter}`] };
-    }
-  }
   if (!apiKey && !getParameter(params, "u")) {
-    return { format, error: [10, "Required parameter is missing: u"] };
+    return { error: [10, "Required parameter is missing: u"] };
   }
-
   const password = getParameter(params, "p");
   const token = getParameter(params, "t");
   const salt = getParameter(params, "s");
   const providedMechanisms =
     Number(Boolean(password)) + Number(Boolean(token || salt)) + Number(Boolean(apiKey));
   if (providedMechanisms > 1 || (apiKey && getParameter(params, "u"))) {
-    return { format, error: [43, "Multiple conflicting authentication mechanisms provided"] };
+    return { error: [43, "Multiple conflicting authentication mechanisms provided"] };
   }
-  if (apiKey) {
-    return { format, error: [42, "API key authentication is not supported"] };
-  }
+  if (apiKey) return { error: [42, "API key authentication is not supported"] };
   if (!password && !(token && salt)) {
-    return { format, error: [10, "Required parameter is missing: p or t/s"] };
+    return { error: [10, "Required parameter is missing: p or t/s"] };
   }
+  return { password, token, salt };
+}
 
-  const version = parseVersion(getParameter(params, "v"));
-  if (!version) {
-    return {
-      format,
-      error: [20, "Incompatible Subsonic REST protocol version. Client must upgrade."],
-    };
+function validateRequest(
+  params: SubsonicParams,
+  format: SubsonicFormat | null,
+): SubsonicValidation {
+  if (!format) {
+    return { format: "xml", error: [0, "Unsupported response format. Use xml or json."] };
   }
-  if (version.major > 1 || (version.major === 1 && version.minor > 16)) {
-    return {
-      format,
-      error: [30, "Incompatible Subsonic REST protocol version. Server must upgrade."],
-    };
+  for (const parameter of ["v", "c"]) {
+    if (!getParameter(params, parameter)) {
+      return { format, error: [10, `Required parameter is missing: ${parameter}`] };
+    }
   }
-  if (version.major < 1) {
-    return {
-      format,
-      error: [20, "Incompatible Subsonic REST protocol version. Client must upgrade."],
-    };
-  }
-
-  return { format, password, token, salt };
+  const authParams = validateAuthParams(params);
+  if ("error" in authParams) return { format, error: authParams.error };
+  const versionError = validateProtocolVersion(getParameter(params, "v"));
+  if (versionError) return { format, error: versionError };
+  return { format, ...authParams };
 }
 
 const artistSortKey = (name: string) => {
@@ -309,34 +306,49 @@ const artistSortKey = (name: string) => {
     : value;
 };
 
+function compareArtistGroupKeys(a: string, b: string) {
+  if (a === b) return 0;
+  if (a === "#") return 1;
+  if (b === "#") return -1;
+  return a < b ? -1 : 1;
+}
+
 const groupArtists = <T extends { name: string }>(artists: T[]) => {
   const groups = new Map<string, T[]>();
   for (const artist of artists) {
     const name = artistSortKey(artist.name);
     const first = [...name][0] || "#";
     const key = /^\p{L}$/u.test(first) ? first.toUpperCase() : "#";
-    if (!groups.has(key)) groups.set(key, []);
-    groups.get(key)!.push(artist);
+    const bucket = groups.get(key) ?? [];
+    if (!groups.has(key)) groups.set(key, bucket);
+    bucket.push(artist);
   }
   return [...groups.entries()]
-    .sort(([a], [b]) => (a === b ? 0 : a === "#" ? 1 : b === "#" ? -1 : a < b ? -1 : 1))
+    .sort(([a], [b]) => compareArtistGroupKeys(a, b))
     .map(([name, artist]) => ({
       name,
       artist: artist.sort((a, b) => artistSortKey(a.name).localeCompare(artistSortKey(b.name))),
     }));
 };
 
+function resolveAuthenticatedUser(
+  params: SubsonicParams,
+  password: string | undefined,
+  token: string | undefined,
+  salt: string | undefined,
+) {
+  const username = getParameter(params, "u");
+  if (!password) return resolveSubsonicTokenUser(username, token ?? "", salt ?? "");
+  const decodedPassword = decodePassword(password);
+  return decodedPassword == null ? null : resolveUser(username, decodedPassword);
+}
+
 function authenticate(params: SubsonicParams, method: string) {
   const validation = validateRequest(params, requestedFormat(params));
   if (validation.error) return { format: validation.format, error: validation.error };
 
   const { format, password, token, salt } = validation;
-  const decodedPassword = password ? decodePassword(password) : null;
-  const user = password
-    ? decodedPassword == null
-      ? null
-      : resolveUser(getParameter(params, "u"), decodedPassword)
-    : resolveSubsonicTokenUser(getParameter(params, "u"), token, salt);
+  const user = resolveAuthenticatedUser(params, password, token, salt);
   if (user) return { format, user };
   logger.debug("subsonic", "Authentication failed", {
     username: getParameter(params, "u"),
@@ -369,145 +381,301 @@ const formParameters = (c: Context<AppEnv>) =>
     ? c.req.parseBody({ all: true })
     : {};
 
-async function handleSubsonicRequest(c: Context<AppEnv>, requestedMethod: string) {
-  // OpenSubsonic formPost: parameters may arrive in a urlencoded body; query wins on conflicts.
-  const params: SubsonicParams = { ...(await formParameters(c)), ...c.req.queries() };
-  for (const name of [
-    "id",
-    "albumId",
-    "artistId",
-    "playlistId",
-    "songId",
-    "songIdToAdd",
-    "current",
-  ]) {
-    if (Object.hasOwn(params, name)) params[name] = repairDoubleEncodedId(params[name]);
-  }
-  const method = requestedMethod.replace(/\.view$/i, "").toLowerCase();
-  if (method === "getopensubsonicextensions") {
-    // Must be reachable without any authentication parameters so clients can probe capabilities.
-    const format = requestedFormat(params);
-    if (!format) {
-      return reply(c, failedResponse("xml", 0, "Unsupported response format. Use xml or json."));
-    }
-    return reply(
-      c,
-      renderResponse(format, "ok", null, { openSubsonicExtensions: SUPPORTED_EXTENSIONS }),
-    );
-  }
+type SubsonicUser = NonNullable<ReturnType<typeof resolveUser>>;
 
-  if (method === "artistimage") {
-    const id = getParameter(params, "id");
-    const artwork =
-      id.startsWith("artist:") && hasArtistImageSignature(id, getParameter(params, "sig"))
-        ? await resolveLibraryArtwork(id)
-        : null;
-    if (!artwork) return notFound(c, "Cover art not found");
-    c.header("Cache-Control", "public, max-age=86400");
-    const sent = await sendViaNode(c, sendFile, artwork.filePath, {
-      contentType: artwork.contentType,
+type SubsonicDispatchContext = {
+  c: Context<AppEnv>;
+  params: SubsonicParams;
+  format: SubsonicFormat;
+  user: SubsonicUser;
+  method: string;
+  ok: (data?: Record<string, unknown>) => Response;
+  fail: (...failure: SubsonicFailure) => Response;
+  artistImageUrl: (id: string) => string;
+  withImage: <T extends { id: string }>(artist: T) => T & { artistImageUrl: string };
+};
+
+type SubsonicHandler = (ctx: SubsonicDispatchContext) => Response | Promise<Response>;
+
+const DOUBLE_ENCODED_ID_PARAMS = [
+  "id",
+  "albumId",
+  "artistId",
+  "playlistId",
+  "songId",
+  "songIdToAdd",
+  "current",
+];
+
+async function handlePublicArtistImage(c: Context<AppEnv>, params: SubsonicParams) {
+  const id = getParameter(params, "id");
+  const artwork =
+    id.startsWith("artist:") && hasArtistImageSignature(id, getParameter(params, "sig"))
+      ? await resolveLibraryArtwork(id)
+      : null;
+  if (!artwork) return notFound(c, "Cover art not found");
+  c.header("Cache-Control", "public, max-age=86400");
+  const sent = await sendViaNode(c, sendFile, artwork.filePath, {
+    contentType: artwork.contentType,
+    dotfiles: "deny",
+  });
+  return sent || notFound(c, "Cover art not found");
+}
+
+async function handleStream({ c, params, user, fail }: SubsonicDispatchContext) {
+  const filePath = resolveStreamPath(getParameter(params, "id"), user);
+  if (!filePath) return notFound(c, "Track file missing");
+  const outputFormat = v.safeParse(streamFormat, getParameter(params, "format"));
+  if (!outputFormat.success) return fail(0, "Unsupported audio format");
+  const maxBitRate = v.safeParse(streamBitRate, getParameter(params, "maxBitRate"));
+  if (!maxBitRate.success) return fail(0, "maxBitRate must be zero or at least 8 kbps");
+  const timeOffset = v.safeParse(streamOffset, getParameter(params, "timeOffset"));
+  if (!timeOffset.success) return fail(0, "timeOffset must be a nonnegative number of seconds");
+  const sent = await sendViaNode(c, streamLibraryAudioPath, filePath, {
+    format: outputFormat.output,
+    maxBitRate: maxBitRate.output,
+    timeOffset: timeOffset.output,
+  });
+  return sent || notFound(c, "Track file missing");
+}
+
+function handleGetUser({ user, ok }: SubsonicDispatchContext) {
+  const isAdmin = user.role === "admin";
+  return ok({
+    user: {
+      username: user.username,
+      adminRole: isAdmin,
+      commentRole: false,
+      coverArtRole: true,
+      downloadRole: true,
+      folder: [1],
+      jukeboxRole: false,
+      playlistRole: hasPermission(user, "accessPlaylists"),
+      podcastRole: false,
+      scrobblingEnabled: true,
+      settingsRole: isAdmin,
+      shareRole: false,
+      streamRole: true,
+      uploadRole: false,
+      videoConversionRole: false,
+    },
+  });
+}
+
+function handleScrobble({ params, user, ok, fail }: SubsonicDispatchContext) {
+  const ids = getParameters(params, ["id"]);
+  if (ids.length === 0) return fail(10, "Required parameter is missing: id");
+  const times = getParameters(params, ["time"]);
+  const submission = !["false", "0", "no"].includes(
+    getParameter(params, "submission").toLowerCase(),
+  );
+  ids.forEach((id, index) => {
+    const resolved = resolveSong(id, user);
+    if (!resolved) return;
+    const { song, trackId, entry, albumMbid, artistMbid } = resolved;
+    const track = {
+      trackId,
+      title: song.title,
+      artist: song.artist,
+      album: song.album,
+      albumId: song.albumId,
+      albumMbid,
+      artistMbid,
+      trackMbid: song.musicBrainzId,
+      durationMs: Number(song.duration || 0) * 1000,
+    };
+    if (submission) {
+      const event = recordPlayEvent(user.id, {
+        ...track,
+        playedAt: times[index] || undefined,
+        source: "subsonic",
+      });
+      if (event) showScrobbleAsNowPlaying(user.id, event, entry);
+    } else {
+      void sendNowPlaying(user.id, track, entry);
+    }
+  });
+  return ok();
+}
+
+function handleSavePlayQueue({ params, user, method, ok, fail }: SubsonicDispatchContext) {
+  const ids = getParameters(params, ["id"]);
+  const rawPosition = getParameter(params, "position");
+  const position = rawPosition ? Math.round(Number(rawPosition)) : null;
+  if (position != null && !(Number.isSafeInteger(position) && position >= 0)) {
+    return fail(0, "position must be a nonnegative number of milliseconds");
+  }
+  let current = getParameter(params, "current");
+  if (method === "saveplayqueuebyindex" && ids.length) {
+    const index = getParameter(params, "currentIndex");
+    if (!index) return fail(10, "Required parameter is missing: currentIndex");
+    if (!isNonNegativeInteger(index) || Number(index) >= ids.length) {
+      return fail(0, "currentIndex must point at one of the ids");
+    }
+    current = ids[Number(index)] ?? "";
+  }
+  savePlayQueue(user, { ids, current, position, changedBy: getParameter(params, "c") });
+  return ok();
+}
+
+function handleGetAlbumList({ params, user, method, ok }: SubsonicDispatchContext) {
+  const albums = getAlbumList(
+    {
+      fromYear: getParameter(params, "fromYear"),
+      genre: getParameter(params, "genre"),
+      offset: getParameter(params, "offset"),
+      size: getParameter(params, "size"),
+      toYear: getParameter(params, "toYear"),
+      type: getParameter(params, "type"),
+      musicFolderId: getParameter(params, "musicFolderId"),
+    },
+    user,
+  );
+  return ok(
+    method === "getalbumlist"
+      ? { albumList: { album: albums.map(toChildAlbum) } }
+      : { albumList2: { album: albums } },
+  );
+}
+
+async function handleGetArtistInfo({
+  params,
+  format,
+  method,
+  ok,
+  fail,
+  artistImageUrl,
+}: SubsonicDispatchContext) {
+  const info = await getArtistInfo(getParameter(params, "id"));
+  if (!info) return fail(70, "Requested data was not found");
+  const { id, ...artistInfo } = info;
+  const imageUrl = artistImageUrl(id);
+  const fields = {
+    ...artistInfo,
+    smallImageUrl: imageUrl,
+    mediumImageUrl: imageUrl,
+    largeImageUrl: imageUrl,
+  };
+  return ok({
+    [method === "getartistinfo" ? "artistInfo" : "artistInfo2"]:
+      format === "xml" ? asXmlElements(fields) : fields,
+  });
+}
+
+function handleSearch({ params, user, method, ok, withImage }: SubsonicDispatchContext) {
+  const query = normalizeSearchQuery(getParameter(params, "query"));
+  const result = searchLibrary(
+    query,
+    {
+      musicFolderId: getParameter(params, "musicFolderId"),
+      artistCount: getParameter(params, "artistCount"),
+      artistOffset: getParameter(params, "artistOffset"),
+      albumCount: getParameter(params, "albumCount"),
+      albumOffset: getParameter(params, "albumOffset"),
+      songCount: getParameter(params, "songCount"),
+      songOffset: getParameter(params, "songOffset"),
+    },
+    user,
+  );
+  return ok(
+    method === "search3"
+      ? { searchResult3: { ...result, artist: result.artist.map(withImage) } }
+      : {
+          searchResult2: {
+            artist: result.artist.map(toIndexArtist).map(withImage),
+            album: result.album.map(toChildAlbum),
+            song: result.song,
+          },
+        },
+  );
+}
+
+async function handleCreatePlaylist({ params, user, ok, fail }: SubsonicDispatchContext) {
+  const playlistId = getParameter(params, "playlistId");
+  const name = getParameter(params, "name");
+  if (!playlistId && !name) return fail(10, "Required parameter is missing: name");
+  try {
+    const playlist = playlistId
+      ? await updateSubsonicPlaylist(user, {
+          playlistId,
+          name: name || undefined,
+          comment: Object.hasOwn(params, "comment") ? getParameter(params, "comment") : undefined,
+          songIds: getParameters(params, ["songId"]),
+        })
+      : await createSubsonicPlaylist(user, { name, songIds: getParameters(params, ["songId"]) });
+    if (!playlist) return fail(70, "Requested data was not found");
+    return ok({
+      playlist: getSubsonicPlaylist(`shared:${encodeURIComponent(playlist.id)}`, user),
+    });
+  } catch (error) {
+    return fail(...playlistEditFailure(error));
+  }
+}
+
+async function handleUpdatePlaylist({ params, user, ok, fail }: SubsonicDispatchContext) {
+  const playlistId = getParameter(params, "playlistId");
+  if (!playlistId) return fail(10, "Required parameter is missing: playlistId");
+  const songIndexesToRemove = getParameters(params, ["songIndexToRemove"]).map((value) =>
+    /^\d+$/.test(value) ? Number(value) : value,
+  );
+  try {
+    const playlist = await updateSubsonicPlaylist(user, {
+      playlistId,
+      name: Object.hasOwn(params, "name") ? getParameter(params, "name") : undefined,
+      comment: Object.hasOwn(params, "comment") ? getParameter(params, "comment") : undefined,
+      songIdsToAdd: getParameters(params, ["songIdToAdd"]),
+      songIndexesToRemove,
+    });
+    return playlist ? ok() : fail(70, "Requested data was not found");
+  } catch (error) {
+    return fail(...playlistEditFailure(error));
+  }
+}
+
+async function handleGetCoverArt({ c, params, user }: SubsonicDispatchContext) {
+  const id = getParameter(params, "id");
+  const size = Number(getParameter(params, "size"));
+  const customArtwork = resolveCustomArtwork(id, user);
+  if (customArtwork) {
+    c.header("Cache-Control", "private, max-age=31536000, immutable");
+    const sent = await sendImageFile(c, customArtwork.filePath, size, {
+      contentType: customArtwork.contentType,
       dotfiles: "deny",
     });
     return sent || notFound(c, "Cover art not found");
   }
-
-  const auth = authenticate(params, requestedMethod);
-  if (auth.error) return reply(c, failedResponse(auth.format, ...auth.error));
-  const { format, user } = auth;
-  const ok = (data: Record<string, unknown> = {}) =>
-    reply(c, renderResponse(format, "ok", null, data));
-  const fail = (...failure: SubsonicFailure) => reply(c, failedResponse(format, ...failure));
-  let imageKey: ReturnType<typeof getSettingsEncryptionKey> | undefined;
-  const artistImageUrl = (id: string) =>
-    `${c.var.protocol}://${c.req.header("host")}/rest/artistImage?id=${encodeURIComponent(id)}&sig=${artistImageSignature(id, (imageKey ??= getSettingsEncryptionKey()))}`;
-  const withImage = <T extends { id: string }>(artist: T) => ({
-    ...artist,
-    artistImageUrl: artistImageUrl(artist.id),
-  });
-
-  if (method === "ping") return ok();
-  if (method === "stream") {
-    const filePath = resolveStreamPath(getParameter(params, "id"), user);
-    if (!filePath) return notFound(c, "Track file missing");
-    const outputFormat = v.safeParse(streamFormat, getParameter(params, "format"));
-    if (!outputFormat.success) return fail(0, "Unsupported audio format");
-    const maxBitRate = v.safeParse(streamBitRate, getParameter(params, "maxBitRate"));
-    if (!maxBitRate.success) return fail(0, "maxBitRate must be zero or at least 8 kbps");
-    const timeOffset = v.safeParse(streamOffset, getParameter(params, "timeOffset"));
-    if (!timeOffset.success) return fail(0, "timeOffset must be a nonnegative number of seconds");
-    const sent = await sendViaNode(c, streamLibraryAudioPath, filePath, {
-      format: outputFormat.output,
-      maxBitRate: maxBitRate.output,
-      timeOffset: timeOffset.output,
-    });
-    return sent || notFound(c, "Track file missing");
-  }
-  if (method === "getuser") {
-    const isAdmin = user.role === "admin";
-    return ok({
-      user: {
-        username: user.username,
-        adminRole: isAdmin,
-        commentRole: false,
-        coverArtRole: true,
-        downloadRole: true,
-        folder: [1],
-        jukeboxRole: false,
-        playlistRole: hasPermission(user, "accessPlaylists"),
-        podcastRole: false,
-        scrobblingEnabled: true,
-        settingsRole: isAdmin,
-        shareRole: false,
-        streamRole: true,
-        uploadRole: false,
-        videoConversionRole: false,
-      },
-    });
-  }
-  if (method === "scrobble") {
-    const ids = getParameters(params, ["id"]);
-    if (ids.length === 0) return fail(10, "Required parameter is missing: id");
-    const times = getParameters(params, ["time"]);
-    const submission = !["false", "0", "no"].includes(
-      getParameter(params, "submission").toLowerCase(),
+  const playlistArtwork = await resolvePlaylistArtwork(id, user);
+  if (playlistArtwork) {
+    c.header(
+      "Cache-Control",
+      playlistArtwork.versioned ? "private, max-age=31536000, immutable" : "private, max-age=86400",
     );
-    ids.forEach((id, index) => {
-      const resolved = resolveSong(id, user);
-      if (!resolved) return;
-      const { song, trackId, entry, albumMbid, artistMbid } = resolved;
-      const track = {
-        trackId,
-        title: song.title,
-        artist: song.artist,
-        album: song.album,
-        albumId: song.albumId,
-        albumMbid,
-        artistMbid,
-        trackMbid: song.musicBrainzId,
-        durationMs: Number(song.duration || 0) * 1000,
-      };
-      if (submission) {
-        const event = recordPlayEvent(user.id, {
-          ...track,
-          playedAt: times[index] || undefined,
-          source: "subsonic",
-        });
-        if (event) showScrobbleAsNowPlaying(user.id, event, entry);
-      } else {
-        void sendNowPlaying(user.id, track, entry);
-      }
+    const sent = await sendImageFile(c, playlistArtwork.safePath, size);
+    return sent || notFound(c, "Cover art not found");
+  }
+  const libraryArtwork = await resolveLibraryArtwork(id, size);
+  if (libraryArtwork) {
+    c.header("Cache-Control", "private, max-age=86400");
+    const sent = await sendViaNode(c, sendFile, libraryArtwork.filePath, {
+      contentType: libraryArtwork.contentType,
+      dotfiles: "deny",
     });
-    return ok();
+    return sent || notFound(c, "Cover art not found");
   }
-  if (method === "getlicense") {
-    return ok({ license: { valid: true } });
-  }
-  if (method === "getmusicfolders") {
-    return ok({
-      musicFolders: { musicFolder: [{ id: 1, name: APP_NAME }] },
-    });
-  }
-  if (method === "getscanstatus") {
+  const artworkUrl = await resolveArtworkUrl(id);
+  if (!artworkUrl) return notFound(c, "Cover art not found");
+  c.header("Cache-Control", "public, max-age=31536000, immutable");
+  return c.redirect(artworkUrl, 302);
+}
+
+const SUBSONIC_HANDLERS: Partial<Record<string, SubsonicHandler>> = {
+  ping: ({ ok }) => ok(),
+  stream: handleStream,
+  getuser: handleGetUser,
+  scrobble: handleScrobble,
+  getlicense: ({ ok }) => ok({ license: { valid: true } }),
+  getmusicfolders: ({ ok }) => ok({ musicFolders: { musicFolder: [{ id: 1, name: APP_NAME }] } }),
+  getscanstatus: ({ ok }) => {
     const jobId = getScheduledLibraryScanJobId();
     const status = jobId == null ? null : getLibraryScanStatus(jobId);
     return ok({
@@ -516,66 +684,17 @@ async function handleSubsonicRequest(c: Context<AppEnv>, requestedMethod: string
         ...(status?.progress?.stage === "files" && { count: status.progress.done }),
       },
     });
-  }
-  if (method === "getnowplaying") {
-    return ok({ nowPlaying: { entry: nowPlayingSongs(user) } });
-  }
-  if (method === "getbookmarks") {
-    return ok({ bookmarks: { bookmark: [] } });
-  }
-  if (method === "saveplayqueue" || method === "saveplayqueuebyindex") {
-    const ids = getParameters(params, ["id"]);
-    const rawPosition = getParameter(params, "position");
-    const position = rawPosition ? Math.round(Number(rawPosition)) : null;
-    if (position != null && !(Number.isSafeInteger(position) && position >= 0)) {
-      return fail(0, "position must be a nonnegative number of milliseconds");
-    }
-    let current = getParameter(params, "current");
-    if (method === "saveplayqueuebyindex" && ids.length) {
-      const index = getParameter(params, "currentIndex");
-      if (!index) return fail(10, "Required parameter is missing: currentIndex");
-      if (!isNonNegativeInteger(index) || Number(index) >= ids.length) {
-        return fail(0, "currentIndex must point at one of the ids");
-      }
-      current = ids[Number(index)] ?? "";
-    }
-    savePlayQueue(user, {
-      ids,
-      current,
-      position,
-      changedBy: getParameter(params, "c"),
-    });
-    return ok();
-  }
-  if (method === "getplayqueue") {
-    return ok({ playQueue: getPlayQueue(user) });
-  }
-  if (method === "getplayqueuebyindex") {
-    return ok({ playQueueByIndex: getPlayQueueByIndex(user) });
-  }
-  if (method === "getalbumlist" || method === "getalbumlist2") {
-    const albums = getAlbumList(
-      {
-        fromYear: getParameter(params, "fromYear"),
-        genre: getParameter(params, "genre"),
-        offset: getParameter(params, "offset"),
-        size: getParameter(params, "size"),
-        toYear: getParameter(params, "toYear"),
-        type: getParameter(params, "type"),
-        musicFolderId: getParameter(params, "musicFolderId"),
-      },
-      user,
-    );
-    return ok(
-      method === "getalbumlist"
-        ? { albumList: { album: albums.map(toChildAlbum) } }
-        : { albumList2: { album: albums } },
-    );
-  }
-  if (method === "getgenres") {
-    return ok({ genres: { genre: getGenres() } });
-  }
-  if (method === "getsongsbygenre") {
+  },
+  getnowplaying: ({ user, ok }) => ok({ nowPlaying: { entry: nowPlayingSongs(user) } }),
+  getbookmarks: ({ ok }) => ok({ bookmarks: { bookmark: [] } }),
+  saveplayqueue: handleSavePlayQueue,
+  saveplayqueuebyindex: handleSavePlayQueue,
+  getplayqueue: ({ user, ok }) => ok({ playQueue: getPlayQueue(user) }),
+  getplayqueuebyindex: ({ user, ok }) => ok({ playQueueByIndex: getPlayQueueByIndex(user) }),
+  getalbumlist: handleGetAlbumList,
+  getalbumlist2: handleGetAlbumList,
+  getgenres: ({ ok }) => ok({ genres: { genre: getGenres() } }),
+  getsongsbygenre: ({ params, user, ok, fail }) => {
     const genre = getParameter(params, "genre").trim();
     if (!genre) return fail(10, "Required parameter is missing: genre");
     return ok({
@@ -591,9 +710,9 @@ async function handleSubsonicRequest(c: Context<AppEnv>, requestedMethod: string
         ),
       },
     });
-  }
-  if (method === "getrandomsongs") {
-    return ok({
+  },
+  getrandomsongs: ({ params, user, ok }) =>
+    ok({
       randomSongs: {
         song: getRandomSongs(
           {
@@ -606,17 +725,15 @@ async function handleSubsonicRequest(c: Context<AppEnv>, requestedMethod: string
           user,
         ),
       },
-    });
-  }
-  if (method === "getartists") {
-    return ok({
+    }),
+  getartists: ({ user, ok, withImage }) =>
+    ok({
       artists: {
         ignoredArticles: IGNORED_ARTICLES,
         index: groupArtists(listArtists(user).map(withImage)),
       },
-    });
-  }
-  if (method === "getindexes") {
+    }),
+  getindexes: ({ params, user, ok, withImage }) => {
     const lastModified = getLibraryLastModified(user);
     const ifModifiedSince = Number.parseInt(getParameter(params, "ifModifiedSince"), 10);
     const unchanged = Number.isFinite(ifModifiedSince) && ifModifiedSince >= lastModified;
@@ -629,40 +746,27 @@ async function handleSubsonicRequest(c: Context<AppEnv>, requestedMethod: string
         }),
       },
     });
-  }
-  if (method === "getartist") {
+  },
+  getartist: ({ params, user, ok, fail, withImage }) => {
     const artist = getArtist(getParameter(params, "id"), user);
     return artist ? ok({ artist: withImage(artist) }) : fail(70, "Requested data was not found");
-  }
-  if (method === "getartistinfo" || method === "getartistinfo2") {
-    const info = await getArtistInfo(getParameter(params, "id"));
-    if (!info) return fail(70, "Requested data was not found");
-    const { id, ...artistInfo } = info;
-    const imageUrl = artistImageUrl(id);
-    const fields = {
-      ...artistInfo,
-      smallImageUrl: imageUrl,
-      mediumImageUrl: imageUrl,
-      largeImageUrl: imageUrl,
-    };
-    return ok({
-      [method === "getartistinfo" ? "artistInfo" : "artistInfo2"]:
-        format === "xml" ? asXmlElements(fields) : fields,
-    });
-  }
-  if (method === "getalbuminfo" || method === "getalbuminfo2") {
-    return getAlbum(getParameter(params, "id"))
+  },
+  getartistinfo: handleGetArtistInfo,
+  getartistinfo2: handleGetArtistInfo,
+  getalbuminfo: ({ params, ok, fail }) =>
+    getAlbum(getParameter(params, "id"))
       ? ok({ albumInfo: {} })
-      : fail(70, "Requested data was not found");
-  }
-  if (method === "getlyricsbysongid") {
+      : fail(70, "Requested data was not found"),
+  getalbuminfo2: ({ params, ok, fail }) =>
+    getAlbum(getParameter(params, "id"))
+      ? ok({ albumInfo: {} })
+      : fail(70, "Requested data was not found"),
+  getlyricsbysongid: async ({ params, user, ok, fail }) => {
     const id = getParameter(params, "id");
     if (!id) return fail(10, "Required parameter is missing: id");
-    return ok({
-      lyricsList: { structuredLyrics: await getLyricsBySongId(id, user) },
-    });
-  }
-  if (method === "getlyrics") {
+    return ok({ lyricsList: { structuredLyrics: await getLyricsBySongId(id, user) } });
+  },
+  getlyrics: async ({ params, user, ok }) => {
     const song = findUniqueLibrarySong(
       getParameter(params, "artist"),
       getParameter(params, "title"),
@@ -675,125 +779,76 @@ async function handleSubsonicRequest(c: Context<AppEnv>, requestedMethod: string
         value: lyrics[0]?.line.map((line) => line.value).join("\n") || "",
       },
     });
-  }
-  if (method === "getinternetradiostations") {
-    return ok({
-      internetRadioStations: { internetRadioStation: [] },
-    });
-  }
-  if (method === "getpodcasts") {
-    return ok({ podcasts: { channel: [] } });
-  }
-  if (method === "getsimilarsongs" || method === "getsimilarsongs2") {
+  },
+  getinternetradiostations: ({ ok }) => ok({ internetRadioStations: { internetRadioStation: [] } }),
+  getpodcasts: ({ ok }) => ok({ podcasts: { channel: [] } }),
+  getsimilarsongs: async ({ params, user, ok, fail }) => {
     const id = getParameter(params, "id");
     if (!id) return fail(10, "Required parameter is missing: id");
     const song = await getSimilarSongs(
       id,
-      { count: getParameter(params, "count"), artistOnly: method === "getsimilarsongs2" },
+      { count: getParameter(params, "count"), artistOnly: false },
       user,
     );
-    return ok({ [method === "getsimilarsongs" ? "similarSongs" : "similarSongs2"]: { song } });
-  }
-  if (method === "getalbum") {
+    return ok({ similarSongs: { song } });
+  },
+  getsimilarsongs2: async ({ params, user, ok, fail }) => {
+    const id = getParameter(params, "id");
+    if (!id) return fail(10, "Required parameter is missing: id");
+    const song = await getSimilarSongs(
+      id,
+      { count: getParameter(params, "count"), artistOnly: true },
+      user,
+    );
+    return ok({ similarSongs2: { song } });
+  },
+  getalbum: ({ params, user, ok, fail }) => {
     const album = getAlbum(getParameter(params, "id"), user);
     return album ? ok({ album }) : fail(70, "Requested data was not found");
-  }
-  if (method === "getsong") {
+  },
+  getsong: ({ params, user, ok, fail }) => {
     const song = getSong(getParameter(params, "id"), user);
     return song ? ok({ song }) : fail(70, "Requested data was not found");
-  }
-  if (method === "getmusicdirectory") {
+  },
+  getmusicdirectory: ({ params, user, ok, fail }) => {
     const directory = getMusicDirectory(getParameter(params, "id"), user);
     return directory ? ok({ directory }) : fail(70, "Requested data was not found");
-  }
-  if (method === "search3" || method === "search2") {
-    const query = normalizeSearchQuery(getParameter(params, "query"));
-    const result = searchLibrary(
-      query,
-      {
-        musicFolderId: getParameter(params, "musicFolderId"),
-        artistCount: getParameter(params, "artistCount"),
-        artistOffset: getParameter(params, "artistOffset"),
-        albumCount: getParameter(params, "albumCount"),
-        albumOffset: getParameter(params, "albumOffset"),
-        songCount: getParameter(params, "songCount"),
-        songOffset: getParameter(params, "songOffset"),
-      },
-      user,
-    );
-    return ok(
-      method === "search3"
-        ? { searchResult3: { ...result, artist: result.artist.map(withImage) } }
-        : {
-            searchResult2: {
-              artist: result.artist.map(toIndexArtist).map(withImage),
-              album: result.album.map(toChildAlbum),
-              song: result.song,
-            },
-          },
-    );
-  }
-  if (method === "getplaylists") {
+  },
+  search2: handleSearch,
+  search3: handleSearch,
+  getplaylists: ({ user, ok }) => ok({ playlists: { playlist: getSubsonicPlaylists(user) } }),
+  createplaylist: handleCreatePlaylist,
+  getstarred: ({ user, ok, withImage }) => {
+    const starred = getStarred(user);
     return ok({
-      playlists: {
-        playlist: getSubsonicPlaylists(user),
+      starred: {
+        artist: starred.artist.map(toIndexArtist).map(withImage),
+        album: starred.album.map(toChildAlbum),
+        song: starred.song,
       },
     });
-  }
-  if (method === "createplaylist") {
-    const playlistId = getParameter(params, "playlistId");
-    const name = getParameter(params, "name");
-    if (!playlistId && !name) {
-      return fail(10, "Required parameter is missing: name");
-    }
-    try {
-      const playlist = playlistId
-        ? await updateSubsonicPlaylist(user, {
-            playlistId,
-            name: name || undefined,
-            comment: Object.hasOwn(params, "comment") ? getParameter(params, "comment") : undefined,
-            songIds: getParameters(params, ["songId"]),
-          })
-        : await createSubsonicPlaylist(user, {
-            name,
-            songIds: getParameters(params, ["songId"]),
-          });
-      if (!playlist) return fail(70, "Requested data was not found");
-      return ok({
-        playlist: getSubsonicPlaylist(`shared:${encodeURIComponent(playlist.id)}`, user),
-      });
-    } catch (error) {
-      return fail(...playlistEditFailure(error));
-    }
-  }
-  if (method === "getstarred" || method === "getstarred2") {
+  },
+  getstarred2: ({ user, ok, withImage }) => {
     const starred = getStarred(user);
-    return ok(
-      method === "getstarred2"
-        ? { starred2: { ...starred, artist: starred.artist.map(withImage) } }
-        : {
-            starred: {
-              artist: starred.artist.map(toIndexArtist).map(withImage),
-              album: starred.album.map(toChildAlbum),
-              song: starred.song,
-            },
-          },
-    );
-  }
-  if (method === "setrating") {
+    return ok({ starred2: { ...starred, artist: starred.artist.map(withImage) } });
+  },
+  setrating: ({ params, user, ok, fail }) => {
     const id = getParameter(params, "id");
     const rating = getParameter(params, "rating");
     if (!id) return fail(10, "Required parameter is missing: id");
     if (!rating) return fail(10, "Required parameter is missing: rating");
     if (!/^[0-5]$/.test(rating)) return fail(0, "rating must be a whole number from 0 to 5");
     return setRating(user, id, Number(rating)) ? ok() : fail(70, "Requested data was not found");
-  }
-  if (method === "star" || method === "unstar") {
+  },
+  star: async ({ params, user, ok, fail }) => {
     const targets = getParameters(params, ["id", "albumId", "artistId"]);
-    const changed = method === "star" ? await starMany(user, targets) : unstarMany(user, targets);
-    return changed ? ok() : fail(70, "Requested data was not found");
-  }
-  if (method === "gettopsongs") {
+    return (await starMany(user, targets)) ? ok() : fail(70, "Requested data was not found");
+  },
+  unstar: ({ params, user, ok, fail }) => {
+    const targets = getParameters(params, ["id", "albumId", "artistId"]);
+    return unstarMany(user, targets) ? ok() : fail(70, "Requested data was not found");
+  },
+  gettopsongs: ({ params, user, ok, fail }) => {
     // OpenSubsonic topSongsByArtistId: an artist id takes precedence over the artist name.
     const artistId = getParameter(params, "id");
     const resolvedArtist = artistId ? getArtist(artistId) : null;
@@ -801,36 +856,15 @@ async function handleSubsonicRequest(c: Context<AppEnv>, requestedMethod: string
     const artist = resolvedArtist?.name || String(getParameter(params, "artist") || "").trim();
     if (!artist) return fail(10, "Required parameter is missing: artist");
     return ok({
-      topSongs: {
-        song: getTopSongs(artist, { count: getParameter(params, "count") }, user),
-      },
+      topSongs: { song: getTopSongs(artist, { count: getParameter(params, "count") }, user) },
     });
-  }
-  if (method === "getplaylist") {
-    const id = getParameter(params, "id");
-    const playlist = getSubsonicPlaylist(id, user);
+  },
+  getplaylist: ({ params, user, ok, fail }) => {
+    const playlist = getSubsonicPlaylist(getParameter(params, "id"), user);
     return playlist ? ok({ playlist }) : fail(70, "Requested data was not found");
-  }
-  if (method === "updateplaylist") {
-    const playlistId = getParameter(params, "playlistId");
-    if (!playlistId) return fail(10, "Required parameter is missing: playlistId");
-    const songIndexesToRemove = getParameters(params, ["songIndexToRemove"]).map((value) =>
-      /^\d+$/.test(value) ? Number(value) : value,
-    );
-    try {
-      const playlist = await updateSubsonicPlaylist(user, {
-        playlistId,
-        name: Object.hasOwn(params, "name") ? getParameter(params, "name") : undefined,
-        comment: Object.hasOwn(params, "comment") ? getParameter(params, "comment") : undefined,
-        songIdsToAdd: getParameters(params, ["songIdToAdd"]),
-        songIndexesToRemove,
-      });
-      return playlist ? ok() : fail(70, "Requested data was not found");
-    } catch (error) {
-      return fail(...playlistEditFailure(error));
-    }
-  }
-  if (method === "deleteplaylist") {
+  },
+  updateplaylist: handleUpdatePlaylist,
+  deleteplaylist: async ({ params, user, ok, fail }) => {
     const playlistId = getParameter(params, "id");
     if (!playlistId) return fail(10, "Required parameter is missing: id");
     try {
@@ -841,51 +875,55 @@ async function handleSubsonicRequest(c: Context<AppEnv>, requestedMethod: string
       const [code, message] = playlistEditFailure(error);
       return code ? fail(code, message) : fail(0, "Failed to delete playlist");
     }
-  }
-  if (method === "download") {
+  },
+  download: async ({ c, params, user, fail }) => {
     const filePath = resolveStreamPath(getParameter(params, "id"), user);
-    if (parseFriendMediaPath(filePath))
+    if (parseFriendMediaPath(filePath)) {
       return fail(50, "Friend library tracks cannot be downloaded via Subsonic");
+    }
     const sent = filePath && (await sendViaNode(c, sendAudioFile, filePath));
     return sent || notFound(c, "Track file missing");
+  },
+  getcoverart: handleGetCoverArt,
+};
+
+async function handleSubsonicRequest(c: Context<AppEnv>, requestedMethod: string) {
+  // OpenSubsonic formPost: parameters may arrive in a urlencoded body; query wins on conflicts.
+  const params: SubsonicParams = { ...(await formParameters(c)), ...c.req.queries() };
+  for (const name of DOUBLE_ENCODED_ID_PARAMS) {
+    if (Object.hasOwn(params, name)) params[name] = repairDoubleEncodedId(params[name]);
   }
-  if (method === "getcoverart") {
-    const size = Number(getParameter(params, "size"));
-    const customArtwork = resolveCustomArtwork(getParameter(params, "id"), user);
-    if (customArtwork) {
-      c.header("Cache-Control", "private, max-age=31536000, immutable");
-      const sent = await sendImageFile(c, customArtwork.filePath, size, {
-        contentType: customArtwork.contentType,
-        dotfiles: "deny",
-      });
-      return sent || notFound(c, "Cover art not found");
+  const method = requestedMethod.replace(/\.view$/i, "").toLowerCase();
+  if (method === "getopensubsonicextensions") {
+    // Must be reachable without any authentication parameters so clients can probe capabilities.
+    const format = requestedFormat(params);
+    if (!format) {
+      return reply(c, failedResponse("xml", 0, "Unsupported response format. Use xml or json."));
     }
-    const playlistArtwork = await resolvePlaylistArtwork(getParameter(params, "id"), user);
-    if (playlistArtwork) {
-      c.header(
-        "Cache-Control",
-        playlistArtwork.versioned
-          ? "private, max-age=31536000, immutable"
-          : "private, max-age=86400",
-      );
-      const sent = await sendImageFile(c, playlistArtwork.safePath, size);
-      return sent || notFound(c, "Cover art not found");
-    }
-    const libraryArtwork = await resolveLibraryArtwork(getParameter(params, "id"), size);
-    if (libraryArtwork) {
-      c.header("Cache-Control", "private, max-age=86400");
-      const sent = await sendViaNode(c, sendFile, libraryArtwork.filePath, {
-        contentType: libraryArtwork.contentType,
-        dotfiles: "deny",
-      });
-      return sent || notFound(c, "Cover art not found");
-    }
-    const artworkUrl = await resolveArtworkUrl(getParameter(params, "id"));
-    if (!artworkUrl) return notFound(c, "Cover art not found");
-    c.header("Cache-Control", "public, max-age=31536000, immutable");
-    return c.redirect(artworkUrl, 302);
+    return reply(
+      c,
+      renderResponse(format, "ok", null, { openSubsonicExtensions: SUPPORTED_EXTENSIONS }),
+    );
   }
-  return fail(0, `Unsupported request: ${method}`);
+  if (method === "artistimage") return await handlePublicArtistImage(c, params);
+
+  const auth = authenticate(params, requestedMethod);
+  if (auth.error) return reply(c, failedResponse(auth.format, ...auth.error));
+  const { format, user } = auth;
+  const ok = (data: Record<string, unknown> = {}) =>
+    reply(c, renderResponse(format, "ok", null, data));
+  const fail = (...failure: SubsonicFailure) => reply(c, failedResponse(format, ...failure));
+  let imageKey: ReturnType<typeof getSettingsEncryptionKey> | undefined;
+  const artistImageUrl = (id: string) =>
+    `${c.var.protocol}://${c.req.header("host")}/rest/artistImage?id=${encodeURIComponent(id)}&sig=${artistImageSignature(id, (imageKey ??= getSettingsEncryptionKey()))}`;
+  const withImage = <T extends { id: string }>(artist: T) => ({
+    ...artist,
+    artistImageUrl: artistImageUrl(artist.id),
+  });
+
+  const handler = SUBSONIC_HANDLERS[method];
+  if (!handler) return fail(0, `Unsupported request: ${method}`);
+  return await handler({ c, params, format, user, method, ok, fail, artistImageUrl, withImage });
 }
 
 export default new Hono<AppEnv>()

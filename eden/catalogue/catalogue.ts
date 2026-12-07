@@ -141,70 +141,109 @@ export function shownListeners(rating: CatalogueArtist["rating"]) {
   return Math.floor(listeners / magnitude) * magnitude;
 }
 
-export function toV1Album(album: CatalogueAlbum, catalogue?: Catalogue) {
-  const images = toV1Images(album.images);
-  const albumArtistId = album.artistid ?? album.artists?.[0]?.id ?? null;
-  const listeners = shownListeners(album.rating);
+function isPopularTrackPosition(track: CatalogueTrack, listeners: number) {
+  return (
+    listeners > 0 &&
+    (track.mediumnumber ?? 1) === 1 &&
+    (track.trackposition === 5 || track.trackposition === 10)
+  );
+}
+
+function trackCredit(track: CatalogueTrack, albumArtistId: string | null, catalogue?: Catalogue) {
+  if (!track.artistid || track.artistid === albumArtistId) return undefined;
+  const credited = catalogue?.artists.get(track.artistid);
+  return credited ? [{ id: credited.id, name: credited.artistname, joinPhrase: "" }] : undefined;
+}
+
+function toV1Track(
+  track: CatalogueTrack,
+  albumArtistId: string | null,
+  listeners: number,
+  catalogue?: Catalogue,
+) {
+  const position = track.trackposition ?? null;
+  const credits = trackCredit(track, albumArtistId, catalogue);
   return {
-    id: album.id,
-    title: album.title,
-    artistId: albumArtistId,
-    artists: (album.artists ?? []).map((artist) => ({
-      id: artist.id,
-      name: artist.artistname,
-      sortName: artist.sortname ?? artist.artistname,
-      aliases: artist.artistaliases ?? [],
-      disambiguation: artist.disambiguation ?? "",
-      links: toV1Links(artist.links),
+    id: track.id,
+    recordingId: track.recordingid ?? "",
+    oldRecordingIds: track.oldrecordingids ?? [],
+    title: track.trackname ?? "",
+    trackNumber: position,
+    trackPosition: position,
+    mediumNumber: track.mediumnumber ?? null,
+    durationMs: track.durationms ?? null,
+    artistId: track.artistid ?? null,
+    ...(isPopularTrackPosition(track, listeners) && { popular: true }),
+    ...(credits && { credits }),
+  };
+}
+
+function toV1Release(
+  release: NonNullable<CatalogueAlbum["releases"]>[number],
+  albumArtistId: string | null,
+  listeners: number,
+  catalogue?: Catalogue,
+) {
+  return {
+    id: release.id,
+    title: release.title ?? "",
+    status: release.status ?? null,
+    country: release.country ?? [],
+    label: release.label ?? [],
+    media: (release.media ?? []).map((medium) => ({
+      format: medium.Format ?? "",
+      name: medium.Name ?? "",
+      position: medium.Position ?? null,
     })),
+    trackCount: release.track_count ?? null,
+    tracks: (release.tracks ?? []).map((track) =>
+      toV1Track(track, albumArtistId, listeners, catalogue),
+    ),
+    releaseDate: release.releasedate ?? null,
+    disambiguation: release.disambiguation ?? "",
+  };
+}
+
+function toV1AlbumArtist(artist: NonNullable<CatalogueAlbum["artists"]>[number]) {
+  return {
+    id: artist.id,
+    name: artist.artistname,
+    sortName: artist.sortname ?? artist.artistname,
+    aliases: artist.artistaliases ?? [],
+    disambiguation: artist.disambiguation ?? "",
+    links: toV1Links(artist.links),
+  };
+}
+
+function albumTextFields(album: CatalogueAlbum) {
+  return {
     type: album.type ?? "Album",
     secondaryTypes: album.secondarytypes ?? [],
     releaseDate: album.releasedate ?? null,
     disambiguation: album.disambiguation ?? "",
     genres: album.genres ?? [],
-    aliases: [],
     overview: album.overview ?? "",
+  };
+}
+
+export function toV1Album(album: CatalogueAlbum, catalogue?: Catalogue) {
+  const images = toV1Images(album.images);
+  const albumArtistId = album.artistid ?? album.artists?.[0]?.id ?? null;
+  const listeners = shownListeners(album.rating);
+  const albumCover = selectAlbumCover(images);
+  return {
+    id: album.id,
+    title: album.title,
+    artistId: albumArtistId,
+    artists: (album.artists ?? []).map(toV1AlbumArtist),
+    ...albumTextFields(album),
+    aliases: [],
     images,
-    cover: selectAlbumCover(images)?.url ?? null,
+    cover: albumCover ? albumCover.url : null,
     links: [],
-    releases: (album.releases ?? []).map((release) => ({
-      id: release.id,
-      title: release.title ?? "",
-      status: release.status ?? null,
-      country: release.country ?? [],
-      label: release.label ?? [],
-      media: (release.media ?? []).map((medium) => ({
-        format: medium.Format ?? "",
-        name: medium.Name ?? "",
-        position: medium.Position ?? null,
-      })),
-      trackCount: release.track_count ?? null,
-      tracks: (release.tracks ?? []).map((track) => {
-        const credited =
-          track.artistid && track.artistid !== albumArtistId
-            ? catalogue?.artists.get(track.artistid)
-            : undefined;
-        return {
-          id: track.id,
-          recordingId: track.recordingid ?? "",
-          oldRecordingIds: track.oldrecordingids ?? [],
-          title: track.trackname ?? "",
-          trackNumber: track.trackposition ?? null,
-          trackPosition: track.trackposition ?? null,
-          mediumNumber: track.mediumnumber ?? null,
-          durationMs: track.durationms ?? null,
-          artistId: track.artistid ?? null,
-          ...(listeners > 0 &&
-            (track.mediumnumber ?? 1) === 1 &&
-            (track.trackposition === 5 || track.trackposition === 10) && { popular: true }),
-          ...(credited && {
-            credits: [{ id: credited.id, name: credited.artistname, joinPhrase: "" }],
-          }),
-        };
-      }),
-      releaseDate: release.releasedate ?? null,
-      disambiguation: release.disambiguation ?? "",
-    })),
+    releases: (album.releases ?? []).map((release) =>
+      toV1Release(release, albumArtistId, listeners, catalogue),
+    ),
     rating: toV1Rating(album.rating),
     listeners,
   };

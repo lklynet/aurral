@@ -142,8 +142,8 @@ if (player) {
   const step = (offset) => {
     if (!current) return;
     const list = order.includes(current) ? order : tracks;
-    const target = list[list.indexOf(current) + offset];
-    if (target) select(target);
+    const nextIndex = list.indexOf(current) + offset;
+    if (nextIndex >= 0 && nextIndex < list.length) select(list[nextIndex]);
   };
   const sync = () => {
     const playing = !audio.paused;

@@ -400,10 +400,7 @@ export default new Hono<AppEnv>()
     const host = forwardedHost || (c.req.header("host") ?? "").trim();
     const protocol = c.var.protocol === "https" ? "https" : "http";
     const basePath = c.req.query("base_path") ?? "";
-    const safePrefix =
-      basePath && basePath !== "/" && basePath.startsWith("/") && !basePath.startsWith("//")
-        ? basePath.replace(/\/+$/, "")
-        : "";
+    const safePrefix = /^\/(?!\/).+/.test(basePath) ? basePath.replace(/\/+$/, "") : "";
     try {
       const login = await startHubSignIn({
         origin: `${protocol}://${host}`,

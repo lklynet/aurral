@@ -67,6 +67,168 @@ function useConnectedNotice() {
   }, [location, navigate, showSuccess]);
 }
 
+function PasswordNeedsSignInNote({
+  user,
+  onRefreshed,
+  onError,
+  onLogout,
+}: {
+  user: { id?: number; username?: string } | null | undefined;
+  onRefreshed: () => void;
+  onError: (message: string) => void;
+  onLogout: () => void;
+}) {
+  if (HOSTED && isConnectServer(activeServer)) {
+    return (
+      <SettingsNote tone="warning">
+        Confirm on aurral.org to set a password.{" "}
+        <button
+          type="button"
+          className="settings-link"
+          onClick={() => {
+            void reauthConnectSession({ id: user?.id, username: user?.username })
+              .then((refreshed) => {
+                if (refreshed) onRefreshed();
+              })
+              .catch((err) =>
+                onError(
+                  err instanceof Error
+                    ? err.message
+                    : "Couldn't start aurral.org sign-in. Try again.",
+                ),
+              );
+          }}
+        >
+          Continue on aurral.org
+        </button>
+      </SettingsNote>
+    );
+  }
+  if (HOSTED) {
+    return (
+      <SettingsNote tone="warning">
+        Set a password on your server&apos;s own page.{" "}
+        <button type="button" className="settings-link" onClick={continueOnServer}>
+          Open it
+        </button>
+      </SettingsNote>
+    );
+  }
+  return (
+    <SettingsNote tone="warning">
+      Sign in again to set a password.{" "}
+      <button type="button" className="settings-link" onClick={onLogout}>
+        Sign in again
+      </button>
+    </SettingsNote>
+  );
+}
+
+async function savePasswordWithReauth(
+  save: () => Promise<"oidc_reauth" | "signed_in">,
+  hasLocalPassword: boolean,
+  onNeedsSignIn: () => void,
+): Promise<"oidc_reauth" | "signed_in" | null> {
+  try {
+    return await save();
+  } catch (err) {
+    if (!isReauthRequiredError(err)) throw err;
+    if (!hasLocalPassword) {
+      onNeedsSignIn();
+      return null;
+    }
+    if (!(await promptReauth())) return null;
+    return save();
+  }
+}
+
+function isPasswordFormReady(
+  hasLocalPassword: boolean,
+  currentPassword: string,
+  newPassword: string,
+  confirmPassword: string,
+) {
+  if (!newPassword || newPassword !== confirmPassword) return false;
+  return !hasLocalPassword || currentPassword.length > 0;
+}
+
+function PasswordFormFields({
+  formId,
+  username,
+  hasLocalPassword,
+  currentPassword,
+  newPassword,
+  confirmPassword,
+  mismatch,
+  onCurrentPasswordChange,
+  onNewPasswordChange,
+  onConfirmPasswordChange,
+}: {
+  formId: string;
+  username: string;
+  hasLocalPassword: boolean;
+  currentPassword: string;
+  newPassword: string;
+  confirmPassword: string;
+  mismatch: boolean;
+  onCurrentPasswordChange: (value: string) => void;
+  onNewPasswordChange: (value: string) => void;
+  onConfirmPasswordChange: (value: string) => void;
+}) {
+  return (
+    <>
+      <input type="text" name="username" autoComplete="username" value={username} readOnly hidden />
+      {hasLocalPassword ? (
+        <SettingsRow label="Current password" htmlFor={`${formId}-current`}>
+          <SettingsInput
+            id={`${formId}-current`}
+            type="password"
+            autoComplete="current-password"
+            value={currentPassword}
+            onChange={(event) => onCurrentPasswordChange(event.target.value)}
+          />
+        </SettingsRow>
+      ) : null}
+      <SettingsRow
+        label="New password"
+        htmlFor={`${formId}-new`}
+        help="Subsonic apps use this password too."
+      >
+        <SettingsInput
+          id={`${formId}-new`}
+          type="password"
+          autoComplete="new-password"
+          value={newPassword}
+          onChange={(event) => onNewPasswordChange(event.target.value)}
+        />
+      </SettingsRow>
+      <SettingsRow
+        label="Confirm password"
+        htmlFor={`${formId}-confirm`}
+        help={mismatch ? "Passwords don't match." : undefined}
+        tone="error"
+      >
+        <SettingsInput
+          id={`${formId}-confirm`}
+          type="password"
+          autoComplete="new-password"
+          value={confirmPassword}
+          onChange={(event) => onConfirmPasswordChange(event.target.value)}
+        />
+      </SettingsRow>
+    </>
+  );
+}
+
+function passwordCopy(hasLocalPassword: boolean) {
+  return {
+    note: hasLocalPassword
+      ? undefined
+      : "You don't have a local password yet. Set one for an offline fallback when aurral.org is down, for Subsonic apps, and before you unlink.",
+    submitLabel: hasLocalPassword ? "Change password" : "Set password",
+  };
+}
+
 function PasswordGroup() {
   const formId = useId();
   const { user, bootstrap, logout, refreshAuth } = useAuth();
@@ -82,12 +244,15 @@ function PasswordGroup() {
   if (identities.isPending) return null;
 
   const hasLocalPassword = identities.data?.hasLocalPassword !== false;
-  const oidcOnly = Boolean(bootstrap?.oidcEnabled && bootstrap?.oidcOnly);
+  const oidcOnly = Boolean(bootstrap?.oidcEnabled && bootstrap.oidcOnly);
   const mismatch = confirmPassword.length > 0 && confirmPassword !== newPassword;
-  const ready =
-    newPassword.length > 0 &&
-    newPassword === confirmPassword &&
-    (!hasLocalPassword || currentPassword.length > 0);
+  const ready = isPasswordFormReady(
+    hasLocalPassword,
+    currentPassword,
+    newPassword,
+    confirmPassword,
+  );
+  const { note, submitLabel } = passwordCopy(hasLocalPassword);
 
   const save = async () => {
     await parseResponse(
@@ -97,8 +262,31 @@ function PasswordGroup() {
     );
     if (oidcOnly) return "oidc_reauth" as const;
     const session = await logIn(user?.username, newPassword);
-    if (session?.token) setStoredAuth({ token: session.token });
+    if (session.token) setStoredAuth({ token: session.token });
     return "signed_in" as const;
+  };
+
+  const finishPasswordSave = async (outcome: "oidc_reauth" | "signed_in") => {
+    setCurrentPassword("");
+    setNewPassword("");
+    setConfirmPassword("");
+    if (outcome === "oidc_reauth") {
+      clearAuthStorage();
+      invalidateBootstrapCache();
+      showSuccess(
+        hasLocalPassword
+          ? "Password changed. Sign in with SSO to continue."
+          : "Password set. Sign in with SSO to continue.",
+      );
+      await refreshAuth();
+      return;
+    }
+    showSuccess(hasLocalPassword ? "Password changed" : "Password set");
+    await Promise.all([
+      queryClient.invalidateQueries({ queryKey: queryKeys.myIdentities(user?.id) }),
+      queryClient.invalidateQueries({ queryKey: queryKeys.mySessions(user?.id) }),
+      queryClient.invalidateQueries({ queryKey: queryKeys.hubLink(user?.id) }),
+    ]);
   };
 
   const handleSubmit = async (event: FormEvent) => {
@@ -106,38 +294,10 @@ function PasswordGroup() {
     if (!ready) return;
     setSaving(true);
     try {
-      let outcome: "oidc_reauth" | "signed_in";
-      try {
-        outcome = await save();
-      } catch (err) {
-        if (!isReauthRequiredError(err)) throw err;
-        if (!hasLocalPassword) {
-          setNeedsSignIn(true);
-          return;
-        }
-        if (!(await promptReauth())) return;
-        outcome = await save();
-      }
-      setCurrentPassword("");
-      setNewPassword("");
-      setConfirmPassword("");
-      if (outcome === "oidc_reauth") {
-        clearAuthStorage();
-        invalidateBootstrapCache();
-        showSuccess(
-          hasLocalPassword
-            ? "Password changed. Sign in with SSO to continue."
-            : "Password set. Sign in with SSO to continue.",
-        );
-        await refreshAuth();
-        return;
-      }
-      showSuccess(hasLocalPassword ? "Password changed" : "Password set");
-      await Promise.all([
-        queryClient.invalidateQueries({ queryKey: queryKeys.myIdentities(user?.id) }),
-        queryClient.invalidateQueries({ queryKey: queryKeys.mySessions(user?.id) }),
-        queryClient.invalidateQueries({ queryKey: queryKeys.hubLink(user?.id) }),
-      ]);
+      const outcome = await savePasswordWithReauth(save, hasLocalPassword, () =>
+        setNeedsSignIn(true),
+      );
+      if (outcome) await finishPasswordSave(outcome);
     } catch (err) {
       const failure = readApiError(err);
       showError(failure.error || failure.message || failure.text || "Couldn't save your password");
@@ -147,106 +307,32 @@ function PasswordGroup() {
   };
 
   return (
-    <SettingsGroup
-      note={
-        hasLocalPassword
-          ? undefined
-          : "You don't have a local password yet. Set one for an offline fallback when aurral.org is down, for Subsonic apps, and before you unlink."
-      }
-    >
+    <SettingsGroup note={note}>
       <form onSubmit={handleSubmit}>
-        <input
-          type="text"
-          name="username"
-          autoComplete="username"
-          value={user?.username ?? ""}
-          readOnly
-          hidden
+        <PasswordFormFields
+          formId={formId}
+          username={user?.username ?? ""}
+          hasLocalPassword={hasLocalPassword}
+          currentPassword={currentPassword}
+          newPassword={newPassword}
+          confirmPassword={confirmPassword}
+          mismatch={mismatch}
+          onCurrentPasswordChange={setCurrentPassword}
+          onNewPasswordChange={setNewPassword}
+          onConfirmPasswordChange={setConfirmPassword}
         />
-        {hasLocalPassword ? (
-          <SettingsRow label="Current password" htmlFor={`${formId}-current`}>
-            <SettingsInput
-              id={`${formId}-current`}
-              type="password"
-              autoComplete="current-password"
-              value={currentPassword}
-              onChange={(event) => setCurrentPassword(event.target.value)}
-            />
-          </SettingsRow>
-        ) : null}
-        <SettingsRow
-          label="New password"
-          htmlFor={`${formId}-new`}
-          help="Subsonic apps use this password too."
-        >
-          <SettingsInput
-            id={`${formId}-new`}
-            type="password"
-            autoComplete="new-password"
-            value={newPassword}
-            onChange={(event) => setNewPassword(event.target.value)}
-          />
-        </SettingsRow>
-        <SettingsRow
-          label="Confirm password"
-          htmlFor={`${formId}-confirm`}
-          help={mismatch ? "Passwords don't match." : undefined}
-          tone="error"
-        >
-          <SettingsInput
-            id={`${formId}-confirm`}
-            type="password"
-            autoComplete="new-password"
-            value={confirmPassword}
-            onChange={(event) => setConfirmPassword(event.target.value)}
-          />
-        </SettingsRow>
         {needsSignIn ? (
-          <SettingsNote tone="warning">
-            {HOSTED && isConnectServer(activeServer) ? (
-              <>
-                Confirm on aurral.org to set a password.{" "}
-                <button
-                  type="button"
-                  className="settings-link"
-                  onClick={() => {
-                    void reauthConnectSession({ id: user?.id, username: user?.username })
-                      .then((refreshed) => {
-                        if (refreshed) setNeedsSignIn(false);
-                      })
-                      .catch((err) =>
-                        showError(
-                          err instanceof Error
-                            ? err.message
-                            : "Couldn't start aurral.org sign-in. Try again.",
-                        ),
-                      );
-                  }}
-                >
-                  Continue on aurral.org
-                </button>
-              </>
-            ) : HOSTED ? (
-              <>
-                Set a password on your server&apos;s own page.{" "}
-                <button type="button" className="settings-link" onClick={continueOnServer}>
-                  Open it
-                </button>
-              </>
-            ) : (
-              <>
-                Sign in again to set a password.{" "}
-                <button type="button" className="settings-link" onClick={() => logout()}>
-                  Sign in again
-                </button>
-              </>
-            )}
-          </SettingsNote>
+          <PasswordNeedsSignInNote
+            user={user}
+            onRefreshed={() => setNeedsSignIn(false)}
+            onError={showError}
+            onLogout={() => logout()}
+          />
         ) : null}
         <SettingsActions>
-          <button type="submit" className="btn btn-primary btn-sm" disabled={!ready || saving}>
+          <button type="submit" className="btn btn-primary btn-sm" disabled={!(ready && !saving)}>
             {saving ? <DotLoader size="xs" label={null} /> : null}
-            {hasLocalPassword ? "Change password" : "Set password"}
+            {submitLabel}
           </button>
           <span className="settings-group__note">This signs you out on your other devices.</span>
         </SettingsActions>
@@ -301,6 +387,31 @@ function BlendRow({ userId }: { userId: number }) {
   );
 }
 
+function passwordRowStatus(hasLocalPassword: boolean | undefined) {
+  if (hasLocalPassword === undefined) return null;
+  return hasLocalPassword ? { label: "Set" } : { label: "Not set", tone: "muted" as const };
+}
+
+function signInMethodsRowStatus(isPending: boolean, connectedCount: number) {
+  if (isPending) return null;
+  if (connectedCount > 0) return { label: `${connectedCount} connected` };
+  return { label: "Not set up", tone: "muted" as const };
+}
+
+function devicesRowStatus(deviceCount: number | undefined) {
+  if (deviceCount === undefined) return null;
+  return {
+    label: deviceCount === 1 ? "1 device" : `${deviceCount} devices`,
+    tone: deviceCount ? ("default" as const) : ("muted" as const),
+  };
+}
+
+function shareLinksRowStatus(shareLinkCount: number | undefined) {
+  if (shareLinkCount === undefined) return null;
+  if (shareLinkCount > 0) return { label: `${shareLinkCount} active` };
+  return { label: "None", tone: "muted" as const };
+}
+
 function SecurityGroup({ userId }: { userId: number }) {
   const { bootstrap } = useAuth();
   const identities = useMyIdentities();
@@ -321,38 +432,19 @@ function SecurityGroup({ userId }: { userId: number }) {
       <SettingsServiceRow
         to="profile/password"
         name="Password"
-        status={
-          hasLocalPassword === undefined
-            ? null
-            : hasLocalPassword
-              ? { label: "Set" }
-              : { label: "Not set", tone: "muted" }
-        }
+        status={passwordRowStatus(hasLocalPassword)}
       />
       {showSignInMethods ? (
         <SettingsServiceRow
           to="profile/sign-in"
           name="Sign-in methods"
-          status={
-            identities.isPending
-              ? null
-              : connectedCount > 0
-                ? { label: `${connectedCount} connected` }
-                : { label: "Not set up", tone: "muted" }
-          }
+          status={signInMethodsRowStatus(identities.isPending, connectedCount)}
         />
       ) : null}
       <SettingsServiceRow
         to="profile/devices"
         name="Devices"
-        status={
-          deviceCount === undefined
-            ? null
-            : {
-                label: deviceCount === 1 ? "1 device" : `${deviceCount} devices`,
-                tone: deviceCount ? "default" : "muted",
-              }
-        }
+        status={devicesRowStatus(deviceCount)}
       />
       <ApiKeyRow
         queryKey={queryKeys.myApiKey(userId)}
@@ -367,6 +459,12 @@ function SecurityGroup({ userId }: { userId: number }) {
       />
     </SettingsGroup>
   );
+}
+
+function resolveLockedInstanceId(link: ReturnType<typeof useHubLink>["data"]) {
+  if (link?.state !== "linked") return null;
+  if (!link.allowSignIn || link.canRemoveSignIn) return null;
+  return link.instanceId || null;
 }
 
 function AurralAccountSubpage() {
@@ -392,7 +490,7 @@ function AurralAccountSubpage() {
   const targetOrigin = normalizeHubOrigin(hubOrigin);
   const matchingSession =
     session && normalizeHubOrigin(session.origin) === targetOrigin ? session : null;
-  const [hydratedOrigin, setHydratedOrigin] = useState<string | null>(
+  const [hydratedOrigin, setHydratedOrigin] = useState<string | null>(() =>
     !hubLink.isPending && matchingSession ? targetOrigin : null,
   );
 
@@ -407,13 +505,7 @@ function AurralAccountSubpage() {
     };
   }, [hubLink.isPending, hubOrigin, targetOrigin, hydrateSession]);
 
-  const lockedInstanceId =
-    hubLink.data?.state === "linked" &&
-    hubLink.data.allowSignIn &&
-    !hubLink.data.canRemoveSignIn &&
-    hubLink.data.instanceId
-      ? hubLink.data.instanceId
-      : null;
+  const lockedInstanceId = resolveLockedInstanceId(hubLink.data);
 
   const promptSignIn = (forceFresh = false) => {
     void signIn({
@@ -426,6 +518,7 @@ function AurralAccountSubpage() {
 
   const waitingForSetup =
     hubLink.isPending || (hydratedOrigin !== targetOrigin && !matchingSession);
+  const openConnectSettings = isAdmin ? () => settingsRoute.open("connect") : undefined;
 
   return (
     <SettingsPage title="Aurral account" back="Profile">
@@ -445,7 +538,7 @@ function AurralAccountSubpage() {
           canConfigureConnect={isAdmin}
           focusConnect={focusConnectSection}
           onFocusHandled={clearFocusConnect}
-          onOpenConnectSettings={isAdmin ? () => settingsRoute.open("connect") : undefined}
+          onOpenConnectSettings={openConnectSettings}
           onAccountChanged={notifyAccountChanged}
           onSignIn={() => promptSignIn(false)}
           onSignedOut={clearSession}
@@ -459,81 +552,108 @@ function AurralAccountSubpage() {
   );
 }
 
-export function ProfileSection() {
-  const { user } = useAuth();
-  const item = useSettingsItem();
-  const hubLink = useHubLink();
-  const shareLinks = useQuery({
-    queryKey: queryKeys.shareLinks(user?.id),
-    queryFn: ({ signal }) => parseResponse(shareLinksClient.$get(undefined, { init: { signal } })),
-    enabled: user?.id != null && item === null,
-  });
-  useConnectedNotice();
-
+function renderProfileSubpage(item: string | null, userId: number | null | undefined) {
   if (item === "aurral-account") return <AurralAccountSubpage />;
   if (item === "shared-links") return <SharedLinksSection back="Profile" />;
-  if (item === "password" && user?.id != null) {
+  if (userId == null) return null;
+  if (item === "password") {
     return (
       <SettingsPage title="Password" back="Profile">
         <PasswordGroup />
       </SettingsPage>
     );
   }
-  if (item === "sign-in" && user?.id != null) {
+  if (item === "sign-in") {
     return (
       <SettingsPage title="Sign-in methods" back="Profile">
         <ConnectedAccountsSection showTitle={false} />
       </SettingsPage>
     );
   }
-  if (item === "devices" && user?.id != null) {
+  if (item === "devices") {
     return (
       <SettingsPage title="Devices" back="Profile">
-        <DevicesGroup userId={user.id} showTitle={false} />
+        <DevicesGroup userId={userId} showTitle={false} />
       </SettingsPage>
     );
   }
+  return null;
+}
 
-  const profilePath =
-    hubLink.data?.state === "linked"
-      ? friendPath(hubLink.data.handle)
-      : personPath(user?.username ?? "");
-  const shareLinkCount = shareLinks.data?.links.length;
-
+function ProfileOverview({
+  username,
+  userId,
+  profilePath,
+  shareLinkCount,
+}: {
+  username?: string;
+  userId?: number | null;
+  profilePath: string;
+  shareLinkCount: number | undefined;
+}) {
   return (
     <SettingsPage title="Profile">
-      {user?.username ? (
+      {username ? (
         <SettingsGroup>
           <SettingsRow label="Username">
             <>
-              <span className="settings-row__value">{user.username}</span>
+              <span className="settings-row__value">{username}</span>
               <Link className="btn btn-secondary btn-sm" to={profilePath}>
                 View profile
               </Link>
             </>
           </SettingsRow>
-          {user.id != null ? <BlendRow userId={user.id} /> : null}
-          {user.id != null ? (
-            <SettingsServiceRow
-              to="profile/shared-links"
-              name="Shared links"
-              status={
-                shareLinkCount === undefined
-                  ? null
-                  : shareLinkCount > 0
-                    ? { label: `${shareLinkCount} active` }
-                    : { label: "None", tone: "muted" }
-              }
-            />
+          {userId != null ? (
+            <>
+              <BlendRow userId={userId} />
+              <SettingsServiceRow
+                to="profile/shared-links"
+                name="Shared links"
+                status={shareLinksRowStatus(shareLinkCount)}
+              />
+            </>
           ) : null}
         </SettingsGroup>
       ) : null}
-      {user?.id != null ? (
+      {userId != null ? (
         <>
           <HubLinkGroup />
-          <SecurityGroup userId={user.id} />
+          <SecurityGroup userId={userId} />
         </>
       ) : null}
     </SettingsPage>
+  );
+}
+
+function resolveProfilePath(
+  link: ReturnType<typeof useHubLink>["data"],
+  username: string | undefined,
+) {
+  if (link?.state === "linked") return friendPath(link.handle);
+  return personPath(username ?? "");
+}
+
+export function ProfileSection() {
+  const { user } = useAuth();
+  const item = useSettingsItem();
+  const hubLink = useHubLink();
+  const userId = user?.id;
+  const shareLinks = useQuery({
+    queryKey: queryKeys.shareLinks(userId),
+    queryFn: ({ signal }) => parseResponse(shareLinksClient.$get(undefined, { init: { signal } })),
+    enabled: userId != null && item === null,
+  });
+  useConnectedNotice();
+
+  const subpage = renderProfileSubpage(item, userId);
+  if (subpage) return subpage;
+
+  return (
+    <ProfileOverview
+      username={user?.username}
+      userId={userId}
+      profilePath={resolveProfilePath(hubLink.data, user?.username)}
+      shareLinkCount={shareLinks.data?.links.length}
+    />
   );
 }

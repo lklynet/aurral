@@ -124,23 +124,34 @@ const trackTagsSchema = v.looseObject({
   ),
 });
 
+const resolveStoredArtistMbids = (
+  track: Pick<LibraryTracksRow, "artist_mbid" | "artist_mbids_json">,
+) => {
+  if (track.artist_mbids_json) {
+    try {
+      const parsed = artistMbidsFromTag(JSON.parse(track.artist_mbids_json));
+      if (parsed.length > 0) return parsed;
+    } catch {}
+  }
+  return track.artist_mbid ? artistMbidsFromTag(track.artist_mbid) : [];
+};
+
+const resolveTrackArtistMbids = (
+  track: Pick<LibraryTracksRow, "artist_mbid" | "artist_mbids_json">,
+  tags: v.InferOutput<typeof trackTagsSchema>["tags"],
+) => {
+  const stored = resolveStoredArtistMbids(track);
+  return stored.length
+    ? stored
+    : artistMbidsFromTag(tags?.mbArtistId ?? tags?.musicbrainz_artistid);
+};
+
 const libraryListenIds = (albumKey: string | null, title: string) => {
   const matches = albumKey ? libraryTrackStmt.all(albumKey, title) : [];
   const [track] = matches;
   if (!track || matches.length > 1) return {};
   const tags = dbHelpers.readJSON(trackTagsSchema, track.metadata_json, "library track tags")?.tags;
-  let storedArtistMbids: string[] = [];
-  if (track.artist_mbids_json) {
-    try {
-      storedArtistMbids = artistMbidsFromTag(JSON.parse(track.artist_mbids_json));
-    } catch {}
-  }
-  if (!storedArtistMbids.length && track.artist_mbid) {
-    storedArtistMbids = artistMbidsFromTag(track.artist_mbid);
-  }
-  const artistMbids = storedArtistMbids.length
-    ? storedArtistMbids
-    : artistMbidsFromTag(tags?.mbArtistId ?? tags?.musicbrainz_artistid);
+  const artistMbids = resolveTrackArtistMbids(track, tags);
   const names = artistNames(tags?.artists);
   return {
     albumMbid: track.release_group_mbid,
@@ -217,64 +228,87 @@ const insertEventStmt = db.prepare<
   RETURNING id
 `);
 
-export const recordPlayEvent = (userId: number, input: PlayEventInput = {}) => {
+const normalizePlayedAt = (value: unknown) => {
+  const parsed = Number(value);
+  if (!Number.isFinite(parsed)) return Date.now();
+  return parsed < 10_000_000_000 ? Math.trunc(parsed * 1000) : Math.trunc(parsed);
+};
+
+const enqueuePlayEventDeliveries = (
+  userId: number,
+  eventId: number,
+  connections: ReturnType<typeof scrobbleConnectionStore.getConnections>,
+) => {
+  for (const [provider, connection] of Object.entries(connections)) {
+    const delivery = {
+      eventId,
+      userId,
+      provider,
+      connectionRevision: connection.connectionRevision,
+    };
+    if (v.is(playEventDeliverySchema, delivery)) playEventQueue.enqueue(delivery);
+  }
+};
+
+const normalizePlayEventInput = (input: PlayEventInput) => {
   const trackId = text(input.trackId, 500);
   const title = text(input.title, 500);
   const artist = text(input.artist, 500);
   if (!trackId || !title || !artist) throw new Error("trackId, title, and artist are required");
-  const playedAtValue = Number(input.playedAt);
-  const playedAt = Number.isFinite(playedAtValue)
-    ? playedAtValue < 10_000_000_000
-      ? Math.trunc(playedAtValue * 1000)
-      : Math.trunc(playedAtValue)
-    : Date.now();
-  const albumKey = resolveAlbumKey(input);
-  const connections = scrobbleConnectionStore.getConnections(userId);
   const rawArtistMbid = text(input.artistMbid, 100) || null;
-  const artistMbid = isVariousArtistsCredit(null, rawArtistMbid) ? null : rawArtistMbid;
+  return {
+    trackId,
+    title,
+    artist,
+    playedAt: normalizePlayedAt(input.playedAt),
+    albumKey: resolveAlbumKey(input),
+    artistMbid: isVariousArtistsCredit(null, rawArtistMbid) ? null : rawArtistMbid,
+    album: text(input.album, 500) || null,
+    albumMbid: text(input.albumMbid, 100) || null,
+    trackMbid: text(input.trackMbid, 100) || null,
+    durationMs: positiveInt(input.durationMs),
+    source: text(input.source, 50) || "unknown",
+  };
+};
+
+export const recordPlayEvent = (userId: number, input: PlayEventInput = {}) => {
+  const normalized = normalizePlayEventInput(input);
+  const connections = scrobbleConnectionStore.getConnections(userId);
   const eventId = db.transaction(() => {
     const row = insertEventStmt.get(
       userId,
-      trackId,
-      title,
-      artist,
-      text(input.album, 500) || null,
-      albumKey,
-      artistMbid,
-      text(input.albumMbid, 100) || null,
-      text(input.trackMbid, 100) || null,
-      positiveInt(input.durationMs),
-      playedAt,
-      text(input.source, 50) || "unknown",
+      normalized.trackId,
+      normalized.title,
+      normalized.artist,
+      normalized.album,
+      normalized.albumKey,
+      normalized.artistMbid,
+      normalized.albumMbid,
+      normalized.trackMbid,
+      normalized.durationMs,
+      normalized.playedAt,
+      normalized.source,
       Date.now(),
     );
     if (!row) throw new Error("Play event was not saved");
-    for (const [provider, connection] of Object.entries(connections)) {
-      const delivery = {
-        eventId: row.id,
-        userId,
-        provider,
-        connectionRevision: connection.connectionRevision,
-      };
-      if (v.is(playEventDeliverySchema, delivery)) playEventQueue.enqueue(delivery);
-    }
+    enqueuePlayEventDeliveries(userId, row.id, connections);
     return row.id;
   })();
   const event = toPublicEvent(getEventStmt.get(eventId));
   emitPluginEvent("track.played", {
     user: { id: userId, username: userOps.getUserById(userId)?.username ?? null },
     track: {
-      id: trackId,
-      title,
-      artist,
-      album: text(input.album, 500) || null,
-      durationMs: positiveInt(input.durationMs),
-      artistMbid,
-      albumMbid: text(input.albumMbid, 100) || null,
-      trackMbid: text(input.trackMbid, 100) || null,
+      id: normalized.trackId,
+      title: normalized.title,
+      artist: normalized.artist,
+      album: normalized.album,
+      durationMs: normalized.durationMs,
+      artistMbid: normalized.artistMbid,
+      albumMbid: normalized.albumMbid,
+      trackMbid: normalized.trackMbid,
     },
-    playedAt,
-    source: text(input.source, 50) || "unknown",
+    playedAt: normalized.playedAt,
+    source: normalized.source,
   });
   return event;
 };

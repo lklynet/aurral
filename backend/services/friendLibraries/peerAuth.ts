@@ -4,6 +4,20 @@ import { hubLinksEnabled } from "../hubLink.ts";
 import { getShareInstance, SHARE_ORIGIN } from "../shareLinks/store.ts";
 import { getLocalFriendGrant, markLocalFriendGrantAccepted } from "./friendLibraryStore.ts";
 
+async function verifyFriendTokenWithKeys(
+  token: string,
+  origin: string,
+  instanceId: string,
+  forceRefresh: boolean,
+) {
+  const keys = await fetchHubConnectKeys(origin, forceRefresh).catch(() => null);
+  if (!keys?.length) return null;
+  return verifyConnectToken(token, keys, parseFriendLibraryToken, {
+    expectedIss: origin,
+    expectedAud: instanceId,
+  });
+}
+
 export async function verifyPeerLibraryRequest(authorization: string | undefined) {
   if (!hubLinksEnabled()) return null;
   const match = /^Bearer\s+([^\s]+)$/i.exec(authorization ?? "");
@@ -12,22 +26,9 @@ export async function verifyPeerLibraryRequest(authorization: string | undefined
 
   const origin = SHARE_ORIGIN.replace(/\/+$/, "");
   const instanceId = getShareInstance().id;
-
-  let keys = await fetchHubConnectKeys(origin, false).catch(() => null);
-  if (!keys?.length) return null;
-
-  let verified = await verifyConnectToken(token, keys, parseFriendLibraryToken, {
-    expectedIss: origin,
-    expectedAud: instanceId,
-  });
-  if (!verified) {
-    keys = await fetchHubConnectKeys(origin, true).catch(() => null);
-    if (!keys?.length) return null;
-    verified = await verifyConnectToken(token, keys, parseFriendLibraryToken, {
-      expectedIss: origin,
-      expectedAud: instanceId,
-    });
-  }
+  const verified =
+    (await verifyFriendTokenWithKeys(token, origin, instanceId, false)) ??
+    (await verifyFriendTokenWithKeys(token, origin, instanceId, true));
   if (!verified) return null;
 
   const grant = getLocalFriendGrant(verified.grantId);

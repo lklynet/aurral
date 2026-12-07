@@ -44,7 +44,7 @@ type MatchList = { groups: MatchGroup[]; loading: boolean; failed: boolean; retr
 
 const onlyExactMatch = (rows: MatchRow[], name: string) => {
   const exact = rows.filter((row) => nameKey(row.title) === nameKey(name));
-  return exact.length === 1 ? exact[0]!.id : null;
+  return exact.length === 1 ? (exact[0]?.id ?? null) : null;
 };
 
 const joinDetail = (...parts: (string | null | undefined | false)[]) =>
@@ -286,6 +286,53 @@ export function ArtistMatchModal({
 
 export type AlbumMatchResult = Awaited<ReturnType<typeof updateLibraryAlbumReleaseGroup>>;
 
+type AlbumMatchCandidate = Awaited<ReturnType<typeof fetchLibraryAlbumMatches>>["items"][number];
+
+function buildAlbumMatchGroups(
+  rawItems: AlbumMatchCandidate[],
+  fromDiscography: boolean,
+  query: string,
+  albumId: number | string,
+): MatchGroup[] {
+  const filter = fromDiscography ? nameKey(query) : "";
+  const items = rawItems
+    .filter((item) => nameKey(item.title).includes(filter))
+    .sort(
+      (left, right) =>
+        Number(left.secondaryTypes.length > 0) - Number(right.secondaryTypes.length > 0),
+    );
+  const toRow = (item: AlbumMatchCandidate): MatchRow => ({
+    id: item.id,
+    title: item.title,
+    detail: joinDetail(
+      item.year,
+      !fromDiscography && item.type,
+      ...item.secondaryTypes,
+      item.libraryAlbumId != null &&
+        String(item.libraryAlbumId) !== String(albumId) &&
+        "In your Library",
+    ),
+    art: albumArt(resolveAuthenticatedApiAssetUrl(item.coverUrl)),
+  });
+  if (!fromDiscography) return [{ label: null, rows: items.map(toRow) }];
+  const known = new Set<string>(GROUPS.map(([type]) => type));
+  return [
+    ...GROUPS.map(([type, label]) => ({
+      label,
+      rows: items.filter((item) => item.type === type).map(toRow),
+    })),
+    { label: "Other", rows: items.filter((item) => !known.has(item.type)).map(toRow) },
+  ];
+}
+
+function albumMatchDescription(album: LibraryAlbum, artist: LibraryArtist | null) {
+  return joinDetail(
+    album.title,
+    artist?.name || album.albumArtist,
+    plural(album.availableTrackCount ?? album.trackIds.length, "song"),
+  );
+}
+
 export function AlbumMatchModal({
   album,
   artist,
@@ -299,50 +346,20 @@ export function AlbumMatchModal({
 }) {
   const location = useLocation();
   const navigate = useNavigate();
-  const artistName = artist?.name || album.albumArtist;
   const discography = Boolean(artist?.mbid);
-  const [query, setQuery] = useState(discography ? "" : album.title || "");
+  const [query, setQuery] = useState(discography ? "" : album.title);
   const search = useDebouncedValue(query.trim(), SEARCH_DELAY_MS);
+  const queryArg = discography ? "" : search;
   const matches = useQuery({
-    queryKey: queryKeys.libraryMatches("album", album.id, discography ? "" : search),
-    queryFn: ({ signal }) =>
-      fetchLibraryAlbumMatches(album.id, discography ? "" : search, { signal }),
+    queryKey: queryKeys.libraryMatches("album", album.id, queryArg),
+    queryFn: ({ signal }) => fetchLibraryAlbumMatches(album.id, queryArg, { signal }),
     enabled: !pastedMbid(query),
     placeholderData: keepPreviousData,
     retry: false,
     staleTime: 5 * 60_000,
   });
   const fromDiscography = matches.data?.source === "discography";
-  const filter = fromDiscography ? nameKey(query) : "";
-  const items = (matches.data?.items ?? [])
-    .filter((item) => nameKey(item.title).includes(filter))
-    .sort(
-      (left, right) =>
-        Number(left.secondaryTypes.length > 0) - Number(right.secondaryTypes.length > 0),
-    );
-  const toRow = (item: (typeof items)[number]): MatchRow => ({
-    id: item.id,
-    title: item.title,
-    detail: joinDetail(
-      item.year,
-      !fromDiscography && item.type,
-      ...item.secondaryTypes,
-      item.libraryAlbumId != null &&
-        String(item.libraryAlbumId) !== String(album.id) &&
-        "In your Library",
-    ),
-    art: albumArt(resolveAuthenticatedApiAssetUrl(item.coverUrl)),
-  });
-  const known = new Set<string>(GROUPS.map(([type]) => type));
-  const groups = fromDiscography
-    ? [
-        ...GROUPS.map(([type, label]) => ({
-          label,
-          rows: items.filter((item) => item.type === type).map(toRow),
-        })),
-        { label: "Other", rows: items.filter((item) => !known.has(item.type)).map(toRow) },
-      ]
-    : [{ label: null, rows: items.map(toRow) }];
+  const groups = buildAlbumMatchGroups(matches.data?.items ?? [], fromDiscography, query, album.id);
 
   const save = async (mbid: string | null) => {
     const result = await updateLibraryAlbumReleaseGroup(album.id, mbid);
@@ -355,11 +372,7 @@ export function AlbumMatchModal({
   return (
     <MatchModal
       title="Match album"
-      description={joinDetail(
-        album.title,
-        artistName,
-        plural(album.availableTrackCount ?? album.trackIds.length, "song"),
-      )}
+      description={albumMatchDescription(album, artist)}
       query={query}
       onQueryChange={setQuery}
       placeholder={
@@ -376,7 +389,7 @@ export function AlbumMatchModal({
       current={album.releaseGroupMbid || null}
       suggested={onlyExactMatch(
         groups.flatMap((group) => group.rows),
-        album.title || "",
+        album.title,
       )}
       save={save}
       onClose={onClose}
@@ -407,7 +420,7 @@ export function TrackMatchModal({
   });
   const items = matches.data?.items ?? [];
   const discs = new Set(items.map((item) => item.discNumber)).size;
-  const position = track.albums?.find((entry) => String(entry.albumId) === String(album.id));
+  const position = track.albums.find((entry) => String(entry.albumId) === String(album.id));
   const filter = nameKey(query);
   const rows = items
     .filter((item) => nameKey(item.title).includes(filter))
@@ -424,7 +437,7 @@ export function TrackMatchModal({
     }));
   const atPosition = items.find(
     (item) =>
-      item.trackNumber === position?.trackNumber && item.discNumber === (position?.discNumber || 1),
+      item.trackNumber === position?.trackNumber && item.discNumber === (position.discNumber || 1),
   );
   return (
     <MatchModal

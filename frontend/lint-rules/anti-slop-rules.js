@@ -50,11 +50,8 @@ export const noEmptyConditionalSpread = {
           messageId: "emptySpread",
           fix(fixer) {
             const value = emptyAlternate ? consequent : alternate;
-            const condition = emptyAlternate
-              ? needsParens(test)
-                ? `(${text(test)})`
-                : text(test)
-              : negate(test, text);
+            const positiveCondition = needsParens(test) ? `(${text(test)})` : text(test);
+            const condition = emptyAlternate ? positiveCondition : negate(test, text);
             const body = needsParens(value) ? `(${text(value)})` : text(value);
             return fixer.replaceText(conditional, `${condition} && ${body}`);
           },

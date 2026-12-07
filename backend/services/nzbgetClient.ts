@@ -145,7 +145,7 @@ let connectionCache: {
 let folderCleanup: Promise<unknown> = Promise.resolve();
 
 function getSettings(config: NzbgetConfig | null = null) {
-  const nzbget = config || dbOps.getSettings()?.integrations?.nzbget || {};
+  const nzbget = config || dbOps.getSettings().integrations.nzbget || {};
   return {
     enabled: nzbget.enabled === true,
     url: normalizeBaseUrl(nzbget.url),
@@ -176,7 +176,7 @@ function buildAuthFromCredentials(username: string, password: string) {
 function readConfigValue(configEntries: NzbgetConfigEntry[], name: string) {
   const key = String(name || "").toLowerCase();
   const entry = (Array.isArray(configEntries) ? configEntries : []).find(
-    (item) => String(item?.Name || item?.name || "").toLowerCase() === key,
+    (item) => String(item.Name || item.name || "").toLowerCase() === key,
   );
   return entry?.Value ?? entry?.value ?? "";
 }
@@ -293,17 +293,7 @@ export class NzbgetClient {
     });
   }
 
-  async appendNzb({
-    name,
-    content,
-    category,
-    addToTop = false,
-    dupeKey = "",
-    dupeScore = 0,
-    dupeMode = "FORCE",
-    autoCategory = false,
-    ppParameters = [],
-  }: {
+  async appendNzb(options: {
     name: string | undefined;
     content: Buffer | null | undefined;
     category?: string | null;
@@ -315,20 +305,20 @@ export class NzbgetClient {
     ppParameters?: unknown[];
   }) {
     const settings = this._getSettings();
-    if (!content?.length) throw new Error("NZBGet append requires an NZB file");
-    const nzbName = `${sanitizeNzbName(name)}.nzb`;
+    if (!options.content?.length) throw new Error("NZBGet append requires an NZB file");
+    const nzbName = `${sanitizeNzbName(options.name)}.nzb`;
     const result = await this.rpc("append", [
       nzbName,
-      Buffer.from(content).toString("base64"),
-      category ?? settings.category,
+      Buffer.from(options.content).toString("base64"),
+      options.category ?? settings.category,
       0,
-      addToTop === true,
+      options.addToTop === true,
       false,
-      String(dupeKey || ""),
-      normalizeInteger(dupeScore, 0),
-      String(dupeMode || "FORCE"),
-      autoCategory === true,
-      Array.isArray(ppParameters) ? ppParameters : [],
+      String(options.dupeKey || ""),
+      normalizeInteger(options.dupeScore ?? 0, 0),
+      String(options.dupeMode || "FORCE"),
+      options.autoCategory === true,
+      Array.isArray(options.ppParameters) ? options.ppParameters : [],
     ]);
     const nzbId = normalizeInteger(result, 0);
     if (nzbId <= 0) {
@@ -344,7 +334,7 @@ export class NzbgetClient {
     const id = normalizeInteger(nzbId, null);
     if (id == null) return null;
     const groups = await this.listGroups();
-    return groups.find((group) => normalizeInteger(group?.NZBID, null) === id) || null;
+    return groups.find((group) => normalizeInteger(group.NZBID, null) === id) || null;
   }
 
   async queuedIds() {
@@ -355,7 +345,7 @@ export class NzbgetClient {
     const id = normalizeInteger(nzbId, null);
     if (id == null) return null;
     const items = await this.history(false);
-    return items.find((item) => normalizeInteger(item?.NZBID ?? item?.ID, null) === id) || null;
+    return items.find((item) => normalizeInteger(item.NZBID ?? item.ID, null) === id) || null;
   }
 
   async deleteQueueItem(nzbId: NzbId) {
@@ -397,7 +387,7 @@ export class NzbgetClient {
   async sharesDownloadFolder(item: NzbgetHistoryItem) {
     const id = normalizeInteger(item.NZBID ?? item.ID, null);
     const isOther = (entry: NzbgetHistoryItem) =>
-      normalizeInteger(entry?.NZBID ?? entry?.ID, null) !== id;
+      normalizeInteger(entry.NZBID ?? entry.ID, null) !== id;
     const [queue, history] = await Promise.all([this.listGroups(), this.history(false)]);
     return (
       (!movedFolder(item) &&
@@ -437,15 +427,42 @@ export class NzbgetClient {
         /^Category\d+\.Name$/i.test(entry.Name || "") &&
         String(entry.Value || "").toLowerCase() === settings.category.toLowerCase(),
     );
+    const categoryKey = categoryEntry?.Name?.replace(/\.Name$/i, ".DestDir");
     return {
       completedPath: settings.completedPath || "",
-      categoryDestDir: categoryEntry
-        ? readConfigValue(config, categoryEntry.Name!.replace(/\.Name$/i, ".DestDir"))
-        : "",
+      categoryDestDir: categoryKey ? readConfigValue(config, categoryKey) : "",
       destDir: readConfigValue(config, "DestDir"),
       interDir: readConfigValue(config, "InterDir"),
       mainDir: readConfigValue(config, "MainDir"),
     };
+  }
+
+  async _probeConnection() {
+    try {
+      const [version, status, directories] = await Promise.all([
+        this.version(),
+        this.status(),
+        this.getDownloadDirectories(),
+      ]);
+      return {
+        ok: true,
+        configured: true,
+        connected: true,
+        version,
+        downloadPaused: status.DownloadPaused === true,
+        downloadRate: Number(status.DownloadRateLo ?? status.DownloadRate ?? 0),
+        downloadPath: directories.completedPath || directories.destDir || null,
+        directories,
+        message: `NZBGet is connected${version ? ` (v${version})` : ""}`,
+      };
+    } catch (error) {
+      return {
+        ok: false,
+        configured: true,
+        connected: false,
+        message: asAppError(error)?.message || "Failed to reach NZBGet",
+      };
+    }
   }
 
   async testConnection({ force = false }: { force?: boolean } = {}) {
@@ -475,35 +492,9 @@ export class NzbgetClient {
     ) {
       return connectionCache.result;
     }
-    try {
-      const [version, status, directories] = await Promise.all([
-        this.version(),
-        this.status(),
-        this.getDownloadDirectories(),
-      ]);
-      const result = {
-        ok: true,
-        configured: true,
-        connected: true,
-        version,
-        downloadPaused: status?.DownloadPaused === true,
-        downloadRate: Number(status?.DownloadRateLo ?? status?.DownloadRate ?? 0),
-        downloadPath: directories.completedPath || directories.destDir || null,
-        directories,
-        message: `NZBGet is connected${version ? ` (v${version})` : ""}`,
-      };
-      connectionCache = { checkedAt: Date.now(), result, settingsKey };
-      return result;
-    } catch (error) {
-      const result = {
-        ok: false,
-        configured: true,
-        connected: false,
-        message: asAppError(error)?.message || "Failed to reach NZBGet",
-      };
-      connectionCache = { checkedAt: Date.now(), result, settingsKey };
-      return result;
-    }
+    const result = await this._probeConnection();
+    connectionCache = { checkedAt: Date.now(), result, settingsKey };
+    return result;
   }
 }
 

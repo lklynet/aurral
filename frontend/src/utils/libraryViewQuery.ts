@@ -89,25 +89,32 @@ export const HOME_ALBUM_RAILS = [
   path?: string;
 }[];
 
+const parseRequestedSource = (raw: string | null) => {
+  const source = raw?.trim() || "";
+  return source === "local" || source.startsWith("friend:") ? source : "";
+};
+
+const parsePositivePageIndex = (raw: string | null) => {
+  const page = Number(raw);
+  return Number.isSafeInteger(page) && page > 1 ? page : 1;
+};
+
 export const libraryListParams = (section: LibraryViewId, searchParams: URLSearchParams) => {
   const requestedSort = searchParams.get("sort");
-  const requestedPage = Number(searchParams.get("page"));
   const requestedSize = Number(searchParams.get("size"));
   const requestedStatus = searchParams.get("status");
-  const requestedSource = searchParams.get("source")?.trim() || "";
   return {
     sort:
       librarySortOptions(section).find((option) => option.value === requestedSort)?.value ??
       libraryDefaultSort(section),
     direction: searchParams.get("dir") === "desc" ? "desc" : "asc",
-    pageIndex: Number.isSafeInteger(requestedPage) && requestedPage > 1 ? requestedPage : 1,
+    pageIndex: parsePositivePageIndex(searchParams.get("page")),
     pageSize: (LIBRARY_PAGE_SIZES as readonly number[]).includes(requestedSize)
       ? requestedSize
       : LIBRARY_PAGE_SIZE,
     artist: section === "tracks" ? searchParams.get("artist") || "" : "",
     status: section !== "genres" && isLibraryStatus(requestedStatus) ? requestedStatus : null,
-    source:
-      requestedSource === "local" || requestedSource.startsWith("friend:") ? requestedSource : "",
+    source: parseRequestedSource(searchParams.get("source")),
   };
 };
 
@@ -125,15 +132,19 @@ export const libraryTabForSection = (section: LibraryViewId | undefined) =>
 type LibraryPage = Parameters<typeof normalizeLibraryPages>[0][number];
 type LibraryEntity = LibraryArtist | LibraryAlbum | LibraryTrack;
 
+const FAVORITE_KIND_MAP = {
+  artists: "artist",
+  albums: "album",
+  tracks: "song",
+} as const;
+
 const favoriteIdsFromPages = (pages: LibraryPage[]) =>
   new Set(
     (["artists", "albums", "tracks"] as const).flatMap((kind) =>
       pages
-        .flatMap((page): LibraryEntity[] => (Array.isArray(page?.[kind]) ? page[kind] : []))
+        .flatMap((page): LibraryEntity[] => (Array.isArray(page[kind]) ? page[kind] : []))
         .filter((entity) => entity.userFavorite)
-        .map((entity) =>
-          favoriteId(kind === "artists" ? "artist" : kind === "albums" ? "album" : "song", entity),
-        ),
+        .map((entity) => favoriteId(FAVORITE_KIND_MAP[kind], entity)),
     ),
   );
 
@@ -340,7 +351,7 @@ const finishLibraryView = (
 ): LibraryViewData => {
   const usePreview =
     import.meta.env.DEV &&
-    pageResults.every((page) => Number(page?.total || 0) === 0) &&
+    pageResults.every((page) => Number(page.total || 0) === 0) &&
     !query &&
     !genre &&
     !status &&
@@ -358,21 +369,7 @@ const finishLibraryView = (
   };
 };
 
-export function libraryViewQueryOptions({
-  preview = false,
-  section = DEFAULT_LIBRARY_VIEW,
-  albumId = null,
-  artistId = null,
-  pageIndex = 1,
-  pageSize = LIBRARY_PAGE_SIZE,
-  query = "",
-  genre = "",
-  status = null,
-  artist = "",
-  sort = "name",
-  direction = "asc",
-  source = "",
-}: {
+type LibraryViewQueryInput = {
   preview?: boolean;
   section?: LibraryViewId;
   albumId?: string | null;
@@ -386,37 +383,54 @@ export function libraryViewQueryOptions({
   sort?: string;
   direction?: string;
   source?: string;
-} = {}) {
-  const view: LibraryViewRequest & { preview: boolean } =
-    albumId || artistId
-      ? { preview, albumId: albumId || null, artistId: albumId ? null : artistId || null }
-      : {
-          preview,
-          section,
-          pageIndex,
-          pageSize,
-          query,
-          genre,
-          status,
-          artist,
-          sort,
-          direction,
-          ...(source && { source }),
-        };
-  const initialHome =
-    !preview && !view.albumId && !view.artistId && view.section === "home"
-      ? peekPreloadedLibraryHome(view.source)
-      : null;
+};
+
+const DEFAULT_LIBRARY_LIST_VIEW = {
+  section: DEFAULT_LIBRARY_VIEW as LibraryViewId,
+  pageIndex: 1,
+  pageSize: LIBRARY_PAGE_SIZE,
+  query: "",
+  genre: "",
+  status: null as LibraryStatus | null,
+  artist: "",
+  sort: "name",
+  direction: "asc",
+};
+
+function buildLibraryViewSpec(
+  input: LibraryViewQueryInput,
+): LibraryViewRequest & { preview: boolean } {
+  const preview = input.preview ?? false;
+  if (input.albumId || input.artistId) {
+    return {
+      preview,
+      albumId: input.albumId || null,
+      artistId: input.albumId ? null : input.artistId || null,
+    };
+  }
+  const { albumId: _albumId, artistId: _artistId, source, ...rest } = input;
+  return {
+    ...DEFAULT_LIBRARY_LIST_VIEW,
+    ...rest,
+    preview,
+    ...(source && { source }),
+  };
+}
+
+export function libraryViewQueryOptions(input: LibraryViewQueryInput = {}) {
+  const view = buildLibraryViewSpec(input);
+  const isHome = !view.albumId && !view.artistId && view.section === "home";
+  const initialHome = !view.preview && isHome ? peekPreloadedLibraryHome(view.source) : null;
   return queryOptions({
     queryKey: queryKeys.libraryView(view),
-    enabled: !preview,
+    enabled: !view.preview,
     staleTime: 15_000,
     ...(initialHome && {
       initialData: finishLibraryHomeView(view.source, initialHome),
       initialDataUpdatedAt: Date.now(),
     }),
     queryFn: async ({ signal }) => {
-      if (!view.albumId && !view.artistId && view.section === "home") {
+      if (isHome) {
         const home = await fetchLibraryHome(
           { source: view.source || undefined, limit: HOME_RAIL_SIZE },
           { signal },
@@ -427,7 +441,12 @@ export function libraryViewQueryOptions({
       const [nextData, genres] = await Promise.all([
         fetchLibraryPages(view, signal),
         needsGenres
-          ? getLibraryPage({ kind: "genres", page: 1, pageSize: 1, ...(source && { source }) })
+          ? getLibraryPage({
+              kind: "genres",
+              page: 1,
+              pageSize: 1,
+              ...(view.source && { source: view.source }),
+            })
           : Promise.resolve(null),
       ]);
       const pageResults = Array.isArray(nextData) ? nextData : [nextData];

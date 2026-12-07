@@ -241,38 +241,47 @@ function isPermutation(order: unknown, length: number): order is number[] {
   );
 }
 
-export function parseStoredQueue(
-  raw: string | null,
-  { owner, token }: { owner: string | null; token?: string | null },
-): (Omit<RestoreQueueAction, "type"> & { position: number; seen: number }) | null {
-  if (!raw || owner == null) return null;
+function parseStoredQueueJson(raw: string, owner: string) {
   let stored: unknown;
   try {
     stored = JSON.parse(raw);
   } catch {
     return null;
   }
-  if (!isRecord(stored) || stored.version !== VERSION || stored.owner !== String(owner))
-    return null;
+  if (!isRecord(stored) || stored.version !== VERSION || stored.owner !== owner) return null;
+  return stored;
+}
+
+function isValidQueueIndex(index: unknown, length: number): index is number {
+  return typeof index === "number" && Number.isInteger(index) && index >= 0 && index < length;
+}
+
+function parseStoredQueueMetadata(stored: Record<string, unknown>) {
+  return {
+    isShuffleEnabled: stored.isShuffleEnabled === true,
+    repeatMode: isRepeatMode(stored.repeatMode) ? stored.repeatMode : ("off" as const),
+    source: isQueueSource(stored.source) ? stored.source : null,
+    position: typeof stored.position === "number" ? positionOrZero(stored.position) : 0,
+    seen: typeof stored.seen === "number" && Number.isFinite(stored.seen) ? stored.seen : 0,
+  };
+}
+
+export function parseStoredQueue(
+  raw: string | null,
+  { owner, token }: { owner: string | null; token?: string | null },
+): (Omit<RestoreQueueAction, "type"> & { position: number; seen: number }) | null {
+  if (!raw || owner == null) return null;
+  const stored = parseStoredQueueJson(raw, String(owner));
+  if (!stored) return null;
   const { playbackOrder, currentIndex } = stored;
   const tracks = unknownList(stored.tracks);
   if (tracks.length === 0 || !tracks.every(isStoredTrack)) return null;
   if (!isPermutation(playbackOrder, tracks.length)) return null;
-  if (
-    typeof currentIndex !== "number" ||
-    !Number.isInteger(currentIndex) ||
-    currentIndex < 0 ||
-    currentIndex >= tracks.length
-  )
-    return null;
+  if (!isValidQueueIndex(currentIndex, tracks.length)) return null;
   return {
     queue: tracks.map((track) => restoredTrack(track, token)),
     playbackOrder,
     currentIndex,
-    isShuffleEnabled: stored.isShuffleEnabled === true,
-    repeatMode: isRepeatMode(stored.repeatMode) ? stored.repeatMode : "off",
-    source: isQueueSource(stored.source) ? stored.source : null,
-    position: typeof stored.position === "number" ? positionOrZero(stored.position) : 0,
-    seen: typeof stored.seen === "number" && Number.isFinite(stored.seen) ? stored.seen : 0,
+    ...parseStoredQueueMetadata(stored),
   };
 }

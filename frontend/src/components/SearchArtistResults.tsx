@@ -50,17 +50,16 @@ interface SearchArtistResultsProps {
   gridColumns?: number;
 }
 
+const extractYear = (value: string) => value.split("-")[0];
+
 const formatLifeSpan = (artist: SearchArtist) => {
-  const begin = artist?.begin || artist?.["life-span"]?.begin || artist?.lifeSpan?.begin;
+  const lifeSpan = artist["life-span"] ?? artist.lifeSpan;
+  const begin = artist.begin || lifeSpan?.begin;
   if (!begin) return null;
-  const ended = artist?.ended ?? artist?.["life-span"]?.ended ?? artist?.lifeSpan?.ended ?? false;
-  const end = artist?.end || artist?.["life-span"]?.end || artist?.lifeSpan?.end || null;
-  const beginYear = String(begin).split("-")[0];
-  if (ended && end) {
-    const endYear = String(end).split("-")[0];
-    return `${beginYear} - ${endYear}`;
-  }
-  return `${beginYear} - Present`;
+  const ended = Boolean(artist.ended ?? lifeSpan?.ended);
+  const end = artist.end || lifeSpan?.end;
+  const beginYear = extractYear(String(begin));
+  return ended && end ? `${beginYear} - ${extractYear(String(end))}` : `${beginYear} - Present`;
 };
 
 const ARTIST_TYPES: Partial<Record<string, string>> = {
@@ -73,16 +72,16 @@ const ARTIST_TYPES: Partial<Record<string, string>> = {
 };
 
 const normalizeArtistType = (artist: SearchArtist) => {
-  const raw = artist?.artistType || artist?.type || null;
+  const raw = artist.artistType || artist.type || null;
   if (!raw) return null;
   return ARTIST_TYPES[raw] || raw;
 };
 
 const describeArtist = (artist: SearchArtist, variant: string) => {
-  const disambiguation = artist?.disambiguation ? String(artist.disambiguation).trim() : null;
+  const disambiguation = artist.disambiguation ? String(artist.disambiguation).trim() : null;
   if (variant === "round") return disambiguation;
-  const area = artist?.area ? String(artist.area).trim() : null;
-  const country = artist?.country ? String(artist.country).trim() : null;
+  const area = artist.area ? String(artist.area).trim() : null;
+  const country = artist.country ? String(artist.country).trim() : null;
   return (
     [normalizeArtistType(artist), area || country, formatLifeSpan(artist), disambiguation]
       .filter(Boolean)
@@ -206,6 +205,12 @@ export function SearchArtistCard({
   );
 }
 
+function resolveGridClassName(variant: string) {
+  if (variant === "list") return "artist-release-list search-artist-list";
+  if (variant === "round") return "artist-release-grid search-artist-grid--round";
+  return "artist-release-grid";
+}
+
 function SearchArtistResults({
   artists,
   libraryLookup,
@@ -215,11 +220,7 @@ function SearchArtistResults({
   gridColumns,
 }: SearchArtistResultsProps) {
   const isList = variant === "list";
-  const gridClassName = isList
-    ? "artist-release-list search-artist-list"
-    : variant === "round"
-      ? "artist-release-grid search-artist-grid--round"
-      : "artist-release-grid";
+  const gridClassName = resolveGridClassName(variant);
   const gridStyle =
     !isList && gridColumns
       ? { gridTemplateColumns: `repeat(${gridColumns}, minmax(0, 1fr))` }

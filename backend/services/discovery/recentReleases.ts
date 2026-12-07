@@ -42,26 +42,26 @@ function resolveDayMs(value: TimeInput) {
     return Number.isFinite(time) ? time : null;
   }
   const time = resolveTimeMs(value, null);
-  if (!Number.isFinite(time)) return null;
-  const date = new Date(time!);
+  if (time === null || !Number.isFinite(time)) return null;
+  const date = new Date(time);
   return Date.UTC(date.getUTCFullYear(), date.getUTCMonth(), date.getUTCDate());
 }
 
 export const toDay = (time: number) => new Date(time).toISOString().slice(0, 10);
 
 export async function getRecentMissingReleases(limit = 24, options: RecentReleaseOptions = {}) {
-  const now = resolveTimeMs(options?.now);
-  const today = resolveDayMs(now)!;
-  const upcoming = options?.when === "upcoming";
+  const now = resolveTimeMs(options.now);
+  const today = resolveDayMs(now) ?? now;
+  const upcoming = options.when === "upcoming";
   const normalizedLimit = Math.max(1, Math.round(Number(limit) || 24));
   const providedArtists =
-    Array.isArray(options?.artists) && options.artists.length > 0 ? options.artists : null;
+    Array.isArray(options.artists) && options.artists.length > 0 ? options.artists : null;
 
   return getReleaseCalendarEntries({
     from: toDay(upcoming ? today + DAY_MS : now - RECENT_RELEASE_WINDOW_MS),
     to: upcoming ? null : toDay(today),
     limit: normalizedLimit,
-    artistIds: providedArtists ? providedArtists.map((artist) => artist?.id) : [],
+    artistIds: providedArtists ? providedArtists.map((artist) => artist.id) : [],
     soonestFirst: upcoming,
   });
 }

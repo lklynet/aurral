@@ -27,15 +27,15 @@ function hasQueuedDiscoveryRefresh(now = Date.now()) {
 export function discoveryNeedsRefresh(
   cache: Partial<ReturnType<typeof dbOps.getDiscoveryCache>> = dbOps.getDiscoveryCache(),
 ) {
-  if (cache?.provider && cache.provider !== MUSIC_DATA_SOURCE) return true;
+  if (cache.provider && cache.provider !== MUSIC_DATA_SOURCE) return true;
   const staleCutoff = Date.now() - DISCOVERY_REFRESH_MS;
-  const lastUpdatedAt = new Date(cache?.lastUpdated || "").getTime();
+  const lastUpdatedAt = new Date(cache.lastUpdated || "").getTime();
   if (!Number.isFinite(lastUpdatedAt) || lastUpdatedAt < staleCutoff) {
     return true;
   }
   const hasRecommendations =
-    Array.isArray(cache?.recommendations) && cache.recommendations.length > 0;
-  const hasGlobalTop = Array.isArray(cache?.globalTop) && cache.globalTop.length > 0;
+    Array.isArray(cache.recommendations) && cache.recommendations.length > 0;
+  const hasGlobalTop = Array.isArray(cache.globalTop) && cache.globalTop.length > 0;
   return !hasRecommendations && !hasGlobalTop;
 }
 
@@ -50,6 +50,18 @@ function markDiscoveryQueued(reason: string) {
   });
 }
 
+function checkActiveDiscoveryRefresh(force: boolean) {
+  if (isLockHeld(DISCOVERY_GLOBAL_REFRESH_LOCK)) {
+    return force
+      ? { enqueued: true, reason: "already_updating" }
+      : { enqueued: false, reason: "updating" };
+  }
+  if (!force && hasQueuedDiscoveryRefresh()) {
+    return { enqueued: false, reason: "queued" };
+  }
+  return null;
+}
+
 export function enqueueDiscoveryRefresh(options: EnqueueDiscoveryRefreshOptions = {}) {
   const {
     force = false,
@@ -59,15 +71,8 @@ export function enqueueDiscoveryRefresh(options: EnqueueDiscoveryRefreshOptions 
     scheduleOnly = false,
   } = options;
   if (!scheduleOnly) {
-    if (isLockHeld(DISCOVERY_GLOBAL_REFRESH_LOCK)) {
-      if (force) {
-        return { enqueued: true, reason: "already_updating" };
-      }
-      return { enqueued: false, reason: "updating" };
-    }
-    if (!force && hasQueuedDiscoveryRefresh()) {
-      return { enqueued: false, reason: "queued" };
-    }
+    const active = checkActiveDiscoveryRefresh(force);
+    if (active) return active;
   }
 
   const payload = { reason, requestedAt: Date.now(), scheduleOnly };

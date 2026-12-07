@@ -158,18 +158,12 @@ export default new Hono<AppEnv>()
         );
       }
       const { templateId, ...fields } = c.req.valid("json");
-      let template = null;
+      let payload = fields;
       if (templateId) {
-        try {
-          template = buildFlowFromTemplate(user, templateId);
-        } catch (error) {
-          const failure = asAppError(error);
-          if (!failure?.statusCode) throw error;
-          return c.json({ error: failure.message, message: failure.message }, errorStatus(failure));
-        }
+        const template = buildFlowFromTemplate(user, templateId);
         if (fields.name.trim()) template.name = fields.name.trim();
+        payload = template;
       }
-      const payload = template ?? fields;
       const validationError = flowPayloadError(payload);
       if (validationError) {
         return c.json({ error: validationError, message: validationError }, 400);
@@ -184,6 +178,9 @@ export default new Hono<AppEnv>()
       return c.json({ success: true, flow }, 200);
     } catch (error) {
       const failure = asAppError(error);
+      if (failure?.statusCode) {
+        return c.json({ error: failure.message, message: failure.message }, errorStatus(failure));
+      }
       return c.json({ error: "Failed to create flow", message: failure?.message }, 500);
     }
   })

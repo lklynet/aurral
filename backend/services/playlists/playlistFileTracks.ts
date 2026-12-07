@@ -36,41 +36,75 @@ const liveLibraryTrackStmt = db.prepare<
   ORDER BY (media.album_id IS ?) DESC, (media.source = 'aurral') DESC, media.path
 `);
 
-async function resolveStaticTrackEntry(
-  track: PlaylistTrack,
-  job: ReturnType<typeof playlistJobEntries>[number]["job"] | undefined,
-) {
-  if (track.libraryTrackId) {
-    for (const live of liveLibraryTrackStmt.all(
-      track.libraryTrackId,
-      track.libraryAlbumId ?? null,
-    )) {
-      if (!(await isFile(live.path))) continue;
-      const artist = String(live.artist_name || live.album_artist || track.artistName || "").trim();
-      const title = String(live.title || track.trackName || "").trim();
-      const album = String(live.album_title || track.albumName || "").trim();
-      const durationMs = live.duration_ms ?? track.durationMs ?? job?.durationMs ?? null;
-      const mbid = live.mbid || track.trackMbid || job?.trackMbid || null;
-      return {
-        path: path.resolve(live.path),
-        title: title || "Unknown Track",
-        artist: artist || "Unknown Artist",
-        ...(album && { album }),
-        ...(durationMs != null && { durationMs }),
-        ...(mbid && { mbid }),
-      };
-    }
+type PlaylistJobEntry = ReturnType<typeof playlistJobEntries>[number]["job"];
+
+function formatFileTrackEntry({
+  filePath,
+  title,
+  artist,
+  album,
+  durationMs,
+  mbid,
+}: {
+  filePath: string;
+  title: string;
+  artist: string;
+  album: string;
+  durationMs: number | null;
+  mbid: string | null;
+}) {
+  return {
+    path: path.resolve(filePath),
+    title: title || "Unknown Track",
+    artist: artist || "Unknown Artist",
+    ...(album && { album }),
+    ...(durationMs != null && { durationMs }),
+    ...(mbid && { mbid }),
+  };
+}
+
+const firstNonEmpty = (...values: (string | null | undefined)[]) => {
+  for (const value of values) {
+    const trimmed = String(value || "").trim();
+    if (trimmed) return trimmed;
   }
+  return "";
+};
+
+async function resolveLiveLibraryTrackEntry(
+  track: PlaylistTrack,
+  job: PlaylistJobEntry | undefined,
+) {
+  if (!track.libraryTrackId) return null;
+  for (const live of liveLibraryTrackStmt.all(track.libraryTrackId, track.libraryAlbumId ?? null)) {
+    if (!(await isFile(live.path))) continue;
+    return formatFileTrackEntry({
+      filePath: live.path,
+      title: firstNonEmpty(live.title, track.trackName),
+      artist: firstNonEmpty(live.artist_name, live.album_artist, track.artistName),
+      album: firstNonEmpty(live.album_title, track.albumName),
+      durationMs: live.duration_ms ?? track.durationMs ?? job?.durationMs ?? null,
+      mbid: firstNonEmpty(live.mbid, track.trackMbid, job?.trackMbid) || null,
+    });
+  }
+  return null;
+}
+
+async function resolveJobTrackEntry(job: PlaylistJobEntry | undefined) {
   if (!job || job.status !== "done" || !job.finalPath) return null;
   if (!(await isFile(job.finalPath))) return null;
-  return {
-    path: path.resolve(job.finalPath),
-    title: String(job.trackName || "").trim() || "Unknown Track",
-    artist: String(job.artistName || "").trim() || "Unknown Artist",
-    ...(job.albumName && { album: job.albumName }),
-    ...(job.durationMs != null && { durationMs: job.durationMs }),
-    ...(job.trackMbid && { mbid: job.trackMbid }),
-  };
+  return formatFileTrackEntry({
+    filePath: job.finalPath,
+    title: String(job.trackName || "").trim(),
+    artist: String(job.artistName || "").trim(),
+    album: job.albumName || "",
+    durationMs: job.durationMs ?? null,
+    mbid: job.trackMbid || null,
+  });
+}
+
+async function resolveStaticTrackEntry(track: PlaylistTrack, job: PlaylistJobEntry | undefined) {
+  return (await resolveLiveLibraryTrackEntry(track, job)) ?? resolveJobTrackEntry(job);
 }
 
 export async function collectPlaylistFileTracks(entityId: string) {
@@ -80,26 +114,15 @@ export async function collectPlaylistFileTracks(entityId: string) {
     const jobByTrackIndex = new Map(
       playlistJobEntries(staticPlaylist).map(({ job, trackIndex }) => [trackIndex, job]),
     );
-    for (let i = 0; i < staticPlaylist.tracks.length; i += 1) {
-      const resolved = await resolveStaticTrackEntry(
-        staticPlaylist.tracks[i]!,
-        jobByTrackIndex.get(i),
-      );
+    for (const [index, track] of staticPlaylist.tracks.entries()) {
+      const resolved = await resolveStaticTrackEntry(track, jobByTrackIndex.get(index));
       if (resolved) tracks.push(resolved);
     }
     return tracks;
   }
   for (const { job } of playlistJobEntries({ id: entityId })) {
-    if (job.status !== "done") continue;
-    if (!(await isFile(job.finalPath))) continue;
-    tracks.push({
-      path: path.resolve(job.finalPath),
-      title: String(job.trackName || "").trim() || "Unknown Track",
-      artist: String(job.artistName || "").trim() || "Unknown Artist",
-      ...(job.albumName && { album: job.albumName }),
-      ...(job.durationMs != null && { durationMs: job.durationMs }),
-      ...(job.trackMbid && { mbid: job.trackMbid }),
-    });
+    const resolved = await resolveJobTrackEntry(job);
+    if (resolved) tracks.push(resolved);
   }
   return tracks;
 }

@@ -99,83 +99,121 @@ export function searchV1Artists(catalogue: Catalogue, query: string, limit: numb
   }));
 }
 
+function albumArtistSummary(
+  catalogue: Catalogue,
+  album: Catalogue["albums"] extends Map<string, infer T> ? T : never,
+) {
+  const credited =
+    (album.artists ?? []).find((artist) => artist.id === album.artistid) ?? album.artists?.[0];
+  const owner = album.artistid ? catalogue.artists.get(album.artistid) : undefined;
+  return {
+    artistId: album.artistid ?? credited?.id ?? null,
+    artistName: credited?.artistname ?? owner?.artistname ?? "",
+  };
+}
+
 export function searchV1Albums(
   catalogue: Catalogue,
   query: string,
   artistName: string,
   limit: number,
 ) {
-  return searchAlbums(catalogue, query, artistName, limit).map((album) => {
-    const credited =
-      (album.artists ?? []).find((artist) => artist.id === album.artistid) ?? album.artists?.[0];
-    const owner = album.artistid ? catalogue.artists.get(album.artistid) : undefined;
-    return {
-      id: album.id,
-      title: album.title,
-      artistId: album.artistid ?? credited?.id ?? null,
-      artistName: credited?.artistname ?? owner?.artistname ?? "",
-      type: album.type ?? "Album",
-      secondaryTypes: album.secondarytypes ?? [],
-      releaseDate: album.releasedate ?? null,
-      cover: selectAlbumCover(toV1Images(album.images))?.url ?? null,
-      listeners: shownListeners(album.rating),
-    };
-  });
+  return searchAlbums(catalogue, query, artistName, limit).map((album) => ({
+    id: album.id,
+    title: album.title,
+    ...albumArtistSummary(catalogue, album),
+    type: album.type ?? "Album",
+    secondaryTypes: album.secondarytypes ?? [],
+    releaseDate: album.releasedate ?? null,
+    cover: selectAlbumCover(toV1Images(album.images))?.url ?? null,
+    listeners: shownListeners(album.rating),
+  }));
+}
+
+type TrackSearchHit = {
+  score: number;
+  listeners: number;
+  track: {
+    recordingId: string;
+    title: string;
+    artistId: string | null;
+    artistName: string;
+    albumId: string;
+    albumTitle: string;
+    cover: string | null;
+    durationMs: number | null;
+    listeners: number;
+  };
+};
+
+type AlbumRecord = Catalogue["albums"] extends Map<string, infer T> ? T : never;
+
+function buildTrackHit(
+  track: NonNullable<NonNullable<AlbumRecord["releases"]>[number]["tracks"]>[number],
+  album: AlbumRecord,
+  context: {
+    artistName: string;
+    artistId: string | null;
+    cover: string | null;
+    listeners: number;
+    key: string;
+  },
+  seen: Set<string>,
+): TrackSearchHit | null {
+  const recordingId = track.recordingid ?? track.id;
+  const title = track.trackname ?? "";
+  if (!recordingId || !title || seen.has(recordingId)) return null;
+  const score = Math.max(
+    matchScore(searchKey(title), context.key),
+    matchScore(searchKey(`${context.artistName} ${title}`), context.key) - 5,
+  );
+  if (score <= 0) return null;
+  seen.add(recordingId);
+  return {
+    score,
+    listeners: context.listeners,
+    track: {
+      recordingId,
+      title,
+      artistId: track.artistid ?? context.artistId,
+      artistName: context.artistName,
+      albumId: album.id,
+      albumTitle: album.title,
+      cover: context.cover,
+      durationMs: track.durationms ?? null,
+      listeners: context.listeners,
+    },
+  };
+}
+
+function collectAlbumTrackHits(
+  album: AlbumRecord,
+  catalogue: Catalogue,
+  key: string,
+  artistKey: string,
+  seen: Set<string>,
+  hits: TrackSearchHit[],
+) {
+  const { artistId, artistName } = albumArtistSummary(catalogue, album);
+  if (artistKey && !searchKey(artistName).includes(artistKey)) return;
+  const cover = selectAlbumCover(toV1Images(album.images))?.url ?? null;
+  const listeners = (album.rating?.Count ?? 0) * 300;
+  const tracks = album.releases?.[0]?.tracks ?? [];
+  const context = { artistName, artistId, cover, listeners, key };
+  for (const track of tracks) {
+    const hit = buildTrackHit(track, album, context, seen);
+    if (hit) hits.push(hit);
+  }
 }
 
 export function searchV1Tracks(catalogue: Catalogue, query: string, artist: string, limit: number) {
   const key = searchKey(query);
   const artistKey = searchKey(artist);
   if (!key) return [];
-  const hits: {
-    score: number;
-    listeners: number;
-    track: {
-      recordingId: string;
-      title: string;
-      artistId: string | null;
-      artistName: string;
-      albumId: string;
-      albumTitle: string;
-      cover: string | null;
-      durationMs: number | null;
-      listeners: number;
-    };
-  }[] = [];
+  const hits: TrackSearchHit[] = [];
   const seen = new Set<string>();
   for (const album of catalogue.albums.values()) {
-    const owner = album.artistid ? catalogue.artists.get(album.artistid) : undefined;
-    const artistName = album.artists?.[0]?.artistname ?? owner?.artistname ?? "";
-    const artistId = album.artistid ?? album.artists?.[0]?.id ?? null;
-    if (artistKey && !searchKey(artistName).includes(artistKey)) continue;
-    const cover = selectAlbumCover(toV1Images(album.images))?.url ?? null;
-    const listeners = (album.rating?.Count ?? 0) * 300;
-    for (const track of album.releases?.[0]?.tracks ?? []) {
-      const recordingId = track.recordingid ?? track.id ?? "";
-      const title = track.trackname ?? "";
-      if (!recordingId || !title || seen.has(recordingId)) continue;
-      const score = Math.max(
-        matchScore(searchKey(title), key),
-        matchScore(searchKey(`${artistName} ${title}`), key) - 5,
-      );
-      if (score <= 0) continue;
-      seen.add(recordingId);
-      hits.push({
-        score,
-        listeners,
-        track: {
-          recordingId,
-          title,
-          artistId: track.artistid ?? artistId,
-          artistName,
-          albumId: album.id,
-          albumTitle: album.title,
-          cover,
-          durationMs: track.durationms ?? null,
-          listeners,
-        },
-      });
-    }
+    collectAlbumTrackHits(album, catalogue, key, artistKey, seen, hits);
   }
   return hits
     .toSorted(

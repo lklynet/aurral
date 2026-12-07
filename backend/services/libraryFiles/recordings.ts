@@ -8,16 +8,16 @@ export type Recording = Awaited<ReturnType<typeof readRecording>>;
 export async function readRecording(filePath: string, metadata: IAudioMetadata | null = null) {
   try {
     const parsed = metadata || (await parseFile(filePath, { skipCovers: true, duration: false }));
-    let seconds = Number(parsed.format?.duration);
+    let seconds = Number(parsed.format.duration);
     if (!(seconds > 0))
       seconds = Number(
-        (await parseFile(filePath, { skipCovers: true, duration: true })).format?.duration,
+        (await parseFile(filePath, { skipCovers: true, duration: true })).format.duration,
       );
     return {
       durationMs: seconds > 0 ? Math.round(seconds * 1000) : null,
-      lossless: parsed.format?.lossless === true,
-      bitrate: Number(parsed.format?.bitrate) || 0,
-      trackNumber: Number(parsed.common?.trackNumber) || null,
+      lossless: parsed.format.lossless === true,
+      bitrate: Number(parsed.format.bitrate) || 0,
+      trackNumber: Number(parsed.common.trackNumber) || null,
     };
   } catch {
     return { durationMs: null, lossless: false, bitrate: 0, trackNumber: null };

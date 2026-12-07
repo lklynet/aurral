@@ -34,9 +34,9 @@ const listedGenres = createCache<string[]>(LISTED_GENRES_TTL_SECONDS, LISTED_GEN
 type TagSearchArtist = Awaited<ReturnType<typeof musicbrainzSearchArtistsByTag>>["artists"][number];
 
 const resolveArtistMbid = async (artist: MusicArtistRef) => {
-  const mbid = normalizeMbid(artist?.mbid);
+  const mbid = normalizeMbid(artist.mbid);
   if (mbid) return mbid;
-  const name = text(artist?.name);
+  const name = text(artist.name);
   if (!name) return null;
   return guessArtistMbid(name);
 };
@@ -82,19 +82,24 @@ const getTagArtists = async (tag: string, options?: Parameters<typeof searchTagA
   return searchTagArtists(tag, options).catch(() => ({ artists: [], hasMore: false }));
 };
 
+const resolveKnownArtistForSimilar = async (
+  mbid: string | null,
+  name: string,
+  knownArtist?: NormalizedArtist | null,
+) => {
+  if (knownArtist !== undefined) return knownArtist;
+  if (!mbid) return null;
+  return (name ? getCachedArtistByMbid(mbid) : getArtistByMbid(mbid)).catch(() => null);
+};
+
 const getDeezerSimilarArtists = async (
   artist: MusicArtistRef,
   limit: number,
   knownArtist?: NormalizedArtist | null,
 ) => {
-  const mbid = normalizeMbid(artist?.mbid);
-  const name = text(artist?.name);
-  const known =
-    knownArtist !== undefined
-      ? knownArtist
-      : mbid
-        ? await (name ? getCachedArtistByMbid(mbid) : getArtistByMbid(mbid)).catch(() => null)
-        : null;
+  const mbid = normalizeMbid(artist.mbid);
+  const name = text(artist.name);
+  const known = await resolveKnownArtistForSimilar(mbid, name, knownArtist);
   const deezerId =
     getLinkedDeezerArtistId(known?.links) || (await getDeezerArtist(name || text(known?.name)))?.id;
   const related = await deezerGetRelatedArtists(deezerId ?? null, { limit }).catch(() => []);
@@ -113,7 +118,7 @@ export const listenbrainzSource = {
     artist: MusicArtistRef,
     { limit = 50, health }: { limit?: number; health?: SourceHealth } = {},
   ) {
-    const mbid = normalizeMbid(artist?.mbid) ?? cachedArtistGuess(text(artist?.name));
+    const mbid = normalizeMbid(artist.mbid) ?? cachedArtistGuess(text(artist.name));
     let known: NormalizedArtist | null | undefined;
     if (mbid) {
       known = await getArtistByMbid(mbid).catch(() => null);

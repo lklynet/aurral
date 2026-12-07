@@ -43,18 +43,32 @@ export function parseShareTrack(value: unknown) {
   };
 }
 
+const SHARE_KINDS = ["track", "album", "artist", "playlist"] as const;
+type ShareKind = (typeof SHARE_KINDS)[number];
+const isShareKind = (value: unknown): value is ShareKind =>
+  SHARE_KINDS.some((kind) => kind === value);
+
+function parseShareTrackList(rawTracks: unknown) {
+  if (rawTracks === undefined) return [];
+  if (!Array.isArray(rawTracks) || rawTracks.length > MAX_SHARE_TRACKS) return null;
+  const parsed: NonNullable<ReturnType<typeof parseShareTrack>>[] = [];
+  for (const entry of rawTracks) {
+    const track = parseShareTrack(entry);
+    if (!track) return null;
+    parsed.push(track);
+  }
+  return parsed;
+}
+
 export function parseShareManifest(value: unknown) {
   const item = isRecord(value) ? value : {};
   const { kind } = item;
-  if (kind !== "track" && kind !== "album" && kind !== "artist" && kind !== "playlist") return null;
+  if (!isShareKind(kind)) return null;
   const title = text(item.title) || (kind === "artist" ? text(item.artistName) : "");
   const artistName = text(item.artistName);
   if (!title || (kind !== "playlist" && !artistName)) return null;
-  if (item.tracks !== undefined && !Array.isArray(item.tracks)) return null;
-  const input: unknown[] = Array.isArray(item.tracks) ? item.tracks : [];
-  if (input.length > MAX_SHARE_TRACKS) return null;
-  const tracks = input.map(parseShareTrack);
-  if (tracks.some((track) => !track)) return null;
+  const tracks = parseShareTrackList(item.tracks);
+  if (!tracks) return null;
   return {
     version: 1,
     kind,
@@ -64,7 +78,7 @@ export function parseShareManifest(value: unknown) {
     trackMbid: mbid(item.trackMbid),
     albumMbid: mbid(item.albumMbid),
     artistMbid: mbid(item.artistMbid),
-    tracks: tracks.filter((track) => track !== null),
+    tracks,
   } satisfies { kind: typeof kind } & Record<string, unknown>;
 }
 
@@ -81,6 +95,14 @@ type ShareTrackIdentity = Pick<
   "title" | "artistName" | "trackMbid" | "albumMbid" | "releaseMbid" | "albumTitle"
 >;
 
+function matchesSharedAlbum(track: ShareTrackIdentity, requested: ShareTrackIdentity) {
+  if (requested.releaseMbid) return requested.releaseMbid === track.releaseMbid;
+  if (requested.albumMbid) return requested.albumMbid === track.albumMbid;
+  return (
+    !requested.albumTitle || requested.albumTitle.toLowerCase() === track.albumTitle?.toLowerCase()
+  );
+}
+
 export function findSharedTrack<T extends ShareTrackIdentity>(
   tracks: T[],
   requested: ShareTrackIdentity,
@@ -90,12 +112,6 @@ export function findSharedTrack<T extends ShareTrackIdentity>(
       ? requested.trackMbid === track.trackMbid
       : requested.title.toLowerCase() === track.title.toLowerCase() &&
         requested.artistName.toLowerCase() === track.artistName.toLowerCase();
-    const sameAlbum = requested.releaseMbid
-      ? requested.releaseMbid === track.releaseMbid
-      : requested.albumMbid
-        ? requested.albumMbid === track.albumMbid
-        : !requested.albumTitle ||
-          requested.albumTitle.toLowerCase() === track.albumTitle?.toLowerCase();
-    return sameTrack && sameAlbum;
+    return sameTrack && matchesSharedAlbum(track, requested);
   });
 }

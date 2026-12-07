@@ -11,6 +11,134 @@ import TooltipButton from "./TooltipButton";
 import { serverMenuItems } from "./serverMenuItems";
 import { HOSTED } from "../utils/server.ts";
 
+function UserProfileDropdown({
+  wrappedFrom,
+  wrappedSeason,
+  profileLink,
+  hasStorageFailure,
+  showLogout,
+  onClose,
+  onLogout,
+}: {
+  wrappedFrom: string;
+  wrappedSeason: boolean;
+  profileLink: { path: string; label: string } | null;
+  hasStorageFailure: boolean;
+  showLogout: boolean;
+  onClose: () => void;
+  onLogout: () => void;
+}) {
+  return (
+    <div className="app-profile-menu__dropdown" role="menu">
+      <ul className="app-profile-menu__list">
+        {HOSTED && (
+          <>
+            {serverMenuItems("app-profile-menu__item", "app-profile-menu__item-icon").map(
+              (item) => (
+                <li role="none" key={item.key} onClick={onClose}>
+                  {item}
+                </li>
+              ),
+            )}
+            <li role="separator" className="app-profile-menu__separator" />
+          </>
+        )}
+        {wrappedSeason && (
+          <li role="none">
+            <Link
+              to="/wrapped"
+              state={{ wrappedFrom }}
+              role="menuitem"
+              className="app-profile-menu__item"
+              onClick={onClose}
+            >
+              <BellRinging className="app-profile-menu__item-icon" />
+              <span>Your Wrapped</span>
+            </Link>
+          </li>
+        )}
+        {profileLink ? (
+          <li role="none">
+            <Link
+              to={profileLink.path}
+              role="menuitem"
+              className="app-profile-menu__item"
+              onClick={onClose}
+            >
+              <User className="app-profile-menu__item-icon" />
+              <span>{profileLink.label}</span>
+            </Link>
+          </li>
+        ) : null}
+        <li role="none">
+          <SettingsLink
+            to={hasStorageFailure ? "system/storage" : ""}
+            role="menuitem"
+            className="app-profile-menu__item"
+            onClick={onClose}
+          >
+            <Settings className="app-profile-menu__item-icon" />
+            <span>Settings</span>
+            {hasStorageFailure ? (
+              <>
+                <span
+                  className="app-profile-menu__alert app-profile-menu__alert--item"
+                  aria-hidden="true"
+                />
+                <span className="sr-only"> (storage issues)</span>
+              </>
+            ) : null}
+          </SettingsLink>
+        </li>
+        <li role="none">
+          <a
+            href="https://docs.aurral.org/sponsorship/"
+            target="_blank"
+            rel="noopener noreferrer"
+            role="menuitem"
+            className="app-profile-menu__item"
+            onClick={onClose}
+          >
+            <Heart className="app-profile-menu__item-icon" />
+            <span>Donate</span>
+            <ExternalLink className="app-profile-menu__item-external" />
+          </a>
+        </li>
+        <li role="none">
+          <a
+            href="https://github.com/lklynet/aurral"
+            target="_blank"
+            rel="noopener noreferrer"
+            role="menuitem"
+            className="app-profile-menu__item"
+            onClick={onClose}
+          >
+            <GitHub className="app-profile-menu__item-icon" />
+            <span>GitHub</span>
+            <ExternalLink className="app-profile-menu__item-external" />
+          </a>
+        </li>
+        {showLogout && (
+          <li role="none">
+            <button
+              type="button"
+              role="menuitem"
+              className="app-profile-menu__item app-profile-menu__item--danger"
+              onClick={() => {
+                onClose();
+                onLogout();
+              }}
+            >
+              <LogOut className="app-profile-menu__item-icon" />
+              <span>Log out</span>
+            </button>
+          </li>
+        )}
+      </ul>
+    </div>
+  );
+}
+
 function UserProfileMenu() {
   const location = useLocation();
   const [menuOpen, setMenuOpen] = useState(false);
@@ -21,7 +149,7 @@ function UserProfileMenu() {
   const wrappedSeason = useWrappedSeason();
   const { hasFailure: hasStorageFailure } = useStorageHealth({
     enabled:
-      (afterPaint || menuOpen) && (user?.role === "admin" || !!user?.permissions?.accessSettings),
+      (afterPaint || menuOpen) && (user?.role === "admin" || !!user?.permissions.accessSettings),
   });
   const profileLink = useMyProfileLink(menuOpen);
 
@@ -68,113 +196,15 @@ function UserProfileMenu() {
       </TooltipButton>
 
       {menuOpen && (
-        <div className="app-profile-menu__dropdown" role="menu">
-          <ul className="app-profile-menu__list">
-            {HOSTED && (
-              <>
-                {serverMenuItems("app-profile-menu__item", "app-profile-menu__item-icon").map(
-                  (item) => (
-                    <li role="none" key={item.key} onClick={closeMenu}>
-                      {item}
-                    </li>
-                  ),
-                )}
-                <li role="separator" className="app-profile-menu__separator" />
-              </>
-            )}
-            {wrappedSeason && (
-              <li role="none">
-                <Link
-                  to="/wrapped"
-                  state={{ wrappedFrom: `${location.pathname}${location.search}${location.hash}` }}
-                  role="menuitem"
-                  className="app-profile-menu__item"
-                  onClick={closeMenu}
-                >
-                  <BellRinging className="app-profile-menu__item-icon" />
-                  <span>Your Wrapped</span>
-                </Link>
-              </li>
-            )}
-            {profileLink ? (
-              <li role="none">
-                <Link
-                  to={profileLink.path}
-                  role="menuitem"
-                  className="app-profile-menu__item"
-                  onClick={closeMenu}
-                >
-                  <User className="app-profile-menu__item-icon" />
-                  <span>{profileLink.label}</span>
-                </Link>
-              </li>
-            ) : null}
-            <li role="none">
-              <SettingsLink
-                to={hasStorageFailure ? "system/storage" : ""}
-                role="menuitem"
-                className="app-profile-menu__item"
-                onClick={closeMenu}
-              >
-                <Settings className="app-profile-menu__item-icon" />
-                <span>Settings</span>
-                {hasStorageFailure ? (
-                  <>
-                    <span
-                      className="app-profile-menu__alert app-profile-menu__alert--item"
-                      aria-hidden="true"
-                    />
-                    <span className="sr-only"> (storage issues)</span>
-                  </>
-                ) : null}
-              </SettingsLink>
-            </li>
-            <li role="none">
-              <a
-                href="https://docs.aurral.org/sponsorship/"
-                target="_blank"
-                rel="noopener noreferrer"
-                role="menuitem"
-                className="app-profile-menu__item"
-                onClick={closeMenu}
-              >
-                <Heart className="app-profile-menu__item-icon" />
-                <span>Donate</span>
-                <ExternalLink className="app-profile-menu__item-external" />
-              </a>
-            </li>
-            <li role="none">
-              <a
-                href="https://github.com/lklynet/aurral"
-                target="_blank"
-                rel="noopener noreferrer"
-                role="menuitem"
-                className="app-profile-menu__item"
-                onClick={closeMenu}
-              >
-                <GitHub className="app-profile-menu__item-icon" />
-                <span>GitHub</span>
-                <ExternalLink className="app-profile-menu__item-external" />
-              </a>
-            </li>
-            {authRequired && canLogOut && (
-              <li role="none">
-                <button
-                  type="button"
-                  role="menuitem"
-                  className="app-profile-menu__item app-profile-menu__item--danger"
-                  onClick={() => {
-                    closeMenu();
-                    logout();
-                  }}
-                >
-                  <LogOut className="app-profile-menu__item-icon" />
-                  <span>Log out</span>
-                </button>
-              </li>
-            )}
-          </ul>
-        </div>
+        <UserProfileDropdown
+          wrappedFrom={`${location.pathname}${location.search}${location.hash}`}
+          wrappedSeason={Boolean(wrappedSeason)}
+          profileLink={profileLink}
+          hasStorageFailure={hasStorageFailure}
+          showLogout={authRequired && canLogOut}
+          onClose={closeMenu}
+          onLogout={logout}
+        />
       )}
     </div>
   );

@@ -61,16 +61,7 @@ const ownedReleaseGroupCondition = (releaseGroupMbid: string) => `EXISTS (
     AND owned_media.available = 1
 )`;
 
-export function upsertReleaseCalendarEntry({
-  releaseGroupMbid,
-  artistId,
-  title,
-  releaseDate,
-  releaseType = null,
-  secondaryTypes = [],
-  releaseStatuses = [],
-  refreshedAt = Date.now(),
-}: {
+export function upsertReleaseCalendarEntry(entry: {
   releaseGroupMbid: string;
   artistId: number;
   title: string;
@@ -80,15 +71,15 @@ export function upsertReleaseCalendarEntry({
   releaseStatuses?: string[];
   refreshedAt?: number;
 }) {
-  const timestamp = Number(refreshedAt) || Date.now();
+  const timestamp = Number(entry.refreshedAt) || Date.now();
   upsertRelease.run(
-    String(releaseGroupMbid || "").trim(),
-    Number(artistId),
-    String(title || "Unknown Album").trim() || "Unknown Album",
-    String(releaseDate || "").trim(),
-    releaseType ? String(releaseType).trim() : null,
-    JSON.stringify(Array.isArray(secondaryTypes) ? secondaryTypes : []),
-    JSON.stringify(Array.isArray(releaseStatuses) ? releaseStatuses : []),
+    String(entry.releaseGroupMbid || "").trim(),
+    Number(entry.artistId),
+    String(entry.title || "Unknown Album").trim() || "Unknown Album",
+    String(entry.releaseDate || "").trim(),
+    entry.releaseType ? String(entry.releaseType).trim() : null,
+    JSON.stringify(Array.isArray(entry.secondaryTypes) ? entry.secondaryTypes : []),
+    JSON.stringify(Array.isArray(entry.releaseStatuses) ? entry.releaseStatuses : []),
     timestamp,
     timestamp,
     timestamp,
@@ -180,21 +171,28 @@ export function projectReleaseFeed({ from, to, at }: { from: string; to: string;
   };
 }
 
-export function getReleaseCalendarEntries({
-  from,
-  to = null,
-  limit = 100,
-  artistIds = [],
-  soonestFirst = false,
-}: {
-  from?: string;
-  to?: string | null;
-  limit?: number;
-  artistIds?: unknown[];
-  soonestFirst?: boolean;
-} = {}) {
-  const fromDate = String(from || "").trim();
-  const toDate = String(to || "").trim();
+function normalizeCalendarArtistIds(artistIds: unknown[] | undefined) {
+  if (!Array.isArray(artistIds) || artistIds.length === 0) return null;
+  return [
+    ...new Set(
+      artistIds
+        .map((value) => Number(value))
+        .filter((value) => Number.isSafeInteger(value) && value > 0),
+    ),
+  ];
+}
+
+export function getReleaseCalendarEntries(
+  options: {
+    from?: string;
+    to?: string | null;
+    limit?: number;
+    artistIds?: unknown[];
+    soonestFirst?: boolean;
+  } = {},
+) {
+  const fromDate = String(options.from || "").trim();
+  const toDate = String(options.to || "").trim();
   if (!fromDate) return [];
   const conditions = [
     "calendar.present = 1",
@@ -206,20 +204,16 @@ export function getReleaseCalendarEntries({
     conditions.push("calendar.release_date <= ?");
     parameters.push(toDate);
   }
-  const normalizedArtistIds = [
-    ...new Set(
-      (Array.isArray(artistIds) ? artistIds : [])
-        .map((value) => Number(value))
-        .filter((value) => Number.isSafeInteger(value) && value > 0),
-    ),
-  ];
-  if (Array.isArray(artistIds) && artistIds.length > 0) {
+  const normalizedArtistIds = normalizeCalendarArtistIds(options.artistIds);
+  if (normalizedArtistIds) {
     if (normalizedArtistIds.length === 0) return [];
     conditions.push("calendar.artist_id IN (SELECT CAST(value AS INTEGER) FROM json_each(?))");
     parameters.push(JSON.stringify(normalizedArtistIds));
   }
-  parameters.push(Math.min(1000, Math.max(1, Number.parseInt(String(limit), 10) || 100)));
-  const order = soonestFirst ? "ASC" : "DESC";
+  parameters.push(
+    Math.min(1000, Math.max(1, Number.parseInt(String(options.limit ?? 100), 10) || 100)),
+  );
+  const order = options.soonestFirst ? "ASC" : "DESC";
 
   const rows = db
     .prepare<(string | number)[], CalendarEntryRow>(`

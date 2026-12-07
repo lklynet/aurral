@@ -25,7 +25,7 @@ export default function ServerVersionBanner() {
   const skew = resolveVersionSkew({
     serverVersion: bootstrap.appVersion,
     clientVersion: import.meta.env.VITE_APP_VERSION,
-    serverFeatures: bootstrap.api?.features,
+    serverFeatures: bootstrap.api.features,
   });
   if (!skew) return null;
 

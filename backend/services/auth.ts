@@ -56,15 +56,15 @@ for (const [address, prefix] of [
 }
 
 const normalizeLocalNetworkBypassSettings = (settings = dbOps.getSettings()) => ({
-  enabled: settings?.security?.localNetworkBypass?.enabled === true,
+  enabled: settings.security.localNetworkBypass?.enabled === true,
 });
 
 const withLocalNetworkBypassDefaults = (settings = dbOps.getSettings()) => ({
   ...settings,
   security: {
-    ...(settings?.security || {}),
+    ...settings.security,
     localNetworkBypass: {
-      enabled: settings?.security?.localNetworkBypass?.enabled === true,
+      enabled: settings.security.localNetworkBypass?.enabled === true,
     },
   },
 });
@@ -87,15 +87,15 @@ export const getApiKey = () => {
   const envKey = getEnvApiKey();
   if (envKey) return envKey;
   const settings = dbOps.getSettings();
-  const existing = settings.integrations?.general?.[API_KEY_SETTINGS_KEY];
+  const existing = settings.integrations.general?.[API_KEY_SETTINGS_KEY];
   if (existing && typeof existing === "string" && existing.length >= API_KEY_MIN_LENGTH)
     return existing;
   const key = crypto.randomBytes(32).toString("hex");
   dbOps.updateSettings({
     integrations: {
-      ...(settings.integrations || {}),
+      ...settings.integrations,
       general: {
-        ...(settings.integrations?.general || {}),
+        ...(settings.integrations.general || {}),
         [API_KEY_SETTINGS_KEY]: key,
       },
     },
@@ -116,9 +116,9 @@ export const rotateApiKey = () => {
   const key = crypto.randomBytes(32).toString("hex");
   dbOps.updateSettings({
     integrations: {
-      ...(settings.integrations || {}),
+      ...settings.integrations,
       general: {
-        ...(settings.integrations?.general || {}),
+        ...(settings.integrations.general || {}),
         [API_KEY_SETTINGS_KEY]: key,
       },
     },
@@ -185,7 +185,7 @@ function getPrivateIpv4Subnets() {
   const subnets = [];
   for (const details of Object.values(interfaces)) {
     for (const detail of details || []) {
-      if (!detail || detail.internal || detail.family !== "IPv4") continue;
+      if (detail.internal || detail.family !== "IPv4") continue;
       const address = normalizeIp(detail.address);
       const prefix = Number(String(detail.cidr || "").split("/")[1]);
       if (!isPrivateIpv4(address) || !Number.isInteger(prefix)) continue;
@@ -326,31 +326,29 @@ export const resolveSessionUserFromToken = (token: unknown) => {
   return toSessionUser(getSessionByToken(token));
 };
 
+function extractIncomingApiKey(req: CredentialRequest) {
+  return (getHeaderValue(req, "x-api-key") || "").trim() || req.query?.api_key?.trim() || "";
+}
+
+function buildSystemAdminUser(username: string) {
+  return {
+    id: -1,
+    username,
+    role: "admin",
+    permissions: buildPermissions("admin"),
+  };
+}
+
 function resolveApiKeyUser(req: CredentialRequest) {
-  const headerKey = (getHeaderValue(req, "x-api-key") || "").trim();
-  const queryKey = req.query?.api_key?.trim() || "";
-  const incoming = headerKey || queryKey;
+  const incoming = extractIncomingApiKey(req);
   if (!incoming) return null;
   if (isPluginApiKey(incoming)) {
     const pluginId = pluginForApiKey(incoming);
-    return pluginId
-      ? {
-          id: -1,
-          username: `plugin:${pluginId}`,
-          role: "admin",
-          permissions: buildPermissions("admin"),
-        }
-      : null;
+    return pluginId ? buildSystemAdminUser(`plugin:${pluginId}`) : null;
   }
   try {
-    const storedKey = getApiKey();
-    if (safeCompare(incoming, storedKey)) {
-      return {
-        id: -1,
-        username: "api",
-        role: "admin",
-        permissions: buildPermissions("admin"),
-      };
+    if (safeCompare(incoming, getApiKey())) {
+      return buildSystemAdminUser("api");
     }
   } catch {
     return null;
@@ -387,32 +385,33 @@ export function isRequestFromTrustedLocalSubnet(req: ClientRequest) {
   return !!subnet && subnet.check(peer, "ipv4") && peer !== defaultGateway();
 }
 
+function getLocalNetworkBypassIneligibilityReason(
+  onboardingDone: boolean,
+  userCount: number,
+  soleUser: ReturnType<typeof userOps.getAllUsers>[number] | null | undefined,
+  hasSubnet: boolean,
+) {
+  if (!onboardingDone) return "not_onboarded";
+  if (userCount !== 1) return "not_single_user";
+  if (!soleUser || soleUser.role !== "admin") return "sole_user_not_admin";
+  if (!hasSubnet) return "not_trusted_network";
+  return null;
+}
+
 export function getLocalNetworkBypassStatus(req: ClientRequest) {
   const settings = dbOps.getSettings();
   const config = getLocalNetworkBypassConfig(settings);
-  const onboardingDone = settings?.onboardingComplete === true;
+  const onboardingDone = settings.onboardingComplete === true;
   const userCount = userOps.countUsers();
   const soleUser = userCount === 1 ? userOps.getAllUsers()[0] : null;
   const soleAdminUser = soleUser?.role === "admin" ? soleUser : null;
-  const subnet = inferTrustedLocalSubnet();
-
-  let eligible = true;
-  let reason = null;
-
-  if (!onboardingDone) {
-    eligible = false;
-    reason = "not_onboarded";
-  } else if (userCount !== 1) {
-    eligible = false;
-    reason = "not_single_user";
-  } else if (!soleUser || soleUser.role !== "admin") {
-    eligible = false;
-    reason = "sole_user_not_admin";
-  } else if (!subnet) {
-    eligible = false;
-    reason = "not_trusted_network";
-  }
-
+  const ineligibilityReason = getLocalNetworkBypassIneligibilityReason(
+    onboardingDone,
+    userCount,
+    soleUser,
+    Boolean(inferTrustedLocalSubnet()),
+  );
+  const eligible = ineligibilityReason === null;
   const active =
     config.enabled && eligible && isRequestFromTrustedLocalSubnet(req) && !!soleAdminUser;
 
@@ -420,7 +419,7 @@ export function getLocalNetworkBypassStatus(req: ClientRequest) {
     enabled: config.enabled,
     eligible,
     active,
-    reason: reason || (config.enabled ? null : "disabled"),
+    reason: ineligibilityReason || (config.enabled ? null : "disabled"),
   };
 }
 
@@ -602,7 +601,7 @@ export function resolveRequestUser(req: CredentialRequest) {
 function pruneExpiredStreamTokens() {
   const now = Date.now();
   for (const [token, payload] of streamTokenStore.entries()) {
-    if (!payload || payload.expiresAt <= now) {
+    if (payload.expiresAt <= now) {
       streamTokenStore.delete(token);
     }
   }
@@ -617,7 +616,7 @@ export function issueStreamToken(user: RequestUser | null, ttlMs = STREAM_TOKEN_
       id: user.id,
       username: user.username,
       role: user.role,
-      permissions: user.permissions || {},
+      permissions: user.permissions,
     },
     expiresAt: Date.now() + Math.max(1000, Number(ttlMs) || STREAM_TOKEN_TTL_MS),
   });
@@ -634,7 +633,7 @@ function consumeStreamToken(rawToken: unknown) {
     streamTokenStore.delete(token);
     return null;
   }
-  return payload.user || null;
+  return payload.user;
 }
 
 function resolveBasicUser(authorization: string | undefined) {
@@ -658,7 +657,7 @@ export function hasPermission(
 ) {
   if (!user) return false;
   if (user.role === "admin") return true;
-  return !!user.permissions?.[permission];
+  return !!user.permissions[permission];
 }
 
 export const requirePasswordStrength = (password: unknown) => {

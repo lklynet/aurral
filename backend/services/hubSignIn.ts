@@ -121,6 +121,11 @@ function normalizeBasePath(basePath: string | undefined): string {
   return basePath.replace(/\/+$/, "");
 }
 
+function isValidLoopbackPort(portValue: string) {
+  const port = Number(portValue);
+  return Number.isInteger(port) && port >= 1 && port <= 65535;
+}
+
 function isLoopbackDesktopReturnTo(raw: string): boolean {
   if (!raw || raw.length > 512) return false;
   let url: URL;
@@ -129,18 +134,13 @@ function isLoopbackDesktopReturnTo(raw: string): boolean {
   } catch {
     return false;
   }
-  const port = Number(url.port);
+  const hasCleanUrlParts = !url.search && !url.hash && !url.username && !url.password;
   return (
     url.protocol === "http:" &&
     url.hostname === "127.0.0.1" &&
-    Number.isInteger(port) &&
-    port >= 1 &&
-    port <= 65535 &&
+    isValidLoopbackPort(url.port) &&
     url.pathname === "/api/auth/hub/callback" &&
-    !url.search &&
-    !url.hash &&
-    !url.username &&
-    !url.password
+    hasCleanUrlParts
   );
 }
 
@@ -175,6 +175,34 @@ function buildHubSignInUrl(origin: string, requestId: string, state: string): st
   return authUrl.toString();
 }
 
+function throwForFailedHubLinkVerification(
+  verified: Exclude<Awaited<ReturnType<typeof verifyLiveHubLinkForSignIn>>, { kind: "matched" }>,
+  handle: string,
+  basePath: string,
+): never {
+  const errors: Record<
+    typeof verified.kind,
+    { status: HubSignInError["status"]; message: string }
+  > = {
+    none: { status: 403, message: `@${handle} isn't linked to an account on this server.` },
+    sign_in_disabled: {
+      status: 403,
+      message: `Sign in with aurral.org is turned off for @${handle} on this server. Turn it on in Settings > Profile.`,
+    },
+    ambiguous: {
+      status: 409,
+      message: "More than one local user on this server is linked to that aurral.org account.",
+    },
+    revoked: { status: 403, message: `@${handle} was unlinked from this server.` },
+    unreachable: {
+      status: 502,
+      message: "Couldn't reach aurral.org to verify your link. Try again.",
+    },
+  };
+  const detail = errors[verified.kind];
+  throw new HubSignInError(detail.status, detail.message, basePath);
+}
+
 async function verifyHubSignInCode(origin: string, requestId: string, code: string, basePath = "") {
   const { id: instanceId, secret } = getShareInstance();
   const response = await hubRequest(origin, "/v1/sign-in/exchange", {
@@ -195,36 +223,8 @@ async function verifyHubSignInCode(origin: string, requestId: string, code: stri
 
   const { accountId, handle } = parsed.output;
   const verified = await verifyLiveHubLinkForSignIn(origin, accountId);
-  if (verified.kind === "none") {
-    throw new HubSignInError(
-      403,
-      `@${handle} isn't linked to an account on this server.`,
-      basePath,
-    );
-  }
-  if (verified.kind === "sign_in_disabled") {
-    throw new HubSignInError(
-      403,
-      `Sign in with aurral.org is turned off for @${handle} on this server. Turn it on in Settings > Profile.`,
-      basePath,
-    );
-  }
-  if (verified.kind === "ambiguous") {
-    throw new HubSignInError(
-      409,
-      "More than one local user on this server is linked to that aurral.org account.",
-      basePath,
-    );
-  }
-  if (verified.kind === "revoked") {
-    throw new HubSignInError(403, `@${handle} was unlinked from this server.`, basePath);
-  }
-  if (verified.kind === "unreachable") {
-    throw new HubSignInError(
-      502,
-      "Couldn't reach aurral.org to verify your link. Try again.",
-      basePath,
-    );
+  if (verified.kind !== "matched") {
+    throwForFailedHubLinkVerification(verified, handle, basePath);
   }
 
   const user = userOps.getUserById(verified.userId);
@@ -397,6 +397,24 @@ export async function completeDesktopHubSignIn(params: {
   return issueHubSignInSession(user, { ip: params.ip, userAgent: params.userAgent });
 }
 
+function assertHubBrowserSignInAllowed(
+  cookieHeader: string | undefined,
+  expectedTransactionId: string,
+  basePath = "",
+) {
+  const cookie = getTransactionCookie(cookieHeader);
+  if (!cookie || !sameValue(cookie, expectedTransactionId)) {
+    throw new HubSignInError(400, "Sign-in must finish in the browser that started it.", basePath);
+  }
+  if (!hubLinksEnabled() || isOidcOnly() || isProxyAuthEnabled()) {
+    throw new HubSignInError(
+      403,
+      "Sign in with aurral.org is turned off on this server.",
+      basePath,
+    );
+  }
+}
+
 export async function handleHubSignInCallback(params: {
   code: string | undefined;
   state: string | undefined;
@@ -417,17 +435,7 @@ export async function handleHubSignInCallback(params: {
   if (!code) {
     throw new HubSignInError(400, "Missing sign-in code from aurral.org.", basePath);
   }
-  const cookie = getTransactionCookie(params.cookieHeader);
-  if (!cookie || !sameValue(cookie, pending.transactionId)) {
-    throw new HubSignInError(400, "Sign-in must finish in the browser that started it.", basePath);
-  }
-  if (!hubLinksEnabled() || isOidcOnly() || isProxyAuthEnabled()) {
-    throw new HubSignInError(
-      403,
-      "Sign in with aurral.org is turned off on this server.",
-      basePath,
-    );
-  }
+  assertHubBrowserSignInAllowed(params.cookieHeader, pending.transactionId, basePath);
 
   const { accountId, user } = await verifyHubSignInCode(
     pending.origin,
@@ -456,6 +464,17 @@ export async function handleHubSignInCallback(params: {
   return { code: localCode, basePath: pending.basePath };
 }
 
+function isLinkActiveForExchange(link: ReturnType<typeof selectLink.get>, entry: PendingExchange) {
+  return Boolean(
+    link &&
+    link.linked_at &&
+    !link.broken &&
+    link.allow_sign_in === 1 &&
+    link.origin === entry.origin &&
+    link.account_id === entry.accountId,
+  );
+}
+
 export function exchangeHubSignInCallback(
   rawCode: string | undefined,
   request: { cookie: string | undefined; ip: string | null; userAgent: string | null },
@@ -468,23 +487,9 @@ export function exchangeHubSignInCallback(
   if (!entry || entry.expiresAt <= Date.now()) {
     throw new HubSignInError(400, "That sign-in session expired. Try signing in again.");
   }
-  const cookie = getTransactionCookie(request.cookie);
-  if (!cookie || !sameValue(cookie, entry.transactionId)) {
-    throw new HubSignInError(400, "Sign-in must finish in the browser that started it.");
-  }
-  if (!hubLinksEnabled() || isOidcOnly() || isProxyAuthEnabled()) {
-    throw new HubSignInError(403, "Sign in with aurral.org is turned off on this server.");
-  }
+  assertHubBrowserSignInAllowed(request.cookie, entry.transactionId);
 
-  const link = selectLink.get(entry.userId);
-  if (
-    !link ||
-    !link.linked_at ||
-    link.broken ||
-    link.allow_sign_in !== 1 ||
-    link.origin !== entry.origin ||
-    link.account_id !== entry.accountId
-  ) {
+  if (!isLinkActiveForExchange(selectLink.get(entry.userId), entry)) {
     throw new HubSignInError(403, "This aurral.org link is no longer active for sign-in.");
   }
 

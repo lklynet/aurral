@@ -60,7 +60,7 @@ test.skipIf(!has("hub"))(
 
     const pending = v.parse(status, await listener.post("/hub-link"));
     assert.equal(pending.state, "pending");
-    const code = pending.state === "pending" ? pending.code.replace("-", "") : "";
+    const code = pending.code.replace("-", "");
 
     const aurralOrg = browser(hub);
     const start = await aurralOrg.send(`${hub}/account/sign-in/eden?code=${code}`);

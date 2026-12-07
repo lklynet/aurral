@@ -19,7 +19,7 @@ export function isInLibraryFolder(filePath: string) {
 // A review file is a source's copy that Aurral has not imported. Discarding
 // it never touches a file in the Library folder or a read-only folder.
 export async function discardReviewFile(job: ReviewFileJob) {
-  const stagingPath = String(job?.stagingPath || "").trim();
+  const stagingPath = String(job.stagingPath || "").trim();
   if (!stagingPath) return;
   const filePath = path.resolve(stagingPath);
   try {

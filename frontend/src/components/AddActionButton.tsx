@@ -30,37 +30,75 @@ const keepActivationKeysLocal = (event: KeyboardEvent) => {
   if (event.key === "Enter" || event.key === " ") event.stopPropagation();
 };
 
-const AddActionButton = forwardRef(function AddActionButton(
-  {
-    label = "Add to library",
-    onAdd,
-    items = null,
-    icon: Icon = Plus,
-    isLoading = false,
-    busy = false,
-    loadingLabel = null,
-    disabled = false,
-    showLabel = false,
-    className = "",
-    children,
-    type = "button",
-    ...buttonProps
-  }: AddActionButtonProps,
-  ref: ForwardedRef<HTMLButtonElement>,
-) {
-  const classes = [
-    "btn",
+const ADD_ACTION_DEFAULTS = {
+  label: "Add to library" as string | null,
+  items: null as LibraryMenuItem[] | null,
+  icon: Plus,
+  isLoading: false,
+  busy: false,
+  loadingLabel: null as string | null,
+  disabled: false,
+  showLabel: false,
+  className: "",
+  type: "button" as "button" | "submit" | "reset",
+};
+
+function buildAddActionModifierClasses(children: ReactNode, showLabel: boolean, className: string) {
+  return [
     children ? null : "btn-add-action",
     showLabel && !children ? "btn-add-action--labeled" : null,
     className,
   ]
     .filter(Boolean)
     .join(" ");
+}
+
+function resolveAddActionLabel(
+  isActive: boolean,
+  loadingLabel: string | null,
+  title: string | undefined,
+  label: string | null,
+) {
+  if (isActive && loadingLabel) return loadingLabel;
+  return title || label || "Add to library";
+}
+
+function AddActionIcon({ isActive, Icon }: { isActive: boolean; Icon: IconComponent }) {
+  return (
+    <span className="btn-add-action__icon">
+      {isActive ? <DotLoader size="sm" label={null} /> : <Icon aria-hidden="true" />}
+    </span>
+  );
+}
+
+const AddActionButton = forwardRef(function AddActionButton(
+  rawProps: AddActionButtonProps,
+  ref: ForwardedRef<HTMLButtonElement>,
+) {
+  const {
+    label,
+    onAdd,
+    items,
+    icon: Icon,
+    isLoading,
+    busy,
+    loadingLabel,
+    disabled,
+    showLabel,
+    className,
+    children,
+    type,
+    ...buttonProps
+  } = { ...ADD_ACTION_DEFAULTS, ...rawProps };
+
+  const modifiers = buildAddActionModifierClasses(children, showLabel, className);
+  const classes = modifiers ? `btn ${modifiers}` : "btn";
   const visibleLabel = showLabel ? (
     <span className="btn-add-action__label">Add to library</span>
   ) : null;
   const opensMenu = !children && buttonProps["aria-haspopup"] === "menu";
   const isDisabled = disabled || isLoading;
+  const isActive = isLoading || busy;
   const handleClick = onAdd
     ? (event: MouseEvent<HTMLButtonElement>) => {
         event.stopPropagation();
@@ -69,7 +107,7 @@ const AddActionButton = forwardRef(function AddActionButton(
     : buttonProps.onClick;
 
   if (items) {
-    const menuLabel = ((isLoading || busy) && loadingLabel) || label || "Add to library";
+    const menuLabel = resolveAddActionLabel(isActive, loadingLabel, undefined, label);
     return (
       <div onKeyDown={keepActivationKeysLocal}>
         <LibraryItemMenu
@@ -79,13 +117,7 @@ const AddActionButton = forwardRef(function AddActionButton(
           triggerClassName={`${classes} btn-add-action--menu`}
           triggerIcon={
             <>
-              <span className="btn-add-action__icon">
-                {isLoading || busy ? (
-                  <DotLoader size="sm" label={null} />
-                ) : (
-                  <Icon aria-hidden="true" />
-                )}
-              </span>
+              <AddActionIcon isActive={isActive} Icon={Icon} />
               {visibleLabel}
               <MoreVertical className="btn-add-action__more" aria-hidden="true" />
             </>
@@ -99,15 +131,17 @@ const AddActionButton = forwardRef(function AddActionButton(
     );
   }
 
+  const buttonClassName = ["btn", modifiers, opensMenu ? "btn-add-action--menu" : ""]
+    .filter(Boolean)
+    .join(" ");
+
   return (
     <TooltipButton
       {...buttonProps}
       ref={ref}
-      label={
-        ((isLoading || busy) && loadingLabel) || buttonProps.title || label || "Add to library"
-      }
+      label={resolveAddActionLabel(isActive, loadingLabel, buttonProps.title, label)}
       type={type}
-      className={opensMenu ? `${classes} btn-add-action--menu` : classes}
+      className={buttonClassName}
       disabled={isDisabled}
       onClick={handleClick}
       onKeyDown={(event) => {
@@ -115,11 +149,7 @@ const AddActionButton = forwardRef(function AddActionButton(
         buttonProps.onKeyDown?.(event);
       }}
     >
-      {children ?? (
-        <span className="btn-add-action__icon">
-          {isLoading || busy ? <DotLoader size="sm" label={null} /> : <Icon aria-hidden="true" />}
-        </span>
-      )}
+      {children ?? <AddActionIcon isActive={isActive} Icon={Icon} />}
       {children ? null : visibleLabel}
       {opensMenu ? <MoreVertical className="btn-add-action__more" aria-hidden="true" /> : null}
     </TooltipButton>

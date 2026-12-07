@@ -29,8 +29,8 @@ const loadLibraryTracks = async (mbid: string | number) => {
 
 const loadPreviewTracks = async (mbid: string | number, artistName: string | null | undefined) => {
   const data: ArtistPreviewResponse | null | undefined = await getArtistPreview(mbid, artistName);
-  return (Array.isArray(data?.tracks) ? data.tracks : [])
-    .filter((track) => track?.preview_url)
+  return (Array.isArray(data.tracks) ? data.tracks : [])
+    .filter((track) => track.preview_url)
     .map((track) => normalizePreviewTrack(track, artistName, { artistMbid: mbid }));
 };
 

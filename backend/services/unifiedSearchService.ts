@@ -205,6 +205,23 @@ function rankAlbums(query: SearchQuery, albums: ProviderAlbum[]) {
     .sort((left, right) => right.quality - left.quality || right.popularity - left.popularity);
 }
 
+function isStrongArtistTopMatch(artist: Ranked<ArtistSearchResult>, hasSongs: boolean) {
+  if (artist.quality < MATCH.prefix) return false;
+  return artist.popularity > 0 || (!hasSongs && artist.quality === MATCH.exact);
+}
+
+function pickExactSongOrAlbum(
+  song: Ranked<TrackSearchResult> | undefined,
+  exactAlbum: Ranked<AlbumSearchResult> | null,
+) {
+  if (!song) return exactAlbum?.item ?? null;
+  const albumIsBigger =
+    exactAlbum &&
+    exactAlbum.popularity > song.popularity &&
+    searchKey(exactAlbum.item.artistName) !== searchKey(song.item.artistName);
+  return albumIsBigger ? exactAlbum.item : song.item;
+}
+
 function pickTop(
   artists: Ranked<ArtistSearchResult>[],
   albums: Ranked<AlbumSearchResult>[],
@@ -212,28 +229,14 @@ function pickTop(
 ): UnifiedSearchItem | null {
   const [artist] = artists;
   const [album] = albums;
-  const [firstSong] = songs;
+  if (artist && isStrongArtistTopMatch(artist, songs.length > 0)) return artist.item;
   const [song] = songs
     .filter((entry) => entry.quality === MATCH.exact)
     .sort((left, right) => right.popularity - left.popularity);
-  if (
-    artist &&
-    artist.quality >= MATCH.prefix &&
-    (artist.popularity > 0 || (!songs.length && artist.quality === MATCH.exact))
-  ) {
-    return artist.item;
-  }
   const exactAlbum = album?.quality === MATCH.exact ? album : null;
-  if (song) {
-    const albumIsBigger =
-      exactAlbum &&
-      exactAlbum.popularity > song.popularity &&
-      searchKey(exactAlbum.item.artistName) !== searchKey(song.item.artistName);
-    return albumIsBigger ? exactAlbum.item : song.item;
-  }
-  if (exactAlbum) return exactAlbum.item;
-  if (artist && artist.quality >= MATCH.prefix) return artist.item;
-  return artist?.item ?? album?.item ?? firstSong?.item ?? null;
+  const exactChoice = pickExactSongOrAlbum(song, exactAlbum);
+  if (exactChoice) return exactChoice;
+  return artist?.item ?? album?.item ?? songs[0]?.item ?? null;
 }
 
 async function searchCatalog(text: string, signal: AbortSignal | undefined) {
@@ -567,19 +570,52 @@ export function searchLibrary(
       inLibrary: true,
     };
   });
-  const tracks: TrackSearchResult[] = page.tracks.tracks.map((track) => {
+  const resolveLibraryTrackArtistId = (
+    track: (typeof page.tracks.tracks)[number],
+    inheritedAlbumArtist: boolean,
+    album: ReturnType<typeof albumsById.get>,
+  ) => {
+    if (track.libraryArtistId != null) return String(track.libraryArtistId);
+    if (!track.artistMbid && inheritedAlbumArtist && album) return String(album.artistId);
+    return null;
+  };
+  const buildLibraryTrackAlbumFields = (
+    trackId: number,
+    album: ReturnType<typeof albumsById.get>,
+    details: ReturnType<typeof describeAlbum> | null,
+  ) => {
+    const releaseYear = String(details?.releaseDate || "").match(/^\d{4}/)?.[0] || null;
+    if (!album || !details) {
+      return {
+        albumTitle: null,
+        albumMbid: null,
+        libraryAlbumId: null,
+        releaseYear,
+        coverUrl: null,
+        streamPath: null,
+      };
+    }
+    return {
+      albumTitle: details.title || null,
+      albumMbid: details.releaseGroupMbid || null,
+      libraryAlbumId: details.libraryId || null,
+      releaseYear,
+      coverUrl: albumCover(album.id),
+      streamPath: `/library/stream/${encodeURIComponent(album.id)}/${encodeURIComponent(trackId)}`,
+    };
+  };
+  const toLibraryTrackResult = (track: (typeof page.tracks.tracks)[number]): TrackSearchResult => {
     const album = track.albums
-      ?.map((entry) => albumsById.get(String(entry.albumId)))
+      .map((entry) => albumsById.get(String(entry.albumId)))
       .find((entry) => entry !== undefined);
     const details = album ? describeAlbum(album) : null;
     const performer = resolveTrackPerformer(track, details);
-    const artistMbid = performer.mbid;
-    const libraryArtistId =
-      track.libraryArtistId != null
-        ? String(track.libraryArtistId)
-        : !track.artistMbid && performer.inheritedAlbumArtist && album
-          ? String(album.artistId)
-          : null;
+    const libraryArtistId = resolveLibraryTrackArtistId(
+      track,
+      performer.inheritedAlbumArtist,
+      album,
+    );
+    const durationFile = track.files.find((file) => Number(file.durationMs) > 0);
     return {
       type: "track",
       source: "library",
@@ -587,21 +623,15 @@ export function searchLibrary(
       key: `library-track:${track.id}`,
       title: track.title,
       artistName: track.artistName || details?.artistName || "Unknown Artist",
-      albumTitle: details?.title || null,
-      albumMbid: details?.releaseGroupMbid || null,
-      libraryAlbumId: details?.libraryId || null,
+      ...buildLibraryTrackAlbumFields(track.id, album, details),
       trackMbid: track.mbid || null,
-      artistMbid,
+      artistMbid: performer.mbid,
       ...(track.artistMbids?.length && { artistMbids: track.artistMbids }),
       ...(libraryArtistId && { libraryArtistId }),
-      durationMs: track.files?.find((file) => Number(file.durationMs) > 0)?.durationMs ?? null,
-      releaseYear: String(details?.releaseDate || "").match(/^\d{4}/)?.[0] || null,
-      coverUrl: album ? albumCover(album.id) : null,
-      streamPath: album
-        ? `/library/stream/${encodeURIComponent(album.id)}/${encodeURIComponent(track.id)}`
-        : null,
+      durationMs: durationFile?.durationMs ?? null,
       inLibrary: true,
     };
-  });
+  };
+  const tracks: TrackSearchResult[] = page.tracks.tracks.map(toLibraryTrackResult);
   return { query, artists, albums, tracks, playlists: searchPlaylists(query, user, perBucket) };
 }

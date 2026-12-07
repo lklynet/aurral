@@ -110,7 +110,9 @@ async function writeArtwork(
   const updatedAt = Math.max(Date.now(), previousUpdatedAt + 1);
   saveArtworkStmt.run(target.entityKind, target.entityId, contentType, sourceUrl, updatedAt);
   advanceArtworkRevision(target.entityKind, updatedAt);
-  return getCustomArtwork(target.entityKind, target.entityId)!;
+  const saved = getCustomArtwork(target.entityKind, target.entityId);
+  if (!saved) throw new Error("Custom artwork disappeared after write");
+  return saved;
 }
 
 export async function saveCustomArtworkUpload(
@@ -159,7 +161,7 @@ export function getCustomArtwork(kind: string, id: string | number) {
 
 export function getCustomArtworkMap(kind: string, ids: (string | number)[]) {
   const entityKind = normalizeTarget(kind, "placeholder").entityKind;
-  const entityIds = [...new Set((ids || []).map((id) => String(id || "").trim()).filter(Boolean))];
+  const entityIds = [...new Set(ids.map((id) => String(id || "").trim()).filter(Boolean))];
   if (!entityIds.length) return new Map<string, number>();
   const rows = listArtworkStmt.all(entityKind, JSON.stringify(entityIds));
   return new Map(rows.map((row) => [String(row.entity_id), Number(row.updated_at)]));

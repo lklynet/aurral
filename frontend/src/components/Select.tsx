@@ -7,6 +7,7 @@ import {
   type CSSProperties,
   type KeyboardEvent,
   type ReactNode,
+  type RefObject,
 } from "react";
 import { createPortal } from "react-dom";
 import { Check, ChevronDown } from "./icons";
@@ -75,17 +76,157 @@ function filterOptions<Option extends { label: string }>(
     : options;
 }
 
-export function Select<T extends string | number>({
-  value,
-  options,
-  onChange,
-  id,
-  className = "input",
-  disabled = false,
-  "aria-label": ariaLabel,
-  triggerLabel,
-  searchable = false,
-}: SelectProps<T>) {
+function SelectMenuPortal<T extends string | number>({
+  listId,
+  ariaLabel,
+  searchable,
+  query,
+  position,
+  visible,
+  selectedIndex,
+  activeIndex,
+  menuRef,
+  listRef,
+  searchRef,
+  triggerRef,
+  onClose,
+  onSearch,
+  onNavigate,
+  onCommit,
+  onHoverIndex,
+}: {
+  listId: string;
+  ariaLabel?: string;
+  searchable: boolean;
+  query: string;
+  position: CSSProperties | null;
+  visible: readonly SelectOption<T>[];
+  selectedIndex: number;
+  activeIndex: number;
+  menuRef: RefObject<HTMLDivElement | null>;
+  listRef: RefObject<HTMLDivElement | null>;
+  searchRef: RefObject<HTMLInputElement | null>;
+  triggerRef: RefObject<HTMLButtonElement | null>;
+  onClose: () => void;
+  onSearch: (next: string) => void;
+  onNavigate: (event: KeyboardEvent<HTMLElement>, current: number) => boolean;
+  onCommit: (index: number) => void;
+  onHoverIndex: (index: number) => void;
+}) {
+  return createPortal(
+    <>
+      <div
+        className="select-menu__backdrop"
+        onMouseDown={(event) => event.preventDefault()}
+        onClick={onClose}
+      />
+      <div
+        ref={menuRef}
+        className="select-menu"
+        style={position ?? { visibility: "hidden" }}
+        onMouseDown={(event) => {
+          if (event.target !== searchRef.current) event.preventDefault();
+        }}
+      >
+        {searchable ? (
+          <div className="select-menu__search">
+            <input
+              ref={searchRef}
+              className="input"
+              type="search"
+              role="combobox"
+              aria-label={ariaLabel ? `Search ${ariaLabel}` : "Search"}
+              aria-expanded
+              aria-controls={listId}
+              aria-autocomplete="list"
+              aria-activedescendant={activeIndex >= 0 ? `${listId}-${activeIndex}` : undefined}
+              placeholder="Search"
+              value={query}
+              onChange={(event) => onSearch(event.target.value)}
+              onBlur={(event) => {
+                if (event.relatedTarget !== triggerRef.current) onClose();
+              }}
+              onKeyDown={(event) => {
+                if (event.key === "Escape") {
+                  event.preventDefault();
+                  event.stopPropagation();
+                  triggerRef.current?.focus({ preventScroll: true });
+                  onClose();
+                } else if (event.key === "Enter") {
+                  event.preventDefault();
+                  onCommit(activeIndex);
+                } else {
+                  onNavigate(event, activeIndex);
+                }
+              }}
+            />
+          </div>
+        ) : null}
+        <div ref={listRef} id={listId} role="listbox" aria-label={ariaLabel}>
+          {visible.map((option, index) => (
+            <div
+              key={option.value}
+              id={`${listId}-${index}`}
+              role="option"
+              aria-selected={index === selectedIndex}
+              aria-disabled={option.disabled || undefined}
+              className={`select-menu__option${index === activeIndex ? " is-active" : ""}`}
+              onPointerMove={() => {
+                if (!option.disabled && index !== activeIndex) onHoverIndex(index);
+              }}
+              onClick={() => onCommit(index)}
+            >
+              {option.detail ? (
+                <span className="select-menu__text">
+                  <span className="select__value">
+                    {option.leading ? (
+                      <span className="select__leading">{option.leading}</span>
+                    ) : null}
+                    {option.label}
+                  </span>
+                  <span className="select-menu__detail">{option.detail}</span>
+                </span>
+              ) : (
+                <span className="select__value">
+                  {option.leading ? (
+                    <span className="select__leading">{option.leading}</span>
+                  ) : null}
+                  {option.label}
+                </span>
+              )}
+              {index === selectedIndex ? (
+                <Check className="select-menu__check" aria-hidden="true" />
+              ) : null}
+            </div>
+          ))}
+        </div>
+      </div>
+    </>,
+    document.body,
+  );
+}
+
+const isPrintableKey = (event: KeyboardEvent<HTMLElement>) =>
+  event.key.length === 1 && !event.metaKey && !event.ctrlKey && !event.altKey;
+
+const SELECT_DEFAULTS = {
+  className: "input",
+  disabled: false,
+  searchable: false,
+};
+
+export function Select<T extends string | number>(rawProps: SelectProps<T>) {
+  const {
+    value,
+    options,
+    onChange,
+    id,
+    className,
+    disabled,
+    "aria-label": ariaLabel,
+    triggerLabel,
+    searchable,
+  } = { ...SELECT_DEFAULTS, ...rawProps };
   const listId = useId();
   const triggerRef = useRef<HTMLButtonElement>(null);
   const menuRef = useRef<HTMLDivElement>(null);
@@ -148,22 +289,25 @@ export function Select<T extends string | number>({
     return matchOption(options, state.query, from);
   };
 
-  const handleKeyDown = (event: KeyboardEvent<HTMLButtonElement>) => {
-    const typed = event.key.length === 1 && !event.metaKey && !event.ctrlKey && !event.altKey;
-    if (activeIndex === null) {
-      if (["ArrowDown", "ArrowUp", "Enter", " "].includes(event.key)) {
-        event.preventDefault();
-        openAt(selectedIndex);
-      } else if (typed && searchable) {
-        event.preventDefault();
-        openAt(selectedIndex);
-        search(event.key);
-      } else if (typed) {
-        event.preventDefault();
-        openAt(findTyped(event.key, selectedIndex));
-      }
-      return;
+  const handleClosedKeyDown = (event: KeyboardEvent<HTMLButtonElement>, typed: boolean) => {
+    if (["ArrowDown", "ArrowUp", "Enter", " "].includes(event.key)) {
+      event.preventDefault();
+      openAt(selectedIndex);
+    } else if (typed && searchable) {
+      event.preventDefault();
+      openAt(selectedIndex);
+      search(event.key);
+    } else if (typed) {
+      event.preventDefault();
+      openAt(findTyped(event.key, selectedIndex));
     }
+  };
+
+  const handleOpenKeyDown = (
+    event: KeyboardEvent<HTMLButtonElement>,
+    current: number,
+    typed: boolean,
+  ) => {
     if (event.key === "Tab") {
       close();
       return;
@@ -174,15 +318,24 @@ export function Select<T extends string | number>({
       close();
       return;
     }
-    if (navigate(event, activeIndex)) return;
+    if (navigate(event, current)) return;
     if (event.key === "Enter" || event.key === " ") {
       event.preventDefault();
-      commit(activeIndex);
+      commit(current);
     } else if (typed) {
       event.preventDefault();
-      const index = findTyped(event.key, activeIndex);
+      const index = findTyped(event.key, current);
       if (index >= 0) setActiveIndex(index);
     }
+  };
+
+  const handleKeyDown = (event: KeyboardEvent<HTMLButtonElement>) => {
+    const typed = isPrintableKey(event);
+    if (activeIndex === null) {
+      handleClosedKeyDown(event, typed);
+      return;
+    }
+    handleOpenKeyDown(event, activeIndex, typed);
   };
 
   useLayoutEffect(() => {
@@ -247,6 +400,11 @@ export function Select<T extends string | number>({
     };
   }, [open]);
 
+  const activeDescendant =
+    !searchable && activeIndex !== null && activeIndex >= 0
+      ? `${listId}-${activeIndex}`
+      : undefined;
+
   return (
     <>
       <button
@@ -259,11 +417,7 @@ export function Select<T extends string | number>({
         aria-haspopup="listbox"
         aria-expanded={open}
         aria-controls={open ? listId : undefined}
-        aria-activedescendant={
-          !searchable && activeIndex !== null && activeIndex >= 0
-            ? `${listId}-${activeIndex}`
-            : undefined
-        }
+        aria-activedescendant={activeDescendant}
         disabled={disabled}
         onClick={() => (open ? close() : openAt(selectedIndex))}
         onKeyDown={handleKeyDown}
@@ -275,103 +429,27 @@ export function Select<T extends string | number>({
         </span>
         <ChevronDown className="select__chevron" aria-hidden="true" />
       </button>
-      {open
-        ? createPortal(
-            <>
-              <div
-                className="select-menu__backdrop"
-                onMouseDown={(event) => event.preventDefault()}
-                onClick={close}
-              />
-              <div
-                ref={menuRef}
-                className="select-menu"
-                style={position ?? { visibility: "hidden" }}
-                onMouseDown={(event) => {
-                  if (event.target !== searchRef.current) event.preventDefault();
-                }}
-              >
-                {searchable ? (
-                  <div className="select-menu__search">
-                    <input
-                      ref={searchRef}
-                      className="input"
-                      type="search"
-                      role="combobox"
-                      aria-label={ariaLabel ? `Search ${ariaLabel}` : "Search"}
-                      aria-expanded
-                      aria-controls={listId}
-                      aria-autocomplete="list"
-                      aria-activedescendant={
-                        activeIndex !== null && activeIndex >= 0
-                          ? `${listId}-${activeIndex}`
-                          : undefined
-                      }
-                      placeholder="Search"
-                      value={query}
-                      onChange={(event) => search(event.target.value)}
-                      onBlur={(event) => {
-                        if (event.relatedTarget !== triggerRef.current) close();
-                      }}
-                      onKeyDown={(event) => {
-                        if (event.key === "Escape") {
-                          event.preventDefault();
-                          event.stopPropagation();
-                          triggerRef.current?.focus({ preventScroll: true });
-                          close();
-                        } else if (event.key === "Enter") {
-                          event.preventDefault();
-                          if (activeIndex !== null) commit(activeIndex);
-                        } else if (activeIndex !== null) {
-                          navigate(event, activeIndex);
-                        }
-                      }}
-                    />
-                  </div>
-                ) : null}
-                <div ref={listRef} id={listId} role="listbox" aria-label={ariaLabel}>
-                  {visible.map((option, index) => (
-                    <div
-                      key={option.value}
-                      id={`${listId}-${index}`}
-                      role="option"
-                      aria-selected={index === selectedIndex}
-                      aria-disabled={option.disabled || undefined}
-                      className={`select-menu__option${index === activeIndex ? " is-active" : ""}`}
-                      onPointerMove={() => {
-                        if (!option.disabled && index !== activeIndex) setActiveIndex(index);
-                      }}
-                      onClick={() => commit(index)}
-                    >
-                      {option.detail ? (
-                        <span className="select-menu__text">
-                          <span className="select__value">
-                            {option.leading ? (
-                              <span className="select__leading">{option.leading}</span>
-                            ) : null}
-                            {option.label}
-                          </span>
-                          <span className="select-menu__detail">{option.detail}</span>
-                        </span>
-                      ) : (
-                        <span className="select__value">
-                          {option.leading ? (
-                            <span className="select__leading">{option.leading}</span>
-                          ) : null}
-                          {option.label}
-                        </span>
-                      )}
-                      {index === selectedIndex ? (
-                        <Check className="select-menu__check" aria-hidden="true" />
-                      ) : null}
-                    </div>
-                  ))}
-                </div>
-              </div>
-            </>,
-            document.body,
-          )
-        : null}
+      {activeIndex !== null ? (
+        <SelectMenuPortal
+          listId={listId}
+          ariaLabel={ariaLabel}
+          searchable={searchable}
+          query={query}
+          position={position}
+          visible={visible}
+          selectedIndex={selectedIndex}
+          activeIndex={activeIndex}
+          menuRef={menuRef}
+          listRef={listRef}
+          searchRef={searchRef}
+          triggerRef={triggerRef}
+          onClose={close}
+          onSearch={search}
+          onNavigate={navigate}
+          onCommit={commit}
+          onHoverIndex={setActiveIndex}
+        />
+      ) : null}
     </>
   );
 }

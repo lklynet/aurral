@@ -131,12 +131,18 @@ function computeHeatmap(plays: WrappedPlay[], timeZone: string) {
   return heatmap;
 }
 
-function sameAlbum(a: WrappedPlay, b: WrappedPlay) {
+function compareAlbumIdentifiers(a: WrappedPlay, b: WrappedPlay): boolean | null {
   if (a.albumMbid && b.albumMbid) return a.albumMbid.toLowerCase() === b.albumMbid.toLowerCase();
   if (a.libraryAlbumId !== undefined && b.libraryAlbumId !== undefined) {
     return a.libraryAlbumId === b.libraryAlbumId;
   }
   if (a.albumKey && b.albumKey) return a.albumKey.toLowerCase() === b.albumKey.toLowerCase();
+  return null;
+}
+
+function sameAlbum(a: WrappedPlay, b: WrappedPlay) {
+  const byId = compareAlbumIdentifiers(a, b);
+  if (byId !== null) return byId;
   const albumA = a.album?.trim().toLowerCase();
   const albumB = b.album?.trim().toLowerCase();
   if (!albumA || !albumB || albumA !== albumB) return false;
@@ -183,6 +189,34 @@ function computeDecades(plays: WrappedPlay[], now: number) {
     }));
 }
 
+function resolveRawPlayGenres(
+  play: WrappedPlay,
+  artistGenres: Map<number, string[]>,
+  albumGenres: Map<number, string[]>,
+  cachedGenresByMbid?: Map<string, string[]>,
+) {
+  if (play.libraryAlbumId) {
+    const albumTags = albumGenres.get(play.libraryAlbumId);
+    if (albumTags?.length) return albumTags;
+  }
+  if (play.libraryArtistId) {
+    const artistTags = artistGenres.get(play.libraryArtistId);
+    if (artistTags?.length) return artistTags;
+  }
+  const mbid = known(play.artistMbid)?.toLowerCase();
+  if (mbid && cachedGenresByMbid) return cachedGenresByMbid.get(mbid) ?? [];
+  return [];
+}
+
+function normalizeUniquePlayGenres(raw: string[]) {
+  const unique = new Map<string, string>();
+  for (const tag of raw) {
+    const key = genreKey(tag);
+    if (key && key !== "unknown" && !unique.has(key)) unique.set(key, tag.trim());
+  }
+  return unique;
+}
+
 function computeGenres(
   plays: WrappedPlay[],
   artistGenres: Map<number, string[]>,
@@ -192,21 +226,9 @@ function computeGenres(
   const weights = new Map<string, { name: string; weight: number }>();
   let total = 0;
   for (const play of plays) {
-    const raw: string[] = [];
-    if (play.libraryAlbumId) raw.push(...(albumGenres.get(play.libraryAlbumId) ?? []));
-    if (!raw.length && play.libraryArtistId) {
-      raw.push(...(artistGenres.get(play.libraryArtistId) ?? []));
-    }
-    const mbid = known(play.artistMbid)?.toLowerCase();
-    if (!raw.length && mbid && cachedGenresByMbid) {
-      raw.push(...(cachedGenresByMbid.get(mbid) ?? []));
-    }
-    const unique = new Map<string, string>();
-    for (const tag of raw) {
-      const key = genreKey(tag);
-      if (!key || key === "unknown") continue;
-      if (!unique.has(key)) unique.set(key, tag.trim());
-    }
+    const unique = normalizeUniquePlayGenres(
+      resolveRawPlayGenres(play, artistGenres, albumGenres, cachedGenresByMbid),
+    );
     if (!unique.size) continue;
     const weight = 1 / unique.size;
     total += 1;
@@ -227,6 +249,16 @@ function computeGenres(
     .slice(0, TOP_GENRES);
 }
 
+function weightedMedianListeners(entries: { listeners: number; plays: number }[]) {
+  const totalWeight = entries.reduce((sum, entry) => sum + entry.plays, 0);
+  let cumulative = 0;
+  for (const entry of entries) {
+    cumulative += entry.plays;
+    if (cumulative * 2 >= totalWeight) return entry.listeners;
+  }
+  return entries[0]?.listeners ?? 0;
+}
+
 function computeObscurity(
   plays: WrappedPlay[],
   listenersByMbid: Map<string, { name: string; listeners: number }>,
@@ -239,29 +271,20 @@ function computeObscurity(
     if (!cached || cached.listeners < 10) continue;
     const prev = artistPlays.get(mbid);
     if (prev) prev.plays += 1;
-    else
+    else {
       artistPlays.set(mbid, {
         name: play.artist || cached.name,
         listeners: cached.listeners,
         plays: 1,
       });
+    }
   }
   const entries = [...artistPlays.values()].sort((a, b) => a.listeners - b.listeners);
   if (!entries.length) return null;
-  const totalWeight = entries.reduce((sum, entry) => sum + entry.plays, 0);
-  let cumulative = 0;
-  let medianListeners = entries[0]?.listeners ?? 0;
-  for (const entry of entries) {
-    cumulative += entry.plays;
-    if (cumulative * 2 >= totalWeight) {
-      medianListeners = entry.listeners;
-      break;
-    }
-  }
   const deepest = entries[0];
   const mainstream = entries[entries.length - 1];
   return {
-    medianListeners: Math.round(medianListeners),
+    medianListeners: Math.round(weightedMedianListeners(entries)),
     sampledArtists: entries.length,
     deepest: deepest ? { name: deepest.name, listeners: Math.round(deepest.listeners) } : null,
     mainstream:
@@ -385,7 +408,7 @@ async function loadCachedArtistSignals(plays: WrappedPlay[]) {
   const genresByMbid = new Map<string, string[]>();
   const listenersByMbid = new Map<string, { name: string; listeners: number }>();
   for (const [mbid, artist] of cached) {
-    if (artist.genres?.length) genresByMbid.set(mbid, artist.genres);
+    if (artist.genres.length) genresByMbid.set(mbid, artist.genres);
     if (artist.listeners >= 10) {
       listenersByMbid.set(mbid, { name: artist.name, listeners: artist.listeners });
     }

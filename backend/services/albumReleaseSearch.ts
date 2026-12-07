@@ -59,10 +59,10 @@ function requestedArtistNames(manifest: ReleaseManifest) {
   return [
     ...new Set(
       [
-        ...(manifest.artistNames || []),
+        ...manifest.artistNames,
         ...manifest.tracks.flatMap((track: ReleaseManifestTrack) => [
-          ...(track.artists || []),
-          ...(track.artistAliases || []),
+          ...track.artists,
+          ...track.artistAliases,
         ]),
       ]
         .map((name) => String(name || "").trim())
@@ -125,16 +125,8 @@ function groupAlbumDiscFolders(groups: SoulseekAudioFolder[], manifest: ReleaseM
   return [...albums.values()];
 }
 
-// A folder that names the requested artist vouches for the artist of files
-// whose names carry only a title.
-function soulseekFile(
-  item: SoulseekSearchItem,
-  names: string[],
-  artistFromFolder: string | null,
-  manifest: ReleaseManifest,
-) {
-  const parsed = parseListingTitle(item.file, { album: manifest.title });
-  let title = parsed.title || "";
+function splitSoulseekTitleArtist(rawTitle: string, names: string[], isCompilation: boolean) {
+  let title = rawTitle;
   let artist: string | null = null;
   for (const name of names) {
     const prefix = new RegExp(`^${name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}\\s+[-–—]\\s+`, "iu");
@@ -144,11 +136,30 @@ function soulseekFile(
       break;
     }
   }
-  const credited = manifest.compilation && !artist ? /^(.+?)\s+[-–—]\s+(.+)$/u.exec(title) : null;
-  if (credited) {
-    artist = credited[1] ?? null;
-    title = credited[2] ?? title;
+  if (isCompilation && !artist) {
+    const credited = /^(.+?)\s+[-–—]\s+(.+)$/u.exec(title);
+    if (credited) {
+      artist = credited[1] ?? null;
+      title = credited[2] ?? title;
+    }
   }
+  return { title, artist };
+}
+
+// A folder that names the requested artist vouches for the artist of files
+// whose names carry only a title.
+function soulseekFile(
+  item: SoulseekSearchItem,
+  names: string[],
+  artistFromFolder: string | null,
+  manifest: ReleaseManifest,
+) {
+  const parsed = parseListingTitle(item.file, { album: manifest.title });
+  const { title, artist } = splitSoulseekTitleArtist(
+    parsed.title || "",
+    names,
+    manifest.compilation,
+  );
   const seconds = Number(item.length);
   return {
     title,
@@ -167,7 +178,7 @@ export function buildSoulseekReleaseFolders(
   results: SoulseekSearchItem[] | null | undefined,
   manifest: ReleaseManifest | null,
 ) {
-  if (!manifest?.tracks?.length) return [];
+  if (!manifest?.tracks.length) return [];
   const names = requestedArtistNames(manifest);
   return groupAlbumDiscFolders(
     groupSoulseekSearchResults(results, {
@@ -193,11 +204,12 @@ export function soulseekReleaseCopies(
   manifest: ReleaseManifest | null,
   job: AlbumJob,
 ) {
-  const index = manifest ? manifestIndexFor(manifest, job) : null;
+  if (!manifest) return new Set();
+  const index = manifestIndexFor(manifest, job);
   if (index == null) return new Set();
   return new Set(
     buildSoulseekReleaseFolders(results, manifest)
-      .filter(({ listing }) => releaseHolds(manifest!, listing, index))
+      .filter(({ listing }) => releaseHolds(manifest, listing, index))
       .flatMap(({ group, listing }) => listing.files.map((file) => `${group.user}\0${file.path}`)),
   );
 }
@@ -223,82 +235,82 @@ function compareFolderOptions(left: FolderOption, right: FolderOption) {
   );
 }
 
-export function selectSoulseekAlbumFolder(
-  results: SoulseekSearchItem[] | null | undefined,
-  jobs: AlbumJob[] | null | undefined,
-  {
-    manifest = null,
-    profile = null,
-    currentTiers = null,
-  }: {
-    manifest?: ReleaseManifest | null;
-    profile?: unknown;
-    currentTiers?: ReadonlyMap<string, string | null | undefined> | null;
-  } = {},
+function isSoulseekFolderItemAllowed(
+  item: SoulseekSearchItem,
+  jobId: string,
+  profile: unknown,
+  currentTiers: ReadonlyMap<string, string | null | undefined> | null,
 ) {
-  if (!Array.isArray(jobs) || !jobs.length || !manifest?.tracks?.length) {
-    return { decision: "skip", selected: null, candidates: [] };
+  if (item.locked === true || item.isLocked === true) return false;
+  if (!profile) return true;
+  return isAdvertisedQualityEligible(item.file, item.bitrate ?? item.bitRate, {
+    profile,
+    currentTier: currentTiers?.get(jobId) ?? null,
+    upgrade: currentTiers !== null,
+    advertised: item,
+  });
+}
+
+function buildSoulseekFolderOption({
+  group,
+  listing,
+  manifest,
+  wanted,
+  profile,
+  currentTiers,
+}: {
+  group: SoulseekAudioFolder;
+  listing: ReturnType<typeof buildSoulseekReleaseFolders>[number]["listing"];
+  manifest: ReleaseManifest;
+  wanted: Map<number, string>;
+  profile: unknown;
+  currentTiers: ReadonlyMap<string, string | null | undefined> | null;
+}): FolderOption | null {
+  if (listing.files.length < manifest.tracks.length) return null;
+  const assessment = judgeRelease(manifest, listing);
+  if (assessment.kind !== "exact") return null;
+  const files: FolderOption["files"] = [];
+  for (const [trackIndex, jobId] of wanted) {
+    const copies = (assessment.copiesForTrack[trackIndex] ?? [])
+      .flatMap((index: number) => listing.files[index]?.raw ?? [])
+      .filter((item) => isSoulseekFolderItemAllowed(item, jobId, profile, currentTiers));
+    copies.sort((left, right) =>
+      profile
+        ? getAdvertisedQualityRank(left.file, left.bitrate ?? left.bitRate, {
+            profile,
+            advertised: left,
+          }) -
+          getAdvertisedQualityRank(right.file, right.bitrate ?? right.bitRate, {
+            profile,
+            advertised: right,
+          })
+        : 0,
+    );
+    const [best] = copies;
+    if (!best) return null;
+    files.push({ ...best, jobId });
   }
-  const { wanted, offManifest } = mapRequest(manifest, jobs);
-  if (!wanted.size || offManifest.length)
-    return { decision: "skip", selected: null, candidates: [] };
-  const qualityAllowed = (item: SoulseekSearchItem, jobId: string) =>
-    item.locked !== true &&
-    item.isLocked !== true &&
-    (!profile ||
-      isAdvertisedQualityEligible(item.file, item.bitrate ?? item.bitRate, {
-        profile,
-        currentTier: currentTiers?.get(jobId) ?? null,
-        upgrade: currentTiers !== null,
-        advertised: item,
-      }));
-  const options = buildSoulseekReleaseFolders(results, manifest)
-    .flatMap(({ group, listing }) => {
-      if (listing.files.length < manifest.tracks.length) return [];
-      const assessment = judgeRelease(manifest, listing);
-      if (assessment.kind !== "exact") return [];
-      const files: FolderOption["files"] = [];
-      for (const [trackIndex, jobId] of wanted) {
-        const copies: SoulseekSearchItem[] = (assessment.copiesForTrack[trackIndex] ?? [])
-          .flatMap((index: number) => listing.files[index]?.raw ?? [])
-          .filter((item) => qualityAllowed(item, jobId));
-        copies.sort((left, right) =>
-          profile
-            ? getAdvertisedQualityRank(left.file, left.bitrate ?? left.bitRate, {
-                profile,
-                advertised: left,
-              }) -
-              getAdvertisedQualityRank(right.file, right.bitrate ?? right.bitRate, {
-                profile,
-                advertised: right,
-              })
-            : 0,
-        );
-        if (!copies.length) return [];
-        files.push({ ...copies[0], jobId });
-      }
-      return [
-        {
-          group,
-          files,
-          fit: assessment.fit,
-          qualityRank: profile
-            ? Math.max(
-                ...files.map((file) =>
-                  getAdvertisedQualityRank(file.file, file.bitrate ?? file.bitRate, {
-                    profile,
-                    advertised: file,
-                  }),
-                ),
-              )
-            : 0,
-        },
-      ];
-    })
-    .sort(compareFolderOptions);
-  const seenFolders = new Set();
-  const seenUsers = new Set();
-  const candidates = [];
+  return {
+    group,
+    files,
+    fit: assessment.fit,
+    qualityRank: profile
+      ? Math.max(
+          ...files.map((file) =>
+            getAdvertisedQualityRank(file.file, file.bitrate ?? file.bitRate, {
+              profile,
+              advertised: file,
+            }),
+          ),
+        )
+      : 0,
+  };
+}
+
+function pickDistinctSoulseekCandidates(options: FolderOption[]) {
+  const seenFolders = new Set<string>();
+  const seenUsers = new Set<string>();
+  const candidates: FolderOption[] = [];
   for (const option of options) {
     const group = option.group;
     const folderKey = `${group.user}\0${group.directoryPath}`;
@@ -308,6 +320,35 @@ export function selectSoulseekAlbumFolder(
     candidates.push(option);
     if (candidates.length >= MAX_FOLDER_CANDIDATES) break;
   }
+  return candidates;
+}
+
+export function selectSoulseekAlbumFolder(
+  results: SoulseekSearchItem[] | null | undefined,
+  jobs: AlbumJob[] | null | undefined,
+  options: {
+    manifest?: ReleaseManifest | null;
+    profile?: unknown;
+    currentTiers?: ReadonlyMap<string, string | null | undefined> | null;
+  } = {},
+) {
+  const manifest = options.manifest;
+  if (!Array.isArray(jobs) || !jobs.length || !manifest?.tracks.length) {
+    return { decision: "skip", selected: null, candidates: [] };
+  }
+  const { wanted, offManifest } = mapRequest(manifest, jobs);
+  if (!wanted.size || offManifest.length) {
+    return { decision: "skip", selected: null, candidates: [] };
+  }
+  const profile = options.profile ?? null;
+  const currentTiers = options.currentTiers ?? null;
+  const rankedOptions = buildSoulseekReleaseFolders(results, manifest)
+    .map(({ group, listing }) =>
+      buildSoulseekFolderOption({ group, listing, manifest, wanted, profile, currentTiers }),
+    )
+    .filter((option): option is FolderOption => option !== null)
+    .sort(compareFolderOptions);
+  const candidates = pickDistinctSoulseekCandidates(rankedOptions);
   return {
     decision: candidates.length > 0 ? "selectable" : "skip",
     selected: candidates[0] || null,

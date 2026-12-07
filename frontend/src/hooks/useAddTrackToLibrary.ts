@@ -36,13 +36,10 @@ export function useAddTrackToLibrary() {
     sending.add(savingKey);
     try {
       const result = await downloadTrack({ payload, savingKey });
-      showSuccess(
-        result?.alreadyOwned
-          ? `${payload.trackName} is already in your library`
-          : result?.queued
-            ? `Queued ${payload.trackName} for your library`
-            : `Added ${payload.trackName} to your library`,
-      );
+      let message = `Added ${payload.trackName} to your library`;
+      if (result.alreadyOwned) message = `${payload.trackName} is already in your library`;
+      else if (result.queued) message = `Queued ${payload.trackName} for your library`;
+      showSuccess(message);
     } catch (err) {
       showError(getApiErrorMessage(err, "Failed to add track to library"));
     } finally {

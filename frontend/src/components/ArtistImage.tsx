@@ -46,18 +46,53 @@ export function imageCandidates({
   return preferArtist ? [...fromArtist, ...fromSrc] : [...fromSrc, ...fromArtist];
 }
 
-const ArtistImage = ({
-  mbid,
-  src,
-  alt,
-  artistName,
-  className = "",
-  enablePreviewPlayback = false,
-  isInLibrary = false,
-  loading = "lazy",
-  thumbnail = true,
-  sizes = "200px",
-}: ArtistImageProps) => {
+function ArtistPreviewButton({
+  canPlay,
+  isActive,
+  isLoading,
+  label,
+  onClick,
+}: {
+  canPlay: boolean;
+  isActive: boolean;
+  isLoading: boolean;
+  label: string;
+  onClick: (event: MouseEvent<HTMLButtonElement>) => void;
+}) {
+  if (!canPlay) return null;
+  return (
+    <Tooltip content={label}>
+      <button
+        type="button"
+        tabIndex={isLoading ? -1 : undefined}
+        className={`artist-image-preview-button${isActive ? " is-active" : ""}${isLoading ? " is-loading" : ""}`}
+        onClick={onClick}
+        aria-disabled={isLoading}
+        aria-label={label}
+      >
+        {isLoading ? (
+          <DotLoader size="md" label={null} className="artist-image-preview-button__icon" />
+        ) : (
+          <Play className="artist-image-preview-button__icon" />
+        )}
+      </button>
+    </Tooltip>
+  );
+}
+
+const ArtistImage = (props: ArtistImageProps) => {
+  const {
+    mbid,
+    src,
+    alt,
+    artistName,
+    className = "",
+    enablePreviewPlayback = false,
+    isInLibrary = false,
+    loading = "lazy",
+    thumbnail = true,
+    sizes = "200px",
+  } = props;
   const [failed, setFailed] = useState<ReadonlySet<string>>(() => new Set());
   const { canPlayArtistPreview, isArtistPreviewActive, isLoadingPreview, playArtistPreview } =
     useArtistPreviewPlayback({
@@ -77,25 +112,15 @@ const ArtistImage = ({
     await playArtistPreview();
   };
 
-  const playLabel = `Play ${artistName || "artist"}${isInLibrary ? "" : " top tracks"}`;
-  const previewButton = canPlayArtistPreview ? (
-    <Tooltip content={playLabel}>
-      <button
-        type="button"
-        tabIndex={isLoadingPreview ? -1 : undefined}
-        className={`artist-image-preview-button${isArtistPreviewActive ? " is-active" : ""}${isLoadingPreview ? " is-loading" : ""}`}
-        onClick={handlePreviewClick}
-        aria-disabled={isLoadingPreview}
-        aria-label={playLabel}
-      >
-        {isLoadingPreview ? (
-          <DotLoader size="md" label={null} className="artist-image-preview-button__icon" />
-        ) : (
-          <Play className="artist-image-preview-button__icon" />
-        )}
-      </button>
-    </Tooltip>
-  ) : null;
+  const previewButton = (
+    <ArtistPreviewButton
+      canPlay={canPlayArtistPreview}
+      isActive={isArtistPreviewActive}
+      isLoading={isLoadingPreview}
+      label={`Play ${artistName || "artist"}${isInLibrary ? "" : " top tracks"}`}
+      onClick={handlePreviewClick}
+    />
+  );
 
   if (!current) {
     return (

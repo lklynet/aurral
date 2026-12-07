@@ -359,7 +359,7 @@ export const deemixSource = {
       ...new Set(
         queued.flatMap(({ item }) =>
           (item.files ?? []).flatMap((file) => {
-            const remote = String(file?.path || "").trim();
+            const remote = String(file.path || "").trim();
             return remote ? [resolveLocalPath(remote, mappings)] : [];
           }),
         ),

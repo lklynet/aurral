@@ -24,6 +24,13 @@ function describe(status: LibraryScanStatus | null, subject: string | undefined)
   return "Finishing up";
 }
 
+function resolveScanProgress(status: LibraryScanStatus | null, subject: string | undefined) {
+  const { done = 0, total = 0 } = status?.progress ?? {};
+  const percent = total ? Math.min(100, Math.round((done / total) * 100)) : 0;
+  const label = describe(status, subject) + (total ? ` (${percent}%)` : "");
+  return { percent, label };
+}
+
 export function LibraryScanProgress({
   status,
   subject,
@@ -31,9 +38,7 @@ export function LibraryScanProgress({
   status: LibraryScanStatus | null;
   subject?: string;
 }) {
-  const { done = 0, total = 0 } = status?.progress ?? {};
-  const percent = total ? Math.min(100, Math.round((done / total) * 100)) : 0;
-  const label = describe(status, subject) + (total ? ` (${percent}%)` : "");
+  const { percent, label } = resolveScanProgress(status, subject);
   const userId = useOptionalAuth()?.user?.id;
   const barOnly = barOnlyToggle.use();
   const action = barOnly ? "Show scan details" : "Show only the bar";

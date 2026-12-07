@@ -18,8 +18,8 @@ export function usePlaylistStatus() {
   const getPlaylistStats = useCallback(
     (playlistId: string) =>
       sanitizePlaylistStats(
-        status?.flowStats?.[playlistId] ||
-          status?.staticPlaylistStats?.[playlistId] ||
+        status?.flowStats[playlistId] ||
+          status?.staticPlaylistStats[playlistId] ||
           EMPTY_PLAYLIST_STATS,
       ),
     [status?.flowStats, status?.staticPlaylistStats],

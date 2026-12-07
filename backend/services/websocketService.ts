@@ -101,41 +101,47 @@ class WebSocketService extends EventEmitter {
     return this;
   }
 
+  authenticateConnection(req: IncomingMessage, strict: boolean) {
+    const requestUrl = new URL(req.url || "", "http://localhost");
+    const token = requestUrl.searchParams.get("token")?.trim();
+    let user: WebSocketClient["user"] = resolveSessionUserFromToken(token);
+    const sessionToken = user && token ? token : undefined;
+    if (!user && !strict) user = resolveProxyUser(req);
+    if (user) {
+      return { user, authSource: "session" as const, sessionToken };
+    }
+    if (!strict) {
+      user = resolveLocalNetworkBypassUser({
+        headers: req.headers,
+        socket: req.socket,
+        connection: req.connection,
+        ip: req.socket.remoteAddress || "",
+      });
+      if (user) {
+        return { user, authSource: "local-network-bypass" as const, sessionToken: undefined };
+      }
+    }
+    return null;
+  }
+
   handleConnection(
     ws: WebSocket,
     req: IncomingMessage,
     options: { strictSessionOnly?: boolean } = {},
   ) {
+    const strict = options.strictSessionOnly === true;
     let sessionUser: WebSocketClient["user"] = null;
     let authSource: WebSocketClient["authSource"] = null;
     let sessionToken: string | undefined;
-    const strict = options.strictSessionOnly === true;
     if (strict || isAuthRequired() || isCrossSite(req)) {
-      const requestUrl = new URL(req.url || "", "http://localhost");
-      const token = requestUrl.searchParams.get("token")?.trim();
-      sessionUser = resolveSessionUserFromToken(token);
-      if (sessionUser && token) {
-        sessionToken = token;
-      } else if (!strict) {
-        sessionUser = resolveProxyUser(req);
-      }
-      if (sessionUser) {
-        authSource = "session";
-      } else if (!strict) {
-        sessionUser = resolveLocalNetworkBypassUser({
-          headers: req.headers || {},
-          socket: req.socket || {},
-          connection: req.connection || {},
-          ip: req.socket?.remoteAddress || "",
-        });
-        if (sessionUser) {
-          authSource = "local-network-bypass";
-        }
-      }
-      if (!sessionUser) {
+      const auth = this.authenticateConnection(req, strict);
+      if (!auth) {
         ws.close(4401, "Unauthorized");
         return;
       }
+      sessionUser = auth.user;
+      authSource = auth.authSource;
+      sessionToken = auth.sessionToken;
     }
 
     const clientId = this.generateClientId();
@@ -236,6 +242,12 @@ class WebSocketService extends EventEmitter {
     }
   }
 
+  clientReceivesChannel(client: WebSocketClient, channel: string, targetUserId: number | null) {
+    if (targetUserId != null && Number(client.user?.id) !== targetUserId) return false;
+    if (!client.subscriptions.has(channel) && !client.subscriptions.has("*")) return false;
+    return client.ws.readyState === 1;
+  }
+
   broadcast(
     channel: string,
     data: WebSocketChannelPayload,
@@ -254,12 +266,9 @@ class WebSocketService extends EventEmitter {
 
     let sent = 0;
     for (const client of this.clients) {
-      if (targetUserId != null && Number(client.user?.id) !== targetUserId) continue;
-      if (client.subscriptions.has(channel) || client.subscriptions.has("*")) {
-        if (client.ws.readyState === 1) {
-          client.ws.send(message);
-          sent++;
-        }
+      if (this.clientReceivesChannel(client, channel, targetUserId)) {
+        client.ws.send(message);
+        sent++;
       }
     }
 

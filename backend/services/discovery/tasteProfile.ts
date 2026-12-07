@@ -14,8 +14,8 @@ type ArtistTag = { name: string; count: number };
 const TAGS_PER_ARTIST = 15;
 
 const toArtistRef = (artist: ArtistMatchFields) => ({
-  mbid: artist?.mbid || artist?.id || null,
-  name: String(artist?.artistName || artist?.name || "").trim(),
+  mbid: artist.mbid || artist.id || null,
+  name: String(artist.artistName || artist.name || "").trim(),
 });
 
 const toGenreTags = (tags: ArtistTag[]) =>

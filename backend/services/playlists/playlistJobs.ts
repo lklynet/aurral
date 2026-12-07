@@ -56,40 +56,68 @@ const hydratedMediaByTrackIdsStmt = db.prepare<[string], HydratedMediaRow>(`
   ORDER BY (media.source = 'aurral') DESC, media.path
 `);
 
-function synthesizeLibraryTrackJob(
-  track: PlaylistTrackInput & { artistName: string; trackName: string },
-  media: HydratedMediaRow,
-): DownloadJob {
+const stringOrNull = (value: unknown) => (typeof value === "string" ? value : null);
+
+function synthesizedQualityFields(media: HydratedMediaRow) {
   const quality = classifyLibraryFileQuality({
     path: media.path,
     quality_json: media.quality_json,
   });
-  const artistName = String(
-    track.artistName || media.track_artist || media.album_artist || "",
-  ).trim();
-  const trackName = String(track.trackName || media.title || "").trim();
-  const albumName = String(media.album_title || "").trim() || null;
-  const releaseYear = media.album_release_date?.slice(0, 4) || null;
-  const membershipId = typeof track.membershipId === "string" ? track.membershipId : "";
-  const reason = typeof track.reason === "string" ? track.reason : null;
-  const artistMbid = typeof track.artistMbid === "string" ? track.artistMbid : null;
-  const trackMbid = typeof track.trackMbid === "string" ? track.trackMbid : null;
-  const durationMs = typeof track.durationMs === "number" ? track.durationMs : null;
+  return {
+    qualityTier: quality.tier ?? null,
+    qualityFormat: quality.format ?? media.format ?? null,
+    qualityBitrateKbps: quality.bitrateKbps ?? null,
+    qualitySampleRate: quality.sampleRate ?? null,
+    qualityBitDepth: quality.bitDepth ?? null,
+    qualityCheckedAt: media.created_at,
+  };
+}
+
+const firstNonEmpty = (...values: (string | null | undefined)[]) => {
+  for (const value of values) {
+    if (value) return value;
+  }
+  return null;
+};
+
+function synthesizedMetadataFields(
+  track: PlaylistTrackInput & { artistName: string; trackName: string },
+  media: HydratedMediaRow,
+) {
+  const artistName =
+    String(firstNonEmpty(track.artistName, media.track_artist, media.album_artist) || "").trim() ||
+    track.artistName;
+  const trackName =
+    String(firstNonEmpty(track.trackName, media.title) || "").trim() || track.trackName;
+  return {
+    id: stringOrNull(track.membershipId) || `lib:${media.track_id}`,
+    artistName,
+    trackName,
+    albumName: String(media.album_title || "").trim() || null,
+    reason: stringOrNull(track.reason),
+    artistMbid: firstNonEmpty(
+      media.track_artist_mbid,
+      media.album_artist_mbid,
+      stringOrNull(track.artistMbid),
+    ),
+    albumMbid: firstNonEmpty(media.album_release_group_mbid, media.album_mbid),
+    trackMbid: firstNonEmpty(media.track_mbid, stringOrNull(track.trackMbid)),
+    releaseYear: media.album_release_date?.slice(0, 4) || null,
+    durationMs:
+      media.duration_ms ?? (typeof track.durationMs === "number" ? track.durationMs : null),
+  };
+}
+
+function synthesizeLibraryTrackJob(
+  track: PlaylistTrackInput & { artistName: string; trackName: string },
+  media: HydratedMediaRow,
+): DownloadJob {
   const artistAliases = Array.isArray(track.artistAliases)
     ? track.artistAliases.filter((alias): alias is string => typeof alias === "string")
     : [];
   return {
-    id: membershipId || `lib:${media.track_id}`,
-    artistName: artistName || track.artistName,
-    trackName: trackName || track.trackName,
-    albumName,
-    reason,
-    artistMbid: media.track_artist_mbid || media.album_artist_mbid || artistMbid,
-    albumMbid: media.album_release_group_mbid || media.album_mbid || null,
+    ...synthesizedMetadataFields(track, media),
     releaseMbid: null,
-    trackMbid: media.track_mbid || trackMbid,
-    releaseYear,
-    durationMs: media.duration_ms ?? durationMs,
     trackNumber: media.track_number ?? null,
     discNumber: media.disc_number ?? null,
     albumTrackCount: null,
@@ -118,12 +146,7 @@ function synthesizeLibraryTrackJob(
     remoteUsername: null,
     remoteFilename: null,
     deniedRemoteSources: [],
-    qualityTier: quality?.tier ?? null,
-    qualityFormat: quality?.format ?? media.format ?? null,
-    qualityBitrateKbps: quality?.bitrateKbps ?? null,
-    qualitySampleRate: quality?.sampleRate ?? null,
-    qualityBitDepth: quality?.bitDepth ?? null,
-    qualityCheckedAt: media.created_at,
+    ...synthesizedQualityFields(media),
     qualityUpgradeCheckedAt: null,
     upgradeForJobId: null,
     manualReplacementSearch: false,
@@ -143,9 +166,7 @@ function synthesizeLibraryTrackJob(
 function hydrateLibraryTracks(tracks: readonly PlaylistTrackInput[]) {
   const needed = tracks.filter(
     (track): track is PlaylistTrack & { libraryTrackId: number } =>
-      !track?.canonicalJobId &&
-      typeof track?.libraryTrackId === "number" &&
-      track.libraryTrackId > 0,
+      !track.canonicalJobId && typeof track.libraryTrackId === "number" && track.libraryTrackId > 0,
   );
   const byTrackId = new Map<number, HydratedMediaRow[]>();
   if (needed.length === 0) return byTrackId;
@@ -159,25 +180,26 @@ function hydrateLibraryTracks(tracks: readonly PlaylistTrackInput[]) {
 }
 
 function pickMedia(byTrackId: Map<number, HydratedMediaRow[]>, track: PlaylistTrackInput) {
-  if (typeof track?.libraryTrackId !== "number") return null;
+  if (typeof track.libraryTrackId !== "number") return null;
   const rows = byTrackId.get(track.libraryTrackId);
-  if (!rows?.length) return null;
+  const first = rows?.[0];
+  if (!first) return null;
   if (typeof track.libraryAlbumId === "number") {
     const exact = rows.find((row) => row.album_id === track.libraryAlbumId);
     if (exact) return exact;
   }
-  return rows[0]!;
+  return first;
 }
 
 function resolveStaticEntries(tracks: readonly PlaylistTrackInput[], dedupeJobIds: boolean) {
   const jobIds = [
-    ...new Set(tracks.map((track) => String(track?.canonicalJobId || "")).filter(Boolean)),
+    ...new Set(tracks.map((track) => String(track.canonicalJobId || "")).filter(Boolean)),
   ];
   const jobs = jobIds.length ? downloadTracker.getJobs(jobIds) : new Map<string, DownloadJob>();
   const mediaByTrackId = hydrateLibraryTracks(tracks);
   const seenJobIds = dedupeJobIds ? new Set<string>() : null;
   return tracks.flatMap((track, trackIndex) => {
-    const canonicalJobId = String(track?.canonicalJobId || "");
+    const canonicalJobId = String(track.canonicalJobId || "");
     if (canonicalJobId) {
       if (seenJobIds?.has(canonicalJobId)) return [];
       seenJobIds?.add(canonicalJobId);
@@ -185,12 +207,7 @@ function resolveStaticEntries(tracks: readonly PlaylistTrackInput[], dedupeJobId
       return job ? [{ job, trackIndex }] : [];
     }
     const media = pickMedia(mediaByTrackId, track);
-    if (
-      media &&
-      track &&
-      typeof track.artistName === "string" &&
-      typeof track.trackName === "string"
-    ) {
+    if (media && typeof track.artistName === "string" && typeof track.trackName === "string") {
       return [
         {
           job: synthesizeLibraryTrackJob(

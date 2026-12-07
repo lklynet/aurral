@@ -37,11 +37,7 @@ export const canControlJob = (
 ) => {
   const jobType = job.playlistId || job.playlistType;
   if (user.role === "admin") return canAccessJobType(user, jobType);
-  if (
-    job.playlistType === LIBRARY_JOB_TYPE &&
-    user.id != null &&
-    String(getRequesterId()) === String(user.id)
-  ) {
+  if (job.playlistType === LIBRARY_JOB_TYPE && String(getRequesterId()) === String(user.id)) {
     return true;
   }
   return (

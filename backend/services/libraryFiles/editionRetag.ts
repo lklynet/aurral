@@ -35,12 +35,21 @@ async function releaseTrack(release: NormalizedRelease, file: AlbumFile) {
       track.trackNumber === tags.trackNumber &&
       (track.mediumNumber || 1) === (tags.discNumber || 1),
   );
-  return atPlace.length === 1 ? atPlace[0]! : null;
+  const [singleMatch] = atPlace;
+  return atPlace.length === 1 && singleMatch ? singleMatch : null;
 }
 
 // The tags a release gives a file. A tag the release has no value for is
 // cleared, because the value in the file belongs to the old release. The
 // metadata has no barcode or catalog number, so those are always cleared.
+function resolveEditionArtists(
+  credits: NonNullable<NormalizedTrack["credits"]>,
+  artist: string | undefined,
+) {
+  if (credits.length) return credits.map((credit) => credit.name);
+  return artist ? [artist] : [];
+}
+
 function editionTags(group: NormalizedAlbum, release: NormalizedRelease, track: NormalizedTrack) {
   const found = musicBrainzTags(group, { release, track });
   const disc = track.mediumNumber || 1;
@@ -50,7 +59,7 @@ function editionTags(group: NormalizedAlbum, release: NormalizedRelease, track: 
     title: found.title,
     album: release.title || group.title,
     artist,
-    artists: credits.length ? credits.map((credit) => credit.name) : artist ? [artist] : [],
+    artists: resolveEditionArtists(credits, artist),
     artistMbid: credits.length
       ? credits.flatMap((credit) => (credit.mbid ? [credit.mbid] : []))
       : found.artistMbid,

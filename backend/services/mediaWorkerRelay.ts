@@ -107,7 +107,7 @@ export function createMediaWorkerRelay(
         entry.evictTimer = setTimeout(() => {
           if (playlistCache.get(playlistId) === entry) deleteCacheEntry(playlistId);
         }, YOUTUBE_PLAYLIST_CACHE_TTL_MS);
-        entry.evictTimer.unref?.();
+        entry.evictTimer.unref();
         trimPlaylistCache(YOUTUBE_PLAYLIST_CACHE_MAX);
       }
       return result;

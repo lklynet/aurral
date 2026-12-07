@@ -230,7 +230,8 @@ export function useSettingsData(showSuccess: Toast, showError: Toast) {
         refetchSettings({ throwOnError: true }),
         refetchDownloadClients({ throwOnError: false }),
       ]);
-      const savedSettings = settingsResult.data!;
+      const savedSettings = settingsResult.data;
+      if (!savedSettings) throw new Error("Settings response missing data");
       const updatedSettings = normalizeSettings(savedSettings);
       const savedSnapshot = structuredClone(updatedSettings);
       settingsRef.current = updatedSettings;
@@ -278,7 +279,6 @@ export function useSettingsData(showSuccess: Toast, showError: Toast) {
 
   const persistSettings = useCallback(
     async (settingsToSave: SettingsState) => {
-      if (!settingsToSave) return false;
       try {
         const savedSettings = await saveSettings(settingsToSave);
         const normalizedSettings = normalizeSettings(savedSettings);
@@ -289,18 +289,20 @@ export function useSettingsData(showSuccess: Toast, showError: Toast) {
 
         if (settingsRef.current === settingsToSave) {
           settingsRef.current = normalizedSettings;
-          if (mountedRef.current) setSettingsState(normalizedSettings);
           hasUnsavedChangesRef.current = false;
-          if (mountedRef.current) setHasUnsavedChanges(false);
+          if (mountedRef.current) {
+            setSettingsState(normalizedSettings);
+            setHasUnsavedChanges(false);
+          }
         } else {
           const stillDirty = checkForChanges(settingsRef.current, normalizedSettings);
           hasUnsavedChangesRef.current = stillDirty;
           if (mountedRef.current) setHasUnsavedChanges(stillDirty);
-          if (
+          const shouldQueueFollowUp =
             stillDirty &&
             !saveTimerRef.current &&
-            queryClient.isMutating({ mutationKey: SETTINGS_SAVE_KEY }) === 0
-          ) {
+            queryClient.isMutating({ mutationKey: SETTINGS_SAVE_KEY }) === 0;
+          if (shouldQueueFollowUp) {
             saveTimerRef.current = setTimeout(() => {
               saveTimerRef.current = null;
               persistSettingsRef.current?.(settingsRef.current);

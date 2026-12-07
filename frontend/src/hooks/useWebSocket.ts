@@ -24,7 +24,7 @@ export function useWebSocketChannel(
 
     const unsubscribeStatus = subscribeToStatus(setIsConnected);
     const unsubscribeChannel = subscribeToChannel(channel, (message: WebSocketChannelMessage) => {
-      onMessageRef.current?.(message);
+      onMessageRef.current(message);
     });
 
     return () => {

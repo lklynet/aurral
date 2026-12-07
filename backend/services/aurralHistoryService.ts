@@ -106,35 +106,40 @@ export const getLibraryAlbumHrefsByPath = (paths: string[]) => {
   return hrefs;
 };
 
-export const buildTrackJobHref = (
-  job:
-    | Pick<
-        HistoryJob,
-        | "playlistId"
-        | "playlistType"
-        | "albumMbid"
-        | "artistMbid"
-        | "finalPath"
-        | "startedByPlaylist"
-        | "cause"
-      >
-    | null
-    | undefined,
-) => {
-  const playlistId = job?.playlistId || job?.playlistType;
-  if (playlistId !== "library") return buildPlaylistHref(playlistId);
-  if (job?.albumMbid) return albumPath(job.albumMbid);
-  if (job?.finalPath) {
-    const album = libraryAlbumByPathStmt.get(job.finalPath);
-    if (album) {
-      const ref = album.release_group_mbid || album.mbid || String(album.id);
-      return albumPath(ref);
-    }
-  }
-  const artistHref = buildArtistHref(job?.artistMbid);
+const resolveLibraryAlbumHrefByPath = (finalPath: string | null | undefined) => {
+  if (!finalPath) return null;
+  const album = libraryAlbumByPathStmt.get(finalPath);
+  if (!album) return null;
+  const ref = album.release_group_mbid || album.mbid || String(album.id);
+  return albumPath(ref);
+};
+
+type TrackJobHrefInput = Pick<
+  HistoryJob,
+  | "playlistId"
+  | "playlistType"
+  | "albumMbid"
+  | "artistMbid"
+  | "finalPath"
+  | "startedByPlaylist"
+  | "cause"
+>;
+
+const resolveLibraryTrackJobHref = (job: TrackJobHrefInput) => {
+  if (job.albumMbid) return albumPath(job.albumMbid);
+  const pathHref = resolveLibraryAlbumHrefByPath(job.finalPath);
+  if (pathHref) return pathHref;
+  const artistHref = buildArtistHref(job.artistMbid);
   if (artistHref) return artistHref;
-  const sourcePlaylistId = job?.startedByPlaylist || job?.cause?.playlistId;
+  const sourcePlaylistId = job.startedByPlaylist || job.cause?.playlistId;
   return sourcePlaylistId ? buildPlaylistHref(sourcePlaylistId) : null;
+};
+
+export const buildTrackJobHref = (job: TrackJobHrefInput | null | undefined) => {
+  if (!job) return buildPlaylistHref(null);
+  const playlistId = job.playlistId || job.playlistType;
+  if (playlistId !== "library") return buildPlaylistHref(playlistId);
+  return resolveLibraryTrackJobHref(job);
 };
 
 const buildArtistHref = (artistMbid: string | null | undefined) => {
@@ -257,27 +262,44 @@ export const appendAurralHistory = (entry: HistoryEntryInput = {}) => {
   return record;
 };
 
+const optionalTrimmed = (value: unknown) => (value ? String(value).trim() : null);
+
+const mergeHistoryMetadata = (
+  existing: AurralHistoryEntry | null | undefined,
+  incoming: HistoryMetadata | null | undefined,
+): HistoryMetadata | null => {
+  if (existing?.metadata?.albumGrabId) {
+    return { ...existing.metadata, ...incoming };
+  }
+  if (incoming && typeof incoming === "object") return incoming;
+  return null;
+};
+
+const buildUpsertRecord = (
+  id: string,
+  kind: string,
+  title: string,
+  entry: HistoryEntryInput,
+  existing: AurralHistoryEntry | null | undefined,
+) => ({
+  id,
+  kind,
+  title,
+  subtitle: optionalTrimmed(entry.subtitle),
+  status: String(entry.status || "completed").trim(),
+  statusLabel: optionalTrimmed(entry.statusLabel),
+  href: optionalTrimmed(entry.href) ?? existing?.href ?? null,
+  metadata: mergeHistoryMetadata(existing, entry.metadata),
+});
+
 export const upsertAurralHistory = (entry: HistoryEntryInput = {}) => {
   const title = String(entry.title || "").trim();
   if (!title) return null;
-  const referenceId = entry.referenceId ? String(entry.referenceId).trim() : null;
+  const referenceId = optionalTrimmed(entry.referenceId);
   const kind = String(entry.kind || "activity").trim();
   const id = referenceId ? stableId(kind, referenceId) : createId();
   const existing = dbOps.getAurralHistoryById(id);
-  const nextRecord = {
-    id,
-    kind,
-    title,
-    subtitle: entry.subtitle ? String(entry.subtitle).trim() : null,
-    status: String(entry.status || "completed").trim(),
-    statusLabel: entry.statusLabel ? String(entry.statusLabel).trim() : null,
-    href: entry.href ? String(entry.href).trim() : (existing?.href ?? null),
-    metadata: existing?.metadata?.albumGrabId
-      ? { ...existing.metadata, ...entry.metadata }
-      : entry.metadata && typeof entry.metadata === "object"
-        ? entry.metadata
-        : null,
-  };
+  const nextRecord = buildUpsertRecord(id, kind, title, entry, existing);
   if (existing && !hasHistoryRecordChanged(existing, nextRecord)) return existing;
   const record = { ...nextRecord, createdAt: Number(entry.createdAt) || Date.now() };
   dbOps.insertAurralHistory(record);
@@ -387,24 +409,24 @@ type AlbumRef = {
   artistMbid?: string | null;
 };
 
+const resolveAlbumRequestIdentity = (input: AlbumRef & { referenceId?: string | null }) => {
+  const name = String(input.albumName || "").trim() || "Album";
+  const artist = String(input.artistName || "").trim();
+  const ref = String(input.referenceId || input.albumId || input.artistMbid || name).trim();
+  return { name, artist, ref };
+};
+
 export const recordAlbumRequested = recorder(
-  ({
-    albumId,
-    albumName,
-    artistName,
-    artistMbid,
-    requestGroupId = null,
-    user = null,
-  }: AlbumRef & {
-    requestGroupId?: string | null;
-    user?: RequesterUser | null;
-  } = {}) => {
-    const name = String(albumName || "").trim() || "Album";
-    const artist = String(artistName || "").trim();
-    const ref = String(albumId || artistMbid || name).trim();
+  (
+    input: AlbumRef & {
+      requestGroupId?: string | null;
+      user?: RequesterUser | null;
+    } = {},
+  ) => {
+    const { name, artist, ref } = resolveAlbumRequestIdentity(input);
     if (!ref) return null;
     const existing = dbOps.getAurralHistoryById(stableId("album_requested", ref));
-    const requester = requesterFromUser(user) || requesterFromMetadata(existing?.metadata);
+    const requester = requesterFromUser(input.user) || requesterFromMetadata(existing?.metadata);
     const entry = upsertAurralHistory({
       referenceId: ref,
       kind: "album_requested",
@@ -412,15 +434,15 @@ export const recordAlbumRequested = recorder(
       subtitle: artist || null,
       status: "completed",
       statusLabel: "Requested",
-      href: buildArtistHref(artistMbid),
+      href: buildArtistHref(input.artistMbid),
       metadata: {
-        albumId,
+        albumId: input.albumId,
         albumName: name,
         artistName: artist,
-        artistMbid,
+        artistMbid: input.artistMbid,
         managedBy: "aurral",
-        ...(albumId != null && { canonicalAlbumId: String(albumId) }),
-        ...(requestGroupId && { requestGroupId }),
+        ...(input.albumId != null && { canonicalAlbumId: String(input.albumId) }),
+        ...(input.requestGroupId && { requestGroupId: input.requestGroupId }),
         ...requester,
       },
     });
@@ -468,25 +490,17 @@ export const recordMissingTrackSearch = recorder(
 );
 
 export const recordAlbumSearchCompleted = recorder(
-  ({
-    albumId,
-    albumName,
-    artistName,
-    artistMbid,
-    albumPath = null,
-    user = null,
-    referenceId = null,
-  }: AlbumRef & {
-    albumPath?: string | null;
-    user?: RequesterUser | null;
-    referenceId?: string | null;
-  } = {}) => {
-    const name = String(albumName || "").trim() || "Album";
-    const artist = String(artistName || "").trim();
-    const ref = String(referenceId || albumId || artistMbid || name).trim();
+  (
+    input: AlbumRef & {
+      albumPath?: string | null;
+      user?: RequesterUser | null;
+      referenceId?: string | null;
+    } = {},
+  ) => {
+    const { name, artist, ref } = resolveAlbumRequestIdentity(input);
     if (!ref) return null;
     const existing = dbOps.getAurralHistoryById(stableId("album_requested", ref));
-    const requester = requesterFromUser(user) || requesterFromMetadata(existing?.metadata);
+    const requester = requesterFromUser(input.user) || requesterFromMetadata(existing?.metadata);
     const alreadyAvailable = existing?.statusLabel === "Downloaded";
     const entry = upsertAurralHistory({
       referenceId: ref,
@@ -495,13 +509,13 @@ export const recordAlbumSearchCompleted = recorder(
       subtitle: artist || null,
       status: "completed",
       statusLabel: "Downloaded",
-      href: buildArtistHref(artistMbid),
+      href: buildArtistHref(input.artistMbid),
       metadata: {
         ...existing?.metadata,
-        albumId,
+        albumId: input.albumId,
         albumName: name,
         artistName: artist,
-        artistMbid,
+        artistMbid: input.artistMbid,
         ...requester,
       },
     });
@@ -509,7 +523,7 @@ export const recordAlbumSearchCompleted = recorder(
       queueRequestNotification("notifyRequestAvailable", {
         albumName: name,
         artistName: artist,
-        albumPath,
+        albumPath: input.albumPath ?? null,
         requester,
       });
     }
@@ -519,10 +533,10 @@ export const recordAlbumSearchCompleted = recorder(
 
 export const albumRequestReferenceId = (entry: AurralHistoryEntry) => {
   const prefix = "aurral-album_requested-";
-  if (typeof entry?.id === "string" && entry.id.startsWith(prefix)) {
+  if (typeof entry.id === "string" && entry.id.startsWith(prefix)) {
     return entry.id.slice(prefix.length);
   }
-  return String(entry?.metadata?.albumId || entry?.metadata?.artistMbid || "").trim();
+  return String(entry.metadata?.albumId || entry.metadata?.artistMbid || "").trim();
 };
 
 export const recordFlowGenerationStarted = recorder(
@@ -654,66 +668,72 @@ type TrackJobActivityInput = {
   upgrade?: TrackUpgrade | null;
 };
 
-export const recordTrackJobActivity = recorder(
-  ({
-    jobId,
-    trackName,
-    artistName,
-    albumName = null,
-    playlistId,
-    status = "processing",
-    statusLabel = "Searching",
-    title = null,
-    subtitle = null,
-    downloadSource = null,
-    downloadClient = null,
-    sourceFilename = null,
-    releaseTitle = null,
-    albumMbid = null,
-    requestGroupId = null,
-    user = null,
-    href = null,
-    upgrade = null,
-  }: TrackJobActivityInput = {}) => {
-    const id = String(jobId || "").trim();
-    if (!id) return null;
-    const playlistName = resolvePlaylistName(playlistId);
-    const track = String(trackName || "Track").trim();
-    const artist = String(artistName || "Artist").trim();
-    const album = String(albumName || "").trim() || null;
-    const clientLabel = resolveDownloadClientLabel(downloadSource, downloadClient);
-    const filename = String(sourceFilename || "").trim() || null;
-    const release = String(releaseTitle || "").trim() || null;
-    const previous = dbOps.getAurralHistoryById(stableId("track_download", id));
-    const requester = requesterFromMetadata(previous?.metadata) || requesterFromUser(user);
-    const groupId = requestGroupId || previous?.metadata?.requestGroupId || null;
-    const trackUpgrade = upgrade || previous?.metadata?.upgrade || null;
-    return upsertAurralHistory({
-      referenceId: id,
-      kind: "track_download",
-      title: title || `Searching ${clientLabel ? `${clientLabel} ` : ""}for ${track}`,
-      subtitle: subtitle || `${artist} · ${playlistName}`,
-      status,
-      statusLabel,
-      href: href || buildTrackJobHref({ playlistType: playlistId, albumMbid }),
-      metadata: {
-        jobId: id,
-        trackName: track,
-        artistName: artist,
-        ...(album && { albumName: album }),
-        playlistId,
-        downloadSource: downloadSource || null,
-        downloadClient: downloadClient || null,
-        ...(albumMbid && { albumMbid }),
-        ...(groupId && { requestGroupId: groupId }),
-        ...requester,
-        ...(filename && { sourceFilename: filename }),
-        ...(release && { releaseTitle: release }),
-        ...(trackUpgrade && { upgrade: trackUpgrade }),
-      },
-    });
-  },
-);
+function buildTrackJobOptionalMetadata(
+  input: TrackJobActivityInput,
+  previousMetadata: HistoryMetadata | null | undefined,
+): Partial<HistoryMetadata> {
+  const prev = previousMetadata ?? {};
+  const album = optionalTrimmed(input.albumName);
+  const filename = optionalTrimmed(input.sourceFilename);
+  const release = optionalTrimmed(input.releaseTitle);
+  const groupId = input.requestGroupId || prev.requestGroupId || null;
+  const trackUpgrade = input.upgrade || prev.upgrade || null;
+  return {
+    ...(album && { albumName: album }),
+    ...(input.albumMbid && { albumMbid: input.albumMbid }),
+    ...(groupId && { requestGroupId: groupId }),
+    ...(filename && { sourceFilename: filename }),
+    ...(release && { releaseTitle: release }),
+    ...(trackUpgrade && { upgrade: trackUpgrade }),
+  };
+}
+
+function buildTrackJobActivityMetadata(
+  id: string,
+  track: string,
+  artist: string,
+  input: TrackJobActivityInput,
+  previous: AurralHistoryEntry | null | undefined,
+): HistoryMetadata {
+  const previousMetadata = previous?.metadata;
+  const requester = requesterFromMetadata(previousMetadata) || requesterFromUser(input.user);
+  return {
+    jobId: id,
+    trackName: track,
+    artistName: artist,
+    playlistId: input.playlistId,
+    downloadSource: input.downloadSource || null,
+    downloadClient: input.downloadClient || null,
+    ...requester,
+    ...buildTrackJobOptionalMetadata(input, previousMetadata),
+  };
+}
+
+function buildTrackJobDefaultTitle(track: string, input: TrackJobActivityInput) {
+  const clientLabel = resolveDownloadClientLabel(input.downloadSource, input.downloadClient);
+  return `Searching ${clientLabel ? `${clientLabel} ` : ""}for ${track}`;
+}
+
+export const recordTrackJobActivity = recorder((input: TrackJobActivityInput = {}) => {
+  const id = String(input.jobId || "").trim();
+  if (!id) return null;
+  const playlistName = resolvePlaylistName(input.playlistId);
+  const track = String(input.trackName || "Track").trim();
+  const artist = String(input.artistName || "Artist").trim();
+  const previous = dbOps.getAurralHistoryById(stableId("track_download", id));
+  return upsertAurralHistory({
+    referenceId: id,
+    kind: "track_download",
+    title: input.title || buildTrackJobDefaultTitle(track, input),
+    subtitle: input.subtitle || `${artist} · ${playlistName}`,
+    status: input.status ?? "processing",
+    statusLabel: input.statusLabel ?? "Searching",
+    href:
+      input.href ||
+      buildTrackJobHref({ playlistType: input.playlistId, albumMbid: input.albumMbid ?? null }),
+    metadata: buildTrackJobActivityMetadata(id, track, artist, input, previous),
+  });
+});
 
 const trackJobFields = (job: HistoryJob | null | undefined) => ({
   jobId: job?.id,
@@ -742,6 +762,14 @@ export const getTrackJobRequesterId = (jobId: string) =>
   requesterFromMetadata(dbOps.getAurralHistoryById(stableId("track_download", jobId))?.metadata)
     ?.userId ?? null;
 
+const backfillTrackJobRequester = (existing: AurralHistoryEntry, user: RequesterUser | null) => {
+  if (user?.id == null || existing.metadata?.userId != null) return;
+  dbOps.insertAurralHistory({
+    ...existing,
+    metadata: { ...existing.metadata, ...requesterFromUser(user) },
+  });
+};
+
 export const recordTrackJobQueued = recorder(
   (
     job: HistoryJob | null | undefined,
@@ -752,12 +780,7 @@ export const recordTrackJobQueued = recorder(
     if (!jobId) return null;
     const existing = dbOps.getAurralHistoryById(stableId("track_download", jobId));
     if (existing) {
-      if (user?.id != null && existing.metadata?.userId == null) {
-        dbOps.insertAurralHistory({
-          ...existing,
-          metadata: { ...existing.metadata, ...requesterFromUser(user) },
-        });
-      }
+      backfillTrackJobRequester(existing, user);
       return null;
     }
     return recordTrackJob(job, {
@@ -837,8 +860,8 @@ export const recordTrackJobBlocked = recorder(
     recordTrackJob(job, {
       status: "blocked",
       statusLabel: "Review",
-      title: `Review needed for ${job?.trackName || "track"}`,
-      subtitle: String(message || "").trim() || `${job?.artistName || "Artist"}`,
+      title: `Review needed for ${job.trackName || "track"}`,
+      subtitle: String(message || "").trim() || `${job.artistName || "Artist"}`,
       sourceFilename: resolveBlockedJobSourceFilename(job),
       releaseTitle: resolveBlockedJobReleaseTitle(job),
     }),

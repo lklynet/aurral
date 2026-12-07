@@ -93,58 +93,85 @@ const durationMs = (
   file: LibraryTrack["files"][number] | null | undefined,
 ) => {
   if (Number(file?.durationMs) > 0) return Number(file?.durationMs);
-  if (Number(track?.durationMs) > 0) return Number(track.durationMs);
-  if (Number(track?.metadata?.durationMs) > 0) return Number(track.metadata?.durationMs);
-  const seconds = Number(track?.metadata?.duration);
+  if (Number(track.durationMs) > 0) return Number(track.durationMs);
+  if (Number(track.metadata?.durationMs) > 0) return Number(track.metadata?.durationMs);
+  const seconds = Number(track.metadata?.duration);
   return seconds > 0 ? Math.round(seconds * 1000) : 0;
 };
 
-const getRows = ({ kind, source, entity, artist, album, trackNumber }: LibraryInfoItem) => {
-  const isPlaylistTrack = source === "playlist";
-  const file = kind === "track" ? firstFile(entity) : null;
-  const title =
-    entity?.title || entity?.trackName || entity?.albumName || entity?.name || entity?.artistName;
-  const rows: [string, unknown][] = [
-    [kind === "artist" ? "Name" : kind === "album" ? "Album" : "Track", title],
+const TITLE_LABELS: Record<LibraryInfoItem["kind"], string> = {
+  artist: "Name",
+  album: "Album",
+  track: "Track",
+};
+
+const KIND_LABELS: Record<LibraryInfoItem["kind"], string> = {
+  artist: "Artist",
+  album: "Album",
+  track: "Track",
+};
+
+const entityTitle = (entity: LibraryInfoEntity) =>
+  entity.title || entity.trackName || entity.albumName || entity.name || entity.artistName;
+
+const getArtistRows = (entity: LibraryInfoEntity): [string, unknown][] => [
+  ["Sort name", entity.sortName],
+  ["Albums", entity.albumIds?.length ?? entity.statistics?.albumCount],
+  ["Tracks", entity.statistics?.trackCount],
+];
+
+const getAlbumRows = (
+  entity: LibraryInfoEntity,
+  artist: LibraryArtist | null | undefined,
+): [string, unknown][] => [
+  ["Artist", artist?.name || entity.artistName || entity.albumArtist],
+  ["Release date", entity.releaseDate],
+  ["Tracks", entity.trackCount ?? entity.statistics?.trackCount ?? entity.trackIds?.length],
+  ["Available tracks", entity.availableTrackCount ?? entity.statistics?.trackFileCount],
+];
+
+const resolveTrackQuality = (
+  entity: LibraryInfoEntity,
+  file: LibraryTrack["files"][number] | null | undefined,
+) => formatQuality(file?.quality || entity.quality) || (entity.qualityTier && entity.qualityLabel);
+
+const isTrackAvailable = (
+  entity: LibraryInfoEntity,
+  file: LibraryTrack["files"][number] | null | undefined,
+  isPlaylistTrack: boolean,
+) => (isPlaylistTrack ? entity.status === "done" : (entity.available ?? file?.available));
+
+const getTrackRows = (
+  entity: LibraryInfoEntity,
+  artist: LibraryArtist | null | undefined,
+  album: LibraryAlbum | null | undefined,
+  trackNumber: number | null | undefined,
+  isPlaylistTrack: boolean,
+): [string, unknown][] => {
+  const file = firstFile(entity);
+  return [
+    ["Artist", entity.artistName || artist?.name],
+    ["Album", album?.title || entity.albumName],
+    ["Track number", trackNumber],
+    ["Duration", formatDuration(durationMs(entity, file))],
+    ["Format", file?.format || entity.streamFormat],
+    ["Quality", resolveTrackQuality(entity, file)],
+    ["Available", isTrackAvailable(entity, file, isPlaylistTrack) ? "Yes" : "No"],
   ];
+};
 
-  if (kind === "artist") {
-    rows.push(
-      ["Sort name", entity.sortName],
-      ["Albums", entity.albumIds?.length ?? entity.statistics?.albumCount],
-      ["Tracks", entity.statistics?.trackCount],
-    );
-  }
-  if (kind === "album") {
-    rows.push(
-      ["Artist", artist?.name || entity.artistName || entity.albumArtist],
-      ["Release date", entity.releaseDate],
-      ["Tracks", entity.trackCount ?? entity.statistics?.trackCount ?? entity.trackIds?.length],
-      ["Available tracks", entity.availableTrackCount ?? entity.statistics?.trackFileCount],
-    );
-  }
-  if (kind === "track") {
-    rows.push(
-      ["Artist", entity.artistName || artist?.name],
-      ["Album", album?.title || entity.albumName],
-      ["Track number", trackNumber],
-      ["Duration", formatDuration(durationMs(entity, file))],
-      ["Format", file?.format || entity.streamFormat],
-      [
-        "Quality",
-        formatQuality(file?.quality || entity.quality) ||
-          (entity.qualityTier && entity.qualityLabel),
-      ],
-      [
-        "Available",
-        (isPlaylistTrack ? entity.status === "done" : (entity.available ?? file?.available))
-          ? "Yes"
-          : "No",
-      ],
-    );
-  }
+const getKindRows = ({ kind, source, entity, artist, album, trackNumber }: LibraryInfoItem) => {
+  if (kind === "artist") return getArtistRows(entity);
+  if (kind === "album") return getAlbumRows(entity, artist);
+  return getTrackRows(entity, artist, album, trackNumber, source === "playlist");
+};
 
-  rows.push(
+const getRows = (item: LibraryInfoItem) => {
+  const { kind, source, entity } = item;
+  const isPlaylistTrack = source === "playlist";
+  const rows: [string, unknown][] = [
+    [TITLE_LABELS[kind], entityTitle(entity)],
+    ...getKindRows(item),
     ["Genres", metadataGenres(entity)],
     ["Sources", formatList(entity.sources || entity.downloadSource)],
     ["MusicBrainz ID", entity.mbid || entity.trackMbid],
@@ -152,9 +179,34 @@ const getRows = ({ kind, source, entity, artist, album, trackNumber }: LibraryIn
       ? [["Release group ID", entity.releaseGroupMbid] satisfies [string, unknown]]
       : []),
     [isPlaylistTrack ? "Job ID" : "Library ID", entity.id],
-  );
+  ];
   return rows.filter(([, value]) => text(value));
 };
+
+const fetchTrackFiles = (
+  source: string | null | undefined,
+  trackId: string | number | null | undefined,
+  signal: AbortSignal,
+) => {
+  const encodedId = encodeURIComponent(String(trackId ?? ""));
+  return source === "playlist"
+    ? parseResponse(
+        playlistJobsClient.jobs[":jobId"].files.$get(
+          { param: { jobId: encodedId } },
+          { init: { signal } },
+        ),
+      )
+    : parseResponse(
+        libraryTracksClient.tracks[":id"].files.$get(
+          { param: { id: encodedId } },
+          { init: { signal } },
+        ),
+      );
+};
+
+const modalTitle = (entity: LibraryInfoEntity) =>
+  text(entity.title || entity.trackName || entity.albumName || entity.name) ||
+  "Library information";
 
 const pathsLabel = (
   query: UseQueryResult<
@@ -163,7 +215,7 @@ const pathsLabel = (
 ) => {
   if (query.isPending) return "Loading…";
   if (query.isError) return "Could not load file paths";
-  return query.data?.paths?.length ? query.data.paths : "No file on disk";
+  return query.data.paths.length ? query.data.paths : "No file on disk";
 };
 
 export default function LibraryInfoModal({
@@ -179,34 +231,18 @@ export default function LibraryInfoModal({
     open: Boolean(item),
     onClose,
   });
-  const trackId = item?.kind === "track" ? item.entity?.id : null;
+  const trackId = item?.kind === "track" ? item.entity.id : null;
   const showPaths = Boolean(trackId) && user?.role === "admin";
   const pathsQuery = useQuery({
     queryKey: ["track-files", item?.source || "library", trackId],
-    queryFn: ({ signal }) =>
-      item?.source === "playlist"
-        ? parseResponse(
-            playlistJobsClient.jobs[":jobId"].files.$get(
-              { param: { jobId: encodeURIComponent(String(trackId)) } },
-              { init: { signal } },
-            ),
-          )
-        : parseResponse(
-            libraryTracksClient.tracks[":id"].files.$get(
-              { param: { id: encodeURIComponent(trackId!) } },
-              { init: { signal } },
-            ),
-          ),
+    queryFn: ({ signal }) => fetchTrackFiles(item?.source, trackId, signal),
     enabled: showPaths,
     staleTime: 30_000,
   });
 
   if (!item) return null;
 
-  const title =
-    text(
-      item.entity?.title || item.entity?.trackName || item.entity?.albumName || item.entity?.name,
-    ) || "Library information";
+  const title = modalTitle(item.entity);
   const rows = getRows(item);
   if (showPaths) {
     const paths = pathsLabel(pathsQuery);
@@ -228,9 +264,7 @@ export default function LibraryInfoModal({
             <h2 id={titleId} className="artist-modal__title">
               {title}
             </h2>
-            <p className="activity-info-modal__subtitle">
-              {item.kind === "artist" ? "Artist" : item.kind === "album" ? "Album" : "Track"}
-            </p>
+            <p className="activity-info-modal__subtitle">{KIND_LABELS[item.kind]}</p>
           </div>
           <TooltipButton
             className="btn btn-ghost btn-icon-square"

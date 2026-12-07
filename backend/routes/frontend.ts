@@ -74,11 +74,11 @@ function buildRouteHtmlCache(dist: string): Map<string, EncodedHtml> {
 
   const baseMatch = /<script[^>]*type="module"[^>]*src="([^"]*?)assets\//.exec(indexHtml);
   const basePrefix = baseMatch?.[1] ?? "/";
-  const alreadyLinked = new Set([
-    ...[...indexHtml.matchAll(/<(?:script|link)[^>]+(?:src|href)="([^"]+)"/g)].map(
-      (match) => match[1]!,
+  const alreadyLinked = new Set(
+    [...indexHtml.matchAll(/<(?:script|link)[^>]+(?:src|href)="([^"]+)"/g)].flatMap((match) =>
+      match[1] ? [match[1]] : [],
     ),
-  ]);
+  );
 
   const collectAssets = (entryKey: string) => {
     const visited = new Set<string>();

@@ -62,7 +62,7 @@ export function useTrackMonitoring({ canChange, onChanged }: TrackMonitoringOpti
     track: TrackRef,
     { aurral = false, hasFile = false, downloadPending = false }: TrackMenuOptions = {},
   ) => {
-    if (!aurral || !canChange || !Number.isInteger(Number(track?.id))) return null;
+    if (!aurral || !canChange || !Number.isInteger(Number(track.id))) return null;
     const monitored = isMonitored(track);
     if (!getMonitoringMenuAction({ monitored, hasMissing: !hasFile })) return null;
     return {

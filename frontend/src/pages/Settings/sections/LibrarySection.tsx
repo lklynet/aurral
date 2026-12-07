@@ -115,6 +115,111 @@ function PlaylistFilesGroup() {
   );
 }
 
+function ReadOnlyFoldersList({
+  query,
+  scanning,
+  onRequestRemove,
+}: {
+  query: ReturnType<typeof useReadOnlyFolders>;
+  scanning: boolean;
+  onRequestRemove: (path: string) => void;
+}) {
+  if (query.isPending) {
+    return (
+      <p className="settings-loading">
+        <DotLoader size="sm" label={null} /> Loading folders…
+      </p>
+    );
+  }
+  if (query.isError) {
+    return (
+      <SettingsNote tone="warning">
+        Couldn&apos;t load read-only folders.{" "}
+        <button type="button" className="settings-link" onClick={() => query.refetch()}>
+          Try again
+        </button>
+      </SettingsNote>
+    );
+  }
+  const folders = query.data.folders;
+  if (folders.length === 0) return null;
+  return (
+    <div className="settings-table-wrap">
+      <table className="settings-table">
+        <thead>
+          <tr>
+            <th scope="col">Folder</th>
+            <th scope="col">Library</th>
+            <th scope="col" className="settings-table__actions">
+              <span className="sr-only">Actions</span>
+            </th>
+          </tr>
+        </thead>
+        <tbody>
+          {folders.map((folder) => {
+            const status = folderStatus(folder, scanning);
+            return (
+              <tr key={folder.path}>
+                <td>
+                  <code className="settings-code">{folder.path}</code>
+                </td>
+                <td
+                  className={status.warning ? "library-folder__status--warning" : undefined}
+                  aria-live="polite"
+                >
+                  {status.text}
+                </td>
+                <td className="settings-table__actions">
+                  <TooltipButton
+                    label="Remove"
+                    aria-label={`Remove read-only folder ${folder.path}`}
+                    className="btn btn-ghost btn-icon btn-sm"
+                    onClick={() => onRequestRemove(folder.path)}
+                  >
+                    <Trash2 aria-hidden="true" />
+                  </TooltipButton>
+                </td>
+              </tr>
+            );
+          })}
+        </tbody>
+      </table>
+    </div>
+  );
+}
+
+function RemoveReadOnlyFolderModal({
+  removing,
+  handover,
+  busy,
+  onCancel,
+  onConfirm,
+}: {
+  removing: string | null;
+  handover: boolean;
+  busy: boolean;
+  onCancel: () => void;
+  onConfirm: () => void;
+}) {
+  return (
+    <ConfirmModal
+      open={Boolean(removing)}
+      title={handover ? "Let Aurral manage this folder?" : "Remove this read-only folder?"}
+      body={
+        handover
+          ? `The music in ${removing} becomes part of the Library folder. Aurral can replace and delete these files like any Library file. Nothing leaves the Library or downloads again.`
+          : `The music in ${removing} leaves the Library. The files stay on disk. Playlist and flow tracks that use them download again.`
+      }
+      confirmLabel={handover ? "Manage folder" : "Remove folder"}
+      tone={handover ? "primary" : "danger"}
+      busyLabel={handover ? "Saving…" : "Removing…"}
+      busy={busy}
+      onCancel={onCancel}
+      onConfirm={onConfirm}
+    />
+  );
+}
+
 function ReadOnlyFoldersGroup({ onChanged }: { onChanged: () => Promise<void> }) {
   const { showError } = useServerSettings();
   const query = useReadOnlyFolders();
@@ -166,60 +271,7 @@ function ReadOnlyFoldersGroup({ onChanged }: { onChanged: () => Promise<void> })
         title="Read-only folders"
         note="Aurral adds the music in these folders to the Library and never changes, moves, or deletes it."
       >
-        {query.isPending ? (
-          <p className="settings-loading">
-            <DotLoader size="sm" label={null} /> Loading folders…
-          </p>
-        ) : query.isError ? (
-          <SettingsNote tone="warning">
-            Couldn&apos;t load read-only folders.{" "}
-            <button type="button" className="settings-link" onClick={() => query.refetch()}>
-              Try again
-            </button>
-          </SettingsNote>
-        ) : folders.length > 0 ? (
-          <div className="settings-table-wrap">
-            <table className="settings-table">
-              <thead>
-                <tr>
-                  <th scope="col">Folder</th>
-                  <th scope="col">Library</th>
-                  <th scope="col" className="settings-table__actions">
-                    <span className="sr-only">Actions</span>
-                  </th>
-                </tr>
-              </thead>
-              <tbody>
-                {folders.map((folder) => {
-                  const status = folderStatus(folder, scanning);
-                  return (
-                    <tr key={folder.path}>
-                      <td>
-                        <code className="settings-code">{folder.path}</code>
-                      </td>
-                      <td
-                        className={status.warning ? "library-folder__status--warning" : undefined}
-                        aria-live="polite"
-                      >
-                        {status.text}
-                      </td>
-                      <td className="settings-table__actions">
-                        <TooltipButton
-                          label="Remove"
-                          aria-label={`Remove read-only folder ${folder.path}`}
-                          className="btn btn-ghost btn-icon btn-sm"
-                          onClick={() => setRemoving(folder.path)}
-                        >
-                          <Trash2 aria-hidden="true" />
-                        </TooltipButton>
-                      </td>
-                    </tr>
-                  );
-                })}
-              </tbody>
-            </table>
-          </div>
-        ) : null}
+        <ReadOnlyFoldersList query={query} scanning={scanning} onRequestRemove={setRemoving} />
         <SettingsRow
           label="Add a folder"
           htmlFor="library-read-only-folder"
@@ -248,20 +300,12 @@ function ReadOnlyFoldersGroup({ onChanged }: { onChanged: () => Promise<void> })
           </button>
         </SettingsRow>
       </SettingsGroup>
-      <ConfirmModal
-        open={Boolean(removing)}
-        title={handover ? "Let Aurral manage this folder?" : "Remove this read-only folder?"}
-        body={
-          handover
-            ? `The music in ${removing} becomes part of the Library folder. Aurral can replace and delete these files like any Library file. Nothing leaves the Library or downloads again.`
-            : `The music in ${removing} leaves the Library. The files stay on disk. Playlist and flow tracks that use them download again.`
-        }
-        confirmLabel={handover ? "Manage folder" : "Remove folder"}
-        tone={handover ? "primary" : "danger"}
-        busyLabel={handover ? "Saving…" : "Removing…"}
+      <RemoveReadOnlyFolderModal
+        removing={removing}
+        handover={handover}
         busy={removeBusy}
         onCancel={() => setRemoving(null)}
-        onConfirm={remove}
+        onConfirm={() => void remove()}
       />
     </>
   );
@@ -319,13 +363,19 @@ function ImportGroup({
 
   const start = async () => {
     if (!result) return;
+    let ingestMode: "move" | "hardlink" | "copy" = "copy";
+    if (mode === "move") {
+      ingestMode = "move";
+    } else if (result.hardlink.available) {
+      ingestMode = "hardlink";
+    }
     setStarting(true);
     try {
       await parseResponse(
         libraryFilesClient.files.ingest.$post({
           json: {
             sourcePath: result.sourcePath,
-            mode: mode === "move" ? "move" : result.hardlink?.available ? "hardlink" : "copy",
+            mode: ingestMode,
             monitor,
             fillTags,
           },
@@ -469,6 +519,51 @@ function operationRowStatus(operation: FileOperation | null) {
   return null;
 }
 
+function operationForKind(
+  operation: FileOperation | null,
+  kind: NonNullable<FileOperation>["kind"],
+) {
+  return operation?.kind === kind ? operation : null;
+}
+
+function LibrarySubpage({
+  item,
+  busy,
+  operation,
+  onChanged,
+}: {
+  item: string | null;
+  busy: boolean;
+  operation: FileOperation | null;
+  onChanged: () => Promise<void>;
+}) {
+  if (item === "monitoring") return <DefaultRulesPage />;
+  if (item === "excluded") return <RemovedMonitoringPage />;
+  if (item === "import") {
+    return (
+      <SettingsPage title="Import a folder" back="Library">
+        <ImportGroup
+          busy={busy}
+          operation={operationForKind(operation, "ingest")}
+          onChanged={onChanged}
+        />
+      </SettingsPage>
+    );
+  }
+  if (item === "cleanup") {
+    return (
+      <SettingsPage title="Clean up Library" back="Library">
+        <CleanUpGroup
+          busy={busy}
+          operation={operationForKind(operation, "cleanup")}
+          onChanged={onChanged}
+        />
+      </SettingsPage>
+    );
+  }
+  return null;
+}
+
 export function LibrarySection() {
   const item = useSettingsItem();
   const files = useLibraryFiles();
@@ -480,30 +575,8 @@ export function LibrarySection() {
     await refreshLibraryFiles();
   };
 
-  if (item === "monitoring") return <DefaultRulesPage />;
-  if (item === "excluded") return <RemovedMonitoringPage />;
-  if (item === "import") {
-    return (
-      <SettingsPage title="Import a folder" back="Library">
-        <ImportGroup
-          busy={busy}
-          operation={operation?.kind === "ingest" ? operation : null}
-          onChanged={refresh}
-        />
-      </SettingsPage>
-    );
-  }
-  if (item === "cleanup") {
-    return (
-      <SettingsPage title="Clean up Library" back="Library">
-        <CleanUpGroup
-          busy={busy}
-          operation={operation?.kind === "cleanup" ? operation : null}
-          onChanged={refresh}
-        />
-      </SettingsPage>
-    );
-  }
+  const subpage = LibrarySubpage({ item, busy, operation, onChanged: refresh });
+  if (subpage) return subpage;
 
   return (
     <SettingsPage title="Library">
@@ -517,13 +590,13 @@ export function LibrarySection() {
           to="library/import"
           name="Import a folder"
           detail="Bring existing music into the Library folder."
-          status={operationRowStatus(operation?.kind === "ingest" ? operation : null)}
+          status={operationRowStatus(operationForKind(operation, "ingest"))}
         />
         <SettingsServiceRow
           to="library/cleanup"
           name="Clean up Library"
           detail="Rename files and fill missing tags."
-          status={operationRowStatus(operation?.kind === "cleanup" ? operation : null)}
+          status={operationRowStatus(operationForKind(operation, "cleanup"))}
         />
       </SettingsGroup>
       {files.isError ? (

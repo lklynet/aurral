@@ -60,6 +60,121 @@ function ReleaseSection({
   );
 }
 
+function ArtistDetailHero({
+  artist,
+  name,
+  meta,
+  playable,
+  isCurrent,
+  isPlaying,
+  favorite,
+  actions,
+  menu,
+  menuItems,
+  loadTracks,
+  scanProgress,
+}: {
+  artist: LibraryArtist;
+  name: string;
+  meta: string[];
+  playable: boolean;
+  isCurrent: boolean;
+  isPlaying: boolean;
+  favorite: boolean;
+  actions: LibraryActions;
+  menu: Omit<ComponentProps<typeof LibraryItemMenu>, "label" | "items">;
+  menuItems: LibraryMenuItem[];
+  loadTracks: () => Promise<LibraryCollection>;
+  scanProgress?: ReactNode;
+}) {
+  const artworkStyle = useSharedArtworkStyle();
+  return (
+    <div className="library-artist__hero" data-library-menu-target>
+      <div className="library-artist__photo" style={artworkStyle}>
+        <Cover src={artist.coverUrl} label={artist.name} thumbnail={false} loading="eager" round />
+      </div>
+      <div className="library-artist__body">
+        <h1 className="library-artist__name">{name}</h1>
+        {meta.length ? <p className="library-artist__meta">{meta.join(" · ")}</p> : null}
+        {scanProgress}
+        <div className="library-artist__actions native-library-detail__actions">
+          <TooltipButton
+            className="btn btn-accent btn-round-lg library-artist__play"
+            disabled={!playable}
+            label={`${isPlaying ? "Pause" : "Play"} ${name}`}
+            onClick={() =>
+              isCurrent ? actions.togglePlayPause() : actions.playCollection(loadTracks)
+            }
+          >
+            {isPlaying ? <Pause aria-hidden="true" /> : <Play aria-hidden="true" />}
+          </TooltipButton>
+          <TooltipButton
+            className="native-library-favorite"
+            disabled={!playable}
+            label={`Shuffle ${name}`}
+            onClick={() => actions.playCollection(loadTracks, true)}
+          >
+            <Shuffle aria-hidden="true" />
+          </TooltipButton>
+          <FavoriteButton
+            active={favorite}
+            pending={Boolean(actions.pendingFavorite)}
+            label={name}
+            onClick={() => actions.toggleFavorite("artist", artist)}
+          />
+          <LibraryItemMenu
+            label={name}
+            {...menu}
+            items={[
+              ...actions.collectionQueueItems(loadTracks, !playable, {
+                seed: { artists: [{ id: String(artist.id) }] },
+                label: name,
+              }),
+              actions.shareMenuItem({ kind: "artist", entity: artist }),
+              {
+                id: "info",
+                label: "View info",
+                icon: Info,
+                onSelect: () => actions.openLibraryInfo({ kind: "artist", entity: artist }),
+              },
+              ...menuItems,
+            ]}
+          />
+          {hasMbid(artist) ? (
+            <RouteLink
+              to={"/artist/" + encodeURIComponent(artist.mbid)}
+              state={actions.discoverArtistState(artist)}
+              className="btn btn-ghost library-artist__discover"
+            >
+              <Sparkles aria-hidden="true" />
+              <span>Discover</span>
+            </RouteLink>
+          ) : null}
+        </div>
+      </div>
+    </div>
+  );
+}
+
+function buildArtistSections(artist: LibraryArtist, albums: LibraryAlbum[]) {
+  const owned = albums
+    .filter((album) => String(album.artistId) === String(artist.id))
+    .sort(newestReleaseFirst);
+  const { mbid } = artist;
+  const appearsOn = mbid
+    ? albums
+        .filter((album) => !owned.includes(album) && album.creditedArtistMbids?.includes(mbid))
+        .sort(newestReleaseFirst)
+    : [];
+  const releases = owned.filter((album) => !isSingle(album));
+  const sections = [
+    { title: "Albums", albums: releases, showArtist: false },
+    { title: "Singles and EPs", albums: owned.filter(isSingle), showArtist: false },
+    { title: "Appears on", albums: appearsOn, showArtist: true },
+  ].filter((section) => section.albums.length);
+  return { owned, releases, sections };
+}
+
 export function LibraryArtistDetail({
   modals,
   artist,
@@ -87,27 +202,12 @@ export function LibraryArtistDetail({
 }) {
   const [searchParams] = useSearchParams();
   const detailTint = useCollectionTint(artist.coverUrl);
-  const artworkStyle = useSharedArtworkStyle();
   const { data: plays } = useQuery({
     ...libraryArtistPlaysQueryOptions(String(artist.id)),
     enabled: topTracks !== null,
   });
   const name = artist.name || "Unknown Artist";
-  const owned = albums
-    .filter((album) => String(album.artistId) === String(artist.id))
-    .sort(newestReleaseFirst);
-  const { mbid } = artist;
-  const appearsOn = mbid
-    ? albums
-        .filter((album) => !owned.includes(album) && album.creditedArtistMbids?.includes(mbid))
-        .sort(newestReleaseFirst)
-    : [];
-  const releases = owned.filter((album) => !isSingle(album));
-  const sections = [
-    { title: "Albums", albums: releases, showArtist: false },
-    { title: "Singles and EPs", albums: owned.filter(isSingle), showArtist: false },
-    { title: "Appears on", albums: appearsOn, showArtist: true },
-  ].filter((section) => section.albums.length);
+  const { owned, releases, sections } = buildArtistSections(artist, albums);
   const tracks = owned.flatMap(actions.getAlbumTracks);
   const playable = tracks.some((track) => firstAvailableFile(track));
   const trackTotal = new Set(
@@ -132,76 +232,20 @@ export function LibraryArtistDetail({
       {modals}
       <div className="native-library-content">
         <section className="library-artist">
-          <div className="library-artist__hero" data-library-menu-target>
-            <div className="library-artist__photo" style={artworkStyle}>
-              <Cover
-                src={artist.coverUrl}
-                label={artist.name}
-                thumbnail={false}
-                loading="eager"
-                round
-              />
-            </div>
-            <div className="library-artist__body">
-              <h1 className="library-artist__name">{name}</h1>
-              {meta.length ? <p className="library-artist__meta">{meta.join(" · ")}</p> : null}
-              {scanProgress}
-              <div className="library-artist__actions native-library-detail__actions">
-                <TooltipButton
-                  className="btn btn-accent btn-round-lg library-artist__play"
-                  disabled={!playable}
-                  label={`${isPlaying ? "Pause" : "Play"} ${name}`}
-                  onClick={() =>
-                    isCurrent ? actions.togglePlayPause() : actions.playCollection(loadTracks)
-                  }
-                >
-                  {isPlaying ? <Pause aria-hidden="true" /> : <Play aria-hidden="true" />}
-                </TooltipButton>
-                <TooltipButton
-                  className="native-library-favorite"
-                  disabled={!playable}
-                  label={`Shuffle ${name}`}
-                  onClick={() => actions.playCollection(loadTracks, true)}
-                >
-                  <Shuffle aria-hidden="true" />
-                </TooltipButton>
-                <FavoriteButton
-                  active={favorite}
-                  pending={Boolean(actions.pendingFavorite)}
-                  label={name}
-                  onClick={() => actions.toggleFavorite("artist", artist)}
-                />
-                <LibraryItemMenu
-                  label={name}
-                  {...menu}
-                  items={[
-                    ...actions.collectionQueueItems(loadTracks, !playable, {
-                      seed: { artists: [{ id: String(artist.id) }] },
-                      label: name,
-                    }),
-                    actions.shareMenuItem({ kind: "artist", entity: artist }),
-                    {
-                      id: "info",
-                      label: "View info",
-                      icon: Info,
-                      onSelect: () => actions.openLibraryInfo({ kind: "artist", entity: artist }),
-                    },
-                    ...menuItems,
-                  ]}
-                />
-                {hasMbid(artist) ? (
-                  <RouteLink
-                    to={"/artist/" + encodeURIComponent(artist.mbid)}
-                    state={actions.discoverArtistState(artist)}
-                    className="btn btn-ghost library-artist__discover"
-                  >
-                    <Sparkles aria-hidden="true" />
-                    <span>Discover</span>
-                  </RouteLink>
-                ) : null}
-              </div>
-            </div>
-          </div>
+          <ArtistDetailHero
+            artist={artist}
+            name={name}
+            meta={meta}
+            playable={playable}
+            isCurrent={isCurrent}
+            isPlaying={isPlaying}
+            favorite={favorite}
+            actions={actions}
+            menu={menu}
+            menuItems={menuItems}
+            loadTracks={loadTracks}
+            scanProgress={scanProgress}
+          />
           {mostPlayed.length ? (
             <section className="library-artist__section">
               <div className="native-library-section-heading">

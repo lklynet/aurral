@@ -153,7 +153,10 @@ const renameKind = (kind: string) =>
 const renameLabel = (label: string) =>
   label.startsWith("shared-playlist") ? `static-${label.slice(7)}` : label;
 
-function mapLegacyJob(queue: string, payloadText: string) {
+function parseJsonRecord(payloadText: string): {
+  payload: unknown;
+  record: Record<string, unknown> | null;
+} {
   let payload: unknown = null;
   try {
     payload = JSON.parse(payloadText);
@@ -162,15 +165,25 @@ function mapLegacyJob(queue: string, payloadText: string) {
     typeof payload === "object" && payload !== null && !Array.isArray(payload)
       ? { ...payload }
       : null;
-  const legacyKind: unknown = record ? Reflect.get(record, "kind") : null;
-  const kind = typeof legacyKind === "string" ? renameKind(legacyKind) : null;
+  return { payload, record };
+}
+
+function resolveRenamedQueue(queue: string, legacyKind: string | null) {
+  if (queue === "system-task" && legacyKind && MOVED_SYSTEM_KINDS[legacyKind]) {
+    return MOVED_SYSTEM_KINDS[legacyKind];
+  }
+  return RENAMED_QUEUES[queue] ?? queue;
+}
+
+function mapLegacyJob(queue: string, payloadText: string) {
+  const { payload, record } = parseJsonRecord(payloadText);
+  const rawKind: unknown = record ? Reflect.get(record, "kind") : null;
+  const legacyKind = typeof rawKind === "string" ? rawKind : null;
+  const kind = legacyKind ? renameKind(legacyKind) : null;
   const label: unknown = record ? Reflect.get(record, "label") : null;
   if (record && kind) Reflect.set(record, "kind", kind);
   if (record && typeof label === "string") Reflect.set(record, "label", renameLabel(label));
-  const renamedQueue =
-    queue === "system-task" && typeof legacyKind === "string" && MOVED_SYSTEM_KINDS[legacyKind]
-      ? MOVED_SYSTEM_KINDS[legacyKind]
-      : (RENAMED_QUEUES[queue] ?? queue);
+  const renamedQueue = resolveRenamedQueue(queue, legacyKind);
   return {
     queue: renamedQueue,
     kind: kind ?? renamedQueue,

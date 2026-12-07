@@ -199,12 +199,13 @@ export function hasCompletedLibraryScan(
 }
 
 export function clearScheduledLibraryScan(jobId: number | null = null) {
-  while (true) {
+  let cleared = false;
+  while (!cleared) {
     const snapshot = getScanRegistrySnapshot();
     const registry = snapshot.registry;
     if (!("jobId" in registry)) return;
     if (jobId != null && Number(registry.jobId) !== Number(jobId)) return;
-    if (setScanRegistryIfUnchanged(snapshot, withoutScheduledScan(registry))) return;
+    cleared = setScanRegistryIfUnchanged(snapshot, withoutScheduledScan(registry));
   }
 }
 
@@ -212,71 +213,113 @@ export function scheduleLibraryScan(options: LibraryScanRequest = {}) {
   return registerLibraryScan(options);
 }
 
-function registerLibraryScan({
-  force = false,
-  includeReadOnly = true,
-  changedPaths = null,
-}: LibraryScanRequest = {}) {
-  const snapshot = getScanRegistrySnapshot();
-  const registry = snapshot.registry;
-  const requestedPaths = normalizeChangedPaths(changedPaths);
-  const fullScanRequested = force === true || requestedPaths === null;
-  const existingJobId = normalizeJobId(registry.jobId);
-  if (existingJobId != null && hasLiveScanJob(existingJobId)) {
-    const updated = db
-      .transaction(() => {
-        const current = getScanRegistry();
-        if (normalizeJobId(current.jobId) !== existingJobId) return false;
-        const nextRegistry = { ...current };
-        if (includeReadOnly === true) nextRegistry.includeReadOnly = true;
-        if (force === true) nextRegistry.force = true;
-        if (current.inFlightActive === true) {
-          if (fullScanRequested) {
-            nextRegistry.changedPaths = [];
-            nextRegistry.fullRescanPending = true;
-          } else if (nextRegistry.fullRescanPending !== true) {
-            const mergedPaths = mergeChangedPaths(nextRegistry.changedPaths, requestedPaths);
-            if (mergedPaths === null) {
-              nextRegistry.changedPaths = [];
-              nextRegistry.fullRescanPending = true;
-            } else {
-              nextRegistry.changedPaths = mergedPaths;
-            }
-          }
-        } else if (fullScanRequested) {
-          delete nextRegistry.changedPaths;
-        } else if (Array.isArray(nextRegistry.changedPaths)) {
-          const mergedPaths = mergeChangedPaths(nextRegistry.changedPaths, requestedPaths);
-          if (mergedPaths === null) delete nextRegistry.changedPaths;
-          else nextRegistry.changedPaths = mergedPaths;
-        }
-        setScanRegistry(nextRegistry);
-        return true;
-      })
-      .immediate();
-    if (updated) return existingJobId;
-    return registerLibraryScan({ force, includeReadOnly, changedPaths });
+function applyPendingScanRequest(
+  nextRegistry: ScanRegistry,
+  inFlightActive: boolean,
+  fullScanRequested: boolean,
+  requestedPaths: string[] | null,
+) {
+  if (inFlightActive) {
+    if (fullScanRequested) {
+      nextRegistry.changedPaths = [];
+      nextRegistry.fullRescanPending = true;
+      return;
+    }
+    if (nextRegistry.fullRescanPending === true) return;
+    const mergedPaths = mergeChangedPaths(nextRegistry.changedPaths, requestedPaths);
+    if (mergedPaths === null) {
+      nextRegistry.changedPaths = [];
+      nextRegistry.fullRescanPending = true;
+    } else {
+      nextRegistry.changedPaths = mergedPaths;
+    }
+    return;
   }
+  if (fullScanRequested) {
+    delete nextRegistry.changedPaths;
+    return;
+  }
+  if (!Array.isArray(nextRegistry.changedPaths)) return;
+  const mergedPaths = mergeChangedPaths(nextRegistry.changedPaths, requestedPaths);
+  if (mergedPaths === null) delete nextRegistry.changedPaths;
+  else nextRegistry.changedPaths = mergedPaths;
+}
+
+function mergeRequestIntoLiveScan(
+  existingJobId: number,
+  options: {
+    force: boolean;
+    includeReadOnly: boolean;
+    fullScanRequested: boolean;
+    requestedPaths: string[] | null;
+  },
+) {
+  return db
+    .transaction(() => {
+      const current = getScanRegistry();
+      if (normalizeJobId(current.jobId) !== existingJobId) return false;
+      const nextRegistry = { ...current };
+      if (options.includeReadOnly) nextRegistry.includeReadOnly = true;
+      if (options.force) nextRegistry.force = true;
+      applyPendingScanRequest(
+        nextRegistry,
+        current.inFlightActive === true,
+        options.fullScanRequested,
+        options.requestedPaths,
+      );
+      setScanRegistry(nextRegistry);
+      return true;
+    })
+    .immediate();
+}
+
+function mergeRecoveredScanPaths(registry: ScanRegistry, requestedPaths: string[] | null) {
   const recoveredPaths =
     registry.inFlightActive === true && Array.isArray(registry.inFlightPaths)
       ? registry.inFlightPaths
-      : null;
+      : [];
+  const pendingPaths = Array.isArray(registry.changedPaths) ? registry.changedPaths : [];
+  return normalizeChangedPaths([...recoveredPaths, ...pendingPaths, ...(requestedPaths ?? [])]);
+}
+
+function resolveNewScanParams(
+  registry: ScanRegistry,
+  existingJobId: number | null,
+  options: {
+    force: boolean;
+    includeReadOnly: boolean;
+    fullScanRequested: boolean;
+    requestedPaths: string[] | null;
+  },
+) {
   const recoveredFullScan =
     registry.inFlightActive === true && !Array.isArray(registry.inFlightPaths);
-  const recoveredForce = registry.force === true;
   const mustRunFullScan =
-    fullScanRequested || recoveredFullScan || registry.fullRescanPending === true;
-  const effectiveForce = force === true || recoveredForce;
+    options.fullScanRequested || recoveredFullScan || registry.fullRescanPending === true;
   const effectivePaths = mustRunFullScan
     ? null
-    : normalizeChangedPaths([
-        ...(Array.isArray(recoveredPaths) ? recoveredPaths : []),
-        ...(Array.isArray(registry.changedPaths) ? registry.changedPaths : []),
-        ...(Array.isArray(requestedPaths) ? requestedPaths : []),
-      ]);
-  const fullScan = mustRunFullScan || effectivePaths === null;
-  const effectiveIncludeReadOnly =
-    includeReadOnly === true || (existingJobId != null && registry.includeReadOnly === true);
+    : mergeRecoveredScanPaths(registry, options.requestedPaths);
+  return {
+    effectiveForce: options.force || registry.force === true,
+    effectivePaths,
+    fullScan: mustRunFullScan || effectivePaths === null,
+    effectiveIncludeReadOnly:
+      options.includeReadOnly || (existingJobId != null && registry.includeReadOnly === true),
+  };
+}
+
+function enqueueFreshLibraryScan(
+  snapshot: ReturnType<typeof getScanRegistrySnapshot>,
+  existingJobId: number | null,
+  requestOptions: {
+    force: boolean;
+    includeReadOnly: boolean;
+    fullScanRequested: boolean;
+    requestedPaths: string[] | null;
+  },
+) {
+  const { effectiveForce, effectivePaths, fullScan, effectiveIncludeReadOnly } =
+    resolveNewScanParams(snapshot.registry, existingJobId, requestOptions);
   const jobId = libraryScanQueue.enqueue({
     force: effectiveForce,
     includeReadOnly: effectiveIncludeReadOnly,
@@ -285,14 +328,33 @@ function registerLibraryScan({
   const nextRegistry: ScanRegistry = { jobId, includeReadOnly: effectiveIncludeReadOnly };
   if (effectiveForce) nextRegistry.force = true;
   if (!fullScan) nextRegistry.changedPaths = effectivePaths;
-  if (!setScanRegistryIfUnchanged(snapshot, nextRegistry)) {
-    if (getScheduledLibraryScanJobId() === jobId && hasLiveScanJob(jobId)) {
-      return registerLibraryScan({ force, includeReadOnly, changedPaths });
-    }
+  if (setScanRegistryIfUnchanged(snapshot, nextRegistry)) return jobId;
+  if (getScheduledLibraryScanJobId() !== jobId || !hasLiveScanJob(jobId)) {
     libraryScanQueue.cancel(jobId);
+  }
+  return null;
+}
+
+function registerLibraryScan({
+  force = false,
+  includeReadOnly = true,
+  changedPaths = null,
+}: LibraryScanRequest = {}): number {
+  const snapshot = getScanRegistrySnapshot();
+  const requestedPaths = normalizeChangedPaths(changedPaths);
+  const existingJobId = normalizeJobId(snapshot.registry.jobId);
+  const requestOptions = {
+    force: force === true,
+    includeReadOnly: includeReadOnly === true,
+    fullScanRequested: force === true || requestedPaths === null,
+    requestedPaths,
+  };
+  if (existingJobId != null && hasLiveScanJob(existingJobId)) {
+    if (mergeRequestIntoLiveScan(existingJobId, requestOptions)) return existingJobId;
     return registerLibraryScan({ force, includeReadOnly, changedPaths });
   }
-  return jobId;
+  const jobId = enqueueFreshLibraryScan(snapshot, existingJobId, requestOptions);
+  return jobId ?? registerLibraryScan({ force, includeReadOnly, changedPaths });
 }
 
 const itemFilesStmt = (match: string) =>
@@ -327,6 +389,68 @@ export function scheduleLibraryItemScan(scope: LibraryItemScope) {
   });
 }
 
+function hasRegistryRecoveryState(registry: ScanRegistry, currentJobId: number | null) {
+  return (
+    currentJobId != null ||
+    Array.isArray(registry.changedPaths) ||
+    registry.inFlightActive === true ||
+    registry.fullRescanPending === true ||
+    registry.force === true
+  );
+}
+
+function hadRecoveredFullScan(registry: ScanRegistry, currentJobId: number | null) {
+  return (
+    registry.fullRescanPending === true ||
+    (registry.inFlightActive === true && !Array.isArray(registry.inFlightPaths)) ||
+    (currentJobId != null &&
+      registry.inFlightActive !== true &&
+      !Array.isArray(registry.changedPaths))
+  );
+}
+
+function copyCurrentJobRegistry(registry: ScanRegistry, normalizedJobId: number): ScanRegistry {
+  const nextRegistry: ScanRegistry = {
+    jobId: normalizedJobId,
+    includeReadOnly: registry.includeReadOnly === true,
+  };
+  for (const key of [
+    "force",
+    "changedPaths",
+    "inFlightActive",
+    "inFlightPaths",
+    "fullRescanPending",
+  ] as const) {
+    copyRegistryKey(registry, nextRegistry, key);
+  }
+  return nextRegistry;
+}
+
+function buildClaimedRegistry(
+  registry: ScanRegistry,
+  currentJobId: number | null,
+  normalizedJobId: number,
+  request: ReturnType<typeof readScanRequest>,
+) {
+  if (currentJobId === normalizedJobId) return copyCurrentJobRegistry(registry, normalizedJobId);
+  const hasRecoveryState = hasRegistryRecoveryState(registry, currentJobId);
+  const nextRegistry: ScanRegistry = {
+    jobId: normalizedJobId,
+    includeReadOnly:
+      request.includeReadOnly || (hasRecoveryState && registry.includeReadOnly === true),
+  };
+  if (request.force || (hasRecoveryState && registry.force === true)) nextRegistry.force = true;
+  const oldFullScan = hasRecoveryState && hadRecoveredFullScan(registry, currentJobId);
+  if (!oldFullScan && request.changedPaths) {
+    nextRegistry.changedPaths = normalizeChangedPaths([
+      ...(Array.isArray(registry.inFlightPaths) ? registry.inFlightPaths : []),
+      ...(Array.isArray(registry.changedPaths) ? registry.changedPaths : []),
+      ...request.changedPaths,
+    ]);
+  }
+  return nextRegistry;
+}
+
 export function claimScheduledLibraryScanJob(jobId: unknown, jobPayload: unknown = null) {
   const normalizedJobId = normalizeJobId(jobId);
   if (normalizedJobId == null) return false;
@@ -342,47 +466,7 @@ export function claimScheduledLibraryScanJob(jobId: unknown, jobPayload: unknown
       const registry = getScanRegistry();
       const currentJobId = normalizeJobId(registry.jobId);
       if (currentJobId !== scheduledJobId && currentJobId !== normalizedJobId) return false;
-      const isCurrentJob = currentJobId === normalizedJobId;
-      const nextRegistry: ScanRegistry = { jobId: normalizedJobId, includeReadOnly: false };
-      if (isCurrentJob) {
-        nextRegistry.includeReadOnly = registry.includeReadOnly === true;
-        for (const key of [
-          "force",
-          "changedPaths",
-          "inFlightActive",
-          "inFlightPaths",
-          "fullRescanPending",
-        ] as const) {
-          copyRegistryKey(registry, nextRegistry, key);
-        }
-      } else {
-        const hasRecoveryState =
-          currentJobId != null ||
-          Array.isArray(registry.changedPaths) ||
-          registry.inFlightActive === true ||
-          registry.fullRescanPending === true ||
-          registry.force === true;
-        nextRegistry.includeReadOnly =
-          request.includeReadOnly || (hasRecoveryState && registry.includeReadOnly === true);
-        if (request.force || (hasRecoveryState && registry.force === true)) {
-          nextRegistry.force = true;
-        }
-        const oldFullScan =
-          hasRecoveryState &&
-          (registry.fullRescanPending === true ||
-            (registry.inFlightActive === true && !Array.isArray(registry.inFlightPaths)) ||
-            (currentJobId != null &&
-              registry.inFlightActive !== true &&
-              !Array.isArray(registry.changedPaths)));
-        if (!oldFullScan && request.changedPaths) {
-          nextRegistry.changedPaths = normalizeChangedPaths([
-            ...(Array.isArray(registry.inFlightPaths) ? registry.inFlightPaths : []),
-            ...(Array.isArray(registry.changedPaths) ? registry.changedPaths : []),
-            ...request.changedPaths,
-          ]);
-        }
-      }
-      setScanRegistry(nextRegistry);
+      setScanRegistry(buildClaimedRegistry(registry, currentJobId, normalizedJobId, request));
       return true;
     })
     .immediate();
@@ -407,6 +491,29 @@ export function onLibraryScanSuccess(_payload: unknown, job: { id: number }) {
   scheduleReleaseMetadataRefresh({ delaySeconds: 5 });
 }
 
+function resolveStartingChangedPaths(registry: ScanRegistry, interrupted: boolean, force: boolean) {
+  if (!interrupted || force) return resolveLibraryScanChangedPaths(registry, force);
+  if (Array.isArray(registry.inFlightPaths) && Array.isArray(registry.changedPaths)) {
+    return mergeChangedPaths(registry.inFlightPaths, registry.changedPaths);
+  }
+  return null;
+}
+
+function recordScanAttemptResume(force: boolean) {
+  const resume = getScanResume();
+  const latestScanRun = latestScanRunStmt.get() ?? 0;
+  if (force && resume.fullRescanFrom == null) forgetLibraryScanReads();
+  const fullRescanFrom = force ? (resume.fullRescanFrom ?? latestScanRun) : resume.fullRescanFrom;
+  dbOps.setJSONSetting(LIBRARY_SCAN_RESUME_KEY, {
+    attemptFrom: latestScanRun,
+    ...(fullRescanFrom != null && { fullRescanFrom }),
+  });
+  return {
+    readSince: force ? (fullRescanFrom ?? null) : null,
+    resumed: resume.attemptFrom != null,
+  };
+}
+
 export function beginLibraryScanJob(jobId: number, payload: unknown) {
   const request = readScanRequest(payload);
   return db
@@ -417,12 +524,7 @@ export function beginLibraryScanJob(jobId: number, payload: unknown) {
         request.includeReadOnly || (isCurrentJob && registry.includeReadOnly === true);
       const force = request.force || (isCurrentJob && registry.force === true);
       const interrupted = isCurrentJob && registry.inFlightActive === true;
-      const changedPaths =
-        interrupted && !force
-          ? Array.isArray(registry.inFlightPaths) && Array.isArray(registry.changedPaths)
-            ? mergeChangedPaths(registry.inFlightPaths, registry.changedPaths)
-            : null
-          : resolveLibraryScanChangedPaths(registry, force);
+      const changedPaths = resolveStartingChangedPaths(registry, interrupted, force);
       if (isCurrentJob) {
         setScanRegistry({
           ...registry,
@@ -432,23 +534,7 @@ export function beginLibraryScanJob(jobId: number, payload: unknown) {
           fullRescanPending: false,
         });
       }
-      const resume = getScanResume();
-      const latestScanRun = latestScanRunStmt.get() ?? 0;
-      if (force && resume.fullRescanFrom == null) forgetLibraryScanReads();
-      const fullRescanFrom = force
-        ? (resume.fullRescanFrom ?? latestScanRun)
-        : resume.fullRescanFrom;
-      dbOps.setJSONSetting(LIBRARY_SCAN_RESUME_KEY, {
-        attemptFrom: latestScanRun,
-        ...(fullRescanFrom != null && { fullRescanFrom }),
-      });
-      return {
-        includeReadOnly,
-        force,
-        changedPaths,
-        readSince: force ? (fullRescanFrom ?? null) : null,
-        resumed: resume.attemptFrom != null,
-      };
+      return { includeReadOnly, force, changedPaths, ...recordScanAttemptResume(force) };
     })
     .immediate();
 }
@@ -558,7 +644,7 @@ const fullRescanReadStmt = db.prepare<[number, number], { read: number; total: n
 );
 
 const everyFileReadSince = (scanId: number) => {
-  const { read, total } = fullRescanReadStmt.get(scanId, scanId)!;
+  const { read, total } = fullRescanReadStmt.get(scanId, scanId) ?? { read: 0, total: 0 };
   return read === total;
 };
 
@@ -568,7 +654,10 @@ const everyFileReadSince = (scanId: number) => {
 export function getUnfinishedFullScan() {
   const { fullRescanFrom } = getScanResume();
   if (fullRescanFrom == null || isLibraryScanActive()) return null;
-  const { read, total } = fullRescanReadStmt.get(fullRescanFrom, fullRescanFrom)!;
+  const { read, total } = fullRescanReadStmt.get(fullRescanFrom, fullRescanFrom) ?? {
+    read: 0,
+    total: 0,
+  };
   if (read === 0 || total === 0) return null;
   return { percent: Math.min(99, Math.floor((read / total) * 100)) };
 }

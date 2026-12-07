@@ -56,7 +56,7 @@ export function usePluginActionResults() {
   useWebSocketChannel(
     "plugins",
     (message) => {
-      if (message?.type !== "plugin_action_finished") return;
+      if (message.type !== "plugin_action_finished") return;
       if (message.ok) showSuccess(message.message);
       else showError(message.message);
     },

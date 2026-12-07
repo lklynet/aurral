@@ -265,7 +265,7 @@ export function initializeLibrarySearchIndex(db: Database.Database) {
         'library_search_documents_ad'
       )
     `)
-        .get()!.count === 3;
+        .get()?.count === 3;
     const version = db
       .prepare<[string], { value: string }>("SELECT value FROM settings WHERE key = ?")
       .get("librarySearchIndexVersion")?.value;

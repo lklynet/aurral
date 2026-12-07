@@ -198,14 +198,14 @@ function sameWords(left: string, right: string | null | undefined) {
 }
 
 function readTrackSearchContext(context: TrackSearchContext) {
-  const rawArtist = String(context?.artistName || "").trim();
-  const compilation = context?.compilation === true || isVariousArtistsCredit(rawArtist);
-  const rawAlbum = stripReleaseTypeSuffix(context?.albumName);
+  const rawArtist = String(context.artistName || "").trim();
+  const compilation = context.compilation === true || isVariousArtistsCredit(rawArtist);
+  const rawAlbum = stripReleaseTypeSuffix(context.albumName);
   const artistName = compilation ? "" : soulseekQueryText(rawArtist);
   const albumName = soulseekQueryText(rawAlbum);
   const coreAlbum = soulseekQueryText(coreAlbumTitle(rawAlbum));
   const albumVariant = soulseekQueryText(volumeVariant(coreAlbumTitle(rawAlbum)));
-  const aliases = (context?.artistAliases || [])
+  const aliases = (context.artistAliases || [])
     .filter((alias) => !isVariousArtistsCredit(alias))
     .map(soulseekQueryText)
     .filter((alias) => alias && !sameWords(alias, artistName));
@@ -217,12 +217,10 @@ function readTrackSearchContext(context: TrackSearchContext) {
     coreAlbumName: sameWords(coreAlbum, albumName) ? "" : coreAlbum,
     albumVariant: sameWords(albumVariant, albumName) ? "" : albumVariant,
     alias: compilation ? "" : aliases.find((alias) => alias.length >= 4) || "",
-    releaseYear: getYear(context?.releaseYear),
+    releaseYear: getYear(context.releaseYear),
     selfTitled: sameWords(artistName, albumName),
     shortAlbum: albumName.length > 0 && albumName.length < 4,
-    trackVariants: uniqueQueries(
-      buildTrackQueryVariants(context?.trackName).map(soulseekQueryText),
-    ),
+    trackVariants: uniqueQueries(buildTrackQueryVariants(context.trackName).map(soulseekQueryText)),
   };
 }
 
@@ -362,15 +360,15 @@ export function buildTrackSearchTiers(context: TrackSearchContext) {
 }
 
 function getDirectoryKey(item: SoulseekListing) {
-  const parts = getPathParts(item?.file);
+  const parts = getPathParts(item.file);
   if (parts.length === 0) return null;
   const directory = parts.slice(0, -1).join("/");
-  const user = String(item?.user || "").trim();
+  const user = String(item.user || "").trim();
   return `${user}\0${directory}`;
 }
 
 export function isLockedSearchResult(item: SoulseekListing) {
-  return item?.locked === true || item?.isLocked === true;
+  return item.locked === true || item.isLocked === true;
 }
 
 // Groups raw slskd search results into per-user release folders, attaching
@@ -394,9 +392,9 @@ export function groupSoulseekSearchResults<Item extends SoulseekListing>(
     if (!key) continue;
     const existing = groups.get(key) || {
       key,
-      user: String(item?.user || "").trim(),
-      directoryPath: getPathParts(item?.file).slice(0, -1).join("/"),
-      parts: getPathParts(item?.file),
+      user: String(item.user || "").trim(),
+      directoryPath: getPathParts(item.file).slice(0, -1).join("/"),
+      parts: getPathParts(item.file),
       files: [],
     };
     existing.files.push(item);
@@ -406,12 +404,39 @@ export function groupSoulseekSearchResults<Item extends SoulseekListing>(
   for (const group of groups.values()) {
     const audioFiles = group.files.filter(
       (item) =>
-        !isLockedSearchResult(item) && (isAudioFile ? isAudioFile(String(item?.file || "")) : true),
+        !isLockedSearchResult(item) && (isAudioFile ? isAudioFile(String(item.file || "")) : true),
     );
     if (audioFiles.length === 0) continue;
     grouped.push({ ...group, audioFiles });
   }
   return grouped;
+}
+
+function matchAttemptKey<T extends { raw?: { user?: unknown; file?: unknown } | null }>(match: T) {
+  const user = String(match.raw?.user || "")
+    .trim()
+    .toLowerCase();
+  const file = String(match.raw?.file || "")
+    .trim()
+    .toLowerCase();
+  return { user, key: `${user}\0${file}` };
+}
+
+function appendDistinctUserAttempts<T extends { raw?: { user?: unknown; file?: unknown } | null }>(
+  ranked: T[],
+  max: number,
+  selected: T[],
+  seenKeys: Set<string>,
+) {
+  const seenUsers = new Set<string>();
+  for (const match of ranked) {
+    if (selected.length >= max) break;
+    const { user, key } = matchAttemptKey(match);
+    if (!key || seenKeys.has(key) || !user || seenUsers.has(user)) continue;
+    seenKeys.add(key);
+    seenUsers.add(user);
+    selected.push(match);
+  }
 }
 
 // Keeps candidate diversity: at most one attempt per user first, then
@@ -424,30 +449,12 @@ export function selectRankedMatchAttempts<
   if (ranked.length <= max) return ranked.slice(0, max);
 
   const selected: T[] = [];
-  const seenKeys = new Set();
-  const seenUsers = new Set();
-  const getKey = (match: T) =>
-    `${String(match?.raw?.user || "")
-      .trim()
-      .toLowerCase()}\0${String(match?.raw?.file || "")
-      .trim()
-      .toLowerCase()}`;
+  const seenKeys = new Set<string>();
+  appendDistinctUserAttempts(ranked, max, selected, seenKeys);
 
   for (const match of ranked) {
     if (selected.length >= max) break;
-    const key = getKey(match);
-    const user = String(match?.raw?.user || "")
-      .trim()
-      .toLowerCase();
-    if (!key || seenKeys.has(key) || !user || seenUsers.has(user)) continue;
-    seenKeys.add(key);
-    seenUsers.add(user);
-    selected.push(match);
-  }
-
-  for (const match of ranked) {
-    if (selected.length >= max) break;
-    const key = getKey(match);
+    const { key } = matchAttemptKey(match);
     if (!key || seenKeys.has(key)) continue;
     seenKeys.add(key);
     selected.push(match);

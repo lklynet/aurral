@@ -11,7 +11,7 @@ const IDLE_POLL_INTERVAL_MS = 30000;
 
 export function usePlaylistStatusQuery({ enabled = true } = {}) {
   const applyStatusMessage = useCallback((message: WebSocketChannelMessage) => {
-    if (message?.type !== "playlist_status" || !message.status) return;
+    if (message.type !== "playlist_status") return;
     queryClient.setQueryData(queryKeys.playlistStatus, message.status);
   }, []);
   const { isConnected: socketConnected } = useWebSocketChannel("playlists", applyStatusMessage, {
@@ -30,9 +30,9 @@ export function usePlaylistStatusQuery({ enabled = true } = {}) {
       if (typeof document !== "undefined" && document.hidden) return false;
       const status = currentQuery.state.data;
       const active =
-        status?.worker?.running === true ||
-        status?.hint?.phase === "preparing" ||
-        status?.hint?.phase === "downloading";
+        status?.worker.running === true ||
+        status?.hint.phase === "preparing" ||
+        status?.hint.phase === "downloading";
       return active ? ACTIVE_POLL_INTERVAL_MS : IDLE_POLL_INTERVAL_MS;
     },
     refetchIntervalInBackground: false,

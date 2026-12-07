@@ -72,6 +72,11 @@ function songQueueTrack(song: SearchItem) {
   );
 }
 
+function resolveSongVerb(playing: boolean, isPreview: boolean) {
+  if (playing) return "Pause";
+  return isPreview ? "Preview" : "Play";
+}
+
 export function useSongPlayback(song: SearchItem) {
   const { currentTrack, isPlaying, isStarting, isLoading, playTrack, togglePlayPause } =
     useAudioQueue();
@@ -83,7 +88,7 @@ export function useSongPlayback(song: SearchItem) {
     track,
     playing,
     loading: current && isLoading,
-    verb: playing ? "Pause" : track.isPreview ? "Preview" : "Play",
+    verb: resolveSongVerb(playing, Boolean(track.isPreview)),
     toggle: () => (current ? togglePlayPause() : playTrack(track)),
   };
 }
@@ -114,6 +119,12 @@ function SongCover({ song, playback }: { song: SearchItem; playback: SongPlaybac
   );
 }
 
+function resolveDownloadState(downloading: boolean, submitting: boolean) {
+  if (downloading) return "downloading" as const;
+  if (submitting) return "submitting" as const;
+  return null;
+}
+
 export function SongDownload({
   song,
   showLabel = false,
@@ -125,10 +136,9 @@ export function SongDownload({
   const { isTrackDownloading } = useActiveDownloads();
   const savingKey = String(song.key ?? song.id);
   const downloading = isTrackDownloading(song);
-  const busy = downloading || savingKeys.has(savingKey);
-  const label = trackDownloadActionLabel(
-    downloading ? "downloading" : savingKeys.has(savingKey) ? "submitting" : null,
-  );
+  const submitting = savingKeys.has(savingKey);
+  const busy = downloading || submitting;
+  const label = trackDownloadActionLabel(resolveDownloadState(downloading, submitting));
   const add = () => void addTrackToLibrary(searchTrackPayload(song), savingKey);
   if (showLabel) {
     return (
@@ -159,6 +169,23 @@ function TextLink({ link, text }: { link: { to: string; state?: unknown } | null
   );
 }
 
+function buildSongQueueItems(
+  playback: SongPlayback,
+  getQueueItems: ReturnType<typeof useQueueTrackActions>,
+): QueueMenuItem[] {
+  if (!playback) return [];
+  return [
+    {
+      id: "play",
+      label: playback.verb,
+      icon: playback.playing ? Pause : Play,
+      disabled: false,
+      onSelect: playback.toggle,
+    },
+    ...getQueueItems(playback.track),
+  ];
+}
+
 function SongRow({
   song,
   query,
@@ -172,18 +199,7 @@ function SongRow({
   const album = song.albumTitle || "";
   const artistLink = getTrackArtistLink(song);
   const albumLink = album ? getTrackAlbumLink(song) : null;
-  const queueItems = playback
-    ? [
-        {
-          id: "play",
-          label: playback.verb,
-          icon: playback.playing ? Pause : Play,
-          disabled: false,
-          onSelect: playback.toggle,
-        },
-        ...getQueueItems(playback.track),
-      ]
-    : [];
+  const queueItems = buildSongQueueItems(playback, getQueueItems);
   return (
     <div className="search-song" role="listitem">
       <SongCover song={song} playback={playback} />

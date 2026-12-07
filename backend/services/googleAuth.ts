@@ -49,7 +49,7 @@ function getGoogleIssuer() {
 }
 
 function getGoogleConfig() {
-  const google = dbOps.getSettings()?.integrations?.google || {};
+  const google = dbOps.getSettings().integrations.google || {};
   const enabled = google.enabled === true;
   const clientId = String(google.clientId || "").trim();
   const clientSecret = String(google.clientSecret || "").trim();
@@ -151,6 +151,61 @@ export async function startGoogleAuth(mode: {
   return { authUrl: redirectTo.href, cookie: transactionCookie(transactionId, !!mode.secure) };
 }
 
+function completeGoogleLink(linkUserId: number, subject: string, displayName: string | null) {
+  const linkUser = userOps.getUserById(linkUserId);
+  if (!linkUser) {
+    throw Object.assign(new Error("Linking user no longer exists"), { status: 400 });
+  }
+  if (linkUser.status !== "active") {
+    throw Object.assign(new Error("This account has been suspended or disabled"), { status: 403 });
+  }
+  const existingIdentity = userIdentityOps.findByProvider("google", "google", subject);
+  if (existingIdentity && existingIdentity.userId !== linkUser.id) {
+    throw Object.assign(new Error("This Google account is already linked to another user"), {
+      status: 409,
+    });
+  }
+  if (!existingIdentity) {
+    userIdentityOps.link(linkUser.id, {
+      providerType: "google",
+      providerKey: "google",
+      subject,
+      displayName,
+    });
+  }
+  return { linked: true, user: toResolvedUser(linkUser) };
+}
+
+function completeGoogleSignIn(subject: string) {
+  const identity = userIdentityOps.findByProvider("google", "google", subject);
+  if (!identity) {
+    throw Object.assign(
+      new Error(
+        "This Google account isn't linked to an Aurral account yet. Sign in another way and link it in Settings → Profile.",
+      ),
+      { status: 403 },
+    );
+  }
+  const user = userOps.getUserById(identity.userId);
+  if (!user) {
+    throw Object.assign(new Error("Linked Google identity has no matching user"), { status: 500 });
+  }
+  if (user.status !== "active") {
+    throw Object.assign(new Error("This account has been suspended or disabled"), { status: 403 });
+  }
+  return { linked: false, user: toResolvedUser(user) };
+}
+
+function consumePendingGoogleLogin(state: string, transactionId: string | null) {
+  pruneExpired(pendingLogins);
+  const pending = pendingLogins.get(state);
+  pendingLogins.delete(state);
+  if (!pending || pending.expiresAt <= Date.now() || pending.transactionId !== transactionId) {
+    throw Object.assign(new Error("Google login session expired"), { status: 400 });
+  }
+  return pending;
+}
+
 export async function handleGoogleCallback(
   query: Record<string, string>,
   cookie: string | undefined,
@@ -162,12 +217,7 @@ export async function handleGoogleCallback(
 
   const state = query.state || "";
   const transactionId = getTransactionCookie(cookie);
-  pruneExpired(pendingLogins);
-  const pending = pendingLogins.get(state);
-  pendingLogins.delete(state);
-  if (!pending || pending.expiresAt <= Date.now() || pending.transactionId !== transactionId) {
-    throw Object.assign(new Error("Google login session expired"), { status: 400 });
-  }
+  const pending = consumePendingGoogleLogin(state, transactionId);
 
   const client = await loadOpenIdClient();
   const oidc = await getDiscoveryConfig(config);
@@ -190,56 +240,10 @@ export async function handleGoogleCallback(
     });
   }
   const displayName = String(claims.email || claims.name || "").trim() || null;
-
-  let result;
-  if (pending.mode === "link") {
-    const linkUser = userOps.getUserById(pending.linkUserId);
-    if (!linkUser) {
-      throw Object.assign(new Error("Linking user no longer exists"), { status: 400 });
-    }
-    if (linkUser.status !== "active") {
-      throw Object.assign(new Error("This account has been suspended or disabled"), {
-        status: 403,
-      });
-    }
-    const existingIdentity = userIdentityOps.findByProvider("google", "google", subject);
-    if (existingIdentity && existingIdentity.userId !== linkUser.id) {
-      throw Object.assign(new Error("This Google account is already linked to another user"), {
-        status: 409,
-      });
-    }
-    if (!existingIdentity) {
-      userIdentityOps.link(linkUser.id, {
-        providerType: "google",
-        providerKey: "google",
-        subject,
-        displayName,
-      });
-    }
-    result = { linked: true, user: toResolvedUser(linkUser) };
-  } else {
-    const identity = userIdentityOps.findByProvider("google", "google", subject);
-    if (!identity) {
-      throw Object.assign(
-        new Error(
-          "This Google account isn't linked to an Aurral account yet. Sign in another way and link it in Settings → Profile.",
-        ),
-        { status: 403 },
-      );
-    }
-    const user = userOps.getUserById(identity.userId);
-    if (!user) {
-      throw Object.assign(new Error("Linked Google identity has no matching user"), {
-        status: 500,
-      });
-    }
-    if (user.status !== "active") {
-      throw Object.assign(new Error("This account has been suspended or disabled"), {
-        status: 403,
-      });
-    }
-    result = { linked: false, user: toResolvedUser(user) };
-  }
+  const result =
+    pending.mode === "link" && pending.linkUserId !== null
+      ? completeGoogleLink(pending.linkUserId, subject, displayName)
+      : completeGoogleSignIn(subject);
 
   const code = client.randomState();
   pruneExpired(pendingExchanges);
@@ -264,7 +268,10 @@ export function exchangeGoogleCallback(code: string | null | undefined, request:
   if (pending.result.linked) {
     return { linked: true, user: pending.result.user };
   }
-  const session = createSession(pending.result.user!.id, request.ip, request.userAgent);
+  if (!pending.result.user) {
+    throw Object.assign(new Error("Google login session expired"), { status: 400 });
+  }
+  const session = createSession(pending.result.user.id, request.ip, request.userAgent);
   return {
     linked: false,
     token: session.token,

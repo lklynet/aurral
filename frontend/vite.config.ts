@@ -10,10 +10,10 @@ import { resolveAppVersion } from "../lib/app-version.ts";
 import { normalizeBasePathWithTrailingSlash } from "./src/utils/basePath.ts";
 
 const appVersion = resolveAppVersion({
-  envValue: globalThis?.process?.env?.VITE_APP_VERSION,
+  envValue: globalThis.process.env.VITE_APP_VERSION,
   cwd: process.cwd(),
 });
-const releaseChannel = globalThis?.process?.env?.VITE_RELEASE_CHANNEL || "stable";
+const releaseChannel = globalThis.process.env.VITE_RELEASE_CHANNEL || "stable";
 
 const COMPRESSIBLE = /\.(?:js|css|html|svg|json|webmanifest)$/;
 const brotli = promisify(brotliCompress);

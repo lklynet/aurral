@@ -194,56 +194,44 @@ export function rankAlbumCandidates<T extends AlbumCandidate>(
   // the title together.
   const titleScore = (candidate: T) =>
     Math.max(
-      scoreTextMatch(candidate?.title, albumTitle),
+      scoreTextMatch(candidate.title, albumTitle),
       normalizedArtist
         ? 0
-        : scoreTextMatch(`${candidate?.artistName || ""} ${candidate?.title || ""}`, albumTitle),
+        : scoreTextMatch(`${candidate.artistName || ""} ${candidate.title || ""}`, albumTitle),
     );
+  const yearScoreOf = (releaseDate: unknown) => {
+    const year = getYear(releaseDate);
+    if (!targetYear || !year) return 0;
+    return year === targetYear ? 1 : -1;
+  };
+  const albumRankKeys = (candidate: T) => ({
+    titleScore: titleScore(candidate),
+    artistScore: normalizedArtist ? scoreTextMatch(candidate.artistName, artistName) : 0,
+    yearScore: yearScoreOf(candidate.releaseDate),
+    typeRank: typeRank(candidate.type),
+    secondary: (candidate.secondaryTypes || []).length > 0 ? 1 : 0,
+    bootleg: bootlegPenalty(candidate),
+    score: Number(candidate.score || 0),
+    title: String(candidate.title || ""),
+  });
   return [...candidates].sort((left, right) => {
-    const leftTitleScore = titleScore(left);
-    const rightTitleScore = titleScore(right);
-    if (leftTitleScore !== rightTitleScore) {
-      return rightTitleScore - leftTitleScore;
-    }
-
-    const leftArtistScore = normalizedArtist ? scoreTextMatch(left?.artistName, artistName) : 0;
-    const rightArtistScore = normalizedArtist ? scoreTextMatch(right?.artistName, artistName) : 0;
-    if (leftArtistScore !== rightArtistScore) {
-      return rightArtistScore - leftArtistScore;
-    }
-
-    const leftYear = getYear(left?.releaseDate);
-    const rightYear = getYear(right?.releaseDate);
-    const leftYearScore =
-      targetYear && leftYear === targetYear ? 1 : targetYear && leftYear ? -1 : 0;
-    const rightYearScore =
-      targetYear && rightYear === targetYear ? 1 : targetYear && rightYear ? -1 : 0;
-    if (leftYearScore !== rightYearScore) {
-      return rightYearScore - leftYearScore;
-    }
-
-    const leftTypeRank = typeRank(left?.type);
-    const rightTypeRank = typeRank(right?.type);
-    if (leftTypeRank !== rightTypeRank) return leftTypeRank - rightTypeRank;
-
-    const leftSecondary = (left?.secondaryTypes || []).length > 0 ? 1 : 0;
-    const rightSecondary = (right?.secondaryTypes || []).length > 0 ? 1 : 0;
-    if (leftSecondary !== rightSecondary) return leftSecondary - rightSecondary;
-
-    const leftBootleg = bootlegPenalty(left);
-    const rightBootleg = bootlegPenalty(right);
-    if (leftBootleg !== rightBootleg) return leftBootleg - rightBootleg;
-
-    const leftScore = Number(left?.score || 0);
-    const rightScore = Number(right?.score || 0);
-    if (leftScore !== rightScore) return rightScore - leftScore;
-
-    return String(left?.title || "").localeCompare(String(right?.title || ""));
+    const a = albumRankKeys(left);
+    const b = albumRankKeys(right);
+    return (
+      b.titleScore - a.titleScore ||
+      b.artistScore - a.artistScore ||
+      b.yearScore - a.yearScore ||
+      a.typeRank - b.typeRank ||
+      a.secondary - b.secondary ||
+      a.bootleg - b.bootleg ||
+      b.score - a.score ||
+      a.title.localeCompare(b.title)
+    );
   });
 }
 
 export function tracksInOrder(release: { tracks?: Track[] } | null | undefined) {
-  const disc = (track: Track) => Number(track?.mediumNumber ?? track?.discNumber) || 1;
+  const disc = (track: Track) => Number(track.mediumNumber ?? track.discNumber) || 1;
   return [...(release?.tracks || [])].sort(
     (left, right) => disc(left) - disc(right) || (left.trackNumber || 0) - (right.trackNumber || 0),
   );
@@ -309,16 +297,16 @@ export function pressingLengths(
   release: PressingRelease,
   aliases: Map<string, string[]> = new Map(),
 ) {
-  const own = lowerId(release?.id || release?.releaseMbid);
+  const own = lowerId(release.id || release.releaseMbid);
   const order = runningOrder(release);
   const officialOnly = releases.some(isOfficial);
   const pressings = releases
     .filter(
       (entry) =>
         entry !== release &&
-        (!own || lowerId(entry?.id || entry?.releaseMbid) !== own) &&
+        (!own || lowerId(entry.id || entry.releaseMbid) !== own) &&
         (!officialOnly || isOfficial(entry)) &&
-        entry?.tracks?.length === release.tracks?.length &&
+        entry.tracks?.length === release.tracks?.length &&
         runningOrder(entry) === order,
     )
     .map(tracksInOrder);
@@ -371,12 +359,12 @@ export function selectAlbumRelease(
 ) {
   const releases = Array.isArray(album?.releases) ? album.releases : [];
   const withTracks = releases.filter(
-    (release) => Array.isArray(release?.tracks) && release.tracks.length > 0,
+    (release) => Array.isArray(release.tracks) && release.tracks.length > 0,
   );
   const whole = withTracks.filter(listsEveryTrack);
   const candidates = whole.length > 0 ? whole : withTracks;
   const official = candidates.filter(
-    (release) => String(release?.status || "").toLowerCase() === "official",
+    (release) => String(release.status || "").toLowerCase() === "official",
   );
   const pool = official.length > 0 ? official : candidates;
   const [mostCommon] = [...tally(pool, (release) => release.tracks.length)].sort(
@@ -443,7 +431,8 @@ function chooseTracklist(pool: NormalizedRelease[], trackCount: number) {
   const orders = new Map(sameCount.map((release) => [release, editionOrder(release)] as const));
   const orderCounts = tally(sameCount, (release) => orders.get(release));
   const chosen = sameCount.reduce((best, release) => {
-    const commoner = orderCounts.get(orders.get(release))! - orderCounts.get(orders.get(best))!;
+    const commoner =
+      (orderCounts.get(orders.get(release)) ?? 0) - (orderCounts.get(orders.get(best)) ?? 0);
     return commoner > 0 || (commoner === 0 && compareReleaseQuality(release, best) < 0)
       ? release
       : best;

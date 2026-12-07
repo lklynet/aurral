@@ -119,19 +119,24 @@ type Listener = { [Key in "nowPlaying" | "lastPlayed"]?: LocalPerson[Key] | null
 export const hasTopPlays = (top: TopPlays | null | undefined): top is TopPlays =>
   !!top && top.artists.length + top.albums.length + top.tracks.length > 0;
 
+function resolveListeningTrackPath(track: {
+  artist: string;
+  album?: string | null;
+  title: string;
+}) {
+  return (
+    resolveAlbumPath({ artistName: track.artist, albumName: track.album }) ??
+    resolveArtistPath({ name: track.artist }) ??
+    searchPath(track.title)
+  );
+}
+
 function FriendListening({ listener }: { listener: Listener | null | undefined }) {
   const track = listener?.nowPlaying ?? listener?.lastPlayed;
   if (!track) return null;
   const playedAt = listener?.nowPlaying ? null : listener?.lastPlayed?.at;
   return (
-    <Link
-      className="friend-page__row friend-page__now"
-      to={
-        resolveAlbumPath({ artistName: track.artist, albumName: track.album }) ??
-        resolveArtistPath({ name: track.artist }) ??
-        searchPath(track.title)
-      }
-    >
+    <Link className="friend-page__row friend-page__now" to={resolveListeningTrackPath(track)}>
       <FriendArt src={track.artworkUrl} />
       <span className="player-queue__copy">
         <span className="player-queue__name">
@@ -394,6 +399,121 @@ export function useOwnTopPlays(enabled: boolean, range: "30d" | "6m" | "all" = "
   });
 }
 
+function buildFriendProfileNotes({
+  hasFriend,
+  self,
+  name,
+  sharing,
+  playlistsCount,
+  hasBlend,
+  hasTop,
+}: {
+  hasFriend: boolean;
+  self: boolean;
+  name: string;
+  sharing: boolean | undefined;
+  playlistsCount: number;
+  hasBlend: boolean;
+  hasTop: boolean;
+}) {
+  return [
+    !hasFriend && !self && `Friends see what ${name} is playing and their top plays.`,
+    self && sharing === false && "Friends don't see your listening. Share it in Profile.",
+    !playlistsCount && `No public playlists from ${name} yet.`,
+    hasFriend &&
+      Boolean(sharing) &&
+      !hasBlend &&
+      `Your Blend with ${name} shows up once your Library has a few more of the artists they play.`,
+    hasFriend && !hasTop && `No top plays from ${name} yet.`,
+  ];
+}
+
+function FriendProfileBody({
+  isError,
+  error,
+  isFetching,
+  onRetry,
+  hasProfile,
+  handle,
+  name,
+  hasFriend,
+  self,
+  sharing,
+  hasBlend,
+  playlists,
+  top,
+  ownTopPlays,
+}: {
+  isError: boolean;
+  error: Error | null;
+  isFetching: boolean;
+  onRetry: () => void;
+  hasProfile: boolean;
+  handle: string;
+  name: string;
+  hasFriend: boolean;
+  self: boolean;
+  sharing: boolean | undefined;
+  hasBlend: boolean;
+  playlists: BrowseShelfPlaylist[];
+  top: TopPlays | null | undefined;
+  ownTopPlays: TopPlays | null | undefined;
+}) {
+  if (isError) {
+    if (readApiError(error).status === 404) {
+      return <StatePanel icon={<Users />} title={`No one on aurral.org is ${name}`} />;
+    }
+    return (
+      <StatePanel
+        icon={<AlertCircle />}
+        title={`Couldn't load ${name}`}
+        role="alert"
+        onRetry={onRetry}
+        retrying={isFetching}
+      />
+    );
+  }
+  if (!hasProfile) return null;
+  const topAvailable = hasTopPlays(top);
+  return (
+    <>
+      <ProfilePlaylists
+        title={hasBlend ? "Playlists" : "Public playlists"}
+        name={name}
+        playlists={playlists}
+      />
+      <ProfileNotes
+        notes={buildFriendProfileNotes({
+          hasFriend,
+          self,
+          name,
+          sharing,
+          playlistsCount: playlists.length,
+          hasBlend,
+          hasTop: topAvailable,
+        })}
+      />
+      {hasFriend && !self && topAvailable ? (
+        <ProfileOverlapStrip viewer={ownTopPlays} friend={top} />
+      ) : null}
+      {(hasFriend || self) && topAvailable ? (
+        <TopPlayLists id={`hub:${handle}`} name={name} top={top} />
+      ) : null}
+    </>
+  );
+}
+
+function useFriendRelationship(handle: string) {
+  const friends = useFriends(true, true);
+  const link = useHubLink();
+  const linked = friends.data?.state === "linked" ? friends.data : null;
+  const friend = linked?.friends.find((row) => row.handle === handle) ?? null;
+  const self = link.data?.state === "linked" && link.data.handle === handle;
+  const own = useOwnTopPlays(self || Boolean(friend));
+  const top = self ? own.data?.topPlays : friend?.topPlays;
+  return { linked, friend, self, own, top };
+}
+
 export default function FriendPage() {
   const { handle: param = "" } = useParams();
   const handle = param.replace(/^@/, "").toLowerCase();
@@ -409,20 +529,12 @@ export default function FriendPage() {
       ),
     retry: false,
   });
-  const friends = useFriends(true, true);
-  const link = useHubLink();
-  const friend =
-    friends.data?.state === "linked"
-      ? friends.data.friends.find((row) => row.handle === handle)
-      : null;
-  const self = link.data?.state === "linked" && link.data.handle === handle;
-  const own = useOwnTopPlays(self || !!friend);
-  const top = self ? own.data?.topPlays : friend?.topPlays;
+  const { linked, friend, self, own, top } = useFriendRelationship(handle);
   const name = `@${handle}`;
-
   const blend = profile.data?.blend ?? null;
-  const playlists = [...(blend ? [blend] : []), ...(profile.data?.playlists ?? [])];
-  const linked = friends.data?.state === "linked" ? friends.data : null;
+  const playlists = [...(blend ? [blend] : []), ...(profile.data?.playlists ?? [])].map(
+    (playlist) => ({ ...playlist, curator: null }),
+  );
 
   return (
     <ProfilePage
@@ -432,47 +544,22 @@ export default function FriendPage() {
       top={top}
       busy={profile.isPending}
     >
-      {profile.isError ? (
-        readApiError(profile.error).status === 404 ? (
-          <StatePanel icon={<Users />} title={`No one on aurral.org is ${name}`} />
-        ) : (
-          <StatePanel
-            icon={<AlertCircle />}
-            title={`Couldn't load ${name}`}
-            role="alert"
-            onRetry={() => profile.refetch()}
-            retrying={profile.isFetching}
-          />
-        )
-      ) : profile.data ? (
-        <>
-          <ProfilePlaylists
-            title={blend ? "Playlists" : "Public playlists"}
-            name={name}
-            playlists={playlists.map((playlist) => ({ ...playlist, curator: null }))}
-          />
-          <ProfileNotes
-            notes={[
-              !friend && !self && `Friends see what ${name} is playing and their top plays.`,
-              self &&
-                linked?.sharing === false &&
-                "Friends don't see your listening. Share it in Profile.",
-              !playlists.length && `No public playlists from ${name} yet.`,
-              !!friend &&
-                !!linked?.sharing &&
-                !blend &&
-                `Your Blend with ${name} shows up once your Library has a few more of the artists they play.`,
-              !!friend && !hasTopPlays(top) && `No top plays from ${name} yet.`,
-            ]}
-          />
-          {friend && !self && hasTopPlays(top) ? (
-            <ProfileOverlapStrip viewer={own.data?.topPlays} friend={top} />
-          ) : null}
-          {(friend || self) && hasTopPlays(top) ? (
-            <TopPlayLists id={`hub:${handle}`} name={name} top={top} />
-          ) : null}
-        </>
-      ) : null}
+      <FriendProfileBody
+        isError={profile.isError}
+        error={profile.error}
+        isFetching={profile.isFetching}
+        onRetry={() => void profile.refetch()}
+        hasProfile={Boolean(profile.data)}
+        handle={handle}
+        name={name}
+        hasFriend={Boolean(friend)}
+        self={self}
+        sharing={linked?.sharing}
+        hasBlend={Boolean(blend)}
+        playlists={playlists}
+        top={top}
+        ownTopPlays={own.data?.topPlays}
+      />
     </ProfilePage>
   );
 }

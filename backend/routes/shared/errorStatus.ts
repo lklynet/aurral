@@ -15,6 +15,7 @@ export const getErrorStatus = (error: unknown) => {
   return isErrorStatus(status) ? status : 500;
 };
 
-export const isFailure = <T extends { error?: unknown } | null | undefined>(
-  result: T,
-): result is Extract<T, { error: string | undefined }> => Boolean(result?.error);
+export const isFailure = <T extends object>(
+  result: T | null | undefined,
+): result is Extract<T, { error: string }> =>
+  Boolean(result && "error" in result && typeof result.error === "string" && result.error);

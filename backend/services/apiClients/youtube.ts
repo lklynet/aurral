@@ -58,7 +58,7 @@ export const youtubeVideoSearch = {
             {
               id: node.video_id,
               title: node.title.toString(),
-              channel: node.author?.name || "",
+              channel: node.author.name || "",
               live: Boolean(
                 node.is_live ||
                 node.is_upcoming ||
@@ -102,16 +102,14 @@ export const youtubeSongSearch = {
 
 type YoutubeSearchResult = Awaited<ReturnType<typeof youtubeVideoSearch.search>>[number];
 
+function videoTypeRank(title: string) {
+  if (/\blyrics?\b/iu.test(title)) return 1;
+  if (/\bvisuali[sz]er\b/iu.test(title)) return 2;
+  return /\b(?:video|mv|clip)\b/iu.test(title) ? 0 : 3;
+}
+
 function videoPreference(result: YoutubeSearchResult, artistChannel: string | null) {
-  const title = result.title;
-  const type = /\blyrics?\b/iu.test(title)
-    ? 1
-    : /\bvisuali[sz]er\b/iu.test(title)
-      ? 2
-      : /\b(?:video|mv|clip)\b/iu.test(title)
-        ? 0
-        : 3;
-  return (artistChannel ? 0 : 4) + type;
+  return (artistChannel ? 0 : 4) + videoTypeRank(result.title);
 }
 
 async function findVideo(artist: string, title: string) {

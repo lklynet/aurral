@@ -66,7 +66,7 @@ export const qbittorrentSettings = Object.freeze({
 type QbittorrentConfig = Record<string, unknown> | null;
 
 function getSettings(config: QbittorrentConfig) {
-  const qbittorrent = config || dbOps.getSettings()?.integrations?.qbittorrent || {};
+  const qbittorrent = config || dbOps.getSettings().integrations.qbittorrent || {};
   return {
     enabled: qbittorrent.enabled === true,
     url: normalizeBaseUrl(qbittorrent.url),
@@ -158,6 +158,11 @@ export class QbittorrentClient {
     return { enabled, configured: this.isConfigured() };
   }
 
+  async _sessionCookie(settings: ReturnType<QbittorrentClient["_getSettings"]>, retry: boolean) {
+    if (!settings.username) return null;
+    return (!retry && savedCookie(settings)) || (await login(settings));
+  }
+
   // qBittorrent ends a session after an hour idle, so a refused request signs
   // in again once. Without a username, qBittorrent trusts Aurral's address.
   async _request(
@@ -167,9 +172,7 @@ export class QbittorrentClient {
     accepted: number[] = [],
   ): Promise<HttpResponse> {
     const settings = this._getSettings();
-    const cookie = settings.username
-      ? (!retry && savedCookie(settings)) || (await login(settings))
-      : null;
+    const cookie = await this._sessionCookie(settings, retry);
     const response = await http.request(`${settings.url}${path}`, {
       timeoutMs: 30000,
       ...options,

@@ -1,4 +1,5 @@
 import { getAppBasePath } from "../basePath.ts";
+import { getBrowserCaches, getBrowserStorage, getServiceWorker } from "../browserCapabilities.ts";
 import { activeServer, HOSTED, updateActiveServer } from "../server.ts";
 import {
   clearBootBootstrap,
@@ -49,18 +50,23 @@ const REAUTH_AT_KEY = "aurral:reauth-at";
 let reauthStarted = false;
 
 const dropServiceWorker = async () => {
-  const registrations = (await globalThis?.navigator?.serviceWorker?.getRegistrations?.()) || [];
-  const cacheKeys = (await globalThis?.caches?.keys?.()) || [];
+  const sw = getServiceWorker();
+  const registrations = sw ? await sw.getRegistrations() : [];
+  const cachesApi = getBrowserCaches();
+  const cacheKeys = cachesApi ? await cachesApi.keys() : [];
   await Promise.allSettled(registrations.map((registration) => registration.unregister()));
-  await Promise.allSettled(cacheKeys.map((cacheKey) => globalThis.caches.delete(cacheKey)));
+  if (cachesApi) {
+    await Promise.allSettled(cacheKeys.map((cacheKey) => cachesApi.delete(cacheKey)));
+  }
 };
 
 const reauthenticateThroughProxy = () => {
   if (HOSTED || reauthStarted || typeof window === "undefined") return;
-  const lastAt = Number(globalThis?.sessionStorage?.getItem(REAUTH_AT_KEY) || 0);
+  const sessionStorage = getBrowserStorage("session");
+  const lastAt = Number(sessionStorage?.getItem(REAUTH_AT_KEY) || 0);
   if (Date.now() - lastAt < REAUTH_COOLDOWN_MS) return;
   reauthStarted = true;
-  globalThis?.sessionStorage?.setItem(REAUTH_AT_KEY, String(Date.now()));
+  sessionStorage?.setItem(REAUTH_AT_KEY, String(Date.now()));
   clearAuthStorage();
   void dropServiceWorker().then(() => window.location.reload());
 };
@@ -71,6 +77,21 @@ async function readBody(res: Response): Promise<unknown> {
     return await res.json();
   } catch {
     return null;
+  }
+}
+
+function handleUnauthorizedResponse(errorData: ApiErrorResponse["data"]) {
+  const body = typeof errorData === "object" && errorData ? errorData : undefined;
+  const isAurralAuthError =
+    body?.error === "Unauthorized" ||
+    body?.code === "AUTH_REQUIRED" ||
+    body?.code === "SESSION_INVALID";
+  if (isAurralAuthError) {
+    clearAuthStorage();
+    return;
+  }
+  if (!body?.error || typeof body.error === "object") {
+    reauthenticateThroughProxy();
   }
 }
 
@@ -92,20 +113,7 @@ async function ensureOk(res: Response, url: string) {
     headers: res.headers,
     data: errorData,
   };
-  if (res.status === 401 && !isAuthEndpoint) {
-    const body = typeof errorData === "object" && errorData ? errorData : undefined;
-    const isAurralAuthError =
-      body?.error === "Unauthorized" ||
-      body?.code === "AUTH_REQUIRED" ||
-      body?.code === "SESSION_INVALID";
-    if (isAurralAuthError) {
-      clearAuthStorage();
-    } else if (body?.error && typeof body.error === "object") {
-      reauthenticateThroughProxy();
-    } else if (!body?.error) {
-      reauthenticateThroughProxy();
-    }
-  }
+  if (res.status === 401 && !isAuthEndpoint) handleUnauthorizedResponse(errorData);
   throw error;
 }
 
@@ -169,11 +177,12 @@ function readAuthFromStorage(storage: Storage | null | undefined) {
 
 export const getStoredAuth = () => {
   if (HOSTED) return { token: activeServer?.token ?? "" };
-  const localAuth = readAuthFromStorage(globalThis?.localStorage);
+  const localStorage = getBrowserStorage("local");
+  const localAuth = readAuthFromStorage(localStorage);
   if (localAuth.token) return localAuth;
-  const sessionAuth = readAuthFromStorage(globalThis?.sessionStorage);
-  if (sessionAuth.token && globalThis?.localStorage) {
-    globalThis.localStorage.setItem(AUTH_TOKEN_KEY, sessionAuth.token);
+  const sessionAuth = readAuthFromStorage(getBrowserStorage("session"));
+  if (sessionAuth.token && localStorage) {
+    localStorage.setItem(AUTH_TOKEN_KEY, sessionAuth.token);
     return sessionAuth;
   }
   return sessionAuth;
@@ -183,13 +192,15 @@ export const getRequestToken = () => getStoredAuth().token;
 
 export const setStoredAuth = ({ token = "" }: { token?: string } = {}) => {
   if (HOSTED) return updateActiveServer({ token });
+  const sessionStorage = getBrowserStorage("session");
+  const localStorage = getBrowserStorage("local");
   if (!token) {
-    globalThis?.sessionStorage?.removeItem(AUTH_TOKEN_KEY);
-    globalThis?.localStorage?.removeItem(AUTH_TOKEN_KEY);
+    sessionStorage?.removeItem(AUTH_TOKEN_KEY);
+    localStorage?.removeItem(AUTH_TOKEN_KEY);
     return;
   }
-  globalThis?.sessionStorage?.setItem(AUTH_TOKEN_KEY, token);
-  globalThis?.localStorage?.setItem(AUTH_TOKEN_KEY, token);
+  sessionStorage?.setItem(AUTH_TOKEN_KEY, token);
+  localStorage?.setItem(AUTH_TOKEN_KEY, token);
 };
 
 export const clearAuthStorage = () => {
@@ -198,8 +209,8 @@ export const clearAuthStorage = () => {
   clearBootDiscoverHome();
   clearBootResponses();
   if (HOSTED) return updateActiveServer({ token: "" });
-  globalThis?.sessionStorage?.removeItem(AUTH_TOKEN_KEY);
-  globalThis?.localStorage?.removeItem(AUTH_TOKEN_KEY);
+  getBrowserStorage("session")?.removeItem(AUTH_TOKEN_KEY);
+  getBrowserStorage("local")?.removeItem(AUTH_TOKEN_KEY);
 };
 
 export interface CoverCacheValue {

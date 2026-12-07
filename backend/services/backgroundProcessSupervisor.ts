@@ -211,7 +211,7 @@ export function createBackgroundProcessSupervisor({
         execArgv: workerExecArgv(group),
       });
     } catch (error) {
-      logger.error?.(`[BackgroundWorkers] Could not start ${group}:`, error);
+      logger.error(`[BackgroundWorkers] Could not start ${group}:`, error);
       scheduleRestart(group);
       return;
     }
@@ -219,59 +219,41 @@ export function createBackgroundProcessSupervisor({
     startWatchdog();
     lastSeen.set(group, Date.now());
     const startedAt = Date.now();
-    child.on("message", (message: WorkerMessage) => {
-      lastSeen.set(group, Date.now());
-      if (message?.type === "idle") {
-        retire(group, child);
-        return;
+    const settleDownloadOwnerResponse = (
+      message: Extract<WorkerMessage, { type: "download-owner-response" }>,
+    ) => {
+      if ("errorRetryUntil" in message && typeof message.errorRetryUntil === "number") {
+        onMessage(message, group, child);
       }
-      if (message?.type === "crashed") {
-        exitReasons.set(group, message.reason);
-        return;
+      const pending = pendingRequests.get(message.requestId);
+      if (!pending || pending.group !== group) return;
+      pendingRequests.delete(message.requestId);
+      clearTimeout(pending.timer);
+      if (message.error) {
+        const error = Object.assign(new Error(message.error), {
+          ...(message.errorCode !== undefined && { code: message.errorCode }),
+          ...(message.errorStatusCode !== undefined && { statusCode: message.errorStatusCode }),
+          ...(message.errorRetryUntil !== undefined && { retryUntil: message.errorRetryUntil }),
+        });
+        pending.reject(error);
+      } else {
+        pending.resolve(message.result);
       }
-      if (message?.type === "busy") {
-        retiringGroups.delete(group);
-        relaunchGroups.delete(group);
-        flushRequests(group);
-        return;
-      }
-      if (message?.type === "ready") {
+    };
+    const trackWorkerMessageState = (message: WorkerMessage) => {
+      if (message.type === "ready") {
         readyGroups.add(group);
         flushRequests(group);
         try {
           child.send({ type: "queue-wake" });
         } catch {}
-      }
-      if (message?.type === "heartbeat" && Array.isArray(message.workers)) {
+      } else if (message.type === "heartbeat" && Array.isArray(message.workers)) {
         workerStatuses.set(group, message.workers);
-        if (message.memory) workerMemory.set(group, message.memory);
-        if (message.downloadOwnerStatus)
+        workerMemory.set(group, message.memory);
+        if (message.downloadOwnerStatus) {
           downloadOwnerStatuses.set(group, message.downloadOwnerStatus);
-      }
-      if (message?.type === "download-owner-response") {
-        if ("errorRetryUntil" in message && typeof message.errorRetryUntil === "number") {
-          onMessage(message, group, child);
         }
-        const pending = pendingRequests.get(message.requestId);
-        if (pending && pending.group === group) {
-          pendingRequests.delete(message.requestId);
-          clearTimeout(pending.timer);
-          if (message.error) {
-            const error = Object.assign(new Error(message.error), {
-              ...(message.errorCode !== undefined && { code: message.errorCode }),
-              ...(message.errorStatusCode !== undefined && { statusCode: message.errorStatusCode }),
-              ...(message.errorRetryUntil !== undefined && {
-                retryUntil: message.errorRetryUntil,
-              }),
-            });
-            pending.reject(error);
-          } else {
-            pending.resolve(message.result);
-          }
-        }
-        return;
-      }
-      if (message?.type === "job-started" && Number.isInteger(message.jobId)) {
+      } else if (message.type === "job-started" && Number.isInteger(message.jobId)) {
         const jobs = activeJobs.get(group) ?? new Map<string, ActiveJob>();
         activeJobs.set(group, jobs);
         jobs.set(`${message.queue}:${message.jobId}`, {
@@ -280,25 +262,43 @@ export function createBackgroundProcessSupervisor({
           startedAt: Date.now(),
           payload: typeof message.payload === "string" ? message.payload : null,
         });
-      } else if (message?.type === "job-finished") {
+      } else if (message.type === "job-finished") {
         activeJobs.get(group)?.delete(`${message.queue}:${message.jobId}`);
       }
+    };
+    child.on("message", (message: WorkerMessage) => {
+      lastSeen.set(group, Date.now());
+      if (message.type === "idle") {
+        retire(group, child);
+        return;
+      }
+      if (message.type === "crashed") {
+        exitReasons.set(group, message.reason);
+        return;
+      }
+      if (message.type === "busy") {
+        retiringGroups.delete(group);
+        relaunchGroups.delete(group);
+        flushRequests(group);
+        return;
+      }
+      if (message.type === "download-owner-response") {
+        settleDownloadOwnerResponse(message);
+        return;
+      }
+      trackWorkerMessageState(message);
       try {
         onMessage(message, group, child);
       } catch (error) {
-        logger.error?.(`[BackgroundWorkers] Could not handle ${group} message:`, error);
+        logger.error(`[BackgroundWorkers] Could not handle ${group} message:`, error);
       }
     });
     // "on", not "once": a child that is exiting can fail more than one IPC write (EPIPE), and an
     // "error" event with no listener is thrown in the main process and stops the whole app.
     child.on("error", (error) => {
-      logger.error?.(`[BackgroundWorkers] ${group} process error:`, error);
+      logger.error(`[BackgroundWorkers] ${group} process error:`, error);
     });
-    let exited = false;
-    const handleExit = (code: number | null, signal: NodeJS.Signals | null) => {
-      if (exited) return;
-      exited = true;
-      const run = describeRun(group);
+    const clearExitedChildState = () => {
       if (children.get(group) === child) children.delete(group);
       if (!children.size) {
         if (watchdogInterval) clearInterval(watchdogInterval);
@@ -319,17 +319,25 @@ export function createBackgroundProcessSupervisor({
       }
       const exitReason = exitReasons.get(group) || null;
       exitReasons.delete(group);
+      return { retiring, exitReason };
+    };
+    let exited = false;
+    const handleExit = (code: number | null, signal: NodeJS.Signals | null) => {
+      if (exited) return;
+      exited = true;
+      const run = describeRun(group);
+      const { retiring, exitReason } = clearExitedChildState();
       if (stopping) return;
       const retired = retiring && code === 0 && !exitReason;
       if (!retired) {
         if (Date.now() - startedAt > 60000) attempts.delete(group);
-        logger.warn?.(`[BackgroundWorkers] ${group} exited (${signal || code})${run}; restarting`);
+        logger.warn(`[BackgroundWorkers] ${group} exited (${signal || code})${run}; restarting`);
       }
       recoveringGroups.add(group);
       Promise.resolve()
         .then(() => onExit(group, code, signal, child.pid, exitReason, retired))
         .catch((error) => {
-          logger.error?.(`[BackgroundWorkers] Could not handle ${group} exit:`, error);
+          logger.error(`[BackgroundWorkers] Could not handle ${group} exit:`, error);
         })
         .finally(() => {
           recoveringGroups.delete(group);
@@ -352,7 +360,7 @@ export function createBackgroundProcessSupervisor({
       restartTimers.delete(group);
       launch(group);
     }, delay);
-    timer.unref?.();
+    timer.unref();
     restartTimers.set(group, timer);
   }
 
@@ -373,7 +381,7 @@ export function createBackgroundProcessSupervisor({
       for (const group of findGroupsWithWork(inspectedAt)) ensure(group);
       nextWorkAt = getNextWorkAt(inspectedAt);
     } catch (error) {
-      logger.warn?.(
+      logger.warn(
         "[BackgroundWorkers] Could not check for queued work:",
         asAppError(error)?.message || error,
       );
@@ -384,7 +392,7 @@ export function createBackgroundProcessSupervisor({
         launchGroupsWithWork,
         Math.max(1, Math.min(nextWorkAt - Date.now(), 2147483647)),
       );
-      demandTimer.unref?.();
+      demandTimer.unref();
     }
   }
 
@@ -407,17 +415,17 @@ export function createBackgroundProcessSupervisor({
           ? `${group} ${job.queue || "worker"} job ${job.jobId} timed out`
           : `${workerLabel(group)} stopped responding`;
         exitReasons.set(group, reason);
-        logger.error?.(`[BackgroundWorkers] ${reason}${describeRun(group)}; restarting its worker`);
+        logger.error(`[BackgroundWorkers] ${reason}${describeRun(group)}; restarting its worker`);
         lastSeen.set(group, Date.now());
         activeJobs.delete(group);
         try {
           child.kill("SIGKILL");
         } catch (error) {
-          logger.error?.(`[BackgroundWorkers] Could not stop ${group}:`, error);
+          logger.error(`[BackgroundWorkers] Could not stop ${group}:`, error);
         }
       }
     }, watchdogIntervalMs);
-    watchdogInterval.unref?.();
+    watchdogInterval.unref();
   }
 
   function start() {
@@ -443,10 +451,10 @@ export function createBackgroundProcessSupervisor({
             return;
           }
           let timer: NodeJS.Timeout | null = null;
-          let exited = false;
+          const exitState = { exited: false };
           const done = () => {
-            if (exited) return;
-            exited = true;
+            if (exitState.exited) return;
+            exitState.exited = true;
             if (timer) clearTimeout(timer);
             resolve();
           };
@@ -457,7 +465,7 @@ export function createBackgroundProcessSupervisor({
           } catch {
             child.kill();
           }
-          if (!exited) {
+          if (!exitState.exited) {
             timer = setTimeout(() => {
               try {
                 child.kill("SIGKILL");
@@ -520,7 +528,7 @@ export function createBackgroundProcessSupervisor({
       children.get(group)?.send({ type: "queue-wake" });
       return true;
     } catch (error) {
-      logger.warn?.(`[BackgroundWorkers] Could not wake ${group}:`, error);
+      logger.warn(`[BackgroundWorkers] Could not wake ${group}:`, error);
       return false;
     }
   }

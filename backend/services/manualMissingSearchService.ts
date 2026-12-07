@@ -62,10 +62,7 @@ function text(value: unknown) {
 }
 
 function buildQuery(job: ManualSearchJob) {
-  return [trackSearchArtist(job), job?.trackName, job?.albumName]
-    .map(text)
-    .filter(Boolean)
-    .join(" ");
+  return [trackSearchArtist(job), job.trackName, job.albumName].map(text).filter(Boolean).join(" ");
 }
 
 function pruneSessions(now = Date.now()) {
@@ -151,8 +148,8 @@ async function searchSlskd(query: string, workContext: ManualWorkContext) {
       clearDownloadProviderWork({ provider: "slskd-search", workId: id }),
   });
   return results.filter((entry: RawSearchResult) => {
-    if (entry?.locked === true) return false;
-    return AUDIO_EXTENSIONS.has(path.extname(text(entry?.file)).toLowerCase());
+    if (entry.locked === true) return false;
+    return AUDIO_EXTENSIONS.has(path.extname(text(entry.file)).toLowerCase());
   });
 }
 
@@ -255,10 +252,12 @@ export function storeManualMissingSearch({
 }) {
   pruneSessions();
   while (sessions.size >= MAX_SESSIONS) {
-    sessions.delete(sessions.keys().next().value!);
+    const oldestKey = sessions.keys().next().value;
+    if (oldestKey === undefined) break;
+    sessions.delete(oldestKey);
   }
   const storedResults = new Map<string, ManualResult["selection"]>();
-  const source = text(sourceOption?.source);
+  const source = text(sourceOption.source);
   const results = found.slice(0, MAX_RESULTS).map(({ raw, selection }) => {
     const resultId = randomUUID();
     storedResults.set(resultId, selection);
@@ -270,7 +269,7 @@ export function storeManualMissingSearch({
     jobId: text(jobId),
     mode: mode === "replacement" ? "replacement" : "missing",
     playlistId: text(playlistId),
-    sourceId: sourceOption?.id,
+    sourceId: sourceOption.id,
     results: storedResults,
     expiresAt: Date.now() + SESSION_TTL_MS,
   });

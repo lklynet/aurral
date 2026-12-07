@@ -165,24 +165,36 @@ export function AurralAccountProvider({ children }: { children: ReactNode }) {
         Boolean(candidate) &&
         (!expected ||
           (candidate?.handle ?? "").trim().replace(/^@/, "").toLowerCase() === expected);
-
-      let active = readConnectSession(origin);
-      if (!active || !matchesExpected(active)) {
-        const hadOtherSession = Boolean(active);
-        active = await signIn({
+      const requestSession = async (forceFresh: boolean, expired: boolean) => {
+        let subtitle = "Sign in to your Aurral account to subscribe to Aurral Connect in Polar.";
+        if (expected) {
+          subtitle = expired
+            ? `Your Aurral sign-in expired. Sign in as @${expected} to open Polar checkout.`
+            : `Sign in as @${expected} to subscribe to Aurral Connect in Polar.`;
+        } else if (expired) {
+          subtitle = "Your Aurral sign-in expired. Sign in again to open Polar checkout.";
+        }
+        const next = await signIn({
           hubOrigin: origin,
-          forceFresh: hadOtherSession,
+          forceFresh,
           title: "Sign in to subscribe",
-          subtitle: expected
-            ? `Sign in as @${expected} to subscribe to Aurral Connect in Polar.`
-            : "Sign in to your Aurral account to subscribe to Aurral Connect in Polar.",
+          subtitle,
         });
-        if (!active) return false;
-      }
-      if (!matchesExpected(active)) {
-        showError(`Sign in as @${expected} to subscribe to Aurral Connect for this server.`);
-        return false;
-      }
+        if (!next) return null;
+        if (!matchesExpected(next)) {
+          showError(`Sign in as @${expected} to subscribe to Aurral Connect for this server.`);
+          return null;
+        }
+        setSession(next);
+        return next;
+      };
+
+      const existing = readConnectSession(origin);
+      const active =
+        existing && matchesExpected(existing)
+          ? existing
+          : await requestSession(Boolean(existing), false);
+      if (!active) return false;
       setSession(active);
       let checkout = await createHubBillingCheckoutUrl(active.token, "monthly", {
         hubOrigin: origin,
@@ -190,20 +202,8 @@ export function AurralAccountProvider({ children }: { children: ReactNode }) {
       });
       if (!checkout.ok && checkout.reason === "unauthorized") {
         setSession(null);
-        const refreshed = await signIn({
-          hubOrigin: origin,
-          forceFresh: true,
-          title: "Sign in to subscribe",
-          subtitle: expected
-            ? `Your Aurral sign-in expired. Sign in as @${expected} to open Polar checkout.`
-            : "Your Aurral sign-in expired. Sign in again to open Polar checkout.",
-        });
+        const refreshed = await requestSession(true, true);
         if (!refreshed) return false;
-        if (!matchesExpected(refreshed)) {
-          showError(`Sign in as @${expected} to subscribe to Aurral Connect for this server.`);
-          return false;
-        }
-        setSession(refreshed);
         checkout = await createHubBillingCheckoutUrl(refreshed.token, "monthly", {
           hubOrigin: origin,
           returnUrl: window.location.href,
@@ -219,41 +219,72 @@ export function AurralAccountProvider({ children }: { children: ReactNode }) {
     [showError, signIn],
   );
 
+  const postHubLinkWithReauth = useCallback(async () => {
+    try {
+      return { ok: true as const, pending: await parseResponse(hubLinkClient.$post()) };
+    } catch (err) {
+      if (!isReauthRequiredError(err)) throw err;
+      if (!(await promptReauth())) return { ok: false as const };
+      return { ok: true as const, pending: await parseResponse(hubLinkClient.$post()) };
+    }
+  }, []);
+
+  const startPendingHubLink = useCallback(async () => {
+    try {
+      const current = await parseResponse(hubLinkClient.$get());
+      if (current.state === "linked") {
+        queryClient.setQueryData(queryKeys.hubLink(user?.id), current);
+        return { done: true as const, linked: true };
+      }
+    } catch (err) {
+      const apiErr = readApiError(err);
+      showError(apiErr.message || apiErr.error || "Couldn't check your link status.");
+      return { done: true as const, linked: false };
+    }
+    try {
+      const posted = await postHubLinkWithReauth();
+      if (!posted.ok) return { done: true as const, linked: false };
+      if (posted.pending.state !== "pending") {
+        queryClient.setQueryData(queryKeys.hubLink(user?.id), posted.pending);
+        return { done: true as const, linked: posted.pending.state === "linked" };
+      }
+      return { done: false as const, pending: posted.pending };
+    } catch (err) {
+      const apiErr = readApiError(err);
+      showError(apiErr.message || apiErr.error || "Couldn't reach aurral.org.");
+      return { done: true as const, linked: false };
+    }
+  }, [postHubLinkWithReauth, queryClient, showError, user?.id]);
+
+  const cancelPendingHubLink = useCallback(async () => {
+    await parseResponse(hubLinkClient.$delete()).catch(() => null);
+    void queryClient.invalidateQueries({ queryKey: queryKeys.hubLink(user?.id) });
+  }, [queryClient, user?.id]);
+
+  const finishApprovedHubLink = useCallback(async () => {
+    const refreshed = await parseResponse(hubLinkClient.$get()).catch(() => null);
+    if (refreshed) {
+      queryClient.setQueryData(queryKeys.hubLink(user?.id), refreshed);
+      if ("error" in refreshed && refreshed.error === "duplicate_account") {
+        showError("That aurral.org account is already linked to another user on this server.");
+        return false;
+      }
+    } else {
+      void queryClient.invalidateQueries({ queryKey: queryKeys.hubLink(user?.id) });
+    }
+    void queryClient.invalidateQueries({ queryKey: queryKeys.friends(user?.id) });
+    void queryClient.invalidateQueries({ queryKey: queryKeys.connectAccount(user?.id) });
+    void queryClient.invalidateQueries({ queryKey: queryKeys.connectStatus });
+    return true;
+  }, [queryClient, showError, user?.id]);
+
   const linkServerAccount = useCallback(
     async (
       options: { hubOrigin?: string | null; showWizard?: boolean; forceFresh?: boolean } = {},
     ) => {
-      let current;
-      try {
-        current = await parseResponse(hubLinkClient.$get());
-      } catch (err) {
-        const apiErr = readApiError(err);
-        showError(apiErr.message || apiErr.error || "Couldn't check your link status.");
-        return false;
-      }
-      if (current.state === "linked") {
-        queryClient.setQueryData(queryKeys.hubLink(user?.id), current);
-        return true;
-      }
-      let pending;
-      try {
-        try {
-          pending = await parseResponse(hubLinkClient.$post());
-        } catch (err) {
-          if (!isReauthRequiredError(err)) throw err;
-          if (!(await promptReauth())) return false;
-          pending = await parseResponse(hubLinkClient.$post());
-        }
-      } catch (err) {
-        const apiErr = readApiError(err);
-        showError(apiErr.message || apiErr.error || "Couldn't reach aurral.org.");
-        return false;
-      }
-
-      if (pending.state !== "pending") {
-        queryClient.setQueryData(queryKeys.hubLink(user?.id), pending);
-        return pending.state === "linked";
-      }
+      const started = await startPendingHubLink();
+      if (started.done) return started.linked;
+      const { pending } = started;
 
       const { approveConnectLink, hasConnectOnboardingOptOut, normalizeHubOrigin } =
         await import("../hosted/connectAuth.ts");
@@ -267,16 +298,14 @@ export function AurralAccountProvider({ children }: { children: ReactNode }) {
       });
 
       if (!signed) {
-        await parseResponse(hubLinkClient.$delete()).catch(() => null);
-        void queryClient.invalidateQueries({ queryKey: queryKeys.hubLink(user?.id) });
+        await cancelPendingHubLink();
         return false;
       }
 
       setSession(signed);
       const approved = await approveConnectLink(signed.token, pending.code, origin);
       if (!approved.ok) {
-        await parseResponse(hubLinkClient.$delete()).catch(() => null);
-        void queryClient.invalidateQueries({ queryKey: queryKeys.hubLink(user?.id) });
+        await cancelPendingHubLink();
         if (approved.reason === "unauthorized") {
           setSession(null);
           showError("Your Aurral sign-in expired. Try linking again.");
@@ -286,20 +315,7 @@ export function AurralAccountProvider({ children }: { children: ReactNode }) {
         return false;
       }
 
-      const refreshed = await parseResponse(hubLinkClient.$get()).catch(() => null);
-      if (refreshed) {
-        queryClient.setQueryData(queryKeys.hubLink(user?.id), refreshed);
-        if ("error" in refreshed && refreshed.error === "duplicate_account") {
-          showError("That aurral.org account is already linked to another user on this server.");
-          return false;
-        }
-      } else {
-        void queryClient.invalidateQueries({ queryKey: queryKeys.hubLink(user?.id) });
-      }
-      void queryClient.invalidateQueries({ queryKey: queryKeys.friends(user?.id) });
-      void queryClient.invalidateQueries({ queryKey: queryKeys.connectAccount(user?.id) });
-      void queryClient.invalidateQueries({ queryKey: queryKeys.connectStatus });
-
+      if (!(await finishApprovedHubLink())) return false;
       if (signed.handle) showSuccess(`Linked as @${signed.handle}`);
 
       const shouldShowWizard =
@@ -310,7 +326,15 @@ export function AurralAccountProvider({ children }: { children: ReactNode }) {
       }
       return true;
     },
-    [openConnectWizard, queryClient, showError, showSuccess, signIn, user?.id],
+    [
+      cancelPendingHubLink,
+      finishApprovedHubLink,
+      openConnectWizard,
+      showError,
+      showSuccess,
+      signIn,
+      startPendingHubLink,
+    ],
   );
 
   const notifyAccountChanged = useCallback(() => {

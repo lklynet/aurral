@@ -1,4 +1,10 @@
-import { useState, useEffect, useRef } from "react";
+import {
+  useState,
+  useEffect,
+  useRef,
+  type KeyboardEvent as ReactKeyboardEvent,
+  type RefObject,
+} from "react";
 import { ChevronDown, Locate } from "./icons";
 
 interface NearbyLocation {
@@ -21,10 +27,85 @@ interface NearbyLocationControlProps {
 function getNearbyCityLabel(location: NearbyLocation | null | undefined) {
   if (!location) return "Location";
   if (location.city) return location.city;
-  const first = location.label?.split(",")?.[0]?.trim();
+  const first = location.label?.split(",")[0]?.trim();
   if (first) return first;
   if (location.postalCode) return location.postalCode;
   return "Location";
+}
+
+function isZipDraftValid(zip: string, country: string) {
+  if (!zip.trim()) return false;
+  const trimmedCountry = country.trim();
+  return !trimmedCountry || /^[A-Za-z]{2}$/.test(trimmedCountry);
+}
+
+function NearbyZipForm({
+  zipInputRef,
+  zipDraft,
+  countryDraft,
+  onZipChange,
+  onCountryChange,
+  onSave,
+  onCancel,
+}: {
+  zipInputRef: RefObject<HTMLInputElement | null>;
+  zipDraft: string;
+  countryDraft: string;
+  onZipChange: (value: string) => void;
+  onCountryChange: (value: string) => void;
+  onSave: () => void;
+  onCancel: () => void;
+}) {
+  const handleEnter = (event: ReactKeyboardEvent<HTMLInputElement>) => {
+    if (event.key !== "Enter") return;
+    event.preventDefault();
+    onSave();
+  };
+  return (
+    <div className="artist-nearby-zip-editor artist-nearby-zip-editor--menu">
+      <div className="artist-nearby-zip-editor__field">
+        <label htmlFor="nearby-location-zip">ZIP or postal code</label>
+        <input
+          ref={zipInputRef}
+          id="nearby-location-zip"
+          type="text"
+          value={zipDraft}
+          onChange={(event) => onZipChange(event.target.value)}
+          onKeyDown={handleEnter}
+          className="artist-nearby-zip-editor__input"
+          placeholder="ZIP or postal code"
+        />
+      </div>
+      <div className="artist-nearby-zip-editor__field">
+        <label htmlFor="nearby-location-country">Country code (optional)</label>
+        <input
+          id="nearby-location-country"
+          type="text"
+          value={countryDraft}
+          onChange={(event) => onCountryChange(event.target.value)}
+          onKeyDown={handleEnter}
+          className="artist-nearby-zip-editor__input"
+          placeholder="e.g. FR"
+          maxLength={2}
+          autoCapitalize="characters"
+          autoComplete="country"
+        />
+      </div>
+      <div className="artist-nearby-zip-editor__actions">
+        <button type="button" onClick={onCancel} className="btn btn-secondary btn-sm">
+          Cancel
+        </button>
+        <button
+          type="button"
+          onClick={onSave}
+          className="btn btn-primary btn-sm"
+          disabled={!isZipDraftValid(zipDraft, countryDraft)}
+        >
+          Save
+        </button>
+      </div>
+    </div>
+  );
 }
 
 function NearbyLocationControl({
@@ -141,60 +222,15 @@ function NearbyLocationControl({
             Enter a location
           </button>
           {zipFormVisible && (
-            <div className="artist-nearby-zip-editor artist-nearby-zip-editor--menu">
-              <div className="artist-nearby-zip-editor__field">
-                <label htmlFor="nearby-location-zip">ZIP or postal code</label>
-                <input
-                  ref={zipInputRef}
-                  id="nearby-location-zip"
-                  type="text"
-                  value={zipDraft}
-                  onChange={(event) => setZipDraft(event.target.value)}
-                  onKeyDown={(event) => {
-                    if (event.key !== "Enter") return;
-                    event.preventDefault();
-                    saveZip();
-                  }}
-                  className="artist-nearby-zip-editor__input"
-                  placeholder="ZIP or postal code"
-                />
-              </div>
-              <div className="artist-nearby-zip-editor__field">
-                <label htmlFor="nearby-location-country">Country code (optional)</label>
-                <input
-                  id="nearby-location-country"
-                  type="text"
-                  value={countryDraft}
-                  onChange={(event) => setCountryDraft(event.target.value)}
-                  onKeyDown={(event) => {
-                    if (event.key !== "Enter") return;
-                    event.preventDefault();
-                    saveZip();
-                  }}
-                  className="artist-nearby-zip-editor__input"
-                  placeholder="e.g. FR"
-                  maxLength={2}
-                  autoCapitalize="characters"
-                  autoComplete="country"
-                />
-              </div>
-              <div className="artist-nearby-zip-editor__actions">
-                <button type="button" onClick={closeMenu} className="btn btn-secondary btn-sm">
-                  Cancel
-                </button>
-                <button
-                  type="button"
-                  onClick={saveZip}
-                  className="btn btn-primary btn-sm"
-                  disabled={Boolean(
-                    !zipDraft.trim() ||
-                    (countryDraft.trim() && !/^[A-Za-z]{2}$/.test(countryDraft.trim())),
-                  )}
-                >
-                  Save
-                </button>
-              </div>
-            </div>
+            <NearbyZipForm
+              zipInputRef={zipInputRef}
+              zipDraft={zipDraft}
+              countryDraft={countryDraft}
+              onZipChange={setZipDraft}
+              onCountryChange={setCountryDraft}
+              onSave={saveZip}
+              onCancel={closeMenu}
+            />
           )}
         </div>
       )}

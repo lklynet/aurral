@@ -119,7 +119,7 @@ export const getReleaseGroupCover = async (
           },
         }),
       ),
-    { bypassCache, shouldCache: (data) => !data?.transientError },
+    { bypassCache, shouldCache: (data) => !data.transientError },
   );
 
 export const artistSimilarQueryOptions = (mbid: string, artistName = "", limit = 20) =>
@@ -238,7 +238,7 @@ export async function getArtistVideos(
               { init: { signal } },
             ),
           );
-          return data?.video ? { ...data.video, trackTitle: track.title } : null;
+          return data.video ? { ...data.video, trackTitle: track.title } : null;
         } catch {
           signal?.throwIfAborted();
           failed = true;

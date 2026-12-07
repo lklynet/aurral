@@ -38,9 +38,9 @@ interface DeemixAlbumContext {
 }
 
 export function buildDeemixAlbumSearchQueries(context: DeemixAlbumContext) {
-  const albumName = stripReleaseTypeSuffix(context?.albumName);
+  const albumName = stripReleaseTypeSuffix(context.albumName);
   const coreAlbum = coreAlbumTitle(albumName);
-  const artistName = context?.compilation ? "" : String(context?.artistName || "").trim();
+  const artistName = context.compilation ? "" : String(context.artistName || "").trim();
   if (!albumName) return [];
   return uniqueQueries(
     artistName
@@ -58,10 +58,10 @@ interface DeemixTrackContext {
 }
 
 export function buildDeemixSearchQueries(context: DeemixTrackContext) {
-  const trackName = String(context?.trackName || context?.title || "").trim();
+  const trackName = String(context.trackName || context.title || "").trim();
   const artistName = trackSearchArtist({
-    artistName: context?.artistName || context?.artist,
-    artistAliases: context?.artistAliases,
+    artistName: context.artistName || context.artist,
+    artistAliases: context.artistAliases,
   });
   if (!trackName) return [];
   const queries = [];
@@ -69,7 +69,7 @@ export function buildDeemixSearchQueries(context: DeemixTrackContext) {
     // Deezer's advanced search syntax keeps the first pass tight.
     queries.push(`artist:"${quote(artistName)}" track:"${quote(trackName)}"`);
     queries.push(`${artistName} ${trackName}`);
-    for (const rawAlias of context?.artistAliases ?? []) {
+    for (const rawAlias of context.artistAliases ?? []) {
       const alias = String(rawAlias || "").trim();
       if (!alias || isVariousArtistsCredit(alias)) continue;
       if (alias.toLowerCase() === artistName.toLowerCase()) continue;

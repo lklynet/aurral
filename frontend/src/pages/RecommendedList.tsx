@@ -124,24 +124,25 @@ export function RecommendedList({
         : { key, direction: DEFAULT_DIRECTION[key] },
     );
   const SortIcon = sort.direction === "asc" ? ArrowUp : ArrowDown;
-  const sortHeader = (key: RecommendedSort["key"], label: string, className?: string) => (
-    <th
-      scope="col"
-      className={className}
-      aria-sort={
-        sort.key === key ? (sort.direction === "asc" ? "ascending" : "descending") : undefined
-      }
-    >
-      <button
-        type="button"
-        className={`recommended-table__sort${sort.key === key ? " is-active" : ""}`}
-        onClick={() => sortBy(key)}
+  const sortHeader = (key: RecommendedSort["key"], label: string, className?: string) => {
+    const activeDirection = sort.direction === "asc" ? "ascending" : "descending";
+    return (
+      <th
+        scope="col"
+        className={className}
+        aria-sort={sort.key === key ? activeDirection : undefined}
       >
-        {label}
-        {sort.key === key ? <SortIcon aria-hidden="true" /> : null}
-      </button>
-    </th>
-  );
+        <button
+          type="button"
+          className={`recommended-table__sort${sort.key === key ? " is-active" : ""}`}
+          onClick={() => sortBy(key)}
+        >
+          {label}
+          {sort.key === key ? <SortIcon aria-hidden="true" /> : null}
+        </button>
+      </th>
+    );
+  };
 
   return (
     <>

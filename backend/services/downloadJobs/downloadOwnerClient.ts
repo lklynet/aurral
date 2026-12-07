@@ -96,7 +96,7 @@ export function configureDownloadOwnerClient({
 }
 
 export function getDownloadOwnerStatus() {
-  return statusReader?.() || null;
+  return statusReader() || null;
 }
 
 export type DownloadOwnerCommand = keyof DownloadOwnerCommands;
@@ -110,7 +110,8 @@ export function sendWorkerClientRequest(
   timeoutMs: number,
   label = "Download worker",
 ): Promise<unknown> {
-  if (!process.env.AURRAL_BACKGROUND_WORKER_GROUP || !process.connected || !process.send) {
+  const send = process.send?.bind(process);
+  if (!process.env.AURRAL_BACKGROUND_WORKER_GROUP || !process.connected || !send) {
     return Promise.reject(new Error(`${label} is not ready`));
   }
   if (!listening) {
@@ -141,7 +142,7 @@ export function sendWorkerClientRequest(
     }, timeoutMs);
     pending.set(requestId, { resolve, reject, timer });
     try {
-      process.send!({ type: "download-owner-client-request", requestId, method, args, timeoutMs });
+      send({ type: "download-owner-client-request", requestId, method, args, timeoutMs });
     } catch (error) {
       clearTimeout(timer);
       pending.delete(requestId);

@@ -69,7 +69,7 @@ export function useDiscoveryRecommendations() {
       setData((current) => {
         const next = { ...current };
         for (const key of ["recommendations", "globalTop"] as const) {
-          const list = current[key] || [];
+          const list = current[key];
           hidden[key] = list
             .map((candidate, index) => ({ candidate, index }))
             .filter(({ candidate }) => isSameArtist(candidate, artist));
@@ -83,7 +83,7 @@ export function useDiscoveryRecommendations() {
           for (const key of ["recommendations", "globalTop"] as const) {
             const entries = hidden[key];
             if (!entries) continue;
-            const list = [...(current[key] || [])];
+            const list = [...current[key]];
             for (const { candidate, index } of entries) {
               if (!list.some((existing) => isSameArtist(existing, candidate))) {
                 list.splice(Math.min(index, list.length), 0, candidate);

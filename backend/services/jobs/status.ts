@@ -129,41 +129,54 @@ const titleize = (value: unknown) =>
 const queueLabel = (queue: string) => getQueue(queue)?.label || titleize(queue) || "Task";
 const queueDescription = (queue: string) => getQueue(queue)?.description ?? "";
 
-function describe(queue: string, payload: JsonObject | null) {
-  const base = { label: queueLabel(queue), description: queueDescription(queue) };
-  if (SYSTEM_QUEUE_NAMES.has(queue)) return describeSystemTask(String(payload?.kind ?? ""));
-  if (queue === "discovery-refresh") {
+type QueueDescriber = (
+  base: { label: string; description: string },
+  payload: JsonObject | null,
+) => { label: string; description: string };
+
+const QUEUE_DESCRIBERS: Record<string, QueueDescriber> = {
+  "discovery-refresh": (base, payload) => {
     const reason = String(payload?.reason ?? "");
     return isOwnKey(DISCOVERY_REASONS, reason) ? DISCOVERY_REASONS[reason] : base;
-  }
-  if (queue === "notifications" && payload?.event) {
-    return { ...base, label: `Notification: ${titleize(payload.event)}` };
-  }
-  if (queue === "download-pipeline" && payload?.phase) {
-    return {
-      label: `${base.label}: ${titleize(payload.phase)}`,
-      description: `${base.description} Current phase: ${titleize(payload.phase)}.`,
-    };
-  }
-  if (queue === "playlist-operation" || queue === "flow-run") {
+  },
+  notifications: (base, payload) =>
+    payload?.event ? { ...base, label: `Notification: ${titleize(payload.event)}` } : base,
+  "download-pipeline": (base, payload) =>
+    payload?.phase
+      ? {
+          label: `${base.label}: ${titleize(payload.phase)}`,
+          description: `${base.description} Current phase: ${titleize(payload.phase)}.`,
+        }
+      : base,
+  "playlist-operation": (base, payload) => {
     const label = titleize(payload?.label || payload?.kind);
     return label ? { ...base, label: `${base.label}: ${label}` } : base;
-  }
-  if (queue === "playlist-mbid-enrichment") {
-    return payload?.playlistId
+  },
+  "flow-run": (base, payload) => {
+    const label = titleize(payload?.label || payload?.kind);
+    return label ? { ...base, label: `${base.label}: ${label}` } : base;
+  },
+  "playlist-mbid-enrichment": (base, payload) =>
+    payload?.playlistId
       ? {
           label: `${base.label}: ${titleize(payload.playlistId)}`,
           description: `Finds missing MusicBrainz IDs for ${titleize(payload.playlistId)}.`,
         }
-      : base;
-  }
-  if (queue === "library-scan" && payload?.force) {
-    return {
-      label: `${base.label}: Manual`,
-      description: "Refreshes Aurral's library view after a requested refresh.",
-    };
-  }
-  return base;
+      : base,
+  "library-scan": (base, payload) =>
+    payload?.force
+      ? {
+          label: `${base.label}: Manual`,
+          description: "Refreshes Aurral's library view after a requested refresh.",
+        }
+      : base,
+};
+
+function describe(queue: string, payload: JsonObject | null) {
+  const base = { label: queueLabel(queue), description: queueDescription(queue) };
+  if (SYSTEM_QUEUE_NAMES.has(queue)) return describeSystemTask(String(payload?.kind ?? ""));
+  const describer = isOwnKey(QUEUE_DESCRIBERS, queue) ? QUEUE_DESCRIBERS[queue] : undefined;
+  return describer ? describer(base, payload) : base;
 }
 
 function summarizePayload(queue: string, payload: JsonObject | null) {
@@ -305,6 +318,42 @@ async function readWorkerStatuses() {
   return statuses;
 }
 
+function workerStatusLabel(processing: number, running: boolean): TaskWorkerRow["status"] {
+  if (processing > 0) return "running";
+  return running ? "idle" : "not_loaded";
+}
+
+function buildWorkerRow(
+  name: string,
+  row:
+    | {
+        running: number;
+        queued: number;
+        scheduled: number;
+        failed: number;
+        next_run_at: number | null;
+        last_run_at: number | null;
+      }
+    | undefined,
+  running: boolean,
+): TaskWorkerRow {
+  const processing = row?.running ?? 0;
+  return {
+    queue: name,
+    queueLabel: queueLabel(name),
+    name: queueLabel(name),
+    description: queueDescription(name),
+    status: workerStatusLabel(processing, running),
+    running,
+    queued: row ? row.queued : 0,
+    scheduled: row ? row.scheduled : 0,
+    processing,
+    failed: row ? row.failed : 0,
+    nextRunAt: iso(row?.next_run_at),
+    lastRunAt: iso(row?.last_run_at),
+  };
+}
+
 export async function getTaskStatus(now = Date.now()): Promise<TaskStatusReport> {
   const since = now - HISTORY_WINDOW_MS;
   const workerStatuses = await readWorkerStatuses();
@@ -319,26 +368,8 @@ export async function getTaskStatus(now = Date.now()): Promise<TaskStatusReport>
   );
 
   const stats = new Map(statements.stats.all({ now, since }).map((row) => [row.queue, row]));
-  const workers = [...new Set([...labelledQueues(), ...stats.keys()])].map(
-    (name): TaskWorkerRow => {
-      const row = stats.get(name);
-      const running = workerStatuses.get(name)?.running === true;
-      const processing = row?.running ?? 0;
-      return {
-        queue: name,
-        queueLabel: queueLabel(name),
-        name: queueLabel(name),
-        description: queueDescription(name),
-        status: processing > 0 ? "running" : running ? "idle" : "not_loaded",
-        running,
-        queued: row?.queued ?? 0,
-        scheduled: row?.scheduled ?? 0,
-        processing,
-        failed: row?.failed ?? 0,
-        nextRunAt: iso(row?.next_run_at),
-        lastRunAt: iso(row?.last_run_at),
-      };
-    },
+  const workers = [...new Set([...labelledQueues(), ...stats.keys()])].map((name) =>
+    buildWorkerRow(name, stats.get(name), workerStatuses.get(name)?.running === true),
   );
 
   const scheduled = listSchedules().map((schedule): TaskScheduledRow => {

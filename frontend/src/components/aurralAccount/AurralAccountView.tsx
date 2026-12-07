@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useId, useRef, useState } from "react";
+import { useCallback, useEffect, useId, useRef, useState, type RefObject } from "react";
 import {
   createHubBillingCheckoutUrl,
   createHubBillingPortalUrl,
@@ -38,23 +38,630 @@ export interface AurralAccountViewProps {
 const shortDay = (time: number) =>
   new Date(time).toLocaleDateString(undefined, { month: "short", day: "numeric" });
 
-export function AurralAccountView({
-  session,
-  hubOrigin,
-  currentConnectUrl = null,
-  lockedInstanceId = null,
-  disableUnlink = false,
-  canConfigureConnect = false,
-  focusConnect = false,
-  onFocusHandled,
+function formatOwnedServerStatus(online: boolean, lastSeenAt: number | null) {
+  if (online) return "Online";
+  return lastSeenAt ? `Offline · Last seen ${shortDay(lastSeenAt)}` : "Offline";
+}
+
+function formatPublicPlaylistsLabel(count: number) {
+  if (count === 0) return "No public playlists";
+  return count === 1 ? "1 public playlist" : `${count} public playlists`;
+}
+
+function BillingActionControl({
+  action,
+  origin,
+  busy,
+  billingBusy,
   onOpenConnectSettings,
-  onAccountChanged,
-  onSignIn,
-  onSignedOut,
-  onRequireSignIn,
-}: AurralAccountViewProps) {
+  onOpenPortal,
+  onCheckout,
+}: {
+  action: BillingAction;
+  origin: string;
+  busy: boolean;
+  billingBusy: boolean;
+  onOpenConnectSettings?: () => void;
+  onOpenPortal: () => void;
+  onCheckout: () => void;
+}) {
+  const className = `btn ${action.primary ? "btn-primary" : "btn-secondary"} btn-sm`;
+  if (action.kind === "setup-connect") {
+    return (
+      <button
+        type="button"
+        className={className}
+        disabled={busy}
+        onClick={() => onOpenConnectSettings?.()}
+      >
+        {action.label}
+      </button>
+    );
+  }
+  if (action.kind === "hub-link") {
+    return (
+      <a href={`${origin}/account`} target="_blank" rel="noopener noreferrer" className={className}>
+        {action.label}
+        <ExternalLink aria-hidden="true" />
+      </a>
+    );
+  }
+  return (
+    <button
+      type="button"
+      className={className}
+      disabled={busy}
+      onClick={() => (action.kind === "portal" ? onOpenPortal() : onCheckout())}
+    >
+      {billingBusy ? <DotLoader size="xs" label={null} /> : null}
+      {action.label}
+      <ExternalLink aria-hidden="true" />
+    </button>
+  );
+}
+
+function AccountConnectSection({
+  profile,
+  billingView,
+  origin,
+  currentConnectUrl,
+  loading,
+  busy,
+  billingBusy,
+  onRefresh,
+  onOpenConnectSettings,
+  onOpenPortal,
+  onCheckout,
+  onRemoveServer,
+}: {
+  profile: HubAccountProfile;
+  billingView: ReturnType<typeof describeConnectBilling>;
+  origin: string;
+  currentConnectUrl: string | null;
+  loading: boolean;
+  busy: boolean;
+  billingBusy: boolean;
+  onRefresh: () => void;
+  onOpenConnectSettings?: () => void;
+  onOpenPortal: () => void;
+  onCheckout: () => void;
+  onRemoveServer: (server: HubAccountProfile["ownedServers"][number]) => void;
+}) {
+  const showConnectSlots =
+    profile.entitlement.active ||
+    profile.entitlement.status === "past_due" ||
+    profile.ownedServers.length > 0;
+
+  return (
+    <SettingsGroup
+      title="Aurral Connect"
+      actions={
+        <>
+          <span className="settings-group__meta">
+            {showConnectSlots
+              ? `${profile.ownedServers.length} of ${profile.entitlement.maxServers} servers used`
+              : "Optional add-on"}
+          </span>
+          <TooltipButton
+            label="Refresh account status"
+            className="btn btn-ghost btn-icon btn-sm"
+            disabled={loading}
+            onClick={onRefresh}
+          >
+            <RefreshCw aria-hidden="true" />
+          </TooltipButton>
+        </>
+      }
+    >
+      <SettingsRow
+        label={
+          <span className="aurral-acct-label-row">
+            <span>{billingView.label}</span>
+            {billingView.status ? (
+              <span className={`aurral-acct-status aurral-acct-status--${billingView.status.tone}`}>
+                {billingView.status.text}
+              </span>
+            ) : null}
+          </span>
+        }
+        help={billingView.help}
+      >
+        {billingView.primaryAction || billingView.secondaryAction ? (
+          <>
+            {billingView.secondaryAction ? (
+              <BillingActionControl
+                action={billingView.secondaryAction}
+                origin={origin}
+                busy={busy}
+                billingBusy={billingBusy}
+                onOpenConnectSettings={onOpenConnectSettings}
+                onOpenPortal={onOpenPortal}
+                onCheckout={onCheckout}
+              />
+            ) : null}
+            {billingView.primaryAction ? (
+              <BillingActionControl
+                action={billingView.primaryAction}
+                origin={origin}
+                busy={busy}
+                billingBusy={billingBusy}
+                onOpenConnectSettings={onOpenConnectSettings}
+                onOpenPortal={onOpenPortal}
+                onCheckout={onCheckout}
+              />
+            ) : null}
+          </>
+        ) : null}
+      </SettingsRow>
+
+      {profile.ownedServers.length > 0 ? (
+        <>
+          <div className="aurral-acct-subhead">Servers using Connect</div>
+          {profile.ownedServers.map((server) => {
+            const isCurrent = Boolean(currentConnectUrl) && server.connectUrl === currentConnectUrl;
+            return (
+              <SettingsRow
+                key={server.instanceId}
+                label={
+                  <span className="aurral-acct-label-row">
+                    <span
+                      className={`aurral-acct-dot${server.online ? " aurral-acct-dot--online" : ""}`}
+                      aria-hidden="true"
+                    />
+                    <span>{server.name}</span>
+                  </span>
+                }
+                help={
+                  <>
+                    <code>{hostOf(server.connectUrl)}</code>
+                    {isCurrent ? " · This server" : ""} ·{" "}
+                    {formatOwnedServerStatus(server.online, server.lastSeenAt)}
+                  </>
+                }
+              >
+                <>
+                  {isCurrent && onOpenConnectSettings ? (
+                    <button
+                      type="button"
+                      className="btn btn-secondary btn-sm"
+                      disabled={busy}
+                      onClick={onOpenConnectSettings}
+                    >
+                      Settings
+                    </button>
+                  ) : null}
+                  <button
+                    type="button"
+                    className="btn btn-secondary btn-sm"
+                    disabled={busy}
+                    onClick={() => onRemoveServer(server)}
+                  >
+                    Remove from Connect
+                  </button>
+                </>
+              </SettingsRow>
+            );
+          })}
+        </>
+      ) : null}
+    </SettingsGroup>
+  );
+}
+
+function LinkedServersSection({
+  links,
+  lockedInstanceId,
+  disableUnlink,
+  busy,
+  onSelectUnlink,
+}: {
+  links: HubAccountProfile["links"];
+  lockedInstanceId: string | null;
+  disableUnlink: boolean;
+  busy: boolean;
+  onSelectUnlink: (link: HubAccountProfile["links"][number]) => void;
+}) {
+  return (
+    <SettingsGroup
+      title="Linked server accounts"
+      actions={<span className="settings-group__meta">Sign-in, friends, public playlists</span>}
+    >
+      {links.length === 0 ? (
+        <SettingsNote>No linked server accounts yet.</SettingsNote>
+      ) : (
+        links.map((link) => {
+          const lockedCurrent = lockedInstanceId !== null && link.instanceId === lockedInstanceId;
+          return (
+            <SettingsRow
+              key={link.id}
+              label={link.userName}
+              help={`Linked ${shortDay(link.linkedAt)} · ${formatPublicPlaylistsLabel(link.publicCount)}${lockedCurrent ? " · Set a local password first" : ""}`}
+            >
+              <button
+                type="button"
+                className="btn btn-secondary btn-sm"
+                disabled={busy || lockedCurrent || disableUnlink}
+                onClick={() => onSelectUnlink(link)}
+              >
+                Unlink
+              </button>
+            </SettingsRow>
+          );
+        })
+      )}
+    </SettingsGroup>
+  );
+}
+
+function DeleteAccountSection({
+  handle,
+  hasManagedSubscription,
+  deleteInputId,
+  confirmDelete,
+  deleteConfirmInput,
+  deletingAccount,
+  busy,
+  onToggleConfirm,
+  onInputChange,
+  onCancel,
+  onDelete,
+}: {
+  handle: string | null;
+  hasManagedSubscription: boolean;
+  deleteInputId: string;
+  confirmDelete: boolean;
+  deleteConfirmInput: string;
+  deletingAccount: boolean;
+  busy: boolean;
+  onToggleConfirm: () => void;
+  onInputChange: (value: string) => void;
+  onCancel: () => void;
+  onDelete: () => void;
+}) {
+  const expectedDeleteText = handle ?? "DELETE";
+  const confirmationMismatch =
+    deleteConfirmInput.trim().replace(/^@/, "").toLowerCase() !== expectedDeleteText.toLowerCase();
+
+  return (
+    <SettingsGroup>
+      <SettingsRow
+        label="Delete Aurral account"
+        help={`Deletes ${handle ? `@${handle}` : "your account"}, revokes all linked server accounts, and removes public playlists. Your local servers and music library stay untouched.`}
+      >
+        <button
+          type="button"
+          className="btn btn-danger btn-sm"
+          disabled={busy}
+          onClick={onToggleConfirm}
+        >
+          Delete account
+        </button>
+      </SettingsRow>
+      {confirmDelete ? (
+        <div className="aurral-acct-delete-confirm">
+          {hasManagedSubscription ? (
+            <p className="aurral-acct-delete-confirm__body">
+              Cancel your Aurral Connect subscription in Manage billing before deleting your
+              account. Deleting your account does not cancel your subscription.
+            </p>
+          ) : null}
+          <p className="aurral-acct-delete-confirm__body">
+            This cannot be undone. If you sign in to a server with your Aurral account, set a local
+            password there first so you aren&apos;t locked out. Type{" "}
+            <code>{handle ? `@${handle}` : "DELETE"}</code> to confirm.
+          </p>
+          <div className="aurral-acct-delete-confirm__controls">
+            <input
+              id={deleteInputId}
+              type="text"
+              className="input aurral-acct-delete-confirm__input"
+              value={deleteConfirmInput}
+              placeholder={handle ? `@${handle}` : "DELETE"}
+              aria-label="Confirm account deletion"
+              autoComplete="off"
+              autoCapitalize="none"
+              autoCorrect="off"
+              spellCheck={false}
+              disabled={deletingAccount}
+              onChange={(event) => onInputChange(event.target.value)}
+            />
+            <button
+              type="button"
+              className="btn btn-secondary btn-sm"
+              disabled={deletingAccount}
+              onClick={onCancel}
+            >
+              Cancel
+            </button>
+            <button
+              type="button"
+              className="btn btn-danger btn-sm"
+              disabled={deletingAccount || confirmationMismatch}
+              onClick={onDelete}
+            >
+              {deletingAccount ? <DotLoader size="xs" label={null} /> : null}
+              {deletingAccount ? "Deleting…" : "Delete permanently"}
+            </button>
+          </div>
+        </div>
+      ) : null}
+    </SettingsGroup>
+  );
+}
+
+function AccountViewBody({
+  loading,
+  profile,
+  billingView,
+  origin,
+  currentConnectUrl,
+  lockedInstanceId,
+  disableUnlink,
+  busy,
+  billingBusy,
+  handle,
+  deleteInputId,
+  confirmDelete,
+  deleteConfirmInput,
+  deletingAccount,
+  connectGroupRef,
+  onRefresh,
+  onOpenConnectSettings,
+  onOpenPortal,
+  onCheckout,
+  onRemoveServer,
+  onSelectUnlink,
+  onToggleDeleteConfirm,
+  onDeleteInputChange,
+  onCancelDelete,
+  onDeleteAccount,
+}: {
+  loading: boolean;
+  profile: HubAccountProfile | null;
+  billingView: ReturnType<typeof describeConnectBilling> | null;
+  origin: string;
+  currentConnectUrl: string | null;
+  lockedInstanceId: string | null;
+  disableUnlink: boolean;
+  busy: boolean;
+  billingBusy: boolean;
+  handle: string | null;
+  deleteInputId: string;
+  confirmDelete: boolean;
+  deleteConfirmInput: string;
+  deletingAccount: boolean;
+  connectGroupRef: RefObject<HTMLDivElement | null>;
+  onRefresh: () => void;
+  onOpenConnectSettings?: () => void;
+  onOpenPortal: () => void;
+  onCheckout: () => void;
+  onRemoveServer: (server: HubAccountProfile["ownedServers"][number]) => void;
+  onSelectUnlink: (link: HubAccountProfile["links"][number]) => void;
+  onToggleDeleteConfirm: () => void;
+  onDeleteInputChange: (value: string) => void;
+  onCancelDelete: () => void;
+  onDeleteAccount: () => void;
+}) {
+  if (loading && !profile) {
+    return (
+      <SettingsGroup>
+        <p className="settings-loading">
+          <DotLoader size="sm" label={null} /> Loading Aurral account…
+        </p>
+      </SettingsGroup>
+    );
+  }
+  if (!profile || !billingView) return null;
+  return (
+    <>
+      <div ref={connectGroupRef}>
+        <AccountConnectSection
+          profile={profile}
+          billingView={billingView}
+          origin={origin}
+          currentConnectUrl={currentConnectUrl}
+          loading={loading}
+          busy={busy}
+          billingBusy={billingBusy}
+          onRefresh={onRefresh}
+          onOpenConnectSettings={onOpenConnectSettings}
+          onOpenPortal={onOpenPortal}
+          onCheckout={onCheckout}
+          onRemoveServer={onRemoveServer}
+        />
+      </div>
+
+      <LinkedServersSection
+        links={profile.links}
+        lockedInstanceId={lockedInstanceId}
+        disableUnlink={disableUnlink}
+        busy={busy}
+        onSelectUnlink={onSelectUnlink}
+      />
+
+      <DeleteAccountSection
+        handle={handle}
+        hasManagedSubscription={profile.billing.hasManagedSubscription}
+        deleteInputId={deleteInputId}
+        confirmDelete={confirmDelete}
+        deleteConfirmInput={deleteConfirmInput}
+        deletingAccount={deletingAccount}
+        busy={busy}
+        onToggleConfirm={onToggleDeleteConfirm}
+        onInputChange={onDeleteInputChange}
+        onCancel={onCancelDelete}
+        onDelete={onDeleteAccount}
+      />
+    </>
+  );
+}
+
+function AccountConfirmDialogs({
+  pendingRemoveServer,
+  removingServer,
+  pendingUnlink,
+  unlinking,
+  onCancelRemove,
+  onConfirmRemove,
+  onCancelUnlink,
+  onConfirmUnlink,
+}: {
+  pendingRemoveServer: HubAccountProfile["ownedServers"][number] | null;
+  removingServer: boolean;
+  pendingUnlink: HubAccountProfile["links"][number] | null;
+  unlinking: boolean;
+  onCancelRemove: () => void;
+  onConfirmRemove: () => void;
+  onCancelUnlink: () => void;
+  onConfirmUnlink: () => void;
+}) {
+  return (
+    <>
+      <ConfirmModal
+        open={pendingRemoveServer !== null}
+        title={pendingRemoveServer ? `Remove ${pendingRemoveServer.name} from Connect?` : "Remove?"}
+        body={
+          pendingRemoveServer
+            ? `Turns off remote access for ${hostOf(pendingRemoveServer.connectUrl)} and frees a server slot. Your linked server account, music, and files on that machine stay untouched.`
+            : ""
+        }
+        confirmLabel="Remove from Connect"
+        busyLabel="Removing…"
+        tone="danger"
+        busy={removingServer}
+        onCancel={onCancelRemove}
+        onConfirm={onConfirmRemove}
+      />
+
+      <ConfirmModal
+        open={pendingUnlink !== null}
+        title={pendingUnlink ? `Unlink ${pendingUnlink.userName}?` : "Unlink?"}
+        body="Stops Aurral sign-in, friends, and public playlists for this server account. Your local account and music library stay untouched. If you sign in to that server with your Aurral account, set a local password there first so you aren't locked out."
+        confirmLabel="Unlink"
+        busyLabel="Unlinking…"
+        tone="danger"
+        busy={unlinking}
+        onCancel={onCancelUnlink}
+        onConfirm={onConfirmUnlink}
+      />
+    </>
+  );
+}
+
+function AccountSignedInBanner({
+  handle,
+  signedInLabel,
+  busy,
+  error,
+  onRetry,
+  onSignOut,
+}: {
+  handle: string | null;
+  signedInLabel: string | undefined;
+  busy: boolean;
+  error: string | null;
+  onRetry: () => void;
+  onSignOut: () => void;
+}) {
+  return (
+    <>
+      {error ? (
+        <SettingsGroup>
+          <SettingsNote tone="error">
+            {error}{" "}
+            <button type="button" className="settings-link" onClick={onRetry}>
+              Try again
+            </button>
+          </SettingsNote>
+        </SettingsGroup>
+      ) : null}
+
+      <SettingsGroup>
+        <SettingsRow
+          label={handle ? `@${handle}` : "Aurral account"}
+          help={`${signedInLabel ?? "Signed in"}. Separate from your local server login; signing out only signs out of aurral.org in this browser.`}
+        >
+          <button
+            type="button"
+            className="btn btn-secondary btn-sm"
+            disabled={busy}
+            onClick={onSignOut}
+          >
+            Sign out
+          </button>
+        </SettingsRow>
+      </SettingsGroup>
+    </>
+  );
+}
+
+function useBillingReturnRefresh(
+  awaitingBillingReturn: boolean,
+  hasSession: boolean,
+  onReturn: () => void,
+) {
+  useEffect(() => {
+    if (!awaitingBillingReturn || !hasSession) return;
+    const onVisibility = () => {
+      if (document.visibilityState === "visible") onReturn();
+    };
+    window.addEventListener("focus", onReturn);
+    document.addEventListener("visibilitychange", onVisibility);
+    return () => {
+      window.removeEventListener("focus", onReturn);
+      document.removeEventListener("visibilitychange", onVisibility);
+    };
+  }, [awaitingBillingReturn, hasSession, onReturn]);
+}
+
+const ACCOUNT_VIEW_DEFAULTS = {
+  currentConnectUrl: null as string | null,
+  lockedInstanceId: null as string | null,
+  disableUnlink: false,
+  canConfigureConnect: false,
+  focusConnect: false,
+};
+
+function SignedOutAccountGroup({ onSignIn }: { onSignIn?: () => void }) {
+  return (
+    <SettingsGroup>
+      <SettingsRow
+        label="Sign in to aurral.org"
+        help="Manage your handle, Aurral Connect subscription, and linked server accounts."
+      >
+        {onSignIn ? (
+          <button type="button" className="btn btn-primary btn-sm" onClick={onSignIn}>
+            Sign in to Aurral
+          </button>
+        ) : null}
+      </SettingsRow>
+    </SettingsGroup>
+  );
+}
+
+function resolveMatchingSession(session: ConnectSession | null, origin: string) {
+  return session && normalizeHubOrigin(session.origin) === origin ? session : null;
+}
+
+export function AurralAccountView(rawProps: AurralAccountViewProps) {
+  const {
+    session,
+    hubOrigin,
+    currentConnectUrl,
+    lockedInstanceId,
+    disableUnlink,
+    canConfigureConnect,
+    focusConnect,
+    onFocusHandled,
+    onOpenConnectSettings,
+    onAccountChanged,
+    onSignIn,
+    onSignedOut,
+    onRequireSignIn,
+  } = { ...ACCOUNT_VIEW_DEFAULTS, ...rawProps };
+
   const origin = normalizeHubOrigin(hubOrigin ?? session?.origin);
-  const matchingSession = session && normalizeHubOrigin(session.origin) === origin ? session : null;
+  const matchingSession = resolveMatchingSession(session, origin);
   const deleteInputId = useId();
   const connectGroupRef = useRef<HTMLDivElement>(null);
   const loadGenRef = useRef(0);
@@ -80,7 +687,7 @@ export function AurralAccountView({
   const [deleteConfirmInput, setDeleteConfirmInput] = useState("");
   const [deletingAccount, setDeletingAccount] = useState(false);
 
-  const busy = Boolean(removingServer || unlinking || billingBusy || deletingAccount);
+  const busy = [removingServer, unlinking, billingBusy, deletingAccount].some(Boolean);
 
   const loadProfile = useCallback(async () => {
     if (!matchingSession) return;
@@ -125,51 +732,17 @@ export function AurralAccountView({
     onFocusHandled?.();
   }, [focusConnect, profile, onFocusHandled]);
 
-  useEffect(() => {
-    if (!awaitingBillingReturn || !matchingSession) return;
-    const refreshFromBilling = () => {
-      setAwaitingBillingReturn(false);
-      void loadProfile();
-      onAccountChanged?.();
-    };
-    const onVisibility = () => {
-      if (document.visibilityState === "visible") refreshFromBilling();
-    };
-    window.addEventListener("focus", refreshFromBilling);
-    document.addEventListener("visibilitychange", onVisibility);
-    return () => {
-      window.removeEventListener("focus", refreshFromBilling);
-      document.removeEventListener("visibilitychange", onVisibility);
-    };
-  }, [awaitingBillingReturn, matchingSession, loadProfile, onAccountChanged]);
+  const handleBillingReturn = useCallback(() => {
+    setAwaitingBillingReturn(false);
+    void loadProfile();
+    onAccountChanged?.();
+  }, [loadProfile, onAccountChanged]);
 
-  if (!matchingSession) {
-    return (
-      <SettingsGroup>
-        <SettingsRow
-          label="Sign in to aurral.org"
-          help="Manage your handle, Aurral Connect subscription, and linked server accounts."
-        >
-          {onSignIn ? (
-            <button type="button" className="btn btn-primary btn-sm" onClick={onSignIn}>
-              Sign in to Aurral
-            </button>
-          ) : null}
-        </SettingsRow>
-      </SettingsGroup>
-    );
-  }
+  useBillingReturnRefresh(awaitingBillingReturn, Boolean(matchingSession), handleBillingReturn);
+
+  if (!matchingSession) return <SignedOutAccountGroup onSignIn={onSignIn} />;
 
   const handle = profile?.account.handle ?? matchingSession.handle;
-  const maxServers = profile?.entitlement.maxServers ?? 3;
-  const serverCount = profile?.ownedServers.length ?? 0;
-  const expectedDeleteText = handle ?? "DELETE";
-  const showConnectSlots = Boolean(
-    profile &&
-    (profile.entitlement.active ||
-      profile.entitlement.status === "past_due" ||
-      profile.ownedServers.length > 0),
-  );
 
   const handleRemoveServer = async () => {
     if (!pendingRemoveServer) return;
@@ -181,16 +754,12 @@ export function AurralAccountView({
       origin,
     );
     setRemovingServer(false);
+    setPendingRemoveServer(null);
     if (!result.ok) {
-      setPendingRemoveServer(null);
-      if (result.reason === "unauthorized") {
-        onRequireSignIn();
-        return;
-      }
-      setError("Couldn't remove that server from Connect. Try again.");
+      if (result.reason === "unauthorized") onRequireSignIn();
+      else setError("Couldn't remove that server from Connect. Try again.");
       return;
     }
-    setPendingRemoveServer(null);
     onAccountChanged?.();
     await loadProfile();
   };
@@ -201,59 +770,51 @@ export function AurralAccountView({
     setError(null);
     const result = await unlinkHubAccountLink(matchingSession.token, pendingUnlink.id, origin);
     setUnlinking(false);
+    setPendingUnlink(null);
     if (!result.ok) {
-      setPendingUnlink(null);
-      if (result.reason === "unauthorized") {
-        onRequireSignIn();
-        return;
-      }
-      setError("Couldn't unlink that server account. Try again.");
+      if (result.reason === "unauthorized") onRequireSignIn();
+      else setError("Couldn't unlink that server account. Try again.");
       return;
     }
-    setPendingUnlink(null);
     onAccountChanged?.();
     await loadProfile();
   };
 
-  const handleOpenPortal = async () => {
+  const openBillingUrl = async (
+    request: Promise<{ ok: true; url: string } | { ok: false; reason: "unauthorized" | "failed" }>,
+    fallbackError: string,
+  ) => {
     setBillingBusy(true);
     setError(null);
-    const result = await createHubBillingPortalUrl(matchingSession.token, {
-      hubOrigin: origin,
-      returnUrl: window.location.href,
-    });
+    const result = await request;
     setBillingBusy(false);
     if (!result.ok) {
-      if (result.reason === "unauthorized") {
-        onRequireSignIn();
-        return;
-      }
-      setError("Couldn't open the billing portal right now.");
+      if (result.reason === "unauthorized") onRequireSignIn();
+      else setError(fallbackError);
       return;
     }
     setAwaitingBillingReturn(true);
     window.open(result.url, "_blank", "noopener,noreferrer");
   };
 
-  const handleCheckout = async () => {
-    setBillingBusy(true);
-    setError(null);
+  const handleOpenPortal = () =>
+    openBillingUrl(
+      createHubBillingPortalUrl(matchingSession.token, {
+        hubOrigin: origin,
+        returnUrl: window.location.href,
+      }),
+      "Couldn't open the billing portal right now.",
+    );
+
+  const handleCheckout = () => {
     const plan = profile?.billing.hasMonthlyPlan ? "monthly" : "yearly";
-    const result = await createHubBillingCheckoutUrl(matchingSession.token, plan, {
-      hubOrigin: origin,
-      returnUrl: window.location.href,
-    });
-    setBillingBusy(false);
-    if (!result.ok) {
-      if (result.reason === "unauthorized") {
-        onRequireSignIn();
-        return;
-      }
-      setError("Couldn't start checkout right now.");
-      return;
-    }
-    setAwaitingBillingReturn(true);
-    window.open(result.url, "_blank", "noopener,noreferrer");
+    return openBillingUrl(
+      createHubBillingCheckoutUrl(matchingSession.token, plan, {
+        hubOrigin: origin,
+        returnUrl: window.location.href,
+      }),
+      "Couldn't start checkout right now.",
+    );
   };
 
   const handleSignOut = async () => {
@@ -282,47 +843,6 @@ export function AurralAccountView({
     onSignedOut();
   };
 
-  const renderBillingAction = (action: BillingAction) => {
-    const className = `btn ${action.primary ? "btn-primary" : "btn-secondary"} btn-sm`;
-    if (action.kind === "setup-connect") {
-      return (
-        <button
-          type="button"
-          className={className}
-          disabled={busy}
-          onClick={() => onOpenConnectSettings?.()}
-        >
-          {action.label}
-        </button>
-      );
-    }
-    if (action.kind === "hub-link") {
-      return (
-        <a
-          href={`${origin}/account`}
-          target="_blank"
-          rel="noopener noreferrer"
-          className={className}
-        >
-          {action.label}
-          <ExternalLink aria-hidden="true" />
-        </a>
-      );
-    }
-    return (
-      <button
-        type="button"
-        className={className}
-        disabled={busy}
-        onClick={() => void (action.kind === "portal" ? handleOpenPortal() : handleCheckout())}
-      >
-        {billingBusy ? <DotLoader size="xs" label={null} /> : null}
-        {action.label}
-        <ExternalLink aria-hidden="true" />
-      </button>
-    );
-  };
-
   const billingView = profile
     ? describeConnectBilling(profile, {
         canConfigureConnect: canConfigureConnect && Boolean(onOpenConnectSettings),
@@ -331,291 +851,62 @@ export function AurralAccountView({
 
   return (
     <>
-      {error ? (
-        <SettingsGroup>
-          <SettingsNote tone="error">
-            {error}{" "}
-            <button type="button" className="settings-link" onClick={() => void loadProfile()}>
-              Try again
-            </button>
-          </SettingsNote>
-        </SettingsGroup>
-      ) : null}
-
-      <SettingsGroup>
-        <SettingsRow
-          label={handle ? `@${handle}` : "Aurral account"}
-          help={`${profile?.account.signedInLabel ?? "Signed in"}. Separate from your local server login; signing out only signs out of aurral.org in this browser.`}
-        >
-          <button
-            type="button"
-            className="btn btn-secondary btn-sm"
-            disabled={busy}
-            onClick={() => void handleSignOut()}
-          >
-            Sign out
-          </button>
-        </SettingsRow>
-      </SettingsGroup>
-
-      {loading && !profile ? (
-        <SettingsGroup>
-          <p className="settings-loading">
-            <DotLoader size="sm" label={null} /> Loading Aurral account…
-          </p>
-        </SettingsGroup>
-      ) : profile && billingView ? (
-        <>
-          <div ref={connectGroupRef}>
-            <SettingsGroup
-              title="Aurral Connect"
-              actions={
-                <>
-                  <span className="settings-group__meta">
-                    {showConnectSlots
-                      ? `${serverCount} of ${maxServers} servers used`
-                      : "Optional add-on"}
-                  </span>
-                  <TooltipButton
-                    label="Refresh account status"
-                    className="btn btn-ghost btn-icon btn-sm"
-                    disabled={loading}
-                    onClick={() => void loadProfile()}
-                  >
-                    <RefreshCw aria-hidden="true" />
-                  </TooltipButton>
-                </>
-              }
-            >
-              <SettingsRow
-                label={
-                  <span className="aurral-acct-label-row">
-                    <span>{billingView.label}</span>
-                    {billingView.status ? (
-                      <span
-                        className={`aurral-acct-status aurral-acct-status--${billingView.status.tone}`}
-                      >
-                        {billingView.status.text}
-                      </span>
-                    ) : null}
-                  </span>
-                }
-                help={billingView.help}
-              >
-                {billingView.primaryAction || billingView.secondaryAction ? (
-                  <>
-                    {billingView.secondaryAction
-                      ? renderBillingAction(billingView.secondaryAction)
-                      : null}
-                    {billingView.primaryAction
-                      ? renderBillingAction(billingView.primaryAction)
-                      : null}
-                  </>
-                ) : null}
-              </SettingsRow>
-
-              {profile.ownedServers.length > 0 ? (
-                <>
-                  <div className="aurral-acct-subhead">Servers using Connect</div>
-                  {profile.ownedServers.map((server) => {
-                    const isCurrent =
-                      Boolean(currentConnectUrl) && server.connectUrl === currentConnectUrl;
-                    return (
-                      <SettingsRow
-                        key={server.instanceId}
-                        label={
-                          <span className="aurral-acct-label-row">
-                            <span
-                              className={`aurral-acct-dot${server.online ? " aurral-acct-dot--online" : ""}`}
-                              aria-hidden="true"
-                            />
-                            <span>{server.name}</span>
-                          </span>
-                        }
-                        help={
-                          <>
-                            <code>{hostOf(server.connectUrl)}</code>
-                            {isCurrent ? " · This server" : ""} ·{" "}
-                            {server.online
-                              ? "Online"
-                              : server.lastSeenAt
-                                ? `Offline · Last seen ${shortDay(server.lastSeenAt)}`
-                                : "Offline"}
-                          </>
-                        }
-                      >
-                        <>
-                          {isCurrent && onOpenConnectSettings ? (
-                            <button
-                              type="button"
-                              className="btn btn-secondary btn-sm"
-                              disabled={busy}
-                              onClick={onOpenConnectSettings}
-                            >
-                              Settings
-                            </button>
-                          ) : null}
-                          <button
-                            type="button"
-                            className="btn btn-secondary btn-sm"
-                            disabled={busy}
-                            onClick={() => setPendingRemoveServer(server)}
-                          >
-                            Remove from Connect
-                          </button>
-                        </>
-                      </SettingsRow>
-                    );
-                  })}
-                </>
-              ) : null}
-            </SettingsGroup>
-          </div>
-
-          <SettingsGroup
-            title="Linked server accounts"
-            actions={
-              <span className="settings-group__meta">Sign-in, friends, public playlists</span>
-            }
-          >
-            {profile.links.length === 0 ? (
-              <SettingsNote>No linked server accounts yet.</SettingsNote>
-            ) : (
-              profile.links.map((link) => {
-                const lockedCurrent =
-                  lockedInstanceId !== null && link.instanceId === lockedInstanceId;
-                return (
-                  <SettingsRow
-                    key={link.id}
-                    label={link.userName}
-                    help={`Linked ${shortDay(link.linkedAt)} · ${
-                      link.publicCount === 0
-                        ? "No public playlists"
-                        : link.publicCount === 1
-                          ? "1 public playlist"
-                          : `${link.publicCount} public playlists`
-                    }${lockedCurrent ? " · Set a local password first" : ""}`}
-                  >
-                    <button
-                      type="button"
-                      className="btn btn-secondary btn-sm"
-                      disabled={busy || lockedCurrent || disableUnlink}
-                      onClick={() => setPendingUnlink(link)}
-                    >
-                      Unlink
-                    </button>
-                  </SettingsRow>
-                );
-              })
-            )}
-          </SettingsGroup>
-
-          <SettingsGroup>
-            <SettingsRow
-              label="Delete Aurral account"
-              help={`Deletes ${handle ? `@${handle}` : "your account"}, revokes all linked server accounts, and removes public playlists. Your local servers and music library stay untouched.`}
-            >
-              <button
-                type="button"
-                className="btn btn-danger btn-sm"
-                disabled={busy}
-                onClick={() => {
-                  setConfirmDelete((prev) => !prev);
-                  setDeleteConfirmInput("");
-                  setError(null);
-                }}
-              >
-                Delete account
-              </button>
-            </SettingsRow>
-            {confirmDelete ? (
-              <div className="aurral-acct-delete-confirm">
-                {profile.billing.hasManagedSubscription ? (
-                  <p className="aurral-acct-delete-confirm__body">
-                    Cancel your Aurral Connect subscription in Manage billing before deleting your
-                    account. Deleting your account does not cancel your subscription.
-                  </p>
-                ) : null}
-                <p className="aurral-acct-delete-confirm__body">
-                  This cannot be undone. If you sign in to a server with your Aurral account, set a
-                  local password there first so you aren&apos;t locked out. Type{" "}
-                  <code>{handle ? `@${handle}` : "DELETE"}</code> to confirm.
-                </p>
-                <div className="aurral-acct-delete-confirm__controls">
-                  <input
-                    id={deleteInputId}
-                    type="text"
-                    className="input aurral-acct-delete-confirm__input"
-                    value={deleteConfirmInput}
-                    placeholder={handle ? `@${handle}` : "DELETE"}
-                    aria-label="Confirm account deletion"
-                    autoComplete="off"
-                    autoCapitalize="none"
-                    autoCorrect="off"
-                    spellCheck={false}
-                    disabled={deletingAccount}
-                    onChange={(event) => {
-                      setDeleteConfirmInput(event.target.value);
-                      if (error) setError(null);
-                    }}
-                  />
-                  <button
-                    type="button"
-                    className="btn btn-secondary btn-sm"
-                    disabled={deletingAccount}
-                    onClick={() => {
-                      setConfirmDelete(false);
-                      setDeleteConfirmInput("");
-                    }}
-                  >
-                    Cancel
-                  </button>
-                  <button
-                    type="button"
-                    className="btn btn-danger btn-sm"
-                    disabled={
-                      deletingAccount ||
-                      deleteConfirmInput.trim().replace(/^@/, "").toLowerCase() !==
-                        expectedDeleteText.toLowerCase()
-                    }
-                    onClick={() => void handleDeleteAccount()}
-                  >
-                    {deletingAccount ? <DotLoader size="xs" label={null} /> : null}
-                    {deletingAccount ? "Deleting…" : "Delete permanently"}
-                  </button>
-                </div>
-              </div>
-            ) : null}
-          </SettingsGroup>
-        </>
-      ) : null}
-
-      <ConfirmModal
-        open={pendingRemoveServer !== null}
-        title={pendingRemoveServer ? `Remove ${pendingRemoveServer.name} from Connect?` : "Remove?"}
-        body={
-          pendingRemoveServer
-            ? `Turns off remote access for ${hostOf(pendingRemoveServer.connectUrl)} and frees a server slot. Your linked server account, music, and files on that machine stay untouched.`
-            : ""
-        }
-        confirmLabel="Remove from Connect"
-        busyLabel="Removing…"
-        tone="danger"
-        busy={removingServer}
-        onCancel={() => setPendingRemoveServer(null)}
-        onConfirm={() => void handleRemoveServer()}
+      <AccountSignedInBanner
+        handle={handle}
+        signedInLabel={profile?.account.signedInLabel}
+        busy={busy}
+        error={error}
+        onRetry={() => void loadProfile()}
+        onSignOut={() => void handleSignOut()}
       />
 
-      <ConfirmModal
-        open={pendingUnlink !== null}
-        title={pendingUnlink ? `Unlink ${pendingUnlink.userName}?` : "Unlink?"}
-        body="Stops Aurral sign-in, friends, and public playlists for this server account. Your local account and music library stay untouched. If you sign in to that server with your Aurral account, set a local password there first so you aren't locked out."
-        confirmLabel="Unlink"
-        busyLabel="Unlinking…"
-        tone="danger"
-        busy={unlinking}
-        onCancel={() => setPendingUnlink(null)}
-        onConfirm={() => void handleUnlink()}
+      <AccountViewBody
+        loading={loading}
+        profile={profile}
+        billingView={billingView}
+        origin={origin}
+        currentConnectUrl={currentConnectUrl}
+        lockedInstanceId={lockedInstanceId}
+        disableUnlink={disableUnlink}
+        busy={busy}
+        billingBusy={billingBusy}
+        handle={handle}
+        deleteInputId={deleteInputId}
+        confirmDelete={confirmDelete}
+        deleteConfirmInput={deleteConfirmInput}
+        deletingAccount={deletingAccount}
+        connectGroupRef={connectGroupRef}
+        onRefresh={() => void loadProfile()}
+        onOpenConnectSettings={onOpenConnectSettings}
+        onOpenPortal={() => void handleOpenPortal()}
+        onCheckout={() => void handleCheckout()}
+        onRemoveServer={setPendingRemoveServer}
+        onSelectUnlink={setPendingUnlink}
+        onToggleDeleteConfirm={() => {
+          setConfirmDelete((prev) => !prev);
+          setDeleteConfirmInput("");
+          setError(null);
+        }}
+        onDeleteInputChange={(value) => {
+          setDeleteConfirmInput(value);
+          if (error) setError(null);
+        }}
+        onCancelDelete={() => {
+          setConfirmDelete(false);
+          setDeleteConfirmInput("");
+        }}
+        onDeleteAccount={() => void handleDeleteAccount()}
+      />
+
+      <AccountConfirmDialogs
+        pendingRemoveServer={pendingRemoveServer}
+        removingServer={removingServer}
+        pendingUnlink={pendingUnlink}
+        unlinking={unlinking}
+        onCancelRemove={() => setPendingRemoveServer(null)}
+        onConfirmRemove={() => void handleRemoveServer()}
+        onCancelUnlink={() => setPendingUnlink(null)}
+        onConfirmUnlink={() => void handleUnlink()}
       />
     </>
   );
