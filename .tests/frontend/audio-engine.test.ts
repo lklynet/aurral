@@ -541,3 +541,30 @@ test("audio engine tracks Safari AirPlay availability and wireless target state"
 
   unsubscribe();
 });
+
+test("audio engine surfaces NotAllowedError as blocked on load and play", async () => {
+  class AutoplayBlockedAudio extends FakeAudio {
+    override play() {
+      this.playCalls += 1;
+      return Promise.reject(new DOMException("Autoplay blocked", "NotAllowedError"));
+    }
+  }
+
+  const node = new AutoplayBlockedAudio();
+  const engine = createAudioEngine(() => node as unknown as HTMLAudioElement);
+  let blockedCallbacks = 0;
+
+  engine.load({
+    src: "/api/tracks/first",
+    autoplay: true,
+    onPlayBlocked: () => {
+      blockedCallbacks += 1;
+    },
+  });
+  assert.equal(await engine.waitForPlayResult(), "blocked");
+  assert.equal(blockedCallbacks, 1);
+
+  engine.play();
+  assert.equal(await engine.waitForPlayResult(), "blocked");
+  assert.equal(blockedCallbacks, 2);
+});

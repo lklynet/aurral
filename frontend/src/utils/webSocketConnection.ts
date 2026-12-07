@@ -3,6 +3,10 @@ import type {
   WebSocketServerMessage,
 } from "../../../backend/services/websocketService.ts";
 import { isRecord } from "../../../lib/isRecord.ts";
+import {
+  MAX_CONNECT_MESSAGE_BYTES,
+  type PlayerConnectClientMessage,
+} from "../../../lib/playerConnect.ts";
 import { API_BASE_URL, getRequestToken } from "./api/core.ts";
 
 function getWsUrl() {
@@ -43,6 +47,7 @@ const HEARTBEAT_INTERVAL_MS = 30000;
 const HEARTBEAT_TIMEOUT_MS = 10000;
 
 let socket: WebSocket | null = null;
+let socketClientId: string | null = null;
 let reconnectTimer: ReturnType<typeof setTimeout> | null = null;
 let closeTimer: ReturnType<typeof setTimeout> | null = null;
 let heartbeatInterval: ReturnType<typeof setInterval> | null = null;
@@ -122,6 +127,7 @@ const scheduleReconnect = () => {
 const retireSocket = (currentSocket: WebSocket) => {
   if (socket !== currentSocket) return;
   socket = null;
+  socketClientId = null;
   clearHeartbeat();
   notifyConnectionState(false);
   try {
@@ -211,10 +217,14 @@ function connectSocket() {
         clearHeartbeatTimeout();
         return;
       }
-      if (msg.type === "connected" && reloadIfServerChanged(msg.version)) {
-        socket = null;
-        clearHeartbeat();
-        currentSocket.close();
+      if (msg.type === "connected") {
+        socketClientId = msg.clientId;
+        if (reloadIfServerChanged(msg.version)) {
+          socket = null;
+          socketClientId = null;
+          clearHeartbeat();
+          currentSocket.close();
+        }
         return;
       }
       if (!("channel" in msg)) return;
@@ -236,6 +246,7 @@ function connectSocket() {
     clearHeartbeat();
     notifyConnectionState(false);
     socket = null;
+    socketClientId = null;
     if (shouldReconnect && hasActiveListeners()) {
       scheduleReconnect();
     }
@@ -311,3 +322,19 @@ export const subscribeToStatus = (listener: StatusListener) => {
 };
 
 export const isWebSocketOpen = () => socket?.readyState === OPEN;
+
+export const getWebSocketClientId = () => socketClientId;
+
+export const sendWebSocketMessage = (payload: PlayerConnectClientMessage): boolean => {
+  if (socket?.readyState !== OPEN) return false;
+  const serialized = JSON.stringify(payload);
+  if (new TextEncoder().encode(serialized).byteLength > MAX_CONNECT_MESSAGE_BYTES) {
+    return false;
+  }
+  try {
+    socket.send(serialized);
+    return true;
+  } catch {
+    return false;
+  }
+};

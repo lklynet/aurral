@@ -33,10 +33,12 @@ export type LibraryMenuItem = {
   icon?: MenuIcon;
   disabled?: boolean;
   danger?: boolean;
+  accent?: "success";
   selected?: boolean;
   checked?: boolean;
   radio?: boolean;
   separatorBefore?: boolean;
+  sectionTitle?: string;
   closeBeforeSelect?: boolean;
   keepOpen?: boolean;
   onSelect?: (event?: ReactMouseEvent<HTMLElement>) => unknown;
@@ -213,6 +215,7 @@ type LibraryItemMenuProps = {
   renderAdditionalItems?: (props: { closeMenu: (restoreFocus?: boolean) => void }) => ReactNode;
   onMenuOpen?: () => void;
   triggerIcon?: ReactNode;
+  triggerText?: string;
   triggerLabel?: string;
   triggerClassName?: string;
   menuLabel?: string;
@@ -243,7 +246,7 @@ function LibraryMenuActionButton({
     <button
       type="button"
       role={role}
-      className={`artist-menu-item${item.danger ? " artist-menu-item--danger" : ""}${item.selected ? " is-selected" : ""}`}
+      className={`artist-menu-item${item.danger ? " artist-menu-item--danger" : ""}${item.accent === "success" ? " artist-menu-item--success" : ""}${item.selected ? " is-selected" : ""}`}
       onClick={(event) => onAction(event, item)}
       disabled={item.disabled || Boolean(pendingAction)}
       aria-checked={role === "menuitem" ? undefined : Boolean(item.checked ?? item.selected)}
@@ -293,12 +296,18 @@ function LibraryMenuItemRow({
   const separator = item.separatorBefore ? (
     <div className="native-library-item-menu__separator" />
   ) : null;
+  const heading = item.sectionTitle ? (
+    <div className="native-library-item-menu__heading" role="presentation">
+      {item.sectionTitle}
+    </div>
+  ) : null;
   const trailing = item.id === additionalItemsAfter ? renderAdditionalItems?.({ closeMenu }) : null;
 
   if (Array.isArray(item.submenuItems)) {
     return (
       <div>
         {separator}
+        {heading}
         <LibraryItemSubmenu
           label={item.label}
           icon={Icon}
@@ -313,6 +322,7 @@ function LibraryMenuItemRow({
     return (
       <div>
         {separator}
+        {heading}
         <RouteLink
           to={item.to}
           state={item.state}
@@ -335,6 +345,7 @@ function LibraryMenuItemRow({
   return (
     <div>
       {separator}
+      {heading}
       <LibraryMenuActionButton item={item} pendingAction={pendingAction} onAction={onAction} />
       {trailing}
     </div>
@@ -361,6 +372,7 @@ export const LibraryItemMenu = forwardRef(function LibraryItemMenu(
     renderAdditionalItems,
     onMenuOpen,
     triggerIcon = <MoreVertical aria-hidden="true" />,
+    triggerText,
     triggerLabel = `${label} options`,
     triggerClassName,
     menuLabel = `${label} actions`,
@@ -659,6 +671,9 @@ export const LibraryItemMenu = forwardRef(function LibraryItemMenu(
         }}
       >
         {triggerIcon}
+        {triggerText ? (
+          <span className="native-library-item-menu__trigger-text">{triggerText}</span>
+        ) : null}
       </TooltipButton>
       {open && position
         ? createPortal(

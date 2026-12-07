@@ -1,5 +1,5 @@
 import { useState, type SyntheticEvent } from "react";
-import { useAudioQueue } from "../contexts/audioQueueContext";
+import { useAudioConnect, useAudioQueue } from "../contexts/audioQueueContext";
 import ArtworkImage from "./ArtworkImage";
 import PlayerDevicesButton from "./PlayerDevicesButton";
 import { PlayerMiniProgress } from "./PlayerProgress";
@@ -41,10 +41,12 @@ function SidebarPlayerArt({
 }
 
 function SidebarPlayerControls({
+  hasTrack,
   playing,
   isLoading,
   togglePlayPause,
 }: {
+  hasTrack: boolean;
   playing: boolean;
   isLoading: boolean;
   togglePlayPause: () => void;
@@ -53,15 +55,17 @@ function SidebarPlayerControls({
   return (
     <>
       <PlayerDevicesButton className="sidebar-player__toggle" />
-      <button
-        type="button"
-        className="sidebar-player__toggle"
-        onClick={togglePlayPause}
-        aria-busy={isLoading || undefined}
-        aria-label={playing ? "Pause" : "Play"}
-      >
-        <PlayPauseIcon aria-hidden="true" />
-      </button>
+      {hasTrack ? (
+        <button
+          type="button"
+          className="sidebar-player__toggle"
+          onClick={togglePlayPause}
+          aria-busy={isLoading || undefined}
+          aria-label={playing ? "Pause" : "Play"}
+        >
+          <PlayPauseIcon aria-hidden="true" />
+        </button>
+      ) : null}
     </>
   );
 }
@@ -84,11 +88,44 @@ function SidebarPlayerLabel({
   );
 }
 
-function SidebarPlayer({ iconsOnly, onRestore, onTooltip }: SidebarPlayerProps) {
-  const { currentTrack, isPlaying, isStarting, isLoading, togglePlayPause } = useAudioQueue();
-  const [failedArtwork, setFailedArtwork] = useState<string | null>(null);
+function sidebarPlayerCopy(
+  currentTrack: ReturnType<typeof useAudioQueue>["currentTrack"],
+  controlledName: string | null,
+) {
   const title = currentTrack?.title || "Nothing playing";
-  const playing = isPlaying || isStarting;
+  const subtitle = controlledName ? `Controlling ${controlledName}` : currentTrack?.artist;
+  let openLabel = "Show player";
+  if (controlledName) openLabel = `Show player: Controlling ${controlledName}`;
+  else if (currentTrack) openLabel = `Show player: ${title}`;
+  return { title, subtitle, openLabel };
+}
+
+function canShowSidebarControls(
+  iconsOnly: boolean,
+  hasTrack: boolean,
+  otherCount: number,
+  hasControlled: boolean,
+  hasQueueElsewhere: boolean,
+) {
+  return !iconsOnly && (hasTrack || otherCount > 0 || hasControlled || hasQueueElsewhere);
+}
+
+function SidebarPlayer({ iconsOnly, onRestore, onTooltip }: SidebarPlayerProps) {
+  const { currentTrack, isPlaying, isStarting, isLoading, togglePlayPause, queueElsewhere } =
+    useAudioQueue();
+  const { otherDevices, controlledDevice } = useAudioConnect();
+  const [failedArtwork, setFailedArtwork] = useState<string | null>(null);
+  const { title, subtitle, openLabel } = sidebarPlayerCopy(
+    currentTrack,
+    controlledDevice?.name ?? null,
+  );
+  const showControls = canShowSidebarControls(
+    iconsOnly,
+    Boolean(currentTrack),
+    otherDevices.length,
+    Boolean(controlledDevice),
+    Boolean(queueElsewhere),
+  );
 
   return (
     <div className={`sidebar-player${iconsOnly ? " sidebar-player--icons" : ""}`}>
@@ -98,18 +135,19 @@ function SidebarPlayer({ iconsOnly, onRestore, onTooltip }: SidebarPlayerProps) 
         onClick={onRestore}
         onMouseEnter={onTooltip}
         onFocus={onTooltip}
-        aria-label={currentTrack ? `Show player: ${title}` : "Show player"}
+        aria-label={openLabel}
       >
         <SidebarPlayerArt
           artwork={currentTrack?.artwork}
           failedArtwork={failedArtwork}
           onError={setFailedArtwork}
         />
-        <SidebarPlayerLabel iconsOnly={iconsOnly} title={title} artist={currentTrack?.artist} />
+        <SidebarPlayerLabel iconsOnly={iconsOnly} title={title} artist={subtitle} />
       </button>
-      {currentTrack && !iconsOnly ? (
+      {showControls ? (
         <SidebarPlayerControls
-          playing={playing}
+          hasTrack={Boolean(currentTrack)}
+          playing={isPlaying || isStarting}
           isLoading={isLoading}
           togglePlayPause={togglePlayPause}
         />

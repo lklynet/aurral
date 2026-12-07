@@ -39,7 +39,7 @@ import {
   Volume2,
   VolumeX,
 } from "./icons";
-import { useAudioQueue, useAudioVolume } from "../contexts/audioQueueContext";
+import { useAudioConnect, useAudioQueue, useAudioVolume } from "../contexts/audioQueueContext";
 import { useToast } from "../contexts/ToastContext.tsx";
 import { useAuth } from "../contexts/AuthContext.tsx";
 import { usePlayerFavorite } from "../hooks/usePlayerFavorite.ts";
@@ -148,19 +148,23 @@ type GlobalPlayerBarProps = {
 };
 
 function PlayerVolumeControl() {
-  const { volume, muted, setVolume, toggleMute } = useAudioVolume();
+  const { volume, muted, canSetVolume, setVolume, toggleMute } = useAudioVolume();
   const volumePercent = muted ? 0 : Math.round(volume * 100);
   const handleVolumeChange = (event: ChangeEvent<HTMLInputElement>) => {
     const nextVolume = Math.min(Math.max(Number(event.target.value) || 0, 0), 100);
     setVolume(nextVolume / 100);
   };
+  let muteLabel = "Volume controlled on device";
+  if (canSetVolume) muteLabel = volumePercent <= 0 ? "Unmute" : "Mute";
+  const muteTitle = canSetVolume ? `${muteLabel} (${PLAYER_SHORTCUTS.mute.label})` : muteLabel;
   return (
     <>
       <TooltipButton
         tooltipPlacement="top"
-        title={`${volumePercent <= 0 ? "Unmute" : "Mute"} (${PLAYER_SHORTCUTS.mute.label})`}
-        aria-label={volumePercent <= 0 ? "Unmute" : "Mute"}
-        aria-keyshortcuts={PLAYER_SHORTCUTS.mute.keys}
+        title={muteTitle}
+        aria-label={muteLabel}
+        aria-keyshortcuts={canSetVolume ? PLAYER_SHORTCUTS.mute.keys : undefined}
+        disabled={!canSetVolume}
         onClick={toggleMute}
         className="btn btn-ghost btn-icon btn-xs global-player__volume-toggle"
       >
@@ -176,10 +180,11 @@ function PlayerVolumeControl() {
         max="100"
         step="1"
         value={volumePercent}
+        disabled={!canSetVolume}
         onChange={handleVolumeChange}
         className="volume-slider global-player__volume"
         style={{ "--volume-percent": `${volumePercent}%` }}
-        aria-label="Volume"
+        aria-label={canSetVolume ? "Volume" : "Volume controlled on device"}
       />
     </>
   );
@@ -266,12 +271,35 @@ function EmptyPlayerBar({
   minimizedClass: string;
   onMinimize: () => void;
 }) {
+  const { queueElsewhere } = useAudioQueue();
+  const { otherDevices, controlledDevice } = useAudioConnect();
+  const connectable =
+    otherDevices.length > 0 || Boolean(controlledDevice) || Boolean(queueElsewhere);
+  const remoteLabel = controlledDevice ? `Controlling ${controlledDevice.name}` : null;
   return (
     <div
-      className={`global-player global-player--empty${minimizedClass}`}
+      className={`global-player global-player--empty${connectable ? " global-player--connectable" : ""}${minimizedClass}`}
       role="region"
       aria-label="Global audio player"
     >
+      {connectable ? (
+        <div className="global-player__mini global-player__mini--empty">
+          <div className="global-player__mini-open">
+            <span className="global-player__art global-player__art--mini" aria-hidden="true">
+              <Music />
+            </span>
+            <span className="global-player__mini-copy">
+              <span className="global-player__title">Nothing playing</span>
+              {remoteLabel ? (
+                <span className="global-player__subtitle global-player__subtitle--remote">
+                  {remoteLabel}
+                </span>
+              ) : null}
+            </span>
+          </div>
+          <PlayerDevicesButton className="global-player__mini-control" />
+        </div>
+      ) : null}
       <div className="global-player__inner">
         <div className="global-player__track">
           <MinimizeArtButton onMinimize={onMinimize}>
@@ -312,7 +340,7 @@ function EmptyPlayerBar({
           </div>
         </div>
         <div className="global-player__side">
-          <PlayerDevicesButton className="btn btn-ghost btn-icon btn-xs" />
+          <PlayerDevicesButton className="btn btn-ghost btn-icon btn-xs" showControllingLabel />
         </div>
       </div>
     </div>
@@ -404,8 +432,14 @@ function MiniPlayerBar({
   onTogglePlayPause: () => void;
   onPlayNext: () => void;
 }) {
+  const { controlledDevice } = useAudioConnect();
   const playing = isPlaying || isStarting;
   const PlayPauseIcon = playing ? Pause : Play;
+  let subtitle = [currentTrack.isPreview ? "Preview" : "", artistLabel, albumLabel]
+    .filter(Boolean)
+    .join(" · ");
+  if (playbackError) subtitle = playbackError;
+  else if (controlledDevice) subtitle = `Controlling ${controlledDevice.name}`;
   return (
     <div className="global-player__mini">
       <PlayerMiniProgress />
@@ -420,11 +454,10 @@ function MiniPlayerBar({
         {artworkNode}
         <span className="global-player__mini-copy">
           <span className="global-player__title">{currentTrack.title}</span>
-          <span className="global-player__subtitle">
-            {playbackError ||
-              [currentTrack.isPreview ? "Preview" : "", artistLabel, albumLabel]
-                .filter(Boolean)
-                .join(" · ")}
+          <span
+            className={`global-player__subtitle${!playbackError && controlledDevice ? " global-player__subtitle--remote" : ""}`}
+          >
+            {subtitle}
           </span>
         </span>
       </button>
@@ -479,6 +512,12 @@ function NowPlayingSheetBodyStage({
       {artworkNode}
     </button>
   );
+}
+
+function NowPlayingRemoteNotice() {
+  const { controlledDevice } = useAudioConnect();
+  if (!controlledDevice) return null;
+  return <p className="now-playing__remote">Controlling {controlledDevice.name}</p>;
 }
 
 function NowPlayingSheetMeta({
@@ -540,6 +579,7 @@ function NowPlayingSheetMeta({
           <PlayerMetaLink label={albumLabel} path={albumLink} />
         </p>
       ) : null}
+      <NowPlayingRemoteNotice />
       {playbackError ? (
         <p className="now-playing__error" role="alert">
           {playbackError}
@@ -764,6 +804,8 @@ function NowPlayingSheet({
   onToggleRepeat: () => void;
   onStartRadio: () => void;
 }) {
+  const { controlledDevice } = useAudioConnect();
+  const { canSetVolume } = useAudioVolume();
   return createPortal(
     <div
       className={`now-playing-backdrop is-${sheetPresence}`}
@@ -865,6 +907,12 @@ function NowPlayingSheet({
             onPlayNext={onPlayNext}
             onToggleRepeat={onToggleRepeat}
           />
+
+          {controlledDevice && canSetVolume ? (
+            <div className="now-playing__volume">
+              <PlayerVolumeControl />
+            </div>
+          ) : null}
 
           <NowPlayingSheetActions
             sheetView={sheetView}
@@ -1163,7 +1211,7 @@ function DesktopPlayerBar({
       </div>
 
       <div className="global-player__side">
-        <PlayerDevicesButton className="btn btn-ghost btn-icon btn-xs" />
+        <PlayerDevicesButton className="btn btn-ghost btn-icon btn-xs" showControllingLabel />
         <LibraryItemMenu
           label={currentTrack.title || "Track"}
           contextMenu={false}
