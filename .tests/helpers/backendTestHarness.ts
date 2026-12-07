@@ -27,6 +27,7 @@ const RESET_TABLES = [
   "job_schedules",
   "slskd_transfer_history",
   "download_jobs",
+  "announced_library_downloads",
   "rejected_download_sources",
   "download_cancellations",
   "download_provider_work",

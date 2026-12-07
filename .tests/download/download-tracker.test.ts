@@ -1928,15 +1928,37 @@ test("a stale job object stored inactive announces the finish another process ac
 });
 
 test("a started job that another process finished and a retry announces again", async () => {
+  const { LibraryDownloadChanges } =
+    await import("../../backend/services/downloadJobs/libraryDownloadEvents.ts");
   const tracker = new DownloadTracker({ enqueuePipeline });
+  const web = new LibraryDownloadChanges();
   const settled = stream.settled;
   const id = createTrackedJob(tracker, { artistName: "Artist", trackName: "Song" }, "library");
   assert.deepEqual(await settled(), [{ started: [id], finished: [] }]);
 
-  tracker.libraryChanges.observe({ started: [], finished: [id] });
   db.prepare("UPDATE download_jobs SET status = 'failed' WHERE id = ?").run(id);
+  web.note(id);
+  assert.deepEqual(await settled(), [{ started: [], finished: [id] }]);
   tracker.setPending(id);
   assert.deepEqual(await settled(), [{ started: [id], finished: [] }]);
+});
+
+test("a job whose album changes after it started is announced again with the new album", async () => {
+  const tracker = new DownloadTracker({ enqueuePipeline });
+  const id = createTrackedJob(
+    tracker,
+    { artistName: "Artist", trackName: "Song", albumMbid: "album-1" },
+    "library",
+  );
+  const albums = async () =>
+    (await stream.changes()).map((change) => change.started.map((ref) => ref.albumMbid));
+  assert.deepEqual(await albums(), [["album-1"]]);
+
+  tracker.libraryChanges.note(id);
+  assert.deepEqual(await albums(), []);
+  db.prepare("UPDATE download_jobs SET album_mbid = 'album-2' WHERE id = ?").run(id);
+  tracker.libraryChanges.note(id);
+  assert.deepEqual(await albums(), [["album-2"]]);
 });
 
 test("an update that changes no row announces nothing", async () => {

@@ -87,7 +87,7 @@ type ScanOptions = {
   metadataEnricher?: MetadataEnricher | null;
   syncSearch?: boolean | "auto";
   isExcluded?: (filePath: string) => boolean;
-  changedFiles?: Set<string>;
+  changedFiles?: ChangedFiles;
   existingStates?: Map<string, LibraryMediaFileState> | null;
   searchState?: { synced: boolean };
   progress?: LibraryScanPart;
@@ -639,6 +639,11 @@ const legacyArtistIdStmt = db.prepare<[number], Pick<LibraryAlbumsRow, "artist_i
   "SELECT artist_id FROM library_albums WHERE id = ?",
 );
 
+// previousAlbumIds holds the albums retagged files left, which no row names once the scan rewrites it.
+export class ChangedFiles extends Set<string> {
+  readonly previousAlbumIds = new Set<number>();
+}
+
 export async function scanMusicRoot({
   rootPath,
   source = "aurral",
@@ -650,7 +655,7 @@ export async function scanMusicRoot({
   metadataEnricher = null,
   syncSearch = true,
   isExcluded = () => false,
-  changedFiles = new Set(),
+  changedFiles = new ChangedFiles(),
   existingStates = null,
   searchState,
   progress,
@@ -829,6 +834,9 @@ export async function scanMusicRoot({
         unseenPaths?.delete(filePath);
         seenPaths.add(filePath);
         changedFiles.add(filePath);
+        if (existing?.album_id && existing.album_id !== album.id) {
+          changedFiles.previousAlbumIds.add(existing.album_id);
+        }
         result.filesIndexed += 1;
         if (readIds && media && media.last_seen_scan_id !== scanId) unchangedReads.push(media.id);
       };
@@ -1013,7 +1021,7 @@ export async function scanMusicRoot({
 export async function scanMusicRoots({
   rootPaths = [],
   changedPaths = null,
-  changedFiles = new Set(),
+  changedFiles = new ChangedFiles(),
   progressFor = () => undefined,
   ...options
 }: Omit<ScanOptions, "rootPath" | "progress"> & {

@@ -18,6 +18,7 @@ import { scheduleReleaseMetadataRefresh } from "./releaseMetadataSync.ts";
 import { logger, safeLogDiagnostic } from "./logger.ts";
 import { websocketService } from "./websocketService.ts";
 import { createLibraryScanProgress, readLibraryScanProgress } from "./libraryScanProgress.ts";
+import type { ChangedFiles } from "./libraryFileScanner.ts";
 import { unknownList } from "../../lib/unknownList.ts";
 
 const LIBRARY_SCAN_REGISTRY_KEY = "pendingLibraryScanJob";
@@ -627,34 +628,50 @@ const tracksMissingJobFilesStmt = db
   )
   .pluck();
 
-const changedFileMbidsStmt = db.prepare<
+const changedFileAlbumsStmt = db.prepare<[string], { path: string; album_id: number }>(
+  `SELECT media.path, media.album_id FROM json_each(?) AS wanted
+     JOIN library_media_files media ON media.path = wanted.value
+     JOIN library_albums album ON album.id = media.album_id`,
+);
+const albumMbidsStmt = db.prepare<
   [string],
-  Pick<LibraryMediaFilesRow, "path"> & {
-    album_mbid: string | null;
-    release_group_mbid: string | null;
-    artist_mbid: string | null;
-  }
+  { album_mbid: string | null; release_group_mbid: string | null; artist_mbid: string | null }
 >(
-  `SELECT media.path, album.mbid AS album_mbid, album.release_group_mbid, artist.mbid AS artist_mbid
+  `SELECT album.mbid AS album_mbid, album.release_group_mbid, artist.mbid AS artist_mbid
    FROM json_each(?) AS wanted
-   JOIN library_media_files media ON media.path = wanted.value
-   JOIN library_albums album ON album.id = media.album_id
+   JOIN library_albums album ON album.id = wanted.value
    LEFT JOIN library_artists artist ON artist.id = album.artist_id`,
 );
+const albumCreditMbidsStmt = db
+  .prepare<[string], string>(
+    `SELECT credit.artist_mbid FROM json_each(?) AS wanted
+     JOIN library_album_credits credit ON credit.album_id = wanted.value`,
+  )
+  .pluck();
 
-export function changedFileMbids(changedFiles: Set<string>, metadataResolved: boolean) {
-  if (metadataResolved) return { albumMbids: null, artistMbids: null };
+const REFRESH_ALL = { albumMbids: null, artistMbids: null };
+
+// Null lists tell clients to refresh everything. Empty lists mean nothing changed.
+export function changedFileMbids(
+  changedFiles: ChangedFiles,
+  { metadataResolved, resumed }: { metadataResolved: boolean; resumed: boolean },
+) {
+  if (metadataResolved || resumed) return REFRESH_ALL;
+  if (changedFiles.size === 0) return { albumMbids: [], artistMbids: [] };
+  const rows = changedFileAlbumsStmt.all(JSON.stringify([...changedFiles]));
+  if (new Set(rows.map((row) => row.path)).size < changedFiles.size) return REFRESH_ALL;
+  const albumIds = [
+    ...new Set([...rows.map((row) => row.album_id), ...changedFiles.previousAlbumIds]),
+  ];
+  const albums = albumMbidsStmt.all(JSON.stringify(albumIds));
+  if (albums.length < albumIds.length) return REFRESH_ALL;
   const albumMbids = new Set<string>();
-  const artistMbids = new Set<string>();
-  const resolved = new Set<string>();
-  if (changedFiles.size > 0) {
-    for (const row of changedFileMbidsStmt.all(JSON.stringify([...changedFiles]))) {
-      resolved.add(row.path);
-      for (const mbid of [row.album_mbid, row.release_group_mbid]) if (mbid) albumMbids.add(mbid);
-      if (row.artist_mbid) artistMbids.add(row.artist_mbid);
-    }
+  const artistMbids = new Set(albumCreditMbidsStmt.all(JSON.stringify(albumIds)));
+  for (const row of albums) {
+    for (const mbid of [row.album_mbid, row.release_group_mbid]) if (mbid) albumMbids.add(mbid);
+    if (row.artist_mbid) artistMbids.add(row.artist_mbid);
   }
-  if (resolved.size < changedFiles.size) return { albumMbids: null, artistMbids: null };
+  if (albumMbids.size === 0 && artistMbids.size === 0) return REFRESH_ALL;
   return { albumMbids: [...albumMbids], artistMbids: [...artistMbids] };
 }
 
@@ -694,11 +711,12 @@ const {
   processJob: async (payload, job) => {
     const { scanConfiguredLibrary, LIBRARY_INDEX_FINISHING_STEPS } =
       await import("./libraryIndexService.ts");
+    const { ChangedFiles } = await import("./libraryFileScanner.ts");
     const { includeReadOnly, force, changedPaths, readSince, resumed } = beginLibraryScanJob(
       job.id,
       payload,
     );
-    const changedFiles = new Set<string>();
+    const changedFiles = new ChangedFiles();
     const startedAt = Date.now();
     const progress = createLibraryScanProgress(job.id, LIBRARY_INDEX_FINISHING_STEPS + 4);
     const { readOnly, metadataResolved } = await scanConfiguredLibrary({
@@ -730,7 +748,7 @@ const {
     finishLibraryScanAttempt({ force, complete });
     websocketService.broadcast("library", {
       type: "library_scan_completed",
-      ...changedFileMbids(changedFiles, metadataResolved),
+      ...changedFileMbids(changedFiles, { metadataResolved, resumed }),
     });
   },
   resolveRetry(error, job) {

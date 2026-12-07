@@ -92,6 +92,19 @@ test("applying a change twice, or finishing an unknown job, leaves the state as 
   assert.equal(isAlbumDownloading(finished, "album-1"), false);
 });
 
+test("a started change for a job the state holds replaces it", () => {
+  const held = applyActiveDownloadsChange(createActiveDownloads(), { started: [albumJob("a")] });
+  const moved = applyActiveDownloadsChange(held, {
+    started: [
+      job("a", { albumMbid: "album-2", artistMbid: "artist-1", requestGroupId: "group-1" }),
+    ],
+  });
+  assert.notEqual(moved, held);
+  assert.equal(moved.jobs.size, 1);
+  assert.equal(isAlbumDownloading(moved, "album-1"), false);
+  assert.equal(isAlbumDownloading(moved, "album-2"), true);
+});
+
 test("a change keeps the job map and the index follows the new state", () => {
   const state = activeDownloadsFromRefs(
     Array.from({ length: 2000 }, (_, index) => job(String(index), { albumMbid: `album-${index}` })),

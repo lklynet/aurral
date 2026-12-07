@@ -5,6 +5,7 @@ import { isServiceUnavailable } from "../../lib/http.ts";
 import type { LibraryArtistsRow, DownloadJobsRow } from "../db/rows.ts";
 import { resolveDownloadRoot } from "./downloadPaths.ts";
 import {
+  ChangedFiles,
   countAudioFiles,
   createPathScopeMatcher,
   scanMusicRoot,
@@ -144,7 +145,7 @@ async function syncLibraryFlowFiles(
   force: boolean,
   readSince: number | null,
   changedPaths: string[] | null,
-  changedFiles: Set<string>,
+  changedFiles: ChangedFiles,
   searchState: { synced: boolean },
   progress: LibraryScanProgressTracker,
 ): Promise<FolderScan> {
@@ -348,7 +349,7 @@ async function scanReadOnlyFolders(
     force: boolean;
     readSince: number | null;
     isExcluded: ReturnType<typeof createLibraryScanExclusion>;
-    changedFiles: Set<string>;
+    changedFiles: ChangedFiles;
     searchState: { synced: boolean };
     progress: LibraryScanProgressTracker;
   },
@@ -438,11 +439,11 @@ export async function scanConfiguredLibrary({
   force = false,
   readSince = null,
   resumed = false,
-  changedFiles = new Set(),
+  changedFiles = new ChangedFiles(),
   progress = untrackedLibraryScan,
 }: LibraryScanRequest & {
   musicRoot?: string;
-  changedFiles?: Set<string>;
+  changedFiles?: ChangedFiles;
   progress?: LibraryScanProgressTracker;
   // See scanMusicRoot.
   readSince?: number | null;

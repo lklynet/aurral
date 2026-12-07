@@ -2,6 +2,7 @@ import { websocketService, type WebSocketClient } from "../websocketService.ts";
 import {
   LIBRARY_DOWNLOADS_CHANNEL,
   LIBRARY_DOWNLOADS_CHUNK,
+  forgetAnnouncedLibraryDownloads,
   getActiveLibraryRefs,
 } from "./libraryDownloadEvents.ts";
 
@@ -28,6 +29,7 @@ function sendSnapshot(websocket: SnapshotTransport, client: WebSocketClient) {
 export function startLibraryDownloadSnapshots({
   websocket = websocketService,
 }: { websocket?: SnapshotTransport } = {}) {
+  forgetAnnouncedLibraryDownloads();
   const onSubscribed = (client: WebSocketClient, channels: string[]) => {
     if (channels.includes(LIBRARY_DOWNLOADS_CHANNEL)) sendSnapshot(websocket, client);
   };

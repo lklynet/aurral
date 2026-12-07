@@ -45,6 +45,19 @@ const selectActiveByIdsStmt = db.prepare<[string], RefRow>(
    WHERE id IN (SELECT value FROM json_each(?)) AND ${ACTIVE_LIBRARY}`,
 );
 
+const announceStmt = db.prepare<[string, string]>(
+  `INSERT INTO announced_library_downloads (job_id, ref) VALUES (?, ?)
+   ON CONFLICT(job_id) DO UPDATE SET ref = excluded.ref WHERE ref IS NOT excluded.ref`,
+);
+const forgetStmt = db.prepare<[string]>("DELETE FROM announced_library_downloads WHERE job_id = ?");
+const isAnnouncedStmt = db
+  .prepare<[string], number>("SELECT 1 FROM announced_library_downloads WHERE job_id = ?")
+  .pluck();
+
+const forgetAllStmt = db.prepare("DELETE FROM announced_library_downloads");
+
+export const forgetAnnouncedLibraryDownloads = () => forgetAllStmt.run();
+
 const refsFromRow = ({ id, ...row }: RefRow): LibraryDownloadRef[] =>
   id
     ? [
@@ -74,17 +87,15 @@ async function broadcastChange(change: LibraryDownloadsChange) {
 
 // Writers note the ids they touched. One microtask after the synchronous
 // run, flush reads those ids' committed rows and announces only the
-// difference from what this process announced before, so a rolled-back
-// write, a stale job object or a no-op update announces nothing.
+// difference from announced_library_downloads, which every process shares, so
+// a rolled-back write, a stale job object or a no-op update announces nothing.
 export class LibraryDownloadChanges {
   declare touched: Set<string>;
   declare created: Set<string>;
-  declare sent: Set<string>;
 
   constructor() {
     this.touched = new Set();
     this.created = new Set();
-    this.sent = new Set();
   }
 
   note(id: string, { created = false }: { created?: boolean } = {}) {
@@ -95,13 +106,7 @@ export class LibraryDownloadChanges {
 
   noteDeleted(job: { id: string; playlistType?: string | null; status: string }) {
     if (job.playlistType !== "library") return;
-    if (isActiveStatus(job.status) || this.sent.has(job.id)) this.note(job.id);
-  }
-
-  // Another process announced these through this one, so they count as sent.
-  observe({ started, finished }: LibraryDownloadsChange) {
-    for (const ref of started) this.sent.add(ref.id);
-    for (const id of finished) this.sent.delete(id);
+    if (isActiveStatus(job.status) || isAnnouncedStmt.get(job.id) === 1) this.note(job.id);
   }
 
   flush() {
@@ -121,10 +126,8 @@ export class LibraryDownloadChanges {
       for (const id of ids) {
         const ref = active.get(id);
         if (ref) {
-          if (this.sent.has(id)) continue;
-          this.sent.add(id);
-          started.push(ref);
-        } else if (this.sent.delete(id) || !created.has(id)) {
+          if (announceStmt.run(id, JSON.stringify(ref)).changes > 0) started.push(ref);
+        } else if (forgetStmt.run(id).changes > 0 || !created.has(id)) {
           finished.push(id);
         }
       }

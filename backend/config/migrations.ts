@@ -1379,6 +1379,17 @@ const storeLibraryScanReads: Migration = (db) =>
     );
   `);
 
+// The Library downloads every process has announced on the library-downloads
+// channel, so a job one process announced and another finished starts again
+// when it returns.
+const storeAnnouncedLibraryDownloads: Migration = (db) =>
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS announced_library_downloads (
+      job_id TEXT PRIMARY KEY,
+      ref TEXT NOT NULL
+    ) WITHOUT ROWID;
+  `);
+
 export const migrations: Migration[] = [
   createAurral3Schema,
   indexFinishedDownloadNames,
@@ -1438,6 +1449,7 @@ export const migrations: Migration[] = [
   addJobClaimGeneration,
   indexLibraryUpdatedAt,
   storeLibraryScanReads,
+  storeAnnouncedLibraryDownloads,
 ];
 
 export function migrate(db: Database.Database, steps: readonly Migration[] = migrations) {

@@ -235,7 +235,8 @@ test("a full rescan resumed after it stopped reads only files it has not read si
   const { mkdtemp, mkdir, rm, writeFile } = await import("node:fs/promises");
   const os = await import("node:os");
   const path = await import("node:path");
-  const { scanMusicRoot } = await import("../../backend/services/libraryFileScanner.ts");
+  const { ChangedFiles, scanMusicRoot } =
+    await import("../../backend/services/libraryFileScanner.ts");
   const { db } = await import("../../backend/config/db-sqlite.ts");
   const root = await mkdtemp(path.join(os.tmpdir(), "aurral-scan-resume-"));
   try {
@@ -276,7 +277,7 @@ test("a full rescan resumed after it stopped reads only files it has not read si
     await writeFile(added, "audio");
     await writeFile(newFolder, "audio");
     reads.length = 0;
-    const changedFiles = new Set<string>();
+    const changedFiles = new ChangedFiles();
     await scanMusicRoot({
       rootPath: root,
       force: true,
@@ -348,6 +349,48 @@ test("a full rescan records the unchanged files it read every few seconds, so a 
   } finally {
     vi.useRealTimers();
     db.prepare("DELETE FROM library_scan_reads").run();
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test("a retagged file records the album it left, and an unmoved changed file records none", async () => {
+  const { mkdtemp, rm, writeFile } = await import("node:fs/promises");
+  const os = await import("node:os");
+  const path = await import("node:path");
+  const { ChangedFiles, scanMusicRoot } =
+    await import("../../backend/services/libraryFileScanner.ts");
+  const { db } = await import("../../backend/config/db-sqlite.ts");
+  const root = await mkdtemp(path.join(os.tmpdir(), "aurral-scan-retag-"));
+  try {
+    const moved = path.join(root, "01 Moved.flac");
+    const stayed = path.join(root, "02 Stayed.flac");
+    for (const filePath of [moved, stayed]) await writeFile(filePath, "audio");
+    let movedAlbum = "Album A";
+    const metadataReader = async (filePath: string) => ({
+      common: {
+        albumArtist: "Retag Artist",
+        album: filePath === moved ? movedAlbum : "Album A",
+        title: path.basename(filePath, ".flac"),
+      },
+      format: { duration: 60 },
+    });
+    await scanMusicRoot({ rootPath: root, metadataReader });
+    const albumOf = (filePath: string) =>
+      db
+        .prepare<[string], number>("SELECT album_id FROM library_media_files WHERE path = ?")
+        .pluck()
+        .get(filePath)!;
+    const albumA = albumOf(moved);
+
+    movedAlbum = "Album B";
+    await writeFile(moved, "audio, retagged");
+    await writeFile(stayed, "audio, edited");
+    const changedFiles = new ChangedFiles();
+    await scanMusicRoot({ rootPath: root, metadataReader, changedFiles });
+    assert.deepEqual([...changedFiles].toSorted(), [moved, stayed].toSorted());
+    assert.notEqual(albumOf(moved), albumA);
+    assert.deepEqual([...changedFiles.previousAlbumIds], [albumA]);
+  } finally {
     await rm(root, { recursive: true, force: true });
   }
 });

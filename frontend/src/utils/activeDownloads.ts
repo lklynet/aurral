@@ -68,6 +68,14 @@ const toJob = (ref: LibraryDownloadRef): ActiveJob => ({
   grouped: Boolean(ref.requestGroupId),
 });
 
+const sameJob = (left: ActiveJob, right: ActiveJob) =>
+  left.mbid === right.mbid &&
+  left.artistName === right.artistName &&
+  left.trackName === right.trackName &&
+  left.albumMbid === right.albumMbid &&
+  left.artistMbid === right.artistMbid &&
+  left.grouped === right.grouped;
+
 const keepOptimistic = (jobs: Map<string, ActiveJob>, previous: ActiveDownloads | undefined) => {
   for (const [id, job] of previous?.jobs ?? []) {
     if (id.startsWith(OPTIMISTIC_PREFIX)) jobs.set(id, job);
@@ -105,8 +113,10 @@ export const applyActiveDownloadsChange = (
   let changed = false;
   for (const id of change.finished ?? []) changed = state.jobs.delete(id) || changed;
   for (const ref of change.started ?? []) {
-    if (state.jobs.has(ref.id)) continue;
-    state.jobs.set(ref.id, toJob(ref));
+    const job = toJob(ref);
+    const held = state.jobs.get(ref.id);
+    if (held && sameJob(held, job)) continue;
+    state.jobs.set(ref.id, job);
     changed = true;
   }
   return changed ? next(state) : state;

@@ -1634,7 +1634,7 @@
   "frontend/src/pages/ArtistDetails/hooks/useArtistDetails.ts": {
     "complexity": 1,
     "no-nested-ternary": 2,
-    "no-unnecessary-condition": 8
+    "no-unnecessary-condition": 7
   },
   "frontend/src/pages/ArtistDetails/hooks/useArtistDetailsLibrary.ts": {
     "complexity": 2,
@@ -2019,7 +2019,7 @@
     "no-nested-ternary": 2
   },
   "frontend/src/utils/activeDownloads.ts": {
-    "no-unnecessary-condition": 3
+    "no-unnecessary-condition": 2
   },
   "frontend/src/utils/albumAddAction.ts": {
     "complexity": 1
@@ -2037,7 +2037,7 @@
   "frontend/src/utils/api/endpoints/library.ts": {
     "complexity": 1,
     "no-nested-ternary": 1,
-    "no-unnecessary-condition": 12
+    "no-unnecessary-condition": 11
   },
   "frontend/src/utils/artistTaste.ts": {
     "complexity": 1,
