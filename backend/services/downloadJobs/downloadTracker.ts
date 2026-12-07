@@ -487,9 +487,16 @@ const selectLatestUpgradeCheckedAtStmt = db.prepare<[string], { latest: number |
   `SELECT MAX(quality_upgrade_checked_at) AS latest FROM ${JOBS_TABLE}
    WHERE owner_type IN (SELECT value FROM json_each(?))`,
 );
-const selectActiveByPlaylistTypeStmt = db.prepare<[string], DownloadJobsRow>(
-  `SELECT * FROM ${JOBS_TABLE}
-   WHERE owner_type = ? AND status IN ('pending', 'downloading')
+const selectActiveLibraryRefsStmt = db.prepare<
+  [],
+  Pick<
+    DownloadJobsRow,
+    "track_mbid" | "artist_name" | "track_name" | "album_mbid" | "artist_mbid" | "request_group_id"
+  >
+>(
+  `SELECT track_mbid, artist_name, track_name, album_mbid, artist_mbid, request_group_id
+   FROM ${JOBS_TABLE}
+   WHERE owner_type = 'library' AND status IN ('pending', 'downloading')
    ORDER BY created_at ASC, rowid ASC`,
 );
 // Album MBIDs match trimmed and in any case. The first half finds plain ASCII
@@ -2541,8 +2548,8 @@ export class DownloadTracker {
     return count;
   }
 
-  getActiveByPlaylistType(playlistType: string) {
-    return this._toJobs(selectActiveByPlaylistTypeStmt.all(playlistType));
+  getActiveLibraryRefs() {
+    return selectActiveLibraryRefsStmt.all();
   }
 
   getByAlbumMbids(albumMbids: Iterable<unknown>) {

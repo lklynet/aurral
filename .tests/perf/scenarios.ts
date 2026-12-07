@@ -15,6 +15,7 @@ export type Scenario = {
   name: string;
   random?: true;
   writes?: true;
+  activeJobs?: number;
   requests: (context: PerfContext) => string[];
 };
 
@@ -123,6 +124,11 @@ export const scenarios: Scenario[] = [
     requests: ({ missingTrackJobId }) => [
       `/api/playlists/jobs/${encodeURIComponent(missingTrackJobId)}/library-files?q=perf%20track%20001`,
     ],
+  },
+  {
+    name: "active downloads",
+    activeJobs: 20_000,
+    requests: () => ["/api/library/downloads/active"],
   },
   { name: "discover recently added", requests: () => ["/api/library/recent"] },
   { name: "discover releases", requests: () => ["/api/library/recent-releases"] },

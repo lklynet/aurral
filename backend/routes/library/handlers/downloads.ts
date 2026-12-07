@@ -23,15 +23,15 @@ export const getActiveLibraryDownloads = () => {
   const albums = new Set<string>();
   const artists = new Set<string>();
   const tracks = [];
-  for (const job of downloadTracker.getActiveByPlaylistType("library")) {
+  for (const row of downloadTracker.getActiveLibraryRefs()) {
     tracks.push({
-      mbid: job.trackMbid || null,
-      artistName: job.artistName,
-      trackName: job.trackName,
+      mbid: row.track_mbid || null,
+      artistName: row.artist_name,
+      trackName: row.track_name,
     });
-    if (!job.requestGroupId) continue;
-    if (job.albumMbid) albums.add(job.albumMbid);
-    if (job.artistMbid) artists.add(job.artistMbid);
+    if (!row.request_group_id) continue;
+    if (row.album_mbid) albums.add(row.album_mbid);
+    if (row.artist_mbid) artists.add(row.artist_mbid);
   }
   return { albums: [...albums], artists: [...artists], tracks };
 };
