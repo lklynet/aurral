@@ -26,7 +26,7 @@
     "fastest-levenshtein": "^1.0.16",
     "hono": "^4.13.23",
     "html-entities": "^2.6.0",
-    "ipaddr.js": "^1.9.1",
+    "ipaddr.js": "^2.5.0",
     "music-metadata": "^13.0.1",
     "openid-client": "^6.8.8",
     "p-map": "^7.1.1",
