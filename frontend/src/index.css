@@ -15083,6 +15083,7 @@ button.playlist-detail__cover {
 .player-now {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
+  grid-auto-rows: max-content;
   align-content: start;
   min-height: 0;
   flex: 1;
@@ -15193,7 +15194,7 @@ button.playlist-detail__cover {
 
 .player-now__card--flush {
   padding: 0;
-  overflow: hidden;
+  overflow: clip;
 }
 
 .player-now__card-pad {
@@ -15290,6 +15291,8 @@ button.playlist-detail__cover {
 }
 
 .player-now__artist-banner img {
+  position: absolute;
+  inset: 0;
   display: block;
   width: 100%;
   height: 100%;
