@@ -369,34 +369,31 @@ export class PlayerConnectRegistry {
     if (existing && existing.userId !== userId) {
       this.handleDisconnect(clientId);
     }
-    const next: DeviceSession =
-      existing && existing.userId === userId
-        ? {
-            ...existing,
-            writerId: message.writerId,
-            baseName: message.name,
-            kind: message.kind,
-            canSetVolume: message.canSetVolume,
-            outputLabel: message.outputLabel,
-          }
-        : {
-            clientId,
-            userId,
-            writerId: message.writerId,
-            baseName: message.name,
-            kind: message.kind,
-            canSetVolume: message.canSetVolume,
-            outputLabel: message.outputLabel,
-            connectedAt: Date.now(),
-            lastState: null,
-            attachedTo: null,
-            needsFullState: false,
-            resyncTimer: null,
-            resyncAttempts: 0,
-            commandTimestamps: [],
-          };
-
-    this.sessions.set(clientId, next);
+    if (existing && existing.userId === userId) {
+      existing.writerId = message.writerId;
+      existing.baseName = message.name;
+      existing.kind = message.kind;
+      existing.canSetVolume = message.canSetVolume;
+      existing.outputLabel = message.outputLabel;
+    } else {
+      const next: DeviceSession = {
+        clientId,
+        userId,
+        writerId: message.writerId,
+        baseName: message.name,
+        kind: message.kind,
+        canSetVolume: message.canSetVolume,
+        outputLabel: message.outputLabel,
+        connectedAt: Date.now(),
+        lastState: null,
+        attachedTo: null,
+        needsFullState: false,
+        resyncTimer: null,
+        resyncAttempts: 0,
+        commandTimestamps: [],
+      };
+      this.sessions.set(clientId, next);
+    }
     let bucket = this.userSessions.get(userId);
     if (!bucket) {
       bucket = new Set();
@@ -426,6 +423,7 @@ export class PlayerConnectRegistry {
       peer.resyncTimer = null;
       const currentPeer = this.sessions.get(peer.clientId);
       const currentHost = this.sessions.get(hostClientId);
+      if (currentPeer) currentPeer.resyncTimer = null;
       if (
         !currentPeer ||
         !currentHost ||

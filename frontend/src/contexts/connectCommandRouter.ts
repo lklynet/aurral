@@ -122,10 +122,18 @@ function deserializeOptionalSource(
   }).source;
 }
 
+export type CommandEnvelopeMeta = {
+  requestId: string;
+  toClientId: string;
+};
+
+const MAX_ENVELOPE_ID_PLACEHOLDER = "x".repeat(128);
+
 type CommandExecutorMap = {
   [K in ConnectCommand["type"]]: (
     command: Extract<ConnectCommand, { type: K }>,
     handlers: LocalCommandHandlers,
+    meta?: CommandEnvelopeMeta,
   ) => ConnectCommandOutcome | Promise<ConnectCommandOutcome>;
 };
 
@@ -269,14 +277,14 @@ const COMMAND_EXECUTORS: CommandExecutorMap = {
       revision: imported.revision,
     };
   },
-  export_snapshot: (_cmd, h) => {
+  export_snapshot: (_cmd, h, meta) => {
     const snapshot = h.exportSnapshot();
     if (
       snapshot &&
       !fitsConnectMessageBudget({
         type: "player_command_result",
-        requestId: "size_check",
-        toClientId: "size_check",
+        requestId: meta?.requestId ?? MAX_ENVELOPE_ID_PLACEHOLDER,
+        toClientId: meta?.toClientId ?? MAX_ENVELOPE_ID_PLACEHOLDER,
         ok: true,
         snapshot,
       })
@@ -404,6 +412,7 @@ function dispatchAudioMode(
 function dispatchQueueEdit(
   command: Extract<ConnectCommand, { type: QueueEditType }>,
   handlers: LocalCommandHandlers,
+  meta?: CommandEnvelopeMeta,
 ) {
   switch (command.type) {
     case "skip_to":
@@ -421,7 +430,7 @@ function dispatchQueueEdit(
     case "transfer_in":
       return COMMAND_EXECUTORS.transfer_in(command, handlers);
     case "export_snapshot":
-      return COMMAND_EXECUTORS.export_snapshot(command, handlers);
+      return COMMAND_EXECUTORS.export_snapshot(command, handlers, meta);
   }
 }
 
@@ -446,10 +455,11 @@ function dispatchQueueStart(
 export async function executeConnectCommand(
   command: ConnectCommand,
   handlers: LocalCommandHandlers,
+  meta?: CommandEnvelopeMeta,
 ): Promise<ConnectCommandOutcome> {
   if (isTransportCommand(command)) return dispatchTransport(command, handlers);
   if (isAudioModeCommand(command)) return dispatchAudioMode(command, handlers);
-  if (isQueueEditCommand(command)) return dispatchQueueEdit(command, handlers);
+  if (isQueueEditCommand(command)) return dispatchQueueEdit(command, handlers, meta);
   return dispatchQueueStart(command, handlers);
 }
 

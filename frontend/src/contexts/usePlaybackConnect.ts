@@ -51,7 +51,10 @@ export type LocalPlayerAdapter = {
     snapshot: ConnectTransferPayload,
   ) => Promise<{ ok: boolean; autoplayBlocked?: boolean; revision: number }>;
   clearLocalSilently: () => void;
-  executeLocalCommand: (command: ConnectCommand) => Promise<ConnectCommandOutcome>;
+  executeLocalCommand: (
+    command: ConnectCommand,
+    meta?: { requestId: string; toClientId: string },
+  ) => Promise<ConnectCommandOutcome>;
   showInfo: (message: string) => void;
   showError: (message: string) => void;
 };
@@ -573,7 +576,10 @@ export function usePlaybackConnect(adapter: LocalPlayerAdapter) {
     async (requestId: string, fromClientId: string, command: ConnectCommand) => {
       let outcome: ConnectCommandOutcome;
       try {
-        outcome = await adapterRef.current.executeLocalCommand(command);
+        outcome = await adapterRef.current.executeLocalCommand(command, {
+          requestId,
+          toClientId: fromClientId,
+        });
       } catch {
         outcome = { ok: false, error: "Command failed" };
       }

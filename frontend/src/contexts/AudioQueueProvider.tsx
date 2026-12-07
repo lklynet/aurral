@@ -98,6 +98,12 @@ const PASSIVE_ACTIONS = new Set([
   "SET_ERROR",
   "RESTORE_QUEUE",
 ]);
+const NON_STRUCTURAL_QUEUE_ACTIONS = new Set([
+  "SET_ALBUM_ARTWORK",
+  "UPDATE_ARTWORK",
+  "SET_ERROR",
+  "CLEAR_ERROR",
+]);
 
 type StoredAudio = { volume: number; muted: boolean };
 type LoadTrackOptions = { flac?: boolean; autoplay?: boolean };
@@ -513,11 +519,17 @@ export function AudioQueueProvider({ children }: { children: ReactNode }) {
   const libraryRequestRef = useRef(0);
   const libraryExhaustedRef = useRef(false);
 
+  const pendingUndosRef = useRef(new Map<string, { expectedRevision: number; run: () => void }>());
+  const undoSeqRef = useRef(0);
+
   const [state, applyAction] = useReducer(queueReducer, initialQueueState);
   const dispatch = useCallback((action: QueueAction) => {
     if (!PASSIVE_ACTIONS.has(action.type)) {
       ownsQueueRef.current = true;
       userActionsRef.current += 1;
+    }
+    if (!NON_STRUCTURAL_QUEUE_ACTIONS.has(action.type)) {
+      pendingUndosRef.current.clear();
     }
     if (
       action.type === "PLAY_QUEUE" ||
@@ -1516,6 +1528,7 @@ export function AudioQueueProvider({ children }: { children: ReactNode }) {
       ownsQueueRef.current = true;
       libraryExhaustedRef.current = false;
       refillRef.current = null;
+      pendingUndosRef.current.clear();
       userActionsRef.current += 1;
       remoteSentRef.current = null;
       setRemoteOffer(null);
@@ -1543,13 +1556,11 @@ export function AudioQueueProvider({ children }: { children: ReactNode }) {
     loadedSignatureRef.current = null;
     ownsQueueRef.current = false;
     resumeAtRef.current = null;
+    pendingUndosRef.current.clear();
     engine.unload();
     applyAction({ type: "CLEAR_QUEUE" });
     writeStoredQueue(null);
   }, [engine]);
-
-  const pendingUndosRef = useRef(new Map<string, { expectedRevision: number; run: () => void }>());
-  const undoSeqRef = useRef(0);
 
   useEffect(() => {
     pendingUndosRef.current.clear();
@@ -1576,40 +1587,44 @@ export function AudioQueueProvider({ children }: { children: ReactNode }) {
   }, []);
 
   const executeLocalCommand = useCallback(
-    (command: ConnectCommand) =>
-      executeConnectCommand(command, {
-        getRevision: () => stateRef.current.queueRevision,
-        isRunning,
-        togglePlayPause,
-        playLocal,
-        pauseLocal,
-        playNext,
-        playPrevious,
-        seek,
-        setVolumeRemote,
-        setMutedRemote,
-        toggleMuteRemote,
-        setShuffleEnabled,
-        toggleShuffle,
-        toggleRepeat,
-        setAutoplayEnabled,
-        skipTo,
-        removeFromQueue,
-        getUpcomingEntryIds: () =>
-          getUpcomingTracks(stateRef.current).map(({ track }) => track.entryId),
-        reorderUpcoming,
-        clearQueue,
-        clearUpcoming,
-        registerUndo,
-        runUndo,
-        playQueue,
-        queueNext,
-        addToQueue,
-        startRadio,
-        startLibraryQueue,
-        exportSnapshot: exportLocalSnapshot,
-        importSnapshot: importLocalSnapshot,
-      }),
+    (command: ConnectCommand, meta?: { requestId: string; toClientId: string }) =>
+      executeConnectCommand(
+        command,
+        {
+          getRevision: () => stateRef.current.queueRevision,
+          isRunning,
+          togglePlayPause,
+          playLocal,
+          pauseLocal,
+          playNext,
+          playPrevious,
+          seek,
+          setVolumeRemote,
+          setMutedRemote,
+          toggleMuteRemote,
+          setShuffleEnabled,
+          toggleShuffle,
+          toggleRepeat,
+          setAutoplayEnabled,
+          skipTo,
+          removeFromQueue,
+          getUpcomingEntryIds: () =>
+            getUpcomingTracks(stateRef.current).map(({ track }) => track.entryId),
+          reorderUpcoming,
+          clearQueue,
+          clearUpcoming,
+          registerUndo,
+          runUndo,
+          playQueue,
+          queueNext,
+          addToQueue,
+          startRadio,
+          startLibraryQueue,
+          exportSnapshot: exportLocalSnapshot,
+          importSnapshot: importLocalSnapshot,
+        },
+        meta,
+      ),
     [
       addToQueue,
       clearQueue,
