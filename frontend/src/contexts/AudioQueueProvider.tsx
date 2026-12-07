@@ -1514,6 +1514,8 @@ export function AudioQueueProvider({ children }: { children: ReactNode }) {
       const nextState = queueReducer(cleared, action);
       const track = trackAt(nextState, nextState.currentIndex);
       ownsQueueRef.current = true;
+      libraryExhaustedRef.current = false;
+      refillRef.current = null;
       userActionsRef.current += 1;
       remoteSentRef.current = null;
       setRemoteOffer(null);
@@ -1546,17 +1548,32 @@ export function AudioQueueProvider({ children }: { children: ReactNode }) {
     writeStoredQueue(null);
   }, [engine]);
 
-  const restoreOrder = useCallback(
-    (order: {
-      queue: QueueEntry[];
-      playbackOrder: number[];
-      isShuffleEnabled: boolean;
-      source: QueueSource | null;
-    }) => {
-      dispatch({ type: "RESTORE_ORDER", ...order });
-    },
-    [dispatch],
-  );
+  const pendingUndosRef = useRef(new Map<string, { expectedRevision: number; run: () => void }>());
+  const undoSeqRef = useRef(0);
+
+  useEffect(() => {
+    pendingUndosRef.current.clear();
+  }, [owner]);
+
+  const registerUndo = useCallback((run: () => void, expectedRevision: number) => {
+    const token = `undo_${Date.now()}_${++undoSeqRef.current}`;
+    const map = pendingUndosRef.current;
+    map.set(token, { expectedRevision, run });
+    while (map.size > 8) {
+      const oldest = map.keys().next().value;
+      if (oldest === undefined) break;
+      map.delete(oldest);
+    }
+    return token;
+  }, []);
+
+  const runUndo = useCallback((token: string, currentRevision: number) => {
+    const entry = pendingUndosRef.current.get(token);
+    if (!entry || entry.expectedRevision !== currentRevision) return false;
+    pendingUndosRef.current.delete(token);
+    entry.run();
+    return true;
+  }, []);
 
   const executeLocalCommand = useCallback(
     (command: ConnectCommand) =>
@@ -1578,10 +1595,13 @@ export function AudioQueueProvider({ children }: { children: ReactNode }) {
         setAutoplayEnabled,
         skipTo,
         removeFromQueue,
+        getUpcomingEntryIds: () =>
+          getUpcomingTracks(stateRef.current).map(({ track }) => track.entryId),
         reorderUpcoming,
         clearQueue,
         clearUpcoming,
-        restoreOrder,
+        registerUndo,
+        runUndo,
         playQueue,
         queueNext,
         addToQueue,
@@ -1603,9 +1623,10 @@ export function AudioQueueProvider({ children }: { children: ReactNode }) {
       playPrevious,
       playQueue,
       queueNext,
+      registerUndo,
       removeFromQueue,
       reorderUpcoming,
-      restoreOrder,
+      runUndo,
       seek,
       setAutoplayEnabled,
       setMutedRemote,

@@ -577,6 +577,10 @@ export function usePlaybackConnect(adapter: LocalPlayerAdapter) {
       } catch {
         outcome = { ok: false, error: "Command failed" };
       }
+      if (command.type === "transfer_in" && outcome.ok && controlledIdRef.current) {
+        sendWebSocketMessage({ type: "player_attach", targetClientId: null });
+        detachLocally();
+      }
       const resultMessage = {
         type: "player_command_result" as const,
         requestId,
@@ -586,11 +590,17 @@ export function usePlaybackConnect(adapter: LocalPlayerAdapter) {
       sendWebSocketMessage(
         fitsConnectMessageBudget(resultMessage)
           ? resultMessage
-          : { ...resultMessage, snapshot: undefined },
+          : {
+              type: "player_command_result",
+              requestId,
+              toClientId: fromClientId,
+              ok: false,
+              error: "Queue is too large to move right now.",
+            },
       );
       publishLocalState(false);
     },
-    [publishLocalState],
+    [detachLocally, publishLocalState],
   );
 
   useEffect(() => {
@@ -638,6 +648,7 @@ export function usePlaybackConnect(adapter: LocalPlayerAdapter) {
           error: message.error,
           autoplayBlocked: message.autoplayBlocked,
           revision: message.revision,
+          undoToken: message.undoToken,
           snapshot: message.snapshot,
         });
         return;
@@ -801,9 +812,12 @@ export function usePlaybackConnect(adapter: LocalPlayerAdapter) {
         adapterRef.current.showError(exported.error || "Couldn't move playback to this device.");
         return false;
       }
+      if (!exported.snapshot) {
+        adapterRef.current.showError("Queue is too large to move right now.");
+        return false;
+      }
       sendWebSocketMessage({ type: "player_attach", targetClientId: null });
       detachLocally();
-      if (!exported.snapshot) return true;
       const imported = await adapterRef.current.importLocalSnapshot(exported.snapshot);
       if (imported.autoplayBlocked) {
         adapterRef.current.showInfo("Tap Play to resume audio on this device.");

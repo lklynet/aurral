@@ -134,13 +134,8 @@ const commandSchema = v.variant("type", [
     revision: v.optional(v.pipe(v.number(), v.integer(), v.minValue(0))),
   }),
   v.object({
-    type: v.literal("restore_order"),
-    snapshot: transferPayloadSchema,
-    expectedRevision: v.optional(v.pipe(v.number(), v.integer(), v.minValue(0))),
-  }),
-  v.object({
-    type: v.literal("restore_queue"),
-    snapshot: transferPayloadSchema,
+    type: v.literal("undo_clear"),
+    undoToken: nonEmptyShort(128),
     expectedRevision: v.optional(v.pipe(v.number(), v.integer(), v.minValue(0))),
   }),
   v.object({
@@ -218,6 +213,7 @@ const playerCommandResultSchema = v.object({
   error: v.optional(shortString(300)),
   autoplayBlocked: v.optional(v.boolean()),
   revision: v.optional(v.pipe(v.number(), v.integer(), v.minValue(0))),
+  undoToken: v.optional(nonEmptyShort(128)),
   snapshot: v.optional(transferPayloadSchema),
 });
 
@@ -242,6 +238,9 @@ type DeviceSession = {
   connectedAt: number;
   lastState: ConnectPlayerState | null;
   attachedTo: string | null;
+  needsFullState: boolean;
+  resyncTimer: ReturnType<typeof setTimeout> | null;
+  resyncAttempts: number;
   commandTimestamps: number[];
 };
 
@@ -254,6 +253,22 @@ type PendingRequest = {
 };
 
 const PENDING_REQUEST_TTL_MS = 15_000;
+const STATE_RESYNC_DELAY_MS = 250;
+const MAX_STATE_RESYNC_ATTEMPTS = 5;
+
+function mergeStoredState(
+  previous: ConnectPlayerState | null,
+  incoming: ConnectPlayerState,
+): ConnectPlayerState {
+  if (incoming.queueIncluded || !previous) return incoming;
+  return {
+    ...incoming,
+    windowStart: incoming.windowStart ?? previous.windowStart ?? 0,
+    queue: previous.queue,
+    playbackOrder: previous.playbackOrder,
+    source: previous.source,
+  };
+}
 
 export class PlayerConnectRegistry {
   declare sessions: Map<string, DeviceSession>;
@@ -375,6 +390,9 @@ export class PlayerConnectRegistry {
             connectedAt: Date.now(),
             lastState: null,
             attachedTo: null,
+            needsFullState: false,
+            resyncTimer: null,
+            resyncAttempts: 0,
             commandTimestamps: [],
           };
 
@@ -386,6 +404,71 @@ export class PlayerConnectRegistry {
     }
     bucket.add(clientId);
     this.broadcastRoster(userId);
+  }
+
+  private clearPeerResync(peer: DeviceSession) {
+    if (peer.resyncTimer) {
+      clearTimeout(peer.resyncTimer);
+      peer.resyncTimer = null;
+    }
+    peer.needsFullState = false;
+    peer.resyncAttempts = 0;
+  }
+
+  private schedulePeerResync(peer: DeviceSession, hostClientId: string) {
+    if (peer.resyncTimer || peer.resyncAttempts >= MAX_STATE_RESYNC_ATTEMPTS) return;
+    peer.resyncAttempts += 1;
+    const timer = setTimeout(() => {
+      peer.resyncTimer = null;
+      const currentPeer = this.sessions.get(peer.clientId);
+      const currentHost = this.sessions.get(hostClientId);
+      if (
+        !currentPeer ||
+        !currentHost ||
+        currentPeer.attachedTo !== hostClientId ||
+        !currentHost.lastState
+      ) {
+        return;
+      }
+      this.deliverStateToPeer(currentPeer, currentHost, currentHost.lastState, true);
+    }, STATE_RESYNC_DELAY_MS);
+    timer.unref();
+    peer.resyncTimer = timer;
+  }
+
+  private deliverStateToPeer(
+    peer: DeviceSession,
+    host: DeviceSession,
+    state: ConnectPlayerState,
+    forceFull = false,
+  ) {
+    const needsQueue = (forceFull || peer.needsFullState) && !state.queueIncluded;
+    const cached = host.lastState;
+    const outgoing: ConnectPlayerState =
+      needsQueue && cached?.queue !== undefined
+        ? {
+            ...state,
+            queueIncluded: true,
+            windowStart: state.windowStart ?? cached.windowStart ?? 0,
+            queue: cached.queue,
+            playbackOrder: cached.playbackOrder,
+            source: cached.source,
+          }
+        : state;
+
+    const delivered = this.sendToClient(peer.clientId, {
+      type: "player_state",
+      fromClientId: host.clientId,
+      state: outgoing,
+    });
+    if (delivered) {
+      this.clearPeerResync(peer);
+      return;
+    }
+    if (outgoing.queueIncluded) {
+      peer.needsFullState = true;
+      this.schedulePeerResync(peer, host.clientId);
+    }
   }
 
   private handleState(
@@ -401,7 +484,7 @@ export class PlayerConnectRegistry {
       ...message.state,
       updatedAt: Date.now(),
     };
-    session.lastState = stampedState;
+    session.lastState = mergeStoredState(session.lastState, stampedState);
     session.canSetVolume = stampedState.canSetVolume;
     session.outputLabel = stampedState.outputLabel;
 
@@ -411,11 +494,7 @@ export class PlayerConnectRegistry {
         if (peerId === clientId) continue;
         const peer = this.sessions.get(peerId);
         if (peer?.attachedTo === clientId) {
-          this.sendToClient(peerId, {
-            type: "player_state",
-            fromClientId: clientId,
-            state: stampedState,
-          });
+          this.deliverStateToPeer(peer, session, stampedState);
         }
       }
     }
@@ -436,6 +515,8 @@ export class PlayerConnectRegistry {
   ) {
     const session = this.sessions.get(clientId);
     if (!session || session.userId !== userId) return;
+
+    this.clearPeerResync(session);
 
     if (message.targetClientId === null) {
       session.attachedTo = null;
@@ -460,11 +541,7 @@ export class PlayerConnectRegistry {
 
     session.attachedTo = target.clientId;
     if (target.lastState) {
-      this.sendToClient(clientId, {
-        type: "player_state",
-        fromClientId: target.clientId,
-        state: target.lastState,
-      });
+      this.deliverStateToPeer(session, target, target.lastState, true);
     }
     this.sendToClient(target.clientId, {
       type: "player_state_request",
@@ -559,6 +636,7 @@ export class PlayerConnectRegistry {
       error: message.error,
       autoplayBlocked: message.autoplayBlocked,
       revision: message.revision,
+      undoToken: message.undoToken,
       snapshot: message.snapshot,
     });
   }
@@ -591,6 +669,7 @@ export class PlayerConnectRegistry {
   handleDisconnect(clientId: string) {
     const session = this.sessions.get(clientId);
     if (!session) return;
+    this.clearPeerResync(session);
     const { userId } = session;
     this.sessions.delete(clientId);
     const bucket = this.userSessions.get(userId);
@@ -618,6 +697,7 @@ export class PlayerConnectRegistry {
       for (const peerId of bucket) {
         const peer = this.sessions.get(peerId);
         if (peer?.attachedTo === clientId) {
+          this.clearPeerResync(peer);
           peer.attachedTo = null;
           this.sendToClient(peerId, {
             type: "player_detached",
@@ -632,6 +712,9 @@ export class PlayerConnectRegistry {
   }
 
   clear() {
+    for (const session of this.sessions.values()) {
+      this.clearPeerResync(session);
+    }
     this.sessions.clear();
     this.userSessions.clear();
     this.pendingRequests.clear();

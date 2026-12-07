@@ -6,7 +6,6 @@ import type {
 import { isRecord } from "../../../lib/isRecord.ts";
 import type {
   LibraryQueueSpec,
-  QueueEntry,
   QueueSource,
   QueueTrackInput,
   RadioSeed,
@@ -14,6 +13,7 @@ import type {
 import {
   deserializeConnectTrack,
   deserializeTransferPayload,
+  fitsConnectMessageBudget,
   serializeTrackInput,
 } from "../utils/connectDevice.ts";
 
@@ -35,15 +35,12 @@ export type LocalCommandHandlers = {
   setAutoplayEnabled: (enabled: boolean) => void;
   skipTo: (playbackIndex: number) => void;
   removeFromQueue: (entryId: string) => void;
+  getUpcomingEntryIds: () => string[];
   reorderUpcoming: (entryIds: string[]) => void;
   clearQueue: () => () => void;
   clearUpcoming: () => () => void;
-  restoreOrder: (order: {
-    queue: QueueEntry[];
-    playbackOrder: number[];
-    isShuffleEnabled: boolean;
-    source: QueueSource | null;
-  }) => void;
+  registerUndo: (run: () => void, expectedRevision: number) => string;
+  runUndo: (token: string, currentRevision: number) => boolean;
   playQueue: (
     tracks: QueueTrackInput[],
     options?: {
@@ -87,6 +84,26 @@ const STALE_QUEUE_ERROR: ConnectCommandOutcome = {
 
 function revisionMatches(expected: number | undefined, actual: number): boolean {
   return expected === undefined || expected === actual;
+}
+
+export function mergeReorderedUpcoming(
+  fullUpcomingIds: string[],
+  reorderedIds: string[],
+): string[] | null {
+  if (reorderedIds.length === 0) return fullUpcomingIds.length === 0 ? [] : null;
+  const fullSet = new Set(fullUpcomingIds);
+  const subsetSet = new Set<string>();
+  for (const id of reorderedIds) {
+    if (!fullSet.has(id) || subsetSet.has(id)) return null;
+    subsetSet.add(id);
+  }
+  let cursor = 0;
+  return fullUpcomingIds.map((id) => {
+    if (!subsetSet.has(id)) return id;
+    const replacement = reorderedIds[cursor];
+    cursor += 1;
+    return replacement ?? id;
+  });
 }
 
 function deserializeOptionalSource(
@@ -180,40 +197,30 @@ const COMMAND_EXECUTORS: CommandExecutorMap = {
   },
   reorder_upcoming: (cmd, h) => {
     if (!revisionMatches(cmd.revision, h.getRevision())) return STALE_QUEUE_ERROR;
-    h.reorderUpcoming(cmd.entryIds);
+    const merged = mergeReorderedUpcoming(h.getUpcomingEntryIds(), cmd.entryIds);
+    if (!merged) return STALE_QUEUE_ERROR;
+    h.reorderUpcoming(merged);
     return { ok: true };
   },
   clear_queue: (cmd, h) => {
     if (!revisionMatches(cmd.revision, h.getRevision())) return STALE_QUEUE_ERROR;
     const nextRevision = h.getRevision() + 1;
-    h.clearQueue();
-    return { ok: true, revision: nextRevision };
+    const undo = h.clearQueue();
+    const undoToken = h.registerUndo(undo, nextRevision);
+    return { ok: true, revision: nextRevision, undoToken };
   },
   clear_upcoming: (cmd, h) => {
     if (!revisionMatches(cmd.revision, h.getRevision())) return STALE_QUEUE_ERROR;
-    const snapshot = h.exportSnapshot();
-    h.clearUpcoming();
-    return { ok: true, revision: h.getRevision(), snapshot: snapshot ?? undefined };
+    const revision = h.getRevision();
+    const undo = h.clearUpcoming();
+    const undoToken = h.registerUndo(undo, revision);
+    return { ok: true, revision, undoToken };
   },
-  restore_queue: async (cmd, h) => {
-    if (!revisionMatches(cmd.expectedRevision, h.getRevision())) return STALE_QUEUE_ERROR;
-    const restored = await h.importSnapshot(cmd.snapshot);
-    return {
-      ok: restored.ok,
-      autoplayBlocked: restored.autoplayBlocked,
-      revision: restored.revision,
-    };
-  },
-  restore_order: (cmd, h) => {
-    if (!revisionMatches(cmd.expectedRevision, h.getRevision())) return STALE_QUEUE_ERROR;
-    const restored = deserializeTransferPayload(cmd.snapshot);
-    h.restoreOrder({
-      queue: restored.queue,
-      playbackOrder: restored.playbackOrder,
-      isShuffleEnabled: restored.isShuffleEnabled,
-      source: restored.source,
-    });
-    return { ok: true, revision: h.getRevision() };
+  undo_clear: (cmd, h) => {
+    const currentRevision = h.getRevision();
+    if (!revisionMatches(cmd.expectedRevision, currentRevision)) return STALE_QUEUE_ERROR;
+    if (!h.runUndo(cmd.undoToken, currentRevision)) return STALE_QUEUE_ERROR;
+    return { ok: true, revision: currentRevision };
   },
   play_queue: (cmd, h) => {
     const ok = h.playQueue(cmd.tracks.map(deserializeConnectTrack), {
@@ -264,6 +271,18 @@ const COMMAND_EXECUTORS: CommandExecutorMap = {
   },
   export_snapshot: (_cmd, h) => {
     const snapshot = h.exportSnapshot();
+    if (
+      snapshot &&
+      !fitsConnectMessageBudget({
+        type: "player_command_result",
+        requestId: "size_check",
+        toClientId: "size_check",
+        ok: true,
+        snapshot,
+      })
+    ) {
+      return { ok: false, error: "Queue is too large to move right now." };
+    }
     h.pauseLocal();
     return { ok: true, snapshot: snapshot ?? undefined };
   },
@@ -284,8 +303,7 @@ type QueueEditType =
   | "reorder_upcoming"
   | "clear_queue"
   | "clear_upcoming"
-  | "restore_queue"
-  | "restore_order"
+  | "undo_clear"
   | "transfer_in"
   | "export_snapshot";
 type QueueStartType =
@@ -318,8 +336,7 @@ const QUEUE_EDIT_TYPES = new Set<string>([
   "reorder_upcoming",
   "clear_queue",
   "clear_upcoming",
-  "restore_queue",
-  "restore_order",
+  "undo_clear",
   "transfer_in",
   "export_snapshot",
 ]);
@@ -399,10 +416,8 @@ function dispatchQueueEdit(
       return COMMAND_EXECUTORS.clear_queue(command, handlers);
     case "clear_upcoming":
       return COMMAND_EXECUTORS.clear_upcoming(command, handlers);
-    case "restore_queue":
-      return COMMAND_EXECUTORS.restore_queue(command, handlers);
-    case "restore_order":
-      return COMMAND_EXECUTORS.restore_order(command, handlers);
+    case "undo_clear":
+      return COMMAND_EXECUTORS.undo_clear(command, handlers);
     case "transfer_in":
       return COMMAND_EXECUTORS.transfer_in(command, handlers);
     case "export_snapshot":

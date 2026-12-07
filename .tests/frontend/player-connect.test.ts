@@ -10,6 +10,7 @@ import {
 } from "../../frontend/src/utils/connectDevice.ts";
 import {
   executeConnectCommand,
+  mergeReorderedUpcoming,
   type LocalCommandHandlers,
 } from "../../frontend/src/contexts/connectCommandRouter.ts";
 
@@ -151,9 +152,19 @@ test("interpolatePosition advances smoothly only while playing and clamps to dur
   assert.equal(interpolatePosition(175, 180, true, 1000, 20_000), 180);
 });
 
-test("executeConnectCommand enforces queue revisions, isolates remote volume, and surfaces autoplay blocks", async () => {
+test("executeConnectCommand enforces queue revisions, merges windowed reorders, and runs target-side undo", async () => {
+  assert.deepEqual(mergeReorderedUpcoming(["a", "b", "c", "d", "e"], ["c", "a", "b"]), [
+    "c",
+    "a",
+    "b",
+    "d",
+    "e",
+  ]);
+  assert.equal(mergeReorderedUpcoming(["a", "b"], ["a", "missing"]), null);
+
   const calls: string[] = [];
   let revision = 5;
+  const pendingUndos = new Map<string, { expectedRevision: number; run: () => void }>();
 
   const handlers: LocalCommandHandlers = {
     getRevision: () => revision,
@@ -173,16 +184,28 @@ test("executeConnectCommand enforces queue revisions, isolates remote volume, an
     setAutoplayEnabled: (enabled) => calls.push(`autoplay:${enabled}`),
     skipTo: (idx) => calls.push(`skip:${idx}`),
     removeFromQueue: (id) => calls.push(`remove:${id}`),
-    reorderUpcoming: () => {},
+    getUpcomingEntryIds: () => ["u1", "u2", "u3", "u4"],
+    reorderUpcoming: (entryIds) => calls.push(`reorder:${entryIds.join(",")}`),
     clearQueue: () => {
       calls.push("clear");
-      return () => {};
+      return () => calls.push("undo-clear-queue");
     },
     clearUpcoming: () => {
       calls.push("clear-upcoming");
-      return () => {};
+      return () => calls.push("undo-clear-upcoming");
     },
-    restoreOrder: (order) => calls.push(`restore-order:${order.queue.length}`),
+    registerUndo: (run, expectedRevision) => {
+      const token = `tok-${pendingUndos.size + 1}`;
+      pendingUndos.set(token, { expectedRevision, run });
+      return token;
+    },
+    runUndo: (token, currentRevision) => {
+      const entry = pendingUndos.get(token);
+      if (!entry || entry.expectedRevision !== currentRevision) return false;
+      pendingUndos.delete(token);
+      entry.run();
+      return true;
+    },
     playQueue: () => true,
     queueNext: () => "queued",
     addToQueue: () => "queued",
@@ -210,10 +233,14 @@ test("executeConnectCommand enforces queue revisions, isolates remote volume, an
   );
   assert.equal(staleRemove.ok, false);
 
+  const partialReorder = await executeConnectCommand(
+    { type: "reorder_upcoming", entryIds: ["u2", "u1"], revision: 5 },
+    handlers,
+  );
+  assert.equal(partialReorder.ok, true);
+
   await executeConnectCommand({ type: "set_volume", volume: 0.4 }, handlers);
   await executeConnectCommand({ type: "set_autoplay", enabled: false }, handlers);
-  const clearOutcome = await executeConnectCommand({ type: "clear_queue", revision: 5 }, handlers);
-  assert.deepEqual(clearOutcome, { ok: true, revision: 6 });
 
   const clearUpcomingOutcome = await executeConnectCommand(
     { type: "clear_upcoming", revision: 5 },
@@ -221,28 +248,56 @@ test("executeConnectCommand enforces queue revisions, isolates remote volume, an
   );
   assert.equal(clearUpcomingOutcome.ok, true);
   assert.equal(clearUpcomingOutcome.revision, 5);
-  assert.equal(clearUpcomingOutcome.snapshot?.position, 12);
+  assert.ok(clearUpcomingOutcome.undoToken);
 
-  const restoreOrderOutcome = await executeConnectCommand(
+  const undoUpcoming = await executeConnectCommand(
     {
-      type: "restore_order",
-      snapshot: clearUpcomingOutcome.snapshot,
+      type: "undo_clear",
+      undoToken: clearUpcomingOutcome.undoToken,
       expectedRevision: 5,
     },
     handlers,
   );
-  assert.equal(restoreOrderOutcome.ok, true);
+  assert.equal(undoUpcoming.ok, true);
+
+  const clearOutcome = await executeConnectCommand({ type: "clear_queue", revision: 5 }, handlers);
+  assert.equal(clearOutcome.ok, true);
+  assert.equal(clearOutcome.revision, 6);
+  assert.ok(clearOutcome.undoToken);
+
+  revision = 6;
+  const undoClear = await executeConnectCommand(
+    {
+      type: "undo_clear",
+      undoToken: clearOutcome.undoToken,
+      expectedRevision: 6,
+    },
+    handlers,
+  );
+  assert.equal(undoClear.ok, true);
+
+  const reusedUndo = await executeConnectCommand(
+    {
+      type: "undo_clear",
+      undoToken: clearOutcome.undoToken,
+      expectedRevision: 6,
+    },
+    handlers,
+  );
+  assert.equal(reusedUndo.ok, false);
 
   const exported = await executeConnectCommand({ type: "export_snapshot" }, handlers);
   assert.equal(exported.ok, true);
   assert.equal(exported.snapshot?.position, 12);
 
   assert.deepEqual(calls, [
+    "reorder:u2,u1,u3,u4",
     "remote-vol:0.4",
     "autoplay:false",
-    "clear",
     "clear-upcoming",
-    "restore-order:0",
+    "undo-clear-upcoming",
+    "clear",
+    "undo-clear-queue",
     "pause",
   ]);
 });

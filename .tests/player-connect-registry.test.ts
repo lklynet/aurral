@@ -280,3 +280,82 @@ test("command rate limit rejects burst floods cleanly", () => {
     );
   }
 });
+
+test("dropped queue-bearing state promotes the next update to full queue once buffer drains", () => {
+  const sent: Delivered[] = [];
+  let acceptPeer = false;
+  const registry = createPlayerConnectRegistry((clientId, payload) => {
+    if (clientId === "phone" && !acceptPeer) return false;
+    sent.push({ clientId, payload });
+    return true;
+  });
+
+  registry.handleMessage("desktop", 1, {
+    type: "player_hello",
+    version: PLAYER_CONNECT_VERSION,
+    writerId: "desk-1",
+    name: "Desktop",
+    kind: "desktop",
+    canSetVolume: true,
+    outputLabel: null,
+  });
+  registry.handleMessage("phone", 1, {
+    type: "player_hello",
+    version: PLAYER_CONNECT_VERSION,
+    writerId: "phone-1",
+    name: "Phone",
+    kind: "mobile",
+    canSetVolume: false,
+    outputLabel: null,
+  });
+  registry.handleMessage("phone", 1, { type: "player_attach", targetClientId: "desktop" });
+
+  sent.length = 0;
+  const track = {
+    entryId: "e1",
+    id: "t1",
+    title: "Reckoner",
+    artist: "Radiohead",
+    album: "In Rainbows",
+    src: "/library/stream/1/1",
+    artwork: null,
+  };
+  registry.handleMessage("desktop", 1, {
+    type: "player_state",
+    state: makeState({
+      revision: 2,
+      queueIncluded: true,
+      queue: [track],
+      playbackOrder: [0],
+      currentIndex: 0,
+      currentTrack: track,
+    }),
+  });
+  assert.equal(
+    sent.filter((item) => item.clientId === "phone" && item.payload.type === "player_state").length,
+    0,
+  );
+
+  acceptPeer = true;
+  registry.handleMessage("desktop", 1, {
+    type: "player_state",
+    state: makeState({
+      revision: 2,
+      queueIncluded: false,
+      queue: undefined,
+      playbackOrder: undefined,
+      currentIndex: 0,
+      currentTrack: track,
+      position: 15,
+    }),
+  });
+
+  const synced = sent.find(
+    (item) => item.clientId === "phone" && item.payload.type === "player_state",
+  );
+  assert.ok(synced && synced.payload.type === "player_state");
+  assert.equal(synced.payload.state.queueIncluded, true);
+  assert.equal(synced.payload.state.queue?.length, 1);
+  assert.equal(synced.payload.state.position, 15);
+  registry.clear();
+});

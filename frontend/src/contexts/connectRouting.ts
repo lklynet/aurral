@@ -9,7 +9,7 @@ import {
   type RadioSeed,
 } from "../utils/audioQueue.ts";
 import { getAppRoutePath } from "../utils/basePath.ts";
-import { buildTransferPayload, serializeTrackInput } from "../utils/connectDevice.ts";
+import { serializeTrackInput } from "../utils/connectDevice.ts";
 import type {
   AudioQueueActionsValue,
   AudioQueueValue,
@@ -314,79 +314,41 @@ export function useRoutedAudioValues(input: RoutingInput) {
     if (!isControllingRemote) return localActions.clearQueue();
     const targetId = controlledId;
     if (!targetId) return () => {};
-    const snapshot = remoteView
-      ? buildTransferPayload({
-          queue: remoteView.queue,
-          playbackOrder: remoteView.playbackOrder,
-          currentIndex: remoteView.currentIndex,
-          position: getRemotePosition(),
-          isShuffleEnabled: remoteView.isShuffleEnabled,
-          repeatMode: remoteView.repeatMode,
-          source: remoteView.source,
-          autoplay: remoteView.isPlaying || remoteView.isStarting,
-        })
-      : null;
     const clearPromise = sendCommandTo(targetId, {
       type: "clear_queue",
       revision: remoteView?.revision,
     });
     return () => {
-      if (!snapshot) return;
       void clearPromise.then((outcome) => {
-        if (!outcome.ok || outcome.revision === undefined) return;
+        if (!outcome.ok || !outcome.undoToken || outcome.revision === undefined) return;
         void sendCommandTo(targetId, {
-          type: "restore_queue",
-          snapshot,
+          type: "undo_clear",
+          undoToken: outcome.undoToken,
           expectedRevision: outcome.revision,
         });
       });
     };
-  }, [
-    controlledId,
-    getRemotePosition,
-    isControllingRemote,
-    localActions,
-    remoteView,
-    sendCommandTo,
-  ]);
+  }, [controlledId, isControllingRemote, localActions, remoteView?.revision, sendCommandTo]);
 
   const clearUpcoming = useCallback(() => {
     if (!isControllingRemote) return localActions.clearUpcoming();
     const targetId = controlledId;
     if (!targetId || !remoteView) return () => {};
-    const fallbackSnapshot = buildTransferPayload({
-      queue: remoteView.queue,
-      playbackOrder: remoteView.playbackOrder,
-      currentIndex: remoteView.currentIndex,
-      position: getRemotePosition(),
-      isShuffleEnabled: remoteView.isShuffleEnabled,
-      repeatMode: remoteView.repeatMode,
-      source: remoteView.source,
-      autoplay: remoteView.isPlaying || remoteView.isStarting,
-    });
     const clearPromise = sendCommandTo(targetId, {
       type: "clear_upcoming",
       revision: remoteView.revision,
     });
     return () => {
       void clearPromise.then((outcome) => {
-        const snapshot = outcome.snapshot ?? fallbackSnapshot;
-        if (!outcome.ok || !snapshot || outcome.revision === undefined) return;
+        if (!outcome.ok || !outcome.undoToken || outcome.revision === undefined) return;
         void sendCommandTo(targetId, {
-          type: "restore_order",
-          snapshot,
+          type: "undo_clear",
+          undoToken: outcome.undoToken,
           expectedRevision: outcome.revision,
         });
       });
     };
-  }, [
-    controlledId,
-    getRemotePosition,
-    isControllingRemote,
-    localActions,
-    remoteView,
-    sendCommandTo,
-  ]);
+  }, [controlledId, isControllingRemote, localActions, remoteView, sendCommandTo]);
 
   const playQueue = useCallback(
     (

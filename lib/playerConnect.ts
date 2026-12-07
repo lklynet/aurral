@@ -109,13 +109,8 @@ export type ConnectCommand =
   | { type: "clear_queue"; revision?: number }
   | { type: "clear_upcoming"; revision?: number }
   | {
-      type: "restore_order";
-      snapshot: ConnectTransferPayload;
-      expectedRevision?: number;
-    }
-  | {
-      type: "restore_queue";
-      snapshot: ConnectTransferPayload;
+      type: "undo_clear";
+      undoToken: string;
       expectedRevision?: number;
     }
   | {
@@ -159,6 +154,7 @@ export type ConnectCommandOutcome = {
   error?: string;
   autoplayBlocked?: boolean;
   revision?: number;
+  undoToken?: string;
   snapshot?: ConnectTransferPayload;
 };
 
@@ -195,6 +191,7 @@ export type PlayerConnectClientMessage =
       error?: string;
       autoplayBlocked?: boolean;
       revision?: number;
+      undoToken?: string;
       snapshot?: ConnectTransferPayload;
     };
 
@@ -228,6 +225,7 @@ export type PlayerConnectChannelPayload =
       error?: string;
       autoplayBlocked?: boolean;
       revision?: number;
+      undoToken?: string;
       snapshot?: ConnectTransferPayload;
     }
   | {
