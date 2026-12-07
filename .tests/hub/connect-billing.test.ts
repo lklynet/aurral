@@ -45,7 +45,13 @@ afterAll(() => local.dispose());
 
 const db = env.DB;
 let githubId = 9001;
-let polarCalls: Array<{ url: string; method: string; auth: string | null; body: unknown }> = [];
+let polarCalls: Array<{
+  url: string;
+  method: string;
+  auth: string | null;
+  version: string | null;
+  body: unknown;
+}> = [];
 let polarCheckoutResponse: () => Response = () =>
   Response.json({ url: "https://buy.polar.sh/checkout_test_123" });
 let polarPortalResponse: () => Response = () =>
@@ -75,6 +81,7 @@ beforeEach(() => {
         url: url.pathname,
         method: init?.method ?? "GET",
         auth: headers.get("authorization"),
+        version: headers.get("polar-version"),
         body: rawBody ? JSON.parse(rawBody) : null,
       });
       if (url.pathname === "/v1/checkouts/") return polarCheckoutResponse();
@@ -788,6 +795,7 @@ test("/account checkout, customer portal, and owned server disable flows work en
   assert.equal(polarCalls.length, 1);
   assert.equal(polarCalls[0]?.url, "/v1/checkouts/");
   assert.equal(polarCalls[0]?.auth, "Bearer polar_oat_test_token");
+  assert.equal(polarCalls[0]?.version, "2027-01");
   assert.deepEqual(polarCalls[0]?.body, {
     products: [YEARLY_PRODUCT, MONTHLY_PRODUCT],
     external_customer_id: alice.accountId,
@@ -833,6 +841,7 @@ test("/account checkout, customer portal, and owned server disable flows work en
   );
   assert.equal(polarCalls.length, 1);
   assert.equal(polarCalls[0]?.url, "/v1/customer-sessions/");
+  assert.equal(polarCalls[0]?.version, "2027-01");
   assert.deepEqual(polarCalls[0]?.body, {
     customer_id: "cust_alice",
     return_url: `${ORIGIN}/account`,

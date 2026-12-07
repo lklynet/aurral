@@ -2,7 +2,7 @@ import * as v from "valibot";
 import { dbOps } from "../db/helpers/index.ts";
 import { normalizeBaseUrl, normalizeInteger, sanitizeNzbName } from "./usenetClientCommon.ts";
 import { http } from "../../lib/http.ts";
-import { removeNzbgetDownloadFolder } from "./nzbgetCleanup.ts";
+import { isFailedNzbgetJob, removeNzbgetDownloadFolder } from "./nzbgetCleanup.ts";
 import { asAppError } from "../../lib/errors.ts";
 import { lenient, lenientText, readOne } from "./integrationData.ts";
 import type { StoredIntegrations } from "../db/helpers/settings.ts";
@@ -180,6 +180,11 @@ function readConfigValue(configEntries: NzbgetConfigEntry[], name: string) {
   );
   return entry?.Value ?? entry?.value ?? "";
 }
+
+const movedFolder = (item: NzbgetHistoryItem) => {
+  const finalDir = String(item.FinalDir || "").trim();
+  return isFailedNzbgetJob(item) && finalDir !== String(item.DestDir || "").trim() ? finalDir : "";
+};
 
 export class NzbgetClient {
   declare key: "nzbget";
@@ -374,7 +379,7 @@ export class NzbgetClient {
       const item = historyItem || (await this.getHistoryItem(nzbId));
       if (item && !(await this.sharesDownloadFolder(item))) {
         await removeNzbgetDownloadFolder(
-          item,
+          (await this.sharesFinalFolder(item)) ? { ...item, FinalDir: "" } : item,
           await this.getDownloadDirectories(),
           settings.category,
         );
@@ -387,14 +392,34 @@ export class NzbgetClient {
 
   // NZBGet moves a download into the folder named after it even when another
   // download of the same name already uses that folder. The last one removes it.
+  // A failed download that NZBGet moved keeps its own intermediate folder, which
+  // is named with its job id, so only its moved folder is shared by name.
   async sharesDownloadFolder(item: NzbgetHistoryItem) {
     const id = normalizeInteger(item.NZBID ?? item.ID, null);
     const isOther = (entry: NzbgetHistoryItem) =>
       normalizeInteger(entry?.NZBID ?? entry?.ID, null) !== id;
     const [queue, history] = await Promise.all([this.listGroups(), this.history(false)]);
     return (
-      queue.some((entry) => isOther(entry) && entry.NZBName === item.NZBName) ||
+      (!movedFolder(item) &&
+        queue.some((entry) => isOther(entry) && entry.NZBName === item.NZBName)) ||
       history.some((entry) => isOther(entry) && entry.DestDir === item.DestDir)
+    );
+  }
+
+  // The moved folder of a failed download can be used by another download of the
+  // same name. It is left for the last of them to remove.
+  async sharesFinalFolder(item: NzbgetHistoryItem) {
+    const finalDir = movedFolder(item);
+    if (!finalDir) return false;
+    const id = normalizeInteger(item.NZBID ?? item.ID, null);
+    const isOther = (entry: NzbgetHistoryItem) =>
+      normalizeInteger(entry.NZBID ?? entry.ID, null) !== id;
+    const [queue, history] = await Promise.all([this.listGroups(), this.history(false)]);
+    return (
+      queue.some((entry) => isOther(entry) && entry.NZBName === item.NZBName) ||
+      history.some(
+        (entry) => isOther(entry) && (entry.DestDir === finalDir || entry.FinalDir === finalDir),
+      )
     );
   }
 

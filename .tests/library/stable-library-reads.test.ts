@@ -18,6 +18,8 @@ import {
   getLibraryPage,
   getLibraryTrackPage,
 } from "../../backend/services/libraryQueryService.ts";
+import { upsertConnectedFriendLibrary } from "../../backend/services/friendLibraries/friendLibraryStore.ts";
+import { getCachedArtistCount } from "../../backend/services/libraryManager.ts";
 import { api } from "../../backend/routes/api.ts";
 import { requireFixture } from "../playlists/fixtures.ts";
 
@@ -55,6 +57,195 @@ test("artist key reads use identity columns and preserve metadata foreign IDs", 
     assert.doesNotMatch(sql, /JOIN|COUNT|library_albums/);
   } finally {
     db.prepare("DELETE FROM library_artists WHERE id = ?").run(artist.id);
+  }
+});
+
+test("artist statistics keep their values, filters and order, and the artist count matches the table", () => {
+  const key = `artist-projection-stats:${process.pid}:${Date.now()}`;
+  const foreignArtistId = `${key}:foreign`;
+  const artistIds: number[] = [];
+  const albumIds: number[] = [];
+  const trackIds: number[] = [];
+  const addTrack = (albumId: number, title: string) => {
+    const track = upsertLibraryTrack({ identityKey: `${key}:${title}`, title });
+    trackIds.push(track.id);
+    linkLibraryAlbumTrack({ albumId, trackId: track.id });
+    return track;
+  };
+
+  try {
+    const full = upsertLibraryArtist({
+      identityKey: `${key}:full`,
+      name: `${key} B`,
+      sortName: `${key} B`,
+      metadata: { foreignArtistId, monitored: true },
+    });
+    const empty = upsertLibraryArtist({
+      identityKey: `${key}:empty`,
+      name: `${key} A`,
+      sortName: `${key} A`,
+    });
+    artistIds.push(full.id, empty.id);
+    for (const title of ["One", "Two"]) {
+      albumIds.push(
+        upsertLibraryAlbum({ identityKey: `${key}:${title}`, artistId: full.id, title }).id,
+      );
+    }
+    const [firstAlbum, secondAlbum] = albumIds as [number, number];
+    const local = addTrack(firstAlbum, "local");
+    const friend = addTrack(firstAlbum, "friend");
+    addTrack(secondAlbum, "no-file");
+    upsertConnectedFriendLibrary({ id: key, handle: "projection", instanceId: key });
+    for (const file of [
+      { track: local, source: "aurral", size: 100, available: true },
+      { track: local, source: "readonly", size: 70, available: false },
+      { track: friend, source: "friend", size: 50, available: true },
+    ]) {
+      upsertLibraryMediaFile({
+        trackId: file.track.id,
+        albumId: firstAlbum,
+        source: file.source,
+        path: `/tmp/${key}/${file.source}.flac`,
+        size: file.size,
+        available: file.available,
+        friendLibraryId: file.source === "friend" ? key : null,
+      });
+    }
+
+    const summarise = (artist: ReturnType<typeof getLibraryArtistProjection>[number]) => ({
+      id: artist.id,
+      statistics: artist.statistics,
+      sources: artist.sources,
+      available: artist.available,
+      monitored: artist.monitored,
+    });
+    const expectedEmpty = {
+      id: String(empty.id),
+      statistics: { albumCount: 0, trackCount: 0, sizeOnDisk: 0 },
+      sources: [],
+      available: false,
+      monitored: false,
+    };
+    const expectedFull = {
+      id: String(full.id),
+      statistics: { albumCount: 2, trackCount: 3, sizeOnDisk: 100 },
+      sources: ["aurral", "friend", "readonly"],
+      available: true,
+      monitored: true,
+    };
+
+    assert.deepEqual(getLibraryArtistProjection({ artistIds }).map(summarise), [
+      expectedEmpty,
+      expectedFull,
+    ]);
+    assert.deepEqual(getLibraryArtistProjection({ reference: foreignArtistId }).map(summarise), [
+      expectedFull,
+    ]);
+    assert.deepEqual(getLibraryArtistProjection({ reference: full.id }).map(summarise), [
+      expectedFull,
+    ]);
+    const offset = requireValue(
+      db
+        .prepare<[string], { count: number }>(
+          "SELECT COUNT(*) AS count FROM library_artists WHERE sort_name IS NULL OR sort_name COLLATE NOCASE < ?",
+        )
+        .get(`${key} A`),
+    ).count;
+    assert.deepEqual(getLibraryArtistProjection({ pageSize: 1, offset }).map(summarise), [
+      expectedEmpty,
+    ]);
+    assert.deepEqual(
+      getLibraryArtistProjection({ pageSize: 1, offset: offset + 1 }).map(summarise),
+      [expectedFull],
+    );
+
+    const pageStats = (options: Parameters<typeof getLibraryArtistPage>[0]) =>
+      getLibraryArtistPage({ artistIds, includeStats: true, ...options }).artists.map((artist) => ({
+        id: artist.id,
+        albumCount: artist.albumCount,
+        trackCount: "trackCount" in artist ? artist.trackCount : undefined,
+        sizeOnDisk: "sizeOnDisk" in artist ? artist.sizeOnDisk : undefined,
+        sources: artist.sources,
+        source: artist.source,
+        friendLibraryIds: "friendLibraryIds" in artist ? artist.friendLibraryIds : undefined,
+        available: artist.available,
+        monitored: artist.monitored,
+        foreignArtistId: artist.metadata?.foreignArtistId,
+      }));
+    const pageFull = {
+      id: full.id,
+      albumCount: 2,
+      trackCount: 3,
+      sizeOnDisk: 170,
+      sources: ["aurral", "friend", "readonly"],
+      source: null,
+      friendLibraryIds: [key],
+      available: true,
+      monitored: true,
+      foreignArtistId,
+    };
+    assert.deepEqual(pageStats({}), [pageFull]);
+    assert.deepEqual(pageStats({ source: "aurral" }), [
+      {
+        ...pageFull,
+        albumCount: 1,
+        trackCount: 1,
+        sizeOnDisk: 100,
+        sources: ["aurral"],
+        source: "aurral",
+        friendLibraryIds: undefined,
+      },
+    ]);
+    assert.deepEqual(pageStats({ source: "readonly" }), [
+      {
+        ...pageFull,
+        albumCount: 1,
+        trackCount: 1,
+        sizeOnDisk: 70,
+        sources: ["readonly"],
+        source: "readonly",
+        friendLibraryIds: undefined,
+        available: false,
+      },
+    ]);
+    assert.deepEqual(pageStats({ source: "friend" }), [
+      {
+        ...pageFull,
+        albumCount: 1,
+        trackCount: 1,
+        sizeOnDisk: 0,
+        sources: ["friend"],
+        source: "friend",
+      },
+    ]);
+    assert.deepEqual(pageStats({ availableOnly: true }), [
+      { ...pageFull, albumCount: 1, trackCount: 2, sizeOnDisk: 100, sources: ["aurral", "friend"] },
+    ]);
+    assert.deepEqual(pageStats({ availableOnly: "library" }), [
+      { ...pageFull, albumCount: 1, trackCount: 2, sizeOnDisk: 170 },
+      {
+        id: empty.id,
+        albumCount: 0,
+        trackCount: 0,
+        sizeOnDisk: 0,
+        sources: [],
+        source: null,
+        friendLibraryIds: undefined,
+        available: false,
+        monitored: false,
+        foreignArtistId: undefined,
+      },
+    ]);
+
+    const total = requireValue(
+      db.prepare<[], { count: number }>("SELECT COUNT(*) AS count FROM library_artists").get(),
+    ).count;
+    assert.equal(getCachedArtistCount(), total);
+  } finally {
+    db.prepare("DELETE FROM connected_friend_libraries WHERE id = ?").run(key);
+    for (const id of trackIds) db.prepare("DELETE FROM library_tracks WHERE id = ?").run(id);
+    for (const id of albumIds) db.prepare("DELETE FROM library_albums WHERE id = ?").run(id);
+    for (const id of artistIds) db.prepare("DELETE FROM library_artists WHERE id = ?").run(id);
   }
 });
 
