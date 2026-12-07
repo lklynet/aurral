@@ -420,6 +420,7 @@ function mapLibraryTrack(track: LibraryTrackRecord, album: LibraryAlbumRecord | 
     mbid: track.mbid || null,
     trackName: track.title,
     title: track.title,
+    length: track.metadata?.durationMs || null,
     trackNumber: relation?.trackNumber || 0,
     discNumber: relation?.discNumber || 1,
     path: file?.path || null,

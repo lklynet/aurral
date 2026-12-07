@@ -106,7 +106,7 @@ async function topTracks(artist: { name: string; mbid?: string | null }, limit: 
         trackName,
         albumName: album?.title || null,
         durationMs: track.durationMs ?? null,
-        preview_url: deezerPreviewSearchPath(artistName, trackName),
+        preview_url: deezerPreviewSearchPath(artistName, trackName, track.durationMs),
         artworkUrl:
           buildImageProxyUrl(album?.cover) ||
           (track.albumId ? releaseGroupCoverImageUrl(track.albumId) : null),
@@ -187,7 +187,7 @@ async function newReleases(now: number) {
       trackName,
       albumName: release.albumName,
       durationMs: pick.durationMs ?? null,
-      preview_url: deezerPreviewSearchPath(release.artistName, trackName),
+      preview_url: deezerPreviewSearchPath(release.artistName, trackName, pick.durationMs),
       artworkUrl: releaseGroupCoverImageUrl(albumMbid),
       deezerAlbumId: null,
       artistMbid: release.artistMbid || null,
