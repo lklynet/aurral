@@ -5,6 +5,7 @@ import { isServiceUnavailable } from "../../lib/http.ts";
 import type { LibraryArtistsRow, DownloadJobsRow } from "../db/rows.ts";
 import { resolveDownloadRoot } from "./downloadPaths.ts";
 import {
+  ChangedFiles,
   countAudioFiles,
   createPathScopeMatcher,
   scanMusicRoot,
@@ -144,7 +145,7 @@ async function syncLibraryFlowFiles(
   force: boolean,
   readSince: number | null,
   changedPaths: string[] | null,
-  changedFiles: Set<string>,
+  changedFiles: ChangedFiles,
   searchState: { synced: boolean },
   progress: LibraryScanProgressTracker,
 ): Promise<FolderScan> {
@@ -168,7 +169,7 @@ async function syncLibraryFlowFiles(
     (filePath) => matchesScope(filePath) && !included.has(filePath),
   );
   const available = getAvailableLibraryMediaPaths("flow");
-  for (const filePath of removedPaths) if (available.has(filePath)) changedFiles.add(filePath);
+  changedFiles.removed(removedPaths.filter((filePath) => available.has(filePath)));
   const removed = removeLibraryMediaFiles("flow", removedPaths);
   return { ...scan, removed, changed: scan.changed || removed > 0 };
 }
@@ -363,7 +364,7 @@ async function scanReadOnlyFolders(
     force: boolean;
     readSince: number | null;
     isExcluded: ReturnType<typeof createLibraryScanExclusion>;
-    changedFiles: Set<string>;
+    changedFiles: ChangedFiles;
     searchState: { synced: boolean };
     progress: LibraryScanProgressTracker;
   },
@@ -389,7 +390,7 @@ async function scanReadOnlyFolders(
     (filePath) => !roots.some((root) => isPathWithin(root, filePath)) || isExcluded(filePath),
   );
   const removed = removeMissingLibraryMediaFiles("readonly", leftPaths);
-  for (const filePath of removed) changedFiles.add(filePath);
+  changedFiles.removed(removed);
   if (removed.length > 0) reconcileLibraryAlbums();
   return { ...scan, changed: scan.changed || removed.length > 0 };
 }
@@ -483,7 +484,7 @@ async function scanLocalLibraryFolder(
   readSince: number | null,
   jobMetadataByPath: Map<string, JobMetadata>,
   libraryExclusion: ReturnType<typeof createLibraryScanExclusion>,
-  changedFiles: Set<string>,
+  changedFiles: ChangedFiles,
   searchState: { synced: boolean },
   progress: LibraryScanProgressTracker,
 ) {
@@ -541,7 +542,7 @@ async function runPostScanReconciliation(
 
 type ConfiguredLibraryScanOptions = LibraryScanRequest & {
   musicRoot?: string;
-  changedFiles?: Set<string>;
+  changedFiles?: ChangedFiles;
   progress?: LibraryScanProgressTracker;
   // See scanMusicRoot.
   readSince?: number | null;
@@ -558,7 +559,7 @@ type ResolvedScanContext = {
   force: boolean;
   readSince: number | null;
   resumed: boolean;
-  changedFiles: Set<string>;
+  changedFiles: ChangedFiles;
   progress: LibraryScanProgressTracker;
   jobMetadataByPath: Map<string, JobMetadata>;
   readOnlyRoots: string[];
@@ -584,7 +585,7 @@ function buildScanContext(options: ConfiguredLibraryScanOptions): ResolvedScanCo
     force: options.force ?? false,
     readSince: options.readSince ?? null,
     resumed,
-    changedFiles: options.changedFiles ?? new Set(),
+    changedFiles: options.changedFiles ?? new ChangedFiles(),
     progress: options.progress ?? untrackedLibraryScan,
     jobMetadataByPath: getJobMetadataByPath(),
     readOnlyRoots,
@@ -698,5 +699,10 @@ export async function scanConfiguredLibrary(options: ConfiguredLibraryScanOption
     finalizeLibraryDerivedIndexes(ctx, state);
   }
   ctx.progress.step();
-  return { local: state.local, readOnly: state.readOnly, flow: state.flow };
+  return {
+    local: state.local,
+    readOnly: state.readOnly,
+    flow: state.flow,
+    metadataResolved: state.metadataChanged,
+  };
 }

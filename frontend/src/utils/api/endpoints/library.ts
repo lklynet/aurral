@@ -254,6 +254,18 @@ export const clearLibraryPageCache = () => {
   });
 };
 
+export const invalidateLibraryViews = () => {
+  clearLibraryPageCache();
+  void queryClient.invalidateQueries({
+    queryKey: queryKeys.libraryAlbumTracksPrefix,
+    refetchType: "none",
+  });
+  return Promise.all([
+    queryClient.invalidateQueries({ queryKey: queryKeys.libraryPagePrefix }),
+    queryClient.invalidateQueries({ queryKey: queryKeys.libraryViewPrefix }),
+  ]);
+};
+
 export const updateLibraryArtistMbid = async (artistId: string | number, mbid: string | null) => {
   const result = await parseResponse(
     libraryMatchesClient.artists[":id"].mbid.$put({
