@@ -9,6 +9,7 @@ import { buildStableImageProxyUrl } from "./imageProxyService.ts";
 import { selectAlbumCover } from "./imageRanking.ts";
 import { getAlbumByMbid, isMetadataNotFoundError } from "./providers/metadataProvider.ts";
 import { MBID_PATTERN } from "../../lib/mbid.ts";
+import { withOwnedTracks } from "./queueTracks.ts";
 import { wrappedKey } from "./wrapped/metrics.ts";
 
 const NOT_FOUND = "NOT_FOUND";
@@ -180,14 +181,28 @@ export const topPlaysSchema = v.object({
 
 export type TopPlays = v.InferOutput<typeof topPlaysSchema>;
 
-export const topPlaysWithArt = (top: TopPlays) => ({
-  ...top,
-  artists: top.artists.map((artist) => ({
-    ...artist,
-    artworkUrl: friendArtUrl({ artist: artist.name, mbid: artist.mbid }),
-  })),
-  albums: top.albums.map((album) => ({
-    ...album,
-    artworkUrl: friendArtUrl({ artist: album.artist, album: album.title, mbid: album.mbid }),
-  })),
-});
+export const topPlaysWithArt = (top: TopPlays) => {
+  const ownedTracks = withOwnedTracks(
+    top.tracks.map((track) => ({
+      artistName: track.artist,
+      trackName: track.title,
+      trackMbid: track.mbid,
+      albumMbid: track.albumMbid,
+    })),
+  );
+  return {
+    ...top,
+    artists: top.artists.map((artist) => ({
+      ...artist,
+      artworkUrl: friendArtUrl({ artist: artist.name, mbid: artist.mbid }),
+    })),
+    albums: top.albums.map((album) => ({
+      ...album,
+      artworkUrl: friendArtUrl({ artist: album.artist, album: album.title, mbid: album.mbid }),
+    })),
+    tracks: top.tracks.map((track, index) => ({
+      ...track,
+      owned: ownedTracks[index]?.owned ?? null,
+    })),
+  };
+};

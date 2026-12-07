@@ -15,6 +15,7 @@ import { logger, safeLogDiagnostic } from "../logger.ts";
 import { listOf, orNull } from "../../db/helpers/storedSchemas.ts";
 import { findLibraryPlaylist } from "./editorialPlaylists.ts";
 import { interleaveLists, mapWithConcurrency } from "./helpers.ts";
+import { withOwnedTracks } from "../queueTracks.ts";
 import type { TrendingChartDaysRow, TrendingChartsRow } from "../../db/rows.ts";
 import {
   TRENDING_REGION_CHOICES,
@@ -494,11 +495,13 @@ export function getTrendingCharts(userId: number) {
           playlistId: songs.playlistId,
           playlistName: songs.playlistName,
           libraryPlaylistId: findLibraryPlaylist(userId, songs.playlistId)?.id || null,
-          items: songs.items.map((item, index) => ({
-            ...item,
-            position: index + 1,
-            movement: history?.movementOf(item.key, index) ?? null,
-          })),
+          items: withOwnedTracks(
+            songs.items.map((item, index) => ({
+              ...item,
+              position: index + 1,
+              movement: history?.movementOf(item.key, index) ?? null,
+            })),
+          ),
           spotlight: history?.spotlight || null,
         }
       : null,
@@ -577,6 +580,6 @@ export function getTrendingGenreChart(genreId: number) {
     name: chart.name,
     region: row.region,
     updatedAt: row.updated_at,
-    items: chart.items.map((item, index) => ({ ...item, position: index + 1 })),
+    items: withOwnedTracks(chart.items.map((item, index) => ({ ...item, position: index + 1 }))),
   };
 }
