@@ -87,9 +87,15 @@ export const NATIVE_SOURCE_IDS = ["deemix", "qbittorrent", "tidarr", "usenet", "
 // the files Aurral keeps: `list` is null until the source knows the files,
 // and then `keep` names the files to download, every file when Aurral can't
 // tell. Manual Search lists what `manualSearch` finds, or `search` without
-// one. A download stops when its `signal` aborts. `status` hands a finished
-// download over once, into a folder of its own. `staging` is a folder in
-// Aurral's staging folder, or an absolute path.
+// one. A source that lists its downloads in one request has `inFlight`: it
+// names which of the pending ids are still downloading. Aurral keeps a
+// download's poll parked while its id is named, and runs `status` for it once
+// the id isn't named, or when the listing fails. A download the source filed
+// itself waits for the Library index with its own poll and no `inFlight`
+// call. A source without `inFlight`, like every plugin, gets a `status` call
+// per pending id every 15 seconds. A download stops when its `signal` aborts.
+// `status` hands a finished download over once, into a folder of its own.
+// `staging` is a folder in Aurral's staging folder, or an absolute path.
 export type DownloadSource = {
   id: (typeof NATIVE_SOURCE_IDS)[number] | `${typeof PLUGIN_SOURCE_PREFIX}${string}`;
   staging: string;
@@ -131,5 +137,6 @@ export type DownloadSource = {
     id: string;
     directory: string;
   }) => Promise<v.InferOutput<typeof statusResult>>;
+  inFlight?: (ids: string[]) => Promise<ReadonlySet<string>>;
   discard?: (id: string) => Promise<void>;
 };

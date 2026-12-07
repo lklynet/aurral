@@ -74,8 +74,8 @@ import {
   recordTrackJobMoving,
 } from "../aurralHistoryService.ts";
 
-const POLL_SECONDS = 15;
-const MAX_POLLS = (24 * 60 * 60) / POLL_SECONDS;
+export const POLL_SECONDS = 15;
+const POLL_LIMIT_MS = 24 * 60 * 60 * 1000;
 const MAX_ALBUM_CANDIDATES = 5;
 const FILED_FALLBACK_SCAN = 8;
 const FILED_GIVE_UP = 16;
@@ -98,6 +98,11 @@ const nativeIds: readonly string[] = NATIVE_SOURCE_IDS;
 export const isSourceContractId = (source: unknown): source is DownloadSource["id"] =>
   typeof source === "string" && (nativeIds.includes(source) || Boolean(pluginIdFromSource(source)));
 
+export const isSourceContractStep = (
+  payload: PipelinePayload,
+): payload is Extract<PipelinePayload, { source: SourcePayload["source"] }> =>
+  isSourceContractId(payload.source);
+
 export type SourcePayload = PipelineStep & {
   source: DownloadSource["id"];
   candidates?: SourceCandidate[];
@@ -108,6 +113,7 @@ export type SourcePayload = PipelineStep & {
   filedCount?: number | null;
   filedPolls?: number;
   fallbackScanned?: boolean;
+  pollingSince?: number | null;
   pollAttempts?: number;
   unreadPolls?: number;
   albumDownloads?: number;
@@ -422,6 +428,24 @@ async function albumTrackDownloaded(
   });
 }
 
+const needsFileCheck = (payload: SourcePayload, source: DownloadSource) =>
+  Boolean(source.albums?.files) &&
+  (payload.albumGrab === true || fromAlbum(payload, source)) &&
+  !payload.filesChecked;
+
+// A download of a source that lists its downloads waits parked until it
+// leaves them or its day is up.
+export function pollDeadline(payload: SourcePayload, source: DownloadSource) {
+  if (payload.phase !== "poll" || !source.inFlight || !payload.pendingId || payload.filedCount)
+    return null;
+  return (Number(payload.pollingSince) || Date.now()) + POLL_LIMIT_MS;
+}
+
+// A poll queued before polls carried `pollingSince` has only counted its polls.
+const pollStartedAt = (payload: SourcePayload) =>
+  Number(payload.pollingSince) ||
+  Date.now() - Number(payload.pollAttempts || 0) * POLL_SECONDS * 1000;
+
 // Once an album download lists its files, the source keeps only the ones
 // Aurral wants, matched by name like a Soulseek listing. An album attempt
 // keeps its tracks when the listing holds the whole release, which verifies
@@ -429,8 +453,8 @@ async function albumTrackDownloaded(
 // file, and the whole album downloads.
 async function keepFiles(payload: SourcePayload, source: DownloadSource, job: DownloadJob) {
   const files = source.albums?.files;
+  if (!files || !needsFileCheck(payload, source)) return payload;
   const album = payload.albumGrab === true;
-  if (!files || (!album && !fromAlbum(payload, source)) || payload.filesChecked) return payload;
   const id = payload.pendingId;
   const listed = id ? await files.list(id) : null;
   if (!id || !listed) return payload;
@@ -602,7 +626,7 @@ const polling = (payload: SourcePayload, pendingId: string) => ({
   ...payload,
   phase: "poll",
   pendingId,
-  pollAttempts: 0,
+  pollingSince: Date.now(),
   unreadPolls: 0,
   filesChecked: false,
   delaySeconds: POLL_SECONDS,
@@ -708,7 +732,8 @@ async function waitForFiledAlbum(payload: SourcePayload, source: DownloadSource,
       };
     return await albumTrackDownloaded(finished, source, job);
   }
-  if (Number(payload.pollAttempts) >= MAX_POLLS) throw new DownloadSourceError(FILED_NOT_FOUND);
+  if (Date.now() - Number(payload.pollingSince) >= POLL_LIMIT_MS)
+    throw new DownloadSourceError(FILED_NOT_FOUND);
   const counted = scanning ? filedPolls : filedPolls + 1;
   const scan = !payload.fallbackScanned && counted >= FILED_FALLBACK_SCAN;
   if (scan) scheduleLibraryScan({ changedPaths: roots });
@@ -776,24 +801,24 @@ async function handlePoll(payload: SourcePayload, source: DownloadSource, helper
   const job = downloadTracker.getJob(payload.jobId);
   if (!job || job.status === "failed" || job.status === "done") return null;
   const directory = filesDir(payload, source);
-  const pollAttempts = Number(payload.pollAttempts || 0) + 1;
+  const pollingSince = pollStartedAt(payload);
   try {
     if (payload.filedCount)
-      return await waitForFiledAlbum({ ...payload, pollAttempts }, source, job);
+      return await waitForFiledAlbum({ ...payload, pollingSince }, source, job);
     const checked = await keepFiles(payload, source, job);
     if (!source.status) throw new DownloadSourceError("can't report a pending download");
     const status = await readStatus(checked, source, source.status, directory);
     if ("unreadPolls" in status)
-      return { ...checked, phase: "poll", pollAttempts, ...status, delaySeconds: POLL_SECONDS };
+      return { ...checked, phase: "poll", pollingSince, ...status, delaySeconds: POLL_SECONDS };
     const current = { ...checked, unreadPolls: 0 };
     if (!isPipelinePayloadActive(current)) {
       await discardSourceWork(current, source);
       return null;
     }
     if (!status.done) {
-      if (pollAttempts >= MAX_POLLS)
+      if (Date.now() - pollingSince >= POLL_LIMIT_MS)
         throw new DownloadSourceError("didn't finish the download within a day");
-      return { ...current, phase: "poll", pollAttempts, delaySeconds: POLL_SECONDS };
+      return { ...current, phase: "poll", pollingSince, delaySeconds: POLL_SECONDS };
     }
     if (status.filed) {
       if (job.upgradeForJobId)
@@ -803,7 +828,7 @@ async function handlePoll(payload: SourcePayload, source: DownloadSource, helper
       return await waitForFiledAlbum(
         {
           ...current,
-          pollAttempts,
+          pollingSince,
           filedCount: status.filed,
           filedPolls: 0,
           fallbackScanned: false,
@@ -813,8 +838,7 @@ async function handlePoll(payload: SourcePayload, source: DownloadSource, helper
       );
     }
     const candidate = current.candidates?.[Number(current.candidateIndex || 0)];
-    if (current.albumGrab === true)
-      return { ...current, phase: "finalize", candidate, pollAttempts };
+    if (current.albumGrab === true) return { ...current, phase: "finalize", candidate };
     if (status.path)
       return trackDownloaded(current, source, await resolveDownloadedFile(directory, status.path));
     if (fromAlbum(current, source)) return await albumTrackDownloaded(current, source, job);
@@ -841,7 +865,7 @@ async function handleAlbumFinalize(payload: SourcePayload, source: DownloadSourc
     source: source.id,
     album: getPayloadCandidate(payload)?.resolvedAlbumName ?? null,
     resetFields: {
-      pollAttempts: 0,
+      pollingSince: null,
       downloadedPath: null,
       filedCount: null,
       filedPolls: 0,

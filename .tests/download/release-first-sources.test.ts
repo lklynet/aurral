@@ -7,6 +7,7 @@ import {
   ytdlpResult,
 } from "./fixtures.ts";
 import type { PipelinePayload } from "../../backend/services/downloadPipeline.ts";
+import { pipelinePayloadSchema } from "../../backend/services/pipelinePayloadSchema.ts";
 import type { StoredIntegrations } from "../../backend/db/helpers/settings.ts";
 import type { TestContext } from "vite-plus/test";
 import { createTrackedJob, trackedJob } from "./fixtures.ts";
@@ -34,7 +35,6 @@ const [
     buildNextSourcePayload,
     enqueuePendingJobsWithoutBatch,
     failPipelineJob,
-    pipelinePayloadSchema,
   },
   { prowlarrClient },
   { downloadWorker: workerInstance, DownloadWorker },

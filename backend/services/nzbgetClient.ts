@@ -342,6 +342,10 @@ export class NzbgetClient {
     return groups.find((group) => normalizeInteger(group?.NZBID, null) === id) || null;
   }
 
+  async queuedIds() {
+    return (await this.listGroups()).map((group) => String(normalizeInteger(group.NZBID, null)));
+  }
+
   async getHistoryItem(nzbId: NzbId) {
     const id = normalizeInteger(nzbId, null);
     if (id == null) return null;
