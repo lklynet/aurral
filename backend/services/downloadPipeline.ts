@@ -3,6 +3,8 @@ import * as v from "valibot";
 import { asAppError } from "../../lib/errors.ts";
 import { getDownloadClient } from "./download/downloadClientSettings.ts";
 import { logger } from "./logger.ts";
+import { pipelinePayloadSchema } from "./pipelinePayloadSchema.ts";
+import { armPollSweep, pollParking } from "./downloadPollSweep.ts";
 import { downloadPipelineQueue } from "./jobs/queues.ts";
 import {
   downloadTracker,
@@ -34,6 +36,7 @@ import {
 import {
   getDownloadSourceNotConfiguredMessage,
   getEnabledDownloadSources,
+  isDownloadSourceEnabled,
   isAlbumGrabSource,
   isAlbumGrabSourceId,
   getSourceLabel,
@@ -50,7 +53,7 @@ import { processShareDownload } from "./shareLinks/download.ts";
 import { processPluginPipelinePayload } from "./plugins/pluginDownloadSource.ts";
 import {
   discardSourceWork as discardContractSourceWork,
-  isSourceContractId,
+  isSourceContractStep,
   processSourcePipelinePayload,
   type SourcePayload,
 } from "./download/sourcePipeline.ts";
@@ -86,30 +89,13 @@ export type PipelinePayload = PipelineStep &
     busySince?: number | null;
     delaySeconds?: number;
     workerExits?: number;
+    parked?: boolean;
   };
-
-const pipelineStepSchema = v.looseObject({
-  jobId: v.string(),
-  phase: v.string(),
-  downloadAttemptId: v.nullish(v.string()),
-  playlistId: v.nullish(v.string()),
-  albumGroupJobIds: v.nullish(v.array(v.string())),
-});
-
-// Each source writes the rest of its step state and reads it back in its next step.
-export const pipelinePayloadSchema = v.custom<PipelinePayload>((input) =>
-  v.is(pipelineStepSchema, input),
-);
 
 const removeLegacyDownload = (payload: PipelinePayload) =>
   isNzbSource(payload.source)
     ? removeLegacyUsenetDownload(payload)
     : payload.source === "deemix" && removeLegacyDeemixDownload(payload);
-
-const isSourceContractStep = (
-  payload: PipelinePayload,
-): payload is Extract<PipelinePayload, { source: SourcePayload["source"] }> =>
-  isSourceContractId(payload.source);
 
 type SourceFields = Partial<
   Pick<
@@ -199,10 +185,6 @@ async function discardHeldForReview(payload: PipelinePayload) {
   if (job?.stagingPath === held.sourcePath || job?.heldForReview?.sourcePath === held.sourcePath)
     return;
   await discardHeldFile(payload.jobId, held);
-}
-
-function isSourceConfigured(sourceId: string) {
-  return getEnabledDownloadSources().some((source) => source.id === sourceId);
 }
 
 const sourceOrder = (payload: SourceFields): SourceOrder =>
@@ -682,7 +664,7 @@ async function processSourcePayload(payload: PipelinePayload): Promise<PipelineP
       return { ...payload, ...sourceSearchReset(), source: payload.source };
     const native = nativeDownloadSource(payload.source);
     if (!native) return processPluginPipelinePayload(payload, { failOrTryNextSource });
-    if (!isSourceConfigured(native.id)) {
+    if (!isDownloadSourceEnabled(native.id)) {
       const job = downloadTracker.getJob(payload.jobId);
       return job
         ? failOrTryNextSource(payload, job, `${getSourceLabel(native.id)} is not configured`)
@@ -699,7 +681,7 @@ async function processSourcePayload(payload: PipelinePayload): Promise<PipelineP
     const job = downloadTracker.getJob(jobId);
     return job ? failOrTryNextSource(payload, job, `Unknown download source: ${source}`) : null;
   }
-  if (!slskdClient.isConfigured() || !isSourceConfigured("slskd")) {
+  if (!slskdClient.isConfigured() || !isDownloadSourceEnabled("slskd")) {
     const job = downloadTracker.getJob(payload.jobId);
     return job ? failOrTryNextSource(payload, job, SLSKD_NOT_CONFIGURED_MESSAGE) : null;
   }
@@ -709,5 +691,12 @@ async function processSourcePayload(payload: PipelinePayload): Promise<PipelineP
 export async function continuePipeline(payload: PipelinePayload | null | undefined) {
   if (!payload) return;
   if (!isPipelinePayloadActive(payload)) return;
-  downloadPipelineQueue.enqueue(payload, { delayMs: Number(payload.delaySeconds || 0) * 1000 });
+  const parking = pollParking(payload);
+  if (parking) {
+    downloadPipelineQueue.enqueue({ ...payload, parked: true }, { runAt: parking.runAt });
+    armPollSweep(parking.source);
+    return;
+  }
+  const { parked: _parked, ...step } = payload;
+  downloadPipelineQueue.enqueue(step, { delayMs: Number(payload.delaySeconds || 0) * 1000 });
 }

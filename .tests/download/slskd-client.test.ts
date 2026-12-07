@@ -557,6 +557,74 @@ test("enqueueBatch uses current slskd download endpoint", async () => {
   }
 });
 
+test("listDownloads flattens every user's directories into one list of transfers", async () => {
+  const originalSettings = dbOps.getSettings();
+  const urls: (string | undefined)[] = [];
+  const mock = await createMockHttpServer((request, response) => {
+    urls.push(request.url);
+    response.writeHead(200, { "content-type": "application/json" });
+    response.end(
+      JSON.stringify([
+        {
+          username: "peer-a",
+          directories: [
+            {
+              directory: "Music\\Album One",
+              fileCount: 2,
+              files: [
+                {
+                  id: "a-1",
+                  username: "peer-a",
+                  state: "Completed, Succeeded",
+                  bytesTransferred: 10,
+                },
+                { id: "a-2", username: "peer-a", state: "Queued, Remotely", bytesTransferred: 0 },
+              ],
+            },
+            {
+              directory: "Music\\Album Two",
+              fileCount: 1,
+              files: [{ id: "a-3", state: "InProgress" }],
+            },
+          ],
+        },
+        {
+          username: "peer-b",
+          directories: [
+            { directory: "Other", fileCount: 1, files: [{ id: "b-1", state: "Requested" }] },
+          ],
+        },
+        { username: "peer-c", directories: [] },
+      ]),
+    );
+  });
+  dbOps.updateSettings({
+    ...originalSettings,
+    integrations: {
+      ...(originalSettings.integrations || {}),
+      slskd: { url: mock.url, apiKey: "k" },
+    },
+  });
+
+  try {
+    const transfers = await slskdClient.listDownloads();
+    assert.deepEqual(
+      transfers.map(({ id, state }) => [id, state]),
+      [
+        ["a-1", "Completed, Succeeded"],
+        ["a-2", "Queued, Remotely"],
+        ["a-3", "InProgress"],
+        ["b-1", "Requested"],
+      ],
+    );
+    assert.equal(transfers[0]?.bytesTransferred, 10);
+    assert.deepEqual(urls, ["/api/v0/transfers/downloads"]);
+  } finally {
+    dbOps.updateSettings(originalSettings);
+    await mock.close();
+  }
+});
+
 test("cleanupAfterRun removes Aurral-owned searches and transfers", async () => {
   const originalSettings = dbOps.getSettings();
   const calls: { method: string | undefined; url: string | undefined }[] = [];
