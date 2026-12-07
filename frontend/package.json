@@ -26,10 +26,10 @@
     "workbox-window": "^7.4.1"
   },
   "devDependencies": {
-    "@vitejs/plugin-react": "^6.1.2",
-    "postcss": "^8.5.30",
-    "vite": "npm:@voidzero-dev/vite-plus-core@8.3.8001",
+    "@vitejs/plugin-react": "^6.3.1",
+    "postcss": "^8.5.34",
+    "vite": "npm:@voidzero-dev/vite-plus-core@8.4.0",
     "vite-plugin-pwa": "^2.0.0",
-    "vite-plus": "1.8.0"
+    "vite-plus": "1.9.0"
   }
 }
