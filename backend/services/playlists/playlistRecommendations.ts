@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { db } from "../../config/db-sqlite.ts";
 import { deezerPreviewSearchPath } from "../../../lib/deezerPreview.ts";
 import { artistMatchKeys, matchesArtistKeys } from "../../../lib/artistMatch.ts";
@@ -83,15 +84,28 @@ const quickResolveArtistMbid = (name: string, mbid?: string | null) => {
 const artistNameKey = (value: string) => value.trim().toLowerCase();
 
 const trackDedupKey = (artistName: string, trackName: string) =>
-  `${artistNameKey(artistName)}\u0001${normalizeTitle(trackName)}`;
+  `${artistNameKey(artistName)}\u0001${normalizeTitle(trackName) || trackName.trim().toLowerCase()}`;
 
-function buildPlaylistSignature(playlist: PlaylistRecommendationInput) {
-  const artists = new Set<string>();
-  for (const track of playlist.tracks) {
-    const key = artistNameKey(track.artistName);
-    if (key) artists.add(key);
-  }
-  return `${playlist.tracks.length}:${[...artists].sort().slice(0, 20).join(",")}`;
+function buildPlaylistSignature(
+  playlist: PlaylistRecommendationInput,
+  blockedArtists: ReadonlySet<string>,
+  blockedTags: ReadonlySet<string>,
+) {
+  const hash = createHash("sha1");
+  const trackKeys = playlist.tracks
+    .map(
+      (track) =>
+        `${trackDedupKey(track.artistName, track.trackName)}:${normalizeMbid(track.trackMbid) ?? ""}`,
+    )
+    .sort();
+  hash.update(String(playlist.tracks.length));
+  hash.update("\u0000");
+  hash.update(trackKeys.join("\u0001"));
+  hash.update("\u0000");
+  hash.update([...blockedArtists].sort().join(","));
+  hash.update("\u0000");
+  hash.update([...blockedTags].sort().join(","));
+  return hash.digest("hex");
 }
 
 function extractPlaylistArtistSeeds(
@@ -354,7 +368,9 @@ export async function getStaticPlaylistRecommendations(
   { limit = DEFAULT_POOL_LIMIT, refresh = false }: { limit?: number; refresh?: boolean } = {},
 ): Promise<RecommendationResult> {
   const safeLimit = Math.min(MAX_POOL_LIMIT, Math.max(1, Math.round(limit) || DEFAULT_POOL_LIMIT));
-  const signature = buildPlaylistSignature(playlist);
+  const blockedArtists = getBlockedArtistKeys(userId);
+  const blockedTags = getBlockedTagKeys(userId);
+  const signature = buildPlaylistSignature(playlist, blockedArtists, blockedTags);
   const cacheKey = `${userId}:${playlist.id}:${signature}`;
 
   if (!refresh) {
@@ -367,8 +383,6 @@ export async function getStaticPlaylistRecommendations(
     }
   }
 
-  const blockedArtists = getBlockedArtistKeys(userId);
-  const blockedTags = getBlockedTagKeys(userId);
   const source: RecommendationSource = playlist.tracks.length > 0 ? "playlist" : "discover";
 
   const candidateArtists =

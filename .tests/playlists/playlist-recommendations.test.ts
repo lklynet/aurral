@@ -100,6 +100,20 @@ const ARTIST_PAYLOADS: Record<
         durationMs: 268_000,
         listeners: 950,
       },
+      {
+        recordingId: "rec-teb-3",
+        title: "夜曲",
+        albumId: ALBUM_MBID(1),
+        durationMs: 210_000,
+        listeners: 900,
+      },
+      {
+        recordingId: "rec-teb-4",
+        title: "晴天",
+        albumId: ALBUM_MBID(1),
+        durationMs: 220_000,
+        listeners: 890,
+      },
     ],
   },
   [BUSH.mbid]: {
@@ -321,6 +335,35 @@ test("serves warm reads from cache with zero metadata calls and bypasses cache o
   metadata.clearMetadataProviderCaches();
   await getStaticPlaylistRecommendations(1, playlist, { refresh: true });
   assert.ok(calls.length > callsAfterFirst, "refresh bypasses the recommendation cache");
+
+  addDiscoveryFeedback(1, {
+    artistId: BUSH.mbid,
+    artistName: BUSH.name,
+    action: "block_artist",
+  });
+  const afterBlock = await getStaticPlaylistRecommendations(1, playlist);
+  assert.ok(
+    !afterBlock.tracks.some((track) => track.artistName === BUSH.name),
+    "blocking an artist invalidates the cached recommendations immediately",
+  );
+
+  const replaced = await getStaticPlaylistRecommendations(1, {
+    id: "pl-cache",
+    tracks: [
+      {
+        artistName: THIRD_EYE_BLIND.name,
+        trackName: "夜曲",
+        artistMbid: THIRD_EYE_BLIND.mbid,
+        trackMbid: "rec-teb-3",
+      },
+    ],
+  });
+  const replacedTitles = replaced.tracks.map((track) => track.trackName);
+  assert.ok(!replacedTitles.includes("夜曲"), "excludes the current non-Latin track");
+  assert.ok(
+    replacedTitles.includes("晴天") || replacedTitles.includes("Never Let You Go"),
+    "re-computes recommendations when a track is replaced by another track from the same artist",
+  );
 });
 
 test("route enforces playlist access and returns recommendations for the owner", async () => {

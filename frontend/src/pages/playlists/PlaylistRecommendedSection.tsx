@@ -457,8 +457,11 @@ export function PlaylistRecommendedSection({
   );
 
   const toQueueInput = useCallback(
-    (track: PreviewTrack) => normalizePlaylistQueueTrack(track, { recordHistory: true }),
-    [],
+    (track: PreviewTrack) =>
+      normalizePlaylistQueueTrack(track, {
+        recordHistory: playlist.recordHistory !== false && track.libraryOwned,
+      }),
+    [playlist.recordHistory],
   );
 
   const handlePlay = useCallback(
