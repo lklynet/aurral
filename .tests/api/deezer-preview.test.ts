@@ -175,6 +175,31 @@ test("a track found by artist and title plays its Deezer preview for a signed-in
   assert.deepEqual(requests, ["https://api.deezer.com/search", "https://api.deezer.com/track/13"]);
 });
 
+test("a preview request with a duration plays the copy of that length or none", async () => {
+  const short = signedLink("15", Date.now());
+  const full = signedLink("16", Date.now());
+  const requests = stubDeezer({
+    "https://api.deezer.com/search": () => ({
+      data: [
+        { id: 15, title: "Slow Tide", duration: 180, artist: { name: "Harbour" }, preview: short },
+        { id: 16, title: "Slow Tide", duration: 242, artist: { name: "Harbour" }, preview: full },
+      ],
+    }),
+    "https://api.deezer.com/track/16": () => ({ id: 16, title: "Slow Tide", preview: full }),
+  });
+  const user = userOps.createUser("lengthchecker", "password-hash");
+  assert.ok(user);
+  const path = `/api/deezer/preview?artist=Harbour&track=Slow+Tide&token=${createSession(user.id).token}`;
+
+  const played = await requestPreview(`${path}&durationMs=242000`);
+  assert.equal(played.status, 302);
+  assert.equal(played.headers.get("location"), full);
+  assert.equal((await requestPreview(`${path}&durationMs=300000`)).status, 404);
+  assert.equal((await requestPreview(`${path}&durationMs=abc`)).status, 400);
+  assert.equal((await requestPreview(`${path}&durationMs=0`)).status, 400);
+  assert.deepEqual(requests, ["https://api.deezer.com/search", "https://api.deezer.com/track/16"]);
+});
+
 test("a friend's cover is looked up by name once, and a miss isn't asked again", async () => {
   const cover = "https://cdn-images.dzcdn.net/images/cover/abc/1000x1000-000000-80-0-0.jpg";
   const albumMbid = "11111111-1111-4111-8111-111111111111";

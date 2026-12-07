@@ -299,6 +299,27 @@ function nzbSource(id: NzbSourceId) {
         throw new DownloadSourceError(`${label} download completed without audio files`);
       return { done: true };
     },
+    // A download is in flight while its client's queue lists it. One that
+    // left the queue finished, failed or is post-processing, and `status`
+    // tells which. A client that can't be listed names none of its downloads.
+    async inFlight(ids) {
+      const clientKey = (id: string) => id.slice(0, Math.max(0, id.indexOf(":")));
+      const byClient = Map.groupBy(
+        ids.filter((id) => clientKey(id) === "tidarr" || isUsenetClientKey(clientKey(id))),
+        clientKey,
+      );
+      const named = await Promise.all(
+        [...byClient].map(async ([key, group]) => {
+          const queued = new Set(
+            await getUsenetClient(key)
+              .queuedIds()
+              .catch(() => []),
+          );
+          return group.filter((id) => queued.has(id.slice(key.length + 1)));
+        }),
+      );
+      return new Set(named.flat());
+    },
     // A download Aurral no longer wants leaves the client with its files.
     // Removal counts only once the client confirms it or no longer lists it.
     async discard(pendingId) {

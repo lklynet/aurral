@@ -420,6 +420,7 @@ function mapLibraryTrack(track: LibraryTrackRecord, album: LibraryAlbumRecord | 
     mbid: track.mbid || null,
     trackName: track.title,
     title: track.title,
+    length: track.metadata?.durationMs || null,
     trackNumber: relation?.trackNumber || 0,
     discNumber: relation?.discNumber || 1,
     path: file?.path || null,
@@ -634,8 +635,10 @@ async function deleteAurralLibraryFiles(paths: string[]) {
   return rejected ? (asAppError(rejected.reason) ?? new Error(String(rejected.reason))) : null;
 }
 
+const artistCountStmt = db.prepare<[], number>("SELECT COUNT(*) FROM library_artists").pluck();
+
 export function getCachedArtistCount() {
-  return getLibraryArtistProjection({ pageSize: 10000 }).length;
+  return Number(artistCountStmt.get() ?? 0);
 }
 
 export function buildPlaybackQueueFromLibrary({

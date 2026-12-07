@@ -219,7 +219,7 @@ export async function getBrowsePlaylist(user: RequestUser, provider: BrowseProvi
           trackName: track.title,
           albumName: track.albumTitle,
           durationMs: track.durationMs,
-          preview_url: deezerPreviewSearchPath(track.artistName, track.title),
+          preview_url: deezerPreviewSearchPath(track.artistName, track.title, track.durationMs),
           artworkUrl: track.albumMbid ? releaseGroupCoverImageUrl(track.albumMbid) : null,
           deezerAlbumId: null,
         })),
