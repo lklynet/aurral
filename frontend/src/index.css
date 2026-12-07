@@ -15081,10 +15081,11 @@ button.playlist-detail__cover {
 }
 
 .player-now {
-  display: flex;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  align-content: start;
   min-height: 0;
   flex: 1;
-  flex-direction: column;
   gap: 0.75rem;
   overflow-y: auto;
   overscroll-behavior: contain;
