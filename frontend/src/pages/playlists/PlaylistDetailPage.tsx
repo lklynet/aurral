@@ -29,6 +29,7 @@ import { getApiErrorMessage } from "../../utils/api/errors.ts";
 import { PlaylistArtworkThumb } from "../../components/PlaylistArtworkThumb.tsx";
 import { getStaticPlaylistTrackCount } from "../../utils/playlistStats";
 import { PlaylistTracks } from "./PlaylistTracks.tsx";
+import { PlaylistRecommendedSection } from "./PlaylistRecommendedSection.tsx";
 
 const ConfirmModal = lazy(() =>
   import("../../components/ConfirmModal.tsx").then((m) => ({ default: m.ConfirmModal })),
@@ -875,6 +876,15 @@ function PlaylistDetail({ playlist, stats, staticPlaylists, fetchStatus }: Playl
         showTrackAvailability={showTrackAvailability}
         recordHistory={recordHistory}
       />
+      {importMeta.importSource?.syncEnabled !== true ? (
+        <PlaylistRecommendedSection
+          playlist={playlist}
+          existingTracks={tracks}
+          onTrackAdded={async () => {
+            await Promise.all([refresh(), fetchStatus()]);
+          }}
+        />
+      ) : null}
       <PlaylistDetailModals
         playlist={playlist}
         userId={currentUserId}

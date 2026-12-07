@@ -18,6 +18,7 @@ import {
 } from "../../../services/playlists/playlistTracks.ts";
 import { playlistOperationQueue } from "../../../services/playlists/playlistOperationQueue.ts";
 import { reorderStaticPlaylistTracks } from "../../../services/playlists/playlistOperations.ts";
+import { getStaticPlaylistRecommendations } from "../../../services/playlists/playlistRecommendations.ts";
 import { syncStaticPlaylistImport } from "../../../services/importLists/importListSync.ts";
 import {
   addStaticPlaylistMember,
@@ -85,6 +86,10 @@ const playlistInput = v.object({
   downloadMissing: v.optional(v.boolean(), true),
 });
 const enabledInput = v.object({ enabled: v.boolean() });
+const recommendationsQuery = v.object({
+  refresh: v.optional(v.string()),
+  limit: v.optional(v.string()),
+});
 const memberInput = v.object({ username: v.pipe(v.string(), v.trim(), v.nonEmpty()) });
 const bulkInput = v.object({ jobIds: v.array(v.string()) });
 const orderInput = v.object({
@@ -377,6 +382,36 @@ const staticPlaylistRoutes = new Hono<AppEnv>()
       );
     }
   })
+  .get(
+    "/:playlistId/recommendations",
+    requirePlaylistAccess,
+    validate("query", recommendationsQuery),
+    async (c) => {
+      try {
+        const playlistId = c.req.param("playlistId");
+        const playlist = getAccessibleStaticPlaylist(c.var.user, playlistId);
+        if (!playlist) {
+          return c.json({ error: "Playlist not found" }, 404);
+        }
+        const query = c.req.valid("query");
+        const refresh = query.refresh === "1" || query.refresh === "true";
+        const parsedLimit = Number(query.limit);
+        const result = await getStaticPlaylistRecommendations(c.var.user.id, playlist, {
+          refresh,
+          ...(Number.isFinite(parsedLimit) && parsedLimit > 0 && { limit: parsedLimit }),
+        });
+        return c.json(result, 200);
+      } catch (error) {
+        return c.json(
+          {
+            error: "Failed to load playlist recommendations",
+            message: asAppError(error)?.message,
+          },
+          500,
+        );
+      }
+    },
+  )
   .post("/", requirePlaylistAccess, validate("json", playlistInput), async (c) => {
     try {
       return await createStaticPlaylist(c, c.var.user, c.req.valid("json"));
