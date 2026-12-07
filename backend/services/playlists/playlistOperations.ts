@@ -693,7 +693,6 @@ function assertStaticPlaylistUpdateAllowed(
 
 async function applyStaticPlaylistUpdateInsideLock({
   safePlaylistId,
-  currentPlaylist,
   safeName,
   normalizedTracks,
   hasNameUpdate,
@@ -704,7 +703,6 @@ async function applyStaticPlaylistUpdateInsideLock({
   onCreatedJobIds,
 }: {
   safePlaylistId: string;
-  currentPlaylist: StaticPlaylist;
   safeName: string;
   normalizedTracks: PlaylistTrack[];
   hasNameUpdate: boolean;
@@ -716,7 +714,8 @@ async function applyStaticPlaylistUpdateInsideLock({
 }) {
   const lockedPlaylist = flowPlaylistConfig.getStaticPlaylist(safePlaylistId);
   if (!lockedPlaylist) return null;
-  const lockedImportSource = lockedPlaylist.importSource || currentPlaylist.importSource;
+  if (mergeImportSource && !isSyncedStaticPlaylist(lockedPlaylist)) return null;
+  const lockedImportSource = lockedPlaylist.importSource;
   const metadata = buildStaticPlaylistMetadataPatch(lockedImportSource, safeName, {
     hasNameUpdate,
     hasImportSourceUpdate,
@@ -799,7 +798,6 @@ async function updateStaticPlaylistLocked(payload: OperationPayload = {}) {
   const result = await withPlaylistMutationLock(safePlaylistId, () =>
     applyStaticPlaylistUpdateInsideLock({
       safePlaylistId,
-      currentPlaylist,
       safeName,
       normalizedTracks,
       hasNameUpdate,
