@@ -1,8 +1,10 @@
 import {
   flowPlaylistConfig,
   invalidateFlowPlaylistConfigCache,
+  isSyncedStaticPlaylist,
   type StaticPlaylist,
 } from "../playlists/flowPlaylistConfig.ts";
+import { withPlaylistMutationLock } from "../downloadJobs/downloadLocks.ts";
 import { importListFor, requireImportList } from "./importPlaylist.ts";
 import { updateStaticPlaylist } from "../playlists/playlistOperations.ts";
 import {
@@ -65,24 +67,39 @@ export async function syncStaticPlaylistImport(options: SyncStaticPlaylistImport
 
 type FetchedImportSource = Awaited<ReturnType<ReturnType<typeof requireImportList>["fetch"]>>;
 
-function recordEmptyImportSource(
+async function updateSyncedImportSource(
+  playlistId: string,
+  buildNext: (current: ImportSource) => ImportSource | null,
+) {
+  return withPlaylistMutationLock(playlistId, () => {
+    invalidateFlowPlaylistConfigCache();
+    const current = flowPlaylistConfig.getStaticPlaylist(playlistId);
+    if (!current?.importSource || !isSyncedStaticPlaylist(current)) return false;
+    const next = buildNext(current.importSource);
+    if (!next) return false;
+    flowPlaylistConfig.updateStaticPlaylist(playlistId, { importSource: next });
+    return true;
+  });
+}
+
+async function recordEmptyImportSource(
   playlist: StaticPlaylist,
   importSource: ImportSource,
   externalPlaylistId: string,
 ) {
-  flowPlaylistConfig.updateStaticPlaylist(playlist.id, {
-    importSource: {
-      ...importSource,
-      lastSyncAt: Date.now(),
-      lastSyncFailedAt: null,
-      lastSyncError: null,
-    },
-  });
+  const updated = await updateSyncedImportSource(playlist.id, (current) => ({
+    ...current,
+    lastSyncAt: Date.now(),
+    lastSyncFailedAt: null,
+    lastSyncError: null,
+  }));
+  if (!updated) return false;
   logger.info("playlist-import", "Playlist source is empty for now, so its tracks stay", {
     provider: importSource.provider,
     playlistId: playlist.id,
     externalPlaylistId,
   });
+  return true;
 }
 
 function computeImportSkipStats(stats: FetchedImportSource["stats"], trackCount: number) {
@@ -162,20 +179,18 @@ function logImportSyncSummary({
   });
 }
 
-function recordImportSourceGone(
+async function recordImportSourceGone(
   playlist: StaticPlaylist,
   importSource: ImportSource,
   message: string | undefined,
 ) {
-  const latest = flowPlaylistConfig.getStaticPlaylist(playlist.id)?.importSource;
-  flowPlaylistConfig.updateStaticPlaylist(playlist.id, {
-    importSource: {
-      ...(latest || importSource),
-      syncEnabled: false,
-      lastSyncAt: Date.now(),
-      lastSyncError: message || "The source is gone.",
-    },
-  });
+  const updated = await updateSyncedImportSource(playlist.id, (current) => ({
+    ...current,
+    syncEnabled: false,
+    lastSyncAt: Date.now(),
+    lastSyncError: message || "The source is gone.",
+  }));
+  if (!updated) return { skipped: true, reason: "detached" };
   logger.info("playlist-import", "Playlist source is gone, so sync stopped", {
     provider: importSource.provider,
     playlistId: playlist.id,
@@ -183,15 +198,14 @@ function recordImportSourceGone(
   return { skipped: true, reason: "source-gone" };
 }
 
-function handleImportSyncError(
+async function handleImportSyncError(
   playlist: StaticPlaylist,
   importSource: ImportSource,
   error: unknown,
-): "source-gone" {
+): Promise<string> {
   const appError = asAppError(error);
   if (appError?.code === "PLAYLIST_SOURCE_GONE") {
-    recordImportSourceGone(playlist, importSource, appError.message);
-    return "source-gone";
+    return (await recordImportSourceGone(playlist, importSource, appError.message)).reason;
   }
   logger.error("playlist-import", "Playlist import sync failed", {
     provider: importSource.provider,
@@ -200,18 +214,16 @@ function handleImportSyncError(
     reason: safeLogDiagnostic(error),
   });
   const lastSyncError = String(appError?.message || "").trim() || "Playlist sync failed";
-  const latestSource =
-    flowPlaylistConfig.getStaticPlaylist(playlist.id)?.importSource || importSource;
   const disconnected = appError?.statusCode === 401;
-  if (!disconnected || latestSource.lastSyncError !== lastSyncError) {
-    flowPlaylistConfig.updateStaticPlaylist(playlist.id, {
-      importSource: {
-        ...latestSource,
-        lastSyncError,
-        ...(!disconnected && { lastSyncFailedAt: Date.now() }),
-      },
-    });
-  }
+  await updateSyncedImportSource(playlist.id, (current) =>
+    disconnected && current.lastSyncError === lastSyncError
+      ? null
+      : {
+          ...current,
+          lastSyncError,
+          ...(!disconnected && { lastSyncFailedAt: Date.now() }),
+        },
+  );
   throw error;
 }
 
@@ -254,6 +266,7 @@ async function applyFetchedImportSource(
     },
     mergeImportSource: true,
   });
+  if (!result.playlist) return null;
   logImportSyncSummary({ playlist, importSource, externalPlaylistId, source, result });
   return {
     trackCount: source.tracks.length,
@@ -270,13 +283,38 @@ function assertSyncPlaylistAccess(user: SyncUser | undefined, playlist: StaticPl
   }
 }
 
+async function applyOrSkipFetchedImportSource(
+  playlist: StaticPlaylist,
+  importSource: ImportSource,
+  externalPlaylistId: string,
+  source: FetchedImportSource | null,
+) {
+  if (!source) {
+    const updated = await recordEmptyImportSource(playlist, importSource, externalPlaylistId);
+    return { skipped: true, reason: updated ? "source-empty" : "detached" };
+  }
+  const applied = await applyFetchedImportSource(
+    playlist,
+    importSource,
+    externalPlaylistId,
+    source,
+  );
+  if (!applied) return { skipped: true, reason: "detached" };
+  return {
+    skipped: false,
+    trackCount: applied.trackCount,
+    tracksQueued: applied.tracksQueued,
+    tracksReused: applied.tracksReused,
+  };
+}
+
 export async function syncStaticPlaylistImportHere({
   playlistId,
   user,
   force = false,
 }: SyncStaticPlaylistImportOptions) {
   const playlist = flowPlaylistConfig.getStaticPlaylist(playlistId);
-  const importSource = playlist?.importSource;
+  const importSource = isSyncedStaticPlaylist(playlist) ? playlist?.importSource : null;
   if (!playlist || !importSource) return { skipped: true, reason: "no-import-source" };
   if (!force && !isImportSourceDue(importSource)) return { skipped: true, reason: "not-due" };
   assertSyncPlaylistAccess(user, playlist);
@@ -284,24 +322,9 @@ export async function syncStaticPlaylistImportHere({
   try {
     const externalPlaylistId = String(importSource.externalId || "").trim();
     const source = await fetchImportSourceForSync(importSource, ownerUserId, externalPlaylistId);
-    if (!source) {
-      recordEmptyImportSource(playlist, importSource, externalPlaylistId);
-      return { skipped: true, reason: "source-empty" };
-    }
-    const applied = await applyFetchedImportSource(
-      playlist,
-      importSource,
-      externalPlaylistId,
-      source,
-    );
-    return {
-      skipped: false,
-      trackCount: applied.trackCount,
-      tracksQueued: applied.tracksQueued,
-      tracksReused: applied.tracksReused,
-    };
+    return await applyOrSkipFetchedImportSource(playlist, importSource, externalPlaylistId, source);
   } catch (error) {
-    return { skipped: true, reason: handleImportSyncError(playlist, importSource, error) };
+    return { skipped: true, reason: await handleImportSyncError(playlist, importSource, error) };
   }
 }
 

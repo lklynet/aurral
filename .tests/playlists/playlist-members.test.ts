@@ -311,3 +311,77 @@ test("Subsonic lists collaborators and keeps the owner's edits to the owner", as
     }),
   );
 });
+
+test("synced playlists reject track edits until detached permanently", async () => {
+  const base = "/playlists/static-playlists";
+  const jobId = requireFixture(
+    downloadTracker.addJob({ artistName: "Artist", trackName: "Song" }, "library"),
+  );
+  const synced = flowPlaylistConfig.createStaticPlaylist({
+    name: "Synced Mix",
+    ownerUserId: lee.id,
+    tracks: [{ artistName: "Artist", trackName: "Song", canonicalJobId: jobId }],
+    importSource: {
+      provider: "spotify-playlist",
+      externalId: "sp-1",
+      syncEnabled: true,
+      syncIntervalHours: 24,
+    },
+  });
+  const editable = flowPlaylistConfig.createStaticPlaylist({
+    name: "Editable Mix",
+    ownerUserId: lee.id,
+    tracks: [{ artistName: "Artist", trackName: "Song", canonicalJobId: jobId }],
+  });
+
+  const refusals = [
+    await request(lee, `${base}/${synced.id}/tracks`, "POST", {
+      tracks: [{ artistName: "Other", trackName: "Track" }],
+    }),
+    await request(lee, `${base}/${synced.id}/tracks/${jobId}`, "DELETE"),
+    await request(lee, `${base}/${synced.id}/track-order`, "PUT", { jobIds: [jobId] }),
+    await request(lee, `${base}/${synced.id}/track-removals`, "POST", { jobIds: [jobId] }),
+    await request(lee, `${base}/${synced.id}/track-moves`, "POST", {
+      jobIds: [jobId],
+      target: { playlistId: editable.id },
+    }),
+    await request(lee, `${base}/${editable.id}/track-moves`, "POST", {
+      jobIds: [jobId],
+      target: { playlistId: synced.id },
+    }),
+    await request(lee, `${base}/${synced.id}`, "PUT", { tracks: [] }),
+  ];
+  assert.deepEqual(
+    refusals.map((response) => response.status),
+    [409, 409, 409, 409, 409, 409, 409],
+  );
+  assert.equal(
+    (await request(lee, `${base}/${synced.id}`, "PUT", { name: "Renamed" })).status,
+    200,
+  );
+
+  const detach = await request(lee, `${base}/${synced.id}`, "PUT", { importSource: null });
+  assert.equal(detach.status, 200);
+  const detachPayload = vi.mocked(playlistOperationQueue.enqueuePayload).mock.calls.at(-1)?.[0];
+  assert.equal(detachPayload?.kind, "static-playlist-update");
+  await playlistOperations.updateStaticPlaylist(detachPayload);
+
+  assert.equal(flowPlaylistConfig.getStaticPlaylist(synced.id)?.importSource, null);
+  assert.equal((await request(lee, `${base}/${synced.id}/sync`, "POST")).status, 409);
+  assert.equal(
+    (
+      await request(lee, `${base}/${synced.id}/tracks`, "POST", {
+        tracks: [{ artistName: "Other", trackName: "Track" }],
+      })
+    ).status,
+    200,
+  );
+  assert.equal(
+    (await request(lee, `${base}/${synced.id}/track-order`, "PUT", { jobIds: [jobId] })).status,
+    200,
+  );
+  assert.equal(
+    (await request(lee, `${base}/${synced.id}/members`, "POST", { username: "mia" })).status,
+    200,
+  );
+});

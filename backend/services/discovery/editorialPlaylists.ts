@@ -28,7 +28,8 @@ export const findLibraryPlaylist = (
     .getStaticPlaylistsOwnedByUser(userId)
     .find(
       (playlist) =>
-        playlist.importSource?.provider === provider &&
+        playlist.importSource?.syncEnabled === true &&
+        playlist.importSource.provider === provider &&
         playlist.importSource.externalId === externalId,
     ) || null;
 

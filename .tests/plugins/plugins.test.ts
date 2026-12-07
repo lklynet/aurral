@@ -617,7 +617,8 @@ test("an import list that never changes imports once, whatever sync the request 
 
   assert.equal(response.status, 200);
   assert.partialDeepStrictEqual(enqueue.mock.calls[0]?.[0], {
-    importSource: { provider: "plugin:trip", syncEnabled: false, syncIntervalHours: 0 },
+    importSource: null,
+    importProvider: "plugin:trip",
   });
 });
 

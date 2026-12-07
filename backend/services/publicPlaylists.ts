@@ -5,7 +5,7 @@ import type { HubPublicationsRow } from "../db/rows.ts";
 import { MAX_SHARE_BYTES, parseShareManifest, withoutShareFiles } from "../../lib/shareManifest.ts";
 import { asAppError } from "../../lib/errors.ts";
 import type { RequestUser } from "../middleware/requestUser.ts";
-import { flowPlaylistConfig } from "./playlists/flowPlaylistConfig.ts";
+import { flowPlaylistConfig, isSyncedStaticPlaylist } from "./playlists/flowPlaylistConfig.ts";
 import { resolveShareManifest } from "./shareLinks/metadata.ts";
 import { SHARE_ORIGIN } from "./shareLinks/store.ts";
 import {
@@ -107,6 +107,9 @@ export async function makePlaylistPublic(user: RequestUser, playlistId: string) 
   const playlist = flowPlaylistConfig.getStaticPlaylistForUser(user, playlistId);
   if (!playlist || playlist.ownerUserId !== user.id) {
     throw new PublicPlaylistError("Playlist not found.", 404);
+  }
+  if (isSyncedStaticPlaylist(playlist)) {
+    throw new PublicPlaylistError("Synced playlists can't be made public.", 409);
   }
   if (selectPublication.get(playlistId)) return;
   if (!hubLinksEnabled()) {

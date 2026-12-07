@@ -103,7 +103,9 @@ function useAvailablePlaylists(playlists: SharedPlaylist[], excludedPlaylistIds:
         .filter(Boolean),
     );
     return (Array.isArray(playlists) ? playlists : []).filter(
-      (playlist) => !excluded.has(String(playlist.id || "").trim()),
+      (playlist) =>
+        playlist.importSource?.syncEnabled !== true &&
+        !excluded.has(String(playlist.id || "").trim()),
     );
   }, [excludedPlaylistIds, playlists]);
 }
@@ -317,6 +319,7 @@ export function TrackPlaylistRemoveSubmenu(rawProps: TrackPlaylistRemoveSubmenuP
   );
   const hidden = useHiddenPlaylistTracks();
   const removablePlaylists = playlists.flatMap((playlist) => {
+    if (playlist.importSource?.syncEnabled === true) return [];
     const jobId = containing?.get(playlist.id);
     return jobId && !hidden.get(playlist.id)?.has(jobId) ? [{ playlist, jobId }] : [];
   });

@@ -83,8 +83,9 @@ export function usePublicPlaylist(playlist: StaticPlaylist, onEditDetails: () =>
     onError: (error) => showError(readApiError(error).error || "Couldn't reach aurral.org."),
   });
 
+  const isSynced = playlist.importSource?.syncEnabled === true;
   const isPublic = Boolean(state.data?.playlistIds.includes(playlist.id));
-  const shown = eligible && Boolean(state.data?.available || isPublic);
+  const shown = eligible && (isPublic || (!isSynced && Boolean(state.data?.available)));
   const handle = state.data?.handle ?? null;
   const close = () => {
     setConfirming(false);

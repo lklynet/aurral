@@ -240,6 +240,9 @@ const PLAYLIST_TRACKS_DEFAULTS = {
   recordHistory: true,
 };
 
+const isSyncedEntry = (isFlow: boolean, entry: Flow | StaticPlaylist) =>
+  !isFlow && "importSource" in entry && entry.importSource?.syncEnabled === true;
+
 export function PlaylistTracks(rawProps: PlaylistTracksProps) {
   const {
     entry,
@@ -405,7 +408,8 @@ export function PlaylistTracks(rawProps: PlaylistTracksProps) {
 
   const handleDeleteTrack = (track: PlaylistTrackRow) => bulkActions.removeTracks(entry, [track]);
 
-  const canReorder = !isFlow && !("importSource" in entry && entry.importSource?.syncEnabled);
+  const isSynced = isSyncedEntry(isFlow, entry);
+  const canReorder = !isFlow && !isSynced;
 
   const handleReorder = async (jobIds: string[]) => {
     const queryKey = queryKeys.playlistJobs(entry.id);
@@ -647,18 +651,24 @@ export function PlaylistTracks(rawProps: PlaylistTracksProps) {
   };
 
   const entryLabel = entry.name || "Playlist";
+  const editableTrackProps =
+    isFlow || isSynced
+      ? {}
+      : {
+          onBulkDelete: (selected: PlaylistTrackRow[]) => bulkActions.removeTracks(entry, selected),
+          onBulkMoveToPlaylist: (selected: PlaylistTrackRow[], target: PlaylistTrackTarget) =>
+            moveTracks(selected, target),
+          onDeleteTrack: handleDeleteTrack,
+          onMoveTrackToPlaylist: (track: PlaylistTrackRow, target: PlaylistTrackTarget) =>
+            moveTracks([track], target),
+        };
   const sharedOnlyProps = isFlow
     ? { excludedPlaylistIds: [] as string[] }
     : {
         excludedPlaylistIds: [entry.id],
-        onBulkDelete: (selected: PlaylistTrackRow[]) => bulkActions.removeTracks(entry, selected),
         onBulkAddToPlaylist: (selected: PlaylistTrackRow[], target: PlaylistTrackTarget) =>
           copyTracks(selected, target),
-        onBulkMoveToPlaylist: (selected: PlaylistTrackRow[], target: PlaylistTrackTarget) =>
-          moveTracks(selected, target),
-        onDeleteTrack: handleDeleteTrack,
-        onMoveTrackToPlaylist: (track: PlaylistTrackRow, target: PlaylistTrackTarget) =>
-          moveTracks([track], target),
+        ...editableTrackProps,
       };
   const reorderProps = canReorder ? { onReorder: handleReorder, onMoveTrack: handleMoveTrack } : {};
 

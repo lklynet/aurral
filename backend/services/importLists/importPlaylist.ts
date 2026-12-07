@@ -222,18 +222,21 @@ export async function enqueueImportedPlaylist({
   keepRemovedTracks: boolean;
 }) {
   const safePlaylistId = randomUUID();
-  const importSource = normalizeImportSource({
-    provider,
-    externalId,
-    externalUsername,
-    externalName: externalName || name,
-    artworkUrl,
-    syncEnabled,
-    syncIntervalHours: syncEnabled ? syncIntervalHours : 0,
-    keepRemovedTracks,
-    lastSyncAt: Date.now(),
-    lastSyncTrackCount: tracks.length,
-  });
+  const isSynced = syncEnabled && syncIntervalHours > 0;
+  const importSource = isSynced
+    ? normalizeImportSource({
+        provider,
+        externalId,
+        externalUsername,
+        externalName: externalName || name,
+        artworkUrl,
+        syncEnabled: true,
+        syncIntervalHours,
+        keepRemovedTracks,
+        lastSyncAt: Date.now(),
+        lastSyncTrackCount: tracks.length,
+      })
+    : null;
   const result = await playlistOperationQueue.enqueuePayload({
     kind: "static-playlist-create",
     label: "static-playlist:create",
@@ -244,6 +247,8 @@ export async function enqueueImportedPlaylist({
     tracks,
     ownerUserId,
     importSource,
+    ...(!importSource && { importProvider: provider }),
+    ...(!importSource && artworkUrl && { artworkUrl }),
   });
   logger.info("playlist-import", "Playlist import queued", {
     provider,
