@@ -536,15 +536,15 @@ test("an artist written only in symbols or emoji is verified by the same symbols
 test("a punctuation-only artist neither conflicts with nor confirms an artist", () => {
   const wanted = { title: "Song", artists: ["-_-"], durationMs: 200000 };
   const file = { title: "Song", artists: ["Some Tag"], durationMs: 200000 };
+  const recordingMbid = "e2862b5d-6c43-4368-8af6-4aadec5cb2ff";
   assert.notEqual(verifyDownloadedRecording(wanted, file).decision, "no_match");
   assert.equal(
-    verifyDownloadedRecording(
-      {
-        ...wanted,
-        recordingMbid: "e2862b5d-6c43-4368-8af6-4aadec5cb2ff",
-      },
-      { ...file, recordingMbid: "e2862b5d-6c43-4368-8af6-4aadec5cb2ff" },
-    ).decision,
+    verifyDownloadedRecording({ ...wanted, recordingMbid }, { ...file, recordingMbid }).decision,
     "matched",
+  );
+  assert.equal(decideRecording(wanted, [file]).decision, "uncertain");
+  assert.equal(
+    decideRecording({ ...wanted, recordingMbid }, [{ ...file, recordingMbid }]).decision,
+    "selectable",
   );
 });
