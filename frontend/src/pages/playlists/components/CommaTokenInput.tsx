@@ -284,17 +284,21 @@ export function CommaTokenInput({
     inputRef.current?.focus();
   }, [isFocused]);
 
-  useEffect(() => {
-    if (!isFocused || typeof fetchSuggestions !== "function") {
-      cancelSuggest();
-      closeSuggestions();
-      return;
+  const query = pending.trim();
+  const canSuggest = isFocused && typeof fetchSuggestions === "function" && query.length >= 2;
+  const [prevCanSuggest, setPrevCanSuggest] = useState(canSuggest);
+  if (prevCanSuggest !== canSuggest) {
+    setPrevCanSuggest(canSuggest);
+    if (!canSuggest) {
+      setSuggestions([]);
+      setLoadingSuggestions(false);
+      setHighlightedIndex(-1);
     }
+  }
 
-    const query = pending.trim();
-    if (query.length < 2) {
+  useEffect(() => {
+    if (!canSuggest) {
       cancelSuggest();
-      closeSuggestions();
       return;
     }
 
@@ -318,15 +322,7 @@ export function CommaTokenInput({
     }, FLOW_FOCUS_SUGGESTION_DEBOUNCE_MS);
 
     return cancelSuggest;
-  }, [
-    closeSuggestions,
-    committed,
-    fetchSuggestions,
-    isFocused,
-    pending,
-    scheduleSuggest,
-    cancelSuggest,
-  ]);
+  }, [canSuggest, committed, fetchSuggestions, query, scheduleSuggest, cancelSuggest]);
 
   return (
     <div

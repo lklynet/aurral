@@ -1207,13 +1207,27 @@ function usePlayerSheetState(isActive: boolean, pathname: string) {
     initialFocusRef: sheetCloseRef,
   });
 
-  useEffect(() => {
+  const [prevPathname, setPrevPathname] = useState(pathname);
+  const [prevActive, setPrevActive] = useState(isActive);
+  if (prevPathname !== pathname) {
+    setPrevPathname(pathname);
     setSheetOpen(false);
-  }, [pathname]);
-
-  useEffect(() => {
+  }
+  if (prevActive !== isActive) {
+    setPrevActive(isActive);
     if (!isActive) setSheetOpen(false);
-  }, [isActive]);
+  }
+
+  const [prevSheetOpen, setPrevSheetOpen] = useState(sheetOpen);
+  if (prevSheetOpen !== sheetOpen) {
+    setPrevSheetOpen(sheetOpen);
+    setDragOffset(0);
+    if (sheetOpen) {
+      setSheetPresence("opening");
+    } else if (sheetPresence !== "closed") {
+      setSheetPresence("closing");
+    }
+  }
 
   useEffect(() => {
     const desktop = window.matchMedia("(min-width: 768px)");
@@ -1225,21 +1239,16 @@ function usePlayerSheetState(isActive: boolean, pathname: string) {
   }, []);
 
   useEffect(() => {
-    let frameId: number | undefined;
-    let timeoutId: number | undefined;
-    if (sheetOpen) {
-      setSheetPresence("opening");
-      frameId = window.requestAnimationFrame(() => setSheetPresence("open"));
-    } else {
-      setSheetPresence((current) => (current === "closed" ? current : "closing"));
-      timeoutId = window.setTimeout(() => setSheetPresence("closed"), SHEET_EXIT_MS);
+    if (sheetPresence === "opening") {
+      const frameId = window.requestAnimationFrame(() => setSheetPresence("open"));
+      return () => window.cancelAnimationFrame(frameId);
     }
-    setDragOffset(0);
-    return () => {
-      if (frameId) window.cancelAnimationFrame(frameId);
-      if (timeoutId) window.clearTimeout(timeoutId);
-    };
-  }, [sheetOpen]);
+    if (sheetPresence === "closing") {
+      const timeoutId = window.setTimeout(() => setSheetPresence("closed"), SHEET_EXIT_MS);
+      return () => window.clearTimeout(timeoutId);
+    }
+    return undefined;
+  }, [sheetPresence]);
 
   const handleSheetPointerDown = (event: PointerEvent<HTMLDivElement>) => {
     if (event.pointerType === "mouse" && event.button !== 0) return;
@@ -1276,6 +1285,11 @@ function usePlayerSheetState(isActive: boolean, pathname: string) {
     setDragOffset(0);
   };
 
+  const showLyricsFromArt = () => {
+    if (!draggedRef.current) setSheetView("lyrics");
+    draggedRef.current = false;
+  };
+
   return {
     sheetOpen,
     setSheetOpen,
@@ -1287,7 +1301,7 @@ function usePlayerSheetState(isActive: boolean, pathname: string) {
     sheetPresence,
     dragOffset,
     isDragging,
-    draggedRef,
+    showLyricsFromArt,
     sheetCloseRef,
     sheetQueueRef,
     sheetDialog,
@@ -1388,9 +1402,11 @@ function GlobalPlayerBar({ minimized, onMinimizedChange, rail }: GlobalPlayerBar
   const sheet = usePlayerSheetState(isActive, location.pathname);
   const artTint = useCollectionTint(currentTrack?.artwork);
 
-  useEffect(() => {
+  const [prevActive, setPrevActive] = useState(isActive);
+  if (prevActive !== isActive) {
+    setPrevActive(isActive);
     if (!isActive) setStageOpen(false);
-  }, [isActive]);
+  }
 
   const openStage = () => {
     sheet.setSheetOpen(false);
@@ -1548,10 +1564,7 @@ function GlobalPlayerBar({ minimized, onMinimizedChange, rail }: GlobalPlayerBar
           onPointerDown={sheet.handleSheetPointerDown}
           onPointerMove={sheet.handleSheetPointerMove}
           onPointerEnd={sheet.handleSheetPointerEnd}
-          onShowLyricsFromArt={() => {
-            if (!sheet.draggedRef.current) sheet.setSheetView("lyrics");
-            sheet.draggedRef.current = false;
-          }}
+          onShowLyricsFromArt={sheet.showLyricsFromArt}
           onToggleSheetView={(next) =>
             sheet.setSheetView((current) => (current === next ? "art" : next))
           }

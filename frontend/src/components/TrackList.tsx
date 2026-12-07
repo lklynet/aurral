@@ -154,6 +154,12 @@ function TrackCoverMedia({
   );
 }
 
+function useFailedCover(src: string | null | undefined) {
+  const [failedSrc, setFailedSrc] = useState<string | null>(null);
+  const failed = Boolean(src) && failedSrc === src;
+  return { failed, markFailed: () => setFailedSrc(src ?? null) };
+}
+
 function TrackCover({
   cover,
   indicator = null,
@@ -161,17 +167,11 @@ function TrackCover({
   cover?: TrackCoverField | null;
   indicator?: ReactNode;
 }) {
-  const [failed, setFailed] = useState(false);
-  useEffect(() => setFailed(false), [cover?.src]);
+  const { failed, markFailed } = useFailedCover(cover?.src);
   const label = cover?.label || "";
   const openLabel = `Open ${label || "album"}`;
   const content = (
-    <TrackCoverMedia
-      src={cover?.src}
-      label={label}
-      failed={failed}
-      onError={() => setFailed(true)}
-    />
+    <TrackCoverMedia src={cover?.src} label={label} failed={failed} onError={markFailed} />
   );
   const overlay = indicator ? (
     <span className="native-library-track__cover-indicator">{indicator}</span>

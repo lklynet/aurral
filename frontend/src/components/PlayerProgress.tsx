@@ -34,12 +34,14 @@ function usePlaybackProgress() {
   } = useAudioQueue();
   const trackKey = currentTrack?.entryId ?? currentTrack?.id ?? null;
   const [progress, setProgress] = useState({ position: 0, buffered: 0 });
+  const [prevActive, setPrevActive] = useState(isActive);
+  if (prevActive !== isActive) {
+    setPrevActive(isActive);
+    if (!isActive) setProgress({ position: 0, buffered: 0 });
+  }
 
   useEffect(() => {
-    if (!isActive) {
-      setProgress({ position: 0, buffered: 0 });
-      return undefined;
-    }
+    if (!isActive) return undefined;
     const tick = () => {
       const position = getPosition();
       const buffered = getBufferedEnd();
@@ -49,11 +51,17 @@ function usePlaybackProgress() {
           : { position, buffered },
       );
     };
-    tick();
+    const frameId = window.requestAnimationFrame(tick);
     const unsubscribeSeek = subscribeSeek(tick);
-    if (!isPlaying && !isLoading) return unsubscribeSeek;
+    if (!isPlaying && !isLoading) {
+      return () => {
+        window.cancelAnimationFrame(frameId);
+        unsubscribeSeek();
+      };
+    }
     const interval = window.setInterval(tick, TICK_MS);
     return () => {
+      window.cancelAnimationFrame(frameId);
       unsubscribeSeek();
       window.clearInterval(interval);
     };

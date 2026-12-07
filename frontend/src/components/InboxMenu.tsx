@@ -377,10 +377,12 @@ function resolvePositiveUserId(id: string | number | null | undefined) {
 }
 
 function useInboxEnabled(initialValue: boolean | undefined) {
-  const [inboxEnabled, setInboxEnabled] = useState(true);
-  useEffect(() => {
+  const [inboxEnabled, setInboxEnabled] = useState(initialValue !== false);
+  const [prevInitialValue, setPrevInitialValue] = useState(initialValue);
+  if (prevInitialValue !== initialValue) {
+    setPrevInitialValue(initialValue);
     setInboxEnabled(initialValue !== false);
-  }, [initialValue]);
+  }
   useEffect(() => {
     const handleSettingsUpdated = (event: Event) => {
       const detail: unknown = event instanceof CustomEvent ? event.detail : null;

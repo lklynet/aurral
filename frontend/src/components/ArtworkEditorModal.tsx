@@ -89,6 +89,46 @@ function ArtworkEditorFooter({
   );
 }
 
+function useArtworkUrlPreview(open: boolean, source: "file" | "url" | null, url: string) {
+  const [urlPreview, setUrlPreview] = useState("");
+  const candidateUrl = url.trim();
+  const canPreviewUrl = open && source === "url" && isWebUrl(candidateUrl);
+  const [prevCanPreviewUrl, setPrevCanPreviewUrl] = useState(canPreviewUrl);
+  if (prevCanPreviewUrl !== canPreviewUrl) {
+    setPrevCanPreviewUrl(canPreviewUrl);
+    if (!canPreviewUrl) setUrlPreview("");
+  }
+
+  useEffect(() => {
+    if (!canPreviewUrl) return undefined;
+    let cancelled = false;
+    const timer = setTimeout(() => {
+      cacheImageLocally(candidateUrl)
+        .then((previewUrl) => {
+          if (!cancelled) setUrlPreview(previewUrl || "");
+        })
+        .catch(() => {
+          if (!cancelled) setUrlPreview("");
+        });
+    }, 350);
+    return () => {
+      cancelled = true;
+      clearTimeout(timer);
+    };
+  }, [canPreviewUrl, candidateUrl]);
+
+  return { urlPreview, setUrlPreview };
+}
+
+function useArtworkModalReset(open: boolean, title: string, onReset: () => void) {
+  const resetKey = open ? title : "";
+  const [prevResetKey, setPrevResetKey] = useState("");
+  if (prevResetKey !== resetKey) {
+    setPrevResetKey(resetKey);
+    if (open) onReset();
+  }
+}
+
 export default function ArtworkEditorModal({
   open,
   title,
@@ -105,21 +145,20 @@ export default function ArtworkEditorModal({
   const [file, setFile] = useState<File | null>(null);
   const [filePreview, setFilePreview] = useState("");
   const [url, setUrl] = useState("");
-  const [urlPreview, setUrlPreview] = useState("");
   const [source, setSource] = useState<"file" | "url" | null>(null);
+  const { urlPreview, setUrlPreview } = useArtworkUrlPreview(open, source, url);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const { dialogRef, handleBackdropClick } = useModalDialog({ open, onClose, closeDisabled: busy });
 
-  useEffect(() => {
-    if (!open) return;
+  useArtworkModalReset(open, title, () => {
     setFile(null);
     setFilePreview("");
     setUrl("");
     setUrlPreview("");
     setSource(null);
     setError("");
-  }, [open, title]);
+  });
 
   useEffect(
     () => () => {
@@ -127,28 +166,6 @@ export default function ArtworkEditorModal({
     },
     [filePreview],
   );
-
-  useEffect(() => {
-    const candidate = url.trim();
-    if (!open || source !== "url" || !isWebUrl(candidate)) {
-      setUrlPreview("");
-      return undefined;
-    }
-    let cancelled = false;
-    const timer = setTimeout(() => {
-      cacheImageLocally(candidate)
-        .then((previewUrl) => {
-          if (!cancelled) setUrlPreview(previewUrl || "");
-        })
-        .catch(() => {
-          if (!cancelled) setUrlPreview("");
-        });
-    }, 350);
-    return () => {
-      cancelled = true;
-      clearTimeout(timer);
-    };
-  }, [open, source, url]);
 
   if (!open) return null;
 

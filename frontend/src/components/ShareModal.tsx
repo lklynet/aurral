@@ -318,6 +318,14 @@ function isShareSubmitDisabled({
   return busy || !hasManifest || (!hasAccount && kind === "playlist") || (listen && !canListen);
 }
 
+function useResetOnOpen<T>(open: boolean, value: T, onReset: () => void) {
+  const [prev, setPrev] = useState({ open: false, value });
+  if (prev.open !== open || prev.value !== value) {
+    setPrev({ open, value });
+    if (open) onReset();
+  }
+}
+
 export function ShareModal({
   request,
   onClose,
@@ -372,12 +380,14 @@ export function ShareModal({
   });
 
   const { reset: resetCreate } = create;
-  useEffect(() => {
-    if (!open) return;
+  useResetOnOpen(open, request, () => {
     setListen(false);
     setAllowDownload(false);
     setExpiresIn("7d");
     setCreated(null);
+  });
+  useEffect(() => {
+    if (!open) return;
     resetCreate();
   }, [open, request, resetCreate]);
 

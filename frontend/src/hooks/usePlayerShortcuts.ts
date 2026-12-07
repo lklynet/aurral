@@ -95,7 +95,9 @@ type PlayerShortcut = NonNullable<ReturnType<typeof shortcutFor>>;
 
 export function usePlayerShortcuts(enabled: boolean, actions: Record<PlayerShortcut, () => void>) {
   const actionsRef = useRef(actions);
-  actionsRef.current = actions;
+  useEffect(() => {
+    actionsRef.current = actions;
+  });
 
   useEffect(() => {
     if (!enabled) return undefined;

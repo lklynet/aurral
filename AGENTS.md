@@ -117,7 +117,7 @@ The most common defect is a change that works on the path you tested and is miss
 
 ## Verifying
 
-- Before you push, run `pnpm run check`. It runs format, lint, UI lint, the `rows.ts` freshness check, typecheck, and the unsafe-`any` ratchet against `lint-any-baseline.json`. Then run `pnpm test`, plus `pnpm run test:integration` for integration behavior, `pnpm run build` for frontend build changes, and `pnpm run docs:build` for docs. For changes to downloads, integrations, plugins, or sign-in, run `pnpm eden test`, which runs the end-to-end journeys against a new Eden with every service.
+- Before you push, run `pnpm run check`. It runs format, lint, UI lint, the `rows.ts` freshness check, and typecheck. Then run `pnpm test`, plus `pnpm run test:integration` for integration behavior, `pnpm run build` for frontend build changes, and `pnpm run docs:build` for docs. For changes to downloads, integrations, plugins, or sign-in, run `pnpm eden test`, which runs the end-to-end journeys against a new Eden with every service.
 - While you iterate, run `pnpm exec vp test run <files>`, adding `-t "<name>"` for big files, and `pnpm run typecheck`.
 - The pre-commit hook runs `vp check --fix` on staged files and adds its fixes to the commit. It also blocks commits to `main`, so commit on a branch. Do not skip it with `--no-verify`.
 - Backend behavior changes ship with focused tests for that behavior.

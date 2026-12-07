@@ -159,7 +159,6 @@ function useSidebarDesktop() {
     if (typeof window === "undefined") return undefined;
     const mediaQuery = window.matchMedia("(min-width: 768px)");
     const onChange = (event: MediaQueryListEvent) => setIsDesktop(event.matches);
-    setIsDesktop(mediaQuery.matches);
     mediaQuery.addEventListener("change", onChange);
     return () => mediaQuery.removeEventListener("change", onChange);
   }, []);
@@ -170,8 +169,12 @@ function useSidebarStageBackdrop(userId: number | null | undefined) {
   const [showStageBackdrop, setShowStageBackdrop] = useState(() =>
     getSidebarStageBackdropEnabled(userId),
   );
-  useEffect(() => {
+  const [prevUserId, setPrevUserId] = useState(userId);
+  if (prevUserId !== userId) {
+    setPrevUserId(userId);
     setShowStageBackdrop(getSidebarStageBackdropEnabled(userId));
+  }
+  useEffect(() => {
     const onPreferenceChange = (event: Event) => {
       const detail: unknown = event instanceof CustomEvent ? event.detail : null;
       const eventUserId =
@@ -207,18 +210,64 @@ function SidebarPlayerRestore({
   );
 }
 
+function buildSidebarNavItems(
+  ticketmasterConfigured: boolean,
+  user: ReturnType<typeof useAuth>["user"],
+) {
+  const items: SidebarNavItem[] = [
+    { path: "/", label: "Discover", icon: Sparkles, section: "discover" },
+    { path: "/library", label: "Library", icon: Library, section: "library" },
+    { path: "/flows", label: "Flows", icon: AudioWaveform, permission: "accessPlaylists" },
+    ...(ticketmasterConfigured
+      ? [
+          {
+            path: `/shows/${DEFAULT_SHOWS_FILTER}`,
+            label: "Shows",
+            icon: Ticket,
+            section: "shows",
+          },
+        ]
+      : []),
+    {
+      path: buildActivityPath(DEFAULT_ACTIVITY_VIEW),
+      label: "Activity",
+      icon: Activity,
+      section: "activity",
+    },
+  ];
+  return items.filter(
+    (item) =>
+      !item.permission || user?.role === "admin" || Boolean(user?.permissions[item.permission]),
+  );
+}
+
+function isSidebarItemActive(
+  item: SidebarNavItem,
+  sectionId: string | undefined,
+  pathname: string,
+) {
+  if (item.section) return item.section === sectionId;
+  return pathname === item.path || pathname.startsWith(`${item.path}/`);
+}
+
+const hasSidebarFlowAccess = (user: ReturnType<typeof useAuth>["user"]) =>
+  user?.role === "admin" || Boolean(user?.permissions.accessPlaylists);
+
+const isTicketmasterEnabled = (bootstrap: ReturnType<typeof useAuth>["bootstrap"]) =>
+  bootstrap?.ticketmasterConfigured ?? true;
+
 function Sidebar({ mode, width = 208, onToggle, onRestorePlayer }: SidebarProps) {
   const location = useLocation();
   const { user, bootstrap } = useAuth();
   const logo = useSiteLogo();
   const stageBackdropVariant = useSidebarStageBackdrop(user?.id);
   const sectionId = useSectionNav()?.id;
-  const hasFlowAccess = user?.role === "admin" || Boolean(user?.permissions.accessPlaylists);
+  const hasFlowAccess = hasSidebarFlowAccess(user);
   const { hasReview: hasReviewAlert, status: playlistStatus } = useDownloadWorkerActivity({
     enabled: hasFlowAccess,
   });
   const isDesktop = useSidebarDesktop();
-  const [ticketmasterConfigured, setTicketmasterConfigured] = useState(true);
+  const ticketmasterConfigured = isTicketmasterEnabled(bootstrap);
   const isIcons = mode === "icons" && isDesktop;
   const positionSidebarTooltip = useCallback((event: SyntheticEvent<HTMLElement>) => {
     const link = event.currentTarget;
@@ -227,44 +276,13 @@ function Sidebar({ mode, width = 208, onToggle, onRestorePlayer }: SidebarProps)
     link.style.setProperty("--sidebar-tooltip-left", `${rect.right + 8}px`);
   }, []);
 
-  useEffect(() => {
-    if (bootstrap) {
-      setTicketmasterConfigured(Boolean(bootstrap.ticketmasterConfigured));
-    }
-  }, [bootstrap]);
-
   const isNavItemActive = (item: SidebarNavItem) =>
-    item.section
-      ? item.section === sectionId
-      : location.pathname === item.path || location.pathname.startsWith(`${item.path}/`);
+    isSidebarItemActive(item, sectionId, location.pathname);
 
-  const navItems = useMemo(() => {
-    const items: SidebarNavItem[] = [
-      { path: "/", label: "Discover", icon: Sparkles, section: "discover" },
-      { path: "/library", label: "Library", icon: Library, section: "library" },
-      { path: "/flows", label: "Flows", icon: AudioWaveform, permission: "accessPlaylists" },
-      ...(ticketmasterConfigured
-        ? [
-            {
-              path: `/shows/${DEFAULT_SHOWS_FILTER}`,
-              label: "Shows",
-              icon: Ticket,
-              section: "shows",
-            },
-          ]
-        : []),
-      {
-        path: buildActivityPath(DEFAULT_ACTIVITY_VIEW),
-        label: "Activity",
-        icon: Activity,
-        section: "activity",
-      },
-    ];
-    return items.filter(
-      (item) =>
-        !item.permission || user?.role === "admin" || Boolean(user?.permissions[item.permission]),
-    );
-  }, [ticketmasterConfigured, user]);
+  const navItems = useMemo(
+    () => buildSidebarNavItems(ticketmasterConfigured, user),
+    [ticketmasterConfigured, user],
+  );
 
   const translateClass = mode === "hidden" ? "-translate-x-full" : "translate-x-0";
   const tooltipHandler = isIcons ? positionSidebarTooltip : undefined;

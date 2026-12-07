@@ -449,21 +449,23 @@ function LayoutMainScrollbar({
 
 function useMobileMenuPresence(isMobileMenuOpen: boolean) {
   const [presence, setPresence] = useState("closed");
+  const [prevOpen, setPrevOpen] = useState(isMobileMenuOpen);
+  if (prevOpen !== isMobileMenuOpen) {
+    setPrevOpen(isMobileMenuOpen);
+    if (isMobileMenuOpen) setPresence("opening");
+    else if (presence !== "closed") setPresence("closing");
+  }
   useEffect(() => {
-    let frameId: number | undefined;
-    let timeoutId: number | undefined;
-    if (isMobileMenuOpen) {
-      setPresence("opening");
-      frameId = window.requestAnimationFrame(() => setPresence("open"));
-    } else {
-      setPresence((current) => (current === "closed" ? current : "closing"));
-      timeoutId = window.setTimeout(() => setPresence("closed"), MOBILE_SHEET_EXIT_MS);
+    if (presence === "opening") {
+      const frameId = window.requestAnimationFrame(() => setPresence("open"));
+      return () => window.cancelAnimationFrame(frameId);
     }
-    return () => {
-      if (frameId) window.cancelAnimationFrame(frameId);
-      if (timeoutId) window.clearTimeout(timeoutId);
-    };
-  }, [isMobileMenuOpen]);
+    if (presence === "closing") {
+      const timeoutId = window.setTimeout(() => setPresence("closed"), MOBILE_SHEET_EXIT_MS);
+      return () => window.clearTimeout(timeoutId);
+    }
+    return undefined;
+  }, [presence]);
   return presence;
 }
 
@@ -515,7 +517,9 @@ function useSidebarState() {
     }
   });
   const sidebarWidthRef = useRef(sidebarWidth);
-  sidebarWidthRef.current = sidebarWidth;
+  useEffect(() => {
+    sidebarWidthRef.current = sidebarWidth;
+  }, [sidebarWidth]);
   const [lastFullWidth, setLastFullWidth] = useState(() => {
     try {
       const w = parseInt(String(localStorage.getItem("sidebarFullWidth")), 10);
@@ -985,9 +989,11 @@ function Layout({ children, headerActions }: LayoutProps) {
     resetKey: location.key,
   });
 
-  useEffect(() => {
+  const [prevPathname, setPrevPathname] = useState(location.pathname);
+  if (prevPathname !== location.pathname) {
+    setPrevPathname(location.pathname);
     setIsMobileMenuOpen(false);
-  }, [location.pathname]);
+  }
 
   useSectionBracketShortcuts(sectionRoot, navigate);
 

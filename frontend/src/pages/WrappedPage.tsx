@@ -366,9 +366,11 @@ function useSoundtrack(src: string | null, seek: number | null, muted: boolean, 
   const [current, setCurrent] = useState<string | null>(null);
   const queue = useAudioQueue();
   const queueRef = useRef(queue);
-  queueRef.current = queue;
   const vintageRef = useRef(vintage);
-  vintageRef.current = vintage;
+  useEffect(() => {
+    queueRef.current = queue;
+    vintageRef.current = vintage;
+  });
 
   useEffect(() => {
     const element = new Audio();
@@ -1566,7 +1568,9 @@ function Story({
     });
   };
   const goRef = useRef(go);
-  goRef.current = go;
+  useEffect(() => {
+    goRef.current = go;
+  });
   useStoryKeyboardNavigation(goRef);
 
   const tap = (event: MouseEvent<HTMLDivElement>) => {
@@ -1905,7 +1909,8 @@ export default function WrappedPage() {
   const { hasPermission, user } = useAuth();
   const season = useWrappedSeason();
   const timeZone = wrappedTimeZone();
-  const year = season?.year ?? new Date().getFullYear();
+  const [fallbackYear] = useState(() => new Date().getFullYear());
+  const year = season?.year ?? fallbackYear;
   const navigate = useNavigate();
   const location = useLocation();
   const query = useWrapped();

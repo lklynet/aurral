@@ -522,6 +522,27 @@ function WizardFooter({
   );
 }
 
+function wizardInitKey(open: boolean, session: ConnectSession | null, isAdmin: boolean) {
+  return open && session ? `${session.accountId}\0${String(isAdmin)}` : "";
+}
+
+function wizardServersKey(
+  open: boolean,
+  session: ConnectSession | null,
+  step: WizardStep,
+  origin: string,
+) {
+  return open && session && step === "servers" ? `${session.token}\0${origin}` : "";
+}
+
+function useResetWhenChanged<T>(value: T, active: boolean, onChange: () => void) {
+  const [prev, setPrev] = useState(value);
+  if (prev !== value) {
+    setPrev(value);
+    if (active) onChange();
+  }
+}
+
 export function ConnectOnboardingWizard({
   open,
   session,
@@ -573,14 +594,18 @@ export function ConnectOnboardingWizard({
     closeDisabled: applying,
   });
 
-  useEffect(() => {
-    if (!open || !session) return;
-    let cancelled = false;
+  const initKey = wizardInitKey(open, session, isAdmin);
+  useResetWhenChanged(initKey, Boolean(initKey), () => {
     setError(null);
     setApplying(false);
     setAwaitingCheckout(false);
     setDontShowAgain(false);
     setLoadingInit(true);
+  });
+
+  useEffect(() => {
+    if (!open || !session) return;
+    let cancelled = false;
 
     void fetchInitialWizardState(isAdmin, session.handle).then((initial) => {
       if (cancelled) return;
@@ -628,11 +653,15 @@ export function ConnectOnboardingWizard({
     };
   }, [open, awaitingCheckout]);
 
+  const serversKey = wizardServersKey(open, session, step, origin);
+  useResetWhenChanged(serversKey, Boolean(serversKey), () => {
+    setLoadingServers(true);
+    setServersFailed(false);
+  });
+
   useEffect(() => {
     if (!open || !session || step !== "servers") return;
     let cancelled = false;
-    setLoadingServers(true);
-    setServersFailed(false);
     void fetchConnectServers(session.token, origin).then((result) => {
       if (cancelled) return;
       setLoadingServers(false);

@@ -708,19 +708,25 @@ export function AurralAccountView(rawProps: AurralAccountViewProps) {
     setProfile(result.profile);
   }, [matchingSession, origin, onRequireSignIn]);
 
-  useEffect(() => {
-    loadGenRef.current += 1;
+  const [prevSession, setPrevSession] = useState(matchingSession);
+  if (prevSession !== matchingSession) {
+    setPrevSession(matchingSession);
     if (!matchingSession) {
       setProfile(null);
       setLoading(false);
       setError(null);
-      return;
+    } else {
+      setConfirmDelete(false);
+      setDeleteConfirmInput("");
+      setPendingRemoveServer(null);
+      setPendingUnlink(null);
     }
-    setConfirmDelete(false);
-    setDeleteConfirmInput("");
-    setPendingRemoveServer(null);
-    setPendingUnlink(null);
-    void loadProfile();
+  }
+
+  useEffect(() => {
+    loadGenRef.current += 1;
+    if (!matchingSession) return undefined;
+    void Promise.resolve().then(() => loadProfile());
     return () => {
       loadGenRef.current += 1;
     };

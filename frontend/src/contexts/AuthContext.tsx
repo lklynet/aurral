@@ -141,9 +141,7 @@ type AuthContextValue = {
 const AuthContext = createContext<AuthContextValue | null>(null);
 
 export const AuthProvider = ({ children }: { children: ReactNode }) => {
-  const initialRef = useRef<ReturnType<typeof resolveInitialAuth> | null>(null);
-  if (initialRef.current === null) initialRef.current = resolveInitialAuth();
-  const initial = initialRef.current;
+  const [initial] = useState(resolveInitialAuth);
 
   const [isAuthenticated, setIsAuthenticated] = useState(initial.isAuthenticated);
   const [authRequired, setAuthRequired] = useState(initial.authRequired);
@@ -232,9 +230,9 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
   }, []);
 
   useEffect(() => {
-    if (initialRef.current?.resolved) return;
-    checkAuthStatus();
-  }, [checkAuthStatus]);
+    if (initial.resolved) return;
+    void Promise.resolve().then(() => checkAuthStatus());
+  }, [checkAuthStatus, initial.resolved]);
 
   const login = useCallback(async (password: string, username: string) => {
     const normalizedUsername = String(username || "").trim();

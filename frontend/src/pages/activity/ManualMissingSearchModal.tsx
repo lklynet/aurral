@@ -527,8 +527,10 @@ export default function ManualMissingSearchModal(rawProps: {
     actionError,
   });
 
-  useEffect(() => {
-    searchRequestRef.current += 1;
+  const resetKey = `${jobId}\0${jobArtist}\0${jobTrack}\0${mode}\0${playlistId ?? ""}`;
+  const [prevResetKey, setPrevResetKey] = useState(resetKey);
+  if (prevResetKey !== resetKey) {
+    setPrevResetKey(resetKey);
     setSearching(false);
     setSearch(null);
     setSelectedId("");
@@ -540,7 +542,11 @@ export default function ManualMissingSearchModal(rawProps: {
     setQuery(initial);
     setSelectedFileId(null);
     setDiskPath("");
-  }, [jobId, jobArtist, jobTrack, mode, playlistId]);
+  }
+
+  useEffect(() => {
+    searchRequestRef.current += 1;
+  }, [resetKey]);
 
   const selectedResult = useMemo(
     () => search?.results.find((result) => result.id === selectedId) || null,

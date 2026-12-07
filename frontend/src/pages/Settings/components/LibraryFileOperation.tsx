@@ -1,4 +1,4 @@
-import { useEffect, useId, useState, type ReactNode } from "react";
+import { useId, useState, type ReactNode } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { parseResponse } from "hono/client";
 import { ArrowRight, X } from "../../../components/icons";
@@ -400,8 +400,11 @@ export default function LibraryFileOperation({
   onChanged?: () => unknown;
   showError?: (message: string) => void;
 }) {
-  const [reviewing, setReviewing] = useState<string | null>(null);
-  useEffect(() => setReviewing(null), [operation?.id]);
+  const [reviewState, setReviewState] = useState<{
+    opId: number | undefined;
+    groupId: string;
+  } | null>(null);
+  const reviewing = reviewState && reviewState.opId === operation?.id ? reviewState.groupId : null;
 
   if (!operation) return <SettingsActions>{action}</SettingsActions>;
   const busy = ACTIVE_LIBRARY_FILE_STATUSES.has(operation.status);
@@ -437,7 +440,7 @@ export default function LibraryFileOperation({
                 <button
                   type="button"
                   className="btn btn-secondary btn-sm"
-                  onClick={() => setReviewing(group.id)}
+                  onClick={() => setReviewState({ opId: operation.id, groupId: group.id })}
                 >
                   Review
                 </button>
@@ -453,7 +456,7 @@ export default function LibraryFileOperation({
                     operation={operation}
                     group={group}
                     total={total}
-                    onClose={() => setReviewing(null)}
+                    onClose={() => setReviewState(null)}
                   />
                 ) : null}
               </SettingsRow>

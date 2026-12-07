@@ -365,10 +365,12 @@ export function DiscoverRecentProvider({ children }: { children: ReactNode }) {
   const [albumFromDiscover, setAlbumFromDiscover] = useState(() =>
     readSessionFlag(ALBUM_FROM_DISCOVER_KEY),
   );
+  if (!onSharedSection && albumFromDiscover !== onDiscoverSection) {
+    setAlbumFromDiscover(onDiscoverSection);
+  }
   useEffect(() => {
     if (onSharedSection) return;
     writeSessionFlag(ALBUM_FROM_DISCOVER_KEY, onDiscoverSection);
-    setAlbumFromDiscover(onDiscoverSection);
   }, [onDiscoverSection, onSharedSection]);
   const isDiscoverSectionActive = onSharedSection ? albumFromDiscover : onDiscoverSection;
 

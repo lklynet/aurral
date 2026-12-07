@@ -47,7 +47,9 @@ export default function WrappedIntro({
 }) {
   const ref = useRef<HTMLCanvasElement>(null);
   const callbacks = useRef({ position, onStart, onReveal, onDone });
-  callbacks.current = { position, onStart, onReveal, onDone };
+  useEffect(() => {
+    callbacks.current = { position, onStart, onReveal, onDone };
+  });
 
   useEffect(() => {
     const canvas = ref.current;

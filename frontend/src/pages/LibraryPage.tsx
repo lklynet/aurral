@@ -1403,7 +1403,9 @@ function useLibraryRouteParams(
     setSearchParams(next, { replace });
   };
   const updateViewParamsRef = useRef(updateViewParams);
-  updateViewParamsRef.current = updateViewParams;
+  useEffect(() => {
+    updateViewParamsRef.current = updateViewParams;
+  });
 
   const changeQuery = (value: string) => {
     setQuery(value);
@@ -1422,16 +1424,23 @@ function useLibraryRouteParams(
     [],
   );
 
+  const [prevUrlQuery, setPrevUrlQuery] = useState(urlQuery);
+  if (prevUrlQuery !== urlQuery) {
+    setPrevUrlQuery(urlQuery);
+    if (navigationType !== "REPLACE") setQuery(urlQuery);
+  }
+
   useEffect(() => {
     if (navigationType === "REPLACE") return;
     if (queryTimerRef.current) window.clearTimeout(queryTimerRef.current);
-    setQuery(urlQuery);
   }, [navigationType, urlQuery]);
 
-  useEffect(() => {
+  const [prevSection, setPrevSection] = useState(section);
+  if (prevSection !== section) {
+    setPrevSection(section);
     setSearchOpen(false);
     setFiltersOpen(null);
-  }, [section]);
+  }
 
   const setPageIndex = (nextPage: number) =>
     updateViewParams({ page: nextPage > 1 ? nextPage : null });

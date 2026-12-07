@@ -105,7 +105,7 @@ You can run Aurral entirely on your own legally purchased or ripped files (even 
 Aurral is open source, so you can inspect the repo yourself instead of guessing:
 
 - **Same bar for every PR:** Our [CONTRIBUTING.md](https://github.com/lklynet/aurral/blob/main/CONTRIBUTING.md) policy is plain: disclose when an agent helped, read your own diff, run it, and be ready to explain it. Every PR gets the same review regardless of how it was written.
-- **Strict static checks:** Strict TypeScript (`noUncheckedIndexedAccess`), zero `@ts-*` escape hatches, an enforced `no-unsafe-any` ratchet (`lint-any-baseline.json` can only go down, never up), schema-generated SQLite row types, Valibot input validation on routes, and custom UI token linting.
+- **Strict static checks:** Strict TypeScript (`noUncheckedIndexedAccess`), zero `@ts-*` escape hatches, zero unsafe `any` uses enforced in lint, schema-generated SQLite row types, Valibot input validation on routes, and custom UI token linting.
 - **Real testing, not vibes:** Unit tests, integration tests against real SQLite, and [Eden](/development/eden/), our full local test lab that runs end-to-end journeys against seeded libraries and local service stand-ins.
 - **Hard performance guardrails:** CI checks every PR against `.tests/perf/baseline.json` and fails if SQL query counts, full table scans, response sizes, outbound metadata calls, initial bundle size, or startup memory regress.
 
