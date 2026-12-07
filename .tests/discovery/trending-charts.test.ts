@@ -473,6 +473,38 @@ test("trending top songs and genre charts attach owned Library tracks when avail
     return track.id;
   };
   const ownedTopSongId = seedTrack(1);
+  libraryStore.upsertLibraryMediaFile({
+    trackId: ownedTopSongId,
+    source: "flow",
+    path: "/a-flow/song-1.mp3",
+    format: "mp3",
+  });
+  const flowOnlyArtist = libraryStore.upsertLibraryArtist({
+    identityKey: "artist:2",
+    name: "Artist 2",
+  });
+  const flowOnlyAlbum = libraryStore.upsertLibraryAlbum({
+    identityKey: "album:2",
+    artistId: flowOnlyArtist.id,
+    title: "Album 2",
+  });
+  const flowOnlyTrack = libraryStore.upsertLibraryTrack({
+    identityKey: "track:2",
+    title: "Song 2",
+    artistName: "Artist 2",
+  });
+  libraryStore.linkLibraryAlbumTrack({
+    albumId: flowOnlyAlbum.id,
+    trackId: flowOnlyTrack.id,
+    trackNumber: 1,
+  });
+  libraryStore.upsertLibraryMediaFile({
+    trackId: flowOnlyTrack.id,
+    albumId: flowOnlyAlbum.id,
+    source: "flow",
+    path: "/a-flow/song-2.mp3",
+    format: "mp3",
+  });
   const ownedGenreSongId = seedTrack(501);
 
   const charts = getTrendingCharts(USER_ID);
