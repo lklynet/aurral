@@ -41,6 +41,7 @@ type PreviewOnlyTrack = {
   quality: null;
   addedAt: string;
   albumId?: undefined;
+  length?: number | null;
 };
 
 type TrackListEntry =
@@ -80,6 +81,7 @@ async function fetchRemoteAlbumTracks(releaseGroupMbid: string): Promise<TrackLi
       discNumber: track.mediumNumber || 1,
       releaseMbid: track.releaseMbid || null,
       title: track.title,
+      length: track.durationMs || null,
       path: null,
       hasFile: false,
       size: 0,
@@ -282,7 +284,7 @@ export default new Hono<AppEnv>()
             preview_url:
               track.streamPath || !previewArtist || !trackTitle
                 ? null
-                : deezerPreviewSearchPath(previewArtist, trackTitle),
+                : deezerPreviewSearchPath(previewArtist, trackTitle, track.length),
           };
         }),
         200,

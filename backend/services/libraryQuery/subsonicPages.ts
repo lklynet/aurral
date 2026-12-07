@@ -174,26 +174,36 @@ export function getLibraryArtistPage({
      JOIN library_album_tracks AS album_track ON album_track.album_id = album.id`;
   const rows = db
     .prepare<unknown[], LibraryArtistAggregateRow>(
-      `SELECT
+      `WITH stats AS MATERIALIZED (
+       SELECT
+         artist.id AS artist_id,
+         COUNT(DISTINCT album_track.album_id) AS album_count,
+         COUNT(DISTINCT album_track.track_id) AS track_count,
+         COALESCE(SUM(CASE WHEN media.source != 'friend' THEN media.size ELSE 0 END), 0) AS size_on_disk,
+         GROUP_CONCAT(DISTINCT media.source) AS sources,
+         GROUP_CONCAT(DISTINCT CASE WHEN media.available = 1 THEN media.friend_library_id END) AS friend_library_ids,
+         MAX(media.available) AS available
+       FROM library_artists AS artist
+       ${albumJoin}
+       ${mediaJoin} library_media_files AS media ON ${mediaConditions.join(" AND ")}
+       WHERE artist.id IN (${ids.map(() => "?").join(",")})
+       GROUP BY artist.id
+     )
+     SELECT
        artist.id AS artist_id,
        artist.identity_key AS artist_identity_key,
        artist.mbid AS artist_mbid,
        artist.name AS artist_name,
        artist.sort_name AS artist_sort_name,
        artist.metadata_json AS artist_metadata_json,
-       COUNT(DISTINCT album_track.album_id) AS album_count,
-       COUNT(DISTINCT album_track.track_id) AS track_count,
-       COALESCE(SUM(CASE WHEN media.source != 'friend' THEN media.size ELSE 0 END), 0) AS size_on_disk,
-       GROUP_CONCAT(DISTINCT media.source) AS sources,
-       GROUP_CONCAT(DISTINCT CASE WHEN media.available = 1 THEN media.friend_library_id END) AS friend_library_ids,
-       MAX(media.available) AS available
-     FROM library_artists AS artist
-     ${albumJoin}
-     ${mediaJoin} library_media_files AS media ON ${mediaConditions.join(" AND ")}
-     WHERE artist.id IN (${ids.map(() => "?").join(",")})
-     GROUP BY artist.id
-     ORDER BY coalesce(artist.sort_name, artist.name) COLLATE NOCASE,
-       artist.name COLLATE NOCASE`,
+       stats.album_count,
+       stats.track_count,
+       stats.size_on_disk,
+       stats.sources,
+       stats.friend_library_ids,
+       stats.available
+     FROM stats
+     JOIN library_artists AS artist ON artist.id = stats.artist_id`,
     )
     .all(...aggregateParameters);
   const byId = new Map(
