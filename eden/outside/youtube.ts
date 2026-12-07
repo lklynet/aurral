@@ -7,15 +7,26 @@ const SEARCH_SUFFIX = /\s+official music video$/i;
 const videoId = (track: Track) => track.number.toString(36).padStart(11, "0");
 
 const text = (value: string) => ({ runs: [{ text: value }] });
+const formatLength = (durationMs: number) => {
+  const seconds = Math.round(durationMs / 1000);
+  return `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, "0")}`;
+};
 
-const video = (track: Track) => ({
-  videoRenderer: {
-    videoId: videoId(track),
-    title: text(`${track.artist.name} - ${track.title} (Official Music Video)`),
-    ownerText: text(track.artist.name),
-    publishedTimeText: { simpleText: "3 years ago" },
-  },
-});
+const video = (track: Track) => {
+  const length = formatLength(track.durationMs);
+  return {
+    videoRenderer: {
+      videoId: videoId(track),
+      title: text(`${track.artist.name} - ${track.title} (Official Music Video)`),
+      ownerText: text(track.artist.name),
+      publishedTimeText: { simpleText: "3 years ago" },
+      lengthText: { simpleText: length },
+      thumbnailOverlays: [
+        { thumbnailOverlayTimeStatusRenderer: { text: { simpleText: length }, style: "DEFAULT" } },
+      ],
+    },
+  };
+};
 
 const searchResults = (query: string, music: Music) => ({
   estimatedResults: "1",
