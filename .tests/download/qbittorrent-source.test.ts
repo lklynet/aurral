@@ -449,6 +449,7 @@ test("status fails a torrent qBittorrent has kept active for an hour without rec
   };
   fake.torrents = [torrent];
   try {
+    assert.deepEqual(await qbittorrentSource.inFlight(["aurral-1"]), new Set());
     await assert.rejects(
       qbittorrentSource.status({ id: "aurral-1", directory }),
       (error) =>
@@ -456,19 +457,23 @@ test("status fails a torrent qBittorrent has kept active for an hour without rec
         error.message === "qBittorrent received no data for an hour",
     );
     Object.assign(torrent, { state: "metaDL", progress: 0 });
+    assert.deepEqual(await qbittorrentSource.inFlight(["aurral-1"]), new Set());
     await assert.rejects(
       qbittorrentSource.status({ id: "aurral-1", directory }),
       DownloadSourceError,
     );
     Object.assign(torrent, { time_active: 3599, last_activity: now - 86_400 });
+    assert.deepEqual(await qbittorrentSource.inFlight(["aurral-1"]), new Set(["aurral-1"]));
     assert.deepEqual(await qbittorrentSource.status({ id: "aurral-1", directory }), {
       done: false,
     });
     Object.assign(torrent, { time_active: 86_400, last_activity: now - 3599 });
+    assert.deepEqual(await qbittorrentSource.inFlight(["aurral-1"]), new Set(["aurral-1"]));
     assert.deepEqual(await qbittorrentSource.status({ id: "aurral-1", directory }), {
       done: false,
     });
     Object.assign(torrent, { state: "queuedDL", time_active: 0, last_activity: now - 86_400 });
+    assert.deepEqual(await qbittorrentSource.inFlight(["aurral-1"]), new Set(["aurral-1"]));
     assert.deepEqual(await qbittorrentSource.status({ id: "aurral-1", directory }), {
       done: false,
     });
