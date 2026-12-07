@@ -17,7 +17,7 @@ import { useAudioQueue } from "../contexts/audioQueueContext";
 import { useAuth } from "../contexts/AuthContext";
 import { queryKeys } from "../queryClient";
 import { browsePlaylistPath } from "../navigation/playlistPaths.ts";
-import { normalizePreviewTrack } from "../utils/audioQueue";
+import { normalizePreviewTrack, normalizeStreamQueueTrack } from "../utils/audioQueue";
 import { resolveAuthenticatedApiAssetUrl } from "../utils/api/core.ts";
 import { hubLinkClient } from "../utils/api/clients/hubLink.ts";
 import { peopleClient } from "../utils/api/clients/people.ts";
@@ -254,11 +254,15 @@ function useTopTrackPreviews(id: string, name: string, tracks: TopPlays["tracks"
   const { currentTrack, isPlaying, isStarting, isLoading, playTrack, togglePlayPause } =
     useAudioQueue();
   const source = { type: "friend-top-tracks", id, label: `${name}'s top tracks` };
-  const previews = tracks.map((track) =>
-    track.artist.trim() && track.title.trim()
+  const previews = tracks.map((track) => {
+    const rowId = `friend-top:${JSON.stringify([id, track.artist, track.title])}`;
+    if (track.owned) {
+      return normalizeStreamQueueTrack({ ...track.owned, id: rowId });
+    }
+    return track.artist.trim() && track.title.trim()
       ? normalizePreviewTrack(
           {
-            id: `friend-top:${JSON.stringify([id, track.artist, track.title])}`,
+            id: rowId,
             title: track.title,
             preview_url: deezerPreviewSearchPath(track.artist, track.title),
             albumMbid: track.albumMbid,
@@ -266,8 +270,8 @@ function useTopTrackPreviews(id: string, name: string, tracks: TopPlays["tracks"
           },
           track.artist,
         )
-      : null,
-  );
+      : null;
+  });
   const queue = previews.filter((track) => track !== null);
   return previews.map((track): RankedPlay | null => {
     if (!track) return null;

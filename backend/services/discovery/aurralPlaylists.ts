@@ -1,10 +1,11 @@
 import { db } from "../../config/db-sqlite.ts";
-import { toQueueTracks } from "../queueTracks.ts";
+import { toQueueTracks, withOwnedTracks } from "../queueTracks.ts";
 import { normalizePlaylistTrack } from "../playlists/playlistTracks.ts";
-import { resolveLibraryTracks } from "../libraryTrackLookup.ts";
-import { getDiscoveryPlaylist, type CatalogTrack } from "./discoveryPlaylists.ts";
+import { getDiscoveryPlaylist } from "./discoveryPlaylists.ts";
 import { getUserMix } from "./mixes.ts";
 import type { LibraryMediaFilesRow } from "../../db/rows.ts";
+
+export { withOwnedTracks };
 
 export type AurralProvider = "discovery" | "mix";
 
@@ -28,20 +29,6 @@ const fromQueueTrack = (track: QueueTrack) => ({
   deezerAlbumId: null,
   owned: track,
 });
-
-export function withOwnedTracks(tracks: CatalogTrack[]) {
-  const matches = resolveLibraryTracks(tracks);
-  const owned = new Map(
-    toQueueTracks(matches.flatMap((match) => (match ? [match.track.id] : []))).map((track) => [
-      track.libraryTrackId,
-      track,
-    ]),
-  );
-  return tracks.map((track, index) => {
-    const match = matches[index];
-    return { ...track, owned: (match && owned.get(match.track.id)) || null };
-  });
-}
 
 export async function getAurralPlaylist(provider: AurralProvider, userId: number, id: string) {
   if (provider === "discovery") {

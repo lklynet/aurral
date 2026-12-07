@@ -22,6 +22,7 @@ const refreshFinishedDownloads = () => {
   void queryClient.invalidateQueries({ queryKey: queryKeys.libraryPrefix });
   void queryClient.invalidateQueries({ queryKey: ["search"] });
   void queryClient.invalidateQueries({ queryKey: queryKeys.artistDetailsPrefix });
+  void queryClient.invalidateQueries({ queryKey: queryKeys.trendingPrefix });
 };
 
 const fetchActiveDownloads = async ({ signal }: { signal: AbortSignal }) => {

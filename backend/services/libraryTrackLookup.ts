@@ -550,7 +550,11 @@ type LookupEntry = {
 // Match entries against the library. Without `titleFallback` only a file path or recording MBID
 // can match, which needs one row per entry. Title matching has to read every track whose title
 // starts with the wanted one, so it is left to entries nothing else matched.
-const matchLibraryEntries = (entries: LookupEntry[], titleFallback: boolean) => {
+const matchLibraryEntries = (
+  entries: LookupEntry[],
+  titleFallback: boolean,
+  ownedOnly: boolean,
+) => {
   const titleLookups = entries.map(({ track }) => lookupTitleKeys(track.trackName));
   const useTitleKeys = hasLibrarySearchIndex();
   const library = indexFocusedLibrary(
@@ -622,23 +626,28 @@ const matchLibraryEntries = (entries: LookupEntry[], titleFallback: boolean) => 
       findAlbumForTrack(library, entry);
     return { entry, album, file };
   };
+  const candidateFiles = (entry: LibraryTrack) =>
+    ownedOnly
+      ? entry.files.filter((file) => file.source !== "flow" && file.source !== "friend")
+      : entry.files;
   const playablePlacements = (entry: LibraryTrack) => {
     const placements: {
       entry: LibraryTrack;
       album: LibraryAlbum | null;
       file: NonNullable<ReturnType<typeof firstFile>>;
     }[] = [];
+    const files = candidateFiles(entry);
     const seenAlbumIds = new Set<number>();
     for (const link of entry.albums ?? []) {
       if (seenAlbumIds.has(link.albumId)) continue;
       seenAlbumIds.add(link.albumId);
       const album = library.albumsById.get(link.albumId) ?? null;
-      const file = firstFile(entry, album?.id ?? null, album?.managed ?? false);
+      const file = selectCanonicalFile(files, album?.id ?? null, album?.managed ?? false);
       if (file?.available && file.path) placements.push({ entry, album, file });
     }
     if (placements.length === 0) {
       const album = findAlbumForTrack(library, entry);
-      const file = firstFile(entry, album?.id ?? null, album?.managed ?? false);
+      const file = selectCanonicalFile(files, album?.id ?? null, album?.managed ?? false);
       if (file?.available && file.path) placements.push({ entry, album, file });
     }
     return placements;
@@ -719,6 +728,7 @@ const matchLibraryEntries = (entries: LookupEntry[], titleFallback: boolean) => 
 // A descriptor's own file wins even when its tags changed since it was saved.
 export function resolveLibraryTracks(
   descriptors: ((PlaylistTrackInput & { filePath?: string | null }) | null | undefined)[],
+  { ownedOnly = false }: { ownedOnly?: boolean } = {},
 ) {
   const entries = (Array.isArray(descriptors) ? descriptors : []).map((entry) => {
     const track = normalizePlaylistTrack(entry);
@@ -728,11 +738,13 @@ export function resolveLibraryTracks(
   const resolved = matchLibraryEntries(
     present.map(({ entry }) => entry),
     false,
+    ownedOnly,
   );
   const unmatched = present.filter((_, position) => !resolved[position]);
   const byTitle = matchLibraryEntries(
     unmatched.map(({ entry }) => entry),
     true,
+    ownedOnly,
   );
   const results: (typeof resolved)[number][] = entries.map(() => null);
   present.forEach(({ index }, position) => {

@@ -53,7 +53,7 @@ function songQueueTrack(song: SearchItem) {
     return normalizeStreamQueueTrack({
       ...track,
       artistName: song.artistName,
-      libraryTrackId: song.id,
+      libraryTrackId: song.libraryTrackId ?? song.id,
       libraryAlbumId: song.libraryAlbumId,
       libraryArtistId: song.libraryArtistId ?? null,
       streamPath: song.streamPath,

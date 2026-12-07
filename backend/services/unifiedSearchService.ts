@@ -11,8 +11,8 @@ import {
   getLibraryAlbumIdsByReference,
   getLibraryArtistMbids,
   getLibrarySearchPage,
-  getLibraryTrackOwnershipBatch,
 } from "./libraryQueryService.ts";
+import { withOwnedTracks } from "./queueTracks.ts";
 import { logger, safeLogDiagnostic } from "./logger.ts";
 import { searchUnifiedCatalog } from "./providers/metadataProvider.ts";
 import { parsePositiveInt } from "./searchService.ts";
@@ -82,6 +82,7 @@ export type TrackSearchResult = {
   artistName: string;
   albumTitle: string | null;
   albumMbid: string | null;
+  libraryTrackId?: string | null;
   libraryAlbumId: string | null;
   streamPath: string | null;
   trackMbid?: string | null;
@@ -291,20 +292,38 @@ function withLibraryState(catalog: Catalog, limit: number): Catalog {
     [...albums, catalog.top].flatMap((item) => (item?.type === "album" ? [item.id] : [])),
   );
   const songs = catalog.top?.type === "track" ? [...tracks, catalog.top] : tracks;
-  const ownedSongs = getLibraryTrackOwnershipBatch(
-    songs.map((song) => ({
-      trackMbid: song.trackMbid,
-      artistName: song.artistName,
-      trackName: song.title,
-    })),
+  const ownedByKey = new Map(
+    withOwnedTracks(
+      songs.map((song) => ({
+        key: song.key,
+        trackMbid: song.trackMbid,
+        artistMbid: song.artistMbid,
+        artistName: song.artistName,
+        trackName: song.title,
+      })),
+    ).flatMap((entry) => (entry.owned ? [[entry.key, entry.owned] as const] : [])),
   );
-  const ownedSongKeys = new Set(songs.filter((_, index) => ownedSongs[index]).map((s) => s.key));
-  const mark = <T extends UnifiedSearchItem | null>(item: T): T =>
-    (item?.type === "artist" && ownedArtists.has(item.id)) ||
-    (item?.type === "album" && Boolean(item.id && ownedAlbums.has(item.id))) ||
-    (item?.type === "track" && ownedSongKeys.has(item.key))
-      ? { ...item, inLibrary: true }
-      : item;
+  const mark = <T extends UnifiedSearchItem | null>(item: T): T => {
+    if (!item) return item;
+    if (item.type === "artist" && ownedArtists.has(item.id)) return { ...item, inLibrary: true };
+    if (item.type === "album" && item.id && ownedAlbums.has(item.id)) {
+      return { ...item, inLibrary: true };
+    }
+    if (item.type === "track") {
+      const owned = ownedByKey.get(item.key);
+      if (owned) {
+        return {
+          ...item,
+          inLibrary: true,
+          streamPath: owned.streamPath,
+          libraryTrackId: String(owned.libraryTrackId),
+          libraryAlbumId: String(owned.libraryAlbumId),
+          libraryArtistId: owned.libraryArtistId != null ? String(owned.libraryArtistId) : null,
+        };
+      }
+    }
+    return item;
+  };
   const listed = (album: AlbumSearchResult) => ({
     artistName: album.artistName,
     albumTitle: album.title,
