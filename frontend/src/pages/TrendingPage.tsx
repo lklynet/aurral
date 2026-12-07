@@ -20,6 +20,7 @@ import { queryClient, queryKeys } from "../queryClient.ts";
 import { trendingChartsQueryOptions } from "../queryOptions.ts";
 import { discoveryClient } from "../utils/api/clients/discovery.ts";
 import { normalizePlaylistQueueTrack } from "../utils/audioQueue.ts";
+import { queueTrackOverrides, shouldShowAddToLibrary } from "../utils/trackAvailability.ts";
 import { formatRelativeTime } from "../utils/dateTime.ts";
 import { DiscoverPlaylistSection } from "./DiscoverPlaylistSection";
 import { browsePlaylistPath } from "../navigation/playlistPaths.ts";
@@ -43,6 +44,11 @@ type Spotlight = NonNullable<Songs["spotlight"]>;
 type GenreShare = NonNullable<TrendingCharts["genreShare"]>;
 
 const SONG_GRID_END = 10;
+
+function playVerb(playing: boolean, isPreview?: boolean) {
+  if (playing) return "Pause";
+  return isPreview ? "Preview" : "Play";
+}
 const SPARK_WIDTH = 220;
 const SPARK_HEIGHT = 56;
 const SPARK_PAD = 6;
@@ -200,7 +206,7 @@ export default function TrendingPage() {
       type: "trending-songs",
       id: songs?.playlistId ?? "trending",
       label: songs?.playlistName ?? "Top songs",
-      recordHistory: false,
+      recordHistory: true,
     }),
     [songs?.playlistId, songs?.playlistName],
   );
@@ -208,7 +214,7 @@ export default function TrendingPage() {
     () =>
       tracks
         .filter((track) => track.streamUrl)
-        .map((track) => normalizePlaylistQueueTrack(track, { recordHistory: false })),
+        .map((track) => normalizePlaylistQueueTrack(track, queueTrackOverrides(track, true))),
     [tracks],
   );
   const currentId = matchesSource(playbackSource) ? String(currentTrack?.id ?? "") : "";
@@ -337,9 +343,9 @@ export default function TrendingPage() {
                   disabled={!leadTrack.streamUrl}
                 >
                   {leadPlaying ? <Pause aria-hidden="true" /> : <Play aria-hidden="true" />}
-                  {leadPlaying ? "Pause" : "Preview"}
+                  {playVerb(leadPlaying, leadTrack.isPreview)}
                 </button>
-                {trackSaveActions.onAddTrackToLibrary ? (
+                {shouldShowAddToLibrary(leadTrack, trackSaveActions.onAddTrackToLibrary) ? (
                   <button
                     type="button"
                     className="btn btn-secondary"
@@ -413,8 +419,8 @@ export default function TrendingPage() {
                       type="button"
                       className={`trending-song${currentId === tracks[index]?.id ? " is-current" : ""}`}
                       onClick={() => playFrom(index)}
-                      disabled={!song.preview_url}
-                      aria-label={`${playing ? "Pause" : "Play"} ${song.trackName} by ${song.artistName}`}
+                      disabled={!tracks[index]?.streamUrl}
+                      aria-label={`${playVerb(playing, tracks[index]?.isPreview)} ${song.trackName} by ${song.artistName}`}
                     >
                       <span className="trending-song__rank">{song.position}</span>
                       <span className="trending-song__art">

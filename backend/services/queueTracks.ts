@@ -1,6 +1,10 @@
 import { resolveTrackPerformer } from "../../lib/artistCredit.ts";
 import { selectCanonicalFile } from "./canonicalFileSelector.ts";
+import { buildCustomArtworkUrl } from "./customArtworkService.ts";
+import { buildLibraryArtworkUrl, getLibraryArtworkVersions } from "./libraryArtwork.ts";
 import { getLibraryForArtistReferences, getLibraryForTrackIds } from "./libraryQueryService.ts";
+import { findAlbumForTrack, resolveLibraryTracks } from "./libraryTrackLookup.ts";
+import type { PlaylistTrackInput } from "./playlists/playlistTracks.ts";
 import { buildPublicLibrary } from "./publicLibrary.ts";
 
 export type QueueTrackRecord = {
@@ -15,12 +19,12 @@ export type QueueTrackRecord = {
   albumTitle: string | null;
   albumMbid: string | null;
   albumReleaseGroupMbid: string | null;
-  artistId: number | null;
-  artistMbid: string | null;
-  ownerArtistName: string | null;
-  streamFormat: string | null;
-  quality: { quality?: { name?: string | null } | null; audioFormat?: string | null } | null;
-  durationMs: number | null;
+  artistId?: number | null;
+  artistMbid?: string | null;
+  ownerArtistName?: string | null;
+  streamFormat?: string | null;
+  quality?: { quality?: { name?: string | null } | null; audioFormat?: string | null } | null;
+  durationMs?: number | null;
   trackArtworkUrl: string | null;
   albumCoverUrl: string | null;
 };
@@ -130,4 +134,76 @@ export function artistQueueTracks(reference: string) {
         .map(({ id }) => id),
     );
   return toQueueTracks([...new Set(trackIds)]);
+}
+
+type ResolvedLibraryTrack = NonNullable<ReturnType<typeof resolveLibraryTracks>[number]>;
+
+function albumCoverFor(
+  library: ResolvedLibraryTrack["library"],
+  albumId: number,
+  albumVersion: string | undefined,
+) {
+  const customAlbumArt = library.customAlbumArtwork.get(String(albumId));
+  return customAlbumArt
+    ? buildCustomArtworkUrl("album", albumId, customAlbumArt)
+    : buildLibraryArtworkUrl("album", albumId, albumVersion);
+}
+
+function trackArtworkFor(library: ResolvedLibraryTrack["library"], trackId: number) {
+  const customTrackArt = library.customTrackArtwork.get(String(trackId));
+  return customTrackArt ? buildCustomArtworkUrl("track", trackId, customTrackArt) : null;
+}
+
+function ownedQueueTrack(
+  match: ResolvedLibraryTrack,
+  album: NonNullable<ReturnType<ResolvedLibraryTrack["library"]["albumsById"]["get"]>>,
+  albumVersion: string | undefined,
+) {
+  const { track, file, library } = match;
+  const artist = library.artistsById.get(album.artistId);
+  return buildQueueTrack({
+    id: track.id,
+    title: track.title,
+    artistName: track.artistName,
+    trackArtistMbid: track.artistMbid,
+    trackArtistMbids: track.artistMbids,
+    trackLibraryArtistId: track.libraryArtistId,
+    mbid: track.mbid,
+    albumId: album.id,
+    albumTitle: album.title,
+    albumMbid: album.mbid,
+    albumReleaseGroupMbid: album.releaseGroupMbid,
+    artistId: artist?.id,
+    artistMbid: artist?.mbid,
+    ownerArtistName: artist?.name,
+    streamFormat: file.format,
+    quality: file.quality,
+    durationMs: file.durationMs,
+    trackArtworkUrl: trackArtworkFor(library, track.id),
+    albumCoverUrl: albumCoverFor(library, album.id, albumVersion),
+  });
+}
+
+export function withOwnedTracks<T extends PlaylistTrackInput>(tracks: T[]) {
+  const matches = resolveLibraryTracks(tracks, { source: "local" });
+  const resolved = matches.map((match) => {
+    if (!match) return null;
+    const album =
+      (match.file.albumId != null ? match.library.albumsById.get(match.file.albumId) : null) ??
+      findAlbumForTrack(match.library, match.track);
+    return album ? { match, album } : null;
+  });
+  const albumIds = [...new Set(resolved.flatMap((entry) => (entry ? [entry.album.id] : [])))];
+  const albumVersions = albumIds.length
+    ? getLibraryArtworkVersions("album", albumIds)
+    : new Map<string, string>();
+  return tracks.map((track, index) => {
+    const entry = resolved[index];
+    return {
+      ...track,
+      owned: entry
+        ? ownedQueueTrack(entry.match, entry.album, albumVersions.get(String(entry.album.id)))
+        : null,
+    };
+  });
 }

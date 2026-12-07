@@ -550,12 +550,12 @@ type LookupEntry = {
 // Match entries against the library. Without `titleFallback` only a file path or recording MBID
 // can match, which needs one row per entry. Title matching has to read every track whose title
 // starts with the wanted one, so it is left to entries nothing else matched.
-const matchLibraryEntries = (entries: LookupEntry[], titleFallback: boolean) => {
+const matchLibraryEntries = (entries: LookupEntry[], titleFallback: boolean, source: string) => {
   const titleLookups = entries.map(({ track }) => lookupTitleKeys(track.trackName));
   const useTitleKeys = hasLibrarySearchIndex();
   const library = indexFocusedLibrary(
     getLibraryForTrackMatches({
-      source: "all",
+      source,
       availableOnly: true,
       mbids: entries.map(({ track }) => track.trackMbid),
       paths: entries.map(({ filePath }) => filePath),
@@ -719,6 +719,7 @@ const matchLibraryEntries = (entries: LookupEntry[], titleFallback: boolean) => 
 // A descriptor's own file wins even when its tags changed since it was saved.
 export function resolveLibraryTracks(
   descriptors: ((PlaylistTrackInput & { filePath?: string | null }) | null | undefined)[],
+  { source = "all" }: { source?: string } = {},
 ) {
   const entries = (Array.isArray(descriptors) ? descriptors : []).map((entry) => {
     const track = normalizePlaylistTrack(entry);
@@ -728,11 +729,13 @@ export function resolveLibraryTracks(
   const resolved = matchLibraryEntries(
     present.map(({ entry }) => entry),
     false,
+    source,
   );
   const unmatched = present.filter((_, position) => !resolved[position]);
   const byTitle = matchLibraryEntries(
     unmatched.map(({ entry }) => entry),
     true,
+    source,
   );
   const results: (typeof resolved)[number][] = entries.map(() => null);
   present.forEach(({ index }, position) => {

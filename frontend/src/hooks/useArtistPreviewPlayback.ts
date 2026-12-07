@@ -38,7 +38,6 @@ export function useArtistPreviewPlayback({
   mbid,
   artistName,
   enabled = true,
-  isInLibrary = false,
 }: ArtistPreviewPlaybackOptions = {}) {
   const [isLoadingPreview, setIsLoadingPreview] = useState(false);
   const { playQueue, togglePlayPause, matchesSource, isPlaying, isLoading } = useAudioQueue();
@@ -47,12 +46,12 @@ export function useArtistPreviewPlayback({
     () =>
       mbid
         ? {
-            type: isInLibrary ? "artist-library" : "artist-preview",
+            type: "artist-preview",
             id: mbid,
-            label: artistName || "Artist preview",
+            label: artistName || "Artist",
           }
         : null,
-    [artistName, isInLibrary, mbid],
+    [artistName, mbid],
   );
   const canPlayArtistPreview = enabled && Boolean(mbid && artistName);
   const isArtistPreviewSource = matchesSource(source);
@@ -67,7 +66,7 @@ export function useArtistPreviewPlayback({
 
     setIsLoadingPreview(true);
     try {
-      const libraryTracks = isInLibrary ? await loadLibraryTracks(mbid).catch(() => []) : [];
+      const libraryTracks = await loadLibraryTracks(mbid).catch(() => []);
       const tracks = libraryTracks.length
         ? libraryTracks
         : await loadPreviewTracks(mbid, artistName);
@@ -80,7 +79,6 @@ export function useArtistPreviewPlayback({
     artistName,
     canPlayArtistPreview,
     isArtistPreviewSource,
-    isInLibrary,
     isLoadingPreview,
     mbid,
     playQueue,
