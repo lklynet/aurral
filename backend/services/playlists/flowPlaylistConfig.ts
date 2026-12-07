@@ -285,6 +285,12 @@ const normalizeFlow = (flow: StoredFlow) => {
 const normalizeArtworkUrl = (value: unknown) =>
   typeof value === "string" && /^https?:\/\//i.test(value) ? value : null;
 
+export function isSyncedStaticPlaylist(
+  playlist: Pick<StaticPlaylist, "importSource"> | null | undefined,
+) {
+  return playlist?.importSource?.syncEnabled === true;
+}
+
 export function normalizeImportSource(value: StoredImportSource | null | undefined) {
   if (!value || typeof value !== "object") return null;
   const provider = String(value.provider || "").trim();

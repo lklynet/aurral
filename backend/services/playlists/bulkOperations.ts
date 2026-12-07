@@ -8,7 +8,11 @@ import type {
 } from "./bulkOperationStore.ts";
 import { downloadTracker } from "../downloadJobs/downloadTracker.ts";
 import { withPlaylistMutationLock } from "../downloadJobs/downloadLocks.ts";
-import { flowPlaylistConfig, invalidateFlowPlaylistConfigCache } from "./flowPlaylistConfig.ts";
+import {
+  flowPlaylistConfig,
+  invalidateFlowPlaylistConfigCache,
+  isSyncedStaticPlaylist,
+} from "./flowPlaylistConfig.ts";
 import { tracksShareMembership } from "./playlistTracks.ts";
 import type { StaticPlaylist } from "./flowPlaylistConfig.ts";
 import { isStaticPlaylistSelectionCurrent } from "./trackRemoval.ts";
@@ -32,7 +36,7 @@ function persistMembership<T>(operation: () => T) {
 
 type BulkTargetPlaylist = Pick<
   StaticPlaylist,
-  "id" | "name" | "ownerUserId" | "memberUserIds" | "tracks"
+  "id" | "name" | "ownerUserId" | "memberUserIds" | "tracks" | "importSource"
 >;
 
 function resolveBulkTarget(
@@ -52,6 +56,7 @@ function resolveBulkTarget(
       name: record.target.name,
       ownerUserId: user.id,
       tracks: [],
+      importSource: null,
     };
   }
   if (
@@ -60,6 +65,9 @@ function resolveBulkTarget(
     target.id === source.id
   ) {
     throw new Error("Destination playlist access is no longer available");
+  }
+  if (isSyncedStaticPlaylist(target)) {
+    throw new Error("This playlist is synced. Stop syncing to edit its tracks.");
   }
   return { target, creatingTarget };
 }
@@ -140,15 +148,23 @@ async function syncBulkPlaylists(record: BulkOperationRecord) {
   }
 }
 
-export async function processStaticPlaylistBulkOperation(operationId: unknown) {
-  const record = getBulkOperation(operationId);
-  if (!record || ["completed", "failed"].includes(record.state)) return;
+function loadBulkSourceContext(record: BulkOperationRecord) {
   const user = userOps.getUserById(record.ownerUserId);
   const source =
     user?.status === "active"
       ? flowPlaylistConfig.getStaticPlaylistForUser(user, record.sourcePlaylistId)
       : null;
   if (!user || !source) throw new Error("Source playlist access is no longer available");
+  if (isSyncedStaticPlaylist(source)) {
+    throw new Error("This playlist is synced. Stop syncing to edit its tracks.");
+  }
+  return { user, source };
+}
+
+export async function processStaticPlaylistBulkOperation(operationId: unknown) {
+  const record = getBulkOperation(operationId);
+  if (!record || ["completed", "failed"].includes(record.state)) return;
+  const { user, source } = loadBulkSourceContext(record);
   record.state = "running";
   persist(record);
   const { target, creatingTarget } = resolveBulkTarget(record, source, user);

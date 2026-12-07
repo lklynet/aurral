@@ -308,6 +308,10 @@ test("background import logs completion only after the playlist exists", async (
     assert.ok(flowPlaylistConfig.getStaticPlaylist(String(completed.playlistId)));
     assert.ok(completed.operationId);
     assert.equal(completed.trackCount, 0);
+    assert.equal(
+      flowPlaylistConfig.getStaticPlaylist(String(completed.playlistId))?.importSource,
+      null,
+    );
   } finally {
     await stopPlaylistOperationWorker();
   }
@@ -979,6 +983,7 @@ test("replacing a static playlist removes Spotify tracks and honors file retenti
       hasTracksUpdate: true,
       hasImportSourceUpdate: true,
       importSource: keepPlaylist.importSource,
+      mergeImportSource: true,
     });
     assert.deepEqual(
       [...requireFixture(flowPlaylistConfig.getStaticPlaylist(keepPlaylist.id)).tracks],
@@ -1081,10 +1086,7 @@ test("renaming or changing sync settings leaves queued downloads alone", async (
     hasImportSourceUpdate: true,
     importSource: { ...updated.importSource, syncEnabled: false },
   });
-  assert.equal(
-    flowPlaylistConfig.getStaticPlaylist(playlist.id)?.importSource?.lastSyncError,
-    null,
-  );
+  assert.equal(flowPlaylistConfig.getStaticPlaylist(playlist.id)?.importSource, null);
 });
 
 test("imported playlist sync preserves enriched jobs while replacing removed tracks", async () => {

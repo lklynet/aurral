@@ -2,7 +2,16 @@ import { usePlaylistArtwork } from "../../hooks/usePlaylistArtwork.ts";
 import { lazy, Suspense, useMemo, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { Link, useLocation, useNavigate, useParams } from "react-router";
-import { Clock, LogOut, Pencil, RefreshCw, Share, Trash2, Users } from "../../components/icons";
+import {
+  Clock,
+  LogOut,
+  Pencil,
+  RefreshCw,
+  Share,
+  Trash2,
+  Unlink,
+  Users,
+} from "../../components/icons";
 import { useShareAction } from "../../hooks/useShareAction.ts";
 import { DotLoader } from "../../components/DotLoader";
 import {
@@ -165,16 +174,14 @@ export default function PlaylistDetailPage() {
 
 function resolveImportSourceSummary(
   importSource: StaticPlaylist["importSource"],
-  isSyncable: boolean,
-  fromPlugin: boolean,
+  isSynced: boolean,
   providerLabel: string,
 ) {
-  if (!isSyncable && !fromPlugin) return null;
-  if (importSource?.syncEnabled === true) return `Synced from ${providerLabel}`;
+  if (isSynced) return `Synced from ${providerLabel || "another service"}`;
   if (importSource?.provider === "aurral-community" && importSource.lastSyncError) {
     return "No longer public";
   }
-  return `Imported from ${providerLabel}`;
+  return null;
 }
 
 function resolveProviderDisplayLabel(
@@ -188,23 +195,36 @@ function resolveProviderDisplayLabel(
   return "";
 }
 
+function isSyncableImportSource(
+  importSource: StaticPlaylist["importSource"],
+  importLists: { pluginId: string; sync?: boolean }[] | undefined,
+) {
+  if (!importSource) return false;
+  if (importSource.provider.startsWith("plugin:")) {
+    return (
+      importLists?.find((entry) => `plugin:${entry.pluginId}` === importSource.provider)?.sync !==
+      false
+    );
+  }
+  return isNativeImportProvider(importSource.provider);
+}
+
 function resolveImportMeta(
   playlist: StaticPlaylist,
   importLists: { pluginId: string; sync?: boolean }[] | undefined,
 ) {
   const importSource = playlist.importSource || null;
+  const isSynced = importSource?.syncEnabled === true;
   const fromPlugin = importSource?.provider.startsWith("plugin:") === true;
-  const pluginSyncs =
-    importLists?.find((entry) => `plugin:${entry.pluginId}` === importSource?.provider)?.sync !==
-    false;
-  const isSyncable = fromPlugin ? pluginSyncs : isNativeImportProvider(importSource?.provider);
-  const canSync = isSyncable && !playlist.members?.length;
+  const isSyncable = isSyncableImportSource(importSource, importLists);
+  const canSync = isSynced && isSyncable && !playlist.members?.length;
   const providerLabel = resolveProviderDisplayLabel(playlist, importSource, fromPlugin, isSyncable);
   return {
     importSource,
+    isSynced,
     canSync,
     providerLabel,
-    sourceSummary: resolveImportSourceSummary(importSource, isSyncable, fromPlugin, providerLabel),
+    sourceSummary: resolveImportSourceSummary(importSource, isSynced, providerLabel),
     syncInterval: importSource?.syncIntervalHours ?? 0,
   };
 }
@@ -212,6 +232,7 @@ function resolveImportMeta(
 function buildManageMenuItems(params: {
   playlist: StaticPlaylist;
   publicMenuItem: ReturnType<typeof usePublicPlaylist>["menuItem"];
+  isSynced: boolean;
   canSync: boolean;
   syncInterval: number;
   keepRemovedTracks: boolean;
@@ -221,45 +242,69 @@ function buildManageMenuItems(params: {
   onOpenMembers: () => void;
   onUpdateSyncInterval: (hours: number) => void;
   onUpdateKeepRemoved: (keep: boolean) => void;
+  onOpenDetach: () => void;
   onUpdateRecordHistory: (enabled: boolean) => void;
   onUpdateTrackAvailability: (enabled: boolean) => void;
   onOpenDelete: () => void;
 }) {
-  const syncItems = params.canSync
-    ? [
-        {
-          id: "auto-sync",
-          label: "Auto-sync",
-          icon: Clock,
-          separatorBefore: true,
-          submenuItems: SYNC_INTERVAL_OPTIONS.map((option) =>
-            choiceMenuItem({
-              id: `sync-${option.value}`,
-              label: option.label,
-              checked: params.syncInterval === option.value,
-              onSelect: () => params.onUpdateSyncInterval(option.value),
-            }),
-          ),
-        },
-        optionMenuItem({
-          id: "keep-removed",
-          label: "Keep tracks removed on sync",
-          checked: params.keepRemovedTracks,
-          onSelect: () => params.onUpdateKeepRemoved(!params.keepRemovedTracks),
-        }),
-      ]
-    : [];
+  const scheduleOptions = SYNC_INTERVAL_OPTIONS.filter((option) => option.value > 0);
+  const syncItems = [
+    ...(params.canSync
+      ? [
+          {
+            id: "auto-sync",
+            label: "Auto-sync",
+            icon: Clock,
+            separatorBefore: true,
+            submenuItems: scheduleOptions.map((option) =>
+              choiceMenuItem({
+                id: `sync-${option.value}`,
+                label: option.label,
+                checked: params.syncInterval === option.value,
+                onSelect: () => params.onUpdateSyncInterval(option.value),
+              }),
+            ),
+          },
+          optionMenuItem({
+            id: "keep-removed",
+            label: "Keep tracks removed on sync",
+            checked: params.keepRemovedTracks,
+            onSelect: () => params.onUpdateKeepRemoved(!params.keepRemovedTracks),
+          }),
+        ]
+      : []),
+    ...(params.isSynced
+      ? [
+          {
+            id: "stop-syncing",
+            label: "Stop syncing",
+            icon: Unlink,
+            separatorBefore: !params.canSync,
+            onSelect: params.onOpenDetach,
+          },
+        ]
+      : []),
+  ];
 
   return [
     ...(params.publicMenuItem ? [params.publicMenuItem] : []),
     { id: "edit", label: "Edit details", icon: Pencil, onSelect: params.onEdit },
-    { id: "collaborators", label: "Collaborators", icon: Users, onSelect: params.onOpenMembers },
+    ...(!params.isSynced
+      ? [
+          {
+            id: "collaborators",
+            label: "Collaborators",
+            icon: Users,
+            onSelect: params.onOpenMembers,
+          },
+        ]
+      : []),
     ...syncItems,
     optionMenuItem({
       id: "scrobble",
       label: "Scrobble tracks",
       checked: params.playlist.recordHistory !== false,
-      separatorBefore: !params.canSync,
+      separatorBefore: true,
       onSelect: () => params.onUpdateRecordHistory(params.playlist.recordHistory === false),
     }),
     optionMenuItem({
@@ -318,6 +363,9 @@ function PlaylistDetailModals({
   membersOpen,
   confirmLeave,
   leaving,
+  confirmDetach,
+  detaching,
+  providerLabel,
   confirmDelete,
   deleteTracks,
   deleting,
@@ -329,6 +377,8 @@ function PlaylistDetailModals({
   onCloseMembers,
   onCancelLeave,
   onConfirmLeave,
+  onCancelDetach,
+  onConfirmDetach,
   onCancelDelete,
   onConfirmDelete,
   onChangeDeleteTracks,
@@ -343,6 +393,9 @@ function PlaylistDetailModals({
   membersOpen: boolean;
   confirmLeave: boolean;
   leaving: boolean;
+  confirmDetach: boolean;
+  detaching: boolean;
+  providerLabel: string;
   confirmDelete: boolean;
   deleteTracks: boolean;
   deleting: boolean;
@@ -354,6 +407,8 @@ function PlaylistDetailModals({
   onCloseMembers: () => void;
   onCancelLeave: () => void;
   onConfirmLeave: () => void;
+  onCancelDetach: () => void;
+  onConfirmDetach: () => void;
   onCancelDelete: () => void;
   onConfirmDelete: () => void;
   onChangeDeleteTracks: (checked: boolean) => void;
@@ -394,6 +449,21 @@ function PlaylistDetailModals({
             busy={leaving}
             onCancel={onCancelLeave}
             onConfirm={onConfirmLeave}
+          />
+        </Suspense>
+      ) : null}
+      {confirmDetach ? (
+        <Suspense fallback={null}>
+          <ConfirmModal
+            open
+            title={`Stop syncing ${playlist.name}?`}
+            body={`This playlist will stay in your Library as a regular playlist you can edit. It won't sync with ${providerLabel || "its source"} again.`}
+            confirmLabel="Stop syncing"
+            busyLabel="Stopping…"
+            tone="primary"
+            busy={detaching}
+            onCancel={onCancelDetach}
+            onConfirm={onConfirmDetach}
           />
         </Suspense>
       ) : null}
@@ -526,6 +596,7 @@ function buildDetailActionMenuItems(params: {
   onOpenMembers: () => void;
   onUpdateSyncInterval: (hours: number) => void;
   onUpdateKeepRemoved: (keep: boolean) => void;
+  onOpenDetach: () => void;
   onUpdateRecordHistory: (enabled: boolean) => void;
   onUpdateTrackAvailability: (enabled: boolean) => void;
   onOpenDelete: () => void;
@@ -547,6 +618,7 @@ function buildDetailActionMenuItems(params: {
   return buildManageMenuItems({
     playlist: params.playlist,
     publicMenuItem: params.publicMenuItem,
+    isSynced: params.importMeta.isSynced,
     canSync: params.importMeta.canSync,
     syncInterval: params.importMeta.syncInterval,
     keepRemovedTracks: params.importMeta.importSource?.keepRemovedTracks !== false,
@@ -556,6 +628,7 @@ function buildDetailActionMenuItems(params: {
     onOpenMembers: params.onOpenMembers,
     onUpdateSyncInterval: params.onUpdateSyncInterval,
     onUpdateKeepRemoved: params.onUpdateKeepRemoved,
+    onOpenDetach: params.onOpenDetach,
     onUpdateRecordHistory: params.onUpdateRecordHistory,
     onUpdateTrackAvailability: params.onUpdateTrackAvailability,
     onOpenDelete: params.onOpenDelete,
@@ -609,6 +682,8 @@ function PlaylistDetail({ playlist, stats, staticPlaylists, fetchStatus }: Playl
   const [membersOpen, setMembersOpen] = useState(false);
   const [confirmLeave, setConfirmLeave] = useState(false);
   const [leaving, setLeaving] = useState(false);
+  const [confirmDetach, setConfirmDetach] = useState(false);
+  const [detaching, setDetaching] = useState(false);
   const canManage = canUserManagePlaylist(user, playlist.ownerUserId);
   const canDeleteTracks = hasPermission("deleteTrack") || hasPermission("deleteAlbum");
 
@@ -724,15 +799,29 @@ function PlaylistDetail({ playlist, stats, staticPlaylists, fetchStatus }: Playl
     }
   };
 
+  const handleDetach = async () => {
+    setDetaching(true);
+    try {
+      await updatePlaylist({ importSource: null });
+      await fetchStatus();
+      showSuccess("Stopped syncing. You can now edit this playlist.");
+      setConfirmDetach(false);
+    } catch (err) {
+      showError(getApiErrorMessage(err, "Failed to stop syncing"));
+    } finally {
+      setDetaching(false);
+    }
+  };
+
   const updateSyncInterval = (hours: number) =>
     saveSetting(
       async () => {
         await updatePlaylist({
-          importSource: { syncIntervalHours: hours, syncEnabled: hours > 0 },
+          importSource: { syncIntervalHours: hours, syncEnabled: true },
         });
         await fetchStatus();
       },
-      hours > 0 ? "Sync schedule updated" : "Auto-sync turned off",
+      "Sync schedule updated",
       "Failed to update sync schedule",
     );
 
@@ -792,10 +881,11 @@ function PlaylistDetail({ playlist, stats, staticPlaylists, fetchStatus }: Playl
     onOpenMembers: () => setMembersOpen(true),
     onUpdateSyncInterval: (hours) => void updateSyncInterval(hours),
     onUpdateKeepRemoved: (keep) => void updateKeepRemoved(keep),
+    onOpenDetach: () => setConfirmDetach(true),
     onUpdateRecordHistory: (enabled) => void updateRecordHistory(enabled),
     onUpdateTrackAvailability: (enabled) => void updateTrackAvailability(enabled),
     onOpenDelete: () => {
-      setDeleteTracks(false);
+      setDeleteTracks(importMeta.isSynced && canDeleteTracks && totalTracks > 0);
       setConfirmDelete(true);
     },
     onOpenLeave: () => setConfirmLeave(true),
@@ -876,7 +966,7 @@ function PlaylistDetail({ playlist, stats, staticPlaylists, fetchStatus }: Playl
         showTrackAvailability={showTrackAvailability}
         recordHistory={recordHistory}
       />
-      {importMeta.importSource?.syncEnabled !== true ? (
+      {!importMeta.isSynced ? (
         <PlaylistRecommendedSection
           playlist={playlist}
           existingTracks={tracks}
@@ -896,6 +986,9 @@ function PlaylistDetail({ playlist, stats, staticPlaylists, fetchStatus }: Playl
         membersOpen={membersOpen}
         confirmLeave={confirmLeave}
         leaving={leaving}
+        confirmDetach={confirmDetach}
+        detaching={detaching}
+        providerLabel={importMeta.providerLabel}
         confirmDelete={confirmDelete}
         deleteTracks={deleteTracks}
         deleting={deleting}
@@ -910,6 +1003,8 @@ function PlaylistDetail({ playlist, stats, staticPlaylists, fetchStatus }: Playl
         onCloseMembers={() => setMembersOpen(false)}
         onCancelLeave={() => setConfirmLeave(false)}
         onConfirmLeave={() => void handleLeave()}
+        onCancelDetach={() => setConfirmDetach(false)}
+        onConfirmDetach={() => void handleDetach()}
         onCancelDelete={() => {
           setConfirmDelete(false);
           setDeleteTracks(false);

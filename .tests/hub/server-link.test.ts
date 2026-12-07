@@ -249,13 +249,19 @@ test("a public playlist reaches the shelf and its copies, stays fresh, and leave
       syncIntervalHours: 24,
     },
   });
+  const second = flowPlaylistConfig.createStaticPlaylist({
+    name: "Sunday Morning",
+    ownerUserId: lee.id,
+    tracks: [track],
+  });
   const accounts = (aurralAccounts: boolean) =>
     dbOps.updateSettings({ security: { localNetworkBypass: { enabled: false }, aurralAccounts } });
   accounts(false);
-  assert.equal((await setPublic("PUT", synced.id)).status, 409);
+  assert.equal((await setPublic("PUT", second.id)).status, 409);
   assert.equal((await setPublic("DELETE", mine.id)).status, 200);
   accounts(true);
-  assert.equal((await setPublic("PUT", synced.id)).status, 200);
+  assert.equal((await setPublic("PUT", synced.id)).status, 409);
+  assert.equal((await setPublic("PUT", second.id)).status, 200);
   await syncStaticPlaylistImportHere({
     playlistId: copy.id,
     user: userOps.getUserById(admin.id) || undefined,

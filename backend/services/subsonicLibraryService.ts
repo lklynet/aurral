@@ -33,7 +33,7 @@ import { downloadTracker } from "./downloadJobs/downloadTracker.ts";
 import type { DownloadJob } from "./downloadJobs/downloadTracker.ts";
 import type { StaticPlaylist, StaticPlaylistUpdates } from "./playlists/flowPlaylistConfig.ts";
 import type { PlaylistTrack, PlaylistTrackInput } from "./playlists/playlistTracks.ts";
-import { flowPlaylistConfig } from "./playlists/flowPlaylistConfig.ts";
+import { flowPlaylistConfig, isSyncedStaticPlaylist } from "./playlists/flowPlaylistConfig.ts";
 import { listPlaylistMembers } from "./playlists/playlistMembers.ts";
 import { normalizePlaylistTrack } from "./playlists/playlistTracks.ts";
 import { playlistManager } from "./playlists/playlistManager.ts";
@@ -1768,17 +1768,42 @@ const allowedUsers = (playlist: Pick<StaticPlaylist, "memberUserIds">) =>
 const ownerOnlyEdit = () =>
   playlistEditError("SUBSONIC_PLAYLIST_READ_ONLY", "Only the playlist owner can change this");
 
+const subsonicEditChangesMetadata = (
+  playlist: StaticPlaylist,
+  name: string | undefined,
+  comment: string | undefined,
+) =>
+  (name !== undefined && String(name || "").trim() !== playlist.name) ||
+  (comment !== undefined && (String(comment || "").trim() || null) !== playlist.description);
+
+const subsonicEditChangesTracks = (options: {
+  songIds?: string[];
+  songIdsToAdd?: string[];
+  songIndexesToRemove?: (string | number)[];
+}) =>
+  options.songIds !== undefined ||
+  Boolean(options.songIdsToAdd?.length) ||
+  Boolean(options.songIndexesToRemove?.length);
+
 function validateSubsonicPlaylistEdit(
   user: SubsonicUser,
   playlist: StaticPlaylist,
-  options: { name?: string; comment?: string; songIds?: string[] },
+  options: {
+    name?: string;
+    comment?: string;
+    songIds?: string[];
+    songIdsToAdd?: string[];
+    songIndexesToRemove?: (string | number)[];
+  },
 ) {
-  const renamed = options.name !== undefined && String(options.name || "").trim() !== playlist.name;
-  const described =
-    options.comment !== undefined &&
-    (String(options.comment || "").trim() || null) !== playlist.description;
-  if ((renamed || described) && !flowPlaylistConfig.canUserManageStaticPlaylist(user, playlist)) {
+  if (
+    subsonicEditChangesMetadata(playlist, options.name, options.comment) &&
+    !flowPlaylistConfig.canUserManageStaticPlaylist(user, playlist)
+  ) {
     throw ownerOnlyEdit();
+  }
+  if (subsonicEditChangesTracks(options) && isSyncedStaticPlaylist(playlist)) {
+    throw playlistEditError("SUBSONIC_PLAYLIST_READ_ONLY", "Synced playlists are read-only");
   }
   if (options.songIds !== undefined && playlist.memberUserIds) {
     throw playlistEditError(
@@ -1844,7 +1869,13 @@ export async function updateSubsonicPlaylist(
       normalizeStaticPlaylistId(playlistId),
     );
     if (!playlist || !hasPermission(user, "accessPlaylists")) return null;
-    validateSubsonicPlaylistEdit(user, playlist, { name, comment, songIds });
+    validateSubsonicPlaylistEdit(user, playlist, {
+      name,
+      comment,
+      songIds,
+      songIdsToAdd,
+      songIndexesToRemove,
+    });
     const visibleEntries = playlistJobEntries(playlist).filter(({ job }) => isPlayableJob(job));
     const removedEntries = selectRemovedPlaylistEntries(
       visibleEntries,

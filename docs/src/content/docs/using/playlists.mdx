@@ -21,8 +21,8 @@ Aurral has two kinds of playlists:
 - **Custom cover art:** Open a playlist's edit dialog to shuffle an **Artist** photo, pick a **Simple** color cover, or upload your own image.
 - **Keep guilty pleasures out of recommendations:** Turn off **Scrobble tracks** (in a playlist's menu) or **Scrobble plays** (in a flow's editor) so plays from that playlist don't affect your listening history, Discover picks, or scrobbling.
 - **See download status inline:** Turn on **Show track availability** in a static playlist's menu to show a status dot beside each track (available, downloading, missing, or waiting for review).
-- **Reorder tracks:** Select **Select tracks** in a non-synced static playlist and drag tracks by their handle, or use **Move to top** / **Move to bottom** in a track's menu.
-- **Collaborate on your server:** Choose **Collaborators** in a static playlist's menu to let other people on your server add, remove, and reorder tracks (each track shows who added it). Synced playlists can't have collaborators.
+- **Reorder tracks:** Select **Select tracks** in your playlist and drag tracks by their handle, or use **Move to top** / **Move to bottom** in a track's menu.
+- **Collaborate on your server:** Choose **Collaborators** in a playlist's menu to let other people on your server add, remove, and reorder tracks (each track shows who added it). Synced playlists are read-only until you choose **Stop syncing**.
 - **Replace or retry a track:** Right-click any track and choose **Re-search > Automatic** or **Manual**. Your existing file stays playable until the replacement passes Aurral's checks.
 
 ## Playlist files for other media servers
@@ -31,9 +31,9 @@ Aurral automatically writes an M3U file for every enabled flow and static playli
 
 ## Removing playlists and tracks
 
-Adding a track to a static playlist also adds it to your Library, so deleting the playlist or removing a track leaves the file safely in your Library (and cancels any still-running download if nothing else needs it).
+Adding a track to a static playlist also adds it to your Library, so deleting your own playlist or removing a track leaves the file safely in your Library (and cancels any still-running download if nothing else needs it).
 
-The one exception is a synced playlist where you turned off **Keep tracks removed on sync** — in that case, Aurral deletes files that the source removed as long as no other playlist, favorite, or Library request uses them.
+Synced playlists are read-only mirrors. When you delete a synced playlist, **Also delete downloaded tracks** is checked by default so you can easily back out without keeping songs you didn't star or add elsewhere — uncheck it to keep all tracks in your Library. You can also turn off **Keep tracks removed on sync** so Aurral deletes unshared files that the source removes.
 
 ## Quality
 

@@ -130,6 +130,7 @@ export const Ticket = createIcon(icons.Ticket01);
 export const Trash2 = createIcon(icons.Trash01);
 export const TrendUp = createIcon(icons.TrendUp01);
 export const TriangleAlert = createIcon(icons.AlertTriangle);
+export const Unlink = createIcon(icons.LinkBroken01);
 export const Upload = createIcon(icons.Upload01);
 export const User = createIcon(icons.User01);
 export const Users = createIcon(icons.Users01);

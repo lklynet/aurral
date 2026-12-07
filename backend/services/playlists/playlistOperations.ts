@@ -12,7 +12,11 @@ import {
   recordTrackJobSearching,
 } from "../aurralHistoryService.ts";
 import { withCompilationCredit } from "../downloadJobs/compilationCredit.ts";
-import { flowPlaylistConfig } from "./flowPlaylistConfig.ts";
+import {
+  flowPlaylistConfig,
+  isSyncedStaticPlaylist,
+  normalizeImportSource,
+} from "./flowPlaylistConfig.ts";
 import {
   buildCoreTrackIdentity,
   buildImportTrackIdentity,
@@ -493,7 +497,8 @@ async function createStaticPlaylist(payload: OperationPayload = {}) {
     await discardLibraryJobs(linked.createdJobIds);
     throw error;
   }
-  await playlistManager.ensurePlaylistArtwork(safePlaylistId);
+  const initialArtworkUrl = typeof payload.artworkUrl === "string" ? payload.artworkUrl : null;
+  await playlistManager.ensurePlaylistArtwork(safePlaylistId, initialArtworkUrl);
   if (linked.tracks.length > 0) afterTracksLinked(safePlaylistId, linked, "static-playlist-create");
   else playlistManager.requestPlaylistSync([safePlaylistId]);
   return {
@@ -513,6 +518,9 @@ async function appendStaticPlaylistTracks({
   const safePlaylistId = String(playlistId || "").trim();
   const playlist = flowPlaylistConfig.getStaticPlaylist(safePlaylistId);
   if (!playlist) return { missing: true };
+  if (isSyncedStaticPlaylist(playlist)) {
+    throw new Error("This playlist is synced. Stop syncing to edit its tracks.");
+  }
   const tracksToAdd = filterMissingPlaylistTracks(
     playlist.tracks,
     filterBlockedPlaylistTracks(
@@ -627,11 +635,12 @@ function buildStaticPlaylistMetadataPatch(
   },
 ) {
   const nextImportSource = () => {
-    const next =
-      payload.mergeImportSource && payload.hasImportSourceUpdate
-        ? { ...lockedImportSource, ...payload.importSourcePatch }
-        : payload.importSourcePatch;
-    return next && lockedImportSource && next.syncEnabled !== lockedImportSource.syncEnabled
+    if (!payload.mergeImportSource) {
+      const normalized = normalizeImportSource(payload.importSourcePatch);
+      return normalized?.syncEnabled ? normalized : null;
+    }
+    const next = { ...lockedImportSource, ...payload.importSourcePatch };
+    return lockedImportSource && next.syncEnabled !== lockedImportSource.syncEnabled
       ? { ...next, lastSyncError: null }
       : next;
   };
@@ -655,6 +664,31 @@ function combineAssignedAndLinkedTracks(
       canonicalJobId: current.canonicalJobId,
     };
   });
+}
+
+function assertStaticPlaylistUpdateAllowed(
+  lockedPlaylist: StaticPlaylist,
+  metadata: ReturnType<typeof buildStaticPlaylistMetadataPatch>,
+  options: {
+    hasTracksUpdate: boolean;
+    hasImportSourceUpdate: boolean;
+    mergeImportSource: boolean;
+    importSourcePatch: Record<string, unknown> | null;
+  },
+) {
+  const enablesSync =
+    metadata.importSource?.syncEnabled === true ||
+    (options.hasImportSourceUpdate && options.importSourcePatch?.syncEnabled === true);
+  if (lockedPlaylist.memberUserIds && (options.hasTracksUpdate || enablesSync)) {
+    throw new Error("A playlist with collaborators can't sync or be replaced");
+  }
+  if (
+    options.hasTracksUpdate &&
+    !options.mergeImportSource &&
+    isSyncedStaticPlaylist(lockedPlaylist)
+  ) {
+    throw new Error("This playlist is synced. Stop syncing to edit its tracks.");
+  }
 }
 
 async function applyStaticPlaylistUpdateInsideLock({
@@ -689,9 +723,12 @@ async function applyStaticPlaylistUpdateInsideLock({
     mergeImportSource,
     importSourcePatch,
   });
-  if (lockedPlaylist.memberUserIds && (hasTracksUpdate || metadata.importSource?.syncEnabled)) {
-    throw new Error("A playlist with collaborators can't sync or be replaced");
-  }
+  assertStaticPlaylistUpdateAllowed(lockedPlaylist, metadata, {
+    hasTracksUpdate,
+    hasImportSourceUpdate,
+    mergeImportSource,
+    importSourcePatch,
+  });
   if (!hasTracksUpdate) {
     return { playlist: flowPlaylistConfig.updateStaticPlaylist(safePlaylistId, metadata) };
   }
@@ -797,9 +834,16 @@ export const updateStaticPlaylist = (payload: OperationPayload) =>
 async function deleteStaticPlaylistTrack({ playlistId, jobId }: OperationPayload = {}) {
   const safePlaylistId = String(playlistId || "").trim();
   const safeJobId = String(jobId || "").trim();
-  if (!flowPlaylistConfig.getStaticPlaylist(safePlaylistId)) return { missingPlaylist: true };
+  const existing = flowPlaylistConfig.getStaticPlaylist(safePlaylistId);
+  if (!existing) return { missingPlaylist: true };
+  if (isSyncedStaticPlaylist(existing)) {
+    throw new Error("This playlist is synced. Stop syncing to edit its tracks.");
+  }
   const playlist = await withPlaylistMutationLock(safePlaylistId, () => {
     const current = flowPlaylistConfig.getStaticPlaylist(safePlaylistId);
+    if (isSyncedStaticPlaylist(current)) {
+      throw new Error("This playlist is synced. Stop syncing to edit its tracks.");
+    }
     const tracks = current?.tracks.filter(
       (track) => (track.canonicalJobId || track.membershipId) !== safeJobId,
     );
@@ -816,6 +860,9 @@ export async function reorderStaticPlaylistTracks(playlistId: string, jobIds: st
   const playlist = await withPlaylistMutationLock(playlistId, () => {
     const current = flowPlaylistConfig.getStaticPlaylist(playlistId);
     if (!current) return null;
+    if (isSyncedStaticPlaylist(current)) {
+      throw new Error("This playlist is synced. Stop syncing to edit its tracks.");
+    }
     const tracks = reorderInPlace(
       current.tracks,
       (track) => track.canonicalJobId || track.membershipId || "",

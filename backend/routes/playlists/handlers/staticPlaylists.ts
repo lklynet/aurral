@@ -8,6 +8,7 @@ import { captureStaticPlaylistSelection } from "../../../services/playlists/trac
 import { randomUUID } from "crypto";
 import {
   flowPlaylistConfig,
+  isSyncedStaticPlaylist,
   normalizeImportSource,
 } from "../../../services/playlists/flowPlaylistConfig.ts";
 import { pinnedLibraryPath } from "../../../services/playlists/libraryTrackPin.ts";
@@ -160,12 +161,23 @@ async function createStaticPlaylist<E extends AppEnv>(
   return c.json({ success: true, playlistId, queued: true, operationId: result.operationId }, 200);
 }
 
+const SYNCED_READ_ONLY_ERROR = "This playlist is synced. Stop syncing to edit its tracks.";
+
+function resolveExistingBulkMoveTarget(user: RequestUser, targetId: string) {
+  const targetPlaylist = getAccessibleStaticPlaylist(user, targetId);
+  if (!targetPlaylist) return { error: "Destination playlist not found", status: 404 as const };
+  if (isSyncedStaticPlaylist(targetPlaylist)) {
+    return { error: SYNCED_READ_ONLY_ERROR, status: 409 as const };
+  }
+  return { target: { playlistId: targetId } };
+}
+
 function resolveBulkMoveTarget(
   user: RequestUser,
   sourceId: string,
   requestedTarget: v.InferOutput<typeof moveInput>["target"],
 ):
-  | { error: string; status: 400 | 404 }
+  | { error: string; status: 400 | 404 | 409 }
   | { target: { playlistId: string } | { playlistId: string; name: string; create: true } } {
   const targetId = requestedTarget?.playlistId?.trim() ?? "";
   const name = requestedTarget?.name?.trim() ?? "";
@@ -175,12 +187,8 @@ function resolveBulkMoveTarget(
   if (targetId === sourceId) {
     return { error: "Choose a different destination playlist", status: 400 };
   }
-  if (targetId && !getAccessibleStaticPlaylist(user, targetId)) {
-    return { error: "Destination playlist not found", status: 404 };
-  }
-  return {
-    target: targetId ? { playlistId: targetId } : { playlistId: randomUUID(), name, create: true },
-  };
+  if (targetId) return resolveExistingBulkMoveTarget(user, targetId);
+  return { target: { playlistId: randomUUID(), name, create: true } };
 }
 
 async function enqueueBulkAction<E extends AppEnv>(
@@ -192,6 +200,9 @@ async function enqueueBulkAction<E extends AppEnv>(
 ) {
   const source = getAccessibleStaticPlaylist(user, playlistId);
   if (!source) return c.json({ error: "Playlist not found" }, 404);
+  if (isSyncedStaticPlaylist(source)) {
+    return c.json({ error: SYNCED_READ_ONLY_ERROR }, 409);
+  }
   if (!jobIds.length || jobIds.some((id) => !id.trim())) {
     return c.json({ error: "jobIds must contain at least one track ID" }, 400);
   }
@@ -229,6 +240,9 @@ function resolveUpdatedTracks(
   hasTracksUpdate: boolean,
 ) {
   if (!hasTracksUpdate) return { tracks: currentPlaylist.tracks };
+  if (isSyncedStaticPlaylist(currentPlaylist)) {
+    return { error: SYNCED_READ_ONLY_ERROR, status: 409 as const };
+  }
   if (currentPlaylist.memberUserIds) {
     return {
       error: "Add, remove, or reorder tracks on a playlist with collaborators",
@@ -284,6 +298,9 @@ function resolveUpdatedImportSource(
   if (!currentPlaylist.importSource) {
     return { error: "Playlist has no import source", status: 400 as const };
   }
+  if (body.importSource == null) {
+    return { importSource: null };
+  }
   const importSource = normalizeImportSource({
     ...currentPlaylist.importSource,
     ...body.importSource,
@@ -291,6 +308,12 @@ function resolveUpdatedImportSource(
   if (!importSource) return { error: "importSource is invalid", status: 400 as const };
   if (importSource.syncEnabled && currentPlaylist.memberUserIds) {
     return { error: "A playlist with collaborators can't sync", status: 409 as const };
+  }
+  if (!importSource.syncEnabled) {
+    return { importSource: null };
+  }
+  if (!isSyncedStaticPlaylist(currentPlaylist)) {
+    return { error: "This playlist is no longer synced", status: 409 as const };
   }
   return { importSource };
 }
@@ -429,8 +452,12 @@ const staticPlaylistRoutes = new Hono<AppEnv>()
     async (c) => {
       try {
         const playlistId = c.req.param("playlistId");
-        if (!getAccessibleStaticPlaylist(c.var.user, playlistId)) {
+        const playlist = getAccessibleStaticPlaylist(c.var.user, playlistId);
+        if (!playlist) {
           return c.json({ error: "Playlist not found" }, 404);
+        }
+        if (isSyncedStaticPlaylist(playlist)) {
+          return c.json({ error: SYNCED_READ_ONLY_ERROR }, 409);
         }
         const { tracks } = c.req.valid("json");
         const normalizedTracks = tracksToQueue(tracks);
@@ -489,8 +516,12 @@ const staticPlaylistRoutes = new Hono<AppEnv>()
     validate("json", orderInput),
     async (c) => {
       const playlistId = c.req.param("playlistId");
-      if (!getAccessibleStaticPlaylist(c.var.user, playlistId)) {
+      const playlist = getAccessibleStaticPlaylist(c.var.user, playlistId);
+      if (!playlist) {
         return c.json({ error: "Playlist not found" }, 404);
+      }
+      if (isSyncedStaticPlaylist(playlist)) {
+        return c.json({ error: SYNCED_READ_ONLY_ERROR }, 409);
       }
       try {
         if (!(await reorderStaticPlaylistTracks(playlistId, c.req.valid("json").jobIds))) {
@@ -577,6 +608,9 @@ const staticPlaylistRoutes = new Hono<AppEnv>()
       const playlist = getAccessibleStaticPlaylist(c.var.user, playlistId);
       if (!playlist) {
         return c.json({ error: "Playlist not found" }, 404);
+      }
+      if (isSyncedStaticPlaylist(playlist)) {
+        return c.json({ error: SYNCED_READ_ONLY_ERROR }, 409);
       }
       if (
         !playlist.tracks.some((track) => (track.canonicalJobId || track.membershipId) === jobId)
@@ -674,6 +708,9 @@ const staticPlaylistRoutes = new Hono<AppEnv>()
       if (!canManage) return ownerOnly(c);
       if (playlist.memberUserIds) {
         return c.json({ error: "A playlist with collaborators can't sync" }, 409);
+      }
+      if (!isSyncedStaticPlaylist(playlist)) {
+        return c.json({ error: "This playlist is not synced" }, 409);
       }
       const result = await syncStaticPlaylistImport({
         playlistId: playlist.id,

@@ -683,14 +683,16 @@ function SelectedExternalImportView({
                 options={SYNC_INTERVAL_OPTIONS}
               />
             </SettingsRow>
-            <SettingsRow label="Keep tracks removed on sync">
-              <PillToggle
-                checked={keepRemovedTracks}
-                aria-label="Keep tracks removed on sync"
-                onChange={(event) => onChangeKeepRemoved(event.target.checked)}
-                disabled={importing}
-              />
-            </SettingsRow>
+            {syncIntervalHours > 0 ? (
+              <SettingsRow label="Keep tracks removed on sync">
+                <PillToggle
+                  checked={keepRemovedTracks}
+                  aria-label="Keep tracks removed on sync"
+                  onChange={(event) => onChangeKeepRemoved(event.target.checked)}
+                  disabled={importing}
+                />
+              </SettingsRow>
+            ) : null}
           </>
         ) : null}
       </SettingsGroup>
