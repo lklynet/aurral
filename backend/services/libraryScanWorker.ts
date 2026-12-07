@@ -608,7 +608,8 @@ const doneJobPathsStmt = db
   )
   .pluck();
 
-// Indexed files whose track has a done job whose own file left the Library.
+// Indexed files whose track has a done job whose own file left the Library,
+// or a failed Library job the file may fill.
 const tracksMissingJobFilesStmt = db
   .prepare<[string], string>(
     `SELECT DISTINCT f.path FROM json_each(?) AS changed
@@ -623,6 +624,10 @@ const tracksMissingJobFilesStmt = db
            SELECT 1 FROM library_media_files m
            WHERE m.source IN ('aurral', 'readonly', 'flow') AND m.path = j.final_path
          )
+     ) OR EXISTS (
+       SELECT 1 FROM download_jobs j INDEXED BY idx_download_jobs_library_name
+       WHERE j.status = 'failed' AND j.owner_type = 'library' AND j.upgrade_for_job_id IS NULL
+         AND lower(trim(coalesce(j.track_name, ''))) = lower(trim(t.title))
      )`,
   )
   .pluck();

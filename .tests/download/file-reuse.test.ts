@@ -1148,6 +1148,33 @@ test("jobs follow the Library files a scan changed", async () => {
   assert.equal(deletedJob.finalPath, importedPath);
   assert.equal(deletedJob.qualityTier, "flac-standard");
   assert.deepEqual(playlistSync.mock.calls, [[["library", borrower.id]], [["library"]]]);
+
+  const failedJob = (albumName: string, albumMbid: string) => {
+    const jobId = createTrackedJob(
+      downloadTracker,
+      {
+        artistName: "Deftones",
+        trackName: "Passenger",
+        albumName,
+        artistMbid: "deftones",
+        albumMbid,
+        trackMbid: "passenger",
+      },
+      "library",
+    );
+    downloadTracker.setFailed(jobId, "No matching source found");
+    return jobId;
+  };
+  const missing = failedJob("White Pony", "white-pony");
+  const elsewhere = failedJob("B-Sides & Rarities", "b-sides");
+  const passengerPath = path.join(album, "09 Passenger.flac");
+  await fs.writeFile(passengerPath, "audio");
+  addTrack("passenger", "Passenger", passengerPath, lossless);
+  await followChangedLibraryFiles([passengerPath]);
+
+  const filled = trackedJob(downloadTracker, missing);
+  assert.deepEqual([filled.status, filled.finalPath], ["done", passengerPath]);
+  assert.equal(trackedJob(downloadTracker, elsewhere).status, "failed");
 });
 
 test("tracks in read-only Various Artists compilations are reused for playlists, album requests, and repairs (#2441)", async () => {

@@ -848,14 +848,18 @@ const sameQuality = (job: DownloadJob, quality: ReturnType<typeof classifyLibrar
 const resolveReplacedFileSource: typeof resolveRepairTrackSource = (track, options) =>
   resolveRepairTrackSource(track, options);
 
-// Jobs whose file left the Library, for the tracks of the files a scan indexed.
-function jobsMissingIndexedTrack(changed: Set<string>) {
+function indexedTitles(changed: Set<string>) {
   const titles = new Set<string>();
   for (const filePath of changed) {
     const media = indexedFile(filePath);
     const title = media?.available === 1 ? getLibraryTrackTitle(media.track_id) : null;
     if (title) titles.add(title);
   }
+  return titles;
+}
+
+// Jobs whose file left the Library, for the tracks of the files a scan indexed.
+function jobsMissingIndexedTrack(titles: Set<string>) {
   return new Set(
     [...titles].flatMap((title) =>
       downloadTracker
@@ -875,7 +879,8 @@ export async function followChangedLibraryFiles(changedPaths: string[]) {
   const changed = new Set(changedPaths.map((filePath) => path.resolve(filePath)));
   const repairedJobs: DownloadJob[] = [];
   const followed = new Map<string, string[]>();
-  const missingTrackJobIds = jobsMissingIndexedTrack(changed);
+  const titles = indexedTitles(changed);
+  const missingTrackJobIds = jobsMissingIndexedTrack(titles);
   const jobIds = downloadTracker.getDoneByFinalPaths([...changed]).map((job) => job.id);
   for (const job of downloadTracker.getJobs([...jobIds, ...missingTrackJobIds]).values()) {
     if (job.status !== "done" || job.upgradeForJobId) continue;
@@ -902,6 +907,26 @@ export async function followChangedLibraryFiles(changedPaths: string[]) {
     }
   }
   syncPlaylistsUsing(repairedJobs);
+  await fillFailedLibraryJobs(titles);
+}
+
+// A failed Library job whose track a scan indexed gets the reuse check a
+// retry would run, so a file that arrives after the failure fills it.
+async function fillFailedLibraryJobs(titles: Set<string>) {
+  const failedIds = downloadTracker
+    .getLibrarySummariesByTrackNames([...titles])
+    .flatMap((job) => (job.status === "failed" ? [job.id] : []));
+  if (failedIds.length === 0) return;
+  const filled: DownloadJob[] = [];
+  for (const job of downloadTracker.getJobs(failedIds).values()) {
+    if (job.status !== "failed" || job.upgradeForJobId) continue;
+    const reuse = await reuseTrackForPlaylist(job, "library", {
+      existingJobId: job.id,
+      excludeJobIds: [job.id],
+    });
+    if (reuse.reused) filled.push(job);
+  }
+  syncPlaylistsUsing(filled);
 }
 
 const isWithinFolder = (folder: string, filePath: string) =>
