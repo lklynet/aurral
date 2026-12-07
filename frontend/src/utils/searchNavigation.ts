@@ -22,6 +22,7 @@ export type SearchItem = {
   libraryArtistId?: string | null;
   artistInLibrary?: boolean | null;
   albumMbid?: string | null;
+  libraryTrackId?: string | null;
   libraryAlbumId?: string | null;
   libraryId?: string | null;
   trackMbid?: string | null;
