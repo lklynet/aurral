@@ -47,6 +47,14 @@
     "bytes": 87926,
     "scans": []
   },
+  "library artist list": {
+    "queries": {
+      "cold": 5,
+      "warm": 5
+    },
+    "bytes": 47466,
+    "scans": []
+  },
   "library tracks": {
     "queries": {
       "cold": 21,
@@ -137,8 +145,8 @@
   },
   "discover recently added": {
     "queries": {
-      "cold": 28,
-      "warm": 28
+      "cold": 9,
+      "warm": 9
     },
     "bytes": 9050,
     "scans": []
@@ -163,8 +171,8 @@
   },
   "discover home": {
     "queries": {
-      "cold": 47,
-      "warm": 47
+      "cold": 28,
+      "warm": 28
     },
     "bytes": 25021,
     "scans": []
