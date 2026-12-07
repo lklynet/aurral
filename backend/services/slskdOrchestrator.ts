@@ -118,6 +118,7 @@ type SlskdPayload = PipelineStep & {
   lastProgress?: string | null;
   lastProgressAt?: number | null;
   tailSince?: number | null;
+  deadlineAt?: number | null;
   batch?: SlskdBatch | null;
   batchId?: string | null;
 };
@@ -207,6 +208,7 @@ const TRANSFER_RESET = Object.freeze({
   lastProgress: null,
   lastProgressAt: null,
   tailSince: null,
+  deadlineAt: null,
 });
 const ALBUM_TRANSFER_RESET = Object.freeze({ ...TRANSFER_RESET, albumTransfers: null });
 const STALLED_TRANSFER_MS = 30 * 60 * 1000;
@@ -216,7 +218,7 @@ const searchMonitors = createCache<ReturnType<typeof slskdClient.monitorSearch>>
 const MIN_SEARCH_CANDIDATES = 3;
 const MAX_DOWNLOAD_CANDIDATES = 7;
 const MAX_TRANSFER_RETRIES_PER_CANDIDATE = 1;
-const POLL_DELAY_SECONDS = 3;
+export const POLL_DELAY_SECONDS = 3;
 const SOULSEEK_LOGIN_RECHECK_SECONDS = 60;
 const SOULSEEK_LOGIN_WAIT_LIMIT_MS = 45 * 60 * 1000;
 // slskd runs a few searches at once and queues the rest. A search still queued
@@ -1293,6 +1295,7 @@ async function handleDownload(payload: SlskdPayload, helpers: SlskdHelpers) {
       phase: "poll",
       candidate: { ...candidate, raw: { ...candidate.raw, files } },
       albumTransfers: submission.result,
+      deadlineAt: null,
       pollAttempts: 0,
     };
   }
@@ -1367,6 +1370,7 @@ async function handleDownload(payload: SlskdPayload, helpers: SlskdHelpers) {
     candidate,
     candidateIndex: index,
     eventOffset,
+    deadlineAt: null,
     pollAttempts: 0,
   };
 }
@@ -1398,6 +1402,83 @@ function trackTransferProgress(payload: SlskdPayload, progress: string, now = Da
 
 function isQueuedUntouched(transfer: SlskdTransfer) {
   return /queued/i.test(readTransferState(transfer)) && !Number(transfer.bytesTransferred);
+}
+
+// What a poll decides from the transfers it sees: the progress it records,
+// the album's tail, and the first moment a window runs out. A parked poll and
+// the poll that runs in its place both read it.
+function transferWindow(payload: SlskdPayload, transfers: (SlskdTransfer | null)[], now: number) {
+  const album = payload.albumGrab === true;
+  const progress = trackTransferProgress(
+    payload,
+    album ? transfers.map(readTransferProgress).join(",") : readTransferProgress(transfers[0]),
+    now,
+  );
+  // A folder whose files all still wait untouched in the uploader's queue
+  // gets 10 minutes, as a single file does, before the next folder.
+  const queued =
+    transfers.every((transfer) => transfer && isQueuedUntouched(transfer)) &&
+    (album || hasNextCandidate(payload));
+  const tailWindow = album ? albumTailWindow(transfers) : null;
+  const tailSince = tailWindow ? Number(payload.tailSince) || now : null;
+  const deadline = Math.min(
+    progress.lastProgressAt + STALLED_TRANSFER_MS,
+    queued ? progress.lastProgressAt + QUEUED_TRANSFER_MS : Infinity,
+    tailSince && tailWindow ? tailSince + tailWindow : Infinity,
+  );
+  return { progress, tailSince, deadline, timedOut: now > deadline };
+}
+
+const isPending = (transfer: SlskdTransfer | null) =>
+  !transfer || classifyTransferState(readTransferState(transfer)) === "pending";
+
+// A transfer that has settled, is missing from the list, or has run out its
+// window needs its own poll, and the answer is null. Any other lets its poll
+// wait, with the progress to record and the time its window runs out.
+export function observeSlskdPoll(
+  payload: SlskdPayload,
+  listed: ReadonlyMap<string, SlskdTransfer>,
+  now: number,
+) {
+  const ids =
+    payload.albumGrab === true
+      ? (payload.albumTransfers ?? []).map(readTransferId)
+      : [readTransferId(payload.legacyTransfer)];
+  const transfers = ids.flatMap((id) => listed.get(id) ?? []);
+  if (transfers.length < ids.length || !transfers.some(isPending)) return null;
+  const window = transferWindow(payload, transfers, now);
+  if (window.timedOut) return null;
+  return {
+    patch: {
+      lastProgress: window.progress.lastProgress,
+      lastProgressAt: window.progress.lastProgressAt,
+      tailSince: window.tailSince,
+    },
+    runAt: window.deadline + 1,
+  };
+}
+
+const watchesTransfers = (payload: SlskdPayload) =>
+  payload.albumGrab === true
+    ? Boolean(payload.albumTransfers?.length && payload.albumTransfers.every(readTransferId))
+    : Boolean(payload.legacyTransfer?.id && payload.legacyTransfer.username);
+
+// The deadline the poll that just ran computed. Right after `download` there
+// is none, so the first park uses the earliest a window can run out, and a
+// sweep makes it exact.
+export function slskdPollDeadline(payload: SlskdPayload, now = Date.now()) {
+  if (payload.phase !== "poll" || !watchesTransfers(payload)) return null;
+  const stored = Number(payload.deadlineAt);
+  if (stored > now) return stored;
+  const progressAt = Number(payload.lastProgressAt) || now;
+  const early = payload.albumGrab === true || hasNextCandidate(payload);
+  const deadline =
+    Math.min(
+      progressAt + STALLED_TRANSFER_MS,
+      early ? progressAt + QUEUED_TRANSFER_MS : Infinity,
+      Number(payload.tailSince) ? Number(payload.tailSince) + QUEUED_TRANSFER_MS : Infinity,
+    ) + 1;
+  return deadline > now ? deadline : now + POLL_DELAY_SECONDS * 1000;
 }
 
 // Once every other file of the album finished or failed, the rest get a
@@ -1432,34 +1513,20 @@ async function handlePoll(payload: SlskdPayload, helpers: SlskdHelpers) {
         slskdClient.getTransfer(username, readTransferId(transfer)).catch(() => null),
       ),
     );
-    if (
-      !transfers.some(
-        (transfer) => !transfer || classifyTransferState(readTransferState(transfer)) === "pending",
-      )
-    ) {
+    if (!transfers.some(isPending)) {
       return { ...payload, phase: "finalize", pollAttempts, albumTransfers: transfers };
     }
-    const progress = trackTransferProgress(payload, transfers.map(readTransferProgress).join(","));
-    const tailWindow = albumTailWindow(transfers);
-    const tailSince = tailWindow ? Number(payload.tailSince) || Date.now() : null;
-    // A folder whose files all still wait untouched in the uploader's queue
-    // gets 10 minutes, as a single file does, before the next folder.
-    const queuedTooLong =
-      transfers.every((transfer) => transfer && isQueuedUntouched(transfer)) &&
-      Date.now() - progress.lastProgressAt > QUEUED_TRANSFER_MS;
-    if (
-      !progress.stalled &&
-      !queuedTooLong &&
-      !(tailSince && Date.now() - tailSince > tailWindow!)
-    ) {
+    const window = transferWindow(payload, transfers, Date.now());
+    if (!window.timedOut) {
       return {
         ...payload,
         phase: "poll",
         pollAttempts,
         delaySeconds: POLL_DELAY_SECONDS,
-        lastProgress: progress.lastProgress,
-        lastProgressAt: progress.lastProgressAt,
-        tailSince,
+        lastProgress: window.progress.lastProgress,
+        lastProgressAt: window.progress.lastProgressAt,
+        tailSince: window.tailSince,
+        deadlineAt: window.deadline + 1,
       };
     }
     // Keep the files that finished. The album attempt continues for the rest.
@@ -1532,21 +1599,17 @@ async function handlePoll(payload: SlskdPayload, helpers: SlskdHelpers) {
       };
     }
   }
-  const progress = trackTransferProgress(basePayload, readTransferProgress(transfer));
   // A file another user also has waits only 10 minutes in an uploader's queue.
-  const queuedTooLong =
-    transfer &&
-    isQueuedUntouched(transfer) &&
-    hasNextCandidate(basePayload) &&
-    Date.now() - progress.lastProgressAt > QUEUED_TRANSFER_MS;
-  if (!progress.stalled && !queuedTooLong) {
+  const window = transferWindow(basePayload, [transfer], Date.now());
+  if (!window.timedOut) {
     return {
       ...basePayload,
       phase: "poll",
       delaySeconds: POLL_DELAY_SECONDS,
       pollAttempts,
-      lastProgress: progress.lastProgress,
-      lastProgressAt: progress.lastProgressAt,
+      lastProgress: window.progress.lastProgress,
+      lastProgressAt: window.progress.lastProgressAt,
+      deadlineAt: window.deadline + 1,
     };
   }
   if (transfer) await cleanupTransferForPayload(basePayload, transfer);
@@ -1561,7 +1624,9 @@ async function handlePoll(payload: SlskdPayload, helpers: SlskdHelpers) {
     job,
     basePayload,
     "transfer_timeout",
-    progress.stalled ? "slskd transfer stalled" : "slskd transfer stayed in the uploader's queue",
+    window.progress.stalled
+      ? "slskd transfer stalled"
+      : "slskd transfer stayed in the uploader's queue",
     { transfer },
   );
   if (hasNextCandidate(basePayload)) {

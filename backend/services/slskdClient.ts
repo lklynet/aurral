@@ -109,6 +109,10 @@ const transferSchema = v.looseObject({
   placeInQueue: v.nullish(v.number()),
 });
 
+const downloadsSchema = v.looseObject({
+  directories: v.array(v.looseObject({ files: v.array(transferSchema) })),
+});
+
 const enqueueSchema = v.looseObject({
   enqueued: v.optional(v.array(transferSchema)),
   failed: v.optional(
@@ -1113,6 +1117,16 @@ export class SlskdClient {
     const response = await client.get(endpoint);
     if (response.status !== 200) return null;
     return readOne(transferSchema, response.data, { service: "slskd", endpoint });
+  }
+
+  async listDownloads() {
+    const client = buildClient(this._config);
+    const endpoint = "/api/v0/transfers/downloads";
+    const response = await client.get(endpoint);
+    if (response.status !== 200) throw new Error(`slskd transfers failed: HTTP ${response.status}`);
+    return readMany(downloadsSchema, response.data, { service: "slskd", endpoint }).flatMap(
+      ({ directories }) => directories.flatMap(({ files }) => files),
+    );
   }
 
   async deleteTransfer(username: string | null | undefined, id: string, { remove = true } = {}) {

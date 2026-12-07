@@ -143,6 +143,9 @@ const sourceRank = (
   order: SourceOrder,
 ) => (order === "album" ? (source.albumPriority ?? source.priority) : source.priority);
 
+export const isDownloadSourceEnabled = (sourceId: string) =>
+  getEnabledDownloadSources().some((source) => source.id === sourceId);
+
 export function getEnabledDownloadSources(order: SourceOrder = "track") {
   const status = getDownloadSourceStatus();
   const sources = [];

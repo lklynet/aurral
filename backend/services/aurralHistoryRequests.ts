@@ -20,6 +20,7 @@ import {
 import { IMPORT_PROVIDER_LABELS, isNativeImportProvider } from "../../lib/importProviders.ts";
 import { isOwnKey } from "../../lib/ownKey.ts";
 import { jobActionsFor } from "./downloadJobs/jobAccess.ts";
+import { pluginIdFromSource, pluginSourceLabels } from "./plugins/pluginStore.ts";
 import type { RequestUser } from "../middleware/requestUser.ts";
 import {
   MAX_AGE_MS,
@@ -83,6 +84,17 @@ const resolveHistorySource = (
   }
   if (metadata?.managedBy === "aurral") return "aurral";
   return kind !== null && isOwnKey(KIND_SOURCE_MAP, kind) ? KIND_SOURCE_MAP[kind] : "aurral";
+};
+
+const activityPluginSourceSummary = (
+  metadata: AurralHistoryEntry["metadata"],
+  labels: ReadonlyMap<string, string>,
+) => {
+  for (const source of [metadata?.downloadSource, metadata?.downloadClient]) {
+    const id = pluginIdFromSource(source);
+    if (id) return labels.get(id) ?? null;
+  }
+  return null;
 };
 
 export const recordRequestGroupDownloaded = async (requestGroupId: string, filePath: string) => {
@@ -361,6 +373,7 @@ export interface RequestItem {
   completedAt?: string | null;
   actualDownloadSource?: string | null;
   downloadMethod?: string | null;
+  sourceSummary?: string | null;
   previousErrors?: string[];
   trackNumber?: number | null;
   discNumber?: number | null;
@@ -397,6 +410,7 @@ type HistoryRequestOptions = {
   libraryAlbumId?: string | null;
   requestGroupId?: string | null;
   cause?: ActivityCause | null;
+  sourceSummary?: string | null;
   jobRemoved?: boolean;
   canControl?: boolean;
   canReview?: boolean;
@@ -424,6 +438,7 @@ export const toHistoryRequestItem = (
     status: entry.status || "completed",
     statusLabel: entry.statusLabel || null,
     requestedAt: entry.metadata?.requestedAt || toIso(entry.createdAt),
+    ...(options.sourceSummary && { sourceSummary: options.sourceSummary }),
     ...(options.albumGrab && { albumGrab: options.albumGrab }),
     ...(options.albumGrab && {
       completedAt: entry.metadata?.completedAt || null,
@@ -595,6 +610,14 @@ export const getAurralHistoryRequests = async (user: RequestUser | null = null) 
       return [job.finalPath];
     }),
   );
+  const pluginLabels = visible.some(({ entry, job }) =>
+    [
+      job?.downloadSource ?? entry.metadata?.downloadSource,
+      job?.downloadClient ?? entry.metadata?.downloadClient,
+    ].some((source) => pluginIdFromSource(source)),
+  )
+    ? pluginSourceLabels()
+    : null;
   const describeCause = causeDescriber();
   return visible.map(({ entry, job, jobId, manifest: grab, albumMbid }) => {
     const manifest = grab ?? (job ? queuedAlbums.get(job.id) : undefined);
@@ -659,6 +682,9 @@ export const getAurralHistoryRequests = async (user: RequestUser | null = null) 
       requestGroupId: job?.requestGroupId || manifest?.requestGroupId,
       albumGrab: manifest ? { ...manifest, libraryAlbumId: libraryAlbumId || null } : null,
       cause: entry.kind === "track_download" && job ? describeCause(downloadCause(job)) : null,
+      sourceSummary: pluginLabels
+        ? activityPluginSourceSummary(entry.metadata, pluginLabels)
+        : null,
       jobRemoved: entry.kind === "track_download" && Boolean(jobId) && !job,
       ...(user &&
         job &&
