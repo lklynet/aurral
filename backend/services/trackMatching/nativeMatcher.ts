@@ -148,7 +148,11 @@ export function parseListingTitle(
   const segments = String(path || "").split(/[\\/]/);
   const base = (segments.at(-1) ?? "").replace(/\.[^.]+$/, "").trim();
   if (/^\d{1,3}$/u.test(base)) {
-    return { title: null, trackNumber: Number(base), ...listingDisc(segments, null, album) };
+    return {
+      title: null,
+      trackNumber: Number(base),
+      ...listingDisc(segments, null, album),
+    };
   }
   const placeholder = /^(?:audio\s*)?track\s*(\d{1,3})$/iu.exec(base);
   if (placeholder) {
@@ -166,7 +170,11 @@ export function parseListingTitle(
       ...listingDisc(segments, matched.discNumber, album),
     };
   }
-  return { title: base, trackNumber: null, ...listingDisc(segments, null, album) };
+  return {
+    title: base,
+    trackNumber: null,
+    ...listingDisc(segments, null, album),
+  };
 }
 
 // Similarity of two normalized texts, from 0 to 1.
@@ -235,17 +243,22 @@ function creditedArtists(credit: string | null | undefined) {
 }
 
 function artistKey(name: string | null | undefined) {
-  return normalizeMatchText(String(name || "").replace(/&/g, " and ")).replace(/^the (?=\S)/u, "");
+  return (
+    normalizeMatchText(String(name || "").replace(/&/g, " and ")).replace(/^the (?=\S)/u, "") ||
+    symbolText(name)
+  );
 }
 
 function artistKeys(name: string | null | undefined) {
   const key = artistKey(name);
-  return [key, key.replace(/ /g, "")];
+  return key ? [key, key.replace(/ /g, "")] : [];
 }
 
 function keyedArtistSimilarity(requestedKeys: string[][], credits: NameList) {
-  const offered = asNames(credits).flatMap((credit) => creditedArtists(credit).map(artistKeys));
-  if (!requestedKeys.length || !asNames(credits).length) return null;
+  const offered = asNames(credits)
+    .flatMap((credit) => creditedArtists(credit).map(artistKeys))
+    .filter((keys) => keys.length > 0);
+  if (!requestedKeys.length || !offered.length) return null;
   return Math.max(
     0,
     ...requestedKeys.flatMap(([left, leftJoined]) =>
@@ -259,7 +272,8 @@ function keyedArtistSimilarity(requestedKeys: string[][], credits: NameList) {
 const requestedArtistKeys = (names: NameList) =>
   asNames(names)
     .filter((name) => !isVariousArtistsCredit(name))
-    .map((name) => artistKeys(coreArtist(name)));
+    .map((name) => artistKeys(coreArtist(name)))
+    .filter((keys) => keys.length > 0);
 
 export function bestArtistSimilarity(requestedNames: NameList, credits: NameList) {
   return keyedArtistSimilarity(requestedArtistKeys(requestedNames), credits);
@@ -368,7 +382,9 @@ function evaluateRecordingIdentifiers(
   const requestIds = readRequestRecordingIds(request);
   const candidateId = readRecordingMbid(candidate.recordingMbid || candidate.recording_mbid) || "";
   const sameRecording = Boolean(candidateId) && requestIds.includes(candidateId);
-  if (requestIds.length && candidateId && !sameRecording) contradictions.push("recording-mbid");
+  if (requestIds.length && candidateId && !sameRecording) {
+    contradictions.push("recording-mbid");
+  }
   // A file whose ISRC the catalogue maps to a requested recording is that
   // recording. Its title and length may still differ: pressings and taggers
   // vary both while the recording stays the same.
@@ -376,7 +392,9 @@ function evaluateRecordingIdentifiers(
   const sameIsrc = Boolean(isrcRecordingId) && requestIds.includes(isrcRecordingId);
   // A resolved ISRC that names another recording is as strong a contradiction
   // as a direct recording ID that does.
-  if (requestIds.length && isrcRecordingId && !sameIsrc) contradictions.push("isrc-recording-mbid");
+  if (requestIds.length && isrcRecordingId && !sameIsrc) {
+    contradictions.push("isrc-recording-mbid");
+  }
   return { sameRecording, sameIsrc };
 }
 
@@ -394,7 +412,9 @@ function evaluateRecordingDuration(
     prepared.durations.length && Number.isFinite(candidateDuration) && candidateDuration > 0
       ? Math.min(...prepared.durations.map((length) => Math.abs(length - candidateDuration)))
       : null;
-  if (gap != null && gap > policy.maxDurationGapMs) contradictions.push("duration");
+  if (gap != null && gap > policy.maxDurationGapMs) {
+    contradictions.push("duration");
+  }
   if (
     implausibleBitrateKbps({
       path: candidate.path || candidate.filename,
@@ -421,8 +441,12 @@ function collectRecordingEvidence(params: {
   if (sameRecording) evidence.push("recording-mbid");
   if (sameIsrc) evidence.push("isrc");
   if (title >= policy.minTitleSimilarity) evidence.push("title");
-  if (artist != null && artist >= policy.minArtistSimilarity) evidence.push("artist");
-  if (gap != null && gap <= policy.maxDurationGapMs) evidence.push("duration");
+  if (artist != null && artist >= policy.minArtistSimilarity) {
+    evidence.push("artist");
+  }
+  if (gap != null && gap <= policy.maxDurationGapMs) {
+    evidence.push("duration");
+  }
   const score = Math.min(
     1,
     title * 0.55 +
@@ -440,14 +464,18 @@ function collectTitleAndVariantContradictions(
   labels: Map<string, string[][] | null>,
   contradictions: string[],
 ) {
-  if (nonLatinTitleContradiction(request.title, candidate.title)) contradictions.push("title");
+  if (nonLatinTitleContradiction(request.title, candidate.title)) {
+    contradictions.push("title");
+  }
   const offeredTitle = [candidate.versionTitle || candidate.title, candidate.fileNameTitle]
     .filter(Boolean)
     .join(" ");
   const edit = offeredTitle && editContradiction(request.title, offeredTitle);
   if (edit) contradictions.push(edit);
   for (const contradiction of variantContradictions(prepared, candidate, labels)) {
-    if (!contradictions.includes(contradiction)) contradictions.push(contradiction);
+    if (!contradictions.includes(contradiction)) {
+      contradictions.push(contradiction);
+    }
   }
 }
 
@@ -565,7 +593,12 @@ export function decideRecording(
     decision = selectable ? "selectable" : "uncertain";
     if (selectable) selectedIndex = best.index;
   }
-  return { decision, selectedIndex, candidates: assessed, policyVersion: policy.version };
+  return {
+    decision,
+    selectedIndex,
+    candidates: assessed,
+    policyVersion: policy.version,
+  };
 }
 
 function adjustHungarianPotentials(params: {
@@ -732,7 +765,9 @@ export function pairTracksWithFiles<Edge extends { fileIndex: number; score: num
   const cardinalityBonus = edges.length + 1;
   const weights = edges.map((trackEdges) => {
     const row = new Array<number>(fileCount + edges.length).fill(0);
-    for (const edge of trackEdges) row[edge.fileIndex] = cardinalityBonus + edge.score;
+    for (const edge of trackEdges) {
+      row[edge.fileIndex] = cardinalityBonus + edge.score;
+    }
     return row;
   });
   const assignedColumns = edges.length && fileCount ? maximumWeightColumns(weights) : [];
@@ -773,8 +808,9 @@ export function isSiblingTrackPosition(
 ) {
   const expected = Number(request.trackNumber || 0);
   const actual = Number(actualTrackNumber || 0);
-  if (!(expected > 0 && actual > 0 && expected !== actual) || Number(actualDiscNumber) > 1)
+  if (!(expected > 0 && actual > 0 && expected !== actual) || Number(actualDiscNumber) > 1) {
     return false;
+  }
   const siblingTitle = request.albumTrackTitles?.[actual - 1];
   return Boolean(siblingTitle) && titleMatchText(siblingTitle) !== titleMatchText(request.title);
 }
@@ -800,8 +836,12 @@ function hasFilenameTitleContradiction(
   result: ReturnType<typeof compareRecording>,
   policy: MatchPolicy,
 ) {
-  if (!observed.fileNameTitle || result.evidence.includes("isrc")) return false;
-  if (nonLatinTitleContradiction(request.title, observed.fileNameTitle)) return true;
+  if (!observed.fileNameTitle || result.evidence.includes("isrc")) {
+    return false;
+  }
+  if (nonLatinTitleContradiction(request.title, observed.fileNameTitle)) {
+    return true;
+  }
   return Boolean(
     result.titleSimilarity >= policy.minTitleSimilarity &&
     titleMatchText(observed.fileNameTitle) &&
