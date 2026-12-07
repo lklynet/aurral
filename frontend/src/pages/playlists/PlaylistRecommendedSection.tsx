@@ -33,7 +33,7 @@ import type { StaticPlaylist } from "../../utils/playlistStats.ts";
 import { mapPreviewTracks, type PreviewTrack } from "../deezerPreviewTracks.ts";
 import type { PlaylistTrackRow } from "./playlistPageUtils.ts";
 
-const VISIBLE_COUNT = 5;
+const VISIBLE_COUNT = 10;
 const POOL_LIMIT = 30;
 const STALE_TIME_MS = 10 * 60 * 1000;
 
