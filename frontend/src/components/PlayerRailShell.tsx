@@ -27,6 +27,7 @@ const RAIL_WIDTH_MAX = 480;
 const RAIL_WIDTH_DEFAULT = 352;
 
 export const PANEL_VIEWS = [
+  { id: "now", label: "Now" },
   { id: "queue", label: "Queue" },
   { id: "lyrics", label: "Lyrics" },
   { id: "friends", label: "Friends" },
@@ -126,7 +127,7 @@ export function usePlayerRail() {
     () => window.matchMedia(DOCKED_QUERY).matches && readStored(RAIL_OPEN_KEY) === "true",
   );
   const [view, setViewState] = useState<PlayerPanelView>(
-    () => PANEL_VIEWS.find((entry) => entry.id === readStored(RAIL_VIEW_KEY))?.id ?? "queue",
+    () => PANEL_VIEWS.find((entry) => entry.id === readStored(RAIL_VIEW_KEY))?.id ?? "now",
   );
 
   const setOpen = useCallback(

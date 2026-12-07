@@ -21,6 +21,7 @@ import {
 import { useToast } from "../contexts/ToastContext";
 import TooltipButton from "./TooltipButton";
 import PlayerLyrics from "./PlayerLyrics";
+import PlayerNowPlaying from "./PlayerNowPlaying";
 import PlayerFriends, { FriendsDialog, useFriends } from "./PlayerFriends";
 import PlayerOriginLink from "./PlayerOriginLink";
 import PillToggle from "./PillToggle";
@@ -508,6 +509,7 @@ export const PlayerQueuePanel = memo(function PlayerQueuePanel({
           view={view}
           currentTrack={currentTrack}
           playingFrom={playingFrom}
+          onSelectView={rail.setView}
           onManageFriends={() => setManagingFriends(true)}
         />
       </div>
@@ -520,13 +522,28 @@ function PlayerRailTabPanel({
   view,
   currentTrack,
   playingFrom,
+  onSelectView,
   onManageFriends,
 }: {
-  view: "queue" | "lyrics" | "friends";
+  view: PlayerPanelView;
   currentTrack: ReturnType<typeof useAudioQueue>["currentTrack"];
   playingFrom?: string | null;
+  onSelectView: (view: PlayerPanelView) => void;
   onManageFriends: () => void;
 }) {
+  if (view === "now") {
+    return currentTrack ? (
+      <PlayerNowPlaying
+        key={currentTrack.entryId}
+        track={currentTrack}
+        onSelectView={onSelectView}
+      />
+    ) : (
+      <div className="player-queue__body">
+        <p className="player-queue__empty">Nothing playing</p>
+      </div>
+    );
+  }
   if (view === "friends") {
     return <PlayerFriends variant="panel" onManage={onManageFriends} />;
   }
