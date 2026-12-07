@@ -33,10 +33,12 @@ import type {
 } from "../utils/audioQueue";
 import {
   AudioActiveContext,
+  AudioOutputContext,
   AudioQueueActionsContext,
   AudioQueueContext,
   AudioVolumeContext,
 } from "./audioQueueContext";
+import { useAudioOutputController } from "./useAudioOutputController";
 import { useAuth } from "./AuthContext";
 import { useToast } from "./ToastContext";
 import { apiPathOf, getRequestToken } from "../utils/api/core";
@@ -436,7 +438,8 @@ export function AudioQueueProvider({ children }: { children: ReactNode }) {
   const [engine] = useState(createAudioEngine);
   const playback = useSyncExternalStore(engine.subscribe, engine.getSnapshot, engine.getSnapshot);
   const { user } = useAuth();
-  const { showInfo } = useToast();
+  const { showInfo, showError } = useToast();
+  const outputValue = useAudioOutputController(engine, showError);
   const owner = ownerKeyForUser(user);
   const ownsQueueRef = useRef(false);
   const restoredOwnerRef = useRef<string | null>(null);
@@ -1540,7 +1543,9 @@ export function AudioQueueProvider({ children }: { children: ReactNode }) {
     <AudioActiveContext.Provider value={isActive}>
       <AudioQueueActionsContext.Provider value={actionsValue}>
         <AudioVolumeContext.Provider value={volumeValue}>
-          <AudioQueueContext.Provider value={value}>{children}</AudioQueueContext.Provider>
+          <AudioOutputContext.Provider value={outputValue}>
+            <AudioQueueContext.Provider value={value}>{children}</AudioQueueContext.Provider>
+          </AudioOutputContext.Provider>
         </AudioVolumeContext.Provider>
       </AudioQueueActionsContext.Provider>
     </AudioActiveContext.Provider>

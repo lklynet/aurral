@@ -38,6 +38,7 @@ export type LibraryMenuItem = {
   radio?: boolean;
   separatorBefore?: boolean;
   closeBeforeSelect?: boolean;
+  keepOpen?: boolean;
   onSelect?: (event?: ReactMouseEvent<HTMLElement>) => unknown;
   submenuItems?: LibraryMenuItem[];
   to?: To;
@@ -609,7 +610,7 @@ export const LibraryItemMenu = forwardRef(function LibraryItemMenu(
       await item.onSelect?.(event);
     } catch {
     } finally {
-      if (!item.closeBeforeSelect) closeMenu();
+      if (!item.closeBeforeSelect && !item.keepOpen) closeMenu();
       setPendingAction("");
     }
   };

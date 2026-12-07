@@ -58,7 +58,9 @@ const ALLOWED_PERMISSIONS = new Set([
   "local-network",
   "local-network-access",
   "loopback-network",
+  "speaker-selection",
 ]);
+const APP_ORIGIN = new URL(APP_URL).origin;
 const isMac = process.platform === "darwin";
 const isLinux = process.platform === "linux";
 const TITLE_BAR_HEIGHT = 64;
@@ -672,9 +674,16 @@ function start() {
   session.defaultSession.setPermissionRequestHandler((_contents, permission, callback) =>
     callback(ALLOWED_PERMISSIONS.has(permission)),
   );
-  session.defaultSession.setPermissionCheckHandler((_contents, permission) =>
-    ALLOWED_PERMISSIONS.has(permission),
-  );
+  session.defaultSession.setPermissionCheckHandler((_contents, permission, origin, details) => {
+    if (ALLOWED_PERMISSIONS.has(permission)) return true;
+    // Allow main-frame audio device enumeration without granting microphone capture.
+    return (
+      permission === "media" &&
+      details.mediaType === "audio" &&
+      details.isMainFrame &&
+      (details.requestingUrl?.startsWith(APP_URL) === true || origin === APP_ORIGIN)
+    );
+  });
 
   handleAppProtocol({ webRoot: webRoot() });
 

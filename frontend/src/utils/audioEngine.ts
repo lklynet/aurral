@@ -8,6 +8,24 @@ type AudioSnapshot = {
   duration: number;
 };
 
+export type AudioOutputEngineSnapshot = {
+  supportsSinkId: boolean;
+  sinkId: string;
+  airplayAvailable: boolean;
+  airplayWireless: boolean;
+};
+
+type OutputCapableAudio = HTMLAudioElement & {
+  sinkId?: string;
+  setSinkId?: (sinkId: string) => Promise<void>;
+  webkitShowPlaybackTargetPicker?: () => void;
+  webkitCurrentPlaybackTargetIsWireless?: boolean;
+};
+
+type PlaybackTargetAvailabilityEvent = Event & {
+  availability?: string;
+};
+
 type AudioHandlers = {
   onEnd?: () => void;
   onStart?: () => void;
@@ -74,7 +92,7 @@ export function flacFallback(src: string) {
   return url.href;
 }
 
-function sameSnapshot(a: AudioSnapshot, b: AudioSnapshot) {
+function sameSnapshot<T extends Record<string, unknown>>(a: T, b: T) {
   return Object.entries(a).every(([key, value]) => Object.is(value, Reflect.get(b, key)));
 }
 
@@ -96,21 +114,51 @@ function fetchLoudness(src: string): Loudness {
 
 export function createAudioEngine(createNode: () => HTMLAudioElement = () => new Audio()) {
   const node = createNode();
+  const outputNode: OutputCapableAudio = node;
   node.preload = "auto";
+  if (typeof node.setAttribute === "function") {
+    node.setAttribute("x-webkit-airplay", "allow");
+  }
   let current: AudioEntry | null = null;
   let preloaded: PreloadEntry | null = null;
   let volume = 1;
   let muted = false;
   let leveling = true;
   let snapshot: AudioSnapshot = IDLE_SNAPSHOT;
+  let outputSnapshot: AudioOutputEngineSnapshot = {
+    supportsSinkId: typeof outputNode.setSinkId === "function",
+    sinkId: typeof outputNode.sinkId === "string" ? outputNode.sinkId : "",
+    airplayAvailable: false,
+    airplayWireless: Boolean(outputNode.webkitCurrentPlaybackTargetIsWireless),
+  };
   let playAttempt = 0;
   const listeners = new Set<() => void>();
   const seekListeners = new Set<() => void>();
+  const outputListeners = new Set<() => void>();
   const loudnessCache = new Map<string, number>();
 
   const emitSeek = () => {
     for (const listener of seekListeners) listener();
   };
+
+  const updateOutputSnapshot = (patch: Partial<AudioOutputEngineSnapshot>) => {
+    const next = { ...outputSnapshot, ...patch };
+    if (sameSnapshot(next, outputSnapshot)) return;
+    outputSnapshot = next;
+    for (const listener of outputListeners) listener();
+  };
+
+  if (typeof outputNode.webkitShowPlaybackTargetPicker === "function") {
+    node.addEventListener("webkitplaybacktargetavailabilitychanged", (event) => {
+      const availability = (event as PlaybackTargetAvailabilityEvent).availability;
+      updateOutputSnapshot({ airplayAvailable: availability === "available" });
+    });
+    node.addEventListener("webkitcurrentplaybacktargetiswirelesschanged", () => {
+      updateOutputSnapshot({
+        airplayWireless: Boolean(outputNode.webkitCurrentPlaybackTargetIsWireless),
+      });
+    });
+  }
 
   const readSnapshot = (): AudioSnapshot => {
     if (!current) return IDLE_SNAPSHOT;
@@ -277,8 +325,28 @@ export function createAudioEngine(createNode: () => HTMLAudioElement = () => new
         seekListeners.delete(listener);
       };
     },
+    subscribeOutput(listener: () => void) {
+      outputListeners.add(listener);
+      return () => {
+        outputListeners.delete(listener);
+      };
+    },
     getSnapshot() {
       return snapshot;
+    },
+    getOutputSnapshot() {
+      return outputSnapshot;
+    },
+    async setSinkId(nextSinkId: string) {
+      if (typeof outputNode.setSinkId !== "function") return false;
+      await outputNode.setSinkId(nextSinkId);
+      updateOutputSnapshot({ sinkId: nextSinkId });
+      return true;
+    },
+    showAirPlayPicker() {
+      if (typeof outputNode.webkitShowPlaybackTargetPicker !== "function") return false;
+      outputNode.webkitShowPlaybackTargetPicker();
+      return true;
     },
     load(
       options: AudioHandlers & {

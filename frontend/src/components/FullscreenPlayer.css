@@ -59,8 +59,12 @@
   gap: 0.25rem;
 }
 
-.fullscreen-player__corner .player-devices {
+.fullscreen-player__corner .player-devices--pending {
   color: var(--aurral-text);
+}
+
+.fullscreen-player__corner .player-devices--active {
+  color: var(--aurral-success);
 }
 
 .fullscreen-player__art {

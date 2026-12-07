@@ -28,6 +28,7 @@ function IconSvg({ size = 24, color = "currentColor", ...props }: IconProps) {
 }
 
 export const Activity = createIcon(icons.Activity);
+export const Airplay = createIcon(icons.Airplay);
 export const AlertCircle = createIcon(icons.AlertCircle);
 export const AlertTriangle = createIcon(icons.AlertTriangle);
 export const ArrowDown = createIcon(icons.ArrowDown);
