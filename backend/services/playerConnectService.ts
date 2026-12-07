@@ -71,6 +71,7 @@ const transferPayloadSchema = v.object({
 const playerStateSchema = v.object({
   revision: v.pipe(v.number(), v.integer(), v.minValue(0)),
   queueIncluded: v.boolean(),
+  windowStart: v.optional(v.pipe(v.number(), v.integer(), v.minValue(0))),
   queue: v.optional(trackListSchema),
   playbackOrder: v.optional(orderSchema),
   currentIndex: v.pipe(v.number(), v.integer(), v.minValue(-1)),
@@ -86,6 +87,7 @@ const playerStateSchema = v.object({
   canSetVolume: v.boolean(),
   isShuffleEnabled: v.boolean(),
   repeatMode: repeatModeSchema,
+  autoplayEnabled: v.optional(v.boolean()),
   outputLabel: nullableString(120),
   playbackError: nullableString(300),
   updatedAt: v.optional(v.number(), 0),
@@ -107,6 +109,7 @@ const commandSchema = v.variant("type", [
   v.object({ type: v.literal("set_shuffle"), enabled: v.boolean() }),
   v.object({ type: v.literal("toggle_shuffle") }),
   v.object({ type: v.literal("toggle_repeat") }),
+  v.object({ type: v.literal("set_autoplay"), enabled: v.boolean() }),
   v.object({
     type: v.literal("skip_to"),
     playbackIndex: v.pipe(v.number(), v.integer(), v.minValue(0)),
@@ -125,6 +128,15 @@ const commandSchema = v.variant("type", [
   v.object({
     type: v.literal("clear_queue"),
     revision: v.optional(v.pipe(v.number(), v.integer(), v.minValue(0))),
+  }),
+  v.object({
+    type: v.literal("clear_upcoming"),
+    revision: v.optional(v.pipe(v.number(), v.integer(), v.minValue(0))),
+  }),
+  v.object({
+    type: v.literal("restore_order"),
+    snapshot: transferPayloadSchema,
+    expectedRevision: v.optional(v.pipe(v.number(), v.integer(), v.minValue(0))),
   }),
   v.object({
     type: v.literal("restore_queue"),
@@ -623,6 +635,17 @@ export class PlayerConnectRegistry {
     this.sessions.clear();
     this.userSessions.clear();
     this.pendingRequests.clear();
+  }
+
+  resendRosterForClient(clientId: string, userId: number | null) {
+    if (userId == null || !Number.isFinite(userId)) return;
+    const session = this.sessions.get(clientId);
+    if (!session || session.userId !== userId) return;
+    this.sendToClient(clientId, {
+      type: "player_roster",
+      selfClientId: clientId,
+      devices: this.buildRoster(userId),
+    });
   }
 
   getDevicesForUser(userId: number): ConnectDeviceSummary[] {

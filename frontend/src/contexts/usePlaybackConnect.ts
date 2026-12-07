@@ -16,7 +16,7 @@ import {
 } from "../utils/audioQueue.ts";
 import type { createAudioEngine } from "../utils/audioEngine.ts";
 import {
-  buildTransferPayload,
+  buildTransferWindow,
   deserializeConnectTrack,
   deserializeTransferPayload,
   fitsConnectMessageBudget,
@@ -43,6 +43,7 @@ export type LocalPlayerAdapter = {
   playback: ReturnType<AudioEngine["getSnapshot"]>;
   volume: number;
   muted: boolean;
+  autoplayEnabled: boolean;
   getLocalPosition: () => number;
   pauseLocal: () => void;
   exportLocalSnapshot: () => ConnectTransferPayload | null;
@@ -57,6 +58,7 @@ export type LocalPlayerAdapter = {
 
 export type RemoteMirroredView = {
   revision: number;
+  windowStart: number;
   queue: QueueEntry[];
   playbackOrder: number[];
   upcoming: { index: number; track: QueueEntry }[];
@@ -75,6 +77,7 @@ export type RemoteMirroredView = {
   canSetVolume: boolean;
   isShuffleEnabled: boolean;
   repeatMode: QueueState["repeatMode"];
+  autoplayEnabled: boolean;
   outputLabel: string | null;
 };
 
@@ -92,41 +95,105 @@ const COMMAND_TIMEOUT_MS = 8000;
 const VOLUME_THROTTLE_MS = 80;
 const STATE_QUEUE_WINDOWS = [1000, 200, 60, 20] as const;
 
+type PublishedWindow = {
+  start: number;
+  length: number;
+};
+
+type PublishedQueueSnapshot = {
+  revision: number;
+  queue: QueueEntry[];
+  playbackOrder: number[];
+  source: QueueSource | null;
+};
+
+type LocalQueueGuard = {
+  revision: number;
+  queue: QueueEntry[];
+  playbackOrder: number[];
+};
+
+function captureLocalQueueGuard(
+  movingFromRemoteId: string | null,
+  state: QueueState,
+): LocalQueueGuard | null {
+  if (movingFromRemoteId) return null;
+  return {
+    revision: state.queueRevision,
+    queue: state.queue,
+    playbackOrder: state.playbackOrder,
+  };
+}
+
+function fitsTransferCommand(targetClientId: string, snapshot: ConnectTransferPayload): boolean {
+  return fitsConnectMessageBudget({
+    type: "player_command",
+    requestId: "size_check",
+    targetClientId,
+    command: { type: "transfer_in", snapshot },
+  });
+}
+
+function isLocalQueueUnchanged(before: LocalQueueGuard, current: QueueState): boolean {
+  return (
+    current.queueRevision === before.revision &&
+    current.queue === before.queue &&
+    current.playbackOrder === before.playbackOrder
+  );
+}
+
+function hasQueueStructureChanged(
+  prev: PublishedQueueSnapshot | null,
+  current: QueueState,
+): boolean {
+  if (!prev) return true;
+  if (prev.revision !== current.queueRevision) return true;
+  return (
+    prev.queue !== current.queue ||
+    prev.playbackOrder !== current.playbackOrder ||
+    prev.source !== current.source
+  );
+}
+
+function isIndexOutsideWindow(currentIndex: number, window: PublishedWindow | null): boolean {
+  if (currentIndex < 0 || !window) return false;
+  return currentIndex < window.start || currentIndex >= window.start + window.length;
+}
+
+function buildStateSignature(state: ConnectPlayerState): string {
+  return JSON.stringify([
+    state.revision,
+    state.queueIncluded,
+    state.windowStart ?? 0,
+    state.currentIndex,
+    state.currentTrack?.entryId ?? null,
+    state.isPlaying,
+    state.isStarting,
+    state.isLoading,
+    Math.round(state.position * 4),
+    Math.round(state.duration),
+    Math.round(state.volume * 100),
+    state.muted,
+    state.isShuffleEnabled,
+    state.repeatMode,
+    state.autoplayEnabled,
+    state.outputLabel,
+    state.playbackError,
+  ]);
+}
+
 function trackAtLocal(state: QueueState, index: number) {
   const queueIndex = state.playbackOrder[index];
   return queueIndex === undefined ? null : (state.queue[queueIndex] ?? null);
 }
 
-function buildCompactStateMessage(
+function buildWindowedStateMessage(
+  base: ConnectPlayerState,
   adapter: LocalPlayerAdapter,
-  includeQueue: boolean,
-): ConnectPlayerState {
-  const { state, playback, volume, muted, identity, outputLabel } = adapter;
-  const current = state.currentIndex >= 0 ? trackAtLocal(state, state.currentIndex) : null;
-  const base: ConnectPlayerState = {
-    revision: state.queueRevision,
-    queueIncluded: false,
-    currentIndex: state.currentIndex,
-    currentTrack: current ? serializeConnectTrack(current) : null,
-    isPlaying: playback.isPlaying,
-    isStarting: playback.isStarting,
-    isLoading: playback.isLoading,
-    position: adapter.getLocalPosition(),
-    duration: playback.duration,
-    volume,
-    muted,
-    canSetVolume: identity.canSetVolume,
-    isShuffleEnabled: state.isShuffleEnabled,
-    repeatMode: state.repeatMode,
-    outputLabel,
-    playbackError: state.error,
-    updatedAt: Date.now(),
-  };
-
-  if (!includeQueue) return base;
-
+): { state: ConnectPlayerState; window: PublishedWindow | null } {
+  const { state, playback } = adapter;
   for (const limit of STATE_QUEUE_WINDOWS) {
-    const transfer = buildTransferPayload(
+    const windowed = buildTransferWindow(
       {
         queue: state.queue,
         playbackOrder: state.playbackOrder,
@@ -139,29 +206,71 @@ function buildCompactStateMessage(
       },
       limit,
     );
-    const candidate: ConnectPlayerState = transfer
+    const candidate: ConnectPlayerState = windowed
       ? {
           ...base,
           queueIncluded: true,
-          queue: transfer.queue,
-          playbackOrder: transfer.playbackOrder,
-          currentIndex: transfer.currentIndex,
-          source: transfer.source,
+          windowStart: windowed.windowStart,
+          queue: windowed.payload.queue,
+          playbackOrder: windowed.payload.playbackOrder,
+          currentIndex: windowed.payload.currentIndex,
+          source: windowed.payload.source,
         }
       : {
           ...base,
           queueIncluded: true,
+          windowStart: 0,
           queue: [],
           playbackOrder: [],
           currentIndex: -1,
           source: null,
         };
     if (fitsConnectMessageBudget({ type: "player_state", state: candidate })) {
-      return candidate;
+      return {
+        state: candidate,
+        window: windowed
+          ? { start: windowed.windowStart, length: windowed.payload.playbackOrder.length }
+          : { start: 0, length: 0 },
+      };
     }
   }
+  return { state: base, window: null };
+}
 
-  return base;
+function buildCompactStateMessage(
+  adapter: LocalPlayerAdapter,
+  includeQueue: boolean,
+  lastWindow: PublishedWindow | null,
+): { state: ConnectPlayerState; window: PublishedWindow | null } {
+  const { state, playback, volume, muted, autoplayEnabled, identity, outputLabel } = adapter;
+  const current = state.currentIndex >= 0 ? trackAtLocal(state, state.currentIndex) : null;
+  const windowStart = lastWindow?.start ?? 0;
+  const rebasedIndex =
+    state.currentIndex >= 0 && lastWindow ? state.currentIndex - windowStart : state.currentIndex;
+  const base: ConnectPlayerState = {
+    revision: state.queueRevision,
+    queueIncluded: false,
+    windowStart,
+    currentIndex: rebasedIndex,
+    currentTrack: current ? serializeConnectTrack(current) : null,
+    isPlaying: playback.isPlaying,
+    isStarting: playback.isStarting,
+    isLoading: playback.isLoading,
+    position: adapter.getLocalPosition(),
+    duration: playback.duration,
+    volume,
+    muted,
+    canSetVolume: identity.canSetVolume,
+    isShuffleEnabled: state.isShuffleEnabled,
+    repeatMode: state.repeatMode,
+    autoplayEnabled,
+    outputLabel,
+    playbackError: state.error,
+    updatedAt: Date.now(),
+  };
+
+  if (!includeQueue) return { state: base, window: lastWindow };
+  return buildWindowedStateMessage(base, adapter);
 }
 
 function mergeRemoteState(
@@ -171,31 +280,45 @@ function mergeRemoteState(
   if (incoming.queueIncluded || !previous) return incoming;
   return {
     ...incoming,
+    windowStart: incoming.windowStart ?? previous.windowStart ?? 0,
     queue: previous.queue,
     playbackOrder: previous.playbackOrder,
     source: previous.source,
   };
 }
 
+function resolveRemoteSource(source: ConnectPlayerState["source"]): QueueSource | null {
+  if (!source) return null;
+  return deserializeTransferPayload({
+    queue: [],
+    playbackOrder: [],
+    currentIndex: -1,
+    position: 0,
+    isShuffleEnabled: false,
+    repeatMode: "off",
+    source,
+    autoplay: false,
+  }).source;
+}
+
+function resolveActiveSource(
+  currentTrack: QueueEntry | null,
+  source: QueueSource | null,
+): QueueSource | null {
+  if (currentTrack && "queueSource" in currentTrack && currentTrack.queueSource !== undefined) {
+    return currentTrack.queueSource ?? null;
+  }
+  return source;
+}
+
 function toRemoteMirroredView(state: ConnectPlayerState): RemoteMirroredView {
   const queue = (state.queue ?? []).map(deserializeConnectTrack);
   const playbackOrder = state.playbackOrder ?? queue.map((_, index) => index);
-  const currentFromOrder =
-    state.currentIndex >= 0 ? queue[playbackOrder[state.currentIndex] ?? -1] : null;
+  const orderIndex = state.currentIndex >= 0 ? (playbackOrder[state.currentIndex] ?? -1) : -1;
+  const currentFromOrder = orderIndex >= 0 ? (queue[orderIndex] ?? null) : null;
   const currentTrack =
     currentFromOrder ?? (state.currentTrack ? deserializeConnectTrack(state.currentTrack) : null);
-  const source = state.source
-    ? deserializeTransferPayload({
-        queue: [],
-        playbackOrder: [],
-        currentIndex: -1,
-        position: 0,
-        isShuffleEnabled: false,
-        repeatMode: "off",
-        source: state.source,
-        autoplay: false,
-      }).source
-    : null;
+  const source = resolveRemoteSource(state.source);
   const upcoming = getUpcomingTracks({
     queue,
     playbackOrder,
@@ -208,20 +331,17 @@ function toRemoteMirroredView(state: ConnectPlayerState): RemoteMirroredView {
     nextEntryId: 0,
     autoplay: state.isPlaying,
   });
-  const activeSource =
-    currentTrack && "queueSource" in currentTrack && currentTrack.queueSource !== undefined
-      ? currentTrack.queueSource
-      : source;
 
   return {
     revision: state.revision,
+    windowStart: state.windowStart ?? 0,
     queue,
     playbackOrder,
     upcoming,
     currentTrack,
     currentIndex: state.currentIndex,
     source,
-    activeSource: activeSource ?? null,
+    activeSource: resolveActiveSource(currentTrack, source),
     playbackError: state.playbackError,
     isActive: Boolean(currentTrack),
     isPlaying: state.isPlaying,
@@ -233,6 +353,7 @@ function toRemoteMirroredView(state: ConnectPlayerState): RemoteMirroredView {
     canSetVolume: state.canSetVolume,
     isShuffleEnabled: state.isShuffleEnabled,
     repeatMode: state.repeatMode,
+    autoplayEnabled: state.autoplayEnabled ?? true,
     outputLabel: state.outputLabel,
   };
 }
@@ -240,12 +361,23 @@ function toRemoteMirroredView(state: ConnectPlayerState): RemoteMirroredView {
 export function usePlaybackConnect(adapter: LocalPlayerAdapter) {
   const adapterRef = useRef(adapter);
 
+  const [prevOwner, setPrevOwner] = useState<string | null>(adapter.owner);
   const [selfClientId, setSelfClientId] = useState<string | null>(null);
   const [devices, setDevices] = useState<ConnectDeviceSummary[]>([]);
   const [rosterReady, setRosterReady] = useState(false);
   const [controlledId, setControlledId] = useState<string | null>(null);
   const [remoteAnchor, setRemoteAnchor] = useState<RemoteAnchor | null>(null);
   const [busyTargetId, setBusyTargetId] = useState<string | null>(null);
+
+  if (prevOwner !== adapter.owner) {
+    setPrevOwner(adapter.owner);
+    setSelfClientId(null);
+    setDevices([]);
+    setRosterReady(false);
+    setControlledId(null);
+    setRemoteAnchor(null);
+    setBusyTargetId(null);
+  }
 
   const controlledIdRef = useRef<string | null>(null);
   const remoteAnchorRef = useRef<RemoteAnchor | null>(null);
@@ -267,7 +399,8 @@ export function usePlaybackConnect(adapter: LocalPlayerAdapter) {
   const pendingCommandsRef = useRef(new Map<string, PendingCommand>());
   const commandSeqRef = useRef(0);
   const remoteSeekListenersRef = useRef(new Set<() => void>());
-  const lastPublishedRevisionRef = useRef(-1);
+  const lastPublishedQueueRef = useRef<PublishedQueueSnapshot | null>(null);
+  const lastPublishedWindowRef = useRef<PublishedWindow | null>(null);
   const lastPublishedSignatureRef = useRef("");
   const volumeThrottleRef = useRef<{
     timer: ReturnType<typeof setTimeout> | null;
@@ -312,29 +445,25 @@ export function usePlaybackConnect(adapter: LocalPlayerAdapter) {
   const publishLocalState = useCallback((forceQueue: boolean) => {
     const current = adapterRef.current;
     if (!current.owner || !isWebSocketOpen()) return;
+    const prevWindow = lastPublishedWindowRef.current;
     const includeQueue =
-      forceQueue || current.state.queueRevision !== lastPublishedRevisionRef.current;
-    const state = buildCompactStateMessage(current, includeQueue);
-    const signature = JSON.stringify([
-      state.revision,
-      includeQueue,
-      state.currentIndex,
-      state.currentTrack?.entryId ?? null,
-      state.isPlaying,
-      state.isStarting,
-      state.isLoading,
-      Math.round(state.position * 4),
-      Math.round(state.duration),
-      Math.round(state.volume * 100),
-      state.muted,
-      state.isShuffleEnabled,
-      state.repeatMode,
-      state.outputLabel,
-      state.playbackError,
-    ]);
-    if (!forceQueue && signature === lastPublishedSignatureRef.current) return;
+      forceQueue ||
+      hasQueueStructureChanged(lastPublishedQueueRef.current, current.state) ||
+      isIndexOutsideWindow(current.state.currentIndex, prevWindow);
+    const built = buildCompactStateMessage(current, includeQueue, prevWindow);
+    const state = built.state;
+    const signature = buildStateSignature(state);
+    if (!includeQueue && signature === lastPublishedSignatureRef.current) return;
     lastPublishedSignatureRef.current = signature;
-    if (includeQueue) lastPublishedRevisionRef.current = current.state.queueRevision;
+    if (state.queueIncluded) {
+      lastPublishedQueueRef.current = {
+        revision: current.state.queueRevision,
+        queue: current.state.queue,
+        playbackOrder: current.state.playbackOrder,
+        source: current.state.source,
+      };
+      lastPublishedWindowRef.current = built.window;
+    }
     sendWebSocketMessage({ type: "player_state", state });
   }, []);
 
@@ -448,12 +577,17 @@ export function usePlaybackConnect(adapter: LocalPlayerAdapter) {
       } catch {
         outcome = { ok: false, error: "Command failed" };
       }
-      sendWebSocketMessage({
-        type: "player_command_result",
+      const resultMessage = {
+        type: "player_command_result" as const,
         requestId,
         toClientId: fromClientId,
         ...outcome,
-      });
+      };
+      sendWebSocketMessage(
+        fitsConnectMessageBudget(resultMessage)
+          ? resultMessage
+          : { ...resultMessage, snapshot: undefined },
+      );
       publishLocalState(false);
     },
     [publishLocalState],
@@ -463,6 +597,9 @@ export function usePlaybackConnect(adapter: LocalPlayerAdapter) {
     if (!adapter.owner) {
       clearVolumeThrottle();
       clearPendingCommands("Signed out");
+      lastPublishedSignatureRef.current = "";
+      lastPublishedQueueRef.current = null;
+      lastPublishedWindowRef.current = null;
       return undefined;
     }
 
@@ -517,6 +654,8 @@ export function usePlaybackConnect(adapter: LocalPlayerAdapter) {
     const unsubscribeStatus = subscribeToStatus((connected) => {
       if (connected) {
         lastPublishedSignatureRef.current = "";
+        lastPublishedQueueRef.current = null;
+        lastPublishedWindowRef.current = null;
         sendHello();
         publishLocalState(true);
         return;
@@ -551,6 +690,7 @@ export function usePlaybackConnect(adapter: LocalPlayerAdapter) {
   useEffect(() => {
     publishLocalState(false);
   }, [
+    adapter.autoplayEnabled,
     adapter.muted,
     adapter.outputLabel,
     adapter.playback.duration,
@@ -615,18 +755,13 @@ export function usePlaybackConnect(adapter: LocalPlayerAdapter) {
           return true;
         }
 
-        const sizeProbe = {
-          type: "player_command" as const,
-          requestId: "size_check",
-          targetClientId,
-          command: { type: "transfer_in" as const, snapshot: source.snapshot },
-        };
-        if (!fitsConnectMessageBudget(sizeProbe)) {
+        if (!fitsTransferCommand(targetClientId, source.snapshot)) {
           adapterRef.current.showError("Queue is too large to move right now.");
           return false;
         }
 
-        if (!movingFromRemoteId) adapterRef.current.pauseLocal();
+        const localGuard = captureLocalQueueGuard(movingFromRemoteId, adapterRef.current.state);
+        if (localGuard) adapterRef.current.pauseLocal();
         const outcome = await sendCommand(targetClientId, {
           type: "transfer_in",
           snapshot: source.snapshot,
@@ -637,7 +772,9 @@ export function usePlaybackConnect(adapter: LocalPlayerAdapter) {
           );
           return false;
         }
-        if (!movingFromRemoteId) adapterRef.current.clearLocalSilently();
+        if (localGuard && isLocalQueueUnchanged(localGuard, adapterRef.current.state)) {
+          adapterRef.current.clearLocalSilently();
+        }
 
         clearVolumeThrottle();
         setControlledId(targetClientId);
@@ -757,8 +894,10 @@ export function usePlaybackConnect(adapter: LocalPlayerAdapter) {
 
   return {
     connectValue,
+    controlledId: effectiveControlledId,
     remoteView,
     remoteAnchorRef,
+    sendCommand,
     sendRemoteCommand,
     sendRemoteVolume,
     sendRemoteSeek,

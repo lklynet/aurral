@@ -20,6 +20,7 @@ import type { RemoteMirroredView } from "./usePlaybackConnect.ts";
 
 type RoutingInput = {
   isControllingRemote: boolean;
+  controlledId: string | null;
   remoteView: RemoteMirroredView | null;
   remoteDeviceName: string | null;
   canSetLocalVolume: boolean;
@@ -50,6 +51,10 @@ type RoutingInput = {
     levelingEnabled: boolean;
     queueElsewhere: AudioQueueValue["queueElsewhere"];
   };
+  sendCommandTo: (
+    targetClientId: string,
+    command: ConnectCommand,
+  ) => Promise<ConnectCommandOutcome>;
   sendRemoteCommand: (command: ConnectCommand) => Promise<ConnectCommandOutcome>;
   sendRemoteVolume: (volume: number) => void;
   sendRemoteSeek: (position: number) => void;
@@ -85,6 +90,7 @@ function serializeSourceForRemote(source: QueueSource | null | undefined) {
 
 const EMPTY_REMOTE_VIEW: RemoteMirroredView = {
   revision: 0,
+  windowStart: 0,
   queue: [],
   playbackOrder: [],
   upcoming: [],
@@ -103,8 +109,32 @@ const EMPTY_REMOTE_VIEW: RemoteMirroredView = {
   canSetVolume: false,
   isShuffleEnabled: false,
   repeatMode: "off",
+  autoplayEnabled: true,
   outputLabel: null,
 };
+
+function resolveRoutedVolumeState(
+  isControllingRemote: boolean,
+  remoteVolume: number,
+  remoteMuted: boolean,
+  remoteCanSetVolume: boolean,
+  localVolume: number,
+  localMuted: boolean,
+  canSetLocalVolume: boolean,
+) {
+  if (isControllingRemote) {
+    return {
+      volume: remoteVolume,
+      muted: remoteMuted,
+      canSetVolume: remoteCanSetVolume,
+    };
+  }
+  return {
+    volume: localVolume,
+    muted: localMuted,
+    canSetVolume: canSetLocalVolume,
+  };
+}
 
 function buildRemoteAudioQueueValue(
   view: RemoteMirroredView,
@@ -128,7 +158,7 @@ function buildRemoteAudioQueueValue(
     ...actionsValue,
     isShuffleEnabled: view.isShuffleEnabled,
     repeatMode: view.repeatMode,
-    autoplayEnabled: localState.autoplayEnabled,
+    autoplayEnabled: view.autoplayEnabled,
     levelingEnabled: localState.levelingEnabled,
     matchesSource,
     queueElsewhere: localState.queueElsewhere,
@@ -138,12 +168,14 @@ function buildRemoteAudioQueueValue(
 export function useRoutedAudioValues(input: RoutingInput) {
   const {
     isControllingRemote,
+    controlledId,
     remoteView,
     remoteDeviceName,
     canSetLocalVolume,
     localVolume,
     localActions,
     localState,
+    sendCommandTo,
     sendRemoteCommand,
     sendRemoteVolume,
     sendRemoteSeek,
@@ -219,19 +251,33 @@ export function useRoutedAudioValues(input: RoutingInput) {
     else localActions.toggleRepeat();
   }, [isControllingRemote, localActions, sendRemoteCommand]);
 
+  const setAutoplayEnabled = useCallback(
+    (enabled: boolean) => {
+      if (isControllingRemote) void sendRemoteCommand({ type: "set_autoplay", enabled });
+      else localActions.setAutoplayEnabled(enabled);
+    },
+    [isControllingRemote, localActions, sendRemoteCommand],
+  );
+
   const skipTo = useCallback(
     (playbackIndex: number) => {
       if (isControllingRemote) {
         void sendRemoteCommand({
           type: "skip_to",
-          playbackIndex,
+          playbackIndex: (remoteView?.windowStart ?? 0) + playbackIndex,
           revision: remoteView?.revision,
         });
         return;
       }
       localActions.skipTo(playbackIndex);
     },
-    [isControllingRemote, localActions, remoteView?.revision, sendRemoteCommand],
+    [
+      isControllingRemote,
+      localActions,
+      remoteView?.revision,
+      remoteView?.windowStart,
+      sendRemoteCommand,
+    ],
   );
 
   const removeFromQueue = useCallback(
@@ -266,6 +312,8 @@ export function useRoutedAudioValues(input: RoutingInput) {
 
   const clearQueue = useCallback(() => {
     if (!isControllingRemote) return localActions.clearQueue();
+    const targetId = controlledId;
+    if (!targetId) return () => {};
     const snapshot = remoteView
       ? buildTransferPayload({
           queue: remoteView.queue,
@@ -278,26 +326,35 @@ export function useRoutedAudioValues(input: RoutingInput) {
           autoplay: remoteView.isPlaying || remoteView.isStarting,
         })
       : null;
-    let clearedRevision: number | undefined;
-    void sendRemoteCommand({ type: "clear_queue", revision: remoteView?.revision }).then(
-      (outcome) => {
-        if (outcome.ok) clearedRevision = outcome.revision;
-      },
-    );
+    const clearPromise = sendCommandTo(targetId, {
+      type: "clear_queue",
+      revision: remoteView?.revision,
+    });
     return () => {
       if (!snapshot) return;
-      void sendRemoteCommand({
-        type: "restore_queue",
-        snapshot,
-        expectedRevision: clearedRevision,
+      void clearPromise.then((outcome) => {
+        if (!outcome.ok || outcome.revision === undefined) return;
+        void sendCommandTo(targetId, {
+          type: "restore_queue",
+          snapshot,
+          expectedRevision: outcome.revision,
+        });
       });
     };
-  }, [getRemotePosition, isControllingRemote, localActions, remoteView, sendRemoteCommand]);
+  }, [
+    controlledId,
+    getRemotePosition,
+    isControllingRemote,
+    localActions,
+    remoteView,
+    sendCommandTo,
+  ]);
 
   const clearUpcoming = useCallback(() => {
     if (!isControllingRemote) return localActions.clearUpcoming();
-    if (!remoteView) return () => {};
-    const snapshot = buildTransferPayload({
+    const targetId = controlledId;
+    if (!targetId || !remoteView) return () => {};
+    const fallbackSnapshot = buildTransferPayload({
       queue: remoteView.queue,
       playbackOrder: remoteView.playbackOrder,
       currentIndex: remoteView.currentIndex,
@@ -307,13 +364,29 @@ export function useRoutedAudioValues(input: RoutingInput) {
       source: remoteView.source,
       autoplay: remoteView.isPlaying || remoteView.isStarting,
     });
-    for (const { track } of remoteView.upcoming) {
-      void sendRemoteCommand({ type: "remove_entry", entryId: track.entryId });
-    }
+    const clearPromise = sendCommandTo(targetId, {
+      type: "clear_upcoming",
+      revision: remoteView.revision,
+    });
     return () => {
-      if (snapshot) void sendRemoteCommand({ type: "restore_queue", snapshot });
+      void clearPromise.then((outcome) => {
+        const snapshot = outcome.snapshot ?? fallbackSnapshot;
+        if (!outcome.ok || !snapshot || outcome.revision === undefined) return;
+        void sendCommandTo(targetId, {
+          type: "restore_order",
+          snapshot,
+          expectedRevision: outcome.revision,
+        });
+      });
     };
-  }, [getRemotePosition, isControllingRemote, localActions, remoteView, sendRemoteCommand]);
+  }, [
+    controlledId,
+    getRemotePosition,
+    isControllingRemote,
+    localActions,
+    remoteView,
+    sendCommandTo,
+  ]);
 
   const playQueue = useCallback(
     (
@@ -456,11 +529,19 @@ export function useRoutedAudioValues(input: RoutingInput) {
     [effectiveSource],
   );
 
+  const remoteState = remoteView ?? EMPTY_REMOTE_VIEW;
+
   const volumeValue = useMemo<AudioVolumeValue>(
     () => ({
-      volume: isControllingRemote ? (remoteView?.volume ?? 1) : localVolume.volume,
-      muted: isControllingRemote ? (remoteView?.muted ?? false) : localVolume.muted,
-      canSetVolume: isControllingRemote ? (remoteView?.canSetVolume ?? false) : canSetLocalVolume,
+      ...resolveRoutedVolumeState(
+        isControllingRemote,
+        remoteState.volume,
+        remoteState.muted,
+        remoteState.canSetVolume,
+        localVolume.volume,
+        localVolume.muted,
+        canSetLocalVolume,
+      ),
       setVolume,
       setMuted,
       toggleMute,
@@ -470,9 +551,9 @@ export function useRoutedAudioValues(input: RoutingInput) {
       isControllingRemote,
       localVolume.muted,
       localVolume.volume,
-      remoteView?.canSetVolume,
-      remoteView?.muted,
-      remoteView?.volume,
+      remoteState.canSetVolume,
+      remoteState.muted,
+      remoteState.volume,
       setMuted,
       setVolume,
       toggleMute,
@@ -490,7 +571,7 @@ export function useRoutedAudioValues(input: RoutingInput) {
       toggleMute,
       setShuffleEnabled,
       toggleRepeat,
-      setAutoplayEnabled: localActions.setAutoplayEnabled,
+      setAutoplayEnabled,
       setLevelingEnabled: localActions.setLevelingEnabled,
       startRadio,
       startLibraryQueue,
@@ -526,6 +607,7 @@ export function useRoutedAudioValues(input: RoutingInput) {
       removeFromQueue,
       reorderUpcoming,
       seek,
+      setAutoplayEnabled,
       setMuted,
       setShuffleEnabled,
       setVolume,

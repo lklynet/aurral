@@ -264,6 +264,10 @@ class WebSocketService extends EventEmitter {
       channels,
       subscriptions: Array.from(client.subscriptions),
     });
+    if (channels.includes(PLAYER_CONNECT_CHANNEL) || channels.includes("*")) {
+      const userId = client.user?.id == null ? null : Number(client.user.id);
+      this.playerConnect.resendRosterForClient(client.id, userId);
+    }
     this.emit("subscriptions-changed");
   }
 

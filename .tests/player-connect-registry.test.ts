@@ -266,4 +266,17 @@ test("command rate limit rejects burst floods cleanly", () => {
   if (sent[0]?.payload.type === "player_command_result") {
     assert.equal(sent[0].payload.ok, false);
   }
+
+  sent.length = 0;
+  registry.resendRosterForClient("a", 5);
+  assert.equal(sent.length, 1);
+  const rosterMsg = sent[0];
+  assert.equal(rosterMsg?.clientId, "a");
+  assert.equal(rosterMsg?.payload.type, "player_roster");
+  if (rosterMsg?.payload.type === "player_roster") {
+    assert.deepEqual(
+      rosterMsg.payload.devices.map((device) => device.clientId),
+      ["a", "b"],
+    );
+  }
 });

@@ -67,6 +67,7 @@ export type ConnectDeviceSummary = {
 export type ConnectPlayerState = {
   revision: number;
   queueIncluded: boolean;
+  windowStart?: number;
   queue?: ConnectTrack[];
   playbackOrder?: number[];
   currentIndex: number;
@@ -82,6 +83,7 @@ export type ConnectPlayerState = {
   canSetVolume: boolean;
   isShuffleEnabled: boolean;
   repeatMode: ConnectRepeatMode;
+  autoplayEnabled?: boolean;
   outputLabel: string | null;
   playbackError: string | null;
   updatedAt: number;
@@ -100,10 +102,17 @@ export type ConnectCommand =
   | { type: "set_shuffle"; enabled: boolean }
   | { type: "toggle_shuffle" }
   | { type: "toggle_repeat" }
+  | { type: "set_autoplay"; enabled: boolean }
   | { type: "skip_to"; playbackIndex: number; revision?: number }
   | { type: "remove_entry"; entryId: string; revision?: number }
   | { type: "reorder_upcoming"; entryIds: string[]; revision?: number }
   | { type: "clear_queue"; revision?: number }
+  | { type: "clear_upcoming"; revision?: number }
+  | {
+      type: "restore_order";
+      snapshot: ConnectTransferPayload;
+      expectedRevision?: number;
+    }
   | {
       type: "restore_queue";
       snapshot: ConnectTransferPayload;

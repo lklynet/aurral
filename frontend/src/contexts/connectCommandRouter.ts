@@ -6,6 +6,7 @@ import type {
 import { isRecord } from "../../../lib/isRecord.ts";
 import type {
   LibraryQueueSpec,
+  QueueEntry,
   QueueSource,
   QueueTrackInput,
   RadioSeed,
@@ -31,10 +32,18 @@ export type LocalCommandHandlers = {
   setShuffleEnabled: (enabled: boolean) => void;
   toggleShuffle: () => void;
   toggleRepeat: () => void;
+  setAutoplayEnabled: (enabled: boolean) => void;
   skipTo: (playbackIndex: number) => void;
   removeFromQueue: (entryId: string) => void;
   reorderUpcoming: (entryIds: string[]) => void;
   clearQueue: () => () => void;
+  clearUpcoming: () => () => void;
+  restoreOrder: (order: {
+    queue: QueueEntry[];
+    playbackOrder: number[];
+    isShuffleEnabled: boolean;
+    source: QueueSource | null;
+  }) => void;
   playQueue: (
     tracks: QueueTrackInput[],
     options?: {
@@ -155,6 +164,10 @@ const COMMAND_EXECUTORS: CommandExecutorMap = {
     h.toggleRepeat();
     return { ok: true };
   },
+  set_autoplay: (cmd, h) => {
+    h.setAutoplayEnabled(cmd.enabled);
+    return { ok: true };
+  },
   skip_to: (cmd, h) => {
     if (!revisionMatches(cmd.revision, h.getRevision())) return STALE_QUEUE_ERROR;
     h.skipTo(cmd.playbackIndex);
@@ -172,8 +185,15 @@ const COMMAND_EXECUTORS: CommandExecutorMap = {
   },
   clear_queue: (cmd, h) => {
     if (!revisionMatches(cmd.revision, h.getRevision())) return STALE_QUEUE_ERROR;
+    const nextRevision = h.getRevision() + 1;
     h.clearQueue();
-    return { ok: true, revision: h.getRevision() };
+    return { ok: true, revision: nextRevision };
+  },
+  clear_upcoming: (cmd, h) => {
+    if (!revisionMatches(cmd.revision, h.getRevision())) return STALE_QUEUE_ERROR;
+    const snapshot = h.exportSnapshot();
+    h.clearUpcoming();
+    return { ok: true, revision: h.getRevision(), snapshot: snapshot ?? undefined };
   },
   restore_queue: async (cmd, h) => {
     if (!revisionMatches(cmd.expectedRevision, h.getRevision())) return STALE_QUEUE_ERROR;
@@ -183,6 +203,17 @@ const COMMAND_EXECUTORS: CommandExecutorMap = {
       autoplayBlocked: restored.autoplayBlocked,
       revision: restored.revision,
     };
+  },
+  restore_order: (cmd, h) => {
+    if (!revisionMatches(cmd.expectedRevision, h.getRevision())) return STALE_QUEUE_ERROR;
+    const restored = deserializeTransferPayload(cmd.snapshot);
+    h.restoreOrder({
+      queue: restored.queue,
+      playbackOrder: restored.playbackOrder,
+      isShuffleEnabled: restored.isShuffleEnabled,
+      source: restored.source,
+    });
+    return { ok: true, revision: h.getRevision() };
   },
   play_queue: (cmd, h) => {
     const ok = h.playQueue(cmd.tracks.map(deserializeConnectTrack), {
@@ -245,13 +276,16 @@ type AudioModeType =
   | "toggle_mute"
   | "set_shuffle"
   | "toggle_shuffle"
-  | "toggle_repeat";
+  | "toggle_repeat"
+  | "set_autoplay";
 type QueueEditType =
   | "skip_to"
   | "remove_entry"
   | "reorder_upcoming"
   | "clear_queue"
+  | "clear_upcoming"
   | "restore_queue"
+  | "restore_order"
   | "transfer_in"
   | "export_snapshot";
 type QueueStartType =
@@ -276,13 +310,16 @@ const AUDIO_MODE_TYPES = new Set<string>([
   "set_shuffle",
   "toggle_shuffle",
   "toggle_repeat",
+  "set_autoplay",
 ]);
 const QUEUE_EDIT_TYPES = new Set<string>([
   "skip_to",
   "remove_entry",
   "reorder_upcoming",
   "clear_queue",
+  "clear_upcoming",
   "restore_queue",
+  "restore_order",
   "transfer_in",
   "export_snapshot",
 ]);
@@ -342,6 +379,8 @@ function dispatchAudioMode(
       return COMMAND_EXECUTORS.toggle_shuffle(command, handlers);
     case "toggle_repeat":
       return COMMAND_EXECUTORS.toggle_repeat(command, handlers);
+    case "set_autoplay":
+      return COMMAND_EXECUTORS.set_autoplay(command, handlers);
   }
 }
 
@@ -358,8 +397,12 @@ function dispatchQueueEdit(
       return COMMAND_EXECUTORS.reorder_upcoming(command, handlers);
     case "clear_queue":
       return COMMAND_EXECUTORS.clear_queue(command, handlers);
+    case "clear_upcoming":
+      return COMMAND_EXECUTORS.clear_upcoming(command, handlers);
     case "restore_queue":
       return COMMAND_EXECUTORS.restore_queue(command, handlers);
+    case "restore_order":
+      return COMMAND_EXECUTORS.restore_order(command, handlers);
     case "transfer_in":
       return COMMAND_EXECUTORS.transfer_in(command, handlers);
     case "export_snapshot":

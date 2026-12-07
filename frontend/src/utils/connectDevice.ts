@@ -8,7 +8,7 @@ import {
   type ConnectTransferPayload,
 } from "../../../lib/playerConnect.ts";
 import { isRecord } from "../../../lib/isRecord.ts";
-import { apiPathOf, resolveApiPath, resolveAuthenticatedApiAssetUrl } from "./api/core.ts";
+import { apiPathOf, buildAuthenticatedApiUrl } from "./api/core.ts";
 import {
   normalizeQueueTrack,
   type QueueEntry,
@@ -113,7 +113,14 @@ export function createLocalDeviceIdentity(): LocalDeviceIdentity {
 
 function stripTokenParam(raw: string): string {
   const apiPath = apiPathOf(raw);
-  if (apiPath) return apiPath;
+  if (apiPath) {
+    const queryIndex = raw.indexOf("?");
+    if (queryIndex < 0) return apiPath;
+    const params = new URLSearchParams(raw.slice(queryIndex + 1));
+    params.delete("token");
+    const rest = params.toString();
+    return rest ? `${apiPath}?${rest}` : apiPath;
+  }
   try {
     const parsed = new URL(raw);
     parsed.searchParams.delete("token");
@@ -192,7 +199,7 @@ export function serializeTrackInput(input: QueueTrackInput): ConnectTrack | null
 
 function resolveConnectAssetUrl(raw: string): string {
   if (!raw.startsWith("/")) return raw;
-  return resolveAuthenticatedApiAssetUrl(raw) || resolveApiPath(raw) || raw;
+  return buildAuthenticatedApiUrl(raw.replace(/^\/api(?=\/)/, ""));
 }
 
 function toQueueTrackInput(track: ConnectTrack): QueueTrackInput {
@@ -229,7 +236,7 @@ export function deserializeConnectTrack(track: ConnectTrack): QueueEntry {
   };
 }
 
-export function buildTransferPayload(
+export function buildTransferWindow(
   input: {
     queue: QueueEntry[];
     playbackOrder: number[];
@@ -241,13 +248,14 @@ export function buildTransferPayload(
     autoplay: boolean;
   },
   maxEntries: number = MAX_CONNECT_QUEUE_ENTRIES,
-): ConnectTransferPayload | null {
+): { payload: ConnectTransferPayload; windowStart: number } | null {
   if (input.currentIndex < 0 || input.queue.length === 0) return null;
   const windowLimit = Math.max(1, Math.min(maxEntries, MAX_CONNECT_QUEUE_ENTRIES));
   let start = 0;
   let order = input.playbackOrder;
   if (order.length > windowLimit) {
-    start = Math.max(0, Math.min(input.currentIndex - 20, order.length - windowLimit));
+    const lookBehind = Math.min(20, windowLimit - 1);
+    start = Math.max(0, Math.min(input.currentIndex - lookBehind, order.length - windowLimit));
     order = order.slice(start, start + windowLimit);
   }
 
@@ -269,15 +277,25 @@ export function buildTransferPayload(
   if (mappedOrder.length === 0) return null;
 
   return {
-    queue: keptQueue.map(serializeConnectTrack),
-    playbackOrder: mappedOrder,
-    currentIndex,
-    position: Number.isFinite(input.position) && input.position > 0 ? input.position : 0,
-    isShuffleEnabled: input.isShuffleEnabled,
-    repeatMode: input.repeatMode,
-    source: serializeQueueSource(input.source),
-    autoplay: input.autoplay,
+    windowStart: start,
+    payload: {
+      queue: keptQueue.map(serializeConnectTrack),
+      playbackOrder: mappedOrder,
+      currentIndex,
+      position: Number.isFinite(input.position) && input.position > 0 ? input.position : 0,
+      isShuffleEnabled: input.isShuffleEnabled,
+      repeatMode: input.repeatMode,
+      source: serializeQueueSource(input.source),
+      autoplay: input.autoplay,
+    },
   };
+}
+
+export function buildTransferPayload(
+  input: Parameters<typeof buildTransferWindow>[0],
+  maxEntries: number = MAX_CONNECT_QUEUE_ENTRIES,
+): ConnectTransferPayload | null {
+  return buildTransferWindow(input, maxEntries)?.payload ?? null;
 }
 
 export function deserializeTransferPayload(payload: ConnectTransferPayload) {

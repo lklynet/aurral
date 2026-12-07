@@ -3,6 +3,8 @@ import { test } from "vite-plus/test";
 import type { QueueEntry } from "../../frontend/src/utils/audioQueue.ts";
 import {
   buildTransferPayload,
+  buildTransferWindow,
+  deserializeConnectTrack,
   detectDeviceIdentity,
   interpolatePosition,
 } from "../../frontend/src/utils/connectDevice.ts";
@@ -101,6 +103,46 @@ test("buildTransferPayload strips auth tokens and windows large queues around cu
   assert.equal(current?.artwork, "/library/artwork/1");
   assert.equal(payload.position, 45.5);
   assert.equal(payload.autoplay, true);
+
+  const smallWindow = buildTransferWindow(
+    {
+      queue,
+      playbackOrder,
+      currentIndex: 30,
+      position: 0,
+      isShuffleEnabled: false,
+      repeatMode: "off",
+      source: null,
+      autoplay: false,
+    },
+    20,
+  );
+  assert.ok(smallWindow);
+  assert.equal(smallWindow.windowStart, 11);
+  assert.equal(smallWindow.payload.currentIndex, 19);
+  assert.equal(
+    smallWindow.payload.queue[
+      smallWindow.payload.playbackOrder[smallWindow.payload.currentIndex] ?? -1
+    ]?.entryId,
+    "entry-30",
+  );
+
+  const entryWithQuery = makeEntry(5);
+  entryWithQuery.src = "/api/library/stream/1/5?format=flac&token=secret-token";
+  const single = buildTransferPayload({
+    queue: [entryWithQuery],
+    playbackOrder: [0],
+    currentIndex: 0,
+    position: 0,
+    isShuffleEnabled: false,
+    repeatMode: "off",
+    source: null,
+    autoplay: false,
+  });
+  assert.equal(single?.queue[0]?.src, "/library/stream/1/5?format=flac");
+  const restored = deserializeConnectTrack(single.queue[0]);
+  assert.equal(restored.src, "/api/library/stream/1/5?format=flac");
+  assert.equal(restored.artwork, "/api/library/artwork/1");
 });
 
 test("interpolatePosition advances smoothly only while playing and clamps to duration", () => {
@@ -128,14 +170,19 @@ test("executeConnectCommand enforces queue revisions, isolates remote volume, an
     setShuffleEnabled: () => {},
     toggleShuffle: () => {},
     toggleRepeat: () => {},
+    setAutoplayEnabled: (enabled) => calls.push(`autoplay:${enabled}`),
     skipTo: (idx) => calls.push(`skip:${idx}`),
     removeFromQueue: (id) => calls.push(`remove:${id}`),
     reorderUpcoming: () => {},
     clearQueue: () => {
-      revision += 1;
       calls.push("clear");
       return () => {};
     },
+    clearUpcoming: () => {
+      calls.push("clear-upcoming");
+      return () => {};
+    },
+    restoreOrder: (order) => calls.push(`restore-order:${order.queue.length}`),
     playQueue: () => true,
     queueNext: () => "queued",
     addToQueue: () => "queued",
@@ -164,9 +211,38 @@ test("executeConnectCommand enforces queue revisions, isolates remote volume, an
   assert.equal(staleRemove.ok, false);
 
   await executeConnectCommand({ type: "set_volume", volume: 0.4 }, handlers);
+  await executeConnectCommand({ type: "set_autoplay", enabled: false }, handlers);
+  const clearOutcome = await executeConnectCommand({ type: "clear_queue", revision: 5 }, handlers);
+  assert.deepEqual(clearOutcome, { ok: true, revision: 6 });
+
+  const clearUpcomingOutcome = await executeConnectCommand(
+    { type: "clear_upcoming", revision: 5 },
+    handlers,
+  );
+  assert.equal(clearUpcomingOutcome.ok, true);
+  assert.equal(clearUpcomingOutcome.revision, 5);
+  assert.equal(clearUpcomingOutcome.snapshot?.position, 12);
+
+  const restoreOrderOutcome = await executeConnectCommand(
+    {
+      type: "restore_order",
+      snapshot: clearUpcomingOutcome.snapshot,
+      expectedRevision: 5,
+    },
+    handlers,
+  );
+  assert.equal(restoreOrderOutcome.ok, true);
+
   const exported = await executeConnectCommand({ type: "export_snapshot" }, handlers);
   assert.equal(exported.ok, true);
   assert.equal(exported.snapshot?.position, 12);
 
-  assert.deepEqual(calls, ["remote-vol:0.4", "pause"]);
+  assert.deepEqual(calls, [
+    "remote-vol:0.4",
+    "autoplay:false",
+    "clear",
+    "clear-upcoming",
+    "restore-order:0",
+    "pause",
+  ]);
 });

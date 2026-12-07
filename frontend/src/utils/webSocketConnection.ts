@@ -197,8 +197,8 @@ function connectSocket() {
       return;
     }
     reconnectAttempts = 0;
-    notifyConnectionState(true);
     syncSubscriptions();
+    notifyConnectionState(true);
     startHeartbeat(currentSocket);
 
     if (closeWhenPossible && !hasActiveListeners()) {

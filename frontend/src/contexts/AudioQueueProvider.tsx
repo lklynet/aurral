@@ -1529,7 +1529,7 @@ export function AudioQueueProvider({ children }: { children: ReactNode }) {
       applyAction(action);
       const playResult = await playPromise;
       return {
-        ok: true,
+        ok: playResult !== "failed",
         autoplayBlocked: playResult === "blocked",
         revision: nextState.queueRevision,
       };
@@ -1545,6 +1545,18 @@ export function AudioQueueProvider({ children }: { children: ReactNode }) {
     applyAction({ type: "CLEAR_QUEUE" });
     writeStoredQueue(null);
   }, [engine]);
+
+  const restoreOrder = useCallback(
+    (order: {
+      queue: QueueEntry[];
+      playbackOrder: number[];
+      isShuffleEnabled: boolean;
+      source: QueueSource | null;
+    }) => {
+      dispatch({ type: "RESTORE_ORDER", ...order });
+    },
+    [dispatch],
+  );
 
   const executeLocalCommand = useCallback(
     (command: ConnectCommand) =>
@@ -1563,10 +1575,13 @@ export function AudioQueueProvider({ children }: { children: ReactNode }) {
         setShuffleEnabled,
         toggleShuffle,
         toggleRepeat,
+        setAutoplayEnabled,
         skipTo,
         removeFromQueue,
         reorderUpcoming,
         clearQueue,
+        clearUpcoming,
+        restoreOrder,
         playQueue,
         queueNext,
         addToQueue,
@@ -1578,6 +1593,7 @@ export function AudioQueueProvider({ children }: { children: ReactNode }) {
     [
       addToQueue,
       clearQueue,
+      clearUpcoming,
       exportLocalSnapshot,
       importLocalSnapshot,
       isRunning,
@@ -1589,7 +1605,9 @@ export function AudioQueueProvider({ children }: { children: ReactNode }) {
       queueNext,
       removeFromQueue,
       reorderUpcoming,
+      restoreOrder,
       seek,
+      setAutoplayEnabled,
       setMutedRemote,
       setShuffleEnabled,
       setVolumeRemote,
@@ -1614,6 +1632,7 @@ export function AudioQueueProvider({ children }: { children: ReactNode }) {
     playback,
     volume,
     muted,
+    autoplayEnabled,
     getLocalPosition: () =>
       positionOf(stateRef.current, trackAt(stateRef.current, stateRef.current.currentIndex)),
     pauseLocal,
@@ -1759,12 +1778,14 @@ export function AudioQueueProvider({ children }: { children: ReactNode }) {
 
   const { volumeValue, actionsValue, value } = useRoutedAudioValues({
     isControllingRemote: connect.connectValue.isControllingRemote,
+    controlledId: connect.controlledId,
     remoteView: connect.remoteView,
     remoteDeviceName: connect.connectValue.controlledDevice?.name ?? null,
     canSetLocalVolume: identity.canSetVolume,
     localVolume,
     localActions,
     localState,
+    sendCommandTo: connect.sendCommand,
     sendRemoteCommand: connect.sendRemoteCommand,
     sendRemoteVolume: connect.sendRemoteVolume,
     sendRemoteSeek: connect.sendRemoteSeek,
