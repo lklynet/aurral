@@ -451,6 +451,21 @@ test("resolves playlist descriptors to library tracks in bulk", () => {
     format: "flac",
     available: true,
   });
+  // Its title starts with "Mbid Song", but the MBID already identifies the track it stands for.
+  const decoy = upsertLibraryTrack({
+    identityKey: "test-track:Mbid Song (Live)",
+    title: "Mbid Song (Live)",
+    artistName: artistB.name,
+  });
+  linkLibraryAlbumTrack({ albumId: album.id, trackId: decoy.id, trackNumber: 3 });
+  upsertLibraryMediaFile({
+    trackId: decoy.id,
+    albumId: album.id,
+    source: "aurral",
+    path: "/test/Mbid Album/Mbid Song (Live).flac",
+    format: "flac",
+    available: true,
+  });
   const retagged = upsertLibraryTrack({
     identityKey: "test-track:Retagged Song",
     title: "Retagged Song",
@@ -504,6 +519,11 @@ test("resolves playlist descriptors to library tracks in bulk", () => {
   assert.equal(resolved[0]!.track.title, "Old Song");
   assert.equal(resolved[0]!.track.artistName, "Artist A");
   assert.equal(resolved[1]!.track.identityKey, "test-track:Mbid Song");
+  // A track an MBID or file identifies is not looked up by title, so look-alike titles stay unread.
+  assert.equal(
+    resolved[1]!.library.tracks.some((entry) => entry.id === decoy.id),
+    false,
+  );
   assert.equal(resolved[2], null);
   assert.equal(resolved[3], null);
   // Same recording MBID, different title: the canonical track (and its playlist id) still wins.
