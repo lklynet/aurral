@@ -1,5 +1,5 @@
 import { generateKeyPairSync, randomUUID, sign } from "node:crypto";
-import { createServer, type ServerResponse } from "node:http";
+import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import { text } from "node:stream/consumers";
 
 // A single sign-on provider with two people in it and no passwords. Choosing a person
@@ -66,23 +66,53 @@ for (const link of document.querySelectorAll("a")) {
 </script>
 </body>`;
 
+const OPENID_CONFIGURATION = {
+  issuer: ISSUER,
+  authorization_endpoint: `${ISSUER}/authorize`,
+  token_endpoint: `${ISSUER}/token`,
+  userinfo_endpoint: `${ISSUER}/userinfo`,
+  jwks_uri: `${ISSUER}/jwks`,
+  response_types_supported: ["code"],
+  subject_types_supported: ["public"],
+  id_token_signing_alg_values_supported: ["RS256"],
+  code_challenge_methods_supported: ["S256"],
+  token_endpoint_auth_methods_supported: ["client_secret_basic", "client_secret_post", "none"],
+  scopes_supported: ["openid", "profile", "email", "groups"],
+};
+
+function handleApprove(query: URLSearchParams, response: ServerResponse) {
+  const person = query.get("person");
+  const target = URL.parse(query.get("redirect_uri") ?? "");
+  if (!isPerson(person) || !target) return json(response, { error: "invalid_request" }, 400);
+  const code = randomUUID();
+  codes.set(code, { person, nonce: query.get("nonce"), client: query.get("client_id") });
+  target.searchParams.set("code", code);
+  const state = query.get("state");
+  if (state) target.searchParams.set("state", state);
+  response.writeHead(302, { location: target.href });
+  response.end();
+}
+
+async function handleToken(request: IncomingMessage, response: ServerResponse) {
+  const form = new URLSearchParams(await text(request));
+  const code = form.get("code") ?? "";
+  const grant = codes.get(code);
+  if (!grant) return json(response, { error: "invalid_grant" }, 400);
+  codes.delete(code);
+  const accessToken = randomUUID();
+  tokens.set(accessToken, grant.person);
+  json(response, {
+    access_token: accessToken,
+    token_type: "Bearer",
+    expires_in: 3600,
+    id_token: idToken(grant.person, grant.nonce, grant.client),
+  });
+}
+
 createServer(async (request, response) => {
   const url = new URL(request.url ?? "/", ISSUER);
-  const query = url.searchParams;
   if (url.pathname === "/.well-known/openid-configuration") {
-    return json(response, {
-      issuer: ISSUER,
-      authorization_endpoint: `${ISSUER}/authorize`,
-      token_endpoint: `${ISSUER}/token`,
-      userinfo_endpoint: `${ISSUER}/userinfo`,
-      jwks_uri: `${ISSUER}/jwks`,
-      response_types_supported: ["code"],
-      subject_types_supported: ["public"],
-      id_token_signing_alg_values_supported: ["RS256"],
-      code_challenge_methods_supported: ["S256"],
-      token_endpoint_auth_methods_supported: ["client_secret_basic", "client_secret_post", "none"],
-      scopes_supported: ["openid", "profile", "email", "groups"],
-    });
+    return json(response, OPENID_CONFIGURATION);
   }
   if (url.pathname === "/jwks") {
     return json(response, {
@@ -93,31 +123,9 @@ createServer(async (request, response) => {
     response.writeHead(200, { "content-type": "text/html; charset=utf-8" });
     return response.end(PAGE);
   }
-  if (url.pathname === "/approve") {
-    const person = query.get("person");
-    const target = URL.parse(query.get("redirect_uri") ?? "");
-    if (!isPerson(person) || !target) return json(response, { error: "invalid_request" }, 400);
-    const code = randomUUID();
-    codes.set(code, { person, nonce: query.get("nonce"), client: query.get("client_id") });
-    target.searchParams.set("code", code);
-    const state = query.get("state");
-    if (state) target.searchParams.set("state", state);
-    response.writeHead(302, { location: target.href });
-    return response.end();
-  }
+  if (url.pathname === "/approve") return handleApprove(url.searchParams, response);
   if (url.pathname === "/token" && request.method === "POST") {
-    const form = new URLSearchParams(await text(request));
-    const grant = codes.get(form.get("code") ?? "");
-    if (!grant) return json(response, { error: "invalid_grant" }, 400);
-    codes.delete(form.get("code") ?? "");
-    const accessToken = randomUUID();
-    tokens.set(accessToken, grant.person);
-    return json(response, {
-      access_token: accessToken,
-      token_type: "Bearer",
-      expires_in: 3600,
-      id_token: idToken(grant.person, grant.nonce, grant.client),
-    });
+    return await handleToken(request, response);
   }
   if (url.pathname === "/userinfo") {
     const person = tokens.get((request.headers.authorization ?? "").replace(/^Bearer /i, ""));

@@ -62,7 +62,7 @@ const artistCreditIncludesMbid = (
   if (!normalizedMbid || !artistCredit) return false;
   return artistCredit.some(
     (credit) =>
-      String(credit?.artist?.id || "")
+      String(credit.artist?.id || "")
         .trim()
         .toLowerCase() === normalizedMbid,
   );

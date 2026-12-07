@@ -12,12 +12,12 @@ export interface MissingJob {
 }
 
 export const isMissingJob = (job: MissingJob | null | undefined) =>
-  job?.status === "failed" && !job?.upgradeForJobId && job?.monitored !== false;
+  job?.status === "failed" && !job.upgradeForJobId && job.monitored !== false;
 
 export const isCutoffUnmetJob = (job: MissingJob | null | undefined) =>
   job?.status === "done" &&
-  job?.qualityOwned === true &&
-  job?.qualityState !== "preferred" &&
-  job?.monitored !== false;
+  job.qualityOwned === true &&
+  job.qualityState !== "preferred" &&
+  job.monitored !== false;
 
 export const getMissingJobKey = (job: MissingJob | null | undefined) => String(job?.id || "");

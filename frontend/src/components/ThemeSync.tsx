@@ -16,9 +16,10 @@ export default function ThemeSync() {
   const { currentTrack } = useAudioQueue();
   const { showError } = useToast();
   const { matchArtwork } = useThemeDocument();
+  const rawUserId = user?.id != null ? Number(user.id) : null;
   const userId =
-    isAuthenticated && Number.isSafeInteger(Number(user?.id)) && Number(user!.id) > 0
-      ? Number(user!.id)
+    isAuthenticated && rawUserId !== null && Number.isSafeInteger(rawUserId) && rawUserId > 0
+      ? rawUserId
       : null;
   const artwork = matchArtwork ? currentTrack?.artwork || null : null;
 

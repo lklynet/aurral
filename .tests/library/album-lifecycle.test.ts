@@ -2100,7 +2100,7 @@ test("an album scanned with its release ID queues by release group and cancels i
   downloadWorker.start = async () => {};
   try {
     const queued = await libraryManager.searchAlbumMissingTracks(album.id);
-    assert.ok(queued.jobIds);
+    assert.ok(!("error" in queued), JSON.stringify(queued));
     assert.deepEqual(
       queued.jobIds.map((id) => getJob(id).albumMbid),
       [releaseGroup],
@@ -2128,9 +2128,8 @@ test("an album scanned with its release ID queues by release group and cancels i
 
 async function addAlbum(artistMbid: string, albumMbid: string, albumName: string) {
   const result = await libraryManager.addAlbum(artistMbid, albumMbid, albumName, {});
-  const { albumStatus, jobIds } = result;
-  assert.ok(albumStatus && jobIds, JSON.stringify(result));
-  return { ...result, albumStatus, jobIds };
+  assert.ok(!("error" in result), JSON.stringify(result));
+  return result;
 }
 
 function addJob(...args: Parameters<typeof downloadTracker.addJob>) {

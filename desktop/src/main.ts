@@ -129,21 +129,29 @@ const probe = async (address: string, timeoutMs?: number): Promise<ServerProbe |
   return parseServerProbe(await response.json().catch(() => null));
 };
 
+const readLocalRequestHeaders = (headersInput: unknown) => {
+  const headers = new Headers();
+  const given = isRecord(headersInput) ? headersInput : {};
+  for (const name of ["authorization", "content-type"]) {
+    const value = given[name];
+    if (typeof value === "string") headers.set(name, value);
+  }
+  return headers;
+};
+
 const requestLocalServer = async (request: unknown): Promise<LocalResponse | null> => {
   if (!isRecord(request) || typeof request.url !== "string" || !URL.canParse(request.url)) {
     return null;
   }
   const url = new URL(request.url);
-  const method = request.method === "POST" || request.method === "DELETE" ? request.method : "GET";
   if (url.origin !== DESKTOP_SERVER_ADDRESS || !LOCAL_REQUEST_PATHS.has(url.pathname)) return null;
-  const headers = new Headers();
-  const given = isRecord(request.headers) ? request.headers : {};
-  for (const name of ["authorization", "content-type"]) {
-    const value = given[name];
-    if (typeof value === "string") headers.set(name, value);
-  }
+  const method = request.method === "POST" || request.method === "DELETE" ? request.method : "GET";
   const body = method === "POST" && typeof request.body === "string" ? request.body : undefined;
-  const response = await fetch(url, { method, headers, body }).catch(() => null);
+  const response = await fetch(url, {
+    method,
+    headers: readLocalRequestHeaders(request.headers),
+    body,
+  }).catch(() => null);
   if (!response) return null;
   return {
     status: response.status,
@@ -217,6 +225,78 @@ const readAppManifest = () => {
 
 const startedHidden = () =>
   process.argv.includes("--hidden") || (isMac && app.getLoginItemSettings().wasOpenedAtLogin);
+
+function buildApplicationMenu(
+  checkForUpdatesFromMenu: () => Promise<void>,
+  adjustZoom: (delta: number | null) => void,
+): MenuItemConstructorOptions[] {
+  const macZoomExtra: MenuItemConstructorOptions[] = isMac
+    ? [
+        {
+          label: "Zoom In",
+          accelerator: "CmdOrCtrl+Shift+=",
+          visible: false,
+          click: () => adjustZoom(0.5),
+        },
+      ]
+    : [];
+  return [
+    isMac
+      ? {
+          label: app.name,
+          submenu: [
+            { role: "about" },
+            { label: "Check for Updates…", click: () => void checkForUpdatesFromMenu() },
+            { type: "separator" },
+            { role: "services" },
+            { type: "separator" },
+            { role: "hide" },
+            { role: "hideOthers" },
+            { role: "unhide" },
+            { type: "separator" },
+            { role: "quit" },
+          ],
+        }
+      : { label: "File", submenu: [{ role: "quit" }] },
+    { role: "editMenu" },
+    {
+      label: "View",
+      submenu: [
+        { role: "reload" },
+        { role: "forceReload" },
+        { role: "toggleDevTools" },
+        { type: "separator" },
+        { label: "Actual Size", accelerator: "CmdOrCtrl+0", click: () => adjustZoom(null) },
+        { label: "Zoom In", accelerator: "CmdOrCtrl+=", click: () => adjustZoom(0.5) },
+        {
+          label: "Zoom In",
+          accelerator: "CmdOrCtrl+Plus",
+          visible: false,
+          click: () => adjustZoom(0.5),
+        },
+        ...macZoomExtra,
+        { label: "Zoom Out", accelerator: "CmdOrCtrl+-", click: () => adjustZoom(-0.5) },
+        { type: "separator" },
+        { role: "togglefullscreen" },
+      ],
+    },
+    { role: "windowMenu" },
+  ];
+}
+
+function registerProcessShutdownHooks(isQuitAllowed: () => boolean) {
+  if (process.platform !== "win32") {
+    for (const signal of ["SIGINT", "SIGTERM"] as const) {
+      process.on(signal, () => app.quit());
+    }
+  }
+  if (isLinux) {
+    process.once("exit", () => {
+      if (!isQuitAllowed()) stopChildProcessesBeforeExit(process.pid);
+      if (process.env.APPIMAGE) stopZygotesBeforeExit(process.pid);
+    });
+  }
+}
 
 function start() {
   const userData = app.getPath("userData");
@@ -672,58 +752,9 @@ function start() {
     }
   };
 
-  const menu: MenuItemConstructorOptions[] = [
-    isMac
-      ? {
-          label: app.name,
-          submenu: [
-            { role: "about" },
-            { label: "Check for Updates…", click: () => void checkForUpdatesFromMenu() },
-            { type: "separator" },
-            { role: "services" },
-            { type: "separator" },
-            { role: "hide" },
-            { role: "hideOthers" },
-            { role: "unhide" },
-            { type: "separator" },
-            { role: "quit" },
-          ],
-        }
-      : { label: "File", submenu: [{ role: "quit" }] },
-    { role: "editMenu" },
-    {
-      label: "View",
-      submenu: [
-        { role: "reload" },
-        { role: "forceReload" },
-        { role: "toggleDevTools" },
-        { type: "separator" },
-        { label: "Actual Size", accelerator: "CmdOrCtrl+0", click: () => adjustZoom(null) },
-        { label: "Zoom In", accelerator: "CmdOrCtrl+=", click: () => adjustZoom(0.5) },
-        {
-          label: "Zoom In",
-          accelerator: "CmdOrCtrl+Plus",
-          visible: false,
-          click: () => adjustZoom(0.5),
-        },
-        ...(isMac
-          ? [
-              {
-                label: "Zoom In",
-                accelerator: "CmdOrCtrl+Shift+=",
-                visible: false,
-                click: () => adjustZoom(0.5),
-              },
-            ]
-          : []),
-        { label: "Zoom Out", accelerator: "CmdOrCtrl+-", click: () => adjustZoom(-0.5) },
-        { type: "separator" },
-        { role: "togglefullscreen" },
-      ],
-    },
-    { role: "windowMenu" },
-  ];
-  Menu.setApplicationMenu(Menu.buildFromTemplate(menu));
+  Menu.setApplicationMenu(
+    Menu.buildFromTemplate(buildApplicationMenu(checkForUpdatesFromMenu, adjustZoom)),
+  );
 
   app.on("second-instance", showWindow);
   app.on("activate", showWindow);
@@ -748,29 +779,24 @@ function start() {
     });
   });
 
-  if (process.platform !== "win32") {
-    for (const signal of ["SIGINT", "SIGTERM"] as const) {
-      process.on(signal, () => app.quit());
-    }
-  }
-  if (isLinux) {
-    process.once("exit", () => {
-      if (quitPhase !== "allowed") stopChildProcessesBeforeExit(process.pid);
-      if (process.env.APPIMAGE) stopZygotesBeforeExit(process.pid);
-    });
-  }
+  registerProcessShutdownHooks(() => quitPhase === "allowed");
 
-  if (settings.get().runServer) server.start(settings.get().shareOnNetwork);
-  if (settings.get().openAtLogin && isLinux) applyOpenAtLogin(true);
-  nativeTheme.themeSource = "dark";
-  createTray();
-  if (!startedHidden()) createWindow(true);
-  else if (isMac) app.dock?.hide();
-  if (!useMacSelfReplace) {
-    autoUpdater.on("download-progress", ({ percent }) => updates.onProgress(percent));
-    autoUpdater.on("error", () => updates.onError());
-  }
-  void updates.start();
+  const bootDesktopServices = () => {
+    const currentSettings = settings.get();
+    if (currentSettings.runServer) server.start(currentSettings.shareOnNetwork);
+    if (currentSettings.openAtLogin && isLinux) applyOpenAtLogin(true);
+    nativeTheme.themeSource = "dark";
+    createTray();
+    if (!startedHidden()) createWindow(true);
+    else if (isMac) app.dock?.hide();
+    if (!useMacSelfReplace) {
+      autoUpdater.on("download-progress", ({ percent }) => updates.onProgress(percent));
+      autoUpdater.on("error", () => updates.onError());
+    }
+    void updates.start();
+  };
+
+  bootDesktopServices();
 }
 
 registerAppScheme();

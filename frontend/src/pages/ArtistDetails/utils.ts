@@ -88,7 +88,6 @@ export const readReleaseListViewMode = (): ReleaseListViewMode => {
 
 export const writeReleaseListViewMode = (mode: ReleaseListViewMode) => {
   if (typeof window === "undefined") return;
-  if (mode !== "grid" && mode !== "list") return;
   try {
     window.localStorage.setItem(RELEASE_LIST_VIEW_MODE_KEY, mode);
   } catch {}
@@ -116,7 +115,7 @@ export const ownedAlbumKey = (album: Pick<OwnedAlbum, "releaseGroupMbid" | "libr
   album.releaseGroupMbid || `library-${album.libraryId}`;
 
 export const isLibraryAlbumComplete = (album: Pick<LibraryAlbumEntry, "statistics">) =>
-  (album.statistics?.percentOfTracks ?? 0) >= 100 || (album.statistics?.sizeOnDisk ?? 0) > 0;
+  album.statistics.percentOfTracks >= 100 || album.statistics.sizeOnDisk > 0;
 
 export type LibraryReleaseGroup = ReleaseGroup & { id: string };
 
@@ -154,7 +153,7 @@ export const buildLibraryReleaseGroups = ({
       continue;
     }
     add(id, {
-      title: album.albumName ?? undefined,
+      title: album.albumName,
       "first-release-date": album.releaseDate ?? undefined,
     });
   }
@@ -182,7 +181,7 @@ export const buildArtistTags = (
   const seen = new Set<string>();
   const tags: { key: string; name: string }[] = [];
   for (const item of [...(artist.genres ?? []), ...(artist.tags ?? [])]) {
-    const name = String(typeof item === "string" ? item : item?.name || "").trim();
+    const name = String(typeof item === "string" ? item : item.name || "").trim();
     const key = name.toLowerCase();
     if (!name || seen.has(key)) continue;
     seen.add(key);
@@ -255,7 +254,7 @@ export const formatReleaseDate = (releaseGroupOrAlbum: ReleaseGroup | null | und
 
 export const sumTrackDurationMs = (tracks: ReleaseTrack[] | null | undefined = []) =>
   (Array.isArray(tracks) ? tracks : []).reduce((total, track) => {
-    const length = Number(track?.length || track?.duration_ms || 0);
+    const length = Number(track.length || track.duration_ms || 0);
     return Number.isFinite(length) && length > 0 ? total + length : total;
   }, 0);
 
@@ -269,37 +268,46 @@ export const getReleaseTypeLabel = (release: ReleaseGroup | null | undefined) =>
   return types.length ? types.join(" · ") : null;
 };
 
+function pickNonEmptyArray<T>(preferred: T[] | undefined, fallback: T[] | undefined) {
+  return Array.isArray(preferred) && preferred.length ? preferred : fallback;
+}
+
 export const mergeReleaseDetails = <T extends ReleaseGroup | undefined>(
   baseRelease: T,
   details: ReleaseGroup | null | undefined,
 ): T | ReleaseGroup => {
   if (!details) return baseRelease;
-  const base = baseRelease!;
+  const base: ReleaseGroup = baseRelease ?? {};
   return {
     ...base,
     title: details.title || base.title,
     "first-release-date": details["first-release-date"] || base["first-release-date"],
     "primary-type": details["primary-type"] || base["primary-type"],
-    "secondary-types":
-      Array.isArray(details["secondary-types"]) && details["secondary-types"].length
-        ? details["secondary-types"]
-        : base["secondary-types"],
-    rating: details.rating || base.rating || null,
-    listenerCount: details.listenerCount || base.listenerCount || null,
+    "secondary-types": pickNonEmptyArray(details["secondary-types"], base["secondary-types"]),
+    rating: details.rating ?? base.rating ?? null,
+    listenerCount: details.listenerCount ?? base.listenerCount ?? null,
     _coverUrl: details.coverUrl || base._coverUrl || "",
   };
 };
 
 export type AlbumHeaderMetaSegment = { text: string; partial?: boolean; edition?: boolean };
 
-export function buildAlbumHeaderMeta({
-  release,
-  libraryAlbum,
-  trackCount,
-  availableCount = null,
-  durationMs,
-  edition = null,
-}: {
+function formatAlbumTrackCountMeta(
+  trackCount: number,
+  availableCount: number | null,
+  partial: boolean,
+) {
+  if (!trackCount) return "";
+  const unit = trackCount === 1 ? "track" : "tracks";
+  return partial ? `${availableCount}/${trackCount} ${unit}` : `${trackCount} ${unit}`;
+}
+
+const ALBUM_HEADER_META_DEFAULTS = {
+  availableCount: null as number | null,
+  edition: null as string | null,
+};
+
+export function buildAlbumHeaderMeta(rawParams: {
   release: ReleaseGroup | null | undefined;
   libraryAlbum?: LibraryPageAlbum | null;
   trackCount: number;
@@ -307,9 +315,15 @@ export function buildAlbumHeaderMeta({
   durationMs: number;
   edition?: string | null;
 }): AlbumHeaderMetaSegment[] {
+  const { release, libraryAlbum, trackCount, availableCount, durationMs, edition } = {
+    ...ALBUM_HEADER_META_DEFAULTS,
+    ...rawParams,
+  };
   const metric = getReleaseMetric(release);
-  const unit = trackCount === 1 ? "track" : "tracks";
   const partial = availableCount != null && availableCount < trackCount;
+  const metricText = metric.label
+    ? `${metric.label} ${metric.type === "rating" ? "rating" : "listeners"}`
+    : "";
   return [
     {
       text:
@@ -318,20 +332,21 @@ export function buildAlbumHeaderMeta({
     { text: getReleaseTypeLabel(release) || releaseTypeOf(libraryAlbum) || "" },
     { text: edition || "", edition: true },
     {
-      text: !trackCount
-        ? ""
-        : partial
-          ? `${availableCount}/${trackCount} ${unit}`
-          : `${trackCount} ${unit}`,
+      text: formatAlbumTrackCountMeta(trackCount, availableCount, partial),
       partial,
     },
     { text: formatAlbumDuration(durationMs) },
-    {
-      text: metric.label
-        ? `${metric.label} ${metric.type === "rating" ? "rating" : "listeners"}`
-        : "",
-    },
+    { text: metricText },
   ].filter((segment) => segment.text);
+}
+
+function isLibraryInfoComplete(libraryInfo: ReleaseLibraryInfo, percent: number) {
+  if (libraryInfo.trackListComplete === false) return false;
+  const sizeOnDisk = Number(libraryInfo.sizeOnDisk || 0);
+  const trackFileCount = Number(libraryInfo.trackFileCount || 0);
+  const trackCount = Number(libraryInfo.trackCount || 0);
+  if (trackCount > 0) return percent >= 100 || trackFileCount >= trackCount;
+  return sizeOnDisk > 0 || trackFileCount > 0;
 }
 
 export const resolveReleaseLibraryDisplay = (
@@ -347,15 +362,7 @@ export const resolveReleaseLibraryDisplay = (
   }
 
   const percent = Number(libraryInfo.percentOfTracks || 0);
-  const sizeOnDisk = Number(libraryInfo.sizeOnDisk || 0);
-  const trackFileCount = Number(libraryInfo.trackFileCount || 0);
-  const trackCount = Number(libraryInfo.trackCount || 0);
-  const hasFiles = sizeOnDisk > 0 || trackFileCount > 0;
-  const isComplete =
-    libraryInfo.trackListComplete !== false &&
-    (trackCount > 0 ? percent >= 100 || trackFileCount >= trackCount : hasFiles);
-
-  if (isComplete) {
+  if (isLibraryInfoComplete(libraryInfo, percent)) {
     return {
       kind: "complete",
       label: "In library",
@@ -393,10 +400,10 @@ export const resolveReleaseLibraryDisplay = (
   };
 };
 
-const getReleaseListeners = (releaseGroup: ReleaseGroup | null | undefined) =>
-  Number.isFinite(releaseGroup?.listenerCount) && releaseGroup!.listenerCount! > 0
-    ? releaseGroup!.listenerCount!
-    : 0;
+const getReleaseListeners = (releaseGroup: ReleaseGroup | null | undefined) => {
+  const count = releaseGroup?.listenerCount;
+  return typeof count === "number" && Number.isFinite(count) && count > 0 ? count : 0;
+};
 
 export const getReleaseMetric = (
   releaseGroup: ReleaseGroup | null | undefined,
@@ -439,7 +446,7 @@ const getReleaseKindRank = (releaseGroup: ReleaseGroup | null | undefined) => {
 const compareReleaseGroupsByPopularity = (a: ReleaseGroup, b: ReleaseGroup) =>
   getReleaseMetric(b).sortValue - getReleaseMetric(a).sortValue ||
   getReleaseKindRank(a) - getReleaseKindRank(b) ||
-  String(b?.["first-release-date"] || "").localeCompare(String(a?.["first-release-date"] || ""));
+  String(b["first-release-date"] || "").localeCompare(String(a["first-release-date"] || ""));
 
 export const sortReleaseGroupsByPopularity = <T extends ReleaseGroup>(releaseGroups: T[] = []) =>
   [...releaseGroups].sort(compareReleaseGroupsByPopularity);
@@ -482,12 +489,12 @@ export const buildPick = <T extends ReleaseGroup>({
 } = {}) => {
   const releaseGroup =
     releaseGroups.find(
-      (item): item is T & { id: string } => !!item?.id && item.id === requestedReleaseGroupId,
+      (item): item is T & { id: string } => !!item.id && item.id === requestedReleaseGroupId,
     ) ||
     releaseGroups
       .filter(
         (item): item is T & { id: string } =>
-          !!item?.id && isUnrequestedReleaseGroup(getAlbumStatus, item.id),
+          !!item.id && isUnrequestedReleaseGroup(getAlbumStatus, item.id),
       )
       .sort(
         (a, b) =>

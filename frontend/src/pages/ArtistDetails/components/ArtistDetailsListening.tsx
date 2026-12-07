@@ -25,7 +25,8 @@ const timeListened = (durationMs: number) => {
 const weekLevel = (plays: number, most: number) => {
   if (plays === 0) return 0;
   const share = plays / most;
-  return share <= 0.25 ? 1 : share <= 0.6 ? 2 : 3;
+  if (share <= 0.25) return 1;
+  return share <= 0.6 ? 2 : 3;
 };
 
 function WeekStrip({ weeks, since }: { weeks: number[]; since: number }) {
@@ -44,16 +45,11 @@ function WeekStrip({ weeks, since }: { weeks: number[]; since: number }) {
   };
   const step = (event: KeyboardEvent<HTMLDivElement>) => {
     const current = active ?? last;
-    const next =
-      event.key === "ArrowLeft"
-        ? current - 1
-        : event.key === "ArrowRight"
-          ? current + 1
-          : event.key === "Home"
-            ? 0
-            : event.key === "End"
-              ? last
-              : null;
+    let next: number | null = null;
+    if (event.key === "ArrowLeft") next = current - 1;
+    else if (event.key === "ArrowRight") next = current + 1;
+    else if (event.key === "Home") next = 0;
+    else if (event.key === "End") next = last;
     if (next === null) return;
     event.preventDefault();
     setActive(Math.min(last, Math.max(0, next)));

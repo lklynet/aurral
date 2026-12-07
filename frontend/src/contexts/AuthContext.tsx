@@ -205,9 +205,9 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
       if (token) {
         try {
           const me = await parseResponse(authClient.me.$get());
-          setUser(me.user || null);
-          setIsAuthenticated(!!me.user);
-          return !!me.user;
+          setUser(me.user);
+          setIsAuthenticated(true);
+          return true;
         } catch {
           clearAuthStorage();
           setUser(null);
@@ -242,13 +242,13 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
 
     try {
       const result = await logIn(normalizedUsername, password);
-      if (!result?.token) return { ok: false };
+      if (!result.token) return { ok: false };
       authResolvedRef.current = true;
       clearFavoritesCache();
       invalidateBootstrapCache();
       queryClient.clear();
       setStoredAuth({ token: result.token });
-      setUser(result.user || null);
+      setUser(result.user);
       setIsAuthenticated(true);
       try {
         const bootstrap = await getBootstrapStatus();
@@ -294,14 +294,14 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
     (perm: string) => {
       if (!user) return false;
       if (user.role === "admin") return true;
-      return !!user.permissions?.[perm];
+      return !!user.permissions[perm];
     },
     [user],
   );
 
   const serverFeatures = useMemo(
-    () => new Set(bootstrap?.api?.features ?? []),
-    [bootstrap?.api?.features],
+    () => new Set(bootstrap?.api.features ?? []),
+    [bootstrap?.api.features],
   );
 
   const hasFeature = useCallback(
@@ -309,7 +309,7 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
     [serverFeatures],
   );
 
-  const canLogOut = HOSTED || !bootstrap?.proxyAuthEnabled || !!bootstrap?.proxyLogoutUrl;
+  const canLogOut = HOSTED || !bootstrap?.proxyAuthEnabled || !!bootstrap.proxyLogoutUrl;
 
   return (
     <AuthContext.Provider

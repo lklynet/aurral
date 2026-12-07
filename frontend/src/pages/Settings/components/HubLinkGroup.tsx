@@ -126,6 +126,120 @@ export function HubLinkStartRow({
   );
 }
 
+type LinkedHubStatus = Extract<
+  NonNullable<ReturnType<typeof useHubLinkStatus>["status"]["data"]>,
+  { state: "linked" | "broken" }
+>;
+
+function HubLinkConnectedRows({
+  link,
+  host,
+  signInRequired,
+  relinking,
+  onRelink,
+  onManageAccount,
+  onConfirmUnlink,
+  onEnableSignIn,
+  enablingSignIn,
+  onManageFriends,
+  sharingChecked,
+  sharingDisabled,
+  onToggleSharing,
+}: {
+  link: LinkedHubStatus;
+  host: string;
+  signInRequired: boolean;
+  relinking: boolean;
+  onRelink: () => void;
+  onManageAccount: () => void;
+  onConfirmUnlink: () => void;
+  onEnableSignIn: () => void;
+  enablingSignIn: boolean;
+  onManageFriends: () => void;
+  sharingChecked: boolean;
+  sharingDisabled: boolean;
+  onToggleSharing: (shared: boolean) => void;
+}) {
+  const isLinkedAvailable = link.state === "linked" && link.available;
+  return (
+    <>
+      <SettingsRow
+        label={`@${link.handle}`}
+        help={
+          link.state === "broken"
+            ? `${host} no longer accepts this link.`
+            : `Linked ${shortDate(link.linkedAt)}`
+        }
+        tone={link.state === "broken" ? "error" : undefined}
+      >
+        <>
+          {link.state === "broken" && link.available ? (
+            <button
+              type="button"
+              className="btn btn-secondary btn-sm"
+              disabled={relinking}
+              onClick={onRelink}
+            >
+              Relink
+            </button>
+          ) : (
+            <button type="button" className="btn btn-secondary btn-sm" onClick={onManageAccount}>
+              Manage account
+            </button>
+          )}
+          <button
+            type="button"
+            className="btn btn-secondary btn-sm"
+            disabled={signInRequired}
+            onClick={onConfirmUnlink}
+          >
+            Unlink
+          </button>
+        </>
+      </SettingsRow>
+      {signInRequired ? (
+        <SettingsNote tone="warning">
+          Set a password before unlinking. It&apos;s how you&apos;ll sign in here after.
+        </SettingsNote>
+      ) : null}
+      {isLinkedAvailable && !link.allowSignIn ? (
+        <SettingsRow
+          label="Sign in to this server"
+          help={`Off from an earlier link. Allow @${link.handle} to sign in to this server without a password.`}
+        >
+          <button
+            type="button"
+            className="btn btn-secondary btn-sm"
+            disabled={enablingSignIn}
+            onClick={onEnableSignIn}
+          >
+            Allow sign-in
+          </button>
+        </SettingsRow>
+      ) : null}
+      {isLinkedAvailable ? (
+        <SettingsRow label="Friends" help="Add friends and answer requests.">
+          <button type="button" className="btn btn-secondary btn-sm" onClick={onManageFriends}>
+            Manage
+          </button>
+        </SettingsRow>
+      ) : null}
+      <SettingsRow
+        label="Share with friends"
+        help="What you're playing and your top 100 tracks from the last 30 days, for your profile and Blends."
+      >
+        <PillToggle
+          id="hub-share-listening"
+          checked={sharingChecked}
+          disabled={sharingDisabled}
+          aria-label="Share with friends"
+          onChange={(event) => onToggleSharing(event.target.checked)}
+        />
+      </SettingsRow>
+    </>
+  );
+}
+
 export function HubLinkGroup() {
   const { user } = useAuth();
   const { linkServerAccount, openManageAccount } = useAurralAccount();
@@ -176,8 +290,8 @@ export function HubLinkGroup() {
 
   const link = status.data;
   if (!link) return null;
-  const linked = link.state === "linked" || link.state === "broken";
-  if (!link.available && !linked) return null;
+  const linkedLink = link.state === "linked" || link.state === "broken" ? link : null;
+  if (!link.available && !linkedLink) return null;
   const host = new URL(link.origin).host;
   const signInRequired = link.state === "linked" && link.allowSignIn && !link.canRemoveSignIn;
 
@@ -187,112 +301,50 @@ export function HubLinkGroup() {
         label="Not linked"
         help="Free and optional. Separate from your local server login — lets you sign in with Aurral, add friends, and turn on Aurral Connect."
       />
-      {linked ? (
-        <SettingsRow
-          label={`@${link.handle}`}
-          help={
-            link.state === "broken"
-              ? `${host} no longer accepts this link.`
-              : `Linked ${shortDate(link.linkedAt)}`
-          }
-          tone={link.state === "broken" ? "error" : undefined}
-        >
-          <>
-            {link.state === "broken" && link.available ? (
-              <button
-                type="button"
-                className="btn btn-secondary btn-sm"
-                disabled={relinking}
-                onClick={() => {
-                  setRelinking(true);
-                  void linkServerAccount({ hubOrigin: link.origin, forceFresh: true }).finally(() =>
-                    setRelinking(false),
-                  );
-                }}
-              >
-                Relink
-              </button>
-            ) : (
-              <button
-                type="button"
-                className="btn btn-secondary btn-sm"
-                onClick={() => openManageAccount({ hubOrigin: link.origin })}
-              >
-                Manage account
-              </button>
-            )}
-            <button
-              type="button"
-              className="btn btn-secondary btn-sm"
-              disabled={signInRequired}
-              onClick={() => setConfirmUnlink(true)}
-            >
-              Unlink
-            </button>
-          </>
-        </SettingsRow>
-      ) : null}
-      {signInRequired ? (
-        <SettingsNote tone="warning">
-          Set a password before unlinking. It&apos;s how you&apos;ll sign in here after.
-        </SettingsNote>
-      ) : null}
-      {link.state === "linked" && link.available && !link.allowSignIn ? (
-        <SettingsRow
-          label="Sign in to this server"
-          help={`Off from an earlier link. Allow @${link.handle} to sign in to this server without a password.`}
-        >
-          <button
-            type="button"
-            className="btn btn-secondary btn-sm"
-            disabled={enableSignIn.isPending}
-            onClick={() => enableSignIn.mutate()}
-          >
-            Allow sign-in
-          </button>
-        </SettingsRow>
-      ) : null}
-      {link.state === "linked" && link.available ? (
-        <SettingsRow label="Friends" help="Add friends and answer requests.">
-          <button
-            type="button"
-            className="btn btn-secondary btn-sm"
-            onClick={() => setManagingFriends(true)}
-          >
-            Manage
-          </button>
-        </SettingsRow>
-      ) : null}
-      {linked ? (
-        <SettingsRow
-          label="Share with friends"
-          help="What you're playing and your top 100 tracks from the last 30 days, for your profile and Blends."
-        >
-          <PillToggle
-            id="hub-share-listening"
-            checked={share.isPending ? share.variables : link.sharing}
-            disabled={share.isPending}
-            aria-label="Share with friends"
-            onChange={(event) => share.mutate(event.target.checked)}
-          />
-        </SettingsRow>
+      {linkedLink ? (
+        <HubLinkConnectedRows
+          link={linkedLink}
+          host={host}
+          signInRequired={signInRequired}
+          relinking={relinking}
+          onRelink={() => {
+            setRelinking(true);
+            void linkServerAccount({ hubOrigin: linkedLink.origin, forceFresh: true }).finally(() =>
+              setRelinking(false),
+            );
+          }}
+          onManageAccount={() => openManageAccount({ hubOrigin: linkedLink.origin })}
+          onConfirmUnlink={() => setConfirmUnlink(true)}
+          onEnableSignIn={() => enableSignIn.mutate()}
+          enablingSignIn={enableSignIn.isPending}
+          onManageFriends={() => setManagingFriends(true)}
+          sharingChecked={share.isPending ? share.variables : linkedLink.sharing}
+          sharingDisabled={share.isPending}
+          onToggleSharing={(shared) => share.mutate(shared)}
+        />
       ) : null}
       <FriendsDialog open={managingFriends} onClose={() => setManagingFriends(false)} />
       <ConfirmModal
         open={confirmUnlink}
-        title={linked ? `Unlink @${link.handle}?` : "Unlink?"}
-        body={`This server can no longer publish as you on aurral.org.${
-          link.publicPlaylists
-            ? ` ${link.publicPlaylists === 1 ? "Your public playlist stops" : `Your ${link.publicPlaylists} public playlists stop`} being public.`
-            : ""
-        } You can link again anytime.`}
+        title={linkedLink ? `Unlink @${linkedLink.handle}?` : "Unlink?"}
+        body={buildUnlinkConfirmBody(link.publicPlaylists)}
         confirmLabel="Unlink"
         busyLabel="Unlinking…"
         tone="danger"
         busy={unlink.isPending}
         onCancel={() => setConfirmUnlink(false)}
-        onConfirm={() => unlink.mutate(linked ? link.handle : null)}
+        onConfirm={() => unlink.mutate(linkedLink ? linkedLink.handle : null)}
       />
     </SettingsGroup>
   );
+}
+
+function buildUnlinkConfirmBody(publicPlaylists: number) {
+  let playlistsNote = "";
+  if (publicPlaylists === 1) {
+    playlistsNote = " Your public playlist stops being public.";
+  } else if (publicPlaylists > 1) {
+    playlistsNote = ` Your ${publicPlaylists} public playlists stop being public.`;
+  }
+  return `This server can no longer publish as you on aurral.org.${playlistsNote} You can link again anytime.`;
 }

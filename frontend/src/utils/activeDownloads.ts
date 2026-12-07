@@ -46,8 +46,8 @@ export const indexActiveDownloads = (
   const trackMbids = new Set<string>();
   const trackNames = new Set<string>();
   for (const track of active.tracks) {
-    if (track?.mbid) trackMbids.add(String(track.mbid));
-    const key = trackNameKey(track?.artistName, track?.trackName);
+    if (track.mbid) trackMbids.add(String(track.mbid));
+    const key = trackNameKey(track.artistName, track.trackName);
     if (key) trackNames.add(key);
   }
   return {

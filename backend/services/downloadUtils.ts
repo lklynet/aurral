@@ -131,8 +131,8 @@ export function sanitizePathPart(
 // past the first disc, so a folder lists in album order and two tracks with
 // one title keep distinct names.
 export function buildTrackFileName(job: DownloadTrackFields, ext: string) {
-  const track = normalizePositiveInteger(job?.trackNumber);
-  const disc = normalizePositiveInteger(job?.discNumber);
+  const track = normalizePositiveInteger(job.trackNumber);
+  const disc = normalizePositiveInteger(job.discNumber);
   const position = track
     ? `${disc !== null && disc > 1 ? `${disc}-` : ""}${String(track).padStart(2, "0")} - `
     : "";
@@ -140,7 +140,7 @@ export function buildTrackFileName(job: DownloadTrackFields, ext: string) {
     1,
     MAX_TRACK_FILENAME_BYTES - Buffer.byteLength(position, "utf8") - Buffer.byteLength(ext, "utf8"),
   );
-  const title = sanitizePathPart(job?.trackName, "Unknown Track", titleBudget);
+  const title = sanitizePathPart(job.trackName, "Unknown Track", titleBudget);
   return `${position}${title}${ext}`;
 }
 
@@ -199,7 +199,7 @@ export function withJobRelease(fields: DownloadTrackFields): DownloadTrackFields
 export function buildAurralIdentity(metadata: DownloadTrackFields = {}) {
   const identity: AurralIdentity = {};
   for (const key of ["artistMbid", "albumMbid", "trackMbid"] as const) {
-    const value = String(metadata?.[key] || "").trim();
+    const value = String(metadata[key] || "").trim();
     if (value) identity[key] = value;
   }
   return Object.keys(identity).length > 0 ? identity : null;
@@ -221,17 +221,17 @@ function parseAurralIdentityComment(value: unknown) {
 }
 
 const nativeTags = (metadata: IdentitySource) =>
-  Object.values(metadata?.native || {}).flatMap((tags) => (Array.isArray(tags) ? tags : []));
+  Object.values(metadata.native || {}).flatMap((tags) => (Array.isArray(tags) ? tags : []));
 
 // Older versions kept the marker in the comment, then the grouping tag.
 function readLegacyAurralIdentity(metadata: IdentitySource) {
   const nativeComments: unknown[] = nativeTags(metadata)
-    .filter((tag) => ["txxx:comment", "comm"].includes(String(tag?.id || "").toLowerCase()))
+    .filter((tag) => ["txxx:comment", "comm"].includes(String(tag.id || "").toLowerCase()))
     .map((tag) => tag.value);
   const found = [
     parseAurralIdentityComment(nativeComments),
-    parseAurralIdentityComment(metadata?.common?.comments),
-    parseAurralIdentityComment(metadata?.common?.grouping),
+    parseAurralIdentityComment(metadata.common?.comments),
+    parseAurralIdentityComment(metadata.common?.grouping),
   ].filter((identity) => identity !== null);
   return found.length ? found.reduce((merged, identity) => ({ ...merged, ...identity })) : null;
 }
@@ -239,38 +239,40 @@ function readLegacyAurralIdentity(metadata: IdentitySource) {
 const OWN_IDENTITY_TAG = new RegExp(`(^|:)${AURRAL_IDENTITY_TAG}$`, "i");
 
 export function readAurralIdentity(metadata: IdentitySource): AurralIdentity | null {
-  const tag = nativeTags(metadata).find((entry) => OWN_IDENTITY_TAG.test(String(entry?.id || "")));
+  const tag = nativeTags(metadata).find((entry) => OWN_IDENTITY_TAG.test(String(entry.id || "")));
   const own = parseIdentity(String(tag?.value ?? ""));
   const legacy = readLegacyAurralIdentity(metadata);
   return own || legacy ? { ...(legacy || {}), ...(own || {}) } : null;
 }
 
+const pickNonEmptyList = (
+  primary: string[] | null | undefined,
+  fallback: string[] | null | undefined,
+) => normalizeStringList(primary?.length ? primary : fallback);
+
+const pickTextField = (primary: string | null | undefined, fallback: string | null | undefined) =>
+  primary || fallback;
+
 export function buildResolvedJobTrack(
   job: DownloadTrackFields,
   payloadTrack: DownloadTrackFields = {},
 ) {
-  const track: DownloadTrackFields =
-    payloadTrack && typeof payloadTrack === "object" ? payloadTrack : {};
+  const track: DownloadTrackFields = typeof payloadTrack === "object" ? payloadTrack : {};
   return {
-    artistName: job.artistName || track.artistName,
-    trackName: job.trackName || track.trackName,
-    albumName: job.albumName || track.albumName,
-    artistMbid: job.artistMbid || track.artistMbid,
-    albumMbid: job.albumMbid || track.albumMbid,
-    releaseMbid: job.releaseMbid || track.releaseMbid || null,
-    trackMbid: job.trackMbid || track.trackMbid,
-    recordingMbidAliases: normalizeStringList(
-      (job.recordingMbidAliases?.length ? job.recordingMbidAliases : null) ||
-        track.recordingMbidAliases,
-    ),
+    artistName: pickTextField(job.artistName, track.artistName),
+    trackName: pickTextField(job.trackName, track.trackName),
+    albumName: pickTextField(job.albumName, track.albumName),
+    artistMbid: pickTextField(job.artistMbid, track.artistMbid),
+    albumMbid: pickTextField(job.albumMbid, track.albumMbid),
+    releaseMbid: pickTextField(job.releaseMbid, track.releaseMbid) || null,
+    trackMbid: pickTextField(job.trackMbid, track.trackMbid),
+    recordingMbidAliases: pickNonEmptyList(job.recordingMbidAliases, track.recordingMbidAliases),
     releaseYear: job.releaseYear || track.releaseYear,
     durationMs: job.durationMs ?? track.durationMs ?? null,
     trackNumber: normalizePositiveInteger(job.trackNumber ?? track.trackNumber),
     discNumber: normalizePositiveInteger(job.discNumber ?? track.discNumber),
     albumTrackCount: normalizePositiveInteger(job.albumTrackCount ?? track.albumTrackCount),
-    albumTrackTitles: normalizeStringList(
-      (job.albumTrackTitles?.length ? job.albumTrackTitles : null) || track.albumTrackTitles,
-    ),
+    albumTrackTitles: pickNonEmptyList(job.albumTrackTitles, track.albumTrackTitles),
     artistAliases:
       Array.isArray(job.artistAliases) && job.artistAliases.length
         ? job.artistAliases
@@ -282,15 +284,15 @@ export function buildResolvedJobTrack(
 // A Usenet job's remote name is the whole release, so the held file is the
 // only name that identifies the track waiting for review.
 export function resolveBlockedJobSourceFilename(job: BlockedJobFields) {
-  const remote = String(job?.remoteFilename || "").trim() || null;
-  const staging = String(job?.stagingPath || "").trim();
+  const remote = String(job.remoteFilename || "").trim() || null;
+  const staging = String(job.stagingPath || "").trim();
   const staged = staging ? path.basename(staging) || null : null;
-  return isNzbSource(job?.downloadSource) ? staged || remote : remote || staged;
+  return isNzbSource(job.downloadSource) ? staged || remote : remote || staged;
 }
 
 export function resolveBlockedJobReleaseTitle(job: BlockedJobFields) {
-  if (!isNzbSource(job?.downloadSource)) return null;
-  return String(job?.releaseTitle || "").trim() || null;
+  if (!isNzbSource(job.downloadSource)) return null;
+  return String(job.releaseTitle || "").trim() || null;
 }
 
 export function joinUnderRoot(root: string, relativePath: unknown, fileName: string | null = null) {
@@ -346,7 +348,7 @@ const isSqliteLockError = (error: unknown) => {
 async function acquirePublishLock(lockDb: InstanceType<typeof Database>) {
   const deadline = Date.now() + PUBLISH_LOCK_TIMEOUT_MS;
   let delayMs = 10;
-  while (true) {
+  for (;;) {
     try {
       lockDb.exec("BEGIN IMMEDIATE");
       return;
@@ -549,6 +551,38 @@ function creditFromAlbum(
   return artist ? [{ name: artist.name, mbid: artist.id, joinPhrase: "" }] : null;
 }
 
+function resolveWrittenArtistFields(
+  credit: ReturnType<typeof creditFromAlbum>,
+  performer: string | null | undefined,
+  metadata: ReturnType<typeof withJobRelease>,
+) {
+  if (credit) {
+    return {
+      artist: formatArtistCredit(credit),
+      artists: credit.map((entry) => entry.name),
+      artistMbid: credit.flatMap((entry) => (entry.mbid ? [entry.mbid] : [])),
+    };
+  }
+  return {
+    artist: performer || metadata.artistName,
+    artists: undefined,
+    artistMbid: performer ? undefined : metadata.artistMbid,
+  };
+}
+
+function resolveMainAlbumArtist(
+  album: Awaited<ReturnType<typeof albumInfo>>,
+  metadata: ReturnType<typeof withJobRelease>,
+) {
+  const albumArtists = Array.isArray(album?.artists) ? album.artists : [];
+  const mainArtist =
+    albumArtists.find((entry) => entry.id === album?.artistId) || albumArtists[0] || null;
+  return {
+    albumArtist: mainArtist?.name || metadata.albumArtist || metadata.artistName,
+    albumArtistMbid: mainArtist?.id || metadata.artistMbid,
+  };
+}
+
 // A compilation's tracks keep their own performer as the artist. The download
 // job knows which track it fetched, so its identity replaces the uploader's.
 export async function writeAudioMetadata(filePath: string, fields: DownloadTrackFields = {}) {
@@ -560,25 +594,13 @@ export async function writeAudioMetadata(filePath: string, fields: DownloadTrack
   const performer = isVariousArtistsCredit(metadata.artistName, metadata.artistMbid)
     ? metadata.artistAliases?.[0]
     : null;
-  const albumArtists = Array.isArray(album?.artists) ? album.artists : [];
-  const mainArtist =
-    albumArtists.find((entry) => entry.id === album?.artistId) || albumArtists[0] || null;
-  const albumArtist = mainArtist?.name || metadata.albumArtist || metadata.artistName;
-  const albumArtistMbid = mainArtist?.id || metadata.artistMbid;
   return writeAudioTags(
     filePath,
     {
       title: metadata.trackName,
-      artist: credit ? formatArtistCredit(credit) : performer || metadata.artistName,
-      artists: credit?.map((entry) => entry.name),
-      albumArtist,
+      ...resolveWrittenArtistFields(credit, performer, metadata),
+      ...resolveMainAlbumArtist(album, metadata),
       album: metadata.albumName,
-      artistMbid: credit
-        ? credit.flatMap((entry) => (entry.mbid ? [entry.mbid] : []))
-        : performer
-          ? undefined
-          : metadata.artistMbid,
-      albumArtistMbid,
       releaseGroupMbid: metadata.albumMbid,
       releaseMbid: metadata.releaseMbid,
       recordingMbid: metadata.trackMbid,

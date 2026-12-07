@@ -239,11 +239,11 @@ const selectImage = (images: TicketmasterImage[] = []) => {
   if (!Array.isArray(images) || images.length === 0) return null;
   for (const ratio of ["16_9", "3_2", "4_3"]) {
     const match = images
-      .filter((image) => image?.ratio === ratio && image?.url)
+      .filter((image) => image.ratio === ratio && image.url)
       .sort((a, b) => (b.width || 0) - (a.width || 0))[0];
     if (match?.url) return match.url;
   }
-  return images.find((image) => image?.url)?.url || null;
+  return images.find((image) => image.url)?.url || null;
 };
 
 const toCoordinates = (latitude: unknown, longitude: unknown) => {
@@ -266,32 +266,57 @@ const milesBetween = (from: Coordinates, to: Coordinates) => {
   return 2 * EARTH_RADIUS_MILES * Math.asin(Math.sqrt(h));
 };
 
-const toEventRecord = (event: TicketmasterEvent & { id: string }) => {
-  const attractions = Array.isArray(event?._embedded?.attractions)
-    ? event._embedded.attractions
-    : [];
-  const venue = event?._embedded?.venues?.[0] || {};
-  const start = event?.dates?.start || {};
+type TicketmasterVenue = NonNullable<NonNullable<TicketmasterEvent["_embedded"]>["venues"]>[number];
+type TicketmasterAttraction = NonNullable<
+  NonNullable<TicketmasterEvent["_embedded"]>["attractions"]
+>[number];
+
+const resolveEventImage = (event: TicketmasterEvent, attractions: TicketmasterAttraction[]) =>
+  selectImage(event.images) ||
+  attractions.map((attraction) => selectImage(attraction.images)).find(Boolean) ||
+  null;
+
+const resolveEventRegion = (venue: TicketmasterVenue) =>
+  venue.state?.stateCode || venue.state?.name || venue.country?.countryCode || null;
+
+const resolveEventVenueFields = (venue: TicketmasterVenue | undefined) => {
+  if (!venue) {
+    return { venueName: null, city: null, region: null, coordinates: null };
+  }
   return {
-    id: event?.id,
-    eventName: event?.name || null,
-    image:
-      selectImage(event?.images) ||
-      attractions.map((attraction) => selectImage(attraction?.images)).find(Boolean) ||
-      null,
-    url: event?.url || attractions.find((attraction) => attraction?.url)?.url || null,
-    date: start.localDate || null,
-    time: start.localTime || null,
-    dateTime: start.dateTime || null,
     venueName: venue.name || null,
     city: venue.city?.name || null,
-    region: venue.state?.stateCode || venue.state?.name || venue.country?.countryCode || null,
-    distance:
-      typeof event.distance === "number" && Number.isFinite(event.distance) ? event.distance : null,
-    performerKeys: [
-      ...new Set(attractions.map((attraction) => toArtistKey(attraction?.name)).filter(Boolean)),
-    ],
+    region: resolveEventRegion(venue),
     coordinates: toCoordinates(venue.location?.latitude, venue.location?.longitude),
+  };
+};
+
+const resolveEventStartFields = (event: TicketmasterEvent) => {
+  const start = event.dates?.start;
+  return {
+    date: start?.localDate || null,
+    time: start?.localTime || null,
+    dateTime: start?.dateTime || null,
+  };
+};
+
+const toEventRecord = (event: TicketmasterEvent & { id: string }) => {
+  const attractions = Array.isArray(event._embedded?.attractions)
+    ? event._embedded.attractions
+    : [];
+  const distance =
+    typeof event.distance === "number" && Number.isFinite(event.distance) ? event.distance : null;
+  return {
+    id: event.id,
+    eventName: event.name || null,
+    image: resolveEventImage(event, attractions),
+    url: event.url || attractions.find((attraction) => attraction.url)?.url || null,
+    ...resolveEventStartFields(event),
+    ...resolveEventVenueFields(event._embedded?.venues?.[0]),
+    distance,
+    performerKeys: [
+      ...new Set(attractions.map((attraction) => toArtistKey(attraction.name)).filter(Boolean)),
+    ],
   };
 };
 
@@ -325,7 +350,7 @@ const fetchEventPages = async (query: HttpOptions["query"], signal: AbortSignal)
 const toEventRecords = (events: TicketmasterEvent[]) => [
   ...new Map(
     events
-      .filter((event): event is TicketmasterEvent & { id: string } => Boolean(event?.id))
+      .filter((event): event is TicketmasterEvent & { id: string } => Boolean(event.id))
       .map((event) => [event.id, toEventRecord(event)]),
   ).values(),
 ];
@@ -353,6 +378,98 @@ const getTicketmasterLocationParams = (location: NearbyLocation, radiusMiles: nu
   throw new Error("Unable to determine a search location");
 };
 
+const fetchZippopotamLocation = async (
+  normalizedZip: string,
+  normalizedCountryCode: string,
+  signal: AbortSignal,
+): Promise<NearbyLocation | null> => {
+  if (!isLikelyUsZip(normalizedZip) || (normalizedCountryCode && normalizedCountryCode !== "US")) {
+    return null;
+  }
+  try {
+    const response = await http.get(
+      `https://api.zippopotam.us/us/${encodeURIComponent(normalizedZip)}`,
+      {
+        timeoutMs: 5000,
+        headers: IP_LOOKUP_HEADERS,
+        signal,
+      },
+    );
+    const place = readOne(zipLookupSchema, response.data, {
+      service: "Zippopotam",
+      endpoint: "/us",
+    }).places?.[0];
+    if (!place) return null;
+    const location: NearbyLocation = {
+      source: "zip",
+      resolved: true,
+      postalCode: normalizedZip,
+      city: place["place name"] || null,
+      region: place.state || null,
+      regionCode: place["state abbreviation"] || null,
+      countryCode: "US",
+      latitude: place.latitude != null ? Number(place.latitude) : null,
+      longitude: place.longitude != null ? Number(place.longitude) : null,
+    };
+    location.label = buildLocationLabel(location);
+    return location;
+  } catch {
+    return null;
+  }
+};
+
+type NominatimResult = v.InferOutput<typeof nominatimSearchSchema>[number];
+
+const toNominatimLocation = (
+  result: NominatimResult,
+  normalizedZip: string,
+  normalizedCountryCode: string,
+): NearbyLocation => {
+  const address = result.address ?? {};
+  const location: NearbyLocation = {
+    source: "zip",
+    resolved: true,
+    postalCode: normalizedZip,
+    city: address.city || address.town || address.village || null,
+    region: address.state || null,
+    regionCode: null,
+    countryCode: address.country_code?.toUpperCase() || normalizedCountryCode || null,
+    latitude: result.lat != null ? Number(result.lat) : null,
+    longitude: result.lon != null ? Number(result.lon) : null,
+  };
+  location.label = buildLocationLabel(location);
+  return location;
+};
+
+const fetchNominatimLocation = async (
+  normalizedZip: string,
+  normalizedCountryCode: string,
+  signal: AbortSignal,
+): Promise<NearbyLocation | null> => {
+  try {
+    const response = await http.get("https://nominatim.openstreetmap.org/search", {
+      query: {
+        postalcode: normalizedZip,
+        countrycodes:
+          normalizedCountryCode.toLowerCase() || (isLikelyUsZip(normalizedZip) ? "us" : undefined),
+        format: "jsonv2",
+        addressdetails: 1,
+        limit: 1,
+      },
+      timeoutMs: 6000,
+      headers: IP_LOOKUP_HEADERS,
+      signal,
+    });
+    const [result] = readOne(nominatimSearchSchema, response.data, {
+      service: "Nominatim",
+      endpoint: "/search",
+    });
+    return result ? toNominatimLocation(result, normalizedZip, normalizedCountryCode) : null;
+  } catch {
+    return null;
+  }
+};
+
 const resolveZipLocation = async (zipCode: unknown, countryCode: unknown) => {
   const zip = sanitizeZipCode(zipCode);
   if (!zip) return null;
@@ -362,85 +479,11 @@ const resolveZipLocation = async (zipCode: unknown, countryCode: unknown) => {
   const cached = zipLocationCache.get(cacheKey);
   if (cached) return cached;
   return runSharedInflight(zipLocationInflight, cacheKey, async (signal) => {
-    try {
-      if (
-        isLikelyUsZip(normalizedZip) &&
-        (!normalizedCountryCode || normalizedCountryCode === "US")
-      ) {
-        const response = await http.get(
-          `https://api.zippopotam.us/us/${encodeURIComponent(normalizedZip)}`,
-          {
-            timeoutMs: 5000,
-            headers: {
-              Accept: "application/json",
-              "User-Agent": "Aurral/1.0 (+https://github.com/lklynet/aurral)",
-            },
-            signal,
-          },
-        );
-        const place = readOne(zipLookupSchema, response.data, {
-          service: "Zippopotam",
-          endpoint: "/us",
-        }).places?.[0];
-        if (place) {
-          const location: NearbyLocation = {
-            source: "zip",
-            resolved: true,
-            postalCode: normalizedZip,
-            city: place["place name"] || null,
-            region: place.state || null,
-            regionCode: place["state abbreviation"] || null,
-            countryCode: "US",
-            latitude: place.latitude != null ? Number(place.latitude) : null,
-            longitude: place.longitude != null ? Number(place.longitude) : null,
-          };
-          location.label = buildLocationLabel(location);
-          zipLocationCache.set(cacheKey, location);
-          return location;
-        }
-      }
-    } catch {}
-    try {
-      const response = await http.get("https://nominatim.openstreetmap.org/search", {
-        query: {
-          postalcode: normalizedZip,
-          countrycodes:
-            normalizedCountryCode?.toLowerCase() ||
-            (isLikelyUsZip(normalizedZip) ? "us" : undefined),
-          format: "jsonv2",
-          addressdetails: 1,
-          limit: 1,
-        },
-        timeoutMs: 6000,
-        headers: {
-          Accept: "application/json",
-          "User-Agent": "Aurral/1.0 (+https://github.com/lklynet/aurral)",
-        },
-        signal,
-      });
-      const [result] = readOne(nominatimSearchSchema, response.data, {
-        service: "Nominatim",
-        endpoint: "/search",
-      });
-      if (!result) return null;
-      const address = result.address ?? {};
-      const location: NearbyLocation = {
-        source: "zip",
-        resolved: true,
-        postalCode: normalizedZip,
-        city: address.city || address.town || address.village || null,
-        region: address.state || null,
-        regionCode: null,
-        countryCode: address.country_code?.toUpperCase() || normalizedCountryCode || null,
-        latitude: result.lat != null ? Number(result.lat) : null,
-        longitude: result.lon != null ? Number(result.lon) : null,
-      };
-      location.label = buildLocationLabel(location);
-      zipLocationCache.set(cacheKey, location);
-      return location;
-    } catch {
-      return null;
-    }
+    const location =
+      (await fetchZippopotamLocation(normalizedZip, normalizedCountryCode, signal)) ??
+      (await fetchNominatimLocation(normalizedZip, normalizedCountryCode, signal));
+    if (location) zipLocationCache.set(cacheKey, location);
+    return location;
   });
 };
 
@@ -589,7 +632,7 @@ const buildArtistMap = (artistsBySource: [ArtistSource, ArtistInput[] | undefine
   const map = new Map<string, { name: string; sourceType: ArtistSource }>();
   for (const [sourceType, artists] of artistsBySource) {
     for (const artist of artists || []) {
-      const name = String(artist?.artistName || artist?.name || "").trim();
+      const name = String(artist.artistName || artist.name || "").trim();
       const key = toArtistKey(name);
       if (key && !map.has(key)) map.set(key, { name, sourceType });
     }
@@ -630,16 +673,7 @@ const sortShows = <
     return (a.distance ?? Number.POSITIVE_INFINITY) - (b.distance ?? Number.POSITIVE_INFINITY);
   });
 
-export const getNearbyShows = async ({
-  req,
-  zipCode,
-  countryCode,
-  libraryArtists = [],
-  recommendedArtists = [],
-  trendingArtists = [],
-  radiusMiles = DEFAULT_RADIUS_MILES,
-  responseCacheKey = null,
-}: {
+type NearbyShowsOptions = {
   req?: { ip?: string };
   zipCode?: unknown;
   countryCode?: unknown;
@@ -648,16 +682,36 @@ export const getNearbyShows = async ({
   trendingArtists?: ArtistInput[];
   radiusMiles?: number;
   responseCacheKey?: string | null;
-}): Promise<{ location: NearbyLocation; shows: ReturnType<typeof matchShows> }> => {
-  const sanitizedZipCode = sanitizeZipCode(zipCode);
-  const sanitizedCountryCode = sanitizeCountryCode(countryCode);
-  const publicIp = getPublicRequestIp(req);
+};
+
+const buildNearbyShowsCacheKey = (
+  responseCacheKey: string | null | undefined,
+  sanitizedZipCode: string,
+  sanitizedCountryCode: string,
+  publicIp: string,
+  radiusMiles: number,
+) => {
+  if (!responseCacheKey) return null;
   const locationKey = sanitizedZipCode
     ? `${sanitizedCountryCode || `auto:${publicIp || "server"}`}:${sanitizedZipCode}`
     : `ip:${publicIp || "server"}`;
-  const resultCacheKey = responseCacheKey
-    ? JSON.stringify([responseCacheKey, locationKey, radiusMiles])
-    : null;
+  return JSON.stringify([responseCacheKey, locationKey, radiusMiles]);
+};
+
+export const getNearbyShows = async (
+  options: NearbyShowsOptions,
+): Promise<{ location: NearbyLocation; shows: ReturnType<typeof matchShows> }> => {
+  const sanitizedZipCode = sanitizeZipCode(options.zipCode);
+  const sanitizedCountryCode = sanitizeCountryCode(options.countryCode);
+  const publicIp = getPublicRequestIp(options.req);
+  const radiusMiles = options.radiusMiles ?? DEFAULT_RADIUS_MILES;
+  const resultCacheKey = buildNearbyShowsCacheKey(
+    options.responseCacheKey,
+    sanitizedZipCode,
+    sanitizedCountryCode,
+    publicIp,
+    radiusMiles,
+  );
   const cachedResult = resultCacheKey ? nearbyShowsResponseCache.get(resultCacheKey) : null;
   if (cachedResult) return cachedResult;
 
@@ -670,9 +724,9 @@ export const getNearbyShows = async ({
           matchShows(
             await fetchTicketmasterEvents({ location, radiusMiles }),
             buildArtistMap([
-              ["library", libraryArtists],
-              ["recommended", recommendedArtists],
-              ["trending", trendingArtists],
+              ["library", options.libraryArtists ?? []],
+              ["recommended", options.recommendedArtists ?? []],
+              ["trending", options.trendingArtists ?? []],
             ]),
           ),
         );
@@ -682,7 +736,7 @@ export const getNearbyShows = async ({
 };
 
 export const getTicketmasterRadiusMiles = () => {
-  const configured = Number(dbOps.getSettings().integrations?.ticketmaster?.searchRadiusMiles);
+  const configured = Number(dbOps.getSettings().integrations.ticketmaster?.searchRadiusMiles);
   return Number.isFinite(configured)
     ? Math.max(5, Math.min(250, Math.floor(configured)))
     : DEFAULT_RADIUS_MILES;

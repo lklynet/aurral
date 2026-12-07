@@ -26,36 +26,63 @@ type DeezerPreviewTrack = {
   reason?: string | null;
 };
 
+function resolveOwnedFields(track: DeezerPreviewTrack, owned: OwnedTrack | null) {
+  return {
+    streamUrl: owned
+      ? buildAuthenticatedApiUrl(owned.streamPath)
+      : resolveAuthenticatedApiAssetUrl(track.preview_url) || null,
+    streamFormat: owned?.streamFormat ?? null,
+    artworkUrl: resolveAuthenticatedApiAssetUrl(owned?.artworkUrl || track.artworkUrl) || null,
+    libraryTrackId: owned?.libraryTrackId ?? null,
+    libraryAlbumId: owned?.libraryAlbumId ?? null,
+  };
+}
+
+function resolvePreviewMbids(track: DeezerPreviewTrack, owned: OwnedTrack | null) {
+  return {
+    artistMbid: owned?.artistMbid ?? track.artistMbid ?? null,
+    albumMbid: owned?.albumMbid ?? track.albumMbid ?? null,
+    trackMbid: owned?.trackMbid ?? track.trackMbid ?? null,
+  };
+}
+
+function resolvePreviewText(track: DeezerPreviewTrack, owned: OwnedTrack | null) {
+  return {
+    artistName: track.artistName || "Unknown Artist",
+    trackName: track.trackName || "Unknown Track",
+    albumName: track.albumName || null,
+    durationMs: track.durationMs || null,
+    reason: track.reason || (owned ? "In your Library" : "Preview"),
+    deezerAlbumId: track.deezerAlbumId || null,
+  };
+}
+
+function mapSinglePreviewTrack(
+  track: DeezerPreviewTrack,
+  index: number,
+  sourceId: string,
+  ownedIds: Set<number>,
+) {
+  const owned = track.owned ?? null;
+  const libraryId = owned && !ownedIds.has(owned.libraryTrackId) ? owned.libraryTrackId : null;
+  if (libraryId !== null) ownedIds.add(libraryId);
+  return {
+    id: libraryId === null ? `deezer-${sourceId}-${index}` : String(libraryId),
+    ...resolvePreviewText(track, owned),
+    status: "done" as const,
+    isPreview: !owned,
+    libraryOwned: Boolean(owned),
+    ...resolveOwnedFields(track, owned),
+    ...resolvePreviewMbids(track, owned),
+    resolvesLinks: true,
+  };
+}
+
 export const mapPreviewTracks = (tracks: DeezerPreviewTrack[] | undefined, sourceId: string) => {
   const ownedIds = new Set<number>();
-  return (Array.isArray(tracks) ? tracks : []).map((track, index) => {
-    const owned = track.owned ?? null;
-    const libraryId = owned && !ownedIds.has(owned.libraryTrackId) ? owned.libraryTrackId : null;
-    if (libraryId !== null) ownedIds.add(libraryId);
-    return {
-      id: libraryId === null ? `deezer-${sourceId}-${index}` : String(libraryId),
-      artistName: track.artistName || "Unknown Artist",
-      trackName: track.trackName || "Unknown Track",
-      albumName: track.albumName || null,
-      durationMs: track.durationMs || null,
-      reason: track.reason || (owned ? "In your Library" : "Preview"),
-      status: "done" as const,
-      isPreview: !owned,
-      libraryOwned: Boolean(owned),
-      streamUrl: owned
-        ? buildAuthenticatedApiUrl(owned.streamPath)
-        : resolveAuthenticatedApiAssetUrl(track.preview_url) || null,
-      streamFormat: owned?.streamFormat ?? null,
-      artworkUrl: resolveAuthenticatedApiAssetUrl(owned?.artworkUrl || track.artworkUrl) || null,
-      deezerAlbumId: track.deezerAlbumId || null,
-      libraryTrackId: owned?.libraryTrackId ?? null,
-      libraryAlbumId: owned?.libraryAlbumId ?? null,
-      artistMbid: owned?.artistMbid ?? track.artistMbid ?? null,
-      albumMbid: owned?.albumMbid ?? track.albumMbid ?? null,
-      trackMbid: owned?.trackMbid ?? track.trackMbid ?? null,
-      resolvesLinks: true,
-    };
-  });
+  return (Array.isArray(tracks) ? tracks : []).map((track, index) =>
+    mapSinglePreviewTrack(track, index, sourceId, ownedIds),
+  );
 };
 
 export type PreviewTrack = ReturnType<typeof mapPreviewTracks>[number];

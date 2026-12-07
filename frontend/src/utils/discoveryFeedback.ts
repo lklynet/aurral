@@ -79,7 +79,7 @@ export const findArtistFeedbackEntryId = (
   for (const entry of normalizeDiscoveryFeedbackList(feedbackList)) {
     if (entry.action !== action) continue;
     if (!entryMatchesArtist(entry, artist)) continue;
-    const id = String(entry?.id || "").trim();
+    const id = String(entry.id || "").trim();
     if (id) return id;
   }
   return null;
@@ -88,7 +88,7 @@ export const findArtistFeedbackEntryId = (
 export const buildArtistFeedbackLookup = (feedbackList: DiscoveryFeedbackInput) => {
   const lookup = new Map<string, Set<string>>();
   for (const entry of normalizeDiscoveryFeedbackList(feedbackList)) {
-    const action = String(entry?.action || "").trim();
+    const action = String(entry.action || "").trim();
     if (!ARTIST_FEEDBACK_ACTIONS.has(action)) continue;
     const keys = lookup.get(action) ?? new Set<string>();
     for (const key of artistMatchKeys(entryArtist(entry))) keys.add(key);

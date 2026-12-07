@@ -29,7 +29,7 @@ interface DownloadFolderPickerModalProps {
 }
 
 function normalizeConfirmedPath(pathValue: string, browsePath: string) {
-  const raw = String(pathValue ?? "").trim() || browsePath || "/";
+  const raw = pathValue.trim() || browsePath || "/";
   if (raw === "/") return "/";
   return raw.replace(/\/+$/, "");
 }

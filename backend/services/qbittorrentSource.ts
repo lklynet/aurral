@@ -221,6 +221,31 @@ async function linkAudioFiles(
   }
 }
 
+async function linkCompletedTorrentFiles(
+  id: string,
+  torrent: Awaited<ReturnType<typeof taggedTorrent>>,
+  directory: string,
+) {
+  const linked = new Set<string>();
+  let linkedAny = false;
+  let tagged = false;
+  for (;;) {
+    const kept = readKeptFiles(id);
+    const pending = kept ? kept.filter((file) => !linked.has(file)) : null;
+    const toLink = pending ? pending.filter(isAudioFile) : null;
+    if (!toLink || toLink.length > 0 || !linkedAny) {
+      await linkAudioFiles(torrent, directory, toLink);
+      linkedAny = true;
+    }
+    for (const file of pending ?? []) linked.add(file);
+    if (!tagged) {
+      await qbittorrentClient.addTag(torrent.hash, IMPORTED_TAG);
+      tagged = true;
+    }
+    if (!kept || dropKeptFilesIfUnchanged(id, linked)) return;
+  }
+}
+
 export const qbittorrentSource = {
   id: "qbittorrent",
   staging: "qbittorrent",
@@ -298,24 +323,8 @@ export const qbittorrentSource = {
       throw new DownloadSourceError(`qBittorrent stopped the torrent: ${torrent.state}`);
     if (stalled(torrent)) throw new DownloadSourceError("qBittorrent received no data for an hour");
     if (downloading(torrent)) return { done: false };
-    const linked = new Set<string>();
-    let linkedAny = false;
-    let tagged = false;
-    for (;;) {
-      const kept = readKeptFiles(id);
-      const pending = kept ? kept.filter((file) => !linked.has(file)) : null;
-      const toLink = pending ? pending.filter(isAudioFile) : null;
-      if (!toLink || toLink.length > 0 || !linkedAny) {
-        await linkAudioFiles(torrent, directory, toLink);
-        linkedAny = true;
-      }
-      for (const file of pending ?? []) linked.add(file);
-      if (!tagged) {
-        await qbittorrentClient.addTag(torrent.hash, IMPORTED_TAG);
-        tagged = true;
-      }
-      if (!kept || dropKeptFilesIfUnchanged(id, linked)) return { done: true };
-    }
+    await linkCompletedTorrentFiles(id, torrent, directory);
+    return { done: true };
   },
   // A finished download Aurral didn't import keeps seeding until qBittorrent's
   // seeding limit stops it, like an imported one: private trackers count a

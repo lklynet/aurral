@@ -21,7 +21,7 @@ export default new Hono<AppEnv>()
       if (!UUID_REGEX.test(mbid)) return c.json(invalidMbid(mbid), 400);
       try {
         return c.json(
-          { shows: await getArtistShows(c.var.user.id, c.req.valid("query").artistName ?? "") },
+          { shows: await getArtistShows(c.var.user.id, c.req.valid("query").artistName) },
           200,
         );
       } catch (error) {

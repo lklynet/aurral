@@ -44,72 +44,108 @@ const connectCallbackScreen = (): HostedScreen => {
   return { kind: "connectCallback", code, state };
 };
 
-const start = async () => {
-  if (desktop) document.documentElement.dataset.desktop = desktop.platform;
+const initialHostedScreen = (): HostedScreen | null => {
   if (window.location.pathname === "/pair") {
     window.addEventListener("hashchange", () => window.location.reload(), { once: true });
-    return show(pairScreen());
+    return pairScreen();
   }
-  if (window.location.pathname === "/connect/callback") {
-    return show(connectCallbackScreen());
-  }
+  if (window.location.pathname === "/connect/callback") return connectCallbackScreen();
   const linkedAddress = connectAddressFromLink();
   if (linkedAddress && linkedAddress !== activeServer?.address) {
-    return show({ kind: "connect", address: linkedAddress });
+    return { kind: "connect", address: linkedAddress };
   }
   if (window.location.pathname === "/connect" || !activeServer) {
-    return show({ kind: desktop ? "choose" : "connect" });
+    return { kind: desktop ? "choose" : "connect" };
   }
-  if (desktop && onThisComputer) {
-    const state = await desktop.invoke("server:state");
-    if (state.status === "off") return forgetActiveServer();
-    if (state.status === "failed") return show({ kind: "localFailed", failure: state });
-    if (state.status === "starting") {
-      void show({ kind: "localStarting" });
-      await whenLocalServerSettles(desktop, "server:state");
-      return window.location.reload();
-    }
+  return null;
+};
+
+const checkDesktopLocalServer = async (): Promise<boolean> => {
+  if (!desktop || !onThisComputer) return false;
+  const state = await desktop.invoke("server:state");
+  if (state.status === "off") {
+    forgetActiveServer();
+    return true;
   }
+  if (state.status === "failed") {
+    await show({ kind: "localFailed", failure: state });
+    return true;
+  }
+  if (state.status === "starting") {
+    void show({ kind: "localStarting" });
+    await whenLocalServerSettles(desktop, "server:state");
+    window.location.reload();
+    return true;
+  }
+  return false;
+};
+
+const unsupportedScreenFor = (
+  address: string,
+  server: { features: string[]; apiVersion: number; version: string },
+): HostedScreen | null => {
+  if (desktop && !server.features.includes(DESKTOP_API_FEATURE)) {
+    return { kind: "unsupported", address, version: server.version, reason: "server_too_old" };
+  }
+  if (server.apiVersion !== API_VERSION) {
+    return {
+      kind: "unsupported",
+      address,
+      version: server.version,
+      reason: server.apiVersion < API_VERSION ? "server_too_old" : "client_too_old",
+    };
+  }
+  return null;
+};
+
+const unreachableScreenFor = (server: NonNullable<typeof activeServer>): HostedScreen => {
+  const displayAddress = server.connectUrl ?? server.address;
+  return {
+    kind: "unreachable",
+    address: displayAddress,
+    name: server.name,
+    isConnect:
+      Boolean(server.connectUrl || server.name) || hostOf(displayAddress).endsWith(".aurral.dev"),
+  };
+};
+
+const screenForResolvedServer = (
+  address: string,
+  server: {
+    features: string[];
+    apiVersion: number;
+    version: string;
+    onboardingRequired: boolean;
+    authRequired: boolean;
+  },
+): HostedScreen | null => {
+  const unsupported = unsupportedScreenFor(address, server);
+  if (unsupported) return unsupported;
+  const setUpHere = onThisComputer && server.onboardingRequired;
+  if (!setUpHere && (server.onboardingRequired || !server.authRequired)) {
+    return { kind: "ownAddress", address, setup: server.onboardingRequired };
+  }
+  return null;
+};
+
+const start = async () => {
+  if (desktop) document.documentElement.dataset.desktop = desktop.platform;
+  const initialScreen = initialHostedScreen();
+  if (initialScreen) return show(initialScreen);
+  if (!activeServer) return show({ kind: desktop ? "choose" : "connect" });
+  if (await checkDesktopLocalServer()) return undefined;
+
   const resolved = await resolveServerConnection(
     activeServer,
     (target, timeoutMs) => checkServer(target, timeoutMs).catch(() => null),
     { allowLan: Boolean(desktop) },
   );
-  if (!resolved) {
-    const displayAddress = activeServer.connectUrl ?? activeServer.address;
-    return show({
-      kind: "unreachable",
-      address: displayAddress,
-      name: activeServer.name,
-      isConnect:
-        Boolean(activeServer.connectUrl || activeServer.name) ||
-        hostOf(displayAddress).endsWith(".aurral.dev"),
-    });
-  }
+  if (!resolved) return show(unreachableScreenFor(activeServer));
   if (resolved.address !== activeServer.address) {
     setActiveServerAddress(resolved.address);
   }
-  const { address, server } = resolved;
-  if (desktop && !server.features.includes(DESKTOP_API_FEATURE)) {
-    return show({
-      kind: "unsupported",
-      address,
-      version: server.version,
-      reason: "server_too_old",
-    });
-  }
-  if (server.apiVersion !== API_VERSION) {
-    return show({
-      kind: "unsupported",
-      address,
-      version: server.version,
-      reason: server.apiVersion < API_VERSION ? "server_too_old" : "client_too_old",
-    });
-  }
-  const setUpHere = onThisComputer && server.onboardingRequired;
-  if (!setUpHere && (server.onboardingRequired || !server.authRequired)) {
-    return show({ kind: "ownAddress", address, setup: server.onboardingRequired });
-  }
+  const blockingScreen = screenForResolvedServer(resolved.address, resolved.server);
+  if (blockingScreen) return show(blockingScreen);
   reloadWhenServerChanges();
   return import("../main.tsx");
 };

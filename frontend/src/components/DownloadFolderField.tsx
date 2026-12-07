@@ -65,7 +65,7 @@ export default function DownloadFolderField({
     };
   }, [autoApplySuggestion, disabled, prefilled, suggestFolder, value]);
 
-  const commitDraft = (nextValue: string) => {
+  const commitDraft = (nextValue?: string) => {
     const trimmed = String(nextValue ?? draft).trim();
     setDraft(trimmed);
     if (trimmed === String(value || "").trim()) return;

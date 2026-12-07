@@ -37,7 +37,7 @@ function initialLoadBytes() {
   const assets = [
     ...html.matchAll(/<script[^>]*type="module"[^>]*src="([^"]+)"/g),
     ...html.matchAll(/<link[^>]*rel="(?:modulepreload|stylesheet)"[^>]*href="([^"]+)"/g),
-  ].map((match) => match[1]!);
+  ].flatMap((match) => (match[1] ? [match[1]] : []));
   return [indexPath, ...assets.map((asset) => path.join(dist, asset))].reduce(
     (total, file) => total + gzipSync(readFileSync(file), { level: 9 }).length,
     0,

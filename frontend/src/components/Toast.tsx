@@ -129,8 +129,8 @@ function Toast({ toast, onDismiss, index }: ToastProps) {
   };
 
   const handleInteractionEnd = (event: FocusEvent<HTMLDivElement> | MouseEvent<HTMLDivElement>) => {
-    const next = event?.relatedTarget instanceof Node ? event.relatedTarget : null;
-    if (event?.currentTarget?.contains(next)) return;
+    const next = event.relatedTarget instanceof Node ? event.relatedTarget : null;
+    if (event.currentTarget.contains(next)) return;
     interactionRef.current = false;
     syncTimer();
   };

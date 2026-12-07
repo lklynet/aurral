@@ -25,6 +25,20 @@ import { StoragePage, storageServiceStatus } from "./status/StoragePage";
 import { TasksPage, tasksServiceStatus, useTasksStatus } from "./status/TasksPage";
 import "./status.css";
 
+function formatDiscoveryRefreshLabel(
+  status: ReturnType<typeof useDiscoveryStatus>["status"],
+): string {
+  if (status?.isUpdating) {
+    const message = status.updateProgressMessage || "Refreshing";
+    const suffix = typeof status.updateProgress === "number" ? ` ${status.updateProgress}%` : "";
+    return `${message}${suffix}`;
+  }
+  if (status?.lastUpdated) {
+    return formatDateTime(new Date(status.lastUpdated));
+  }
+  return "Never";
+}
+
 function CacheGroup() {
   const {
     health,
@@ -35,39 +49,32 @@ function CacheGroup() {
   } = useServerSettings();
   const { status } = useDiscoveryStatus();
   const updating = Boolean(status?.isUpdating);
-  const progress = status?.updateProgress;
-  const cacheSize = health?.discovery
-    ? formatBytes(health.discovery.nativeImageCacheSizeBytes)
-    : null;
+  const discovery = health?.discovery;
+  const cacheSummary = discovery
+    ? `${formatBytes(discovery.nativeImageCacheSizeBytes)}, ${discovery.artworkLinkCount} links`
+    : "Unknown";
+  const refreshing = updating || requestingDiscoveryRefresh;
+  const errorMessage = !updating ? status?.error : null;
 
   return (
     <SettingsGroup title="Cache">
       <SettingsRow label="Discovery refresh">
-        <span className="settings-row__value">
-          {updating
-            ? `${status?.updateProgressMessage || "Refreshing"}${typeof progress === "number" ? ` ${progress}%` : ""}`
-            : status?.lastUpdated
-              ? formatDateTime(new Date(status.lastUpdated))
-              : "Never"}
-        </span>
+        <span className="settings-row__value">{formatDiscoveryRefreshLabel(status)}</span>
       </SettingsRow>
       <SettingsRow label="Cached data" help="Artwork, metadata, and API responses.">
-        <span className="settings-row__value">
-          {cacheSize ?? "Unknown"}
-          {health?.discovery ? `, ${health.discovery.artworkLinkCount} links` : ""}
-        </span>
+        <span className="settings-row__value">{cacheSummary}</span>
       </SettingsRow>
-      {!updating && status?.error ? (
-        <SettingsNote tone="error">Last refresh failed: {status.error}</SettingsNote>
+      {errorMessage ? (
+        <SettingsNote tone="error">Last refresh failed: {errorMessage}</SettingsNote>
       ) : null}
       <SettingsActions>
         <button
           type="button"
           className="btn btn-secondary btn-sm"
           onClick={handleRefreshDiscovery}
-          disabled={updating || requestingDiscoveryRefresh}
+          disabled={refreshing}
         >
-          {updating || requestingDiscoveryRefresh ? <DotLoader size="xs" label={null} /> : null}
+          {refreshing ? <DotLoader size="xs" label={null} /> : null}
           Refresh discovery
         </button>
         <button

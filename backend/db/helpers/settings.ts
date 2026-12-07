@@ -1,6 +1,6 @@
 import crypto from "crypto";
 import * as v from "valibot";
-import { db, dbHelpers } from "../../config/db-sqlite.ts";
+import { db, dbHelpers, getDatabaseDataVersion } from "../../config/db-sqlite.ts";
 import { decryptIntegrations, encryptIntegrations } from "../../config/encryption.ts";
 import { normalizePathMappings, syncPathMappings } from "../../services/pathMappings.ts";
 import {
@@ -168,12 +168,20 @@ function getOrCreateEncryptionKey() {
 
 let settingsCache: AppSettings | null = null;
 let settingsCacheTime = 0;
+let settingsCacheDataVersion = -1;
 const SETTINGS_CACHE_TTL = 60000;
+
+function readWorkerDataVersion() {
+  return process.env.AURRAL_BACKGROUND_WORKER_GROUP
+    ? getDatabaseDataVersion()
+    : settingsCacheDataVersion;
+}
 
 export const settingsOps: SettingsOps = {
   invalidateSettingsCache() {
     settingsCache = null;
     settingsCacheTime = 0;
+    settingsCacheDataVersion = -1;
   },
 
   getJSONSetting(key, schema) {
@@ -222,8 +230,12 @@ export const settingsOps: SettingsOps = {
 
   getSettings() {
     const now = Date.now();
-    const cacheTtl = process.env.AURRAL_BACKGROUND_WORKER_GROUP ? 2000 : SETTINGS_CACHE_TTL;
-    if (settingsCache && now - settingsCacheTime < cacheTtl) {
+    const dataVersion = readWorkerDataVersion();
+    if (
+      settingsCache &&
+      now - settingsCacheTime < SETTINGS_CACHE_TTL &&
+      dataVersion === settingsCacheDataVersion
+    ) {
       return settingsCache;
     }
 
@@ -275,11 +287,46 @@ export const settingsOps: SettingsOps = {
     };
     settingsCache = result;
     settingsCacheTime = Date.now();
+    settingsCacheDataVersion = dataVersion;
     return result;
   },
 
   updateSettings(settings) {
     settingsCache = null;
+    const writeDownloadFolder = (rawPath: unknown) => {
+      const normalized = String(rawPath || "").trim();
+      if (!normalized) {
+        deleteSettingStmt.run("downloadFolderPath");
+        syncDownloadFolderPath(null);
+        return;
+      }
+      const validation = validateDownloadFolderPath(normalized, undefined, { create: true });
+      if (!validation.valid) throw new Error(validation.error);
+      upsertSettingStmt.run("downloadFolderPath", validation.path);
+      syncDownloadFolderPath(validation.path);
+    };
+    const writeStorageAndPlaylists = () => {
+      if (settings.downloadFolderPath !== undefined)
+        writeDownloadFolder(settings.downloadFolderPath);
+      if (settings.pathMappings !== undefined) {
+        const normalizedMappings = normalizePathMappings(settings.pathMappings);
+        upsertSettingStmt.run("pathMappings", dbHelpers.stringifyJSON(normalizedMappings));
+        syncPathMappings(normalizedMappings);
+      }
+      if (settings.flows !== undefined) flowPlaylistConfig.replaceFlows(settings.flows);
+      if (settings.staticPlaylists !== undefined) {
+        flowPlaylistConfig.replaceStaticPlaylists(settings.staticPlaylists);
+      }
+      if (settings.playlistWorker !== undefined) {
+        upsertSettingStmt.run(
+          "playlistWorker",
+          dbHelpers.stringifyJSON(normalizePlaylistWorkerSettings(settings.playlistWorker)),
+        );
+      }
+      if (settings.onboardingComplete !== undefined) {
+        upsertSettingStmt.run("onboardingComplete", settings.onboardingComplete ? "true" : "false");
+      }
+    };
     const updateFn = db.transaction(() => {
       if (settings.integrations) {
         const encKey = getOrCreateEncryptionKey();
@@ -318,42 +365,7 @@ export const settingsOps: SettingsOps = {
           }),
         );
       }
-      if (settings.downloadFolderPath !== undefined) {
-        const normalized = String(settings.downloadFolderPath || "").trim();
-        if (!normalized) {
-          deleteSettingStmt.run("downloadFolderPath");
-          syncDownloadFolderPath(null);
-        } else {
-          const validation = validateDownloadFolderPath(normalized, undefined, {
-            create: true,
-          });
-          if (!validation.valid) {
-            throw new Error(validation.error);
-          }
-          upsertSettingStmt.run("downloadFolderPath", validation.path);
-          syncDownloadFolderPath(validation.path);
-        }
-      }
-      if (settings.pathMappings !== undefined) {
-        const normalizedMappings = normalizePathMappings(settings.pathMappings);
-        upsertSettingStmt.run("pathMappings", dbHelpers.stringifyJSON(normalizedMappings));
-        syncPathMappings(normalizedMappings);
-      }
-      if (settings.flows !== undefined) {
-        flowPlaylistConfig.replaceFlows(settings.flows);
-      }
-      if (settings.staticPlaylists !== undefined) {
-        flowPlaylistConfig.replaceStaticPlaylists(settings.staticPlaylists);
-      }
-      if (settings.playlistWorker !== undefined) {
-        upsertSettingStmt.run(
-          "playlistWorker",
-          dbHelpers.stringifyJSON(normalizePlaylistWorkerSettings(settings.playlistWorker)),
-        );
-      }
-      if (settings.onboardingComplete !== undefined) {
-        upsertSettingStmt.run("onboardingComplete", settings.onboardingComplete ? "true" : "false");
-      }
+      writeStorageAndPlaylists();
     });
     updateFn();
   },

@@ -48,6 +48,89 @@ function describeLink(link: ShareLinkResponse) {
     .join(" · ");
 }
 
+function getStopButtonLabel(kind: ShareLinkResponse["kind"], stopping: boolean) {
+  if (stopping) return "Stopping…";
+  return kind === "playlist" ? "Stop sharing" : "Stop files";
+}
+
+function SharedLinksContent({
+  isPending,
+  isError,
+  onRetry,
+  items,
+  tunnel,
+  tunnelNote,
+  stoppingId,
+  onShare,
+  onStop,
+}: {
+  isPending: boolean;
+  isError: boolean;
+  onRetry: () => void;
+  items: ShareLinkResponse[];
+  tunnel?: string;
+  tunnelNote: string | null;
+  stoppingId: ShareLinkResponse["id"] | null;
+  onShare: (link: ShareLinkResponse) => void;
+  onStop: (link: ShareLinkResponse) => void;
+}) {
+  if (isPending) {
+    return (
+      <p className="settings-loading">
+        <DotLoader size="sm" label={null} /> Loading…
+      </p>
+    );
+  }
+  if (isError) {
+    return (
+      <SettingsNote tone="warning">
+        Couldn&apos;t load your shared links.{" "}
+        <button type="button" className="settings-link" onClick={onRetry}>
+          Try again
+        </button>
+      </SettingsNote>
+    );
+  }
+  if (items.length === 0) {
+    return (
+      <p className="settings-group__note">
+        No shared links. Turn on Share my files when you share music.
+      </p>
+    );
+  }
+  return (
+    <>
+      {tunnelNote ? (
+        <SettingsNote tone={tunnel === "starting" ? "default" : "warning"}>
+          {tunnelNote}
+        </SettingsNote>
+      ) : null}
+      {items.map((link) => {
+        const stopping = stoppingId === link.id;
+        return (
+          <SettingsRow key={link.id} label={link.title} help={describeLink(link)}>
+            <button
+              type="button"
+              className="btn btn-secondary btn-sm"
+              onClick={() => onShare(link)}
+            >
+              Share link
+            </button>
+            <button
+              type="button"
+              className="btn btn-ghost btn-sm"
+              onClick={() => onStop(link)}
+              disabled={stopping}
+            >
+              {getStopButtonLabel(link.kind, stopping)}
+            </button>
+          </SettingsRow>
+        );
+      })}
+    </>
+  );
+}
+
 export function SharedLinksSection({ back }: { back?: string } = {}) {
   const { user } = useAuth();
   const { showSuccess, showError } = useToast();
@@ -59,7 +142,7 @@ export function SharedLinksSection({ back }: { back?: string } = {}) {
     enabled: user?.id != null,
     refetchInterval: (query) => {
       const data = query.state.data;
-      return data?.links?.some(
+      return data?.links.some(
         (link) => link.shareFiles && (!link.expiresAt || link.expiresAt > Date.now()),
       ) && data.tunnel !== "online"
         ? 5000
@@ -105,65 +188,26 @@ export function SharedLinksSection({ back }: { back?: string } = {}) {
 
   const items = links.data?.links || [];
   const tunnel = links.data?.tunnel;
-  const tunnelNote =
-    items.some((link) => link.shareFiles && (!link.expiresAt || link.expiresAt > Date.now())) &&
-    tunnel
-      ? TUNNEL_NOTES[tunnel]
-      : null;
+  const hasActiveFileShare = items.some(
+    (link) => link.shareFiles && (!link.expiresAt || link.expiresAt > Date.now()),
+  );
+  const tunnelNote = hasActiveFileShare && tunnel ? (TUNNEL_NOTES[tunnel] ?? null) : null;
+  const stoppingId = stop.isPending ? stop.variables.id : null;
 
   return (
     <SettingsPage title="Shared links" back={back}>
       <SettingsGroup note="Stopping ends file access right away. A stopped playlist link stops working.">
-        {links.isPending ? (
-          <p className="settings-loading">
-            <DotLoader size="sm" label={null} /> Loading…
-          </p>
-        ) : links.isError ? (
-          <SettingsNote tone="warning">
-            Couldn&apos;t load your shared links.{" "}
-            <button type="button" className="settings-link" onClick={() => links.refetch()}>
-              Try again
-            </button>
-          </SettingsNote>
-        ) : items.length === 0 ? (
-          <p className="settings-group__note">
-            No shared links. Turn on Share my files when you share music.
-          </p>
-        ) : (
-          <>
-            {tunnelNote ? (
-              <SettingsNote tone={links.data?.tunnel === "starting" ? "default" : "warning"}>
-                {tunnelNote}
-              </SettingsNote>
-            ) : null}
-            {items.map((link) => {
-              const stopping = stop.isPending && stop.variables?.id === link.id;
-              return (
-                <SettingsRow key={link.id} label={link.title} help={describeLink(link)}>
-                  <button
-                    type="button"
-                    className="btn btn-secondary btn-sm"
-                    onClick={() => share(link)}
-                  >
-                    Share link
-                  </button>
-                  <button
-                    type="button"
-                    className="btn btn-ghost btn-sm"
-                    onClick={() => stop.mutate(link)}
-                    disabled={stopping}
-                  >
-                    {stopping
-                      ? "Stopping…"
-                      : link.kind === "playlist"
-                        ? "Stop sharing"
-                        : "Stop files"}
-                  </button>
-                </SettingsRow>
-              );
-            })}
-          </>
-        )}
+        <SharedLinksContent
+          isPending={links.isPending}
+          isError={links.isError}
+          onRetry={() => void links.refetch()}
+          items={items}
+          tunnel={tunnel}
+          tunnelNote={tunnelNote}
+          stoppingId={stoppingId}
+          onShare={(link) => void share(link)}
+          onStop={(link) => stop.mutate(link)}
+        />
       </SettingsGroup>
     </SettingsPage>
   );

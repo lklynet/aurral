@@ -40,26 +40,23 @@ export type ActivityRowActionProps = {
   onInfo?: (request: ActivityRequest) => void;
 };
 
+const STATUS_META_BY_STATUS: Partial<
+  Record<string, { icon: typeof CheckCircle2 | null; fallbackLabel: string; tone: string }>
+> = {
+  completed: { icon: CheckCircle2, fallbackLabel: "Done", tone: "success" },
+  available: { icon: CheckCircle2, fallbackLabel: "Done", tone: "success" },
+  unchanged: { icon: CheckCircle2, fallbackLabel: "Unchanged", tone: "muted" },
+  failed: { icon: AlertCircle, fallbackLabel: "Failed", tone: "failed" },
+  cancelled: { icon: XCircle, fallbackLabel: "Cancelled", tone: "pending" },
+  blocked: { icon: Eye, fallbackLabel: "Needs review", tone: "review" },
+  processing: { icon: null, fallbackLabel: "In progress", tone: "active" },
+};
+
+const DEFAULT_STATUS_META = { icon: Clock, fallbackLabel: "Requested", tone: "pending" };
+
 export function getStatusMeta(request: ActivityRequest) {
-  if (request.status === "completed" || request.status === "available") {
-    return { icon: CheckCircle2, label: request.statusLabel || "Done", tone: "success" };
-  }
-  if (request.status === "unchanged") {
-    return { icon: CheckCircle2, label: request.statusLabel || "Unchanged", tone: "muted" };
-  }
-  if (request.status === "failed") {
-    return { icon: AlertCircle, label: request.statusLabel || "Failed", tone: "failed" };
-  }
-  if (request.status === "cancelled") {
-    return { icon: XCircle, label: request.statusLabel || "Cancelled", tone: "pending" };
-  }
-  if (request.status === "blocked") {
-    return { icon: Eye, label: request.statusLabel || "Needs review", tone: "review" };
-  }
-  if (request.status === "processing") {
-    return { icon: null, label: request.statusLabel || "In progress", tone: "active" };
-  }
-  return { icon: Clock, label: request.statusLabel || "Requested", tone: "pending" };
+  const entry = STATUS_META_BY_STATUS[request.status] ?? DEFAULT_STATUS_META;
+  return { icon: entry.icon, label: request.statusLabel || entry.fallbackLabel, tone: entry.tone };
 }
 
 export function getRequestTitle(request: ActivityRequest) {
@@ -100,6 +97,136 @@ export function ActivityStatusIcon({ request }: { request: ActivityRequest }) {
   );
 }
 
+function ReviewActionButtons({
+  jobId,
+  reviewingJob,
+  onApprove,
+  onDeny,
+}: {
+  jobId: string | null | undefined;
+  reviewingJob: "approve" | "deny" | undefined;
+  onApprove: (jobId: string | null | undefined) => void;
+  onDeny: (jobId: string | null | undefined) => void;
+}) {
+  const isApproving = reviewingJob === "approve";
+  const isDenying = reviewingJob === "deny";
+  const busy = isApproving || isDenying;
+  return (
+    <>
+      <TooltipButton
+        className="native-library-icon-button activity-row__action--approve"
+        onClick={() => onApprove(jobId)}
+        disabled={busy}
+        aria-busy={isApproving}
+        label="Approve track"
+      >
+        {isApproving ? <DotLoader size="sm" label={null} /> : <CheckCircle2 aria-hidden="true" />}
+      </TooltipButton>
+      <TooltipButton
+        className="native-library-icon-button activity-row__action--deny"
+        onClick={() => onDeny(jobId)}
+        disabled={busy}
+        aria-busy={isDenying}
+        label="Deny track"
+      >
+        {isDenying ? <DotLoader size="sm" label={null} /> : <XCircle aria-hidden="true" />}
+      </TooltipButton>
+    </>
+  );
+}
+
+function getRetryActionLabel(retrying: boolean, canCancel: boolean) {
+  if (retrying) return "Restarting download";
+  return canCancel ? "Restart download" : "Retry download";
+}
+
+function ControlActionButtons({
+  request,
+  activeControl,
+  canCancel,
+  canManualSearch,
+  canRetry,
+  onCancel,
+  onManualSearch,
+  onRetry,
+}: {
+  request: ActivityRequest;
+  activeControl: "cancel" | "retry" | undefined;
+  canCancel: boolean;
+  canManualSearch: boolean;
+  canRetry: boolean;
+  onCancel: (jobId: string | null | undefined) => void;
+  onManualSearch: (request: ActivityRequest) => void;
+  onRetry: (jobId: string | null | undefined) => void;
+}) {
+  const busy = Boolean(activeControl);
+  const cancelling = activeControl === "cancel";
+  const retrying = activeControl === "retry";
+  return (
+    <>
+      {canCancel ? (
+        <TooltipButton
+          className="native-library-icon-button activity-row__action--cancel"
+          onClick={() => onCancel(request.jobId)}
+          disabled={busy}
+          aria-busy={cancelling}
+          label={cancelling ? "Cancelling download" : "Cancel download"}
+        >
+          {cancelling ? <DotLoader size="sm" label={null} /> : <X aria-hidden="true" />}
+        </TooltipButton>
+      ) : null}
+      {canManualSearch ? (
+        <TooltipButton
+          className="native-library-icon-button"
+          onClick={() => onManualSearch(request)}
+          disabled={busy}
+          label="Choose a download manually"
+        >
+          <ListFilter aria-hidden="true" />
+        </TooltipButton>
+      ) : null}
+      {canRetry ? (
+        <TooltipButton
+          className="native-library-icon-button"
+          onClick={() => onRetry(request.jobId)}
+          disabled={busy}
+          aria-busy={retrying}
+          label={getRetryActionLabel(retrying, canCancel)}
+        >
+          {retrying ? <DotLoader size="sm" label={null} /> : <RotateCcw aria-hidden="true" />}
+        </TooltipButton>
+      ) : null}
+    </>
+  );
+}
+
+function resolveRowActionFlags(request: ActivityRequest, hasPlaylistAccess: boolean) {
+  const blocked = isBlockedTrack(request);
+  const canCancel = Boolean(request.canControl && isCancelableDownload(request));
+  const hasJob = request.kind === "track_download" && Boolean(request.jobId) && !request.jobRemoved;
+  const canRetry = [
+    hasJob,
+    request.canControl,
+    ["pending", "processing", "failed", "cancelled"].includes(request.status),
+    !blocked,
+  ].every(Boolean);
+  const canManualSearch = [
+    hasPlaylistAccess,
+    hasJob,
+    request.status === "failed",
+    !request.upgrade,
+  ].every(Boolean);
+  return { blocked, canCancel, canRetry, canManualSearch };
+}
+
+function resolveReviewTrackName(request: ActivityRequest) {
+  return (
+    String(request.trackName || "").trim() ||
+    request.title.replace(/^Review needed for /, "") ||
+    "track"
+  );
+}
+
 export function ActivityRowActions({
   request,
   reviewingJobs,
@@ -115,24 +242,13 @@ export function ActivityRowActions({
   onPreview,
   onInfo,
 }: Omit<ActivityRowActionProps, "jobErrors"> & { request: ActivityRequest }) {
-  const blocked = isBlockedTrack(request);
-  const trackName =
-    String(request.trackName || "").trim() ||
-    request.title?.replace(/^Review needed for /, "") ||
-    "track";
+  const { blocked, canCancel, canRetry, canManualSearch } = resolveRowActionFlags(
+    request,
+    hasPlaylistAccess,
+  );
+  const trackName = resolveReviewTrackName(request);
   const reviewingJob = request.jobId ? reviewingJobs[request.jobId] : undefined;
-  const isApproving = reviewingJob === "approve";
-  const isDenying = reviewingJob === "deny";
   const activeControl = request.jobId ? controllingJobs[request.jobId] : undefined;
-  const canCancel = request.canControl && isCancelableDownload(request);
-  const hasJob = request.kind === "track_download" && !!request.jobId && !request.jobRemoved;
-  const canRetry =
-    hasJob &&
-    request.canControl &&
-    ["pending", "processing", "failed", "cancelled"].includes(request.status) &&
-    !blocked;
-  const canManualSearch =
-    hasPlaylistAccess && hasJob && request.status === "failed" && !request.upgrade;
   const isThisPlaying = currentTrack?.id === String(request.jobId) && isPlaying;
 
   return (
@@ -147,77 +263,23 @@ export function ActivityRowActions({
         </TooltipButton>
       ) : null}
       {blocked && request.canReview ? (
-        <>
-          <TooltipButton
-            className="native-library-icon-button activity-row__action--approve"
-            onClick={() => onApprove(request.jobId)}
-            disabled={isApproving || isDenying}
-            aria-busy={isApproving}
-            label="Approve track"
-          >
-            {isApproving ? (
-              <DotLoader size="sm" label={null} />
-            ) : (
-              <CheckCircle2 aria-hidden="true" />
-            )}
-          </TooltipButton>
-          <TooltipButton
-            className="native-library-icon-button activity-row__action--deny"
-            onClick={() => onDeny(request.jobId)}
-            disabled={isApproving || isDenying}
-            aria-busy={isDenying}
-            label="Deny track"
-          >
-            {isDenying ? <DotLoader size="sm" label={null} /> : <XCircle aria-hidden="true" />}
-          </TooltipButton>
-        </>
+        <ReviewActionButtons
+          jobId={request.jobId}
+          reviewingJob={reviewingJob}
+          onApprove={onApprove}
+          onDeny={onDeny}
+        />
       ) : null}
-      {canCancel ? (
-        <TooltipButton
-          className="native-library-icon-button activity-row__action--cancel"
-          onClick={() => onCancel(request.jobId)}
-          disabled={Boolean(activeControl)}
-          aria-busy={activeControl === "cancel"}
-          label={activeControl === "cancel" ? "Cancelling download" : "Cancel download"}
-        >
-          {activeControl === "cancel" ? (
-            <DotLoader size="sm" label={null} />
-          ) : (
-            <X aria-hidden="true" />
-          )}
-        </TooltipButton>
-      ) : null}
-      {canManualSearch ? (
-        <TooltipButton
-          className="native-library-icon-button"
-          onClick={() => onManualSearch(request)}
-          disabled={Boolean(activeControl)}
-          label="Choose a download manually"
-        >
-          <ListFilter aria-hidden="true" />
-        </TooltipButton>
-      ) : null}
-      {canRetry ? (
-        <TooltipButton
-          className="native-library-icon-button"
-          onClick={() => onRetry(request.jobId)}
-          disabled={Boolean(activeControl)}
-          aria-busy={activeControl === "retry"}
-          label={
-            activeControl === "retry"
-              ? "Restarting download"
-              : canCancel
-                ? "Restart download"
-                : "Retry download"
-          }
-        >
-          {activeControl === "retry" ? (
-            <DotLoader size="sm" label={null} />
-          ) : (
-            <RotateCcw aria-hidden="true" />
-          )}
-        </TooltipButton>
-      ) : null}
+      <ControlActionButtons
+        request={request}
+        activeControl={activeControl}
+        canCancel={canCancel}
+        canManualSearch={canManualSearch}
+        canRetry={canRetry}
+        onCancel={onCancel}
+        onManualSearch={onManualSearch}
+        onRetry={onRetry}
+      />
       <TooltipButton
         className="native-library-icon-button"
         onClick={() => onInfo?.(request)}

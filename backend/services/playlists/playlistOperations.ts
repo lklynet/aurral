@@ -254,6 +254,34 @@ const recordPlaylistHistory = (playlistId: string, { tracksQueued = 0, tracksReu
   });
 };
 
+function validateFlowRunState(
+  safeFlowId: string,
+  tokenScope: unknown,
+  token: unknown,
+  requireEnabled: unknown,
+): { outcome: FlowOutcome } | { flow: FlowConfig } {
+  if (!isLatestPlaylistOperationToken(tokenScope, token)) return { outcome: { cancelled: true } };
+  const flow = flowPlaylistConfig.getFlow(safeFlowId);
+  if (!flow) return { outcome: { missing: true } };
+  if (Boolean(requireEnabled) && flow.enabled !== true) return { outcome: { skipped: true } };
+  if (!isOwnerActive(flow.ownerUserId)) return { outcome: { skipped: true, inactiveOwner: true } };
+  return { flow };
+}
+
+function resolveFlowRunSize(size: unknown, flowSize: number) {
+  const parsed = Number(size);
+  return Number.isFinite(parsed) && parsed > 0 ? parsed : flowSize || DEFAULT_FLOW_SIZE;
+}
+
+function recordFlowSeedOutcome(safeFlowId: string, result: FlowOutcome) {
+  if (Array.isArray(result.jobIds)) rescanLibraryForFlows([safeFlowId]);
+  if (result.tracksQueued && result.tracksQueued > 0) {
+    recordFlowTracksGenerated({ flowId: safeFlowId, tracksQueued: result.tracksQueued });
+  } else {
+    recordFlowTracksGenerated({ flowId: safeFlowId, tracksFound: result.jobIds?.length });
+  }
+}
+
 async function runFlowSeed({
   flowId,
   size = null,
@@ -264,18 +292,10 @@ async function runFlowSeed({
 }: OperationPayload = {}) {
   const safeFlowId = String(flowId || "").trim();
   if (!safeFlowId) return { missing: true };
-  if (!isLatestPlaylistOperationToken(tokenScope, token)) {
-    return { cancelled: true };
-  }
-  const flow = flowPlaylistConfig.getFlow(safeFlowId);
-  if (!flow) return { missing: true };
-  if (requireEnabled && flow.enabled !== true) return { skipped: true };
-  if (!isOwnerActive(flow.ownerUserId)) return { skipped: true, inactiveOwner: true };
-  const effectiveSize =
-    Number.isFinite(Number(size)) && Number(size) > 0
-      ? Number(size)
-      : flow.size || DEFAULT_FLOW_SIZE;
-  const spec = flowRunSpec(flow);
+  const initial = validateFlowRunState(safeFlowId, tokenScope, token, requireEnabled);
+  if ("outcome" in initial) return initial.outcome;
+  const effectiveSize = resolveFlowRunSize(size, initial.flow.size);
+  const spec = flowRunSpec(initial.flow);
   const recipe = JSON.stringify(spec);
   const assertRecipeUnchanged = (current: FlowConfig) => {
     if (JSON.stringify(flowRunSpec(current)) !== recipe) {
@@ -290,16 +310,9 @@ async function runFlowSeed({
     withPlaylistMutation(
       safeFlowId,
       async (): Promise<FlowOutcome> => {
-        if (!isLatestPlaylistOperationToken(tokenScope, token)) {
-          return { cancelled: true };
-        }
-        const latestFlow = flowPlaylistConfig.getFlow(safeFlowId);
-        if (!latestFlow) return { missing: true };
-        if (requireEnabled && latestFlow.enabled !== true) return { skipped: true };
-        if (!isOwnerActive(latestFlow.ownerUserId)) {
-          return { skipped: true, inactiveOwner: true };
-        }
-        assertRecipeUnchanged(latestFlow);
+        const checked = validateFlowRunState(safeFlowId, tokenScope, token, requireEnabled);
+        if ("outcome" in checked) return checked.outcome;
+        assertRecipeUnchanged(checked.flow);
 
         activatePlaylistDownloadGeneration(safeFlowId);
         recordFlowGenerationStarted({ flowId: safeFlowId });
@@ -309,37 +322,28 @@ async function runFlowSeed({
         if (!isLatestPlaylistOperationToken(tokenScope, token)) {
           return { cancelled: true };
         }
-        const autoDownload = latestFlow.autoDownload && isAnyDownloadSourceConfigured();
-        const seeded = await flowSeedingWorker().seedFlowRun(safeFlowId, latestFlow, {
+        const autoDownload = checked.flow.autoDownload && isAnyDownloadSourceConfigured();
+        const seeded = await flowSeedingWorker().seedFlowRun(safeFlowId, checked.flow, {
           size: effectiveSize,
           plan: preparedPlan,
           saved: !autoDownload,
         });
         if (!autoDownload) await reuseSavedFlowTracks(safeFlowId, seeded.jobIds);
         playlistManager.requestPlaylistSync([safeFlowId]);
-        if (scheduleNext) {
-          flowPlaylistConfig.scheduleNextRun(safeFlowId);
-        }
+        if (scheduleNext) flowPlaylistConfig.scheduleNextRun(safeFlowId);
         return {
-          jobIds: seeded?.jobIds || [],
+          jobIds: seeded.jobIds,
           tracksQueued: autoDownload ? seeded.tracksQueued : 0,
           empty: seeded.tracksQueued === 0,
-          flowName: latestFlow.name,
+          flowName: checked.flow.name,
         };
       },
       {
         clearPending: false,
         async beforeMutation(): Promise<FlowOutcome | undefined> {
-          if (!isLatestPlaylistOperationToken(tokenScope, token)) {
-            return { cancelled: true };
-          }
-          const current = flowPlaylistConfig.getFlow(safeFlowId);
-          if (!current) return { missing: true };
-          if (requireEnabled && current.enabled !== true) return { skipped: true };
-          if (!isOwnerActive(current.ownerUserId)) {
-            return { skipped: true, inactiveOwner: true };
-          }
-          assertRecipeUnchanged(current);
+          const checked = validateFlowRunState(safeFlowId, tokenScope, token, requireEnabled);
+          if ("outcome" in checked) return checked.outcome;
+          assertRecipeUnchanged(checked.flow);
           const existingFlowJobs = downloadTracker.getByPlaylistId(safeFlowId);
           await cancelPlaylistDownloadWork(safeFlowId, existingFlowJobs, { lock: false });
           if (!isLatestPlaylistOperationToken(tokenScope, token)) {
@@ -351,15 +355,7 @@ async function runFlowSeed({
     ),
   );
 
-  if (Array.isArray(result?.jobIds)) rescanLibraryForFlows([safeFlowId]);
-  if (result?.tracksQueued && result.tracksQueued > 0) {
-    recordFlowTracksGenerated({
-      flowId: safeFlowId,
-      tracksQueued: result.tracksQueued,
-    });
-  } else {
-    recordFlowTracksGenerated({ flowId: safeFlowId, tracksFound: result?.jobIds?.length });
-  }
+  recordFlowSeedOutcome(safeFlowId, result);
   return result;
 }
 
@@ -410,15 +406,14 @@ async function deleteFlow({ flowId, tokenScope = null, token = null }: Operation
     return { cancelled: true };
   }
   await cancelPlaylistDownloadWork(safeFlowId, downloadTracker.getByPlaylistId(safeFlowId));
-  let didDelete = false;
-  await withPlaylistMutation(safeFlowId, async () => {
+  const didDelete = await withPlaylistMutation(safeFlowId, async () => {
     if (!isLatestPlaylistOperationToken(tokenScope, token)) {
-      return;
+      return false;
     }
     void downloadWorker.setRetryCyclePaused(safeFlowId, false);
     await playlistManager.weeklyReset([safeFlowId]);
     downloadTracker.clearByPlaylistId(safeFlowId);
-    didDelete = flowPlaylistConfig.deleteFlow(safeFlowId);
+    return flowPlaylistConfig.deleteFlow(safeFlowId);
   });
   if (didDelete) {
     playlistManager.requestPlaylistSync([safeFlowId]);
@@ -464,44 +459,34 @@ function afterTracksLinked(
   schedulePlaylistMbidEnrichment(playlistId, { reason, priority: 5 });
 }
 
-async function createStaticPlaylist({
-  playlistId,
-  name,
-  sourceName = null,
-  sourceFlowId = null,
-  discoverPresetId = null,
-  tracks = [],
-  ownerUserId = null,
-  importSource = null,
-  description = null,
-  downloadMissing = true,
-}: OperationPayload = {}) {
-  const safePlaylistId = String(playlistId || "").trim() || randomUUID();
+async function createStaticPlaylist(payload: OperationPayload = {}) {
+  const safePlaylistId = String(payload.playlistId || "").trim() || randomUUID();
   const existing = flowPlaylistConfig.getStaticPlaylist(safePlaylistId);
   if (existing) {
     return { success: true, playlist: existing, tracksQueued: 0, tracksReused: 0, jobIds: [] };
   }
+  const ownerUserId = payload.ownerUserId ?? null;
   const allowedTracks = filterBlockedPlaylistTracks(
     ownerUserId,
-    normalizeTrackList(await linkIndexedFiles(tracks, ownerUserId)),
+    normalizeTrackList(await linkIndexedFiles(payload.tracks ?? [], ownerUserId)),
   );
   const linked = await linkTracksToLibrary(allowedTracks, {
     startedByPlaylist: safePlaylistId,
-    download: downloadMissing !== false,
+    download: payload.downloadMissing !== false,
   });
   let playlist;
   try {
     playlist = linked.commit(() =>
       flowPlaylistConfig.createStaticPlaylist({
         id: safePlaylistId,
-        name,
-        sourceName,
-        sourceFlowId,
-        discoverPresetId,
+        name: payload.name,
+        sourceName: payload.sourceName ?? null,
+        sourceFlowId: payload.sourceFlowId ?? null,
+        discoverPresetId: payload.discoverPresetId ?? null,
         tracks: linked.tracks,
         ownerUserId,
-        importSource: isRecord(importSource) ? importSource : null,
-        description,
+        importSource: isRecord(payload.importSource) ? payload.importSource : null,
+        description: payload.description ?? null,
       }),
     );
   } catch (error) {
@@ -617,96 +602,136 @@ function matchCurrentTracks(
         return Boolean(job) && !recordingsConflict(job, merged) && !jobAlbumConflicts(job, merged);
       });
       if (match === undefined) return;
-      assigned.set(index, unused.get(match)!);
+      const matchedTrack = unused.get(match);
+      if (!matchedTrack) return;
+      assigned.set(index, matchedTrack);
       unused.delete(match);
     });
   }
-  return { assigned, unusedJobIds: [...unused.values()].map((track) => track.canonicalJobId!) };
+  return {
+    assigned,
+    unusedJobIds: [...unused.values()].flatMap((track) =>
+      track.canonicalJobId ? [track.canonicalJobId] : [],
+    ),
+  };
 }
 
-async function updateStaticPlaylistLocked({
-  playlistId,
-  name = null,
-  tracks = [],
-  hasNameUpdate = false,
-  hasTracksUpdate = false,
-  hasImportSourceUpdate = false,
-  importSource = null,
-  mergeImportSource = false,
-}: OperationPayload = {}) {
-  const safePlaylistId = String(playlistId || "").trim();
-  const currentPlaylist = flowPlaylistConfig.getStaticPlaylist(safePlaylistId);
-  if (!currentPlaylist) return { missing: true };
-  const importSourcePatch = isRecord(importSource) ? importSource : null;
-  const safeName = hasNameUpdate
-    ? String(name || "").trim()
-    : String(currentPlaylist.name || "").trim();
-  const nextImportSource = (stored: StaticPlaylist["importSource"]) => {
+function buildStaticPlaylistMetadataPatch(
+  lockedImportSource: StaticPlaylist["importSource"],
+  safeName: string,
+  payload: {
+    hasNameUpdate: boolean;
+    hasImportSourceUpdate: boolean;
+    mergeImportSource: boolean;
+    importSourcePatch: Record<string, unknown> | null;
+  },
+) {
+  const nextImportSource = () => {
     const next =
-      mergeImportSource && hasImportSourceUpdate
-        ? { ...stored, ...importSourcePatch }
-        : importSourcePatch;
-    return next && stored && next.syncEnabled !== stored.syncEnabled
+      payload.mergeImportSource && payload.hasImportSourceUpdate
+        ? { ...lockedImportSource, ...payload.importSourcePatch }
+        : payload.importSourcePatch;
+    return next && lockedImportSource && next.syncEnabled !== lockedImportSource.syncEnabled
       ? { ...next, lastSyncError: null }
       : next;
   };
-  const normalizedTracks = hasTracksUpdate
-    ? filterBlockedPlaylistTracks(currentPlaylist.ownerUserId, normalizeTrackList(tracks))
-    : [];
-  let createdJobIds: string[] = [];
-  const result = await withPlaylistMutationLock(safePlaylistId, async () => {
-    const lockedPlaylist = flowPlaylistConfig.getStaticPlaylist(safePlaylistId);
-    if (!lockedPlaylist) return null;
-    const lockedImportSource = lockedPlaylist.importSource || currentPlaylist.importSource;
-    const metadata = {
-      ...(!!hasNameUpdate && { name: safeName }),
-      ...(!!hasImportSourceUpdate && { importSource: nextImportSource(lockedImportSource) }),
-    };
-    if (lockedPlaylist.memberUserIds && (hasTracksUpdate || metadata.importSource?.syncEnabled)) {
-      throw new Error("A playlist with collaborators can't sync or be replaced");
-    }
-    if (!hasTracksUpdate) {
-      return { playlist: flowPlaylistConfig.updateStaticPlaylist(safePlaylistId, metadata) };
-    }
-    const { assigned, unusedJobIds } = matchCurrentTracks(
-      lockedPlaylist.tracks,
-      normalizedTracks,
-      mergeImportSource
-        ? [buildPlaylistTrackIdentity, buildImportTrackIdentity, buildCoreTrackIdentity]
-        : [buildPlaylistTrackIdentity],
-    );
-    const linked = await linkTracksToLibrary(
-      normalizedTracks.filter((_, index) => !assigned.has(index)),
-      { startedByPlaylist: safePlaylistId },
-    );
-    createdJobIds = linked.createdJobIds;
-    const linkedTracks = [...linked.tracks];
-    const nextTracks = normalizedTracks.map((track, index) => {
-      const current = assigned.get(index);
-      if (!current) return linkedTracks.shift()!;
-      return {
-        ...mergePreservedPlaylistTrack(current, track),
-        canonicalJobId: current.canonicalJobId,
-      };
-    });
-    const keptJobIds = new Set(nextTracks.map((track) => track.canonicalJobId));
+  return {
+    ...(payload.hasNameUpdate && { name: safeName }),
+    ...(payload.hasImportSourceUpdate && { importSource: nextImportSource() }),
+  };
+}
+
+function combineAssignedAndLinkedTracks(
+  normalizedTracks: PlaylistTrack[],
+  assigned: Map<number, StaticPlaylist["tracks"][number]>,
+  linkedTracks: PlaylistTrack[],
+) {
+  const remainingLinked = [...linkedTracks];
+  return normalizedTracks.map((track, index) => {
+    const current = assigned.get(index);
+    if (!current) return remainingLinked.shift() ?? track;
     return {
-      playlist: linked.commit(() =>
-        flowPlaylistConfig.updateStaticPlaylist(safePlaylistId, {
-          ...metadata,
-          tracks: nextTracks,
-        }),
-      ),
-      linked,
-      tracksReused: assigned.size + linked.reusedCount,
-      removedJobIds: unusedJobIds.filter((jobId) => !keptJobIds.has(jobId)),
-      dropFiles: Boolean(mergeImportSource && lockedImportSource?.keepRemovedTracks === false),
+      ...mergePreservedPlaylistTrack(current, track),
+      canonicalJobId: current.canonicalJobId,
     };
-  }).catch(async (error: unknown) => {
-    await discardLibraryJobs(createdJobIds);
-    throw error;
   });
-  if (!result?.playlist) return { missing: true };
+}
+
+async function applyStaticPlaylistUpdateInsideLock({
+  safePlaylistId,
+  currentPlaylist,
+  safeName,
+  normalizedTracks,
+  hasNameUpdate,
+  hasTracksUpdate,
+  hasImportSourceUpdate,
+  mergeImportSource,
+  importSourcePatch,
+  onCreatedJobIds,
+}: {
+  safePlaylistId: string;
+  currentPlaylist: StaticPlaylist;
+  safeName: string;
+  normalizedTracks: PlaylistTrack[];
+  hasNameUpdate: boolean;
+  hasTracksUpdate: boolean;
+  hasImportSourceUpdate: boolean;
+  mergeImportSource: boolean;
+  importSourcePatch: Record<string, unknown> | null;
+  onCreatedJobIds: (ids: string[]) => void;
+}) {
+  const lockedPlaylist = flowPlaylistConfig.getStaticPlaylist(safePlaylistId);
+  if (!lockedPlaylist) return null;
+  const lockedImportSource = lockedPlaylist.importSource || currentPlaylist.importSource;
+  const metadata = buildStaticPlaylistMetadataPatch(lockedImportSource, safeName, {
+    hasNameUpdate,
+    hasImportSourceUpdate,
+    mergeImportSource,
+    importSourcePatch,
+  });
+  if (lockedPlaylist.memberUserIds && (hasTracksUpdate || metadata.importSource?.syncEnabled)) {
+    throw new Error("A playlist with collaborators can't sync or be replaced");
+  }
+  if (!hasTracksUpdate) {
+    return { playlist: flowPlaylistConfig.updateStaticPlaylist(safePlaylistId, metadata) };
+  }
+  const { assigned, unusedJobIds } = matchCurrentTracks(
+    lockedPlaylist.tracks,
+    normalizedTracks,
+    mergeImportSource
+      ? [buildPlaylistTrackIdentity, buildImportTrackIdentity, buildCoreTrackIdentity]
+      : [buildPlaylistTrackIdentity],
+  );
+  const linked = await linkTracksToLibrary(
+    normalizedTracks.filter((_, index) => !assigned.has(index)),
+    { startedByPlaylist: safePlaylistId },
+  );
+  onCreatedJobIds(linked.createdJobIds);
+  const nextTracks = combineAssignedAndLinkedTracks(normalizedTracks, assigned, linked.tracks);
+  const keptJobIds = new Set(nextTracks.map((track) => track.canonicalJobId));
+  return {
+    playlist: linked.commit(() =>
+      flowPlaylistConfig.updateStaticPlaylist(safePlaylistId, {
+        ...metadata,
+        tracks: nextTracks,
+      }),
+    ),
+    linked,
+    tracksReused: assigned.size + linked.reusedCount,
+    removedJobIds: unusedJobIds.filter((jobId) => !keptJobIds.has(jobId)),
+    dropFiles: Boolean(mergeImportSource && lockedImportSource?.keepRemovedTracks === false),
+  };
+}
+
+async function finalizeStaticPlaylistUpdate(
+  safePlaylistId: string,
+  hasTracksUpdate: boolean,
+  result: NonNullable<Awaited<ReturnType<typeof applyStaticPlaylistUpdateInsideLock>>> & {
+    playlist: NonNullable<
+      NonNullable<Awaited<ReturnType<typeof applyStaticPlaylistUpdateInsideLock>>>["playlist"]
+    >;
+  },
+) {
   const { playlist, linked, tracksReused = 0, removedJobIds = [], dropFiles } = result;
   await releaseLibraryJobs(safePlaylistId, removedJobIds, { dropFiles });
   const tracksQueued = linked?.queuedJobIds.length ?? 0;
@@ -717,7 +742,53 @@ async function updateStaticPlaylistLocked({
     reason: hasTracksUpdate ? "static-playlist-track-update" : "static-playlist-update",
     priority: 5,
   });
-  return { success: true, playlist, tracksQueued, tracksReused };
+  return { playlist, tracksQueued, tracksReused };
+}
+
+async function updateStaticPlaylistLocked(payload: OperationPayload = {}) {
+  const safePlaylistId = String(payload.playlistId || "").trim();
+  const currentPlaylist = flowPlaylistConfig.getStaticPlaylist(safePlaylistId);
+  if (!currentPlaylist) return { missing: true };
+  const hasNameUpdate = Boolean(payload.hasNameUpdate);
+  const hasTracksUpdate = Boolean(payload.hasTracksUpdate);
+  const safeName = String((hasNameUpdate ? payload.name : currentPlaylist.name) || "").trim();
+  const normalizedTracks = hasTracksUpdate
+    ? filterBlockedPlaylistTracks(
+        currentPlaylist.ownerUserId,
+        normalizeTrackList(payload.tracks ?? []),
+      )
+    : [];
+  let createdJobIds: string[] = [];
+  const result = await withPlaylistMutationLock(safePlaylistId, () =>
+    applyStaticPlaylistUpdateInsideLock({
+      safePlaylistId,
+      currentPlaylist,
+      safeName,
+      normalizedTracks,
+      hasNameUpdate,
+      hasTracksUpdate,
+      hasImportSourceUpdate: Boolean(payload.hasImportSourceUpdate),
+      mergeImportSource: Boolean(payload.mergeImportSource),
+      importSourcePatch: isRecord(payload.importSource) ? payload.importSource : null,
+      onCreatedJobIds: (ids) => {
+        createdJobIds = ids;
+      },
+    }),
+  ).catch(async (error: unknown) => {
+    await discardLibraryJobs(createdJobIds);
+    throw error;
+  });
+  if (!result?.playlist) return { missing: true };
+  const finalized = await finalizeStaticPlaylistUpdate(safePlaylistId, hasTracksUpdate, {
+    ...result,
+    playlist: result.playlist,
+  });
+  return {
+    success: true,
+    playlist: finalized.playlist,
+    tracksQueued: finalized.tracksQueued,
+    tracksReused: finalized.tracksReused,
+  };
 }
 
 export const updateStaticPlaylist = (payload: OperationPayload) =>
@@ -757,67 +828,42 @@ export async function reorderStaticPlaylistTracks(playlistId: string, jobIds: st
   return playlist;
 }
 
-async function researchPlaylistTrack({ playlistId, jobId }: OperationPayload = {}) {
-  const safePlaylistId = String(playlistId || "").trim();
-  const safeJobId = String(jobId || "").trim();
-  const staticPlaylist = flowPlaylistConfig.getStaticPlaylist(safePlaylistId);
-  const flow = flowPlaylistConfig.getFlow(safePlaylistId);
-  if (safePlaylistId !== "library" && !staticPlaylist && !flow) return { missingPlaylist: true };
-  const job = downloadTracker.getJob(safeJobId);
-  if (!job && staticPlaylist) {
-    const libraryTrack = staticPlaylist.tracks.find(
-      (track) => track.membershipId === safeJobId && track.libraryTrackId,
-    );
-    if (libraryTrack?.libraryTrackId) {
-      return researchLibraryTrack({
-        trackId: libraryTrack.libraryTrackId,
-        albumId: libraryTrack.libraryAlbumId,
-      });
-    }
-  }
-  const isLibraryJob =
-    job?.playlistType === "library" &&
-    (!staticPlaylist || staticPlaylist.tracks.some((track) => track.canonicalJobId === job.id));
-  if (!job || (!isLibraryJob && job.playlistType !== safePlaylistId)) {
-    return { missingJob: true };
-  }
-  if (job.status === "pending" || job.status === "downloading") {
-    return { alreadyProcessing: true };
-  }
-  const previousFinalPath = job.finalPath;
-  if (job.status === "done" && isAurralOwnedPath(job.finalPath)) {
-    const replacementJobId = downloadTracker.addReplacementSearchJob(
-      await withCompilationCredit(job.id),
-    );
-    if (!replacementJobId) {
-      return { alreadyProcessing: true };
-    }
-    if (!downloadTracker.enqueueDownloadPipeline(replacementJobId)) {
-      const replacementJob = downloadTracker.getJob(replacementJobId);
-      await finalizeQualityUpgradeFailure(replacementJob!, "Could not queue a replacement search");
-      return { success: false, queueFailed: true };
-    }
+async function enqueueReplacementSearch(jobId: string) {
+  const replacementJobId = downloadTracker.addReplacementSearchJob(
+    await withCompilationCredit(jobId),
+  );
+  if (!replacementJobId) return { alreadyProcessing: true as const };
+  if (!downloadTracker.enqueueDownloadPipeline(replacementJobId)) {
     const replacementJob = downloadTracker.getJob(replacementJobId);
-    recordTrackJobQueued(replacementJob);
-    return {
-      success: true,
-      replacementSearch: true,
-      jobId: replacementJobId,
-      playlistId: safePlaylistId,
-    };
-  }
-  const requeue = () => {
-    if (job.status === "cancelled" && !job.requestGroupId)
-      restoreDownloadJobCancellations([safeJobId]);
-    if (!downloadTracker.setPending(safeJobId, null)) {
-      throw new Error("Failed to requeue track");
+    if (replacementJob) {
+      await finalizeQualityUpgradeFailure(replacementJob, "Could not queue a replacement search");
     }
-    recordTrackJobSearching(downloadTracker.getJob(safeJobId));
-  };
-  if (isLibraryJob) {
-    requeue();
-    return { success: true, reused: false, jobId: safeJobId, playlistId: safePlaylistId };
+    return { success: false as const, queueFailed: true as const };
   }
+  const replacementJob = downloadTracker.getJob(replacementJobId);
+  recordTrackJobQueued(replacementJob);
+  return { success: true as const, replacementSearch: true as const, jobId: replacementJobId };
+}
+
+function requeueResearchJob(
+  job: NonNullable<ReturnType<typeof downloadTracker.getJob>>,
+  safeJobId: string,
+) {
+  if (job.status === "cancelled" && !job.requestGroupId) {
+    restoreDownloadJobCancellations([safeJobId]);
+  }
+  if (!downloadTracker.setPending(safeJobId, null)) {
+    throw new Error("Failed to requeue track");
+  }
+  recordTrackJobSearching(downloadTracker.getJob(safeJobId));
+}
+
+async function researchFlowTrackInMutation(
+  job: NonNullable<ReturnType<typeof downloadTracker.getJob>>,
+  safePlaylistId: string,
+  safeJobId: string,
+) {
+  const previousFinalPath = job.finalPath;
   let reused = false;
   await withPlaylistMutation(
     safePlaylistId,
@@ -842,18 +888,69 @@ async function researchPlaylistTrack({ playlistId, jobId }: OperationPayload = {
         }
       }
       await removePlaylistLocalTrackFile(job, safePlaylistId);
-      requeue();
+      requeueResearchJob(job, safeJobId);
     },
     { clearPending: false },
   );
   playlistManager.requestPlaylistSync([safePlaylistId]);
   playlistManager.scheduleScanLibrary();
+  return { success: true, reused, jobId: safeJobId, playlistId: safePlaylistId };
+}
+
+function findStaticDirectLibraryTrack(staticPlaylist: StaticPlaylist | null, safeJobId: string) {
+  if (!staticPlaylist) return null;
+  const libraryTrack = staticPlaylist.tracks.find(
+    (track) => track.membershipId === safeJobId && track.libraryTrackId,
+  );
+  if (!libraryTrack?.libraryTrackId) return null;
   return {
-    success: true,
-    reused,
-    jobId: safeJobId,
-    playlistId: safePlaylistId,
+    kind: "libraryTrack" as const,
+    trackId: libraryTrack.libraryTrackId,
+    albumId: libraryTrack.libraryAlbumId,
   };
+}
+
+function resolveResearchTarget(safePlaylistId: string, safeJobId: string) {
+  const staticPlaylist = flowPlaylistConfig.getStaticPlaylist(safePlaylistId);
+  const flow = flowPlaylistConfig.getFlow(safePlaylistId);
+  if (safePlaylistId !== "library" && !staticPlaylist && !flow) {
+    return { kind: "outcome" as const, outcome: { missingPlaylist: true } };
+  }
+  const job = downloadTracker.getJob(safeJobId);
+  if (!job) {
+    const directTarget = findStaticDirectLibraryTrack(staticPlaylist, safeJobId);
+    return directTarget ?? { kind: "outcome" as const, outcome: { missingJob: true } };
+  }
+  const isLibraryJob =
+    job.playlistType === "library" &&
+    (!staticPlaylist || staticPlaylist.tracks.some((track) => track.canonicalJobId === job.id));
+  if (!isLibraryJob && job.playlistType !== safePlaylistId) {
+    return { kind: "outcome" as const, outcome: { missingJob: true } };
+  }
+  if (job.status === "pending" || job.status === "downloading") {
+    return { kind: "outcome" as const, outcome: { alreadyProcessing: true } };
+  }
+  return { kind: "job" as const, job, isLibraryJob };
+}
+
+async function researchPlaylistTrack({ playlistId, jobId }: OperationPayload = {}) {
+  const safePlaylistId = String(playlistId || "").trim();
+  const safeJobId = String(jobId || "").trim();
+  const target = resolveResearchTarget(safePlaylistId, safeJobId);
+  if (target.kind === "outcome") return target.outcome;
+  if (target.kind === "libraryTrack") {
+    return researchLibraryTrack({ trackId: target.trackId, albumId: target.albumId });
+  }
+  const { job, isLibraryJob } = target;
+  if (job.status === "done" && isAurralOwnedPath(job.finalPath)) {
+    const outcome = await enqueueReplacementSearch(job.id);
+    return "replacementSearch" in outcome ? { ...outcome, playlistId: safePlaylistId } : outcome;
+  }
+  if (isLibraryJob) {
+    requeueResearchJob(job, safeJobId);
+    return { success: true, reused: false, jobId: safeJobId, playlistId: safePlaylistId };
+  }
+  return researchFlowTrackInMutation(job, safePlaylistId, safeJobId);
 }
 
 async function researchLibraryTrack({ trackId, albumId }: OperationPayload = {}) {
@@ -862,25 +959,8 @@ async function researchLibraryTrack({ trackId, albumId }: OperationPayload = {})
   if (downloadTracker.findActiveUpgradeJob(sourceJob)) {
     return { alreadyProcessing: true };
   }
-
-  const replacementJobId = downloadTracker.addReplacementSearchJob(
-    await withCompilationCredit(sourceJob.id),
-  );
-  if (!replacementJobId) return { alreadyProcessing: true };
-  if (!downloadTracker.enqueueDownloadPipeline(replacementJobId)) {
-    const replacementJob = downloadTracker.getJob(replacementJobId);
-    await finalizeQualityUpgradeFailure(replacementJob!, "Could not queue a replacement search");
-    return { success: false, queueFailed: true };
-  }
-
-  const replacementJob = downloadTracker.getJob(replacementJobId);
-  recordTrackJobQueued(replacementJob);
-  return {
-    success: true,
-    replacementSearch: true,
-    jobId: replacementJobId,
-    trackId: Number(trackId),
-  };
+  const outcome = await enqueueReplacementSearch(sourceJob.id);
+  return "replacementSearch" in outcome ? { ...outcome, trackId: Number(trackId) } : outcome;
 }
 
 async function deleteStaticPlaylist({ playlistId, dropFiles }: OperationPayload = {}) {
@@ -903,6 +983,44 @@ async function deleteStaticPlaylist({ playlistId, dropFiles }: OperationPayload 
 
 export const playlistOperationSchema = v.looseObject({ kind: v.string() });
 
+const lockedPlaylistOperationHandlers = {
+  "share-import": async (payload: v.InferOutput<typeof playlistOperationSchema>) =>
+    (await import("../shareLinks/import.ts")).importShare(payload),
+  "disable-flow-cleanup": (payload: v.InferOutput<typeof playlistOperationSchema>) =>
+    runFlowCleanup(payload),
+  "flow-download-saved": (payload: v.InferOutput<typeof playlistOperationSchema>) =>
+    downloadSavedFlowTracks(payload),
+  "delete-flow": (payload: v.InferOutput<typeof playlistOperationSchema>) => deleteFlow(payload),
+  "reset-playlists": (payload: v.InferOutput<typeof playlistOperationSchema>) =>
+    resetPlaylists(payload),
+  "static-playlist-create": (payload: v.InferOutput<typeof playlistOperationSchema>) =>
+    createStaticPlaylist(payload),
+  "static-playlist-append-tracks": (payload: v.InferOutput<typeof playlistOperationSchema>) =>
+    appendStaticPlaylistTracks(payload),
+  "static-playlist-update": (payload: v.InferOutput<typeof playlistOperationSchema>) =>
+    updateStaticPlaylistLocked(payload),
+  "static-playlist-bulk": async (payload: v.InferOutput<typeof playlistOperationSchema>) => {
+    const { processStaticPlaylistBulkOperation } = await import("./bulkOperations.ts");
+    return processStaticPlaylistBulkOperation(payload.operationId);
+  },
+  "static-playlist-delete-track": (payload: v.InferOutput<typeof playlistOperationSchema>) =>
+    deleteStaticPlaylistTrack(payload),
+  "static-playlist-research-track": (payload: v.InferOutput<typeof playlistOperationSchema>) =>
+    researchPlaylistTrack(payload),
+  "library-track-research": (payload: v.InferOutput<typeof playlistOperationSchema>) =>
+    researchLibraryTrack(payload),
+  "research-missing": (payload: v.InferOutput<typeof playlistOperationSchema>) =>
+    downloadWorker.researchMissingTracks(unknownList(payload.playlistIds).map(String)),
+  "static-playlist-delete": (payload: v.InferOutput<typeof playlistOperationSchema>) =>
+    deleteStaticPlaylist(payload),
+};
+
+function isLockedPlaylistOperationKind(
+  kind: string,
+): kind is keyof typeof lockedPlaylistOperationHandlers {
+  return Object.hasOwn(lockedPlaylistOperationHandlers, kind);
+}
+
 export async function processPlaylistOperation(
   payload: v.InferOutput<typeof playlistOperationSchema>,
 ) {
@@ -913,39 +1031,9 @@ export async function processPlaylistOperation(
   }
   if (kind === "enable-flow-refresh") return runFlowSeed({ ...payload, requireEnabled: true });
   return withPlaylistOperationLock(async () => {
-    switch (kind) {
-      case "share-import":
-        return (await import("../shareLinks/import.ts")).importShare(payload);
-      case "disable-flow-cleanup":
-        return runFlowCleanup(payload);
-      case "flow-download-saved":
-        return downloadSavedFlowTracks(payload);
-      case "delete-flow":
-        return deleteFlow(payload);
-      case "reset-playlists":
-        return resetPlaylists(payload);
-      case "static-playlist-create":
-        return createStaticPlaylist(payload);
-      case "static-playlist-append-tracks":
-        return appendStaticPlaylistTracks(payload);
-      case "static-playlist-update":
-        return updateStaticPlaylistLocked(payload);
-      case "static-playlist-bulk": {
-        const { processStaticPlaylistBulkOperation } = await import("./bulkOperations.ts");
-        return processStaticPlaylistBulkOperation(payload.operationId);
-      }
-      case "static-playlist-delete-track":
-        return deleteStaticPlaylistTrack(payload);
-      case "static-playlist-research-track":
-        return researchPlaylistTrack(payload);
-      case "library-track-research":
-        return researchLibraryTrack(payload);
-      case "research-missing":
-        return downloadWorker.researchMissingTracks(unknownList(payload.playlistIds).map(String));
-      case "static-playlist-delete":
-        return deleteStaticPlaylist(payload);
-      default:
-        throw new Error(`Unknown playlist operation: ${kind || "unknown"}`);
+    if (!isLockedPlaylistOperationKind(kind)) {
+      throw new Error(`Unknown playlist operation: ${kind || "unknown"}`);
     }
+    return lockedPlaylistOperationHandlers[kind](payload);
   });
 }

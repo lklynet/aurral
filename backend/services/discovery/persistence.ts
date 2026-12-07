@@ -25,19 +25,19 @@ let discoveryCache = { ...EMPTY_CACHE };
 const dbData = dbOps.getDiscoveryCache();
 if (
   dbData.lastUpdated ||
-  dbData.recommendations?.length > 0 ||
-  dbData.globalTop?.length > 0 ||
-  dbData.topGenres?.length > 0
+  dbData.recommendations.length > 0 ||
+  dbData.globalTop.length > 0 ||
+  dbData.topGenres.length > 0
 ) {
   discoveryCache = {
-    recommendations: dbData.recommendations || [],
-    globalTop: dbData.globalTop || [],
-    basedOn: dbData.basedOn || [],
-    topTags: dbData.topTags || [],
-    topGenres: dbData.topGenres || [],
+    recommendations: dbData.recommendations,
+    globalTop: dbData.globalTop,
+    basedOn: dbData.basedOn,
+    topTags: dbData.topTags,
+    topGenres: dbData.topGenres,
     provider: dbData.provider || null,
     lastUpdated: dbData.lastUpdated || null,
-    metadata: dbData.metadata || {},
+    metadata: dbData.metadata,
     recommendationQuality: dbData.recommendationQuality || null,
     isEnriching: dbData.isEnriching === true,
     discoveryRunId: dbData.discoveryRunId || null,
@@ -60,7 +60,7 @@ export const getDiscoveryCache = () => discoveryCache;
 export function synchronizeDiscoveryCacheFromWorker(
   update: Partial<DiscoveryCache> & { isUpdating?: boolean; type?: string } = {},
 ) {
-  if (!update || typeof update !== "object") return;
+  if (typeof update !== "object") return;
   if (update.isUpdating === false) {
     reloadDiscoveryPersistedCache();
   }
@@ -86,20 +86,26 @@ export function synchronizeDiscoveryCacheFromWorker(
 
 const REFRESH_TRACKING_WINDOW_MS = 2 * 60 * 60 * 1000;
 
+const activeRefreshProgress = (metadata: DiscoveryMetadata, running: boolean) => {
+  if (!running) return { phase: null, progress: null, message: null };
+  return {
+    phase: metadata.refreshPhase || null,
+    progress: typeof metadata.refreshProgress === "number" ? metadata.refreshProgress : null,
+    message: metadata.refreshMessage || null,
+  };
+};
+
 export const getDiscoveryRefreshState = (metadata: DiscoveryMetadata = {}, now = Date.now()) => {
-  const requestedAt = Number(metadata?.refreshRequestedAt) || 0;
-  const startedAt = Number(metadata?.refreshStartedAt) || 0;
-  const finishedAt = Number(metadata?.refreshFinishedAt) || 0;
+  const requestedAt = Number(metadata.refreshRequestedAt) || 0;
+  const startedAt = Number(metadata.refreshStartedAt) || 0;
+  const finishedAt = Number(metadata.refreshFinishedAt) || 0;
   const running = startedAt > finishedAt && now - startedAt < REFRESH_TRACKING_WINDOW_MS;
   return {
     running,
     pending: requestedAt > startedAt && now - requestedAt < REFRESH_TRACKING_WINDOW_MS,
-    phase: running ? metadata.refreshPhase || null : null,
-    progress:
-      running && typeof metadata.refreshProgress === "number" ? metadata.refreshProgress : null,
-    message: running ? metadata.refreshMessage || null : null,
+    ...activeRefreshProgress(metadata, running),
     finishedAt,
-    error: metadata?.refreshError || null,
+    error: metadata.refreshError || null,
   };
 };
 

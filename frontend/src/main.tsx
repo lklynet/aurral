@@ -6,6 +6,7 @@ import "./index.css";
 import { reportClientError, startErrorReporting } from "./utils/errorReporting.ts";
 import { getBootstrapStatus } from "./utils/appHealth.ts";
 import { getAppRoutePath } from "./utils/basePath.ts";
+import { getBrowserStorage } from "./utils/browserCapabilities.ts";
 import { prefetchRoute, prefetchRouteModule } from "./navigation/routePrefetch.ts";
 import {
   getBootBootstrapPromise,
@@ -39,9 +40,10 @@ const waitBriefly = (promises: (Promise<unknown> | null)[]) => {
 
 if (!window.location.pathname.endsWith("/oauth.html")) {
   window.addEventListener("vite:preloadError", () => {
-    const lastAt = Number(globalThis?.sessionStorage?.getItem(UPDATE_RELOAD_AT_KEY) || 0);
+    const sessionStorage = getBrowserStorage("session");
+    const lastAt = Number(sessionStorage?.getItem(UPDATE_RELOAD_AT_KEY) || 0);
     if (Date.now() - lastAt < UPDATE_RELOAD_COOLDOWN_MS) return;
-    globalThis?.sessionStorage?.setItem(UPDATE_RELOAD_AT_KEY, String(Date.now()));
+    sessionStorage?.setItem(UPDATE_RELOAD_AT_KEY, String(Date.now()));
     window.location.reload();
   });
   startErrorReporting();
@@ -61,7 +63,9 @@ if (!window.location.pathname.endsWith("/oauth.html")) {
     ...routeResponsesReady,
   ]).then(() => {
     prefetchCurrentRoute().catch(() => {});
-    ReactDOM.createRoot(document.getElementById("root")!, {
+    const rootElement = document.getElementById("root");
+    if (!rootElement) throw new Error("Missing #root element");
+    ReactDOM.createRoot(rootElement, {
       onCaughtError: (error, { componentStack }) => {
         console.error(error);
         reportClientError("react", error, componentStack);

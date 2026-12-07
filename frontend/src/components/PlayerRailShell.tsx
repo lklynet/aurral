@@ -83,7 +83,7 @@ function useRailWidth() {
         startX: event.clientX,
         startWidth: Math.min(widthRef.current, railWidthMax()),
       };
-      event.currentTarget.setPointerCapture?.(event.pointerId);
+      event.currentTarget.setPointerCapture(event.pointerId);
       setResizing(true);
     },
     onPointerMove: (event: ReactPointerEvent<HTMLDivElement>) => {
@@ -95,7 +95,7 @@ function useRailWidth() {
       const session = sessionRef.current;
       if (!session || session.pointerId !== event.pointerId) return;
       sessionRef.current = null;
-      if (event.currentTarget.hasPointerCapture?.(event.pointerId)) {
+      if (event.currentTarget.hasPointerCapture(event.pointerId)) {
         event.currentTarget.releasePointerCapture(event.pointerId);
       }
       setResizing(false);

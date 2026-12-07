@@ -166,7 +166,7 @@ function notify(event: NotificationEvent, { title, message, vars = {}, plugin }:
     const resolved = Object.fromEntries(
       Object.entries({ ...vars, title, message, event }).filter(([, value]) => value),
     );
-    for (const webhook of integrations?.webhooks ?? []) {
+    for (const webhook of integrations.webhooks ?? []) {
       if (!webhook.events?.includes(event)) continue;
       notificationQueue.enqueue({
         kind: "webhook",

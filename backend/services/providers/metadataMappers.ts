@@ -239,7 +239,7 @@ function normalizeType(value: string | null | undefined) {
 }
 
 function toCount(value: number | null | undefined) {
-  return Number.isFinite(value) && value! > 0 ? Math.round(value!) : 0;
+  return typeof value === "number" && Number.isFinite(value) && value > 0 ? Math.round(value) : 0;
 }
 
 function toRating(rating: v.InferOutput<typeof v1RatingSchema>) {
@@ -526,6 +526,26 @@ export function toNormalizedFreshReleases(raw: v.InferOutput<typeof freshRelease
   }));
 }
 
+function toLegacyArtistCredit(
+  artist: { id?: string | null; name?: string | null } | null,
+  fallbackName: string | null | undefined,
+  fallbackId: string | null | undefined,
+) {
+  const artistName = artist?.name || fallbackName || "";
+  if (!artistName) return [];
+  const artistId = artist?.id || fallbackId || null;
+  return [{ name: artistName, artist: { ...(artistId && { id: artistId }), name: artistName } }];
+}
+
+function toLegacyReleases(releases: NormalizedAlbum["releases"] | undefined, albumTitle: string) {
+  return (releases ?? []).map((release) => ({
+    id: release.id,
+    status: release.status || null,
+    date: release.releaseDate || null,
+    title: release.title || albumTitle,
+  }));
+}
+
 export function toLegacyReleaseGroupSummary(
   album: Pick<NormalizedAlbum, "id" | "title" | "type" | "secondaryTypes" | "rating"> &
     Partial<Pick<NormalizedAlbum, "releaseDate" | "releases" | "artistId" | "listeners">> & {
@@ -535,32 +555,18 @@ export function toLegacyReleaseGroupSummary(
   artist: { id?: string | null; name?: string | null } | null = null,
   { score = 0 }: { score?: number } = {},
 ) {
-  const artistName = artist?.name || album?.artistName || "";
-  const artistId = artist?.id || album?.artistId || null;
   const listeners = toCount(album.listeners);
   return {
     id: album.id,
     title: album.title,
     "primary-type": album.type || "Album",
-    "secondary-types": album.secondaryTypes || [],
+    "secondary-types": album.secondaryTypes,
     "first-release-date": album.releaseDate || album.firstReleaseDate || null,
     rating: album.rating || null,
     ...(listeners > 0 && { listenerCount: listeners }),
     score,
-    "artist-credit": artistName
-      ? [
-          {
-            name: artistName,
-            artist: { ...(artistId && { id: artistId }), name: artistName },
-          },
-        ]
-      : [],
-    releases: (album.releases ?? []).map((release) => ({
-      id: release.id,
-      status: release.status || null,
-      date: release.releaseDate || null,
-      title: release.title || album.title,
-    })),
+    "artist-credit": toLegacyArtistCredit(artist, album.artistName, album.artistId),
+    releases: toLegacyReleases(album.releases, album.title),
   };
 }
 

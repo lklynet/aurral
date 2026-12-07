@@ -18,21 +18,7 @@ export class ReadOnlyFolderError extends Error {
 
 const realPath = (value: string) => fs.realpath(value).catch(() => path.resolve(value));
 
-async function resolveNewFolder(requested: unknown) {
-  const value = String(requested || "").trim();
-  if (!value || !path.isAbsolute(value)) {
-    throw new ReadOnlyFolderError("Enter the full path of the folder.");
-  }
-  const stat = await fs.stat(value).catch(() => null);
-  if (!stat) throw new ReadOnlyFolderError("The folder does not exist, or Aurral cannot see it.");
-  if (!stat.isDirectory()) throw new ReadOnlyFolderError("Choose a folder, not a file.");
-  try {
-    await fs.access(value, fsConstants.R_OK | fsConstants.X_OK);
-  } catch {
-    throw new ReadOnlyFolderError("Aurral cannot read this folder. Check its permissions.");
-  }
-  const folder = await fs.realpath(value);
-  const downloadRoot = await realPath(resolveDownloadRoot());
+function assertNoFolderOverlap(folder: string, downloadRoot: string) {
   if (isPathWithin(downloadRoot, folder)) {
     throw new ReadOnlyFolderError(
       "This folder is in the Library folder, which Aurral manages. Choose a folder outside it.",
@@ -51,6 +37,24 @@ async function resolveNewFolder(requested: unknown) {
       );
     }
   }
+}
+
+async function resolveNewFolder(requested: unknown) {
+  const value = String(requested || "").trim();
+  if (!value || !path.isAbsolute(value)) {
+    throw new ReadOnlyFolderError("Enter the full path of the folder.");
+  }
+  const stat = await fs.stat(value).catch(() => null);
+  if (!stat) throw new ReadOnlyFolderError("The folder does not exist, or Aurral cannot see it.");
+  if (!stat.isDirectory()) throw new ReadOnlyFolderError("Choose a folder, not a file.");
+  try {
+    await fs.access(value, fsConstants.R_OK | fsConstants.X_OK);
+  } catch {
+    throw new ReadOnlyFolderError("Aurral cannot read this folder. Check its permissions.");
+  }
+  const folder = await fs.realpath(value);
+  const downloadRoot = await realPath(resolveDownloadRoot());
+  assertNoFolderOverlap(folder, downloadRoot);
   return folder;
 }
 
@@ -72,7 +76,7 @@ async function describeFolder(folder: string, libraryFolder: string) {
     path: folder,
     readable,
     insideLibraryFolder: isPathWithin(libraryFolder, folder),
-    tracks: countTracksStmt.get(folder, prefix.length, prefix)!,
+    tracks: countTracksStmt.get(folder, prefix.length, prefix) ?? 0,
   };
 }
 

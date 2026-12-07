@@ -2,17 +2,15 @@ try {
   const root = document.documentElement;
   const paint = JSON.parse(localStorage.getItem("aurralThemePaint:v1") || "null");
   const legacy = localStorage.getItem("aurralTheme");
-  const appearance = paint
-    ? paint.appearance
-    : legacy === "light" || legacy === "dark"
-      ? legacy
-      : localStorage.getItem("aurralThemeAppearance:v1");
-  const mode =
-    appearance === "light" || appearance === "dark"
-      ? appearance
-      : typeof matchMedia === "function" && matchMedia("(prefers-color-scheme: dark)").matches
-        ? "dark"
-        : "light";
+  let appearance;
+  if (paint) appearance = paint.appearance;
+  else if (legacy === "light" || legacy === "dark") appearance = legacy;
+  else appearance = localStorage.getItem("aurralThemeAppearance:v1");
+  const prefersDark =
+    typeof matchMedia === "function" && matchMedia("(prefers-color-scheme: dark)").matches;
+  let mode;
+  if (appearance === "light" || appearance === "dark") mode = appearance;
+  else mode = prefersDark ? "dark" : "light";
   const colors = paint && paint[mode];
   if (colors && typeof colors === "object") {
     for (const [role, value] of Object.entries(colors)) {
@@ -32,7 +30,7 @@ try {
 try {
   const script = document.currentScript;
   if (
-    !script?.dataset?.hosted &&
+    !(script && script.dataset.hosted) &&
     !location.pathname.endsWith("/oauth.html") &&
     typeof fetch === "function"
   ) {

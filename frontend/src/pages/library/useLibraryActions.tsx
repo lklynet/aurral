@@ -186,24 +186,287 @@ const trackArtistMbid = (track: LibraryTrack, artist: LibraryArtist | null | und
     ? artist?.mbid || null
     : null);
 
-const trackLibraryArtistId = (track: LibraryTrack, artist: LibraryArtist | null | undefined) =>
-  track.libraryArtistId ??
-  (track.artistMbid
-    ? track.artistMbid === artist?.mbid
-      ? (artist?.id ?? null)
-      : null
-    : !isVariousArtistsCredit(artist?.name, artist?.mbid) && isAlbumArtistCredit(track, artist)
-      ? (artist?.id ?? null)
-      : null);
+const trackLibraryArtistId = (track: LibraryTrack, artist: LibraryArtist | null | undefined) => {
+  if (track.libraryArtistId != null) return track.libraryArtistId;
+  if (track.artistMbid) return track.artistMbid === artist?.mbid ? artist.id : null;
+  if (!artist) return null;
+  if (!isVariousArtistsCredit(artist.name, artist.mbid) && isAlbumArtistCredit(track, artist)) {
+    return artist.id;
+  }
+  return null;
+};
 
 const hasAurralTrackFile = (track: LibraryTrack) =>
-  (track?.files || []).some((file) => file.source === "aurral");
+  track.files.some((file) => file.source === "aurral");
 
 const hasDeletableTrackFile = (track: LibraryTrack) =>
-  (track?.files || []).some((file) => file.available && file.source !== "readonly");
+  track.files.some((file) => file.available && file.source !== "readonly");
 
 const firstAvailableAurralFile = (track: LibraryTrack) =>
-  (track?.files || []).find((file) => file.source === "aurral" && file.available) || null;
+  track.files.find((file) => file.source === "aurral" && file.available) || null;
+
+const parseNumericTrackId = (trackId: string | number) =>
+  /^\d+$/.test(String(trackId)) ? Number(trackId) : null;
+
+const resolveTrackCommonMeta = (
+  track: LibraryPageTrack,
+  album: LibraryAlbum | null | undefined,
+  artist: LibraryArtist | null | undefined,
+) => ({
+  artistName: albumTrackArtist(artist?.name, artist?.mbid, track.artistName),
+  trackName: track.title || "",
+  artistMbid: trackArtistMbid(track, artist) || "",
+  albumMbid: album?.releaseGroupMbid || album?.mbid || "",
+  trackMbid: track.mbid || "",
+  releaseYear: yearOf(album?.releaseDate),
+  durationMs: trackDurationMs(track),
+});
+
+const buildPlaylistPayloadForTrack = (
+  track: LibraryPageTrack,
+  album: LibraryAlbum | null | undefined,
+  artist: LibraryArtist | null | undefined,
+) =>
+  buildStaticPlaylistTrackPayload({
+    ...resolveTrackCommonMeta(track, album, artist),
+    albumName: album?.title || "",
+    libraryTrackId: parseNumericTrackId(track.id),
+    libraryAlbumId: album?.id ?? null,
+  });
+
+const resolveTrackRelation = (track: LibraryPageTrack, album: LibraryAlbum | null | undefined) =>
+  track.albums.find((entry) => String(entry.albumId) === String(album?.id));
+
+const buildTrackDownloadPayload = (
+  track: LibraryPageTrack,
+  album: LibraryAlbum | null | undefined,
+  artist: LibraryArtist | null | undefined,
+) => {
+  const relation = resolveTrackRelation(track, album);
+  const numericId = parseNumericTrackId(track.id);
+  return {
+    ...resolveTrackCommonMeta(track, album, artist),
+    albumName: album?.title || track.albumName || "",
+    trackNumber: relation?.trackNumber || null,
+    discNumber: relation?.discNumber || null,
+    libraryTrackId: numericId != null ? String(numericId) : null,
+  };
+};
+
+async function deleteRemoteLibraryEntity(removal: LibraryRemoval, deleteFiles: boolean) {
+  if (removal.kind === "artist") {
+    const deleted = await parseResponse(
+      libraryArtistsClient.artists[":mbid"].$delete({
+        param: { mbid: encodeURIComponent(removal.entity.mbid || removal.entity.id) },
+        query: { deleteFiles: String(deleteFiles) },
+      }),
+    );
+    return deleted.remains;
+  }
+  if (removal.kind === "album") {
+    await parseResponse(
+      libraryAlbumsClient.albums[":albumId"].$delete({
+        param: { albumId: encodeURIComponent(removal.entity.id) },
+        query: { deleteFiles: String(deleteFiles) },
+      }),
+    );
+    return false;
+  }
+  await parseResponse(
+    libraryTracksClient.tracks[":id"].$delete({
+      param: { id: encodeURIComponent(removal.entity.id) },
+    }),
+  );
+  return false;
+}
+
+function formatRemovalSuccessMessage(
+  removal: LibraryRemoval,
+  artistRemains: boolean,
+  trackHasFile: boolean,
+) {
+  if (removal.kind === "artist") {
+    if (artistRemains) {
+      return `${removal.entity.name} stays in the Library. Its music is in a read-only folder.`;
+    }
+    return "Artist deleted";
+  }
+  if (removal.kind === "album") return "Album deleted";
+  return trackHasFile ? "Track deleted" : "Track removed from library";
+}
+
+function formatTrackDownloadMessage(
+  trackName: string,
+  result: { alreadyOwned?: boolean; queued?: boolean },
+) {
+  if (result.alreadyOwned) return `${trackName} is already in your library`;
+  if (result.queued) return `Queued ${trackName} for your library`;
+  return `Added ${trackName} to your library`;
+}
+
+function resolveLibraryStreamUrl(
+  file: ReturnType<typeof firstAvailableFile>,
+  album: LibraryAlbum | null | undefined,
+  trackId: string | number,
+) {
+  if (file?.previewUrl) return file.previewUrl;
+  if (!file || !album) return "";
+  return buildAuthenticatedApiUrl(
+    `/library/stream/${encodeURIComponent(album.id)}/${encodeURIComponent(trackId)}`,
+  );
+}
+
+function buildPlayableTrackIdentity(
+  track: LibraryPageTrack,
+  album: LibraryAlbum | null | undefined,
+  artist: LibraryArtist | null | undefined,
+  file: ReturnType<typeof firstAvailableFile>,
+) {
+  const hasStreamRef = Boolean(file && album);
+  return {
+    artistMbid: trackArtistMbid(track, artist),
+    albumMbid: album?.releaseGroupMbid || album?.mbid || null,
+    trackMbid: track.mbid || null,
+    libraryTrackId: hasStreamRef ? track.id : null,
+    libraryAlbumId: hasStreamRef && album ? album.id : null,
+    libraryArtistId: trackLibraryArtistId(track, artist),
+  };
+}
+
+function resolvePlayableDisplayMeta(
+  track: LibraryPageTrack,
+  album: LibraryAlbum | null | undefined,
+  artist: LibraryArtist | null | undefined,
+) {
+  return {
+    artist: track.artistName || artist?.name || "Unknown Artist",
+    album: album?.title || track.albumName || "Unknown Album",
+    artwork: track.artworkUrl || album?.coverUrl || "",
+    artworkSource: track.artworkUrl ? "track" : "album",
+  };
+}
+
+function buildPlayableLibraryTrack(
+  track: LibraryPageTrack,
+  album: LibraryAlbum | null | undefined,
+  artist: LibraryArtist | null | undefined,
+) {
+  const file = firstAvailableFile(track, album?.id);
+  return {
+    id: track.id,
+    title: track.title,
+    ...resolvePlayableDisplayMeta(track, album, artist),
+    src: resolveLibraryStreamUrl(file, album, track.id),
+    streamFormat: file?.format || null,
+    quality: file?.quality || null,
+    ...buildPlayableTrackIdentity(track, album, artist, file),
+    durationMs: Number(track.durationMs || file?.durationMs || 0) || null,
+    recordHistory: true,
+  };
+}
+
+function applyFavoriteSetChange(current: Set<string>, ids: string[], starred: boolean) {
+  const next = new Set(current);
+  for (const favorite of ids) {
+    if (starred) next.add(favorite);
+    else next.delete(favorite);
+  }
+  return next;
+}
+
+function formatFavoriteErrorMessage(nextStarred: boolean, name: string, requestError: unknown) {
+  const verb = nextStarred ? "add" : "remove";
+  const prep = nextStarred ? "to" : "from";
+  const detail = getApiErrorText(requestError, "message") || "Try again.";
+  return `Could not ${verb} ${name || "this item"} ${prep} favorites. Nothing changed. ${detail}`;
+}
+
+function formatAlbumMatchMessage(
+  albumTitle: string | null | undefined,
+  result: {
+    merged?: boolean;
+    title?: string;
+    releaseGroupMbid?: string | null;
+    musicbrainzTitle?: string | null;
+  },
+) {
+  const label = albumTitle || "Album";
+  if (result.merged) return `Merged ${label} into ${result.title}`;
+  if (result.releaseGroupMbid) {
+    return `Matched ${label} to ${result.musicbrainzTitle || "MusicBrainz"}`;
+  }
+  return `Removed the match from ${label}`;
+}
+
+function buildAlbumShareInput(
+  entity: LibraryAlbum,
+  artist: LibraryArtist | null,
+  album: LibraryAlbum | null,
+) {
+  return {
+    payload: {
+      kind: "album" as const,
+      libraryAlbumId: entity.id,
+      albumMbid: entity.releaseGroupMbid,
+      artistMbid: artist?.mbid,
+      title: entity.title,
+      artistName: artist?.name || entity.albumArtist || album?.albumArtist,
+    },
+    label: entity.title,
+  };
+}
+
+function buildTrackShareInput(
+  entity: LibraryPageTrack,
+  artist: LibraryArtist | null,
+  album: LibraryAlbum | null,
+) {
+  return {
+    payload: {
+      kind: "track" as const,
+      libraryTrackId: entity.id,
+      libraryAlbumId: album?.id,
+      trackMbid: entity.mbid,
+      albumMbid: album?.releaseGroupMbid,
+      artistMbid: trackArtistMbid(entity, artist),
+      title: entity.title,
+      artistName: entity.artistName || artist?.name || album?.albumArtist,
+      albumTitle: album?.title,
+    },
+    label: entity.title,
+  };
+}
+
+function buildLibraryShareInput(
+  target: LibraryTarget,
+  artist: LibraryArtist | null,
+  album: LibraryAlbum | null,
+) {
+  if (target.kind === "artist") {
+    const { entity } = target;
+    return {
+      payload: {
+        kind: target.kind,
+        libraryArtistId: entity.id,
+        artistMbid: entity.mbid,
+        artistName: entity.name,
+      },
+      label: entity.name,
+    };
+  }
+  if (target.kind === "album") return buildAlbumShareInput(target.entity, artist, album);
+  return buildTrackShareInput(target.entity, artist, album);
+}
+
+function resolveTrackArtistLink(
+  resolvedArtistId: LibraryArtist["id"] | null,
+  resolvedArtistMbid: string | null,
+  toLibraryArtistPath: (artist: Pick<LibraryArtist, "id">) => string,
+) {
+  if (resolvedArtistId != null) return toLibraryArtistPath({ id: resolvedArtistId });
+  if (resolvedArtistMbid) return `/artist/${encodeURIComponent(resolvedArtistMbid)}`;
+  return null;
+}
 
 type LibraryData = LibraryViewLibrary;
 
@@ -340,7 +603,7 @@ export function useLibraryActions({
   const loadAlbumTracks = useCallback(
     async (album: LibraryAlbum | null | undefined) => {
       if (!album?.id) return [];
-      const releaseGroupMbid = album?.releaseGroupMbid || null;
+      const releaseGroupMbid = album.releaseGroupMbid || null;
       const result = await queryClient.fetchQuery({
         queryKey: queryKeys.libraryAlbumTracks(String(album.id), releaseGroupMbid),
         queryFn: async ({ signal }) => {
@@ -357,14 +620,14 @@ export function useLibraryActions({
               { signal },
             );
             pages.push(page);
-            if (!page?.hasMore || !page?.tracks?.length) break;
+            if (!page.hasMore || !page.tracks.length) break;
           }
           return {
-            tracks: pages.flatMap((page) => (Array.isArray(page?.tracks) ? page.tracks : [])),
+            tracks: pages.flatMap((page) => (Array.isArray(page.tracks) ? page.tracks : [])),
             page: {
               ...pages[0],
-              artists: pages.flatMap((page) => page?.artists || []),
-              albums: pages.flatMap((page) => page?.albums || []),
+              artists: pages.flatMap((page) => page.artists),
+              albums: pages.flatMap((page) => page.albums),
             },
           };
         },
@@ -382,7 +645,7 @@ export function useLibraryActions({
     (track: LibraryPageTrack, albums = albumsById) => {
       const fileAlbumId = firstAvailableFile(track)?.albumId;
       const relation =
-        track?.albums?.find((entry) => entry.albumId === fileAlbumId) || track?.albums?.[0];
+        track.albums.find((entry) => entry.albumId === fileAlbumId) || track.albums[0];
       return relation ? albums.get(String(relation.albumId)) : null;
     },
     [albumsById],
@@ -398,14 +661,12 @@ export function useLibraryActions({
     (pages: LibraryPageResult[]) => ({
       albumsById: new Map<string, LibraryAlbum>([
         ...albumsById,
-        ...pages
-          .flatMap((page) => page?.albums || [])
-          .map((album) => [String(album.id), album] as const),
+        ...pages.flatMap((page) => page.albums).map((album) => [String(album.id), album] as const),
       ]),
       artistsById: new Map<string, LibraryArtist>([
         ...artistsById,
         ...pages
-          .flatMap((page) => page?.artists || [])
+          .flatMap((page) => page.artists)
           .map((artist) => [String(artist.id), artist] as const),
       ]),
     }),
@@ -416,7 +677,7 @@ export function useLibraryActions({
     (track: LibraryPageTrack) =>
       reserveUniquePlaylistName(
         staticPlaylists,
-        `${track?.artistName || getArtistForAlbum(getAlbumForTrack(track))?.name || "Artist"} Picks`,
+        `${track.artistName || getArtistForAlbum(getAlbumForTrack(track))?.name || "Artist"} Picks`,
       ),
     [getAlbumForTrack, getArtistForAlbum, staticPlaylists],
   );
@@ -430,17 +691,17 @@ export function useLibraryActions({
       setPlaylistSavingKey(key);
       setPlaylistsError("");
       try {
-        if (target?.mode === "new") {
-          const name = String(target?.name || "").trim() || defaultName;
+        if (target.mode === "new") {
+          const name = String(target.name || "").trim() || defaultName;
           await parseResponse(
             staticPlaylistsClient["static-playlists"].$post({ json: { name, tracks: payloads } }),
           );
           showSuccess(`${label} saved to ${name}`);
         } else {
-          const playlist = staticPlaylists.find((candidate) => candidate.id === target?.playlistId);
+          const playlist = staticPlaylists.find((candidate) => candidate.id === target.playlistId);
           await parseResponse(
             staticPlaylistsClient["static-playlists"][":playlistId"].tracks.$post({
-              param: { playlistId: encodeURIComponent(target?.playlistId) },
+              param: { playlistId: encodeURIComponent(target.playlistId) },
               json: { tracks: payloads },
             }),
           );
@@ -476,18 +737,7 @@ export function useLibraryActions({
         .map((track) => {
           const album = getAlbumForTrack(track, lookup?.albumsById);
           const artist = getArtistForAlbum(album, lookup?.artistsById);
-          return buildStaticPlaylistTrackPayload({
-            artistName: albumTrackArtist(artist?.name, artist?.mbid, track?.artistName),
-            trackName: track?.title || "",
-            albumName: album?.title || "",
-            artistMbid: trackArtistMbid(track, artist) || "",
-            albumMbid: album?.releaseGroupMbid || album?.mbid || "",
-            trackMbid: track?.mbid || "",
-            releaseYear: yearOf(album?.releaseDate),
-            durationMs: trackDurationMs(track),
-            libraryTrackId: /^\d+$/.test(String(track?.id ?? "")) ? Number(track.id) : null,
-            libraryAlbumId: album?.id ?? null,
-          });
+          return buildPlaylistPayloadForTrack(track, album, artist);
         })
         .filter((payload) => payload.artistName && payload.trackName);
       if (!payloads.length) {
@@ -504,7 +754,7 @@ export function useLibraryActions({
   const addLibraryTrackToPlaylist = useCallback(
     (track: LibraryPageTrack, target: PlaylistTarget) =>
       saveLibraryTracksToPlaylist([track], target, {
-        key: String(track?.id || ""),
+        key: String(track.id || ""),
         label: "Track",
         defaultName: getDefaultTrackPlaylistName(track),
       }),
@@ -515,10 +765,10 @@ export function useLibraryActions({
 
   const removeLibraryTrackFromPlaylist = useCallback(
     (track: LibraryPageTrack, target: PlaylistRemoveTarget | null | undefined) => {
-      if (!target?.playlistId || !target?.jobId) return;
+      if (!target?.playlistId || !target.jobId) return;
       const playlist = staticPlaylists.find((candidate) => candidate.id === target.playlistId);
       removePlaylistTracks({ id: target.playlistId, name: playlist?.name }, [
-        { id: target.jobId, trackName: track?.title },
+        { id: target.jobId, trackName: track.title },
       ]);
     },
     [removePlaylistTracks, staticPlaylists],
@@ -558,13 +808,13 @@ export function useLibraryActions({
     async (result: CustomArtworkResult) => {
       const editor = artworkEditor;
       if (editor) {
-        const artwork = result?.updatedAt
+        const artwork = result.updatedAt
           ? getLibraryCustomArtworkUrl(editor.kind, editor.id, result.updatedAt)
           : editor.fallbackArtwork || null;
         updateQueueArtwork(
           editor.kind === "album" ? { libraryAlbumId: editor.id } : { libraryTrackId: editor.id },
           artwork,
-          editor.kind === "track" && result?.updatedAt ? "track" : "album",
+          editor.kind === "track" && result.updatedAt ? "track" : "album",
         );
       }
       await invalidateLibraryViews();
@@ -580,7 +830,6 @@ export function useLibraryActions({
 
   const removeLocalLibraryEntity = useCallback(
     (removal: LibraryRemoval) => {
-      if (!removal?.entity) return;
       const entityId = String(removal.entity.id);
       setLibrary((current) => {
         if (removal.kind === "artist") {
@@ -595,9 +844,7 @@ export function useLibraryActions({
             albums: current.albums.filter((album) => !removedAlbumIds.has(String(album.id))),
             tracks: current.tracks.filter(
               (track) =>
-                !(track.albums || []).some((relation) =>
-                  removedAlbumIds.has(String(relation.albumId)),
-                ),
+                !track.albums.some((relation) => removedAlbumIds.has(String(relation.albumId))),
             ),
           };
         }
@@ -606,8 +853,7 @@ export function useLibraryActions({
             ...current,
             albums: current.albums.filter((album) => String(album.id) !== entityId),
             tracks: current.tracks.filter(
-              (track) =>
-                !(track.albums || []).some((relation) => String(relation.albumId) === entityId),
+              (track) => !track.albums.some((relation) => String(relation.albumId) === entityId),
             ),
           };
         }
@@ -622,50 +868,18 @@ export function useLibraryActions({
   );
 
   const handleLibraryRemovalConfirm = useCallback(async () => {
-    if (!libraryRemoval?.entity || deletingLibraryEntity) return;
+    if (!libraryRemoval || deletingLibraryEntity) return;
     const removal = libraryRemoval;
     const trackHasFile = removal.kind === "track" && Boolean(firstAvailableFile(removal.entity));
     setDeletingLibraryEntity(true);
-    let artistRemains = false;
     try {
-      if (!isPreviewLibrary) {
-        if (removal.kind === "artist") {
-          const deleted = await parseResponse(
-            libraryArtistsClient.artists[":mbid"].$delete({
-              param: { mbid: encodeURIComponent(removal.entity.mbid || removal.entity.id) },
-              query: { deleteFiles: String(deleteFiles) },
-            }),
-          );
-          artistRemains = deleted.remains;
-        } else if (removal.kind === "album") {
-          await parseResponse(
-            libraryAlbumsClient.albums[":albumId"].$delete({
-              param: { albumId: encodeURIComponent(removal.entity.id) },
-              query: { deleteFiles: String(deleteFiles) },
-            }),
-          );
-        } else {
-          await parseResponse(
-            libraryTracksClient.tracks[":id"].$delete({
-              param: { id: encodeURIComponent(removal.entity.id) },
-            }),
-          );
-        }
-      }
+      const artistRemains = isPreviewLibrary
+        ? false
+        : await deleteRemoteLibraryEntity(removal, deleteFiles);
       if (artistRemains) void invalidateLibraryViews();
       else removeLocalLibraryEntity(removal);
       setLibraryRemoval(null);
-      showSuccess(
-        removal.kind === "artist"
-          ? artistRemains
-            ? `${removal.entity.name} stays in the Library. Its music is in a read-only folder.`
-            : "Artist deleted"
-          : removal.kind === "album"
-            ? "Album deleted"
-            : trackHasFile
-              ? "Track deleted"
-              : "Track removed from library",
-      );
+      showSuccess(formatRemovalSuccessMessage(removal, artistRemains, trackHasFile));
       onRemoved?.(removal);
     } catch (requestError) {
       showError(getApiErrorMessage(requestError, "Failed to update library"));
@@ -685,23 +899,10 @@ export function useLibraryActions({
 
   const downloadMissingTrack = useCallback(
     async (track: LibraryPageTrack) => {
-      if (!track || firstAvailableFile(track) || isPreviewLibrary) return null;
+      if (firstAvailableFile(track) || isPreviewLibrary) return null;
       const album = getAlbumForTrack(track);
       const artist = getArtistForAlbum(album);
-      const relation = track?.albums?.find((entry) => String(entry.albumId) === String(album?.id));
-      const payload = {
-        artistName: albumTrackArtist(artist?.name, artist?.mbid, track?.artistName),
-        trackName: track?.title || "",
-        albumName: album?.title || track?.albumName || "",
-        artistMbid: trackArtistMbid(track, artist) || "",
-        albumMbid: album?.releaseGroupMbid || album?.mbid || "",
-        trackMbid: track?.mbid || "",
-        releaseYear: yearOf(album?.releaseDate),
-        durationMs: trackDurationMs(track),
-        trackNumber: relation?.trackNumber || null,
-        discNumber: relation?.discNumber || null,
-        libraryTrackId: /^\d+$/.test(String(track?.id ?? "")) ? String(track.id) : null,
-      };
+      const payload = buildTrackDownloadPayload(track, album, artist);
       if (!payload.artistName || !payload.trackName) {
         showError("Track details are incomplete");
         return null;
@@ -713,24 +914,16 @@ export function useLibraryActions({
       }));
       try {
         const result = await downloadTrackToLibrary(payload);
-        if (result?.alreadyOwned) {
+        if (result.alreadyOwned) {
           setTrackDownloadStates(({ [key]: _, ...rest }) => rest);
         } else {
+          const status = "reused" in result && result.reused ? "moving" : "searching";
           setTrackDownloadStates((current) => ({
             ...current,
-            [key]: {
-              jobId: result?.jobId || null,
-              status: "reused" in result && result.reused ? "moving" : "searching",
-            },
+            [key]: { jobId: result.jobId || null, status },
           }));
         }
-        showSuccess(
-          result?.alreadyOwned
-            ? `${payload.trackName} is already in your library`
-            : result?.queued
-              ? `Queued ${payload.trackName} for your library`
-              : `Added ${payload.trackName} to your library`,
-        );
+        showSuccess(formatTrackDownloadMessage(payload.trackName, result));
         return result;
       } catch (requestError) {
         setTrackDownloadStates(({ [key]: _, ...rest }) => rest);
@@ -743,7 +936,7 @@ export function useLibraryActions({
 
   const handleReSearchLibraryTrack = useCallback(
     async (track: LibraryPageTrack, album: LibraryAlbum, { manual = false } = {}) => {
-      if (!track?.id || !album?.id || isPreviewLibrary || !canAddTracks) return;
+      if (!track.id || !album.id || isPreviewLibrary || !canAddTracks) return;
       const key = `${track.id}:${album.id}`;
       setTrackResearchStates((current) => ({ ...current, [key]: true }));
       try {
@@ -816,7 +1009,7 @@ export function useLibraryActions({
   );
   const updateTrackMonitoringState = useCallback(
     (trackId: string | number, result: MonitoringResult) =>
-      patchLibraryTrack(trackId, { monitored: result?.monitored !== false }),
+      patchLibraryTrack(trackId, { monitored: result.monitored !== false }),
     [patchLibraryTrack],
   );
   const trackMonitoring = useTrackMonitoring({
@@ -825,7 +1018,7 @@ export function useLibraryActions({
   });
   const updateAlbumMonitoringState = useCallback(
     (albumId: string | number, result: MonitoringResult) => {
-      const monitored = result?.monitored === true;
+      const monitored = result.monitored === true;
       setLibrary((current) => ({
         ...current,
         albums: current.albums.map((entry) =>
@@ -919,32 +1112,7 @@ export function useLibraryActions({
     (track: LibraryPageTrack, lookup: LibraryLookup | null = null) => {
       const album = getAlbumForTrack(track, lookup?.albumsById);
       const artist = getArtistForAlbum(album, lookup?.artistsById);
-      const file = firstAvailableFile(track, album?.id);
-      return {
-        id: track.id,
-        title: track.title,
-        artist: track.artistName || artist?.name || "Unknown Artist",
-        album: album?.title || track.albumName || "Unknown Album",
-        src:
-          file?.previewUrl ||
-          (file && album
-            ? buildAuthenticatedApiUrl(
-                `/library/stream/${encodeURIComponent(album.id)}/${encodeURIComponent(track.id)}`,
-              )
-            : ""),
-        streamFormat: file?.format || null,
-        quality: file?.quality || null,
-        artistMbid: trackArtistMbid(track, artist),
-        albumMbid: album?.releaseGroupMbid || album?.mbid || null,
-        trackMbid: track.mbid || null,
-        libraryTrackId: file && album ? track.id : null,
-        libraryAlbumId: file && album ? album.id : null,
-        libraryArtistId: trackLibraryArtistId(track, artist),
-        durationMs: Number(track.durationMs || file?.durationMs || 0) || null,
-        recordHistory: true,
-        artwork: track.artworkUrl || album?.coverUrl || "",
-        artworkSource: track.artworkUrl ? "track" : "album",
-      };
+      return buildPlayableLibraryTrack(track, album, artist);
     },
     [getAlbumForTrack, getArtistForAlbum],
   );
@@ -978,28 +1146,15 @@ export function useLibraryActions({
     [playQueue, playableTracks],
   );
 
-  const playLibraryQueue = useCallback(
+  const startServerLibraryQueue = useCallback(
     async (
       spec: LibraryQueueSpec,
-      {
-        label,
-        tracks = [],
-        shuffle = false,
-        startTrack = null,
-      }: {
-        label: string;
-        tracks?: LibraryPageTrack[];
-        shuffle?: boolean;
-        startTrack?: LibraryPageTrack | null;
-      },
+      label: string,
+      tracks: LibraryPageTrack[],
+      playableStart: ReturnType<typeof buildPlayableTrack> | null,
+      shuffle: boolean,
     ) => {
-      if (isPreviewLibrary) {
-        playTracks(tracks, startTrack, shuffle);
-        return;
-      }
       const shouldShuffle = shuffle || isShuffleEnabled;
-      const playableStart = startTrack ? buildPlayableTrack(startTrack) : null;
-      if (startTrack && !playableStart?.src) return;
       const initialTracks = tracks
         .map((track) => buildPlayableTrack(track))
         .filter((track) => track.src);
@@ -1007,7 +1162,7 @@ export function useLibraryActions({
         const started = await startLibraryQueue(spec, {
           label,
           shuffle: shouldShuffle,
-          first: shouldShuffle && spec.partial && playableStart ? playableStart : null,
+          first: shouldShuffle && spec.partial ? playableStart : null,
           initialTracks,
           startTrackId: playableStart?.id ?? null,
         });
@@ -1016,14 +1171,31 @@ export function useLibraryActions({
         showError(getApiErrorText(requestError, "message") || "Failed to load tracks");
       }
     },
-    [
-      buildPlayableTrack,
-      isPreviewLibrary,
-      isShuffleEnabled,
-      playTracks,
-      showError,
-      startLibraryQueue,
-    ],
+    [buildPlayableTrack, isShuffleEnabled, showError, startLibraryQueue],
+  );
+
+  const playLibraryQueue = useCallback(
+    async (
+      spec: LibraryQueueSpec,
+      rawOptions: {
+        label: string;
+        tracks?: LibraryPageTrack[];
+        shuffle?: boolean;
+        startTrack?: LibraryPageTrack | null;
+      },
+    ) => {
+      const tracks = rawOptions.tracks ?? [];
+      const shuffle = rawOptions.shuffle ?? false;
+      const startTrack = rawOptions.startTrack ?? null;
+      if (isPreviewLibrary) {
+        playTracks(tracks, startTrack, shuffle);
+        return;
+      }
+      const playableStart = startTrack ? buildPlayableTrack(startTrack) : null;
+      if (startTrack && !playableStart?.src) return;
+      await startServerLibraryQueue(spec, rawOptions.label, tracks, playableStart, shuffle);
+    },
+    [buildPlayableTrack, isPreviewLibrary, playTracks, startServerLibraryQueue],
   );
 
   const loadAlbumCollection = useCallback(
@@ -1076,14 +1248,7 @@ export function useLibraryActions({
       if (!id || id.endsWith(":") || favoriteMutationInFlightRef.current) return;
       const nextStarred = !favoriteIds.has(id);
       const applyFavorite = (ids: string[], starred: boolean) =>
-        setFavoriteIds((current) => {
-          const next = new Set(current);
-          for (const favorite of ids) {
-            if (starred) next.add(favorite);
-            else next.delete(favorite);
-          }
-          return next;
-        });
+        setFavoriteIds((current) => applyFavoriteSetChange(current, ids, starred));
       if (isPreviewLibrary) {
         applyFavorite([id], nextStarred);
         return;
@@ -1092,15 +1257,15 @@ export function useLibraryActions({
       favoriteMutationInFlightRef.current = true;
       setPendingFavorite(id);
       applyFavorite([id], nextStarred);
-      const name = entity && ("name" in entity ? entity.name : entity.title);
+      const name = "name" in entity ? entity.name : entity.title;
       try {
         const result = await updateLibraryFavorites([id], nextStarred);
-        const changedIds = Array.isArray(result?.changedIds) ? result.changedIds : [];
+        const changedIds = Array.isArray(result.changedIds) ? result.changedIds : [];
         applyFavorite(changedIds, nextStarred);
         if (!nextStarred) {
           showFavoriteRemoved(toast, {
             name,
-            removed: result?.removed,
+            removed: result.removed,
             restore: () => applyFavorite(changedIds, true),
             revert: () => applyFavorite(changedIds, false),
             onRestored: () =>
@@ -1109,11 +1274,7 @@ export function useLibraryActions({
         }
       } catch (requestError) {
         setFavoriteIds(previous);
-        showError(
-          `Could not ${nextStarred ? "add" : "remove"} ${name || "this item"} ${nextStarred ? "to" : "from"} favorites. Nothing changed. ${
-            getApiErrorText(requestError, "message") || "Try again."
-          }`,
-        );
+        showError(formatFavoriteErrorMessage(nextStarred, name, requestError));
       } finally {
         favoriteMutationInFlightRef.current = false;
         setPendingFavorite(null);
@@ -1167,54 +1328,14 @@ export function useLibraryActions({
 
   const shareLibraryItem = (
     target: LibraryTarget,
-    {
-      artist = null,
-      album = null,
-    }: { artist?: LibraryArtist | null; album?: LibraryAlbum | null } = {},
+    context?: { artist?: LibraryArtist | null; album?: LibraryAlbum | null },
   ) => {
-    if (target.kind === "artist") {
-      const { entity } = target;
-      shareLibrary(
-        {
-          kind: target.kind,
-          libraryArtistId: entity.id,
-          artistMbid: entity.mbid,
-          artistName: entity.name,
-        },
-        entity.name,
-      );
-      return;
-    }
-    if (target.kind === "album") {
-      const { entity } = target;
-      shareLibrary(
-        {
-          kind: target.kind,
-          libraryAlbumId: entity.id,
-          albumMbid: entity.releaseGroupMbid,
-          artistMbid: artist?.mbid,
-          title: entity.title,
-          artistName: artist?.name || entity.albumArtist || album?.albumArtist,
-        },
-        entity.title,
-      );
-      return;
-    }
-    const { entity } = target;
-    shareLibrary(
-      {
-        kind: target.kind,
-        libraryTrackId: entity.id,
-        libraryAlbumId: album?.id,
-        trackMbid: entity.mbid,
-        albumMbid: album?.releaseGroupMbid,
-        artistMbid: trackArtistMbid(entity, artist),
-        title: entity.title,
-        artistName: entity.artistName || artist?.name || album?.albumArtist,
-        albumTitle: album?.title,
-      },
-      entity.title,
+    const { payload, label } = buildLibraryShareInput(
+      target,
+      context?.artist ?? null,
+      context?.album ?? null,
     );
+    shareLibrary(payload, label);
   };
 
   const shareMenuItem = (
@@ -1257,39 +1378,33 @@ export function useLibraryActions({
     ];
   };
 
-  const albumMenuItems = (
+  const buildAlbumFriendCopyItems = (album: LibraryAlbum): LibraryMenuItem[] => {
+    const friend = resolveEntityFriend(album, connectedFriendsById);
+    if (!friend || !canAddTracks) return [];
+    return [
+      {
+        id: "copy-from-friend",
+        label: `Copy from @${friend.handle}`,
+        icon: DownloadCloud,
+        disabled: friendCopyBusyKey === String(album.id),
+        onSelect: () =>
+          void copyFromFriend({
+            albumId: album.id,
+            friendLibraryId: friend.id,
+            label: album.title || "album",
+          }),
+      },
+    ];
+  };
+
+  const buildAlbumManageItems = (
     album: LibraryAlbum,
     artist: LibraryArtist | null | undefined,
-    { extra = [] as LibraryMenuItem[] } = {},
+    friendOnly: boolean,
   ): LibraryMenuItem[] => {
-    const friendOnly = isFriendOnlySources(album.sources);
-    const friend = resolveEntityFriend(album, connectedFriendsById);
-    const copyBusy = friendCopyBusyKey === String(album.id);
+    if (friendOnly) return [];
     return [
-      ...(friend && canAddTracks
-        ? [
-            {
-              id: "copy-from-friend",
-              label: `Copy from @${friend.handle}`,
-              icon: DownloadCloud,
-              disabled: copyBusy,
-              onSelect: () =>
-                void copyFromFriend({
-                  albumId: album.id,
-                  friendLibraryId: friend.id,
-                  label: album.title || "album",
-                }),
-            },
-          ]
-        : []),
-      ...(!friendOnly ? [shareMenuItem({ kind: "album", entity: album }, { artist })] : []),
-      {
-        id: "info",
-        label: "View info",
-        icon: Info,
-        onSelect: () => openLibraryInfo({ kind: "album", entity: album }, { artist }),
-      },
-      ...(canEditArtwork && !friendOnly
+      ...(canEditArtwork
         ? [
             {
               id: "artwork",
@@ -1305,7 +1420,7 @@ export function useLibraryActions({
             },
           ]
         : []),
-      ...(canMatchAlbum && !album.releaseTagged && !friendOnly
+      ...(canMatchAlbum && !album.releaseTagged
         ? [
             {
               id: "match",
@@ -1315,7 +1430,26 @@ export function useLibraryActions({
             },
           ]
         : []),
-      ...(!friendOnly ? rescanMenuItem({ albumId: album.id }, album) : []),
+      ...rescanMenuItem({ albumId: album.id }, album),
+    ];
+  };
+
+  const albumMenuItems = (
+    album: LibraryAlbum,
+    artist: LibraryArtist | null | undefined,
+    { extra = [] as LibraryMenuItem[] } = {},
+  ): LibraryMenuItem[] => {
+    const friendOnly = isFriendOnlySources(album.sources);
+    return [
+      ...buildAlbumFriendCopyItems(album),
+      ...(!friendOnly ? [shareMenuItem({ kind: "album", entity: album }, { artist })] : []),
+      {
+        id: "info",
+        label: "View info",
+        icon: Info,
+        onSelect: () => openLibraryInfo({ kind: "album", entity: album }, { artist }),
+      },
+      ...buildAlbumManageItems(album, artist, friendOnly),
       ...extra,
       ...pluginMenuItems("album", { albumId: album.id }),
       ...(canDeleteAlbum && album.managed && !friendOnly
@@ -1443,95 +1577,367 @@ export function useLibraryActions({
     libraryArtist: artist,
   });
 
-  const buildLibraryTrackRow = (
-    track: LibraryPageTrack,
-    index: number,
-    tracks: LibraryPageTrack[],
-    libraryQueue?: { spec: LibraryQueueSpec; label: string },
-    { hideFriendDot = false }: { hideFriendDot?: boolean } = {},
-  ): TrackListRow => {
-    const album = getAlbumForTrack(track);
-    const artist = getArtistForAlbum(album);
-    const file = firstAvailableFile(track);
-    const trackFriend = resolveTrackFriend(track, album?.id ?? null, connectedFriendsById);
-    const numericTrackId = typeof track.id === "number" ? track.id : Number(track.id);
-    const friendCopyId =
-      album?.id && Number.isSafeInteger(numericTrackId) ? `${album.id}:${numericTrackId}` : null;
-    const friendCopyBusy = friendCopyId != null && friendCopyBusyKey === friendCopyId;
+  const resolveTrackResearchContext = (track: LibraryPageTrack) => {
     const researchFile = firstAvailableAurralFile(track);
-    const researchAlbumRelation = track?.albums?.find(
+    const relation = track.albums.find(
       (entry) => String(entry.albumId) === String(researchFile?.albumId),
     );
-    const researchAlbum = researchAlbumRelation
-      ? albumsById.get(String(researchAlbumRelation.albumId))
-      : null;
+    const researchAlbum = relation ? albumsById.get(String(relation.albumId)) : null;
     const researchDisabled =
       isPreviewLibrary ||
       (researchAlbum != null && trackResearchStates[`${track.id}:${researchAlbum.id}`] === true);
-    const awaitingRelease =
-      !file &&
+    return { researchFile, researchAlbum, researchDisabled };
+  };
+
+  const isTrackAwaitingRelease = (
+    album: LibraryAlbum | null | undefined,
+    file: ReturnType<typeof firstAvailableFile>,
+  ) =>
+    !file &&
+    Boolean(
       isAwaitingRelease({
         managed: album?.managed,
         monitored: getAlbumMonitoredState(album ?? null),
         releaseDate: album?.releaseDate,
-      });
-    const downloadKey = trackDownloadIdentity(track);
-    const downloadState = trackDownloadStates[downloadKey];
+      }),
+    );
+
+  const resolveTrackDownloadContext = (
+    track: LibraryPageTrack,
+    album: LibraryAlbum | null | undefined,
+    artist: LibraryArtist | null | undefined,
+    file: ReturnType<typeof firstAvailableFile>,
+  ) => {
+    const awaitingRelease = isTrackAwaitingRelease(album, file);
+    const status = trackDownloadStates[trackDownloadIdentity(track)]?.status ?? "";
     const backgroundDownload =
       !file && isTrackDownloading({ ...track, artistName: artist?.name || track.artistName });
-    const downloadPending =
-      TRACK_DOWNLOAD_ACTIVE_STATUSES.has(downloadState?.status ?? "") || backgroundDownload;
+    const downloadPending = TRACK_DOWNLOAD_ACTIVE_STATUSES.has(status) || backgroundDownload;
     const downloadLabel = trackDownloadActionLabel(
-      downloadState?.status || (backgroundDownload ? "downloading" : null),
+      status || (backgroundDownload ? "downloading" : null),
     );
-    const active = String(currentTrack?.id) === String(track.id) && matchesSource(LIBRARY_SOURCE);
-    const artistName = track.artistName || artist?.name || "Unknown Artist";
-    const albumName = album?.title || track.albumName || "Unknown Album";
-    const trackNumber = track.albums?.find(
-      (entry) => String(entry.albumId) === String(album?.id),
-    )?.trackNumber;
-    const isFavorite = favoriteIds.has(favoriteId("song", track));
-    const monitoringItem = trackMonitoring.getMenuItem(track, {
-      aurral:
-        (album?.managed && (!file || hasDeletableTrackFile(track))) ||
-        hasAurralTrackFile(track) ||
-        downloadPending,
+    return { awaitingRelease, downloadPending, downloadLabel };
+  };
+
+  const buildTrackResearchItem = (
+    track: LibraryPageTrack,
+    researchAlbum: LibraryAlbum | null | undefined,
+    researchFile: ReturnType<typeof firstAvailableAurralFile>,
+    researchDisabled: boolean,
+  ): LibraryMenuItem[] => {
+    if (!researchAlbum?.id || !researchFile || !canAddTracks) return [];
+    return [
+      {
+        id: "research",
+        label: "Re-search",
+        icon: canSearchManually ? Search : RefreshCw,
+        separatorBefore: true,
+        disabled: researchDisabled,
+        onSelect: () => handleReSearchLibraryTrack(track, researchAlbum),
+        ...(canSearchManually && {
+          submenuItems: [
+            {
+              id: "automatic",
+              label: "Automatic",
+              icon: RefreshCw,
+              disabled: researchDisabled,
+              onSelect: () => handleReSearchLibraryTrack(track, researchAlbum),
+            },
+            {
+              id: "manual",
+              label: "Manual",
+              icon: Search,
+              disabled: researchDisabled,
+              onSelect: () => handleReSearchLibraryTrack(track, researchAlbum, { manual: true }),
+            },
+          ],
+        }),
+      },
+    ];
+  };
+
+  const buildTrackFriendCopyItem = (
+    track: LibraryPageTrack,
+    album: LibraryAlbum | null | undefined,
+    trackFriend: ReturnType<typeof resolveTrackFriend>,
+    numericTrackId: number,
+    friendCopyBusy: boolean,
+  ): LibraryMenuItem[] => {
+    if (!trackFriend || !album?.id || !canAddTracks || !Number.isSafeInteger(numericTrackId)) {
+      return [];
+    }
+    return [
+      {
+        id: "copy-from-friend",
+        label: `Copy from @${trackFriend.handle}`,
+        icon: DownloadCloud,
+        disabled: friendCopyBusy,
+        onSelect: () =>
+          void copyFromFriend({
+            albumId: album.id,
+            trackId: numericTrackId,
+            friendLibraryId: trackFriend.id,
+            label: track.title || "track",
+          }),
+      },
+    ];
+  };
+
+  const buildTrackEditItems = (
+    track: LibraryPageTrack,
+    album: LibraryAlbum | null | undefined,
+    trackFriend: ReturnType<typeof resolveTrackFriend>,
+    researchAlbum: LibraryAlbum | null | undefined,
+  ): LibraryMenuItem[] => [
+    ...(canEditArtwork && !trackFriend
+      ? [
+          {
+            id: "artwork",
+            label: "Change artwork",
+            icon: ImagePlus,
+            onSelect: () =>
+              openArtworkEditor(
+                "track",
+                track,
+                track.artworkUrl || album?.coverUrl || "",
+                album?.coverUrl || "",
+              ),
+          },
+        ]
+      : []),
+    ...(canMatchAlbum && researchAlbum?.releaseGroupMbid
+      ? [
+          {
+            id: "match",
+            label: "Match track",
+            icon: Fingerprint,
+            onSelect: () => setMatchTrack({ track, album: researchAlbum }),
+          },
+        ]
+      : []),
+  ];
+
+  const buildTrackDeleteItem = (
+    track: LibraryPageTrack,
+    file: ReturnType<typeof firstAvailableFile>,
+  ): LibraryMenuItem[] => {
+    if (!canDeleteTrack || (!hasDeletableTrackFile(track) && !hasAurralTrackFile(track))) {
+      return [];
+    }
+    return [
+      {
+        id: "delete",
+        label: file ? "Delete track file" : "Remove track from library",
+        icon: Trash2,
+        danger: true,
+        separatorBefore: true,
+        onSelect: () => openLibraryRemoval({ kind: "track", entity: track }),
+      },
+    ];
+  };
+
+  const buildFriendCopyButton = (
+    track: LibraryPageTrack,
+    album: LibraryAlbum | null | undefined,
+    trackFriend: NonNullable<ReturnType<typeof resolveTrackFriend>>,
+    numericTrackId: number,
+    friendCopyBusy: boolean,
+  ) => {
+    if (!album?.id || !canAddTracks || !Number.isSafeInteger(numericTrackId)) return null;
+    const label = track.title || "track";
+    return (
+      <TooltipButton
+        className="native-library-track__download friend-copy-btn"
+        data-slot={trackFriend.colorSlot}
+        onClick={() =>
+          void copyFromFriend({
+            albumId: album.id,
+            trackId: numericTrackId,
+            friendLibraryId: trackFriend.id,
+            label,
+          })
+        }
+        disabled={friendCopyBusy}
+        label={`Copy from @${trackFriend.handle}`}
+        aria-label={`Copy ${label} from @${trackFriend.handle}`}
+      >
+        {friendCopyBusy ? (
+          <DotLoader size="sm" label={null} />
+        ) : (
+          <DownloadCloud aria-hidden="true" />
+        )}
+      </TooltipButton>
+    );
+  };
+
+  const buildTrackRowTrailing = ({
+    track,
+    album,
+    file,
+    awaitingRelease,
+    downloadPending,
+    downloadLabel,
+    downloadTrack,
+    trackFriend,
+    hideFriendDot,
+    numericTrackId,
+    friendCopyBusy,
+  }: {
+    track: LibraryPageTrack;
+    album: LibraryAlbum | null | undefined;
+    file: ReturnType<typeof firstAvailableFile>;
+    awaitingRelease: boolean;
+    downloadPending: boolean;
+    downloadLabel: string;
+    downloadTrack: () => Promise<void>;
+    trackFriend: ReturnType<typeof resolveTrackFriend>;
+    hideFriendDot: boolean;
+    numericTrackId: number;
+    friendCopyBusy: boolean;
+  }) => {
+    if (!file && !awaitingRelease) {
+      return (
+        <TooltipButton
+          className="native-library-track__download"
+          onClick={downloadTrack}
+          disabled={downloadPending}
+          label={downloadLabel}
+          aria-label={downloadLabel}
+        >
+          {downloadPending ? <DotLoader size="sm" label={null} /> : <Download aria-hidden="true" />}
+        </TooltipButton>
+      );
+    }
+    if (!trackFriend) return null;
+    return (
+      <span className="friend-track-trailing">
+        {!hideFriendDot ? (
+          <FriendSourceDot handle={trackFriend.handle} colorSlot={trackFriend.colorSlot} />
+        ) : null}
+        {buildFriendCopyButton(track, album, trackFriend, numericTrackId, friendCopyBusy)}
+      </span>
+    );
+  };
+
+  const renderTrackPlaylistSubmenus = (track: LibraryPageTrack, closeMenu: () => void) => (
+    <>
+      <div className="native-library-item-menu__separator" />
+      <Suspense fallback={null}>
+        <TrackPlaylistSubmenu
+          label="Add to playlist"
+          track={track}
+          playlists={staticPlaylists}
+          loading={playlistsLoading}
+          saving={playlistSavingKey === String(track.id)}
+          error={playlistsError}
+          defaultNewPlaylistName={getDefaultTrackPlaylistName(track)}
+          onSelect={(target: PlaylistTarget) => addLibraryTrackToPlaylist(track, target)}
+          onClose={closeMenu}
+          toggleOnClick
+        />
+        <TrackPlaylistRemoveSubmenu
+          track={track}
+          playlists={staticPlaylists}
+          saving={playlistSavingKey === String(track.id)}
+          error={playlistsError}
+          onSelect={(target: PlaylistRemoveTarget) => removeLibraryTrackFromPlaylist(track, target)}
+          onClose={closeMenu}
+          toggleOnClick
+        />
+      </Suspense>
+    </>
+  );
+
+  const buildTrackMonitoringItems = (
+    track: LibraryPageTrack,
+    album: LibraryAlbum | null | undefined,
+    file: ReturnType<typeof firstAvailableFile>,
+    downloadPending: boolean,
+  ): LibraryMenuItem[] => {
+    const aurral =
+      (album?.managed && (!file || hasDeletableTrackFile(track))) ||
+      hasAurralTrackFile(track) ||
+      downloadPending;
+    const item = trackMonitoring.getMenuItem(track, {
+      aurral,
       hasFile: Boolean(file),
       downloadPending,
     });
-    const downloadTrack = () =>
-      downloadMissingTrack(track).then((result) => {
-        if (result?.monitored) updateTrackMonitoringState(track.id, result);
-      });
-    const queueItems = file
-      ? getQueueItems(buildPlayableTrack(track), { source: LIBRARY_SOURCE })
-      : [];
-    const trackMenuItems = [
+    return item ? [item] : [];
+  };
+
+  const buildTrackDownloadMenuItems = (
+    file: ReturnType<typeof firstAvailableFile>,
+    awaitingRelease: boolean,
+    downloadLabel: string,
+    downloadPending: boolean,
+    downloadTrack: () => Promise<void>,
+  ): LibraryMenuItem[] => {
+    if (file || awaitingRelease) return [];
+    return [
+      {
+        id: "download",
+        label: downloadLabel,
+        icon: Download,
+        separatorBefore: true,
+        onSelect: downloadTrack,
+        disabled: isPreviewLibrary || downloadPending,
+      },
+    ];
+  };
+
+  const buildTrackRowMenuItems = ({
+    track,
+    tracks,
+    libraryQueue,
+    album,
+    artist,
+    file,
+    active,
+    queueItems,
+    trackFriend,
+    numericTrackId,
+    friendCopyBusy,
+    trackNumber,
+    researchAlbum,
+    researchFile,
+    researchDisabled,
+    awaitingRelease,
+    downloadLabel,
+    downloadPending,
+    downloadTrack,
+  }: {
+    track: LibraryPageTrack;
+    tracks: LibraryPageTrack[];
+    libraryQueue: { spec: LibraryQueueSpec; label: string } | undefined;
+    album: LibraryAlbum | null | undefined;
+    artist: LibraryArtist | null | undefined;
+    file: ReturnType<typeof firstAvailableFile>;
+    active: boolean;
+    queueItems: LibraryMenuItem[];
+    trackFriend: ReturnType<typeof resolveTrackFriend>;
+    numericTrackId: number;
+    friendCopyBusy: boolean;
+    trackNumber: number | null | undefined;
+    researchAlbum: LibraryAlbum | null | undefined;
+    researchFile: ReturnType<typeof firstAvailableAurralFile>;
+    researchDisabled: boolean;
+    awaitingRelease: boolean;
+    downloadLabel: string;
+    downloadPending: boolean;
+    downloadTrack: () => Promise<void>;
+  }): LibraryMenuItem[] => {
+    const isActiveRunning = active && isRunning;
+    return [
       {
         id: "play",
-        label: active && isRunning ? "Pause" : "Play",
-        icon: active && isRunning ? Pause : Play,
+        label: isActiveRunning ? "Pause" : "Play",
+        icon: isActiveRunning ? Pause : Play,
         onSelect: () => playTrack(track, tracks, libraryQueue),
         disabled: !file,
       },
       ...queueItems,
-      ...(trackFriend && album?.id && canAddTracks && Number.isSafeInteger(numericTrackId)
-        ? [
-            {
-              id: "copy-from-friend",
-              label: `Copy from @${trackFriend.handle}`,
-              icon: DownloadCloud,
-              disabled: friendCopyBusy,
-              onSelect: () =>
-                void copyFromFriend({
-                  albumId: album.id,
-                  trackId: numericTrackId,
-                  friendLibraryId: trackFriend.id,
-                  label: track.title || "track",
-                }),
-            },
-          ]
-        : []),
+      ...buildTrackFriendCopyItem(track, album, trackFriend, numericTrackId, friendCopyBusy),
       ...(!trackFriend ? [shareMenuItem({ kind: "track", entity: track }, { artist, album })] : []),
       {
         id: "info",
@@ -1540,231 +1946,167 @@ export function useLibraryActions({
         onSelect: () =>
           openLibraryInfo({ kind: "track", entity: track }, { artist, album, trackNumber }),
       },
-      ...(canEditArtwork && !trackFriend
-        ? [
-            {
-              id: "artwork",
-              label: "Change artwork",
-              icon: ImagePlus,
-              onSelect: () =>
-                openArtworkEditor(
-                  "track",
-                  track,
-                  track.artworkUrl || album?.coverUrl || "",
-                  album?.coverUrl || "",
-                ),
-            },
-          ]
-        : []),
-      ...(canMatchAlbum && researchAlbum?.releaseGroupMbid
-        ? [
-            {
-              id: "match",
-              label: "Match track",
-              icon: Fingerprint,
-              onSelect: () => setMatchTrack({ track, album: researchAlbum }),
-            },
-          ]
-        : []),
-      ...(!file && !awaitingRelease
-        ? [
-            {
-              id: "download",
-              label: downloadLabel,
-              icon: Download,
-              separatorBefore: true,
-              onSelect: downloadTrack,
-              disabled: isPreviewLibrary || downloadPending,
-            },
-          ]
-        : []),
-      ...(researchAlbum?.id && researchFile && canAddTracks
-        ? [
-            {
-              id: "research",
-              label: "Re-search",
-              icon: canSearchManually ? Search : RefreshCw,
-              separatorBefore: true,
-              disabled: researchDisabled,
-              onSelect: () => handleReSearchLibraryTrack(track, researchAlbum),
-              ...(canSearchManually && {
-                submenuItems: [
-                  {
-                    id: "automatic",
-                    label: "Automatic",
-                    icon: RefreshCw,
-                    disabled: researchDisabled,
-                    onSelect: () => handleReSearchLibraryTrack(track, researchAlbum),
-                  },
-                  {
-                    id: "manual",
-                    label: "Manual",
-                    icon: Search,
-                    disabled: researchDisabled,
-                    onSelect: () =>
-                      handleReSearchLibraryTrack(track, researchAlbum, { manual: true }),
-                  },
-                ],
-              }),
-            },
-          ]
-        : []),
+      ...buildTrackEditItems(track, album, trackFriend, researchAlbum),
+      ...buildTrackDownloadMenuItems(
+        file,
+        awaitingRelease,
+        downloadLabel,
+        downloadPending,
+        downloadTrack,
+      ),
+      ...buildTrackResearchItem(track, researchAlbum, researchFile, researchDisabled),
       ...pluginMenuItems("track", { trackIds: [track.id] }),
-      ...(monitoringItem ? [monitoringItem] : []),
-      ...(canDeleteTrack && (hasDeletableTrackFile(track) || hasAurralTrackFile(track))
-        ? [
-            {
-              id: "delete",
-              label: file ? "Delete track file" : "Remove track from library",
-              icon: Trash2,
-              danger: true,
-              separatorBefore: true,
-              onSelect: () => openLibraryRemoval({ kind: "track", entity: track }),
-            },
-          ]
-        : []),
+      ...buildTrackMonitoringItems(track, album, file, downloadPending),
+      ...buildTrackDeleteItem(track, file),
     ];
-    const resolvedArtistId = trackLibraryArtistId(track, artist);
-    const resolvedArtistMbid = trackArtistMbid(track, artist);
+  };
+
+  const resolveTrackRowContext = (track: LibraryPageTrack) => {
+    const album = getAlbumForTrack(track);
+    const artist = getArtistForAlbum(album);
+    const file = firstAvailableFile(track);
+    const trackFriend = resolveTrackFriend(track, album?.id ?? null, connectedFriendsById);
+    const numericTrackId = typeof track.id === "number" ? track.id : Number(track.id);
+    const friendCopyBusy =
+      Boolean(album?.id && Number.isSafeInteger(numericTrackId)) &&
+      friendCopyBusyKey === `${album?.id}:${numericTrackId}`;
+    return { album, artist, file, trackFriend, numericTrackId, friendCopyBusy };
+  };
+
+  const resolveTrackRowNames = (
+    track: LibraryPageTrack,
+    album: LibraryAlbum | null | undefined,
+    artist: LibraryArtist | null | undefined,
+  ) => ({
+    title: track.title || "Unknown Track",
+    artistName: track.artistName || artist?.name || "Unknown Artist",
+    albumName: album?.title || track.albumName || "Unknown Album",
+    coverSrc: track.artworkUrl || album?.coverUrl || "",
+  });
+
+  const resolveTrackRowDisplay = (
+    track: LibraryPageTrack,
+    album: LibraryAlbum | null | undefined,
+    artist: LibraryArtist | null | undefined,
+    awaitingRelease: boolean,
+  ) => {
+    const names = resolveTrackRowNames(track, album, artist);
+    const trackNumber = resolveTrackRelation(track, album)?.trackNumber;
+    const albumPath = libraryAlbumPath(album);
+    const artistLink = resolveTrackArtistLink(
+      trackLibraryArtistId(track, artist),
+      trackArtistMbid(track, artist),
+      libraryArtistPath,
+    );
+    const time = formatDuration(trackDurationMs(track)) || (awaitingRelease ? "—" : "Unavailable");
+    return { ...names, trackNumber, albumPath, artistLink, time };
+  };
+
+  const buildTrackRowBadge = (
+    track: LibraryPageTrack,
+    trackFriend: ReturnType<typeof resolveTrackFriend>,
+  ) => {
+    if (trackFriend || trackMonitoring.isMonitored(track)) return null;
+    return (
+      <span className="native-library-track__unmonitored" role="img" aria-label="Not monitored">
+        <EyeOff aria-hidden="true" />
+      </span>
+    );
+  };
+
+  const buildLibraryTrackRow = (
+    track: LibraryPageTrack,
+    index: number,
+    tracks: LibraryPageTrack[],
+    libraryQueue?: { spec: LibraryQueueSpec; label: string },
+    options?: { hideFriendDot?: boolean },
+  ): TrackListRow => {
+    const { album, artist, file, trackFriend, numericTrackId, friendCopyBusy } =
+      resolveTrackRowContext(track);
+    const { researchFile, researchAlbum, researchDisabled } = resolveTrackResearchContext(track);
+    const { awaitingRelease, downloadPending, downloadLabel } = resolveTrackDownloadContext(
+      track,
+      album,
+      artist,
+      file,
+    );
+    const display = resolveTrackRowDisplay(track, album, artist, awaitingRelease);
+    const active = String(currentTrack?.id) === String(track.id) && matchesSource(LIBRARY_SOURCE);
+    const downloadTrack = () =>
+      downloadMissingTrack(track).then((result) => {
+        if (result?.monitored) updateTrackMonitoringState(track.id, result);
+      });
+    const queueItems = file
+      ? getQueueItems(buildPlayableTrack(track), { source: LIBRARY_SOURCE })
+      : [];
+    const trackMenuItems = buildTrackRowMenuItems({
+      track,
+      tracks,
+      libraryQueue,
+      album,
+      artist,
+      file,
+      active,
+      queueItems,
+      trackFriend,
+      numericTrackId,
+      friendCopyBusy,
+      trackNumber: display.trackNumber,
+      researchAlbum,
+      researchFile,
+      researchDisabled,
+      awaitingRelease,
+      downloadLabel,
+      downloadPending,
+      downloadTrack,
+    });
     return {
       key: track.id,
       number: index + 1,
-      title: track.title || "Unknown Track",
-      badge:
-        !trackFriend && !trackMonitoring.isMonitored(track) ? (
-          <span className="native-library-track__unmonitored" role="img" aria-label="Not monitored">
-            <EyeOff aria-hidden="true" />
-          </span>
-        ) : null,
-      subtitle: artistName,
-      artist: {
-        label: artistName,
-        to:
-          resolvedArtistId != null
-            ? libraryArtistPath({ id: resolvedArtistId })
-            : resolvedArtistMbid
-              ? `/artist/${encodeURIComponent(resolvedArtistMbid)}`
-              : null,
-      },
-      album: { label: albumName, to: libraryAlbumPath(album) },
-      cover: {
-        src: track.artworkUrl || album?.coverUrl || "",
-        label: albumName,
-        to: libraryAlbumPath(album),
-      },
-      time: formatDuration(trackDurationMs(track)) || (awaitingRelease ? "—" : "Unavailable"),
+      title: display.title,
+      badge: buildTrackRowBadge(track, trackFriend),
+      subtitle: display.artistName,
+      artist: { label: display.artistName, to: display.artistLink },
+      album: { label: display.albumName, to: display.albumPath },
+      cover: { src: display.coverSrc, label: display.albumName, to: display.albumPath },
+      time: display.time,
       timeMissing: !file,
       active,
       playing: active && isRunning,
       loading: active && isLoading,
       missing: !file,
       onPlay: file ? () => playTrack(track, tracks, libraryQueue) : null,
-      trailing:
-        !file && !awaitingRelease ? (
-          <TooltipButton
-            className="native-library-track__download"
-            onClick={downloadTrack}
-            disabled={downloadPending}
-            label={downloadLabel}
-            aria-label={downloadLabel}
-          >
-            {downloadPending ? (
-              <DotLoader size="sm" label={null} />
-            ) : (
-              <Download aria-hidden="true" />
-            )}
-          </TooltipButton>
-        ) : trackFriend ? (
-          <span className="friend-track-trailing">
-            {!hideFriendDot ? (
-              <FriendSourceDot handle={trackFriend.handle} colorSlot={trackFriend.colorSlot} />
-            ) : null}
-            {album?.id && canAddTracks && Number.isSafeInteger(numericTrackId) ? (
-              <TooltipButton
-                className="native-library-track__download friend-copy-btn"
-                data-slot={trackFriend.colorSlot}
-                onClick={() =>
-                  void copyFromFriend({
-                    albumId: album.id,
-                    trackId: numericTrackId,
-                    friendLibraryId: trackFriend.id,
-                    label: track.title || "track",
-                  })
-                }
-                disabled={friendCopyBusy}
-                label={`Copy from @${trackFriend.handle}`}
-                aria-label={`Copy ${track.title || "track"} from @${trackFriend.handle}`}
-              >
-                {friendCopyBusy ? (
-                  <DotLoader size="sm" label={null} />
-                ) : (
-                  <DownloadCloud aria-hidden="true" />
-                )}
-              </TooltipButton>
-            ) : null}
-          </span>
-        ) : null,
+      trailing: buildTrackRowTrailing({
+        track,
+        album,
+        file,
+        awaitingRelease,
+        downloadPending,
+        downloadLabel,
+        downloadTrack,
+        trackFriend,
+        hideFriendDot: options?.hideFriendDot ?? false,
+        numericTrackId,
+        friendCopyBusy,
+      }),
       menu: {
         items: trackMenuItems,
         additionalItemsAfter: queueItems.at(-1)?.id ?? "play",
         onMenuOpen: loadStaticPlaylists,
-        renderAdditionalItems: ({ closeMenu }) => (
-          <>
-            <div className="native-library-item-menu__separator" />
-            <Suspense fallback={null}>
-              <TrackPlaylistSubmenu
-                label="Add to playlist"
-                track={track}
-                playlists={staticPlaylists}
-                loading={playlistsLoading}
-                saving={playlistSavingKey === String(track.id)}
-                error={playlistsError}
-                defaultNewPlaylistName={getDefaultTrackPlaylistName(track)}
-                onSelect={(target: PlaylistTarget) => addLibraryTrackToPlaylist(track, target)}
-                onClose={closeMenu}
-                toggleOnClick
-              />
-              <TrackPlaylistRemoveSubmenu
-                track={track}
-                playlists={staticPlaylists}
-                saving={playlistSavingKey === String(track.id)}
-                error={playlistsError}
-                onSelect={(target: PlaylistRemoveTarget) =>
-                  removeLibraryTrackFromPlaylist(track, target)
-                }
-                onClose={closeMenu}
-                toggleOnClick
-              />
-            </Suspense>
-          </>
-        ),
+        renderAdditionalItems: ({ closeMenu }) => renderTrackPlaylistSubmenus(track, closeMenu),
       },
       favorite: {
-        active: isFavorite,
+        active: favoriteIds.has(favoriteId("song", track)),
         pending: Boolean(pendingFavorite),
         onToggle: () => toggleFavorite("song", track),
       },
     };
   };
 
-  const renderModals = () => (
-    <>
-      {trackMonitoring.dialog}
-      {albumMonitoring.dialog}
-      {manualReplacement ? (
-        <Suspense fallback={null}>
-          <ManualMissingSearchModal
-            job={manualReplacement}
-            mode="replacement"
-            onClose={() => setManualReplacement(null)}
-            onQueued={(job) => {
-              showSuccess(`Replacing ${job.trackName || "selected track"}`);
-              refreshLibraryActivity();
-            }}
-          />
-        </Suspense>
-      ) : null}
-      {libraryRemoval?.kind === "artist" ? (
+  const renderRemovalModal = () => {
+    if (!libraryRemoval) return null;
+    if (libraryRemoval.kind === "artist") {
+      return (
         <Suspense fallback={null}>
           <DeleteArtistModal
             show
@@ -1777,8 +2119,10 @@ export function useLibraryActions({
             deleting={deletingLibraryEntity}
           />
         </Suspense>
-      ) : null}
-      {libraryRemoval?.kind === "album" ? (
+      );
+    }
+    if (libraryRemoval.kind === "album") {
+      return (
         <Suspense fallback={null}>
           <DeleteAlbumModal
             show
@@ -1790,73 +2134,63 @@ export function useLibraryActions({
             removing={deletingLibraryEntity}
           />
         </Suspense>
-      ) : null}
-      {libraryRemoval?.kind === "track" ? (
-        <Suspense fallback={null}>
-          <DeleteTrackModal
-            show
-            title={libraryRemoval.entity.title}
-            hasFile={Boolean(firstAvailableFile(libraryRemoval.entity))}
-            onCancel={() => setLibraryRemoval(null)}
-            onConfirm={handleLibraryRemovalConfirm}
-            deleting={deletingLibraryEntity}
-          />
-        </Suspense>
-      ) : null}
-      {libraryInfo ? (
-        <Suspense fallback={null}>
-          <LibraryInfoModal item={libraryInfo} onClose={() => setLibraryInfo(null)} />
-        </Suspense>
-      ) : null}
-      {artworkEditor ? (
-        <Suspense fallback={null}>
-          <ArtworkEditorModal
-            open
-            title={artworkEditor.title || "Library item"}
-            currentArtwork={artworkEditor.currentArtwork}
-            hasCustomArtwork={artworkEditor.hasCustomArtwork}
-            onClose={() => setArtworkEditor(null)}
-            onUpload={(file) =>
-              parseResponse(
-                libraryArtworkClient.artwork[":kind"][":id"].$put(
-                  {
-                    param: {
-                      kind: artworkEditor.kind,
-                      id: encodeURIComponent(artworkEditor.id),
-                    },
-                  },
-                  {
-                    init: { body: file },
-                    headers: { "Content-Type": file.type || "application/octet-stream" },
-                  },
-                ),
-              )
-            }
-            onSaveUrl={(url) =>
-              parseResponse(
-                libraryArtworkClient.artwork[":kind"][":id"].url.$put({
-                  param: {
-                    kind: artworkEditor.kind,
-                    id: encodeURIComponent(artworkEditor.id),
-                  },
-                  json: { url },
-                }),
-              )
-            }
-            onRemove={() =>
-              parseResponse(
-                libraryArtworkClient.artwork[":kind"][":id"].$delete({
-                  param: {
-                    kind: artworkEditor.kind,
-                    id: encodeURIComponent(artworkEditor.id),
-                  },
-                }),
-              )
-            }
-            onSaved={handleArtworkSaved}
-          />
-        </Suspense>
-      ) : null}
+      );
+    }
+    return (
+      <Suspense fallback={null}>
+        <DeleteTrackModal
+          show
+          title={libraryRemoval.entity.title}
+          hasFile={Boolean(firstAvailableFile(libraryRemoval.entity))}
+          onCancel={() => setLibraryRemoval(null)}
+          onConfirm={handleLibraryRemovalConfirm}
+          deleting={deletingLibraryEntity}
+        />
+      </Suspense>
+    );
+  };
+
+  const renderArtworkEditorModal = () => {
+    if (!artworkEditor) return null;
+    const param = {
+      kind: artworkEditor.kind,
+      id: encodeURIComponent(artworkEditor.id),
+    };
+    return (
+      <Suspense fallback={null}>
+        <ArtworkEditorModal
+          open
+          title={artworkEditor.title || "Library item"}
+          currentArtwork={artworkEditor.currentArtwork}
+          hasCustomArtwork={artworkEditor.hasCustomArtwork}
+          onClose={() => setArtworkEditor(null)}
+          onUpload={(file) =>
+            parseResponse(
+              libraryArtworkClient.artwork[":kind"][":id"].$put(
+                { param },
+                {
+                  init: { body: file },
+                  headers: { "Content-Type": file.type || "application/octet-stream" },
+                },
+              ),
+            )
+          }
+          onSaveUrl={(url) =>
+            parseResponse(
+              libraryArtworkClient.artwork[":kind"][":id"].url.$put({ param, json: { url } }),
+            )
+          }
+          onRemove={() =>
+            parseResponse(libraryArtworkClient.artwork[":kind"][":id"].$delete({ param }))
+          }
+          onSaved={handleArtworkSaved}
+        />
+      </Suspense>
+    );
+  };
+
+  const renderMatchModals = () => (
+    <>
       {matchAlbum ? (
         <Suspense fallback={null}>
           <AlbumMatchModal
@@ -1867,13 +2201,7 @@ export function useLibraryActions({
             onSaved={(result) => {
               setMatchAlbum(null);
               void invalidateLibraryViews();
-              showSuccess(
-                result.merged
-                  ? `Merged ${matchAlbum.album.title || "Album"} into ${result.title}`
-                  : result.releaseGroupMbid
-                    ? `Matched ${matchAlbum.album.title || "Album"} to ${result.musicbrainzTitle || "MusicBrainz"}`
-                    : `Removed the match from ${matchAlbum.album.title || "Album"}`,
-              );
+              showSuccess(formatAlbumMatchMessage(matchAlbum.album.title, result));
             }}
           />
         </Suspense>
@@ -1893,6 +2221,34 @@ export function useLibraryActions({
           />
         </Suspense>
       ) : null}
+    </>
+  );
+
+  const renderModals = () => (
+    <>
+      {trackMonitoring.dialog}
+      {albumMonitoring.dialog}
+      {manualReplacement ? (
+        <Suspense fallback={null}>
+          <ManualMissingSearchModal
+            job={manualReplacement}
+            mode="replacement"
+            onClose={() => setManualReplacement(null)}
+            onQueued={(job) => {
+              showSuccess(`Replacing ${job.trackName || "selected track"}`);
+              refreshLibraryActivity();
+            }}
+          />
+        </Suspense>
+      ) : null}
+      {renderRemovalModal()}
+      {libraryInfo ? (
+        <Suspense fallback={null}>
+          <LibraryInfoModal item={libraryInfo} onClose={() => setLibraryInfo(null)} />
+        </Suspense>
+      ) : null}
+      {renderArtworkEditorModal()}
+      {renderMatchModals()}
     </>
   );
 

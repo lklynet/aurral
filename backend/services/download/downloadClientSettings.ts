@@ -62,7 +62,7 @@ export function getDownloadClient(
   key: string | null,
 ): BuiltInDownloadClients[keyof BuiltInDownloadClients] | null;
 export function getDownloadClient(key: string | null) {
-  downloadClientRegistry.updateConfig(dbOps.getSettings()?.integrations || {});
+  downloadClientRegistry.updateConfig(dbOps.getSettings().integrations);
   return downloadClientRegistry.get(key);
 }
 

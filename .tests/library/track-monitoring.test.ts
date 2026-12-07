@@ -159,6 +159,8 @@ test("unmonitoring a track cancels its unfinished download and keeps finished fi
     monitored: false,
   });
 
+  assert.ok(!("error" in downloading), JSON.stringify(downloading));
+  assert.ok(!("error" in finished), JSON.stringify(finished));
   assert.equal(downloading.monitored, false);
   assert.equal(trackMonitored(requireFixture(tracks[1]).id), 0);
   assert.equal(getJob(jobIds[1]).status, "cancelled");
@@ -174,6 +176,7 @@ test("monitoring a track again fetches only that track when its album is monitor
     monitored: true,
   });
 
+  assert.ok(!("error" in result), JSON.stringify(result));
   assert.equal(result.monitored, true);
   assert.deepEqual(
     albumJobs(albumMbid).map((job) => [job.trackMbid, job.status]),
@@ -189,6 +192,7 @@ test("monitoring a track in an unmonitored album queues only that track", async 
     monitored: true,
   });
 
+  assert.ok(!("error" in result), JSON.stringify(result));
   assert.equal(result.monitored, true);
   assert.deepEqual(
     tracks.map((track) => trackMonitored(track.id)),
@@ -316,7 +320,7 @@ test("a track in a read-only album can be unmonitored", async () => {
     monitored: false,
   });
 
-  assert.equal(result.error, undefined);
+  assert.ok(!("error" in result), JSON.stringify(result));
   assert.equal(trackMonitored(requireFixture(tracks[0]).id), 0);
   assert.equal(getJob(jobIds[0]).status, "cancelled");
   assert.equal(getJob(ownerJob).status, "cancelled");
@@ -358,7 +362,7 @@ test("requesting a guest track retains canonical album ownership for acquisition
     { libraryTrackId: track.id },
   );
 
-  assert.equal(result.monitored, true);
+  assert.ok("monitored" in result && result.monitored === true, JSON.stringify(result));
   const job = getJob(result.jobId);
   assert.ok(job != null);
   assert.equal(job.artistName, artist.name);
@@ -389,8 +393,7 @@ test("a track request in a read-only album keeps the album owner's identity on i
     { libraryTrackId: track.id },
   );
 
-  assert.equal(result.queued, true);
-  assert.equal(result.monitored, undefined);
+  assert.ok("jobId" in result && result.queued === true && !("monitored" in result));
   const job = getJob(result.jobId);
   assert.ok(job != null);
   assert.equal(job.artistName, artist.name);

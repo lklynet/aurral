@@ -297,6 +297,12 @@ const safeBillingReturnUrl = (raw: string | undefined, fallback: string) => {
   return fallback;
 };
 
+function formatSignedInLabel(provider: string | null, email: string | null) {
+  if (provider) return `Signed in with ${PROVIDER_LABELS[provider] ?? "an unknown provider"}`;
+  if (email && !isSyntheticIdentityEmail(email)) return `Signed in as ${email}`;
+  return "Signed in with an unknown provider";
+}
+
 async function accountIdentityDetails(db: D1Database, accountId: string) {
   const [provider, email] = await Promise.all([
     db
@@ -305,15 +311,11 @@ async function accountIdentityDetails(db: D1Database, accountId: string) {
       .first<string>("provider"),
     db.prepare("SELECT email FROM accounts WHERE id = ?").bind(accountId).first<string>("email"),
   ]);
-  const signedInLabel = provider
-    ? `Signed in with ${PROVIDER_LABELS[provider] ?? "an unknown provider"}`
-    : email && !isSyntheticIdentityEmail(email)
-      ? `Signed in as ${email}`
-      : "Signed in with an unknown provider";
+  const publicEmail = email && !isSyntheticIdentityEmail(email) ? email : null;
   return {
-    provider: provider ?? (email && !isSyntheticIdentityEmail(email) ? "email" : null),
-    email: email && !isSyntheticIdentityEmail(email) ? email : null,
-    signedInLabel,
+    provider: provider ?? (publicEmail ? "email" : null),
+    email: publicEmail,
+    signedInLabel: formatSignedInLabel(provider, email),
   };
 }
 
@@ -587,7 +589,7 @@ const v1 = new Hono<Env>()
   .post("/friend-libraries/:grantId/token", async (c) => {
     const accountId = await accountOfLink(c);
     if (!accountId) return linkRevoked(c);
-    const hubOrigin = (c.env.HUB_ORIGIN ?? new URL(c.req.url).origin).replace(/\/+$/, "");
+    const hubOrigin = (c.env.HUB_ORIGIN || new URL(c.req.url).origin).replace(/\/+$/, "");
     const result = await mintFriendLibraryToken(
       c.env.DB,
       accountId,
@@ -1207,6 +1209,189 @@ const isHostedAuthorizeNext = (next: string | null) =>
 const pageCsp = (formAction = "'self'") =>
   `default-src 'none'; style-src 'self'; img-src 'self'; form-action ${formAction}; frame-ancestors 'none'; base-uri 'none'`;
 
+const popupTxSchema = v.object({
+  origin: v.string(),
+  codeChallenge: v.string(),
+  state: v.string(),
+  clientId: v.picklist(["hosted", "web"]),
+  provider: v.string(),
+  accountId: v.optional(v.string()),
+});
+
+type PopupTxPayload = v.InferOutput<typeof popupTxSchema>;
+
+function parsePopupTxPayload(raw: string): PopupTxPayload | null {
+  try {
+    const parsed = v.safeParse(popupTxSchema, JSON.parse(raw));
+    return parsed.success ? parsed.output : null;
+  } catch {
+    return null;
+  }
+}
+
+function renderPopupCompleteHtml(
+  c: Context<Env>,
+  origin: string,
+  payload: Parameters<typeof popupCompletePage>[1],
+) {
+  const nonce = toBase64UrlBytes(crypto.getRandomValues(new Uint8Array(16)));
+  c.header(
+    "content-security-policy",
+    `default-src 'none'; style-src 'self'; img-src 'self'; script-src 'nonce-${nonce}'; frame-ancestors 'none'; base-uri 'none'`,
+  );
+  return c.html(popupCompletePage(origin, payload, nonce));
+}
+
+function isExpiredTimestamp(raw: string): boolean {
+  const expiresMs = Date.parse(raw);
+  return !Number.isFinite(expiresMs) || expiresMs <= Date.now();
+}
+
+async function loadPopupTxRow(c: Context<Env>, tx: string, clearCookieImmediately: boolean) {
+  const txCookie = getCookie(c, "aurral_popup_tx") ?? "";
+  if (!tx || tx.length > 128 || tx !== txCookie) {
+    return {
+      error: c.html(connectErrorPage("That sign-in request isn't valid. Try starting again."), 400),
+    };
+  }
+  const txHash = await sha256Hex(tx);
+  const row = await c.env.DB.prepare(
+    "SELECT id, value, expires_at FROM verifications WHERE identifier = ? LIMIT 1",
+  )
+    .bind(`popup-tx:${txHash}`)
+    .first<{ id: string; value: string; expires_at: string }>();
+  if (clearCookieImmediately)
+    deleteCookie(c, "aurral_popup_tx", { path: "/account/popup-complete" });
+  if (!row || isExpiredTimestamp(row.expires_at)) {
+    if (row) await c.env.DB.prepare("DELETE FROM verifications WHERE id = ?").bind(row.id).run();
+    if (!clearCookieImmediately) {
+      deleteCookie(c, "aurral_popup_tx", { path: "/account/popup-complete" });
+    }
+    return {
+      error: c.html(connectErrorPage("That sign-in request expired. Try starting again."), 400),
+    };
+  }
+  return { row };
+}
+
+async function bindExternalPopupApproval(
+  c: Context<Env>,
+  rowId: string,
+  stored: PopupTxPayload,
+  accountId: string,
+  tx: string,
+) {
+  if (stored.accountId && stored.accountId !== accountId) {
+    await c.env.DB.prepare("DELETE FROM verifications WHERE id = ?").bind(rowId).run();
+    deleteCookie(c, "aurral_popup_tx", { path: "/account/popup-complete" });
+    return c.html(connectErrorPage("That sign-in request isn't valid. Try starting again."), 400);
+  }
+  if (!stored.accountId) {
+    const bound = await c.env.DB.prepare(
+      "UPDATE verifications SET value = ?, updated_at = ? WHERE id = ? AND json_extract(value, '$.accountId') IS NULL",
+    )
+      .bind(JSON.stringify({ ...stored, accountId }), new Date().toISOString(), rowId)
+      .run();
+    if (!bound.meta.changes) {
+      return c.html(connectErrorPage("That sign-in request isn't valid. Try starting again."), 400);
+    }
+  }
+  return c.html(popupApprovePage(stored.origin, await handleOf(c.env.DB, accountId), tx));
+}
+
+async function handlePopupCompleteGet(c: Context<Env>) {
+  const tx = (c.req.query("tx") ?? "").trim();
+  const loaded = await loadPopupTxRow(c, tx, false);
+  if ("error" in loaded) return loaded.error;
+  const { row } = loaded;
+  const stored = parsePopupTxPayload(row.value);
+  if (!stored) {
+    await c.env.DB.prepare("DELETE FROM verifications WHERE id = ?").bind(row.id).run();
+    deleteCookie(c, "aurral_popup_tx", { path: "/account/popup-complete" });
+    return c.html(connectErrorPage("That sign-in request isn't valid. Try starting again."), 400);
+  }
+
+  const session = await sessionOf(c);
+  if (c.req.query("error") || !session) {
+    await c.env.DB.prepare("DELETE FROM verifications WHERE id = ?").bind(row.id).run();
+    deleteCookie(c, "aurral_popup_tx", { path: "/account/popup-complete" });
+    return renderPopupCompleteHtml(c, stored.origin, {
+      ok: false,
+      error: "sign_in",
+      state: stored.state,
+    });
+  }
+
+  const { appOrigin } = connectConfig(c.env);
+  if (stored.origin !== appOrigin.replace(/\/+$/, "")) {
+    return await bindExternalPopupApproval(c, row.id, stored, session.user.id, tx);
+  }
+
+  const consumed = await c.env.DB.prepare("DELETE FROM verifications WHERE id = ?")
+    .bind(row.id)
+    .run();
+  deleteCookie(c, "aurral_popup_tx", { path: "/account/popup-complete" });
+  if (!consumed.meta.changes) {
+    return c.html(connectErrorPage("That sign-in request was already used. Try again."), 400);
+  }
+  const { code } = await createConnectAuthCode(c.env.DB, {
+    accountId: session.user.id,
+    clientId: stored.clientId,
+    redirectUri: `popup:${stored.origin}`,
+    codeChallenge: stored.codeChallenge,
+  });
+  return renderPopupCompleteHtml(c, stored.origin, {
+    ok: true,
+    code,
+    state: stored.state,
+    ...(stored.provider && { provider: stored.provider }),
+  });
+}
+
+async function handlePopupCompletePost(c: Context<Env>) {
+  const form = await c.req.formData();
+  const tx = String(form.get("tx") ?? "").trim();
+  const action = String(form.get("action") ?? "approve");
+  const loaded = await loadPopupTxRow(c, tx, true);
+  if ("error" in loaded) return loaded.error;
+  const { row } = loaded;
+  const consumed = await c.env.DB.prepare("DELETE FROM verifications WHERE id = ?")
+    .bind(row.id)
+    .run();
+  if (!consumed.meta.changes) {
+    return c.html(connectErrorPage("That sign-in request was already used. Try again."), 400);
+  }
+  const stored = parsePopupTxPayload(row.value);
+  if (!stored) {
+    return c.html(connectErrorPage("That sign-in request isn't valid. Try starting again."), 400);
+  }
+  const session = await sessionOf(c);
+  if (
+    action !== "approve" ||
+    !session ||
+    !stored.accountId ||
+    session.user.id !== stored.accountId
+  ) {
+    return renderPopupCompleteHtml(c, stored.origin, {
+      ok: false,
+      error: action === "cancel" ? "cancelled" : "sign_in",
+      state: stored.state,
+    });
+  }
+  const { code } = await createConnectAuthCode(c.env.DB, {
+    accountId: session.user.id,
+    clientId: stored.clientId,
+    redirectUri: `popup:${stored.origin}`,
+    codeChallenge: stored.codeChallenge,
+  });
+  return renderPopupCompleteHtml(c, stored.origin, {
+    ok: true,
+    code,
+    state: stored.state,
+    ...(stored.provider && { provider: stored.provider }),
+  });
+}
+
 const pages = new Hono<Env>()
   .use(async (c, next) => {
     await next();
@@ -1240,11 +1425,7 @@ const pages = new Hono<Env>()
       getConnectBillingSummary(c.env.DB, user.accountId),
       getOwnedConnectServers(c.env.DB, user.accountId, connectDomain),
     ]);
-    const signedInLabel = provider
-      ? `Signed in with ${PROVIDER_LABELS[provider] ?? "an unknown provider"}`
-      : email && !isSyntheticIdentityEmail(email)
-        ? `Signed in as ${email}`
-        : "Signed in with an unknown provider";
+    const signedInLabel = formatSignedInLabel(provider, email);
     const billingReady = isPolarBillingConfigured(polar);
     c.header("content-security-policy", pageCsp(POLAR_FORM_ACTION));
     return c.html(
@@ -1401,219 +1582,8 @@ const pages = new Hono<Env>()
       return c.redirect(returnTo(code, "magic_link", next), 303);
     }
   })
-  .get("/account/popup-complete", async (c) => {
-    const tx = (c.req.query("tx") ?? "").trim();
-    const txCookie = getCookie(c, "aurral_popup_tx") ?? "";
-    if (!tx || tx.length > 128 || !txCookie || tx !== txCookie) {
-      return c.html(connectErrorPage("That sign-in request isn't valid. Try starting again."), 400);
-    }
-    const txHash = await sha256Hex(tx);
-    const row = await c.env.DB.prepare(
-      "SELECT id, value, expires_at FROM verifications WHERE identifier = ? LIMIT 1",
-    )
-      .bind(`popup-tx:${txHash}`)
-      .first<{ id: string; value: string; expires_at: string }>();
-    if (
-      !row ||
-      !Number.isFinite(Date.parse(row.expires_at)) ||
-      Date.parse(row.expires_at) <= Date.now()
-    ) {
-      if (row) await c.env.DB.prepare("DELETE FROM verifications WHERE id = ?").bind(row.id).run();
-      deleteCookie(c, "aurral_popup_tx", { path: "/account/popup-complete" });
-      return c.html(connectErrorPage("That sign-in request expired. Try starting again."), 400);
-    }
-    let stored: unknown = null;
-    try {
-      stored = JSON.parse(row.value);
-    } catch {}
-    if (
-      typeof stored !== "object" ||
-      stored === null ||
-      !("origin" in stored) ||
-      !("codeChallenge" in stored) ||
-      !("state" in stored) ||
-      !("clientId" in stored) ||
-      !("provider" in stored) ||
-      typeof stored.origin !== "string" ||
-      typeof stored.codeChallenge !== "string" ||
-      typeof stored.state !== "string" ||
-      (stored.clientId !== "hosted" && stored.clientId !== "web") ||
-      typeof stored.provider !== "string"
-    ) {
-      await c.env.DB.prepare("DELETE FROM verifications WHERE id = ?").bind(row.id).run();
-      deleteCookie(c, "aurral_popup_tx", { path: "/account/popup-complete" });
-      return c.html(connectErrorPage("That sign-in request isn't valid. Try starting again."), 400);
-    }
-    const origin = stored.origin;
-    const codeChallenge = stored.codeChallenge;
-    const state = stored.state;
-    const clientId = stored.clientId;
-    const provider = stored.provider;
-
-    const session = await sessionOf(c);
-    if (c.req.query("error") || !session) {
-      await c.env.DB.prepare("DELETE FROM verifications WHERE id = ?").bind(row.id).run();
-      deleteCookie(c, "aurral_popup_tx", { path: "/account/popup-complete" });
-      const nonce = toBase64UrlBytes(crypto.getRandomValues(new Uint8Array(16)));
-      c.header(
-        "content-security-policy",
-        `default-src 'none'; style-src 'self'; img-src 'self'; script-src 'nonce-${nonce}'; frame-ancestors 'none'; base-uri 'none'`,
-      );
-      return c.html(popupCompletePage(origin, { ok: false, error: "sign_in", state }, nonce));
-    }
-
-    const { appOrigin } = connectConfig(c.env);
-    if (origin !== appOrigin.replace(/\/+$/, "")) {
-      const boundAccountId =
-        "accountId" in stored && typeof stored.accountId === "string" ? stored.accountId : null;
-      if (boundAccountId && boundAccountId !== session.user.id) {
-        await c.env.DB.prepare("DELETE FROM verifications WHERE id = ?").bind(row.id).run();
-        deleteCookie(c, "aurral_popup_tx", { path: "/account/popup-complete" });
-        return c.html(
-          connectErrorPage("That sign-in request isn't valid. Try starting again."),
-          400,
-        );
-      }
-      if (!boundAccountId) {
-        const bound = await c.env.DB.prepare(
-          "UPDATE verifications SET value = ?, updated_at = ? WHERE id = ? AND json_extract(value, '$.accountId') IS NULL",
-        )
-          .bind(
-            JSON.stringify({
-              origin,
-              codeChallenge,
-              state,
-              clientId,
-              provider,
-              accountId: session.user.id,
-            }),
-            new Date().toISOString(),
-            row.id,
-          )
-          .run();
-        if (!bound.meta.changes) {
-          return c.html(
-            connectErrorPage("That sign-in request isn't valid. Try starting again."),
-            400,
-          );
-        }
-      }
-      const handle = await handleOf(c.env.DB, session.user.id);
-      return c.html(popupApprovePage(origin, handle, tx));
-    }
-
-    const consumed = await c.env.DB.prepare("DELETE FROM verifications WHERE id = ?")
-      .bind(row.id)
-      .run();
-    deleteCookie(c, "aurral_popup_tx", { path: "/account/popup-complete" });
-    if (!consumed.meta.changes) {
-      return c.html(connectErrorPage("That sign-in request was already used. Try again."), 400);
-    }
-    const nonce = toBase64UrlBytes(crypto.getRandomValues(new Uint8Array(16)));
-    c.header(
-      "content-security-policy",
-      `default-src 'none'; style-src 'self'; img-src 'self'; script-src 'nonce-${nonce}'; frame-ancestors 'none'; base-uri 'none'`,
-    );
-    const { code } = await createConnectAuthCode(c.env.DB, {
-      accountId: session.user.id,
-      clientId,
-      redirectUri: `popup:${origin}`,
-      codeChallenge,
-    });
-    return c.html(
-      popupCompletePage(origin, { ok: true, code, state, ...(provider && { provider }) }, nonce),
-    );
-  })
-  .post("/account/popup-complete", async (c) => {
-    const form = await c.req.formData();
-    const tx = String(form.get("tx") ?? "").trim();
-    const action = String(form.get("action") ?? "approve");
-    const txCookie = getCookie(c, "aurral_popup_tx") ?? "";
-    if (!tx || tx.length > 128 || !txCookie || tx !== txCookie) {
-      return c.html(connectErrorPage("That sign-in request isn't valid. Try starting again."), 400);
-    }
-    const txHash = await sha256Hex(tx);
-    const row = await c.env.DB.prepare(
-      "SELECT id, value, expires_at FROM verifications WHERE identifier = ? LIMIT 1",
-    )
-      .bind(`popup-tx:${txHash}`)
-      .first<{ id: string; value: string; expires_at: string }>();
-    deleteCookie(c, "aurral_popup_tx", { path: "/account/popup-complete" });
-    if (
-      !row ||
-      !Number.isFinite(Date.parse(row.expires_at)) ||
-      Date.parse(row.expires_at) <= Date.now()
-    ) {
-      if (row) await c.env.DB.prepare("DELETE FROM verifications WHERE id = ?").bind(row.id).run();
-      return c.html(connectErrorPage("That sign-in request expired. Try starting again."), 400);
-    }
-    const consumed = await c.env.DB.prepare("DELETE FROM verifications WHERE id = ?")
-      .bind(row.id)
-      .run();
-    if (!consumed.meta.changes) {
-      return c.html(connectErrorPage("That sign-in request was already used. Try again."), 400);
-    }
-    let stored: unknown = null;
-    try {
-      stored = JSON.parse(row.value);
-    } catch {}
-    if (
-      typeof stored !== "object" ||
-      stored === null ||
-      !("origin" in stored) ||
-      !("codeChallenge" in stored) ||
-      !("state" in stored) ||
-      !("clientId" in stored) ||
-      !("provider" in stored) ||
-      typeof stored.origin !== "string" ||
-      typeof stored.codeChallenge !== "string" ||
-      typeof stored.state !== "string" ||
-      (stored.clientId !== "hosted" && stored.clientId !== "web") ||
-      typeof stored.provider !== "string"
-    ) {
-      return c.html(connectErrorPage("That sign-in request isn't valid. Try starting again."), 400);
-    }
-    const storedAccountId =
-      "accountId" in stored && typeof stored.accountId === "string" ? stored.accountId : null;
-    const nonce = toBase64UrlBytes(crypto.getRandomValues(new Uint8Array(16)));
-    c.header(
-      "content-security-policy",
-      `default-src 'none'; style-src 'self'; img-src 'self'; script-src 'nonce-${nonce}'; frame-ancestors 'none'; base-uri 'none'`,
-    );
-    const session = await sessionOf(c);
-    if (
-      action !== "approve" ||
-      !session ||
-      !storedAccountId ||
-      session.user.id !== storedAccountId
-    ) {
-      return c.html(
-        popupCompletePage(
-          stored.origin,
-          { ok: false, error: action === "cancel" ? "cancelled" : "sign_in", state: stored.state },
-          nonce,
-        ),
-      );
-    }
-    const { code } = await createConnectAuthCode(c.env.DB, {
-      accountId: session.user.id,
-      clientId: stored.clientId,
-      redirectUri: `popup:${stored.origin}`,
-      codeChallenge: stored.codeChallenge,
-    });
-    return c.html(
-      popupCompletePage(
-        stored.origin,
-        {
-          ok: true,
-          code,
-          state: stored.state,
-          ...(stored.provider && { provider: stored.provider }),
-        },
-        nonce,
-      ),
-    );
-  })
+  .get("/account/popup-complete", async (c) => handlePopupCompleteGet(c))
+  .post("/account/popup-complete", async (c) => handlePopupCompletePost(c))
   .get("/account/sign-in/:provider", async (c) => {
     const provider = c.req.param("provider");
     if (!signInProviders(c.env).includes(provider)) return c.notFound();

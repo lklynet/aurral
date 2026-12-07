@@ -7,6 +7,49 @@ import type { LibraryAlbum, LibraryArtist } from "../../utils/libraryPageData.ts
 import { queryClient, queryKeys } from "../../queryClient.ts";
 import { getApiErrorMessage } from "../../utils/api/errors.ts";
 
+async function requestExistingLibraryAlbum(params: {
+  libraryAlbum: LibraryAlbum;
+  libraryArtist: LibraryArtist | null | undefined;
+  title: string;
+  showSuccess: (message: string) => void;
+  onLibraryAlbumRequested: () => Promise<void> | void;
+}) {
+  const result = await requestAlbumFromSearch(
+    buildAlbumRetryPayload({ album: params.libraryAlbum, artist: params.libraryArtist }),
+  );
+  const queued = result.jobIds.length || 0;
+  const label = queued === 1 ? "track" : "tracks";
+  params.showSuccess(
+    queued > 0 ? `Queued ${queued} ${label} from ${params.title}` : `Monitoring ${params.title}`,
+  );
+  await params.onLibraryAlbumRequested();
+}
+
+async function requestReleaseGroupAlbum(params: {
+  releaseGroupMbid: string;
+  albumTitle: string;
+  title: string;
+  artistMbid: string | null;
+  artistName: string;
+  releaseMbid?: string;
+  showInfo: (message: string) => void;
+  showSuccess: (message: string) => void;
+}) {
+  const result = await requestAlbumFromSearch({
+    albumMbid: params.releaseGroupMbid,
+    albumName: params.albumTitle,
+    artistMbid: params.artistMbid,
+    artistName: params.artistName,
+    releaseMbid: params.releaseMbid,
+  });
+  await queryClient.invalidateQueries({
+    queryKey: queryKeys.libraryAlbumLookup([params.releaseGroupMbid]),
+  });
+  const outcome = describeAlbumRequestResult(result, params.title);
+  const notify = outcome.kind === "info" ? params.showInfo : params.showSuccess;
+  notify(outcome.message);
+}
+
 export function useAlbumDownload({
   releaseGroupMbid,
   albumTitle,
@@ -34,29 +77,24 @@ export function useAlbumDownload({
     setRequesting(true);
     try {
       if (libraryAlbum) {
-        const result = await requestAlbumFromSearch(
-          buildAlbumRetryPayload({ album: libraryAlbum, artist: libraryArtist }),
-        );
-        const queued = result?.jobIds?.length || 0;
-        showSuccess(
-          queued > 0
-            ? `Queued ${queued} ${queued === 1 ? "track" : "tracks"} from ${title}`
-            : `Monitoring ${title}`,
-        );
-        await onLibraryAlbumRequested();
+        await requestExistingLibraryAlbum({
+          libraryAlbum,
+          libraryArtist,
+          title,
+          showSuccess,
+          onLibraryAlbumRequested,
+        });
       } else if (releaseGroupMbid) {
-        const result = await requestAlbumFromSearch({
-          albumMbid: releaseGroupMbid,
-          albumName: albumTitle,
+        await requestReleaseGroupAlbum({
+          releaseGroupMbid,
+          albumTitle,
+          title,
           artistMbid,
           artistName,
           releaseMbid,
+          showInfo,
+          showSuccess,
         });
-        await queryClient.invalidateQueries({
-          queryKey: queryKeys.libraryAlbumLookup([releaseGroupMbid]),
-        });
-        const outcome = describeAlbumRequestResult(result, title);
-        (outcome.kind === "info" ? showInfo : showSuccess)(outcome.message);
       }
     } catch (requestError) {
       showError(

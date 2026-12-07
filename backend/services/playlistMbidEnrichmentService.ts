@@ -51,11 +51,36 @@ function mergeMissingString(
   key: MetadataStringKey,
   { overwrite = false }: { overwrite?: boolean } = {},
 ) {
-  if (!hasValue(source?.[key])) return undefined;
+  if (!hasValue(source[key])) return undefined;
   const next = String(source[key]).trim();
-  if (!overwrite && hasValue(target?.[key])) return undefined;
-  if (overwrite && String(target?.[key] || "").trim() === next) return undefined;
+  if (!overwrite && hasValue(target[key])) return undefined;
+  if (overwrite && String(target[key] || "").trim() === next) return undefined;
   return next;
+}
+
+function mergeMissingStringList(
+  targetValues: string[] | null | undefined,
+  sourceValues: string[] | null | undefined,
+) {
+  const existing = Array.isArray(targetValues) ? targetValues.filter(Boolean) : [];
+  if (existing.length > 0 || !Array.isArray(sourceValues)) return undefined;
+  const normalized = sourceValues.map((entry) => String(entry || "").trim()).filter(Boolean);
+  return normalized.length > 0 ? [...new Set(normalized)] : undefined;
+}
+
+function mergeMissingJobFields(patch: TrackMetadata, target: TrackMetadata, source: TrackMetadata) {
+  for (const key of ["trackNumber", "albumTrackCount"] as const) {
+    if (target[key] == null && source[key] != null && Number.isFinite(Number(source[key]))) {
+      patch[key] = Math.max(1, Math.round(Number(source[key])));
+    }
+  }
+  const samePosition =
+    Number(patch.trackNumber ?? target.trackNumber) === Number(source.trackNumber);
+  if (target.discNumber == null && samePosition && Number(source.discNumber) > 0) {
+    patch.discNumber = Math.round(Number(source.discNumber));
+  }
+  const albumTrackTitles = mergeMissingStringList(target.albumTrackTitles, source.albumTrackTitles);
+  if (albumTrackTitles) patch.albumTrackTitles = albumTrackTitles;
 }
 
 function mergeMissingMetadata(
@@ -72,51 +97,22 @@ function mergeMissingMetadata(
   }
 
   if (
-    target?.durationMs == null &&
-    source?.durationMs != null &&
+    target.durationMs == null &&
+    source.durationMs != null &&
     Number.isFinite(Number(source.durationMs))
   ) {
     patch.durationMs = Math.max(0, Math.round(Number(source.durationMs)));
   }
 
-  const targetAliases = Array.isArray(target?.artistAliases)
-    ? target.artistAliases.filter(Boolean)
-    : [];
-  const sourceAliases = Array.isArray(source?.artistAliases)
-    ? source.artistAliases.map((entry) => String(entry || "").trim()).filter(Boolean)
-    : [];
-  if (targetAliases.length === 0 && sourceAliases.length > 0) {
-    patch.artistAliases = [...new Set(sourceAliases)];
-  }
+  const artistAliases = mergeMissingStringList(target.artistAliases, source.artistAliases);
+  if (artistAliases) patch.artistAliases = artistAliases;
 
-  if (!includeJobFields) return patch;
-
-  for (const key of ["trackNumber", "albumTrackCount"] as const) {
-    if (target?.[key] == null && source?.[key] != null && Number.isFinite(Number(source[key]))) {
-      patch[key] = Math.max(1, Math.round(Number(source[key])));
-    }
-  }
-  const samePosition =
-    Number(patch.trackNumber ?? target?.trackNumber) === Number(source?.trackNumber);
-  if (target?.discNumber == null && samePosition && Number(source?.discNumber) > 0) {
-    patch.discNumber = Math.round(Number(source.discNumber));
-  }
-
-  const targetTitles = Array.isArray(target?.albumTrackTitles)
-    ? target.albumTrackTitles.filter(Boolean)
-    : [];
-  const sourceTitles = Array.isArray(source?.albumTrackTitles)
-    ? source.albumTrackTitles.map((entry) => String(entry || "").trim()).filter(Boolean)
-    : [];
-  if (targetTitles.length === 0 && sourceTitles.length > 0) {
-    patch.albumTrackTitles = [...new Set(sourceTitles)];
-  }
-
+  if (includeJobFields) mergeMissingJobFields(patch, target, source);
   return patch;
 }
 
 function hasPatch(patch: TrackMetadata) {
-  return patch && typeof patch === "object" && Object.keys(patch).length > 0;
+  return Object.keys(patch).length > 0;
 }
 
 function applyPlaylistTrackPatch(track: PlaylistTrack, source: TrackMetadata) {
@@ -192,6 +188,30 @@ function ownJobs(track: PlaylistTrack, jobs: Map<string, DownloadJob>) {
   return job && !onAnotherAlbum(job, track) ? [job] : [];
 }
 
+async function resolveTrackForEnrichment(
+  lookup: PlaylistTrack,
+  resolveTrackContext: typeof resolveTrackSearchContext,
+  groupState: { unavailable: boolean } | null,
+) {
+  try {
+    const resolvedTrack = await Promise.resolve().then(() => resolveTrackContext(lookup));
+    if (resolvedTrack.metadataUnreachable === true && groupState) {
+      groupState.unavailable = true;
+    }
+    return resolvedTrack;
+  } catch {
+    if (groupState) groupState.unavailable = true;
+    return null;
+  }
+}
+
+function buildEnrichmentLookup(originalTrack: PlaylistTrack, linkedJob: DownloadJob | null) {
+  if (originalTrack.albumName || originalTrack.albumMbid || !linkedJob?.albumName) {
+    return originalTrack;
+  }
+  return { ...originalTrack, albumName: linkedJob.albumName };
+}
+
 async function buildResolution(
   track: PlaylistTrack,
   jobs: Map<string, DownloadJob>,
@@ -203,57 +223,36 @@ async function buildResolution(
   const originalTrack = normalizePlaylistTrack(track);
   if (!originalTrack) return null;
   const linkedJob = linkedJobFor(originalTrack, jobs);
-  const jobAlbumName =
-    originalTrack.albumName || originalTrack.albumMbid ? null : linkedJob?.albumName;
-  const lookup = jobAlbumName ? { ...originalTrack, albumName: jobAlbumName } : originalTrack;
+  const lookup = buildEnrichmentLookup(originalTrack, linkedJob);
 
-  let resolvedTrack;
-  try {
-    resolvedTrack = await Promise.resolve().then(() => resolveTrackContext(lookup));
-  } catch {
-    if (groupState) groupState.unavailable = true;
-    return null;
-  }
-  if (resolvedTrack.metadataUnreachable === true && groupState) {
-    groupState.unavailable = true;
-  }
+  const resolvedTrack = await resolveTrackForEnrichment(lookup, resolveTrackContext, groupState);
+  if (!resolvedTrack) return null;
 
+  const doneJobTrackMbid = linkedJob?.status === "done" ? linkedJob.trackMbid : null;
   const linkedTrack = {
     ...originalTrack,
-    trackMbid:
-      originalTrack.trackMbid || (linkedJob?.status === "done" ? linkedJob.trackMbid : null),
+    trackMbid: originalTrack.trackMbid || doneJobTrackMbid,
   };
   const enrichedTrack = applyPlaylistTrackPatch(linkedTrack, resolvedTrack);
-  const jobMetadata = {
-    ...resolvedTrack,
-    ...enrichedTrack,
-  };
+  const jobMetadata = { ...resolvedTrack, ...enrichedTrack };
   const trackPatch = mergeMissingMetadata(originalTrack, enrichedTrack);
   const jobNeedsPatch = ownJobs(originalTrack, jobs).some((job) =>
     hasPatch(mergeMissingMetadata(job, jobMetadata, { includeJobFields: true })),
   );
-
-  if (!hasPatch(trackPatch) && !jobNeedsPatch) {
-    return null;
-  }
-
-  return {
-    originalTrack,
-    resolvedTrack: enrichedTrack,
-    jobMetadata,
-  };
+  if (!hasPatch(trackPatch) && !jobNeedsPatch) return null;
+  return { originalTrack, resolvedTrack: enrichedTrack, jobMetadata };
 }
 
 function resolutionGroupKey(track: PlaylistTrack, index: number) {
-  const albumMbid = String(track?.albumMbid || "")
+  const albumMbid = String(track.albumMbid || "")
     .trim()
     .toLowerCase();
   if (albumMbid) return `mbid:${albumMbid}`;
-  const albumName = String(track?.albumName || "")
+  const albumName = String(track.albumName || "")
     .trim()
     .toLowerCase();
   if (!albumName) return `track:${index}`;
-  const artist = String(track?.artistMbid || track?.artistName || "")
+  const artist = String(track.artistMbid || track.artistName || "")
     .trim()
     .toLowerCase();
   return `album:${artist}:${albumName}`;
@@ -282,6 +281,30 @@ export function schedulePlaylistMbidEnrichment(
     },
     { delayMs: delaySeconds * 1000, priority },
   );
+}
+
+function updateEnrichedPlaylistJobs(
+  currentPlaylist: StaticPlaylist,
+  nextTracks: PlaylistTrack[],
+  trackResolutions: (TrackResolution | null)[],
+) {
+  const jobs = new Map(staticPlaylistJobs(currentPlaylist).map((job) => [job.id, job]));
+  let jobsUpdated = 0;
+  const updatedJobIds = new Set<string>();
+  for (const [index, track] of nextTracks.entries()) {
+    const resolution = trackResolutions[index];
+    const source = resolution?.jobMetadata || resolution?.resolvedTrack || track;
+    for (const job of ownJobs(track, jobs)) {
+      if (updatedJobIds.has(job.id)) continue;
+      const patch = mergeMissingMetadata(job, source, { includeJobFields: true });
+      if (!hasPatch(patch)) continue;
+      if (downloadTracker.updateMetadata(job.id, patch)) {
+        jobsUpdated += 1;
+        updatedJobIds.add(job.id);
+      }
+    }
+  }
+  return jobsUpdated;
 }
 
 export async function enrichStaticPlaylistMbids(
@@ -371,24 +394,7 @@ export async function enrichStaticPlaylistMbids(
       });
     }
 
-    const jobs = new Map(staticPlaylistJobs(currentPlaylist).map((job) => [job.id, job]));
-    let jobsUpdated = 0;
-    const updatedJobIds = new Set<string>();
-    for (const [index, track] of nextTracks.entries()) {
-      const resolution = trackResolutions[index];
-      const source = resolution?.jobMetadata || resolution?.resolvedTrack || track;
-      for (const job of ownJobs(track, jobs)) {
-        if (updatedJobIds.has(job.id)) continue;
-        const patch = mergeMissingMetadata(job, source, {
-          includeJobFields: true,
-        });
-        if (!hasPatch(patch)) continue;
-        if (downloadTracker.updateMetadata(job.id, patch)) {
-          jobsUpdated += 1;
-          updatedJobIds.add(job.id);
-        }
-      }
-    }
+    const jobsUpdated = updateEnrichedPlaylistJobs(currentPlaylist, nextTracks, trackResolutions);
 
     if (playlistTracksUpdated > 0 || jobsUpdated > 0) {
       playlistManager.scheduleScanLibrary();

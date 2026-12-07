@@ -79,8 +79,10 @@ export function hexToOklch(hex: unknown) {
   return rgb ? rgbToOklch(rgb) : null;
 }
 
-export function pickVividColor(pixels: ArrayLike<number>) {
-  const bins = Array.from({ length: 24 }, () => ({ weight: 0, l: 0, c: 0, x: 0, y: 0 }));
+type HueBin = { weight: number; l: number; c: number; x: number; y: number };
+
+function accumulateVividBins(pixels: ArrayLike<number>) {
+  const bins: HueBin[] = Array.from({ length: 24 }, () => ({ weight: 0, l: 0, c: 0, x: 0, y: 0 }));
   let count = 0;
   for (let index = 0; index < pixels.length; index += 4) {
     if ((pixels[index + 3] ?? 0) < 128) continue;
@@ -101,12 +103,17 @@ export function pickVividColor(pixels: ArrayLike<number>) {
     bin.x += Math.cos(radians) * weight;
     bin.y += Math.sin(radians) * weight;
   }
+  return { bins, count };
+}
+
+export function pickVividColor(pixels: ArrayLike<number>) {
+  const { bins, count } = accumulateVividBins(pixels);
   const total = bins.reduce((sum, bin) => sum + bin.weight, 0);
   if (!count || total / count < 0.004) return null;
   const weightAt = (index: number) => bins[(index + 24) % 24]?.weight ?? 0;
   const score = (index: number) =>
     weightAt(index) + 0.5 * (weightAt(index - 1) + weightAt(index + 1));
-  let best: (typeof bins)[number] | undefined;
+  let best: HueBin | undefined;
   let bestScore = -Infinity;
   bins.forEach((bin, index) => {
     const binScore = score(index);

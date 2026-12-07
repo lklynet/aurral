@@ -29,21 +29,28 @@ const year = (date: string | null) => {
   return Number.isInteger(parsed) && parsed > 0 ? parsed : null;
 };
 
+function placementFields(placement: LibraryTrack["albums"][number] | undefined) {
+  return {
+    trackNumber: placement ? placement.trackNumber : null,
+    discNumber: placement ? placement.discNumber : null,
+  };
+}
+
 function trackContext(track: LibraryTrack, library: Library) {
-  const file = track.files.find((entry) => entry.available) ?? track.files[0] ?? null;
+  const file = track.files.find((entry) => entry.available) ?? track.files[0];
   const placement =
     track.albums.find((entry) => entry.albumId === file?.albumId) ?? track.albums[0];
-  const album = library.albums.find((entry) => entry.id === (file?.albumId ?? placement?.albumId));
+  const albumId = file?.albumId ?? placement?.albumId;
+  const album = albumId != null ? library.albums.find((entry) => entry.id === albumId) : undefined;
   return {
     id: track.id,
-    path: file?.path ?? null,
+    path: file ? file.path : null,
     title: track.title,
     artist: track.artistName ?? null,
-    album: album?.title ?? null,
-    durationMs: file?.durationMs ?? null,
+    album: album ? album.title : null,
+    durationMs: file ? file.durationMs : null,
     mbid: track.mbid,
-    trackNumber: placement?.trackNumber ?? null,
-    discNumber: placement?.discNumber ?? null,
+    ...placementFields(placement),
   };
 }
 

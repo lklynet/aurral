@@ -268,7 +268,9 @@ export function searchSettings(query: string, context: SettingsSearchContext) {
       (!item.when || context[item.when]) &&
       matches(item.searchText),
   );
-  const rank = (item: SettingsSearchResult) =>
-    !matches(item.labelText) ? 2 : item.label === item.section.label ? 0 : 1;
+  const rank = (item: SettingsSearchResult) => {
+    if (!matches(item.labelText)) return 2;
+    return item.label === item.section.label ? 0 : 1;
+  };
   return hits.sort((a, b) => rank(a) - rank(b));
 }

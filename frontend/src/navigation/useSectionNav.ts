@@ -11,6 +11,82 @@ function firstSegment(pathname: string, prefix: string) {
   return pathname.slice(prefix.length).replace(/^\//, "").split("/")[0];
 }
 
+function buildDiscoverNav(root: boolean, here: string, newsConfigured: boolean) {
+  const items = [
+    { id: "home", label: "For you", path: "/", active: here === "/" },
+    {
+      id: "playlists",
+      label: "Playlists",
+      path: "/discover/playlists",
+      active: here.startsWith("/discover/playlists"),
+    },
+    {
+      id: "recommended",
+      label: "Recommended",
+      path: lastRecommendedPath(here),
+      active: here.startsWith(RECOMMENDED_PATH),
+    },
+    {
+      id: "trending",
+      label: "Trending",
+      path: "/discover/trending",
+      active: here.startsWith("/discover/trending"),
+    },
+  ];
+  if (newsConfigured) {
+    items.push({
+      id: "news",
+      label: "News",
+      path: "/discover/news",
+      active: here === "/discover/news",
+    });
+  }
+  return { id: "discover" as const, root, title: "Discover", label: "Discover views", items };
+}
+
+function buildLibraryNav(
+  root: boolean,
+  segment: string | undefined,
+  allowed: (permission: string | undefined) => boolean,
+) {
+  const items = [
+    { id: "home", label: "Overview", path: "/library", active: segment === "" },
+    ...LIBRARY_VIEWS.filter((view) => allowed(view.permission)).map((view) => ({
+      id: view.id,
+      label: view.label,
+      path: view.path,
+      active: segment === view.id,
+    })),
+  ];
+  return { id: "library" as const, root, title: "Library", label: "Library views", items };
+}
+
+function buildActivityNav(
+  root: boolean,
+  segment: string | undefined,
+  search: string,
+  allowed: (permission: string | undefined) => boolean,
+) {
+  const wantedTab = new URLSearchParams(search).get("tab") === "cutoff" ? "cutoff" : "missing";
+  const items = ACTIVITY_VIEWS.filter((view) => view.id !== "missing").map((view) => ({
+    id: view.id,
+    label: view.label,
+    path: buildActivityPath(view.id),
+    active: segment === view.id,
+  }));
+  if (allowed("accessPlaylists")) {
+    items.push(
+      ...WANTED_VIEWS.map((view) => ({
+        id: `wanted-${view.id}`,
+        label: view.label,
+        path: view.path,
+        active: segment === "missing" && wantedTab === view.id,
+      })),
+    );
+  }
+  return { id: "activity" as const, root, title: "Activity", label: "Activity views", items };
+}
+
 export function useSectionNav() {
   const { key, pathname, search } = useLocation();
   const { user, bootstrap } = useAuth();
@@ -22,75 +98,16 @@ export function useSectionNav() {
     const root = !inherited;
     const here = inherited ? "" : pathname;
     const allowed = (permission: string | undefined) =>
-      !permission || user?.role === "admin" || !!user?.permissions?.[permission];
+      !permission || user?.role === "admin" || !!user?.permissions[permission];
 
-    if (id === "discover") {
-      const items = [
-        { id: "home", label: "For you", path: "/", active: here === "/" },
-        {
-          id: "playlists",
-          label: "Playlists",
-          path: "/discover/playlists",
-          active: here.startsWith("/discover/playlists"),
-        },
-        {
-          id: "recommended",
-          label: "Recommended",
-          path: lastRecommendedPath(here),
-          active: here.startsWith(RECOMMENDED_PATH),
-        },
-        {
-          id: "trending",
-          label: "Trending",
-          path: "/discover/trending",
-          active: here.startsWith("/discover/trending"),
-        },
-      ];
-      if (bootstrap?.newsConfigured) {
-        items.push({
-          id: "news",
-          label: "News",
-          path: "/discover/news",
-          active: here === "/discover/news",
-        });
-      }
-      return { id, root, title: "Discover", label: "Discover views", items };
-    }
-
+    if (id === "discover") return buildDiscoverNav(root, here, Boolean(bootstrap?.newsConfigured));
     if (id === "library") {
       const segment = inherited ? undefined : firstSegment(pathname, "/library");
-      const items = [
-        { id: "home", label: "Overview", path: "/library", active: segment === "" },
-        ...LIBRARY_VIEWS.filter((view) => allowed(view.permission)).map((view) => ({
-          id: view.id,
-          label: view.label,
-          path: view.path,
-          active: segment === view.id,
-        })),
-      ];
-      return { id, root, title: "Library", label: "Library views", items };
+      return buildLibraryNav(root, segment, allowed);
     }
-
     if (id === "activity") {
       const segment = inherited ? undefined : firstSegment(pathname, "/activity");
-      const wantedTab = new URLSearchParams(search).get("tab") === "cutoff" ? "cutoff" : "missing";
-      const items = ACTIVITY_VIEWS.filter((view) => view.id !== "missing").map((view) => ({
-        id: view.id,
-        label: view.label,
-        path: buildActivityPath(view.id),
-        active: segment === view.id,
-      }));
-      if (allowed("accessPlaylists")) {
-        items.push(
-          ...WANTED_VIEWS.map((view) => ({
-            id: `wanted-${view.id}`,
-            label: view.label,
-            path: view.path,
-            active: segment === "missing" && wantedTab === view.id,
-          })),
-        );
-      }
-      return { id, root, title: "Activity", label: "Activity views", items };
+      return buildActivityNav(root, segment, search, allowed);
     }
 
     const segment = inherited

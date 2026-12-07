@@ -137,33 +137,60 @@ export const splitCreditNameForMbidCount = (
   return [];
 };
 
+const nonVaName = (value: string | null | undefined) => {
+  const cleaned = text(value);
+  return cleaned && !isVariousArtistsCredit(cleaned) ? cleaned : null;
+};
+
+const nonVaMbid = (value: string | null | undefined) => {
+  const cleaned = text(value);
+  return cleaned && !isVariousArtistsCredit(null, cleaned) ? cleaned : null;
+};
+
+const sameIgnoreCase = (left: string, right: string) => left.toLowerCase() === right.toLowerCase();
+
+function extractAlbumPerformer(
+  album: { artistName?: string | null; artistMbid?: string | null } | null | undefined,
+) {
+  if (isVariousArtistsCredit(album?.artistName, album?.artistMbid ?? null)) {
+    return { albumIsVa: true, albumName: null, albumMbid: null };
+  }
+  return {
+    albumIsVa: false,
+    albumName: text(album?.artistName) || null,
+    albumMbid: text(album?.artistMbid) || null,
+  };
+}
+
+function canInheritAlbumArtist(
+  validTrackName: string | null,
+  validTrackMbid: string | null,
+  album: { albumIsVa: boolean; albumName: string | null; albumMbid: string | null },
+) {
+  if (album.albumIsVa || (album.albumName === null && album.albumMbid === null)) return false;
+  if (
+    validTrackMbid !== null &&
+    album.albumMbid !== null &&
+    !sameIgnoreCase(validTrackMbid, album.albumMbid)
+  ) {
+    return false;
+  }
+  return (
+    !validTrackName || (album.albumName !== null && sameIgnoreCase(validTrackName, album.albumName))
+  );
+}
+
 export function resolveTrackPerformer(
   track: { artistName?: string | null; artistMbid?: string | null } | null | undefined,
   album: { artistName?: string | null; artistMbid?: string | null } | null | undefined,
 ) {
-  const rawTrackName = text(track?.artistName);
-  const rawTrackMbid = text(track?.artistMbid);
-  const validTrackName =
-    rawTrackName && !isVariousArtistsCredit(rawTrackName) ? rawTrackName : null;
-  const validTrackMbid =
-    rawTrackMbid && !isVariousArtistsCredit(null, rawTrackMbid) ? rawTrackMbid : null;
-  const albumIsVa = isVariousArtistsCredit(album?.artistName, album?.artistMbid ?? null);
-  const albumName = albumIsVa ? null : text(album?.artistName) || null;
-  const albumMbid = albumIsVa ? null : text(album?.artistMbid) || null;
-  const hasUsableAlbum = albumName !== null || albumMbid !== null;
-  const mbidConflict =
-    validTrackMbid !== null &&
-    albumMbid !== null &&
-    validTrackMbid.toLowerCase() !== albumMbid.toLowerCase();
-  const inheritedAlbumArtist =
-    !albumIsVa &&
-    hasUsableAlbum &&
-    !mbidConflict &&
-    (!validTrackName ||
-      (albumName !== null && validTrackName.toLowerCase() === albumName.toLowerCase()));
+  const validTrackName = nonVaName(track?.artistName);
+  const validTrackMbid = nonVaMbid(track?.artistMbid);
+  const albumInfo = extractAlbumPerformer(album);
+  const inheritedAlbumArtist = canInheritAlbumArtist(validTrackName, validTrackMbid, albumInfo);
   return {
-    name: validTrackName ?? albumName,
-    mbid: validTrackMbid ?? (inheritedAlbumArtist ? albumMbid : null),
+    name: validTrackName ?? albumInfo.albumName,
+    mbid: validTrackMbid ?? (inheritedAlbumArtist ? albumInfo.albumMbid : null),
     inheritedAlbumArtist,
   };
 }

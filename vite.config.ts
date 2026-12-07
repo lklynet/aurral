@@ -46,7 +46,10 @@ export default defineConfig({
       "typescript/prefer-reduce-type-parameter": "error",
       "max-depth": ["error", 4],
       "no-else-return": "error",
-      complexity: ["off", { max: 12 }],
+      "no-nested-ternary": "error",
+      complexity: ["error", { max: 12 }],
+      "typescript/no-unnecessary-condition": "error",
+      "typescript/no-non-null-assertion": "error",
       "aurral/no-empty-conditional-spread": "error",
       "aurral/no-chained-type-assertion": "error",
       "typescript/ban-ts-comment": [
@@ -156,6 +159,10 @@ export default defineConfig({
         rules: {
           "aurral/no-chained-type-assertion": "off",
           "typescript/no-unsafe-type-assertion": "off",
+          complexity: "off",
+          "no-nested-ternary": "off",
+          "typescript/no-unnecessary-condition": "off",
+          "typescript/no-non-null-assertion": "off",
         },
       },
       {

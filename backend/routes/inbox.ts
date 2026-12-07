@@ -7,7 +7,7 @@ import { requireAuth } from "../middleware/guards.ts";
 import { validate } from "../middleware/validate.ts";
 import type { InboxItem } from "../db/helpers/inbox.ts";
 import type { AppEnv, RequestUser } from "../middleware/requestUser.ts";
-import { errorStatus } from "./shared/errorStatus.ts";
+import { errorStatus, isFailure } from "./shared/errorStatus.ts";
 import { libraryManager } from "../services/libraryManager.ts";
 import { refreshFriendNotices } from "../services/hubFriends.ts";
 import { logger } from "../services/logger.ts";
@@ -29,7 +29,7 @@ const metadataText = (metadata: InboxItem["metadata"], key: string) => {
 };
 
 async function addInboxItem(item: InboxItem, user: RequestUser) {
-  const metadata = item.metadata || {};
+  const { metadata } = item;
   if (item.kind === "release") {
     if (!hasPermission(user, "addAlbum")) {
       const error: AppError = new Error("Permission required: addAlbum");
@@ -157,7 +157,7 @@ export default new Hono<AppEnv>()
       if (action === "add") {
         if (item.isAdded) return c.json({ item }, 200);
         const result = await addInboxItem(item, user);
-        if (result?.error) return c.json({ error: result.error }, 503);
+        if (isFailure(result)) return c.json({ error: result.error }, 503);
         return c.json(
           { item: updateInboxItem(user.id, item.id, { isAdded: true, isRead: true }) },
           200,

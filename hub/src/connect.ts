@@ -413,6 +413,30 @@ async function accountExists(db: D1Database, id: string): Promise<boolean> {
   );
 }
 
+async function resolvePolarAccountId(
+  db: D1Database,
+  event: PolarSubscriptionEvent,
+): Promise<string | null> {
+  if (event.metadataAccountId) {
+    return (await accountExists(db, event.metadataAccountId)) ? event.metadataAccountId : null;
+  }
+  if (event.customerExternalId && (await accountExists(db, event.customerExternalId))) {
+    return event.customerExternalId;
+  }
+  const bySub = await db
+    .prepare("SELECT account_id FROM connect_entitlements WHERE polar_subscription_id = ?")
+    .bind(event.subscriptionId)
+    .first<string>("account_id");
+  if (bySub) return bySub;
+  if (!event.polarCustomerId) return null;
+  return (
+    (await db
+      .prepare("SELECT account_id FROM connect_entitlements WHERE polar_customer_id = ?")
+      .bind(event.polarCustomerId)
+      .first<string>("account_id")) ?? null
+  );
+}
+
 export async function applyPolarSubscriptionEvent(
   db: D1Database,
   event: PolarSubscriptionEvent,
@@ -437,25 +461,7 @@ export async function applyPolarSubscriptionEvent(
     return { applied: false as const, reason: "ignored_status" as const };
   }
 
-  let accountId: string | null = null;
-  if (event.metadataAccountId) {
-    accountId = (await accountExists(db, event.metadataAccountId)) ? event.metadataAccountId : null;
-  } else if (event.customerExternalId && (await accountExists(db, event.customerExternalId))) {
-    accountId = event.customerExternalId;
-  } else {
-    accountId =
-      (await db
-        .prepare("SELECT account_id FROM connect_entitlements WHERE polar_subscription_id = ?")
-        .bind(event.subscriptionId)
-        .first<string>("account_id")) ?? null;
-    if (!accountId && event.polarCustomerId) {
-      accountId =
-        (await db
-          .prepare("SELECT account_id FROM connect_entitlements WHERE polar_customer_id = ?")
-          .bind(event.polarCustomerId)
-          .first<string>("account_id")) ?? null;
-    }
-  }
+  const accountId = await resolvePolarAccountId(db, event);
   if (!accountId) {
     return { applied: false as const, reason: "unknown_account" as const };
   }
@@ -680,6 +686,46 @@ async function claimSlugForInstance(
   return { ok: true, slug };
 }
 
+async function upsertConnectServerRow(
+  db: D1Database,
+  params: { instanceId: string; ownerAccountId: string; name: string },
+  lanHintsJson: string,
+  maxServers: number,
+  now: number,
+): Promise<
+  | { ok: true; createdServer: boolean }
+  | { ok: false; error: "server_already_owned" | "server_limit_reached" }
+> {
+  const inserted = await db
+    .prepare(
+      `INSERT INTO connect_servers (instance_id, owner_account_id, name, lan_hints, online, last_seen_at, created_at, updated_at)
+       SELECT ?1, ?2, ?3, ?4, 0, NULL, ?5, ?5
+       WHERE NOT EXISTS (SELECT 1 FROM connect_servers WHERE instance_id = ?1)
+         AND (SELECT COUNT(*) FROM connect_servers WHERE owner_account_id = ?2) < ?6`,
+    )
+    .bind(params.instanceId, params.ownerAccountId, params.name, lanHintsJson, now, maxServers)
+    .run();
+  if (inserted.meta.changes > 0) return { ok: true, createdServer: true };
+
+  const updated = await db
+    .prepare(
+      "UPDATE connect_servers SET name = ?, lan_hints = ?, updated_at = ? WHERE instance_id = ? AND owner_account_id = ?",
+    )
+    .bind(params.name, lanHintsJson, now, params.instanceId, params.ownerAccountId)
+    .run();
+  if (updated.meta.changes > 0) return { ok: true, createdServer: false };
+
+  const owner = await db
+    .prepare("SELECT owner_account_id FROM connect_servers WHERE instance_id = ?")
+    .bind(params.instanceId)
+    .first<string>("owner_account_id");
+  return {
+    ok: false,
+    error:
+      owner && owner !== params.ownerAccountId ? "server_already_owned" : "server_limit_reached",
+  };
+}
+
 export async function registerConnectServer(
   db: D1Database,
   params: {
@@ -708,44 +754,15 @@ export async function registerConnectServer(
   if (!entitlement.active) return { ok: false as const, error: "subscription_required" as const };
 
   const lanHints = normalizeLanHints(params.lanHints ?? []);
-  const inserted = await db
-    .prepare(
-      `INSERT INTO connect_servers (instance_id, owner_account_id, name, lan_hints, online, last_seen_at, created_at, updated_at)
-       SELECT ?1, ?2, ?3, ?4, 0, NULL, ?5, ?5
-       WHERE NOT EXISTS (SELECT 1 FROM connect_servers WHERE instance_id = ?1)
-         AND (SELECT COUNT(*) FROM connect_servers WHERE owner_account_id = ?2) < ?6`,
-    )
-    .bind(
-      params.instanceId,
-      params.ownerAccountId,
-      params.name,
-      JSON.stringify(lanHints),
-      now,
-      entitlement.maxServers,
-    )
-    .run();
-  const createdServer = inserted.meta.changes > 0;
-  if (!createdServer) {
-    const updated = await db
-      .prepare(
-        "UPDATE connect_servers SET name = ?, lan_hints = ?, updated_at = ? WHERE instance_id = ? AND owner_account_id = ?",
-      )
-      .bind(params.name, JSON.stringify(lanHints), now, params.instanceId, params.ownerAccountId)
-      .run();
-    if (!updated.meta.changes) {
-      const owner = await db
-        .prepare("SELECT owner_account_id FROM connect_servers WHERE instance_id = ?")
-        .bind(params.instanceId)
-        .first<string>("owner_account_id");
-      return {
-        ok: false as const,
-        error:
-          owner && owner !== params.ownerAccountId
-            ? ("server_already_owned" as const)
-            : ("server_limit_reached" as const),
-      };
-    }
-  }
+  const upserted = await upsertConnectServerRow(
+    db,
+    params,
+    JSON.stringify(lanHints),
+    entitlement.maxServers,
+    now,
+  );
+  if (!upserted.ok) return upserted;
+  const { createdServer } = upserted;
 
   const claimed = await claimSlugForInstance(db, params, slug, now);
   if (!claimed.ok) {
@@ -976,19 +993,7 @@ export function isAllowedPopupOrigin(raw: string): string | null {
   return url.origin;
 }
 
-export function isAllowedRedirectUri(
-  clientId: ConnectClientId,
-  redirectUri: string,
-  appOrigin: string,
-): boolean {
-  const normalizedApp = appOrigin.replace(/\/+$/, "");
-  if (redirectUri.startsWith("popup:") && (clientId === "web" || clientId === "hosted")) {
-    return isAllowedPopupOrigin(redirectUri.slice(6)) !== null;
-  }
-  if (clientId === "hosted") return redirectUri === `${normalizedApp}/connect/callback`;
-  if (clientId === "web") return false;
-  if (clientId === "mobile") return redirectUri === "aurral://connect/callback";
-  if (redirectUri === "aurral://connect/callback") return true;
+function isLoopbackCallbackUrl(redirectUri: string): boolean {
   let url: URL;
   try {
     url = new URL(redirectUri);
@@ -1008,6 +1013,21 @@ export function isAllowedRedirectUri(
     !url.username &&
     !url.password
   );
+}
+
+export function isAllowedRedirectUri(
+  clientId: ConnectClientId,
+  redirectUri: string,
+  appOrigin: string,
+): boolean {
+  const normalizedApp = appOrigin.replace(/\/+$/, "");
+  if (redirectUri.startsWith("popup:") && (clientId === "web" || clientId === "hosted")) {
+    return isAllowedPopupOrigin(redirectUri.slice(6)) !== null;
+  }
+  if (clientId === "hosted") return redirectUri === `${normalizedApp}/connect/callback`;
+  if (clientId === "web") return false;
+  if (clientId === "mobile") return redirectUri === "aurral://connect/callback";
+  return redirectUri === "aurral://connect/callback" || isLoopbackCallbackUrl(redirectUri);
 }
 
 const randomToken = () => toBase64Url(crypto.getRandomValues(new Uint8Array(32)));

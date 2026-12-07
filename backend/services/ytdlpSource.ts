@@ -33,7 +33,7 @@ type YtdlpResult = YtdlpVideo | YtdlpSong;
 
 export function isYtdlpLiveResult(result: Pick<YtdlpVideo, "liveStatus">) {
   return LIVE_STATUSES.has(
-    String(result?.liveStatus || "")
+    String(result.liveStatus || "")
       .trim()
       .toLowerCase(),
   );
@@ -70,9 +70,7 @@ export function hasEnoughCandidates(
   aggregated: YtdlpVideo[],
   resolvedTrack: ReturnType<typeof buildResolvedJobTrack>,
 ) {
-  const artistNames = [resolvedTrack.artistName, ...(resolvedTrack.artistAliases || [])].filter(
-    Boolean,
-  );
+  const artistNames = [resolvedTrack.artistName, ...resolvedTrack.artistAliases].filter(Boolean);
   return prefilterCandidates({
     source: "ytdlp",
     candidates: aggregated.filter((result) => !isYtdlpLiveResult(result)),
@@ -80,7 +78,7 @@ export function hasEnoughCandidates(
   }).some(
     (entry) =>
       !entry.rejected &&
-      readYoutubeUpload(entry.candidate.title, entry.candidate.provider?.uploader, artistNames)
+      readYoutubeUpload(entry.candidate.title, entry.candidate.provider.uploader, artistNames)
         .officialAudio,
   );
 }

@@ -42,30 +42,44 @@ const getAlbumName = (track: LastfmStationTrack) => {
   return String(album?.name || album?._name || "").trim() || null;
 };
 
+const firstTrimmed = (...values: (string | null | undefined)[]) => {
+  for (const value of values) {
+    const trimmed = String(value || "").trim();
+    if (trimmed) return trimmed;
+  }
+  return null;
+};
+
+const parseLastfmStationTrack = (track: LastfmStationTrack) => {
+  const artistName = getArtistName(track);
+  const trackName = firstTrimmed(track.name, track._name);
+  if (!artistName || !trackName) return null;
+  const duration = Number(track.duration);
+  return {
+    artistName,
+    trackName,
+    albumName: getAlbumName(track),
+    // Last.fm's track MBID can identify a release track rather than a
+    // recording. Leave recording identity to metadata resolution.
+    trackMbid: null,
+    artistMbid: firstTrimmed(track.artist?.mbid, track.artists?.[0]?.mbid),
+    albumMbid: firstTrimmed(track.primary_album?.mbid, track.album?.mbid),
+    durationMs: Number.isFinite(duration) && duration >= 0 ? Math.round(duration * 1000) : null,
+  };
+};
+
 export function parseLastfmStation(payload: unknown) {
   const stats = { incomplete: 0, duplicate: 0 };
   const raw = [];
   const tracks = v.parse(stationSchema, payload).playlist ?? [];
 
   for (const track of tracks) {
-    const artistName = getArtistName(track);
-    const trackName = String(track.name || track._name || "").trim();
-    if (!artistName || !trackName) {
+    const parsed = parseLastfmStationTrack(track);
+    if (!parsed) {
       stats.incomplete += 1;
       continue;
     }
-    const duration = Number(track.duration);
-    raw.push({
-      artistName,
-      trackName,
-      albumName: getAlbumName(track),
-      // Last.fm's track MBID can identify a release track rather than a
-      // recording. Leave recording identity to metadata resolution.
-      trackMbid: null,
-      artistMbid: String(track.artist?.mbid || track.artists?.[0]?.mbid || "").trim() || null,
-      albumMbid: String(track.primary_album?.mbid || track.album?.mbid || "").trim() || null,
-      durationMs: Number.isFinite(duration) && duration >= 0 ? Math.round(duration * 1000) : null,
-    });
+    raw.push(parsed);
   }
 
   const normalized = dedupePlaylistTracks(raw);

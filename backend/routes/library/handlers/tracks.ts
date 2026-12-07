@@ -140,14 +140,14 @@ export default new Hono<AppEnv>()
   .delete("/tracks/:id", requireAuth, requireTrackDeletion, async (c) => {
     try {
       const result = await libraryManager.deleteTrack(c.req.param("id"));
-      if (!result?.success) {
-        if (result?.code === "not_found") {
+      if (!result.success) {
+        if (result.code === "not_found") {
           return c.json(
             { error: "Track not found", message: "The track or its file no longer exists." },
             404,
           );
         }
-        if (result?.code === "read_only") {
+        if (result.code === "read_only") {
           return c.json(
             {
               error: "Read-only file",
@@ -157,10 +157,7 @@ export default new Hono<AppEnv>()
             409,
           );
         }
-        logger.error(
-          "library",
-          `Track deletion failed: ${String(result?.error || "Unknown error")}`,
-        );
+        logger.error("library", `Track deletion failed: ${result.error}`);
         return c.json({ error: "Failed to delete track", message: "Failed to delete track" }, 500);
       }
       return c.json({ success: true, message: "Track deleted successfully" }, 200);
@@ -256,18 +253,18 @@ export default new Hono<AppEnv>()
       const tracksWithStreamState = await Promise.all(
         formatted.map(async (track) => {
           const readable = track.hasFile && (await canReadAudioFile(track.path));
-          const canStream = readable && track.id != null;
+          const streamAlbumId = track.albumId ?? albumId;
+          const canStream = readable && Boolean(streamAlbumId);
           const streamFormat =
             canStream && track.path
               ? path.extname(track.path).replace(/^\./, "").toLowerCase()
               : null;
           return {
             ...track,
-            streamPath: canStream
-              ? `/library/file-stream/${encodeURIComponent(
-                  track.albumId || albumId!,
-                )}/${encodeURIComponent(track.id)}`
-              : null,
+            streamPath:
+              canStream && streamAlbumId
+                ? `/library/file-stream/${encodeURIComponent(streamAlbumId)}/${encodeURIComponent(track.id)}`
+                : null,
             streamFormat,
             path: undefined,
           };

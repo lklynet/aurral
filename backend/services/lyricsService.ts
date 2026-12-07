@@ -23,11 +23,8 @@ const WORD_TIMESTAMP = / ?<\d+:[0-5]\d(?:\.\d{1,3})?> ?/g;
 const withoutWordTimestamps = (text: string) =>
   text.replace(WORD_TIMESTAMP, (stamp) => (stamp.trim() === stamp ? "" : " "));
 
-function textLyrics(text: string | undefined): Omit<Lyrics, "lang"> | null {
-  const lines = withoutWordTimestamps(String(text || ""))
-    .replace(/^\uFEFF/, "")
-    .split(/\r?\n/);
-  const timed = [];
+function parseTimedLyrics(lines: string[]) {
+  const timed: { start: number; value: string }[] = [];
   let offset = 0;
   for (const line of lines) {
     const offsetTag = /\[offset:([+-]?\d+)\]/i.exec(line);
@@ -43,9 +40,15 @@ function textLyrics(text: string | undefined): Omit<Lyrics, "lang"> | null {
       });
     }
   }
-  if (timed.length) {
-    return { synced: true, offset, line: timed.sort((a, b) => a.start - b.start) };
-  }
+  return timed.length ? { offset, line: timed.sort((a, b) => a.start - b.start) } : null;
+}
+
+function textLyrics(text: string | undefined): Omit<Lyrics, "lang"> | null {
+  const lines = withoutWordTimestamps(String(text || ""))
+    .replace(/^\uFEFF/, "")
+    .split(/\r?\n/);
+  const timed = parseTimedLyrics(lines);
+  if (timed) return { synced: true, ...timed };
   const line = lines
     .filter((value) => !/^\s*\[[a-z]+:.*\]\s*$/i.test(value))
     .map((value) => ({ value: value.trim() }));
@@ -59,15 +62,20 @@ function embeddedLyrics(tag: ILyricsTag): Omit<Lyrics, "lang"> | null {
   if (synchronized.length) {
     const synced =
       tag.timeStampFormat === 2 &&
-      synchronized.every((entry) => Number.isFinite(entry.timestamp) && entry.timestamp! >= 0);
-    const line = synchronized.map((entry) => {
+      synchronized.every(
+        (entry) =>
+          typeof entry.timestamp === "number" &&
+          Number.isFinite(entry.timestamp) &&
+          entry.timestamp >= 0,
+      );
+    const line: LyricLine[] = synchronized.map((entry) => {
       const text = withoutWordTimestamps(entry.text);
       return {
         ...(synced && { start: entry.timestamp }),
         value: text === entry.text ? text : text.trim(),
       };
     });
-    if (synced) line.sort((a, b) => a.start! - b.start!);
+    if (synced) line.sort((a, b) => (a.start ?? 0) - (b.start ?? 0));
     return { synced, line };
   }
   return textLyrics(tag.text);

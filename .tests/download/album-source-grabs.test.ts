@@ -1774,7 +1774,9 @@ test("a track unmonitored while its upgrade's release details are read gets no u
 
   assert.equal(await queueQualityUpgrade(trackedJob(downloadTracker, id)), "queued");
   await runWorker();
-  assert.equal((await unmonitoring.result)?.monitored, false);
+  const unmonitored = await unmonitoring.result;
+  assert.ok(unmonitored && !("error" in unmonitored));
+  assert.equal(unmonitored.monitored, false);
   assert.equal(downloadTracker.findActiveUpgradeJob(trackedJob(downloadTracker, id)), null);
   assert.equal(trackedJob(downloadTracker, id).finalPath, original);
 });

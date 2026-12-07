@@ -58,13 +58,13 @@ const optimisticState = (existing: MonitoringData | undefined, request: Monitori
   };
 };
 
-export function useArtistMonitoring({
-  mbid,
-  artistName = "",
-  canChange = false,
-  canAdd = false,
-  onChanged = null,
-}: UseArtistMonitoringOptions) {
+const canMonitorArtist = (state: MonitoringData | null, canChange: boolean, canAdd: boolean) => {
+  if (!state) return false;
+  return state.added ? canChange : canAdd;
+};
+
+export function useArtistMonitoring(options: UseArtistMonitoringOptions) {
+  const { mbid, artistName = "", canChange = false, canAdd = false, onChanged = null } = options;
   const { isArtistDownloading } = useActiveDownloads();
   const { showSuccess, showError } = useToast();
   const [pending, setPending] = useState(false);
@@ -126,7 +126,7 @@ export function useArtistMonitoring({
     return null;
   })();
 
-  const canMonitor = state ? (state.added ? canChange : canAdd) : false;
+  const canMonitor = canMonitorArtist(state, canChange, canAdd);
 
   return {
     pending,

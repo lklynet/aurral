@@ -37,18 +37,16 @@ export const isAlbumArtistCredit = (
   track: LibraryTrack,
   artist: LibraryArtist | null | undefined,
 ) =>
-  !text(track?.artistName) ||
+  !text(track.artistName) ||
   text(track.artistName).toLowerCase() === text(artist?.name).toLowerCase();
 
 export const trackDurationMs = (track: LibraryPageTrack) => {
-  const fileDurationMs = (track?.files || []).find(
-    (file) => Number(file?.durationMs) > 0,
-  )?.durationMs;
+  const fileDurationMs = track.files.find((file) => Number(file.durationMs) > 0)?.durationMs;
   if (fileDurationMs != null) return fileDurationMs;
-  if (Number(track?.durationMs) > 0) return track.durationMs;
-  const metadataDurationMs = Number(track?.metadata?.durationMs);
+  if (Number(track.durationMs) > 0) return track.durationMs;
+  const metadataDurationMs = Number(track.metadata?.durationMs);
   if (metadataDurationMs > 0) return metadataDurationMs;
-  const metadataDurationSeconds = Number(track?.metadata?.duration);
+  const metadataDurationSeconds = Number(track.metadata?.duration);
   return metadataDurationSeconds > 0 ? Math.round(metadataDurationSeconds * 1000) : null;
 };
 
@@ -78,22 +76,27 @@ export const TRACK_DOWNLOAD_ACTIVE_STATUSES = new Set([
   "completed",
 ]);
 
+const DIRECT_ACTIVITY_STATUS: Partial<Record<string, string>> = {
+  failed: "failed",
+  cancelled: "cancelled",
+  completed: "completed",
+  unchanged: "completed",
+  blocked: "blocked",
+};
+
 export const activityDownloadStatus = (
   request: { status?: string; statusLabel?: unknown } | null | undefined,
 ) => {
-  if (request?.status === "failed") return "failed";
-  if (request?.status === "cancelled") return "cancelled";
-  if (request?.status === "completed" || request?.status === "unchanged") return "completed";
-  if (request?.status === "blocked") return "blocked";
+  const direct = request?.status ? DIRECT_ACTIVITY_STATUS[request.status] : undefined;
+  if (direct) return direct;
   const label = text(request?.statusLabel).toLocaleLowerCase();
   if (label.includes("download")) return "downloading";
   if (label.includes("moving")) return "moving";
-  if (request?.status === "pending") return "pending";
-  return "searching";
+  return request?.status === "pending" ? "pending" : "searching";
 };
 
 export const trackDownloadIdentity = (track: LibraryPageTrack, fallbackTitle = "") =>
-  String(track?.id || track?.mbid || track?.title || fallbackTitle);
+  String(track.id || track.mbid || track.title || fallbackTitle);
 
 export const sameTrackText = (left: unknown, right: unknown) => {
   const first = text(left).toLocaleLowerCase();
@@ -105,16 +108,14 @@ export const hasMbid = (
   artist: LibraryArtist | null | undefined,
 ): artist is LibraryArtist & { mbid: string } => Boolean(artist?.mbid);
 
-export function Cover({
-  src,
-  label,
-  round = false,
-  compact = false,
-  thumbnail = true,
-  loading = "lazy",
-  onError,
-  onOpen,
-}: {
+const COVER_DEFAULTS = {
+  round: false,
+  compact: false,
+  thumbnail: true,
+  loading: "lazy" as "eager" | "lazy",
+};
+
+export function Cover(rawProps: {
   src?: string | null;
   label?: string | null;
   round?: boolean;
@@ -124,6 +125,10 @@ export function Cover({
   onError?: () => void;
   onOpen?: () => void;
 }) {
+  const { src, label, round, compact, thumbnail, loading, onError, onOpen } = {
+    ...COVER_DEFAULTS,
+    ...rawProps,
+  };
   const [failedSrc, setFailedSrc] = useState<string | null>(null);
   if (src && src !== failedSrc) {
     const image = (
@@ -205,7 +210,7 @@ export async function waitForLibraryScan(
   onStatus: (status: LibraryScanStatus) => void = () => {},
 ) {
   let current = jobId;
-  while (true) {
+  for (;;) {
     const status = await parseResponse(
       libraryClient.refresh[":jobId"].$get({ param: { jobId: encodeURIComponent(current) } }),
     );
@@ -227,9 +232,9 @@ export async function waitForLibraryScan(
 }
 
 const handleLibraryScanMessage = (message: WebSocketChannelMessage) => {
-  if (message?.type === "library_scan_completed") {
+  if (message.type === "library_scan_completed") {
     void invalidateLibraryViews();
-  } else if (message?.type === "friend_libraries_updated") {
+  } else if (message.type === "friend_libraries_updated") {
     void invalidateLibraryViews();
     void queryClient.invalidateQueries({ queryKey: friendLibrariesQueryKeys.all });
   }

@@ -66,7 +66,7 @@ async function loadArtistImage(artist: PlaylistArtworkArtist) {
     if (!mbid) return null;
     const image = await getArtistImage(mbid);
     const url =
-      image.images.find((entry) => !entry.types?.some((type) => /front|album|cover/i.test(type)))
+      image.images.find((entry) => !entry.types.some((type) => /front|album|cover/i.test(type)))
         ?.image || null;
     return url ? await readPlaylistImageBuffer(url) : null;
   } catch {
@@ -100,12 +100,9 @@ export async function shufflePlaylistCover({
   previous?: Pick<PlaylistArtworkState, "artistKey" | "color"> | null;
 }) {
   const image = style === "artist" ? await pickArtistImage(artists, previous?.artistKey) : null;
-  const color =
-    previous?.color == null
-      ? randomInt(PLAYLIST_COVER_COLORS.length)
-      : image
-        ? previous.color
-        : (previous.color + 1) % PLAYLIST_COVER_COLORS.length;
+  let color: number;
+  if (previous?.color == null) color = randomInt(PLAYLIST_COVER_COLORS.length);
+  else color = image ? previous.color : (previous.color + 1) % PLAYLIST_COVER_COLORS.length;
   return {
     pick: { style, artistKey: image?.artistKey ?? null, color } satisfies PlaylistCoverPick,
     imageBuffer: image?.buffer ?? null,
@@ -137,16 +134,32 @@ export async function renderPickedPlaylistCover({
   });
 }
 
-export async function writeGeneratedPlaylistArtwork({
-  outputPath,
-  title,
-  artists = [],
-  style = "artist",
-  layout = "cover",
-  previous = null,
-  pick = null,
-  keepPhoto = false,
-}: {
+async function resolvePlaylistArtworkChoice(options: {
+  artists: PlaylistArtworkArtist[];
+  style: PlaylistArtworkStyle;
+  previous: PlaylistArtworkState | null;
+  pick: PlaylistCoverPick | null;
+  keepPhoto: boolean;
+}) {
+  const chosen = options.pick
+    ? { pick: options.pick, imageBuffer: await loadPickedImage(options.artists, options.pick) }
+    : await shufflePlaylistCover({
+        artists: options.artists,
+        style: options.style,
+        previous: options.previous,
+      });
+  if (
+    options.keepPhoto &&
+    chosen.pick.style === "artist" &&
+    chosen.pick.artistKey &&
+    !chosen.imageBuffer
+  ) {
+    throw new Error("Artist photo unavailable");
+  }
+  return chosen;
+}
+
+export async function writeGeneratedPlaylistArtwork(options: {
   outputPath: string;
   title: string;
   artists?: PlaylistArtworkArtist[];
@@ -156,15 +169,19 @@ export async function writeGeneratedPlaylistArtwork({
   pick?: PlaylistCoverPick | null;
   keepPhoto?: boolean;
 }) {
-  const chosen = pick
-    ? { pick, imageBuffer: await loadPickedImage(artists, pick) }
-    : await shufflePlaylistCover({ artists, style, previous });
-  if (keepPhoto && chosen.pick.style === "artist" && chosen.pick.artistKey && !chosen.imageBuffer)
-    throw new Error("Artist photo unavailable");
+  const { outputPath, title } = options;
+  const artists = options.artists ?? [];
+  const chosen = await resolvePlaylistArtworkChoice({
+    artists,
+    style: options.style ?? "artist",
+    previous: options.previous ?? null,
+    pick: options.pick ?? null,
+    keepPhoto: Boolean(options.keepPhoto),
+  });
   const buffer = await renderPlaylistCover({
     title,
     imageBuffer: chosen.imageBuffer,
-    layout,
+    layout: options.layout ?? "cover",
     color: chosen.pick.color,
   });
   const target = path.join(

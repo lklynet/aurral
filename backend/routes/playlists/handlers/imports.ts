@@ -28,6 +28,41 @@ const skippedCount = ({ stats }: ImportedPlaylist) =>
     0,
   );
 
+async function enqueueFetchedPlaylistImport(params: {
+  userId: number;
+  provider: string;
+  list: ReturnType<typeof requireImportList>;
+  playlist: ImportedPlaylist;
+  name: string;
+  externalUsername: string | null | undefined;
+  externalName: string | null | undefined;
+  requestedInterval: number;
+  syncEnabled: boolean | null | undefined;
+  keepRemovedTracks: boolean | null | undefined;
+}) {
+  const syncIntervalHours = params.list.sync ? params.requestedInterval : 0;
+  const result = await enqueueImportedPlaylist({
+    ownerUserId: params.userId,
+    name: params.name,
+    sourceName: params.list.label,
+    provider: params.provider,
+    externalId: params.playlist.id,
+    externalUsername: params.playlist.externalUsername ?? params.externalUsername,
+    externalName: (params.playlist.name || params.externalName || "").trim(),
+    tracks: params.playlist.tracks,
+    sourceStats: params.playlist.stats,
+    artworkUrl: params.playlist.artworkUrl,
+    syncEnabled: params.syncEnabled !== false && syncIntervalHours > 0,
+    syncIntervalHours,
+    keepRemovedTracks: params.keepRemovedTracks !== false,
+  });
+  return {
+    success: true,
+    tracksQueued: Number(result.tracksQueued || 0),
+    queued: result.queued === true,
+  };
+}
+
 function importFailed<E extends AppEnv>(
   c: Context<E>,
   error: unknown,
@@ -92,39 +127,29 @@ export default new Hono<AppEnv>()
     async (c) => {
       const { provider, externalId, externalUsername, ...body } = c.req.valid("json");
       const requestedInterval = Number(body.syncIntervalHours ?? 24);
-      if (!Number.isFinite(requestedInterval) || requestedInterval < 0)
+      if (!Number.isFinite(requestedInterval) || requestedInterval < 0) {
         return c.json({ error: "syncIntervalHours must be zero or greater" }, 400);
+      }
       let stage = "fetch";
       try {
         const list = requireImportList(provider);
         const playlist = await list.fetch({ userId: c.var.user.id, externalId, externalUsername });
         const name = body.name.trim() || playlist.name || "";
         if (!name) return c.json({ error: "name is required" }, 400);
-        const syncIntervalHours = list.sync ? requestedInterval : 0;
         stage = "enqueue";
-        const result = await enqueueImportedPlaylist({
-          ownerUserId: c.var.user.id,
-          name,
-          sourceName: list.label,
+        const result = await enqueueFetchedPlaylistImport({
+          userId: c.var.user.id,
           provider,
-          externalId: playlist.id,
-          externalUsername: playlist.externalUsername ?? externalUsername,
-          externalName: String(playlist.name || body.externalName || "").trim(),
-          tracks: playlist.tracks,
-          sourceStats: playlist.stats,
-          artworkUrl: playlist.artworkUrl,
-          syncEnabled: body.syncEnabled === false ? false : syncIntervalHours > 0,
-          syncIntervalHours,
-          keepRemovedTracks: body.keepRemovedTracks !== false,
+          list,
+          playlist,
+          name,
+          externalUsername,
+          externalName: body.externalName,
+          requestedInterval,
+          syncEnabled: body.syncEnabled,
+          keepRemovedTracks: body.keepRemovedTracks,
         });
-        return c.json(
-          {
-            success: true,
-            tracksQueued: Number(result?.tracksQueued || 0),
-            queued: result?.queued === true,
-          },
-          200,
-        );
+        return c.json(result, 200);
       } catch (error) {
         return importFailed(c, error, {
           provider,

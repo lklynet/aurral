@@ -19,7 +19,7 @@ const trackFromJob = (job: DownloadJob) => ({
   durationMs: job.durationMs || null,
   trackNumber: job.trackNumber || null,
   discNumber: job.discNumber || null,
-  artistAliases: job.artistAliases || [],
+  artistAliases: job.artistAliases,
   reason: job.reason || null,
 });
 

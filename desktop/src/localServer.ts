@@ -87,6 +87,31 @@ export function createLocalServer(options: Options) {
     options.onChange(next);
   };
 
+  const buildServerEnv = () => {
+    const { layout } = options;
+    const desktopYtdlpAsset = DESKTOP_YTDLP_ASSETS[`${process.platform}-${process.arch}`];
+    const pathEnv = [layout.binDir, process.env.PATH].filter(Boolean).join(path.delimiter);
+    return {
+      ...process.env,
+      PATH: pathEnv,
+      PORT: String(options.port),
+      AURRAL_DESKTOP: "1",
+      AURRAL_HOST: shareOnNetwork ? "0.0.0.0" : "127.0.0.1",
+      AURRAL_DATA_DIR: options.dataDir,
+      ELECTRON_RUN_AS_NODE: "1",
+      ...(layout.binDir &&
+        process.env.AURRAL_YTDLP_ASSET === undefined &&
+        desktopYtdlpAsset && { AURRAL_YTDLP_ASSET: desktopYtdlpAsset }),
+      ...(process.platform === "darwin" &&
+        !process.env.PANGOCAIRO_BACKEND && { PANGOCAIRO_BACKEND: "fontconfig" }),
+      ...(options.version && { APP_VERSION: options.version }),
+      ...(options.compileCache && { NODE_COMPILE_CACHE: options.compileCache }),
+    };
+  };
+
+  const isActiveLaunch = (gen: number, server: ChildProcess) =>
+    gen === generation && child === server && !stopping;
+
   const launch = async (attempt: number, gen: number): Promise<void> => {
     if (gen !== generation) return;
     const { layout } = options;
@@ -96,29 +121,12 @@ export function createLocalServer(options: Options) {
       log.write(chunk);
       tail = (tail + chunk.toString()).slice(-OUTPUT_TAIL_CHARS);
     };
-    const desktopYtdlpAsset = DESKTOP_YTDLP_ASSETS[`${process.platform}-${process.arch}`];
-    const pathEnv = [layout.binDir, process.env.PATH].filter(Boolean).join(path.delimiter);
     const server = spawn(
       layout.node,
       ["--max-semi-space-size=4", "--optimize-for-size", layout.entry],
       {
         cwd: layout.root,
-        env: {
-          ...process.env,
-          PATH: pathEnv,
-          PORT: String(options.port),
-          AURRAL_DESKTOP: "1",
-          AURRAL_HOST: shareOnNetwork ? "0.0.0.0" : "127.0.0.1",
-          AURRAL_DATA_DIR: options.dataDir,
-          ELECTRON_RUN_AS_NODE: "1",
-          ...(layout.binDir &&
-            process.env.AURRAL_YTDLP_ASSET === undefined &&
-            desktopYtdlpAsset && { AURRAL_YTDLP_ASSET: desktopYtdlpAsset }),
-          ...(process.platform === "darwin" &&
-            !process.env.PANGOCAIRO_BACKEND && { PANGOCAIRO_BACKEND: "fontconfig" }),
-          ...(options.version && { APP_VERSION: options.version }),
-          ...(options.compileCache && { NODE_COMPILE_CACHE: options.compileCache }),
-        },
+        env: buildServerEnv(),
         stdio: ["ignore", "pipe", "pipe", "ipc"],
         windowsHide: true,
       },
@@ -135,7 +143,7 @@ export function createLocalServer(options: Options) {
       });
     });
     const ready = await Promise.race([waitUntilReady(server), exited]);
-    if (gen !== generation || child !== server || stopping) {
+    if (!isActiveLaunch(gen, server)) {
       if (server.exitCode === null && server.signalCode === null) server.kill();
       return;
     }

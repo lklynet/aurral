@@ -124,6 +124,11 @@ const ACTION_KINDS: Record<PluginActionTarget, string> = {
   track: "Track menu",
 };
 
+const downloadSourceLabel = (source: NonNullable<PluginManifest["downloadSource"]>) => {
+  if (!source.albums) return "Tracks";
+  return source.tracks ? "Tracks and albums" : "Albums";
+};
+
 export function pluginCapabilities(manifest: PluginManifest) {
   return [
     ...manifest.actions.map((action) => ({
@@ -136,11 +141,7 @@ export function pluginCapabilities(manifest: PluginManifest) {
       ? [
           {
             key: "downloadSource",
-            label: !manifest.downloadSource.albums
-              ? "Tracks"
-              : manifest.downloadSource.tracks
-                ? "Tracks and albums"
-                : "Albums",
+            label: downloadSourceLabel(manifest.downloadSource),
             kind: "Download source",
           },
         ]

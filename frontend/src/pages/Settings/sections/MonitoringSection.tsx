@@ -244,59 +244,60 @@ export function RemovedMonitoringPage() {
   });
   const exclusions = query.data ?? [];
 
+  let body = (
+    <div className="settings-table-wrap">
+      <table className="settings-table">
+        <thead>
+          <tr>
+            <th scope="col">Title</th>
+            <th scope="col">Artist</th>
+            <th scope="col">Type</th>
+            <th scope="col">Removed</th>
+            <th scope="col" className="settings-table__actions">
+              <span className="sr-only">Actions</span>
+            </th>
+          </tr>
+        </thead>
+        <tbody>
+          {exclusions.map((exclusion) => (
+            <tr key={exclusion.id}>
+              <td>{exclusion.title}</td>
+              <td className="settings-row__value">{exclusion.artistName || "Unknown artist"}</td>
+              <td className="settings-row__value">
+                {exclusion.kind === "album" ? "Release" : "Track"}
+              </td>
+              <td className="settings-row__value">
+                {exclusion.createdAt ? shortDate(exclusion.createdAt) : ""}
+              </td>
+              <td className="settings-table__actions">
+                <button
+                  type="button"
+                  className="btn btn-secondary btn-sm"
+                  disabled={allow.isPending}
+                  onClick={() => allow.mutate(exclusion)}
+                >
+                  {allow.isPending && allow.variables.id === exclusion.id ? (
+                    <DotLoader size="xs" label={null} />
+                  ) : null}
+                  Allow again
+                </button>
+              </td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </div>
+  );
+  if (query.isPending || query.isError) {
+    body = <QueryFallback query={query} what="removed releases" />;
+  } else if (exclusions.length === 0) {
+    body = <p className="settings-group__note">No deleted releases or tracks.</p>;
+  }
+
   return (
     <SettingsPage title="Removed from monitoring" back="Library">
       <SettingsGroup note="Deleted releases and tracks stay excluded until you request them or allow them again.">
-        {query.isPending || query.isError ? (
-          <QueryFallback query={query} what="removed releases" />
-        ) : exclusions.length === 0 ? (
-          <p className="settings-group__note">No deleted releases or tracks.</p>
-        ) : (
-          <div className="settings-table-wrap">
-            <table className="settings-table">
-              <thead>
-                <tr>
-                  <th scope="col">Title</th>
-                  <th scope="col">Artist</th>
-                  <th scope="col">Type</th>
-                  <th scope="col">Removed</th>
-                  <th scope="col" className="settings-table__actions">
-                    <span className="sr-only">Actions</span>
-                  </th>
-                </tr>
-              </thead>
-              <tbody>
-                {exclusions.map((exclusion) => (
-                  <tr key={exclusion.id}>
-                    <td>{exclusion.title}</td>
-                    <td className="settings-row__value">
-                      {exclusion.artistName || "Unknown artist"}
-                    </td>
-                    <td className="settings-row__value">
-                      {exclusion.kind === "album" ? "Release" : "Track"}
-                    </td>
-                    <td className="settings-row__value">
-                      {exclusion.createdAt ? shortDate(exclusion.createdAt) : ""}
-                    </td>
-                    <td className="settings-table__actions">
-                      <button
-                        type="button"
-                        className="btn btn-secondary btn-sm"
-                        disabled={allow.isPending}
-                        onClick={() => allow.mutate(exclusion)}
-                      >
-                        {allow.isPending && allow.variables?.id === exclusion.id ? (
-                          <DotLoader size="xs" label={null} />
-                        ) : null}
-                        Allow again
-                      </button>
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-        )}
+        {body}
       </SettingsGroup>
     </SettingsPage>
   );

@@ -13,6 +13,12 @@ type PlaylistStatusClient = Parameters<
   Parameters<typeof websocketService.broadcastPerClient>[1]
 >[0];
 
+const audienceKeyForClient = (client: PlaylistStatusClient) => {
+  if (client.user?.role === "admin") return "admin";
+  if (client.user?.id != null) return `user:${client.user.id}`;
+  return `anon:${client.id || "unknown"}`;
+};
+
 export function startPlaylistStatusBroadcasts({ websocket = websocketService, log = logger } = {}) {
   let interval: ReturnType<typeof setInterval> | null = null;
   let lastVersion: string | null = null;
@@ -28,7 +34,7 @@ export function startPlaylistStatusBroadcasts({ websocket = websocketService, lo
       }
       if (!interval) {
         interval = setInterval(broadcast, 4000);
-        interval.unref?.();
+        interval.unref();
       }
       const version = getPlaylistStatusVersion();
       if (!force && version === lastVersion) return;
@@ -41,15 +47,10 @@ export function startPlaylistStatusBroadcasts({ websocket = websocketService, lo
         { hash: string; message: Extract<WebSocketChannelPayload, { type: "playlist_status" }> }
       >();
       const buildPayload = (channel: string) => (client: PlaylistStatusClient) => {
-        const cacheKey =
-          client?.user?.role === "admin"
-            ? "admin"
-            : client?.user?.id != null
-              ? `user:${client.user.id}`
-              : `anon:${client?.id || "unknown"}`;
+        const cacheKey = audienceKeyForClient(client);
         let cached = payloadByAudience.get(cacheKey);
         if (!cached) {
-          const status = getPlaylistStatusSnapshot({ user: client?.user || null });
+          const status = getPlaylistStatusSnapshot({ user: client.user || null });
           const latestUpgradeCheckedAt = downloadTracker.getLatestUpgradeCheckedAt([
             "library",
             ...status.flows.map((flow) => flow.id),

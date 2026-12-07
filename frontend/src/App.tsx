@@ -253,6 +253,34 @@ function AppContent() {
   );
 }
 
+function ProtectedLayoutBanners({
+  afterPaint,
+  wrappedSeason,
+  lidarrConversion,
+}: {
+  afterPaint: boolean;
+  wrappedSeason: boolean;
+  lidarrConversion: boolean;
+}) {
+  return (
+    <>
+      {afterPaint ? (
+        <Suspense fallback={null}>
+          {HOSTED ? <ServerVersionBanner /> : null}
+          <SpotifyReconnectNotice />
+          <StarPrompt />
+          {wrappedSeason ? <WrappedAnnouncement /> : null}
+        </Suspense>
+      ) : null}
+      {lidarrConversion && (
+        <Suspense fallback={null}>
+          <LidarrConversionReport />
+        </Suspense>
+      )}
+    </>
+  );
+}
+
 function ProtectedLayout() {
   useLanternPreview();
   usePluginActionResults();
@@ -273,19 +301,11 @@ function ProtectedLayout() {
             ) : null
           }
         >
-          {afterPaint ? (
-            <Suspense fallback={null}>
-              {HOSTED ? <ServerVersionBanner /> : null}
-              <SpotifyReconnectNotice />
-              <StarPrompt />
-              {wrappedSeason ? <WrappedAnnouncement /> : null}
-            </Suspense>
-          ) : null}
-          {bootstrap?.lidarrConversion && (
-            <Suspense fallback={null}>
-              <LidarrConversionReport />
-            </Suspense>
-          )}
+          <ProtectedLayoutBanners
+            afterPaint={afterPaint}
+            wrappedSeason={Boolean(wrappedSeason)}
+            lidarrConversion={Boolean(bootstrap?.lidarrConversion)}
+          />
           {healthIssue === "degraded" && (
             <div className="app-status-banner app-status-banner--warning">
               <AlertTriangle className="app-status-banner__icon app-status-banner__icon--warning" />

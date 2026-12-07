@@ -62,6 +62,64 @@ export async function refreshInstalledPlugins() {
   return folders;
 }
 
+function formatPluginUpdateSummary(installed: InstalledPlugin, update: PluginManifest | null) {
+  if (!update) return null;
+  const currentKeys = new Set(
+    pluginCapabilities(installed.manifest).map((capability) => capability.key),
+  );
+  return {
+    version: update.version,
+    adds: pluginCapabilities(update).filter((capability) => !currentKeys.has(capability.key)),
+  };
+}
+
+function summarizeUninstalledPluginFolder(
+  folder: Awaited<ReturnType<typeof refreshInstalledPlugins>>[number],
+  sourceUrl: string | null,
+) {
+  const settings: InstalledPlugin["settings"] = {};
+  return {
+    id: folder.id,
+    manifest: folder.manifest,
+    error: folder.error,
+    enabled: false,
+    ready: false,
+    settings,
+    priority: folder.manifest?.priority ?? DEFAULT_PLUGIN_PRIORITY,
+    lastError: null,
+    sourceUrl,
+    update: null,
+    capabilities: [],
+  };
+}
+
+function summarizePluginFolder(
+  folder: Awaited<ReturnType<typeof refreshInstalledPlugins>>[number],
+  plugin: ReturnType<typeof readPlugins>[number] | undefined,
+) {
+  const installed =
+    folder.manifest && plugin?.manifest ? { ...plugin, manifest: folder.manifest } : null;
+  if (!installed) {
+    return summarizeUninstalledPluginFolder(folder, plugin?.sourceUrl ?? null);
+  }
+  return {
+    id: folder.id,
+    manifest: folder.manifest,
+    error: folder.error,
+    enabled: installed.enabled,
+    ready: isPluginReady(installed),
+    settings: installed.settings,
+    priority: installed.priority,
+    lastError: installed.lastError,
+    sourceUrl: plugin?.sourceUrl ?? null,
+    update: formatPluginUpdateSummary(installed, plugin?.update ?? null),
+    capabilities: pluginCapabilities(installed.manifest).map((capability) => ({
+      ...capability,
+      enabled: isCapabilityOn(installed, capability.key),
+    })),
+  };
+}
+
 export async function listPlugins() {
   const folders = await refreshInstalledPlugins();
   const stored = new Map(readPlugins().map((plugin) => [plugin.id, plugin]));
@@ -70,40 +128,7 @@ export async function listPlugins() {
     safeMode: isSafeMode(),
     safeModeForced: isSafeModeForced(),
     updatesCheckedAt: pluginUpdatesCheckedAt(),
-    plugins: folders.map((folder) => {
-      const plugin = stored.get(folder.id);
-      const installed =
-        folder.manifest && plugin?.manifest ? { ...plugin, manifest: folder.manifest } : null;
-      return {
-        id: folder.id,
-        manifest: folder.manifest,
-        error: folder.error,
-        enabled: installed?.enabled ?? false,
-        ready: installed ? isPluginReady(installed) : false,
-        settings: installed?.settings ?? {},
-        priority: installed?.priority ?? folder.manifest?.priority ?? DEFAULT_PLUGIN_PRIORITY,
-        lastError: installed?.lastError ?? null,
-        sourceUrl: plugin?.sourceUrl ?? null,
-        update:
-          installed && plugin?.update
-            ? {
-                version: plugin.update.version,
-                adds: pluginCapabilities(plugin.update).filter(
-                  (capability) =>
-                    !pluginCapabilities(installed.manifest).some(
-                      (current) => current.key === capability.key,
-                    ),
-                ),
-              }
-            : null,
-        capabilities: installed
-          ? pluginCapabilities(installed.manifest).map((capability) => ({
-              ...capability,
-              enabled: isCapabilityOn(installed, capability.key),
-            }))
-          : [],
-      };
-    }),
+    plugins: folders.map((folder) => summarizePluginFolder(folder, stored.get(folder.id))),
   };
 }
 

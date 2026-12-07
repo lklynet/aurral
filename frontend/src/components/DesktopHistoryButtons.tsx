@@ -12,7 +12,9 @@ const keyStep = (event: KeyboardEvent, isMac: boolean) => {
   const others = isMac ? event.altKey || event.ctrlKey : event.metaKey || event.ctrlKey;
   if (!modifier || others || event.shiftKey) return 0;
   const [back, forward] = isMac ? ["[", "]"] : ["ArrowLeft", "ArrowRight"];
-  return event.key === back ? -1 : event.key === forward ? 1 : 0;
+  if (event.key === back) return -1;
+  if (event.key === forward) return 1;
+  return 0;
 };
 
 const MOUSE_STEPS: Record<number, number> = { 3: -1, 4: 1 };

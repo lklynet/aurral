@@ -172,7 +172,7 @@ export const cacheOps: CacheOps = {
   },
 
   getImages(mbids) {
-    if (!mbids || !mbids.length) return {};
+    if (!mbids.length) return {};
     let stmt = getImagesStmtsByCount.get(mbids.length);
     if (!stmt) {
       const placeholders = mbids.map(() => "?").join(",");
@@ -199,12 +199,14 @@ export const cacheOps: CacheOps = {
   },
 
   setImage(mbid, imageUrl, images) {
-    const imagesJson =
-      imageUrl === "NOT_FOUND"
-        ? null
-        : images === undefined
-          ? getImageJsonStmt.get(mbid)?.images_json || null
-          : serializeImages(images);
+    let imagesJson: string | null;
+    if (imageUrl === "NOT_FOUND") {
+      imagesJson = null;
+    } else if (images === undefined) {
+      imagesJson = getImageJsonStmt.get(mbid)?.images_json || null;
+    } else {
+      imagesJson = serializeImages(images);
+    }
     upsertImageStmt.run(mbid, imageUrl, imagesJson, Date.now(), new Date().toISOString());
   },
 

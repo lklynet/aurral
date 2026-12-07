@@ -254,7 +254,8 @@ function ThemeEditor({
   const [seeds, setSeeds] = useState({ light: draft.light || null, dark: draft.dark || null });
   const [mode, setMode] = useState(() => {
     const current = resolveThemeMode();
-    return seeds[current] ? current : seeds.dark ? "dark" : "light";
+    if (seeds[current]) return current;
+    return seeds.dark ? "dark" : "light";
   });
   const [error, setError] = useState("");
   const [invalidFields, setInvalidFields] = useState(() => new Set<string>());
@@ -331,9 +332,10 @@ function ThemeEditor({
   };
 
   const handleRemove = () => {
-    const removed = removeCustomTheme(draft.id!);
+    if (!draft.id) return;
+    const removed = removeCustomTheme(draft.id);
     if (removed) onRemoved(removed);
-    else showError?.("That theme was already removed.");
+    else showError("That theme was already removed.");
   };
 
   return (
@@ -413,19 +415,21 @@ function ThemeEditor({
           {seed ? (
             <>
               <div className="theme-settings__color-grid">
-                {SEED_FIELDS.map(({ role, label }) => (
-                  <ColorField
-                    key={`${mode}-${role}`}
-                    fieldKey={`${mode}-${role}`}
-                    label={label}
-                    value={seed[role]}
-                    placeholder={
-                      role === "text" ? (mode === "dark" ? "#f5f5f5" : "#171717") : "#000000"
-                    }
-                    onChange={(color) => updateSeed(role, color)}
-                    onInvalidChange={setFieldInvalid}
-                  />
-                ))}
+                {SEED_FIELDS.map(({ role, label }) => {
+                  let placeholder = "#000000";
+                  if (role === "text") placeholder = mode === "dark" ? "#f5f5f5" : "#171717";
+                  return (
+                    <ColorField
+                      key={`${mode}-${role}`}
+                      fieldKey={`${mode}-${role}`}
+                      label={label}
+                      value={seed[role]}
+                      placeholder={placeholder}
+                      onChange={(color) => updateSeed(role, color)}
+                      onInvalidChange={setFieldInvalid}
+                    />
+                  );
+                })}
               </div>
               {seeds[other] ? (
                 <button
@@ -584,15 +588,17 @@ export function ThemeSettings({
   const { addToast } = useToast();
 
   const openCreate = () => {
+    let draftName = `My ${selected.name}`;
+    if (isCustomTheme(selected)) {
+      draftName = `${selected.name} copy`;
+    } else if (selected.id === "aurral") {
+      draftName = "My theme";
+    }
     setDialog({
       type: "editor",
       title: "Create theme",
       draft: {
-        name: isCustomTheme(selected)
-          ? `${selected.name} copy`
-          : selected.id === "aurral"
-            ? "My theme"
-            : `My ${selected.name}`,
+        name: draftName,
         light: selected.light,
         dark: selected.dark,
       },
@@ -703,7 +709,7 @@ export function ThemeSettings({
           onClose={() => setDialog(null)}
           onSaved={(theme) => {
             setDialog(null);
-            showSuccess?.(`${theme.name} saved`);
+            showSuccess(`${theme.name} saved`);
           }}
           onRemoved={handleRemoved}
         />

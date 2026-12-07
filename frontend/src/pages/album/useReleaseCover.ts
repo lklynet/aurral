@@ -4,6 +4,12 @@ import { getReleaseGroupCover } from "../../utils/api/endpoints/artists.ts";
 import { withImageCacheBust } from "../../utils/normalizeMediaUrl.ts";
 import { getCoverImage } from "../ArtistDetails/utils";
 
+function resolveCoverSrc(latest: string, failures: number) {
+  if (failures >= 2 || !latest) return "";
+  if (failures === 1) return withImageCacheBust(latest);
+  return latest;
+}
+
 export function useReleaseCover({
   releaseGroupMbid,
   seedUrl,
@@ -23,7 +29,7 @@ export function useReleaseCover({
   const coverQuery = useQuery({
     queryKey: ["release-group-cover", releaseGroupMbid, artistName, albumTitle, failures > 0],
     queryFn: () =>
-      getReleaseGroupCover(releaseGroupMbid!, {
+      getReleaseGroupCover(releaseGroupMbid ?? "", {
         artistName,
         albumTitle,
         bypassCache: failures > 0,
@@ -36,6 +42,6 @@ export function useReleaseCover({
     coverQuery.data && "images" in coverQuery.data ? coverQuery.data.images : undefined,
   );
   const latest = fetched || seedUrl;
-  const src = failures >= 2 || !latest ? "" : failures === 1 ? withImageCacheBust(latest) : latest;
+  const src = resolveCoverSrc(latest, failures);
   return { src, onError: () => setFailure({ key: failureKey, count: failures + 1 }) };
 }

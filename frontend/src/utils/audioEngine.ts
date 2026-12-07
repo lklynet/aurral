@@ -257,6 +257,15 @@ export function createAudioEngine(createNode: () => HTMLAudioElement = () => new
     preloaded = null;
   };
 
+  const takeLoudnessFor = (src: string) => {
+    const upcoming = preloaded?.src === src ? preloaded : null;
+    const loudness = upcoming?.loudness ?? (current?.src === src ? current.loudness : null);
+    if (upcoming) upcoming.loudness = null;
+    discardPreload();
+    if (current?.loudness !== loudness) current?.loudness?.controller.abort();
+    return loudness;
+  };
+
   return {
     subscribe(listener: () => void) {
       listeners.add(listener);
@@ -271,24 +280,17 @@ export function createAudioEngine(createNode: () => HTMLAudioElement = () => new
     getSnapshot() {
       return snapshot;
     },
-    load({
-      src,
-      autoplay = true,
-      startAt = 0,
-      onEnd,
-      onStart,
-      onPlayed,
-      onLoadError,
-    }: AudioHandlers & {
-      src: string;
-      autoplay?: boolean;
-      startAt?: number;
-    }) {
-      const upcoming = preloaded?.src === src ? preloaded : null;
-      const loudness = upcoming?.loudness ?? (current?.src === src ? current.loudness : null);
-      if (upcoming) upcoming.loudness = null;
-      discardPreload();
-      if (current?.loudness !== loudness) current?.loudness?.controller.abort();
+    load(
+      options: AudioHandlers & {
+        src: string;
+        autoplay?: boolean;
+        startAt?: number;
+      },
+    ) {
+      const { src, onEnd, onStart, onPlayed, onLoadError } = options;
+      const autoplay = options.autoplay ?? true;
+      const startAt = options.startAt ?? 0;
+      const loudness = takeLoudnessFor(src);
       const cachedLufs = loudnessCache.get(src);
       const entry: AudioEntry = {
         src,

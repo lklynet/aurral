@@ -106,8 +106,8 @@ export const getCombinedActivityStats = (status: PlaylistStatus | null | undefin
 
 export const hasDownloadWorkerActivity = (status: PlaylistStatus | null | undefined) => {
   if (!status) return false;
-  if (status.worker?.running === true) return true;
-  if (status.operationQueue?.processing === true) return true;
+  if (status.worker.running === true) return true;
+  if (status.operationQueue.processing === true) return true;
   const stats = getCombinedActivityStats(status);
   return stats.pending > 0 || stats.downloading > 0;
 };

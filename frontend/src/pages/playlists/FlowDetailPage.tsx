@@ -54,6 +54,47 @@ const ConfirmModal = lazy(() =>
   import("../../components/ConfirmModal.tsx").then((m) => ({ default: m.ConfirmModal })),
 );
 
+function FlowMissingState({
+  loading,
+  status,
+  error,
+  fetchStatus,
+}: {
+  loading: boolean;
+  status: unknown;
+  error: unknown;
+  fetchStatus: () => void;
+}) {
+  if (loading && !status) {
+    return (
+      <SkeletonStatus label="Loading flow" className="native-library-detail">
+        <SkeletonCollectionHeader icons={3} />
+        <SkeletonCollectionTracks toolbar={false} />
+      </SkeletonStatus>
+    );
+  }
+  if (error && !status) {
+    return (
+      <div className="native-library-state" role="alert">
+        <strong>Couldn&apos;t load this flow</strong>
+        <span>Aurral didn&apos;t answer. Check that the server is running.</span>
+        <button type="button" className="native-library-state__action" onClick={fetchStatus}>
+          Try again
+        </button>
+      </div>
+    );
+  }
+  return (
+    <div className="native-library-state">
+      <strong>Flow not found</strong>
+      <span>It may have been deleted.</span>
+      <Link to="/flows" className="native-library-state__action">
+        Back to flows
+      </Link>
+    </div>
+  );
+}
+
 export default function FlowDetailPage() {
   const { flowId } = useParams();
   const { status, loading, error, fetchStatus, flows } = usePlaylistStatus();
@@ -65,34 +106,367 @@ export default function FlowDetailPage() {
     return (
       <div className="library-page native-library-page playlist-page">
         <div className="native-library-content">
-          {loading && !status ? (
-            <SkeletonStatus label="Loading flow" className="native-library-detail">
-              <SkeletonCollectionHeader icons={3} />
-              <SkeletonCollectionTracks toolbar={false} />
-            </SkeletonStatus>
-          ) : error && !status ? (
-            <div className="native-library-state" role="alert">
-              <strong>Couldn&apos;t load this flow</strong>
-              <span>Aurral didn&apos;t answer. Check that the server is running.</span>
-              <button type="button" className="native-library-state__action" onClick={fetchStatus}>
-                Try again
-              </button>
-            </div>
-          ) : (
-            <div className="native-library-state">
-              <strong>Flow not found</strong>
-              <span>It may have been deleted.</span>
-              <Link to="/flows" className="native-library-state__action">
-                Back to flows
-              </Link>
-            </div>
-          )}
+          <FlowMissingState
+            loading={loading}
+            status={status}
+            error={error}
+            fetchStatus={fetchStatus}
+          />
         </div>
       </div>
     );
   }
 
   return <FlowDetail key={flow.id} flow={flow} />;
+}
+
+function getBuildingFlowLabel(hasLastRunAt: boolean) {
+  return hasLastRunAt ? "Building a new mix…" : "Building your first mix…";
+}
+
+function FlowStatusBanner({
+  enabled,
+  building,
+  refreshing,
+  hasLastRunAt,
+  activityMessage,
+}: {
+  enabled: boolean;
+  building: boolean;
+  refreshing: boolean;
+  hasLastRunAt: boolean;
+  activityMessage: string | undefined;
+}) {
+  if (!enabled) {
+    return (
+      <p className="native-library-detail__meta playlist-detail__activity">
+        Off. Turn it on to build a new mix.
+      </p>
+    );
+  }
+  if (!building && !refreshing) return null;
+  const label = building ? getBuildingFlowLabel(hasLastRunAt) : activityMessage;
+  return (
+    <p className="native-library-detail__meta playlist-detail__activity" role="status">
+      <RefreshCw aria-hidden="true" />
+      {label}
+    </p>
+  );
+}
+
+function FlowTracksBody({
+  flow,
+  tracks,
+  loading,
+  error,
+  building,
+  refresh,
+  staticPlaylists,
+  fetchStatus,
+  onEdit,
+}: {
+  flow: Flow;
+  tracks: ReturnType<typeof usePlaylistTracks>["tracks"];
+  loading: boolean;
+  error: string;
+  building: boolean;
+  refresh: () => Promise<void>;
+  staticPlaylists: ReturnType<typeof usePlaylistStatus>["staticPlaylists"];
+  fetchStatus: () => Promise<unknown>;
+  onEdit: () => void;
+}) {
+  if (!loading && !error && tracks.length === 0) {
+    if (building) {
+      return (
+        <SkeletonStatus label="Building your first mix">
+          <SkeletonTrackList count={4} />
+        </SkeletonStatus>
+      );
+    }
+    return (
+      <div className="native-library-state">
+        <strong>This refresh found no tracks</strong>
+        <span>Try fewer tags, a wider year range, or another source.</span>
+        <button type="button" className="native-library-state__action" onClick={onEdit}>
+          Edit flow
+        </button>
+      </div>
+    );
+  }
+  return (
+    <PlaylistTracks
+      entry={flow}
+      kind="flow"
+      tracks={tracks}
+      loading={loading}
+      error={error}
+      refresh={refresh}
+      staticPlaylists={staticPlaylists}
+      fetchStatus={fetchStatus}
+      recordHistory={flow.recordHistory !== false}
+    />
+  );
+}
+
+function isFlowBuilding(params: {
+  enabled: boolean;
+  tracksLength: number;
+  refreshing: boolean;
+  awaitingRun: boolean;
+  lastRunAt: Flow["lastRunAt"];
+  statusTrackCount: number;
+  queueProcessing: boolean;
+}) {
+  if (!params.enabled || params.tracksLength > 0) return false;
+  return [
+    params.refreshing,
+    params.awaitingRun,
+    !params.lastRunAt,
+    params.statusTrackCount > 0,
+    params.queueProcessing,
+  ].some(Boolean);
+}
+
+function buildFlowFacts(params: {
+  flow: Flow;
+  enabled: boolean;
+  owner: string | null;
+  tracks: ReturnType<typeof usePlaylistTracks>["tracks"];
+  trackCount: number;
+  countdownNow: number;
+}) {
+  if (!params.enabled) return [params.owner];
+  const duration = formatAlbumDuration(
+    params.tracks.reduce((total, track) => total + Number(track.durationMs || 0), 0),
+  );
+  const countNode =
+    params.tracks.length > 0 ? (
+      <>
+        <PlaylistTrackCount
+          available={params.trackCount - countMissingTracks(params.tracks)}
+          total={params.trackCount}
+        />
+        {duration ? `, ${duration}` : null}
+      </>
+    ) : null;
+  return [
+    params.owner,
+    formatFlowFreshness(params.flow.lastRunAt, params.countdownNow),
+    countNode,
+    formatFlowSchedule(params.flow.scheduleDays, params.flow.scheduleTime),
+  ];
+}
+
+function buildFlowMenuItems(params: {
+  enabled: boolean;
+  hasTracks: boolean;
+  savedCount: number;
+  doneCount: number;
+  onOffPending: boolean;
+  queueMenuItems: ReturnType<typeof usePlaylistTrackPlayback>["queueMenuItems"];
+  pluginActions: ReturnType<typeof usePlaylistPluginActions>;
+  onEdit: () => void;
+  onDownloadSaved: () => void;
+  onConvertToStatic: () => void;
+  onCopyLidarrUrl: () => void;
+  onTurnOff: () => void;
+  onDelete: () => void;
+}) {
+  const showQueue = params.enabled || params.hasTracks;
+  return [
+    ...(showQueue ? params.queueMenuItems : []),
+    {
+      id: "edit",
+      label: "Edit flow",
+      icon: Pencil,
+      separatorBefore: showQueue,
+      onSelect: params.onEdit,
+    },
+    ...(params.savedCount > 0
+      ? [
+          {
+            id: "download",
+            label: `Download ${formatTrackTotal(params.savedCount)}`,
+            icon: Download,
+            onSelect: params.onDownloadSaved,
+          },
+        ]
+      : []),
+    {
+      id: "convert",
+      label: "Save as playlist",
+      icon: FilePlus2,
+      disabled: params.doneCount === 0,
+      onSelect: params.onConvertToStatic,
+    },
+    {
+      id: "lidarr-url",
+      label: "Copy Lidarr import URL",
+      icon: ClipboardCopy,
+      onSelect: params.onCopyLidarrUrl,
+    },
+    ...params.pluginActions,
+    ...(params.enabled
+      ? [
+          {
+            id: "turn-off",
+            label: "Turn off",
+            icon: Ban,
+            separatorBefore: true,
+            disabled: params.onOffPending,
+            onSelect: params.onTurnOff,
+          },
+        ]
+      : []),
+    {
+      id: "delete",
+      label: "Delete flow",
+      icon: Trash2,
+      danger: true,
+      separatorBefore: !params.enabled,
+      onSelect: params.onDelete,
+    },
+  ];
+}
+
+function FlowHeaderActions({
+  flowName,
+  enabled,
+  playback,
+  canRefresh,
+  running,
+  onOffPending,
+  menuItems,
+  onRunNow,
+  onTurnOn,
+  onEdit,
+}: {
+  flowName: string;
+  enabled: boolean;
+  playback: ReturnType<typeof usePlaylistTrackPlayback>;
+  canRefresh: boolean;
+  running: boolean;
+  onOffPending: boolean;
+  menuItems: ReturnType<typeof buildFlowMenuItems>;
+  onRunNow: () => void;
+  onTurnOn: () => void;
+  onEdit: () => void;
+}) {
+  return (
+    <>
+      {enabled ? (
+        <>
+          <CollectionPlayButtons
+            label={flowName}
+            disabled={playback.disabled}
+            isPlaying={playback.isListPlaying}
+            isShuffleEnabled={playback.isShuffleEnabled}
+            onPlay={playback.handlePlayAll}
+            onShuffle={playback.handleShufflePlay}
+          />
+          <TooltipButton
+            className="native-library-icon-button"
+            onClick={() => canRefresh && onRunNow()}
+            aria-disabled={!canRefresh}
+            label={canRefresh ? "Refresh now" : "Refreshing"}
+          >
+            {running ? <DotLoader size="sm" label={null} /> : <RefreshCw aria-hidden="true" />}
+          </TooltipButton>
+        </>
+      ) : (
+        <button
+          type="button"
+          className="native-library-page-play"
+          disabled={onOffPending}
+          onClick={onTurnOn}
+        >
+          {onOffPending ? <DotLoader size="sm" label={null} /> : null}
+          Turn on
+        </button>
+      )}
+      <TooltipButton className="native-library-icon-button" label="Edit flow" onClick={onEdit}>
+        <Pencil aria-hidden="true" />
+      </TooltipButton>
+      <LibraryItemMenu label={flowName} contextMenu={false} items={menuItems} />
+    </>
+  );
+}
+
+function useFlowStatusSync(
+  flow: Flow,
+  stats: ReturnType<ReturnType<typeof usePlaylistStatus>["getPlaylistStats"]>,
+  refresh: () => Promise<void>,
+) {
+  const statusCounts = [
+    flow.enabled,
+    flow.lastRunAt,
+    stats.total,
+    stats.pending,
+    stats.downloading,
+    stats.blocked,
+    stats.done,
+    stats.failed,
+  ].join(":");
+  const seenStatusCounts = useRef(statusCounts);
+  useEffect(() => {
+    if (seenStatusCounts.current === statusCounts) return;
+    seenStatusCounts.current = statusCounts;
+    void refresh();
+  }, [statusCounts, refresh]);
+}
+
+function FlowDetailModals({
+  flow,
+  editOpen,
+  confirmDelete,
+  deleting,
+  onOffModal,
+  onCloseEdit,
+  onCancelDelete,
+  onConfirmDelete,
+}: {
+  flow: Flow;
+  editOpen: boolean;
+  confirmDelete: boolean;
+  deleting: boolean;
+  onOffModal: ReturnType<typeof useFlowEnabled>["confirmModal"];
+  onCloseEdit: () => void;
+  onCancelDelete: () => void;
+  onConfirmDelete: () => void;
+}) {
+  return (
+    <>
+      {editOpen ? (
+        <Suspense fallback={null}>
+          <FlowEditor flowId={flow.id} onClose={onCloseEdit} />
+        </Suspense>
+      ) : null}
+      {onOffModal}
+      {confirmDelete ? (
+        <Suspense fallback={null}>
+          <ConfirmModal
+            open
+            title={`Delete ${flow.name}?`}
+            body="Removes this flow, its tracks, and its schedule."
+            confirmLabel="Delete flow"
+            busyLabel="Deleting…"
+            busy={deleting}
+            onCancel={onCancelDelete}
+            onConfirm={onConfirmDelete}
+          />
+        </Suspense>
+      ) : null}
+    </>
+  );
+}
+
+function buildFlowPlaybackSource(flow: Flow) {
+  return {
+    type: "flow",
+    id: flow.id,
+    label: flow.name || "Flow",
+    recordHistory: flow.recordHistory !== false,
+  };
 }
 
 function FlowDetail({ flow }: { flow: Flow }) {
@@ -107,12 +481,7 @@ function FlowDetail({ flow }: { flow: Flow }) {
   const pluginActions = usePlaylistPluginActions(flow.id);
   const playback = usePlaylistTrackPlayback({
     tracks,
-    playbackSource: {
-      type: "flow",
-      id: flow.id,
-      label: flow.name || "Flow",
-      recordHistory: flow.recordHistory !== false,
-    },
+    playbackSource: buildFlowPlaybackSource(flow),
   });
   const [editOpen, setEditOpen] = useState(routeStateOf(location.state).edit === true);
   const [confirmDelete, setConfirmDelete] = useState(false);
@@ -126,53 +495,21 @@ function FlowDetail({ flow }: { flow: Flow }) {
   const savedCount = tracks.filter((track) => track.status === "saved").length;
   const activity = getFlowActivity({ flow, status, stats, rerunning: running });
   const refreshing = activity !== null && !["downloading", "queued"].includes(activity.phase);
-  const statusTrackCount = Number(stats?.total || 0);
-  const building =
-    enabled &&
-    tracks.length === 0 &&
-    (refreshing ||
-      onOff.awaitingRun ||
-      !flow.lastRunAt ||
-      statusTrackCount > 0 ||
-      status?.operationQueue?.processing === true);
-  const statusCounts = [
-    flow.enabled,
-    flow.lastRunAt,
-    stats?.total,
-    stats?.pending,
-    stats?.downloading,
-    stats?.blocked,
-    stats?.done,
-    stats?.failed,
-  ].join(":");
-  const seenStatusCounts = useRef(statusCounts);
-  useEffect(() => {
-    if (seenStatusCounts.current === statusCounts) return;
-    seenStatusCounts.current = statusCounts;
-    void refresh();
-  }, [statusCounts, refresh]);
+  const building = isFlowBuilding({
+    enabled,
+    tracksLength: tracks.length,
+    refreshing,
+    awaitingRun: onOff.awaitingRun,
+    lastRunAt: flow.lastRunAt,
+    statusTrackCount: Number(stats.total || 0),
+    queueProcessing: status?.operationQueue.processing === true,
+  });
+  useFlowStatusSync(flow, stats, refresh);
+
   const owner =
     flow.ownerUsername && flow.ownerUsername !== user?.username ? flow.ownerUsername : null;
-  const duration = formatAlbumDuration(
-    tracks.reduce((total, track) => total + Number(track.durationMs || 0), 0),
-  );
-  const facts = enabled
-    ? [
-        owner,
-        formatFlowFreshness(flow.lastRunAt, countdownNow),
-        tracks.length > 0 ? (
-          <>
-            <PlaylistTrackCount
-              available={trackCount - countMissingTracks(tracks)}
-              total={trackCount}
-            />
-            {duration ? `, ${duration}` : null}
-          </>
-        ) : null,
-        formatFlowSchedule(flow.scheduleDays, flow.scheduleTime),
-      ]
-    : [owner];
-  const canRefresh = enabled && !running && !activity;
+  const facts = buildFlowFacts({ flow, enabled, owner, tracks, trackCount, countdownNow });
+  const canRefresh = [enabled, !running, !activity].every(Boolean);
 
   const handleRunNow = async () => {
     setRunning(true);
@@ -195,10 +532,10 @@ function FlowDetail({ flow }: { flow: Flow }) {
   const handleDelete = async () => {
     setDeleting(true);
     try {
-      const result = await parseResponse(
+      await parseResponse(
         flowsClient.flows[":flowId"].$delete({ param: { flowId: encodeURIComponent(flow.id) } }),
       );
-      showSuccess(result?.queued ? `Removal of ${flow.name} queued` : `Deleted ${flow.name}`);
+      showSuccess(`Removal of ${flow.name} queued`);
       await fetchStatus();
       navigate("/flows", { replace: true });
     } catch (err) {
@@ -211,7 +548,7 @@ function FlowDetail({ flow }: { flow: Flow }) {
   const handleConvertToStatic = async () => {
     try {
       const reservedNames = new Set(
-        staticPlaylists.map((playlist) => normalizeNameKey(playlist?.name)).filter(Boolean),
+        staticPlaylists.map((playlist) => normalizeNameKey(playlist.name)).filter(Boolean),
       );
       const response = await parseResponse(
         flowsClient.flows[":flowId"]["static-playlist"].$post({
@@ -219,7 +556,7 @@ function FlowDetail({ flow }: { flow: Flow }) {
           json: { name: reserveUniqueName(reservedNames, `${flow.name} Static`) },
         }),
       );
-      showSuccess(`Saved ${flow.name} as ${response?.playlist?.name || "a playlist"}`);
+      showSuccess(`Saved ${flow.name} as ${response.playlist.name || "a playlist"}`);
       await fetchStatus();
     } catch (err) {
       showError(getApiErrorMessage(err, "Failed to save flow as a playlist"));
@@ -248,7 +585,7 @@ function FlowDetail({ flow }: { flow: Flow }) {
           param: { flowId: encodeURIComponent(flow.id) },
         }),
       );
-      const token = String(response?.token || "").trim();
+      const token = String(response.token || "").trim();
       if (!token) throw new Error("Feed URL unavailable");
       const url = new URL(serverUrl(`/api/feeds/lidarr/flows/${encodeURIComponent(flow.id)}.json`));
       url.searchParams.set("token", token);
@@ -260,15 +597,21 @@ function FlowDetail({ flow }: { flow: Flow }) {
     }
   };
 
-  const editButton = (
-    <TooltipButton
-      className="native-library-icon-button"
-      label="Edit flow"
-      onClick={() => setEditOpen(true)}
-    >
-      <Pencil aria-hidden="true" />
-    </TooltipButton>
-  );
+  const menuItems = buildFlowMenuItems({
+    enabled,
+    hasTracks: tracks.length > 0,
+    savedCount,
+    doneCount: Number(stats.done || 0),
+    onOffPending: onOff.pending,
+    queueMenuItems: playback.queueMenuItems,
+    pluginActions,
+    onEdit: () => setEditOpen(true),
+    onDownloadSaved: () => void handleDownloadSaved(),
+    onConvertToStatic: () => void handleConvertToStatic(),
+    onCopyLidarrUrl: () => void handleCopyLidarrUrl(),
+    onTurnOff: () => onOff.setEnabled(false),
+    onDelete: () => setConfirmDelete(true),
+  });
 
   return (
     <CollectionPage tintSrc={artworkUrlFor(flow.id)} className="playlist-page">
@@ -291,176 +634,56 @@ function FlowDetail({ flow }: { flow: Flow }) {
         subtitle={describeFlowRecipe(flow)}
         meta={joinMeta(facts)}
         status={
-          !enabled ? (
-            <p className="native-library-detail__meta playlist-detail__activity">
-              Off. Turn it on to build a new mix.
-            </p>
-          ) : building || refreshing ? (
-            <p className="native-library-detail__meta playlist-detail__activity" role="status">
-              <RefreshCw aria-hidden="true" />
-              {building
-                ? flow.lastRunAt
-                  ? "Building a new mix…"
-                  : "Building your first mix…"
-                : activity?.message}
-            </p>
-          ) : null
+          <FlowStatusBanner
+            enabled={enabled}
+            building={building}
+            refreshing={refreshing}
+            hasLastRunAt={Boolean(flow.lastRunAt)}
+            activityMessage={activity?.message}
+          />
         }
         actions={
-          <>
-            {enabled ? (
-              <>
-                <CollectionPlayButtons
-                  label={flow.name}
-                  disabled={playback.disabled}
-                  isPlaying={playback.isListPlaying}
-                  isShuffleEnabled={playback.isShuffleEnabled}
-                  onPlay={playback.handlePlayAll}
-                  onShuffle={playback.handleShufflePlay}
-                />
-                <TooltipButton
-                  className="native-library-icon-button"
-                  onClick={() => canRefresh && handleRunNow()}
-                  aria-disabled={!canRefresh}
-                  label={canRefresh ? "Refresh now" : "Refreshing"}
-                >
-                  {running ? (
-                    <DotLoader size="sm" label={null} />
-                  ) : (
-                    <RefreshCw aria-hidden="true" />
-                  )}
-                </TooltipButton>
-              </>
-            ) : (
-              <button
-                type="button"
-                className="native-library-page-play"
-                disabled={onOff.pending}
-                onClick={() => onOff.setEnabled(true)}
-              >
-                {onOff.pending ? <DotLoader size="sm" label={null} /> : null}
-                Turn on
-              </button>
-            )}
-            {editButton}
-            <LibraryItemMenu
-              label={flow.name}
-              contextMenu={false}
-              items={[
-                ...(enabled || tracks.length > 0 ? playback.queueMenuItems : []),
-                {
-                  id: "edit",
-                  label: "Edit flow",
-                  icon: Pencil,
-                  separatorBefore: enabled || tracks.length > 0,
-                  onSelect: () => setEditOpen(true),
-                },
-                ...(savedCount > 0
-                  ? [
-                      {
-                        id: "download",
-                        label: `Download ${formatTrackTotal(savedCount)}`,
-                        icon: Download,
-                        onSelect: handleDownloadSaved,
-                      },
-                    ]
-                  : []),
-                {
-                  id: "convert",
-                  label: "Save as playlist",
-                  icon: FilePlus2,
-                  disabled: Number(stats?.done || 0) === 0,
-                  onSelect: handleConvertToStatic,
-                },
-                {
-                  id: "lidarr-url",
-                  label: "Copy Lidarr import URL",
-                  icon: ClipboardCopy,
-                  onSelect: handleCopyLidarrUrl,
-                },
-                ...pluginActions,
-                ...(enabled
-                  ? [
-                      {
-                        id: "turn-off",
-                        label: "Turn off",
-                        icon: Ban,
-                        separatorBefore: true,
-                        disabled: onOff.pending,
-                        onSelect: () => onOff.setEnabled(false),
-                      },
-                    ]
-                  : []),
-                {
-                  id: "delete",
-                  label: "Delete flow",
-                  icon: Trash2,
-                  danger: true,
-                  separatorBefore: !enabled,
-                  onSelect: () => setConfirmDelete(true),
-                },
-              ]}
-            />
-          </>
+          <FlowHeaderActions
+            flowName={flow.name}
+            enabled={enabled}
+            playback={playback}
+            canRefresh={canRefresh}
+            running={running}
+            onOffPending={onOff.pending}
+            menuItems={menuItems}
+            onRunNow={() => void handleRunNow()}
+            onTurnOn={() => onOff.setEnabled(true)}
+            onEdit={() => setEditOpen(true)}
+          />
         }
       />
 
       {enabled || tracks.length > 0 ? (
         <div className="playlist-detail__panel">
-          {!loading && !error && tracks.length === 0 ? (
-            building ? (
-              <SkeletonStatus label="Building your first mix">
-                <SkeletonTrackList count={4} />
-              </SkeletonStatus>
-            ) : (
-              <div className="native-library-state">
-                <strong>This refresh found no tracks</strong>
-                <span>Try fewer tags, a wider year range, or another source.</span>
-                <button
-                  type="button"
-                  className="native-library-state__action"
-                  onClick={() => setEditOpen(true)}
-                >
-                  Edit flow
-                </button>
-              </div>
-            )
-          ) : (
-            <PlaylistTracks
-              entry={flow}
-              kind="flow"
-              tracks={tracks}
-              loading={loading}
-              error={error}
-              refresh={refresh}
-              staticPlaylists={staticPlaylists}
-              fetchStatus={fetchStatus}
-              recordHistory={flow.recordHistory !== false}
-            />
-          )}
+          <FlowTracksBody
+            flow={flow}
+            tracks={tracks}
+            loading={loading}
+            error={error}
+            building={building}
+            refresh={refresh}
+            staticPlaylists={staticPlaylists}
+            fetchStatus={fetchStatus}
+            onEdit={() => setEditOpen(true)}
+          />
         </div>
       ) : null}
 
-      {editOpen ? (
-        <Suspense fallback={null}>
-          <FlowEditor flowId={flow.id} onClose={() => setEditOpen(false)} />
-        </Suspense>
-      ) : null}
-      {onOff.confirmModal}
-      {confirmDelete ? (
-        <Suspense fallback={null}>
-          <ConfirmModal
-            open
-            title={`Delete ${flow.name}?`}
-            body="Removes this flow, its tracks, and its schedule."
-            confirmLabel="Delete flow"
-            busyLabel="Deleting…"
-            busy={deleting}
-            onCancel={() => setConfirmDelete(false)}
-            onConfirm={handleDelete}
-          />
-        </Suspense>
-      ) : null}
+      <FlowDetailModals
+        flow={flow}
+        editOpen={editOpen}
+        confirmDelete={confirmDelete}
+        deleting={deleting}
+        onOffModal={onOff.confirmModal}
+        onCloseEdit={() => setEditOpen(false)}
+        onCancelDelete={() => setConfirmDelete(false)}
+        onConfirmDelete={() => void handleDelete()}
+      />
     </CollectionPage>
   );
 }

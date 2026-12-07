@@ -34,10 +34,10 @@ export function useNewsArticleImage(article: Pick<NewsArticle, "imageUrl" | "art
   const [fallbackImage, setFallbackImage] = useState("");
   const [fallbackFailed, setFallbackFailed] = useState(false);
 
-  const artists: NewsArticle["artists"] = Array.isArray(article?.artists) ? article.artists : [];
+  const artists: NewsArticle["artists"] = Array.isArray(article.artists) ? article.artists : [];
   const { artistMbid: fallbackMbid, artistName: fallbackName } =
     artists.find((artist) => artist.artistMbid) || {};
-  const shouldLoadFallback = (!article?.imageUrl || imageFailed) && !fallbackFailed;
+  const shouldLoadFallback = (!article.imageUrl || imageFailed) && !fallbackFailed;
 
   useEffect(() => {
     if (!shouldLoadFallback || !fallbackMbid) return undefined;
@@ -46,8 +46,8 @@ export function useNewsArticleImage(article: Pick<NewsArticle, "imageUrl" | "art
       .then((data) => {
         if (cancelled) return;
         const image =
-          data?.images?.find((entry: { front?: boolean }) => entry.front)?.image ||
-          data?.images?.[0]?.image;
+          data.images.find((entry: { front?: boolean }) => entry.front)?.image ||
+          data.images[0]?.image;
         setFallbackImage(image || "");
       })
       .catch(() => {});
@@ -56,8 +56,8 @@ export function useNewsArticleImage(article: Pick<NewsArticle, "imageUrl" | "art
     };
   }, [fallbackMbid, fallbackName, shouldLoadFallback]);
 
-  const imageUrl =
-    article.imageUrl && !imageFailed ? article.imageUrl : fallbackFailed ? "" : fallbackImage;
+  let imageUrl = fallbackFailed ? "" : fallbackImage;
+  if (article.imageUrl && !imageFailed) imageUrl = article.imageUrl;
   const onImageError = () => {
     if (article.imageUrl && !imageFailed) setImageFailed(true);
     else setFallbackFailed(true);
@@ -135,6 +135,11 @@ function FeedTile({
   );
 }
 
+function formatShowPlace(show: NearbyShow) {
+  if (show.venueName && show.city) return `${show.venueName}, ${show.city}`;
+  return show.venueName || show.city;
+}
+
 export function ShowFeedTile({
   show,
   feedStyle,
@@ -146,10 +151,7 @@ export function ShowFeedTile({
   const eventLabel = show.eventName || artistNames.join(", ") || "Upcoming show";
   const day = getShowDay(show);
   const distance = formatDistance(show.distance);
-  const place =
-    (show.venueName && show.city ? `${show.venueName}, ${show.city}` : null) ||
-    show.venueName ||
-    show.city;
+  const place = formatShowPlace(show);
   const datePart = (options: Intl.DateTimeFormatOptions) =>
     day ? day.toLocaleDateString(undefined, options) : null;
   const date = day ? formatDate(day, { month: "short", day: "numeric" }) : null;

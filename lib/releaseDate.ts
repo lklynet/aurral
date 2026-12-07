@@ -31,25 +31,30 @@ export const isNewRelease = (releaseDate: string | null | undefined, now = Date.
   /^\d{4}-\d{2}-\d{2}/.test(String(releaseDate ?? "").trim()) &&
   releasedSince(releaseDate, now - NEW_RELEASE_DAYS * 86_400_000, now);
 
+function disambiguateDayMonth(first: string, second: string): [string, string] | null {
+  if (Number(first) > 12 || Number(first) === Number(second)) return [first, second];
+  if (Number(second) > 12) return [second, first];
+  return null;
+}
+
+function isValidUtcDate(year: number, month: number, day: number) {
+  const utc = new Date(Date.UTC(year, month - 1, day));
+  return (
+    utc.getUTCFullYear() === year && utc.getUTCMonth() === month - 1 && utc.getUTCDate() === day
+  );
+}
+
 // Tag editors also write 25/03/2022 or 03/25/2022. When the day and month
 // can't be told apart, only the year is kept.
 export const yearFirstReleaseDate = (value: string) => {
   const date = value.trim();
-  const [, first = "", second = "", year = ""] =
-    /^(\d{1,2})[./-](\d{1,2})[./-](\d{4})$/.exec(date) ?? [];
-  if (!year) return date || null;
-  const [day, month] =
-    Number(first) > 12 || Number(first) === Number(second)
-      ? [first, second]
-      : Number(second) > 12
-        ? [second, first]
-        : [];
-  if (!day || !month) return year;
-  const y = Number(year);
-  const m = Number(month);
-  const d = Number(day);
-  const utc = new Date(Date.UTC(y, m - 1, d));
-  return utc.getUTCFullYear() === y && utc.getUTCMonth() === m - 1 && utc.getUTCDate() === d
+  const match = /^(\d{1,2})[./-](\d{1,2})[./-](\d{4})$/.exec(date);
+  if (!match) return date || null;
+  const [, first = "", second = "", year = ""] = match;
+  const resolved = disambiguateDayMonth(first, second);
+  if (!resolved) return year;
+  const [day, month] = resolved;
+  return isValidUtcDate(Number(year), Number(month), Number(day))
     ? `${year}-${month.padStart(2, "0")}-${day.padStart(2, "0")}`
     : year;
 };

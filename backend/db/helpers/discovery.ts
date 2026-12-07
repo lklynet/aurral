@@ -152,29 +152,25 @@ export const discoveryOps: DiscoveryCacheOps = {
     }
 
     const metadata = readMetadata(prefix);
-    const recommendations = readCached(`${prefix}recommendations`, recommendationsSchema);
-    const globalTop = readCached(`${prefix}globalTop`, recommendationsSchema);
-    const basedOn = readCached(`${prefix}basedOn`, listOf(basedOnSchema));
-    const topTags = readCached(`${prefix}topTags`, v.array(v.unknown()));
-    const topGenres = readCached(`${prefix}topGenres`, v.array(v.unknown()));
-    const provider = getDiscoveryCacheStmt.get(`${prefix}provider`)?.value || null;
-    const lastUpdated = readLastUpdated(cacheNamespace, prefix);
-
-    const result = {
-      recommendations: recommendations || [],
-      globalTop: globalTop || [],
-      basedOn: basedOn || [],
-      topTags: topTags || [],
-      topGenres: topGenres || [],
-      provider,
-      lastUpdated,
-      metadata,
+    const orEmpty = <T>(list: T[] | null) => list ?? [];
+    const buildMetadataSummary = () => ({
       recommendationQuality: metadata.recommendationQuality || null,
       isEnriching: metadata.isEnriching === true,
       discoveryRunId: metadata.discoveryRunId || null,
       enrichmentStartedAt: metadata.enrichmentStartedAt || null,
       enrichmentCompletedAt: metadata.enrichmentCompletedAt || null,
       enrichmentProgressMessage: metadata.enrichmentProgressMessage || null,
+    });
+    const result = {
+      recommendations: orEmpty(readCached(`${prefix}recommendations`, recommendationsSchema)),
+      globalTop: orEmpty(readCached(`${prefix}globalTop`, recommendationsSchema)),
+      basedOn: orEmpty(readCached(`${prefix}basedOn`, listOf(basedOnSchema))),
+      topTags: orEmpty(readCached(`${prefix}topTags`, v.array(v.unknown()))),
+      topGenres: orEmpty(readCached(`${prefix}topGenres`, v.array(v.unknown()))),
+      provider: getDiscoveryCacheStmt.get(`${prefix}provider`)?.value || null,
+      lastUpdated: readLastUpdated(cacheNamespace, prefix),
+      metadata,
+      ...buildMetadataSummary(),
     };
 
     if (cacheNamespace) {
@@ -188,67 +184,37 @@ export const discoveryOps: DiscoveryCacheOps = {
     const now = new Date().toISOString();
     const prefix = cacheNamespace ? `${cacheNamespace}:` : "";
     if (cacheNamespace) discoveryUserCache.delete(cacheNamespace);
+    const jsonFields = [
+      ["recommendations", discovery.recommendations],
+      ["globalTop", discovery.globalTop],
+      ["basedOn", discovery.basedOn],
+      ["topTags", discovery.topTags],
+      ["topGenres", discovery.topGenres],
+    ] as const;
+    const writeMetadata = () => {
+      const metadataObj =
+        discovery.metadata && typeof discovery.metadata === "object" ? discovery.metadata : null;
+      const hasFieldUpdate = DISCOVERY_METADATA_FIELDS.some((field) =>
+        Object.prototype.hasOwnProperty.call(discovery, field),
+      );
+      if (!metadataObj && !hasFieldUpdate) return;
+      const nextMetadata = { ...readMetadata(prefix), ...metadataObj };
+      for (const field of DISCOVERY_METADATA_FIELDS) {
+        if (Object.prototype.hasOwnProperty.call(discovery, field)) {
+          nextMetadata[field] = discovery[field];
+        }
+      }
+      upsertDiscoveryCacheStmt.run(`${prefix}metadata`, dbHelpers.stringifyJSON(nextMetadata), now);
+    };
     const updateFn = db.transaction(() => {
-      if (discovery.recommendations) {
-        upsertDiscoveryCacheStmt.run(
-          `${prefix}recommendations`,
-          dbHelpers.stringifyJSON(discovery.recommendations),
-          now,
-        );
-      }
-      if (discovery.globalTop) {
-        upsertDiscoveryCacheStmt.run(
-          `${prefix}globalTop`,
-          dbHelpers.stringifyJSON(discovery.globalTop),
-          now,
-        );
-      }
-      if (discovery.basedOn) {
-        upsertDiscoveryCacheStmt.run(
-          `${prefix}basedOn`,
-          dbHelpers.stringifyJSON(discovery.basedOn),
-          now,
-        );
-      }
-      if (discovery.topTags) {
-        upsertDiscoveryCacheStmt.run(
-          `${prefix}topTags`,
-          dbHelpers.stringifyJSON(discovery.topTags),
-          now,
-        );
-      }
-      if (discovery.topGenres) {
-        upsertDiscoveryCacheStmt.run(
-          `${prefix}topGenres`,
-          dbHelpers.stringifyJSON(discovery.topGenres),
-          now,
-        );
+      for (const [key, value] of jsonFields) {
+        if (value)
+          upsertDiscoveryCacheStmt.run(`${prefix}${key}`, dbHelpers.stringifyJSON(value), now);
       }
       if (discovery.provider) {
         upsertDiscoveryCacheStmt.run(`${prefix}provider`, discovery.provider, now);
       }
-      const hasMetadataUpdate =
-        (discovery.metadata && typeof discovery.metadata === "object") ||
-        DISCOVERY_METADATA_FIELDS.some((field) =>
-          Object.prototype.hasOwnProperty.call(discovery, field),
-        );
-      if (hasMetadataUpdate) {
-        const existingMetadata = readMetadata(prefix);
-        const nextMetadata = {
-          ...existingMetadata,
-          ...(discovery.metadata && typeof discovery.metadata === "object" && discovery.metadata),
-        };
-        for (const field of DISCOVERY_METADATA_FIELDS) {
-          if (Object.prototype.hasOwnProperty.call(discovery, field)) {
-            nextMetadata[field] = discovery[field];
-          }
-        }
-        upsertDiscoveryCacheStmt.run(
-          `${prefix}metadata`,
-          dbHelpers.stringifyJSON(nextMetadata),
-          now,
-        );
-      }
+      writeMetadata();
       if (cacheNamespace && discovery.recommendations) {
         upsertDiscoveryCacheStmt.run(`${prefix}lastUpdated`, now, now);
       }

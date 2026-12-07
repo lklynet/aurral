@@ -49,31 +49,32 @@ const libraryAlbumLookup = (albums: ReadAlbum[], reference: string) => {
   );
 };
 
-const libraryAlbumResult = (album: ReadAlbum, ownedTrackMbids: string[] = []) => ({
-  inLibrary: true,
-  fromLibraryIndex: true,
-  libraryAlbumId: String(album.id),
-  libraryArtistId: String(album.artistId),
-  status:
-    album.trackListComplete === false ||
-    Number(album.statistics?.trackCount || 0) > Number(album.statistics?.trackFileCount || 0)
-      ? "partial"
-      : album.available
-        ? "available"
-        : "partial",
-  monitored: album.monitored,
-  managed: Boolean(album.managed),
-  trackListComplete: album.trackListComplete !== false,
-  ...(album.trackListComplete !== false && {
-    percentOfTracks: Number(album.statistics?.percentOfTracks || 0),
-  }),
-  sizeOnDisk: Number(album.statistics?.sizeOnDisk || 0),
-  trackCount: Number(album.statistics?.trackCount || 0),
-  trackFileCount: Number(album.statistics?.trackFileCount || 0),
-  ownedTrackMbids,
-  albumName: String(album.albumName || album.title || "").trim(),
-  releaseDate: String(album.releaseDate || "").trim(),
-});
+const libraryAlbumStatus = (album: ReadAlbum) => {
+  const { trackCount, trackFileCount } = album.statistics;
+  if (album.trackListComplete === false || trackCount > trackFileCount) return "partial";
+  return album.available ? "available" : "partial";
+};
+
+const libraryAlbumResult = (album: ReadAlbum, ownedTrackMbids: string[] = []) => {
+  const { trackCount, trackFileCount, sizeOnDisk, percentOfTracks } = album.statistics;
+  return {
+    inLibrary: true,
+    fromLibraryIndex: true,
+    libraryAlbumId: String(album.id),
+    libraryArtistId: String(album.artistId),
+    status: libraryAlbumStatus(album),
+    monitored: album.monitored,
+    managed: Boolean(album.managed),
+    trackListComplete: album.trackListComplete !== false,
+    ...(album.trackListComplete !== false && { percentOfTracks }),
+    sizeOnDisk,
+    trackCount,
+    trackFileCount,
+    ownedTrackMbids,
+    albumName: String(album.albumName || album.title || "").trim(),
+    releaseDate: String(album.releaseDate || "").trim(),
+  };
+};
 
 const toLibraryArtist = (
   artist: ReturnType<typeof getLibraryArtistProjection>[number] | ReadArtist,

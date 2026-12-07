@@ -63,7 +63,7 @@ export function createIsolatedLibraryWatcher(
       watcher.emit("ready", message.root);
     } else if (message.type === "change") {
       onChange(message.eventType, message.filename, message.root);
-    } else if (message.type === "error") {
+    } else {
       fail(Object.assign(new Error(message.message), { code: message.code }));
     }
   });

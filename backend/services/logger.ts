@@ -71,16 +71,20 @@ function htmlErrorTitle(raw: string) {
   return head.slice(openEnd + 1, close).trim() || null;
 }
 
+function formatHtmlErrorDiagnostic(raw: string, record: Record<string, unknown> | null) {
+  const response = record && isRecord(record.response) ? record.response : null;
+  const status = Number(record?.statusCode ?? response?.status);
+  const title = htmlErrorTitle(raw);
+  const statusPart = Number.isInteger(status) && status >= 400 ? ` (${status})` : "";
+  const titlePart = title ? `: ${title}` : "";
+  return `Upstream HTML error${statusPart}${titlePart}`;
+}
+
 export function safeLogDiagnostic(value: unknown) {
   const record = isRecord(value) ? value : null;
   const raw = typeof record?.message === "string" ? record.message : String(value ?? "");
   const isHtml = /^\s*(?:<!doctype html|<html\b)/i.test(raw);
-  const response = record && isRecord(record.response) ? record.response : null;
-  const status = Number(record?.statusCode ?? response?.status);
-  const title = isHtml ? htmlErrorTitle(raw) : null;
-  const diagnostic = isHtml
-    ? `Upstream HTML error${Number.isInteger(status) && status >= 400 ? ` (${status})` : ""}${title ? `: ${title}` : ""}`
-    : raw;
+  const diagnostic = isHtml ? formatHtmlErrorDiagnostic(raw, record) : raw;
   const masked = diagnostic
     .replace(/(https?:\/\/)[^/@\s]*@/gi, "$1***@")
     .replace(/\b(cookie|set-cookie)\b["']?\s*[:=]\s*[^\r\n}]+/gi, "$1=***")
@@ -200,6 +204,22 @@ const isEmpty = (data: unknown) =>
   data == null ||
   (typeof data === "object" && !(data instanceof Error) && Object.keys(data).length === 0);
 
+function extractSafeLogPayload(data: unknown, error: Error | undefined) {
+  const rest =
+    error && data && typeof data === "object" && !Array.isArray(data) && data !== error
+      ? Object.fromEntries(Object.entries(data).filter(([, value]) => value !== error))
+      : data;
+  return isEmpty(rest) || rest === error ? undefined : safeLogData(rest);
+}
+
+function readLogReason(err: LogError | undefined, safeData: unknown) {
+  if (err?.message) return err.message;
+  if (safeData && typeof safeData === "object" && "reason" in safeData) {
+    return String(safeData.reason);
+  }
+  return "";
+}
+
 function record(
   level: LogLevel,
   cat: string,
@@ -210,16 +230,8 @@ function record(
 ) {
   if (level === "debug" && !isDebugLogging()) return;
   const err = error ? describeError(error) : undefined;
-  const rest =
-    error && data && typeof data === "object" && !Array.isArray(data) && data !== error
-      ? Object.fromEntries(Object.entries(data).filter(([, value]) => value !== error))
-      : data;
-  const safeData = isEmpty(rest) || rest === error ? undefined : safeLogData(rest);
-  const reason =
-    err?.message ??
-    (safeData && typeof safeData === "object" && "reason" in safeData
-      ? String(safeData.reason)
-      : undefined);
+  const safeData = extractSafeLogPayload(data, error);
+  const reason = readLogReason(err, safeData);
   writeLogEntry({
     ts: new Date().toISOString(),
     level,
@@ -228,7 +240,7 @@ function record(
     proc: PROCESS_NAME,
     fp: groupByMessage
       ? fingerprint(level, cat, msg)
-      : fingerprint(...[level, cat, msg, reason ?? ""].map(normalizedForFingerprint)),
+      : fingerprint(...[level, cat, msg, reason].map(normalizedForFingerprint)),
     ...context.getStore(),
     ...(safeData !== undefined && { data: safeData }),
     ...(err && { err }),
@@ -246,13 +258,12 @@ const DEFAULT_VISIBLE_MESSAGES = [
   /Restored a backup\./,
 ];
 
-const messageText = (args: unknown[]) =>
-  args
-    .map((value) =>
-      value instanceof Error ? value.message : typeof value === "string" ? value : "",
-    )
-    .filter(Boolean)
-    .join(" ");
+const valueToMessageText = (value: unknown) => {
+  if (value instanceof Error) return value.message;
+  return typeof value === "string" ? value : "";
+};
+
+const messageText = (args: unknown[]) => args.map(valueToMessageText).filter(Boolean).join(" ");
 
 export const shouldEmitDefaultConsoleMessage = (method: string, args: unknown[] = []) => {
   if (method === "debug") return false;
@@ -309,6 +320,13 @@ function captureConsole() {
 
 captureConsole();
 
+const ECHO_METHOD_BY_LEVEL: Record<LogLevel, "log" | "warn" | "error"> = {
+  debug: "log",
+  info: "log",
+  warn: "warn",
+  error: "error",
+};
+
 function log(level: LogLevel, category: string, message: string, data?: unknown) {
   const cat = safeLogDiagnostic(category);
   const msg = safeLogDiagnostic(message);
@@ -321,7 +339,7 @@ function log(level: LogLevel, category: string, message: string, data?: unknown)
   )
     return;
   echo(
-    level === "error" ? "error" : level === "warn" ? "warn" : "log",
+    ECHO_METHOD_BY_LEVEL[level],
     `[${level}] [${cat}] ${msg}`,
     isEmpty(data) ? undefined : safeLogData(data),
   );

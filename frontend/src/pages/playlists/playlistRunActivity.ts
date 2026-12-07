@@ -15,17 +15,7 @@ export function parseOperationQueueLabel(label: string | null | undefined) {
   };
 }
 
-export function getPlaylistRunActivity({
-  playlistId,
-  kind = "flow",
-  enabled = true,
-  status = null,
-  stats = null,
-  rerunning = false,
-  togglingToEnabled = null,
-  addingTrack = false,
-  reSearchingCount = 0,
-}: {
+type PlaylistRunActivityInput = {
   playlistId?: string | null;
   kind?: string;
   enabled?: boolean;
@@ -35,74 +25,118 @@ export function getPlaylistRunActivity({
   togglingToEnabled?: boolean | null;
   addingTrack?: boolean;
   reSearchingCount?: number;
-} = {}) {
-  if (!playlistId) return null;
+};
 
-  if (togglingToEnabled === true) {
+const RUN_ACTIVITY_DEFAULTS = {
+  kind: "flow",
+  enabled: true,
+  status: null as PlaylistStatus | null,
+  stats: null as Partial<PlaylistStats> | null,
+  rerunning: false,
+  togglingToEnabled: null as boolean | null,
+  addingTrack: false,
+  reSearchingCount: 0,
+};
+
+function getImmediateActivity(input: {
+  togglingToEnabled: boolean | null;
+  addingTrack: boolean;
+  reSearchingCount: number;
+}) {
+  if (input.togglingToEnabled === true) {
     return { message: "Enabling flow…", phase: "preparing" };
   }
-
-  if (togglingToEnabled === false) {
+  if (input.togglingToEnabled === false) {
     return { message: "Disabling flow…", phase: "preparing" };
   }
-
-  if (addingTrack) {
+  if (input.addingTrack) {
     return { message: "Adding track…", phase: "preparing" };
   }
-
-  if (reSearchingCount > 0) {
-    return {
-      message:
-        reSearchingCount === 1 ? "Re-searching track…" : `Re-searching ${reSearchingCount} tracks…`,
-      phase: "searching",
-    };
+  if (input.reSearchingCount > 0) {
+    const label =
+      input.reSearchingCount === 1
+        ? "Re-searching track…"
+        : `Re-searching ${input.reSearchingCount} tracks…`;
+    return { message: label, phase: "searching" };
   }
+  return null;
+}
 
+function getQueueState(status: PlaylistStatus | null, playlistId: string) {
   const operationQueue = status?.operationQueue;
   const queueProcessing = operationQueue?.processing === true;
-  const { action: queueAction, flowId: queueFlowId } = parseOperationQueueLabel(
-    operationQueue?.currentLabel,
+  const { action, flowId } = parseOperationQueueLabel(operationQueue?.currentLabel);
+  const targetsThisPlaylist = flowId === playlistId;
+  return {
+    queueProcessing,
+    targetsThisPlaylist,
+    isGenerating: queueProcessing && GENERATION_ACTIONS.has(action) && targetsThisPlaylist,
+    isCleaning: queueProcessing && CLEANUP_ACTIONS.has(action) && targetsThisPlaylist,
+  };
+}
+
+function isJobForPlaylist(
+  currentJob: PlaylistStatus["worker"]["currentJob"] | undefined,
+  playlistId: string,
+) {
+  return Boolean(
+    currentJob?.playlistType === playlistId && currentJob.artistName && currentJob.trackName,
   );
-  const queueTargetsThisPlaylist = queueFlowId === playlistId;
-  const hintPhase = String(status?.hint?.phase || "").trim();
-  const hintMessage = String(status?.hint?.message || "").trim();
-  const currentJob = status?.worker?.currentJob;
-  const isCurrentJobForPlaylist =
-    currentJob?.playlistType === playlistId && currentJob?.artistName && currentJob?.trackName;
+}
+
+function getDownloadActivity(
+  stats: Partial<PlaylistStats> | null,
+  status: PlaylistStatus | null,
+  playlistId: string,
+) {
+  const isCurrentJobForPlaylist = isJobForPlaylist(status?.worker.currentJob, playlistId);
   const pendingCount = Number(stats?.pending || 0);
   const downloadingCount = Number(stats?.downloading || 0);
   const doneCount = Number(stats?.done || 0);
-  const isGeneratingThisPlaylist =
-    queueProcessing && GENERATION_ACTIONS.has(queueAction) && queueTargetsThisPlaylist;
-  const isQueueCleanupThisPlaylist =
-    queueProcessing && CLEANUP_ACTIONS.has(queueAction) && queueTargetsThisPlaylist;
-
-  if (kind === "flow" && !enabled && !rerunning && !isQueueCleanupThisPlaylist) {
-    return null;
+  if (downloadingCount > 0 || isCurrentJobForPlaylist) {
+    const total = pendingCount + downloadingCount + doneCount;
+    return { message: `Downloading ${doneCount} of ${total}`, phase: "downloading" };
   }
+  return pendingCount > 0 ? { message: "Queued", phase: "queued" } : null;
+}
 
-  if (rerunning || isGeneratingThisPlaylist) {
+function getHintActivity(
+  status: PlaylistStatus | null,
+  queueProcessing: boolean,
+  targetsThisPlaylist: boolean,
+) {
+  if (!queueProcessing || !targetsThisPlaylist) return null;
+  const hintPhase = String(status?.hint.phase || "").trim();
+  const hintMessage = String(status?.hint.message || "").trim();
+  if (!hintMessage || hintPhase === "completed") return null;
+  return {
+    message: hintMessage.endsWith("…") ? hintMessage : `${hintMessage}…`,
+    phase: hintPhase || "preparing",
+  };
+}
+
+export function getPlaylistRunActivity(rawInput: PlaylistRunActivityInput = {}) {
+  const input = { ...RUN_ACTIVITY_DEFAULTS, ...rawInput };
+  const { playlistId } = input;
+  if (!playlistId) return null;
+
+  const immediate = getImmediateActivity(input);
+  if (immediate) return immediate;
+
+  const queue = getQueueState(input.status, playlistId);
+  const inactiveFlow =
+    input.kind === "flow" && !input.enabled && !input.rerunning && !queue.isCleaning;
+  if (inactiveFlow) return null;
+
+  if (input.rerunning || queue.isGenerating) {
     return { message: "Picking new tracks…", phase: "generating" };
   }
-
-  if (isQueueCleanupThisPlaylist) {
+  if (queue.isCleaning) {
     return { message: "Removing tracks…", phase: "cleaning" };
   }
 
-  if (pendingCount > 0 || downloadingCount > 0 || isCurrentJobForPlaylist) {
-    const total = pendingCount + downloadingCount + doneCount;
-    if (downloadingCount > 0 || isCurrentJobForPlaylist) {
-      return { message: `Downloading ${doneCount} of ${total}`, phase: "downloading" };
-    }
-    return { message: "Queued", phase: "queued" };
-  }
-
-  if (queueProcessing && queueTargetsThisPlaylist && hintMessage && hintPhase !== "completed") {
-    return {
-      message: hintMessage.endsWith("…") ? hintMessage : `${hintMessage}…`,
-      phase: hintPhase || "preparing",
-    };
-  }
-
-  return null;
+  return (
+    getDownloadActivity(input.stats, input.status, playlistId) ??
+    getHintActivity(input.status, queue.queueProcessing, queue.targetsThisPlaylist)
+  );
 }

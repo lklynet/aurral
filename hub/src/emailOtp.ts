@@ -13,13 +13,12 @@ const OTP_MAX_UNBIASED = Math.floor(0x1_0000_0000 / OTP_SPACE) * OTP_SPACE;
 
 function randomSixDigitCode(): string {
   const bytes = new Uint32Array(1);
-  while (true) {
+  let value = OTP_MAX_UNBIASED;
+  while (value >= OTP_MAX_UNBIASED) {
     crypto.getRandomValues(bytes);
-    const value = bytes[0] ?? 0;
-    if (value < OTP_MAX_UNBIASED) {
-      return String(value % OTP_SPACE).padStart(6, "0");
-    }
+    value = bytes[0] ?? 0;
   }
+  return String(value % OTP_SPACE).padStart(6, "0");
 }
 
 function sameHex(left: string, right: string): boolean {
@@ -76,6 +75,24 @@ function parseStoredOtp(raw: string): StoredOtp | null {
   return null;
 }
 
+async function recordFailedOtpAttempt(
+  db: D1Database,
+  rowId: string,
+  now: number,
+): Promise<{ ok: false; reason: "invalid" | "expired" }> {
+  const updated = await db
+    .prepare(
+      "UPDATE verifications SET value = json_set(value, '$.attempts', COALESCE(CAST(json_extract(value, '$.attempts') AS INTEGER), 0) + 1), updated_at = ? WHERE id = ? AND COALESCE(CAST(json_extract(value, '$.attempts') AS INTEGER), 0) < ? RETURNING CAST(json_extract(value, '$.attempts') AS INTEGER) AS attempts",
+    )
+    .bind(new Date(now).toISOString(), rowId, EMAIL_OTP_MAX_ATTEMPTS)
+    .first<{ attempts: number }>();
+  if (!updated || updated.attempts >= EMAIL_OTP_MAX_ATTEMPTS) {
+    await db.prepare("DELETE FROM verifications WHERE id = ?").bind(rowId).run();
+    return { ok: false, reason: "expired" };
+  }
+  return { ok: false, reason: "invalid" };
+}
+
 export async function verifyEmailOtp(
   db: D1Database,
   email: string,
@@ -95,12 +112,7 @@ export async function verifyEmailOtp(
 
   if (!row) return { ok: false, reason: "expired" };
   const expiresMs = Date.parse(row.expires_at);
-  if (!Number.isFinite(expiresMs) || expiresMs <= now) {
-    await db.prepare("DELETE FROM verifications WHERE id = ?").bind(row.id).run();
-    return { ok: false, reason: "expired" };
-  }
-
-  const stored = parseStoredOtp(row.value);
+  const stored = Number.isFinite(expiresMs) && expiresMs > now ? parseStoredOtp(row.value) : null;
   if (!stored) {
     await db.prepare("DELETE FROM verifications WHERE id = ?").bind(row.id).run();
     return { ok: false, reason: "expired" };
@@ -108,17 +120,7 @@ export async function verifyEmailOtp(
 
   const candidateHash = await sha256Hex(`${email}:${code}`);
   if (!sameHex(candidateHash, stored.codeHash)) {
-    const updated = await db
-      .prepare(
-        "UPDATE verifications SET value = json_set(value, '$.attempts', COALESCE(CAST(json_extract(value, '$.attempts') AS INTEGER), 0) + 1), updated_at = ? WHERE id = ? AND COALESCE(CAST(json_extract(value, '$.attempts') AS INTEGER), 0) < ? RETURNING CAST(json_extract(value, '$.attempts') AS INTEGER) AS attempts",
-      )
-      .bind(new Date(now).toISOString(), row.id, EMAIL_OTP_MAX_ATTEMPTS)
-      .first<{ attempts: number }>();
-    if (!updated || updated.attempts >= EMAIL_OTP_MAX_ATTEMPTS) {
-      await db.prepare("DELETE FROM verifications WHERE id = ?").bind(row.id).run();
-      return { ok: false, reason: "expired" };
-    }
-    return { ok: false, reason: "invalid" };
+    return await recordFailedOtpAttempt(db, row.id, now);
   }
 
   const consumed = await db.prepare("DELETE FROM verifications WHERE id = ?").bind(row.id).run();

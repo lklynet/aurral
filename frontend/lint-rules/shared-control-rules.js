@@ -26,55 +26,53 @@ function resolveConstantInitializer(identifier, scope) {
   return null;
 }
 
-function collectStaticStrings(node, scope, seen = new Set()) {
-  if (!node) return [];
-  if (node.type === "Literal" && typeof node.value === "string") return [node.value];
-  if (node.type === "JSXText") return [node.value];
-  if (node.type === "JSXExpressionContainer")
-    return collectStaticStrings(node.expression, scope, seen);
-
-  if (node.type === "TemplateLiteral") {
-    return [
-      ...node.quasis.map((quasi) => quasi.value.raw),
-      ...node.expressions.flatMap((expression) => collectStaticStrings(expression, scope, seen)),
-    ];
-  }
-
-  if (node.type === "Identifier") {
+const STATIC_STRING_COLLECTORS = {
+  JSXText: (node) => [node.value],
+  JSXExpressionContainer: (node, scope, seen) => collectStaticStrings(node.expression, scope, seen),
+  TemplateLiteral: (node, scope, seen) => [
+    ...node.quasis.map((quasi) => quasi.value.raw),
+    ...node.expressions.flatMap((expression) => collectStaticStrings(expression, scope, seen)),
+  ],
+  Identifier: (node, scope, seen) => {
     if (seen.has(node.name)) return [];
     const initializer = resolveConstantInitializer(node, scope);
     if (!initializer) return [];
     seen.add(node.name);
     return collectStaticStrings(initializer, scope, seen);
-  }
+  },
+  ConditionalExpression: (node, scope, seen) => [
+    ...collectStaticStrings(node.consequent, scope, seen),
+    ...collectStaticStrings(node.alternate, scope, seen),
+  ],
+  LogicalExpression: (node, scope, seen) => [
+    ...collectStaticStrings(node.left, scope, seen),
+    ...collectStaticStrings(node.right, scope, seen),
+  ],
+  BinaryExpression: (node, scope, seen) => [
+    ...collectStaticStrings(node.left, scope, seen),
+    ...collectStaticStrings(node.right, scope, seen),
+  ],
+  JSXElement: (node, scope, seen) =>
+    node.children.flatMap((child) => collectStaticStrings(child, scope, seen)),
+  ArrayExpression: (node, scope, seen) =>
+    node.elements.flatMap((element) => collectStaticStrings(element, scope, seen)),
+  CallExpression: (node, scope, seen) =>
+    node.arguments.flatMap((argument) => collectStaticStrings(argument, scope, seen)),
+};
 
-  if (node.type === "ConditionalExpression") {
-    return [
-      ...collectStaticStrings(node.consequent, scope, seen),
-      ...collectStaticStrings(node.alternate, scope, seen),
-    ];
-  }
+function collectStaticStrings(node, scope, seen = new Set()) {
+  if (!node) return [];
+  if (node.type === "Literal") return typeof node.value === "string" ? [node.value] : [];
+  const collector = STATIC_STRING_COLLECTORS[node.type];
+  return collector ? collector(node, scope, seen) : [];
+}
 
-  if (node.type === "LogicalExpression" || node.type === "BinaryExpression") {
-    return [
-      ...collectStaticStrings(node.left, scope, seen),
-      ...collectStaticStrings(node.right, scope, seen),
-    ];
-  }
-
-  if (node.type === "JSXElement") {
-    return node.children.flatMap((child) => collectStaticStrings(child, scope, seen));
-  }
-
-  if (node.type === "ArrayExpression") {
-    return node.elements.flatMap((element) => collectStaticStrings(element, scope, seen));
-  }
-
-  if (node.type === "CallExpression") {
-    return node.arguments.flatMap((argument) => collectStaticStrings(argument, scope, seen));
-  }
-
-  return [];
+function isArrayJoinOrFilterCall(node) {
+  return (
+    node.callee.type === "MemberExpression" &&
+    !node.callee.computed &&
+    ["filter", "join"].includes(node.callee.property.name)
+  );
 }
 
 function collectClassTokens(attribute, scope) {
@@ -86,8 +84,37 @@ function collectClassTokens(attribute, scope) {
       ? attribute.value.expression
       : attribute.value;
 
-  const add = (value) => {
-    for (const token of value.split(/\s+/).filter(Boolean)) tokens.add(token);
+  const add = (text) => {
+    for (const token of text.split(/\s+/).filter(Boolean)) tokens.add(token);
+  };
+
+  const visitors = {
+    Identifier(node, seen) {
+      if (seen.has(node.name)) return;
+      const initializer = resolveConstantInitializer(node, scope);
+      if (!initializer) return;
+      seen.add(node.name);
+      visit(initializer, seen);
+    },
+    TemplateLiteral(node, seen) {
+      for (const quasi of node.quasis) add(quasi.value.raw);
+      for (const expression of node.expressions) visit(expression, seen);
+    },
+    ConditionalExpression(node, seen) {
+      visit(node.consequent, seen);
+      visit(node.alternate, seen);
+    },
+    LogicalExpression(node, seen) {
+      visit(node.left, seen);
+      visit(node.right, seen);
+    },
+    ArrayExpression(node, seen) {
+      for (const entry of node.elements) visit(entry, seen);
+    },
+    CallExpression(node, seen) {
+      if (isArrayJoinOrFilterCall(node)) visit(node.callee.object, seen);
+      for (const argument of node.arguments) visit(argument, seen);
+    },
   };
 
   const visit = (node, seen = new Set()) => {
@@ -98,50 +125,8 @@ function collectClassTokens(attribute, scope) {
       add(literal);
       return;
     }
-
-    if (node.type === "Identifier") {
-      if (seen.has(node.name)) return;
-      const initializer = resolveConstantInitializer(node, scope);
-      if (initializer) {
-        seen.add(node.name);
-        visit(initializer, seen);
-      }
-      return;
-    }
-
-    if (node.type === "TemplateLiteral") {
-      for (const quasi of node.quasis) add(quasi.value.raw);
-      for (const expression of node.expressions) visit(expression, seen);
-      return;
-    }
-
-    if (node.type === "ConditionalExpression") {
-      visit(node.consequent, seen);
-      visit(node.alternate, seen);
-      return;
-    }
-
-    if (node.type === "LogicalExpression") {
-      visit(node.left, seen);
-      visit(node.right, seen);
-      return;
-    }
-
-    if (node.type === "ArrayExpression") {
-      for (const entry of node.elements) visit(entry, seen);
-      return;
-    }
-
-    if (node.type === "CallExpression") {
-      if (
-        node.callee.type === "MemberExpression" &&
-        !node.callee.computed &&
-        ["filter", "join"].includes(node.callee.property.name)
-      ) {
-        visit(node.callee.object, seen);
-      }
-      for (const argument of node.arguments) visit(argument, seen);
-    }
+    const visitor = visitors[node.type];
+    if (visitor) visitor(node, seen);
   };
 
   visit(value);
@@ -154,115 +139,97 @@ function collectGuaranteedClassTokens(attribute, scope) {
       ? attribute.value.expression
       : attribute?.value;
 
-  const tokenize = (value) => new Set(value.split(/\s+/).filter(Boolean));
+  const tokenize = (text) => new Set(text.split(/\s+/).filter(Boolean));
   const intersect = (left, right) => new Set([...left].filter((token) => right.has(token)));
+  const mergeAll = (nodes, seen) =>
+    nodes.reduce((tokens, entry) => {
+      for (const token of collect(entry, new Set(seen))) tokens.add(token);
+      return tokens;
+    }, new Set());
 
-  const collect = (node, seen = new Set()) => {
-    if (!node) return new Set();
-    if (node.type === "Literal" && typeof node.value === "string") return tokenize(node.value);
-
-    if (node.type === "Identifier") {
+  const collectors = {
+    Literal: (node) => (typeof node.value === "string" ? tokenize(node.value) : new Set()),
+    Identifier: (node, seen) => {
       if (seen.has(node.name)) return new Set();
       const initializer = resolveConstantInitializer(node, scope);
       if (!initializer) return new Set();
       const nextSeen = new Set(seen);
       nextSeen.add(node.name);
       return collect(initializer, nextSeen);
-    }
-
-    if (node.type === "TemplateLiteral") {
+    },
+    TemplateLiteral: (node, seen) => {
       const tokens = new Set(node.quasis.flatMap((quasi) => [...tokenize(quasi.value.raw)]));
       for (const expression of node.expressions) {
         for (const token of collect(expression, new Set(seen))) tokens.add(token);
       }
       return tokens;
-    }
+    },
+    ConditionalExpression: (node, seen) =>
+      intersect(collect(node.consequent, new Set(seen)), collect(node.alternate, new Set(seen))),
+    LogicalExpression: (node, seen) =>
+      intersect(collect(node.left, new Set(seen)), collect(node.right, new Set(seen))),
+    ArrayExpression: (node, seen) => mergeAll(node.elements, seen),
+    CallExpression: (node, seen) =>
+      isArrayJoinOrFilterCall(node)
+        ? collect(node.callee.object, seen)
+        : mergeAll(node.arguments, seen),
+  };
 
-    if (node.type === "ConditionalExpression" || node.type === "LogicalExpression") {
-      return intersect(
-        collect(node.type === "ConditionalExpression" ? node.consequent : node.left, new Set(seen)),
-        collect(node.type === "ConditionalExpression" ? node.alternate : node.right, new Set(seen)),
-      );
-    }
-
-    if (node.type === "ArrayExpression") {
-      return node.elements.reduce((tokens, entry) => {
-        for (const token of collect(entry, new Set(seen))) tokens.add(token);
-        return tokens;
-      }, new Set());
-    }
-
-    if (node.type === "CallExpression") {
-      if (
-        node.callee.type === "MemberExpression" &&
-        !node.callee.computed &&
-        ["filter", "join"].includes(node.callee.property.name)
-      ) {
-        return collect(node.callee.object, seen);
-      }
-      return node.arguments.reduce((tokens, argument) => {
-        for (const token of collect(argument, new Set(seen))) tokens.add(token);
-        return tokens;
-      }, new Set());
-    }
-
-    return new Set();
+  const collect = (node, seen = new Set()) => {
+    if (!node) return new Set();
+    const handler = collectors[node.type];
+    return handler ? handler(node, seen) : new Set();
   };
 
   return collect(value);
 }
 
+const DYNAMIC_VISIBLE_NODE_TYPES = new Set([
+  "CallExpression",
+  "Identifier",
+  "MemberExpression",
+  "ChainExpression",
+  "TaggedTemplateExpression",
+]);
+
+function isHiddenJsxAttribute(attribute) {
+  if (attribute.type !== "JSXAttribute") return false;
+  if (attribute.name.name === "aria-hidden") return readStringValue(attribute.value) === "true";
+  if (attribute.name.name !== "className") return false;
+  return collectStaticStrings(attribute.value, null).some((value) =>
+    /(?:^|\s)(?:sr-only|visually-hidden)(?:\s|$)/.test(value),
+  );
+}
+
+function logicalHasVisibleText(node) {
+  if (node.operator === "&&") return hasVisibleText(node.right);
+  const isFallbackOperator = node.operator === "||" || node.operator === "??";
+  const rightIsJsx = node.right.type === "JSXElement" || node.right.type === "JSXFragment";
+  if (isFallbackOperator && !hasVisibleText(node.right) && rightIsJsx) return false;
+  return hasVisibleText(node.left) || hasVisibleText(node.right);
+}
+
+const VISIBLE_TEXT_CHECKS = {
+  JSXText: (node) => node.value.trim().length > 0,
+  JSXFragment: (node) => node.children.some(hasVisibleText),
+  JSXElement: (node) =>
+    !node.openingElement.attributes.some(isHiddenJsxAttribute) &&
+    node.children.some(hasVisibleText),
+  JSXExpressionContainer: (node) => hasVisibleText(node.expression),
+  Literal: (node) => typeof node.value === "string" && node.value.trim().length > 0,
+  TemplateLiteral: (node) =>
+    node.quasis.some((quasi) => quasi.value.raw.trim().length > 0) || node.expressions.length > 0,
+  ConditionalExpression: (node) =>
+    hasVisibleText(node.consequent) || hasVisibleText(node.alternate),
+  LogicalExpression: logicalHasVisibleText,
+  ArrayExpression: (node) => node.elements.some(hasVisibleText),
+};
+
 function hasVisibleText(node) {
   if (!node) return false;
-  if (node.type === "JSXText") return node.value.trim().length > 0;
-  if (node.type === "JSXFragment") return node.children.some(hasVisibleText);
-
-  if (node.type === "JSXElement") {
-    const hidden = node.openingElement.attributes.some(
-      (attribute) =>
-        attribute.type === "JSXAttribute" &&
-        ((attribute.name.name === "aria-hidden" && readStringValue(attribute.value) === "true") ||
-          (attribute.name.name === "className" &&
-            collectStaticStrings(attribute.value, null).some((value) =>
-              /(?:^|\s)(?:sr-only|visually-hidden)(?:\s|$)/.test(value),
-            ))),
-    );
-    return !hidden && node.children.some(hasVisibleText);
-  }
-
-  if (node.type === "JSXExpressionContainer") return hasVisibleText(node.expression);
-  if (node.type === "Literal")
-    return typeof node.value === "string" && node.value.trim().length > 0;
-  if (node.type === "TemplateLiteral") {
-    return (
-      node.quasis.some((quasi) => quasi.value.raw.trim().length > 0) || node.expressions.length > 0
-    );
-  }
-  if (node.type === "ConditionalExpression") {
-    return hasVisibleText(node.consequent) || hasVisibleText(node.alternate);
-  }
-  if (node.type === "LogicalExpression") {
-    if (node.operator === "&&") return hasVisibleText(node.right);
-    if (
-      (node.operator === "||" || node.operator === "??") &&
-      !hasVisibleText(node.right) &&
-      (node.right.type === "JSXElement" || node.right.type === "JSXFragment")
-    ) {
-      return false;
-    }
-    return hasVisibleText(node.left) || hasVisibleText(node.right);
-  }
-  if (node.type === "ArrayExpression") return node.elements.some(hasVisibleText);
-  if (
-    node.type === "CallExpression" ||
-    node.type === "Identifier" ||
-    node.type === "MemberExpression" ||
-    node.type === "ChainExpression" ||
-    node.type === "TaggedTemplateExpression"
-  ) {
-    return true;
-  }
-  return false;
+  if (DYNAMIC_VISIBLE_NODE_TYPES.has(node.type)) return true;
+  const check = VISIBLE_TEXT_CHECKS[node.type];
+  return check ? check(node) : false;
 }
 
 function isIconOnly(element) {
@@ -285,6 +252,31 @@ function isUnstyled(classNameAttribute) {
   return value?.type === "Literal" && typeof value.value === "string" && !value.value.trim();
 }
 
+function checkNativeButton(
+  context,
+  element,
+  scope,
+  classNameAttribute,
+  classTokens,
+  guaranteedClassTokens,
+) {
+  const role = collectStaticStrings(readAttribute(element, "role")?.value, scope)[0];
+  if (role === "menuitem" || role === "switch") return;
+
+  const iconOnly = isIconOnly(element);
+  const unstyled = isUnstyled(classNameAttribute);
+  const usesSharedVariant = hasSharedButtonVariant(classTokens);
+
+  if (iconOnly && (unstyled || usesSharedVariant)) {
+    context.report({ node: element.openingElement, messageId: "iconAction" });
+    return;
+  }
+
+  if (unstyled || (usesSharedVariant && !guaranteedClassTokens.has("btn"))) {
+    context.report({ node: element.openingElement, messageId: "standardAction" });
+  }
+}
+
 export const sharedControlRules = {
   meta: {
     type: "problem",
@@ -303,32 +295,22 @@ export const sharedControlRules = {
       JSXElement(element) {
         const name = element.openingElement.name;
         if (name.type !== "JSXIdentifier") return;
-
-        const isNativeButton = name.name === "button";
-        const isTooltipButton = name.name === "TooltipButton";
-        if (!isNativeButton && !isTooltipButton) return;
+        if (name.name !== "button" && name.name !== "TooltipButton") return;
 
         const scope = context.sourceCode.getScope(element);
         const classNameAttribute = readAttribute(element, "className");
         const classTokens = collectClassTokens(classNameAttribute, scope);
         const guaranteedClassTokens = collectGuaranteedClassTokens(classNameAttribute, scope);
 
-        if (isNativeButton) {
-          const role = collectStaticStrings(readAttribute(element, "role")?.value, scope)[0];
-          if (role === "menuitem" || role === "switch") return;
-
-          const iconOnly = isIconOnly(element);
-          const unstyled = isUnstyled(classNameAttribute);
-          const usesSharedVariant = hasSharedButtonVariant(classTokens);
-
-          if (iconOnly && (unstyled || usesSharedVariant)) {
-            context.report({ node: element.openingElement, messageId: "iconAction" });
-            return;
-          }
-
-          if (unstyled || (usesSharedVariant && !guaranteedClassTokens.has("btn"))) {
-            context.report({ node: element.openingElement, messageId: "standardAction" });
-          }
+        if (name.name === "button") {
+          checkNativeButton(
+            context,
+            element,
+            scope,
+            classNameAttribute,
+            classTokens,
+            guaranteedClassTokens,
+          );
           return;
         }
 

@@ -38,21 +38,25 @@ type ZipPlan = Awaited<ReturnType<typeof planZip>>;
 const notFound = (c: Context<AppEnv>) =>
   c.json({ error: "not_found", message: "This link has expired or was stopped." }, 404);
 
+function isShareOwnerAllowed(link: LiveShareLink) {
+  const owner = userOps.getUserById(link.userId);
+  if (owner?.status !== "active") return false;
+  if (link.kind !== "playlist") return true;
+  return Boolean(flowPlaylistConfig.getStaticPlaylistForUser(owner, link.targetRef));
+}
+
 function loadShare(token: string) {
   const link = getLiveShareLink(token);
-  const owner = link ? userOps.getUserById(link.userId) : null;
-  const allowed =
-    owner?.status === "active" &&
-    (link?.kind !== "playlist" ||
-      !!flowPlaylistConfig.getStaticPlaylistForUser(owner, link.targetRef));
-  const target = link && allowed ? resolveShareTarget(link) : null;
-  if (target && link?.manifest) {
+  if (!link || !isShareOwnerAllowed(link)) return null;
+  const target = resolveShareTarget(link);
+  if (!target) return null;
+  if (link.manifest) {
     const paths = new Set(link.manifest.tracks.map((track) => track.path));
     target.tracks = target.tracks.filter((track) =>
       paths.has(`tracks/${track.albumId}/${track.trackId}`),
     );
   }
-  return link && target?.tracks.length ? { link, target } : null;
+  return target.tracks.length ? { link, target } : null;
 }
 
 const findTrack = (target: ResolvedShareTarget, albumId: string, trackId: string) =>

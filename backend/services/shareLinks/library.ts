@@ -89,7 +89,58 @@ export function resolvePlaylistShareTracks(playlist: StaticPlaylist) {
   );
 }
 
-function shareTracks(library: ReturnType<typeof loadLibrary>, preferredPaths = new Set<string>()) {
+type ShareLibrary = ReturnType<typeof loadLibrary>;
+type ShareLibraryAlbum = ShareLibrary["albums"][number];
+type ShareLibraryArtist = ShareLibrary["artists"][number];
+type ShareLibraryTrack = ShareLibrary["tracks"][number];
+
+function selectShareableTrackFile(
+  album: ShareLibraryAlbum,
+  track: ShareLibraryTrack,
+  preferredPaths: Set<string>,
+) {
+  const files = track.files.filter(
+    (file) => file.available && file.source !== "flow" && file.source !== "friend",
+  );
+  return (
+    files.find((entry) => entry.albumId === album.id && preferredPaths.has(entry.path)) ??
+    selectCanonicalFile(files, album.id, album.managed)
+  );
+}
+
+const optionalMbid = (value: string | null | undefined) => value || null;
+const positiveNumber = (value: unknown, fallback: number) => Number(value) || fallback;
+
+function buildShareTrackEntry(
+  album: ShareLibraryAlbum,
+  artist: ShareLibraryArtist | undefined,
+  track: ShareLibraryTrack | undefined,
+  preferredPaths: Set<string>,
+) {
+  if (!track) return null;
+  const file = selectShareableTrackFile(album, track, preferredPaths);
+  if (!file) return null;
+  const position = track.albums.find((entry) => entry.albumId === album.id);
+  const artistName = artist?.name || "";
+  return {
+    albumId: album.id,
+    trackId: track.id,
+    title: track.title,
+    artistName: track.artistName || artistName,
+    albumTitle: album.title,
+    artistMbid: optionalMbid(artist?.mbid),
+    albumMbid: optionalMbid(album.releaseGroupMbid),
+    releaseMbid: album.mbid,
+    trackMbid: optionalMbid(track.mbid),
+    albumArtistName: artistName || album.albumArtist || "",
+    discNumber: positiveNumber(position?.discNumber, 1),
+    trackNumber: positiveNumber(position?.trackNumber, 0),
+    durationMs: Number(file.durationMs) || null,
+    file,
+  };
+}
+
+function shareTracks(library: ShareLibrary, preferredPaths = new Set<string>()) {
   const artists = new Map(library.artists.map((artist) => [artist.id, artist]));
   const tracksById = new Map(library.tracks.map((track) => [track.id, track]));
   const albums = [...library.albums].sort(
@@ -99,33 +150,9 @@ function shareTracks(library: ReturnType<typeof loadLibrary>, preferredPaths = n
   return albums.flatMap((album) => {
     const artist = artists.get(album.artistId);
     return album.trackIds
-      .map((trackId) => {
-        const track = tracksById.get(trackId);
-        const position = track?.albums.find((entry) => entry.albumId === album.id);
-        const files = (track?.files || []).filter(
-          (file) => file.available && file.source !== "flow" && file.source !== "friend",
-        );
-        const file =
-          files.find((entry) => entry.albumId === album.id && preferredPaths.has(entry.path)) ??
-          selectCanonicalFile(files, album.id, album.managed);
-        if (!track || !file) return null;
-        return {
-          albumId: album.id,
-          trackId: track.id,
-          title: track.title,
-          artistName: track.artistName || artist?.name || "",
-          albumTitle: album.title,
-          artistMbid: artist?.mbid || null,
-          albumMbid: album.releaseGroupMbid || null,
-          releaseMbid: album.mbid,
-          trackMbid: track.mbid || null,
-          albumArtistName: artist?.name || album.albumArtist || "",
-          discNumber: Number(position?.discNumber) || 1,
-          trackNumber: Number(position?.trackNumber) || 0,
-          durationMs: Number(file.durationMs) || null,
-          file,
-        };
-      })
+      .map((trackId) =>
+        buildShareTrackEntry(album, artist, tracksById.get(trackId), preferredPaths),
+      )
       .filter((track) => track !== null)
       .sort(
         (left, right) => left.discNumber - right.discNumber || left.trackNumber - right.trackNumber,

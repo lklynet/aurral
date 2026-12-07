@@ -184,11 +184,9 @@ const weightedAverage = <Entry>(
   return sumWeight > 0 ? Math.round((sumValue / sumWeight) * 1000) / 1000 : undefined;
 };
 
-const mergeStats = (snapshots: TopPlays[]) => {
-  const stats = snapshots.flatMap((top) => (top.stats ? [top.stats] : []));
-  if (!stats.length) return null;
-  const totalPlays = stats.reduce((total, each) => total + each.plays, 0);
-  const heatmaps = stats.flatMap((each) => (each.heatmap ? [each.heatmap] : []));
+type NonNullStats = NonNullable<TopPlays["stats"]>;
+
+function mergeWeightedGenres(stats: NonNullStats[]) {
   const genreTotals = new Map<string, { key: string; name: string; weight: number }>();
   let genreWeight = 0;
   for (const each of stats) {
@@ -204,6 +202,18 @@ const mergeStats = (snapshots: TopPlays[]) => {
       });
     }
   }
+  if (genreWeight <= 0) return undefined;
+  return [...genreTotals.values()]
+    .map((entry) => ({
+      key: entry.key,
+      name: entry.name,
+      share: Math.round((entry.weight / genreWeight) * 10000) / 10000,
+    }))
+    .sort((a, b) => b.share - a.share || a.key.localeCompare(b.key))
+    .slice(0, 12);
+}
+
+function mergeWeightedDecades(stats: NonNullStats[]) {
   const decadeTotals = new Map<number, number>();
   let decadeWeight = 0;
   for (const each of stats) {
@@ -214,51 +224,79 @@ const mergeStats = (snapshots: TopPlays[]) => {
       decadeTotals.set(decade.decade, (decadeTotals.get(decade.decade) ?? 0) + decade.share * w);
     }
   }
+  if (decadeWeight <= 0) return undefined;
+  return [...decadeTotals.entries()]
+    .map(([decade, weight]) => ({
+      decade,
+      share: Math.round((weight / decadeWeight) * 10000) / 10000,
+    }))
+    .sort((a, b) => a.decade - b.decade)
+    .slice(0, 12);
+}
+
+function mergeObscurities(stats: NonNullStats[]) {
   const obscurities = stats.flatMap((each) =>
     each.obscurity ? [{ obscurity: each.obscurity, weight: Math.max(1, each.plays) }] : [],
   );
-  const mergedObscurity = obscurities.length
-    ? (() => {
-        const ordered = [...obscurities].sort(
-          (a, b) => a.obscurity.medianListeners - b.obscurity.medianListeners,
-        );
-        const totalWeight = ordered.reduce((acc, row) => acc + row.weight, 0);
-        let cumulative = 0;
-        let medianListeners = ordered[0]?.obscurity.medianListeners ?? 0;
-        for (const row of ordered) {
-          cumulative += row.weight;
-          if (cumulative * 2 >= totalWeight) {
-            medianListeners = row.obscurity.medianListeners;
-            break;
-          }
-        }
-        const deepest =
-          obscurities
-            .flatMap((row) => (row.obscurity.deepest ? [row.obscurity.deepest] : []))
-            .sort((a, b) => a.listeners - b.listeners)[0] ?? null;
-        const mainstreamCandidate =
-          obscurities
-            .flatMap((row) => {
-              const candidate = row.obscurity.mainstream ?? row.obscurity.deepest;
-              return candidate ? [candidate] : [];
-            })
-            .sort((a, b) => b.listeners - a.listeners)[0] ?? null;
-        const mainstream =
-          mainstreamCandidate && (!deepest || mainstreamCandidate.name !== deepest.name)
-            ? mainstreamCandidate
-            : null;
-        return {
-          medianListeners,
-          sampledArtists: Math.max(...obscurities.map((row) => row.obscurity.sampledArtists)),
-          deepest,
-          mainstream,
-        };
-      })()
-    : undefined;
+  if (!obscurities.length) return undefined;
+  const ordered = [...obscurities].sort(
+    (a, b) => a.obscurity.medianListeners - b.obscurity.medianListeners,
+  );
+  const totalWeight = ordered.reduce((acc, row) => acc + row.weight, 0);
+  let cumulative = 0;
+  let medianListeners = ordered[0]?.obscurity.medianListeners ?? 0;
+  for (const row of ordered) {
+    cumulative += row.weight;
+    if (cumulative * 2 >= totalWeight) {
+      medianListeners = row.obscurity.medianListeners;
+      break;
+    }
+  }
+  const deepest =
+    obscurities
+      .flatMap((row) => (row.obscurity.deepest ? [row.obscurity.deepest] : []))
+      .sort((a, b) => a.listeners - b.listeners)[0] ?? null;
+  const mainstreamCandidate =
+    obscurities
+      .flatMap((row) => {
+        const candidate = row.obscurity.mainstream ?? row.obscurity.deepest;
+        return candidate ? [candidate] : [];
+      })
+      .sort((a, b) => b.listeners - a.listeners)[0] ?? null;
+  const mainstream =
+    mainstreamCandidate && (!deepest || mainstreamCandidate.name !== deepest.name)
+      ? mainstreamCandidate
+      : null;
+  return {
+    medianListeners,
+    sampledArtists: Math.max(...obscurities.map((row) => row.obscurity.sampledArtists)),
+    deepest,
+    mainstream,
+  };
+}
+
+const mergeStats = (snapshots: TopPlays[]) => {
+  const stats = snapshots.flatMap((top) => (top.stats ? [top.stats] : []));
+  if (!stats.length) return null;
+  const totalPlays = stats.reduce((total, each) => total + each.plays, 0);
+  const heatmaps = stats.flatMap((each) => (each.heatmap ? [each.heatmap] : []));
   const uniqueTracks = stats.flatMap((each) =>
     each.uniqueTracks !== undefined ? [each.uniqueTracks] : [],
   );
   const streaks = stats.flatMap((each) => (each.streakDays !== undefined ? [each.streakDays] : []));
+  const albumPlayRate = weightedAverage(
+    stats,
+    (each) => each.albumPlayRate,
+    (each) => each.plays,
+  );
+  const discoveryRate = weightedAverage(
+    stats,
+    (each) => each.discoveryRate,
+    (each) => each.plays,
+  );
+  const genres = mergeWeightedGenres(stats);
+  const decades = mergeWeightedDecades(stats);
+  const obscurity = mergeObscurities(stats);
   return {
     plays: totalPlays,
     minutes: stats.reduce((total, each) => total + each.minutes, 0),
@@ -268,53 +306,16 @@ const mergeStats = (snapshots: TopPlays[]) => {
     ),
     ...(uniqueTracks.length && { uniqueTracks: Math.max(...uniqueTracks) }),
     ...(streaks.length && { streakDays: Math.max(...streaks) }),
-    ...(weightedAverage(
-      stats,
-      (each) => each.albumPlayRate,
-      (each) => each.plays,
-    ) !== undefined && {
-      albumPlayRate: weightedAverage(
-        stats,
-        (each) => each.albumPlayRate,
-        (each) => each.plays,
-      ),
-    }),
-    ...(weightedAverage(
-      stats,
-      (each) => each.discoveryRate,
-      (each) => each.plays,
-    ) !== undefined && {
-      discoveryRate: weightedAverage(
-        stats,
-        (each) => each.discoveryRate,
-        (each) => each.plays,
-      ),
-    }),
+    ...(albumPlayRate !== undefined && { albumPlayRate }),
+    ...(discoveryRate !== undefined && { discoveryRate }),
     ...(heatmaps.length === stats.length && {
       heatmap: Array.from({ length: 168 }, (_, slot) =>
         heatmaps.reduce((total, each) => total + (each[slot] ?? 0), 0),
       ),
     }),
-    ...(genreWeight > 0 && {
-      genres: [...genreTotals.values()]
-        .map((entry) => ({
-          key: entry.key,
-          name: entry.name,
-          share: Math.round((entry.weight / genreWeight) * 10000) / 10000,
-        }))
-        .sort((a, b) => b.share - a.share || a.key.localeCompare(b.key))
-        .slice(0, 12),
-    }),
-    ...(decadeWeight > 0 && {
-      decades: [...decadeTotals.entries()]
-        .map(([decade, weight]) => ({
-          decade,
-          share: Math.round((weight / decadeWeight) * 10000) / 10000,
-        }))
-        .sort((a, b) => a.decade - b.decade)
-        .slice(0, 12),
-    }),
-    ...(mergedObscurity && { obscurity: mergedObscurity }),
+    ...(genres && { genres }),
+    ...(decades && { decades }),
+    ...(obscurity && { obscurity }),
   };
 };
 
@@ -338,6 +339,27 @@ export function mergeTopPlays(snapshots: TopPlays[]): TopPlays | null {
       TOP_LIMIT,
     ),
   };
+}
+
+function applyFriendListeningRow(
+  entry: Omit<Listening, "topPlays"> & { until: number; snapshots: TopPlays[] },
+  row: ListeningRow,
+  now: number,
+) {
+  const playing = stored(storedNowPlaying, row.now_playing);
+  if (playing) {
+    const until = row.playing_until ?? 0;
+    if (until > now && until > entry.until) {
+      Object.assign(entry, { until, nowPlaying: playing });
+    }
+    const lastAt = entry.lastPlayed ? entry.lastPlayed.at : 0;
+    if (row.played_at && row.played_at > lastAt) {
+      entry.lastPlayed = { ...playing, at: row.played_at };
+    }
+  }
+  const top =
+    (row.top_plays_at ?? 0) > now - TOP_PLAYS_FRESH_MS && stored(topPlaysSchema, row.top_plays);
+  if (top) entry.snapshots.push(top);
 }
 
 export async function friendsListening(db: D1Database, accountId: string, now = Date.now()) {
@@ -365,17 +387,7 @@ export async function friendsListening(db: D1Database, accountId: string, now = 
       lastPlayed: null,
       snapshots: [],
     };
-    const until = row.playing_until ?? 0;
-    const playing = stored(storedNowPlaying, row.now_playing);
-    if (playing && until > now && until > entry.until) {
-      Object.assign(entry, { until, nowPlaying: playing });
-    }
-    if (playing && row.played_at && row.played_at > (entry.lastPlayed?.at ?? 0)) {
-      entry.lastPlayed = { ...playing, at: row.played_at };
-    }
-    const top =
-      (row.top_plays_at ?? 0) > now - TOP_PLAYS_FRESH_MS && stored(topPlaysSchema, row.top_plays);
-    if (top) entry.snapshots.push(top);
+    applyFriendListeningRow(entry, row, now);
     byHandle.set(row.handle, entry);
   }
   return new Map(

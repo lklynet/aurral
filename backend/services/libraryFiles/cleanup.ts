@@ -36,7 +36,6 @@ import {
 } from "./fileTransfer.ts";
 import {
   SAME_LENGTH_MS,
-  type Recording,
   compareQuality,
   differentTracks,
   formatGap,
@@ -144,7 +143,7 @@ async function planTags(
   if (!fill.tags) return { reason: fill.reason || null, unmatched: fill.unmatched };
   const fileStat = await fs.stat(file.path).catch(() => null);
   const hardlinked = fileStat !== null && fileStat.nlink > 1;
-  return { tags: fill.tags, tagFields: fill.fields, ...(hardlinked && { hardlinked }) };
+  return { tags: fill.tags, tagFields: fill.fields ?? [], ...(hardlinked && { hardlinked }) };
 }
 
 // The album's numbering wins. A file the album has no number for keeps the
@@ -156,7 +155,7 @@ async function trackPosition(file: AlbumFileRow, root: string) {
     (metadata) => buildMetadataRecord(metadata, file.path, root),
     () => null,
   );
-  if (record && record.trackNumber != null && record.trackNumber > 0)
+  if (record && record.trackNumber > 0)
     return { trackNumber: record.trackNumber, discNumber: record.discNumber };
   return { trackNumber: file.track_number, discNumber: file.disc_number };
 }
@@ -168,17 +167,14 @@ async function rankCopies(files: AlbumFileRow[]) {
   const ranked: AlbumFileRow[] = [];
   for (const copies of tracks.values()) {
     if (copies.length > 1) {
-      const quality = new Map<AlbumFileRow, Recording>(
-        await Promise.all(
-          copies.map(async (file): Promise<[AlbumFileRow, Recording]> => [
-            file,
-            await readRecording(file.path),
-          ]),
-        ),
+      const measured = await Promise.all(
+        copies.map(async (file) => ({ file, recording: await readRecording(file.path) })),
       );
-      copies.sort((left, right) => compareQuality(quality.get(right)!, quality.get(left)!));
+      measured.sort((left, right) => compareQuality(right.recording, left.recording));
+      ranked.push(...measured.map((entry) => entry.file));
+    } else {
+      ranked.push(...copies);
     }
-    ranked.push(...copies);
   }
   return ranked;
 }
@@ -250,6 +246,169 @@ async function compareCopies(filePath: string, holderPath: string) {
   };
 }
 
+async function resolveRenameHolder(
+  rename: boolean,
+  target: string,
+  variant: string | null,
+  file: AlbumFileRow,
+  winners: Map<string, string>,
+  context: CleanupPlanContext,
+) {
+  if (!rename) return null;
+  const winner = winners.get(target);
+  if (winner) return { path: winner, onDisk: false, trackId: libraryTrackAt(winner) };
+  return nameHolder(target, variant, file, context);
+}
+
+async function resolveHolderCollision(
+  file: AlbumFileRow,
+  target: string,
+  holder: NonNullable<Awaited<ReturnType<typeof resolveRenameHolder>>>,
+  details: { size: number | null; mtimeMs: number | null },
+  settled: Set<string>,
+  winners: Map<string, string>,
+) {
+  const copy =
+    holder.trackId === file.track_id ? await compareCopies(file.path, holder.path) : null;
+  if (copy?.keepHolder) {
+    return {
+      stop: true as const,
+      item: {
+        sourcePath: file.path,
+        targetPath: holder.onDisk ? holder.path : target,
+        status: "duplicate",
+        reason: copy.reason,
+        details: { ...details, removable: true },
+      },
+    };
+  }
+  if (!copy?.same || !holder.onDisk) {
+    return {
+      stop: true as const,
+      item: {
+        sourcePath: file.path,
+        targetPath: target,
+        status: "conflict",
+        reason: copy?.reason || TAKEN_NAME_REASON,
+        details,
+      },
+    };
+  }
+  settled.add(holder.path);
+  winners.set(target, file.path);
+  return {
+    stop: false as const,
+    item: {
+      sourcePath: holder.path,
+      targetPath: file.path,
+      status: "duplicate",
+      reason: "A better copy exists. Removing this file gives that copy this name.",
+      details: { removable: true, takesName: true },
+    },
+  };
+}
+
+async function planFileTagsAndActions(
+  file: AlbumFileRow,
+  album: LibraryAlbumsRow,
+  artist: LibraryArtistsRow | undefined,
+  target: string,
+  rename: boolean,
+  details: { size: number | null; mtimeMs: number | null },
+  state: {
+    context: CleanupPlanContext;
+    items: Parameters<typeof addLibraryFileOperationItems>[1];
+  },
+) {
+  const { reason, unmatched, ...fill } = await planTags(file, album, artist, state.context);
+  const actions = [fill.tags && "tags", rename && "rename"].filter(Boolean);
+  if (!actions.length) {
+    if (!reason) return true;
+    state.items.push({
+      sourcePath: file.path,
+      status: unmatched ? "unmatched" : "skipped",
+      reason,
+      details,
+    });
+    return false;
+  }
+  if (rename) state.context.targets.set(target, file.path);
+  state.items.push({
+    sourcePath: file.path,
+    targetPath: rename ? target : null,
+    status: "pending",
+    reason,
+    details: { ...details, ...fill, actions },
+  });
+  return false;
+}
+
+async function planAlbumFile(
+  listed: AlbumFileRow,
+  album: LibraryAlbumsRow,
+  artist: LibraryArtistsRow | undefined,
+  allocatedFolder: string | null,
+  state: {
+    context: CleanupPlanContext;
+    settled: Set<string>;
+    winners: Map<string, string>;
+    items: Parameters<typeof addLibraryFileOperationItems>[1];
+  },
+) {
+  const position = await trackPosition(listed, state.context.root);
+  const file = {
+    ...listed,
+    track_number: position.trackNumber,
+    disc_number: position.discNumber,
+  };
+  const details = { size: file.size, mtimeMs: file.mtime_ms };
+  const target = buildLibraryTrackPath(
+    state.context.root,
+    {
+      artistName: artist?.name,
+      albumFolder: allocatedFolder,
+      albumName: album.title,
+      trackName: file.title,
+      trackNumber: file.track_number,
+      discNumber: file.disc_number,
+    },
+    path.extname(file.path),
+  );
+  const variant = target === path.resolve(file.path) ? target : findLibraryFileVariant(target);
+  let rename = variant !== path.resolve(file.path);
+  if (rename && !isPathInsideRoot(target, state.context.root)) {
+    state.items.push({
+      sourcePath: file.path,
+      status: "skipped",
+      reason: "The new name does not fit inside the Library folder.",
+      details,
+    });
+    return false;
+  }
+  const holder = await resolveRenameHolder(
+    rename,
+    target,
+    variant,
+    file,
+    state.winners,
+    state.context,
+  );
+  if (holder) {
+    const collision = await resolveHolderCollision(
+      file,
+      target,
+      holder,
+      details,
+      state.settled,
+      state.winners,
+    );
+    state.items.push(collision.item);
+    if (collision.stop) return false;
+    rename = false;
+  }
+  return planFileTagsAndActions(file, album, artist, target, rename, details, state);
+}
+
 async function planAlbum(albumId: number, context: CleanupPlanContext) {
   const album = db
     .prepare<[number], LibraryAlbumsRow>("SELECT * FROM library_albums WHERE id = ?")
@@ -259,103 +418,19 @@ async function planAlbum(albumId: number, context: CleanupPlanContext) {
     .prepare<[number], LibraryArtistsRow>("SELECT * FROM library_artists WHERE id = ?")
     .get(album.artist_id);
   const allocatedFolder = libraryAlbumFolder(album);
-  const items = [];
+  const items: Parameters<typeof addLibraryFileOperationItems>[1] = [];
   const settled = new Set<string>();
   const winners = new Map<string, string>();
   let unchanged = 0;
   for (const listed of await rankCopies(albumFiles(albumId, context))) {
     if (settled.has(path.resolve(listed.path))) continue;
-    const position = await trackPosition(listed, context.root);
-    const file = {
-      ...listed,
-      track_number: position.trackNumber,
-      disc_number: position.discNumber,
-    };
-    const details = { size: file.size, mtimeMs: file.mtime_ms };
-    const target = buildLibraryTrackPath(
-      context.root,
-      {
-        artistName: artist?.name,
-        albumFolder: allocatedFolder,
-        albumName: album.title,
-        trackName: file.title,
-        trackNumber: file.track_number,
-        discNumber: file.disc_number,
-      },
-      path.extname(file.path),
-    );
-    const variant = target === path.resolve(file.path) ? target : findLibraryFileVariant(target);
-    let rename = variant !== path.resolve(file.path);
-    if (rename && !isPathInsideRoot(target, context.root)) {
-      items.push({
-        sourcePath: file.path,
-        status: "skipped",
-        reason: "The new name does not fit inside the Library folder.",
-        details,
-      });
-      continue;
-    }
-    const winner = winners.get(target);
-    const holder = !rename
-      ? null
-      : winner
-        ? { path: winner, onDisk: false, trackId: libraryTrackAt(winner) }
-        : await nameHolder(target, variant, file, context);
-    if (holder) {
-      const copy =
-        holder.trackId === file.track_id ? await compareCopies(file.path, holder.path) : null;
-      if (copy?.keepHolder) {
-        items.push({
-          sourcePath: file.path,
-          targetPath: holder.onDisk ? holder.path : target,
-          status: "duplicate",
-          reason: copy.reason,
-          details: { ...details, removable: true },
-        });
-        continue;
-      }
-      if (!copy?.same || !holder.onDisk) {
-        items.push({
-          sourcePath: file.path,
-          targetPath: target,
-          status: "conflict",
-          reason: copy?.reason || TAKEN_NAME_REASON,
-          details,
-        });
-        continue;
-      }
-      items.push({
-        sourcePath: holder.path,
-        targetPath: file.path,
-        status: "duplicate",
-        reason: "A better copy exists. Removing this file gives that copy this name.",
-        details: { removable: true, takesName: true },
-      });
-      settled.add(holder.path);
-      winners.set(target, file.path);
-      rename = false;
-    }
-    const { reason, unmatched, ...fill } = await planTags(file, album, artist, context);
-    const actions = [fill.tags && "tags", rename && "rename"].filter(Boolean);
-    if (!actions.length) {
-      if (reason)
-        items.push({
-          sourcePath: file.path,
-          status: unmatched ? "unmatched" : "skipped",
-          reason,
-          details,
-        });
-      else unchanged += 1;
-      continue;
-    }
-    if (rename) context.targets.set(target, file.path);
-    items.push({
-      sourcePath: file.path,
-      targetPath: rename ? target : null,
-      status: "pending",
-      reason,
-      details: { ...details, ...fill, actions },
+    const isUnchanged = await planAlbumFile(listed, album, artist, allocatedFolder, {
+      context,
+      settled,
+      winners,
+      items,
     });
+    if (isUnchanged) unchanged += 1;
   }
   return { items, unchanged };
 }
@@ -479,18 +554,41 @@ const COPY_CHANGED_REASON =
 // Removing a copy the user asked to remove checks the two copies again, since
 // either may have changed. The Library's track, with its favorites, and the
 // download jobs that playlists use stay on the copy Aurral keeps.
+async function takeRemovedCopyName(
+  kept: string,
+  extra: string,
+  done: string,
+  removed: Record<string, unknown>,
+) {
+  try {
+    await renameLibraryFile(kept, extra);
+  } catch {
+    return {
+      status: "duplicate",
+      reason: `${done}, but Aurral could not give the better one its name. Run Clean up Library again.`,
+      details: removed,
+    };
+  }
+  return {
+    status: "duplicate",
+    reason: `${done}. The better copy now has its name.`,
+    details: { ...removed, nameTaken: true },
+  };
+}
+
 async function removeDuplicate(item: LibraryFileItem) {
   const details = { ...item.details, removable: false };
   const extra = path.resolve(item.sourcePath);
   const kept = path.resolve(requireTargetPath(item));
   const onDisk = await fs.lstat(extra).catch(() => null);
   if (!(await fs.stat(kept).catch(() => null))) {
-    if (!onDisk)
+    if (!onDisk) {
       return {
         status: "duplicate",
         reason: "This copy is already gone.",
         details: { ...details, sourceRemoved: true },
       };
+    }
     return {
       status: "skipped",
       reason: "Kept this file because the preferred copy is missing. Run Clean up Library again.",
@@ -519,88 +617,106 @@ async function removeDuplicate(item: LibraryFileItem) {
       details: removed,
     };
   }
-  try {
-    await renameLibraryFile(kept, extra);
-  } catch {
-    return {
-      status: "duplicate",
-      reason: `${done}, but Aurral could not give the better one its name. Run Clean up Library again.`,
-      details: removed,
-    };
-  }
-  return {
-    status: "duplicate",
-    reason: `${done}. The better copy now has its name.`,
-    details: { ...removed, nameTaken: true },
-  };
+  return takeRemovedCopyName(kept, extra, done, removed);
 }
 
-export async function applyCleanupItem(
-  operation: LibraryFileOperation,
-  item: LibraryFileItem,
-  context: CleanupApplyContext,
+type CleanupDetails = LibraryFileItem["details"] & {
+  results: NonNullable<LibraryFileItem["details"]["results"]>;
+};
+
+async function recoverAlreadyPlacedCleanupFile(
+  current: string,
+  placedTarget: string | null,
+  details: CleanupDetails,
+  matchesExpected: (fileStat: Stats) => boolean,
 ) {
-  if (item.details.action === "remove-source") return removeDuplicate(item);
-  const details = { ...item.details, results: { ...(item.details.results || {}) } };
-  const actions = details.actions || [];
-  const save = () => updateLibraryFileOperationItem(operation.id, item.position, { details });
+  if (!placedTarget) return null;
+  const placed = await fs.stat(placedTarget).catch(() => null);
+  if (!placed || !matchesExpected(placed)) return null;
+  commitRename(current, placedTarget);
+  await transferSidecars(current, placedTarget, "move").catch(() => {});
+  details.results.rename = "done";
+  return { current: placedTarget, stat: await fs.stat(placedTarget) };
+}
+
+async function locateCleanupSourceFile(
+  item: LibraryFileItem,
+  details: CleanupDetails,
+  actions: string[],
+): Promise<
+  | { ok: true; current: string }
+  | { ok: false; result: { status: string; reason: string; details: CleanupDetails } }
+> {
   let current = path.resolve(item.sourcePath);
   if (details.results.rename === "done" && item.targetPath) current = item.targetPath;
   const expected = (details.results.tags === "done" && details.tagged) || details;
   const matchesExpected = (fileStat: Stats) =>
     Number(expected.size) === fileStat.size && Number(expected.mtimeMs) === fileStat.mtimeMs;
   let stat = await fs.stat(current).catch(() => null);
-  const placedTarget = !stat && actions.includes("rename") ? item.targetPath : null;
-  const placed = placedTarget ? await fs.stat(placedTarget).catch(() => null) : null;
-  if (placedTarget && placed && matchesExpected(placed)) {
-    commitRename(current, placedTarget);
-    await transferSidecars(current, placedTarget, "move").catch(() => {});
-    details.results.rename = "done";
-    current = placedTarget;
-    stat = await fs.stat(current);
+  if (!stat && actions.includes("rename")) {
+    const recovered = await recoverAlreadyPlacedCleanupFile(
+      current,
+      item.targetPath,
+      details,
+      matchesExpected,
+    );
+    if (recovered) {
+      current = recovered.current;
+      stat = recovered.stat;
+    }
   }
-  if (!stat) return { status: "failed", reason: "The file is gone.", details };
+  if (!stat)
+    return { ok: false, result: { status: "failed", reason: "The file is gone.", details } };
   if (!matchesExpected(stat)) {
     return {
-      status: "skipped",
-      reason: "The file changed while Aurral was checking it. Run Clean up Library again.",
-      details,
+      ok: false,
+      result: {
+        status: "skipped",
+        reason: "The file changed while Aurral was checking it. Run Clean up Library again.",
+        details,
+      },
     };
   }
-  const renaming = actions.includes("rename") && details.results.rename !== "done";
-  const renameTarget = renaming ? requireTargetPath(item) : null;
-  if (
-    renameTarget !== null &&
-    (await passesThroughLinkedFolder(resolveDownloadRoot(), renameTarget))
-  ) {
-    return { status: "skipped", reason: LINKED_FOLDER_REASON, details };
-  }
-  const rename = async (target: string) => {
-    try {
-      await renameLibraryFile(current, target);
-      details.results.rename = "done";
-      current = target;
-      save();
-    } catch (error) {
-      const failure = asAppError(error);
-      if (failure?.code === "EEXIST")
-        return { status: "conflict", reason: failure.message, details };
-      details.results.rename = "failed";
-      return {
+  return { ok: true, current };
+}
+
+async function performCleanupRename(
+  current: string,
+  target: string,
+  details: CleanupDetails,
+  save: () => void,
+) {
+  try {
+    await renameLibraryFile(current, target);
+    details.results.rename = "done";
+    save();
+    return { current: target, error: null };
+  } catch (error) {
+    const failure = asAppError(error);
+    if (failure?.code === "EEXIST") {
+      return { current, error: { status: "conflict", reason: failure.message, details } };
+    }
+    details.results.rename = "failed";
+    return {
+      current,
+      error: {
         status: "failed",
         reason: `Aurral could not rename the file: ${failure?.code || failure?.message}`,
         details,
-      };
-    }
-    return null;
-  };
-  // Tags give the file a new inode, so a name that already links to it is
-  // taken first, or it would no longer be the same file.
-  if (renameTarget !== null && (await isSameFile(current, renameTarget).catch(() => false))) {
-    const stopped = await rename(renameTarget);
-    if (stopped) return stopped;
+      },
+    };
   }
-  if (actions.includes("tags") && details.results.tags !== "done") {
+}
+
+async function applyCleanupTagSteps(
+  current: string,
+  actions: string[],
+  details: CleanupDetails,
+  context: CleanupApplyContext,
+  save: () => void,
+) {
+  if (!actions.includes("tags")) return null;
+  if (details.results.tags !== "done") {
     try {
       await writeAudioTags(current, details.tags, { fillOnly: true });
     } catch (error) {
@@ -616,7 +732,7 @@ export async function applyCleanupItem(
     details.results.tags = "done";
     save();
   }
-  if (actions.includes("tags") && details.results.reindex !== "done") {
+  if (details.results.reindex !== "done") {
     await adoptLibraryFileIdentity(current).then(
       () => {
         details.results.reindex = "done";
@@ -627,11 +743,54 @@ export async function applyCleanupItem(
       },
     );
   }
+  return null;
+}
+
+async function applyCleanupMutations(
+  initialCurrent: string,
+  renameTarget: string | null,
+  actions: string[],
+  details: CleanupDetails,
+  context: CleanupApplyContext,
+  save: () => void,
+) {
+  let current = initialCurrent;
+  // Tags give the file a new inode, so a name that already links to it is
+  // taken first, or it would no longer be the same file.
+  if (renameTarget !== null && (await isSameFile(current, renameTarget).catch(() => false))) {
+    const renamed = await performCleanupRename(current, renameTarget, details, save);
+    if (renamed.error) return renamed.error;
+    current = renamed.current;
+  }
+  const tagError = await applyCleanupTagSteps(current, actions, details, context, save);
+  if (tagError) return tagError;
   if (renameTarget !== null && details.results.rename !== "done") {
-    const stopped = await rename(renameTarget);
-    if (stopped) return stopped;
+    const renamed = await performCleanupRename(current, renameTarget, details, save);
+    if (renamed.error) return renamed.error;
   }
   return { status: "done", details };
+}
+
+export async function applyCleanupItem(
+  operation: LibraryFileOperation,
+  item: LibraryFileItem,
+  context: CleanupApplyContext,
+) {
+  if (item.details.action === "remove-source") return removeDuplicate(item);
+  const details: CleanupDetails = { ...item.details, results: { ...(item.details.results || {}) } };
+  const actions = details.actions || [];
+  const save = () => updateLibraryFileOperationItem(operation.id, item.position, { details });
+  const located = await locateCleanupSourceFile(item, details, actions);
+  if (!located.ok) return located.result;
+  const renaming = actions.includes("rename") && details.results.rename !== "done";
+  const renameTarget = renaming ? requireTargetPath(item) : null;
+  if (
+    renameTarget !== null &&
+    (await passesThroughLinkedFolder(resolveDownloadRoot(), renameTarget))
+  ) {
+    return { status: "skipped", reason: LINKED_FOLDER_REASON, details };
+  }
+  return applyCleanupMutations(located.current, renameTarget, actions, details, context, save);
 }
 
 const holdsAudio = async (directory: string) =>
@@ -667,19 +826,18 @@ function removedCopies(operationId: number): [string, string][] {
     );
 }
 
-export async function finishCleanup(operation: LibraryFileOperation) {
-  restoreUnremovedDuplicates(operation.id);
-  const root = path.resolve(resolveDownloadRoot());
-  const removing = Boolean(operation.summary.removingSources);
-  const moves = removing
-    ? removedCopies(operation.id)
-    : db
-        .prepare<[number], [string, string]>(
-          `SELECT source_path, target_path FROM library_file_operation_items
+function loadCleanupMoves(operation: LibraryFileOperation): [string, string][] {
+  if (operation.summary.removingSources) return removedCopies(operation.id);
+  return db
+    .prepare<[number], [string, string]>(
+      `SELECT source_path, target_path FROM library_file_operation_items
        WHERE operation_id = ? AND status = 'done' AND target_path IS NOT NULL`,
-        )
-        .raw()
-        .all(operation.id);
+    )
+    .raw()
+    .all(operation.id);
+}
+
+function groupCleanupMoveFolders(moves: [string, string][]) {
   const folders = new Map<string, Set<string>>();
   for (const [from, to] of moves) {
     const folder = path.dirname(from);
@@ -687,6 +845,14 @@ export async function finishCleanup(operation: LibraryFileOperation) {
     targets.add(path.dirname(to));
     folders.set(folder, targets);
   }
+  return folders;
+}
+
+export async function finishCleanup(operation: LibraryFileOperation) {
+  restoreUnremovedDuplicates(operation.id);
+  const root = path.resolve(resolveDownloadRoot());
+  const moves = loadCleanupMoves(operation);
+  const folders = groupCleanupMoveFolders(moves);
   const deepestFirst = [...folders.keys()].sort((left, right) => right.length - left.length);
   // A folder that keeps music or sends it to several folders was split, as
   // when albums that shared one each get their own, so its images stay.
@@ -707,7 +873,9 @@ export async function finishCleanup(operation: LibraryFileOperation) {
     const { resolveChangedAlbumCovers } = await import("../libraryArtwork.ts");
     await resolveChangedAlbumCovers(splitFiles);
   }
-  if (removing) updateLibraryFileOperation(operation.id, { summary: { removingSources: null } });
+  if (operation.summary.removingSources) {
+    updateLibraryFileOperation(operation.id, { summary: { removingSources: null } });
+  }
   return {
     includeReadOnly: false,
     changedPaths: [...folders.keys(), ...[...folders.values()].flatMap((targets) => [...targets])],

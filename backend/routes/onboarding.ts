@@ -4,7 +4,6 @@ import * as v from "valibot";
 import { db } from "../config/db-sqlite.ts";
 import { dbOps, userOps } from "../db/helpers/index.ts";
 import { hashPassword } from "../services/passwordHash.ts";
-import { defaultData } from "../config/constants.ts";
 import { createSession } from "../config/session-helpers.ts";
 import { requirePasswordStrength, reconcileLocalNetworkBypassSetting } from "../services/auth.ts";
 import { validate } from "../middleware/validate.ts";
@@ -60,54 +59,41 @@ const abandonPendingHubLink = () => {
   queueHubTokenRevoke(previous.origin, previous.token);
 };
 
-async function refreshPendingHubLink(): Promise<
+type PendingHubLinkState =
   | { state: "none"; origin: string }
   | { state: "pending"; code: string; expiresAt: number; origin: string }
-  | { state: "linked"; handle: string; accountId: string; origin: string; token: string }
-> {
-  const current = pendingHubLink;
-  if (!current) return { state: "none", origin: SHARE_ORIGIN };
+  | { state: "linked"; handle: string; accountId: string; origin: string; token: string };
 
-  const response = await hubRequest(current.origin, "/v1/link", {
-    headers: { Authorization: `Bearer ${current.token}` },
-  }).catch(() => null);
-
-  if (!response) {
-    if (pendingHubLink?.token !== current.token) {
-      return { state: "none", origin: current.origin };
-    }
-    if (current.handle && current.accountId) {
-      return {
-        state: "linked",
-        handle: current.handle,
-        accountId: current.accountId,
-        origin: current.origin,
-        token: current.token,
-      };
-    }
-    if (current.expiresAt > Date.now()) {
-      return {
-        state: "pending",
-        code: current.userCode,
-        expiresAt: current.expiresAt,
-        origin: current.origin,
-      };
-    }
-    pendingHubLink = null;
-    return { state: "none", origin: current.origin };
+function fallbackPendingHubLinkState(
+  current: NonNullable<typeof pendingHubLink>,
+): PendingHubLinkState {
+  if (current.handle && current.accountId) {
+    return {
+      state: "linked",
+      handle: current.handle,
+      accountId: current.accountId,
+      origin: current.origin,
+      token: current.token,
+    };
   }
-
-  const body: unknown = await response.json().catch(() => null);
-  if (response.status === 401 && v.is(revokedSchema, body)) {
-    if (pendingHubLink?.token === current.token) pendingHubLink = null;
-    return { state: "none", origin: current.origin };
+  if (current.expiresAt > Date.now()) {
+    return {
+      state: "pending",
+      code: current.userCode,
+      expiresAt: current.expiresAt,
+      origin: current.origin,
+    };
   }
+  pendingHubLink = null;
+  return { state: "none", origin: current.origin };
+}
 
-  if (pendingHubLink?.token !== current.token) {
-    return { state: "none", origin: current.origin };
-  }
-
-  const parsed = response.ok ? v.safeParse(statusSchema, body) : null;
+function resolveLinkedResponseStatus(
+  current: NonNullable<typeof pendingHubLink>,
+  responseOk: boolean,
+  body: unknown,
+): PendingHubLinkState {
+  const parsed = responseOk ? v.safeParse(statusSchema, body) : null;
   if (parsed?.success && parsed.output.status === "linked" && parsed.output.accountId) {
     pendingHubLink = {
       ...current,
@@ -122,17 +108,9 @@ async function refreshPendingHubLink(): Promise<
       token: current.token,
     };
   }
-
   if (!parsed?.success && current.handle && current.accountId) {
-    return {
-      state: "linked",
-      handle: current.handle,
-      accountId: current.accountId,
-      origin: current.origin,
-      token: current.token,
-    };
+    return fallbackPendingHubLinkState(current);
   }
-
   if (current.expiresAt > Date.now()) {
     return {
       state: "pending",
@@ -141,9 +119,31 @@ async function refreshPendingHubLink(): Promise<
       origin: current.origin,
     };
   }
-
   pendingHubLink = null;
   return { state: "none", origin: current.origin };
+}
+
+async function refreshPendingHubLink(): Promise<PendingHubLinkState> {
+  const current = pendingHubLink;
+  if (!current) return { state: "none", origin: SHARE_ORIGIN };
+
+  const response = await hubRequest(current.origin, "/v1/link", {
+    headers: { Authorization: `Bearer ${current.token}` },
+  }).catch(() => null);
+
+  if (!response) {
+    if (pendingHubLink?.token !== current.token) return { state: "none", origin: current.origin };
+    return fallbackPendingHubLinkState(current);
+  }
+
+  const body: unknown = await response.json().catch(() => null);
+  if (response.status === 401 && v.is(revokedSchema, body)) {
+    if (pendingHubLink?.token === current.token) pendingHubLink = null;
+    return { state: "none", origin: current.origin };
+  }
+
+  if (pendingHubLink?.token !== current.token) return { state: "none", origin: current.origin };
+  return resolveLinkedResponseStatus(current, response.ok, body);
 }
 
 const hubLinkStartBody = v.optional(
@@ -171,6 +171,112 @@ const addExistingMusic = ({ path, mode }: { path: string; mode: "read-in-place" 
   mode === "import"
     ? startIngest({ sourcePath: path, mode: "copy", monitor: "none" })
     : addReadOnlyFolder(path);
+
+type VerifiedOnboardingHubLink = {
+  origin: string;
+  token: string;
+  handle: string;
+  accountId: string;
+};
+
+async function resolveOnboardingAuth(
+  body: v.InferOutput<typeof completeBody>,
+): Promise<{ error: string } | { verifiedHubLink: VerifiedOnboardingHubLink | null }> {
+  const { authPassword, useHubAccount = false } = body;
+  if (!useHubAccount) {
+    if (authPassword) {
+      const passwordValidation = requirePasswordStrength(authPassword);
+      if (!passwordValidation.valid) {
+        return { error: passwordValidation.error || "Invalid password" };
+      }
+    }
+    return { verifiedHubLink: null };
+  }
+  const status = await refreshPendingHubLink();
+  if (status.state !== "linked") {
+    return { error: "Approve the aurral.org link first, or switch to a local account." };
+  }
+  return {
+    verifiedHubLink: {
+      origin: status.origin,
+      token: status.token,
+      handle: status.handle,
+      accountId: status.accountId,
+    },
+  };
+}
+
+async function prepareOnboardingInputs(body: v.InferOutput<typeof completeBody>): Promise<
+  | { error: string; message?: string }
+  | {
+      verifiedHubLink: VerifiedOnboardingHubLink | null;
+      validatedDownloadFolderPath: string | undefined;
+    }
+> {
+  const auth = await resolveOnboardingAuth(body);
+  if ("error" in auth) return auth;
+
+  let validatedDownloadFolderPath: string | undefined;
+  if (body.downloadFolderPath?.trim()) {
+    const validation = validateDownloadFolderPath(body.downloadFolderPath, undefined, {
+      create: true,
+    });
+    if (!validation.valid) return { error: validation.error, message: validation.error };
+    validatedDownloadFolderPath = validation.path;
+    dbOps.updateSettings({ ...dbOps.getSettings(), downloadFolderPath: validation.path });
+  }
+
+  if (body.existingMusic?.path.trim()) {
+    try {
+      await addExistingMusic({ ...body.existingMusic, path: body.existingMusic.path.trim() });
+    } catch (error) {
+      if (error instanceof ReadOnlyFolderError || error instanceof IngestSourceError) {
+        return { error: error.message, message: error.message };
+      }
+      throw error;
+    }
+  }
+
+  return { verifiedHubLink: auth.verifiedHubLink, validatedDownloadFolderPath };
+}
+
+function createInitialAdminSession(params: {
+  authUser: string | null | undefined;
+  authPassword: string | null | undefined;
+  verifiedHubLink: VerifiedOnboardingHubLink | null;
+  clientIp: string | null;
+  userAgent: string | null;
+}): string | null {
+  if (userOps.countUsers() !== 0) return null;
+  if (params.verifiedHubLink) {
+    const username = params.authUser?.trim() || params.verifiedHubLink.handle || "admin";
+    const user = userOps.createUser(
+      username,
+      hashPassword(randomBytes(32).toString("hex")),
+      "admin",
+      null,
+      false,
+      true,
+      null,
+    );
+    if (!user) return null;
+    saveApprovedOnboardingHubLink(user.id, { ...params.verifiedHubLink, allowSignIn: true });
+    return createSession(user.id, params.clientIp, params.userAgent, { reauthenticated: true })
+      .token;
+  }
+  if (!params.authPassword) return null;
+  const user = userOps.createUser(
+    params.authUser?.trim() || "admin",
+    hashPassword(params.authPassword),
+    "admin",
+    null,
+    true,
+    true,
+    params.authPassword,
+  );
+  if (!user) return null;
+  return createSession(user.id, params.clientIp, params.userAgent, { reauthenticated: true }).token;
+}
 
 export default new Hono<AppEnv>()
   .basePath("/onboarding")
@@ -235,68 +341,17 @@ export default new Hono<AppEnv>()
   })
   .post("/complete", validate("json", completeBody), async (c) => {
     try {
-      const {
-        authUser,
-        authPassword,
-        useHubAccount = false,
-        security,
-        downloadFolderPath,
-        existingMusic,
-      } = c.req.valid("json");
-
-      if (!useHubAccount && authPassword != null && authPassword.length > 0) {
-        const passwordValidation = requirePasswordStrength(authPassword);
-        if (!passwordValidation.valid) {
-          return c.json({ error: passwordValidation.error }, 400);
-        }
+      const body = c.req.valid("json");
+      const prepared = await prepareOnboardingInputs(body);
+      if ("error" in prepared) {
+        return c.json(
+          prepared.message
+            ? { error: prepared.error, message: prepared.message }
+            : { error: prepared.error },
+          400,
+        );
       }
-
-      let verifiedHubLink: {
-        origin: string;
-        token: string;
-        handle: string;
-        accountId: string;
-      } | null = null;
-
-      if (useHubAccount) {
-        const status = await refreshPendingHubLink();
-        if (status.state !== "linked") {
-          return c.json(
-            { error: "Approve the aurral.org link first, or switch to a local account." },
-            400,
-          );
-        }
-        verifiedHubLink = {
-          origin: status.origin,
-          token: status.token,
-          handle: status.handle,
-          accountId: status.accountId,
-        };
-      }
-
-      let validatedDownloadFolderPath: string | undefined;
-      if (downloadFolderPath !== undefined && downloadFolderPath.trim()) {
-        const validation = validateDownloadFolderPath(downloadFolderPath, undefined, {
-          create: true,
-        });
-        if (!validation.valid) {
-          return c.json({ error: validation.error, message: validation.error }, 400);
-        }
-        validatedDownloadFolderPath = validation.path;
-        dbOps.updateSettings({ ...dbOps.getSettings(), downloadFolderPath: validation.path });
-      }
-
-      if (existingMusic?.path.trim()) {
-        try {
-          await addExistingMusic({ ...existingMusic, path: existingMusic.path.trim() });
-        } catch (error) {
-          if (error instanceof ReadOnlyFolderError || error instanceof IngestSourceError) {
-            return c.json({ error: error.message, message: error.message }, 400);
-          }
-          throw error;
-        }
-      }
-
+      const { verifiedHubLink, validatedDownloadFolderPath } = prepared;
       const clientIp = c.var.clientIp || null;
       const userAgent = c.req.header("user-agent") || null;
 
@@ -313,52 +368,21 @@ export default new Hono<AppEnv>()
             downloadFolderPath: validatedDownloadFolderPath,
           }),
           security: {
-            ...(current.security || defaultData.settings.security || {}),
+            ...current.security,
             localNetworkBypass: {
-              enabled: security?.localNetworkBypass?.enabled === true,
+              enabled: body.security?.localNetworkBypass?.enabled === true,
             },
           },
         };
         dbOps.updateSettings(nextSettings);
 
-        let token: string | null = null;
-        if (userOps.countUsers() === 0) {
-          if (verifiedHubLink) {
-            const username = authUser?.trim() || verifiedHubLink.handle || "admin";
-            const user = userOps.createUser(
-              username,
-              hashPassword(randomBytes(32).toString("hex")),
-              "admin",
-              null,
-              false,
-              true,
-              null,
-            );
-            if (user) {
-              saveApprovedOnboardingHubLink(user.id, {
-                origin: verifiedHubLink.origin,
-                token: verifiedHubLink.token,
-                handle: verifiedHubLink.handle,
-                accountId: verifiedHubLink.accountId,
-                allowSignIn: true,
-              });
-              token = createSession(user.id, clientIp, userAgent, { reauthenticated: true }).token;
-            }
-          } else if (authPassword) {
-            const user = userOps.createUser(
-              authUser?.trim() || "admin",
-              hashPassword(authPassword),
-              "admin",
-              null,
-              true,
-              true,
-              authPassword,
-            );
-            if (user) {
-              token = createSession(user.id, clientIp, userAgent, { reauthenticated: true }).token;
-            }
-          }
-        }
+        const token = createInitialAdminSession({
+          authUser: body.authUser,
+          authPassword: body.authPassword,
+          verifiedHubLink,
+          clientIp,
+          userAgent,
+        });
 
         return { alreadyCompleted: false as const, token };
       })();

@@ -88,6 +88,12 @@ const releaseContextCache = createCache<Lookup<ReleaseContextLookup>>(
 );
 const MATCHER_OPTIONS = { extended: true };
 
+function scoreCandidateYear(targetYear: string | null, candidateDate: string | null) {
+  const candidateYear = getYear(candidateDate);
+  if (!targetYear || !candidateYear) return 0;
+  return candidateYear === targetYear ? 10 : -5;
+}
+
 function rankCandidates<T extends RankableRelease>(
   candidates: T[],
   expectedTitle: string,
@@ -97,11 +103,9 @@ function rankCandidates<T extends RankableRelease>(
   const targetYear = getYear(expectedYear);
   return [...list]
     .map((candidate) => {
-      const title = candidate?.title || "";
-      const year = candidate?.firstReleaseDate || null;
+      const title = candidate.title || "";
       const titleScore = scoreTextMatchBase(title, expectedTitle, MATCHER_OPTIONS);
-      const yearScore =
-        targetYear && getYear(year) === targetYear ? 10 : targetYear && getYear(year) ? -5 : 0;
+      const yearScore = scoreCandidateYear(targetYear, candidate.firstReleaseDate || null);
       return {
         candidate,
         score: titleScore + yearScore,
@@ -130,7 +134,7 @@ export async function fetchArtistAliases(artistMbid: string | null | undefined) 
   const promise = (async () => {
     try {
       const artist = await getArtistByMbid(key);
-      const aliases = Array.isArray(artist?.aliases)
+      const aliases = Array.isArray(artist.aliases)
         ? artist.aliases.map((entry) => String(entry || "").trim()).filter(Boolean)
         : [];
       return [...new Set(aliases)].slice(0, 8);
@@ -161,6 +165,61 @@ async function holdsTrack(albumMbid: string, track: DownloadTrackFields) {
 
 const UNREACHABLE = Symbol("metadata unreachable");
 
+async function lookupAlbumByArtistAndTitle(
+  safeArtist: string,
+  safeMbid: string,
+  safeAlbum: string,
+  releaseYear: DownloadTrackFields["releaseYear"],
+  holds: (albumMbid: string) => Promise<boolean>,
+  noteFailure: (error: unknown) => void,
+) {
+  try {
+    const resolvedId = await resolveAlbumByArtistAndTitle({
+      artistName: safeArtist,
+      artistMbid: safeMbid,
+      albumTitle: safeAlbum,
+      releaseYear,
+      holds,
+    });
+    if (!resolvedId) return null;
+    const album = await getAlbumByMbid(resolvedId).catch(() => null);
+    return {
+      id: String(resolvedId),
+      title: String(album?.title || safeAlbum).trim() || safeAlbum,
+      releaseYear: getYear(album?.releaseDate),
+    };
+  } catch (error) {
+    noteFailure(error);
+    return null;
+  }
+}
+
+async function lookupAlbumFromArtistList(
+  safeMbid: string,
+  safeAlbum: string,
+  releaseYear: DownloadTrackFields["releaseYear"],
+  holds: (albumMbid: string) => Promise<boolean>,
+  noteFailure: (error: unknown) => void,
+) {
+  try {
+    const albums = safeMbid ? await listArtistAlbums(safeMbid) : [];
+    const candidates = albums.filter(
+      (album) => album.id && matchesAlbumTitle(album.title, safeAlbum),
+    );
+    for (const best of rankCandidates(candidates, safeAlbum, releaseYear)) {
+      if (!(await holds(best.id))) continue;
+      return {
+        id: String(best.id),
+        title: String(best.title || safeAlbum).trim() || safeAlbum,
+        releaseYear: getYear(best.firstReleaseDate),
+      };
+    }
+  } catch (error) {
+    noteFailure(error);
+  }
+  return null;
+}
+
 // A guessed release group must list the track, so a search that finds an
 // album of the same name, such as another of an artist's self-titled albums,
 // is not the track's. A search metadata could not answer is not remembered.
@@ -174,14 +233,14 @@ async function resolveReleaseGroup(track: DownloadTrackFields): Promise<ReleaseG
   const cacheKey = JSON.stringify([safeArtist, safeMbid, safeAlbum, track.trackName]);
   const cachedReleaseGroup = releaseGroupSearchCache.get(cacheKey);
   if (cachedReleaseGroup !== undefined) return cachedReleaseGroup;
-  let unreachable = false;
+  const state = { unreachable: false };
   const holds = async (albumMbid: string) => {
     const held = await holdsTrack(albumMbid, track);
-    if (held === null) unreachable = true;
+    if (held === null) state.unreachable = true;
     return held === true;
   };
   const noteFailure = (error: unknown) => {
-    if (!isMetadataNotFoundError(error)) unreachable = true;
+    if (!isMetadataNotFoundError(error)) state.unreachable = true;
   };
   const songReleaseGroup = async () => {
     const id = await findTrackReleaseGroup({
@@ -190,48 +249,30 @@ async function resolveReleaseGroup(track: DownloadTrackFields): Promise<ReleaseG
       trackName: String(track.trackName || "").trim(),
       albumName: "",
     });
-    if (!id || !(await holds(id))) return unreachable ? UNREACHABLE : null;
+    if (!id || !(await holds(id))) return state.unreachable ? UNREACHABLE : null;
     const album = await fetchReleaseContext(id);
     return { id, title: album?.albumName ?? "", releaseYear: album?.releaseYear ?? null };
   };
   const promise = (async () => {
     if (!safeAlbum) return songReleaseGroup();
-    try {
-      const resolvedId = await resolveAlbumByArtistAndTitle({
-        artistName: safeArtist,
-        artistMbid: safeMbid,
-        albumTitle: safeAlbum,
-        releaseYear: track.releaseYear,
-        holds,
-      });
-      if (resolvedId) {
-        const album = await getAlbumByMbid(resolvedId).catch(() => null);
-        return {
-          id: String(resolvedId),
-          title: String(album?.title || safeAlbum).trim() || safeAlbum,
-          releaseYear: getYear(album?.releaseDate),
-        };
-      }
-    } catch (error) {
-      noteFailure(error);
-    }
-    try {
-      const albums = safeMbid ? await listArtistAlbums(safeMbid) : [];
-      const candidates = albums.filter(
-        (album) => album.id && matchesAlbumTitle(album.title, safeAlbum),
-      );
-      for (const best of rankCandidates(candidates, safeAlbum, track.releaseYear)) {
-        if (!(await holds(best.id))) continue;
-        return {
-          id: String(best.id),
-          title: String(best.title || safeAlbum).trim() || safeAlbum,
-          releaseYear: getYear(best.firstReleaseDate),
-        };
-      }
-    } catch (error) {
-      noteFailure(error);
-    }
-    return unreachable ? UNREACHABLE : null;
+    const direct = await lookupAlbumByArtistAndTitle(
+      safeArtist,
+      safeMbid,
+      safeAlbum,
+      track.releaseYear,
+      holds,
+      noteFailure,
+    );
+    if (direct) return direct;
+    const fromList = await lookupAlbumFromArtistList(
+      safeMbid,
+      safeAlbum,
+      track.releaseYear,
+      holds,
+      noteFailure,
+    );
+    if (fromList) return fromList;
+    return state.unreachable ? UNREACHABLE : null;
   })();
   releaseGroupSearchCache.set(cacheKey, promise);
   const resolved = await promise;
@@ -255,29 +296,32 @@ type RawReleaseData =
   | null
   | undefined;
 
+function finiteNumberOrNull(value: unknown) {
+  return value != null && Number.isFinite(Number(value)) ? Number(value) : null;
+}
+
+function toFlattenedReleaseTrack(
+  track: NonNullable<NonNullable<NonNullable<RawReleaseData>["media"]>[number]["tracks"]>[number],
+) {
+  const recording = track.recording || null;
+  const trackTitle = String(recording?.title || track.title || track.name || "").trim();
+  if (!trackTitle) return null;
+  return {
+    title: trackTitle,
+    trackNumber: finiteNumberOrNull(track.position),
+    durationMs: finiteNumberOrNull(track.length) ?? finiteNumberOrNull(recording?.length),
+    recordingId: recording?.id ? String(recording.id) : null,
+  };
+}
+
 function _flattenReleaseTracks(releaseData: RawReleaseData) {
   const media = Array.isArray(releaseData?.media) ? releaseData.media : [];
   const tracks = [];
   for (const medium of media) {
-    const mediumTracks = Array.isArray(medium?.tracks) ? medium.tracks : [];
+    const mediumTracks = Array.isArray(medium.tracks) ? medium.tracks : [];
     for (const track of mediumTracks) {
-      const recording = track?.recording || null;
-      const trackTitle = String(recording?.title || track?.title || track?.name || "").trim();
-      if (!trackTitle) continue;
-      tracks.push({
-        title: trackTitle,
-        trackNumber:
-          track?.position != null && Number.isFinite(Number(track.position))
-            ? Number(track.position)
-            : null,
-        durationMs:
-          track?.length != null && Number.isFinite(Number(track.length))
-            ? Number(track.length)
-            : recording?.length != null && Number.isFinite(Number(recording.length))
-              ? Number(recording.length)
-              : null,
-        recordingId: recording?.id ? String(recording.id) : null,
-      });
+      const flattened = toFlattenedReleaseTrack(track);
+      if (flattened) tracks.push(flattened);
     }
   }
   return tracks;
@@ -298,10 +342,10 @@ export function matchTrackByTitle<T extends MatchableTrack>(
     (Number(track.discNumber || 1) === expectedDiscNumber ? 1 : 0);
   const best =
     [...(Array.isArray(tracks) ? tracks : [])]
-      .filter((track) => sameVersion(track?.title, safeTrackName))
+      .filter((track) => sameVersion(track.title, safeTrackName))
       .map((track) => ({
         ...track,
-        _score: scoreTextMatchBase(track?.title, safeTrackName, MATCHER_OPTIONS),
+        _score: scoreTextMatchBase(track.title, safeTrackName, MATCHER_OPTIONS),
       }))
       .sort((left, right) => {
         const scoreDifference = right._score - left._score;
@@ -335,76 +379,108 @@ function matchRecording(releaseContext: ReleaseContext | null, track: DownloadTr
   );
 }
 
-function applyReleaseContext(base: ResolvedTrack, releaseContext: ReleaseContext | null) {
+function findCreditedReleaseArtist(base: ResolvedTrack, releaseContext: ReleaseContext | null) {
+  if (!releaseContext) return null;
   const existingArtistMbid = String(base.artistMbid || "")
     .trim()
     .toLowerCase();
-  const creditedArtist =
-    releaseContext?.artists?.find(
-      (artist) => artist?.id && String(artist.id).trim().toLowerCase() === existingArtistMbid,
-    ) ||
-    releaseContext?.artists?.find(
-      (artist) => artist?.id && isCreditedArtist(base.artistName, artist),
-    );
-  if (creditedArtist) {
-    base.artistMbid = creditedArtist.id;
+  return (
+    releaseContext.artists.find(
+      (artist) => artist.id && String(artist.id).trim().toLowerCase() === existingArtistMbid,
+    ) ??
+    releaseContext.artists.find(
+      (artist) => artist.id && isCreditedArtist(base.artistName, artist),
+    ) ??
+    null
+  );
+}
+
+function findIdentityMatchedReleaseTrack(
+  base: ResolvedTrack,
+  releaseContext: ReleaseContext | null,
+  existingTrackMbid: string,
+) {
+  if (!existingTrackMbid) return null;
+  const byRecording = matchRecording(releaseContext, base);
+  if (byRecording) return byRecording;
+  return matchTrackByTitle(
+    releaseContext?.identityTracks?.filter(
+      (track) =>
+        String(track.id || "")
+          .trim()
+          .toLowerCase() === existingTrackMbid,
+    ),
+    base.trackName,
+    base.trackNumber,
+    base.discNumber,
+  );
+}
+
+function resolveReleaseTrackTitles(
+  matchedTrack: ReleaseContextMatch,
+  releaseContext: ReleaseContext | null,
+) {
+  if (Array.isArray(matchedTrack?.releaseTrackTitles)) return matchedTrack.releaseTrackTitles;
+  if (Array.isArray(releaseContext?.albumTrackTitles)) return releaseContext.albumTrackTitles;
+  return [];
+}
+
+function resolveVerifiedTrackMbid(
+  existingTrackMbid: string,
+  identityMatchedTrack: ReleaseContextMatch,
+  titleMatchedTrack: ReleaseContextMatch,
+) {
+  if (identityMatchedTrack?.recordingId) {
+    // Preserve a recording already present on any edition, or translate a
+    // stored release-track ID through the exact edition that contains it.
+    return identityMatchedTrack.recordingId;
   }
-  if (releaseContext?.releaseYear && !base.releaseYear) {
-    base.releaseYear = releaseContext.releaseYear;
+  if (!existingTrackMbid && titleMatchedTrack?.recordingId) {
+    return titleMatchedTrack.recordingId;
   }
-  const titleMatchedTrack = [
-    releaseContext?.tracks,
-    releaseContext?.identityTracks,
-  ].reduce<ReleaseContextMatch>(
+  // Do not carry an unverified legacy ID into recording-ID validation.
+  return null;
+}
+
+function findTitleMatchedReleaseTrack(base: ResolvedTrack, releaseContext: ReleaseContext | null) {
+  return [releaseContext?.tracks, releaseContext?.identityTracks].reduce<ReleaseContextMatch>(
     (found, tracks) =>
       found || matchTrackByTitle(tracks, base.trackName, base.trackNumber, base.discNumber),
     null,
   );
+}
+
+function applyMatchedTrackPosition(base: ResolvedTrack, matchedTrack: ReleaseContextMatch) {
+  if (!matchedTrack) return;
+  base.trackNumber = finiteNumberOrNull(matchedTrack.trackNumber);
+  base.discNumber = base.trackNumber ? matchedTrack.discNumber || null : null;
+}
+
+function applyReleaseContext(base: ResolvedTrack, releaseContext: ReleaseContext | null) {
+  const creditedArtist = findCreditedReleaseArtist(base, releaseContext);
+  if (creditedArtist) base.artistMbid = creditedArtist.id;
+  if (releaseContext?.releaseYear && !base.releaseYear) {
+    base.releaseYear = releaseContext.releaseYear;
+  }
+  const titleMatchedTrack = findTitleMatchedReleaseTrack(base, releaseContext);
   const existingTrackMbid = String(base.trackMbid || "")
     .trim()
     .toLowerCase();
-  let identityMatchedTrack = null;
-  if (existingTrackMbid) {
-    identityMatchedTrack = matchRecording(releaseContext, base);
-    if (!identityMatchedTrack) {
-      identityMatchedTrack = matchTrackByTitle(
-        releaseContext?.identityTracks?.filter(
-          (track) =>
-            String(track?.id || "")
-              .trim()
-              .toLowerCase() === existingTrackMbid,
-        ),
-        base.trackName,
-        base.trackNumber,
-        base.discNumber,
-      );
-    }
-  }
+  const identityMatchedTrack = findIdentityMatchedReleaseTrack(
+    base,
+    releaseContext,
+    existingTrackMbid,
+  );
   const matchedTrack = identityMatchedTrack || titleMatchedTrack;
-  if (identityMatchedTrack?.recordingId) {
-    // Preserve a recording already present on any edition, or translate a
-    // stored release-track ID through the exact edition that contains it.
-    base.trackMbid = identityMatchedTrack.recordingId;
-  } else if (!existingTrackMbid && titleMatchedTrack?.recordingId) {
-    base.trackMbid = titleMatchedTrack.recordingId;
-  } else {
-    // Do not carry an unverified legacy ID into recording-ID validation.
-    base.trackMbid = null;
-  }
+  base.trackMbid = resolveVerifiedTrackMbid(
+    existingTrackMbid,
+    identityMatchedTrack,
+    titleMatchedTrack,
+  );
   base.recordingMbidAliases = mergedRecordingIds(releaseContext, base.trackMbid);
-  if (matchedTrack) {
-    base.trackNumber =
-      matchedTrack.trackNumber != null && Number.isFinite(Number(matchedTrack.trackNumber))
-        ? Number(matchedTrack.trackNumber)
-        : null;
-    base.discNumber = base.trackNumber ? matchedTrack.discNumber || null : null;
-  }
+  applyMatchedTrackPosition(base, matchedTrack);
   base.albumTrackCount = matchedTrack?.releaseTrackCount ?? releaseContext?.albumTrackCount ?? null;
-  base.albumTrackTitles = Array.isArray(matchedTrack?.releaseTrackTitles)
-    ? matchedTrack.releaseTrackTitles
-    : Array.isArray(releaseContext?.albumTrackTitles)
-      ? releaseContext.albumTrackTitles
-      : [];
+  base.albumTrackTitles = resolveReleaseTrackTitles(matchedTrack, releaseContext);
   return matchedTrack;
 }
 
@@ -418,11 +494,11 @@ function mergedRecordingIds(releaseContext: ReleaseContext | null, recordingMbid
   const merged = (releaseContext?.identityTracks || [])
     .filter(
       (track) =>
-        String(track?.recordingId || "")
+        String(track.recordingId || "")
           .trim()
           .toLowerCase() === current,
     )
-    .flatMap((track) => track.recordingAliases || []);
+    .flatMap((track) => track.recordingAliases);
   return [
     ...new Set(
       merged
@@ -446,7 +522,7 @@ function mapReleaseContextTracks(release: Pick<NormalizedRelease, "tracks"> | nu
     discNumber: track.mediumNumber || null,
     durationMs: track.durationMs || null,
     recordingId: track.recordingId || null,
-    recordingAliases: track.oldRecordingIds || [],
+    recordingAliases: track.oldRecordingIds,
     artistId: track.artistId,
     credits: track.credits,
     releaseTrackCount: source.length || null,
@@ -466,15 +542,15 @@ async function fetchReleaseContext(
   const promise = (async () => {
     try {
       const album = await getAlbumByMbid(key, { withFallbackReleases: "required" });
-      const artists = (Array.isArray(album?.artists) ? album.artists : []).toSorted(
+      const artists = (Array.isArray(album.artists) ? album.artists : []).toSorted(
         (left, right) => Number(right.id === album.artistId) - Number(left.id === album.artistId),
       );
       const pickedRelease = selectAlbumRelease(album);
       if (!pickedRelease) {
         return {
-          albumName: String(album?.title || "").trim() || null,
+          albumName: String(album.title || "").trim() || null,
           artists,
-          releaseYear: getYear(album?.releaseDate),
+          releaseYear: getYear(album.releaseDate),
           albumTrackCount: null,
           albumTrackTitles: [],
           tracks: [],
@@ -482,13 +558,13 @@ async function fetchReleaseContext(
         };
       }
       const tracks = mapReleaseContextTracks(pickedRelease);
-      const identityTracks = (Array.isArray(album?.releases) ? album.releases : []).flatMap(
+      const identityTracks = (Array.isArray(album.releases) ? album.releases : []).flatMap(
         mapReleaseContextTracks,
       );
       return {
-        albumName: String(album?.title || "").trim() || null,
+        albumName: String(album.title || "").trim() || null,
         artists,
-        releaseYear: getYear(pickedRelease?.releaseDate) || getYear(album?.releaseDate),
+        releaseYear: getYear(pickedRelease.releaseDate) || getYear(album.releaseDate),
         albumTrackCount: tracks.length > 0 ? tracks.length : null,
         albumTrackTitles: tracks.map((track) => track.title),
         tracks,
@@ -517,7 +593,8 @@ async function applyReleaseManifest(
   const job = guessedRecording ? { ...base, trackMbid: null, recordingMbidAliases: [] } : base;
   const manifest = await resolveReleaseManifest(job);
   if (!manifest) return null;
-  const request = trackRequestFor(job, manifest)!;
+  const request = trackRequestFor(job, manifest);
+  if (!request) return null;
   base.releaseMbid = manifest.releaseMbid;
   base.trackMbid = request.trackMbid;
   base.recordingMbidAliases = request.recordingMbidAliases;
@@ -528,6 +605,23 @@ async function applyReleaseManifest(
   return request;
 }
 
+function collectVariousArtistAliases(releaseContext: ReleaseContext) {
+  return releaseContext.artists
+    .filter((entry) => isVariousArtistsCredit(entry.name, entry.id))
+    .flatMap((entry) => entry.aliases);
+}
+
+function extractPerformerAliasNames(track: DownloadTrackFields, releaseContext: ReleaseContext) {
+  const listed = matchRecording(releaseContext, track);
+  const credit = listed?.credits?.[0];
+  const artistId = listed?.artistId || credit?.mbid;
+  const artist = releaseContext.artists.find((entry) => entry.id === artistId);
+  const names = [credit?.name, artist?.name, ...(artist?.aliases ?? [])].filter(
+    (name): name is string => name !== undefined,
+  );
+  return { names, artistId };
+}
+
 // Older jobs stored Various Artists' own aliases, such as "(Karaoke) Various
 // Artists", which name no performer.
 function creditedAliases(
@@ -536,16 +630,8 @@ function creditedAliases(
 ): string[] {
   const stored = normalizeStringList(track.artistAliases);
   if (!releaseContext || !isVariousArtistsCredit(track.artistName, track.artistMbid)) return stored;
-  const listed = matchRecording(releaseContext, track);
-  const credit = listed?.credits?.[0];
-  const artistId = listed?.artistId || credit?.mbid;
-  const artist = releaseContext.artists.find((entry) => entry.id === artistId);
-  const names = [credit?.name, artist?.name, ...(artist?.aliases ?? [])].filter(
-    (name) => name !== undefined,
-  );
-  const various = releaseContext.artists
-    .filter((entry) => isVariousArtistsCredit(entry.name, entry.id))
-    .flatMap((entry) => entry.aliases);
+  const { names, artistId } = extractPerformerAliasNames(track, releaseContext);
+  const various = collectVariousArtistAliases(releaseContext);
   const kept = stored.filter((name) => !various.includes(name));
   return names.length && !isVariousArtistsCredit(names[0], artistId)
     ? [...new Set([...names, ...kept])]
@@ -619,116 +705,116 @@ async function deezerTrackLength(track: ResolvedTrack) {
   }
 }
 
-// `metadataUnreachable` says the album named by the track could not be read
-// because metadata was unreachable, so the result is not the album's.
-export async function resolveTrackSearchContext(
-  track: DownloadTrackFields,
-): Promise<ResolvedTrack> {
-  const base: ResolvedTrack = {
+const trimToNull = (value: string | null | undefined) => String(value || "").trim() || null;
+
+function buildInitialResolvedTrack(track: DownloadTrackFields): ResolvedTrack {
+  const durationMs = finiteNumberOrNull(track.durationMs);
+  return {
     ...track,
-    artistName: String(track?.artistName || "").trim(),
-    trackName: String(track?.trackName || "").trim(),
-    albumName: String(track?.albumName || "").trim() || null,
-    artistMbid: String(track?.artistMbid || "").trim() || null,
-    albumMbid: String(track?.albumMbid || "").trim() || null,
-    trackMbid: String(track?.trackMbid || "").trim() || null,
-    releaseMbid: String(track?.releaseMbid || "").trim() || null,
+    artistName: String(track.artistName || "").trim(),
+    trackName: String(track.trackName || "").trim(),
+    albumName: trimToNull(track.albumName),
+    artistMbid: trimToNull(track.artistMbid),
+    albumMbid: trimToNull(track.albumMbid),
+    trackMbid: trimToNull(track.trackMbid),
+    releaseMbid: trimToNull(track.releaseMbid),
     recordingMbidAliases: [],
-    releaseYear: getYear(track?.releaseYear) || null,
-    durationMs:
-      track?.durationMs != null && Number.isFinite(Number(track.durationMs))
-        ? Math.max(0, Math.round(Number(track.durationMs)))
-        : null,
-    artistAliases: Array.isArray(track?.artistAliases)
+    releaseYear: getYear(track.releaseYear) || null,
+    durationMs: durationMs != null ? Math.max(0, Math.round(durationMs)) : null,
+    artistAliases: Array.isArray(track.artistAliases)
       ? track.artistAliases.map((entry) => String(entry || "").trim()).filter(Boolean)
       : [],
   };
-  if (!base.artistName || !base.trackName) {
-    return base;
-  }
-  const namesAlbum = Boolean(base.albumMbid || base.albumName || base.releaseMbid);
-  let unreachable = false;
+}
 
-  let releaseContext: ReleaseContext | UnknownAlbum | null = null;
+function isArtistCreditedOnRelease(base: ResolvedTrack, album: ReleaseContext) {
+  const targetMbid = base.artistMbid?.toLowerCase();
+  return album.artists.some(
+    (artist) =>
+      (targetMbid && String(artist.id || "").toLowerCase() === targetMbid) ||
+      isCreditedArtist(base.artistName, artist),
+  );
+}
+
+async function verifyExistingAlbumMbid(base: ResolvedTrack) {
+  if (!base.albumMbid) return { unreachable: false as const, releaseContext: null };
+  const releaseContext = await fetchReleaseContext(base.albumMbid);
+  if (!releaseContext) return { unreachable: true as const, releaseContext: null };
+  if (releaseContext.unknown) {
+    clearAlbumIdentity(base);
+    return { unreachable: false as const, releaseContext: null };
+  }
+  const renamed = Boolean(
+    releaseContext.albumName &&
+    base.albumName &&
+    !matchesAlbumTitle(releaseContext.albumName, base.albumName),
+  );
+  // An album that lists the track's recording is the track's album under
+  // any name, so a source that names another edition, a single, or a
+  // compilation keeps the IDs it was matched to.
+  const otherAlbum = renamed && !matchRecording(releaseContext, base);
+  const credited = isArtistCreditedOnRelease(base, releaseContext);
+  if (otherAlbum || !credited || !(await holdsTrack(base.albumMbid, base))) {
+    clearAlbumIdentity(base);
+    return { unreachable: false as const, releaseContext: null };
+  }
+  if (renamed) {
+    // Searches, folders, and tags follow the album name, so it is the
+    // name of the album the IDs give.
+    base.albumName = releaseContext.albumName;
+    base.releaseYear = releaseContext.releaseYear;
+  }
+  return { unreachable: false as const, releaseContext };
+}
+
+function clearAlbumIdentity(base: ResolvedTrack) {
+  base.albumMbid = null;
+  base.releaseMbid = null;
+  base.trackMbid = null;
+  base.albumTrackTitles = [];
+}
+
+async function hydrateArtistAliases(base: ResolvedTrack, releaseContext: ReleaseContext | null) {
+  base.artistAliases = creditedAliases(base, releaseContext);
+  if (base.artistAliases.length === 0) {
+    base.artistAliases = await fetchArtistAliases(base.artistMbid);
+  }
+}
+
+function clearUnlistedReleasePin(
+  base: ResolvedTrack,
+  releaseContext: ReleaseContext | null,
+  releaseTrack: Awaited<ReturnType<typeof applyReleaseManifest>>,
+) {
+  if (releaseTrack || !releaseContext?.releaseIds) return;
+  const pin = String(base.releaseMbid || "").toLowerCase();
+  if (!releaseContext.releaseIds.some((id) => String(id).toLowerCase() === pin)) {
+    base.releaseMbid = null;
+  }
+}
+
+async function fetchKnownReleaseContext(
+  albumMbid: string,
+  initialReleaseContext: ReleaseContext | null,
+) {
+  if (initialReleaseContext) return initialReleaseContext;
+  const fetched = await fetchReleaseContext(albumMbid);
+  return fetched && !fetched.unknown ? fetched : null;
+}
+
+async function applyDiscoveredReleaseDetails(
+  base: ResolvedTrack,
+  initialReleaseContext: ReleaseContext | null,
+  unreachable: boolean,
+) {
+  let releaseContext = initialReleaseContext;
+  let matchedTrackDurationMs: number | null = null;
   if (base.albumMbid) {
-    releaseContext = await fetchReleaseContext(base.albumMbid);
-    if (!releaseContext) {
-      return { ...base, trackMbid: null, metadataUnreachable: true };
-    }
-    const album = releaseContext?.unknown ? null : releaseContext;
-    const renamed =
-      album?.albumName && base.albumName && !matchesAlbumTitle(album.albumName, base.albumName);
-    // An album that lists the track's recording is the track's album under
-    // any name, so a source that names another edition, a single, or a
-    // compilation keeps the IDs it was matched to.
-    const otherAlbum = renamed && !matchRecording(album, base);
-    const credited = releaseContext?.artists?.some(
-      (artist) =>
-        (base.artistMbid &&
-          String(artist?.id || "").toLowerCase() === base.artistMbid.toLowerCase()) ||
-        isCreditedArtist(base.artistName, artist),
-    );
-    if (
-      releaseContext?.unknown ||
-      otherAlbum ||
-      (releaseContext && (!credited || !(await holdsTrack(base.albumMbid, base))))
-    ) {
-      base.albumMbid = null;
-      base.releaseMbid = null;
-      base.trackMbid = null;
-      base.albumTrackTitles = [];
-      releaseContext = null;
-    } else if (album && renamed) {
-      // Searches, folders, and tags follow the album name, so it is the
-      // name of the album the IDs give.
-      base.albumName = album.albumName;
-      base.releaseYear = album.releaseYear;
-    }
-  }
-
-  if (hasReleaseIdentity(base)) {
-    if (releaseContext) {
-      const matchedTrack = applyReleaseContext(base, releaseContext);
-      const releaseTrack = await applyReleaseManifest(base);
-      const durationMs = releaseTrack?.durationMs || matchedTrack?.durationMs;
-      if (durationMs) base.durationMs = durationMs;
-      base.artistAliases = creditedAliases(base, releaseContext);
-      if (base.artistAliases.length === 0) {
-        base.artistAliases = await fetchArtistAliases(base.artistMbid);
-      }
-      return base;
-    }
-  }
-
-  if (!base.artistMbid) {
-    base.artistMbid = await guessArtistMbid(base.artistName, { album: base.albumName });
-  }
-
-  if (!base.albumMbid) {
-    const releaseGroup = await resolveReleaseGroup(base);
-    unreachable ||= releaseGroup === UNREACHABLE;
-    if (releaseGroup && releaseGroup !== UNREACHABLE) {
-      base.albumMbid = releaseGroup.id;
-      base.albumName ||= releaseGroup.title || null;
-      base.releaseYear ||= releaseGroup.releaseYear;
-    }
-  }
-
-  let matchedTrackDurationMs = null;
-  if (base.albumMbid) {
-    releaseContext ||= await fetchReleaseContext(base.albumMbid);
-    if (releaseContext?.unknown) releaseContext = null;
+    releaseContext = await fetchKnownReleaseContext(base.albumMbid, initialReleaseContext);
     const guessedRecording = !base.trackMbid;
     const matchedTrack = applyReleaseContext(base, releaseContext);
     const releaseTrack = await applyReleaseManifest(base, { guessedRecording });
-    const pin = String(base.releaseMbid || "").toLowerCase();
-    if (
-      !releaseTrack &&
-      releaseContext?.releaseIds &&
-      !releaseContext.releaseIds.some((id) => String(id).toLowerCase() === pin)
-    ) {
-      base.releaseMbid = null;
-    }
+    clearUnlistedReleasePin(base, releaseContext, releaseTrack);
     matchedTrackDurationMs = releaseTrack?.durationMs || matchedTrack?.durationMs || null;
   } else if (!unreachable) {
     base.releaseMbid = null;
@@ -740,18 +826,55 @@ export async function resolveTrackSearchContext(
     base.trackNumber = null;
     base.discNumber = null;
   }
+  return { releaseContext, matchedTrackDurationMs };
+}
 
+async function resolveMissingAlbumGroup(base: ResolvedTrack) {
+  if (!base.artistMbid) {
+    base.artistMbid = await guessArtistMbid(base.artistName, { album: base.albumName });
+  }
+  if (base.albumMbid) return false;
+  const releaseGroup = await resolveReleaseGroup(base);
+  if (releaseGroup === UNREACHABLE) return true;
+  if (releaseGroup) {
+    base.albumMbid = releaseGroup.id;
+    base.albumName ||= releaseGroup.title || null;
+    base.releaseYear ||= releaseGroup.releaseYear;
+  }
+  return false;
+}
+
+async function finalizeKnownReleaseIdentity(base: ResolvedTrack, releaseContext: ReleaseContext) {
+  const matchedTrack = applyReleaseContext(base, releaseContext);
+  const releaseTrack = await applyReleaseManifest(base);
+  const durationMs = releaseTrack?.durationMs || matchedTrack?.durationMs;
+  if (durationMs) base.durationMs = durationMs;
+  await hydrateArtistAliases(base, releaseContext);
+  return base;
+}
+
+// `metadataUnreachable` says the album named by the track could not be read
+// because metadata was unreachable, so the result is not the album's.
+export async function resolveTrackSearchContext(
+  track: DownloadTrackFields,
+): Promise<ResolvedTrack> {
+  const base = buildInitialResolvedTrack(track);
+  if (!base.artistName || !base.trackName) return base;
+  const namesAlbum = Boolean(base.albumMbid || base.albumName || base.releaseMbid);
+  const verified = await verifyExistingAlbumMbid(base);
+  if (verified.unreachable) {
+    return { ...base, trackMbid: null, metadataUnreachable: true };
+  }
+  if (hasReleaseIdentity(base) && verified.releaseContext) {
+    return finalizeKnownReleaseIdentity(base, verified.releaseContext);
+  }
+  const unreachable = await resolveMissingAlbumGroup(base);
+  const applied = await applyDiscoveredReleaseDetails(base, verified.releaseContext, unreachable);
   base.durationMs = pickResolvedDurationMs({
     playlistDurationMs: base.durationMs,
-    matchedTrackDurationMs,
+    matchedTrackDurationMs: applied.matchedTrackDurationMs,
   });
-
-  base.artistAliases = creditedAliases(base, releaseContext);
-  if (base.artistAliases.length === 0) {
-    base.artistAliases = await fetchArtistAliases(base.artistMbid);
-  }
-
+  await hydrateArtistAliases(base, applied.releaseContext);
   if (!base.durationMs) base.durationMs = await deezerTrackLength(base);
-
   return namesAlbum && unreachable ? { ...base, metadataUnreachable: true } : base;
 }

@@ -7,7 +7,13 @@ import footage from "./wrapped-intro.mp4?url";
 const GLYPHS = "Youryearinmusic.playsJFMAMJJASOND0123456789,";
 const WAIT = 1500;
 const FADE = 0.6;
-const LEAD = 0.25;
+function syncOriginToAudio(origin: number | null, heard: number | null, nowSec: number) {
+  let next = origin ?? nowSec - (heard ?? 0);
+  if (heard !== null && Math.abs(heard - (nowSec - next)) < 0.5) {
+    next -= (heard - (nowSec - next)) * 0.1;
+  }
+  return next;
+}
 
 function findSlide(slide: RefObject<HTMLDivElement | null>, alive: () => boolean) {
   const started = performance.now();
@@ -100,11 +106,10 @@ export default function WrappedIntro({
             frame = requestAnimationFrame(tick);
             return;
           }
-          origin ??= now / 1000 - (heard ?? 0);
-          if (heard !== null && Math.abs(heard - (now / 1000 - origin)) < 0.5)
-            origin -= (heard - (now / 1000 - origin)) * 0.1;
-          const t = now / 1000 - origin;
-          if (!dropped && t >= film.drop - LEAD) {
+          const nowSec = now / 1000;
+          origin = syncOriginToAudio(origin, heard, nowSec);
+          const t = nowSec - origin;
+          if (!dropped && t >= film.drop - 0.25) {
             dropped = true;
             callbacks.current.onReveal(Math.max(0, film.drop - t));
           }

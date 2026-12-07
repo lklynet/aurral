@@ -63,13 +63,12 @@ export type ServerProbe = {
   connectInstanceId?: string;
 };
 
+const positiveInt = (value: unknown, fallback: number) =>
+  typeof value === "number" && Number.isInteger(value) && value > 0 ? value : fallback;
+
 export const parseServerProbe = (body: unknown): ServerProbe | null => {
   if (!isRecord(body) || typeof body.appVersion !== "string") return null;
   const api = isRecord(body.api) ? body.api : null;
-  const apiVersion =
-    api && typeof api.version === "number" && Number.isInteger(api.version) && api.version > 0
-      ? api.version
-      : 1;
   const features: unknown[] = api && Array.isArray(api.features) ? api.features : [];
   const connectInstanceId =
     typeof body.connectInstanceId === "string" && body.connectInstanceId
@@ -77,7 +76,7 @@ export const parseServerProbe = (body: unknown): ServerProbe | null => {
       : undefined;
   return {
     version: body.appVersion,
-    apiVersion,
+    apiVersion: positiveInt(api?.version, 1),
     authRequired: body.authRequired === true,
     onboardingRequired: body.onboardingRequired === true,
     features: features.filter((feature) => typeof feature === "string"),

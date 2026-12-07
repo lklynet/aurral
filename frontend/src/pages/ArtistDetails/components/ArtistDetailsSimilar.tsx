@@ -55,7 +55,7 @@ export function ArtistDetailsSimilar({
     const fetchLookup = async () => {
       try {
         const lookup = await lookupArtistsInLibraryBatch(missing);
-        if (!cancelled && lookup) {
+        if (!cancelled) {
           setLibraryLookup((prev) => ({ ...prev, ...lookup }));
         }
       } catch {
@@ -114,6 +114,9 @@ export function ArtistDetailsSimilar({
             const artistId = getArtistRecordId(similar);
             const artistKey = String(artistId);
             const inLibrary = !!artistId && !!libraryLookup[artistKey];
+            let subtitle = "";
+            if (similar.match) subtitle = `${similar.match}% match`;
+            else if (inLibrary) subtitle = "In Library";
             return (
               <div
                 key={similar.id}
@@ -151,7 +154,7 @@ export function ArtistDetailsSimilar({
                 <div className="artist-similar-row">
                   <p className="artist-similar-match">
                     {inLibrary ? <SearchLibraryCheck size="sm" /> : null}
-                    {similar.match ? `${similar.match}% match` : inLibrary ? "In Library" : ""}
+                    {subtitle}
                   </p>
                   <ArtistContextMenu
                     artist={similar}

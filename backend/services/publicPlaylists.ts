@@ -81,6 +81,28 @@ export function publicPlaylistState(userId: number) {
   };
 }
 
+async function assertPublishResponseOk(userId: number, response: Response | null) {
+  const refusal = response && !response.ok ? await refusalOf(response) : null;
+  if (refusal === "link_revoked") {
+    markLinkBroken(userId);
+    throw new PublicPlaylistError("Your aurral.org link stopped working. Relink in Profile.", 409);
+  }
+  if (refusal === "delisted") {
+    throw new PublicPlaylistError("aurral.org removed this playlist from Community.", 409);
+  }
+  if (response?.status === 422) {
+    throw new PublicPlaylistError(
+      "aurral.org doesn't allow that title. Rename the playlist and try again.",
+      422,
+    );
+  }
+  const created = response?.ok ? v.safeParse(createdSchema, await response.json()) : null;
+  if (!created?.success) {
+    throw new PublicPlaylistError("Couldn't reach aurral.org. Try again.", 502);
+  }
+  return created.output.id;
+}
+
 export async function makePlaylistPublic(user: RequestUser, playlistId: string) {
   const playlist = flowPlaylistConfig.getStaticPlaylistForUser(user, playlistId);
   if (!playlist || playlist.ownerUserId !== user.id) {
@@ -101,26 +123,10 @@ export async function makePlaylistPublic(user: RequestUser, playlistId: string) 
     "/v1/publications",
     authorized(link, "POST", { ref: playlistId, manifest: built.manifest }),
   ).catch(() => null);
-  const refusal = response && !response.ok ? await refusalOf(response) : null;
-  if (refusal === "link_revoked") {
-    markLinkBroken(user.id);
-    throw new PublicPlaylistError("Your aurral.org link stopped working. Relink in Profile.", 409);
-  }
-  if (refusal === "delisted") {
-    throw new PublicPlaylistError("aurral.org removed this playlist from Community.", 409);
-  }
-  if (response?.status === 422) {
-    throw new PublicPlaylistError(
-      "aurral.org doesn't allow that title. Rename the playlist and try again.",
-      422,
-    );
-  }
-  const created = response?.ok ? v.safeParse(createdSchema, await response.json()) : null;
-  if (!created?.success)
-    throw new PublicPlaylistError("Couldn't reach aurral.org. Try again.", 502);
+  const publicationId = await assertPublishResponseOk(user.id, response);
   db.prepare<[string, number, string, string, number]>(
     "INSERT INTO hub_publications (playlist_id, user_id, publication_id, manifest_hash, published_at) VALUES (?, ?, ?, ?, ?)",
-  ).run(playlistId, user.id, created.output.id, built.hash, Date.now());
+  ).run(playlistId, user.id, publicationId, built.hash, Date.now());
   shelfCache = null;
 }
 

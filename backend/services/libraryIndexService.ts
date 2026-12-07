@@ -173,21 +173,26 @@ async function syncLibraryFlowFiles(
   return { ...scan, removed, changed: scan.changed || removed > 0 };
 }
 
-async function canonicalizeArtistNames(
+function collectArtistMbidsFromJobs(
   jobMetadataByPath: Map<string, JobMetadata>,
-  paths: string[] | null = null,
+  paths: string[] | null,
 ) {
   const candidates = new Set<string>();
   for (const [filePath, metadata] of jobMetadataByPath) {
     if (Array.isArray(paths) && !paths.some((rootPath) => isPathWithin(rootPath, filePath)))
       continue;
-    const artistMbid = String(metadata?.artistMbid || "").trim();
-    if (!artistMbid || candidates.has(artistMbid)) continue;
-    candidates.add(artistMbid);
+    const artistMbid = String(metadata.artistMbid || "").trim();
+    if (artistMbid) candidates.add(artistMbid);
   }
+  return candidates;
+}
 
+async function canonicalizeArtistNames(
+  jobMetadataByPath: Map<string, JobMetadata>,
+  paths: string[] | null = null,
+) {
   let changed = false;
-  for (const artistMbid of candidates) {
+  for (const artistMbid of collectArtistMbidsFromJobs(jobMetadataByPath, paths)) {
     const existing = db
       .prepare<[string], Pick<LibraryArtistsRow, "id" | "identity_key" | "name">>(
         "SELECT id, identity_key, name FROM library_artists WHERE mbid = ?",
@@ -272,46 +277,56 @@ async function matchUntaggedLibraryAlbums(retry: boolean) {
 // metadata when only the listing rules changed. A release group
 // MusicBrainz does not have, or one that is not the album's, as files tagged
 // by a wrong guess carry, lists only the album's files.
+async function loadAlbumTrackListMetadata(album: LibraryAlbumToList) {
+  const metadata = album.filesChanged
+    ? await getAlbumByMbid(album.releaseGroupMbid, { withFallbackReleases: true })
+    : await getCachedAlbumByMbid(album.releaseGroupMbid);
+  if (
+    !album.filesChanged &&
+    (!metadata || !metadata.releases.some((release) => release.tracks.length > 0))
+  ) {
+    return { skip: true as const, metadata: null };
+  }
+  return { skip: false as const, metadata };
+}
+
+function storeAlbumTrackListFromMetadata(
+  album: LibraryAlbumToList,
+  metadata: NormalizedAlbum | null,
+) {
+  const chosen =
+    metadata && isLibraryAlbumReleaseGroup(album, metadata)
+      ? chooseLibraryAlbumRelease(album, metadata.releases, selectAlbumRelease(metadata))
+      : null;
+  const release = chosen && { ...chosen, title: chosen.title || metadata?.title };
+  const artists = new Map<string | null | undefined, string>(
+    (metadata?.artists || []).map((artist) => [artist.id, artist.name]),
+  );
+  const compilation = isVariousArtistsCredit(artists.get(metadata?.artistId), metadata?.artistId);
+  return storeLibraryAlbumTrackList(album.id, {
+    release,
+    basis: album.basis,
+    artistNameFor: (track) => (compilation ? artists.get(track.artistId) : null) || null,
+  });
+}
+
 async function completeLibraryTrackLists() {
   let changed = false;
   let unavailable: unknown = null;
   await mapWithConcurrency(getLibraryAlbumsToList(), 4, async (album: LibraryAlbumToList) => {
     if (unavailable) return;
-    let metadata = null;
+    let metadata: NormalizedAlbum | null = null;
     try {
-      metadata = album.filesChanged
-        ? await getAlbumByMbid(album.releaseGroupMbid, { withFallbackReleases: true })
-        : await getCachedAlbumByMbid(album.releaseGroupMbid);
-      if (
-        !album.filesChanged &&
-        (!metadata || !metadata.releases.some((release) => release.tracks.length > 0))
-      ) {
-        return;
-      }
+      const loaded = await loadAlbumTrackListMetadata(album);
+      if (loaded.skip) return;
+      metadata = loaded.metadata;
     } catch (error) {
-      const failure = asAppError(error);
-      if (failure?.response?.status !== 404) {
+      if (asAppError(error)?.response?.status !== 404) {
         unavailable ??= error;
         return;
       }
     }
-    const chosen =
-      metadata && isLibraryAlbumReleaseGroup(album, metadata)
-        ? chooseLibraryAlbumRelease(album, metadata.releases, selectAlbumRelease(metadata))
-        : null;
-    const release = chosen && { ...chosen, title: chosen.title || metadata?.title };
-    const artists = new Map<string | null | undefined, string>(
-      (metadata?.artists || []).map((artist) => [artist.id, artist.name]),
-    );
-    const compilation = isVariousArtistsCredit(artists.get(metadata?.artistId), metadata?.artistId);
-    if (
-      storeLibraryAlbumTrackList(album.id, {
-        release,
-        basis: album.basis,
-        artistNameFor: (track) => (compilation ? artists.get(track.artistId) : null) || null,
-      })
-    )
-      changed = true;
+    if (storeAlbumTrackListFromMetadata(album, metadata)) changed = true;
   });
   if (unavailable) {
     logProviderUnavailable(
@@ -415,9 +430,9 @@ async function expectScanTotals(
   const counts = unscanned.length > 0 ? await countAudioFiles(unscanned, progress.counted) : [];
   for (const folder of folders) {
     const counted = unscanned.indexOf(folder);
-    progress
-      .part(folder.key)
-      .total(counted >= 0 ? counts[counted]! : indexedFileCount(folder.source, folder.rootPath));
+    const total =
+      counted >= 0 ? (counts[counted] ?? 0) : indexedFileCount(folder.source, folder.rootPath);
+    progress.part(folder.key).total(total);
   }
 }
 
@@ -431,16 +446,100 @@ const skippedScan = () => ({
   changed: false,
 });
 
-export async function scanConfiguredLibrary({
-  musicRoot = resolveDownloadRoot(),
-  includeReadOnly = true,
-  changedPaths = null,
-  force = false,
-  readSince = null,
-  resumed = false,
-  changedFiles = new Set(),
-  progress = untrackedLibraryScan,
-}: LibraryScanRequest & {
+async function prepareScanProgress(
+  progress: LibraryScanProgressTracker,
+  musicRoot: string,
+  readOnlyRoots: string[],
+  readOnlyWithin: string | null,
+  libraryExclusion: ReturnType<typeof createLibraryScanExclusion>,
+  readOnlyExclusion: ReturnType<typeof createLibraryScanExclusion>,
+) {
+  await expectScanTotals(progress, [
+    {
+      key: "aurral",
+      source: "aurral",
+      rootPath: path.resolve(musicRoot),
+      isExcluded: libraryExclusion,
+    },
+    ...[
+      ...new Set(
+        readOnlyRootsScanned(readOnlyRoots, readOnlyWithin).map((root) => path.resolve(root)),
+      ),
+    ].map((rootPath) => ({
+      key: `readonly:${rootPath}`,
+      source: "readonly",
+      rootPath,
+      isExcluded: readOnlyExclusion,
+    })),
+  ]);
+  progress.part("flow").total(pathsWithin(musicRoot, getLibraryFlowPaths()).length);
+}
+
+async function scanLocalLibraryFolder(
+  musicRoot: string,
+  localPaths: string[],
+  targeted: boolean,
+  force: boolean,
+  readSince: number | null,
+  jobMetadataByPath: Map<string, JobMetadata>,
+  libraryExclusion: ReturnType<typeof createLibraryScanExclusion>,
+  changedFiles: Set<string>,
+  searchState: { synced: boolean },
+  progress: LibraryScanProgressTracker,
+) {
+  if (targeted && localPaths.length === 0) return skippedScan();
+  return scanMusicRoot({
+    rootPath: musicRoot,
+    source: "aurral",
+    changedPaths: targeted ? localPaths : null,
+    force,
+    readSince,
+    metadataEnricher: (_metadata, filePath) => jobMetadataByPath.get(path.resolve(filePath)),
+    syncSearch: targeted ? true : "auto",
+    isExcluded: libraryExclusion,
+    changedFiles,
+    searchState,
+    progress: progress.part("aurral"),
+  });
+}
+
+async function scanReadOnlyWithRecovery(
+  readOnlyRoots: string[],
+  options: Parameters<typeof scanReadOnlyFolders>[1],
+) {
+  try {
+    return { scan: await scanReadOnlyFolders(readOnlyRoots, options), failed: false };
+  } catch (error) {
+    const message = asAppError(error)?.message || String(error);
+    logger.error("library", "Read-only folder scan failed", { message });
+    return { scan: { ...skippedScan(), skipped: false, error: message }, failed: true };
+  }
+}
+
+async function runPostScanReconciliation(
+  targeted: boolean,
+  force: boolean,
+  progress: LibraryScanProgressTracker,
+) {
+  const artistsResolved = await resolveUnmatchedLibraryArtists();
+  progress.step();
+  const albumsMatched = await matchUntaggedLibraryAlbums(force);
+  progress.step();
+  const tracksListed = await completeLibraryTrackLists();
+  if (tracksListed) reconcileLibraryAlbums();
+  progress.step();
+  if (!targeted) {
+    await removePlaylistTracksWithoutDownloads().catch((error) => {
+      logger.warn("library", "Could not remove missing tracks from playlists", {
+        message: asAppError(error)?.message || String(error),
+      });
+    });
+  }
+  progress.step();
+  return artistsResolved || albumsMatched || tracksListed;
+}
+
+type ConfiguredLibraryScanOptions = LibraryScanRequest & {
   musicRoot?: string;
   changedFiles?: Set<string>;
   progress?: LibraryScanProgressTracker;
@@ -449,131 +548,155 @@ export async function scanConfiguredLibrary({
   // An earlier attempt stopped partway, so its changes may be missing from
   // the search index and genre stats.
   resumed?: boolean;
-} = {}) {
-  const jobMetadataByPath = getJobMetadataByPath();
+};
+
+type ResolvedScanContext = {
+  musicRoot: string;
+  changedPaths: string[] | null;
+  targeted: boolean;
+  localPaths: string[];
+  force: boolean;
+  readSince: number | null;
+  resumed: boolean;
+  changedFiles: Set<string>;
+  progress: LibraryScanProgressTracker;
+  jobMetadataByPath: Map<string, JobMetadata>;
+  readOnlyRoots: string[];
+  readOnlyWithin: string | null;
+  libraryExclusion: ReturnType<typeof createLibraryScanExclusion>;
+  readOnlyExclusion: ReturnType<typeof createLibraryScanExclusion>;
+  searchState: { synced: boolean };
+};
+
+function buildScanContext(options: ConfiguredLibraryScanOptions): ResolvedScanContext {
+  const musicRoot = options.musicRoot ?? resolveDownloadRoot();
+  const includeReadOnly = options.includeReadOnly ?? true;
+  const changedPaths = options.changedPaths ?? null;
   const targeted = Array.isArray(changedPaths);
-  const localPaths = pathsWithin(musicRoot, changedPaths);
-  let local: FolderScan | undefined;
-  let flow: FolderScan = skippedScan();
-  let readOnly: FolderScan = skippedScan();
-  let scanFailed = false;
-  let artistsResolved = false;
-  let albumsMatched = false;
-  let tracksListed = false;
-  const searchState = { synced: !resumed };
   const readOnlyRoots = readOnlyFolderPaths();
   const folders = { downloadRoot: musicRoot, readOnlyRoots };
-  const libraryExclusion = createLibraryScanExclusion("aurral", folders);
-  const readOnlyExclusion = createLibraryScanExclusion("readonly", folders);
-  const readOnlyWithin = targeted || includeReadOnly ? null : musicRoot;
+  const resumed = options.resumed ?? false;
+  return {
+    musicRoot,
+    changedPaths,
+    targeted,
+    localPaths: pathsWithin(musicRoot, changedPaths),
+    force: options.force ?? false,
+    readSince: options.readSince ?? null,
+    resumed,
+    changedFiles: options.changedFiles ?? new Set(),
+    progress: options.progress ?? untrackedLibraryScan,
+    jobMetadataByPath: getJobMetadataByPath(),
+    readOnlyRoots,
+    readOnlyWithin: targeted || includeReadOnly ? null : musicRoot,
+    libraryExclusion: createLibraryScanExclusion("aurral", folders),
+    readOnlyExclusion: createLibraryScanExclusion("readonly", folders),
+    searchState: { synced: !resumed },
+  };
+}
+
+async function scanLocalAndFlow(ctx: ResolvedScanContext) {
+  const local = await scanLocalLibraryFolder(
+    ctx.musicRoot,
+    ctx.localPaths,
+    ctx.targeted,
+    ctx.force,
+    ctx.readSince,
+    ctx.jobMetadataByPath,
+    ctx.libraryExclusion,
+    ctx.changedFiles,
+    ctx.searchState,
+    ctx.progress,
+  );
+  if (ctx.targeted && ctx.localPaths.length === 0) {
+    return { local, flow: skippedScan(), artistsCanonicalized: false };
+  }
+  const flow = await syncLibraryFlowFiles(
+    ctx.musicRoot,
+    ctx.jobMetadataByPath,
+    ctx.force,
+    ctx.readSince,
+    ctx.targeted ? ctx.localPaths : null,
+    ctx.changedFiles,
+    ctx.searchState,
+    ctx.progress,
+  );
+  const artistsCanonicalized = await canonicalizeArtistNames(
+    ctx.jobMetadataByPath,
+    ctx.targeted ? ctx.localPaths : null,
+  );
+  return { local, flow, artistsCanonicalized };
+}
+
+function finalizeLibraryDerivedIndexes(
+  ctx: ResolvedScanContext,
+  state: {
+    scanFailed: boolean;
+    metadataChanged: boolean;
+    local: FolderScan | undefined;
+    readOnly: FolderScan;
+    flow: FolderScan;
+  },
+) {
+  const anyChanged = Boolean(
+    state.scanFailed ||
+    ctx.resumed ||
+    state.metadataChanged ||
+    state.local?.changed ||
+    state.readOnly.changed ||
+    state.flow.changed,
+  );
+  if (!anyChanged) return;
+  if (state.scanFailed || !ctx.searchState.synced) rebuildLibrarySearchIndex();
+  if (!ctx.targeted) rebuildLibraryGenreStats();
+}
+
+export async function scanConfiguredLibrary(options: ConfiguredLibraryScanOptions = {}) {
+  const ctx = buildScanContext(options);
+  const state = {
+    local: undefined as FolderScan | undefined,
+    flow: skippedScan() as FolderScan,
+    readOnly: skippedScan() as FolderScan,
+    scanFailed: false,
+    metadataChanged: false,
+  };
   try {
-    if (!targeted && progress !== untrackedLibraryScan) {
-      await expectScanTotals(progress, [
-        {
-          key: "aurral",
-          source: "aurral",
-          rootPath: path.resolve(musicRoot),
-          isExcluded: libraryExclusion,
-        },
-        ...[
-          ...new Set(
-            readOnlyRootsScanned(readOnlyRoots, readOnlyWithin).map((root) => path.resolve(root)),
-          ),
-        ].map((rootPath) => ({
-          key: `readonly:${rootPath}`,
-          source: "readonly",
-          rootPath,
-          isExcluded: readOnlyExclusion,
-        })),
-      ]);
-      progress.part("flow").total(pathsWithin(musicRoot, getLibraryFlowPaths()).length);
-    }
-    local =
-      targeted && localPaths.length === 0
-        ? skippedScan()
-        : await scanMusicRoot({
-            rootPath: musicRoot,
-            source: "aurral",
-            changedPaths: targeted ? localPaths : null,
-            force,
-            readSince,
-            metadataEnricher: (_metadata, filePath) =>
-              jobMetadataByPath.get(path.resolve(filePath)),
-            syncSearch: targeted ? true : "auto",
-            isExcluded: libraryExclusion,
-            changedFiles,
-            searchState,
-            progress: progress.part("aurral"),
-          });
-    if (!targeted || localPaths.length > 0) {
-      flow = await syncLibraryFlowFiles(
-        musicRoot,
-        jobMetadataByPath,
-        force,
-        readSince,
-        targeted ? localPaths : null,
-        changedFiles,
-        searchState,
-        progress,
+    if (!ctx.targeted && ctx.progress !== untrackedLibraryScan) {
+      await prepareScanProgress(
+        ctx.progress,
+        ctx.musicRoot,
+        ctx.readOnlyRoots,
+        ctx.readOnlyWithin,
+        ctx.libraryExclusion,
+        ctx.readOnlyExclusion,
       );
     }
-    if (!targeted || localPaths.length > 0) {
-      artistsResolved =
-        (await canonicalizeArtistNames(jobMetadataByPath, targeted ? localPaths : null)) ||
-        artistsResolved;
+    const localResult = await scanLocalAndFlow(ctx);
+    state.local = localResult.local;
+    state.flow = localResult.flow;
+    if (localResult.artistsCanonicalized) state.metadataChanged = true;
+
+    const readOnlyResult = await scanReadOnlyWithRecovery(ctx.readOnlyRoots, {
+      within: ctx.readOnlyWithin,
+      changedPaths: ctx.targeted ? ctx.changedPaths : null,
+      force: ctx.force,
+      readSince: ctx.readSince,
+      isExcluded: ctx.readOnlyExclusion,
+      changedFiles: ctx.changedFiles,
+      searchState: ctx.searchState,
+      progress: ctx.progress,
+    });
+    state.readOnly = readOnlyResult.scan;
+    if (readOnlyResult.failed) state.scanFailed = true;
+    if (await runPostScanReconciliation(ctx.targeted, ctx.force, ctx.progress)) {
+      state.metadataChanged = true;
     }
-    try {
-      readOnly = await scanReadOnlyFolders(readOnlyRoots, {
-        within: readOnlyWithin,
-        changedPaths: targeted ? changedPaths : null,
-        force,
-        readSince,
-        isExcluded: readOnlyExclusion,
-        changedFiles,
-        searchState,
-        progress,
-      });
-    } catch (error) {
-      scanFailed = true;
-      const failure = asAppError(error);
-      logger.error("library", "Read-only folder scan failed", {
-        message: failure?.message || String(error),
-      });
-      readOnly = { ...skippedScan(), skipped: false, error: failure?.message || String(error) };
-    }
-    artistsResolved = (await resolveUnmatchedLibraryArtists()) || artistsResolved;
-    progress.step();
-    albumsMatched = await matchUntaggedLibraryAlbums(force);
-    progress.step();
-    tracksListed = await completeLibraryTrackLists();
-    if (tracksListed) reconcileLibraryAlbums();
-    progress.step();
-    if (!targeted) {
-      await removePlaylistTracksWithoutDownloads().catch((error) => {
-        logger.warn("library", "Could not remove missing tracks from playlists", {
-          message: asAppError(error)?.message || String(error),
-        });
-      });
-    }
-    progress.step();
   } catch (error) {
-    scanFailed = true;
+    state.scanFailed = true;
     throw error;
   } finally {
-    if (
-      scanFailed ||
-      resumed ||
-      artistsResolved ||
-      albumsMatched ||
-      tracksListed ||
-      local?.changed ||
-      readOnly?.changed ||
-      flow?.changed
-    ) {
-      if (scanFailed || !searchState.synced) rebuildLibrarySearchIndex();
-      if (!targeted) rebuildLibraryGenreStats();
-    }
+    finalizeLibraryDerivedIndexes(ctx, state);
   }
-  progress.step();
-  return { local, readOnly, flow };
+  ctx.progress.step();
+  return { local: state.local, readOnly: state.readOnly, flow: state.flow };
 }

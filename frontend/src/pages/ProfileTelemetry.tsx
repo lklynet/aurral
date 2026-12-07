@@ -200,6 +200,21 @@ function GenreOverIndex({
   );
 }
 
+function buildPolylinePath(pts: readonly (readonly [number, number])[]) {
+  return pts.map(([x, y], i) => `${i === 0 ? "M" : "L"} ${x.toFixed(1)} ${y.toFixed(1)}`).join(" ");
+}
+
+function buildAreaPath(
+  pts: readonly (readonly [number, number])[],
+  left: number,
+  right: number,
+  bottom: number,
+) {
+  const firstX = pts[0]?.[0].toFixed(1) ?? String(left);
+  const lastX = pts[pts.length - 1]?.[0].toFixed(1) ?? String(right);
+  return `${buildPolylinePath(pts)} L ${lastX} ${bottom} L ${firstX} ${bottom} Z`;
+}
+
 function EraDrift({
   decades,
   pool,
@@ -231,9 +246,7 @@ function EraDrift({
   const poolPts = pool?.decades.length
     ? allDecades.map((d, i) => [left + i * step, yOf(poolMap.get(d) ?? 0)] as const)
     : null;
-  const pathOf = (pts: readonly (readonly [number, number])[]) =>
-    pts.map(([x, y], i) => `${i === 0 ? "M" : "L"} ${x.toFixed(1)} ${y.toFixed(1)}`).join(" ");
-  const areaPath = `${pathOf(userPts)} L ${userPts[userPts.length - 1]?.[0].toFixed(1) ?? right} ${bottom} L ${userPts[0]?.[0].toFixed(1) ?? left} ${bottom} Z`;
+  const areaPath = buildAreaPath(userPts, left, right, bottom);
 
   return (
     <section className="profile-chart" aria-label="Era drift">
@@ -250,8 +263,10 @@ function EraDrift({
         aria-label="Release decade distribution"
       >
         <path className="profile-svg__area" d={areaPath} />
-        {poolPts ? <path className="profile-svg__pool-line" d={pathOf(poolPts)} /> : null}
-        <path className="profile-svg__you-line" d={pathOf(userPts)} />
+        {poolPts ? (
+          <path className="profile-svg__pool-line" d={buildPolylinePath(poolPts)} />
+        ) : null}
+        <path className="profile-svg__you-line" d={buildPolylinePath(userPts)} />
         {userPts.map(([x, y], i) => (
           <g key={allDecades[i]}>
             <circle className="profile-svg__dot" cx={x} cy={y} r="2.6" />
@@ -275,6 +290,32 @@ function EraDrift({
         </div>
       ) : null}
     </section>
+  );
+}
+
+function formatObscurityLabel(pct: number | null, medianListeners: number) {
+  if (pct === null) return `Median ${formatListeners(medianListeners)}`;
+  if (pct <= 50) return `Top ${pct}% obscure`;
+  return `Top ${100 - pct}% mainstream`;
+}
+
+function ObscurityEnds({ obscurity }: { obscurity: NonNullable<Stats["obscurity"]> }) {
+  if (!obscurity.deepest && !obscurity.mainstream) return null;
+  return (
+    <div className="profile-obscurity__ends">
+      {obscurity.deepest ? (
+        <span>
+          Deepest: <strong>{obscurity.deepest.name}</strong> (
+          {formatListeners(obscurity.deepest.listeners)})
+        </span>
+      ) : null}
+      {obscurity.mainstream ? (
+        <span>
+          Biggest: <strong>{obscurity.mainstream.name}</strong> (
+          {formatListeners(obscurity.mainstream.listeners)})
+        </span>
+      ) : null}
+    </div>
   );
 }
 
@@ -305,21 +346,14 @@ function ObscurityCurve({
     const mid = Math.sqrt(Math.max(10, b.min) * Math.max(10, high));
     return [xForListeners(mid), bottom - (b.share / maxShare) * (bottom - top)] as const;
   });
-  const line = pts
-    .map(([x, y], i) => `${i === 0 ? "M" : "L"} ${x.toFixed(1)} ${y.toFixed(1)}`)
-    .join(" ");
-  const firstX = pts[0]?.[0].toFixed(1) ?? String(left);
-  const lastX = pts[pts.length - 1]?.[0].toFixed(1) ?? String(right);
-  const area = `${line} L ${lastX} ${bottom} L ${firstX} ${bottom} Z`;
+  const line = buildPolylinePath(pts);
+  const area = buildAreaPath(pts, left, right, bottom);
   const userX = xForListeners(obscurity.medianListeners);
   const poolX = xForListeners(Math.max(10, pool.artists.medianListeners));
   const labelLeft = userX > 150;
-  const pctLabel =
-    pct === null
-      ? `Median ${formatListeners(obscurity.medianListeners)}`
-      : pct <= 50
-        ? `Top ${pct}% obscure`
-        : `Top ${100 - pct}% mainstream`;
+  const labelX = labelLeft ? userX - 6 : userX + 6;
+  const labelAnchor = labelLeft ? "end" : "start";
+  const pctLabel = formatObscurityLabel(pct, obscurity.medianListeners);
 
   return (
     <section className="profile-chart" aria-label="Obscurity curve">
@@ -333,20 +367,10 @@ function ObscurityCurve({
         <line className="profile-svg__pool-line" x1={poolX} y1="16" x2={poolX} y2={bottom} />
         <line className="profile-svg__you-line" x1={userX} y1="10" x2={userX} y2={bottom} />
         <circle className="profile-svg__dot" cx={userX} cy="38" r="3.5" />
-        <text
-          className="profile-svg__callout"
-          x={labelLeft ? userX - 6 : userX + 6}
-          y="16"
-          textAnchor={labelLeft ? "end" : "start"}
-        >
+        <text className="profile-svg__callout" x={labelX} y="16" textAnchor={labelAnchor}>
           {pctLabel}
         </text>
-        <text
-          className="profile-svg__label"
-          x={labelLeft ? userX - 6 : userX + 6}
-          y="28"
-          textAnchor={labelLeft ? "end" : "start"}
-        >
+        <text className="profile-svg__label" x={labelX} y="28" textAnchor={labelAnchor}>
           Median {formatListeners(obscurity.medianListeners)}
         </text>
         <line className="profile-svg__axis" x1={left} y1={bottom} x2={right} y2={bottom} />
@@ -360,22 +384,7 @@ function ObscurityCurve({
           Mainstream
         </text>
       </svg>
-      {obscurity.deepest || obscurity.mainstream ? (
-        <div className="profile-obscurity__ends">
-          {obscurity.deepest ? (
-            <span>
-              Deepest: <strong>{obscurity.deepest.name}</strong> (
-              {formatListeners(obscurity.deepest.listeners)})
-            </span>
-          ) : null}
-          {obscurity.mainstream ? (
-            <span>
-              Biggest: <strong>{obscurity.mainstream.name}</strong> (
-              {formatListeners(obscurity.mainstream.listeners)})
-            </span>
-          ) : null}
-        </div>
-      ) : null}
+      <ObscurityEnds obscurity={obscurity} />
     </section>
   );
 }
@@ -454,41 +463,66 @@ function HourlyFallback({ hours }: { hours: number[] }) {
   );
 }
 
-export function ProfileTelemetry({ stats, pool }: { stats: Stats; pool: PoolStats | null }) {
+function buildObscurityOrUniqueKpi(stats: Stats, obscurePct: number | null) {
+  if (obscurePct !== null) {
+    return [
+      {
+        value: obscurePct <= 50 ? `Top ${obscurePct}%` : `Top ${100 - obscurePct}%`,
+        label: obscurePct <= 50 ? "Obscurity vs. pool" : "Mainstream vs. pool",
+      },
+    ];
+  }
+  if (stats.uniqueTracks !== undefined) {
+    return [{ value: String(stats.uniqueTracks), label: "Unique tracks" }];
+  }
+  return [];
+}
+
+function buildDiscoveryOrStreakKpi(stats: Stats) {
+  if (stats.discoveryRate !== undefined) {
+    return [{ value: formatPct(stats.discoveryRate), label: "New artists" }];
+  }
+  if (stats.streakDays && stats.streakDays > 1) {
+    return [{ value: `${stats.streakDays}d`, label: "Longest streak" }];
+  }
+  return [];
+}
+
+function buildTelemetryKpis(stats: Stats, pool: PoolStats | null) {
   const listened = stats.minutes >= 60 ? `${Math.round(stats.minutes / 60)}h` : `${stats.minutes}m`;
   const obscurePct = stats.obscurity
     ? computeObscurityPercentile(stats.obscurity.medianListeners, pool)
     : null;
-
-  const kpis: { value: string; label: string }[] = [
+  return [
     { value: String(stats.plays), label: stats.plays === 1 ? "Play" : "Plays" },
     ...(stats.minutes ? [{ value: listened, label: "Listened" }] : []),
     { value: String(stats.artists), label: stats.artists === 1 ? "Artist" : "Artists" },
-    ...(obscurePct !== null
-      ? [
-          {
-            value: obscurePct <= 50 ? `Top ${obscurePct}%` : `Top ${100 - obscurePct}%`,
-            label: obscurePct <= 50 ? "Obscurity vs. pool" : "Mainstream vs. pool",
-          },
-        ]
-      : stats.uniqueTracks !== undefined
-        ? [{ value: String(stats.uniqueTracks), label: "Unique tracks" }]
-        : []),
+    ...buildObscurityOrUniqueKpi(stats, obscurePct),
     ...(stats.albumPlayRate !== undefined
       ? [{ value: formatPct(stats.albumPlayRate), label: "Album plays" }]
       : []),
-    ...(stats.discoveryRate !== undefined
-      ? [{ value: formatPct(stats.discoveryRate), label: "New artists" }]
-      : stats.streakDays && stats.streakDays > 1
-        ? [{ value: `${stats.streakDays}d`, label: "Longest streak" }]
-        : []),
+    ...buildDiscoveryOrStreakKpi(stats),
   ];
+}
 
-  const hasGenres = !!stats.genres?.length;
-  const hasDecades =
-    (stats.decades?.length ?? 0) >= 2 || (!!stats.decades?.length && !!pool?.decades.length);
-  const hasObscurity = !!stats.obscurity && !!pool?.artists.buckets.length;
-  const hasHeatmap = stats.heatmap?.length === 168;
+function resolveTelemetryDecades(stats: Stats, pool: PoolStats | null) {
+  if (!stats.decades?.length) return null;
+  if (stats.decades.length >= 2 || pool?.decades.length) return stats.decades;
+  return null;
+}
+
+function resolveTelemetryCharts(stats: Stats, pool: PoolStats | null) {
+  const genres = stats.genres?.length ? stats.genres : null;
+  const decades = resolveTelemetryDecades(stats, pool);
+  const obscurityChart =
+    stats.obscurity && pool?.artists.buckets.length ? { obscurity: stats.obscurity, pool } : null;
+  const heatmap = stats.heatmap?.length === 168 ? stats.heatmap : null;
+  return { genres, decades, obscurityChart, heatmap };
+}
+
+export function ProfileTelemetry({ stats, pool }: { stats: Stats; pool: PoolStats | null }) {
+  const kpis = buildTelemetryKpis(stats, pool);
+  const { genres, decades, obscurityChart, heatmap } = resolveTelemetryCharts(stats, pool);
 
   return (
     <div className="profile-telemetry">
@@ -501,13 +535,13 @@ export function ProfileTelemetry({ stats, pool }: { stats: Stats; pool: PoolStat
         ))}
       </div>
       <div className="profile-charts">
-        {hasGenres && stats.genres ? <GenreOverIndex genres={stats.genres} pool={pool} /> : null}
-        {hasDecades && stats.decades ? <EraDrift decades={stats.decades} pool={pool} /> : null}
-        {hasObscurity && stats.obscurity && pool ? (
-          <ObscurityCurve obscurity={stats.obscurity} pool={pool} />
+        {genres ? <GenreOverIndex genres={genres} pool={pool} /> : null}
+        {decades ? <EraDrift decades={decades} pool={pool} /> : null}
+        {obscurityChart ? (
+          <ObscurityCurve obscurity={obscurityChart.obscurity} pool={obscurityChart.pool} />
         ) : null}
-        {hasHeatmap && stats.heatmap ? (
-          <RhythmHeatmap heatmap={stats.heatmap} streakDays={stats.streakDays} />
+        {heatmap ? (
+          <RhythmHeatmap heatmap={heatmap} streakDays={stats.streakDays} />
         ) : (
           <HourlyFallback hours={stats.hours} />
         )}

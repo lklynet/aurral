@@ -85,9 +85,9 @@ const SPOTIFY_OAUTH_BROADCAST_CHANNEL = "aurral-spotify-oauth";
 const SPOTIFY_AUTH_REQUIRED_CODE = "SPOTIFY_AUTH_REQUIRED";
 
 function getPlaylistMeta(playlist: ImportPlaylist) {
-  const parts = [playlist?.trackCount != null ? `${playlist.trackCount} tracks` : "Playlist"];
-  if (playlist?.sourceType === "lastfm-station") parts.push("Updates from Last.fm");
-  else if (playlist?.sourceType) parts.push("Updates weekly");
+  const parts = [playlist.trackCount != null ? `${playlist.trackCount} tracks` : "Playlist"];
+  if (playlist.sourceType === "lastfm-station") parts.push("Updates from Last.fm");
+  else if (playlist.sourceType) parts.push("Updates weekly");
   return parts.join(" · ");
 }
 
@@ -95,6 +95,48 @@ const SKIPPED_REASONS: Partial<Record<ImportSource, string>> = {
   spotify: "Skipped unavailable tracks, podcasts, and duplicates.",
   youtube: "Skipped unavailable entries, podcasts, incomplete videos, and duplicates.",
 };
+
+function ImportTracksBody({
+  loading,
+  total,
+  shown,
+  skipped,
+  skippedReason,
+}: {
+  loading: boolean;
+  total: number;
+  shown: ImportTrack[];
+  skipped: number;
+  skippedReason?: string;
+}) {
+  if (loading) {
+    return (
+      <p className="settings-loading">
+        <DotLoader size="sm" label={null} />
+        Counting importable tracks…
+      </p>
+    );
+  }
+  if (total === 0) {
+    return (
+      <SettingsNote tone="warning">No downloadable tracks. Check the source playlist.</SettingsNote>
+    );
+  }
+  return (
+    <>
+      {shown.map((track, index) => (
+        <div key={index} className="playlist-import__track">
+          <span className="playlist-import__track-title">{track.title}</span>
+          <span className="playlist-import__track-artist">{track.artistName}</span>
+        </div>
+      ))}
+      {total > shown.length ? (
+        <p className="playlist-import__track-more">{formatTrackTotal(total - shown.length)} more</p>
+      ) : null}
+      {skipped > 0 && skippedReason ? <SettingsNote>{skippedReason}</SettingsNote> : null}
+    </>
+  );
+}
 
 function ImportTracks({
   tracks,
@@ -126,31 +168,13 @@ function ImportTracks({
         )
       }
     >
-      {loading ? (
-        <p className="settings-loading">
-          <DotLoader size="sm" label={null} />
-          Counting importable tracks…
-        </p>
-      ) : total === 0 ? (
-        <SettingsNote tone="warning">
-          No downloadable tracks. Check the source playlist.
-        </SettingsNote>
-      ) : (
-        <>
-          {shown.map((track, index) => (
-            <div key={index} className="playlist-import__track">
-              <span className="playlist-import__track-title">{track.title}</span>
-              <span className="playlist-import__track-artist">{track.artistName}</span>
-            </div>
-          ))}
-          {total > shown.length ? (
-            <p className="playlist-import__track-more">
-              {formatTrackTotal(total - shown.length)} more
-            </p>
-          ) : null}
-          {skipped > 0 && skippedReason ? <SettingsNote>{skippedReason}</SettingsNote> : null}
-        </>
-      )}
+      <ImportTracksBody
+        loading={loading}
+        total={total}
+        shown={shown}
+        skipped={skipped}
+        skippedReason={skippedReason}
+      />
     </SettingsGroup>
   );
 }
@@ -296,14 +320,1072 @@ interface PlaylistImportModalProps {
   initialShareUrl?: string;
 }
 
-export function PlaylistImportModal({
-  onClose,
-  onImported,
-  showError,
-  showSuccess,
-  existingPlaylistNames = [],
-  initialShareUrl = "",
-}: PlaylistImportModalProps) {
+type SharePreviewData = InferResponseType<(typeof shareLinksClient.import.preview)["$post"], 200>;
+type PluginImportListEntry = NonNullable<
+  Awaited<ReturnType<NonNullable<ReturnType<typeof pluginImportListsQueryOptions>["queryFn"]>>>
+>["importLists"][number];
+
+function resolveImportProviderLabel(
+  source: ImportSource,
+  pluginImportList: PluginImportListEntry | undefined,
+) {
+  if (pluginImportList) return pluginImportList.label;
+  if (source === "listenbrainz") return "ListenBrainz";
+  if (source === "lastfm") return "Last.fm";
+  if (source === "youtube") return "YouTube Music";
+  return "Spotify";
+}
+
+function resolveSelectedImportPlaylist(params: {
+  source: ImportSource;
+  pluginId: string | null;
+  linkPlaylist: ImportPlaylist | null;
+  sharedPlaylist: SharePreviewData | null;
+  filePlaylist: FilePlaylist | null;
+  pickedPlaylist: ImportPlaylist | null;
+}): ImportPlaylist | null {
+  if (params.source === "youtube" || params.pluginId) return params.linkPlaylist;
+  if (params.source === "aurral") {
+    return params.sharedPlaylist
+      ? {
+          id: params.sharedPlaylist.url,
+          name: params.sharedPlaylist.manifest.title,
+          trackCount: params.sharedPlaylist.tracks.length,
+        }
+      : null;
+  }
+  if (params.source === "file") {
+    return params.filePlaylist
+      ? { id: params.filePlaylist.name, name: params.filePlaylist.name }
+      : null;
+  }
+  return params.pickedPlaylist;
+}
+
+function resolveActiveSourcePlaylists(params: {
+  source: ImportSource;
+  spotifyPlaylists: ImportPlaylist[] | undefined;
+  listenBrainzConnected: boolean;
+  listenBrainzPlaylists: ImportPlaylist[] | undefined;
+  lastfmPlaylists: ImportPlaylist[] | undefined;
+}) {
+  if (params.source === "spotify") return params.spotifyPlaylists ?? EMPTY_PLAYLISTS;
+  if (params.source === "listenbrainz") {
+    return params.listenBrainzConnected
+      ? (params.listenBrainzPlaylists ?? EMPTY_PLAYLISTS)
+      : EMPTY_PLAYLISTS;
+  }
+  if (params.source === "lastfm") return params.lastfmPlaylists ?? EMPTY_PLAYLISTS;
+  return EMPTY_PLAYLISTS;
+}
+
+function resolveSharePreviewError(error: ApiError | null, hasData: boolean, hasPlaylist: boolean) {
+  if (error) return getApiErrorMessage(error, "Could not load this share.");
+  if (hasData && !hasPlaylist) return "This link is not a playlist. Open the link to import it.";
+  return "";
+}
+
+function resolveImportReadyState(params: {
+  source: ImportSource;
+  sharedPlaylist: SharePreviewData | null;
+  filePlaylist: FilePlaylist | null;
+  selectedPlaylist: ImportPlaylist | null;
+  previewTrackCount: number;
+  previewLoading: boolean;
+}) {
+  if (params.source === "aurral") {
+    return {
+      canImport: Boolean(params.sharedPlaylist),
+      importCount: params.sharedPlaylist?.tracks.length ?? 0,
+    };
+  }
+  if (params.source === "file") {
+    return {
+      canImport: Boolean(params.filePlaylist),
+      importCount: params.filePlaylist?.tracks.length ?? 0,
+    };
+  }
+  return {
+    canImport: Boolean(
+      params.selectedPlaylist?.id && params.previewTrackCount > 0 && !params.previewLoading,
+    ),
+    importCount: params.previewTrackCount,
+  };
+}
+
+function ImportNameRow({
+  value,
+  disabled,
+  onChange,
+}: {
+  value: string;
+  disabled: boolean;
+  onChange: (value: string) => void;
+}) {
+  return (
+    <SettingsRow label="Name" htmlFor="playlist-import-name">
+      <input
+        id="playlist-import-name"
+        type="text"
+        className="input"
+        value={value}
+        onChange={(event) => onChange(event.target.value)}
+        disabled={disabled}
+      />
+    </SettingsRow>
+  );
+}
+
+function ImportLoadUrlRow({
+  id,
+  label,
+  help,
+  error,
+  value,
+  placeholder,
+  loading,
+  importing,
+  onChange,
+  onLoad,
+}: {
+  id: string;
+  label: string;
+  help: string;
+  error: string;
+  value: string;
+  placeholder: string;
+  loading: boolean;
+  importing: boolean;
+  onChange: (value: string) => void;
+  onLoad: () => void;
+}) {
+  return (
+    <SettingsGroup>
+      <SettingsRow
+        label={label}
+        htmlFor={id}
+        help={error || help}
+        tone={error ? "error" : "default"}
+        stack
+      >
+        <div className="playlist-import__load">
+          <input
+            id={id}
+            type="text"
+            className="input"
+            placeholder={placeholder}
+            value={value}
+            onChange={(event) => onChange(event.target.value)}
+            onKeyDown={(event) => {
+              if (event.key === "Enter") {
+                event.preventDefault();
+                onLoad();
+              }
+            }}
+            autoComplete="off"
+            disabled={loading || importing}
+          />
+          <button
+            type="button"
+            className="btn btn-secondary"
+            onClick={onLoad}
+            disabled={loading || importing || !value.trim()}
+          >
+            {loading ? <DotLoader size="sm" label={null} /> : null}
+            Load
+          </button>
+        </div>
+      </SettingsRow>
+    </SettingsGroup>
+  );
+}
+
+function SelectedShareImportView({
+  playlistName,
+  importing,
+  sharedPlaylist,
+  shareSync,
+  shareFiles,
+  onChangeName,
+  onChangeShareSync,
+  onChangeShareFiles,
+}: {
+  playlistName: string;
+  importing: boolean;
+  sharedPlaylist: SharePreviewData;
+  shareSync: boolean;
+  shareFiles: boolean;
+  onChangeName: (value: string) => void;
+  onChangeShareSync: (value: boolean) => void;
+  onChangeShareFiles: (value: boolean) => void;
+}) {
+  const showSenderFiles = !shareSync && sharedPlaylist.canDownload && sharedPlaylist.downloads > 0;
+  const downloadSizeMb = sharedPlaylist.downloadBytes
+    ? `${Math.max(1, Math.round(sharedPlaylist.downloadBytes / 1024 / 1024)).toLocaleString()} MB`
+    : null;
+  return (
+    <>
+      <SettingsGroup>
+        <ImportNameRow value={playlistName} disabled={importing} onChange={onChangeName} />
+        <SettingsRow
+          label="Keep synced"
+          htmlFor="playlist-import-share-sync"
+          help="Checks daily. New tracks download with your sources."
+        >
+          <input
+            id="playlist-import-share-sync"
+            type="radio"
+            name="playlist-import-share-mode"
+            className="artist-checkbox"
+            checked={shareSync}
+            onChange={() => onChangeShareSync(true)}
+            disabled={importing}
+          />
+        </SettingsRow>
+        <SettingsRow
+          label="Import once"
+          htmlFor="playlist-import-share-once"
+          help={
+            shareFiles && sharedPlaylist.canDownload
+              ? "Saves today's tracklist with the sender's files."
+              : "Saves today's tracklist without downloading."
+          }
+        >
+          <input
+            id="playlist-import-share-once"
+            type="radio"
+            name="playlist-import-share-mode"
+            className="artist-checkbox"
+            checked={!shareSync}
+            onChange={() => onChangeShareSync(false)}
+            disabled={importing}
+          />
+        </SettingsRow>
+        {showSenderFiles ? (
+          <SettingsRow
+            label="Use the sender's files"
+            help={[formatTrackTotal(sharedPlaylist.downloads), downloadSizeMb]
+              .filter(Boolean)
+              .join(", ")}
+          >
+            <PillToggle
+              checked={shareFiles}
+              aria-label="Use the sender's files"
+              onChange={(event) => onChangeShareFiles(event.target.checked)}
+              disabled={importing}
+            />
+          </SettingsRow>
+        ) : null}
+      </SettingsGroup>
+      <ImportTracks
+        tracks={sharedPlaylist.tracks}
+        total={sharedPlaylist.tracks.length}
+        meta={[
+          formatTrackTotal(sharedPlaylist.tracks.length),
+          sharedPlaylist.ready ? `${sharedPlaylist.ready} in your Library` : null,
+        ]
+          .filter(Boolean)
+          .join(" · ")}
+      />
+    </>
+  );
+}
+
+function SelectedFileImportView({
+  playlistName,
+  importing,
+  filePlaylist,
+  fileDownloadMissing,
+  onChangeName,
+  onChangeDownloadMissing,
+}: {
+  playlistName: string;
+  importing: boolean;
+  filePlaylist: FilePlaylist;
+  fileDownloadMissing: boolean;
+  onChangeName: (value: string) => void;
+  onChangeDownloadMissing: (value: boolean) => void;
+}) {
+  return (
+    <>
+      <SettingsGroup>
+        <ImportNameRow value={playlistName} disabled={importing} onChange={onChangeName} />
+        <SettingsRow
+          label="Download missing tracks"
+          help={
+            fileDownloadMissing
+              ? "Tracks not in your Library download with your sources."
+              : "Tracks not in your Library are saved without downloading."
+          }
+        >
+          <PillToggle
+            checked={fileDownloadMissing}
+            aria-label="Download missing tracks"
+            onChange={(event) => onChangeDownloadMissing(event.target.checked)}
+            disabled={importing}
+          />
+        </SettingsRow>
+      </SettingsGroup>
+      <ImportTracks
+        tracks={filePlaylist.tracks.map((track) => ({
+          artistName: track.artistName,
+          title: track.trackName,
+        }))}
+        total={filePlaylist.tracks.length}
+        skipped={filePlaylist.skipped}
+        skippedReason="Skipped entries with missing artist or track details."
+      />
+    </>
+  );
+}
+
+function SelectedExternalImportView({
+  source,
+  playlistName,
+  importing,
+  allowSync,
+  syncIntervalHours,
+  keepRemovedTracks,
+  previewTracks,
+  previewTrackCount,
+  previewSkipped,
+  previewLoading,
+  onChangeName,
+  onChangeSyncInterval,
+  onChangeKeepRemoved,
+}: {
+  source: ImportSource;
+  playlistName: string;
+  importing: boolean;
+  allowSync: boolean;
+  syncIntervalHours: number;
+  keepRemovedTracks: boolean;
+  previewTracks: { artistName: string; trackName: string }[];
+  previewTrackCount: number;
+  previewSkipped: number;
+  previewLoading: boolean;
+  onChangeName: (value: string) => void;
+  onChangeSyncInterval: (hours: number) => void;
+  onChangeKeepRemoved: (keep: boolean) => void;
+}) {
+  return (
+    <>
+      <SettingsGroup>
+        <ImportNameRow value={playlistName} disabled={importing} onChange={onChangeName} />
+        {allowSync ? (
+          <>
+            <SettingsRow label="Sync" htmlFor="playlist-import-interval">
+              <Select
+                id="playlist-import-interval"
+                value={syncIntervalHours}
+                onChange={onChangeSyncInterval}
+                disabled={importing}
+                options={SYNC_INTERVAL_OPTIONS}
+              />
+            </SettingsRow>
+            <SettingsRow label="Keep tracks removed on sync">
+              <PillToggle
+                checked={keepRemovedTracks}
+                aria-label="Keep tracks removed on sync"
+                onChange={(event) => onChangeKeepRemoved(event.target.checked)}
+                disabled={importing}
+              />
+            </SettingsRow>
+          </>
+        ) : null}
+      </SettingsGroup>
+      <ImportTracks
+        tracks={previewTracks.map((track) => ({
+          artistName: track.artistName,
+          title: track.trackName,
+        }))}
+        total={previewTrackCount}
+        skipped={previewSkipped}
+        skippedReason={
+          SKIPPED_REASONS[source] ?? "Skipped entries with missing artist or track details."
+        }
+        loading={previewLoading}
+      />
+    </>
+  );
+}
+
+function SourceAccountActionButton({
+  source,
+  spotifyLoading,
+  lastfmLoading,
+  importing,
+  onDisconnectSpotify,
+  onChangeLastfm,
+}: {
+  source: ImportSource;
+  spotifyLoading: boolean;
+  lastfmLoading: boolean;
+  importing: boolean;
+  onDisconnectSpotify: () => void;
+  onChangeLastfm: () => void;
+}) {
+  if (source === "spotify") {
+    return (
+      <button
+        type="button"
+        className="btn btn-secondary btn-sm"
+        onClick={onDisconnectSpotify}
+        disabled={spotifyLoading || importing}
+      >
+        Disconnect
+      </button>
+    );
+  }
+  if (source === "lastfm") {
+    return (
+      <button
+        type="button"
+        className="btn btn-secondary btn-sm"
+        onClick={onChangeLastfm}
+        disabled={lastfmLoading || importing}
+      >
+        Change
+      </button>
+    );
+  }
+  return null;
+}
+
+function ConnectedPlaylistsBody({
+  listLoading,
+  playlistsCount,
+  filteredPlaylists,
+  importing,
+  onSelectPlaylist,
+}: {
+  listLoading: boolean;
+  playlistsCount: number;
+  filteredPlaylists: ImportPlaylist[];
+  importing: boolean;
+  onSelectPlaylist: (playlist: ImportPlaylist) => void;
+}) {
+  if (listLoading && playlistsCount === 0) {
+    return (
+      <p className="settings-loading">
+        <DotLoader size="sm" label={null} />
+        Loading playlists…
+      </p>
+    );
+  }
+  if (filteredPlaylists.length === 0) {
+    return <SettingsNote>No playlists found</SettingsNote>;
+  }
+  return (
+    <>
+      {filteredPlaylists.map((playlist) => (
+        <button
+          key={playlist.id}
+          type="button"
+          className="settings-service"
+          onClick={() => onSelectPlaylist(playlist)}
+          disabled={importing}
+        >
+          <span className="settings-service__name">{playlist.name}</span>
+          <span className="settings-service__status settings-service__status--muted">
+            {getPlaylistMeta(playlist)}
+          </span>
+          <ChevronRight className="settings-service__chevron" aria-hidden="true" />
+        </button>
+      ))}
+    </>
+  );
+}
+
+function resolveConnectedAccountMeta(params: {
+  source: ImportSource;
+  sourceLabel: string;
+  spotifyLoading: boolean;
+  listenBrainzLoading: boolean;
+  lastfmLoading: boolean;
+  spotifyDisplayName: string | null;
+  listenBrainzDisplayName: string | null;
+  lastfmUsername: string;
+}) {
+  if (params.source === "spotify") {
+    return {
+      listLoading: params.spotifyLoading,
+      displayName: params.spotifyDisplayName || params.sourceLabel,
+    };
+  }
+  if (params.source === "listenbrainz") {
+    return {
+      listLoading: params.listenBrainzLoading,
+      displayName: params.listenBrainzDisplayName || params.sourceLabel,
+    };
+  }
+  return {
+    listLoading: params.lastfmLoading,
+    displayName: params.lastfmUsername || params.sourceLabel,
+  };
+}
+
+function renderDirectInputSourcePane(params: {
+  source: ImportSource;
+  pluginId: string | null;
+  pluginImportList: PluginImportListEntry | undefined;
+  fileError: string;
+  shareError: string;
+  shareUrl: string;
+  shareFetching: boolean;
+  linkError: string;
+  youtubeUrl: string;
+  previewLoading: boolean;
+  importing: boolean;
+  onChooseFile: (file: File | undefined) => void;
+  onChangeShareUrl: (value: string) => void;
+  onLoadShare: () => void;
+  onChangeYoutubeUrl: (value: string) => void;
+  onPreviewYoutube: () => void;
+}) {
+  if (params.source === "file") {
+    return (
+      <SettingsGroup>
+        <SettingsRow
+          label="Playlist file"
+          htmlFor="playlist-import-file"
+          help={params.fileError || "Choose an M3U playlist exported from any player."}
+          tone={params.fileError ? "error" : "default"}
+          stack
+        >
+          <input
+            id="playlist-import-file"
+            type="file"
+            className="input"
+            accept=".m3u,.m3u8,audio/x-mpegurl,audio/mpegurl"
+            onChange={(event) => params.onChooseFile(event.target.files?.[0])}
+            disabled={params.importing}
+          />
+        </SettingsRow>
+      </SettingsGroup>
+    );
+  }
+  if (params.source === "aurral") {
+    return (
+      <ImportLoadUrlRow
+        id="playlist-import-share-url"
+        label="Share link or code"
+        help="Paste a share link or code from aurral.org."
+        error={params.shareError}
+        value={params.shareUrl}
+        placeholder="https://aurral.org/s/… or code"
+        loading={params.shareFetching}
+        importing={params.importing}
+        onChange={params.onChangeShareUrl}
+        onLoad={params.onLoadShare}
+      />
+    );
+  }
+  if (params.pluginId) {
+    return (
+      <ImportLoadUrlRow
+        id="playlist-import-plugin-url"
+        label="Playlist link"
+        help={
+          params.pluginImportList
+            ? `Use a link from ${params.pluginImportList.hosts.join(", ")}. Plugins can take up to 2 minutes.`
+            : ""
+        }
+        error={params.linkError}
+        value={params.youtubeUrl}
+        placeholder="https://…"
+        loading={params.previewLoading}
+        importing={params.importing}
+        onChange={params.onChangeYoutubeUrl}
+        onLoad={params.onPreviewYoutube}
+      />
+    );
+  }
+  if (params.source === "youtube") {
+    return (
+      <ImportLoadUrlRow
+        id="playlist-import-youtube-url"
+        label="Playlist URL"
+        help="Use a public YouTube or YouTube Music playlist."
+        error={params.linkError}
+        value={params.youtubeUrl}
+        placeholder="https://music.youtube.com/playlist?list=…"
+        loading={params.previewLoading}
+        importing={params.importing}
+        onChange={params.onChangeYoutubeUrl}
+        onLoad={params.onPreviewYoutube}
+      />
+    );
+  }
+  return null;
+}
+
+function LastfmConnectGroup({
+  lastfmUsernameDraft,
+  lastfmLoading,
+  importing,
+  onChangeLastfmDraft,
+  onLoadLastfm,
+}: {
+  lastfmUsernameDraft: string;
+  lastfmLoading: boolean;
+  importing: boolean;
+  onChangeLastfmDraft: (value: string) => void;
+  onLoadLastfm: (username: string) => void;
+}) {
+  return (
+    <SettingsGroup>
+      <SettingsRow
+        label="Last.fm username"
+        htmlFor="playlist-import-lastfm-username"
+        help="Loads your Library, Mix, and Recommended stations. Saved for future syncs."
+        stack
+      >
+        <div className="playlist-import__load">
+          <input
+            id="playlist-import-lastfm-username"
+            type="text"
+            className="input"
+            value={lastfmUsernameDraft}
+            onChange={(event) => onChangeLastfmDraft(event.target.value)}
+            onKeyDown={(event) => {
+              if (event.key === "Enter") onLoadLastfm(lastfmUsernameDraft);
+            }}
+            autoComplete="off"
+            disabled={lastfmLoading || importing}
+          />
+          <button
+            type="button"
+            className="btn btn-secondary"
+            onClick={() => onLoadLastfm(lastfmUsernameDraft)}
+            disabled={lastfmLoading || !lastfmUsernameDraft.trim() || importing}
+          >
+            {lastfmLoading ? <DotLoader size="sm" label={null} /> : null}
+            Load
+          </button>
+        </div>
+      </SettingsRow>
+    </SettingsGroup>
+  );
+}
+
+function renderAccountConnectPane(params: {
+  source: ImportSource;
+  spotifyConnected: boolean;
+  spotifyLoading: boolean;
+  listenBrainzConnected: boolean;
+  listenBrainzLoading: boolean;
+  lastfmUsername: string;
+  lastfmUsernameDraft: string;
+  lastfmLoading: boolean;
+  importing: boolean;
+  onConnectSpotify: () => void;
+  onClose: () => void;
+  onChangeLastfmDraft: (value: string) => void;
+  onLoadLastfm: (username: string) => void;
+}) {
+  if (params.source === "spotify" && !params.spotifyConnected) {
+    return (
+      <SettingsGroup>
+        <SettingsRow label="Spotify account" help="Connect to see your playlists.">
+          <button
+            type="button"
+            className="btn btn-primary btn-sm"
+            onClick={params.onConnectSpotify}
+            disabled={params.spotifyLoading || params.importing}
+          >
+            {params.spotifyLoading ? <DotLoader size="sm" label={null} /> : null}
+            Connect Spotify
+          </button>
+        </SettingsRow>
+      </SettingsGroup>
+    );
+  }
+  if (params.source === "listenbrainz" && !params.listenBrainzConnected) {
+    return (
+      <SettingsGroup>
+        <SettingsRow
+          label="ListenBrainz account"
+          help={
+            params.listenBrainzLoading ? "Checking…" : "Connect ListenBrainz in Settings first."
+          }
+        >
+          <SettingsLink
+            to="listening/listenbrainz"
+            className="btn btn-secondary btn-sm"
+            onClick={params.onClose}
+          >
+            Open Settings
+          </SettingsLink>
+        </SettingsRow>
+      </SettingsGroup>
+    );
+  }
+  if (params.source === "lastfm" && !params.lastfmUsername) {
+    return (
+      <LastfmConnectGroup
+        lastfmUsernameDraft={params.lastfmUsernameDraft}
+        lastfmLoading={params.lastfmLoading}
+        importing={params.importing}
+        onChangeLastfmDraft={params.onChangeLastfmDraft}
+        onLoadLastfm={params.onLoadLastfm}
+      />
+    );
+  }
+  return null;
+}
+
+function ImportSourceConnectPane(
+  params: Parameters<typeof renderDirectInputSourcePane>[0] &
+    Parameters<typeof renderAccountConnectPane>[0],
+) {
+  return renderDirectInputSourcePane(params) ?? renderAccountConnectPane(params);
+}
+
+function useSpotifyImportState(params: {
+  source: ImportSource;
+  showError?: (message: string) => void;
+  handleSpotifyError: (error: ApiError) => void;
+  onClearPicked: () => void;
+}) {
+  const spotifyStatusQuery = useQuery({
+    queryKey: queryKeys.spotifyImportStatus,
+    queryFn: () => parseResponse(importApi.spotify.status.$get()),
+    staleTime: 0,
+  });
+  const connected = Boolean(spotifyStatusQuery.data?.connected);
+  const playlistsQuery = useQuery({
+    queryKey: queryKeys.playlistImportList("spotify"),
+    queryFn: () => parseResponse(importApi.spotify.playlists.$get()),
+    enabled: params.source === "spotify" && connected,
+  });
+  const connectSpotify = useMutation({
+    mutationFn: async () => {
+      const { oauthUrl } = await parseResponse(
+        importApi.spotify.oauth.start.$post({ json: { callbackUrl: getOAuthCallbackUrl() } }),
+      );
+      const tokens = await openSpotifyOAuthPopup(oauthUrl);
+      return parseResponse(importApi.spotify.oauth.complete.$post({ json: tokens }));
+    },
+    onSuccess: (status) => {
+      queryClient.removeQueries({ queryKey: queryKeys.playlistImportPrefix("spotify") });
+      queryClient.setQueryData(queryKeys.spotifyImportStatus, {
+        connected: true,
+        displayName: status.displayName || null,
+        connectedAt: status.connectedAt || null,
+      });
+    },
+    onError: (error) => {
+      params.handleSpotifyError(error);
+      params.showError?.(getApiErrorMessage(error, "Failed to connect Spotify"));
+    },
+  });
+  const disconnectSpotifyAccount = useMutation({
+    mutationFn: () => parseResponse(importApi.spotify.$delete()),
+    onSuccess: () => {
+      queryClient.removeQueries({ queryKey: queryKeys.playlistImportPrefix("spotify") });
+      queryClient.setQueryData(queryKeys.spotifyImportStatus, {
+        connected: false,
+        displayName: null,
+      });
+      params.onClearPicked();
+    },
+    onError: (error) => {
+      params.showError?.(error.message || "Failed to disconnect Spotify");
+    },
+  });
+
+  useErrorToast(
+    params.source === "spotify" ? playlistsQuery.error : null,
+    "Failed to load Spotify playlists",
+    params.showError,
+    params.handleSpotifyError,
+  );
+
+  return {
+    spotifyStatus: {
+      connected,
+      displayName: playlistsQuery.data?.user || spotifyStatusQuery.data?.displayName || null,
+    },
+    spotifyPlaylistsQuery: playlistsQuery,
+    spotifyLoading: [
+      connectSpotify.isPending,
+      disconnectSpotifyAccount.isPending,
+      playlistsQuery.isLoading,
+    ].some(Boolean),
+    connectSpotify,
+    disconnectSpotifyAccount,
+  };
+}
+
+function useListenBrainzImportState(source: ImportSource, showError?: (message: string) => void) {
+  const isListenBrainz = source === "listenbrainz";
+  const scrobbleStatusQuery = useQuery({
+    queryKey: queryKeys.scrobbleStatus,
+    queryFn: () => parseResponse(scrobblingClient.status.$get()),
+    enabled: isListenBrainz,
+    staleTime: 0,
+  });
+  const account = scrobbleStatusQuery.data?.listenbrainz;
+  const isAccountConnected = Boolean(account?.connected);
+  const playlistsQuery = useQuery({
+    queryKey: queryKeys.playlistImportList("listenbrainz"),
+    queryFn: () => parseResponse(importApi.listenbrainz.playlists.$get()),
+    enabled: isListenBrainz && isAccountConnected,
+  });
+  useErrorToast(
+    isListenBrainz ? scrobbleStatusQuery.error || playlistsQuery.error : null,
+    "Failed to load ListenBrainz playlists",
+    showError,
+  );
+  return {
+    listenBrainzStatus: {
+      connected: isAccountConnected && !playlistsQuery.isError,
+      displayName: playlistsQuery.data?.user || account?.displayName || null,
+    },
+    listenBrainzPlaylistsQuery: playlistsQuery,
+    listenBrainzLoading: scrobbleStatusQuery.isLoading || playlistsQuery.isLoading,
+  };
+}
+
+function useImportSourceQueries(params: {
+  source: ImportSource;
+  lastfmRequestedUsername: string;
+  pickedPlaylist: ImportPlaylist | null;
+  requestedShareUrl: string;
+  showError?: (message: string) => void;
+  handleSpotifyError: (error: ApiError) => void;
+  onClearPicked: () => void;
+}) {
+  const { source, lastfmRequestedUsername, pickedPlaylist, requestedShareUrl } = params;
+  const spotify = useSpotifyImportState(params);
+  const listenBrainz = useListenBrainzImportState(source, params.showError);
+
+  const lastfmPlaylistsQuery = useQuery({
+    queryKey: queryKeys.playlistImportList("lastfm", lastfmRequestedUsername),
+    queryFn: () =>
+      parseResponse(
+        importApi.lastfm.playlists.$get({ query: { username: lastfmRequestedUsername } }),
+      ),
+    enabled: source === "lastfm" && Boolean(lastfmRequestedUsername),
+  });
+  const lastfmUsername = lastfmPlaylistsQuery.isSuccess ? lastfmRequestedUsername : "";
+
+  const previewQuery = useQuery({
+    queryKey: queryKeys.playlistImportPreview(source, pickedPlaylist?.id, {
+      sourceType: pickedPlaylist?.sourceType || null,
+      username: source === "lastfm" ? lastfmUsername : null,
+    }),
+    queryFn: () => {
+      if (!pickedPlaylist) throw new Error("No playlist selected");
+      return previewSelectedPlaylist(importReference(source, pickedPlaylist, lastfmUsername));
+    },
+    enabled: ["spotify", "listenbrainz", "lastfm"].includes(source) && Boolean(pickedPlaylist?.id),
+  });
+
+  const sharePreview = useQuery({
+    queryKey: ["share-import", requestedShareUrl],
+    queryFn: () =>
+      parseResponse(shareLinksClient.import.preview.$post({ json: { url: requestedShareUrl } })),
+    enabled: source === "aurral" && Boolean(requestedShareUrl),
+    retry: false,
+    staleTime: 60_000,
+  });
+
+  useErrorToast(
+    source === "lastfm" ? lastfmPlaylistsQuery.error : null,
+    "Failed to load Last.fm stations",
+    params.showError,
+  );
+  useErrorToast(
+    previewQuery.error,
+    "Failed to preview playlist",
+    params.showError,
+    params.handleSpotifyError,
+  );
+
+  return {
+    ...spotify,
+    ...listenBrainz,
+    lastfmPlaylistsQuery,
+    lastfmUsername,
+    lastfmLoading: lastfmPlaylistsQuery.isFetching,
+    previewQuery,
+    sharePreview,
+  };
+}
+
+function PlaylistImportNav({
+  importSources,
+  source,
+  importing,
+  onSelectSource,
+}: {
+  importSources: { id: ImportSource; label: string }[];
+  source: ImportSource;
+  importing: boolean;
+  onSelectSource: (source: ImportSource) => void;
+}) {
+  return (
+    <nav className="settings-dialog__group" aria-label="Import from">
+      {importSources.map((entry) => {
+        const active = entry.id === source;
+        return (
+          <button
+            key={entry.id}
+            type="button"
+            className={`settings-dialog__link${active ? " is-active" : ""}`}
+            aria-current={active ? "page" : undefined}
+            onClick={() => onSelectSource(entry.id)}
+            disabled={importing}
+          >
+            {entry.label}
+          </button>
+        );
+      })}
+    </nav>
+  );
+}
+
+const IMPORT_MODAL_DEFAULTS = {
+  existingPlaylistNames: [] as string[],
+  initialShareUrl: "",
+};
+
+type ValidLinkPreview = ReturnType<typeof validLinkPreview>;
+
+function resolveLinkPreviewMeta(
+  linkPreview: { data?: ValidLinkPreview; error: ApiError | null },
+  pluginId: string | null,
+) {
+  const linkPlaylist: ImportPlaylist | null = linkPreview.data
+    ? { ...linkPreview.data.playlist, trackCount: Number(linkPreview.data.trackCount || 0) }
+    : null;
+  const linkError = linkPreview.error
+    ? getApiErrorMessage(
+        linkPreview.error,
+        pluginId ? "Couldn't read that link" : "Failed to preview YouTube Music playlist",
+      )
+    : "";
+  return { linkPlaylist, linkError };
+}
+
+function resolveImportPreviewData(params: {
+  source: ImportSource;
+  pluginId: string | null;
+  linkPreview: { data?: ValidLinkPreview; error: ApiError | null; isPending: boolean };
+  previewQuery: { data?: ImportPreview; isLoading: boolean };
+  sharePreview: { data?: SharePreviewData; error: ApiError | null };
+  filePlaylist: FilePlaylist | null;
+  pickedPlaylist: ImportPlaylist | null;
+}) {
+  const sharedPlaylist =
+    params.sharePreview.data?.manifest.kind === "playlist" ? params.sharePreview.data : null;
+  const shareError = resolveSharePreviewError(
+    params.sharePreview.error,
+    Boolean(params.sharePreview.data),
+    Boolean(sharedPlaylist),
+  );
+  const { linkPlaylist, linkError } = resolveLinkPreviewMeta(params.linkPreview, params.pluginId);
+  const selectedPlaylist = resolveSelectedImportPlaylist({
+    source: params.source,
+    pluginId: params.pluginId,
+    linkPlaylist,
+    sharedPlaylist,
+    filePlaylist: params.filePlaylist,
+    pickedPlaylist: params.pickedPlaylist,
+  });
+  const usesLinkPreview = params.source === "youtube" || Boolean(params.pluginId);
+  const previewPayload = usesLinkPreview ? params.linkPreview.data : params.previewQuery.data;
+  const previewLoading = usesLinkPreview
+    ? params.linkPreview.isPending
+    : params.previewQuery.isLoading;
+
+  return {
+    sharedPlaylist,
+    shareError,
+    linkError,
+    selectedPlaylist,
+    usesLinkPreview,
+    previewLoading,
+    previewTrackCount: Number(previewPayload?.trackCount || 0),
+    previewSkipped: Number(previewPayload?.skipped || 0),
+    previewTracks: Array.isArray(previewPayload?.previewTracks) ? previewPayload.previewTracks : [],
+  };
+}
+
+function useImportSourceCatalog(source: ImportSource, canAccessPlaylists: boolean) {
+  const pluginImportLists = useQuery(pluginImportListsQueryOptions(canAccessPlaylists));
+  const pluginId = source.startsWith(PLUGIN_SOURCE) ? source.slice(PLUGIN_SOURCE.length) : null;
+  const lists = pluginImportLists.data?.importLists ?? [];
+  const pluginImportList = pluginId
+    ? lists.find((entry) => entry.pluginId === pluginId)
+    : undefined;
+  const importSources: { id: ImportSource; label: string }[] = [
+    ...IMPORT_SOURCES,
+    ...lists.map((entry) => ({
+      id: `${PLUGIN_SOURCE}${entry.pluginId}` as const,
+      label: entry.label,
+    })),
+  ];
+  const sourceLabel = importSources.find((entry) => entry.id === source)?.label ?? "";
+  return { pluginId, pluginImportList, importSources, sourceLabel };
+}
+
+function ImportPaneActionButton({
+  selected,
+  importing,
+  canImport,
+  importCount,
+  onClick,
+}: {
+  selected: boolean;
+  importing: boolean;
+  canImport: boolean;
+  importCount: number;
+  onClick: () => void;
+}) {
+  if (!selected) return null;
+  return (
+    <button
+      type="button"
+      className="btn btn-primary btn-sm"
+      onClick={onClick}
+      disabled={importing || !canImport}
+    >
+      {importing ? <DotLoader size="sm" label={null} /> : null}
+      {importCount > 0 ? `Import ${formatTrackTotal(importCount)}` : "Import"}
+    </button>
+  );
+}
+
+function buildImportPaneHeader(
+  selected: ImportPlaylist | null,
+  sourceLabel: string,
+  clearSelection: () => void,
+  onShowNav: () => void,
+) {
+  if (selected) {
+    return {
+      crumbs: [{ label: "Import" }, { label: sourceLabel, onClick: clearSelection }],
+      title: selected.name,
+      backLabel: `Back to ${sourceLabel}`,
+      onBack: clearSelection,
+    };
+  }
+  return {
+    crumbs: [{ label: "Import" }],
+    title: sourceLabel,
+    backLabel: "Back to import",
+    onBack: onShowNav,
+  };
+}
+
+export function PlaylistImportModal(rawProps: PlaylistImportModalProps) {
+  const { onClose, onImported, showError, showSuccess, existingPlaylistNames, initialShareUrl } = {
+    ...IMPORT_MODAL_DEFAULTS,
+    ...rawProps,
+  };
   const { user } = useAuth();
   const [source, setSource] = useState<ImportSource>(initialShareUrl ? "aurral" : "spotify");
   const [shareUrl, setShareUrl] = useState(initialShareUrl);
@@ -327,7 +1409,6 @@ export function PlaylistImportModal({
     () => new Set(existingPlaylistNames.map((name) => normalizeNameKey(name)).filter(Boolean)),
     [existingPlaylistNames],
   );
-
   const linkPreview = useMutation({
     mutationFn: (reference: ImportReference) =>
       parseResponse(
@@ -335,20 +1416,10 @@ export function PlaylistImportModal({
       ).then(validLinkPreview),
   });
   const resetLinkPreview = linkPreview.reset;
-  const pluginImportLists = useQuery(
-    pluginImportListsQueryOptions(user?.permissions?.accessPlaylists !== false),
+  const { pluginId, pluginImportList, importSources, sourceLabel } = useImportSourceCatalog(
+    source,
+    user?.permissions.accessPlaylists !== false,
   );
-  const pluginId = source.startsWith(PLUGIN_SOURCE) ? source.slice(PLUGIN_SOURCE.length) : null;
-  const pluginImportList = pluginId
-    ? pluginImportLists.data?.importLists.find((entry) => entry.pluginId === pluginId)
-    : undefined;
-  const importSources: { id: ImportSource; label: string }[] = [
-    ...IMPORT_SOURCES,
-    ...(pluginImportLists.data?.importLists ?? []).map((entry) => ({
-      id: `${PLUGIN_SOURCE}${entry.pluginId}` as const,
-      label: entry.label,
-    })),
-  ];
 
   const resetState = useCallback(() => {
     setSource("spotify");
@@ -379,133 +1450,15 @@ export function PlaylistImportModal({
     [resetState],
   );
 
-  const spotifyStatusQuery = useQuery({
-    queryKey: queryKeys.spotifyImportStatus,
-    queryFn: () => parseResponse(importApi.spotify.status.$get()),
-    staleTime: 0,
-  });
-  const spotifyConnected = Boolean(spotifyStatusQuery.data?.connected);
-  const spotifyPlaylistsQuery = useQuery({
-    queryKey: queryKeys.playlistImportList("spotify"),
-    queryFn: () => parseResponse(importApi.spotify.playlists.$get()),
-    enabled: source === "spotify" && spotifyConnected,
-  });
-  const spotifyStatus = {
-    connected: spotifyConnected,
-    displayName: spotifyPlaylistsQuery.data?.user || spotifyStatusQuery.data?.displayName || null,
-  };
-
-  const scrobbleStatusQuery = useQuery({
-    queryKey: queryKeys.scrobbleStatus,
-    queryFn: () => parseResponse(scrobblingClient.status.$get()),
-    enabled: source === "listenbrainz",
-    staleTime: 0,
-  });
-  const listenBrainzAccount = scrobbleStatusQuery.data?.listenbrainz;
-  const listenBrainzPlaylistsQuery = useQuery({
-    queryKey: queryKeys.playlistImportList("listenbrainz"),
-    queryFn: () => parseResponse(importApi.listenbrainz.playlists.$get()),
-    enabled: source === "listenbrainz" && Boolean(listenBrainzAccount?.connected),
-  });
-  const listenBrainzStatus = {
-    connected: Boolean(listenBrainzAccount?.connected) && !listenBrainzPlaylistsQuery.isError,
-    displayName: listenBrainzPlaylistsQuery.data?.user || listenBrainzAccount?.displayName || null,
-  };
-
-  const lastfmPlaylistsQuery = useQuery({
-    queryKey: queryKeys.playlistImportList("lastfm", lastfmRequestedUsername),
-    queryFn: () =>
-      parseResponse(
-        importApi.lastfm.playlists.$get({
-          query: { username: lastfmRequestedUsername },
-        }),
-      ),
-    enabled: source === "lastfm" && Boolean(lastfmRequestedUsername),
-  });
-  const lastfmUsername = lastfmPlaylistsQuery.isSuccess ? lastfmRequestedUsername : "";
-  const lastfmLoading = lastfmPlaylistsQuery.isFetching;
-
-  const previewQuery = useQuery({
-    queryKey: queryKeys.playlistImportPreview(source, pickedPlaylist?.id, {
-      sourceType: pickedPlaylist?.sourceType || null,
-      username: source === "lastfm" ? lastfmUsername : null,
-    }),
-    queryFn: () =>
-      previewSelectedPlaylist(importReference(source, pickedPlaylist!, lastfmUsername)),
-    enabled: ["spotify", "listenbrainz", "lastfm"].includes(source) && Boolean(pickedPlaylist?.id),
-  });
-
-  useErrorToast(
-    source === "spotify" ? spotifyPlaylistsQuery.error : null,
-    "Failed to load Spotify playlists",
+  const queries = useImportSourceQueries({
+    source,
+    lastfmRequestedUsername,
+    pickedPlaylist,
+    requestedShareUrl,
     showError,
     handleSpotifyError,
-  );
-  useErrorToast(
-    source === "listenbrainz"
-      ? scrobbleStatusQuery.error || listenBrainzPlaylistsQuery.error
-      : null,
-    "Failed to load ListenBrainz playlists",
-    showError,
-  );
-  useErrorToast(
-    source === "lastfm" ? lastfmPlaylistsQuery.error : null,
-    "Failed to load Last.fm stations",
-    showError,
-  );
-  useErrorToast(previewQuery.error, "Failed to preview playlist", showError, handleSpotifyError);
-
-  const connectSpotify = useMutation({
-    mutationFn: async () => {
-      const { oauthUrl } = await parseResponse(
-        importApi.spotify.oauth.start.$post({ json: { callbackUrl: getOAuthCallbackUrl() } }),
-      );
-      const tokens = await openSpotifyOAuthPopup(oauthUrl);
-      return parseResponse(importApi.spotify.oauth.complete.$post({ json: tokens }));
-    },
-    onSuccess: (status) => {
-      queryClient.removeQueries({ queryKey: queryKeys.playlistImportPrefix("spotify") });
-      queryClient.setQueryData(queryKeys.spotifyImportStatus, {
-        connected: true,
-        displayName: status?.displayName || null,
-        connectedAt: status?.connectedAt || null,
-      });
-    },
-    onError: (error) => {
-      handleSpotifyError(error);
-      showError?.(getApiErrorMessage(error, "Failed to connect Spotify"));
-    },
+    onClearPicked: () => setPickedPlaylist(null),
   });
-
-  const disconnectSpotifyAccount = useMutation({
-    mutationFn: () => parseResponse(importApi.spotify.$delete()),
-    onSuccess: () => {
-      queryClient.removeQueries({ queryKey: queryKeys.playlistImportPrefix("spotify") });
-      queryClient.setQueryData(queryKeys.spotifyImportStatus, {
-        connected: false,
-        displayName: null,
-      });
-      setPickedPlaylist(null);
-    },
-    onError: (error) => {
-      showError?.(error?.message || "Failed to disconnect Spotify");
-    },
-  });
-
-  const sharePreview = useQuery({
-    queryKey: ["share-import", requestedShareUrl],
-    queryFn: () =>
-      parseResponse(shareLinksClient.import.preview.$post({ json: { url: requestedShareUrl } })),
-    enabled: source === "aurral" && Boolean(requestedShareUrl),
-    retry: false,
-    staleTime: 60_000,
-  });
-  const sharedPlaylist = sharePreview.data?.manifest.kind === "playlist" ? sharePreview.data : null;
-  const shareError = sharePreview.error
-    ? getApiErrorMessage(sharePreview.error, "Could not load this share.")
-    : sharePreview.data && !sharedPlaylist
-      ? "This link is not a playlist. Open the link to import it."
-      : "";
 
   const externalImport = useMutation({
     mutationFn: (runImport: () => Promise<unknown>) => runImport(),
@@ -514,69 +1467,38 @@ export function PlaylistImportModal({
     mutationFn: (json: InferRequestType<typeof shareLinksClient.import.$post>["json"]) =>
       parseResponse(shareLinksClient.import.$post({ json })),
   });
-
   const fileImport = useMutation({
     mutationFn: (
       json: InferRequestType<(typeof staticPlaylistsClient)["static-playlists"]["$post"]>["json"],
     ) => parseResponse(staticPlaylistsClient["static-playlists"].$post({ json })),
   });
 
-  const importing = externalImport.isPending || shareImport.isPending || fileImport.isPending;
-  const spotifyLoading =
-    connectSpotify.isPending ||
-    disconnectSpotifyAccount.isPending ||
-    spotifyPlaylistsQuery.isLoading;
-  const listenBrainzLoading = scrobbleStatusQuery.isLoading || listenBrainzPlaylistsQuery.isLoading;
+  const importing = [externalImport.isPending, shareImport.isPending, fileImport.isPending].some(
+    Boolean,
+  );
+  const preview = resolveImportPreviewData({
+    source,
+    pluginId,
+    linkPreview,
+    previewQuery: queries.previewQuery,
+    sharePreview: queries.sharePreview,
+    filePlaylist,
+    pickedPlaylist,
+  });
+  const playlistName = playlistNameDraft ?? preview.selectedPlaylist?.name ?? "";
 
-  const linkPlaylist: ImportPlaylist | null = linkPreview.data
-    ? { ...linkPreview.data.playlist, trackCount: Number(linkPreview.data.trackCount || 0) }
-    : null;
-  const linkError = linkPreview.error
-    ? getApiErrorMessage(
-        linkPreview.error,
-        pluginId ? "Couldn't read that link" : "Failed to preview YouTube Music playlist",
-      )
-    : "";
-  const selectedPlaylist: ImportPlaylist | null =
-    source === "youtube" || pluginId
-      ? linkPlaylist
-      : source === "aurral"
-        ? sharedPlaylist && {
-            id: sharedPlaylist.url,
-            name: sharedPlaylist.manifest.title,
-            trackCount: sharedPlaylist.tracks.length,
-          }
-        : source === "file"
-          ? filePlaylist && { id: filePlaylist.name, name: filePlaylist.name }
-          : pickedPlaylist;
-  const previewPayload = source === "youtube" || pluginId ? linkPreview.data : previewQuery.data;
-  const previewLoading =
-    source === "youtube" || pluginId ? linkPreview.isPending : previewQuery.isLoading;
-  const previewTrackCount = Number(previewPayload?.trackCount || 0);
-  const previewSkipped = Number(previewPayload?.skipped || 0);
-  const previewTracks = Array.isArray(previewPayload?.previewTracks)
-    ? previewPayload.previewTracks
-    : [];
-  const playlistName = playlistNameDraft ?? selectedPlaylist?.name ?? "";
-
-  const activePlaylistsData =
-    source === "spotify"
-      ? spotifyPlaylistsQuery.data
-      : source === "listenbrainz"
-        ? listenBrainzStatus.connected
-          ? listenBrainzPlaylistsQuery.data
-          : null
-        : source === "lastfm"
-          ? lastfmPlaylistsQuery.data
-          : null;
-  const playlists: ImportPlaylist[] = Array.isArray(activePlaylistsData?.playlists)
-    ? activePlaylistsData.playlists
-    : EMPTY_PLAYLISTS;
-
+  const playlists = resolveActiveSourcePlaylists({
+    source,
+    spotifyPlaylists: queries.spotifyPlaylistsQuery.data?.playlists,
+    listenBrainzConnected: queries.listenBrainzStatus.connected,
+    listenBrainzPlaylists: queries.listenBrainzPlaylistsQuery.data?.playlists,
+    lastfmPlaylists: queries.lastfmPlaylistsQuery.data?.playlists,
+  });
   const filteredPlaylists = useMemo(() => {
     const query = playlistQuery.trim().toLowerCase();
-    if (!query) return playlists;
-    return playlists.filter((playlist) => playlist.name.toLowerCase().includes(query));
+    return query
+      ? playlists.filter((playlist) => playlist.name.toLowerCase().includes(query))
+      : playlists;
   }, [playlistQuery, playlists]);
 
   const selectSource = (nextSource: ImportSource) => {
@@ -597,8 +1519,8 @@ export function PlaylistImportModal({
     if (!username) return;
     setLastfmUsernameDraft(username);
     setLastfmRequestedUsername(username);
-    if (username === lastfmRequestedUsername && lastfmPlaylistsQuery.isError) {
-      void lastfmPlaylistsQuery.refetch();
+    if (username === lastfmRequestedUsername && queries.lastfmPlaylistsQuery.isError) {
+      void queries.lastfmPlaylistsQuery.refetch();
     }
   };
 
@@ -608,14 +1530,9 @@ export function PlaylistImportModal({
     setPickedPlaylist(null);
   };
 
-  const handleSelectPlaylist = (playlist: ImportPlaylist) => {
-    setPickedPlaylist(playlist);
-    setPlaylistNameDraft(null);
-  };
-
   const handlePreviewYoutube = () => {
     const url = youtubeUrl.trim();
-    if (!url || previewLoading || importing) return;
+    if (!url || preview.previewLoading || importing) return;
     setPlaylistNameDraft(null);
     linkPreview.mutate(importReference(source, { id: url, name: "" }, ""), {
       onError: (error) => {
@@ -625,40 +1542,24 @@ export function PlaylistImportModal({
     });
   };
 
-  const handleYoutubeUrlChange = (value: string) => {
-    setYoutubeUrl(value);
-    setPlaylistNameDraft(null);
-    linkPreview.reset();
-  };
-
   const handleImportExternal = () => {
-    if (!selectedPlaylist?.id || importing) return;
-    const baseName = String(playlistName || selectedPlaylist.name || "").trim();
+    if (!preview.selectedPlaylist?.id || importing) return;
+    const baseName = String(playlistName || preview.selectedPlaylist.name || "").trim();
     if (!baseName) {
       showError?.("Playlist name is required");
       return;
     }
     const finalName = reserveUniqueName(new Set(reservedNameKeys), baseName);
-    const isListenBrainz = source === "listenbrainz";
-    const isLastfm = source === "lastfm";
-    const isYoutube = source === "youtube";
-    const providerLabel = pluginImportList
-      ? pluginImportList.label
-      : isListenBrainz
-        ? "ListenBrainz"
-        : isLastfm
-          ? "Last.fm"
-          : isYoutube
-            ? "YouTube Music"
-            : "Spotify";
+    const providerLabel = resolveImportProviderLabel(source, pluginImportList);
+    const selected = preview.selectedPlaylist;
     const runImport = () =>
       parseResponse(
         importApi.$post(
           {
             json: {
-              ...importReference(source, selectedPlaylist, lastfmUsername),
+              ...importReference(source, selected, queries.lastfmUsername),
               name: finalName,
-              externalName: selectedPlaylist.name,
+              externalName: selected.name,
               syncEnabled: syncIntervalHours > 0,
               syncIntervalHours,
               keepRemovedTracks,
@@ -671,7 +1572,7 @@ export function PlaylistImportModal({
       onSuccess: () => {
         showSuccess?.(`Queued import of ${finalName} from ${providerLabel}`);
         onImported?.();
-        onClose?.();
+        onClose();
       },
       onError: (error) => {
         handleSpotifyError(error);
@@ -712,7 +1613,7 @@ export function PlaylistImportModal({
         onSuccess: () => {
           showSuccess?.(`Queued import of ${name}`);
           onImported?.();
-          onClose?.();
+          onClose();
         },
         onError: (error) => {
           showError?.(getApiErrorMessage(error, "Could not import this file."));
@@ -726,7 +1627,7 @@ export function PlaylistImportModal({
     if (!url || importing) return;
     setPlaylistNameDraft(null);
     setRequestedShareUrl(url);
-    if (url === requestedShareUrl) void sharePreview.refetch();
+    if (url === requestedShareUrl) void queries.sharePreview.refetch();
   };
 
   const handleChangeShare = () => {
@@ -736,8 +1637,8 @@ export function PlaylistImportModal({
   };
 
   const handleImportShare = () => {
-    if (!sharedPlaylist || importing) return;
-    const baseName = String(playlistName || sharedPlaylist.manifest.title).trim();
+    if (!preview.sharedPlaylist || importing) return;
+    const baseName = String(playlistName || preview.sharedPlaylist.manifest.title).trim();
     if (!baseName) {
       showError?.("Playlist name is required");
       return;
@@ -745,16 +1646,16 @@ export function PlaylistImportModal({
     const name = reserveUniqueName(new Set(reservedNameKeys), baseName);
     shareImport.mutate(
       {
-        url: sharedPlaylist.url,
+        url: preview.sharedPlaylist.url,
         name,
         sync: shareSync,
-        includeFiles: !shareSync && shareFiles && sharedPlaylist.canDownload,
+        includeFiles: !shareSync && shareFiles && preview.sharedPlaylist.canDownload,
       },
       {
         onSuccess: () => {
           showSuccess?.(`Queued import of ${name}`);
           onImported?.();
-          onClose?.();
+          onClose();
         },
         onError: (error) => {
           showError?.(getApiErrorMessage(error, "Could not import this share."));
@@ -763,424 +1664,134 @@ export function PlaylistImportModal({
     );
   };
 
-  const sourceLabel = importSources.find((entry) => entry.id === source)?.label ?? "";
-  const canImport = Boolean(
-    source === "aurral"
-      ? sharedPlaylist
-      : source === "file"
-        ? filePlaylist
-        : selectedPlaylist?.id && previewTrackCount > 0 && !previewLoading,
-  );
-  const importCount =
-    source === "aurral"
-      ? (sharedPlaylist?.tracks.length ?? 0)
-      : source === "file"
-        ? (filePlaylist?.tracks.length ?? 0)
-        : previewTrackCount;
+  const { canImport, importCount } = resolveImportReadyState({
+    source,
+    sharedPlaylist: preview.sharedPlaylist,
+    filePlaylist,
+    selectedPlaylist: preview.selectedPlaylist,
+    previewTrackCount: preview.previewTrackCount,
+    previewLoading: preview.previewLoading,
+  });
 
   const clearSelection = () => {
     setPlaylistNameDraft(null);
-    if (source === "youtube" || pluginId) linkPreview.reset();
+    if (preview.usesLinkPreview) linkPreview.reset();
     else if (source === "aurral") handleChangeShare();
     else if (source === "file") setFilePlaylist(null);
     else setPickedPlaylist(null);
   };
 
-  const nameRow = (
-    <SettingsRow label="Name" htmlFor="playlist-import-name">
-      <input
-        id="playlist-import-name"
-        type="text"
-        className="input"
-        value={playlistName}
-        onChange={(event) => setPlaylistNameDraft(event.target.value)}
-        disabled={importing}
-      />
-    </SettingsRow>
-  );
-
-  const loadRow = ({
-    id,
-    label,
-    help,
-    error,
-    value,
-    placeholder,
-    loading,
-    onChange,
-    onLoad,
-  }: {
-    id: string;
-    label: string;
-    help: string;
-    error: string;
-    value: string;
-    placeholder: string;
-    loading: boolean;
-    onChange: (value: string) => void;
-    onLoad: () => void;
-  }) => (
-    <SettingsGroup>
-      <SettingsRow
-        label={label}
-        htmlFor={id}
-        help={error || help}
-        tone={error ? "error" : "default"}
-        stack
-      >
-        <div className="playlist-import__load">
-          <input
-            id={id}
-            type="text"
-            className="input"
-            placeholder={placeholder}
-            value={value}
-            onChange={(event) => onChange(event.target.value)}
-            onKeyDown={(event) => {
-              if (event.key === "Enter") {
-                event.preventDefault();
-                onLoad();
-              }
-            }}
-            autoComplete="off"
-            disabled={loading || importing}
-          />
-          <button
-            type="button"
-            className="btn btn-secondary"
-            onClick={onLoad}
-            disabled={loading || importing || !value.trim()}
-          >
-            {loading ? <DotLoader size="sm" label={null} /> : null}
-            Load
-          </button>
-        </div>
-      </SettingsRow>
-    </SettingsGroup>
-  );
+  const handleImportAction = () => {
+    if (source === "aurral") return handleImportShare();
+    if (source === "file") return handleImportFile();
+    return handleImportExternal();
+  };
 
   const renderSelected = () => {
-    if (source === "aurral" && sharedPlaylist) {
+    if (source === "aurral" && preview.sharedPlaylist) {
       return (
-        <>
-          <SettingsGroup>
-            {nameRow}
-            <SettingsRow
-              label="Keep synced"
-              htmlFor="playlist-import-share-sync"
-              help="Checks daily. New tracks download with your sources."
-            >
-              <input
-                id="playlist-import-share-sync"
-                type="radio"
-                name="playlist-import-share-mode"
-                className="artist-checkbox"
-                checked={shareSync}
-                onChange={() => setShareSync(true)}
-                disabled={importing}
-              />
-            </SettingsRow>
-            <SettingsRow
-              label="Import once"
-              htmlFor="playlist-import-share-once"
-              help={
-                shareFiles && sharedPlaylist.canDownload
-                  ? "Saves today's tracklist with the sender's files."
-                  : "Saves today's tracklist without downloading."
-              }
-            >
-              <input
-                id="playlist-import-share-once"
-                type="radio"
-                name="playlist-import-share-mode"
-                className="artist-checkbox"
-                checked={!shareSync}
-                onChange={() => setShareSync(false)}
-                disabled={importing}
-              />
-            </SettingsRow>
-            {!shareSync && sharedPlaylist.canDownload && sharedPlaylist.downloads > 0 ? (
-              <SettingsRow
-                label="Use the sender's files"
-                help={[
-                  formatTrackTotal(sharedPlaylist.downloads),
-                  sharedPlaylist.downloadBytes
-                    ? `${Math.max(1, Math.round(sharedPlaylist.downloadBytes / 1024 / 1024)).toLocaleString()} MB`
-                    : null,
-                ]
-                  .filter(Boolean)
-                  .join(", ")}
-              >
-                <PillToggle
-                  checked={shareFiles}
-                  aria-label="Use the sender's files"
-                  onChange={(event) => setShareFiles(event.target.checked)}
-                  disabled={importing}
-                />
-              </SettingsRow>
-            ) : null}
-          </SettingsGroup>
-          <ImportTracks
-            tracks={sharedPlaylist.tracks}
-            total={sharedPlaylist.tracks.length}
-            meta={[
-              formatTrackTotal(sharedPlaylist.tracks.length),
-              sharedPlaylist.ready ? `${sharedPlaylist.ready} in your Library` : null,
-            ]
-              .filter(Boolean)
-              .join(" · ")}
-          />
-        </>
+        <SelectedShareImportView
+          playlistName={playlistName}
+          importing={importing}
+          sharedPlaylist={preview.sharedPlaylist}
+          shareSync={shareSync}
+          shareFiles={shareFiles}
+          onChangeName={setPlaylistNameDraft}
+          onChangeShareSync={setShareSync}
+          onChangeShareFiles={setShareFiles}
+        />
       );
     }
     if (source === "file" && filePlaylist) {
       return (
-        <>
-          <SettingsGroup>
-            {nameRow}
-            <SettingsRow
-              label="Download missing tracks"
-              help={
-                fileDownloadMissing
-                  ? "Tracks not in your Library download with your sources."
-                  : "Tracks not in your Library are saved without downloading."
-              }
-            >
-              <PillToggle
-                checked={fileDownloadMissing}
-                aria-label="Download missing tracks"
-                onChange={(event) => setFileDownloadMissing(event.target.checked)}
-                disabled={importing}
-              />
-            </SettingsRow>
-          </SettingsGroup>
-          <ImportTracks
-            tracks={filePlaylist.tracks.map((track) => ({
-              artistName: track.artistName,
-              title: track.trackName,
-            }))}
-            total={filePlaylist.tracks.length}
-            skipped={filePlaylist.skipped}
-            skippedReason="Skipped entries with missing artist or track details."
-          />
-        </>
+        <SelectedFileImportView
+          playlistName={playlistName}
+          importing={importing}
+          filePlaylist={filePlaylist}
+          fileDownloadMissing={fileDownloadMissing}
+          onChangeName={setPlaylistNameDraft}
+          onChangeDownloadMissing={setFileDownloadMissing}
+        />
       );
     }
     return (
-      <>
-        <SettingsGroup>
-          {nameRow}
-          {pluginImportList?.sync === false ? null : (
-            <>
-              <SettingsRow label="Sync" htmlFor="playlist-import-interval">
-                <Select
-                  id="playlist-import-interval"
-                  value={syncIntervalHours}
-                  onChange={setSyncIntervalHours}
-                  disabled={importing}
-                  options={SYNC_INTERVAL_OPTIONS}
-                />
-              </SettingsRow>
-              <SettingsRow label="Keep tracks removed on sync">
-                <PillToggle
-                  checked={keepRemovedTracks}
-                  aria-label="Keep tracks removed on sync"
-                  onChange={(event) => setKeepRemovedTracks(event.target.checked)}
-                  disabled={importing}
-                />
-              </SettingsRow>
-            </>
-          )}
-        </SettingsGroup>
-        <ImportTracks
-          tracks={previewTracks.map((track) => ({
-            artistName: track.artistName,
-            title: track.trackName,
-          }))}
-          total={previewTrackCount}
-          skipped={previewSkipped}
-          skippedReason={
-            SKIPPED_REASONS[source] ?? "Skipped entries with missing artist or track details."
-          }
-          loading={previewLoading}
-        />
-      </>
+      <SelectedExternalImportView
+        source={source}
+        playlistName={playlistName}
+        importing={importing}
+        allowSync={pluginImportList?.sync !== false}
+        syncIntervalHours={syncIntervalHours}
+        keepRemovedTracks={keepRemovedTracks}
+        previewTracks={preview.previewTracks}
+        previewTrackCount={preview.previewTrackCount}
+        previewSkipped={preview.previewSkipped}
+        previewLoading={preview.previewLoading}
+        onChangeName={setPlaylistNameDraft}
+        onChangeSyncInterval={setSyncIntervalHours}
+        onChangeKeepRemoved={setKeepRemovedTracks}
+      />
     );
   };
 
   const renderSource = () => {
-    if (source === "file") {
-      return (
-        <SettingsGroup>
-          <SettingsRow
-            label="Playlist file"
-            htmlFor="playlist-import-file"
-            help={fileError || "Choose an M3U playlist exported from any player."}
-            tone={fileError ? "error" : "default"}
-            stack
-          >
-            <input
-              id="playlist-import-file"
-              type="file"
-              className="input"
-              accept=".m3u,.m3u8,audio/x-mpegurl,audio/mpegurl"
-              onChange={(event) => void handleChooseFile(event.target.files?.[0])}
-              disabled={importing}
-            />
-          </SettingsRow>
-        </SettingsGroup>
-      );
-    }
-    if (source === "aurral") {
-      return loadRow({
-        id: "playlist-import-share-url",
-        label: "Share link or code",
-        help: "Paste a share link or code from aurral.org.",
-        error: shareError,
-        value: shareUrl,
-        placeholder: "https://aurral.org/s/… or code",
-        loading: sharePreview.isFetching,
-        onChange: setShareUrl,
-        onLoad: handleLoadShare,
-      });
-    }
-    if (pluginId) {
-      return loadRow({
-        id: "playlist-import-plugin-url",
-        label: "Playlist link",
-        help: pluginImportList
-          ? `Use a link from ${pluginImportList.hosts.join(", ")}. Plugins can take up to 2 minutes.`
-          : "",
-        error: linkError,
-        value: youtubeUrl,
-        placeholder: "https://…",
-        loading: previewLoading,
-        onChange: handleYoutubeUrlChange,
-        onLoad: handlePreviewYoutube,
-      });
-    }
-    if (source === "youtube") {
-      return loadRow({
-        id: "playlist-import-youtube-url",
-        label: "Playlist URL",
-        help: "Use a public YouTube or YouTube Music playlist.",
-        error: linkError,
-        value: youtubeUrl,
-        placeholder: "https://music.youtube.com/playlist?list=…",
-        loading: previewLoading,
-        onChange: handleYoutubeUrlChange,
-        onLoad: handlePreviewYoutube,
-      });
-    }
-    if (source === "spotify" && !spotifyStatus.connected) {
-      return (
-        <SettingsGroup>
-          <SettingsRow label="Spotify account" help="Connect to see your playlists.">
-            <button
-              type="button"
-              className="btn btn-primary btn-sm"
-              onClick={() => (HOSTED ? continueOnServer() : connectSpotify.mutate())}
-              disabled={spotifyLoading || importing}
-            >
-              {spotifyLoading ? <DotLoader size="sm" label={null} /> : null}
-              Connect Spotify
-            </button>
-          </SettingsRow>
-        </SettingsGroup>
-      );
-    }
-    if (source === "listenbrainz" && !listenBrainzStatus.connected) {
-      return (
-        <SettingsGroup>
-          <SettingsRow
-            label="ListenBrainz account"
-            help={listenBrainzLoading ? "Checking…" : "Connect ListenBrainz in Settings first."}
-          >
-            <SettingsLink
-              to="listening/listenbrainz"
-              className="btn btn-secondary btn-sm"
-              onClick={onClose}
-            >
-              Open Settings
-            </SettingsLink>
-          </SettingsRow>
-        </SettingsGroup>
-      );
-    }
-    if (source === "lastfm" && !lastfmUsername) {
-      return (
-        <SettingsGroup>
-          <SettingsRow
-            label="Last.fm username"
-            htmlFor="playlist-import-lastfm-username"
-            help="Loads your Library, Mix, and Recommended stations. Saved for future syncs."
-            stack
-          >
-            <div className="playlist-import__load">
-              <input
-                id="playlist-import-lastfm-username"
-                type="text"
-                className="input"
-                value={lastfmUsernameDraft}
-                onChange={(event) => setLastfmUsernameDraft(event.target.value)}
-                onKeyDown={(event) => {
-                  if (event.key === "Enter") loadLastfmPlaylists(lastfmUsernameDraft);
-                }}
-                autoComplete="off"
-                disabled={lastfmLoading || importing}
-              />
-              <button
-                type="button"
-                className="btn btn-secondary"
-                onClick={() => loadLastfmPlaylists(lastfmUsernameDraft)}
-                disabled={lastfmLoading || !lastfmUsernameDraft.trim() || importing}
-              >
-                {lastfmLoading ? <DotLoader size="sm" label={null} /> : null}
-                Load
-              </button>
-            </div>
-          </SettingsRow>
-        </SettingsGroup>
-      );
-    }
-    const listLoading =
-      source === "spotify"
-        ? spotifyLoading
-        : source === "listenbrainz"
-          ? listenBrainzLoading
-          : lastfmLoading;
+    const connectPane = ImportSourceConnectPane({
+      source,
+      pluginId,
+      pluginImportList,
+      fileError,
+      shareError: preview.shareError,
+      shareUrl,
+      shareFetching: queries.sharePreview.isFetching,
+      linkError: preview.linkError,
+      youtubeUrl,
+      previewLoading: preview.previewLoading,
+      spotifyConnected: queries.spotifyStatus.connected,
+      spotifyLoading: queries.spotifyLoading,
+      listenBrainzConnected: queries.listenBrainzStatus.connected,
+      listenBrainzLoading: queries.listenBrainzLoading,
+      lastfmUsername: queries.lastfmUsername,
+      lastfmUsernameDraft,
+      lastfmLoading: queries.lastfmLoading,
+      importing,
+      onChooseFile: (file) => void handleChooseFile(file),
+      onChangeShareUrl: setShareUrl,
+      onLoadShare: handleLoadShare,
+      onChangeYoutubeUrl: (value) => {
+        setYoutubeUrl(value);
+        setPlaylistNameDraft(null);
+        linkPreview.reset();
+      },
+      onPreviewYoutube: handlePreviewYoutube,
+      onConnectSpotify: () => (HOSTED ? continueOnServer() : queries.connectSpotify.mutate()),
+      onClose,
+      onChangeLastfmDraft: setLastfmUsernameDraft,
+      onLoadLastfm: loadLastfmPlaylists,
+    });
+    if (connectPane) return connectPane;
+
+    const { listLoading, displayName } = resolveConnectedAccountMeta({
+      source,
+      sourceLabel,
+      spotifyLoading: queries.spotifyLoading,
+      listenBrainzLoading: queries.listenBrainzLoading,
+      lastfmLoading: queries.lastfmLoading,
+      spotifyDisplayName: queries.spotifyStatus.displayName,
+      listenBrainzDisplayName: queries.listenBrainzStatus.displayName,
+      lastfmUsername: queries.lastfmUsername,
+    });
+
     return (
       <>
         <SettingsGroup>
-          <SettingsRow
-            label={`Signed in as ${
-              (source === "spotify"
-                ? spotifyStatus
-                : source === "listenbrainz"
-                  ? listenBrainzStatus
-                  : { displayName: lastfmUsername }
-              ).displayName || sourceLabel
-            }`}
-          >
-            {source === "spotify" ? (
-              <button
-                type="button"
-                className="btn btn-secondary btn-sm"
-                onClick={() => disconnectSpotifyAccount.mutate()}
-                disabled={spotifyLoading || importing}
-              >
-                Disconnect
-              </button>
-            ) : source === "lastfm" ? (
-              <button
-                type="button"
-                className="btn btn-secondary btn-sm"
-                onClick={changeLastfmUsername}
-                disabled={lastfmLoading || importing}
-              >
-                Change
-              </button>
-            ) : null}
+          <SettingsRow label={`Signed in as ${displayName}`}>
+            <SourceAccountActionButton
+              source={source}
+              spotifyLoading={queries.spotifyLoading}
+              lastfmLoading={queries.lastfmLoading}
+              importing={importing}
+              onDisconnectSpotify={() => queries.disconnectSpotifyAccount.mutate()}
+              onChangeLastfm={changeLastfmUsername}
+            />
           </SettingsRow>
         </SettingsGroup>
         <SettingsGroup
@@ -1203,35 +1814,25 @@ export function PlaylistImportModal({
               />
             </div>
           ) : null}
-          {listLoading && playlists.length === 0 ? (
-            <p className="settings-loading">
-              <DotLoader size="sm" label={null} />
-              Loading playlists…
-            </p>
-          ) : filteredPlaylists.length === 0 ? (
-            <SettingsNote>No playlists found</SettingsNote>
-          ) : (
-            filteredPlaylists.map((playlist) => (
-              <button
-                key={playlist.id}
-                type="button"
-                className="settings-service"
-                onClick={() => handleSelectPlaylist(playlist)}
-                disabled={importing}
-              >
-                <span className="settings-service__name">{playlist.name}</span>
-                <span className="settings-service__status settings-service__status--muted">
-                  {getPlaylistMeta(playlist)}
-                </span>
-                <ChevronRight className="settings-service__chevron" aria-hidden="true" />
-              </button>
-            ))
-          )}
+          <ConnectedPlaylistsBody
+            listLoading={listLoading}
+            playlistsCount={playlists.length}
+            filteredPlaylists={filteredPlaylists}
+            importing={importing}
+            onSelectPlaylist={(playlist) => {
+              setPickedPlaylist(playlist);
+              setPlaylistNameDraft(null);
+            }}
+          />
         </SettingsGroup>
       </>
     );
   };
 
+  const selected = preview.selectedPlaylist;
+  const paneHeader = buildImportPaneHeader(selected, sourceLabel, clearSelection, () =>
+    setView("nav"),
+  );
   return (
     <SettingsShell
       label="Import"
@@ -1239,61 +1840,33 @@ export function PlaylistImportModal({
       onClose={onClose}
       closeDisabled={importing}
       nav={
-        <nav className="settings-dialog__group" aria-label="Import from">
-          {importSources.map((entry) => {
-            const active = entry.id === source;
-            return (
-              <button
-                key={entry.id}
-                type="button"
-                className={`settings-dialog__link${active ? " is-active" : ""}`}
-                aria-current={active ? "page" : undefined}
-                onClick={() => {
-                  if (!active) selectSource(entry.id);
-                  setView("pane");
-                }}
-                disabled={importing}
-              >
-                {entry.label}
-              </button>
-            );
-          })}
-        </nav>
+        <PlaylistImportNav
+          importSources={importSources}
+          source={source}
+          importing={importing}
+          onSelectSource={(nextSource) => {
+            if (nextSource !== source) selectSource(nextSource);
+            setView("pane");
+          }}
+        />
       }
     >
       <SettingsPane
-        crumbs={
-          selectedPlaylist
-            ? [{ label: "Import" }, { label: sourceLabel, onClick: clearSelection }]
-            : [{ label: "Import" }]
-        }
-        title={selectedPlaylist ? selectedPlaylist.name : sourceLabel}
-        backLabel={selectedPlaylist ? `Back to ${sourceLabel}` : "Back to import"}
-        onBack={selectedPlaylist ? clearSelection : () => setView("nav")}
+        {...paneHeader}
         closeLabel="Close import"
         onClose={onClose}
         closeDisabled={importing}
         actions={
-          selectedPlaylist ? (
-            <button
-              type="button"
-              className="btn btn-primary btn-sm"
-              onClick={
-                source === "aurral"
-                  ? handleImportShare
-                  : source === "file"
-                    ? handleImportFile
-                    : handleImportExternal
-              }
-              disabled={importing || !canImport}
-            >
-              {importing ? <DotLoader size="sm" label={null} /> : null}
-              {importCount > 0 ? `Import ${formatTrackTotal(importCount)}` : "Import"}
-            </button>
-          ) : null
+          <ImportPaneActionButton
+            selected={Boolean(selected)}
+            importing={importing}
+            canImport={canImport}
+            importCount={importCount}
+            onClick={handleImportAction}
+          />
         }
       >
-        {selectedPlaylist ? renderSelected() : renderSource()}
+        {selected ? renderSelected() : renderSource()}
       </SettingsPane>
     </SettingsShell>
   );

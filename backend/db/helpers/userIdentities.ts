@@ -59,7 +59,7 @@ export const userIdentityOps = {
     return toOptionalIdentity(getByIdStmt.get(parseInt(String(id), 10)));
   },
   countForUser(userId: number) {
-    return countForUserStmt.get(parseInt(String(userId), 10))!.count;
+    return countForUserStmt.get(parseInt(String(userId), 10))?.count ?? 0;
   },
   unlink(id: number) {
     const result = deleteByIdStmt.run(parseInt(String(id), 10));

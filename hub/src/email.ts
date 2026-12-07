@@ -37,8 +37,10 @@ const clean = (value: string | undefined) => {
 
 function parseFrom(raw: string): string | EmailAddress {
   const match = DISPLAY_FROM.exec(raw.trim());
-  if (!match) return raw.trim();
-  return { name: match[1]!.trim(), email: match[2]!.trim() };
+  const name = match?.[1]?.trim();
+  const email = match?.[2]?.trim();
+  if (!name || !email) return raw.trim();
+  return { name, email };
 }
 
 export function emailConfig(env: EmailEnv): EmailConfig {

@@ -46,6 +46,11 @@ export function setConnectConfig(update: Partial<ConnectConfig>): ConnectConfig 
   return next;
 }
 
+const isPrivateIpv4 = (address: string) =>
+  address.startsWith("10.") ||
+  address.startsWith("192.168.") ||
+  /^172\.(1[6-9]|2\d|3[01])\./.test(address);
+
 export function detectLanHints(port = Number(process.env.PORT || 3001)): string[] {
   let interfaces: NodeJS.Dict<os.NetworkInterfaceInfo[]>;
   try {
@@ -56,14 +61,8 @@ export function detectLanHints(port = Number(process.env.PORT || 3001)): string[
   const candidates: string[] = [];
   for (const details of Object.values(interfaces)) {
     for (const detail of details ?? []) {
-      if (!detail || detail.internal || detail.family !== "IPv4") continue;
-      if (
-        detail.address.startsWith("10.") ||
-        detail.address.startsWith("192.168.") ||
-        /^172\.(1[6-9]|2\d|3[01])\./.test(detail.address)
-      ) {
-        candidates.push(`http://${detail.address}:${port}`);
-      }
+      if (detail.internal || detail.family !== "IPv4") continue;
+      if (isPrivateIpv4(detail.address)) candidates.push(`http://${detail.address}:${port}`);
     }
   }
   return normalizeLanHints(candidates);

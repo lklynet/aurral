@@ -240,12 +240,9 @@ async function fetchEffectiveClaims(oidc: DiscoveryConfig, tokens: OidcTokens, c
 
 function discoveryFailure(error: unknown) {
   const cause = error instanceof Error ? error.cause : undefined;
-  const reason =
-    cause instanceof Response
-      ? `HTTP ${cause.status}`
-      : cause instanceof Error
-        ? cause.message
-        : undefined;
+  let reason: string | undefined;
+  if (cause instanceof Response) reason = `HTTP ${cause.status}`;
+  else if (cause instanceof Error) reason = cause.message;
   return [error instanceof Error ? error.message : String(error), reason]
     .filter(Boolean)
     .join(": ");
@@ -516,7 +513,10 @@ export function exchangeOidcCallback(
   if (pending.linked) {
     return { linked: true, user: pending.user };
   }
-  const session = createSession(pending.user!.id, request.ip, request.userAgent);
+  if (!pending.user) {
+    throw Object.assign(new Error("OIDC login session expired"), { status: 400 });
+  }
+  const session = createSession(pending.user.id, request.ip, request.userAgent);
   return {
     linked: false,
     token: session.token,

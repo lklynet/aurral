@@ -100,6 +100,7 @@ test("a monitoring change that cannot load releases leaves the artist as it was"
     user: admin,
   });
 
+  assert.ok("error" in result);
   assert.equal(result.statusCode, 503);
   assert.equal(management("artist", artist.id), "none");
 });
@@ -111,6 +112,7 @@ test("adding an artist through monitoring needs permission to add artists", asyn
     user: { id: 1, username: "test", role: "user", permissions: { changeMonitoring: true } },
   });
 
+  assert.ok("error" in result);
   assert.equal(result.statusCode, 403);
   assert.equal(
     db

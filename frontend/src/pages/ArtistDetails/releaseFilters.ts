@@ -20,11 +20,9 @@ export const matchesReleaseGroupTab = (
   const isCompilation = hasReleaseGroupType(releaseGroup, "Compilation");
   if (tab === "compilations") return isCompilation;
   if (isCompilation) return false;
-  if (tab === "singles") {
-    const primaryType = releaseGroup?.["primary-type"];
-    return primaryType !== undefined && ["EP", "Single"].includes(primaryType);
-  }
-  return releaseGroup?.["primary-type"] === "Album";
+  const primaryType = releaseGroup?.["primary-type"];
+  if (tab === "singles") return primaryType === "EP" || primaryType === "Single";
+  return primaryType === "Album";
 };
 
 export const matchesDiscographyTab = (release: ReleaseGroup, tab: string) =>

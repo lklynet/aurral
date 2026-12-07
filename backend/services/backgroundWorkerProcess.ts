@@ -8,6 +8,7 @@ const group = WORKER_GROUPS.find((name) => name === process.env.AURRAL_BACKGROUN
 if (!group || !process.send) {
   throw new Error("Background worker process requires a supervised queue group");
 }
+const sendToSupervisor = process.send.bind(process);
 const isMediaWorker = group === MEDIA_WORKER_GROUP;
 
 function exitAfterReporting(label: string) {
@@ -15,7 +16,7 @@ function exitAfterReporting(label: string) {
     logger.error("system", label, error ?? undefined);
     if (!process.connected) process.exit(1);
     const reason = `Worker crashed: ${safeLogDiagnostic(error)}`;
-    process.send!({ type: "crashed", reason }, () => process.exit(1));
+    sendToSupervisor({ type: "crashed", reason }, () => process.exit(1));
   };
 }
 process.on("uncaughtException", exitAfterReporting("Uncaught Exception:"));
@@ -63,6 +64,62 @@ function isSupervisorMessage(value: unknown): value is SupervisorMessage {
   return value.type === "download-owner-command" && typeof value.requestId === "number";
 }
 
+async function executeMediaWorkerCommand(method: string, args: unknown[]) {
+  if (!method.startsWith("media:")) {
+    throw new Error(`Unsupported media worker command: ${method}`);
+  }
+  const { mediaWorkerCommands } = await import("./mediaWorkerCommands.ts");
+  const command = method.slice("media:".length);
+  if (!isOwnKey(mediaWorkerCommands, command)) {
+    throw new Error(`Unsupported media worker command: ${method}`);
+  }
+  const result: unknown = await Reflect.apply(mediaWorkerCommands[command], undefined, args);
+  return result;
+}
+
+async function executeDownloadOwnerCommand(method: string, args: unknown[]) {
+  if (method.startsWith("media:")) {
+    throw new Error(`Media commands must run in the media worker: ${method}`);
+  }
+  const [{ invalidateFlowPlaylistConfigCache }, { downloadOwnerCommands }] = await Promise.all([
+    import("./playlists/flowPlaylistConfig.ts"),
+    import("./downloadJobs/downloadOwnerCommands.ts"),
+  ]);
+  if (!isOwnKey(downloadOwnerCommands, method)) {
+    throw new Error("Unsupported download worker command");
+  }
+  invalidateFlowPlaylistConfigCache();
+  const result: unknown = await Reflect.apply(downloadOwnerCommands[method], undefined, args);
+  return result;
+}
+
+function readErrorRetryUntil(error: unknown) {
+  if (!(error instanceof Error) || !("retryUntil" in error)) return undefined;
+  return typeof error.retryUntil === "number" && Number.isFinite(error.retryUntil)
+    ? error.retryUntil
+    : undefined;
+}
+
+function reportWorkerCommandFailure(requestId: number, method: unknown, error: unknown) {
+  const failure = asAppError(error);
+  logger.error("workers", "Worker command failed", {
+    group,
+    method,
+    requestId,
+    reason: failure?.message || String(error),
+  });
+  if (!process.connected) return;
+  const retryUntil = readErrorRetryUntil(error);
+  sendToSupervisor({
+    type: "download-owner-response",
+    requestId,
+    error: failure?.message || String(error),
+    ...(failure?.code !== undefined && { errorCode: failure.code }),
+    ...(failure?.statusCode !== undefined && { errorStatusCode: failure.statusCode }),
+    ...(retryUntil !== undefined && { errorRetryUntil: retryUntil }),
+  });
+}
+
 async function handleWorkerCommand(
   message: Extract<SupervisorMessage, { type: "download-owner-command" }>,
 ) {
@@ -71,62 +128,14 @@ async function handleWorkerCommand(
     if (typeof method !== "string" || !Array.isArray(args)) {
       throw new Error("Unsupported background worker command");
     }
-    if (isMediaWorker) {
-      if (!method.startsWith("media:")) {
-        throw new Error(`Unsupported media worker command: ${method}`);
-      }
-      const { mediaWorkerCommands } = await import("./mediaWorkerCommands.ts");
-      const command = method.slice("media:".length);
-      if (!isOwnKey(mediaWorkerCommands, command)) {
-        throw new Error(`Unsupported media worker command: ${method}`);
-      }
-      const result: unknown = await Reflect.apply(mediaWorkerCommands[command], undefined, args);
-      if (process.connected) {
-        process.send!({ type: "download-owner-response", requestId, result });
-      }
-      return;
-    }
-    if (method.startsWith("media:")) {
-      throw new Error(`Media commands must run in the media worker: ${method}`);
-    }
-    const [{ invalidateFlowPlaylistConfigCache }, { downloadOwnerCommands }] = await Promise.all([
-      import("./playlists/flowPlaylistConfig.ts"),
-      import("./downloadJobs/downloadOwnerCommands.ts"),
-    ]);
-    if (!isOwnKey(downloadOwnerCommands, method)) {
-      throw new Error("Unsupported download worker command");
-    }
-    invalidateFlowPlaylistConfigCache();
-    const result: unknown = await Reflect.apply(downloadOwnerCommands[method], undefined, args);
-    if (process.connected) {
-      process.send!({ type: "cache-invalidate", cache: "playlists" });
-      process.send!({ type: "download-owner-response", requestId, result });
-    }
+    const result = isMediaWorker
+      ? await executeMediaWorkerCommand(method, args)
+      : await executeDownloadOwnerCommand(method, args);
+    if (!process.connected) return;
+    if (!isMediaWorker) sendToSupervisor({ type: "cache-invalidate", cache: "playlists" });
+    sendToSupervisor({ type: "download-owner-response", requestId, result });
   } catch (error) {
-    const failure = asAppError(error);
-    logger.error("workers", "Worker command failed", {
-      group,
-      method,
-      requestId,
-      reason: failure?.message || String(error),
-    });
-    if (process.connected) {
-      const retryUntil =
-        error instanceof Error &&
-        "retryUntil" in error &&
-        typeof error.retryUntil === "number" &&
-        Number.isFinite(error.retryUntil)
-          ? error.retryUntil
-          : undefined;
-      process.send!({
-        type: "download-owner-response",
-        requestId,
-        error: failure?.message || String(error),
-        ...(failure?.code !== undefined && { errorCode: failure.code }),
-        ...(failure?.statusCode !== undefined && { errorStatusCode: failure.statusCode }),
-        ...(retryUntil !== undefined && { errorRetryUntil: retryUntil }),
-      });
-    }
+    reportWorkerCommandFailure(requestId, method, error);
   }
 }
 
@@ -167,7 +176,7 @@ process.on("message", (received) => {
   if (received.type === "queue-wake") runtime?.wakeQueuedBackgroundWork();
   if (received.type === "retire") {
     if (isIdle()) void stop();
-    else if (process.connected) process.send!({ type: "busy" });
+    else if (process.connected) sendToSupervisor({ type: "busy" });
   }
 });
 process.once("SIGTERM", () => {
@@ -181,12 +190,12 @@ process.once("disconnect", () => {
 });
 
 runtime?.startGroupWorkers();
-process.send({ type: "ready", group });
+sendToSupervisor({ type: "ready", group });
 const heartbeat = setInterval(() => {
   if (process.connected) {
     const downloadOwnerStatus = runtime?.localDownloadOwner.getStatus() ?? null;
     const { rss, heapUsed } = process.memoryUsage();
-    process.send!({
+    sendToSupervisor({
       type: "heartbeat",
       group,
       memory: { rss, heapUsed },
@@ -197,8 +206,8 @@ const heartbeat = setInterval(() => {
     });
   }
 }, 5000);
-heartbeat.unref?.();
+heartbeat.unref();
 const idleCheck = setInterval(() => {
-  if (process.connected && isIdle()) process.send!({ type: "idle" });
+  if (process.connected && isIdle()) sendToSupervisor({ type: "idle" });
 }, 1000);
-idleCheck.unref?.();
+idleCheck.unref();

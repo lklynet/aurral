@@ -59,6 +59,27 @@ const trackInput = v.object({
   libraryTrackId: v.optional(v.nullable(id)),
 });
 
+const trimText = (value: string | null | undefined) => (value || "").trim();
+
+function parseTrackDownloadInput(body: v.InferOutput<typeof trackInput>) {
+  const releaseMbid = trimText(body.releaseMbid);
+  return {
+    artistName: trimText(body.artistName),
+    trackName: trimText(body.trackName),
+    albumName: trimText(body.albumName) || null,
+    artistMbid: trimText(body.artistMbid) || null,
+    albumMbid: trimText(body.albumMbid) || null,
+    releaseMbid: UUID_REGEX.test(releaseMbid) ? releaseMbid : null,
+    trackMbid: trimText(body.trackMbid) || null,
+    releaseYear: String(body.releaseYear || "").trim() || null,
+    durationMs: body.durationMs,
+    trackNumber: body.trackNumber,
+    discNumber: body.discNumber,
+    albumTrackCount: body.albumTrackCount,
+    albumTrackTitles: body.albumTrackTitles,
+  };
+}
+
 const statusQuery = v.object({
   albumIds: v.optional(v.union([v.string(), v.array(v.string())])),
 });
@@ -126,22 +147,7 @@ export default new Hono<AppEnv>()
     validate("json", trackInput),
     async (c) => {
       const body = c.req.valid("json");
-      const releaseMbid = String(body.releaseMbid || "").trim();
-      const track = {
-        artistName: String(body.artistName || "").trim(),
-        trackName: String(body.trackName || "").trim(),
-        albumName: String(body.albumName || "").trim() || null,
-        artistMbid: String(body.artistMbid || "").trim() || null,
-        albumMbid: String(body.albumMbid || "").trim() || null,
-        releaseMbid: UUID_REGEX.test(releaseMbid) ? releaseMbid : null,
-        trackMbid: String(body.trackMbid || "").trim() || null,
-        releaseYear: String(body.releaseYear || "").trim() || null,
-        durationMs: body.durationMs,
-        trackNumber: body.trackNumber,
-        discNumber: body.discNumber,
-        albumTrackCount: body.albumTrackCount,
-        albumTrackTitles: body.albumTrackTitles,
-      };
+      const track = parseTrackDownloadInput(body);
       if (!track.artistName || !track.trackName) {
         return c.json({ error: "artistName and trackName are required" }, 400);
       }
@@ -156,8 +162,10 @@ export default new Hono<AppEnv>()
             isErrorStatus(result.statusCode) ? result.statusCode : 400,
           );
         }
-        if (result.alreadyOwned) return c.json({ success: true, ...result }, 200);
-        if (!result.reused) invalidateRequestsCache();
+        if ("alreadyOwned" in result && result.alreadyOwned) {
+          return c.json({ success: true, ...result }, 200);
+        }
+        if (!("reused" in result && result.reused)) invalidateRequestsCache();
         return c.json({ success: true, ...result }, 202);
       } catch (error) {
         const failure = asAppError(error);
@@ -176,11 +184,11 @@ export default new Hono<AppEnv>()
       const albumIdArray = Array.isArray(albumIds) ? albumIds : albumIds.split(",");
       const statuses: Record<
         string,
-        Extract<ReturnType<typeof libraryManager.getAlbumStatuses>[number], { error?: undefined }>
+        Exclude<ReturnType<typeof libraryManager.getAlbumStatuses>[number], { error: string }>
       > = {};
       libraryManager.getAlbumStatuses(albumIdArray).forEach((status, index) => {
         const id = albumIdArray[index];
-        if (id && status.error === undefined) statuses[id] = status;
+        if (id && !isFailure(status)) statuses[id] = status;
       });
       return c.json(statuses, 200);
     } catch (error) {

@@ -193,29 +193,7 @@ function UsersGroup({ users }: { users: ReturnType<typeof useSettingsUsers> }) {
         </SettingsLink>
       }
     >
-      {users.isPending ? (
-        <p className="settings-loading">
-          <DotLoader size="sm" label={null} /> Loading users…
-        </p>
-      ) : users.isError ? (
-        <SettingsNote tone="warning">
-          Couldn&apos;t load users.{" "}
-          <button type="button" className="settings-link" onClick={() => users.refetch()}>
-            Try again
-          </button>
-        </SettingsNote>
-      ) : users.data.length === 0 ? (
-        <p className="settings-group__note">No users yet.</p>
-      ) : (
-        users.data.map((user) => (
-          <SettingsServiceRow
-            key={user.id}
-            to={user.id === me?.id ? "profile" : `users/${user.id}`}
-            name={user.username}
-            status={{ label: describeUser(user) }}
-          />
-        ))
-      )}
+      <UsersListBody users={users} meId={me?.id} />
       <SettingsServiceRow to="users/defaults" name="Default permissions" />
     </SettingsGroup>
   );
@@ -223,6 +201,87 @@ function UsersGroup({ users }: { users: ReturnType<typeof useSettingsUsers> }) {
 
 import { isGoogleOAuthConfigured } from "../settingsIndicators";
 export { isGoogleOAuthConfigured } from "../settingsIndicators";
+
+function UsersListBody({
+  users,
+  meId,
+}: {
+  users: ReturnType<typeof useSettingsUsers>;
+  meId: number | undefined;
+}) {
+  if (users.isPending) {
+    return (
+      <p className="settings-loading">
+        <DotLoader size="sm" label={null} /> Loading users…
+      </p>
+    );
+  }
+  if (users.isError) {
+    return (
+      <SettingsNote tone="warning">
+        Couldn&apos;t load users.{" "}
+        <button type="button" className="settings-link" onClick={() => users.refetch()}>
+          Try again
+        </button>
+      </SettingsNote>
+    );
+  }
+  if (users.data.length === 0) {
+    return <p className="settings-group__note">No users yet.</p>;
+  }
+  return (
+    <>
+      {users.data.map((user) => (
+        <SettingsServiceRow
+          key={user.id}
+          to={user.id === meId ? "profile" : `users/${user.id}`}
+          name={user.username}
+          status={{ label: describeUser(user) }}
+        />
+      ))}
+    </>
+  );
+}
+
+function buildDisableAccountsConfirmBody(
+  connectHost: string | null,
+  connectLoaded: boolean,
+  otherHubOnlyCount: number,
+) {
+  const parts: string[] = [];
+  if (connectHost || !connectLoaded) {
+    parts.push(`Aurral Connect goes offline, so ${connectHost ?? "its address"} stops working.`);
+  }
+  parts.push(
+    "Friends stop working, nobody can publish new playlists, and aurral.org sign-in turns off.",
+  );
+  if (otherHubOnlyCount > 0) {
+    const label = otherHubOnlyCount === 1 ? "1 user has" : `${otherHubOnlyCount} users have`;
+    parts.push(
+      `${label} no local password and won't be able to sign in until you set one for them.`,
+    );
+  } else {
+    parts.push("People with local passwords can still sign in at home.");
+  }
+  return parts.join(" ");
+}
+
+function resolveConnectHost(data: { enabled?: boolean; connectUrl?: string | null } | undefined) {
+  if (!data?.enabled || !data.connectUrl) return null;
+  return new URL(data.connectUrl).host;
+}
+
+function countHubOnlyUsers(
+  userList: ReturnType<typeof useSettingsUsers>["data"],
+  currentUserId: number | undefined,
+) {
+  const entries = userList ?? [];
+  const selfNeedsHub = Boolean(entries.find((entry) => entry.id === currentUserId)?.hubSignInOnly);
+  const otherHubOnlyCount = entries.filter(
+    (entry) => entry.id !== currentUserId && entry.hubSignInOnly,
+  ).length;
+  return { selfNeedsHub, otherHubOnlyCount };
+}
 
 function SignInAndAccessGroup({ users }: { users: ReturnType<typeof useSettingsUsers> }) {
   const { user } = useAuth();
@@ -240,13 +299,10 @@ function SignInAndAccessGroup({ users }: { users: ReturnType<typeof useSettingsU
     queryKey: queryKeys.connectStatus,
     queryFn: ({ signal }) => parseResponse(connectClient.$get({}, { init: { signal } })),
   });
-  const connectHost =
-    connect.data?.enabled && connect.data.connectUrl ? new URL(connect.data.connectUrl).host : null;
-  const selfNeedsHub = Boolean(users.data?.find((entry) => entry.id === user?.id)?.hubSignInOnly);
-  const otherHubOnlyCount = (users.data ?? []).filter(
-    (entry) => entry.id !== user?.id && entry.hubSignInOnly,
-  ).length;
+  const connectHost = resolveConnectHost(connect.data);
+  const { selfNeedsHub, otherHubOnlyCount } = countHubOnlyUsers(users.data, user?.id);
   const accountsOn = settings.security.aurralAccounts !== false;
+  const lockAccountsOn = accountsOn && selfNeedsHub;
 
   const saveAccounts = async (aurralAccounts: boolean) => {
     setSaving(true);
@@ -257,17 +313,15 @@ function SignInAndAccessGroup({ users }: { users: ReturnType<typeof useSettingsU
     void queryClient.invalidateQueries({ queryKey: queryKeys.mySessions(user?.id) });
   };
 
-  const confirmParts = [
-    ...(connectHost || !connect.isSuccess
-      ? [`Aurral Connect goes offline, so ${connectHost ?? "its address"} stops working.`]
-      : []),
-    "Friends stop working, nobody can publish new playlists, and aurral.org sign-in turns off.",
-    ...(otherHubOnlyCount > 0
-      ? [
-          `${otherHubOnlyCount === 1 ? "1 user has" : `${otherHubOnlyCount} users have`} no local password and won't be able to sign in until you set one for them.`,
-        ]
-      : ["People with local passwords can still sign in at home."]),
-  ];
+  const confirmBody = buildDisableAccountsConfirmBody(
+    connectHost,
+    connect.isSuccess,
+    otherHubOnlyCount,
+  );
+  const needsConfirmOff = [Boolean(connectHost), !connect.isSuccess, otherHubOnlyCount > 0].some(
+    Boolean,
+  );
+  const googleConfigured = Boolean(google.clientId && google.clientSecret && google.redirectUri);
 
   return (
     <SettingsGroup title="Sign-in & access">
@@ -286,7 +340,7 @@ function SignInAndAccessGroup({ users }: { users: ReturnType<typeof useSettingsU
         label="Allow aurral.org accounts"
         htmlFor="users-aurral-accounts"
         help={
-          accountsOn && selfNeedsHub
+          lockAccountsOn
             ? "Set a local password in Profile before turning this off."
             : "People here can link a free aurral.org account for sign-in, friends, public playlists, and Connect. Turning this off also takes Connect offline."
         }
@@ -294,13 +348,10 @@ function SignInAndAccessGroup({ users }: { users: ReturnType<typeof useSettingsU
         <PillToggle
           id="users-aurral-accounts"
           checked={accountsOn}
-          disabled={saving || (accountsOn && selfNeedsHub)}
+          disabled={saving || lockAccountsOn}
           aria-label="Allow aurral.org accounts"
           onChange={(event) => {
-            if (
-              !event.target.checked &&
-              (connectHost || !connect.isSuccess || otherHubOnlyCount > 0)
-            ) {
+            if (!event.target.checked && needsConfirmOff) {
               setConfirmOff(true);
             } else {
               void saveAccounts(event.target.checked);
@@ -312,16 +363,13 @@ function SignInAndAccessGroup({ users }: { users: ReturnType<typeof useSettingsU
         <SettingsServiceRow
           to="users/google"
           name="Google"
-          status={providerStatus(
-            google.enabled === true,
-            Boolean(google.clientId && google.clientSecret && google.redirectUri),
-          )}
+          status={providerStatus(google.enabled === true, googleConfigured)}
         />
       ) : null}
       <ConfirmModal
         open={confirmOff}
         title="Turn off aurral.org accounts?"
-        body={confirmParts.join(" ")}
+        body={confirmBody}
         confirmLabel="Turn off"
         busyLabel="Turning off…"
         tone="danger"

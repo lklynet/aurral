@@ -12,123 +12,144 @@ export type SavedSettings =
   | Partial<InferResponseType<typeof settingsClient.$get, 200>>
   | Partial<InferResponseType<typeof settingsClient.$post, 200>>;
 
+function normalizeNewsGroups(groups: NonNullable<StoredIntegrations["news"]>["groups"]) {
+  const g = groups ?? {};
+  return {
+    major: g.major !== false,
+    indie: g.indie !== false,
+    discovery: g.discovery !== false,
+    hiphop: g.hiphop !== false,
+    pop: g.pop !== false,
+    electronic: g.electronic !== false,
+    metal: g.metal !== false,
+    country: g.country !== false,
+    jazz: g.jazz !== false,
+    classical: g.classical !== false,
+    regional: g.regional !== false,
+    concerts: g.concerts !== false,
+  };
+}
+
+function normalizeNewsSettings(news: StoredIntegrations["news"] | undefined) {
+  return {
+    enabled: news?.enabled !== false,
+    feeds: news?.feeds ?? [],
+    groups: normalizeNewsGroups(news?.groups),
+  };
+}
+
+function normalizeDownloadIntegrations(raw: StoredIntegrations | undefined) {
+  return {
+    slskd: {
+      enabled: false,
+      url: "",
+      apiKey: "",
+      priority: 10,
+      preferredFormat: "flac",
+      preferredFormatStrict: false,
+      ...raw?.slskd,
+    },
+    prowlarr: {
+      enabled: false,
+      url: "",
+      apiKey: "",
+      indexers: {},
+      ...raw?.prowlarr,
+    },
+    nzbget: {
+      enabled: false,
+      url: "",
+      username: "",
+      password: "",
+      category: "aurral",
+      priority: 20,
+      completedPath: "",
+      ...raw?.nzbget,
+    },
+    sabnzbd: {
+      enabled: false,
+      url: "",
+      apiKey: "",
+      category: "aurral",
+      priority: 20,
+      ...raw?.sabnzbd,
+    },
+    tidarr: {
+      enabled: false,
+      url: "",
+      apiKey: "",
+      priority: 20,
+      ...raw?.tidarr,
+    },
+    qbittorrent: {
+      enabled: false,
+      url: "",
+      username: "",
+      password: "",
+      category: "aurral",
+      priority: 30,
+      ...raw?.qbittorrent,
+    },
+    ytdlp: {
+      enabled: true,
+      priority: 50,
+      stagingPath: "",
+      cookiesPath: "",
+      ...raw?.ytdlp,
+    },
+    deemix: {
+      enabled: false,
+      url: "",
+      bitrate: 9,
+      priority: 15,
+      ...raw?.deemix,
+    },
+  };
+}
+
+function normalizeIntegrations(raw: StoredIntegrations | undefined) {
+  const metadata: NonNullable<StoredIntegrations["metadata"]> = raw?.metadata ?? {};
+  return {
+    news: normalizeNewsSettings(raw?.news),
+    ...normalizeDownloadIntegrations(raw),
+    ticketmaster: {
+      apiKey: "",
+      searchRadiusMiles: 250,
+      ...raw?.ticketmaster,
+    },
+    metadata: { baseUrl: metadata.baseUrl ?? "" },
+    ...(raw?.google && { google: raw.google }),
+    general: raw?.general ?? {},
+    webhooks: raw?.webhooks ?? [],
+  };
+}
+
+function normalizeInbox(inbox: SavedSettings["inbox"]) {
+  return {
+    releases: inbox?.releases !== false,
+    shows: inbox?.shows !== false,
+    news: inbox?.news !== false,
+    recommendedNews: inbox?.recommendedNews === true,
+    discoveries: inbox?.discoveries !== false,
+  };
+}
+
 export const normalizeSettings = (savedSettings: SavedSettings) => {
-  const metadata: NonNullable<StoredIntegrations["metadata"]> =
-    savedSettings.integrations?.metadata || {};
-  const news = savedSettings.integrations?.news;
   const qualityProfile: Partial<QualityProfile> | undefined = savedSettings.qualityProfile;
   return {
     ...savedSettings,
     dateTimeFormat: normalizeDateTimeFormat(savedSettings.dateTimeFormat),
     downloadFolderPath: String(savedSettings.downloadFolderPath || "").trim(),
     pathMappings: Array.isArray(savedSettings.pathMappings) ? savedSettings.pathMappings : [],
-    inbox: {
-      releases: savedSettings.inbox?.releases !== false,
-      shows: savedSettings.inbox?.shows !== false,
-      news: savedSettings.inbox?.news !== false,
-      recommendedNews: savedSettings.inbox?.recommendedNews === true,
-      discoveries: savedSettings.inbox?.discoveries !== false,
-    },
+    inbox: normalizeInbox(savedSettings.inbox),
     qualityProfile,
     security: {
-      ...(savedSettings.security || {}),
+      ...savedSettings.security,
       localNetworkBypass: {
-        enabled: savedSettings?.security?.localNetworkBypass?.enabled === true,
+        enabled: savedSettings.security?.localNetworkBypass?.enabled === true,
       },
     },
-    integrations: {
-      news: {
-        enabled: news?.enabled !== false,
-        feeds: news?.feeds ?? [],
-        groups: {
-          major: news?.groups?.major !== false,
-          indie: news?.groups?.indie !== false,
-          discovery: news?.groups?.discovery !== false,
-          hiphop: news?.groups?.hiphop !== false,
-          pop: news?.groups?.pop !== false,
-          electronic: news?.groups?.electronic !== false,
-          metal: news?.groups?.metal !== false,
-          country: news?.groups?.country !== false,
-          jazz: news?.groups?.jazz !== false,
-          classical: news?.groups?.classical !== false,
-          regional: news?.groups?.regional !== false,
-          concerts: news?.groups?.concerts !== false,
-        },
-      },
-      slskd: {
-        enabled: false,
-        url: "",
-        apiKey: "",
-        priority: 10,
-        preferredFormat: "flac",
-        preferredFormatStrict: false,
-        ...(savedSettings.integrations?.slskd || {}),
-      },
-      prowlarr: {
-        enabled: false,
-        url: "",
-        apiKey: "",
-        indexers: {},
-        ...(savedSettings.integrations?.prowlarr || {}),
-      },
-      nzbget: {
-        enabled: false,
-        url: "",
-        username: "",
-        password: "",
-        category: "aurral",
-        priority: 20,
-        completedPath: "",
-        ...(savedSettings.integrations?.nzbget || {}),
-      },
-      sabnzbd: {
-        enabled: false,
-        url: "",
-        apiKey: "",
-        category: "aurral",
-        priority: 20,
-        ...(savedSettings.integrations?.sabnzbd || {}),
-      },
-      tidarr: {
-        enabled: false,
-        url: "",
-        apiKey: "",
-        priority: 20,
-        ...(savedSettings.integrations?.tidarr || {}),
-      },
-      qbittorrent: {
-        enabled: false,
-        url: "",
-        username: "",
-        password: "",
-        category: "aurral",
-        priority: 30,
-        ...(savedSettings.integrations?.qbittorrent || {}),
-      },
-      ytdlp: {
-        enabled: true,
-        priority: 50,
-        stagingPath: "",
-        cookiesPath: "",
-        ...(savedSettings.integrations?.ytdlp || {}),
-      },
-      deemix: {
-        enabled: false,
-        url: "",
-        bitrate: 9,
-        priority: 15,
-        ...(savedSettings.integrations?.deemix || {}),
-      },
-      ticketmaster: {
-        apiKey: "",
-        searchRadiusMiles: 250,
-        ...(savedSettings.integrations?.ticketmaster || {}),
-      },
-      metadata: { baseUrl: metadata.baseUrl ?? "" },
-      ...(savedSettings.integrations?.google && { google: savedSettings.integrations.google }),
-      general: savedSettings.integrations?.general || {},
-      webhooks: savedSettings.integrations?.webhooks || [],
-    },
+    integrations: normalizeIntegrations(savedSettings.integrations),
   };
 };
 

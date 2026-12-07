@@ -27,7 +27,7 @@ import { useTrackSaveActions } from "../hooks/useTrackSaveActions";
 import "./TrendingPage.css";
 
 export default function TrendingGenrePage() {
-  const genreId = useParams().genreId!;
+  const genreId = useParams().genreId ?? "";
   const navigate = useNavigate();
   const { data: chart, error, isPending, refetch } = useQuery(trendingGenreQueryOptions(genreId));
   const title = chart ? `Top ${chart.name}` : "Genre chart";

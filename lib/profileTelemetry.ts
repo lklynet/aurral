@@ -35,6 +35,23 @@ const canonicalGenreKey = (value: string) =>
     .toLowerCase()
     .replace(/[^\p{L}\p{N}]+/gu, "");
 
+function interpolatePercentile(
+  medianListeners: number,
+  points: { p: number; listeners: number }[],
+) {
+  const logVal = Math.log10(medianListeners);
+  for (let i = 1; i < points.length; i++) {
+    const prev = points[i - 1];
+    const curr = points[i];
+    if (!prev || !curr || medianListeners > curr.listeners) continue;
+    const logPrev = Math.log10(Math.max(1, prev.listeners));
+    const logCurr = Math.log10(Math.max(1, curr.listeners));
+    const t = logCurr > logPrev ? (logVal - logPrev) / (logCurr - logPrev) : 0;
+    return Math.max(1, Math.min(99, Math.round(prev.p + t * (curr.p - prev.p))));
+  }
+  return null;
+}
+
 export function computeObscurityPercentile(
   medianListeners: number,
   pool: PoolStats | null | undefined,
@@ -43,26 +60,12 @@ export function computeObscurityPercentile(
   const points = [...pool.artists.percentiles]
     .filter((pt) => pt.listeners > 0)
     .sort((a, b) => a.p - b.p);
-  if (!points.length) return null;
   const first = points[0];
   const last = points[points.length - 1];
   if (!first || !last) return null;
   if (medianListeners <= first.listeners) return Math.max(1, Math.round(first.p));
   if (medianListeners >= last.listeners) return Math.min(99, Math.round(last.p));
-  const logVal = Math.log10(medianListeners);
-  for (let i = 1; i < points.length; i++) {
-    const prev = points[i - 1];
-    const curr = points[i];
-    if (!prev || !curr) continue;
-    if (medianListeners <= curr.listeners) {
-      const logPrev = Math.log10(Math.max(1, prev.listeners));
-      const logCurr = Math.log10(Math.max(1, curr.listeners));
-      const t = logCurr > logPrev ? (logVal - logPrev) / (logCurr - logPrev) : 0;
-      const pct = prev.p + t * (curr.p - prev.p);
-      return Math.max(1, Math.min(99, Math.round(pct)));
-    }
-  }
-  return null;
+  return interpolatePercentile(medianListeners, points);
 }
 
 export function computeGenreLift(
@@ -106,19 +109,37 @@ type OverlapSource = {
   } | null;
 };
 
-export function computeTasteOverlap(
-  viewer: OverlapSource | null | undefined,
-  friend: OverlapSource | null | undefined,
-): TasteOverlap | null {
-  if (!viewer || !friend) return null;
-  if (!viewer.artists.length && !viewer.stats?.genres?.length) return null;
-  if (!friend.artists.length && !friend.stats?.genres?.length) return null;
+const indexGenres = (source: OverlapSource) =>
+  new Map(
+    (source.stats?.genres ?? []).flatMap((g) => {
+      const key = canonicalGenreKey(g.key || g.name);
+      return key ? [[key, g] as const] : [];
+    }),
+  );
 
-  const viewerArtists = new Map<string, { name: string; plays: number }>();
-  for (const a of viewer.artists) {
-    const key = norm(a.name);
-    if (key) viewerArtists.set(key, { name: a.name, plays: a.plays });
+function computeGenreCosine(
+  viewerGenres: Map<string, { name: string; share: number }>,
+  friendGenres: Map<string, { name: string; share: number }>,
+) {
+  const sharedGenres: string[] = [];
+  if (!viewerGenres.size || !friendGenres.size) return { genreCosine: 0, sharedGenres };
+  let dot = 0;
+  let magA = 0;
+  let magB = 0;
+  for (const g of viewerGenres.values()) magA += g.share * g.share;
+  for (const [key, g] of friendGenres) {
+    magB += g.share * g.share;
+    const other = viewerGenres.get(key);
+    if (!other) continue;
+    dot += g.share * other.share;
+    sharedGenres.push(g.name);
   }
+  const genreCosine = magA > 0 && magB > 0 ? dot / (Math.sqrt(magA) * Math.sqrt(magB)) : 0;
+  return { genreCosine, sharedGenres };
+}
+
+function compareOverlapArtists(viewer: OverlapSource, friend: OverlapSource) {
+  const viewerArtists = new Set(viewer.artists.map((a) => norm(a.name)).filter(Boolean));
   const sharedArtists: string[] = [];
   const unheardArtists: { name: string; mbid?: string | null; plays: number }[] = [];
   for (const a of friend.artists) {
@@ -127,47 +148,28 @@ export function computeTasteOverlap(
     if (viewerArtists.has(key)) sharedArtists.push(a.name);
     else unheardArtists.push({ name: a.name, mbid: a.mbid, plays: a.plays });
   }
+  const denom = Math.max(1, Math.min(viewerArtists.size, friend.artists.length));
+  return { sharedArtists, unheardArtists, artistOverlap: sharedArtists.length / denom };
+}
 
-  const viewerGenres = new Map(
-    (viewer.stats?.genres ?? []).flatMap((g) => {
-      const key = canonicalGenreKey(g.key || g.name);
-      return key ? [[key, g] as const] : [];
-    }),
-  );
-  const friendGenres = new Map(
-    (friend.stats?.genres ?? []).flatMap((g) => {
-      const key = canonicalGenreKey(g.key || g.name);
-      return key ? [[key, g] as const] : [];
-    }),
-  );
-  const sharedGenres: string[] = [];
-  let genreCosine = 0;
-  if (viewerGenres.size && friendGenres.size) {
-    let dot = 0;
-    let magA = 0;
-    let magB = 0;
-    for (const g of viewerGenres.values()) magA += g.share * g.share;
-    for (const [key, g] of friendGenres) {
-      magB += g.share * g.share;
-      const other = viewerGenres.get(key);
-      if (other) {
-        dot += g.share * other.share;
-        sharedGenres.push(g.name);
-      }
-    }
-    if (magA > 0 && magB > 0) genreCosine = dot / (Math.sqrt(magA) * Math.sqrt(magB));
-  }
+const hasOverlapSignal = (source: OverlapSource) =>
+  source.artists.length > 0 || Boolean(source.stats?.genres?.length);
 
-  const artistDenom = Math.max(1, Math.min(viewerArtists.size, friend.artists.length));
-  const artistOverlap = sharedArtists.length / artistDenom;
+export function computeTasteOverlap(
+  viewer: OverlapSource | null | undefined,
+  friend: OverlapSource | null | undefined,
+): TasteOverlap | null {
+  if (!viewer || !friend || !hasOverlapSignal(viewer) || !hasOverlapSignal(friend)) return null;
+  const { sharedArtists, unheardArtists, artistOverlap } = compareOverlapArtists(viewer, friend);
+  const viewerGenres = indexGenres(viewer);
+  const friendGenres = indexGenres(friend);
+  const { genreCosine, sharedGenres } = computeGenreCosine(viewerGenres, friendGenres);
   const combined =
     viewerGenres.size && friendGenres.size
       ? genreCosine * 0.65 + artistOverlap * 0.35
       : artistOverlap;
-  const matchPct = Math.max(0, Math.min(99, Math.round(combined * 100)));
-
   return {
-    matchPct,
+    matchPct: Math.max(0, Math.min(99, Math.round(combined * 100))),
     sharedArtists: sharedArtists.slice(0, 5),
     sharedGenres: sharedGenres.slice(0, 3),
     unheardArtists: unheardArtists.slice(0, 3),

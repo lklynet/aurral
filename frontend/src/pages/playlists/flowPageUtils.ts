@@ -43,7 +43,7 @@ export const getNextFlowName = (flows: Partial<Flow>[] | null | undefined, baseN
   reserveUniqueName(
     new Set(
       (Array.isArray(flows) ? flows : [])
-        .map((flow) => normalizeNameKey(flow?.name))
+        .map((flow) => normalizeNameKey(flow.name))
         .filter(Boolean),
     ),
     String(baseName || "").trim() || "Discover",
@@ -67,25 +67,38 @@ const isYearInputValid = (value: unknown) => {
 export const draftYearsInvalid = (draft: FlowDraft) =>
   !isYearInputValid(draft.yearFrom) || !isYearInputValid(draft.yearTo);
 
+const resolveFlowSize = (raw: unknown) => {
+  const numeric = Number(raw || 0);
+  return Number.isFinite(numeric) && numeric > 0 ? Math.round(numeric) : DEFAULT_FLOW_SIZE;
+};
+
+const formatYearField = (year: number | null) => (year == null ? "" : String(year));
+
+const flowFlagsFromSource = (flow: Partial<Flow> | null | undefined) => ({
+  recentListening: flow?.recentListening === true,
+  deepDive: flow?.deepDive === true,
+  recordHistory: flow?.recordHistory !== false,
+  autoDownload: flow?.autoDownload !== false,
+  showInLibrary: flow?.showInLibrary === true,
+});
+
+const flowListsFromSource = (flow: Partial<Flow> | null | undefined) => ({
+  includeTags: normalizeTextList(flow?.tags).join(", "),
+  excludeTags: normalizeTextList(flow?.excludeTags).join(", "),
+  includeRelatedArtists: normalizeTextList(flow?.relatedArtists).join(", "),
+});
+
 export const flowToForm = (flow: Partial<Flow> | null | undefined) => {
-  const relatedList = normalizeTextList(flow?.relatedArtists);
   const scheduleDays = normalizeScheduleDays(flow?.scheduleDays);
-  const rawSize = Number(flow?.size || 0);
-  const size = Number.isFinite(rawSize) && rawSize > 0 ? Math.round(rawSize) : DEFAULT_FLOW_SIZE;
+  const size = resolveFlowSize(flow?.size);
   const { yearFrom, yearTo } = normalizeYearRange(flow?.yearFrom, flow?.yearTo);
   return {
+    ...flowFlagsFromSource(flow),
+    ...flowListsFromSource(flow),
     name: flow?.name || "",
     counts: splitFlowTotal(flow?.mix, size) ?? { ...NO_TRACKS },
-    recentListening: flow?.recentListening === true,
-    deepDive: flow?.deepDive === true,
-    recordHistory: flow?.recordHistory !== false,
-    autoDownload: flow?.autoDownload !== false,
-    showInLibrary: flow?.showInLibrary === true,
-    yearFrom: yearFrom == null ? "" : String(yearFrom),
-    yearTo: yearTo == null ? "" : String(yearTo),
-    includeTags: normalizeTextList(flow?.tags).join(", "),
-    excludeTags: normalizeTextList(flow?.excludeTags).join(", "),
-    includeRelatedArtists: relatedList.join(", "),
+    yearFrom: formatYearField(yearFrom),
+    yearTo: formatYearField(yearTo),
     scheduleDays: scheduleDays.length > 0 ? scheduleDays : [new Date().getDay()],
     scheduleTime: normalizeScheduleTime(flow?.scheduleTime),
   };
@@ -213,39 +226,40 @@ export const draftRecipe = (draft: FlowDraft): FlowRecipe => ({
   yearTo: draft.yearTo,
 });
 
+function formatFlowSourcePart(sources: FlowSource[], seeds: string[]) {
+  const [only, ...others] = sources;
+  if (!only) return "";
+  if (others.length > 0) {
+    return listFormat.format(
+      sources.map((source) =>
+        source === "focus" && seeds.length === 0 ? "Your tags" : SOURCE_SHORT[source],
+      ),
+    );
+  }
+  if (only !== "focus") return SOURCE_ALONE[only];
+  return seeds.length > 0 ? `Similar to ${listFormat.format(seeds)}` : "Your tags";
+}
+
+function formatFlowYearRange(yearFrom: number | null, yearTo: number | null) {
+  if (yearFrom != null && yearTo != null) {
+    return yearFrom === yearTo ? String(yearFrom) : `${yearFrom} to ${yearTo}`;
+  }
+  if (yearFrom != null) return `${yearFrom} and later`;
+  if (yearTo != null) return `${yearTo} and earlier`;
+  return "";
+}
+
 export function describeFlowRecipe(flow: FlowRecipe) {
   const sources = FLOW_SOURCES.filter((source) => Number(flow.mix?.[source] ?? 0) > 0);
   const seeds = [
     ...normalizeTextList(flow.relatedArtists),
     ...(flow.recentListening === true ? ["your recent listening"] : []),
   ];
-  const [only, ...others] = sources;
-  const sourcePart = !only
-    ? ""
-    : others.length > 0
-      ? listFormat.format(
-          sources.map((source) =>
-            source === "focus" && seeds.length === 0 ? "Your tags" : SOURCE_SHORT[source],
-          ),
-        )
-      : only !== "focus"
-        ? SOURCE_ALONE[only]
-        : seeds.length > 0
-          ? `Similar to ${listFormat.format(seeds)}`
-          : "Your tags";
+  const sourcePart = formatFlowSourcePart(sources, seeds);
   const tags = normalizeTextList(flow.tags);
   const excluded = normalizeTextList(flow.excludeTags);
   const { yearFrom, yearTo } = normalizeYearRange(flow.yearFrom, flow.yearTo);
-  const years =
-    yearFrom != null && yearTo != null
-      ? yearFrom === yearTo
-        ? String(yearFrom)
-        : `${yearFrom} to ${yearTo}`
-      : yearFrom != null
-        ? `${yearFrom} and later`
-        : yearTo != null
-          ? `${yearTo} and earlier`
-          : "";
+  const years = formatFlowYearRange(yearFrom, yearTo);
   return [
     sourcePart,
     tags.join(", "),
@@ -264,21 +278,19 @@ const formatHour = (scheduleTime: unknown) => {
   return `${hour % 12 || 12} ${hour >= 12 ? "PM" : "AM"}`;
 };
 
+function describeScheduleDays(days: number[]) {
+  const key = days.join("");
+  if (key === "0123456") return "Every day";
+  if (key === "12345") return "Weekdays";
+  if (key === "06") return "Weekends";
+  if (days.length === 1) return `${weekdayName(days[0] ?? 0)}s`;
+  return days.map((day) => weekdayName(day, "short")).join(", ");
+}
+
 export function formatFlowSchedule(scheduleDays: unknown, scheduleTime: unknown) {
   const days = normalizeScheduleDays(scheduleDays);
   if (days.length === 0) return null;
-  const key = days.join("");
-  const when =
-    key === "0123456"
-      ? "Every day"
-      : key === "12345"
-        ? "Weekdays"
-        : key === "06"
-          ? "Weekends"
-          : days.length === 1
-            ? `${weekdayName(days[0] ?? 0)}s`
-            : days.map((day) => weekdayName(day, "short")).join(", ");
-  return `${when} at ${formatHour(scheduleTime)}`;
+  return `${describeScheduleDays(days)} at ${formatHour(scheduleTime)}`;
 }
 
 const DAY_MS = 24 * 60 * 60 * 1000;
@@ -301,6 +313,12 @@ export function formatFlowFreshness(lastRunAt: number | null | undefined, now = 
   })}`;
 }
 
+function describeRefreshDay(today: Date, offset: number) {
+  if (offset === 0) return "today";
+  if (offset === 1) return "tomorrow";
+  return weekdayName((today.getDay() + offset) % 7);
+}
+
 export function formatNextRefresh(scheduleDays: unknown, scheduleTime: unknown, now = Date.now()) {
   const days = normalizeScheduleDays(scheduleDays);
   if (days.length === 0) return null;
@@ -311,7 +329,5 @@ export function formatNextRefresh(scheduleDays: unknown, scheduleTime: unknown, 
       if (!days.includes((today.getDay() + ahead) % 7)) return false;
       return ahead > 0 || today.getHours() < hour;
     }) ?? 7;
-  const day =
-    offset === 0 ? "today" : offset === 1 ? "tomorrow" : weekdayName((today.getDay() + offset) % 7);
-  return `Next refresh ${day} at ${formatHour(scheduleTime)}`;
+  return `Next refresh ${describeRefreshDay(today, offset)} at ${formatHour(scheduleTime)}`;
 }

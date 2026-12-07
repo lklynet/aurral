@@ -21,7 +21,7 @@ const fingerprintArtists = (artists: ArtistInput[]) => {
   const names = [
     ...new Set(
       (Array.isArray(artists) ? artists : [])
-        .map((artist) => String(artist?.artistName || artist?.name || "").trim())
+        .map((artist) => String(artist.artistName || artist.name || "").trim())
         .filter(Boolean),
     ),
   ].sort();

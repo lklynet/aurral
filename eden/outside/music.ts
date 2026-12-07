@@ -63,6 +63,68 @@ export const releaseDate = (album: Album, now = Date.now()) =>
     ? album.date
     : new Date(now - album.freshDays * DAY_MS).toISOString().slice(0, 10);
 
+function buildIndexedAlbum(
+  album: Catalogue["albums"] extends Map<string, infer T> ? T : never,
+  artist: Artist,
+): Album {
+  const entry: Album = {
+    number: artist.number * ALBUM_SLOTS + artist.albums.length,
+    id: album.id,
+    title: album.title,
+    type: album.type ?? "Album",
+    date: album.releasedate ?? "",
+    freshDays: null,
+    cover: album.images?.find((image) => image.CoverType === "Cover")?.Url ?? null,
+    votes: album.rating?.Count ?? 0,
+    artist,
+    tracks: [],
+  };
+  const edition = albumEdition(album);
+  const rawTracks = edition ? edition.tracks.slice(0, TRACK_SLOTS) : [];
+  entry.tracks = rawTracks.map((track, index) => ({
+    number: entry.number * TRACK_SLOTS + index,
+    id: track.recordingid ?? track.id,
+    title: track.trackname ?? "",
+    durationMs: edition ? edition.lengthOf(track) : 0,
+    position: track.trackposition ?? index + 1,
+    disc: track.mediumnumber ?? 1,
+    key: searchKey(`${artist.name} ${track.trackname} ${album.title}`),
+    album: entry,
+    artist,
+  }));
+  return entry;
+}
+
+function indexArtistAlbums(catalogue: Catalogue, artistById: Map<string, Artist>) {
+  const albums = [...catalogue.albums.values()].toSorted(
+    (left, right) =>
+      (right.rating?.Count ?? 0) - (left.rating?.Count ?? 0) || left.id.localeCompare(right.id),
+  );
+  for (const album of albums) {
+    const artist = artistById.get(album.artistid ?? "");
+    if (!artist || artist.albums.length >= ALBUM_SLOTS) continue;
+    artist.albums.push(buildIndexedAlbum(album, artist));
+  }
+}
+
+function indexReleaseCredits(catalogue: Catalogue) {
+  const releaseCredits = new Map<string, { recording: string; id: string; name: string }[]>();
+  for (const album of catalogue.albums.values()) {
+    for (const release of album.releases ?? []) {
+      releaseCredits.set(
+        release.id,
+        (release.tracks ?? []).flatMap((track) => {
+          const credited = catalogue.artists.get(track.artistid ?? album.artistid ?? "");
+          return credited && track.recordingid
+            ? [{ recording: track.recordingid, id: credited.id, name: credited.artistname }]
+            : [];
+        }),
+      );
+    }
+  }
+  return releaseCredits;
+}
+
 export function indexMusic(catalogue: Catalogue) {
   const numbers = new Set<number>();
   const numberOf = (links: CatalogueArtist["links"], index: number) => {
@@ -88,53 +150,8 @@ export function indexMusic(catalogue: Catalogue) {
     ];
   });
   const artistById = new Map(artists.map((artist) => [artist.id, artist]));
-  const albums = [...catalogue.albums.values()].toSorted(
-    (left, right) =>
-      (right.rating?.Count ?? 0) - (left.rating?.Count ?? 0) || left.id.localeCompare(right.id),
-  );
-  for (const album of albums) {
-    const artist = artistById.get(album.artistid ?? "");
-    if (!artist || artist.albums.length >= ALBUM_SLOTS) continue;
-    const entry: Album = {
-      number: artist.number * ALBUM_SLOTS + artist.albums.length,
-      id: album.id,
-      title: album.title,
-      type: album.type ?? "Album",
-      date: album.releasedate ?? "",
-      freshDays: null,
-      cover: album.images?.find((image) => image.CoverType === "Cover")?.Url ?? null,
-      votes: album.rating?.Count ?? 0,
-      artist,
-      tracks: [],
-    };
-    const edition = albumEdition(album);
-    entry.tracks = (edition?.tracks ?? []).slice(0, TRACK_SLOTS).map((track, index) => ({
-      number: entry.number * TRACK_SLOTS + index,
-      id: track.recordingid ?? track.id,
-      title: track.trackname ?? "",
-      durationMs: edition?.lengthOf(track) ?? 0,
-      position: track.trackposition ?? index + 1,
-      disc: track.mediumnumber ?? 1,
-      key: searchKey(`${artist.name} ${track.trackname} ${album.title}`),
-      album: entry,
-      artist,
-    }));
-    artist.albums.push(entry);
-  }
-  const releaseCredits = new Map<string, { recording: string; id: string; name: string }[]>();
-  for (const album of catalogue.albums.values()) {
-    for (const release of album.releases ?? []) {
-      releaseCredits.set(
-        release.id,
-        (release.tracks ?? []).flatMap((track) => {
-          const credited = catalogue.artists.get(track.artistid ?? album.artistid ?? "");
-          return credited && track.recordingid
-            ? [{ recording: track.recordingid, id: credited.id, name: credited.artistname }]
-            : [];
-        }),
-      );
-    }
-  }
+  indexArtistAlbums(catalogue, artistById);
+  const releaseCredits = indexReleaseCredits(catalogue);
   // One artist in sixteen has just put out its least-known album.
   const fresh = artists
     .filter((_, index) => index % FRESH_RELEASE_EVERY === 1)

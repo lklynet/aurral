@@ -16,8 +16,12 @@ const positive = (value: unknown) => {
   const number = Number(value);
   return Number.isSafeInteger(number) && number > 0 ? number : 0;
 };
+const toEntryList = (value: unknown): readonly unknown[] => {
+  if (Array.isArray(value)) return value;
+  return text(value) ? [value] : [];
+};
 const list = (value: unknown) =>
-  (Array.isArray(value) ? value : text(value) ? [value] : [])
+  toEntryList(value)
     .flatMap((entry) => String(entry).split(";"))
     .map(text)
     .filter(Boolean);
@@ -66,6 +70,12 @@ export class UnsupportedTagFormatError extends Error {
   }
 }
 
+function readMp4BoxLength(header: Buffer, remaining: number) {
+  const boxSize = header.readUInt32BE(0);
+  if (boxSize === 1) return Number(header.readBigUInt64BE(8));
+  return boxSize === 0 ? remaining : boxSize;
+}
+
 function isFragmentedMp4(filePath: string) {
   const fd = openSync(filePath, "r");
   try {
@@ -76,9 +86,7 @@ function isFragmentedMp4(filePath: string) {
       const type = header.toString("latin1", 4, 8);
       if (offset === 0 && type !== "ftyp") return false;
       if (type === "moof") return true;
-      const boxSize = header.readUInt32BE(0);
-      const length =
-        boxSize === 1 ? Number(header.readBigUInt64BE(8)) : boxSize === 0 ? size - offset : boxSize;
+      const length = readMp4BoxLength(header, size - offset);
       if (length < 8) return false;
       offset += length;
     }
@@ -103,35 +111,33 @@ async function readMetadata(filePath: string) {
     throw error;
   }
 }
+const FIELD_NORMALIZERS: Record<AudioTagField, (value: unknown) => TagFieldValue> = {
+  trackNumber: positive,
+  discNumber: positive,
+  year: positive,
+  trackTotal: positive,
+  genres: list,
+  artists: texts,
+  artistMbid: texts,
+  albumArtistMbid: texts,
+  label: texts,
+  catalogNumber: texts,
+  title: text,
+  artist: text,
+  albumArtist: text,
+  album: text,
+  releaseGroupMbid: text,
+  releaseMbid: text,
+  recordingMbid: text,
+  date: text,
+  releaseCountry: text,
+  media: text,
+  barcode: text,
+  releaseTrackMbid: text,
+};
+
 function normalize(field: AudioTagField, value: unknown) {
-  switch (field) {
-    case "trackNumber":
-    case "discNumber":
-    case "year":
-    case "trackTotal":
-      return positive(value);
-    case "genres":
-      return list(value);
-    case "artists":
-    case "artistMbid":
-    case "albumArtistMbid":
-    case "label":
-    case "catalogNumber":
-      return texts(value);
-    case "title":
-    case "artist":
-    case "albumArtist":
-    case "album":
-    case "releaseGroupMbid":
-    case "releaseMbid":
-    case "recordingMbid":
-    case "date":
-    case "releaseCountry":
-    case "media":
-    case "barcode":
-    case "releaseTrackMbid":
-      return text(value);
-  }
+  return FIELD_NORMALIZERS[field](value);
 }
 const isEmpty = (value: unknown) => (Array.isArray(value) ? value.length === 0 : !value);
 const UNKNOWN_ARTIST_TAG = /^unknown(?:\s+artist)?$/i;
@@ -195,6 +201,32 @@ function readIdentity(metadata: IAudioMetadata) {
   }
   return null;
 }
+function isRedundantSoloArtistsChange(
+  field: AudioTagField,
+  current: Record<string, TagFieldValue>,
+  values: Record<string, TagFieldValue>,
+  wanted: TagFieldValue,
+) {
+  return (
+    field === "artists" &&
+    isEmpty(current.artists) &&
+    same(wanted, [text(values.artist) || current.artist])
+  );
+}
+
+function clearMismatchedReleasePair(
+  changes: Record<string, TagFieldValue>,
+  current: Record<string, TagFieldValue>,
+  values: Record<string, TagFieldValue>,
+) {
+  if (values.releaseGroupMbid && current.releaseMbid && !values.releaseMbid) {
+    changes.releaseMbid = null;
+  }
+  if (values.releaseMbid && current.releaseGroupMbid && !values.releaseGroupMbid) {
+    changes.releaseGroupMbid = null;
+  }
+}
+
 // Changes only the fields Aurral has a value for. The exception is the release
 // pair: uploaders name different releases, and media servers split an album by
 // them. Files placed under an album carry its release and release group or none.
@@ -209,21 +241,11 @@ function planChanges(
     const wanted = normalize(field, values[field]);
     if (isEmpty(wanted) || same(wanted, current[field])) continue;
     // Aurral can represent a solo credit without writing a redundant artist list.
-    if (
-      field === "artists" &&
-      isEmpty(current.artists) &&
-      same(wanted, [text(values.artist) || current.artist])
-    )
-      continue;
+    if (isRedundantSoloArtistsChange(field, current, values, wanted)) continue;
     if (fillOnly && !isMissingAudioTagValue(field, current[field])) continue;
     changes[field] = wanted;
   }
-  if (!fillOnly && values.releaseGroupMbid && current.releaseMbid && !values.releaseMbid) {
-    changes.releaseMbid = null;
-  }
-  if (!fillOnly && values.releaseMbid && current.releaseGroupMbid && !values.releaseGroupMbid) {
-    changes.releaseGroupMbid = null;
-  }
+  if (!fillOnly) clearMismatchedReleasePair(changes, current, values);
   return changes;
 }
 
@@ -337,6 +359,14 @@ function cleanLanguageEntry(value: unknown) {
   return cleaned;
 }
 
+function cleanLegacyArrayEntry(
+  entry: unknown,
+  cleanObject: (value: unknown) => unknown,
+): unknown[] {
+  if (typeof entry !== "string") return [cleanObject(entry)];
+  return entry.includes("\0") ? tagValues(entry) : [entry];
+}
+
 // ID3v2.3 multi-value frames from editors like Mp3tag carry raw NUL/BOM bytes in
 // common text fields, and legacy COMM/USLT frames often carry empty or malformed
 // 3-byte language codes, both of which ID3v2.4 serialization rejects.
@@ -349,13 +379,7 @@ function cleanLegacyCommon(common: ICommonTagsResult): TagPatch {
       if (clean !== undefined) cleaned[key] = clean;
     } else if (Array.isArray(value)) {
       const cleanObject = key === "comments" || key === "lyrics" ? cleanLanguageEntry : cleanNested;
-      const items = value.flatMap((entry) =>
-        typeof entry === "string"
-          ? entry.includes("\0")
-            ? tagValues(entry)
-            : [entry]
-          : [cleanObject(entry)],
-      );
+      const items = value.flatMap((entry) => cleanLegacyArrayEntry(entry, cleanObject));
       if (items.length) cleaned[key] = items;
     } else {
       cleaned[key] = cleanNested(value);
@@ -380,53 +404,93 @@ const PATCH_TXXX_FIELDS: readonly [keyof TagPatch, readonly string[]][] = [
   ["trackTotal", ["tracktotal"]],
 ];
 
-function unmappedLegacyTxxx(tags: IAudioMetadata["native"][string], patch: TagPatch) {
-  const overriddenV22 = new Set<string>();
+function parseLegacyTxxxTag(tag: IAudioMetadata["native"][string][number]) {
+  if (typeof tag.value !== "string") return null;
+  if (tag.id.startsWith("TXXX:")) {
+    return { desc: stripNulls(tag.id.slice(5)), raw: tag.value, isV22: false };
+  }
+  if (tag.id !== "TXX") return null;
+  const separator = tag.value.indexOf("\0");
+  if (separator <= 0) return null;
+  return {
+    desc: tag.value.slice(0, separator).replace(/^\uFEFF/, ""),
+    raw: tag.value.slice(separator + 1),
+    isV22: true,
+  };
+}
+
+function isSkippedLegacyTxxx(
+  parsed: NonNullable<ReturnType<typeof parseLegacyTxxxTag>>,
+  lower: string,
+  overriddenV22: ReadonlySet<string>,
+) {
+  if (!lower) return true;
+  if (!parsed.isV22 && lower === AURRAL_IDENTITY_TAG.toLowerCase()) return true;
+  return parsed.isV22 ? overriddenV22.has(lower) : MAPPED_ID3_TXXX.has(lower);
+}
+
+function collectOverriddenV22Descriptions(patch: TagPatch) {
+  const overridden = new Set<string>();
   for (const [field, descriptions] of PATCH_TXXX_FIELDS) {
     if (patch[field] !== undefined) {
-      for (const description of descriptions) overriddenV22.add(description);
+      for (const description of descriptions) overridden.add(description);
     }
   }
+  return overridden;
+}
+
+function unmappedLegacyTxxx(tags: IAudioMetadata["native"][string], patch: TagPatch) {
+  const overriddenV22 = collectOverriddenV22Descriptions(patch);
   const preserved = new Map<string, { key: string; values: string[] }>();
   for (const tag of tags) {
-    if (typeof tag.value !== "string") continue;
-    let desc = "";
-    let raw = "";
-    let isV22 = false;
-    if (tag.id.startsWith("TXXX:")) {
-      desc = stripNulls(tag.id.slice(5));
-      raw = tag.value;
-    } else if (tag.id === "TXX") {
-      const separator = tag.value.indexOf("\0");
-      if (separator <= 0) continue;
-      desc = tag.value.slice(0, separator).replace(/^\uFEFF/, "");
-      raw = tag.value.slice(separator + 1);
-      isV22 = true;
-    } else {
-      continue;
-    }
-    const lower = desc.toLowerCase();
-    if (
-      !lower ||
-      (!isV22 && lower === AURRAL_IDENTITY_TAG.toLowerCase()) ||
-      (isV22 ? overriddenV22.has(lower) : MAPPED_ID3_TXXX.has(lower))
-    )
-      continue;
-    const values = raw.includes("\0") ? tagValues(raw) : [raw];
+    const parsed = parseLegacyTxxxTag(tag);
+    if (!parsed) continue;
+    const lower = parsed.desc.toLowerCase();
+    if (isSkippedLegacyTxxx(parsed, lower, overriddenV22)) continue;
+    const values = parsed.raw.includes("\0") ? tagValues(parsed.raw) : [parsed.raw];
     if (!values.length) continue;
     const existing = preserved.get(lower);
     if (existing) existing.values.push(...values);
-    else preserved.set(lower, { key: `TXXX:${desc}`, values });
+    else preserved.set(lower, { key: `TXXX:${parsed.desc}`, values });
   }
   const native: Record<string, string | string[]> = {};
   for (const { key, values } of preserved.values()) {
-    native[key] = values.length === 1 ? values[0]! : values;
+    const [single] = values;
+    native[key] = values.length === 1 && single !== undefined ? single : values;
   }
   return native;
 }
 
 const isId3Container = (container: string) =>
   container === "MPEG" || container === "WAVE" || container.startsWith("ADTS/");
+
+function cleanPatchComments(comments: TagPatch["comments"]) {
+  if (!Array.isArray(comments)) return undefined;
+  return (comments as readonly NonNullable<ICommonTagsResult["comments"]>[number][]).map(
+    ({ language, descriptor, text: commentText }) => ({
+      ...(descriptor !== undefined && { descriptor: stripNulls(descriptor) }),
+      ...(commentText !== undefined && { text: stripNulls(commentText) }),
+      ...(language !== undefined && ID3_LANGUAGE.test(language) && { language }),
+    }),
+  );
+}
+
+function buildLegacyId3ReplacementPatch(source: IAudioMetadata, patch: TagPatch): TagPatch {
+  const legacyTags = source.native["ID3v2.3"] ?? source.native["ID3v2.2"] ?? [];
+  const native: Record<string, NonNullable<TagPatch["native"]>[string]> = unmappedLegacyTxxx(
+    legacyTags,
+    patch,
+  );
+  const identity = readIdentity(source);
+  if (identity) native[`TXXX:${AURRAL_IDENTITY_TAG}`] = JSON.stringify(identity);
+  for (const [key, value] of Object.entries(patch.native ?? {})) {
+    const existing = Object.keys(native).find((k) => k.toLowerCase() === key.toLowerCase());
+    if (existing && existing !== key) delete native[existing];
+    native[key] = value;
+  }
+  const comments = cleanPatchComments(patch.comments);
+  return { ...cleanLegacyCommon(source.common), ...patch, ...(comments && { comments }), native };
+}
 
 async function updateTags(
   filePath: string,
@@ -444,33 +508,10 @@ async function updateTags(
     if (legacyId3) {
       // Actual replacement needs embedded artwork skipped during planning.
       const source = dryRun ? metadata : await parseFile(filePath);
-      const legacyTags = source.native["ID3v2.3"] ?? source.native["ID3v2.2"] ?? [];
-      const native: Record<string, NonNullable<TagPatch["native"]>[string]> = unmappedLegacyTxxx(
-        legacyTags,
-        patch,
-      );
-      const identity = readIdentity(source);
-      const identityKey = `TXXX:${AURRAL_IDENTITY_TAG}`;
-      if (identity) native[identityKey] = JSON.stringify(identity);
-      for (const [key, value] of Object.entries(patch.native ?? {})) {
-        const existing = Object.keys(native).find((k) => k.toLowerCase() === key.toLowerCase());
-        if (existing && existing !== key) delete native[existing];
-        native[key] = value;
-      }
-      const comments = Array.isArray(patch.comments)
-        ? (patch.comments as readonly NonNullable<ICommonTagsResult["comments"]>[number][]).map(
-            ({ language, descriptor, text: commentText }) => ({
-              ...(descriptor !== undefined && { descriptor: stripNulls(descriptor) }),
-              ...(commentText !== undefined && { text: stripNulls(commentText) }),
-              ...(language !== undefined && ID3_LANGUAGE.test(language) && { language }),
-            }),
-          )
-        : undefined;
-      await updateFile(
-        filePath,
-        { ...cleanLegacyCommon(source.common), ...patch, ...(comments && { comments }), native },
-        { replaceId3: true, dryRun },
-      );
+      await updateFile(filePath, buildLegacyId3ReplacementPatch(source, patch), {
+        replaceId3: true,
+        dryRun,
+      });
     } else {
       await updateFile(filePath, patch, { dryRun });
     }
@@ -513,6 +554,123 @@ export const writeAudioCover = async (filePath: string, data: Uint8Array, format
     picture: [{ data, format, type: "Cover (front)" }],
   });
 
+const PATCH_APPLIERS: Record<AudioTagField, (patch: TagPatch, value: TagFieldValue) => void> = {
+  title: (patch, value) => {
+    patch.title = value === null ? null : text(value);
+  },
+  artist: (patch, value) => {
+    patch.artist = value === null ? null : text(value);
+  },
+  artists: (patch, value) => {
+    patch.artists = value === null ? null : texts(value);
+  },
+  albumArtist: (patch, value) => {
+    patch.albumArtist = value === null ? null : text(value);
+  },
+  album: (patch, value) => {
+    patch.album = value === null ? null : text(value);
+  },
+  year: (patch, value) => {
+    if (value === null) patch.year = null;
+    else patch.date = String(value);
+  },
+  trackNumber: (patch, value) => {
+    patch.trackNumber = value === null ? null : positive(value);
+  },
+  discNumber: (patch, value) => {
+    patch.discNumber = value === null ? null : positive(value);
+  },
+  genres: (patch, value) => {
+    patch.genres = value === null ? null : texts(value);
+  },
+  artistMbid: (patch, value) => {
+    patch.mbArtistId = value === null ? null : texts(value);
+  },
+  albumArtistMbid: (patch, value) => {
+    patch.mbAlbumArtistId = value === null ? null : texts(value);
+  },
+  releaseGroupMbid: (patch, value) => {
+    patch.mbReleaseGroupId = value === null ? null : text(value);
+  },
+  releaseMbid: (patch, value) => {
+    patch.mbReleaseId = value === null ? null : text(value);
+  },
+  recordingMbid: (patch, value) => {
+    patch.mbRecordingId = value === null ? null : text(value);
+  },
+  trackTotal: (patch, value) => {
+    patch.trackTotal = value === null ? null : positive(value);
+  },
+  date: (patch, value) => {
+    patch.date = value === null ? null : text(value);
+  },
+  releaseCountry: (patch, value) => {
+    patch.releaseCountry = value === null ? null : text(value);
+  },
+  label: (patch, value) => {
+    patch.labels = value === null ? null : texts(value);
+  },
+  media: (patch, value) => {
+    patch.media = value === null ? null : text(value);
+  },
+  barcode: (patch, value) => {
+    patch.barcode = value === null ? null : text(value);
+  },
+  catalogNumber: (patch, value) => {
+    patch.catalogNumber = value === null ? null : texts(value);
+  },
+  releaseTrackMbid: (patch, value) => {
+    patch.mbReleaseTrackId = value === null ? null : text(value);
+  },
+};
+
+function buildTagPatchFromChanges(
+  changes: Record<string, TagFieldValue>,
+  changed: AudioTagField[],
+) {
+  const patch: TagPatch = {};
+  for (const field of changed) {
+    PATCH_APPLIERS[field](patch, changes[field]);
+  }
+  return patch;
+}
+
+function identityTagPrefix(metadata: IAudioMetadata) {
+  const container = metadata.format.container || "";
+  const isMp4 =
+    !container.startsWith("ADTS/") &&
+    (/MPEG-4|M4A|isom|mp4/i.test(container) || Boolean(metadata.native.iTunes));
+  if (isMp4) return "----:com.apple.iTunes:";
+  return isId3Container(container) ? "TXXX:" : "";
+}
+
+function applyIdentityTagPatch(metadata: IAudioMetadata, identity: object, patch: TagPatch) {
+  const native: Record<string, string | string[] | null> = {};
+  const marker = (value: unknown) => text(value).startsWith(AURRAL_IDENTITY_PREFIX);
+  const serialized = JSON.stringify(identity);
+  if (!isDeepStrictEqual(JSON.parse(serialized), readIdentity(metadata))) {
+    native[identityTagPrefix(metadata) + AURRAL_IDENTITY_TAG] = serialized;
+  }
+  if (marker(metadata.common.grouping)) patch.grouping = null;
+  // Vorbis combines COMMENT and DESCRIPTION in the common model. Edit each native field in place.
+  if (!metadata.native.vorbis && metadata.common.comments?.some((c) => marker(c.text))) {
+    patch.comments = metadata.common.comments.filter((c) => !marker(c.text));
+  }
+  for (const [type, tags] of Object.entries(metadata.native)) {
+    const fields = type === "vorbis" ? ["COMMENT", "DESCRIPTION"] : ["DESCRIPTION", "TXXX:comment"];
+    for (const id of fields) {
+      const matching = tags.filter((t) => t.id.toUpperCase() === id.toUpperCase());
+      const firstMatch = matching[0];
+      if (firstMatch && matching.some((t) => marker(t.value))) {
+        native[firstMatch.id] = matching
+          .filter((t) => !marker(t.value))
+          .map((t) => String(t.value));
+      }
+    }
+  }
+  if (Object.keys(native).length) patch.native = native;
+}
+
 export async function writeAudioTags(
   filePath: string,
   values: Record<string, TagFieldValue> = {},
@@ -529,53 +687,8 @@ export async function writeAudioTags(
     if (!isEmpty(current[field])) changes[field] = null;
   }
   const changed = Object.keys(changes).filter(isAudioTagField);
-  const patch: TagPatch = {};
-  for (const field of changed) {
-    const value = changes[field];
-    if (value === null) patch[FIELDS[field]] = null;
-    else if (field === "trackNumber" || field === "discNumber" || field === "trackTotal")
-      patch[FIELDS[field]] = positive(value);
-    else if (field === "year") patch.date = String(value);
-    else if (
-      field === "artists" ||
-      field === "artistMbid" ||
-      field === "albumArtistMbid" ||
-      field === "genres" ||
-      field === "label" ||
-      field === "catalogNumber"
-    )
-      patch[FIELDS[field]] = texts(value);
-    else patch[FIELDS[field]] = text(value);
-  }
-  if (identity) {
-    const container = metadata.format.container || "";
-    const isMp4 =
-      !container.startsWith("ADTS/") &&
-      (/MPEG-4|M4A|isom|mp4/i.test(container) || metadata.native.iTunes);
-    const prefix = isMp4 ? "----:com.apple.iTunes:" : isId3Container(container) ? "TXXX:" : "";
-    const native: Record<string, string | string[] | null> = {};
-    const marker = (value: unknown) => text(value).startsWith(AURRAL_IDENTITY_PREFIX);
-
-    const serialized = JSON.stringify(identity);
-    if (!isDeepStrictEqual(JSON.parse(serialized), readIdentity(metadata)))
-      native[prefix + AURRAL_IDENTITY_TAG] = serialized;
-    if (marker(metadata.common.grouping)) patch.grouping = null;
-    // Vorbis combines COMMENT and DESCRIPTION in the common model. Edit each native field in place.
-    if (!metadata.native.vorbis && metadata.common.comments?.some((c) => marker(c.text)))
-      patch.comments = metadata.common.comments.filter((c) => !marker(c.text));
-    for (const [type, tags] of Object.entries(metadata.native)) {
-      const fields =
-        type === "vorbis" ? ["COMMENT", "DESCRIPTION"] : ["DESCRIPTION", "TXXX:comment"];
-      for (const id of fields) {
-        const matching = tags.filter((t) => t.id.toUpperCase() === id.toUpperCase());
-        if (matching.some((t) => marker(t.value)))
-          native[matching[0]!.id] = matching
-            .filter((t) => !marker(t.value))
-            .map((t) => String(t.value));
-      }
-    }
-    if (Object.keys(native).length) patch.native = native;
-  }
+  const patch = buildTagPatchFromChanges(changes, changed);
+  if (identity) applyIdentityTagPatch(metadata, identity, patch);
   if (Object.keys(patch).length) await updateTags(filePath, metadata, patch);
   return changed;
 }

@@ -16,12 +16,24 @@ function readYamlScalar(raw: string) {
   return raw.replace(/\s+#.*$/, "").trim();
 }
 
-function parseBase16Scheme(text: string) {
+const BASE16_STATUS_KEYS = [
+  ["danger", "base08"],
+  ["warning", "base0A"],
+  ["success", "base0B"],
+  ["info", "base0C"],
+] as const;
+
+function parseYamlKeyValues(text: string) {
   const values: Record<string, string> = {};
   for (const line of text.split(/\r?\n/)) {
     const [, key, value = ""] = line.match(/^\s*([A-Za-z0-9_-]+)\s*:\s*(.*?)\s*$/) ?? [];
     if (key) values[key] = readYamlScalar(value);
   }
+  return values;
+}
+
+function parseBase16Scheme(text: string) {
+  const values = parseYamlKeyValues(text);
   const color = (key: string) =>
     normalizeHexColor(
       values[key] || values[key.replace(/[A-F]$/, (letter) => letter.toLowerCase())],
@@ -34,12 +46,7 @@ function parseBase16Scheme(text: string) {
   }
   const mode = isDarkColor(background) ? "dark" : "light";
   const seed: Record<string, string> = { background, text: text0, accent };
-  for (const [role, key] of [
-    ["danger", "base08"],
-    ["warning", "base0A"],
-    ["success", "base0B"],
-    ["info", "base0C"],
-  ] as const) {
+  for (const [role, key] of BASE16_STATUS_KEYS) {
     const value = color(key);
     if (value) seed[role] = value;
   }
@@ -47,12 +54,12 @@ function parseBase16Scheme(text: string) {
 }
 
 function parseThemeFile(value: Record<string, unknown>) {
-  if (value?.version === THEME_DOCUMENT_VERSION) {
+  if (value.version === THEME_DOCUMENT_VERSION) {
     const theme: Record<string, unknown> = { name: value.name };
     for (const mode of THEME_MODES) if (value[mode]) theme[mode] = value[mode];
     return theme;
   }
-  if (value?.version === 1) {
+  if (value.version === 1) {
     const { name, light, dark } = convertLegacyTheme(value);
     return { name, ...(light && { light }), ...(dark && { dark }) };
   }

@@ -14,7 +14,9 @@ export default class BoundedMap<K, V> extends Map<K, V> {
     if (this.has(key)) this.delete(key);
     super.set(key, value);
     while (this.size > this.maxEntries) {
-      this.delete(this.keys().next().value!);
+      const oldestKey = this.keys().next();
+      if (oldestKey.done) break;
+      this.delete(oldestKey.value);
     }
     return this;
   }

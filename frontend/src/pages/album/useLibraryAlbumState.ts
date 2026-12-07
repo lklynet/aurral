@@ -51,7 +51,7 @@ export function useLibraryAlbumState({
   );
   const hasTrackDownloadPolling = Object.values(trackDownloadStates).some(
     (state) =>
-      state?.jobId &&
+      state.jobId &&
       state.status !== "completed" &&
       TRACK_DOWNLOAD_ACTIVE_STATUSES.has(state.status),
   );
@@ -85,7 +85,7 @@ export function useLibraryAlbumState({
   );
   const updateAlbumMonitoringState = useCallback(
     (albumId: string | number, result: MonitoringResult) => {
-      const monitored = result?.monitored === true;
+      const monitored = result.monitored === true;
       patchAlbum(albumId, { monitored, monitorMode: monitored ? "monitored" : "unmonitored" });
     },
     [patchAlbum],
@@ -138,14 +138,14 @@ export function useLibraryAlbumState({
     const requests = activityQuery.data;
     const activeRequests = requests.filter(
       (request) =>
-        request?.kind === "track_download" &&
-        request?.playlistId === "library" &&
-        ["pending", "processing", "blocked"].includes(request?.status),
+        request.kind === "track_download" &&
+        request.playlistId === "library" &&
+        ["pending", "processing", "blocked"].includes(request.status),
     );
     const nextStates: Record<string, TrackDownloadState> = {};
     const requestsByJobId = new Map(
       requests
-        .filter((request) => request?.jobId)
+        .filter((request) => request.jobId)
         .map((request) => [String(request.jobId), request]),
     );
     for (const track of tracks) {
@@ -174,7 +174,7 @@ export function useLibraryAlbumState({
         else if (next[key]?.status !== "submitting") delete next[key];
       }
       Object.entries(current).forEach(([key, state]) => {
-        const request = state?.jobId ? requestsByJobId.get(String(state.jobId)) : null;
+        const request = state.jobId ? requestsByJobId.get(String(state.jobId)) : null;
         if (request && activityDownloadStatus(request) !== state.status) {
           next[key] = { ...state, status: activityDownloadStatus(request) };
         }

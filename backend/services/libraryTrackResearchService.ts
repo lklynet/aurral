@@ -8,38 +8,130 @@ function positiveInteger(value: unknown) {
   return Number.isSafeInteger(parsed) && parsed > 0 ? parsed : null;
 }
 
-export function resolveAurralOwnedTrackJob({
-  trackId,
-  albumId,
-}: { trackId?: unknown; albumId?: unknown } = {}) {
+function parseResearchIds(trackId: unknown, albumId: unknown) {
   const safeTrackId = positiveInteger(trackId);
-  const safeAlbumId =
-    albumId == null || String(albumId).trim() === "" ? null : positiveInteger(albumId);
-  if (!safeTrackId || (albumId != null && String(albumId).trim() && !safeAlbumId)) {
-    return null;
-  }
+  const hasAlbumId = albumId != null && String(albumId).trim() !== "";
+  const safeAlbumId = hasAlbumId ? positiveInteger(albumId) : null;
+  if (!safeTrackId || (hasAlbumId && !safeAlbumId)) return null;
+  return { trackId: safeTrackId, albumId: safeAlbumId };
+}
 
-  const library = getLibraryForTrackIds({
-    source: "aurral",
-    availableOnly: true,
-    ids: [safeTrackId],
-    albumId: safeAlbumId,
-  });
-  const track = library.tracks.find((entry) => Number(entry.id) === safeTrackId);
-  const ownedFiles = (track?.files || [])
-    .filter((file) => file.source === "aurral" && file.available && file.path)
-    .map((file) => ({ ...file, resolvedPath: path.resolve(file.path) }))
-    .filter((file) => isAurralOwnedPath(file.resolvedPath));
-  if (ownedFiles.length === 0) return null;
-
-  const sourceJob = ownedFiles
-    .flatMap((file) => downloadTracker.getDoneByFinalPath(file.resolvedPath))
+function findExistingSourceJob(resolvedPaths: string[]) {
+  return resolvedPaths
+    .flatMap((filePath) => downloadTracker.getDoneByFinalPath(filePath))
     .filter((job) => !job.upgradeForJobId && isAurralOwnedPath(job.finalPath))
     .sort(
       (left, right) =>
         Number(right.completedAt || right.createdAt || 0) -
         Number(left.completedAt || left.createdAt || 0),
     )[0];
+}
+
+function collectAlbumTrackTitles(albumId: number) {
+  const targetId = String(albumId);
+  const positioned: Array<{ title: string; discNumber: number; trackNumber: number }> = [];
+  for (const entry of getLibraryForAlbumIds({ ids: [albumId] }).tracks) {
+    if (!entry.title) continue;
+    const position = entry.albums.find((place) => String(place.albumId) === targetId);
+    if (!position) continue;
+    positioned.push({
+      title: entry.title,
+      discNumber: Number(position.discNumber || 1),
+      trackNumber: Number(position.trackNumber || 0),
+    });
+  }
+  positioned.sort(
+    (left, right) => left.discNumber - right.discNumber || left.trackNumber - right.trackNumber,
+  );
+  return positioned.map((entry) => entry.title);
+}
+
+type FocusedLibrary = ReturnType<typeof getLibraryForTrackIds>;
+type FocusedTrack = FocusedLibrary["tracks"][number];
+type FocusedAlbum = FocusedLibrary["albums"][number];
+type FocusedArtist = FocusedLibrary["artists"][number];
+
+function resolveArtistLabels(
+  artist: FocusedArtist | undefined,
+  album: FocusedAlbum | undefined,
+  track: FocusedTrack | undefined,
+) {
+  return {
+    artistName: artist?.name || album?.albumArtist || track?.artistName || "Unknown Artist",
+    artistMbid: artist?.mbid || null,
+    artistAliases: Array.isArray(artist?.metadata?.aliases) ? artist.metadata.aliases : [],
+  };
+}
+
+function resolveAlbumLabels(album: FocusedAlbum | undefined) {
+  if (!album) {
+    return { albumName: null, albumMbid: null, releaseYear: null };
+  }
+  return {
+    albumName: album.title || null,
+    albumMbid: album.releaseGroupMbid || album.mbid || null,
+    releaseYear: String(album.releaseDate || "").match(/^\d{4}/)?.[0] || null,
+  };
+}
+
+function resolveEntityLabels(
+  artist: FocusedArtist | undefined,
+  album: FocusedAlbum | undefined,
+  track: FocusedTrack | undefined,
+) {
+  return {
+    ...resolveArtistLabels(artist, album, track),
+    ...resolveAlbumLabels(album),
+    trackName: track?.title,
+    trackMbid: track?.mbid || null,
+  };
+}
+
+function resolveTrackMetadata(
+  library: FocusedLibrary,
+  track: FocusedTrack | undefined,
+  sourceFile: FocusedTrack["files"][number],
+) {
+  const album = library.albums.find((entry) => String(entry.id) === String(sourceFile.albumId));
+  const artist = library.artists.find((entry) => String(entry.id) === String(album?.artistId));
+  const albumTrack = track?.albums.find(
+    (entry) => String(entry.albumId) === String(sourceFile.albumId),
+  );
+  const albumTrackTitles = album ? collectAlbumTrackTitles(album.id) : [];
+  const metadataDurationMs = track?.metadata?.durationMs;
+  const fallbackDuration = typeof metadataDurationMs === "number" ? metadataDurationMs : null;
+
+  return {
+    ...resolveEntityLabels(artist, album, track),
+    durationMs: sourceFile.durationMs ?? fallbackDuration,
+    trackNumber: albumTrack?.trackNumber || 0,
+    discNumber: albumTrack?.discNumber || null,
+    albumTrackCount: albumTrackTitles.length || null,
+    albumTrackTitles,
+  };
+}
+
+export function resolveAurralOwnedTrackJob({
+  trackId,
+  albumId,
+}: { trackId?: unknown; albumId?: unknown } = {}) {
+  const ids = parseResearchIds(trackId, albumId);
+  if (!ids) return null;
+
+  const library = getLibraryForTrackIds({
+    source: "aurral",
+    availableOnly: true,
+    ids: [ids.trackId],
+    albumId: ids.albumId,
+  });
+  const track = library.tracks.find((entry) => Number(entry.id) === ids.trackId);
+  const ownedFiles = (track?.files || [])
+    .filter((file) => file.source === "aurral" && file.available && file.path)
+    .map((file) => ({ ...file, resolvedPath: path.resolve(file.path) }))
+    .filter((file) => isAurralOwnedPath(file.resolvedPath));
+  if (ownedFiles.length === 0) return null;
+
+  const sourceJob = findExistingSourceJob(ownedFiles.map((file) => file.resolvedPath));
   if (sourceJob) return sourceJob;
 
   const sourceFile = [...ownedFiles].sort(
@@ -47,46 +139,9 @@ export function resolveAurralOwnedTrackJob({
       Number(right.mtimeMs || right.createdAt || 0) - Number(left.mtimeMs || left.createdAt || 0),
   )[0];
   if (!sourceFile) return null;
-  const album = library.albums.find((entry) => String(entry.id) === String(sourceFile.albumId));
-  const artist = library.artists.find((entry) => String(entry.id) === String(album?.artistId));
-  const albumTrack = track?.albums?.find(
-    (entry) => String(entry.albumId) === String(sourceFile.albumId),
-  );
-  const releaseYear = String(album?.releaseDate || "").match(/^\d{4}/)?.[0] || null;
-  const albumTracks = album
-    ? getLibraryForAlbumIds({ ids: [album.id] })
-        .tracks.map((entry) => ({
-          title: entry.title,
-          position: entry.albums.find((place) => String(place.albumId) === String(album.id)),
-        }))
-        .filter((entry) => entry.title && entry.position)
-        .sort(
-          (left, right) =>
-            Number(left.position!.discNumber || 1) - Number(right.position!.discNumber || 1) ||
-            Number(left.position!.trackNumber || 0) - Number(right.position!.trackNumber || 0),
-        )
-    : [];
-
-  const metadataDurationMs = track?.metadata?.durationMs;
 
   return downloadTracker.ensureLibraryTrackJob(
-    {
-      artistName: artist?.name || album?.albumArtist || track?.artistName || "Unknown Artist",
-      trackName: track?.title,
-      albumName: album?.title || null,
-      artistMbid: artist?.mbid || null,
-      albumMbid: album?.releaseGroupMbid || album?.mbid || null,
-      trackMbid: track?.mbid || null,
-      releaseYear,
-      durationMs:
-        sourceFile.durationMs ??
-        (typeof metadataDurationMs === "number" ? metadataDurationMs : null),
-      trackNumber: albumTrack?.trackNumber || 0,
-      discNumber: albumTrack?.discNumber || null,
-      albumTrackCount: albumTracks.length || null,
-      albumTrackTitles: albumTracks.map((entry) => entry.title),
-      artistAliases: Array.isArray(artist?.metadata?.aliases) ? artist.metadata.aliases : [],
-    },
+    resolveTrackMetadata(library, track, sourceFile),
     sourceFile.resolvedPath,
   );
 }

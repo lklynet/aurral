@@ -65,7 +65,7 @@ interface MonitoringExclusion {
 }
 
 const releaseKind = (release: PlannedRelease) =>
-  [...(release.secondaryTypes || []), release.type].filter(Boolean).join(" ") || "Release";
+  [...release.secondaryTypes, release.type].filter(Boolean).join(" ") || "Release";
 
 const releaseMeta = (release: PlannedRelease) =>
   [
@@ -91,6 +91,82 @@ interface MonitoringPreviewProps {
   request: ArtistMonitoringRequest;
 }
 
+function MonitoringPreviewPlan({
+  plan,
+  rules,
+  updating,
+}: {
+  plan: MonitoringPlan;
+  rules: MonitoringRules | null | undefined;
+  updating: boolean;
+}) {
+  const skipped = [
+    ...plan.skipped.map((entry) => ({
+      title: entry.title,
+      reason: RELEASE_SKIP_REASONS[entry.reason],
+    })),
+    ...plan.skippedTracks.map((entry) => ({
+      title: entry.title,
+      reason: TRACK_SKIP_REASONS[entry.reason],
+    })),
+  ];
+  const downloads = describeDownloadCount({
+    releases: plan.releases.length,
+    tracks: plan.topTracks.length,
+  });
+  const later = rules?.newReleases ? " New releases download when they come out." : "";
+
+  return (
+    <>
+      <p className="monitoring-preview__summary">
+        {downloads ? `Downloads ${downloads}.${later}` : `Nothing to download now.${later}`}
+        {updating ? " Updating…" : ""}
+      </p>
+      {plan.topTracksError ? (
+        <p className="monitoring-preview__summary">{plan.topTracksError}</p>
+      ) : null}
+      {plan.releases.length ? (
+        <ul className="monitoring-preview__list">
+          {plan.releases.map((release) => (
+            <li key={release.id} className="monitoring-preview__item">
+              <span className="monitoring-preview__item-title">{release.title}</span>
+              <span className="monitoring-preview__item-meta">{releaseMeta(release)}</span>
+            </li>
+          ))}
+        </ul>
+      ) : null}
+      {plan.topTracks.length ? (
+        <>
+          <h5 className="monitoring-preview__group-title">Top tracks</h5>
+          <ul className="monitoring-preview__list">
+            {plan.topTracks.map((track) => (
+              <li key={track.title} className="monitoring-preview__item">
+                <span className="monitoring-preview__item-title">{track.title}</span>
+                {track.albumName ? (
+                  <span className="monitoring-preview__item-meta">{track.albumName}</span>
+                ) : null}
+              </li>
+            ))}
+          </ul>
+        </>
+      ) : null}
+      {skipped.length ? (
+        <details>
+          <summary>{plural(skipped.length, "item")} skipped</summary>
+          <ul className="monitoring-preview__list">
+            {skipped.map((entry, index) => (
+              <li key={`${entry.title}:${index}`} className="monitoring-preview__item">
+                <span className="monitoring-preview__item-title">{entry.title}</span>
+                <span className="monitoring-preview__item-meta">{entry.reason || "Skipped"}</span>
+              </li>
+            ))}
+          </ul>
+        </details>
+      ) : null}
+    </>
+  );
+}
+
 function MonitoringPreview({ mbid, artistName, request }: MonitoringPreviewProps) {
   const debounced = useDebounced(request);
   const pending = debounced !== request;
@@ -111,92 +187,34 @@ function MonitoringPreview({ mbid, artistName, request }: MonitoringPreviewProps
     staleTime: 30_000,
   });
   const plan = preview.data?.monitoring;
-  const rules = preview.data?.rules;
-  const releases = plan?.releases || [];
-  const topTracks = plan?.topTracks || [];
-  const skipped = [
-    ...(plan?.skipped || []).map((entry) => ({
-      title: entry.title,
-      reason: RELEASE_SKIP_REASONS[entry.reason],
-    })),
-    ...(plan?.skippedTracks || []).map((entry) => ({
-      title: entry.title,
-      reason: TRACK_SKIP_REASONS[entry.reason],
-    })),
-  ];
-  const downloads = describeDownloadCount({ releases: releases.length, tracks: topTracks.length });
-  const later = rules?.newReleases ? " New releases download when they come out." : "";
+  const updating = pending || preview.isFetching;
 
-  return (
-    <section
-      className="monitoring-preview"
-      aria-live="polite"
-      aria-busy={pending || preview.isFetching}
-    >
-      <h4 className="monitoring-preview__title">What Aurral downloads</h4>
-      {preview.isError && !pending ? (
+  const content = (() => {
+    if (preview.isError && !pending) {
+      return (
         <p className="monitoring-preview__status monitoring-preview__status--error" role="alert">
           {describeMonitoringError(
             preview.error,
             "Could not check this artist's releases. Try again.",
           )}
         </p>
-      ) : !plan ? (
+      );
+    }
+    if (!plan) {
+      return (
         <p className="monitoring-preview__status">
           <DotLoader size="sm" label={null} />
           Checking releases
         </p>
-      ) : (
-        <>
-          <p className="monitoring-preview__summary">
-            {downloads ? `Downloads ${downloads}.${later}` : `Nothing to download now.${later}`}
-            {pending || preview.isFetching ? " Updating…" : ""}
-          </p>
-          {plan.topTracksError ? (
-            <p className="monitoring-preview__summary">{plan.topTracksError}</p>
-          ) : null}
-          {releases.length ? (
-            <ul className="monitoring-preview__list">
-              {releases.map((release) => (
-                <li key={release.id} className="monitoring-preview__item">
-                  <span className="monitoring-preview__item-title">{release.title}</span>
-                  <span className="monitoring-preview__item-meta">{releaseMeta(release)}</span>
-                </li>
-              ))}
-            </ul>
-          ) : null}
-          {topTracks.length ? (
-            <>
-              <h5 className="monitoring-preview__group-title">Top tracks</h5>
-              <ul className="monitoring-preview__list">
-                {topTracks.map((track) => (
-                  <li key={track.title} className="monitoring-preview__item">
-                    <span className="monitoring-preview__item-title">{track.title}</span>
-                    {track.albumName ? (
-                      <span className="monitoring-preview__item-meta">{track.albumName}</span>
-                    ) : null}
-                  </li>
-                ))}
-              </ul>
-            </>
-          ) : null}
-          {skipped.length ? (
-            <details>
-              <summary>{plural(skipped.length, "item")} skipped</summary>
-              <ul className="monitoring-preview__list">
-                {skipped.map((entry, index) => (
-                  <li key={`${entry.title}:${index}`} className="monitoring-preview__item">
-                    <span className="monitoring-preview__item-title">{entry.title}</span>
-                    <span className="monitoring-preview__item-meta">
-                      {entry.reason || "Skipped"}
-                    </span>
-                  </li>
-                ))}
-              </ul>
-            </details>
-          ) : null}
-        </>
-      )}
+      );
+    }
+    return <MonitoringPreviewPlan plan={plan} rules={preview.data?.rules} updating={updating} />;
+  })();
+
+  return (
+    <section className="monitoring-preview" aria-live="polite" aria-busy={updating}>
+      <h4 className="monitoring-preview__title">What Aurral downloads</h4>
+      {content}
     </section>
   );
 }
@@ -278,7 +296,7 @@ function MonitoringExclusions({ mbid, onError }: MonitoringExclusionsProps) {
               disabled={allow.isPending}
               onClick={() => allow.mutate(exclusion)}
             >
-              {allow.isPending && allow.variables?.id === exclusion.id ? (
+              {allow.isPending && allow.variables.id === exclusion.id ? (
                 <DotLoader size="sm" label={null} />
               ) : null}
               Allow again
@@ -316,9 +334,9 @@ function RulesDialog({
     closeDisabled: saving,
   });
   const monitored = state?.monitored === true;
-  const [useDefault, setUseDefault] = useState(!monitored || state?.useDefault !== false);
+  const [useDefault, setUseDefault] = useState(!monitored || state.useDefault !== false);
   const [customRules, setCustomRules] = useState(
-    () => (monitored && state?.useDefault === false && state.rules) || state?.defaultRules,
+    () => (monitored && state.useDefault === false && state.rules) || state?.defaultRules,
   );
   const request = useMemo(
     () =>

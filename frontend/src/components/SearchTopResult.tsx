@@ -29,6 +29,11 @@ type AlbumProps = {
   onAlbumAction: (album: SearchAlbum) => void;
 };
 
+function PlayButtonIcon({ loading, playing }: { loading: boolean; playing: boolean }) {
+  if (loading) return <DotLoader size="xs" label={null} />;
+  return playing ? <Pause aria-hidden="true" /> : <Play aria-hidden="true" />;
+}
+
 function PlayButton({
   label,
   playing,
@@ -50,13 +55,7 @@ function PlayButton({
       aria-busy={loading || undefined}
       onClick={onPlay}
     >
-      {loading ? (
-        <DotLoader size="xs" label={null} />
-      ) : playing ? (
-        <Pause aria-hidden="true" />
-      ) : (
-        <Play aria-hidden="true" />
-      )}
+      <PlayButtonIcon loading={loading} playing={playing} />
       {text}
     </button>
   );
@@ -147,6 +146,17 @@ function topMeta(item: SearchItem) {
   return ["Song", item.artistName].filter(Boolean).join(" · ");
 }
 
+function TopResultAction({ item, ...albumProps }: AlbumProps & { item: SearchItem }) {
+  if (item.type === "artist") return <ArtistPlay item={item} />;
+  if (item.type === "album" && isSearchAlbum(item)) {
+    return <AlbumAction album={item} {...albumProps} />;
+  }
+  if (item.type === "track") {
+    return <SongAction song={item} canDownload={albumProps.canAddAlbum} />;
+  }
+  return null;
+}
+
 export default function SearchTopResult({
   item,
   query,
@@ -159,14 +169,6 @@ export default function SearchTopResult({
   const link = getSearchResultLink(item, { query });
   const owned =
     item.type === "album" ? isAlbumCompleteInLibrary({ status: item.status }) : item.inLibrary;
-  const action =
-    item.type === "artist" ? (
-      <ArtistPlay item={item} />
-    ) : item.type === "album" && isSearchAlbum(item) ? (
-      <AlbumAction album={item} {...albumProps} />
-    ) : item.type === "track" ? (
-      <SongAction song={item} canDownload={albumProps.canAddAlbum} />
-    ) : null;
 
   return (
     <article className={`search-top${item.type === "artist" ? " search-top--artist" : ""}`}>
@@ -198,7 +200,9 @@ export default function SearchTopResult({
           {owned ? <SearchLibraryCheck /> : null}
         </h3>
         <p className="search-top__meta">{topMeta(item)}</p>
-        <div className="search-top__action">{action}</div>
+        <div className="search-top__action">
+          <TopResultAction item={item} {...albumProps} />
+        </div>
       </div>
     </article>
   );

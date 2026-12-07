@@ -180,7 +180,9 @@ export function upsertConnectedFriendLibrary(entry: {
     existing?.created_at ?? now,
     now,
   );
-  return getConnectedStmt.get(entry.id)!;
+  const saved = getConnectedStmt.get(entry.id);
+  if (!saved) throw new Error(`Connected friend library ${entry.id} could not be read back`);
+  return saved;
 }
 
 export function updateConnectedFriendLibraryState(

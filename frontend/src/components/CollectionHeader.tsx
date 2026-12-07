@@ -104,6 +104,12 @@ export function CollectionHeader({
   const artworkStyle = useSharedArtworkStyle();
   const Title = embedded ? "h2" : "h1";
   const coverProps = embedded ? { "data-artwork": "" } : { style: artworkStyle };
+  const subtitleNode =
+    typeof subtitle === "string" ? (
+      <p className="collection-header__description">{subtitle}</p>
+    ) : (
+      subtitle && <div className="collection-header__subtitle">{subtitle}</div>
+    );
   return (
     <header
       className={`native-library-detail__hero collection-header${embedded ? " collection-header--embedded" : ""}`}
@@ -115,11 +121,7 @@ export function CollectionHeader({
       </div>
       <div className="native-library-detail__body">
         <Title className="collection-header__title">{title}</Title>
-        {typeof subtitle === "string" ? (
-          <p className="collection-header__description">{subtitle}</p>
-        ) : subtitle ? (
-          <div className="collection-header__subtitle">{subtitle}</div>
-        ) : null}
+        {subtitleNode}
         {meta ? <p className="native-library-detail__meta">{meta}</p> : null}
         {status}
         {actions ? <div className="native-library-detail__actions">{actions}</div> : null}

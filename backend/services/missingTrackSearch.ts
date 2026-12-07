@@ -5,6 +5,7 @@ import { ACTIVE_JOB_STATUSES, indexAlbumJobs, jobMatchesTrack } from "./albumJob
 import { recordMissingTrackSearch } from "./aurralHistoryService.ts";
 import { AURRAL_ALBUM_CONDITION, monitoredTrackCondition } from "./monitoring.ts";
 import { isAnyDownloadSourceConfigured } from "./downloadSourceService.ts";
+import { isLibraryFailure } from "./library/shared.ts";
 import { libraryManager } from "./libraryManager.ts";
 import { albumIsOwned } from "./albumOwnership.ts";
 import { albumMediaCondition } from "./libraryQueryService.ts";
@@ -127,7 +128,7 @@ function selectDueAlbums() {
 async function searchAlbumMissingTracks(album: CandidateAlbum) {
   try {
     const result = await libraryManager.searchAlbumMissingTracks(album.id);
-    if (result?.error) {
+    if (isLibraryFailure(result)) {
       logger.warn("library", "Missing-track search could not search an album", {
         albumId: album.id,
         message: result.error,
@@ -138,7 +139,7 @@ async function searchAlbumMissingTracks(album: CandidateAlbum) {
         albumName: album.title,
         artistName: album.artistName,
         artistMbid: album.artistMbid,
-        queuedTrackCount: result?.queuedTrackCount,
+        queuedTrackCount: result.queuedTrackCount,
       });
     }
   } catch (error) {

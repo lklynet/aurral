@@ -8,7 +8,7 @@ type InflightEntry<T = unknown> = {
   controller: AbortController;
   consumers: Set<object>;
   settled: boolean;
-  promise: Promise<T> | null;
+  promise: Promise<T>;
 };
 
 export type InflightRequests<T = unknown> = Map<string, InflightEntry<T>>;
@@ -29,25 +29,25 @@ export const runSharedInflight = <T>(
   let entry = inflight.get(key);
   if (!entry) {
     const controller = new AbortController();
-    entry = {
-      controller,
-      consumers: new Set(),
-      settled: false,
-      promise: null,
-    };
     let taskResult: T | Promise<T>;
     try {
       taskResult = task(controller.signal);
     } catch (error) {
       taskResult = Promise.reject(error);
     }
-    entry.promise = Promise.resolve(taskResult).finally(() => {
-      entry!.settled = true;
-      if (inflight.get(key) === entry) {
-        inflight.delete(key);
-      }
-    });
-    inflight.set(key, entry);
+    const created: InflightEntry<T> = {
+      controller,
+      consumers: new Set(),
+      settled: false,
+      promise: Promise.resolve(taskResult).finally(() => {
+        created.settled = true;
+        if (inflight.get(key) === created) {
+          inflight.delete(key);
+        }
+      }),
+    };
+    inflight.set(key, created);
+    entry = created;
   }
 
   const consumer = {};
@@ -70,7 +70,7 @@ export const runSharedInflight = <T>(
     };
 
     signal?.addEventListener("abort", onAbort, { once: true });
-    entry.promise!.then(
+    entry.promise.then(
       (value) => {
         if (finished) return;
         release();

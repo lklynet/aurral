@@ -19,6 +19,65 @@ type FavoriteTrack = {
   libraryAlbumId?: string | number | null;
 } | null;
 
+type LibraryViewData = Awaited<
+  ReturnType<NonNullable<ReturnType<typeof libraryViewQueryOptions>["queryFn"]>>
+>;
+type LibraryFavoritesData = Awaited<
+  ReturnType<NonNullable<(typeof libraryFavoritesQueryOptions)["queryFn"]>>
+>;
+
+function resolveFavoriteTarget({
+  albumId,
+  playlistFavoriteId,
+  track,
+  data,
+  favorites,
+  queryKey,
+}: {
+  albumId: string | null;
+  playlistFavoriteId: string | null;
+  track: FavoriteTrack;
+  data: LibraryViewData | undefined;
+  favorites: LibraryFavoritesData | undefined;
+  queryKey: ReturnType<typeof libraryViewQueryOptions>["queryKey"];
+}) {
+  const libraryTrack =
+    albumId !== null && !data?.isPreview
+      ? data?.library?.tracks.find((entry) => String(entry.id) === String(track?.libraryTrackId))
+      : undefined;
+  if (libraryTrack) {
+    return {
+      id: favoriteId("song", libraryTrack),
+      name: libraryTrack.title,
+      favorited: (id: string) => Boolean(data?.favoriteIds?.has(id)),
+      apply: (ids: string[], starred: boolean) =>
+        queryClient.setQueryData(queryKey, (current) => {
+          if (!current) return current;
+          const next = new Set(current.favoriteIds);
+          for (const id of ids) {
+            if (starred) next.add(id);
+            else next.delete(id);
+          }
+          return { ...current, favoriteIds: next };
+        }),
+    };
+  }
+  if (playlistFavoriteId && favorites) {
+    return {
+      id: playlistFavoriteId,
+      name: track?.title || "",
+      favorited: (id: string) => favorites.songIds.includes(id),
+      apply: (ids: string[], starred: boolean) =>
+        queryClient.setQueryData(libraryFavoritesQueryOptions.queryKey, (current) => {
+          if (!current) return current;
+          const rest = current.songIds.filter((id) => !ids.includes(id));
+          return { ...current, songIds: starred ? [...rest, ...ids] : rest };
+        }),
+    };
+  }
+  return null;
+}
+
 export function usePlayerFavorite(track: FavoriteTrack) {
   const toast = useToast();
   const [pending, setPending] = useState(false);
@@ -34,40 +93,14 @@ export function usePlayerFavorite(track: FavoriteTrack) {
     ...libraryFavoritesQueryOptions,
     enabled: playlistFavoriteId !== null,
   });
-  const libraryTrack =
-    albumId === null || data?.isPreview
-      ? undefined
-      : data?.library?.tracks.find((entry) => String(entry.id) === String(track?.libraryTrackId));
-
-  const target = libraryTrack
-    ? {
-        id: favoriteId("song", libraryTrack),
-        name: libraryTrack.title,
-        favorited: (id: string) => Boolean(data?.favoriteIds?.has(id)),
-        apply: (ids: string[], starred: boolean) =>
-          queryClient.setQueryData(options.queryKey, (current) => {
-            if (!current) return current;
-            const next = new Set(current.favoriteIds);
-            for (const id of ids) {
-              if (starred) next.add(id);
-              else next.delete(id);
-            }
-            return { ...current, favoriteIds: next };
-          }),
-      }
-    : playlistFavoriteId && favorites
-      ? {
-          id: playlistFavoriteId,
-          name: track?.title || "",
-          favorited: (id: string) => favorites.songIds.includes(id),
-          apply: (ids: string[], starred: boolean) =>
-            queryClient.setQueryData(libraryFavoritesQueryOptions.queryKey, (current) => {
-              if (!current) return current;
-              const rest = current.songIds.filter((id) => !ids.includes(id));
-              return { ...current, songIds: starred ? [...rest, ...ids] : rest };
-            }),
-        }
-      : null;
+  const target = resolveFavoriteTarget({
+    albumId,
+    playlistFavoriteId,
+    track,
+    data,
+    favorites,
+    queryKey: options.queryKey,
+  });
   if (!target) return null;
 
   const { id, name, apply } = target;
@@ -82,13 +115,13 @@ export function usePlayerFavorite(track: FavoriteTrack) {
     apply([id], starred);
     try {
       const result = await updateLibraryFavorites([id], starred);
-      const changedIds = Array.isArray(result?.changedIds) ? result.changedIds : [id];
+      const changedIds = Array.isArray(result.changedIds) ? result.changedIds : [id];
       apply(changedIds, starred);
       void refreshLibrary();
       if (!starred) {
         showFavoriteRemoved(toast, {
           name,
-          removed: result?.removed,
+          removed: result.removed,
           restore: () => apply(changedIds, true),
           revert: () => apply(changedIds, false),
           onRestored: refreshLibrary,
