@@ -804,6 +804,45 @@ test.each([
   },
 );
 
+test("track activity labels a known plugin source and leaves unknown plugins blank", async () => {
+  db.prepare("INSERT INTO plugins (id, manifest, enabled, updated_at) VALUES (?, ?, ?, ?)").run(
+    "monochrome",
+    JSON.stringify({
+      id: "monochrome",
+      name: "Monochrome",
+      version: "1.0.0",
+      api: 1,
+      downloadSource: { tracks: true },
+    }),
+    1,
+    Date.now(),
+  );
+  const pluginJobId = downloadTracker.addJob(
+    { artistName: "Artist", trackName: "Plugin Song" },
+    "library",
+  );
+  const missingJobId = downloadTracker.addJob(
+    { artistName: "Artist", trackName: "Missing Plugin Song" },
+    "library",
+  );
+  assert.ok(pluginJobId != null && missingJobId != null);
+  downloadTracker.updateDownloadMetadata(pluginJobId, {
+    downloadSource: "plugin:monochrome",
+    downloadClient: "plugin:monochrome",
+  });
+  downloadTracker.updateDownloadMetadata(missingJobId, {
+    downloadSource: "plugin:missing",
+    downloadClient: "plugin:missing",
+  });
+
+  const entries = await getAurralHistoryRequests();
+  const plugin = entries.find((item) => item.jobId === pluginJobId);
+  const missing = entries.find((item) => item.jobId === missingJobId);
+  assert.equal(plugin?.source, "unknown");
+  assert.equal(plugin?.sourceSummary, "Monochrome");
+  assert.equal(missing?.sourceSummary, undefined);
+});
+
 test("track activity preserves an unknown source until a provider is selected", async () => {
   const jobId = downloadTracker.addJob({ artistName: "Artist", trackName: "Song" }, "library");
   assert.ok(jobId != null);

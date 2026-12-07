@@ -10,6 +10,7 @@ import {
   setupIsolatedBackend,
 } from "../helpers/backendTestHarness.ts";
 import { VARIOUS_ARTISTS_MBID } from "../../lib/artistCredit.ts";
+import { pipelinePayloadSchema } from "../../backend/services/pipelinePayloadSchema.ts";
 import { writeFlacFixture } from "../helpers/flacFixture.ts";
 import { brainzmashGroup, serveGroups } from "../helpers/releaseFixture.ts";
 import { createTrackedJob, trackedJob } from "../download/fixtures.ts";
@@ -33,7 +34,7 @@ const [
   { clearScheduledLibraryScan, isLibraryScanActive, scheduleLibraryScan },
   manualSearch,
   { downloadPipelineQueue },
-  { buildNextSourcePayload, pipelinePayloadSchema, processPipelinePayload },
+  { buildNextSourcePayload, processPipelinePayload },
   { processPlaylistOperation },
   { resolveDownloadRoot },
 ] = await setupIsolatedBackend(

@@ -542,33 +542,31 @@ const albumsConflict = (
   return Boolean(wantedAlbum && candidateAlbum && wantedAlbum !== candidateAlbum);
 };
 
-// Resolve playlist track descriptors to available library tracks. All descriptors of a batch are
-// looked up in one library query (by file path, recording MBID and title), then matched in memory
-// with the same rule the playlist code uses, so a 1000-entry playlist costs a couple of statements.
-// A descriptor's own file wins even when its tags changed since it was saved.
-export function resolveLibraryTracks(
-  descriptors: ((PlaylistTrackInput & { filePath?: string | null }) | null | undefined)[],
-) {
-  const items = (Array.isArray(descriptors) ? descriptors : []).map((entry) =>
-    normalizePlaylistTrack(entry),
-  );
-  const present = items.filter((track): track is NonNullable<typeof track> => Boolean(track));
-  if (!present.length) return items.map(() => null);
-  const titleLookups = items.map((track) => (track ? lookupTitleKeys(track.trackName) : null));
+type LookupEntry = {
+  track: NonNullable<ReturnType<typeof normalizePlaylistTrack>>;
+  filePath?: string | null;
+};
+
+// Match entries against the library. Without `titleFallback` only a file path or recording MBID
+// can match, which needs one row per entry. Title matching has to read every track whose title
+// starts with the wanted one, so it is left to entries nothing else matched.
+const matchLibraryEntries = (entries: LookupEntry[], titleFallback: boolean) => {
+  const titleLookups = entries.map(({ track }) => lookupTitleKeys(track.trackName));
   const useTitleKeys = hasLibrarySearchIndex();
   const library = indexFocusedLibrary(
     getLibraryForTrackMatches({
       source: "all",
       availableOnly: true,
-      mbids: present.map((track) => track.trackMbid),
-      titles: items.flatMap((track, index) => {
-        if (!track) return [];
-        return useTitleKeys && titleLookups[index]?.core ? [] : [track.trackName];
+      mbids: entries.map(({ track }) => track.trackMbid),
+      paths: entries.map(({ filePath }) => filePath),
+      ...(titleFallback && {
+        titles: entries.flatMap(({ track }, index) =>
+          useTitleKeys && titleLookups[index]?.core ? [] : [track.trackName],
+        ),
+        titleKeyPrefixes: useTitleKeys
+          ? [...new Set(titleLookups.flatMap((lookup) => lookup.keys))]
+          : [],
       }),
-      titleKeyPrefixes: useTitleKeys
-        ? [...new Set(titleLookups.flatMap((lookup) => lookup?.keys ?? []))]
-        : [],
-      paths: descriptors.map((entry, index) => (items[index] ? entry?.filePath : null)),
     }),
   );
   const byTitle = new Map<string, LibraryTrack[]>();
@@ -645,9 +643,7 @@ export function resolveLibraryTracks(
     }
     return placements;
   };
-  return items.map((track, index) => {
-    if (!track) return null;
-    const filePath = descriptors[index]?.filePath;
+  return entries.map(({ track, filePath }) => {
     const byFile = filePath ? byPath.get(filePath) : null;
     const direct = byFile && filePath ? resolveByPath(byFile, filePath) : null;
     if (direct) {
@@ -671,6 +667,7 @@ export function resolveLibraryTracks(
         albumName: chosen.album?.title,
       };
     }
+    if (!titleFallback) return null;
     const candidates = [
       ...new Set(
         lookupIndexTitleKeys(track.trackName).flatMap((title) => byTitle.get(title) || []),
@@ -714,6 +711,37 @@ export function resolveLibraryTracks(
       albumName: chosen.album?.title,
     };
   });
+};
+
+// Resolve playlist track descriptors to available library tracks. Descriptors are looked up in
+// batches of library queries (by file path, recording MBID, then title), so a 1000-entry playlist
+// costs a handful of statements, and matched in memory with the same rule the playlist code uses.
+// A descriptor's own file wins even when its tags changed since it was saved.
+export function resolveLibraryTracks(
+  descriptors: ((PlaylistTrackInput & { filePath?: string | null }) | null | undefined)[],
+) {
+  const entries = (Array.isArray(descriptors) ? descriptors : []).map((entry) => {
+    const track = normalizePlaylistTrack(entry);
+    return track ? { track, filePath: entry?.filePath } : null;
+  });
+  const present = entries.flatMap((entry, index) => (entry ? [{ entry, index }] : []));
+  const resolved = matchLibraryEntries(
+    present.map(({ entry }) => entry),
+    false,
+  );
+  const unmatched = present.filter((_, position) => !resolved[position]);
+  const byTitle = matchLibraryEntries(
+    unmatched.map(({ entry }) => entry),
+    true,
+  );
+  const results: (typeof resolved)[number][] = entries.map(() => null);
+  present.forEach(({ index }, position) => {
+    results[index] = resolved[position] ?? null;
+  });
+  unmatched.forEach(({ index }, position) => {
+    results[index] = byTitle[position] ?? null;
+  });
+  return results;
 }
 
 type Recording = NonNullable<ReturnType<typeof normalizePlaylistTrack>> & {
