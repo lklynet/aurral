@@ -185,9 +185,9 @@ function ownedQueueTrack(
 }
 
 export function withOwnedTracks<T extends PlaylistTrackInput>(tracks: T[]) {
-  const matches = resolveLibraryTracks(tracks, { source: "local" });
+  const matches = resolveLibraryTracks(tracks);
   const resolved = matches.map((match) => {
-    if (!match) return null;
+    if (!match || match.file.source === "flow" || match.file.source === "friend") return null;
     const album =
       (match.file.albumId != null ? match.library.albumsById.get(match.file.albumId) : null) ??
       findAlbumForTrack(match.library, match.track);
