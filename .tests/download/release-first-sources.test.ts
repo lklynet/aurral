@@ -1834,6 +1834,44 @@ test("a track step that fails on every retry hands the track to the next source 
   );
 });
 
+test("a track whose file reaches the Library while it searches uses that file instead of failing", async () => {
+  useSources({ slskd: { enabled: true, url: "http://127.0.0.1:9", priority: 1 } });
+  vi.spyOn(slskd, "deleteSearch").mockImplementation(async () => true);
+  const track = { artistName: "Tide Band", trackName: "Tide Song", durationMs: 200000 };
+  const id = createTrackedJob(downloadTracker, track, "library");
+  await downloadWorker.processJob(trackedJob(downloadTracker, id));
+  const searching = {
+    ...sourceless(claimQueued(id)),
+    source: "slskd" as const,
+    activeSearch: { id: "tide-search", query: "Tide Band", startedAt: 0 },
+  };
+  const filePath = path.join(state.baseDir, "music", "Tide Band", "Tide Album", "tide song.flac");
+  await mkdir(path.dirname(filePath), { recursive: true });
+  await writeFile(filePath, "audio");
+  const artist = libraryStore.upsertLibraryArtist({ identityKey: "name:tide", name: "Tide Band" });
+  const libraryAlbum = libraryStore.upsertLibraryAlbum({
+    identityKey: "name:tide:album",
+    artistId: artist.id,
+    title: "Tide Album",
+  });
+  const libraryTrack = libraryStore.upsertLibraryTrack({
+    identityKey: "name:tide:song",
+    title: "Tide Song",
+    artistName: "Tide Band",
+  });
+  libraryStore.linkLibraryAlbumTrack({ albumId: libraryAlbum.id, trackId: libraryTrack.id });
+  libraryStore.upsertLibraryMediaFile({
+    trackId: libraryTrack.id,
+    albumId: libraryAlbum.id,
+    source: "aurral",
+    path: filePath,
+  });
+
+  assert.equal(await failPipelineJob(searching, "No suitable slskd search results"), null);
+  const job = trackedJob(downloadTracker, id);
+  assert.deepEqual([job.status, job.finalPath], ["done", filePath]);
+});
+
 test("an album attempt whose first source is down searches the next source once, then searches for the track on every other source before the one that failed", async (t) => {
   useSources({
     slskd: { enabled: true, url: "http://127.0.0.1:9", priority: 1 },
