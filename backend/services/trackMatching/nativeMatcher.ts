@@ -576,10 +576,10 @@ export function decideRecording(
     .sort((left, right) => right.score - left.score || left.index - right.index);
   const best = eligible[0];
   const runnerUp = eligible[1];
-  // A request credited only to "Various Artists" has no performer to check.
+  // A request whose credits yield no comparable performer key (such as
+  // "Various Artists" or punctuation-only names) has no performer to check.
   const performerUnknown =
-    requestPerformers(request).length === 0 &&
-    asNames(request.artists || request.artist).length > 0;
+    prepared.performerKeys.length === 0 && asNames(request.artists || request.artist).length > 0;
   let decision = "skip";
   let selectedIndex: number | null = null;
   if (best) {
