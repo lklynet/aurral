@@ -48,23 +48,20 @@ export function useDiscoverLayoutState({
   const [showDiscoverModal, setShowDiscoverModal] = useState(false);
   const [isSavingDiscoverLayout, setIsSavingDiscoverLayout] = useState(false);
   const [seededUserId] = useState(() => (hasInitialServerLayout ? userId : undefined));
+  const [prevUserId, setPrevUserId] = useState(userId);
+  if (prevUserId !== userId) {
+    setPrevUserId(userId);
+    if (!(hasInitialServerLayout && userId === seededUserId)) {
+      const stored = readStoredLayout(userId);
+      setDiscoverSections(stored || getDefaultSections());
+    }
+  }
 
   useEffect(() => {
-    if (hasInitialServerLayout && userId === seededUserId) {
-      if (initialNormalized) writeStoredLayout(initialNormalized, userId);
-      return;
+    if (hasInitialServerLayout && userId === seededUserId && initialNormalized) {
+      writeStoredLayout(initialNormalized, userId);
     }
-    const stored = readStoredLayout(userId);
-    setDiscoverSections(stored || getDefaultSections());
-  }, [
-    getDefaultSections,
-    hasInitialServerLayout,
-    initialNormalized,
-    readStoredLayout,
-    seededUserId,
-    userId,
-    writeStoredLayout,
-  ]);
+  }, [hasInitialServerLayout, initialNormalized, seededUserId, userId, writeStoredLayout]);
 
   useEffect(() => {
     if (!userId || (hasInitialServerLayout && userId === seededUserId)) return;

@@ -1,3 +1,4 @@
+import { useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useAuth } from "../../../contexts/AuthContext";
 import { queryKeys } from "../../../queryClient";
@@ -186,10 +187,12 @@ export function SharedLinksSection({ back }: { back?: string } = {}) {
     }
   };
 
+  const [mountedAt] = useState(() => Date.now());
+  const now = links.dataUpdatedAt || mountedAt;
   const items = links.data?.links || [];
   const tunnel = links.data?.tunnel;
   const hasActiveFileShare = items.some(
-    (link) => link.shareFiles && (!link.expiresAt || link.expiresAt > Date.now()),
+    (link) => link.shareFiles && (!link.expiresAt || link.expiresAt > now),
   );
   const tunnelNote = hasActiveFileShare && tunnel ? (TUNNEL_NOTES[tunnel] ?? null) : null;
   const stoppingId = stop.isPending ? stop.variables.id : null;

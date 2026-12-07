@@ -81,9 +81,14 @@ export function useSubmenuPanelPosition(open: boolean, contentKey: unknown = nul
     });
   }, []);
 
+  const [prevLayout, setPrevLayout] = useState({ open, contentKey });
+  if (prevLayout.open !== open || prevLayout.contentKey !== contentKey) {
+    setPrevLayout({ open, contentKey });
+    if (open) setPanelTop(0);
+  }
+
   useLayoutEffect(() => {
     if (!open) return;
-    setPanelTop(0);
     keepPanelInViewport();
   }, [contentKey, keepPanelInViewport, open]);
 
@@ -256,6 +261,16 @@ function LibraryMenuActionButton({
       {item.radio && item.selected ? <Check className="artist-icon-sm" aria-hidden="true" /> : null}
     </button>
   );
+}
+
+function AdditionalMenuItems({
+  render,
+  closeMenu,
+}: {
+  render: ((context: { closeMenu: () => void }) => ReactNode) | undefined;
+  closeMenu: () => void;
+}) {
+  return render ? render({ closeMenu }) : null;
 }
 
 function LibraryMenuItemRow({
@@ -619,25 +634,6 @@ export const LibraryItemMenu = forwardRef(function LibraryItemMenu(
     if (next !== undefined) buttons[next]?.focus({ preventScroll: true });
   };
 
-  const renderItems = () => (
-    <>
-      {items.map((item) => (
-        <LibraryMenuItemRow
-          key={item.id}
-          item={item}
-          pendingAction={pendingAction}
-          additionalItemsAfter={additionalItemsAfter}
-          renderAdditionalItems={renderAdditionalItems}
-          closeMenu={closeMenu}
-          onAction={handleAction}
-        />
-      ))}
-      {!items.some((item) => item.id === additionalItemsAfter)
-        ? renderAdditionalItems?.({ closeMenu })
-        : null}
-    </>
-  );
-
   return (
     <div className="native-library-item-menu" ref={menuRootRef}>
       <TooltipButton
@@ -675,7 +671,20 @@ export const LibraryItemMenu = forwardRef(function LibraryItemMenu(
               onClick={(event) => event.stopPropagation()}
               onKeyDown={handleMenuKeyDown}
             >
-              {renderItems()}
+              {items.map((item) => (
+                <LibraryMenuItemRow
+                  key={item.id}
+                  item={item}
+                  pendingAction={pendingAction}
+                  additionalItemsAfter={additionalItemsAfter}
+                  renderAdditionalItems={renderAdditionalItems}
+                  closeMenu={closeMenu}
+                  onAction={handleAction}
+                />
+              ))}
+              {!items.some((item) => item.id === additionalItemsAfter) ? (
+                <AdditionalMenuItems render={renderAdditionalItems} closeMenu={closeMenu} />
+              ) : null}
             </div>,
             document.body,
           )

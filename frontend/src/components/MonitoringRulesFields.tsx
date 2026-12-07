@@ -121,7 +121,7 @@ export function MonitoringRulesFields({
   disabled = false,
 }: MonitoringRulesFieldsProps) {
   const id = useId();
-  const currentYear = new Date().getFullYear();
+  const [currentYear] = useState(() => new Date().getFullYear());
   const update = (patch: Partial<MonitoringRules>) => onChange({ ...rules, ...patch });
   const toggle = (key: "types" | "extraTypes") => (value: string) =>
     update({

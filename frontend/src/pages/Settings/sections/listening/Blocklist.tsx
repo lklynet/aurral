@@ -100,19 +100,25 @@ function BlockSearch({
   );
   const [searching, setSearching] = useState(false);
 
-  useEffect(() => {
-    const trimmed = query.trim().replace(/^#/, "");
-    if (trimmed.length < 2) {
+  const typed = query.trim().replace(/^#/, "");
+  const canSearch = typed.length >= 2;
+  const [prevCanSearch, setPrevCanSearch] = useState(canSearch);
+  if (prevCanSearch !== canSearch) {
+    setPrevCanSearch(canSearch);
+    if (!canSearch) {
       setSuggestions(NO_SUGGESTIONS);
       setSearching(false);
-      return undefined;
     }
+  }
+
+  useEffect(() => {
+    if (!canSearch) return undefined;
     let cancelled = false;
     const timer = setTimeout(async () => {
       setSearching(true);
       try {
-        const next = await findSuggestions(kind, trimmed);
-        if (!cancelled) setSuggestions({ query: trimmed, items: next });
+        const next = await findSuggestions(kind, typed);
+        if (!cancelled) setSuggestions({ query: typed, items: next });
       } catch {
         if (!cancelled) setSuggestions(NO_SUGGESTIONS);
       } finally {
@@ -123,9 +129,8 @@ function BlockSearch({
       cancelled = true;
       clearTimeout(timer);
     };
-  }, [query, kind]);
+  }, [canSearch, kind, typed]);
 
-  const typed = query.trim().replace(/^#/, "");
   const visible = hide ? suggestions.items.filter((item) => !hide(item)) : suggestions.items;
   const enterTarget = kind === "artists" && suggestions.query === typed ? visible[0] : undefined;
 

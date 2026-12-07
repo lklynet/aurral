@@ -1,4 +1,4 @@
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { parseResponse } from "hono/client";
 import { Eye, EyeOff } from "./icons";
 
@@ -46,7 +46,9 @@ export function useAlbumListMonitoring({
   const [checking, setChecking] = useState(false);
   const [confirming, setConfirming] = useState<LibraryAlbumRef | null>(null);
   const scopedAlbumIdRef = useRef(scopedAlbumId);
-  scopedAlbumIdRef.current = scopedAlbumId;
+  useEffect(() => {
+    scopedAlbumIdRef.current = scopedAlbumId;
+  }, [scopedAlbumId]);
   const activeConfirming =
     confirming !== null &&
     (scopedAlbumId === undefined || String(confirming.id) === String(scopedAlbumId))

@@ -1,12 +1,4 @@
-import {
-  useEffect,
-  useRef,
-  useMemo,
-  useState,
-  useCallback,
-  type MouseEvent,
-  type ReactNode,
-} from "react";
+import { useRef, useMemo, useState, useCallback, type MouseEvent, type ReactNode } from "react";
 import type { IconComponent } from "../../../components/icons";
 import {
   ArrowDownToLine,
@@ -1558,10 +1550,12 @@ export function PlaylistTracksPanel<T extends PlaylistPanelTrack>(
     [tracks],
   );
 
-  useEffect(() => {
+  const [prevTrackSetKey, setPrevTrackSetKey] = useState(trackSetKey);
+  if (prevTrackSetKey !== trackSetKey) {
+    setPrevTrackSetKey(trackSetKey);
     setEditMode(false);
     setSelectedIds(new Set());
-  }, [trackSetKey]);
+  }
 
   const {
     playTrack,

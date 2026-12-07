@@ -193,10 +193,11 @@ function AppContent() {
     setHealthIssue(null);
   };
 
-  useEffect(() => {
-    if (!bootstrap) return;
+  const [prevBootstrap, setPrevBootstrap] = useState<BootstrapPayload | null>(null);
+  if (bootstrap && prevBootstrap !== bootstrap) {
+    setPrevBootstrap(bootstrap);
     applyBootstrapHealth(bootstrap);
-  }, [bootstrap]);
+  }
 
   useEffect(() => {
     const checkApiHealth = async () => {

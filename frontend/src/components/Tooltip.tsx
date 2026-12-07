@@ -9,6 +9,7 @@ import {
   type AriaAttributes,
   type FocusEvent,
   type PointerEvent,
+  type ReactElement,
   type ReactNode,
 } from "react";
 import { createPortal } from "react-dom";
@@ -33,13 +34,6 @@ interface TriggerProps {
   onPointerDown?: (event: PointerEvent<HTMLElement>) => void;
   onPointerEnter?: (event: PointerEvent<HTMLElement>) => void;
   onPointerLeave?: (event: PointerEvent<HTMLElement>) => void;
-}
-
-function chainHandlers<E>(current: ((event: E) => void) | undefined, next: (event: E) => void) {
-  return (event: E) => {
-    current?.(event);
-    next(event);
-  };
 }
 
 function needsTooltipLabel(element: ReactNode) {
@@ -114,6 +108,13 @@ function computeTooltipCoords(
   return { left: `${left}px`, top: `${top}px` };
 }
 
+function TooltipTrigger({
+  element,
+  ...triggerProps
+}: TriggerProps & { element: ReactElement<TriggerProps> }) {
+  return cloneElement(element, triggerProps);
+}
+
 function isMenuTriggerExpanded(props: TriggerProps) {
   return (
     String(props["aria-haspopup"] ?? false) !== "false" && String(props["aria-expanded"]) === "true"
@@ -171,6 +172,18 @@ export default function Tooltip({
     showTimerRef.current = null;
   }, []);
 
+  const scheduleShowTooltip = useCallback(
+    (trigger: HTMLElement) => {
+      cancelPendingShow();
+      if (delay <= 0) return showTooltip(trigger, "pointer");
+      showTimerRef.current = setTimeout(() => {
+        showTimerRef.current = null;
+        showTooltip(trigger, "pointer");
+      }, delay);
+    },
+    [cancelPendingShow, delay, showTooltip],
+  );
+
   useEffect(() => cancelPendingShow, [cancelPendingShow]);
 
   const hideTooltip = useCallback(
@@ -209,38 +222,39 @@ export default function Tooltip({
   const shown = isTooltipVisible && !isMenuTriggerExpanded(children.props);
   const needsLabel = needsTooltipLabel(children);
   const tooltipProvidesLabel = needsLabel || children.props["aria-label"] === String(content);
-  const triggerProps: TriggerProps = {
-    "aria-describedby": getTooltipDescribedBy({
-      existingDescribedBy: children.props["aria-describedby"],
-      tooltipId,
-      isVisible: shown,
-      tooltipProvidesLabel,
-    }),
-    onBlur: chainHandlers(children.props.onBlur, () => hideTooltip("focus")),
-    onFocus: chainHandlers(children.props.onFocus, (event) => {
-      if (event.target.matches(":focus-visible")) showTooltip(event.currentTarget, "focus");
-    }),
-    onPointerDown: chainHandlers(children.props.onPointerDown, cancelPendingShow),
-    onPointerEnter: chainHandlers(children.props.onPointerEnter, (event) => {
-      const trigger = event.currentTarget;
-      cancelPendingShow();
-      if (delay <= 0) return showTooltip(trigger, "pointer");
-      showTimerRef.current = setTimeout(() => {
-        showTimerRef.current = null;
-        showTooltip(trigger, "pointer");
-      }, delay);
-    }),
-    onPointerLeave: chainHandlers(children.props.onPointerLeave, () => {
-      cancelPendingShow();
-      hideTooltip("pointer");
-    }),
-  };
-
-  if (needsLabel) triggerProps["aria-label"] = String(content);
-
   return (
     <>
-      {cloneElement(children, triggerProps)}
+      <TooltipTrigger
+        element={children}
+        aria-describedby={getTooltipDescribedBy({
+          existingDescribedBy: children.props["aria-describedby"],
+          tooltipId,
+          isVisible: shown,
+          tooltipProvidesLabel,
+        })}
+        aria-label={needsLabel ? String(content) : children.props["aria-label"]}
+        onBlur={(event) => {
+          children.props.onBlur?.(event);
+          hideTooltip("focus");
+        }}
+        onFocus={(event) => {
+          children.props.onFocus?.(event);
+          if (event.target.matches(":focus-visible")) showTooltip(event.currentTarget, "focus");
+        }}
+        onPointerDown={(event) => {
+          children.props.onPointerDown?.(event);
+          cancelPendingShow();
+        }}
+        onPointerEnter={(event) => {
+          children.props.onPointerEnter?.(event);
+          scheduleShowTooltip(event.currentTarget);
+        }}
+        onPointerLeave={(event) => {
+          children.props.onPointerLeave?.(event);
+          cancelPendingShow();
+          hideTooltip("pointer");
+        }}
+      />
       {typeof document !== "undefined"
         ? createPortal(
             <span

@@ -18,21 +18,28 @@ interface ArtistDetailsVideosProps {
   tracks: ArtistPreviewTrack[];
 }
 
-export function ArtistDetailsVideos({ mbid, artistName, tracks }: ArtistDetailsVideosProps) {
-  const headingId = useId();
+function useArtistVideosLoader({ mbid, artistName, tracks }: ArtistDetailsVideosProps) {
   const [videos, setVideos] = useState<ArtistVideo[]>([]);
   const [loading, setLoading] = useState(true);
   const [failed, setFailed] = useState(false);
   const [attempt, setAttempt] = useState(0);
   const [playingId, setPlayingId] = useState<string | null>(null);
-  const shelf = useShelfScroll(videos.length);
-
-  useEffect(() => {
-    const controller = new AbortController();
+  const [prevDeps, setPrevDeps] = useState({ mbid, artistName, tracks, attempt });
+  if (
+    prevDeps.mbid !== mbid ||
+    prevDeps.artistName !== artistName ||
+    prevDeps.tracks !== tracks ||
+    prevDeps.attempt !== attempt
+  ) {
+    setPrevDeps({ mbid, artistName, tracks, attempt });
     setVideos([]);
     setPlayingId(null);
     setFailed(false);
     setLoading(true);
+  }
+
+  useEffect(() => {
+    const controller = new AbortController();
     getArtistVideos(mbid, artistName, tracks, { signal: controller.signal })
       .then((result) => {
         if (controller.signal.aborted) return;
@@ -47,6 +54,18 @@ export function ArtistDetailsVideos({ mbid, artistName, tracks }: ArtistDetailsV
       });
     return () => controller.abort();
   }, [mbid, artistName, tracks, attempt]);
+
+  return { videos, loading, failed, setAttempt, playingId, setPlayingId };
+}
+
+export function ArtistDetailsVideos({ mbid, artistName, tracks }: ArtistDetailsVideosProps) {
+  const headingId = useId();
+  const { videos, loading, failed, setAttempt, playingId, setPlayingId } = useArtistVideosLoader({
+    mbid,
+    artistName,
+    tracks,
+  });
+  const shelf = useShelfScroll(videos.length);
 
   if (!loading && !failed && videos.length === 0) return null;
 

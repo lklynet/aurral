@@ -1365,6 +1365,29 @@ function useLibraryFriendSources(
   };
 }
 
+function useSyncQueryOnNavigation(
+  navigationType: string,
+  urlQuery: string,
+  searchParams: URLSearchParams,
+  queryTimerRef: { current: number | null },
+  setQuery: (value: string) => void,
+) {
+  const [prevNav, setPrevNav] = useState({ navigationType, urlQuery, searchParams });
+  if (
+    prevNav.navigationType !== navigationType ||
+    prevNav.urlQuery !== urlQuery ||
+    prevNav.searchParams !== searchParams
+  ) {
+    setPrevNav({ navigationType, urlQuery, searchParams });
+    if (navigationType !== "REPLACE") setQuery(urlQuery);
+  }
+
+  useEffect(() => {
+    if (navigationType === "REPLACE") return;
+    if (queryTimerRef.current) window.clearTimeout(queryTimerRef.current);
+  }, [navigationType, queryTimerRef, searchParams, urlQuery]);
+}
+
 function useLibraryRouteParams(
   routeSection: string | undefined,
   routeArtistId: string | undefined,
@@ -1403,7 +1426,9 @@ function useLibraryRouteParams(
     setSearchParams(next, { replace });
   };
   const updateViewParamsRef = useRef(updateViewParams);
-  updateViewParamsRef.current = updateViewParams;
+  useEffect(() => {
+    updateViewParamsRef.current = updateViewParams;
+  });
 
   const changeQuery = (value: string) => {
     setQuery(value);
@@ -1422,16 +1447,14 @@ function useLibraryRouteParams(
     [],
   );
 
-  useEffect(() => {
-    if (navigationType === "REPLACE") return;
-    if (queryTimerRef.current) window.clearTimeout(queryTimerRef.current);
-    setQuery(urlQuery);
-  }, [navigationType, urlQuery]);
+  useSyncQueryOnNavigation(navigationType, urlQuery, searchParams, queryTimerRef, setQuery);
 
-  useEffect(() => {
+  const [prevSection, setPrevSection] = useState(section);
+  if (prevSection !== section) {
+    setPrevSection(section);
     setSearchOpen(false);
     setFiltersOpen(null);
-  }, [section]);
+  }
 
   const setPageIndex = (nextPage: number) =>
     updateViewParams({ page: nextPage > 1 ? nextPage : null });

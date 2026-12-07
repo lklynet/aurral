@@ -297,6 +297,14 @@ function useSearchQueries(
   return { suggestionMode, loadingSuggestions, catalogUnavailable, suggestionRows };
 }
 
+function useResetOnRoute(routeKey: string, onReset: () => void) {
+  const [prevRouteKey, setPrevRouteKey] = useState(routeKey);
+  if (prevRouteKey !== routeKey) {
+    setPrevRouteKey(routeKey);
+    onReset();
+  }
+}
+
 function GlobalSearch() {
   const [searchQuery, setSearchQuery] = useState("");
   const [suggestionsOpen, setSuggestionsOpen] = useState(false);
@@ -367,11 +375,17 @@ function GlobalSearch() {
     setAlbumOverrides({});
   }, []);
 
-  useEffect(() => {
+  const routeKey = `${location.pathname}${location.search}`;
+  useResetOnRoute(routeKey, () => {
     setSearchQuery("");
-    closeAutocomplete();
+    setSuggestionsOpen(false);
+    setHighlightedKey(null);
+    setAlbumOverrides({});
+  });
+
+  useEffect(() => {
     inputRef.current?.blur();
-  }, [location.pathname, location.search, closeAutocomplete]);
+  }, [routeKey]);
 
   const cancelSearch = () => {
     setSearchQuery("");

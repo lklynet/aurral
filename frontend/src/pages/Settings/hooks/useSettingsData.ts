@@ -256,7 +256,7 @@ export function useSettingsData(showSuccess: Toast, showError: Toast) {
   }, [refetchDownloadClients, refetchSettings, refreshHealth]);
 
   useEffect(() => {
-    fetchSettings();
+    void Promise.resolve().then(() => fetchSettings());
   }, [fetchSettings]);
 
   useEffect(() => {
@@ -326,7 +326,9 @@ export function useSettingsData(showSuccess: Toast, showError: Toast) {
     [saveSettings, showError],
   );
 
-  persistSettingsRef.current = persistSettings;
+  useEffect(() => {
+    persistSettingsRef.current = persistSettings;
+  }, [persistSettings]);
 
   const flushSettings = useCallback(() => {
     if (hasUnsavedChangesRef.current) void persistSettingsRef.current?.(settingsRef.current);

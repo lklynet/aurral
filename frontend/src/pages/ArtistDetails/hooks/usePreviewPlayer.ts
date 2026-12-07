@@ -23,6 +23,53 @@ const PREVIEW_PLAYER_DEFAULTS = {
   loadingLibraryLookup: false,
 };
 
+function canFetchArtistPreview(
+  mbid: string | undefined,
+  artistName: string,
+  initialTracks: MetadataTopTrack[] | undefined,
+  loadingDetails: boolean,
+) {
+  if (!mbid || loadingDetails) return false;
+  if (initialTracks && initialTracks.length > 0) return false;
+  return Boolean(artistName && artistName !== "Loading artist" && artistName !== "Unknown Artist");
+}
+
+type PreviewLoaderDeps = {
+  mbid: string | undefined;
+  artistName: string;
+  initialTracks: MetadataTopTrack[] | undefined;
+  loadingDetails: boolean;
+  shouldFetch: boolean;
+};
+
+function previewDepsChanged(prev: PreviewLoaderDeps, next: PreviewLoaderDeps) {
+  return (
+    prev.mbid !== next.mbid ||
+    prev.artistName !== next.artistName ||
+    prev.initialTracks !== next.initialTracks ||
+    prev.loadingDetails !== next.loadingDetails ||
+    prev.shouldFetch !== next.shouldFetch
+  );
+}
+
+function previewFetchInputsChanged(prev: PreviewLoaderDeps, next: PreviewLoaderDeps) {
+  return (
+    prev.mbid !== next.mbid ||
+    prev.artistName !== next.artistName ||
+    prev.shouldFetch !== next.shouldFetch
+  );
+}
+
+function resolvePreviewResetState(deps: PreviewLoaderDeps, fetchInputsChanged: boolean) {
+  if (!deps.mbid) return { tracks: [] as ArtistPreviewTrack[], loading: false };
+  if (deps.loadingDetails) return { loading: true };
+  if (deps.initialTracks && deps.initialTracks.length > 0) {
+    return { tracks: deps.initialTracks as ArtistPreviewTrack[], loading: false };
+  }
+  if (!deps.shouldFetch) return { tracks: [] as ArtistPreviewTrack[], loading: false };
+  return fetchInputsChanged ? { loading: true } : null;
+}
+
 function usePreviewTracksLoader({
   mbid,
   artistName,
@@ -34,31 +81,32 @@ function usePreviewTracksLoader({
   initialTracks: MetadataTopTrack[] | undefined;
   loadingDetails: boolean;
 }) {
-  const [previewTracks, setPreviewTracks] = useState<ArtistPreviewTrack[]>([]);
-  const [loadingPreview, setLoadingPreview] = useState(false);
+  const shouldFetch = canFetchArtistPreview(mbid, artistName, initialTracks, loadingDetails);
+  const [previewTracks, setPreviewTracks] = useState<ArtistPreviewTrack[]>(() =>
+    mbid && !loadingDetails && initialTracks?.length ? initialTracks : [],
+  );
+  const [loadingPreview, setLoadingPreview] = useState(() =>
+    Boolean(mbid && (loadingDetails || shouldFetch)),
+  );
+  const nextDeps: PreviewLoaderDeps = {
+    mbid,
+    artistName,
+    initialTracks,
+    loadingDetails,
+    shouldFetch,
+  };
+  const [prevDeps, setPrevDeps] = useState(nextDeps);
+
+  if (previewDepsChanged(prevDeps, nextDeps)) {
+    const reset = resolvePreviewResetState(nextDeps, previewFetchInputsChanged(prevDeps, nextDeps));
+    setPrevDeps(nextDeps);
+    if (reset?.tracks !== undefined) setPreviewTracks(reset.tracks);
+    if (reset) setLoadingPreview(reset.loading);
+  }
 
   useEffect(() => {
-    if (!mbid) {
-      setPreviewTracks([]);
-      setLoadingPreview(false);
-      return;
-    }
-    if (loadingDetails) {
-      setLoadingPreview(true);
-      return;
-    }
-    if (initialTracks && initialTracks.length > 0) {
-      setPreviewTracks(initialTracks);
-      setLoadingPreview(false);
-      return;
-    }
-    if (!artistName || artistName === "Loading artist" || artistName === "Unknown Artist") {
-      setPreviewTracks([]);
-      setLoadingPreview(false);
-      return;
-    }
+    if (!shouldFetch || !mbid) return;
     const controller = new AbortController();
-    setLoadingPreview(true);
     getArtistPreview(mbid, artistName, { signal: controller.signal })
       .then((data) => {
         if (!controller.signal.aborted) setPreviewTracks(data.tracks);
@@ -70,7 +118,7 @@ function usePreviewTracksLoader({
         if (!controller.signal.aborted) setLoadingPreview(false);
       });
     return () => controller.abort();
-  }, [mbid, artistName, initialTracks, loadingDetails]);
+  }, [artistName, mbid, shouldFetch]);
 
   return { previewTracks, setPreviewTracks, loadingPreview, setLoadingPreview };
 }

@@ -294,10 +294,12 @@ function useSearchAlbumLibraryStatus({
   );
   const [pendingAlbumIds, setPendingAlbumIds] = useState<Record<string, boolean>>({});
 
-  useEffect(() => {
+  const [prevCatalogQueryKey, setPrevCatalogQueryKey] = useState(catalogQueryKey);
+  if (prevCatalogQueryKey !== catalogQueryKey) {
+    setPrevCatalogQueryKey(catalogQueryKey);
     setAlbumLibraryLookup({});
     setPendingAlbumIds({});
-  }, [catalogQueryKey]);
+  }
 
   useEffect(() => {
     if (!statusAlbums?.length) return undefined;
@@ -1228,9 +1230,14 @@ function useSearchViewState(trimmedQuery: string, isAlbumSearch: boolean) {
     return saved >= 2 && saved <= 10 ? saved : 6;
   });
 
-  useEffect(() => {
+  const [prevSearchScope, setPrevSearchScope] = useState({ trimmedQuery, isAlbumSearch });
+  if (
+    prevSearchScope.trimmedQuery !== trimmedQuery ||
+    prevSearchScope.isAlbumSearch !== isAlbumSearch
+  ) {
+    setPrevSearchScope({ trimmedQuery, isAlbumSearch });
     if (isAlbumSearch) setAlbumReleaseTab("all");
-  }, [trimmedQuery, isAlbumSearch]);
+  }
 
   return {
     albumViewMode,

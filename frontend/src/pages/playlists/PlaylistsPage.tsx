@@ -92,12 +92,17 @@ export default function PlaylistsPage() {
       { replace: true },
     );
 
-  useEffect(() => {
-    const { openImport, shareUrl } = routeStateOf(location.state);
-    if (!openImport) return;
+  const [handledRouteState, setHandledRouteState] = useState<unknown>(null);
+  const { openImport, shareUrl } = routeStateOf(location.state);
+  if (openImport && handledRouteState !== location.state) {
+    setHandledRouteState(location.state);
     setImportRequest(typeof shareUrl === "string" ? { initialShareUrl: shareUrl } : {});
+  }
+
+  useEffect(() => {
+    if (!openImport) return;
     navigate(location.pathname, { replace: true, state: {} });
-  }, [location.pathname, location.state, navigate]);
+  }, [location.pathname, openImport, navigate]);
 
   const openCreate = () => {
     setCreateError("");

@@ -448,14 +448,12 @@ export function AudioQueueProvider({ children }: { children: ReactNode }) {
   const userActionsRef = useRef(0);
   const [remoteOffer, setRemoteOffer] = useState<RemoteQueue | null>(null);
   const remoteOfferRef = useRef(remoteOffer);
-  remoteOfferRef.current = remoteOffer;
   const pullsRef = useRef(0);
 
   const { volume, muted, setVolume, setMuted, toggleMute } = useSharedVolume();
   const [autoplayEnabled, setAutoplayState] = useState(() => readFlag(AUTOPLAY_KEY));
   const [levelingEnabled, setLevelingState] = useState(() => readFlag(LEVELING_KEY));
   const autoplayRef = useRef(autoplayEnabled);
-  autoplayRef.current = autoplayEnabled;
   const refillRef = useRef<{ entryId: string; queue: QueueEntry[] } | null>(null);
   const radioRequestRef = useRef(0);
   const libraryRequestRef = useRef(0);
@@ -477,7 +475,6 @@ export function AudioQueueProvider({ children }: { children: ReactNode }) {
     applyAction(action);
   }, []);
   const stateRef = useRef(state);
-  stateRef.current = state;
 
   const loadedSignatureRef = useRef<string | null>(null);
 
@@ -554,7 +551,13 @@ export function AudioQueueProvider({ children }: { children: ReactNode }) {
     [loadTrack],
   );
 
-  loadTrackRef.current = loadTrack;
+  useEffect(() => {
+    remoteOfferRef.current = remoteOffer;
+    autoplayRef.current = autoplayEnabled;
+    stateRef.current = state;
+    loadTrackRef.current = loadTrack;
+  });
+
   useEffect(() => {
     if (state.currentIndex < 0) {
       loadedSignatureRef.current = null;

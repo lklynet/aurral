@@ -108,6 +108,18 @@ function NearbyZipForm({
   );
 }
 
+function useAppliedLocationDraft(appliedZip: string, appliedCountry: string) {
+  const [zipDraft, setZipDraft] = useState(appliedZip);
+  const [countryDraft, setCountryDraft] = useState(appliedCountry);
+  const [prevApplied, setPrevApplied] = useState({ appliedCountry, appliedZip });
+  if (prevApplied.appliedCountry !== appliedCountry || prevApplied.appliedZip !== appliedZip) {
+    setPrevApplied({ appliedCountry, appliedZip });
+    setZipDraft(appliedZip);
+    setCountryDraft(appliedCountry);
+  }
+  return { zipDraft, setZipDraft, countryDraft, setCountryDraft };
+}
+
 function NearbyLocationControl({
   locationMode,
   appliedZip,
@@ -121,17 +133,14 @@ function NearbyLocationControl({
   const wrapRef = useRef<HTMLDivElement | null>(null);
   const zipInputRef = useRef<HTMLInputElement | null>(null);
   const [menuOpen, setMenuOpen] = useState(false);
-  const [zipDraft, setZipDraft] = useState(appliedZip);
-  const [countryDraft, setCountryDraft] = useState(appliedCountry || "");
+  const { zipDraft, setZipDraft, countryDraft, setCountryDraft } = useAppliedLocationDraft(
+    appliedZip,
+    appliedCountry || "",
+  );
   const [showZipForm, setShowZipForm] = useState(false);
   const zipModeActive = locationMode === "zip";
   const cityLabel = getNearbyCityLabel(location);
   const zipFormVisible = showZipForm || (zipModeActive && menuOpen && !appliedZip.trim());
-
-  useEffect(() => {
-    setZipDraft(appliedZip);
-    setCountryDraft(appliedCountry || "");
-  }, [appliedCountry, appliedZip]);
 
   useEffect(() => {
     if (!menuOpen) return undefined;

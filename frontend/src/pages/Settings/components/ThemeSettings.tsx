@@ -189,11 +189,12 @@ function ColorField({
 }) {
   const id = useId();
   const [text, setText] = useState(value || "");
+  const [prevValue, setPrevValue] = useState(value);
+  if (prevValue !== value) {
+    setPrevValue(value);
+    if (normalizeHexColor(text) !== value) setText(value || "");
+  }
   const invalid = text.trim() !== "" && !normalizeHexColor(text);
-  useEffect(
-    () => setText((current) => (normalizeHexColor(current) === value ? current : value || "")),
-    [value],
-  );
   useEffect(() => {
     onInvalidChange(fieldKey, invalid);
     return () => onInvalidChange(fieldKey, false);

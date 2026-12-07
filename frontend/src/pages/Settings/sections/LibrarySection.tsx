@@ -333,13 +333,15 @@ function ImportGroup({
   const [starting, setStarting] = useState(false);
   const requestRef = useRef(0);
 
+  const [prevSourcePath, setPrevSourcePath] = useState(sourcePath);
+  if (prevSourcePath !== sourcePath) {
+    setPrevSourcePath(sourcePath);
+    setCheck({ loading: Boolean(sourcePath), result: null, error: "" });
+  }
+
   useEffect(() => {
     const requestId = ++requestRef.current;
-    if (!sourcePath) {
-      setCheck({ loading: false, result: null, error: "" });
-      return;
-    }
-    setCheck({ loading: true, result: null, error: "" });
+    if (!sourcePath) return;
     parseResponse(libraryFilesClient.files.ingest.check.$post({ json: { sourcePath } }))
       .then((result) => {
         if (requestId !== requestRef.current) return;

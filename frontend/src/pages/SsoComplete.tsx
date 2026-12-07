@@ -47,21 +47,15 @@ const SsoComplete = () => {
   const logo = useSiteLogo();
   const navigate = useNavigate();
   const { refreshAuth } = useAuth();
-  const [error, setError] = useState("");
+  const [ssoParams] = useState(consumeSsoParams);
+  const [error, setError] = useState(
+    () => ssoParams.error || (!ssoParams.code ? "Missing SSO session" : ""),
+  );
 
   useEffect(() => {
     let cancelled = false;
-    const { code, error: hashError, provider } = consumeSsoParams();
-
-    if (hashError) {
-      setError(hashError);
-      return undefined;
-    }
-
-    if (!code) {
-      setError("Missing SSO session");
-      return undefined;
-    }
+    const { code, error: hashError, provider } = ssoParams;
+    if (hashError || !code) return undefined;
 
     const exchange = exchangeSsoCode(provider, code);
 
@@ -95,7 +89,7 @@ const SsoComplete = () => {
     return () => {
       cancelled = true;
     };
-  }, [navigate, refreshAuth]);
+  }, [navigate, refreshAuth, ssoParams]);
 
   if (error) {
     return (

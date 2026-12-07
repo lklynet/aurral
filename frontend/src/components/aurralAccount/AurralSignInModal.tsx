@@ -778,6 +778,26 @@ function SignInModalStepContent({
   return null;
 }
 
+function useKeyedReset(key: string, onReset: () => void) {
+  const [prevKey, setPrevKey] = useState("");
+  if (prevKey !== key) {
+    setPrevKey(key);
+    if (key) onReset();
+  }
+}
+
+function resolveInitialSignInStep(stored: ConnectSession | null, requireHandle: boolean) {
+  if (stored?.handle) return "returning" as const;
+  if (stored && requireHandle) return "handle" as const;
+  return "signin" as const;
+}
+
+function resolveHandleInputStatus(normalized: string) {
+  if (!normalized) return null;
+  if (!/^[a-z0-9_]{3,20}$/.test(normalized)) return "invalid" as const;
+  return "checking" as const;
+}
+
 export function AurralSignInModal(rawProps: AurralSignInModalProps) {
   const {
     open,
@@ -830,11 +850,8 @@ export function AurralSignInModal(rawProps: AurralSignInModalProps) {
     closeDisabled: busy && step !== "oauth-waiting",
   });
 
-  useEffect(() => {
-    if (!open) {
-      abortOAuth();
-      return;
-    }
+  const openKey = open ? `${origin}\0${String(forceFresh)}\0${String(requireHandle)}` : "";
+  useKeyedReset(openKey, () => {
     setError(null);
     setBusy(false);
     setDigits(["", "", "", "", "", ""]);
@@ -844,18 +861,18 @@ export function AurralSignInModal(rawProps: AurralSignInModalProps) {
     setResendCooldown(0);
     setConfigFailed(false);
     setLastMethod(readLastAuthMethod());
-
     const stored = forceFresh ? null : readConnectSession(origin);
     setExistingSession(stored);
-    if (stored?.handle) {
-      setStep("returning");
-    } else if (stored && requireHandle) {
-      setPendingSession(stored);
-      setStep("handle");
-    } else {
-      setStep("signin");
-    }
+    const nextStep = resolveInitialSignInStep(stored, requireHandle);
+    if (nextStep === "handle" && stored) setPendingSession(stored);
+    setStep(nextStep);
+  });
 
+  useEffect(() => {
+    if (!open) {
+      abortOAuth();
+      return;
+    }
     let cancelled = false;
     void fetchHubAuthConfig(origin).then((loaded) => {
       if (cancelled) return;
@@ -873,21 +890,19 @@ export function AurralSignInModal(rawProps: AurralSignInModalProps) {
     return () => window.clearTimeout(timer);
   }, [resendCooldown]);
 
+  const normalizedHandle = handleInput.trim().replace(/^@/, "").toLowerCase();
+  const handleCheckKey =
+    open && step === "handle" && pendingSession
+      ? `${pendingSession.token}\0${normalizedHandle}\0${origin}`
+      : "";
+  useKeyedReset(handleCheckKey, () => setHandleStatus(resolveHandleInputStatus(normalizedHandle)));
+
   useEffect(() => {
     if (!open || step !== "handle" || !pendingSession) return undefined;
-    const normalized = handleInput.trim().replace(/^@/, "").toLowerCase();
-    if (!normalized) {
-      setHandleStatus(null);
-      return undefined;
-    }
-    if (!/^[a-z0-9_]{3,20}$/.test(normalized)) {
-      setHandleStatus("invalid");
-      return undefined;
-    }
+    if (!normalizedHandle || !/^[a-z0-9_]{3,20}$/.test(normalizedHandle)) return undefined;
     let cancelled = false;
-    setHandleStatus("checking");
     const timer = window.setTimeout(() => {
-      void checkHubHandle(pendingSession.token, normalized, origin).then((result) => {
+      void checkHubHandle(pendingSession.token, normalizedHandle, origin).then((result) => {
         if (cancelled) return;
         setHandleStatus(result.ok ? result.status : null);
       });
@@ -896,7 +911,7 @@ export function AurralSignInModal(rawProps: AurralSignInModalProps) {
       cancelled = true;
       window.clearTimeout(timer);
     };
-  }, [open, step, handleInput, pendingSession, origin]);
+  }, [open, step, normalizedHandle, pendingSession, origin]);
 
   if (!open) return null;
 

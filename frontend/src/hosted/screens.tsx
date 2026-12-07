@@ -1239,7 +1239,9 @@ function ConnectPicker({
   const [error, setError] = useState<string | null>(null);
   const attempt = useRef(0);
   const onSetupLocalRef = useRef(onSetupLocal);
-  onSetupLocalRef.current = onSetupLocal;
+  useEffect(() => {
+    onSetupLocalRef.current = onSetupLocal;
+  }, [onSetupLocal]);
 
   const matchesReauthServer = useCallback(
     (server: ConnectDiscoveredServer) => {
@@ -1408,7 +1410,7 @@ function ConnectPicker({
   );
 
   useEffect(() => {
-    void loadServers(autoConnectSingle);
+    void Promise.resolve().then(() => loadServers(autoConnectSingle));
   }, [autoConnectSingle, loadServers]);
 
   useEffect(() => {
