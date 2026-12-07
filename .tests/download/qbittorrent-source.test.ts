@@ -432,6 +432,51 @@ test("status waits for the torrent, signs in again when its session ends, then l
   assert.equal((await qbittorrentClient.testConnection()).connected, false);
 });
 
+test("status fails a torrent qBittorrent has kept active for an hour without receiving data, and lets a queued one wait", async () => {
+  vi.useFakeTimers({ toFake: ["Date"], now: Date.UTC(2026, 11, 7, 9, 0, 0) });
+  const now = Date.UTC(2026, 11, 7, 9, 0, 0) / 1000;
+  const directory = path.join(folder, "staging");
+  const torrent = {
+    hash: "h1",
+    name: "Lowlands",
+    state: "stalledDL",
+    progress: 0.2,
+    tags: "aurral-1",
+    save_path: "/downloads",
+    files: [],
+    time_active: 3600,
+    last_activity: now - 3600,
+  };
+  fake.torrents = [torrent];
+  try {
+    await assert.rejects(
+      qbittorrentSource.status({ id: "aurral-1", directory }),
+      (error) =>
+        error instanceof DownloadSourceError &&
+        error.message === "qBittorrent received no data for an hour",
+    );
+    Object.assign(torrent, { state: "metaDL", progress: 0 });
+    await assert.rejects(
+      qbittorrentSource.status({ id: "aurral-1", directory }),
+      DownloadSourceError,
+    );
+    Object.assign(torrent, { time_active: 3599, last_activity: now - 86_400 });
+    assert.deepEqual(await qbittorrentSource.status({ id: "aurral-1", directory }), {
+      done: false,
+    });
+    Object.assign(torrent, { time_active: 86_400, last_activity: now - 3599 });
+    assert.deepEqual(await qbittorrentSource.status({ id: "aurral-1", directory }), {
+      done: false,
+    });
+    Object.assign(torrent, { state: "queuedDL", time_active: 0, last_activity: now - 86_400 });
+    assert.deepEqual(await qbittorrentSource.status({ id: "aurral-1", directory }), {
+      done: false,
+    });
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
 test("discard removes an unfinished torrent and leaves a finished one seeding, marked as rejected", async () => {
   const torrent = { name: "", state: "downloading", save_path: "", files: [] };
   fake.torrents = [

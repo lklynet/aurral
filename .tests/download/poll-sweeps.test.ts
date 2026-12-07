@@ -97,6 +97,8 @@ beforeEach(() => {
     progress: 0.5,
     tags: tag,
     save_path: "/downloads",
+    time_active: 0,
+    last_activity: 0,
   });
   vi.spyOn(qbittorrentClient, "torrents").mockImplementation(async () => {
     if (!torrentsUp) throw new Error("qBittorrent is down");
