@@ -193,6 +193,16 @@ export const trackIdByMbidOnAlbumStmt = db.prepare<
   WHERE track.mbid = ? AND (lower(album.release_group_mbid) = ? OR lower(album.mbid) = ?)
   ORDER BY track.id LIMIT 1
 `);
+export const trackIdByMbidOnAlbumTitleStmt = db.prepare<
+  [string, string],
+  Pick<LibraryTracksRow, "id">
+>(`
+  SELECT track.id FROM library_tracks AS track
+  JOIN library_album_tracks AS link ON link.track_id = track.id
+  JOIN library_albums AS album ON album.id = link.album_id
+  WHERE track.mbid = ? AND album.title = ? COLLATE NOCASE
+  ORDER BY track.id LIMIT 1
+`);
 export const recordingElsewhereStmt = db.prepare(`
   SELECT 1 FROM library_tracks AS track
   JOIN library_album_tracks AS link ON link.track_id = track.id

@@ -402,6 +402,148 @@ test("a track request in a read-only album keeps the album owner's identity on i
   assert.equal(job.trackMbid, track.mbid);
 });
 
+test("requesting a shared recording for another album downloads it instead of reporting it already owned", async () => {
+  const {
+    artist,
+    album: ownedAlbum,
+    albumMbid: ownedAlbumMbid,
+    tracks,
+  } = await createAlbum({
+    tracks: ["available"],
+  });
+  const sharedTrack = requireFixture(tracks[0]);
+
+  const partialAlbumMbid = "eeeeeeee-eeee-4eee-8eee-000000000101";
+  const partialAlbum = libraryStore.upsertLibraryAlbum({
+    identityKey: `release-group:${partialAlbumMbid}`,
+    mbid: partialAlbumMbid,
+    releaseGroupMbid: partialAlbumMbid,
+    artistId: artist.id,
+    title: "Super Relax",
+    metadata: { monitored: true },
+  });
+  managementStore.setLibraryManagement({
+    entityKind: "album",
+    entityId: partialAlbum.id,
+    monitorMode: null,
+  });
+  libraryStore.linkLibraryAlbumTrack({
+    albumId: partialAlbum.id,
+    trackId: sharedTrack.id,
+    trackNumber: 1,
+  });
+
+  const onOwned = await requestLibraryTrack(
+    {
+      artistName: artist.name,
+      artistMbid: artist.mbid,
+      trackName: sharedTrack.title,
+      albumName: ownedAlbum.title,
+      albumMbid: ownedAlbumMbid,
+      trackMbid: sharedTrack.mbid,
+    },
+    { libraryTrackId: sharedTrack.id },
+  );
+  assert.deepEqual(onOwned, { alreadyOwned: true, queued: false });
+
+  const automatic = await requestLibraryTrack(
+    {
+      artistName: artist.name,
+      artistMbid: artist.mbid,
+      trackName: sharedTrack.title,
+      albumName: partialAlbum.title,
+      albumMbid: partialAlbumMbid,
+      trackMbid: sharedTrack.mbid,
+    },
+    { automatic: true },
+  );
+  assert.deepEqual(automatic, { alreadyOwned: true, queued: false });
+
+  const onPartial = await requestLibraryTrack(
+    {
+      artistName: artist.name,
+      artistMbid: artist.mbid,
+      trackName: sharedTrack.title,
+      albumName: partialAlbum.title,
+      albumMbid: partialAlbumMbid,
+      trackMbid: sharedTrack.mbid,
+    },
+    { libraryTrackId: sharedTrack.id },
+  );
+  assert.ok("monitored" in onPartial && onPartial.monitored === true, JSON.stringify(onPartial));
+  assert.equal(onPartial.queued, true);
+  const partialJob = getJob(onPartial.jobId);
+  assert.equal(partialJob.albumMbid, partialAlbumMbid);
+  assert.equal(partialJob.trackMbid, sharedTrack.mbid);
+
+  const standaloneJobId = downloadTracker.addJob(
+    {
+      artistName: artist.name,
+      trackName: sharedTrack.title,
+      trackMbid: sharedTrack.mbid,
+    },
+    "library",
+  );
+  assert.ok(standaloneJobId != null);
+
+  const unownedAlbumMbid = "eeeeeeee-eeee-4eee-8eee-000000000102";
+  const onUnownedAlbum = await requestLibraryTrack({
+    artistName: artist.name,
+    artistMbid: artist.mbid,
+    trackName: sharedTrack.title,
+    albumName: "Compilation Release",
+    albumMbid: unownedAlbumMbid,
+    trackMbid: sharedTrack.mbid,
+  });
+  assert.ok(
+    "jobId" in onUnownedAlbum &&
+      onUnownedAlbum.queued === true &&
+      !("alreadyQueued" in onUnownedAlbum),
+    JSON.stringify(onUnownedAlbum),
+  );
+  const unownedJob = getJob(onUnownedAlbum.jobId);
+  assert.equal(unownedJob.albumMbid, unownedAlbumMbid);
+  assert.equal(unownedJob.trackMbid, sharedTrack.mbid);
+  assert.notEqual(unownedJob.id, partialJob.id);
+  assert.notEqual(unownedJob.id, standaloneJobId);
+
+  const readOnlyAlbumMbid = "eeeeeeee-eeee-4eee-8eee-000000000103";
+  const readOnlyAlbum = libraryStore.upsertLibraryAlbum({
+    identityKey: `release-group:${readOnlyAlbumMbid}`,
+    mbid: readOnlyAlbumMbid,
+    releaseGroupMbid: readOnlyAlbumMbid,
+    artistId: artist.id,
+    title: "Read Only Release",
+    metadata: { monitored: false },
+  });
+  libraryStore.linkLibraryAlbumTrack({
+    albumId: readOnlyAlbum.id,
+    trackId: sharedTrack.id,
+    trackNumber: 1,
+  });
+
+  const onReadOnlyAlbum = await requestLibraryTrack(
+    {
+      artistName: artist.name,
+      artistMbid: artist.mbid,
+      trackName: sharedTrack.title,
+      albumName: readOnlyAlbum.title,
+      albumMbid: readOnlyAlbumMbid,
+      trackMbid: sharedTrack.mbid,
+    },
+    { libraryTrackId: sharedTrack.id },
+  );
+  assert.ok(
+    "jobId" in onReadOnlyAlbum &&
+      onReadOnlyAlbum.queued === true &&
+      !("monitored" in onReadOnlyAlbum),
+    JSON.stringify(onReadOnlyAlbum),
+  );
+  const readOnlyJob = getJob(onReadOnlyAlbum.jobId);
+  assert.equal(readOnlyJob.albumMbid, readOnlyAlbumMbid);
+  assert.equal(readOnlyJob.trackMbid, sharedTrack.mbid);
+});
+
 function getJob(id: Parameters<typeof downloadTracker.getJob>[0]) {
   const job = downloadTracker.getJob(id);
   assert.ok(job, `Expected download job ${id}`);
