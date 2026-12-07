@@ -53,7 +53,6 @@ export function useAudioOutputController(
       if (
         activeSinkId &&
         !normalized.needsPermission &&
-        normalized.devices.length > 0 &&
         !normalized.devices.some((device) => device.id === activeSinkId)
       ) {
         writeSavedAudioOutput(null);
