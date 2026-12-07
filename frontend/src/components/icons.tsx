@@ -118,6 +118,7 @@ export const Shuffle = createIcon(icons.Shuffle01);
 export const SkipBack = createIcon(icons.SkipBack);
 export const SkipForward = createIcon(icons.SkipForward);
 export const SlidersHorizontal = createIcon(icons.Sliders04);
+export const Smartphone = createIcon(icons.Phone01);
 export const Sparkles = createIcon(icons.Stars01);
 export const Square = createIcon(icons.Square);
 export const SquareCheck = createIcon(icons.CheckSquare);

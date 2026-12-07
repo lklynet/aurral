@@ -35,8 +35,16 @@ test("normalizeAudioOutputs extracts default label, filters virtual aliases, and
     { kind: "audiooutput", deviceId: "default", label: "Default - MacBook Pro Speakers" },
     { kind: "audiooutput", deviceId: "communications", label: "Communications - Headset" },
     { kind: "audiooutput", deviceId: "spkr-1", label: "MacBook Pro Speakers" },
-    { kind: "audiooutput", deviceId: "dac-1", label: "Studio Monitors (USB DAC)" },
-    { kind: "audiooutput", deviceId: "dac-1", label: "Studio Monitors (USB DAC)" },
+    {
+      kind: "audiooutput",
+      deviceId: "dac-1",
+      label: "ThinkPad Thunderbolt 3 Dock USB Audio (17ef:3083)",
+    },
+    {
+      kind: "audiooutput",
+      deviceId: "dac-1",
+      label: "ThinkPad Thunderbolt 3 Dock USB Audio (17ef:3083)",
+    },
     { kind: "audiooutput", deviceId: "hp-1", label: "AirPods Max" },
   ]);
 
@@ -44,7 +52,7 @@ test("normalizeAudioOutputs extracts default label, filters virtual aliases, and
   assert.equal(result.defaultLabel, "MacBook Pro Speakers");
   assert.deepEqual(result.devices, [
     { id: "spkr-1", label: "MacBook Pro Speakers", kind: "speaker" },
-    { id: "dac-1", label: "Studio Monitors (USB DAC)", kind: "speaker" },
+    { id: "dac-1", label: "ThinkPad Thunderbolt 3 Dock USB Audio", kind: "speaker" },
     { id: "hp-1", label: "AirPods Max", kind: "headphones" },
   ]);
 
