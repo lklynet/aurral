@@ -27,6 +27,9 @@ export type InstalledPlugin = ReturnType<typeof readRow> & { manifest: PluginMan
 
 const selectAll = db.prepare<[], PluginsRow>("SELECT * FROM plugins ORDER BY id");
 const selectOne = db.prepare<[string], PluginsRow>("SELECT * FROM plugins WHERE id = ?");
+const selectManifests = db.prepare<[], Pick<PluginsRow, "id" | "manifest">>(
+  "SELECT id, manifest FROM plugins ORDER BY id",
+);
 // A new plugin starts at the priority its manifest asks for. A plugin already stored keeps the one an admin set.
 const upsertManifest = db.prepare<[string, string, number, number]>(`
   INSERT INTO plugins (id, manifest, updated_at, priority) VALUES (?, ?, ?, ?)
@@ -318,6 +321,17 @@ export function activePluginSources() {
       upgrades: plugin.manifest.downloadSource?.upgrades === true,
       keeps: plugin.manifest.downloadSource?.keeps === true,
     }));
+}
+
+export function pluginSourceLabels() {
+  return new Map(
+    selectManifests.all().flatMap((row) => {
+      const manifest = row.manifest
+        ? dbHelpers.readJSON(pluginManifestSchema, row.manifest, `plugin ${row.id} manifest`)
+        : null;
+      return manifest ? [[row.id, manifest.name] as const] : [];
+    }),
+  );
 }
 
 export function pluginSourceLabel(source: string) {

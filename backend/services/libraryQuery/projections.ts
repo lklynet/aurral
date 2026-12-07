@@ -51,7 +51,10 @@ export function getLibraryArtistMbids({
   return new Set(rows.map((row) => row.mbid).filter(Boolean));
 }
 
-const libraryArtistProjection = (row: LibraryArtistProjectionRow) => {
+const libraryArtistProjection = (
+  row: LibraryArtistProjectionRow,
+  artistManagement: ReturnType<typeof getManagementMap>,
+) => {
   const metadata = readLibraryMetadata(row.metadata_json) || {};
   const sources = new Set(
     String(row.sources || "")
@@ -59,7 +62,7 @@ const libraryArtistProjection = (row: LibraryArtistProjectionRow) => {
       .map((source) => source.trim())
       .filter(Boolean),
   );
-  const management = getManagementMap("artist").get(Number(row.id)) || null;
+  const management = artistManagement.get(Number(row.id)) || null;
   return {
     id: String(row.id),
     managed: Boolean(management),
@@ -220,18 +223,25 @@ function buildLibraryArtistProjectionQuery({
     parameters,
     sql: `
     WITH artist_page AS MATERIALIZED (
-      SELECT
-        artist.id,
-        artist.identity_key,
-        artist.mbid,
-        artist.name,
-        artist.sort_name,
-        artist.metadata_json,
-        artist.created_at
+      SELECT artist.id, artist.sort_name, artist.name
       FROM library_artists AS artist
       ${whereSql}
       ORDER BY artist.sort_name COLLATE NOCASE, artist.name COLLATE NOCASE, artist.id
       ${limit}
+    ), stats AS MATERIALIZED (
+      SELECT
+        artist.id,
+        COUNT(DISTINCT album.id) AS album_count,
+        COUNT(DISTINCT album_track.track_id) AS track_count,
+        COALESCE(SUM(CASE WHEN media.available = 1 AND media.source != 'friend' THEN media.size ELSE 0 END), 0) AS size_on_disk,
+        GROUP_CONCAT(DISTINCT media.source) AS sources,
+        MAX(CASE WHEN media.available = 1 THEN 1 ELSE 0 END) AS available
+      FROM artist_page AS artist
+      LEFT JOIN library_albums AS album ON album.artist_id = artist.id
+      LEFT JOIN library_album_tracks AS album_track ON album_track.album_id = album.id
+      LEFT JOIN library_media_files AS media ON media.track_id = album_track.track_id
+        AND (media.album_id = album_track.album_id OR media.album_id IS NULL)
+      GROUP BY artist.id
     )
     SELECT
       artist.id,
@@ -241,17 +251,13 @@ function buildLibraryArtistProjectionQuery({
       artist.sort_name,
       artist.metadata_json,
       artist.created_at,
-      COUNT(DISTINCT album.id) AS album_count,
-      COUNT(DISTINCT album_track.track_id) AS track_count,
-      COALESCE(SUM(CASE WHEN media.available = 1 AND media.source != 'friend' THEN media.size ELSE 0 END), 0) AS size_on_disk,
-      GROUP_CONCAT(DISTINCT media.source) AS sources,
-      MAX(CASE WHEN media.available = 1 THEN 1 ELSE 0 END) AS available
-    FROM artist_page AS artist
-    LEFT JOIN library_albums AS album ON album.artist_id = artist.id
-    LEFT JOIN library_album_tracks AS album_track ON album_track.album_id = album.id
-    LEFT JOIN library_media_files AS media ON media.track_id = album_track.track_id
-      AND (media.album_id = album_track.album_id OR media.album_id IS NULL)
-    GROUP BY artist.id
+      stats.album_count,
+      stats.track_count,
+      stats.size_on_disk,
+      stats.sources,
+      stats.available
+    FROM stats
+    JOIN library_artists AS artist ON artist.id = stats.id
     ORDER BY artist.sort_name COLLATE NOCASE, artist.name COLLATE NOCASE, artist.id
   `,
   };
@@ -262,7 +268,8 @@ export function getLibraryArtistProjection(options: LibraryArtistProjectionOptio
   const rows = db
     .prepare<unknown[], LibraryArtistProjectionRow>(query.sql)
     .all(...query.parameters);
-  return rows.map(libraryArtistProjection);
+  const artistManagement = getManagementMap("artist");
+  return rows.map((row) => libraryArtistProjection(row, artistManagement));
 }
 
 export function getRecentlyAddedLibraryArtists({

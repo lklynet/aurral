@@ -3,6 +3,8 @@ import * as v from "valibot";
 import { asAppError } from "../../lib/errors.ts";
 import { getDownloadClient } from "./download/downloadClientSettings.ts";
 import { logger } from "./logger.ts";
+import { pipelinePayloadSchema } from "./pipelinePayloadSchema.ts";
+import { armPollSweep, pollParking } from "./downloadPollSweep.ts";
 import { downloadPipelineQueue } from "./jobs/queues.ts";
 import {
   downloadTracker,
@@ -34,6 +36,7 @@ import {
 import {
   getDownloadSourceNotConfiguredMessage,
   getEnabledDownloadSources,
+  isDownloadSourceEnabled,
   isAlbumGrabSource,
   isAlbumGrabSourceId,
   getSourceLabel,
@@ -50,7 +53,7 @@ import { processShareDownload } from "./shareLinks/download.ts";
 import { processPluginPipelinePayload } from "./plugins/pluginDownloadSource.ts";
 import {
   discardSourceWork as discardContractSourceWork,
-  isSourceContractId,
+  isSourceContractStep,
   processSourcePipelinePayload,
   type SourcePayload,
 } from "./download/sourcePipeline.ts";
@@ -61,6 +64,7 @@ import { removeLegacyDeemixDownload } from "./deemixSource.ts";
 import { recordTrackJobFailed, recordTrackJobWaiting } from "./aurralHistoryService.ts";
 import { SourceBusyError, type DownloadSource } from "./download/downloadSource.ts";
 import { finalizeQualityUpgradeFailure } from "./qualityUpgradeOutcome.ts";
+import { fillJobFromLibrary } from "./downloadJobs/fileReuse.ts";
 
 // Runs one step of a download job: it picks the next enabled source in
 // priority order and hands the step to that source's adapter. Every source
@@ -86,30 +90,13 @@ export type PipelinePayload = PipelineStep &
     busySince?: number | null;
     delaySeconds?: number;
     workerExits?: number;
+    parked?: boolean;
   };
-
-const pipelineStepSchema = v.looseObject({
-  jobId: v.string(),
-  phase: v.string(),
-  downloadAttemptId: v.nullish(v.string()),
-  playlistId: v.nullish(v.string()),
-  albumGroupJobIds: v.nullish(v.array(v.string())),
-});
-
-// Each source writes the rest of its step state and reads it back in its next step.
-export const pipelinePayloadSchema = v.custom<PipelinePayload>((input) =>
-  v.is(pipelineStepSchema, input),
-);
 
 const removeLegacyDownload = (payload: PipelinePayload) =>
   isNzbSource(payload.source)
     ? removeLegacyUsenetDownload(payload)
     : payload.source === "deemix" && removeLegacyDeemixDownload(payload);
-
-const isSourceContractStep = (
-  payload: PipelinePayload,
-): payload is Extract<PipelinePayload, { source: SourcePayload["source"] }> =>
-  isSourceContractId(payload.source);
 
 type SourceFields = Partial<
   Pick<
@@ -147,13 +134,29 @@ export function enqueuePendingJobsWithoutBatch() {
   return count;
 }
 
+// A file that reached the Library during the attempt, after the worker's
+// check before searching, fills the track instead of a failure.
+async function filledFromLibrary(job: DownloadJob) {
+  try {
+    return await fillJobFromLibrary(job);
+  } catch (error) {
+    logger.warn("downloads", "Could not check the Library before failing a track", {
+      jobId: job.id,
+      error: asAppError(error)?.message || String(error),
+    });
+    return false;
+  }
+}
+
 async function failJob(job: DownloadJob, message: string) {
   if (job.upgradeForJobId) {
     await finalizeQualityUpgradeFailure(job, message);
     return;
   }
-  downloadTracker.setFailed(job.id, message);
-  recordTrackJobFailed(job, message);
+  if (!(await filledFromLibrary(job))) {
+    downloadTracker.setFailed(job.id, message);
+    recordTrackJobFailed(job, message);
+  }
   try {
     const { downloadWorker } = await import("./downloadJobs/downloadWorker.ts");
     downloadWorker.wake(0);
@@ -199,10 +202,6 @@ async function discardHeldForReview(payload: PipelinePayload) {
   if (job?.stagingPath === held.sourcePath || job?.heldForReview?.sourcePath === held.sourcePath)
     return;
   await discardHeldFile(payload.jobId, held);
-}
-
-function isSourceConfigured(sourceId: string) {
-  return getEnabledDownloadSources().some((source) => source.id === sourceId);
 }
 
 const sourceOrder = (payload: SourceFields): SourceOrder =>
@@ -682,7 +681,7 @@ async function processSourcePayload(payload: PipelinePayload): Promise<PipelineP
       return { ...payload, ...sourceSearchReset(), source: payload.source };
     const native = nativeDownloadSource(payload.source);
     if (!native) return processPluginPipelinePayload(payload, { failOrTryNextSource });
-    if (!isSourceConfigured(native.id)) {
+    if (!isDownloadSourceEnabled(native.id)) {
       const job = downloadTracker.getJob(payload.jobId);
       return job
         ? failOrTryNextSource(payload, job, `${getSourceLabel(native.id)} is not configured`)
@@ -699,7 +698,7 @@ async function processSourcePayload(payload: PipelinePayload): Promise<PipelineP
     const job = downloadTracker.getJob(jobId);
     return job ? failOrTryNextSource(payload, job, `Unknown download source: ${source}`) : null;
   }
-  if (!slskdClient.isConfigured() || !isSourceConfigured("slskd")) {
+  if (!slskdClient.isConfigured() || !isDownloadSourceEnabled("slskd")) {
     const job = downloadTracker.getJob(payload.jobId);
     return job ? failOrTryNextSource(payload, job, SLSKD_NOT_CONFIGURED_MESSAGE) : null;
   }
@@ -709,5 +708,12 @@ async function processSourcePayload(payload: PipelinePayload): Promise<PipelineP
 export async function continuePipeline(payload: PipelinePayload | null | undefined) {
   if (!payload) return;
   if (!isPipelinePayloadActive(payload)) return;
-  downloadPipelineQueue.enqueue(payload, { delayMs: Number(payload.delaySeconds || 0) * 1000 });
+  const parking = pollParking(payload);
+  if (parking) {
+    downloadPipelineQueue.enqueue({ ...payload, parked: true }, { runAt: parking.runAt });
+    armPollSweep(parking.source);
+    return;
+  }
+  const { parked: _parked, ...step } = payload;
+  downloadPipelineQueue.enqueue(step, { delayMs: Number(payload.delaySeconds || 0) * 1000 });
 }

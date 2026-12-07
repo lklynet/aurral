@@ -424,28 +424,18 @@ const selectPendingLimitStmt = db.prepare<[number], DownloadJobsRow>(`
   ORDER BY retry_cycle ASC, queue_rank ASC, created_at ASC, rowid ASC
   LIMIT ?
 `);
-const selectPendingByTierStmt = db.prepare<[number], DownloadJobsRow>(`
-  SELECT * FROM ${JOBS_TABLE}
-  WHERE status = 'pending' AND manual_replacement_search = 0 AND retry_cycle = ?
-  ORDER BY queue_rank ASC, created_at ASC, rowid ASC
-`);
-const hasOtherPendingOwnerStmt = db.prepare<[number, string, number, string]>(`
-  SELECT 1 FROM (
-    SELECT 1 FROM ${JOBS_TABLE}
-    WHERE status = 'pending' AND manual_replacement_search = 0 AND retry_cycle = ?
-      AND owner_type < ?
+const selectPendingOwnersStmt = db.prepare<[number, number], { owner: string }>(`
+  WITH RECURSIVE owners(owner) AS (
+    SELECT MIN(owner_type) FROM ${JOBS_TABLE}
+      WHERE status = 'pending' AND manual_replacement_search = 0 AND retry_cycle = ?
     UNION ALL
-    SELECT 1 FROM ${JOBS_TABLE}
-    WHERE status = 'pending' AND manual_replacement_search = 0 AND retry_cycle = ?
-      AND owner_type > ?
+    SELECT (
+      SELECT MIN(owner_type) FROM ${JOBS_TABLE}
+      WHERE status = 'pending' AND manual_replacement_search = 0 AND retry_cycle = ?
+        AND owner_type > owners.owner
+    ) FROM owners WHERE owners.owner IS NOT NULL
   )
-  LIMIT 1
-`);
-const selectPendingOtherOwnerStmt = db.prepare<[number, string], DownloadJobsRow>(`
-  SELECT * FROM ${JOBS_TABLE}
-  WHERE status = 'pending' AND manual_replacement_search = 0 AND retry_cycle = ?
-    AND owner_type != ?
-  ORDER BY queue_rank ASC, created_at ASC, rowid ASC
+  SELECT owner FROM owners WHERE owner IS NOT NULL
 `);
 const selectPendingByOwnerStmt = db.prepare<[number, string], DownloadJobsRow>(`
   SELECT * FROM ${JOBS_TABLE}
@@ -580,6 +570,19 @@ function rowToSummary(row: SummaryRow) {
 
 export type JobSummary = DownloadJobState &
   Pick<DownloadJob, Exclude<keyof ReturnType<typeof rowToSummary>, keyof DownloadJobState>>;
+
+// When each owner last had a job taken, as a rising counter. The worker keeps it.
+export type OwnerTurns = ReadonlyMap<string, number>;
+
+const isNextInTurn = (
+  turn: number,
+  row: DownloadJobsRow,
+  best: { row: DownloadJobsRow; turn: number },
+) => {
+  if (turn !== best.turn) return turn < best.turn;
+  if (row.queue_rank !== best.row.queue_rank) return row.queue_rank < best.row.queue_rank;
+  return row.created_at < best.row.created_at;
+};
 
 function rowToJob(row: DownloadJobsRow) {
   const job = {
@@ -2070,56 +2073,60 @@ export class DownloadTracker {
     return true;
   }
 
-  getNextPending(lastPlaylistType: string | null = null) {
-    return this.getNextPendingMatching(() => true, lastPlaylistType);
+  getNextPending(ownerTurns: OwnerTurns | null = null) {
+    return this.getNextPendingMatching(() => true, ownerTurns);
   }
 
   _shouldSkipForWorker(job: DownloadJob | undefined) {
     return job?.status === "pending" && this.isSlskdDispatched(job.id);
   }
 
+  _firstReady(rows: IterableIterator<DownloadJobsRow>, accepts: (job: DownloadJob) => boolean) {
+    for (const row of rows) {
+      if (
+        !row.id ||
+        this.slskdDispatched.has(row.id) ||
+        row.slskd_batch_id ||
+        row.slskd_search_id
+      ) {
+        continue;
+      }
+      const job = rowToJob(row);
+      if (
+        isPipelinePayloadActive({
+          jobId: job.id,
+          playlistId: job.playlistId || job.playlistType,
+          playlistGeneration: job.playlistGeneration,
+        }) &&
+        accepts(job)
+      ) {
+        return { row, job };
+      }
+    }
+    return null;
+  }
+
+  // Owners take turns. Within the first queue tier that has a job ready to run,
+  // the owner served longest ago goes first (one never served counts as longest
+  // ago), and its job is the first one in queue order. Between owners served
+  // equally long ago, the earlier queue position wins.
   getNextPendingMatching(
     predicate: ((job: DownloadJob) => boolean) | null = null,
-    lastPlaylistType: string | null = null,
+    ownerTurns: OwnerTurns | null = null,
   ) {
     const accepts = typeof predicate === "function" ? predicate : () => true;
-    const owner = lastPlaylistType ? String(lastPlaylistType) : "";
-    const pickFirst = (rows: IterableIterator<DownloadJobsRow>) => {
-      for (const row of rows) {
-        if (
-          !row.id ||
-          this.slskdDispatched.has(row.id) ||
-          row.slskd_batch_id ||
-          row.slskd_search_id
-        ) {
-          continue;
-        }
-        const job = rowToJob(row);
-        if (
-          isPipelinePayloadActive({
-            jobId: job.id,
-            playlistId: job.playlistId || job.playlistType,
-            playlistGeneration: job.playlistGeneration,
-          }) &&
-          accepts(job)
-        ) {
-          return job;
-        }
-      }
-      return null;
-    };
     for (const retryCycle of [0, 1]) {
-      if (owner) {
-        if (hasOtherPendingOwnerStmt.get(retryCycle, owner, retryCycle, owner)) {
-          const other = pickFirst(selectPendingOtherOwnerStmt.iterate(retryCycle, owner));
-          if (other) return other;
-        }
-        const same = pickFirst(selectPendingByOwnerStmt.iterate(retryCycle, owner));
-        if (same) return same;
-      } else {
-        const match = pickFirst(selectPendingByTierStmt.iterate(retryCycle));
-        if (match) return match;
+      let best: { row: DownloadJobsRow; job: DownloadJob; turn: number } | null = null;
+      for (const { owner } of selectPendingOwnersStmt.all(retryCycle, retryCycle)) {
+        const ready = this._firstReady(
+          selectPendingByOwnerStmt.iterate(retryCycle, owner),
+          accepts,
+        );
+        if (!ready) continue;
+        const turn = ownerTurns?.get(owner) ?? 0;
+        if (!best || isNextInTurn(turn, ready.row, best)) best = { ...ready, turn };
       }
+      if (best) return best.job;
     }
     return null;
   }

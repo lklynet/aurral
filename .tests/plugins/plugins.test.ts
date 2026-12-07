@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { access, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
+import Database from "better-sqlite3";
 import * as v from "valibot";
 import { afterAll, afterEach, beforeEach, test, vi } from "vite-plus/test";
 import type { RequestUser } from "../../backend/middleware/requestUser.ts";
@@ -299,6 +300,50 @@ test("an error the plugin throws is reported without turning it off", async () =
   const [down] = (await listPlugins()).plugins;
   assert.equal(down?.enabled, true);
   assert.equal(down?.lastError, "Box is unreachable");
+});
+
+async function whileDatabaseIsLocked<T>(work: () => T) {
+  const other = new Database(db.name);
+  db.pragma("busy_timeout = 0");
+  try {
+    other.exec("BEGIN IMMEDIATE");
+    return await work();
+  } finally {
+    other.exec("ROLLBACK");
+    other.close();
+    db.pragma("busy_timeout = 5000");
+  }
+}
+
+test("a plugin's answer is kept when its status can't be saved because the database is busy", async () => {
+  await install(
+    "busy",
+    sendAction,
+    `export default { actions: { send: () => ({ message: "sent" }) } };`,
+  );
+  await turnOn("busy");
+  const playlistId = ownedPlaylist();
+
+  const response = await whileDatabaseIsLocked(() => run(owner, "busy", "send", playlistId));
+
+  assert.equal(response.status, 200);
+  assert.deepEqual(await response.json(), { message: "sent" });
+});
+
+test("an error the plugin throws is reported as it is while the database is busy", async () => {
+  await install(
+    "unreachable",
+    sendAction,
+    `export default { actions: { send: () => { throw new Error("Box is unreachable"); } } };`,
+  );
+  await turnOn("unreachable");
+  const playlistId = ownedPlaylist();
+  const warn = vi.spyOn(logger, "warn").mockImplementation(() => {});
+
+  const response = await whileDatabaseIsLocked(() => run(owner, "unreachable", "send", playlistId));
+
+  assert.deepEqual(await response.json(), { error: "Plugin unreachable: Box is unreachable" });
+  warn.mockRestore();
 });
 
 test("safe mode hides plugin actions and refuses to run them", async () => {

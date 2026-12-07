@@ -5,6 +5,7 @@ import { foldDiacritics } from "../providers/metadataRanking.ts";
 import createCache from "./simpleCache.ts";
 import createRateLimiter from "./rateLimiter.ts";
 import { createOutagePause } from "./outagePause.ts";
+import { MATCH_POLICY } from "../trackMatching/nativeMatcher.ts";
 const DEEZER_BLANK_ARTIST_IMAGE_PATTERN =
   /\/images\/artist\/(?:(?:d41d8cd98f00b204e9800998ecf8427e|ebcf22e5c3a0eb3178b8a6f6bc1a5a6c)\/|\/)/i;
 
@@ -199,7 +200,8 @@ const albumCache = createDeezerCache<ReturnType<typeof toAlbum>[]>(3600);
 const albumTrackCache = createDeezerCache<ReturnType<typeof toAlbumTrack>[]>(3600);
 const previewAlbumCache = createCache<ReturnType<typeof toAlbumTrack>[]>(6 * 3600);
 const previewLinkCache = createDeezerCache<string | null>(5 * 60);
-const trackPreviewCache = createDeezerCache<ReturnType<typeof toTrackPreview> | null>(3600);
+const trackPreviewCandidateCache =
+  createDeezerCache<v.InferOutput<typeof deezerTrackSchema>[]>(3600);
 const trackSearchCache = createCache<DeezerTrack[]>(10 * 60, 500);
 
 export function clearDeezerCaches() {
@@ -212,7 +214,7 @@ export function clearDeezerCaches() {
     albumTrackCache,
     previewAlbumCache,
     previewLinkCache,
-    trackPreviewCache,
+    trackPreviewCandidateCache,
     trackSearchCache,
   ])
     cache.flushAll();
@@ -440,16 +442,28 @@ export async function deezerGetArtistTopTracksById(artistId: DeezerArtistId) {
 
 export function selectDeezerTrackPreview(
   candidates: v.InferOutput<typeof deezerTrackSchema>[],
-  { artistName, trackName }: { artistName: string; trackName: string },
+  {
+    artistName,
+    trackName,
+    durationMs,
+  }: { artistName: string; trackName: string; durationMs?: number | null },
 ) {
   const targetArtist = normalizeTitle(artistName);
   const targetTrack = normalizeTitle(trackName);
   if (!targetArtist || !targetTrack) return null;
   const mainArtist = normalizeTitle(artistName.split(/,|&|\s(?:feat\.?|ft\.?|with|x)\s/i)[0]);
+  const wanted = durationMs && durationMs > 0 ? durationMs : null;
+  const gap = (candidate: (typeof candidates)[number]) =>
+    wanted === null ? 0 : Math.abs((candidate.duration ?? Infinity) * 1000 - wanted);
   const byArtist = (artist: string) => {
-    const playable = candidates.filter(
-      (candidate) => candidate.preview && normalizeTitle(candidate.artist?.name) === artist,
-    );
+    const playable = candidates
+      .filter(
+        (candidate) =>
+          candidate.preview &&
+          normalizeTitle(candidate.artist?.name) === artist &&
+          gap(candidate) <= MATCH_POLICY.maxDurationGapMs,
+      )
+      .sort((a, b) => gap(a) - gap(b));
     return (
       playable.find((candidate) => candidate.title.toLowerCase() === trackName.toLowerCase()) ??
       playable.find((candidate) => normalizeTitle(candidate.title) === targetTrack) ??
@@ -469,27 +483,38 @@ export function selectDeezerTrackPreview(
 export async function deezerGetTrackPreview({
   artistName,
   trackName,
+  durationMs,
 }: {
   artistName: string;
   trackName: string;
+  durationMs?: number | null;
 }) {
   if (!String(artistName || "").trim() || !String(trackName || "").trim()) return null;
+  const wanted = durationMs && durationMs > 0 ? Math.round(durationMs) : null;
   const cacheKey = `${artistName.trim()}\0${trackName.trim()}`.toLowerCase();
   try {
-    return await trackPreviewCache.load(cacheKey, async () => {
-      const candidates = await deezerList(deezerTrackSchema, "/search", {
+    const candidates = await trackPreviewCandidateCache.load(cacheKey, () =>
+      deezerList(deezerTrackSchema, "/search", {
         query: { q: `${artistName} ${trackName}`, limit: 10 },
         timeoutMs: 3000,
-      });
-      const track = selectDeezerTrackPreview(candidates, { artistName, trackName });
-      return track ? toTrackPreview(track) : null;
+      }),
+    );
+    const track = selectDeezerTrackPreview(candidates, {
+      artistName,
+      trackName,
+      durationMs: wanted,
     });
+    return track ? toTrackPreview(track) : null;
   } catch {
     return null;
   }
 }
 
-export const deezerPreviewLinkFor = (track: { artistName: string; trackName: string }) =>
+export const deezerPreviewLinkFor = (track: {
+  artistName: string;
+  trackName: string;
+  durationMs?: number | null;
+}) =>
   deezerGetTrackPreview(track).then(
     (preview) => preview && getDeezerPreviewLink(preview.previewTrackId),
   );

@@ -1005,7 +1005,7 @@
   "backend/services/slskdOrchestrator.ts": {
     "complexity": 12,
     "no-nested-ternary": 1,
-    "no-non-null-assertion": 2,
+    "no-non-null-assertion": 1,
     "no-unnecessary-condition": 65
   },
   "backend/services/slskdTransferHistory.ts": {
