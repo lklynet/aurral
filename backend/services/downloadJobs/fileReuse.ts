@@ -46,7 +46,8 @@ import {
   isPathInsideRoot,
   resolveDownloadRoot,
 } from "../downloadPaths.ts";
-import { recordTrackReused } from "../aurralHistoryService.ts";
+import { recordTrackJobCompleted, recordTrackReused } from "../aurralHistoryService.ts";
+import { recordRequestGroupDownloaded } from "../aurralHistoryRequests.ts";
 import { playlistManager } from "../playlists/playlistManager.ts";
 import { isPathWithin, readOnlyFolderPaths } from "../libraryFolders.ts";
 
@@ -920,13 +921,24 @@ async function fillFailedLibraryJobs(titles: Set<string>) {
   const filled: DownloadJob[] = [];
   for (const job of downloadTracker.getJobs(failedIds).values()) {
     if (job.status !== "failed" || job.upgradeForJobId) continue;
-    const reuse = await reuseTrackForPlaylist(job, "library", {
-      existingJobId: job.id,
-      excludeJobIds: [job.id],
-    });
-    if (reuse.reused) filled.push(job);
+    if (await fillJobFromLibrary(job)) filled.push(job);
   }
   syncPlaylistsUsing(filled);
+}
+
+// A job the Library fills after its search started completes like a linked
+// Library file: its Activity entry and its album request follow.
+export async function fillJobFromLibrary(job: DownloadJob) {
+  const reuse = await reuseTrackForPlaylist(job, job.playlistType, {
+    existingJobId: job.id,
+    excludeJobIds: [job.id],
+  });
+  if (!reuse.reused) return false;
+  const filled = downloadTracker.getJob(job.id);
+  if (filled) recordTrackJobCompleted(filled, "Reused");
+  if (job.requestGroupId && reuse.finalPath)
+    await recordRequestGroupDownloaded(job.requestGroupId, reuse.finalPath);
+  return true;
 }
 
 const isWithinFolder = (folder: string, filePath: string) =>

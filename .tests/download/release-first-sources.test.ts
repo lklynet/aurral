@@ -1870,6 +1870,10 @@ test("a track whose file reaches the Library while it searches uses that file in
   assert.equal(await failPipelineJob(searching, "No suitable slskd search results"), null);
   const job = trackedJob(downloadTracker, id);
   assert.deepEqual([job.status, job.finalPath], ["done", filePath]);
+  const { getAurralHistoryRequests } =
+    await import("../../backend/services/aurralHistoryRequests.ts");
+  const entry = (await getAurralHistoryRequests()).find((item) => item.jobId === id);
+  assert.deepEqual([entry?.status, entry?.statusLabel], ["completed", "Reused"]);
 });
 
 test("an album attempt whose first source is down searches the next source once, then searches for the track on every other source before the one that failed", async (t) => {

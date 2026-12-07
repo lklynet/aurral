@@ -61,8 +61,7 @@ import { removeLegacyDeemixDownload } from "./deemixSource.ts";
 import { recordTrackJobFailed, recordTrackJobWaiting } from "./aurralHistoryService.ts";
 import { SourceBusyError, type DownloadSource } from "./download/downloadSource.ts";
 import { finalizeQualityUpgradeFailure } from "./qualityUpgradeOutcome.ts";
-import { reuseTrackForPlaylist } from "./downloadJobs/fileReuse.ts";
-import { recordRequestGroupDownloaded } from "./aurralHistoryRequests.ts";
+import { fillJobFromLibrary } from "./downloadJobs/fileReuse.ts";
 
 // Runs one step of a download job: it picks the next enabled source in
 // priority order and hands the step to that source's adapter. Every source
@@ -153,14 +152,7 @@ export function enqueuePendingJobsWithoutBatch() {
 // check before searching, fills the track instead of a failure.
 async function filledFromLibrary(job: DownloadJob) {
   try {
-    const reuse = await reuseTrackForPlaylist(job, job.playlistType, {
-      existingJobId: job.id,
-      excludeJobIds: [job.id],
-    });
-    if (!reuse.reused) return false;
-    if (job.requestGroupId && reuse.finalPath)
-      await recordRequestGroupDownloaded(job.requestGroupId, reuse.finalPath);
-    return true;
+    return await fillJobFromLibrary(job);
   } catch (error) {
     logger.warn("downloads", "Could not check the Library before failing a track", {
       jobId: job.id,
