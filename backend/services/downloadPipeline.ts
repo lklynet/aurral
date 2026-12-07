@@ -64,6 +64,7 @@ import { removeLegacyDeemixDownload } from "./deemixSource.ts";
 import { recordTrackJobFailed, recordTrackJobWaiting } from "./aurralHistoryService.ts";
 import { SourceBusyError, type DownloadSource } from "./download/downloadSource.ts";
 import { finalizeQualityUpgradeFailure } from "./qualityUpgradeOutcome.ts";
+import { fillJobFromLibrary } from "./downloadJobs/fileReuse.ts";
 
 // Runs one step of a download job: it picks the next enabled source in
 // priority order and hands the step to that source's adapter. Every source
@@ -133,13 +134,29 @@ export function enqueuePendingJobsWithoutBatch() {
   return count;
 }
 
+// A file that reached the Library during the attempt, after the worker's
+// check before searching, fills the track instead of a failure.
+async function filledFromLibrary(job: DownloadJob) {
+  try {
+    return await fillJobFromLibrary(job);
+  } catch (error) {
+    logger.warn("downloads", "Could not check the Library before failing a track", {
+      jobId: job.id,
+      error: asAppError(error)?.message || String(error),
+    });
+    return false;
+  }
+}
+
 async function failJob(job: DownloadJob, message: string) {
   if (job.upgradeForJobId) {
     await finalizeQualityUpgradeFailure(job, message);
     return;
   }
-  downloadTracker.setFailed(job.id, message);
-  recordTrackJobFailed(job, message);
+  if (!(await filledFromLibrary(job))) {
+    downloadTracker.setFailed(job.id, message);
+    recordTrackJobFailed(job, message);
+  }
   try {
     const { downloadWorker } = await import("./downloadJobs/downloadWorker.ts");
     downloadWorker.wake(0);
