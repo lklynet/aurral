@@ -528,6 +528,21 @@ test("a client that comes back clears the unreadable count and parks its downloa
   );
 });
 
+test("a download past its day limit fails at its next poll even when its client can't be read", async () => {
+  const failed = vi.spyOn(downloadTracker, "setFailed");
+  const payload = { ...qbitPoll("expired"), pollingSince: origin - DAY };
+  torrentsUp = false;
+  await continuePipeline(payload);
+
+  const steps = await run(origin + MINUTE);
+  assert.equal(count(steps, "poll", "qbittorrent"), 1);
+  assert.deepEqual(
+    failed.mock.calls.map(([jobId]) => jobId),
+    [payload.jobId],
+  );
+  assert.match(String(failed.mock.calls[0]?.[1]), /within a day/);
+});
+
 test("a download whose source is switched off runs its own poll at the next sweep", async () => {
   const failed = vi.spyOn(downloadTracker, "setFailed");
   const payload = qbitPoll("switched-off");

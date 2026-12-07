@@ -808,16 +808,18 @@ async function handlePoll(payload: SourcePayload, source: DownloadSource, helper
     const checked = await keepFiles(payload, source, job);
     if (!source.status) throw new DownloadSourceError("can't report a pending download");
     const status = await readStatus(checked, source, source.status, directory);
-    if ("unreadPolls" in status)
+    const expired = Date.now() - pollingSince >= POLL_LIMIT_MS;
+    if ("unreadPolls" in status) {
+      if (expired) throw new DownloadSourceError("didn't finish the download within a day");
       return { ...checked, phase: "poll", pollingSince, ...status, delaySeconds: POLL_SECONDS };
+    }
     const current = { ...checked, unreadPolls: 0 };
     if (!isPipelinePayloadActive(current)) {
       await discardSourceWork(current, source);
       return null;
     }
     if (!status.done) {
-      if (Date.now() - pollingSince >= POLL_LIMIT_MS)
-        throw new DownloadSourceError("didn't finish the download within a day");
+      if (expired) throw new DownloadSourceError("didn't finish the download within a day");
       return { ...current, phase: "poll", pollingSince, delaySeconds: POLL_SECONDS };
     }
     if (status.filed) {
