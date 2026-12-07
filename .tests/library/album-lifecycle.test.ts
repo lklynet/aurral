@@ -194,7 +194,7 @@ function createLibraryAlbum({
       playlistType,
     );
   };
-  return { album, albumMbid, artistMbid, tracks, jobFor };
+  return { album, albumMbid, artistMbid, artistName: artist.name, tracks, jobFor };
 }
 
 function addAlbumJob(trackName: string, requestGroupId = "group-1") {
@@ -1022,17 +1022,40 @@ test("active downloads list in-flight albums, artists, and tracks so buttons sur
       "discover",
     );
 
-    const response = await callRoute<ActiveDownloadsBody>("/library/downloads/active");
+    const statement = Object.getPrototypeOf(db.prepare("SELECT 1"));
+    const reads = vi.spyOn(statement, "all");
+    let response;
+    let selected: string[];
+    try {
+      response = await callRoute<ActiveDownloadsBody>("/library/downloads/active");
+      selected = reads.mock.contexts
+        .map((read) => read.source)
+        .filter((source) => /\bdownload_jobs\b/.test(source));
+    } finally {
+      reads.mockRestore();
+    }
     assert.equal(response.status, 200);
-    assert.deepEqual([...response.body.albums], [queuedAlbum.albumMbid]);
-    assert.deepEqual([...response.body.artists], [queuedAlbum.artistMbid]);
-    assert.deepEqual(
-      response.body.tracks.map((track) => track.mbid).sort(),
-      [
-        requireFixture(queuedAlbum.tracks[0]).trackMbid,
-        requireFixture(queuedAlbum.tracks[1]).trackMbid,
-        "single-track-mbid",
-      ].sort(),
+    assert.deepEqual(response.body, {
+      albums: [queuedAlbum.albumMbid],
+      artists: [queuedAlbum.artistMbid],
+      tracks: [
+        {
+          mbid: requireFixture(queuedAlbum.tracks[0]).trackMbid,
+          artistName: queuedAlbum.artistName,
+          trackName: requireFixture(queuedAlbum.tracks[0]).title,
+        },
+        {
+          mbid: requireFixture(queuedAlbum.tracks[1]).trackMbid,
+          artistName: queuedAlbum.artistName,
+          trackName: requireFixture(queuedAlbum.tracks[1]).title,
+        },
+        { mbid: "single-track-mbid", artistName: "Single Artist", trackName: "Single Track" },
+      ],
+    });
+    assert.equal(selected.length, 1);
+    assert.equal(
+      selected[0]?.replace(/\s+/g, " "),
+      "SELECT track_mbid, artist_name, track_name, album_mbid, artist_mbid, request_group_id FROM download_jobs WHERE owner_type = 'library' AND status IN ('pending', 'downloading') ORDER BY created_at ASC, rowid ASC",
     );
     const { response: webResponse } = await callRouteAsWebProcess<ActiveDownloadsBody>(
       t,
