@@ -9,6 +9,23 @@ import type {
   RepeatMode,
 } from "../utils/audioQueue.ts";
 import type { AudioOutputDevice } from "../utils/audioOutput.ts";
+import type { ConnectDeviceSummary } from "../../../lib/playerConnect.ts";
+
+export type AudioConnectValue = {
+  selfClientId: string | null;
+  selfWriterId: string;
+  selfName: string;
+  devices: ConnectDeviceSummary[];
+  otherDevices: ConnectDeviceSummary[];
+  rosterReady: boolean;
+  controlledDevice: ConnectDeviceSummary | null;
+  isControllingRemote: boolean;
+  busyTargetId: string | null;
+  attachToDevice: (targetClientId: string) => void;
+  movePlaybackToDevice: (targetClientId: string) => Promise<boolean>;
+  pullPlaybackHere: () => Promise<boolean>;
+  disconnectRemote: () => void;
+};
 
 export type AudioOutputValue = {
   supportsSinkId: boolean;
@@ -30,6 +47,7 @@ export type AudioOutputValue = {
 export type AudioVolumeValue = {
   volume: number;
   muted: boolean;
+  canSetVolume: boolean;
   setVolume: (volume: number) => void;
   setMuted: (muted: boolean) => void;
   toggleMute: () => void;
@@ -151,6 +169,7 @@ export type AudioQueueValue = {
 export const AudioQueueContext = createContext<AudioQueueValue | null>(null);
 export const AudioVolumeContext = createContext<AudioVolumeValue | null>(null);
 export const AudioOutputContext = createContext<AudioOutputValue | null>(null);
+export const AudioConnectContext = createContext<AudioConnectValue | null>(null);
 export const AudioActiveContext = createContext<boolean>(false);
 export const AudioQueueActionsContext = createContext<AudioQueueActionsValue | null>(null);
 
@@ -174,6 +193,14 @@ export function useAudioOutput() {
   const context = useContext(AudioOutputContext);
   if (!context) {
     throw new Error("useAudioOutput must be used within AudioQueueProvider");
+  }
+  return context;
+}
+
+export function useAudioConnect() {
+  const context = useContext(AudioConnectContext);
+  if (!context) {
+    throw new Error("useAudioConnect must be used within AudioQueueProvider");
   }
   return context;
 }

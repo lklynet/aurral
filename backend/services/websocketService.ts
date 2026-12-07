@@ -4,8 +4,16 @@ import { EventEmitter } from "node:events";
 import * as v from "valibot";
 import { dbOps, userOps } from "../db/helpers/index.ts";
 import { asAppError } from "../../lib/errors.ts";
+import { isRecord } from "../../lib/isRecord.ts";
+import {
+  MAX_CONNECT_MESSAGE_BYTES,
+  PLAYER_CONNECT_CHANNEL,
+  PLAYER_CONNECT_CLIENT_MESSAGE_TYPES,
+  type PlayerConnectChannelPayload,
+} from "../../lib/playerConnect.ts";
 import { APP_VERSION } from "../config/constants.ts";
 import { logger } from "./logger.ts";
+import { createPlayerConnectRegistry, type PlayerConnectRegistry } from "./playerConnectService.ts";
 import {
   isCrossSite,
   isProxyAuthEnabled,
@@ -34,7 +42,8 @@ export type WebSocketChannelPayload =
   | { type: "playlist_status"; status: ReturnType<typeof getPlaylistStatusSnapshot> }
   | ({ type: "discovery_update" } & DiscoveryUpdateFields)
   | { type: "plugin_action_finished"; ok: boolean; message: string }
-  | { type: "play_queue_changed"; changed: number; changedBy: string };
+  | { type: "play_queue_changed"; changed: number; changedBy: string }
+  | PlayerConnectChannelPayload;
 
 export type WebSocketChannelMessage = {
   channel: string;
@@ -72,18 +81,33 @@ const isAuthRequired = () => {
   return isProxyAuthEnabled() || userOps.countUsers() > 0;
 };
 
+const MAX_CLIENT_BUFFER_BYTES = 1024 * 1024;
+
+function rawDataByteLength(data: RawData): number {
+  if (typeof data === "string") return Buffer.byteLength(data);
+  if (Buffer.isBuffer(data)) return data.byteLength;
+  if (Array.isArray(data)) return data.reduce((sum, chunk) => sum + chunk.byteLength, 0);
+  return data.byteLength;
+}
+
 class WebSocketService extends EventEmitter {
   declare wss: WebSocketServer | null;
   declare clients: Set<WebSocketClient>;
+  declare clientsById: Map<string, WebSocketClient>;
   declare subscriptions: Map<string, unknown>;
   declare startTime: number;
+  declare playerConnect: PlayerConnectRegistry;
 
   constructor() {
     super();
     this.wss = null;
     this.clients = new Set();
+    this.clientsById = new Map();
     this.subscriptions = new Map();
     this.startTime = Date.now();
+    this.playerConnect = createPlayerConnectRegistry((clientId, payload) =>
+      this.sendToClientChannel(clientId, PLAYER_CONNECT_CHANNEL, payload),
+    );
   }
 
   initialize(server: Server) {
@@ -157,6 +181,7 @@ class WebSocketService extends EventEmitter {
     };
 
     this.clients.add(client);
+    this.clientsById.set(clientId, client);
     logger.info("system", "Client connected", { clientId, totalClients: this.clients.size });
 
     ws.on("message", (message) => {
@@ -165,6 +190,8 @@ class WebSocketService extends EventEmitter {
 
     ws.on("close", () => {
       this.clients.delete(client);
+      this.clientsById.delete(clientId);
+      this.playerConnect.handleDisconnect(clientId);
       delete client._lastPlaylistStatusHashByChannel;
       this.emit("subscriptions-changed");
       logger.info("system", "Client disconnected", { clientId, totalClients: this.clients.size });
@@ -173,6 +200,8 @@ class WebSocketService extends EventEmitter {
     ws.on("error", (error) => {
       logger.error("system", "Client error", { clientId, error: error.message });
       this.clients.delete(client);
+      this.clientsById.delete(clientId);
+      this.playerConnect.handleDisconnect(clientId);
       delete client._lastPlaylistStatusHashByChannel;
       this.emit("subscriptions-changed");
     });
@@ -185,24 +214,41 @@ class WebSocketService extends EventEmitter {
     });
   }
 
+  private dispatchStandardMessage(client: WebSocketClient, parsed: unknown) {
+    const message = v.parse(clientMessageSchema, parsed);
+    switch (message.type) {
+      case "subscribe":
+        this.handleSubscribe(client, message.channels || []);
+        break;
+      case "unsubscribe":
+        this.handleUnsubscribe(client, message.channels || []);
+        break;
+      case "ping":
+        this.send(client, { type: "pong", timestamp: Date.now() });
+        break;
+      case undefined:
+      default:
+        logger.warn("system", "Unknown WebSocket message type", { messageType: message.type });
+    }
+  }
+
   handleMessage(client: WebSocketClient, rawMessage: RawData) {
     try {
-      const message = v.parse(clientMessageSchema, JSON.parse(rawMessage.toString()));
-
-      switch (message.type) {
-        case "subscribe":
-          this.handleSubscribe(client, message.channels || []);
-          break;
-        case "unsubscribe":
-          this.handleUnsubscribe(client, message.channels || []);
-          break;
-        case "ping":
-          this.send(client, { type: "pong", timestamp: Date.now() });
-          break;
-        case undefined:
-        default:
-          logger.warn("system", "Unknown WebSocket message type", { messageType: message.type });
+      if (rawDataByteLength(rawMessage) > MAX_CONNECT_MESSAGE_BYTES) {
+        logger.info("system", "Ignored oversize WebSocket message", { clientId: client.id });
+        return;
       }
+      const parsed: unknown = JSON.parse(rawMessage.toString());
+      if (
+        isRecord(parsed) &&
+        typeof parsed.type === "string" &&
+        PLAYER_CONNECT_CLIENT_MESSAGE_TYPES.has(parsed.type)
+      ) {
+        const userId = client.user?.id == null ? null : Number(client.user.id);
+        this.playerConnect.handleMessage(client.id, userId, parsed);
+        return;
+      }
+      this.dispatchStandardMessage(client, parsed);
     } catch (error) {
       logger.error("system", "Failed to parse WebSocket message", {
         error: asAppError(error)?.message,
@@ -218,6 +264,10 @@ class WebSocketService extends EventEmitter {
       channels,
       subscriptions: Array.from(client.subscriptions),
     });
+    if (channels.includes(PLAYER_CONNECT_CHANNEL) || channels.includes("*")) {
+      const userId = client.user?.id == null ? null : Number(client.user.id);
+      this.playerConnect.resendRosterForClient(client.id, userId);
+    }
     this.emit("subscriptions-changed");
   }
 
@@ -226,6 +276,9 @@ class WebSocketService extends EventEmitter {
       client.subscriptions.delete(channel);
       client._lastPlaylistStatusHashByChannel?.delete(channel);
       if (channel === "*") delete client._lastPlaylistStatusHashByChannel;
+      if (channel === PLAYER_CONNECT_CHANNEL || channel === "*") {
+        this.playerConnect.handleDisconnect(client.id);
+      }
     }
 
     this.send(client, {
@@ -237,9 +290,22 @@ class WebSocketService extends EventEmitter {
   }
 
   send(client: WebSocketClient, data: WebSocketServerMessage) {
-    if (client.ws.readyState === 1) {
+    if (client.ws.readyState === 1 && client.ws.bufferedAmount < MAX_CLIENT_BUFFER_BYTES) {
       client.ws.send(JSON.stringify(data));
+      return true;
     }
+    return false;
+  }
+
+  sendToClientChannel(clientId: string, channel: string, data: WebSocketChannelPayload) {
+    const client = this.clientsById.get(clientId);
+    if (!client) return false;
+    if (!client.subscriptions.has(channel) && !client.subscriptions.has("*")) return false;
+    return this.send(client, {
+      channel,
+      timestamp: Date.now(),
+      ...data,
+    });
   }
 
   clientReceivesChannel(client: WebSocketClient, channel: string, targetUserId: number | null) {
@@ -336,6 +402,8 @@ class WebSocketService extends EventEmitter {
     for (const client of [...this.clients]) {
       if (!matches(client)) continue;
       this.clients.delete(client);
+      this.clientsById.delete(client.id);
+      this.playerConnect.handleDisconnect(client.id);
       client.subscriptions.clear();
       delete client._lastPlaylistStatusHashByChannel;
       client.user = null;
@@ -387,6 +455,8 @@ class WebSocketService extends EventEmitter {
         client.ws.close();
       }
       this.clients.clear();
+      this.clientsById.clear();
+      this.playerConnect.clear();
       this.wss.close();
       this.wss = null;
       this.emit("subscriptions-changed");

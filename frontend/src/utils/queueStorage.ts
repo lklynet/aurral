@@ -195,8 +195,7 @@ export function remoteQueueStep(
   return queued ? "offer" : "load";
 }
 
-export const deviceName = (device: string) =>
-  /^(Aurral .+) [0-9a-f]{4,8}$/.exec(device)?.[1] ?? device;
+export const deviceName = (device: string) => /^(.+) [0-9a-f]{4,8}$/.exec(device)?.[1] ?? device;
 
 export function serializeQueue(
   state: QueueSnapshot,

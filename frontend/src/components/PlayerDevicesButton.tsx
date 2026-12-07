@@ -1,7 +1,10 @@
 import { useState } from "react";
+import type { ConnectDeviceKind, ConnectDeviceSummary } from "../../../lib/playerConnect.ts";
 import {
+  useAudioConnect,
   useAudioOutput,
   useAudioQueue,
+  type AudioConnectValue,
   type AudioOutputValue,
 } from "../contexts/audioQueueContext";
 import { classifyOutputDevice } from "../utils/audioOutput.ts";
@@ -9,9 +12,15 @@ import { formatRelativeTime } from "../utils/dateTime.ts";
 import { formatPlaybackTime } from "../utils/playbackTime.ts";
 import { LibraryItemMenu, type LibraryMenuItem } from "./LibraryItemMenu";
 import TooltipButton from "./TooltipButton";
-import { Airplay, Devices, Headphones, Play, Volume2 } from "./icons";
+import { Airplay, Devices, Globe, Headphones, Laptop, Play, Smartphone, Volume2, X } from "./icons";
 
 type QueueElsewhere = NonNullable<ReturnType<typeof useAudioQueue>["queueElsewhere"]>;
+
+function deviceIcon(kind: ConnectDeviceKind) {
+  if (kind === "desktop") return Laptop;
+  if (kind === "mobile") return Smartphone;
+  return Globe;
+}
 
 function devicesStateClass(isRouted: boolean, hasQueueElsewhere: boolean) {
   if (isRouted) return "player-devices--active";
@@ -20,17 +29,135 @@ function devicesStateClass(isRouted: boolean, hasQueueElsewhere: boolean) {
 }
 
 function devicesTriggerLabel(
+  connect: AudioConnectValue,
   output: AudioOutputValue,
   hasLocalOutputs: boolean,
   queueElsewhere: QueueElsewhere | null,
 ) {
+  if (connect.controlledDevice) return `Controlling ${connect.controlledDevice.name}`;
   if (output.airplayWireless) return "Playing via AirPlay";
   if (output.selectedLabel) return `Audio output: ${output.selectedLabel}`;
+  if (connect.otherDevices.length > 0) return "Devices";
   if (queueElsewhere && !hasLocalOutputs && !output.airplayAvailable) {
     return `Pick up from ${queueElsewhere.device}`;
   }
   if (output.airplayAvailable && !hasLocalOutputs) return "AirPlay";
   return "Audio output";
+}
+
+function peerStatusDescription(peer: ConnectDeviceSummary, currentHasQueue: boolean) {
+  if (peer.hasQueue) {
+    const parts = [peer.isPlaying ? "Playing" : "Paused"];
+    if (peer.trackTitle) parts.push(peer.trackTitle);
+    if (peer.outputLabel) parts.push(peer.outputLabel);
+    return parts.join(" · ");
+  }
+  return currentHasQueue ? "Move playback here" : "Control device";
+}
+
+function buildControlledDeviceItems(
+  connect: AudioConnectValue,
+  controlled: ConnectDeviceSummary,
+  currentHasQueue: boolean,
+): LibraryMenuItem[] {
+  const statusParts = [controlled.isPlaying ? "Playing" : "Connected"];
+  if (controlled.outputLabel) statusParts.push(controlled.outputLabel);
+  const items: LibraryMenuItem[] = [
+    {
+      id: `connect-active-${controlled.clientId}`,
+      label: controlled.name,
+      description: statusParts.join(" · "),
+      icon: deviceIcon(controlled.kind),
+      radio: true,
+      selected: true,
+      accent: "success",
+      onSelect: () => {},
+    },
+    {
+      id: "connect-this-device",
+      label: "This device",
+      description: currentHasQueue ? "Move playback here" : connect.selfName,
+      icon: Laptop,
+      onSelect: () => {
+        if (currentHasQueue) return connect.pullPlaybackHere();
+        connect.disconnectRemote();
+        return true;
+      },
+    },
+  ];
+
+  for (const peer of connect.otherDevices) {
+    if (peer.clientId === controlled.clientId) continue;
+    items.push({
+      id: `connect-peer-${peer.clientId}`,
+      label: peer.name,
+      description: peerStatusDescription(peer, currentHasQueue),
+      icon: deviceIcon(peer.kind),
+      onSelect: () => {
+        if (peer.hasQueue || !currentHasQueue) {
+          connect.attachToDevice(peer.clientId);
+          return;
+        }
+        return connect.movePlaybackToDevice(peer.clientId);
+      },
+    });
+  }
+
+  items.push({
+    id: "connect-disconnect",
+    label: "Stop controlling",
+    icon: X,
+    onSelect: () => connect.disconnectRemote(),
+  });
+
+  return items;
+}
+
+function buildLocalPeerItems(
+  connect: AudioConnectValue,
+  output: AudioOutputValue,
+  currentHasQueue: boolean,
+): LibraryMenuItem[] {
+  const selfOutput = output.airplayWireless ? "AirPlay" : output.selectedLabel;
+  const items: LibraryMenuItem[] = [
+    {
+      id: "connect-self",
+      label: "This device",
+      description: selfOutput ? `${connect.selfName} · ${selfOutput}` : connect.selfName,
+      icon: Laptop,
+      radio: true,
+      selected: true,
+      accent: "success",
+      onSelect: () => {},
+    },
+  ];
+
+  for (const peer of connect.otherDevices) {
+    items.push({
+      id: `connect-peer-${peer.clientId}`,
+      label: peer.name,
+      description: peerStatusDescription(peer, currentHasQueue),
+      icon: deviceIcon(peer.kind),
+      onSelect: () => {
+        if (peer.hasQueue || !currentHasQueue) {
+          connect.attachToDevice(peer.clientId);
+          return;
+        }
+        return connect.movePlaybackToDevice(peer.clientId);
+      },
+    });
+    if (peer.hasQueue && currentHasQueue) {
+      items.push({
+        id: `connect-move-${peer.clientId}`,
+        label: `Move playback to ${peer.name}`,
+        description: "Replace queue and move",
+        icon: Play,
+        onSelect: () => connect.movePlaybackToDevice(peer.clientId),
+      });
+    }
+  }
+
+  return items;
 }
 
 function buildNativePickerItems(output: AudioOutputValue): LibraryMenuItem[] {
@@ -106,6 +233,13 @@ function buildLocalOutputItems(output: AudioOutputValue): LibraryMenuItem[] {
     },
   ];
   for (const device of output.devices) {
+    if (
+      output.selectedSinkId !== device.id &&
+      output.defaultLabel &&
+      device.label === output.defaultLabel
+    ) {
+      continue;
+    }
     items.push({
       id: `output-${device.id}`,
       label: device.label,
@@ -121,7 +255,7 @@ function buildLocalOutputItems(output: AudioOutputValue): LibraryMenuItem[] {
 function buildQueuePickupItem(
   queueElsewhere: QueueElsewhere,
   now: number,
-  hasOutputControls: boolean,
+  keepsButtonMounted: boolean,
   hasPriorItems: boolean,
   pickUpQueueElsewhere: () => void,
 ): LibraryMenuItem {
@@ -139,7 +273,7 @@ function buildQueuePickupItem(
     separatorBefore: hasPriorItems,
     closeBeforeSelect: true,
     onSelect: () => {
-      const next = !hasOutputControls
+      const next = !keepsButtonMounted
         ? document.activeElement?.closest(".native-library-item-menu")?.nextElementSibling
         : null;
       const target = next?.matches("button") ? next : next?.querySelector("button");
@@ -151,34 +285,71 @@ function buildQueuePickupItem(
   };
 }
 
-function buildDevicesMenuItems(
+function buildSpeakerSectionItems(
   output: AudioOutputValue,
   hasLocalOutputs: boolean,
-  queueElsewhere: QueueElsewhere | null,
-  now: number,
-  pickUpQueueElsewhere: () => void,
+  hasLivePeers: boolean,
+  hasPriorItems: boolean,
 ): LibraryMenuItem[] {
-  const hasOutputControls = hasLocalOutputs || output.airplayAvailable;
-  const items: LibraryMenuItem[] = hasLocalOutputs ? buildLocalOutputItems(output) : [];
-
+  const outputItems: LibraryMenuItem[] = hasLocalOutputs ? buildLocalOutputItems(output) : [];
   if (output.airplayAvailable) {
-    items.push({
+    outputItems.push({
       id: "output-airplay",
       label: "AirPlay",
       icon: Airplay,
       selected: output.airplayWireless,
-      separatorBefore: items.length > 0,
+      separatorBefore: outputItems.length > 0 && !hasLivePeers,
       closeBeforeSelect: true,
       onSelect: () => output.showAirPlayPicker(),
     });
   }
+  const first = outputItems[0];
+  if (first && hasPriorItems) {
+    outputItems[0] = {
+      ...first,
+      separatorBefore: true,
+      sectionTitle: hasLivePeers ? "Speakers on this device" : undefined,
+    };
+  }
+  return outputItems;
+}
+
+function buildDevicesMenuItems(options: {
+  connect: AudioConnectValue;
+  output: AudioOutputValue;
+  hasLocalOutputs: boolean;
+  currentHasQueue: boolean;
+  queueElsewhere: QueueElsewhere | null;
+  now: number;
+  pickUpQueueElsewhere: () => void;
+}): LibraryMenuItem[] {
+  const {
+    connect,
+    output,
+    hasLocalOutputs,
+    currentHasQueue,
+    queueElsewhere,
+    now,
+    pickUpQueueElsewhere,
+  } = options;
+  const hasLivePeers = connect.otherDevices.length > 0 || Boolean(connect.controlledDevice);
+  const keepsButtonMounted = hasLivePeers || hasLocalOutputs || output.airplayAvailable;
+
+  let items: LibraryMenuItem[] = [];
+  if (connect.controlledDevice) {
+    items = buildControlledDeviceItems(connect, connect.controlledDevice, currentHasQueue);
+  } else if (connect.otherDevices.length > 0) {
+    items = buildLocalPeerItems(connect, output, currentHasQueue);
+  }
+
+  items.push(...buildSpeakerSectionItems(output, hasLocalOutputs, hasLivePeers, items.length > 0));
 
   if (queueElsewhere) {
     items.push(
       buildQueuePickupItem(
         queueElsewhere,
         now,
-        hasOutputControls,
+        keepsButtonMounted,
         items.length > 0,
         pickUpQueueElsewhere,
       ),
@@ -188,33 +359,84 @@ function buildDevicesMenuItems(
   return items;
 }
 
-export default function PlayerDevicesButton({ className }: { className: string }) {
-  const { queueElsewhere, pickUpQueueElsewhere } = useAudioQueue();
-  const output = useAudioOutput();
-  const [now, setNow] = useState(Date.now);
-
-  const hasLocalOutputs =
+function hasLocalAudioOutputs(output: AudioOutputValue) {
+  return (
     output.supportsSinkId &&
-    (output.supportsSelectAudioOutput || output.devices.length > 0 || output.needsPermission);
+    (output.supportsSelectAudioOutput || output.devices.length > 0 || output.needsPermission)
+  );
+}
 
-  if (!hasLocalOutputs && !output.airplayAvailable && !queueElsewhere) return null;
+function hasLiveConnectPeers(connect: AudioConnectValue) {
+  return connect.otherDevices.length > 0 || Boolean(connect.controlledDevice);
+}
 
-  const isRouted = Boolean(output.selectedSinkId) || output.airplayWireless;
+function isOutputRouted(connect: AudioConnectValue, output: AudioOutputValue) {
+  return (
+    Boolean(connect.controlledDevice) || Boolean(output.selectedSinkId) || output.airplayWireless
+  );
+}
+
+function resolveDevicesButtonState(
+  connect: AudioConnectValue,
+  output: AudioOutputValue,
+  queueElsewhere: QueueElsewhere | null,
+  className: string,
+  showControllingLabel: boolean,
+) {
+  const hasLocalOutputs = hasLocalAudioOutputs(output);
+  const hasLivePeers = hasLiveConnectPeers(connect);
+  const visible =
+    hasLivePeers || hasLocalOutputs || output.airplayAvailable || Boolean(queueElsewhere);
+  const triggerText =
+    showControllingLabel && connect.controlledDevice
+      ? `Controlling ${connect.controlledDevice.name}`
+      : undefined;
   const triggerClassName = [
     className,
     "player-devices",
-    devicesStateClass(isRouted, Boolean(queueElsewhere)),
+    triggerText ? "player-devices--labeled" : "",
+    devicesStateClass(isOutputRouted(connect, output), Boolean(queueElsewhere)),
   ]
     .filter(Boolean)
     .join(" ");
-  const triggerLabel = devicesTriggerLabel(output, hasLocalOutputs, queueElsewhere);
+  return {
+    visible,
+    hasLocalOutputs,
+    directAirplayOnly:
+      output.airplayAvailable && !hasLivePeers && !hasLocalOutputs && !queueElsewhere,
+    triggerText,
+    triggerClassName,
+    triggerLabel: devicesTriggerLabel(connect, output, hasLocalOutputs, queueElsewhere),
+  };
+}
 
-  if (output.airplayAvailable && !hasLocalOutputs && !queueElsewhere) {
+export default function PlayerDevicesButton({
+  className,
+  showControllingLabel = false,
+}: {
+  className: string;
+  showControllingLabel?: boolean;
+}) {
+  const { isActive, queueElsewhere, pickUpQueueElsewhere } = useAudioQueue();
+  const output = useAudioOutput();
+  const connect = useAudioConnect();
+  const [now, setNow] = useState(Date.now);
+
+  const button = resolveDevicesButtonState(
+    connect,
+    output,
+    queueElsewhere,
+    className,
+    showControllingLabel,
+  );
+  if (!button.visible) return null;
+
+  if (button.directAirplayOnly) {
     return (
       <TooltipButton
-        label={triggerLabel}
+        label={button.triggerLabel}
         tooltipPlacement="top"
-        className={triggerClassName}
+        className={button.triggerClassName}
         aria-pressed={output.airplayWireless}
         onClick={(event) => {
           event.stopPropagation();
@@ -226,21 +448,24 @@ export default function PlayerDevicesButton({ className }: { className: string }
     );
   }
 
-  const items = buildDevicesMenuItems(
+  const items = buildDevicesMenuItems({
+    connect,
     output,
-    hasLocalOutputs,
+    hasLocalOutputs: button.hasLocalOutputs,
+    currentHasQueue: isActive,
     queueElsewhere,
     now,
     pickUpQueueElsewhere,
-  );
+  });
 
   return (
     <LibraryItemMenu
-      label={triggerLabel}
+      label={button.triggerLabel}
       menuLabel="Devices"
-      triggerLabel={triggerLabel}
+      triggerLabel={button.triggerLabel}
       triggerIcon={<Devices aria-hidden="true" />}
-      triggerClassName={triggerClassName}
+      triggerText={button.triggerText}
+      triggerClassName={button.triggerClassName}
       contextMenu={false}
       tooltipPlacement="top"
       onMenuOpen={() => {
