@@ -6,7 +6,13 @@ import { readOnlyFolderPaths } from "./libraryFolders.ts";
 import type { NzbgetClient } from "./nzbgetClient.ts";
 import { asAppError } from "../../lib/errors.ts";
 
-type NzbgetHistoryItem = { DestDir?: string | null; FinalDir?: string | null };
+type NzbgetHistoryItem = {
+  DestDir?: string | null;
+  FinalDir?: string | null;
+  Status?: string | null;
+};
+export const isFailedNzbgetJob = (item: NzbgetHistoryItem | null | undefined) =>
+  String(item?.Status || "").startsWith("FAILURE");
 type NzbgetDownloadDirectories = Partial<
   Awaited<ReturnType<NzbgetClient["getDownloadDirectories"]>>
 >;
@@ -15,9 +21,11 @@ const realpathOr = (dir: string) => fs.realpath(dir).catch(() => dir);
 
 // NZBGet cannot delete a finished download, so Aurral removes the folder that
 // NZBGet created for the job. That folder is always a direct child of the
-// completed folder (or of the intermediate folder for a failed job). Anything
-// else is refused, so a misreported path cannot reach a shared folder or a
-// music library.
+// completed folder (or of the intermediate folder for a failed job). A failed
+// job can have two: NZBGet moves what it unpacked into the completed folder
+// and reports it as FinalDir, while DestDir stays in the intermediate folder.
+// Anything else is refused, so a misreported path cannot reach a shared folder
+// or a music library.
 export async function removeNzbgetDownloadFolder(
   historyItem: NzbgetHistoryItem | null | undefined,
   directories: NzbgetDownloadDirectories,
@@ -36,16 +44,16 @@ export async function removeNzbgetDownloadFolder(
   };
   const target = toLocal(historyItem?.DestDir);
   if (!target) throw new Error("NZBGet download folder is missing or unmapped");
-  if (String(historyItem?.FinalDir || "").trim() && toLocal(historyItem!.FinalDir) !== target) {
-    throw new Error("A post-processing script moved the NZBGet download");
+  const failed = isFailedNzbgetJob(historyItem);
+  const folders = [target];
+  if (String(historyItem?.FinalDir || "").trim()) {
+    const finalDir = toLocal(historyItem!.FinalDir);
+    if (finalDir !== target) {
+      if (!failed) throw new Error("A post-processing script moved the NZBGet download");
+      if (!finalDir) throw new Error("NZBGet download folder is missing or unmapped");
+      folders.push(finalDir);
+    }
   }
-
-  const stat = await fs.lstat(target).catch((error: unknown) => {
-    if (asAppError(error)?.code === "ENOENT") return null;
-    throw error;
-  });
-  if (!stat) return;
-  if (!stat.isDirectory()) throw new Error("NZBGet download folder is not a directory");
 
   const roots = [directories.completedPath, directories.categoryDestDir, directories.destDir]
     .map(toLocal)
@@ -61,22 +69,32 @@ export async function removeNzbgetDownloadFolder(
       .filter((dir): dir is string => Boolean(dir))
       .map(realpathOr),
   );
-  const realTarget = path.join(await fs.realpath(path.dirname(target)), path.basename(target));
-  if (!parents.includes(path.dirname(realTarget)) || parents.includes(realTarget)) {
-    throw new Error("NZBGet download folder is not inside NZBGet's download folders");
-  }
+  const libraries = await Promise.all(
+    [resolveDownloadRoot(), ...readOnlyFolderPaths()].map((root) => realpathOr(path.resolve(root))),
+  );
 
-  const libraries = [resolveDownloadRoot(), ...readOnlyFolderPaths()];
-  for (const library of await Promise.all(
-    libraries.map((root) => realpathOr(path.resolve(root))),
-  )) {
-    if (
-      library === realTarget ||
-      isPathInsideRoot(library, realTarget) ||
-      isPathInsideRoot(realTarget, library)
-    ) {
-      throw new Error("NZBGet download folder overlaps a music library");
+  const checked: string[] = [];
+  for (const folder of folders) {
+    const stat = await fs.lstat(folder).catch((error: unknown) => {
+      if (asAppError(error)?.code === "ENOENT") return null;
+      throw error;
+    });
+    if (!stat) continue;
+    if (!stat.isDirectory()) throw new Error("NZBGet download folder is not a directory");
+    const realTarget = path.join(await fs.realpath(path.dirname(folder)), path.basename(folder));
+    if (!parents.includes(path.dirname(realTarget)) || parents.includes(realTarget)) {
+      throw new Error("NZBGet download folder is not inside NZBGet's download folders");
     }
+    for (const library of libraries) {
+      if (
+        library === realTarget ||
+        isPathInsideRoot(library, realTarget) ||
+        isPathInsideRoot(realTarget, library)
+      ) {
+        throw new Error("NZBGet download folder overlaps a music library");
+      }
+    }
+    checked.push(realTarget);
   }
-  await fs.rm(realTarget, { recursive: true, force: true });
+  for (const realTarget of checked) await fs.rm(realTarget, { recursive: true, force: true });
 }

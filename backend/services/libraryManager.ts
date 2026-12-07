@@ -635,8 +635,10 @@ async function deleteAurralLibraryFiles(paths: string[]) {
   return rejected ? (asAppError(rejected.reason) ?? new Error(String(rejected.reason))) : null;
 }
 
+const artistCountStmt = db.prepare<[], number>("SELECT COUNT(*) FROM library_artists").pluck();
+
 export function getCachedArtistCount() {
-  return getLibraryArtistProjection({ pageSize: 10000 }).length;
+  return Number(artistCountStmt.get() ?? 0);
 }
 
 export function buildPlaybackQueueFromLibrary({
