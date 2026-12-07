@@ -1,7 +1,7 @@
 import { listenbrainzCache } from "./listenbrainz.ts";
 import { clearDeezerCaches } from "./deezer.ts";
 import { musicbrainzArtistNameCache, musicbrainzTagArtistsCache } from "./musicbrainz.ts";
-import { youtubeVideoCache } from "./youtube.ts";
+import { youtubeArtistVideosCache, youtubeVideoCache } from "./youtube.ts";
 import { lrclibCache } from "./lrclib.ts";
 import { clearMetadataProviderCaches } from "../providers/metadataProvider.ts";
 import { clearReleaseManifests } from "../releaseResolver.ts";
@@ -15,6 +15,7 @@ export function clearApiCaches() {
   musicbrainzArtistNameCache.flushAll();
   musicbrainzTagArtistsCache.flushAll();
   youtubeVideoCache.flushAll();
+  youtubeArtistVideosCache.flushAll();
   lrclibCache.flushAll();
   resumePausedServices();
 }

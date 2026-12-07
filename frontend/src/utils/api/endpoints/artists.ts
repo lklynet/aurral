@@ -20,9 +20,35 @@ type ReleaseGroupCoverResponse = InferResponseType<
 >;
 const artistCoverCache = createCoverCache<ArtistCoverResponse>();
 const releaseGroupCoverCache = createCoverCache<ReleaseGroupCoverResponse>();
-type ArtistVideo = NonNullable<
-  InferResponseType<(typeof artistsClient)[":mbid"]["video"]["$get"], 200>["video"]
-> & { trackTitle: string };
+type ArtistVideo = InferResponseType<
+  (typeof artistsClient)[":mbid"]["videos"]["$get"],
+  200
+>["videos"][number];
+
+const YOUTUBE_CHANNEL_URL =
+  /^https?:\/\/(?:(?:www|m|music)\.)?youtube\.com\/channel\/(UC[a-zA-Z0-9_-]{22})(?:[/?#]|$)/i;
+
+export function extractYoutubeChannelId(
+  artist: Partial<ArtistDetailsResponse> | null | undefined,
+): string | undefined {
+  if (!artist) return undefined;
+  const urls: string[] = [];
+  if (Array.isArray(artist.links)) {
+    for (const link of artist.links) {
+      if (link.target) urls.push(link.target);
+    }
+  }
+  if (Array.isArray(artist.relations)) {
+    for (const relation of artist.relations) {
+      if (relation.url.resource) urls.push(relation.url.resource);
+    }
+  }
+  for (const url of urls) {
+    const match = YOUTUBE_CHANNEL_URL.exec(url);
+    if (match?.[1]) return match[1];
+  }
+  return undefined;
+}
 
 const coverFetch = apiFetchWithin(4000);
 
@@ -215,45 +241,40 @@ export const artistListeningQueryOptions = (mbid: string, artistName: string) =>
 export async function getArtistVideos(
   mbid: string,
   artistName: string,
-  tracks: { title: string }[],
-  { signal }: { signal?: AbortSignal } = {},
+  {
+    trackTitle,
+    channelId,
+    limit,
+    signal,
+  }: {
+    trackTitle?: string;
+    channelId?: string;
+    limit?: number;
+    signal?: AbortSignal;
+  } = {},
 ): Promise<{ videos: ArtistVideo[]; failed: boolean }> {
-  const popularTracks = tracks.slice(0, 6);
-  const videos: ArtistVideo[] = [];
-  const seen = new Set<string>();
-  let failed = false;
-  for (let index = 0; index < popularTracks.length && videos.length < 3;) {
-    signal?.throwIfAborted();
-    const batch = popularTracks.slice(index, index + 3 - videos.length);
-    index += batch.length;
-    const results = await Promise.all(
-      batch.map(async (track) => {
-        try {
-          const data = await parseResponse(
-            artistsClient[":mbid"].video.$get(
-              {
-                param: { mbid: encodeURIComponent(mbid) },
-                query: { artistName, trackTitle: track.title },
-              },
-              { init: { signal } },
-            ),
-          );
-          return data.video ? { ...data.video, trackTitle: track.title } : null;
-        } catch {
-          signal?.throwIfAborted();
-          failed = true;
-          return null;
-        }
-      }),
+  signal?.throwIfAborted();
+  try {
+    const data = await parseResponse(
+      artistsClient[":mbid"].videos.$get(
+        {
+          param: { mbid: encodeURIComponent(mbid) },
+          query: {
+            artistName,
+            trackTitle: trackTitle || undefined,
+            channelId: channelId || undefined,
+            limit: limit != null ? String(limit) : undefined,
+          },
+        },
+        { init: { signal } },
+      ),
     );
     signal?.throwIfAborted();
-    for (const video of results) {
-      if (!video?.videoId || seen.has(video.videoId)) continue;
-      seen.add(video.videoId);
-      videos.push(video);
-    }
+    return { videos: data.videos, failed: false };
+  } catch {
+    signal?.throwIfAborted();
+    return { videos: [], failed: true };
   }
-  return { videos, failed };
 }
 
 export const updateArtistOverrides = async (

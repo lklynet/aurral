@@ -31,6 +31,6 @@ export {
 
 export { resolveArtistAndAlbumMbids, resolveDeezerAlbumToMbid } from "./crossProvider.ts";
 
-export { youtubeFindTopSongVideo } from "./youtube.ts";
+export { youtubeFindArtistVideos, youtubeFindTopSongVideo } from "./youtube.ts";
 
 export { clearApiCaches } from "./clearCache.ts";
