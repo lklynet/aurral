@@ -285,6 +285,7 @@ export const qbittorrentSource = {
           (torrent) =>
             !FAILED_STATES.has(torrent.state) &&
             !METADATA_STOPPED_STATES.has(torrent.state) &&
+            !stalled(torrent) &&
             downloading(torrent),
         )
         .flatMap((torrent) => tagList(torrent.tags)),
