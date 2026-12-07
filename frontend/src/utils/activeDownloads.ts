@@ -112,17 +112,3 @@ export const addActiveDownload = (
     tracks: track ? [...active.tracks, track] : active.tracks,
   };
 };
-
-export const finishedActiveDownloads = (
-  previous: Partial<ActiveDownloads> | null | undefined,
-  next: Partial<ActiveDownloads> | null | undefined,
-) => {
-  const before = indexActiveDownloads(previous);
-  const after = indexActiveDownloads(next);
-  const missing = (from: Set<string>, to: Set<string>) => [...from].some((key) => !to.has(key));
-  return (
-    missing(before.albums, after.albums) ||
-    missing(before.trackMbids, after.trackMbids) ||
-    missing(before.trackNames, after.trackNames)
-  );
-};

@@ -87,7 +87,7 @@ type ScanOptions = {
   metadataEnricher?: MetadataEnricher | null;
   syncSearch?: boolean | "auto";
   isExcluded?: (filePath: string) => boolean;
-  changedFiles?: Set<string>;
+  changedFiles?: ChangedFiles;
   existingStates?: Map<string, LibraryMediaFileState> | null;
   searchState?: { synced: boolean };
   progress?: LibraryScanPart;
@@ -1047,6 +1047,16 @@ function resolveInitialSyncSearch(
   return { syncSearch: mode, effectiveSyncSearch: effective };
 }
 
+// restructured is set when anything but a new file changed, so the paths alone don't tell clients what to refresh.
+export class ChangedFiles extends Set<string> {
+  restructured = false;
+
+  removed(filePaths: string[]) {
+    for (const filePath of filePaths) this.add(filePath);
+    if (filePaths.length > 0) this.restructured = true;
+  }
+}
+
 function resolveScanRootSetup(options: Partial<ScanOptions>) {
   const source = options.source ?? "aurral";
   const resolvedRoot = path.resolve(String(options.rootPath || ""));
@@ -1067,7 +1077,7 @@ function resolveScanRootSetup(options: Partial<ScanOptions>) {
     readSince: options.readSince ?? null,
     metadataReader: options.metadataReader ?? parseFile,
     metadataEnricher: options.metadataEnricher ?? null,
-    changedFiles: options.changedFiles ?? new Set<string>(),
+    changedFiles: options.changedFiles ?? new ChangedFiles(),
   };
 }
 
@@ -1081,7 +1091,7 @@ async function reconcileScanMissingFiles(options: {
   seenPaths: Set<string>;
   failedPaths: Set<string>;
   missingFilePaths: Set<string>;
-  changedFiles: Set<string>;
+  changedFiles: ChangedFiles;
 }) {
   if (options.unseenPaths) {
     // A file an older scan took from Aurral's own folders, such as _flows,
@@ -1091,15 +1101,13 @@ async function reconcileScanMissingFiles(options: {
     const unseen = [...options.unseenPaths].filter(
       (filePath) => !options.failedPaths.has(filePath),
     );
-    for (const filePath of [
+    options.changedFiles.removed([
       ...(await forgetMissingFiles(options.source, options.resolvedRoot, unseen.filter(inScope))),
       ...markLibraryMediaFilesUnavailable(
         options.source,
         unseen.filter((filePath) => !inScope(filePath)),
       ),
-    ]) {
-      options.changedFiles.add(filePath);
-    }
+    ]);
   }
   if (!options.requestedFiles) return;
   const scopes = options.reconcilePaths || options.requestedFiles;
@@ -1112,13 +1120,9 @@ async function reconcileScanMissingFiles(options: {
   );
   const unavailablePaths = [...options.missingFilePaths, ...missingIndexedPaths];
   if (unavailablePaths.length === 0) return;
-  for (const filePath of await forgetMissingFiles(
-    options.source,
-    options.resolvedRoot,
-    unavailablePaths,
-  )) {
-    options.changedFiles.add(filePath);
-  }
+  options.changedFiles.removed(
+    await forgetMissingFiles(options.source, options.resolvedRoot, unavailablePaths),
+  );
 }
 
 function resolveExistingMediaStates(
@@ -1177,7 +1181,7 @@ export async function scanMusicRoot(options: Partial<ScanOptions> = {}) {
   const setup = resolveScanRootSetup(options);
   const { source, resolvedRoot, isExcluded, legacyKeyed, changedFiles } = setup;
   if (source !== "readonly") await fs.mkdir(resolvedRoot, { recursive: true });
-  mergeReleaseKeyedLibraryAlbums();
+  if (mergeReleaseKeyedLibraryAlbums() > 0) changedFiles.restructured = true;
   const changed = Array.isArray(options.changedPaths)
     ? await resolveChangedFiles(resolvedRoot, options.changedPaths, isExcluded)
     : null;
@@ -1264,6 +1268,7 @@ export async function scanMusicRoot(options: Partial<ScanOptions> = {}) {
         unseenPaths?.delete(filePath);
         seenPaths.add(filePath);
         changedFiles.add(filePath);
+        if (existing) changedFiles.restructured = true;
         result.filesIndexed += 1;
         if (readIds && media && media.last_seen_scan_id !== scanId) unchangedReads.push(media.id);
       };
@@ -1301,7 +1306,10 @@ export async function scanMusicRoot(options: Partial<ScanOptions> = {}) {
               ) {
                 unseenPaths?.delete(filePath);
                 seenPaths.add(filePath);
-                if (setup.force === true) changedFiles.add(filePath);
+                if (setup.force === true) {
+                  changedFiles.add(filePath);
+                  changedFiles.restructured = true;
+                }
                 result.filesIndexed += 1;
                 return null;
               }
@@ -1417,7 +1425,7 @@ export async function scanMusicRoot(options: Partial<ScanOptions> = {}) {
         if (options.searchState) options.searchState.synced = false;
         splitLegacyKeyedLibraryRows(legacyMoves);
       }
-      reconcileLibraryAlbums();
+      if (reconcileLibraryAlbums() > 0) changedFiles.restructured = true;
     });
   });
   if (scanResult.filesIndexed > 0) {
@@ -1427,7 +1435,7 @@ export async function scanMusicRoot(options: Partial<ScanOptions> = {}) {
 }
 
 type MultiRootOptions = Omit<ScanOptions, "rootPath" | "progress"> & {
-  changedFiles: Set<string>;
+  changedFiles: ChangedFiles;
   progressFor: (rootPath: string) => LibraryScanPart | undefined;
 };
 
@@ -1504,7 +1512,7 @@ async function forgetUnseenScannedRootFiles(
   source: string,
   scannedRoots: string[],
   unseenPaths: Set<string>,
-  changedFiles: Set<string>,
+  changedFiles: ChangedFiles,
 ) {
   const forgotten: string[] = [];
   for (const rootPath of scannedRoots) {
@@ -1516,7 +1524,7 @@ async function forgetUnseenScannedRootFiles(
       forgotten.push(...(await forgetMissingFiles(source, rootPath, missingPaths)));
     }
   }
-  for (const filePath of forgotten) changedFiles.add(filePath);
+  changedFiles.removed(forgotten);
   if (forgotten.length > 0) reconcileLibraryAlbums();
   return forgotten.length > 0;
 }
@@ -1578,7 +1586,7 @@ async function scanAllFullMusicRoots(
 export async function scanMusicRoots({
   rootPaths = [],
   changedPaths = null,
-  changedFiles = new Set(),
+  changedFiles = new ChangedFiles(),
   progressFor = () => undefined,
   ...options
 }: Omit<ScanOptions, "rootPath" | "progress"> & {

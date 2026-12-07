@@ -72,7 +72,7 @@ import {
   isAlbumArtistCredit,
   trackDurationMs,
   type LibraryRemoval,
-  useLibraryScanRefresh,
+  useFriendLibrariesRefresh,
   useLibraryViewData,
 } from "../library/libraryShared.tsx";
 
@@ -1540,7 +1540,7 @@ function AlbumPage() {
   const canAddAlbum = hasPermission("addAlbum");
   const forcePreview = import.meta.env.DEV && searchParams.get("preview") === "1";
 
-  useLibraryScanRefresh();
+  useFriendLibrariesRefresh();
 
   const lib = useAlbumLibraryContext(routeRef, forcePreview, forcePreview ? "?preview=1" : "");
   const rel = useAlbumReleaseData({

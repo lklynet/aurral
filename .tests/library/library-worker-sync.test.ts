@@ -44,3 +44,108 @@ test("completed child scans invalidate the API's library cache", async () => {
   });
   assert.equal(artistName(), "After Scan");
 });
+
+test("a completed scan names the albums and artists of the files it changed, or none when it can't", async () => {
+  const { changedFileMbids } = await import("../../backend/services/libraryScanWorker.ts");
+  const { ChangedFiles } = await import("../../backend/services/libraryFileScanner.ts");
+  const { db } = await import("../../backend/config/db-sqlite.ts");
+  const { linkLibraryAlbumTrack, upsertLibraryAlbum, upsertLibraryArtist } =
+    await import("../../backend/services/libraryMediaStore.ts");
+  const { upsertLibraryMediaFile, upsertLibraryTrack } =
+    await import("../../backend/services/libraryMediaStore.ts");
+  const key = `scan-ids-${process.pid}-${Date.now()}`;
+  const artist = upsertLibraryArtist({
+    identityKey: `${key}:artist`,
+    name: "Named",
+    mbid: "m-artist",
+  });
+  const album = upsertLibraryAlbum({
+    identityKey: `${key}:album`,
+    artistId: artist.id,
+    title: "Album",
+    mbid: "m-album",
+    releaseGroupMbid: "m-group",
+  });
+  const track = upsertLibraryTrack({
+    identityKey: `${key}:track`,
+    title: "Track",
+    artistName: "Named",
+  });
+  linkLibraryAlbumTrack({ albumId: album.id, trackId: track.id, trackNumber: 1 });
+  upsertLibraryMediaFile({
+    trackId: track.id,
+    albumId: album.id,
+    source: "aurral",
+    path: `/${key}.flac`,
+    available: true,
+  });
+
+  const files = (...paths: string[]) => {
+    const changed = new ChangedFiles();
+    for (const filePath of paths) changed.add(filePath);
+    return changed;
+  };
+  const scanned = { metadataResolved: false, resumed: false };
+  const refreshAll = { albumMbids: null, artistMbids: null };
+  assert.deepEqual(changedFileMbids(files(`/${key}.flac`), scanned), {
+    albumMbids: ["m-album", "m-group"],
+    artistMbids: ["m-artist"],
+  });
+  assert.deepEqual(changedFileMbids(files(), scanned), { albumMbids: [], artistMbids: [] });
+  assert.deepEqual(changedFileMbids(files(), { ...scanned, metadataResolved: true }), refreshAll);
+  assert.deepEqual(
+    changedFileMbids(files(`/${key}.flac`), { ...scanned, metadataResolved: true }),
+    refreshAll,
+  );
+  assert.deepEqual(
+    changedFileMbids(files(`/${key}.flac`, `/${key}-gone.flac`), scanned),
+    refreshAll,
+  );
+  assert.deepEqual(
+    changedFileMbids(files(`/${key}.flac`), { ...scanned, resumed: true }),
+    refreshAll,
+    "a resumed or retried scan lost the files its earlier attempt changed",
+  );
+
+  const bare = upsertLibraryArtist({ identityKey: `${key}:bare-artist`, name: "Untagged" });
+  const bareAlbum = upsertLibraryAlbum({
+    identityKey: `${key}:bare-album`,
+    artistId: bare.id,
+    title: "Untagged Album",
+  });
+  const bareTrack = upsertLibraryTrack({
+    identityKey: `${key}:bare-track`,
+    title: "Bare",
+    artistName: "Untagged",
+  });
+  linkLibraryAlbumTrack({ albumId: bareAlbum.id, trackId: bareTrack.id, trackNumber: 1 });
+  upsertLibraryMediaFile({
+    trackId: bareTrack.id,
+    albumId: bareAlbum.id,
+    source: "aurral",
+    path: `/${key}-bare.flac`,
+    available: true,
+  });
+  assert.deepEqual(
+    changedFileMbids(files(`/${key}-bare.flac`), scanned),
+    refreshAll,
+    "changed files that name no album or artist can't say what to refresh",
+  );
+
+  db.prepare("INSERT INTO library_album_credits (album_id, artist_mbid) VALUES (?, ?)").run(
+    album.id,
+    "m-credited",
+  );
+  assert.deepEqual(changedFileMbids(files(`/${key}.flac`), scanned), {
+    albumMbids: ["m-album", "m-group"],
+    artistMbids: ["m-credited", "m-artist"],
+  });
+
+  const restructured = files(`/${key}.flac`);
+  restructured.restructured = true;
+  assert.deepEqual(
+    changedFileMbids(restructured, scanned),
+    refreshAll,
+    "a re-indexed, removed or merged file can change albums no file names",
+  );
+});

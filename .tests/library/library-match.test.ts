@@ -420,18 +420,20 @@ test("removing an MBID never merges two artists that share a name", async () => 
 
 test("clearing a wrong automatic match keeps the artist unmatched on later scans", async () => {
   const { artist } = createArtist("Wrongly Matched");
-  await indexService.scanConfiguredLibrary({
+  const matching = await indexService.scanConfiguredLibrary({
     musicRoot,
     includeReadOnly: false,
   });
   assert.equal(artistRow(artist.id).mbid, MATCHED_BY_NAME_MBID);
+  assert.equal(matching.metadataResolved, true);
 
   const response = await updateMbid(artist.id, null);
-  await indexService.scanConfiguredLibrary({
+  const later = await indexService.scanConfiguredLibrary({
     musicRoot,
     includeReadOnly: false,
   });
 
+  assert.equal(later.metadataResolved, false);
   assert.equal(response.status, 200);
   assert.equal(artistRow(artist.id).mbid, null);
 });

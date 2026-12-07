@@ -61,7 +61,9 @@ credential.
 The WebSocket accepts `subscribe`, `unsubscribe`, and `ping` JSON messages.
 Subscriptions use the `status`, `downloads`, `discovery`, `library`, and
 `playlists` channels. The `library` channel sends a `library_scan_completed` message after Aurral
-refreshes the Library.
+refreshes the Library. It carries `albumMbids` and `artistMbids`, the albums and artists of the
+files the scan added. Both are empty when nothing changed, and `null` when clients should refresh
+everything.
 
 For local password authentication, connect with the session token as
 `/ws?token=SESSION_TOKEN`. Aurral also accepts reverse-proxy identity and LAN

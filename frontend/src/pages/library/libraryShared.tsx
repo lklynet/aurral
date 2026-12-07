@@ -3,9 +3,9 @@ import { parseResponse, type InferResponseType } from "hono/client";
 import ArtworkImage from "../../components/ArtworkImage";
 import { friendLibrariesQueryKeys } from "../../hooks/useFriendLibraries.ts";
 import { useWebSocketChannel } from "../../hooks/useWebSocket";
-import { queryClient, queryKeys } from "../../queryClient.ts";
+import { queryClient } from "../../queryClient.ts";
 import { libraryClient } from "../../utils/api/clients/library.ts";
-import { clearLibraryPageCache } from "../../utils/api/endpoints/library.ts";
+import { invalidateLibraryViews } from "../../utils/api/endpoints/library.ts";
 import { EMPTY_LIBRARY } from "../../utils/libraryPageData.ts";
 import { libraryPreviewData, libraryPreviewFavorites } from "../../utils/libraryPreviewData";
 import type { LibraryViewData } from "../../utils/libraryViewQuery.ts";
@@ -182,18 +182,6 @@ export function EmptyState({ title, message }: { title: string; message: string 
   );
 }
 
-export const invalidateLibraryViews = () => {
-  clearLibraryPageCache();
-  void queryClient.invalidateQueries({
-    queryKey: queryKeys.libraryAlbumTracksPrefix,
-    refetchType: "none",
-  });
-  return Promise.all([
-    queryClient.invalidateQueries({ queryKey: queryKeys.libraryPagePrefix }),
-    queryClient.invalidateQueries({ queryKey: queryKeys.libraryViewPrefix }),
-  ]);
-};
-
 const wait = (durationMs: number) => new Promise((resolve) => setTimeout(resolve, durationMs));
 
 const ACTIVE_SCAN: (string | undefined)[] = ["queued", "running"];
@@ -231,16 +219,14 @@ export async function waitForLibraryScan(
   }
 }
 
-const handleLibraryScanMessage = (message: WebSocketChannelMessage) => {
-  if (message.type === "library_scan_completed") {
-    void invalidateLibraryViews();
-  } else if (message.type === "friend_libraries_updated") {
-    void invalidateLibraryViews();
-    void queryClient.invalidateQueries({ queryKey: friendLibrariesQueryKeys.all });
-  }
+const handleFriendLibrariesMessage = (message: WebSocketChannelMessage) => {
+  if (message.type !== "friend_libraries_updated") return;
+  void invalidateLibraryViews();
+  void queryClient.invalidateQueries({ queryKey: friendLibrariesQueryKeys.all });
 };
 
-export const useLibraryScanRefresh = () => useWebSocketChannel("library", handleLibraryScanMessage);
+export const useFriendLibrariesRefresh = () =>
+  useWebSocketChannel("library", handleFriendLibrariesMessage);
 
 export function useLibraryViewData(data: LibraryViewData | undefined, forcePreview: boolean) {
   const isPreviewLibrary = forcePreview || data?.isPreview === true;

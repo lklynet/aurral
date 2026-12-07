@@ -107,11 +107,6 @@ export function useDiscoverData() {
   );
 
   useWebSocketChannel("library", (msg) => {
-    if (msg.type === "library_scan_completed") {
-      queryClient.invalidateQueries({
-        queryKey: queryKeys.recentlyAdded(authUser?.id),
-      });
-    }
     if (msg.type !== "release_metadata_refreshed") return;
     queryClient.invalidateQueries({ queryKey: queryKeys.releases() });
   });

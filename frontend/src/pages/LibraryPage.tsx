@@ -55,6 +55,7 @@ import {
   clearLibraryPageCache,
   getLibraryPage,
   getDownloadStatus,
+  invalidateLibraryViews,
 } from "../utils/api/endpoints/library.ts";
 import { asApiError } from "../utils/api/core.ts";
 import {
@@ -112,9 +113,8 @@ import {
   Cover,
   EmptyState,
   hasMbid,
-  invalidateLibraryViews,
   text,
-  useLibraryScanRefresh,
+  useFriendLibrariesRefresh,
   useLibraryViewData,
   waitForLibraryScan,
   type LibraryScanStatus,
@@ -2024,7 +2024,7 @@ function LibraryPage() {
     cardMinWidth: 152,
   });
 
-  useLibraryScanRefresh();
+  useFriendLibrariesRefresh();
   const { refreshing, scanStatus, unfinishedFullScan, refreshLibrary } = useLibraryRefresh(
     showError,
     showSuccess,

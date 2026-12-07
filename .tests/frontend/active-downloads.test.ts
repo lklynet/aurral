@@ -3,7 +3,6 @@ import assert from "node:assert/strict";
 
 import {
   addActiveDownload,
-  finishedActiveDownloads,
   indexActiveDownloads,
   isAlbumDownloading,
   isTrackDownloading,
@@ -29,14 +28,8 @@ test("tracks match an active download by any MusicBrainz id or by artist and tit
   assert.equal(isTrackDownloading(index, null), false);
 });
 
-test("a started download shows immediately and finishing it is detected", () => {
+test("a started download shows immediately", () => {
   const started = addActiveDownload(undefined, { albumMbid: "album-1", artistMbid: "artist-1" });
   assert.equal(isAlbumDownloading(indexActiveDownloads(started), "album-1"), true);
   assert.equal(isAlbumDownloading(indexActiveDownloads(started), ""), false);
-
-  const withTrack = addActiveDownload(started, { track: { mbid: recording } });
-  assert.equal(finishedActiveDownloads(started, withTrack), false);
-  assert.equal(finishedActiveDownloads(withTrack, { albums: ["album-1"], tracks: [] }), true);
-  assert.equal(finishedActiveDownloads(withTrack, { tracks: [{ mbid: recording }] }), true);
-  assert.equal(finishedActiveDownloads(withTrack, withTrack), false);
 });
