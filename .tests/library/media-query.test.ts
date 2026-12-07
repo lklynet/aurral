@@ -272,6 +272,29 @@ test("focused track, ownership, count, and sample queries stay bounded", () => {
 
     assert.equal(getLibraryTrackOwnership({ trackMbid: ownedTrack.mbid }), true);
     assert.equal(
+      getLibraryTrackOwnership({ trackMbid: ownedTrack.mbid, albumMbid: album.release_group_mbid }),
+      true,
+    );
+    assert.equal(
+      getLibraryTrackOwnership({ trackMbid: ownedTrack.mbid, albumName: album.title }),
+      true,
+    );
+    assert.equal(
+      getLibraryTrackOwnership({
+        trackMbid: ownedTrack.mbid,
+        albumMbid: "00000000-0000-4000-8000-000000000000",
+        albumName: "Other Release",
+      }),
+      false,
+    );
+    assert.equal(
+      getLibraryTrackOwnership({
+        trackMbid: ownedTrack.mbid,
+        albumName: "Other Release",
+      }),
+      false,
+    );
+    assert.equal(
       getLibraryTrackOwnership({ artistName: artist.name, trackName: ownedTrack.title }),
       true,
     );

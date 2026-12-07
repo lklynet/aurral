@@ -26,18 +26,34 @@ const UNFINISHED_STATUSES = JOB_STATUSES.filter(
 
 type QueueHistoryUser = Parameters<typeof recordTrackJobQueued>[1];
 
+function jobMatchesAlbumScope(
+  job: Pick<DownloadTrackInput, "albumMbid" | "albumName">,
+  albumMbid: string | null | undefined,
+  albumName: string | null | undefined,
+) {
+  const wantedMbid = String(albumMbid || "").trim();
+  const wantedName = String(albumName || "").trim();
+  if (wantedMbid) {
+    if (job.albumMbid) return sameText(job.albumMbid, wantedMbid);
+    return Boolean(wantedName) && Boolean(job.albumName) && sameText(job.albumName, wantedName);
+  }
+  if (wantedName) return Boolean(job.albumName) && sameText(job.albumName, wantedName);
+  return true;
+}
+
 export function findQueuedLibraryTrackJob({
   artistName,
   trackName,
   trackMbid = null,
-}: Pick<DownloadTrackInput, "artistName" | "trackName" | "trackMbid">) {
-  const match = downloadTracker
-    .getPlaylistSummaries("library", UNFINISHED_STATUSES)
-    .find((job) =>
-      trackMbid
-        ? job.trackMbid === trackMbid
-        : sameText(job.artistName, artistName) && sameText(job.trackName, trackName),
-    );
+  albumMbid = null,
+  albumName = null,
+}: Pick<DownloadTrackInput, "artistName" | "trackName" | "trackMbid" | "albumMbid" | "albumName">) {
+  const match = downloadTracker.getPlaylistSummaries("library", UNFINISHED_STATUSES).find((job) => {
+    const sameTrack = trackMbid
+      ? job.trackMbid === trackMbid
+      : sameText(job.artistName, artistName) && sameText(job.trackName, trackName);
+    return sameTrack && jobMatchesAlbumScope(job, albumMbid, albumName);
+  });
   return match ? downloadTracker.getJob(match.id) : null;
 }
 
@@ -50,6 +66,7 @@ async function tryMonitorExistingTrack(
     libraryTrackId,
     trackMbid: track.trackMbid,
     albumMbid: track.albumMbid,
+    albumName: track.albumName,
   });
   if (!monitoredTrack) return null;
   for (const jobId of monitoredTrack.queuedJobIds) {
@@ -95,7 +112,11 @@ function reuseOrRecordExistingTrackJob(
   automatic: boolean,
   user: QueueHistoryUser,
 ) {
-  const existingJob = findQueuedLibraryTrackJob(track);
+  const existingJob = findQueuedLibraryTrackJob(
+    automatic
+      ? { artistName: track.artistName, trackName: track.trackName, trackMbid: track.trackMbid }
+      : track,
+  );
   if (!existingJob) return null;
   if (existingJob.status === "saved") {
     downloadTracker.setPending(existingJob.id, null, { cause });
@@ -104,6 +125,19 @@ function reuseOrRecordExistingTrackJob(
   }
   if (!automatic) recordTrackJobQueued(existingJob);
   return { queued: true, jobId: existingJob.id, alreadyQueued: true as const };
+}
+
+function isTrackAlreadyOwned(track: DownloadTrackInput, automatic: boolean) {
+  return getLibraryTrackOwnership({
+    trackMbid: track.trackMbid,
+    artistName: track.artistName,
+    trackName: track.trackName,
+    ...(!automatic && {
+      albumMbid: track.albumMbid,
+      releaseMbid: track.releaseMbid,
+      albumName: track.albumName,
+    }),
+  });
 }
 
 // Asking for a track is the user's way to want it again, so it also clears an
@@ -128,12 +162,7 @@ export async function requestLibraryTrack(
       title: track.trackName,
     });
   }
-  const alreadyOwned = getLibraryTrackOwnership({
-    trackMbid: track.trackMbid,
-    artistName: track.artistName,
-    trackName: track.trackName,
-  });
-  if (alreadyOwned) return { alreadyOwned: true as const, queued: false };
+  if (isTrackAlreadyOwned(track, automatic)) return { alreadyOwned: true as const, queued: false };
 
   if (automatic) {
     if (track.trackMbid && libraryTrackStmt.get(track.trackMbid)) {

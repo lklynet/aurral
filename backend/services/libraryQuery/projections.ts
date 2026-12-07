@@ -589,11 +589,58 @@ export function getLibraryTrack({
   return getScopedLibrary({ source, availableOnly, conditions, parameters });
 }
 
+function appendAlbumOwnershipScope(
+  conditions: string[],
+  parameters: unknown[],
+  {
+    albumMbid,
+    releaseMbid,
+    albumName,
+  }: {
+    albumMbid?: string | null;
+    releaseMbid?: string | null;
+    albumName?: string | null;
+  },
+) {
+  const mbids = [
+    ...new Set(
+      [albumMbid, releaseMbid]
+        .map((value) =>
+          String(value || "")
+            .trim()
+            .toLowerCase(),
+        )
+        .filter(Boolean),
+    ),
+  ];
+  const title = String(albumName || "").trim();
+  if (mbids.length) {
+    const albumClauses: string[] = [];
+    for (const id of mbids) {
+      albumClauses.push("lower(album.release_group_mbid) = ?", "lower(album.mbid) = ?");
+      parameters.push(id, id);
+    }
+    if (title) {
+      albumClauses.push(
+        "(COALESCE(album.release_group_mbid, '') = '' AND COALESCE(album.mbid, '') = '' AND album.title = ? COLLATE NOCASE)",
+      );
+      parameters.push(title);
+    }
+    conditions.push(`(${albumClauses.join(" OR ")})`);
+  } else if (title) {
+    conditions.push("album.title = ? COLLATE NOCASE");
+    parameters.push(title);
+  }
+}
+
 export function getLibraryTrackOwnership(
   options: LibraryScope & {
     trackMbid?: string | null;
     artistName?: string | null;
     trackName?: string | null;
+    albumMbid?: string | null;
+    releaseMbid?: string | null;
+    albumName?: string | null;
   } = {},
 ) {
   const sourceFilter = normalizeSource(options.source ?? null);
@@ -615,6 +662,7 @@ export function getLibraryTrackOwnership(
     );
     parameters.push(title, artist, artist);
   }
+  appendAlbumOwnershipScope(conditions, parameters, options);
 
   return Boolean(
     db
