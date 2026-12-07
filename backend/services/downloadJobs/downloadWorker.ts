@@ -98,7 +98,8 @@ export class DownloadWorker {
   declare processLoop: (() => void) | null;
   declare processTimer: ReturnType<typeof setTimeout> | null;
   declare currentJob: CurrentJob | null;
-  declare lastDequeuedPlaylistType: string | null;
+  declare ownerTurns: Map<string, number>;
+  declare turnCount: number;
   declare reuseRepairInFlight: Promise<unknown> | null;
   declare lastJobMetrics: JobMetrics | null;
   declare activeJobs: Map<string, ActiveJob>;
@@ -121,7 +122,8 @@ export class DownloadWorker {
     this.processLoop = null;
     this.processTimer = null;
     this.currentJob = null;
-    this.lastDequeuedPlaylistType = null;
+    this.ownerTurns = new Map();
+    this.turnCount = 0;
     this.reuseRepairInFlight = null;
     this.lastJobMetrics = null;
     this.activeJobs = new Map();
@@ -289,14 +291,14 @@ export class DownloadWorker {
     return Math.min(MAX_CONCURRENCY, Math.max(MIN_CONCURRENCY, Math.floor(parsed)));
   }
 
-  _getNextReadyPendingJob(lastPlaylistType: string | null = null) {
+  _getNextReadyPendingJob() {
     const now = Date.now();
     return downloadTracker.getNextPendingMatching(
       (job) =>
         !this.activeJobs.has(job.id) &&
         !((this.releaseWaits.get(job.id)?.readyAt ?? 0) > now) &&
         isPlaylistOwnerActive(job?.playlistId || job?.playlistType),
-      lastPlaylistType,
+      this.ownerTurns,
     );
   }
 
@@ -525,12 +527,12 @@ export class DownloadWorker {
           this._scheduleProcessIn(SEARCH_SLOT_RECHECK_MS);
           break;
         }
-        const job = this._getNextReadyPendingJob(this.lastDequeuedPlaylistType);
+        const job = this._getNextReadyPendingJob();
         if (!job) {
           this._scheduleReleaseWaits();
           break;
         }
-        this.lastDequeuedPlaylistType = job.playlistType;
+        this.ownerTurns.set(job.playlistType, ++this.turnCount);
         if (this._isPlaylistBlocked(job.playlistType)) {
           downloadTracker.deferPendingToBack(job.id, "Playlist mutation in progress", {
             keepRetryTier: true,
@@ -600,7 +602,7 @@ export class DownloadWorker {
       this.processTimer = null;
     }
     this.processLoop = null;
-    this.lastDequeuedPlaylistType = null;
+    this.ownerTurns.clear();
     this.currentJob = null;
     this.playlistFinalizing.clear();
     console.log("[DownloadWorker] Worker stopped");

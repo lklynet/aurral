@@ -212,7 +212,7 @@ export default new Hono<AppEnv>()
             popular: track.popular ?? false,
             preview_url:
               previewArtist && track.title
-                ? deezerPreviewSearchPath(previewArtist, track.title)
+                ? deezerPreviewSearchPath(previewArtist, track.title, track.durationMs)
                 : null,
             ...(track.credits && { credits: track.credits }),
           };
