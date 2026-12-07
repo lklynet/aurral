@@ -2696,6 +2696,7 @@ export function reconcileLibraryAlbums() {
     tidyAlbums(untidyAlbumsStmt.all(), planAlbumTidy);
     tidyAlbums(trackCopyAlbumsStmt.all(), planTrackCopyFolds);
     tidyAlbums(unfiledAlbumsStmt.all(), planUnfiledTrackDrops);
+    return changed;
   } finally {
     if (changed > 0) {
       const tidiedAt = Math.max(now(), indexedAt + 1);

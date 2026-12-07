@@ -1624,7 +1624,7 @@ export class DownloadTracker {
       job.status === "pending" && !job.manualReplacementSearch ? 1 : 0,
     );
     if (inserted.changes > 0 && job.playlistType === "library") {
-      this.libraryChanges.note(job.id, { created: true });
+      this.libraryChanges.note(job.id);
     }
   }
 

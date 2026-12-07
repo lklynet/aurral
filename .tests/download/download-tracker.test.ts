@@ -1876,7 +1876,7 @@ test("a library download announces its album, artist and track identifiers", asy
   ]);
 });
 
-test("a write that rolls back announces nothing, and one that commits announces once", async () => {
+test("a write that rolls back announces nothing it changed, and one that commits announces once", async () => {
   const tracker = new DownloadTracker({ enqueuePipeline });
   const settled = stream.settled;
   const id = createTrackedJob(tracker, { artistName: "Artist", trackName: "Song" }, "library");
@@ -1891,25 +1891,81 @@ test("a write that rolls back announces nothing, and one that commits announces 
   assert.equal(trackedJob(tracker, id).status, "pending");
   assert.deepEqual(await settled(), []);
 
+  let neverStored = "";
   assert.throws(() =>
     db.transaction(() => {
-      createTrackedJob(tracker, { artistName: "Artist", trackName: "Never stored" }, "library");
+      neverStored = createTrackedJob(
+        tracker,
+        { artistName: "Artist", trackName: "Never stored" },
+        "library",
+      );
       throw new Error("rolled back");
     })(),
   );
-  assert.deepEqual(await settled(), []);
+  assert.deepEqual(
+    await settled(),
+    [{ started: [], finished: [neverStored] }],
+    "a job no row holds is announced finished, which clients ignore",
+  );
 
   db.prepare("UPDATE download_jobs SET status = 'pending' WHERE id = ?").run(id);
   db.transaction(() => tracker.setDone(id, "/music/a.flac"))();
   assert.deepEqual(await settled(), [{ started: [], finished: [id] }]);
 });
 
-test("a job that is added and finished in one tick announces nothing", async () => {
+test("a job that is added and finished in one tick announces finished, for a snapshot taken between the two", async () => {
   const tracker = new DownloadTracker({ enqueuePipeline });
   const settled = stream.settled;
   const id = createTrackedJob(tracker, { artistName: "Artist", trackName: "Song" }, "library");
   tracker.setDone(id, "/music/a.flac");
-  assert.deepEqual(await settled(), []);
+  assert.deepEqual(await settled(), [{ started: [], finished: [id] }]);
+});
+
+test("a relayed worker change keeps only the announcements the shared table still holds", async () => {
+  const { forwardWorkerBroadcast } = await import("../../backend/services/appRuntime.ts");
+  const { getActiveLibraryRefs } =
+    await import("../../backend/services/downloadJobs/libraryDownloadEvents.ts");
+  type LibraryDownloadRef = ReturnType<typeof getActiveLibraryRefs>[number];
+  const tracker = new DownloadTracker({ enqueuePipeline });
+  const settled = stream.settled;
+  const held = createTrackedJob(tracker, { artistName: "Artist", trackName: "Held" }, "library");
+  const done = createTrackedJob(tracker, { artistName: "Artist", trackName: "Done" }, "library");
+  const changed = createTrackedJob(
+    tracker,
+    { artistName: "Artist", trackName: "Moved" },
+    "library",
+  );
+  const announcedAgain = createTrackedJob(
+    tracker,
+    { artistName: "Artist", trackName: "Again" },
+    "library",
+  );
+  await settled();
+  const refs = new Map(getActiveLibraryRefs().map((ref) => [ref.id, ref]));
+  tracker.setDone(done, "/music/done.flac");
+  await settled();
+
+  const refOf = (id: string) => {
+    const ref = refs.get(id);
+    assert.ok(ref);
+    return ref;
+  };
+  const relay = (change: { started: LibraryDownloadRef[]; finished: string[] }) =>
+    forwardWorkerBroadcast({
+      type: "websocket-broadcast",
+      channel: "library-downloads",
+      data: { type: "library_downloads_changed", ...change },
+    });
+  await relay({
+    started: [refOf(held), refOf(done), { ...refOf(changed), albumMbid: "another-album" }],
+    finished: [announcedAgain, "never-announced"],
+  });
+  assert.deepEqual(await stream.changes(), [
+    { started: [refOf(held)], finished: ["never-announced"] },
+  ]);
+
+  await relay({ started: [refOf(done)], finished: [announcedAgain] });
+  assert.deepEqual(await stream.changes(), [], "nothing left to send");
 });
 
 test("a stale job object stored inactive announces the finish another process activated", async () => {
@@ -2052,11 +2108,12 @@ test("a batch of library jobs announces in chunks", async () => {
   assert.deepEqual(
     messages.map((message) => [message.started.length, message.finished.length]),
     [
-      [500, 0],
+      [500, 1],
       [500, 0],
       [200, 0],
     ],
   );
+  assert.deepEqual(messages[0]?.finished, [first]);
   assert.equal(new Set(messages.flatMap((message) => message.started)).size, 1200);
   assert.ok(!messages.some((message) => message.started.includes(first)));
 });

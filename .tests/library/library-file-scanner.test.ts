@@ -5,8 +5,11 @@ import {
   buildMetadataRecord,
 } from "../../backend/services/libraryFileScanner.ts";
 import {
+  linkLibraryAlbumTrack,
   upsertLibraryAlbum,
   upsertLibraryArtist,
+  upsertLibraryMediaFile,
+  upsertLibraryTrack,
 } from "../../backend/services/libraryMediaStore.ts";
 import { VARIOUS_ARTISTS_MBID } from "../../lib/artistCredit.ts";
 
@@ -353,15 +356,15 @@ test("a full rescan records the unchanged files it read every few seconds, so a 
   }
 });
 
-test("a retagged file records the album it left, and an unmoved changed file records none", async () => {
-  const { mkdtemp, rm, writeFile } = await import("node:fs/promises");
+test("a scan leaves its changes unrestructured only when it added new files", async () => {
+  const { mkdtemp, rm, unlink, writeFile } = await import("node:fs/promises");
   const os = await import("node:os");
   const path = await import("node:path");
   const { ChangedFiles, scanMusicRoot } =
     await import("../../backend/services/libraryFileScanner.ts");
-  const { db } = await import("../../backend/config/db-sqlite.ts");
   const root = await mkdtemp(path.join(os.tmpdir(), "aurral-scan-retag-"));
   try {
+    await scanMusicRoot({ rootPath: root });
     const moved = path.join(root, "01 Moved.flac");
     const stayed = path.join(root, "02 Stayed.flac");
     for (const filePath of [moved, stayed]) await writeFile(filePath, "audio");
@@ -374,22 +377,98 @@ test("a retagged file records the album it left, and an unmoved changed file rec
       },
       format: { duration: 60 },
     });
-    await scanMusicRoot({ rootPath: root, metadataReader });
-    const albumOf = (filePath: string) =>
-      db
-        .prepare<[string], number>("SELECT album_id FROM library_media_files WHERE path = ?")
-        .pluck()
-        .get(filePath)!;
-    const albumA = albumOf(moved);
+    const scan = async () => {
+      const changedFiles = new ChangedFiles();
+      await scanMusicRoot({ rootPath: root, metadataReader, changedFiles });
+      return { files: [...changedFiles].toSorted(), restructured: changedFiles.restructured };
+    };
+
+    assert.deepEqual(await scan(), { files: [moved, stayed].toSorted(), restructured: false });
+    assert.deepEqual(await scan(), { files: [], restructured: false });
+
+    const added = path.join(root, "03 Added.flac");
+    await writeFile(added, "audio");
+    assert.deepEqual(await scan(), { files: [added], restructured: false });
+
+    await writeFile(stayed, "audio, edited");
+    assert.deepEqual(await scan(), { files: [stayed], restructured: true });
 
     movedAlbum = "Album B";
     await writeFile(moved, "audio, retagged");
-    await writeFile(stayed, "audio, edited");
-    const changedFiles = new ChangedFiles();
-    await scanMusicRoot({ rootPath: root, metadataReader, changedFiles });
-    assert.deepEqual([...changedFiles].toSorted(), [moved, stayed].toSorted());
-    assert.notEqual(albumOf(moved), albumA);
-    assert.deepEqual([...changedFiles.previousAlbumIds], [albumA]);
+    assert.deepEqual(await scan(), { files: [moved], restructured: true });
+
+    await unlink(added);
+    assert.deepEqual(await scan(), { files: [added], restructured: true });
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test("a scan that merges a release-keyed album or tidies an empty one is restructured", async () => {
+  const { mkdtemp, rm } = await import("node:fs/promises");
+  const os = await import("node:os");
+  const path = await import("node:path");
+  const { ChangedFiles, scanMusicRoot } =
+    await import("../../backend/services/libraryFileScanner.ts");
+  const { db } = await import("../../backend/config/db-sqlite.ts");
+  const root = await mkdtemp(path.join(os.tmpdir(), "aurral-scan-tidy-"));
+  try {
+    await scanMusicRoot({ rootPath: root });
+    const restructured = async () => {
+      const changedFiles = new ChangedFiles();
+      await scanMusicRoot({ rootPath: root, changedFiles });
+      return changedFiles.restructured;
+    };
+    assert.equal(await restructured(), false);
+
+    const artist = upsertLibraryArtist({ identityKey: "artist:tidy", name: "Tidy Artist" });
+    const release = "55555555-5555-4555-8555-555555555555";
+    const group = "66666666-6666-4666-8666-666666666666";
+    const kept = upsertLibraryAlbum({
+      identityKey: `album:${release}`,
+      mbid: release,
+      releaseGroupMbid: group,
+      artistId: artist.id,
+      title: "Merged",
+    });
+    const duplicate = upsertLibraryAlbum({
+      identityKey: `release-group:${release}`,
+      artistId: artist.id,
+      title: "Merged",
+    });
+    for (const [album, name] of [
+      [kept, "kept"],
+      [duplicate, "duplicate"],
+    ] as const) {
+      const track = upsertLibraryTrack({
+        identityKey: `track:merge-${name}`,
+        title: name,
+        artistName: "Tidy Artist",
+      });
+      linkLibraryAlbumTrack({ albumId: album.id, trackId: track.id, trackNumber: 1 });
+      upsertLibraryMediaFile({
+        trackId: track.id,
+        albumId: album.id,
+        source: "readonly",
+        path: `/readonly/${name}.flac`,
+        available: true,
+      });
+    }
+    assert.equal(await restructured(), true, "the duplicate merged into its release's album");
+    assert.equal(
+      db.prepare("SELECT 1 FROM library_albums WHERE id = ?").get(duplicate.id),
+      undefined,
+    );
+
+    assert.equal(await restructured(), false);
+    const emptyArtist = upsertLibraryArtist({ identityKey: "artist:empty", name: "Empty Artist" });
+    const empty = upsertLibraryAlbum({
+      identityKey: "album:77777777-7777-4777-8777-777777777777",
+      artistId: emptyArtist.id,
+      title: "Empty",
+    });
+    assert.equal(await restructured(), true, "the empty album was tidied away");
+    assert.equal(db.prepare("SELECT 1 FROM library_albums WHERE id = ?").get(empty.id), undefined);
   } finally {
     await rm(root, { recursive: true, force: true });
   }

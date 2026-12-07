@@ -651,27 +651,29 @@ const albumCreditMbidsStmt = db
 
 const REFRESH_ALL = { albumMbids: null, artistMbids: null };
 
-// Null lists tell clients to refresh everything. Empty lists mean nothing changed.
+// Lists name IDs only when every change is a new file. Null lists tell clients to refresh everything. Empty lists mean nothing changed.
 export function changedFileMbids(
   changedFiles: ChangedFiles,
   { metadataResolved, resumed }: { metadataResolved: boolean; resumed: boolean },
 ) {
-  if (metadataResolved || resumed) return REFRESH_ALL;
+  if (metadataResolved || resumed || changedFiles.restructured) return REFRESH_ALL;
   if (changedFiles.size === 0) return { albumMbids: [], artistMbids: [] };
+  return newFileMbids(changedFiles) ?? REFRESH_ALL;
+}
+
+function newFileMbids(changedFiles: ChangedFiles) {
   const rows = changedFileAlbumsStmt.all(JSON.stringify([...changedFiles]));
-  if (new Set(rows.map((row) => row.path)).size < changedFiles.size) return REFRESH_ALL;
-  const albumIds = [
-    ...new Set([...rows.map((row) => row.album_id), ...changedFiles.previousAlbumIds]),
-  ];
+  if (new Set(rows.map((row) => row.path)).size < changedFiles.size) return null;
+  const albumIds = [...new Set(rows.map((row) => row.album_id))];
   const albums = albumMbidsStmt.all(JSON.stringify(albumIds));
-  if (albums.length < albumIds.length) return REFRESH_ALL;
+  if (albums.length < albumIds.length) return null;
   const albumMbids = new Set<string>();
   const artistMbids = new Set(albumCreditMbidsStmt.all(JSON.stringify(albumIds)));
   for (const row of albums) {
     for (const mbid of [row.album_mbid, row.release_group_mbid]) if (mbid) albumMbids.add(mbid);
     if (row.artist_mbid) artistMbids.add(row.artist_mbid);
   }
-  if (albumMbids.size === 0 && artistMbids.size === 0) return REFRESH_ALL;
+  if (albumMbids.size === 0 && artistMbids.size === 0) return null;
   return { albumMbids: [...albumMbids], artistMbids: [...artistMbids] };
 }
 

@@ -54,9 +54,13 @@ const isAnnouncedStmt = db
   .prepare<[string], number>("SELECT 1 FROM announced_library_downloads WHERE job_id = ?")
   .pluck();
 
+const announcedRefsStmt = db.prepare<[string], { job_id: string; ref: string }>(
+  "SELECT job_id, ref FROM announced_library_downloads WHERE job_id IN (SELECT value FROM json_each(?))",
+);
+
 const forgetAllStmt = db.prepare("DELETE FROM announced_library_downloads");
 
-const settleAnnouncements = db.transaction((ids: string[], created: ReadonlySet<string>) => {
+const settleAnnouncements = db.transaction((ids: string[]) => {
   const started: LibraryDownloadRef[] = [];
   const finished: string[] = [];
   const active = new Map(
@@ -69,12 +73,27 @@ const settleAnnouncements = db.transaction((ids: string[], created: ReadonlySet<
     const ref = active.get(id);
     if (ref) {
       if (announceStmt.run(id, JSON.stringify(ref)).changes > 0) started.push(ref);
-    } else if (forgetStmt.run(id).changes > 0 || !created.has(id)) {
+    } else {
+      forgetStmt.run(id);
       finished.push(id);
     }
   }
   return { started, finished };
 });
+
+// A worker's message reaches clients after the web process may have announced
+// the same job again or finished it. The table says which announcement is current.
+export function currentWorkerChange({ started, finished }: LibraryDownloadsChange) {
+  const announced = new Map(
+    announcedRefsStmt
+      .all(JSON.stringify([...started.map((ref) => ref.id), ...finished]))
+      .map((row) => [row.job_id, row.ref]),
+  );
+  return {
+    started: started.filter((ref) => announced.get(ref.id) === JSON.stringify(ref)),
+    finished: finished.filter((id) => !announced.has(id)),
+  };
+}
 
 export const forgetAnnouncedLibraryDownloads = () => forgetAllStmt.run();
 
@@ -111,17 +130,14 @@ async function broadcastChange(change: LibraryDownloadsChange) {
 // a rolled-back write, a stale job object or a no-op update announces nothing.
 export class LibraryDownloadChanges {
   declare touched: Set<string>;
-  declare created: Set<string>;
 
   constructor() {
     this.touched = new Set();
-    this.created = new Set();
   }
 
-  note(id: string, { created = false }: { created?: boolean } = {}) {
+  note(id: string) {
     if (this.touched.size === 0) queueMicrotask(() => this.flush());
     this.touched.add(id);
-    if (created) this.created.add(id);
   }
 
   noteDeleted(job: { id: string; playlistType?: string | null; status: string }) {
@@ -131,13 +147,11 @@ export class LibraryDownloadChanges {
 
   flush() {
     const ids = [...this.touched];
-    const created = this.created;
     this.touched = new Set();
-    this.created = new Set();
     let started: LibraryDownloadRef[];
     let finished: string[];
     try {
-      ({ started, finished } = settleAnnouncements(ids, created));
+      ({ started, finished } = settleAnnouncements(ids));
     } catch (error) {
       logger.warn("downloads", "Could not read Library download changes", {
         error: asAppError(error)?.message || String(error),

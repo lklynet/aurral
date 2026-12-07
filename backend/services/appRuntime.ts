@@ -21,6 +21,10 @@ import { createMediaWorkerRelay } from "./mediaWorkerRelay.ts";
 import type { WorkerMessage } from "./backgroundProcessSupervisor.ts";
 import { writeLogEntry, type RuntimeLogger } from "./logger.ts";
 import { asAppError } from "../../lib/errors.ts";
+import {
+  currentWorkerChange,
+  LIBRARY_DOWNLOADS_CHANNEL,
+} from "./downloadJobs/libraryDownloadEvents.ts";
 
 const JOB_HISTORY_MS = 60 * 60 * 1000;
 const PRUNE_INTERVAL_MS = 5 * 60 * 1000;
@@ -132,6 +136,19 @@ export async function forwardWorkerBroadcast(message: WorkerMessage) {
     void import("./managedSlskd.ts")
       .then(({ scheduleManagedSlskdShareRescan }) => scheduleManagedSlskdShareRescan())
       .catch(() => undefined);
+  }
+  if (
+    message.channel === LIBRARY_DOWNLOADS_CHANNEL &&
+    message.data.type === "library_downloads_changed"
+  ) {
+    const change = currentWorkerChange(message.data);
+    if (change.started.length === 0 && change.finished.length === 0) return;
+    websocketService.broadcast(
+      message.channel,
+      { type: "library_downloads_changed", ...change },
+      { userId },
+    );
+    return;
   }
   websocketService.broadcast(message.channel, message.data, { userId });
 }

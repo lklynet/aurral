@@ -639,9 +639,14 @@ const legacyArtistIdStmt = db.prepare<[number], Pick<LibraryAlbumsRow, "artist_i
   "SELECT artist_id FROM library_albums WHERE id = ?",
 );
 
-// previousAlbumIds holds the albums retagged files left, which no row names once the scan rewrites it.
+// restructured is set when anything but a new file changed, so the paths alone don't tell clients what to refresh.
 export class ChangedFiles extends Set<string> {
-  readonly previousAlbumIds = new Set<number>();
+  restructured = false;
+
+  removed(filePaths: string[]) {
+    for (const filePath of filePaths) this.add(filePath);
+    if (filePaths.length > 0) this.restructured = true;
+  }
 }
 
 export async function scanMusicRoot({
@@ -662,7 +667,7 @@ export async function scanMusicRoot({
 }: Partial<ScanOptions> = {}) {
   const resolvedRoot = path.resolve(String(rootPath || ""));
   if (source !== "readonly") await fs.mkdir(resolvedRoot, { recursive: true });
-  mergeReleaseKeyedLibraryAlbums();
+  if (mergeReleaseKeyedLibraryAlbums() > 0) changedFiles.restructured = true;
   const changed = Array.isArray(changedPaths)
     ? await resolveChangedFiles(resolvedRoot, changedPaths, isExcluded)
     : null;
@@ -834,9 +839,7 @@ export async function scanMusicRoot({
         unseenPaths?.delete(filePath);
         seenPaths.add(filePath);
         changedFiles.add(filePath);
-        if (existing?.album_id && existing.album_id !== album.id) {
-          changedFiles.previousAlbumIds.add(existing.album_id);
-        }
+        if (existing) changedFiles.restructured = true;
         result.filesIndexed += 1;
         if (readIds && media && media.last_seen_scan_id !== scanId) unchangedReads.push(media.id);
       };
@@ -876,7 +879,10 @@ export async function scanMusicRoot({
               ) {
                 unseenPaths?.delete(filePath);
                 seenPaths.add(filePath);
-                if (force === true) changedFiles.add(filePath);
+                if (force === true) {
+                  changedFiles.add(filePath);
+                  changedFiles.restructured = true;
+                }
                 result.filesIndexed += 1;
                 return null;
               }
@@ -974,14 +980,14 @@ export async function scanMusicRoot({
         const inScope = (filePath: string) =>
           isPathWithin(resolvedRoot, filePath) && !isExcluded(filePath);
         const unseen = [...unseenPaths].filter((filePath) => !failedPaths.has(filePath));
-        for (const filePath of [
+        const gone = [
           ...(await forgetMissingFiles(source, resolvedRoot, unseen.filter(inScope))),
           ...markLibraryMediaFilesUnavailable(
             source,
             unseen.filter((filePath) => !inScope(filePath)),
           ),
-        ])
-          changedFiles.add(filePath);
+        ];
+        changedFiles.removed(gone);
       }
       if (requestedFiles) {
         const scopes = reconcilePaths || requestedFiles;
@@ -994,9 +1000,7 @@ export async function scanMusicRoot({
         );
         const unavailablePaths = [...missingFilePaths, ...missingIndexedPaths];
         if (unavailablePaths.length > 0) {
-          for (const filePath of await forgetMissingFiles(source, resolvedRoot, unavailablePaths)) {
-            changedFiles.add(filePath);
-          }
+          changedFiles.removed(await forgetMissingFiles(source, resolvedRoot, unavailablePaths));
         }
       }
       return result;
@@ -1009,7 +1013,7 @@ export async function scanMusicRoot({
         if (searchState) searchState.synced = false;
         splitLegacyKeyedLibraryRows(legacyMoves);
       }
-      reconcileLibraryAlbums();
+      if (reconcileLibraryAlbums() > 0) changedFiles.restructured = true;
     });
   });
   if (scanResult.filesIndexed > 0) {
@@ -1120,7 +1124,7 @@ export async function scanMusicRoots({
     if (missingPaths.length > 0)
       forgotten.push(...(await forgetMissingFiles(source, rootPath, missingPaths)));
   }
-  for (const filePath of forgotten) changedFiles.add(filePath);
+  changedFiles.removed(forgotten);
   if (forgotten.length > 0) {
     result.changed = true;
     reconcileLibraryAlbums();

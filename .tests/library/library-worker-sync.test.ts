@@ -141,12 +141,11 @@ test("a completed scan names the albums and artists of the files it changed, or 
     artistMbids: ["m-credited", "m-artist"],
   });
 
-  const retagged = files(`/${key}-bare.flac`);
-  retagged.previousAlbumIds.add(album.id);
-  assert.deepEqual(changedFileMbids(retagged, scanned), {
-    albumMbids: ["m-album", "m-group"],
-    artistMbids: ["m-credited", "m-artist"],
-  });
-  retagged.previousAlbumIds.add(album.id + 1_000_000);
-  assert.deepEqual(changedFileMbids(retagged, scanned), refreshAll);
+  const restructured = files(`/${key}.flac`);
+  restructured.restructured = true;
+  assert.deepEqual(
+    changedFileMbids(restructured, scanned),
+    refreshAll,
+    "a re-indexed, removed or merged file can change albums no file names",
+  );
 });
