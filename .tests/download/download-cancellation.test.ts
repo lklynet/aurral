@@ -344,7 +344,12 @@ test("a synced playlist dropping a track it downloaded cancels that file's quali
     id: playlistId,
     name: "Replaced Playlist",
     tracks: [{ ...track, canonicalJobId: jobId }],
-    importSource: { provider: "spotify-playlist", keepRemovedTracks: false },
+    importSource: {
+      provider: "spotify-playlist",
+      syncEnabled: true,
+      syncIntervalHours: 24,
+      keepRemovedTracks: false,
+    },
   });
   downloadTracker.setDone(jobId, "/tmp/aurral-cancellation-replaced.mp3", "Album");
   const upgradeJobId = downloadTracker.addUpgradeJob(trackedJob(downloadTracker, jobId));
