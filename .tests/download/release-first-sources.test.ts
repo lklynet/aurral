@@ -1835,7 +1835,10 @@ test("a track step that fails on every retry hands the track to the next source 
 });
 
 test("a track whose file reaches the Library while it searches uses that file instead of failing", async () => {
-  useSources({ slskd: { enabled: true, url: "http://127.0.0.1:9", priority: 1 } });
+  useSources({
+    slskd: { enabled: true, url: "http://127.0.0.1:9", priority: 1 },
+    ytdlp: { enabled: false },
+  });
   vi.spyOn(slskd, "deleteSearch").mockImplementation(async () => true);
   const track = { artistName: "Tide Band", trackName: "Tide Song", durationMs: 200000 };
   const id = createTrackedJob(downloadTracker, track, "library");
