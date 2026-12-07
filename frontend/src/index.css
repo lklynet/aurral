@@ -13921,8 +13921,19 @@ button.playlist-detail__cover {
   min-width: 0;
 }
 
-.global-player__side .player-devices {
+.global-player__side .player-devices--pending {
   color: var(--aurral-text);
+}
+
+.player-devices--active,
+.global-player__side .player-devices--active {
+  color: var(--aurral-success);
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .btn-ghost.player-devices--active:hover:not(:disabled) {
+    color: var(--aurral-success);
+  }
 }
 
 .global-player__volume {
@@ -15664,8 +15675,13 @@ button.playlist-detail__cover {
     color: var(--aurral-text);
   }
 
-  .now-playing__actions .player-devices {
+  .now-playing__actions .player-devices--pending {
     color: var(--aurral-text);
+  }
+
+  .now-playing__actions .player-devices--active,
+  .global-player__mini-control.player-devices--active {
+    color: var(--aurral-success);
   }
 
   .global-player__mini-control.player-devices svg {

@@ -311,7 +311,9 @@ function EmptyPlayerBar({
             </TooltipButton>
           </div>
         </div>
-        <div className="global-player__side" />
+        <div className="global-player__side">
+          <PlayerDevicesButton className="btn btn-ghost btn-icon btn-xs" />
+        </div>
       </div>
     </div>
   );
