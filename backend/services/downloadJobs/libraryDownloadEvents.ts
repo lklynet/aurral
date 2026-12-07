@@ -56,6 +56,26 @@ const isAnnouncedStmt = db
 
 const forgetAllStmt = db.prepare("DELETE FROM announced_library_downloads");
 
+const settleAnnouncements = db.transaction((ids: string[], created: ReadonlySet<string>) => {
+  const started: LibraryDownloadRef[] = [];
+  const finished: string[] = [];
+  const active = new Map(
+    selectActiveByIdsStmt
+      .all(JSON.stringify(ids))
+      .flatMap(refsFromRow)
+      .map((ref) => [ref.id, ref] as const),
+  );
+  for (const id of ids) {
+    const ref = active.get(id);
+    if (ref) {
+      if (announceStmt.run(id, JSON.stringify(ref)).changes > 0) started.push(ref);
+    } else if (forgetStmt.run(id).changes > 0 || !created.has(id)) {
+      finished.push(id);
+    }
+  }
+  return { started, finished };
+});
+
 export const forgetAnnouncedLibraryDownloads = () => forgetAllStmt.run();
 
 const refsFromRow = ({ id, ...row }: RefRow): LibraryDownloadRef[] =>
@@ -114,23 +134,10 @@ export class LibraryDownloadChanges {
     const created = this.created;
     this.touched = new Set();
     this.created = new Set();
-    const started: LibraryDownloadRef[] = [];
-    const finished: string[] = [];
+    let started: LibraryDownloadRef[];
+    let finished: string[];
     try {
-      const active = new Map(
-        selectActiveByIdsStmt
-          .all(JSON.stringify(ids))
-          .flatMap(refsFromRow)
-          .map((ref) => [ref.id, ref] as const),
-      );
-      for (const id of ids) {
-        const ref = active.get(id);
-        if (ref) {
-          if (announceStmt.run(id, JSON.stringify(ref)).changes > 0) started.push(ref);
-        } else if (forgetStmt.run(id).changes > 0 || !created.has(id)) {
-          finished.push(id);
-        }
-      }
+      ({ started, finished } = settleAnnouncements(ids, created));
     } catch (error) {
       logger.warn("downloads", "Could not read Library download changes", {
         error: asAppError(error)?.message || String(error),
