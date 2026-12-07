@@ -24,6 +24,8 @@ const [
   { SabnzbdClient, sabnzbdClient },
   { TidarrClient },
   { getEnabledDownloadSources },
+  { getDownloadClient },
+  { logger },
   { newznabQueryText, rankUsenetReleases, selectRankedUsenetCandidates },
   { dbOps },
   { db },
@@ -37,6 +39,8 @@ const [
   () => import("../../backend/services/sabnzbdClient.ts"),
   () => import("../../backend/services/tidarrClient.ts"),
   () => import("../../backend/services/downloadSourceService.ts"),
+  () => import("../../backend/services/download/downloadClientSettings.ts"),
+  () => import("../../backend/services/logger.ts"),
   () => import("../../backend/services/downloadJobs/usenetReleaseSearch.ts"),
   () => import("../../backend/db/helpers/index.ts"),
   () => import("../../backend/config/db-sqlite.ts"),
@@ -1715,4 +1719,45 @@ test("a broken NZB and a Newznab error do not use up a track's downloads", async
 
   assert.deepEqual(requests, ["/1/broken", "/2/broken", "/3/broken", "/4/broken", "/5/broken"]);
   assert.equal(result.error, "download failed: The indexer did not return an NZB file");
+});
+
+test("Usenet and Tidarr name the downloads their client's queue lists, listing each client once", async () => {
+  const sabnzbd = vi.spyOn(sabnzbdClient, "queuedIds").mockResolvedValue(["SABnzbd_nzo_1", "7"]);
+  const nzbget = vi.spyOn(nzbgetClient, "queuedIds").mockResolvedValue(["7", "9"]);
+  const tidarr = vi.spyOn(getDownloadClient("tidarr"), "queuedIds").mockResolvedValue(["album-2"]);
+  const ids = [
+    "sabnzbd:SABnzbd_nzo_1",
+    "sabnzbd:SABnzbd_nzo_2",
+    "sabnzbd:9",
+    "nzbget:7",
+    "nzbget:8",
+    "nzbget:9",
+    "unknown:7",
+    "SABnzbd_nzo_1",
+  ];
+
+  assert.deepEqual([...(await usenetSource.inFlight(ids))].sort(), [
+    "nzbget:7",
+    "nzbget:9",
+    "sabnzbd:SABnzbd_nzo_1",
+  ]);
+  assert.deepEqual(
+    await tidarrSource.inFlight(["tidarr:album-2", "tidarr:album-3"]),
+    new Set(["tidarr:album-2"]),
+  );
+  assert.equal(sabnzbd.mock.calls.length, 1);
+  assert.equal(nzbget.mock.calls.length, 1);
+  assert.equal(tidarr.mock.calls.length, 1);
+});
+
+test("a Usenet client that can't be listed names none of its downloads and leaves the others", async () => {
+  vi.spyOn(sabnzbdClient, "queuedIds").mockRejectedValue(new Error("SABnzbd is down"));
+  vi.spyOn(nzbgetClient, "queuedIds").mockResolvedValue(["7"]);
+  const warned = vi.spyOn(logger, "warn");
+
+  assert.deepEqual(
+    await usenetSource.inFlight(["sabnzbd:SABnzbd_nzo_1", "nzbget:7", "nzbget:8"]),
+    new Set(["nzbget:7"]),
+  );
+  assert.deepEqual(warned.mock.calls, []);
 });

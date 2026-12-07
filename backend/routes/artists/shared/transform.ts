@@ -152,7 +152,9 @@ export function toArtistTopTracks(
         artworkUrl:
           buildImageProxyUrl(album?.cover) ||
           (track.albumId ? releaseGroupCoverImageUrl(track.albumId) : null),
-        preview_url: artistName ? deezerPreviewSearchPath(artistName, title) : null,
+        preview_url: artistName
+          ? deezerPreviewSearchPath(artistName, title, track.durationMs)
+          : null,
       },
     ];
   });

@@ -315,6 +315,11 @@ export class SabnzbdClient {
     return slots.find((s: SabnzbdSlot) => String(s.nzo_id) === id) || null;
   }
 
+  async queuedIds() {
+    const result = await this.api("queue");
+    return (result.queue?.slots ?? []).map((slot) => String(slot.nzo_id));
+  }
+
   async getHistoryItem(nzoId: NzbId) {
     const id = String(nzoId || "").trim();
     if (!id) return null;

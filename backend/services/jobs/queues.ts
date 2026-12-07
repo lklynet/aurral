@@ -3,7 +3,7 @@ import { isOwnKey } from "../../../lib/ownKey.ts";
 import { defineQueue, parseJobPayload } from "./queue.ts";
 import { WORKER_GROUP } from "./groups.ts";
 import type { SystemTask } from "./systemTasks.ts";
-import type { PipelinePayload } from "../downloadPipeline.ts";
+import type { PipelineJob } from "../downloadPollSweep.ts";
 import type { playlistOperationSchema } from "../playlists/playlistOperations.ts";
 import type { playlistMbidEnrichmentSchema } from "../playlistMbidEnrichmentWorker.ts";
 import type { libraryScanSchema } from "../libraryScanWorker.ts";
@@ -90,9 +90,9 @@ export const flowRunQueue = playlistQueue(
   "Picks new tracks for flows and queues their downloads.",
 );
 
-const PIPELINE_PHASE_PRIORITY = { search: 0, poll: 10, download: 20, finalize: 30 };
+const PIPELINE_PHASE_PRIORITY = { search: 0, poll: 10, sweep: 10, download: 20, finalize: 30 };
 
-export const downloadPipelineQueue = defineQueue<PipelinePayload>({
+export const downloadPipelineQueue = defineQueue<PipelineJob>({
   name: "download-pipeline",
   label: "Download pipeline",
   description: "Searches, downloads, validates, and finalizes playlist tracks.",
@@ -106,7 +106,7 @@ export const downloadPipelineQueue = defineQueue<PipelinePayload>({
   priority: (payload) => {
     const phase = String(payload.phase || "").toLowerCase();
     const base = isOwnKey(PIPELINE_PHASE_PRIORITY, phase) ? PIPELINE_PHASE_PRIORITY[phase] : 0;
-    return base - (payload.upgrade ? 100 : 0);
+    return base - ("upgrade" in payload && payload.upgrade ? 100 : 0);
   },
   onAbandoned: (job) => {
     const payload = parseJobPayload(job.payload);

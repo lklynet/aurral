@@ -1148,6 +1148,58 @@ test("jobs follow the Library files a scan changed", async () => {
   assert.equal(deletedJob.finalPath, importedPath);
   assert.equal(deletedJob.qualityTier, "flac-standard");
   assert.deepEqual(playlistSync.mock.calls, [[["library", borrower.id]], [["library"]]]);
+
+  const { recordAlbumRequested, recordTrackJobFailed } =
+    await import("../../backend/services/aurralHistoryService.ts");
+  const { getAurralHistoryRequests } =
+    await import("../../backend/services/aurralHistoryRequests.ts");
+  const failedJob = (albumName: string, albumMbid: string) => {
+    recordAlbumRequested({
+      albumId: albumMbid,
+      albumName,
+      artistName: "Deftones",
+      artistMbid: "deftones",
+      requestGroupId: `${albumMbid}-request`,
+    });
+    const jobId = createTrackedJob(
+      downloadTracker,
+      {
+        artistName: "Deftones",
+        trackName: "Passenger",
+        albumName,
+        artistMbid: "deftones",
+        albumMbid,
+        trackMbid: "passenger",
+        requestGroupId: `${albumMbid}-request`,
+      },
+      "library",
+    );
+    downloadTracker.setFailed(jobId, "No matching source found");
+    recordTrackJobFailed(downloadTracker.getJob(jobId), "No matching source found");
+    return jobId;
+  };
+  const missing = failedJob("White Pony", "white-pony");
+  const elsewhere = failedJob("B-Sides & Rarities", "b-sides");
+  const passengerPath = path.join(album, "09 Passenger.flac");
+  await fs.writeFile(passengerPath, "audio");
+  addTrack("passenger", "Passenger", passengerPath, lossless);
+  await followChangedLibraryFiles([passengerPath]);
+
+  const filled = trackedJob(downloadTracker, missing);
+  assert.deepEqual([filled.status, filled.finalPath], ["done", passengerPath]);
+  assert.equal(trackedJob(downloadTracker, elsewhere).status, "failed");
+  const history = await getAurralHistoryRequests();
+  const entry = (jobId: string) => history.find((item) => item.jobId === jobId);
+  assert.deepEqual(
+    [entry(missing)?.status, entry(missing)?.statusLabel, entry(elsewhere)?.status],
+    ["completed", "Reused", "failed"],
+  );
+  assert.deepEqual(
+    ["white-pony-request", "b-sides-request"].map(
+      (group) => dbOps.getAlbumRequestByGroup(group)?.statusLabel,
+    ),
+    ["Downloaded", "Requested"],
+  );
 });
 
 test("tracks in read-only Various Artists compilations are reused for playlists, album requests, and repairs (#2441)", async () => {

@@ -1,6 +1,7 @@
 import * as v from "valibot";
 
 const DEFAULT_POLAR_API_ORIGIN = "https://api.polar.sh";
+const POLAR_API_VERSION = "2027-01";
 const WEBHOOK_TOLERANCE_SEC = 300;
 const WEBHOOK_SECRET_PREFIX = "whsec_";
 const encoder = new TextEncoder();
@@ -298,6 +299,7 @@ export async function createPolarCheckout(
       headers: {
         authorization: `Bearer ${config.accessToken}`,
         "content-type": "application/json",
+        "polar-version": POLAR_API_VERSION,
       },
       body: JSON.stringify({
         products,
@@ -335,6 +337,7 @@ export async function createPolarCustomerPortal(
       headers: {
         authorization: `Bearer ${config.accessToken}`,
         "content-type": "application/json",
+        "polar-version": POLAR_API_VERSION,
       },
       body: JSON.stringify({
         customer_id: params.polarCustomerId,
