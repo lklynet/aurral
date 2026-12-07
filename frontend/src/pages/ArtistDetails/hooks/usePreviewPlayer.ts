@@ -34,6 +34,42 @@ function canFetchArtistPreview(
   return Boolean(artistName && artistName !== "Loading artist" && artistName !== "Unknown Artist");
 }
 
+type PreviewLoaderDeps = {
+  mbid: string | undefined;
+  artistName: string;
+  initialTracks: MetadataTopTrack[] | undefined;
+  loadingDetails: boolean;
+  shouldFetch: boolean;
+};
+
+function previewDepsChanged(prev: PreviewLoaderDeps, next: PreviewLoaderDeps) {
+  return (
+    prev.mbid !== next.mbid ||
+    prev.artistName !== next.artistName ||
+    prev.initialTracks !== next.initialTracks ||
+    prev.loadingDetails !== next.loadingDetails ||
+    prev.shouldFetch !== next.shouldFetch
+  );
+}
+
+function previewFetchInputsChanged(prev: PreviewLoaderDeps, next: PreviewLoaderDeps) {
+  return (
+    prev.mbid !== next.mbid ||
+    prev.artistName !== next.artistName ||
+    prev.shouldFetch !== next.shouldFetch
+  );
+}
+
+function resolvePreviewResetState(deps: PreviewLoaderDeps, fetchInputsChanged: boolean) {
+  if (!deps.mbid) return { tracks: [] as ArtistPreviewTrack[], loading: false };
+  if (deps.loadingDetails) return { loading: true };
+  if (deps.initialTracks && deps.initialTracks.length > 0) {
+    return { tracks: deps.initialTracks as ArtistPreviewTrack[], loading: false };
+  }
+  if (!deps.shouldFetch) return { tracks: [] as ArtistPreviewTrack[], loading: false };
+  return fetchInputsChanged ? { loading: true } : null;
+}
+
 function usePreviewTracksLoader({
   mbid,
   artistName,
@@ -52,29 +88,20 @@ function usePreviewTracksLoader({
   const [loadingPreview, setLoadingPreview] = useState(() =>
     Boolean(mbid && (loadingDetails || shouldFetch)),
   );
-  const [prevDeps, setPrevDeps] = useState({ mbid, artistName, initialTracks, loadingDetails });
+  const nextDeps: PreviewLoaderDeps = {
+    mbid,
+    artistName,
+    initialTracks,
+    loadingDetails,
+    shouldFetch,
+  };
+  const [prevDeps, setPrevDeps] = useState(nextDeps);
 
-  if (
-    prevDeps.mbid !== mbid ||
-    prevDeps.artistName !== artistName ||
-    prevDeps.initialTracks !== initialTracks ||
-    prevDeps.loadingDetails !== loadingDetails
-  ) {
-    setPrevDeps({ mbid, artistName, initialTracks, loadingDetails });
-    if (!mbid) {
-      setPreviewTracks([]);
-      setLoadingPreview(false);
-    } else if (loadingDetails) {
-      setLoadingPreview(true);
-    } else if (initialTracks && initialTracks.length > 0) {
-      setPreviewTracks(initialTracks);
-      setLoadingPreview(false);
-    } else if (!shouldFetch) {
-      setPreviewTracks([]);
-      setLoadingPreview(false);
-    } else {
-      setLoadingPreview(true);
-    }
+  if (previewDepsChanged(prevDeps, nextDeps)) {
+    const reset = resolvePreviewResetState(nextDeps, previewFetchInputsChanged(prevDeps, nextDeps));
+    setPrevDeps(nextDeps);
+    if (reset?.tracks !== undefined) setPreviewTracks(reset.tracks);
+    if (reset) setLoadingPreview(reset.loading);
   }
 
   useEffect(() => {

@@ -156,6 +156,9 @@ function TrackCoverMedia({
 
 function useFailedCover(src: string | null | undefined) {
   const [failedSrc, setFailedSrc] = useState<string | null>(null);
+  if (failedSrc !== null && failedSrc !== src) {
+    setFailedSrc(null);
+  }
   const failed = Boolean(src) && failedSrc === src;
   return { failed, markFailed: () => setFailedSrc(src ?? null) };
 }

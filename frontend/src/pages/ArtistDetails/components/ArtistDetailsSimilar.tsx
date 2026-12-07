@@ -44,7 +44,7 @@ export function ArtistDetailsSimilar({
   );
   const cachedLookup = useMemo(() => readLibraryLookupCache(artistIds), [artistIds]);
   const libraryLookup = useMemo(
-    () => ({ ...cachedLookup, ...fetchedLookup }),
+    () => ({ ...fetchedLookup, ...cachedLookup }),
     [cachedLookup, fetchedLookup],
   );
 

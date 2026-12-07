@@ -23,6 +23,25 @@ const buildFacts = (artist: Partial<ArtistDetailsResponse>) => {
   };
 };
 
+function useHeroImageState(heroImage: string | null | undefined) {
+  const [failedFor, setFailedFor] = useState<string | null>(null);
+  const [retryState, setRetryState] = useState<{ base: string; url: string } | null>(null);
+  if (failedFor !== null && failedFor !== heroImage) setFailedFor(null);
+  if (retryState !== null && retryState.base !== heroImage) setRetryState(null);
+  const retryImage = retryState && retryState.base === heroImage ? retryState.url : "";
+  const imageFailed = failedFor === heroImage;
+  const displayedImage = retryImage || heroImage || "";
+  return {
+    displayedImage,
+    retryImage,
+    showImage: Boolean(displayedImage && !imageFailed),
+    retry: () => {
+      if (heroImage) setRetryState({ base: heroImage, url: withImageCacheBust(heroImage) });
+    },
+    markFailed: () => setFailedFor(heroImage || null),
+  };
+}
+
 export function ArtistDetailsHero({
   artist,
   coverImages,
@@ -33,13 +52,8 @@ export function ArtistDetailsHero({
   onCoverError?: () => void;
 }) {
   const heroImage = getCoverImage(coverImages);
-  const [failedFor, setFailedFor] = useState<string | null>(null);
-  const [retryState, setRetryState] = useState<{ base: string; url: string } | null>(null);
-  const retryImage = retryState && retryState.base === heroImage ? retryState.url : "";
-  const imageFailed = failedFor === heroImage;
-  const displayedImage = retryImage || heroImage;
+  const { displayedImage, retryImage, showImage, retry, markFailed } = useHeroImageState(heroImage);
   const facts = useMemo(() => buildFacts(artist), [artist]);
-  const showImage = displayedImage && !imageFailed;
   const artworkStyle = useSharedArtworkStyle();
 
   return (
@@ -57,10 +71,10 @@ export function ArtistDetailsHero({
               decoding="async"
               onError={() => {
                 if (!retryImage && heroImage) {
-                  setRetryState({ base: heroImage, url: withImageCacheBust(heroImage) });
+                  retry();
                   return;
                 }
-                setFailedFor(heroImage ?? null);
+                markFailed();
                 onCoverError?.();
               }}
             />

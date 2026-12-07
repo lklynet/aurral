@@ -15,6 +15,9 @@ export function PlaylistArtworkThumb({
   onClick?: () => void;
 }) {
   const [failedUrl, setFailedUrl] = useState<string | null>(null);
+  if (failedUrl !== null && failedUrl !== artworkUrl) {
+    setFailedUrl(null);
+  }
   const imageFailed = failedUrl === artworkUrl;
 
   const fallbackLabel =

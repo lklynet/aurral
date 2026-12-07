@@ -504,8 +504,10 @@ export default function ManualMissingSearchModal(rawProps: {
   const localSources = mode === "missing" && Boolean(onLocalFile);
   const sourceOptions = buildSourceOptions(localSources, localOnly, isAdmin);
   const selectedSource = resolveSelectedSource(localSources, isAdmin, localOnly, source);
-  const [draft, setDraft] = useState("");
-  const [query, setQuery] = useState("");
+  const { jobId, jobArtist, jobTrack } = resolveJobIdentity(job);
+  const initialQuery = defaultQuery({ id: jobId, artistName: jobArtist, trackName: jobTrack });
+  const [draft, setDraft] = useState(initialQuery);
+  const [query, setQuery] = useState(initialQuery);
   const [selectedFileId, setSelectedFileId] = useState<number | null>(null);
   const [diskPath, setDiskPath] = useState("");
   const [selectedSourceId, setSelectedSourceId] = useState("");
@@ -515,7 +517,6 @@ export default function ManualMissingSearchModal(rawProps: {
   const [selectedId, setSelectedId] = useState("");
   const [actionError, setActionError] = useState("");
   const searchRequestRef = useRef(0);
-  const { jobId, jobArtist, jobTrack } = resolveJobIdentity(job);
 
   const queries = useManualSearchQueries({
     jobId,

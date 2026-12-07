@@ -185,7 +185,7 @@ export default function ArtworkEditorModal({
   const handleUrlChange = (event: ChangeEvent<HTMLInputElement>) => {
     const value = event.target.value;
     setUrl(value);
-    setUrlPreview("");
+    if (value.trim() !== url.trim()) setUrlPreview("");
     setSource(resolveNextSource(value, Boolean(file)));
     setError("");
   };
