@@ -36,6 +36,13 @@ const FAILED_STATES = new Set(["error", "missingFiles"]);
 const STOPPED_STATES = new Set(["stoppedUP", "pausedUP"]);
 const IMPORTED_TAG = "aurral-imported";
 const REJECTED_TAG = "aurral-rejected";
+const STALL_SECONDS = 60 * 60;
+
+// `time_active` doesn't count time in qBittorrent's queue, so a queued torrent waits for a slot.
+const stalled = (torrent: { progress: number; time_active: number; last_activity: number }) =>
+  torrent.progress < 1 &&
+  torrent.time_active >= STALL_SECONDS &&
+  Date.now() / 1000 - torrent.last_activity >= STALL_SECONDS;
 
 const failure = (error: unknown) => asAppError(error)?.message || String(error);
 const tagList = (tags: string) =>
@@ -272,6 +279,7 @@ export const qbittorrentSource = {
     const torrent = await taggedTorrent(id);
     if (FAILED_STATES.has(torrent.state))
       throw new DownloadSourceError(`qBittorrent stopped the torrent: ${torrent.state}`);
+    if (stalled(torrent)) throw new DownloadSourceError("qBittorrent received no data for an hour");
     if (torrent.progress < 1 || BUSY_STATES.has(torrent.state)) return { done: false };
     const linked = new Set<string>();
     let linkedAny = false;
