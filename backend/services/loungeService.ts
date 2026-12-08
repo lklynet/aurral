@@ -23,7 +23,7 @@ import {
   type LoungeTrack,
 } from "../../lib/lounge.ts";
 import { hasPeerLocalAlbum, resolvePeerStreamFile } from "./friendLibraries/peerExport.ts";
-import { parseLibrarySearch } from "./librarySearchIndex.ts";
+import { getLibrarySearchPage } from "./libraryQueryService.ts";
 import { getShareInstance, SHARE_ORIGIN } from "./shareLinks/store.ts";
 import { getShareTunnelState, onShareTunnelStateChange } from "./shareLinks/tunnel.ts";
 import { bindLoungeTransport, loungeTransport } from "./loungeTransport.ts";
@@ -120,81 +120,6 @@ const findLocalTrackStmt = db.prepare<[number, number, number], LocalPlayableTra
   LIMIT 1
 `);
 
-const searchLocalTracksFtsStmt = db.prepare<[string, number], LocalPlayableTrackRow>(`
-  SELECT
-    track.id AS track_id,
-    album.id AS album_id,
-    artist.id AS artist_id,
-    track.mbid AS track_mbid,
-    album.mbid AS album_mbid,
-    artist.mbid AS artist_mbid,
-    track.title AS track_title,
-    track.artist_name AS track_artist_name,
-    album.title AS album_title,
-    artist.name AS artist_name,
-    media.duration_ms AS duration_ms,
-    media.path AS media_path,
-    media.format AS media_format
-  FROM library_search_fts
-  JOIN library_search_documents AS doc ON doc.rowid = library_search_fts.rowid
-  JOIN library_tracks AS track ON doc.entity_kind = 'track' AND doc.entity_id = track.id
-  JOIN library_album_tracks AS album_track ON album_track.track_id = track.id
-  JOIN library_albums AS album ON album.id = album_track.album_id
-  JOIN library_artists AS artist ON artist.id = album.artist_id
-  JOIN library_media_files AS media
-    ON media.track_id = album_track.track_id
-    AND (media.album_id = album_track.album_id OR media.album_id IS NULL)
-  WHERE library_search_fts MATCH ?
-    AND media.source IN ('aurral', 'readonly')
-    AND media.available = 1
-  GROUP BY album.id, track.id
-  ORDER BY
-    CASE WHEN media.source = 'aurral' THEN 0 ELSE 1 END,
-    track.title COLLATE NOCASE
-  LIMIT ?
-`);
-
-const searchLocalTracksLikeStmt = db.prepare<
-  [string, string, string, number],
-  LocalPlayableTrackRow
->(`
-  SELECT
-    track.id AS track_id,
-    album.id AS album_id,
-    artist.id AS artist_id,
-    track.mbid AS track_mbid,
-    album.mbid AS album_mbid,
-    artist.mbid AS artist_mbid,
-    track.title AS track_title,
-    track.artist_name AS track_artist_name,
-    album.title AS album_title,
-    artist.name AS artist_name,
-    media.duration_ms AS duration_ms,
-    media.path AS media_path,
-    media.format AS media_format
-  FROM library_tracks AS track
-  JOIN library_album_tracks AS album_track ON album_track.track_id = track.id
-  JOIN library_albums AS album ON album.id = album_track.album_id
-  JOIN library_artists AS artist ON artist.id = album.artist_id
-  JOIN library_media_files AS media
-    ON media.track_id = album_track.track_id
-    AND (media.album_id = album_track.album_id OR media.album_id IS NULL)
-  WHERE (
-      track.title LIKE ? ESCAPE '\\'
-      OR artist.name LIKE ? ESCAPE '\\'
-      OR album.title LIKE ? ESCAPE '\\'
-    )
-    AND media.source IN ('aurral', 'readonly')
-    AND media.available = 1
-  GROUP BY album.id, track.id
-  ORDER BY track.title COLLATE NOCASE
-  LIMIT ?
-`);
-
-function escapeLike(value: string) {
-  return value.replace(/[\\%_]/g, "\\$&");
-}
-
 function generateAccessCode() {
   const max = 10 ** LOUNGE_ACCESS_CODE_LENGTH;
   return String(crypto.randomInt(0, max)).padStart(LOUNGE_ACCESS_CODE_LENGTH, "0");
@@ -239,27 +164,56 @@ function defaultResolveLocalTrack(albumId: number, trackId: number): LocalPlayab
   return findLocalTrackStmt.get(albumId, trackId, albumId) ?? null;
 }
 
+function toGuestSearchResult(
+  track: ReturnType<typeof getLibrarySearchPage>["tracks"]["tracks"][number],
+  albumsById: ReadonlyMap<
+    number,
+    ReturnType<typeof getLibrarySearchPage>["tracks"]["albums"][number]
+  >,
+  artistsById: ReadonlyMap<
+    number,
+    ReturnType<typeof getLibrarySearchPage>["tracks"]["artists"][number]
+  >,
+): LoungeGuestSearchResult | null {
+  const file =
+    track.files.find((entry) => entry.available && entry.source === "aurral") ??
+    track.files.find((entry) => entry.available);
+  const album =
+    (file?.albumId != null ? albumsById.get(file.albumId) : undefined) ??
+    track.albums.map((entry) => albumsById.get(entry.albumId)).find(Boolean);
+  if (!album) return null;
+  const artist = artistsById.get(album.artistId);
+  return {
+    trackId: track.id,
+    albumId: album.id,
+    artistId: album.artistId,
+    title: track.title,
+    artist: track.artistName || artist?.name || "Unknown Artist",
+    album: album.title,
+    durationMs: file?.durationMs ?? null,
+  };
+}
+
 function defaultSearchLocalTracks(rawQuery: string, limit: number): LoungeGuestSearchResult[] {
   const trimmed = rawQuery.trim();
   if (!trimmed) return [];
   const bounded = Math.max(1, Math.min(30, Math.floor(limit)));
-  const parsed = parseLibrarySearch(trimmed);
-  let rows: LocalPlayableTrackRow[];
-  if (parsed?.match) {
-    rows = searchLocalTracksFtsStmt.all(parsed.match, bounded);
-  } else {
-    const pattern = `%${escapeLike(trimmed)}%`;
-    rows = searchLocalTracksLikeStmt.all(pattern, pattern, pattern, bounded);
+  const page = getLibrarySearchPage({
+    source: "local",
+    availableOnly: true,
+    query: trimmed,
+    artistLimit: 0,
+    albumLimit: 0,
+    songLimit: bounded,
+  });
+  const albumsById = new Map(page.tracks.albums.map((album) => [album.id, album]));
+  const artistsById = new Map(page.tracks.artists.map((artist) => [artist.id, artist]));
+  const results: LoungeGuestSearchResult[] = [];
+  for (const track of page.tracks.tracks) {
+    const item = toGuestSearchResult(track, albumsById, artistsById);
+    if (item) results.push(item);
   }
-  return rows.map((row) => ({
-    trackId: row.track_id,
-    albumId: row.album_id,
-    artistId: row.artist_id,
-    title: row.track_title,
-    artist: row.track_artist_name || row.artist_name,
-    album: row.album_title,
-    durationMs: row.duration_ms ?? null,
-  }));
+  return results;
 }
 
 type GuestSession = {

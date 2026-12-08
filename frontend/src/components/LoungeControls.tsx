@@ -142,10 +142,13 @@ function ListenerSearchBox({ loungeId }: { loungeId: string }) {
   const [status, setStatus] = useState<"idle" | "loading" | "done" | "error">("idle");
   const [rowStates, setRowStates] = useState<Map<string, QueueRowState>>(new Map());
   const searchSeqRef = useRef(0);
+  const abortRef = useRef<AbortController | null>(null);
 
   useEffect(
     () => () => {
       searchSeqRef.current += 1;
+      abortRef.current?.abort();
+      abortRef.current = null;
     },
     [loungeId],
   );
@@ -154,16 +157,27 @@ function ListenerSearchBox({ loungeId }: { loungeId: string }) {
     async (term: string) => {
       if (!term) return;
       const seq = ++searchSeqRef.current;
+      abortRef.current?.abort();
+      const controller = new AbortController();
+      abortRef.current = controller;
       setStatus("loading");
       try {
-        const matches = await searchLibrary(term);
+        const matches = await searchLibrary(term, controller.signal);
         if (seq !== searchSeqRef.current) return;
         setResults(matches);
+        setRowStates(new Map());
         setStatus("done");
-      } catch {
-        if (seq !== searchSeqRef.current) return;
+      } catch (error) {
+        if (
+          seq !== searchSeqRef.current ||
+          (error instanceof DOMException && error.name === "AbortError")
+        ) {
+          return;
+        }
         setResults([]);
         setStatus("error");
+      } finally {
+        if (abortRef.current === controller) abortRef.current = null;
       }
     },
     [searchLibrary],
@@ -173,6 +187,8 @@ function ListenerSearchBox({ loungeId }: { loungeId: string }) {
     const trimmed = query.trim();
     if (!trimmed) {
       searchSeqRef.current += 1;
+      abortRef.current?.abort();
+      abortRef.current = null;
       return undefined;
     }
     const timer = window.setTimeout(() => void runSearch(trimmed), 220);
@@ -200,10 +216,16 @@ function ListenerSearchBox({ loungeId }: { loungeId: string }) {
         onChange={(event) => {
           const next = event.target.value;
           searchSeqRef.current += 1;
+          abortRef.current?.abort();
+          abortRef.current = null;
           setQuery(next);
-          setResults([]);
-          setRowStates(new Map());
-          setStatus("idle");
+          if (!next.trim()) {
+            setResults([]);
+            setRowStates(new Map());
+            setStatus("idle");
+          } else {
+            setStatus("loading");
+          }
         }}
         placeholder="Search library to add..."
         aria-label="Search library to add to Lounge queue"
@@ -220,6 +242,9 @@ function ListenerSearchBox({ loungeId }: { loungeId: string }) {
             Try again
           </button>
         </div>
+      ) : null}
+      {status === "loading" && results.length === 0 ? (
+        <p className="lounge-search__status">Searching...</p>
       ) : null}
       {status === "done" && results.length === 0 ? (
         <p className="lounge-search__status">No tracks found.</p>

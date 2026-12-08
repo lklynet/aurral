@@ -195,6 +195,7 @@ function loungePage({ url, nonce, base, info }) {
             ${ALERT_ICON}
             <span data-queue-error-text></span>
           </div>
+          <p class="muted" data-search-loading hidden>Searching...</p>
           <p class="muted" data-search-empty hidden>No tracks found.</p>
           <ul class="track-list" data-search-results hidden></ul>
         </section>
