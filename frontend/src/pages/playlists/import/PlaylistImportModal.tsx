@@ -1463,7 +1463,7 @@ export function PlaylistImportModal(rawProps: PlaylistImportModalProps) {
   });
 
   const externalImport = useMutation({
-    mutationFn: (runImport: () => Promise<unknown>) => runImport(),
+    mutationFn: (runImport: () => Promise<{ alreadyAdded: boolean }>) => runImport(),
   });
   const shareImport = useMutation({
     mutationFn: (json: InferRequestType<typeof shareLinksClient.import.$post>["json"]) =>
@@ -1571,8 +1571,12 @@ export function PlaylistImportModal(rawProps: PlaylistImportModalProps) {
         ),
       );
     externalImport.mutate(runImport, {
-      onSuccess: () => {
-        showSuccess?.(`Queued import of ${finalName} from ${providerLabel}`);
+      onSuccess: ({ alreadyAdded }) => {
+        showSuccess?.(
+          alreadyAdded
+            ? `${selected.name} is already in your Library`
+            : `Queued import of ${finalName} from ${providerLabel}`,
+        );
         onImported?.();
         onClose();
       },
