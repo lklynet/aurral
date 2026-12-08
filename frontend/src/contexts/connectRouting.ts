@@ -528,6 +528,7 @@ export function useRoutedAudioValues(input: RoutingInput) {
       getBufferedEnd: isControllingRemote ? getRemoteBufferedEnd : localActions.getBufferedEnd,
       subscribeSeek: isControllingRemote ? subscribeRemoteSeek : localActions.subscribeSeek,
       seek,
+      setPlaybackRate: localActions.setPlaybackRate,
       setVolume,
       setMuted,
       toggleMute,

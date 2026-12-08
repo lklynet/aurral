@@ -1716,6 +1716,7 @@ export function AudioQueueProvider({ children }: { children: ReactNode }) {
       getBufferedEnd: engine.getBufferedEnd,
       subscribeSeek: engine.subscribeSeek,
       seek,
+      setPlaybackRate: engine.setPlaybackRate,
       setVolume,
       setMuted,
       toggleMute,

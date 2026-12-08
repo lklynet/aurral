@@ -8,6 +8,7 @@ import RelativeTime from "./RelativeTime";
 import StatePanel from "./StatePanel";
 import TooltipButton from "./TooltipButton";
 import { ModalShell } from "./PlaylistModals";
+import { LoungeFriendsBanner } from "./LoungeControls";
 import { useAuth } from "../contexts/AuthContext";
 import { useToast } from "../contexts/ToastContext";
 import { SettingsLink } from "../navigation/settingsRoute";
@@ -312,6 +313,7 @@ function PlayerFriendsContent({
   rows,
   localHint,
   onManage,
+  onJoinedLounge,
 }: {
   className: string;
   variant: "panel" | "sheet";
@@ -320,6 +322,7 @@ function PlayerFriendsContent({
   rows: ReturnType<typeof mergeFriendRows>;
   localHint: ReactNode;
   onManage: () => void;
+  onJoinedLounge?: () => void;
 }) {
   const incoming = linked?.incoming ?? [];
   return (
@@ -327,6 +330,7 @@ function PlayerFriendsContent({
       {variant === "sheet" ? (
         <PlayerFriendsSheetHeader showAdd={Boolean(linked)} onManage={onManage} />
       ) : null}
+      <LoungeFriendsBanner onJoined={onJoinedLounge} />
       {incoming.length ? (
         <button type="button" className="player-friends__requests" onClick={onManage}>
           <FriendRow
@@ -360,9 +364,11 @@ function isFriendsPanelLoading(
 export default function PlayerFriends({
   variant,
   onManage,
+  onJoinedLounge,
 }: {
   variant: "panel" | "sheet";
   onManage: () => void;
+  onJoinedLounge?: () => void;
 }) {
   const friends = useFriends(true, true);
   const people = useLocalPeople(true, true);
@@ -379,6 +385,7 @@ export default function PlayerFriends({
   if (!rows.length && !linked) {
     return (
       <div className={className}>
+        <LoungeFriendsBanner onJoined={onJoinedLounge} />
         <HubPanel
           friends={friends}
           onRetry={() => {
@@ -400,6 +407,7 @@ export default function PlayerFriends({
       rows={rows}
       localHint={localHint}
       onManage={onManage}
+      onJoinedLounge={onJoinedLounge}
     />
   );
 }

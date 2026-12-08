@@ -1,0 +1,448 @@
+import assert from "node:assert/strict";
+import { afterAll, beforeEach, describe, it } from "vite-plus/test";
+import {
+  computeExpectedPositionMs,
+  computeSyncCorrection,
+  LOUNGE_MAX_GUEST_QUEUED_PER_USER,
+  type LoungeEndReason,
+  type LoungeSnapshot,
+  type LoungeSummary,
+} from "../lib/lounge.ts";
+import { cleanupIsolatedState, setupIsolatedBackend } from "./helpers/backendTestHarness.ts";
+
+const [paths] = await setupIsolatedBackend("lounge-test");
+
+const {
+  linkLibraryAlbumTrack,
+  upsertLibraryAlbum,
+  upsertLibraryArtist,
+  upsertLibraryMediaFile,
+  upsertLibraryTrack,
+} = await import("../backend/services/libraryMediaStore.ts");
+const { createLoungeManager, LoungeError, loungeService } =
+  await import("../backend/services/loungeService.ts");
+const { createShareApp } = await import("../backend/services/shareLinks/shareListener.ts");
+const { bindLoungeTransport } = await import("../backend/services/loungeTransport.ts");
+
+bindLoungeTransport({ onShareListenerChanged: () => {} });
+
+function seedLibraryTrack(opts: {
+  artistName: string;
+  albumTitle: string;
+  trackTitle: string;
+  source?: "aurral" | "readonly" | "friend";
+  filePath: string;
+}) {
+  const source = opts.source ?? "aurral";
+  const suffix = Math.random().toString(36).slice(2);
+  const artist = upsertLibraryArtist({
+    identityKey: `artist:${opts.artistName.toLowerCase()}:${suffix}`,
+    name: opts.artistName,
+    sortName: opts.artistName,
+  });
+  const album = upsertLibraryAlbum({
+    identityKey: `album:${opts.albumTitle.toLowerCase()}:${suffix}`,
+    artistId: artist.id,
+    title: opts.albumTitle,
+  });
+  const track = upsertLibraryTrack({
+    identityKey: `track:${opts.trackTitle.toLowerCase()}:${suffix}`,
+    title: opts.trackTitle,
+    artistName: opts.artistName,
+  });
+  linkLibraryAlbumTrack({
+    albumId: album.id,
+    trackId: track.id,
+    discNumber: 1,
+    trackNumber: 1,
+  });
+  upsertLibraryMediaFile({
+    path: opts.filePath,
+    source,
+    available: true,
+    trackId: track.id,
+    albumId: album.id,
+    format: "mp3",
+    size: 1024,
+    durationMs: 210_000,
+  });
+  return { artistId: artist.id, albumId: album.id, trackId: track.id };
+}
+
+beforeEach(() => {
+  loungeService.clear();
+});
+
+afterAll(async () => {
+  loungeService.clear();
+  await cleanupIsolatedState(paths);
+});
+
+describe("lounge sync math", () => {
+  it("computes expected position when playing, paused, and clamped to duration", () => {
+    const base = {
+      currentTrack: {
+        entryId: "q1",
+        title: "Track",
+        artist: "Artist",
+        album: "Album",
+        durationMs: 180_000,
+        libraryTrackId: 1,
+        libraryAlbumId: 1,
+        libraryArtistId: 1,
+        trackMbid: null,
+        albumMbid: null,
+        artistMbid: null,
+        artworkUrl: null,
+        guestStreamable: true,
+        addedBy: { participantId: "u_1", name: "Host", colorSlot: 1 as const, isHost: true },
+      },
+      isPlaying: true,
+      positionMs: 10_000,
+      updatedAtMs: 1_000_000,
+    };
+    assert.equal(computeExpectedPositionMs(base, 1_005_000), 15_000);
+    assert.equal(computeExpectedPositionMs({ ...base, isPlaying: false }, 1_005_000), 10_000);
+    assert.equal(computeExpectedPositionMs(base, 1_500_000), 180_000);
+  });
+
+  it("picks none, gentle rate nudge, or seek based on drift thresholds", () => {
+    assert.equal(computeSyncCorrection(10_000, 10_040).action, "none");
+    const nudgeAhead = computeSyncCorrection(10_000, 10_200);
+    assert.equal(nudgeAhead.action, "nudge");
+    assert.ok(nudgeAhead.playbackRate > 1 && nudgeAhead.playbackRate <= 1.03);
+
+    const nudgeBehind = computeSyncCorrection(10_250, 10_000);
+    assert.equal(nudgeBehind.action, "nudge");
+    assert.ok(nudgeBehind.playbackRate < 1 && nudgeBehind.playbackRate >= 0.97);
+
+    const seek = computeSyncCorrection(10_000, 10_700);
+    assert.equal(seek.action, "seek");
+    if (seek.action === "seek") assert.equal(seek.targetMs, 10_700);
+  });
+});
+
+describe("lounge service", () => {
+  it("gates public guests behind the rotating 4-digit code with per-IP rate limiting", () => {
+    let clock = 100_000;
+    const endedEvents: Array<{ userId: number; loungeId: string; reason: LoungeEndReason }> = [];
+    const manager = createLoungeManager({
+      now: () => clock,
+      buildInviteUrl: (token) => `https://aurral.org/l/inst123456789012/${token}`,
+      isLocalTrackPlayable: () => true,
+      onNotifyUserEnded: (userId, loungeId, reason) =>
+        endedEvents.push({ userId, loungeId, reason }),
+    });
+
+    const created = manager.createLounge({
+      hostUserId: 1,
+      hostName: "Lee",
+      playback: {
+        currentTrack: {
+          entryId: "q1",
+          title: "Weird Fishes",
+          artist: "Radiohead",
+          album: "In Rainbows",
+          durationMs: 318_000,
+          libraryTrackId: 10,
+          libraryAlbumId: 20,
+        },
+        isPlaying: true,
+        positionMs: 12_000,
+      },
+      queue: [],
+    });
+
+    assert.match(created.accessCode ?? "", /^\d{4}$/);
+    const shareToken = created.inviteUrl!.split("/").at(-1)!;
+
+    const publicInfo = manager.getPublicInfoByToken(shareToken);
+    assert.deepEqual(publicInfo, {
+      active: true,
+      hostName: "Lee",
+      listenerCount: 1,
+      guestQueueEnabled: true,
+    });
+    assert.equal("playback" in (publicInfo as Record<string, unknown>), false);
+
+    for (let attempt = 0; attempt < 5; attempt += 1) {
+      assert.throws(
+        () =>
+          manager.joinAsGuest(shareToken, {
+            code: created.accessCode === "0000" ? "9999" : "0000",
+            displayName: "Attacker",
+            clientIp: "203.0.113.10",
+          }),
+        (error: unknown) => error instanceof LoungeError && error.status === 401,
+      );
+    }
+
+    assert.throws(
+      () =>
+        manager.joinAsGuest(shareToken, {
+          code: created.accessCode!,
+          displayName: "Blocked",
+          clientIp: "203.0.113.10",
+        }),
+      (error: unknown) => error instanceof LoungeError && error.status === 429,
+    );
+
+    const joined = manager.joinAsGuest(shareToken, {
+      code: created.accessCode!,
+      displayName: "Maya",
+      clientIp: "203.0.113.20",
+    });
+    assert.equal(joined.participant.name, "Maya");
+    assert.equal(joined.lounge.accessCode, undefined);
+    assert.equal(joined.lounge.participants.length, 2);
+
+    const oldCode = created.accessCode!;
+    const rotated = manager.updateSettings(created.id, 1, { regenerateCode: true });
+    assert.match(rotated.accessCode ?? "", /^\d{4}$/);
+    if (rotated.accessCode !== oldCode) {
+      assert.throws(
+        () =>
+          manager.joinAsGuest(shareToken, {
+            code: oldCode,
+            displayName: "Late",
+            clientIp: "203.0.113.30",
+          }),
+        (error: unknown) => error instanceof LoungeError && error.status === 401,
+      );
+    }
+
+    clock += 1000;
+    const sameServer = manager.joinAsUser(created.id, { userId: 2, name: "Sam" });
+    assert.equal(sameServer.accessCode, undefined);
+    assert.equal(sameServer.participants.length, 3);
+
+    manager.kickParticipant(created.id, 1, "u_2");
+    assert.deepEqual(endedEvents, [{ userId: 2, loungeId: created.id, reason: "kicked" }]);
+
+    manager.endLounge(created.id, 1);
+    assert.equal(manager.hasLiveLounges(), false);
+  });
+
+  it("enforces guest queue locking, per-guest limits, attribution, and local-only tracks", () => {
+    const local = seedLibraryTrack({
+      artistName: "Daft Punk",
+      albumTitle: "Discovery",
+      trackTitle: "Digital Love",
+      source: "aurral",
+      filePath: "/music/daft-punk/discovery/digital-love.mp3",
+    });
+    const friend = seedLibraryTrack({
+      artistName: "Daft Punk",
+      albumTitle: "Friend Album",
+      trackTitle: "Friend Only Track",
+      source: "friend",
+      filePath: "friend://grant1/99/100",
+    });
+
+    const snapshots: LoungeSnapshot[] = [];
+    const lists: LoungeSummary[][] = [];
+    const manager = createLoungeManager({
+      buildInviteUrl: (token) => `https://aurral.org/l/inst123456789012/${token}`,
+      onBroadcastUserState: (_userId, snap) => snapshots.push(snap),
+      onBroadcastListChanged: (list) => lists.push(list),
+    });
+
+    const hosted = manager.createLounge({
+      hostUserId: 1,
+      hostName: "Lee",
+      playback: {
+        currentTrack: {
+          entryId: "q1",
+          title: "Digital Love",
+          artist: "Daft Punk",
+          album: "Discovery",
+          libraryTrackId: local.trackId,
+          libraryAlbumId: local.albumId,
+        },
+        isPlaying: true,
+        positionMs: 0,
+      },
+      queue: [],
+    });
+    assert.equal(hosted.playback.currentTrack?.guestStreamable, true);
+    assert.equal(lists.at(-1)?.length, 1);
+
+    const shareToken = hosted.inviteUrl!.split("/").at(-1)!;
+    const guest = manager.joinAsGuest(shareToken, {
+      code: hosted.accessCode!,
+      displayName: "Maya",
+      clientIp: "198.51.100.5",
+    });
+
+    const searchResults = manager.searchAsGuest(shareToken, guest.guestToken, "Digital");
+    assert.equal(
+      searchResults.some((item) => item.trackId === local.trackId),
+      true,
+    );
+    assert.equal(
+      searchResults.some((item) => item.trackId === friend.trackId),
+      false,
+    );
+
+    assert.throws(
+      () =>
+        manager.enqueueAsGuest(shareToken, guest.guestToken, {
+          albumId: friend.albumId,
+          trackId: friend.trackId,
+        }),
+      (error: unknown) => error instanceof LoungeError && error.status === 404,
+    );
+
+    const queued = manager.enqueueAsGuest(shareToken, guest.guestToken, {
+      albumId: local.albumId,
+      trackId: local.trackId,
+    });
+    assert.equal(queued.track.addedBy.name, "Maya");
+    assert.equal(queued.track.addedBy.isHost, false);
+
+    const afterHostSync = manager.updateHostState(hosted.id, 1, {
+      playback: {
+        currentTrack: {
+          entryId: "q1",
+          title: "Digital Love",
+          artist: "Daft Punk",
+          album: "Discovery",
+          libraryTrackId: local.trackId,
+          libraryAlbumId: local.albumId,
+        },
+        isPlaying: true,
+        positionMs: 5_000,
+      },
+      queue: [
+        {
+          entryId: queued.track.entryId,
+          title: queued.track.title,
+          artist: queued.track.artist,
+          album: queued.track.album,
+          libraryTrackId: local.trackId,
+          libraryAlbumId: local.albumId,
+        },
+      ],
+    });
+    assert.equal(afterHostSync.queue[0]?.addedBy.name, "Maya");
+
+    assert.ok(manager.resolveGuestStreamEntry(shareToken, guest.guestToken, queued.track.entryId));
+    assert.equal(
+      manager.resolveGuestStreamEntry(shareToken, guest.guestToken, "arbitrary_id"),
+      null,
+    );
+
+    for (let i = 1; i < LOUNGE_MAX_GUEST_QUEUED_PER_USER; i += 1) {
+      manager.enqueueAsGuest(shareToken, guest.guestToken, {
+        albumId: local.albumId,
+        trackId: local.trackId,
+      });
+    }
+    assert.throws(
+      () =>
+        manager.enqueueAsGuest(shareToken, guest.guestToken, {
+          albumId: local.albumId,
+          trackId: local.trackId,
+        }),
+      (error: unknown) => error instanceof LoungeError && error.status === 429,
+    );
+
+    manager.updateSettings(hosted.id, 1, { guestQueueEnabled: false });
+    assert.throws(
+      () => manager.searchAsGuest(shareToken, guest.guestToken, "Digital"),
+      (error: unknown) => error instanceof LoungeError && error.status === 403,
+    );
+
+    const sseEvents: string[] = [];
+    let closed = false;
+    manager.attachGuestStream(shareToken, guest.guestToken, {
+      send: (event) => sseEvents.push(event),
+      comment: () => {},
+      close: () => {
+        closed = true;
+      },
+    });
+    assert.deepEqual(sseEvents, ["state"]);
+
+    manager.kickParticipant(hosted.id, 1, guest.participant.id);
+    assert.equal(closed, true);
+    assert.deepEqual(sseEvents, ["state", "ended"]);
+    assert.throws(
+      () => manager.resolveGuestTime(shareToken, guest.guestToken),
+      (error: unknown) => error instanceof LoungeError && error.status === 401,
+    );
+    assert.ok(snapshots.length > 0);
+  });
+
+  it("exposes guest lounge endpoints on shareListener without opening POST to regular shares", async () => {
+    const local = seedLibraryTrack({
+      artistName: "Tame Impala",
+      albumTitle: "Currents",
+      trackTitle: "Let It Happen",
+      source: "aurral",
+      filePath: "/music/tame-impala/currents/let-it-happen.mp3",
+    });
+
+    const hosted = loungeService.createLounge({
+      hostUserId: 1,
+      hostName: "Lee",
+      playback: {
+        currentTrack: {
+          entryId: "q1",
+          title: "Let It Happen",
+          artist: "Tame Impala",
+          album: "Currents",
+          libraryTrackId: local.trackId,
+          libraryAlbumId: local.albumId,
+        },
+        isPlaying: true,
+        positionMs: 0,
+      },
+      queue: [],
+    });
+    const token = hosted.inviteUrl!.split("/").at(-1)!;
+    const shareApp = createShareApp();
+
+    const disallowed = await shareApp.request("/share/some-regular-link", { method: "POST" });
+    assert.equal(disallowed.status, 405);
+
+    const cors = await shareApp.request(`/share/lounge/${token}/join`, { method: "OPTIONS" });
+    assert.equal(cors.status, 204);
+    assert.match(cors.headers.get("access-control-allow-methods") || "", /POST/);
+
+    const infoRes = await shareApp.request(`/share/lounge/${token}`);
+    assert.equal(infoRes.status, 200);
+    const infoBody = (await infoRes.json()) as { hostName: string; active: boolean };
+    assert.equal(infoBody.active, true);
+    assert.equal(infoBody.hostName, "Lee");
+
+    const joinRes = await shareApp.request(`/share/lounge/${token}/join`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ code: hosted.accessCode, displayName: "Jules" }),
+    });
+    assert.equal(joinRes.status, 200);
+    const joinBody = (await joinRes.json()) as { guestToken: string };
+    assert.ok(joinBody.guestToken);
+
+    const searchRes = await shareApp.request(`/share/lounge/${token}/search?q=Let+It+Happen`, {
+      headers: { Authorization: `Bearer ${joinBody.guestToken}` },
+    });
+    assert.equal(searchRes.status, 200);
+    const searchBody = (await searchRes.json()) as { results: Array<{ trackId: number }> };
+    assert.equal(
+      searchBody.results.some((item) => item.trackId === local.trackId),
+      true,
+    );
+
+    const queueRes = await shareApp.request(`/share/lounge/${token}/queue`, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Authorization: `Bearer ${joinBody.guestToken}`,
+      },
+      body: JSON.stringify({ albumId: local.albumId, trackId: local.trackId }),
+    });
+    assert.equal(queueRes.status, 201);
+  });
+});

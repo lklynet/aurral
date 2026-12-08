@@ -17,6 +17,7 @@ import {
   ChevronLeft,
   Download,
   Ellipsis,
+  Headphones,
   Heart,
   Info,
   Library,
@@ -42,6 +43,8 @@ import {
 import { useAudioConnect, useAudioQueue, useAudioVolume } from "../contexts/audioQueueContext";
 import { useToast } from "../contexts/ToastContext.tsx";
 import { useAuth } from "../contexts/AuthContext.tsx";
+import { useLounge } from "../contexts/LoungeContext.tsx";
+import { LoungePlayerButton } from "./LoungeControls.tsx";
 import { usePlayerFavorite } from "../hooks/usePlayerFavorite.ts";
 import Tooltip from "./Tooltip";
 import TooltipButton from "./TooltipButton";
@@ -1149,6 +1152,7 @@ function DesktopPlayerBar({
   onPlayNext,
   onToggleRepeat,
   onOpenStage,
+  onOpenQueue,
 }: {
   currentTrack: QueueTrack;
   artistLabel: string;
@@ -1175,6 +1179,7 @@ function DesktopPlayerBar({
   onPlayNext: () => void;
   onToggleRepeat: () => void;
   onOpenStage: () => void;
+  onOpenQueue: () => void;
 }) {
   return (
     <div className="global-player__inner">
@@ -1211,6 +1216,7 @@ function DesktopPlayerBar({
       </div>
 
       <div className="global-player__side">
+        <LoungePlayerButton onOpenQueue={onOpenQueue} />
         <PlayerDevicesButton className="btn btn-ghost btn-icon btn-xs" showControllingLabel />
         <LibraryItemMenu
           label={currentTrack.title || "Track"}
@@ -1370,6 +1376,8 @@ function buildPlayerMenuItems({
   onShareTrack,
   onAddToLibrary,
   onViewInfo,
+  loungeActive,
+  onLoungeAction,
 }: {
   currentTrack: QueueTrack;
   meta: ReturnType<typeof buildTrackMeta>;
@@ -1379,6 +1387,8 @@ function buildPlayerMenuItems({
   onShareTrack: () => void;
   onAddToLibrary: () => void;
   onViewInfo: () => void;
+  loungeActive: boolean;
+  onLoungeAction: () => void;
 }) {
   const canStartRadio = !currentTrack.isPreview;
   const canShareTrack = Boolean(currentTrack.title && meta.artistLabel);
@@ -1386,6 +1396,12 @@ function buildPlayerMenuItems({
     ...(canStartRadio
       ? [{ id: "radio", label: "Start radio", icon: Radio, onSelect: onStartRadio }]
       : []),
+    {
+      id: "lounge",
+      label: loungeActive ? "Open Lounge" : "Start a Lounge",
+      icon: Headphones,
+      onSelect: onLoungeAction,
+    },
     ...(canShareTrack
       ? [{ id: "share", label: "Share track", icon: Share, onSelect: onShareTrack }]
       : []),
@@ -1445,6 +1461,7 @@ function GlobalPlayerBar({ minimized, onMinimizedChange, rail }: GlobalPlayerBar
   const { addToast } = useToast();
   const favorite = usePlayerFavorite(isActive ? currentTrack : null);
   const { hasPermission } = useAuth();
+  const { lounge, startLounge } = useLounge();
   const { savingKeys, addTrackToLibrary } = useAddTrackToLibrary();
   const location = useLocation();
   const [trackInfo, setTrackInfo] = useState<PlayerInfoState>(null);
@@ -1526,6 +1543,27 @@ function GlobalPlayerBar({ minimized, onMinimizedChange, rail }: GlobalPlayerBar
       title,
     );
   };
+  const openLoungeQueue = () => {
+    if (window.matchMedia("(min-width: 1024px)").matches) {
+      rail.show("queue");
+    } else {
+      sheet.setSheetView("art");
+      sheet.setSheetOpen(true);
+      window.setTimeout(
+        () => sheet.sheetQueueRef.current?.scrollIntoView({ behavior: "smooth" }),
+        80,
+      );
+    }
+  };
+  const handleLoungeMenuAction = () => {
+    if (lounge) {
+      openLoungeQueue();
+      return;
+    }
+    void startLounge().then((created) => {
+      if (created) openLoungeQueue();
+    });
+  };
   const { trackMenuItems, playlistItemAfter, playerMenuItems } = buildPlayerMenuItems({
     currentTrack,
     meta,
@@ -1535,6 +1573,8 @@ function GlobalPlayerBar({ minimized, onMinimizedChange, rail }: GlobalPlayerBar
     onShareTrack: shareTrack,
     onAddToLibrary: () => addTrackToLibrary(meta.savePayload, meta.savePayload.id),
     onViewInfo: () => setTrackInfo({ entry: currentTrack }),
+    loungeActive: Boolean(lounge),
+    onLoungeAction: handleLoungeMenuAction,
   });
   const renderPlaylistItem = ({ closeMenu }: { closeMenu: () => void }) => (
     <PlayerPlaylistSubmenu
@@ -1670,6 +1710,7 @@ function GlobalPlayerBar({ minimized, onMinimizedChange, rail }: GlobalPlayerBar
         onPlayNext={audio.playNext}
         onToggleRepeat={audio.toggleRepeat}
         onOpenStage={openStage}
+        onOpenQueue={() => rail.show("queue")}
       />
     </div>
   );

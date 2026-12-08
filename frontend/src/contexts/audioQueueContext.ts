@@ -59,6 +59,7 @@ export type AudioQueueActionsValue = Pick<
   | "getBufferedEnd"
   | "subscribeSeek"
   | "seek"
+  | "setPlaybackRate"
   | "setVolume"
   | "setMuted"
   | "toggleMute"
@@ -102,6 +103,7 @@ export type AudioQueueValue = {
   getBufferedEnd: () => number;
   subscribeSeek: (listener: () => void) => () => void;
   seek: (position: number) => void;
+  setPlaybackRate: (rate: number) => void;
   setVolume: (volume: number) => void;
   setMuted: (muted: boolean) => void;
   toggleMute: () => void;

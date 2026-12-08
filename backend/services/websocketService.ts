@@ -11,8 +11,10 @@ import {
   PLAYER_CONNECT_CLIENT_MESSAGE_TYPES,
   type PlayerConnectChannelPayload,
 } from "../../lib/playerConnect.ts";
+import { LOUNGE_CHANNEL, type LoungeChannelPayload } from "../../lib/lounge.ts";
 import { APP_VERSION } from "../config/constants.ts";
 import { logger } from "./logger.ts";
+import { bindLoungeTransport, loungeTransport } from "./loungeTransport.ts";
 import { createPlayerConnectRegistry, type PlayerConnectRegistry } from "./playerConnectService.ts";
 import {
   isCrossSite,
@@ -43,6 +45,7 @@ export type WebSocketChannelPayload =
   | ({ type: "discovery_update" } & DiscoveryUpdateFields)
   | { type: "plugin_action_finished"; ok: boolean; message: string }
   | { type: "play_queue_changed"; changed: number; changedBy: string }
+  | LoungeChannelPayload
   | PlayerConnectChannelPayload;
 
 export type WebSocketChannelMessage = {
@@ -349,7 +352,10 @@ class WebSocketService extends EventEmitter {
   }
 
   clientReceivesChannel(client: WebSocketClient, channel: string, targetUserId: number | null) {
-    if (targetUserId != null && Number(client.user?.id) !== targetUserId) return false;
+    if (targetUserId != null) {
+      const clientUserId = client.user ? Number(client.user.id) : 0;
+      if (clientUserId !== targetUserId) return false;
+    }
     if (!client.subscriptions.has(channel) && !client.subscriptions.has("*")) return false;
     return client.ws.readyState === 1;
   }
@@ -430,6 +436,7 @@ class WebSocketService extends EventEmitter {
   disconnectUser(userId: number) {
     const targetUserId = Number(userId);
     if (!Number.isFinite(targetUserId)) return 0;
+    loungeTransport.onDisconnectUser?.(targetUserId);
     return this.disconnect(
       (client) => Number(client.user?.id) === targetUserId,
       4403,
@@ -516,3 +523,19 @@ class WebSocketService extends EventEmitter {
 }
 
 export const websocketService = new WebSocketService();
+
+bindLoungeTransport({
+  onBroadcastUserState: (userId, lounge) => {
+    websocketService.broadcast(LOUNGE_CHANNEL, { type: "lounge_state", lounge }, { userId });
+  },
+  onNotifyUserEnded: (userId, loungeId, reason) => {
+    websocketService.broadcast(
+      LOUNGE_CHANNEL,
+      { type: "lounge_ended", loungeId, reason },
+      { userId },
+    );
+  },
+  onBroadcastListChanged: (lounges) => {
+    websocketService.broadcast(LOUNGE_CHANNEL, { type: "lounge_list_changed", lounges });
+  },
+});

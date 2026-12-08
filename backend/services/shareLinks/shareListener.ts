@@ -1,9 +1,11 @@
 import { getRequestListener } from "@hono/node-server";
 import { create as contentDisposition } from "content-disposition";
 import { Hono, type Context } from "hono";
+import * as v from "valibot";
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import path from "node:path";
 import { asAppError } from "../../../lib/errors.ts";
+import { isRecord } from "../../../lib/isRecord.ts";
 import { userOps } from "../../db/helpers/index.ts";
 import type { AppEnv } from "../../middleware/requestUser.ts";
 import { sendViaNode } from "../../routes/shared/sendViaNode.ts";
@@ -19,6 +21,9 @@ import {
 } from "../friendLibraries/peerExport.ts";
 import { getLibraryArtwork } from "../libraryArtwork.ts";
 import { logger } from "../logger.ts";
+import { LoungeError, loungeService } from "../loungeService.ts";
+import { bindLoungeTransport } from "../loungeTransport.ts";
+import { findTrackLyrics } from "../lyricsService.ts";
 import { flowPlaylistConfig } from "../playlists/flowPlaylistConfig.ts";
 import { streamQuery, streamSubsonicAudio } from "../subsonicTranscodeService.ts";
 import { playsInBrowsers, resolveShareTarget } from "./library.ts";
@@ -108,9 +113,50 @@ async function sendDownload(c: Context<AppEnv>, track: ResolvedShareTrack) {
   return (await sendViaNode(c, sendAudioFile, track.file.path)) || notFound(c);
 }
 
+const guestJoinSchema = v.object({
+  code: v.pipe(v.string(), v.trim(), v.minLength(1), v.maxLength(16)),
+  displayName: v.optional(v.pipe(v.string(), v.maxLength(60)), "Guest"),
+});
+
+const guestQueueSchema = v.object({
+  albumId: v.pipe(v.number(), v.integer(), v.minValue(1)),
+  trackId: v.pipe(v.number(), v.integer(), v.minValue(1)),
+});
+
+function readGuestToken(c: Context<AppEnv>) {
+  const auth = c.req.header("authorization") || "";
+  if (auth.toLowerCase().startsWith("bearer ")) return auth.slice(7).trim();
+  return c.req.query("guest")?.trim() || null;
+}
+
+function readSocketAddress(envValue: unknown) {
+  if (!isRecord(envValue) || !isRecord(envValue.incoming) || !isRecord(envValue.incoming.socket)) {
+    return null;
+  }
+  return typeof envValue.incoming.socket.remoteAddress === "string"
+    ? envValue.incoming.socket.remoteAddress
+    : null;
+}
+
+function shareClientIp(c: Context<AppEnv>) {
+  const fromVar = c.get("clientIp");
+  if (fromVar) return fromVar;
+  const forwarded = c.req.header("cf-connecting-ip") || c.req.header("x-forwarded-for") || "";
+  const first = forwarded.split(",")[0]?.trim();
+  return first || readSocketAddress(c.env) || "unknown";
+}
+
+function handleShareLoungeError(c: Context<AppEnv>, error: unknown) {
+  if (error instanceof LoungeError) {
+    return c.json({ error: error.code, message: error.message }, error.status);
+  }
+  throw error;
+}
+
 export function createShareApp() {
   return new Hono<AppEnv>({ strict: false })
     .use(async (c, next) => {
+      const isLounge = c.req.path.startsWith("/share/lounge/");
       c.header("Access-Control-Allow-Origin", "*");
       c.header(
         "Access-Control-Expose-Headers",
@@ -121,17 +167,198 @@ export function createShareApp() {
       c.header("Referrer-Policy", "no-referrer");
       c.header("X-Content-Type-Options", "nosniff");
       if (c.req.method === "OPTIONS") {
-        c.header("Access-Control-Allow-Methods", "GET, HEAD");
-        c.header("Access-Control-Allow-Headers", "Range, Authorization");
+        c.header("Access-Control-Allow-Methods", isLounge ? "GET, HEAD, POST" : "GET, HEAD");
+        c.header(
+          "Access-Control-Allow-Headers",
+          isLounge ? "Range, Authorization, Content-Type" : "Range, Authorization",
+        );
         return c.body(null, 204);
       }
-      if (c.req.method !== "GET" && c.req.method !== "HEAD") {
-        c.header("Allow", "GET, HEAD");
+      if (
+        c.req.method !== "GET" &&
+        c.req.method !== "HEAD" &&
+        !(isLounge && c.req.method === "POST")
+      ) {
+        c.header("Allow", isLounge ? "GET, HEAD, POST" : "GET, HEAD");
         return c.json({ error: "method_not_allowed" }, 405);
       }
       await next();
     })
     .get("/share/.well-known/aurral", (c) => c.json({ instanceId: getShareInstance().id }))
+    .get("/share/lounge/:token", (c) => {
+      const info = loungeService.getPublicInfoByToken(c.req.param("token"));
+      if (!info) return notFound(c);
+      return c.json(info);
+    })
+    .post("/share/lounge/:token/join", validate("json", guestJoinSchema), (c) => {
+      const body = c.req.valid("json");
+      try {
+        const result = loungeService.joinAsGuest(c.req.param("token"), {
+          code: body.code,
+          displayName: body.displayName,
+          clientIp: shareClientIp(c),
+        });
+        return c.json(result);
+      } catch (error) {
+        return handleShareLoungeError(c, error);
+      }
+    })
+    .post("/share/lounge/:token/leave", (c) => {
+      const guestToken = readGuestToken(c);
+      if (guestToken) loungeService.leaveAsGuest(c.req.param("token"), guestToken);
+      return c.json({ ok: true });
+    })
+    .get("/share/lounge/:token/time", (c) => {
+      try {
+        return c.json(loungeService.resolveGuestTime(c.req.param("token"), readGuestToken(c)));
+      } catch (error) {
+        return handleShareLoungeError(c, error);
+      }
+    })
+    .get("/share/lounge/:token/events", (c) => {
+      const shareToken = c.req.param("token");
+      const guestToken = readGuestToken(c);
+      if (!guestToken) return c.json({ error: "unauthorized" }, 401);
+      const encoder = new TextEncoder();
+      let detach: (() => void) | null = null;
+      let streamClosed = false;
+      const body = new ReadableStream<Uint8Array>({
+        start(controller) {
+          const closeStream = () => {
+            if (streamClosed) return;
+            streamClosed = true;
+            try {
+              controller.close();
+            } catch {}
+          };
+          const write = (chunk: string) => {
+            if (streamClosed) return;
+            try {
+              controller.enqueue(encoder.encode(chunk));
+            } catch {
+              closeStream();
+              detach?.();
+            }
+          };
+          try {
+            detach = loungeService.attachGuestStream(shareToken, guestToken, {
+              send: (event, data) => write(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`),
+              comment: (text) => write(`: ${text}\n\n`),
+              close: closeStream,
+            });
+          } catch (error) {
+            const payload =
+              error instanceof LoungeError
+                ? { error: error.code, message: error.message }
+                : { error: "unauthorized", message: "Your Lounge session is no longer active." };
+            write(`event: ended\ndata: ${JSON.stringify(payload)}\n\n`);
+            closeStream();
+          }
+          c.req.raw.signal.addEventListener("abort", () => {
+            closeStream();
+            detach?.();
+          });
+        },
+        cancel() {
+          streamClosed = true;
+          detach?.();
+        },
+      });
+      return new Response(body, {
+        status: 200,
+        headers: {
+          "Access-Control-Allow-Origin": "*",
+          "Content-Type": "text/event-stream; charset=utf-8",
+          "Cache-Control": "no-cache, no-transform",
+          Connection: "keep-alive",
+          "X-Accel-Buffering": "no",
+        },
+      });
+    })
+    .get("/share/lounge/:token/search", (c) => {
+      const query = c.req.query("q") || "";
+      const limit = Number.parseInt(c.req.query("limit") || "20", 10);
+      try {
+        const results = loungeService.searchAsGuest(
+          c.req.param("token"),
+          readGuestToken(c),
+          query,
+          Number.isFinite(limit) ? limit : 20,
+        );
+        return c.json({ results });
+      } catch (error) {
+        return handleShareLoungeError(c, error);
+      }
+    })
+    .post("/share/lounge/:token/queue", validate("json", guestQueueSchema), (c) => {
+      const body = c.req.valid("json");
+      try {
+        const result = loungeService.enqueueAsGuest(c.req.param("token"), readGuestToken(c), body);
+        return c.json(result, 201);
+      } catch (error) {
+        return handleShareLoungeError(c, error);
+      }
+    })
+    .get("/share/lounge/:token/stream/:entryId", async (c) => {
+      try {
+        const resolved = loungeService.resolveGuestStreamEntry(
+          c.req.param("token"),
+          readGuestToken(c),
+          c.req.param("entryId"),
+        );
+        if (!resolved) return notFound(c);
+        const served = playsInBrowsers(resolved.file)
+          ? await sendViaNode(c, sendAudioFile, resolved.file.path)
+          : await sendViaNode(c, streamSubsonicAudio, resolved.file.path, {
+              format: "flac",
+              maxBitRate: 0,
+            });
+        return served || notFound(c);
+      } catch (error) {
+        return handleShareLoungeError(c, error);
+      }
+    })
+    .get("/share/lounge/:token/artwork/:albumId", async (c) => {
+      try {
+        const albumId = Number(c.req.param("albumId"));
+        const allowed = loungeService.resolveGuestArtworkAlbum(
+          c.req.param("token"),
+          readGuestToken(c),
+          albumId,
+        );
+        if (!allowed) return notFound(c);
+        const width = Number(c.req.query("w") ?? "") || 0;
+        const art = await getLibraryArtwork("album", String(albumId), width);
+        if (!art) return notFound(c);
+        const sent = await sendViaNode(c, sendFile, art.filePath, {
+          contentType: art.contentType,
+          dotfiles: "deny",
+        });
+        return sent || notFound(c);
+      } catch (error) {
+        return handleShareLoungeError(c, error);
+      }
+    })
+    .get("/share/lounge/:token/lyrics/:entryId", async (c) => {
+      try {
+        const resolved = loungeService.resolveGuestStreamEntry(
+          c.req.param("token"),
+          readGuestToken(c),
+          c.req.param("entryId"),
+        );
+        if (!resolved) return notFound(c);
+        const lyrics = await findTrackLyrics({
+          artist: resolved.entry.artist,
+          title: resolved.entry.title,
+          album: resolved.entry.album || null,
+          filePath: resolved.file.path,
+          durationSec: resolved.entry.durationMs ? resolved.entry.durationMs / 1000 : null,
+        });
+        return c.json({ lyrics });
+      } catch (error) {
+        return handleShareLoungeError(c, error);
+      }
+    })
     .get("/share/library/manifest", async (c) => {
       const peer = await verifyPeerLibraryRequest(c.req.header("authorization"));
       if (!peer) return c.json({ error: "unauthorized" }, 401);
@@ -272,7 +499,8 @@ function scheduleExpiry(nextExpiresAt: number | null) {
 async function applySchedule() {
   const { count, nextExpiresAt } = getShareLinkSchedule();
   const activePeerShares = activeAcceptedGrantCount();
-  if (count > 0 || activePeerShares > 0) {
+  const activeLounges = loungeService.hasLiveLounges();
+  if (count > 0 || activePeerShares > 0 || activeLounges) {
     if (!server) {
       server = await listen();
       const address = server.address();
@@ -321,3 +549,9 @@ export async function stopShareListener() {
   server = null;
   await close(current);
 }
+
+bindLoungeTransport({
+  onShareListenerChanged: () => {
+    void syncShareListener();
+  },
+});
