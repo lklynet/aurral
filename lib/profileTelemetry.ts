@@ -12,12 +12,19 @@ export type PoolStats = {
   decades: { decade: number; share: number }[];
 };
 
-export type GenreLift = {
+export type GenreArtist = {
+  name: string;
+  mbid?: string | null;
+  artworkUrl?: string;
+};
+
+export type GenreLift<Artist extends GenreArtist = GenreArtist> = {
   key: string;
   name: string;
   userShare: number;
   poolShare: number | null;
   lift: number | null;
+  artists?: Artist[];
 };
 
 export type TasteOverlap = {
@@ -68,18 +75,18 @@ export function computeObscurityPercentile(
   return interpolatePercentile(medianListeners, points);
 }
 
-export function computeGenreLift(
-  userGenres: { key: string; name: string; share: number }[],
+export function computeGenreLift<Artist extends GenreArtist = GenreArtist>(
+  userGenres: { key: string; name: string; share: number; artists?: Artist[] }[],
   pool: PoolStats | null | undefined,
   limit = 6,
-): GenreLift[] {
+): GenreLift<Artist>[] {
   if (!userGenres.length) return [];
   const poolMap = new Map<string, number>();
   for (const g of pool?.genres ?? []) {
     const key = canonicalGenreKey(g.key || g.name);
     if (key) poolMap.set(key, (poolMap.get(key) ?? 0) + g.share);
   }
-  const rows: GenreLift[] = userGenres
+  const rows: GenreLift<Artist>[] = userGenres
     .filter((g) => g.share > 0)
     .map((g) => {
       const poolShare = poolMap.get(canonicalGenreKey(g.key || g.name)) ?? null;
@@ -90,6 +97,7 @@ export function computeGenreLift(
         userShare: g.share,
         poolShare,
         lift,
+        ...(g.artists?.length && { artists: g.artists }),
       };
     });
   if (!poolMap.size) {

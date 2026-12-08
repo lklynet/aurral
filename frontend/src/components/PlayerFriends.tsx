@@ -112,7 +112,8 @@ export function useFriendActions() {
   return { add, remove, busy: add.isPending || remove.isPending };
 }
 
-export const friendArtSrc = (src: string) => resolveAuthenticatedApiAssetUrl(`${src}&w=96`);
+export const friendArtSrc = (src: string, width = 96) =>
+  resolveAuthenticatedApiAssetUrl(`${src}&w=${width}`);
 
 export function FriendArt({ src, round = false }: { src?: string | null; round?: boolean }) {
   const [failedSrc, setFailedSrc] = useState<string | null>(null);

@@ -52,7 +52,17 @@ export const topPlaysSchema = v.object({
       discoveryRate: v.optional(rate),
       heatmap: v.optional(v.pipe(v.array(count), v.length(168))),
       genres: v.optional(
-        v.pipe(v.array(v.object({ key: text, name: text, share: rate })), v.maxLength(12)),
+        v.pipe(
+          v.array(
+            v.object({
+              key: text,
+              name: text,
+              share: rate,
+              artists: v.optional(v.pipe(v.array(v.object({ name: text, mbid })), v.maxLength(3))),
+            }),
+          ),
+          v.maxLength(12),
+        ),
       ),
       decades: v.optional(
         v.pipe(
@@ -186,29 +196,65 @@ const weightedAverage = <Entry>(
 
 type NonNullStats = NonNullable<TopPlays["stats"]>;
 
+type MergedGenre = {
+  key: string;
+  name: string;
+  weight: number;
+  artists: Map<string, { name: string; mbid?: string | null; score: number }>;
+};
+
+function mergeGenreArtists(
+  target: MergedGenre["artists"],
+  artists: { name: string; mbid?: string | null }[] | undefined,
+  baseWeight: number,
+) {
+  if (!artists?.length) return;
+  for (const [index, artist] of artists.entries()) {
+    const key = artist.name.toLowerCase();
+    const prev = target.get(key);
+    const boost = baseWeight * (3 - Math.min(2, index));
+    target.set(key, {
+      name: prev?.name ?? artist.name,
+      mbid: prev?.mbid ?? artist.mbid,
+      score: (prev?.score ?? 0) + boost,
+    });
+  }
+}
+
 function mergeWeightedGenres(stats: NonNullStats[]) {
-  const genreTotals = new Map<string, { key: string; name: string; weight: number }>();
+  const genreTotals = new Map<string, MergedGenre>();
   let genreWeight = 0;
   for (const each of stats) {
     if (!each.genres?.length) continue;
     const w = Math.max(1, each.plays);
     genreWeight += w;
     for (const genre of each.genres) {
-      const prev = genreTotals.get(genre.key);
-      genreTotals.set(genre.key, {
+      const entry: MergedGenre = genreTotals.get(genre.key) ?? {
         key: genre.key,
-        name: prev?.name ?? genre.name,
-        weight: (prev?.weight ?? 0) + genre.share * w,
-      });
+        name: genre.name,
+        weight: 0,
+        artists: new Map(),
+      };
+      const shareWeight = genre.share * w;
+      entry.weight += shareWeight;
+      mergeGenreArtists(entry.artists, genre.artists, shareWeight);
+      genreTotals.set(genre.key, entry);
     }
   }
   if (genreWeight <= 0) return undefined;
   return [...genreTotals.values()]
-    .map((entry) => ({
-      key: entry.key,
-      name: entry.name,
-      share: Math.round((entry.weight / genreWeight) * 10000) / 10000,
-    }))
+    .map((entry) => {
+      const artists = [...entry.artists.values()]
+        .sort((a, b) => b.score - a.score || a.name.localeCompare(b.name))
+        .slice(0, 3)
+        .map((artist) => ({ name: artist.name, ...(artist.mbid && { mbid: artist.mbid }) }));
+      return {
+        key: entry.key,
+        name: entry.name,
+        share: Math.round((entry.weight / genreWeight) * 10000) / 10000,
+        ...(artists.length && { artists }),
+      };
+    })
     .sort((a, b) => b.share - a.share || a.key.localeCompare(b.key))
     .slice(0, 12);
 }
