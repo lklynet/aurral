@@ -72,6 +72,7 @@ type WebSocketClient = {
   sessionToken?: string;
   subscriptions: Set<string>;
   connectedAt: number;
+  lastSentAt?: number;
   _lastPlaylistStatusHashByChannel?: Map<string, string>;
 };
 
@@ -82,6 +83,7 @@ const isAuthRequired = () => {
 };
 
 const MAX_CLIENT_BUFFER_BYTES = 1024 * 1024;
+export const SERVER_HEARTBEAT_INTERVAL_MS = 20_000;
 
 function rawDataByteLength(data: RawData): number {
   if (typeof data === "string") return Buffer.byteLength(data);
@@ -97,6 +99,7 @@ class WebSocketService extends EventEmitter {
   declare subscriptions: Map<string, unknown>;
   declare startTime: number;
   declare playerConnect: PlayerConnectRegistry;
+  declare heartbeatTimer: NodeJS.Timeout | null;
 
   constructor() {
     super();
@@ -105,6 +108,7 @@ class WebSocketService extends EventEmitter {
     this.clientsById = new Map();
     this.subscriptions = new Map();
     this.startTime = Date.now();
+    this.heartbeatTimer = null;
     this.playerConnect = createPlayerConnectRegistry((clientId, payload) =>
       this.sendToClientChannel(clientId, PLAYER_CONNECT_CHANNEL, payload),
     );
@@ -120,6 +124,13 @@ class WebSocketService extends EventEmitter {
     this.wss.on("connection", (ws, req) => {
       this.handleConnection(ws, req);
     });
+
+    if (this.heartbeatTimer) clearInterval(this.heartbeatTimer);
+    this.heartbeatTimer = setInterval(
+      () => this.sendIdleHeartbeats(),
+      Math.floor(SERVER_HEARTBEAT_INTERVAL_MS / 2),
+    );
+    this.heartbeatTimer.unref();
 
     logger.info("system", "WebSocket server initialized on /ws");
     return this;
@@ -170,6 +181,7 @@ class WebSocketService extends EventEmitter {
 
     const clientId = this.generateClientId();
 
+    const now = Date.now();
     const client: WebSocketClient = {
       id: clientId,
       ws,
@@ -177,7 +189,8 @@ class WebSocketService extends EventEmitter {
       authSource,
       sessionToken,
       subscriptions: new Set(["status"]),
-      connectedAt: Date.now(),
+      connectedAt: now,
+      lastSentAt: now,
     };
 
     this.clients.add(client);
@@ -289,12 +302,24 @@ class WebSocketService extends EventEmitter {
     this.emit("subscriptions-changed");
   }
 
-  send(client: WebSocketClient, data: WebSocketServerMessage) {
+  send(client: WebSocketClient, data: WebSocketServerMessage, now = Date.now()) {
     if (client.ws.readyState === 1 && client.ws.bufferedAmount < MAX_CLIENT_BUFFER_BYTES) {
       client.ws.send(JSON.stringify(data));
+      client.lastSentAt = now;
       return true;
     }
     return false;
+  }
+
+  sendIdleHeartbeats(now = Date.now(), intervalMs = SERVER_HEARTBEAT_INTERVAL_MS) {
+    let sent = 0;
+    for (const client of this.clients) {
+      if (now - (client.lastSentAt ?? client.connectedAt) < intervalMs) continue;
+      if (this.send(client, { type: "pong", timestamp: now }, now)) {
+        sent++;
+      }
+    }
+    return sent;
   }
 
   sendToClientChannel(clientId: string, channel: string, data: WebSocketChannelPayload) {
@@ -324,9 +349,10 @@ class WebSocketService extends EventEmitter {
       return 0;
     }
     const targetUserId = userId == null ? null : Number(userId);
+    const now = Date.now();
     const message = JSON.stringify({
       channel,
-      timestamp: Date.now(),
+      timestamp: now,
       ...data,
     });
 
@@ -334,6 +360,7 @@ class WebSocketService extends EventEmitter {
     for (const client of this.clients) {
       if (this.clientReceivesChannel(client, channel, targetUserId)) {
         client.ws.send(message);
+        client.lastSentAt = now;
         sent++;
       }
     }
@@ -357,13 +384,15 @@ class WebSocketService extends EventEmitter {
       if (!payload) {
         continue;
       }
+      const now = Date.now();
       client.ws.send(
         JSON.stringify({
           channel,
-          timestamp: Date.now(),
+          timestamp: now,
           ...payload,
         }),
       );
+      client.lastSentAt = now;
       sent++;
     }
     return sent;
@@ -450,6 +479,10 @@ class WebSocketService extends EventEmitter {
   }
 
   close() {
+    if (this.heartbeatTimer) {
+      clearInterval(this.heartbeatTimer);
+      this.heartbeatTimer = null;
+    }
     if (this.wss) {
       for (const client of this.clients) {
         client.ws.close();

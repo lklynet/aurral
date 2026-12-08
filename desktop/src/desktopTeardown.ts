@@ -22,6 +22,8 @@ const isServerStateFile = (name: string) =>
   name === "aurral.db" ||
   name.startsWith("aurral.db-") ||
   name.startsWith("aurral.db.") ||
+  name === "server-owner.sqlite" ||
+  name.startsWith("server-owner.sqlite-") ||
   name === ".backup-snapshot.db" ||
   name.startsWith("aurral.pre-job-queue.db") ||
   name.startsWith("aurral.pre-lidarr-conversion.db");

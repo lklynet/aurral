@@ -1,6 +1,6 @@
 {
   "$schema": "https://unpkg.com/knip@6/schema.json",
-  "ignoreBinaries": ["ffmpeg", "cloudflared", "wrangler"],
+  "ignoreBinaries": ["ffmpeg", "cloudflared", "wrangler", "hyprctl"],
   "ignoreDependencies": ["electron-builder", "wrangler"],
   "workspaces": {
     ".": {

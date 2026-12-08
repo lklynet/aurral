@@ -31,7 +31,8 @@ export function testWebSocketClient(
     },
     authSource: "session",
     connectedAt: 0,
+    lastSentAt: 0,
     subscriptions: new Set(subscriptions),
-    ws: { readyState: 1, send } as unknown as WebSocketClient["ws"],
+    ws: { readyState: 1, bufferedAmount: 0, send } as unknown as WebSocketClient["ws"],
   };
 }

@@ -5,6 +5,8 @@ export const DESKTOP_ORIGIN = "aurral://app";
 
 export const DESKTOP_SERVER_PORT = 2875;
 
+export const SERVER_EXIT_CODE_DATA_DIR_OWNED = 75;
+
 export const DESKTOP_SERVER_ADDRESS = `http://127.0.0.1:${DESKTOP_SERVER_PORT}`;
 
 export const DESKTOP_API_FEATURE = "desktopApp";
