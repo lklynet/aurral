@@ -1,5 +1,6 @@
 import { API_FEATURES } from "./apiContract.ts";
 import {
+  compareNightlyVersions,
   compareReleaseVersions,
   parseNightlyVersion,
   parseReleaseVersion,
@@ -17,7 +18,8 @@ function isServerVersionBehind(server: string, client: string) {
     return compareReleaseVersions(serverRelease, clientRelease) < 0;
   const serverNightly = parseNightlyVersion(server);
   const clientNightly = parseNightlyVersion(client);
-  if (serverNightly && clientNightly) return serverNightly.run < clientNightly.run;
+  if (serverNightly && clientNightly)
+    return compareNightlyVersions(serverNightly, clientNightly) < 0;
   return Boolean(serverRelease && clientNightly);
 }
 

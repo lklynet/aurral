@@ -7,9 +7,29 @@ on:
         required: true
         type: string
       tag:
-        description: Release to attach the builds to. The rolling "nightly" release is moved to this commit.
+        description: Release tag to attach the builds to (for example v3.3.0 or v3.3.1-nightly.20261207.1382).
         required: true
         type: string
+      release_name:
+        description: Title for a prerelease created by this workflow.
+        required: false
+        default: ""
+        type: string
+      previous_tag:
+        description: Previous release tag for generated prerelease notes.
+        required: false
+        default: ""
+        type: string
+      prerelease:
+        description: Create a GitHub prerelease for this tag before uploading assets.
+        required: false
+        default: false
+        type: boolean
+      mirror_nightly_tag:
+        description: Mirror installer assets and latest-*.yml manifests to the legacy rolling "nightly" tag for older installs.
+        required: false
+        default: false
+        type: boolean
   workflow_dispatch:
     inputs:
       version:
@@ -124,16 +144,52 @@ jobs:
           pattern: desktop-*
           merge-multiple: true
 
-      - name: Move the nightly release to this commit
-        if: inputs.tag == 'nightly'
+      - name: Checkout for release notes
+        if: inputs.prerelease
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          filter: tree:0
+          persist-credentials: false
+
+      - name: Setup Node for release notes
+        if: inputs.prerelease
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: .nvmrc
+
+      - name: Generate prerelease notes
+        if: inputs.prerelease && inputs.previous_tag != ''
+        continue-on-error: true
+        timeout-minutes: 5
+        env:
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          RELEASE_TAG: ${{ inputs.tag }}
+          RELEASE_REF: ${{ github.sha }}
+          PREVIOUS_TAG: ${{ inputs.previous_tag }}
+          RELEASE_VERSION: ${{ inputs.version }}
+          RELEASE_NOTES_OUTPUT: ${{ runner.temp }}/release-notes.md
+        run: node scripts/generate-release-notes.ts
+
+      - name: Create prerelease draft
+        if: inputs.prerelease
+        env:
+          RELEASE_NAME: ${{ inputs.release_name }}
+          PREVIOUS_TAG: ${{ inputs.previous_tag }}
         run: |
-          if gh release view nightly >/dev/null 2>&1; then
-            gh api -X PATCH "repos/${GH_REPO}/git/refs/tags/nightly" -f sha="${GITHUB_SHA}" -F force=true
-            gh release edit nightly --title "Aurral Nightly" --notes "Built from ${GITHUB_SHA} (${VERSION})."
-          else
-            gh release create nightly --target "${GITHUB_SHA}" --prerelease --latest=false \
-              --title "Aurral Nightly" --notes "Built from ${GITHUB_SHA} (${VERSION})."
+          if gh release view "${TAG}" >/dev/null 2>&1; then
+            exit 0
           fi
+          args=(--target "${GITHUB_SHA}" --draft --prerelease --latest=false --title "${RELEASE_NAME:-Aurral ${TAG}}")
+          if [ -f "${RUNNER_TEMP}/release-notes.md" ]; then
+            args+=(--notes-file "${RUNNER_TEMP}/release-notes.md")
+          else
+            args+=(--generate-notes)
+            if [ -n "${PREVIOUS_TAG}" ]; then
+              args+=(--notes-start-tag "${PREVIOUS_TAG}")
+            fi
+          fi
+          gh release create "${TAG}" "${args[@]}"
 
       - name: Upload
         working-directory: release
@@ -142,10 +198,31 @@ jobs:
           gh release upload "${TAG}" *.{dmg,zip,exe,AppImage,deb,blockmap} --clobber
           gh release upload "${TAG}" *.yml --clobber
 
-      - name: Remove the previous nightly's files
-        if: inputs.tag == 'nightly'
+      - name: Publish prerelease
+        if: inputs.prerelease
+        run: gh release edit "${TAG}" --draft=false --prerelease --latest=false
+
+      - name: Mirror to legacy rolling nightly tag
+        if: inputs.mirror_nightly_tag
         working-directory: release
         run: |
+          if gh release view nightly >/dev/null 2>&1; then
+            gh api -X PATCH "repos/${GH_REPO}/git/refs/tags/nightly" -f sha="${GITHUB_SHA}" -F force=true
+            gh release edit nightly --title "Aurral Nightly (Legacy Bridge)" --notes "Superseded by ${TAG}. Existing nightly installs will update automatically."
+          else
+            gh release create nightly --target "${GITHUB_SHA}" --prerelease --latest=false \
+              --title "Aurral Nightly (Legacy Bridge)" --notes "Superseded by ${TAG}. Existing nightly installs will update automatically."
+          fi
+          mkdir -p legacy
+          shopt -s nullglob
+          for file in *.{dmg,zip,exe,AppImage,deb,blockmap}; do
+            cp "${file}" "legacy/${file}"
+          done
+          for yml in nightly*.yml; do
+            cp "${yml}" "legacy/${yml/nightly/latest}"
+          done
+          gh release upload nightly legacy/*.{dmg,zip,exe,AppImage,deb,blockmap} --clobber
+          gh release upload nightly legacy/*.yml --clobber
           gh release view nightly --json assets --jq '.assets[].name' | while read -r name; do
-            [ -e "${name}" ] || gh release delete-asset nightly "${name}" --yes
+            [ -e "legacy/${name}" ] || gh release delete-asset nightly "${name}" --yes
           done

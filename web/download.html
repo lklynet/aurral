@@ -442,9 +442,9 @@
           fallbackLabel: "Stable release",
         },
         nightly: {
-          api: "https://api.github.com/repos/lklynet/aurral/releases/tags/nightly",
-          page: "https://github.com/lklynet/aurral/releases/tag/nightly",
-          cacheKey: "aurral:download-nightly:v1",
+          api: "https://api.github.com/repos/lklynet/aurral/releases?per_page=20",
+          page: "https://github.com/lklynet/aurral/releases",
+          cacheKey: "aurral:download-nightly:v2",
           imageTag: "nightly",
           fallbackLabel: "Nightly build",
         },
@@ -482,7 +482,20 @@
         } catch {}
         const res = await fetch(cfg.api, { headers: { Accept: "application/vnd.github+json" } });
         if (!res.ok) return null;
-        const data = await res.json();
+        const raw = await res.json();
+        const data =
+          channel === "nightly" && Array.isArray(raw)
+            ? (raw.find(
+                (r) =>
+                  !r?.draft &&
+                  r?.prerelease &&
+                  typeof r?.tag_name === "string" &&
+                  /-nightly\.\d{8}\.\d+$/.test(r.tag_name),
+              ) ??
+              raw.find((r) => !r?.draft && r?.tag_name === "nightly") ??
+              null)
+            : raw;
+        if (!data) return null;
         cache.set(channel, data);
         try {
           sessionStorage.setItem(cfg.cacheKey, JSON.stringify({ at: Date.now(), data }));
@@ -510,7 +523,9 @@
         if (release && (release.tag_name || release.published_at)) {
           const parts = [];
           if (channel === "nightly") {
-            parts.push("Nightly");
+            parts.push(
+              release.tag_name && release.tag_name !== "nightly" ? release.tag_name : "Nightly",
+            );
             const latestAssetTime = assets.reduce((max, a) => {
               const t = Date.parse(a?.updated_at || "");
               return Number.isFinite(t) && t > max ? t : max;

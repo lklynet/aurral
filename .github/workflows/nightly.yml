@@ -36,17 +36,29 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 5
     outputs:
-      version: ${{ steps.plan.outputs.version }}
+      version: ${{ steps.version.outputs.version }}
+      tag: ${{ steps.version.outputs.tag }}
+      release_name: ${{ steps.version.outputs.release_name }}
+      previous_tag: ${{ steps.version.outputs.previous_tag }}
       image: ${{ steps.plan.outputs.image }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          fetch-depth: 0
+          filter: tree:0
           persist-credentials: false
+
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: .nvmrc
+
+      - id: version
+        name: Resolve nightly version
+        run: node scripts/resolve-nightly-version.ts
 
       - id: plan
         name: Rebuild the image only when its inputs changed since the published one
         run: |
-          echo "version=nightly.${GITHUB_RUN_NUMBER}+${GITHUB_SHA:0:7}" >> "${GITHUB_OUTPUT}"
           published=$(docker buildx imagetools inspect "${IMAGE}" --format '{{ index .Image.Config.Labels "org.opencontainers.image.revision" }}' || true)
           if [ "${GITHUB_EVENT_NAME}" = push ] && [ -n "${published}" ] \
             && git fetch --depth=1 origin "${published}" \
@@ -109,5 +121,9 @@ jobs:
     uses: ./.github/workflows/desktop.yml
     with:
       version: ${{ needs.plan.outputs.version }}
-      tag: nightly
+      tag: ${{ needs.plan.outputs.tag }}
+      release_name: ${{ needs.plan.outputs.release_name }}
+      previous_tag: ${{ needs.plan.outputs.previous_tag }}
+      prerelease: true
+      mirror_nightly_tag: true
     secrets: inherit

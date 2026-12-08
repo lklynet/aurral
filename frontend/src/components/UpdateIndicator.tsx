@@ -1,8 +1,18 @@
 import { useEffect, useRef, useState, type RefObject } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { parseResponse } from "hono/client";
-import { desktopDownloadUrl } from "../../../lib/desktop.ts";
-import { releaseChannel, versionLabel } from "../../../lib/release-version.ts";
+import {
+  DESKTOP_RELEASES,
+  desktopDownloadUrl,
+  desktopReleaseUrl,
+  type DesktopUpdateReleaseNote,
+} from "../../../lib/desktop.ts";
+import {
+  parseNightlyVersion,
+  releaseChannel,
+  releaseDateFromVersion,
+  versionLabel,
+} from "../../../lib/release-version.ts";
 import { useToast } from "../contexts/ToastContext";
 import { DesktopUpdateButton } from "./DesktopUpdateButton";
 import { DotLoader } from "./DotLoader";
@@ -15,12 +25,22 @@ import { updatesClient } from "../utils/api/clients/updates.ts";
 import { readApiError } from "../utils/api/errors.ts";
 import { desktop, onThisComputer } from "../utils/desktop.ts";
 
-type UpdateSummary = {
+type ServerUpdateSummary = {
   channel: string;
   current: string;
   latest: string;
   url: string;
   notes: string[];
+};
+
+type UpdateSummary = {
+  channel: string;
+  current: string;
+  latest: string;
+  releasedAt?: string;
+  url: string;
+  releaseNotes: DesktopUpdateReleaseNote[];
+  omittedReleaseCount: number;
 };
 
 type SlskdUpdateSummary = {
@@ -29,25 +49,123 @@ type SlskdUpdateSummary = {
   url: string;
 };
 
+function formatReleaseAge(releasedAt: string | undefined) {
+  if (!releasedAt) return null;
+  const day = /^(\d{4})-(\d{2})-(\d{2})$/.exec(releasedAt);
+  if (day) {
+    const now = new Date();
+    const today = Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate());
+    const days = Math.round(
+      (today - Date.UTC(Number(day[1]), Number(day[2]) - 1, Number(day[3]))) / 86_400_000,
+    );
+    return days <= 0 ? "today" : `${days}d ago`;
+  }
+  const timestamp = Date.parse(releasedAt);
+  if (!Number.isFinite(timestamp)) return null;
+  const mins = Math.max(0, Math.round((Date.now() - timestamp) / 60_000));
+  if (mins < 60) return mins <= 1 ? "just now" : `${mins}m ago`;
+  const hours = Math.round(mins / 60);
+  if (hours < 48) return `${hours}h ago`;
+  return `${Math.round(hours / 24)}d ago`;
+}
+
+function toUpdateSummary(serverUpdate: ServerUpdateSummary): UpdateSummary {
+  const releasedAt = releaseDateFromVersion(serverUpdate.latest);
+  return {
+    channel: serverUpdate.channel,
+    current: serverUpdate.current,
+    latest: serverUpdate.latest,
+    ...(releasedAt && { releasedAt }),
+    url: serverUpdate.url,
+    releaseNotes:
+      serverUpdate.notes.length > 0
+        ? [
+            {
+              version: serverUpdate.latest,
+              items: serverUpdate.notes,
+              totalItems: serverUpdate.notes.length,
+              ...(releasedAt && { releasedAt }),
+            },
+          ]
+        : [],
+    omittedReleaseCount: 0,
+  };
+}
+
+function resolveDesktopReleaseNotes(
+  desktopNotes: DesktopUpdateReleaseNote[],
+  latestLabel: string,
+  serverUpdate: ServerUpdateSummary | null,
+): DesktopUpdateReleaseNote[] {
+  if (desktopNotes.length > 0) return desktopNotes;
+  if (serverUpdate?.latest === latestLabel && serverUpdate.notes.length > 0) {
+    return [
+      {
+        version: latestLabel,
+        items: serverUpdate.notes,
+        totalItems: serverUpdate.notes.length,
+      },
+    ];
+  }
+  return [];
+}
+
+function resolveDesktopReleaseUrl(
+  appLatest: string,
+  appChannel: "nightly" | "stable",
+  latestLabel: string,
+  serverUpdate: ServerUpdateSummary | null,
+) {
+  if (!parseNightlyVersion(appLatest)?.sha) return desktopReleaseUrl(appLatest);
+  if (serverUpdate?.latest === latestLabel) return serverUpdate.url;
+  return desktopDownloadUrl(appChannel);
+}
+
 function resolveAppUpdate(
   app: ReturnType<typeof useDesktopUpdate>,
-  serverUpdate: UpdateSummary | null,
-) {
+  serverUpdate: ServerUpdateSummary | null,
+): { appChannel: "nightly" | "stable"; appUpdate: UpdateSummary | null } {
   const appLatest = app && "version" in app.update ? app.update.version : null;
   const appChannel: "nightly" | "stable" =
     appLatest && releaseChannel(appLatest) === "nightly" ? "nightly" : "stable";
   if (!app || !appLatest) return { appChannel, appUpdate: null };
-  const sameRelease = serverUpdate?.latest === versionLabel(appLatest);
+  const desktopNotes = "releaseNotes" in app.update ? app.update.releaseNotes : [];
+  const omittedReleaseCount =
+    "omittedReleaseCount" in app.update ? app.update.omittedReleaseCount : 0;
+  const latestLabel = versionLabel(appLatest);
+  const releaseNotes = resolveDesktopReleaseNotes(desktopNotes, latestLabel, serverUpdate);
+  const releasedAt =
+    releaseNotes.find((entry) => entry.version === appLatest || entry.version === latestLabel)
+      ?.releasedAt ?? releaseDateFromVersion(appLatest);
   return {
     appChannel,
     appUpdate: {
       channel: appChannel,
       current: versionLabel(app.version),
-      latest: versionLabel(appLatest),
-      url: sameRelease ? serverUpdate.url : desktopDownloadUrl(appChannel),
-      notes: sameRelease ? serverUpdate.notes : [],
+      latest: latestLabel,
+      ...(releasedAt && { releasedAt }),
+      url: resolveDesktopReleaseUrl(appLatest, appChannel, latestLabel, serverUpdate),
+      releaseNotes,
+      omittedReleaseCount,
     },
   };
+}
+
+function renderNoteItem(note: string) {
+  const highlight = /^\*\*([^*]+)\*\*\s+(.+)$/.exec(note);
+  if (!highlight) return note;
+  return (
+    <>
+      <strong>{highlight[1]}</strong> {highlight[2]}
+    </>
+  );
+}
+
+function releaseLinkLabel(group: DesktopUpdateReleaseNote) {
+  if (group.stats) return group.stats;
+  const omitted = Math.max(0, group.totalItems - group.items.length);
+  if (omitted === 0) return null;
+  return omitted === 1 ? "1 more change on GitHub" : `${omitted} more changes on GitHub`;
 }
 
 function AppUpdateSection({
@@ -61,23 +179,77 @@ function AppUpdateSection({
   appChannel: "stable" | "nightly";
   hasAppUpdate: boolean;
 }) {
+  const latestAge = formatReleaseAge(updateInfo.releasedAt);
+  const multipleReleases = updateInfo.releaseNotes.length > 1;
   return (
     <>
       <div>
         <p className="app-update-indicator__title">Update available</p>
         <p className="app-update-indicator__version">
           {updateInfo.current} <span aria-hidden="true">→</span> {updateInfo.latest}
+          {latestAge ? ` · ${latestAge}` : ""}
         </p>
       </div>
 
       <div className="app-update-indicator__preview">
         <p className="app-update-indicator__preview-title">What&apos;s changed</p>
-        {updateInfo.notes.length > 0 ? (
-          <ul className="app-update-indicator__notes">
-            {updateInfo.notes.map((note, index) => (
-              <li key={`${note}-${index}`}>{note}</li>
-            ))}
-          </ul>
+        {updateInfo.releaseNotes.length > 0 ? (
+          <div className="app-update-indicator__groups">
+            {updateInfo.releaseNotes.map((group) => {
+              const groupAge = formatReleaseAge(group.releasedAt);
+              const linkLabel = releaseLinkLabel(group);
+              const groupUrl = parseNightlyVersion(group.version)?.sha
+                ? updateInfo.url
+                : desktopReleaseUrl(group.version);
+              return (
+                <section key={group.version} className="app-update-indicator__group">
+                  {multipleReleases ? (
+                    <p className="app-update-indicator__group-title">
+                      {versionLabel(group.version)}
+                      {groupAge ? ` · ${groupAge}` : ""}
+                    </p>
+                  ) : null}
+                  {group.intro ? (
+                    <p className="app-update-indicator__intro">{group.intro}</p>
+                  ) : null}
+                  {group.items.length > 0 ? (
+                    <ul className="app-update-indicator__notes">
+                      {group.items.map((note, index) => (
+                        <li key={`${note}-${index}`}>{renderNoteItem(note)}</li>
+                      ))}
+                    </ul>
+                  ) : null}
+                  {group.footer ? (
+                    <p className="app-update-indicator__footer">{group.footer}</p>
+                  ) : null}
+                  {linkLabel ? (
+                    <a
+                      href={groupUrl}
+                      target="_blank"
+                      rel="noreferrer"
+                      className="app-update-indicator__more"
+                    >
+                      {linkLabel}
+                      <ExternalLink aria-hidden="true" />
+                    </a>
+                  ) : null}
+                </section>
+              );
+            })}
+            {updateInfo.omittedReleaseCount > 0 ? (
+              <a
+                href={DESKTOP_RELEASES}
+                target="_blank"
+                rel="noreferrer"
+                className="app-update-indicator__more"
+              >
+                {updateInfo.omittedReleaseCount === 1
+                  ? "1 older release on GitHub"
+                  : `${updateInfo.omittedReleaseCount} older releases on GitHub`}
+                <ExternalLink aria-hidden="true" />
+              </a>
+            ) : null}
+          </div>
         ) : (
           <p className="app-update-indicator__empty">Release notes are available on GitHub.</p>
         )}
@@ -191,7 +363,8 @@ function useAvailableUpdates(visible: boolean) {
   const slskdUpdate = visible ? (data?.slskdUpdate ?? null) : null;
   const app = useDesktopUpdate();
   const { appChannel, appUpdate } = resolveAppUpdate(app, serverUpdate);
-  const updateInfo = appUpdate ?? (onThisComputer ? null : serverUpdate);
+  const updateInfo =
+    appUpdate ?? (!onThisComputer && serverUpdate ? toUpdateSummary(serverUpdate) : null);
   return { app, appChannel, appUpdate, updateInfo, slskdUpdate };
 }
 
