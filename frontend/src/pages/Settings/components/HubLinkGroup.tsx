@@ -261,7 +261,7 @@ export function HubLinkGroup() {
         return await parseResponse(hubLinkClient["sign-in"].$put({ json: { allowSignIn: true } }));
       } catch (err) {
         if (!isReauthRequiredError(err)) throw err;
-        if (!(await promptReauth())) return null;
+        if (!(await promptReauth(err))) return null;
         return parseResponse(hubLinkClient["sign-in"].$put({ json: { allowSignIn: true } }));
       }
     },

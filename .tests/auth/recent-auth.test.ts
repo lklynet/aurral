@@ -6,6 +6,8 @@ import { syncBuiltinESMExports } from "node:module";
 import os from "node:os";
 
 import bcrypt from "bcrypt";
+import { Hono } from "hono";
+import type { AppEnv } from "../../backend/middleware/requestUser.ts";
 
 import {
   setupIsolatedBackend,
@@ -19,19 +21,34 @@ const [
   { userOps, dbOps },
   { createSession },
   auth,
+  authMethods,
+  guards,
   { hashPassword },
   { encryptWithKey },
   { default: subsonic },
+  { default: authRoutes },
+  { default: hubLinkRoutes },
+  { SHARE_ORIGIN },
 ] = await setupIsolatedBackend(
   "recent-auth",
   () => import("../../backend/config/db-sqlite.ts"),
   () => import("../../backend/db/helpers/index.ts"),
   () => import("../../backend/config/session-helpers.ts"),
   () => import("../../backend/services/auth.ts"),
+  () => import("../../backend/services/authMethods.ts"),
+  () => import("../../backend/middleware/guards.ts"),
   () => import("../../backend/services/passwordHash.ts"),
   () => import("../../backend/config/encryption.ts"),
   () => import("../../backend/routes/subsonic.ts"),
+  () => import("../../backend/routes/auth.ts"),
+  () => import("../../backend/routes/hubLink.ts"),
+  () => import("../../backend/services/shareLinks/store.ts"),
 );
+
+const reauthApp = new Hono<AppEnv>()
+  .use(guards.authenticate)
+  .route("/api", authRoutes)
+  .route("/api", hubLinkRoutes);
 
 beforeEach(() => resetDatabase(db));
 afterAll(() => cleanupIsolatedState(isolatedState));
@@ -331,4 +348,102 @@ test("trusted-local bypass accepts only direct, same-site requests from the serv
     "lan-admin",
   );
   assert.equal(fromPage({ origin: "http://192.168.4.115:3001" })?.username, "lan-admin");
+});
+
+test("reauth_required advertises usable methods and accepts direct hub reauth for the signed-in user", async (t) => {
+  dbOps.updateSettings({ onboardingComplete: true });
+  const pwUser = userOps.createUser("pw-user", bcrypt.hashSync("password123", 4), "admin");
+  const hubUser = userOps.createUser("hub-user", bcrypt.hashSync("unused", 4), "user", null, false);
+  assert.ok(pwUser != null && hubUser != null);
+
+  db.prepare(
+    "INSERT INTO hub_links (user_id, origin, token, handle, account_id, linked_at, broken, share_listening, allow_sign_in) VALUES (?, ?, ?, ?, ?, ?, 0, 1, 1)",
+  ).run(hubUser.id, SHARE_ORIGIN, "hub-token-1", "hubhandle", "acct-hub-1", Date.now());
+
+  assert.deepEqual(authMethods.getReauthMethods(pwUser.id), ["password"]);
+  assert.deepEqual(authMethods.getReauthMethods(hubUser.id), ["hub"]);
+
+  const staleSession = createSession(hubUser.id, null, null, { reauthenticated: false });
+  const guardedRes = await reauthApp.request("/api/hub-link/sign-in", {
+    method: "PUT",
+    headers: {
+      authorization: `Bearer ${staleSession.token}`,
+      "content-type": "application/json",
+    },
+    body: JSON.stringify({ allowSignIn: true }),
+  });
+  assert.equal(guardedRes.status, 401);
+  const guardedBody = (await guardedRes.json()) as { error: string; methods: string[] };
+  assert.equal(guardedBody.error, "reauth_required");
+  assert.deepEqual(guardedBody.methods, ["hub"]);
+
+  let exchangeAccountId = "acct-hub-1";
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = async (input) => {
+    const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
+    if (url.endsWith("/v1/sign-in")) {
+      return new Response(
+        JSON.stringify({ requestId: "req-reauth-1", expiresAt: Date.now() + 60_000 }),
+        { status: 201, headers: { "content-type": "application/json" } },
+      );
+    }
+    if (url.endsWith("/v1/sign-in/exchange")) {
+      return new Response(JSON.stringify({ accountId: exchangeAccountId, handle: "hubhandle" }), {
+        status: 200,
+        headers: { "content-type": "application/json" },
+      });
+    }
+    if (url.endsWith("/v1/link")) {
+      return new Response(
+        JSON.stringify({ status: "linked", handle: "hubhandle", accountId: exchangeAccountId }),
+        { status: 200, headers: { "content-type": "application/json" } },
+      );
+    }
+    return new Response(null, { status: 404 });
+  };
+  t.onTestFinished(() => {
+    globalThis.fetch = originalFetch;
+  });
+
+  const startRes = await reauthApp.request("/api/auth/hub/direct/start", {
+    method: "POST",
+    headers: { host: "127.0.0.1:2875" },
+  });
+  assert.equal(startRes.status, 200);
+  const started = (await startRes.json()) as { state: string; verifier: string };
+
+  const reauthRes = await reauthApp.request("/api/auth/reauth", {
+    method: "POST",
+    headers: {
+      authorization: `Bearer ${staleSession.token}`,
+      "content-type": "application/json",
+    },
+    body: JSON.stringify({
+      hub: { code: "hub-code-1", state: started.state, verifier: started.verifier },
+    }),
+  });
+  assert.equal(reauthRes.status, 200);
+  assert.equal(auth.isRecentlyAuthenticated(`Bearer ${staleSession.token}`), true);
+
+  const otherStale = createSession(pwUser.id, null, null, { reauthenticated: false });
+  const start2 = (await (
+    await reauthApp.request("/api/auth/hub/direct/start", {
+      method: "POST",
+      headers: { host: "127.0.0.1:2875" },
+    })
+  ).json()) as { state: string; verifier: string };
+  exchangeAccountId = "acct-hub-1";
+  const mismatchRes = await reauthApp.request("/api/auth/reauth", {
+    method: "POST",
+    headers: {
+      authorization: `Bearer ${otherStale.token}`,
+      "content-type": "application/json",
+    },
+    body: JSON.stringify({
+      hub: { code: "hub-code-2", state: start2.state, verifier: start2.verifier },
+    }),
+  });
+  assert.equal(mismatchRes.status, 403);
+  assert.equal(((await mismatchRes.json()) as { error: string }).error, "account_mismatch");
+  assert.equal(auth.isRecentlyAuthenticated(`Bearer ${otherStale.token}`), false);
 });

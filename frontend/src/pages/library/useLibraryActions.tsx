@@ -58,6 +58,7 @@ import {
   getLibraryTrackReplacementJob,
   invalidateLibraryViews,
   reSearchLibraryTrack,
+  reSearchLibraryAlbum,
   updateLibraryArtist,
   updateLibraryFavorites,
   type MonitoringResult,
@@ -538,6 +539,7 @@ export function useLibraryActions({
   const [trackDownloadStates, setTrackDownloadStates] = useState<
     Record<string, TrackDownloadState>
   >({});
+  const [albumResearchStates, setAlbumResearchStates] = useState<Record<string, boolean>>({});
   const [trackResearchStates, setTrackResearchStates] = useState<Record<string, boolean>>({});
   const [manualReplacement, setManualReplacement] = useState<ManualSearchJob | null>(null);
   const [libraryRemoval, setLibraryRemoval] = useState<LibraryRemoval | null>(null);
@@ -964,6 +966,23 @@ export function useLibraryActions({
     },
     [canAddTracks, isPreviewLibrary, showError, showSuccess],
   );
+
+  const handleReSearchLibraryAlbum = async (album: LibraryAlbum) => {
+    if (isPreviewLibrary || !canAddTracks) return;
+    setAlbumResearchStates((current) => ({ ...current, [album.id]: true }));
+    try {
+      const result = await reSearchLibraryAlbum(album.id);
+      showSuccess(
+        result.queued
+          ? `Queued replacement searches for ${album.title || "album"}`
+          : "No tracks have a known source to re-search",
+      );
+    } catch (requestError) {
+      showError(getApiErrorMessage(requestError, "Failed to queue album replacement searches"));
+    } finally {
+      setAlbumResearchStates(({ [album.id]: _, ...rest }) => rest);
+    }
+  };
 
   const albumAvailability = useCallback(
     (album: LibraryAlbum | null | undefined) => {
@@ -1427,6 +1446,17 @@ export function useLibraryActions({
               label: "Match album",
               icon: Fingerprint,
               onSelect: () => setMatchAlbum({ album, artist: artist ?? null }),
+            },
+          ]
+        : []),
+      ...(canAddTracks && !isPreviewLibrary && album.sources.includes("aurral")
+        ? [
+            {
+              id: "research",
+              label: "Re-search",
+              icon: RefreshCw,
+              disabled: albumResearchStates[album.id] === true,
+              onSelect: () => handleReSearchLibraryAlbum(album),
             },
           ]
         : []),

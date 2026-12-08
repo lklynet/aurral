@@ -305,15 +305,24 @@ export default new Hono<AppEnv>()
 
     const token = randomBytes(32).toString("base64url");
     const { id: instanceId, secret } = getShareInstance();
+    let fetchError: unknown = null;
     const response = await hubRequest(SHARE_ORIGIN, "/v1/links", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ instanceId, secret, token, userName }),
-    }).catch(() => null);
+    }).catch((error: unknown) => {
+      fetchError = error;
+      return null;
+    });
     const started = response?.ok
       ? v.safeParse(startedSchema, await response.json().catch(() => null))
       : null;
     if (!started?.success) {
+      logger.warn("onboarding", "Failed to start onboarding hub link", {
+        origin: SHARE_ORIGIN,
+        status: response?.status ?? null,
+        error: fetchError instanceof Error ? fetchError.message : undefined,
+      });
       return c.json({ error: "Couldn't reach aurral.org. Try again." }, 502);
     }
 

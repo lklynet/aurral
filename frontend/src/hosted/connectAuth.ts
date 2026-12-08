@@ -394,10 +394,19 @@ async function authorizeUrl(
       ...normalizeReauthTargetFields(options),
     }),
   );
+  const codeChallenge = await sha256Base64Url(codeVerifier);
+  if (clientId === "desktop" && options?.provider) {
+    const url = new URL(`${origin}/account/sign-in/${encodeURIComponent(options.provider)}`);
+    url.searchParams.set("desktop", "1");
+    url.searchParams.set("redirect_uri", redirectUri);
+    url.searchParams.set("code_challenge", codeChallenge);
+    url.searchParams.set("state", state);
+    return url.toString();
+  }
   const url = new URL(`${origin}/connect/authorize`);
   url.searchParams.set("client_id", clientId);
   url.searchParams.set("redirect_uri", redirectUri);
-  url.searchParams.set("code_challenge", await sha256Base64Url(codeVerifier));
+  url.searchParams.set("code_challenge", codeChallenge);
   url.searchParams.set("state", state);
   if (options?.provider) url.searchParams.set("provider", options.provider);
   return url.toString();

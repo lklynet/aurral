@@ -1229,6 +1229,22 @@ function parsePopupTxPayload(raw: string): PopupTxPayload | null {
   }
 }
 
+const desktopTxSchema = v.object({
+  redirectUri: v.string(),
+  codeChallenge: v.string(),
+  state: v.string(),
+  provider: v.string(),
+});
+
+function parseDesktopTxPayload(raw: string) {
+  try {
+    const parsed = v.safeParse(desktopTxSchema, JSON.parse(raw));
+    return parsed.success ? parsed.output : null;
+  } catch {
+    return null;
+  }
+}
+
 function renderPopupCompleteHtml(
   c: Context<Env>,
   origin: string,
@@ -1390,6 +1406,164 @@ async function handlePopupCompletePost(c: Context<Env>) {
     state: stored.state,
     ...(stored.provider && { provider: stored.provider }),
   });
+}
+
+async function consumeDesktopTx(c: Context<Env>) {
+  const tx = (c.req.query("tx") ?? "").trim();
+  const txCookie = getCookie(c, "aurral_desktop_tx") ?? "";
+  deleteCookie(c, "aurral_desktop_tx", { path: "/account/desktop-complete" });
+  if (!tx || tx.length > 128 || tx !== txCookie) {
+    return {
+      error: c.html(connectErrorPage("That sign-in request isn't valid. Try starting again."), 400),
+    };
+  }
+  const txHash = await sha256Hex(tx);
+  const row = await c.env.DB.prepare(
+    "SELECT id, value, expires_at FROM verifications WHERE identifier = ? LIMIT 1",
+  )
+    .bind(`desktop-tx:${txHash}`)
+    .first<{ id: string; value: string; expires_at: string }>();
+  if (!row || isExpiredTimestamp(row.expires_at)) {
+    if (row) await c.env.DB.prepare("DELETE FROM verifications WHERE id = ?").bind(row.id).run();
+    return {
+      error: c.html(connectErrorPage("That sign-in request expired. Try starting again."), 400),
+    };
+  }
+  const consumed = await c.env.DB.prepare("DELETE FROM verifications WHERE id = ?")
+    .bind(row.id)
+    .run();
+  if (!consumed.meta.changes) {
+    return {
+      error: c.html(connectErrorPage("That sign-in request was already used. Try again."), 400),
+    };
+  }
+  const stored = parseDesktopTxPayload(row.value);
+  const { appOrigin } = connectConfig(c.env);
+  if (!stored || !isAllowedRedirectUri("desktop", stored.redirectUri, appOrigin)) {
+    return {
+      error: c.html(connectErrorPage("That sign-in request isn't valid. Try starting again."), 400),
+    };
+  }
+  return { stored };
+}
+
+async function handleDesktopCompleteGet(c: Context<Env>) {
+  const loaded = await consumeDesktopTx(c);
+  if ("error" in loaded) return loaded.error;
+  const { stored } = loaded;
+
+  const destination = new URL(stored.redirectUri);
+  const session = await sessionOf(c);
+  if (c.req.query("error") || !session) {
+    destination.searchParams.set("error", "sign_in");
+    destination.searchParams.set("state", stored.state);
+    return c.redirect(destination.toString(), 302);
+  }
+
+  const { code } = await createConnectAuthCode(c.env.DB, {
+    accountId: session.user.id,
+    clientId: "desktop",
+    redirectUri: stored.redirectUri,
+    codeChallenge: stored.codeChallenge,
+  });
+  destination.searchParams.set("code", code);
+  destination.searchParams.set("state", stored.state);
+  c.header("content-security-policy", pageCsp(formActionForRedirect(stored.redirectUri)));
+  return c.redirect(destination.toString(), 302);
+}
+
+async function startPopupSocialSignIn(c: Context<Env>, provider: string) {
+  const clientId = c.req.query("client_id") === "hosted" ? "hosted" : "web";
+  const origin = isAllowedPopupOrigin(c.req.query("origin") ?? "");
+  const codeChallenge = (c.req.query("code_challenge") ?? "").trim();
+  const state = (c.req.query("state") ?? "").trim();
+  if (!origin || !PKCE_CHALLENGE.test(codeChallenge) || !STATE_PATTERN.test(state)) {
+    return c.html(connectErrorPage("That sign-in request isn't valid. Try starting again."), 400);
+  }
+  const tx = toBase64UrlBytes(crypto.getRandomValues(new Uint8Array(24)));
+  const txHash = await sha256Hex(tx);
+  const now = Date.now();
+  const nowIso = new Date(now).toISOString();
+  const expiresIso = new Date(now + 10 * 60 * 1000).toISOString();
+  const id = toBase64UrlBytes(crypto.getRandomValues(new Uint8Array(18)));
+  await c.env.DB.prepare(
+    "INSERT INTO verifications (id, identifier, value, expires_at, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?)",
+  )
+    .bind(
+      id,
+      `popup-tx:${txHash}`,
+      JSON.stringify({ origin, codeChallenge, state, clientId, provider }),
+      expiresIso,
+      nowIso,
+      nowIso,
+    )
+    .run();
+  const query = new URLSearchParams({ tx });
+  const callbackURL = `/account/popup-complete?${query}`;
+  const errorCallbackURL = `/account/popup-complete?${query}&error=sign_in`;
+  const { headers, response } = await authFor(c.env).api.signInSocial({
+    body: { provider, callbackURL, errorCallbackURL, disableRedirect: true },
+    returnHeaders: true,
+  });
+  if (!response.url) return c.redirect(errorCallbackURL);
+  forwardCookies(c, headers);
+  setCookie(c, "aurral_popup_tx", tx, {
+    httpOnly: true,
+    sameSite: "Lax",
+    secure: c.env.HUB_ORIGIN.startsWith("https://"),
+    path: "/account/popup-complete",
+    maxAge: 600,
+  });
+  return c.redirect(response.url);
+}
+
+async function startDesktopSocialSignIn(c: Context<Env>, provider: string) {
+  const { appOrigin } = connectConfig(c.env);
+  const redirectUri = (c.req.query("redirect_uri") ?? "").trim();
+  const codeChallenge = (c.req.query("code_challenge") ?? "").trim();
+  const state = (c.req.query("state") ?? "").trim();
+  if (
+    !isAllowedRedirectUri("desktop", redirectUri, appOrigin) ||
+    !PKCE_CHALLENGE.test(codeChallenge) ||
+    !STATE_PATTERN.test(state)
+  ) {
+    return c.html(connectErrorPage("That sign-in request isn't valid. Try starting again."), 400);
+  }
+  const tx = toBase64UrlBytes(crypto.getRandomValues(new Uint8Array(24)));
+  const txHash = await sha256Hex(tx);
+  const now = Date.now();
+  const nowIso = new Date(now).toISOString();
+  const expiresIso = new Date(now + 10 * 60 * 1000).toISOString();
+  const id = toBase64UrlBytes(crypto.getRandomValues(new Uint8Array(18)));
+  await c.env.DB.prepare(
+    "INSERT INTO verifications (id, identifier, value, expires_at, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?)",
+  )
+    .bind(
+      id,
+      `desktop-tx:${txHash}`,
+      JSON.stringify({ redirectUri, codeChallenge, state, provider }),
+      expiresIso,
+      nowIso,
+      nowIso,
+    )
+    .run();
+  const query = new URLSearchParams({ tx });
+  const callbackURL = `/account/desktop-complete?${query}`;
+  const errorCallbackURL = `/account/desktop-complete?${query}&error=sign_in`;
+  const { headers, response } = await authFor(c.env).api.signInSocial({
+    body: { provider, callbackURL, errorCallbackURL, disableRedirect: true },
+    returnHeaders: true,
+  });
+  if (!response.url) return c.redirect(errorCallbackURL);
+  forwardCookies(c, headers);
+  setCookie(c, "aurral_desktop_tx", tx, {
+    httpOnly: true,
+    sameSite: "Lax",
+    secure: c.env.HUB_ORIGIN.startsWith("https://"),
+    path: "/account/desktop-complete",
+    maxAge: 600,
+  });
+  return c.redirect(response.url);
 }
 
 const pages = new Hono<Env>()
@@ -1584,56 +1758,12 @@ const pages = new Hono<Env>()
   })
   .get("/account/popup-complete", async (c) => handlePopupCompleteGet(c))
   .post("/account/popup-complete", async (c) => handlePopupCompletePost(c))
+  .get("/account/desktop-complete", async (c) => handleDesktopCompleteGet(c))
   .get("/account/sign-in/:provider", async (c) => {
     const provider = c.req.param("provider");
     if (!signInProviders(c.env).includes(provider)) return c.notFound();
-    if (c.req.query("popup") === "1") {
-      const clientId = c.req.query("client_id") === "hosted" ? "hosted" : "web";
-      const origin = isAllowedPopupOrigin(c.req.query("origin") ?? "");
-      const codeChallenge = (c.req.query("code_challenge") ?? "").trim();
-      const state = (c.req.query("state") ?? "").trim();
-      if (!origin || !PKCE_CHALLENGE.test(codeChallenge) || !STATE_PATTERN.test(state)) {
-        return c.html(
-          connectErrorPage("That sign-in request isn't valid. Try starting again."),
-          400,
-        );
-      }
-      const tx = toBase64UrlBytes(crypto.getRandomValues(new Uint8Array(24)));
-      const txHash = await sha256Hex(tx);
-      const now = Date.now();
-      const nowIso = new Date(now).toISOString();
-      const expiresIso = new Date(now + 10 * 60 * 1000).toISOString();
-      const id = toBase64UrlBytes(crypto.getRandomValues(new Uint8Array(18)));
-      await c.env.DB.prepare(
-        "INSERT INTO verifications (id, identifier, value, expires_at, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?)",
-      )
-        .bind(
-          id,
-          `popup-tx:${txHash}`,
-          JSON.stringify({ origin, codeChallenge, state, clientId, provider }),
-          expiresIso,
-          nowIso,
-          nowIso,
-        )
-        .run();
-      const query = new URLSearchParams({ tx });
-      const callbackURL = `/account/popup-complete?${query}`;
-      const errorCallbackURL = `/account/popup-complete?${query}&error=sign_in`;
-      const { headers, response } = await authFor(c.env).api.signInSocial({
-        body: { provider, callbackURL, errorCallbackURL, disableRedirect: true },
-        returnHeaders: true,
-      });
-      if (!response.url) return c.redirect(errorCallbackURL);
-      forwardCookies(c, headers);
-      setCookie(c, "aurral_popup_tx", tx, {
-        httpOnly: true,
-        sameSite: "Lax",
-        secure: c.env.HUB_ORIGIN.startsWith("https://"),
-        path: "/account/popup-complete",
-        maxAge: 600,
-      });
-      return c.redirect(response.url);
-    }
+    if (c.req.query("desktop") === "1") return startDesktopSocialSignIn(c, provider);
+    if (c.req.query("popup") === "1") return startPopupSocialSignIn(c, provider);
     const code = normalizeCode(c.req.query("code"));
     const next = normalizeNext(c.req.query("next"));
     const { headers, response } = await authFor(c.env).api.signInSocial({
