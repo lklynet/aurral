@@ -280,3 +280,152 @@ test("a track request takes its album artist from the album's main artist", asyn
   assert.equal(common.albumArtist, "Stéphane Pompougnac");
   assert.equal(common.mbAlbumArtistId?.[0], albumArtist);
 });
+
+test("a download takes its disc subtitle from the chosen release medium or clears an uploader subtitle", async (t) => {
+  const releaseMbid = "e4e4e4e4-e4e4-4e4e-8e4e-e4e4e4e4e4e4";
+  const albumMbid = "e5e5e5e5-e5e5-4e5e-8e5e-e5e5e5e5e5e4";
+  const disc1Track = "11111111-1111-4111-8111-111111111112";
+  const disc2Track = "22222222-2222-4222-8222-222222222223";
+  stubFetch(t, (url) =>
+    url.pathname === `/v1/album/${albumMbid}`
+      ? json({
+          id: albumMbid,
+          title: "Double Album",
+          artistId: KENDRICK,
+          artists: [{ id: KENDRICK, name: "Kendrick Lamar" }],
+          releases: [
+            {
+              id: releaseMbid,
+              status: "Official",
+              media: [
+                { position: 1, format: "CD", name: "Dawn" },
+                { position: 2, format: "CD", name: "" },
+              ],
+              tracks: [
+                {
+                  id: "track-1",
+                  recordingId: disc1Track,
+                  title: "First Light",
+                  trackPosition: 1,
+                  mediumNumber: 1,
+                  artistId: KENDRICK,
+                },
+                {
+                  id: "track-2",
+                  recordingId: disc2Track,
+                  title: "Nightfall",
+                  trackPosition: 1,
+                  mediumNumber: 2,
+                  artistId: KENDRICK,
+                },
+              ],
+            },
+          ],
+        })
+      : json({}, 404),
+  );
+  const disc1 = makeAudio("disc1.flac", ["-c:a", "flac"]);
+  const disc2 = makeAudio("disc2.flac", ["-c:a", "flac"]);
+  await updateFile(disc1, { discSubtitle: ["Wrong Subtitle"] });
+  await updateFile(disc2, { discSubtitle: ["Bonus Disc"] });
+
+  await writeAudioMetadata(disc1, {
+    ...job,
+    albumMbid,
+    releaseMbid,
+    albumName: "Double Album",
+    trackName: "First Light",
+    trackMbid: disc1Track,
+    discNumber: 1,
+  });
+  await writeAudioMetadata(disc2, {
+    ...job,
+    albumMbid,
+    releaseMbid,
+    albumName: "Double Album",
+    trackName: "Nightfall",
+    trackMbid: disc2Track,
+    discNumber: 2,
+  });
+
+  assert.deepEqual((await parseFile(disc1)).common.discSubtitle, ["Dawn"]);
+  assert.equal((await parseFile(disc2)).common.discSubtitle, undefined);
+});
+
+test("a download replaces uploader edition tags with the chosen release's tags and clears stale ones", async (t) => {
+  const releaseMbid = "f4f4f4f4-f4f4-4f4f-8f4f-f4f4f4f4f4f4";
+  const albumMbid = "f5f5f5f5-f5f5-4f5f-8f5f-f5f5f5f5f5f5";
+  const track1Recording = "33333333-3333-4333-8333-333333333331";
+  const track1ReleaseTrack = "44444444-4444-4444-8444-444444444441";
+  stubFetch(t, (url) =>
+    url.pathname === `/v1/album/${albumMbid}`
+      ? json({
+          id: albumMbid,
+          title: "Chosen Edition",
+          artistId: KENDRICK,
+          artists: [{ id: KENDRICK, name: "Kendrick Lamar" }],
+          releases: [
+            {
+              id: releaseMbid,
+              status: "Official",
+              country: ["GB"],
+              label: ["RCA"],
+              media: [{ position: 1, format: "CD", name: "" }],
+              tracks: [
+                {
+                  id: track1ReleaseTrack,
+                  recordingId: track1Recording,
+                  title: "Track One",
+                  trackPosition: 1,
+                  mediumNumber: 1,
+                  artistId: KENDRICK,
+                },
+                {
+                  id: "55555555-5555-4555-8555-555555555552",
+                  recordingId: "66666666-6666-4666-8666-666666666662",
+                  title: "Track Two",
+                  trackPosition: 2,
+                  mediumNumber: 1,
+                  artistId: KENDRICK,
+                },
+              ],
+            },
+          ],
+        })
+      : json({}, 404),
+  );
+  const filePath = makeAudio("chosen-edition.flac", ["-c:a", "flac"]);
+  await updateFile(filePath, {
+    trackTotal: 14,
+    discTotal: 2,
+    releaseCountry: "US",
+    labels: ["Wrong Label"],
+    media: "Digital Media",
+    barcode: "828766642827",
+    catalogNumber: ["WRONG-CAT-1"],
+    discSubtitle: ["Bonus Disc"],
+    mbReleaseTrackId: "99999999-9999-4999-8999-999999999999",
+  });
+
+  await writeAudioMetadata(filePath, {
+    ...job,
+    albumMbid,
+    releaseMbid,
+    albumName: "Chosen Edition",
+    trackName: "Track One",
+    trackMbid: track1Recording,
+    trackNumber: 1,
+    discNumber: 1,
+  });
+
+  const { common } = await parseFile(filePath);
+  assert.equal(common.trackTotal, 2);
+  assert.equal(common.discTotal, 1);
+  assert.equal(common.releaseCountry, "GB");
+  assert.deepEqual(common.labels, ["RCA"]);
+  assert.equal(common.media, "CD");
+  assert.equal(common.mbReleaseTrackId, track1ReleaseTrack);
+  assert.equal(common.barcode, undefined);
+  assert.equal(common.catalogNumber, undefined);
+  assert.equal(common.discSubtitle, undefined);
+});
