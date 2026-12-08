@@ -26,6 +26,7 @@ const MAX_SESSIONS = 250;
 const sessions = new Map<string, ManualSearchSession>();
 const AUDIO_EXTENSIONS = new Set([
   ".aac",
+  ".aif",
   ".aiff",
   ".alac",
   ".ape",
