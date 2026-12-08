@@ -106,6 +106,7 @@ const READ_MARK_INTERVAL_MS = 5000;
 
 const AUDIO_EXTENSIONS = new Set([
   ".aac",
+  ".aif",
   ".aiff",
   ".ape",
   ".flac",

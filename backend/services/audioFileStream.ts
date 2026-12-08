@@ -6,6 +6,7 @@ import { sendFile } from "./fileResponses.ts";
 
 const AUDIO_CONTENT_TYPES = {
   aac: "audio/aac",
+  aif: "audio/x-aiff",
   aiff: "audio/x-aiff",
   flac: "audio/flac",
   m4a: "audio/mp4",

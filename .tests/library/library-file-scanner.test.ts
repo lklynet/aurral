@@ -179,7 +179,7 @@ test("scanMusicRoot isolates per-file errors within a batch and resolves untagge
     await mkdir(dirB, { recursive: true });
     const taggedPath = path.join(dirA, "01 Tagged.flac");
     const brokenPath = path.join(dirA, "02 Broken.flac");
-    const untaggedPath = path.join(dirB, "01 Untagged.flac");
+    const untaggedPath = path.join(dirB, "01 Untagged.aif");
     await writeFile(taggedPath, "tagged");
     await writeFile(brokenPath, "broken");
     await writeFile(untaggedPath, "untagged");
