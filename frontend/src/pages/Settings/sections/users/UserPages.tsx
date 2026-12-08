@@ -173,7 +173,7 @@ export function EditUserPage({ user }: { user: SettingsUser }) {
       try {
         await apply();
       } catch (err) {
-        if (!isReauthRequiredError(err) || !(await promptReauth())) throw err;
+        if (!isReauthRequiredError(err) || !(await promptReauth(err))) throw err;
         await apply();
       }
       showSuccess("User updated");

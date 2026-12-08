@@ -18,6 +18,7 @@ import {
   type AurralDesktop,
   type LocalServerState,
 } from "../../../lib/desktop.ts";
+import { channelForServerVersion } from "../../../lib/hostedChannel.ts";
 import { isRecord } from "../../../lib/isRecord.ts";
 import { DotLoader } from "../components/DotLoader";
 import { ChevronLeft, ChevronRight } from "../components/icons";
@@ -36,6 +37,7 @@ import {
   normalizeAddress,
   saveServer,
 } from "../utils/server.ts";
+import { needsHostedChannelSwitch, setHostedChannelCookie } from "./channel.ts";
 import { checkServer } from "./checkServer.ts";
 import {
   approveConnectLink,
@@ -454,6 +456,12 @@ function CustomServerForm({
     setChecking(false);
     if (!server) {
       onError(`Couldn't reach ${hostOf(normalized)}.`);
+      return;
+    }
+    if (needsHostedChannelSwitch(server.version)) {
+      setHostedChannelCookie(channelForServerVersion(server.version));
+      saveServer({ address: normalized, token: "", username: "" });
+      continueAfterConnecting();
       return;
     }
     if (

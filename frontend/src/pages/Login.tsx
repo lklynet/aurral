@@ -15,11 +15,16 @@ import {
   hostOf,
   updateActiveServer,
 } from "../utils/server.ts";
-import { approveHubServerSignIn, consumeHostedLoginNotice } from "../hosted/connectAuth.ts";
+import {
+  approveHubServerSignIn,
+  consumeHostedLoginNotice,
+  randomBase64Url,
+  sha256Base64Url,
+} from "../hosted/connectAuth.ts";
 import { asApiError, setStoredAuth } from "../utils/api/core.ts";
 import { authClient } from "../utils/api/clients/auth.ts";
 import { parseResponse } from "hono/client";
-import { DESKTOP_HUB_SIGN_IN_FEATURE } from "../../../lib/desktop.ts";
+import { DESKTOP_HUB_SIGN_IN_FEATURE, DESKTOP_OIDC_SIGN_IN_FEATURE } from "../../../lib/desktop.ts";
 
 const buildApiUrl = (path: string) => {
   const basePath = getAppBasePath();
@@ -28,6 +33,7 @@ const buildApiUrl = (path: string) => {
 };
 
 type HubPhase = "idle" | "starting" | "browser" | "completing";
+type OidcPhase = "idle" | "starting" | "browser" | "completing";
 type DirectHubStart = NonNullable<
   Awaited<
     ReturnType<typeof parseResponse<Awaited<ReturnType<typeof authClient.hub.direct.start.$post>>>>
@@ -45,10 +51,27 @@ function formatHubSignInFailure(failure: unknown) {
   return serverMessage || "Couldn't sign in with Aurral. Try again.";
 }
 
-function resolveHubButtonLabel(hubPhase: HubPhase, startingSso: boolean) {
+function resolveHubButtonLabel(hubPhase: HubPhase) {
   if (hubPhase === "completing") return "Signing in…";
-  if (startingSso) return "Opening aurral.org…";
+  if (hubPhase !== "idle") return "Opening aurral.org…";
   return "Sign in with Aurral";
+}
+
+function resolveOidcButtonLabel(oidcPhase: OidcPhase) {
+  if (oidcPhase === "completing") return "Signing in…";
+  if (oidcPhase !== "idle") return "Opening SSO…";
+  return "Sign in with SSO";
+}
+
+function formatOidcSignInFailure(failure: unknown) {
+  const apiError = asApiError(failure);
+  if (apiError?.response?.status === 429) {
+    return "Too many sign-in attempts. Wait a few minutes, then try again.";
+  }
+  const data = apiError?.response?.data;
+  const serverMessage =
+    data && typeof data === "object" && typeof data.error === "string" ? data.error : null;
+  return serverMessage || "Single sign-on didn't finish. Try again.";
 }
 
 function isDesktopHubSignInSupported(bootstrap: ReturnType<typeof useAuth>["bootstrap"]) {
@@ -59,14 +82,25 @@ function isDesktopHubSignInSupported(bootstrap: ReturnType<typeof useAuth>["boot
   );
 }
 
+function isDesktopOidcSignInSupported(bootstrap: ReturnType<typeof useAuth>["bootstrap"]) {
+  return (
+    desktop !== null &&
+    Boolean(bootstrap?.oidcEnabled) &&
+    Boolean(bootstrap?.api.features.includes(DESKTOP_OIDC_SIGN_IN_FEATURE))
+  );
+}
+
 function resolveLoginAuthFlags(bootstrap: ReturnType<typeof useAuth>["bootstrap"]) {
-  const oidcEnabled = !HOSTED && Boolean(bootstrap?.oidcEnabled);
-  const googleEnabled = !HOSTED && Boolean(bootstrap?.googleLoginEnabled);
+  const desktopOidcEnabled = isDesktopOidcSignInSupported(bootstrap);
   const desktopHubEnabled = isDesktopHubSignInSupported(bootstrap);
-  const hubEnabled = (!HOSTED && Boolean(bootstrap?.hubSignInEnabled)) || desktopHubEnabled;
+  const webBootstrap = HOSTED ? null : bootstrap;
+  const oidcEnabled = Boolean(webBootstrap?.oidcEnabled) || desktopOidcEnabled;
+  const googleEnabled = Boolean(webBootstrap?.googleLoginEnabled);
+  const hubEnabled = Boolean(webBootstrap?.hubSignInEnabled) || desktopHubEnabled;
   const hasSsoOption = oidcEnabled || googleEnabled;
   const passwordSignIn = !(oidcEnabled && bootstrap?.oidcOnly);
   return {
+    desktopOidcEnabled,
     oidcEnabled,
     googleEnabled,
     desktopHubEnabled,
@@ -102,17 +136,24 @@ function LoginCardHeader({
   );
 }
 
-function LoginBrowserWaitingCard({ logo }: { logo: ReturnType<typeof useSiteLogo> }) {
+function LoginBrowserWaitingCard({
+  logo,
+  provider,
+}: {
+  logo: ReturnType<typeof useSiteLogo>;
+  provider: "hub" | "oidc";
+}) {
+  const subtitle =
+    provider === "oidc"
+      ? "Finish signing in with SSO in your browser. It will return to a local 127.0.0.1 address on this computer, then bring you back here."
+      : "Sign in with your Aurral account in your browser. It will return to a local 127.0.0.1 address on this computer, then bring you back here.";
   return (
     <main className="login-page">
       <div className="login-card">
         <div className="login-header">
           <img src={logo.src} alt="Aurral" className={`login-logo${logo.className}`} />
           <h1 className="login-title">Finish in your browser</h1>
-          <p className="login-subtitle">
-            Sign in with your Aurral account in your browser. It will return to a local 127.0.0.1
-            address on this computer, then bring you back here.
-          </p>
+          <p className="login-subtitle">{subtitle}</p>
         </div>
         <div className="hosted-actions">
           <button
@@ -135,6 +176,7 @@ function LoginSsoSection({
   googleEnabled,
   startingSso,
   hubPhase,
+  oidcPhase,
   localFormVisible,
   onHubLogin,
   onOidcLogin,
@@ -146,6 +188,7 @@ function LoginSsoSection({
   googleEnabled: boolean;
   startingSso: boolean;
   hubPhase: HubPhase;
+  oidcPhase: OidcPhase;
   localFormVisible: boolean;
   onHubLogin: () => void;
   onOidcLogin: () => void;
@@ -160,7 +203,7 @@ function LoginSsoSection({
           onClick={onHubLogin}
           disabled={startingSso}
         >
-          {startingSso ? (
+          {hubPhase !== "idle" ? (
             <DotLoader size="sm" label={null} />
           ) : (
             <img
@@ -170,7 +213,7 @@ function LoginSsoSection({
               className={`auth-brand-mark${logo.className}`}
             />
           )}
-          {resolveHubButtonLabel(hubPhase, startingSso)}
+          {resolveHubButtonLabel(hubPhase)}
         </button>
       )}
       {oidcEnabled && (
@@ -180,8 +223,8 @@ function LoginSsoSection({
           onClick={onOidcLogin}
           disabled={startingSso}
         >
-          {startingSso ? <DotLoader size="sm" label={null} /> : null}
-          {startingSso ? "Opening SSO…" : "Sign in with SSO"}
+          {oidcPhase !== "idle" ? <DotLoader size="sm" label={null} /> : null}
+          {resolveOidcButtonLabel(oidcPhase)}
         </button>
       )}
       {googleEnabled && (
@@ -447,6 +490,115 @@ function useHubSignIn({
   return { hubPhase, handleHubLogin };
 }
 
+const GENERIC_SIGN_IN_ERRORS = new Set(["failed", "invalid_request", "not_started"]);
+
+function formatDesktopOidcError(error: string) {
+  if (error === "cancelled") return null;
+  return GENERIC_SIGN_IN_ERRORS.has(error) ? "Single sign-on didn't finish. Try again." : error;
+}
+
+function useOidcSignIn({
+  desktopOidcEnabled,
+  startingSso,
+  setStartingSso,
+  setError,
+}: {
+  desktopOidcEnabled: boolean;
+  startingSso: boolean;
+  setStartingSso: (value: boolean) => void;
+  setError: (value: string) => void;
+}) {
+  const [oidcPhase, setOidcPhase] = useState<OidcPhase>("idle");
+  const attemptRef = useRef(0);
+  const activeRef = useRef(false);
+
+  useEffect(
+    () => () => {
+      attemptRef.current += 1;
+      if (activeRef.current) {
+        activeRef.current = false;
+        void desktop?.invoke("signIn:cancel");
+      }
+    },
+    [],
+  );
+
+  const completeDesktopOidcSignIn = async (isCurrent: () => boolean) => {
+    if (!desktop || !activeServer) return false;
+    activeRef.current = true;
+    const redirectUri = await desktop.invoke("signIn:begin", "/api/auth/oidc/callback");
+    const codeVerifier = randomBase64Url(32);
+    const codeChallenge = await sha256Base64Url(codeVerifier);
+    if (!isCurrent()) {
+      void desktop.invoke("signIn:cancel");
+      return false;
+    }
+
+    const authorizeUrl = new URL(`${activeServer.address}/api/auth/oidc/login`);
+    authorizeUrl.searchParams.set("app_redirect", redirectUri);
+    authorizeUrl.searchParams.set("code_challenge", codeChallenge);
+
+    setOidcPhase("browser");
+    const outcome = await desktop.invoke("signIn:finish", authorizeUrl.toString());
+    if (!isCurrent()) return false;
+    if ("error" in outcome) {
+      const message = formatDesktopOidcError(outcome.error);
+      if (message) setError(message);
+      return false;
+    }
+
+    setOidcPhase("completing");
+    const session = await parseResponse(
+      authClient.oidc.exchange.$post({
+        json: { code: outcome.code, code_verifier: codeVerifier },
+      }),
+    );
+    if (!isCurrent()) return false;
+    if (!("token" in session) || !session.token) {
+      setError("Single sign-on didn't finish. Try again.");
+      return false;
+    }
+    activeRef.current = false;
+    updateActiveServer({ token: session.token, username: session.user.username });
+    window.location.reload();
+    return true;
+  };
+
+  const handleOidcLogin = async () => {
+    if (startingSso) return;
+    rememberShareImport();
+    if (!desktopOidcEnabled || !desktop || !activeServer) {
+      setStartingSso(true);
+      setOidcPhase("starting");
+      window.location.assign(buildApiUrl("/api/auth/oidc/login"));
+      return;
+    }
+
+    const attempt = ++attemptRef.current;
+    const isCurrent = () => attemptRef.current === attempt;
+    let completed = false;
+    setStartingSso(true);
+    setOidcPhase("starting");
+    setError("");
+
+    try {
+      completed = await completeDesktopOidcSignIn(isCurrent);
+    } catch (failure) {
+      if (!isCurrent()) return;
+      if (activeRef.current) void desktop.invoke("signIn:cancel");
+      setError(formatOidcSignInFailure(failure));
+    } finally {
+      if (isCurrent() && !completed) {
+        activeRef.current = false;
+        setOidcPhase("idle");
+        setStartingSso(false);
+      }
+    }
+  };
+
+  return { oidcPhase, handleOidcLogin };
+}
+
 function LoginLocalFallback({
   error,
   passwordSignIn,
@@ -509,6 +661,7 @@ const Login = () => {
   const { login, bootstrap, refreshAuth } = useAuth();
   const { signIn } = useAurralAccount();
   const {
+    desktopOidcEnabled,
     oidcEnabled,
     googleEnabled,
     desktopHubEnabled,
@@ -524,6 +677,13 @@ const Login = () => {
     desktopHubEnabled,
     signIn,
     refreshAuth,
+    startingSso,
+    setStartingSso,
+    setError,
+  });
+
+  const { oidcPhase, handleOidcLogin } = useOidcSignIn({
+    desktopOidcEnabled,
     startingSso,
     setStartingSso,
     setError,
@@ -546,19 +706,13 @@ const Login = () => {
     }
   };
 
-  const handleOidcLogin = () => {
-    if (startingSso) return;
-    setStartingSso(true);
-    rememberShareImport();
-    window.location.assign(buildApiUrl("/api/auth/oidc/login"));
-  };
-
   const handleGoogleLogin = () => {
     rememberShareImport();
     window.location.assign(buildApiUrl("/api/auth/google/login"));
   };
 
-  if (hubPhase === "browser") return <LoginBrowserWaitingCard logo={logo} />;
+  if (hubPhase === "browser") return <LoginBrowserWaitingCard logo={logo} provider="hub" />;
+  if (oidcPhase === "browser") return <LoginBrowserWaitingCard logo={logo} provider="oidc" />;
 
   return (
     <main className="login-page">
@@ -573,9 +727,10 @@ const Login = () => {
             googleEnabled={googleEnabled}
             startingSso={startingSso}
             hubPhase={hubPhase}
+            oidcPhase={oidcPhase}
             localFormVisible={localFormVisible}
             onHubLogin={() => void handleHubLogin()}
-            onOidcLogin={handleOidcLogin}
+            onOidcLogin={() => void handleOidcLogin()}
             onGoogleLogin={handleGoogleLogin}
           />
         )}

@@ -14,11 +14,7 @@ import { shareLinksClient } from "../../../utils/api/clients/shareLinks.ts";
 import { usersClient } from "../../../utils/api/clients/users.ts";
 import { clearAuthStorage, setStoredAuth } from "../../../utils/api/core.ts";
 import { invalidateBootstrapCache } from "../../../utils/appHealth.ts";
-import {
-  isReauthRequiredError,
-  promptReauth,
-  reauthConnectSession,
-} from "../../../utils/reauth.ts";
+import { isReauthRequiredError, promptReauth } from "../../../utils/reauth.ts";
 import { logIn } from "../../../utils/session.ts";
 import { AurralAccountView } from "../../../components/aurralAccount/AurralAccountView";
 import { DotLoader } from "../../../components/DotLoader";
@@ -41,7 +37,6 @@ import {
 } from "../SettingsLayout";
 import { SharedLinksSection } from "./SharedLinksSection";
 import { readApiError } from "../../../utils/api/errors.ts";
-import { activeServer, continueOnServer, HOSTED, isConnectServer } from "../../../utils/server.ts";
 
 const CONNECTED_LABELS: Partial<Record<string, string>> = {
   google: "Google",
@@ -67,77 +62,14 @@ function useConnectedNotice() {
   }, [location, navigate, showSuccess]);
 }
 
-function PasswordNeedsSignInNote({
-  user,
-  onRefreshed,
-  onError,
-  onLogout,
-}: {
-  user: { id?: number; username?: string } | null | undefined;
-  onRefreshed: () => void;
-  onError: (message: string) => void;
-  onLogout: () => void;
-}) {
-  if (HOSTED && isConnectServer(activeServer)) {
-    return (
-      <SettingsNote tone="warning">
-        Confirm on aurral.org to set a password.{" "}
-        <button
-          type="button"
-          className="settings-link"
-          onClick={() => {
-            void reauthConnectSession({ id: user?.id, username: user?.username })
-              .then((refreshed) => {
-                if (refreshed) onRefreshed();
-              })
-              .catch((err) =>
-                onError(
-                  err instanceof Error
-                    ? err.message
-                    : "Couldn't start aurral.org sign-in. Try again.",
-                ),
-              );
-          }}
-        >
-          Continue on aurral.org
-        </button>
-      </SettingsNote>
-    );
-  }
-  if (HOSTED) {
-    return (
-      <SettingsNote tone="warning">
-        Set a password on your server&apos;s own page.{" "}
-        <button type="button" className="settings-link" onClick={continueOnServer}>
-          Open it
-        </button>
-      </SettingsNote>
-    );
-  }
-  return (
-    <SettingsNote tone="warning">
-      Sign in again to set a password.{" "}
-      <button type="button" className="settings-link" onClick={onLogout}>
-        Sign in again
-      </button>
-    </SettingsNote>
-  );
-}
-
 async function savePasswordWithReauth(
   save: () => Promise<"oidc_reauth" | "signed_in">,
-  hasLocalPassword: boolean,
-  onNeedsSignIn: () => void,
 ): Promise<"oidc_reauth" | "signed_in" | null> {
   try {
     return await save();
   } catch (err) {
     if (!isReauthRequiredError(err)) throw err;
-    if (!hasLocalPassword) {
-      onNeedsSignIn();
-      return null;
-    }
-    if (!(await promptReauth())) return null;
+    if (!(await promptReauth(err))) return null;
     return save();
   }
 }
@@ -231,7 +163,7 @@ function passwordCopy(hasLocalPassword: boolean) {
 
 function PasswordGroup() {
   const formId = useId();
-  const { user, bootstrap, logout, refreshAuth } = useAuth();
+  const { user, bootstrap, refreshAuth } = useAuth();
   const { showSuccess, showError } = useToast();
   const queryClient = useQueryClient();
   const identities = useMyIdentities();
@@ -239,7 +171,6 @@ function PasswordGroup() {
   const [newPassword, setNewPassword] = useState("");
   const [confirmPassword, setConfirmPassword] = useState("");
   const [saving, setSaving] = useState(false);
-  const [needsSignIn, setNeedsSignIn] = useState(false);
 
   if (identities.isPending) return null;
 
@@ -294,9 +225,7 @@ function PasswordGroup() {
     if (!ready) return;
     setSaving(true);
     try {
-      const outcome = await savePasswordWithReauth(save, hasLocalPassword, () =>
-        setNeedsSignIn(true),
-      );
+      const outcome = await savePasswordWithReauth(save);
       if (outcome) await finishPasswordSave(outcome);
     } catch (err) {
       const failure = readApiError(err);
@@ -321,14 +250,6 @@ function PasswordGroup() {
           onNewPasswordChange={setNewPassword}
           onConfirmPasswordChange={setConfirmPassword}
         />
-        {needsSignIn ? (
-          <PasswordNeedsSignInNote
-            user={user}
-            onRefreshed={() => setNeedsSignIn(false)}
-            onError={showError}
-            onLogout={() => logout()}
-          />
-        ) : null}
         <SettingsActions>
           <button type="submit" className="btn btn-primary btn-sm" disabled={!(ready && !saving)}>
             {saving ? <DotLoader size="xs" label={null} /> : null}

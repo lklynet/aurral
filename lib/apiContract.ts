@@ -1,4 +1,8 @@
-import { DESKTOP_API_FEATURE, DESKTOP_HUB_SIGN_IN_FEATURE } from "./desktop.ts";
+import {
+  DESKTOP_API_FEATURE,
+  DESKTOP_HUB_SIGN_IN_FEATURE,
+  DESKTOP_OIDC_SIGN_IN_FEATURE,
+} from "./desktop.ts";
 
 export const API_VERSION = 2;
 
@@ -26,6 +30,7 @@ export const API_FEATURES = [
   "streamMp4",
   DESKTOP_API_FEATURE,
   DESKTOP_HUB_SIGN_IN_FEATURE,
+  DESKTOP_OIDC_SIGN_IN_FEATURE,
 ] as const;
 
 export type ApiFeature = (typeof API_FEATURES)[number];

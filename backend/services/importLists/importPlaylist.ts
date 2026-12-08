@@ -26,6 +26,9 @@ import {
   type NativeImportProvider,
 } from "../../../lib/importProviders.ts";
 import { playlistOperationQueue } from "../playlists/playlistOperationQueue.ts";
+import { importIdentityKey } from "../playlists/importIdentity.ts";
+import { playlistOperationQueue as playlistOperationJobs } from "../jobs/queues.ts";
+import { parseJobPayload } from "../jobs/queue.ts";
 import { logger } from "../logger.ts";
 import { pluginImportList } from "../plugins/pluginImportList.ts";
 
@@ -190,6 +193,20 @@ export function requireImportList(provider: string) {
   throw error;
 }
 
+// Only a synced import records where it came from, so only a synced import can repeat one.
+function importDedupeKey(
+  ownerUserId: number,
+  importSource: ReturnType<typeof normalizeImportSource> | null,
+) {
+  if (!importSource?.externalId) return undefined;
+  return importIdentityKey(ownerUserId, { ...importSource, externalId: importSource.externalId });
+}
+
+function otherQueuedPlaylistId(operationId: number, playlistId: string) {
+  const queued = parseJobPayload(playlistOperationJobs.getJob(operationId)?.payload)?.playlistId;
+  return typeof queued === "string" && queued !== playlistId ? queued : null;
+}
+
 export async function enqueueImportedPlaylist({
   ownerUserId,
   name,
@@ -237,19 +254,31 @@ export async function enqueueImportedPlaylist({
         lastSyncTrackCount: tracks.length,
       })
     : null;
-  const result = await playlistOperationQueue.enqueuePayload({
-    kind: "static-playlist-create",
-    label: "static-playlist:create",
-    playlistId: safePlaylistId,
-    name,
-    sourceName,
-    description,
-    tracks,
-    ownerUserId,
-    importSource,
-    ...(!importSource && { importProvider: provider }),
-    ...(!importSource && artworkUrl && { artworkUrl }),
-  });
+  const result = await playlistOperationQueue.enqueuePayload(
+    {
+      kind: "static-playlist-create",
+      label: "static-playlist:create",
+      playlistId: safePlaylistId,
+      name,
+      sourceName,
+      description,
+      tracks,
+      ownerUserId,
+      importSource,
+      ...(!importSource && { importProvider: provider }),
+      ...(!importSource && artworkUrl && { artworkUrl }),
+    },
+    { dedupeKey: importDedupeKey(ownerUserId, importSource) },
+  );
+  const queuedPlaylistId = otherQueuedPlaylistId(result.operationId, safePlaylistId);
+  if (queuedPlaylistId) {
+    logger.info("playlist-import", "Playlist import already queued", {
+      provider,
+      playlistId: queuedPlaylistId,
+      operationId: result.operationId,
+    });
+    return { ...result, playlistId: queuedPlaylistId, tracksQueued: 0, alreadyQueued: true };
+  }
   logger.info("playlist-import", "Playlist import queued", {
     provider,
     playlistName: name,
@@ -258,5 +287,10 @@ export async function enqueueImportedPlaylist({
     trackCount: tracks.length,
     ...(sourceStats && { skipped: sourceStats }),
   });
-  return { ...result, playlistId: safePlaylistId, tracksQueued: tracks.length };
+  return {
+    ...result,
+    playlistId: safePlaylistId,
+    tracksQueued: tracks.length,
+    alreadyQueued: false,
+  };
 }

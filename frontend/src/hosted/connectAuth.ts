@@ -137,7 +137,7 @@ function toBase64Url(bytes: Uint8Array): string {
   return btoa(binary).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/g, "");
 }
 
-function randomBase64Url(byteLength: number): string {
+export function randomBase64Url(byteLength: number): string {
   const bytes = new Uint8Array(byteLength);
   crypto.getRandomValues(bytes);
   return toBase64Url(bytes);
@@ -394,10 +394,19 @@ async function authorizeUrl(
       ...normalizeReauthTargetFields(options),
     }),
   );
+  const codeChallenge = await sha256Base64Url(codeVerifier);
+  if (clientId === "desktop" && options?.provider) {
+    const url = new URL(`${origin}/account/sign-in/${encodeURIComponent(options.provider)}`);
+    url.searchParams.set("desktop", "1");
+    url.searchParams.set("redirect_uri", redirectUri);
+    url.searchParams.set("code_challenge", codeChallenge);
+    url.searchParams.set("state", state);
+    return url.toString();
+  }
   const url = new URL(`${origin}/connect/authorize`);
   url.searchParams.set("client_id", clientId);
   url.searchParams.set("redirect_uri", redirectUri);
-  url.searchParams.set("code_challenge", await sha256Base64Url(codeVerifier));
+  url.searchParams.set("code_challenge", codeChallenge);
   url.searchParams.set("state", state);
   if (options?.provider) url.searchParams.set("provider", options.provider);
   return url.toString();

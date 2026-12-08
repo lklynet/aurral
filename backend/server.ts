@@ -19,6 +19,7 @@ import { registerShutdownHandler, shutdownJobWorkers } from "./services/jobs/wor
 import { stopConnect, syncConnect } from "./services/connect/connectClient.ts";
 import { stopManagedSlskd, syncManagedSlskd } from "./services/managedSlskd.ts";
 import { stopShareListener, syncShareListener } from "./services/shareLinks/shareListener.ts";
+import { loungeService } from "./services/loungeService.ts";
 import { stopAllPlugins } from "./services/plugins/pluginHost.ts";
 import { refreshInstalledPlugins } from "./services/plugins/pluginService.ts";
 import { asAppError } from "../lib/errors.ts";
@@ -97,6 +98,7 @@ const gracefulShutdown = async (signal: NodeJS.Signals | "disconnect") => {
   logger.info("system", `Received ${signal}, shutting down...`);
   stopPlaylistStatusBroadcasts();
   stopAllPlugins();
+  loungeService.clear();
   await Promise.all([shutdownJobWorkers({ timeoutMs: 5000 }), stopManagedSlskd()]);
   await stopConnect();
   await stopShareListener();

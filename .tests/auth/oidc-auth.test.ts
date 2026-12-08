@@ -468,6 +468,10 @@ test("an app's OIDC login returns to the app and trades its code with the PKCE v
     for (const query of [
       `app_redirect=https://evil.example/sso&code_challenge=${challenge}`,
       `app_redirect=aurralpocket://sso/&code_challenge=${challenge}`,
+      `app_redirect=http://127.0.0.1:4321/wrong&code_challenge=${challenge}`,
+      `app_redirect=http://127.0.0.1/api/auth/oidc/callback&code_challenge=${challenge}`,
+      `app_redirect=http://localhost:4321/api/auth/oidc/callback&code_challenge=${challenge}`,
+      `app_redirect=http://127.0.0.1:4321/api/auth/oidc/callback?foo=1&code_challenge=${challenge}`,
       "app_redirect=aurralpocket://sso",
       "app_redirect=aurralpocket://sso&code_challenge=short",
       `code_challenge=${challenge}`,
@@ -496,6 +500,50 @@ test("an app's OIDC login returns to the app and trades its code with the PKCE v
       { headers: { cookie: denied.cookie } },
     );
     assert.match(String(failed.headers.get("location")), /^aurralpocket:\/\/sso#error=/);
+
+    const loopbackRedirect = "http://127.0.0.1:45678/api/auth/oidc/callback";
+    const startDesktop = async () => {
+      const start = await app.request(
+        `/auth/oidc/login?app_redirect=${encodeURIComponent(loopbackRedirect)}&code_challenge=${challenge}`,
+      );
+      assert.equal(start.status, 302);
+      return {
+        redirect: new URL(String(start.headers.get("location"))),
+        cookie: requireFixture(String(start.headers.get("set-cookie")).split(";", 1)[0]),
+      };
+    };
+    const desktopPending = await createPendingOidcLogin({ start: startDesktop });
+    try {
+      const desktopCallback = await app.request(
+        `/sso/callback?state=${desktopPending.state}&code=authorization-code`,
+        { headers: { cookie: desktopPending.cookie } },
+      );
+      const desktopLocation = new URL(String(desktopCallback.headers.get("location")));
+      assert.equal(`${desktopLocation.origin}${desktopLocation.pathname}`, loopbackRedirect);
+      assert.equal(desktopLocation.hash, "");
+      const desktopCode = requireFixture(desktopLocation.searchParams.get("code"));
+      const desktopSignedIn = await exchange({ code: desktopCode, code_verifier: verifier });
+      assert.equal(desktopSignedIn.status, 200);
+      const { token: desktopToken } = v.parse(
+        v.object({ token: v.string() }),
+        await desktopSignedIn.json(),
+      );
+      assert.equal(getSessionByToken(desktopToken)?.user?.username, "callback-user-2");
+
+      const desktopDenied = await startDesktop();
+      const desktopFailed = await app.request(
+        `/sso/callback?state=${desktopDenied.redirect.searchParams.get("state")}&error=access_denied`,
+        { headers: { cookie: desktopDenied.cookie } },
+      );
+      const desktopErrorLocation = new URL(String(desktopFailed.headers.get("location")));
+      assert.equal(
+        `${desktopErrorLocation.origin}${desktopErrorLocation.pathname}`,
+        loopbackRedirect,
+      );
+      assert.ok(desktopErrorLocation.searchParams.get("error"));
+    } finally {
+      await desktopPending.close();
+    }
   } finally {
     await pending.close();
   }
