@@ -14,7 +14,9 @@ import {
 import {
   buildAlbumSearchTiers,
   buildTrackSearchTiers,
+  collectBypassQueries,
   selectRankedMatchAttempts,
+  shouldTryBypassQuery,
 } from "./downloadJobs/trackSearchQueries.ts";
 import {
   buildSourceCandidates,
@@ -998,21 +1000,32 @@ async function startNextSlskdQuery(params: {
   payload: SlskdPayload;
   job: SlskdJob;
   queries: string[];
+  bypassQueries: ReadonlySet<string>;
   startIndex: number;
   aggregated: SoulseekSearchItem[];
   seen: Set<string>;
   isCancelled: () => boolean;
   enough: (results: SoulseekSearchItem[]) => boolean;
 }): Promise<SlskdSearchStep> {
-  const { payload, job, queries, aggregated, seen, isCancelled, enough } = params;
+  const { payload, job, queries, bypassQueries, aggregated, seen, isCancelled, enough } = params;
   const searchIds = [...(payload.searchIds || [])];
   let index = params.startIndex;
+  const plainResultCount = () =>
+    queries
+      .slice(0, index)
+      .filter((previous) => !bypassQueries.has(previous))
+      .reduce((count, previous) => count + (searchResults.get(previous)?.length ?? 0), 0);
   while (index < queries.length && !enough(aggregated)) {
     const query = queries[index];
     if (query === undefined) break;
+    // A cached query costs no slskd search, so its hits are still worth having.
     const cached = searchResults.get(query);
     if (cached) {
       mergeSearchResults(aggregated, seen, cached, searchResultKey);
+      index += 1;
+      continue;
+    }
+    if (!shouldTryBypassQuery(query, bypassQueries, plainResultCount())) {
       index += 1;
       continue;
     }
@@ -1062,6 +1075,7 @@ async function advanceSlskdSearch(
   payload: SlskdPayload,
   job: SlskdJob,
   queries: string[],
+  bypassQueries: ReadonlySet<string>,
   resolvedTrack: SearchTrackRequest,
   searchOptions: SlskdSearchOptions,
 ): Promise<SlskdSearchStep> {
@@ -1101,6 +1115,7 @@ async function advanceSlskdSearch(
     payload,
     job,
     queries,
+    bypassQueries,
     startIndex: index,
     aggregated,
     seen,
@@ -1113,12 +1128,10 @@ async function prepareSlskdSearchContext(payload: SlskdPayload, job: SlskdJob) {
   const release = await attemptRelease(payload, job);
   const resolvedTrack = attemptTrackRequest(job, release, payload.track);
   const albumJobs = payload.albumGrab === true ? albumGrabJobs(payload) : null;
-  const queries =
-    payload.searchQueries ||
-    (albumJobs
-      ? buildAlbumSearchTiers({ ...resolvedTrack, compilation: release?.compilation === true })
-      : buildSlskdSearchTierGroups(resolvedTrack)
-    ).flatMap((tier) => tier.queries);
+  const tiers = albumJobs
+    ? buildAlbumSearchTiers({ ...resolvedTrack, compilation: release?.compilation === true })
+    : buildSlskdSearchTierGroups(resolvedTrack);
+  const queries = payload.searchQueries || tiers.flatMap((tier) => tier.queries);
   const currentTier = payload.upgradeForJobId
     ? downloadTracker.getJob(payload.upgradeForJobId)?.qualityTier
     : null;
@@ -1148,6 +1161,7 @@ async function prepareSlskdSearchContext(payload: SlskdPayload, job: SlskdJob) {
     resolvedTrack,
     albumJobs,
     queries,
+    bypassQueries: new Set(collectBypassQueries(tiers)),
     currentTier,
     deniedSourceKeys,
     searchOptions,
@@ -1372,6 +1386,7 @@ async function handleSearch(payload: SlskdPayload, helpers: SlskdHelpers) {
     { ...activePayload, searchQueries: context.queries },
     job,
     context.queries,
+    context.bypassQueries,
     context.resolvedTrack,
     context.searchOptions,
   );

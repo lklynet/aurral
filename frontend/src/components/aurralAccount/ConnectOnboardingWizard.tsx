@@ -367,7 +367,7 @@ async function updateHubLinkSignIn(allowSignIn: boolean) {
     return true;
   } catch (err) {
     if (!isReauthRequiredError(err)) throw err;
-    if (!(await promptReauth())) return false;
+    if (!(await promptReauth(err))) return false;
     await parseResponse(hubLinkClient["sign-in"].$put({ json: { allowSignIn } }));
     return true;
   }
