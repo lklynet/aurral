@@ -1011,6 +1011,32 @@ test(
 );
 
 test(
+  "a caller that read the file itself is not second-guessed by the decoder",
+  { skip: !hasFfmpeg },
+  async () => {
+    const dir = mkdtempSync(join(tmpdir(), "aurral-substituted-parser-"));
+    try {
+      const filePath = join(dir, "08 Get Lucky.flac");
+      // No audio at all: the parser below is what says this is Get Lucky. An
+      // album import that validated its own bytes reaches the validator this
+      // way, and decoding the path behind the parser would reject its file.
+      writeFileSync(filePath, Buffer.alloc(4 * 1024 * 1024));
+      const result = await validateDownloadedTrackFile({
+        request: GET_LUCKY,
+        filePath,
+        source: "soulseek",
+        options: {
+          parseFile: stubParseFile(stubParsed({ title: "Get Lucky", artist: "Daft Punk" })),
+        },
+      });
+      assert.equal(result.decision, POST_DOWNLOAD_DECISIONS.VERIFIED, JSON.stringify(result));
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  },
+);
+
+test(
   "a silent FLAC too small for its length fails before identity, and real audio of that length verifies",
   { skip: !hasFfmpeg },
   async () => {
