@@ -92,6 +92,10 @@ export async function cleanupIsolatedState(paths: IsolatedStatePaths) {
     await shutdownJobWorkers({ timeoutMs: 5000 });
   } catch {}
   try {
+    const { closeFilePublication } = await import("../../backend/services/downloadUtils.ts");
+    await closeFilePublication();
+  } catch {}
+  try {
     const { db } = await import("../../backend/config/db-sqlite.ts");
     if (db.open) db.close();
   } catch {}

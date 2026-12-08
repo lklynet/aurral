@@ -828,6 +828,7 @@ test("choosing another edition retags only Aurral's files of songs on it", async
     LABEL: "Old Label",
     BARCODE: "0123456789012",
     CATALOGNUMBER: "OLD-1",
+    DISCSUBTITLE: "Old Bonus Disc",
   });
   const folder = path.join(root, "Known Artist", "Edition Album");
   const kept = await writeFlacFixture(
@@ -892,8 +893,20 @@ test("choosing another edition retags only Aurral's files of songs on it", async
       common.labels,
       common.barcode,
       common.catalogNumber,
+      common.discSubtitle,
     ],
-    [NEW_EDITION, NEW_RELEASE_TRACK, 2, "JP", "CD", "2020-05-01", undefined, undefined, undefined],
+    [
+      NEW_EDITION,
+      NEW_RELEASE_TRACK,
+      2,
+      "JP",
+      "CD",
+      "2020-05-01",
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+    ],
   );
   assert.deepEqual(await Promise.all([dropped, readOnly].map((entry) => readFile(entry))), before);
   const state = () => [

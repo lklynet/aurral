@@ -142,7 +142,7 @@ export function ConnectedAccountsSection(rawProps: { showTitle?: boolean } = {})
         await unlink();
       } catch (err) {
         if (!isReauthRequiredError(err)) throw err;
-        if (await promptReauth()) await unlink();
+        if (await promptReauth(err)) await unlink();
       }
     } catch (err) {
       const failure = readApiError(err);
@@ -154,9 +154,15 @@ export function ConnectedAccountsSection(rawProps: { showTitle?: boolean } = {})
 
   const connectProvider = async (startLink: StartLink, label: string) => {
     if (HOSTED) return continueOnServer();
-    if (!(await promptReauth())) return;
     try {
-      const result = await startLink();
+      let result;
+      try {
+        result = await startLink();
+      } catch (err) {
+        if (!isReauthRequiredError(err)) throw err;
+        if (!(await promptReauth(err))) return;
+        result = await startLink();
+      }
       if (!result.authUrl) throw new Error(`${label} did not return an authorization URL`);
       window.location.assign(result.authUrl);
     } catch (err) {

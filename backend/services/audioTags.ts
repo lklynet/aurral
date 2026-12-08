@@ -6,11 +6,17 @@ const loadMusicMetadataNode = () => (musicMetadataNodeReady ??= import("music-me
 import path from "node:path";
 import { isDeepStrictEqual } from "node:util";
 import { tagValues } from "../../lib/artistCredit.ts";
+import { UUID_REGEX } from "../../lib/uuid.ts";
+import type { NormalizedRelease, NormalizedTrack } from "./providers/metadataMappers.ts";
 export const AURRAL_IDENTITY_TAG = "AURRAL_IDS";
 const AURRAL_IDENTITY_PREFIX = `${AURRAL_IDENTITY_TAG}=`;
-type TagFieldValue = string | number | string[] | null | undefined;
+type TagFieldValue = string | number | boolean | string[] | null | undefined;
 
-const text = (value: unknown) => (value == null ? "" : String(value).trim());
+// ID3 serialization rejects a text frame that carries a NUL, and a NUL can reach
+// Aurral through a tag an uploader left behind. Drop the byte so the rest of the
+// tags are still written.
+const stripNulls = (value: string) => value.replace(/\0\uFEFF?/g, "");
+const text = (value: unknown) => stripNulls(value == null ? "" : String(value)).trim();
 const first = (values: unknown) => text(Array.isArray(values) ? values[0] : values);
 const positive = (value: unknown) => {
   const number = Number(value);
@@ -44,6 +50,7 @@ const FIELDS = {
   releaseMbid: "mbReleaseId",
   recordingMbid: "mbRecordingId",
   trackTotal: "trackTotal",
+  discTotal: "discTotal",
   date: "date",
   releaseCountry: "releaseCountry",
   label: "labels",
@@ -51,8 +58,10 @@ const FIELDS = {
   barcode: "barcode",
   catalogNumber: "catalogNumber",
   releaseTrackMbid: "mbReleaseTrackId",
+  compilation: "compilation",
+  discSubtitle: "discSubtitle",
 } as const;
-type AudioTagField = keyof typeof FIELDS;
+export type AudioTagField = keyof typeof FIELDS;
 
 const isAudioTagField = (field: string): field is AudioTagField => Object.hasOwn(FIELDS, field);
 
@@ -96,6 +105,24 @@ function isFragmentedMp4(filePath: string) {
   }
 }
 
+// music-metadata edits an existing ID3v2.4 tag in place only when its header has
+// no flags, an empty revision and no footer. Tag editors set them anyway, and a
+// rebuild tags the file where refusing would leave it untagged.
+function id3TagNeedsRebuild(filePath: string) {
+  const fd = openSync(filePath, "r");
+  try {
+    const header = Buffer.alloc(10);
+    if (readSync(fd, header, 0, header.length, 0) < header.length) return false;
+    if (header.subarray(0, 3).toString("latin1") !== "ID3") return false;
+    return (
+      header.readUInt8(3) === 4 &&
+      (header.readUInt8(4) !== 0 || (header.readUInt8(5) & ~0x20) !== 0)
+    );
+  } finally {
+    closeSync(fd);
+  }
+}
+
 async function readMetadata(filePath: string) {
   if (isFragmentedMp4(filePath)) throw new UnsupportedTagFormatError(filePath, "fragmented ");
   const { parseFile, UnsupportedFileTypeError, CouldNotDetermineFileTypeError } =
@@ -116,12 +143,15 @@ const FIELD_NORMALIZERS: Record<AudioTagField, (value: unknown) => TagFieldValue
   discNumber: positive,
   year: positive,
   trackTotal: positive,
+  discTotal: positive,
   genres: list,
   artists: texts,
   artistMbid: texts,
   albumArtistMbid: texts,
   label: texts,
   catalogNumber: texts,
+  discSubtitle: texts,
+  compilation: (value) => (typeof value === "boolean" ? value : undefined),
   title: text,
   artist: text,
   albumArtist: text,
@@ -139,7 +169,10 @@ const FIELD_NORMALIZERS: Record<AudioTagField, (value: unknown) => TagFieldValue
 function normalize(field: AudioTagField, value: unknown) {
   return FIELD_NORMALIZERS[field](value);
 }
-const isEmpty = (value: unknown) => (Array.isArray(value) ? value.length === 0 : !value);
+function isEmpty(value: unknown) {
+  if (typeof value === "boolean") return false;
+  return Array.isArray(value) ? value.length === 0 : !value;
+}
 const UNKNOWN_ARTIST_TAG = /^unknown(?:\s+artist)?$/i;
 const UNKNOWN_ALBUM_TAG = /^unknown(?:\s+album)?$/i;
 
@@ -170,6 +203,7 @@ function readFields(metadata: IAudioMetadata) {
     releaseMbid: first(c.mbReleaseId),
     recordingMbid: first(c.mbRecordingId),
     trackTotal: positive(c.trackTotal),
+    discTotal: positive(c.discTotal),
     date: first(c.date),
     releaseCountry: first(c.releaseCountry),
     label: texts(c.labels),
@@ -177,6 +211,8 @@ function readFields(metadata: IAudioMetadata) {
     barcode: first(c.barcode),
     catalogNumber: texts(c.catalogNumber),
     releaseTrackMbid: first(c.mbReleaseTrackId),
+    compilation: typeof c.compilation === "boolean" ? c.compilation : undefined,
+    discSubtitle: texts(c.discSubtitle),
   };
 }
 function parseIdentity(value: unknown) {
@@ -332,7 +368,6 @@ const MAPPED_ID3_TXXX = new Set([
   "writer",
 ]);
 
-const stripNulls = (value: string) => value.replace(/\0\uFEFF?/g, "");
 const ID3_LANGUAGE = /^[a-zA-Z]{3}$/;
 
 function cleanNested(value: unknown): unknown {
@@ -392,6 +427,7 @@ function cleanLegacyCommon(common: ICommonTagsResult): TagPatch {
 // resurrecting a replaced or cleared ID3v2.2 TXX tag through native.
 const PATCH_TXXX_FIELDS: readonly [keyof TagPatch, readonly string[]][] = [
   ["artists", ["artists", "discogs_artists", "discogs_artist_name"]],
+  ["albumArtists", ["albumartists", "discogs_album_artists"]],
   ["genres", ["style"]],
   ["mbArtistId", ["musicbrainz artist id"]],
   ["mbAlbumArtistId", ["musicbrainz album artist id"]],
@@ -401,7 +437,8 @@ const PATCH_TXXX_FIELDS: readonly [keyof TagPatch, readonly string[]][] = [
   ["releaseCountry", ["musicbrainz album release country", "releasecountry"]],
   ["barcode", ["barcode"]],
   ["catalogNumber", ["catalognumber"]],
-  ["trackTotal", ["tracktotal"]],
+  ["trackTotal", ["tracktotal", "totaltracks"]],
+  ["discTotal", ["disctotal", "totaldiscs"]],
 ];
 
 function parseLegacyTxxxTag(tag: IAudioMetadata["native"][string][number]) {
@@ -475,8 +512,9 @@ function cleanPatchComments(comments: TagPatch["comments"]) {
   );
 }
 
-function buildLegacyId3ReplacementPatch(source: IAudioMetadata, patch: TagPatch): TagPatch {
-  const legacyTags = source.native["ID3v2.3"] ?? source.native["ID3v2.2"] ?? [];
+function buildId3ReplacementPatch(source: IAudioMetadata, patch: TagPatch): TagPatch {
+  const legacyTags =
+    source.native["ID3v2.3"] ?? source.native["ID3v2.2"] ?? source.native["ID3v2.4"] ?? [];
   const native: Record<string, NonNullable<TagPatch["native"]>[string]> = unmappedLegacyTxxx(
     legacyTags,
     patch,
@@ -501,14 +539,14 @@ async function updateTags(
   const { parseFile, updateFile, UnsupportedFormatError, UnsupportedFeatureError } =
     await loadMusicMetadataNode();
   try {
-    const legacyId3 =
-      isId3Container(metadata.format.container || "") && !metadata.native["ID3v2.4"]
-        ? (metadata.native["ID3v2.3"] ?? metadata.native["ID3v2.2"])
-        : undefined;
-    if (legacyId3) {
+    const hasLegacyTag = Boolean(metadata.native["ID3v2.3"] ?? metadata.native["ID3v2.2"]);
+    const replaceTag =
+      isId3Container(metadata.format.container || "") &&
+      (hasLegacyTag || (Boolean(metadata.native["ID3v2.4"]) && id3TagNeedsRebuild(filePath)));
+    if (replaceTag) {
       // Actual replacement needs embedded artwork skipped during planning.
       const source = dryRun ? metadata : await parseFile(filePath);
-      await updateFile(filePath, buildLegacyId3ReplacementPatch(source, patch), {
+      await updateFile(filePath, buildId3ReplacementPatch(source, patch), {
         replaceId3: true,
         dryRun,
       });
@@ -601,6 +639,9 @@ const PATCH_APPLIERS: Record<AudioTagField, (patch: TagPatch, value: TagFieldVal
   trackTotal: (patch, value) => {
     patch.trackTotal = value === null ? null : positive(value);
   },
+  discTotal: (patch, value) => {
+    patch.discTotal = value === null ? null : positive(value);
+  },
   date: (patch, value) => {
     patch.date = value === null ? null : text(value);
   },
@@ -621,6 +662,12 @@ const PATCH_APPLIERS: Record<AudioTagField, (patch: TagPatch, value: TagFieldVal
   },
   releaseTrackMbid: (patch, value) => {
     patch.mbReleaseTrackId = value === null ? null : text(value);
+  },
+  compilation: (patch, value) => {
+    patch.compilation = value === null ? null : Boolean(value);
+  },
+  discSubtitle: (patch, value) => {
+    patch.discSubtitle = value === null ? null : texts(value);
   },
 };
 
@@ -668,7 +715,75 @@ function applyIdentityTagPatch(metadata: IAudioMetadata, identity: object, patch
       }
     }
   }
-  if (Object.keys(native).length) patch.native = native;
+  if (Object.keys(native).length) patch.native = { ...patch.native, ...native };
+}
+
+function reconcileAlbumArtistAliases(
+  metadata: IAudioMetadata,
+  patch: TagPatch,
+  changed: AudioTagField[],
+  targetAlbumArtist: string,
+  clearingAlbumArtist: boolean,
+) {
+  if (!targetAlbumArtist && !clearingAlbumArtist) return;
+  const hasVorbisSpaceAlias = metadata.native.vorbis?.some(
+    (tag) => tag.id.toUpperCase() === "ALBUM ARTIST",
+  );
+  if (hasVorbisSpaceAlias) {
+    patch.native = { ...patch.native, "ALBUM ARTIST": null };
+    if (targetAlbumArtist) patch.albumArtist = targetAlbumArtist;
+    if (!changed.includes("albumArtist")) changed.push("albumArtist");
+  }
+  const currentAlbumArtists = texts(metadata.common.albumArtists);
+  if (
+    currentAlbumArtists.length > 0 &&
+    (clearingAlbumArtist || (targetAlbumArtist && !same(currentAlbumArtists, [targetAlbumArtist])))
+  ) {
+    patch.albumArtists = null;
+    if (!changed.includes("albumArtist")) changed.push("albumArtist");
+  }
+}
+
+export function releaseEditionTags(
+  release: NormalizedRelease,
+  disc: number,
+  track: NormalizedTrack | null = null,
+) {
+  const medium = release.media.find((entry) => entry.position === disc);
+  const trackTotal = release.tracks.filter((entry) => (entry.mediumNumber || 1) === disc).length;
+  const discTotal = release.media.length;
+  const values = {
+    trackTotal: trackTotal > 0 ? trackTotal : undefined,
+    discTotal: discTotal > 0 ? discTotal : undefined,
+    releaseTrackMbid: track && UUID_REGEX.test(track.id) ? track.id : "",
+    releaseCountry: release.country[0] ?? "",
+    label: release.label,
+    media: medium?.format ?? "",
+    discSubtitle: medium?.name.trim() ?? "",
+  };
+  const optional = [
+    "releaseTrackMbid",
+    "releaseCountry",
+    "label",
+    "media",
+    "discSubtitle",
+  ] as const;
+  const clear: AudioTagField[] = [
+    ...optional.filter((field) => !values[field].length),
+    "barcode",
+    "catalogNumber",
+  ];
+  return { values, clear };
+}
+
+function resolveTargetAlbumArtist(
+  changes: Record<string, TagFieldValue>,
+  values: Record<string, TagFieldValue>,
+  fillOnly: boolean,
+) {
+  if (typeof changes.albumArtist === "string") return changes.albumArtist;
+  if (!fillOnly && values.albumArtist != null) return text(values.albumArtist);
+  return "";
 }
 
 export async function writeAudioTags(
@@ -688,6 +803,14 @@ export async function writeAudioTags(
   }
   const changed = Object.keys(changes).filter(isAudioTagField);
   const patch = buildTagPatchFromChanges(changes, changed);
+  const targetAlbumArtist = resolveTargetAlbumArtist(changes, values, fillOnly);
+  reconcileAlbumArtistAliases(
+    metadata,
+    patch,
+    changed,
+    targetAlbumArtist,
+    changes.albumArtist === null,
+  );
   if (identity) applyIdentityTagPatch(metadata, identity, patch);
   if (Object.keys(patch).length) await updateTags(filePath, metadata, patch);
   return changed;

@@ -4,6 +4,7 @@ import {
   Suspense,
   useCallback,
   useContext,
+  useEffect,
   useRef,
   useState,
   type ReactNode,
@@ -17,7 +18,12 @@ import { queryKeys } from "../queryClient.ts";
 import { connectClient } from "../utils/api/clients/connect.ts";
 import { hubLinkClient } from "../utils/api/clients/hubLink.ts";
 import { readApiError } from "../utils/api/errors.ts";
-import { isReauthRequiredError, promptReauth } from "../utils/reauth.ts";
+import {
+  isReauthRequiredError,
+  promptReauth,
+  registerReauthHandler,
+  type ReauthMethod,
+} from "../utils/reauth.ts";
 import { useAuth } from "./AuthContext";
 import { useToast } from "./ToastContext";
 
@@ -29,6 +35,11 @@ const AurralSignInModal = lazy(() =>
 const ConnectOnboardingWizard = lazy(() =>
   import("../components/aurralAccount/ConnectOnboardingWizard").then((m) => ({
     default: m.ConnectOnboardingWizard,
+  })),
+);
+const ReauthModal = lazy(() =>
+  import("../components/ReauthModal").then((m) => ({
+    default: m.ReauthModal,
   })),
 );
 
@@ -65,8 +76,16 @@ interface AurralAccountContextValue {
 
 const AurralAccountContext = createContext<AurralAccountContextValue | null>(null);
 
+function hubLinkStartErrorMessage(err: unknown) {
+  const apiErr = readApiError(err);
+  if (apiErr.message || apiErr.error) return apiErr.message || apiErr.error || "";
+  return apiErr.status === undefined
+    ? "Couldn't reach your Aurral server. Check that it's running and try again."
+    : "Couldn't start linking your Aurral account. Try again.";
+}
+
 export function AurralAccountProvider({ children }: { children: ReactNode }) {
-  const { user, hasPermission } = useAuth();
+  const { user, hasPermission, logout } = useAuth();
   const canManageServer = hasPermission("accessSettings");
   const { showError, showSuccess } = useToast();
   const queryClient = useQueryClient();
@@ -75,6 +94,7 @@ export function AurralAccountProvider({ children }: { children: ReactNode }) {
   const [session, setSession] = useState<ConnectSession | null>(null);
   const [focusConnectSection, setFocusConnectSection] = useState(false);
   const [signInReq, setSignInReq] = useState<SignInRequest | null>(null);
+  const [reauthReq, setReauthReq] = useState<{ methods: ReauthMethod[] | null } | null>(null);
   const [wizardState, setWizardState] = useState<{
     open: boolean;
     session: ConnectSession | null;
@@ -82,6 +102,20 @@ export function AurralAccountProvider({ children }: { children: ReactNode }) {
   }>({ open: false, session: null, hubOrigin: null });
 
   const signInResolverRef = useRef<((session: ConnectSession | null) => void) | null>(null);
+  const reauthResolverRef = useRef<((confirmed: boolean) => void) | null>(null);
+
+  useEffect(
+    () =>
+      registerReauthHandler(
+        (methods) =>
+          new Promise<boolean>((resolve) => {
+            reauthResolverRef.current?.(false);
+            reauthResolverRef.current = resolve;
+            setReauthReq({ methods });
+          }),
+      ),
+    [],
+  );
 
   const openSettingsPath = settingsRoute.open;
 
@@ -224,7 +258,7 @@ export function AurralAccountProvider({ children }: { children: ReactNode }) {
       return { ok: true as const, pending: await parseResponse(hubLinkClient.$post()) };
     } catch (err) {
       if (!isReauthRequiredError(err)) throw err;
-      if (!(await promptReauth())) return { ok: false as const };
+      if (!(await promptReauth(err))) return { ok: false as const };
       return { ok: true as const, pending: await parseResponse(hubLinkClient.$post()) };
     }
   }, []);
@@ -250,8 +284,7 @@ export function AurralAccountProvider({ children }: { children: ReactNode }) {
       }
       return { done: false as const, pending: posted.pending };
     } catch (err) {
-      const apiErr = readApiError(err);
-      showError(apiErr.message || apiErr.error || "Couldn't reach aurral.org.");
+      showError(hubLinkStartErrorMessage(err));
       return { done: true as const, linked: false };
     }
   }, [postHubLinkWithReauth, queryClient, showError, user?.id]);
@@ -403,6 +436,21 @@ export function AurralAccountProvider({ children }: { children: ReactNode }) {
               openManageAccount({ focus: "connect", hubOrigin: wizardState.hubOrigin })
             }
             onClose={() => setWizardState({ open: false, session: null, hubOrigin: null })}
+          />
+        ) : null}
+
+        {reauthReq !== null ? (
+          <ReauthModal
+            methods={reauthReq.methods}
+            signIn={signIn}
+            onRestoreSession={setSession}
+            onLogout={logout}
+            onComplete={(confirmed) => {
+              const resolver = reauthResolverRef.current;
+              reauthResolverRef.current = null;
+              setReauthReq(null);
+              resolver?.(confirmed);
+            }}
           />
         ) : null}
       </Suspense>
