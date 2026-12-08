@@ -44,7 +44,7 @@ type LoungeContextValue = {
   toggleGuestQueue: () => Promise<void>;
   regenerateCode: () => Promise<void>;
   kickParticipant: (participantId: string) => Promise<void>;
-  searchLibrary: (query: string) => Promise<LoungeGuestSearchResult[]>;
+  searchLibrary: (query: string, signal?: AbortSignal) => Promise<LoungeGuestSearchResult[]>;
   enqueueTrack: (albumId: number, trackId: number) => Promise<boolean>;
 };
 
@@ -302,11 +302,11 @@ export function LoungeProvider({ children }: { children: ReactNode }) {
     [mutateActive],
   );
 
-  const searchLibrary = useCallback(async (query: string) => {
+  const searchLibrary = useCallback(async (query: string, signal?: AbortSignal) => {
     const active = loungeRef.current;
     if (!active || !query.trim()) return [];
     const { searchLoungeLibrary } = await loadLoungeActions();
-    return searchLoungeLibrary(active.id, query.trim());
+    return searchLoungeLibrary(active.id, query.trim(), signal);
   }, []);
 
   const enqueueTrack = useCallback(

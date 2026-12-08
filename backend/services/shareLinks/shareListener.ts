@@ -172,6 +172,7 @@ export function createShareApp() {
           "Access-Control-Allow-Headers",
           isLounge ? "Range, Authorization, Content-Type" : "Range, Authorization",
         );
+        c.header("Access-Control-Max-Age", "86400");
         return c.body(null, 204);
       }
       if (

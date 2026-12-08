@@ -42,6 +42,7 @@ if (root) {
   const searchRetry = q("search-retry");
   const queueError = q("queue-error");
   const queueErrorText = q("queue-error-text");
+  const searchLoading = q("search-loading");
   const searchEmpty = q("search-empty");
   const searchResultsEl = q("search-results");
   const queueEmpty = q("queue-empty");
@@ -69,7 +70,14 @@ if (root) {
   let currentLyrics = null;
   let searchSeq = 0;
   let searchTimer = null;
+  let searchAbort = null;
   let tickTimer = null;
+
+  const abortPendingSearch = () => {
+    if (!searchAbort) return;
+    searchAbort.abort();
+    searchAbort = null;
+  };
 
   try {
     const savedName = localStorage.getItem(NAME_KEY);
@@ -106,6 +114,7 @@ if (root) {
     audio.load();
     searchSeq += 1;
     clearTimeout(searchTimer);
+    abortPendingSearch();
     streamConnected = false;
     guestToken = null;
     currentLounge = null;
@@ -126,9 +135,7 @@ if (root) {
     if (!guestToken) return;
     try {
       const start = Date.now();
-      const response = await fetch(`${base}/time`, {
-        headers: { Authorization: `Bearer ${guestToken}` },
-      });
+      const response = await fetch(`${base}/time?guest=${encodeURIComponent(guestToken)}`);
       if (!response.ok) return;
       const body = await response.json();
       const rtt = Date.now() - start;
@@ -341,9 +348,9 @@ if (root) {
 
   const fetchTrackLyrics = async (entryId) => {
     try {
-      const response = await fetch(`${base}/lyrics/${encodeURIComponent(entryId)}`, {
-        headers: { Authorization: `Bearer ${guestToken}` },
-      });
+      const response = await fetch(
+        `${base}/lyrics/${encodeURIComponent(entryId)}?guest=${encodeURIComponent(guestToken)}`,
+      );
       if (!response.ok) return [];
       const body = await response.json();
       return Array.isArray(body?.lyrics) ? body.lyrics : [];
@@ -386,6 +393,8 @@ if (root) {
     const url = artUrlFor(albumId);
     if (!url) return;
     const img = el("img");
+    img.loading = "lazy";
+    img.decoding = "async";
     img.src = url;
     img.alt = "";
     img.addEventListener("error", () => container.replaceChildren(createMusicFallback()));
@@ -446,6 +455,7 @@ if (root) {
   const clearSearchUi = () => {
     searchResultsEl.hidden = true;
     searchResultsEl.textContent = "";
+    searchLoading.hidden = true;
     searchEmpty.hidden = true;
     searchError.hidden = true;
     queueError.hidden = true;
@@ -472,6 +482,7 @@ if (root) {
     if (!guestQueueEnabled) {
       searchSeq += 1;
       clearTimeout(searchTimer);
+      abortPendingSearch();
       clearSearchUi();
     }
 
@@ -611,6 +622,7 @@ if (root) {
     searchErrorText.textContent = message;
     searchError.hidden = false;
     queueError.hidden = true;
+    searchLoading.hidden = true;
     searchEmpty.hidden = true;
     searchResultsEl.hidden = true;
   };
@@ -665,6 +677,7 @@ if (root) {
   const renderSearchResults = (results, isStale) => {
     searchError.hidden = true;
     queueError.hidden = true;
+    searchLoading.hidden = true;
     searchResultsEl.textContent = "";
     if (!results.length) {
       searchResultsEl.hidden = true;
@@ -684,32 +697,50 @@ if (root) {
     !currentLounge?.guestQueueEnabled ||
     searchInput.value.trim() !== trimmed;
 
-  const fetchSearchResults = async (trimmed) => {
-    const response = await fetch(`${base}/search?q=${encodeURIComponent(trimmed)}&limit=12`, {
-      headers: { Authorization: `Bearer ${guestToken}` },
-    });
+  const fetchSearchResults = async (trimmed, signal) => {
+    const response = await fetch(
+      `${base}/search?q=${encodeURIComponent(trimmed)}&limit=12&guest=${encodeURIComponent(guestToken)}`,
+      { signal },
+    );
     const body = await response.json().catch(() => ({}));
     return { ok: response.ok, body };
+  };
+
+  const setSearchLoading = () => {
+    searchError.hidden = true;
+    searchEmpty.hidden = true;
+    searchLoading.hidden = !searchResultsEl.hidden;
+  };
+
+  const applySearchResponse = (ok, body, isStale) => {
+    if (!ok) {
+      showSearchError(body?.message || "Couldn't search the host's Library.");
+      return;
+    }
+    renderSearchResults(Array.isArray(body?.results) ? body.results : [], isStale);
   };
 
   const runSearch = async (query) => {
     const trimmed = query.trim();
     const seq = ++searchSeq;
-    if (isSearchStale(seq, trimmed) || !trimmed) {
+    abortPendingSearch();
+    if (!trimmed || isSearchStale(seq, trimmed)) {
       clearSearchUi();
       return;
     }
+    const controller = new AbortController();
+    searchAbort = controller;
     const isStale = () => isSearchStale(seq, trimmed);
+    setSearchLoading();
     try {
-      const { ok, body } = await fetchSearchResults(trimmed);
-      if (isStale()) return;
-      if (!ok) {
-        showSearchError(body?.message || "Couldn't search the host's Library.");
-        return;
+      const { ok, body } = await fetchSearchResults(trimmed, controller.signal);
+      if (!isStale()) applySearchResponse(ok, body, isStale);
+    } catch (error) {
+      if (error?.name !== "AbortError" && !isStale()) {
+        showSearchError("Couldn't reach the host's server.");
       }
-      renderSearchResults(Array.isArray(body?.results) ? body.results : [], isStale);
-    } catch {
-      if (!isStale()) showSearchError("Couldn't reach the host's server.");
+    } finally {
+      if (searchAbort === controller) searchAbort = null;
     }
   };
 
@@ -718,8 +749,12 @@ if (root) {
   searchInput.addEventListener("input", () => {
     clearTimeout(searchTimer);
     searchSeq += 1;
-    clearSearchUi();
-    if (!searchInput.value.trim()) return;
+    abortPendingSearch();
+    if (!searchInput.value.trim()) {
+      clearSearchUi();
+      return;
+    }
+    setSearchLoading();
     searchTimer = setTimeout(() => void runSearch(searchInput.value), 220);
   });
 

@@ -289,6 +289,39 @@ describe("lounge service", () => {
       false,
     );
 
+    const exact = seedLibraryTrack({
+      artistName: "Pink Floyd",
+      albumTitle: "The Dark Side of the Moon",
+      trackTitle: "Time",
+      source: "aurral",
+      filePath: "/music/pink-floyd/dsotm/time.mp3",
+    });
+    for (let i = 0; i < 6; i += 1) {
+      seedLibraryTrack({
+        artistName: "Various",
+        albumTitle: "Alpha Comp",
+        trackTitle: `A${i} Another Time`,
+        source: "aurral",
+        filePath: `/music/various/alpha/time-${i}.mp3`,
+      });
+    }
+    const trigramFalsePositive = seedLibraryTrack({
+      artistName: "Secret",
+      albumTitle: "Green",
+      trackTitle: "Deep",
+      source: "aurral",
+      filePath: "/music/secret/green/deep.mp3",
+    });
+
+    const ranked = manager.searchAsGuest(shareToken, guest.guestToken, "Time", 3);
+    assert.equal(ranked[0]?.trackId, exact.trackId);
+
+    const creepResults = manager.searchAsGuest(shareToken, guest.guestToken, "creep", 10);
+    assert.equal(
+      creepResults.some((item) => item.trackId === trigramFalsePositive.trackId),
+      false,
+    );
+
     assert.throws(
       () =>
         manager.enqueueAsGuest(shareToken, guest.guestToken, {
@@ -415,6 +448,7 @@ describe("lounge service", () => {
     const cors = await shareApp.request(`/share/lounge/${token}/join`, { method: "OPTIONS" });
     assert.equal(cors.status, 204);
     assert.match(cors.headers.get("access-control-allow-methods") || "", /POST/);
+    assert.equal(cors.headers.get("access-control-max-age"), "86400");
 
     const infoRes = await shareApp.request(`/share/lounge/${token}`);
     assert.equal(infoRes.status, 200);
@@ -431,9 +465,9 @@ describe("lounge service", () => {
     const joinBody = (await joinRes.json()) as { guestToken: string };
     assert.ok(joinBody.guestToken);
 
-    const searchRes = await shareApp.request(`/share/lounge/${token}/search?q=Let+It+Happen`, {
-      headers: { Authorization: `Bearer ${joinBody.guestToken}` },
-    });
+    const searchRes = await shareApp.request(
+      `/share/lounge/${token}/search?q=Let+It+Happen&guest=${encodeURIComponent(joinBody.guestToken)}`,
+    );
     assert.equal(searchRes.status, 200);
     const searchBody = (await searchRes.json()) as { results: Array<{ trackId: number }> };
     assert.equal(

@@ -106,12 +106,15 @@ export async function kickLoungeParticipant(id: string, participantId: string) {
   return lounge;
 }
 
-export async function searchLoungeLibrary(id: string, query: string) {
+export async function searchLoungeLibrary(id: string, query: string, signal?: AbortSignal) {
   const data = await parseResponse(
-    loungeClient[":id"].search.$get({
-      param: { id },
-      query: { q: query, limit: "12" },
-    }),
+    loungeClient[":id"].search.$get(
+      {
+        param: { id },
+        query: { q: query, limit: "12" },
+      },
+      { init: signal ? { signal } : undefined },
+    ),
   );
   return data.results;
 }
