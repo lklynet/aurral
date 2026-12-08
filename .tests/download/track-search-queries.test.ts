@@ -5,7 +5,9 @@ import {
   bypassBannedArtistTerm,
   buildAlbumSearchTiers,
   buildTrackSearchTiers,
+  collectBypassQueries,
   selectRankedMatchAttempts,
+  shouldTryBypassQuery,
   stripReleaseTypeSuffix,
   stripVersionSuffix,
 } from "../../backend/services/downloadJobs/trackSearchQueries.ts";
@@ -46,6 +48,25 @@ test("buildTrackSearchTiers starts with the artist and album and keeps the wildc
   assert.equal(queries[0], "Massive Attack Mezzanine");
   assert.ok(queries.includes("*assive *ttack Mezzanine"));
   assert.ok(queries.includes("Mezzanine Teardrop"));
+});
+
+test("a wildcard artist query only runs while the plain queries found nothing", () => {
+  const bypass = new Set(
+    collectBypassQueries(
+      buildTrackSearchTiers({
+        artistName: "Massive Attack",
+        trackName: "Teardrop",
+        albumName: "Mezzanine",
+        releaseYear: "1998",
+        artistAliases: [],
+      }),
+    ),
+  );
+
+  assert.deepEqual([...bypass].sort(), ["*assive *ttack Mezzanine", "*assive *ttack Teardrop"]);
+  assert.equal(shouldTryBypassQuery("Massive Attack Mezzanine", bypass, 1200), true);
+  assert.equal(shouldTryBypassQuery("*assive *ttack Mezzanine", bypass, 0), true);
+  assert.equal(shouldTryBypassQuery("*assive *ttack Mezzanine", bypass, 1200), false);
 });
 
 test("buildTrackSearchTiers searches the album title alone only after every artist query", () => {

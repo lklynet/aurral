@@ -13,7 +13,7 @@ const testSetup = {
 
 export default defineConfig({
   fmt: {
-    ignorePatterns: [".tests/**/*.json", ".tests/fixtures/**"],
+    ignorePatterns: [".tests/**/*.json", ".tests/fixtures/**", ".macroscope/ignore.md"],
   },
   staged: {
     "*": "vp check --fix",
