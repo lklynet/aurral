@@ -56,6 +56,10 @@ const mixTracks = [
   ["f98a61b4-0000-4000-8000-000000000003", "CYRIL", "Stumblin' In", 189000],
 ];
 
+const composer = "75f331df-f740-4997-9913-71c6be48594a";
+const singer = "af24eec6-3f6d-42fa-be40-ea8376b8bb03";
+const tributeMbid = "d1d1d1d1-d1d1-4d1d-8d1d-d1d1d1d1d1d1";
+
 const compilation = (
   id: string,
   title: string,
@@ -90,12 +94,41 @@ const compilation = (
   ],
 });
 
+const tribute = {
+  id: tributeMbid,
+  title: "Sadabahar Sangeetkar",
+  artistId: composer,
+  artists: [
+    { id: composer, name: "Bhimsen Joshi", aliases: ["Pandit Bhimsen Joshi"] },
+    { id: singer, name: "Usha Mangeshkar", aliases: [] },
+  ],
+  releases: [
+    {
+      id: `${tributeMbid}-release`,
+      status: "Official",
+      tracks: [
+        [composer, "Kasa Mala Taakuni Gela Ram", 246000],
+        [singer, "Ishwarcha Thav Kadhi", 191000],
+      ].map(([artistId, trackTitle, durationMs], index) => ({
+        id: `dddddddd-track-${index}`,
+        recordingId: `dddddddd-0000-4000-8000-00000000000${index}`,
+        title: trackTitle,
+        artistId,
+        durationMs,
+        trackPosition: index + 1,
+        mediumNumber: 1,
+      })),
+    },
+  ],
+};
+
 const albums = new Map([
   [
     `/v1/album/${albumMbid}`,
     compilation(albumMbid, "Guardians of the Galaxy: Awesome Mix, Vol. 1", tracks, "aaaaaaaa"),
   ],
   [`/v1/album/${mixMbid}`, compilation(mixMbid, "The Annual 2025", mixTracks, "bbbbbbbb")],
+  [`/v1/album/${tributeMbid}`, tribute],
 ]);
 
 const metadataServer = await createMockHttpServer((request, response) => {
@@ -134,6 +167,27 @@ afterAll(async () => {
   dbOps.updateSettings(originalSettings);
   await metadataServer.close();
   await cleanupIsolatedState(isolatedState);
+});
+
+test("an album filed under one artist matches a track by its own performer too", async () => {
+  const requested = await app.request("/library/albums/request", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      albumMbid: tributeMbid,
+      albumName: "Sadabahar Sangeetkar",
+      artistMbid: composer,
+      artistName: "Bhimsen Joshi",
+    }),
+  });
+  assert.equal(requested.status, 201, await requested.text());
+  const jobs = downloadTracker.getAll().filter((job) => job.albumMbid === tributeMbid);
+  assert.equal(jobs.length, 2);
+  for (const job of jobs) assert.equal(job.artistName, "Bhimsen Joshi");
+  const own = jobs.find((job) => job.trackName === "Kasa Mala Taakuni Gela Ram");
+  const guest = jobs.find((job) => job.trackName === "Ishwarcha Thav Kadhi");
+  assert.deepEqual(own?.artistAliases, []);
+  assert.deepEqual(guest?.artistAliases, ["Usha Mangeshkar"]);
 });
 
 test("a compilation keeps Various Artists on the album and matches each track by its own artist", async () => {
