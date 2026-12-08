@@ -365,12 +365,10 @@ export async function startDesktopHubSignIn(params: { returnTo: string }) {
   };
 }
 
-export async function completeDesktopHubSignIn(params: {
+export async function verifyDirectHubSignIn(params: {
   code: string;
   state: string;
   verifier: string;
-  ip: string | null;
-  userAgent: string | null;
 }) {
   pruneExpired(pendingDesktopLogins);
 
@@ -393,7 +391,17 @@ export async function completeDesktopHubSignIn(params: {
     throw new HubSignInError(403, "Sign in with aurral.org is turned off on this server.");
   }
 
-  const { user } = await verifyHubSignInCode(pending.origin, pending.requestId, code);
+  return verifyHubSignInCode(pending.origin, pending.requestId, code);
+}
+
+export async function completeDesktopHubSignIn(params: {
+  code: string;
+  state: string;
+  verifier: string;
+  ip: string | null;
+  userAgent: string | null;
+}) {
+  const { user } = await verifyDirectHubSignIn(params);
   return issueHubSignInSession(user, { ip: params.ip, userAgent: params.userAgent });
 }
 

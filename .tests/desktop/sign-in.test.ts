@@ -61,6 +61,24 @@ test("createSignIn serves both connect and direct hub callbacks and validates th
   signIn.cancel();
   assert.deepEqual(await connectPending, { error: "cancelled" });
 
+  const providerRedirect = await signIn.begin();
+  const providerUrl = `${HUB_ORIGIN}/account/sign-in/github?desktop=1&redirect_uri=${encodeURIComponent(providerRedirect)}&code_challenge=challenge-1&state=s3`;
+  const providerPending = signIn.finish(providerUrl);
+  const providerCallback = await get(`${providerRedirect}?code=gh-code-1&state=s3`);
+  assert.equal(providerCallback.status, 200);
+  assert.match(providerCallback.body, /window\.close\(\)/);
+  assert.deepEqual(await providerPending, { code: "gh-code-1", state: "s3" });
+  assert.equal(opened.at(-1), providerUrl);
+  assert.equal(returned, 2);
+
+  await signIn.begin();
+  assert.deepEqual(
+    await signIn.finish(
+      `${HUB_ORIGIN}/account/sign-in/github?redirect_uri=${encodeURIComponent(providerRedirect)}&code_challenge=challenge-1&state=s4`,
+    ),
+    { error: "invalid_request" },
+  );
+
   const oidcRedirect = await signIn.begin("/api/auth/oidc/callback");
   assert.match(oidcRedirect, /^http:\/\/127\.0\.0\.1:\d+\/api\/auth\/oidc\/callback$/);
   const oidcAuthUrl = `https://music.example.com/aurral/api/auth/oidc/login?app_redirect=${encodeURIComponent(oidcRedirect)}&code_challenge=challenge-1`;
@@ -69,7 +87,7 @@ test("createSignIn serves both connect and direct hub callbacks and validates th
   assert.equal(oidcCallback.status, 200);
   assert.deepEqual(await oidcPending, { code: "oidc-code-1", state: "" });
   assert.equal(opened.at(-1), oidcAuthUrl);
-  assert.equal(returned, 2);
+  assert.equal(returned, 3);
 
   await signIn.begin("/api/auth/oidc/callback");
   assert.deepEqual(

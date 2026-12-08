@@ -57,3 +57,19 @@ export function youtubeTakeoutPlays(data: unknown) {
     return play ? [play] : [];
   });
 }
+
+// Takeout names the history after the account's language. Detect the file by
+// its rows so a Spanish "historial de reproducciones.json" imports like the
+// English "watch-history.json".
+export function isYouTubeHistory(data: unknown) {
+  return (
+    Array.isArray(data) &&
+    data.some(
+      (row) =>
+        isRecord(row) &&
+        typeof row.header === "string" &&
+        typeof row.titleUrl === "string" &&
+        typeof row.time === "string",
+    )
+  );
+}

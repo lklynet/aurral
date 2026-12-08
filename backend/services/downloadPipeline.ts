@@ -107,6 +107,7 @@ type SourceFields = Partial<
     | "manualSelection"
     | "allowedSources"
     | "albumGrab"
+    | "albumResearch"
     | "triedSources"
     | "sourceErrors"
     | "exhaustedSources"
@@ -118,7 +119,13 @@ export function enqueuePendingJobsWithoutBatch() {
   const activePipelineJobIds = new Set(
     downloadPipelineQueue
       .list()
-      .map((entry) => String(entry.payload?.jobId || "").trim())
+      .flatMap((entry) => [
+        entry.payload?.jobId,
+        ...(entry.payload?.albumResearch && Array.isArray(entry.payload.albumGroupJobIds)
+          ? entry.payload.albumGroupJobIds
+          : []),
+      ])
+      .map((id) => String(id || "").trim())
       .filter(Boolean),
   );
   let count = 0;
@@ -205,6 +212,7 @@ async function discardHeldForReview(payload: PipelinePayload) {
 }
 
 const sourceOrder = (payload: SourceFields): SourceOrder =>
+  payload.albumResearch ||
   (payload.jobId && downloadTracker.getJob(payload.jobId)?.requestKind === "album") ||
   (payload.albumGrab === true &&
     payload.upgrade === true &&
@@ -474,10 +482,10 @@ async function moveOnFromFailedAlbumStep(failed: PipelinePayload, message: strin
     0,
     ...held.map((job) => downloadTracker.recordAlbumGrabFailure(job.id)),
   );
-  if (failures >= MAX_FAILED_ALBUM_ATTEMPTS) {
+  if (payload.albumResearch || failures >= MAX_FAILED_ALBUM_ATTEMPTS) {
     return fallbackAlbumGrabToTracks(payload, summarizeSourceErrors(payload, message));
   }
-  returnUntriedAlbumGrabJobs(payload, held, `${ALBUM_GRAB_FAILED_REASON}: ${message}`, {
+  await returnUntriedAlbumGrabJobs(payload, held, `${ALBUM_GRAB_FAILED_REASON}: ${message}`, {
     retry: true,
   });
   return null;
@@ -598,7 +606,7 @@ export async function settleDroppedAlbumGrab(
   const held = heldAlbumGrabJobs(payload).filter((job) => job.id !== nextPayload?.jobId);
   if (held.length === 0) return;
   if (isPipelinePayloadActive(payload)) await discardSourceWork(payload);
-  returnUntriedAlbumGrabJobs(payload, held, reason);
+  await returnUntriedAlbumGrabJobs(payload, held, reason);
 }
 
 export async function processPipelinePayload(payload: PipelinePayload) {
@@ -653,7 +661,8 @@ async function assignInitialPipelineSource(
 ): Promise<PipelinePayload | null> {
   const nextPayload = buildNextSourcePayload(payload, null, null);
   if (!nextPayload && payload.albumGrab === true) {
-    return processSourcePayload(fallbackAlbumGrabToTracks(payload, NO_ALBUM_SOURCE_REASON));
+    const next = await fallbackAlbumGrabToTracks(payload, NO_ALBUM_SOURCE_REASON);
+    return next ? processSourcePayload(next) : null;
   }
   if (!nextPayload && payload.quickSearch === true && currentJob) {
     const released = await searchByReleaseAfterQuickSearch(payload, currentJob, null);

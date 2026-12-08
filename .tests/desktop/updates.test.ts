@@ -3,6 +3,7 @@ import { test } from "vite-plus/test";
 import type { UpdateState } from "../../lib/desktop.ts";
 import { normalizeDesktopUpdateReleaseNotes } from "../../desktop/src/releaseNotes.ts";
 import { createUpdates, type Updater } from "../../desktop/src/updates.ts";
+import { formatDiscordReleaseNotes } from "../../scripts/announce-release.ts";
 import {
   assembleReleaseNotes,
   formatReleaseSummary,
@@ -251,5 +252,15 @@ test("generated release notes round-trip through desktop release-notes normaliza
       ],
       omittedReleaseCount: 0,
     },
+  );
+  assert.equal(
+    formatDiscordReleaseNotes(body),
+    [
+      "**v3.3.1-nightly.20261207.1382** · 3 changes from 2 contributors",
+      "",
+      "- **Now Playing tab.** Inspect the current track from the player rail.",
+      "",
+      "### Plus 2 more bug fixes and improvements.",
+    ].join("\n"),
   );
 });

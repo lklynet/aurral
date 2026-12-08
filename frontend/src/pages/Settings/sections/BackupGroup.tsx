@@ -42,7 +42,7 @@ export function BackupGroup() {
       try {
         res = await backupClient.$get();
       } catch (error) {
-        if (!isReauthRequiredError(error) || !(await promptReauth())) throw error;
+        if (!isReauthRequiredError(error) || !(await promptReauth(error))) throw error;
         res = await backupClient.$get();
       }
       const url = URL.createObjectURL(await res.blob());

@@ -423,6 +423,7 @@ run(
     `-c.extraMetadata.aurralVersion=${version}`,
     ...(nightly ? ["-c.publish.channel=nightly"] : []),
     ...(signAdHoc ? ["-c.mac.identity=-", "-c.extraMetadata.aurralMacSelfReplace=true"] : []),
+    ...(signingEnv.CSC_LINK ? ["-c.forceCodeSigning=true"] : []),
     // A per-user Windows install goes in a folder named after the package, not the product.
     ...(isWindows ? ["-c.extraMetadata.name=Aurral"] : []),
   ],
