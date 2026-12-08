@@ -495,6 +495,12 @@ test("sharing sends now playing and top plays, Off clears aurral.org, and relink
     albumMbid: "6e335887-60ba-38f0-95af-fae7774336bf",
   };
   const reckoner = "b5a8e5b4-ed5f-4e3c-9a3f-1d2e3c4b5a69";
+  const now = Date.now();
+  const todayUtcStart = Date.UTC(
+    new Date(now).getUTCFullYear(),
+    new Date(now).getUTCMonth(),
+    new Date(now).getUTCDate(),
+  );
   for (const [index, title] of ["Reckoner", "Reckoner", "Nude"].entries()) {
     playEvents.recordPlayEvent(lee.id, {
       trackId: title,
@@ -503,7 +509,7 @@ test("sharing sends now playing and top plays, Off clears aurral.org, and relink
       album: "In Rainbows",
       ...mbids,
       trackMbid: title === "Reckoner" ? reckoner : "local-7",
-      playedAt: Date.now() - (index + 1) * 600_000,
+      playedAt: Math.max(todayUtcStart, now - (index + 1) * 600_000),
       source: "native-player",
     });
   }

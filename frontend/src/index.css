@@ -1307,6 +1307,31 @@ textarea:disabled {
   min-width: 0;
 }
 
+.app-update-indicator__groups {
+  display: grid;
+  gap: 0.75rem;
+  min-width: 0;
+}
+
+.app-update-indicator__group {
+  display: grid;
+  gap: 0.375rem;
+  min-width: 0;
+}
+
+.app-update-indicator__group-title {
+  color: var(--aurral-text-muted);
+  font-size: var(--aurral-font-xs);
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+
+.app-update-indicator__intro {
+  color: var(--aurral-text);
+  font-size: var(--aurral-font-sm);
+  line-height: 1.45;
+}
+
 .app-update-indicator__notes {
   display: grid;
   gap: 0.5rem;
@@ -1319,6 +1344,41 @@ textarea:disabled {
 
 .app-update-indicator__notes li {
   overflow-wrap: anywhere;
+}
+
+.app-update-indicator__notes strong {
+  color: var(--aurral-text);
+  font-weight: 600;
+}
+
+.app-update-indicator__footer {
+  color: var(--aurral-text);
+  font-size: var(--aurral-font-xs);
+  font-weight: 600;
+  line-height: 1.4;
+}
+
+.app-update-indicator__more {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.25rem;
+  width: fit-content;
+  color: var(--aurral-text-muted);
+  font-size: var(--aurral-font-xs);
+  text-decoration: none;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .app-update-indicator__more:hover {
+    color: var(--aurral-text);
+    text-decoration: underline;
+  }
+}
+
+.app-update-indicator__more svg {
+  width: 0.75rem;
+  height: 0.75rem;
+  flex-shrink: 0;
 }
 
 .app-update-indicator__empty {

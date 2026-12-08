@@ -1,4 +1,5 @@
 import { isRecord } from "./isRecord.ts";
+import { normalizeReleaseVersion } from "./release-version.ts";
 
 export const DESKTOP_ORIGIN = "aurral://app";
 
@@ -32,20 +33,49 @@ export type DesktopSettings = {
   updateChannel: UpdateChannel;
 };
 
+export type DesktopUpdateReleaseNote = {
+  version: string;
+  releasedAt?: string;
+  intro?: string;
+  stats?: string;
+  footer?: string;
+  items: string[];
+  totalItems: number;
+};
+
 export type UpdateState =
   | { status: "off" }
   | { status: "idle" }
   | { status: "checking" }
   | { status: "current" }
   | { status: "failed"; version: string | null }
-  | { status: "available"; version: string }
-  | { status: "ready"; version: string }
-  | { status: "downloading"; version: string; percent: number };
+  | {
+      status: "available";
+      version: string;
+      releaseNotes: DesktopUpdateReleaseNote[];
+      omittedReleaseCount: number;
+    }
+  | {
+      status: "ready";
+      version: string;
+      releaseNotes: DesktopUpdateReleaseNote[];
+      omittedReleaseCount: number;
+    }
+  | {
+      status: "downloading";
+      version: string;
+      percent: number;
+      releaseNotes: DesktopUpdateReleaseNote[];
+      omittedReleaseCount: number;
+    };
 
 export const DESKTOP_RELEASES = "https://github.com/lklynet/aurral/releases";
 
+export const desktopReleaseUrl = (version: string) =>
+  `${DESKTOP_RELEASES}/tag/v${encodeURIComponent(normalizeReleaseVersion(version))}`;
+
 export const desktopDownloadUrl = (channel: UpdateChannel) =>
-  `${DESKTOP_RELEASES}/${channel === "nightly" ? "tag/nightly" : "latest"}`;
+  channel === "nightly" ? DESKTOP_RELEASES : `${DESKTOP_RELEASES}/latest`;
 
 export type DesktopInfo = {
   version: string;

@@ -6,6 +6,7 @@ import {
   Menu,
   nativeImage,
   nativeTheme,
+  powerMonitor,
   screen,
   session,
   shell,
@@ -802,6 +803,7 @@ function start() {
       autoUpdater.on("download-progress", ({ percent }) => updates.onProgress(percent));
       autoUpdater.on("error", () => updates.onError());
     }
+    powerMonitor.on("resume", () => void updates.checkQuiet());
     void updates.start();
   };
 

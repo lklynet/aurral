@@ -2,16 +2,20 @@ import { test } from "vite-plus/test";
 import assert from "node:assert/strict";
 
 import {
+  compareNightlyVersions,
   compareReleaseVersions,
   extractReleaseNoteItems,
   nightlyAppVersion,
   parseNightlyVersion,
   parseReleaseVersion,
   releaseChannel,
+  releaseDateFromVersion,
   resolveNextRelease,
   selectLatestRelease,
   suggestNextVersion,
+  versionLabel,
 } from "../../lib/release-version.ts";
+import { selectPreviousNightlyBaseTag } from "../../scripts/resolve-nightly-version.ts";
 
 test("parseReleaseVersion accepts stable versions and rejects legacy prerelease tags", () => {
   assert.deepEqual(parseReleaseVersion("v1.50.0"), {
@@ -47,8 +51,26 @@ test("selectLatestRelease picks the newest stable tag and ignores legacy prerele
 
 test("releaseChannel recognizes stable and nightly builds only", () => {
   assert.deepEqual(parseNightlyVersion("nightly.512+a1b2c3d"), { run: 512, sha: "a1b2c3d" });
+  assert.deepEqual(parseNightlyVersion("v3.3.1-nightly.20261207.1382"), {
+    run: 1382,
+    date: "20261207",
+    major: 3,
+    minor: 3,
+    patch: 1,
+  });
   assert.equal(releaseChannel("2.10.0"), "stable");
   assert.equal(releaseChannel("nightly.512+a1b2c3d"), "nightly");
+  assert.equal(releaseChannel("3.3.1-nightly.20261207.1382"), "nightly");
+  assert.equal(versionLabel("3.3.1-nightly.20261207.1382"), "3.3.1-nightly.20261207.1382");
+  assert.equal(releaseDateFromVersion("3.3.1-nightly.20261207.1382"), "2026-12-07");
+  assert.equal(
+    compareNightlyVersions("3.3.1-nightly.20261206.1370", "3.3.1-nightly.20261207.1382") < 0,
+    true,
+  );
+  assert.equal(
+    compareNightlyVersions("nightly.1381+8124825", "3.3.1-nightly.20261207.1382") < 0,
+    true,
+  );
   assert.equal(releaseChannel("pr.12+a1b2c3d"), null);
   assert.equal(releaseChannel("ci-a1b2c3d4e5f6"), null);
   assert.equal(releaseChannel("a1b2c3d"), null);
@@ -77,7 +99,32 @@ test("nightlyAppVersion sorts between the latest stable and any next stable", ()
     nightlyAppVersion(41, ["v2.0.0", "v2.1.0", "v1.9.9", "nightly"]),
     "2.1.1-nightly.41",
   );
+  assert.equal(
+    nightlyAppVersion(1382, ["v3.3.0", "v3.2.0", "nightly"], "20261207"),
+    "3.3.1-nightly.20261207.1382",
+  );
   assert.equal(nightlyAppVersion(1, []), "0.0.0-nightly.1");
+});
+
+test("selectPreviousNightlyBaseTag picks the latest nightly after stable, or the latest stable", () => {
+  assert.equal(
+    selectPreviousNightlyBaseTag(["v3.3.0", "v3.2.0"], "v3.3.1-nightly.20261207.1382"),
+    "v3.3.0",
+  );
+  assert.equal(
+    selectPreviousNightlyBaseTag(
+      ["v3.3.0", "v3.3.1-nightly.20261206.1370", "v3.3.1-nightly.20261207.1382"],
+      "v3.3.1-nightly.20261207.1382",
+    ),
+    "v3.3.1-nightly.20261206.1370",
+  );
+  assert.equal(
+    selectPreviousNightlyBaseTag(
+      ["v3.3.0", "v3.3.1-nightly.20261206.1370", "v3.3.1"],
+      "v3.3.2-nightly.20261208.1390",
+    ),
+    "v3.3.1",
+  );
 });
 
 test("resolveNextRelease publishes the requested stable version", () => {

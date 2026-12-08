@@ -180,6 +180,18 @@ export function createMacSelfReplaceUpdater({
     set allowPrerelease(value) {
       base.allowPrerelease = value;
     },
+    get channel() {
+      return base.channel;
+    },
+    set channel(value) {
+      base.channel = value;
+    },
+    get fullChangelog() {
+      return base.fullChangelog;
+    },
+    set fullChangelog(value) {
+      base.fullChangelog = value;
+    },
     setFeedURL(next) {
       feed = next;
       base.setFeedURL(next);

@@ -393,7 +393,8 @@ const stableTags = () =>
     .split("\n")
     .map((line) => line.split("refs/tags/")[1] ?? "");
 
-const appVersion = nightly ? nightlyAppVersion(nightly.run, stableTags()) : version;
+const appVersion =
+  nightly && nightly.major === undefined ? nightlyAppVersion(nightly.run, stableTags()) : version;
 
 const frontendEnv = {
   VITE_APP_VERSION: version,
@@ -420,7 +421,7 @@ run(
     publish,
     `-c.extraMetadata.version=${appVersion}`,
     `-c.extraMetadata.aurralVersion=${version}`,
-    `-c.releaseInfo.releaseName=${version}`,
+    ...(nightly ? ["-c.publish.channel=nightly"] : []),
     ...(signAdHoc ? ["-c.mac.identity=-", "-c.extraMetadata.aurralMacSelfReplace=true"] : []),
     // A per-user Windows install goes in a folder named after the package, not the product.
     ...(isWindows ? ["-c.extraMetadata.name=Aurral"] : []),
