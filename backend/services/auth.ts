@@ -339,6 +339,12 @@ function buildSystemAdminUser(username: string) {
   };
 }
 
+export function resolveUserFromApiKey(apiKey: string) {
+  if (!apiKey) return null;
+  const user = userOps.getUserAuthByApiKey(apiKey);
+  return user?.status === "active" ? toResolvedUser(user) : null;
+}
+
 function resolveApiKeyUser(req: CredentialRequest) {
   const incoming = extractIncomingApiKey(req);
   if (!incoming) return null;
@@ -353,8 +359,7 @@ function resolveApiKeyUser(req: CredentialRequest) {
   } catch {
     return null;
   }
-  const user = userOps.getUserAuthByApiKey(incoming);
-  return user?.status === "active" ? toResolvedUser(user) : null;
+  return resolveUserFromApiKey(incoming);
 }
 
 export const isOidcAuthEnabled = () => process.env.OIDC_ENABLED === "true";
