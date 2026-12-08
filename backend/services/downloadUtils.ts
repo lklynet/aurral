@@ -8,7 +8,12 @@ import { pipeline } from "stream/promises";
 import type { ICommonTagsResult, IAudioMetadata } from "music-metadata";
 import { asAppError } from "../../lib/errors.ts";
 import { logger, safeLogDiagnostic } from "./logger.ts";
-import { AURRAL_IDENTITY_TAG, writeAudioTags } from "./audioTags.ts";
+import {
+  AURRAL_IDENTITY_TAG,
+  releaseEditionTags,
+  writeAudioTags,
+  type AudioTagField,
+} from "./audioTags.ts";
 import { getAlbumByMbid } from "./providers/metadataProvider.ts";
 import type { NormalizedAlbum } from "./providers/metadataMappers.ts";
 import { isNzbSource } from "./usenetClientCommon.ts";
@@ -329,6 +334,12 @@ const LINK_UNSUPPORTED = new Set<string | undefined>([
 
 let publishLockDb: InstanceType<typeof Database> | null = null;
 let publishQueue: Promise<void> = Promise.resolve();
+export async function closeFilePublication() {
+  await publishQueue;
+  publishLockDb?.close();
+  publishLockDb = null;
+}
+
 const PUBLISH_LOCK_TIMEOUT_MS = 30_000;
 
 function getPublishLockDb() {
@@ -533,26 +544,37 @@ const albumInfo = async (
   { withFallbackReleases = false } = {},
 ) => (albumMbid ? getAlbumByMbid(albumMbid, { withFallbackReleases }).catch(() => null) : null);
 
-function creditFromAlbum(
-  album: NormalizedAlbum | null,
-  { releaseMbid, trackMbid, recordingMbidAliases }: DownloadTrackFields,
+function findAlbumRelease(album: NormalizedAlbum | null, releaseMbid: string | null | undefined) {
+  if (!album || !releaseMbid) return null;
+  return album.releases.find((entry) => entry.id === releaseMbid) ?? null;
+}
+
+function findReleaseTrack(
+  release: NormalizedAlbum["releases"][number] | null,
+  { trackMbid, recordingMbidAliases }: DownloadTrackFields,
 ) {
-  if (!album || !releaseMbid || !trackMbid) return null;
-  const release = album.releases.find((entry) => entry.id === releaseMbid);
-  if (!release) return null;
+  if (!release || !trackMbid) return null;
   const wanted = new Set([trackMbid, ...(recordingMbidAliases ?? [])]);
-  const track = release.tracks.find(
-    (entry) =>
-      wanted.has(entry.recordingId) || entry.oldRecordingIds.some((alias) => wanted.has(alias)),
+  return (
+    release.tracks.find(
+      (entry) =>
+        wanted.has(entry.recordingId) || entry.oldRecordingIds.some((alias) => wanted.has(alias)),
+    ) ?? null
   );
-  if (!track) return null;
+}
+
+function creditFromReleaseTrack(
+  album: NormalizedAlbum | null,
+  track: NormalizedAlbum["releases"][number]["tracks"][number] | null,
+) {
+  if (!album || !track) return null;
   if (track.credits?.length) return track.credits;
   const artist = album.artists.find((entry) => entry.id === track.artistId);
   return artist ? [{ name: artist.name, mbid: artist.id, joinPhrase: "" }] : null;
 }
 
 function resolveWrittenArtistFields(
-  credit: ReturnType<typeof creditFromAlbum>,
+  credit: ReturnType<typeof creditFromReleaseTrack>,
   performer: string | null | undefined,
   metadata: ReturnType<typeof withJobRelease>,
 ) {
@@ -583,6 +605,42 @@ function resolveMainAlbumArtist(
   };
 }
 
+function hasAlbumContext(metadata: ReturnType<typeof withJobRelease>) {
+  return Boolean(metadata.albumName || metadata.albumMbid || metadata.releaseMbid);
+}
+
+function resolveDownloadClearFields(
+  edition: ReturnType<typeof releaseEditionTags> | null,
+  metadata: ReturnType<typeof withJobRelease>,
+  mainAlbumArtist: ReturnType<typeof resolveMainAlbumArtist>,
+  isCompilation: boolean,
+) {
+  const clear: AudioTagField[] = edition ? [...edition.clear] : [];
+  const hasAlbumArtist = Boolean(mainAlbumArtist.albumArtist || mainAlbumArtist.albumArtistMbid);
+  if (hasAlbumArtist && !isCompilation) clear.push("compilation");
+  if (!edition && hasAlbumContext(metadata)) clear.push("discSubtitle");
+  return clear;
+}
+
+function resolveDownloadEditionFields(
+  release: NormalizedAlbum["releases"][number] | null,
+  track: NormalizedAlbum["releases"][number]["tracks"][number] | null,
+  metadata: ReturnType<typeof withJobRelease>,
+  mainAlbumArtist: ReturnType<typeof resolveMainAlbumArtist>,
+) {
+  const isCompilation = isVariousArtistsCredit(
+    mainAlbumArtist.albumArtist,
+    mainAlbumArtist.albumArtistMbid,
+  );
+  const disc = track?.mediumNumber || metadata.discNumber || 1;
+  const edition = release ? releaseEditionTags(release, disc, track) : null;
+  const clear = resolveDownloadClearFields(edition, metadata, mainAlbumArtist, isCompilation);
+  return {
+    values: { ...edition?.values, compilation: isCompilation ? true : undefined },
+    clear,
+  };
+}
+
 // A compilation's tracks keep their own performer as the artist. The download
 // job knows which track it fetched, so its identity replaces the uploader's.
 export async function writeAudioMetadata(filePath: string, fields: DownloadTrackFields = {}) {
@@ -590,16 +648,20 @@ export async function writeAudioMetadata(filePath: string, fields: DownloadTrack
   const album = await albumInfo(metadata.albumMbid, {
     withFallbackReleases: Boolean(metadata.releaseMbid && metadata.trackMbid),
   });
-  const credit = creditFromAlbum(album, metadata);
+  const release = findAlbumRelease(album, metadata.releaseMbid);
+  const track = findReleaseTrack(release, metadata);
+  const credit = creditFromReleaseTrack(album, track);
   const performer = isVariousArtistsCredit(metadata.artistName, metadata.artistMbid)
     ? metadata.artistAliases?.[0]
     : null;
+  const mainAlbumArtist = resolveMainAlbumArtist(album, metadata);
+  const editionFields = resolveDownloadEditionFields(release, track, metadata, mainAlbumArtist);
   return writeAudioTags(
     filePath,
     {
       title: metadata.trackName,
       ...resolveWrittenArtistFields(credit, performer, metadata),
-      ...resolveMainAlbumArtist(album, metadata),
+      ...mainAlbumArtist,
       album: metadata.albumName,
       releaseGroupMbid: metadata.albumMbid,
       releaseMbid: metadata.releaseMbid,
@@ -608,7 +670,8 @@ export async function writeAudioMetadata(filePath: string, fields: DownloadTrack
       trackNumber: metadata.trackNumber,
       discNumber: metadata.discNumber,
       genres: album?.genres.slice(0, 5),
+      ...editionFields.values,
     },
-    { identity: buildAurralIdentity(metadata) },
+    { identity: buildAurralIdentity(metadata), clear: editionFields.clear },
   );
 }
