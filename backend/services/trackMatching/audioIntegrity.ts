@@ -8,7 +8,14 @@
 // `-err_detect crccheck` makes the decoder verify each frame against its stored
 // checksum, and `-map 0:a` keeps the cover art and other non-audio streams out
 // of the run so a broken picture cannot condemn a playable track. A clean file
-// prints nothing at `-v error`; anything it does print came from the decoder.
+// prints nothing at `-v error`.
+//
+// A damaged frame is only one of the ways ffmpeg can complain, and it does not
+// always fail the run: `-progress` is what separates the two. A file the decoder
+// reached reports the stream time it decoded before it failed, while a folder
+// that would not answer - a slow mount, an ffmpeg wrapper on PATH, a path that
+// vanished - reports no stream time at all. Only the first is a verdict on the
+// audio; the second is not evidence and leaves the file as it was.
 
 import { spawn } from "node:child_process";
 import { stat } from "node:fs/promises";
@@ -44,7 +51,23 @@ function firstErrorLine(stderr: string) {
   return (line || "the decoder reported an error").slice(0, MAX_REASON_LENGTH);
 }
 
-type DecodeRun = { code: number | null; stderr: string; unavailable: boolean; timedOut: boolean };
+export type DecodeRun = {
+  code: number | null;
+  stderr: string;
+  decodedUs: number;
+  unavailable: boolean;
+  timedOut: boolean;
+};
+
+function maxDecodedUs(stdout: string) {
+  let max = 0;
+  for (const line of stdout.split(/\r?\n/)) {
+    if (!line.startsWith("out_time_us=")) continue;
+    const value = Number(line.slice("out_time_us=".length));
+    if (Number.isFinite(value) && value > max) max = value;
+  }
+  return max;
+}
 
 function decodeWithFfmpeg(filePath: string) {
   return new Promise<DecodeRun>((resolve) => {
@@ -54,6 +77,9 @@ function decodeWithFfmpeg(filePath: string) {
         "-nostdin",
         "-v",
         "error",
+        "-nostats",
+        "-progress",
+        "pipe:1",
         "-err_detect",
         "crccheck",
         "-i",
@@ -64,8 +90,9 @@ function decodeWithFfmpeg(filePath: string) {
         "null",
         "-",
       ],
-      { stdio: ["ignore", "ignore", "pipe"], windowsHide: true },
+      { stdio: ["ignore", "pipe", "pipe"], windowsHide: true },
     );
+    let stdout = "";
     let stderr = "";
     let timer: ReturnType<typeof setTimeout> | undefined;
     let settled = false;
@@ -75,16 +102,53 @@ function decodeWithFfmpeg(filePath: string) {
       if (timer) clearTimeout(timer);
       resolve(run);
     };
+    child.stdout.on("data", (chunk: Buffer) => {
+      if (stdout.length < 4000) stdout += String(chunk);
+    });
     child.stderr.on("data", (chunk: Buffer) => {
       if (stderr.length < 4000) stderr += String(chunk);
     });
     timer = setTimeout(() => {
       child.kill("SIGKILL");
-      finish({ code: null, stderr, unavailable: false, timedOut: true });
+      finish({
+        code: null,
+        stderr,
+        decodedUs: maxDecodedUs(stdout),
+        unavailable: false,
+        timedOut: true,
+      });
     }, DECODE_TIMEOUT_MS);
-    child.on("error", () => finish({ code: null, stderr, unavailable: true, timedOut: false }));
-    child.on("close", (code) => finish({ code, stderr, unavailable: false, timedOut: false }));
+    child.on("error", () =>
+      finish({ code: null, stderr, decodedUs: 0, unavailable: true, timedOut: false }),
+    );
+    child.on("close", (code) =>
+      finish({
+        code,
+        stderr,
+        decodedUs: maxDecodedUs(stdout),
+        unavailable: false,
+        timedOut: false,
+      }),
+    );
   });
+}
+
+export function classifyDecodeRun(run: DecodeRun): AudioIntegrity {
+  if (run.unavailable) {
+    // ffmpeg is part of the image, but a missing or unrunnable one must not
+    // reject every download.
+    return { status: "unchecked", reason: "ffmpeg is unavailable" };
+  }
+  if (run.timedOut) return { status: "unchecked", reason: "decoding took too long to finish" };
+  if (run.decodedUs > 0) {
+    return run.stderr.trim()
+      ? { status: "corrupt", reason: firstErrorLine(run.stderr) }
+      : { status: "clean" };
+  }
+  if (run.stderr.trim() || (run.code !== null && run.code !== 0)) {
+    return { status: "unchecked", reason: firstErrorLine(run.stderr) };
+  }
+  return { status: "clean" };
 }
 
 // A file that does not exist here is not judged: the caller already failed it
@@ -101,20 +165,9 @@ export async function checkAudioIntegrity(filePath: string): Promise<AudioIntegr
   const cached = checked.get(key);
   if (cached) return cached;
 
-  const run = await decodeWithFfmpeg(filePath);
-  let result: AudioIntegrity;
-  if (run.unavailable) {
-    // ffmpeg is part of the image, but a missing or unrunnable one must not
-    // reject every download.
-    logger.debug("matcher", "audio integrity check skipped: ffmpeg is unavailable", { filePath });
-    result = { status: "unchecked", reason: "ffmpeg is unavailable" };
-  } else if (run.timedOut) {
-    logger.debug("matcher", "audio integrity check timed out", { filePath });
-    result = { status: "unchecked", reason: "decoding took too long to finish" };
-  } else if (run.stderr.trim().length > 0 || (run.code !== null && run.code !== 0)) {
-    result = { status: "corrupt", reason: firstErrorLine(run.stderr) };
-  } else {
-    result = { status: "clean" };
+  const result = classifyDecodeRun(await decodeWithFfmpeg(filePath));
+  if (result.status === "unchecked") {
+    logger.debug("matcher", "audio integrity check skipped", { filePath, reason: result.reason });
   }
   remember(key, result);
   return result;

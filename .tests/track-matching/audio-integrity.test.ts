@@ -8,7 +8,11 @@ import { execFileSync } from "node:child_process";
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { checkAudioIntegrity } from "../../backend/services/trackMatching/audioIntegrity.ts";
+import {
+  checkAudioIntegrity,
+  classifyDecodeRun,
+  type DecodeRun,
+} from "../../backend/services/trackMatching/audioIntegrity.ts";
 
 const hasFfmpeg = (() => {
   try {
@@ -77,4 +81,39 @@ test("a download with a damaged frame is reported as corrupt", { skip: !hasFfmpe
 
   assert.equal(result.status, "corrupt");
   assert.ok(result.status === "corrupt" && result.reason.length > 0);
+});
+
+test("a decoder that never read the file is not evidence of damage", () => {
+  const run = (overrides: Partial<DecodeRun> = {}): DecodeRun => ({
+    code: 0,
+    stderr: "",
+    decodedUs: 0,
+    unavailable: false,
+    timedOut: false,
+    ...overrides,
+  });
+
+  // A folder that times out, a wrapper on PATH, and a path that vanished all
+  // end without any stream time: the file is left exactly as it was.
+  assert.equal(
+    classifyDecodeRun(run({ code: 1, stderr: "Connection timed out" })).status,
+    "unchecked",
+  );
+  assert.equal(
+    classifyDecodeRun(
+      run({ code: 127, stderr: "[in#0 @ 0x1] Error opening input: No such file or directory" }),
+    ).status,
+    "unchecked",
+  );
+
+  // The decoder reached the audio and still complained: that is the damage.
+  const corrupt = classifyDecodeRun(
+    run({ decodedUs: 537143, stderr: "[flac @ 0x1] CRC error at PTS 64512" }),
+  );
+  assert.equal(corrupt.status, "corrupt");
+  assert.match(corrupt.status === "corrupt" ? corrupt.reason : "", /CRC error/);
+
+  assert.equal(classifyDecodeRun(run({ decodedUs: 2000000 })).status, "clean");
+  assert.equal(classifyDecodeRun(run({ unavailable: true })).status, "unchecked");
+  assert.equal(classifyDecodeRun(run({ timedOut: true })).status, "unchecked");
 });
