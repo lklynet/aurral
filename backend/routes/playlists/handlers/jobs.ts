@@ -9,7 +9,6 @@ import {
   isMissingJobStatus,
   jobStatusSchema,
 } from "../../../services/downloadJobs/downloadTracker.ts";
-import { isDownloadJobCancelled } from "../../../services/downloadJobs/downloadCancellation.ts";
 import { RETRY_ALL_STATUSES, activityCauseKey } from "../../../../lib/activity.ts";
 import { isVariousArtistsCredit } from "../../../../lib/artistCredit.ts";
 import { flowPlaylistConfig } from "../../../services/playlists/flowPlaylistConfig.ts";
@@ -147,7 +146,7 @@ function getAccessibleManualSearchJob(
   if (mode === "replacement") return canReplaceJob(user, job, playlistId) ? job : null;
   if (!canAccessJobThroughPlaylist(user, job, playlistId)) return null;
   if (!isMissingJobStatus(job.status) || job.upgradeForJobId) return null;
-  return job.requestGroupId && isDownloadJobCancelled(job.id) ? null : job;
+  return job.requestGroupId && job.status === "cancelled" ? null : job;
 }
 
 function toPublicJob(
