@@ -4,7 +4,7 @@ import { execFileSync } from "node:child_process";
 import { rename, writeFile } from "node:fs/promises";
 import { isRecord } from "../lib/isRecord.ts";
 
-const DEFAULT_MODEL = "gemini-2.5-flash";
+const DEFAULT_MODEL = "gemini-3.5-flash-lite";
 const MAX_HIGHLIGHTS = 7;
 
 const SUMMARY_INSTRUCTIONS = `Write up to 7 bullet points for the Aurral update popover.
@@ -158,7 +158,10 @@ async function summarizeWithGemini(
     }),
     signal: AbortSignal.timeout(60_000),
   });
-  if (!response.ok) return null;
+  if (!response.ok) {
+    console.warn(`Gemini API returned ${response.status} for model ${model}.`);
+    return null;
+  }
   const body: unknown = await response.json();
   if (!isRecord(body) || !Array.isArray(body.candidates)) return null;
   const first: unknown = body.candidates[0];
