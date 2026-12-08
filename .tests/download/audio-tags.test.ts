@@ -50,6 +50,13 @@ function makeAudio(name: string, codec: string[]) {
   return filePath;
 }
 
+async function flagFirstId3Tag(filePath: string) {
+  const bytes = await readFile(filePath);
+  assert.equal(bytes.subarray(0, 3).toString("latin1"), "ID3");
+  bytes[5] = (bytes[5] ?? 0) | 0x80;
+  await writeFile(filePath, bytes);
+}
+
 afterAll(async () => {
   await rm(tempDir, { recursive: true, force: true });
 });
@@ -86,6 +93,38 @@ test("tagging a download keeps the uploader's ratings, lyrics, ReplayGain, group
     albumMbid: job.albumMbid,
     trackMbid: job.trackMbid,
   });
+});
+
+test("a NUL in the metadata Aurral writes does not fail the whole tag write", async () => {
+  const filePath = makeAudio("nul-metadata.mp3", ["-c:a", "libmp3lame"]);
+
+  await writeAudioMetadata(filePath, { ...job, trackName: "One\0More Time" });
+
+  const { common } = await parseFile(filePath);
+  assert.equal(common.title, "OneMore Time");
+  assert.equal(common.artist, "Daft Punk");
+});
+
+test("a tag whose header carries a flag is rebuilt instead of leaving the download untagged", async () => {
+  const filePath = makeAudio("flagged-tag.mp3", ["-c:a", "libmp3lame"]);
+  await updateFile(filePath, {
+    title: "one more time (album version)",
+    picture: [{ format: "image/jpeg", data: Buffer.from("cover-art") }],
+    native: { "TXXX:UPLOADER_NOTE": "keep me" },
+  });
+  await flagFirstId3Tag(filePath);
+  assert.equal((await parseFile(filePath)).common.title, "one more time (album version)");
+
+  await writeAudioMetadata(filePath, job);
+
+  const parsed = await parseFile(filePath);
+  assert.equal(parsed.common.title, "One More Time");
+  assert.equal(parsed.common.album, "Discovery");
+  assert.equal(parsed.common.picture?.length, 1);
+  assert.equal(
+    parsed.native["ID3v2.4"]?.find((tag) => tag.id === "TXXX:UPLOADER_NOTE")?.value,
+    "keep me",
+  );
 });
 
 test("tagging an M4A keeps its freeform tags and the tags the job has no value for, and drops a release ID from another album", async () => {

@@ -10,7 +10,11 @@ export const AURRAL_IDENTITY_TAG = "AURRAL_IDS";
 const AURRAL_IDENTITY_PREFIX = `${AURRAL_IDENTITY_TAG}=`;
 type TagFieldValue = string | number | string[] | null | undefined;
 
-const text = (value: unknown) => (value == null ? "" : String(value).trim());
+// ID3 serialization rejects a text frame that carries a NUL, and a NUL can reach
+// Aurral through a tag an uploader left behind. Drop the byte so the rest of the
+// tags are still written.
+const stripNulls = (value: string) => value.replace(/\0\uFEFF?/g, "");
+const text = (value: unknown) => stripNulls(value == null ? "" : String(value)).trim();
 const first = (values: unknown) => text(Array.isArray(values) ? values[0] : values);
 const positive = (value: unknown) => {
   const number = Number(value);
@@ -91,6 +95,24 @@ function isFragmentedMp4(filePath: string) {
       offset += length;
     }
     return false;
+  } finally {
+    closeSync(fd);
+  }
+}
+
+// music-metadata edits an existing ID3v2.4 tag in place only when its header has
+// no flags, an empty revision and no footer. Tag editors set them anyway, and a
+// rebuild tags the file where refusing would leave it untagged.
+function id3TagNeedsRebuild(filePath: string) {
+  const fd = openSync(filePath, "r");
+  try {
+    const header = Buffer.alloc(10);
+    if (readSync(fd, header, 0, header.length, 0) < header.length) return false;
+    if (header.subarray(0, 3).toString("latin1") !== "ID3") return false;
+    return (
+      header.readUInt8(3) === 4 &&
+      (header.readUInt8(4) !== 0 || (header.readUInt8(5) & ~0x20) !== 0)
+    );
   } finally {
     closeSync(fd);
   }
@@ -332,7 +354,6 @@ const MAPPED_ID3_TXXX = new Set([
   "writer",
 ]);
 
-const stripNulls = (value: string) => value.replace(/\0\uFEFF?/g, "");
 const ID3_LANGUAGE = /^[a-zA-Z]{3}$/;
 
 function cleanNested(value: unknown): unknown {
@@ -475,8 +496,9 @@ function cleanPatchComments(comments: TagPatch["comments"]) {
   );
 }
 
-function buildLegacyId3ReplacementPatch(source: IAudioMetadata, patch: TagPatch): TagPatch {
-  const legacyTags = source.native["ID3v2.3"] ?? source.native["ID3v2.2"] ?? [];
+function buildId3ReplacementPatch(source: IAudioMetadata, patch: TagPatch): TagPatch {
+  const legacyTags =
+    source.native["ID3v2.3"] ?? source.native["ID3v2.2"] ?? source.native["ID3v2.4"] ?? [];
   const native: Record<string, NonNullable<TagPatch["native"]>[string]> = unmappedLegacyTxxx(
     legacyTags,
     patch,
@@ -501,14 +523,14 @@ async function updateTags(
   const { parseFile, updateFile, UnsupportedFormatError, UnsupportedFeatureError } =
     await loadMusicMetadataNode();
   try {
-    const legacyId3 =
-      isId3Container(metadata.format.container || "") && !metadata.native["ID3v2.4"]
-        ? (metadata.native["ID3v2.3"] ?? metadata.native["ID3v2.2"])
-        : undefined;
-    if (legacyId3) {
+    const hasLegacyTag = Boolean(metadata.native["ID3v2.3"] ?? metadata.native["ID3v2.2"]);
+    const replaceTag =
+      isId3Container(metadata.format.container || "") &&
+      (hasLegacyTag || (Boolean(metadata.native["ID3v2.4"]) && id3TagNeedsRebuild(filePath)));
+    if (replaceTag) {
       // Actual replacement needs embedded artwork skipped during planning.
       const source = dryRun ? metadata : await parseFile(filePath);
-      await updateFile(filePath, buildLegacyId3ReplacementPatch(source, patch), {
+      await updateFile(filePath, buildId3ReplacementPatch(source, patch), {
         replaceId3: true,
         dryRun,
       });
