@@ -61,3 +61,22 @@ test("a playlist job does not signal the Library's active list", () => {
   downloadTracker.addJob({ artistName: "Artist", trackName: "Song" }, "flow-1");
   assert.deepEqual(sent, []);
 });
+
+test("removing a Library job signals once, after the job is deleted", () => {
+  vi.useFakeTimers();
+  const id = downloadTracker.addJob({ artistName: "Artist", trackName: "Song" }, "library");
+  assert.ok(id);
+  vi.advanceTimersByTime(5_000);
+  sent = [];
+
+  const stillPresentWhenSignaled: boolean[] = [];
+  configureLibraryDownloadsBroadcast((channel, data) => {
+    sent.push(`${channel}:${data.type}`);
+    stillPresentWhenSignaled.push(downloadTracker.getJob(id) !== null);
+  });
+
+  assert.equal(downloadTracker.removeJob(id), true);
+  vi.advanceTimersByTime(5_000);
+  assert.deepEqual(stillPresentWhenSignaled, [false]);
+  assert.deepEqual(sent, [SIGNAL]);
+});

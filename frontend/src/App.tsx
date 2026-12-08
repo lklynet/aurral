@@ -36,6 +36,7 @@ import { AlertTriangle, XCircle } from "./components/icons";
 import { DotLoader } from "./components/DotLoader";
 import { useDiscoveryStatus } from "./hooks/useDiscoveryStatus";
 import { useWebSocketChannel } from "./hooks/useWebSocket";
+import { refetchActiveDownloads } from "./hooks/useActiveDownloads.ts";
 import { handleScanMessage } from "./utils/libraryScanRefresh.ts";
 import { usePluginActionResults } from "./hooks/usePluginActions.ts";
 import { buildActivityPath, DEFAULT_ACTIVITY_VIEW } from "./navigation/activityNavConfig";
@@ -169,7 +170,21 @@ function AppContent() {
   const { status: discoveryStatus, isConnected: appSocketConnected } = useDiscoveryStatus({
     enabled: isAuthenticated && afterPaint,
   });
-  useWebSocketChannel("library", handleScanMessage, { enabled: isAuthenticated });
+  const { isConnected: librarySocketConnected } = useWebSocketChannel(
+    "library",
+    (message) => {
+      handleScanMessage(message);
+      if (message.type === "library_downloads_changed") refetchActiveDownloads();
+    },
+    { enabled: isAuthenticated },
+  );
+  const wasLibrarySocketConnectedRef = useRef(librarySocketConnected);
+  useEffect(() => {
+    if (!wasLibrarySocketConnectedRef.current && librarySocketConnected) {
+      refetchActiveDownloads();
+    }
+    wasLibrarySocketConnectedRef.current = librarySocketConnected;
+  }, [librarySocketConnected]);
   useWebSocketChannel(
     "discovery",
     (message) => {

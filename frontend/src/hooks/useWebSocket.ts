@@ -6,6 +6,17 @@ import {
 } from "../utils/webSocketConnection.ts";
 import type { WebSocketChannelMessage } from "../../../backend/services/websocketService.ts";
 
+export function useWebSocketStatus(enabled = true) {
+  const [isConnected, setIsConnected] = useState(isWebSocketOpen);
+
+  useEffect(() => {
+    if (!enabled) return undefined;
+    return subscribeToStatus(setIsConnected);
+  }, [enabled]);
+
+  return enabled && isConnected;
+}
+
 export function useWebSocketChannel(
   channel: string,
   onMessage: (message: WebSocketChannelMessage) => void,
