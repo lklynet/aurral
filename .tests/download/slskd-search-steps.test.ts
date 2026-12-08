@@ -408,6 +408,88 @@ test("a running search keeps going after a restart lost the queries before it", 
   );
 });
 
+test("a Soulseek search stops trying wildcard artist queries once a plain query returns files", async (t) => {
+  const settings = dbOps.getSettings();
+  dbOps.updateSettings({
+    ...settings,
+    integrations: { ...settings.integrations, ytdlp: { enabled: false } },
+  });
+  t.onTestFinished(() => dbOps.updateSettings(settings));
+  const unrelated = folderResponses("Other Artist", "Other Album", ["Other Song"]);
+  const { created } = mockSearch(
+    t,
+    Array.from({ length: 6 }, () => ({
+      state: "Completed, Succeeded",
+      fileCount: unrelated.length,
+      responses: unrelated,
+    })),
+  );
+  const jobId = createTrackedJob(
+    downloadTracker,
+    {
+      artistName: "Wildcard Band",
+      trackName: "Plain Song",
+      albumName: "Plain Album",
+      durationMs: 200000,
+    },
+    "library",
+  );
+
+  await runToDownload({ phase: "search", source: "slskd", jobId });
+
+  assert.deepEqual(
+    created.mock.calls.map(([query]) => query),
+    [
+      "Wildcard Band Plain Album",
+      "Wildcard Band Plain Song",
+      "Plain Album Plain Song",
+      "Plain Album",
+    ],
+  );
+});
+
+test("a Soulseek search still asks for the wildcard track query when only a wildcard album query returned files", async (t) => {
+  const settings = dbOps.getSettings();
+  dbOps.updateSettings({
+    ...settings,
+    integrations: { ...settings.integrations, ytdlp: { enabled: false } },
+  });
+  t.onTestFinished(() => dbOps.updateSettings(settings));
+  const unrelated = folderResponses("Other Artist", "Other Album", ["Other Song"]);
+  const { created } = mockSearch(t, [
+    { state: "Completed, Succeeded", fileCount: 0, responses: [] },
+    { state: "Completed, Succeeded", fileCount: 0, responses: [] },
+    { state: "Completed, Succeeded", fileCount: unrelated.length, responses: unrelated },
+    { state: "Completed, Succeeded", fileCount: 0, responses: [] },
+    { state: "Completed, Succeeded", fileCount: 0, responses: [] },
+    { state: "Completed, Succeeded", fileCount: 0, responses: [] },
+  ]);
+  const jobId = createTrackedJob(
+    downloadTracker,
+    {
+      artistName: "Screened Band",
+      trackName: "Hidden Song",
+      albumName: "Filtered Album",
+      durationMs: 200000,
+    },
+    "library",
+  );
+
+  await runToDownload({ phase: "search", source: "slskd", jobId });
+
+  assert.deepEqual(
+    created.mock.calls.map(([query]) => query),
+    [
+      "Screened Band Filtered Album",
+      "Screened Band Hidden Song",
+      "*creened *and Filtered Album",
+      "*creened *and Hidden Song",
+      "Filtered Album Hidden Song",
+      "Filtered Album",
+    ],
+  );
+});
+
 async function startSoulseek(t: import("vite-plus/test").TestContext) {
   const soulseek: {
     loggedIn: boolean;

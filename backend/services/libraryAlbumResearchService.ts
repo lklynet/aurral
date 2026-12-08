@@ -1,5 +1,8 @@
 import { getLibraryForAlbumIds } from "./libraryQueryService.ts";
-import { resolveAurralOwnedTrackJob } from "./libraryTrackResearchService.ts";
+import {
+  collectAlbumTrackTitles,
+  resolveAurralOwnedTrackJobFromLibrary,
+} from "./libraryTrackResearchService.ts";
 import { downloadTracker, type DownloadJob } from "./downloadJobs/downloadTracker.ts";
 import { withCompilationCredit } from "./downloadJobs/compilationCredit.ts";
 import { readReleaseManifest } from "./releaseResolver.ts";
@@ -32,11 +35,14 @@ function currentSource(job: DownloadJob) {
 export function planLibraryAlbumResearch(albumId: unknown) {
   const id = Number(albumId);
   const library = Number.isSafeInteger(id) && id > 0 ? getLibraryForAlbumIds({ ids: [id] }) : null;
+  const albumTrackTitles = library ? collectAlbumTrackTitles(id, library) : [];
   const skippedReasons = { notAurralOwned: 0, alreadySearching: 0, unknownSource: 0 };
   const candidates: { job: DownloadJob; source: string; key: string }[] = [];
   let owned = 0;
   for (const track of library?.tracks || []) {
-    const job = resolveAurralOwnedTrackJob({ trackId: track.id, albumId: id });
+    const job = library
+      ? resolveAurralOwnedTrackJobFromLibrary(library, track, { albumId: id, albumTrackTitles })
+      : null;
     if (!job) {
       skippedReasons.notAurralOwned += 1;
       continue;

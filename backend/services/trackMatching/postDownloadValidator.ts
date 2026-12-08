@@ -44,6 +44,7 @@ import { manifestIndexFor, type ReleaseManifest } from "../releaseManifest.ts";
 import { isRequestedYoutubeAlbum, readYoutubeFile } from "./youtubeEvidence.ts";
 import { scoreTextMatch } from "../providers/metadataRanking.ts";
 import { validateParsedQuality } from "../qualityProfile.ts";
+import { checkAudioIntegrity, type AudioIntegrity } from "./audioIntegrity.ts";
 import { logger } from "../logger.ts";
 
 export const POST_DOWNLOAD_DECISIONS = {
@@ -664,6 +665,20 @@ async function checkImplausibleDownloadedBitrate(
   });
 }
 
+// Only a file whose metadata came from the file itself is decoded. A caller
+// that substitutes its own parser has already read the bytes - an album import
+// that validated them once, or a fixture path with no audio behind it - and
+// decoding the path again would fail the caller's file rather than the track.
+async function audioIntegrityOf(
+  filePath: string,
+  parseFn: typeof parseFile,
+): Promise<AudioIntegrity> {
+  if (parseFn !== parseFile) {
+    return { status: "unchecked", reason: "the caller supplied the file's metadata" };
+  }
+  return checkAudioIntegrity(filePath);
+}
+
 export async function validateDownloadedTrackFile({
   request,
   context,
@@ -730,6 +745,25 @@ export async function validateDownloadedTrackFile({
       valid: false,
       blocked: false,
       reason: quality.reason || "downloaded file failed the quality profile",
+      filePath,
+      quality: quality.quality,
+      actual: { tags: actual, durationMs: actualDurationMs },
+      actualDurationMs,
+      parsedTags: actual,
+    };
+  }
+
+  // Damage inside the audio frames survives every check above: the headers and
+  // tags of a corrupt Soulseek copy are the ones its uploader had. It is a
+  // technical failure like the quality floor, so it fails before a manual
+  // selection can keep it.
+  const integrity = await audioIntegrityOf(filePath, parseFn);
+  if (integrity.status === "corrupt") {
+    return {
+      decision: POST_DOWNLOAD_DECISIONS.FAILED,
+      valid: false,
+      blocked: false,
+      reason: `downloaded file does not decode cleanly: ${integrity.reason}`,
       filePath,
       quality: quality.quality,
       actual: { tags: actual, durationMs: actualDurationMs },
