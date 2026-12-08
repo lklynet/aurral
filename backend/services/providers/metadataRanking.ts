@@ -172,6 +172,27 @@ function typeRank(value: unknown) {
   return 3;
 }
 
+const PRIMARY_RELEASE_TYPES = new Set(["album", "ep", "single"]);
+
+// A song comes out on the artist's own Album, EP or Single long before the
+// Compilation, Live, DJ-mix or Soundtrack release that carries it, so that
+// release ranks first and every other release, known or not, follows in
+// release-date order.
+export function releaseGroupRank({
+  type,
+  secondaryTypes = [],
+}: {
+  type?: unknown;
+  secondaryTypes?: readonly unknown[];
+} = {}) {
+  const primary = PRIMARY_RELEASE_TYPES.has(
+    String(type ?? "")
+      .trim()
+      .toLowerCase(),
+  );
+  return primary && secondaryTypes.length === 0 ? 0 : 1;
+}
+
 function bootlegPenalty(item: AlbumCandidate | null | undefined) {
   const statuses = Array.isArray(item?.releaseStatuses) ? item.releaseStatuses : [];
   return statuses.some((status) => String(status || "").toLowerCase() === "bootleg") ? 1 : 0;
