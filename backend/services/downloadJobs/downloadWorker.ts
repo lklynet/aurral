@@ -11,6 +11,7 @@ import {
 import { playlistManager } from "../playlists/playlistManager.ts";
 import { flowPlaylistConfig } from "../playlists/flowPlaylistConfig.ts";
 import type { FlowRunSpec } from "../flows/flowTrackSource.ts";
+import type { ArtistMatchFields } from "../../../lib/artistMatch.ts";
 import { db } from "../../config/db-sqlite.ts";
 import { dbOps } from "../../db/helpers/index.ts";
 import { resolveTrackSearchContext } from "./trackSearchContext.ts";
@@ -369,7 +370,10 @@ export class DownloadWorker {
     return normalized;
   }
 
-  async prepareFlowRunPlan(flow: FlowRunSpec, options: { size?: number } = {}) {
+  async prepareFlowRunPlan(
+    flow: FlowRunSpec,
+    options: { size?: number; lastRunArtists?: ArtistMatchFields[] } = {},
+  ) {
     const sizeOverride =
       Number.isFinite(Number(options.size)) && Number(options.size) > 0
         ? Math.round(Number(options.size))
@@ -382,7 +386,10 @@ export class DownloadWorker {
       dbOps.invalidateSettingsCache();
       reloadDiscoveryPersistedCache();
     }
-    return flowTrackSource.buildFlowRunPlan(sizeOverride ? { ...flow, size: sizeOverride } : flow);
+    return flowTrackSource.buildFlowRunPlan(
+      sizeOverride ? { ...flow, size: sizeOverride } : flow,
+      options.lastRunArtists,
+    );
   }
 
   async seedFlowRun(
