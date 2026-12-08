@@ -97,12 +97,27 @@ export default new Hono<AppEnv>()
       const message = getDownloadSourceNotConfiguredMessage();
       return c.json({ error: message, message }, 400);
     }
+    if (!plan.queued) {
+      return c.json(
+        {
+          success: true,
+          operationId: null,
+          queued: 0,
+          skipped: plan.skipped,
+          skippedReasons: plan.skippedReasons,
+        },
+        200,
+      );
+    }
     try {
-      const result = await playlistOperationQueue.enqueuePayload({
-        kind: "library-album-research",
-        label: `library-album-research:${albumId}`,
-        albumId,
-      });
+      const result = await playlistOperationQueue.enqueuePayload(
+        {
+          kind: "library-album-research",
+          label: `library-album-research:${albumId}`,
+          albumId,
+        },
+        { dedupeKey: `library-album-research:${albumId}` },
+      );
       return c.json(
         {
           success: true,
