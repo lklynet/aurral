@@ -14,6 +14,38 @@ type Pending = {
   result: Promise<SignInCallback>;
 };
 
+const isValidOidcAuthorizeUrl = (url: URL, redirectUri: string) =>
+  (url.protocol === "https:" || url.protocol === "http:") &&
+  !url.username &&
+  !url.password &&
+  url.pathname.endsWith("/api/auth/oidc/login") &&
+  url.searchParams.get("app_redirect") === redirectUri &&
+  Boolean(url.searchParams.get("code_challenge"));
+
+const isValidAuthorizeUrl = (url: URL, current: Pending, hubOrigin: string) => {
+  if (current.callbackPath === "/api/auth/oidc/callback") {
+    return isValidOidcAuthorizeUrl(url, current.redirectUri);
+  }
+  if (url.origin !== hubOrigin) return false;
+  return current.callbackPath === "/api/auth/hub/callback"
+    ? url.pathname === "/sign-in" &&
+        Boolean(url.searchParams.get("request")) &&
+        Boolean(url.searchParams.get("state"))
+    : url.pathname === "/connect/authorize" &&
+        url.searchParams.get("redirect_uri") === current.redirectUri;
+};
+
+const parseCallbackOutcome = (url: URL, callbackPath: SignInCallbackPath): SignInCallback => {
+  const code = url.searchParams.get("code");
+  const state = url.searchParams.get("state");
+  if (callbackPath === "/api/auth/oidc/callback") {
+    if (code) return { code, state: state ?? "" };
+    return { error: url.searchParams.get("error") ?? "failed" };
+  }
+  if (code && state) return { code, state };
+  return { error: url.searchParams.get("error") ?? "failed" };
+};
+
 export function createSignIn({
   hubOrigin,
   openExternal,
@@ -43,10 +75,7 @@ export function createSignIn({
         response.writeHead(404).end();
         return;
       }
-      const code = url.searchParams.get("code");
-      const state = url.searchParams.get("state");
-      const outcome: SignInCallback =
-        code && state ? { code, state } : { error: url.searchParams.get("error") ?? "failed" };
+      const outcome = parseCallbackOutcome(url, callbackPath);
       response
         .writeHead(200, { "Content-Type": "text/html; charset=utf-8" })
         .end(
@@ -80,15 +109,7 @@ export function createSignIn({
       return { error: "invalid_request" };
     }
     const url = new URL(authorizeUrl);
-    const valid =
-      url.origin === hubOrigin &&
-      (current.callbackPath === "/api/auth/hub/callback"
-        ? url.pathname === "/sign-in" &&
-          Boolean(url.searchParams.get("request")) &&
-          Boolean(url.searchParams.get("state"))
-        : url.pathname === "/connect/authorize" &&
-          url.searchParams.get("redirect_uri") === current.redirectUri);
-    if (!valid) {
+    if (!isValidAuthorizeUrl(url, current, hubOrigin)) {
       cancel();
       return { error: "invalid_request" };
     }
