@@ -317,7 +317,7 @@ export async function startPerfApp({ artists }: { artists: number }) {
       },
     };
 
-    async function request(path: string) {
+    async function request(path: string, scenario: Scenario) {
       const url = new URL(path, baseUrl);
       const headers: Record<string, string> = { "accept-encoding": "gzip" };
       if (url.pathname.startsWith("/rest/")) {
@@ -325,10 +325,10 @@ export async function startPerfApp({ artists }: { artists: number }) {
       } else {
         headers.authorization = `Bearer ${token}`;
       }
-      const response = await fetch(url, { headers });
+      const response = await fetch(url, { headers, method: scenario.method });
       const body = await response.text();
       if (
-        !response.ok ||
+        (!response.ok && response.status !== scenario.expectedStatus) ||
         (url.pathname.startsWith("/rest/") && body.includes('"status":"failed"'))
       ) {
         throw new Error(`${path} returned ${response.status}: ${body.slice(0, 300)}`);
@@ -373,7 +373,9 @@ export async function startPerfApp({ artists }: { artists: number }) {
       statements.take();
       takeCalls(metadata, listenbrainz);
       const started = performance.now();
-      const sizes = await Promise.all(scenario.requests(context).map(request));
+      const sizes = await Promise.all(
+        scenario.requests(context).map((path) => request(path, scenario)),
+      );
       const ms = performance.now() - started;
       const { count, executed } = statements.take();
       return {

@@ -24,6 +24,7 @@ export interface ApiErrorBody {
   message?: string;
   error?: string | Record<string, unknown>;
   code?: string;
+  methods?: unknown;
 }
 
 export interface ApiErrorResponse {

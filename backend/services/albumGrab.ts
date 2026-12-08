@@ -1,3 +1,4 @@
+import { finalizeQualityUpgradeFailure } from "./qualityUpgradeOutcome.ts";
 import { isRecord } from "../../lib/isRecord.ts";
 import type { PipelinePayload } from "./downloadPipeline.ts";
 import path from "node:path";
@@ -42,6 +43,7 @@ type AlbumGrabCandidate = { raw?: unknown; releaseVerified?: unknown };
 
 type AlbumGrabPayload = Parameters<typeof recordAlbumGrabPhase>[0] & {
   downloadAttemptId?: string | null;
+  albumResearch?: boolean;
   heldForReview?: HeldForReviewDraft | null;
   candidate?: AlbumGrabCandidate | null;
   candidates?: AlbumGrabCandidate[];
@@ -164,13 +166,17 @@ export async function nextAlbumSource(payload: PipelinePayload, reason = NO_RELE
   return next ? regroupAlbumGrab(next, remaining) : null;
 }
 
-function giveBack(
+async function giveBack(
   payload: AlbumGrabPayload,
   jobs: DownloadJob[],
   reason: string | null,
   reasons = new Map<string, string>(),
   options: { asRetryCycle?: boolean } = {},
 ) {
+  if (payload.albumResearch) {
+    for (const job of jobs) await finalizeQualityUpgradeFailure(job, reasons.get(job.id) || reason);
+    return;
+  }
   let released = false;
   for (const job of jobs) {
     released =
@@ -183,12 +189,12 @@ function giveBack(
 
 // The attempt tried its release for these tracks, so each searches for
 // itself from now on.
-export function releaseAlbumGrabJobs(
+export async function releaseAlbumGrabJobs(
   payload: AlbumGrabPayload,
   reason: string | null = null,
   reasons = new Map<string, string>(),
 ) {
-  giveBack(
+  await giveBack(
     payload,
     heldAlbumGrabJobs(payload).filter((job) => job.id !== payload.jobId),
     reason,
@@ -198,24 +204,28 @@ export function releaseAlbumGrabJobs(
 
 // The attempt ended before its source judged the release, so these tracks
 // can still start another attempt.
-export function returnUntriedAlbumGrabJobs(
+export async function returnUntriedAlbumGrabJobs(
   payload: AlbumGrabPayload,
   jobs: DownloadJob[],
   reason: string,
   { retry = false } = {},
 ) {
   for (const job of jobs) downloadTracker.setAlbumGrabAttempted(job.id, false);
-  giveBack(payload, jobs, reason, new Map(), { asRetryCycle: retry });
+  await giveBack(payload, jobs, reason, new Map(), { asRetryCycle: retry });
 }
 
-export function fallbackAlbumGrabToTracks<Payload extends AlbumGrabPayload>(
+export async function fallbackAlbumGrabToTracks<Payload extends AlbumGrabPayload>(
   payload: Payload,
   reason: string | null = null,
   reasons = new Map<string, string>(),
 ) {
   recordAlbumGrabPhase(payload, reason || "Album attempt ended; searching for missing tracks");
   downloadTracker.endUpgradeReleaseDownload(payload.downloadAttemptId);
-  releaseAlbumGrabJobs(payload, reason, reasons);
+  if (payload.albumResearch) {
+    await giveBack(payload, heldAlbumGrabJobs(payload), reason, reasons);
+    return null;
+  }
+  await releaseAlbumGrabJobs(payload, reason, reasons);
   return {
     ...payload,
     albumGrab: false,
@@ -387,7 +397,7 @@ async function finalizeAlbumGrabOutcome<Payload extends PipelinePayload>(
   if (next) return next;
   const leader = downloadTracker.getJob(payload.jobId);
   if (leader?.status === "done") {
-    releaseAlbumGrabJobs(payload, NOT_IN_ALBUM_REASON, reasons);
+    await releaseAlbumGrabJobs(payload, NOT_IN_ALBUM_REASON, reasons);
     return null;
   }
   return fallbackAlbumGrabToTracks(payload, NOT_IN_ALBUM_REASON, reasons);

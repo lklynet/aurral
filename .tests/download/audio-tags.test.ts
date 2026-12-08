@@ -554,3 +554,117 @@ test("tagging a FLAC file with a leading ID3v2.3 header writes Vorbis tags inste
   assert.equal(after.common.album, job.albumName);
   assert.equal(readAurralIdentity(after)?.trackMbid, job.trackMbid);
 });
+
+test("writing albumArtist removes duplicate Vorbis ALBUM ARTIST and stale albumArtists", async () => {
+  const flac = makeAudio("dup-album-artist.flac", ["-c:a", "flac"]);
+  await updateFile(flac, {
+    albumArtists: ["Various Artists"],
+    native: { "ALBUM ARTIST": "Various Artists" },
+  });
+  await writeAudioMetadata(flac, job);
+  const parsedFlac = await parseFile(flac);
+  assert.equal(parsedFlac.common.albumArtist, "Daft Punk");
+  assert.equal(parsedFlac.common.albumArtists, undefined);
+  assert.deepEqual(
+    parsedFlac.native.vorbis
+      ?.filter((tag) => tag.id.toUpperCase() === "ALBUM ARTIST")
+      .map((tag) => tag.value),
+    [],
+  );
+  assert.deepEqual(
+    parsedFlac.native.vorbis
+      ?.filter((tag) => tag.id.toUpperCase() === "ALBUMARTIST")
+      .map((tag) => tag.value),
+    ["Daft Punk"],
+  );
+
+  const matchingCanonical = makeAudio("canonical-plus-space.flac", ["-c:a", "flac"]);
+  await updateFile(matchingCanonical, {
+    albumArtist: "Daft Punk",
+    native: { "ALBUM ARTIST": "Wrong Uploader" },
+  });
+  assert.deepEqual(await writeAudioTags(matchingCanonical, { albumArtist: "Daft Punk" }), [
+    "albumArtist",
+  ]);
+  assert.deepEqual(await writeAudioTags(matchingCanonical, { albumArtist: "Daft Punk" }), []);
+  const cleaned = await parseFile(matchingCanonical);
+  assert.equal(cleaned.common.albumArtist, "Daft Punk");
+  assert.equal(cleaned.common.albumArtists, undefined);
+  assert.equal(
+    cleaned.native.vorbis?.some((tag) => tag.id.toUpperCase() === "ALBUM ARTIST"),
+    false,
+  );
+
+  for (const [name, codec] of [
+    ["stale-albumartists.mp3", ["-c:a", "libmp3lame"]],
+    ["stale-albumartists.m4a", ["-c:a", "aac"]],
+  ] as const) {
+    const filePath = makeAudio(name, [...codec]);
+    await updateFile(filePath, {
+      albumArtist: "Various Artists",
+      albumArtists: ["Various Artists"],
+    });
+    await writeAudioMetadata(filePath, job);
+    const parsed = await parseFile(filePath);
+    assert.equal(parsed.common.albumArtist, "Daft Punk", name);
+    assert.equal(parsed.common.albumArtists, undefined, name);
+  }
+});
+
+test("tagging a download clears uploader compilation and discSubtitle on studio albums and marks Various Artists compilations", async () => {
+  for (const [name, codec] of [
+    ["studio-split.flac", ["-c:a", "flac"]],
+    ["studio-split.mp3", ["-c:a", "libmp3lame"]],
+    ["studio-split.m4a", ["-c:a", "aac"]],
+  ] as const) {
+    const filePath = makeAudio(name, [...codec]);
+    await updateFile(filePath, { compilation: true, discSubtitle: ["CD 1: Bonus"] });
+    await writeAudioMetadata(filePath, job);
+    const { common } = await parseFile(filePath);
+    assert.equal(common.compilation, undefined, name);
+    assert.equal(common.discSubtitle, undefined, name);
+  }
+
+  const explicitZero = makeAudio("studio-comp-zero.flac", ["-c:a", "flac"]);
+  await updateFile(explicitZero, { compilation: false });
+  await writeAudioMetadata(explicitZero, job);
+  assert.equal((await parseFile(explicitZero)).common.compilation, undefined);
+
+  const legacyV23 = makeAudio("legacy-split.mp3", [
+    "-c:a",
+    "libmp3lame",
+    "-id3v2_version",
+    "3",
+    "-metadata",
+    "compilation=1",
+    "-metadata",
+    "TSST=Bonus Disc",
+    "-metadata",
+    "ALBUMARTISTS=Various Artists",
+  ]);
+  assert.ok((await parseFile(legacyV23)).native["ID3v2.3"]);
+  await writeAudioMetadata(legacyV23, job);
+  const parsedV23 = await parseFile(legacyV23);
+  assert.equal(parsedV23.common.albumArtist, "Daft Punk");
+  assert.equal(parsedV23.common.albumArtists, undefined);
+  assert.equal(parsedV23.common.compilation, undefined);
+  assert.equal(parsedV23.common.discSubtitle, undefined);
+
+  const vaJob = {
+    trackName: "Hooked on a Feeling",
+    artistName: "Various Artists",
+    artistMbid: "89ad4ac3-39f7-470e-963a-56509c546377",
+    artistAliases: ["Blue Swede"],
+    albumName: "Awesome Mix Vol. 1",
+    albumMbid: "99999999-8888-4777-8666-555555555555",
+    trackNumber: 1,
+  };
+  const vaFile = makeAudio("va-track.flac", ["-c:a", "flac"]);
+  await updateFile(vaFile, { compilation: false, discSubtitle: ["Wrong Disc"] });
+  await writeAudioMetadata(vaFile, vaJob);
+  const parsedVa = await parseFile(vaFile);
+  assert.equal(parsedVa.common.compilation, true);
+  assert.equal(parsedVa.common.discSubtitle, undefined);
+  assert.equal(parsedVa.common.albumArtist, "Various Artists");
+  assert.equal(parsedVa.common.artist, "Blue Swede");
+});
