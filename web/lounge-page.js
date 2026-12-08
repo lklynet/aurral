@@ -51,6 +51,7 @@ if (root) {
   const endedMessage = q("ended-message");
 
   const NAME_KEY = "aurral:lounge-guest-name";
+  const SESSION_KEY = `aurral:lounge-session:${base}`;
   const DRIFT_NUDGE_MIN_MS = 80;
   const DRIFT_SEEK_MS = 450;
   const DRIFT_MAX_DELTA = 0.03;
@@ -84,6 +85,33 @@ if (root) {
     if (savedName) nameInput.value = savedName;
   } catch {}
 
+  const readSavedSession = () => {
+    try {
+      const raw = sessionStorage.getItem(SESSION_KEY);
+      if (!raw) return null;
+      const parsed = JSON.parse(raw);
+      if (typeof parsed?.guestToken !== "string" || !parsed.guestToken) return null;
+      return {
+        guestToken: parsed.guestToken,
+        participantId: typeof parsed.participantId === "string" ? parsed.participantId : null,
+      };
+    } catch {
+      return null;
+    }
+  };
+
+  const saveSession = (token, participantId) => {
+    try {
+      sessionStorage.setItem(SESSION_KEY, JSON.stringify({ guestToken: token, participantId }));
+    } catch {}
+  };
+
+  const clearSavedSession = () => {
+    try {
+      sessionStorage.removeItem(SESSION_KEY);
+    } catch {}
+  };
+
   const formatTime = (ms) => {
     const total = Math.max(0, Math.floor((ms || 0) / 1000));
     return `${Math.floor(total / 60)}:${String(total % 60).padStart(2, "0")}`;
@@ -100,7 +128,7 @@ if (root) {
     return durationMs && durationMs > 0 ? Math.min(raw, durationMs) : raw;
   };
 
-  const showEnded = (reason) => {
+  const teardownRoom = () => {
     if (eventSource) {
       eventSource.close();
       eventSource = null;
@@ -116,12 +144,28 @@ if (root) {
     clearTimeout(searchTimer);
     abortPendingSearch();
     streamConnected = false;
+    loadedEntryId = null;
+    lyricsEntryId = null;
+    currentLyrics = null;
     guestToken = null;
+    selfParticipantId = null;
     currentLounge = null;
+    clearSavedSession();
+    topStatus.textContent = "";
+  };
+
+  const resetToGate = () => {
+    teardownRoom();
+    roomSection.hidden = true;
+    endedSection.hidden = true;
+    gateSection.hidden = false;
+  };
+
+  const showEnded = (reason) => {
+    teardownRoom();
     gateSection.hidden = true;
     roomSection.hidden = true;
     endedSection.hidden = false;
-    topStatus.textContent = "";
     if (reason === "kicked") {
       endedTitle.textContent = "Removed from Lounge";
       endedMessage.textContent = "The host removed you from this Lounge.";
@@ -132,17 +176,20 @@ if (root) {
   };
 
   const syncClock = async () => {
-    if (!guestToken) return;
+    if (!guestToken) return 0;
     try {
       const start = Date.now();
       const response = await fetch(`${base}/time?guest=${encodeURIComponent(guestToken)}`);
-      if (!response.ok) return;
+      if (!response.ok) return response.status;
       const body = await response.json();
       const rtt = Date.now() - start;
       if (typeof body?.serverTimeMs === "number") {
         clockOffsetMs = body.serverTimeMs + rtt / 2 - Date.now();
       }
-    } catch {}
+      return response.status;
+    } catch {
+      return 0;
+    }
   };
 
   let isPlaybackConfirmed = false;
@@ -300,20 +347,19 @@ if (root) {
   let lyricLineEls = [];
   let activeLyricIdx = -1;
 
-  const findActiveLyricIndex = (lines, posMs, offset) => {
+  const findActiveLyricIndex = (lines, posMs) => {
     let nextIdx = -1;
     for (let i = 0; i < lines.length; i += 1) {
       const start = lines[i]?.start;
-      if (typeof start === "number" && start <= posMs + offset) nextIdx = i;
+      if (typeof start === "number" && start <= posMs) nextIdx = i;
     }
     return nextIdx;
   };
 
   const activeSyncedLyrics = () => {
     if (!lyricsOpen || !lyricLineEls.length || !currentLounge) return null;
-    const primary = currentLyrics ? currentLyrics[0] : null;
-    if (!primary || !primary.synced || !Array.isArray(primary.line)) return null;
-    return primary;
+    if (!currentLyrics?.synced || !Array.isArray(currentLyrics.lines)) return null;
+    return currentLyrics;
   };
 
   const updateActiveLyric = (onlyWhenPlaying = false) => {
@@ -321,7 +367,7 @@ if (root) {
     if (!primary) return;
     if (onlyWhenPlaying && !currentLounge.playback.isPlaying) return;
     const posMs = expectedPositionMs(currentLounge.playback);
-    const nextIdx = findActiveLyricIndex(primary.line, posMs, primary.offset || 0);
+    const nextIdx = findActiveLyricIndex(primary.lines, posMs);
     if (nextIdx === activeLyricIdx) return;
     if (activeLyricIdx >= 0) lyricLineEls[activeLyricIdx].classList.remove("is-active");
     if (nextIdx >= 0) lyricLineEls[nextIdx].classList.add("is-active");
@@ -333,11 +379,11 @@ if (root) {
     lyricsBody.textContent = "";
     lyricLineEls = [];
     activeLyricIdx = -1;
-    if (!currentLyrics || !currentLyrics.length) {
+    const lines = Array.isArray(currentLyrics?.lines) ? currentLyrics.lines : [];
+    if (!lines.length) {
       lyricsBody.appendChild(el("p", "subtle", "No lyrics available for this track."));
       return;
     }
-    const lines = Array.isArray(currentLyrics[0]?.line) ? currentLyrics[0].line : [];
     for (const line of lines) {
       const p = el("p", "lyric-line", line.value || " ");
       lyricsBody.appendChild(p);
@@ -351,11 +397,12 @@ if (root) {
       const response = await fetch(
         `${base}/lyrics/${encodeURIComponent(entryId)}?guest=${encodeURIComponent(guestToken)}`,
       );
-      if (!response.ok) return [];
+      if (!response.ok) return null;
       const body = await response.json();
-      return Array.isArray(body?.lyrics) ? body.lyrics : [];
+      const lyrics = body?.lyrics;
+      return lyrics && Array.isArray(lyrics.lines) ? lyrics : null;
     } catch {
-      return [];
+      return null;
     }
   };
 
@@ -527,12 +574,15 @@ if (root) {
       setSyncStatus("Reconnecting...");
     });
     eventSource.addEventListener("ended", (event) => {
-      let reason = "ended";
+      let body = null;
       try {
-        const body = JSON.parse(event.data);
-        if (body?.reason) reason = body.reason;
+        body = JSON.parse(event.data);
       } catch {}
-      showEnded(reason);
+      if (!currentLounge && body?.error === "unauthorized") {
+        resetToGate();
+        return;
+      }
+      showEnded(body?.reason || "ended");
     });
   };
 
@@ -565,6 +615,7 @@ if (root) {
       } catch {}
       guestToken = body.guestToken;
       selfParticipantId = body.participant?.id || null;
+      saveSession(guestToken, selfParticipantId);
       currentLounge = body.lounge;
       gateSection.hidden = true;
       roomSection.hidden = false;
@@ -758,8 +809,25 @@ if (root) {
     searchTimer = setTimeout(() => void runSearch(searchInput.value), 220);
   });
 
-  window.addEventListener("pagehide", () => {
-    if (!guestToken) return;
-    navigator.sendBeacon(`${base}/leave?guest=${encodeURIComponent(guestToken)}`, "");
-  });
+  const restoreSession = async () => {
+    const saved = readSavedSession();
+    if (!saved) return;
+    gateSection.hidden = true;
+    guestToken = saved.guestToken;
+    selfParticipantId = saved.participantId;
+    const status = await syncClock();
+    if (status !== 200) {
+      if (status === 404) {
+        showEnded("ended");
+      } else {
+        resetToGate();
+      }
+      return;
+    }
+    roomSection.hidden = false;
+    connectEvents();
+    startTickLoop();
+  };
+
+  void restoreSession();
 }
