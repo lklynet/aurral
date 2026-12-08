@@ -55,6 +55,9 @@ export interface SoulseekFolder<Item extends SoulseekListing = SoulseekSearchIte
 interface SearchTier {
   name: string;
   queries: string[];
+  // Wildcarding the artist words dodges slskd's banned-word filter, so it only
+  // helps when a plain query came back empty. See shouldTryBypassQuery.
+  bypass?: boolean;
 }
 
 type ResolvedSearchContext = ReturnType<typeof readTrackSearchContext>;
@@ -295,6 +298,7 @@ function releaseFallbackTiers(ctx: ResolvedSearchContext) {
     },
     {
       name: "wildcard_album",
+      bypass: true,
       queries: wildcard
         ? [
             artistAlbumQuery(ctx, wildcardArtist),
@@ -346,6 +350,7 @@ export function buildTrackSearchTiers(context: TrackSearchContext) {
     ...releaseFallbackTiers(ctx),
     {
       name: "wildcard_track",
+      bypass: true,
       queries: [
         wildcardArtist !== ctx.trackArtist && track ? joinSearchParts(wildcardArtist, track) : "",
       ],
@@ -357,6 +362,23 @@ export function buildTrackSearchTiers(context: TrackSearchContext) {
     },
     { name: "album_only", queries: albumAloneQueries(ctx) },
   ]);
+}
+
+export function collectBypassQueries(tiers: SearchTier[]) {
+  return tiers.filter((tier) => tier.bypass === true).flatMap((tier) => tier.queries);
+}
+
+// A wildcard artist term exists to dodge a filter that drops banned words, so
+// it can only pay off when the plain queries found nothing. Once a plain query
+// returned files the artist was not filtered, and asking again wildcarded only
+// adds unrelated folders to a pile the matcher has to throw away. Hits from an
+// earlier wildcard tier prove nothing about the filter, so they never count.
+export function shouldTryBypassQuery(
+  query: string,
+  bypassQueries: ReadonlySet<string>,
+  plainResultCount: number,
+) {
+  return !bypassQueries.has(query) || plainResultCount === 0;
 }
 
 function getDirectoryKey(item: SoulseekListing) {

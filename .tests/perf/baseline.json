@@ -530,5 +530,13 @@
     },
     "bytes": 43923,
     "scans": []
+  },
+  "album Re-search eligibility": {
+    "queries": {
+      "cold": 93,
+      "warm": 92
+    },
+    "bytes": 56,
+    "scans": []
   }
 }

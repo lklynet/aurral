@@ -1,5 +1,9 @@
 import { forgetHubLink, linkedLink } from "../services/hubLink.ts";
-import { hasUsableSignInMethod } from "../services/authMethods.ts";
+import {
+  hasUsableSignInMethod,
+  reauthRequiredPayload,
+  type ReauthMethod,
+} from "../services/authMethods.ts";
 import { releaseDeletedUserFromPlaylists } from "../services/playlists/playlistMembers.ts";
 import { Hono } from "hono";
 import * as v from "valibot";
@@ -133,14 +137,16 @@ function buildAdminUserUpdates(
   },
   existing: NonNullable<ReturnType<typeof userOps.getUserById>>,
   isSelf: boolean,
+  actingUserId: number,
   authHeader: string | undefined,
-): { error: string; message?: string; status: 400 | 401 } | { updates: UserUpdate } {
+):
+  | { error: string; message?: string; methods?: ReauthMethod[]; status: 400 | 401 }
+  | { updates: UserUpdate } {
   const updates: UserUpdate = {};
   if (body.password) {
     if (!isSelf && !isRecentlyAuthenticated(authHeader)) {
       return {
-        error: "reauth_required",
-        message: "Please confirm your credentials to continue",
+        ...reauthRequiredPayload(actingUserId),
         status: 401,
       };
     }
@@ -202,13 +208,18 @@ function executeAdminUserPatch(
   body: v.InferOutput<typeof updateUserBody>,
   existing: NonNullable<ReturnType<typeof userOps.getUserById>>,
   isSelf: boolean,
+  actingUserId: number,
   authHeader: string | undefined,
 ) {
-  const built = buildAdminUserUpdates(body, existing, isSelf, authHeader);
+  const built = buildAdminUserUpdates(body, existing, isSelf, actingUserId, authHeader);
   if ("error" in built) {
     return {
       status: built.status,
-      body: built.message ? { error: built.error, message: built.message } : { error: built.error },
+      body: {
+        error: built.error,
+        ...(built.message && { message: built.message }),
+        ...(built.methods && { methods: built.methods }),
+      },
     };
   }
   if (Object.keys(built.updates).length === 0) {
@@ -297,7 +308,14 @@ export default new Hono<AppEnv>()
       const fieldError = validateUserPatchFields(body);
       if (fieldError) return c.json({ error: fieldError }, 400);
       const result = isAdmin
-        ? executeAdminUserPatch(id, body, existing, isSelf, c.req.header("authorization"))
+        ? executeAdminUserPatch(
+            id,
+            body,
+            existing,
+            isSelf,
+            c.var.user.id,
+            c.req.header("authorization"),
+          )
         : executeSelfUserPatch(id, body, existing);
       return c.json(result.body, result.status);
     } catch (e) {
