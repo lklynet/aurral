@@ -17,10 +17,11 @@ import {
   ChevronLeft,
   Download,
   Ellipsis,
+  Headphones,
   Heart,
   Info,
   Library,
-  ListMusic,
+  List,
   Maximize,
   Mic,
   Users,
@@ -42,6 +43,7 @@ import {
 import { useAudioConnect, useAudioQueue, useAudioVolume } from "../contexts/audioQueueContext";
 import { useToast } from "../contexts/ToastContext.tsx";
 import { useAuth } from "../contexts/AuthContext.tsx";
+import { useLounge } from "../contexts/LoungeContext.tsx";
 import { usePlayerFavorite } from "../hooks/usePlayerFavorite.ts";
 import Tooltip from "./Tooltip";
 import TooltipButton from "./TooltipButton";
@@ -264,18 +266,61 @@ function MinimizeArtButton({
   );
 }
 
+function EmptyLoungeActions({
+  showOpen = false,
+  onOpenLounge,
+}: {
+  showOpen?: boolean;
+  onOpenLounge?: () => void;
+}) {
+  const { lounge, role, busy, endLounge, leaveLounge } = useLounge();
+  if (!lounge) return null;
+  const isHost = role === "host";
+  return (
+    <>
+      {showOpen && onOpenLounge ? (
+        <button type="button" className="btn btn-secondary btn-xs" onClick={onOpenLounge}>
+          Open Lounge
+        </button>
+      ) : null}
+      <button
+        type="button"
+        className="btn btn-ghost-danger btn-xs"
+        disabled={busy}
+        onClick={() => void (isHost ? endLounge() : leaveLounge())}
+      >
+        {isHost ? "End" : "Leave"}
+      </button>
+    </>
+  );
+}
+
+function formatEmptyBarTitle(
+  lounge: ReturnType<typeof useLounge>["lounge"],
+  role: ReturnType<typeof useLounge>["role"],
+) {
+  if (!lounge) return "Nothing playing";
+  const name = role === "host" ? "Lounge" : `${lounge.hostName}'s Lounge`;
+  const status =
+    lounge.playback.currentTrack && lounge.playback.isPlaying ? "listening" : "in room";
+  return `${name} · ${lounge.participants.length} ${status}`;
+}
+
 function EmptyPlayerBar({
   minimizedClass,
   onMinimize,
+  onOpenLounge,
 }: {
   minimizedClass: string;
   onMinimize: () => void;
+  onOpenLounge: () => void;
 }) {
   const { queueElsewhere } = useAudioQueue();
   const { otherDevices, controlledDevice } = useAudioConnect();
-  const connectable =
-    otherDevices.length > 0 || Boolean(controlledDevice) || Boolean(queueElsewhere);
+  const { lounge, role } = useLounge();
+  const connectable = Boolean(otherDevices.length || controlledDevice || queueElsewhere || lounge);
   const remoteLabel = controlledDevice ? `Controlling ${controlledDevice.name}` : null;
+  const barTitle = formatEmptyBarTitle(lounge, role);
   return (
     <div
       className={`global-player global-player--empty${connectable ? " global-player--connectable" : ""}${minimizedClass}`}
@@ -284,20 +329,40 @@ function EmptyPlayerBar({
     >
       {connectable ? (
         <div className="global-player__mini global-player__mini--empty">
-          <div className="global-player__mini-open">
-            <span className="global-player__art global-player__art--mini" aria-hidden="true">
-              <Music />
-            </span>
-            <span className="global-player__mini-copy">
-              <span className="global-player__title">Nothing playing</span>
-              {remoteLabel ? (
-                <span className="global-player__subtitle global-player__subtitle--remote">
-                  {remoteLabel}
-                </span>
-              ) : null}
-            </span>
-          </div>
-          <PlayerDevicesButton className="global-player__mini-control" />
+          {lounge ? (
+            <button
+              type="button"
+              className="global-player__mini-open"
+              onClick={onOpenLounge}
+              aria-label="Open Lounge"
+            >
+              <span className="global-player__art global-player__art--mini" aria-hidden="true">
+                <Music />
+              </span>
+              <span className="global-player__mini-copy">
+                <span className="global-player__title">{barTitle}</span>
+              </span>
+            </button>
+          ) : (
+            <div className="global-player__mini-open">
+              <span className="global-player__art global-player__art--mini" aria-hidden="true">
+                <Music />
+              </span>
+              <span className="global-player__mini-copy">
+                <span className="global-player__title">{barTitle}</span>
+                {remoteLabel ? (
+                  <span className="global-player__subtitle global-player__subtitle--remote">
+                    {remoteLabel}
+                  </span>
+                ) : null}
+              </span>
+            </div>
+          )}
+          {lounge ? (
+            <EmptyLoungeActions />
+          ) : (
+            <PlayerDevicesButton className="global-player__mini-control" />
+          )}
         </div>
       ) : null}
       <div className="global-player__inner">
@@ -308,7 +373,7 @@ function EmptyPlayerBar({
             </span>
           </MinimizeArtButton>
           <div className="global-player__meta">
-            <span className="global-player__title">Nothing playing</span>
+            <span className="global-player__title">{barTitle}</span>
           </div>
         </div>
         <div className="global-player__main">
@@ -340,6 +405,7 @@ function EmptyPlayerBar({
           </div>
         </div>
         <div className="global-player__side">
+          <EmptyLoungeActions showOpen onOpenLounge={onOpenLounge} />
           <PlayerDevicesButton className="btn btn-ghost btn-icon btn-xs" showControllingLabel />
         </div>
       </div>
@@ -489,18 +555,22 @@ function NowPlayingSheetBodyStage({
   artworkNode,
   onShowLyrics,
   onManageFriends,
+  onJoinedLounge,
 }: {
   sheetView: "art" | "lyrics" | "friends";
   currentTrack: QueueTrack;
   artworkNode: ReactNode;
   onShowLyrics: () => void;
   onManageFriends: () => void;
+  onJoinedLounge: () => void;
 }) {
   if (sheetView === "lyrics") {
     return <PlayerLyrics key={currentTrack.entryId} track={currentTrack} variant="sheet" />;
   }
   if (sheetView === "friends") {
-    return <PlayerFriends variant="sheet" onManage={onManageFriends} />;
+    return (
+      <PlayerFriends variant="sheet" onManage={onManageFriends} onJoinedLounge={onJoinedLounge} />
+    );
   }
   return (
     <button
@@ -707,15 +777,82 @@ function NowPlayingSheetActions({
         </button>
       ) : null}
       <PlayerDevicesButton className="now-playing__icon-button" />
-      <button
-        type="button"
-        className="now-playing__icon-button"
-        onClick={onScrollQueue}
-        aria-label="Up next"
-      >
-        <ListMusic aria-hidden="true" />
-      </button>
+      <TooltipButton label="Up next" className="now-playing__icon-button" onClick={onScrollQueue}>
+        <List aria-hidden="true" />
+      </TooltipButton>
     </div>
+  );
+}
+
+function MobilePlayerSheet({
+  sheetPresence,
+  sheetDialog,
+  sheetCloseRef,
+  dragOffset,
+  tint,
+  isDragging,
+  label,
+  closeLabel,
+  headerCenter,
+  headerActions,
+  onCloseSheet,
+  onPointerDown,
+  onPointerMove,
+  onPointerEnd,
+  children,
+}: {
+  sheetPresence: string;
+  sheetDialog: ReturnType<typeof useModalDialog>;
+  sheetCloseRef: RefObject<HTMLButtonElement | null>;
+  dragOffset: number;
+  tint: string;
+  isDragging: boolean;
+  label: string;
+  closeLabel: string;
+  headerCenter?: ReactNode;
+  headerActions?: ReactNode;
+  onCloseSheet: () => void;
+  onPointerDown: (event: PointerEvent<HTMLDivElement>) => void;
+  onPointerMove: (event: PointerEvent<HTMLDivElement>) => void;
+  onPointerEnd: (event: PointerEvent<HTMLDivElement>) => void;
+  children: ReactNode;
+}) {
+  return createPortal(
+    <div
+      className={`now-playing-backdrop is-${sheetPresence}`}
+      onClick={sheetDialog.handleBackdropClick}
+    >
+      <div
+        ref={sheetDialog.dialogRef}
+        className="now-playing"
+        role="dialog"
+        aria-modal="true"
+        aria-label={label}
+        tabIndex={-1}
+        style={{ "--now-playing-drag": `${dragOffset}px`, "--now-playing-tint": tint }}
+        data-dragging={isDragging || undefined}
+        onPointerDown={onPointerDown}
+        onPointerMove={onPointerMove}
+        onPointerUp={onPointerEnd}
+        onPointerCancel={onPointerEnd}
+      >
+        <div className="now-playing__header">
+          <span className="now-playing__grabber" aria-hidden="true" />
+          <TooltipButton
+            ref={sheetCloseRef}
+            label={closeLabel}
+            className="now-playing__icon-button"
+            onClick={onCloseSheet}
+          >
+            <ChevronDown aria-hidden="true" />
+          </TooltipButton>
+          {headerCenter}
+          <span className="now-playing__header-actions">{headerActions}</span>
+        </div>
+        <div className="now-playing__body">{children}</div>
+      </div>
+    </div>,
+    document.body,
   );
 }
 
@@ -755,6 +892,7 @@ function NowPlayingSheet({
   onShowLyricsFromArt,
   onToggleSheetView,
   onManageFriends,
+  onJoinedLounge,
   onToggleShuffle,
   onPlayPrevious,
   onTogglePlayPause,
@@ -797,6 +935,7 @@ function NowPlayingSheet({
   onShowLyricsFromArt: () => void;
   onToggleSheetView: (next: "lyrics" | "friends") => void;
   onManageFriends: () => void;
+  onJoinedLounge: () => void;
   onToggleShuffle: () => void;
   onPlayPrevious: () => void;
   onTogglePlayPause: () => void;
@@ -806,131 +945,152 @@ function NowPlayingSheet({
 }) {
   const { controlledDevice } = useAudioConnect();
   const { canSetVolume } = useAudioVolume();
-  return createPortal(
-    <div
-      className={`now-playing-backdrop is-${sheetPresence}`}
-      onClick={sheetDialog.handleBackdropClick}
-    >
-      <div
-        ref={sheetDialog.dialogRef}
-        className="now-playing"
-        role="dialog"
-        aria-modal="true"
-        aria-label="Now playing"
-        tabIndex={-1}
-        style={{
-          "--now-playing-drag": `${dragOffset}px`,
-          "--now-playing-tint": artTint || "var(--aurral-surface)",
-        }}
-        data-dragging={isDragging || undefined}
-        onPointerDown={onPointerDown}
-        onPointerMove={onPointerMove}
-        onPointerUp={onPointerEnd}
-        onPointerCancel={onPointerEnd}
-      >
-        <div className="now-playing__header">
-          <span className="now-playing__grabber" aria-hidden="true" />
+  return (
+    <MobilePlayerSheet
+      sheetPresence={sheetPresence}
+      sheetDialog={sheetDialog}
+      sheetCloseRef={sheetCloseRef}
+      dragOffset={dragOffset}
+      tint={artTint || "var(--aurral-surface)"}
+      isDragging={isDragging}
+      label="Now playing"
+      closeLabel="Close now playing"
+      headerCenter={<span className="now-playing__eyebrow">Now playing</span>}
+      headerActions={
+        <>
           <button
-            ref={sheetCloseRef}
             type="button"
             className="now-playing__icon-button"
-            onClick={onCloseSheet}
-            aria-label="Close now playing"
+            onClick={onOpenStage}
+            aria-label="Full screen"
           >
-            <ChevronDown aria-hidden="true" />
+            <Maximize aria-hidden="true" />
           </button>
-          <span className="now-playing__eyebrow">Now playing</span>
-          <span className="now-playing__header-actions">
-            <button
-              type="button"
-              className="now-playing__icon-button"
-              onClick={onOpenStage}
-              aria-label="Full screen"
-            >
-              <Maximize aria-hidden="true" />
-            </button>
-            <LibraryItemMenu
-              label={currentTrack.title || "Track"}
-              contextMenu={false}
-              triggerIcon={<Ellipsis aria-hidden="true" />}
-              triggerLabel="More"
-              triggerClassName="now-playing__icon-button"
-              items={[
-                ...playerMenuItems,
-                {
-                  id: "stop",
-                  label: "Stop and clear queue",
-                  icon: Stop,
-                  danger: true,
-                  separatorBefore: true,
-                  onSelect: onStop,
-                },
-              ]}
-              additionalItemsAfter={playlistItemAfter}
-              renderAdditionalItems={renderPlaylistItem}
-            />
-          </span>
+          <LibraryItemMenu
+            label={currentTrack.title || "Track"}
+            contextMenu={false}
+            triggerIcon={<Ellipsis aria-hidden="true" />}
+            triggerLabel="More"
+            triggerClassName="now-playing__icon-button"
+            items={[
+              ...playerMenuItems,
+              {
+                id: "stop",
+                label: "Stop and clear queue",
+                icon: Stop,
+                danger: true,
+                separatorBefore: true,
+                onSelect: onStop,
+              },
+            ]}
+            additionalItemsAfter={playlistItemAfter}
+            renderAdditionalItems={renderPlaylistItem}
+          />
+        </>
+      }
+      onCloseSheet={onCloseSheet}
+      onPointerDown={onPointerDown}
+      onPointerMove={onPointerMove}
+      onPointerEnd={onPointerEnd}
+    >
+      <NowPlayingSheetBodyStage
+        sheetView={sheetView}
+        currentTrack={currentTrack}
+        artworkNode={artworkNode}
+        onShowLyrics={onShowLyricsFromArt}
+        onManageFriends={onManageFriends}
+        onJoinedLounge={onJoinedLounge}
+      />
+
+      <NowPlayingSheetMeta
+        currentTrack={currentTrack}
+        artistLabel={artistLabel}
+        albumLabel={albumLabel}
+        artistPath={artistPath}
+        albumLink={albumLink}
+        playbackError={playbackError}
+        favorite={favorite}
+        savePayload={savePayload}
+        onCloseSheet={onCloseSheet}
+      />
+
+      <PlayerSeek variant="sheet" />
+
+      <NowPlayingSheetControls
+        isPlaying={isPlaying}
+        isStarting={isStarting}
+        isLoading={isLoading}
+        isShuffleEnabled={isShuffleEnabled}
+        repeatMode={repeatMode}
+        onToggleShuffle={onToggleShuffle}
+        onPlayPrevious={onPlayPrevious}
+        onTogglePlayPause={onTogglePlayPause}
+        onPlayNext={onPlayNext}
+        onToggleRepeat={onToggleRepeat}
+      />
+
+      {controlledDevice && canSetVolume ? (
+        <div className="now-playing__volume">
+          <PlayerVolumeControl />
         </div>
+      ) : null}
 
-        <div className="now-playing__body">
-          <NowPlayingSheetBodyStage
-            sheetView={sheetView}
-            currentTrack={currentTrack}
-            artworkNode={artworkNode}
-            onShowLyrics={onShowLyricsFromArt}
-            onManageFriends={onManageFriends}
-          />
+      <NowPlayingSheetActions
+        sheetView={sheetView}
+        canStartRadio={canStartRadio}
+        onToggleSheetView={onToggleSheetView}
+        onStartRadio={onStartRadio}
+        onScrollQueue={() =>
+          sheetQueueRef.current?.scrollIntoView({ behavior: "smooth", block: "start" })
+        }
+      />
 
-          <NowPlayingSheetMeta
-            currentTrack={currentTrack}
-            artistLabel={artistLabel}
-            albumLabel={albumLabel}
-            artistPath={artistPath}
-            albumLink={albumLink}
-            playbackError={playbackError}
-            favorite={favorite}
-            savePayload={savePayload}
-            onCloseSheet={onCloseSheet}
-          />
-
-          <PlayerSeek variant="sheet" />
-
-          <NowPlayingSheetControls
-            isPlaying={isPlaying}
-            isStarting={isStarting}
-            isLoading={isLoading}
-            isShuffleEnabled={isShuffleEnabled}
-            repeatMode={repeatMode}
-            onToggleShuffle={onToggleShuffle}
-            onPlayPrevious={onPlayPrevious}
-            onTogglePlayPause={onTogglePlayPause}
-            onPlayNext={onPlayNext}
-            onToggleRepeat={onToggleRepeat}
-          />
-
-          {controlledDevice && canSetVolume ? (
-            <div className="now-playing__volume">
-              <PlayerVolumeControl />
-            </div>
-          ) : null}
-
-          <NowPlayingSheetActions
-            sheetView={sheetView}
-            canStartRadio={canStartRadio}
-            onToggleSheetView={onToggleSheetView}
-            onStartRadio={onStartRadio}
-            onScrollQueue={() =>
-              sheetQueueRef.current?.scrollIntoView({ behavior: "smooth", block: "start" })
-            }
-          />
-
-          <div ref={sheetQueueRef}>
-            <UpNextQueue className="now-playing__queue" />
-          </div>
-        </div>
+      <div ref={sheetQueueRef}>
+        <UpNextQueue className="now-playing__queue" />
       </div>
-    </div>,
-    document.body,
+    </MobilePlayerSheet>
+  );
+}
+
+function EmptyPlayerShell({
+  minimizedClass,
+  sheet,
+  hasLounge,
+  onMinimize,
+  onOpenLounge,
+}: {
+  minimizedClass: string;
+  sheet: ReturnType<typeof usePlayerSheetState>;
+  hasLounge: boolean;
+  onMinimize: () => void;
+  onOpenLounge: () => void;
+}) {
+  return (
+    <>
+      <EmptyPlayerBar
+        minimizedClass={minimizedClass}
+        onMinimize={onMinimize}
+        onOpenLounge={onOpenLounge}
+      />
+      {sheet.sheetPresence !== "closed" && hasLounge ? (
+        <MobilePlayerSheet
+          sheetPresence={sheet.sheetPresence}
+          sheetDialog={sheet.sheetDialog}
+          sheetCloseRef={sheet.sheetCloseRef}
+          dragOffset={sheet.dragOffset}
+          tint="var(--aurral-surface)"
+          isDragging={sheet.isDragging}
+          label="Lounge"
+          closeLabel="Close Lounge"
+          onCloseSheet={sheet.closeSheet}
+          onPointerDown={sheet.handleSheetPointerDown}
+          onPointerMove={sheet.handleSheetPointerMove}
+          onPointerEnd={sheet.handleSheetPointerEnd}
+        >
+          <UpNextQueue className="now-playing__queue now-playing__queue--flush" />
+        </MobilePlayerSheet>
+      ) : null}
+    </>
   );
 }
 
@@ -1370,6 +1530,8 @@ function buildPlayerMenuItems({
   onShareTrack,
   onAddToLibrary,
   onViewInfo,
+  loungeActive,
+  onLoungeAction,
 }: {
   currentTrack: QueueTrack;
   meta: ReturnType<typeof buildTrackMeta>;
@@ -1379,6 +1541,8 @@ function buildPlayerMenuItems({
   onShareTrack: () => void;
   onAddToLibrary: () => void;
   onViewInfo: () => void;
+  loungeActive: boolean;
+  onLoungeAction: () => void;
 }) {
   const canStartRadio = !currentTrack.isPreview;
   const canShareTrack = Boolean(currentTrack.title && meta.artistLabel);
@@ -1386,6 +1550,12 @@ function buildPlayerMenuItems({
     ...(canStartRadio
       ? [{ id: "radio", label: "Start radio", icon: Radio, onSelect: onStartRadio }]
       : []),
+    {
+      id: "lounge",
+      label: loungeActive ? "Open Lounge" : "Start a Lounge",
+      icon: Headphones,
+      onSelect: onLoungeAction,
+    },
     ...(canShareTrack
       ? [{ id: "share", label: "Share track", icon: Share, onSelect: onShareTrack }]
       : []),
@@ -1445,11 +1615,12 @@ function GlobalPlayerBar({ minimized, onMinimizedChange, rail }: GlobalPlayerBar
   const { addToast } = useToast();
   const favorite = usePlayerFavorite(isActive ? currentTrack : null);
   const { hasPermission } = useAuth();
+  const { lounge, startLounge } = useLounge();
   const { savingKeys, addTrackToLibrary } = useAddTrackToLibrary();
   const location = useLocation();
   const [trackInfo, setTrackInfo] = useState<PlayerInfoState>(null);
   const [stageOpen, setStageOpen] = useState(false);
-  const sheet = usePlayerSheetState(isActive, location.pathname);
+  const sheet = usePlayerSheetState(isActive || Boolean(lounge), location.pathname);
   const artTint = useCollectionTint(currentTrack?.artwork);
 
   const [prevActive, setPrevActive] = useState(isActive);
@@ -1494,10 +1665,28 @@ function GlobalPlayerBar({ minimized, onMinimizedChange, rail }: GlobalPlayerBar
     );
   };
   const minimizedClass = minimized ? " global-player--minimized" : "";
+  const openLoungeQueue = () => {
+    if (window.matchMedia("(min-width: 768px)").matches) {
+      rail.show("queue");
+      return;
+    }
+    sheet.setSheetView("art");
+    sheet.setSheetOpen(true);
+    window.setTimeout(
+      () => sheet.sheetQueueRef.current?.scrollIntoView({ behavior: "smooth", block: "start" }),
+      80,
+    );
+  };
 
   if (!isActive || !currentTrack) {
     return (
-      <EmptyPlayerBar minimizedClass={minimizedClass} onMinimize={() => onMinimizedChange(true)} />
+      <EmptyPlayerShell
+        minimizedClass={minimizedClass}
+        sheet={sheet}
+        hasLounge={Boolean(lounge)}
+        onMinimize={() => onMinimizedChange(true)}
+        onOpenLounge={openLoungeQueue}
+      />
     );
   }
 
@@ -1526,6 +1715,15 @@ function GlobalPlayerBar({ minimized, onMinimizedChange, rail }: GlobalPlayerBar
       title,
     );
   };
+  const handleLoungeMenuAction = () => {
+    if (lounge) {
+      openLoungeQueue();
+      return;
+    }
+    void startLounge().then((created) => {
+      if (created) openLoungeQueue();
+    });
+  };
   const { trackMenuItems, playlistItemAfter, playerMenuItems } = buildPlayerMenuItems({
     currentTrack,
     meta,
@@ -1535,6 +1733,8 @@ function GlobalPlayerBar({ minimized, onMinimizedChange, rail }: GlobalPlayerBar
     onShareTrack: shareTrack,
     onAddToLibrary: () => addTrackToLibrary(meta.savePayload, meta.savePayload.id),
     onViewInfo: () => setTrackInfo({ entry: currentTrack }),
+    loungeActive: Boolean(lounge),
+    onLoungeAction: handleLoungeMenuAction,
   });
   const renderPlaylistItem = ({ closeMenu }: { closeMenu: () => void }) => (
     <PlayerPlaylistSubmenu
@@ -1619,6 +1819,7 @@ function GlobalPlayerBar({ minimized, onMinimizedChange, rail }: GlobalPlayerBar
             sheet.setSheetView((current) => (current === next ? "art" : next))
           }
           onManageFriends={() => sheet.setSheetFriendsDialog(true)}
+          onJoinedLounge={openLoungeQueue}
           onToggleShuffle={audio.toggleShuffle}
           onPlayPrevious={audio.playPrevious}
           onTogglePlayPause={audio.togglePlayPause}

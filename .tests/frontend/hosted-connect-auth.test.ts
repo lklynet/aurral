@@ -186,6 +186,12 @@ test("desktop sign-in sends aurral.org back to the app's loopback callback and k
   assert.equal(tokenRequest.redirectUri, redirectUri);
   assert.equal(readConnectSession()?.token, "client-tok");
 
+  assert.equal((await signInWithDesktop(bridge, { provider: "github" })).ok, true);
+  const providerUrl = new URL(authorizeUrl);
+  assert.equal(providerUrl.pathname, "/account/sign-in/github");
+  assert.equal(providerUrl.searchParams.get("desktop"), "1");
+  assert.equal(providerUrl.searchParams.get("redirect_uri"), redirectUri);
+
   const cancelled = fakeDesktop({
     "signIn:begin": () => redirectUri,
     "signIn:finish": () => ({ error: "cancelled" }),

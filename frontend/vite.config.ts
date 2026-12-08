@@ -95,6 +95,11 @@ export default defineConfig(({ mode }) => {
         workbox: {
           navigateFallback: null,
           directoryIndex: null,
+          globIgnores: [
+            "assets/LoungeControls-*",
+            "assets/LoungeActiveSync-*",
+            "assets/loungeActions-*",
+          ],
         },
         manifest: {
           name: "Aurral - Music Discovery",

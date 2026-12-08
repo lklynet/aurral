@@ -1,22 +1,8 @@
 name: Nightly
 
 on:
-  push:
-    branches: ["main"]
-    paths:
-      - "backend/**"
-      - "frontend/**"
-      - "lib/**"
-      - "docs/package.json"
-      - "package.json"
-      - "pnpm-lock.yaml"
-      - "pnpm-workspace.yaml"
-      - ".nvmrc"
-      - "Dockerfile"
-      - ".dockerignore"
-      - "desktop/**"
-      - ".github/workflows/nightly.yml"
-      - ".github/workflows/desktop.yml"
+  schedule:
+    - cron: "17 * * * *"
   workflow_dispatch:
 
 permissions:
@@ -24,11 +10,12 @@ permissions:
 
 concurrency:
   group: nightly
-  cancel-in-progress: true
+  cancel-in-progress: false
 
 env:
   IMAGE: ghcr.io/${{ github.repository }}:nightly
   IMAGE_INPUTS: backend frontend lib docs/package.json package.json pnpm-lock.yaml pnpm-workspace.yaml .nvmrc Dockerfile .dockerignore .github/workflows/nightly.yml
+  NIGHTLY_INPUTS: backend frontend lib desktop hosted docs/package.json package.json pnpm-lock.yaml pnpm-workspace.yaml .nvmrc Dockerfile .dockerignore .github/workflows/nightly.yml .github/workflows/desktop.yml .github/workflows/hosted.yml
 
 jobs:
   plan:
@@ -40,6 +27,7 @@ jobs:
       tag: ${{ steps.version.outputs.tag }}
       release_name: ${{ steps.version.outputs.release_name }}
       previous_tag: ${{ steps.version.outputs.previous_tag }}
+      changed: ${{ steps.plan.outputs.changed }}
       image: ${{ steps.plan.outputs.image }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -57,10 +45,21 @@ jobs:
         run: node scripts/resolve-nightly-version.ts
 
       - id: plan
-        name: Rebuild the image only when its inputs changed since the published one
+        name: Check whether nightly inputs changed since the last build
+        env:
+          PREVIOUS_TAG: ${{ steps.version.outputs.previous_tag }}
         run: |
+          if [ "${GITHUB_EVENT_NAME}" != "workflow_dispatch" ] \
+            && [ -n "${PREVIOUS_TAG}" ] \
+            && git diff --quiet "${PREVIOUS_TAG}" "${GITHUB_SHA}" -- ${NIGHTLY_INPUTS}; then
+            echo "No nightly inputs changed since ${PREVIOUS_TAG}; skipping."
+            echo "changed=false" >> "${GITHUB_OUTPUT}"
+            echo "image=false" >> "${GITHUB_OUTPUT}"
+            exit 0
+          fi
+          echo "changed=true" >> "${GITHUB_OUTPUT}"
           published=$(docker buildx imagetools inspect "${IMAGE}" --format '{{ index .Image.Config.Labels "org.opencontainers.image.revision" }}' || true)
-          if [ "${GITHUB_EVENT_NAME}" = push ] && [ -n "${published}" ] \
+          if [ "${GITHUB_EVENT_NAME}" != "workflow_dispatch" ] && [ -n "${published}" ] \
             && git fetch --depth=1 origin "${published}" \
             && git diff --quiet "${published}" "${GITHUB_SHA}" -- ${IMAGE_INPUTS}; then
             echo "image=false" >> "${GITHUB_OUTPUT}"
@@ -70,7 +69,7 @@ jobs:
 
   publish:
     needs: plan
-    if: needs.plan.outputs.image == 'true'
+    if: needs.plan.outputs.changed == 'true' && needs.plan.outputs.image == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 30
     permissions:
@@ -80,14 +79,6 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-
-      - name: Require current image inputs
-        run: |
-          git fetch --depth=1 origin main
-          if ! git diff --quiet "${GITHUB_SHA}" FETCH_HEAD -- ${IMAGE_INPUTS}; then
-            echo "A newer commit on main changes the image; its nightly replaces this one."
-            exit 1
-          fi
 
       - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4
 
@@ -113,9 +104,18 @@ jobs:
           cache-from: type=gha
           cache-to: type=gha,mode=max
 
+  hosted:
+    needs: [plan, publish]
+    if: ${{ !cancelled() && needs.plan.outputs.changed == 'true' && needs.publish.result != 'failure' }}
+    uses: ./.github/workflows/hosted.yml
+    with:
+      version: ${{ needs.plan.outputs.version }}
+      channel: nightly
+    secrets: inherit
+
   desktop:
     needs: [plan, publish]
-    if: ${{ !cancelled() && needs.plan.result == 'success' && needs.publish.result != 'failure' }}
+    if: ${{ !cancelled() && needs.plan.outputs.changed == 'true' && needs.publish.result != 'failure' }}
     permissions:
       contents: write
     uses: ./.github/workflows/desktop.yml

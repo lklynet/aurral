@@ -1099,3 +1099,63 @@ test("popup OAuth, handle_required link guard, and Manage Account client APIs", 
   });
   assert.equal(afterDeleteMe.status, 401);
 });
+
+test("desktop direct provider OAuth skips aurral.org approval page and redirects straight back to loopback", async () => {
+  await reset();
+  const redirectUri = "http://127.0.0.1:53219/connect/callback";
+  const verifier = `desktop-verifier-${"v".repeat(48)}`.slice(0, 48);
+  const challenge = await sha256Base64Url(verifier);
+
+  githubId = 8201;
+  const badRedirect = await api(
+    `/account/sign-in/github?desktop=1&redirect_uri=${encodeURIComponent("https://evil.example/cb")}&code_challenge=${encodeURIComponent(challenge)}&state=deskstate0`,
+  );
+  assert.equal(badRedirect.status, 400);
+
+  const oauthStart = await api(
+    `/account/sign-in/github?desktop=1&redirect_uri=${encodeURIComponent(redirectUri)}&code_challenge=${encodeURIComponent(challenge)}&state=deskstate1`,
+  );
+  assert.equal(oauthStart.status, 302);
+  const oauthLoc = new URL(oauthStart.headers.get("location") ?? "");
+  const oauthState = oauthLoc.searchParams.get("state");
+  assert.ok(oauthState);
+  const jar = cookieJar(oauthStart);
+
+  const oauthCb = await api(`/v1/auth/callback/github?code=code&state=${oauthState}`, {
+    headers: { cookie: cookieHeader(jar) },
+  });
+  assert.equal(oauthCb.status, 302);
+  const authedJar = cookieJar(oauthCb, jar);
+  const nextLoc = oauthCb.headers.get("location") ?? "";
+  assert.ok(nextLoc.includes("/account/desktop-complete?tx="));
+
+  const forgedComplete = await api(`/account/desktop-complete?tx=forged`, {
+    headers: { cookie: cookieHeader(authedJar) },
+  });
+  assert.equal(forgedComplete.status, 400);
+
+  const completeRes = await api(nextLoc, {
+    headers: { cookie: cookieHeader(authedJar) },
+  });
+  assert.equal(completeRes.status, 302);
+  const callbackLoc = new URL(completeRes.headers.get("location") ?? "");
+  assert.equal(`${callbackLoc.origin}${callbackLoc.pathname}`, redirectUri);
+  assert.equal(callbackLoc.searchParams.get("state"), "deskstate1");
+  const authCode = callbackLoc.searchParams.get("code") ?? "";
+  assert.ok(authCode.length > 10);
+
+  const replayRes = await api(nextLoc, {
+    headers: { cookie: cookieHeader(authedJar) },
+  });
+  assert.equal(replayRes.status, 400);
+
+  const tokenRes = await api("/v1/connect/token", {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ code: authCode, codeVerifier: verifier, redirectUri }),
+  });
+  assert.equal(tokenRes.status, 200);
+  const tokenBody = (await tokenRes.json()) as { token: string; account: { provider: string } };
+  assert.ok(tokenBody.token);
+  assert.equal(tokenBody.account.provider, "github");
+});

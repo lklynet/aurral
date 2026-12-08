@@ -1,6 +1,8 @@
 import ArtworkImage from "./ArtworkImage";
 import {
+  lazy,
   memo,
+  Suspense,
   useCallback,
   useId,
   useLayoutEffect,
@@ -27,6 +29,15 @@ import PlayerOriginLink from "./PlayerOriginLink";
 import PillToggle from "./PillToggle";
 import { isAutoplayEntry } from "../utils/audioQueue";
 import { useAuth } from "../contexts/AuthContext";
+import { useLounge } from "../contexts/LoungeContext";
+import type { LoungeAddedBy } from "../../../lib/lounge.ts";
+
+const LoungeQueuePanelHeader = lazy(() =>
+  import("./LoungeControls").then((module) => ({ default: module.LoungeQueuePanelHeader })),
+);
+const LoungeListenerQueueList = lazy(() =>
+  import("./LoungeControls").then((module) => ({ default: module.LoungeListenerQueueList })),
+);
 import { CreatePlaylistModal } from "./PlaylistModals";
 import { useTrackSaveActions } from "../hooks/useTrackSaveActions";
 import { reserveUniquePlaylistName } from "../utils/staticPlaylists.ts";
@@ -81,8 +92,33 @@ interface QueueRowProps {
   itemIndex?: number;
   measureRef?: (node: HTMLElement | null) => void;
   pinnedTop?: number;
+  addedBy?: LoungeAddedBy | null;
   onPlay: (index: number) => void;
   onRemove: (entryId: string) => void;
+}
+
+function QueueRowArtist({
+  artist,
+  addedBy,
+}: {
+  artist?: string | null;
+  addedBy?: LoungeAddedBy | null;
+}) {
+  if (addedBy && !addedBy.isHost) {
+    return (
+      <span className="lounge-row-attribution">
+        <span
+          className={`lounge-dot lounge-dot--${Math.max(1, Math.min(6, addedBy.colorSlot))}`}
+          aria-hidden="true"
+        />
+        <span>
+          {artist ? `${artist} · ` : ""}
+          {addedBy.name}
+        </span>
+      </span>
+    );
+  }
+  return artist ? <span className="player-queue__artist">{artist}</span> : null;
 }
 
 const QueueRow = memo(function QueueRow({
@@ -91,6 +127,7 @@ const QueueRow = memo(function QueueRow({
   itemIndex,
   measureRef,
   pinnedTop,
+  addedBy,
   onPlay,
   onRemove,
 }: QueueRowProps) {
@@ -143,7 +180,7 @@ const QueueRow = memo(function QueueRow({
         <QueueArt src={track.artwork} />
         <span className="player-queue__copy">
           <span className="player-queue__name">{title}</span>
-          {track.artist ? <span className="player-queue__artist">{track.artist}</span> : null}
+          <QueueRowArtist artist={track.artist} addedBy={addedBy} />
         </span>
       </button>
       <TooltipButton
@@ -166,6 +203,7 @@ interface QueueListProps {
 
 const QueueList = memo(function QueueList({ entries, className = "", onReorder }: QueueListProps) {
   const { skipTo, removeFromQueue } = useAudioQueueActions();
+  const { addedByEntryId } = useLounge();
   const [listNode, setListNode] = useState<HTMLOListElement | null>(null);
   const [scrollElement, setScrollElement] = useState<HTMLElement | null>(null);
   const [scrollMargin, setScrollMargin] = useState(0);
@@ -281,6 +319,7 @@ const QueueList = memo(function QueueList({ entries, className = "", onReorder }
                   itemIndex={item.index}
                   measureRef={measureRef}
                   pinnedTop={pinned?.index === item.index ? pinned.start - scrollMargin : undefined}
+                  addedBy={addedByEntryId.get(entry.track.entryId)}
                   onPlay={skipTo}
                   onRemove={removeFromQueue}
                 />
@@ -291,6 +330,7 @@ const QueueList = memo(function QueueList({ entries, className = "", onReorder }
                 key={entry.track.entryId}
                 track={entry.track}
                 queueIndex={entry.index}
+                addedBy={addedByEntryId.get(entry.track.entryId)}
                 onPlay={skipTo}
                 onRemove={removeFromQueue}
               />
@@ -357,10 +397,12 @@ export function UpNextQueue({ className = "" }: { className?: string }) {
     autoplayEnabled,
     setAutoplayEnabled,
   } = useAudioQueue();
+  const { lounge, role } = useLounge();
   const { hasPermission } = useAuth();
   const { addToast } = useToast();
   const headingId = useId();
   const autoplayHeadingId = useId();
+  const autoplayToggleId = useId();
   const queued = useMemo(() => upcoming.filter(({ track }) => !isAutoplayEntry(track)), [upcoming]);
   const autoplayed = useMemo(
     () => upcoming.filter(({ track }) => isAutoplayEntry(track)),
@@ -387,8 +429,24 @@ export function UpNextQueue({ className = "" }: { className?: string }) {
     );
   };
 
+  if (role === "listener") {
+    return (
+      <div className={`player-queue__upcoming ${className}`.trim()}>
+        <Suspense fallback={null}>
+          <LoungeQueuePanelHeader />
+          <LoungeListenerQueueList />
+        </Suspense>
+      </div>
+    );
+  }
+
   return (
     <div className={`player-queue__upcoming ${className}`.trim()}>
+      {lounge ? (
+        <Suspense fallback={null}>
+          <LoungeQueuePanelHeader />
+        </Suspense>
+      ) : null}
       <section className="player-queue__section" aria-labelledby={headingId}>
         <div className="player-queue__section-header">
           <h3 id={headingId} className="player-queue__heading">
@@ -416,11 +474,14 @@ export function UpNextQueue({ className = "" }: { className?: string }) {
         )}
       </section>
       <section className="player-queue__section" aria-labelledby={autoplayHeadingId}>
-        <div className="player-queue__section-header">
+        <div className="player-queue__section-header player-queue__autoplay-row">
           <h3 id={autoplayHeadingId} className="player-queue__heading">
-            Autoplay
+            <label className="player-queue__autoplay-label" htmlFor={autoplayToggleId}>
+              Autoplay
+            </label>
           </h3>
           <PillToggle
+            id={autoplayToggleId}
             className="player-queue__autoplay-toggle"
             checked={autoplayEnabled}
             onChange={(event) => setAutoplayEnabled(event.target.checked)}
@@ -545,7 +606,13 @@ function PlayerRailTabPanel({
     );
   }
   if (view === "friends") {
-    return <PlayerFriends variant="panel" onManage={onManageFriends} />;
+    return (
+      <PlayerFriends
+        variant="panel"
+        onManage={onManageFriends}
+        onJoinedLounge={() => onSelectView("queue")}
+      />
+    );
   }
   if (view === "lyrics") {
     return currentTrack ? (

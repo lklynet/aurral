@@ -51,13 +51,19 @@ describe("profile telemetry math", () => {
   it("ranks genre lift against pool shares and falls back cleanly without pool", () => {
     const userGenres = [
       { key: "pop", name: "Pop", share: 0.05 },
-      { key: "shoegaze", name: "Shoegaze", share: 0.24 },
+      {
+        key: "shoegaze",
+        name: "Shoegaze",
+        share: 0.24,
+        artists: [{ name: "Slowdive" }, { name: "Ride" }],
+      },
       { key: "ambient", name: "Ambient", share: 0.12 },
       { key: "hiphop", name: "Hip Hop", share: 0.2 },
     ];
     const lifted = computeGenreLift(userGenres, POOL);
     expect(lifted.map((g) => g.key)).toEqual(["shoegaze", "ambient", "hiphop", "pop"]);
     expect(lifted[0]?.lift).toBeCloseTo(8, 2);
+    expect(lifted[0]?.artists).toEqual([{ name: "Slowdive" }, { name: "Ride" }]);
     expect(lifted[2]?.lift).toBeCloseTo(2, 2);
     expect(lifted[3]?.lift).toBeCloseTo(0.25, 2);
 
@@ -125,7 +131,14 @@ describe("profile telemetry math", () => {
           albumPlayRate: 0.6,
           discoveryRate: 0.2,
           heatmap: heatmapA,
-          genres: [{ key: "shoegaze", name: "Shoegaze", share: 0.5 }],
+          genres: [
+            {
+              key: "shoegaze",
+              name: "Shoegaze",
+              share: 0.5,
+              artists: [{ name: "Slowdive" }, { name: "Lush" }],
+            },
+          ],
           decades: [{ decade: 1990, share: 0.8 }],
           obscurity: {
             medianListeners: 2000,
@@ -149,7 +162,14 @@ describe("profile telemetry math", () => {
           albumPlayRate: 0.2,
           discoveryRate: 0.6,
           heatmap: heatmapB,
-          genres: [{ key: "shoegaze", name: "Shoegaze", share: 0.1 }],
+          genres: [
+            {
+              key: "shoegaze",
+              name: "Shoegaze",
+              share: 0.1,
+              artists: [{ name: "Ride" }, { name: "Slowdive" }],
+            },
+          ],
           decades: [{ decade: 1990, share: 0.4 }],
           obscurity: {
             medianListeners: 6000,
@@ -165,7 +185,12 @@ describe("profile telemetry math", () => {
     expect(merged?.stats?.albumPlayRate).toBe(0.5);
     expect(merged?.stats?.discoveryRate).toBe(0.3);
     expect(merged?.stats?.heatmap?.[10]).toBe(6);
-    expect(merged?.stats?.genres?.[0]).toEqual({ key: "shoegaze", name: "Shoegaze", share: 0.4 });
+    expect(merged?.stats?.genres?.[0]).toEqual({
+      key: "shoegaze",
+      name: "Shoegaze",
+      share: 0.4,
+      artists: [{ name: "Slowdive" }, { name: "Lush" }, { name: "Ride" }],
+    });
     expect(merged?.stats?.decades?.[0]).toEqual({ decade: 1990, share: 0.7 });
     expect(merged?.stats?.obscurity?.medianListeners).toBe(2000);
     expect(merged?.stats?.obscurity?.deepest?.name).toBe("Duster");

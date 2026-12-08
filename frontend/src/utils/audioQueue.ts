@@ -53,6 +53,7 @@ export function withTrackParam(href: string, trackId: string | number) {
 export type RepeatMode = "off" | "all" | "one";
 
 export type QueueTrackInput = {
+  entryId?: string | null;
   id?: string | number | null;
   trackId?: string | number | null;
   mbid?: string | null;
@@ -181,6 +182,7 @@ export function normalizeQueueTrack(track: QueueTrackInput, overrides: QueueTrac
   const rawSrc = firstDefined(track.src, track.streamUrl, track.preview_url) ?? "";
   const src = rawSrc.startsWith("/api/") ? resolveApiPath(rawSrc) : rawSrc;
   const merged = {
+    entryId: trimmedOrNull(track.entryId, overrides.entryId) ?? undefined,
     id: id || `track-${crypto.randomUUID()}`,
     title: firstDefined(track.title, track.trackName, track.name) ?? "Unknown Track",
     artist: firstDefined(track.artist, track.artistName, overrides.artist) ?? "",
@@ -402,7 +404,10 @@ function withEntryIds(
   tracks: QueueTrack[],
 ): [QueueEntry[], number] {
   let nextEntryId = state.nextEntryId;
-  const entries = tracks.map((track) => ({ ...track, entryId: `q${nextEntryId++}` }));
+  const entries = tracks.map((track) => ({
+    ...track,
+    entryId: track.entryId || `q${nextEntryId++}`,
+  }));
   return [entries, nextEntryId];
 }
 
