@@ -5,7 +5,7 @@ export function searchWords(value: unknown) {
     .toLowerCase()
     .replace(/&/g, " and ")
     .replace(/['’`]/g, "")
-    .split(/[^\p{L}\p{N}]+/u)
+    .split(/[^\p{L}\p{N}\p{M}]+/u)
     .filter(Boolean);
 }
 
