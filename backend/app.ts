@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { Hono } from "hono";
-import { compress } from "hono/compress";
 import { clientAddress } from "./middleware/clientAddress.ts";
+import { httpCompress } from "./middleware/compress.ts";
 import { authenticate } from "./middleware/guards.ts";
 import { rateLimit } from "./middleware/rateLimit.ts";
 import { createRequestFailureLogger } from "./middleware/requestFailureLogger.ts";
@@ -29,7 +29,7 @@ export const app = new Hono<AppEnv>({ strict: false })
   .use((_c, next) =>
     withLogContext({ req: randomUUID().slice(0, 8) }, () => runInRequestContext(next)),
   )
-  .use(compress())
+  .use(httpCompress)
   .use(async (c, next) => {
     const incoming = c.env.incoming.headers;
     if (incoming["transfer-encoding"]) {

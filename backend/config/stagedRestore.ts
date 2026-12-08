@@ -14,6 +14,20 @@ function move(from: string, to: string) {
   }
 }
 
+function resolveDbTarget(dbPath: string): string {
+  try {
+    return fs.realpathSync(dbPath);
+  } catch (error) {
+    if (asAppError(error)?.code !== "ENOENT") throw error;
+    try {
+      if (fs.lstatSync(dbPath).isSymbolicLink()) {
+        return path.resolve(path.dirname(dbPath), fs.readlinkSync(dbPath));
+      }
+    } catch {}
+    return dbPath;
+  }
+}
+
 export function applyStagedRestore(dataDir: string, dbPath: string) {
   const staged = path.join(dataDir, STAGED_RESTORE_DIR);
   const stagedDb = path.join(staged, "aurral.db");
@@ -21,6 +35,7 @@ export function applyStagedRestore(dataDir: string, dbPath: string) {
     fs.rmSync(staged, { recursive: true, force: true });
     return null;
   }
+  const targetDbPath = resolveDbTarget(dbPath);
   const stamp = new Date().toISOString().slice(0, 19).replaceAll(":", "-");
   const previous = path.join(dataDir, `before-restore-${stamp}`);
   const replace = (current: string, next?: string) => {
@@ -33,10 +48,11 @@ export function applyStagedRestore(dataDir: string, dbPath: string) {
   const stagedArtwork = path.join(staged, "custom-artwork");
   if (fs.existsSync(stagedArtwork)) replace(path.join(dataDir, "custom-artwork"), stagedArtwork);
   fs.rmSync(path.join(dataDir, "library-artwork"), { recursive: true, force: true });
-  replace(dbPath);
-  replace(`${dbPath}-wal`);
-  replace(`${dbPath}-shm`);
-  move(stagedDb, dbPath);
+  fs.mkdirSync(path.dirname(targetDbPath), { recursive: true });
+  replace(targetDbPath);
+  replace(`${targetDbPath}-wal`);
+  replace(`${targetDbPath}-shm`);
+  move(stagedDb, targetDbPath);
   fs.rmSync(staged, { recursive: true, force: true });
   return previous;
 }

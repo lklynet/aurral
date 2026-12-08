@@ -2,6 +2,7 @@ import { Hono, type ErrorHandler } from "hono";
 import { bodyLimit } from "hono/body-limit";
 import { HTTPException } from "hono/http-exception";
 import type { AppEnv } from "../middleware/requestUser.ts";
+import { apiEtag } from "../middleware/apiEtag.ts";
 import { logger } from "../services/logger.ts";
 import artists from "./artists/index.ts";
 import auth from "./auth.ts";
@@ -55,6 +56,7 @@ const jsonBodyLimit = bodyLimit({
 });
 
 export const api = new Hono<AppEnv>()
+  .use(apiEtag)
   .use((c, next) =>
     c.req.header("content-type")?.includes("json") ? jsonBodyLimit(c, next) : next(),
   )

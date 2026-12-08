@@ -52,6 +52,7 @@ let reconnectTimer: ReturnType<typeof setTimeout> | null = null;
 let closeTimer: ReturnType<typeof setTimeout> | null = null;
 let heartbeatInterval: ReturnType<typeof setInterval> | null = null;
 let heartbeatTimeout: ReturnType<typeof setTimeout> | null = null;
+let lastInboundAt = 0;
 let reconnectAttempts = 0;
 let shouldReconnect = false;
 let closeWhenPossible = false;
@@ -97,6 +98,7 @@ const clearHeartbeatTimeout = () => {
 
 const clearHeartbeat = () => {
   clearHeartbeatTimeout();
+  lastInboundAt = 0;
   if (heartbeatInterval) {
     clearInterval(heartbeatInterval);
     heartbeatInterval = null;
@@ -156,8 +158,9 @@ const sendHeartbeat = (currentSocket: WebSocket) => {
 
 const startHeartbeat = (currentSocket: WebSocket) => {
   clearHeartbeat();
-  if (!sendHeartbeat(currentSocket)) return;
+  lastInboundAt = Date.now();
   heartbeatInterval = setInterval(() => {
+    if (Date.now() - lastInboundAt < HEARTBEAT_INTERVAL_MS) return;
     sendHeartbeat(currentSocket);
   }, HEARTBEAT_INTERVAL_MS);
 };
@@ -210,11 +213,12 @@ function connectSocket() {
 
   currentSocket.onmessage = (event) => {
     if (socket !== currentSocket) return;
+    lastInboundAt = Date.now();
+    clearHeartbeatTimeout();
     try {
       const msg: unknown = JSON.parse(String(event.data));
       if (!isServerMessage(msg)) return;
       if (msg.type === "pong") {
-        clearHeartbeatTimeout();
         return;
       }
       if (msg.type === "connected") {

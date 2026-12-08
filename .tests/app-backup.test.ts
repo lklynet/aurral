@@ -141,3 +141,30 @@ test("boot ignores a restore that never finished staging", async () => {
   assert.equal(await exists(restoreDir), false);
   assert.deepEqual(await fs.readFile(state.dbPath), live);
 });
+
+test("staged restore preserves a symlinked database and backs up WAL/SHM from its target", async () => {
+  const linkDataDir = path.join(state.baseDir, "symlink-data");
+  const realDbDir = path.join(state.baseDir, "real-db-volume");
+  await fs.mkdir(path.join(linkDataDir, "restore"), { recursive: true });
+  await fs.mkdir(realDbDir, { recursive: true });
+
+  const realDbPath = path.join(realDbDir, "aurral.db");
+  const symlinkDbPath = path.join(linkDataDir, "aurral.db");
+  await fs.writeFile(realDbPath, "old-db");
+  await fs.writeFile(`${realDbPath}-wal`, "old-wal");
+  await fs.writeFile(`${realDbPath}-shm`, "old-shm");
+  await fs.symlink(realDbPath, symlinkDbPath);
+  await fs.writeFile(path.join(linkDataDir, "restore", "aurral.db"), "new-db");
+
+  const previous = applyStagedRestore(linkDataDir, symlinkDbPath);
+
+  assert.ok(previous);
+  assert.equal((await fs.lstat(symlinkDbPath)).isSymbolicLink(), true);
+  assert.equal(await fs.readlink(symlinkDbPath), realDbPath);
+  assert.equal(await fs.readFile(realDbPath, "utf8"), "new-db");
+  assert.equal(await exists(`${realDbPath}-wal`), false);
+  assert.equal(await exists(`${realDbPath}-shm`), false);
+  assert.equal(await fs.readFile(path.join(previous, "aurral.db"), "utf8"), "old-db");
+  assert.equal(await fs.readFile(path.join(previous, "aurral.db-wal"), "utf8"), "old-wal");
+  assert.equal(await fs.readFile(path.join(previous, "aurral.db-shm"), "utf8"), "old-shm");
+});

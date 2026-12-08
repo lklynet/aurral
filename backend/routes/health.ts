@@ -124,10 +124,11 @@ async function buildDiskSpacePayload(settings: AppSettings) {
 async function computeDiskSpacePayload(settings: AppSettings) {
   const dataDir = resolveAurralDataDir();
   const dbPath = resolveAurralDbPath();
+  const realDbPath = await fs.realpath(dbPath).catch(() => dbPath);
   const downloadRoot = resolveDownloadRoot();
   const candidates = [
     { location: dataDir, role: "App data" },
-    { location: path.dirname(dbPath), role: "Database" },
+    { location: path.dirname(realDbPath), role: "Database" },
     { location: downloadRoot, role: "Downloads" },
     ...getFilesystemBrowseRoots().map((location) => ({
       location,

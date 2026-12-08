@@ -45,3 +45,31 @@ test("sendIdleHeartbeats sends pong frames only to idle clients", async () => {
     websocketService.clients.delete(activeClient);
   }
 });
+
+test("server heartbeat timer runs only while clients are connected", async () => {
+  const { EventEmitter } = await import("node:events");
+  const { websocketService } = await import("../backend/services/websocketService.ts");
+  assert.equal(websocketService.heartbeatTimer, null);
+
+  const socket = Object.assign(new EventEmitter(), {
+    readyState: 1,
+    bufferedAmount: 0,
+    send: () => {},
+    close: () => {},
+  });
+  const req = {
+    url: "/ws",
+    headers: {},
+    socket: { remoteAddress: "127.0.0.1" },
+    connection: { remoteAddress: "127.0.0.1" },
+  };
+
+  websocketService.handleConnection(
+    socket as unknown as import("ws").WebSocket,
+    req as unknown as import("node:http").IncomingMessage,
+  );
+  assert.notEqual(websocketService.heartbeatTimer, null);
+
+  socket.emit("close");
+  assert.equal(websocketService.heartbeatTimer, null);
+});

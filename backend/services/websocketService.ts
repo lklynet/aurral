@@ -125,15 +125,27 @@ class WebSocketService extends EventEmitter {
       this.handleConnection(ws, req);
     });
 
-    if (this.heartbeatTimer) clearInterval(this.heartbeatTimer);
-    this.heartbeatTimer = setInterval(
-      () => this.sendIdleHeartbeats(),
-      Math.floor(SERVER_HEARTBEAT_INTERVAL_MS / 2),
-    );
-    this.heartbeatTimer.unref();
+    this.syncHeartbeatTimer();
 
     logger.info("system", "WebSocket server initialized on /ws");
     return this;
+  }
+
+  private syncHeartbeatTimer() {
+    if (this.clients.size > 0) {
+      if (!this.heartbeatTimer) {
+        this.heartbeatTimer = setInterval(
+          () => this.sendIdleHeartbeats(),
+          Math.floor(SERVER_HEARTBEAT_INTERVAL_MS / 2),
+        );
+        this.heartbeatTimer.unref();
+      }
+      return;
+    }
+    if (this.heartbeatTimer) {
+      clearInterval(this.heartbeatTimer);
+      this.heartbeatTimer = null;
+    }
   }
 
   authenticateConnection(req: IncomingMessage, strict: boolean) {
@@ -195,6 +207,7 @@ class WebSocketService extends EventEmitter {
 
     this.clients.add(client);
     this.clientsById.set(clientId, client);
+    this.syncHeartbeatTimer();
     logger.info("system", "Client connected", { clientId, totalClients: this.clients.size });
 
     ws.on("message", (message) => {
@@ -204,6 +217,7 @@ class WebSocketService extends EventEmitter {
     ws.on("close", () => {
       this.clients.delete(client);
       this.clientsById.delete(clientId);
+      this.syncHeartbeatTimer();
       this.playerConnect.handleDisconnect(clientId);
       delete client._lastPlaylistStatusHashByChannel;
       this.emit("subscriptions-changed");
@@ -214,6 +228,7 @@ class WebSocketService extends EventEmitter {
       logger.error("system", "Client error", { clientId, error: error.message });
       this.clients.delete(client);
       this.clientsById.delete(clientId);
+      this.syncHeartbeatTimer();
       this.playerConnect.handleDisconnect(clientId);
       delete client._lastPlaylistStatusHashByChannel;
       this.emit("subscriptions-changed");
@@ -441,7 +456,10 @@ class WebSocketService extends EventEmitter {
       } catch {}
       disconnected++;
     }
-    if (disconnected) this.emit("subscriptions-changed");
+    if (disconnected) {
+      this.syncHeartbeatTimer();
+      this.emit("subscriptions-changed");
+    }
     return disconnected;
   }
 
