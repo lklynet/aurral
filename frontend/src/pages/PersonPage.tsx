@@ -7,16 +7,19 @@ import StatePanel from "../components/StatePanel";
 import { FriendButton } from "../components/FriendButton";
 import { useFriends, useLocalPeople } from "../components/PlayerFriends";
 import { useAuth } from "../contexts/AuthContext";
+import { SettingsLink } from "../navigation/settingsRoute";
 import { queryKeys } from "../queryClient";
 import { peopleClient } from "../utils/api/clients/people.ts";
 import { readApiError } from "../utils/api/errors.ts";
-import { BLEND_MIX_PREFIX } from "../../../lib/browsePlaylists.ts";
 import type { ProfileRange } from "../../../lib/profileTelemetry.ts";
 import {
   hasTopPlays,
+  ProfileBlendButton,
   ProfileNotes,
   ProfilePage,
   ProfilePlaylists,
+  ProfileStatsSection,
+  splitBlendPlaylist,
   TopPlayLists,
   useOwnTopPlays,
 } from "./FriendPage";
@@ -25,24 +28,17 @@ import { ProfileOverlapStrip, ProfileRangeTabs } from "./ProfileTelemetry";
 function resolvePersonNote({
   hasPerson,
   self,
-  sharing,
   playlistsCount,
   hasBlend,
   name,
 }: {
   hasPerson: boolean;
   self: boolean;
-  sharing: boolean | undefined;
   playlistsCount: number;
   hasBlend: boolean;
   name: string;
 }) {
-  if (!hasPerson) return null;
-  if (self) {
-    return sharing === false
-      ? "People on this server don't see your listening. Share it in Profile."
-      : null;
-  }
+  if (!hasPerson || self) return null;
   if (!playlistsCount) {
     return `Playlists from ${name}'s listening fill in once they play a few more tracks.`;
   }
@@ -58,6 +54,45 @@ function resolvePersonNote({
 type PersonProfile = Awaited<
   ReturnType<typeof parseResponse<Awaited<ReturnType<(typeof peopleClient)[":username"]["$get"]>>>>
 >;
+
+function PersonProfileContent({
+  person,
+  self,
+  name,
+  ownTopPlays,
+  playlists,
+  note,
+}: {
+  person: PersonProfile;
+  self: boolean;
+  name: string;
+  ownTopPlays: Parameters<typeof hasTopPlays>[0];
+  playlists: Parameters<typeof ProfilePlaylists>[0]["playlists"];
+  note: string | null;
+}) {
+  const topAvailable = hasTopPlays(person.topPlays);
+  const { blend, rest } = splitBlendPlaylist(playlists);
+  const shelfPlaylists = !self && blend ? rest : playlists;
+  return (
+    <>
+      {!self && (topAvailable || blend) ? (
+        <ProfileOverlapStrip
+          viewer={ownTopPlays}
+          friend={person.topPlays}
+          blendAction={blend ? <ProfileBlendButton playlist={blend} /> : undefined}
+        />
+      ) : null}
+      {topAvailable ? (
+        <TopPlayLists id={`local:${person.username}`} name={name} top={person.topPlays} />
+      ) : null}
+      <ProfilePlaylists title="Playlists" name={name} playlists={shelfPlaylists} />
+      {topAvailable ? (
+        <ProfileStatsSection top={person.topPlays} subjectLabel={self ? "You" : name} />
+      ) : null}
+      <ProfileNotes notes={[note, !topAvailable && `No top plays from ${name} yet.`]} />
+    </>
+  );
+}
 
 function PersonProfileBody({
   isError,
@@ -99,18 +134,15 @@ function PersonProfileBody({
     );
   }
   if (!person) return null;
-  const topAvailable = hasTopPlays(person.topPlays);
   return (
-    <>
-      {!self && topAvailable ? (
-        <ProfileOverlapStrip viewer={ownTopPlays} friend={person.topPlays} />
-      ) : null}
-      {topAvailable ? (
-        <TopPlayLists id={`local:${person.username}`} name={name} top={person.topPlays} />
-      ) : null}
-      <ProfilePlaylists title="Playlists" name={name} playlists={playlists} />
-      <ProfileNotes notes={[note, !topAvailable && `No top plays from ${name} yet.`]} />
-    </>
+    <PersonProfileContent
+      person={person}
+      self={self}
+      name={name}
+      ownTopPlays={ownTopPlays}
+      playlists={playlists}
+      note={note}
+    />
   );
 }
 
@@ -130,26 +162,36 @@ function buildPersonViewModel({
   person,
   username,
   currentUserId,
-  sharing,
 }: {
   person: PersonProfile | null;
   username: string;
   currentUserId: number | undefined;
-  sharing: boolean | undefined;
 }) {
   const name = person?.username ?? username;
   const playlists = person?.playlists ?? [];
   const self = Boolean(person && person.id === currentUserId);
-  const hasBlend = playlists.some((playlist) => playlist.id.startsWith(BLEND_MIX_PREFIX));
+  const { blend } = splitBlendPlaylist(playlists);
   const note = resolvePersonNote({
     hasPerson: Boolean(person),
     self,
-    sharing,
     playlistsCount: playlists.length,
-    hasBlend,
+    hasBlend: Boolean(blend),
     name,
   });
   return { name, playlists, self, note };
+}
+
+function resolvePersonHeaderNote(self: boolean, sharing: boolean | undefined) {
+  if (!self || sharing !== false) return null;
+  return (
+    <>
+      People on this server don&apos;t see your listening.{" "}
+      <SettingsLink className="profile-overlap__link" to="profile">
+        Share it in Profile
+      </SettingsLink>
+      .
+    </>
+  );
 }
 
 export default function PersonPage() {
@@ -173,7 +215,6 @@ export default function PersonPage() {
     person,
     username,
     currentUserId: user?.id,
-    sharing,
   });
   const own = useOwnTopPlays(Boolean(person) && !self, range);
 
@@ -182,6 +223,7 @@ export default function PersonPage() {
       title={name}
       action={listed?.handle ? <FriendButton handle={listed.handle} local /> : null}
       headerRight={person ? <ProfileRangeTabs value={range} onChange={setRange} /> : null}
+      headerNote={resolvePersonHeaderNote(self, sharing)}
       listener={listener}
       top={person?.topPlays}
       busy={profile.isPending}

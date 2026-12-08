@@ -194,7 +194,16 @@ export const topPlaysSchema = v.object({
       discoveryRate: v.optional(v.number()),
       heatmap: v.optional(v.array(v.number())),
       genres: v.optional(
-        v.array(v.object({ key: v.string(), name: v.string(), share: v.number() })),
+        v.array(
+          v.object({
+            key: v.string(),
+            name: v.string(),
+            share: v.number(),
+            artists: v.optional(
+              v.array(v.object({ name: v.string(), mbid: v.nullish(v.string()) })),
+            ),
+          }),
+        ),
       ),
       decades: v.optional(v.array(v.object({ decade: v.number(), share: v.number() }))),
       obscurity: v.optional(v.nullish(obscuritySchema)),
@@ -227,5 +236,19 @@ export const topPlaysWithArt = (top: TopPlays) => {
       ...track,
       owned: ownedTracks[index]?.owned ?? null,
     })),
+    ...(top.stats?.genres && {
+      stats: {
+        ...top.stats,
+        genres: top.stats.genres.map((genre) => ({
+          ...genre,
+          ...(genre.artists?.length && {
+            artists: genre.artists.map((artist) => ({
+              ...artist,
+              artworkUrl: friendArtUrl({ artist: artist.name, mbid: artist.mbid }),
+            })),
+          }),
+        })),
+      },
+    }),
   };
 };
