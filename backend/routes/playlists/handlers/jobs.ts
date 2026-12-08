@@ -10,7 +10,7 @@ import {
   jobStatusSchema,
 } from "../../../services/downloadJobs/downloadTracker.ts";
 import { isDownloadJobCancelled } from "../../../services/downloadJobs/downloadCancellation.ts";
-import { activityCauseKey } from "../../../../lib/activity.ts";
+import { RETRY_ALL_STATUSES, activityCauseKey } from "../../../../lib/activity.ts";
 import { isVariousArtistsCredit } from "../../../../lib/artistCredit.ts";
 import { flowPlaylistConfig } from "../../../services/playlists/flowPlaylistConfig.ts";
 import {
@@ -33,6 +33,7 @@ import {
   cancelTrackDownload,
   cancelTrackDownloads,
   retryTrackDownload,
+  retryTrackDownloads,
 } from "../../../services/albumJobs.ts";
 import {
   LIBRARY_JOB_TYPE,
@@ -824,6 +825,33 @@ export default new Hono<AppEnv>()
       } catch (error) {
         return c.json(
           { error: "Failed to cancel downloads", message: asAppError(error)?.message },
+          500,
+        );
+      }
+    },
+  )
+  .post(
+    "/jobs/retry",
+    requireAuth,
+    validate("query", v.object({ status: v.picklist(RETRY_ALL_STATUSES) })),
+    async (c) => {
+      const user = c.var.user;
+      const { status } = c.req.valid("query");
+      const jobIds = downloadTracker
+        .getByStatus(status)
+        .filter((job) => canControlJob(user, job))
+        .map((job) => job.id);
+      try {
+        const result = isDownloadOwnerProcess()
+          ? await retryTrackDownloads(jobIds)
+          : await requestDownloadOwner("retryTrackDownloads", [jobIds], {
+              timeoutMs: 2 * 60 * 1000,
+            });
+        invalidateRequestsCache();
+        return c.json(result, 200);
+      } catch (error) {
+        return c.json(
+          { error: "Failed to retry downloads", message: asAppError(error)?.message },
           500,
         );
       }

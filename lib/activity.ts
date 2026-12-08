@@ -157,6 +157,25 @@ export const isCancelableDownload = (request: ActivityRequest) =>
   !!request.jobId &&
   (request.status === "pending" || request.status === "processing");
 
+export const RETRY_ALL_STATUSES = ["cancelled"] as const;
+export type RetryAllStatus = (typeof RETRY_ALL_STATUSES)[number];
+
+export const retryAllStatus = (status: ActivityStatus | null) =>
+  RETRY_ALL_STATUSES.find((entry) => entry === status) ?? null;
+
+export const countRetryable = (requests: ActivityRequest[], status: ActivityStatus | null) => {
+  const retryStatus = retryAllStatus(status);
+  if (!retryStatus) return 0;
+  return requests.filter(
+    (request) =>
+      request.canControl &&
+      request.kind === "track_download" &&
+      !!request.jobId &&
+      !request.jobRemoved &&
+      request.status === retryStatus,
+  ).length;
+};
+
 type AlbumGrabMeta = NonNullable<ActivityRequest["albumGrab"]>;
 
 function resolveAlbumGrabStatus(summary: {

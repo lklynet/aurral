@@ -1,7 +1,12 @@
 import { runLinkLibraryFile } from "./linkLibraryFile.ts";
 import { importDiskFileToJob } from "./importDiskFile.ts";
 import { asAppError } from "../../../lib/errors.ts";
-import { cancelTrackDownload, cancelTrackDownloads, retryTrackDownload } from "../albumJobs.ts";
+import {
+  cancelTrackDownload,
+  cancelTrackDownloads,
+  retryTrackDownload,
+  retryTrackDownloads,
+} from "../albumJobs.ts";
 import { syncStaticPlaylistImportHere } from "../importLists/importListSync.ts";
 import { queueQualityUpgrade } from "../qualityProfileService.ts";
 import { approveBlockedJob, denyBlockedJob } from "./blockedJobReview.ts";
@@ -62,6 +67,7 @@ export const downloadOwnerCommands = {
   cancelTrackDownload,
   cancelTrackDownloads,
   retryTrackDownload,
+  retryTrackDownloads,
   linkLibraryFileToJob: runLinkLibraryFile,
   importDiskFileToJob,
   async syncStaticPlaylistImport(options: Parameters<typeof syncStaticPlaylistImportHere>[0]) {
