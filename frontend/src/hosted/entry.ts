@@ -9,6 +9,7 @@ import {
   reloadWhenServerChanges,
   setActiveServerAddress,
 } from "../utils/server.ts";
+import { switchHostedChannelIfNeeded } from "./channel.ts";
 import { checkServer } from "./checkServer.ts";
 import { connectAddressFromHash } from "./connectAuth.ts";
 import { resolveServerConnection } from "./lanPreference.ts";
@@ -144,6 +145,7 @@ const start = async () => {
   if (resolved.address !== activeServer.address) {
     setActiveServerAddress(resolved.address);
   }
+  if (switchHostedChannelIfNeeded(resolved.server.version)) return undefined;
   const blockingScreen = screenForResolvedServer(resolved.address, resolved.server);
   if (blockingScreen) return show(blockingScreen);
   reloadWhenServerChanges();

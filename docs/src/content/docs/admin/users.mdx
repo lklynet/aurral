@@ -25,6 +25,48 @@ Admins have every permission. Only admins can cancel, retry, approve, or deny do
 
 To change what new users start with, open **Settings > Users > Default permissions**. The defaults apply to every account created afterwards, including accounts made by SSO or proxy sign-in. Existing users keep their permissions.
 
+## Separate libraries
+
+One Aurral server always manages one shared Library. Each user on that server already has their own listening history, Favorites, playlists, Flows, Discover picks, and Blends, while sharing the same pool of music files on disk.
+
+If two people need completely separate Libraries (different music folders, download rules, quality profiles, or Subsonic catalogs), run a second Aurral instance.
+
+### Same server, with optional read-only sharing
+
+Add a second service in `docker-compose.yml` with its own `/config` and `/data` mounts. To let the second instance play from the first without touching its files or mixing new downloads into it, mount the first library as `:ro`:
+
+```yaml
+services:
+  aurral:
+    image: ghcr.io/lklynet/aurral:latest
+    restart: unless-stopped
+    ports:
+      - "3001:3001"
+    volumes:
+      - ./config-main:/config
+      - ./music-main:/data
+
+  aurral-second:
+    image: ghcr.io/lklynet/aurral:latest
+    restart: unless-stopped
+    ports:
+      - "3002:3001"
+    volumes:
+      - ./config-second:/config
+      - ./music-second:/data
+      - ./music-main:/shared-music:ro
+```
+
+In the second instance, add `/shared-music` under **Settings > Library > Read-only folders**. Its users can browse, play, and build playlists from the shared music with no duplicate files on disk, while anything they download lands in `./music-second` and never appears in the main instance. Repeat the `:ro` mount in the other direction if you want two-way read-only access.
+
+### Separate servers with Friend libraries
+
+If the instances run on different machines (or you prefer not to share disk mounts), link free [aurral.org accounts](/using/accounts/), add each other as friends, and connect [Friend libraries](/using/friends/#friend-libraries) in **Settings > Library**. Each server keeps its own Library while letting you stream the other server's music in Aurral and over Subsonic (`/rest/stream`), and copy individual tracks or albums locally when you want to keep them. You can also publish playlists on aurral.org so the other instance can follow and sync them.
+
+### Accessing multiple instances
+
+Both [music.aurral.org](/using/music-aurral-org/) and [Aurral Desktop](/using/desktop/) support multiple servers — add each instance and switch between them from the user menu or server picker. Note that [Aurral Connect](/using/connect/) is per server, so for multi-container home setups, a reverse proxy or Tailscale gives you free HTTPS access to all of them (and Friend libraries work without Connect using the built-in share tunnel).
+
 ## Account status
 
 To stop a user from using Aurral without deleting the account, open **Manage** for the user and set **Status** to **Suspended** or **Disabled**. The two values have the same effect:

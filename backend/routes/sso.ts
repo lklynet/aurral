@@ -3,7 +3,11 @@ import { asAppError } from "../../lib/errors.ts";
 import type { AppEnv } from "../middleware/requestUser.ts";
 import { handleGoogleCallback } from "../services/googleAuth.ts";
 import { logger } from "../services/logger.ts";
-import { handleOidcCallback, oidcCallbackDestination } from "../services/oidcAuth.ts";
+import {
+  handleOidcCallback,
+  oidcCallbackDestination,
+  oidcCallbackRedirect,
+} from "../services/oidcAuth.ts";
 
 const callbackFailure = async (error: unknown) => {
   const { AuthorizationResponseError, ResponseBodyError } = await import("openid-client");
@@ -22,12 +26,14 @@ export default new Hono<AppEnv>()
     const destination = oidcCallbackDestination(c.req.query("state"));
     try {
       const { code } = await handleOidcCallback(c.req.query(), c.req.header("cookie"));
-      return c.redirect(`${destination}#code=${encodeURIComponent(code)}`, 302);
+      return c.redirect(oidcCallbackRedirect(destination, { code }), 302);
     } catch (error) {
       const failure = await callbackFailure(error);
       logger.error("auth", "OIDC callback failed:", failure);
-      const reason = encodeURIComponent(failure.message || "OIDC login failed");
-      return c.redirect(`${destination}#error=${reason}`, 302);
+      return c.redirect(
+        oidcCallbackRedirect(destination, { error: failure.message || "OIDC login failed" }),
+        302,
+      );
     }
   })
   .get("/google/callback", async (c) => {

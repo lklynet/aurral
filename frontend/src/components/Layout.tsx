@@ -38,6 +38,7 @@ import { useAfterPaint } from "../hooks/useAfterPaint.ts";
 import { useMyProfileLink } from "../hooks/useMyProfileLink.ts";
 import { useAuth } from "../contexts/AuthContext";
 import { useAudioActive } from "../contexts/audioQueueContext";
+import { useLounge } from "../contexts/LoungeContext";
 import { SettingsLink, readSettingsPath, withoutSettingsParam } from "../navigation/settingsRoute";
 import { useModalDialog } from "../hooks/useModalDialog.ts";
 import { useMediaQuery } from "../hooks/useMediaQuery.ts";
@@ -909,7 +910,9 @@ function Layout({ children, headerActions }: LayoutProps) {
   const sectionBarRef = useRef<HTMLElement>(null);
   const { authRequired, canLogOut, logout, user, bootstrap } = useAuth();
   const profileLink = useMyProfileLink(mobileMenuPresence !== "closed");
-  const isPlayerActive = useAudioActive();
+  const isAudioActive = useAudioActive();
+  const { lounge } = useLounge();
+  const isPlayerActive = isAudioActive || Boolean(lounge);
   const isArtistDetailsRoute = /^\/artist\/[^/]+(\/(albums|appears-on))?$/.test(location.pathname);
   const settingsOpen = readSettingsPath(location.search) !== null;
   const pageSearch = withoutSettingsParam(location.search);

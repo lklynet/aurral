@@ -217,13 +217,32 @@ function normalizeUniquePlayGenres(raw: string[]) {
   return unique;
 }
 
+type GenreTally = {
+  name: string;
+  weight: number;
+  artists: Map<string, { name: string; mbid?: string | null; weight: number }>;
+};
+
+function recordGenreArtist(artists: GenreTally["artists"], play: WrappedPlay, weight: number) {
+  const artistName = play.artist.trim();
+  if (!artistName) return;
+  const artistKey = artistName.toLowerCase();
+  const prev = artists.get(artistKey);
+  const mbid = known(play.artistMbid);
+  artists.set(artistKey, {
+    name: prev?.name ?? artistName,
+    mbid: prev?.mbid ?? mbid,
+    weight: (prev?.weight ?? 0) + weight,
+  });
+}
+
 function computeGenres(
   plays: WrappedPlay[],
   artistGenres: Map<number, string[]>,
   albumGenres: Map<number, string[]>,
   cachedGenresByMbid?: Map<string, string[]>,
 ) {
-  const weights = new Map<string, { name: string; weight: number }>();
+  const weights = new Map<string, GenreTally>();
   let total = 0;
   for (const play of plays) {
     const unique = normalizeUniquePlayGenres(
@@ -233,17 +252,26 @@ function computeGenres(
     const weight = 1 / unique.size;
     total += 1;
     for (const [key, name] of unique) {
-      const prev = weights.get(key);
-      weights.set(key, { name: prev?.name ?? name, weight: (prev?.weight ?? 0) + weight });
+      const entry: GenreTally = weights.get(key) ?? { name, weight: 0, artists: new Map() };
+      entry.weight += weight;
+      recordGenreArtist(entry.artists, play, weight);
+      weights.set(key, entry);
     }
   }
   if (!total) return [];
   return [...weights.entries()]
-    .map(([key, { name, weight }]) => ({
-      key,
-      name,
-      share: Math.round((weight / total) * 10000) / 10000,
-    }))
+    .map(([key, { name, weight, artists }]) => {
+      const topArtists = [...artists.values()]
+        .sort((a, b) => b.weight - a.weight || a.name.localeCompare(b.name))
+        .slice(0, 3)
+        .map((artist) => ({ name: artist.name, ...(artist.mbid && { mbid: artist.mbid }) }));
+      return {
+        key,
+        name,
+        share: Math.round((weight / total) * 10000) / 10000,
+        ...(topArtists.length && { artists: topArtists }),
+      };
+    })
     .filter((entry) => entry.share > 0)
     .sort((a, b) => b.share - a.share || a.key.localeCompare(b.key))
     .slice(0, TOP_GENRES);

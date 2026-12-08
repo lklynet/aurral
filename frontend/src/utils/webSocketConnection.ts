@@ -59,6 +59,7 @@ let closeWhenPossible = false;
 
 const channelListeners = new Map<string, Set<ChannelListener>>();
 const statusListeners = new Set<StatusListener>();
+const clientIdWaiters = new Set<(clientId: string) => void>();
 
 const notifyConnectionState = (isConnected: boolean) => {
   for (const listener of statusListeners) {
@@ -228,6 +229,11 @@ function connectSocket() {
           socketClientId = null;
           clearHeartbeat();
           currentSocket.close();
+          return;
+        }
+        for (const waiter of [...clientIdWaiters]) {
+          clientIdWaiters.delete(waiter);
+          waiter(msg.clientId);
         }
         return;
       }
@@ -328,6 +334,21 @@ export const subscribeToStatus = (listener: StatusListener) => {
 export const isWebSocketOpen = () => socket?.readyState === OPEN;
 
 export const getWebSocketClientId = () => socketClientId;
+
+export const waitForWebSocketClientId = (timeoutMs = 3000): Promise<string | null> => {
+  if (socketClientId) return Promise.resolve(socketClientId);
+  return new Promise((resolve) => {
+    const finish = (clientId: string | null) => {
+      window.clearTimeout(timer);
+      clientIdWaiters.delete(onConnected);
+      resolve(clientId);
+    };
+    const onConnected = (clientId: string) => finish(clientId);
+    const timer = window.setTimeout(() => finish(socketClientId), timeoutMs);
+    clientIdWaiters.add(onConnected);
+    connectSocket();
+  });
+};
 
 export const sendWebSocketMessage = (payload: PlayerConnectClientMessage): boolean => {
   if (socket?.readyState !== OPEN) return false;

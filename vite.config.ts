@@ -79,7 +79,7 @@ export default defineConfig({
     },
     overrides: [
       {
-        files: ["frontend/public/**/*.js", "web/share-page.js"],
+        files: ["frontend/public/**/*.js", "web/share-page.js", "web/lounge-page.js"],
         env: { browser: true },
       },
       {
