@@ -44,6 +44,7 @@ import { manifestIndexFor, type ReleaseManifest } from "../releaseManifest.ts";
 import { isRequestedYoutubeAlbum, readYoutubeFile } from "./youtubeEvidence.ts";
 import { scoreTextMatch } from "../providers/metadataRanking.ts";
 import { validateParsedQuality } from "../qualityProfile.ts";
+import { checkAudioIntegrity } from "./audioIntegrity.ts";
 import { logger } from "../logger.ts";
 
 export const POST_DOWNLOAD_DECISIONS = {
@@ -730,6 +731,25 @@ export async function validateDownloadedTrackFile({
       valid: false,
       blocked: false,
       reason: quality.reason || "downloaded file failed the quality profile",
+      filePath,
+      quality: quality.quality,
+      actual: { tags: actual, durationMs: actualDurationMs },
+      actualDurationMs,
+      parsedTags: actual,
+    };
+  }
+
+  // Damage inside the audio frames survives every check above: the headers and
+  // tags of a corrupt Soulseek copy are the ones its uploader had. It is a
+  // technical failure like the quality floor, so it fails before a manual
+  // selection can keep it.
+  const integrity = await checkAudioIntegrity(filePath);
+  if (integrity.status === "corrupt") {
+    return {
+      decision: POST_DOWNLOAD_DECISIONS.FAILED,
+      valid: false,
+      blocked: false,
+      reason: `downloaded file does not decode cleanly: ${integrity.reason}`,
       filePath,
       quality: quality.quality,
       actual: { tags: actual, durationMs: actualDurationMs },

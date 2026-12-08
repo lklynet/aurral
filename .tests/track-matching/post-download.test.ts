@@ -7,7 +7,7 @@ import { audioMetadata } from "../download/fixtures.ts";
 import { test, afterAll, vi } from "vite-plus/test";
 import assert from "node:assert/strict";
 import { execFileSync } from "child_process";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
@@ -982,6 +982,33 @@ test("real tagged audio: correct recording verifies end to end", { skip: !hasFfm
   assert.equal((outcome.actualDurationMs ?? 0) > 3000, true);
   assert.deepEqual(outcome.parsedTags?.artists, ["Daft Punk"]);
 });
+
+test(
+  "a download whose frame data is damaged fails before its tags are trusted",
+  { skip: !hasFfmpeg },
+  async () => {
+    const filePath = generateTaggedAudio("damaged.flac", {
+      title: "Get Lucky",
+      artist: "Daft Punk",
+      signal: "anoisesrc=d=4:c=pink:r=44100",
+    });
+    const bytes = readFileSync(filePath);
+    const start = Math.floor(bytes.length / 2);
+    for (let index = start; index < start + 1024 && index < bytes.length; index += 1) {
+      bytes[index] = (bytes[index] ?? 0) ^ 0xff;
+    }
+    writeFileSync(filePath, bytes);
+
+    const outcome = await validateDownloadedTrackFile({
+      request: { ...GET_LUCKY, durationMs: 4000 },
+      filePath,
+      source: "soulseek",
+    });
+
+    assert.equal(outcome.decision, POST_DOWNLOAD_DECISIONS.FAILED);
+    assert.match(String(outcome.reason), /does not decode cleanly/);
+  },
+);
 
 test(
   "a silent FLAC too small for its length fails before identity, and real audio of that length verifies",
