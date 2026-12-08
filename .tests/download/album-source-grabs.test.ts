@@ -937,11 +937,13 @@ async function releaseUpgrades(
     owners = ["library", "library"],
     pins = [`${group}-release`, `${group}-release`],
     missing,
+    losslessOriginal = false,
   }: {
     requestGroupIds?: (string | null)[];
     pins?: string[];
     owners?: string[];
     missing?: () => boolean;
+    losslessOriginal?: boolean;
   } = {},
 ) {
   for (const job of downloadTracker.getAll()) downloadTracker.removeJob(job.id);
@@ -1001,7 +1003,12 @@ async function releaseUpgrades(
       "artist=The Band",
       join(folder, `0${index + 1} ${title}.flac`),
     ]);
-    const original = join(resolveDownloadRoot(), "The Band", group, `0${index + 1} - ${title}.mp3`);
+    const original = join(
+      resolveDownloadRoot(),
+      "The Band",
+      group,
+      `0${index + 1} - ${title}.${losslessOriginal ? "flac" : "mp3"}`,
+    );
     await mkdir(dirname(original), { recursive: true });
     await execFileAsync("ffmpeg", [
       "-hide_banner",
@@ -1013,10 +1020,7 @@ async function releaseUpgrades(
       "anullsrc",
       "-t",
       "1",
-      "-c:a",
-      "libmp3lame",
-      "-b:a",
-      "128k",
+      ...(losslessOriginal ? ["-c:a", "flac"] : ["-c:a", "libmp3lame", "-b:a", "128k"]),
       original,
     ]);
     const id = createTrackedJob(
@@ -1032,7 +1036,7 @@ async function releaseUpgrades(
     );
     assert.ok(id != null);
     downloadTracker.setDone(id, original, group);
-    downloadTracker.updateQuality(id, { tier: "mp3-128" });
+    downloadTracker.updateQuality(id, { tier: losslessOriginal ? "flac-standard" : "mp3-128" });
     sourceIds.push(id);
   }
   const queued: PipelinePayload[] = [];
@@ -2768,4 +2772,358 @@ test("a Soulseek album's next folder gets its own queue window", async (t) => {
   assert.deepEqual(trackedJob(downloadTracker, album.ids[0]).deniedRemoteSources, [
     ["slskd", `peer\0${album.files[0]}`],
   ]);
+});
+
+async function albumResearchFixture(
+  t: TestContext,
+  group: string,
+  source = "usenet",
+  losslessOriginal = false,
+) {
+  const fixture = await releaseUpgrades(t, group, { losslessOriginal });
+  const artist = upsertLibraryArtist({ identityKey: `name:${group}`, name: "The Band" });
+  const album = upsertLibraryAlbum({
+    identityKey: `release-group:${group}`,
+    releaseGroupMbid: group,
+    mbid: `${group}-release`,
+    artistId: artist.id,
+    title: group,
+  });
+  const tracks = fixture.sourceIds.map((id, index) => {
+    const job = trackedJob(downloadTracker, id);
+    const track = upsertLibraryTrack({
+      identityKey: `recording:${group}-${index}`,
+      mbid: `${group}-release-recording-${index + 1}`,
+      title: job.trackName,
+      artistName: job.artistName,
+    });
+    linkLibraryAlbumTrack({ albumId: album.id, trackId: track.id, trackNumber: index + 1 });
+    upsertLibraryMediaFile({
+      trackId: track.id,
+      albumId: album.id,
+      source: "aurral",
+      path: job.finalPath!,
+    });
+    downloadTracker.updateMetadata(job.id, { trackMbid: track.mbid });
+    downloadTracker.updateDownloadMetadata(job.id, {
+      downloadSource: source,
+      releaseGuid: `${group}-old`,
+      remoteUsername: source === "slskd" ? "old-peer" : null,
+      remoteFilename:
+        source === "slskd" ? `Music/The Band/${group}/${index + 1} ${job.trackName}.flac` : null,
+    });
+    return track;
+  });
+  const { processPlaylistOperation } =
+    await import("../../backend/services/playlists/playlistOperations.ts");
+  const { playlistOperationQueue, libraryScanQueue, playbackTaskQueue } =
+    await import("../../backend/services/jobs/queues.ts");
+  vi.spyOn(libraryScanQueue, "start").mockImplementation(async () => undefined);
+  vi.spyOn(playbackTaskQueue, "start").mockImplementation(async () => undefined);
+  vi.spyOn(playlistOperationQueue, "start").mockImplementation(async () => undefined);
+  const app = signedInAs(testUser(1, { role: "admin" })).route("/", api);
+  const request = () => app.request(`/library/albums/${album.id}/research`, { method: "POST" });
+  const run = async () => {
+    const response = await request();
+    const body = (await response.json()) as {
+      operationId: number | null;
+      queued: number;
+      skipped: number;
+      skippedReasons?: Record<string, number>;
+    };
+    if (body.queued === 0) {
+      assert.equal(response.status, 200);
+      assert.equal(body.operationId, null);
+      assert.equal(playlistOperationQueue.list().length, 0);
+      return { body, result: body };
+    }
+    assert.equal(response.status, 202);
+    const operation = playlistOperationQueue.list().find((entry) => entry.id === body.operationId);
+    assert.ok(operation?.payload);
+    playlistOperationQueue.cancel(operation.id);
+    const result = await processPlaylistOperation({
+      ...operation.payload,
+      kind: "library-album-research",
+    });
+    return { body, result };
+  };
+  return { ...fixture, album, tracks, request, run };
+}
+
+test("album Re-search rejects each current source and queues all replacements in one release attempt", async (t) => {
+  for (const source of ["slskd", "usenet"]) {
+    const group = `research-${source}`;
+    const fixture = await albumResearchFixture(t, group, source);
+    const { body, result } = await fixture.run();
+    assert.partialDeepStrictEqual(body, { queued: 2, skipped: 0 });
+    assert.partialDeepStrictEqual(result, { queued: 2, skipped: 0 });
+    assert.equal(fixture.queued.length, 1);
+    const attempt = requireFixture(fixture.queued[0]);
+    assert.equal(attempt.albumGrab, true);
+    assert.equal(attempt.upgrade, false);
+    const members = attempt.albumGroupJobIds!.map((id) => trackedJob(downloadTracker, id));
+    assert.deepEqual(
+      members.map((job) => job.upgradeForJobId),
+      fixture.sourceIds,
+    );
+    assert.ok(members.every((job) => job.manualReplacementSearch));
+    const denied = db
+      .prepare<[], { target_key: string; source: string; candidate_key: string }>(
+        "SELECT target_key, source, candidate_key FROM rejected_download_sources ORDER BY rowid",
+      )
+      .all();
+    assert.deepEqual(
+      denied.filter((row) => row.source === source),
+      source === "slskd"
+        ? fixture.tracks.map((track, index) => ({
+            target_key: `recording:${track.mbid}`,
+            source,
+            candidate_key: `old-peer\0Music/The Band/${group}/${index + 1} ${track.title}.flac`,
+          }))
+        : [{ target_key: `album:${group}`, source, candidate_key: `album:${group}-old` }],
+    );
+    if (source === "slskd") {
+      const { hasSlskdSearchCandidates } =
+        await import("../../backend/services/slskdOrchestrator.ts");
+      const { deniedAlbumSources } = await import("../../backend/services/albumGrab.ts");
+      const { readReleaseManifest } = await import("../../backend/services/releaseResolver.ts");
+      const { manifest } = await readReleaseManifest(group, `${group}-release`);
+      const files = members.map((job, index) => ({
+        user: "old-peer",
+        file: `Music/The Band/${group}/${index + 1} ${job.trackName}.flac`,
+        size: 1000000,
+      }));
+      const options = { albumJobs: members, manifest };
+      assert.equal(hasSlskdSearchCandidates(files, members[0]!, options), true);
+      const deniedSourceKeys = deniedAlbumSources(members, "slskd");
+      assert.equal(
+        hasSlskdSearchCandidates(files, members[0]!, { ...options, deniedSourceKeys }),
+        false,
+      );
+      assert.equal(
+        hasSlskdSearchCandidates(
+          files.map((file) => ({ ...file, user: "new-peer" })),
+          members[0]!,
+          { ...options, deniedSourceKeys },
+        ),
+        true,
+      );
+    }
+    if (source === "usenet") {
+      assert.ok(usenetSource.albums);
+      const search = vi
+        .spyOn(usenetSource.albums, "search")
+        .mockImplementation(async (_, options) => {
+          assert.ok(options.denied.has(`${group}-old`));
+          return [`${group}-old`, `${group}-new`].map((guid) => ({
+            ...usenetCandidate({ guid, title: group }).raw,
+            trackCount: null,
+          }));
+        });
+      const next = await processPipelinePayload({
+        ...attempt,
+        source: "usenet",
+        candidate: null,
+        candidates: [],
+      });
+      assert.ok(isStepFrom(next, "usenet"));
+      assert.deepEqual(
+        next.candidates?.map((candidate) => candidate.raw.id),
+        [`${group}-new`],
+      );
+      search.mockRestore();
+    }
+    for (const id of fixture.sourceIds)
+      assert.equal(trackedJob(downloadTracker, id).status, "done");
+  }
+});
+
+test("album Re-search ends unfilled replacements, keeps their files, and imports the filled track without track fallback", async (t) => {
+  for (const filled of [0, 1, 2]) {
+    const fixture = await albumResearchFixture(
+      t,
+      `research-partial-${filled}`,
+      "usenet",
+      filled === 2,
+    );
+    const originals = fixture.sourceIds.map((id) => trackedJob(downloadTracker, id).finalPath!);
+    await fixture.run();
+    const attempt = requireFixture(fixture.queued[0]);
+    for (let index = filled; index < 2; index += 1) {
+      await rm(join(fixture.folder, `0${index + 1} ${index ? "Second" : "First"}.flac`));
+    }
+    mockNzbget(t, fixture.folder);
+    const download = fixture.download(attempt);
+    let payload: PipelinePayload | null = {
+      ...download,
+      candidates: download.candidates.map((candidate) => ({ ...candidate, releaseVerified: true })),
+    };
+    while (payload) payload = await processPipelinePayload(payload);
+    assert.equal(fixture.trackSearch.mock.calls.length, 0);
+    for (const [index, id] of fixture.sourceIds.entries()) {
+      const original = trackedJob(downloadTracker, id);
+      assert.equal(original.status, "done");
+      assert.equal(original.finalPath?.endsWith(".flac"), index < filled);
+      if (index >= filled) {
+        assert.equal(original.finalPath, originals[index]);
+        assert.ok((await stat(original.finalPath)).isFile());
+      }
+    }
+    assert.equal(
+      downloadTracker.getAll().some((job) => job.upgradeForJobId),
+      false,
+    );
+    const requests = await getAurralHistoryRequests();
+    for (const id of attempt.albumGroupJobIds!.slice(0, filled))
+      assert.ok(requests.some((row) => row.jobId === id && row.status === "completed"));
+    for (const id of attempt.albumGroupJobIds!.slice(filled)) {
+      assert.ok(requests.some((row) => row.jobId === id && row.status === "failed"));
+    }
+    const { enqueuePendingJobsWithoutBatch } =
+      await import("../../backend/services/downloadPipeline.ts");
+    assert.equal(enqueuePendingJobsWithoutBatch(), 0);
+  }
+});
+
+test("album Re-search skips active searches and unknown origins and requires album permission", async (t) => {
+  const fixture = await albumResearchFixture(t, "research-skips");
+  const active = downloadTracker.addReplacementSearchJob(
+    trackedJob(downloadTracker, fixture.sourceIds[0]),
+  );
+  assert.ok(active);
+  const { body } = await fixture.run();
+  assert.partialDeepStrictEqual(body, {
+    queued: 1,
+    skipped: 1,
+    skippedReasons: { alreadySearching: 1 },
+  });
+  assert.equal((await fixture.request()).status, 409);
+  assert.ok(!fixture.queued[0]?.albumGroupJobIds?.includes(active));
+  const anonymous = signedInAs(undefined).route("/", api);
+  assert.equal(
+    (await anonymous.request(`/library/albums/${fixture.album.id}/research`, { method: "POST" }))
+      .status,
+    401,
+  );
+  const app = signedInAs(testUser(22)).route("/", api);
+  assert.equal(
+    (await app.request(`/library/albums/${fixture.album.id}/research`, { method: "POST" })).status,
+    403,
+  );
+  const allowed = signedInAs(testUser(22, { permissions: { addAlbum: true } })).route("/", api);
+  assert.equal(
+    (await allowed.request(`/library/albums/${fixture.album.id}/research`, { method: "POST" }))
+      .status,
+    409,
+  );
+  const unknown = await albumResearchFixture(t, "research-unknown", "unrecognized");
+  const skipped = await unknown.run();
+  assert.partialDeepStrictEqual(skipped.body, {
+    queued: 0,
+    skipped: 2,
+    skippedReasons: { unknownSource: 2 },
+  });
+  assert.equal(unknown.queued.length, 0);
+  assert.equal(
+    (await allowed.request("/library/albums/99999999/research", { method: "POST" })).status,
+    404,
+  );
+  db.prepare("UPDATE library_media_files SET source = 'readonly' WHERE album_id = ?").run(
+    unknown.album.id,
+  );
+  assert.equal((await unknown.request()).status, 404);
+});
+
+test("album Re-search records torrent, Tidarr, Deezer and video keys, skipping incomplete Soulseek origins", async (t) => {
+  for (const [source, guid, expected] of [
+    ["qbittorrent", "torrent-guid", "album:torrent-guid"],
+    ["tidarr", "album:tidarr-guid", "album:tidarr-guid"],
+    ["deemix", "album:deezer-album-id", "album:deezer-album-id"],
+    ["ytdlp", "video-id", "video-id"],
+  ]) {
+    const fixture = await albumResearchFixture(t, `research-keys-${source}`, source);
+    for (const id of fixture.sourceIds)
+      downloadTracker.updateDownloadMetadata(requireFixture(id), { releaseGuid: guid });
+    await fixture.run();
+    const job = trackedJob(downloadTracker, requireFixture(fixture.queued[0]).jobId);
+    assert.ok(
+      (job.deniedRemoteSources || []).some(([id, key]) => id === source && key === expected),
+    );
+  }
+  const ambiguous = await albumResearchFixture(t, "research-deezer-ambiguous", "deemix");
+  assert.partialDeepStrictEqual((await ambiguous.run()).result, {
+    queued: 0,
+    skippedReasons: { unknownSource: 2 },
+  });
+  const fixture = await albumResearchFixture(t, "research-no-remote", "slskd");
+  for (const id of fixture.sourceIds)
+    db.prepare("UPDATE download_jobs SET remote_filename = NULL WHERE id = ?").run(id);
+  const { result } = await fixture.run();
+  assert.partialDeepStrictEqual(result, {
+    queued: 0,
+    skipped: 2,
+    skippedReasons: { unknownSource: 2 },
+  });
+});
+
+test("album Re-search falls back to track searches only when the release cannot be read, and track Re-search keeps its source", async (t) => {
+  const fixture = await albumResearchFixture(t, "research-no-manifest");
+  const { clearApiCaches } = await import("../../backend/services/apiClients/clearCache.ts");
+  await serveGroups(t, [], { missing: () => true });
+  clearApiCaches();
+  await fixture.run();
+  assert.equal(fixture.queued.length, 2);
+  assert.ok(fixture.queued.every((payload) => !payload.albumGrab && !payload.albumResearch));
+  for (const payload of fixture.queued)
+    assert.equal(trackedJob(downloadTracker, payload.jobId).manualReplacementSearch, true);
+  const single = await albumResearchFixture(t, "research-single-unchanged");
+  const { processPlaylistOperation } =
+    await import("../../backend/services/playlists/playlistOperations.ts");
+  await processPlaylistOperation({
+    kind: "library-track-research",
+    trackId: single.tracks[0]!.id,
+    albumId: single.album.id,
+  });
+  assert.equal(single.queued.length, 1);
+  const payload = requireFixture(single.queued[0]);
+  assert.ok(!payload.albumGrab && !payload.albumResearch);
+  assert.deepEqual(trackedJob(downloadTracker, payload.jobId).deniedRemoteSources, []);
+});
+
+test("a dropped album Re-search attempt finishes its remaining replacements without resuming individual searches", async (t) => {
+  const fixture = await albumResearchFixture(t, "research-dropped");
+  await fixture.run();
+  const attempt = requireFixture(fixture.queued[0]);
+  const queued = insertJob(db, "download-pipeline", attempt);
+  const { enqueuePendingJobsWithoutBatch, settleDroppedAlbumGrab } =
+    await import("../../backend/services/downloadPipeline.ts");
+  assert.equal(enqueuePendingJobsWithoutBatch(), 0);
+  await settleDroppedAlbumGrab(attempt);
+  downloadPipelineQueue.cancel(queued);
+  assert.equal(enqueuePendingJobsWithoutBatch(), 0);
+  assert.equal(
+    downloadTracker.getAll().some((job) => job.upgradeForJobId),
+    false,
+  );
+  assert.ok(fixture.sourceIds.every((id) => trackedJob(downloadTracker, id).status === "done"));
+});
+
+test("album Re-search with only a track source finishes without falling back to individual tracks", async (t) => {
+  const fixture = await albumResearchFixture(t, "research-no-album-source");
+  const metadata = dbOps.getSettings().integrations?.metadata;
+  dbOps.updateSettings({ integrations: { metadata, ytdlp: { enabled: true } } });
+  const video = getDownloadClient("ytdlp");
+  vi.spyOn(video, "isConfigured").mockReturnValue(true);
+  const search = vi.spyOn(video, "search").mockImplementation(async () => []);
+  await fixture.run();
+  assert.equal(fixture.queued.length, 1);
+  const attempt = requireFixture(fixture.queued[0]);
+  assert.equal(attempt.albumGrab, true);
+  assert.equal(await processPipelinePayload(attempt), null);
+  assert.equal(search.mock.calls.length, 0);
+  assert.equal(
+    downloadTracker.getAll().some((job) => job.upgradeForJobId),
+    false,
+  );
+  assert.ok(fixture.sourceIds.every((id) => trackedJob(downloadTracker, id).status === "done"));
 });

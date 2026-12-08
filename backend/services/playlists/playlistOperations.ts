@@ -1,3 +1,4 @@
+import { researchLibraryAlbum } from "../libraryAlbumResearchService.ts";
 import { db } from "../../config/db-sqlite.ts";
 import { DEFAULT_FLOW_SIZE } from "../../../lib/flows.ts";
 import { randomUUID } from "crypto";
@@ -1052,6 +1053,8 @@ const lockedPlaylistOperationHandlers = {
     deleteStaticPlaylistTrack(payload),
   "static-playlist-research-track": (payload: v.InferOutput<typeof playlistOperationSchema>) =>
     researchPlaylistTrack(payload),
+  "library-album-research": (payload: v.InferOutput<typeof playlistOperationSchema>) =>
+    researchLibraryAlbum(payload.albumId),
   "library-track-research": (payload: v.InferOutput<typeof playlistOperationSchema>) =>
     researchLibraryTrack(payload),
   "research-missing": (payload: v.InferOutput<typeof playlistOperationSchema>) =>

@@ -41,13 +41,17 @@ export function isYtdlpLiveResult(result: Pick<YtdlpVideo, "liveStatus">) {
 
 // A cover inside the file outranks every other cover of its album, so a song
 // keeps its own only when it is from the requested album and Aurral has no
-// release group to find that album's cover by.
-const searchSongs = async (query: string, track: ResolvedTrack) =>
+// release group to find that album's cover by. A flow keeps it too: its files
+// live outside the Library, so no album cover is written beside them.
+const searchSongs = async (query: string, track: ResolvedTrack, ephemeral: boolean) =>
   (await youtubeSongSearch.search(query)).map((song) => ({
     ...song,
     url: songUrl(song.id),
     channel: song.artists[0] ?? "",
-    cover: !track.albumMbid && isRequestedYoutubeAlbum(track, song.album) ? song.cover : null,
+    cover:
+      ephemeral || (!track.albumMbid && isRequestedYoutubeAlbum(track, song.album))
+        ? song.cover
+        : null,
     song: true,
   }));
 
@@ -99,7 +103,10 @@ const toResults = (results: YtdlpResult[]) =>
       durationMs: result.durationSec ? result.durationSec * 1000 : null,
     }));
 
-async function searchTrack(track: ResolvedTrack, denied: ReadonlySet<string>) {
+async function searchTrack(
+  track: ResolvedTrack,
+  { denied, ephemeral = false }: { denied: ReadonlySet<string>; ephemeral?: boolean },
+) {
   assertYoutubeReady();
   const { queries, fallbackQuery } = buildYtdlpSearchQueries(track);
   let lastError = "";
@@ -121,7 +128,7 @@ async function searchTrack(track: ResolvedTrack, denied: ReadonlySet<string>) {
   // so one request judges every copy. Videos are searched only when none of
   // its songs could be the track.
   const songs = queries[0]
-    ? await searchOnce(queries[0], (query) => searchSongs(query, track))
+    ? await searchOnce(queries[0], (query) => searchSongs(query, track, ephemeral))
     : [];
   const { evaluations } = await buildSourceCandidates({
     source: "ytdlp",
@@ -157,7 +164,7 @@ export const ytdlpSource = {
     return ytdlpClient.stagingRoot();
   },
   tracks: {
-    search: (track, { denied }) => searchTrack(track, denied),
+    search: (track, { denied, ephemeral }) => searchTrack(track, { denied, ephemeral }),
     async manualSearch(track) {
       const query = [trackSearchArtist(track), track.trackName, track.albumName]
         .filter(Boolean)

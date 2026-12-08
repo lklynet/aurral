@@ -1,7 +1,13 @@
 import path from "path";
 import fs from "node:fs/promises";
 import { setImmediate as yieldToEventLoop } from "node:timers/promises";
-import { downloadTracker, type DownloadJob, type DownloadTrackInput } from "./downloadTracker.ts";
+import {
+  MISSING_JOB_STATUSES,
+  downloadTracker,
+  isMissingJobStatus,
+  type DownloadJob,
+  type DownloadTrackInput,
+} from "./downloadTracker.ts";
 import { playlistManager } from "../playlists/playlistManager.ts";
 import { flowPlaylistConfig } from "../playlists/flowPlaylistConfig.ts";
 import type { FlowRunSpec } from "../flows/flowTrackSource.ts";
@@ -40,7 +46,10 @@ import {
   getDownloadSourceNotConfiguredMessage,
   isAnyDownloadSourceConfigured,
 } from "../downloadSourceService.ts";
-import { isPipelinePayloadActive } from "./downloadCancellation.ts";
+import {
+  isPipelinePayloadActive,
+  restoreDownloadJobCancellations,
+} from "./downloadCancellation.ts";
 import { asAppError } from "../../../lib/errors.ts";
 import { getShareDownload } from "../shareLinks/downloadStore.ts";
 import { getFriendLibraryDownload } from "../friendLibraries/friendLibraryStore.ts";
@@ -418,17 +427,29 @@ export class DownloadWorker {
 
   async researchMissingTracks(playlistTypes: string[]) {
     const wanted = new Set(playlistTypes);
-    const failed = downloadTracker
-      .getByStatus("failed")
-      .filter((job) => wanted.has(job.playlistType));
-    const isUnmonitored = indexUnmonitoredJobs(failed);
-    const missing = failed.filter((job) => !isUnmonitored(job));
+    const missing = downloadTracker
+      .getByStatus(...MISSING_JOB_STATUSES)
+      .filter(
+        (job) =>
+          wanted.has(job.playlistType) && !(job.status === "cancelled" && job.requestGroupId),
+      );
+    const isUnmonitored = indexUnmonitoredJobs(missing);
+    const monitored = missing.filter((job) => !isUnmonitored(job));
     const requeueBatch = db.transaction((batch: DownloadJob[]) => {
       let count = 0;
       for (const { id } of batch) {
         const job = downloadTracker.getJob(id);
-        if (job?.status !== "failed" || !wanted.has(job.playlistType) || isUnmonitored(job))
+        if (
+          !job ||
+          !isMissingJobStatus(job.status) ||
+          !wanted.has(job.playlistType) ||
+          isUnmonitored(job)
+        )
           continue;
+        if (job.status === "cancelled") {
+          if (job.requestGroupId) continue;
+          restoreDownloadJobCancellations([job.id]);
+        }
         const priorError = String(job.error || "").trim();
         const reason = ["Manual re-search", priorError].filter(Boolean).join(" • ");
         if (!downloadTracker.setPending(job.id, reason, { asRetryCycle: true })) continue;
@@ -438,10 +459,10 @@ export class DownloadWorker {
       return count;
     });
     let requeued = 0;
-    for (let index = 0; index < missing.length; index += RESEARCH_BATCH_SIZE) {
+    for (let index = 0; index < monitored.length; index += RESEARCH_BATCH_SIZE) {
       if (index > 0) await yieldToEventLoop();
       try {
-        requeued += requeueBatch(missing.slice(index, index + RESEARCH_BATCH_SIZE));
+        requeued += requeueBatch(monitored.slice(index, index + RESEARCH_BATCH_SIZE));
       } catch (error) {
         downloadTracker.reconcileCommittedJobs();
         throw error;

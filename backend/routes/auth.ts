@@ -47,6 +47,7 @@ import {
   startDesktopHubSignIn,
   startDirectHubSignIn,
   startHubSignIn,
+  verifyDirectHubSignIn,
 } from "../services/hubSignIn.ts";
 import { requestCredentials } from "./shared/requestCredentials.ts";
 import { logger } from "../services/logger.ts";
@@ -78,7 +79,16 @@ const loginBody = v.object({
   username: v.optional(v.string()),
   password: v.optional(v.string()),
 });
-const reauthBody = v.object({ currentPassword: v.optional(v.string()) });
+const reauthBody = v.object({
+  currentPassword: v.optional(v.string()),
+  hub: v.optional(
+    v.object({
+      code: v.pipe(v.string(), v.trim(), v.minLength(1), v.maxLength(512)),
+      state: v.pipe(v.string(), v.trim(), v.minLength(1), v.maxLength(256)),
+      verifier: v.pipe(v.string(), v.trim(), v.minLength(1), v.maxLength(256)),
+    }),
+  ),
+});
 const exchangeBody = v.object({ code: v.optional(v.string()) });
 const oidcExchangeBody = v.object({
   code: v.optional(v.string()),
@@ -248,8 +258,57 @@ export default new Hono<AppEnv>()
     }
     return c.json({ user: session.user, expiresAt: session.expiresAt }, 200);
   })
-  .post("/reauth", requireAuth, validate("json", reauthBody), (c) => {
+  .post("/reauth", requireAuth, validate("json", reauthBody), async (c) => {
     const token = bearerToken(c);
+    const body = c.req.valid("json");
+    const finish = (userId: number) => {
+      if (token && getSessionByToken(token)) {
+        touchReauth(token);
+        return c.json({ success: true }, 200);
+      }
+      if (isOidcOnly()) {
+        return c.json(
+          {
+            error: "password_sign_in_disabled",
+            message: "Password sign-in is turned off. Sign in with SSO.",
+          },
+          403,
+        );
+      }
+      const session = createSession(
+        userId,
+        c.var.clientIp || null,
+        c.req.header("user-agent") || null,
+        { reauthenticated: true },
+      );
+      return c.json({ success: true, token: session.token }, 200);
+    };
+
+    if (body.hub) {
+      try {
+        const verified = await verifyDirectHubSignIn(body.hub);
+        if (verified.user.id !== c.var.user.id) {
+          return c.json(
+            {
+              error: "account_mismatch",
+              message: "That aurral.org account belongs to a different user on this server.",
+            },
+            403,
+          );
+        }
+        return finish(verified.user.id);
+      } catch (error) {
+        if (error instanceof HubSignInError) {
+          return c.json({ error: error.message, message: error.message }, error.status);
+        }
+        const failure = asAppError(error);
+        return c.json(
+          { error: failure?.message || "Couldn't confirm with aurral.org." },
+          exchangeStatus(failure),
+        );
+      }
+    }
+
     const user = userOps.getUserById(c.var.user.id);
     if (!user || user.status !== "active") {
       return c.json({ error: "Current password is incorrect" }, 400);
@@ -264,29 +323,10 @@ export default new Hono<AppEnv>()
         400,
       );
     }
-    if (!verifyPassword(c.req.valid("json").currentPassword || "", user.passwordHash)) {
+    if (!verifyPassword(body.currentPassword || "", user.passwordHash)) {
       return c.json({ error: "Current password is incorrect" }, 400);
     }
-    if (token && getSessionByToken(token)) {
-      touchReauth(token);
-      return c.json({ success: true }, 200);
-    }
-    if (isOidcOnly()) {
-      return c.json(
-        {
-          error: "password_sign_in_disabled",
-          message: "Password sign-in is turned off. Sign in with SSO.",
-        },
-        403,
-      );
-    }
-    const session = createSession(
-      user.id,
-      c.var.clientIp || null,
-      c.req.header("user-agent") || null,
-      { reauthenticated: true },
-    );
-    return c.json({ success: true, token: session.token }, 200);
+    return finish(user.id);
   })
   .get("/api-key", requireAuth, requireAdmin, (c) =>
     c.json({ apiKey: getApiKey(), managedByEnv: isApiKeyManagedByEnv() }, 200),

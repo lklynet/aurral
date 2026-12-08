@@ -12,7 +12,9 @@ export interface MissingJob {
 }
 
 export const isMissingJob = (job: MissingJob | null | undefined) =>
-  job?.status === "failed" && !job.upgradeForJobId && job.monitored !== false;
+  (job?.status === "failed" || job?.status === "cancelled") &&
+  !job.upgradeForJobId &&
+  job.monitored !== false;
 
 export const isCutoffUnmetJob = (job: MissingJob | null | undefined) =>
   job?.status === "done" &&

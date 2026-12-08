@@ -1,3 +1,4 @@
+import { planLibraryAlbumResearch } from "../../../services/libraryAlbumResearchService.ts";
 import { Hono } from "hono";
 import * as v from "valibot";
 import { libraryManager } from "../../../services/libraryManager.ts";
@@ -86,6 +87,53 @@ const statusQuery = v.object({
 
 export default new Hono<AppEnv>()
   .basePath("/library")
+  .post("/albums/:albumId/research", requireAuth, requirePermission("addAlbum"), async (c) => {
+    const albumId = Number(c.req.param("albumId"));
+    const plan = planLibraryAlbumResearch(albumId);
+    if (!plan.owned) return c.json({ error: "Album has no available Aurral-managed tracks" }, 404);
+    if (plan.skippedReasons.alreadySearching === plan.owned)
+      return c.json({ error: "A search for every track of this album is already running" }, 409);
+    if (!isAnyDownloadSourceConfigured()) {
+      const message = getDownloadSourceNotConfiguredMessage();
+      return c.json({ error: message, message }, 400);
+    }
+    if (!plan.queued) {
+      return c.json(
+        {
+          success: true,
+          operationId: null,
+          queued: 0,
+          skipped: plan.skipped,
+          skippedReasons: plan.skippedReasons,
+        },
+        200,
+      );
+    }
+    try {
+      const result = await playlistOperationQueue.enqueuePayload(
+        {
+          kind: "library-album-research",
+          label: `library-album-research:${albumId}`,
+          albumId,
+        },
+        { dedupeKey: `library-album-research:${albumId}` },
+      );
+      return c.json(
+        {
+          success: true,
+          operationId: result.operationId,
+          queued: plan.queued,
+          skipped: plan.skipped,
+          skippedReasons: plan.skippedReasons,
+        },
+        202,
+      );
+    } catch (error) {
+      const failure = asAppError(error);
+      logger.error("library", "Failed to queue album replacement search", failure?.message);
+      return c.json({ error: "Failed to queue album replacement search" }, 500);
+    }
+  })
   .post(
     "/downloads/tracks/:trackId/research",
     requireAuth,

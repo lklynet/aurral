@@ -9,6 +9,7 @@ import {
   type ImportedPlaylist,
 } from "../../../services/importLists/importPlaylist.ts";
 import { logger, safeLogDiagnostic } from "../../../services/logger.ts";
+import { findImportedPlaylist } from "../../../services/playlists/importIdentity.ts";
 import { asAppError } from "../../../../lib/errors.ts";
 import { getErrorStatus } from "../../shared/errorStatus.ts";
 import { importSettings, requirePlaylistAccess } from "./utils.ts";
@@ -41,23 +42,34 @@ async function enqueueFetchedPlaylistImport(params: {
   keepRemovedTracks: boolean | null | undefined;
 }) {
   const syncIntervalHours = params.list.sync ? params.requestedInterval : 0;
+  const syncEnabled = params.syncEnabled !== false && syncIntervalHours > 0;
+  const identity = {
+    provider: params.provider,
+    externalId: params.playlist.id,
+    externalUsername: params.playlist.externalUsername ?? params.externalUsername,
+  };
+  const existing = syncEnabled ? findImportedPlaylist(params.userId, identity) : null;
+  if (existing) return { success: true, alreadyAdded: true, playlistId: existing.id };
   const result = await enqueueImportedPlaylist({
     ownerUserId: params.userId,
     name: params.name,
     sourceName: params.list.label,
-    provider: params.provider,
-    externalId: params.playlist.id,
-    externalUsername: params.playlist.externalUsername ?? params.externalUsername,
+    ...identity,
     externalName: (params.playlist.name || params.externalName || "").trim(),
     tracks: params.playlist.tracks,
     sourceStats: params.playlist.stats,
     artworkUrl: params.playlist.artworkUrl,
-    syncEnabled: params.syncEnabled !== false && syncIntervalHours > 0,
+    syncEnabled,
     syncIntervalHours,
     keepRemovedTracks: params.keepRemovedTracks !== false,
   });
+  if (result.alreadyQueued) {
+    return { success: true, alreadyAdded: true, playlistId: result.playlistId };
+  }
   return {
     success: true,
+    alreadyAdded: false,
+    playlistId: result.playlistId,
     tracksQueued: Number(result.tracksQueued || 0),
     queued: result.queued === true,
   };

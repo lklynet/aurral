@@ -6,8 +6,10 @@ import path from "path";
 import {
   downloadCause,
   downloadTracker,
+  isMissingJobStatus,
   jobStatusSchema,
 } from "../../../services/downloadJobs/downloadTracker.ts";
+import { isDownloadJobCancelled } from "../../../services/downloadJobs/downloadCancellation.ts";
 import { RETRY_ALL_STATUSES, activityCauseKey } from "../../../../lib/activity.ts";
 import { isVariousArtistsCredit } from "../../../../lib/artistCredit.ts";
 import { flowPlaylistConfig } from "../../../services/playlists/flowPlaylistConfig.ts";
@@ -144,7 +146,8 @@ function getAccessibleManualSearchJob(
   if (!job) return null;
   if (mode === "replacement") return canReplaceJob(user, job, playlistId) ? job : null;
   if (!canAccessJobThroughPlaylist(user, job, playlistId)) return null;
-  return job.status === "failed" && !job.upgradeForJobId ? job : null;
+  if (!isMissingJobStatus(job.status) || job.upgradeForJobId) return null;
+  return job.requestGroupId && isDownloadJobCancelled(job.id) ? null : job;
 }
 
 function toPublicJob(
@@ -266,12 +269,11 @@ function listWantedJobs(user: RequestUser | undefined) {
       continue;
     }
     const publicJob = toPublicJob(job, profile, readOnlyRoots, downloadRoot);
-    const isWanted =
-      job.status === "failed"
-        ? !job.upgradeForJobId
-        : job.status === "done" &&
-          publicJob.qualityOwned === true &&
-          publicJob.qualityState !== "preferred";
+    const isWanted = isMissingJobStatus(job.status)
+      ? !job.upgradeForJobId
+      : job.status === "done" &&
+        publicJob.qualityOwned === true &&
+        publicJob.qualityState !== "preferred";
     if (!isWanted) continue;
     potentialWanted.push({ job, publicJob });
   }
