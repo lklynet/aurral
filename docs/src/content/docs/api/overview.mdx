@@ -102,10 +102,13 @@ Browser Subsonic clients such as Feishin can use `/rest` without `CORS_ORIGIN`.
 
 ## Subsonic authentication
 
-The Subsonic API at `/rest` uses Aurral user accounts, not API keys. It supports both Subsonic sign-in methods:
+The Subsonic API at `/rest` supports three sign-in methods:
 
+- **API key authentication** sends `apiKey` with the usual `v` and `c` parameters. Use the personal key from **Settings > Profile > Security & access**. Omit `u`, `p`, `t`, and `s`. Use a form POST to keep the key out of the URL.
 - **Password authentication** sends the username and password. Clients often call it legacy authentication.
 - **Token authentication** sends a salted token made from the password.
+
+Aurral advertises `apiKeyAuthentication` in `getOpenSubsonicExtensions`. With a valid personal key, `tokenInfo` returns the owning username. A disabled account, a revoked or invalid key, or an installation admin key returns error `44`. Combining `apiKey` with password or token parameters returns error `43`.
 
 Token authentication needs a password that Aurral stored for Subsonic. When it fails, Aurral returns error `41`, `Token authentication failed`, with a link to this section. To fix it:
 
