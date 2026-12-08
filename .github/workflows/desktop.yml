@@ -51,12 +51,16 @@ jobs:
       matrix:
         include:
           - name: macOS
-            runner: macos-15
+            id: macos-arm64
+            runner: [self-hosted, macOS, ARM64, mac-mini]
           - name: Windows
+            id: windows-2025
             runner: windows-2025
           - name: Linux x64
+            id: ubuntu-24.04
             runner: ubuntu-24.04
           - name: Linux arm64
+            id: ubuntu-24.04-arm
             runner: ubuntu-24.04-arm
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -74,16 +78,16 @@ jobs:
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: desktop/build/downloads
-          key: desktop-downloads-${{ matrix.runner }}-${{ hashFiles('Dockerfile', '.nvmrc', 'desktop/scripts/dist.ts') }}
-          restore-keys: desktop-downloads-${{ matrix.runner }}-
+          key: desktop-downloads-${{ matrix.id }}-${{ hashFiles('Dockerfile', '.nvmrc', 'desktop/scripts/dist.ts') }}
+          restore-keys: desktop-downloads-${{ matrix.id }}-
 
       - name: Cache Linux packaging tools
         if: runner.os == 'Linux'
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ~/.cache/electron-builder
-          key: desktop-builder-linux-${{ matrix.runner }}-${{ hashFiles('pnpm-lock.yaml') }}
-          restore-keys: desktop-builder-linux-${{ matrix.runner }}-
+          key: desktop-builder-linux-${{ matrix.id }}-${{ hashFiles('pnpm-lock.yaml') }}
+          restore-keys: desktop-builder-linux-${{ matrix.id }}-
 
       - name: Write Apple notarization API key
         if: runner.os == 'macOS'
@@ -111,7 +115,7 @@ jobs:
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: desktop-${{ matrix.runner }}
+          name: desktop-${{ matrix.id }}
           path: |
             desktop/release/*.dmg
             desktop/release/*.zip
@@ -123,6 +127,11 @@ jobs:
             !desktop/release/builder-debug.yml
           if-no-files-found: error
           retention-days: 7
+
+      - name: Clean self-hosted workspace
+        if: always() && runner.os == 'macOS'
+        shell: bash
+        run: rm -rf desktop/release desktop/build/server "${RUNNER_TEMP}/AuthKey.p8"
 
   publish:
     name: Publish
