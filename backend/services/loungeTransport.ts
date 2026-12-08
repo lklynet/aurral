@@ -6,6 +6,11 @@ export type LoungeTransportHooks = {
   onNotifyUserEnded?: (userId: number, loungeId: string, reason: LoungeEndReason) => void;
   onBroadcastListChanged?: (lounges: LoungeSummary[]) => void;
   onDisconnectUser?: (userId: number) => void;
+  isClientConnected?: (clientId: string, userId: number) => boolean;
+  getInitialStateForUser?: (userId: number) => {
+    lounges: LoungeSummary[];
+    current: LoungeSnapshot | null;
+  };
 };
 
 const hooks: LoungeTransportHooks = {};

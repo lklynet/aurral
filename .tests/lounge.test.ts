@@ -22,9 +22,13 @@ const {
 const { createLoungeManager, LoungeError, loungeService } =
   await import("../backend/services/loungeService.ts");
 const { createShareApp } = await import("../backend/services/shareLinks/shareListener.ts");
-const { bindLoungeTransport } = await import("../backend/services/loungeTransport.ts");
+const { bindLoungeTransport, loungeTransport } =
+  await import("../backend/services/loungeTransport.ts");
 
-bindLoungeTransport({ onShareListenerChanged: () => {} });
+bindLoungeTransport({
+  onShareListenerChanged: () => {},
+  isClientConnected: (clientId) => clientId === "test_ws_host",
+});
 
 function seedLibraryTrack(opts: {
   artistName: string;
@@ -161,6 +165,7 @@ describe("lounge service", () => {
       active: true,
       hostName: "Lee",
       listenerCount: 1,
+      isPlaying: true,
       guestQueueEnabled: true,
     });
     assert.equal("playback" in (publicInfo as Record<string, unknown>), false);
@@ -386,6 +391,7 @@ describe("lounge service", () => {
     const hosted = loungeService.createLounge({
       hostUserId: 1,
       hostName: "Lee",
+      hostClientId: "test_ws_host",
       playback: {
         currentTrack: {
           entryId: "q1",
@@ -444,5 +450,93 @@ describe("lounge service", () => {
       body: JSON.stringify({ albumId: local.albumId, trackId: local.trackId }),
     });
     assert.equal(queueRes.status, 201);
+
+    const hostSync = loungeTransport.getInitialStateForUser?.(1);
+    assert.equal(hostSync?.lounges.length, 1);
+    assert.equal(hostSync?.current?.id, hosted.id);
+    assert.equal(loungeTransport.getInitialStateForUser?.(999)?.current, null);
+  });
+
+  it("enforces atomic server-side host connection ownership and rejects superseded updates", () => {
+    const connected = new Set<string>(["ws_tab_a", "ws_tab_b", "ws_tab_c"]);
+    const manager = createLoungeManager({
+      isClientConnected: (clientId, userId) => userId === 1 && connected.has(clientId),
+    });
+
+    const hosted = manager.createLounge({
+      hostUserId: 1,
+      hostName: "Lee",
+      hostClientId: "ws_tab_a",
+      playback: { currentTrack: null, isPlaying: false, positionMs: 0 },
+      queue: [],
+    });
+    assert.equal(hosted.hostClientId, "ws_tab_a");
+
+    assert.throws(
+      () =>
+        manager.updateHostState(hosted.id, 1, {
+          hostClientId: "ws_tab_b",
+          playback: { currentTrack: null, isPlaying: true, positionMs: 1000 },
+          queue: [],
+        }),
+      (error: unknown) => error instanceof LoungeError && error.status === 409,
+    );
+
+    assert.throws(
+      () => manager.claimHostConnection(hosted.id, 1, "ws_tab_b"),
+      (error: unknown) => error instanceof LoungeError && error.status === 409,
+    );
+
+    connected.delete("ws_tab_a");
+    const claimed = manager.claimHostConnection(hosted.id, 1, "ws_tab_b");
+    assert.equal(claimed.hostClientId, "ws_tab_b");
+
+    assert.throws(
+      () => manager.claimHostConnection(hosted.id, 1, "ws_tab_c"),
+      (error: unknown) => error instanceof LoungeError && error.status === 409,
+    );
+
+    assert.throws(
+      () =>
+        manager.createLounge({
+          hostUserId: 1,
+          hostName: "Lee",
+          hostClientId: "ws_stale_socket",
+          playback: { currentTrack: null, isPlaying: false, positionMs: 0 },
+          queue: [],
+        }),
+      (error: unknown) => error instanceof LoungeError && error.status === 409,
+    );
+    assert.equal(manager.getLoungeForUser(1)?.id, hosted.id);
+
+    assert.throws(
+      () =>
+        manager.updateHostState(hosted.id, 1, {
+          playback: { currentTrack: null, isPlaying: true, positionMs: 1000 },
+          queue: [],
+        }),
+      (error: unknown) => error instanceof LoungeError && error.status === 409,
+    );
+
+    assert.throws(
+      () =>
+        manager.updateHostState(hosted.id, 1, {
+          hostClientId: "ws_tab_a",
+          playback: { currentTrack: null, isPlaying: false, positionMs: 0 },
+          queue: [],
+        }),
+      (error: unknown) => error instanceof LoungeError && error.status === 409,
+    );
+
+    connected.delete("ws_tab_b");
+    assert.throws(
+      () =>
+        manager.updateHostState(hosted.id, 1, {
+          hostClientId: "ws_tab_b",
+          playback: { currentTrack: null, isPlaying: false, positionMs: 0 },
+          queue: [],
+        }),
+      (error: unknown) => error instanceof LoungeError && error.status === 409,
+    );
   });
 });

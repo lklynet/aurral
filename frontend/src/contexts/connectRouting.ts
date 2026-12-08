@@ -41,6 +41,7 @@ type RoutingInput = {
     activeSource: QueueSource | null;
     playbackError: string | null;
     isActive: boolean;
+    isHydrated: boolean;
     isPlaying: boolean;
     isLoading: boolean;
     isStarting: boolean;
@@ -151,6 +152,7 @@ function buildRemoteAudioQueueValue(
     activeSource: view.activeSource,
     playbackError: view.playbackError,
     isActive: view.isActive,
+    isHydrated: localState.isHydrated,
     isPlaying: view.isPlaying,
     isLoading: view.isLoading,
     isStarting: view.isStarting,

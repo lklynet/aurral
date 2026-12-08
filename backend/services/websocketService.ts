@@ -299,6 +299,19 @@ class WebSocketService extends EventEmitter {
       const userId = client.user?.id == null ? null : Number(client.user.id);
       this.playerConnect.resendRosterForClient(client.id, userId);
     }
+    if (channels.includes(LOUNGE_CHANNEL) || channels.includes("*")) {
+      const userId = client.user?.id == null ? 0 : Number(client.user.id);
+      const initial = loungeTransport.getInitialStateForUser?.(userId);
+      if (initial) {
+        this.send(client, {
+          type: "lounge_sync",
+          channel: LOUNGE_CHANNEL,
+          timestamp: Date.now(),
+          lounges: initial.lounges,
+          current: initial.current,
+        });
+      }
+    }
     this.emit("subscriptions-changed");
   }
 
@@ -499,6 +512,13 @@ class WebSocketService extends EventEmitter {
     };
   }
 
+  hasConnectedClient(clientId: string, userId: number): boolean {
+    const client = this.clientsById.get(clientId);
+    if (!client || client.ws.readyState !== 1) return false;
+    const clientUserId = client.user?.id == null ? 0 : Number(client.user.id);
+    return clientUserId === userId;
+  }
+
   generateClientId() {
     return `ws_${Date.now()}_${Math.random().toString(36).substr(2, 9)}`;
   }
@@ -538,4 +558,5 @@ bindLoungeTransport({
   onBroadcastListChanged: (lounges) => {
     websocketService.broadcast(LOUNGE_CHANNEL, { type: "lounge_list_changed", lounges });
   },
+  isClientConnected: (clientId, userId) => websocketService.hasConnectedClient(clientId, userId),
 });

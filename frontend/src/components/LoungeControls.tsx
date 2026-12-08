@@ -1,10 +1,12 @@
-import { useEffect, useRef, useState } from "react";
+import "./LoungeControls.css";
+import { useCallback, useEffect, useId, useRef, useState } from "react";
 import type { LoungeGuestSearchResult } from "../../../lib/lounge.ts";
 import { useLounge } from "../contexts/LoungeContext.tsx";
 import { useToast } from "../contexts/ToastContext.tsx";
 import { resolveAuthenticatedApiAssetUrl } from "../utils/api/core.ts";
 import ArtworkImage from "./ArtworkImage.tsx";
-import { Headphones, Music, Plus, RefreshCw, X } from "./icons.tsx";
+import { AlertCircle, Copy, Music, Plus, RefreshCw, X } from "./icons.tsx";
+import PillToggle from "./PillToggle.tsx";
 import TooltipButton from "./TooltipButton.tsx";
 
 const colorDotClass = (slot: number, isHost: boolean) =>
@@ -18,61 +20,38 @@ function formatDuration(ms: number | null) {
   return `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, "0")}`;
 }
 
-function describeInviteButton(tunnelPending: boolean, tunnelReady: boolean) {
-  if (tunnelPending) {
-    return { label: "Starting link...", tooltip: "Starting external share tunnel" };
+function resolveTunnelState(
+  role: ReturnType<typeof useLounge>["role"],
+  lounge: ReturnType<typeof useLounge>["lounge"],
+) {
+  const state = lounge?.tunnelState ?? "off";
+  const pending = role === "host" && (state === "starting" || state === "off");
+  const unreachable = role === "host" && state === "unreachable";
+  const ready = state === "online" && Boolean(lounge?.inviteUrl);
+  let note =
+    "Listeners on this server can join from Friends. Guest links need Connect or cloudflared.";
+  if (pending) note = "Starting external invite...";
+  else if (unreachable) {
+    note =
+      "Listeners on this server can join from Friends. External invite is temporarily unreachable.";
   }
-  if (tunnelReady) {
-    return { label: "Copy link", tooltip: "Copy public Lounge link and code" };
-  }
-  return {
-    label: "Link unavailable",
-    tooltip: "Requires cloudflared or Aurral Connect for external links",
-  };
+  return { ready, note };
 }
 
-export function LoungePlayerButton({ onOpenQueue }: { onOpenQueue?: () => void }) {
-  const { lounge, lounges, busy, startLounge } = useLounge();
+function formatLoungeCount(count: number, isListening: boolean) {
+  return `${count} ${isListening ? "listening" : "in room"}`;
+}
 
-  if (lounge) {
-    return (
-      <button
-        type="button"
-        className="lounge-player-pill"
-        onClick={onOpenQueue}
-        aria-label={`Lounge live with ${lounge.participants.length} listening`}
-      >
-        <span className="lounge-dot lounge-dot--host" aria-hidden="true" />
-        <span>Lounge</span>
-      </button>
-    );
-  }
-
-  const handleStart = async () => {
-    const created = await startLounge();
-    if (created) onOpenQueue?.();
+function formatInviteCopyText(inviteUrl: string, accessCode?: string) {
+  if (!accessCode) return { text: inviteUrl, notice: "Copied Lounge invite" };
+  return {
+    text: `${inviteUrl} (code: ${accessCode})`,
+    notice: `Copied invite and code ${accessCode}`,
   };
-
-  return (
-    <TooltipButton
-      tooltipPlacement="top"
-      label={lounges.length > 0 ? "Start a Lounge (active Lounge on server)" : "Start a Lounge"}
-      className="btn btn-ghost btn-icon btn-xs lounge-player-trigger"
-      disabled={busy}
-      onClick={() => void handleStart()}
-    >
-      <Headphones className="artist-icon-sm" aria-hidden="true" />
-      {lounges.length > 0 ? <span className="lounge-trigger-dot" aria-hidden="true" /> : null}
-    </TooltipButton>
-  );
 }
 
 export function LoungeFriendsBanner({ onJoined }: { onJoined?: () => void }) {
-  const { lounges, lounge, busy, refreshLounges, joinLounge } = useLounge();
-
-  useEffect(() => {
-    void refreshLounges();
-  }, [refreshLounges]);
+  const { lounges, lounge, busy, joinLounge } = useLounge();
 
   const joinable = lounges.filter((item) => item.id !== lounge?.id);
   if (!joinable.length) return null;
@@ -80,20 +59,21 @@ export function LoungeFriendsBanner({ onJoined }: { onJoined?: () => void }) {
   return (
     <div className="lounge-friends-list" aria-label="Live Lounges">
       {joinable.map((item) => (
-        <div key={item.id} className="lounge-friends-card">
-          <div className="lounge-friends-card__copy">
+        <div key={item.id} className="lounge-friends-row">
+          <div className="lounge-friends-row__copy">
             <span className="lounge-dot lounge-dot--host" aria-hidden="true" />
-            <div className="lounge-friends-card__text">
-              <div className="lounge-friends-card__title">{item.hostName}&apos;s Lounge</div>
-              <div className="lounge-friends-card__meta">
-                {item.currentTrack ? `${item.currentTrack.title} · ` : ""}
-                {item.listenerCount} listening
+            <div className="lounge-friends-row__text">
+              <div className="lounge-friends-row__title">{item.hostName}&apos;s Lounge</div>
+              <div className="lounge-friends-row__meta">
+                {item.currentTrack
+                  ? `${item.currentTrack.title} · ${formatLoungeCount(item.listenerCount, item.isPlaying)}`
+                  : formatLoungeCount(item.listenerCount, false)}
               </div>
             </div>
           </div>
           <button
             type="button"
-            className="btn btn-primary btn-xs"
+            className="btn btn-secondary btn-xs"
             disabled={busy}
             onClick={async () => {
               const ok = await joinLounge(item.id);
@@ -108,26 +88,133 @@ export function LoungeFriendsBanner({ onJoined }: { onJoined?: () => void }) {
   );
 }
 
-function ListenerSearchBox() {
+type QueueRowState = "idle" | "pending" | "queued" | "error";
+
+function queueActionText(state: QueueRowState) {
+  if (state === "pending") return "Adding...";
+  if (state === "queued") return "Queued";
+  if (state === "error") return "Retry";
+  return "Queue";
+}
+
+function ListenerSearchResults({
+  results,
+  rowStates,
+  onQueue,
+}: {
+  results: LoungeGuestSearchResult[];
+  rowStates: ReadonlyMap<string, QueueRowState>;
+  onQueue: (item: LoungeGuestSearchResult, key: string) => void;
+}) {
+  return (
+    <ul className="lounge-search__results">
+      {results.map((item) => {
+        const key = `${item.albumId}:${item.trackId}`;
+        const rowState = rowStates.get(key) ?? "idle";
+        return (
+          <li key={key} className="lounge-search__row">
+            <div className="lounge-search__meta">
+              <span className="lounge-search__title">{item.title}</span>
+              <span className="lounge-search__sub">
+                {item.artist} · {item.album}
+              </span>
+            </div>
+            <button
+              type="button"
+              className="btn btn-secondary btn-xs"
+              disabled={rowState === "pending" || rowState === "queued"}
+              onClick={() => onQueue(item, key)}
+            >
+              {rowState === "idle" ? <Plus className="artist-icon-xs" aria-hidden="true" /> : null}
+              {queueActionText(rowState)}
+            </button>
+          </li>
+        );
+      })}
+    </ul>
+  );
+}
+
+function ListenerSearchBox({ loungeId }: { loungeId: string }) {
   const { searchLibrary, enqueueTrack } = useLounge();
   const [query, setQuery] = useState("");
   const [results, setResults] = useState<LoungeGuestSearchResult[]>([]);
-  const [queuedIds, setQueuedIds] = useState<Set<string>>(new Set());
+  const [status, setStatus] = useState<"idle" | "loading" | "done" | "error">("idle");
+  const [rowStates, setRowStates] = useState<Map<string, QueueRowState>>(new Map());
   const timerRef = useRef<number | null>(null);
+  const searchSeqRef = useRef(0);
+  const mountedRef = useRef(true);
+  const activeRef = useRef({ loungeId, query: "" });
+
+  useEffect(() => {
+    activeRef.current = { loungeId, query };
+  });
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+      searchSeqRef.current += 1;
+      if (timerRef.current) window.clearTimeout(timerRef.current);
+    };
+  }, [loungeId]);
+
+  const isStaleSearch = (seq: number, expectedLoungeId: string, term: string) =>
+    !mountedRef.current ||
+    seq !== searchSeqRef.current ||
+    activeRef.current.loungeId !== expectedLoungeId ||
+    activeRef.current.query.trim() !== term;
+
+  const runSearch = useCallback(
+    async (term: string) => {
+      if (!term) return;
+      const seq = ++searchSeqRef.current;
+      const expectedLoungeId = activeRef.current.loungeId;
+      setStatus("loading");
+      try {
+        const matches = await searchLibrary(term);
+        if (isStaleSearch(seq, expectedLoungeId, term)) return;
+        setResults(matches);
+        setStatus("done");
+      } catch {
+        if (isStaleSearch(seq, expectedLoungeId, term)) return;
+        setResults([]);
+        setStatus("error");
+      }
+    },
+    [searchLibrary],
+  );
 
   useEffect(() => {
     if (timerRef.current) window.clearTimeout(timerRef.current);
     const trimmed = query.trim();
-    if (!trimmed) return undefined;
-    timerRef.current = window.setTimeout(() => {
-      void searchLibrary(trimmed)
-        .then(setResults)
-        .catch(() => setResults([]));
-    }, 220);
+    if (!trimmed) {
+      searchSeqRef.current += 1;
+      return undefined;
+    }
+    timerRef.current = window.setTimeout(() => void runSearch(trimmed), 220);
     return () => {
       if (timerRef.current) window.clearTimeout(timerRef.current);
     };
-  }, [query, searchLibrary]);
+  }, [query, runSearch]);
+
+  const setRowState = (key: string, next: QueueRowState) => {
+    setRowStates((prev) => {
+      const copy = new Map(prev);
+      copy.set(key, next);
+      return copy;
+    });
+  };
+
+  const handleQueue = async (item: LoungeGuestSearchResult, key: string) => {
+    const seq = searchSeqRef.current;
+    const expectedLoungeId = activeRef.current.loungeId;
+    const expectedQuery = activeRef.current.query.trim();
+    setRowState(key, "pending");
+    const ok = await enqueueTrack(item.albumId, item.trackId);
+    if (isStaleSearch(seq, expectedLoungeId, expectedQuery)) return;
+    setRowState(key, ok ? "queued" : "error");
+  };
 
   return (
     <div className="lounge-search">
@@ -137,87 +224,38 @@ function ListenerSearchBox() {
         value={query}
         onChange={(event) => {
           const next = event.target.value;
+          searchSeqRef.current += 1;
           setQuery(next);
-          if (!next.trim()) setResults([]);
+          setResults([]);
+          setRowStates(new Map());
+          setStatus("idle");
         }}
-        placeholder="Search library to queue..."
+        placeholder="Search library to add..."
         aria-label="Search library to add to Lounge queue"
       />
-      {results.length > 0 ? (
-        <ul className="lounge-search__results">
-          {results.map((item) => {
-            const key = `${item.albumId}:${item.trackId}`;
-            const added = queuedIds.has(key);
-            return (
-              <li key={key} className="lounge-search__row">
-                <div className="lounge-search__meta">
-                  <span className="lounge-search__title">{item.title}</span>
-                  <span className="lounge-search__sub">
-                    {item.artist} · {item.album}
-                  </span>
-                </div>
-                <button
-                  type="button"
-                  className="btn btn-secondary btn-xs"
-                  disabled={added}
-                  onClick={async () => {
-                    const ok = await enqueueTrack(item.albumId, item.trackId);
-                    if (ok) {
-                      setQueuedIds((prev) => new Set(prev).add(key));
-                    }
-                  }}
-                >
-                  {added ? (
-                    "Queued"
-                  ) : (
-                    <>
-                      <Plus className="artist-icon-xs" aria-hidden="true" />
-                      Queue
-                    </>
-                  )}
-                </button>
-              </li>
-            );
-          })}
-        </ul>
+      {status === "error" ? (
+        <div className="lounge-search__error" role="alert">
+          <AlertCircle className="artist-icon-xs lounge-search__error-icon" aria-hidden="true" />
+          <span>Couldn&apos;t search the Library.</span>
+          <button
+            type="button"
+            className="btn btn-ghost btn-xs"
+            onClick={() => void runSearch(query.trim())}
+          >
+            Try again
+          </button>
+        </div>
       ) : null}
-    </div>
-  );
-}
-
-function HostLoungeActions({
-  inviteButton,
-  tunnelReady,
-  guestQueueEnabled,
-  busy,
-  onCopyInvite,
-  onToggleQueue,
-  onEnd,
-}: {
-  inviteButton: { label: string; tooltip: string };
-  tunnelReady: boolean;
-  guestQueueEnabled: boolean;
-  busy: boolean;
-  onCopyInvite: () => void;
-  onToggleQueue: () => void;
-  onEnd: () => void;
-}) {
-  return (
-    <div className="lounge-queue-header__actions">
-      <TooltipButton
-        label={inviteButton.tooltip}
-        className="btn btn-primary btn-xs"
-        disabled={!tunnelReady}
-        onClick={onCopyInvite}
-      >
-        {inviteButton.label}
-      </TooltipButton>
-      <button type="button" className="btn btn-secondary btn-xs" onClick={onToggleQueue}>
-        {guestQueueEnabled ? "Queue open" : "Queue locked"}
-      </button>
-      <button type="button" className="btn btn-ghost-danger btn-xs" disabled={busy} onClick={onEnd}>
-        End
-      </button>
+      {status === "done" && results.length === 0 ? (
+        <p className="lounge-search__status">No tracks found.</p>
+      ) : null}
+      {results.length > 0 ? (
+        <ListenerSearchResults
+          results={results}
+          rowStates={rowStates}
+          onQueue={(item, key) => void handleQueue(item, key)}
+        />
+      ) : null}
     </div>
   );
 }
@@ -232,97 +270,119 @@ function LoungeListenersList({
   onKick: (participantId: string) => void;
 }) {
   return (
-    <div className="lounge-listeners">
+    <ul className="lounge-listeners" aria-label="Listeners">
       {participants.map((person) => (
-        <span key={person.id} className="lounge-listener-chip">
+        <li key={person.id} className="lounge-listener">
           <span
             className={colorDotClass(person.colorSlot, person.kind === "host")}
             aria-hidden="true"
           />
-          <span>{person.name}</span>
+          <span className="lounge-listener__name">{person.name}</span>
           {canKick && person.kind !== "host" ? (
-            <button
-              type="button"
-              className="lounge-listener-chip__kick"
-              aria-label={`Remove ${person.name}`}
+            <TooltipButton
+              label={`Remove ${person.name}`}
+              className="btn btn-ghost btn-icon btn-xs lounge-listener__remove"
               onClick={() => onKick(person.id)}
             >
               <X className="artist-icon-xs" aria-hidden="true" />
-            </button>
+            </TooltipButton>
           ) : null}
-        </span>
+        </li>
       ))}
+    </ul>
+  );
+}
+
+function LoungeCodeControls({
+  accessCode,
+  onCopyCode,
+  onRegenerateCode,
+}: {
+  accessCode: string;
+  onCopyCode: (code: string) => void;
+  onRegenerateCode: () => void;
+}) {
+  return (
+    <div className="lounge-code-group">
+      <TooltipButton
+        label={`Copy access code ${accessCode}`}
+        className="lounge-code-button"
+        onClick={() => onCopyCode(accessCode)}
+      >
+        <span>Code</span>
+        <span className="lounge-code-button__value">{accessCode}</span>
+        <Copy className="artist-icon-xs" aria-hidden="true" />
+      </TooltipButton>
+      <TooltipButton
+        label="Rotate access code"
+        className="btn btn-ghost btn-icon btn-xs lounge-code-rotate"
+        onClick={onRegenerateCode}
+      >
+        <RefreshCw className="artist-icon-xs" aria-hidden="true" />
+      </TooltipButton>
     </div>
   );
 }
 
-function resolveTunnelState(
-  role: ReturnType<typeof useLounge>["role"],
-  lounge: ReturnType<typeof useLounge>["lounge"],
-) {
-  const tunnelState = lounge?.tunnelState ?? "off";
-  const pending = role === "host" && (tunnelState === "starting" || tunnelState === "off");
-  const ready = tunnelState === "online" && Boolean(lounge?.inviteUrl);
-  return { pending, ready, button: describeInviteButton(pending, ready) };
-}
-
-function formatInviteCopyText(inviteUrl: string, accessCode?: string) {
-  if (!accessCode) return { text: inviteUrl, notice: "Copied Lounge link" };
-  return {
-    text: `${inviteUrl} (code: ${accessCode})`,
-    notice: `Copied link and code ${accessCode}`,
-  };
-}
-
-function useTunnelStatusRefresh(tunnelPending: boolean, refreshLounges: () => Promise<void>) {
-  useEffect(() => {
-    if (!tunnelPending) return undefined;
-    const timer = window.setInterval(() => {
-      void refreshLounges();
-    }, 2000);
-    return () => window.clearInterval(timer);
-  }, [refreshLounges, tunnelPending]);
-}
-
-function LoungeHeaderRight({
-  role,
+function HostLoungeControls({
+  tunnel,
   accessCode,
-  busy,
+  guestQueueEnabled,
+  syncError,
+  onCopyInvite,
   onCopyCode,
   onRegenerateCode,
-  onLeave,
+  onToggleQueue,
+  onRetrySync,
 }: {
-  role: "host" | "listener";
+  tunnel: ReturnType<typeof resolveTunnelState>;
   accessCode?: string;
-  busy: boolean;
+  guestQueueEnabled: boolean;
+  syncError: string | null;
+  onCopyInvite: () => void;
   onCopyCode: (code: string) => void;
   onRegenerateCode: () => void;
-  onLeave: () => void;
+  onToggleQueue: () => void;
+  onRetrySync: () => void;
 }) {
-  if (role === "host" && accessCode) {
-    return (
-      <div className="lounge-code-group">
-        <TooltipButton
-          label="Copy 4-digit access code"
-          className="lounge-code-pill"
-          onClick={() => onCopyCode(accessCode)}
-        >
-          {accessCode}
-        </TooltipButton>
-        <TooltipButton
-          label="Rotate access code"
-          className="btn btn-ghost btn-icon btn-xs"
-          onClick={onRegenerateCode}
-        >
-          <RefreshCw className="artist-icon-xs" aria-hidden="true" />
-        </TooltipButton>
-      </div>
-    );
-  }
+  const toggleId = useId();
   return (
-    <button type="button" className="btn btn-ghost-danger btn-xs" disabled={busy} onClick={onLeave}>
-      Leave
-    </button>
+    <>
+      {syncError ? (
+        <div className="lounge-sync-error" role="status">
+          <AlertCircle className="artist-icon-xs lounge-search__error-icon" aria-hidden="true" />
+          <span className="lounge-sync-error__text">{syncError}</span>
+          <button type="button" className="btn btn-ghost btn-xs" onClick={onRetrySync}>
+            Retry
+          </button>
+        </div>
+      ) : null}
+      {tunnel.ready ? (
+        <div className="lounge-section__actions">
+          <button type="button" className="btn btn-primary btn-xs" onClick={onCopyInvite}>
+            Copy invite
+          </button>
+          {accessCode ? (
+            <LoungeCodeControls
+              accessCode={accessCode}
+              onCopyCode={onCopyCode}
+              onRegenerateCode={onRegenerateCode}
+            />
+          ) : null}
+        </div>
+      ) : (
+        <p className="lounge-section__note">{tunnel.note}</p>
+      )}
+      <label className="lounge-toggle-row" htmlFor={toggleId}>
+        <span>Allow listeners to add tracks</span>
+        <PillToggle
+          id={toggleId}
+          checked={guestQueueEnabled}
+          onChange={onToggleQueue}
+          aria-label="Allow listeners to add tracks"
+        />
+      </label>
+    </>
   );
 }
 
@@ -331,7 +391,8 @@ export function LoungeQueuePanelHeader() {
     lounge,
     role,
     busy,
-    refreshLounges,
+    syncError,
+    retrySync,
     endLounge,
     leaveLounge,
     toggleGuestQueue,
@@ -341,7 +402,6 @@ export function LoungeQueuePanelHeader() {
   const { showError, showSuccess } = useToast();
 
   const tunnel = resolveTunnelState(role, lounge);
-  useTunnelStatusRefresh(tunnel.pending, refreshLounges);
 
   if (!lounge || !role) return null;
 
@@ -363,37 +423,40 @@ export function LoungeQueuePanelHeader() {
     void copyText(text, notice);
   };
 
-  const titleText =
-    role === "host"
-      ? `Lounge live · ${lounge.participants.length}`
-      : `${lounge.hostName}'s Lounge · ${lounge.participants.length}`;
+  const heading = role === "host" ? "Lounge" : `${lounge.hostName}'s Lounge`;
+  const isListening = Boolean(lounge.playback.currentTrack && lounge.playback.isPlaying);
 
   return (
-    <section className="lounge-queue-header" aria-label="Active Lounge">
-      <div className="lounge-queue-header__top">
-        <span className="lounge-queue-header__title">
+    <section className="player-queue__section lounge-section" aria-label="Active Lounge">
+      <div className="lounge-section__top">
+        <div className="lounge-section__title">
           <span className="lounge-dot lounge-dot--host" aria-hidden="true" />
-          {titleText}
-        </span>
-        <LoungeHeaderRight
-          role={role}
-          accessCode={lounge.accessCode}
-          busy={busy}
-          onCopyCode={(code) => void copyText(code, `Copied code ${code}`)}
-          onRegenerateCode={() => void regenerateCode()}
-          onLeave={() => void leaveLounge()}
-        />
+          <h3 className="player-queue__heading">{heading}</h3>
+          <span className="lounge-section__count">
+            {formatLoungeCount(lounge.participants.length, isListening)}
+          </span>
+        </div>
+        <button
+          type="button"
+          className="btn btn-ghost-danger btn-xs lounge-section__exit"
+          disabled={busy}
+          onClick={role === "host" ? () => void endLounge() : () => void leaveLounge()}
+        >
+          {role === "host" ? "End" : "Leave"}
+        </button>
       </div>
 
       {role === "host" ? (
-        <HostLoungeActions
-          inviteButton={tunnel.button}
-          tunnelReady={tunnel.ready}
+        <HostLoungeControls
+          tunnel={tunnel}
+          accessCode={lounge.accessCode}
           guestQueueEnabled={lounge.guestQueueEnabled}
-          busy={busy}
+          syncError={syncError}
           onCopyInvite={handleCopyInvite}
+          onCopyCode={(code) => void copyText(code, `Copied code ${code}`)}
+          onRegenerateCode={() => void regenerateCode()}
           onToggleQueue={() => void toggleGuestQueue()}
-          onEnd={() => void endLounge()}
+          onRetrySync={retrySync}
         />
       ) : null}
 
@@ -403,7 +466,12 @@ export function LoungeQueuePanelHeader() {
         onKick={(participantId) => void kickParticipant(participantId)}
       />
 
-      {role === "listener" && lounge.guestQueueEnabled ? <ListenerSearchBox /> : null}
+      {role === "listener" && lounge.guestQueueEnabled ? (
+        <ListenerSearchBox key={lounge.id} loungeId={lounge.id} />
+      ) : null}
+      {role === "listener" && !lounge.guestQueueEnabled ? (
+        <p className="lounge-section__note">The host locked the queue.</p>
+      ) : null}
     </section>
   );
 }

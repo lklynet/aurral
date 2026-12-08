@@ -18,6 +18,7 @@ function securityHeaders(nonce, tunnelOrigin) {
   return {
     "Content-Security-Policy": [
       "default-src 'none'",
+      "font-src 'self'",
       `connect-src 'self'${originRule}`,
       `img-src 'self'${originRule}`,
       `media-src 'self'${originRule}`,
@@ -79,10 +80,14 @@ function unavailablePage(url, nonce, heading, message) {
   });
 }
 
+const MUSIC_ICON = '<span class="music-fallback-icon" aria-hidden="true"></span>';
+const ALERT_ICON =
+  '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path d="M12 8v4m0 4h.01"/></svg>';
+
 function loungePage({ url, nonce, base, info }) {
   const hostName = info.hostName || "Host";
   const count = Number(info.listenerCount || 1);
-  const countText = `${count} listening`;
+  const countText = `${count} ${info.isPlaying ? "listening" : "in room"}`;
   return page({
     title: `${hostName}'s Lounge · Aurral`,
     description: `Listen together in ${hostName}'s Aurral Lounge.`,
@@ -124,7 +129,7 @@ function loungePage({ url, nonce, base, info }) {
           <p class="error" role="alert" data-join-error hidden></p>
           <button type="submit" class="btn btn-primary btn-block" data-join-submit>Join and listen</button>
         </form>
-        <p class="subtle">Streams directly from the host's Aurral server.</p>
+        <p class="muted">Streams directly from the host's Aurral server.</p>
       </section>
 
       <section class="room" data-room hidden>
@@ -134,7 +139,7 @@ function loungePage({ url, nonce, base, info }) {
             <h1 data-room-title>${escapeHtml(hostName)}'s Lounge</h1>
           </div>
           <div class="room-head-actions">
-            <span class="subtle" data-sync-label>Synced</span>
+            <span class="subtle" data-sync-label hidden></span>
             <button type="button" class="btn btn-ghost-danger" data-leave-btn>Leave</button>
           </div>
         </div>
@@ -144,8 +149,8 @@ function loungePage({ url, nonce, base, info }) {
           <button type="button" class="btn btn-primary btn-sm" data-resume-audio>Tap to listen</button>
         </div>
 
-        <div class="now-card">
-          <div class="now-art" data-now-art>♪</div>
+        <div class="now-block">
+          <div class="now-art" data-now-art>${MUSIC_ICON}</div>
           <div class="now-meta">
             <div class="now-title" data-now-title>Waiting for host</div>
             <div class="now-artist" data-now-artist>No track playing yet</div>
@@ -171,22 +176,32 @@ function loungePage({ url, nonce, base, info }) {
         </section>
 
         <section class="search-section" data-search-section>
-          <div class="search-box">
+          <p class="muted" data-queue-locked hidden>The host locked the queue.</p>
+          <div class="search-box" data-search-box>
             <input
               type="search"
               class="input"
-              placeholder="Search host's Library to queue..."
+              placeholder="Search host's Library to add..."
               aria-label="Search host's Library"
               data-search-input
             />
           </div>
-          <p class="error" role="alert" data-search-error hidden></p>
+          <div class="inline-error" role="alert" data-search-error hidden>
+            ${ALERT_ICON}
+            <span data-search-error-text>Couldn't search the Library.</span>
+            <button type="button" class="btn btn-ghost btn-sm" data-search-retry>Try again</button>
+          </div>
+          <div class="inline-error" role="alert" data-queue-error hidden>
+            ${ALERT_ICON}
+            <span data-queue-error-text></span>
+          </div>
+          <p class="muted" data-search-empty hidden>No tracks found.</p>
           <ul class="track-list" data-search-results hidden></ul>
         </section>
 
         <section class="queue-section">
           <h2 class="section-heading">Up next</h2>
-          <p class="subtle" data-queue-empty>Nothing queued yet.</p>
+          <p class="muted" data-queue-empty>Nothing queued yet.</p>
           <ul class="track-list" data-queue-list></ul>
         </section>
       </section>
@@ -220,6 +235,7 @@ async function fetchPublicLoungeInfo(db, instanceId, token) {
       info: {
         hostName: typeof body.hostName === "string" ? body.hostName : "Host",
         listenerCount: Number.isFinite(body.listenerCount) ? body.listenerCount : 1,
+        isPlaying: Boolean(body.isPlaying),
         guestQueueEnabled: body.guestQueueEnabled !== false,
       },
     };

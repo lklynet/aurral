@@ -1,4 +1,4 @@
-import { useState, type FormEvent, type ReactNode } from "react";
+import { lazy, Suspense, useState, type FormEvent, type ReactNode } from "react";
 import { Link } from "react-router";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { parseResponse } from "hono/client";
@@ -8,7 +8,22 @@ import RelativeTime from "./RelativeTime";
 import StatePanel from "./StatePanel";
 import TooltipButton from "./TooltipButton";
 import { ModalShell } from "./PlaylistModals";
-import { LoungeFriendsBanner } from "./LoungeControls";
+import { useLounge } from "../contexts/LoungeContext";
+
+const LoungeFriendsBanner = lazy(() =>
+  import("./LoungeControls").then((module) => ({ default: module.LoungeFriendsBanner })),
+);
+
+function FriendsLoungeSlot({ onJoined }: { onJoined?: () => void }) {
+  const { lounges, lounge } = useLounge();
+  const hasJoinable = lounges.some((item) => item.id !== lounge?.id);
+  if (!hasJoinable) return null;
+  return (
+    <Suspense fallback={null}>
+      <LoungeFriendsBanner onJoined={onJoined} />
+    </Suspense>
+  );
+}
 import { useAuth } from "../contexts/AuthContext";
 import { useToast } from "../contexts/ToastContext";
 import { SettingsLink } from "../navigation/settingsRoute";
@@ -330,7 +345,7 @@ function PlayerFriendsContent({
       {variant === "sheet" ? (
         <PlayerFriendsSheetHeader showAdd={Boolean(linked)} onManage={onManage} />
       ) : null}
-      <LoungeFriendsBanner onJoined={onJoinedLounge} />
+      <FriendsLoungeSlot onJoined={onJoinedLounge} />
       {incoming.length ? (
         <button type="button" className="player-friends__requests" onClick={onManage}>
           <FriendRow
@@ -385,7 +400,7 @@ export default function PlayerFriends({
   if (!rows.length && !linked) {
     return (
       <div className={className}>
-        <LoungeFriendsBanner onJoined={onJoinedLounge} />
+        <FriendsLoungeSlot onJoined={onJoinedLounge} />
         <HubPanel
           friends={friends}
           onRetry={() => {

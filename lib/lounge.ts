@@ -84,6 +84,7 @@ export type LoungeSnapshot = {
   accessCode?: string;
   inviteUrl?: string | null;
   tunnelState?: string;
+  hostClientId?: string | null;
 };
 
 export type LoungeGuestSearchResult = {
@@ -99,6 +100,7 @@ export type LoungeGuestSearchResult = {
 export type LoungeEndReason = "ended" | "kicked" | "host_disconnected";
 
 export type LoungeChannelPayload =
+  | { type: "lounge_sync"; lounges: LoungeSummary[]; current: LoungeSnapshot | null }
   | { type: "lounge_state"; lounge: LoungeSnapshot }
   | { type: "lounge_ended"; loungeId: string; reason: LoungeEndReason }
   | { type: "lounge_list_changed"; lounges: LoungeSummary[] };

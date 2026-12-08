@@ -1,6 +1,8 @@
 import ArtworkImage from "./ArtworkImage";
 import {
+  lazy,
   memo,
+  Suspense,
   useCallback,
   useId,
   useLayoutEffect,
@@ -28,8 +30,14 @@ import PillToggle from "./PillToggle";
 import { isAutoplayEntry } from "../utils/audioQueue";
 import { useAuth } from "../contexts/AuthContext";
 import { useLounge } from "../contexts/LoungeContext";
-import { LoungeListenerQueueList, LoungeQueuePanelHeader } from "./LoungeControls";
 import type { LoungeAddedBy } from "../../../lib/lounge.ts";
+
+const LoungeQueuePanelHeader = lazy(() =>
+  import("./LoungeControls").then((module) => ({ default: module.LoungeQueuePanelHeader })),
+);
+const LoungeListenerQueueList = lazy(() =>
+  import("./LoungeControls").then((module) => ({ default: module.LoungeListenerQueueList })),
+);
 import { CreatePlaylistModal } from "./PlaylistModals";
 import { useTrackSaveActions } from "../hooks/useTrackSaveActions";
 import { reserveUniquePlaylistName } from "../utils/staticPlaylists.ts";
@@ -389,11 +397,12 @@ export function UpNextQueue({ className = "" }: { className?: string }) {
     autoplayEnabled,
     setAutoplayEnabled,
   } = useAudioQueue();
-  const { role } = useLounge();
+  const { lounge, role } = useLounge();
   const { hasPermission } = useAuth();
   const { addToast } = useToast();
   const headingId = useId();
   const autoplayHeadingId = useId();
+  const autoplayToggleId = useId();
   const queued = useMemo(() => upcoming.filter(({ track }) => !isAutoplayEntry(track)), [upcoming]);
   const autoplayed = useMemo(
     () => upcoming.filter(({ track }) => isAutoplayEntry(track)),
@@ -423,15 +432,21 @@ export function UpNextQueue({ className = "" }: { className?: string }) {
   if (role === "listener") {
     return (
       <div className={`player-queue__upcoming ${className}`.trim()}>
-        <LoungeQueuePanelHeader />
-        <LoungeListenerQueueList />
+        <Suspense fallback={null}>
+          <LoungeQueuePanelHeader />
+          <LoungeListenerQueueList />
+        </Suspense>
       </div>
     );
   }
 
   return (
     <div className={`player-queue__upcoming ${className}`.trim()}>
-      <LoungeQueuePanelHeader />
+      {lounge ? (
+        <Suspense fallback={null}>
+          <LoungeQueuePanelHeader />
+        </Suspense>
+      ) : null}
       <section className="player-queue__section" aria-labelledby={headingId}>
         <div className="player-queue__section-header">
           <h3 id={headingId} className="player-queue__heading">
@@ -459,11 +474,14 @@ export function UpNextQueue({ className = "" }: { className?: string }) {
         )}
       </section>
       <section className="player-queue__section" aria-labelledby={autoplayHeadingId}>
-        <div className="player-queue__section-header">
+        <div className="player-queue__section-header player-queue__autoplay-row">
           <h3 id={autoplayHeadingId} className="player-queue__heading">
-            Autoplay
+            <label className="player-queue__autoplay-label" htmlFor={autoplayToggleId}>
+              Autoplay
+            </label>
           </h3>
           <PillToggle
+            id={autoplayToggleId}
             className="player-queue__autoplay-toggle"
             checked={autoplayEnabled}
             onChange={(event) => setAutoplayEnabled(event.target.checked)}
@@ -488,7 +506,6 @@ export const PlayerQueuePanel = memo(function PlayerQueuePanel({
   rail: PlayerRailState;
 }) {
   const { currentTrack, activeSource } = useAudioQueue();
-  const { lounge } = useLounge();
   const tabsId = useId();
   const playingFrom = activeSource?.label;
   const [managingFriends, setManagingFriends] = useState(false);
@@ -521,14 +538,7 @@ export const PlayerQueuePanel = memo(function PlayerQueuePanel({
               className={`player-queue__tab${view === entry.id ? " is-active" : ""}`}
               onClick={() => rail.setView(entry.id)}
             >
-              {entry.id === "queue" && lounge ? (
-                <span className="lounge-tab-label">
-                  <span className="lounge-dot lounge-dot--host" aria-hidden="true" />
-                  {entry.label}
-                </span>
-              ) : (
-                entry.label
-              )}
+              {entry.label}
             </button>
           ))}
         </div>

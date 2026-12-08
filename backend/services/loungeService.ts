@@ -25,7 +25,7 @@ import {
 import { hasPeerLocalAlbum, resolvePeerStreamFile } from "./friendLibraries/peerExport.ts";
 import { parseLibrarySearch } from "./librarySearchIndex.ts";
 import { getShareInstance, SHARE_ORIGIN } from "./shareLinks/store.ts";
-import { getShareTunnelState } from "./shareLinks/tunnel.ts";
+import { getShareTunnelState, onShareTunnelStateChange } from "./shareLinks/tunnel.ts";
 import { bindLoungeTransport, loungeTransport } from "./loungeTransport.ts";
 
 const CODE_FAIL_WINDOW_MS = 5 * 60 * 1000;
@@ -281,6 +281,7 @@ type InternalLounge = {
   accessCode: string;
   hostUserId: number;
   hostParticipantId: string;
+  hostClientId: string | null;
   hostName: string;
   createdAt: number;
   revision: number;
@@ -307,6 +308,7 @@ export type LoungeManagerHooks = {
   onNotifyUserEnded?: (userId: number, loungeId: string, reason: LoungeEndReason) => void;
   onBroadcastListChanged?: (lounges: LoungeSummary[]) => void;
   onShareListenerChanged?: () => void;
+  isClientConnected?: (clientId: string, userId: number) => boolean;
 };
 
 export function createLoungeManager(hooks: LoungeManagerHooks = {}) {
@@ -410,6 +412,7 @@ export function createLoungeManager(hooks: LoungeManagerHooks = {}) {
       base.accessCode = lounge.accessCode;
       base.inviteUrl = buildInviteUrl(lounge.shareToken);
       base.tunnelState = getTunnelState();
+      base.hostClientId = lounge.hostClientId;
     }
     return base;
   };
@@ -543,13 +546,27 @@ export function createLoungeManager(hooks: LoungeManagerHooks = {}) {
     return null;
   };
 
+  const requireLiveHostClient = (
+    rawClientId: string | null | undefined,
+    userId: number,
+  ): string | null => {
+    const clientId = optionalTrimmed(rawClientId);
+    if (!hooks.isClientConnected) return clientId;
+    if (!clientId || !hooks.isClientConnected(clientId, userId)) {
+      throw new LoungeError(409, "host_disconnected", "Host connection is not active.");
+    }
+    return clientId;
+  };
+
   const createLounge = (input: {
     hostUserId: number;
     hostName: string;
+    hostClientId?: string | null;
     playback: LoungePlaybackInput;
     queue: LoungeTrackInput[];
     guestQueueEnabled?: boolean;
   }): LoungeSnapshot => {
+    const hostClientId = requireLiveHostClient(input.hostClientId, input.hostUserId);
     const existingHostedId = loungeIdByHostUser.get(input.hostUserId);
     if (existingHostedId) {
       const existing = loungesById.get(existingHostedId);
@@ -569,6 +586,7 @@ export function createLoungeManager(hooks: LoungeManagerHooks = {}) {
       accessCode: generateAccessCode(),
       hostUserId: input.hostUserId,
       hostParticipantId,
+      hostClientId,
       hostName,
       createdAt: timestamp,
       revision: 1,
@@ -678,12 +696,63 @@ export function createLoungeManager(hooks: LoungeManagerHooks = {}) {
     notifyListChanged();
   };
 
+  const claimHostConnection = (
+    loungeId: string,
+    hostUserId: number,
+    rawClientId: string,
+  ): LoungeSnapshot => {
+    const lounge = requireHostLounge(loungeId, hostUserId);
+    const clientId = optionalTrimmed(rawClientId);
+    if (!clientId) {
+      throw new LoungeError(400, "invalid_host_client", "Missing host connection ID.");
+    }
+    if (hooks.isClientConnected && !hooks.isClientConnected(clientId, hostUserId)) {
+      throw new LoungeError(409, "host_disconnected", "Host connection is not active.");
+    }
+    if (lounge.hostClientId === clientId) {
+      return buildSnapshot(lounge, "host");
+    }
+    if (
+      lounge.hostClientId &&
+      (!hooks.isClientConnected || hooks.isClientConnected(lounge.hostClientId, hostUserId))
+    ) {
+      throw new LoungeError(
+        409,
+        "host_conflict",
+        "Another tab is already controlling playback for this Lounge.",
+      );
+    }
+    lounge.hostClientId = clientId;
+    lounge.revision += 1;
+    broadcastLoungeState(lounge);
+    return buildSnapshot(lounge, "host");
+  };
+
+  const assertActiveHostClient = (lounge: InternalLounge, rawClientId?: string | null) => {
+    const clientId = requireLiveHostClient(rawClientId, lounge.hostUserId);
+    if (lounge.hostClientId && clientId !== lounge.hostClientId) {
+      throw new LoungeError(
+        409,
+        "host_superseded",
+        "Another tab is controlling playback for this Lounge.",
+      );
+    }
+    if (hooks.isClientConnected && !lounge.hostClientId) {
+      throw new LoungeError(409, "host_disconnected", "Host connection is not active.");
+    }
+  };
+
   const updateHostState = (
     loungeId: string,
     hostUserId: number,
-    input: { playback: LoungePlaybackInput; queue: LoungeTrackInput[] },
+    input: {
+      playback: LoungePlaybackInput;
+      queue: LoungeTrackInput[];
+      hostClientId?: string | null;
+    },
   ): LoungeSnapshot => {
     const lounge = requireHostLounge(loungeId, hostUserId);
+    assertActiveHostClient(lounge, input.hostClientId);
     const existingByEntryId = new Map<string, LoungeTrack>();
     if (lounge.playback.currentTrack) {
       existingByEntryId.set(lounge.playback.currentTrack.entryId, lounge.playback.currentTrack);
@@ -891,6 +960,7 @@ export function createLoungeManager(hooks: LoungeManagerHooks = {}) {
       active: true as const,
       hostName: lounge.hostName,
       listenerCount: lounge.participants.size,
+      isPlaying: Boolean(lounge.playback.currentTrack && lounge.playback.isPlaying),
       guestQueueEnabled: lounge.guestQueueEnabled,
     };
   };
@@ -1118,6 +1188,12 @@ export function createLoungeManager(hooks: LoungeManagerHooks = {}) {
     return { serverTimeMs: now() };
   };
 
+  const broadcastHostTunnelState = () => {
+    for (const lounge of loungesById.values()) {
+      hooks.onBroadcastUserState?.(lounge.hostUserId, buildSnapshot(lounge, "host"));
+    }
+  };
+
   const clear = () => {
     for (const lounge of [...loungesById.values()]) {
       teardownLounge(lounge, "ended");
@@ -1133,6 +1209,7 @@ export function createLoungeManager(hooks: LoungeManagerHooks = {}) {
     endHostedLoungesForUser,
     joinAsUser,
     leaveAsUser,
+    claimHostConnection,
     updateHostState,
     updateSettings,
     kickParticipant,
@@ -1148,6 +1225,7 @@ export function createLoungeManager(hooks: LoungeManagerHooks = {}) {
     resolveGuestStreamEntry,
     resolveGuestArtworkAlbum,
     resolveGuestTime,
+    broadcastHostTunnelState,
     clear,
   };
 }
@@ -1159,8 +1237,18 @@ export const loungeService = createLoungeManager({
   onNotifyUserEnded: (userId, loungeId, reason) =>
     loungeTransport.onNotifyUserEnded?.(userId, loungeId, reason),
   onBroadcastListChanged: (lounges) => loungeTransport.onBroadcastListChanged?.(lounges),
+  isClientConnected: (clientId, userId) =>
+    loungeTransport.isClientConnected ? loungeTransport.isClientConnected(clientId, userId) : true,
+});
+
+onShareTunnelStateChange(() => {
+  loungeService.broadcastHostTunnelState();
 });
 
 bindLoungeTransport({
   onDisconnectUser: (userId) => loungeService.endHostedLoungesForUser(userId),
+  getInitialStateForUser: (userId) => ({
+    lounges: loungeService.getActiveLounges(),
+    current: loungeService.getLoungeForUser(userId),
+  }),
 });

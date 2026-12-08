@@ -27,9 +27,15 @@ if (root) {
   const muteBtn = root.querySelector("[data-mute-btn]");
   const volumeSlider = root.querySelector("[data-volume-slider]");
   const listenersEl = root.querySelector("[data-listeners]");
-  const searchSection = root.querySelector("[data-search-section]");
+  const searchBox = root.querySelector("[data-search-box]");
+  const queueLocked = root.querySelector("[data-queue-locked]");
   const searchInput = root.querySelector("[data-search-input]");
   const searchError = root.querySelector("[data-search-error]");
+  const searchErrorText = root.querySelector("[data-search-error-text]");
+  const searchRetry = root.querySelector("[data-search-retry]");
+  const queueError = root.querySelector("[data-queue-error]");
+  const queueErrorText = root.querySelector("[data-queue-error-text]");
+  const searchEmpty = root.querySelector("[data-search-empty]");
   const searchResultsEl = root.querySelector("[data-search-results]");
   const queueEmpty = root.querySelector("[data-queue-empty]");
   const queueList = root.querySelector("[data-queue-list]");
@@ -54,6 +60,7 @@ if (root) {
   let lyricsOpen = false;
   let lyricsEntryId = null;
   let currentLyrics = null;
+  let searchSeq = 0;
   let searchTimer = null;
   let tickTimer = null;
 
@@ -90,6 +97,9 @@ if (root) {
     audio.pause();
     audio.removeAttribute("src");
     audio.load();
+    searchSeq += 1;
+    clearTimeout(searchTimer);
+    streamConnected = false;
     guestToken = null;
     currentLounge = null;
     gateSection.hidden = true;
@@ -121,6 +131,24 @@ if (root) {
     } catch {}
   };
 
+  let isPlaybackConfirmed = false;
+  let streamConnected = false;
+
+  const setSyncStatus = (text) => {
+    if (!text) {
+      syncLabel.hidden = true;
+      syncLabel.textContent = "";
+      return;
+    }
+    syncLabel.textContent = text;
+    syncLabel.hidden = false;
+  };
+
+  const resetPlaybackConfirmation = () => {
+    isPlaybackConfirmed = false;
+    setSyncStatus("");
+  };
+
   const tryPlay = () => {
     audio
       .play()
@@ -129,35 +157,52 @@ if (root) {
       })
       .catch(() => {
         autoplayBanner.hidden = false;
+        resetPlaybackConfirmation();
       });
   };
 
   const applyDrift = (expectedMs) => {
-    if (audio.readyState < 1) return;
+    if (!streamConnected) {
+      audio.playbackRate = 1;
+      setSyncStatus("Reconnecting...");
+      return;
+    }
+    if (
+      !isPlaybackConfirmed ||
+      audio.readyState < 3 ||
+      audio.paused ||
+      audio.seeking ||
+      audio.ended ||
+      !autoplayBanner.hidden
+    ) {
+      setSyncStatus("");
+      return;
+    }
     const driftMs = expectedMs - audio.currentTime * 1000;
     const absDrift = Math.abs(driftMs);
     if (absDrift < DRIFT_NUDGE_MIN_MS) {
       audio.playbackRate = 1;
-      syncLabel.textContent = "Synced";
+      setSyncStatus("Synced");
       return;
     }
     if (absDrift >= DRIFT_SEEK_MS) {
       audio.playbackRate = 1;
+      setSyncStatus("");
       try {
         audio.currentTime = expectedMs / 1000;
       } catch {}
-      syncLabel.textContent = "Syncing";
       return;
     }
     const ratio = (absDrift - DRIFT_NUDGE_MIN_MS) / (DRIFT_SEEK_MS - DRIFT_NUDGE_MIN_MS);
     const delta = Math.min(DRIFT_MAX_DELTA, 0.01 + ratio * 0.02);
     audio.playbackRate = Number((1 + (driftMs > 0 ? delta : -delta)).toFixed(4));
-    syncLabel.textContent = "Synced";
+    setSyncStatus("Synced");
   };
 
   const loadTrackEntry = (track, playback) => {
     loadedEntryId = track.entryId;
     audio.playbackRate = 1;
+    resetPlaybackConfirmation();
     audio.src = `${base}/stream/${encodeURIComponent(track.entryId)}?guest=${encodeURIComponent(guestToken)}`;
     audio.load();
     audio.addEventListener(
@@ -181,10 +226,12 @@ if (root) {
       audio.load();
     }
     autoplayBanner.hidden = true;
+    resetPlaybackConfirmation();
   };
 
   const pauseAt = (expectedMs) => {
     audio.playbackRate = 1;
+    resetPlaybackConfirmation();
     if (!audio.paused) audio.pause();
     if (audio.readyState >= 1 && Math.abs(audio.currentTime * 1000 - expectedMs) > 250) {
       try {
@@ -193,8 +240,30 @@ if (root) {
     }
   };
 
+  audio.addEventListener("playing", () => {
+    isPlaybackConfirmed = true;
+    if (currentLounge?.playback?.isPlaying) {
+      applyDrift(expectedPositionMs(currentLounge.playback));
+    }
+  });
+  audio.addEventListener("seeking", () => setSyncStatus(""));
+  audio.addEventListener("seeked", () => {
+    if (currentLounge?.playback?.isPlaying) {
+      applyDrift(expectedPositionMs(currentLounge.playback));
+    }
+  });
+  audio.addEventListener("waiting", resetPlaybackConfirmation);
+  audio.addEventListener("pause", resetPlaybackConfirmation);
+  audio.addEventListener("ended", resetPlaybackConfirmation);
+  audio.addEventListener("emptied", resetPlaybackConfirmation);
+
   const syncAudioToState = () => {
     if (!currentLounge || !guestToken) return;
+    if (!streamConnected) {
+      audio.playbackRate = 1;
+      setSyncStatus("Reconnecting...");
+      return;
+    }
     const playback = currentLounge.playback;
     const track = playback?.currentTrack;
     if (!track || !track.guestStreamable) {
@@ -214,9 +283,42 @@ if (root) {
     applyDrift(expectedMs);
   };
 
+  let lyricLineEls = [];
+  let activeLyricIdx = -1;
+
+  const findActiveLyricIndex = (lines, posMs, offset) => {
+    let nextIdx = -1;
+    for (let i = 0; i < lines.length; i += 1) {
+      const start = lines[i]?.start;
+      if (typeof start === "number" && start <= posMs + offset) nextIdx = i;
+    }
+    return nextIdx;
+  };
+
+  const activeSyncedLyrics = () => {
+    if (!lyricsOpen || !lyricLineEls.length || !currentLounge) return null;
+    const primary = currentLyrics ? currentLyrics[0] : null;
+    if (!primary || !primary.synced || !Array.isArray(primary.line)) return null;
+    return primary;
+  };
+
+  const updateActiveLyric = (onlyWhenPlaying = false) => {
+    const primary = activeSyncedLyrics();
+    if (!primary) return;
+    if (onlyWhenPlaying && !currentLounge.playback.isPlaying) return;
+    const posMs = expectedPositionMs(currentLounge.playback);
+    const nextIdx = findActiveLyricIndex(primary.line, posMs, primary.offset || 0);
+    if (nextIdx === activeLyricIdx) return;
+    if (activeLyricIdx >= 0) lyricLineEls[activeLyricIdx].classList.remove("is-active");
+    if (nextIdx >= 0) lyricLineEls[nextIdx].classList.add("is-active");
+    activeLyricIdx = nextIdx;
+  };
+
   const renderLyrics = () => {
     if (!lyricsOpen) return;
     lyricsBody.textContent = "";
+    lyricLineEls = [];
+    activeLyricIdx = -1;
     if (!currentLyrics || !currentLyrics.length) {
       const empty = document.createElement("p");
       empty.className = "subtle";
@@ -226,21 +328,27 @@ if (root) {
     }
     const primary = currentLyrics[0];
     const lines = Array.isArray(primary?.line) ? primary.line : [];
-    const posMs = currentLounge ? expectedPositionMs(currentLounge.playback) : 0;
-    let activeIdx = -1;
-    if (primary.synced) {
-      for (let i = 0; i < lines.length; i += 1) {
-        if (typeof lines[i].start === "number" && lines[i].start <= posMs + (primary.offset || 0)) {
-          activeIdx = i;
-        }
-      }
-    }
-    lines.forEach((line, index) => {
+    for (const line of lines) {
       const p = document.createElement("p");
-      p.className = `lyric-line${index === activeIdx ? " is-active" : ""}`;
+      p.className = "lyric-line";
       p.textContent = line.value || " ";
       lyricsBody.appendChild(p);
-    });
+      lyricLineEls.push(p);
+    }
+    updateActiveLyric();
+  };
+
+  const fetchTrackLyrics = async (entryId) => {
+    try {
+      const response = await fetch(`${base}/lyrics/${encodeURIComponent(entryId)}`, {
+        headers: { Authorization: `Bearer ${guestToken}` },
+      });
+      if (!response.ok) return [];
+      const body = await response.json();
+      return Array.isArray(body?.lyrics) ? body.lyrics : [];
+    } catch {
+      return [];
+    }
   };
 
   const loadLyricsIfNeeded = async () => {
@@ -252,21 +360,12 @@ if (root) {
       return;
     }
     if (lyricsEntryId === track.entryId) return;
-    lyricsEntryId = track.entryId;
+    const requestedEntryId = track.entryId;
+    lyricsEntryId = requestedEntryId;
     lyricsBody.innerHTML = '<p class="subtle">Loading lyrics...</p>';
-    try {
-      const response = await fetch(`${base}/lyrics/${encodeURIComponent(track.entryId)}`, {
-        headers: { Authorization: `Bearer ${guestToken}` },
-      });
-      if (!response.ok) {
-        currentLyrics = [];
-      } else {
-        const body = await response.json();
-        currentLyrics = Array.isArray(body?.lyrics) ? body.lyrics : [];
-      }
-    } catch {
-      currentLyrics = [];
-    }
+    const nextLyrics = await fetchTrackLyrics(requestedEntryId);
+    if (lyricsEntryId !== requestedEntryId) return;
+    currentLyrics = nextLyrics;
     renderLyrics();
   };
 
@@ -275,27 +374,31 @@ if (root) {
       ? `${base}/artwork/${encodeURIComponent(albumId)}?w=160&guest=${encodeURIComponent(guestToken)}`
       : null;
 
+  const createMusicFallback = () => {
+    const icon = document.createElement("span");
+    icon.className = "music-fallback-icon";
+    icon.setAttribute("aria-hidden", "true");
+    return icon;
+  };
+
   const setThumb = (container, albumId) => {
-    container.textContent = "";
+    container.replaceChildren(createMusicFallback());
     const url = artUrlFor(albumId);
-    if (!url) {
-      container.textContent = "♪";
-      return;
-    }
+    if (!url) return;
     const img = document.createElement("img");
     img.src = url;
     img.alt = "";
     img.addEventListener("error", () => {
-      container.textContent = "♪";
+      container.replaceChildren(createMusicFallback());
     });
-    container.appendChild(img);
+    container.replaceChildren(img);
   };
 
   const renderNowPlaying = (track) => {
     if (!track) {
       nowTitle.textContent = "Waiting for host";
       nowArtist.textContent = "Playback will sync automatically";
-      nowArt.textContent = "♪";
+      nowArt.replaceChildren(createMusicFallback());
       nowNotice.hidden = true;
       return;
     }
@@ -347,13 +450,13 @@ if (root) {
     if (!currentLounge) return;
     const { playback, queue, participants, guestQueueEnabled, hostName } = currentLounge;
     roomTitle.textContent = `${hostName}'s Lounge`;
-    topStatus.textContent = `${participants.length} listening`;
+    topStatus.textContent = `${participants.length} ${playback?.currentTrack && playback?.isPlaying ? "listening" : "in room"}`;
     renderNowPlaying(playback?.currentTrack);
 
     listenersEl.textContent = "";
     for (const person of participants) {
       const chip = document.createElement("span");
-      chip.className = "listener-chip";
+      chip.className = "listener-item";
       const dot = document.createElement("span");
       dot.className = `color-dot ${person.kind === "host" ? "color-host" : `color-${person.colorSlot}`}`;
       chip.appendChild(dot);
@@ -363,15 +466,22 @@ if (root) {
       listenersEl.appendChild(chip);
     }
 
-    searchSection.hidden = !guestQueueEnabled;
+    searchBox.hidden = !guestQueueEnabled;
+    queueLocked.hidden = guestQueueEnabled;
     if (!guestQueueEnabled) {
+      searchSeq += 1;
+      clearTimeout(searchTimer);
       searchResultsEl.hidden = true;
+      searchResultsEl.textContent = "";
+      searchEmpty.hidden = true;
       searchError.hidden = true;
+      queueError.hidden = true;
     }
 
     renderQueueItems(queue);
     syncAudioToState();
     void loadLyricsIfNeeded();
+    updateActiveLyric();
   };
 
   const startTickLoop = () => {
@@ -386,18 +496,27 @@ if (root) {
       progressFill.style.width = `${pct.toFixed(2)}%`;
       timeLabel.textContent = `${formatTime(posMs)} / ${formatTime(durationMs)}`;
       syncAudioToState();
-      if (lyricsOpen && currentLyrics?.[0]?.synced) renderLyrics();
+      updateActiveLyric(true);
     }, 500);
   };
 
   const connectEvents = () => {
     if (eventSource) eventSource.close();
+    streamConnected = true;
     eventSource = new EventSource(`${base}/events?guest=${encodeURIComponent(guestToken)}`);
     eventSource.addEventListener("state", (event) => {
       try {
         currentLounge = JSON.parse(event.data);
+        streamConnected = true;
+        setSyncStatus("");
         renderState();
       } catch {}
+    });
+    eventSource.addEventListener("error", () => {
+      if (!guestToken) return;
+      streamConnected = false;
+      audio.playbackRate = 1;
+      setSyncStatus("Reconnecting...");
     });
     eventSource.addEventListener("ended", (event) => {
       let reason = "ended";
@@ -442,6 +561,7 @@ if (root) {
       gateSection.hidden = true;
       roomSection.hidden = false;
       await syncClock();
+      streamConnected = true;
       renderState();
       connectEvents();
       startTickLoop();
@@ -490,89 +610,139 @@ if (root) {
     if (lyricsOpen) void loadLyricsIfNeeded();
   });
 
-  const runSearch = async (query) => {
-    if (!guestToken || !query.trim()) {
-      searchResultsEl.hidden = true;
-      searchResultsEl.textContent = "";
-      searchError.hidden = true;
-      return;
-    }
+  const showSearchError = (message) => {
+    searchErrorText.textContent = message;
+    searchError.hidden = false;
+    queueError.hidden = true;
+    searchEmpty.hidden = true;
+    searchResultsEl.hidden = true;
+  };
+
+  const showQueueError = (message) => {
+    queueErrorText.textContent = message;
+    queueError.hidden = false;
+  };
+
+  const clearSearchUi = () => {
+    searchResultsEl.hidden = true;
+    searchResultsEl.textContent = "";
+    searchEmpty.hidden = true;
+    searchError.hidden = true;
+    queueError.hidden = true;
+  };
+
+  const enqueueSearchItem = async (item, btn, isStale) => {
+    btn.disabled = true;
+    btn.textContent = "Adding...";
+    queueError.hidden = true;
     try {
-      const response = await fetch(
-        `${base}/search?q=${encodeURIComponent(query.trim())}&limit=12`,
-        { headers: { Authorization: `Bearer ${guestToken}` } },
-      );
-      const body = await response.json().catch(() => ({}));
-      if (!response.ok) {
-        searchError.textContent = body?.message || "Couldn't search the host's Library.";
-        searchError.hidden = false;
-        searchResultsEl.hidden = true;
+      const res = await fetch(`${base}/queue`, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: `Bearer ${guestToken}`,
+        },
+        body: JSON.stringify({ albumId: item.albumId, trackId: item.trackId }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (isStale()) return;
+      if (!res.ok) {
+        showQueueError(data?.message || "Couldn't add that track.");
+        btn.textContent = "Retry";
+        btn.disabled = false;
         return;
       }
-      searchError.hidden = true;
-      const results = Array.isArray(body?.results) ? body.results : [];
-      searchResultsEl.textContent = "";
-      if (!results.length) {
-        searchResultsEl.hidden = true;
-        return;
-      }
-      for (const item of results) {
-        const li = document.createElement("li");
-        li.className = "track-row";
-        const thumb = document.createElement("div");
-        thumb.className = "track-thumb";
-        setThumb(thumb, item.albumId);
-        const info = document.createElement("div");
-        info.className = "track-info";
-        const title = document.createElement("div");
-        title.className = "track-title";
-        title.textContent = item.title;
-        const meta = document.createElement("div");
-        meta.className = "track-meta";
-        meta.textContent = `${item.artist} · ${item.album}`;
-        info.append(title, meta);
-        const btn = document.createElement("button");
-        btn.type = "button";
-        btn.className = "btn btn-primary btn-sm";
-        btn.textContent = "+ Queue";
-        btn.addEventListener("click", async () => {
-          btn.disabled = true;
-          searchError.hidden = true;
-          try {
-            const res = await fetch(`${base}/queue`, {
-              method: "POST",
-              headers: {
-                "Content-Type": "application/json",
-                Authorization: `Bearer ${guestToken}`,
-              },
-              body: JSON.stringify({ albumId: item.albumId, trackId: item.trackId }),
-            });
-            const data = await res.json().catch(() => ({}));
-            if (!res.ok) {
-              searchError.textContent = data?.message || "Couldn't add that track.";
-              searchError.hidden = false;
-              btn.disabled = false;
-              return;
-            }
-            btn.textContent = "Queued";
-          } catch {
-            searchError.textContent = "Couldn't reach the host's server.";
-            searchError.hidden = false;
-            btn.disabled = false;
-          }
-        });
-        li.append(thumb, info, btn);
-        searchResultsEl.appendChild(li);
-      }
-      searchResultsEl.hidden = false;
+      btn.textContent = "Queued";
     } catch {
-      searchError.textContent = "Couldn't reach the host's server.";
-      searchError.hidden = false;
+      if (isStale()) return;
+      showQueueError("Couldn't reach the host's server.");
+      btn.textContent = "Retry";
+      btn.disabled = false;
     }
   };
 
+  const buildSearchResultRow = (item, isStale) => {
+    const li = document.createElement("li");
+    li.className = "track-row";
+    const thumb = document.createElement("div");
+    thumb.className = "track-thumb";
+    setThumb(thumb, item.albumId);
+    const info = document.createElement("div");
+    info.className = "track-info";
+    const title = document.createElement("div");
+    title.className = "track-title";
+    title.textContent = item.title;
+    const meta = document.createElement("div");
+    meta.className = "track-meta";
+    meta.textContent = `${item.artist} · ${item.album}`;
+    info.append(title, meta);
+    const btn = document.createElement("button");
+    btn.type = "button";
+    btn.className = "btn btn-secondary btn-sm";
+    btn.textContent = "+ Queue";
+    btn.addEventListener("click", () => void enqueueSearchItem(item, btn, isStale));
+    li.append(thumb, info, btn);
+    return li;
+  };
+
+  const renderSearchResults = (results, isStale) => {
+    searchError.hidden = true;
+    queueError.hidden = true;
+    searchResultsEl.textContent = "";
+    if (!results.length) {
+      searchResultsEl.hidden = true;
+      searchEmpty.hidden = false;
+      return;
+    }
+    searchEmpty.hidden = true;
+    for (const item of results) {
+      searchResultsEl.appendChild(buildSearchResultRow(item, isStale));
+    }
+    searchResultsEl.hidden = false;
+  };
+
+  const isSearchStale = (seq, trimmed) =>
+    seq !== searchSeq ||
+    !guestToken ||
+    !currentLounge?.guestQueueEnabled ||
+    searchInput.value.trim() !== trimmed;
+
+  const fetchSearchResults = async (trimmed) => {
+    const response = await fetch(`${base}/search?q=${encodeURIComponent(trimmed)}&limit=12`, {
+      headers: { Authorization: `Bearer ${guestToken}` },
+    });
+    const body = await response.json().catch(() => ({}));
+    return { ok: response.ok, body };
+  };
+
+  const runSearch = async (query) => {
+    const trimmed = query.trim();
+    const seq = ++searchSeq;
+    if (isSearchStale(seq, trimmed) || !trimmed) {
+      clearSearchUi();
+      return;
+    }
+    const isStale = () => isSearchStale(seq, trimmed);
+    try {
+      const { ok, body } = await fetchSearchResults(trimmed);
+      if (isStale()) return;
+      if (!ok) {
+        showSearchError(body?.message || "Couldn't search the host's Library.");
+        return;
+      }
+      renderSearchResults(Array.isArray(body?.results) ? body.results : [], isStale);
+    } catch {
+      if (!isStale()) showSearchError("Couldn't reach the host's server.");
+    }
+  };
+
+  searchRetry.addEventListener("click", () => void runSearch(searchInput.value));
+
   searchInput.addEventListener("input", () => {
     clearTimeout(searchTimer);
+    searchSeq += 1;
+    clearSearchUi();
+    if (!searchInput.value.trim()) return;
     searchTimer = setTimeout(() => void runSearch(searchInput.value), 220);
   });
 

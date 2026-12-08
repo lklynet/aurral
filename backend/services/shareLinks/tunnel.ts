@@ -32,6 +32,20 @@ let restartTimer: NodeJS.Timeout | null = null;
 let restartAttempt = 0;
 let desiredPort: number | null = null;
 let tunnelTransition = Promise.resolve();
+const stateListeners = new Set<(next: TunnelState) => void>();
+
+function setState(next: TunnelState) {
+  if (state === next) return;
+  state = next;
+  for (const listener of stateListeners) listener(next);
+}
+
+export function onShareTunnelStateChange(listener: (next: TunnelState) => void) {
+  stateListeners.add(listener);
+  return () => {
+    stateListeners.delete(listener);
+  };
+}
 
 const delayFor = (delays: readonly [number, ...number[]], attempt: number) =>
   delays[Math.min(attempt, delays.length - 1)] ?? delays[0];
@@ -60,7 +74,7 @@ async function register(current: ShareTunnel, url: string) {
     try {
       await callLookup("PUT", { url });
       if (tunnel !== current) return;
-      state = "online";
+      setState("online");
       restartAttempt = 0;
       logger.info("share", `Share tunnel is online at ${url}`);
       return;
@@ -68,7 +82,7 @@ async function register(current: ShareTunnel, url: string) {
       if (tunnel !== current) return;
       const failure = asAppError(error);
       const stillPropagating = failure?.status === 422 && Date.now() - foundAt < VERIFY_GRACE_MS;
-      state = stillPropagating ? "starting" : "unreachable";
+      setState(stillPropagating ? "starting" : "unreachable");
       if (!stillPropagating) {
         logger.warn("share", "Could not register the share tunnel with aurral.org:", {
           message: failure?.message,
@@ -90,7 +104,7 @@ function launch(port: number) {
   );
   const current: ShareTunnel = { child, port, url: null, retryTimer: null };
   tunnel = current;
-  state = "starting";
+  setState("starting");
 
   readline.createInterface({ input: child.stderr }).on("line", (line) => {
     const match = !current.url && line.match(TUNNEL_URL_PATTERN);
@@ -103,7 +117,7 @@ function launch(port: number) {
     if (tunnel !== current) return;
     if (error.code === "ENOENT") {
       tunnel = null;
-      state = "unavailable";
+      setState("unavailable");
       logger.warn("share", "cloudflared is not installed, so listen links cannot be reached");
     }
   });
@@ -112,7 +126,7 @@ function launch(port: number) {
     clearTimeout(current.retryTimer);
     if (tunnel !== current) return;
     tunnel = null;
-    state = "starting";
+    setState("starting");
     const delay = delayFor(RESTART_DELAYS_MS, restartAttempt);
     restartAttempt += 1;
     logger.warn("share", `cloudflared stopped (${signal || code}), restarting in ${delay / 1000}s`);
@@ -129,7 +143,7 @@ async function tearDownActiveTunnel() {
   restartTimer = null;
   const current = tunnel;
   tunnel = null;
-  if (state !== "unavailable") state = "off";
+  if (state !== "unavailable") setState("off");
   if (!current) return;
   clearTimeout(current.retryTimer);
   if (current.child && current.child.exitCode === null && current.child.signalCode === null) {
@@ -153,7 +167,7 @@ function launchForPort(port: number) {
   if (connectOrigin) {
     const current: ShareTunnel = { child: null, port, url: connectOrigin, retryTimer: null };
     tunnel = current;
-    state = "starting";
+    setState("starting");
     void register(current, connectOrigin);
     return;
   }

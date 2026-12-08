@@ -95,6 +95,7 @@ export type AudioQueueValue = {
   activeSource: QueueSource | null;
   playbackError: string | null;
   isActive: boolean;
+  isHydrated: boolean;
   isPlaying: boolean;
   isLoading: boolean;
   isStarting: boolean;

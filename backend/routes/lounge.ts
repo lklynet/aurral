@@ -36,11 +36,17 @@ const createLoungeSchema = v.object({
   playback: playbackInputSchema,
   queue: v.optional(v.pipe(v.array(trackInputSchema), v.maxLength(100)), []),
   guestQueueEnabled: v.optional(v.boolean()),
+  hostClientId: nonEmptyShort(128),
+});
+
+const claimHostSchema = v.object({
+  hostClientId: nonEmptyShort(128),
 });
 
 const updateStateSchema = v.object({
   playback: playbackInputSchema,
   queue: v.pipe(v.array(trackInputSchema), v.maxLength(100)),
+  hostClientId: nonEmptyShort(128),
 });
 
 const updateSettingsSchema = v.object({
@@ -90,6 +96,7 @@ export default new Hono<AppEnv>()
     const lounge = loungeService.createLounge({
       hostUserId: actor.id,
       hostName: actor.name,
+      hostClientId: body.hostClientId,
       playback: body.playback,
       queue: body.queue,
       guestQueueEnabled: body.guestQueueEnabled,
@@ -111,6 +118,15 @@ export default new Hono<AppEnv>()
   .delete("/:id", (c) => {
     loungeService.endLounge(c.req.param("id"), loungeActor(c).id);
     return c.json({ ok: true });
+  })
+  .post("/:id/claim", validate("json", claimHostSchema), (c) => {
+    const body = c.req.valid("json");
+    const lounge = loungeService.claimHostConnection(
+      c.req.param("id"),
+      loungeActor(c).id,
+      body.hostClientId,
+    );
+    return c.json({ lounge });
   })
   .put("/:id/state", validate("json", updateStateSchema), (c) => {
     const body = c.req.valid("json");
