@@ -141,43 +141,27 @@ function ListenerSearchBox({ loungeId }: { loungeId: string }) {
   const [results, setResults] = useState<LoungeGuestSearchResult[]>([]);
   const [status, setStatus] = useState<"idle" | "loading" | "done" | "error">("idle");
   const [rowStates, setRowStates] = useState<Map<string, QueueRowState>>(new Map());
-  const timerRef = useRef<number | null>(null);
   const searchSeqRef = useRef(0);
-  const mountedRef = useRef(true);
-  const activeRef = useRef({ loungeId, query: "" });
 
-  useEffect(() => {
-    activeRef.current = { loungeId, query };
-  });
-
-  useEffect(() => {
-    mountedRef.current = true;
-    return () => {
-      mountedRef.current = false;
+  useEffect(
+    () => () => {
       searchSeqRef.current += 1;
-      if (timerRef.current) window.clearTimeout(timerRef.current);
-    };
-  }, [loungeId]);
-
-  const isStaleSearch = (seq: number, expectedLoungeId: string, term: string) =>
-    !mountedRef.current ||
-    seq !== searchSeqRef.current ||
-    activeRef.current.loungeId !== expectedLoungeId ||
-    activeRef.current.query.trim() !== term;
+    },
+    [loungeId],
+  );
 
   const runSearch = useCallback(
     async (term: string) => {
       if (!term) return;
       const seq = ++searchSeqRef.current;
-      const expectedLoungeId = activeRef.current.loungeId;
       setStatus("loading");
       try {
         const matches = await searchLibrary(term);
-        if (isStaleSearch(seq, expectedLoungeId, term)) return;
+        if (seq !== searchSeqRef.current) return;
         setResults(matches);
         setStatus("done");
       } catch {
-        if (isStaleSearch(seq, expectedLoungeId, term)) return;
+        if (seq !== searchSeqRef.current) return;
         setResults([]);
         setStatus("error");
       }
@@ -186,33 +170,24 @@ function ListenerSearchBox({ loungeId }: { loungeId: string }) {
   );
 
   useEffect(() => {
-    if (timerRef.current) window.clearTimeout(timerRef.current);
     const trimmed = query.trim();
     if (!trimmed) {
       searchSeqRef.current += 1;
       return undefined;
     }
-    timerRef.current = window.setTimeout(() => void runSearch(trimmed), 220);
-    return () => {
-      if (timerRef.current) window.clearTimeout(timerRef.current);
-    };
+    const timer = window.setTimeout(() => void runSearch(trimmed), 220);
+    return () => window.clearTimeout(timer);
   }, [query, runSearch]);
 
   const setRowState = (key: string, next: QueueRowState) => {
-    setRowStates((prev) => {
-      const copy = new Map(prev);
-      copy.set(key, next);
-      return copy;
-    });
+    setRowStates((prev) => new Map(prev).set(key, next));
   };
 
   const handleQueue = async (item: LoungeGuestSearchResult, key: string) => {
     const seq = searchSeqRef.current;
-    const expectedLoungeId = activeRef.current.loungeId;
-    const expectedQuery = activeRef.current.query.trim();
     setRowState(key, "pending");
     const ok = await enqueueTrack(item.albumId, item.trackId);
-    if (isStaleSearch(seq, expectedLoungeId, expectedQuery)) return;
+    if (seq !== searchSeqRef.current) return;
     setRowState(key, ok ? "queued" : "error");
   };
 

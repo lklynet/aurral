@@ -784,6 +784,78 @@ function NowPlayingSheetActions({
   );
 }
 
+function MobilePlayerSheet({
+  sheetPresence,
+  sheetDialog,
+  sheetCloseRef,
+  dragOffset,
+  tint,
+  isDragging,
+  label,
+  closeLabel,
+  headerCenter,
+  headerActions,
+  onCloseSheet,
+  onPointerDown,
+  onPointerMove,
+  onPointerEnd,
+  children,
+}: {
+  sheetPresence: string;
+  sheetDialog: ReturnType<typeof useModalDialog>;
+  sheetCloseRef: RefObject<HTMLButtonElement | null>;
+  dragOffset: number;
+  tint: string;
+  isDragging: boolean;
+  label: string;
+  closeLabel: string;
+  headerCenter?: ReactNode;
+  headerActions?: ReactNode;
+  onCloseSheet: () => void;
+  onPointerDown: (event: PointerEvent<HTMLDivElement>) => void;
+  onPointerMove: (event: PointerEvent<HTMLDivElement>) => void;
+  onPointerEnd: (event: PointerEvent<HTMLDivElement>) => void;
+  children: ReactNode;
+}) {
+  return createPortal(
+    <div
+      className={`now-playing-backdrop is-${sheetPresence}`}
+      onClick={sheetDialog.handleBackdropClick}
+    >
+      <div
+        ref={sheetDialog.dialogRef}
+        className="now-playing"
+        role="dialog"
+        aria-modal="true"
+        aria-label={label}
+        tabIndex={-1}
+        style={{ "--now-playing-drag": `${dragOffset}px`, "--now-playing-tint": tint }}
+        data-dragging={isDragging || undefined}
+        onPointerDown={onPointerDown}
+        onPointerMove={onPointerMove}
+        onPointerUp={onPointerEnd}
+        onPointerCancel={onPointerEnd}
+      >
+        <div className="now-playing__header">
+          <span className="now-playing__grabber" aria-hidden="true" />
+          <TooltipButton
+            ref={sheetCloseRef}
+            label={closeLabel}
+            className="now-playing__icon-button"
+            onClick={onCloseSheet}
+          >
+            <ChevronDown aria-hidden="true" />
+          </TooltipButton>
+          {headerCenter}
+          <span className="now-playing__header-actions">{headerActions}</span>
+        </div>
+        <div className="now-playing__body">{children}</div>
+      </div>
+    </div>,
+    document.body,
+  );
+}
+
 function NowPlayingSheet({
   sheetPresence,
   sheetDialog,
@@ -873,196 +945,110 @@ function NowPlayingSheet({
 }) {
   const { controlledDevice } = useAudioConnect();
   const { canSetVolume } = useAudioVolume();
-  return createPortal(
-    <div
-      className={`now-playing-backdrop is-${sheetPresence}`}
-      onClick={sheetDialog.handleBackdropClick}
-    >
-      <div
-        ref={sheetDialog.dialogRef}
-        className="now-playing"
-        role="dialog"
-        aria-modal="true"
-        aria-label="Now playing"
-        tabIndex={-1}
-        style={{
-          "--now-playing-drag": `${dragOffset}px`,
-          "--now-playing-tint": artTint || "var(--aurral-surface)",
-        }}
-        data-dragging={isDragging || undefined}
-        onPointerDown={onPointerDown}
-        onPointerMove={onPointerMove}
-        onPointerUp={onPointerEnd}
-        onPointerCancel={onPointerEnd}
-      >
-        <div className="now-playing__header">
-          <span className="now-playing__grabber" aria-hidden="true" />
+  return (
+    <MobilePlayerSheet
+      sheetPresence={sheetPresence}
+      sheetDialog={sheetDialog}
+      sheetCloseRef={sheetCloseRef}
+      dragOffset={dragOffset}
+      tint={artTint || "var(--aurral-surface)"}
+      isDragging={isDragging}
+      label="Now playing"
+      closeLabel="Close now playing"
+      headerCenter={<span className="now-playing__eyebrow">Now playing</span>}
+      headerActions={
+        <>
           <button
-            ref={sheetCloseRef}
             type="button"
             className="now-playing__icon-button"
-            onClick={onCloseSheet}
-            aria-label="Close now playing"
+            onClick={onOpenStage}
+            aria-label="Full screen"
           >
-            <ChevronDown aria-hidden="true" />
+            <Maximize aria-hidden="true" />
           </button>
-          <span className="now-playing__eyebrow">Now playing</span>
-          <span className="now-playing__header-actions">
-            <button
-              type="button"
-              className="now-playing__icon-button"
-              onClick={onOpenStage}
-              aria-label="Full screen"
-            >
-              <Maximize aria-hidden="true" />
-            </button>
-            <LibraryItemMenu
-              label={currentTrack.title || "Track"}
-              contextMenu={false}
-              triggerIcon={<Ellipsis aria-hidden="true" />}
-              triggerLabel="More"
-              triggerClassName="now-playing__icon-button"
-              items={[
-                ...playerMenuItems,
-                {
-                  id: "stop",
-                  label: "Stop and clear queue",
-                  icon: Stop,
-                  danger: true,
-                  separatorBefore: true,
-                  onSelect: onStop,
-                },
-              ]}
-              additionalItemsAfter={playlistItemAfter}
-              renderAdditionalItems={renderPlaylistItem}
-            />
-          </span>
-        </div>
-
-        <div className="now-playing__body">
-          <NowPlayingSheetBodyStage
-            sheetView={sheetView}
-            currentTrack={currentTrack}
-            artworkNode={artworkNode}
-            onShowLyrics={onShowLyricsFromArt}
-            onManageFriends={onManageFriends}
-            onJoinedLounge={onJoinedLounge}
+          <LibraryItemMenu
+            label={currentTrack.title || "Track"}
+            contextMenu={false}
+            triggerIcon={<Ellipsis aria-hidden="true" />}
+            triggerLabel="More"
+            triggerClassName="now-playing__icon-button"
+            items={[
+              ...playerMenuItems,
+              {
+                id: "stop",
+                label: "Stop and clear queue",
+                icon: Stop,
+                danger: true,
+                separatorBefore: true,
+                onSelect: onStop,
+              },
+            ]}
+            additionalItemsAfter={playlistItemAfter}
+            renderAdditionalItems={renderPlaylistItem}
           />
-
-          <NowPlayingSheetMeta
-            currentTrack={currentTrack}
-            artistLabel={artistLabel}
-            albumLabel={albumLabel}
-            artistPath={artistPath}
-            albumLink={albumLink}
-            playbackError={playbackError}
-            favorite={favorite}
-            savePayload={savePayload}
-            onCloseSheet={onCloseSheet}
-          />
-
-          <PlayerSeek variant="sheet" />
-
-          <NowPlayingSheetControls
-            isPlaying={isPlaying}
-            isStarting={isStarting}
-            isLoading={isLoading}
-            isShuffleEnabled={isShuffleEnabled}
-            repeatMode={repeatMode}
-            onToggleShuffle={onToggleShuffle}
-            onPlayPrevious={onPlayPrevious}
-            onTogglePlayPause={onTogglePlayPause}
-            onPlayNext={onPlayNext}
-            onToggleRepeat={onToggleRepeat}
-          />
-
-          {controlledDevice && canSetVolume ? (
-            <div className="now-playing__volume">
-              <PlayerVolumeControl />
-            </div>
-          ) : null}
-
-          <NowPlayingSheetActions
-            sheetView={sheetView}
-            canStartRadio={canStartRadio}
-            onToggleSheetView={onToggleSheetView}
-            onStartRadio={onStartRadio}
-            onScrollQueue={() =>
-              sheetQueueRef.current?.scrollIntoView({ behavior: "smooth", block: "start" })
-            }
-          />
-
-          <div ref={sheetQueueRef}>
-            <UpNextQueue className="now-playing__queue" />
-          </div>
-        </div>
-      </div>
-    </div>,
-    document.body,
-  );
-}
-
-function EmptyLoungeSheet({
-  sheetPresence,
-  sheetDialog,
-  sheetCloseRef,
-  dragOffset,
-  isDragging,
-  onCloseSheet,
-  onPointerDown,
-  onPointerMove,
-  onPointerEnd,
-}: {
-  sheetPresence: string;
-  sheetDialog: ReturnType<typeof useModalDialog>;
-  sheetCloseRef: RefObject<HTMLButtonElement | null>;
-  dragOffset: number;
-  isDragging: boolean;
-  onCloseSheet: () => void;
-  onPointerDown: (event: PointerEvent<HTMLDivElement>) => void;
-  onPointerMove: (event: PointerEvent<HTMLDivElement>) => void;
-  onPointerEnd: (event: PointerEvent<HTMLDivElement>) => void;
-}) {
-  return createPortal(
-    <div
-      className={`now-playing-backdrop is-${sheetPresence}`}
-      onClick={sheetDialog.handleBackdropClick}
+        </>
+      }
+      onCloseSheet={onCloseSheet}
+      onPointerDown={onPointerDown}
+      onPointerMove={onPointerMove}
+      onPointerEnd={onPointerEnd}
     >
-      <div
-        ref={sheetDialog.dialogRef}
-        className="now-playing"
-        role="dialog"
-        aria-modal="true"
-        aria-label="Lounge"
-        tabIndex={-1}
-        style={{
-          "--now-playing-drag": `${dragOffset}px`,
-          "--now-playing-tint": "var(--aurral-surface)",
-        }}
-        data-dragging={isDragging || undefined}
-        onPointerDown={onPointerDown}
-        onPointerMove={onPointerMove}
-        onPointerUp={onPointerEnd}
-        onPointerCancel={onPointerEnd}
-      >
-        <div className="now-playing__header">
-          <span className="now-playing__grabber" aria-hidden="true" />
-          <TooltipButton
-            ref={sheetCloseRef}
-            label="Close Lounge"
-            className="now-playing__icon-button"
-            onClick={onCloseSheet}
-          >
-            <ChevronDown aria-hidden="true" />
-          </TooltipButton>
-          <span className="now-playing__header-actions" />
+      <NowPlayingSheetBodyStage
+        sheetView={sheetView}
+        currentTrack={currentTrack}
+        artworkNode={artworkNode}
+        onShowLyrics={onShowLyricsFromArt}
+        onManageFriends={onManageFriends}
+        onJoinedLounge={onJoinedLounge}
+      />
+
+      <NowPlayingSheetMeta
+        currentTrack={currentTrack}
+        artistLabel={artistLabel}
+        albumLabel={albumLabel}
+        artistPath={artistPath}
+        albumLink={albumLink}
+        playbackError={playbackError}
+        favorite={favorite}
+        savePayload={savePayload}
+        onCloseSheet={onCloseSheet}
+      />
+
+      <PlayerSeek variant="sheet" />
+
+      <NowPlayingSheetControls
+        isPlaying={isPlaying}
+        isStarting={isStarting}
+        isLoading={isLoading}
+        isShuffleEnabled={isShuffleEnabled}
+        repeatMode={repeatMode}
+        onToggleShuffle={onToggleShuffle}
+        onPlayPrevious={onPlayPrevious}
+        onTogglePlayPause={onTogglePlayPause}
+        onPlayNext={onPlayNext}
+        onToggleRepeat={onToggleRepeat}
+      />
+
+      {controlledDevice && canSetVolume ? (
+        <div className="now-playing__volume">
+          <PlayerVolumeControl />
         </div>
-        <div className="now-playing__body">
-          <UpNextQueue className="now-playing__queue now-playing__queue--flush" />
-        </div>
+      ) : null}
+
+      <NowPlayingSheetActions
+        sheetView={sheetView}
+        canStartRadio={canStartRadio}
+        onToggleSheetView={onToggleSheetView}
+        onStartRadio={onStartRadio}
+        onScrollQueue={() =>
+          sheetQueueRef.current?.scrollIntoView({ behavior: "smooth", block: "start" })
+        }
+      />
+
+      <div ref={sheetQueueRef}>
+        <UpNextQueue className="now-playing__queue" />
       </div>
-    </div>,
-    document.body,
+    </MobilePlayerSheet>
   );
 }
 
@@ -1087,17 +1073,22 @@ function EmptyPlayerShell({
         onOpenLounge={onOpenLounge}
       />
       {sheet.sheetPresence !== "closed" && hasLounge ? (
-        <EmptyLoungeSheet
+        <MobilePlayerSheet
           sheetPresence={sheet.sheetPresence}
           sheetDialog={sheet.sheetDialog}
           sheetCloseRef={sheet.sheetCloseRef}
           dragOffset={sheet.dragOffset}
+          tint="var(--aurral-surface)"
           isDragging={sheet.isDragging}
+          label="Lounge"
+          closeLabel="Close Lounge"
           onCloseSheet={sheet.closeSheet}
           onPointerDown={sheet.handleSheetPointerDown}
           onPointerMove={sheet.handleSheetPointerMove}
           onPointerEnd={sheet.handleSheetPointerEnd}
-        />
+        >
+          <UpNextQueue className="now-playing__queue now-playing__queue--flush" />
+        </MobilePlayerSheet>
       ) : null}
     </>
   );

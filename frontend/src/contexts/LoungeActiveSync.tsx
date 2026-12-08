@@ -54,79 +54,113 @@ function loungeTrackToQueueInput(track: LoungeTrack): QueueTrackInput | null {
 function buildHostStatePayload(
   loungeId: string,
   wsClientId: string,
-  currentAudio: ReturnType<typeof useAudioQueue>,
+  audio: ReturnType<typeof useAudioQueue>,
 ) {
-  const queuedTracks = currentAudio.upcoming
+  const queue = audio.upcoming
     .filter(({ track }) => !isAutoplayEntry(track))
     .slice(0, 100)
     .map(({ track }) => queueEntryToLoungeInput(track));
-  const currentTrack = currentAudio.currentTrack
-    ? queueEntryToLoungeInput(currentAudio.currentTrack)
-    : null;
+  const currentTrack = audio.currentTrack ? queueEntryToLoungeInput(audio.currentTrack) : null;
   const fingerprint = JSON.stringify({
     l: loungeId,
     s: wsClientId,
     c: currentTrack?.entryId ?? null,
-    p: currentAudio.isPlaying,
-    q: queuedTracks.map((item) => item.entryId),
+    p: audio.isPlaying,
+    q: queue.map((item) => item.entryId),
   });
   return {
     fingerprint,
     json: {
       playback: {
         currentTrack,
-        isPlaying: currentAudio.isPlaying,
-        positionMs: Math.max(0, Math.round(currentAudio.getPosition() * 1000)),
+        isPlaying: audio.isPlaying,
+        positionMs: Math.max(0, Math.round(audio.getPosition() * 1000)),
       },
-      queue: queuedTracks,
+      queue,
       hostClientId: wsClientId,
     },
   };
 }
 
-function runClaimWithRetries({
-  loungeId,
-  wsClientId,
+function scheduleWithBackoff<T>({
+  run,
+  shouldStop,
   onSuccess,
-  onConflict,
   onExhausted,
 }: {
-  loungeId: string;
-  wsClientId: string;
-  onSuccess: (updated: LoungeSnapshot) => void;
-  onConflict: () => void;
+  run: () => Promise<T>;
+  shouldStop: (error: unknown) => boolean;
+  onSuccess: (value: T) => void;
   onExhausted: () => void;
 }) {
   let cancelled = false;
-  let retryTimer: number | null = null;
+  let timer: number | null = null;
   let attempt = 0;
 
-  const attemptClaim = () => {
-    void claimLoungeHost(loungeId, wsClientId)
-      .then((updated) => {
-        if (!cancelled) onSuccess(updated);
+  const tick = () => {
+    void run()
+      .then((value) => {
+        if (!cancelled) onSuccess(value);
       })
       .catch((error: unknown) => {
-        if (cancelled) return;
-        if (readApiError(error).error === "host_conflict") {
-          onConflict();
-          return;
-        }
+        if (cancelled || shouldStop(error)) return;
         const delayMs = HOST_RETRY_DELAYS_MS[attempt];
         if (delayMs != null) {
           attempt += 1;
-          retryTimer = window.setTimeout(attemptClaim, delayMs);
+          timer = window.setTimeout(tick, delayMs);
           return;
         }
         onExhausted();
       });
   };
 
-  attemptClaim();
+  tick();
   return () => {
     cancelled = true;
-    if (retryTimer != null) window.clearTimeout(retryTimer);
+    if (timer != null) window.clearTimeout(timer);
   };
+}
+
+function loadListenerTrack(
+  audio: ReturnType<typeof useAudioQueue>,
+  active: LoungeSnapshot,
+  track: LoungeTrack,
+  clockOffsetMs: number,
+) {
+  const queueInput = loungeTrackToQueueInput(track);
+  if (!queueInput) return false;
+  audio.setPlaybackRate(1);
+  audio.playTrack(queueInput, {
+    source: { type: "lounge", id: active.id, label: `${active.hostName}'s Lounge` },
+  });
+  const expectedSec = computeExpectedPositionMs(active.playback, Date.now() + clockOffsetMs) / 1000;
+  if (expectedSec > 0.5) audio.seek(expectedSec);
+  return true;
+}
+
+function syncListenerDrift(
+  audio: ReturnType<typeof useAudioQueue>,
+  active: LoungeSnapshot,
+  clockOffsetMs: number,
+) {
+  const expectedMs = computeExpectedPositionMs(active.playback, Date.now() + clockOffsetMs);
+  if (!active.playback.isPlaying) {
+    audio.setPlaybackRate(1);
+    if (audio.isPlaying) audio.togglePlayPause();
+    if (Math.abs(audio.getPosition() * 1000 - expectedMs) > 250) audio.seek(expectedMs / 1000);
+    return;
+  }
+  if (!audio.isPlaying) {
+    audio.togglePlayPause();
+    return;
+  }
+  const correction = computeSyncCorrection(audio.getPosition() * 1000, expectedMs);
+  if (correction.action === "seek") {
+    audio.setPlaybackRate(1);
+    audio.seek(correction.targetMs / 1000);
+  } else {
+    audio.setPlaybackRate(correction.playbackRate);
+  }
 }
 
 export default function LoungeActiveSync({
@@ -159,72 +193,35 @@ export default function LoungeActiveSync({
   const ingestedGuestEntriesRef = useRef<Set<string>>(new Set());
   const lastHostFingerprintRef = useRef<string | null>(null);
   const lastListenerEntryRef = useRef<string | null>(null);
-  const claimAttemptedKeyRef = useRef<string | null>(null);
-  const retryTimerRef = useRef<number | null>(null);
-  const retryAttemptsRef = useRef(0);
-  const publishSeqRef = useRef(0);
-  const mountedRef = useRef(true);
-  const hostSyncReadyRef = useRef(false);
-  const pushHostStateRef = useRef<(force?: boolean) => Promise<void>>(async () => {});
+  const cancelPublishRef = useRef<(() => void) | null>(null);
 
   const isHostingTab = role === "host" && Boolean(wsClientId) && lounge.hostClientId === wsClientId;
-  const hasLocalPlayerState = Boolean(audio.currentTrack) || audio.upcoming.length > 0;
+  const hasLocalMedia = Boolean(audio.currentTrack) || audio.upcoming.length > 0;
   const serverHasMedia = Boolean(lounge.playback.currentTrack) || lounge.queue.length > 0;
   const hostSyncReady =
-    isHostingTab && audio.isHydrated && (!isRestoredHost || hasLocalPlayerState || !serverHasMedia);
-
-  const clearRetryTimer = useCallback(() => {
-    if (retryTimerRef.current != null) {
-      window.clearTimeout(retryTimerRef.current);
-      retryTimerRef.current = null;
-    }
-  }, []);
+    isHostingTab && audio.isHydrated && (!isRestoredHost || hasLocalMedia || !serverHasMedia);
 
   useEffect(() => {
     audioRef.current = audio;
     loungeRef.current = lounge;
-    hostSyncReadyRef.current = hostSyncReady;
   });
-
-  useEffect(() => {
-    mountedRef.current = true;
-    return () => {
-      mountedRef.current = false;
-      hostSyncReadyRef.current = false;
-      clearRetryTimer();
-    };
-  }, [clearRetryTimer]);
-
-  useEffect(() => {
-    if (!hostSyncReady) {
-      clearRetryTimer();
-      retryAttemptsRef.current = 0;
-    }
-    return clearRetryTimer;
-  }, [clearRetryTimer, hostSyncReady]);
 
   useEffect(() => {
     if (role !== "host" || !wsClientId || lounge.hostClientId === wsClientId) return undefined;
     if (readHostedLoungeId() !== lounge.id) return undefined;
-    const claimKey = `${lounge.id}:${wsClientId}:${syncRetryNonce}`;
-    if (claimAttemptedKeyRef.current === claimKey) return undefined;
-    claimAttemptedKeyRef.current = claimKey;
-
-    return runClaimWithRetries({
-      loungeId: lounge.id,
-      wsClientId,
+    return scheduleWithBackoff({
+      run: () => claimLoungeHost(lounge.id, wsClientId),
+      shouldStop: (error) => {
+        if (readApiError(error).error !== "host_conflict") return false;
+        onSyncError(null);
+        onYieldHost();
+        return true;
+      },
       onSuccess: (updated) => {
         onSyncError(null);
         onUpdateLounge(updated);
       },
-      onConflict: () => {
-        onSyncError(null);
-        onYieldHost();
-      },
-      onExhausted: () => {
-        claimAttemptedKeyRef.current = null;
-        onSyncError("Couldn't reconnect host sync.");
-      },
+      onExhausted: () => onSyncError("Couldn't reconnect host sync."),
     });
   }, [
     lounge.hostClientId,
@@ -240,22 +237,18 @@ export default function LoungeActiveSync({
   useEffect(() => {
     if (!hostSyncReady) return;
     const currentAudio = audioRef.current;
-    const existingIds = new Set<string>();
+    const existingIds = new Set<string>(currentAudio.upcoming.map((item) => item.track.entryId));
     if (currentAudio.currentTrack) existingIds.add(currentAudio.currentTrack.entryId);
-    for (const item of currentAudio.upcoming) existingIds.add(item.track.entryId);
 
     const toAdd: QueueTrackInput[] = [];
     for (const track of lounge.queue) {
-      if (!track.entryId.startsWith("lg_")) continue;
-      if (existingIds.has(track.entryId)) {
-        ingestedGuestEntriesRef.current.add(track.entryId);
+      if (!track.entryId.startsWith("lg_") || ingestedGuestEntriesRef.current.has(track.entryId)) {
         continue;
       }
-      if (ingestedGuestEntriesRef.current.has(track.entryId)) continue;
-      const mapped = loungeTrackToQueueInput(track);
-      if (!mapped) continue;
       ingestedGuestEntriesRef.current.add(track.entryId);
-      toAdd.push(mapped);
+      if (existingIds.has(track.entryId)) continue;
+      const mapped = loungeTrackToQueueInput(track);
+      if (mapped) toAdd.push(mapped);
     }
     if (toAdd.length > 0) {
       currentAudio.addToQueue(toAdd, {
@@ -264,97 +257,62 @@ export default function LoungeActiveSync({
     }
   }, [hostSyncReady, lounge.hostName, lounge.id, lounge.queue, lounge.revision]);
 
-  const scheduleHostRetry = useCallback(() => {
-    if (!mountedRef.current || !hostSyncReadyRef.current) return false;
-    const delayMs = HOST_RETRY_DELAYS_MS[retryAttemptsRef.current];
-    if (delayMs == null) return false;
-    retryAttemptsRef.current += 1;
-    retryTimerRef.current = window.setTimeout(() => {
-      retryTimerRef.current = null;
-      if (mountedRef.current && hostSyncReadyRef.current) void pushHostStateRef.current(true);
-    }, delayMs);
-    return true;
-  }, []);
-
-  const isCurrentHostPublish = useCallback(
-    (loungeId: string) =>
-      mountedRef.current && hostSyncReadyRef.current && loungeRef.current.id === loungeId,
-    [],
-  );
-
-  const handlePublishFailure = useCallback(
-    (loungeId: string, error: unknown) => {
-      if (!isCurrentHostPublish(loungeId)) return;
-      if (readApiError(error).error === "host_superseded") {
-        retryAttemptsRef.current = 0;
-        onSyncError(null);
-        onYieldHost();
-        return;
-      }
-      lastHostFingerprintRef.current = null;
-      if (!scheduleHostRetry()) {
-        onSyncError("Playback sync paused. Listeners may be out of sync.");
-      }
-    },
-    [isCurrentHostPublish, onSyncError, onYieldHost, scheduleHostRetry],
-  );
-
   const pushHostState = useCallback(
-    async (force = false) => {
-      if (!mountedRef.current || !hostSyncReadyRef.current || !wsClientId) return;
-      const active = loungeRef.current;
-      const { fingerprint, json } = buildHostStatePayload(active.id, wsClientId, audioRef.current);
+    (force = false) => {
+      if (!hostSyncReady || !wsClientId) return;
+      const activeId = loungeRef.current.id;
+      const { fingerprint } = buildHostStatePayload(activeId, wsClientId, audioRef.current);
       if (!force && fingerprint === lastHostFingerprintRef.current) return;
       lastHostFingerprintRef.current = fingerprint;
-      const requestSeq = ++publishSeqRef.current;
-      clearRetryTimer();
-
-      try {
-        const { lounge: updated } = await parseResponse(
-          loungeClient[":id"].state.$put({ param: { id: active.id }, json }),
-        );
-        if (!isCurrentHostPublish(active.id) || requestSeq !== publishSeqRef.current) return;
-        retryAttemptsRef.current = 0;
-        onSyncError(null);
-        onUpdateLounge(updated);
-      } catch (error) {
-        if (requestSeq !== publishSeqRef.current) return;
-        handlePublishFailure(active.id, error);
-      }
+      cancelPublishRef.current?.();
+      cancelPublishRef.current = scheduleWithBackoff({
+        run: async () => {
+          const { json } = buildHostStatePayload(activeId, wsClientId, audioRef.current);
+          const { lounge: updated } = await parseResponse(
+            loungeClient[":id"].state.$put({ param: { id: activeId }, json }),
+          );
+          return updated;
+        },
+        shouldStop: (error) => {
+          if (readApiError(error).error !== "host_superseded") return false;
+          onSyncError(null);
+          onYieldHost();
+          return true;
+        },
+        onSuccess: (updated) => {
+          onSyncError(null);
+          onUpdateLounge(updated);
+        },
+        onExhausted: () => {
+          lastHostFingerprintRef.current = null;
+          onSyncError("Playback sync paused. Listeners may be out of sync.");
+        },
+      });
     },
-    [
-      clearRetryTimer,
-      handlePublishFailure,
-      isCurrentHostPublish,
-      onSyncError,
-      onUpdateLounge,
-      wsClientId,
-    ],
+    [hostSyncReady, onSyncError, onUpdateLounge, onYieldHost, wsClientId],
+  );
+
+  useEffect(
+    () => () => {
+      cancelPublishRef.current?.();
+      cancelPublishRef.current = null;
+    },
+    [hostSyncReady, lounge.id],
+  );
+
+  const upcomingSignature = useMemo(
+    () =>
+      hostSyncReady
+        ? audio.upcoming
+            .filter(({ track }) => !isAutoplayEntry(track))
+            .map(({ track }) => track.entryId)
+            .join(",")
+        : "",
+    [audio.upcoming, hostSyncReady],
   );
 
   useEffect(() => {
-    pushHostStateRef.current = pushHostState;
-  });
-
-  useEffect(() => {
-    if (!hostSyncReady || syncRetryNonce === 0) return;
-    retryAttemptsRef.current = 0;
-    lastHostFingerprintRef.current = null;
-    void pushHostState(true);
-  }, [hostSyncReady, pushHostState, syncRetryNonce]);
-
-  const upcomingSignature = useMemo(() => {
-    if (!hostSyncReady) return "";
-    return audio.upcoming
-      .filter(({ track }) => !isAutoplayEntry(track))
-      .map(({ track }) => track.entryId)
-      .join(",");
-  }, [audio.upcoming, hostSyncReady]);
-
-  useEffect(() => {
-    if (!hostSyncReady) return;
-    retryAttemptsRef.current = 0;
-    void pushHostState(false);
+    if (hostSyncReady) pushHostState(false);
   }, [
     hostSyncReady,
     lounge.id,
@@ -366,72 +324,24 @@ export default function LoungeActiveSync({
   ]);
 
   useEffect(() => {
+    if (hostSyncReady && syncRetryNonce > 0) pushHostState(true);
+  }, [hostSyncReady, pushHostState, syncRetryNonce]);
+
+  useEffect(() => {
     if (!hostSyncReady) return undefined;
-    return audio.subscribeSeek(() => {
-      retryAttemptsRef.current = 0;
-      void pushHostState(true);
-    });
+    return audio.subscribeSeek(() => pushHostState(true));
   }, [hostSyncReady, audio, pushHostState]);
 
-  const syncListenerDrift = useCallback(
-    (active: LoungeSnapshot) => {
-      const currentAudio = audioRef.current;
-      const expectedMs = computeExpectedPositionMs(
-        active.playback,
-        Date.now() + clockOffsetRef.current,
-      );
-      if (!active.playback.isPlaying) {
-        currentAudio.setPlaybackRate(1);
-        if (currentAudio.isPlaying) currentAudio.togglePlayPause();
-        if (Math.abs(currentAudio.getPosition() * 1000 - expectedMs) > 250) {
-          currentAudio.seek(expectedMs / 1000);
-        }
-        return;
-      }
-      if (!currentAudio.isPlaying) {
-        currentAudio.togglePlayPause();
-        return;
-      }
-      const correction = computeSyncCorrection(currentAudio.getPosition() * 1000, expectedMs);
-      if (correction.action === "seek") {
-        currentAudio.setPlaybackRate(1);
-        currentAudio.seek(correction.targetMs / 1000);
-      } else {
-        currentAudio.setPlaybackRate(correction.playbackRate);
-      }
-    },
-    [clockOffsetRef],
-  );
-
-  const handleListenerTrackMismatch = useCallback(
-    (active: LoungeSnapshot) => {
-      const currentAudio = audioRef.current;
+  const leaveOnLocalPlayback = useCallback(
+    (activeId: string, currentAudio: ReturnType<typeof useAudioQueue>) => {
       currentAudio.setPlaybackRate(1);
-      if (currentAudio.currentTrack && currentAudio.activeSource?.type !== "lounge") {
-        void loungeClient[":id"].leave.$post({ param: { id: active.id } }).catch(() => {});
-        lastListenerEntryRef.current = null;
-        onClearLounge();
-        showInfo("Left the Lounge.");
-      }
+      if (!currentAudio.currentTrack || currentAudio.activeSource?.type === "lounge") return;
+      void loungeClient[":id"].leave.$post({ param: { id: activeId } }).catch(() => {});
+      lastListenerEntryRef.current = null;
+      onClearLounge();
+      showInfo("Left the Lounge.");
     },
     [onClearLounge, showInfo],
-  );
-
-  const loadListenerTrack = useCallback(
-    (active: LoungeSnapshot, track: LoungeTrack) => {
-      const queueInput = loungeTrackToQueueInput(track);
-      if (!queueInput) return;
-      const currentAudio = audioRef.current;
-      lastListenerEntryRef.current = track.entryId;
-      currentAudio.setPlaybackRate(1);
-      currentAudio.playTrack(queueInput, {
-        source: { type: "lounge", id: active.id, label: `${active.hostName}'s Lounge` },
-      });
-      const expectedSec =
-        computeExpectedPositionMs(active.playback, Date.now() + clockOffsetRef.current) / 1000;
-      if (expectedSec > 0.5) currentAudio.seek(expectedSec);
-    },
-    [clockOffsetRef],
   );
 
   const syncListenerPlayback = useCallback(() => {
@@ -450,17 +360,19 @@ export default function LoungeActiveSync({
     }
 
     if (lastListenerEntryRef.current !== track.entryId) {
-      loadListenerTrack(active, track);
+      if (loadListenerTrack(currentAudio, active, track, clockOffsetRef.current)) {
+        lastListenerEntryRef.current = track.entryId;
+      }
       return;
     }
 
     if (currentAudio.isLoading || currentAudio.isStarting) return;
     if (currentAudio.currentTrack?.entryId !== track.entryId) {
-      handleListenerTrackMismatch(active);
+      leaveOnLocalPlayback(active.id, currentAudio);
       return;
     }
-    syncListenerDrift(active);
-  }, [handleListenerTrackMismatch, loadListenerTrack, role, syncListenerDrift]);
+    syncListenerDrift(currentAudio, active, clockOffsetRef.current);
+  }, [clockOffsetRef, leaveOnLocalPlayback, role]);
 
   useEffect(() => {
     if (role !== "listener") return undefined;

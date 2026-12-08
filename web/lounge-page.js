@@ -1,46 +1,53 @@
 const root = document.querySelector("[data-lounge-base]");
 if (root) {
+  const q = (attr) => root.querySelector(`[data-${attr}]`);
+  const el = (tag, className, text) => {
+    const node = document.createElement(tag);
+    if (className) node.className = className;
+    if (text != null) node.textContent = text;
+    return node;
+  };
   const base = root.dataset.loungeBase;
-  const gateSection = root.querySelector("[data-gate]");
-  const roomSection = root.querySelector("[data-room]");
-  const endedSection = root.querySelector("[data-ended]");
-  const joinForm = root.querySelector("[data-join-form]");
-  const codeInput = root.querySelector("[data-code-input]");
-  const nameInput = root.querySelector("[data-name-input]");
-  const joinError = root.querySelector("[data-join-error]");
-  const joinSubmit = root.querySelector("[data-join-submit]");
+  const gateSection = q("gate");
+  const roomSection = q("room");
+  const endedSection = q("ended");
+  const joinForm = q("join-form");
+  const codeInput = q("code-input");
+  const nameInput = q("name-input");
+  const joinError = q("join-error");
+  const joinSubmit = q("join-submit");
   const topStatus = document.querySelector("[data-top-status]");
-  const roomTitle = root.querySelector("[data-room-title]");
-  const syncLabel = root.querySelector("[data-sync-label]");
-  const leaveBtn = root.querySelector("[data-leave-btn]");
-  const autoplayBanner = root.querySelector("[data-autoplay-banner]");
-  const resumeAudioBtn = root.querySelector("[data-resume-audio]");
-  const nowArt = root.querySelector("[data-now-art]");
-  const nowTitle = root.querySelector("[data-now-title]");
-  const nowArtist = root.querySelector("[data-now-artist]");
-  const nowNotice = root.querySelector("[data-now-notice]");
-  const progressFill = root.querySelector("[data-progress-fill]");
-  const timeLabel = root.querySelector("[data-time-label]");
-  const lyricsToggle = root.querySelector("[data-lyrics-toggle]");
-  const lyricsPanel = root.querySelector("[data-lyrics-panel]");
-  const lyricsBody = root.querySelector("[data-lyrics-body]");
-  const muteBtn = root.querySelector("[data-mute-btn]");
-  const volumeSlider = root.querySelector("[data-volume-slider]");
-  const listenersEl = root.querySelector("[data-listeners]");
-  const searchBox = root.querySelector("[data-search-box]");
-  const queueLocked = root.querySelector("[data-queue-locked]");
-  const searchInput = root.querySelector("[data-search-input]");
-  const searchError = root.querySelector("[data-search-error]");
-  const searchErrorText = root.querySelector("[data-search-error-text]");
-  const searchRetry = root.querySelector("[data-search-retry]");
-  const queueError = root.querySelector("[data-queue-error]");
-  const queueErrorText = root.querySelector("[data-queue-error-text]");
-  const searchEmpty = root.querySelector("[data-search-empty]");
-  const searchResultsEl = root.querySelector("[data-search-results]");
-  const queueEmpty = root.querySelector("[data-queue-empty]");
-  const queueList = root.querySelector("[data-queue-list]");
-  const endedTitle = root.querySelector("[data-ended-title]");
-  const endedMessage = root.querySelector("[data-ended-message]");
+  const roomTitle = q("room-title");
+  const syncLabel = q("sync-label");
+  const leaveBtn = q("leave-btn");
+  const autoplayBanner = q("autoplay-banner");
+  const resumeAudioBtn = q("resume-audio");
+  const nowArt = q("now-art");
+  const nowTitle = q("now-title");
+  const nowArtist = q("now-artist");
+  const nowNotice = q("now-notice");
+  const progressFill = q("progress-fill");
+  const timeLabel = q("time-label");
+  const lyricsToggle = q("lyrics-toggle");
+  const lyricsPanel = q("lyrics-panel");
+  const lyricsBody = q("lyrics-body");
+  const muteBtn = q("mute-btn");
+  const volumeSlider = q("volume-slider");
+  const listenersEl = q("listeners");
+  const searchBox = q("search-box");
+  const queueLocked = q("queue-locked");
+  const searchInput = q("search-input");
+  const searchError = q("search-error");
+  const searchErrorText = q("search-error-text");
+  const searchRetry = q("search-retry");
+  const queueError = q("queue-error");
+  const queueErrorText = q("queue-error-text");
+  const searchEmpty = q("search-empty");
+  const searchResultsEl = q("search-results");
+  const queueEmpty = q("queue-empty");
+  const queueList = q("queue-list");
+  const endedTitle = q("ended-title");
+  const endedMessage = q("ended-message");
 
   const NAME_KEY = "aurral:lounge-guest-name";
   const DRIFT_NUDGE_MIN_MS = 80;
@@ -320,18 +327,12 @@ if (root) {
     lyricLineEls = [];
     activeLyricIdx = -1;
     if (!currentLyrics || !currentLyrics.length) {
-      const empty = document.createElement("p");
-      empty.className = "subtle";
-      empty.textContent = "No lyrics available for this track.";
-      lyricsBody.appendChild(empty);
+      lyricsBody.appendChild(el("p", "subtle", "No lyrics available for this track."));
       return;
     }
-    const primary = currentLyrics[0];
-    const lines = Array.isArray(primary?.line) ? primary.line : [];
+    const lines = Array.isArray(currentLyrics[0]?.line) ? currentLyrics[0].line : [];
     for (const line of lines) {
-      const p = document.createElement("p");
-      p.className = "lyric-line";
-      p.textContent = line.value || " ";
+      const p = el("p", "lyric-line", line.value || " ");
       lyricsBody.appendChild(p);
       lyricLineEls.push(p);
     }
@@ -375,8 +376,7 @@ if (root) {
       : null;
 
   const createMusicFallback = () => {
-    const icon = document.createElement("span");
-    icon.className = "music-fallback-icon";
+    const icon = el("span", "music-fallback-icon");
     icon.setAttribute("aria-hidden", "true");
     return icon;
   };
@@ -385,13 +385,21 @@ if (root) {
     container.replaceChildren(createMusicFallback());
     const url = artUrlFor(albumId);
     if (!url) return;
-    const img = document.createElement("img");
+    const img = el("img");
     img.src = url;
     img.alt = "";
-    img.addEventListener("error", () => {
-      container.replaceChildren(createMusicFallback());
-    });
+    img.addEventListener("error", () => container.replaceChildren(createMusicFallback()));
     container.replaceChildren(img);
+  };
+
+  const buildTrackRow = (albumId, titleText, metaNode, trailing) => {
+    const li = el("li", "track-row");
+    const thumb = el("div", "track-thumb");
+    setThumb(thumb, albumId);
+    const info = el("div", "track-info");
+    info.append(el("div", "track-title", titleText), metaNode);
+    li.append(thumb, info, trailing);
+    return li;
   };
 
   const renderNowPlaying = (track) => {
@@ -415,35 +423,32 @@ if (root) {
     queueList.textContent = "";
     queueEmpty.hidden = queue.length > 0;
     for (const item of queue) {
-      const li = document.createElement("li");
-      li.className = "track-row";
-      const thumb = document.createElement("div");
-      thumb.className = "track-thumb";
-      setThumb(thumb, item.libraryAlbumId);
-      const info = document.createElement("div");
-      info.className = "track-info";
-      const title = document.createElement("div");
-      title.className = "track-title";
-      title.textContent = item.title;
-      const meta = document.createElement("div");
-      meta.className = "track-meta";
-      const dot = document.createElement("span");
-      dot.className = `color-dot ${item.addedBy?.isHost ? "color-host" : `color-${item.addedBy?.colorSlot || 1}`}`;
-      meta.appendChild(dot);
+      const meta = el("div", "track-meta");
+      const dotClass = item.addedBy?.isHost
+        ? "color-host"
+        : `color-${item.addedBy?.colorSlot || 1}`;
       const who =
         item.addedBy?.participantId === selfParticipantId
           ? "Added by you"
           : `Added by ${item.addedBy?.name || "Host"}`;
-      const metaText = document.createElement("span");
-      metaText.textContent = `${item.artist} · ${who}`;
-      meta.appendChild(metaText);
-      info.append(title, meta);
-      const dur = document.createElement("span");
-      dur.className = "time-label";
-      dur.textContent = formatTime(item.durationMs);
-      li.append(thumb, info, dur);
-      queueList.appendChild(li);
+      meta.append(el("span", `color-dot ${dotClass}`), el("span", "", `${item.artist} · ${who}`));
+      queueList.appendChild(
+        buildTrackRow(
+          item.libraryAlbumId,
+          item.title,
+          meta,
+          el("span", "time-label", formatTime(item.durationMs)),
+        ),
+      );
     }
+  };
+
+  const clearSearchUi = () => {
+    searchResultsEl.hidden = true;
+    searchResultsEl.textContent = "";
+    searchEmpty.hidden = true;
+    searchError.hidden = true;
+    queueError.hidden = true;
   };
 
   const renderState = () => {
@@ -455,14 +460,10 @@ if (root) {
 
     listenersEl.textContent = "";
     for (const person of participants) {
-      const chip = document.createElement("span");
-      chip.className = "listener-item";
-      const dot = document.createElement("span");
-      dot.className = `color-dot ${person.kind === "host" ? "color-host" : `color-${person.colorSlot}`}`;
-      chip.appendChild(dot);
-      const label = document.createElement("span");
-      label.textContent = person.kind === "host" ? `${person.name} (Host)` : person.name;
-      chip.appendChild(label);
+      const chip = el("span", "listener-item");
+      const dotClass = person.kind === "host" ? "color-host" : `color-${person.colorSlot}`;
+      const nameText = person.kind === "host" ? `${person.name} (Host)` : person.name;
+      chip.append(el("span", `color-dot ${dotClass}`), el("span", "", nameText));
       listenersEl.appendChild(chip);
     }
 
@@ -471,11 +472,7 @@ if (root) {
     if (!guestQueueEnabled) {
       searchSeq += 1;
       clearTimeout(searchTimer);
-      searchResultsEl.hidden = true;
-      searchResultsEl.textContent = "";
-      searchEmpty.hidden = true;
-      searchError.hidden = true;
-      queueError.hidden = true;
+      clearSearchUi();
     }
 
     renderQueueItems(queue);
@@ -623,14 +620,6 @@ if (root) {
     queueError.hidden = false;
   };
 
-  const clearSearchUi = () => {
-    searchResultsEl.hidden = true;
-    searchResultsEl.textContent = "";
-    searchEmpty.hidden = true;
-    searchError.hidden = true;
-    queueError.hidden = true;
-  };
-
   const enqueueSearchItem = async (item, btn, isStale) => {
     btn.disabled = true;
     btn.textContent = "Adding...";
@@ -662,27 +651,15 @@ if (root) {
   };
 
   const buildSearchResultRow = (item, isStale) => {
-    const li = document.createElement("li");
-    li.className = "track-row";
-    const thumb = document.createElement("div");
-    thumb.className = "track-thumb";
-    setThumb(thumb, item.albumId);
-    const info = document.createElement("div");
-    info.className = "track-info";
-    const title = document.createElement("div");
-    title.className = "track-title";
-    title.textContent = item.title;
-    const meta = document.createElement("div");
-    meta.className = "track-meta";
-    meta.textContent = `${item.artist} · ${item.album}`;
-    info.append(title, meta);
-    const btn = document.createElement("button");
+    const btn = el("button", "btn btn-secondary btn-sm", "+ Queue");
     btn.type = "button";
-    btn.className = "btn btn-secondary btn-sm";
-    btn.textContent = "+ Queue";
     btn.addEventListener("click", () => void enqueueSearchItem(item, btn, isStale));
-    li.append(thumb, info, btn);
-    return li;
+    return buildTrackRow(
+      item.albumId,
+      item.title,
+      el("div", "track-meta", `${item.artist} · ${item.album}`),
+      btn,
+    );
   };
 
   const renderSearchResults = (results, isStale) => {

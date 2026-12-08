@@ -59,7 +59,7 @@ const writeHostedLoungeId = (id: string | null) => {
   } catch {}
 };
 
-function isStaleLoungeSnapshot(current: LoungeSnapshot, next: LoungeSnapshot) {
+function isStaleSnapshot(current: LoungeSnapshot, next: LoungeSnapshot) {
   if (current.id !== next.id) return false;
   if (next.revision !== current.revision) return next.revision < current.revision;
   return next.serverTimeMs < current.serverTimeMs;
@@ -82,19 +82,16 @@ export function LoungeProvider({ children }: { children: ReactNode }) {
   const userId = isAuthenticated ? (user?.id ?? 0) : null;
   const visibleLounges = userId != null ? lounges : EMPTY_LOUNGES;
   const visibleLounge = userId != null ? lounge : null;
-  const role: LoungeRole = useMemo(() => {
-    if (!visibleLounge || userId == null) return null;
-    return visibleLounge.hostUserId === userId ? "host" : "listener";
-  }, [visibleLounge, userId]);
-  const visibleSyncError = visibleLounge && role === "host" ? syncError : null;
+  let role: LoungeRole = null;
+  if (visibleLounge && userId != null) {
+    role = visibleLounge.hostUserId === userId ? "host" : "listener";
+  }
 
   const clockOffsetRef = useRef(0);
   const loungeRef = useRef<LoungeSnapshot | null>(visibleLounge);
   const roleRef = useRef<LoungeRole>(role);
   const audioRef = useRef(audio);
-  const endingLoungeIdRef = useRef<string | null>(null);
-  const endedLoungeIdsRef = useRef<Set<string>>(new Set());
-  const membershipEpochRef = useRef(0);
+  const endedIdsRef = useRef<Set<string>>(new Set());
 
   useEffect(() => {
     loungeRef.current = visibleLounge;
@@ -102,77 +99,50 @@ export function LoungeProvider({ children }: { children: ReactNode }) {
     audioRef.current = audio;
   });
 
-  const clearEndedMembership = useCallback((wasListener: boolean) => {
-    writeHostedLoungeId(null);
-    setCreatedLoungeId(null);
-    setSyncError(null);
-    audioRef.current.setPlaybackRate(1);
-    if (wasListener && audioRef.current.isPlaying) {
-      audioRef.current.togglePlayPause();
-    }
-  }, []);
-
-  const handleHostSuperseded = useCallback(() => {
+  const resetHostState = useCallback(() => {
     writeHostedLoungeId(null);
     setCreatedLoungeId(null);
     setSyncError(null);
   }, []);
 
-  const isEndedOrEnding = useCallback(
-    (loungeId: string) =>
-      endingLoungeIdRef.current === loungeId || endedLoungeIdsRef.current.has(loungeId),
-    [],
+  const clearMembership = useCallback(
+    (wasListener: boolean) => {
+      resetHostState();
+      audioRef.current.setPlaybackRate(1);
+      if (wasListener && audioRef.current.isPlaying) audioRef.current.togglePlayPause();
+    },
+    [resetHostState],
   );
+
+  const applySnapshot = useCallback((next: LoungeSnapshot, requireSameActive = false) => {
+    if (endedIdsRef.current.has(next.id)) return;
+    setLounge((current) => {
+      if (requireSameActive && (!current || current.id !== next.id)) return current;
+      return current && isStaleSnapshot(current, next) ? current : next;
+    });
+  }, []);
 
   const updateActiveLounge = useCallback(
-    (updated: LoungeSnapshot) => {
-      setLounge((current) => {
-        if (!current || current.id !== updated.id || isEndedOrEnding(updated.id)) return current;
-        if (isStaleLoungeSnapshot(current, updated)) return current;
-        return updated;
-      });
-    },
-    [isEndedOrEnding],
-  );
-
-  const applySyncedLounge = useCallback(
-    (next: LoungeSnapshot | null) => {
-      const sanitized = next && isEndedOrEnding(next.id) ? null : next;
-      if (loungeRef.current && !sanitized) {
-        clearEndedMembership(roleRef.current === "listener");
-      }
-      setLounge((current) => {
-        if (sanitized && current && isStaleLoungeSnapshot(current, sanitized)) return current;
-        return sanitized;
-      });
-    },
-    [clearEndedMembership, isEndedOrEnding],
+    (next: LoungeSnapshot) => applySnapshot(next, true),
+    [applySnapshot],
   );
 
   const retrySync = useCallback(() => {
     setSyncError(null);
-    setSyncRetryNonce((current) => current + 1);
+    setSyncRetryNonce((n) => n + 1);
   }, []);
 
-  const applyLoungeMonotonic = useCallback((next: LoungeSnapshot) => {
-    setLounge((current) => (current && isStaleLoungeSnapshot(current, next) ? current : next));
-  }, []);
-
-  const handleLoungeEndedMessage = useCallback(
+  const handleEndedMessage = useCallback(
     (loungeId: string, reason?: string) => {
-      if (reason !== "kicked") endedLoungeIdsRef.current.add(loungeId);
+      if (reason !== "kicked") endedIdsRef.current.add(loungeId);
       if (loungeRef.current?.id !== loungeId) return;
-      membershipEpochRef.current += 1;
       const wasListener = roleRef.current === "listener";
       setLounge(null);
-      clearEndedMembership(wasListener);
-      if (reason === "kicked") {
-        showInfo("You were removed from the Lounge.");
-      } else if (wasListener) {
-        showInfo("The host ended the Lounge.");
-      }
+      clearMembership(wasListener);
+      if (reason === "kicked") showInfo("You were removed from the Lounge.");
+      else if (wasListener) showInfo("The host ended the Lounge.");
     },
-    [clearEndedMembership, showInfo],
+    [clearMembership, showInfo],
   );
 
   useWebSocketChannel(
@@ -180,41 +150,40 @@ export function LoungeProvider({ children }: { children: ReactNode }) {
     (message) => {
       const currentClientId = getWebSocketClientId();
       if (currentClientId) setWsClientId(currentClientId);
-      if (message.type === "lounge_sync") {
-        setLounges(message.lounges);
-        applySyncedLounge(message.current);
-        return;
-      }
       if (message.type === "lounge_list_changed") {
         setLounges(message.lounges);
         return;
       }
-      if (message.type === "lounge_state") {
-        if (isEndedOrEnding(message.lounge.id)) return;
-        applyLoungeMonotonic(message.lounge);
+      if (message.type === "lounge_sync") {
+        setLounges(message.lounges);
+        const next =
+          message.current && !endedIdsRef.current.has(message.current.id) ? message.current : null;
+        if (next) applySnapshot(next);
+        else {
+          if (loungeRef.current) clearMembership(roleRef.current === "listener");
+          setLounge(null);
+        }
         return;
       }
-      if (message.type === "lounge_ended") {
-        handleLoungeEndedMessage(message.loungeId, message.reason);
-      }
+      if (message.type === "lounge_state") applySnapshot(message.lounge);
+      else if (message.type === "lounge_ended")
+        handleEndedMessage(message.loungeId, message.reason);
     },
     { enabled: isAuthenticated && userId != null },
   );
 
   const startLounge = useCallback(async () => {
     if (!isAuthenticated || userId == null) return null;
-    const epoch = ++membershipEpochRef.current;
     setBusy(true);
     try {
       const { createLoungeSession } = await loadLoungeActions();
       const created = await createLoungeSession(audioRef.current);
-      if (membershipEpochRef.current !== epoch || isEndedOrEnding(created.id)) return null;
-      endedLoungeIdsRef.current.delete(created.id);
+      endedIdsRef.current.delete(created.id);
       setWsClientId(getWebSocketClientId());
       writeHostedLoungeId(created.id);
       setCreatedLoungeId(created.id);
       setSyncError(null);
-      applyLoungeMonotonic(created);
+      applySnapshot(created);
       showSuccess("Lounge is live.");
       return created;
     } catch (error) {
@@ -223,44 +192,36 @@ export function LoungeProvider({ children }: { children: ReactNode }) {
     } finally {
       setBusy(false);
     }
-  }, [applyLoungeMonotonic, isAuthenticated, isEndedOrEnding, showError, showSuccess, userId]);
+  }, [applySnapshot, isAuthenticated, showError, showSuccess, userId]);
 
   const endLounge = useCallback(async () => {
     const active = loungeRef.current;
     if (!active) return;
-    const epoch = ++membershipEpochRef.current;
-    endingLoungeIdRef.current = active.id;
+    endedIdsRef.current.add(active.id);
     setBusy(true);
     try {
       const { endLoungeSession } = await loadLoungeActions();
       await endLoungeSession(active.id);
-      endedLoungeIdsRef.current.add(active.id);
-      if (membershipEpochRef.current === epoch && loungeRef.current?.id === active.id) {
-        writeHostedLoungeId(null);
-        setLounge((current) => (current?.id === active.id ? null : current));
-        setCreatedLoungeId(null);
-        setSyncError(null);
-      }
+      setLounge((current) => (current?.id === active.id ? null : current));
+      if (loungeRef.current?.id === active.id) resetHostState();
       showSuccess("Lounge ended.");
     } catch (error) {
+      endedIdsRef.current.delete(active.id);
       showError(getApiErrorMessage(error, "Couldn't end the Lounge."));
     } finally {
-      if (endingLoungeIdRef.current === active.id) endingLoungeIdRef.current = null;
       setBusy(false);
     }
-  }, [showError, showSuccess]);
+  }, [resetHostState, showError, showSuccess]);
 
   const joinLounge = useCallback(
     async (loungeId: string) => {
-      const epoch = ++membershipEpochRef.current;
-      endedLoungeIdsRef.current.delete(loungeId);
+      endedIdsRef.current.delete(loungeId);
       setBusy(true);
       try {
         const { joinLoungeSession } = await loadLoungeActions();
         const { lounge: joined, clockOffsetMs } = await joinLoungeSession(loungeId);
-        if (membershipEpochRef.current !== epoch || isEndedOrEnding(joined.id)) return false;
         clockOffsetRef.current = clockOffsetMs;
-        applyLoungeMonotonic(joined);
+        applySnapshot(joined);
         showSuccess(`Joined ${joined.hostName}'s Lounge.`);
         return true;
       } catch (error) {
@@ -270,66 +231,75 @@ export function LoungeProvider({ children }: { children: ReactNode }) {
         setBusy(false);
       }
     },
-    [applyLoungeMonotonic, isEndedOrEnding, showError, showSuccess],
+    [applySnapshot, showError, showSuccess],
   );
 
   const leaveLounge = useCallback(async () => {
     const active = loungeRef.current;
     if (!active) return;
-    const epoch = ++membershipEpochRef.current;
     setBusy(true);
     try {
       const { leaveLoungeSession } = await loadLoungeActions();
       await leaveLoungeSession(active.id);
-      if (membershipEpochRef.current === epoch && loungeRef.current?.id === active.id) {
-        setLounge((current) => (current?.id === active.id ? null : current));
-        clearEndedMembership(true);
-      }
+      setLounge((current) => (current?.id === active.id ? null : current));
+      if (loungeRef.current?.id === active.id) clearMembership(true);
       showInfo("Left the Lounge.");
     } catch (error) {
       showError(getApiErrorMessage(error, "Couldn't leave the Lounge."));
     } finally {
       setBusy(false);
     }
-  }, [clearEndedMembership, showError, showInfo]);
+  }, [clearMembership, showError, showInfo]);
+
+  const mutateActive = useCallback(
+    async (
+      run: (
+        actions: Awaited<ReturnType<typeof loadLoungeActions>>,
+        active: LoungeSnapshot,
+      ) => Promise<LoungeSnapshot>,
+      fallbackError: string,
+      opts?: { hostOnly?: boolean; success?: string },
+    ) => {
+      const active = loungeRef.current;
+      if (!active || (opts?.hostOnly && roleRef.current !== "host")) return false;
+      try {
+        updateActiveLounge(await run(await loadLoungeActions(), active));
+        if (opts?.success) showSuccess(opts.success);
+        return true;
+      } catch (error) {
+        showError(getApiErrorMessage(error, fallbackError));
+        return false;
+      }
+    },
+    [showError, showSuccess, updateActiveLounge],
+  );
 
   const toggleGuestQueue = useCallback(async () => {
-    const active = loungeRef.current;
-    if (!active || roleRef.current !== "host") return;
-    try {
-      const { patchLoungeSettings } = await loadLoungeActions();
-      updateActiveLounge(
-        await patchLoungeSettings(active.id, { guestQueueEnabled: !active.guestQueueEnabled }),
-      );
-    } catch (error) {
-      showError(getApiErrorMessage(error, "Couldn't update Lounge settings."));
-    }
-  }, [showError, updateActiveLounge]);
+    await mutateActive(
+      (actions, active) =>
+        actions.patchLoungeSettings(active.id, { guestQueueEnabled: !active.guestQueueEnabled }),
+      "Couldn't update Lounge settings.",
+      { hostOnly: true },
+    );
+  }, [mutateActive]);
 
   const regenerateCode = useCallback(async () => {
-    const active = loungeRef.current;
-    if (!active || roleRef.current !== "host") return;
-    try {
-      const { patchLoungeSettings } = await loadLoungeActions();
-      updateActiveLounge(await patchLoungeSettings(active.id, { regenerateCode: true }));
-      showSuccess("Generated a new access code.");
-    } catch (error) {
-      showError(getApiErrorMessage(error, "Couldn't rotate the access code."));
-    }
-  }, [showError, showSuccess, updateActiveLounge]);
+    await mutateActive(
+      (actions, active) => actions.patchLoungeSettings(active.id, { regenerateCode: true }),
+      "Couldn't rotate the access code.",
+      { hostOnly: true, success: "Generated a new access code." },
+    );
+  }, [mutateActive]);
 
   const kickParticipant = useCallback(
     async (participantId: string) => {
-      const active = loungeRef.current;
-      if (!active || roleRef.current !== "host") return;
-      try {
-        const { kickLoungeParticipant } = await loadLoungeActions();
-        updateActiveLounge(await kickLoungeParticipant(active.id, participantId));
-      } catch (error) {
-        showError(getApiErrorMessage(error, "Couldn't remove that listener."));
-      }
+      await mutateActive(
+        (actions, active) => actions.kickLoungeParticipant(active.id, participantId),
+        "Couldn't remove that listener.",
+        { hostOnly: true },
+      );
     },
-    [showError, updateActiveLounge],
+    [mutateActive],
   );
 
   const searchLibrary = useCallback(async (query: string) => {
@@ -340,20 +310,13 @@ export function LoungeProvider({ children }: { children: ReactNode }) {
   }, []);
 
   const enqueueTrack = useCallback(
-    async (albumId: number, trackId: number) => {
-      const active = loungeRef.current;
-      if (!active) return false;
-      try {
-        const { enqueueLoungeTrack } = await loadLoungeActions();
-        updateActiveLounge(await enqueueLoungeTrack(active.id, albumId, trackId));
-        showSuccess("Added to Lounge queue.");
-        return true;
-      } catch (error) {
-        showError(getApiErrorMessage(error, "Couldn't add that track."));
-        return false;
-      }
-    },
-    [showError, showSuccess, updateActiveLounge],
+    (albumId: number, trackId: number) =>
+      mutateActive(
+        (actions, active) => actions.enqueueLoungeTrack(active.id, albumId, trackId),
+        "Couldn't add that track.",
+        { success: "Added to Lounge queue." },
+      ),
+    [mutateActive],
   );
 
   const addedByEntryId = useMemo(() => {
@@ -365,9 +328,7 @@ export function LoungeProvider({ children }: { children: ReactNode }) {
         visibleLounge.playback.currentTrack.addedBy,
       );
     }
-    for (const track of visibleLounge.queue) {
-      map.set(track.entryId, track.addedBy);
-    }
+    for (const track of visibleLounge.queue) map.set(track.entryId, track.addedBy);
     return map;
   }, [visibleLounge]);
 
@@ -377,7 +338,7 @@ export function LoungeProvider({ children }: { children: ReactNode }) {
       lounge: visibleLounge,
       role,
       busy,
-      syncError: visibleSyncError,
+      syncError: visibleLounge && role === "host" ? syncError : null,
       addedByEntryId,
       retrySync,
       startLounge,
@@ -403,10 +364,10 @@ export function LoungeProvider({ children }: { children: ReactNode }) {
       role,
       searchLibrary,
       startLounge,
+      syncError,
       toggleGuestQueue,
       visibleLounge,
       visibleLounges,
-      visibleSyncError,
     ],
   );
 
@@ -421,7 +382,7 @@ export function LoungeProvider({ children }: { children: ReactNode }) {
             isRestoredHost={createdLoungeId !== visibleLounge.id}
             syncRetryNonce={syncRetryNonce}
             clockOffsetRef={clockOffsetRef}
-            onYieldHost={handleHostSuperseded}
+            onYieldHost={resetHostState}
             onSyncError={setSyncError}
             onUpdateLounge={updateActiveLounge}
             onClearLounge={() => setLounge(null)}
