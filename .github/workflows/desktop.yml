@@ -138,12 +138,6 @@ jobs:
       TAG: ${{ inputs.tag }}
       VERSION: ${{ inputs.version }}
     steps:
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          path: release
-          pattern: desktop-*
-          merge-multiple: true
-
       - name: Checkout for release notes
         if: inputs.prerelease
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -151,6 +145,12 @@ jobs:
           fetch-depth: 0
           filter: tree:0
           persist-credentials: false
+
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          path: ${{ runner.temp }}/release
+          pattern: desktop-*
+          merge-multiple: true
 
       - name: Setup Node for release notes
         if: inputs.prerelease
@@ -192,7 +192,7 @@ jobs:
           gh release create "${TAG}" "${args[@]}"
 
       - name: Upload
-        working-directory: release
+        working-directory: ${{ runner.temp }}/release
         run: |
           shopt -s nullglob
           gh release upload "${TAG}" *.{dmg,zip,exe,AppImage,deb,blockmap} --clobber
@@ -204,7 +204,7 @@ jobs:
 
       - name: Mirror to legacy rolling nightly tag
         if: inputs.mirror_nightly_tag
-        working-directory: release
+        working-directory: ${{ runner.temp }}/release
         run: |
           if gh release view nightly >/dev/null 2>&1; then
             gh api -X PATCH "repos/${GH_REPO}/git/refs/tags/nightly" -f sha="${GITHUB_SHA}" -F force=true
