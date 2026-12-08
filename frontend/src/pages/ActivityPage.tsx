@@ -26,6 +26,7 @@ import {
 import ActivityRequestRow from "./activity/ActivityRequestRow";
 import ActivityAlbumRow from "./activity/ActivityAlbumRow";
 import ActivityStatusTabs from "./activity/ActivityStatusTabs";
+import ActivityRetryAll from "./activity/ActivityRetryAll";
 import ActivityMissingPage from "./activity/ActivityMissingPage";
 import ActivityInfoModal from "./activity/ActivityInfoModal";
 import ManualMissingSearchModal, {
@@ -41,6 +42,7 @@ import { SkeletonActivityList, SkeletonStatus } from "../components/Skeletons";
 import { queryClient, queryKeys } from "../queryClient.ts";
 import {
   normalizeActivityStatus,
+  retryAllStatus,
   type ActivityRequest,
   type ActivityStatus,
 } from "../../../lib/activity.ts";
@@ -592,6 +594,7 @@ function normalizeLoadedPage(page: ActivityPageData | undefined) {
   if (!page) {
     return {
       cancelableCount: 0,
+      retryableCount: 0,
       paused: false,
       activeCause: null,
       causes: [],
@@ -601,6 +604,7 @@ function normalizeLoadedPage(page: ActivityPageData | undefined) {
   }
   return {
     cancelableCount: page.cancelable,
+    retryableCount: page.retryable ?? 0,
     paused: page.paused,
     activeCause: page.cause,
     causes: page.causes,
@@ -704,8 +708,9 @@ function ActivityLoadedView({
   onPreview: (request: ActivityRequest) => void;
   onSelectInfo: (request: ActivityRequest | null) => void;
 }) {
-  const { cancelableCount, paused, activeCause, causes, total, filters } =
+  const { cancelableCount, retryableCount, paused, activeCause, causes, total, filters } =
     normalizeLoadedPage(page);
+  const retryStatus = retryAllStatus(activeStatus);
   const emptyTitle = (isQueueView ? QUEUE_EMPTY_STATE : HISTORY_EMPTY_STATE).title;
 
   return (
@@ -723,15 +728,20 @@ function ActivityLoadedView({
         active={activeStatus}
         onChange={onSetActiveStatus}
         action={
-          <ActivityQueueToolbarActions
-            isQueueView={isQueueView}
-            canPauseQueue={canPauseQueue}
-            cancelableCount={cancelableCount}
-            paused={paused}
-            pausePending={jobActions.pauseMutation.isPending}
-            onTogglePause={() => jobActions.pauseMutation.mutate(!paused)}
-            onConfirmCancelAll={onOpenConfirmCancelAll}
-          />
+          <>
+            <ActivityQueueToolbarActions
+              isQueueView={isQueueView}
+              canPauseQueue={canPauseQueue}
+              cancelableCount={cancelableCount}
+              paused={paused}
+              pausePending={jobActions.pauseMutation.isPending}
+              onTogglePause={() => jobActions.pauseMutation.mutate(!paused)}
+              onConfirmCancelAll={onOpenConfirmCancelAll}
+            />
+            {retryStatus && retryableCount > 0 ? (
+              <ActivityRetryAll status={retryStatus} count={retryableCount} />
+            ) : null}
+          </>
         }
       />
       <ActivityStatusBanners

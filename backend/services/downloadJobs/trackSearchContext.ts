@@ -243,12 +243,26 @@ async function resolveReleaseGroup(track: DownloadTrackFields): Promise<ReleaseG
     if (!isMetadataNotFoundError(error)) state.unreachable = true;
   };
   const songReleaseGroup = async () => {
-    const id = await findTrackReleaseGroup({
-      artistMbid: safeMbid,
-      artistName: safeArtist,
-      trackName: String(track.trackName || "").trim(),
-      albumName: "",
-    });
+    const id = await findTrackReleaseGroup(
+      {
+        artistMbid: safeMbid,
+        artistName: safeArtist,
+        trackName: String(track.trackName || "").trim(),
+        albumName: "",
+      },
+      {
+        // A release that does not list the song gives way to the next one, and
+        // a release that cannot be read stops the search.
+        accept: async (albumMbid) => {
+          const held = await holdsTrack(albumMbid, track);
+          if (held === null) {
+            state.unreachable = true;
+            return null;
+          }
+          return held;
+        },
+      },
+    );
     if (!id || !(await holds(id))) return state.unreachable ? UNREACHABLE : null;
     const album = await fetchReleaseContext(id);
     return { id, title: album?.albumName ?? "", releaseYear: album?.releaseYear ?? null };

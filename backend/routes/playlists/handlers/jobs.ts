@@ -6,9 +6,11 @@ import path from "path";
 import {
   downloadCause,
   downloadTracker,
+  isMissingJobStatus,
   jobStatusSchema,
 } from "../../../services/downloadJobs/downloadTracker.ts";
-import { activityCauseKey } from "../../../../lib/activity.ts";
+import { isDownloadJobCancelled } from "../../../services/downloadJobs/downloadCancellation.ts";
+import { RETRY_ALL_STATUSES, activityCauseKey } from "../../../../lib/activity.ts";
 import { isVariousArtistsCredit } from "../../../../lib/artistCredit.ts";
 import { flowPlaylistConfig } from "../../../services/playlists/flowPlaylistConfig.ts";
 import {
@@ -31,6 +33,7 @@ import {
   cancelTrackDownload,
   cancelTrackDownloads,
   retryTrackDownload,
+  retryTrackDownloads,
 } from "../../../services/albumJobs.ts";
 import {
   LIBRARY_JOB_TYPE,
@@ -143,7 +146,8 @@ function getAccessibleManualSearchJob(
   if (!job) return null;
   if (mode === "replacement") return canReplaceJob(user, job, playlistId) ? job : null;
   if (!canAccessJobThroughPlaylist(user, job, playlistId)) return null;
-  return job.status === "failed" && !job.upgradeForJobId ? job : null;
+  if (!isMissingJobStatus(job.status) || job.upgradeForJobId) return null;
+  return job.requestGroupId && isDownloadJobCancelled(job.id) ? null : job;
 }
 
 function toPublicJob(
@@ -265,12 +269,11 @@ function listWantedJobs(user: RequestUser | undefined) {
       continue;
     }
     const publicJob = toPublicJob(job, profile, readOnlyRoots, downloadRoot);
-    const isWanted =
-      job.status === "failed"
-        ? !job.upgradeForJobId
-        : job.status === "done" &&
-          publicJob.qualityOwned === true &&
-          publicJob.qualityState !== "preferred";
+    const isWanted = isMissingJobStatus(job.status)
+      ? !job.upgradeForJobId
+      : job.status === "done" &&
+        publicJob.qualityOwned === true &&
+        publicJob.qualityState !== "preferred";
     if (!isWanted) continue;
     potentialWanted.push({ job, publicJob });
   }
@@ -822,6 +825,33 @@ export default new Hono<AppEnv>()
       } catch (error) {
         return c.json(
           { error: "Failed to cancel downloads", message: asAppError(error)?.message },
+          500,
+        );
+      }
+    },
+  )
+  .post(
+    "/jobs/retry",
+    requireAuth,
+    validate("query", v.object({ status: v.picklist(RETRY_ALL_STATUSES) })),
+    async (c) => {
+      const user = c.var.user;
+      const { status } = c.req.valid("query");
+      const jobIds = downloadTracker
+        .getByStatus(status)
+        .filter((job) => canControlJob(user, job))
+        .map((job) => job.id);
+      try {
+        const result = isDownloadOwnerProcess()
+          ? await retryTrackDownloads(jobIds)
+          : await requestDownloadOwner("retryTrackDownloads", [jobIds], {
+              timeoutMs: 2 * 60 * 1000,
+            });
+        invalidateRequestsCache();
+        return c.json(result, 200);
+      } catch (error) {
+        return c.json(
+          { error: "Failed to retry downloads", message: asAppError(error)?.message },
           500,
         );
       }

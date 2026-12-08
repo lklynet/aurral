@@ -316,6 +316,59 @@ test("cancelling all downloads stops only the active jobs the user controls, or 
   assert.equal(getJob(other).status, "cancelled");
 });
 
+test("retrying all downloads requeues only the cancelled jobs the user controls", async () => {
+  await downloadWorker.stopAndDrain();
+  vi.spyOn(downloadWorker, "start").mockImplementation(async () => {});
+  const fixture = createLibraryAlbum({ trackCount: 6 });
+  const cancelled = fixture.jobFor(0);
+  const failed = fixture.jobFor(1);
+  const cancelledOther = fixture.jobFor(2);
+  const pending = fixture.jobFor(3);
+  const finished = fixture.jobFor(4);
+  for (const id of [cancelled, failed, pending, finished]) {
+    history.recordTrackJobQueued(getJob(id), { id: 3, username: "owner", role: "user" });
+  }
+  history.recordTrackJobQueued(getJob(cancelledOther), { id: 4, username: "other", role: "user" });
+  downloadTracker.setCancelled(cancelled);
+  downloadTracker.setCancelled(cancelledOther);
+  downloadTracker.setFailed(failed, "Provider lost the request");
+  downloadTracker.setDone(finished, "/disposable/finished.flac");
+  requestUser = testUser(3, "user");
+
+  const retryable = async (query: string) =>
+    (await apiRequest<{ retryable?: number }>(`/api/requests/page?${query}&refresh=1`)).body
+      .retryable;
+  assert.equal(await retryable("view=history&status=cancelled"), 1);
+  assert.equal(await retryable("view=history&status=failed"), 0);
+  assert.equal(await retryable("view=history"), 0);
+  assert.equal(await retryable("view=queue"), undefined);
+
+  assert.equal((await apiRequest("/api/playlists/jobs/retry", "POST")).status, 400);
+  assert.equal((await apiRequest("/api/playlists/jobs/retry?status=failed", "POST")).status, 400);
+
+  const cancelledRetry = await apiRequest("/api/playlists/jobs/retry?status=cancelled", "POST");
+  assert.equal(cancelledRetry.status, 200);
+  assert.deepEqual(cancelledRetry.body, { retried: 1, skipped: 0 });
+  assert.equal(getJob(cancelled).status, "pending");
+  assert.equal(getJob(cancelled).retryCycle, true);
+  assert.equal(cancellation.isDownloadJobCancelled(cancelled), false);
+  assert.equal(getJob(cancelledOther).status, "cancelled");
+  assert.equal(getJob(failed).status, "failed");
+
+  assert.equal(getJob(pending).status, "pending");
+  assert.equal(getJob(finished).status, "done");
+
+  assert.deepEqual((await apiRequest("/api/playlists/jobs/retry?status=cancelled", "POST")).body, {
+    retried: 0,
+    skipped: 0,
+  });
+  const { retryTrackDownloads } = await import("../../backend/services/albumJobs.ts");
+  assert.deepEqual(await retryTrackDownloads(["no-such-job", finished, cancelledOther]), {
+    retried: 1,
+    skipped: 2,
+  });
+});
+
 test("a Library requester can retry failed and stalled downloads without duplicating active work", async () => {
   await downloadWorker.stopAndDrain();
   vi.spyOn(downloadWorker, "start").mockImplementation(async () => {});

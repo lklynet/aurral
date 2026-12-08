@@ -409,6 +409,15 @@ export async function retryTrackDownload(jobId: string) {
   return result;
 }
 
+export async function retryTrackDownloads(jobIds: string[]) {
+  let retried = 0;
+  for (const jobId of jobIds) {
+    const result = await retryTrackDownload(jobId);
+    if (!result.statusCode) retried += 1;
+  }
+  return { retried, skipped: jobIds.length - retried };
+}
+
 export async function cancelLibraryTrackJobs(
   track: Pick<LibraryTrack, "mbid" | "title" | "artistName">,
   ownerNames: string[] = [],

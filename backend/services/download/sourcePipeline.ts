@@ -17,7 +17,7 @@ import {
   type PipelineStep,
 } from "../downloadJobs/downloadTracker.ts";
 import { deferForInactiveOwner } from "../downloadJobs/playlistOwnerStatus.ts";
-import { resolveDownloadRoot } from "../downloadPaths.ts";
+import { AURRAL_FLOWS_DIR, resolveDownloadRoot } from "../downloadPaths.ts";
 import { readOnlyFolderPaths } from "../libraryFolders.ts";
 import { isLibraryScanActive, scheduleLibraryScan } from "../libraryScanWorker.ts";
 import {
@@ -327,7 +327,11 @@ async function handleSearch(
   );
   let results: TrackResult[];
   try {
-    results = await tracks.search(resolvedTrack, { upgrade: searchUpgrade(payload), denied });
+    results = await tracks.search(resolvedTrack, {
+      upgrade: searchUpgrade(payload),
+      denied,
+      ephemeral: String(payload.destination || "").startsWith(`${AURRAL_FLOWS_DIR}/`),
+    });
   } catch (error) {
     if (!(error instanceof DownloadSourceError)) throw error;
     return helpers.failOrTryNextSource(payload, job, `search failed: ${error.message}`);
