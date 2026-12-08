@@ -2211,7 +2211,6 @@ export class DownloadTracker {
   removeJob(id: string) {
     const job = this.getJob(id);
     if (!job) return false;
-    if (job.playlistType === "library") markLibraryDownloadsChanged();
     discardReviewFiles([job]);
     cancelDownloadJob(id);
     this.clearSlskdPipelineState(id);
