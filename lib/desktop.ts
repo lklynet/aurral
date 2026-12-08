@@ -13,7 +13,13 @@ export const DESKTOP_API_FEATURE = "desktopApp";
 
 export const DESKTOP_HUB_SIGN_IN_FEATURE = "desktopHubSignIn";
 
-export const SIGN_IN_CALLBACK_PATHS = ["/connect/callback", "/api/auth/hub/callback"] as const;
+export const DESKTOP_OIDC_SIGN_IN_FEATURE = "desktopOidcSignIn";
+
+export const SIGN_IN_CALLBACK_PATHS = [
+  "/connect/callback",
+  "/api/auth/hub/callback",
+  "/api/auth/oidc/callback",
+] as const;
 
 export type SignInCallbackPath = (typeof SIGN_IN_CALLBACK_PATHS)[number];
 
