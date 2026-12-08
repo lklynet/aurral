@@ -36,17 +36,27 @@ function decodeHtmlEntities(input: string) {
   });
 }
 
+function stripHtmlTags(input: string) {
+  let out = "";
+  let inTag = false;
+  for (const ch of input) {
+    if (ch === "<") inTag = true;
+    else if (ch === ">") inTag = false;
+    else if (!inTag) out += ch;
+  }
+  return out;
+}
+
 function stripMarkup(input: string, keepBold = false) {
-  const markdown = decodeHtmlEntities(
+  const withoutTags = stripHtmlTags(
     input
       .replace(/<br\s*\/?>/gi, "\n")
       .replace(/<li\b[^>]*>/gi, "\n- ")
       .replace(/<h([1-6])\b[^>]*>/gi, (_, level: string) => `\n${"#".repeat(Number(level))} `)
       .replace(/<\/(?:p|div|li|h[1-6]|ul|ol|blockquote)>/gi, "\n")
-      .replace(/<\/?(?:strong|b)\b[^>]*>/gi, "**")
-      .replace(/<[^>]*>/g, "")
-      .replace(/\[([^\]]+)\]\([^)]+\)/g, "$1"),
+      .replace(/<\/?(?:strong|b)\b[^>]*>/gi, "**"),
   );
+  const markdown = decodeHtmlEntities(withoutTags.replace(/\[([^\]]+)\]\([^)]+\)/g, "$1"));
   return keepBold ? markdown : markdown.replace(/\*\*([^*]+)\*\*/g, "$1");
 }
 
