@@ -298,6 +298,10 @@ test("Wanted lists a cancelled download so it can be searched again", async () =
     `${baseUrl}/api/playlists/jobs/${cancelled}/manual-search/sources?mode=missing`,
   );
   assert.equal(sources.status, 200);
+  const albumTrackSources = await fetch(
+    `${baseUrl}/api/playlists/jobs/${cancelledAlbumTrack}/manual-search/sources?mode=missing`,
+  );
+  assert.equal(albumTrackSources.status, 404);
 
   assert.equal(await searchAllMissing(), 1);
   assert.equal(getJob(cancelled).status, "pending");
@@ -315,6 +319,8 @@ test("Wanted leaves out a cancelled upgrade", async () => {
     wanted.some((job) => job.id === upgrade),
     false,
   );
+  assert.equal(await searchAllMissing(), 0);
+  assert.equal(getJob(upgrade).status, "cancelled");
 });
 
 test("/api/playlists/wanted returns only missing and cutoff-unmet jobs with active upgrade state", async () => {

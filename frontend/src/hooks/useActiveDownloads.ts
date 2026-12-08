@@ -1,10 +1,11 @@
-import { useEffect, useMemo } from "react";
+import { useMemo } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { parseResponse } from "hono/client";
 import { queryClient, queryKeys } from "../queryClient.ts";
 import { libraryDownloadsClient } from "../utils/api/clients/libraryDownloads.ts";
 import type { ActiveDownloadTrack } from "../utils/activeDownloads.ts";
 import {
+  ACTIVE_DOWNLOAD_POLL_MS,
   activeDownloadsPollInterval,
   hasActiveDownloads,
   indexActiveDownloads,
@@ -14,7 +15,7 @@ import {
   normalizeActiveDownloads,
   shouldRefetchActiveDownloads,
 } from "../utils/activeDownloads.ts";
-import { useWebSocketChannel } from "./useWebSocket.ts";
+import { useWebSocketStatus } from "./useWebSocket.ts";
 
 const fetchActiveDownloads = async ({ signal }: { signal: AbortSignal }) =>
   normalizeActiveDownloads(
@@ -34,7 +35,7 @@ const sharedIndex = (data: Parameters<typeof indexActiveDownloads>[0]) => {
   return index;
 };
 
-const refetchActiveDownloads = () => {
+export const refetchActiveDownloads = () => {
   if (typeof document !== "undefined" && !shouldRefetchActiveDownloads(document.visibilityState)) {
     return;
   }
@@ -42,18 +43,12 @@ const refetchActiveDownloads = () => {
 };
 
 export function useActiveDownloads() {
-  const { isConnected } = useWebSocketChannel("library", (message) => {
-    if (message.type === "library_downloads_changed") refetchActiveDownloads();
-  });
-
-  useEffect(() => {
-    if (isConnected) refetchActiveDownloads();
-  }, [isConnected]);
+  const isConnected = useWebSocketStatus();
 
   const { data } = useQuery({
     queryKey: queryKeys.activeDownloads,
     queryFn: fetchActiveDownloads,
-    staleTime: 5_000,
+    staleTime: ACTIVE_DOWNLOAD_POLL_MS,
     refetchInterval: (query) =>
       activeDownloadsPollInterval(isConnected, hasActiveDownloads(query.state.data)),
   });
