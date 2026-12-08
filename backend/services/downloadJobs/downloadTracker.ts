@@ -50,6 +50,7 @@ import {
   type RejectedSourceEntry,
 } from "./rejectedSources.ts";
 import { discardReviewFile, discardHeldFile } from "./reviewFiles.ts";
+import { markLibraryDownloadsChanged } from "./libraryDownloadsChanged.ts";
 
 export const NO_RELEASE_REASON =
   "The requested release could not be resolved; searching for the track";
@@ -1754,6 +1755,7 @@ export class DownloadTracker {
       ...this._qualitySqlArgs(job),
       ...this._tailInsertSqlArgs(job),
     );
+    if (job.playlistType === "library") markLibraryDownloadsChanged();
   }
 
   _update(job: DownloadJob) {
@@ -1776,6 +1778,7 @@ export class DownloadTracker {
       job.id,
     );
     if (ENDED_STATUSES.has(job.status)) this._dropHeldForReview(job);
+    if (job.playlistType === "library") markLibraryDownloadsChanged();
   }
 
   _buildNewJobTrackFields(track: DownloadTrackInput) {
@@ -2192,10 +2195,12 @@ export class DownloadTracker {
   removeJob(id: string) {
     const job = this.getJob(id);
     if (!job) return false;
+    if (job.playlistType === "library") markLibraryDownloadsChanged();
     discardReviewFiles([job]);
     cancelDownloadJob(id);
     this.clearSlskdPipelineState(id);
     deleteStmt.run(id);
+    if (job.playlistType === "library") markLibraryDownloadsChanged();
     return true;
   }
 
@@ -2777,6 +2782,7 @@ export class DownloadTracker {
     discardReviewFiles(jobs);
     cancelDownloadJobs(ids);
     deleteJobRows(ids);
+    if (jobs.some((job) => job.playlistType === "library")) markLibraryDownloadsChanged();
     for (const id of ids) {
       this.slskdDispatched.delete(id);
     }

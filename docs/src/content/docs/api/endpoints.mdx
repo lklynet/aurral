@@ -63,7 +63,8 @@ Subscriptions use the `status`, `downloads`, `discovery`, `library`, and
 `playlists` channels. The `library` channel sends a `library_scan_completed` message after Aurral
 refreshes the Library. It carries `albumMbids` and `artistMbids`, the albums and artists of the
 files the scan added. Both are empty when nothing changed, and `null` when clients should refresh
-everything.
+everything. It also sends `library_downloads_changed` when a Library download enters or finishes,
+so clients can refetch `/api/library/downloads/active` instead of polling it.
 
 For local password authentication, connect with the session token as
 `/ws?token=SESSION_TOKEN`. Aurral also accepts reverse-proxy identity and LAN

@@ -97,6 +97,19 @@ export const hasActiveDownloads = (data: Partial<ActiveDownloads> | null | undef
   return active.albums.length > 0 || active.artists.length > 0 || active.tracks.length > 0;
 };
 
+export const ACTIVE_DOWNLOAD_POLL_MS = 5_000;
+
+// While the socket is connected the server says when the active list changed,
+// so polling it again would repeat the work the signal just saved. Without the
+// socket, the poll is the only way to see a download start or finish.
+export const activeDownloadsPollInterval = (socketConnected: boolean, active: boolean) =>
+  socketConnected || !active ? false : ACTIVE_DOWNLOAD_POLL_MS;
+
+// A polled query pauses while the tab is hidden, so a pushed change must not
+// refetch there either. The query stays stale and the focus refetch catches up.
+export const shouldRefetchActiveDownloads = (visibilityState: string) =>
+  visibilityState !== "hidden";
+
 export const addActiveDownload = (
   data: Partial<ActiveDownloads> | null | undefined,
   {
