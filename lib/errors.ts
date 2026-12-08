@@ -16,6 +16,11 @@ export function asAppError(error: unknown): AppError | undefined {
   return error instanceof Error ? error : undefined;
 }
 
+// An error a retry answers the same way, such as a server with no endpoint to
+// read, so a worker can fail it instead of spending its attempts.
+export const isPermanentError = (error: unknown) =>
+  typeof error === "object" && error !== null && "permanent" in error && error.permanent === true;
+
 export function errorResponseText(
   error: AppError | undefined,
   key: "message" | "error" | "description",
