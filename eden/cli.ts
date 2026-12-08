@@ -6,6 +6,7 @@ import * as v from "valibot";
 import { AurralApi, aurralEnv, withAurral, writeAurralEnv, writeAuthority } from "./aurral.ts";
 import { loadCatalogue } from "./catalogue/catalogue.ts";
 import { notCovered } from "./coverage.ts";
+import { parseBasePath } from "../backend/config/basePath.ts";
 import { generateLibrary, generateWorld } from "./library/generate.ts";
 import { seedAurral } from "./seed.ts";
 import { isOwnKey } from "../lib/ownKey.ts";
@@ -73,7 +74,7 @@ function summary(ports: Ports) {
     });
   console.log(`
 Eden is up for ${REPO_ROOT}
-  App         http://127.0.0.1:${ports.aurralWeb} once "pnpm eden dev" runs (API ${ports.aurralApi})
+  App         http://127.0.0.1:${ports.aurralWeb}${parseBasePath(process.env.BASE_PATH)}/ once "pnpm eden dev" runs (API ${ports.aurralApi})
   Admin       ${LOGIN.username} / ${LOGIN.password}
   User        ${LISTENER.username} / ${LISTENER.password}
   Metadata    http://127.0.0.1:${ports.metadata}

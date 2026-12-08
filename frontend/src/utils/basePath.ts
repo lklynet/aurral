@@ -12,7 +12,11 @@ export const normalizeBasePathWithTrailingSlash = (baseUrl: string | undefined) 
 };
 
 export const getAppBasePath = () =>
-  normalizeBasePath(import.meta.env.VITE_BASE_PATH || import.meta.env.BASE_URL);
+  import.meta.env.VITE_HOSTED
+    ? "/"
+    : normalizeBasePath(
+        import.meta.env.DEV ? import.meta.env.BASE_URL : new URL(document.baseURI).pathname,
+      );
 
 export const stripBasePath = (pathname: string, base: string) =>
   base === "/" ? pathname : pathname.slice(base.length) || "/";

@@ -1,4 +1,5 @@
 import * as v from "valibot";
+import { apiUrl } from "../aurral.ts";
 import { LOGIN } from "../state.ts";
 import { json, jsonBody, local, until, type Service } from "./service.ts";
 
@@ -47,7 +48,7 @@ export const koito: Service = {
     const found = v.parse(
       songs,
       await json(
-        `${local(ports.aurralApi)}/rest/search3?${new URLSearchParams({
+        `${apiUrl(ports)}/rest/search3?${new URLSearchParams({
           u: LOGIN.username,
           p: LOGIN.password,
           v: "1.16.1",

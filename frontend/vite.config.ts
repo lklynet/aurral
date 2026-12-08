@@ -6,8 +6,8 @@ import fs from "node:fs/promises";
 import path from "node:path";
 import { promisify } from "node:util";
 import { brotliCompress, constants, gzip } from "node:zlib";
+import { parseBasePath } from "../backend/config/basePath.ts";
 import { resolveAppVersion } from "../lib/app-version.ts";
-import { normalizeBasePathWithTrailingSlash } from "./src/utils/basePath.ts";
 
 const appVersion = resolveAppVersion({
   envValue: globalThis.process.env.VITE_APP_VERSION,
@@ -67,17 +67,16 @@ const hostedSite = (): Plugin => ({
 export default defineConfig(({ mode }) => {
   const env = loadEnv(mode, cwd(), "");
   const hosted = mode === "hosted";
-  const basePath = hosted ? "/" : normalizeBasePathWithTrailingSlash(env.VITE_BASE_PATH || "/");
   const isDev = mode === "development";
+  const prefix = isDev ? parseBasePath(env.BASE_PATH) : "";
   const apiTarget = env.AURRAL_API_PROXY_TARGET || "http://localhost:3001";
 
   return {
-    base: isDev ? "/" : basePath,
+    base: isDev || hosted ? `${prefix}/` : "./",
     define: {
       "import.meta.env.VITE_APP_VERSION": JSON.stringify(appVersion),
       "import.meta.env.VITE_RELEASE_CHANNEL": JSON.stringify(releaseChannel),
       "import.meta.env.VITE_HOSTED": JSON.stringify(hosted),
-      ...(hosted && { "import.meta.env.VITE_BASE_PATH": JSON.stringify("/") }),
     },
     plugins: [
       react(),
@@ -104,22 +103,23 @@ export default defineConfig(({ mode }) => {
           background_color: "#000000",
           display: "standalone",
           orientation: "portrait",
-          start_url: basePath,
+          start_url: "./",
+          scope: "./",
           icons: [
             {
-              src: `${basePath}icons/aurral-icon-192.png`,
+              src: "icons/aurral-icon-192.png",
               sizes: "192x192",
               type: "image/png",
               purpose: "any",
             },
             {
-              src: `${basePath}icons/aurral-icon-512.png`,
+              src: "icons/aurral-icon-512.png",
               sizes: "512x512",
               type: "image/png",
               purpose: "any",
             },
             {
-              src: `${basePath}icons/aurral-icon-maskable-512.png`,
+              src: "icons/aurral-icon-maskable-512.png",
               sizes: "512x512",
               type: "image/png",
               purpose: "maskable",
@@ -185,7 +185,7 @@ export default defineConfig(({ mode }) => {
     server: {
       port: 3000,
       proxy: {
-        "/api": {
+        [`${prefix}/api`]: {
           target: apiTarget,
           changeOrigin: false,
           xfwd: true,
@@ -194,13 +194,13 @@ export default defineConfig(({ mode }) => {
           timeout: 60000,
           proxyTimeout: 60000,
         },
-        "/sso/callback": {
+        [`${prefix}/sso/callback`]: {
           target: apiTarget,
           changeOrigin: true,
           xfwd: true,
           secure: false,
         },
-        "/ws": {
+        [`${prefix}/ws`]: {
           target: apiTarget.replace(/^http/, "ws"),
           ws: true,
         },

@@ -491,7 +491,9 @@ const SECTION_ARTWORK_GETTERS: Record<
     return playlist ? { image: resolveAuthenticatedApiAssetUrl(playlist.artworkUrl) } : null;
   },
   recentReleases: ({ recentReleases }) =>
-    recentReleases[0] ? { image: recentReleases[0].coverUrl } : null,
+    recentReleases[0]
+      ? { image: resolveAuthenticatedApiAssetUrl(recentReleases[0].coverUrl) }
+      : null,
   news: ({ newsArticles }) => {
     const article = newsArticles[0];
     return article

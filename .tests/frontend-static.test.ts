@@ -3,12 +3,13 @@ import fs from "node:fs/promises";
 import http from "node:http";
 import os from "node:os";
 import path from "node:path";
-import { brotliDecompressSync } from "node:zlib";
+import { brotliDecompressSync, gunzipSync } from "node:zlib";
 import { getRequestListener } from "@hono/node-server";
 import { afterAll, beforeAll, test } from "vite-plus/test";
 import { serveFrontend } from "../backend/routes/frontend.ts";
 import { createMockHttpServer } from "./helpers/backendTestHarness.ts";
 
+const HTML = '<head><base href="/"></head>html';
 const dist = await fs.mkdtemp(path.join(os.tmpdir(), "aurral-frontend-dist-"));
 let server: Awaited<ReturnType<typeof createMockHttpServer>>;
 
@@ -16,9 +17,8 @@ beforeAll(async () => {
   await fs.mkdir(path.join(dist, "assets"));
   await Promise.all(
     Object.entries({
-      "index.html": "html",
-      "index.html.br": "html-br",
-      "index.html.gz": "html-gz",
+      "index.html": "<head></head>html",
+      "index.html.br": "stale",
       "assets/app.js": "js",
       "assets/app.js.gz": "js-gz",
       "assets/plain.js": "plain",
@@ -32,23 +32,34 @@ afterAll(async () => {
   await fs.rm(dist, { recursive: true, force: true });
 });
 
-const get = (pathname: string, acceptEncoding?: string) =>
+const get = (pathname: string, acceptEncoding?: string, origin = server.url) =>
   new Promise<{ body: string; encoding?: string; type?: string; vary?: string }>(
     (resolve, reject) => {
       const headers = acceptEncoding === undefined ? {} : { "Accept-Encoding": acceptEncoding };
       http
-        .get(`${server.url}${pathname}`, { headers }, (res) => {
-          let body = "";
-          res.setEncoding("utf8");
-          res.on("data", (chunk: string) => (body += chunk));
-          res.on("end", () =>
-            resolve({
-              body,
-              encoding: res.headers["content-encoding"],
-              type: res.headers["content-type"],
-              vary: res.headers.vary,
-            }),
-          );
+        .get(`${origin}${pathname}`, { headers }, (res) => {
+          const chunks: Buffer[] = [];
+          res.on("data", (chunk: Buffer) => chunks.push(chunk));
+          res.on("end", () => {
+            try {
+              const raw = Buffer.concat(chunks);
+              const isHtml = res.headers["content-type"]?.includes("html");
+              const decoded =
+                isHtml && res.headers["content-encoding"] === "br"
+                  ? brotliDecompressSync(raw)
+                  : isHtml && res.headers["content-encoding"] === "gzip"
+                    ? gunzipSync(raw)
+                    : raw;
+              resolve({
+                body: decoded.toString("utf8"),
+                encoding: res.headers["content-encoding"],
+                type: res.headers["content-type"],
+                vary: res.headers.vary,
+              });
+            } catch (error) {
+              reject(error);
+            }
+          });
         })
         .on("error", reject);
     },
@@ -60,9 +71,10 @@ test("serves the best precompressed file the client accepts", async () => {
     ["/assets/app.js", "br", "js", undefined],
     ["/assets/app.js", undefined, "js", undefined],
     ["/assets/plain.js", "gzip, br", "plain", undefined],
-    ["/library", "gzip, deflate, br", "html-br", "br"],
-    ["/library", "br;q=0, gzip", "html-gz", "gzip"],
-    ["/library", "identity", "html", undefined],
+    ["/library", "gzip, deflate, br", HTML, "br"],
+    ["/library", "br;q=0, gzip", HTML, "gzip"],
+    ["/library", "identity", HTML, undefined],
+    ["/index.html", "identity", HTML, undefined],
   ] as const;
   for (const [pathname, acceptEncoding, body, encoding] of cases) {
     const res = await get(pathname, acceptEncoding);
@@ -151,5 +163,19 @@ test("injects route modulepreload links from the Vite manifest", async () => {
   } finally {
     await manifestServer?.close();
     await fs.rm(manifestDist, { recursive: true, force: true });
+  }
+});
+
+test("prefixes the base tag with BASE_PATH on deep routes", async () => {
+  const prefixed = await createMockHttpServer(
+    getRequestListener(serveFrontend(dist, "/aurral").fetch),
+  );
+  try {
+    for (const pathname of ["/artist/123", "/index.html"]) {
+      const res = await get(pathname, "br", prefixed.url);
+      assert.equal(res.body, '<head><base href="/aurral/"></head>html', pathname);
+    }
+  } finally {
+    await prefixed.close();
   }
 });

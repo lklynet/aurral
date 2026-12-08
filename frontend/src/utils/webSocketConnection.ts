@@ -10,7 +10,7 @@ import {
 import { API_BASE_URL, getRequestToken } from "./api/core.ts";
 
 function getWsUrl() {
-  const url = new URL("/ws", new URL(API_BASE_URL, window.location.href));
+  const url = new URL("../ws", new URL(`${API_BASE_URL}/`, window.location.href));
   url.protocol = url.protocol === "https:" ? "wss:" : "ws:";
   const token = getRequestToken();
   if (token) url.searchParams.set("token", token);

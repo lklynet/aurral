@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import * as v from "valibot";
 import { test } from "vite-plus/test";
+import { apiUrl } from "../aurral.ts";
 import { subsonic } from "../seed.ts";
 import { LOGIN } from "../state.ts";
 import { api, ports, until } from "./eden.ts";
@@ -46,7 +47,7 @@ test("a Subsonic client browses the seeded Library and plays a track", async () 
   assert.equal(played.length, 10);
 
   const stream = await fetch(
-    `http://127.0.0.1:${ports.aurralApi}/rest/stream?${new URLSearchParams({
+    `${apiUrl(ports)}/rest/stream?${new URLSearchParams({
       u: LOGIN.username,
       p: LOGIN.password,
       v: "1.16.1",

@@ -1,3 +1,4 @@
+import { parseBasePath } from "../../backend/config/basePath.ts";
 import { local, type Service } from "./service.ts";
 
 const ADMIN_GROUP = "admins";
@@ -13,7 +14,7 @@ export const sso: Service = {
     OIDC_ISSUER: local(ports.oidc),
     OIDC_CLIENT_ID: "aurral",
     OIDC_CLIENT_SECRET: "eden",
-    OIDC_REDIRECT_URI: `${local(ports.aurralWeb)}/sso/callback`,
+    OIDC_REDIRECT_URI: `${local(ports.aurralWeb)}${parseBasePath(process.env.BASE_PATH)}/sso/callback`,
     OIDC_GROUPS_CLAIM: "groups",
     OIDC_ADMIN_GROUPS: ADMIN_GROUP,
     AUTH_PROXY_ENABLED: "true",

@@ -10,6 +10,7 @@ import {
   selectLink,
   verifyLiveHubLinkForSignIn,
 } from "./hubLink.ts";
+import { basePath } from "../config/basePath.ts";
 import { isOidcOnly } from "./oidcAuth.ts";
 import { getShareInstance, SHARE_ORIGIN } from "./shareLinks/store.ts";
 
@@ -33,7 +34,6 @@ type PendingLogin = {
   requestId: string;
   origin: string;
   transactionId: string;
-  basePath: string;
   expiresAt: number;
 };
 
@@ -58,12 +58,10 @@ const pendingExchanges = new Map<string, PendingExchange>();
 
 export class HubSignInError extends Error {
   status: 400 | 401 | 403 | 409 | 429 | 502 | 503;
-  basePath: string;
 
-  constructor(status: 400 | 401 | 403 | 409 | 429 | 502 | 503, message: string, basePath = "") {
+  constructor(status: 400 | 401 | 403 | 409 | 429 | 502 | 503, message: string) {
     super(message);
     this.status = status;
-    this.basePath = basePath;
   }
 }
 
@@ -111,14 +109,6 @@ function transactionCookie(value: string, secure: boolean, maxAge?: number): str
 
 export function clearedHubTransactionCookie(secure: boolean): string {
   return transactionCookie("", secure, 0);
-}
-
-function normalizeBasePath(basePath: string | undefined): string {
-  if (!basePath || basePath === "/") return "";
-  if (!basePath.startsWith("/") || basePath.startsWith("//") || /[\r\n\\]/.test(basePath)) {
-    return "";
-  }
-  return basePath.replace(/\/+$/, "");
 }
 
 function isValidLoopbackPort(portValue: string) {
@@ -178,7 +168,6 @@ function buildHubSignInUrl(origin: string, requestId: string, state: string): st
 function throwForFailedHubLinkVerification(
   verified: Exclude<Awaited<ReturnType<typeof verifyLiveHubLinkForSignIn>>, { kind: "matched" }>,
   handle: string,
-  basePath: string,
 ): never {
   const errors: Record<
     typeof verified.kind,
@@ -200,10 +189,10 @@ function throwForFailedHubLinkVerification(
     },
   };
   const detail = errors[verified.kind];
-  throw new HubSignInError(detail.status, detail.message, basePath);
+  throw new HubSignInError(detail.status, detail.message);
 }
 
-async function verifyHubSignInCode(origin: string, requestId: string, code: string, basePath = "") {
+async function verifyHubSignInCode(origin: string, requestId: string, code: string) {
   const { id: instanceId, secret } = getShareInstance();
   const response = await hubRequest(origin, "/v1/sign-in/exchange", {
     method: "POST",
@@ -212,24 +201,24 @@ async function verifyHubSignInCode(origin: string, requestId: string, code: stri
   }).catch(() => null);
 
   if (!response) {
-    throw new HubSignInError(502, "Couldn't reach aurral.org to finish sign-in.", basePath);
+    throw new HubSignInError(502, "Couldn't reach aurral.org to finish sign-in.");
   }
   const parsed = response.ok
     ? v.safeParse(exchangeResponseSchema, await response.json().catch(() => null))
     : null;
   if (!parsed?.success) {
-    throw new HubSignInError(401, "That aurral.org sign-in expired or was already used.", basePath);
+    throw new HubSignInError(401, "That aurral.org sign-in expired or was already used.");
   }
 
   const { accountId, handle } = parsed.output;
   const verified = await verifyLiveHubLinkForSignIn(origin, accountId);
   if (verified.kind !== "matched") {
-    throwForFailedHubLinkVerification(verified, handle, basePath);
+    throwForFailedHubLinkVerification(verified, handle);
   }
 
   const user = userOps.getUserById(verified.userId);
   if (!user || user.status !== "active") {
-    throw new HubSignInError(403, "This account has been suspended or disabled.", basePath);
+    throw new HubSignInError(403, "This account has been suspended or disabled.");
   }
 
   return { accountId, handle, user };
@@ -252,11 +241,7 @@ function issueHubSignInSession(
   };
 }
 
-export async function startHubSignIn(params: {
-  origin: string;
-  basePath?: string;
-  secure: boolean;
-}) {
+export async function startHubSignIn(params: { origin: string; secure: boolean }) {
   if (!isDirectHubSignInEnabled()) return null;
 
   pruneExpired(pendingLogins);
@@ -274,7 +259,6 @@ export async function startHubSignIn(params: {
     throw new HubSignInError(400, "Invalid server origin.");
   }
 
-  const basePath = normalizeBasePath(params.basePath);
   const returnTo = `${originUrl.origin}${basePath}/api/auth/hub/callback`;
   const { requestId, expiresAt } = await requestHubSignIn(returnTo);
 
@@ -285,7 +269,6 @@ export async function startHubSignIn(params: {
     requestId,
     origin: SHARE_ORIGIN,
     transactionId,
-    basePath,
     expiresAt,
   });
 
@@ -400,18 +383,13 @@ export async function completeDesktopHubSignIn(params: {
 function assertHubBrowserSignInAllowed(
   cookieHeader: string | undefined,
   expectedTransactionId: string,
-  basePath = "",
 ) {
   const cookie = getTransactionCookie(cookieHeader);
   if (!cookie || !sameValue(cookie, expectedTransactionId)) {
-    throw new HubSignInError(400, "Sign-in must finish in the browser that started it.", basePath);
+    throw new HubSignInError(400, "Sign-in must finish in the browser that started it.");
   }
   if (!hubLinksEnabled() || isOidcOnly() || isProxyAuthEnabled()) {
-    throw new HubSignInError(
-      403,
-      "Sign in with aurral.org is turned off on this server.",
-      basePath,
-    );
+    throw new HubSignInError(403, "Sign in with aurral.org is turned off on this server.");
   }
 }
 
@@ -419,7 +397,7 @@ export async function handleHubSignInCallback(params: {
   code: string | undefined;
   state: string | undefined;
   cookieHeader: string | undefined;
-}): Promise<{ code: string; basePath: string }> {
+}): Promise<{ code: string }> {
   pruneExpired(pendingLogins);
   pruneExpired(pendingExchanges);
 
@@ -427,29 +405,19 @@ export async function handleHubSignInCallback(params: {
   const code = (params.code || "").trim();
   const pending = state ? pendingLogins.get(state) : undefined;
   if (state) pendingLogins.delete(state);
-  const basePath = pending?.basePath ?? "";
 
   if (!pending || pending.expiresAt <= Date.now()) {
-    throw new HubSignInError(400, "That sign-in session expired. Try signing in again.", basePath);
+    throw new HubSignInError(400, "That sign-in session expired. Try signing in again.");
   }
   if (!code) {
-    throw new HubSignInError(400, "Missing sign-in code from aurral.org.", basePath);
+    throw new HubSignInError(400, "Missing sign-in code from aurral.org.");
   }
-  assertHubBrowserSignInAllowed(params.cookieHeader, pending.transactionId, basePath);
+  assertHubBrowserSignInAllowed(params.cookieHeader, pending.transactionId);
 
-  const { accountId, user } = await verifyHubSignInCode(
-    pending.origin,
-    pending.requestId,
-    code,
-    basePath,
-  );
+  const { accountId, user } = await verifyHubSignInCode(pending.origin, pending.requestId, code);
 
   if (pendingExchanges.size >= MAX_PENDING_EXCHANGES) {
-    throw new HubSignInError(
-      503,
-      "Too many sign-in attempts in progress. Try again in a minute.",
-      basePath,
-    );
+    throw new HubSignInError(503, "Too many sign-in attempts in progress. Try again in a minute.");
   }
 
   const localCode = randomBytes(32).toString("base64url");
@@ -461,7 +429,7 @@ export async function handleHubSignInCallback(params: {
     expiresAt: Date.now() + EXCHANGE_TTL_MS,
   });
 
-  return { code: localCode, basePath: pending.basePath };
+  return { code: localCode };
 }
 
 function isLinkActiveForExchange(link: ReturnType<typeof selectLink.get>, entry: PendingExchange) {

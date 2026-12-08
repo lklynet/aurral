@@ -271,3 +271,34 @@ test("a hosted client does not reload when the server reports a different appVer
   assert.deepEqual(received, ["playlist_status"]);
   assert.deepEqual(reloads, []);
 });
+
+test("the WebSocket connects under the page's base path", async (t: import("vite-plus/test").TestContext) => {
+  const urls: string[] = [];
+  class FakeWebSocket {
+    static OPEN = 1;
+    readyState = 0;
+    constructor(url: string) {
+      urls.push(url);
+    }
+    send() {}
+    close() {}
+  }
+
+  vi.stubEnv("DEV", false);
+  vi.stubGlobal("sessionStorage", createStorage());
+  vi.stubGlobal("localStorage", createStorage());
+  vi.stubGlobal("window", browserWindow());
+  vi.stubGlobal("document", { baseURI: "https://aurral.example.com/aurral/" });
+  vi.stubGlobal("WebSocket", FakeWebSocket);
+  vi.resetModules();
+  t.onTestFinished(() => {
+    vi.unstubAllEnvs();
+    vi.unstubAllGlobals();
+  });
+
+  const webSocketConnection = await import("../../frontend/src/utils/webSocketConnection.ts");
+  const unsubscribe = webSocketConnection.subscribeToStatus(() => {});
+  unsubscribe();
+
+  assert.equal(urls[0], "wss://aurral.example.com/aurral/ws");
+});

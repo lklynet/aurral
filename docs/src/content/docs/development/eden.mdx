@@ -17,6 +17,8 @@ pnpm eden dev --all                # add every service
 
 Sign in as `test` / `password`. A second account, `listener` / `password`, is a regular user with ListenBrainz linked.
 
+To test a subpath install, run `BASE_PATH=/aurral pnpm eden dev` and the lab serves Aurral under `/aurral/`.
+
 | Command            | What it does                                                                                                   |
 | ------------------ | -------------------------------------------------------------------------------------------------------------- |
 | `pnpm eden up`     | Builds the lab and stops. Add `--with` or `--all` to add services                                              |

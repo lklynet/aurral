@@ -399,17 +399,14 @@ export default new Hono<AppEnv>()
       : "";
     const host = forwardedHost || (c.req.header("host") ?? "").trim();
     const protocol = c.var.protocol === "https" ? "https" : "http";
-    const basePath = c.req.query("base_path") ?? "";
-    const safePrefix = /^\/(?!\/).+/.test(basePath) ? basePath.replace(/\/+$/, "") : "";
     try {
       const login = await startHubSignIn({
         origin: `${protocol}://${host}`,
-        basePath: safePrefix,
         secure: isSecure(c),
       });
       if (!login) {
         return c.redirect(
-          `${safePrefix}/sso/complete#error=${encodeURIComponent("Sign in with aurral.org is turned off on this server.")}&provider=hub`,
+          `/sso/complete#error=${encodeURIComponent("Sign in with aurral.org is turned off on this server.")}&provider=hub`,
           302,
         );
       }
@@ -419,33 +416,23 @@ export default new Hono<AppEnv>()
       const message =
         error instanceof HubSignInError ? error.message : "Couldn't start aurral.org sign-in.";
       logger.warn("auth", "Hub sign-in start failed:", { message });
-      return c.redirect(
-        `${safePrefix}/sso/complete#error=${encodeURIComponent(message)}&provider=hub`,
-        302,
-      );
+      return c.redirect(`/sso/complete#error=${encodeURIComponent(message)}&provider=hub`, 302);
     }
   })
   .get("/hub/callback", async (c) => {
     try {
-      const { code, basePath } = await handleHubSignInCallback({
+      const { code } = await handleHubSignInCallback({
         code: c.req.query("code"),
         state: c.req.query("state"),
         cookieHeader: c.req.header("cookie"),
       });
-      return c.redirect(
-        `${basePath}/sso/complete#code=${encodeURIComponent(code)}&provider=hub`,
-        302,
-      );
+      return c.redirect(`/sso/complete#code=${encodeURIComponent(code)}&provider=hub`, 302);
     } catch (error) {
       const message =
         error instanceof HubSignInError ? error.message : "Sign in with aurral.org failed.";
-      const basePath = error instanceof HubSignInError ? error.basePath : "";
       logger.warn("auth", "Hub sign-in callback failed:", { message });
       c.header("Set-Cookie", clearedHubTransactionCookie(isSecure(c)));
-      return c.redirect(
-        `${basePath}/sso/complete#error=${encodeURIComponent(message)}&provider=hub`,
-        302,
-      );
+      return c.redirect(`/sso/complete#error=${encodeURIComponent(message)}&provider=hub`, 302);
     }
   })
   .post("/hub/exchange", validate("json", exchangeBody), (c) => {

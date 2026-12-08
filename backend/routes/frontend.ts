@@ -5,6 +5,7 @@ import { Hono, type Context } from "hono";
 import * as v from "valibot";
 import type { AppEnv } from "../middleware/requestUser.ts";
 import { sendFrom } from "../services/fileResponses.ts";
+import { basePath } from "../config/basePath.ts";
 import { sendViaNode } from "./shared/sendViaNode.ts";
 
 const uncached = new Set(["/oauth.html", "/spotify-oauth-callback.js"]);
@@ -57,16 +58,34 @@ const acceptedEncodings = (header = "") =>
       .map((part) => part.split(";", 1).join("")),
   );
 
-function buildRouteHtmlCache(dist: string): Map<string, EncodedHtml> {
+const encodeHtml = (html: string): EncodedHtml => {
+  const raw = Buffer.from(html, "utf8");
+  return {
+    raw,
+    br: brotliCompressSync(raw, { params: { [constants.BROTLI_PARAM_QUALITY]: 11 } }),
+    gz: gzipSync(raw, { level: 9 }),
+  };
+};
+
+const INDEX_KEY = "index.html";
+
+function buildRouteHtmlCache(dist: string, prefix: string): Map<string, EncodedHtml> {
   const cache = new Map<string, EncodedHtml>();
   const indexPath = path.join(dist, "index.html");
-  const manifestPath = path.join(dist, ".vite", "manifest.json");
-  if (!fs.existsSync(indexPath) || !fs.existsSync(manifestPath)) return cache;
+  if (!fs.existsSync(indexPath)) return cache;
 
   let indexHtml: string;
-  let manifest: Record<string, ManifestEntry>;
   try {
     indexHtml = fs.readFileSync(indexPath, "utf8");
+  } catch {
+    return cache;
+  }
+  indexHtml = indexHtml.replace("<head>", `<head><base href="${prefix}/">`);
+  cache.set(INDEX_KEY, encodeHtml(indexHtml));
+
+  const manifestPath = path.join(dist, ".vite", "manifest.json");
+  let manifest: Record<string, ManifestEntry>;
+  try {
     manifest = v.parse(manifestSchema, JSON.parse(fs.readFileSync(manifestPath, "utf8")));
   } catch {
     return cache;
@@ -112,17 +131,12 @@ function buildRouteHtmlCache(dist: string): Map<string, EncodedHtml> {
       ...css.map((href) => `    <link rel="stylesheet" crossorigin href="${href}">`),
     ].join("\n");
     const html = indexHtml.replace("</head>", `${tags}\n  </head>`);
-    const raw = Buffer.from(html, "utf8");
-    cache.set(entryKey, {
-      raw,
-      br: brotliCompressSync(raw, { params: { [constants.BROTLI_PARAM_QUALITY]: 11 } }),
-      gz: gzipSync(raw, { level: 9 }),
-    });
+    cache.set(entryKey, encodeHtml(html));
   }
   return cache;
 }
 
-export function serveFrontend(dist: string) {
+export function serveFrontend(dist: string, prefix = basePath) {
   const built = fs.existsSync(dist);
   const precompressed = new Set(
     built
@@ -132,7 +146,7 @@ export function serveFrontend(dist: string) {
           .map((file) => `/${file.split(path.sep).join("/")}`)
       : [],
   );
-  const routeHtmlCache = built ? buildRouteHtmlCache(dist) : new Map<string, EncodedHtml>();
+  const routeHtmlCache = built ? buildRouteHtmlCache(dist, prefix) : new Map<string, EncodedHtml>();
 
   const send = (c: Context<AppEnv>, pathname: string, options: Parameters<typeof sendFrom>[4]) => {
     const contentType = CONTENT_TYPES[path.extname(pathname)];
@@ -147,11 +161,7 @@ export function serveFrontend(dist: string) {
     return sendViaNode(c, sendFrom, dist, pathname + match[1], { ...options, contentType });
   };
 
-  const sendRouteHtml = (c: Context<AppEnv>, pathname: string) => {
-    if (!routeHtmlCache.size) return null;
-    const matched = ROUTE_ENTRIES.find(([pattern]) => pattern.test(pathname));
-    const entry = matched ? routeHtmlCache.get(matched[1]) : undefined;
-    if (!entry) return null;
+  const sendHtml = (c: Context<AppEnv>, entry: EncodedHtml) => {
     c.header("Content-Type", "text/html; charset=utf-8");
     c.header("Vary", "Accept-Encoding");
     const accepted = acceptedEncodings(c.req.header("Accept-Encoding"));
@@ -166,17 +176,23 @@ export function serveFrontend(dist: string) {
     return c.body(new Uint8Array(entry.raw), 200);
   };
 
+  const sendRouteHtml = (c: Context<AppEnv>, pathname: string) => {
+    const matched = ROUTE_ENTRIES.find(([pattern]) => pattern.test(pathname));
+    const entry = routeHtmlCache.get(matched?.[1] ?? "") ?? routeHtmlCache.get(INDEX_KEY);
+    return entry ? sendHtml(c, entry) : null;
+  };
+
   return new Hono<AppEnv>().get("*", async (c, next) => {
     const { pathname } = new URL(c.req.url);
     if (pathname.startsWith("/api")) return next();
     if (!built) return c.text(notBuilt, 503);
     if (uncached.has(pathname)) c.header("Cache-Control", "no-store");
     const caching = pathname.startsWith("/assets/") ? { maxAge: "1y", immutable: true } : {};
-    const asset = await send(c, pathname, { dotfiles: "ignore", index: false, ...caching });
-    if (asset) return asset;
-    return (
-      sendRouteHtml(c, pathname) ?? (await send(c, "/index.html", {})) ?? c.text(notBuilt, 503)
-    );
+    const asset =
+      pathname === "/index.html"
+        ? null
+        : await send(c, pathname, { dotfiles: "ignore", index: false, ...caching });
+    return asset ?? sendRouteHtml(c, pathname) ?? c.text(notBuilt, 503);
   });
 }
 

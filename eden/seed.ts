@@ -1,6 +1,6 @@
 import { setTimeout as delay } from "node:timers/promises";
 import * as v from "valibot";
-import { AurralApi } from "./aurral.ts";
+import { apiUrl, AurralApi } from "./aurral.ts";
 import { LISTENER, LOGIN, paths, type Ports } from "./state.ts";
 
 const DAY_MS = 24 * 60 * 60 * 1000;
@@ -49,7 +49,7 @@ export async function subsonic(
     ["f", "json"],
     ...params,
   ]);
-  const response = await fetch(`http://127.0.0.1:${ports.aurralApi}/rest/${method}`, {
+  const response = await fetch(`${apiUrl(ports)}/rest/${method}`, {
     method: "POST",
     headers: { "content-type": "application/x-www-form-urlencoded" },
     body: query,

@@ -61,13 +61,22 @@ export const librarySearchQuery = (query: string, limit: number) =>
 export const playlistSearchQuery = (query: string) =>
   queryOptions({
     queryKey: queryKeys.searchPlaylists(query),
-    queryFn: ({ signal }) =>
-      parseResponse(
+    queryFn: async ({ signal }) => {
+      const result = await parseResponse(
         searchClient.playlists.$get(
           { query: { q: query } },
           { fetch: searchFetch, init: { signal } },
         ),
-      ),
+      );
+      return {
+        ...result,
+        playlists: result.playlists.map((playlist) =>
+          playlist.coverUrl
+            ? { ...playlist, coverUrl: resolveAuthenticatedApiAssetUrl(playlist.coverUrl) }
+            : playlist,
+        ),
+      };
+    },
     staleTime: 5 * 60_000,
     retry: false,
   });

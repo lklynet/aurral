@@ -4,6 +4,7 @@ import { existsSync, mkdirSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import * as v from "valibot";
+import { parseBasePath } from "../backend/config/basePath.ts";
 import { createAuthority } from "./outside/certificates.ts";
 import { paths, REPO_ROOT, type Ports } from "./state.ts";
 
@@ -47,7 +48,8 @@ export function writeAuthority() {
   writeFileSync(path.join(paths.outside, AUTHORITY_KEY), authority.key);
 }
 
-export const apiUrl = (ports: Ports) => `http://127.0.0.1:${ports.aurralApi}`;
+export const apiUrl = (ports: Ports) =>
+  `http://127.0.0.1:${ports.aurralApi}${parseBasePath(process.env.BASE_PATH)}`;
 
 async function isLive(ports: Ports) {
   try {
