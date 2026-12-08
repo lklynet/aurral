@@ -322,6 +322,25 @@ export function pressingLengths(
   });
 }
 
+// A length no other pressing of the same recording lists is the release's own
+// mistake, and the download's duration check compares files against it. Five
+// seconds clears the rounding of a sleeve that gives whole seconds.
+const PRESSING_LENGTH_TOLERANCE_MS = 5000;
+
+function contradictedLengthCount(releases: NormalizedRelease[], release: NormalizedRelease) {
+  const ordered = tracksInOrder(release);
+  const lengths = pressingLengths(releases, release);
+  return ordered.reduce((count, track, index) => {
+    const own = Number(track.durationMs);
+    const pressings = lengths[index] ?? [];
+    if (!(own > 0) || pressings.length === 0) return count;
+    const agreed = pressings.some(
+      (length) => Math.abs(length - own) <= PRESSING_LENGTH_TOLERANCE_MS,
+    );
+    return agreed ? count : count + 1;
+  }, 0);
+}
+
 // A release keeps the lengths it lists, and a length it lacks is the median
 // of its pressings' lengths.
 export function withPressingDurations(releases: Release[], release: Release) {
@@ -349,8 +368,9 @@ function tally<T, K>(releases: T[], key: (release: T) => K) {
 // of the standard edition far outnumber deluxe editions and box sets, which
 // can run to 90 tracks, and misprints that swap tracks. A tie goes to the
 // shorter tracklist, since a deluxe edition pressed as often as the standard
-// one is still the deluxe edition, and among its releases a single disc,
-// numbered like CD and digital copies, comes first. The expanded edition is the longest one
+// one is still the deluxe edition, and among its releases one whose lengths
+// agree with the other pressings comes first, then a single disc, numbered
+// like CD and digital copies. The expanded edition is the longest one
 // that keeps every standard track and is at most twice as long, which leaves
 // out box sets.
 export function selectAlbumRelease(
@@ -430,12 +450,18 @@ function chooseTracklist(pool: NormalizedRelease[], trackCount: number) {
   const sameCount = pool.filter((release) => release.tracks.length === trackCount);
   const orders = new Map(sameCount.map((release) => [release, editionOrder(release)] as const));
   const orderCounts = tally(sameCount, (release) => orders.get(release));
+  const contradicted = new Map(
+    sameCount.map((release) => [release, contradictedLengthCount(sameCount, release)] as const),
+  );
+  // A release whose lengths no other pressing shares is what a correct download
+  // fails the duration check against, so it loses before disc count decides.
+  const quality = (left: NormalizedRelease, right: NormalizedRelease) =>
+    (contradicted.get(left) ?? 0) - (contradicted.get(right) ?? 0) ||
+    compareReleaseQuality(left, right);
   const chosen = sameCount.reduce((best, release) => {
     const commoner =
       (orderCounts.get(orders.get(release)) ?? 0) - (orderCounts.get(orders.get(best)) ?? 0);
-    return commoner > 0 || (commoner === 0 && compareReleaseQuality(release, best) < 0)
-      ? release
-      : best;
+    return commoner > 0 || (commoner === 0 && quality(release, best) < 0) ? release : best;
   });
   return withPressingDurations(sameCount, chosen);
 }
