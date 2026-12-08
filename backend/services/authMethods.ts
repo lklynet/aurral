@@ -1,8 +1,11 @@
 import { db } from "../config/db-sqlite.ts";
 import { dbOps, userIdentityOps, userOps } from "../db/helpers/index.ts";
 import type { HubLinksRow } from "../db/rows.ts";
+import { isProxyAuthEnabled } from "./auth.ts";
 import { isGoogleLoginEnabled } from "./googleAuth.ts";
 import { currentOidcIssuer, isOidcOnly } from "./oidcAuth.ts";
+
+export type ReauthMethod = "password" | "hub" | "oidc" | "google";
 
 const selectHubLink = db.prepare<
   [number],
@@ -34,6 +37,40 @@ function hasUsableHubSignIn(userId: number, oidcOnly: boolean, excludeHubSignIn?
   }
   const link = selectHubLink.get(userId);
   return Boolean(link?.linked_at && !link.broken && link.allow_sign_in === 1);
+}
+
+export function getReauthMethods(userId: number): ReauthMethod[] {
+  const user = userOps.getUserById(userId);
+  if (!user || user.status !== "active") return [];
+
+  const methods: ReauthMethod[] = [];
+  const oidcOnly = isOidcOnly();
+  if (user.hasLocalPassword && !oidcOnly) methods.push("password");
+  if (!isProxyAuthEnabled() && hasUsableHubSignIn(userId, oidcOnly)) methods.push("hub");
+
+  const oidcIssuer = currentOidcIssuer();
+  const googleEnabled = !oidcOnly && isGoogleLoginEnabled();
+  const identities = userIdentityOps.getForUser(userId);
+  if (
+    oidcIssuer &&
+    identities.some(
+      (identity) => identity.providerType === "oidc" && identity.providerKey === oidcIssuer,
+    )
+  ) {
+    methods.push("oidc");
+  }
+  if (googleEnabled && identities.some((identity) => identity.providerType === "google")) {
+    methods.push("google");
+  }
+  return methods;
+}
+
+export function reauthRequiredPayload(userId: number) {
+  return {
+    error: "reauth_required" as const,
+    message: "Please confirm your credentials to continue",
+    methods: getReauthMethods(userId),
+  };
 }
 
 export function hasUsableSignInMethod(
