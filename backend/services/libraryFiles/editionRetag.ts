@@ -1,7 +1,11 @@
 import { formatArtistCredit } from "../../../lib/artistCredit.ts";
-import { UUID_REGEX } from "../../../lib/uuid.ts";
 import { db } from "../../config/db-sqlite.ts";
-import { readAudioTags, UnsupportedTagFormatError, writeAudioTags } from "../audioTags.ts";
+import {
+  readAudioTags,
+  releaseEditionTags,
+  UnsupportedTagFormatError,
+  writeAudioTags,
+} from "../audioTags.ts";
 import { logger } from "../logger.ts";
 import type {
   NormalizedAlbum,
@@ -55,6 +59,7 @@ function editionTags(group: NormalizedAlbum, release: NormalizedRelease, track: 
   const disc = track.mediumNumber || 1;
   const credits = track.credits ?? [];
   const artist = credits.length ? formatArtistCredit(credits) : found.artist;
+  const edition = releaseEditionTags(release, disc, track);
   const values = {
     title: found.title,
     album: release.title || group.title,
@@ -65,23 +70,13 @@ function editionTags(group: NormalizedAlbum, release: NormalizedRelease, track: 
       : found.artistMbid,
     trackNumber: found.trackNumber,
     discNumber: found.discNumber,
-    trackTotal: release.tracks.filter((entry) => (entry.mediumNumber || 1) === disc).length,
     recordingMbid: found.recordingMbid,
     releaseGroupMbid: found.releaseGroupMbid,
     releaseMbid: found.releaseMbid,
-    releaseTrackMbid: UUID_REGEX.test(track.id) ? track.id : "",
-    releaseCountry: release.country[0] ?? "",
-    label: release.label,
-    media: release.media.find((entry) => entry.position === disc)?.format ?? "",
+    ...edition.values,
     date: release.releaseDate,
   };
-  const optional = ["releaseTrackMbid", "releaseCountry", "label", "media"] as const;
-  const clear = [
-    ...optional.filter((field) => !values[field].length),
-    "barcode" as const,
-    "catalogNumber" as const,
-  ];
-  return { values, clear };
+  return { values, clear: edition.clear };
 }
 
 // Retags the files Aurral owns to match the release chosen for their album.
