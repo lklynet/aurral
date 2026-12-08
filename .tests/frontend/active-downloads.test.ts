@@ -2,10 +2,12 @@ import { test } from "vite-plus/test";
 import assert from "node:assert/strict";
 
 import {
+  activeDownloadsPollInterval,
   addActiveDownload,
   indexActiveDownloads,
   isAlbumDownloading,
   isTrackDownloading,
+  shouldRefetchActiveDownloads,
 } from "../../frontend/src/utils/activeDownloads.ts";
 
 const recording = "11111111-2222-4333-8444-555555555555";
@@ -32,4 +34,15 @@ test("a started download shows immediately", () => {
   const started = addActiveDownload(undefined, { albumMbid: "album-1", artistMbid: "artist-1" });
   assert.equal(isAlbumDownloading(indexActiveDownloads(started), "album-1"), true);
   assert.equal(isAlbumDownloading(indexActiveDownloads(started), ""), false);
+});
+
+test("a connected client refetches on the server's signal instead of polling", () => {
+  assert.equal(activeDownloadsPollInterval(true, true), false);
+  assert.equal(activeDownloadsPollInterval(false, true), 5_000);
+  assert.equal(activeDownloadsPollInterval(false, false), false);
+});
+
+test("a hidden tab leaves the pushed refresh to its focus refetch", () => {
+  assert.equal(shouldRefetchActiveDownloads("visible"), true);
+  assert.equal(shouldRefetchActiveDownloads("hidden"), false);
 });
