@@ -90,9 +90,9 @@ export async function describeReadOnlyFolders() {
   };
 }
 
-async function applyFolderChange(folders: string[]) {
+async function applyFolderChange(folders: string[], changedPaths: string[] | null) {
   saveReadOnlyFolderPaths(folders);
-  scheduleLibraryScan({ includeReadOnly: true });
+  scheduleLibraryScan({ includeReadOnly: true, changedPaths });
   const { refreshLibraryFileWatcher } = await import("../libraryFileWatcher.ts");
   await refreshLibraryFileWatcher();
   void import("../managedSlskd.ts")
@@ -102,7 +102,7 @@ async function applyFolderChange(folders: string[]) {
 
 export async function addReadOnlyFolder(requested: unknown) {
   const folder = await resolveNewFolder(requested);
-  await applyFolderChange([...readOnlyFolderPaths(), folder]);
+  await applyFolderChange([...readOnlyFolderPaths(), folder], [folder]);
   return describeReadOnlyFolders();
 }
 
@@ -112,7 +112,11 @@ export async function removeReadOnlyFolder(requested: unknown) {
   if (!folders.includes(folder)) {
     throw new ReadOnlyFolderError("This folder is not in the list.");
   }
-  await applyFolderChange(folders.filter((entry) => entry !== folder));
+  // Its files leave the Library when a scan of every folder finds no root for them.
+  await applyFolderChange(
+    folders.filter((entry) => entry !== folder),
+    null,
+  );
   enqueueSystemTask({ kind: "read-only-folder-release", folders: [folder] });
   return describeReadOnlyFolders();
 }
