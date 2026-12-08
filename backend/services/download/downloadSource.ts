@@ -102,7 +102,7 @@ export type DownloadSource = {
   tracks?: {
     search: (
       track: ResolvedTrack,
-      options: { upgrade: Upgrade; denied: ReadonlySet<string> },
+      options: { upgrade: Upgrade; denied: ReadonlySet<string>; ephemeral?: boolean },
     ) => Promise<TrackResult[]>;
     manualSearch?: (track: ResolvedTrack) => Promise<TrackResult[]>;
     download: (input: {
