@@ -5,7 +5,12 @@ import * as v from "valibot";
 
 import { APP_NAME, APP_VERSION } from "../config/constants.ts";
 import { getSettingsEncryptionKey } from "../db/helpers/settings.ts";
-import { hasPermission, resolveSubsonicTokenUser, resolveUser } from "../services/auth.ts";
+import {
+  hasPermission,
+  resolveSubsonicTokenUser,
+  resolveUser,
+  resolveUserFromApiKey,
+} from "../services/auth.ts";
 import { getPlayQueue, getPlayQueueByIndex, savePlayQueue } from "../services/playQueueService.ts";
 import { streamBitRate, streamFormat, streamOffset } from "../services/subsonicTranscodeService.ts";
 import type { AppEnv } from "../middleware/requestUser.ts";
@@ -69,6 +74,7 @@ const SUBSONIC_AUTH_HELP_URL = "https://docs.aurral.org/api/overview/";
 const IGNORED_ARTICLES = "The El La Los Las Le Les";
 // OpenSubsonic extensions this server implements, advertised by getOpenSubsonicExtensions.
 const SUPPORTED_EXTENSIONS = [
+  { name: "apiKeyAuthentication", versions: [1] },
   { name: "formPost", versions: [1] },
   { name: "topSongsByArtistId", versions: [1] },
   { name: "songLyrics", versions: [1] },
@@ -82,13 +88,14 @@ const isNonNegativeInteger = (value: string) =>
 type SubsonicError = { code: number; message: string; helpUrl?: string };
 type SubsonicParams = Record<string, unknown>;
 type SubsonicFailure = [code: number, message: string, helpUrl?: string];
-type SubsonicValidation = {
-  format: SubsonicFormat;
-  error?: SubsonicFailure;
-  password?: string;
-  token?: string;
-  salt?: string;
-};
+type SubsonicAuth =
+  | { kind: "apiKey"; apiKey: string }
+  | { kind: "password"; username: string; password: string }
+  | { kind: "token"; username: string; token: string; salt: string };
+type SubsonicValidation = { format: SubsonicFormat } & (
+  | { error: SubsonicFailure }
+  | { auth: SubsonicAuth }
+);
 
 const getParameter = (params: SubsonicParams, name: string) => {
   const value = params[name];
@@ -256,24 +263,26 @@ function validateProtocolVersion(rawVersion: string): SubsonicFailure | null {
 
 function validateAuthParams(
   params: SubsonicParams,
-): { error: SubsonicFailure } | { password: string; token: string; salt: string } {
-  const apiKey = getParameter(params, "apiKey");
-  if (!apiKey && !getParameter(params, "u")) {
+): { error: SubsonicFailure } | { auth: SubsonicAuth } {
+  if (Object.hasOwn(params, "apiKey")) {
+    if (["u", "p", "t", "s"].some((key) => Object.hasOwn(params, key))) {
+      return { error: [43, "Multiple conflicting authentication mechanisms provided"] };
+    }
+    return { auth: { kind: "apiKey", apiKey: getParameter(params, "apiKey") } };
+  }
+  const username = getParameter(params, "u");
+  if (!username) {
     return { error: [10, "Required parameter is missing: u"] };
   }
   const password = getParameter(params, "p");
   const token = getParameter(params, "t");
   const salt = getParameter(params, "s");
-  const providedMechanisms =
-    Number(Boolean(password)) + Number(Boolean(token || salt)) + Number(Boolean(apiKey));
-  if (providedMechanisms > 1 || (apiKey && getParameter(params, "u"))) {
+  if (password && (token || salt)) {
     return { error: [43, "Multiple conflicting authentication mechanisms provided"] };
   }
-  if (apiKey) return { error: [42, "API key authentication is not supported"] };
-  if (!password && !(token && salt)) {
-    return { error: [10, "Required parameter is missing: p or t/s"] };
-  }
-  return { password, token, salt };
+  if (password) return { auth: { kind: "password", username, password } };
+  if (token && salt) return { auth: { kind: "token", username, token, salt } };
+  return { error: [10, "Required parameter is missing: p or t/s"] };
 }
 
 function validateRequest(
@@ -331,33 +340,51 @@ const groupArtists = <T extends { name: string }>(artists: T[]) => {
     }));
 };
 
-function resolveAuthenticatedUser(
-  params: SubsonicParams,
-  password: string | undefined,
-  token: string | undefined,
-  salt: string | undefined,
-) {
-  const username = getParameter(params, "u");
-  if (!password) return resolveSubsonicTokenUser(username, token ?? "", salt ?? "");
-  const decodedPassword = decodePassword(password);
-  return decodedPassword == null ? null : resolveUser(username, decodedPassword);
+function resolveAuthenticatedUser(auth: SubsonicAuth) {
+  switch (auth.kind) {
+    case "apiKey":
+      return resolveUserFromApiKey(auth.apiKey);
+    case "token":
+      return resolveSubsonicTokenUser(auth.username, auth.token, auth.salt);
+    case "password": {
+      const password = decodePassword(auth.password);
+      return password == null ? null : resolveUser(auth.username, password);
+    }
+  }
 }
 
-function authenticate(params: SubsonicParams, method: string) {
+function authenticate(
+  params: SubsonicParams,
+  method: string,
+): { format: SubsonicFormat } & (
+  | { error: SubsonicFailure }
+  | { user: NonNullable<ReturnType<typeof resolveAuthenticatedUser>> }
+) {
   const validation = validateRequest(params, requestedFormat(params));
-  if (validation.error) return { format: validation.format, error: validation.error };
+  if ("error" in validation) return validation;
 
-  const { format, password, token, salt } = validation;
-  const user = resolveAuthenticatedUser(params, password, token, salt);
+  const { format, auth } = validation;
+  if (method === "tokeninfo" && auth.kind !== "apiKey") {
+    const error: SubsonicFailure = [
+      42,
+      "tokenInfo requires API key authentication",
+      SUBSONIC_AUTH_HELP_URL,
+    ];
+    return { format, error };
+  }
+  const user = resolveAuthenticatedUser(auth);
   if (user) return { format, user };
   logger.debug("subsonic", "Authentication failed", {
-    username: getParameter(params, "u"),
+    ...(auth.kind !== "apiKey" && { username: auth.username }),
     method,
-    authentication: password ? "password" : "token",
+    authentication: auth.kind,
   });
-  const error: SubsonicFailure = password
-    ? [40, "Wrong username or password"]
-    : [41, "Token authentication failed", SUBSONIC_AUTH_HELP_URL];
+  const failures: Record<SubsonicAuth["kind"], SubsonicFailure> = {
+    apiKey: [44, "Invalid API key", SUBSONIC_AUTH_HELP_URL],
+    password: [40, "Wrong username or password"],
+    token: [41, "Token authentication failed", SUBSONIC_AUTH_HELP_URL],
+  };
+  const error = failures[auth.kind];
   return { format, error };
 }
 
@@ -907,12 +934,13 @@ async function handleSubsonicRequest(c: Context<AppEnv>, requestedMethod: string
   }
   if (method === "artistimage") return await handlePublicArtistImage(c, params);
 
-  const auth = authenticate(params, requestedMethod);
-  if (auth.error) return reply(c, failedResponse(auth.format, ...auth.error));
+  const auth = authenticate(params, method);
+  if ("error" in auth) return reply(c, failedResponse(auth.format, ...auth.error));
   const { format, user } = auth;
   const ok = (data: Record<string, unknown> = {}) =>
     reply(c, renderResponse(format, "ok", null, data));
   const fail = (...failure: SubsonicFailure) => reply(c, failedResponse(format, ...failure));
+  if (method === "tokeninfo") return ok({ tokenInfo: { username: user.username } });
   let imageKey: ReturnType<typeof getSettingsEncryptionKey> | undefined;
   const artistImageUrl = (id: string) =>
     `${c.var.protocol}://${c.req.header("host")}/rest/artistImage?id=${encodeURIComponent(id)}&sig=${artistImageSignature(id, (imageKey ??= getSettingsEncryptionKey()))}`;
