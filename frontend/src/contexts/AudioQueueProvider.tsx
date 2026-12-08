@@ -488,6 +488,7 @@ export function AudioQueueProvider({ children }: { children: ReactNode }) {
   const owner = ownerKeyForUser(user);
   const ownsQueueRef = useRef(false);
   const restoredOwnerRef = useRef<string | null>(null);
+  const [hydratedOwner, setHydratedOwner] = useState<string | null>(null);
   const resumeAtRef = useRef<{ entryId: string; position: number } | null>(null);
   const channelRef = useRef<BroadcastChannel | null>(null);
   const [identity] = useState(createLocalDeviceIdentity);
@@ -1175,15 +1176,19 @@ export function AudioQueueProvider({ children }: { children: ReactNode }) {
       cur = queueReducer(cur, { type: "CLEAR_QUEUE" });
       applyAction({ type: "CLEAR_QUEUE" });
     }
-    if (!owner || cur.currentIndex >= 0) return;
-    const saved = readStoredQueue(owner);
-    if (!saved) return;
-    const action: QueueAction = { type: "RESTORE_QUEUE", ...saved };
-    const restored = queueReducer(cur, action);
-    const track = trackAt(restored, restored.currentIndex);
-    remoteSeenRef.current = saved.seen;
-    resumeAtRef.current = track ? { entryId: track.entryId, position: saved.position } : null;
-    applyAction(action);
+    if (owner && cur.currentIndex < 0) {
+      const saved = readStoredQueue(owner);
+      if (saved) {
+        const action: QueueAction = { type: "RESTORE_QUEUE", ...saved };
+        const restored = queueReducer(cur, action);
+        const track = trackAt(restored, restored.currentIndex);
+        remoteSeenRef.current = saved.seen;
+        resumeAtRef.current = track ? { entryId: track.entryId, position: saved.position } : null;
+        applyAction(action);
+      }
+    }
+    const doneOwner = owner;
+    queueMicrotask(() => setHydratedOwner(doneOwner));
   }, [engine, owner]);
 
   useEffect(() => {
@@ -1716,6 +1721,7 @@ export function AudioQueueProvider({ children }: { children: ReactNode }) {
       getBufferedEnd: engine.getBufferedEnd,
       subscribeSeek: engine.subscribeSeek,
       seek,
+      setPlaybackRate: engine.setPlaybackRate,
       setVolume,
       setMuted,
       toggleMute,
@@ -1781,6 +1787,7 @@ export function AudioQueueProvider({ children }: { children: ReactNode }) {
       activeSource: activeSource ?? null,
       playbackError: state.error,
       isActive,
+      isHydrated: Boolean(owner) && hydratedOwner === owner,
       isPlaying: playback.isPlaying,
       isLoading: playback.isLoading,
       isStarting: playback.isStarting,
@@ -1795,8 +1802,10 @@ export function AudioQueueProvider({ children }: { children: ReactNode }) {
       activeSource,
       autoplayEnabled,
       currentTrack,
+      hydratedOwner,
       isActive,
       levelingEnabled,
+      owner,
       playback.duration,
       playback.isLoading,
       playback.isPlaying,

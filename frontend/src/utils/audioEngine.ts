@@ -475,10 +475,18 @@ export function createAudioEngine(createNode: () => HTMLAudioElement = () => new
       muted = nextMuted;
       node.muted = nextMuted;
     },
+    setPlaybackRate(rate: number) {
+      if (!Number.isFinite(rate)) return;
+      const clamped = Math.max(0.5, Math.min(2, rate));
+      if (node.playbackRate !== clamped) {
+        node.playbackRate = clamped;
+      }
+    },
     unload() {
       discardPreload();
       current?.loudness?.controller.abort();
       current = null;
+      node.playbackRate = 1;
       node.pause();
       node.removeAttribute("src");
       node.load();

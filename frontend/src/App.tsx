@@ -30,6 +30,7 @@ import { QueryClientProvider } from "@tanstack/react-query";
 import { queryClient, queryKeys } from "./queryClient";
 import { DiscoverRecentProvider } from "./contexts/DiscoverRecentProvider";
 import { AudioQueueProvider } from "./contexts/AudioQueueProvider";
+import { LoungeProvider } from "./contexts/LoungeContext";
 import { ShareProvider } from "./contexts/ShareContext";
 import { AlertTriangle, XCircle } from "./components/icons";
 import { DotLoader } from "./components/DotLoader";
@@ -475,10 +476,12 @@ function App() {
       <ToastProvider>
         <AuthProvider>
           <AudioQueueProvider>
-            <ShareProvider>
-              <RouterProvider router={appRouter} />
-              <DeferredAppChrome />
-            </ShareProvider>
+            <LoungeProvider>
+              <ShareProvider>
+                <RouterProvider router={appRouter} />
+                <DeferredAppChrome />
+              </ShareProvider>
+            </LoungeProvider>
           </AudioQueueProvider>
         </AuthProvider>
       </ToastProvider>

@@ -11,6 +11,8 @@
         "eden/standins/*.ts",
         "eden/plugins/**/*.js",
         "web/share-page.js",
+        "web/lounge-page.js",
+        "web/functions/l/[[path]].js",
         ".tests/track-matching/native-evaluation.mts"
       ]
     },
