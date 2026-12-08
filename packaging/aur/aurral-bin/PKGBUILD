@@ -1,0 +1,100 @@
+# Maintainer: Aurral <noreply@aurral.org>
+
+pkgname=aurral-bin
+pkgver=0.0.0
+pkgrel=1
+pkgdesc='All-in-one self-hosted music discovery, library, and playback app'
+arch=('x86_64' 'aarch64')
+url='https://github.com/lklynet/aurral'
+license=('MIT')
+depends=(
+  'alsa-lib'
+  'at-spi2-core'
+  'cairo'
+  'dbus'
+  'expat'
+  'gdk-pixbuf2'
+  'glib2'
+  'glibc'
+  'gtk3'
+  'hicolor-icon-theme'
+  'libcups'
+  'libdrm'
+  'libsecret'
+  'libx11'
+  'libxcb'
+  'libxcomposite'
+  'libxdamage'
+  'libxext'
+  'libxfixes'
+  'libxkbcommon'
+  'libxrandr'
+  'mesa'
+  'nspr'
+  'nss'
+  'pango'
+  'systemd-libs'
+  'xdg-utils'
+  'zlib'
+)
+provides=("aurral=$pkgver")
+conflicts=('aurral')
+options=('!debug' '!strip')
+
+_appimage="Aurral-${pkgver}-linux-${CARCH/aarch64/arm64}.AppImage"
+_asset_x86_64="Aurral-linux-x64.AppImage"
+_asset_aarch64="Aurral-linux-arm64.AppImage"
+source=("${pkgname}-${pkgver}-LICENSE::https://raw.githubusercontent.com/lklynet/aurral/v${pkgver}/LICENSE")
+sha256sums=('0000000000000000000000000000000000000000000000000000000000000000') # upstream license
+source_x86_64=("Aurral-${pkgver}-linux-x86_64.AppImage::https://github.com/lklynet/aurral/releases/download/v${pkgver}/$_asset_x86_64")
+sha256sums_x86_64=('0000000000000000000000000000000000000000000000000000000000000000')
+source_aarch64=("Aurral-${pkgver}-linux-arm64.AppImage::https://github.com/lklynet/aurral/releases/download/v${pkgver}/$_asset_aarch64")
+sha256sums_aarch64=('0000000000000000000000000000000000000000000000000000000000000000')
+
+prepare() {
+  chmod +x "$srcdir/$_appimage"
+  rm -rf "$srcdir/squashfs-root"
+  "$srcdir/$_appimage" --appimage-extract >/dev/null
+
+  if [[ ! -x "$srcdir/squashfs-root/AppRun" ||
+        ! -f "$srcdir/squashfs-root/chrome-sandbox" ]]; then
+    echo 'The AppImage payload is missing its launcher or Chromium sandbox.' >&2
+    return 1
+  fi
+}
+
+package() {
+  install -d "$pkgdir/opt/$pkgname"
+  cp -a --no-preserve=ownership "$srcdir/squashfs-root/." "$pkgdir/opt/$pkgname/"
+  chmod -R u=rwX,go=rX "$pkgdir/opt/$pkgname"
+  chmod 4755 "$pkgdir/opt/$pkgname/chrome-sandbox"
+
+  install -Dm755 /dev/stdin "$pkgdir/usr/bin/aurral" <<'EOF'
+#!/bin/sh
+exec env APPDIR=/opt/aurral-bin /opt/aurral-bin/AppRun "$@"
+EOF
+
+  local icon size_dir
+  for icon in "$srcdir"/squashfs-root/usr/share/icons/hicolor/*/apps/aurral.png; do
+    [[ -f "$icon" ]] || continue
+    size_dir="${icon%/apps/aurral.png}"
+    install -Dm644 "$icon" \
+      "$pkgdir/usr/share/icons/hicolor/${size_dir##*/}/apps/aurral.png"
+  done
+
+  install -Dm644 /dev/stdin "$pkgdir/usr/share/applications/aurral.desktop" <<'EOF'
+[Desktop Entry]
+Name=Aurral
+Comment=All-in-one self-hosted music discovery, library, and playback app
+Exec=aurral %U
+TryExec=aurral
+Terminal=false
+Type=Application
+Icon=aurral
+StartupWMClass=Aurral
+Categories=AudioVideo;Audio;Music;
+EOF
+
+  install -Dm644 "$srcdir/${pkgname}-${pkgver}-LICENSE" \
+    "$pkgdir/usr/share/licenses/$pkgname/LICENSE"
+}

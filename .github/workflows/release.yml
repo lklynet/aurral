@@ -244,3 +244,10 @@ jobs:
         env:
           DISCORD_WEBHOOK_ANNOUNCEMENTS: ${{ secrets.DISCORD_WEBHOOK_ANNOUNCEMENTS }}
         run: node scripts/announce-release.ts
+
+  aur:
+    needs: [prepare, finalize]
+    uses: ./.github/workflows/publish-aur.yml
+    with:
+      release_tag: ${{ needs.prepare.outputs.tag }}
+    secrets: inherit

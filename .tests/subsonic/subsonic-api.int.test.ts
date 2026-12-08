@@ -5,7 +5,7 @@ import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 import { parseBuffer } from "music-metadata";
 import sharp from "sharp";
-import { mkdir, mkdtemp, rm, stat, writeFile, readFile, symlink } from "node:fs/promises";
+import { cp, mkdir, mkdtemp, rm, stat, writeFile, readFile, symlink } from "node:fs/promises";
 import path from "node:path";
 import * as v from "valibot";
 import { hc } from "hono/client";
@@ -782,9 +782,20 @@ test("transcodes requested formats and bitrate limits while preserving raw strea
     assert.equal(failed.body, "Audio transcoding unavailable");
     assert.equal((await request("ping")).response.status, 200);
     const executableDir = path.join(isolatedState.baseDir, "node-only-bin");
+    const withoutFfmpegDataDir = path.join(isolatedState.baseDir, "without-ffmpeg-data");
     await mkdir(executableDir, { recursive: true });
     await symlink(process.execPath, path.join(executableDir, "node"));
-    const withoutFfmpeg = await startServerProcess({ extraEnv: { PATH: executableDir } });
+    await cp(isolatedState.dataDir, withoutFfmpegDataDir, {
+      recursive: true,
+      filter: (src) => !path.basename(src).startsWith("server-owner.sqlite"),
+    });
+    const withoutFfmpeg = await startServerProcess({
+      extraEnv: {
+        PATH: executableDir,
+        AURRAL_DATA_DIR: withoutFfmpegDataDir,
+        AURRAL_DB_PATH: path.join(withoutFfmpegDataDir, path.basename(isolatedState.dbPath)),
+      },
+    });
     try {
       const unavailable = await fetch(
         subsonicUrl("stream", { id: song.id, format: "mp3" }).replace(
