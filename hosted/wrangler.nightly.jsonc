@@ -1,0 +1,12 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "aurral-music-nightly",
+  "main": "asset-worker.ts",
+  "compatibility_date": "2026-11-01",
+  "workers_dev": false,
+  "assets": {
+    "directory": "site",
+    "binding": "ASSETS",
+    "not_found_handling": "single-page-application",
+  },
+}

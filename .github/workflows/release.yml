@@ -163,7 +163,7 @@ jobs:
         with:
           node-version-file: .nvmrc
 
-      - name: Generate fallback release notes
+      - name: Generate release notes
         continue-on-error: true
         timeout-minutes: 5
         env:
@@ -174,9 +174,6 @@ jobs:
           RELEASE_VERSION: ${{ needs.prepare.outputs.version }}
           RELEASE_NOTES_OUTPUT: ${{ runner.temp }}/release-notes.md
         run: |
-          if [ -f "release-notes/${VERSION}.md" ]; then
-            exit 0
-          fi
           PREVIOUS_TAG=$(git tag --list "v*" --sort=-v:refname | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' | grep -vx "${TAG}" | head -n 1 || true)
           PREVIOUS_TAG="${PREVIOUS_TAG}" node scripts/generate-release-notes.ts
 
@@ -189,9 +186,7 @@ jobs:
             exit 0
           fi
           notes=(--generate-notes)
-          if [ -f "release-notes/${VERSION}.md" ]; then
-            notes=(--notes-file "release-notes/${VERSION}.md")
-          elif [ -f "${RUNNER_TEMP}/release-notes.md" ]; then
+          if [ -f "${RUNNER_TEMP}/release-notes.md" ]; then
             notes=(--notes-file "${RUNNER_TEMP}/release-notes.md")
           fi
           gh release create "${TAG}" --target "${GITHUB_SHA}" --title "Aurral ${TAG}" --draft "${notes[@]}"

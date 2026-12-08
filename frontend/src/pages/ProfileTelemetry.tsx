@@ -1,6 +1,10 @@
+import { useState, type ReactNode } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { parseResponse, type InferResponseType } from "hono/client";
 import { Link } from "react-router";
+import ArtworkImage from "../components/ArtworkImage";
+import { User } from "../components/icons";
+import { friendArtSrc } from "../components/PlayerFriends";
 import Tooltip from "../components/Tooltip";
 import { resolveArtistPath } from "../navigation/resolveLinks.ts";
 import { queryKeys } from "../queryClient";
@@ -9,6 +13,8 @@ import {
   computeGenreLift,
   computeObscurityPercentile,
   computeTasteOverlap,
+  type GenreArtist,
+  type GenreLift,
   type PoolStats,
   type ProfileRange,
 } from "../../../lib/profileTelemetry.ts";
@@ -80,23 +86,8 @@ export function ProfileRangeTabs({
   );
 }
 
-export function ProfileOverlapStrip({
-  viewer,
-  friend,
-}: {
-  viewer: TopPlays | null | undefined;
-  friend: TopPlays | null | undefined;
-}) {
-  const overlap = computeTasteOverlap(viewer, friend);
-  if (
-    !overlap ||
-    (!overlap.sharedArtists.length &&
-      !overlap.sharedGenres.length &&
-      !overlap.unheardArtists.length)
-  ) {
-    return null;
-  }
-  const sharedSummary = [
+function buildSharedSummary(overlap: NonNullable<ReturnType<typeof computeTasteOverlap>>) {
+  return [
     overlap.sharedArtists.length
       ? `${overlap.sharedArtists.length} shared ${overlap.sharedArtists.length === 1 ? "artist" : "artists"}`
       : null,
@@ -106,9 +97,16 @@ export function ProfileOverlapStrip({
   ]
     .filter(Boolean)
     .join(" · ");
+}
 
+function OverlapCopy({
+  overlap,
+}: {
+  overlap: NonNullable<ReturnType<typeof computeTasteOverlap>>;
+}) {
+  const sharedSummary = buildSharedSummary(overlap);
   return (
-    <section className="profile-overlap" aria-label="Taste overlap">
+    <>
       <div className="profile-overlap__lead">
         <strong className="profile-overlap__score">{overlap.matchPct}% taste match</strong>
         {sharedSummary ? <span className="profile-overlap__meta">{sharedSummary}</span> : null}
@@ -133,66 +131,196 @@ export function ProfileOverlapStrip({
           ))}
         </div>
       ) : null}
+    </>
+  );
+}
+
+export function ProfileOverlapStrip({
+  viewer,
+  friend,
+  blendAction,
+}: {
+  viewer: TopPlays | null | undefined;
+  friend: TopPlays | null | undefined;
+  blendAction?: ReactNode;
+}) {
+  const overlap = computeTasteOverlap(viewer, friend);
+  const hasOverlap = Boolean(
+    overlap &&
+    (overlap.sharedArtists.length || overlap.sharedGenres.length || overlap.unheardArtists.length),
+  );
+  if (!hasOverlap && !blendAction) return null;
+
+  return (
+    <section className="profile-overlap" aria-label="Taste overlap">
+      <div className="profile-overlap__copy">
+        {hasOverlap && overlap ? (
+          <OverlapCopy overlap={overlap} />
+        ) : (
+          <div className="profile-overlap__lead">
+            <strong className="profile-overlap__score">Blend</strong>
+            <span className="profile-overlap__meta">A mix built from both of your libraries</span>
+          </div>
+        )}
+      </div>
+      {blendAction ? <div className="profile-overlap__action">{blendAction}</div> : null}
     </section>
+  );
+}
+
+function resolveGenreArtistPath(artist: GenreArtist) {
+  return artist.mbid
+    ? `/artist/${artist.mbid}`
+    : (resolveArtistPath({ name: artist.name }) ?? searchPath(artist.name));
+}
+
+function GenreArtistAvatar({ artist, size }: { artist: GenreArtist; size: "sm" | "xs" }) {
+  const [failedSrc, setFailedSrc] = useState<string | null>(null);
+  const src = artist.artworkUrl;
+  return (
+    <span className={`profile-genres__avatar profile-genres__avatar--${size}`} aria-hidden="true">
+      {src && src !== failedSrc ? (
+        <ArtworkImage
+          src={friendArtSrc(src, 96)}
+          thumbnail={false}
+          alt=""
+          loading="lazy"
+          onError={() => setFailedSrc(src)}
+        />
+      ) : (
+        <User aria-hidden="true" />
+      )}
+    </span>
+  );
+}
+
+function GenreMetric({ row }: { row: GenreLift }) {
+  if (row.lift === null) {
+    return (
+      <span className="profile-genres__metric">
+        <strong>{formatPct(row.userShare)}</strong>
+      </span>
+    );
+  }
+  const low = row.lift < 1;
+  return (
+    <span className="profile-genres__metric" data-low={low ? "" : undefined}>
+      <strong>{formatLift(row.lift)}</strong> {low ? "average" : "more"}
+    </span>
+  );
+}
+
+function GenreRow({
+  row,
+  index,
+  maxShare,
+  expanded,
+}: {
+  row: GenreLift;
+  index: number;
+  maxShare: number;
+  expanded: boolean;
+}) {
+  const youWidth = `${Math.min(100, (row.userShare / maxShare) * 100)}%`;
+  const poolLeft =
+    row.poolShare !== null ? `${Math.min(98, (row.poolShare / maxShare) * 100)}%` : null;
+  const tip =
+    row.poolShare !== null && row.lift !== null
+      ? `${row.name}: ${formatPct(row.userShare)} of plays vs. ${formatPct(row.poolShare)} average (${formatLift(row.lift)})`
+      : `${row.name}: ${formatPct(row.userShare)} of plays`;
+  const artists = row.artists ?? [];
+
+  return (
+    <div className="profile-genres__item">
+      <div className="profile-genres__main">
+        <Tooltip placement="top" content={tip}>
+          <div className="profile-genres__bar-col">
+            <div className="profile-genres__label-row">
+              <span className="profile-genres__rank">{index + 1}.</span>
+              <span className="profile-genres__name">{row.name}</span>
+              <GenreMetric row={row} />
+            </div>
+            <div className="profile-genres__track">
+              <span className="profile-genres__you" style={{ width: youWidth }} />
+              {poolLeft ? (
+                <span className="profile-genres__pool" style={{ left: poolLeft }} />
+              ) : null}
+            </div>
+          </div>
+        </Tooltip>
+        {!expanded && artists.length ? (
+          <div className="profile-genres__stack" aria-hidden="true">
+            {artists.slice(0, 3).map((artist) => (
+              <GenreArtistAvatar key={artist.name} artist={artist} size="sm" />
+            ))}
+          </div>
+        ) : null}
+      </div>
+      {expanded && artists.length ? (
+        <div className="profile-genres__artists">
+          {artists.slice(0, 3).map((artist) => (
+            <Link
+              key={artist.name}
+              className="profile-genres__artist-link"
+              to={resolveGenreArtistPath(artist)}
+            >
+              <GenreArtistAvatar artist={artist} size="xs" />
+              <span>{artist.name}</span>
+            </Link>
+          ))}
+        </div>
+      ) : null}
+    </div>
   );
 }
 
 function GenreOverIndex({
   genres,
   pool,
+  subjectLabel,
 }: {
   genres: NonNullable<Stats["genres"]>;
   pool: PoolStats | null;
+  subjectLabel: string;
 }) {
+  const [expanded, setExpanded] = useState(false);
   const rows = computeGenreLift(genres, pool, 6);
   if (!rows.length) return null;
   const maxShare = Math.max(0.05, ...rows.flatMap((row) => [row.userShare, row.poolShare ?? 0]));
   const hasPool = rows.some((row) => row.poolShare !== null);
+  const canExpand = rows.length > 3 || rows.some((row) => Boolean(row.artists?.length));
+  const visible = expanded ? rows : rows.slice(0, 3);
   return (
     <section className="profile-chart" aria-label="Genre over-index">
       <div className="profile-chart__head">
-        <h2>{hasPool ? "Genre over-index" : "Top genres"}</h2>
-        {hasPool ? <span className="profile-chart__sub">vs. AurralBrainz pool</span> : null}
+        <h3>{hasPool ? "Genre over-index" : "Top genres"}</h3>
+        <div className="profile-chart__head-right">
+          {hasPool ? <span className="profile-chart__sub">vs. average</span> : null}
+          {canExpand ? (
+            <button
+              type="button"
+              className="section-show-all"
+              onClick={() => setExpanded((open) => !open)}
+            >
+              {expanded ? "Show less" : "Show all"}
+            </button>
+          ) : null}
+        </div>
       </div>
       <div className="profile-genres">
-        {rows.map((row) => {
-          const youWidth = `${Math.min(100, (row.userShare / maxShare) * 100)}%`;
-          const poolLeft =
-            row.poolShare !== null ? `${Math.min(98, (row.poolShare / maxShare) * 100)}%` : null;
-          const tip =
-            row.poolShare !== null && row.lift !== null
-              ? `${row.name}: ${formatPct(row.userShare)} of your plays vs. ${formatPct(row.poolShare)} in pool (${formatLift(row.lift)})`
-              : `${row.name}: ${formatPct(row.userShare)} of your plays`;
-          return (
-            <Tooltip key={row.key} placement="top" content={tip}>
-              <div className="profile-genres__row">
-                <span className="profile-genres__name">{row.name}</span>
-                <div className="profile-genres__track">
-                  <span className="profile-genres__you" style={{ width: youWidth }} />
-                  {poolLeft ? (
-                    <span className="profile-genres__pool" style={{ left: poolLeft }} />
-                  ) : null}
-                </div>
-                <span
-                  className="profile-genres__lift"
-                  data-low={row.lift !== null && row.lift < 1 ? "" : undefined}
-                >
-                  {row.lift !== null ? formatLift(row.lift) : formatPct(row.userShare)}
-                </span>
-              </div>
-            </Tooltip>
-          );
-        })}
+        {visible.map((row, index) => (
+          <GenreRow key={row.key} row={row} index={index} maxShare={maxShare} expanded={expanded} />
+        ))}
       </div>
       {hasPool ? (
         <div className="profile-chart__legend" aria-hidden="true">
           <span>
             <i className="profile-chart__swatch profile-chart__swatch--you" />
-            You
+            {subjectLabel}
           </span>
           <span>
             <i className="profile-chart__swatch profile-chart__swatch--pool" />
-            Pool baseline
+            Average
           </span>
         </div>
       ) : null}
@@ -218,9 +346,11 @@ function buildAreaPath(
 function EraDrift({
   decades,
   pool,
+  subjectLabel,
 }: {
   decades: NonNullable<Stats["decades"]>;
   pool: PoolStats | null;
+  subjectLabel: string;
 }) {
   if (!decades.length) return null;
   const userMap = new Map(decades.map((d) => [d.decade, d.share]));
@@ -235,10 +365,10 @@ function EraDrift({
     0.1,
     ...allDecades.flatMap((d) => [userMap.get(d) ?? 0, poolMap.get(d) ?? 0]),
   );
-  const left = 18;
-  const right = 282;
-  const bottom = 74;
-  const top = 14;
+  const left = 12;
+  const right = 448;
+  const bottom = 84;
+  const top = 12;
   const step = (right - left) / Math.max(1, allDecades.length - 1);
   const yOf = (share: number) => bottom - (share / maxShare) * (bottom - top);
 
@@ -251,14 +381,14 @@ function EraDrift({
   return (
     <section className="profile-chart" aria-label="Era drift">
       <div className="profile-chart__head">
-        <h2>Era drift</h2>
+        <h3>Era drift</h3>
         {peakDecade ? (
           <span className="profile-chart__sub">Peak: {String(peakDecade.decade).slice(2)}s</span>
         ) : null}
       </div>
       <svg
         className="profile-svg"
-        viewBox="0 0 300 96"
+        viewBox="0 0 460 88"
         role="img"
         aria-label="Release decade distribution"
       >
@@ -267,25 +397,36 @@ function EraDrift({
           <path className="profile-svg__pool-line" d={buildPolylinePath(poolPts)} />
         ) : null}
         <path className="profile-svg__you-line" d={buildPolylinePath(userPts)} />
-        {userPts.map(([x, y], i) => (
-          <g key={allDecades[i]}>
-            <circle className="profile-svg__dot" cx={x} cy={y} r="2.6" />
-            <text className="profile-svg__label" x={x} y="90" textAnchor="middle">
-              {String(allDecades[i]).slice(2)}s
-            </text>
-          </g>
-        ))}
-        <line className="profile-svg__axis" x1="8" y1={bottom} x2="292" y2={bottom} />
+        {userPts.map(([x, y], i) => {
+          const isPeak = peakDecade?.decade === allDecades[i];
+          return (
+            <circle
+              key={allDecades[i]}
+              className="profile-svg__dot"
+              cx={x}
+              cy={y}
+              r={isPeak ? 3.5 : 2.8}
+            />
+          );
+        })}
+        <line className="profile-svg__axis" x1="0" y1={bottom} x2="460" y2={bottom} />
       </svg>
+      <div className="profile-svg__axis-labels" aria-hidden="true">
+        {allDecades.map((decade) => (
+          <span key={decade} className={peakDecade?.decade === decade ? "is-peak" : undefined}>
+            {String(decade).slice(2)}s
+          </span>
+        ))}
+      </div>
       {poolPts ? (
         <div className="profile-chart__legend" aria-hidden="true">
           <span>
             <i className="profile-chart__swatch profile-chart__swatch--you" />
-            You
+            {subjectLabel}
           </span>
           <span>
             <i className="profile-chart__swatch profile-chart__swatch--dash" />
-            Pool baseline
+            Average
           </span>
         </div>
       ) : null}
@@ -319,21 +460,40 @@ function ObscurityEnds({ obscurity }: { obscurity: NonNullable<Stats["obscurity"
   );
 }
 
+function interpolateYAtX(pts: readonly (readonly [number, number])[], targetX: number) {
+  const first = pts[0];
+  const last = pts[pts.length - 1];
+  if (!first || !last) return 54;
+  if (targetX <= first[0]) return first[1];
+  if (targetX >= last[0]) return last[1];
+  for (let i = 1; i < pts.length; i++) {
+    const prev = pts[i - 1];
+    const curr = pts[i];
+    if (!prev || !curr || targetX > curr[0]) continue;
+    const span = curr[0] - prev[0];
+    const t = span > 0 ? (targetX - prev[0]) / span : 0;
+    return prev[1] + t * (curr[1] - prev[1]);
+  }
+  return last[1];
+}
+
 function ObscurityCurve({
   obscurity,
   pool,
+  subjectLabel,
 }: {
   obscurity: NonNullable<Stats["obscurity"]>;
   pool: PoolStats;
+  subjectLabel: string;
 }) {
   const buckets = pool.artists.buckets;
   if (!buckets.length) return null;
   const pct = computeObscurityPercentile(obscurity.medianListeners, pool);
   const maxShare = Math.max(0.05, ...buckets.map((b) => b.share));
-  const left = 10;
-  const right = 290;
-  const bottom = 76;
-  const top = 16;
+  const left = 6;
+  const right = 454;
+  const bottom = 84;
+  const top = 14;
   const logMin = Math.log10(10);
   const logMax = Math.log10(300_000);
   const xForListeners = (val: number) => {
@@ -349,41 +509,45 @@ function ObscurityCurve({
   const line = buildPolylinePath(pts);
   const area = buildAreaPath(pts, left, right, bottom);
   const userX = xForListeners(obscurity.medianListeners);
+  const userY = interpolateYAtX(pts, userX);
   const poolX = xForListeners(Math.max(10, pool.artists.medianListeners));
-  const labelLeft = userX > 150;
-  const labelX = labelLeft ? userX - 6 : userX + 6;
-  const labelAnchor = labelLeft ? "end" : "start";
   const pctLabel = formatObscurityLabel(pct, obscurity.medianListeners);
+  const summary =
+    pct !== null ? `${pctLabel} · Median ${formatListeners(obscurity.medianListeners)}` : pctLabel;
+
+  const poolLabelLeft = `${Math.max(24, Math.min(76, (poolX / 460) * 100)).toFixed(1)}%`;
 
   return (
     <section className="profile-chart" aria-label="Obscurity curve">
       <div className="profile-chart__head">
-        <h2>Obscurity curve</h2>
-        <span className="profile-chart__sub">ListenBrainz listeners</span>
+        <h3>Obscurity curve</h3>
+        <span className="profile-chart__sub">{summary}</span>
       </div>
-      <svg className="profile-svg" viewBox="0 0 300 96" role="img" aria-label={pctLabel}>
+      <svg className="profile-svg" viewBox="0 0 460 88" role="img" aria-label={summary}>
         <path className="profile-svg__area" d={area} />
         <path className="profile-svg__pool-line" d={line} />
-        <line className="profile-svg__pool-line" x1={poolX} y1="16" x2={poolX} y2={bottom} />
-        <line className="profile-svg__you-line" x1={userX} y1="10" x2={userX} y2={bottom} />
-        <circle className="profile-svg__dot" cx={userX} cy="38" r="3.5" />
-        <text className="profile-svg__callout" x={labelX} y="16" textAnchor={labelAnchor}>
-          {pctLabel}
-        </text>
-        <text className="profile-svg__label" x={labelX} y="28" textAnchor={labelAnchor}>
-          Median {formatListeners(obscurity.medianListeners)}
-        </text>
-        <line className="profile-svg__axis" x1={left} y1={bottom} x2={right} y2={bottom} />
-        <text className="profile-svg__label" x={left} y="90">
-          Deep cuts
-        </text>
-        <text className="profile-svg__label" x={poolX} y="90" textAnchor="middle">
-          Pool ({formatListeners(pool.artists.medianListeners)})
-        </text>
-        <text className="profile-svg__label" x={right} y="90" textAnchor="end">
-          Mainstream
-        </text>
+        <line className="profile-svg__pool-line" x1={poolX} y1={top} x2={poolX} y2={bottom} />
+        <line className="profile-svg__you-line" x1={userX} y1="6" x2={userX} y2={bottom} />
+        <circle className="profile-svg__dot" cx={userX} cy={userY} r="3.8" />
+        <line className="profile-svg__axis" x1="0" y1={bottom} x2="460" y2={bottom} />
       </svg>
+      <div className="profile-svg__axis-labels profile-svg__axis-labels--marked" aria-hidden="true">
+        <span>Deep cuts</span>
+        <span className="profile-svg__axis-mark" style={{ left: poolLabelLeft }}>
+          Average ({formatListeners(pool.artists.medianListeners)})
+        </span>
+        <span>Mainstream</span>
+      </div>
+      <div className="profile-chart__legend" aria-hidden="true">
+        <span>
+          <i className="profile-chart__swatch profile-chart__swatch--you" />
+          {subjectLabel}
+        </span>
+        <span>
+          <i className="profile-chart__swatch profile-chart__swatch--dash" />
+          Average
+        </span>
+      </div>
       <ObscurityEnds obscurity={obscurity} />
     </section>
   );
@@ -404,7 +568,7 @@ function RhythmHeatmap({ heatmap, streakDays }: { heatmap: number[]; streakDays?
   return (
     <section className="profile-chart" aria-label="Listening rhythm">
       <div className="profile-chart__head">
-        <h2>Listening rhythm</h2>
+        <h3>Listening rhythm</h3>
         {sub ? <span className="profile-chart__sub">{sub}</span> : null}
       </div>
       <div className="profile-heatmap" role="img" aria-label={sub || "Listening by day and hour"}>
@@ -435,7 +599,7 @@ function HourlyFallback({ hours }: { hours: number[] }) {
   return (
     <section className="profile-chart" aria-label="Listening hours">
       <div className="profile-chart__head">
-        <h2>Listening rhythm</h2>
+        <h3>Listening rhythm</h3>
         {peakHour >= 0 ? (
           <span className="profile-chart__sub">Peak around {hourName(peakHour)}</span>
         ) : null}
@@ -468,7 +632,7 @@ function buildObscurityOrUniqueKpi(stats: Stats, obscurePct: number | null) {
     return [
       {
         value: obscurePct <= 50 ? `Top ${obscurePct}%` : `Top ${100 - obscurePct}%`,
-        label: obscurePct <= 50 ? "Obscurity vs. pool" : "Mainstream vs. pool",
+        label: obscurePct <= 50 ? "Obscurity" : "Mainstream",
       },
     ];
   }
@@ -520,12 +684,23 @@ function resolveTelemetryCharts(stats: Stats, pool: PoolStats | null) {
   return { genres, decades, obscurityChart, heatmap };
 }
 
-export function ProfileTelemetry({ stats, pool }: { stats: Stats; pool: PoolStats | null }) {
+export function ProfileTelemetry({
+  stats,
+  pool,
+  subjectLabel = "You",
+}: {
+  stats: Stats;
+  pool: PoolStats | null;
+  subjectLabel?: string;
+}) {
   const kpis = buildTelemetryKpis(stats, pool);
   const { genres, decades, obscurityChart, heatmap } = resolveTelemetryCharts(stats, pool);
 
   return (
-    <div className="profile-telemetry">
+    <section className="profile-telemetry" aria-label="Listening stats">
+      <div className="native-library-section-heading">
+        <h2>Listening stats</h2>
+      </div>
       <div className="profile-kpis">
         {kpis.map((item) => (
           <div key={item.label} className="profile-kpi">
@@ -535,10 +710,14 @@ export function ProfileTelemetry({ stats, pool }: { stats: Stats; pool: PoolStat
         ))}
       </div>
       <div className="profile-charts">
-        {genres ? <GenreOverIndex genres={genres} pool={pool} /> : null}
-        {decades ? <EraDrift decades={decades} pool={pool} /> : null}
+        {genres ? <GenreOverIndex genres={genres} pool={pool} subjectLabel={subjectLabel} /> : null}
+        {decades ? <EraDrift decades={decades} pool={pool} subjectLabel={subjectLabel} /> : null}
         {obscurityChart ? (
-          <ObscurityCurve obscurity={obscurityChart.obscurity} pool={obscurityChart.pool} />
+          <ObscurityCurve
+            obscurity={obscurityChart.obscurity}
+            pool={obscurityChart.pool}
+            subjectLabel={subjectLabel}
+          />
         ) : null}
         {heatmap ? (
           <RhythmHeatmap heatmap={heatmap} streakDays={stats.streakDays} />
@@ -546,6 +725,6 @@ export function ProfileTelemetry({ stats, pool }: { stats: Stats; pool: PoolStat
           <HourlyFallback hours={stats.hours} />
         )}
       </div>
-    </div>
+    </section>
   );
 }

@@ -2,6 +2,7 @@ import { Hono, type ErrorHandler } from "hono";
 import { bodyLimit } from "hono/body-limit";
 import { HTTPException } from "hono/http-exception";
 import type { AppEnv } from "../middleware/requestUser.ts";
+import { apiEtag } from "../middleware/apiEtag.ts";
 import { logger } from "../services/logger.ts";
 import artists from "./artists/index.ts";
 import auth from "./auth.ts";
@@ -17,6 +18,7 @@ import library from "./library/index.ts";
 import libraryStreams from "./library/streams.ts";
 import lidarrFeed from "./lidarrFeed.ts";
 import logs from "./logs.ts";
+import lounge from "./lounge.ts";
 import mcp from "./mcp.ts";
 import news from "./news.ts";
 import onboarding from "./onboarding.ts";
@@ -55,6 +57,7 @@ const jsonBodyLimit = bodyLimit({
 });
 
 export const api = new Hono<AppEnv>()
+  .use(apiEtag)
   .use((c, next) =>
     c.req.header("content-type")?.includes("json") ? jsonBodyLimit(c, next) : next(),
   )
@@ -101,7 +104,8 @@ export const api = new Hono<AppEnv>()
   .route("/", starPrompt)
   .route("/", wrapped)
   .route("/", lidarrFeed)
-  .route("/", logs);
+  .route("/", logs)
+  .route("/", lounge);
 
 export const handleError: ErrorHandler<AppEnv> = (error, c) => {
   if (error instanceof HTTPException) return c.json({ error: error.message }, error.status);
