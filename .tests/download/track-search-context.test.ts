@@ -633,6 +633,221 @@ test("a track that names no album takes the album its song is on, when that albu
   assert.equal(unlisted.trackMbid, null);
 });
 
+test("a track that names no album takes the release it came out on, not the hits album that carries it later", async (t) => {
+  const artist = artistEntry("calvin-harris", "Calvin Harris feat. Rihanna");
+  const release = (albumId: string, albumTitle: string) => ({
+    recordingId: `recording-${albumId}`,
+    title: "This Is What You Came For",
+    artistId: artist.id,
+    artistName: artist.name,
+    albumId,
+    albumTitle,
+  });
+  const fetched: string[] = [];
+  stubMetadata(t, (path: string) => {
+    if (path === "/v1/search/track") {
+      return {
+        tracks: [
+          release("96-months", "96 Months"),
+          release("now-60", "Now That's What I Call Music! 60"),
+          release("single", "This Is What You Came For"),
+        ],
+      };
+    }
+    if (path === `/v1/artist/${artist.id}`) {
+      return {
+        ...artist,
+        albums: [
+          {
+            id: "96-months",
+            title: "96 Months",
+            type: "Album",
+            secondaryTypes: [],
+            firstReleaseDate: "2024-08-09",
+          },
+          {
+            id: "now-60",
+            title: "Now That's What I Call Music! 60",
+            type: "Album",
+            secondaryTypes: ["Compilation"],
+            firstReleaseDate: "2016-11-04",
+          },
+          {
+            id: "single",
+            title: "This Is What You Came For",
+            type: "Single",
+            secondaryTypes: [],
+            firstReleaseDate: "2016-04-30",
+          },
+        ],
+      };
+    }
+    fetched.push(path);
+    if (path === "/v1/album/single")
+      return albumEntry("single", "This Is What You Came For", artist, [
+        "This Is What You Came For",
+      ]);
+    return null;
+  });
+
+  const resolved = await resolveTrackSearchContext({
+    artistName: "Calvin Harris feat. Rihanna",
+    artistMbid: artist.id,
+    trackName: "This Is What You Came For",
+  });
+
+  assert.equal(resolved.albumMbid, "single");
+  assert.equal(resolved.albumName, "This Is What You Came For");
+  assert.deepEqual(fetched, ["/v1/album/single"]);
+});
+
+test("a release that does not list the song gives way to the next one the artist put out", async (t) => {
+  const artist = artistEntry("second-take", "Second Take");
+  const hit = (albumId: string) => ({
+    recordingId: `recording-${albumId}`,
+    title: "Signature Song",
+    artistId: artist.id,
+    artistName: artist.name,
+    albumId,
+    albumTitle: albumId,
+  });
+  stubMetadata(t, (path: string) => {
+    if (path === "/v1/search/track") return { tracks: [hit("first-cut"), hit("own-album")] };
+    if (path === `/v1/artist/${artist.id}`) {
+      return {
+        ...artist,
+        albums: [
+          {
+            id: "first-cut",
+            title: "First Cut",
+            type: "Album",
+            secondaryTypes: [],
+            firstReleaseDate: "2010-01-01",
+          },
+          {
+            id: "own-album",
+            title: "Own Album",
+            type: "Album",
+            secondaryTypes: [],
+            firstReleaseDate: "2016-05-01",
+          },
+        ],
+      };
+    }
+    if (path === "/v1/album/first-cut")
+      return albumEntry("first-cut", "First Cut", artist, ["Something Else"]);
+    if (path === "/v1/album/own-album")
+      return albumEntry("own-album", "Own Album", artist, ["Signature Song"]);
+    return null;
+  });
+
+  const resolved = await resolveTrackSearchContext({
+    artistName: "Second Take",
+    artistMbid: artist.id,
+    trackName: "Signature Song",
+  });
+
+  assert.equal(resolved.albumMbid, "own-album");
+  assert.equal(resolved.trackMbid, "own-album-1");
+});
+
+test("a track that names an album keeps that album over the artist's own earlier release", async (t) => {
+  const artist = artistEntry("named-album", "Named Album Band");
+  const hit = (albumId: string, albumTitle: string) => ({
+    recordingId: `recording-${albumId}`,
+    title: "Named Song",
+    artistId: artist.id,
+    artistName: artist.name,
+    albumId,
+    albumTitle,
+  });
+  stubMetadata(t, (path: string) => {
+    if (path === "/v1/search/track")
+      return { tracks: [hit("hits", "Greatest Hits"), hit("single", "Named Song")] };
+    if (path === `/v1/artist/${artist.id}`)
+      return {
+        ...artist,
+        albums: [
+          {
+            id: "hits",
+            title: "Greatest Hits",
+            type: "Album",
+            secondaryTypes: ["Compilation"],
+            firstReleaseDate: "2016-01-01",
+          },
+          {
+            id: "single",
+            title: "Named Song",
+            type: "Single",
+            secondaryTypes: [],
+            firstReleaseDate: "2009-01-01",
+          },
+        ],
+      };
+    return null;
+  });
+  const { findTrackReleaseGroup } =
+    await import("../../backend/services/apiClients/crossProvider.ts");
+
+  const named = await findTrackReleaseGroup({
+    artistMbid: artist.id,
+    artistName: artist.name,
+    trackName: "Named Song",
+    albumName: "Greatest Hits",
+  });
+
+  assert.equal(named, "hits");
+});
+
+test("a track the search index leaves out takes its studio release over an earlier live one", async (t) => {
+  const artist = artistEntry("fallback-band", "Fallback Band");
+  const release = (
+    groupId: string,
+    primaryType: string,
+    secondaryTypes: string[],
+    date: string,
+  ) => ({
+    id: `${groupId}-release`,
+    status: "Official",
+    date,
+    "release-group": {
+      id: groupId,
+      title: "Fallback Song",
+      "primary-type": primaryType,
+      "secondary-types": secondaryTypes,
+    },
+    "artist-credit": [{ name: artist.name, artist: { id: artist.id, name: artist.name } }],
+  });
+  stubMetadata(t, (path: string) => {
+    if (path === "/v1/search/track") return { tracks: [] };
+    if (path === `/v1/artist/${artist.id}`) return { ...artist, albums: [] };
+    if (path === "/ws/2/recording")
+      return {
+        recordings: [
+          {
+            title: "Fallback Song",
+            releases: [
+              release("live-early", "Album", ["Live"], "2012-01-01"),
+              release("studio", "Album", [], "2014-01-01"),
+            ],
+          },
+        ],
+      };
+    return null;
+  });
+  const { findTrackReleaseGroup } =
+    await import("../../backend/services/apiClients/crossProvider.ts");
+
+  const found = await findTrackReleaseGroup({
+    artistMbid: artist.id,
+    artistName: artist.name,
+    trackName: "Fallback Song",
+    albumName: "",
+  });
+
+  assert.equal(found, "studio");
+});
+
 test("a download takes the album of its title that lists the song, over the album the job named or the artist's first album of that title", async (t) => {
   const weezer = artistEntry("weezer", "Weezer");
   const albums = {

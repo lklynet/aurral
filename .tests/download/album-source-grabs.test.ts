@@ -2825,12 +2825,19 @@ async function albumResearchFixture(
   const request = () => app.request(`/library/albums/${album.id}/research`, { method: "POST" });
   const run = async () => {
     const response = await request();
-    assert.equal(response.status, 202, await response.clone().text());
     const body = (await response.json()) as {
-      operationId: number;
+      operationId: number | null;
       queued: number;
       skipped: number;
+      skippedReasons?: Record<string, number>;
     };
+    if (body.queued === 0) {
+      assert.equal(response.status, 200);
+      assert.equal(body.operationId, null);
+      assert.equal(playlistOperationQueue.list().length, 0);
+      return { body, result: body };
+    }
+    assert.equal(response.status, 202);
     const operation = playlistOperationQueue.list().find((entry) => entry.id === body.operationId);
     assert.ok(operation?.payload);
     playlistOperationQueue.cancel(operation.id);

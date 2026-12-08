@@ -42,6 +42,7 @@ import {
   getPlaylistDownloadGeneration,
   isDownloadJobCancelled,
   isPipelinePayloadActive,
+  restoreDownloadJobCancellations,
 } from "./downloadCancellation.ts";
 import {
   clearRejectedSources,
@@ -73,6 +74,12 @@ export const JOB_STATUSES = [
   "saved",
 ] as const;
 type JobStatus = (typeof JOB_STATUSES)[number];
+// A download that stopped without a file: what the Missing page lists and
+// searches again. A cancelled album track stays out because its cancellation
+// is the album's, and one of its tracks cannot be searched on its own.
+export const MISSING_JOB_STATUSES = ["failed", "cancelled"] as const;
+export const isMissingJobStatus = (status: string) =>
+  (MISSING_JOB_STATUSES as readonly string[]).includes(status);
 type TrackerStats = Record<JobStatus | "total", number>;
 export type DownloadJobState =
   | { status: "done"; finalPath: string }
@@ -270,11 +277,16 @@ const selectByStatusStmt = db.prepare<[string], DownloadJobsRow>(
    WHERE status IN (SELECT value FROM json_each(?))
    ORDER BY created_at ASC, rowid ASC`,
 );
-const selectMissingCandidatesStmt = db.prepare<[], DownloadJobsRow>(
-  `SELECT * FROM ${JOBS_TABLE}
-   WHERE status = 'failed' AND upgrade_for_job_id IS NULL
-   ORDER BY created_at DESC, rowid DESC`,
-);
+const selectMissingCandidatesStmt = db.prepare<[], DownloadJobsRow>(`
+  SELECT * FROM (
+    SELECT rowid AS sort_rowid, * FROM ${JOBS_TABLE}
+    WHERE status = 'failed' AND upgrade_for_job_id IS NULL
+    UNION ALL
+    SELECT rowid AS sort_rowid, * FROM ${JOBS_TABLE}
+    WHERE status = 'cancelled' AND request_group_id IS NULL AND upgrade_for_job_id IS NULL
+  )
+  ORDER BY created_at DESC, sort_rowid DESC
+`);
 const selectCutoffCandidatesStmt = db.prepare<[string, string], DownloadJobsRow>(
   `SELECT * FROM ${JOBS_TABLE} INDEXED BY idx_download_jobs_done_quality
    WHERE status = 'done'
@@ -1605,7 +1617,11 @@ export class DownloadTracker {
 
   enqueueManualSelection(jobId: string, selection: ManualSelection) {
     const job = this.getJob(jobId);
-    if (!job || job.status !== "failed" || job.upgradeForJobId) return false;
+    if (!job || !isMissingJobStatus(job.status) || job.upgradeForJobId) return false;
+    if (job.status === "cancelled") {
+      if (job.requestGroupId) return false;
+      restoreDownloadJobCancellations([jobId]);
+    }
     const payload = buildManualPayload(job, selection);
     if (!this.setPending(jobId, "Manual download queued", { asRetryCycle: false })) return false;
     // Reserve the job before publishing it so automatic dispatch cannot claim it
