@@ -1,4 +1,4 @@
-import { html } from "hono/html";
+import { html, raw } from "hono/html";
 import type { HtmlEscapedString } from "hono/utils/html";
 import {
   hasManagedPolarSubscription,
@@ -108,6 +108,31 @@ const SIGN_IN_ERRORS: Record<SignInError, string> = {
   email_failed: "Couldn't send the sign-in email right now. Try again in a moment.",
 };
 
+function signInSubtitle(code: string | null, next: string | null) {
+  if (next?.startsWith("/sign-in?")) return "Sign in to continue to your Aurral server.";
+  if (next) return "Sign in to find your Aurral server.";
+  if (code) return "Sign in to link your local account.";
+  return "Manage your handle, linked accounts, and Aurral Connect.";
+}
+
+function renderEmailSignInForm(
+  emailInput: ReturnType<typeof html>,
+  code: string | null,
+  next: string | null,
+  lastUsed: string | null,
+) {
+  const wrappedInput =
+    lastUsed === "email"
+      ? html`<div class="last-used-wrap">
+          ${emailInput}<span class="last-used">Last used</span>
+        </div>`
+      : emailInput;
+  return html`<form method="post" action="/account/sign-in/email">
+    ${codeField(code)} ${nextField(next)} ${wrappedInput}
+    <button class="button primary">Continue with email</button>
+  </form>`;
+}
+
 export const signInPage = (
   providers: { id: string; label: string }[],
   error: SignInError | null,
@@ -130,33 +155,9 @@ export const signInPage = (
   return layout(
     "Sign in",
     html`<h1>Sign in to aurral.org</h1>
-      <p class="muted">
-        ${
-          next?.startsWith("/sign-in?")
-            ? "Sign in to continue to your Aurral server."
-            : next
-              ? "Sign in to find your Aurral server."
-              : code
-                ? "Sign in to link your local account."
-                : "Manage your handle, linked accounts, and Aurral Connect."
-        }
-      </p>
+      <p class="muted">${signInSubtitle(code, next)}</p>
       ${error ? html`<p class="error" role="alert">${SIGN_IN_ERRORS[error]}</p>` : ""}
-      ${
-        emailEnabled
-          ? html`<form method="post" action="/account/sign-in/email">
-              ${codeField(code)} ${nextField(next)}
-              ${
-                lastUsed === "email"
-                  ? html`<div class="last-used-wrap">
-                      ${emailInput}<span class="last-used">Last used</span>
-                    </div>`
-                  : emailInput
-              }
-              <button class="button primary">Continue with email</button>
-            </form>`
-          : ""
-      }
+      ${emailEnabled ? renderEmailSignInForm(emailInput, code, next, lastUsed) : ""}
       ${emailEnabled && providers.length ? html`<div class="sep">or</div>` : ""}
       ${providers.map(({ id, label }) =>
         id === lastUsed
@@ -296,55 +297,49 @@ const BILLING_ERRORS: Record<AccountBillingError, string> = {
 const publicPlaylists = (count: number) =>
   count === 1 ? "1 public playlist" : `${count} public playlists`;
 
-const connectStatusBlock = (entitlement: ConnectBillingSummary, serverCount: number) => {
-  const slots = `${serverCount} of ${entitlement.maxServers} servers`;
-  const interval =
-    entitlement.billingInterval === "year"
-      ? "Yearly"
-      : entitlement.billingInterval === "month"
-        ? "Monthly"
-        : null;
-  if (entitlement.status === "active") {
-    if (!entitlement.active && entitlement.polarSubscriptionId) {
-      if (entitlement.cancelAtPeriodEnd) {
-        return html`<p>
-          Subscription ending<br /><span class="warn"
-            >${
-              entitlement.currentPeriodEnd
-                ? `Ended ${shortDate(entitlement.currentPeriodEnd)}`
-                : "Ending soon"
-            }</span
-          ><span class="muted"> · ${slots}</span>
-        </p>`;
-      }
+function formatBillingInterval(billingInterval: ConnectBillingSummary["billingInterval"]) {
+  if (billingInterval === "year") return "Yearly";
+  if (billingInterval === "month") return "Monthly";
+  return null;
+}
+
+function activeConnectStatusBlock(entitlement: ConnectBillingSummary, slots: string) {
+  const interval = formatBillingInterval(entitlement.billingInterval);
+  const heading = `Active${interval ? ` · ${interval}` : ""}`;
+  if (!entitlement.active && entitlement.polarSubscriptionId) {
+    if (entitlement.cancelAtPeriodEnd) {
+      const ended = entitlement.currentPeriodEnd
+        ? `Ended ${shortDate(entitlement.currentPeriodEnd)}`
+        : "Ending soon";
       return html`<p>
-        Active${interval ? ` · ${interval}` : ""}<br /><span class="muted"
-          >Renewal pending · ${slots}</span
-        >
-      </p>`;
-    }
-    if (entitlement.active && entitlement.cancelAtPeriodEnd) {
-      return html`<p>
-        Active${interval ? ` · ${interval}` : ""}<br /><span class="warn"
-          >${
-            entitlement.currentPeriodEnd
-              ? `Ends ${shortDate(entitlement.currentPeriodEnd)}`
-              : "Cancels at period end"
-          }</span
+        Subscription ending<br /><span class="warn">${ended}</span
         ><span class="muted"> · ${slots}</span>
       </p>`;
     }
-    if (entitlement.active) {
-      return html`<p>
-        Active${interval ? ` · ${interval}` : ""}<br /><span class="muted"
-          >${
-            entitlement.currentPeriodEnd
-              ? `Renews ${shortDate(entitlement.currentPeriodEnd)} · `
-              : ""
-          }${slots}</span
-        >
-      </p>`;
-    }
+    return html`<p>${heading}<br /><span class="muted">Renewal pending · ${slots}</span></p>`;
+  }
+  if (entitlement.active && entitlement.cancelAtPeriodEnd) {
+    const ends = entitlement.currentPeriodEnd
+      ? `Ends ${shortDate(entitlement.currentPeriodEnd)}`
+      : "Cancels at period end";
+    return html`<p>
+      ${heading}<br /><span class="warn">${ends}</span><span class="muted"> · ${slots}</span>
+    </p>`;
+  }
+  if (entitlement.active) {
+    const renews = entitlement.currentPeriodEnd
+      ? `Renews ${shortDate(entitlement.currentPeriodEnd)} · `
+      : "";
+    return html`<p>${heading}<br /><span class="muted">${renews}${slots}</span></p>`;
+  }
+  return null;
+}
+
+const connectStatusBlock = (entitlement: ConnectBillingSummary, serverCount: number) => {
+  const slots = `${serverCount} of ${entitlement.maxServers} servers`;
+  if (entitlement.status === "active") {
+    const activeMarkup = activeConnectStatusBlock(entitlement, slots);
+    if (activeMarkup) return activeMarkup;
   }
   if (entitlement.status === "past_due") {
     return html`<p class="warn">Payment past due</p>
@@ -379,6 +374,30 @@ const connectStatusBlock = (entitlement: ConnectBillingSummary, serverCount: num
   </p>`;
 };
 
+function renderCheckoutButtons(hasMonthlyPlan: boolean, hasYearlyPlan: boolean) {
+  if (!hasMonthlyPlan && !hasYearlyPlan) return "";
+  return html`<div class="plans">
+    ${
+      hasMonthlyPlan
+        ? html`<form method="post" action="/account/connect/checkout">
+            <input type="hidden" name="plan" value="monthly" />
+            <button class="button primary">Subscribe · $5/month</button>
+          </form>`
+        : ""
+    }
+    ${
+      hasYearlyPlan
+        ? html`<form method="post" action="/account/connect/checkout">
+            <input type="hidden" name="plan" value="yearly" />
+            <button class="button${hasMonthlyPlan ? "" : " primary"}">
+              Subscribe · $50/year (save $10)
+            </button>
+          </form>`
+        : ""
+    }
+  </div>`;
+}
+
 const connectBillingActions = (connect: AccountConnectView) => {
   const { entitlement, hasMonthlyPlan, hasYearlyPlan, portalConfigured, emailPortalUrl } = connect;
   if (hasManagedPolarSubscription(entitlement)) {
@@ -396,29 +415,7 @@ const connectBillingActions = (connect: AccountConnectView) => {
     return "";
   }
 
-  const checkoutButtons =
-    hasMonthlyPlan || hasYearlyPlan
-      ? html`<div class="plans">
-          ${
-            hasMonthlyPlan
-              ? html`<form method="post" action="/account/connect/checkout">
-                  <input type="hidden" name="plan" value="monthly" />
-                  <button class="button primary">Subscribe · $5/month</button>
-                </form>`
-              : ""
-          }
-          ${
-            hasYearlyPlan
-              ? html`<form method="post" action="/account/connect/checkout">
-                  <input type="hidden" name="plan" value="yearly" />
-                  <button class="button${hasMonthlyPlan ? "" : " primary"}">
-                    Subscribe · $50/year (save $10)
-                  </button>
-                </form>`
-              : ""
-          }
-        </div>`
-      : "";
+  const checkoutButtons = renderCheckoutButtons(hasMonthlyPlan, hasYearlyPlan);
 
   const historyButton =
     portalConfigured && entitlement.polarCustomerId
@@ -683,4 +680,61 @@ export const connectErrorPage = (message: string) =>
     html`<h1>Couldn't finish sign-in</h1>
       <p class="muted">${message}</p>
       <a class="button" href="/account">Back to account</a>`,
+  );
+
+const safeJsonForScript = (value: unknown) =>
+  JSON.stringify(value).replace(/</g, "\\u003c").replace(/>/g, "\\u003e").replace(/&/g, "\\u0026");
+
+export const popupApprovePage = (targetOrigin: string, handle: string | null, tx: string) => {
+  const host = new URL(targetOrigin).host;
+  return layout(
+    `Continue to ${host}`,
+    html`<h1>Continue to ${host}?</h1>
+      <p class="muted">
+        ${
+          handle
+            ? html`Sign in to <strong>${host}</strong> with your Aurral account
+                <strong>@${handle}</strong>.`
+            : html`Sign in to <strong>${host}</strong> with your Aurral account.`
+        }
+      </p>
+      <form method="post" action="/account/popup-complete">
+        <input type="hidden" name="tx" value="${tx}" />
+        <button class="button primary" type="submit" name="action" value="approve">
+          ${handle ? `Continue as @${handle}` : "Continue"}
+        </button>
+        <button class="button" type="submit" name="action" value="cancel">Cancel</button>
+      </form>`,
+  );
+};
+
+export const popupCompletePage = (
+  targetOrigin: string,
+  payload:
+    | { ok: true; code: string; state: string; provider?: string }
+    | { ok: false; error: string; state: string },
+  nonce: string,
+) =>
+  layout(
+    payload.ok ? "Signed in" : "Sign in error",
+    html`<h1>${payload.ok ? "Signed in to Aurral" : "Couldn't finish sign-in"}</h1>
+      <p class="muted">
+        ${
+          payload.ok
+            ? "Returning to Aurral. You can close this window if it doesn't close on its own."
+            : "Sign-in didn't finish. You can close this window and try again."
+        }
+      </p>
+      <script nonce="${nonce}">
+        (function () {
+          var target = ${raw(safeJsonForScript(targetOrigin))};
+          var message = ${raw(safeJsonForScript({ type: "aurral-connect-auth", ...payload }))};
+          try {
+            if (window.opener && !window.opener.closed) {
+              window.opener.postMessage(message, target);
+            }
+          } catch {}
+          window.close();
+        })();
+      </script>`,
   );

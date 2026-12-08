@@ -2,17 +2,15 @@ try {
   const root = document.documentElement;
   const paint = JSON.parse(localStorage.getItem("aurralThemePaint:v1") || "null");
   const legacy = localStorage.getItem("aurralTheme");
-  const appearance = paint
-    ? paint.appearance
-    : legacy === "light" || legacy === "dark"
-      ? legacy
-      : localStorage.getItem("aurralThemeAppearance:v1");
-  const mode =
-    appearance === "light" || appearance === "dark"
-      ? appearance
-      : typeof matchMedia === "function" && matchMedia("(prefers-color-scheme: dark)").matches
-        ? "dark"
-        : "light";
+  let appearance;
+  if (paint) appearance = paint.appearance;
+  else if (legacy === "light" || legacy === "dark") appearance = legacy;
+  else appearance = localStorage.getItem("aurralThemeAppearance:v1");
+  const prefersDark =
+    typeof matchMedia === "function" && matchMedia("(prefers-color-scheme: dark)").matches;
+  let mode;
+  if (appearance === "light" || appearance === "dark") mode = appearance;
+  else mode = prefersDark ? "dark" : "light";
   const colors = paint && paint[mode];
   if (colors && typeof colors === "object") {
     for (const [role, value] of Object.entries(colors)) {
@@ -32,7 +30,7 @@ try {
 try {
   const script = document.currentScript;
   if (
-    !script?.dataset?.hosted &&
+    !(script && script.dataset.hosted) &&
     !location.pathname.endsWith("/oauth.html") &&
     typeof fetch === "function"
   ) {
@@ -152,54 +150,57 @@ try {
         );
       }
     } else {
-      const playlistMatch = /^\/(?:library\/playlists|flows)\/([^/]+)$/.exec(routePath);
-      const albumMatch = /^\/album\/([^/]+)$/.exec(routePath);
-      const artistMatch = /^\/artist\/([^/]+)$/.exec(routePath);
-      const uuidPattern = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-      if (playlistMatch) {
-        let playlistId = playlistMatch[1];
-        try {
-          playlistId = decodeURIComponent(playlistId);
-        } catch {}
-        fetchBootResponse(apiBase + "/playlists/status");
-        fetchBootResponse(apiBase + "/playlists/jobs/" + encodeURIComponent(playlistId));
-      } else if (albumMatch) {
-        const search = new URLSearchParams(location.search);
-        if (search.get("preview") !== "1") {
-          let albumRef = albumMatch[1];
-          try {
-            albumRef = decodeURIComponent(albumRef);
-          } catch {}
-          if (/^\d+$/.test(albumRef)) {
-            fetchBootResponse(
-              apiBase +
-                "/library?kind=tracks&page=1&pageSize=100&albumId=" +
-                albumRef +
-                "&source=all&availableOnly=false&compact=true",
-            );
-          } else if (uuidPattern.test(albumRef)) {
-            const encoded = encodeURIComponent(albumRef);
-            fetchBootResponse(apiBase + "/artists/release-group/" + encoded);
-            fetchBootResponse(apiBase + "/artists/release-group/" + encoded + "/tracks");
-          }
-        }
-      } else if (artistMatch) {
-        let artistMbid = artistMatch[1];
-        try {
-          artistMbid = decodeURIComponent(artistMbid);
-        } catch {}
-        if (uuidPattern.test(artistMbid)) {
-          const encoded = encodeURIComponent(artistMbid);
-          fetchBootResponse(
-            apiBase +
-              "/artists/" +
-              encoded +
-              "?releaseTypes=Album%2CEP%2CSingle%2CLive%2CRemix%2CCompilation%2CDemo%2CBroadcast%2CSoundtrack%2CSpokenword%2COther&appearsOnLimit=24",
-          );
-          fetchBootResponse(apiBase + "/library/lookup/" + encoded);
-        }
-      }
+      prefetchDetailRoute(routePath, apiBase, fetchBootResponse);
     }
     window.__AURRAL_BOOT__ = boot;
   }
 } catch {}
+
+function safeDecodeSegment(value) {
+  try {
+    return decodeURIComponent(value);
+  } catch {
+    return value;
+  }
+}
+
+function prefetchDetailRoute(routePath, apiBase, fetchBootResponse) {
+  const uuidPattern = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+  const playlistMatch = /^\/(?:library\/playlists|flows)\/([^/]+)$/.exec(routePath);
+  if (playlistMatch) {
+    const playlistId = safeDecodeSegment(playlistMatch[1]);
+    fetchBootResponse(apiBase + "/playlists/status");
+    fetchBootResponse(apiBase + "/playlists/jobs/" + encodeURIComponent(playlistId));
+    return;
+  }
+  const albumMatch = /^\/album\/([^/]+)$/.exec(routePath);
+  if (albumMatch) {
+    if (new URLSearchParams(location.search).get("preview") === "1") return;
+    const albumRef = safeDecodeSegment(albumMatch[1]);
+    if (/^\d+$/.test(albumRef)) {
+      fetchBootResponse(
+        apiBase +
+          "/library?kind=tracks&page=1&pageSize=100&albumId=" +
+          albumRef +
+          "&source=all&availableOnly=false&compact=true",
+      );
+    } else if (uuidPattern.test(albumRef)) {
+      const encoded = encodeURIComponent(albumRef);
+      fetchBootResponse(apiBase + "/artists/release-group/" + encoded);
+      fetchBootResponse(apiBase + "/artists/release-group/" + encoded + "/tracks");
+    }
+    return;
+  }
+  const artistMatch = /^\/artist\/([^/]+)$/.exec(routePath);
+  if (!artistMatch) return;
+  const artistMbid = safeDecodeSegment(artistMatch[1]);
+  if (!uuidPattern.test(artistMbid)) return;
+  const encoded = encodeURIComponent(artistMbid);
+  fetchBootResponse(
+    apiBase +
+      "/artists/" +
+      encoded +
+      "?releaseTypes=Album%2CEP%2CSingle%2CLive%2CRemix%2CCompilation%2CDemo%2CBroadcast%2CSoundtrack%2CSpokenword%2COther&appearsOnLimit=24",
+  );
+  fetchBootResponse(apiBase + "/library/lookup/" + encoded);
+}

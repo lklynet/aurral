@@ -1,4 +1,4 @@
-import { useState, type FormEvent, type ReactNode } from "react";
+import { lazy, Suspense, useState, type FormEvent, type ReactNode } from "react";
 import { Link } from "react-router";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { parseResponse } from "hono/client";
@@ -8,6 +8,22 @@ import RelativeTime from "./RelativeTime";
 import StatePanel from "./StatePanel";
 import TooltipButton from "./TooltipButton";
 import { ModalShell } from "./PlaylistModals";
+import { useLounge } from "../contexts/LoungeContext";
+
+const LoungeFriendsBanner = lazy(() =>
+  import("./LoungeControls").then((module) => ({ default: module.LoungeFriendsBanner })),
+);
+
+function FriendsLoungeSlot({ onJoined }: { onJoined?: () => void }) {
+  const { lounges, lounge } = useLounge();
+  const hasJoinable = lounges.some((item) => item.id !== lounge?.id);
+  if (!hasJoinable) return null;
+  return (
+    <Suspense fallback={null}>
+      <LoungeFriendsBanner onJoined={onJoined} />
+    </Suspense>
+  );
+}
 import { useAuth } from "../contexts/AuthContext";
 import { useToast } from "../contexts/ToastContext";
 import { SettingsLink } from "../navigation/settingsRoute";
@@ -96,7 +112,8 @@ export function useFriendActions() {
   return { add, remove, busy: add.isPending || remove.isPending };
 }
 
-export const friendArtSrc = (src: string) => resolveAuthenticatedApiAssetUrl(`${src}&w=96`);
+export const friendArtSrc = (src: string, width = 96) =>
+  resolveAuthenticatedApiAssetUrl(`${src}&w=${width}`);
 
 export function FriendArt({ src, round = false }: { src?: string | null; round?: boolean }) {
   const [failedSrc, setFailedSrc] = useState<string | null>(null);
@@ -220,35 +237,171 @@ function HubFooter({ friends }: { friends: ReturnType<typeof useFriends> }) {
   return null;
 }
 
+function LocalPeopleHint({ people }: { people: ReturnType<typeof useLocalPeople> }) {
+  if (people.isError && !people.data) {
+    return <p className="player-friends__hint">{"Couldn't load people on this server."}</p>;
+  }
+  if (people.data?.sharing === false) {
+    return (
+      <p className="player-friends__hint">
+        {"To see people on this server, turn on "}
+        <SettingsLink to="profile">Share listening on this server</SettingsLink>
+        {" in Profile."}
+      </p>
+    );
+  }
+  return null;
+}
+
+function PlayerFriendsRows({
+  rows,
+  hasIncoming,
+  onManage,
+}: {
+  rows: ReturnType<typeof mergeFriendRows>;
+  hasIncoming: boolean;
+  onManage: () => void;
+}) {
+  if (rows.length > 0) {
+    return (
+      <ul className="player-friends__list">
+        {rows.map((row) => {
+          const track = row.nowPlaying ?? row.lastPlayed;
+          return (
+            <li key={row.key}>
+              <Link className="player-friends__friend" to={row.to}>
+                <FriendRow
+                  title={row.name}
+                  local={row.local}
+                  note={track ? `${track.title} · ${track.artist}` : undefined}
+                  time={
+                    !row.nowPlaying && row.lastPlayed ? (
+                      <RelativeTime value={row.lastPlayed.at} />
+                    ) : undefined
+                  }
+                  art={<FriendArt src={track?.artworkUrl} />}
+                />
+              </Link>
+            </li>
+          );
+        })}
+      </ul>
+    );
+  }
+  if (hasIncoming) return null;
+  return (
+    <StatePanel icon={<Users />} title="No friends yet" message={SHARING}>
+      <button type="button" className="btn btn-secondary" onClick={onManage}>
+        Add friends
+      </button>
+    </StatePanel>
+  );
+}
+
+function PlayerFriendsSheetHeader({
+  showAdd,
+  onManage,
+}: {
+  showAdd: boolean;
+  onManage: () => void;
+}) {
+  return (
+    <div className="player-friends__header">
+      <h3 className="player-queue__heading">Friends</h3>
+      {showAdd ? (
+        <TooltipButton
+          label="Add friends"
+          className="btn btn-ghost btn-icon btn-xs"
+          onClick={onManage}
+        >
+          <Plus className="artist-icon-sm" aria-hidden="true" />
+        </TooltipButton>
+      ) : null}
+    </div>
+  );
+}
+
+function PlayerFriendsContent({
+  className,
+  variant,
+  friends,
+  linked,
+  rows,
+  localHint,
+  onManage,
+  onJoinedLounge,
+}: {
+  className: string;
+  variant: "panel" | "sheet";
+  friends: ReturnType<typeof useFriends>;
+  linked: Extract<NonNullable<ReturnType<typeof useFriends>["data"]>, { state: "linked" }> | null;
+  rows: ReturnType<typeof mergeFriendRows>;
+  localHint: ReactNode;
+  onManage: () => void;
+  onJoinedLounge?: () => void;
+}) {
+  const incoming = linked?.incoming ?? [];
+  return (
+    <div className={className}>
+      {variant === "sheet" ? (
+        <PlayerFriendsSheetHeader showAdd={Boolean(linked)} onManage={onManage} />
+      ) : null}
+      <FriendsLoungeSlot onJoined={onJoinedLounge} />
+      {incoming.length ? (
+        <button type="button" className="player-friends__requests" onClick={onManage}>
+          <FriendRow
+            title={plural(incoming.length, "friend request")}
+            note={incoming.map((friend) => `@${friend.handle}`).join(", ")}
+          />
+        </button>
+      ) : null}
+      <PlayerFriendsRows rows={rows} hasIncoming={incoming.length > 0} onManage={onManage} />
+      {linked && !linked.sharing ? (
+        <p className="player-friends__hint">
+          {"Friends can't see what you play. "}
+          <SettingsLink to="profile">Share in Profile</SettingsLink>
+        </p>
+      ) : null}
+      <HubFooter friends={friends} />
+      {localHint}
+    </div>
+  );
+}
+
+function isFriendsPanelLoading(
+  peoplePending: boolean,
+  friendsPending: boolean,
+  hasRows: boolean,
+  isLinked: boolean,
+) {
+  return peoplePending || (!hasRows && !isLinked && friendsPending);
+}
+
 export default function PlayerFriends({
   variant,
   onManage,
+  onJoinedLounge,
 }: {
   variant: "panel" | "sheet";
   onManage: () => void;
+  onJoinedLounge?: () => void;
 }) {
   const friends = useFriends(true, true);
   const people = useLocalPeople(true, true);
   const className = `player-friends player-friends--${variant}`;
   const linked = friends.data?.state === "linked" ? friends.data : null;
   const rows = mergeFriendRows(people.data?.people ?? [], linked?.friends ?? []);
-  const localHint =
-    people.isError && !people.data ? (
-      <p className="player-friends__hint">{"Couldn't load people on this server."}</p>
-    ) : people.data?.sharing === false ? (
-      <p className="player-friends__hint">
-        {"To see people on this server, turn on "}
-        <SettingsLink to="profile">Share listening on this server</SettingsLink>
-        {" in Profile."}
-      </p>
-    ) : null;
+  const localHint = <LocalPeopleHint people={people} />;
 
-  if (people.isPending || (!rows.length && !linked && friends.isPending)) {
+  if (
+    isFriendsPanelLoading(people.isPending, friends.isPending, rows.length > 0, Boolean(linked))
+  ) {
     return <div className={className} aria-busy="true" />;
   }
   if (!rows.length && !linked) {
     return (
       <div className={className}>
+        <FriendsLoungeSlot onJoined={onJoinedLounge} />
         <HubPanel
           friends={friends}
           onRetry={() => {
@@ -261,70 +414,17 @@ export default function PlayerFriends({
     );
   }
 
-  const incoming = linked?.incoming ?? [];
   return (
-    <div className={className}>
-      {variant === "sheet" ? (
-        <div className="player-friends__header">
-          <h3 className="player-queue__heading">Friends</h3>
-          {linked ? (
-            <TooltipButton
-              label="Add friends"
-              className="btn btn-ghost btn-icon btn-xs"
-              onClick={onManage}
-            >
-              <Plus className="artist-icon-sm" aria-hidden="true" />
-            </TooltipButton>
-          ) : null}
-        </div>
-      ) : null}
-      {incoming.length ? (
-        <button type="button" className="player-friends__requests" onClick={onManage}>
-          <FriendRow
-            title={plural(incoming.length, "friend request")}
-            note={incoming.map((friend) => `@${friend.handle}`).join(", ")}
-          />
-        </button>
-      ) : null}
-      {rows.length ? (
-        <ul className="player-friends__list">
-          {rows.map((row) => {
-            const track = row.nowPlaying ?? row.lastPlayed;
-            return (
-              <li key={row.key}>
-                <Link className="player-friends__friend" to={row.to}>
-                  <FriendRow
-                    title={row.name}
-                    local={row.local}
-                    note={track ? `${track.title} · ${track.artist}` : undefined}
-                    time={
-                      !row.nowPlaying && row.lastPlayed ? (
-                        <RelativeTime value={row.lastPlayed.at} />
-                      ) : undefined
-                    }
-                    art={<FriendArt src={track?.artworkUrl} />}
-                  />
-                </Link>
-              </li>
-            );
-          })}
-        </ul>
-      ) : incoming.length ? null : (
-        <StatePanel icon={<Users />} title="No friends yet" message={SHARING}>
-          <button type="button" className="btn btn-secondary" onClick={onManage}>
-            Add friends
-          </button>
-        </StatePanel>
-      )}
-      {linked && !linked.sharing ? (
-        <p className="player-friends__hint">
-          {"Friends can't see what you play. "}
-          <SettingsLink to="profile">Share in Profile</SettingsLink>
-        </p>
-      ) : null}
-      <HubFooter friends={friends} />
-      {localHint}
-    </div>
+    <PlayerFriendsContent
+      className={className}
+      variant={variant}
+      friends={friends}
+      linked={linked}
+      rows={rows}
+      localHint={localHint}
+      onManage={onManage}
+      onJoinedLounge={onJoinedLounge}
+    />
   );
 }
 

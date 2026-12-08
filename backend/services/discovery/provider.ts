@@ -125,7 +125,7 @@ const resolveArtistMbids = (items: DiscoveryRecommendation[]) =>
     items,
     getDiscoveryNetworkConcurrency(),
     async (item: DiscoveryRecommendation) => {
-      if (item?.id || !item?.name) return;
+      if (item.id || !item.name) return;
       const resolved = await guessArtistMbid(item.name);
       if (!resolved) return;
       item.id = resolved;
@@ -133,21 +133,26 @@ const resolveArtistMbids = (items: DiscoveryRecommendation[]) =>
     },
   );
 
+const recommendationScore = (item: DiscoveryRecommendation) => item.scoreTotal || item.score || 0;
+
+const compareMatchedRecommendations = (
+  left: DiscoveryRecommendation,
+  right: DiscoveryRecommendation,
+) => {
+  const scoreDiff = recommendationScore(right) - recommendationScore(left);
+  if (scoreDiff !== 0) return scoreDiff;
+  const seedDiff = (right.seedCount || 0) - (left.seedCount || 0);
+  if (seedDiff !== 0) return seedDiff;
+  return String(left.name || "").localeCompare(String(right.name || ""));
+};
+
 const rankMatchedRecommendations = (
   recommendations: DiscoveryRecommendation[],
   existingArtistKeys: Set<string>,
 ) =>
   mergeResolvedRecommendations(recommendations, existingArtistKeys)
-    .filter((item) => item?.id || item?.navigateTo)
-    .sort((left, right) => {
-      const leftScore = left.scoreTotal || left.score || 0;
-      const rightScore = right.scoreTotal || right.score || 0;
-      if (rightScore !== leftScore) return rightScore - leftScore;
-      if ((right.seedCount || 0) !== (left.seedCount || 0)) {
-        return (right.seedCount || 0) - (left.seedCount || 0);
-      }
-      return String(left.name || "").localeCompare(String(right.name || ""));
-    })
+    .filter((item) => item.id || item.navigateTo)
+    .sort(compareMatchedRecommendations)
     .slice(0, Math.max(120, DISCOVERY_RECOMMENDATIONS_PER_REFRESH * 2));
 
 const fetchTrendingArtists = async (existingArtistKeys: Set<string>) => {
@@ -163,7 +168,7 @@ const fetchTrendingArtists = async (existingArtistKeys: Set<string>) => {
   const globalTop = mergeResolvedRecommendations(trendingArtists, existingArtistKeys).slice(0, 32);
   await resolveArtistMbids(globalTop);
   return mergeResolvedRecommendations(globalTop, existingArtistKeys)
-    .filter((item) => item?.id || item?.navigateTo)
+    .filter((item) => item.id || item.navigateTo)
     .slice(0, 32);
 };
 
@@ -180,6 +185,39 @@ const publishGlobalDiscovery = (discoveryData: DiscoveryCacheUpdate) => {
     progress: 100,
     progressMessage: "Discovery refresh completed",
   });
+};
+
+const queuePersonalRefreshesAfterGlobal = () => {
+  try {
+    const queuedUserRefreshes = enqueueAllUserDiscoveryRefreshes("global_refresh_completed");
+    logger.info(
+      "discovery",
+      `Queued ${queuedUserRefreshes} personal recommendation refresh${queuedUserRefreshes === 1 ? "" : "es"}.`,
+    );
+  } catch (error) {
+    const failure = asAppError(error);
+    logger.warn(
+      "discovery",
+      "Failed to queue personal recommendation refreshes:",
+      failure?.message,
+    );
+  }
+};
+
+const cleanupDiscoveryCaches = () => {
+  try {
+    const cleaned = dbOps.cleanOldImageCache(30);
+    if (cleaned.changes > 0) {
+      logger.info("discovery", `[Discovery] Cleaned ${cleaned.changes} old image cache entries`);
+    }
+    dbOps.cleanOldMusicbrainzArtistMbidCache(90);
+  } catch (e) {
+    logger.warn(
+      "discovery",
+      "[Discovery] Failed to clean old image cache:",
+      asAppError(e)?.message,
+    );
+  }
 };
 
 export const updateDiscoveryCache = async (options: { skipLock?: boolean } = {}): Promise<void> => {
@@ -210,20 +248,7 @@ export const updateDiscoveryCache = async (options: { skipLock?: boolean } = {})
     );
     logger.info("discovery", `Found ${globalTop.length} trending artists.`);
 
-    try {
-      const queuedUserRefreshes = enqueueAllUserDiscoveryRefreshes("global_refresh_completed");
-      logger.info(
-        "discovery",
-        `Queued ${queuedUserRefreshes} personal recommendation refresh${queuedUserRefreshes === 1 ? "" : "es"}.`,
-      );
-    } catch (error) {
-      const failure = asAppError(error);
-      logger.warn(
-        "discovery",
-        "Failed to queue personal recommendation refreshes:",
-        failure?.message,
-      );
-    }
+    queuePersonalRefreshesAfterGlobal();
 
     publishGlobalDiscovery({
       provider: MUSIC_DATA_SOURCE,
@@ -244,20 +269,7 @@ export const updateDiscoveryCache = async (options: { skipLock?: boolean } = {})
     const { notifyDiscoveryUpdated } = await import("../notificationService.ts");
     notifyDiscoveryUpdated();
     recordDiscoveryUpdated({ recommendationCount: 0, genreCount: 0 });
-
-    try {
-      const cleaned = dbOps.cleanOldImageCache(30);
-      if (cleaned?.changes > 0) {
-        logger.info("discovery", `[Discovery] Cleaned ${cleaned.changes} old image cache entries`);
-      }
-      dbOps.cleanOldMusicbrainzArtistMbidCache(90);
-    } catch (e) {
-      logger.warn(
-        "discovery",
-        "[Discovery] Failed to clean old image cache:",
-        asAppError(e)?.message,
-      );
-    }
+    cleanupDiscoveryCaches();
   } catch (error) {
     const failure = asAppError(error);
     logger.error("discovery", "Failed to update discovery cache:", failure?.message);
@@ -404,7 +416,7 @@ const buildUserRecommendations = async ({
   });
   const recommendations = mergeRetainedRecommendationPool({
     freshRecommendations,
-    existingRecommendations: existing.recommendations || [],
+    existingRecommendations: existing.recommendations,
     existingArtistKeys,
     limit: getDiscoveryRecommendationPoolLimit(),
     runStartedAt: new Date(startedAt).toISOString(),
@@ -447,7 +459,7 @@ export const updateUserDiscoveryCache = async (
   }
   const existing = dbOps.getDiscoveryCache(namespace);
   const requestedAt = Number(options.requestedAt) || 0;
-  if (requestedAt && Number(existing.metadata?.lastRunStartedAt) >= requestedAt) {
+  if (requestedAt && Number(existing.metadata.lastRunStartedAt) >= requestedAt) {
     return { skipped: true, reason: "already_refreshed" };
   }
 

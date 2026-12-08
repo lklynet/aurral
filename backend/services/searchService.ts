@@ -86,14 +86,9 @@ function normalizeAlbumItem(item: ProviderAlbum) {
   };
 }
 
-function albumStatusesByReference(references: string[]) {
-  const statuses = new Map<string, "available" | "partial">();
-  if (!references.length) return statuses;
-  const { albums, tracks } = getLibraryReadModelForAlbumReferences({
-    source: "all",
-    availableOnly: false,
-    references,
-  });
+function countAlbumAvailability(
+  tracks: ReturnType<typeof getLibraryReadModelForAlbumReferences>["tracks"],
+) {
   const trackCounts = new Map<string, { total: number; available: number }>();
   for (const track of tracks) {
     const key = String(track.albumId);
@@ -102,6 +97,18 @@ function albumStatusesByReference(references: string[]) {
     if (track.available) current.available += 1;
     trackCounts.set(key, current);
   }
+  return trackCounts;
+}
+
+function albumStatusesByReference(references: string[]) {
+  const statuses = new Map<string, "available" | "partial">();
+  if (!references.length) return statuses;
+  const { albums, tracks } = getLibraryReadModelForAlbumReferences({
+    source: "all",
+    availableOnly: false,
+    references,
+  });
+  const trackCounts = countAlbumAvailability(tracks);
   for (const album of albums) {
     const counts = trackCounts.get(String(album.id)) ?? { total: 0, available: 0 };
     const status: "available" | "partial" =

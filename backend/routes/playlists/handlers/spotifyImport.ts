@@ -51,6 +51,30 @@ function sendSpotifyError<E extends AppEnv>(c: Context<E>, error: unknown, fallb
 
 const expiry = v.nullish(v.union([v.number(), v.string()]));
 
+async function fetchSpotifyDisplayName(accessToken: string): Promise<string | null> {
+  try {
+    const response = await fetch(`${SPOTIFY_API_BASE}/me`, {
+      headers: {
+        Authorization: `Bearer ${accessToken}`,
+        Accept: "application/json",
+      },
+    });
+    if (!response.ok) return null;
+    const profile: unknown = await response.json();
+    const name =
+      profile && typeof profile === "object" && "display_name" in profile
+        ? profile.display_name
+        : null;
+    return typeof name === "string" && name ? name : null;
+  } catch (error) {
+    logger.warn(
+      "spotify",
+      `Spotify profile lookup failed after OAuth complete: ${asAppError(error)?.message || "Unknown error"}`,
+    );
+    return null;
+  }
+}
+
 export default new Hono<AppEnv>()
   .get("/import/spotify/status", requirePlaylistAccess, (c) => {
     const userId = c.var.user.id;
@@ -59,8 +83,8 @@ export default new Hono<AppEnv>()
       .getStaticPlaylists()
       .some(
         (playlist) =>
-          Number(playlist?.ownerUserId) === Number(userId) &&
-          playlist?.importSource?.provider === "spotify-playlist" &&
+          Number(playlist.ownerUserId) === Number(userId) &&
+          playlist.importSource?.provider === "spotify-playlist" &&
           playlist.importSource.syncEnabled,
       );
     return c.json({ ...status, reconnectRequired: !status.connected && hasSyncedPlaylists }, 200);
@@ -98,28 +122,7 @@ export default new Hono<AppEnv>()
           return c.json({ error: "Spotify tokens are required" }, 400);
         }
         const expiresAt = parseExpiresAt(body.expiresIn ?? body.expires_in);
-        let displayName: string | null = null;
-        try {
-          const response = await fetch(`${SPOTIFY_API_BASE}/me`, {
-            headers: {
-              Authorization: `Bearer ${accessToken}`,
-              Accept: "application/json",
-            },
-          });
-          if (response.ok) {
-            const profile: unknown = await response.json();
-            const name =
-              profile && typeof profile === "object" && "display_name" in profile
-                ? profile.display_name
-                : null;
-            displayName = typeof name === "string" && name ? name : null;
-          }
-        } catch (error) {
-          logger.warn(
-            "spotify",
-            `Spotify profile lookup failed after OAuth complete: ${asAppError(error)?.message || "Unknown error"}`,
-          );
-        }
+        const displayName = await fetchSpotifyDisplayName(accessToken);
         const saved = spotifyConnectionStore.saveConnection(c.var.user.id, {
           accessToken,
           refreshToken,

@@ -129,17 +129,22 @@ export const pageCountCache = new Map<string, number>();
 let pageCountVersion: number | undefined;
 
 export function getPageTotal(sql: string, parameters: unknown[]) {
-  if (db.inTransaction)
-    return db.prepare<unknown[], { total: number }>(sql).get(...parameters)!.total;
+  if (db.inTransaction) {
+    return db.prepare<unknown[], { total: number }>(sql).get(...parameters)?.total ?? 0;
+  }
   const version = getLibraryRevision();
   if (version !== pageCountVersion) {
     pageCountCache.clear();
     pageCountVersion = version;
   }
   const key = JSON.stringify([sql, parameters]);
-  if (pageCountCache.has(key)) return pageCountCache.get(key)!;
-  const total = db.prepare<unknown[], { total: number }>(sql).get(...parameters)!.total;
-  if (pageCountCache.size >= 64) pageCountCache.delete(pageCountCache.keys().next().value!);
+  const cached = pageCountCache.get(key);
+  if (cached !== undefined) return cached;
+  const total = db.prepare<unknown[], { total: number }>(sql).get(...parameters)?.total ?? 0;
+  if (pageCountCache.size >= 64) {
+    const oldest = pageCountCache.keys().next().value;
+    if (oldest !== undefined) pageCountCache.delete(oldest);
+  }
   pageCountCache.set(key, total);
   return total;
 }
@@ -155,6 +160,7 @@ export const DEFAULT_PAGE_SIZE = 100;
 export const MAX_PAGE_SIZE = 100;
 export const MAX_ARTIST_PROJECTION_PAGE_SIZE = 10000;
 export const TRACK_OWNERSHIP_BATCH_SIZE = 200;
+
 export const artistMetadataStmt = db.prepare<
   [string],
   Pick<LibraryArtistsRow, "id" | "metadata_json">
@@ -211,21 +217,55 @@ export function normalizeSource(source: unknown): string | null {
   throw new Error(`Unsupported library source: ${value}`);
 }
 
+export function normalizePositiveIds(values: unknown): number[] {
+  if (!Array.isArray(values)) return [];
+  return [
+    ...new Set(
+      values
+        .map((value) => Number(value))
+        .filter((value) => Number.isSafeInteger(value) && value > 0),
+    ),
+  ];
+}
+
+export function orderByIds<T extends { id: number }>(ids: readonly number[], items: readonly T[]) {
+  const byId = new Map(items.map((item) => [item.id, item]));
+  return ids.map((id) => byId.get(id)).filter((item): item is T => item !== undefined);
+}
+
 export function mediaSourcePredicate(
   sourceFilter: string | null,
   alias = "media",
+  unaryPlus = false,
 ): { sql: string | null; parameters: string[] } {
   if (!sourceFilter) return { sql: null, parameters: [] };
+  const col = unaryPlus ? `+${alias}.source` : `${alias}.source`;
   if (sourceFilter === "local") {
-    return { sql: `${alias}.source IN ('aurral', 'readonly')`, parameters: [] };
+    return { sql: `${col} IN ('aurral', 'readonly')`, parameters: [] };
   }
   if (sourceFilter.startsWith("friend:")) {
     return {
-      sql: `${alias}.source = 'friend' AND ${alias}.friend_library_id = ?`,
+      sql: `${col} = 'friend' AND ${alias}.friend_library_id = ?`,
       parameters: [sourceFilter.slice("friend:".length)],
     };
   }
-  return { sql: `${alias}.source = ?`, parameters: [sourceFilter] };
+  return { sql: `${col} = ?`, parameters: [sourceFilter] };
+}
+
+export function appendMediaScope(
+  conditions: string[],
+  parameters: unknown[],
+  sourceFilter: string | null,
+  availableOnly: LibraryAvailability,
+  alias = "media",
+  unaryPlus = false,
+) {
+  const sourceClause = mediaSourcePredicate(sourceFilter, alias, unaryPlus);
+  if (sourceClause.sql) {
+    conditions.push(sourceClause.sql);
+    parameters.push(...sourceClause.parameters);
+  }
+  if (availableOnly === true) conditions.push(`${alias}.available = 1`);
 }
 
 export function mediaSourceLiteral(sourceFilter: string | null, alias = "media"): string | null {
@@ -376,176 +416,180 @@ export interface LibraryAlbumTrackArtist {
 
 export type LibraryGenre = ReturnType<typeof computeLibraryGenreStats>[number];
 
-export function buildLibraryFromRows(rows: Iterable<LibraryCanonicalRow>) {
-  const artistManagement = getManagementMap("artist");
-  const albumManagement = getManagementMap("album");
-  const artists = new Map<number, LibraryRowArtist>();
-  const albums = new Map<number, LibraryAlbum>();
-  const tracks = new Map<number, LibraryTrack>();
-
-  for (const row of rows) {
-    let artist = artists.get(row.artist_id);
-    if (!artist) {
-      artist = {
-        id: row.artist_id,
-        identityKey: row.artist_identity_key,
-        mbid: row.artist_mbid,
-        name: row.artist_name,
-        sortName: row.artist_sort_name,
-        ...metadataFields(null),
-        albumIds: [],
-        sources: [],
-        available: false,
-      };
-      artists.set(row.artist_id, artist);
-    }
-    artist.managed = artistManagement.has(row.artist_id);
-    artist.monitorMode = artistManagement.get(row.artist_id)?.monitorMode ?? null;
-    let album = albums.get(row.album_id);
-    if (!album) {
-      album = {
-        id: row.album_id,
-        identityKey: row.album_identity_key,
-        mbid: row.album_mbid,
-        releaseGroupMbid: row.album_release_group_mbid,
-        artistId: row.artist_id,
-        title: row.album_title,
-        albumArtist: row.album_artist,
-        releaseDate: row.album_release_date,
-        createdAt: row.album_created_at,
-        ...metadataFields(null),
-        trackIds: [],
-        sources: [],
-        available: false,
-      };
-      albums.set(row.album_id, album);
-    }
-    album.managed = albumManagement.has(row.album_id);
-    album.monitorMode = albumManagement.get(row.album_id)?.monitorMode ?? null;
-    let track = tracks.get(row.track_id);
-    if (!track) {
-      const trackMetadata = readLibraryMetadata(row.track_metadata_json);
-      let trackArtistMbids: string[] | undefined;
-      if (row.track_artist_mbids_json) {
-        try {
-          const parsed: unknown = JSON.parse(row.track_artist_mbids_json);
-          if (Array.isArray(parsed)) {
-            trackArtistMbids = parsed.filter((entry): entry is string => typeof entry === "string");
-          }
-        } catch {}
+function parseTrackArtistMbids(json: string | null, fallbackMbid: string | null) {
+  let trackArtistMbids: string[] | undefined;
+  if (json) {
+    try {
+      const parsed: unknown = JSON.parse(json);
+      if (Array.isArray(parsed)) {
+        trackArtistMbids = parsed.filter((entry): entry is string => typeof entry === "string");
       }
-      if (!trackArtistMbids?.length && row.track_artist_mbid) {
-        trackArtistMbids = [row.track_artist_mbid];
-      }
-      track = {
-        id: row.track_id,
-        identityKey: row.track_identity_key,
-        mbid: row.track_mbid,
-        title: row.track_title,
-        artistName: row.track_artist_name,
-        ...(row.track_artist_mbid && { artistMbid: row.track_artist_mbid }),
-        ...(trackArtistMbids?.length && { artistMbids: trackArtistMbids }),
-        createdAt: row.track_created_at,
-        metadata: trackMetadata,
-        monitored: row.track_monitored !== 0,
-        albums: [],
-        files: [],
-        sources: [],
-        available: false,
-      };
-      tracks.set(row.track_id, track);
-    }
-    track.managed = Boolean(album.managed);
-    track.monitorMode = album.monitorMode ?? null;
-
-    if (!artist.albumIds.includes(album.id)) artist.albumIds.push(album.id);
-    if (!album.trackIds.includes(track.id)) album.trackIds.push(track.id);
-    if (!track.albums.some((entry) => entry.albumId === album.id)) {
-      track.albums.push({
-        albumId: album.id,
-        discNumber: row.disc_number,
-        trackNumber: row.track_number,
-      });
-    }
-
-    if (row.media_id != null) {
-      if (row.media_source && !artist.sources.includes(row.media_source)) {
-        artist.sources.push(row.media_source);
-      }
-      if (row.media_source && !album.sources.includes(row.media_source)) {
-        album.sources.push(row.media_source);
-      }
-      if (row.media_source && !track.sources.includes(row.media_source)) {
-        track.sources.push(row.media_source);
-      }
-
-      const file = {
-        id: row.media_id,
-        albumId: row.media_album_id,
-        source: row.media_source,
-        path: row.media_path,
-        format: row.media_format,
-        size: row.media_size,
-        mtimeMs: row.media_mtime_ms,
-        durationMs: row.media_duration_ms,
-        quality: dbHelpers.readJSON(
-          trackFileQualitySchema,
-          row.media_quality_json,
-          "library file quality",
-        ),
-        available: Boolean(row.media_available),
-        ...(row.media_friend_library_id && { friendLibraryId: row.media_friend_library_id }),
-        createdAt: row.media_created_at,
-      };
-      if (!track.files.some((entry) => entry.id === file.id)) track.files.push(file);
-      if (file.available) {
-        artist.available = true;
-        album.available = true;
-        track.available = true;
-        if (row.media_release_tagged) album.releaseTagged = true;
-        if (row.media_friend_library_id) {
-          if (!artist.friendLibraryIds) artist.friendLibraryIds = [];
-          if (!artist.friendLibraryIds.includes(row.media_friend_library_id)) {
-            artist.friendLibraryIds.push(row.media_friend_library_id);
-          }
-          if (!album.friendLibraryIds) album.friendLibraryIds = [];
-          if (!album.friendLibraryIds.includes(row.media_friend_library_id)) {
-            album.friendLibraryIds.push(row.media_friend_library_id);
-          }
-          if (!track.friendLibraryIds) track.friendLibraryIds = [];
-          if (!track.friendLibraryIds.includes(row.media_friend_library_id)) {
-            track.friendLibraryIds.push(row.media_friend_library_id);
-          }
-        }
-      }
-    }
+    } catch {}
   }
+  if (!trackArtistMbids?.length && fallbackMbid) trackArtistMbids = [fallbackMbid];
+  return trackArtistMbids;
+}
 
-  const artistMetadata = metadataByIds(artistMetadataStmt, artists.keys());
-  for (const artist of artists.values()) {
-    Object.assign(artist, metadataFields(artistMetadata.get(artist.id) ?? null));
+const pushUnique = <T>(list: T[], value: T) => {
+  if (!list.includes(value)) list.push(value);
+};
+
+function addFriendLibraryId(target: { friendLibraryIds?: string[] }, friendLibraryId: string) {
+  target.friendLibraryIds ??= [];
+  pushUnique(target.friendLibraryIds, friendLibraryId);
+}
+
+type ManagementMap = ReturnType<typeof getManagementMap>;
+
+function upsertArtistEntity(
+  row: LibraryCanonicalRow,
+  artists: Map<number, LibraryRowArtist>,
+  artistManagement: ManagementMap,
+) {
+  const existing = artists.get(row.artist_id);
+  if (existing) return existing;
+  const artist: LibraryRowArtist = {
+    id: row.artist_id,
+    identityKey: row.artist_identity_key,
+    mbid: row.artist_mbid,
+    name: row.artist_name,
+    sortName: row.artist_sort_name,
+    ...metadataFields(null),
+    albumIds: [],
+    sources: [],
+    available: false,
+    managed: artistManagement.has(row.artist_id),
+    monitorMode: artistManagement.get(row.artist_id)?.monitorMode ?? null,
+  };
+  artists.set(row.artist_id, artist);
+  return artist;
+}
+
+function upsertAlbumEntity(
+  row: LibraryCanonicalRow,
+  albums: Map<number, LibraryAlbum>,
+  albumManagement: ManagementMap,
+) {
+  const existing = albums.get(row.album_id);
+  if (existing) return existing;
+  const album: LibraryAlbum = {
+    id: row.album_id,
+    identityKey: row.album_identity_key,
+    mbid: row.album_mbid,
+    releaseGroupMbid: row.album_release_group_mbid,
+    artistId: row.artist_id,
+    title: row.album_title,
+    albumArtist: row.album_artist,
+    releaseDate: row.album_release_date,
+    createdAt: row.album_created_at,
+    ...metadataFields(null),
+    trackIds: [],
+    sources: [],
+    available: false,
+    managed: albumManagement.has(row.album_id),
+    monitorMode: albumManagement.get(row.album_id)?.monitorMode ?? null,
+  };
+  albums.set(row.album_id, album);
+  return album;
+}
+
+function upsertRowEntities(
+  row: LibraryCanonicalRow,
+  artists: Map<number, LibraryRowArtist>,
+  albums: Map<number, LibraryAlbum>,
+  tracks: Map<number, LibraryTrack>,
+  artistManagement: ManagementMap,
+  albumManagement: ManagementMap,
+) {
+  const artist = upsertArtistEntity(row, artists, artistManagement);
+  const album = upsertAlbumEntity(row, albums, albumManagement);
+
+  let track = tracks.get(row.track_id);
+  if (!track) {
+    const trackArtistMbids = parseTrackArtistMbids(
+      row.track_artist_mbids_json,
+      row.track_artist_mbid,
+    );
+    track = {
+      id: row.track_id,
+      identityKey: row.track_identity_key,
+      mbid: row.track_mbid,
+      title: row.track_title,
+      artistName: row.track_artist_name,
+      ...(row.track_artist_mbid && { artistMbid: row.track_artist_mbid }),
+      ...(trackArtistMbids?.length && { artistMbids: trackArtistMbids }),
+      createdAt: row.track_created_at,
+      metadata: readLibraryMetadata(row.track_metadata_json),
+      monitored: row.track_monitored !== 0,
+      albums: [],
+      files: [],
+      sources: [],
+      available: false,
+    };
+    tracks.set(row.track_id, track);
   }
-  const albumMetadata = metadataByIds(albumMetadataStmt, albums.keys());
-  const albumCredits = creditsByAlbumIds(albums.keys());
-  for (const album of albums.values()) {
-    const metadata = albumMetadata.get(album.id) ?? null;
-    Object.assign(album, {
-      metadata,
-      monitored: isAlbumMonitored(metadata, albumManagement.get(album.id)),
+  track.managed = Boolean(album.managed);
+  track.monitorMode = album.monitorMode ?? null;
+
+  pushUnique(artist.albumIds, album.id);
+  pushUnique(album.trackIds, track.id);
+  if (!track.albums.some((entry) => entry.albumId === album.id)) {
+    track.albums.push({
+      albumId: album.id,
+      discNumber: row.disc_number,
+      trackNumber: row.track_number,
     });
-    const credits = albumCredits.get(album.id);
-    if (credits) album.creditedArtistMbids = credits;
   }
-  for (const entities of [artists, albums, tracks]) {
-    for (const entity of entities.values()) {
-      entity.sources.sort();
-      entity.source = entity.sources.length === 1 ? entity.sources[0] : null;
-    }
+  return { artist, album, track };
+}
+
+function attachRowMedia(
+  row: LibraryCanonicalRow,
+  artist: LibraryRowArtist,
+  album: LibraryAlbum,
+  track: LibraryTrack,
+) {
+  if (row.media_id == null) return;
+  if (row.media_source) {
+    pushUnique(artist.sources, row.media_source);
+    pushUnique(album.sources, row.media_source);
+    pushUnique(track.sources, row.media_source);
   }
-  const artistIdByMbid = new Map<string, number>();
-  for (const artist of artists.values()) {
-    if (artist.mbid) artistIdByMbid.set(artist.mbid, artist.id);
+  const file: LibraryTrackFile = {
+    id: row.media_id,
+    albumId: row.media_album_id,
+    source: row.media_source,
+    path: row.media_path,
+    format: row.media_format,
+    size: row.media_size,
+    mtimeMs: row.media_mtime_ms,
+    durationMs: row.media_duration_ms,
+    quality: dbHelpers.readJSON(
+      trackFileQualitySchema,
+      row.media_quality_json,
+      "library file quality",
+    ),
+    available: Boolean(row.media_available),
+    ...(row.media_friend_library_id && { friendLibraryId: row.media_friend_library_id }),
+    createdAt: row.media_created_at,
+  };
+  if (!track.files.some((entry) => entry.id === file.id)) track.files.push(file);
+  if (!file.available) return;
+  artist.available = true;
+  album.available = true;
+  track.available = true;
+  if (row.media_release_tagged) album.releaseTagged = true;
+  if (row.media_friend_library_id) {
+    addFriendLibraryId(artist, row.media_friend_library_id);
+    addFriendLibraryId(album, row.media_friend_library_id);
+    addFriendLibraryId(track, row.media_friend_library_id);
   }
+}
+
+function linkTrackArtistsAndSortFiles(
+  tracks: Map<number, LibraryTrack>,
+  artistIdByMbid: Map<string, number>,
+) {
   const missingTrackArtistMbids = [
     ...new Set(
       [...tracks.values()].flatMap((track) =>
@@ -559,14 +603,63 @@ export function buildLibraryFromRows(rows: Iterable<LibraryCanonicalRow>) {
     }
   }
   for (const track of tracks.values()) {
-    if (track.artistMbid) {
-      const resolvedArtistId = artistIdByMbid.get(track.artistMbid);
-      if (resolvedArtistId !== undefined) track.libraryArtistId = resolvedArtistId;
-    }
+    const resolvedArtistId = track.artistMbid ? artistIdByMbid.get(track.artistMbid) : undefined;
+    if (resolvedArtistId !== undefined) track.libraryArtistId = resolvedArtistId;
     track.files.sort((left, right) =>
       String(left.path || "").localeCompare(String(right.path || "")),
     );
   }
+}
+
+function hydrateLibraryMetadataAndLinks(
+  artists: Map<number, LibraryRowArtist>,
+  albums: Map<number, LibraryAlbum>,
+  tracks: Map<number, LibraryTrack>,
+  albumManagement: ManagementMap,
+) {
+  const artistMetadata = metadataByIds(artistMetadataStmt, artists.keys());
+  const artistIdByMbid = new Map<string, number>();
+  for (const artist of artists.values()) {
+    Object.assign(artist, metadataFields(artistMetadata.get(artist.id) ?? null));
+    if (artist.mbid) artistIdByMbid.set(artist.mbid, artist.id);
+  }
+  const albumMetadata = metadataByIds(albumMetadataStmt, albums.keys());
+  const albumCredits = creditsByAlbumIds(albums.keys());
+  for (const album of albums.values()) {
+    const metadata = albumMetadata.get(album.id) ?? null;
+    album.metadata = metadata;
+    album.monitored = isAlbumMonitored(metadata, albumManagement.get(album.id));
+    const credits = albumCredits.get(album.id);
+    if (credits) album.creditedArtistMbids = credits;
+  }
+  for (const entities of [artists, albums, tracks]) {
+    for (const entity of entities.values()) {
+      entity.sources.sort();
+      entity.source = entity.sources.length === 1 ? (entity.sources[0] ?? null) : null;
+    }
+  }
+  linkTrackArtistsAndSortFiles(tracks, artistIdByMbid);
+}
+
+export function buildLibraryFromRows(rows: Iterable<LibraryCanonicalRow>) {
+  const artistManagement = getManagementMap("artist");
+  const albumManagement = getManagementMap("album");
+  const artists = new Map<number, LibraryRowArtist>();
+  const albums = new Map<number, LibraryAlbum>();
+  const tracks = new Map<number, LibraryTrack>();
+
+  for (const row of rows) {
+    const { artist, album, track } = upsertRowEntities(
+      row,
+      artists,
+      albums,
+      tracks,
+      artistManagement,
+      albumManagement,
+    );
+    attachRowMedia(row, artist, album, track);
+  }
+  hydrateLibraryMetadataAndLinks(artists, albums, tracks, albumManagement);
 
   return {
     artists: [...artists.values()],
@@ -599,21 +692,10 @@ export function getScopedLibrary({
   parameters = [],
 }: LibraryScope & { conditions?: string[]; parameters?: unknown[] }) {
   const sourceFilter = normalizeSource(source);
-  const where: string[] = [...conditions];
-  const values: unknown[] = [...parameters];
-  if (sourceFilter) {
-    // Unary plus stops SQLite from starting at every media file in the source instead of the requested ids.
-    if (sourceFilter === "local") {
-      where.push("+media.source IN ('aurral', 'readonly')");
-    } else if (sourceFilter.startsWith("friend:")) {
-      where.push("+media.source = 'friend' AND media.friend_library_id = ?");
-      values.push(sourceFilter.slice("friend:".length));
-    } else {
-      where.push("+media.source = ?");
-      values.push(sourceFilter);
-    }
-  }
-  if (availableOnly === true) where.push("media.available = 1");
+  const where = [...conditions];
+  const values = [...parameters];
+  // Unary plus stops SQLite from starting at every media file in the source instead of the requested ids.
+  appendMediaScope(where, values, sourceFilter, availableOnly, "media", true);
   const rows = db
     .prepare<unknown[], LibraryCanonicalRow>(
       `${CANONICAL_SELECT}

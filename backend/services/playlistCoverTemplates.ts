@@ -101,12 +101,10 @@ function toHsl([red, green, blue]: Rgb): Rgb {
   if (max === min) return [0, 0, lightness];
   const delta = max - min;
   const saturation = lightness > 0.5 ? delta / (2 - max - min) : delta / (max + min);
-  const hue =
-    max === r
-      ? (g - b) / delta + (g < b ? 6 : 0)
-      : max === g
-        ? (b - r) / delta + 2
-        : (r - g) / delta + 4;
+  let hue: number;
+  if (max === r) hue = (g - b) / delta + (g < b ? 6 : 0);
+  else if (max === g) hue = (b - r) / delta + 2;
+  else hue = (r - g) / delta + 4;
   return [hue / 6, saturation, lightness];
 }
 

@@ -11,6 +11,7 @@ import {
   ACTIVITY_VIEW_IDS,
   activityCauseKey,
   buildActivityPage,
+  countRetryable,
   isCancelableDownload,
   normalizeActivityStatus,
   type ActivityRequest,
@@ -37,7 +38,7 @@ const updateRequestsCache = (
 
 const buildRequestsResponse = async (user: RequestUser | null = null) =>
   (await getAurralHistoryRequests(user)).sort(
-    (a, b) => new Date(b.requestedAt ?? 0).getTime() - new Date(a.requestedAt ?? 0).getTime(),
+    (a, b) => new Date(b.requestedAt || 0).getTime() - new Date(a.requestedAt || 0).getTime(),
   );
 
 const refreshRequestsCache = async (user: RequestUser | null | undefined) => {
@@ -98,9 +99,10 @@ export default new Hono<AppEnv>()
     const { view, status, cause, offset, limit, refresh } = c.req.valid("query");
     const requests: ActivityRequest[] | null = await loadRequests(user, isRefresh(refresh));
     if (!requests) return c.json({ error: "Failed to fetch requests" }, 500);
+    const activeStatus = normalizeActivityStatus(view, status);
     const page = buildActivityPage(requests, {
       view,
-      status: normalizeActivityStatus(view, status),
+      status: activeStatus,
       cause,
       offset,
       limit: limit ?? ACTIVITY_PAGE_SIZE,
@@ -111,7 +113,15 @@ export default new Hono<AppEnv>()
         request.canControl &&
         (!page.cause || activityCauseKey(request.cause) === page.cause),
     ).length;
-    return c.json({ ...page, cancelable, paused: dbOps.getSettings().playlistWorker.paused }, 200);
+    return c.json(
+      {
+        ...page,
+        cancelable,
+        ...(view === "history" && { retryable: countRetryable(requests, activeStatus) }),
+        paused: dbOps.getSettings().playlistWorker.paused,
+      },
+      200,
+    );
   });
 
 export const invalidateRequestsCache = () => {

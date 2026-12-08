@@ -1,145 +1,89 @@
 ---
 title: Discover
-description: Recommendations, trends, tags, releases, playlists, news, and shows.
+description: Personal recommendations, daily mixes, trending charts, new releases, artist news, and nearby shows.
 ---
 
 import { Image } from "astro:assets";
 import discoverShot from "../../../../../web/screenshots/discover.webp";
 
-Discover is Aurral's home page. It shows personal recommendations, trending artists, tags, recent and upcoming releases, playlists, artist news, and recently added artists. When an admin configures Ticketmaster, Discover also shows nearby events.
+Discover is Aurral's home page. It surfaces artists you don't own yet, daily mixes from your Library, trending charts, recent and upcoming releases, artist news, and nearby shows — all without needing any API keys or external accounts.
 
 <Image src={discoverShot} alt="Aurral Discover page" loading="eager" fetchpriority="high" />
 
-Aurral recommends artists that fit your taste but are not in your Library yet. It uses your Library, your listening history, and similar-artist data from Deezer and ListenBrainz.
+## Personal recommendations
 
-## What shapes recommendations
+Every user gets their own recommendations based on:
 
-Each user gets their own recommendations. Aurral picks a set of seed artists for you and looks up artists similar to them. The seeds come from:
+- Artists you mark **More like this**
+- Your favorited artists, albums, and tracks
+- Your listening history (in Aurral, ListenBrainz, Koito, or an imported Spotify / YouTube Music export)
+- A rotating sample of your Library
 
-- Artists you marked **More like this**
-- Artists you starred, or whose albums and songs you starred, in Aurral or a Subsonic app
-- Your listening history in Aurral, from ListenBrainz or Koito, and from a Spotify import
-- Your [imported history](#spotify-history)
-- A sample of your Library. Recently added artists are always in the sample, and the rest changes on every refresh.
+Brand new install? Aurral seeds Discover with chart artists across genres so the page feels alive on day one, then gradually swaps them out as you listen, favorite, and add music.
 
-A new user has few or none of these, so Aurral fills the empty seed slots with artists from the current charts, mixed across genres. Discover looks full from the first visit. As you add music, give feedback, and listen, your own artists take those slots and the chart artists drop out. Picks that came from chart artists show their genre instead of "like".
+Each pick tells you _why_ it's there — like "like Slowdive" (direct match to your taste) or "via Grouper" (one hop further out).
 
-Aurral then ranks the results by how similar they are, how well their genres match your seeds, and how many of your seeds point to them. Aurral only uses tags that name a genre on MusicBrainz, plus a few broad ones like indie and rap, so tags like "seen live" or "female vocalists" don't show up as genres or count toward matches. Trending artists are the same for everyone.
+### Shape your taste
 
-Each recommendation names the seeds it came from, such as "like Slowdive". A pick that reads "via Grouper" came from another recommendation instead of one of your seeds.
+- **More like this / Less like this:** Immediately reorders your list and steers future refreshes without hiding artists.
+- **Block artist / Block genre:** Hides an artist or genre from your recommendations, flows, and playlist previews (never from your Library). Manage your list in **Settings > Listening > Blocklist**.
+- **Discovery mode:** Choose **Safer**, **Balanced**, or **Deeper** in **Settings > Listening > Discovery tastes** depending on how far outside your usual genres you want Aurral to wander.
 
-**More like this** makes the artist a seed and moves artists like it up your list. **Less like this** moves the artist and related picks down, and stops Aurral from using the artist as a seed. Neither one hides an artist.
-
-**Block artist** excludes an artist for you only. Aurral removes that artist from your recommendations, playlist previews, and future downloads. To manage the list, open **Settings > Listening > Blocklist**.
-
-**Block genre** excludes a genre for you only. Use it on a genre's page or in **Blocklist**. Aurral hides recommended artists tagged with that genre, drops the genre from your top tags, and keeps flows from picking new artists in it. Artists in your Library are never hidden.
-
-Feedback reorders your list right away. Aurral saves it for the next scheduled rebuild, which uses artists you liked as seeds to bring in new picks. An admin sets the schedule in **Settings > Discovery**. A new user sees **Building your personal recommendations** until their first set is ready. Until you connect a listening history, Discover offers to connect one at the top of the page.
-
-## Where the data comes from
-
-Discover works without an account or API key. Aurral finds similar artists, artists' top tracks, and genres on AurralBrainz, which is built from MusicBrainz and ListenBrainz. For an artist with no listening data there, it asks Deezer. **Trending artists** and the trending tracks in flows come from the Deezer charts. See [Trending](#trending).
-
-## Discovery modes
-
-Each user sets their own mode in **Settings > Listening > Discovery tastes**.
-
-| Mode     | Best for                                      |
-| -------- | --------------------------------------------- |
-| Safer    | Familiar recommendations with high confidence |
-| Balanced | A mix of familiar picks and new ground        |
-| Deeper   | More artists outside your usual library       |
+Open **Discover > Recommended** to browse everything grouped by **New this week**, **Because you like**, **Close to home**, and **Further out**, or switch to **All** to filter and sort by genre or seed.
 
 ## Customize the page
 
-To choose and order the sections on your Discover page, select **Customize Discover**. Shows and news can show as a list, square cards, or wide cards. Each user has their own layout.
+Select **Customize Discover** to show, hide, and reorder sections. Shows and news can display as a list, square cards, or wide cards. Every user gets their own layout.
 
 ![Aurral Discover layout customization](../../../../../web/screenshots/discover-customize.webp)
 
-## Recently added
+## Made for you, mixes, and playlists
 
-**Recently added** lists the 20 artists whose music most recently entered your Library, newest first. It uses the same file times as the Library's **Recently added** sorting, so an artist moves to the front when a new album finishes downloading. Artists without downloaded music don't appear. The list updates after each library scan.
+Open **Discover > Playlists** for personalized playlists and Deezer editor collections by mood, decade, and genre:
+
+- **Made for you:** **New to You** (from your recommendations), **New Releases** (from your library artists), and **Deep Cuts** (lesser-known tracks by artists you play most).
+- **Your mixes:** Daily Mixes grouped by similar artists in your Library, plus **On Repeat**, **Rewind**, **Rediscover**, **Radio**, **Best of**, decade mixes, and **Unplayed** (tracks in your Library you haven't heard yet). Mixes refresh daily once you have some listening history.
+- **Blends:** Shared mixes combining your listening with people on your server or your aurral.org friends. See [Friends](/using/friends/).
+- **Your genres:** Editor playlists matching your top genres.
+
+Tracks you already own play in full; tracks you don't play a 30-second preview. Select **Add synced playlist** on any playlist or mix to save it to your Library and keep it updated daily (downloading any missing tracks), or use a track's menu to grab just the songs you want.
+
+:::tip
+Want a playlist that rotates in fresh discoveries on a schedule instead? Start a [Flow](/using/flows/#start-from-a-template) from the **Discover Weekly** or **Release Radar** template.
+:::
+
+## Trending charts
+
+**Discover > Trending** shows top songs, albums, artists, and genre charts (updated every 6 hours, no API keys needed). Songs and albums automatically follow your server's country, or an admin can pick a specific country or **Worldwide** next to the title. Select **Save as playlist** to follow the top songs chart as a synced playlist.
 
 ## Recent and upcoming releases
 
-**Recent & upcoming releases** lists albums and EPs from library artists that have a MusicBrainz ID. Aurral builds this list from AurralBrainz's fresh releases, which cover the last 90 days and the next 90. It also adds new albums and EPs from your recommended artists.
+**Recent & upcoming releases** tracks new albums and EPs from your library artists (plus recommended artists) across the last 90 days and the next 90. Select **Show all** to browse by month or switch to **Upcoming**.
 
-The rail shows releases that are already out first, newest first, then upcoming ones, soonest first. Select **Show all** to see every release from the last 90 days, grouped by month, and switch to **Upcoming** for releases that aren't out yet. Within each month, released or upcoming, releases from your library artists come before recommended ones.
+Click **Download album** on an upcoming release to pre-add it — Aurral will automatically grab it on release day.
 
-Aurral refreshes the list once a day, and again after a library scan or when you add an artist. It leaves out albums that are already in your Library. If ListenBrainz is unavailable, Aurral keeps the last list that it loaded.
-
-To get a release, select **Download album**. When the album isn't out yet, Aurral adds the album to your Library and downloads it on the release date.
-
-## Artist news
+## Artist news and nearby shows
 
 ![Aurral artist news](../../../../../web/screenshots/news.webp)
 
-When an admin turns on news in **Settings > Discovery > News**, Discover shows recent stories from the enabled feeds. Stories that mention a library artist or a recommended artist are highlighted with the artist's name. Aurral keeps stories for 30 days, even after they leave a feed.
+- **Artist news:** Turn on built-in music RSS feeds (or add your own) in **Settings > Notifications > News**. Stories mentioning your library or recommended artists are highlighted automatically, and you can filter to **Highlighted only**.
+- **Shows:** Connect [Ticketmaster](/integrations/ticketmaster/) in **Settings > Notifications** to see upcoming concerts near you for library, recommended, and trending artists.
 
-Aurral highlights a story when an artist's full name appears in its headline, or when the publisher tags the story with that artist. One-word names such as Ghost or Live are common words, so for publishers that tag their stories, Aurral highlights those artists only when the tag names them.
+## Artist pages and videos
 
-To open the full news page, select the **Artist news** title or **Show all**, or the **News** tab. Select **Highlighted only** to list only the stories that mention your artists. If a feed has no photo for a story, Aurral takes one from the story's page, or uses the artist's image. Admins can turn off a feed for everyone with the disable icon beside the publisher name on a story.
+Click any artist card to open their Discover page, preview popular tracks, browse their discography (including **Live & more** for live albums, soundtracks, and remixes), and watch up to three matching YouTube music videos right on the page. Right-click (or press and hold on mobile) any card for quick actions.
 
-## Open artists and albums
+## Give recommendations a head start
 
-Select an artist or album card to open its Discover page. To open an artist card's menu instead, right-click it or press and hold it on a touch screen. If the artist or album is in your Library, select **Open in library** to open its Library page. There you can play tracks and mark favorites.
-
-Artist pages show up to six **Popular** tracks, followed by up to three YouTube videos. Aurral checks those tracks in order and skips missing or duplicate video matches. It prefers uploads from the artist's own channel and uses the same artist, title, and version checks as yt-dlp downloads. Videos use YouTube's native controls. If none of the six tracks has a match, the video section stays hidden. If video search fails, select **Retry**.
-
-## Playlists
-
-**Discover > Playlists** starts with Made for you and Your genres, then a few category tiles for Deezer editor playlists by mood, decade, and genre. **All categories** shows every tile. Open a tile to see its playlists. The Discover page shows a few of each, and global search finds them by name.
-
-- **Made for you** has New to You, New Releases, Deep Cuts, and your mixes. Aurral builds the first three from your recommendations, new releases by your Library artists, and lesser-known tracks by the artists you play most. It rebuilds them after each discovery refresh. If Deezer doesn't answer, the previous version stays.
-- **Your mixes** are built from your Library and listening history and change each day. Daily Mixes group your most played artists that are similar to each other. What you play this week, in the last 90 days, and over your whole history count equally. Each Daily Mix plays only its artists and similar artists from your Library. A Daily Mix needs several artists and albums, so artists with little music in your Library may not get one. On Repeat, Rewind, and Rediscover follow what you play now, played a few months ago, and stopped playing over a year ago. Radio mixes start from the artists you've played most this month and add similar artists from your Library. Best of mixes cover your top artists and start with their **Popular** songs in your Library. If Aurral has no **Popular** list yet, or your Library has none of those songs, they start with the ones you played most. There are also decade mixes, and Unplayed for Library tracks you haven't played yet. Mixes need some listening history first. They also show on **Library**. Subsonic clients only see the ones you save.
-- **Blends** mix your listening with someone on your server or an aurral.org friend, with tracks you both play and favorites from each of you. Made for you shows Blends with up to 3 people, the ones you share the most artists with. Blocked artists stay out. A Blend shows up once you've both played enough. Turning off **Share listening on this server** in **Settings > Profile** keeps your listening out of Blends and hides you from people here in **Friends**. Blends with aurral.org friends follow **Share with friends** instead.
-- **Your genres** shows the Deezer editor playlists that match your top genres and tags.
-
-Songs already in your Library play in full and count toward your listening history. Other songs play Deezer's preview.
-
-**Add synced playlist** saves any of these playlists and keeps it in step with its source every 24 hours: the Deezer editor's changes, or Aurral's latest build of a Made for you playlist or mix. Aurral downloads the songs you don't have. When a sync drops a track, it leaves your playlist but its file stays in your Library. A saved mix that Aurral stops building, like Best of an artist you no longer play, keeps its tracks and follows the mix again when it comes back. To stop syncing or change the schedule, open the playlist. See [Sync schedule and removed tracks](/using/playlist-imports/#sync-schedule-and-removed-tracks).
-
-To keep only some tracks, use a track's menu to add it to your Library or to a playlist. To add several at once, select the tracks first. Selecting an artist or album name looks it up in MusicBrainz and opens its page.
-
-For a playlist that downloads new tracks on a schedule, start a flow from the Discover Weekly or Release Radar template. See [Flows](/using/flows/#start-from-a-template). Flows you created from editorial Last.fm playlists are now playlists with the same name and tracks.
-
-## Recommended
-
-**Discover > Recommended** shows every recommendation you have. **For you** starts with your top pick and puts each other artist in one row:
-
-- **New this week**: artists that joined your list in the last 7 days. Your first set of recommendations doesn't count as new.
-- **Because you like**: a row for each seed with enough picks of its own.
-- **Close to home**: the rest of the artists similar to your seeds.
-- **Further out**: artists Aurral found through another recommendation.
-
-Below the rows, **Your taste** shows your top genres and **Based on** lists your seeds. Select either to see its picks.
-
-**All** lists your recommendations in order. Filter by new, close to home, further out, genre, or seed, and select **#**, **Artist**, or **First seen** to sort. Aurral opens the view you used last.
-
-## Trending
-
-**Discover > Trending** shows what's popular right now: top songs, albums, and artists, a chart for each genre, and popular playlists. It needs no account or API key. Songs, artists, and genre charts come from Deezer, and albums come from Apple Music. Aurral updates them every 6 hours. The **Trending artists** row on Discover shows the same top artists.
-
-The top songs and albums follow the country your server is in, as Deezer sees it. To pick a country yourself, or **Worldwide**, an admin selects the country next to the **Trending** title. Aurral then stops asking Deezer where the server is, until an admin picks **Automatic** again. Top artists and genre charts are worldwide. If Deezer or Apple Music has no chart for a country, Aurral shows the worldwide songs chart or the US albums chart instead.
-
-Aurral saves the songs chart once a day, so rank changes and days at No. 1 appear after your server has been running for two days.
-
-Select **Save as playlist** to add the top songs as a synced playlist that follows the chart. Open a genre chart to play its previews, or to add its tracks to your Library or a playlist.
-
-## Per-user listening history
-
-Each user adds listening history in **Settings > Listening**. Enter a ListenBrainz username or a Koito URL, and add both if you use both. Connecting scrobbling fills in the username. Aurral always uses the plays recorded in Aurral and merges every source, so an artist in more than one counts once. When you change a source, Aurral rebuilds your recommendations.
+Each user can connect listening history in **Settings > Listening** — Aurral merges your Aurral plays with ListenBrainz, Koito, and imported history so every artist counts cleanly.
 
 ### Spotify history
 
-Import your Spotify history to give Discover and your Daily Mixes a head start. Request your data on Spotify's [privacy page](https://www.spotify.com/account/privacy/). **Account data** covers the last year and arrives within a few days. **Extended streaming history** covers every year and can take up to 30 days. Spotify emails you a zip file.
+Bring your Spotify taste with you:
 
-In **Settings > Listening > Imported history**, select **Import** and choose the zip, or the JSON files inside it. Your browser reads the files and sends Aurral only artist totals and first/last play dates. For Spotify, liked songs and followed artists also count; plays shorter than 30 seconds and podcasts don't. Recent plays count more than old ones.
+1. Request your data on Spotify's [privacy page](https://www.spotify.com/account/privacy/) (**Account data** arrives in a few days and covers the last year; **Extended streaming history** covers everything and can take up to 30 days).
+2. In **Settings > Listening > Imported history**, select **Import** and pick the zip (or JSON files). Your browser reads the files locally and only sends Aurral artist totals and play dates — liked songs and followed artists count too, while podcasts and skips under 30 seconds are ignored.
 
-You can also import YouTube Music history from [Google Takeout](https://takeout.google.com/). Select **YouTube and YouTube Music**, include history, and change its format from the default HTML to **JSON**. Choose the Takeout zip or `watch-history.json`. Only explicit YouTube Music entries with an artist's **- Topic** label count; ordinary YouTube videos and unrecognized channels don't. Takeout does not provide played duration, likes, or follows for these entries.
+You can also import **YouTube Music** history from [Google Takeout](https://takeout.google.com/) (select **YouTube and YouTube Music**, switch format from HTML to **JSON**, and upload the zip or `watch-history.json`). The file name follows the language of your Google account, so a Spanish export calls it `historial de reproducciones.json`, and Aurral recognizes it either way.
 
-Aurral rebuilds your recommendations right after you import. Imported plays shape recommendations only. They don't appear in your history or Wrapped, and they aren't scrobbled. Select **Replace** to import a newer export, or **Remove** to stop using it.
-
-## Shows
-
-When an admin configures Ticketmaster, Discover shows nearby events for recommended, trending, and library artists. See [Ticketmaster](/integrations/ticketmaster/).
+Imported history shapes recommendations and Daily Mixes right away without cluttering your play history, Wrapped, or scrobbles. You can replace or remove it anytime.

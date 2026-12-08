@@ -63,7 +63,7 @@ export function useSearchAlbumState(album: SearchAlbum, isPending: boolean) {
   const { isAlbumDownloading } = useActiveDownloads();
   return getSearchAlbumState(
     album,
-    isPending || (Boolean(album.id) && isAlbumDownloading(album.id!)),
+    isPending || (Boolean(album.id) && isAlbumDownloading(album.id)),
   );
 }
 
@@ -280,11 +280,9 @@ function SearchAlbumListItem({
         </div>
       </div>
       <div className="artist-row-actions">
-        {state.kind === "complete" ? (
-          <SearchLibraryCheck action />
-        ) : state.kind === "waiting" ? (
-          <ReleaseWaitBadge releaseDate={album.releaseDate} />
-        ) : (
+        {state.kind === "complete" && <SearchLibraryCheck action />}
+        {state.kind === "waiting" && <ReleaseWaitBadge releaseDate={album.releaseDate} />}
+        {state.kind !== "complete" && state.kind !== "waiting" && (
           <>
             <SearchAlbumStatus state={state} releaseDate={album.releaseDate} />
             <SearchAlbumAction

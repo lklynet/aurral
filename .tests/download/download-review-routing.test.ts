@@ -414,7 +414,7 @@ test("yt-dlp auto-rejects weak title matches instead of reviewing them", async (
           id: "video-weak-title",
           title: "Artist Name - Wrong Track",
         }),
-      } as NonNullable<SourcePayload["candidate"]>,
+      },
       candidateIndex: 0,
     },
     ytdlpSource,
@@ -836,7 +836,7 @@ test("a yt-dlp file waits for review while the next source is tried", async (t) 
   const { denyBlockedJob } =
     await import("../../backend/services/downloadJobs/blockedJobReview.ts");
   await denyBlockedJob(jobId);
-  assert.deepEqual(trackedJob(downloadTracker, jobId)!.deniedRemoteSources!.at(-1), [
+  assert.deepEqual(trackedJob(downloadTracker, jobId).deniedRemoteSources!.at(-1), [
     "ytdlp",
     "video-held",
   ]);
@@ -1077,7 +1077,7 @@ test("a download is tagged after it reaches the Library, so a slow download fold
 
   const job = trackedJob(downloadTracker, slskdJobId);
   assert.equal(job.status, "done", job.error ?? "no error");
-  const { common } = await parseFile(job.finalPath!);
+  const { common } = await parseFile(job.finalPath);
   assert.deepEqual(
     [job.albumName, common.album, common.trackNumber],
     ["Album Name", "Album Name", 2],

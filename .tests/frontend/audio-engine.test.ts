@@ -452,3 +452,119 @@ test("only Aurral streams fall back to FLAC, and only once", (t) => {
   assert.equal(flacFallback("https://aurral.test/api/deezer/preview/12345"), null);
   assert.equal(flacFallback("https://cdn.example/preview.mp3"), null);
 });
+
+test("audio engine switches output sinks and reports failure without corrupting state", async () => {
+  const { engine: unsupported } = setup();
+  assert.equal(unsupported.getOutputSnapshot().supportsSinkId, false);
+  assert.equal(await unsupported.setSinkId("dac-1"), false);
+
+  class SinkAudio extends FakeAudio {
+    sinkId = "";
+    sinkCalls: string[] = [];
+    failNext = false;
+
+    async setSinkId(id: string) {
+      this.sinkCalls.push(id);
+      if (this.failNext) {
+        this.failNext = false;
+        throw new DOMException("Device not found", "NotFoundError");
+      }
+      this.sinkId = id;
+    }
+  }
+
+  const node = new SinkAudio();
+  const engine = createAudioEngine(() => node as unknown as HTMLAudioElement);
+  let notifications = 0;
+  const unsubscribe = engine.subscribeOutput(() => {
+    notifications += 1;
+  });
+
+  assert.equal(engine.getOutputSnapshot().supportsSinkId, true);
+  assert.equal(engine.getOutputSnapshot().sinkId, "");
+
+  assert.equal(await engine.setSinkId("dac-1"), true);
+  assert.equal(engine.getOutputSnapshot().sinkId, "dac-1");
+  assert.equal(notifications, 1);
+
+  node.failNext = true;
+  await assert.rejects(() => engine.setSinkId("gone-device"), /Device not found/);
+  assert.equal(engine.getOutputSnapshot().sinkId, "dac-1");
+  assert.equal(notifications, 1);
+
+  assert.equal(await engine.setSinkId(""), true);
+  assert.equal(engine.getOutputSnapshot().sinkId, "");
+  assert.deepEqual(node.sinkCalls, ["dac-1", "gone-device", ""]);
+  unsubscribe();
+});
+
+test("audio engine tracks Safari AirPlay availability and wireless target state", () => {
+  class AirPlayAudio extends FakeAudio {
+    pickerCalls = 0;
+    webkitCurrentPlaybackTargetIsWireless = false;
+    attributes = new Map<string, string>();
+
+    setAttribute(name: string, value: string) {
+      this.attributes.set(name, value);
+    }
+
+    webkitShowPlaybackTargetPicker() {
+      this.pickerCalls += 1;
+    }
+  }
+
+  const node = new AirPlayAudio();
+  const engine = createAudioEngine(() => node as unknown as HTMLAudioElement);
+  let notifications = 0;
+  const unsubscribe = engine.subscribeOutput(() => {
+    notifications += 1;
+  });
+
+  assert.equal(node.attributes.get("x-webkit-airplay"), "allow");
+  assert.equal(engine.getOutputSnapshot().airplayAvailable, false);
+  assert.equal(engine.getOutputSnapshot().airplayWireless, false);
+
+  const availableEvent = Object.assign(new Event("webkitplaybacktargetavailabilitychanged"), {
+    availability: "available",
+  });
+  node.dispatchEvent(availableEvent);
+  assert.equal(engine.getOutputSnapshot().airplayAvailable, true);
+  assert.equal(notifications, 1);
+
+  assert.equal(engine.showAirPlayPicker(), true);
+  assert.equal(node.pickerCalls, 1);
+
+  node.webkitCurrentPlaybackTargetIsWireless = true;
+  node.dispatchEvent(new Event("webkitcurrentplaybacktargetiswirelesschanged"));
+  assert.equal(engine.getOutputSnapshot().airplayWireless, true);
+  assert.equal(notifications, 2);
+
+  unsubscribe();
+});
+
+test("audio engine surfaces NotAllowedError as blocked on load and play", async () => {
+  class AutoplayBlockedAudio extends FakeAudio {
+    override play() {
+      this.playCalls += 1;
+      return Promise.reject(new DOMException("Autoplay blocked", "NotAllowedError"));
+    }
+  }
+
+  const node = new AutoplayBlockedAudio();
+  const engine = createAudioEngine(() => node as unknown as HTMLAudioElement);
+  let blockedCallbacks = 0;
+
+  engine.load({
+    src: "/api/tracks/first",
+    autoplay: true,
+    onPlayBlocked: () => {
+      blockedCallbacks += 1;
+    },
+  });
+  assert.equal(await engine.waitForPlayResult(), "blocked");
+  assert.equal(blockedCallbacks, 1);
+
+  engine.play();
+  assert.equal(await engine.waitForPlayResult(), "blocked");
+  assert.equal(blockedCallbacks, 2);
+});

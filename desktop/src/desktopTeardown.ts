@@ -22,6 +22,8 @@ const isServerStateFile = (name: string) =>
   name === "aurral.db" ||
   name.startsWith("aurral.db-") ||
   name.startsWith("aurral.db.") ||
+  name === "server-owner.sqlite" ||
+  name.startsWith("server-owner.sqlite-") ||
   name === ".backup-snapshot.db" ||
   name.startsWith("aurral.pre-job-queue.db") ||
   name.startsWith("aurral.pre-lidarr-conversion.db");
@@ -45,13 +47,7 @@ const isSameOrWithin = (candidate: string, container: string) => {
 
 const overlaps = (a: string, b: string) => isSameOrWithin(a, b) || isSameOrWithin(b, a);
 
-export function removeLocalServerData(
-  userData: string,
-  dataDir: string,
-  preservePaths: readonly string[] = [],
-) {
-  const resolvedRoot = path.resolve(userData);
-  const resolvedData = path.resolve(dataDir);
+function assertSafeServerDataDir(resolvedRoot: string, resolvedData: string) {
   if (
     resolvedData === resolvedRoot ||
     !resolvedData.startsWith(`${resolvedRoot}${path.sep}`) ||
@@ -59,7 +55,9 @@ export function removeLocalServerData(
   ) {
     throw new Error(`Refusing to remove unexpected server data path: ${resolvedData}`);
   }
-  if (!fs.existsSync(resolvedData)) return;
+}
+
+function assertSafeRealServerDataDir(resolvedRoot: string, resolvedData: string) {
   const dataStat = fs.lstatSync(resolvedData);
   const realRoot = canonicalPath(resolvedRoot);
   const realData = canonicalPath(resolvedData);
@@ -72,6 +70,18 @@ export function removeLocalServerData(
   ) {
     throw new Error(`Refusing to remove unexpected server data path: ${resolvedData}`);
   }
+}
+
+export function removeLocalServerData(
+  userData: string,
+  dataDir: string,
+  preservePaths: readonly string[] = [],
+) {
+  const resolvedRoot = path.resolve(userData);
+  const resolvedData = path.resolve(dataDir);
+  assertSafeServerDataDir(resolvedRoot, resolvedData);
+  if (!fs.existsSync(resolvedData)) return;
+  assertSafeRealServerDataDir(resolvedRoot, resolvedData);
 
   const protectedPaths = preservePaths
     .map((entry) => entry.trim())

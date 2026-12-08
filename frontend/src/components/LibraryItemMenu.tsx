@@ -16,6 +16,7 @@ import {
 import { Check, ChevronRight, MoreVertical } from "./icons";
 import type { To } from "react-router";
 import TooltipButton from "./TooltipButton";
+import { vibrateDevice } from "../utils/browserCapabilities.ts";
 import { DotLoader } from "./DotLoader";
 import RouteLink from "./RouteLink";
 
@@ -32,11 +33,14 @@ export type LibraryMenuItem = {
   icon?: MenuIcon;
   disabled?: boolean;
   danger?: boolean;
+  accent?: "success";
   selected?: boolean;
   checked?: boolean;
   radio?: boolean;
   separatorBefore?: boolean;
+  sectionTitle?: string;
   closeBeforeSelect?: boolean;
+  keepOpen?: boolean;
   onSelect?: (event?: ReactMouseEvent<HTMLElement>) => unknown;
   submenuItems?: LibraryMenuItem[];
   to?: To;
@@ -80,9 +84,14 @@ export function useSubmenuPanelPosition(open: boolean, contentKey: unknown = nul
     });
   }, []);
 
+  const [prevLayout, setPrevLayout] = useState({ open, contentKey });
+  if (prevLayout.open !== open || prevLayout.contentKey !== contentKey) {
+    setPrevLayout({ open, contentKey });
+    if (open) setPanelTop(0);
+  }
+
   useLayoutEffect(() => {
     if (!open) return;
-    setPanelTop(0);
     keepPanelInViewport();
   }, [contentKey, keepPanelInViewport, open]);
 
@@ -96,6 +105,11 @@ export function useSubmenuPanelPosition(open: boolean, contentKey: unknown = nul
   );
 
   return { panelRef, panelTop, keepPanelInViewport };
+}
+
+function MenuItemLeadingIcon({ isPending, Icon }: { isPending: boolean; Icon?: MenuIcon }) {
+  if (isPending) return <DotLoader size="sm" label={null} />;
+  return Icon ? <Icon className="artist-icon-sm" /> : null;
 }
 
 export function LibraryItemSubmenu({
@@ -175,11 +189,7 @@ export function LibraryItemSubmenu({
               }
             >
               <span className="artist-menu-item__main">
-                {isPending ? (
-                  <DotLoader size="sm" label={null} />
-                ) : ItemIcon ? (
-                  <ItemIcon className="artist-icon-sm" />
-                ) : null}
+                <MenuItemLeadingIcon isPending={isPending} Icon={ItemIcon} />
                 {item.label}
               </span>
               {item.radio && item.selected ? (
@@ -205,6 +215,7 @@ type LibraryItemMenuProps = {
   renderAdditionalItems?: (props: { closeMenu: (restoreFocus?: boolean) => void }) => ReactNode;
   onMenuOpen?: () => void;
   triggerIcon?: ReactNode;
+  triggerText?: string;
   triggerLabel?: string;
   triggerClassName?: string;
   menuLabel?: string;
@@ -214,24 +225,162 @@ type LibraryItemMenuProps = {
   tooltipPlacement?: "top";
 };
 
+function computeAnchorLeft(anchor: MenuAnchor, align: "start" | "end", width: number) {
+  if (anchor.kind === "context") return anchor.x;
+  return align === "start" ? anchor.left : anchor.right - width;
+}
+
+function LibraryMenuActionButton({
+  item,
+  pendingAction,
+  onAction,
+}: {
+  item: LibraryMenuItem;
+  pendingAction: string;
+  onAction: (event: ReactMouseEvent<HTMLElement>, item: LibraryMenuItem) => void;
+}) {
+  const Icon = item.icon;
+  const isPending = pendingAction === item.id;
+  const role = menuItemRole(item);
+  return (
+    <button
+      type="button"
+      role={role}
+      className={`artist-menu-item${item.danger ? " artist-menu-item--danger" : ""}${item.accent === "success" ? " artist-menu-item--success" : ""}${item.selected ? " is-selected" : ""}`}
+      onClick={(event) => onAction(event, item)}
+      disabled={item.disabled || Boolean(pendingAction)}
+      aria-checked={role === "menuitem" ? undefined : Boolean(item.checked ?? item.selected)}
+    >
+      <span className="artist-menu-item__main">
+        <MenuItemLeadingIcon isPending={isPending} Icon={Icon} />
+        {item.description ? (
+          <span className="artist-menu-item__copy">
+            <span>{item.label}</span>
+            <span className="artist-menu-item__description">{item.description}</span>
+          </span>
+        ) : (
+          item.label
+        )}
+      </span>
+      {item.radio && item.selected ? <Check className="artist-icon-sm" aria-hidden="true" /> : null}
+    </button>
+  );
+}
+
+function AdditionalMenuItems({
+  render,
+  closeMenu,
+}: {
+  render: ((context: { closeMenu: () => void }) => ReactNode) | undefined;
+  closeMenu: () => void;
+}) {
+  return render ? render({ closeMenu }) : null;
+}
+
+function LibraryMenuItemRow({
+  item,
+  pendingAction,
+  additionalItemsAfter,
+  renderAdditionalItems,
+  closeMenu,
+  onAction,
+}: {
+  item: LibraryMenuItem;
+  pendingAction: string;
+  additionalItemsAfter: string;
+  renderAdditionalItems?: LibraryItemMenuProps["renderAdditionalItems"];
+  closeMenu: (restoreFocus?: boolean) => void;
+  onAction: (event: ReactMouseEvent<HTMLElement>, item: LibraryMenuItem) => void;
+}) {
+  const Icon = item.icon;
+  const separator = item.separatorBefore ? (
+    <div className="native-library-item-menu__separator" />
+  ) : null;
+  const heading = item.sectionTitle ? (
+    <div className="native-library-item-menu__heading" role="presentation">
+      {item.sectionTitle}
+    </div>
+  ) : null;
+  const trailing = item.id === additionalItemsAfter ? renderAdditionalItems?.({ closeMenu }) : null;
+
+  if (Array.isArray(item.submenuItems)) {
+    return (
+      <div>
+        {separator}
+        {heading}
+        <LibraryItemSubmenu
+          label={item.label}
+          icon={Icon}
+          items={item.submenuItems}
+          onClose={closeMenu}
+        />
+        {trailing}
+      </div>
+    );
+  }
+  if (item.to && !item.disabled) {
+    return (
+      <div>
+        {separator}
+        {heading}
+        <RouteLink
+          to={item.to}
+          state={item.state}
+          role="menuitem"
+          className="artist-menu-item"
+          onClick={(event) => {
+            event.stopPropagation();
+            closeMenu();
+          }}
+        >
+          <span className="artist-menu-item__main">
+            {Icon ? <Icon className="artist-icon-sm" /> : null}
+            {item.label}
+          </span>
+        </RouteLink>
+        {trailing}
+      </div>
+    );
+  }
+  return (
+    <div>
+      {separator}
+      {heading}
+      <LibraryMenuActionButton item={item} pendingAction={pendingAction} onAction={onAction} />
+      {trailing}
+    </div>
+  );
+}
+
+const LIBRARY_MENU_DEFAULTS = {
+  items: [] as LibraryMenuItem[],
+  additionalItemsAfter: "",
+  triggerClassName: "native-library-item-menu__trigger",
+  disabled: false,
+  contextMenu: true,
+  align: "end" as "start" | "end",
+};
+
 export const LibraryItemMenu = forwardRef(function LibraryItemMenu(
-  {
+  rawProps: LibraryItemMenuProps,
+  ref: ForwardedRef<LibraryItemMenuHandle>,
+) {
+  const {
     label,
-    items = [],
-    additionalItemsAfter = "",
+    items,
+    additionalItemsAfter,
     renderAdditionalItems,
     onMenuOpen,
     triggerIcon = <MoreVertical aria-hidden="true" />,
+    triggerText,
     triggerLabel = `${label} options`,
-    triggerClassName = "native-library-item-menu__trigger",
+    triggerClassName,
     menuLabel = `${label} actions`,
-    disabled = false,
-    contextMenu = true,
-    align = "end",
+    disabled,
+    contextMenu,
+    align,
     tooltipPlacement,
-  }: LibraryItemMenuProps,
-  ref: ForwardedRef<LibraryItemMenuHandle>,
-) {
+  } = { ...LIBRARY_MENU_DEFAULTS, ...rawProps };
   const [open, setOpen] = useState(false);
   const [pendingAction, setPendingAction] = useState("");
   const [anchor, setAnchor] = useState<MenuAnchor | null>(null);
@@ -321,14 +470,14 @@ export const LibraryItemMenu = forwardRef(function LibraryItemMenu(
       pressOpened = false;
       cancelPress();
       if (event.pointerType === "mouse" || !event.isPrimary) return;
-      press = { id: event.pointerId, x: event.clientX, y: event.clientY };
+      const started = { id: event.pointerId, x: event.clientX, y: event.clientY };
+      press = started;
       window.addEventListener("scroll", cancelPress, true);
       pressTimer = window.setTimeout(() => {
-        const { x, y } = press!;
         cancelPress();
         pressOpened = true;
-        navigator.vibrate?.(10);
-        openAt(x, y);
+        vibrateDevice(10);
+        openAt(started.x, started.y);
       }, LONG_PRESS_MS);
     };
     const handlePointerMove = (event: PointerEvent) => {
@@ -430,8 +579,7 @@ export const LibraryItemMenu = forwardRef(function LibraryItemMenu(
     const gap = 8;
     const width = menu.offsetWidth;
     const height = menu.offsetHeight;
-    let left =
-      anchor.kind === "context" ? anchor.x : align === "start" ? anchor.left : anchor.right - width;
+    let left = computeAnchorLeft(anchor, align, width);
     let top = anchor.kind === "context" ? anchor.y : anchor.bottom + gap;
 
     if (anchor.kind === "trigger" && top + height > window.innerHeight - edge) {
@@ -447,7 +595,7 @@ export const LibraryItemMenu = forwardRef(function LibraryItemMenu(
       rightSpace >= submenuWidth + submenuGap || rightSpace >= leftSpace ? "right" : "left";
     setSubmenuSide(nextSubmenuSide);
     setPosition((current) =>
-      current?.left === left && current?.top === top ? current : { left, top },
+      current?.left === left && current.top === top ? current : { left, top },
     );
   }, [align, anchor]);
 
@@ -474,7 +622,7 @@ export const LibraryItemMenu = forwardRef(function LibraryItemMenu(
       await item.onSelect?.(event);
     } catch {
     } finally {
-      if (!item.closeBeforeSelect) closeMenu();
+      if (!item.closeBeforeSelect && !item.keepOpen) closeMenu();
       setPendingAction("");
     }
   };
@@ -496,97 +644,8 @@ export const LibraryItemMenu = forwardRef(function LibraryItemMenu(
       Home: 0,
       End: buttons.length - 1,
     }[event.key];
-    buttons[next!]!.focus({ preventScroll: true });
+    if (next !== undefined) buttons[next]?.focus({ preventScroll: true });
   };
-
-  const renderItems = () => (
-    <>
-      {items.map((item) => {
-        const Icon = item.icon;
-        const isPending = pendingAction === item.id;
-        const role = menuItemRole(item);
-        if (Array.isArray(item.submenuItems)) {
-          return (
-            <div key={item.id}>
-              {item.separatorBefore ? (
-                <div className="native-library-item-menu__separator" />
-              ) : null}
-              <LibraryItemSubmenu
-                label={item.label}
-                icon={Icon}
-                items={item.submenuItems}
-                onClose={closeMenu}
-              />
-              {item.id === additionalItemsAfter && renderAdditionalItems?.({ closeMenu })}
-            </div>
-          );
-        }
-        if (item.to && !item.disabled) {
-          return (
-            <div key={item.id}>
-              {item.separatorBefore ? (
-                <div className="native-library-item-menu__separator" />
-              ) : null}
-              <RouteLink
-                to={item.to}
-                state={item.state}
-                role="menuitem"
-                className="artist-menu-item"
-                onClick={(event) => {
-                  event.stopPropagation();
-                  closeMenu();
-                }}
-              >
-                <span className="artist-menu-item__main">
-                  {Icon ? <Icon className="artist-icon-sm" /> : null}
-                  {item.label}
-                </span>
-              </RouteLink>
-              {item.id === additionalItemsAfter && renderAdditionalItems?.({ closeMenu })}
-            </div>
-          );
-        }
-        return (
-          <div key={item.id}>
-            {item.separatorBefore ? <div className="native-library-item-menu__separator" /> : null}
-            <button
-              type="button"
-              role={role}
-              className={`artist-menu-item${item.danger ? " artist-menu-item--danger" : ""}${item.selected ? " is-selected" : ""}`}
-              onClick={(event) => handleAction(event, item)}
-              disabled={item.disabled || !!pendingAction}
-              aria-checked={
-                role === "menuitem" ? undefined : Boolean(item.checked ?? item.selected)
-              }
-            >
-              <span className="artist-menu-item__main">
-                {isPending ? (
-                  <DotLoader size="sm" label={null} />
-                ) : Icon ? (
-                  <Icon className="artist-icon-sm" />
-                ) : null}
-                {item.description ? (
-                  <span className="artist-menu-item__copy">
-                    <span>{item.label}</span>
-                    <span className="artist-menu-item__description">{item.description}</span>
-                  </span>
-                ) : (
-                  item.label
-                )}
-              </span>
-              {item.radio && item.selected ? (
-                <Check className="artist-icon-sm" aria-hidden="true" />
-              ) : null}
-            </button>
-            {item.id === additionalItemsAfter && renderAdditionalItems?.({ closeMenu })}
-          </div>
-        );
-      })}
-      {!items.some((item) => item.id === additionalItemsAfter)
-        ? renderAdditionalItems?.({ closeMenu })
-        : null}
-    </>
-  );
 
   return (
     <div className="native-library-item-menu" ref={menuRootRef}>
@@ -612,6 +671,9 @@ export const LibraryItemMenu = forwardRef(function LibraryItemMenu(
         }}
       >
         {triggerIcon}
+        {triggerText ? (
+          <span className="native-library-item-menu__trigger-text">{triggerText}</span>
+        ) : null}
       </TooltipButton>
       {open && position
         ? createPortal(
@@ -625,7 +687,20 @@ export const LibraryItemMenu = forwardRef(function LibraryItemMenu(
               onClick={(event) => event.stopPropagation()}
               onKeyDown={handleMenuKeyDown}
             >
-              {renderItems()}
+              {items.map((item) => (
+                <LibraryMenuItemRow
+                  key={item.id}
+                  item={item}
+                  pendingAction={pendingAction}
+                  additionalItemsAfter={additionalItemsAfter}
+                  renderAdditionalItems={renderAdditionalItems}
+                  closeMenu={closeMenu}
+                  onAction={handleAction}
+                />
+              ))}
+              {!items.some((item) => item.id === additionalItemsAfter) ? (
+                <AdditionalMenuItems render={renderAdditionalItems} closeMenu={closeMenu} />
+              ) : null}
             </div>,
             document.body,
           )

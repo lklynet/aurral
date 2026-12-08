@@ -2,7 +2,6 @@ import fs from "node:fs/promises";
 import { createWriteStream } from "node:fs";
 import path from "node:path";
 import { Readable, Transform } from "node:stream";
-import type { ReadableStream as NodeReadableStream } from "node:stream/web";
 import { pipeline } from "node:stream/promises";
 import { resolveAurralDataDir } from "../../config/data-dir.ts";
 import { db } from "../../config/db-sqlite.ts";
@@ -157,6 +156,10 @@ export function queueFriendCopy({
   if (filtered.length === 0) {
     throw new FriendLibraryError("No friend tracks to copy for this selection.", 404);
   }
+  const first = filtered[0];
+  if (!first) {
+    throw new FriendLibraryError("No friend tracks to copy for this selection.", 404);
+  }
   const seen = new Set<number>();
   const queuedIds: string[] = [];
   for (const row of filtered) {
@@ -170,22 +173,107 @@ export function queueFriendCopy({
   }
   return {
     queued: queuedIds.length,
-    friendHandle: filtered[0]!.friendHandle,
+    friendHandle: first.friendHandle,
   };
 }
 
+const MIME_TO_AUDIO_FORMAT: Record<string, string> = {
+  "audio/flac": "flac",
+  "audio/mpeg": "mp3",
+  "audio/mp4": "m4a",
+  "audio/ogg": "ogg",
+  "audio/aac": "aac",
+  "audio/wav": "wav",
+  "audio/x-wav": "wav",
+  "audio/aiff": "aiff",
+  "audio/x-aiff": "aiff",
+  "audio/webm": "webm",
+};
+
 const formatFromContentType = (contentType: string | null) => {
   const mime = (contentType ?? "").split(";")[0]?.trim().toLowerCase() ?? "";
-  if (mime === "audio/flac") return "flac";
-  if (mime === "audio/mpeg") return "mp3";
-  if (mime === "audio/mp4") return "m4a";
-  if (mime === "audio/ogg") return "ogg";
-  if (mime === "audio/aac") return "aac";
-  if (mime === "audio/wav" || mime === "audio/x-wav") return "wav";
-  if (mime === "audio/aiff" || mime === "audio/x-aiff") return "aiff";
-  if (mime === "audio/webm") return "webm";
-  return "";
+  return Object.hasOwn(MIME_TO_AUDIO_FORMAT, mime) ? (MIME_TO_AUDIO_FORMAT[mime] ?? "") : "";
 };
+
+async function streamFriendAudioToStaging(
+  response: Response,
+  stagingPath: string,
+  payload: PipelinePayload,
+) {
+  if (!response.body) {
+    throw new Error("The file copy from your friend was incomplete. Try again.");
+  }
+  let bytes = 0;
+  const expectedLength = Number(response.headers.get("content-length") ?? "");
+  const limit = new Transform({
+    transform(chunk: Buffer, _encoding, done) {
+      bytes += chunk.length;
+      if (!isPipelinePayloadActive(payload)) {
+        return done(new Error("The friend copy was cancelled."));
+      }
+      if (bytes > 2 * 1024 ** 3) {
+        return done(new Error("The friend's file exceeds the 2 GB import limit."));
+      }
+      done(null, chunk);
+    },
+  });
+  await pipeline(Readable.from(response.body), limit, createWriteStream(stagingPath));
+  if (
+    !bytes ||
+    (Number.isFinite(expectedLength) && expectedLength > 0 && bytes !== expectedLength)
+  ) {
+    throw new Error("The file copy from your friend was incomplete. Try again.");
+  }
+}
+
+async function commitFriendAudioFile(
+  payload: PipelinePayload,
+  job: NonNullable<ReturnType<typeof downloadTracker.getJob>>,
+  stagingPath: string,
+  format: string,
+  albumArtist: string | undefined,
+) {
+  const result = await withPipelineCommitLock(payload, async () => {
+    try {
+      await writeAudioMetadata(stagingPath, { ...job, albumArtist });
+    } catch (error) {
+      if (!(error instanceof UnsupportedTagFormatError)) throw error;
+    }
+    const finalDirectory = joinUnderRoot(resolveDownloadRoot(), payload.destination || "");
+    const finalPath = await commitDownloadedFile(
+      stagingPath,
+      path.join(finalDirectory, buildTrackFileName(job, `.${format}`)),
+    );
+    deleteFriendLibraryDownload(job.id);
+    return finalizePipelineJobSuccess({ downloadTracker, job, committedFinalPath: finalPath });
+  });
+  return result.cancelled ? null : result.result;
+}
+
+function resolveFriendAudioFormat(transferFormat: string | null, contentType: string | null) {
+  const format = (transferFormat || "").toLowerCase() || formatFromContentType(contentType);
+  if (!FORMATS.has(format)) {
+    throw new Error("The friend's track has an unsupported audio format.");
+  }
+  return format;
+}
+
+async function fetchFriendTrackStream(
+  transfer: NonNullable<ReturnType<typeof getFriendLibraryDownload>>,
+  handle: string,
+) {
+  const response = await fetchPeer(
+    transfer.grant_id,
+    `/share/library/stream/${transfer.remote_album_id}/${transfer.remote_track_id}?format=raw`,
+    { timeoutMs: 15 * 60 * 1000 },
+  );
+  if (!response?.ok || !response.body) {
+    throw new Error(
+      `Could not copy from @${handle}. Their server may be offline or sharing stopped.`,
+    );
+  }
+  return response;
+}
 
 export async function processFriendLibraryDownload(payload: PipelinePayload) {
   const job = downloadTracker.getJob(payload.jobId);
@@ -199,75 +287,25 @@ export async function processFriendLibraryDownload(payload: PipelinePayload) {
   }
 
   downloadTracker.setDownloading(job.id);
-  const response = await fetchPeer(
-    transfer.grant_id,
-    `/share/library/stream/${transfer.remote_album_id}/${transfer.remote_track_id}?format=raw`,
-    { timeoutMs: 15 * 60 * 1000 },
-  );
-  if (!response?.ok || !response.body) {
-    throw new Error(
-      `Could not copy from @${connected.handle}. Their server may be offline or sharing stopped.`,
-    );
-  }
-
-  const format =
-    (transfer.format || "").toLowerCase() ||
-    formatFromContentType(response.headers.get("content-type"));
-  if (!FORMATS.has(format)) {
-    throw new Error("The friend's track has an unsupported audio format.");
-  }
+  const response = await fetchFriendTrackStream(transfer, connected.handle);
+  const format = resolveFriendAudioFormat(transfer.format, response.headers.get("content-type"));
 
   const directory = path.join(resolveAurralDataDir(), "friend-downloads", job.id);
   const stagingPath = path.join(directory, `track.${format}`);
   try {
     await fs.mkdir(directory, { recursive: true });
-    let bytes = 0;
-    const expectedLength = Number(response.headers.get("content-length") ?? "");
-    const limit = new Transform({
-      transform(chunk: Buffer, _encoding, done) {
-        bytes += chunk.length;
-        if (!isPipelinePayloadActive(payload)) {
-          return done(new Error("The friend copy was cancelled."));
-        }
-        if (bytes > 2 * 1024 ** 3) {
-          return done(new Error("The friend's file exceeds the 2 GB import limit."));
-        }
-        done(null, chunk);
-      },
-    });
-    await pipeline(
-      Readable.fromWeb(response.body as NodeReadableStream<Uint8Array>),
-      limit,
-      createWriteStream(stagingPath),
-    );
-    if (
-      !bytes ||
-      (Number.isFinite(expectedLength) && expectedLength > 0 && bytes !== expectedLength)
-    ) {
-      throw new Error("The file copy from your friend was incomplete. Try again.");
-    }
+    await streamFriendAudioToStaging(response, stagingPath, payload);
     const metadata = await parseFile(stagingPath);
     if (!metadata.format.codec || !metadata.format.duration) {
       throw new Error("The copied file is not a readable audio file.");
     }
-    const result = await withPipelineCommitLock(payload, async () => {
-      try {
-        await writeAudioMetadata(stagingPath, {
-          ...job,
-          albumArtist: metadata.common.albumArtist || undefined,
-        });
-      } catch (error) {
-        if (!(error instanceof UnsupportedTagFormatError)) throw error;
-      }
-      const finalDirectory = joinUnderRoot(resolveDownloadRoot(), payload.destination || "");
-      const finalPath = await commitDownloadedFile(
-        stagingPath,
-        path.join(finalDirectory, buildTrackFileName(job, `.${format}`)),
-      );
-      deleteFriendLibraryDownload(job.id);
-      return finalizePipelineJobSuccess({ downloadTracker, job, committedFinalPath: finalPath });
-    });
-    return result.cancelled ? null : result.result;
+    return await commitFriendAudioFile(
+      payload,
+      job,
+      stagingPath,
+      format,
+      metadata.common.albumArtist || undefined,
+    );
   } finally {
     await fs.rm(directory, { recursive: true, force: true });
   }

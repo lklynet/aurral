@@ -15,7 +15,7 @@ export function selectCanonicalFile<T extends CanonicalFileCandidate>(
   managed = false,
 ) {
   const candidates = (Array.isArray(files) ? files : [])
-    .filter((file) => file?.albumId == null || albumId == null || file.albumId == albumId)
+    .filter((file) => file.albumId == null || albumId == null || file.albumId == albumId)
     .map((file) => ({ file }))
     .sort((left, right) => {
       const available =

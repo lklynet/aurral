@@ -33,9 +33,9 @@ function normalizeSource(value: unknown) {
 function coercePathMappings(value: ServerSettings["settings"]["pathMappings"]) {
   if (!Array.isArray(value)) return [];
   return value.map((entry) => ({
-    source: normalizeSource(entry?.source),
-    remote: String(entry?.remote || "").trim(),
-    local: String(entry?.local || "").trim(),
+    source: normalizeSource(entry.source),
+    remote: String(entry.remote || "").trim(),
+    local: String(entry.local || "").trim(),
   }));
 }
 

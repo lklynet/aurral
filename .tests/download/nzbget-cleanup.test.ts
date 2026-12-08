@@ -157,6 +157,37 @@ test("removes a failed download from the intermediate folder", async () => {
   assert.equal(await exists(inter), true);
 });
 
+test("removes both folders of a failed download that NZBGet moved to the completed folder", async () => {
+  const inter = path.join(state.baseDir, `inter-${sequence}`);
+  const unpacked = path.join(inter, "release.#42");
+  await fs.mkdir(unpacked, { recursive: true });
+  await fs.writeFile(path.join(folder(), "partial.flac"), "partly unpacked");
+  await remove(
+    { Status: "FAILURE/UNPACK", DestDir: unpacked, FinalDir: folder() },
+    { destDir: root, interDir: inter },
+  );
+  assert.equal(await exists(unpacked), false);
+  assert.equal(await exists(folder()), false);
+  assert.equal(await exists(path.join(root, "aurral")), true);
+});
+
+test("a failed download that was moved outside NZBGet's download folders is left alone", async () => {
+  const inter = path.join(state.baseDir, `inter-${sequence}`);
+  const unpacked = path.join(inter, "release.#42");
+  const elsewhere = path.join(state.baseDir, `elsewhere-${sequence}`, "release");
+  await fs.mkdir(unpacked, { recursive: true });
+  await fs.mkdir(elsewhere, { recursive: true });
+  await assert.rejects(
+    remove(
+      { Status: "FAILURE/PAR", DestDir: unpacked, FinalDir: elsewhere },
+      { destDir: root, interDir: inter },
+    ),
+    /not inside NZBGet/,
+  );
+  assert.equal(await exists(unpacked), true);
+  assert.equal(await exists(elsewhere), true);
+});
+
 test("leaves a download that a post-processing script moved", async () => {
   for (const FinalDir of [path.join(root, "sorted"), "D:\\sorted\\release"]) {
     await assert.rejects(remove({ DestDir: folder(), FinalDir }), /post-processing script/);
@@ -219,6 +250,103 @@ test("the client keeps the history item when files cannot be removed", async () 
     /not inside NZBGet/,
   );
   assert.equal(rpc.mock.calls.length, 0);
+});
+
+test("a failed download leaves the folder that a finished download of the same name uses", async () => {
+  const client = new NzbgetClient({ url: "http://127.0.0.1:9", completedPath: root });
+  const failed = {
+    NZBID: 42,
+    NZBName: "release",
+    Status: "FAILURE/UNPACK",
+    DestDir: path.join(root, "intermediate", "release.#42"),
+    FinalDir: folder(),
+  };
+  const finished = {
+    NZBID: 43,
+    NZBName: "release",
+    Status: "SUCCESS/ALL",
+    DestDir: folder(),
+    FinalDir: folder(),
+  };
+  const rpc = vi.spyOn(client, "rpc").mockImplementation(async () => true);
+  vi.spyOn(client, "listGroups").mockImplementation(async () => []);
+  vi.spyOn(client, "history").mockImplementation(async () => [failed, finished]);
+  vi.spyOn(client, "getDownloadDirectories").mockImplementation(async () => ({
+    categoryDestDir: "",
+    destDir: "",
+    interDir: path.join(root, "intermediate"),
+    mainDir: "",
+    completedPath: root,
+  }));
+  await fs.mkdir(failed.DestDir, { recursive: true });
+  assert.equal(
+    await client.deleteHistoryItem(42, { deleteFiles: true, historyItem: failed }),
+    true,
+  );
+  assert.deepEqual(rpc.mock.calls[0], ["editqueue", ["HistoryFinalDelete", "", [42]]]);
+  assert.equal(await exists(failed.DestDir), false);
+  assert.equal(await exists(folder()), true);
+});
+
+test("two failed downloads that share a folder each remove their own, and the last removes the shared one", async () => {
+  const client = new NzbgetClient({ url: "http://127.0.0.1:9", completedPath: root });
+  const inter = path.join(root, "intermediate");
+  const failedJob = (NZBID: number) => ({
+    NZBID,
+    NZBName: "release",
+    Status: "FAILURE/UNPACK",
+    DestDir: path.join(inter, `release.#${NZBID}`),
+    FinalDir: folder(),
+  });
+  const first = failedJob(42);
+  const second = failedJob(43);
+  for (const job of [first, second]) await fs.mkdir(job.DestDir, { recursive: true });
+  const history = [first, second];
+  vi.spyOn(client, "rpc").mockImplementation(async () => true);
+  vi.spyOn(client, "listGroups").mockImplementation(async () => []);
+  vi.spyOn(client, "history").mockImplementation(async () => [...history]);
+  vi.spyOn(client, "getDownloadDirectories").mockImplementation(async () => ({
+    categoryDestDir: "",
+    destDir: "",
+    interDir: inter,
+    mainDir: "",
+    completedPath: root,
+  }));
+  await client.deleteHistoryItem(42, { deleteFiles: true, historyItem: first });
+  history.splice(0, 1);
+  assert.equal(await exists(first.DestDir), false);
+  assert.equal(await exists(second.DestDir), true);
+  assert.equal(await exists(folder()), true);
+  await client.deleteHistoryItem(43, { deleteFiles: true, historyItem: second });
+  assert.equal(await exists(second.DestDir), false);
+  assert.equal(await exists(folder()), false);
+});
+
+test("a failed download leaves the folder that a queued download of the same name will use", async () => {
+  const client = new NzbgetClient({ url: "http://127.0.0.1:9", completedPath: root });
+  const failed = {
+    NZBID: 42,
+    NZBName: "release",
+    Status: "FAILURE/UNPACK",
+    DestDir: path.join(root, "intermediate", "release.#42"),
+    FinalDir: folder(),
+  };
+  await fs.mkdir(failed.DestDir, { recursive: true });
+  vi.spyOn(client, "rpc").mockImplementation(async () => true);
+  vi.spyOn(client, "listGroups").mockImplementation(async () => [
+    { NZBID: 43, NZBName: "release" },
+  ]);
+  vi.spyOn(client, "history").mockImplementation(async () => [failed]);
+  vi.spyOn(client, "getDownloadDirectories").mockImplementation(async () => ({
+    categoryDestDir: "",
+    destDir: "",
+    interDir: path.join(root, "intermediate"),
+    mainDir: "",
+    completedPath: root,
+  }));
+  await client.deleteHistoryItem(42, { deleteFiles: true, historyItem: failed });
+  assert.equal(await exists(failed.DestDir), false);
+  assert.equal(await exists(folder()), true);
 });
 
 test("the last of two downloads sharing a folder removes it, even when both finish at once", async () => {
@@ -291,7 +419,7 @@ async function pipelineFixture(
       "-f",
       "lavfi",
       "-i",
-      "anullsrc=r=44100:cl=stereo",
+      "sine=f=440:r=44100",
       "-t",
       "1",
       "-c:a",

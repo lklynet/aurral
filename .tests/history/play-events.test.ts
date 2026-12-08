@@ -17,6 +17,7 @@ const [isolatedState, playEvents, scrobbleStore] = await setupIsolatedBackend(
 );
 const { db } = await import("../../backend/config/db-sqlite.ts");
 const media = await import("../../backend/services/libraryMediaStore.ts");
+const { logger } = await import("../../backend/services/logger.ts");
 
 beforeEach(() => {
   resetDatabase(db);
@@ -67,7 +68,7 @@ test("records local plays and aggregates artists without provider access", () =>
   );
 });
 
-test("pins each scrobble delivery to the connection active when the play was recorded", () => {
+test("pins each scrobble delivery to the connection active when the play was recorded", async () => {
   const userId = db
     .prepare<unknown[], { id: import("../../backend/db/rows.ts").UsersRow["id"] }>(
       "SELECT id FROM users WHERE username = ?",
@@ -92,6 +93,43 @@ test("pins each scrobble delivery to the connection active when the play was rec
 
   assert.equal(JSON.parse(row.payload).eventId, event.id);
   assert.equal(JSON.parse(row.payload).connectionRevision, connection.connectionRevision);
+
+  const info = vi.spyOn(logger, "info").mockImplementation(() => {});
+  const delivery = v.parse(playEvents.playEventDeliverySchema, JSON.parse(row.payload));
+  const skipped = () =>
+    info.mock.calls
+      .filter(([category, message]) => category === "scrobbling" && /was not sent/.test(message))
+      .map(([, , data]) => data);
+  const because = (...reasons: string[]) =>
+    reasons.map((reason) => ({ eventId: event.id, userId, reason }));
+
+  scrobbleStore.scrobbleConnectionStore.saveConnection(userId, "listenbrainz", {
+    token: connection.token,
+    displayName: "listener",
+  });
+  await playEvents.deliverPlayEvent(delivery);
+  assert.deepEqual(skipped(), because("the connection was saved again after the play"));
+
+  scrobbleStore.scrobbleConnectionStore.deleteConnection(userId, "listenbrainz");
+  await playEvents.deliverPlayEvent(delivery);
+  assert.deepEqual(
+    skipped(),
+    because(
+      "the connection was saved again after the play",
+      "the connection is gone or incomplete",
+    ),
+  );
+
+  db.prepare("DELETE FROM play_events WHERE id = ?").run(event.id);
+  await playEvents.deliverPlayEvent(delivery);
+  assert.deepEqual(
+    skipped(),
+    because(
+      "the connection was saved again after the play",
+      "the connection is gone or incomplete",
+      "the play no longer exists",
+    ),
+  );
 });
 
 test("a Library play credits the song's own artists and the release it was played from", async (t: import("vite-plus/test").TestContext) => {
@@ -232,6 +270,52 @@ test("now playing reaches a linked scrobbler without recording a play", async (t
     db.prepare<[], { count: number }>("SELECT COUNT(*) AS count FROM jobs").get()?.count,
     0,
   );
+});
+
+test("a ListenBrainz connection with a custom server sends listens and now playing there", async (t: import("vite-plus/test").TestContext) => {
+  const originalFetch = globalThis.fetch;
+  const bodies = new Map<string, string[]>();
+  globalThis.fetch = async (url, options) => {
+    const host = new URL(String(url)).host;
+    bodies.set(host, [...(bodies.get(host) ?? []), String(options?.body)]);
+    return new Response("{}", { status: 200, headers: { "content-type": "application/json" } });
+  };
+  t.onTestFinished(() => {
+    globalThis.fetch = originalFetch;
+  });
+  const { scrobbleConnectionStore } = scrobbleStore;
+  const userId = requireFixture(
+    db.prepare<[], { id: number }>("SELECT id FROM users WHERE username = 'listener'").get(),
+  ).id;
+  scrobbleConnectionStore.saveConnection(userId, "listenbrainz", {
+    token: "listenbrainz-token",
+    baseUrl: "http://listenbrainz.local:8080",
+  });
+
+  playEvents.recordPlayEvent(userId, { trackId: "song:one", title: "One", artist: "Artist A" });
+  const job = requireFixture(
+    db
+      .prepare<[], { payload: string }>("SELECT payload FROM jobs WHERE queue = 'play-events'")
+      .get(),
+  );
+  await playEvents.deliverPlayEvent(
+    v.parse(playEvents.playEventDeliverySchema, JSON.parse(job.payload)),
+  );
+  await playEvents.sendNowPlaying(userId, {
+    trackId: "song:one",
+    title: "One",
+    artist: "Artist A",
+  });
+
+  assert.equal(bodies.has("api.listenbrainz.org"), false);
+  const listenTypes = requireFixture(bodies.get("listenbrainz.local:8080")).map(
+    (body) =>
+      v.parse(
+        v.object({ listen_type: v.string(), payload: v.array(v.looseObject({})) }),
+        JSON.parse(body),
+      ).listen_type,
+  );
+  assert.deepEqual(listenTypes, ["single", "playing_now"]);
 });
 
 test("a scrobble shows as now playing only when the app never said what is playing", async () => {

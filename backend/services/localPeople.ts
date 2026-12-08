@@ -1,10 +1,11 @@
+import type { ProfileRange } from "../../lib/profileTelemetry.ts";
 import type { RequestUser } from "../middleware/requestUser.ts";
 import { getPersonPlaylists } from "./discovery/browsePlaylists.ts";
 import { sharesListening, visiblePeople } from "./discovery/mixes.ts";
 import { topPlaysWithArt, withArt } from "./friendArt.ts";
 import { allLocalNowPlaying, localNowPlaying } from "./localNowPlaying.ts";
 import { getSong, songIdsForQueueEntries } from "./subsonicLibraryService.ts";
-import { topPlaysOf } from "./wrapped/topPlays.ts";
+import { profileTopPlaysOf } from "./wrapped/topPlays.ts";
 
 export function listPeople(userId: number, now = Date.now()) {
   return {
@@ -29,13 +30,18 @@ export function listPeople(userId: number, now = Date.now()) {
   };
 }
 
-export async function personProfile(user: RequestUser, username: string, now = Date.now()) {
+export async function personProfile(
+  user: RequestUser,
+  username: string,
+  now = Date.now(),
+  range: ProfileRange = "30d",
+) {
   const name = username.toLowerCase();
   if (name === user.username.toLowerCase()) {
     return {
       id: user.id,
       username: user.username,
-      topPlays: topPlaysWithArt(topPlaysOf(user.id, now)),
+      topPlays: topPlaysWithArt(await profileTopPlaysOf(user.id, now, range)),
       playlists: [],
     };
   }
@@ -44,7 +50,7 @@ export async function personProfile(user: RequestUser, username: string, now = D
   return {
     id: person.id,
     username: person.username,
-    topPlays: topPlaysWithArt(topPlaysOf(person.id, now)),
+    topPlays: topPlaysWithArt(await profileTopPlaysOf(person.id, now, range)),
     playlists: await getPersonPlaylists(user, person.id),
   };
 }

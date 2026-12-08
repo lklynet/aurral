@@ -206,6 +206,15 @@ async function queueIds(pending: string) {
   ];
 }
 
+async function queuedItems(queue: Record<string, QueueItem>, pending: string) {
+  return (await queueIds(pending)).flatMap((uuid) => {
+    const item = queue[uuid];
+    return item ? [{ uuid, item }] : [];
+  });
+}
+
+const isUnfinished = ({ item }: { item: QueueItem }) => !FINISHED.has(String(item.status || ""));
+
 function queueError(items: QueueItem[]) {
   for (const error of items.flatMap((item) => item.errors ?? [])) {
     const detail =
@@ -328,21 +337,29 @@ export const deemixSource = {
       },
     },
   },
-  async status({ id, directory }) {
+  async inFlight(ids) {
     const queue = await deemix().getQueue();
-    const queued = (await queueIds(id)).flatMap((uuid) => {
-      const item = queue[uuid];
-      return item ? [{ uuid, item }] : [];
-    });
+    const named = await Promise.all(
+      ids.map((id) =>
+        queuedItems(queue, id).then(
+          (items) => (items.some(isUnfinished) ? [id] : []),
+          () => [],
+        ),
+      ),
+    );
+    return new Set(named.flat());
+  },
+  async status({ id, directory }) {
+    const queued = await queuedItems(await deemix().getQueue(), id);
     if (queued.length === 0)
       throw new DownloadSourceError("deemix no longer lists this download in its queue");
-    if (queued.some(({ item }) => !FINISHED.has(String(item.status || "")))) return { done: false };
+    if (queued.some(isUnfinished)) return { done: false };
     const mappings = getPathMappings("deemix");
     const files = [
       ...new Set(
         queued.flatMap(({ item }) =>
           (item.files ?? []).flatMap((file) => {
-            const remote = String(file?.path || "").trim();
+            const remote = String(file.path || "").trim();
             return remote ? [resolveLocalPath(remote, mappings)] : [];
           }),
         ),

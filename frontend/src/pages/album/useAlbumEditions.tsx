@@ -9,7 +9,50 @@ import { getReleaseGroupEditions } from "../../utils/api/endpoints/artists.ts";
 import { setAlbumEdition } from "../../utils/api/endpoints/library.ts";
 import { getApiErrorMessage } from "../../utils/api/errors.ts";
 
-const NO_EDITIONS: never[] = [];
+type AlbumEdition = Awaited<ReturnType<typeof getReleaseGroupEditions>>["editions"][number];
+
+const NO_EDITIONS: AlbumEdition[] = [];
+
+function resolveEditionSelection(
+  editions: AlbumEdition[],
+  library: string | null,
+  libraryAlbumId: string | number | null,
+  requested: string | null,
+) {
+  const fallback = library ?? editions[0]?.id ?? null;
+  const visible = editions.length > 1 && (libraryAlbumId == null || library != null);
+  const findById = (id: string | null) =>
+    id ? (editions.find((edition) => edition.id === id) ?? null) : null;
+  const viewing = (visible ? findById(requested) : null) ?? findById(fallback);
+  const previewRelease = visible && viewing && viewing.id !== fallback ? viewing.id : undefined;
+  const libraryEdition = findById(library);
+  return { fallback, visible, viewing, previewRelease, libraryEdition };
+}
+
+function buildEditionOption(edition: AlbumEdition, library: string | null) {
+  const summary = [
+    edition.date?.slice(0, 4),
+    `${edition.trackCount} ${edition.trackCount === 1 ? "track" : "tracks"}`,
+  ]
+    .filter(Boolean)
+    .join(" · ");
+
+  return {
+    value: edition.id,
+    label: edition.name,
+    detail: (
+      <>
+        {summary}
+        {edition.id === library ? (
+          <>
+            {" · "}
+            <span className="native-library-detail__edition-owned">In Library</span>
+          </>
+        ) : null}
+      </>
+    ),
+  };
+}
 
 export function useAlbumEditions({
   releaseGroupMbid,
@@ -37,15 +80,12 @@ export function useAlbumEditions({
   });
   const editions = data?.editions ?? NO_EDITIONS;
   const library = data?.library ?? null;
-  const fallback = library ?? editions[0]?.id ?? null;
-  const visible = editions.length > 1 && (libraryAlbumId == null || library != null);
-  const requested = searchParams.get("edition");
-  const viewing =
-    (visible && editions.find((edition) => edition.id === requested)) ||
-    editions.find((edition) => edition.id === fallback) ||
-    null;
-  const previewRelease = visible && viewing && viewing.id !== fallback ? viewing.id : undefined;
-  const libraryEdition = editions.find((edition) => edition.id === library) ?? null;
+  const { fallback, visible, viewing, previewRelease, libraryEdition } = resolveEditionSelection(
+    editions,
+    library,
+    libraryAlbumId,
+    searchParams.get("edition"),
+  );
 
   const view = (id: string | null) => {
     const state: unknown = location.state;
@@ -89,46 +129,27 @@ export function useAlbumEditions({
         aria-label="Edition"
         value={viewing.id}
         onChange={view}
-        options={editions.map((edition) => ({
-          value: edition.id,
-          label: edition.name,
-          detail: (
-            <>
-              {[
-                edition.date?.slice(0, 4),
-                `${edition.trackCount} ${edition.trackCount === 1 ? "track" : "tracks"}`,
-              ]
-                .filter(Boolean)
-                .join(" · ")}
-              {edition.id === library ? (
-                <>
-                  {" · "}
-                  <span className="native-library-detail__edition-owned">In Library</span>
-                </>
-              ) : null}
-            </>
-          ),
-        }))}
+        options={editions.map((edition) => buildEditionOption(edition, library))}
       />
     ) : null;
 
-  const note = (previewLoading = false) =>
-    libraryAlbumId != null && previewRelease && libraryEdition
-      ? {
-          name: libraryEdition.name,
-          action: canChoose ? (
-            <button
-              type="button"
-              className="btn btn-secondary btn-sm"
-              onClick={() => void adopt()}
-              disabled={saving || previewLoading}
-              aria-busy={saving}
-            >
-              Use this edition
-            </button>
-          ) : null,
-        }
-      : null;
+  const note = (previewLoading = false) => {
+    if (libraryAlbumId == null || !previewRelease || !libraryEdition) return null;
+    return {
+      name: libraryEdition.name,
+      action: canChoose ? (
+        <button
+          type="button"
+          className="btn btn-secondary btn-sm"
+          onClick={() => void adopt()}
+          disabled={saving || previewLoading}
+          aria-busy={saving}
+        >
+          Use this edition
+        </button>
+      ) : null,
+    };
+  };
 
   return { visible, viewing, previewRelease, select, note };
 }

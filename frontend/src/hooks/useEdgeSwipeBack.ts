@@ -11,7 +11,9 @@ export function useEdgeSwipeBack(
   { enabled, onBack, resetKey }: { enabled: boolean; onBack: () => void; resetKey: string },
 ) {
   const onBackRef = useRef(onBack);
-  onBackRef.current = onBack;
+  useEffect(() => {
+    onBackRef.current = onBack;
+  });
   const settleTimerRef = useRef<number | undefined>(undefined);
 
   useEffect(() => {

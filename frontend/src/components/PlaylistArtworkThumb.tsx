@@ -1,4 +1,4 @@
-import { useState, useEffect } from "react";
+import { useState } from "react";
 import ArtworkImage from "./ArtworkImage";
 
 export function PlaylistArtworkThumb({
@@ -14,11 +14,11 @@ export function PlaylistArtworkThumb({
   className?: string;
   onClick?: () => void;
 }) {
-  const [imageFailed, setImageFailed] = useState(false);
-
-  useEffect(() => {
-    setImageFailed(false);
-  }, [artworkUrl]);
+  const [failedUrl, setFailedUrl] = useState<string | null>(null);
+  if (failedUrl !== null && failedUrl !== artworkUrl) {
+    setFailedUrl(null);
+  }
+  const imageFailed = failedUrl === artworkUrl;
 
   const fallbackLabel =
     String(name || "?")
@@ -32,7 +32,7 @@ export function PlaylistArtworkThumb({
         src={artworkUrl}
         alt={`${name} cover`}
         sizes={sizes}
-        onError={() => setImageFailed(true)}
+        onError={() => setFailedUrl(artworkUrl)}
       />
     ) : (
       <div className="flow-page__artwork-fallback">{fallbackLabel}</div>

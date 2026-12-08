@@ -49,34 +49,66 @@ const isMissing = (error: unknown) => {
   return code === "ENOENT" || code === "ENOTDIR";
 };
 
-async function planAudio(filePath: string, { format, maxBitRate, timeOffset }: StreamOptions) {
-  if (format === "raw" || (!format && !maxBitRate)) return "raw";
-  if (!format) {
-    try {
-      const sourceBitrate =
-        (await parseFile(filePath, { skipCovers: true })).format.bitrate ||
-        (await parseFile(filePath, { skipCovers: true, duration: true })).format.bitrate;
-      if (sourceBitrate && maxBitRate * 1000 >= sourceBitrate) return "raw";
-    } catch (error) {
-      if (isMissing(error)) return "missing";
-    }
-  }
+async function shouldStreamRawForBitrate(
+  filePath: string,
+  maxBitRate: number,
+): Promise<"raw" | "missing" | "transcode"> {
   try {
-    if (!(await stat(filePath)).isFile()) return "missing";
+    const sourceBitrate =
+      (await parseFile(filePath, { skipCovers: true })).format.bitrate ||
+      (await parseFile(filePath, { skipCovers: true, duration: true })).format.bitrate;
+    return sourceBitrate && maxBitRate * 1000 >= sourceBitrate ? "raw" : "transcode";
   } catch (error) {
-    if (isMissing(error)) return "missing";
+    return isMissing(error) ? "missing" : "transcode";
+  }
+}
+
+async function isRegularAudioFile(filePath: string): Promise<boolean> {
+  try {
+    return (await stat(filePath)).isFile();
+  } catch (error) {
+    if (isMissing(error)) return false;
     throw error;
   }
-  const isFlac = path.extname(filePath).toLowerCase() === ".flac";
-  if (format === "mp4") return isFlac ? "mp4" : "raw";
-  if (format === "flac" && !timeOffset) return isFlac ? "raw" : "flac";
-  const output = OUTPUT_FORMATS[format || "mp3"];
+}
+
+function buildFfmpegPlan(
+  filePath: string,
+  format: keyof typeof OUTPUT_FORMATS,
+  maxBitRate: number,
+  timeOffset: number,
+) {
+  const output = OUTPUT_FORMATS[format];
   const args = ["-hide_banner", "-loglevel", "error", "-nostdin"];
   if (timeOffset) args.push("-ss", String(timeOffset));
   args.push("-i", filePath, "-map", "0:a:0", "-vn", "-c:a", output.codec);
   if (output.maxBitrate) args.push("-b:a", `${Math.min(maxBitRate || 192, output.maxBitrate)}k`);
   args.push("-f", output.container, "pipe:1");
   return { args, contentType: output.contentType };
+}
+
+async function resolveInitialAudioDisposition(
+  filePath: string,
+  format: StreamOptions["format"],
+  maxBitRate: StreamOptions["maxBitRate"],
+) {
+  if (!format && !maxBitRate) return "raw" as const;
+  if (!format) {
+    const bitrateDecision = await shouldStreamRawForBitrate(filePath, maxBitRate);
+    if (bitrateDecision !== "transcode") return bitrateDecision;
+  }
+  return (await isRegularAudioFile(filePath)) ? "continue" : "missing";
+}
+
+async function planAudio(filePath: string, { format, maxBitRate, timeOffset }: StreamOptions) {
+  if (format === "raw") return "raw";
+  const initial = await resolveInitialAudioDisposition(filePath, format, maxBitRate);
+  if (initial !== "continue") return initial;
+  const offset = timeOffset ?? 0;
+  const isFlac = path.extname(filePath).toLowerCase() === ".flac";
+  if (format === "mp4") return isFlac ? "mp4" : "raw";
+  if (format === "flac" && !offset) return isFlac ? "raw" : "flac";
+  return buildFfmpegPlan(filePath, format || "mp3", maxBitRate, offset);
 }
 
 function sendTranscodeFailure(res: ServerResponse, error?: unknown) {

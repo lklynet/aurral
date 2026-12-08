@@ -184,11 +184,11 @@ export default new Hono<AppEnv>()
           return c.json({ error: "Use an artist's MusicBrainz ID or Library id" }, 400);
         }
         const result = await libraryManager.deleteArtist(mbid, deleteFiles === "true");
-        if (!result?.success) {
-          const message = result?.error || "Failed to delete artist";
+        if (!result.success) {
+          const message = result.error || "Failed to delete artist";
           return c.json(
-            { error: message, message, code: result?.code },
-            isErrorStatus(result?.statusCode) ? result.statusCode : 503,
+            { error: message, message, code: result.code },
+            isErrorStatus(result.statusCode) ? result.statusCode : 503,
           );
         }
         return c.json(

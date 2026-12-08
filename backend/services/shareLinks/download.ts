@@ -2,7 +2,6 @@ import fs from "node:fs/promises";
 import { createWriteStream } from "node:fs";
 import path from "node:path";
 import { Readable, Transform } from "node:stream";
-import type { ReadableStream as NodeReadableStream } from "node:stream/web";
 import { pipeline } from "node:stream/promises";
 import { parseFile } from "../musicMetadata.ts";
 import { resolveAurralDataDir } from "../../config/data-dir.ts";
@@ -42,47 +41,65 @@ const FORMATS = new Set([
   "wv",
 ]);
 
+async function resolveRemoteShareFile(shareUrl: string, trackPath: string) {
+  const remote = await loadRemoteShare(shareUrl);
+  const file = remote.files?.tracks.find((track) => track.path === trackPath);
+  if (!remote.files || !file) {
+    throw new Error(
+      "The sender's file is unavailable or downloads are no longer allowed. Retry when the share is online.",
+    );
+  }
+  const format = file.format || "";
+  if (!FORMATS.has(format)) throw new Error("The shared file has an unsupported audio format.");
+  return { base: remote.files.base, file, format };
+}
+
+async function streamShareFileToStaging(
+  downloadUrl: string,
+  expectedSize: number | null,
+  stagingPath: string,
+  payload: PipelinePayload,
+) {
+  const response = await fetch(downloadUrl, {
+    redirect: "manual",
+    signal: AbortSignal.timeout(15 * 60 * 1000),
+  });
+  if (!response.ok || !response.body) {
+    throw new Error("The shared file could not be downloaded. Retry when the share is online.");
+  }
+  let bytes = 0;
+  const limit = new Transform({
+    transform(chunk: Buffer, _encoding, done) {
+      bytes += chunk.length;
+      if (!isPipelinePayloadActive(payload))
+        return done(new Error("The shared file transfer was cancelled."));
+      if (bytes > 2 * 1024 ** 3)
+        return done(new Error("The shared file exceeds the 2 GB import limit."));
+      done(null, chunk);
+    },
+  });
+  await pipeline(Readable.from(response.body), limit, createWriteStream(stagingPath));
+  if (!bytes || (expectedSize !== null && bytes !== expectedSize)) {
+    throw new Error("The shared file transfer was incomplete. Retry the download.");
+  }
+}
+
 export async function processShareDownload(payload: PipelinePayload) {
   const job = downloadTracker.getJob(payload.jobId);
   const share = getShareDownload(payload.jobId);
   if (!job || !share || !isPipelinePayloadActive(payload)) return null;
-  const remote = await loadRemoteShare(share.share_url);
-  const file = remote.files?.tracks.find((track) => track.path === share.track_path);
-  if (!remote.files || !file)
-    throw new Error(
-      "The sender's file is unavailable or downloads are no longer allowed. Retry when the share is online.",
-    );
-  const format = file.format || "";
-  if (!FORMATS.has(format)) throw new Error("The shared file has an unsupported audio format.");
+  const { base, file, format } = await resolveRemoteShareFile(share.share_url, share.track_path);
   downloadTracker.setDownloading(job.id);
   const directory = path.join(resolveAurralDataDir(), "share-downloads", job.id);
   const stagingPath = path.join(directory, `track.${format}`);
   try {
     await fs.mkdir(directory, { recursive: true });
-    const response = await fetch(`${remote.files.base}/${share.track_path}/download`, {
-      redirect: "manual",
-      signal: AbortSignal.timeout(15 * 60 * 1000),
-    });
-    if (!response.ok || !response.body)
-      throw new Error("The shared file could not be downloaded. Retry when the share is online.");
-    let bytes = 0;
-    const limit = new Transform({
-      transform(chunk: Buffer, _encoding, done) {
-        bytes += chunk.length;
-        if (!isPipelinePayloadActive(payload))
-          return done(new Error("The shared file transfer was cancelled."));
-        if (bytes > 2 * 1024 ** 3)
-          return done(new Error("The shared file exceeds the 2 GB import limit."));
-        done(null, chunk);
-      },
-    });
-    await pipeline(
-      Readable.fromWeb(response.body as NodeReadableStream<Uint8Array>),
-      limit,
-      createWriteStream(stagingPath),
+    await streamShareFileToStaging(
+      `${base}/${share.track_path}/download`,
+      file.size,
+      stagingPath,
+      payload,
     );
-    if (!bytes || (file.size !== null && bytes !== file.size))
-      throw new Error("The shared file transfer was incomplete. Retry the download.");
     const metadata = await parseFile(stagingPath);
     if (!metadata.format.codec || !metadata.format.duration)
       throw new Error("The shared file is not a readable audio file.");

@@ -104,14 +104,14 @@ export const markFlowMutationToken = (flowId: string) => {
 type FlowMutation = ReturnType<typeof markFlowMutationToken>;
 
 export const isFlowMutationTokenCurrent = (mutation: FlowMutation) =>
-  Boolean(mutation?.token) &&
+  Boolean(mutation.token) &&
   getLatestPlaylistOperationToken(mutation.tokenScope) === mutation.token;
 
 export const restoreFlowMutationToken = (mutation: FlowMutation) =>
   restorePlaylistOperationToken({
-    scope: mutation?.tokenScope,
-    token: mutation?.token,
-    previousToken: mutation?.previousToken,
+    scope: mutation.tokenScope,
+    token: mutation.token,
+    previousToken: mutation.previousToken,
   });
 
 export const getAccessibleFlow = (user: RequestUser | undefined, flowId: string) =>
@@ -125,9 +125,7 @@ export const canAccessJob = (user: RequestUser | undefined, job: DownloadJob) =>
   flowPlaylistConfig
     .getStaticPlaylistsForUser(user)
     .some((playlist) =>
-      playlist.tracks?.some(
-        (track) => String(track?.canonicalJobId || "") === String(job.id || ""),
-      ),
+      playlist.tracks.some((track) => String(track.canonicalJobId || "") === String(job.id || "")),
     );
 
 export const canManagePlaylistType = (
@@ -148,7 +146,7 @@ export const filterJobsForUser = <T extends Pick<DownloadJob, "playlistId" | "pl
   jobs: T[] | null | undefined,
 ) =>
   (Array.isArray(jobs) ? jobs : []).filter((job) =>
-    canAccessJobType(user, job?.playlistId || job?.playlistType),
+    canAccessJobType(user, job.playlistId || job.playlistType),
   );
 
 export const queueFlowSideEffect = (kind: string, labelPrefix: string, flowId: string) => {
@@ -181,8 +179,8 @@ export function canAccessJobThroughPlaylist(
   if (job.playlistType === safePlaylistId || job.playlistId === safePlaylistId) return true;
   const staticPlaylist = flowPlaylistConfig.getStaticPlaylist(safePlaylistId);
   return (
-    staticPlaylist?.tracks?.some(
-      (track) => String(track?.canonicalJobId || "") === String(job.id || ""),
+    staticPlaylist?.tracks.some(
+      (track) => String(track.canonicalJobId || "") === String(job.id || ""),
     ) === true
   );
 }

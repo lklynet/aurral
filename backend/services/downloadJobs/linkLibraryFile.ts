@@ -133,20 +133,19 @@ export async function linkLibraryFileToJob(jobId: string, fileId: number) {
   // a record of its cleanup until it is done, and those are checked here
   // instead.
   const owner = job.playlistId || job.playlistType;
+  const isJobLinkBlocked = (current: DownloadJob) =>
+    tracksBeingImported.has(current.id) ||
+    (current.playlistId || current.playlistType) !== owner ||
+    isPipelinePayloadCancelled({
+      playlistId: owner,
+      playlistGeneration: current.playlistGeneration,
+    }) ||
+    (current.status !== "cancelled" && isDownloadJobCancelled(current.id)) ||
+    isJobCancellationRunning(current.id);
   const linked = db
     .transaction(() => {
       const current = downloadTracker.getJob(job.id);
-      if (
-        !canLinkLibraryFile(current) ||
-        tracksBeingImported.has(current.id) ||
-        (current.playlistId || current.playlistType) !== owner ||
-        isPipelinePayloadCancelled({
-          playlistId: owner,
-          playlistGeneration: current.playlistGeneration,
-        }) ||
-        (current.status !== "cancelled" && isDownloadJobCancelled(current.id)) ||
-        isJobCancellationRunning(current.id)
-      ) {
+      if (!canLinkLibraryFile(current) || isJobLinkBlocked(current)) {
         return false;
       }
       if (current.status === "cancelled") restoreDownloadJobCancellations([current.id]);

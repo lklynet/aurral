@@ -35,8 +35,16 @@ export function OwnedTrackMark() {
   );
 }
 
-const hasTrackId = (ids: ReadonlySet<string> | undefined, track: ReleaseGroupTrack) =>
-  Boolean(ids) && [track.mbid, track.id].some((id) => id && ids!.has(String(id)));
+const hasTrackId = (ids: ReadonlySet<string> | undefined, track: ReleaseGroupTrack) => {
+  if (!ids) return false;
+  return [track.mbid, track.id].some((id) => Boolean(id) && ids.has(String(id)));
+};
+
+const releaseMetadataFields = (release: ReleaseGroup | null | undefined) => ({
+  albumName: release?.title || "",
+  albumMbid: release?.id || "",
+  releaseYear: String(release?.["first-release-date"] || "").slice(0, 4),
+});
 
 export const releaseTrackPayload = (
   release: ReleaseGroup | null | undefined,
@@ -45,19 +53,65 @@ export const releaseTrackPayload = (
   artistMbid: string | null | undefined,
 ) =>
   buildStaticPlaylistTrackPayload({
+    ...releaseMetadataFields(release),
     artistName: artistName || "",
-    trackName: track?.trackName || track?.title || "",
-    albumName: release?.title || "",
+    trackName: track.trackName || track.title || "",
     artistMbid: artistMbid || "",
-    albumMbid: release?.id || "",
-    releaseMbid: track?.releaseMbid,
-    trackMbid: track?.mbid || track?.id || "",
-    releaseYear: String(release?.["first-release-date"] || "").slice(0, 4),
-    durationMs: track?.length,
-    trackNumber: track?.trackNumber,
-    discNumber: track?.discNumber,
+    releaseMbid: track.releaseMbid,
+    trackMbid: track.mbid || track.id || "",
+    durationMs: track.length,
+    trackNumber: track.trackNumber,
+    discNumber: track.discNumber,
     reason: null,
   });
+
+function buildPreviewDownloadPayload(params: {
+  awaitingRelease: boolean;
+  owned: boolean;
+  release: ReleaseGroup | null | undefined;
+  track: ReleaseGroupTrack;
+  artistName: string;
+  artistMbid: string | null | undefined;
+}) {
+  if (params.awaitingRelease || params.owned) return null;
+  return releaseTrackPayload(params.release, params.track, params.artistName, params.artistMbid);
+}
+
+function getReleaseTrackDownloadState(downloading: boolean, submitting: boolean) {
+  if (downloading) return "downloading" as const;
+  if (submitting) return "submitting" as const;
+  return null;
+}
+
+function ReleaseTrackTrailing({
+  isOwned,
+  awaitingRelease,
+  busy,
+  downloadLabel,
+  title,
+  onDownload,
+}: {
+  isOwned: boolean;
+  awaitingRelease: boolean;
+  busy: boolean;
+  downloadLabel: string;
+  title: string;
+  onDownload: () => void;
+}) {
+  if (isOwned) return <OwnedTrackMark />;
+  if (awaitingRelease) return null;
+  return (
+    <TooltipButton
+      className="native-library-track__download"
+      onClick={onDownload}
+      disabled={busy}
+      label={downloadLabel}
+      aria-label={`${downloadLabel}: ${title}`}
+    >
+      {busy ? <DotLoader size="sm" label={null} /> : <Download aria-hidden="true" />}
+    </TooltipButton>
+  );
+}
 
 export function useReleasePreviewQueue({
   release,
@@ -88,33 +142,39 @@ export function useReleasePreviewQueue({
     [ownedIds],
   );
   const normalizeTrack = useCallback(
-    (track: ReleaseGroupTrack, index: number) =>
-      normalizePreviewTrack(
+    (track: ReleaseGroupTrack, index: number) => {
+      const releaseMeta = releaseMetadataFields(release);
+      return normalizePreviewTrack(
         {
           id: releaseTrackId(track, trackKey, index),
-          title: track?.title || track?.trackName,
-          preview_url: track?.preview_url,
+          title: track.title || track.trackName,
+          preview_url: track.preview_url,
         },
         creditFor(track) || artistName,
         {
-          album: release?.title || "",
+          album: releaseMeta.albumName,
           artwork: artwork || null,
           artistMbid: artistMbid || undefined,
-          albumMbid: release?.id || "",
-          trackMbid: track?.mbid || null,
-          durationMs: track?.length ?? null,
-          download:
-            awaitingRelease || isOwned(track)
-              ? null
-              : releaseTrackPayload(release, track, artistName, artistMbid),
+          albumMbid: releaseMeta.albumMbid,
+          trackMbid: track.mbid || null,
+          durationMs: track.length ?? null,
+          download: buildPreviewDownloadPayload({
+            awaitingRelease,
+            owned: isOwned(track),
+            release,
+            track,
+            artistName,
+            artistMbid,
+          }),
         },
-      ),
+      );
+    },
     [artistMbid, artistName, artwork, awaitingRelease, creditFor, isOwned, release, trackKey],
   );
   const getQueueTracks = useCallback(
     () =>
-      (tracks || [])
-        .map((track, index) => (track?.preview_url ? normalizeTrack(track, index) : null))
+      tracks
+        .map((track, index) => (track.preview_url ? normalizeTrack(track, index) : null))
         .filter((track) => track !== null),
     [normalizeTrack, tracks],
   );
@@ -124,7 +184,7 @@ export function useReleasePreviewQueue({
   const previewTrack = useCallback(
     (track: ReleaseGroupTrack, index: number) => {
       const normalized = normalizeTrack(track, index);
-      if (!normalized?.src) return;
+      if (!normalized.src) return;
       if (currentTrack?.id === normalized.id) {
         togglePlayPause();
         return;
@@ -184,6 +244,35 @@ export function useReleaseTracks({
     `${artistName || "Artist"} Picks`,
   );
 
+  const buildMenuItems = (params: {
+    track: ReleaseGroupTrack;
+    index: number;
+    id: string;
+    isOwned: boolean;
+    downloading: boolean;
+    busy: boolean;
+    downloadLabel: string;
+    membershipTrack: ReturnType<typeof releaseTrackPayload>;
+  }) => {
+    const queueItems = params.track.preview_url
+      ? getQueueItems(preview.normalizeTrack(params.track, params.index), {
+          source: playbackSource,
+        })
+      : [];
+    if (params.isOwned || awaitingRelease) return queueItems;
+    return [
+      ...queueItems,
+      {
+        id: "add-library",
+        label: params.downloadLabel,
+        icon: params.downloading ? DownloadingIcon : Download,
+        separatorBefore: queueItems.length > 0,
+        disabled: params.busy,
+        onSelect: () => addTrackToLibrary(params.membershipTrack, params.id),
+      },
+    ];
+  };
+
   const buildReleaseTrackRow = (
     track: ReleaseGroupTrack,
     index: number,
@@ -192,41 +281,31 @@ export function useReleaseTracks({
     const id = releaseTrackId(track, preview.trackKey, index);
     const title = track.title || track.trackName || "Unknown Track";
     const isOwned = isOwnedReleaseTrack(track);
-    const canPlay = Boolean(track.preview_url);
     const membershipTrack = releaseTrackPayload(release, track, artistName, artistMbid);
+    const creditText = track.credits?.length ? formatArtistCredit(track.credits) : null;
     const playlistTrack = {
       ...membershipTrack,
-      artistName: albumTrackArtist(
-        artistName,
-        artistMbid,
-        track.credits?.length ? formatArtistCredit(track.credits) : null,
-      ),
+      artistName: albumTrackArtist(artistName, artistMbid, creditText),
     };
-    const downloading =
-      !isOwned &&
-      (albumDownloading || isTrackDownloading(track) || isTrackDownloading(membershipTrack));
-    const busy = downloading || savingKeys.has(id);
+    const isActiveTrackDownload =
+      albumDownloading || isTrackDownloading(track) || isTrackDownloading(membershipTrack);
+    const downloading = !isOwned && isActiveTrackDownload;
+    const submitting = savingKeys.has(id);
+    const busy = downloading || submitting;
     const downloadLabel = trackDownloadActionLabel(
-      downloading ? "downloading" : savingKeys.has(id) ? "submitting" : null,
+      getReleaseTrackDownloadState(downloading, submitting),
     );
-    const queueItems = canPlay
-      ? getQueueItems(preview.normalizeTrack(track, index), { source: playbackSource })
-      : [];
-    const items = [
-      ...queueItems,
-      ...(!isOwned && !awaitingRelease
-        ? [
-            {
-              id: "add-library",
-              label: downloadLabel,
-              icon: downloading ? DownloadingIcon : Download,
-              separatorBefore: queueItems.length > 0,
-              disabled: busy,
-              onSelect: () => addTrackToLibrary(membershipTrack, id),
-            },
-          ]
-        : []),
-    ];
+    const items = buildMenuItems({
+      track,
+      index,
+      id,
+      isOwned,
+      downloading,
+      busy,
+      downloadLabel,
+      membershipTrack,
+    });
+    const lastItem = items.at(-1);
     return {
       key,
       number,
@@ -235,22 +314,19 @@ export function useReleaseTracks({
       time: formatDuration(track.length) || "—",
       missing: !isOwned,
       ...preview.previewPlayback(track, index),
-      trailing: isOwned ? (
-        <OwnedTrackMark />
-      ) : awaitingRelease ? null : (
-        <TooltipButton
-          className="native-library-track__download"
-          onClick={() => void addTrackToLibrary(membershipTrack, id)}
-          disabled={busy}
-          label={downloadLabel}
-          aria-label={`${downloadLabel}: ${title}`}
-        >
-          {busy ? <DotLoader size="sm" label={null} /> : <Download aria-hidden="true" />}
-        </TooltipButton>
+      trailing: (
+        <ReleaseTrackTrailing
+          isOwned={isOwned}
+          awaitingRelease={awaitingRelease}
+          busy={busy}
+          downloadLabel={downloadLabel}
+          title={title}
+          onDownload={() => void addTrackToLibrary(membershipTrack, id)}
+        />
       ),
       menu: {
         items,
-        ...(items.at(-1) && { additionalItemsAfter: items.at(-1)?.id }),
+        ...(lastItem && { additionalItemsAfter: lastItem.id }),
         onMenuOpen: playlists.loadStaticPlaylists,
         renderAdditionalItems: ({ closeMenu }) => (
           <>

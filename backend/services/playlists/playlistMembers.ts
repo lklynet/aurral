@@ -41,14 +41,16 @@ export const listPlaylistMembers = (playlist: Pick<StaticPlaylist, "memberUserId
     return username ? [{ id, username, handle: handleStmt.get(id)?.handle ?? null }] : [];
   });
 
-const cantJoin = (playlist: StaticPlaylist, user: UserRecord) =>
-  user.id === playlist.ownerUserId
-    ? `${user.username} owns this playlist.`
-    : playlist.memberUserIds?.includes(user.id)
-      ? `${user.username} is already on this playlist.`
-      : user.status !== "active" || !hasPermission(user, "accessPlaylists")
-        ? `${user.username} can't use playlists on this server.`
-        : null;
+const cantJoin = (playlist: StaticPlaylist, user: UserRecord) => {
+  if (user.id === playlist.ownerUserId) return `${user.username} owns this playlist.`;
+  if (playlist.memberUserIds?.includes(user.id)) {
+    return `${user.username} is already on this playlist.`;
+  }
+  if (user.status !== "active" || !hasPermission(user, "accessPlaylists")) {
+    return `${user.username} can't use playlists on this server.`;
+  }
+  return null;
+};
 
 export function peopleToAdd(playlist: StaticPlaylist) {
   refuseSyncing(playlist);
@@ -107,8 +109,10 @@ export async function releaseDeletedUserFromPlaylists(userId: number) {
         flowPlaylistConfig.updateStaticPlaylist(playlist.id, { memberUserIds: members });
         continue;
       }
+      const nextOwnerId = members.shift();
+      if (nextOwnerId == null) continue;
       flowPlaylistConfig.updateStaticPlaylist(playlist.id, {
-        ownerUserId: members.shift()!,
+        ownerUserId: nextOwnerId,
         memberUserIds: members,
         tracks: playlist.tracks.map((track) => ({
           ...track,

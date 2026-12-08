@@ -353,3 +353,43 @@ test("Subsonic playlist edits keep pinned edition and disc metadata from playlis
   assert.equal(created?.tracks[0]?.releaseMbid, releaseMbid);
   assert.equal(created?.tracks[0]?.discNumber, 2);
 });
+
+test("Subsonic rejects track edits on synced playlists while allowing owner renames", async () => {
+  const playlistId = "subsonic-synced-read-only";
+  const jobId = downloadTracker.addJob(
+    { artistName: "Synced Artist", trackName: "Synced Song", albumName: "Synced Album" },
+    "library",
+  );
+  assert.ok(jobId != null);
+  downloadTracker.setDone(jobId, "/test/synced.flac", "Synced Album");
+  flowPlaylistConfig.createStaticPlaylist({
+    id: playlistId,
+    name: "Synced List",
+    ownerUserId: user.id,
+    tracks: [{ artistName: "Synced Artist", trackName: "Synced Song", canonicalJobId: jobId }],
+    importSource: {
+      provider: "spotify-playlist",
+      externalId: "sp-subsonic",
+      syncEnabled: true,
+      syncIntervalHours: 24,
+    },
+  });
+
+  for (const edit of [
+    () => subsonic.updateSubsonicPlaylist(user, { playlistId, songIds: [] }),
+    () =>
+      subsonic.updateSubsonicPlaylist(user, {
+        playlistId,
+        songIdsToAdd: [`shared-song:${playlistId}:${jobId}`],
+      }),
+    () => subsonic.updateSubsonicPlaylist(user, { playlistId, songIndexesToRemove: [0] }),
+  ]) {
+    await assert.rejects(edit, { code: "SUBSONIC_PLAYLIST_READ_ONLY" });
+  }
+
+  const renamed = await subsonic.updateSubsonicPlaylist(user, {
+    playlistId,
+    name: "Synced List Renamed",
+  });
+  assert.equal(renamed?.name, "Synced List Renamed");
+});

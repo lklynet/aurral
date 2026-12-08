@@ -463,10 +463,10 @@ test("unified search marks catalog songs the Library already has", async () => {
 
   const body = await unifiedSearch("lantern song");
   assert.deepEqual(
-    body.tracks.map((track) => [track.artistName, track.inLibrary]),
+    body.tracks.map((track) => [track.artistName, track.inLibrary, Boolean(track.streamPath)]),
     [
-      ["Harbor Collective", true],
-      ["Another Harbor", false],
+      ["Harbor Collective", true, true],
+      ["Another Harbor", false, false],
     ],
   );
 });

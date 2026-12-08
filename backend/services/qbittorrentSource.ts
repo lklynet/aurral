@@ -23,6 +23,7 @@ import { getPathMappings, resolveLocalPath } from "./pathMappings.ts";
 import { prowlarrClient } from "./prowlarrClient.ts";
 import { orderAdvertisedQualityCandidates } from "./qualityProfileModel.ts";
 import { getQualityProfile } from "./qualityProfile.ts";
+import { logger } from "./logger.ts";
 import { qbittorrentClient } from "./qbittorrentClient.ts";
 
 const releaseData = v.object({
@@ -33,10 +34,43 @@ const releaseData = v.object({
 const BUSY_STATES = new Set(["checkingUP", "checkingDL", "checkingResumeData", "moving", "metaDL"]);
 const FAILED_STATES = new Set(["error", "missingFiles"]);
 const STOPPED_STATES = new Set(["stoppedUP", "pausedUP"]);
+const METADATA_STOPPED_STATES = new Set(["stoppedDL", "pausedDL"]);
+const downloading = (torrent: { progress: number; state: string }) =>
+  torrent.progress < 1 || BUSY_STATES.has(torrent.state);
 const IMPORTED_TAG = "aurral-imported";
 const REJECTED_TAG = "aurral-rejected";
+const STALL_SECONDS = 60 * 60;
+
+// `time_active` doesn't count time in qBittorrent's queue, so a queued torrent waits for a slot.
+const stalled = (torrent: { progress: number; time_active: number; last_activity: number }) =>
+  torrent.progress < 1 &&
+  torrent.time_active >= STALL_SECONDS &&
+  Date.now() / 1000 - torrent.last_activity >= STALL_SECONDS;
 
 const failure = (error: unknown) => asAppError(error)?.message || String(error);
+const tagList = (tags: string) =>
+  tags
+    .split(",")
+    .map((tag) => tag.trim())
+    .filter(Boolean);
+const isDownloadTag = (tag: string) =>
+  tag.startsWith("aurral-") && tag !== IMPORTED_TAG && tag !== REJECTED_TAG;
+const downloadTags = (tags: string) => tagList(tags).filter(isDownloadTag);
+
+// qBittorrent keeps tags after their last torrent goes away. Losing one must
+// never lose the download or import that otherwise finished.
+async function deleteDownloadTags(tags: string[]) {
+  const unique = [...new Set(tags)];
+  if (unique.length === 0) return;
+  try {
+    await qbittorrentClient.deleteTags(unique);
+  } catch (error) {
+    logger.warn("qbittorrent", "Could not remove qBittorrent download tags", {
+      tags: unique,
+      error: failure(error),
+    });
+  }
+}
 
 async function searchReleases(album: AlbumQuery, upgrade: Upgrade) {
   const indexers = await prowlarrClient.getEnabledTorrentIndexers();
@@ -187,6 +221,31 @@ async function linkAudioFiles(
   }
 }
 
+async function linkCompletedTorrentFiles(
+  id: string,
+  torrent: Awaited<ReturnType<typeof taggedTorrent>>,
+  directory: string,
+) {
+  const linked = new Set<string>();
+  let linkedAny = false;
+  let tagged = false;
+  for (;;) {
+    const kept = readKeptFiles(id);
+    const pending = kept ? kept.filter((file) => !linked.has(file)) : null;
+    const toLink = pending ? pending.filter(isAudioFile) : null;
+    if (!toLink || toLink.length > 0 || !linkedAny) {
+      await linkAudioFiles(torrent, directory, toLink);
+      linkedAny = true;
+    }
+    for (const file of pending ?? []) linked.add(file);
+    if (!tagged) {
+      await qbittorrentClient.addTag(torrent.hash, IMPORTED_TAG);
+      tagged = true;
+    }
+    if (!kept || dropKeptFilesIfUnchanged(id, linked)) return;
+  }
+}
+
 export const qbittorrentSource = {
   id: "qbittorrent",
   staging: "qbittorrent",
@@ -205,11 +264,18 @@ export const qbittorrentSource = {
     },
     async download({ result }) {
       const tag = `aurral-${randomUUID()}`;
-      const added = await qbittorrentClient.addTorrent(
-        await fetchTorrent(v.parse(releaseData, result.data)),
-        tag,
-      );
-      if (!added) throw new DownloadSourceError("qBittorrent didn't add the torrent");
+      const torrent = await fetchTorrent(v.parse(releaseData, result.data));
+      let added = false;
+      try {
+        added = await qbittorrentClient.addTorrent(torrent, tag);
+      } catch (error) {
+        await deleteDownloadTags([tag]);
+        throw error;
+      }
+      if (!added) {
+        await deleteDownloadTags([tag]);
+        throw new DownloadSourceError("qBittorrent didn't add the torrent");
+      }
       return { pending: tag };
     },
     files: {
@@ -237,29 +303,28 @@ export const qbittorrentSource = {
       },
     },
   },
+  async inFlight(ids) {
+    const listed = new Set(
+      (await qbittorrentClient.torrents())
+        .filter(
+          (torrent) =>
+            !FAILED_STATES.has(torrent.state) &&
+            !METADATA_STOPPED_STATES.has(torrent.state) &&
+            !stalled(torrent) &&
+            downloading(torrent),
+        )
+        .flatMap((torrent) => tagList(torrent.tags)),
+    );
+    return new Set(ids.filter((id) => listed.has(id)));
+  },
   async status({ id, directory }) {
     const torrent = await taggedTorrent(id);
     if (FAILED_STATES.has(torrent.state))
       throw new DownloadSourceError(`qBittorrent stopped the torrent: ${torrent.state}`);
-    if (torrent.progress < 1 || BUSY_STATES.has(torrent.state)) return { done: false };
-    const linked = new Set<string>();
-    let linkedAny = false;
-    let tagged = false;
-    for (;;) {
-      const kept = readKeptFiles(id);
-      const pending = kept ? kept.filter((file) => !linked.has(file)) : null;
-      const toLink = pending ? pending.filter(isAudioFile) : null;
-      if (!toLink || toLink.length > 0 || !linkedAny) {
-        await linkAudioFiles(torrent, directory, toLink);
-        linkedAny = true;
-      }
-      for (const file of pending ?? []) linked.add(file);
-      if (!tagged) {
-        await qbittorrentClient.addTag(torrent.hash, IMPORTED_TAG);
-        tagged = true;
-      }
-      if (!kept || dropKeptFilesIfUnchanged(id, linked)) return { done: true };
-    }
+    if (stalled(torrent)) throw new DownloadSourceError("qBittorrent received no data for an hour");
+    if (downloading(torrent)) return { done: false };
+    await linkCompletedTorrentFiles(id, torrent, directory);
+    return { done: true };
   },
   // A finished download Aurral didn't import keeps seeding until qBittorrent's
   // seeding limit stops it, like an imported one: private trackers count a
@@ -275,6 +340,7 @@ export const qbittorrentSource = {
       );
     } finally {
       dropKeptFiles(id);
+      await deleteDownloadTags([id]);
     }
   },
 } satisfies DownloadSource;
@@ -283,11 +349,32 @@ export const qbittorrentSource = {
 // then removes it. Only a finished torrent Aurral took its files from, or
 // finished and didn't use, is marked, so a download still in progress is
 // never removed.
+async function removeOrphanedDownloadTags() {
+  try {
+    // Read the tags first: a download added during the cleanup appears in the
+    // torrent list and keeps its tag until the next run at worst.
+    const tags = await qbittorrentClient.tags();
+    const torrents = await qbittorrentClient.torrents();
+    const carried = new Set(torrents.flatMap((torrent) => tagList(torrent.tags)));
+    await deleteDownloadTags(tags.filter((tag) => isDownloadTag(tag) && !carried.has(tag)));
+  } catch (error) {
+    logger.warn("qbittorrent", "Could not clean up qBittorrent download tags", {
+      error: failure(error),
+    });
+  }
+}
+
 export async function removeSeededTorrents() {
   if (!qbittorrentClient.isConfigured()) return;
   const hashes = new Set<string>();
+  const trackedTags = new Set<string>();
   for (const tag of [IMPORTED_TAG, REJECTED_TAG])
     for (const torrent of await qbittorrentClient.torrentsTagged(tag))
-      if (torrent.progress >= 1 && STOPPED_STATES.has(torrent.state)) hashes.add(torrent.hash);
+      if (torrent.progress >= 1 && STOPPED_STATES.has(torrent.state)) {
+        hashes.add(torrent.hash);
+        for (const downloadTag of downloadTags(torrent.tags)) trackedTags.add(downloadTag);
+      }
   await qbittorrentClient.deleteTorrents([...hashes]);
+  await deleteDownloadTags([...trackedTags]);
+  await removeOrphanedDownloadTags();
 }

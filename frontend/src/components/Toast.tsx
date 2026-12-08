@@ -7,6 +7,7 @@ import {
   type MouseEvent,
   type ReactNode,
 } from "react";
+import { createPortal } from "react-dom";
 import { AlertCircle, CheckCircle, Info, TriangleAlert, X, type IconComponent } from "./icons";
 
 const TOAST_ICONS = {
@@ -129,8 +130,8 @@ function Toast({ toast, onDismiss, index }: ToastProps) {
   };
 
   const handleInteractionEnd = (event: FocusEvent<HTMLDivElement> | MouseEvent<HTMLDivElement>) => {
-    const next = event?.relatedTarget instanceof Node ? event.relatedTarget : null;
-    if (event?.currentTarget?.contains(next)) return;
+    const next = event.relatedTarget instanceof Node ? event.relatedTarget : null;
+    if (event.currentTarget.contains(next)) return;
     interactionRef.current = false;
     syncTimer();
   };
@@ -194,7 +195,7 @@ interface ToastContainerProps {
 }
 
 export function ToastContainer({ toasts, onDismiss }: ToastContainerProps) {
-  return (
+  const container = (
     <div className="app-toast-container">
       <section
         className="app-toast-stack"
@@ -208,4 +209,6 @@ export function ToastContainer({ toasts, onDismiss }: ToastContainerProps) {
       </section>
     </div>
   );
+  if (typeof document === "undefined") return container;
+  return createPortal(container, document.body);
 }

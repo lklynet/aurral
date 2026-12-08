@@ -141,6 +141,12 @@ export function parseTunnelTicket(value: unknown): TunnelTicketPayload | null {
   };
 }
 
+const isOptionalPositiveInt = (value: unknown): value is number | undefined =>
+  value === undefined || (isFiniteNumber(value) && Number.isInteger(value) && value > 0);
+
+const isValidJti = (value: unknown): value is string =>
+  typeof value === "string" && value.length >= 8 && value.length <= 128;
+
 export function parseAuthAssertion(value: unknown): AuthAssertionPayload | null {
   if (!isRecord(value)) return null;
   if (
@@ -149,15 +155,10 @@ export function parseAuthAssertion(value: unknown): AuthAssertionPayload | null 
     !isNonEmptyString(value.aud, 64) ||
     !isNonEmptyString(value.sub, 128) ||
     !isNonEmptyString(value.handle, 64) ||
-    typeof value.jti !== "string" ||
-    value.jti.length < 8 ||
-    value.jti.length > 128 ||
+    !isValidJti(value.jti) ||
     !isFiniteNumber(value.iat) ||
     !isFiniteNumber(value.exp) ||
-    (value.auth_time !== undefined &&
-      (!isFiniteNumber(value.auth_time) ||
-        !Number.isInteger(value.auth_time) ||
-        value.auth_time <= 0))
+    !isOptionalPositiveInt(value.auth_time)
   ) {
     return null;
   }
@@ -310,6 +311,62 @@ export async function signConnectToken<T extends object>(
   return `${headerPart}.${payloadPart}.${toBase64Url(new Uint8Array(signature))}`;
 }
 
+function decodeJwtSegments(token: string) {
+  const parts = token.split(".");
+  if (parts.length !== 3) return null;
+  const [headerPart, payloadPart, signaturePart] = parts;
+  if (!headerPart || !payloadPart || !signaturePart) return null;
+  const headerBytes = fromBase64Url(headerPart);
+  const payloadBytes = fromBase64Url(payloadPart);
+  const signatureBytes = fromBase64Url(signaturePart);
+  if (!headerBytes || !payloadBytes || !signatureBytes) return null;
+  try {
+    const header = parseJwsHeader(JSON.parse(decoder.decode(headerBytes)));
+    if (!header) return null;
+    const payloadJson: unknown = JSON.parse(decoder.decode(payloadBytes));
+    return { header, payloadJson, signatureBytes, signingInput: `${headerPart}.${payloadPart}` };
+  } catch {
+    return null;
+  }
+}
+
+async function verifyEd25519Signature(
+  key: ConnectPublicJwk,
+  signatureBytes: Uint8Array<ArrayBuffer>,
+  signingInput: string,
+) {
+  try {
+    const cryptoKey = await crypto.subtle.importKey(
+      "jwk",
+      { kty: key.kty, crv: key.crv, x: key.x },
+      "Ed25519",
+      false,
+      ["verify"],
+    );
+    return await crypto.subtle.verify(
+      "Ed25519",
+      cryptoKey,
+      signatureBytes,
+      encoder.encode(signingInput),
+    );
+  } catch {
+    return false;
+  }
+}
+
+function isTokenClaimsValid(
+  payload: { iss: string; aud: string; iat: number; exp: number },
+  options: { expectedIss?: string; expectedAud?: string; nowMs?: number },
+) {
+  const nowSeconds = Math.floor((options.nowMs ?? Date.now()) / 1000);
+  if (payload.exp <= payload.iat) return false;
+  if (payload.exp <= nowSeconds - CLOCK_SKEW_SECONDS) return false;
+  if (payload.iat > nowSeconds + CLOCK_SKEW_SECONDS) return false;
+  if (options.expectedIss && payload.iss !== options.expectedIss) return false;
+  if (options.expectedAud && payload.aud !== options.expectedAud) return false;
+  return true;
+}
+
 export async function verifyConnectToken<
   Payload extends { iss: string; aud: string; iat: number; exp: number },
 >(
@@ -318,82 +375,46 @@ export async function verifyConnectToken<
   parsePayload: (value: unknown) => Payload | null,
   options: { expectedIss?: string; expectedAud?: string; nowMs?: number } = {},
 ): Promise<Payload | null> {
-  const parts = token.split(".");
-  if (parts.length !== 3) return null;
-  const [headerPart, payloadPart, signaturePart] = parts;
-  if (!headerPart || !payloadPart || !signaturePart) return null;
-
-  const headerBytes = fromBase64Url(headerPart);
-  const payloadBytes = fromBase64Url(payloadPart);
-  const signatureBytes = fromBase64Url(signaturePart);
-  if (!headerBytes || !payloadBytes || !signatureBytes) return null;
-
-  let headerJson: unknown;
-  let payloadJson: unknown;
-  try {
-    headerJson = JSON.parse(decoder.decode(headerBytes));
-    payloadJson = JSON.parse(decoder.decode(payloadBytes));
-  } catch {
-    return null;
-  }
-
-  const header = parseJwsHeader(headerJson);
-  if (!header) return null;
-  const matchedKey = keys.find((candidate) => candidate.kid === header.kid);
+  const decoded = decodeJwtSegments(token);
+  if (!decoded) return null;
+  const matchedKey = keys.find((candidate) => candidate.kid === decoded.header.kid);
   if (!matchedKey) return null;
+  if (!(await verifyEd25519Signature(matchedKey, decoded.signatureBytes, decoded.signingInput))) {
+    return null;
+  }
+  const payload = parsePayload(decoded.payloadJson);
+  if (!payload || !isTokenClaimsValid(payload, options)) return null;
+  return payload;
+}
 
-  let cryptoKey: CryptoKey;
+const isCleanHttpOrigin = (url: URL) =>
+  (url.protocol === "http:" || url.protocol === "https:") &&
+  !url.username &&
+  !url.password &&
+  !url.search &&
+  !url.hash &&
+  (!url.pathname || url.pathname === "/") &&
+  url.origin.length <= 128;
+
+function parseLanHintOrigin(raw: string): string | null {
+  const trimmed = raw.trim();
+  if (!trimmed || trimmed.length > 128) return null;
   try {
-    cryptoKey = await crypto.subtle.importKey(
-      "jwk",
-      { kty: matchedKey.kty, crv: matchedKey.crv, x: matchedKey.x },
-      "Ed25519",
-      false,
-      ["verify"],
-    );
+    const url = new URL(trimmed);
+    return isCleanHttpOrigin(url) ? url.origin : null;
   } catch {
     return null;
   }
-
-  const validSignature = await crypto.subtle.verify(
-    "Ed25519",
-    cryptoKey,
-    signatureBytes,
-    encoder.encode(`${headerPart}.${payloadPart}`),
-  );
-  if (!validSignature) return null;
-
-  const payload = parsePayload(payloadJson);
-  if (!payload) return null;
-
-  const nowSeconds = Math.floor((options.nowMs ?? Date.now()) / 1000);
-  if (payload.exp <= payload.iat) return null;
-  if (payload.exp <= nowSeconds - CLOCK_SKEW_SECONDS) return null;
-  if (payload.iat > nowSeconds + CLOCK_SKEW_SECONDS) return null;
-  if (options.expectedIss && payload.iss !== options.expectedIss) return null;
-  if (options.expectedAud && payload.aud !== options.expectedAud) return null;
-  return payload;
 }
 
 export function normalizeLanHints(hints: readonly string[]): string[] {
   const seen = new Set<string>();
   const normalized: string[] = [];
   for (const raw of hints) {
-    const trimmed = raw.trim();
-    if (!trimmed || trimmed.length > 128) continue;
-    let url: URL;
-    try {
-      url = new URL(trimmed);
-    } catch {
-      continue;
-    }
-    if (url.protocol !== "http:" && url.protocol !== "https:") continue;
-    if (url.username || url.password || url.search || url.hash) continue;
-    if (url.pathname && url.pathname !== "/") continue;
-    if (url.origin.length > 128) continue;
-    if (seen.has(url.origin)) continue;
-    seen.add(url.origin);
-    normalized.push(url.origin);
+    const origin = parseLanHintOrigin(raw);
+    if (!origin || seen.has(origin)) continue;
+    seen.add(origin);
+    normalized.push(origin);
     if (normalized.length >= 8) break;
   }
   return normalized;

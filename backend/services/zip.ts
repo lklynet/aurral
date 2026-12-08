@@ -86,7 +86,7 @@ function localHeader(entry: ZipEntry) {
   header.writeUInt16LE(0, 8);
   header.writeUInt16LE(entry.time, 10);
   header.writeUInt16LE(entry.date, 12);
-  header.writeUInt32LE(entry.crc!, 14);
+  header.writeUInt32LE(entry.crc ?? 0, 14);
   header.writeUInt32LE(entry.localZip64 ? MAX32 : entry.size, 18);
   header.writeUInt32LE(entry.localZip64 ? MAX32 : entry.size, 22);
   header.writeUInt16LE(entry.name.length, 26);
@@ -112,7 +112,7 @@ function centralHeader(entry: ZipEntry) {
   header.writeUInt16LE(0, 10);
   header.writeUInt16LE(entry.time, 12);
   header.writeUInt16LE(entry.date, 14);
-  header.writeUInt32LE(entry.crc!, 16);
+  header.writeUInt32LE(entry.crc ?? 0, 16);
   header.writeUInt32LE(entry.centralZip64 ? MAX32 : entry.size, 20);
   header.writeUInt32LE(entry.centralZip64 ? MAX32 : entry.size, 24);
   header.writeUInt16LE(entry.name.length, 28);
@@ -185,6 +185,52 @@ export class ZipFormatError extends Error {}
 
 export type ZipFileEntry = Awaited<ReturnType<typeof readZipEntries>>[number];
 
+function applyZip64Extra(
+  central: Buffer,
+  nameEnd: number,
+  extraEnd: number,
+  values: [number, number, number],
+) {
+  for (let extra = nameEnd; extra + 4 <= extraEnd; extra += 4 + central.readUInt16LE(extra + 2)) {
+    if (central.readUInt16LE(extra) !== 0x0001) continue;
+    let field = extra + 4;
+    for (const [slot, value] of values.entries()) {
+      if (value !== MAX32) continue;
+      values[slot] = Number(central.readBigUInt64LE(field));
+      field += 8;
+    }
+  }
+}
+
+async function readZipDirectoryMeta(
+  fileSize: number,
+  read: (length: number, position: number) => Promise<Buffer>,
+) {
+  const tailSize = Math.min(fileSize, 22 + MAX16);
+  const tail = await read(tailSize, fileSize - tailSize);
+  const end = tail.lastIndexOf(Buffer.from([0x50, 0x4b, 0x05, 0x06]));
+  if (end < 0 || end + 22 > tail.length) throw new ZipFormatError("The file is not a zip file.");
+  let count = tail.readUInt16LE(end + 10);
+  let centralSize = tail.readUInt32LE(end + 12);
+  let centralOffset = tail.readUInt32LE(end + 16);
+  if (count === MAX16 || centralSize === MAX32 || centralOffset === MAX32) {
+    if (end < 20 || tail.readUInt32LE(end - 20) !== 0x07064b50) {
+      throw new ZipFormatError("The zip file is damaged.");
+    }
+    const record = await read(56, Number(tail.readBigUInt64LE(end - 12)));
+    if (record.readUInt32LE(0) !== 0x06064b50) {
+      throw new ZipFormatError("The zip file is damaged.");
+    }
+    count = Number(record.readBigUInt64LE(32));
+    centralSize = Number(record.readBigUInt64LE(40));
+    centralOffset = Number(record.readBigUInt64LE(48));
+  }
+  if (centralOffset + centralSize > fileSize || centralSize > MAX_CENTRAL_DIRECTORY) {
+    throw new ZipFormatError("The zip file is damaged.");
+  }
+  return { count, centralSize, centralOffset };
+}
+
 export async function readZipEntries(file: string) {
   const handle = await open(file, "r");
   const read = async (length: number, position: number) => {
@@ -195,25 +241,7 @@ export async function readZipEntries(file: string) {
   };
   try {
     const { size: fileSize } = await handle.stat();
-    const tailSize = Math.min(fileSize, 22 + MAX16);
-    const tail = await read(tailSize, fileSize - tailSize);
-    const end = tail.lastIndexOf(Buffer.from([0x50, 0x4b, 0x05, 0x06]));
-    if (end < 0 || end + 22 > tail.length) throw new ZipFormatError("The file is not a zip file.");
-    let count = tail.readUInt16LE(end + 10);
-    let centralSize = tail.readUInt32LE(end + 12);
-    let centralOffset = tail.readUInt32LE(end + 16);
-    if (count === MAX16 || centralSize === MAX32 || centralOffset === MAX32) {
-      if (end < 20 || tail.readUInt32LE(end - 20) !== 0x07064b50)
-        throw new ZipFormatError("The zip file is damaged.");
-      const record = await read(56, Number(tail.readBigUInt64LE(end - 12)));
-      if (record.readUInt32LE(0) !== 0x06064b50)
-        throw new ZipFormatError("The zip file is damaged.");
-      count = Number(record.readBigUInt64LE(32));
-      centralSize = Number(record.readBigUInt64LE(40));
-      centralOffset = Number(record.readBigUInt64LE(48));
-    }
-    if (centralOffset + centralSize > fileSize || centralSize > MAX_CENTRAL_DIRECTORY)
-      throw new ZipFormatError("The zip file is damaged.");
+    const { count, centralSize, centralOffset } = await readZipDirectoryMeta(fileSize, read);
     const central = await read(centralSize, centralOffset);
     const entries = [];
     let at = 0;
@@ -228,19 +256,7 @@ export async function readZipEntries(file: string) {
         central.readUInt32LE(at + 20),
         central.readUInt32LE(at + 42),
       ];
-      for (
-        let extra = nameEnd;
-        extra + 4 <= extraEnd;
-        extra += 4 + central.readUInt16LE(extra + 2)
-      ) {
-        if (central.readUInt16LE(extra) !== 0x0001) continue;
-        let field = extra + 4;
-        for (const [slot, value] of values.entries()) {
-          if (value !== MAX32) continue;
-          values[slot] = Number(central.readBigUInt64LE(field));
-          field += 8;
-        }
-      }
+      applyZip64Extra(central, nameEnd, extraEnd, values);
       const [size, compressedSize, localOffset] = values;
       const local = await read(30, localOffset);
       if (local.readUInt32LE(0) !== 0x04034b50)

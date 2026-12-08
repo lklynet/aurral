@@ -19,9 +19,17 @@ import { registerShutdownHandler, shutdownJobWorkers } from "./services/jobs/wor
 import { stopConnect, syncConnect } from "./services/connect/connectClient.ts";
 import { stopManagedSlskd, syncManagedSlskd } from "./services/managedSlskd.ts";
 import { stopShareListener, syncShareListener } from "./services/shareLinks/shareListener.ts";
+import { loungeService } from "./services/loungeService.ts";
 import { stopAllPlugins } from "./services/plugins/pluginHost.ts";
 import { refreshInstalledPlugins } from "./services/plugins/pluginService.ts";
 import { asAppError } from "../lib/errors.ts";
+import { SERVER_EXIT_CODE_DATA_DIR_OWNED } from "../lib/desktop.ts";
+import { ensureDataDir } from "./config/data-dir.ts";
+import {
+  acquireServerOwnership,
+  ServerAlreadyRunningError,
+  type ServerOwnershipHandle,
+} from "./config/serverOwnership.ts";
 import { startMainLogging } from "./services/logs.ts";
 import { movePlaylistFiles } from "./services/playlistFilesystemMigration.ts";
 
@@ -41,6 +49,17 @@ try {
 } catch (error) {
   logger.error("system", asAppError(error)?.message || "AURRAL_API_KEY is invalid");
   process.exit(1);
+}
+
+let serverOwnership: ServerOwnershipHandle;
+try {
+  serverOwnership = acquireServerOwnership(ensureDataDir(), { port: Number(PORT) });
+} catch (error) {
+  if (error instanceof ServerAlreadyRunningError) {
+    logger.error("system", error.message);
+    process.exit(SERVER_EXIT_CODE_DATA_DIR_OWNED);
+  }
+  throw error;
 }
 
 if (isProxyAuthEnabled() && !process.env.AUTH_PROXY_TRUSTED_IPS) {
@@ -79,17 +98,19 @@ const gracefulShutdown = async (signal: NodeJS.Signals | "disconnect") => {
   logger.info("system", `Received ${signal}, shutting down...`);
   stopPlaylistStatusBroadcasts();
   stopAllPlugins();
+  loungeService.clear();
   await Promise.all([shutdownJobWorkers({ timeoutMs: 5000 }), stopManagedSlskd()]);
   await stopConnect();
   await stopShareListener();
   await new Promise<void>((resolve) => {
     httpServer.close(() => resolve());
   });
+  serverOwnership.release();
   process.exit(0);
 };
 
 registerShutdownHandler(async () => {
-  websocketService.close?.();
+  websocketService.close();
 });
 
 process.once("SIGTERM", () => {

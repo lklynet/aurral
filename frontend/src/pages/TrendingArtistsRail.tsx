@@ -12,6 +12,12 @@ type TrendingArtist = NonNullable<
   InferResponseType<typeof discoveryClient.trending.$get, 200>["artists"]
 >[number];
 
+function resolveTrendingArtistPath(artist: TrendingArtist, isInLibrary: boolean) {
+  if (isInLibrary) return resolveLibraryArtistPath({ mbid: artist.mbid, name: artist.name });
+  if (artist.mbid) return null;
+  return resolveArtistPath({ name: artist.name });
+}
+
 export function TrendingArtistsRail({
   title,
   artists,
@@ -41,11 +47,7 @@ export function TrendingArtistsRail({
                 id: artist.mbid,
                 name: artist.name,
                 imageUrl: artist.imageUrl,
-                libraryPath: isInLibrary
-                  ? resolveLibraryArtistPath({ mbid: artist.mbid, name: artist.name })
-                  : artist.mbid
-                    ? null
-                    : resolveArtistPath({ name: artist.name }),
+                libraryPath: resolveTrendingArtistPath(artist, isInLibrary),
                 metaText: "",
                 subtitle: artist.fans
                   ? `No. ${artist.position} · ${formatCompactNumber(artist.fans)} fans`

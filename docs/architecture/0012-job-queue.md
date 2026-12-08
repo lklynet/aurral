@@ -23,3 +23,4 @@ Aurral owns a small queue on the better-sqlite3 connection it already has, in `b
 - An enqueue inside a transaction wakes its worker after the commit. A wake before the commit would find nothing to claim.
 - In tests, the test process owns every queue, so enqueueing starts that queue's worker in-process unless the queue sets `skipInTest`. A test that checks queued state stubs `queue.start` first.
 - `groups.ts` must not import the database. Importing `queue.ts` opens `aurral.db`, and the supervisor reads the group list at import time.
+- A step can't re-enqueue itself under a dedupe key its running row holds, because the key covers running rows. The poll sweep arms its successor after it settles. A sweep skips rows with `attempts` above 0, so a retried row keeps its own delay.

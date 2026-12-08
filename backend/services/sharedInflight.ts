@@ -4,24 +4,24 @@ const createAbortError = () => {
   return error;
 };
 
-type InflightEntry = {
+type InflightEntry<T = unknown> = {
   controller: AbortController;
   consumers: Set<object>;
   settled: boolean;
-  promise: Promise<unknown> | null;
+  promise: Promise<T>;
 };
 
-export type InflightRequests = Map<string, InflightEntry>;
+export type InflightRequests<T = unknown> = Map<string, InflightEntry<T>>;
 
 const getAbortReason = (signal: AbortSignal | undefined): unknown =>
   signal?.reason || createAbortError();
 
 export const runSharedInflight = <T>(
-  inflight: InflightRequests,
+  inflight: InflightRequests<T>,
   key: string,
-  task: (signal: AbortSignal) => T,
+  task: (signal: AbortSignal) => T | Promise<T>,
   { signal }: { signal?: AbortSignal } = {},
-): Promise<Awaited<T>> => {
+): Promise<T> => {
   if (signal?.aborted) {
     return Promise.reject(getAbortReason(signal));
   }
@@ -29,31 +29,31 @@ export const runSharedInflight = <T>(
   let entry = inflight.get(key);
   if (!entry) {
     const controller = new AbortController();
-    entry = {
-      controller,
-      consumers: new Set(),
-      settled: false,
-      promise: null,
-    };
-    let taskResult;
+    let taskResult: T | Promise<T>;
     try {
       taskResult = task(controller.signal);
     } catch (error) {
       taskResult = Promise.reject(error);
     }
-    entry.promise = Promise.resolve(taskResult).finally(() => {
-      entry!.settled = true;
-      if (inflight.get(key) === entry) {
-        inflight.delete(key);
-      }
-    });
-    inflight.set(key, entry);
+    const created: InflightEntry<T> = {
+      controller,
+      consumers: new Set(),
+      settled: false,
+      promise: Promise.resolve(taskResult).finally(() => {
+        created.settled = true;
+        if (inflight.get(key) === created) {
+          inflight.delete(key);
+        }
+      }),
+    };
+    inflight.set(key, created);
+    entry = created;
   }
 
   const consumer = {};
   entry.consumers.add(consumer);
 
-  return new Promise<Awaited<T>>((resolve, reject) => {
+  return new Promise<T>((resolve, reject) => {
     let finished = false;
     const release = () => {
       if (finished) return;
@@ -70,12 +70,11 @@ export const runSharedInflight = <T>(
     };
 
     signal?.addEventListener("abort", onAbort, { once: true });
-    entry.promise!.then(
+    entry.promise.then(
       (value) => {
         if (finished) return;
         release();
-        // A key only ever runs one kind of task, so its result has that task's type.
-        resolve(value as Awaited<T>);
+        resolve(value);
       },
       (error) => {
         if (finished) return;

@@ -22,6 +22,7 @@ export type SearchItem = {
   libraryArtistId?: string | null;
   artistInLibrary?: boolean | null;
   albumMbid?: string | null;
+  libraryTrackId?: string | null;
   libraryAlbumId?: string | null;
   libraryId?: string | null;
   trackMbid?: string | null;
@@ -68,14 +69,8 @@ type CatalogBuckets<Item extends SearchItem = SearchItem> = SearchBuckets<Item> 
 
 export function getSearchResultLabel(item: SearchItem | null | undefined) {
   if (!item) return "";
-  if (item.type === "artist") return item.name || "";
-  if (item.type === "playlist") return item.name || "";
-  if (item.type === "album") {
-    const title = item.title || "";
-    const artist = item.artistName || "";
-    return artist ? `${title} — ${artist}` : title;
-  }
-  if (item.type === "track") {
+  if (item.type === "artist" || item.type === "playlist") return item.name || "";
+  if (item.type === "album" || item.type === "track") {
     const title = item.title || "";
     const artist = item.artistName || "";
     return artist ? `${title} — ${artist}` : title;
@@ -93,11 +88,16 @@ type ArtistFocusState = {
   inLibrary?: boolean;
 };
 
-export function buildArtistFocusState<Overrides extends object = Record<never, never>>(
+export function buildArtistFocusState(item: SearchItem | null | undefined): ArtistFocusState;
+export function buildArtistFocusState<Overrides extends object>(
   item: SearchItem | null | undefined,
-  overrides: Overrides = {} as Overrides,
-) {
-  const state: ArtistFocusState & Overrides = { ...overrides };
+  overrides: Overrides,
+): ArtistFocusState & Overrides;
+export function buildArtistFocusState(
+  item: SearchItem | null | undefined,
+  overrides?: object,
+): ArtistFocusState {
+  const state: ArtistFocusState = { ...overrides };
   if (item?.artistName || item?.name) state.artistName = item.artistName || item.name;
   if (typeof item?.inLibrary === "boolean") state.inLibrary = item.inLibrary;
   return state;
@@ -107,24 +107,40 @@ export type ReleaseFocusState = {
   focusReleaseGroup: ReturnType<typeof buildReleaseFocusState>;
 };
 
+function resolveFocusReleaseDate(item: SearchItem) {
+  if (item.releaseDate) return item.releaseDate;
+  if (item.firstReleaseDate) return item.firstReleaseDate;
+  return item.releaseYear ? String(item.releaseYear) : "";
+}
+
+const EMPTY_RELEASE_FOCUS = {
+  title: "",
+  firstReleaseDate: "",
+  primaryType: "Album",
+  secondaryTypes: [] as string[],
+  coverUrl: "",
+  deezerAlbumId: "",
+  rating: null,
+};
+
+const resolveItemCoverUrl = (item: SearchItem) =>
+  item.coverUrl || item.imageUrl || item.image || "";
+
 function buildReleaseFocusState(
   item: SearchItem | null | undefined,
   releaseGroupMbid: string | number,
 ) {
-  const releaseTitle = item?.type === "album" ? item.title : item?.albumTitle;
-  const releaseDate =
-    item?.releaseDate ||
-    item?.firstReleaseDate ||
-    (item?.releaseYear ? String(item.releaseYear) : "");
+  if (!item) return { id: releaseGroupMbid, ...EMPTY_RELEASE_FOCUS };
+  const releaseTitle = item.type === "album" ? item.title : item.albumTitle;
   return {
     id: releaseGroupMbid,
     title: releaseTitle || "",
-    firstReleaseDate: releaseDate || "",
-    primaryType: item?.primaryType || item?.releaseType || "Album",
-    secondaryTypes: Array.isArray(item?.secondaryTypes) ? item.secondaryTypes : [],
-    coverUrl: item?.coverUrl || item?.imageUrl || item?.image || "",
-    deezerAlbumId: item?._deezerAlbumId || item?.deezerAlbumId || "",
-    rating: item?.rating || null,
+    firstReleaseDate: resolveFocusReleaseDate(item),
+    primaryType: item.primaryType || item.releaseType || "Album",
+    secondaryTypes: Array.isArray(item.secondaryTypes) ? item.secondaryTypes : [],
+    coverUrl: resolveItemCoverUrl(item),
+    deezerAlbumId: item._deezerAlbumId || item.deezerAlbumId || "",
+    rating: item.rating || null,
   };
 }
 
@@ -146,11 +162,18 @@ type NavigationItemOptions = {
   coverUrl?: string;
 };
 
+const resolveReleaseGroupCover = (releaseGroup: ReleaseGroupInput, coverUrl: string | undefined) =>
+  coverUrl || releaseGroup._coverUrl || releaseGroup.coverUrl || "";
+
 export function buildReleaseGroupNavigationItem(
   releaseGroup: ReleaseGroupInput | null | undefined,
-  { artistMbid, artistName, coverUrl = "" }: NavigationItemOptions = {},
+  options: NavigationItemOptions = {},
 ) {
+  const { artistMbid, artistName, coverUrl } = options;
   if (!releaseGroup?.id || !artistMbid) return null;
+  const secondaryTypes = Array.isArray(releaseGroup["secondary-types"])
+    ? releaseGroup["secondary-types"]
+    : [];
   return {
     type: "album",
     id: releaseGroup.id,
@@ -159,10 +182,8 @@ export function buildReleaseGroupNavigationItem(
     artistName: artistName || "",
     releaseDate: releaseGroup["first-release-date"] || "",
     primaryType: releaseGroup["primary-type"] || "Album",
-    secondaryTypes: Array.isArray(releaseGroup["secondary-types"])
-      ? releaseGroup["secondary-types"]
-      : [],
-    coverUrl: coverUrl || releaseGroup._coverUrl || releaseGroup.coverUrl || "",
+    secondaryTypes,
+    coverUrl: resolveReleaseGroupCover(releaseGroup, coverUrl),
     deezerAlbumId: releaseGroup._deezerAlbumId || "",
     rating: releaseGroup.rating || null,
   };
@@ -195,7 +216,7 @@ export function getReleaseNavigationTarget(item: SearchItem | null | undefined) 
 }
 
 function getLibraryResultPath(item: SearchItem) {
-  if (item?.source !== "library") return null;
+  if (item.source !== "library") return null;
   if (item.type === "artist" && item.libraryId) {
     return `/library/artist/${encodeURIComponent(item.libraryId)}`;
   }
@@ -255,52 +276,59 @@ export function getTrackArtistLink(item: SearchItem) {
   return resolved ? { to: resolved } : null;
 }
 
+function getTrackSearchResultLink(item: SearchItem, query: string) {
+  if (item.source === "library" && item.streamPath && !item.albumMbid) {
+    return { to: "/library" };
+  }
+  const album = getTrackAlbumLink(item);
+  if (album) return album;
+  if (item.artistMbid) {
+    return { to: `/artist/${item.artistMbid}`, state: buildArtistFocusState(item) };
+  }
+  const fallback = [item.artistName, item.title].filter(Boolean).join(" ") || query;
+  return { to: `/search?q=${encodeURIComponent(fallback)}&filter=tracks` };
+}
+
+function getPlaylistSearchResultLink(item: SearchItem) {
+  if (!item.id) return null;
+  if (item.source === "deezer" || item.source === "mix" || item.source === "discovery") {
+    return {
+      to: browsePlaylistPath(item.source, String(item.id)),
+      state: {
+        seed: { name: item.name, artworkUrl: item.coverUrl || null, trackCount: item.trackCount },
+      },
+    };
+  }
+  return { to: item.sourceFlowId ? flowPath(item.sourceFlowId) : playlistPath(item.id) };
+}
+
+function getArtistOrAlbumSearchLink(item: SearchItem, query: string) {
+  if (item.type === "artist") {
+    if (item.id) return { to: `/artist/${item.id}`, state: buildArtistFocusState(item) };
+    return { to: `/search?q=${encodeURIComponent(item.name || query)}&filter=artists` };
+  }
+  const target = getReleaseNavigationTarget(item);
+  if (target) return { to: target.pathname, state: target.state };
+  return { to: `/search?q=${encodeURIComponent(item.title || query)}&filter=albums` };
+}
+
 export function getSearchResultLink(item: SearchItem | null | undefined, { query = "" } = {}) {
   if (!item) return null;
 
   const libraryPath = getLibraryResultPath(item);
   if (libraryPath) return { to: libraryPath };
 
-  if (item.type === "artist") {
-    if (item.id) {
-      return { to: `/artist/${item.id}`, state: buildArtistFocusState(item) };
-    }
-    return { to: `/search?q=${encodeURIComponent(item.name || query)}&filter=artists` };
+  if (item.type === "artist" || item.type === "album") {
+    return getArtistOrAlbumSearchLink(item, query);
   }
+  if (item.type === "track") return getTrackSearchResultLink(item, query);
+  if (item.type === "playlist") return getPlaylistSearchResultLink(item);
+  return null;
+}
 
-  if (item.type === "album") {
-    const target = getReleaseNavigationTarget(item);
-    if (target) return { to: target.pathname, state: target.state };
-    return { to: `/search?q=${encodeURIComponent(item.title || query)}&filter=albums` };
-  }
-
-  if (item.type === "track") {
-    if (item.source === "library" && item.streamPath && !item.albumMbid) {
-      return { to: "/library" };
-    }
-    const album = getTrackAlbumLink(item);
-    if (album) return album;
-    if (item.artistMbid) {
-      return { to: `/artist/${item.artistMbid}`, state: buildArtistFocusState(item) };
-    }
-    return {
-      to: `/search?q=${encodeURIComponent(
-        [item.artistName, item.title].filter(Boolean).join(" ") || query,
-      )}&filter=tracks`,
-    };
-  }
-
-  if (item.type === "playlist" && item.id) {
-    if (item.source === "deezer" || item.source === "mix" || item.source === "discovery") {
-      return {
-        to: browsePlaylistPath(item.source, String(item.id)),
-        state: {
-          seed: { name: item.name, artworkUrl: item.coverUrl || null, trackCount: item.trackCount },
-        },
-      };
-    }
-    return { to: item.sourceFlowId ? flowPath(item.sourceFlowId) : playlistPath(item.id) };
-  }
+function resolvePlaylistSourceLabel(source: string | null | undefined) {
+  if (source === "deezer") return "Deezer";
+  if (source === "mix" || source === "discovery") return "Made for you";
   return null;
 }
 
@@ -313,13 +341,7 @@ export function getPlaylistResultDetail(item: SearchItem) {
   }
   const tracks =
     item.trackCount != null ? `${item.trackCount} track${item.trackCount === 1 ? "" : "s"}` : null;
-  const source =
-    item.source === "deezer"
-      ? "Deezer"
-      : item.source === "mix" || item.source === "discovery"
-        ? "Made for you"
-        : null;
-  return [source, tracks].filter(Boolean).join(" · ") || null;
+  return [resolvePlaylistSourceLabel(item.source), tracks].filter(Boolean).join(" · ") || null;
 }
 
 export function navigateFromSearchResult(
@@ -341,9 +363,14 @@ export function getReleaseTypeLabel(item: SearchItem | null | undefined) {
   return item?.primaryType === "Single" || item?.primaryType === "EP" ? item.primaryType : "Album";
 }
 
+function dedupeKey(item: SearchItem) {
+  if (item.id) return `${item.type}:${item.id}`;
+  return item.key ? String(item.key) : null;
+}
+
 function dedupe<Item extends SearchItem>(items: Item[], seen: Set<string>) {
   return items.filter((item) => {
-    const key = item.id ? `${item.type}:${item.id}` : item.key ? String(item.key) : null;
+    const key = dedupeKey(item);
     if (!key) return true;
     if (seen.has(key)) return false;
     seen.add(key);
@@ -362,6 +389,12 @@ const matchText = (...parts: unknown[]) =>
     )
     .join("|");
 
+function albumIdentity(item: SearchItem) {
+  if (item.id) return `id:${item.id}`;
+  if (item.libraryId) return `library:${item.libraryId}`;
+  return `text:${matchText(item.artistName, item.title)}`;
+}
+
 function resultIdentities(item: SearchItem) {
   if (item.type === "track") {
     return [
@@ -369,15 +402,7 @@ function resultIdentities(item: SearchItem) {
       `text:${matchText(item.artistName, item.title, item.albumTitle)}`,
     ].filter((key) => key !== null);
   }
-  if (item.type === "album") {
-    return [
-      item.id
-        ? `id:${item.id}`
-        : item.libraryId
-          ? `library:${item.libraryId}`
-          : `text:${matchText(item.artistName, item.title)}`,
-    ];
-  }
+  if (item.type === "album") return [albumIdentity(item)];
   if (item.type === "artist") {
     return [item.id ? `id:${item.id}` : `text:${matchText(item.name)}`];
   }
@@ -407,6 +432,11 @@ function mergeLibraryFirst<Item extends SearchItem>(library: Item[], catalog: It
   return merged;
 }
 
+const bucketItems = <Item extends SearchItem>(
+  buckets: SearchBuckets<Item> | null | undefined,
+  key: keyof SearchBuckets<Item>,
+): Item[] => buckets?.[key] ?? [];
+
 export function buildSearchSections<Item extends SearchItem>({
   library,
   catalog,
@@ -416,9 +446,15 @@ export function buildSearchSections<Item extends SearchItem>({
   catalog?: CatalogBuckets<Item> | null;
   playlists?: Item[];
 }) {
-  const artists = mergeLibraryFirst(library?.artists ?? [], catalog?.artists ?? []);
-  const releases = mergeLibraryFirst(library?.albums ?? [], catalog?.albums ?? []);
-  const songs = mergeLibraryFirst(library?.tracks ?? [], catalog?.tracks ?? []);
+  const artists = mergeLibraryFirst(
+    bucketItems(library, "artists"),
+    bucketItems(catalog, "artists"),
+  );
+  const releases = mergeLibraryFirst(
+    bucketItems(library, "albums"),
+    bucketItems(catalog, "albums"),
+  );
+  const songs = mergeLibraryFirst(bucketItems(library, "tracks"), bucketItems(catalog, "tracks"));
   const catalogTop = catalog?.top ?? null;
   const owned = catalogTop
     ? [...artists, ...releases, ...songs].find((item) => isSameSearchResult(catalogTop, item))
@@ -429,7 +465,7 @@ export function buildSearchSections<Item extends SearchItem>({
     albums: releases.filter((album) => getReleaseTypeLabel(album) === "Album"),
     singles: releases.filter((album) => getReleaseTypeLabel(album) !== "Album"),
     songs,
-    playlists: mergeLibraryFirst(library?.playlists ?? [], playlists),
+    playlists: mergeLibraryFirst(bucketItems(library, "playlists"), playlists),
   };
 }
 
@@ -442,16 +478,20 @@ export function buildUnifiedSuggestionSections<Item extends SearchItem>({
 }) {
   const seen = new Set<string>();
   const libraryItems = [
-    ...dedupe(library?.artists ?? [], new Set()),
-    ...dedupe([...(library?.albums ?? []), ...(library?.tracks ?? [])], seen),
+    ...dedupe(bucketItems(library, "artists"), new Set()),
+    ...dedupe([...bucketItems(library, "albums"), ...bucketItems(library, "tracks")], seen),
   ];
   return [
     { key: "library", label: "Your Library", items: libraryItems },
     { key: "top", label: "Search", items: dedupe(catalog?.top ? [catalog.top] : [], seen) },
-    { key: "artists", label: "Artists", items: dedupe(catalog?.artists ?? [], seen) },
-    { key: "tracks", label: "Songs", items: dedupe(catalog?.tracks ?? [], seen) },
-    { key: "playlists", label: "Playlists", items: dedupe(library?.playlists ?? [], seen) },
-    { key: "albums", label: "Albums", items: dedupe(catalog?.albums ?? [], seen) },
+    { key: "artists", label: "Artists", items: dedupe(bucketItems(catalog, "artists"), seen) },
+    { key: "tracks", label: "Songs", items: dedupe(bucketItems(catalog, "tracks"), seen) },
+    {
+      key: "playlists",
+      label: "Playlists",
+      items: dedupe(bucketItems(library, "playlists"), seen),
+    },
+    { key: "albums", label: "Albums", items: dedupe(bucketItems(catalog, "albums"), seen) },
   ].filter((section) => section.items.length > 0);
 }
 

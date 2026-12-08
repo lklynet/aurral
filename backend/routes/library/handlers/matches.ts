@@ -105,7 +105,7 @@ async function albumMatches(
               id: entry.id,
               title: entry.title || "Untitled",
               type: entry.type || "Album",
-              secondaryTypes: (entry.secondaryTypes ?? []).filter(
+              secondaryTypes: entry.secondaryTypes.filter(
                 (type): type is string => typeof type === "string",
               ),
               year: entry.releaseDate?.slice(0, 4) || null,

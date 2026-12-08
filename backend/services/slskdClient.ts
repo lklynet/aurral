@@ -109,6 +109,10 @@ const transferSchema = v.looseObject({
   placeInQueue: v.nullish(v.number()),
 });
 
+const downloadsSchema = v.looseObject({
+  directories: v.array(v.looseObject({ files: v.array(transferSchema) })),
+});
+
 const enqueueSchema = v.looseObject({
   enqueued: v.optional(v.array(transferSchema)),
   failed: v.optional(
@@ -262,7 +266,7 @@ function cacheConnectionResult(
 function getSettings(config: SlskdConfig | null = null) {
   const integrations: StoredIntegrations = config
     ? { slskd: config }
-    : dbOps.getSettings()?.integrations || {};
+    : dbOps.getSettings().integrations;
   const slskd: SlskdConfig = integrations.slskd || {};
   const url = String(slskd.url || "")
     .trim()
@@ -437,8 +441,7 @@ async function withSearchLock<T>(
   { deadline, signal }: { deadline?: number; signal: AbortSignal },
 ): Promise<T> {
   const lockDeadline = Number(deadline) || Date.now() + 300000;
-  while (true) {
-    if (signal.aborted) throw new Error("slskd search cancelled");
+  while (!signal.aborted) {
     const remaining = lockDeadline - Date.now();
     if (remaining <= 0) throw new Error("slskd search deadline expired");
     try {
@@ -455,6 +458,7 @@ async function withSearchLock<T>(
       if (asAppError(error)?.message !== `Timed out waiting for lock: ${name}`) throw error;
     }
   }
+  throw new Error("slskd search cancelled");
 }
 
 // Follows one slskd search a poll at a time. waitForSearch loops over it;
@@ -561,6 +565,117 @@ class SearchMonitor {
     return { done: true, data };
   }
 
+  mergeSearchFiles(data: SlskdSearch) {
+    const files = this.client.flattenSearchResults(data);
+    let eligibilityChanged = false;
+    for (const file of files) {
+      const key = `${file.user}\0${file.file}`;
+      const previous = this.collected.get(key);
+      if (
+        !previous ||
+        Object.entries(file).some(
+          ([field, value]) => !Object.is(value, Reflect.get(previous, field)),
+        )
+      ) {
+        this.collected.set(key, file);
+        eligibilityChanged = true;
+      }
+    }
+    const annotated = { ...data };
+    Object.defineProperty(annotated, NORMALIZED_SEARCH_RESULTS, {
+      value: [...this.collected.values()],
+    });
+    return { data: annotated, fileCount: files.length, eligibilityChanged };
+  }
+
+  async finalizeSettledSearch(
+    data: SlskdSearch,
+    cancelled: () => boolean | undefined,
+    shouldCancel: SlskdSearchOptions["shouldCancel"],
+    signal: AbortSignal | undefined,
+  ): Promise<SlskdSearchPoll> {
+    let hydrated = isSearchComplete(data)
+      ? await this.client.hydrateCompletedSearch(this.searchId, data, {
+          deadline: this.deadline,
+          shouldCancel,
+          signal,
+        })
+      : data;
+    if (cancelled()) {
+      await this.stop();
+      return { done: true, data: null };
+    }
+    if (hydrated !== data) {
+      for (const file of this.client.flattenSearchResults(hydrated)) {
+        this.collected.set(`${file.user}\0${file.file}`, file);
+      }
+      hydrated = { ...hydrated };
+      Object.defineProperty(hydrated, NORMALIZED_SEARCH_RESULTS, {
+        value: [...this.collected.values()],
+      });
+    }
+    return this.finish(hydrated);
+  }
+
+  async fetchPollSearchData(
+    cutoff: number,
+    cancelled: () => boolean | undefined,
+    signal: AbortSignal | undefined,
+  ): Promise<{ ok: true; data: SlskdSearch } | { ok: false; result: SlskdSearchPoll }> {
+    try {
+      const data = await this.client.getSearch(this.searchId, {
+        signal: untilDeadline(cutoff, signal),
+      });
+      if (cancelled()) {
+        await this.stop();
+        return { ok: false, result: { done: true, data: null } };
+      }
+      return { ok: true, data };
+    } catch (error) {
+      if (cancelled()) {
+        await this.stop();
+        return { ok: false, result: { done: true, data: null } };
+      }
+      if (Date.now() >= cutoff) {
+        if (this.queued) throw searchStillQueuedError();
+        return { ok: false, result: await this.collect(cancelled, signal) };
+      }
+      throw error;
+    }
+  }
+
+  async evaluateRunningSearch(
+    data: SlskdSearch,
+    earlyExitWhen: SlskdSearchOptions["earlyExitWhen"],
+    cancelled: () => boolean | undefined,
+    shouldCancel: SlskdSearchOptions["shouldCancel"],
+    signal: AbortSignal | undefined,
+  ): Promise<SlskdSearchPoll> {
+    const merged = this.mergeSearchFiles(data);
+    this.latest = merged.data;
+    this.totalFiles = Math.max(this.totalFiles, merged.data.fileCount ?? 0, merged.fileCount);
+    this.hasSeenFiles ||= this.totalFiles > 0;
+    if (earlyExitWhen && (!this.eligibilityAssessed || merged.eligibilityChanged)) {
+      this.lastEligibility = earlyExitWhen(merged.data);
+      this.eligibilityAssessed = true;
+    }
+    if (this.lastEligibility || !isSearchInProgress(merged.data)) {
+      return this.finalizeSettledSearch(merged.data, cancelled, shouldCancel, signal);
+    }
+    const nextCutoff = this.cutoff();
+    if (Date.now() >= nextCutoff) return this.collect(cancelled, signal);
+    const progress = Math.min(1, this.totalFiles / DEFAULT_FILE_LIMIT);
+    const grace = Date.now() >= this.graceStartsAt;
+    return {
+      done: false,
+      data: merged.data,
+      waitMs: Math.min(
+        (grace ? 1 : calculateQuadraticDelay(progress)) * 1000,
+        nextCutoff - Date.now(),
+      ),
+    };
+  }
+
   async poll({
     earlyExitWhen,
     shouldCancel,
@@ -580,105 +695,103 @@ class SearchMonitor {
         if (this.queued) throw searchStillQueuedError();
         return this.collect(cancelled, signal);
       }
-      let data: SlskdSearch;
-      try {
-        data = await this.client.getSearch(this.searchId, {
-          signal: untilDeadline(cutoff, signal),
-        });
-      } catch (error) {
-        if (cancelled()) {
-          await this.stop();
-          return { done: true, data: null };
-        }
-        if (Date.now() >= cutoff) {
-          if (this.queued) throw searchStillQueuedError();
-          return this.collect(cancelled, signal);
-        }
-        throw error;
-      }
-      if (cancelled()) {
-        await this.stop();
-        return { done: true, data: null };
-      }
+      const fetched = await this.fetchPollSearchData(cutoff, cancelled, signal);
+      if (!fetched.ok) return fetched.result;
       // slskd runs a few searches at once and queues the rest. A queued search
       // has not asked anyone yet, so its windows start once it runs.
       const wasQueued = this.queued;
-      this.queued = isSearchQueued(data);
+      this.queued = isSearchQueued(fetched.data);
       if (this.queued) {
         if (Date.now() >= this.hardDeadline) throw searchStillQueuedError();
         return {
           done: false,
-          data,
+          data: fetched.data,
           waitMs: Math.min(2000, Math.max(1, this.hardDeadline - Date.now())),
         };
       }
       if (wasQueued) this.startWindows(Date.now());
-      const files = this.client.flattenSearchResults(data);
-      let eligibilityChanged = false;
-      for (const file of files) {
-        const key = `${file.user}\0${file.file}`;
-        const previous = this.collected.get(key);
-        if (
-          !previous ||
-          (Object.keys(file) as (keyof SlskdSearchFile)[]).some(
-            (field) => !Object.is(file[field], previous[field]),
-          )
-        ) {
-          this.collected.set(key, file);
-          eligibilityChanged = true;
-        }
-      }
-      data = { ...data };
-      Object.defineProperty(data, NORMALIZED_SEARCH_RESULTS, {
-        value: [...this.collected.values()],
-      });
-      this.latest = data;
-      this.totalFiles = Math.max(this.totalFiles, data.fileCount ?? 0, files.length);
-      this.hasSeenFiles ||= this.totalFiles > 0;
-      if (earlyExitWhen && (!this.eligibilityAssessed || eligibilityChanged)) {
-        this.lastEligibility = earlyExitWhen(data);
-        this.eligibilityAssessed = true;
-      }
-      if (this.lastEligibility || !isSearchInProgress(data)) {
-        let hydrated = isSearchComplete(data)
-          ? await this.client.hydrateCompletedSearch(this.searchId, data, {
-              deadline: this.deadline,
-              shouldCancel,
-              signal,
-            })
-          : data;
-        if (cancelled()) {
-          await this.stop();
-          return { done: true, data: null };
-        }
-        if (hydrated !== data) {
-          for (const file of this.client.flattenSearchResults(hydrated)) {
-            this.collected.set(`${file.user}\0${file.file}`, file);
-          }
-          hydrated = { ...hydrated };
-          Object.defineProperty(hydrated, NORMALIZED_SEARCH_RESULTS, {
-            value: [...this.collected.values()],
-          });
-        }
-        return this.finish(hydrated);
-      }
-      const nextCutoff = this.cutoff();
-      if (Date.now() >= nextCutoff) return this.collect(cancelled, signal);
-      const progress = Math.min(1, this.totalFiles / DEFAULT_FILE_LIMIT);
-      const grace = Date.now() >= this.graceStartsAt;
-      return {
-        done: false,
-        data,
-        waitMs: Math.min(
-          (grace ? 1 : calculateQuadraticDelay(progress)) * 1000,
-          nextCutoff - Date.now(),
-        ),
-      };
+      return this.evaluateRunningSearch(
+        fetched.data,
+        earlyExitWhen,
+        cancelled,
+        shouldCancel,
+        signal,
+      );
     } catch (error) {
       await this.stop();
       throw error;
     }
   }
+}
+
+function formatConnectionMessage(
+  soulseekConnected: boolean,
+  downloadPathDenied: boolean,
+  serverConnected: boolean,
+) {
+  if (soulseekConnected) {
+    return downloadPathDenied
+      ? "slskd won't share its download folder with this API key. Give the key the administrator role in slskd."
+      : "slskd is connected";
+  }
+  return serverConnected
+    ? "slskd is connected to Soulseek but not logged in. Soulseek downloads wait until it logs in."
+    : "slskd is reachable, but it is not connected to Soulseek. Open slskd and connect to the Soulseek server.";
+}
+
+function buildConnectionSuccessResult(
+  appData: unknown,
+  optionsRes: { status: number; data: unknown },
+): SlskdConnectionStatus {
+  const { server } = readOne(applicationSchema, appData, {
+    service: "slskd",
+    endpoint: "/api/v0/application",
+  });
+  const serverState = String(server?.state || "");
+  const soulseekConnected = isSoulseekLoggedIn(server);
+  const options =
+    optionsRes.status === 200
+      ? readOne(optionsSchema, optionsRes.data, {
+          service: "slskd",
+          endpoint: "/api/v0/options",
+        })
+      : null;
+  const downloadPath = options?.directories?.downloads?.trim() || null;
+  const downloadPathDenied = optionsRes.status === 401 || optionsRes.status === 403;
+  return {
+    ok: true,
+    configured: true,
+    connected: soulseekConnected,
+    soulseekConnected,
+    warning: !soulseekConnected || downloadPathDenied,
+    serverState,
+    downloadPath,
+    downloadPathDenied,
+    message: formatConnectionMessage(
+      soulseekConnected,
+      downloadPathDenied,
+      server?.isConnected === true,
+    ),
+  };
+}
+
+function buildSearchRequestBody(id: string, searchText: string, options: SlskdSearchOptions) {
+  return {
+    id,
+    searchText: String(searchText || "").trim(),
+    fileLimit: Number(options.fileLimit || DEFAULT_FILE_LIMIT),
+    filterResponses: options.filterResponses !== false,
+    maximumPeerQueueLength: Number(options.maximumPeerQueueLength || DEFAULT_MAX_PEER_QUEUE),
+    minimumPeerUploadSpeed: Number(options.minimumPeerUploadSpeed || DEFAULT_MIN_PEER_SPEED),
+    minimumResponseFileCount: Number(options.minimumResponseFileCount || 1),
+    responseLimit: Number(options.responseLimit || DEFAULT_RESPONSE_LIMIT),
+  };
+}
+
+function remainingBeforeDeadline(deadline: number | undefined) {
+  return typeof deadline === "number" && Number.isFinite(deadline) && deadline > 0
+    ? deadline - Date.now()
+    : Infinity;
 }
 
 export class SlskdClient {
@@ -726,48 +839,15 @@ export class SlskdClient {
         client.get("/api/v0/application"),
         client.get("/api/v0/options"),
       ]);
-      if (appRes.status !== 200) {
-        const result = {
-          ok: false,
-          configured: true,
-          connected: false,
-          message: `slskd returned HTTP ${appRes.status}`,
-        };
-        cacheConnectionResult(settingsKey, result, this._config);
-        return result;
-      }
-      const { server } = readOne(applicationSchema, appRes.data, {
-        service: "slskd",
-        endpoint: "/api/v0/application",
-      });
-      const serverState = String(server?.state || "");
-      const soulseekConnected = isSoulseekLoggedIn(server);
-      const options =
-        optionsRes.status === 200
-          ? readOne(optionsSchema, optionsRes.data, {
-              service: "slskd",
-              endpoint: "/api/v0/options",
-            })
-          : null;
-      const downloadPath = options?.directories?.downloads?.trim() || null;
-      const downloadPathDenied = optionsRes.status === 401 || optionsRes.status === 403;
-      const result = {
-        ok: true,
-        configured: true,
-        connected: soulseekConnected,
-        soulseekConnected,
-        warning: !soulseekConnected || downloadPathDenied,
-        serverState,
-        downloadPath,
-        downloadPathDenied,
-        message: soulseekConnected
-          ? downloadPathDenied
-            ? "slskd won't share its download folder with this API key. Give the key the administrator role in slskd."
-            : "slskd is connected"
-          : server?.isConnected === true
-            ? "slskd is connected to Soulseek but not logged in. Soulseek downloads wait until it logs in."
-            : "slskd is reachable, but it is not connected to Soulseek. Open slskd and connect to the Soulseek server.",
-      };
+      const result: SlskdConnectionStatus =
+        appRes.status !== 200
+          ? {
+              ok: false,
+              configured: true,
+              connected: false,
+              message: `slskd returned HTTP ${appRes.status}`,
+            }
+          : buildConnectionSuccessResult(appRes.data, optionsRes);
       cacheConnectionResult(settingsKey, result, this._config);
       return result;
     } catch (error) {
@@ -799,8 +879,56 @@ export class SlskdClient {
 
   async getDownloadDirectory({ force = false } = {}) {
     const status = await this.testConnection({ force });
-    const downloadPath = String(status?.downloadPath || "").trim();
+    const downloadPath = String(status.downloadPath || "").trim();
     return downloadPath || null;
+  }
+
+  async postSearchRequest(
+    client: ReturnType<typeof buildClient>,
+    id: string,
+    body: ReturnType<typeof buildSearchRequestBody>,
+    searchTimeoutMs: number,
+    options: SlskdSearchOptions,
+    signal: AbortSignal,
+    creationState: { uncertain: boolean },
+  ) {
+    const remaining = remainingBeforeDeadline(options.deadline);
+    if (remaining < 5000) throw new Error("slskd search deadline expired");
+    dbOps.setJSONSetting(SEARCH_STARTED_AT_SETTING, Date.now());
+    options.onSearchCreated?.(id);
+    creationState.uncertain = true;
+    let result;
+    try {
+      result = await client.post(
+        "/api/v0/searches",
+        { ...body, searchTimeout: Math.min(searchTimeoutMs, remaining) },
+        { timeoutMs: Math.min(60000, remaining), signal },
+      );
+    } catch (error) {
+      options.onSearchCreated?.(id);
+      throw error;
+    }
+    if ([200, 201].includes(result.status)) options.onSearchCreated?.(id);
+    else if ([409, 429].includes(result.status)) {
+      creationState.uncertain = false;
+      options.onSearchSettled?.(id);
+    }
+    return result;
+  }
+
+  async cleanupUncertainSearch(id: string, options: SlskdSearchOptions) {
+    options.onSearchCreated?.(id);
+    try {
+      const deleted = await this.deleteSearch(id, {
+        timeoutMs: Math.max(1, Number(options.cleanupTimeoutMs) || 20000),
+      });
+      if (deleted) options.onSearchSettled?.(id);
+    } catch (cleanupError) {
+      logger.warn("slskd", "Could not stop owned search after creation failed", {
+        searchId: id,
+        reason: asAppError(cleanupError)?.message,
+      });
+    }
   }
 
   async createSearch(searchText: string, options: SlskdSearchOptions = {}) {
@@ -811,18 +939,9 @@ export class SlskdClient {
       5000,
       Math.floor(Number(options.searchTimeoutMs || DEFAULT_SEARCH_IDLE_TIMEOUT_MS)),
     );
-    const body = {
-      id,
-      searchText: String(searchText || "").trim(),
-      fileLimit: Number(options.fileLimit || DEFAULT_FILE_LIMIT),
-      filterResponses: options.filterResponses !== false,
-      maximumPeerQueueLength: Number(options.maximumPeerQueueLength || DEFAULT_MAX_PEER_QUEUE),
-      minimumPeerUploadSpeed: Number(options.minimumPeerUploadSpeed || DEFAULT_MIN_PEER_SPEED),
-      minimumResponseFileCount: Number(options.minimumResponseFileCount || 1),
-      responseLimit: Number(options.responseLimit || DEFAULT_RESPONSE_LIMIT),
-    };
+    const body = buildSearchRequestBody(id, searchText, options);
     const lockOptions = { deadline: options.deadline, signal: control.signal };
-    let creationUncertain = false;
+    const creationState = { uncertain: false };
     try {
       return await withSearchLock(
         "slskd-search-create",
@@ -831,49 +950,29 @@ export class SlskdClient {
             await waitForSearchStartSlot(control.signal);
             const response = await withSearchLock(
               "slskd-api",
-              async () => {
-                const remaining = Number(options.deadline)
-                  ? options.deadline! - Date.now()
-                  : Infinity;
-                if (remaining < 5000) throw new Error("slskd search deadline expired");
-                dbOps.setJSONSetting(SEARCH_STARTED_AT_SETTING, Date.now());
-                options.onSearchCreated?.(id);
-                creationUncertain = true;
-                let result;
-                try {
-                  result = await client.post(
-                    "/api/v0/searches",
-                    {
-                      ...body,
-                      searchTimeout: Math.min(searchTimeoutMs, remaining),
-                    },
-                    { timeoutMs: Math.min(60000, remaining), signal: control.signal },
-                  );
-                } catch (error) {
-                  options.onSearchCreated?.(id);
-                  throw error;
-                }
-                if ([200, 201].includes(result.status)) options.onSearchCreated?.(id);
-                else if ([409, 429].includes(result.status)) {
-                  creationUncertain = false;
-                  options.onSearchSettled?.(id);
-                }
-                return result;
-              },
+              () =>
+                this.postSearchRequest(
+                  client,
+                  id,
+                  body,
+                  searchTimeoutMs,
+                  options,
+                  control.signal,
+                  creationState,
+                ),
               lockOptions,
             );
             if ([200, 201].includes(response.status)) return { id, searchText: body.searchText };
             if (response.status === 429 && attempt < 3) {
-              const remaining = Number(options.deadline)
-                ? options.deadline! - Date.now()
-                : Infinity;
+              const remaining = remainingBeforeDeadline(options.deadline);
               await waitSearchDelay(Math.min(30000 * 2 ** attempt, remaining), control.signal);
               continue;
             }
-            if (response.status === 409)
+            if (response.status === 409) {
               throw soulseekLoggedOutError(
                 `search refused (409) ${String(response.data || "")}`.trim(),
               );
+            }
             throw new Error(
               `slskd search failed: HTTP ${response.status} ${String(response.data || "")}`,
             );
@@ -883,23 +982,7 @@ export class SlskdClient {
         lockOptions,
       );
     } catch (error) {
-      if (creationUncertain) {
-        options.onSearchCreated?.(id);
-        try {
-          if (
-            await this.deleteSearch(id, {
-              timeoutMs: Math.max(1, Number(options.cleanupTimeoutMs) || 20000),
-            })
-          ) {
-            options.onSearchSettled?.(id);
-          }
-        } catch (cleanupError) {
-          logger.warn("slskd", "Could not stop owned search after creation failed", {
-            searchId: id,
-            reason: asAppError(cleanupError)?.message,
-          });
-        }
-      }
+      if (creationState.uncertain) await this.cleanupUncertainSearch(id, options);
       throw error;
     } finally {
       control.dispose();
@@ -929,6 +1012,104 @@ export class SlskdClient {
     return readMany(searchResponseSchema, response.data, { service: "slskd", endpoint });
   }
 
+  async hydrateSearchStep(
+    searchId: string,
+    data: SlskdSearch,
+    collected: Map<string, SlskdSearchFile>,
+    requestSignal: AbortSignal | undefined,
+  ) {
+    const [status, payload] = await Promise.allSettled([
+      this.getSearch(searchId, { signal: requestSignal }),
+      this.getSearchResponses(searchId, { signal: requestSignal }),
+    ]);
+    const refreshed = status.status === "fulfilled" ? status.value : data;
+    for (const file of this.flattenSearchResults(refreshed)) {
+      collected.set(`${file.user}\0${file.file}`, file);
+    }
+    const payloadResponses = payload.status === "fulfilled" ? payload.value : [];
+    for (const file of this.flattenSearchResults(payloadResponses)) {
+      collected.set(`${file.user}\0${file.file}`, file);
+    }
+    const nextData = { ...refreshed };
+    Object.defineProperty(nextData, NORMALIZED_SEARCH_RESULTS, { value: [...collected.values()] });
+    const failed = [status, payload].find((result) => result.status === "rejected");
+    const failure: unknown = failed ? failed.reason : null;
+    return {
+      data: nextData,
+      maxResponses: Math.max(refreshed.responses?.length ?? 0, payloadResponses.length),
+      failure,
+    };
+  }
+
+  isHydrationComplete(
+    responseCount: number,
+    fileCount: number,
+    collectedCount: number,
+    receivedResponses: number,
+    receivedFiles: number,
+  ) {
+    if (responseCount > 0 && receivedResponses >= responseCount) return true;
+    return fileCount > 0 ? receivedFiles >= fileCount : receivedFiles > collectedCount;
+  }
+
+  async runHydrationLoop(
+    searchId: string,
+    initialData: SlskdSearch,
+    collected: Map<string, SlskdSearchFile>,
+    counts: { responseCount: number; fileCount: number; collectedCount: number },
+    options: {
+      hydrationDeadline: number;
+      shouldCancel: SlskdSearchOptions["shouldCancel"];
+      signal: AbortSignal | undefined;
+    },
+  ) {
+    let data = initialData;
+    const isStopped = () =>
+      Date.now() >= options.hydrationDeadline ||
+      Boolean(options.signal?.aborted) ||
+      Boolean(options.shouldCancel?.());
+    while (!isStopped()) {
+      const step = await this.hydrateSearchStep(
+        searchId,
+        data,
+        collected,
+        untilDeadline(options.hydrationDeadline, options.signal),
+      );
+      data = step.data;
+      if (
+        this.isHydrationComplete(
+          counts.responseCount,
+          counts.fileCount,
+          counts.collectedCount,
+          step.maxResponses,
+          collected.size,
+        )
+      ) {
+        return { data, completed: true };
+      }
+      if (isStopped()) break;
+      if (step.failure) throw step.failure;
+      await waitSearchDelay(Math.min(500, options.hydrationDeadline - Date.now()), options.signal);
+    }
+    return { data, completed: false };
+  }
+
+  hasInitialSearchFiles(
+    data: SlskdSearch,
+    responseCount: number,
+    fileCount: number,
+    collectedCount: number,
+  ) {
+    if (responseCount <= 0 && fileCount <= 0) return true;
+    if (collectedCount <= 0) return false;
+    const initialResponses = data.responses?.length ?? 0;
+    return (
+      fileCount <= 0 ||
+      collectedCount >= fileCount ||
+      (responseCount > 0 && initialResponses >= responseCount)
+    );
+  }
+
   async hydrateCompletedSearch(
     searchId: string,
     data: SlskdSearch,
@@ -940,58 +1121,28 @@ export class SlskdClient {
   ) {
     const responseCount = data.responseCount ?? 0;
     const fileCount = data.fileCount ?? 0;
-    if (responseCount <= 0 && fileCount <= 0) return data;
-    const collectedCount = this.flattenSearchResults(data).length;
-    const hasEveryResponse = (responses: number) => responseCount > 0 && responses >= responseCount;
-    if (
-      collectedCount > 0 &&
-      (fileCount <= 0 ||
-        collectedCount >= fileCount ||
-        hasEveryResponse(data.responses?.length ?? 0))
-    )
-      return data;
+    const initialFiles = this.flattenSearchResults(data);
+    const collectedCount = initialFiles.length;
+    if (this.hasInitialSearchFiles(data, responseCount, fileCount, collectedCount)) return data;
     const collected = new Map(
-      this.flattenSearchResults(data).map((file) => [`${file.user}\0${file.file}`, file] as const),
+      initialFiles.map((file) => [`${file.user}\0${file.file}`, file] as const),
     );
     const hydrationDeadline = Math.min(deadline, Date.now() + 15000);
-    while (Date.now() < hydrationDeadline && !signal?.aborted && !shouldCancel?.()) {
-      const requestSignal = untilDeadline(hydrationDeadline, signal);
-      const [status, payload] = await Promise.allSettled([
-        this.getSearch(searchId, { signal: requestSignal }),
-        this.getSearchResponses(searchId, { signal: requestSignal }),
-      ]);
-      const refreshed = status.status === "fulfilled" ? status.value : data;
-      for (const file of this.flattenSearchResults(refreshed))
-        collected.set(`${file.user}\0${file.file}`, file);
-      if (payload.status === "fulfilled") {
-        for (const file of this.flattenSearchResults(payload.value))
-          collected.set(`${file.user}\0${file.file}`, file);
-      }
-      data = { ...refreshed };
-      Object.defineProperty(data, NORMALIZED_SEARCH_RESULTS, { value: [...collected.values()] });
-      if (
-        hasEveryResponse(
-          Math.max(
-            refreshed.responses?.length ?? 0,
-            payload.status === "fulfilled" ? payload.value.length : 0,
-          ),
-        ) ||
-        (fileCount > 0 ? collected.size >= fileCount : collected.size > collectedCount)
-      )
-        return data;
-      if (Date.now() >= hydrationDeadline || signal?.aborted || shouldCancel?.()) break;
-      const failed = [status, payload].find((result) => result.status === "rejected");
-      if (failed) throw failed.reason;
-      await waitSearchDelay(Math.min(500, hydrationDeadline - Date.now()), signal);
-    }
-    if (signal?.aborted || shouldCancel?.()) return data;
+    const result = await this.runHydrationLoop(
+      searchId,
+      data,
+      collected,
+      { responseCount, fileCount, collectedCount },
+      { hydrationDeadline, shouldCancel, signal },
+    );
+    if (result.completed || signal?.aborted || shouldCancel?.()) return result.data;
     logger.info("slskd", "Stopped waiting for the rest of an slskd search's files", {
       searchId,
       responseCount,
       fileCount,
       receivedFileCount: collected.size,
     });
-    return data;
+    return result.data;
   }
 
   monitorSearch(searchId: string, options: SlskdSearchOptions = {}) {
@@ -1007,13 +1158,35 @@ export class SlskdClient {
     const control = createSearchCancellation(shouldCancel, externalSignal);
     const monitor = this.monitorSearch(searchId, { ...options, timeoutMs });
     try {
-      while (true) {
-        const result = await monitor.poll({ earlyExitWhen, shouldCancel, signal: control.signal });
-        if (result.done) return result.data;
+      let result = await monitor.poll({ earlyExitWhen, shouldCancel, signal: control.signal });
+      while (!result.done) {
         await waitSearchDelay(result.waitMs, control.signal);
+        result = await monitor.poll({ earlyExitWhen, shouldCancel, signal: control.signal });
       }
+      return result.data;
     } finally {
       control.dispose();
+    }
+  }
+
+  appendResponseFiles(
+    response: SlskdSearchResponse,
+    seen: Set<string>,
+    results: SlskdSearchFile[],
+  ) {
+    const fileLists = [
+      { files: response.files ?? [], locked: false },
+      { files: response.lockedFiles ?? [], locked: true },
+    ];
+    for (const fileList of fileLists) {
+      for (const file of fileList.files) {
+        const normalized = normalizeSearchFile(file, response, fileList.locked);
+        if (!normalized.user || !normalized.file) continue;
+        const key = `${normalized.user}\0${normalized.file}`;
+        if (seen.has(key)) continue;
+        seen.add(key);
+        results.push(normalized);
+      }
     }
   }
 
@@ -1025,26 +1198,13 @@ export class SlskdClient {
       | undefined,
   ): SlskdSearchFile[] {
     if (!searchData) return [];
-    if (!Array.isArray(searchData) && searchData[NORMALIZED_SEARCH_RESULTS])
+    if (!Array.isArray(searchData) && searchData[NORMALIZED_SEARCH_RESULTS]) {
       return searchData[NORMALIZED_SEARCH_RESULTS];
-    const results = [];
-    const seen = new Set<string>();
-    for (const response of Array.isArray(searchData) ? searchData : (searchData.responses ?? [])) {
-      const fileLists = [
-        { files: response.files ?? [], locked: false },
-        { files: response.lockedFiles ?? [], locked: true },
-      ];
-      for (const fileList of fileLists) {
-        for (const file of fileList.files) {
-          const normalized = normalizeSearchFile(file, response, fileList.locked);
-          if (!normalized.user || !normalized.file) continue;
-          const key = `${normalized.user}\0${normalized.file}`;
-          if (seen.has(key)) continue;
-          seen.add(key);
-          results.push(normalized);
-        }
-      }
     }
+    const results: SlskdSearchFile[] = [];
+    const seen = new Set<string>();
+    const responses = Array.isArray(searchData) ? searchData : (searchData.responses ?? []);
+    for (const response of responses) this.appendResponseFiles(response, seen, results);
     return results;
   }
 
@@ -1057,6 +1217,22 @@ export class SlskdClient {
     const created = await this.createSearch(searchText, { ...options, deadline });
     const completed = await this.waitForSearch(created.id, timeoutMs, { ...options, deadline });
     return this.flattenSearchResults(completed);
+  }
+
+  parseEnqueueBatchResponse(
+    endpoint: string,
+    normalizedUsername: string,
+    requestCount: number,
+    data: unknown,
+  ) {
+    const { enqueued: transfers = [], failed = [] } = readOne(enqueueSchema, data, {
+      service: "slskd",
+      endpoint,
+    });
+    if (requestCount > 0 && failed.length >= requestCount && transfers.length === 0) {
+      throw new Error(`slskd enqueue failed: ${summarizeBatchFailures(failed)}`);
+    }
+    return { transferId: transfers[0]?.id || null, username: normalizedUsername, transfers };
   }
 
   async enqueueBatch({
@@ -1073,24 +1249,18 @@ export class SlskdClient {
         filename: String(file.filename || file.file || "").trim(),
         size: Number(file.size || 0),
       }));
+      const endpoint = `/api/v0/transfers/downloads/${encodeURIComponent(normalizedUsername)}`;
       let retryCount = 0;
       let delaySeconds = 30;
       while (retryCount <= 3) {
-        const endpoint = `/api/v0/transfers/downloads/${encodeURIComponent(normalizedUsername)}`;
         const response = await client.post(endpoint, requests);
         if ([200, 201, 207].includes(response.status)) {
-          const { enqueued: transfers = [], failed = [] } = readOne(enqueueSchema, response.data, {
-            service: "slskd",
+          return this.parseEnqueueBatchResponse(
             endpoint,
-          });
-          if (requests.length > 0 && failed.length >= requests.length && transfers.length === 0) {
-            throw new Error(`slskd enqueue failed: ${summarizeBatchFailures(failed)}`);
-          }
-          return {
-            transferId: transfers[0]?.id || null,
-            username: normalizedUsername,
-            transfers,
-          };
+            normalizedUsername,
+            requests.length,
+            response.data,
+          );
         }
         if (response.status === 429 && retryCount < 3) {
           await new Promise((resolve) => setTimeout(resolve, delaySeconds * 1000));
@@ -1099,8 +1269,9 @@ export class SlskdClient {
           continue;
         }
         const detail = `HTTP ${response.status} ${String(response.data || "")}`;
-        if (/must be connected and logged in/i.test(detail))
+        if (/must be connected and logged in/i.test(detail)) {
           throw soulseekLoggedOutError(`enqueue refused (${detail})`);
+        }
         throw new Error(`slskd enqueue failed: ${detail}`);
       }
       throw new Error("slskd enqueue busy after retries");
@@ -1113,6 +1284,16 @@ export class SlskdClient {
     const response = await client.get(endpoint);
     if (response.status !== 200) return null;
     return readOne(transferSchema, response.data, { service: "slskd", endpoint });
+  }
+
+  async listDownloads() {
+    const client = buildClient(this._config);
+    const endpoint = "/api/v0/transfers/downloads";
+    const response = await client.get(endpoint);
+    if (response.status !== 200) throw new Error(`slskd transfers failed: HTTP ${response.status}`);
+    return readMany(downloadsSchema, response.data, { service: "slskd", endpoint }).flatMap(
+      ({ directories }) => directories.flatMap(({ files }) => files),
+    );
   }
 
   async deleteTransfer(username: string | null | undefined, id: string, { remove = true } = {}) {
@@ -1168,6 +1349,29 @@ export class SlskdClient {
     return response.status < 400;
   }
 
+  async waitForCancelledSearchDelete(
+    client: ReturnType<typeof buildClient>,
+    endpoint: string,
+    signal: AbortSignal | undefined,
+  ) {
+    const cancelledAt = Date.now();
+    while (!signal?.aborted) {
+      const response = await client.get(endpoint, {
+        signal,
+        query: { includeResponses: false },
+      });
+      if (response.status === 404) return true;
+      if (response.status !== 200) return false;
+      const search = readOne(searchSchema, response.data, { service: "slskd", endpoint });
+      if (search.endedAt || Date.now() - cancelledAt >= CANCEL_SETTLE_MS) {
+        const deleted = await client.delete(endpoint, { signal });
+        return [200, 204, 404].includes(deleted.status);
+      }
+      await waitSearchDelay(250, signal);
+    }
+    return false;
+  }
+
   async deleteSearch(searchId: string, options: SlskdRequestOptions = {}) {
     const id = String(searchId || "").trim();
     if (!id) return false;
@@ -1181,21 +1385,7 @@ export class SlskdClient {
       const cancelled = await client.put(endpoint, undefined, { signal });
       if (cancelled.status === 404) return true;
       if (cancelled.status >= 400) return false;
-      const cancelledAt = Date.now();
-      while (!signal?.aborted) {
-        const response = await client.get(endpoint, {
-          signal,
-          query: { includeResponses: false },
-        });
-        if (response.status === 404) return true;
-        if (response.status !== 200) return false;
-        const search = readOne(searchSchema, response.data, { service: "slskd", endpoint });
-        if (search.endedAt || Date.now() - cancelledAt >= CANCEL_SETTLE_MS) {
-          const deleted = await client.delete(endpoint, { signal });
-          return [200, 204, 404].includes(deleted.status);
-        }
-        await waitSearchDelay(250, signal);
-      }
+      return await this.waitForCancelledSearchDelete(client, endpoint, signal);
     } catch (error) {
       if (!signal?.aborted) throw error;
     }
@@ -1208,6 +1398,54 @@ export class SlskdClient {
     return [200, 204, 404].includes(response.status);
   }
 
+  async resolveCleanupTargets(options: {
+    ownedOnly: boolean;
+    searchIds?: string[];
+    transfers?: SlskdTransferRef[];
+  }) {
+    const explicitSearchIds = Array.isArray(options.searchIds) ? options.searchIds : [];
+    const explicitTransfers = Array.isArray(options.transfers) ? options.transfers : [];
+    let searchIds = explicitSearchIds.map((entry) => String(entry || "").trim()).filter(Boolean);
+    let transfers = explicitTransfers;
+    let markCleaned: (() => void) | null = null;
+
+    if (options.ownedOnly && searchIds.length === 0 && transfers.length === 0) {
+      try {
+        const targets = getSlskdCleanupTargets();
+        searchIds = targets.searchIds;
+        transfers = targets.transfers;
+        markCleaned = markSlskdCleanupTargetsCleaned;
+      } catch (error) {
+        logger.warn("slskd", "Failed to read scoped slskd cleanup targets", {
+          error: asAppError(error)?.message || String(error),
+        });
+      }
+    }
+    if (!options.ownedOnly) {
+      const searches = await this.listSearches();
+      searchIds = searches
+        .filter((search) => !isSearchInProgress(search))
+        .flatMap((search) => (search.id ? [search.id] : []));
+    }
+    return { searchIds: [...new Set(searchIds)], transfers, markCleaned };
+  }
+
+  async deleteTrackedTransfers(transfers: SlskdTransferRef[]) {
+    let transfersRemoved = 0;
+    for (const transfer of transfers) {
+      const username = String(transfer.username || "").trim();
+      const transferId = String(transfer.transferId || transfer.id || "").trim();
+      if (
+        username &&
+        transferId &&
+        (await this.deleteTransfer(username, transferId, { remove: true }))
+      ) {
+        transfersRemoved += 1;
+      }
+    }
+    return transfersRemoved;
+  }
+
   async cleanupAfterRun(
     options: { ownedOnly?: boolean; searchIds?: string[]; transfers?: SlskdTransferRef[] } = {},
   ) {
@@ -1215,70 +1453,29 @@ export class SlskdClient {
       return { skipped: true, reason: "not configured" };
     }
     return withLock("slskd-api", async () => {
-      let searchesRemoved = 0;
-      let transfersRemoved = 0;
-      const cleanedSearchIds: string[] = [];
       const ownedOnly = options.ownedOnly !== false;
-      const explicitSearchIds = Array.isArray(options.searchIds) ? options.searchIds : [];
-      const explicitTransfers = Array.isArray(options.transfers) ? options.transfers : [];
-      let searchIds = explicitSearchIds.map((entry) => String(entry || "").trim()).filter(Boolean);
-      let transfers = explicitTransfers;
-      let markCleaned: (() => void) | null = null;
-
-      if (ownedOnly && searchIds.length === 0 && transfers.length === 0) {
-        try {
-          const targets = getSlskdCleanupTargets();
-          searchIds = targets.searchIds;
-          transfers = targets.transfers;
-          markCleaned = markSlskdCleanupTargetsCleaned;
-        } catch (error) {
-          logger.warn("slskd", "Failed to read scoped slskd cleanup targets", {
-            error: asAppError(error)?.message || String(error),
-          });
-        }
+      const { searchIds, transfers, markCleaned } = await this.resolveCleanupTargets({
+        ownedOnly,
+        searchIds: options.searchIds,
+        transfers: options.transfers,
+      });
+      const cleanedSearchIds: string[] = [];
+      for (const searchId of searchIds) {
+        if (await this.deleteSearch(searchId)) cleanedSearchIds.push(searchId);
       }
-
-      if (!ownedOnly) {
-        const searches = await this.listSearches();
-        searchIds = searches
-          .filter((search) => !isSearchInProgress(search))
-          .flatMap((search) => (search.id ? [search.id] : []));
-      }
-
-      for (const searchId of [...new Set(searchIds)]) {
-        if (await this.deleteSearch(searchId)) {
-          searchesRemoved += 1;
-          cleanedSearchIds.push(searchId);
-        }
-      }
-
-      for (const transfer of transfers) {
-        const username = String(transfer?.username || "").trim();
-        const transferId = String(transfer?.transferId || transfer?.id || "").trim();
-        if (!username || !transferId) continue;
-        if (await this.deleteTransfer(username, transferId, { remove: true })) {
-          transfersRemoved += 1;
-        }
-      }
-
+      const transfersRemoved = await this.deleteTrackedTransfers(transfers);
       const downloadsRemoved = ownedOnly
         ? transfersRemoved > 0
         : await this.removeCompletedDownloads();
-
-      if (
-        typeof markCleaned === "function" &&
-        cleanedSearchIds.length === new Set(searchIds).size
-      ) {
-        markCleaned();
-      }
+      if (markCleaned && cleanedSearchIds.length === searchIds.length) markCleaned();
       logger.info("slskd", "Cleaned up slskd after run", {
         ownedOnly,
-        searchesRemoved,
+        searchesRemoved: cleanedSearchIds.length,
         transfersRemoved,
         downloadsRemoved,
       });
       return {
-        searchesRemoved,
+        searchesRemoved: cleanedSearchIds.length,
         transfersRemoved,
         downloadsRemoved,
         cleanedSearchIds,

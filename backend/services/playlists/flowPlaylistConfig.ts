@@ -177,32 +177,43 @@ const normalizeMemberUserIds = (value: unknown, ownerUserId: number | null) =>
       )
     : [];
 
+const finiteNumberOrNull = (value: unknown) => {
+  if (value == null) return null;
+  const parsed = Number(value);
+  return Number.isFinite(parsed) ? parsed : null;
+};
+
+const positiveTimestampOrNull = (value: unknown) => {
+  const parsed = Number(value);
+  return Number.isFinite(parsed) && parsed > 0 ? parsed : null;
+};
+
+const trimmedOrNull = (value: unknown) => String(value || "").trim() || null;
+
+const resolveSingleYearBoundUpdate = (
+  yearFrom: number | null,
+  yearTo: number | null,
+  hasYearFromUpdate: boolean,
+) => {
+  if (yearFrom != null && yearTo != null && yearFrom > yearTo) {
+    return hasYearFromUpdate ? { yearFrom, yearTo: null } : { yearFrom: null, yearTo };
+  }
+  return { yearFrom, yearTo };
+};
+
 const resolveYearRangeUpdate = (
   current: { yearFrom?: unknown; yearTo?: unknown } | null | undefined,
   updates: { yearFrom?: unknown; yearTo?: unknown } = {},
 ) => {
   const hasYearFromUpdate = Object.prototype.hasOwnProperty.call(updates, "yearFrom");
   const hasYearToUpdate = Object.prototype.hasOwnProperty.call(updates, "yearTo");
-  if (!hasYearFromUpdate && !hasYearToUpdate) {
-    return {
-      yearFrom: normalizeYearBound(current?.yearFrom),
-      yearTo: normalizeYearBound(current?.yearTo),
-    };
-  }
   if (hasYearFromUpdate && hasYearToUpdate) {
     return normalizeYearRange(updates.yearFrom, updates.yearTo);
   }
-  let yearFrom = hasYearFromUpdate
-    ? normalizeYearBound(updates.yearFrom)
-    : normalizeYearBound(current?.yearFrom);
-  let yearTo = hasYearToUpdate
-    ? normalizeYearBound(updates.yearTo)
-    : normalizeYearBound(current?.yearTo);
-  if (yearFrom != null && yearTo != null && yearFrom > yearTo) {
-    if (hasYearFromUpdate) yearTo = null;
-    else yearFrom = null;
-  }
-  return { yearFrom, yearTo };
+  const yearFrom = normalizeYearBound(hasYearFromUpdate ? updates.yearFrom : current?.yearFrom);
+  const yearTo = normalizeYearBound(hasYearToUpdate ? updates.yearTo : current?.yearTo);
+  if (!hasYearFromUpdate && !hasYearToUpdate) return { yearFrom, yearTo };
+  return resolveSingleYearBoundUpdate(yearFrom, yearTo, hasYearFromUpdate);
 };
 
 const getDefaultScheduleDay = (timeMs = Date.now()) => new Date(timeMs).getDay();
@@ -241,85 +252,72 @@ const resolvePresetDescription = (discoverPresetId: unknown) => {
 };
 
 const normalizeFlow = (flow: StoredFlow) => {
-  const name = String(flow?.name || "").trim();
-  const size = clampSize(flow?.size);
-  const mix = normalizeFlowMix(flow?.mix);
-  const { yearFrom, yearTo } = normalizeYearRange(flow?.yearFrom, flow?.yearTo);
+  const name = trimmedOrNull(flow.name) || "Flow";
+  const { yearFrom, yearTo } = normalizeYearRange(flow.yearFrom, flow.yearTo);
   return {
-    id: flow?.id || randomUUID(),
-    name: name || "Flow",
-    ownerUserId: normalizeOwnerUserId(flow?.ownerUserId),
-    enabled: flow?.enabled === true,
-    autoDownload: flow?.autoDownload !== false,
-    recordHistory: flow?.recordHistory !== false,
-    showInLibrary: flow?.showInLibrary === true,
-    scheduleDays: normalizeScheduleDays(flow?.scheduleDays),
-    scheduleTime: normalizeScheduleTime(flow?.scheduleTime),
-    deepDive: flow?.deepDive === true,
-    recentListening: flow?.recentListening === true,
+    id: flow.id || randomUUID(),
+    name,
+    ownerUserId: normalizeOwnerUserId(flow.ownerUserId),
+    enabled: flow.enabled === true,
+    autoDownload: flow.autoDownload !== false,
+    recordHistory: flow.recordHistory !== false,
+    showInLibrary: flow.showInLibrary === true,
+    scheduleDays: normalizeScheduleDays(flow.scheduleDays),
+    scheduleTime: normalizeScheduleTime(flow.scheduleTime),
+    deepDive: flow.deepDive === true,
+    recentListening: flow.recentListening === true,
     yearFrom,
     yearTo,
-    nextRunAt:
-      flow?.nextRunAt != null && Number.isFinite(Number(flow.nextRunAt))
-        ? Number(flow.nextRunAt)
-        : null,
-    lastRunAt:
-      flow?.lastRunAt != null && Number.isFinite(Number(flow.lastRunAt))
-        ? Number(flow.lastRunAt)
-        : null,
-    size,
-    mix,
-    tags: normalizeTextList(flow?.tags),
-    excludeTags: normalizeTextList(flow?.excludeTags),
-    relatedArtists: normalizeTextList(flow?.relatedArtists),
-    discoverPresetId: String(flow?.discoverPresetId || "").trim() || null,
-    description:
-      String(flow?.description || "").trim() || resolvePresetDescription(flow?.discoverPresetId),
-    lidarrFeedToken: String(flow?.lidarrFeedToken || "").trim() || null,
-    createdAt:
-      flow?.createdAt != null && Number.isFinite(Number(flow.createdAt))
-        ? Number(flow.createdAt)
-        : Date.now(),
+    nextRunAt: finiteNumberOrNull(flow.nextRunAt),
+    lastRunAt: finiteNumberOrNull(flow.lastRunAt),
+    size: clampSize(flow.size),
+    mix: normalizeFlowMix(flow.mix),
+    tags: normalizeTextList(flow.tags),
+    excludeTags: normalizeTextList(flow.excludeTags),
+    relatedArtists: normalizeTextList(flow.relatedArtists),
+    discoverPresetId: trimmedOrNull(flow.discoverPresetId),
+    description: trimmedOrNull(flow.description) || resolvePresetDescription(flow.discoverPresetId),
+    lidarrFeedToken: trimmedOrNull(flow.lidarrFeedToken),
+    createdAt: finiteNumberOrNull(flow.createdAt) ?? Date.now(),
   };
 };
+
+const normalizeArtworkUrl = (value: unknown) =>
+  typeof value === "string" && /^https?:\/\//i.test(value) ? value : null;
+
+export function isSyncedStaticPlaylist(
+  playlist: Pick<StaticPlaylist, "importSource"> | null | undefined,
+) {
+  return playlist?.importSource?.syncEnabled === true;
+}
 
 export function normalizeImportSource(value: StoredImportSource | null | undefined) {
   if (!value || typeof value !== "object") return null;
   const provider = String(value.provider || "").trim();
   if (!isImportProvider(provider)) return null;
-  const externalUsername = String(value.externalUsername || "").trim();
+  const externalUsername = trimmedOrNull(value.externalUsername);
   const syncIntervalHours = Number(value.syncIntervalHours);
-  const lastSyncAt = Number(value.lastSyncAt);
-  const lastSyncFailedAt = Number(value.lastSyncFailedAt);
   const hasSync =
     value.syncEnabled !== false && Number.isFinite(syncIntervalHours) && syncIntervalHours > 0;
   return {
     provider,
-    externalId: String(value.externalId || "").trim() || null,
+    externalId: trimmedOrNull(value.externalId),
     ...(externalUsername && { externalUsername }),
-    externalName: String(value.externalName || "").trim() || null,
-    artworkUrl:
-      typeof value.artworkUrl === "string" && /^https?:\/\//i.test(value.artworkUrl)
-        ? value.artworkUrl
-        : null,
+    externalName: trimmedOrNull(value.externalName),
+    artworkUrl: normalizeArtworkUrl(value.artworkUrl),
     syncEnabled: hasSync,
     syncIntervalHours: hasSync ? Math.min(Math.max(Math.round(syncIntervalHours), 1), 168) : 0,
     keepRemovedTracks: value.keepRemovedTracks !== false,
-    lastSyncAt: Number.isFinite(lastSyncAt) && lastSyncAt > 0 ? lastSyncAt : null,
-    lastSyncFailedAt:
-      Number.isFinite(lastSyncFailedAt) && lastSyncFailedAt > 0 ? lastSyncFailedAt : null,
-    lastSyncError: String(value.lastSyncError || "").trim() || null,
-    lastSyncTrackCount:
-      value.lastSyncTrackCount != null && Number.isFinite(Number(value.lastSyncTrackCount))
-        ? Number(value.lastSyncTrackCount)
-        : null,
+    lastSyncAt: positiveTimestampOrNull(value.lastSyncAt),
+    lastSyncFailedAt: positiveTimestampOrNull(value.lastSyncFailedAt),
+    lastSyncError: trimmedOrNull(value.lastSyncError),
+    lastSyncTrackCount: finiteNumberOrNull(value.lastSyncTrackCount),
   };
 }
 
-const normalizeStaticPlaylist = (playlist: StoredStaticPlaylist | null | undefined) => {
-  const name = String(playlist?.name || "").trim();
+const assignUniqueMembershipIds = (rawTracks: PlaylistTrackInput[] | undefined) => {
   const membershipIds = new Set<string>();
-  const tracks = dedupePlaylistTracks(playlist?.tracks).map((track) => {
+  return dedupePlaylistTracks(rawTracks).map((track) => {
     const membershipId =
       track.membershipId && !membershipIds.has(track.membershipId)
         ? track.membershipId
@@ -327,36 +325,30 @@ const normalizeStaticPlaylist = (playlist: StoredStaticPlaylist | null | undefin
     membershipIds.add(membershipId);
     return { ...track, membershipId };
   });
-  const importSource = normalizeImportSource(playlist?.importSource);
-  const ownerUserId = normalizeOwnerUserId(playlist?.ownerUserId);
-  const memberUserIds = normalizeMemberUserIds(playlist?.memberUserIds, ownerUserId);
-  const createdAt =
-    playlist?.createdAt != null && Number.isFinite(Number(playlist.createdAt))
-      ? Number(playlist.createdAt)
-      : Date.now();
+};
+
+const normalizeStaticPlaylist = (playlist: StoredStaticPlaylist | null | undefined) => {
+  const source = playlist ?? {};
+  const tracks = assignUniqueMembershipIds(source.tracks);
+  const ownerUserId = normalizeOwnerUserId(source.ownerUserId);
+  const memberUserIds = normalizeMemberUserIds(source.memberUserIds, ownerUserId);
+  const createdAt = finiteNumberOrNull(source.createdAt) ?? Date.now();
   return {
-    id: playlist?.id || randomUUID(),
-    name: name || "Playlist",
+    id: source.id || randomUUID(),
+    name: trimmedOrNull(source.name) || "Playlist",
     ownerUserId,
     ...(memberUserIds.length > 0 && { memberUserIds }),
-    sourceName: String(playlist?.sourceName || "").trim() || null,
-    sourceFlowId: String(playlist?.sourceFlowId || "").trim() || null,
-    discoverPresetId: String(playlist?.discoverPresetId || "").trim() || null,
+    sourceName: trimmedOrNull(source.sourceName),
+    sourceFlowId: trimmedOrNull(source.sourceFlowId),
+    discoverPresetId: trimmedOrNull(source.discoverPresetId),
     description:
-      String(playlist?.description || "").trim() ||
-      resolvePresetDescription(playlist?.discoverPresetId),
-    importSource,
-    recordHistory: playlist?.recordHistory !== false,
-    showTrackAvailability: playlist?.showTrackAvailability === true,
-    importedAt:
-      playlist?.importedAt != null && Number.isFinite(Number(playlist.importedAt))
-        ? Number(playlist.importedAt)
-        : Date.now(),
+      trimmedOrNull(source.description) || resolvePresetDescription(source.discoverPresetId),
+    importSource: normalizeImportSource(source.importSource),
+    recordHistory: source.recordHistory !== false,
+    showTrackAvailability: source.showTrackAvailability === true,
+    importedAt: finiteNumberOrNull(source.importedAt) ?? Date.now(),
     createdAt,
-    updatedAt:
-      playlist?.updatedAt != null && Number.isFinite(Number(playlist.updatedAt))
-        ? Number(playlist.updatedAt)
-        : createdAt,
+    updatedAt: finiteNumberOrNull(source.updatedAt) ?? createdAt,
     tracks,
     trackCount: tracks.length,
   };
@@ -598,7 +590,7 @@ function rowToFlow(row: FlowsRow): FlowConfig {
     nextRunAt: row.next_run_at,
     lastRunAt: row.last_run_at,
     size: row.size,
-    mix: normalizeFlowMix(isRecord(rawMix) ? (rawMix as FlowMixInput) : null),
+    mix: normalizeFlowMix(isRecord(rawMix) ? rawMix : null),
     tags: normalizeTextList(parseJson(row.tags_json)),
     excludeTags: normalizeTextList(parseJson(row.exclude_tags_json)),
     relatedArtists: normalizeTextList(parseJson(row.related_artists_json)),
@@ -606,6 +598,18 @@ function rowToFlow(row: FlowsRow): FlowConfig {
     description: row.description || resolvePresetDescription(row.discover_preset_id),
     lidarrFeedToken: row.lidarr_feed_token,
     createdAt: row.created_at,
+  };
+}
+
+function rowOptionalTrackFields(row: PlaylistTracksRow) {
+  return {
+    ...(row.release_mbid && UUID_REGEX.test(row.release_mbid) && { releaseMbid: row.release_mbid }),
+    ...(row.track_number != null && row.track_number > 0 && { trackNumber: row.track_number }),
+    ...(row.disc_number != null && row.disc_number > 0 && { discNumber: row.disc_number }),
+    ...(row.canonical_job_id && { canonicalJobId: row.canonical_job_id }),
+    ...(row.library_track_id != null && { libraryTrackId: row.library_track_id }),
+    ...(row.library_album_id != null && { libraryAlbumId: row.library_album_id }),
+    ...(row.added_by_user_id != null && { addedByUserId: row.added_by_user_id }),
   };
 }
 
@@ -625,14 +629,8 @@ function rowToTrack(row: PlaylistTracksRow): PlaylistTrack & { membershipId: str
     durationMs: row.duration_ms,
     artistAliases,
     reason: row.reason,
-    ...(row.release_mbid && UUID_REGEX.test(row.release_mbid) && { releaseMbid: row.release_mbid }),
-    ...(row.track_number != null && row.track_number > 0 && { trackNumber: row.track_number }),
-    ...(row.disc_number != null && row.disc_number > 0 && { discNumber: row.disc_number }),
-    ...(row.canonical_job_id && { canonicalJobId: row.canonical_job_id }),
-    ...(row.library_track_id != null && { libraryTrackId: row.library_track_id }),
-    ...(row.library_album_id != null && { libraryAlbumId: row.library_album_id }),
     membershipId: row.membership_id || randomUUID(),
-    ...(row.added_by_user_id != null && { addedByUserId: row.added_by_user_id }),
+    ...rowOptionalTrackFields(row),
   };
 }
 
@@ -642,9 +640,7 @@ function rowToStaticPlaylist(
   tracks: (PlaylistTrack & { membershipId: string })[],
 ): StaticPlaylist {
   const rawImportSource = parseJson(row.import_source_json);
-  const importSource = isRecord(rawImportSource)
-    ? normalizeImportSource(rawImportSource as StoredImportSource)
-    : null;
+  const importSource = isRecord(rawImportSource) ? normalizeImportSource(rawImportSource) : null;
   return {
     id: row.id || "",
     name: row.name,
@@ -714,13 +710,12 @@ function resolveLibraryLinks(tracks: readonly PlaylistTrack[]) {
     : new Set<number>();
   const jobIdsToLookup = [
     ...new Set(
-      tracks
-        .filter(
-          (track) =>
-            !(track.libraryTrackId != null && validTrackIds.has(track.libraryTrackId)) &&
-            Boolean(track.canonicalJobId),
-        )
-        .map((track) => track.canonicalJobId!),
+      tracks.flatMap((track) =>
+        !(track.libraryTrackId != null && validTrackIds.has(track.libraryTrackId)) &&
+        track.canonicalJobId
+          ? [track.canonicalJobId]
+          : [],
+      ),
     ),
   ];
   const mediaByJob = new Map<string, { trackId: number; albumId: number | null }>();
@@ -777,7 +772,10 @@ function writeStaticPlaylistRow(playlist: StaticPlaylist, position: number) {
   const savedTracks: (PlaylistTrack & { membershipId: string })[] = [];
   if (playlist.tracks.length) {
     const batch = playlist.tracks.map((track, trackPosition) => {
-      const { libraryTrackId, libraryAlbumId } = links[trackPosition]!;
+      const { libraryTrackId, libraryAlbumId } = links[trackPosition] ?? {
+        libraryTrackId: null,
+        libraryAlbumId: null,
+      };
       savedTracks.push({
         ...track,
         ...(libraryTrackId != null && { libraryTrackId }),
@@ -862,6 +860,79 @@ const addedBy = (playlist: StaticPlaylist, actorUserId: number | null | undefine
 const isOwnedByUser = (entity: OwnedEntity | null | undefined, userId: number | null) =>
   Number(entity?.ownerUserId) === Number(userId);
 
+const pickBoolean = (value: unknown, fallback: boolean) =>
+  typeof value === "boolean" ? value : fallback;
+
+function mergeFlowPatch(current: FlowConfig, patch: FlowUpdates) {
+  return {
+    name: patch.name ?? current.name,
+    size: patch.size ?? current.size,
+    mix: patch.mix ?? current.mix,
+    tags: patch.tags ?? current.tags,
+    excludeTags: patch.excludeTags ?? current.excludeTags,
+    relatedArtists: patch.relatedArtists ?? current.relatedArtists,
+    scheduleDays: patch.scheduleDays ?? current.scheduleDays,
+    scheduleTime: patch.scheduleTime ?? current.scheduleTime,
+    deepDive: pickBoolean(patch.deepDive, current.deepDive),
+    recentListening: pickBoolean(patch.recentListening, current.recentListening),
+    recordHistory: pickBoolean(patch.recordHistory, current.recordHistory),
+    showInLibrary: pickBoolean(patch.showInLibrary, current.showInLibrary),
+    autoDownload: pickBoolean(patch.autoDownload, current.autoDownload),
+  };
+}
+
+function flowScheduleChanged(
+  currentDays: number[],
+  currentTime: string,
+  nextDays: number[],
+  nextTime: string,
+) {
+  return (
+    currentDays.length !== nextDays.length ||
+    currentDays.some((day, idx) => day !== nextDays[idx]) ||
+    currentTime !== nextTime
+  );
+}
+
+function mergeStaticPlaylistPatch(current: StaticPlaylist, patch: StaticPlaylistUpdates) {
+  return {
+    name: patch.name ?? current.name,
+    ownerUserId: patch.ownerUserId !== undefined ? patch.ownerUserId : current.ownerUserId,
+    memberUserIds: patch.memberUserIds ?? current.memberUserIds,
+    sourceName: patch.sourceName ?? current.sourceName,
+    description: patch.description !== undefined ? patch.description : current.description,
+    recordHistory: pickBoolean(patch.recordHistory, current.recordHistory),
+    showTrackAvailability: patch.showTrackAvailability ?? current.showTrackAvailability,
+    sourceFlowId: patch.sourceFlowId ?? current.sourceFlowId,
+    discoverPresetId: patch.discoverPresetId ?? current.discoverPresetId,
+    importSource:
+      patch.importSource !== undefined
+        ? normalizeImportSource(patch.importSource)
+        : current.importSource,
+  };
+}
+
+function mergeStaticPlaylistTracks(
+  current: StaticPlaylist,
+  incomingTracks: PlaylistTrackInput[],
+  actorUserId: number | null | undefined,
+) {
+  return dedupePlaylistTracks(incomingTracks).map((track) => {
+    const previous = current.tracks.find(
+      (entry) =>
+        entry.canonicalJobId === track.canonicalJobId && tracksShareMembership(entry, track),
+    );
+    return {
+      ...track,
+      libraryTrackId: track.libraryTrackId ?? previous?.libraryTrackId,
+      libraryAlbumId: track.libraryAlbumId ?? previous?.libraryAlbumId,
+      membershipId: previous?.membershipId || randomUUID(),
+      addedByUserId:
+        track.addedByUserId ?? (previous ? previous.addedByUserId : addedBy(current, actorUserId)),
+    };
+  });
+}
+
 export const flowPlaylistConfig = {
   getRevision() {
     return readRevisionStmt.get()?.revision ?? 0;
@@ -869,12 +940,12 @@ export const flowPlaylistConfig = {
 
   replaceFlows(flows: unknown) {
     const list = Array.isArray(flows) ? flows.filter(isRecord) : [];
-    replaceFlowsTx(list as StoredFlow[]);
+    replaceFlowsTx(list);
   },
 
   replaceStaticPlaylists(playlists: unknown) {
     const list = Array.isArray(playlists) ? playlists.filter(isRecord) : [];
-    replaceStaticPlaylistsTx(list as StoredStaticPlaylist[]);
+    replaceStaticPlaylistsTx(list);
   },
 
   linkLibraryTrackForJob(
@@ -1015,31 +1086,13 @@ export const flowPlaylistConfig = {
   updateFlow(flowId: string, updates?: FlowUpdates | null) {
     const current = this.getFlow(flowId);
     if (!current) return null;
-    const nextName = updates?.name ?? current.name;
+    const patch = updates ?? {};
     const currentSchedule = normalizeScheduleDays(current.scheduleDays);
     const currentScheduleTime = normalizeScheduleTime(current.scheduleTime);
-    const { yearFrom, yearTo } = resolveYearRangeUpdate(current, updates || {});
+    const { yearFrom, yearTo } = resolveYearRangeUpdate(current, patch);
     const next = normalizeFlow({
       ...current,
-      name: nextName,
-      size: updates?.size ?? current.size,
-      mix: updates?.mix ?? current.mix,
-      tags: updates?.tags ?? current.tags,
-      excludeTags: updates?.excludeTags ?? current.excludeTags,
-      relatedArtists: updates?.relatedArtists ?? current.relatedArtists,
-      scheduleDays: updates?.scheduleDays ?? current.scheduleDays,
-      scheduleTime: updates?.scheduleTime ?? current.scheduleTime,
-      deepDive: typeof updates?.deepDive === "boolean" ? updates.deepDive : current.deepDive,
-      recentListening:
-        typeof updates?.recentListening === "boolean"
-          ? updates.recentListening
-          : current.recentListening,
-      recordHistory:
-        typeof updates?.recordHistory === "boolean" ? updates.recordHistory : current.recordHistory,
-      showInLibrary:
-        typeof updates?.showInLibrary === "boolean" ? updates.showInLibrary : current.showInLibrary,
-      autoDownload:
-        typeof updates?.autoDownload === "boolean" ? updates.autoDownload : current.autoDownload,
+      ...mergeFlowPatch(current, patch),
       yearFrom,
       yearTo,
       enabled: current.enabled,
@@ -1049,11 +1102,11 @@ export const flowPlaylistConfig = {
     });
     const nextSchedule = normalizeScheduleDays(next.scheduleDays);
     const nextScheduleTime = normalizeScheduleTime(next.scheduleTime);
-    const scheduleChanged =
-      currentSchedule.length !== nextSchedule.length ||
-      currentSchedule.some((day, idx) => day !== nextSchedule[idx]) ||
-      currentScheduleTime !== nextScheduleTime;
-    if (current.enabled && (scheduleChanged || next.nextRunAt == null)) {
+    if (
+      current.enabled &&
+      (flowScheduleChanged(currentSchedule, currentScheduleTime, nextSchedule, nextScheduleTime) ||
+        next.nextRunAt == null)
+    ) {
       const now = Date.now();
       const effectiveSchedule =
         nextSchedule.length > 0 ? nextSchedule : [getDefaultScheduleDay(now)];
@@ -1091,7 +1144,7 @@ export const flowPlaylistConfig = {
     if (!stored) return null;
     const flow = { ...stored };
     flow.lastRunAt = Math.max(
-      lastRunAt != null && Number.isFinite(Number(lastRunAt)) ? Number(lastRunAt) : Date.now(),
+      Number.isFinite(lastRunAt) ? lastRunAt : Date.now(),
       (flow.lastRunAt ?? 0) + 1,
     );
     saveFlowTx(flow);
@@ -1272,44 +1325,14 @@ export const flowPlaylistConfig = {
   updateStaticPlaylist(playlistId: string, updates?: StaticPlaylistUpdates) {
     const current = this.getStaticPlaylist(playlistId);
     if (!current) return null;
-    const nextName = updates?.name ?? current.name;
+    const patch = updates ?? {};
     const next = stampEdit(
       current,
       normalizeStaticPlaylist({
         ...current,
-        name: nextName,
-        ownerUserId: updates?.ownerUserId !== undefined ? updates.ownerUserId : current.ownerUserId,
-        memberUserIds: updates?.memberUserIds ?? current.memberUserIds,
-        sourceName: updates?.sourceName ?? current.sourceName,
-        description: updates?.description !== undefined ? updates.description : current.description,
-        recordHistory:
-          typeof updates?.recordHistory === "boolean"
-            ? updates.recordHistory
-            : current.recordHistory,
-        showTrackAvailability: updates?.showTrackAvailability ?? current.showTrackAvailability,
-        sourceFlowId: updates?.sourceFlowId ?? current.sourceFlowId,
-        discoverPresetId: updates?.discoverPresetId ?? current.discoverPresetId,
-        importSource:
-          updates?.importSource !== undefined
-            ? normalizeImportSource(updates.importSource)
-            : current.importSource,
-        tracks: Array.isArray(updates?.tracks)
-          ? dedupePlaylistTracks(updates.tracks).map((track) => {
-              const previous = current.tracks.find(
-                (entry) =>
-                  entry.canonicalJobId === track.canonicalJobId &&
-                  tracksShareMembership(entry, track),
-              );
-              return {
-                ...track,
-                libraryTrackId: track.libraryTrackId ?? previous?.libraryTrackId,
-                libraryAlbumId: track.libraryAlbumId ?? previous?.libraryAlbumId,
-                membershipId: previous?.membershipId || randomUUID(),
-                addedByUserId:
-                  track.addedByUserId ??
-                  (previous ? previous.addedByUserId : addedBy(current, updates?.actorUserId)),
-              };
-            })
+        ...mergeStaticPlaylistPatch(current, patch),
+        tracks: Array.isArray(patch.tracks)
+          ? mergeStaticPlaylistTracks(current, patch.tracks, patch.actorUserId)
           : current.tracks,
         importedAt: current.importedAt,
         createdAt: current.createdAt,

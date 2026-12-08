@@ -28,9 +28,16 @@ export const findLibraryPlaylist = (
     .getStaticPlaylistsOwnedByUser(userId)
     .find(
       (playlist) =>
-        playlist.importSource?.provider === provider &&
+        playlist.importSource?.syncEnabled === true &&
+        playlist.importSource.provider === provider &&
         playlist.importSource.externalId === externalId,
     ) || null;
+
+function formatPlaylistAttemptName(name: string, sourceName: string, attempt: number) {
+  if (attempt === 1) return name;
+  if (attempt === 2) return `${name} (${sourceName})`;
+  return `${name} (${sourceName} ${attempt - 1})`;
+}
 
 export const pickAvailableName = (userId: number, name: string, sourceName = "Deezer") => {
   const taken = new Set(
@@ -38,18 +45,13 @@ export const pickAvailableName = (userId: number, name: string, sourceName = "De
       ...flowPlaylistConfig.getStaticPlaylistsOwnedByUser(userId),
       ...flowPlaylistConfig.getFlowsOwnedByUser(userId),
     ].map((entry) =>
-      String(entry?.name || "")
+      String(entry.name || "")
         .trim()
         .toLowerCase(),
     ),
   );
   for (let attempt = 1; ; attempt += 1) {
-    const candidate =
-      attempt === 1
-        ? name
-        : attempt === 2
-          ? `${name} (${sourceName})`
-          : `${name} (${sourceName} ${attempt - 1})`;
+    const candidate = formatPlaylistAttemptName(name, sourceName, attempt);
     if (!taken.has(candidate.toLowerCase())) return candidate;
   }
 };
@@ -69,7 +71,7 @@ const uniqueTerms = (values: Iterable<unknown>) => {
 
 async function getForYouPlaylists(userId: number) {
   const { body } = await getUserDiscovery(userId, 0, 0);
-  const terms = uniqueTerms([...(body.topGenres || []), ...(body.topTags || [])]);
+  const terms = uniqueTerms([...body.topGenres, ...body.topTags]);
   const results = await Promise.allSettled(terms.map(loadEditorialSearch));
   const seen = new Set();
   const playlists = [];
@@ -149,13 +151,11 @@ type SyncedPlaylistAddResponse =
 
 export function addSyncedPlaylist(user: RequestUser, source: SyncedPlaylistSource) {
   const key = `${user.id}:${source.provider}:${source.externalId}`;
-  if (!pendingAdds.has(key)) {
-    pendingAdds.set(
-      key,
-      addToLibrary(user, source).finally(() => pendingAdds.delete(key)),
-    );
-  }
-  return pendingAdds.get(key)!;
+  const existing = pendingAdds.get(key);
+  if (existing) return existing;
+  const promise = addToLibrary(user, source).finally(() => pendingAdds.delete(key));
+  pendingAdds.set(key, promise);
+  return promise;
 }
 
 export const addEditorialPlaylistToLibrary = async (user: RequestUser, value: string) => {

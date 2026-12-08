@@ -6,7 +6,7 @@ const ALGO = "aes-256-gcm";
 const IV_LEN = 12;
 const TAG_LEN = 16;
 
-export function encryptWithKey(text: string | null | undefined, key: Buffer) {
+export function encryptWithKey(text: string | null | undefined, key: Buffer | null | undefined) {
   if (text == null || text === "") return text;
   if (!key || key.length !== 32) return text;
   const iv = crypto.randomBytes(IV_LEN);
@@ -18,7 +18,7 @@ export function encryptWithKey(text: string | null | undefined, key: Buffer) {
   return PREFIX + Buffer.concat([iv, tag, enc]).toString("base64");
 }
 
-export function decryptWithKey(text: string | null | undefined, key: Buffer) {
+export function decryptWithKey(text: string | null | undefined, key: Buffer | null | undefined) {
   if (text == null || text === "") return text;
   if (typeof text !== "string" || !text.startsWith(PREFIX)) return text;
   if (!key || key.length !== 32) return text;
@@ -49,24 +49,28 @@ const SENSITIVE_PATHS = [
   ["google", "clientSecret"],
 ];
 
-type JsonObject = Record<string, unknown>;
-
 function getAt(obj: object, path: string[]) {
   let cur: unknown = obj;
   for (const p of path) {
-    if (cur == null || typeof cur !== "object") return undefined;
-    cur = (cur as JsonObject)[p];
+    if (!isRecord(cur)) return undefined;
+    cur = cur[p];
   }
   return cur;
 }
 
 function setAt(obj: object, path: string[], value: unknown) {
   const last = path.at(-1);
-  if (last === undefined) return;
-  let cur = obj as JsonObject;
+  if (last === undefined || !isRecord(obj)) return;
+  let cur: Record<string, unknown> = obj;
   for (const p of path.slice(0, -1)) {
-    if (cur[p] == null) cur[p] = {};
-    cur = cur[p] as JsonObject;
+    const next = cur[p];
+    if (!isRecord(next)) {
+      const created: Record<string, unknown> = {};
+      cur[p] = created;
+      cur = created;
+    } else {
+      cur = next;
+    }
   }
   cur[last] = value;
 }

@@ -1,4 +1,4 @@
-import { useRef, useState } from "react";
+import { useRef, useState, type ReactNode } from "react";
 import { parseResponse } from "hono/client";
 import { DotLoader } from "../../../components/DotLoader";
 import { backupClient } from "../../../utils/api/clients/backup.ts";
@@ -42,7 +42,7 @@ export function BackupGroup() {
       try {
         res = await backupClient.$get();
       } catch (error) {
-        if (!isReauthRequiredError(error) || !(await promptReauth())) throw error;
+        if (!isReauthRequiredError(error) || !(await promptReauth(error))) throw error;
         res = await backupClient.$get();
       }
       const url = URL.createObjectURL(await res.blob());
@@ -79,6 +79,70 @@ export function BackupGroup() {
     }
   };
 
+  let restoreRow: ReactNode;
+  if (restore.step === "confirm") {
+    restoreRow = (
+      <SettingsRow
+        label={`Restore ${restore.file.name}?`}
+        help="Everything on this server is replaced and everyone is signed out."
+      >
+        <button
+          type="button"
+          className="btn btn-ghost btn-sm"
+          onClick={() => setRestore({ step: "idle" })}
+          disabled={restore.uploading}
+        >
+          Cancel
+        </button>
+        <button
+          type="button"
+          className="btn btn-danger btn-sm"
+          onClick={() => void restoreFrom(restore.file)}
+          disabled={restore.uploading}
+        >
+          {restore.uploading ? <DotLoader size="xs" label={null} /> : null}
+          Restore
+        </button>
+      </SettingsRow>
+    );
+  } else if (restore.step === "restarting") {
+    restoreRow = (
+      <SettingsRow
+        label="Restoring"
+        help="Aurral is restarting. This page reloads when it is back."
+      />
+    );
+  } else {
+    restoreRow = (
+      <SettingsRow
+        label="Restore"
+        help={
+          restore.error ?? "Replaces everything on this server with a backup, then restarts Aurral."
+        }
+        tone={restore.error ? "error" : "default"}
+      >
+        <input
+          ref={fileInput}
+          type="file"
+          accept=".zip,application/zip"
+          hidden
+          onChange={(event) => {
+            const file = event.target.files?.[0];
+            event.target.value = "";
+            if (file) setRestore({ step: "confirm", file });
+          }}
+        />
+        <button
+          type="button"
+          className="btn btn-secondary btn-sm"
+          onClick={() => fileInput.current?.click()}
+        >
+          Choose backup
+        </button>
+      </SettingsRow>
+    );
+  }
+
   return (
     <SettingsGroup title="Backup">
       <SettingsRow
@@ -95,63 +159,7 @@ export function BackupGroup() {
           Download backup
         </button>
       </SettingsRow>
-      {restore.step === "confirm" ? (
-        <SettingsRow
-          label={`Restore ${restore.file.name}?`}
-          help="Everything on this server is replaced and everyone is signed out."
-        >
-          <button
-            type="button"
-            className="btn btn-ghost btn-sm"
-            onClick={() => setRestore({ step: "idle" })}
-            disabled={restore.uploading}
-          >
-            Cancel
-          </button>
-          <button
-            type="button"
-            className="btn btn-danger btn-sm"
-            onClick={() => void restoreFrom(restore.file)}
-            disabled={restore.uploading}
-          >
-            {restore.uploading ? <DotLoader size="xs" label={null} /> : null}
-            Restore
-          </button>
-        </SettingsRow>
-      ) : restore.step === "restarting" ? (
-        <SettingsRow
-          label="Restoring"
-          help="Aurral is restarting. This page reloads when it is back."
-        />
-      ) : (
-        <SettingsRow
-          label="Restore"
-          help={
-            restore.error ??
-            "Replaces everything on this server with a backup, then restarts Aurral."
-          }
-          tone={restore.error ? "error" : "default"}
-        >
-          <input
-            ref={fileInput}
-            type="file"
-            accept=".zip,application/zip"
-            hidden
-            onChange={(event) => {
-              const file = event.target.files?.[0];
-              event.target.value = "";
-              if (file) setRestore({ step: "confirm", file });
-            }}
-          />
-          <button
-            type="button"
-            className="btn btn-secondary btn-sm"
-            onClick={() => fileInput.current?.click()}
-          >
-            Choose backup
-          </button>
-        </SettingsRow>
-      )}
+      {restoreRow}
     </SettingsGroup>
   );
 }

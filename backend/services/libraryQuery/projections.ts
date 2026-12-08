@@ -7,14 +7,15 @@ import { getManagementMap } from "../libraryManagementStore.ts";
 import { selectCanonicalFile } from "../canonicalFileSelector.ts";
 import {
   albumMediaCondition,
+  appendMediaScope,
   buildLibraryFromRows,
   CANONICAL_FROM,
   CANONICAL_SELECT,
   getScopedLibrary,
   libraryArtistOrder,
   MAX_ARTIST_PROJECTION_PAGE_SIZE,
-  mediaSourcePredicate,
   normalizeLookupValues,
+  normalizePositiveIds,
   normalizeSource,
   parseSources,
   TRACK_OWNERSHIP_BATCH_SIZE,
@@ -23,7 +24,13 @@ import {
   type LibraryScope,
 } from "./core.ts";
 import { recentMediaFilter } from "./pageSql.ts";
-import { resolveLibraryReferenceIds } from "./scoped.ts";
+import {
+  ALBUM_REFERENCE_COLUMNS,
+  resolveLibraryReferenceIds,
+  TRACK_REFERENCE_COLUMNS,
+} from "./scoped.ts";
+
+const orNull = (value: string | null | undefined) => value || null;
 
 export function getLibraryArtistMbids({
   source = null,
@@ -35,12 +42,7 @@ export function getLibraryArtistMbids({
   const sourceFilter = normalizeSource(source);
   const parameters: unknown[] = [...references];
   const conditions: string[] = [`artist.mbid IN (${references.map(() => "?").join(",")})`];
-  const sourceClause = mediaSourcePredicate(sourceFilter, "media");
-  if (sourceClause.sql) {
-    conditions.push(sourceClause.sql);
-    parameters.push(...sourceClause.parameters);
-  }
-  if (availableOnly === true) conditions.push("media.available = 1");
+  appendMediaScope(conditions, parameters, sourceFilter, availableOnly);
   const rows = db
     .prepare<unknown[], { mbid: string | null }>(
       `SELECT DISTINCT artist.mbid AS mbid
@@ -51,41 +53,39 @@ export function getLibraryArtistMbids({
   return new Set(rows.map((row) => row.mbid).filter(Boolean));
 }
 
-const libraryArtistProjection = (row: LibraryArtistProjectionRow) => {
-  const metadata = readLibraryMetadata(row.metadata_json) || {};
-  const sources = new Set(
-    String(row.sources || "")
-      .split(",")
-      .map((source) => source.trim())
-      .filter(Boolean),
-  );
-  const management = getManagementMap("artist").get(Number(row.id)) || null;
+const libraryArtistProjection = (
+  row: LibraryArtistProjectionRow,
+  artistManagement: ReturnType<typeof getManagementMap>,
+) => {
+  const metadata = readLibraryMetadata(row.metadata_json) ?? {};
+  const management = artistManagement.get(Number(row.id)) ?? null;
+  const fallbackAdded = row.created_at ? new Date(row.created_at).toISOString() : null;
   return {
     id: String(row.id),
     managed: Boolean(management),
     monitorMode: management?.monitorMode ?? null,
-    mbid: row.mbid || null,
+    mbid: orNull(row.mbid),
     artistName: row.name,
     name: row.name,
     sortName: row.sort_name || row.name,
     images: Array.isArray(metadata.images) ? metadata.images : [],
-    addedAt: metadata.added || (row.created_at ? new Date(row.created_at).toISOString() : null),
+    addedAt: metadata.added || fallbackAdded,
     monitored: metadata.monitored === true,
     statistics: {
       albumCount: Number(row.album_count || 0),
       trackCount: Number(row.track_count || 0),
       sizeOnDisk: Number(row.size_on_disk || 0),
     },
-    sources: [...sources].sort(),
+    sources: [...new Set(parseSources(row.sources))].sort(),
     available: Boolean(row.available),
   };
 };
 
 const libraryArtistKeyProjection = (row: LibraryArtistKeyRow) => {
-  const metadata = readLibraryMetadata(row.metadata_json) || {};
+  const metadata = readLibraryMetadata(row.metadata_json) ?? {};
   return {
     id: String(row.id),
-    mbid: row.mbid || null,
+    mbid: orNull(row.mbid),
     foreignArtistId: metadata.foreignArtistId || row.mbid || row.identity_key,
     name: row.name,
     artistName: row.name,
@@ -97,13 +97,12 @@ export function getLibraryArtistNames() {
 }
 
 export function getLibraryArtistKeyProjection() {
-  const rows = db
+  return db
     .prepare<[], LibraryArtistKeyRow>(
-      `SELECT id, identity_key, mbid, name, metadata_json
-     FROM library_artists`,
+      `SELECT id, identity_key, mbid, name, metadata_json FROM library_artists`,
     )
-    .all();
-  return rows.map(libraryArtistKeyProjection);
+    .all()
+    .map(libraryArtistKeyProjection);
 }
 
 export function getLibraryArtistsSignature() {
@@ -112,8 +111,8 @@ export function getLibraryArtistsSignature() {
       `SELECT COUNT(*) AS count, COALESCE(MAX(id), 0) AS maxId, CAST(COALESCE(SUM(updated_at), 0) AS TEXT) AS updatedAt
      FROM library_artists`,
     )
-    .get()!;
-  return `${row.count}:${row.maxId}:${row.updatedAt}`;
+    .get();
+  return row ? `${row.count}:${row.maxId}:${row.updatedAt}` : "0:0:0";
 }
 
 export function sampleLibraryArtistsForDiscovery({
@@ -134,7 +133,7 @@ export function sampleLibraryArtistsForDiscovery({
     .filter((row) => !recentIds.has(row.id))
     .slice(0, Math.max(0, randomLimit));
   const toSeed = (profileBucket: string) => (row: Pick<LibraryArtistsRow, "mbid" | "name">) => ({
-    mbid: row.mbid || null,
+    mbid: orNull(row.mbid),
     artistName: row.name,
     source: "library",
     profileBucket,
@@ -169,69 +168,83 @@ type LibraryArtistProjectionRow = Pick<
   available: number;
 };
 
-function buildLibraryArtistProjectionQuery({
-  page = 1,
-  pageSize = 100,
-  offset = null,
-  reference = null,
-  artistIds = null,
-}: LibraryArtistProjectionOptions = {}) {
-  const normalizedPage = Math.max(1, Number.parseInt(String(page), 10) || 1);
+function buildArtistReferenceCondition(references: string[]) {
+  const list = references.map(() => "?").join(",");
+  const lowerList = references.map(() => "lower(?)").join(",");
+  return {
+    sql: `(
+      artist.id IN (${list}) OR
+      artist.mbid IN (${list}) OR
+      artist.identity_key IN (${list}) OR
+      CAST(json_extract(artist.metadata_json, '$.id') AS TEXT) IN (${list}) OR
+      CAST(json_extract(artist.metadata_json, '$.foreignArtistId') AS TEXT) IN (${list}) OR
+      lower(artist.name) IN (${lowerList})
+    )`,
+    parameters: [
+      ...references,
+      ...references,
+      ...references,
+      ...references,
+      ...references,
+      ...references,
+    ],
+  };
+}
+
+function resolveArtistProjectionPagination(options: LibraryArtistProjectionOptions) {
+  const normalizedPage = Math.max(1, Number.parseInt(String(options.page ?? 1), 10) || 1);
   const normalizedPageSize = Math.min(
     MAX_ARTIST_PROJECTION_PAGE_SIZE,
-    Math.max(1, Number.parseInt(String(pageSize), 10) || 100),
+    Math.max(1, Number.parseInt(String(options.pageSize ?? 100), 10) || 100),
   );
   const normalizedOffset =
-    offset == null
+    options.offset == null
       ? (normalizedPage - 1) * normalizedPageSize
-      : Math.max(0, Number.parseInt(String(offset), 10) || 0);
-  const references = normalizeLookupValues(reference == null ? [] : [reference]);
+      : Math.max(0, Number.parseInt(String(options.offset), 10) || 0);
+  return { normalizedPageSize, normalizedOffset };
+}
+
+function buildLibraryArtistProjectionQuery(options: LibraryArtistProjectionOptions = {}) {
+  const { normalizedPageSize, normalizedOffset } = resolveArtistProjectionPagination(options);
+  const references = normalizeLookupValues(options.reference == null ? [] : [options.reference]);
   const parameters: unknown[] = [];
   const where: string[] = [];
   if (references.length) {
-    where.push(`(
-      artist.id IN (${references.map(() => "?").join(",")}) OR
-      artist.mbid IN (${references.map(() => "?").join(",")}) OR
-      artist.identity_key IN (${references.map(() => "?").join(",")}) OR
-      CAST(json_extract(artist.metadata_json, '$.id') AS TEXT) IN (${references.map(() => "?").join(",")}) OR
-      CAST(json_extract(artist.metadata_json, '$.foreignArtistId') AS TEXT) IN (${references.map(() => "?").join(",")}) OR
-      lower(artist.name) IN (${references.map(() => "lower(?)").join(",")})
-    )`);
-    parameters.push(
-      ...references,
-      ...references,
-      ...references,
-      ...references,
-      ...references,
-      ...references,
-    );
+    const refClause = buildArtistReferenceCondition(references);
+    where.push(refClause.sql);
+    parameters.push(...refClause.parameters);
   }
-  const ids = Array.isArray(artistIds) ? artistIds : null;
+  const ids = Array.isArray(options.artistIds) ? options.artistIds : null;
   if (ids) {
     where.push(`artist.id IN (${ids.map(() => "?").join(",") || "NULL"})`);
     parameters.push(...ids);
   }
   const whereSql = where.length ? `WHERE ${where.join(" AND ")}` : "";
-  const limit = references.length || ids ? "" : "LIMIT ? OFFSET ?";
-  if (!references.length && !ids) {
-    parameters.push(normalizedPageSize, normalizedOffset);
-  }
+  const paginated = !references.length && !ids;
+  if (paginated) parameters.push(normalizedPageSize, normalizedOffset);
   return {
     parameters,
     sql: `
     WITH artist_page AS MATERIALIZED (
-      SELECT
-        artist.id,
-        artist.identity_key,
-        artist.mbid,
-        artist.name,
-        artist.sort_name,
-        artist.metadata_json,
-        artist.created_at
+      SELECT artist.id, artist.sort_name, artist.name
       FROM library_artists AS artist
       ${whereSql}
       ORDER BY artist.sort_name COLLATE NOCASE, artist.name COLLATE NOCASE, artist.id
-      ${limit}
+      ${paginated ? "LIMIT ? OFFSET ?" : ""}
+    ), stats AS MATERIALIZED (
+      SELECT
+        artist.id,
+        COUNT(DISTINCT album.id) AS album_count,
+        COUNT(DISTINCT album_track.track_id) AS track_count,
+        COALESCE(SUM(CASE WHEN media.available = 1 AND media.source != 'friend' THEN media.size ELSE 0 END), 0) AS size_on_disk,
+        GROUP_CONCAT(DISTINCT media.source) AS sources,
+        MAX(CASE WHEN media.available = 1 THEN 1 ELSE 0 END) AS available
+      FROM artist_page AS artist
+      LEFT JOIN library_albums AS album ON album.artist_id = artist.id
+      LEFT JOIN library_album_tracks AS album_track ON album_track.album_id = album.id
+      LEFT JOIN library_media_files AS media ON media.track_id = album_track.track_id
+        AND (media.album_id = album_track.album_id OR media.album_id IS NULL)
+      GROUP BY artist.id
     )
     SELECT
       artist.id,
@@ -241,17 +254,13 @@ function buildLibraryArtistProjectionQuery({
       artist.sort_name,
       artist.metadata_json,
       artist.created_at,
-      COUNT(DISTINCT album.id) AS album_count,
-      COUNT(DISTINCT album_track.track_id) AS track_count,
-      COALESCE(SUM(CASE WHEN media.available = 1 AND media.source != 'friend' THEN media.size ELSE 0 END), 0) AS size_on_disk,
-      GROUP_CONCAT(DISTINCT media.source) AS sources,
-      MAX(CASE WHEN media.available = 1 THEN 1 ELSE 0 END) AS available
-    FROM artist_page AS artist
-    LEFT JOIN library_albums AS album ON album.artist_id = artist.id
-    LEFT JOIN library_album_tracks AS album_track ON album_track.album_id = album.id
-    LEFT JOIN library_media_files AS media ON media.track_id = album_track.track_id
-      AND (media.album_id = album_track.album_id OR media.album_id IS NULL)
-    GROUP BY artist.id
+      stats.album_count,
+      stats.track_count,
+      stats.size_on_disk,
+      stats.sources,
+      stats.available
+    FROM stats
+    JOIN library_artists AS artist ON artist.id = stats.id
     ORDER BY artist.sort_name COLLATE NOCASE, artist.name COLLATE NOCASE, artist.id
   `,
   };
@@ -262,7 +271,8 @@ export function getLibraryArtistProjection(options: LibraryArtistProjectionOptio
   const rows = db
     .prepare<unknown[], LibraryArtistProjectionRow>(query.sql)
     .all(...query.parameters);
-  return rows.map(libraryArtistProjection);
+  const artistManagement = getManagementMap("artist");
+  return rows.map((row) => libraryArtistProjection(row, artistManagement));
 }
 
 export function getRecentlyAddedLibraryArtists({
@@ -377,18 +387,19 @@ type LibraryDateAlbumRow = Pick<
 };
 
 const libraryDateAlbumProjection = (row: LibraryDateAlbumRow) => {
-  const metadata = readLibraryMetadata(row.metadata_json) || {};
+  const metadata = readLibraryMetadata(row.metadata_json) ?? {};
   const sources = parseSources(row.sources);
-  const management = getManagementMap("album").get(Number(row.id)) || null;
+  const management = getManagementMap("album").get(Number(row.id)) ?? null;
   const trackCount = Number(row.track_count || 0);
   const availableTrackCount = Number(row.available_track_count || 0);
+  const percentOfTracks = trackCount > 0 ? Math.round((availableTrackCount / trackCount) * 100) : 0;
   return {
     id: String(row.id),
     artistId: String(row.artist_id),
     artistName: row.artist_name,
-    artistMbid: row.artist_mbid || null,
-    mbid: row.mbid || null,
-    releaseGroupMbid: row.release_group_mbid || null,
+    artistMbid: orNull(row.artist_mbid),
+    mbid: orNull(row.mbid),
+    releaseGroupMbid: orNull(row.release_group_mbid),
     albumName: row.title,
     title: row.title,
     releaseDate: row.release_date,
@@ -398,65 +409,57 @@ const libraryDateAlbumProjection = (row: LibraryDateAlbumRow) => {
     source: sources.length === 1 ? sources[0] : null,
     sources,
     available: Boolean(row.available),
-    albumType: metadata.albumType || metadata.releaseType || null,
+    albumType: orNull(metadata.albumType) ?? orNull(metadata.releaseType),
     trackCount,
     availableTrackCount,
     statistics: {
       trackCount,
       trackFileCount: availableTrackCount,
       sizeOnDisk: Number(row.size_on_disk || 0),
-      percentOfTracks: trackCount > 0 ? Math.round((availableTrackCount / trackCount) * 100) : 0,
+      percentOfTracks,
     },
   };
 };
 
-export function getLibraryAlbumsByReleaseDate({
-  from,
-  to = null,
-  limit = 100,
-  missingOnly = false,
-  artistIds = [],
-}: {
-  from?: string | null;
-  to?: string | null;
-  limit?: number | string;
-  missingOnly?: boolean;
-  artistIds?: unknown[];
-} = {}) {
-  const fromDate = String(from || "").trim();
-  const toDate = String(to || "").trim();
+const MISSING_OWNED_MEDIA_CONDITION = `NOT EXISTS (
+  SELECT 1
+  FROM library_album_tracks AS owned_relation
+  JOIN library_media_files AS owned_media
+    ON owned_media.track_id = owned_relation.track_id
+    AND (owned_media.album_id = owned_relation.album_id OR owned_media.album_id IS NULL)
+  WHERE owned_relation.album_id = album.id
+    AND owned_media.available = 1
+)`;
+
+export function getLibraryAlbumsByReleaseDate(
+  options: {
+    from?: string | null;
+    to?: string | null;
+    limit?: number | string;
+    missingOnly?: boolean;
+    artistIds?: unknown[];
+  } = {},
+) {
+  const fromDate = String(options.from || "").trim();
   if (!fromDate) return [];
+  const toDate = String(options.to || "").trim();
   const conditions = ["album.release_date >= ?"];
   const parameters: (string | number)[] = [fromDate];
   if (toDate) {
     conditions.push("album.release_date <= ?");
     parameters.push(toDate);
   }
-  const libraryArtistIds = [
-    ...new Set(
-      (Array.isArray(artistIds) ? artistIds : [])
-        .map((value) => Number(value))
-        .filter((value) => Number.isSafeInteger(value) && value > 0),
-    ),
-  ];
-  if (Array.isArray(artistIds) && artistIds.length > 0) {
+  if (Array.isArray(options.artistIds) && options.artistIds.length > 0) {
+    const libraryArtistIds = normalizePositiveIds(options.artistIds);
     if (!libraryArtistIds.length) return [];
     conditions.push("album.artist_id IN (SELECT CAST(value AS INTEGER) FROM json_each(?))");
     parameters.push(JSON.stringify(libraryArtistIds));
   }
-  if (missingOnly === true) {
-    conditions.push(`NOT EXISTS (
-      SELECT 1
-      FROM library_album_tracks AS owned_relation
-      JOIN library_media_files AS owned_media
-        ON owned_media.track_id = owned_relation.track_id
-        AND (owned_media.album_id = owned_relation.album_id OR owned_media.album_id IS NULL)
-      WHERE owned_relation.album_id = album.id
-        AND owned_media.available = 1
-    )`);
-  }
-  parameters.push(Math.min(1000, Math.max(1, Number.parseInt(String(limit), 10) || 100)));
-  const rows = db
+  if (options.missingOnly === true) conditions.push(MISSING_OWNED_MEDIA_CONDITION);
+  parameters.push(
+    Math.min(1000, Math.max(1, Number.parseInt(String(options.limit ?? 100), 10) || 100)),
+  );
+  return db
     .prepare<unknown[], LibraryDateAlbumRow>(`
     WITH date_albums AS MATERIALIZED (
       SELECT
@@ -491,8 +494,8 @@ export function getLibraryAlbumsByReleaseDate({
     GROUP BY album.id
     ORDER BY album.release_date DESC, album.id DESC
   `)
-    .all(...parameters);
-  return rows.map(libraryDateAlbumProjection);
+    .all(...parameters)
+    .map(libraryDateAlbumProjection);
 }
 
 export function getLibraryIndexLastModified() {
@@ -529,25 +532,14 @@ export function getLibraryTrackPath(
   const [albumId] = resolveLibraryReferenceIds(
     "library_albums",
     [albumValue],
-    [
-      "identity_key",
-      "mbid",
-      "release_group_mbid",
-      "CAST(CASE WHEN json_valid(metadata_json) THEN json_extract(metadata_json, '$.id') END AS TEXT)",
-    ],
+    ALBUM_REFERENCE_COLUMNS,
   );
   const [trackId] = resolveLibraryReferenceIds(
     "library_tracks",
     [trackValue],
-    [
-      "identity_key",
-      "mbid",
-      "CAST(CASE WHEN json_valid(metadata_json) THEN json_extract(metadata_json, '$.id') END AS TEXT)",
-    ],
+    TRACK_REFERENCE_COLUMNS,
   );
-  const album = albumId ? { id: albumId } : null;
-  const track = trackId ? { id: trackId } : null;
-  if (!album || !track) return null;
+  if (!albumId || !trackId) return null;
 
   const files = db
     .prepare<
@@ -569,11 +561,8 @@ export function getLibraryTrackPath(
        AND (media.album_id = ? OR media.album_id IS NULL)
      ORDER BY media.path COLLATE NOCASE`,
     )
-    .all(album.id, track.id, album.id);
-  return (
-    selectCanonicalFile(files, album.id, getManagementMap("album").has(Number(album.id)))?.path ||
-    null
-  );
+    .all(albumId, trackId, albumId);
+  return selectCanonicalFile(files, albumId, getManagementMap("album").has(albumId))?.path || null;
 }
 
 export function getLibraryTrack({
@@ -588,59 +577,92 @@ export function getLibraryTrack({
   const [resolvedTrackId] = resolveLibraryReferenceIds(
     "library_tracks",
     [reference],
-    [
-      "identity_key",
-      "mbid",
-      "CAST(CASE WHEN json_valid(metadata_json) THEN json_extract(metadata_json, '$.id') END AS TEXT)",
-    ],
+    TRACK_REFERENCE_COLUMNS,
   );
   if (!resolvedTrackId) return { artists: [], albums: [], tracks: [] };
   const conditions = ["track.id = ?"];
   const parameters = [resolvedTrackId];
-  if (albumId !== null && albumId !== undefined && String(albumId).trim()) {
+  if (albumId !== null && String(albumId).trim()) {
     conditions.push("album.id = ?");
     parameters.push(Number(albumId));
   }
-
-  return getScopedLibrary({
-    source,
-    availableOnly,
-    conditions,
-    parameters,
-  });
+  return getScopedLibrary({ source, availableOnly, conditions, parameters });
 }
 
-export function getLibraryTrackOwnership({
-  trackMbid = null,
-  artistName = null,
-  trackName = null,
-  source = null,
-}: LibraryScope & {
-  trackMbid?: string | null;
-  artistName?: string | null;
-  trackName?: string | null;
-} = {}) {
-  const sourceFilter = normalizeSource(source);
-  const conditions: string[] = ["media.available = 1"];
-  const parameters: unknown[] = [];
-  const sourceClause = mediaSourcePredicate(sourceFilter, "media");
-  if (sourceClause.sql) {
-    conditions.push(sourceClause.sql);
-    parameters.push(...sourceClause.parameters);
+function appendAlbumOwnershipScope(
+  conditions: string[],
+  parameters: unknown[],
+  {
+    albumMbid,
+    releaseMbid,
+    albumName,
+  }: {
+    albumMbid?: string | null;
+    releaseMbid?: string | null;
+    albumName?: string | null;
+  },
+) {
+  const mbids = [
+    ...new Set(
+      [albumMbid, releaseMbid]
+        .map((value) =>
+          String(value || "")
+            .trim()
+            .toLowerCase(),
+        )
+        .filter(Boolean),
+    ),
+  ];
+  const title = String(albumName || "").trim();
+  if (mbids.length) {
+    const albumClauses: string[] = [];
+    for (const id of mbids) {
+      albumClauses.push("lower(album.release_group_mbid) = ?", "lower(album.mbid) = ?");
+      parameters.push(id, id);
+    }
+    if (title) {
+      albumClauses.push(
+        "(COALESCE(album.release_group_mbid, '') = '' AND COALESCE(album.mbid, '') = '' AND album.title = ? COLLATE NOCASE)",
+      );
+      parameters.push(title);
+    }
+    conditions.push(`(${albumClauses.join(" OR ")})`);
+  } else if (title) {
+    conditions.push("album.title = ? COLLATE NOCASE");
+    parameters.push(title);
   }
+}
 
-  const mbid = String(trackMbid || "").trim();
+export function getLibraryTrackOwnership(
+  options: LibraryScope & {
+    trackMbid?: string | null;
+    artistName?: string | null;
+    trackName?: string | null;
+    albumMbid?: string | null;
+    releaseMbid?: string | null;
+    albumName?: string | null;
+  } = {},
+) {
+  const sourceFilter = normalizeSource(options.source ?? null);
+  const conditions: string[] = [];
+  const parameters: unknown[] = [];
+  appendMediaScope(conditions, parameters, sourceFilter, true);
+
+  const mbid = String(options.trackMbid || "").trim();
   if (mbid) {
     conditions.push("track.mbid = ?");
     parameters.push(mbid);
   } else {
-    const artist = String(artistName || "").trim();
-    const title = String(trackName || "").trim();
+    const artist = String(options.artistName || "").trim();
+    const title = String(options.trackName || "").trim();
     if (!artist || !title) return false;
-    conditions.push("track.title = ? COLLATE NOCASE");
-    conditions.push("(track.artist_name = ? COLLATE NOCASE OR artist.name = ? COLLATE NOCASE)");
+    conditions.push(
+      "track.title = ? COLLATE NOCASE",
+      "(track.artist_name = ? COLLATE NOCASE OR artist.name = ? COLLATE NOCASE)",
+    );
     parameters.push(title, artist, artist);
   }
+  appendAlbumOwnershipScope(conditions, parameters, options);
 
   return Boolean(
     db
@@ -670,18 +692,73 @@ type LibraryTrackOwnershipReference = {
 function normalizeTrackOwnershipReference(
   track: LibraryTrackOwnershipInput | null | undefined,
 ): LibraryTrackOwnershipReference | null {
-  const trackMbid = String(track?.trackMbid || "").trim() || null;
-  const artistName = String(track?.artistName || "").trim();
-  const trackName = String(track?.trackName || "").trim();
+  if (!track) return null;
+  const trackMbid = orNull(track.trackMbid?.trim());
+  const artistName = (track.artistName || "").trim();
+  const trackName = (track.trackName || "").trim();
   const nameKey =
     artistName && trackName ? `${artistName.toLowerCase()}\u0000${trackName.toLowerCase()}` : null;
   if (!trackMbid && !nameKey) return null;
   return { trackMbid, trackName: nameKey ? trackName : null, nameKey };
 }
 
-function getTrackOwnershipReferenceKey(reference: LibraryTrackOwnershipReference | null) {
-  if (!reference) return "";
-  return `${reference.trackMbid ?? ""}\u0001${reference.nameKey ?? ""}`;
+function queryOwnershipBatch(
+  batch: LibraryTrackOwnershipReference[],
+  sourceFilter: string | null,
+  ownedMbids: Set<string>,
+  ownedNames: Set<string>,
+  ownedUntaggedNames: Set<string>,
+) {
+  const conditions: string[] = [];
+  const parameters: unknown[] = [];
+  appendMediaScope(conditions, parameters, sourceFilter, true);
+
+  const mbids = [
+    ...new Set(batch.flatMap((reference) => (reference.trackMbid ? [reference.trackMbid] : []))),
+  ];
+  const titles = [
+    ...new Set(batch.flatMap((reference) => (reference.trackName ? [reference.trackName] : []))),
+  ];
+  const referenceConditions: string[] = [];
+  if (mbids.length) {
+    referenceConditions.push(`track.mbid IN (${mbids.map(() => "?").join(",")})`);
+    parameters.push(...mbids);
+  }
+  if (titles.length) {
+    referenceConditions.push(`track.title COLLATE NOCASE IN (${titles.map(() => "?").join(",")})`);
+    parameters.push(...titles);
+  }
+  const rows = db
+    .prepare<
+      unknown[],
+      {
+        track_mbid: string | null;
+        track_artist_name: string | null;
+        artist_name: string;
+        track_title: string;
+      }
+    >(
+      `SELECT track.mbid AS track_mbid,
+            track.artist_name AS track_artist_name,
+            artist.name AS artist_name,
+            track.title AS track_title
+     ${CANONICAL_FROM}
+     WHERE ${conditions.join(" AND ")}
+       AND (${referenceConditions.join(" OR ")})`,
+    )
+    .all(...parameters);
+  for (const row of rows) {
+    const trackMbid = (row.track_mbid || "").trim();
+    if (trackMbid) ownedMbids.add(trackMbid);
+    const trackName = row.track_title.trim();
+    for (const credit of [row.track_artist_name, row.artist_name]) {
+      const artistName = (credit || "").trim();
+      if (!artistName || !trackName) continue;
+      const nameKey = `${artistName.toLowerCase()}\u0000${trackName.toLowerCase()}`;
+      ownedNames.add(nameKey);
+      if (!trackMbid) ownedUntaggedNames.add(nameKey);
+    }
+  }
 }
 
 export function getLibraryTrackOwnershipBatch(
@@ -692,8 +769,9 @@ export function getLibraryTrackOwnershipBatch(
   const references = (Array.isArray(tracks) ? tracks : []).map(normalizeTrackOwnershipReference);
   const uniqueReferences = new Map<string, LibraryTrackOwnershipReference>();
   for (const reference of references) {
-    const key = getTrackOwnershipReferenceKey(reference);
-    if (key && !uniqueReferences.has(key)) uniqueReferences.set(key, reference!);
+    if (!reference) continue;
+    const key = `${reference.trackMbid ?? ""}\u0001${reference.nameKey ?? ""}`;
+    if (!uniqueReferences.has(key)) uniqueReferences.set(key, reference);
   }
 
   const ownedMbids = new Set<string>();
@@ -701,63 +779,13 @@ export function getLibraryTrackOwnershipBatch(
   const ownedUntaggedNames = new Set<string>();
   const values = [...uniqueReferences.values()];
   for (let index = 0; index < values.length; index += TRACK_OWNERSHIP_BATCH_SIZE) {
-    const batch = values.slice(index, index + TRACK_OWNERSHIP_BATCH_SIZE);
-    const conditions: string[] = ["media.available = 1"];
-    const parameters: unknown[] = [];
-    const sourceClause = mediaSourcePredicate(sourceFilter, "media");
-    if (sourceClause.sql) {
-      conditions.push(sourceClause.sql);
-      parameters.push(...sourceClause.parameters);
-    }
-    const mbids = [
-      ...new Set(batch.flatMap((reference) => (reference.trackMbid ? [reference.trackMbid] : []))),
-    ];
-    const titles = [
-      ...new Set(batch.flatMap((reference) => (reference.trackName ? [reference.trackName] : []))),
-    ];
-    const referenceConditions: string[] = [];
-    if (mbids.length) {
-      referenceConditions.push(`track.mbid IN (${mbids.map(() => "?").join(",")})`);
-      parameters.push(...mbids);
-    }
-    if (titles.length) {
-      referenceConditions.push(
-        `track.title COLLATE NOCASE IN (${titles.map(() => "?").join(",")})`,
-      );
-      parameters.push(...titles);
-    }
-    const rows = db
-      .prepare<
-        unknown[],
-        {
-          track_mbid: string | null;
-          track_artist_name: string | null;
-          artist_name: string;
-          track_title: string;
-        }
-      >(
-        `SELECT track.mbid AS track_mbid,
-              track.artist_name AS track_artist_name,
-              artist.name AS artist_name,
-              track.title AS track_title
-       ${CANONICAL_FROM}
-       WHERE ${conditions.join(" AND ")}
-         AND (${referenceConditions.join(" OR ")})`,
-      )
-      .all(...parameters);
-    for (const row of rows) {
-      const trackMbid = String(row.track_mbid || "").trim();
-      if (trackMbid) ownedMbids.add(trackMbid);
-      const trackName = String(row.track_title || "").trim();
-      for (const credit of [row.track_artist_name, row.artist_name]) {
-        const artistName = String(credit || "").trim();
-        if (artistName && trackName) {
-          const nameKey = `${artistName.toLowerCase()}\u0000${trackName.toLowerCase()}`;
-          ownedNames.add(nameKey);
-          if (!trackMbid) ownedUntaggedNames.add(nameKey);
-        }
-      }
-    }
+    queryOwnershipBatch(
+      values.slice(index, index + TRACK_OWNERSHIP_BATCH_SIZE),
+      sourceFilter,
+      ownedMbids,
+      ownedNames,
+      ownedUntaggedNames,
+    );
   }
 
   return references.map((reference) => {
@@ -776,12 +804,7 @@ export function getLibraryTrackCount({ source = null, availableOnly = false }: L
   const sourceFilter = normalizeSource(source);
   const conditions: string[] = [];
   const parameters: unknown[] = [];
-  const sourceClause = mediaSourcePredicate(sourceFilter, "media");
-  if (sourceClause.sql) {
-    conditions.push(sourceClause.sql);
-    parameters.push(...sourceClause.parameters);
-  }
-  if (availableOnly === true) conditions.push("media.available = 1");
+  appendMediaScope(conditions, parameters, sourceFilter, availableOnly);
   const where = conditions.length ? `WHERE ${conditions.join(" AND ")}` : "";
   return Number(
     db
@@ -802,12 +825,7 @@ export function getLibraryTrackSample({
   const sourceFilter = normalizeSource(source);
   const conditions: string[] = [];
   const parameters: unknown[] = [];
-  const sourceClause = mediaSourcePredicate(sourceFilter, "media");
-  if (sourceClause.sql) {
-    conditions.push(sourceClause.sql);
-    parameters.push(...sourceClause.parameters);
-  }
-  if (availableOnly === true) conditions.push("media.available = 1");
+  appendMediaScope(conditions, parameters, sourceFilter, availableOnly);
   const where = conditions.length ? `WHERE ${conditions.join(" AND ")}` : "";
   const boundedLimit = Math.min(500, Math.max(1, Number.parseInt(String(limit), 10) || 100));
   const rows = db
@@ -845,12 +863,13 @@ function parseLibraryFavoriteId(value: unknown) {
 }
 
 export function getLibraryFavoriteTargetKeys(values: unknown[] = []) {
-  const targets = (Array.isArray(values) ? values : []).map(parseLibraryFavoriteId).filter(Boolean);
+  const targets = (Array.isArray(values) ? values : [])
+    .map(parseLibraryFavoriteId)
+    .filter((target): target is NonNullable<typeof target> => target !== null);
   const found = new Set<string>();
   for (const [kind, table] of Object.entries(CANONICAL_FAVORITE_TABLES)) {
-    const keys = [
-      ...new Set(targets.filter((target) => target!.kind === kind).map((target) => target!.key)),
-    ];
+    const matching = targets.filter((target) => target.kind === kind);
+    const keys = [...new Set(matching.map((target) => target.key))];
     if (!keys.length) continue;
     const rows = db
       .prepare<unknown[], { identity_key: string }>(
@@ -859,10 +878,10 @@ export function getLibraryFavoriteTargetKeys(values: unknown[] = []) {
       )
       .all(...keys);
     for (const row of rows) {
-      for (const target of targets) {
-        if (target!.kind !== kind || target!.key !== row.identity_key) continue;
-        found.add(`${kind}:${target!.rawKey}`);
-        found.add(`${kind}:${encodeURIComponent(target!.key)}`);
+      for (const target of matching) {
+        if (target.key !== row.identity_key) continue;
+        found.add(`${kind}:${target.rawKey}`);
+        found.add(`${kind}:${encodeURIComponent(target.key)}`);
       }
     }
   }

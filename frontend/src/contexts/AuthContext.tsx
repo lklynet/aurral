@@ -45,8 +45,8 @@ function resolveInitialAuth(): {
   authRequired: boolean;
   onboardingRequired: boolean;
 } {
-  const raw = peekBootBootstrap();
-  if (!raw || typeof raw !== "object" || !("status" in raw)) {
+  const boot = peekBootBootstrap();
+  if (!boot || typeof boot !== "object" || !("status" in boot)) {
     return {
       resolved: false,
       bootstrap: null,
@@ -56,7 +56,6 @@ function resolveInitialAuth(): {
       onboardingRequired: false,
     };
   }
-  const boot = raw as BootstrapPayload;
   if (boot.onboardingRequired) {
     setDateTimeFormat(boot.dateTimeFormat);
     queryClient.setQueryData(queryKeys.authBootstrap, boot);
@@ -142,9 +141,7 @@ type AuthContextValue = {
 const AuthContext = createContext<AuthContextValue | null>(null);
 
 export const AuthProvider = ({ children }: { children: ReactNode }) => {
-  const initialRef = useRef<ReturnType<typeof resolveInitialAuth> | null>(null);
-  if (initialRef.current === null) initialRef.current = resolveInitialAuth();
-  const initial = initialRef.current;
+  const [initial] = useState(resolveInitialAuth);
 
   const [isAuthenticated, setIsAuthenticated] = useState(initial.isAuthenticated);
   const [authRequired, setAuthRequired] = useState(initial.authRequired);
@@ -206,12 +203,14 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
       if (token) {
         try {
           const me = await parseResponse(authClient.me.$get());
-          setUser(me.user || null);
-          setIsAuthenticated(!!me.user);
+          setUser(me.user);
+          setIsAuthenticated(true);
+          return true;
         } catch {
           clearAuthStorage();
           setUser(null);
           setIsAuthenticated(false);
+          return false;
         }
       } else {
         setUser(null);
@@ -231,9 +230,9 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
   }, []);
 
   useEffect(() => {
-    if (initialRef.current?.resolved) return;
-    checkAuthStatus();
-  }, [checkAuthStatus]);
+    if (initial.resolved) return;
+    void Promise.resolve().then(() => checkAuthStatus());
+  }, [checkAuthStatus, initial.resolved]);
 
   const login = useCallback(async (password: string, username: string) => {
     const normalizedUsername = String(username || "").trim();
@@ -241,13 +240,13 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
 
     try {
       const result = await logIn(normalizedUsername, password);
-      if (!result?.token) return { ok: false };
+      if (!result.token) return { ok: false };
       authResolvedRef.current = true;
       clearFavoritesCache();
       invalidateBootstrapCache();
       queryClient.clear();
       setStoredAuth({ token: result.token });
-      setUser(result.user || null);
+      setUser(result.user);
       setIsAuthenticated(true);
       try {
         const bootstrap = await getBootstrapStatus();
@@ -293,14 +292,14 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
     (perm: string) => {
       if (!user) return false;
       if (user.role === "admin") return true;
-      return !!user.permissions?.[perm];
+      return !!user.permissions[perm];
     },
     [user],
   );
 
   const serverFeatures = useMemo(
-    () => new Set(bootstrap?.api?.features ?? []),
-    [bootstrap?.api?.features],
+    () => new Set(bootstrap?.api.features ?? []),
+    [bootstrap?.api.features],
   );
 
   const hasFeature = useCallback(
@@ -308,7 +307,7 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
     [serverFeatures],
   );
 
-  const canLogOut = HOSTED || !bootstrap?.proxyAuthEnabled || !!bootstrap?.proxyLogoutUrl;
+  const canLogOut = HOSTED || !bootstrap?.proxyAuthEnabled || !!bootstrap.proxyLogoutUrl;
 
   return (
     <AuthContext.Provider

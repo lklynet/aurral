@@ -157,9 +157,9 @@ async function findLibraryTrackMatch(track: PlaylistTrack, readOnlyFolders: read
 }
 
 export function keepInLibrary(track: Parameters<typeof buildCoreTrackIdentity>[0]) {
-  for (const job of libraryJobIndex([
-    String(track?.trackName ?? track?.title ?? track?.name ?? track?.track ?? ""),
-  ]).get(buildCoreTrackIdentity(track)) ?? []) {
+  if (!track) return;
+  const trackName = String(track.trackName ?? track.title ?? track.name ?? track.track ?? "");
+  for (const job of libraryJobIndex([trackName]).get(buildCoreTrackIdentity(track)) ?? []) {
     if (job.startedByPlaylist && tracksShareMembership(job, track))
       downloadTracker.setStartedByPlaylist(job.id, null);
   }
@@ -175,22 +175,16 @@ export function keepSongsInLibrary(songKeys: string[]) {
   }
 }
 
-// Downloads start in the same transaction that saves what links them, so an
-// attempt that dies first leaves saved jobs a retry reuses.
-export async function linkTracksToLibrary(
-  tracks: PlaylistTrack[],
-  { startedByPlaylist, download = true }: { startedByPlaylist: string | null; download?: boolean },
-) {
-  const cause: JobCause = startedByPlaylist
-    ? { kind: "playlist", playlistId: startedByPlaylist }
-    : { kind: "request", playlistId: null };
+type DirectLibraryMatch = {
+  libraryTrackId: number;
+  libraryAlbumId?: number;
+  albumName?: string | null;
+};
+
+async function resolvePinnedDirectMatches(tracks: PlaylistTrack[]) {
   const pinnedPaths = pinnedLibraryPaths(tracks);
-  const directLibraryByIndex = new Map<
-    number,
-    { libraryTrackId: number; libraryAlbumId?: number; albumName?: string | null }
-  >();
-  for (let i = 0; i < tracks.length; i += 1) {
-    const track = tracks[i]!;
+  const directLibraryByIndex = new Map<number, DirectLibraryMatch>();
+  for (const [i, track] of tracks.entries()) {
     if (track.canonicalJobId || !track.libraryTrackId) continue;
     const pinned = pickPinnedLibraryPath(pinnedPaths, track);
     if (pinned && (await fileExists(pinned))) {
@@ -200,6 +194,13 @@ export async function linkTracksToLibrary(
       });
     }
   }
+  return directLibraryByIndex;
+}
+
+function indexReferencedLibraryJobs(
+  tracks: PlaylistTrack[],
+  directLibraryByIndex: Map<number, DirectLibraryMatch>,
+) {
   const referencedByIndex = new Map<number, DownloadJob>();
   const unreferencedNames: string[] = [];
   const referencedIds = [
@@ -222,11 +223,20 @@ export async function linkTracksToLibrary(
   const index = unreferencedNames.length
     ? libraryJobIndex(unreferencedNames)
     : new Map<string, JobSummary[]>();
+  return { referencedByIndex, index };
+}
+
+async function resolveUnmatchedTracks(
+  tracks: PlaylistTrack[],
+  directLibraryByIndex: Map<number, DirectLibraryMatch>,
+  referencedByIndex: Map<number, DownloadJob>,
+  index: Map<string, JobSummary[]>,
+  cause: JobCause,
+) {
   const readOnlyFolders = readOnlyFolderPaths();
   const promotedByIndex = new Map<number, string>();
-  for (let i = 0; i < tracks.length; i += 1) {
+  for (const [i, track] of tracks.entries()) {
     if (directLibraryByIndex.has(i) || referencedByIndex.has(i)) continue;
-    const track = tracks[i]!;
     if (bestLibraryJob(index, track)) continue;
     const match = await findLibraryTrackMatch(track, readOnlyFolders);
     if (match) {
@@ -236,16 +246,121 @@ export async function linkTracksToLibrary(
     const hasFlowCopy = downloadTracker
       .getDoneByTrackName(track.trackName)
       .some((job) => job.playlistType !== LIBRARY && Boolean(job.finalPath));
-    if (hasFlowCopy) {
-      const reused = await reuseTrackForPlaylist(track, LIBRARY, {
-        targetPlaylistType: LIBRARY,
-        skipHistory: true,
-        isPlaylistRequest: cause.kind === "playlist",
-        cause,
-      }).catch(() => null);
-      if (reused?.reused && reused.jobId) promotedByIndex.set(i, reused.jobId);
-    }
+    if (!hasFlowCopy) continue;
+    const reused = await reuseTrackForPlaylist(track, LIBRARY, {
+      targetPlaylistType: LIBRARY,
+      skipHistory: true,
+      isPlaylistRequest: cause.kind === "playlist",
+      cause,
+    }).catch(() => null);
+    if (reused?.reused && reused.jobId) promotedByIndex.set(i, reused.jobId);
   }
+  return promotedByIndex;
+}
+
+function indexJobSummary(index: Map<string, JobSummary[]>, jobId: string) {
+  const job = downloadTracker.getJob(jobId);
+  if (!job) return;
+  const key = buildCoreTrackIdentity(job);
+  index.set(key, [...(index.get(key) ?? []), job]);
+}
+
+function resolveReferencedLibraryJob(track: PlaylistTrack) {
+  if (!track.canonicalJobId) return null;
+  const referencedJob = downloadTracker.getJob(track.canonicalJobId);
+  return isLibraryJob(referencedJob) && jobFitsPlaylistTrack(referencedJob, track)
+    ? referencedJob
+    : null;
+}
+
+function linkTrackToJobInTransaction({
+  track,
+  index,
+  startedByPlaylist,
+  download,
+  cause,
+  queued,
+  reusedJobIds,
+  createdJobIds,
+}: {
+  track: PlaylistTrack;
+  index: Map<string, JobSummary[]>;
+  startedByPlaylist: string | null;
+  download: boolean;
+  cause: JobCause;
+  queued: Set<string>;
+  reusedJobIds: string[];
+  createdJobIds: string[];
+}): PlaylistTrack {
+  const referenced = resolveReferencedLibraryJob(track);
+  const existing = referenced ?? bestLibraryJob(index, track);
+  if (existing) {
+    keepFor(existing, startedByPlaylist);
+    if (download && existing !== referenced && canRequeue(existing)) queued.add(existing.id);
+    reusedJobIds.push(existing.id);
+    return { ...track, canonicalJobId: existing.id };
+  }
+  const jobId = downloadTracker.addJob(track, LIBRARY, { saved: true, cause });
+  if (!jobId) return track;
+  if (startedByPlaylist) downloadTracker.setStartedByPlaylist(jobId, startedByPlaylist);
+  createdJobIds.push(jobId);
+  if (download) queued.add(jobId);
+  indexJobSummary(index, jobId);
+  return { ...track, canonicalJobId: jobId };
+}
+
+function linkSingleTrackInTransaction(params: {
+  track: PlaylistTrack;
+  directMatch: DirectLibraryMatch | undefined;
+  promotedJobId: string | undefined;
+  index: Map<string, JobSummary[]>;
+  startedByPlaylist: string | null;
+  download: boolean;
+  cause: JobCause;
+  queued: Set<string>;
+  reusedJobIds: string[];
+  createdJobIds: string[];
+}): { linkedTrack: PlaylistTrack; reusedDirect: boolean } {
+  const { track, directMatch, promotedJobId, index, reusedJobIds, createdJobIds } = params;
+  if (directMatch) {
+    return {
+      reusedDirect: true,
+      linkedTrack: {
+        ...track,
+        albumName: track.albumName || (!track.albumMbid ? directMatch.albumName : null) || null,
+        canonicalJobId: undefined,
+        libraryTrackId: directMatch.libraryTrackId,
+        libraryAlbumId: directMatch.libraryAlbumId,
+      },
+    };
+  }
+  if (promotedJobId) {
+    createdJobIds.push(promotedJobId);
+    reusedJobIds.push(promotedJobId);
+    indexJobSummary(index, promotedJobId);
+    return { reusedDirect: false, linkedTrack: { ...track, canonicalJobId: promotedJobId } };
+  }
+  return { reusedDirect: false, linkedTrack: linkTrackToJobInTransaction(params) };
+}
+
+// Downloads start in the same transaction that saves what links them, so an
+// attempt that dies first leaves saved jobs a retry reuses.
+export async function linkTracksToLibrary(
+  tracks: PlaylistTrack[],
+  { startedByPlaylist, download = true }: { startedByPlaylist: string | null; download?: boolean },
+) {
+  const cause: JobCause = startedByPlaylist
+    ? { kind: "playlist", playlistId: startedByPlaylist }
+    : { kind: "request", playlistId: null };
+  const directLibraryByIndex = await resolvePinnedDirectMatches(tracks);
+  const { referencedByIndex, index } = indexReferencedLibraryJobs(tracks, directLibraryByIndex);
+  const promotedByIndex = await resolveUnmatchedTracks(
+    tracks,
+    directLibraryByIndex,
+    referencedByIndex,
+    index,
+    cause,
+  );
   const linked: PlaylistTrack[] = [];
   const queued = new Set<string>();
   const reusedJobIds: string[] = [];
@@ -253,61 +368,21 @@ export async function linkTracksToLibrary(
   let reusedLibraryCount = 0;
   try {
     db.transaction(() => {
-      for (let i = 0; i < tracks.length; i += 1) {
-        const track = tracks[i]!;
-        const directMatch = directLibraryByIndex.get(i);
-        if (directMatch) {
-          reusedLibraryCount += 1;
-          linked.push({
-            ...track,
-            albumName: track.albumName || (!track.albumMbid ? directMatch.albumName : null) || null,
-            canonicalJobId: undefined,
-            libraryTrackId: directMatch.libraryTrackId,
-            libraryAlbumId: directMatch.libraryAlbumId,
-          });
-          continue;
-        }
-        const promotedJobId = promotedByIndex.get(i);
-        if (promotedJobId) {
-          createdJobIds.push(promotedJobId);
-          reusedJobIds.push(promotedJobId);
-          const job = downloadTracker.getJob(promotedJobId);
-          if (job) {
-            const key = buildCoreTrackIdentity(job);
-            index.set(key, [...(index.get(key) ?? []), job]);
-          }
-          linked.push({ ...track, canonicalJobId: promotedJobId });
-          continue;
-        }
-        const referencedJob = track.canonicalJobId
-          ? downloadTracker.getJob(track.canonicalJobId)
-          : null;
-        const referenced =
-          isLibraryJob(referencedJob) && jobFitsPlaylistTrack(referencedJob, track)
-            ? referencedJob
-            : null;
-        const existing = referenced ?? bestLibraryJob(index, track);
-        if (existing) {
-          keepFor(existing, startedByPlaylist);
-          if (download && existing !== referenced && canRequeue(existing)) queued.add(existing.id);
-          reusedJobIds.push(existing.id);
-          linked.push({ ...track, canonicalJobId: existing.id });
-          continue;
-        }
-        const jobId = downloadTracker.addJob(track, LIBRARY, { saved: true, cause });
-        if (!jobId) {
-          linked.push(track);
-          continue;
-        }
-        if (startedByPlaylist) downloadTracker.setStartedByPlaylist(jobId, startedByPlaylist);
-        createdJobIds.push(jobId);
-        if (download) queued.add(jobId);
-        const job = downloadTracker.getJob(jobId);
-        if (job) {
-          const key = buildCoreTrackIdentity(job);
-          index.set(key, [...(index.get(key) ?? []), job]);
-        }
-        linked.push({ ...track, canonicalJobId: jobId });
+      for (const [i, track] of tracks.entries()) {
+        const result = linkSingleTrackInTransaction({
+          track,
+          directMatch: directLibraryByIndex.get(i),
+          promotedJobId: promotedByIndex.get(i),
+          index,
+          startedByPlaylist,
+          download,
+          cause,
+          queued,
+          reusedJobIds,
+          createdJobIds,
+        });
+        if (result.reusedDirect) reusedLibraryCount += 1;
+        linked.push(result.linkedTrack);
       }
     })();
   } catch (error) {
@@ -383,6 +458,19 @@ export async function discardLibraryJobs(jobIds: string[]) {
   }
 }
 
+async function releaseSingleLibraryJob(job: DownloadJob, dropFiles: boolean) {
+  if (job.status === "done") {
+    if (!dropFiles) return false;
+    await dropTrackFile(job);
+    return true;
+  }
+  const cancelled = await cancelTrackDownload(job.id);
+  if ("cleanupFailed" in cancelled && cancelled.cleanupFailed) return false;
+  if (downloadTracker.getJob(job.id)?.status === "done") return false;
+  downloadTracker.removeJob(job.id);
+  return true;
+}
+
 export async function releaseLibraryJobs(
   playlistId: string,
   jobIds: Iterable<string | null | undefined>,
@@ -393,16 +481,7 @@ export async function releaseLibraryJobs(
     const job = downloadTracker.getJob(jobId);
     if (!isLibraryJob(job) || wantedElsewhere(job, playlistId)) continue;
     try {
-      if (job.status === "done") {
-        if (!dropFiles) continue;
-        await dropTrackFile(job);
-      } else {
-        const cancelled = await cancelTrackDownload(job.id);
-        if ("cleanupFailed" in cancelled && cancelled.cleanupFailed) continue;
-        if (downloadTracker.getJob(job.id)?.status === "done") continue;
-        downloadTracker.removeJob(job.id);
-      }
-      released += 1;
+      if (await releaseSingleLibraryJob(job, dropFiles)) released += 1;
     } catch (error) {
       logger.warn("playlists", "Kept a Library track a playlist no longer uses", {
         playlistId,

@@ -6,6 +6,7 @@ import {
   type CSSProperties,
   type KeyboardEvent as ReactKeyboardEvent,
   type PointerEvent as ReactPointerEvent,
+  type ReactNode,
 } from "react";
 import { useAudioQueue } from "../contexts/audioQueueContext";
 import { PLAYER_SHORTCUTS } from "../hooks/usePlayerShortcuts.ts";
@@ -33,12 +34,14 @@ function usePlaybackProgress() {
   } = useAudioQueue();
   const trackKey = currentTrack?.entryId ?? currentTrack?.id ?? null;
   const [progress, setProgress] = useState({ position: 0, buffered: 0 });
+  const [prevActive, setPrevActive] = useState(isActive);
+  if (prevActive !== isActive) {
+    setPrevActive(isActive);
+    if (!isActive) setProgress({ position: 0, buffered: 0 });
+  }
 
   useEffect(() => {
-    if (!isActive) {
-      setProgress({ position: 0, buffered: 0 });
-      return undefined;
-    }
+    if (!isActive) return undefined;
     const tick = () => {
       const position = getPosition();
       const buffered = getBufferedEnd();
@@ -48,11 +51,17 @@ function usePlaybackProgress() {
           : { position, buffered },
       );
     };
-    tick();
+    const frameId = window.requestAnimationFrame(tick);
     const unsubscribeSeek = subscribeSeek(tick);
-    if (!isPlaying && !isLoading) return unsubscribeSeek;
+    if (!isPlaying && !isLoading) {
+      return () => {
+        window.cancelAnimationFrame(frameId);
+        unsubscribeSeek();
+      };
+    }
     const interval = window.setInterval(tick, TICK_MS);
     return () => {
+      window.cancelAnimationFrame(frameId);
       unsubscribeSeek();
       window.clearInterval(interval);
     };
@@ -72,6 +81,72 @@ interface ScrubState {
   trackKey: TrackKey;
   position: number | null;
   stop: () => void;
+}
+
+function resolveSeekKeyTarget(key: string, displayPosition: number, duration: number) {
+  if (key === "Home") return 0;
+  if (key === "End") return duration;
+  const offset = SEEK_KEY_OFFSETS[key];
+  return offset == null ? null : displayPosition + offset;
+}
+
+function PlayerSeekBar({
+  displayPosition,
+  duration,
+  progress,
+  buffered,
+  isPlaying,
+  scrubbing,
+  hoverRatio,
+  input,
+}: {
+  displayPosition: number;
+  duration: number;
+  progress: number;
+  buffered: number;
+  isPlaying: boolean;
+  scrubbing: boolean;
+  hoverRatio: number | null;
+  input: ReactNode;
+}) {
+  const previewRatio = scrubbing ? progress : hoverRatio;
+  const className =
+    "global-player__progress-wrap" +
+    (isPlaying && !scrubbing ? " is-playing" : "") +
+    (scrubbing ? " is-scrubbing" : "");
+
+  return (
+    <div
+      className={className}
+      style={{
+        "--progress": progress,
+        "--buffered": Math.max(fraction(buffered, duration), progress),
+      }}
+    >
+      <span className="global-player__progress-time global-player__progress-time--current">
+        {formatPlaybackTime(displayPosition)}
+      </span>
+      <span className="global-player__progress-rail" aria-hidden="true">
+        <span className="global-player__progress-track">
+          <span className="global-player__progress-buffered" />
+          <span className="global-player__progress-fill" />
+        </span>
+        <span className="global-player__progress-thumb" />
+        {previewRatio != null && duration > 0 ? (
+          <span
+            className="global-player__progress-preview"
+            style={{ left: `${previewRatio * 100}%` }}
+          >
+            {formatPlaybackTime(previewRatio * duration)}
+          </span>
+        ) : null}
+      </span>
+      {input}
+      <span className="global-player__progress-time global-player__progress-time--duration">
+        {formatPlaybackTime(duration)}
+      </span>
+    </div>
+  );
 }
 
 interface PlayerSeekProps {
@@ -144,15 +219,7 @@ export function PlayerSeek({ variant }: PlayerSeekProps) {
 
   const handleKeyDown = (event: ReactKeyboardEvent<HTMLInputElement>) => {
     if (!duration) return;
-    const offset = SEEK_KEY_OFFSETS[event.key];
-    const target =
-      event.key === "Home"
-        ? 0
-        : event.key === "End"
-          ? duration
-          : offset == null
-            ? null
-            : displayPosition + offset;
+    const target = resolveSeekKeyTarget(event.key, displayPosition, duration);
     if (target == null) return;
     event.preventDefault();
     seekTo(target);
@@ -191,44 +258,17 @@ export function PlayerSeek({ variant }: PlayerSeekProps) {
     );
   }
 
-  const scrubbing = scrubPosition != null;
-  const previewRatio = scrubbing ? progress : hoverRatio;
-  const className =
-    "global-player__progress-wrap" +
-    (isPlaying && !scrubbing ? " is-playing" : "") +
-    (scrubbing ? " is-scrubbing" : "");
-
   return (
-    <div
-      className={className}
-      style={{
-        "--progress": progress,
-        "--buffered": Math.max(fraction(buffered, duration), progress),
-      }}
-    >
-      <span className="global-player__progress-time global-player__progress-time--current">
-        {formatPlaybackTime(displayPosition)}
-      </span>
-      <span className="global-player__progress-rail" aria-hidden="true">
-        <span className="global-player__progress-track">
-          <span className="global-player__progress-buffered" />
-          <span className="global-player__progress-fill" />
-        </span>
-        <span className="global-player__progress-thumb" />
-        {previewRatio != null && duration > 0 ? (
-          <span
-            className="global-player__progress-preview"
-            style={{ left: `${previewRatio * 100}%` }}
-          >
-            {formatPlaybackTime(previewRatio * duration)}
-          </span>
-        ) : null}
-      </span>
-      {input("global-player__progress")}
-      <span className="global-player__progress-time global-player__progress-time--duration">
-        {formatPlaybackTime(duration)}
-      </span>
-    </div>
+    <PlayerSeekBar
+      displayPosition={displayPosition}
+      duration={duration}
+      progress={progress}
+      buffered={buffered}
+      isPlaying={isPlaying}
+      scrubbing={scrubPosition != null}
+      hoverRatio={hoverRatio}
+      input={input("global-player__progress")}
+    />
   );
 }
 

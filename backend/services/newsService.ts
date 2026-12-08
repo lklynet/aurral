@@ -121,7 +121,7 @@ type RecommendedArtist = { mbid?: unknown; id?: unknown; name?: unknown; artistN
 
 async function getNewsArtists(userId: number | null | undefined) {
   const recommendedArtists = userId
-    ? (await getUserDiscovery(userId, 50, 0))?.body?.recommendations || []
+    ? (await getUserDiscovery(userId, 50, 0)).body.recommendations
     : [];
   const artists = [
     ...getLibraryArtistKeyProjection().map((artist) => ({
@@ -130,8 +130,8 @@ async function getNewsArtists(userId: number | null | undefined) {
       newsType: "library",
     })),
     ...recommendedArtists.map((artist: RecommendedArtist) => ({
-      artistMbid: String(artist?.mbid || artist?.id || "").trim() || null,
-      artistName: String(artist?.name || artist?.artistName || "").trim(),
+      artistMbid: String(artist.mbid || artist.id || "").trim() || null,
+      artistName: String(artist.name || artist.artistName || "").trim(),
       newsType: "recommended",
     })),
   ];
@@ -178,7 +178,7 @@ const findArticleArtists = (
     .filter(
       (name) => !matchedNames.some((other) => other !== name && ` ${other} `.includes(` ${name} `)),
     )
-    .flatMap((name) => names.get(name)!)
+    .flatMap((name) => names.get(name) ?? [])
     .sort(
       (left, right) =>
         Number(left.newsType === "recommended") - Number(right.newsType === "recommended"),
@@ -331,7 +331,7 @@ export const disableNewsFeed = (sourceUrl: unknown) => {
     feeds: news.feeds.map((feed) => (feed.url === url ? { ...feed, enabled: false } : feed)),
   };
   dbOps.updateSettings({
-    integrations: { ...(dbOps.getSettings().integrations || {}), news: nextNews },
+    integrations: { ...dbOps.getSettings().integrations, news: nextNews },
   });
   return nextNews;
 };

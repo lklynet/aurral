@@ -62,6 +62,34 @@ export const releaseTrackId = (
   index: number,
 ) => String(track?.id || track?.mbid || `${releaseKey}-${index}`);
 
+type IndexedLibraryTrack<Library extends MergeableLibraryTrack> = {
+  track: Library;
+  disc: number;
+  number: number | null;
+};
+
+function findMatchingLibraryTrack<
+  Library extends MergeableLibraryTrack,
+  Release extends MergeableReleaseTrack,
+>(
+  releaseTrack: Release,
+  disc: number,
+  number: number | null,
+  byMbid: Map<string, IndexedLibraryTrack<Library>>,
+  unmatched: Set<IndexedLibraryTrack<Library>>,
+) {
+  const mbidMatch = byMbid.get(mbidOf(releaseTrack));
+  if (mbidMatch && unmatched.has(mbidMatch)) return mbidMatch;
+  const title = normalizeTrackTitle(releaseTrack.title || releaseTrack.trackName);
+  if (!title || number == null) return undefined;
+  return [...unmatched].find(
+    (entry) =>
+      entry.disc === disc &&
+      entry.number === number &&
+      normalizeTrackTitle(entry.track.title) === title,
+  );
+}
+
 export function mergeAlbumTracks<
   Library extends MergeableLibraryTrack,
   Release extends MergeableReleaseTrack,
@@ -77,12 +105,12 @@ export function mergeAlbumTracks<
   releaseKey?: string;
 }): MergedAlbumTrack<Library, Release>[] {
   const albumId = libraryAlbumId == null ? null : String(libraryAlbumId);
-  const library = (libraryTracks || []).map((track) => ({
+  const library: IndexedLibraryTrack<Library>[] = (libraryTracks || []).map((track) => ({
     track,
     ...libraryPosition(track, albumId),
   }));
   const unmatched = new Set(library);
-  const byMbid = new Map<string, (typeof library)[number]>();
+  const byMbid = new Map<string, IndexedLibraryTrack<Library>>();
   for (const entry of library) {
     const mbid = mbidOf(entry.track);
     if (mbid && !byMbid.has(mbid)) byMbid.set(mbid, entry);
@@ -93,27 +121,17 @@ export function mergeAlbumTracks<
     const disc = positiveNumber(releaseTrack.discNumber) ?? 1;
     const number =
       positiveNumber(releaseTrack.trackNumber) ?? positiveNumber(releaseTrack.position);
-    let match = byMbid.get(mbidOf(releaseTrack));
-    if (!match || !unmatched.has(match)) {
-      const title = normalizeTrackTitle(releaseTrack.title || releaseTrack.trackName);
-      match = [...unmatched].find(
-        (entry) =>
-          entry.disc === disc &&
-          entry.number != null &&
-          entry.number === number &&
-          title !== "" &&
-          normalizeTrackTitle(entry.track.title) === title,
-      );
-    }
+    const match = findMatchingLibraryTrack(releaseTrack, disc, number, byMbid, unmatched);
     if (match) unmatched.delete(match);
+    const resolvedNumber = number ?? match?.number ?? null;
     rows.push({
       key: match ? String(match.track.id) : releaseTrackId(releaseTrack, releaseKey, index),
       libraryTrack: match?.track ?? null,
       releaseTrack,
       releaseIndex: index,
       disc,
-      number: number ?? match?.number ?? index + 1,
-      sortNumber: number ?? match?.number ?? null,
+      number: resolvedNumber ?? index + 1,
+      sortNumber: resolvedNumber,
     });
   });
 

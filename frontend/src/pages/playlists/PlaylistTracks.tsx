@@ -73,19 +73,190 @@ interface PlaylistTracksProps {
   recordHistory?: boolean;
 }
 
-export function PlaylistTracks({
-  entry,
-  kind,
-  tracks,
-  loading,
-  error,
-  refresh,
-  staticPlaylists,
-  fetchStatus,
-  emptyMessage,
-  showTrackAvailability = false,
-  recordHistory = true,
-}: PlaylistTracksProps) {
+function trimOptional(value: string | null | undefined) {
+  return String(value || "").trim() || null;
+}
+
+function buildLibraryTrackDownloadPayload(track: PlaylistTrackRow) {
+  return {
+    artistName: String(track.artistName || "").trim(),
+    trackName: String(track.trackName || "").trim(),
+    albumName: trimOptional(track.albumName),
+    artistMbid: trimOptional(track.artistMbid),
+    albumMbid: trimOptional(track.albumMbid),
+    releaseMbid: track.releaseMbid || null,
+    trackMbid: trimOptional(track.trackMbid),
+    releaseYear: track.releaseYear || null,
+    durationMs: track.durationMs || null,
+    trackNumber: track.trackNumber,
+    discNumber: track.discNumber,
+    albumTrackCount: track.albumTrackCount,
+    albumTrackTitles: track.albumTrackTitles,
+  };
+}
+
+function formatLibraryDownloadOutcome(
+  result: { alreadyOwned?: boolean; queued?: boolean },
+  trackName: string,
+) {
+  if (result.alreadyOwned) return `${trackName} is already in your library`;
+  if (result.queued) return `Queued ${trackName} for your library`;
+  return `Added ${trackName} to your library`;
+}
+
+async function dispatchTrackResearchRequest(params: {
+  entryId: string;
+  jobId: string;
+  isFlow: boolean;
+  searchAction: string;
+  track: PlaylistTrackRow;
+}) {
+  if (params.searchAction === "upgrade") {
+    const result = await parseResponse(
+      playlistJobsClient["quality-upgrades"][":playlistId"][":jobId"].$post({
+        param: {
+          playlistId: encodeURIComponent(params.entryId),
+          jobId: encodeURIComponent(params.jobId),
+        },
+      }),
+    );
+    return result.queued === 0
+      ? `Upgrade search already queued for ${params.track.trackName}`
+      : `Searching for an upgrade to ${params.track.trackName}`;
+  }
+  await parseResponse(
+    params.isFlow
+      ? flowsClient.flows[":flowId"].tracks[":jobId"].research.$post({
+          param: {
+            flowId: encodeURIComponent(params.entryId),
+            jobId: encodeURIComponent(params.jobId),
+          },
+        })
+      : playlistRoutes[":playlistId"].tracks[":jobId"].research.$post({
+          param: {
+            playlistId: encodeURIComponent(params.entryId),
+            jobId: encodeURIComponent(params.jobId),
+          },
+        }),
+  );
+  return `${params.track.status === "saved" ? "Downloading" : "Re-searching"} ${params.track.trackName}`;
+}
+
+function PlaylistTrackModals({
+  entryId,
+  trackInfo,
+  artworkEditor,
+  manualReplacement,
+  onCloseTrackInfo,
+  onCloseArtwork,
+  onCloseManual,
+  onArtworkSaved,
+  onShowSuccess,
+  onRefreshAll,
+}: {
+  entryId: string;
+  trackInfo: {
+    kind: "track";
+    source: "playlist";
+    entity: PlaylistTrackRow;
+    trackNumber: number | null;
+  } | null;
+  artworkEditor: ArtworkEditorState | null;
+  manualReplacement: PlaylistTrackRow | null;
+  onCloseTrackInfo: () => void;
+  onCloseArtwork: () => void;
+  onCloseManual: () => void;
+  onArtworkSaved: (result: CustomArtworkResult) => Promise<void>;
+  onShowSuccess: (message: string) => void;
+  onRefreshAll: () => Promise<void>;
+}) {
+  const trackArtworkRequest = (jobId: string) => ({
+    param: { jobId: encodeURIComponent(jobId) },
+    query: { playlistId: entryId },
+  });
+
+  return (
+    <>
+      {trackInfo ? (
+        <Suspense fallback={null}>
+          <LibraryInfoModal item={trackInfo} onClose={onCloseTrackInfo} />
+        </Suspense>
+      ) : null}
+      {artworkEditor ? (
+        <Suspense fallback={null}>
+          <ArtworkEditorModal
+            open
+            title={artworkEditor.title || "Track"}
+            currentArtwork={artworkEditor.currentArtwork}
+            hasCustomArtwork={artworkEditor.hasCustomArtwork}
+            onClose={onCloseArtwork}
+            onUpload={(file) =>
+              parseResponse(
+                trackArtwork.$put(trackArtworkRequest(artworkEditor.id), {
+                  headers: { "Content-Type": file.type || "application/octet-stream" },
+                  init: { body: file },
+                }),
+              )
+            }
+            onSaveUrl={(url) =>
+              parseResponse(
+                trackArtwork.url.$put({ ...trackArtworkRequest(artworkEditor.id), json: { url } }),
+              )
+            }
+            onRemove={() =>
+              parseResponse(trackArtwork.$delete(trackArtworkRequest(artworkEditor.id)))
+            }
+            onSaved={onArtworkSaved}
+          />
+        </Suspense>
+      ) : null}
+      {manualReplacement ? (
+        <Suspense fallback={null}>
+          <ManualMissingSearchModal
+            onLocalFile={(job) => {
+              onShowSuccess(`Added ${job.trackName || "selected track"}`);
+              void onRefreshAll();
+            }}
+            job={manualReplacement}
+            mode={manualReplacement.status === "done" ? "replacement" : "missing"}
+            localOnly={manualReplacement.status !== "failed"}
+            playlistId={entryId}
+            onClose={onCloseManual}
+            onQueued={(job) => {
+              onShowSuccess(
+                `${manualReplacement.status === "done" ? "Replacing" : "Downloading"} ${job.trackName || "selected track"}`,
+              );
+              void onRefreshAll();
+            }}
+          />
+        </Suspense>
+      ) : null}
+    </>
+  );
+}
+
+const PLAYLIST_TRACKS_DEFAULTS = {
+  showTrackAvailability: false,
+  recordHistory: true,
+};
+
+const isSyncedEntry = (isFlow: boolean, entry: Flow | StaticPlaylist) =>
+  !isFlow && "importSource" in entry && entry.importSource?.syncEnabled === true;
+
+export function PlaylistTracks(rawProps: PlaylistTracksProps) {
+  const {
+    entry,
+    kind,
+    tracks,
+    loading,
+    error,
+    refresh,
+    staticPlaylists,
+    fetchStatus,
+    emptyMessage,
+    showTrackAvailability,
+    recordHistory,
+  } = { ...PLAYLIST_TRACKS_DEFAULTS, ...rawProps };
   const isFlow = kind === "flow";
   const share = useShareAction();
   const bulkActions = usePlaylistBulkActions();
@@ -118,7 +289,7 @@ export function PlaylistTracks({
 
   const getNextPlaylistName = (baseName: string) =>
     reserveUniqueName(
-      new Set(staticPlaylists.map((playlist) => normalizeNameKey(playlist?.name)).filter(Boolean)),
+      new Set(staticPlaylists.map((playlist) => normalizeNameKey(playlist.name)).filter(Boolean)),
       baseName,
     );
 
@@ -137,19 +308,14 @@ export function PlaylistTracks({
     });
   };
 
-  const trackArtworkRequest = (jobId: string) => ({
-    param: { jobId: encodeURIComponent(jobId) },
-    query: { playlistId: entry.id },
-  });
-
   const handleArtworkSaved = async (result: CustomArtworkResult) => {
     if (artworkEditor) {
       updateQueueArtwork(
         { id: artworkEditor.id },
-        result?.updatedAt
+        result.updatedAt
           ? getPlaylistTrackArtworkUrl(entry.id, artworkEditor.id, result.updatedAt)
           : artworkEditor.fallbackArtwork || null,
-        result?.updatedAt ? "track" : "album",
+        result.updatedAt ? "track" : "album",
       );
     }
     await refreshAll();
@@ -164,14 +330,14 @@ export function PlaylistTracks({
     }
     if (playlistMenuSavingKey) return;
     setPlaylistMenuError("");
-    setPlaylistMenuSavingKey(String(track?.id ?? ""));
+    setPlaylistMenuSavingKey(track.id);
     const targetName =
-      target?.mode === "new"
-        ? String(target?.name || "").trim() || getNextPlaylistName(`${payload.artistName} Picks`)
-        : staticPlaylists.find((playlist) => playlist.id === target?.playlistId)?.name ||
+      target.mode === "new"
+        ? String(target.name || "").trim() || getNextPlaylistName(`${payload.artistName} Picks`)
+        : staticPlaylists.find((playlist) => playlist.id === target.playlistId)?.name ||
           "the playlist";
     try {
-      if (target?.mode === "new") {
+      if (target.mode === "new") {
         await parseResponse(
           playlistRoutes.$post({ json: { name: targetName, tracks: [payload] } }),
         );
@@ -205,12 +371,12 @@ export function PlaylistTracks({
     if (bulkActionLoading) return;
     setBulkActionLoading(true);
     const targetName =
-      target?.mode === "new"
-        ? String(target?.name || "").trim() || getNextPlaylistName("Playlist")
-        : staticPlaylists.find((playlist) => playlist.id === target?.playlistId)?.name ||
+      target.mode === "new"
+        ? String(target.name || "").trim() || getNextPlaylistName("Playlist")
+        : staticPlaylists.find((playlist) => playlist.id === target.playlistId)?.name ||
           "the playlist";
     try {
-      if (target?.mode === "new") {
+      if (target.mode === "new") {
         await parseResponse(playlistRoutes.$post({ json: { name: targetName, tracks: payloads } }));
       } else {
         await parseResponse(
@@ -235,14 +401,15 @@ export function PlaylistTracks({
     bulkActions.moveTracks(
       entry,
       selected,
-      target?.mode === "new"
+      target.mode === "new"
         ? { ...target, name: String(target.name || "").trim() || getNextPlaylistName("Playlist") }
         : target,
     );
 
   const handleDeleteTrack = (track: PlaylistTrackRow) => bulkActions.removeTracks(entry, [track]);
 
-  const canReorder = !isFlow && !("importSource" in entry && entry.importSource?.syncEnabled);
+  const isSynced = isSyncedEntry(isFlow, entry);
+  const canReorder = !isFlow && !isSynced;
 
   const handleReorder = async (jobIds: string[]) => {
     const queryKey = queryKeys.playlistJobs(entry.id);
@@ -275,7 +442,7 @@ export function PlaylistTracks({
   };
 
   const handleReSearchTrack = async (track: PlaylistTrackRow, forceReplacementSearch = false) => {
-    const jobId = track?.id;
+    const jobId = track.id;
     if (!jobId || reSearchingTrackIds[jobId]) return;
     const searchAction = forceReplacementSearch
       ? "replacement"
@@ -285,39 +452,19 @@ export function PlaylistTracks({
     if (searchAction === "research") {
       queryClient.setQueryData<PlaylistTrackRow[]>(queryKeys.playlistJobs(entry.id), (prev) =>
         (prev || []).map((job) =>
-          job?.id === jobId ? { ...job, status: "pending", error: null, streamUrl: null } : job,
+          job.id === jobId ? { ...job, status: "pending", error: null, streamUrl: null } : job,
         ),
       );
     }
     try {
-      if (searchAction === "upgrade") {
-        const result = await parseResponse(
-          playlistJobsClient["quality-upgrades"][":playlistId"][":jobId"].$post({
-            param: { playlistId: encodeURIComponent(entry.id), jobId: encodeURIComponent(jobId) },
-          }),
-        );
-        showSuccess(
-          result.queued === 0
-            ? `Upgrade search already queued for ${track.trackName}`
-            : `Searching for an upgrade to ${track.trackName}`,
-        );
-      } else {
-        await parseResponse(
-          isFlow
-            ? flowsClient.flows[":flowId"].tracks[":jobId"].research.$post({
-                param: { flowId: encodeURIComponent(entry.id), jobId: encodeURIComponent(jobId) },
-              })
-            : playlistRoutes[":playlistId"].tracks[":jobId"].research.$post({
-                param: {
-                  playlistId: encodeURIComponent(entry.id),
-                  jobId: encodeURIComponent(jobId),
-                },
-              }),
-        );
-        showSuccess(
-          `${track.status === "saved" ? "Downloading" : "Re-searching"} ${track.trackName}`,
-        );
-      }
+      const message = await dispatchTrackResearchRequest({
+        entryId: entry.id,
+        jobId,
+        isFlow,
+        searchAction,
+        track,
+      });
+      showSuccess(message);
       await refreshAll();
     } catch (err) {
       showError(getApiErrorMessage(err, "Failed to re-search track"));
@@ -328,12 +475,12 @@ export function PlaylistTracks({
   };
 
   const getFlowArtistLink = (track: PlaylistTrackRow) =>
-    track?.artistMbid
+    track.artistMbid
       ? { to: `/artist/${track.artistMbid}`, state: { artistName: track.artistName } }
       : null;
 
   const getFlowAlbumLink = (track: PlaylistTrackRow) =>
-    track?.albumMbid && track.artistMbid
+    track.albumMbid && track.artistMbid
       ? {
           to: albumPath(track.albumMbid),
           state: {
@@ -345,13 +492,13 @@ export function PlaylistTracks({
       : null;
 
   const getArtistLink = (track: PlaylistTrackRow) => {
-    if (!track?.artistMbid) return null;
+    if (!track.artistMbid) return null;
     if (isFlow) return getFlowArtistLink(track);
     return { to: resolveLibraryArtistPath({ mbid: track.artistMbid, name: track.artistName }) };
   };
 
   const getAlbumLink = (track: PlaylistTrackRow) => {
-    if (!track?.albumMbid) return null;
+    if (!track.albumMbid) return null;
     if (isFlow && track.artistMbid) return getFlowAlbumLink(track);
     return {
       to: resolveLibraryAlbumPath({
@@ -369,36 +516,16 @@ export function PlaylistTracks({
   const handleNavigateAlbum = (track: PlaylistTrackRow) => openLink(getAlbumLink(track));
 
   const handleAddTrackToLibrary = async (track: PlaylistTrackRow) => {
-    const payload = {
-      artistName: String(track?.artistName || "").trim(),
-      trackName: String(track?.trackName || "").trim(),
-      albumName: String(track?.albumName || "").trim() || null,
-      artistMbid: String(track?.artistMbid || "").trim() || null,
-      albumMbid: String(track?.albumMbid || "").trim() || null,
-      releaseMbid: track?.releaseMbid || null,
-      trackMbid: String(track?.trackMbid || "").trim() || null,
-      releaseYear: track?.releaseYear || null,
-      durationMs: track?.durationMs || null,
-      trackNumber: track?.trackNumber,
-      discNumber: track?.discNumber,
-      albumTrackCount: track?.albumTrackCount,
-      albumTrackTitles: track?.albumTrackTitles,
-    };
+    const payload = buildLibraryTrackDownloadPayload(track);
     if (!payload.artistName || !payload.trackName) {
       showError("Track details are incomplete");
       return;
     }
     if (libraryTrackSavingKey) return;
-    setLibraryTrackSavingKey(String(track?.id || `${payload.artistName}:${payload.trackName}`));
+    setLibraryTrackSavingKey(track.id || `${payload.artistName}:${payload.trackName}`);
     try {
       const result = await downloadTrackToLibrary(payload);
-      showSuccess(
-        result?.alreadyOwned
-          ? `${payload.trackName} is already in your library`
-          : result?.queued
-            ? `Queued ${payload.trackName} for your library`
-            : `Added ${payload.trackName} to your library`,
-      );
+      showSuccess(formatLibraryDownloadOutcome(result, payload.trackName));
     } catch (err) {
       showError(getApiErrorMessage(err, "Failed to add track to library"));
     } finally {
@@ -432,7 +559,7 @@ export function PlaylistTracks({
       } else {
         showFavoriteRemoved(toast, {
           name,
-          removed: result?.removed,
+          removed: result.removed,
           restore: () => setStarred(true),
           revert: () => setStarred(false),
         });
@@ -482,8 +609,8 @@ export function PlaylistTracks({
       const result = await updateLibraryFavorites(targetIds, nextStarred, {
         onApplied: (changed) => appliedIds.push(...changed),
       });
-      const changedIds = Array.isArray(result?.changedIds) ? result.changedIds : appliedIds;
-      const removedEntries = Array.isArray(result?.removed) ? result.removed : [];
+      const changedIds = Array.isArray(result.changedIds) ? result.changedIds : appliedIds;
+      const removedEntries = Array.isArray(result.removed) ? result.removed : [];
       const label = trackCountLabel(changedIds.length);
       if (nextStarred) {
         showSuccess(`Added ${label} to favorites`);
@@ -523,11 +650,33 @@ export function PlaylistTracks({
     }
   };
 
+  const entryLabel = entry.name || "Playlist";
+  const editableTrackProps =
+    isFlow || isSynced
+      ? {}
+      : {
+          onBulkDelete: (selected: PlaylistTrackRow[]) => bulkActions.removeTracks(entry, selected),
+          onBulkMoveToPlaylist: (selected: PlaylistTrackRow[], target: PlaylistTrackTarget) =>
+            moveTracks(selected, target),
+          onDeleteTrack: handleDeleteTrack,
+          onMoveTrackToPlaylist: (track: PlaylistTrackRow, target: PlaylistTrackTarget) =>
+            moveTracks([track], target),
+        };
+  const sharedOnlyProps = isFlow
+    ? { excludedPlaylistIds: [] as string[] }
+    : {
+        excludedPlaylistIds: [entry.id],
+        onBulkAddToPlaylist: (selected: PlaylistTrackRow[], target: PlaylistTrackTarget) =>
+          copyTracks(selected, target),
+        ...editableTrackProps,
+      };
+  const reorderProps = canReorder ? { onReorder: handleReorder, onMoveTrack: handleMoveTrack } : {};
+
   return (
     <>
       <PlaylistTracksPanel
         key={entry.id}
-        label={`${entry.name || "Playlist"} tracks`}
+        label={`${entryLabel} tracks`}
         showTrackStatus={isFlow}
         showReasons={isFlow}
         tracks={tracks}
@@ -536,36 +685,24 @@ export function PlaylistTracks({
         playbackSource={{
           type: isFlow ? "flow" : "playlist",
           id: entry.id,
-          label: entry.name || "Playlist",
+          label: entryLabel,
           recordHistory,
         }}
         emptyMessage={emptyMessage}
         allowBulkEdit
         bulkActionLoading={bulkActionLoading}
-        onBulkDelete={isFlow ? undefined : (selected) => bulkActions.removeTracks(entry, selected)}
-        onBulkAddToPlaylist={
-          isFlow ? undefined : (selected, target) => copyTracks(selected, target)
-        }
-        onBulkMoveToPlaylist={
-          isFlow ? undefined : (selected, target) => moveTracks(selected, target)
-        }
         onBulkFavorite={handleBulkFavorite}
-        onReorder={canReorder ? handleReorder : undefined}
-        onMoveTrack={canReorder ? handleMoveTrack : undefined}
         playlists={staticPlaylists}
         playlistSavingKey={playlistMenuSavingKey}
         playlistMenuError={playlistMenuError}
-        excludedPlaylistIds={isFlow ? [] : [entry.id]}
         getDefaultPlaylistName={(track) =>
           getNextPlaylistName(`${track?.artistName || "Artist"} Picks`)
         }
         onLoadPlaylists={() => setPlaylistMenuError("")}
         reSearchingTrackIds={reSearchingTrackIds}
         onReSearchTrack={handleReSearchTrack}
-        onManualReSearchTrack={(track) => track?.id && setManualReplacement(track)}
-        onDeleteTrack={isFlow ? undefined : handleDeleteTrack}
+        onManualReSearchTrack={(track) => track.id && setManualReplacement(track)}
         onAddTrackToPlaylist={saveTrackToPlaylist}
-        onMoveTrackToPlaylist={isFlow ? undefined : (track, target) => moveTracks([track], target)}
         onAddTrackToLibrary={handleAddTrackToLibrary}
         onShareTrack={(track) =>
           share(
@@ -600,61 +737,21 @@ export function PlaylistTracks({
         getArtistLink={getArtistLink}
         getAlbumLink={getAlbumLink}
         showTrackAvailability={showTrackAvailability}
+        {...sharedOnlyProps}
+        {...reorderProps}
       />
-      {trackInfo ? (
-        <Suspense fallback={null}>
-          <LibraryInfoModal item={trackInfo} onClose={() => setTrackInfo(null)} />
-        </Suspense>
-      ) : null}
-      {artworkEditor ? (
-        <Suspense fallback={null}>
-          <ArtworkEditorModal
-            open
-            title={artworkEditor.title || "Track"}
-            currentArtwork={artworkEditor.currentArtwork}
-            hasCustomArtwork={artworkEditor.hasCustomArtwork}
-            onClose={() => setArtworkEditor(null)}
-            onUpload={(file) =>
-              parseResponse(
-                trackArtwork.$put(trackArtworkRequest(artworkEditor.id), {
-                  headers: { "Content-Type": file.type || "application/octet-stream" },
-                  init: { body: file },
-                }),
-              )
-            }
-            onSaveUrl={(url) =>
-              parseResponse(
-                trackArtwork.url.$put({ ...trackArtworkRequest(artworkEditor.id), json: { url } }),
-              )
-            }
-            onRemove={() =>
-              parseResponse(trackArtwork.$delete(trackArtworkRequest(artworkEditor.id)))
-            }
-            onSaved={handleArtworkSaved}
-          />
-        </Suspense>
-      ) : null}
-      {manualReplacement ? (
-        <Suspense fallback={null}>
-          <ManualMissingSearchModal
-            onLocalFile={(job) => {
-              showSuccess(`Added ${job.trackName || "selected track"}`);
-              void refreshAll();
-            }}
-            job={manualReplacement}
-            mode={manualReplacement.status === "done" ? "replacement" : "missing"}
-            localOnly={manualReplacement.status !== "failed"}
-            playlistId={entry.id}
-            onClose={() => setManualReplacement(null)}
-            onQueued={(job) => {
-              showSuccess(
-                `${manualReplacement.status === "done" ? "Replacing" : "Downloading"} ${job.trackName || "selected track"}`,
-              );
-              void refreshAll();
-            }}
-          />
-        </Suspense>
-      ) : null}
+      <PlaylistTrackModals
+        entryId={entry.id}
+        trackInfo={trackInfo}
+        artworkEditor={artworkEditor}
+        manualReplacement={manualReplacement}
+        onCloseTrackInfo={() => setTrackInfo(null)}
+        onCloseArtwork={() => setArtworkEditor(null)}
+        onCloseManual={() => setManualReplacement(null)}
+        onArtworkSaved={handleArtworkSaved}
+        onShowSuccess={showSuccess}
+        onRefreshAll={refreshAll}
+      />
     </>
   );
 }

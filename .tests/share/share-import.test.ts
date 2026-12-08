@@ -362,8 +362,8 @@ for (const { format, tunnel } of [
       audio = await readFile(file);
     }
     const downloadManifest = {
-      ...manifest!,
-      tracks: manifest!.tracks.map((track) => ({
+      ...manifest,
+      tracks: manifest.tracks.map((track) => ({
         ...track,
         title: track.title === "Shared" ? `Shared ${format}` : track.title,
         format,
@@ -414,7 +414,7 @@ test("a file import downloads a track an earlier details-only import saved", asy
     kind: "album",
     title: "Remote album",
     artistName: "Remote",
-    tracks: manifest!.tracks.slice(1, 2),
+    tracks: manifest.tracks.slice(1, 2),
   });
   assert.ok(album);
   remoteShare({ shareManifest: album });
@@ -439,7 +439,7 @@ test("an unavailable album entry can be imported later when its shared file is a
     kind: "album",
     title: "Remote album",
     artistName: "Remote",
-    tracks: manifest!.tracks.slice(1, 3),
+    tracks: manifest.tracks.slice(1, 3),
   });
   assert.ok(album);
   remoteShare({ shareManifest: album });

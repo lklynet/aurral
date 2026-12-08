@@ -44,6 +44,70 @@ function CategoryTile({
   );
 }
 
+function PlaylistBrowseSection({
+  browse,
+  featured,
+  loading,
+  showAll,
+  onToggleShowAll,
+}: {
+  browse: ReturnType<typeof usePlaylistCategories>["browse"];
+  featured: ReturnType<typeof usePlaylistCategories>["browse"];
+  loading: boolean;
+  showAll: boolean;
+  onToggleShowAll: () => void;
+}) {
+  if (loading && browse.length === 0) {
+    return (
+      <SkeletonStatus
+        label="Loading playlists"
+        className="playlist-category-grid playlist-category-grid--featured"
+      >
+        {Array.from({ length: 10 }, (_, index) => (
+          <SkeletonShape key={index} className="playlist-category-tile" />
+        ))}
+      </SkeletonStatus>
+    );
+  }
+  if (browse.length === 0) return null;
+  const tiles = showAll ? browse : featured;
+  return (
+    <section className="playlist-browse" aria-labelledby="playlist-browse-title">
+      <div className="artist-discover-rail__header">
+        <h2 id="playlist-browse-title" className="artist-section-title--discover">
+          Browse
+        </h2>
+        {browse.length > featured.length && (
+          <button
+            type="button"
+            className="section-show-all"
+            aria-expanded={showAll}
+            onClick={onToggleShowAll}
+          >
+            {showAll ? "Fewer categories" : "All categories"}
+          </button>
+        )}
+      </div>
+      <div
+        className={`playlist-category-grid${showAll ? "" : " playlist-category-grid--featured"}`}
+      >
+        {tiles.map((category) => (
+          <CategoryTile key={category.id} {...category} />
+        ))}
+      </div>
+    </section>
+  );
+}
+
+function resolveLeadPlaylistArtwork(
+  madeForYou: ReturnType<typeof usePlaylistCategories>["madeForYou"],
+  shelf: ReturnType<typeof usePlaylistCategories>["shelf"],
+  browse: ReturnType<typeof usePlaylistCategories>["browse"],
+) {
+  const lead = madeForYou.data?.playlists[0] ?? shelf.data?.forYou[0] ?? browse[0]?.playlists[0];
+  return resolveAuthenticatedApiAssetUrl(lead?.artworkUrl);
+}
+
 export default function DiscoverPlaylistsPage() {
   useDocumentTitle("Playlists");
   const { browse, madeForYou, shelf, community } = usePlaylistCategories();
@@ -51,14 +115,12 @@ export default function DiscoverPlaylistsPage() {
   const featured = FEATURED_TILES.flatMap(([group, start, end]) =>
     browse.filter((category) => category.group === group).slice(start, end),
   );
-  const tiles = showAll ? browse : featured;
   const moods = browse.filter((category) => category.group === "mood").slice(0, 2);
   const throwbacks = browse
     .filter((category) => category.group === "decade")
     .flatMap((category) => category.playlists.slice(0, 1));
   const loading = madeForYou.isPending || shelf.isPending;
-  const lead = madeForYou.data?.playlists[0] ?? shelf.data?.forYou[0] ?? browse[0]?.playlists[0];
-  const tint = useCollectionTint(resolveAuthenticatedApiAssetUrl(lead?.artworkUrl));
+  const tint = useCollectionTint(resolveLeadPlaylistArtwork(madeForYou, shelf, browse));
 
   return (
     <div
@@ -81,43 +143,13 @@ export default function DiscoverPlaylistsPage() {
         playlists={community.data?.playlists}
         viewAllTo={playlistCategoryPath("community")}
       />
-      {loading && browse.length === 0 ? (
-        <SkeletonStatus
-          label="Loading playlists"
-          className="playlist-category-grid playlist-category-grid--featured"
-        >
-          {Array.from({ length: 10 }, (_, index) => (
-            <SkeletonShape key={index} className="playlist-category-tile" />
-          ))}
-        </SkeletonStatus>
-      ) : (
-        browse.length > 0 && (
-          <section className="playlist-browse" aria-labelledby="playlist-browse-title">
-            <div className="artist-discover-rail__header">
-              <h2 id="playlist-browse-title" className="artist-section-title--discover">
-                Browse
-              </h2>
-              {browse.length > featured.length && (
-                <button
-                  type="button"
-                  className="section-show-all"
-                  aria-expanded={showAll}
-                  onClick={() => setShowAll(!showAll)}
-                >
-                  {showAll ? "Fewer categories" : "All categories"}
-                </button>
-              )}
-            </div>
-            <div
-              className={`playlist-category-grid${showAll ? "" : " playlist-category-grid--featured"}`}
-            >
-              {tiles.map((category) => (
-                <CategoryTile key={category.id} {...category} />
-              ))}
-            </div>
-          </section>
-        )
-      )}
+      <PlaylistBrowseSection
+        browse={browse}
+        featured={featured}
+        loading={loading}
+        showAll={showAll}
+        onToggleShowAll={() => setShowAll(!showAll)}
+      />
       {shelf.error && (
         <StatePanel
           role="alert"

@@ -51,6 +51,85 @@ const releasesForMode = (
   return releaseGroups.filter((release) => matchesDiscographyTab(release, viewMode));
 };
 
+function resolveDefaultReleaseViewMode(
+  loadingReleases: boolean | undefined,
+  releaseCount: number,
+  hasArchive: boolean | undefined,
+  hasLibrary: boolean,
+): ReleaseViewMode {
+  if (loadingReleases || releaseCount > 0) return "popular";
+  if (hasArchive) return "archive";
+  if (hasLibrary) return "library";
+  return "popular";
+}
+
+function resolveActiveReleaseViewMode(
+  selectedViewMode: ReleaseViewMode | null,
+  hasArchive: boolean | undefined,
+  counts: Record<ReleaseViewMode, number>,
+  defaultMode: ReleaseViewMode,
+): ReleaseViewMode {
+  if (!selectedViewMode) return defaultMode;
+  const available =
+    selectedViewMode === "archive" ? Boolean(hasArchive) : counts[selectedViewMode] > 0;
+  return available ? selectedViewMode : defaultMode;
+}
+
+function DiscographyHeader({
+  loadingReleases,
+  missingDownloadCount,
+  reSearchingMissingAlbums,
+  onReSearchMissingDownloads,
+  viewMode,
+  viewAllLink,
+}: {
+  loadingReleases?: boolean;
+  missingDownloadCount: number;
+  reSearchingMissingAlbums: boolean;
+  onReSearchMissingDownloads: (() => void) | null;
+  viewMode: ReleaseViewMode;
+  viewAllLink: { to: string; state?: object };
+}) {
+  const showFindMissing =
+    onReSearchMissingDownloads && (missingDownloadCount > 0 || reSearchingMissingAlbums);
+  const missingLabel = `Find ${missingDownloadCount} missing album${missingDownloadCount === 1 ? "" : "s"}`;
+  const viewAllTo =
+    viewMode === "library" || viewMode === "archive"
+      ? `${viewAllLink.to}?tab=${viewMode}`
+      : viewAllLink.to;
+
+  return (
+    <div className="artist-section-head">
+      <h2 className="artist-section-title">
+        Discography
+        {loadingReleases && <DotLoader size="sm" label={null} />}
+      </h2>
+      <div className="artist-section-head__tools">
+        {showFindMissing ? (
+          <button
+            type="button"
+            className="btn btn-ghost btn-sm artist-find-missing"
+            onClick={onReSearchMissingDownloads}
+            disabled={reSearchingMissingAlbums}
+            aria-label={missingLabel}
+          >
+            {reSearchingMissingAlbums ? (
+              <DotLoader size="sm" label={null} />
+            ) : (
+              <RefreshCw aria-hidden="true" />
+            )}
+            <span className="artist-find-missing__long">{missingLabel}</span>
+            <span className="artist-find-missing__short">Find missing</span>
+          </button>
+        ) : null}
+        <RouteLink to={viewAllTo} state={viewAllLink.state} className="section-show-all">
+          Show all
+        </RouteLink>
+      </div>
+    </div>
+  );
+}
+
 export function ArtistDetailsReleaseGroups({
   artist,
   loadingReleases,
@@ -86,28 +165,25 @@ export function ArtistDetailsReleaseGroups({
   const releaseGroups = useMemo(() => artist["release-groups"] || [], [artist]);
   const hasLibrary = libraryReleaseGroups.length > 0;
   const hasArchive = artist.hasArchive;
-  const counts = useMemo(
-    () =>
-      Object.fromEntries(
-        viewModes.map(({ value }) => [
-          value,
-          releasesForMode(releaseGroups, libraryReleaseGroups, value).length,
-        ]),
-      ) as Record<ReleaseViewMode, number>,
-    [libraryReleaseGroups, releaseGroups],
+  const counts = useMemo((): Record<ReleaseViewMode, number> => {
+    const countFor = (mode: ReleaseViewMode) =>
+      releasesForMode(releaseGroups, libraryReleaseGroups, mode).length;
+    return {
+      popular: countFor("popular"),
+      albums: countFor("albums"),
+      singles: countFor("singles"),
+      compilations: countFor("compilations"),
+      library: countFor("library"),
+      archive: countFor("archive"),
+    };
+  }, [libraryReleaseGroups, releaseGroups]);
+  const defaultMode = resolveDefaultReleaseViewMode(
+    loadingReleases,
+    releaseGroups.length,
+    hasArchive,
+    hasLibrary,
   );
-  const defaultMode =
-    loadingReleases || releaseGroups.length > 0
-      ? "popular"
-      : hasArchive
-        ? "archive"
-        : hasLibrary
-          ? "library"
-          : "popular";
-  const viewMode =
-    selectedViewMode && (selectedViewMode === "archive" ? hasArchive : counts[selectedViewMode] > 0)
-      ? selectedViewMode
-      : defaultMode;
+  const viewMode = resolveActiveReleaseViewMode(selectedViewMode, hasArchive, counts, defaultMode);
   const archiveMode = viewMode === "archive";
   const archive = useQuery({
     ...artistArchiveQueryOptions(artist.id ?? ""),
@@ -121,50 +197,21 @@ export function ArtistDetailsReleaseGroups({
       : sortLatest(releases).slice(0, previewLimit);
   }, [archive.data, archiveMode, libraryReleaseGroups, previewLimit, releaseGroups, viewMode]);
 
-  if (releaseGroups.length === 0 && !hasLibrary && !hasArchive && !loadingReleases) return null;
-
-  const showFindMissing =
-    onReSearchMissingDownloads && (missingDownloadCount > 0 || reSearchingMissingAlbums);
-  const missingLabel = `Find ${missingDownloadCount} missing album${missingDownloadCount === 1 ? "" : "s"}`;
+  const isEmpty = [releaseGroups.length === 0, !hasLibrary, !hasArchive, !loadingReleases].every(
+    Boolean,
+  );
+  if (isEmpty) return null;
 
   return (
     <section className="artist-section">
-      <div className="artist-section-head">
-        <h2 className="artist-section-title">
-          Discography
-          {loadingReleases && <DotLoader size="sm" label={null} />}
-        </h2>
-        <div className="artist-section-head__tools">
-          {showFindMissing ? (
-            <button
-              type="button"
-              className="btn btn-ghost btn-sm artist-find-missing"
-              onClick={onReSearchMissingDownloads}
-              disabled={reSearchingMissingAlbums}
-              aria-label={missingLabel}
-            >
-              {reSearchingMissingAlbums ? (
-                <DotLoader size="sm" label={null} />
-              ) : (
-                <RefreshCw aria-hidden="true" />
-              )}
-              <span className="artist-find-missing__long">{missingLabel}</span>
-              <span className="artist-find-missing__short">Find missing</span>
-            </button>
-          ) : null}
-          <RouteLink
-            to={
-              viewMode === "library" || viewMode === "archive"
-                ? `${viewAllLink.to}?tab=${viewMode}`
-                : viewAllLink.to
-            }
-            state={viewAllLink.state}
-            className="section-show-all"
-          >
-            Show all
-          </RouteLink>
-        </div>
-      </div>
+      <DiscographyHeader
+        loadingReleases={loadingReleases}
+        missingDownloadCount={missingDownloadCount}
+        reSearchingMissingAlbums={reSearchingMissingAlbums}
+        onReSearchMissingDownloads={onReSearchMissingDownloads}
+        viewMode={viewMode}
+        viewAllLink={viewAllLink}
+      />
 
       <div className="artist-filters" role="group" aria-label="Release types">
         {viewModes.map((mode) =>
@@ -223,8 +270,8 @@ export function ArtistDetailsReleaseGroups({
                   releaseGroup.libraryAlbumId
                     ? { to: albumPath(releaseGroup.libraryAlbumId) }
                     : getReleaseGroupLink(releaseGroup, {
-                        artistMbid: artist?.id,
-                        artistName: artistName || artist?.name || "",
+                        artistMbid: artist.id,
+                        artistName: artistName || artist.name || "",
                         coverUrl: coverUrl || artistCoverImage || "",
                       })
                 }

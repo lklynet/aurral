@@ -43,7 +43,7 @@ type Decision = keyof typeof DECISION_RANK;
 // A YouTube Music song names its artists, album, and length the way a store
 // does, unlike a video, whose artist and title have to be read from its title.
 function isYoutubeSong(candidate: NormalizedCandidate) {
-  return candidate.source === "ytdlp" && candidate.raw?.song === true;
+  return candidate.source === "ytdlp" && candidate.raw.song === true;
 }
 
 function isNormalizedCandidate<Raw extends RawSearchResult>(
@@ -59,20 +59,20 @@ function normalizeSourceCandidates<Raw extends RawSearchResult>(
 ): NormalizedCandidate<Raw>[] {
   const capabilities = getCapabilities(source);
   const knownArtistNames = [request.artistName, ...(request.artistAliases || [])].filter(
-    Boolean,
-  ) as string[];
+    (name): name is string => Boolean(name),
+  );
   return candidates
     .map((entry) =>
       isNormalizedCandidate(entry)
         ? entry
         : normalizeCandidate(source, entry, {
             capabilities:
-              entry?.song === true ? { ...capabilities, structuredArtist: true } : capabilities,
-            parseFilename: Boolean(capabilities.filename && !entry?.title),
+              entry.song === true ? { ...capabilities, structuredArtist: true } : capabilities,
+            parseFilename: Boolean(capabilities.filename && !entry.title),
             knownArtistNames,
           }),
     )
-    .filter(Boolean) as NormalizedCandidate<Raw>[];
+    .filter((entry): entry is NormalizedCandidate<Raw> => Boolean(entry));
 }
 
 function requestArtistNames(request: SearchTrackRequest) {
@@ -82,7 +82,7 @@ function requestArtistNames(request: SearchTrackRequest) {
 function youtubeMatcherCandidate(candidate: NormalizedCandidate, request: SearchTrackRequest) {
   const names = requestArtistNames(request);
   const claim = parseYoutubeTitle(candidate.title, names, request.trackName);
-  const upload = readYoutubeUpload(candidate.title, candidate.provider?.uploader, names);
+  const upload = readYoutubeUpload(candidate.title, candidate.provider.uploader, names);
   return {
     ...candidate,
     title: claim.title,
@@ -91,6 +91,20 @@ function youtubeMatcherCandidate(candidate: NormalizedCandidate, request: Search
     durationMs: candidate.durationMs,
     recordingMbid: candidate.recordingMbid,
   };
+}
+
+function resolveCandidateArtists(
+  candidate: NormalizedCandidate,
+  request: SearchTrackRequest,
+  evidence: ProviderEvidence | null,
+) {
+  if (candidate.artists.length) return candidate.artists;
+  if ((evidence?.folder.artistScore ?? 0) >= 92) {
+    return requestArtistNames(request)
+      .filter((name) => !isVariousArtistsCredit(name))
+      .slice(0, 1);
+  }
+  return [];
 }
 
 function matcherCandidate(
@@ -104,13 +118,7 @@ function matcherCandidate(
   return {
     ...candidate,
     title: candidate.filenameTitle || parsed?.title || candidate.cleanedTitle || candidate.title,
-    artists: candidate.artists?.length
-      ? candidate.artists
-      : (evidence?.folder?.artistScore ?? 0) >= 92
-        ? requestArtistNames(request)
-            .filter((name) => !isVariousArtistsCredit(name))
-            .slice(0, 1)
-        : [],
+    artists: resolveCandidateArtists(candidate, request, evidence),
     durationMs: candidate.durationMs,
     recordingMbid: candidate.recordingMbid,
   };
@@ -119,9 +127,235 @@ function matcherCandidate(
 function isOfficialYoutubeAudio(candidate: NormalizedCandidate, request: SearchTrackRequest) {
   return (
     candidate.source === "ytdlp" &&
-    readYoutubeUpload(candidate.title, candidate.provider?.uploader, requestArtistNames(request))
+    readYoutubeUpload(candidate.title, candidate.provider.uploader, requestArtistNames(request))
       .officialAudio
   );
+}
+
+type AssessedCandidate = ReturnType<typeof decideRecording>["candidates"][number];
+
+function isCandidateRejected(params: {
+  locked: boolean;
+  contradiction: boolean;
+  songOffAlbum: boolean;
+  exactSong: boolean;
+  titleSimilarity: number;
+}) {
+  return (
+    params.locked ||
+    params.contradiction ||
+    (params.songOffAlbum && !params.exactSong) ||
+    params.titleSimilarity < MATCH_POLICY.minTitleSimilarity
+  );
+}
+
+function resolveCandidateDecision(params: {
+  locked: boolean;
+  contradiction: boolean;
+  songOffAlbum: boolean;
+  exactSong: boolean;
+  songOnRequestedAlbum: boolean;
+  selectedIndex: number | null;
+  index: number;
+  match: AssessedCandidate;
+  evidence: ProviderEvidence | null;
+  strongFolder: boolean;
+}): Decision {
+  const {
+    locked,
+    contradiction,
+    songOffAlbum,
+    exactSong,
+    songOnRequestedAlbum,
+    selectedIndex,
+    index,
+    match,
+    evidence,
+    strongFolder,
+  } = params;
+  if (
+    isCandidateRejected({
+      locked,
+      contradiction,
+      songOffAlbum,
+      exactSong,
+      titleSimilarity: match.titleSimilarity,
+    })
+  ) {
+    return "reject";
+  }
+  if (exactSong) return songOnRequestedAlbum ? "accept" : "verify";
+  if (selectedIndex === index && !evidence?.folder.yearConflicting) return "accept";
+  const verifiable =
+    (match.score >= MATCH_POLICY.selectableScore && match.evidence.length >= 2) || strongFolder;
+  return verifiable ? "verify" : "review";
+}
+
+function resolveCandidateRejectReason(
+  locked: boolean,
+  contradiction: boolean,
+  songOffAlbum: boolean,
+  exactSong: boolean,
+) {
+  if (locked) return "locked";
+  if (contradiction) return "contradiction";
+  if (songOffAlbum && !exactSong) return "other-album";
+  return null;
+}
+
+function recommendationForDecision(decision: Decision) {
+  if (decision === "accept") return "strong";
+  if (decision === "verify") return "medium";
+  return "none";
+}
+
+function assessCandidateTrackPosition(
+  request: SearchTrackRequest,
+  candidate: NormalizedCandidate,
+  evidence: ProviderEvidence | null,
+) {
+  const expectedTrackNumber = Number(request.trackNumber || 0);
+  const actualTrackNumber = Number(candidate.trackNumber || 0);
+  const trackNumberMismatch =
+    expectedTrackNumber > 0 && actualTrackNumber > 0 && expectedTrackNumber !== actualTrackNumber;
+  const fromRequestedAlbum = evidence?.folder
+    ? evidence.folder.albumScore >= 92
+    : isSameAlbumTitle(request.albumName, candidate.album);
+  const siblingConflict =
+    fromRequestedAlbum &&
+    isSiblingTrackPosition(
+      {
+        title: request.trackName,
+        trackNumber: request.trackNumber,
+        albumTrackTitles: request.albumTrackTitles,
+      },
+      actualTrackNumber,
+      candidate.discNumber,
+    );
+  return { trackNumberMismatch, siblingConflict };
+}
+
+function assessYoutubeSongMatch(
+  candidate: NormalizedCandidate,
+  request: SearchTrackRequest,
+  match: AssessedCandidate,
+) {
+  // A song with the requested artist, title, and length is the recording.
+  // On the requested album it leaves nothing to choose between, even
+  // beside another copy of it. On another album it may be another mix or
+  // a live take with the same title, so it is checked after download like
+  // any upload. Any other song must be on the requested album.
+  const song = isYoutubeSong(candidate);
+  const songOnRequestedAlbum = song && isRequestedYoutubeAlbum(request, candidate.album);
+  const exactSong =
+    song &&
+    match.contradictions.length === 0 &&
+    match.titleSimilarity === 1 &&
+    (match.artistSimilarity ?? 0) >= MATCH_POLICY.minArtistSimilarity &&
+    match.durationGapMs != null &&
+    match.durationGapMs <= MATCH_POLICY.selectedDurationGapMs;
+  return { songOnRequestedAlbum, exactSong, songOffAlbum: song && !songOnRequestedAlbum };
+}
+
+function collectCandidateContradictions(
+  match: AssessedCandidate,
+  evidence: ProviderEvidence | null,
+  siblingConflict: boolean,
+) {
+  return [
+    ...match.contradictions,
+    ...(evidence?.folder.artistContradicted ? ["artist"] : []),
+    ...(evidence?.folder.ambiguousTitleAlbumArtist ? ["ambiguous-artist"] : []),
+    ...(siblingConflict ? ["sibling-track-index"] : []),
+  ];
+}
+
+function buildAurralEvidence(
+  match: AssessedCandidate,
+  evidence: ProviderEvidence | null,
+  trackNumberMismatch: boolean,
+) {
+  const yearConflicting = evidence?.folder.yearConflicting;
+  return {
+    recordingMbid: match.evidence.includes("recording-mbid") ? true : null,
+    duration: match.durationGapMs == null ? null : { diffMs: match.durationGapMs },
+    folder: evidence?.folder || null,
+    year: yearConflicting == null ? null : { conflicting: yearConflicting },
+    trackNumber: { mismatch: trackNumberMismatch },
+  };
+}
+
+function isStrongFolderMatch(evidence: ProviderEvidence | null, titleSimilarity: number) {
+  return (
+    (evidence?.folder.artistScore ?? 0) >= 92 &&
+    (evidence?.folder.albumScore ?? 0) >= 92 &&
+    titleSimilarity === 1
+  );
+}
+
+function readFolderCompositeScore(evidence: ProviderEvidence | null) {
+  return (
+    Number(evidence?.folder.tracklistScore || 0) + Number(evidence?.folder.albumScore || 0) / 10
+  );
+}
+
+function evaluateCandidateEntry<Raw extends RawSearchResult>(params: {
+  match: AssessedCandidate;
+  index: number;
+  candidate: NormalizedCandidate<Raw>;
+  matchedInput: ReturnType<typeof matcherCandidate> | undefined;
+  evidence: ProviderEvidence | null;
+  request: SearchTrackRequest;
+  selectedIndex: number | null;
+}) {
+  const { match, index, candidate, matchedInput, evidence, request, selectedIndex } = params;
+  const locked = candidate.provider.locked === true;
+  const { trackNumberMismatch, siblingConflict } = assessCandidateTrackPosition(
+    request,
+    candidate,
+    evidence,
+  );
+  const contradictions = collectCandidateContradictions(match, evidence, siblingConflict);
+  const contradiction = contradictions.length > 0;
+  const strongFolder = isStrongFolderMatch(evidence, match.titleSimilarity);
+  const { songOnRequestedAlbum, exactSong, songOffAlbum } = assessYoutubeSongMatch(
+    candidate,
+    request,
+    match,
+  );
+  const decision = resolveCandidateDecision({
+    locked,
+    contradiction,
+    songOffAlbum,
+    exactSong,
+    songOnRequestedAlbum,
+    selectedIndex,
+    index,
+    match,
+    evidence,
+    strongFolder,
+  });
+  const missingArtistReason =
+    !matchedInput?.artists.length && !evidence?.folder.artistScore
+      ? ["requested artist missing"]
+      : [];
+  return {
+    candidateIndex: index,
+    candidate,
+    decision,
+    reason: resolveCandidateRejectReason(locked, contradiction, songOffAlbum, exactSong),
+    reasons: [...match.contradictions, ...missingArtistReason],
+    contradictions,
+    distance: 1 - match.score,
+    rawDistance: 1 - match.score,
+    titleSimilarity: match.titleSimilarity,
+    recommendation: recommendationForDecision(decision),
+    aurralEvidence: buildAurralEvidence(match, evidence, trackNumberMismatch),
+    folderScore: readFolderCompositeScore(evidence),
+    officialAudio: isOfficialYoutubeAudio(candidate, request),
+    songOnRequestedAlbum,
+    policyVersion: MATCH_POLICY.version,
+  };
 }
 
 function evaluate<Raw extends RawSearchResult>(
@@ -141,115 +375,16 @@ function evaluate<Raw extends RawSearchResult>(
     .flatMap((match, index) => {
       const candidate = normalized[index];
       if (!candidate) return [];
-      const matchedInput = matchedInputs[index];
-      const evidence = evidenceFor(candidate, index);
-      const locked = candidate.provider?.locked === true;
-      const expectedTrackNumber = Number(request.trackNumber || 0);
-      const actualTrackNumber = Number(candidate.trackNumber || 0);
-      const trackNumberMismatch =
-        expectedTrackNumber > 0 &&
-        actualTrackNumber > 0 &&
-        expectedTrackNumber !== actualTrackNumber;
-      const fromRequestedAlbum = evidence?.folder
-        ? evidence.folder.albumScore >= 92
-        : isSameAlbumTitle(request.albumName, candidate.album);
-      const siblingConflict =
-        fromRequestedAlbum &&
-        isSiblingTrackPosition(
-          {
-            title: request.trackName,
-            trackNumber: request.trackNumber,
-            albumTrackTitles: request.albumTrackTitles,
-          },
-          actualTrackNumber,
-          candidate.discNumber,
-        );
-      const contradiction =
-        match.contradictions.length > 0 ||
-        evidence?.folder?.artistContradicted === true ||
-        evidence?.folder?.ambiguousTitleAlbumArtist === true ||
-        siblingConflict;
-      const strongFolder =
-        (evidence?.folder?.artistScore ?? 0) >= 92 &&
-        (evidence?.folder?.albumScore ?? 0) >= 92 &&
-        match.titleSimilarity === 1;
-      // A song with the requested artist, title, and length is the recording.
-      // On the requested album it leaves nothing to choose between, even
-      // beside another copy of it. On another album it may be another mix or
-      // a live take with the same title, so it is checked after download like
-      // any upload. Any other song must be on the requested album.
-      const song = isYoutubeSong(candidate);
-      const songOnRequestedAlbum = song && isRequestedYoutubeAlbum(request, candidate.album);
-      const exactSong =
-        song &&
-        match.contradictions.length === 0 &&
-        match.titleSimilarity === 1 &&
-        (match.artistSimilarity ?? 0) >= MATCH_POLICY.minArtistSimilarity &&
-        match.durationGapMs != null &&
-        match.durationGapMs <= MATCH_POLICY.selectedDurationGapMs;
-      const songOffAlbum = song && !songOnRequestedAlbum;
-      const decision: Decision =
-        locked ||
-        contradiction ||
-        (songOffAlbum && !exactSong) ||
-        match.titleSimilarity < MATCH_POLICY.minTitleSimilarity
-          ? "reject"
-          : exactSong && songOnRequestedAlbum
-            ? "accept"
-            : exactSong
-              ? "verify"
-              : assessed.selectedIndex === index && !evidence?.folder?.yearConflicting
-                ? "accept"
-                : (match.score >= MATCH_POLICY.selectableScore && match.evidence.length >= 2) ||
-                    strongFolder
-                  ? "verify"
-                  : "review";
       return [
-        {
-          candidateIndex: index,
+        evaluateCandidateEntry({
+          match,
+          index,
           candidate,
-          decision,
-          reason: locked
-            ? "locked"
-            : contradiction
-              ? "contradiction"
-              : songOffAlbum && !exactSong
-                ? "other-album"
-                : null,
-          reasons: [
-            ...match.contradictions,
-            ...(!matchedInput?.artists?.length && !evidence?.folder?.artistScore
-              ? ["requested artist missing"]
-              : []),
-          ],
-          contradictions: [
-            ...match.contradictions,
-            ...(evidence?.folder?.artistContradicted ? ["artist"] : []),
-            ...(evidence?.folder?.ambiguousTitleAlbumArtist ? ["ambiguous-artist"] : []),
-            ...(siblingConflict ? ["sibling-track-index"] : []),
-          ],
-          distance: 1 - match.score,
-          rawDistance: 1 - match.score,
-          titleSimilarity: match.titleSimilarity,
-          recommendation:
-            decision === "accept" ? "strong" : decision === "verify" ? "medium" : "none",
-          aurralEvidence: {
-            recordingMbid: match.evidence.includes("recording-mbid") ? true : null,
-            duration: match.durationGapMs == null ? null : { diffMs: match.durationGapMs },
-            folder: evidence?.folder || null,
-            year:
-              evidence?.folder?.yearConflicting == null
-                ? null
-                : { conflicting: evidence.folder.yearConflicting },
-            trackNumber: { mismatch: trackNumberMismatch },
-          },
-          folderScore:
-            Number(evidence?.folder?.tracklistScore || 0) +
-            Number(evidence?.folder?.albumScore || 0) / 10,
-          officialAudio: isOfficialYoutubeAudio(candidate, request),
-          songOnRequestedAlbum,
-          policyVersion: MATCH_POLICY.version,
-        },
+          matchedInput: matchedInputs[index],
+          evidence: evidenceFor(candidate, index),
+          request,
+          selectedIndex: assessed.selectedIndex,
+        }),
       ];
     })
     .sort(
@@ -262,9 +397,11 @@ function evaluate<Raw extends RawSearchResult>(
         left.candidateIndex - right.candidateIndex,
     );
   const best = evaluations[0] || null;
+  const bestDecision = best?.decision || "reject";
+  const bestRecommendation = best?.recommendation || "none";
   return {
-    decision: best?.decision || "reject",
-    recommendation: best?.recommendation || "none",
+    decision: bestDecision,
+    recommendation: bestRecommendation,
     gap: null,
     thresholds: MATCH_POLICY,
     request,
@@ -272,8 +409,8 @@ function evaluate<Raw extends RawSearchResult>(
     evaluations,
     policyVersion: MATCH_POLICY.version,
     summary: {
-      decision: best?.decision || "reject",
-      recommendation: best?.recommendation || "none",
+      decision: bestDecision,
+      recommendation: bestRecommendation,
       gap: null,
       thresholds: MATCH_POLICY,
       bestCandidateIndex: best?.candidateIndex ?? null,
@@ -301,14 +438,16 @@ export function prefilterCandidates<Raw extends RawSearchResult = RawSearchResul
     const match = assessment.candidates[index];
     const contradictions = match?.contradictions ?? [];
     const rejected =
-      candidate.provider?.locked === true ||
+      candidate.provider.locked === true ||
       contradictions.length > 0 ||
       (match?.titleSimilarity ?? 0) < MATCH_POLICY.minTitleSimilarity;
+    let reason: "locked" | "contradiction" | null = null;
+    if (rejected) reason = candidate.provider.locked ? "locked" : "contradiction";
     return {
       candidateIndex: index,
       candidate,
       rejected,
-      reason: rejected ? (candidate.provider?.locked ? "locked" : "contradiction") : null,
+      reason,
       contradictions,
       reasons: contradictions,
     };
@@ -330,6 +469,17 @@ function formatLength(durationMs: number) {
   return hours > 0 ? `${hours}:${pad(minutes)}:${pad(seconds)}` : `${pad(minutes)}:${pad(seconds)}`;
 }
 
+function isDurationOnlyRejectedCandidate<Raw extends RawSearchResult>(
+  entry: CandidateEvaluation<Raw>,
+  include?: (entry: CandidateEvaluation<Raw>) => boolean,
+) {
+  if (include && !include(entry)) return false;
+  if (entry.reason === "locked") return false;
+  if (entry.contradictions.length !== 1 || entry.contradictions[0] !== "duration") return false;
+  if (entry.reasons.includes("requested artist missing")) return false;
+  return entry.titleSimilarity >= MATCH_POLICY.minTitleSimilarity;
+}
+
 export function formatNoSuitableResultsReason<Raw extends RawSearchResult>(
   baseReason: string,
   evaluation: TrackEvaluation<Raw> | null | undefined,
@@ -337,17 +487,13 @@ export function formatNoSuitableResultsReason<Raw extends RawSearchResult>(
   include?: (entry: CandidateEvaluation<Raw>) => boolean,
 ) {
   const expected = Number(expectedDurationMs);
-  if (!evaluation?.evaluations?.length || !Number.isFinite(expected) || expected <= 0) {
+  if (!evaluation?.evaluations.length || !Number.isFinite(expected) || expected <= 0) {
     return baseReason;
   }
   let closestDurationMs: number | null = null;
   let smallestDiffMs = Infinity;
   for (const entry of evaluation.evaluations) {
-    if (include && !include(entry)) continue;
-    if (entry.reason === "locked") continue;
-    if (entry.contradictions.length !== 1 || entry.contradictions[0] !== "duration") continue;
-    if (entry.reasons.includes("requested artist missing")) continue;
-    if (entry.titleSimilarity < MATCH_POLICY.minTitleSimilarity) continue;
+    if (!isDurationOnlyRejectedCandidate(entry, include)) continue;
     const candidateDuration = Number(entry.candidate.durationMs);
     if (!Number.isFinite(candidateDuration) || candidateDuration <= 0) continue;
     const diff = Math.abs(candidateDuration - expected);

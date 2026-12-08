@@ -341,7 +341,7 @@ test("the daily check finds newer versions with what they add, and Update all in
   assert.equal(adminInbox.items[0]?.href, "?settings=plugins");
   assert.equal(getInboxForUser(regularUser.id).items.length, 0);
 
-  dbOps.updateInboxItem(adminUser.id, adminInbox.items[0]!.id!, { isDismissed: true });
+  dbOps.updateInboxItem(adminUser.id, adminInbox.items[0].id!, { isDismissed: true });
   await checkPluginUpdates(2000);
   assert.equal(getInboxForUser(adminUser.id).items.length, 0);
 

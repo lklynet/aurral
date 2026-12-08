@@ -11,6 +11,16 @@ import {
   withAlpha,
 } from "./themeColor.ts";
 import { THEME_PRESETS } from "./themePresets.ts";
+import {
+  addWindowEventListener,
+  cancelBrowserAnimationFrame,
+  dispatchWindowEvent,
+  getBrowserComputedStyle,
+  getBrowserDocument,
+  getBrowserStorage,
+  matchMediaQuery,
+  nowMs,
+} from "./browserCapabilities.ts";
 import { isRecord } from "../../../lib/isRecord.ts";
 import { unknownList } from "../../../lib/unknownList.ts";
 import { serverScoped } from "./server.ts";
@@ -127,17 +137,37 @@ function readableOn(background: HexColor, candidates: HexColor[]) {
   );
 }
 
-export function createThemePalette(seed: ThemeSeed) {
-  const dark = isDarkColor(seed.background);
-  const surface = normalizeHexColor(seed.background);
+function buildThemeSurfaceLadder(surface: HexColor, dark: boolean) {
   const base = hexToOklch(surface);
   const shade = (delta: number, from = base.l) => oklchToHex({ ...base, l: from + delta });
   const ladder = dark ? Math.max(base.l, 0.11) : base.l;
   const toward = dark ? 1 : -1;
   const surfaceRaised = shade(toward * (dark ? 0.055 : 0.035), ladder);
-  const surfacePopover = dark ? surfaceRaised : shade(-0.075, ladder);
-  const surfaceHover = shade(toward * (dark ? 0.11 : 0.13), ladder);
-  const chrome = dark ? shade(0.005, ladder) : shade(-0.07);
+  return {
+    base,
+    surfaceRaised,
+    surfacePopover: dark ? surfaceRaised : shade(-0.075, ladder),
+    surfaceHover: shade(toward * (dark ? 0.11 : 0.13), ladder),
+    chrome: dark ? shade(0.005, ladder) : shade(-0.07),
+    selectionBase: dark ? shade(0, ladder) : surface,
+  };
+}
+
+function buildStatusColors(seed: ThemeSeed, surfacePopover: HexColor, dark: boolean) {
+  const defaults = STATUS_DEFAULTS[dark ? "dark" : "light"];
+  return {
+    danger: adjustLightnessForContrast(seed.danger || defaults.danger, surfacePopover, 4.5),
+    warning: adjustLightnessForContrast(seed.warning || defaults.warning, surfacePopover, 4.5),
+    success: adjustLightnessForContrast(seed.success || defaults.success, surfacePopover, 4.5),
+    info: adjustLightnessForContrast(seed.info || defaults.info, surfacePopover, 4.5),
+  };
+}
+
+export function createThemePalette(seed: ThemeSeed) {
+  const dark = isDarkColor(seed.background);
+  const surface = normalizeHexColor(seed.background);
+  const { base, surfaceRaised, surfacePopover, surfaceHover, chrome, selectionBase } =
+    buildThemeSurfaceLadder(surface, dark);
 
   const textSeed =
     seed.text || oklchToHex({ l: dark ? 0.96 : 0.2, c: Math.min(base.c, 0.02), h: base.h });
@@ -151,12 +181,6 @@ export function createThemePalette(seed: ThemeSeed) {
 
   const accent = adjustLightnessForContrast(seed.accent, surface, 3);
   const accentContrast = readableOn(accent, [text, surface]);
-  const status = Object.fromEntries(
-    Object.entries(STATUS_DEFAULTS[dark ? "dark" : "light"]).map(([role, fallback]) => [
-      role,
-      adjustLightnessForContrast(seed[role as ThemeSeedRole] || fallback, surfacePopover, 4.5),
-    ]),
-  ) as Record<"danger" | "warning" | "success" | "info", HexColor>;
 
   return {
     chrome,
@@ -164,7 +188,7 @@ export function createThemePalette(seed: ThemeSeed) {
     surfaceRaised,
     surfacePopover,
     surfaceHover,
-    surfaceSelected: mixColors(dark ? shade(0, ladder) : surface, accent, dark ? 0.19 : 0.1),
+    surfaceSelected: mixColors(selectionBase, accent, dark ? 0.19 : 0.1),
     text,
     textMuted,
     textSubtle,
@@ -172,7 +196,7 @@ export function createThemePalette(seed: ThemeSeed) {
     borderStrong: withAlpha(text, dark ? 0.11 : 0.14),
     accent,
     accentContrast,
-    ...status,
+    ...buildStatusColors(seed, surfacePopover, dark),
     ring: withAlpha(text, 0.46),
     controlOn: accent,
     controlOnContrast: accentContrast,
@@ -204,7 +228,11 @@ function mirrorSeed(seed: ThemeSeed, mode: ThemeMode): ThemeSeed {
 }
 
 export function getThemeSeed(theme: Theme, mode: ThemeMode): ThemeSeed {
-  return theme[mode] || mirrorSeed(theme[otherMode(mode)]!, mode);
+  const direct = theme[mode];
+  if (direct) return direct;
+  const fallback = theme[otherMode(mode)];
+  if (!fallback) return AURRAL_THEME[mode];
+  return mirrorSeed(fallback, mode);
 }
 
 const paletteCache = new WeakMap<Theme, Partial<Record<ThemeMode, ThemePalette>>>();
@@ -250,7 +278,7 @@ function normalizeSeed(value: unknown, mode: ThemeMode, themeName: string): Them
   if (isDarkColor(seed.background) !== (mode === "dark")) {
     throw new Error(`${themeName} needs a ${mode} background for its ${mode} colors.`);
   }
-  return seed as ThemeSeed;
+  return { ...seed, background: seed.background, accent: seed.accent };
 }
 
 export function normalizeThemeName(value: unknown) {
@@ -276,8 +304,9 @@ export function normalizeTheme(value: unknown): Theme {
     if (value[mode] !== undefined && value[mode] !== null)
       theme[mode] = normalizeSeed(value[mode], mode, name);
   }
-  if (!theme.light && !theme.dark) throw new Error(`${name} needs light or dark colors.`);
-  return theme as Theme;
+  if (theme.light) return { ...theme, light: theme.light };
+  if (theme.dark) return { ...theme, dark: theme.dark };
+  throw new Error(`${name} needs light or dark colors.`);
 }
 
 export function createThemeId(name: unknown, takenIds: string[] = []) {
@@ -329,6 +358,19 @@ export function isDefaultThemeDocument(document: ThemeDocument) {
   return JSON.stringify(document) === JSON.stringify(createDefaultThemeDocument());
 }
 
+function extractLegacySeed(colors: Record<string, unknown>) {
+  const background = normalizeHexColor(String(colors.surface || "").slice(0, 7));
+  const accent = normalizeHexColor(String(colors.accent || "").slice(0, 7));
+  if (!background || !accent) return null;
+  const seed: StoredThemeSeed = { background, accent };
+  for (const role of ["text", "danger", "warning", "success", "info"] as const) {
+    const color = normalizeHexColor(String(colors[role] || "").slice(0, 7));
+    if (color) seed[role] = color;
+  }
+  const mode: ThemeMode = isDarkColor(background) ? "dark" : "light";
+  return { mode, seed };
+}
+
 export function convertLegacyTheme(value: unknown): StoredTheme {
   if (!isRecord(value) || !isRecord(value.colors))
     throw new Error("This theme file is unreadable.");
@@ -336,24 +378,15 @@ export function convertLegacyTheme(value: unknown): StoredTheme {
   const palettes = [value.colors, ...variants].filter(isRecord);
   const theme: StoredTheme = { id: value.id, name: value.name ?? value.label };
   for (const colors of palettes) {
-    const background = normalizeHexColor(String(colors.surface || "").slice(0, 7));
-    const accent = normalizeHexColor(String(colors.accent || "").slice(0, 7));
-    if (!background || !accent) continue;
-    const mode = isDarkColor(background) ? "dark" : "light";
-    if (theme[mode]) continue;
-    const seed: StoredThemeSeed = { background, accent };
-    for (const role of ["text", "danger", "warning", "success", "info"] as const) {
-      const color = normalizeHexColor(String(colors[role] || "").slice(0, 7));
-      if (color) seed[role] = color;
-    }
-    theme[mode] = seed;
+    const extracted = extractLegacySeed(colors);
+    if (extracted && !theme[extracted.mode]) theme[extracted.mode] = extracted.seed;
   }
   return theme;
 }
 
 function readStorage(key: string): string | null {
   try {
-    return globalThis.localStorage?.getItem(key) ?? null;
+    return getBrowserStorage("local")?.getItem(key) ?? null;
   } catch {
     return null;
   }
@@ -361,8 +394,9 @@ function readStorage(key: string): string | null {
 
 function writeStorage(key: string, value: string | null) {
   try {
-    if (value === null) globalThis.localStorage?.removeItem(key);
-    else globalThis.localStorage?.setItem(key, value);
+    const storage = getBrowserStorage("local");
+    if (value === null) storage?.removeItem(key);
+    else storage?.setItem(key, value);
     return true;
   } catch {
     return false;
@@ -377,27 +411,38 @@ function parseJson(value: string | null): unknown {
   }
 }
 
-function migrateLegacyDocument(): ThemeDocument | null {
-  const selection = readStorage("aurralTheme");
-  const appearance = readStorage("aurralThemeAppearance:v1");
-  const legacyThemes = parseJson(readStorage("aurralThemes:v1"));
-  if (selection === null && appearance === null && legacyThemes === null) return null;
+function resolveLegacyThemeId(legacy: StoredTheme, taken: string[]) {
+  if (isThemeId(legacy.id) && !BUILT_IN_THEME_IDS.has(legacy.id) && !taken.includes(legacy.id)) {
+    return legacy.id;
+  }
+  return createThemeId(legacy.name, taken);
+}
+
+function migrateLegacyThemes(legacyThemes: unknown, selection: string | null) {
   const themes: Theme[] = [];
   let themeId = THEME_APPEARANCES.includes(selection) ? DEFAULT_THEME_ID : selection;
   for (const item of unknownList(legacyThemes)) {
     try {
       const legacy = convertLegacyTheme(item);
-      const taken = themes.map((theme) => theme.id);
-      const id =
-        isThemeId(legacy.id) && !BUILT_IN_THEME_IDS.has(legacy.id) && !taken.includes(legacy.id)
-          ? legacy.id
-          : createThemeId(legacy.name, taken);
+      const id = resolveLegacyThemeId(
+        legacy,
+        themes.map((theme) => theme.id),
+      );
       themes.push(normalizeTheme({ ...legacy, id }));
       if (legacy.id === selection) themeId = id;
     } catch {
       continue;
     }
   }
+  return { themes, themeId };
+}
+
+function migrateLegacyDocument(): ThemeDocument | null {
+  const selection = readStorage("aurralTheme");
+  const appearance = readStorage("aurralThemeAppearance:v1");
+  const legacyThemes = parseJson(readStorage("aurralThemes:v1"));
+  if (selection === null && appearance === null && legacyThemes === null) return null;
+  const { themes, themeId } = migrateLegacyThemes(legacyThemes, selection);
   const document = normalizeThemeDocument({
     version: THEME_DOCUMENT_VERSION,
     themeId,
@@ -445,7 +490,7 @@ export function findTheme(themeId: string, document = getThemeDocument()) {
 }
 
 export function isCustomTheme(theme: Theme | null) {
-  return Boolean(theme) && !BUILT_IN_THEME_IDS.has(theme!.id);
+  return theme !== null && !BUILT_IN_THEME_IDS.has(theme.id);
 }
 
 function commit(document: ThemeDocument, { fromAccount = false }: { fromAccount?: boolean } = {}) {
@@ -478,9 +523,10 @@ export function setImmersiveMode(enabled: unknown) {
 
 export function saveCustomTheme(value: StoredTheme, { select = true }: { select?: boolean } = {}) {
   const document = getThemeDocument();
-  const exists = document.themes.some((theme) => theme.id === value.id);
-  const id = exists
-    ? (value.id as string)
+  const existing = document.themes.find((theme) => theme.id === value.id);
+  const exists = Boolean(existing);
+  const id = existing
+    ? existing.id
     : createThemeId(
         value.name,
         document.themes.map((theme) => theme.id),
@@ -609,7 +655,7 @@ export function setArtworkColor(color: unknown) {
 }
 
 function systemMode(): ThemeMode {
-  return globalThis.matchMedia?.("(prefers-color-scheme: dark)").matches ? "dark" : "light";
+  return matchMediaQuery("(prefers-color-scheme: dark)")?.matches ? "dark" : "light";
 }
 
 export function resolveThemeMode(appearance = getThemeDocument().appearance): ThemeMode {
@@ -620,8 +666,10 @@ export function getPaintedThemeMode(): ThemeMode {
   return preview?.mode || resolveThemeMode();
 }
 
-function mixPaletteColor(from: string, to: string, amount: number) {
-  const rgb = mixColors(from.slice(0, 7) as HexColor, to.slice(0, 7) as HexColor, amount);
+function mixPaletteColor(from: string, to: string, amount: number): string {
+  const fromHex = normalizeHexColor(from.slice(0, 7)) ?? "#000000";
+  const toHex = normalizeHexColor(to.slice(0, 7)) ?? "#000000";
+  const rgb = mixColors(fromHex, toHex, amount);
   if (from.length === 7 && to.length === 7) return rgb;
   const alpha = (hex: string) => (hex.length === 9 ? Number.parseInt(hex.slice(7), 16) / 255 : 1);
   return withAlpha(rgb, alpha(from) + (alpha(to) - alpha(from)) * amount);
@@ -635,13 +683,15 @@ function setVariables(root: HTMLElement, palette: ThemePalette | null) {
 }
 
 function updateMetaThemeColor(palette: ThemePalette | null) {
-  const document = globalThis.document;
-  const color =
-    palette?.chrome ||
-    (document.body && globalThis.getComputedStyle?.(document.body).backgroundColor);
+  const document = getBrowserDocument();
+  if (!document) return;
+  const color = palette?.chrome || getBrowserComputedStyle(document.body)?.backgroundColor;
   if (!color) return;
-  for (const meta of document.querySelectorAll?.('meta[name="theme-color"]') || [])
-    meta.setAttribute("content", color);
+  const metas =
+    typeof document.querySelectorAll === "function"
+      ? document.querySelectorAll('meta[name="theme-color"]')
+      : [];
+  for (const meta of metas) meta.setAttribute("content", color);
 }
 
 function paint(
@@ -650,36 +700,27 @@ function paint(
   { animate, fallback }: { animate: boolean; fallback: ThemePalette },
 ) {
   if (tweenFrame !== null) {
-    globalThis.cancelAnimationFrame?.(tweenFrame);
+    cancelBrowserAnimationFrame(tweenFrame);
     tweenFrame = null;
   }
   const from = appliedPalette || fallback;
   appliedPalette = palette;
-  const reduceMotion = globalThis.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
+  const reduceMotion = matchMediaQuery("(prefers-reduced-motion: reduce)")?.matches;
   const to = palette || fallback;
-  if (
-    !animate ||
-    reduceMotion ||
-    !globalThis.requestAnimationFrame ||
-    !from ||
-    !to ||
-    from === to
-  ) {
+  const hasRaf = typeof globalThis.requestAnimationFrame === "function";
+  if (!animate || reduceMotion || !hasRaf || from === to) {
     setVariables(root, palette);
     updateMetaThemeColor(palette);
     return;
   }
-  const started = globalThis.performance?.now?.() ?? Date.now();
+  const started = nowMs();
   const step = (now: number) => {
     const progress = Math.min(1, (now - started) / 280);
     const eased = 1 - (1 - progress) ** 3;
     if (progress < 1) {
-      setVariables(
-        root,
-        Object.fromEntries(
-          THEME_COLOR_ROLES.map((role) => [role, mixPaletteColor(from[role], to[role], eased)]),
-        ) as ThemePalette,
-      );
+      for (const role of THEME_COLOR_ROLES) {
+        root.style.setProperty(cssVariable(role), mixPaletteColor(from[role], to[role], eased));
+      }
       tweenFrame = globalThis.requestAnimationFrame(step);
       return;
     }
@@ -702,24 +743,26 @@ function writePaintCache(document: ThemeDocument, theme: Theme) {
   writeStorage(THEME_PAINT_STORAGE_KEY, cache);
 }
 
+function resolvePaintedPalette(theme: Theme, mode: ThemeMode, artwork: HexColor | null) {
+  if (artwork) return createThemePalette(tintSeedWithArtwork(getThemeSeed(theme, mode), artwork));
+  if (theme.id === DEFAULT_THEME_ID) return null;
+  return getThemePalette(theme, mode);
+}
+
 function render({ animate = false }: { animate?: boolean } = {}) {
-  const root = globalThis.document?.documentElement;
+  const root = getBrowserDocument()?.documentElement;
   if (!root?.style) return;
   const document = getThemeDocument();
   const theme = preview?.theme || findTheme(document.themeId, document) || AURRAL_THEME;
   const mode = getPaintedThemeMode();
   const artwork = !preview && document.matchArtwork ? artworkColor : null;
-  const palette = artwork
-    ? createThemePalette(tintSeedWithArtwork(getThemeSeed(theme, mode), artwork))
-    : theme.id === DEFAULT_THEME_ID
-      ? null
-      : getThemePalette(theme, mode);
+  const palette = resolvePaintedPalette(theme, mode, artwork);
   root.dataset.theme = mode;
   root.dataset.themeId = theme.id;
   root.style.colorScheme = mode;
   paint(root, palette, { animate, fallback: getThemePalette(theme, mode) });
   if (!preview) writePaintCache(document, theme);
-  globalThis.dispatchEvent?.(new Event("aurral:theme-changed"));
+  dispatchWindowEvent(new Event("aurral:theme-changed"));
 }
 
 let initialized = false;
@@ -728,11 +771,14 @@ export function initializeTheme() {
   if (initialized) return;
   initialized = true;
   render();
-  globalThis.matchMedia?.("(prefers-color-scheme: dark)").addEventListener?.("change", () => {
-    if (getThemeDocument().appearance === "system") render();
-    for (const listener of listeners) listener();
-  });
-  globalThis.addEventListener?.("storage", (event) => {
+  const darkQuery = matchMediaQuery("(prefers-color-scheme: dark)");
+  if (darkQuery && typeof darkQuery.addEventListener === "function") {
+    darkQuery.addEventListener("change", () => {
+      if (getThemeDocument().appearance === "system") render();
+      for (const listener of listeners) listener();
+    });
+  }
+  addWindowEventListener("storage", (event) => {
     if (event.key !== THEME_STORAGE_KEY) return;
     documentCache = null;
     render();

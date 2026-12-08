@@ -4,8 +4,8 @@ import { dbOps } from "../../db/helpers/index.ts";
 
 export const getTicketmasterApiKey = () => {
   const settings = dbOps.getSettings();
-  const configuredValue = settings.integrations?.ticketmaster?.apiKey;
-  if (configuredValue !== undefined && configuredValue !== null) {
+  const configuredValue = settings.integrations.ticketmaster?.apiKey;
+  if (configuredValue !== undefined) {
     return String(configuredValue).trim();
   }
   return String(process.env.TICKETMASTER_API_KEY || "").trim();
@@ -172,47 +172,59 @@ interface StoredNewsFeed {
   enabled?: unknown;
 }
 
+const parsePublicUrlHostname = (url: string) => {
+  if (!isPublicUrl(url)) return null;
+  try {
+    return new URL(url).hostname;
+  } catch {
+    return null;
+  }
+};
+
+const newsFeedId = (feed: StoredNewsFeed, builtInId: string | undefined, url: string) =>
+  String(feed.id || builtInId || createHash("sha1").update(url).digest("hex").slice(0, 12));
+
+const normalizeSingleNewsFeed = (
+  feed: StoredNewsFeed,
+  builtInsByUrl: Map<string, (typeof DEFAULT_NEWS_FEEDS)[number]>,
+) => {
+  const url = String(feed.url || "").trim();
+  const hostname = parsePublicUrlHostname(url);
+  if (!hostname) return null;
+  const builtIn = builtInsByUrl.get(url);
+  const name = String(feed.name || builtIn?.name || hostname)
+    .trim()
+    .slice(0, 100);
+  const group =
+    String(feed.group || builtIn?.group || "custom")
+      .trim()
+      .toLowerCase() || "custom";
+  return {
+    id: newsFeedId(feed, builtIn?.id, url),
+    name,
+    url,
+    group,
+    enabled: feed.enabled !== false,
+    builtIn: Boolean(builtIn),
+  };
+};
+
 export const normalizeNewsFeeds = (storedFeeds: StoredNewsFeed[] | undefined) => {
   const builtInsByUrl = new Map(DEFAULT_NEWS_FEEDS.map((feed) => [feed.url, feed]));
   const feeds = (Array.isArray(storedFeeds) ? storedFeeds : []).filter(
-    (feed) => !RETIRED_NEWS_FEED_URLS.has(String(feed?.url || "").trim()),
+    (feed) => !RETIRED_NEWS_FEED_URLS.has(String(feed.url || "").trim()),
   );
-  const storedByUrl = new Map(feeds.map((feed) => [String(feed?.url || "").trim(), feed]));
+  const storedByUrl = new Map(feeds.map((feed) => [String(feed.url || "").trim(), feed]));
   const source = [
     ...DEFAULT_NEWS_FEEDS.map((feed) => {
       const stored = storedByUrl.get(feed.url);
       return stored ? { ...feed, enabled: stored.enabled !== false } : feed;
     }),
-    ...feeds.filter((feed) => !builtInsByUrl.has(String(feed?.url || "").trim())),
+    ...feeds.filter((feed) => !builtInsByUrl.has(String(feed.url || "").trim())),
   ];
-  const seen = new Set();
+  const seen = new Set<string>();
   return source
-    .map((feed) => {
-      const url = String(feed?.url || "").trim();
-      if (!isPublicUrl(url)) return null;
-      const builtIn = builtInsByUrl.get(url);
-      let hostname;
-      try {
-        hostname = new URL(url).hostname;
-      } catch {
-        return null;
-      }
-      return {
-        id: String(
-          feed?.id || builtIn?.id || createHash("sha1").update(url).digest("hex").slice(0, 12),
-        ),
-        name: String(feed?.name || builtIn?.name || hostname)
-          .trim()
-          .slice(0, 100),
-        url,
-        group:
-          String(feed?.group || builtIn?.group || "custom")
-            .trim()
-            .toLowerCase() || "custom",
-        enabled: feed?.enabled !== false,
-        builtIn: Boolean(builtIn),
-      };
-    })
+    .map((feed) => normalizeSingleNewsFeed(feed, builtInsByUrl))
     .filter((feed): feed is NonNullable<typeof feed> => {
       if (!feed || seen.has(feed.url)) return false;
       seen.add(feed.url);
@@ -230,7 +242,7 @@ export const normalizeNewsGroups = (groups: Record<string, boolean> | undefined)
 
 export const getNewsSettings = () => {
   const settings = dbOps.getSettings();
-  const news = settings.integrations?.news || {};
+  const news = settings.integrations.news || {};
   return {
     enabled: news.enabled !== false,
     feeds: normalizeNewsFeeds(news.feeds),

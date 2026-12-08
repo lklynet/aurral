@@ -264,21 +264,25 @@ export class FlowTrackSource {
     const cacheKey = mbid || this._artistKey(name);
     if (!cacheKey) return [];
     const cached = this.artistTopTracksCache.get(cacheKey);
-    if (cached?.trackList && cached.expiresAt > Date.now()) {
-      return cached.trackList;
-    }
+    if (cached?.trackList && cached.expiresAt > Date.now()) return cached.trackList;
     if (cached?.promise) return cached.promise;
-    const promise = (async () => {
-      const trackList: ArtistTopTrack[] = await musicData.getArtistTopTracks(
-        { name, mbid },
-        { limit: 25 },
-      );
-      this.artistTopTracksCache.set(cacheKey, {
-        trackList,
-        expiresAt: Date.now() + ARTIST_TOP_TRACKS_CACHE_TTL_MS,
+    return this._loadArtistTopTrackList(cacheKey, name, mbid);
+  }
+
+  async _loadArtistTopTrackList(
+    cacheKey: string,
+    name: string,
+    mbid: string | null,
+  ): Promise<ArtistTopTrack[]> {
+    const promise = musicData
+      .getArtistTopTracks({ name, mbid }, { limit: 25 })
+      .then((trackList) => {
+        this.artistTopTracksCache.set(cacheKey, {
+          trackList,
+          expiresAt: Date.now() + ARTIST_TOP_TRACKS_CACHE_TTL_MS,
+        });
+        return trackList;
       });
-      return trackList;
-    })();
     this.artistTopTracksCache.set(cacheKey, { promise });
     try {
       return await promise;
@@ -326,42 +330,40 @@ export class FlowTrackSource {
     return adminIds.length > 0 ? Math.min(...adminIds) : null;
   }
 
-  _buildTrackEntry({
-    artistName,
-    trackName,
-    albumName,
-    artistMbid,
-    albumMbid,
-    trackMbid,
-    releaseYear,
-    durationMs,
-    artistAliases,
-    reason,
-    releaseMbid = null,
-    trackNumber = null,
-    discNumber = null,
-  }: TrackEntryInput) {
-    const safeArtist = String(artistName || "").trim();
-    const safeTrack = String(trackName || "").trim();
+  _trimOrNull(value: unknown) {
+    return String(value || "").trim() || null;
+  }
+
+  _normalizeDurationMs(value: number | null | undefined) {
+    if (value == null) return null;
+    const numeric = Number(value);
+    return Number.isFinite(numeric) ? Math.max(0, Math.round(numeric)) : null;
+  }
+
+  _buildTrackEntry(input: TrackEntryInput) {
+    const safeArtist = this._trimOrNull(input.artistName);
+    const safeTrack = this._trimOrNull(input.trackName);
     if (!safeArtist || !safeTrack) return null;
-    const safeDuration =
-      durationMs != null && Number.isFinite(Number(durationMs))
-        ? Math.max(0, Math.round(Number(durationMs)))
-        : null;
+    const releaseMbid = input.releaseMbid ?? null;
+    const artistAliases = Array.isArray(input.artistAliases)
+      ? input.artistAliases.map((entry) => String(entry || "").trim()).filter(Boolean)
+      : [];
     return {
       artistName: safeArtist,
       trackName: safeTrack,
-      albumName: String(albumName || "").trim() || null,
-      artistMbid: String(artistMbid || "").trim() || null,
-      albumMbid: String(albumMbid || "").trim() || null,
-      trackMbid: String(trackMbid || "").trim() || null,
-      releaseYear: String(releaseYear || "").trim() || null,
-      durationMs: safeDuration,
-      artistAliases: Array.isArray(artistAliases)
-        ? artistAliases.map((entry) => String(entry || "").trim()).filter(Boolean)
-        : [],
-      reason: String(reason || "").trim() || "Flow selection",
-      ...(releaseMbid && { releaseMbid, trackNumber, discNumber }),
+      albumName: this._trimOrNull(input.albumName),
+      artistMbid: this._trimOrNull(input.artistMbid),
+      albumMbid: this._trimOrNull(input.albumMbid),
+      trackMbid: this._trimOrNull(input.trackMbid),
+      releaseYear: this._trimOrNull(input.releaseYear),
+      durationMs: this._normalizeDurationMs(input.durationMs),
+      artistAliases,
+      reason: this._trimOrNull(input.reason) || "Flow selection",
+      ...(releaseMbid && {
+        releaseMbid,
+        trackNumber: input.trackNumber ?? null,
+        discNumber: input.discNumber ?? null,
+      }),
     };
   }
 
@@ -428,7 +430,7 @@ export class FlowTrackSource {
   ) {
     for (const range of ranges) {
       const candidates = this._sliceRange(trackList, range.start, range.end).filter(
-        (track) => String(track?.name || "").trim().length > 0 && keep(track),
+        (track) => String(track.name || "").trim().length > 0 && keep(track),
       );
       const pick = this._pickRandomTrack(candidates);
       if (pick) return pick;
@@ -444,13 +446,13 @@ export class FlowTrackSource {
   ) {
     for (const range of ranges) {
       const candidates = this._sliceRange(trackList, range.start, range.end).filter((track) => {
-        const name = String(track?.name || "")
+        const name = String(track.name || "")
           .trim()
           .toLowerCase();
         return name && !ownedTitles.has(name);
       });
       for (const candidate of shuffle(candidates)) {
-        const albumName = String(candidate?.albumName || "").trim();
+        const albumName = String(candidate.albumName || "").trim();
         if (!albumName) continue;
         if (!ownedAlbums.has(albumName.toLowerCase())) {
           return { pick: candidate, albumName };
@@ -522,12 +524,7 @@ export class FlowTrackSource {
     });
   }
 
-  async _releasesInYears(
-    artistName: string,
-    filters: FlowFilters,
-    owned: Ownership | null,
-    artistMbid: string | null = null,
-  ) {
+  async _collectYearReleases(artistName: string, artistMbid: string | null) {
     type YearRelease = {
       albumMbid: string | null;
       deezerId: number | null;
@@ -536,35 +533,86 @@ export class FlowTrackSource {
     };
     const earliest = new Map<string, YearRelease>();
     const addRelease = (candidate: YearRelease) => {
+      if (!Number.isFinite(candidate.year) || candidate.year <= 0 || !candidate.title) return;
       const key = candidate.albumMbid || this._releaseKey(candidate.title);
       const known = earliest.get(key);
-      if (!known || candidate.year < known.year) {
-        earliest.set(key, candidate);
-      }
+      if (!known || candidate.year < known.year) earliest.set(key, candidate);
     };
     if (artistMbid) {
       const metadataArtist = await getArtistByMbid(artistMbid).catch(() => null);
       for (const album of metadataArtist?.albums ?? []) {
-        const year = Number(getYear(album.firstReleaseDate));
-        if (!Number.isFinite(year) || year <= 0 || !album.title) continue;
-        addRelease({ albumMbid: album.id, deezerId: null, title: album.title, year });
+        addRelease({
+          albumMbid: album.id,
+          deezerId: null,
+          title: album.title,
+          year: Number(getYear(album.firstReleaseDate)),
+        });
       }
     }
     if (earliest.size === 0) {
       const artist = await getDeezerArtist(artistName);
-      if (artist) {
-        for (const album of await getDeezerAlbumsForArtist(artist)) {
-          const year = Number(album["first-release-date"]);
-          if (!Number.isFinite(year) || year <= 0) continue;
-          addRelease({ albumMbid: null, deezerId: album.id, title: album.title, year });
-        }
+      for (const album of artist ? await getDeezerAlbumsForArtist(artist) : []) {
+        addRelease({
+          albumMbid: null,
+          deezerId: album.id,
+          title: album.title,
+          year: Number(album["first-release-date"]),
+        });
       }
     }
-    return [...earliest.values()].filter(
+    return [...earliest.values()];
+  }
+
+  async _releasesInYears(
+    artistName: string,
+    filters: FlowFilters,
+    owned: Ownership | null,
+    artistMbid: string | null = null,
+  ) {
+    const releases = await this._collectYearReleases(artistName, artistMbid);
+    return releases.filter(
       (release) =>
         this._matchesYearRange(release.year, filters.yearFrom, filters.yearTo) &&
         !owned?.ownedAlbums.has(release.title.toLowerCase()),
     );
+  }
+
+  async _pickFallbackTrackFromYearRelease(
+    release: {
+      albumMbid: string | null;
+      deezerId: number | null;
+      title: string;
+      year: number;
+    },
+    isOwned: (title: string) => boolean,
+  ): Promise<TrackPick | null> {
+    if (release.albumMbid) {
+      const albumTracks = (
+        await getAlbumTracksByAlbumMbid(release.albumMbid).catch(() => [])
+      ).filter((track) => track.title && !isOwned(track.title));
+      const track = shuffle(albumTracks)[0];
+      if (!track) return null;
+      return {
+        trackName: track.title,
+        albumName: release.title,
+        albumMbid: release.albumMbid,
+        trackMbid: track.recordingId || null,
+        durationMs: track.durationMs ?? null,
+        releaseYear: String(release.year),
+      };
+    }
+    if (release.deezerId == null) return null;
+    const albumTracks = (await deezerGetAlbumTracks(release.deezerId)).filter(
+      (track) => !isOwned(track.trackName),
+    );
+    const track = [...albumTracks].sort((left, right) => right.rank - left.rank)[0];
+    if (!track) return null;
+    return {
+      trackName: track.trackName,
+      albumName: release.title,
+      durationMs: track.duration_ms,
+      releaseYear: String(release.year),
+    };
   }
 
   async _pickTrackInYears(
@@ -600,34 +648,7 @@ export class FlowTrackSource {
       };
     }
     const release = shuffle(releases)[0];
-    if (!release) return null;
-    if (release.albumMbid) {
-      const albumTracks = (
-        await getAlbumTracksByAlbumMbid(release.albumMbid).catch(() => [])
-      ).filter((track) => track.title && !isOwned(track.title));
-      const track = shuffle(albumTracks)[0];
-      if (!track) return null;
-      return {
-        trackName: track.title,
-        albumName: release.title,
-        albumMbid: release.albumMbid,
-        trackMbid: track.recordingId || null,
-        durationMs: track.durationMs ?? null,
-        releaseYear: String(release.year),
-      };
-    }
-    if (release.deezerId == null) return null;
-    const albumTracks = (await deezerGetAlbumTracks(release.deezerId)).filter(
-      (track) => !isOwned(track.trackName),
-    );
-    const track = [...albumTracks].sort((left, right) => right.rank - left.rank)[0];
-    if (!track) return null;
-    return {
-      trackName: track.trackName,
-      albumName: release.title,
-      durationMs: track.duration_ms,
-      releaseYear: String(release.year),
-    };
+    return release ? this._pickFallbackTrackFromYearRelease(release, isOwned) : null;
   }
 
   async _pickTrack(
@@ -670,6 +691,28 @@ export class FlowTrackSource {
       : null;
   }
 
+  _takeHarvestBatch(
+    artists: HarvestArtist[],
+    cursor: number,
+    end: number,
+    seenArtistKeys: Set<string>,
+    excludeArtistKeys: ReadonlySet<string>,
+  ) {
+    const batch: { artist: HarvestArtist; name: string }[] = [];
+    let nextCursor = cursor;
+    while (batch.length < HARVEST_BATCH && nextCursor < end) {
+      const artist = artists[nextCursor];
+      nextCursor += 1;
+      if (!artist) continue;
+      const name = String(artist.name || artist.artistName || "").trim();
+      if (!this._artistKey(name) || matchesArtistKeys(artist, seenArtistKeys)) continue;
+      if (matchesArtistKeys(artist, excludeArtistKeys)) continue;
+      artistMatchKeys(artist).forEach((key) => seenArtistKeys.add(key));
+      batch.push({ artist, name });
+    }
+    return { batch, nextCursor };
+  }
+
   async _harvestArtists(artists: HarvestArtist[], limit: number, options: HarvestOptions) {
     const { filters, excludeArtistKeys, blockedTags, pick } = options;
     const end = Math.min(artists.length, options.maxArtists ?? artists.length);
@@ -677,17 +720,14 @@ export class FlowTrackSource {
     const seenArtistKeys = new Set<string>();
     let cursor = 0;
     while (tracks.length < limit && cursor < end) {
-      const batch: { artist: HarvestArtist; name: string }[] = [];
-      while (batch.length < HARVEST_BATCH && cursor < end) {
-        const artist = artists[cursor];
-        cursor += 1;
-        if (!artist) continue;
-        const name = String(artist?.name || artist?.artistName || "").trim();
-        if (!this._artistKey(name) || matchesArtistKeys(artist, seenArtistKeys)) continue;
-        if (matchesArtistKeys(artist, excludeArtistKeys)) continue;
-        artistMatchKeys(artist).forEach((key) => seenArtistKeys.add(key));
-        batch.push({ artist, name });
-      }
+      const { batch, nextCursor } = this._takeHarvestBatch(
+        artists,
+        cursor,
+        end,
+        seenArtistKeys,
+        excludeArtistKeys,
+      );
+      cursor = nextCursor;
       const eligible = await this._keepByTags(batch, filters, blockedTags);
       const entries = await Promise.all(
         eligible.map(async ({ artist, name }) => {
@@ -766,22 +806,22 @@ export class FlowTrackSource {
   }
 
   async buildFlowRunPlan(flow: FlowRunSpec) {
-    const requestedSize = Number(flow?.size || 0);
+    const requestedSize = Number(flow.size || 0);
     const targetSize =
       Number.isFinite(requestedSize) && requestedSize > 0 ? Math.round(requestedSize) : 30;
     const sourceTargets = splitFlowTotal(
-      flow?.mix || { discover: 34, mix: 33, trending: 33 },
+      flow.mix || { discover: 34, mix: 33, trending: 33 },
       targetSize,
     );
     if (!sourceTargets) return { primaryTracks: [] };
-    const ownerUserId = flow?.ownerUserId ?? null;
+    const ownerUserId = flow.ownerUserId ?? null;
     const blockedTags = getBlockedTagKeys(ownerUserId);
     const excludeArtistKeys = new Set(this._buildFeedbackExcludeKeys(ownerUserId));
     const libraryArtistKeys = await this._getLibraryArtistKeySet().catch(() => new Set<string>());
     const outsideLibrary = new Set([...excludeArtistKeys, ...libraryArtistKeys]);
     const base = {
       ownerUserId,
-      deepDive: flow?.deepDive === true,
+      deepDive: flow.deepDive === true,
       filters: this._buildFilters(flow, blockedTags),
       blockedTags,
     };
@@ -805,7 +845,7 @@ export class FlowTrackSource {
         } catch (error) {
           logger.warn(
             "flows",
-            `Skipped the ${source} source for flow ${flow?.id || "preview"}: ${asAppError(error)?.message}`,
+            `Skipped the ${source} source for flow ${flow.id || "preview"}: ${asAppError(error)?.message}`,
           );
           return [];
         }
@@ -835,7 +875,7 @@ export class FlowTrackSource {
     }
     const artists = recommendations.map((recommendation) => {
       const seed =
-        recommendation.supportingSeeds?.find((entry) => entry?.artistName)?.artistName ||
+        recommendation.supportingSeeds?.find((entry) => entry.artistName)?.artistName ||
         recommendation.sourceArtists?.[0];
       const ownTags =
         recommendation.candidateTagsHydrated === true && recommendation.tagSource !== "inherited";
@@ -1020,34 +1060,42 @@ export class FlowTrackSource {
     });
   }
 
+  _firstDefined(...values: unknown[]) {
+    for (const value of values) {
+      if (value != null && value !== "") return value;
+    }
+    return undefined;
+  }
+
+  _normalizeAlbumTrackRow(entry: AlbumTrackRow) {
+    const trackName = this._trimOrNull(
+      this._firstDefined(entry.name, entry.title, entry.trackName),
+    );
+    if (!trackName) return null;
+    const rank = Number(
+      this._firstDefined(
+        entry.trackNumber,
+        entry.trackPosition,
+        entry.position,
+        entry.track_number,
+      ) ?? NaN,
+    );
+    return {
+      trackName,
+      trackMbid: this._trimOrNull(
+        this._firstDefined(entry.recordingId, entry.recordingMbid, entry.mbid, entry.id),
+      ),
+      durationMs: this._normalizeDurationMs(entry.durationMs),
+      releaseMbid: entry.releaseMbid || null,
+      trackNumber: entry.trackPosition ?? null,
+      discNumber: entry.mediumNumber ?? null,
+      rank: Number.isFinite(rank) ? rank : Number.MAX_SAFE_INTEGER,
+    };
+  }
+
   _pickTopAlbumTrackInfo(trackList: AlbumTrackRow[]) {
     return trackList
-      .map((entry) => {
-        const trackName = String(entry?.name || entry?.title || entry?.trackName || "").trim();
-        if (!trackName) return null;
-        const rank = Number(
-          entry?.trackNumber ??
-            entry?.trackPosition ??
-            entry?.position ??
-            entry?.track_number ??
-            NaN,
-        );
-        return {
-          trackName,
-          trackMbid:
-            String(
-              entry?.recordingId || entry?.recordingMbid || entry?.mbid || entry?.id || "",
-            ).trim() || null,
-          durationMs:
-            entry?.durationMs != null && Number.isFinite(Number(entry.durationMs))
-              ? Math.max(0, Math.round(Number(entry.durationMs)))
-              : null,
-          releaseMbid: entry?.releaseMbid || null,
-          trackNumber: entry?.trackPosition ?? null,
-          discNumber: entry?.mediumNumber ?? null,
-          rank: Number.isFinite(rank) ? rank : Number.MAX_SAFE_INTEGER,
-        };
-      })
+      .map((entry) => this._normalizeAlbumTrackRow(entry))
       .filter((entry) => entry !== null)
       .sort((left, right) => left.rank - right.rank);
   }
@@ -1056,6 +1104,19 @@ export class FlowTrackSource {
     const safeAlbumMbid = String(albumMbid || "").trim();
     if (!safeAlbumMbid) return [];
     return getAlbumTracksByAlbumMbid(safeAlbumMbid);
+  }
+
+  async _findTrackInArtistTopTracks(artistName: string, albumTitle: string) {
+    try {
+      const trackList = await this._getArtistTopTrackList(artistName);
+      const albumKey = this._releaseTitleKey(albumTitle);
+      const albumMatch = trackList.find(
+        (entry) => entry.albumName && this._releaseTitleKey(entry.albumName) === albumKey,
+      );
+      return albumMatch ? this._pickTopAlbumTrackInfo([albumMatch])[0] || null : null;
+    } catch {
+      return null;
+    }
   }
 
   async _pickTrackFromRelease({
@@ -1069,29 +1130,19 @@ export class FlowTrackSource {
     albumMbid?: string | null;
     releaseYear?: string | null;
   }): Promise<TrackPick | null> {
-    const normalizedArtist = String(artistName || "").trim();
-    const normalizedAlbum = String(albumTitle || "").trim();
+    const normalizedArtist = this._trimOrNull(artistName);
+    const normalizedAlbum = this._trimOrNull(albumTitle);
     if (!normalizedArtist || !normalizedAlbum) return null;
 
     let pick = null;
     if (albumMbid) {
-      try {
-        pick =
-          this._pickTopAlbumTrackInfo(await this._getMetadataAlbumTrackList(albumMbid))[0] || null;
-      } catch {}
+      pick = await this._getMetadataAlbumTrackList(albumMbid)
+        .then((tracks) => this._pickTopAlbumTrackInfo(tracks)[0] || null)
+        .catch(() => null);
     }
-
     if (!pick) {
-      try {
-        const trackList = await this._getArtistTopTrackList(normalizedArtist);
-        const albumKey = this._releaseTitleKey(normalizedAlbum);
-        const albumMatch = trackList.find(
-          (entry) => entry.albumName && this._releaseTitleKey(entry.albumName) === albumKey,
-        );
-        pick = albumMatch ? this._pickTopAlbumTrackInfo([albumMatch])[0] || null : null;
-      } catch {}
+      pick = await this._findTrackInArtistTopTracks(normalizedArtist, normalizedAlbum);
     }
-
     if (!pick) return null;
     return {
       trackName: pick.trackName,

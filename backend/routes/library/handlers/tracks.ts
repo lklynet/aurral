@@ -41,6 +41,7 @@ type PreviewOnlyTrack = {
   quality: null;
   addedAt: string;
   albumId?: undefined;
+  length?: number | null;
 };
 
 type TrackListEntry =
@@ -55,6 +56,44 @@ type TrackListEntry =
       releaseMbid: string | null;
       title: string;
     });
+
+async function fetchRemoteAlbumTracks(releaseGroupMbid: string): Promise<TrackListEntry[]> {
+  if (releaseGroupMbid.startsWith("dz-")) {
+    const dzTracks = await deezerGetAlbumTracks(releaseGroupMbid);
+    return dzTracks.map((t) => ({
+      ...t,
+      path: null,
+      hasFile: false,
+      size: 0,
+      quality: null,
+      addedAt: new Date().toISOString(),
+    }));
+  }
+  try {
+    const metadataTracks = await getAlbumTracksByAlbumMbid(releaseGroupMbid, {
+      chooseRelease: chooseLibraryRelease,
+    });
+    return metadataTracks.map((track) => ({
+      id: track.recordingId || track.id,
+      mbid: track.recordingId || track.id,
+      trackName: track.title,
+      trackNumber: track.trackPosition || track.trackNumber || 0,
+      discNumber: track.mediumNumber || 1,
+      releaseMbid: track.releaseMbid || null,
+      title: track.title,
+      length: track.durationMs || null,
+      path: null,
+      hasFile: false,
+      size: 0,
+      quality: null,
+      addedAt: new Date().toISOString(),
+    }));
+  } catch (mbError) {
+    const failure = asAppError(mbError);
+    logger.warn("library", `Failed to fetch tracks from metadata provider: ${failure?.message}`);
+    return [];
+  }
+}
 
 const requireTrackDeletion = createMiddleware<AppEnv>(async (c, next) => {
   const user = c.var.user;
@@ -101,14 +140,14 @@ export default new Hono<AppEnv>()
   .delete("/tracks/:id", requireAuth, requireTrackDeletion, async (c) => {
     try {
       const result = await libraryManager.deleteTrack(c.req.param("id"));
-      if (!result?.success) {
-        if (result?.code === "not_found") {
+      if (!result.success) {
+        if (result.code === "not_found") {
           return c.json(
             { error: "Track not found", message: "The track or its file no longer exists." },
             404,
           );
         }
-        if (result?.code === "read_only") {
+        if (result.code === "read_only") {
           return c.json(
             {
               error: "Read-only file",
@@ -118,10 +157,7 @@ export default new Hono<AppEnv>()
             409,
           );
         }
-        logger.error(
-          "library",
-          `Track deletion failed: ${String(result?.error || "Unknown error")}`,
-        );
+        logger.error("library", `Track deletion failed: ${result.error}`);
         return c.json({ error: "Failed to delete track", message: "Failed to delete track" }, 500);
       }
       return c.json({ success: true, message: "Track deleted successfully" }, 200);
@@ -205,45 +241,7 @@ export default new Hono<AppEnv>()
       }
 
       if (tracks.length === 0 && releaseGroupMbid) {
-        if (releaseGroupMbid.startsWith("dz-")) {
-          const dzTracks = await deezerGetAlbumTracks(releaseGroupMbid);
-          tracks = dzTracks.map((t) => ({
-            ...t,
-            path: null,
-            hasFile: false,
-            size: 0,
-            quality: null,
-            addedAt: new Date().toISOString(),
-          }));
-        } else {
-          try {
-            const metadataTracks = await getAlbumTracksByAlbumMbid(releaseGroupMbid, {
-              chooseRelease: chooseLibraryRelease,
-            });
-            if (metadataTracks.length > 0) {
-              tracks = metadataTracks.map((track) => ({
-                id: track.recordingId || track.id,
-                mbid: track.recordingId || track.id,
-                trackName: track.title,
-                trackNumber: track.trackPosition || track.trackNumber || 0,
-                discNumber: track.mediumNumber || 1,
-                releaseMbid: track.releaseMbid || null,
-                title: track.title,
-                path: null,
-                hasFile: false,
-                size: 0,
-                quality: null,
-                addedAt: new Date().toISOString(),
-              }));
-            }
-          } catch (mbError) {
-            const failure = asAppError(mbError);
-            logger.warn(
-              "library",
-              `Failed to fetch tracks from metadata provider: ${failure?.message}`,
-            );
-          }
-        }
+        tracks = await fetchRemoteAlbumTracks(releaseGroupMbid);
       }
 
       const formatted = tracks.map((track) => ({
@@ -255,18 +253,18 @@ export default new Hono<AppEnv>()
       const tracksWithStreamState = await Promise.all(
         formatted.map(async (track) => {
           const readable = track.hasFile && (await canReadAudioFile(track.path));
-          const canStream = readable && track.id != null;
+          const streamAlbumId = track.albumId ?? albumId;
+          const canStream = readable && Boolean(streamAlbumId);
           const streamFormat =
             canStream && track.path
               ? path.extname(track.path).replace(/^\./, "").toLowerCase()
               : null;
           return {
             ...track,
-            streamPath: canStream
-              ? `/library/file-stream/${encodeURIComponent(
-                  track.albumId || albumId!,
-                )}/${encodeURIComponent(track.id)}`
-              : null,
+            streamPath:
+              canStream && streamAlbumId
+                ? `/library/file-stream/${encodeURIComponent(streamAlbumId)}/${encodeURIComponent(track.id)}`
+                : null,
             streamFormat,
             path: undefined,
           };
@@ -283,7 +281,7 @@ export default new Hono<AppEnv>()
             preview_url:
               track.streamPath || !previewArtist || !trackTitle
                 ? null
-                : deezerPreviewSearchPath(previewArtist, trackTitle),
+                : deezerPreviewSearchPath(previewArtist, trackTitle, track.length),
           };
         }),
         200,

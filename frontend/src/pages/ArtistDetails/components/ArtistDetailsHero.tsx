@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useMemo, useState } from "react";
 import ArtworkImage from "../../../components/ArtworkImage";
 import { buildArtistTags, getCoverImage, getArtistType, type ArtistCoverImage } from "../utils";
 import type { ArtistDetailsResponse } from "../../../utils/api/endpoints/artists.ts";
@@ -23,6 +23,25 @@ const buildFacts = (artist: Partial<ArtistDetailsResponse>) => {
   };
 };
 
+function useHeroImageState(heroImage: string | null | undefined) {
+  const [failedFor, setFailedFor] = useState<string | null>(null);
+  const [retryState, setRetryState] = useState<{ base: string; url: string } | null>(null);
+  if (failedFor !== null && failedFor !== heroImage) setFailedFor(null);
+  if (retryState !== null && retryState.base !== heroImage) setRetryState(null);
+  const retryImage = retryState && retryState.base === heroImage ? retryState.url : "";
+  const imageFailed = failedFor === heroImage;
+  const displayedImage = retryImage || heroImage || "";
+  return {
+    displayedImage,
+    retryImage,
+    showImage: Boolean(displayedImage && !imageFailed),
+    retry: () => {
+      if (heroImage) setRetryState({ base: heroImage, url: withImageCacheBust(heroImage) });
+    },
+    markFailed: () => setFailedFor(heroImage || null),
+  };
+}
+
 export function ArtistDetailsHero({
   artist,
   coverImages,
@@ -33,17 +52,9 @@ export function ArtistDetailsHero({
   onCoverError?: () => void;
 }) {
   const heroImage = getCoverImage(coverImages);
-  const [imageFailed, setImageFailed] = useState(false);
-  const [retryImage, setRetryImage] = useState("");
-  const displayedImage = retryImage || heroImage;
+  const { displayedImage, retryImage, showImage, retry, markFailed } = useHeroImageState(heroImage);
   const facts = useMemo(() => buildFacts(artist), [artist]);
-  const showImage = displayedImage && !imageFailed;
   const artworkStyle = useSharedArtworkStyle();
-
-  useEffect(() => {
-    setImageFailed(false);
-    setRetryImage("");
-  }, [heroImage]);
 
   return (
     <section className={`artist-hero${showImage ? "" : " artist-hero--plain"}`}>
@@ -60,11 +71,10 @@ export function ArtistDetailsHero({
               decoding="async"
               onError={() => {
                 if (!retryImage && heroImage) {
-                  setRetryImage(withImageCacheBust(heroImage));
+                  retry();
                   return;
-                } else {
-                  setImageFailed(true);
                 }
+                markFailed();
                 onCoverError?.();
               }}
             />

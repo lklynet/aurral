@@ -106,6 +106,54 @@ function PlaylistCards({ playlists }: { playlists: SearchItem[] }) {
   });
 }
 
+function SearchHeroSection({
+  top,
+  songs,
+  heroSongs,
+  query,
+  filterPath,
+  albumProps,
+  songListProps,
+}: {
+  top: Sections["top"];
+  songs: SearchItem[];
+  heroSongs: SearchItem[];
+  query: string;
+  filterPath: (filter: UnifiedFilter) => string;
+  albumProps: {
+    canAddAlbum: boolean;
+    pendingAlbumIds: Record<string, boolean | undefined>;
+    onAlbumAction: (album: SearchAlbum) => void;
+  };
+  songListProps: {
+    query: string;
+    canDownload: boolean;
+    renderMenu: ComponentProps<typeof SearchSongList>["renderMenu"];
+  };
+}) {
+  if (!top && heroSongs.length === 0) return null;
+  return (
+    <div className={`search-hero${top && heroSongs.length ? "" : " search-hero--single"}`}>
+      {top ? (
+        <section className="search-hero__top" aria-labelledby="search-top-heading">
+          <SectionHeader id="search-top-heading" title="Top result" />
+          <SearchTopResult item={top} query={query} {...albumProps} />
+        </section>
+      ) : null}
+      {heroSongs.length ? (
+        <section aria-labelledby="search-songs-heading">
+          <SectionHeader
+            id="search-songs-heading"
+            title="Songs"
+            showAllTo={songs.length > HERO_SONGS ? filterPath("tracks") : undefined}
+          />
+          <SearchSongList songs={heroSongs} label="Songs" {...songListProps} />
+        </section>
+      ) : null}
+    </div>
+  );
+}
+
 export default function SearchUnifiedResults({
   sections,
   filter,
@@ -176,26 +224,15 @@ export default function SearchUnifiedResults({
 
   return (
     <>
-      {top || heroSongs.length ? (
-        <div className={`search-hero${top && heroSongs.length ? "" : " search-hero--single"}`}>
-          {top ? (
-            <section className="search-hero__top" aria-labelledby="search-top-heading">
-              <SectionHeader id="search-top-heading" title="Top result" />
-              <SearchTopResult item={top} query={query} {...albumProps} />
-            </section>
-          ) : null}
-          {heroSongs.length ? (
-            <section aria-labelledby="search-songs-heading">
-              <SectionHeader
-                id="search-songs-heading"
-                title="Songs"
-                showAllTo={songs.length > HERO_SONGS ? filterPath("tracks") : undefined}
-              />
-              <SearchSongList songs={heroSongs} label="Songs" {...songListProps} />
-            </section>
-          ) : null}
-        </div>
-      ) : null}
+      <SearchHeroSection
+        top={top}
+        songs={songs}
+        heroSongs={heroSongs}
+        query={query}
+        filterPath={filterPath}
+        albumProps={albumProps}
+        songListProps={songListProps}
+      />
 
       {rails.map((rail) =>
         rail.items.length ? (

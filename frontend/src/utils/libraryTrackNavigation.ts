@@ -28,7 +28,7 @@ export function findLibraryArtistByName<T extends LibraryArtistEntry>(
   if (!target) return null;
   return (
     (Array.isArray(artists) ? artists : []).find(
-      (artist) => normalizeName(artist?.name || artist?.artistName) === target,
+      (artist) => normalizeName(artist.name || artist.artistName) === target,
     ) || null
   );
 }
@@ -44,8 +44,8 @@ export function findLibraryAlbumByName<T extends LibraryAlbumEntry>(
   return (
     (Array.isArray(albums) ? albums : []).find(
       (album) =>
-        normalizeName(album?.title || album?.albumName) === targetAlbum &&
-        (!targetArtist || normalizeName(album?.albumArtist || album?.artistName) === targetArtist),
+        normalizeName(album.title || album.albumName) === targetAlbum &&
+        (!targetArtist || normalizeName(album.albumArtist || album.artistName) === targetArtist),
     ) || null
   );
 }

@@ -1,56 +1,28 @@
 import crypto from "crypto";
+import { parseArgs as parseCliArgs } from "node:util";
 import { userOps } from "../db/helpers/index.ts";
 import { hashPassword } from "../services/passwordHash.ts";
 
 function parseArgs(argv: string[]) {
-  const args = {
-    username: "",
-    password: "",
-    generate: false,
-    length: 24,
-    help: false,
+  const { values } = parseCliArgs({
+    args: argv,
+    strict: false,
+    options: {
+      help: { type: "boolean", short: "h", default: false },
+      generate: { type: "boolean", short: "g", default: false },
+      username: { type: "string", short: "u", default: "" },
+      password: { type: "string", short: "p", default: "" },
+      length: { type: "string", short: "l", default: "24" },
+    },
+  });
+  const parsedLength = parseInt(String(values.length), 10);
+  return {
+    username: String(values.username).trim(),
+    password: String(values.password),
+    generate: Boolean(values.generate),
+    length: Number.isFinite(parsedLength) ? parsedLength : 24,
+    help: Boolean(values.help),
   };
-  for (let i = 0; i < argv.length; i += 1) {
-    const token = String(argv[i] || "").trim();
-    if (!token) continue;
-    if (token === "--help" || token === "-h") {
-      args.help = true;
-      continue;
-    }
-    if (token === "--generate" || token === "-g") {
-      args.generate = true;
-      continue;
-    }
-    if (token === "--username" || token === "-u") {
-      args.username = String(argv[i + 1] || "").trim();
-      i += 1;
-      continue;
-    }
-    if (token.startsWith("--username=")) {
-      args.username = token.slice("--username=".length).trim();
-      continue;
-    }
-    if (token === "--password" || token === "-p") {
-      args.password = String(argv[i + 1] || "");
-      i += 1;
-      continue;
-    }
-    if (token.startsWith("--password=")) {
-      args.password = token.slice("--password=".length);
-      continue;
-    }
-    if (token === "--length" || token === "-l") {
-      const parsed = parseInt(argv[i + 1] ?? "", 10);
-      if (Number.isFinite(parsed)) args.length = parsed;
-      i += 1;
-      continue;
-    }
-    if (token.startsWith("--length=")) {
-      const parsed = parseInt(token.slice("--length=".length), 10);
-      if (Number.isFinite(parsed)) args.length = parsed;
-    }
-  }
-  return args;
 }
 
 function printUsage() {

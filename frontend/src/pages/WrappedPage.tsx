@@ -17,6 +17,7 @@ import { Link, Navigate, useLocation, useNavigate } from "react-router";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { parseResponse } from "hono/client";
 import { useAuth } from "../contexts/AuthContext";
+import { canShareFiles } from "../utils/browserCapabilities.ts";
 import { useAudioQueue } from "../contexts/audioQueueContext";
 import { useToast } from "../contexts/ToastContext";
 import { wrappedClient } from "../utils/api/clients/wrapped.ts";
@@ -365,9 +366,11 @@ function useSoundtrack(src: string | null, seek: number | null, muted: boolean, 
   const [current, setCurrent] = useState<string | null>(null);
   const queue = useAudioQueue();
   const queueRef = useRef(queue);
-  queueRef.current = queue;
   const vintageRef = useRef(vintage);
-  vintageRef.current = vintage;
+  useEffect(() => {
+    queueRef.current = queue;
+    vintageRef.current = vintage;
+  });
 
   useEffect(() => {
     const element = new Audio();
@@ -698,15 +701,18 @@ function Opening({ summary, username }: { summary: WrappedRecap; username: strin
   );
 }
 
+function formatWrappedSpan(minutes: number | null) {
+  if (minutes === null || minutes < 60) return "";
+  if (minutes >= 1440) {
+    return `About ${(minutes / 1440).toLocaleString(undefined, { maximumFractionDigits: 1 })} days of music. `;
+  }
+  return `About ${count(Math.round(minutes / 60), "hour")} of music. `;
+}
+
 function Minutes({ summary, spinning }: { summary: WrappedRecap; spinning: boolean }) {
   const { minutes, totalPlays, uniqueArtists, uniqueSongs } = summary;
   const [cover] = wrappedCovers(summary, 1);
-  const span =
-    minutes === null || minutes < 60
-      ? ""
-      : minutes >= 1440
-        ? `About ${(minutes / 1440).toLocaleString(undefined, { maximumFractionDigits: 1 })} days of music. `
-        : `About ${count(Math.round(minutes / 60), "hour")} of music. `;
+  const span = formatWrappedSpan(minutes);
   return (
     <>
       <div
@@ -1012,6 +1018,18 @@ function Day({ summary }: { summary: WrappedRecap }) {
   );
 }
 
+function resolveCalendarDayState(
+  exists: boolean,
+  index: number,
+  start: number,
+  end: number,
+  active: boolean,
+) {
+  if (!exists) return "wrapped-calendar-none";
+  if (index >= start && index <= end) return "wrapped-calendar-streak";
+  return active ? "wrapped-calendar-on" : "";
+}
+
 function Streak({ summary }: { summary: WrappedRecap }) {
   const streak = summary.longestStreak;
   if (!streak) return null;
@@ -1042,13 +1060,13 @@ function Streak({ summary }: { summary: WrappedRecap }) {
               const index = (time - first) / DAY_MS;
               const exists =
                 new Date(time).getUTCMonth() === month && index < summary.calendar.length;
-              const state = !exists
-                ? "wrapped-calendar-none"
-                : index >= start && index <= end
-                  ? "wrapped-calendar-streak"
-                  : summary.calendar[index]
-                    ? "wrapped-calendar-on"
-                    : "";
+              const state = resolveCalendarDayState(
+                exists,
+                index,
+                start,
+                end,
+                Boolean(summary.calendar[index]),
+              );
               return (
                 <i
                   key={day}
@@ -1194,6 +1212,287 @@ function ShareCard({
   );
 }
 
+type SlideRenderContext = {
+  summary: WrappedRecap;
+  username: string;
+  shareField: string;
+  image: ShareImage;
+  cut: boolean;
+  current: boolean;
+  audible: boolean;
+  playing: boolean;
+};
+
+const SLIDE_RENDERERS: Record<Slide["kind"], (ctx: SlideRenderContext) => ReactNode> = {
+  opening: ({ summary, username }) => <Opening summary={summary} username={username} />,
+  minutes: ({ summary, current, audible }) => (
+    <Minutes summary={summary} spinning={current && audible} />
+  ),
+  variety: ({ summary }) => <Variety summary={summary} />,
+  genre: ({ summary }) => <Genre summary={summary} />,
+  artist: ({ summary, current, playing }) => (
+    <Artist summary={summary} playing={current && playing} />
+  ),
+  artists: ({ summary }) => <Artists summary={summary} />,
+  song: ({ summary, current, playing }) => <Song summary={summary} playing={current && playing} />,
+  songs: ({ summary }) => <Songs summary={summary} />,
+  album: ({ summary, current, playing }) => (
+    <Album summary={summary} playing={current && playing} />
+  ),
+  months: ({ summary }) => <Months summary={summary} />,
+  day: ({ summary }) => <Day summary={summary} />,
+  streak: ({ summary }) => <Streak summary={summary} />,
+  hour: ({ summary }) => <Hour summary={summary} />,
+  share: ({ summary, shareField, username, image, cut }) => (
+    <ShareCard
+      summary={summary}
+      field={shareField}
+      username={username}
+      image={image}
+      alt={`${username}'s ${summary.year} in music`}
+      delay={cut ? 8 : 5}
+    />
+  ),
+};
+
+function useStoryFlyAnimation({
+  frameRef,
+  slides,
+  index,
+  leaving,
+  palette,
+}: {
+  frameRef: { current: HTMLDivElement | null };
+  slides: Slide[];
+  index: number;
+  leaving: number | null;
+  palette: ReturnType<typeof wrappedPalette>;
+}) {
+  useLayoutEffect(() => {
+    const frame = frameRef.current;
+    const leavingSlide = leaving === null ? undefined : slides[leaving];
+    const enteringSlide = slides[index];
+    if (!leavingSlide || !enteringSlide || !frame || reducedMotion()) return;
+    const from = frame.querySelector<HTMLElement>(`[data-slide="${leavingSlide.kind}"] [data-fly]`);
+    const to =
+      from &&
+      frame.querySelector<HTMLElement>(
+        `[data-slide="${enteringSlide.kind}"] [data-fly="${from.dataset.fly}"]`,
+      );
+    if (!from || !to) return;
+    if (from.dataset.fly === "peak") expand(from, frame, fieldAt(palette, index));
+    else fly(from, to, frame);
+  }, [frameRef, index, leaving, palette, slides]);
+}
+
+function resolveCueStartOffset(cue: ReturnType<typeof wrappedSoundtrack>[number] | undefined) {
+  if (!cue || cue.song.preview !== null) return 0;
+  return cue.song.beats?.start ?? null;
+}
+
+function resolveCueAudioSource(
+  cue: ReturnType<typeof wrappedSoundtrack>[number] | undefined,
+  songs: Map<string, string>,
+) {
+  if (!cue) return null;
+  const stream = wrappedSongSource(cue.song);
+  if (!stream) return null;
+  return songs.get(stream) ?? stream;
+}
+
+function useStorySoundtrack({
+  summary,
+  slides,
+  index,
+  songs,
+  intro,
+  waiting,
+  muted,
+  vintage,
+}: {
+  summary: WrappedRecap;
+  slides: Slide[];
+  index: number;
+  songs: Map<string, string>;
+  intro: boolean;
+  waiting: boolean;
+  muted: boolean;
+  vintage: boolean;
+}) {
+  const soundtrack = useMemo(
+    () =>
+      wrappedSoundtrack(
+        summary,
+        slides.map((entry) => entry.kind),
+      ),
+    [summary, slides],
+  );
+  const cue = soundtrack[index];
+  const source = resolveCueAudioSource(cue, songs);
+  const audio = useSoundtrack(
+    intro && waiting ? null : source,
+    resolveCueStartOffset(cue),
+    muted,
+    vintage,
+  );
+  const hasAudio = soundtrack.some(Boolean);
+  const audible = !muted && Boolean(source) && audio.current === source;
+  const playing = audible && cue?.named === true;
+  return { soundtrack, audio, hasAudio, audible, playing };
+}
+
+function StoryControls({
+  showReplay,
+  hasAudio,
+  muted,
+  onStop,
+  onReplay,
+  onToggleMute,
+  onClose,
+}: {
+  showReplay: boolean;
+  hasAudio: boolean;
+  muted: boolean;
+  onStop: (event: MouseEvent | PointerEvent<HTMLDivElement>) => void;
+  onReplay: () => void;
+  onToggleMute: () => void;
+  onClose: () => void;
+}) {
+  return (
+    <div className="wrapped-controls" onClick={onStop} onPointerDown={onStop}>
+      {showReplay && (
+        <TooltipButton
+          type="button"
+          className="wrapped-control"
+          label="Play intro"
+          onClick={onReplay}
+        >
+          <RotateCcw aria-hidden="true" />
+        </TooltipButton>
+      )}
+      {hasAudio && (
+        <TooltipButton
+          type="button"
+          className="wrapped-control"
+          label={muted ? "Unmute" : "Mute"}
+          onClick={onToggleMute}
+        >
+          {muted ? <VolumeX aria-hidden="true" /> : <Volume2 aria-hidden="true" />}
+        </TooltipButton>
+      )}
+      <TooltipButton type="button" className="wrapped-control" label="Close" onClick={onClose}>
+        <X aria-hidden="true" />
+      </TooltipButton>
+    </div>
+  );
+}
+
+function StoryProgressBar({
+  slides,
+  index,
+  last,
+  onAdvance,
+}: {
+  slides: Slide[];
+  index: number;
+  last: boolean;
+  onAdvance: () => void;
+}) {
+  return (
+    <div className="wrapped-progress" aria-hidden="true">
+      {slides.map((entry, position) => (
+        <i key={entry.kind} className={position < index ? "wrapped-seen" : undefined}>
+          {position === index && <b onAnimationEnd={() => !last && onAdvance()} />}
+        </i>
+      ))}
+    </div>
+  );
+}
+
+function StoryFrameSlides({
+  slides,
+  leaving,
+  index,
+  slideRef,
+  arrival,
+  fieldStyle,
+  onSettle,
+  summary,
+  username,
+  shareField,
+  image,
+  cut,
+  audible,
+  playing,
+}: {
+  slides: Slide[];
+  leaving: number | null;
+  index: number;
+  slideRef: { current: HTMLDivElement | null };
+  arrival: (position: number) => string;
+  fieldStyle: (position: number) => CSSProperties;
+  onSettle: (event: AnimationEvent<HTMLDivElement>) => void;
+  summary: WrappedRecap;
+  username: string;
+  shareField: string;
+  image: ShareImage;
+  cut: boolean;
+  audible: boolean;
+  playing: boolean;
+}) {
+  return (
+    <>
+      {[leaving, index].map((position) => {
+        const entry = position === null ? undefined : slides[position];
+        if (position === null || !entry) return null;
+        return (
+          <div
+            key={entry.kind}
+            ref={position === index ? slideRef : undefined}
+            data-slide={entry.kind}
+            className={`wrapped-slide wrapped-slide--${entry.kind}${arrival(position)}`}
+            style={fieldStyle(position)}
+            aria-hidden={position === index ? undefined : true}
+            onAnimationEnd={position === index ? onSettle : undefined}
+          >
+            {SLIDE_RENDERERS[entry.kind]({
+              summary,
+              username,
+              shareField,
+              image,
+              cut,
+              current: position === index,
+              audible,
+              playing,
+            })}
+          </div>
+        );
+      })}
+    </>
+  );
+}
+
+function resolveStoryFrameClass(intro: boolean, held: boolean) {
+  const introClass = intro ? " wrapped-frame--intro" : "";
+  const pausedClass = intro || held ? " wrapped-frame--paused" : "";
+  return `wrapped-frame${introClass}${pausedClass}`;
+}
+
+function isHourToShareCut(leaving: number | null, slides: Slide[], currentSlide: Slide) {
+  return leaving !== null && slides[leaving]?.kind === "hour" && currentSlide.kind === "share";
+}
+
+function useStoryKeyboardNavigation(goRef: { current: (step: number) => void }) {
+  useEffect(() => {
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key === "ArrowRight") goRef.current(1);
+      if (event.key === "ArrowLeft") goRef.current(-1);
+    };
+    document.addEventListener("keydown", onKey);
+    return () => document.removeEventListener("keydown", onKey);
+  }, [goRef]);
+}
+
 function Story({
   summary,
   songs,
@@ -1227,44 +1526,21 @@ function Story({
   const fieldOf = (position: number) => fieldAt(palette, position);
   const shareField = fieldOf(slides.length - 1);
   const image = useShareImage(summary, shareField, username);
-  const soundtrack = useMemo(
-    () =>
-      wrappedSoundtrack(
-        summary,
-        slides.map((entry) => entry.kind),
-      ),
-    [summary, slides],
-  );
-  const cue = soundtrack[index];
-  const stream = cue && wrappedSongSource(cue.song);
-  const source = stream && (songs.get(stream) ?? stream);
-  const audio = useSoundtrack(
-    intro && waiting ? null : (source ?? null),
-    !cue || cue.song.preview !== null ? 0 : (cue.song.beats?.start ?? null),
+  const { soundtrack, audio, hasAudio, audible, playing } = useStorySoundtrack({
+    summary,
+    slides,
+    index,
+    songs,
+    intro,
+    waiting,
     muted,
     vintage,
-  );
-  const hasAudio = soundtrack.some(Boolean);
-  const audible = !muted && Boolean(source) && audio.current === source;
-  const playing = audible && cue?.named === true;
+  });
   const last = index === slides.length - 1;
-  const cut = leaving !== null && slides[leaving]?.kind === "hour" && slide.kind === "share";
+  const cut = isHourToShareCut(leaving, slides, slide);
+  const showActions = last && !intro && leaving === null;
 
-  useLayoutEffect(() => {
-    const frame = frameRef.current;
-    const leavingSlide = leaving === null ? undefined : slides[leaving];
-    const enteringSlide = slides[index];
-    if (!leavingSlide || !enteringSlide || !frame || reducedMotion()) return;
-    const from = frame.querySelector<HTMLElement>(`[data-slide="${leavingSlide.kind}"] [data-fly]`);
-    const to =
-      from &&
-      frame.querySelector<HTMLElement>(
-        `[data-slide="${enteringSlide.kind}"] [data-fly="${from.dataset.fly}"]`,
-      );
-    if (!from || !to) return;
-    if (from.dataset.fly === "peak") expand(from, frame, fieldAt(palette, index));
-    else fly(from, to, frame);
-  }, [index, leaving, palette, slides]);
+  useStoryFlyAnimation({ frameRef, slides, index, leaving, palette });
 
   const finishIntro = useCallback(() => {
     markIntroSeen(summary.year);
@@ -1279,12 +1555,11 @@ function Story({
 
   const go = (step: number) => {
     audio.resume();
+    setFromIntro(false);
     if (intro) {
-      setFromIntro(false);
       finishIntro();
       return;
     }
-    setFromIntro(false);
     setView((current) => {
       const next = Math.min(slides.length - 1, Math.max(0, current.index + step));
       return next === current.index
@@ -1293,16 +1568,10 @@ function Story({
     });
   };
   const goRef = useRef(go);
-  goRef.current = go;
-
   useEffect(() => {
-    const onKey = (event: KeyboardEvent) => {
-      if (event.key === "ArrowRight") goRef.current(1);
-      if (event.key === "ArrowLeft") goRef.current(-1);
-    };
-    document.addEventListener("keydown", onKey);
-    return () => document.removeEventListener("keydown", onKey);
-  }, []);
+    goRef.current = go;
+  });
+  useStoryKeyboardNavigation(goRef);
 
   const tap = (event: MouseEvent<HTMLDivElement>) => {
     if (performance.now() - pressed.current > 300) return;
@@ -1330,54 +1599,12 @@ function Story({
     if (position !== 0 || !fromIntro) return "";
     return intro ? " wrapped-slide--still" : " wrapped-slide--revealed";
   };
-  const content = (entry: Slide, current: boolean) => {
-    const live = current && playing;
-    switch (entry.kind) {
-      case "opening":
-        return <Opening summary={summary} username={username} />;
-      case "minutes":
-        return <Minutes summary={summary} spinning={current && audible} />;
-      case "variety":
-        return <Variety summary={summary} />;
-      case "genre":
-        return <Genre summary={summary} />;
-      case "artist":
-        return <Artist summary={summary} playing={live} />;
-      case "artists":
-        return <Artists summary={summary} />;
-      case "song":
-        return <Song summary={summary} playing={live} />;
-      case "songs":
-        return <Songs summary={summary} />;
-      case "album":
-        return <Album summary={summary} playing={live} />;
-      case "months":
-        return <Months summary={summary} />;
-      case "day":
-        return <Day summary={summary} />;
-      case "streak":
-        return <Streak summary={summary} />;
-      case "hour":
-        return <Hour summary={summary} />;
-      case "share":
-        return (
-          <ShareCard
-            summary={summary}
-            field={shareField}
-            username={username}
-            image={image}
-            alt={`${username}'s ${summary.year} in music`}
-            delay={cut ? 8 : 5}
-          />
-        );
-    }
-  };
 
   return (
     <>
       <div
         ref={frameRef}
-        className={`wrapped-frame${intro ? " wrapped-frame--intro" : ""}${intro || held ? " wrapped-frame--paused" : ""}`}
+        className={resolveStoryFrameClass(intro, held)}
         style={fieldStyle(index)}
         onClick={tap}
         onPointerDown={() => {
@@ -1402,60 +1629,42 @@ function Story({
             onDone={finishIntro}
           />
         )}
-        <div className="wrapped-progress" aria-hidden="true">
-          {slides.map((entry, position) => (
-            <i key={entry.kind} className={position < index ? "wrapped-seen" : undefined}>
-              {position === index && <b onAnimationEnd={() => !last && goRef.current(1)} />}
-            </i>
-          ))}
-        </div>
-        <div className="wrapped-controls" onClick={stop} onPointerDown={stop}>
-          {slide.kind === "opening" && !intro && !reducedMotion() && (
-            <TooltipButton
-              type="button"
-              className="wrapped-control"
-              label="Play intro"
-              onClick={replay}
-            >
-              <RotateCcw aria-hidden="true" />
-            </TooltipButton>
-          )}
-          {hasAudio && (
-            <TooltipButton
-              type="button"
-              className="wrapped-control"
-              label={muted ? "Unmute" : "Mute"}
-              onClick={() => {
-                setMuted(!muted);
-                audio.resume();
-              }}
-            >
-              {muted ? <VolumeX aria-hidden="true" /> : <Volume2 aria-hidden="true" />}
-            </TooltipButton>
-          )}
-          <TooltipButton type="button" className="wrapped-control" label="Close" onClick={onClose}>
-            <X aria-hidden="true" />
-          </TooltipButton>
-        </div>
-        {[leaving, index].map((position) => {
-          const entry = position === null ? undefined : slides[position];
-          if (position === null || !entry) return null;
-          return (
-            <div
-              key={entry.kind}
-              ref={position === index ? slideRef : undefined}
-              data-slide={entry.kind}
-              className={`wrapped-slide wrapped-slide--${entry.kind}${arrival(position)}`}
-              style={fieldStyle(position)}
-              aria-hidden={position === index ? undefined : true}
-              onAnimationEnd={position === index ? settle : undefined}
-            >
-              {content(entry, position === index)}
-            </div>
-          );
-        })}
+        <StoryProgressBar
+          slides={slides}
+          index={index}
+          last={last}
+          onAdvance={() => goRef.current(1)}
+        />
+        <StoryControls
+          showReplay={slide.kind === "opening" && !intro && !reducedMotion()}
+          hasAudio={hasAudio}
+          muted={muted}
+          onStop={stop}
+          onReplay={replay}
+          onToggleMute={() => {
+            setMuted(!muted);
+            audio.resume();
+          }}
+          onClose={onClose}
+        />
+        <StoryFrameSlides
+          slides={slides}
+          leaving={leaving}
+          index={index}
+          slideRef={slideRef}
+          arrival={arrival}
+          fieldStyle={fieldStyle}
+          onSettle={settle}
+          summary={summary}
+          username={username}
+          shareField={shareField}
+          image={image}
+          cut={cut}
+          audible={audible}
+          playing={playing}
+        />
       </div>
-      <div className="wrapped-actions">{last && !intro && leaving === null && actions(image)}</div>
+      <div className="wrapped-actions">{showActions && actions(image)}</div>
     </>
   );
 }
@@ -1489,32 +1698,194 @@ function Notice({
   );
 }
 
-export default function WrappedPage() {
-  const { hasPermission, user } = useAuth();
-  const season = useWrappedSeason();
-  const timeZone = wrappedTimeZone();
-  const year = season?.year ?? new Date().getFullYear();
+function resolveWrappedCloseTarget(state: unknown) {
+  const from = routeStateOf(state).wrappedFrom;
+  if (
+    typeof from === "string" &&
+    from.startsWith("/") &&
+    !from.startsWith("//") &&
+    !from.startsWith("/wrapped")
+  ) {
+    return from;
+  }
+  return "/";
+}
+
+function WrappedLoadingFrame() {
+  return (
+    <>
+      <div className="wrapped-frame" />
+      <div className="wrapped-actions" />
+    </>
+  );
+}
+
+function WrappedStoryActions({
+  image,
+  sharing,
+  canSavePlaylist,
+  savingPlaylist,
+  unavailable,
+  rebuild,
+  onShare,
+  onSavePlaylist,
+}: {
+  image: ShareImage;
+  sharing: boolean;
+  canSavePlaylist: boolean;
+  savingPlaylist: boolean;
+  unavailable: boolean;
+  rebuild: ReactNode;
+  onShare: (file: File) => void;
+  onSavePlaylist: () => void;
+}) {
+  return (
+    <>
+      <button
+        type="button"
+        className="btn btn-primary"
+        disabled={!image || image === "failed" || sharing}
+        onClick={() => image && image !== "failed" && onShare(image.file)}
+      >
+        Share
+      </button>
+      {canSavePlaylist && (
+        <button
+          type="button"
+          className="btn btn-ghost"
+          disabled={savingPlaylist}
+          onClick={onSavePlaylist}
+        >
+          {savingPlaylist ? "Saving" : "Save top songs"}
+        </button>
+      )}
+      {unavailable && rebuild}
+    </>
+  );
+}
+
+function WrappedPageContent({
+  query,
+  summary,
+  prepared,
+  year,
+  username,
+  unavailable,
+  rebuild,
+  sharing,
+  canSavePlaylist,
+  savingPlaylist,
+  onClose,
+  onShare,
+  onSavePlaylist,
+}: {
+  query: ReturnType<typeof useWrapped>;
+  summary: WrappedRecap | null;
+  prepared: ReturnType<typeof usePreparedStory>;
+  year: number;
+  username: string;
+  unavailable: boolean;
+  rebuild: ReactNode;
+  sharing: boolean;
+  canSavePlaylist: boolean;
+  savingPlaylist: boolean;
+  onClose: () => void;
+  onShare: (file: File) => void;
+  onSavePlaylist: () => void;
+}) {
+  if (query.isPending) return <WrappedLoadingFrame />;
+  if (query.isError && !query.data) {
+    return (
+      <Notice title="Not loaded" body="Your Wrapped could not be loaded." onClose={onClose}>
+        <button type="button" className="btn btn-primary" onClick={() => query.refetch()}>
+          Try again
+        </button>
+      </Notice>
+    );
+  }
+  if (!summary) {
+    const errorMessage = query.data.error;
+    return (
+      <Notice
+        title={errorMessage ? "Not ready" : `Building your ${year}`}
+        body={errorMessage ?? "Collecting your listening history. You can leave and come back."}
+        onClose={onClose}
+      >
+        {errorMessage && rebuild}
+      </Notice>
+    );
+  }
+  if (summary.totalPlays === 0) {
+    return (
+      <Notice
+        title="No plays yet"
+        body={
+          unavailable
+            ? "Your listening history could not be reached. Check your connections, then try again."
+            : "Listen through Aurral or connect a scrobbler in Settings to fill your Wrapped."
+        }
+        onClose={onClose}
+      >
+        <Link className="btn btn-primary" to="/?settings=listening">
+          Open Settings
+        </Link>
+        {rebuild}
+      </Notice>
+    );
+  }
+  if (!prepared) return <WrappedLoadingFrame />;
+  return (
+    <Story
+      key={prepared.id}
+      summary={prepared.summary}
+      songs={prepared.songs}
+      username={username}
+      onClose={onClose}
+      actions={(image) => (
+        <WrappedStoryActions
+          image={image}
+          sharing={sharing}
+          canSavePlaylist={canSavePlaylist}
+          savingPlaylist={savingPlaylist}
+          unavailable={unavailable}
+          rebuild={rebuild}
+          onShare={onShare}
+          onSavePlaylist={onSavePlaylist}
+        />
+      )}
+    />
+  );
+}
+
+function useWrappedShare(year: number) {
+  const toast = useToast();
+  const [sharing, setSharing] = useState(false);
+
+  const share = async (file: File) => {
+    setSharing(true);
+    try {
+      if (canShareFiles([file])) {
+        await navigator.share({ files: [file], title: `My ${year} on Aurral` }).catch((error) => {
+          if (!(error instanceof Error && error.name === "AbortError")) throw error;
+        });
+      } else {
+        downloadWrappedFile(file);
+        toast.showSuccess("Your share card was saved.");
+      }
+    } catch {
+      toast.showError("Your share card could not be shared. Try again.");
+    } finally {
+      setSharing(false);
+    }
+  };
+
+  return { sharing, share };
+}
+
+function useWrappedActions(timeZone: string) {
   const client = useQueryClient();
   const navigate = useNavigate();
-  const location = useLocation();
   const toast = useToast();
-  const query = useWrapped();
-  const summary = query.data?.summary ?? null;
-  const prepared = usePreparedStory(summary, user?.username ?? "");
-  const [sharing, setSharing] = useState(false);
-  const close = () => {
-    const from = routeStateOf(location.state).wrappedFrom;
-    navigate(
-      typeof from === "string" &&
-        from.startsWith("/") &&
-        !from.startsWith("//") &&
-        !from.startsWith("/wrapped")
-        ? from
-        : "/",
-      { replace: true },
-    );
-  };
-  const { dialogRef } = useModalDialog({ open: true, onClose: close });
   const build = useMutation({
     mutationFn: () => parseResponse(wrappedClient.$post({ json: { timeZone } })),
     onSuccess: (data) => client.setQueriesData({ queryKey: ["wrapped"] }, data),
@@ -1531,25 +1902,26 @@ export default function WrappedPage() {
     onError: (error) =>
       toast.showError(getApiErrorText(error, "error") ?? "The playlist could not be saved."),
   });
-  if (!season) return <Navigate to="/" replace />;
+  return { build, playlist };
+}
 
-  const share = async (file: File) => {
-    setSharing(true);
-    try {
-      if (navigator.canShare?.({ files: [file] })) {
-        await navigator.share({ files: [file], title: `My ${year} on Aurral` }).catch((error) => {
-          if (!(error instanceof Error && error.name === "AbortError")) throw error;
-        });
-      } else {
-        downloadWrappedFile(file);
-        toast.showSuccess("Your share card was saved.");
-      }
-    } catch {
-      toast.showError("Your share card could not be shared. Try again.");
-    } finally {
-      setSharing(false);
-    }
-  };
+export default function WrappedPage() {
+  const { hasPermission, user } = useAuth();
+  const season = useWrappedSeason();
+  const timeZone = wrappedTimeZone();
+  const [fallbackYear] = useState(() => new Date().getFullYear());
+  const year = season?.year ?? fallbackYear;
+  const navigate = useNavigate();
+  const location = useLocation();
+  const query = useWrapped();
+  const summary = query.data?.summary ?? null;
+  const username = user?.username ?? "";
+  const prepared = usePreparedStory(summary, username);
+  const close = () => navigate(resolveWrappedCloseTarget(location.state), { replace: true });
+  const { dialogRef } = useModalDialog({ open: true, onClose: close });
+  const { build, playlist } = useWrappedActions(timeZone);
+  const { sharing, share } = useWrappedShare(year);
+  if (!season) return <Navigate to="/" replace />;
 
   const unavailable = summary?.sources.some((source) => source.state !== "ready") ?? false;
   const rebuild = (
@@ -1563,86 +1935,6 @@ export default function WrappedPage() {
     </button>
   );
 
-  const loading = (
-    <>
-      <div className="wrapped-frame" />
-      <div className="wrapped-actions" />
-    </>
-  );
-  let content: ReactNode;
-  if (query.isPending) content = loading;
-  else if (query.isError && !query.data)
-    content = (
-      <Notice title="Not loaded" body="Your Wrapped could not be loaded." onClose={close}>
-        <button type="button" className="btn btn-primary" onClick={() => query.refetch()}>
-          Try again
-        </button>
-      </Notice>
-    );
-  else if (!summary)
-    content = (
-      <Notice
-        title={query.data?.error ? "Not ready" : `Building your ${year}`}
-        body={
-          query.data?.error ?? "Collecting your listening history. You can leave and come back."
-        }
-        onClose={close}
-      >
-        {query.data?.error && rebuild}
-      </Notice>
-    );
-  else if (summary.totalPlays === 0)
-    content = (
-      <Notice
-        title="No plays yet"
-        body={
-          unavailable
-            ? "Your listening history could not be reached. Check your connections, then try again."
-            : "Listen through Aurral or connect a scrobbler in Settings to fill your Wrapped."
-        }
-        onClose={close}
-      >
-        <Link className="btn btn-primary" to="/?settings=listening">
-          Open Settings
-        </Link>
-        {rebuild}
-      </Notice>
-    );
-  else if (!prepared) content = loading;
-  else
-    content = (
-      <Story
-        key={prepared.id}
-        summary={prepared.summary}
-        songs={prepared.songs}
-        username={user?.username ?? ""}
-        onClose={close}
-        actions={(image) => (
-          <>
-            <button
-              type="button"
-              className="btn btn-primary"
-              disabled={!image || image === "failed" || sharing}
-              onClick={() => image && image !== "failed" && share(image.file)}
-            >
-              Share
-            </button>
-            {hasPermission("accessPlaylists") && (
-              <button
-                type="button"
-                className="btn btn-ghost"
-                disabled={playlist.isPending}
-                onClick={() => playlist.mutate()}
-              >
-                {playlist.isPending ? "Saving" : "Save top songs"}
-              </button>
-            )}
-            {unavailable && rebuild}
-          </>
-        )}
-      />
-    );
-
   return createPortal(
     <div className="wrapped-stage">
       <div
@@ -1653,7 +1945,21 @@ export default function WrappedPage() {
         aria-label={`Your ${year} Wrapped`}
         tabIndex={-1}
       >
-        {content}
+        <WrappedPageContent
+          query={query}
+          summary={summary}
+          prepared={prepared}
+          year={year}
+          username={username}
+          unavailable={unavailable}
+          rebuild={rebuild}
+          sharing={sharing}
+          canSavePlaylist={hasPermission("accessPlaylists")}
+          savingPlaylist={playlist.isPending}
+          onClose={close}
+          onShare={(file) => void share(file)}
+          onSavePlaylist={() => playlist.mutate()}
+        />
       </div>
     </div>,
     document.body,

@@ -120,11 +120,12 @@ function StorageSummary({ result, loading }: { result: StorageResult | null; loa
 function StepDetail({ detail }: { detail: string }) {
   const text = detail.trim();
   if (text.length <= 180) return <code className="settings-code">{text}</code>;
-  const summary = /ENOENT|no such file/i.test(text)
-    ? "Some configured paths could not be found."
-    : /EACCES|permission denied/i.test(text)
-      ? "A configured path could not be accessed."
-      : "Show technical details";
+  let summary = "Show technical details";
+  if (/ENOENT|no such file/i.test(text)) {
+    summary = "Some configured paths could not be found.";
+  } else if (/EACCES|permission denied/i.test(text)) {
+    summary = "A configured path could not be accessed.";
+  }
   return (
     <details className="status-step__technical">
       <summary>{summary}</summary>
@@ -236,7 +237,7 @@ export function StoragePage() {
   const diskSpace = health?.system?.diskSpace ?? [];
 
   return (
-    <SettingsPage title="Storage" back="Status">
+    <SettingsPage title="Storage" back="System">
       <SettingsGroup
         title="Checks"
         actions={

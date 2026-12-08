@@ -1,6 +1,10 @@
 import { Hono } from "hono";
 import * as v from "valibot";
-import { listenbrainzValidateToken } from "../services/apiClients/index.ts";
+import { LISTENBRAINZ_API } from "../config/constants.ts";
+import {
+  listenbrainzValidateToken,
+  normalizeListenbrainzBaseUrl,
+} from "../services/apiClients/index.ts";
 import { requireAuth, requireUserAccount } from "../middleware/guards.ts";
 import { validate } from "../middleware/validate.ts";
 import type { AppEnv } from "../middleware/requestUser.ts";
@@ -25,8 +29,60 @@ const useForHistory = (userId: number, provider: ListenHistoryProvider, account:
   updateListenHistory(userId, { [provider]: account });
   requestUserDiscoveryRefresh(userId, { reason: "listening_history" });
 };
-const tokenBody = v.object({ token: v.optional(v.string()) });
+const listenbrainzBody = v.object({ url: v.optional(v.string()), token: v.optional(v.string()) });
 const koitoBody = v.object({ url: v.optional(v.string()), token: v.optional(v.string()) });
+
+function resolveListenbrainzBaseUrl(
+  rawUrl: string,
+): { error: string } | { baseUrl: string | null } {
+  if (!rawUrl) return { baseUrl: null };
+  const urlValidation = validateExternalUrl(rawUrl);
+  if (!urlValidation.valid) return { error: urlValidation.error || "Invalid URL" };
+  const normalizedUrl = normalizeListenbrainzBaseUrl(urlValidation.url);
+  const baseUrl =
+    normalizedUrl !== normalizeListenbrainzBaseUrl(LISTENBRAINZ_API) ? normalizedUrl : null;
+  return { baseUrl };
+}
+
+async function verifyScrobbleToken(
+  provider: "ListenBrainz" | "Koito",
+  invalidMessage: string,
+  token: string,
+  baseUrl: string | null,
+): Promise<
+  { ok: true; userName: string | null } | { ok: false; error: string; status: 400 | 502 | 503 }
+> {
+  try {
+    const validation = await listenbrainzValidateToken(token, baseUrl);
+    if (!validation.valid) return { ok: false, error: invalidMessage, status: 400 };
+    return { ok: true, userName: validation.user_name ?? null };
+  } catch (error) {
+    const failure = asAppError(error);
+    logger.warn("scrobbling", `${provider} token validation failed`, {
+      message: failure?.message || String(error),
+      status: failure?.response?.status || null,
+    });
+    const status = providerErrorStatus(error);
+    return {
+      ok: false,
+      error: status === 400 ? invalidMessage : `${provider} is unavailable`,
+      status,
+    };
+  }
+}
+
+function parseKoitoLinkInput(
+  userId: number,
+  body: v.InferOutput<typeof koitoBody>,
+): { error: string } | { baseUrl: string; token: string } {
+  const rawUrl = (body.url || getListenHistory(userId).koito || "").trim();
+  const validation = validateExternalUrl(rawUrl);
+  const token = (body.token || "").trim();
+  if (!validation.valid || !token) {
+    return { error: validation.error || "Token is required" };
+  }
+  return { baseUrl: normalizeKoitoBaseUrl(validation.url), token };
+}
 
 export default new Hono<AppEnv>()
   .basePath("/scrobbling")
@@ -36,7 +92,11 @@ export default new Hono<AppEnv>()
   .get("/listenbrainz/link", requireAuth, (c) => {
     const connection = scrobbleConnectionStore.getConnection(c.var.user.id, "listenbrainz");
     return c.json(
-      { connected: Boolean(connection), displayName: connection?.displayName || null },
+      {
+        connected: Boolean(connection),
+        displayName: connection?.displayName || null,
+        baseUrl: connection?.baseUrl || null,
+      },
       200,
     );
   })
@@ -44,33 +104,29 @@ export default new Hono<AppEnv>()
     "/listenbrainz/link",
     requireAuth,
     requireUserAccount,
-    validate("json", tokenBody),
+    validate("json", listenbrainzBody),
     async (c) => {
-      const token = (c.req.valid("json").token || "").trim();
+      const body = c.req.valid("json");
+      const token = (body.token || "").trim();
       if (!token) return c.json({ error: "Token is required" }, 400);
-      let validation;
-      try {
-        validation = await listenbrainzValidateToken(token);
-      } catch (error) {
-        const failure = asAppError(error);
-        logger.warn("scrobbling", "ListenBrainz token validation failed", {
-          message: failure?.message || String(error),
-          status: failure?.response?.status || null,
-        });
-        const status = providerErrorStatus(error);
-        return c.json(
-          { error: status === 400 ? "Invalid token" : "ListenBrainz is unavailable" },
-          status,
-        );
-      }
-      if (!validation?.valid) return c.json({ error: "Invalid token" }, 400);
+      const resolvedUrl = resolveListenbrainzBaseUrl((body.url || "").trim());
+      if ("error" in resolvedUrl) return c.json({ error: resolvedUrl.error }, 400);
+      const checked = await verifyScrobbleToken(
+        "ListenBrainz",
+        "Invalid token",
+        token,
+        resolvedUrl.baseUrl,
+      );
+      if (!checked.ok) return c.json({ error: checked.error }, checked.status);
       try {
         const connection = scrobbleConnectionStore.saveConnection(c.var.user.id, "listenbrainz", {
           token,
-          displayName: validation.user_name,
+          displayName: checked.userName,
+          baseUrl: resolvedUrl.baseUrl,
         });
-        useForHistory(c.var.user.id, "listenbrainz", connection!.displayName);
-        return c.json({ connected: true as const, displayName: connection!.displayName }, 200);
+        const displayName = connection?.displayName ?? checked.userName;
+        if (!resolvedUrl.baseUrl) useForHistory(c.var.user.id, "listenbrainz", displayName);
+        return c.json({ connected: true as const, displayName }, 200);
       } catch (error) {
         const failure = asAppError(error);
         logger.error("scrobbling", "ListenBrainz connection could not be saved", {
@@ -85,40 +141,27 @@ export default new Hono<AppEnv>()
     return c.body(null, 204);
   })
   .put("/koito/link", requireAuth, requireUserAccount, validate("json", koitoBody), async (c) => {
-    const body = c.req.valid("json");
-    const rawUrl = (body.url || getListenHistory(c.var.user.id).koito || "").trim();
-    const validation = validateExternalUrl(rawUrl);
-    const token = (body.token || "").trim();
-    if (!validation.valid || !token) {
-      return c.json({ error: validation.error || "Token is required" }, 400);
-    }
-    const baseUrl = normalizeKoitoBaseUrl(validation.url);
+    const parsed = parseKoitoLinkInput(c.var.user.id, c.req.valid("json"));
+    if ("error" in parsed) return c.json({ error: parsed.error }, 400);
+    const checked = await verifyScrobbleToken(
+      "Koito",
+      "Invalid Koito API key",
+      parsed.token,
+      getKoitoListenBrainzBaseUrl(parsed.baseUrl),
+    );
+    if (!checked.ok) return c.json({ error: checked.error }, checked.status);
     try {
-      const tokenValidation = await listenbrainzValidateToken(
-        token,
-        getKoitoListenBrainzBaseUrl(baseUrl),
-      );
-      if (!tokenValidation?.valid) return c.json({ error: "Invalid Koito API key" }, 400);
-    } catch (error) {
-      const failure = asAppError(error);
-      logger.warn("scrobbling", "Koito token validation failed", {
-        message: failure?.message || String(error),
-        status: failure?.response?.status || null,
-      });
-      const status = providerErrorStatus(error);
-      return c.json(
-        { error: status === 400 ? "Invalid Koito API key" : "Koito is unavailable" },
-        status,
-      );
-    }
-    try {
+      const host = new URL(parsed.baseUrl).host;
       const connection = scrobbleConnectionStore.saveConnection(c.var.user.id, "koito", {
-        token,
-        baseUrl,
-        displayName: new URL(baseUrl).host,
+        token: parsed.token,
+        baseUrl: parsed.baseUrl,
+        displayName: host,
       });
-      useForHistory(c.var.user.id, "koito", baseUrl);
-      return c.json({ connected: true as const, displayName: connection!.displayName }, 200);
+      useForHistory(c.var.user.id, "koito", parsed.baseUrl);
+      return c.json(
+        { connected: true as const, displayName: connection?.displayName ?? host },
+        200,
+      );
     } catch (error) {
       const failure = asAppError(error);
       logger.error("scrobbling", "Koito connection could not be saved", {

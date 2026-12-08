@@ -62,30 +62,37 @@ const getIdentifier = (value: string | string[] | undefined, prefix: string) => 
   return text.startsWith(prefix) ? text.slice(prefix.length) : text || null;
 };
 
+const parseListenBrainzTrack = (track: v.InferOutput<typeof trackSchema>) => {
+  const extension = track.extension?.[PLAYLIST_TRACK_EXTENSION] ?? {};
+  const creator = String(track.creator || "").trim();
+  const artistMbid = getIdentifier(extension.artist_identifiers, ARTIST_URI_PREFIX);
+  const artistName = artistMbid ? (creator.split(";", 1)[0] ?? "").trim() : creator;
+  const trackName = String(track.title || "").trim();
+  if (!artistName || !trackName) return null;
+  const duration = Number(track.duration);
+  return {
+    artistName,
+    trackName,
+    albumName: String(track.album || "").trim() || null,
+    trackMbid: getIdentifier(track.identifier, TRACK_URI_PREFIX),
+    artistMbid,
+    releaseMbid: getIdentifier(extension.release_identifier, RELEASE_URI_PREFIX),
+    durationMs: Number.isFinite(duration) ? duration : null,
+  };
+};
+
 export function parseListenBrainzPlaylist(payload: unknown) {
   const stats = { incomplete: 0, duplicate: 0 };
   const raw = [];
   const tracks = v.parse(listenbrainzPlaylistEntrySchema, payload).playlist?.track ?? [];
 
   for (const track of tracks) {
-    const extension = track.extension?.[PLAYLIST_TRACK_EXTENSION] ?? {};
-    const creator = String(track.creator || "").trim();
-    const artistMbid = getIdentifier(extension.artist_identifiers, ARTIST_URI_PREFIX);
-    const artistName = artistMbid ? (creator.split(";", 1)[0] ?? "").trim() : creator;
-    const trackName = String(track.title || "").trim();
-    if (!artistName || !trackName) {
+    const parsed = parseListenBrainzTrack(track);
+    if (!parsed) {
       stats.incomplete += 1;
       continue;
     }
-    raw.push({
-      artistName,
-      trackName,
-      albumName: String(track.album || "").trim() || null,
-      trackMbid: getIdentifier(track.identifier, TRACK_URI_PREFIX),
-      artistMbid,
-      releaseMbid: getIdentifier(extension.release_identifier, RELEASE_URI_PREFIX),
-      durationMs: Number.isFinite(Number(track.duration)) ? Number(track.duration) : null,
-    });
+    raw.push(parsed);
   }
 
   const normalized = dedupePlaylistTracks(raw);

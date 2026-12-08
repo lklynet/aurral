@@ -88,8 +88,12 @@ export const describeAlbumStatus = ({ status, recovery, releaseDate }: AlbumStat
     tone: display.tone,
     active: shouldPollAlbumStatus(status),
     actions: albumActions(status, code),
-    recovery: code
-      ? { code, message: recovery!.message || "", link: RECOVERY_LINKS[code] || null }
+    recovery: recovery
+      ? {
+          code: recovery.code,
+          message: recovery.message || "",
+          link: RECOVERY_LINKS[recovery.code] || null,
+        }
       : null,
   };
 };

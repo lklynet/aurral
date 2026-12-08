@@ -52,6 +52,33 @@ const number = (value: unknown) => (Number.isFinite(Number(value)) ? Number(valu
 const sameName = (left: unknown, right: string) => text(left).toLowerCase() === right.toLowerCase();
 
 export class HistoryServerError extends Error {}
+// A server that will answer this sync with the same failure forever, so a retry
+// only fills the queue.
+export class HistoryServerUnsupportedError extends HistoryServerError {
+  readonly permanent = true;
+}
+
+const NAVIDROME_HISTORY_PATH = "/api/scrobble";
+
+// Navidrome exports stored listens from 0.64.0 on. An older server has no such
+// route and answers 404, which a bare status code leaves unattributable.
+async function navidromeHistoryPage(
+  connection: Connection,
+  headers: Record<string, string>,
+  query: URLSearchParams,
+) {
+  try {
+    return await http.get(`${connection.url}${NAVIDROME_HISTORY_PATH}?${query}`, {
+      headers,
+      timeoutMs: TIMEOUT_MS,
+    });
+  } catch (error) {
+    if (Number(asAppError(error)?.response?.status) !== 404) throw error;
+    throw new HistoryServerUnsupportedError(
+      `This Navidrome has no listening history to import: GET ${NAVIDROME_HISTORY_PATH} returned 404. Aurral reads it from Navidrome 0.64.0 or newer.`,
+    );
+  }
+}
 
 async function navidromeToken({ url, username, secret }: Connection) {
   try {
@@ -87,10 +114,7 @@ const navidrome: Provider = {
         _sort: "submission_time",
         _order: "ASC",
       });
-      const { data } = await http.get(`${connection.url}/api/scrobble?${query}`, {
-        headers,
-        timeoutMs: TIMEOUT_MS,
-      });
+      const { data } = await navidromeHistoryPage(connection, headers, query);
       if (!Array.isArray(data)) throw new HistoryServerError("Navidrome history is unavailable");
       const rows = data.map(object);
       const missing = [...new Set(rows.map((row) => text(row.mediaFileId)))].filter(
@@ -374,6 +398,32 @@ const insertPlay = db.prepare<
   VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 `);
 
+function isValidImportedPlay(play: ImportedPlay) {
+  return Boolean(play.title && play.artist && play.id && Number.isFinite(play.playedAt));
+}
+
+function insertSinglePlay(
+  userId: number,
+  provider: HistoryServerProvider,
+  now: number,
+  play: ImportedPlay,
+) {
+  return insertPlay.run(
+    userId,
+    `${provider}:${play.trackId || play.id}`,
+    play.title,
+    play.artist,
+    play.album || null,
+    play.artistMbid || null,
+    play.trackMbid || null,
+    play.durationMs ? Math.round(play.durationMs) : null,
+    play.playedAt,
+    provider,
+    now,
+    play.id,
+  ).changes;
+}
+
 // A disconnect or account change during an import makes the rest of it stale.
 const insertPlays = db.transaction(
   (userId: number, provider: HistoryServerProvider, connectedAt: number, plays: ImportedPlay[]) => {
@@ -381,21 +431,8 @@ const insertPlays = db.transaction(
     const now = Date.now();
     let inserted = 0;
     for (const play of plays) {
-      if (!play.title || !play.artist || !play.id || !Number.isFinite(play.playedAt)) continue;
-      inserted += insertPlay.run(
-        userId,
-        `${provider}:${play.trackId || play.id}`,
-        play.title,
-        play.artist,
-        play.album || null,
-        play.artistMbid || null,
-        play.trackMbid || null,
-        play.durationMs ? Math.round(play.durationMs) : null,
-        play.playedAt,
-        provider,
-        now,
-        play.id,
-      ).changes;
+      if (!isValidImportedPlay(play)) continue;
+      inserted += insertSinglePlay(userId, provider, now, play);
     }
     return inserted;
   },
@@ -490,7 +527,9 @@ async function saveConnection(userId: number, provider: HistoryServerProvider, i
     return removedPlays;
   })();
   if (removed > 0) await refreshDiscovery(userId);
-  return publicStatus(selectServer.get(userId, provider)!);
+  const saved = selectServer.get(userId, provider);
+  if (!saved) throw new Error("History server connection was not saved");
+  return publicStatus(saved);
 }
 
 const removeConnection = db.transaction(

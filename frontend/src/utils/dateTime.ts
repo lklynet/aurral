@@ -70,17 +70,23 @@ const calendarDaysBetween = (date: Date, now: Date) =>
 
 type RelativeTimeOptions = { now?: Date; unit?: "day" };
 
+const formatRelativeSubDay = (diff: number) => {
+  const distance = Math.abs(diff);
+  if (distance < 45_000) return relativeFormatter.format(0, "second");
+  if (distance < HOUR) return relativeFormatter.format(Math.round(diff / MINUTE), "minute");
+  if (distance < DAY) return relativeFormatter.format(Math.round(diff / HOUR), "hour");
+  return null;
+};
+
 export const formatRelativeTime = (
   date: Date,
   { now = new Date(), unit }: RelativeTimeOptions = {},
 ) => {
   if (!(date instanceof Date) || Number.isNaN(date.getTime())) return "";
   const diff = date.getTime() - now.getTime();
-  const distance = Math.abs(diff);
   if (unit !== "day") {
-    if (distance < 45_000) return relativeFormatter.format(0, "second");
-    if (distance < HOUR) return relativeFormatter.format(Math.round(diff / MINUTE), "minute");
-    if (distance < DAY) return relativeFormatter.format(Math.round(diff / HOUR), "hour");
+    const subDay = formatRelativeSubDay(diff);
+    if (subDay !== null) return subDay;
   }
   const days = unit === "day" ? calendarDaysBetween(date, now) : Math.round(diff / DAY);
   if (Math.abs(days) < 7) return relativeFormatter.format(days, "day");

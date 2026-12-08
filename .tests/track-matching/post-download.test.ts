@@ -7,7 +7,7 @@ import { audioMetadata } from "../download/fixtures.ts";
 import { test, afterAll, vi } from "vite-plus/test";
 import assert from "node:assert/strict";
 import { execFileSync } from "child_process";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
@@ -984,6 +984,59 @@ test("real tagged audio: correct recording verifies end to end", { skip: !hasFfm
 });
 
 test(
+  "a download whose frame data is damaged fails before its tags are trusted",
+  { skip: !hasFfmpeg },
+  async () => {
+    const filePath = generateTaggedAudio("damaged.flac", {
+      title: "Get Lucky",
+      artist: "Daft Punk",
+      signal: "anoisesrc=d=4:c=pink:r=44100",
+    });
+    const bytes = readFileSync(filePath);
+    const start = Math.floor(bytes.length / 2);
+    for (let index = start; index < start + 1024 && index < bytes.length; index += 1) {
+      bytes[index] = (bytes[index] ?? 0) ^ 0xff;
+    }
+    writeFileSync(filePath, bytes);
+
+    const outcome = await validateDownloadedTrackFile({
+      request: { ...GET_LUCKY, durationMs: 4000 },
+      filePath,
+      source: "soulseek",
+    });
+
+    assert.equal(outcome.decision, POST_DOWNLOAD_DECISIONS.FAILED);
+    assert.match(String(outcome.reason), /does not decode cleanly/);
+  },
+);
+
+test(
+  "a caller that read the file itself is not second-guessed by the decoder",
+  { skip: !hasFfmpeg },
+  async () => {
+    const dir = mkdtempSync(join(tmpdir(), "aurral-substituted-parser-"));
+    try {
+      const filePath = join(dir, "08 Get Lucky.flac");
+      // No audio at all: the parser below is what says this is Get Lucky. An
+      // album import that validated its own bytes reaches the validator this
+      // way, and decoding the path behind the parser would reject its file.
+      writeFileSync(filePath, Buffer.alloc(4 * 1024 * 1024));
+      const result = await validateDownloadedTrackFile({
+        request: GET_LUCKY,
+        filePath,
+        source: "soulseek",
+        options: {
+          parseFile: stubParseFile(stubParsed({ title: "Get Lucky", artist: "Daft Punk" })),
+        },
+      });
+      assert.equal(result.decision, POST_DOWNLOAD_DECISIONS.VERIFIED, JSON.stringify(result));
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  },
+);
+
+test(
   "a silent FLAC too small for its length fails before identity, and real audio of that length verifies",
   { skip: !hasFfmpeg },
   async () => {
@@ -1336,7 +1389,7 @@ test("an ISRC settles a non-Latin title contradiction on the requested recording
   assert.equal(imported.decision, POST_DOWNLOAD_DECISIONS.VERIFIED, JSON.stringify(imported));
 });
 
-test("an ISRC does not widen the track duration window", async () => {
+test("an unambiguous ISRC uses the full duration window, and an unresolved ISRC does not", async () => {
   const recording = "33333333-3333-4333-8333-333333333333";
   const release = {
     releaseMbid: "release",
@@ -1359,35 +1412,41 @@ test("an ISRC does not widen the track duration window", async () => {
       },
     ],
   };
-  const outcome = await validateDownloadedTrackFile({
-    request: {
-      artistName: "The Band",
-      trackName: "First Song",
-      albumName: "Album",
-      durationMs: 200000,
-      trackNumber: 1,
-      recordingMbid: recording,
-    },
-    filePath: "/staging/01 A Completely Different Title.flac",
-    source: "soulseek",
-    options: {
-      release,
-      isrcRecordingMbid: recording,
-      parseFile: stubParseFile(
-        stubParsed(
-          {
-            title: "A Completely Different Title",
-            artist: "The Band",
-            album: "Album",
-            isrc: ["XXABC2600012"],
-          },
-          205,
+  const validate = (durationSec: number, isrcRecordingMbid: string | null = recording) =>
+    validateDownloadedTrackFile({
+      request: {
+        artistName: "The Band",
+        trackName: "First Song",
+        albumName: "Album",
+        durationMs: 200000,
+        trackNumber: 1,
+        recordingMbid: recording,
+      },
+      filePath: "/staging/01 First Song.flac",
+      source: "tidarr",
+      options: {
+        release,
+        isrcRecordingMbid,
+        parseFile: stubParseFile(
+          stubParsed(
+            {
+              title: "First Song",
+              artist: "The Band",
+              album: "Album",
+              track: 1,
+              isrc: ["XXABC2600012"],
+            },
+            durationSec,
+          ),
         ),
-      ),
-    },
-  });
-  assert.equal(outcome.decision, POST_DOWNLOAD_DECISIONS.CONFLICTED, JSON.stringify(outcome));
-  assert.ok(outcome.contradictions?.includes("duration"));
+      },
+    });
+  const accepted = await validate(204.5);
+  assert.equal(accepted.decision, POST_DOWNLOAD_DECISIONS.VERIFIED, JSON.stringify(accepted));
+  for (const outcome of [await validate(204.5, null), await validate(211)]) {
+    assert.notEqual(outcome.decision, POST_DOWNLOAD_DECISIONS.VERIFIED, JSON.stringify(outcome));
+    assert.ok(outcome.contradictions?.includes("duration"), JSON.stringify(outcome));
+  }
 });
 
 test("an ISRC that names another recording contradicts the requested one", async () => {

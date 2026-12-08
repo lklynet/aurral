@@ -316,37 +316,42 @@ export function isPipelinePayloadCancelled(payload: PipelinePayloadFields = {}) 
   return Number(payload.playlistGeneration || 0) !== Number(current.generation || 0);
 }
 
-export function isPipelinePayloadActive(payload: PipelinePayloadFields = {}) {
-  const jobId = normalizeId(payload.jobId);
-  const jobState = jobId ? jobActiveStateStmt.get(jobId) : undefined;
-  if (jobId && (!jobState || jobState.cancelled_at != null)) return false;
-  const playlistId = normalizeId(payload.playlistId);
-  if (playlistId) {
-    const current = readPlaylistCancellation(playlistId);
-    if (!current) {
-      if (Number(payload.playlistGeneration || 0) !== 0) return false;
-    } else if (
-      current.state === "cancelled" ||
-      Number(payload.playlistGeneration || 0) !== Number(current.generation || 0)
-    ) {
-      return false;
-    }
-  }
+function isPlaylistGenerationActive(playlistId: string, playlistGeneration: unknown) {
+  const current = readPlaylistCancellation(playlistId);
+  if (!current) return Number(playlistGeneration || 0) === 0;
+  return (
+    current.state !== "cancelled" &&
+    Number(playlistGeneration || 0) === Number(current.generation || 0)
+  );
+}
+
+function matchesJobAttemptAndOwner(
+  jobState: ReturnType<typeof jobActiveStateStmt.get>,
+  playlistId: string,
+  payload: PipelinePayloadFields,
+) {
   if (
     payload.downloadAttemptId !== undefined &&
     (jobState?.active_attempt_id ?? null) !== (payload.downloadAttemptId || null)
   ) {
     return false;
   }
-  if (
-    jobState &&
-    playlistId &&
-    ((jobState.owner_id || jobState.owner_type) !== playlistId ||
-      Number(jobState.playlist_generation || 0) !== Number(payload.playlistGeneration || 0))
-  ) {
+  if (!jobState || !playlistId) return true;
+  return (
+    (jobState.owner_id || jobState.owner_type) === playlistId &&
+    Number(jobState.playlist_generation || 0) === Number(payload.playlistGeneration || 0)
+  );
+}
+
+export function isPipelinePayloadActive(payload: PipelinePayloadFields = {}) {
+  const jobId = normalizeId(payload.jobId);
+  const jobState = jobId ? jobActiveStateStmt.get(jobId) : undefined;
+  if (jobId && (!jobState || jobState.cancelled_at != null)) return false;
+  const playlistId = normalizeId(payload.playlistId);
+  if (playlistId && !isPlaylistGenerationActive(playlistId, payload.playlistGeneration)) {
     return false;
   }
-  return true;
+  return matchesJobAttemptAndOwner(jobState, playlistId, payload);
 }
 
 export async function withPipelineCommitLock<T>(

@@ -84,13 +84,13 @@ export function toPipelineCandidate<Raw extends RawSearchResult>(
     resolvedAlbumName: evaluation.candidate.album || null,
     evaluation: {
       decision: evaluation.decision,
-      distance: evaluation.distance ?? null,
+      distance: evaluation.distance,
       recommendation: evaluation.recommendation || null,
       gap: null,
-      reasons: evaluation.reasons || [],
+      reasons: evaluation.reasons,
       penalties: {},
-      aurralEvidence: evaluation.aurralEvidence || null,
-      contradictions: evaluation.contradictions || [],
+      aurralEvidence: evaluation.aurralEvidence,
+      contradictions: evaluation.contradictions,
     },
   };
 }

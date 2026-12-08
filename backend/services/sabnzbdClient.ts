@@ -142,7 +142,7 @@ function normalizeStoragePath(value: unknown) {
 }
 
 function getSettings(key: SabnzbdApiClientKey, config: SabnzbdConfig | null = null) {
-  const sabnzbd: SabnzbdConfig = config || dbOps.getSettings()?.integrations?.[key] || {};
+  const sabnzbd: SabnzbdConfig = config || dbOps.getSettings().integrations[key] || {};
   return {
     enabled: sabnzbd.enabled === true,
     url: normalizeBaseUrl(sabnzbd.url),
@@ -258,9 +258,13 @@ export class SabnzbdClient {
     { file = null }: { file?: ReturnType<typeof buildNzbUpload> | null } = {},
   ) {
     const base = this._apiUrl();
-    const query = Object.entries({ mode, ...params })
-      .filter(([, v]) => v != null && v !== "")
-      .map(([k, v]) => `${encodeURIComponent(k)}=${encodeURIComponent(String(v))}`)
+    const entries: [string, string | number | null | undefined][] = [
+      ["mode", mode],
+      ...Object.entries(params),
+    ];
+    const query = entries
+      .filter(([, value]) => value != null && value !== "")
+      .map(([key, value]) => `${encodeURIComponent(key)}=${encodeURIComponent(String(value))}`)
       .join("&");
     const response = file
       ? await http.post(`${base}&${query}`, file.body, {
@@ -296,9 +300,9 @@ export class SabnzbdClient {
       },
       { file: buildNzbUpload(nzbName, content) },
     );
-    if (!result?.nzo_ids || result.nzo_ids.length === 0) {
+    if (!result.nzo_ids || result.nzo_ids.length === 0) {
       throw new Error(
-        `${this.name} rejected the NZB${result?.error ? `: ${String(result.error)}` : ""}`,
+        `${this.name} rejected the NZB${result.error ? `: ${String(result.error)}` : ""}`,
       );
     }
     return {
@@ -311,15 +315,20 @@ export class SabnzbdClient {
     const id = String(nzoId || "").trim();
     if (!id) return null;
     const result = await this.api("queue", { nzo_ids: id });
-    const slots = result?.queue?.slots || [];
+    const slots = result.queue?.slots || [];
     return slots.find((s: SabnzbdSlot) => String(s.nzo_id) === id) || null;
+  }
+
+  async queuedIds() {
+    const result = await this.api("queue");
+    return (result.queue?.slots ?? []).map((slot) => String(slot.nzo_id));
   }
 
   async getHistoryItem(nzoId: NzbId) {
     const id = String(nzoId || "").trim();
     if (!id) return null;
     const result = await this.api("history", { nzo_ids: id });
-    const slots = result?.history?.slots || [];
+    const slots = result.history?.slots || [];
     return slots.find((s: SabnzbdSlot) => String(s.nzo_id) === id) || null;
   }
 
@@ -337,7 +346,7 @@ export class SabnzbdClient {
     if (!id) return false;
     const removeHistory = async () => {
       const result = await this.api("history", { name: "delete", value: id, del_files: 1 });
-      return result?.status === true;
+      return result.status === true;
     };
     if (!deleteFiles) return removeHistory();
     const settings = this._getSettings();
@@ -364,7 +373,7 @@ export class SabnzbdClient {
     const id = String(nzoId || "").trim();
     if (!id) return false;
     const result = await this.api("queue", { name: "delete", value: id, del_files: 1 });
-    return result?.status === true;
+    return result.status === true;
   }
 
   deletesFailedFiles(item: SabnzbdJob) {
@@ -376,14 +385,14 @@ export class SabnzbdClient {
   }
 
   async otherStorages(item: SabnzbdJob) {
-    const id = String(item?.nzo_id || "").trim();
+    const id = String(item.nzo_id || "").trim();
     const [queueResult, historyResult] = await Promise.all([
       this.api("queue"),
       this.api("history"),
     ]);
-    return [...(queueResult?.queue?.slots || []), ...(historyResult?.history?.slots || [])]
-      .filter((entry) => String(entry?.nzo_id || "").trim() !== id)
-      .map((entry) => String(entry?.storage || "").trim())
+    return [...(queueResult.queue?.slots || []), ...(historyResult.history?.slots || [])]
+      .filter((entry) => String(entry.nzo_id || "").trim() !== id)
+      .map((entry) => String(entry.storage || "").trim())
       .filter(Boolean);
   }
 
@@ -404,6 +413,34 @@ export class SabnzbdClient {
       interDir: "",
       mainDir: "",
     };
+  }
+
+  async _probeConnection(): Promise<SabnzbdConnection> {
+    try {
+      const [versionRes, directories] = await Promise.all([
+        http.get(`${this._apiUrl()}&mode=version`, { timeoutMs: 15000 }),
+        this.getDownloadDirectories(),
+      ]);
+      const version =
+        readOne(sabnzbdResponseSchema, versionRes.data, { service: this.name, endpoint: "version" })
+          .version || null;
+      return {
+        ok: true,
+        configured: true,
+        connected: true,
+        version,
+        downloadPath: directories.destDir || null,
+        directories,
+        message: `${this.name} is connected${version ? ` (v${version})` : ""}`,
+      };
+    } catch (error) {
+      return {
+        ok: false,
+        configured: true,
+        connected: false,
+        message: asAppError(error)?.message || `Failed to reach ${this.name}`,
+      };
+    }
   }
 
   async testConnection({ force = false } = {}) {
@@ -429,32 +466,7 @@ export class SabnzbdClient {
     if (!force && cached?.settingsKey === settingsKey && Date.now() - cached.checkedAt < 30000) {
       return cached.result;
     }
-    let result: SabnzbdConnection;
-    try {
-      const [versionRes, directories] = await Promise.all([
-        http.get(`${this._apiUrl()}&mode=version`, { timeoutMs: 15000 }),
-        this.getDownloadDirectories(),
-      ]);
-      const version =
-        readOne(sabnzbdResponseSchema, versionRes.data, { service: this.name, endpoint: "version" })
-          .version || null;
-      result = {
-        ok: true,
-        configured: true,
-        connected: true,
-        version,
-        downloadPath: directories.destDir || null,
-        directories,
-        message: `${this.name} is connected${version ? ` (v${version})` : ""}`,
-      };
-    } catch (error) {
-      result = {
-        ok: false,
-        configured: true,
-        connected: false,
-        message: asAppError(error)?.message || `Failed to reach ${this.name}`,
-      };
-    }
+    const result = await this._probeConnection();
     connectionCache.set(this.key, { checkedAt: Date.now(), result, settingsKey });
     return result;
   }

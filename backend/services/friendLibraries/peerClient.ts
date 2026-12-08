@@ -1,6 +1,5 @@
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { Readable } from "node:stream";
-import type { ReadableStream as NodeReadableStream } from "node:stream/web";
 import { pipeline } from "node:stream/promises";
 import * as v from "valibot";
 import { db } from "../../config/db-sqlite.ts";
@@ -157,6 +156,18 @@ export async function fetchHubFriendLibraries(link: HubLinksRow) {
   return parsed.output;
 }
 
+function isActiveFriendHubLink(link: HubLinksRow) {
+  const active = resolveFriendHubLink();
+  return Boolean(active && active.user_id === link.user_id && active.token === link.token);
+}
+
+function getFreshPeerToken(grantId: string, linkToken: string, forceRefresh: boolean) {
+  if (forceRefresh) return null;
+  const cached = tokenCache.get(grantId);
+  if (!cached || cached.linkToken !== linkToken) return null;
+  return cached.expiresAt - TOKEN_REFRESH_SKEW_MS > Date.now() ? cached : null;
+}
+
 export async function getPeerAccess(
   grantId: string,
   {
@@ -165,22 +176,10 @@ export async function getPeerAccess(
   }: { forceRefresh?: boolean; userId?: number; link?: HubLinksRow } = {},
 ): Promise<CachedPeerToken | null> {
   const link = expectedLink ?? resolveFriendHubLink();
-  if (!link) return null;
-  const activeBefore = resolveFriendHubLink();
-  if (!activeBefore || activeBefore.user_id !== link.user_id || activeBefore.token !== link.token) {
-    return null;
-  }
+  if (!link || !isActiveFriendHubLink(link)) return null;
 
-  const now = Date.now();
-  const cached = tokenCache.get(grantId);
-  if (
-    !forceRefresh &&
-    cached &&
-    cached.linkToken === link.token &&
-    cached.expiresAt - TOKEN_REFRESH_SKEW_MS > now
-  ) {
-    return cached;
-  }
+  const cached = getFreshPeerToken(grantId, link.token, forceRefresh);
+  if (cached) return cached;
 
   const refreshKey = `${grantId}:${link.token}`;
   const inFlight = tokenRefreshInFlight.get(refreshKey);
@@ -194,12 +193,7 @@ export async function getPeerAccess(
     ).catch(() => null);
     if (!response) return null;
     const parsed = v.safeParse(tokenResponseSchema, await response.json().catch(() => null));
-    if (!parsed.success) return null;
-
-    const activeAfter = resolveFriendHubLink();
-    if (!activeAfter || activeAfter.user_id !== link.user_id || activeAfter.token !== link.token) {
-      return null;
-    }
+    if (!parsed.success || !isActiveFriendHubLink(link)) return null;
 
     const tunnelUrl =
       parsed.output.tunnelUrl || getConnectedFriendLibrary(grantId)?.tunnel_url || null;
@@ -224,18 +218,12 @@ export async function getPeerAccess(
   return request;
 }
 
+const RETRYABLE_PEER_STATUSES = new Set([401, 502, 503]);
+
 export async function fetchPeer(
   grantId: string,
   peerPath: string,
-  {
-    headers = {},
-    method = "GET",
-    timeoutMs = PEER_FETCH_TIMEOUT_MS,
-    retryOnFailure = true,
-    signal,
-    userId,
-    link,
-  }: {
+  options: {
     headers?: Record<string, string>;
     method?: "GET" | "HEAD";
     timeoutMs?: number;
@@ -245,18 +233,25 @@ export async function fetchPeer(
     link?: HubLinksRow;
   } = {},
 ): Promise<Response | null> {
+  const headers = options.headers ?? {};
+  const method = options.method ?? "GET";
+  const timeoutMs = options.timeoutMs ?? PEER_FETCH_TIMEOUT_MS;
+  const retryOnFailure = options.retryOnFailure ?? true;
   const attempt = async (forceRefresh: boolean) => {
-    const access = await getPeerAccess(grantId, { forceRefresh, userId, link });
+    const access = await getPeerAccess(grantId, {
+      forceRefresh,
+      userId: options.userId,
+      link: options.link,
+    });
     if (!access) return null;
     const timeoutSignal = AbortSignal.timeout(timeoutMs);
-    const combinedSignal = signal ? AbortSignal.any([signal, timeoutSignal]) : timeoutSignal;
+    const combinedSignal = options.signal
+      ? AbortSignal.any([options.signal, timeoutSignal])
+      : timeoutSignal;
     try {
       return await fetch(`${access.tunnelUrl}${peerPath}`, {
         method,
-        headers: {
-          ...headers,
-          Authorization: `Bearer ${access.token}`,
-        },
+        headers: { ...headers, Authorization: `Bearer ${access.token}` },
         redirect: "manual",
         signal: combinedSignal,
       });
@@ -266,12 +261,8 @@ export async function fetchPeer(
   };
 
   const first = await attempt(false);
-  if (first && first.status !== 401 && first.status !== 502 && first.status !== 503) {
-    return first;
-  }
-  if (!retryOnFailure && first?.status !== 401) {
-    return first;
-  }
+  if (first && !RETRYABLE_PEER_STATUSES.has(first.status)) return first;
+  if (!retryOnFailure && first?.status !== 401) return first;
   tokenCache.delete(grantId);
   return attempt(true);
 }
@@ -286,6 +277,26 @@ const FORWARDED_RESPONSE_HEADERS = [
 
 type StreamOptions = Parameters<typeof streamSubsonicAudio>[3];
 
+function buildPeerStreamPath(
+  parsed: NonNullable<ReturnType<typeof parseFriendMediaPath>>,
+  options: StreamOptions,
+) {
+  const params = new URLSearchParams();
+  if (options.format) params.set("format", options.format);
+  if (options.maxBitRate) params.set("maxBitRate", String(options.maxBitRate));
+  if (options.timeOffset) params.set("timeOffset", String(options.timeOffset));
+  const query = params.toString();
+  return `/share/library/stream/${parsed.remoteAlbumId}/${parsed.remoteTrackId}${query ? `?${query}` : ""}`;
+}
+
+function forwardPeerResponseHeaders(upstream: Response, res: ServerResponse) {
+  res.statusCode = upstream.status;
+  for (const name of FORWARDED_RESPONSE_HEADERS) {
+    const value = upstream.headers.get(name);
+    if (value) res.setHeader(name, value);
+  }
+}
+
 export async function streamLibraryAudioPath(
   req: IncomingMessage,
   res: ServerResponse,
@@ -293,18 +304,7 @@ export async function streamLibraryAudioPath(
   options: StreamOptions,
 ): Promise<boolean> {
   const parsed = parseFriendMediaPath(filePath);
-  if (!parsed) {
-    return streamSubsonicAudio(req, res, filePath, options);
-  }
-
-  const params = new URLSearchParams();
-  if (options.format) params.set("format", options.format);
-  if (options.maxBitRate) params.set("maxBitRate", String(options.maxBitRate));
-  if (options.timeOffset) params.set("timeOffset", String(options.timeOffset));
-  const query = params.toString();
-  const peerPath = `/share/library/stream/${parsed.remoteAlbumId}/${parsed.remoteTrackId}${
-    query ? `?${query}` : ""
-  }`;
+  if (!parsed) return streamSubsonicAudio(req, res, filePath, options);
 
   const headers: Record<string, string> = {};
   if (typeof req.headers.range === "string" && req.headers.range) {
@@ -316,7 +316,7 @@ export async function streamLibraryAudioPath(
   res.once("close", onClose);
 
   try {
-    const upstream = await fetchPeer(parsed.grantId, peerPath, {
+    const upstream = await fetchPeer(parsed.grantId, buildPeerStreamPath(parsed, options), {
       method: req.method === "HEAD" ? "HEAD" : "GET",
       headers,
       timeoutMs: PEER_STREAM_TIMEOUT_MS,
@@ -326,18 +326,13 @@ export async function streamLibraryAudioPath(
       return false;
     }
 
-    res.statusCode = upstream.status;
-    for (const name of FORWARDED_RESPONSE_HEADERS) {
-      const value = upstream.headers.get(name);
-      if (value) res.setHeader(name, value);
-    }
+    forwardPeerResponseHeaders(upstream, res);
     if (req.method === "HEAD" || upstream.status === 416 || !upstream.body) {
       res.end();
       return true;
     }
 
-    const body = Readable.fromWeb(upstream.body as NodeReadableStream<Uint8Array>);
-    await pipeline(body, res).catch((error: unknown) => {
+    await pipeline(Readable.from(upstream.body), res).catch((error: unknown) => {
       if (!controller.signal.aborted && !res.destroyed) {
         logger.info("friends", "Friend audio stream stopped early", {
           grantId: parsed.grantId,

@@ -39,7 +39,7 @@ Pull requests receive one automatic `size:*` label based on changed lines.
 
 We are most likely to accept:
 
-- Small, focused bug fixes.
+- Small, focused bug fixes that solve the problem at its root or boundary rather than tacking on workarounds.
 - Reliability and performance fixes.
 - Tests, documentation, and focused maintenance.
 - A feature that has been discussed and approved before implementation.
@@ -50,6 +50,7 @@ Keep each pull request about one problem or one closely related change. If you h
 
 We are unlikely to accept:
 
+- Bandaids that hide a symptom instead of fixing the root cause or boundary, such as caching around a slow query, bypassing a limit instead of fixing the scheduler, or layering special-case filters and fallback glue on top of a broken design.
 - Several new features bundled into one pull request.
 - Unapproved feature work.
 - New settings where one good default would do.
@@ -102,7 +103,7 @@ Aurral is written in TypeScript and Node runs the `.ts` files directly, so use o
 
 Type checking is strict, including `noUncheckedIndexedAccess`, so `record[key]` and `array[i]` can be `undefined`. Handle the missing case, and prefer a `Map` or a union-keyed record over narrowing each read. Any type error fails `pnpm run check`.
 
-An `any` that reaches code without a type error, such as a `JSON.parse` result, goes just as unchecked. `lint-any-baseline.json` counts the `no-unsafe-*` lint findings in each TypeScript file, and `pnpm run check` fails when a file has more. Type the value as `unknown` and narrow it instead. Run `pnpm run lint:any --update` after you clear some. Never raise the baseline.
+An `any` that reaches code without a type error, such as a `JSON.parse` result, goes just as unchecked. The `typescript/no-unsafe-*` lint rules reject unsafe `any` uses in TypeScript source files. Type the value as `unknown` and narrow it instead.
 
 To try a change against real services, run `pnpm eden dev`. It starts Aurral with a seeded Library and local copies of the services it connects to, and `pnpm eden test` runs the end-to-end journeys against them. See the [Eden test lab](https://docs.aurral.org/development/eden/).
 

@@ -9,6 +9,7 @@ import {
   type AriaAttributes,
   type FocusEvent,
   type PointerEvent,
+  type ReactElement,
   type ReactNode,
 } from "react";
 import { createPortal } from "react-dom";
@@ -35,19 +36,12 @@ interface TriggerProps {
   onPointerLeave?: (event: PointerEvent<HTMLElement>) => void;
 }
 
-function chainHandlers<E>(current: ((event: E) => void) | undefined, next: (event: E) => void) {
-  return (event: E) => {
-    current?.(event);
-    next(event);
-  };
-}
-
 function needsTooltipLabel(element: ReactNode) {
   if (!isValidElement<TriggerProps>(element) || typeof element.type !== "string") return false;
 
   const { type, props } = element;
   const isControl =
-    ["a", "button", "input", "select", "textarea"].includes(type as string) ||
+    ["a", "button", "input", "select", "textarea"].includes(type) ||
     (["button", "checkbox", "link", "radio", "switch"] as (string | undefined)[]).includes(
       props.role,
     );
@@ -68,6 +62,65 @@ interface TooltipProps {
   children: ReactNode;
 }
 
+function computeSideLeft(
+  rightPosition: number,
+  leftPosition: number,
+  tooltipWidth: number,
+  edge: number,
+  maxLeft: number,
+) {
+  if (rightPosition + tooltipWidth <= window.innerWidth - edge) return rightPosition;
+  if (leftPosition >= edge) return leftPosition;
+  return Math.min(Math.max(edge, rightPosition), maxLeft);
+}
+
+function computeTooltipCoords(
+  triggerRect: DOMRect,
+  tooltipWidth: number,
+  tooltipHeight: number,
+  placement: TooltipPlacement,
+) {
+  const edge = 8;
+  const gap = 8;
+  const maxLeft = Math.max(edge, window.innerWidth - tooltipWidth - edge);
+
+  if (placement === "top") {
+    const centeredLeft = triggerRect.left + triggerRect.width / 2 - tooltipWidth / 2;
+    const aboveTop = triggerRect.top - gap - tooltipHeight / 2;
+    const belowTop = triggerRect.bottom + gap + tooltipHeight / 2;
+    return {
+      left: `${Math.min(Math.max(edge, centeredLeft), maxLeft)}px`,
+      top: `${aboveTop - tooltipHeight / 2 >= edge ? aboveTop : belowTop}px`,
+    };
+  }
+
+  const left = computeSideLeft(
+    triggerRect.right + gap,
+    triggerRect.left - gap - tooltipWidth,
+    tooltipWidth,
+    edge,
+    maxLeft,
+  );
+  const centerY = triggerRect.top + triggerRect.height / 2;
+  const minTop = edge + tooltipHeight / 2;
+  const maxTop = Math.max(minTop, window.innerHeight - edge - tooltipHeight / 2);
+  const top = Math.min(Math.max(minTop, centerY), maxTop);
+  return { left: `${left}px`, top: `${top}px` };
+}
+
+function TooltipTrigger({
+  element,
+  ...triggerProps
+}: TriggerProps & { element: ReactElement<TriggerProps> }) {
+  return cloneElement(element, triggerProps);
+}
+
+function isMenuTriggerExpanded(props: TriggerProps) {
+  return (
+    String(props["aria-haspopup"] ?? false) !== "false" && String(props["aria-expanded"]) === "true"
+  );
+}
+
 export default function Tooltip({
   content,
   placement = "side",
@@ -84,55 +137,34 @@ export default function Tooltip({
   );
   const [isTooltipVisible, setIsTooltipVisible] = useState(false);
 
-  if (!interactionRef.current) interactionRef.current = createTooltipInteractionState();
+  const getInteraction = useCallback(() => {
+    if (!interactionRef.current) interactionRef.current = createTooltipInteractionState();
+    return interactionRef.current;
+  }, []);
 
   const updateTooltipPosition = useCallback(() => {
     const trigger = triggerRef.current;
     const tooltip = tooltipRef.current;
     if (!trigger || !tooltip) return;
-
-    const triggerRect = trigger.getBoundingClientRect();
-    const tooltipWidth = tooltip.offsetWidth;
-    const tooltipHeight = tooltip.offsetHeight;
-    const edge = 8;
-    const gap = 8;
-    const maxLeft = Math.max(edge, window.innerWidth - tooltipWidth - edge);
-
-    if (placement === "top") {
-      const centeredLeft = triggerRect.left + triggerRect.width / 2 - tooltipWidth / 2;
-      const aboveTop = triggerRect.top - gap - tooltipHeight / 2;
-      const belowTop = triggerRect.bottom + gap + tooltipHeight / 2;
-      setTooltipPosition({
-        left: `${Math.min(Math.max(edge, centeredLeft), maxLeft)}px`,
-        top: `${aboveTop - tooltipHeight / 2 >= edge ? aboveTop : belowTop}px`,
-      });
-      return;
-    }
-
-    const rightPosition = triggerRect.right + gap;
-    const leftPosition = triggerRect.left - gap - tooltipWidth;
-    const left =
-      rightPosition + tooltipWidth <= window.innerWidth - edge
-        ? rightPosition
-        : leftPosition >= edge
-          ? leftPosition
-          : Math.min(Math.max(edge, rightPosition), maxLeft);
-    const centerY = triggerRect.top + triggerRect.height / 2;
-    const minTop = edge + tooltipHeight / 2;
-    const maxTop = Math.max(minTop, window.innerHeight - edge - tooltipHeight / 2);
-    const top = Math.min(Math.max(minTop, centerY), maxTop);
-
-    setTooltipPosition({ left: `${left}px`, top: `${top}px` });
+    setTooltipPosition(
+      computeTooltipCoords(
+        trigger.getBoundingClientRect(),
+        tooltip.offsetWidth,
+        tooltip.offsetHeight,
+        placement,
+      ),
+    );
   }, [placement]);
 
   const showTooltip = useCallback(
     (trigger: HTMLElement, source: TooltipSource) => {
+      const interaction = getInteraction();
       triggerRef.current = trigger;
-      interactionRef.current!.enter(source);
+      interaction.enter(source);
       updateTooltipPosition();
-      setIsTooltipVisible(interactionRef.current!.isVisible());
+      setIsTooltipVisible(interaction.isVisible());
     },
-    [updateTooltipPosition],
+    [getInteraction, updateTooltipPosition],
   );
 
   const cancelPendingShow = useCallback(() => {
@@ -140,17 +172,33 @@ export default function Tooltip({
     showTimerRef.current = null;
   }, []);
 
+  const scheduleShowTooltip = useCallback(
+    (trigger: HTMLElement) => {
+      cancelPendingShow();
+      if (delay <= 0) return showTooltip(trigger, "pointer");
+      showTimerRef.current = setTimeout(() => {
+        showTimerRef.current = null;
+        showTooltip(trigger, "pointer");
+      }, delay);
+    },
+    [cancelPendingShow, delay, showTooltip],
+  );
+
   useEffect(() => cancelPendingShow, [cancelPendingShow]);
 
-  const hideTooltip = useCallback((source: TooltipSource) => {
-    interactionRef.current!.leave(source);
-    setIsTooltipVisible(interactionRef.current!.isVisible());
-  }, []);
+  const hideTooltip = useCallback(
+    (source: TooltipSource) => {
+      const interaction = getInteraction();
+      interaction.leave(source);
+      setIsTooltipVisible(interaction.isVisible());
+    },
+    [getInteraction],
+  );
 
   const dismissTooltip = useCallback(() => {
-    interactionRef.current!.dismiss();
+    getInteraction().dismiss();
     setIsTooltipVisible(false);
-  }, []);
+  }, [getInteraction]);
 
   useEffect(() => {
     if (!isTooltipVisible) return undefined;
@@ -171,44 +219,42 @@ export default function Tooltip({
 
   if (!isValidElement<TriggerProps>(children) || content == null || content === "") return children;
 
-  const menuOpen =
-    String(children.props["aria-haspopup"] ?? false) !== "false" &&
-    String(children.props["aria-expanded"]) === "true";
-  const shown = isTooltipVisible && !menuOpen;
+  const shown = isTooltipVisible && !isMenuTriggerExpanded(children.props);
   const needsLabel = needsTooltipLabel(children);
   const tooltipProvidesLabel = needsLabel || children.props["aria-label"] === String(content);
-  const triggerProps: TriggerProps = {
-    "aria-describedby": getTooltipDescribedBy({
-      existingDescribedBy: children.props["aria-describedby"],
-      tooltipId,
-      isVisible: shown,
-      tooltipProvidesLabel,
-    }),
-    onBlur: chainHandlers(children.props.onBlur, () => hideTooltip("focus")),
-    onFocus: chainHandlers(children.props.onFocus, (event) => {
-      if (event.target.matches(":focus-visible")) showTooltip(event.currentTarget, "focus");
-    }),
-    onPointerDown: chainHandlers(children.props.onPointerDown, cancelPendingShow),
-    onPointerEnter: chainHandlers(children.props.onPointerEnter, (event) => {
-      const trigger = event.currentTarget;
-      cancelPendingShow();
-      if (delay <= 0) return showTooltip(trigger, "pointer");
-      showTimerRef.current = setTimeout(() => {
-        showTimerRef.current = null;
-        showTooltip(trigger, "pointer");
-      }, delay);
-    }),
-    onPointerLeave: chainHandlers(children.props.onPointerLeave, () => {
-      cancelPendingShow();
-      hideTooltip("pointer");
-    }),
-  };
-
-  if (needsLabel && content) triggerProps["aria-label"] = String(content);
-
   return (
     <>
-      {cloneElement(children, triggerProps)}
+      <TooltipTrigger
+        element={children}
+        aria-describedby={getTooltipDescribedBy({
+          existingDescribedBy: children.props["aria-describedby"],
+          tooltipId,
+          isVisible: shown,
+          tooltipProvidesLabel,
+        })}
+        aria-label={needsLabel ? String(content) : children.props["aria-label"]}
+        onBlur={(event) => {
+          children.props.onBlur?.(event);
+          hideTooltip("focus");
+        }}
+        onFocus={(event) => {
+          children.props.onFocus?.(event);
+          if (event.target.matches(":focus-visible")) showTooltip(event.currentTarget, "focus");
+        }}
+        onPointerDown={(event) => {
+          children.props.onPointerDown?.(event);
+          cancelPendingShow();
+        }}
+        onPointerEnter={(event) => {
+          children.props.onPointerEnter?.(event);
+          scheduleShowTooltip(event.currentTarget);
+        }}
+        onPointerLeave={(event) => {
+          children.props.onPointerLeave?.(event);
+          cancelPendingShow();
+          hideTooltip("pointer");
+        }}
+      />
       {typeof document !== "undefined"
         ? createPortal(
             <span

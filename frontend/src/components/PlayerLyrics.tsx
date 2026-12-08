@@ -150,7 +150,9 @@ export default function PlayerLyrics({
             </li>
           );
         }
-        const state = index === active ? " is-active" : index < active ? " is-past" : "";
+        let state = "";
+        if (index === active) state = " is-active";
+        else if (index < active) state = " is-past";
         return (
           <li key={index} data-line={index}>
             <button

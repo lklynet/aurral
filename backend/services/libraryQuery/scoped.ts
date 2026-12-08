@@ -3,14 +3,15 @@ import type { LibraryMediaFilesRow } from "../../db/rows.ts";
 import { refreshLibraryManagementCache } from "../libraryManagementStore.ts";
 import {
   albumMediaCondition,
+  appendMediaScope,
   buildLibraryFromRows,
   CANONICAL_FROM,
   CANONICAL_SELECT,
   getScopedLibrary,
   libraryArtistOrder,
   libraryCache,
-  mediaSourcePredicate,
   normalizeLookupValues,
+  normalizePositiveIds,
   normalizeSource,
   SOURCES,
   type LibraryAlbum,
@@ -19,6 +20,19 @@ import {
   type LibraryScope,
   type LibraryTrack,
 } from "./core.ts";
+
+export const ALBUM_REFERENCE_COLUMNS = [
+  "identity_key",
+  "mbid",
+  "release_group_mbid",
+  "CAST(CASE WHEN json_valid(metadata_json) THEN json_extract(metadata_json, '$.id') END AS TEXT)",
+];
+
+export const TRACK_REFERENCE_COLUMNS = [
+  "identity_key",
+  "mbid",
+  "CAST(CASE WHEN json_valid(metadata_json) THEN json_extract(metadata_json, '$.id') END AS TEXT)",
+];
 
 export const artistAlbumIdsSql = (column: "id" | "mbid", placeholders: string) => `
   SELECT owned.id FROM library_albums AS owned
@@ -80,7 +94,9 @@ function matchLibraryReferences(table: string, references: string[], columns: st
     FROM requested`;
   const parameters = references.flatMap((reference) => {
     const numericId = /^\d+$/.test(reference) ? Number(reference) : null;
-    return [reference, Number.isSafeInteger(numericId) && numericId! > 0 ? numericId : null];
+    const validId =
+      numericId !== null && Number.isSafeInteger(numericId) && numericId > 0 ? numericId : null;
+    return [reference, validId];
   });
   return { sql, parameters };
 }
@@ -116,13 +132,7 @@ export function getLibraryForAlbumIds({
   availableOnly = false,
   ids = [],
 }: LibraryScope & { ids?: unknown[] } = {}) {
-  const values = [
-    ...new Set(
-      (Array.isArray(ids) ? ids : [])
-        .map((value) => Number(value))
-        .filter((value) => Number.isSafeInteger(value) && value > 0),
-    ),
-  ];
+  const values = normalizePositiveIds(ids);
   if (!values.length) return { artists: [], albums: [], tracks: [] };
   return getScopedLibrary({
     source,
@@ -138,17 +148,11 @@ export function getLibraryForTrackIds({
   ids = [],
   albumId = null,
 }: LibraryScope & { ids?: unknown[]; albumId?: string | number | null } = {}) {
-  const values = [
-    ...new Set(
-      (Array.isArray(ids) ? ids : [])
-        .map((value) => Number(value))
-        .filter((value) => Number.isSafeInteger(value) && value > 0),
-    ),
-  ];
+  const values = normalizePositiveIds(ids);
   if (!values.length) return { artists: [], albums: [], tracks: [] };
   const conditions = [`track.id IN (${values.map(() => "?").join(",")})`];
-  const parameters = [...values];
-  if (albumId !== null && albumId !== undefined && String(albumId).trim()) {
+  const parameters: unknown[] = [...values];
+  if (albumId !== null && String(albumId).trim()) {
     conditions.push("album.id = ?");
     parameters.push(Number(albumId));
   }
@@ -166,19 +170,21 @@ const chunked = <T>(values: T[]): T[][] => {
   return chunks;
 };
 
-export function getLibraryForTrackMatches({
-  source = null,
-  availableOnly = false,
+const placeholders = (values: readonly unknown[]) => values.map(() => "?").join(",");
+
+function buildTrackMatchClauses({
   mbids = [],
   titles = [],
   paths = [],
-}: LibraryScope & { mbids?: unknown[]; titles?: unknown[]; paths?: unknown[] } = {}) {
-  const mbidValues = normalizeLookupValues(mbids);
-  const titleValues = normalizeLookupValues(titles);
-  const pathValues = normalizeLookupValues(paths);
-  const placeholders = (values: unknown[]) => values.map(() => "?").join(",");
+  titleKeyPrefixes = [],
+}: {
+  mbids?: unknown[];
+  titles?: unknown[];
+  paths?: unknown[];
+  titleKeyPrefixes?: unknown[];
+}) {
   const sources = [...SOURCES];
-  const trackIds = chunked(pathValues).flatMap((chunk) =>
+  const trackIds = chunked(normalizeLookupValues(paths)).flatMap((chunk) =>
     db
       .prepare<unknown[], Pick<LibraryMediaFilesRow, "track_id">>(
         `SELECT DISTINCT track_id FROM library_media_files
@@ -187,20 +193,53 @@ export function getLibraryForTrackMatches({
       .all(...sources, ...chunk)
       .map((row) => row.track_id),
   );
-  const clauses = [
+  const prefixValues = normalizeLookupValues(titleKeyPrefixes);
+  return [
     ...chunked(trackIds).map((chunk) => ({
       sql: `track.id IN (${placeholders(chunk)})`,
       chunk: chunk.map(String),
     })),
-    ...chunked(mbidValues).map((chunk) => ({
+    ...chunked(normalizeLookupValues(mbids)).map((chunk) => ({
       sql: `track.mbid IN (${placeholders(chunk)})`,
       chunk,
     })),
-    ...chunked(titleValues).map((chunk) => ({
+    ...chunked(normalizeLookupValues(titles)).map((chunk) => ({
       sql: `track.title COLLATE NOCASE IN (${placeholders(chunk)})`,
       chunk,
     })),
+    ...(prefixValues.length
+      ? [
+          {
+            sql: `track.id IN (
+              WITH wanted(key) AS (SELECT value FROM json_each(?))
+              SELECT document.entity_id
+              FROM wanted
+              CROSS JOIN library_search_documents AS document
+              WHERE document.entity_kind = 'track'
+                AND document.title_key >= wanted.key
+                AND document.title_key < (wanted.key || char(1114111))
+            )`,
+            chunk: [JSON.stringify(prefixValues)],
+          },
+        ]
+      : []),
   ];
+}
+
+export function getLibraryForTrackMatches({
+  source = null,
+  availableOnly = false,
+  mbids = [],
+  titles = [],
+  paths = [],
+  titleKeyPrefixes = [],
+}: LibraryScope & {
+  mbids?: unknown[];
+  titles?: unknown[];
+  paths?: unknown[];
+  titleKeyPrefixes?: unknown[];
+} = {}) {
+  const clauses = buildTrackMatchClauses({ mbids, titles, paths, titleKeyPrefixes });
   if (!clauses.length) return { artists: [], albums: [], tracks: [] };
   const addMissingById = <T extends { id: number }>(target: Map<number, T>, entities: T[]) => {
     for (const entity of entities) {
@@ -237,13 +276,6 @@ export function getLibraryForTrackMatches({
   };
 }
 
-const ALBUM_REFERENCE_COLUMNS = [
-  "identity_key",
-  "mbid",
-  "release_group_mbid",
-  "CAST(CASE WHEN json_valid(metadata_json) THEN json_extract(metadata_json, '$.id') END AS TEXT)",
-];
-
 export function getLibraryAlbumIdsByReference(requestedReferences: unknown[]) {
   const ids = new Map<string, string>();
   for (const references of chunked(normalizeLookupValues(requestedReferences))) {
@@ -277,12 +309,7 @@ export function getLibraryForAlbumReferences({
     albumMediaCondition("media", "album_track"),
   ];
   const parameters: unknown[] = [];
-  const sourceClause = mediaSourcePredicate(sourceFilter, "media");
-  if (sourceClause.sql) {
-    mediaConditions.push(sourceClause.sql);
-    parameters.push(...sourceClause.parameters);
-  }
-  if (availableOnly === true) mediaConditions.push("media.available = 1");
+  appendMediaScope(mediaConditions, parameters, sourceFilter, availableOnly);
   parameters.push(...ids);
   const mediaJoin = sourceFilter || availableOnly === true ? "JOIN" : "LEFT JOIN";
   const albumIn = `IN (${ids.map(() => "?").join(",")})`;
@@ -305,79 +332,95 @@ export function getLibraryForAlbumReferences({
   return buildLibraryFromRows(rows);
 }
 
-export function getLibrary({
-  source = null,
-  availableOnly = false,
-  favoriteKeys = null,
-}: LibraryScope & {
-  favoriteKeys?: { kind: string; key: string | null | undefined }[] | null;
-} = {}) {
-  refreshLibraryManagementCache();
-  const sourceFilter = normalizeSource(source);
-  const cacheKey = `${sourceFilter || "all"}:${availableOnly === true ? "available" : "all"}`;
-  const favoriteTargets = Array.isArray(favoriteKeys)
-    ? favoriteKeys.filter(
-        (target) =>
-          target &&
-          ["artist", "album", "song"].includes(target.kind) &&
-          String(target.key || "").trim(),
+const FAVORITE_TARGET_SQL = [
+  { kind: "song", sql: "SELECT id FROM library_tracks WHERE identity_key IN (?)" },
+  {
+    kind: "album",
+    sql:
+      "SELECT album_track.track_id FROM library_album_tracks AS album_track " +
+      "JOIN library_albums AS album ON album.id = album_track.album_id " +
+      "WHERE album.identity_key IN (?)",
+  },
+  {
+    kind: "artist",
+    sql:
+      "SELECT album_track.track_id FROM library_album_tracks AS album_track " +
+      "JOIN library_albums AS album ON album.id = album_track.album_id " +
+      "JOIN library_artists AS artist ON artist.id = album.artist_id " +
+      "WHERE artist.identity_key IN (?)",
+  },
+] as const;
+
+function appendFavoriteTargetsCondition(
+  favoriteTargets: { kind: string; key: string }[],
+  conditions: string[],
+  parameters: unknown[],
+) {
+  const targetQueries: string[] = [];
+  for (const { kind, sql } of FAVORITE_TARGET_SQL) {
+    const keys = favoriteTargets
+      .filter((target) => target.kind === kind)
+      .map((target) => target.key);
+    if (!keys.length) continue;
+    targetQueries.push(sql.replace("?", keys.map(() => "?").join(",")));
+    parameters.push(...keys);
+  }
+  if (!targetQueries.length) return false;
+  conditions.push(`track.id IN (${targetQueries.join(" UNION ")})`, "media.id IS NOT NULL");
+  return true;
+}
+
+function normalizeFavoriteTargets(
+  favoriteKeys: { kind: string; key: string | null | undefined }[] | null | undefined,
+) {
+  if (!Array.isArray(favoriteKeys)) return null;
+  return favoriteKeys.flatMap((target) => {
+    const key = String(target.key || "").trim();
+    return ["artist", "album", "song"].includes(target.kind) && key
+      ? [{ kind: target.kind, key }]
+      : [];
+  });
+}
+
+function runCanonicalLibraryQuery(conditions: string[], parameters: unknown[]) {
+  const whereSql = conditions.length ? `WHERE ${conditions.join(" AND ")}` : "";
+  return buildLibraryFromRows(
+    db
+      .prepare<unknown[], LibraryCanonicalRow>(
+        `${CANONICAL_SELECT}
+    ${CANONICAL_FROM}
+    ${whereSql}
+    ${libraryArtistOrder}`,
       )
-    : null;
-  if (favoriteTargets && favoriteTargets.length === 0) {
-    return { artists: [], albums: [], tracks: [] };
+      .iterate(...parameters),
+  );
+}
+
+export function getLibrary(
+  options: LibraryScope & {
+    favoriteKeys?: { kind: string; key: string | null | undefined }[] | null;
+  } = {},
+) {
+  refreshLibraryManagementCache();
+  const sourceFilter = normalizeSource(options.source ?? null);
+  const availableOnly = options.availableOnly ?? false;
+  const favoriteTargets = normalizeFavoriteTargets(options.favoriteKeys);
+  if (favoriteTargets) {
+    const conditions: string[] = [];
+    const parameters: unknown[] = [];
+    appendMediaScope(conditions, parameters, sourceFilter, availableOnly);
+    if (!appendFavoriteTargetsCondition(favoriteTargets, conditions, parameters)) {
+      return { artists: [], albums: [], tracks: [] };
+    }
+    return runCanonicalLibraryQuery(conditions, parameters);
   }
-  if (!favoriteTargets) {
-    const cached = libraryCache.get(cacheKey);
-    if (cached) return cached;
-  }
+  const cacheKey = `${sourceFilter || "all"}:${availableOnly === true ? "available" : "all"}`;
+  const cached = libraryCache.get(cacheKey);
+  if (cached) return cached;
   const conditions: string[] = [];
   const parameters: unknown[] = [];
-  const sourceClause = mediaSourcePredicate(sourceFilter, "media");
-  if (sourceClause.sql) {
-    conditions.push(sourceClause.sql);
-    parameters.push(...sourceClause.parameters);
-  }
-  if (availableOnly === true) conditions.push("media.available = 1");
-  if (favoriteTargets) {
-    const targetQueries: string[] = [];
-    const add = (query: string, kind: string) => {
-      const keys = favoriteTargets
-        .filter((target) => target.kind === kind)
-        .map((target) => String(target.key).trim());
-      if (!keys.length) return;
-      targetQueries.push(query.replace("?", keys.map(() => "?").join(",")));
-      parameters.push(...keys);
-    };
-    add("SELECT id FROM library_tracks WHERE identity_key IN (?)", "song");
-    add(
-      "SELECT album_track.track_id FROM library_album_tracks AS album_track " +
-        "JOIN library_albums AS album ON album.id = album_track.album_id " +
-        "WHERE album.identity_key IN (?)",
-      "album",
-    );
-    add(
-      "SELECT album_track.track_id FROM library_album_tracks AS album_track " +
-        "JOIN library_albums AS album ON album.id = album_track.album_id " +
-        "JOIN library_artists AS artist ON artist.id = album.artist_id " +
-        "WHERE artist.identity_key IN (?)",
-      "artist",
-    );
-    if (!targetQueries.length) return { artists: [], albums: [], tracks: [] };
-    conditions.push(`track.id IN (${targetQueries.join(" UNION ")})`);
-    conditions.push("media.id IS NOT NULL");
-  }
-
-  const rows = db
-    .prepare<unknown[], LibraryCanonicalRow>(
-      `${CANONICAL_SELECT}
-    ${CANONICAL_FROM}
-    ${conditions.length ? `WHERE ${conditions.join(" AND ")}` : ""}
-    ORDER BY artist.sort_name COLLATE NOCASE, artist.name COLLATE NOCASE,
-      album.title COLLATE NOCASE, album_track.disc_number, album_track.track_number,
-      track.title COLLATE NOCASE, media.path COLLATE NOCASE`,
-    )
-    .iterate(...parameters);
-  const library = buildLibraryFromRows(rows);
-  if (!favoriteTargets) libraryCache.set(cacheKey, library);
+  appendMediaScope(conditions, parameters, sourceFilter, availableOnly);
+  const library = runCanonicalLibraryQuery(conditions, parameters);
+  libraryCache.set(cacheKey, library);
   return library;
 }

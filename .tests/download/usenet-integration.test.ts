@@ -24,7 +24,9 @@ const [
   { SabnzbdClient, sabnzbdClient },
   { TidarrClient },
   { getEnabledDownloadSources },
-  { rankUsenetReleases, selectRankedUsenetCandidates },
+  { getDownloadClient },
+  { logger },
+  { newznabQueryText, rankUsenetReleases, selectRankedUsenetCandidates },
   { dbOps },
   { db },
 ] = await setupIsolatedBackend(
@@ -37,6 +39,8 @@ const [
   () => import("../../backend/services/sabnzbdClient.ts"),
   () => import("../../backend/services/tidarrClient.ts"),
   () => import("../../backend/services/downloadSourceService.ts"),
+  () => import("../../backend/services/download/downloadClientSettings.ts"),
+  () => import("../../backend/services/logger.ts"),
   () => import("../../backend/services/downloadJobs/usenetReleaseSearch.ts"),
   () => import("../../backend/db/helpers/index.ts"),
   () => import("../../backend/config/db-sqlite.ts"),
@@ -342,7 +346,16 @@ test("Usenet sends Prowlarr a music search where supported, then cleaned text", 
         protocol: "usenet",
         downloadUrl: "/1",
       };
-      sendJson(res, 200, url.searchParams.get("query") === "Puscifer Normal Isnt" ? [release] : []);
+      const spelledOut = {
+        guid: "gruesse",
+        title: "Kraeftig - Gruesse aus Uebersee FLAC",
+        protocol: "usenet",
+        downloadUrl: "/2",
+      };
+      const query = url.searchParams.get("query");
+      if (query === "Puscifer Normal Isnt") sendJson(res, 200, [release]);
+      else if (query === "Kraeftig Gruesse aus Uebersee") sendJson(res, 200, [spelledOut]);
+      else sendJson(res, 200, []);
       return;
     }
     sendJson(res, 404, {});
@@ -395,6 +408,43 @@ test("Usenet sends Prowlarr a music search where supported, then cleaned text", 
     assert.deepEqual(guids(candidates), ["normal-isnt"]);
     await usenetSource.albums.manualSearch(albumOf(null, puscifer), resolveTrack({}, puscifer));
     assert.equal(requests.at(-1)?.query, "Puscifer Self Evident Normal Isnt");
+
+    requests.length = 0;
+    const hanumanId = createTrackedJob(
+      downloadTracker,
+      { artistName: "Shreya Ghoshal", albumName: "हनुमान चालीसा", trackName: "हनुमान चालीसा" },
+      "usenet-combining-marks",
+    );
+    await searchUntilDone({ phase: "search", source: "usenet", jobId: hanumanId, albumGrab: true });
+    assert.deepEqual(
+      requests.map(({ query }) => query),
+      ["{artist:Shreya Ghoshal}{album:हनुमान चालीसा}", "Shreya Ghoshal हनुमान चालीसा"],
+    );
+
+    requests.length = 0;
+    const umlautId = createTrackedJob(
+      downloadTracker,
+      { artistName: "Kräftig", albumName: "Grüße aus Übersee", trackName: "Morgenröte" },
+      "usenet-umlauts",
+    );
+    const umlautCandidates = await searchUntilDone({
+      phase: "search",
+      source: "usenet",
+      jobId: umlautId,
+      albumGrab: true,
+    });
+    assert.deepEqual(
+      requests.map(({ query }) => query),
+      [
+        "{artist:Kraftig}{album:Grusse aus Ubersee}",
+        "Kraftig Grusse aus Ubersee",
+        "{artist:Kraeftig}{album:Gruesse aus Uebersee}",
+        "Kraeftig Gruesse aus Uebersee",
+      ],
+    );
+    assert.deepEqual(guids(umlautCandidates), ["gruesse"]);
+    assert.equal(newznabQueryText("मंगल गीत"), "मंगल गीत");
+    assert.equal(newznabQueryText("Björk"), "Bjork");
   } finally {
     await server.close();
   }
@@ -878,6 +928,54 @@ test("Usenet matcher prefers matching audio releases and keeps fallback candidat
   }
 });
 
+test("release ranking leaves video-only Prowlarr categories and clear video titles out", () => {
+  const context = {
+    artistName: "Example Artist",
+    trackName: "Signal Fire",
+    albumName: "Bright Static",
+  };
+  const rankedRelease = (categories: number[], title = "Example Artist - Signal Fire") =>
+    rankUsenetReleases(
+      [
+        {
+          title,
+          protocol: "torrent",
+          downloadUrl: "https://indexer/download/1",
+          indexerId: 1,
+          categories,
+          size: 100 * 1024 * 1024,
+        },
+      ],
+      context,
+      { protocol: "torrent" },
+    )[0];
+
+  for (const categories of [[3020], [2000], [5000], [3020, 5000]]) {
+    assert.equal(rankedRelease(categories)?.releaseAdmissible, false, categories.join("+"));
+  }
+  for (const categories of [[3000, 3020], [3010], []]) {
+    assert.equal(rankedRelease(categories)?.releaseAdmissible, true, categories.join("+"));
+  }
+
+  for (const title of [
+    "Example Artist-Signal Fire-DDC-1080p-x264-2021-GROUP",
+    "Example Artist - Signal Fire (The Late Show 2021-04-29) 1080p HDTV",
+    "Example Artist - Signal Fire 2160p HEVC WEB-DL",
+  ]) {
+    assert.equal(rankedRelease([], title)?.releaseAdmissible, false, title);
+  }
+  for (const title of [
+    "Example Artist - Signal Fire 1080p FLAC",
+    "Example Artist - Signal Fire 1080p x264 (FLAC)",
+    "Example Artist - Signal Fire 1080p MP3",
+    "Example Artist - Signal Fire 1080p",
+    "Example Artist - Signal Fire x264",
+    "Example Artist-Bright Static-WEBDL-2024-GRP",
+  ]) {
+    assert.equal(rankedRelease([], title)?.releaseAdmissible, true, title);
+  }
+});
+
 for (const albumGrab of [false, true]) {
   test(`Usenet continues past ${albumGrab ? "track-only album-grab" : "denied"} results`, async () => {
     vi.spyOn(prowlarrClient, "getEnabledUsenetIndexers").mockImplementation(async () => [
@@ -1169,6 +1267,50 @@ test("Usenet release titles match by their words, not by overall similarity", ()
       [release, "album"],
     ]);
   }
+
+  const gruesse = admitted(
+    [
+      "Kraeftig - Gruesse aus Uebersee FLAC",
+      "Kräftig - Grüße aus Übersee FLAC",
+      "Kraftig - Grusse aus Ubersee FLAC",
+      "Kraeftig - Gruesst aus Uebersee FLAC",
+      "Kraeftig - Gruesse aus Uebersee Acoustic FLAC",
+    ],
+    { artistName: "Kra\u0308ftig", albumName: "Grüße aus Übersee" },
+  );
+  assert.deepEqual(gruesse.map(([title]) => title).sort(), [
+    "Kraeftig - Gruesse aus Uebersee FLAC",
+    "Kraftig - Grusse aus Ubersee FLAC",
+    "Kräftig - Grüße aus Übersee FLAC",
+  ]);
+  for (const [albumName, release] of [
+    ["Isn't Grüße", "Kraeftig - Isnt Gruesse FLAC"],
+    ["Schön's", "Kraeftig - Schoens FLAC"],
+    ["Schön's", "Kraeftig.Schoen.s.FLAC"],
+    ["Kraeftig", "Kraeftig - Kraeftig FLAC"],
+    ["Kraeftig Isn't", "Kraeftig - Kraeftig Isnt FLAC"],
+  ] as const) {
+    assert.deepEqual(admitted([release], { artistName: "Kräftig", albumName }), [
+      [release, "album"],
+    ]);
+  }
+  assert.deepEqual(
+    admitted(["Kraftig - Gruesse aus Ubersee FLAC"], {
+      artistName: "Kräftig",
+      albumName: "Grüße aus Übersee",
+    }),
+    [["Kraftig - Gruesse aus Ubersee FLAC", "album"]],
+  );
+  assert.deepEqual(
+    admitted(["Kraeftig - Gruesse (2020) FLAC"], {
+      artistName: "Various Artists",
+      compilation: true,
+      artistAliases: ["Kräftig"],
+      albumName: "Sommerlieder",
+      trackName: "Grüße",
+    }),
+    [["Kraeftig - Gruesse (2020) FLAC", "track"]],
+  );
 
   const lemonade = admitted(
     [
@@ -1577,4 +1719,45 @@ test("a broken NZB and a Newznab error do not use up a track's downloads", async
 
   assert.deepEqual(requests, ["/1/broken", "/2/broken", "/3/broken", "/4/broken", "/5/broken"]);
   assert.equal(result.error, "download failed: The indexer did not return an NZB file");
+});
+
+test("Usenet and Tidarr name the downloads their client's queue lists, listing each client once", async () => {
+  const sabnzbd = vi.spyOn(sabnzbdClient, "queuedIds").mockResolvedValue(["SABnzbd_nzo_1", "7"]);
+  const nzbget = vi.spyOn(nzbgetClient, "queuedIds").mockResolvedValue(["7", "9"]);
+  const tidarr = vi.spyOn(getDownloadClient("tidarr"), "queuedIds").mockResolvedValue(["album-2"]);
+  const ids = [
+    "sabnzbd:SABnzbd_nzo_1",
+    "sabnzbd:SABnzbd_nzo_2",
+    "sabnzbd:9",
+    "nzbget:7",
+    "nzbget:8",
+    "nzbget:9",
+    "unknown:7",
+    "SABnzbd_nzo_1",
+  ];
+
+  assert.deepEqual([...(await usenetSource.inFlight(ids))].sort(), [
+    "nzbget:7",
+    "nzbget:9",
+    "sabnzbd:SABnzbd_nzo_1",
+  ]);
+  assert.deepEqual(
+    await tidarrSource.inFlight(["tidarr:album-2", "tidarr:album-3"]),
+    new Set(["tidarr:album-2"]),
+  );
+  assert.equal(sabnzbd.mock.calls.length, 1);
+  assert.equal(nzbget.mock.calls.length, 1);
+  assert.equal(tidarr.mock.calls.length, 1);
+});
+
+test("a Usenet client that can't be listed names none of its downloads and leaves the others", async () => {
+  vi.spyOn(sabnzbdClient, "queuedIds").mockRejectedValue(new Error("SABnzbd is down"));
+  vi.spyOn(nzbgetClient, "queuedIds").mockResolvedValue(["7"]);
+  const warned = vi.spyOn(logger, "warn");
+
+  assert.deepEqual(
+    await usenetSource.inFlight(["sabnzbd:SABnzbd_nzo_1", "nzbget:7", "nzbget:8"]),
+    new Set(["nzbget:7"]),
+  );
+  assert.deepEqual(warned.mock.calls, []);
 });

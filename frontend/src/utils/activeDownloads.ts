@@ -46,8 +46,8 @@ export const indexActiveDownloads = (
   const trackMbids = new Set<string>();
   const trackNames = new Set<string>();
   for (const track of active.tracks) {
-    if (track?.mbid) trackMbids.add(String(track.mbid));
-    const key = trackNameKey(track?.artistName, track?.trackName);
+    if (track.mbid) trackMbids.add(String(track.mbid));
+    const key = trackNameKey(track.artistName, track.trackName);
     if (key) trackNames.add(key);
   }
   return {
@@ -97,6 +97,19 @@ export const hasActiveDownloads = (data: Partial<ActiveDownloads> | null | undef
   return active.albums.length > 0 || active.artists.length > 0 || active.tracks.length > 0;
 };
 
+export const ACTIVE_DOWNLOAD_POLL_MS = 5_000;
+
+// While the socket is connected the server says when the active list changed,
+// so polling it again would repeat the work the signal just saved. Without the
+// socket, the poll is the only way to see a download start or finish.
+export const activeDownloadsPollInterval = (socketConnected: boolean, active: boolean) =>
+  socketConnected || !active ? false : ACTIVE_DOWNLOAD_POLL_MS;
+
+// A polled query pauses while the tab is hidden, so a pushed change must not
+// refetch there either. The query stays stale and the focus refetch catches up.
+export const shouldRefetchActiveDownloads = (visibilityState: string) =>
+  visibilityState !== "hidden";
+
 export const addActiveDownload = (
   data: Partial<ActiveDownloads> | null | undefined,
   {
@@ -111,18 +124,4 @@ export const addActiveDownload = (
     artists: artistMbid ? [...new Set([...active.artists, artistMbid])] : active.artists,
     tracks: track ? [...active.tracks, track] : active.tracks,
   };
-};
-
-export const finishedActiveDownloads = (
-  previous: Partial<ActiveDownloads> | null | undefined,
-  next: Partial<ActiveDownloads> | null | undefined,
-) => {
-  const before = indexActiveDownloads(previous);
-  const after = indexActiveDownloads(next);
-  const missing = (from: Set<string>, to: Set<string>) => [...from].some((key) => !to.has(key));
-  return (
-    missing(before.albums, after.albums) ||
-    missing(before.trackMbids, after.trackMbids) ||
-    missing(before.trackNames, after.trackNames)
-  );
 };

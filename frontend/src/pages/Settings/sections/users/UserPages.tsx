@@ -29,16 +29,11 @@ const isUserStatus = (value: string): value is keyof typeof USER_STATUSES =>
   Object.hasOwn(USER_STATUSES, value);
 
 export function describeUser(user: SettingsUser) {
-  return [
-    user.role === "admin" ? "Admin" : "User",
-    user.status === "active"
-      ? null
-      : isUserStatus(user.status)
-        ? USER_STATUSES[user.status]
-        : user.status,
-  ]
-    .filter(Boolean)
-    .join(" · ");
+  let statusLabel: string | null = null;
+  if (user.status !== "active") {
+    statusLabel = isUserStatus(user.status) ? USER_STATUSES[user.status] : user.status;
+  }
+  return [user.role === "admin" ? "Admin" : "User", statusLabel].filter(Boolean).join(" · ");
 }
 
 function formatListenHistory({ listenHistory: { listenbrainz, koito } }: SettingsUser) {
@@ -178,7 +173,7 @@ export function EditUserPage({ user }: { user: SettingsUser }) {
       try {
         await apply();
       } catch (err) {
-        if (!isReauthRequiredError(err) || !(await promptReauth())) throw err;
+        if (!isReauthRequiredError(err) || !(await promptReauth(err))) throw err;
         await apply();
       }
       showSuccess("User updated");

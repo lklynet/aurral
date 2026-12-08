@@ -167,7 +167,7 @@ export function createLibraryFileOperation({ kind, options }: { kind: string; op
        VALUES (?, 'planning', ?, '{}', ?, ?)`,
         )
         .run(kind, JSON.stringify(options || {}), now, now);
-      return getLibraryFileOperation(result.lastInsertRowid as number);
+      return getLibraryFileOperation(Number(result.lastInsertRowid));
     })
     .immediate();
 }
@@ -234,7 +234,7 @@ export function addLibraryFileOperationItems(
     "SELECT COALESCE(MAX(position), -1) + 1 AS position FROM library_file_operation_items WHERE operation_id = ?",
   );
   db.transaction(() => {
-    let position = next.get(Number(id))!.position;
+    let position = next.get(Number(id))?.position ?? 0;
     for (const item of items) {
       insert.run(
         Number(id),
@@ -294,17 +294,17 @@ export function listLibraryFileOperationItems(
     limit = 100,
   }: { statuses?: string[] | null; offset?: number; limit?: number } = {},
 ) {
-  const filter =
-    Array.isArray(statuses) && statuses.length
-      ? `AND status IN (${statuses.map(() => "?").join(",")})`
-      : "";
+  const activeStatuses = Array.isArray(statuses) && statuses.length ? statuses : [];
+  const filter = activeStatuses.length
+    ? `AND status IN (${activeStatuses.map(() => "?").join(",")})`
+    : "";
   return db
     .prepare<(string | number)[], LibraryFileOperationItemsRow>(
       `SELECT * FROM library_file_operation_items
      WHERE operation_id = ? ${filter}
      ORDER BY position LIMIT ? OFFSET ?`,
     )
-    .all(Number(id), ...(filter ? statuses! : []), Number(limit), Number(offset))
+    .all(Number(id), ...activeStatuses, Number(limit), Number(offset))
     .map(toItem);
 }
 

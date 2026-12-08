@@ -113,6 +113,19 @@ function cachedArtwork<Row extends { artwork: string | null }>(rows: Row[]) {
   });
 }
 
+function isCurrentWrappedRow(
+  stored: ReturnType<typeof readReport.get>,
+  season: WrappedSeason,
+  hasSummary: boolean,
+) {
+  return Boolean(
+    stored &&
+    stored.year === season.year &&
+    (season.preview || stored.cutoff === season.cutoff) &&
+    (hasSummary || stored.error),
+  );
+}
+
 export function getWrapped(season: WrappedSeason, userId: number, timeZone: string) {
   const stored = readReport.get(userId);
   const parsed = dbHelpers.parseJSON(stored?.summary);
@@ -124,12 +137,7 @@ export function getWrapped(season: WrappedSeason, userId: number, timeZone: stri
         topAlbums: cachedArtwork(parsed.topAlbums),
       }
     : null;
-  const row =
-    stored?.year === season.year &&
-    (season.preview || stored.cutoff === season.cutoff) &&
-    (summary || stored.error)
-      ? stored
-      : null;
+  const row = isCurrentWrappedRow(stored, season, Boolean(summary)) ? (stored ?? null) : null;
   if (!row) startBuild(userId, timeZone);
   return {
     year: season.year,

@@ -14,7 +14,7 @@ const LOOKUP_CACHE_TTL_SECONDS = 24 * 60 * 60;
 const DEEZER_NO_DATA_CODE = 800;
 const DEEZER_QUOTA_CODE = 4;
 
-const lookupCache = createCache(LOOKUP_CACHE_TTL_SECONDS, 2000);
+const lookupCache = createCache<LinkLookup>(LOOKUP_CACHE_TTL_SECONDS, 2000);
 
 const SERVICE_NAMES = {
   spotify: "Spotify",
@@ -180,12 +180,12 @@ const parsers: Record<Source, (url: URL) => ParsedLink | null> = {
   youtubeMusic(url) {
     const path = url.pathname.replace(/\/$/, "");
     const videoId = url.searchParams.get("v");
-    if (path === "/watch" && /^[A-Za-z0-9_-]{11}$/.test(videoId || "")) {
-      return { kind: "track", id: videoId!, path: `/watch?v=${videoId}` };
+    if (path === "/watch" && videoId && /^[A-Za-z0-9_-]{11}$/.test(videoId)) {
+      return { kind: "track", id: videoId, path: `/watch?v=${videoId}` };
     }
     const listId = url.searchParams.get("list");
-    if (path === "/playlist" && /^OLAK5uy_[A-Za-z0-9_-]{1,100}$/.test(listId || "")) {
-      return { kind: "album", id: listId!, path: `/playlist?list=${listId}` };
+    if (path === "/playlist" && listId && /^OLAK5uy_[A-Za-z0-9_-]{1,100}$/.test(listId)) {
+      return { kind: "album", id: listId, path: `/playlist?list=${listId}` };
     }
     const channelId = path.match(/^\/channel\/(UC[A-Za-z0-9_-]{22})$/)?.[1];
     return channelId ? { kind: "artist", id: channelId, path: `/channel/${channelId}` } : null;
@@ -377,11 +377,12 @@ async function lookupDeezer({ kind, id }: StreamingLink) {
 const APPLE_WRAPPERS = { artist: "artist", album: "collection", track: "track" };
 
 async function lookupAppleMusic({ kind, id, country }: StreamingLink) {
+  if (!kind) throw notFound("appleMusic");
   const url = new URL("https://itunes.apple.com/lookup");
   url.searchParams.set("id", id);
-  url.searchParams.set("country", country!);
+  url.searchParams.set("country", country ?? "us");
   const body = v.parse(appleLookupSchema, await fetchJson("appleMusic", url));
-  const item = (body.results ?? []).find((entry) => entry.wrapperType === APPLE_WRAPPERS[kind!]);
+  const item = (body.results ?? []).find((entry) => entry.wrapperType === APPLE_WRAPPERS[kind]);
   if (!item) throw notFound("appleMusic");
   const albumTitle = clean(String(item.collectionName || "").replace(/ - (?:Single|EP)$/, ""));
   if (kind === "artist") return { kind, artistName: clean(item.artistName) };
@@ -394,32 +395,54 @@ async function lookupAppleMusic({ kind, id, country }: StreamingLink) {
   };
 }
 
-async function lookupSonglinkPage(source: Source, pageUrl: string) {
-  const data = readNextData(await fetchHtml(source, pageUrl));
-  const pageData = data?.props?.pageProps?.pageData;
-  const entity = pageData?.entityData;
-  const kind = entity?.type && isOwnKey(KINDS, entity.type) ? KINDS[entity.type] : undefined;
-  if (!kind || kind === "artist") {
-    if (data?.props?.pageProps?.error || (data && !entity?.type)) throw notFound(source);
-    throw unavailable(source, "returned an unreadable response");
-  }
-  const result = {
-    kind,
-    artistName: clean(entity!.artistName),
-    ...(kind === "album"
-      ? { albumTitle: clean(entity!.title) }
-      : { trackTitle: clean(entity!.title) }),
-  };
-  const deezerUrl = (pageData?.sections ?? [])
+function parseSonglinkDeezerLink(
+  sections: { links?: { platform?: string; url?: string }[] }[] | undefined,
+  expectedKind: "album" | "track",
+) {
+  const deezerUrl = (sections ?? [])
     .flatMap((section) => section.links ?? [])
     .find((link) => link.platform === "deezer" && link.url)?.url;
-  let deezer: StreamingLink | null = null;
+  if (!deezerUrl) return null;
   try {
-    deezer = deezerUrl ? parseStreamingLink(deezerUrl) : null;
+    const parsed = parseStreamingLink(deezerUrl);
+    return parsed.source === "deezer" && parsed.kind === expectedKind ? parsed : null;
   } catch {
-    deezer = null;
+    return null;
   }
-  if (deezer?.source !== "deezer" || deezer.kind !== kind) return result;
+}
+
+function parseSonglinkKind(entityType: string | undefined) {
+  if (!entityType || !isOwnKey(KINDS, entityType)) return undefined;
+  const kind = KINDS[entityType];
+  return kind === "artist" ? undefined : kind;
+}
+
+function extractSonglinkEntity(source: Source, data: ReturnType<typeof readNextData>) {
+  if (!data) throw unavailable(source, "returned an unreadable response");
+  const pageProps = data.props?.pageProps;
+  const pageData = pageProps?.pageData;
+  const entity = pageData?.entityData;
+  const kind = parseSonglinkKind(entity?.type);
+  if (!entity || !kind) {
+    if (pageProps?.error || !entity?.type) throw notFound(source);
+    throw unavailable(source, "returned an unreadable response");
+  }
+  return { pageData, entity, kind };
+}
+
+async function lookupSonglinkPage(source: Source, pageUrl: string) {
+  const { pageData, entity, kind } = extractSonglinkEntity(
+    source,
+    readNextData(await fetchHtml(source, pageUrl)),
+  );
+  const title = clean(entity.title);
+  const result = {
+    kind,
+    artistName: clean(entity.artistName),
+    ...(kind === "album" ? { albumTitle: title } : { trackTitle: title }),
+  };
+  const deezer = parseSonglinkDeezerLink(pageData.sections, kind);
+  if (!deezer) return result;
   if (kind === "album") return { ...result, deezerAlbumId: deezer.id };
   const track = await lookupDeezer(deezer).catch(() => null);
   return track?.albumTitle
@@ -469,11 +492,14 @@ const lookups: Record<Source, (link: StreamingLink) => Promise<LinkLookup>> = {
   youtubeMusic: lookupYoutubeMusic,
   tidal: lookupTidal,
   deezer: lookupDeezer,
-  songlink: (link) => lookupSonglinkPage("songlink", link.pageUrl!),
+  songlink: (link) => {
+    if (!link.pageUrl) throw notFound("songlink");
+    return lookupSonglinkPage("songlink", link.pageUrl);
+  },
 };
 
 async function lookupLink(link: StreamingLink) {
-  const cached = lookupCache.get(link.cacheKey) as LinkLookup | undefined;
+  const cached = lookupCache.get(link.cacheKey);
   if (cached) return cached;
   const result = await lookups[link.source](link);
   if (

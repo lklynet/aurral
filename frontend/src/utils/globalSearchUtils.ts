@@ -36,28 +36,24 @@ export function isEditableTarget(target: EventTarget | null) {
 }
 
 export function getSuggestionTitle(item: SearchSuggestion | null | undefined) {
-  if (item?.type === "artist") return item.name || "";
-  if (item?.type === "album") return item.title || "";
-  if (item?.type === "track") return item.title || "";
-  if (item?.type === "playlist") return item.name || "";
-  return "";
+  if (!item) return "";
+  if (item.type === "artist" || item.type === "playlist") return item.name || "";
+  return item.title || "";
 }
 
 export function getSuggestionMeta(item: SearchSuggestion | null | undefined) {
-  if (item?.type === "artist") return "Artist";
-  if (item?.type === "album") {
+  if (!item) return null;
+  if (item.type === "artist") return "Artist";
+  if (item.type === "album") {
     const label = getReleaseTypeLabel(item);
     return item.artistName ? `${label} · ${item.artistName}` : label;
   }
-  if (item?.type === "track") {
+  if (item.type === "track") {
     return item.artistName ? `Song · ${item.artistName}` : "Song";
   }
-  if (item?.type === "playlist") {
-    if (item.sourceFlowId) return "Flow";
-    const detail = getPlaylistResultDetail(item);
-    return detail ? `Playlist · ${detail}` : "Playlist";
-  }
-  return null;
+  if (item.sourceFlowId) return "Flow";
+  const detail = getPlaylistResultDetail(item);
+  return detail ? `Playlist · ${detail}` : "Playlist";
 }
 
 export function getTrackSavingKey(track: SearchSuggestionTrack | null | undefined) {
@@ -77,22 +73,21 @@ export function isSuggestionInLibrary(item: SearchSuggestion | null | undefined)
   return item.inLibrary;
 }
 
+const normalizeOptionalDuration = (value: unknown) =>
+  value != null && Number.isFinite(Number(value)) ? Number(value) : null;
+
 export function buildTrackPlaylistPayload(track: SearchSuggestionTrack | null | undefined) {
-  const payload = {
-    artistName: track?.artistName || "",
-    trackName: track?.title || "",
-    albumName: track?.albumTitle || "",
-    artistMbid: track?.artistMbid || "",
-    albumMbid: track?.albumMbid || "",
-    trackMbid: track?.trackMbid || "",
-    releaseYear: track?.releaseYear || null,
-    durationMs:
-      track?.durationMs != null && Number.isFinite(Number(track.durationMs))
-        ? Number(track.durationMs)
-        : null,
+  if (!track || !track.artistName || !track.title) return null;
+  return {
+    artistName: track.artistName,
+    trackName: track.title,
+    albumName: track.albumTitle || "",
+    artistMbid: track.artistMbid || "",
+    albumMbid: track.albumMbid || "",
+    trackMbid: track.trackMbid || "",
+    releaseYear: track.releaseYear || null,
+    durationMs: normalizeOptionalDuration(track.durationMs),
     reason: null,
     artistAliases: [],
   };
-  if (!payload.artistName || !payload.trackName) return null;
-  return payload;
 }

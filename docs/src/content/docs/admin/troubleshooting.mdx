@@ -3,17 +3,17 @@ title: Troubleshooting
 description: Fixes for common setup and runtime problems.
 ---
 
-Start with **Settings > Status > Storage > Run checks**. Most file problems show up there with the exact path and a suggested fix.
+Start with **Settings > System > Storage > Run checks**. Most file problems show up there with the exact path and a suggested fix.
 
 ## Read the log
 
-Open **Settings > Status > Logs**. **Problems** groups the warnings and errors from the last day, with how often each happened. Select one to see its lines. **Download** saves the last day of the log, and **Copy problems** copies its warnings and errors. Passwords, tokens, and API keys are masked before they are saved, so the log is safe to attach to an issue.
+Open **Settings > System > Logs**. **Problems** groups the warnings and errors from the last day, with how often each happened. Select one to see its lines. **Download** saves the last day of the log, and **Copy problems** copies its warnings and errors. Passwords, tokens, and API keys are masked before they are saved, so the log is safe to attach to an issue.
 
 Once you've dealt with the problems listed, **Start fresh** hides them so only new ones show, on this page and in the links an agent reads. Nothing is deleted, and **Show earlier** brings them back.
 
 To see more detail, turn on **Debug logging**, reproduce the problem, and turn it off again.
 
-**Agent triage** copies a prompt for an AI agent with live links to the log and a playbook that helps it tell a setup problem from an Aurral bug, and file an issue when it finds one. Fill in what went wrong after you paste it. When it's done, it asks whether to start the log fresh for you. The links carry your admin API key, which gives full admin access, so only share them with an agent you trust. Rotate the key in **Settings > General** to revoke them.
+**Agent triage** copies a prompt for an AI agent with live links to the log and a playbook that helps it tell a setup problem from an Aurral bug, and file an issue when it finds one. Fill in what went wrong after you paste it. When it's done, it asks whether to start the log fresh for you. The links carry your admin API key, which gives full admin access, so only share them with an agent you trust. Rotate the key in **Settings > System** to revoke them.
 
 The log lives in the `logs` folder of the data folder. In Docker that is `/config/logs/aurral.log`. It holds up to 50 MB, then drops the oldest lines. To download it from another machine, use the API key:
 
@@ -28,7 +28,7 @@ curl -H "X-Api-Key: YOUR_API_KEY" -o aurral-logs.txt \
 - Add your listening history in **Settings > Listening**.
 - Aurral finds similar artists only for seed artists that Deezer or ListenBrainz knows.
 - If the status next to the **Discover** title shows a refresh step, wait a minute. A user's first set can take a minute or two while Aurral matches new artists to MusicBrainz.
-- Start a refresh in **Settings > Discovery**. It refreshes trending artists and then rebuilds every user's recommendations. Discover and **Settings > Discovery** keep showing the refresh until your own recommendations are rebuilt, and they show **Refresh failed** if it stops.
+- Start a refresh in **Settings > System > Cache**. It refreshes trending artists and then rebuilds every user's recommendations. Discover and **Settings > System > Cache** keep showing the refresh until your own recommendations are rebuilt, and they show **Refresh failed** if it stops.
 
 ## Playlists do not download
 
@@ -53,7 +53,7 @@ If a download client still shows work after the removal, check that client's que
 
 The Library lists albums that have a file you can play, plus albums that Aurral is downloading. Follow a download on the album page and in **Activity**. Albums of an artist's discography that you don't have are on the artist's Discover page.
 
-An album whose files all went missing from disk leaves the list. If that happened to many albums at once, check the folders in **Settings > Status > Storage**, then select **Refresh** in Library.
+An album whose files all went missing from disk leaves the list. If that happened to many albums at once, check the folders in **Settings > System > Storage**, then select **Refresh** in Library.
 
 ## Browse folders does not show my media folder
 
@@ -74,7 +74,7 @@ Completed slskd or Usenet files can stay in their download folders while the dow
 1. Mount the parent host folder that your download clients use into Aurral, for example `N:/ServerFolders/Music:/music`. Do not use separate mounts for the library and the downloads.
 2. Set **Library folder > Path** under that mount, for example `/music/Aurral`.
 3. After you change `volumes` or `environment` in the Compose file, recreate the container: `docker compose up -d --force-recreate`.
-4. Run **Settings > Status > Storage > Run checks**. A failed check shows the exact path that Aurral cannot read.
+4. Run **Settings > System > Storage > Run checks**. A failed check shows the exact path that Aurral cannot read.
 5. If necessary, add a mapping in **Settings > Downloads > Remote path mappings**, or set `PATH_MAPPINGS=N:/ServerFolders/Music|/music`.
 6. For NZBGet on Windows, open **Settings > Downloads > NZBGet**. If Aurral cannot find the finished downloads, set **Completed download path**.
 
@@ -121,36 +121,26 @@ Android can stop a browser's audio in the background to save battery. If music c
 
 ## Docker memory rises while tasks run
 
-Library scans, discovery refreshes, playlist downloads, and other tasks run in their own background processes. Aurral starts each process when it has work and stops it about a minute after the work finishes, so `docker stats` rises during tasks and falls back when Aurral is idle. **Settings > Status > Tasks** shows a stopped process as **Standby**.
+Library scans, discovery refreshes, playlist downloads, and other tasks run in their own background processes. Aurral starts each process when it has work and stops it about a minute after the work finishes, so `docker stats` rises during tasks and falls back when Aurral is idle. **Settings > System > Tasks** shows a stopped process as **Standby**.
 
 ## A background task restarts after it runs out of memory
 
-Each background process stops when its JavaScript heap reaches 2 GB. The log then shows a line like `[BackgroundWorkers] library exited (SIGABRT); running ...; restarting`. It names the job that was running and the memory that the process used at its last check, and Aurral starts the process again.
+Background workers cap their JavaScript heap at 512 MB by default (256 MB for the media worker). If a large library hits that limit, the log notes which job was running and Aurral restarts the worker automatically.
 
-If a large library needs more memory, raise `AURRAL_WORKER_MAX_HEAP_MB`. See [Environment variables](/admin/environment/#resource-tuning).
+Raise `AURRAL_WORKER_MAX_HEAP_MB` if a very large library scan needs more headroom. See [Environment variables](/admin/environment/#resource-tuning).
 
-To capture a heap snapshot for a bug report, create a `diagnostics` folder in your app data folder, set this variable, and restart Aurral:
+To capture a heap snapshot for a bug report, create a `diagnostics` folder in `/config`, add this to your environment, and restart Aurral (remove it once you have the snapshot):
 
 ```yaml
 environment:
   - NODE_OPTIONS=--heapsnapshot-near-heap-limit=1 --diagnostic-dir=/config/diagnostics
 ```
 
-Node then writes one `.heapsnapshot` file to `/config/diagnostics` when a process nears its limit. Writing it pauses the process and needs about as much free memory as the heap again, so remove the variable after you have the file.
-
 ## Docker memory looks high after you view cover art
 
-Aurral runs Sharp cover resizing in its background worker, which exits after it goes idle so the operating system reclaims all native image-processing memory. The Docker image also sets `MALLOC_ARENA_MAX=2` to keep native allocator overhead small on multi-core hosts.
+Aurral resizes cover art in a background worker that exits automatically once idle, and the Docker image uses `jemalloc` (`MALLOC_CONF`) so freed native memory returns to the OS quickly.
 
-Library artwork is stored once per album and artist as a 512 px WebP image in the `library-artwork` folder of the data directory. Aurral makes each copy the first time it is shown, in the web app or a Subsonic client, and serves it from disk after that. A copy is replaced when the album's files change and removed when the album or artist leaves the Library. When a Subsonic client asks for a smaller `size`, or the web app shows a playlist cover in a small slot, Aurral resizes the image on request, at most two at a time.
-
-Artwork outside the Library, such as Discover and Search, loads directly from the provider links, and the browser caches it. Fanart.tv and Deezer thumbnails use the smallest size the provider offers for the image's display size and screen density. Larger artwork uses the original image. If a preview is unavailable, Aurral retries the original before showing the existing fallback.
-
-A separate disk cache holds up to 256 MB of artwork outside the Library that Aurral serves itself, such as covers of playlist tracks you do not have, and removes the least recently used images first. Aurral downloads at most two covers at a time. Sharp does not retain an image-processing cache. To start from a clean memory baseline, restart Aurral.
-
-Aurral stores artwork links in SQLite, separately from the image files. When the cache removes an image, Aurral can fetch it again without a new metadata lookup.
-
-**Clear artwork cache** in **Settings > Discovery** removes the stored links, the cached image files, and the Library artwork copies. It keeps your recommendations. Aurral rebuilds the artwork when it needs it.
+Library artwork is cached on disk in `/config/library-artwork`, and external artwork uses a separate 256 MB disk cache. To clear cached artwork and metadata and let Aurral rebuild them on demand, select **Clear cache** in **Settings > System > Cache** (your recommendations stay intact).
 
 ## The container exits with code 137
 

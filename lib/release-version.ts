@@ -1,5 +1,7 @@
 const RELEASE_TAG_RE = /^(?<major>\d+)\.(?<minor>\d+)\.(?<patch>\d+)$/;
-const NIGHTLY_VERSION_RE = /^nightly\.(?<run>\d+)\+(?<sha>[0-9a-f]{7,40})$/;
+const SEMVER_NIGHTLY_VERSION_RE =
+  /^(?<major>\d+)\.(?<minor>\d+)\.(?<patch>\d+)-nightly\.(?<date>\d{8})\.(?<run>\d+)$/;
+const LEGACY_NIGHTLY_VERSION_RE = /^nightly\.(?<run>\d+)\+(?<sha>[0-9a-f]{7,40})$/;
 const CONVENTIONAL_SUBJECT_RE = /^(?<type>[a-z]+)(?:\([^)]*\))?(?<breaking>!)?:/i;
 const RELEASE_NOTE_ITEM_RE = /^(?:[-*+]\s+|\d+[.)]\s+)/;
 
@@ -56,27 +58,74 @@ function toReleases(tags: string[]) {
 export function selectLatestRelease(refs: ReleaseRef[]) {
   const latest = toReleases(
     (Array.isArray(refs) ? refs : []).map((ref) =>
-      typeof ref === "string" ? ref : ref?.tag_name || ref?.name || extractTagNameFromRef(ref?.ref),
+      typeof ref === "string" ? ref : ref.tag_name || ref.name || extractTagNameFromRef(ref.ref),
     ),
   )[0];
 
   return latest ? { parsed: latest, tagName: `v${latest.label}` } : null;
 }
 
-export function parseNightlyVersion(value: string | undefined) {
-  const groups = NIGHTLY_VERSION_RE.exec(String(value || ""))?.groups;
-  return groups?.run && groups.sha ? { run: Number(groups.run), sha: groups.sha } : null;
+export type NightlyVersion =
+  | { run: number; date: string; major: number; minor: number; patch: number; sha?: undefined }
+  | {
+      run: number;
+      sha: string;
+      date?: undefined;
+      major?: undefined;
+      minor?: undefined;
+      patch?: undefined;
+    };
+
+export function parseNightlyVersion(value: string | undefined): NightlyVersion | null {
+  const semver = SEMVER_NIGHTLY_VERSION_RE.exec(normalizeReleaseVersion(value))?.groups;
+  if (semver) {
+    return {
+      run: Number(semver.run),
+      date: semver.date ?? "",
+      major: Number(semver.major),
+      minor: Number(semver.minor),
+      patch: Number(semver.patch),
+    };
+  }
+  const legacy = LEGACY_NIGHTLY_VERSION_RE.exec(String(value || "").trim())?.groups;
+  return legacy ? { run: Number(legacy.run), sha: legacy.sha ?? "" } : null;
 }
 
-export const versionLabel = (version: string) => parseNightlyVersion(version)?.sha ?? version;
+function compareSemverCore(a: NightlyVersion, b: NightlyVersion) {
+  if (a.major === undefined || b.major === undefined) return 0;
+  return a.major - b.major || a.minor - b.minor || a.patch - b.patch;
+}
 
-export function nightlyAppVersion(run: number, stableTags: string[]) {
+export function compareNightlyVersions(
+  left: NightlyVersion | string | null,
+  right: NightlyVersion | string | null,
+) {
+  const a = typeof left === "string" ? parseNightlyVersion(left) : left;
+  const b = typeof right === "string" ? parseNightlyVersion(right) : right;
+  if (!a || !b) return 0;
+  const core = compareSemverCore(a, b);
+  if (core !== 0) return core;
+  if (a.date && b.date && a.date !== b.date) return a.date < b.date ? -1 : 1;
+  return a.run - b.run;
+}
+
+export const versionLabel = (version: string) =>
+  parseNightlyVersion(version)?.sha ?? normalizeReleaseVersion(version);
+
+export function releaseDateFromVersion(version: string | undefined) {
+  const date = parseNightlyVersion(version)?.date;
+  return date ? `${date.slice(0, 4)}-${date.slice(4, 6)}-${date.slice(6, 8)}` : undefined;
+}
+
+export function nightlyAppVersion(run: number, stableTags: string[], date?: string) {
   const { major, minor, patch } = selectLatestRelease(stableTags)?.parsed ?? {
     major: 0,
     minor: 0,
     patch: -1,
   };
-  return `${major}.${minor}.${patch + 1}-nightly.${run}`;
+  return date
+    ? `${major}.${minor}.${patch + 1}-nightly.${date}.${run}`
+    : `${major}.${minor}.${patch + 1}-nightly.${run}`;
 }
 
 export function releaseChannel(version: string | undefined) {

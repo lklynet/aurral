@@ -20,12 +20,14 @@ export function useLibraryFiles({ enabled = true } = {}) {
 export function useLibraryFileOperation(operationId: number | null | undefined) {
   return useQuery({
     queryKey: [...libraryFilesQueryKey, "operation", operationId],
-    queryFn: () =>
-      parseResponse(
+    queryFn: () => {
+      if (operationId == null) throw new Error("Missing library file operation id");
+      return parseResponse(
         libraryFilesClient.files.operations[":id"].$get({
-          param: { id: encodeURIComponent(operationId!) },
+          param: { id: encodeURIComponent(operationId) },
         }),
-      ).then((result) => result.operation),
+      ).then((result) => result.operation);
+    },
     enabled: operationId != null,
     staleTime: 0,
     refetchInterval: (query) => (POLLING_STATUSES.has(query.state.data?.status) ? 1000 : false),

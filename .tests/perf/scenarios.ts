@@ -15,6 +15,9 @@ export type Scenario = {
   name: string;
   random?: true;
   writes?: true;
+  activeJobs?: number;
+  method?: "POST";
+  expectedStatus?: number;
   requests: (context: PerfContext) => string[];
 };
 
@@ -49,6 +52,7 @@ export const scenarios: Scenario[] = [
     name: "library artists",
     requests: () => [library({ kind: "artists", page: 1, pageSize: 100, sort: "name" })],
   },
+  { name: "library artist list", requests: () => ["/api/library/artists"] },
   {
     name: "library tracks",
     requests: () => [
@@ -122,6 +126,11 @@ export const scenarios: Scenario[] = [
     requests: ({ missingTrackJobId }) => [
       `/api/playlists/jobs/${encodeURIComponent(missingTrackJobId)}/library-files?q=perf%20track%20001`,
     ],
+  },
+  {
+    name: "active downloads",
+    activeJobs: 20_000,
+    requests: () => ["/api/library/downloads/active"],
   },
   { name: "discover recently added", requests: () => ["/api/library/recent"] },
   { name: "discover releases", requests: () => ["/api/library/recent-releases"] },
@@ -233,6 +242,12 @@ export const scenarios: Scenario[] = [
       const songs = songIds.map((id) => `&songId=${encodeURIComponent(id)}`).join("");
       return [`/rest/createPlaylist?playlistId=${encodeURIComponent(editPlaylist.id)}${songs}`];
     },
+  },
+  {
+    name: "album Re-search eligibility",
+    method: "POST",
+    expectedStatus: 404,
+    requests: ({ albumId }) => [`/api/library/albums/${albumId}/research`],
   },
   {
     name: "album match",

@@ -34,6 +34,7 @@ const [
   { api },
   { staticPlaylistJobs },
   { orderJobsByPlaylistTracks },
+  { playlistOperationQueue: playlistOperationJobs },
 ] = await setupIsolatedBackend(
   "playlist-import-order",
   () => import("../../backend/config/db-sqlite.ts"),
@@ -55,6 +56,7 @@ const [
   () => import("../../backend/routes/api.ts"),
   () => import("../../backend/services/playlists/playlistJobs.ts"),
   () => import("../../backend/services/playlists/playlistTracks.ts"),
+  () => import("../../backend/services/jobs/queues.ts"),
 );
 
 const { downloadTracker } = trackerModule;
@@ -308,6 +310,10 @@ test("background import logs completion only after the playlist exists", async (
     assert.ok(flowPlaylistConfig.getStaticPlaylist(String(completed.playlistId)));
     assert.ok(completed.operationId);
     assert.equal(completed.trackCount, 0);
+    assert.equal(
+      flowPlaylistConfig.getStaticPlaylist(String(completed.playlistId))?.importSource,
+      null,
+    );
   } finally {
     await stopPlaylistOperationWorker();
   }
@@ -482,6 +488,140 @@ test("YouTube Music route maps provider failures without logging submitted refer
   const logs = JSON.stringify([warnings.mock.calls, failures.mock.calls]);
   assert.equal(logs.includes("PLsecretUnlisted_123"), false);
   assert.equal(logs.includes("music.youtube.com/playlist"), false);
+});
+
+const importBody = v.looseObject({ alreadyAdded: v.boolean(), playlistId: v.string() });
+
+const importAs = async (userId: number, body: object) => {
+  const response = await requestAs(userId, "/import", body);
+  return { status: response.status, body: v.parse(importBody, response.body) };
+};
+
+const importSpotifyAs = (userId: number, body: { externalId: string; name: string }) =>
+  importAs(userId, { provider: "spotify-playlist", ...body });
+
+const importFixture = (overrides: Partial<Parameters<typeof enqueueImportedPlaylist>[0]> = {}) =>
+  enqueueImportedPlaylist({
+    ownerUserId: 7,
+    name: "Liked Songs",
+    provider: "spotify-playlist",
+    sourceName: "Spotify",
+    externalId: "liked",
+    externalName: "Liked Songs",
+    tracks: [],
+    syncEnabled: true,
+    syncIntervalHours: 24,
+    keepRemovedTracks: true,
+    ...overrides,
+  });
+
+test("importing an external playlist whose import is still queued reuses that import", async () => {
+  vi.spyOn(playlistOperationJobs, "start").mockResolvedValue(undefined);
+
+  const first = await importFixture();
+  const second = await importFixture({ name: "Liked Songs 2" });
+  assert.equal(second.alreadyQueued, true);
+  assert.equal(second.playlistId, first.playlistId);
+  assert.equal(second.operationId, first.operationId);
+  assert.equal(playlistOperationJobs.list().length, 1);
+
+  await importFixture({ ownerUserId: 8 });
+  await importFixture({ externalId: "other" });
+  await importFixture({
+    provider: "lastfm-station",
+    externalId: "library",
+    externalUsername: "ann",
+  });
+  await importFixture({
+    provider: "lastfm-station",
+    externalId: "library",
+    externalUsername: "bob",
+  });
+  assert.equal(playlistOperationJobs.list().length, 5);
+
+  const repeat = await importFixture({
+    provider: "lastfm-station",
+    externalId: "library",
+    externalUsername: "BOB",
+  });
+  assert.equal(repeat.alreadyQueued, true);
+  assert.equal(playlistOperationJobs.list().length, 5);
+
+  const oneTimeCopy = await importFixture({ syncEnabled: false, syncIntervalHours: 0 });
+  assert.equal(oneTimeCopy.alreadyQueued, false);
+  assert.equal(playlistOperationJobs.list().length, 6);
+});
+
+test("importing a playlist the owner already has answers alreadyAdded and queues nothing", async () => {
+  vi.spyOn(playlistOperationJobs, "start").mockResolvedValue(undefined);
+  vi.spyOn(spotifyClient, "listPlaylistTracks").mockResolvedValue([]);
+  vi.spyOn(spotifyClient, "getPlaylistArtworkUrl").mockResolvedValue(null);
+
+  const first = await importSpotifyAs(7, { externalId: "liked", name: "Liked Songs" });
+  assert.equal(first.status, 200);
+  assert.equal(first.body.alreadyAdded, false);
+  assert.equal(playlistOperationJobs.list().length, 1);
+
+  const whileQueued = await importSpotifyAs(7, { externalId: "liked", name: "Liked Songs 2" });
+  assert.deepEqual(whileQueued, {
+    status: 200,
+    body: { success: true, alreadyAdded: true, playlistId: first.body.playlistId },
+  });
+
+  flowPlaylistConfig.createStaticPlaylist({
+    id: "existing-playlist",
+    name: "Road trip",
+    ownerUserId: 7,
+    importSource: {
+      provider: "spotify-playlist",
+      externalId: "road",
+      syncEnabled: true,
+      syncIntervalHours: 24,
+    },
+  });
+  const existing = await importSpotifyAs(7, { externalId: "road", name: "Road trip 2" });
+  assert.deepEqual(existing, {
+    status: 200,
+    body: { success: true, alreadyAdded: true, playlistId: "existing-playlist" },
+  });
+  assert.equal(playlistOperationJobs.list().length, 1);
+
+  const otherOwner = await importSpotifyAs(8, { externalId: "road", name: "Road trip" });
+  assert.equal(otherOwner.body.alreadyAdded, false);
+  assert.equal(playlistOperationJobs.list().length, 2);
+});
+
+test("every import provider skips a playlist it already queued, and a Last.fm station is told apart by its username", async () => {
+  vi.spyOn(playlistOperationJobs, "start").mockResolvedValue(undefined);
+  const stats = { incomplete: 0, duplicate: 0 };
+  vi.spyOn(spotifyClient, "listPlaylistTracks").mockResolvedValue([]);
+  vi.spyOn(spotifyClient, "getPlaylistArtworkUrl").mockResolvedValue(null);
+  vi.spyOn(listenbrainzPlaylistClient, "getPlaylistTracks").mockResolvedValue({
+    tracks: [],
+    stats,
+  });
+  vi.spyOn(lastfmStationClient, "getStationTracks").mockImplementation(async (_station, user) => ({
+    tracks: [],
+    stats,
+    user: String(user),
+  }));
+
+  const rows = [
+    { provider: "spotify-playlist", externalId: "mix" },
+    { provider: "listenbrainz-playlist", externalId: "mbid-1" },
+    { provider: "lastfm-station", externalId: "library", externalUsername: "ann" },
+    { provider: "lastfm-station", externalId: "library", externalUsername: "bob" },
+  ];
+  for (const row of rows) {
+    const first = await importAs(7, { ...row, name: "Mix" });
+    assert.equal(first.body.alreadyAdded, false, `${row.provider} ${row.externalUsername ?? ""}`);
+  }
+  assert.equal(playlistOperationJobs.list().length, rows.length);
+  for (const row of rows) {
+    const repeat = await importAs(7, { ...row, name: "Mix 2" });
+    assert.equal(repeat.body.alreadyAdded, true, `${row.provider} ${row.externalUsername ?? ""}`);
+  }
+  assert.equal(playlistOperationJobs.list().length, rows.length);
 });
 
 afterAll(async () => {
@@ -979,6 +1119,7 @@ test("replacing a static playlist removes Spotify tracks and honors file retenti
       hasTracksUpdate: true,
       hasImportSourceUpdate: true,
       importSource: keepPlaylist.importSource,
+      mergeImportSource: true,
     });
     assert.deepEqual(
       [...requireFixture(flowPlaylistConfig.getStaticPlaylist(keepPlaylist.id)).tracks],
@@ -1081,10 +1222,7 @@ test("renaming or changing sync settings leaves queued downloads alone", async (
     hasImportSourceUpdate: true,
     importSource: { ...updated.importSource, syncEnabled: false },
   });
-  assert.equal(
-    flowPlaylistConfig.getStaticPlaylist(playlist.id)?.importSource?.lastSyncError,
-    null,
-  );
+  assert.equal(flowPlaylistConfig.getStaticPlaylist(playlist.id)?.importSource, null);
 });
 
 test("imported playlist sync preserves enriched jobs while replacing removed tracks", async () => {
@@ -1564,6 +1702,76 @@ test("Spotify sync keeps a retention change made while Spotify is pending", asyn
     assert.equal(updated.importSource?.keepRemovedTracks, false);
     assert.equal(updated.tracks.length, 0);
     await assert.rejects(fs.access(finalPath));
+  } finally {
+    spotifyClient.listPlaylistTracks = originalListPlaylistTracks;
+    downloadWorker.start = originalStart;
+    downloadWorker.stop();
+  }
+});
+
+test("in-flight sync does not reattach or overwrite a playlist detached while fetching", async () => {
+  const originalStart = downloadWorker.start;
+  const originalListPlaylistTracks = spotifyClient.listPlaylistTracks;
+  downloadWorker.start = async () => {};
+  try {
+    const createPendingSynced = (id: string) =>
+      flowPlaylistConfig.createStaticPlaylist({
+        id,
+        name: `Detaching ${id}`,
+        ownerUserId: 7,
+        tracks: linkTracks([{ artistName: "A", trackName: "Original", albumName: "Album" }], id),
+        importSource: {
+          provider: "spotify-playlist",
+          externalId: `ext-${id}`,
+          syncEnabled: true,
+          syncIntervalHours: 24,
+        },
+      });
+
+    const failing = createPendingSynced("detach-during-error");
+    const errorFetch =
+      Promise.withResolvers<Awaited<ReturnType<typeof spotifyClient.listPlaylistTracks>>>();
+    spotifyClient.listPlaylistTracks = () => errorFetch.promise;
+    const failedSync = syncStaticPlaylistImport({
+      playlistId: failing.id,
+      user: { id: 7 },
+      force: true,
+    });
+    await new Promise<void>((resolve) => setImmediate(resolve));
+    await updateStaticPlaylist({
+      playlistId: failing.id,
+      hasImportSourceUpdate: true,
+      importSource: null,
+    });
+    errorFetch.reject(new Error("Spotify timed out"));
+    await assert.rejects(failedSync, /Spotify timed out/);
+    assert.equal(flowPlaylistConfig.getStaticPlaylist(failing.id)?.importSource, null);
+
+    const succeeding = createPendingSynced("detach-during-success");
+    const successFetch =
+      Promise.withResolvers<Awaited<ReturnType<typeof spotifyClient.listPlaylistTracks>>>();
+    spotifyClient.listPlaylistTracks = () => successFetch.promise;
+    const okSync = syncStaticPlaylistImport({
+      playlistId: succeeding.id,
+      user: { id: 7 },
+      force: true,
+    });
+    await new Promise<void>((resolve) => setImmediate(resolve));
+    await updateStaticPlaylist({
+      playlistId: succeeding.id,
+      hasImportSourceUpdate: true,
+      importSource: null,
+    });
+    await appendTracks(succeeding.id, [{ artistName: "B", trackName: "Manual Pick" }]);
+    successFetch.resolve([]);
+    const outcome = await okSync;
+    assert.equal(outcome.skipped, true);
+    const detached = flowPlaylistConfig.getStaticPlaylist(succeeding.id);
+    assert.equal(detached?.importSource, null);
+    assert.deepEqual(
+      detached?.tracks.map((track) => track.trackName),
+      ["Original", "Manual Pick"],
+    );
   } finally {
     spotifyClient.listPlaylistTracks = originalListPlaylistTracks;
     downloadWorker.start = originalStart;

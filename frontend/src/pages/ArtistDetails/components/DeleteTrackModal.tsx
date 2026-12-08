@@ -12,6 +12,11 @@ interface DeleteTrackModalProps {
   deleting?: boolean;
 }
 
+function getDeleteTrackLabel(deleting: boolean | undefined, hasFile: boolean | undefined) {
+  if (deleting) return hasFile ? "Deleting..." : "Removing...";
+  return hasFile ? "Delete track" : "Remove track";
+}
+
 export function DeleteTrackModal({
   show,
   title,
@@ -58,16 +63,8 @@ export function DeleteTrackModal({
             Cancel
           </button>
           <button onClick={onConfirm} disabled={deleting} className="btn btn-danger">
-            {deleting ? (
-              <>
-                <DotLoader size="sm" label={null} />
-                {hasFile ? "Deleting..." : "Removing..."}
-              </>
-            ) : hasFile ? (
-              "Delete track"
-            ) : (
-              "Remove track"
-            )}
+            {deleting ? <DotLoader size="sm" label={null} /> : null}
+            {getDeleteTrackLabel(deleting, hasFile)}
           </button>
         </div>
       </div>

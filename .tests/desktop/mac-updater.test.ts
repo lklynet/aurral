@@ -51,6 +51,8 @@ const makeUpdateInfo = (
 const stubBase = (updateInfo: UpdateInfo | null): Updater => ({
   autoDownload: false,
   allowPrerelease: false,
+  channel: null,
+  fullChangelog: false,
   setFeedURL: () => {},
   checkForUpdates: async () => (updateInfo ? { isUpdateAvailable: true, updateInfo } : null),
   downloadUpdate: async () => {

@@ -1,39 +1,31 @@
 ---
 title: First run
-description: Create the admin account, choose where your music lives, and connect your services.
+description: Create your account, point Aurral at your music, and start listening.
 ---
 
-The first run creates your admin account, chooses where your music lives, and offers your listening history and services to connect. Everything after the account is optional and stays in Settings.
+When you open Aurral for the first time, a quick setup walks you through creating your admin account, choosing where your music lives, and optionally bringing in your listening history. Everything after the account step is optional and can be changed anytime in Settings.
 
-## Before you start
+:::tip
+If you're running Docker with other downloaders or media servers, make sure your [mounts are set up](/getting-started/storage/) first. On [Aurral Desktop](/using/desktop/), you can skip straight to setup — your music folder is picked for you.
+:::
 
-Complete [Filesystem and mounts](/getting-started/storage/) first. In short:
+## Setup steps
 
-- Mount the same host media folder in Aurral and in the services that you use.
-- Use the same container path in each service, usually `/data`.
-- Keep Aurral's `/config` mount separate.
+1. **Create your admin account.** Connect a free [aurral.org account](/using/accounts/) (Google, GitHub, Discord, or email) or pick a local username and password.
+2. **Optional: local-network auto-login.** If you're the only user on a home network, you can turn on **Auto-login on local network** so you don't have to sign in from home. See [Local-network auto-login](/admin/users/#local-network-auto-login).
+3. **Add existing music (optional).** Point Aurral at music you already own:
+   - **Read in place** indexes and plays your files where they are without touching them.
+   - **Import** copies them into Aurral's Library folder and leaves the originals alone.
+4. **Pick your Library folder.** This is where Aurral saves music it downloads (on Docker, `/data/downloads/aurral` by default).
+5. **Bring in listening history (optional).** Connect ListenBrainz, import your Spotify or YouTube Music history, or pull plays from Navidrome, Plex, or Jellyfin to give your recommendations a head start.
 
-## Complete setup
+Once you're in, if you're on Docker, open **Settings > System > Storage** and select **Run checks** to confirm Aurral can read and write your music folders.
 
-1. Open Aurral. Connect a free aurral.org account (Google, GitHub, Discord, or email) or enter a local username and password for the admin account.
-2. If you are the only user on a home network, turn on **Auto-login on local network**. See [Local-network auto-login](/admin/users/#local-network-auto-login).
-3. Under **Your music**, choose the music you already have, if any:
-   - **Read in place** plays the files where they are and never changes them.
-   - **Import** copies them into the Library folder. The originals stay put.
-4. Set the **Library folder**, such as `/data/downloads/aurral`. Aurral keeps the music it adds here.
-5. Under **Listening history**, add your history from ListenBrainz or Spotify, and import plays from Navidrome, Plex, or Jellyfin. Each opens its Settings page. Select **Go to Aurral** when you are done.
-6. Open **Settings > Status > Storage** and select **Run checks**. Fix each failed check.
+## What to do next
 
-**Storage health** checks that Aurral can read your files and write to the Library folder. Its **Aurral-native playback** section checks that the built-in player can read indexed media.
-
-Aurral also runs a Subsonic server at `/rest`. Subsonic players can connect to it with an Aurral account. See [Navidrome and Subsonic](/integrations/navidrome/).
-
-## Connect the other services
-
-- **Download clients.** Open **Settings > Downloads**. Connect slskd, qBittorrent, SABnzbd, NZBGet, Tidarr, or deemix, and make sure that each client writes completed files under the shared media mount. The built-in yt-dlp source needs no separate service.
-- **Navidrome, Plex, or Jellyfin.** Add the Library folder to a music library in the server. Navidrome and Jellyfin also import Aurral's playlist files. To send playlists to Plex or import your plays from a server, open **Settings > Listening**. See [Navidrome](/integrations/navidrome/), [Plex](/integrations/plex/), and [Jellyfin](/integrations/jellyfin/).
-- **Existing Lidarr library.** If you already run Lidarr and want to keep using it, add its root folder as a read-only folder and optionally install the Lidarr plugin. See [Lidarr](/integrations/lidarr/).
-
-If a service uses a different path, see [When paths cannot match](/getting-started/storage/#when-paths-cannot-match). Mount the folder inside Aurral before you add a path mapping.
+- **Start listening right away.** Aurral ships with a built-in player, a Subsonic API at `/rest` for apps like Feishin and Symfonium, and built-in **yt-dlp** downloads so you can grab tracks immediately without configuring anything else.
+- **Add higher-quality download sources (optional).** Open **Settings > Downloads** to connect [slskd](/integrations/slskd/), [qBittorrent](/integrations/qbittorrent/), [Usenet](/integrations/usenet/), [Tidarr](/integrations/tidarr/), or [deemix](/integrations/deemix/).
+- **Keep using Navidrome, Plex, or Jellyfin (optional).** Point your media server at your Library folder so it picks up new music and playlists automatically. See [Navidrome](/integrations/navidrome/), [Plex](/integrations/plex/), and [Jellyfin](/integrations/jellyfin/).
+- **Coming from Lidarr?** Add Lidarr's root folder as a read-only folder and optionally install the [Lidarr plugin](/integrations/lidarr/).
 
 Next: [Discover](/using/discover/)

@@ -69,126 +69,251 @@ function CardText({
   );
 }
 
-export const ArtistCard = memo(
-  ({
-    artist,
-    isInLibrary,
-    getLibraryLink,
-    onFeedback,
-    feedbackUsed = {},
-    hideLibraryCheck = false,
-  }: {
-    artist: DiscoverCardArtist;
-    isInLibrary: boolean;
-    getLibraryLink?: (artist: DiscoverCardArtist) => { to: string } | null;
-    onFeedback?: DiscoverFeedbackHandler;
-    feedbackUsed?: Partial<Record<"more_like_this" | "less_like_this" | "block_artist", boolean>>;
-    hideLibraryCheck?: boolean;
-  }) => {
-    const navigateTo = artist.navigateTo || artist.id;
-    const hasValidMbid = navigateTo && navigateTo !== "null" && navigateTo !== "undefined";
-    const artistMetaText = artist.metaText;
-    const link = artist.libraryPath
-      ? { to: artist.libraryPath }
-      : hasValidMbid
-        ? {
-            to: `/artist/${navigateTo}`,
-            state: {
-              artistName: artist.name,
-              inLibrary: isInLibrary,
-              artistImage: artist.image || artist.imageUrl || undefined,
-            },
-          }
-        : null;
-    const canOpen = Boolean(link);
-    return (
-      <div
-        className={`artist-discover-card artist-discover-card--artist${canOpen ? "" : " is-disabled"}`}
-        data-artwork-scope
-        data-library-menu-target
-        {...artworkHoverTint}
-      >
-        <div className="artist-discover-card__cover" data-artwork>
-          <ArtistImage
-            src={artist.image || artist.imageUrl}
-            mbid={artist.id}
-            artistName={artist.name}
-            alt={artist.name ?? undefined}
-            className="artist-discover-card__image"
-            enablePreviewPlayback={Boolean(hasValidMbid)}
+type ArtistCardProps = {
+  artist: DiscoverCardArtist;
+  isInLibrary: boolean;
+  getLibraryLink?: (artist: DiscoverCardArtist) => { to: string } | null;
+  onFeedback?: DiscoverFeedbackHandler;
+  feedbackUsed?: Partial<Record<"more_like_this" | "less_like_this" | "block_artist", boolean>>;
+  hideLibraryCheck?: boolean;
+};
+
+function resolveArtistCardLink(
+  artist: DiscoverCardArtist,
+  isInLibrary: boolean,
+  hasValidMbid: boolean,
+  navigateTo: string | null | undefined,
+): CardLink | null {
+  if (artist.libraryPath) return { to: artist.libraryPath };
+  if (!hasValidMbid || !navigateTo) return null;
+  return {
+    to: `/artist/${navigateTo}`,
+    state: {
+      artistName: artist.name,
+      inLibrary: isInLibrary,
+      artistImage: artist.image || artist.imageUrl || undefined,
+    },
+  };
+}
+
+const ARTIST_CARD_COMPARE_KEYS = [
+  "id",
+  "image",
+  "imageUrl",
+  "name",
+  "navigateTo",
+  "libraryPath",
+  "subtitle",
+  "subtitleDetail",
+  "metaText",
+] as const;
+
+const FEEDBACK_KEYS = ["more_like_this", "less_like_this", "block_artist"] as const;
+
+function areArtistCardPropsEqual(prev: ArtistCardProps, next: ArtistCardProps) {
+  if (
+    prev.hideLibraryCheck !== next.hideLibraryCheck ||
+    prev.isInLibrary !== next.isInLibrary ||
+    prev.getLibraryLink !== next.getLibraryLink ||
+    prev.onFeedback !== next.onFeedback
+  ) {
+    return false;
+  }
+  const sameArtist = ARTIST_CARD_COMPARE_KEYS.every((key) => prev.artist[key] === next.artist[key]);
+  const sameFeedback = FEEDBACK_KEYS.every(
+    (key) => prev.feedbackUsed?.[key] === next.feedbackUsed?.[key],
+  );
+  return sameArtist && sameFeedback;
+}
+
+function ArtistCardMeta({ artist }: { artist: DiscoverCardArtist }) {
+  return (
+    <>
+      {artist.metaText ? (
+        <Tooltip content={artist.metaText}>
+          <p className="artist-card-meta--discover">{artist.metaText}</p>
+        </Tooltip>
+      ) : null}
+      {artist.subtitle && (
+        <Tooltip content={artist.subtitleDetail || artist.subtitle}>
+          <p className="artist-card-meta--discover">{artist.subtitle}</p>
+        </Tooltip>
+      )}
+    </>
+  );
+}
+
+export const ArtistCard = memo((rawProps: ArtistCardProps) => {
+  const { artist, isInLibrary, getLibraryLink, onFeedback } = rawProps;
+  const feedbackUsed = rawProps.feedbackUsed ?? {};
+  const hideLibraryCheck = rawProps.hideLibraryCheck ?? false;
+  const navigateTo = artist.navigateTo || artist.id;
+  const hasValidMbid = Boolean(navigateTo && navigateTo !== "null" && navigateTo !== "undefined");
+  const link = resolveArtistCardLink(artist, isInLibrary, hasValidMbid, navigateTo);
+  const canOpen = Boolean(link);
+  const disabledClass = canOpen ? "" : " is-disabled";
+  return (
+    <div
+      className={`artist-discover-card artist-discover-card--artist${disabledClass}`}
+      data-artwork-scope
+      data-library-menu-target
+      {...artworkHoverTint}
+    >
+      <div className="artist-discover-card__cover" data-artwork>
+        <ArtistImage
+          src={artist.image || artist.imageUrl}
+          mbid={artist.id}
+          artistName={artist.name}
+          alt={artist.name ?? undefined}
+          className="artist-discover-card__image"
+          enablePreviewPlayback={hasValidMbid}
+          isInLibrary={isInLibrary}
+        />
+      </div>
+
+      <div className="artist-discover-card__content">
+        <CardText link={link} label={`Open ${artist.name}`}>
+          <div className="artist-card-title-row--discover">
+            <Tooltip content={artist.name}>
+              <span className={`artist-card-title--discover${disabledClass}`}>{artist.name}</span>
+            </Tooltip>
+            {isInLibrary && !hideLibraryCheck && <SearchLibraryCheck size="discover" />}
+          </div>
+          <ArtistCardMeta artist={artist} />
+        </CardText>
+        <div className="artist-discover-card__menu">
+          <ArtistContextMenu
+            artist={artist}
             isInLibrary={isInLibrary}
+            getLibraryLink={getLibraryLink}
+            onFeedback={onFeedback}
+            feedbackUsed={feedbackUsed}
           />
         </div>
-
-        <div className="artist-discover-card__content">
-          <CardText link={link} label={`Open ${artist.name}`}>
-            <div className="artist-card-title-row--discover">
-              <Tooltip content={artist.name}>
-                <span className={`artist-card-title--discover${canOpen ? "" : " is-disabled"}`}>
-                  {artist.name}
-                </span>
-              </Tooltip>
-              {isInLibrary && !hideLibraryCheck && <SearchLibraryCheck size="discover" />}
-            </div>
-            {artistMetaText ? (
-              <Tooltip content={artistMetaText}>
-                <p className="artist-card-meta--discover">{artistMetaText}</p>
-              </Tooltip>
-            ) : null}
-            {artist.subtitle && (
-              <Tooltip content={artist.subtitleDetail || artist.subtitle}>
-                <p className="artist-card-meta--discover">{artist.subtitle}</p>
-              </Tooltip>
-            )}
-          </CardText>
-          <div className="artist-discover-card__menu">
-            <ArtistContextMenu
-              artist={artist}
-              isInLibrary={isInLibrary}
-              getLibraryLink={getLibraryLink}
-              onFeedback={onFeedback}
-              feedbackUsed={feedbackUsed}
-            />
-          </div>
-        </div>
       </div>
-    );
-  },
-  (prevProps, nextProps) => {
-    return (
-      prevProps.artist.id === nextProps.artist.id &&
-      prevProps.artist.image === nextProps.artist.image &&
-      prevProps.artist.imageUrl === nextProps.artist.imageUrl &&
-      prevProps.artist.name === nextProps.artist.name &&
-      prevProps.artist.navigateTo === nextProps.artist.navigateTo &&
-      prevProps.artist.libraryPath === nextProps.artist.libraryPath &&
-      prevProps.artist.subtitle === nextProps.artist.subtitle &&
-      prevProps.artist.subtitleDetail === nextProps.artist.subtitleDetail &&
-      prevProps.artist.metaText === nextProps.artist.metaText &&
-      prevProps.hideLibraryCheck === nextProps.hideLibraryCheck &&
-      prevProps.isInLibrary === nextProps.isInLibrary &&
-      prevProps.feedbackUsed?.more_like_this === nextProps.feedbackUsed?.more_like_this &&
-      prevProps.feedbackUsed?.less_like_this === nextProps.feedbackUsed?.less_like_this &&
-      prevProps.feedbackUsed?.block_artist === nextProps.feedbackUsed?.block_artist &&
-      prevProps.getLibraryLink === nextProps.getLibraryLink &&
-      prevProps.onFeedback === nextProps.onFeedback
-    );
-  },
-);
+    </div>
+  );
+}, areArtistCardPropsEqual);
 
 ArtistCard.displayName = "ArtistCard";
+
+async function fetchReleaseGroupCoverUrl(album: RecentRelease) {
+  if (!album.releaseGroupMbid) return null;
+  try {
+    const data = await getReleaseGroupCover(album.releaseGroupMbid, {
+      artistName: album.artistName || "",
+      albumTitle: album.albumName || "",
+    });
+    if (!("images" in data)) return null;
+    return data.images[0]?.image ?? null;
+  } catch {
+    return null;
+  }
+}
+
+async function fetchArtistFallbackCoverUrl(album: RecentRelease) {
+  if (!album.artistMbid) return null;
+  try {
+    const data = await getArtistCover(album.artistMbid, album.artistName);
+    const front = data.images.find((img) => img.front) ?? data.images[0];
+    return front?.image ?? null;
+  } catch {
+    return null;
+  }
+}
+
+async function fetchFallbackAlbumCoverUrl(album: RecentRelease) {
+  return (await fetchReleaseGroupCoverUrl(album)) ?? (await fetchArtistFallbackCoverUrl(album));
+}
+
+function AlbumCardCoverImage({
+  coverUrl,
+  albumName,
+  disabledClass,
+}: {
+  coverUrl: string | null;
+  albumName: string;
+  disabledClass: string;
+}) {
+  return (
+    <div className={`artist-discover-card__cover${disabledClass}`} data-artwork>
+      {coverUrl ? (
+        <ArtworkImage
+          src={coverUrl}
+          alt={albumName}
+          className="artist-discover-card__image"
+          loading="lazy"
+          decoding="async"
+        />
+      ) : (
+        <div className="artist-media-placeholder--discover">
+          <Music className="artist-icon-lg" />
+        </div>
+      )}
+    </div>
+  );
+}
+
+function AlbumCardActionOverlay({
+  album,
+  isComplete,
+  awaitingRelease,
+  canAddAlbum,
+  downloading,
+  onAlbumAction,
+}: {
+  album: RecentRelease;
+  isComplete: boolean;
+  awaitingRelease: boolean;
+  canAddAlbum: boolean;
+  downloading: boolean;
+  onAlbumAction: DiscoverAlbumAction;
+}) {
+  if (isComplete) {
+    return (
+      <div className="artist-discover-card__action">
+        <Tooltip content="In library">
+          <span className="artist-release-card__status">
+            <SearchLibraryCheck size="overlay" />
+            <span className="sr-only">In library</span>
+          </span>
+        </Tooltip>
+      </div>
+    );
+  }
+  if (awaitingRelease) {
+    return (
+      <div className="artist-discover-card__action">
+        <ReleaseWaitBadge releaseDate={album.releaseDate} />
+      </div>
+    );
+  }
+  if (!canAddAlbum || typeof onAlbumAction !== "function") return null;
+  return (
+    <div className="artist-discover-card__action">
+      <AddActionButton
+        {...getAlbumAddAction(album)}
+        onAdd={() => onAlbumAction(album)}
+        isLoading={downloading}
+        loadingLabel="Downloading"
+        disabled={downloading}
+      />
+    </div>
+  );
+}
+
+type AlbumCardProps = {
+  album: RecentRelease;
+  canAddAlbum?: boolean;
+  isPending?: boolean;
+  onAlbumAction: DiscoverAlbumAction;
+};
+
 export const AlbumCard = memo(
-  ({
-    album,
-    canAddAlbum = false,
-    isPending = false,
-    onAlbumAction,
-  }: {
-    album: RecentRelease;
-    canAddAlbum?: boolean;
-    isPending?: boolean;
-    onAlbumAction: DiscoverAlbumAction;
-  }) => {
+  (rawProps: AlbumCardProps) => {
+    const { album, onAlbumAction } = rawProps;
+    const canAddAlbum = rawProps.canAddAlbum ?? false;
+    const isPending = rawProps.isPending ?? false;
     const { releaseGroupMbid, artistMbid } = album;
     const { isAlbumDownloading } = useActiveDownloads();
     const downloading = isPending || isAlbumDownloading(releaseGroupMbid);
@@ -197,47 +322,13 @@ export const AlbumCard = memo(
 
     useEffect(() => {
       if (album.coverUrl || fetchedCover) return;
-
-      const fetchCover = async () => {
-        if (releaseGroupMbid) {
-          try {
-            const data = await getReleaseGroupCover(releaseGroupMbid, {
-              artistName: album.artistName || "",
-              albumTitle: album.albumName || "",
-            });
-            if ("images" in data && data.images.length > 0) {
-              const front = data.images.find((img) => img.front) || data.images[0];
-              if (front?.image) {
-                setFetchedCover(front.image);
-                return;
-              }
-            }
-          } catch {}
-        }
-        if (artistMbid) {
-          try {
-            const data = await getArtistCover(artistMbid, album.artistName);
-            if (data?.images?.length > 0) {
-              const front = data.images.find((img) => img.front) || data.images[0];
-              if (front?.image) setFetchedCover(front.image);
-            }
-          } catch {}
-        }
-      };
-
-      fetchCover();
-    }, [
-      releaseGroupMbid,
-      artistMbid,
-      album.coverUrl,
-      album.artistName,
-      album.albumName,
-      fetchedCover,
-    ]);
+      void fetchFallbackAlbumCoverUrl(album).then((image) => {
+        if (image) setFetchedCover(image);
+      });
+    }, [album, fetchedCover]);
     const albumArtistText = album.artistName || "Unknown Artist";
     const albumRelease = formatReleaseStatus(album.releaseDate);
-    const albumReleaseText = albumRelease?.text;
-    const isComplete = (album.statistics?.percentOfTracks || 0) > 0;
+    const isComplete = (album.statistics.percentOfTracks || 0) > 0;
     const awaitingRelease = isRequested(album) && isUnreleased(album.releaseDate);
     const target = getReleaseNavigationTarget({
       type: "album",
@@ -249,64 +340,35 @@ export const AlbumCard = memo(
       coverUrl,
     });
     const link = target ? { to: target.pathname, state: target.state } : null;
-    const canOpen = Boolean(link);
+    const disabledClass = link ? "" : " is-disabled";
 
     return (
       <div
-        className={`artist-discover-card artist-discover-card--album${canOpen ? "" : " is-disabled"}`}
+        className={`artist-discover-card artist-discover-card--album${disabledClass}`}
         data-artwork-scope
         {...artworkHoverTint}
       >
         <div className="artist-discover-card__cover-wrap">
-          <div
-            className={`artist-discover-card__cover${canOpen ? "" : " is-disabled"}`}
-            data-artwork
-          >
-            {coverUrl ? (
-              <ArtworkImage
-                src={coverUrl}
-                alt={album.albumName}
-                className="artist-discover-card__image"
-                loading="lazy"
-                decoding="async"
-              />
-            ) : (
-              <div className="artist-media-placeholder--discover">
-                <Music className="artist-icon-lg" />
-              </div>
-            )}
-          </div>
-          {isComplete ? (
-            <div className="artist-discover-card__action">
-              <Tooltip content="In library">
-                <span className="artist-release-card__status">
-                  <SearchLibraryCheck size="overlay" />
-                  <span className="sr-only">In library</span>
-                </span>
-              </Tooltip>
-            </div>
-          ) : awaitingRelease ? (
-            <div className="artist-discover-card__action">
-              <ReleaseWaitBadge releaseDate={album.releaseDate} />
-            </div>
-          ) : canAddAlbum && typeof onAlbumAction === "function" ? (
-            <div className="artist-discover-card__action">
-              <AddActionButton
-                {...getAlbumAddAction(album)}
-                onAdd={() => onAlbumAction(album)}
-                isLoading={downloading}
-                loadingLabel="Downloading"
-                disabled={downloading}
-              />
-            </div>
-          ) : null}
+          <AlbumCardCoverImage
+            coverUrl={coverUrl}
+            albumName={album.albumName}
+            disabledClass={disabledClass}
+          />
+          <AlbumCardActionOverlay
+            album={album}
+            isComplete={isComplete}
+            awaitingRelease={awaitingRelease}
+            canAddAlbum={canAddAlbum}
+            downloading={downloading}
+            onAlbumAction={onAlbumAction}
+          />
         </div>
 
         <div className="artist-discover-card__content">
           <CardText link={link} label={`Open ${album.albumName}`}>
             <div className="artist-card-title-row--discover">
               <Tooltip content={album.albumName}>
-                <span className={`artist-card-title--discover${canOpen ? "" : " is-disabled"}`}>
+                <span className={`artist-card-title--discover${disabledClass}`}>
                   {album.albumName}
                 </span>
               </Tooltip>
@@ -314,9 +376,9 @@ export const AlbumCard = memo(
             <Tooltip content={albumArtistText}>
               <p className="artist-card-meta--discover">{albumArtistText}</p>
             </Tooltip>
-            {albumReleaseText && (
+            {albumRelease && (
               <Tooltip content={albumRelease.detail}>
-                <p className="artist-card-meta--discover">{albumReleaseText}</p>
+                <p className="artist-card-meta--discover">{albumRelease.text}</p>
               </Tooltip>
             )}
           </CardText>
@@ -332,7 +394,7 @@ export const AlbumCard = memo(
       prevProps.album.coverUrl === nextProps.album.coverUrl &&
       prevProps.album.releaseDate === nextProps.album.releaseDate &&
       isRequested(prevProps.album) === isRequested(nextProps.album) &&
-      prevProps.album.statistics?.percentOfTracks === nextProps.album.statistics?.percentOfTracks &&
+      prevProps.album.statistics.percentOfTracks === nextProps.album.statistics.percentOfTracks &&
       prevProps.canAddAlbum === nextProps.canAddAlbum &&
       prevProps.isPending === nextProps.isPending &&
       prevProps.onAlbumAction === nextProps.onAlbumAction

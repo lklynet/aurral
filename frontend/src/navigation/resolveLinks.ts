@@ -83,25 +83,30 @@ type ResolvedLink = {
 
 const notFound = (message: string) => Object.assign(new Error(message), { resolveNotFound: true });
 
+function buildCatalogLinkQuery(kind: string, params: URLSearchParams) {
+  const isAlbum = kind === "album";
+  const artistName = text(isAlbum ? params.get("artist") : params.get("name"));
+  const albumName = isAlbum ? text(params.get("name")) : "";
+  return {
+    artistName,
+    albumName,
+    query: {
+      artist: artistName || undefined,
+      album: albumName || undefined,
+      albumId: (isAlbum && text(params.get("deezer"))) || undefined,
+      track: (isAlbum && text(params.get("track"))) || undefined,
+    },
+  };
+}
+
 async function resolveCatalog(
   kind: string,
   params: URLSearchParams,
   signal: AbortSignal | undefined,
 ) {
-  const artistName = text(kind === "artist" ? params.get("name") : params.get("artist"));
-  const albumName = kind === "album" ? text(params.get("name")) : "";
+  const { artistName, albumName, query } = buildCatalogLinkQuery(kind, params);
   const { artistMbid, albumMbid } = await parseResponse(
-    discoveryClient.playlists.links.$get(
-      {
-        query: {
-          artist: artistName || undefined,
-          album: albumName || undefined,
-          albumId: (kind === "album" && text(params.get("deezer"))) || undefined,
-          track: (kind === "album" && text(params.get("track"))) || undefined,
-        },
-      },
-      { init: { signal } },
-    ),
+    discoveryClient.playlists.links.$get({ query }, { init: { signal } }),
   );
   if (!artistMbid) throw notFound(`Couldn't find ${artistName} in MusicBrainz`);
   if (kind === "album" && albumMbid) {

@@ -1,9 +1,9 @@
 ---
 title: App overview
-description: The main sections of the Aurral interface.
+description: A quick tour of Aurral's main pages and settings.
 ---
 
-Aurral indexes the music in its Library folder, and in read-only folders you add. Once you [install Aurral with Docker](/getting-started/docker/), this page describes each part of the app.
+Once Aurral is up and running, here's where everything lives.
 
 ## Main sections
 
@@ -11,116 +11,90 @@ Aurral indexes the music in its Library folder, and in read-only folders you add
 
 ![Aurral Discover page](../../../../../web/screenshots/discover.webp)
 
-Discover shows recommendations, trending artists, tags, recent and upcoming releases, playlists, artist news, and nearby shows. Each user chooses which sections appear and in what order. See [Discover](/using/discover/).
+Your home page: personal recommendations (with reasons why each artist was picked), trending charts, daily mixes, recent and upcoming releases, artist news, and nearby shows. You can customize which sections show up and in what order. See [Discover](/using/discover/).
 
 ### Inbox
 
 ![Aurral Inbox](../../../../../web/screenshots/inbox.webp)
 
-The bell icon beside the profile menu opens the Inbox. It collects new releases from library artists, nearby shows, artist news, and new discoveries. Each user has their own read, saved, dismissed, and added state. See [Inbox](/using/inbox/).
+The bell icon next to your profile menu collects new releases from your library artists, nearby shows, artist news, new discoveries, and friend requests. Each user has their own read and dismissed state. See [Inbox](/using/inbox/).
 
 ### Search
 
 ![Aurral search results](../../../../../web/screenshots/search.webp)
 
-Search finds artists, albums, and tags. From the results, you can preview tracks, see what is already in the Library, and add an artist or album.
-
-Matches from your Library appear first, in their own section, and open the Library page. Results from the metadata catalog follow under **Discover**.
+Search finds artists, albums, playlists, and genres. Results already in your Library show up first; catalog results follow under **Discover** so you can preview tracks or add new music right away.
 
 ### Library
 
 ![Aurral Library](../../../../../web/screenshots/library.webp)
 
-Library lists the artists, albums, and tracks that Aurral has indexed. You can search, sort, play tracks, mark favorites, and open artist and album pages. See [Library](/using/library/).
-
-Aurral manages the artists and albums you add and keeps their files in the Library folder. It also downloads the tracks for playlists and flows. See [Add music](/using/library/#add-music).
-
-Artists have a Discover page and a Library page. Select **Open in library** or **Discover** to switch between them. An album has one page whether you own it or not.
-
-The manager in charge can also monitor an artist and download its releases. See [Monitor music](/using/library/#monitor-music).
+Everything Aurral has indexed from your Library folder and any read-only folders — browse by artist, album, track, genre, favorites, or playlists. Artists have both a **Library** view and a **Discover** view so you can jump between what you own and their full discography. See [Library](/using/library/).
 
 ### Player
 
-The player bar stays at the bottom while you browse. **Queue**, **Lyrics**, and **Friends** share a panel on the right, and **F** opens the full screen player. Start radio from any track, album, or artist, and pick up your queue on another device. See [Player](/using/player/).
+The player bar sits at the bottom while you browse, with a side panel on the right for **Queue**, **Lyrics**, and **Friends**. Press **F** for the full-screen player, start radio from any track, album, or artist, or pick up your queue on another device. See [Player](/using/player/).
 
 ### Friends
 
-**Friends** shows what people on your server and your aurral.org friends are playing, their top plays, and your Blend with each one. See [Friends](/using/friends/).
+See what people on your server and your aurral.org friends are listening to, check out their top plays, build Blends together, or share Libraries read-only. See [Friends](/using/friends/).
 
 ### Playlists and Flows
 
 ![Aurral playlists](../../../../../web/screenshots/playlists.webp)
 
-**Library > Playlists** holds your static playlists and their download status. **Flows** in the sidebar holds your scheduled discovery mixes.
+- **Flows** (in the sidebar) are discovery playlists that refresh themselves on a schedule.
+- **Library > Playlists** holds your static playlists — hand-picked, imported from Spotify, YouTube Music, Last.fm, ListenBrainz, or M3U, or synced with an editor chart.
 
-A flow builds a new tracklist on a schedule. A static playlist keeps a fixed tracklist, or follows a Spotify, YouTube Music, Deezer, Last.fm, or ListenBrainz playlist. You can play both in Aurral, in Subsonic clients, or in a media server that reads Aurral's playlist files. See [Playlists overview](/using/playlists/).
+See [Playlists overview](/using/playlists/).
 
-### News
+### News and Shows
 
 ![Aurral artist news](../../../../../web/screenshots/news.webp)
 
-**Discover > News** lists recent stories from your RSS feeds that mention library artists or recommended artists. An admin turns on news in **Settings > Discovery > News**.
+- **Discover > News** pulls stories from RSS feeds and highlights ones mentioning your library or recommended artists. Admins turn it on in **Settings > Notifications > News**.
+- **Shows** lists nearby concerts for your artists when an admin connects [Ticketmaster](/integrations/ticketmaster/).
 
 ### Activity and Wanted
 
 ![Aurral activity timeline](../../../../../web/screenshots/history.webp)
 
-**Activity** shows downloads, album requests, and playlist jobs. **Queue** lists active work and tracks that wait for your review. **History** lists finished, denied, and failed work.
-
-**Wanted** lists Aurral tracks that are missing or below your quality cutoff. From there, you can search again, choose a download yourself, or search for an upgrade. See [Activity](/using/activity/).
-
-### Blocklist
-
-The blocklist in **Settings > Listening** holds the artists and genres that you excluded. Aurral removes blocked artists from recommendations, playlist previews, and future playlist downloads. Blocked genres hide new artists in that genre from recommendations and flows, but never from your Library.
-
-### Shows
-
-![Aurral nearby shows](../../../../../web/screenshots/shows.webp)
-
-When an admin configures Ticketmaster, **Shows** lists nearby concerts for library, recommended, and trending artists.
+**Activity** tracks active downloads, album requests, playlist imports, and any tracks waiting for your review, plus a full **History** tab. **Wanted** shows missing tracks and files below your quality cutoff so you can re-search, upgrade, or pick a download manually. See [Activity](/using/activity/).
 
 ### Settings
 
 ![Aurral user settings](../../../../../web/screenshots/settings-user.webp)
 
-Open Settings from the user menu. Settings opens over the page you are on, and closing it returns you there. On a phone it fills the screen.
+Open Settings from your profile menu. Use the search box at the top of Settings to jump straight to any option. Changes save automatically.
 
-Everyone sees the **Account** sections:
+**Account** (available to everyone):
 
-| Section          | What it covers                                                                                            |
-| ---------------- | --------------------------------------------------------------------------------------------------------- |
-| **Profile**      | Username, password, sign-in methods, signed-in devices, your aurral.org account, and what you share       |
-| **Listening**    | Listening history sources, plays from Navidrome, Plex, or Jellyfin, scrobbling, and your discovery tastes |
-| **Appearance**   | Mode, theme, immersive mode, and environment art                                                          |
-| **Shared links** | The links you created                                                                                     |
+| Section        | What it covers                                                                                                                |
+| -------------- | ----------------------------------------------------------------------------------------------------------------------------- |
+| **Profile**    | Username, password, sign-in methods, signed-in devices, shared links, API key, aurral.org account, and sharing toggles        |
+| **Listening**  | Listening history sources, Navidrome/Plex/Jellyfin play imports, scrobbling, volume leveling, blocklist, and discovery tastes |
+| **Appearance** | Light/dark mode, built-in and custom themes, immersive mode, and environment art                                              |
+| **Desktop**    | Network sharing, launch at login, updates, and local server controls (in Aurral Desktop only)                                 |
 
-**Appearance** follows your account to other devices:
+:::tip
+In **Settings > Appearance**, **Immersive mode** pulls accent colors from whatever album cover is playing. You can also create your own theme or import any base16/base24 scheme from the [Tinted Gallery](https://tinted-theming.github.io/tinted-gallery/) — your theme follows your account across devices.
+:::
 
-- Choose **System**, **Light**, or **Dark** mode and a theme. Every theme has a light and a dark version. When a theme has only one, Aurral generates the other.
-- **Create theme** starts from the current theme. Pick a background, text, and accent color for each mode. Aurral adjusts text and accent colors that would be hard to read.
-- **Import** accepts an exported Aurral theme or a base16 or base24 scheme. Find schemes in the [Tinted Gallery](https://tinted-theming.github.io/tinted-gallery/) and paste the scheme's source file.
-- **Immersive mode** is on by default. It takes the accent color from the cover of what's playing and enables artwork colors in background gradients, the player, and the full screen visualizer. It also enables decorative search backdrops and tints Discover, search, and similar artist cards on hover. Turn it off to use your theme's colors without these effects.
+**Music** (admins only):
 
-Admins also see the **Server** sections:
+| Section       | What it covers                                                                                                                |
+| ------------- | ----------------------------------------------------------------------------------------------------------------------------- |
+| **Library**   | Library folder, playlist files, read-only folders, monitoring rules and exclusions, friend libraries, importing, and clean up |
+| **Downloads** | Download clients and priority order, Prowlarr, quality profiles, and path mappings                                            |
 
-| Section           | What it covers                                                                    |
-| ----------------- | --------------------------------------------------------------------------------- |
-| **General**       | Date format and the API key                                                       |
-| **Users**         | Accounts, permissions, sign-in mode, Google sign-in, and local-network auto-login |
-| **Library**       | The Library folder, playlist files, read-only folders, importing, and cleaning up |
-| **Monitoring**    | Default monitoring rules and what you removed from monitoring                     |
-| **Downloads**     | Download clients and their order, Prowlarr, quality, and remote path mappings     |
-| **Discovery**     | Recommendations, Ticketmaster, and news feeds                                     |
-| **Notifications** | Inbox and webhooks                                                                |
-| **Plugins**       | Plugins an admin installs. See [Plugins](/admin/plugins/)                         |
-| **Status**        | Storage checks, tasks, logs, the version, and data paths                          |
+**Server** (admins only):
 
-Use the search field in Settings to find a setting by name.
+| Section           | What it covers                                                                                                                                |
+| ----------------- | --------------------------------------------------------------------------------------------------------------------------------------------- |
+| **Connect**       | Remote access setup (`yourname.aurral.dev`) and Sign in with Aurral                                                                           |
+| **Users**         | Accounts, default permissions, Google sign-in, aurral.org accounts toggle, and local-network auto-login                                       |
+| **Notifications** | Inbox categories, Ticketmaster shows, news feeds, and webhooks                                                                                |
+| **Plugins**       | Official and community plugins. See [Plugins](/admin/plugins/)                                                                                |
+| **System**        | Storage health checks, background tasks, logs, date/time format, admin API key, cache and discovery refresh, backups, version, and data paths |
 
-Settings saves each change automatically. Connection tests and sync actions have their own buttons. The default monitoring rules have a **Save** button, and Aurral shows what a change would download before it applies it.
-
-To set the date and time format for all users, open **Settings > General > Display**. Choose the browser default, day first, or year first.
-
-Advanced metadata settings are not in the Settings navigation. Search Settings for **Metadata** to open them. See [Metadata and search](/integrations/metadata/).
-
-Release catalogue refreshes have a separate worker in **Settings > Status > Tasks**, so a slow metadata provider does not hold up playlist maintenance. An **Interrupted** run means unfinished work was returned to the queue after shutdown or loss of its execution lease.
+Need to point Aurral at a custom metadata server? Search Settings for **Metadata** (it's hidden from the main menu since most people never need it). See [Metadata and search](/integrations/metadata/).

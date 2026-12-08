@@ -147,6 +147,18 @@ let cachedManifest: {
   manifest: PeerLibraryManifest;
 } | null = null;
 
+function parseTrackArtistMbids(raw: string | null) {
+  if (!raw) return undefined;
+  try {
+    const parsed: unknown = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return undefined;
+    const ids = parsed.filter((entry): entry is string => typeof entry === "string");
+    return ids.length ? ids : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
 export function buildPeerLibraryManifest(): PeerLibraryManifest {
   const exportRevision = getLibraryExportRevision();
   if (cachedManifest && cachedManifest.exportRevision === exportRevision) {
@@ -181,15 +193,7 @@ export function buildPeerLibraryManifest(): PeerLibraryManifest {
         releaseDate: row.album_release_date,
       });
     }
-    let trackArtistMbids: string[] | undefined;
-    if (row.track_artist_mbids_json) {
-      try {
-        const parsed: unknown = JSON.parse(row.track_artist_mbids_json);
-        if (Array.isArray(parsed)) {
-          trackArtistMbids = parsed.filter((entry): entry is string => typeof entry === "string");
-        }
-      } catch {}
-    }
+    const trackArtistMbids = parseTrackArtistMbids(row.track_artist_mbids_json);
     tracks.push({
       id: row.track_id,
       albumId: row.album_id,
@@ -197,7 +201,7 @@ export function buildPeerLibraryManifest(): PeerLibraryManifest {
       title: row.track_title,
       artistName: row.track_artist_name,
       ...(row.track_artist_mbid && { artistMbid: row.track_artist_mbid }),
-      ...(trackArtistMbids?.length && { artistMbids: trackArtistMbids }),
+      ...(trackArtistMbids && { artistMbids: trackArtistMbids }),
       artistTag: row.media_artist_tag,
       discNumber: row.disc_number,
       trackNumber: row.track_number,

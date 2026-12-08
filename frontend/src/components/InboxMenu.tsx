@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState, type ReactNode, type RefObject } from "react";
 import { useMutation, useQuery } from "@tanstack/react-query";
 import { Link } from "react-router";
 import {
@@ -46,7 +46,7 @@ const isExternalHref = (href: string | null | undefined) =>
   /^https?:\/\//i.test(String(href || ""));
 
 const getInboxSubtitle = (item: InboxListItem) => {
-  const metadata = item.metadata || {};
+  const metadata = item.metadata;
   if (item.kind === "release") {
     return ["New release", metadata.artistName].filter(Boolean).join(" · ");
   }
@@ -97,6 +97,76 @@ function FriendRequestActions({ handle }: { handle: string }) {
   );
 }
 
+function extractFriendMetadata(item: InboxListItem) {
+  if (item.kind !== "friend") return { friendAt: null, requester: null };
+  const friendAt = typeof item.metadata.at === "number" ? item.metadata.at : null;
+  const requester =
+    item.metadata.request === true && typeof item.metadata.handle === "string"
+      ? item.metadata.handle
+      : null;
+  return { friendAt, requester };
+}
+
+function parseInboxItemMeta(item: InboxListItem) {
+  const baseSubtitle = getInboxSubtitle(item);
+  const subtitle =
+    item.kind === "show" && Number(item.expiresAt) <= Date.now()
+      ? [baseSubtitle, "Passed"].filter(Boolean).join(" · ")
+      : baseSubtitle;
+  const artistNameForLink = String(
+    item.metadata.artistName || (item.kind === "discovery" ? item.title : ""),
+  ).trim();
+  const releaseDateValue = item.kind === "release" ? item.metadata.releaseDate : null;
+  const releaseDate =
+    typeof releaseDateValue === "string" || typeof releaseDateValue === "number"
+      ? releaseDateValue
+      : null;
+  return { subtitle, artistNameForLink, releaseDate, ...extractFriendMetadata(item) };
+}
+
+function InboxItemLink({
+  item,
+  artistNameForLink,
+  onOpen,
+  children,
+}: {
+  item: InboxListItem;
+  artistNameForLink: string;
+  onOpen: (item: InboxListItem) => void;
+  children: ReactNode;
+}) {
+  if (!item.href) {
+    return (
+      <button type="button" className="app-inbox-menu__item-link" onClick={() => onOpen(item)}>
+        {children}
+      </button>
+    );
+  }
+  if (isExternalHref(item.href)) {
+    return (
+      <a
+        href={item.href}
+        target="_blank"
+        rel="noopener noreferrer"
+        className="app-inbox-menu__item-link"
+        onClick={() => onOpen(item)}
+      >
+        {children}
+      </a>
+    );
+  }
+  return (
+    <Link
+      to={item.href}
+      state={artistNameForLink ? { artistName: artistNameForLink } : undefined}
+      className="app-inbox-menu__item-link"
+      onClick={() => onOpen(item)}
+    >
+      {children}
+    </Link>
+  );
+}
+
 function InboxItem({
   item,
   onRemove,
@@ -109,27 +179,9 @@ function InboxItem({
   pendingAction?: string;
 }) {
   const Icon = ITEM_ICONS[item.kind] || Inbox;
-  const subtitle =
-    item.kind === "show" && Number(item.expiresAt) <= Date.now()
-      ? [getInboxSubtitle(item), "Passed"].filter(Boolean).join(" · ")
-      : getInboxSubtitle(item);
-  const artistNameForLink = String(
-    item.metadata?.artistName || (item.kind === "discovery" ? item.title : ""),
-  ).trim();
+  const { subtitle, artistNameForLink, releaseDate, friendAt, requester } =
+    parseInboxItemMeta(item);
   const isPending = Boolean(pendingAction);
-  const releaseDateValue = item.kind === "release" ? item.metadata?.releaseDate : null;
-  const releaseDate =
-    typeof releaseDateValue === "string" || typeof releaseDateValue === "number"
-      ? releaseDateValue
-      : null;
-  const friendAt =
-    item.kind === "friend" && typeof item.metadata?.at === "number" ? item.metadata.at : null;
-  const requester =
-    item.kind === "friend" &&
-    item.metadata?.request === true &&
-    typeof item.metadata.handle === "string"
-      ? item.metadata.handle
-      : null;
   const content = (
     <>
       <span className="app-inbox-menu__item-icon" aria-hidden="true">
@@ -162,32 +214,9 @@ function InboxItem({
 
   return (
     <li className={`app-inbox-menu__item${item.isRead ? " is-read" : " is-unread"}`}>
-      {item.href ? (
-        isExternalHref(item.href) ? (
-          <a
-            href={item.href}
-            target="_blank"
-            rel="noopener noreferrer"
-            className="app-inbox-menu__item-link"
-            onClick={() => onOpen(item)}
-          >
-            {content}
-          </a>
-        ) : (
-          <Link
-            to={item.href}
-            state={artistNameForLink ? { artistName: artistNameForLink } : undefined}
-            className="app-inbox-menu__item-link"
-            onClick={() => onOpen(item)}
-          >
-            {content}
-          </Link>
-        )
-      ) : (
-        <button type="button" className="app-inbox-menu__item-link" onClick={() => onOpen(item)}>
-          {content}
-        </button>
-      )}
+      <InboxItemLink item={item} artistNameForLink={artistNameForLink} onOpen={onOpen}>
+        {content}
+      </InboxItemLink>
       <span className="app-inbox-menu__item-actions">
         {requester ? <FriendRequestActions handle={requester} /> : null}
         <Tooltip content="Remove from inbox">
@@ -206,25 +235,154 @@ function InboxItem({
   );
 }
 
-function InboxMenu() {
-  const [open, setOpen] = useState(false);
-  const [filter, setFilter] = useState("all");
-  const [filterOpen, setFilterOpen] = useState(false);
-  const [pendingActions, setPendingActions] = useState<Record<string, string>>({});
-  const menuRef = useRef<HTMLDivElement>(null);
-  const triggerRef = useRef<HTMLButtonElement>(null);
-  const { user, bootstrap, hasPermission } = useAuth();
-  const canManageServer = hasPermission("accessSettings");
-  const filterOptions = canManageServer
-    ? FILTER_OPTIONS
-    : FILTER_OPTIONS.filter((option) => option.value !== "pluginUpdate");
-  const [inboxEnabled, setInboxEnabled] = useState(true);
-  const { showError } = useToast();
+function InboxBody({
+  loading,
+  totalCount,
+  visibleItems,
+  selectedFilterLabel,
+  pendingActions,
+  onRemove,
+  onOpen,
+}: {
+  loading: boolean;
+  totalCount: number;
+  visibleItems: InboxListItem[];
+  selectedFilterLabel: string;
+  pendingActions: Record<string, string>;
+  onRemove: (item: InboxListItem) => void;
+  onOpen: (item: InboxListItem) => void;
+}) {
+  if (loading) {
+    return (
+      <div className="app-inbox-menu__empty">
+        <DotLoader size="sm" label={null} /> Loading…
+      </div>
+    );
+  }
+  if (totalCount === 0) {
+    return <div className="app-inbox-menu__empty">No notifications.</div>;
+  }
+  if (visibleItems.length === 0) {
+    return <div className="app-inbox-menu__empty">No {selectedFilterLabel.toLowerCase()} yet</div>;
+  }
+  return (
+    <ul className="app-inbox-menu__list">
+      {visibleItems.map((item) => (
+        <InboxItem
+          key={item.id}
+          item={item}
+          onRemove={onRemove}
+          onOpen={onOpen}
+          pendingAction={pendingActions[`${item.id}:dismiss`]}
+        />
+      ))}
+    </ul>
+  );
+}
 
-  useEffect(() => {
-    setInboxEnabled(bootstrap?.inboxEnabled !== false);
-  }, [bootstrap?.inboxEnabled]);
+function InboxMenuDropdown({
+  filter,
+  filterOpen,
+  filterOptions,
+  unreadCount,
+  loading,
+  itemsCount,
+  visibleItems,
+  selectedFilterLabel,
+  pendingActions,
+  onToggleFilter,
+  onSelectFilter,
+  onReadAll,
+  onRemove,
+  onOpen,
+}: {
+  filter: string;
+  filterOpen: boolean;
+  filterOptions: readonly (typeof FILTER_OPTIONS)[number][];
+  unreadCount: number;
+  loading: boolean;
+  itemsCount: number;
+  visibleItems: InboxListItem[];
+  selectedFilterLabel: string;
+  pendingActions: Record<string, string>;
+  onToggleFilter: () => void;
+  onSelectFilter: (value: string) => void;
+  onReadAll: () => void;
+  onRemove: (item: InboxListItem) => void;
+  onOpen: (item: InboxListItem) => void;
+}) {
+  return (
+    <div
+      id="inbox-notifications"
+      className="app-inbox-menu__dropdown"
+      aria-label="Inbox notifications"
+    >
+      <div className="app-inbox-menu__header">
+        <span>Inbox</span>
+        <span className="app-inbox-menu__header-actions">
+          <TooltipButton
+            label="Filter inbox"
+            className={`app-inbox-menu__header-action${filter !== "all" ? " is-active" : ""}`}
+            aria-label="Filter inbox"
+            aria-haspopup="menu"
+            aria-expanded={filterOpen}
+            onClick={onToggleFilter}
+          >
+            <SlidersHorizontal aria-hidden="true" />
+          </TooltipButton>
+          {unreadCount > 0 ? (
+            <button type="button" className="app-inbox-menu__read-all" onClick={onReadAll}>
+              Mark all as read
+            </button>
+          ) : null}
+        </span>
+        {filterOpen ? (
+          <div
+            className="app-inbox-menu__filter-popover"
+            role="menu"
+            aria-label="Filter inbox notifications"
+          >
+            {filterOptions.map((option) => (
+              <button
+                key={option.value}
+                type="button"
+                role="menuitemradio"
+                aria-checked={filter === option.value}
+                className={`app-inbox-menu__filter-option${filter === option.value ? " is-active" : ""}`}
+                onClick={() => onSelectFilter(option.value)}
+              >
+                {option.label}
+              </button>
+            ))}
+          </div>
+        ) : null}
+      </div>
+      <InboxBody
+        loading={loading}
+        totalCount={itemsCount}
+        visibleItems={visibleItems}
+        selectedFilterLabel={selectedFilterLabel}
+        pendingActions={pendingActions}
+        onRemove={onRemove}
+        onOpen={onOpen}
+      />
+    </div>
+  );
+}
 
+function resolvePositiveUserId(id: string | number | null | undefined) {
+  if (id == null) return null;
+  const numeric = Number(id);
+  return Number.isInteger(numeric) && numeric > 0 ? id : null;
+}
+
+function useInboxEnabled(initialValue: boolean | undefined) {
+  const [inboxEnabled, setInboxEnabled] = useState(initialValue !== false);
+  const [prevInitialValue, setPrevInitialValue] = useState(initialValue);
+  if (prevInitialValue !== initialValue) {
+    setPrevInitialValue(initialValue);
+    setInboxEnabled(initialValue !== false);
+  }
   useEffect(() => {
     const handleSettingsUpdated = (event: Event) => {
       const detail: unknown = event instanceof CustomEvent ? event.detail : null;
@@ -235,15 +393,47 @@ function InboxMenu() {
     window.addEventListener("aurral:settings-updated", handleSettingsUpdated);
     return () => window.removeEventListener("aurral:settings-updated", handleSettingsUpdated);
   }, []);
+  return inboxEnabled;
+}
 
-  const afterPaint = useAfterPaint();
-  const userId = Number.isInteger(Number(user?.id)) && Number(user!.id) > 0 ? user!.id : null;
+function useInboxMenuDismiss(
+  open: boolean,
+  menuRef: RefObject<HTMLDivElement | null>,
+  triggerRef: RefObject<HTMLButtonElement | null>,
+  onClose: () => void,
+) {
+  useEffect(() => {
+    if (!open) return undefined;
+    const handleOutsideClick = (event: MouseEvent) => {
+      if (
+        menuRef.current &&
+        !menuRef.current.contains(event.target instanceof Node ? event.target : null)
+      ) {
+        onClose();
+      }
+    };
+    const handleEscape = (event: KeyboardEvent) => {
+      if (event.key === "Escape") {
+        onClose();
+        triggerRef.current?.focus();
+      }
+    };
+    document.addEventListener("mousedown", handleOutsideClick);
+    document.addEventListener("keydown", handleEscape);
+    return () => {
+      document.removeEventListener("mousedown", handleOutsideClick);
+      document.removeEventListener("keydown", handleEscape);
+    };
+  }, [menuRef, onClose, open, triggerRef]);
+}
+
+function useInboxData(userId: string | number | null, enabled: boolean) {
   const queryKey = queryKeys.inbox(userId);
   const inboxQuery = useQuery({
     queryKey,
     queryFn: ({ signal }) =>
       parseResponse(inboxClient.$get({ query: { limit: "50" } }, { init: { signal } })),
-    enabled: (afterPaint || open) && inboxEnabled && userId != null,
+    enabled: enabled && userId != null,
     refetchInterval: 60 * 1000,
     staleTime: 30 * 1000,
   });
@@ -251,8 +441,8 @@ function InboxMenu() {
     (item): item is InboxListItem => item !== null && item.id !== null,
   );
   const unreadCount = Number(inboxQuery.data?.unreadCount || 0);
-  const serverRefreshing = inboxQuery.data?.refreshing === true;
-  const loadInbox = () => inboxQuery.refetch();
+  const loading =
+    inboxQuery.isPending || (inboxQuery.data?.refreshing === true && items.length === 0);
   const itemMutation = useMutation({
     mutationFn: ({ id, action }: { id: string; action: string }) =>
       parseResponse(
@@ -293,32 +483,50 @@ function InboxMenu() {
     mutationFn: () => parseResponse(inboxClient["read-all"].$post()),
     onSuccess: () => queryClient.invalidateQueries({ queryKey }),
   });
+  return {
+    items,
+    unreadCount,
+    loading,
+    refetch: inboxQuery.refetch,
+    itemMutation,
+    readAllMutation,
+  };
+}
 
-  useEffect(() => {
-    if (!open) return undefined;
-    const handleOutsideClick = (event: MouseEvent) => {
-      if (
-        menuRef.current &&
-        !menuRef.current.contains(event.target instanceof Node ? event.target : null)
-      ) {
-        setOpen(false);
-        setFilterOpen(false);
-      }
-    };
-    const handleEscape = (event: KeyboardEvent) => {
-      if (event.key === "Escape") {
-        setFilterOpen(false);
-        setOpen(false);
-        triggerRef.current?.focus();
-      }
-    };
-    document.addEventListener("mousedown", handleOutsideClick);
-    document.addEventListener("keydown", handleEscape);
-    return () => {
-      document.removeEventListener("mousedown", handleOutsideClick);
-      document.removeEventListener("keydown", handleEscape);
-    };
-  }, [open]);
+function resolveInboxFilterView(items: InboxListItem[], filter: string, canManageServer: boolean) {
+  const filterOptions = canManageServer
+    ? FILTER_OPTIONS
+    : FILTER_OPTIONS.filter((option) => option.value !== "pluginUpdate");
+  const visibleItems = filter === "all" ? items : items.filter((item) => item.kind === filter);
+  const selectedFilter =
+    filterOptions.find((option) => option.value === filter) || filterOptions[0];
+  return { filterOptions, visibleItems, selectedFilterLabel: selectedFilter.label };
+}
+
+function InboxMenu() {
+  const [open, setOpen] = useState(false);
+  const [filter, setFilter] = useState("all");
+  const [filterOpen, setFilterOpen] = useState(false);
+  const [pendingActions, setPendingActions] = useState<Record<string, string>>({});
+  const menuRef = useRef<HTMLDivElement>(null);
+  const triggerRef = useRef<HTMLButtonElement>(null);
+  const { user, bootstrap, hasPermission } = useAuth();
+  const canManageServer = hasPermission("accessSettings");
+  const inboxEnabled = useInboxEnabled(bootstrap?.inboxEnabled);
+  const { showError } = useToast();
+
+  const afterPaint = useAfterPaint();
+  const userId = resolvePositiveUserId(user?.id);
+  const { items, unreadCount, loading, refetch, itemMutation, readAllMutation } = useInboxData(
+    userId,
+    (afterPaint || open) && inboxEnabled,
+  );
+
+  const closeAll = useCallback(() => {
+    setFilterOpen(false);
+    setOpen(false);
+  }, []);
+  useInboxMenuDismiss(open, menuRef, triggerRef, closeAll);
 
   const handleOpen = (item: InboxListItem) => {
     if (!item.isRead) {
@@ -358,11 +566,13 @@ function InboxMenu() {
     }
   };
 
-  const visibleItems = filter === "all" ? items : items.filter((item) => item.kind === filter);
-  const selectedFilter =
-    filterOptions.find((option) => option.value === filter) || filterOptions[0];
+  if (!inboxEnabled || userId == null) return null;
 
-  if (!inboxEnabled || !Number.isInteger(Number(user?.id)) || Number(user!.id) <= 0) return null;
+  const { filterOptions, visibleItems, selectedFilterLabel } = resolveInboxFilterView(
+    items,
+    filter,
+    canManageServer,
+  );
 
   return (
     <div ref={menuRef} className="app-inbox-menu">
@@ -375,86 +585,32 @@ function InboxMenu() {
         aria-controls="inbox-notifications"
         onClick={() => {
           setOpen((current) => !current);
-          if (!open) void loadInbox();
+          if (!open) void refetch();
         }}
       >
         <Inbox aria-hidden="true" />
       </TooltipButton>
 
       {open ? (
-        <div
-          id="inbox-notifications"
-          className="app-inbox-menu__dropdown"
-          aria-label="Inbox notifications"
-        >
-          <div className="app-inbox-menu__header">
-            <span>Inbox</span>
-            <span className="app-inbox-menu__header-actions">
-              <TooltipButton
-                label="Filter inbox"
-                className={`app-inbox-menu__header-action${filter !== "all" ? " is-active" : ""}`}
-                aria-label="Filter inbox"
-                aria-haspopup="menu"
-                aria-expanded={filterOpen}
-                onClick={() => setFilterOpen((current) => !current)}
-              >
-                <SlidersHorizontal aria-hidden="true" />
-              </TooltipButton>
-              {unreadCount > 0 ? (
-                <button type="button" className="app-inbox-menu__read-all" onClick={handleReadAll}>
-                  Mark all as read
-                </button>
-              ) : null}
-            </span>
-            {filterOpen ? (
-              <div
-                className="app-inbox-menu__filter-popover"
-                role="menu"
-                aria-label="Filter inbox notifications"
-              >
-                {filterOptions.map((option) => (
-                  <button
-                    key={option.value}
-                    type="button"
-                    role="menuitemradio"
-                    aria-checked={filter === option.value}
-                    className={`app-inbox-menu__filter-option${filter === option.value ? " is-active" : ""}`}
-                    onClick={() => {
-                      setFilter(option.value);
-                      setFilterOpen(false);
-                    }}
-                  >
-                    {option.label}
-                  </button>
-                ))}
-              </div>
-            ) : null}
-          </div>
-          {inboxQuery.isPending || (serverRefreshing && items.length === 0) ? (
-            <div className="app-inbox-menu__empty">
-              <DotLoader size="sm" label={null} /> Loading…
-            </div>
-          ) : items.length === 0 ? (
-            <div className="app-inbox-menu__empty">No notifications.</div>
-          ) : visibleItems.length === 0 ? (
-            <div className="app-inbox-menu__empty">No {selectedFilter.label.toLowerCase()} yet</div>
-          ) : (
-            <ul className="app-inbox-menu__list">
-              {visibleItems.map((item) => {
-                const pendingAction = pendingActions[`${item.id}:dismiss`];
-                return (
-                  <InboxItem
-                    key={item.id}
-                    item={item}
-                    onRemove={handleRemove}
-                    onOpen={handleOpen}
-                    pendingAction={pendingAction}
-                  />
-                );
-              })}
-            </ul>
-          )}
-        </div>
+        <InboxMenuDropdown
+          filter={filter}
+          filterOpen={filterOpen}
+          filterOptions={filterOptions}
+          unreadCount={unreadCount}
+          loading={loading}
+          itemsCount={items.length}
+          visibleItems={visibleItems}
+          selectedFilterLabel={selectedFilterLabel}
+          pendingActions={pendingActions}
+          onToggleFilter={() => setFilterOpen((current) => !current)}
+          onSelectFilter={(value) => {
+            setFilter(value);
+            setFilterOpen(false);
+          }}
+          onReadAll={handleReadAll}
+          onRemove={handleRemove}
+          onOpen={handleOpen}
+        />
       ) : null}
     </div>
   );

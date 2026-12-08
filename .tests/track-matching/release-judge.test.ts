@@ -736,21 +736,22 @@ test("a file whose ISRC names the track's recording pairs despite a different ti
   assert.deepEqual(verdict.fileForTrack, [0, 1]);
 });
 
-test("an ISRC does not widen the selected track duration window", () => {
+test("an unambiguous ISRC uses the full duration window, and an unresolved ISRC does not", () => {
   const pressed = release(["First Song", "Second Song"]);
   requireFixture(pressed.tracks[0]).recordingMbid = RECORDING;
   requireFixture(pressed.tracks[1]).recordingMbid = OTHER_RECORDING;
-  const files = pressed.tracks.map((_, index) =>
-    fileFor(pressed, index, {
-      title:
-        index === 0 ? "A Completely Different Title" : requireFixture(pressed.tracks[index]).title,
-      durationMs: requireFixture(pressed.tracks[index]).durationMs + (index === 0 ? 5000 : 0),
-      isrcRecordingMbid: index === 0 ? RECORDING : null,
-    }),
-  );
-  const verdict = judgeRelease(pressed, listing(pressed, files));
-  assert.notEqual(verdict.kind, "exact");
-  assert.equal(verdict.fileForTrack[0], null);
+  const judged = (gapMs: number, isrcRecordingMbid: string | null = RECORDING) => {
+    const files = pressed.tracks.map((_, index) =>
+      fileFor(pressed, index, {
+        durationMs: requireFixture(pressed.tracks[index]).durationMs + (index === 0 ? gapMs : 0),
+        isrcRecordingMbid: index === 0 ? isrcRecordingMbid : null,
+      }),
+    );
+    return judgeRelease(pressed, listing(pressed, files));
+  };
+  assert.equal(judged(5000).kind, "exact");
+  assert.deepEqual(judged(5000, null).missing, [0]);
+  assert.deepEqual(judged(11000).missing, [0]);
 });
 
 test("an ISRC pairs a track whose title contradicts it in another script", () => {

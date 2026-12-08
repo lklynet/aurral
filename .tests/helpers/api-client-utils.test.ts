@@ -193,7 +193,7 @@ test("uses environment proxy settings when NODE_USE_ENV_PROXY is enabled", async
   };
 
   try {
-    const proxyUrl = `http://127.0.0.1:${listeningAddress(proxy)!.port}`;
+    const proxyUrl = `http://127.0.0.1:${listeningAddress(proxy).port}`;
     process.env.NODE_USE_ENV_PROXY = "1";
     process.env.HTTP_PROXY = proxyUrl;
     process.env.HTTPS_PROXY = proxyUrl;
@@ -202,7 +202,7 @@ test("uses environment proxy settings when NODE_USE_ENV_PROXY is enabled", async
     process.env.NO_PROXY = "";
     process.env.no_proxy = "";
 
-    const response = await http.get(`http://127.0.0.1:${listeningAddress(target)!.port}`);
+    const response = await http.get(`http://127.0.0.1:${listeningAddress(target).port}`);
     assert.equal(response.data, "proxied");
     assert.equal(proxyHits, 1);
     assert.equal(targetHits, 0);
@@ -213,8 +213,8 @@ test("uses environment proxy settings when NODE_USE_ENV_PROXY is enabled", async
       socket.write("HTTP/1.1 502 Tunnel Checked\r\n\r\n");
       socket.destroy();
     });
-    await assert.rejects(http.get(`https://127.0.0.1:${listeningAddress(target)!.port}`));
-    assert.equal(connectTarget, `127.0.0.1:${listeningAddress(target)!.port}`);
+    await assert.rejects(http.get(`https://127.0.0.1:${listeningAddress(target).port}`));
+    assert.equal(connectTarget, `127.0.0.1:${listeningAddress(target).port}`);
     assert.equal(targetHits, 0);
 
     process.env.HTTPS_PROXY = "";
@@ -227,8 +227,8 @@ test("uses environment proxy settings when NODE_USE_ENV_PROXY is enabled", async
       socket.write("HTTP/1.1 502 Tunnel Fallback Checked\r\n\r\n");
       socket.destroy();
     });
-    await assert.rejects(http.get(`https://127.0.0.1:${listeningAddress(target)!.port}`));
-    assert.equal(connectTarget, `127.0.0.1:${listeningAddress(target)!.port}`);
+    await assert.rejects(http.get(`https://127.0.0.1:${listeningAddress(target).port}`));
+    assert.equal(connectTarget, `127.0.0.1:${listeningAddress(target).port}`);
     assert.equal(targetHits, 0);
 
     process.env.https_proxy = "";
@@ -239,8 +239,8 @@ test("uses environment proxy settings when NODE_USE_ENV_PROXY is enabled", async
       socket.write("HTTP/1.1 502 Tunnel Empty Lowercase Checked\r\n\r\n");
       socket.destroy();
     });
-    await assert.rejects(http.get(`https://127.0.0.1:${listeningAddress(target)!.port}`));
-    assert.equal(connectTarget, `127.0.0.1:${listeningAddress(target)!.port}`);
+    await assert.rejects(http.get(`https://127.0.0.1:${listeningAddress(target).port}`));
+    assert.equal(connectTarget, `127.0.0.1:${listeningAddress(target).port}`);
     assert.equal(targetHits, 0);
     process.env.HTTP_PROXY = proxyUrl;
     process.env.HTTPS_PROXY = proxyUrl;
@@ -248,7 +248,7 @@ test("uses environment proxy settings when NODE_USE_ENV_PROXY is enabled", async
 
     process.env.NO_PROXY = "127.0.0.1";
     process.env.no_proxy = "127.0.0.1";
-    const noProxyResponse = await http.get(`http://127.0.0.1:${listeningAddress(target)!.port}`);
+    const noProxyResponse = await http.get(`http://127.0.0.1:${listeningAddress(target).port}`);
     assert.equal(noProxyResponse.data, "direct");
     assert.equal(proxyHits, 1);
     assert.equal(targetHits, 1);
@@ -256,7 +256,7 @@ test("uses environment proxy settings when NODE_USE_ENV_PROXY is enabled", async
     delete process.env.NODE_USE_ENV_PROXY;
     process.env.NO_PROXY = "";
     process.env.no_proxy = "";
-    const disabledResponse = await http.get(`http://127.0.0.1:${listeningAddress(target)!.port}`);
+    const disabledResponse = await http.get(`http://127.0.0.1:${listeningAddress(target).port}`);
     assert.equal(disabledResponse.data, "direct");
     assert.equal(proxyHits, 1);
     assert.equal(targetHits, 2);

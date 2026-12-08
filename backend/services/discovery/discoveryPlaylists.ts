@@ -78,7 +78,7 @@ const libraryArtistMbidStmt = db.prepare<[string], { mbid: string }>(
 async function resolveArtistMbid(artist: { name: string; mbid?: string | null }) {
   const direct = String(artist.mbid || "").trim();
   if (direct) return direct;
-  const fromLibrary = libraryArtistMbidStmt.get(artist.name)?.mbid?.trim();
+  const fromLibrary = libraryArtistMbidStmt.get(artist.name)?.mbid.trim();
   if (fromLibrary) return fromLibrary;
   const cached = cachedArtistGuess(artist.name);
   if (cached) return cached;
@@ -106,7 +106,7 @@ async function topTracks(artist: { name: string; mbid?: string | null }, limit: 
         trackName,
         albumName: album?.title || null,
         durationMs: track.durationMs ?? null,
-        preview_url: deezerPreviewSearchPath(artistName, trackName),
+        preview_url: deezerPreviewSearchPath(artistName, trackName, track.durationMs),
         artworkUrl:
           buildImageProxyUrl(album?.cover) ||
           (track.albumId ? releaseGroupCoverImageUrl(track.albumId) : null),
@@ -174,7 +174,7 @@ async function newReleases(now: number) {
     .sort((left, right) => right.releaseDate.localeCompare(left.releaseDate))
     .slice(0, PLAYLIST_SIZE);
   const picks = await mapWithConcurrency(recent, CONCURRENCY, async (release) => {
-    const albumMbid = release.releaseGroupMbid?.trim();
+    const albumMbid = release.releaseGroupMbid.trim();
     if (!albumMbid) return null;
     const tracks = await getAlbumTracksByAlbumMbid(albumMbid).catch(() => []);
     const pick =
@@ -187,7 +187,7 @@ async function newReleases(now: number) {
       trackName,
       albumName: release.albumName,
       durationMs: pick.durationMs ?? null,
-      preview_url: deezerPreviewSearchPath(release.artistName, trackName),
+      preview_url: deezerPreviewSearchPath(release.artistName, trackName, pick.durationMs),
       artworkUrl: releaseGroupCoverImageUrl(albumMbid),
       deezerAlbumId: null,
       artistMbid: release.artistMbid || null,

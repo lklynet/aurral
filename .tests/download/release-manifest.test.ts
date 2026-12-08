@@ -582,7 +582,7 @@ test("an edition that lists only part of its tracks is never the one an album as
       ],
     },
   ]);
-  assert.equal(chooseLibraryRelease((await getAlbumByMbid(cutShort))!)?.id, "std-b");
+  assert.equal(chooseLibraryRelease(await getAlbumByMbid(cutShort))?.id, "std-b");
 });
 
 test("a Library album's requested edition is its jobs' edition even after its files list another", async (t) => {
@@ -632,7 +632,7 @@ test("an album's editions are its whole tracklists, the standard first, named by
       ],
     },
   ]);
-  const album = (await getAlbumByMbid(GROUP))!;
+  const album = await getAlbumByMbid(GROUP);
   const editions = albumEditions(album);
   assert.deepEqual(
     editions.map(({ id, name, trackCount }) => [id, name, trackCount]),
@@ -723,7 +723,7 @@ test("editions collapse identical recording orders, prefer readable digital or C
       ],
     },
   ]);
-  const album = (await getAlbumByMbid(repented))!;
+  const album = await getAlbumByMbid(repented);
   const editions = albumEditions(album);
   assert.deepEqual(
     editions.map(({ id, name, trackCount }) => [id, name, trackCount]),

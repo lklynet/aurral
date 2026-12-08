@@ -63,6 +63,7 @@ async function createLibraryJob({
   jobHasAlbum = true,
   fileHasAlbum = true,
   playlistType = "library",
+  requestGroupId = null,
 }: {
   state?: string;
   albumMonitored?: boolean;
@@ -71,6 +72,7 @@ async function createLibraryJob({
   jobHasAlbum?: boolean;
   fileHasAlbum?: boolean;
   playlistType?: string;
+  requestGroupId?: string | null;
 } = {}) {
   sequence += 1;
   const suffix = String(sequence).padStart(12, "0");
@@ -111,6 +113,7 @@ async function createLibraryJob({
       albumName: album.title,
       albumMbid: jobHasAlbum ? albumMbid : null,
       trackMbid,
+      requestGroupId,
     },
     playlistType,
   );
@@ -118,6 +121,10 @@ async function createLibraryJob({
   if (state === "failed") {
     downloadTracker.setFailed(jobId, "No matching source result");
     recordTrackJobFailed(downloadTracker.getJob(jobId), "No matching source result");
+    return jobId;
+  }
+  if (state === "cancelled") {
+    downloadTracker.setCancelled(jobId);
     return jobId;
   }
   const filePath = path.join(managedRoot, artist.name, album.title, `${track.title}.mp3`);
@@ -272,6 +279,48 @@ test("Wanted reports jobs by their track's monitoring, whatever the album's", as
     new Set(wantedIds),
     new Set([monitoredMissing, monitoredFile, monitoredTrackInUnmonitoredAlbum]),
   );
+});
+
+test("Wanted lists a cancelled download so it can be searched again", async () => {
+  const cancelled = await createLibraryJob({ state: "cancelled" });
+  const cancelledAlbumTrack = await createLibraryJob({
+    state: "cancelled",
+    requestGroupId: "album-request-1",
+  });
+
+  const wanted = await request<{ id: string; status: string }[]>("/api/playlists/wanted");
+  assert.deepEqual(
+    wanted.map((job) => job.id),
+    [cancelled],
+  );
+
+  const sources = await fetch(
+    `${baseUrl}/api/playlists/jobs/${cancelled}/manual-search/sources?mode=missing`,
+  );
+  assert.equal(sources.status, 200);
+  const albumTrackSources = await fetch(
+    `${baseUrl}/api/playlists/jobs/${cancelledAlbumTrack}/manual-search/sources?mode=missing`,
+  );
+  assert.equal(albumTrackSources.status, 404);
+
+  assert.equal(await searchAllMissing(), 1);
+  assert.equal(getJob(cancelled).status, "pending");
+  assert.equal(getJob(cancelledAlbumTrack).status, "cancelled");
+});
+
+test("Wanted leaves out a cancelled upgrade", async () => {
+  const base = await createLibraryJob();
+  const upgrade = downloadTracker.addUpgradeJob(getJob(base));
+  assert.ok(upgrade);
+  assert.equal(downloadTracker.setCancelled(upgrade), true);
+
+  const wanted = await request<{ id: string }[]>("/api/playlists/wanted");
+  assert.equal(
+    wanted.some((job) => job.id === upgrade),
+    false,
+  );
+  assert.equal(await searchAllMissing(), 0);
+  assert.equal(getJob(upgrade).status, "cancelled");
 });
 
 test("/api/playlists/wanted returns only missing and cutoff-unmet jobs with active upgrade state", async () => {

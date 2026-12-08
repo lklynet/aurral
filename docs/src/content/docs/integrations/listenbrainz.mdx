@@ -10,10 +10,13 @@ ListenBrainz is optional. Discover works without it. Connecting your account add
 Each user connects their own account:
 
 1. Open **Settings > Listening > ListenBrainz**.
-2. Enter your **User token** from your [ListenBrainz settings](https://listenbrainz.org/settings/).
-3. Select **Connect ListenBrainz**.
+2. Leave **Server URL** empty for ListenBrainz, or enter the base URL of a ListenBrainz-compatible server such as multi-scrobbler.
+3. Enter your **User token** from your [ListenBrainz settings](https://listenbrainz.org/settings/), or the token configured on your compatible server.
+4. Select **Connect ListenBrainz**.
 
-Connecting fills in your username, and Aurral reads your top artists from it for recommendations. To use a public history without scrobbling, enter only the username.
+Connecting to ListenBrainz fills in your username, and Aurral reads your top artists from it for recommendations. To use a public history without scrobbling, enter only the username.
+
+With a custom server, token validation and scrobbling use that server. Enter a public ListenBrainz username separately if you want history imports. ListenBrainz history, discovery, recommendations, and playlist imports still use the public ListenBrainz API.
 
 Each user connects while signed in. The instance API key cannot connect an account, because it does not identify a user.
 

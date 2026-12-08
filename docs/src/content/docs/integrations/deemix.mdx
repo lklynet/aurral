@@ -3,59 +3,26 @@ title: deemix
 description: Download tagged tracks and albums from Deezer through deemix.
 ---
 
-[deemix](https://github.com/bambanah/deemix) is a self-hosted Deezer downloader. It returns tagged files with cover art. Aurral can use it as a download source for flows, playlists, and Aurral albums.
+[deemix](https://github.com/bambanah/deemix) is a self-hosted Deezer downloader that outputs tagged files with cover art. Aurral connects to the deemix web server to grab tracks, albums, playlists, flows, and quality upgrades.
 
-Aurral talks to the deemix web server. From a Deezer album that holds the requested release, it adds the URL of each track you want to the deemix queue, or the album URL when you want every track. A search for a single track adds that track's URL. Aurral imports only the files that pass its checks.
-
-Aurral does not store your ARL. Sign in once in the deemix web UI. Aurral reuses that sign-in through the deemix API.
-
-deemix uses the address that you configure, which is usually plain HTTP on your own network. Keep deemix on a network that you trust, or put it behind HTTPS if the connection leaves that network.
+Aurral never stores your Deezer ARL — sign in once in the deemix web UI and Aurral reuses that session.
 
 ## Setup
 
 1. Run deemix, open its web UI, and sign in with your ARL.
-2. Open **Settings > Downloads > deemix**.
-3. Turn on **Enable deemix**.
-4. Set **Server URL** to your deemix address, for example `http://localhost:6595`.
-5. Choose a **Bitrate**. FLAC is the default.
-6. Select **Test connection**.
+2. Mount deemix's download folder into Aurral (same container path, or add a mapping in **Settings > Downloads > Remote path mappings** with **Applies to** set to **deemix**).
+3. Open **Settings > Downloads > deemix**, turn on **Enable deemix**, enter your **Server URL** (e.g. `http://localhost:6595`), and pick a **Bitrate** (default FLAC).
+4. Select **Test connection**.
 
-Your Deezer plan must allow the bitrate. FLAC needs a lossless plan, and MP3 320 needs a high-quality plan. If the bitrate is above your plan, **Test connection** warns you. deemix refuses those downloads. It does not lower the quality.
+:::tip
+Make sure your Deezer plan supports the bitrate you picked — FLAC needs a lossless plan, and MP3 320 needs a high-quality plan. **Test connection** will warn you if your bitrate is above your plan, since deemix won't automatically downgrade.
+:::
 
-## Path mapping
+## How it works
 
-deemix writes files to its own download folder. Aurral must read the same files.
-
-Mount the deemix download folder in Aurral at the same path. If you cannot, add a mapping in **Settings > Downloads > Remote path mappings**, with **Applies to** set to **deemix**. Use the path that deemix reports as **Remote path**, and the path inside Aurral as **Local path**.
-
-When a download finishes, Aurral takes its files from the deemix folder and moves each checked file into the Library folder. A file that fails the checks stays outside the Library. Aurral copies a file that deemix saved in the Library folder or a read-only folder, and leaves that file in place.
-
-## Behavior
-
-Aurral tries download sources in priority order. It ranks Deezer results by title, artist, album, and duration. It skips tracks that your account cannot stream.
-
-Aurral checks each downloaded file in the same way as files from other sources. It then writes the title, artist, album, album artist, year, and track number into the file.
-
-For a track whose album Aurral knows, Aurral first searches Deezer for that album. It does this for a single track, a playlist track, a flow track, and an upgrade too, but not for a **Re-search** replacement. A Deezer album counts only when its full tracklist holds the requested release, including tracks that your account cannot stream:
-
-- Its artist and title name the requested artist and album.
-- It has every track of the release, each within 2 seconds of the track's length on the release.
-- Other songs do not count against it. Aurral leaves out a deluxe edition's bonus tracks.
-- No track of the release is a live, acoustic, remix, or other version, unless the album or track you asked for names that version, the artist is a karaoke, nightcore, or tribute act, or MusicBrainz lists the album as a live, remix, or demo release.
-
-Aurral queues only the tracks you want, and queues the whole album only when you want every track. A track you want that your account cannot stream goes on to the next source. When no Deezer album holds the release, Aurral tries the next download source that can supply the release, and then searches for each track on its own.
-
-If an album download finishes with errors, Aurral assigns the finished files to their tracks. The missing and failed tracks continue through the next matching album and the other sources. One file never fills two tracks.
-
-A track that fails Aurral's checks is not offered again for that request.
-
-If a file matches the requested track but its duration is very different, Aurral holds it in **Activity > Queue**. You can preview, approve, or deny it.
-
-Aurral removes a download from the deemix queue when it takes the files. A new request can then start a new download.
-
-## Upgrades
-
-deemix can supply quality upgrades. Because its **Bitrate** setting fixes the quality that it delivers, Aurral compares that quality with the file that you have. Aurral skips deemix when it cannot deliver a better file. For example, deemix set to FLAC can upgrade an MP3, but deemix set to MP3 128 does not upgrade anything better than MP3 128. Aurral also checks each downloaded file against the quality profile, so an upgrade never replaces a file with a worse one.
+- Aurral looks for a matching Deezer album first and queues only the tracks you need (or the full album when you requested every track), skipping tracks unavailable in your region and falling back to your next download source.
+- Finished files are verified against your [Quality](/using/playlists/#quality) profile, tagged, and moved into your Library folder, then cleared from the deemix queue.
+- For quality upgrades, Aurral only asks deemix when your configured bitrate can actually beat the file you already have.
 
 ## Download source priority
 

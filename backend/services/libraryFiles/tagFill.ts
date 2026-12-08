@@ -76,6 +76,115 @@ const matchesAlbumArtist = (found: NormalizedAlbum | null, artist: TagFillArtist
   return artists.some((entry) => isSameLibraryName(entry.name, artist.name));
 };
 
+type RecordingPlacement = NonNullable<
+  Awaited<ReturnType<typeof getRecordingReleases>>
+>["placements"][number];
+
+function filterPlacementsByHints(
+  initial: RecordingPlacement[],
+  options: {
+    albumTitle: string | null;
+    releaseTrackMbid: string | null | undefined;
+    explicitTrackNumber: number | null;
+    explicitDiscNumber: number | null;
+  },
+) {
+  let candidates = initial;
+  let matchedTitle = false;
+  if (options.albumTitle) {
+    const withTitles = candidates.filter(
+      (entry) => Boolean(entry.releaseGroupTitle) || Boolean(entry.releaseTitle),
+    );
+    if (withTitles.length) {
+      candidates = withTitles.filter(
+        (entry) =>
+          (entry.releaseGroupTitle &&
+            isSameLibraryName(entry.releaseGroupTitle, options.albumTitle)) ||
+          (entry.releaseTitle && isSameLibraryName(entry.releaseTitle, options.albumTitle)),
+      );
+      matchedTitle = candidates.length > 0;
+    }
+  }
+  if (options.releaseTrackMbid) {
+    candidates = candidates.filter((entry) =>
+      entry.tracks.some((track) => normalizeMbid(track.id) === options.releaseTrackMbid),
+    );
+  }
+  if (options.explicitTrackNumber || options.explicitDiscNumber) {
+    const withTracks = candidates.filter((entry) => entry.tracks.length > 0);
+    if (withTracks.length) {
+      candidates = withTracks.filter((entry) =>
+        entry.tracks.some(
+          (track) =>
+            (!options.explicitTrackNumber || track.trackNumber === options.explicitTrackNumber) &&
+            (!options.explicitDiscNumber || track.discNumber === options.explicitDiscNumber),
+        ),
+      );
+    }
+  }
+  return { candidates, matchedTitle };
+}
+
+function narrowPlacementsByFilename(
+  candidates: RecordingPlacement[],
+  filenameTrackNumber: number | null,
+  filenameDiscNumber: number | null,
+) {
+  if (candidates.length <= 1 || (!filenameTrackNumber && !filenameDiscNumber)) return candidates;
+  const narrowed = candidates.filter((entry) =>
+    entry.tracks.some(
+      (track) =>
+        (!filenameTrackNumber || track.trackNumber === filenameTrackNumber) &&
+        (!filenameDiscNumber || track.discNumber === filenameDiscNumber),
+    ),
+  );
+  return narrowed.length ? narrowed : candidates;
+}
+
+function narrowRecordingCandidatesToSingleGroup(
+  initialCandidates: RecordingPlacement[],
+  targetYear: number | null,
+  filenameTrackNumber: number | null,
+  filenameDiscNumber: number | null,
+) {
+  let candidates = initialCandidates;
+  const uniqueGroups = () => [...new Set(candidates.map((entry) => entry.releaseGroupMbid))];
+  let groups = uniqueGroups();
+  if (groups.length > 1 && targetYear) {
+    candidates = candidates.filter(
+      (entry) =>
+        yearOf(entry.releaseDate) === targetYear || yearOf(entry.firstReleaseDate) === targetYear,
+    );
+    groups = uniqueGroups();
+  }
+  if (groups.length > 1) {
+    candidates = narrowPlacementsByFilename(candidates, filenameTrackNumber, filenameDiscNumber);
+    groups = uniqueGroups();
+  }
+  const [releaseGroupMbid] = groups;
+  if (groups.length !== 1 || !releaseGroupMbid) return null;
+  if (targetYear && candidates.length > 1) {
+    const byReleaseYear = candidates.filter((entry) => yearOf(entry.releaseDate) === targetYear);
+    if (byReleaseYear.length) candidates = byReleaseYear;
+  }
+  candidates = narrowPlacementsByFilename(candidates, filenameTrackNumber, filenameDiscNumber);
+  return {
+    releaseGroupMbid,
+    releaseMbids: [...new Set(candidates.map((entry) => entry.releaseMbid))],
+  };
+}
+
+function resolveFilenameHints(
+  file: TagFillFile,
+  explicitTrackNumber: number | null,
+  explicitDiscNumber: number | null,
+) {
+  const filenameDiscNumber =
+    !explicitDiscNumber && file.discNumber !== null && file.discNumber > 1 ? file.discNumber : null;
+  const filenameTrackNumber = !explicitTrackNumber ? file.trackNumber : null;
+  return { filenameTrackNumber, filenameDiscNumber };
+}
+
 async function resolveReleaseGroupFromRecording(
   recordingMbid: string,
   file: TagFillFile,
@@ -96,77 +205,24 @@ async function resolveReleaseGroupFromRecording(
   const result = await getRecordingReleases(recordingMbid);
   if (!result || !result.complete || !result.placements.length) return null;
   const official = result.placements.filter((entry) => entry.status === "Official");
-  let candidates = official.length ? official : result.placements;
-  let matchedTitle = false;
-  if (albumTitle) {
-    const withTitles = candidates.filter(
-      (entry) => Boolean(entry.releaseGroupTitle) || Boolean(entry.releaseTitle),
-    );
-    if (withTitles.length) {
-      candidates = withTitles.filter(
-        (entry) =>
-          (entry.releaseGroupTitle && isSameLibraryName(entry.releaseGroupTitle, albumTitle)) ||
-          (entry.releaseTitle && isSameLibraryName(entry.releaseTitle, albumTitle)),
-      );
-      matchedTitle = candidates.length > 0;
-    }
-  }
-  if (releaseTrackMbid) {
-    candidates = candidates.filter((entry) =>
-      entry.tracks.some((track) => normalizeMbid(track.id) === releaseTrackMbid),
-    );
-  }
-  if (explicitTrackNumber || explicitDiscNumber) {
-    const withTracks = candidates.filter((entry) => entry.tracks.length > 0);
-    if (withTracks.length) {
-      candidates = withTracks.filter((entry) =>
-        entry.tracks.some(
-          (track) =>
-            (!explicitTrackNumber || track.trackNumber === explicitTrackNumber) &&
-            (!explicitDiscNumber || track.discNumber === explicitDiscNumber),
-        ),
-      );
-    }
-  }
-  const uniqueGroups = () => [...new Set(candidates.map((entry) => entry.releaseGroupMbid))];
-  const targetYear = yearOf(year);
-  let groups = uniqueGroups();
-  if (groups.length > 1 && targetYear) {
-    candidates = candidates.filter(
-      (entry) =>
-        yearOf(entry.releaseDate) === targetYear || yearOf(entry.firstReleaseDate) === targetYear,
-    );
-    groups = uniqueGroups();
-  }
-  const filenameDiscNumber =
-    !explicitDiscNumber && file.discNumber !== null && file.discNumber > 1 ? file.discNumber : null;
-  const filenameTrackNumber = !explicitTrackNumber ? file.trackNumber : null;
-  const narrowByFilename = () => {
-    if (candidates.length <= 1 || (!filenameTrackNumber && !filenameDiscNumber)) return;
-    const narrowed = candidates.filter((entry) =>
-      entry.tracks.some(
-        (track) =>
-          (!filenameTrackNumber || track.trackNumber === filenameTrackNumber) &&
-          (!filenameDiscNumber || track.discNumber === filenameDiscNumber),
-      ),
-    );
-    if (narrowed.length) candidates = narrowed;
-  };
-  if (groups.length > 1) {
-    narrowByFilename();
-    groups = uniqueGroups();
-  }
-  if (groups.length !== 1) return null;
-  if (targetYear && candidates.length > 1) {
-    const byReleaseYear = candidates.filter((entry) => yearOf(entry.releaseDate) === targetYear);
-    if (byReleaseYear.length) candidates = byReleaseYear;
-  }
-  narrowByFilename();
-  return {
-    releaseGroupMbid: groups[0]!,
-    releaseMbids: [...new Set(candidates.map((entry) => entry.releaseMbid))],
-    matchedTitle,
-  };
+  const filtered = filterPlacementsByHints(official.length ? official : result.placements, {
+    albumTitle,
+    releaseTrackMbid,
+    explicitTrackNumber,
+    explicitDiscNumber,
+  });
+  const { filenameTrackNumber, filenameDiscNumber } = resolveFilenameHints(
+    file,
+    explicitTrackNumber,
+    explicitDiscNumber,
+  );
+  const narrowed = narrowRecordingCandidatesToSingleGroup(
+    filtered.candidates,
+    yearOf(year),
+    filenameTrackNumber,
+    filenameDiscNumber,
+  );
+  return narrowed ? { ...narrowed, matchedTitle: filtered.matchedTitle } : null;
 }
 
 type ResolvedMusicBrainzAlbum = {
@@ -210,148 +266,230 @@ async function ensureReleaseInAlbum(
   return { ...found, releases };
 }
 
-async function resolveMusicBrainzAlbum(
+async function resolveAlbumByReleaseMbid(
+  releaseMbid: string,
+): Promise<ResolvedMusicBrainzAlbum | null> {
+  const byRelease = await getReleaseByMbid(releaseMbid);
+  if (!byRelease?.releaseGroupMbid) return null;
+  const found = await albumOrNone(byRelease.releaseGroupMbid);
+  if (!found?.id) return null;
+  const withRelease = found.releases.some((release) => release.id === byRelease.release.id)
+    ? found
+    : { ...found, releases: [...found.releases, byRelease.release] };
+  return { album: withRelease, releaseMbid: byRelease.release.id };
+}
+
+async function resolveAlbumByReleaseTrackMbid(
+  releaseTrackMbid: string,
+  albumReleaseMbid: string | null | undefined,
+): Promise<ResolvedMusicBrainzAlbum | null> {
+  const byTrack = await getReleaseByTrackMbid(releaseTrackMbid);
+  if (!byTrack) return null;
+  const targetReleaseMbid = albumReleaseMbid || byTrack.releaseMbid || null;
+  for (const mbid of [byTrack.releaseGroupMbid, byTrack.releaseMbid].filter(
+    (value): value is string => Boolean(value),
+  )) {
+    const found = await albumOrNone(mbid);
+    if (found?.id) {
+      return {
+        album: await ensureReleaseInAlbum(found, targetReleaseMbid),
+        releaseMbid: byTrack.releaseMbid,
+      };
+    }
+  }
+  return null;
+}
+
+async function resolveAlbumByDirectMbids(
   album: TagFillAlbum,
-  artist: TagFillArtist,
-  file: TagFillFile,
-  {
-    recordingMbid = null,
-    releaseTrackMbid = null,
-    explicitTrackNumber = null,
-    explicitDiscNumber = null,
-    allowTrackLookup = false,
-  }: {
-    recordingMbid?: string | null;
-    releaseTrackMbid?: string | null;
-    explicitTrackNumber?: number | null;
-    explicitDiscNumber?: number | null;
-    allowTrackLookup?: boolean;
-  } = {},
+  releaseTrackMbid: string | null,
 ): Promise<ResolvedMusicBrainzAlbum | null> {
   const mbids = [album.releaseGroupMbid, album.releaseMbid].filter((mbid): mbid is string =>
     Boolean(mbid),
   );
   for (const mbid of new Set(mbids)) {
     const found = await albumOrNone(mbid);
-    if (found?.id) {
-      return { album: await ensureReleaseInAlbum(found, album.releaseMbid) };
-    }
+    if (found?.id) return { album: await ensureReleaseInAlbum(found, album.releaseMbid) };
   }
   if (album.releaseMbid) {
-    const byRelease = await getReleaseByMbid(album.releaseMbid);
-    if (byRelease?.releaseGroupMbid) {
-      const found = await albumOrNone(byRelease.releaseGroupMbid);
-      if (found?.id) {
-        const withRelease = found.releases.some((release) => release.id === byRelease.release.id)
-          ? found
-          : { ...found, releases: [...found.releases, byRelease.release] };
-        return { album: withRelease, releaseMbid: byRelease.release.id };
-      }
-    }
+    const byRelease = await resolveAlbumByReleaseMbid(album.releaseMbid);
+    if (byRelease) return byRelease;
   }
-  if (releaseTrackMbid) {
-    const byTrack = await getReleaseByTrackMbid(releaseTrackMbid);
-    const targetReleaseMbid = album.releaseMbid || byTrack?.releaseMbid || null;
-    for (const mbid of [byTrack?.releaseGroupMbid, byTrack?.releaseMbid].filter(
-      (value): value is string => Boolean(value),
-    )) {
-      const found = await albumOrNone(mbid);
-      if (found?.id) {
-        return {
-          album: await ensureReleaseInAlbum(found, targetReleaseMbid),
-          releaseMbid: byTrack?.releaseMbid ?? null,
-        };
-      }
-    }
+  return releaseTrackMbid
+    ? resolveAlbumByReleaseTrackMbid(releaseTrackMbid, album.releaseMbid)
+    : null;
+}
+
+async function resolveAlbumFromRecordingMbid(
+  recordingMbid: string,
+  album: TagFillAlbum,
+  artist: TagFillArtist,
+  file: TagFillFile,
+  albumTitle: string,
+  artistName: string,
+  options: {
+    releaseTrackMbid: string | null;
+    explicitTrackNumber: number | null;
+    explicitDiscNumber: number | null;
+  },
+): Promise<ResolvedMusicBrainzAlbum | null> {
+  const resolvedGroup = await resolveReleaseGroupFromRecording(recordingMbid, file, {
+    albumTitle: albumTitle || null,
+    year: album.year,
+    ...options,
+  });
+  if (!resolvedGroup) return null;
+  const found = await albumOrNone(resolvedGroup.releaseGroupMbid);
+  if (!found?.id) return null;
+  const titleMismatch =
+    albumTitle &&
+    !resolvedGroup.matchedTitle &&
+    !isSameLibraryName(found.title, albumTitle) &&
+    !found.releases.some((release) => isSameLibraryName(release.title, albumTitle));
+  if (titleMismatch) return null;
+  if (
+    (artistName || artist.mbid) &&
+    !matchesAlbumArtist(found, { name: artistName, mbid: artist.mbid })
+  ) {
+    return null;
   }
-  const albumTitle = album.title && album.title !== "Unknown Album" ? album.title : "";
-  const artistName = artist.name && artist.name !== "Unknown Artist" ? artist.name : "";
-  if (albumTitle && (artistName || artist.mbid)) {
-    const releaseGroup = await resolveAlbumByArtistAndTitle({
-      artistName,
-      artistMbid: artist.mbid || "",
+  return {
+    album: found,
+    recordingMbid,
+    eligibleReleaseMbids: resolvedGroup.releaseMbids,
+  };
+}
+
+function trackSearchHitMatches(
+  hit: Awaited<ReturnType<typeof searchTracks>>[number],
+  file: TagFillFile,
+  artist: TagFillArtist,
+  artistName: string,
+) {
+  if (!hit.recordingId || !hit.albumId || !isSameLibraryName(hit.title, file.title)) return false;
+  const artistOk =
+    (artist.mbid && hit.artistId === artist.mbid) ||
+    (Boolean(artistName) &&
+      isCreditedArtist(hit.artistName, { id: artist.mbid, name: artistName }));
+  if (!artistOk) return false;
+  if (
+    file.durationMs &&
+    hit.durationMs &&
+    Math.abs(file.durationMs - hit.durationMs) > LENGTH_TOLERANCE_MS
+  ) {
+    return false;
+  }
+  return true;
+}
+
+async function resolveAlbumFromTrackSearch(
+  album: TagFillAlbum,
+  artist: TagFillArtist,
+  file: TagFillFile,
+  artistName: string,
+  options: {
+    releaseTrackMbid: string | null;
+    explicitTrackNumber: number | null;
+    explicitDiscNumber: number | null;
+  },
+): Promise<ResolvedMusicBrainzAlbum | null> {
+  const hits = (await searchTracks(file.title, { artistName })).filter((hit) =>
+    trackSearchHitMatches(hit, file, artist, artistName),
+  );
+  const recordingIds = [...new Set(hits.map((hit) => hit.recordingId).filter(Boolean))];
+  const [resolvedRecordingMbid] = recordingIds;
+  if (recordingIds.length !== 1 || !resolvedRecordingMbid) return null;
+  const resolvedGroup = await resolveReleaseGroupFromRecording(resolvedRecordingMbid, file, {
+    year: album.year,
+    ...options,
+  });
+  if (!resolvedGroup) return null;
+  const found = await albumOrNone(resolvedGroup.releaseGroupMbid);
+  if (!found || !matchesAlbumArtist(found, { name: artistName, mbid: artist.mbid })) return null;
+  return {
+    album: found,
+    recordingMbid: resolvedRecordingMbid,
+    eligibleReleaseMbids: resolvedGroup.releaseMbids,
+  };
+}
+
+async function resolveAlbumByArtistAndTitleLookup(
+  albumTitle: string,
+  artistName: string,
+  artistMbid: string | null | undefined,
+  year: string | number | null,
+): Promise<ResolvedMusicBrainzAlbum | null> {
+  const releaseGroup = await resolveAlbumByArtistAndTitle({
+    artistName,
+    artistMbid: artistMbid || "",
+    albumTitle,
+    releaseYear: yearOf(year) || null,
+  });
+  if (!releaseGroup) return null;
+  const found = await albumOrNone(releaseGroup);
+  return found && matchesAlbumArtist(found, { name: artistName, mbid: artistMbid })
+    ? { album: found }
+    : null;
+}
+
+type ResolveAlbumOptions = {
+  recordingMbid?: string | null;
+  releaseTrackMbid?: string | null;
+  explicitTrackNumber?: number | null;
+  explicitDiscNumber?: number | null;
+  allowTrackLookup?: boolean;
+};
+
+const knownTagValue = (value: string | null | undefined, unknownLabel: string) =>
+  value && value !== unknownLabel ? value : "";
+
+async function resolveAlbumByHints(
+  album: TagFillAlbum,
+  artist: TagFillArtist,
+  file: TagFillFile,
+  options: ResolveAlbumOptions,
+  hintOptions: {
+    releaseTrackMbid: string | null;
+    explicitTrackNumber: number | null;
+    explicitDiscNumber: number | null;
+  },
+): Promise<ResolvedMusicBrainzAlbum | null> {
+  const albumTitle = knownTagValue(album.title, "Unknown Album");
+  const artistName = knownTagValue(artist.name, "Unknown Artist");
+  const hasArtist = Boolean(artistName || artist.mbid);
+  if (albumTitle && hasArtist) {
+    return resolveAlbumByArtistAndTitleLookup(albumTitle, artistName, artist.mbid, album.year);
+  }
+  if (options.recordingMbid && (!albumTitle || !hasArtist)) {
+    return resolveAlbumFromRecordingMbid(
+      options.recordingMbid,
+      album,
+      artist,
+      file,
       albumTitle,
-      releaseYear: yearOf(album.year) || null,
-    });
-    if (!releaseGroup) return null;
-    const found = await albumOrNone(releaseGroup);
-    return found && matchesAlbumArtist(found, { name: artistName, mbid: artist.mbid })
-      ? { album: found }
-      : null;
+      artistName,
+      hintOptions,
+    );
   }
-  if (recordingMbid && (!albumTitle || (!artistName && !artist.mbid))) {
-    const resolvedGroup = await resolveReleaseGroupFromRecording(recordingMbid, file, {
-      albumTitle: albumTitle || null,
-      year: album.year,
-      releaseTrackMbid,
-      explicitTrackNumber,
-      explicitDiscNumber,
-    });
-    if (!resolvedGroup) return null;
-    const found = await albumOrNone(resolvedGroup.releaseGroupMbid);
-    if (!found?.id) return null;
-    if (
-      albumTitle &&
-      !resolvedGroup.matchedTitle &&
-      !isSameLibraryName(found.title, albumTitle) &&
-      !found.releases.some((release) => isSameLibraryName(release.title, albumTitle))
-    ) {
-      return null;
-    }
-    if (artistName || artist.mbid) {
-      return matchesAlbumArtist(found, { name: artistName, mbid: artist.mbid })
-        ? {
-            album: found,
-            recordingMbid,
-            eligibleReleaseMbids: resolvedGroup.releaseMbids,
-          }
-        : null;
-    }
-    return {
-      album: found,
-      recordingMbid,
-      eligibleReleaseMbids: resolvedGroup.releaseMbids,
-    };
-  }
-  if (!albumTitle && allowTrackLookup && (artistName || artist.mbid) && file.title) {
-    const hits = (await searchTracks(file.title, { artistName })).filter((hit) => {
-      if (!hit.recordingId || !hit.albumId || !isSameLibraryName(hit.title, file.title)) {
-        return false;
-      }
-      const artistOk =
-        (artist.mbid && hit.artistId === artist.mbid) ||
-        (Boolean(artistName) &&
-          isCreditedArtist(hit.artistName, { id: artist.mbid, name: artistName }));
-      if (!artistOk) return false;
-      if (
-        file.durationMs &&
-        hit.durationMs &&
-        Math.abs(file.durationMs - hit.durationMs) > LENGTH_TOLERANCE_MS
-      ) {
-        return false;
-      }
-      return true;
-    });
-    const recordingIds = [...new Set(hits.map((hit) => hit.recordingId).filter(Boolean))];
-    if (recordingIds.length !== 1) return null;
-    const resolvedRecordingMbid = recordingIds[0]!;
-    const resolvedGroup = await resolveReleaseGroupFromRecording(resolvedRecordingMbid, file, {
-      year: album.year,
-      releaseTrackMbid,
-      explicitTrackNumber,
-      explicitDiscNumber,
-    });
-    if (!resolvedGroup) return null;
-    const found = await albumOrNone(resolvedGroup.releaseGroupMbid);
-    return found && matchesAlbumArtist(found, { name: artistName, mbid: artist.mbid })
-      ? {
-          album: found,
-          recordingMbid: resolvedRecordingMbid,
-          eligibleReleaseMbids: resolvedGroup.releaseMbids,
-        }
-      : null;
+  if (!albumTitle && options.allowTrackLookup && hasArtist && file.title) {
+    return resolveAlbumFromTrackSearch(album, artist, file, artistName, hintOptions);
   }
   return null;
+}
+
+async function resolveMusicBrainzAlbum(
+  album: TagFillAlbum,
+  artist: TagFillArtist,
+  file: TagFillFile,
+  options: ResolveAlbumOptions = {},
+): Promise<ResolvedMusicBrainzAlbum | null> {
+  const hintOptions = {
+    releaseTrackMbid: options.releaseTrackMbid ?? null,
+    explicitTrackNumber: options.explicitTrackNumber ?? null,
+    explicitDiscNumber: options.explicitDiscNumber ?? null,
+  };
+  const byDirect = await resolveAlbumByDirectMbids(album, hintOptions.releaseTrackMbid);
+  return byDirect ?? resolveAlbumByHints(album, artist, file, options, hintOptions);
 }
 
 const atFilePosition = (file: TagFillFile) => (entry: NormalizedTrack) =>
@@ -363,30 +501,12 @@ const atPosition =
     (!trackNumber || entry.trackNumber === trackNumber) &&
     (!discNumber || (entry.mediumNumber || 1) === discNumber);
 
-function matchMusicBrainzTrack(
+function resolveReleaseMatchScope(
   mbAlbum: NormalizedAlbum,
-  file: TagFillFile,
-  {
-    recordingMbid,
-    releaseMbid,
-    explicitReleaseMbid = false,
-    releaseTrackMbid,
-    explicitTrackNumber = null,
-    explicitDiscNumber = null,
-    eligibleReleaseMbids,
-  }: {
-    recordingMbid?: string | null;
-    releaseMbid?: string | null;
-    explicitReleaseMbid?: boolean;
-    releaseTrackMbid?: string | null;
-    explicitTrackNumber?: number | null;
-    explicitDiscNumber?: number | null;
-    eligibleReleaseMbids?: string[] | null;
-  },
+  normalizedReleaseMbid: string | null,
+  explicitReleaseMbid: boolean,
+  eligibleReleaseMbids: string[] | null | undefined,
 ) {
-  const normalizedRecordingMbid = normalizeMbid(recordingMbid);
-  const normalizedReleaseMbid = normalizeMbid(releaseMbid);
-  const normalizedReleaseTrackMbid = normalizeMbid(releaseTrackMbid);
   const allowedReleases = eligibleReleaseMbids?.length
     ? new Set(
         eligibleReleaseMbids
@@ -395,75 +515,80 @@ function matchMusicBrainzTrack(
       )
     : null;
   const albumReleases = allowedReleases
-    ? (mbAlbum.releases || []).filter((release) => {
+    ? mbAlbum.releases.filter((release) => {
         const id = normalizeMbid(release.id);
         return Boolean(id && allowedReleases.has(id));
       })
-    : mbAlbum.releases || [];
-  const own =
-    normalizedReleaseMbid &&
-    albumReleases.find((release) => normalizeMbid(release.id) === normalizedReleaseMbid);
+    : mbAlbum.releases;
+  const own = normalizedReleaseMbid
+    ? albumReleases.find((release) => normalizeMbid(release.id) === normalizedReleaseMbid)
+    : undefined;
+  if (explicitReleaseMbid) return own ? [own] : [];
   const chosen = own || (allowedReleases ? albumReleases[0] || null : selectAlbumRelease(mbAlbum));
-  const releases = [
-    ...(chosen ? [chosen] : []),
-    ...albumReleases.filter((release) => release !== chosen),
-  ];
-  const matchesRecording = (entry: NormalizedTrack) =>
-    !normalizedRecordingMbid ||
-    normalizeMbid(entry.recordingId) === normalizedRecordingMbid ||
-    Boolean(
-      entry.oldRecordingIds?.some((oldId) => normalizeMbid(oldId) === normalizedRecordingMbid),
+  return [...(chosen ? [chosen] : []), ...albumReleases.filter((release) => release !== chosen)];
+}
+
+function matchByReleaseTrackId(
+  releaseScope: NormalizedRelease[],
+  normalizedReleaseTrackMbid: string,
+  matchesRecording: (entry: NormalizedTrack) => boolean,
+  hasSoftPosition: boolean,
+  softPositionFilter: (entry: NormalizedTrack) => boolean,
+) {
+  for (const release of releaseScope) {
+    let tracks = release.tracks.filter(
+      (entry: NormalizedTrack) => normalizeMbid(entry.id) === normalizedReleaseTrackMbid,
     );
-  const softDiscNumber =
-    explicitDiscNumber ??
-    (file.discNumber !== null && file.discNumber > 1 ? file.discNumber : null);
-  const softTrackNumber = explicitTrackNumber ?? file.trackNumber ?? null;
-  const explicitPositionFilter = atPosition(explicitTrackNumber, explicitDiscNumber);
-  const hasExplicitPosition = Boolean(explicitTrackNumber || explicitDiscNumber);
-  const softPositionFilter = atPosition(softTrackNumber, softDiscNumber);
-  const hasSoftPosition = Boolean(softTrackNumber || softDiscNumber);
-  const releaseScope = explicitReleaseMbid ? (own ? [own] : []) : releases;
-  if (normalizedReleaseTrackMbid) {
-    for (const release of releaseScope) {
-      let tracks = (release.tracks || []).filter(
-        (entry: NormalizedTrack) => normalizeMbid(entry.id) === normalizedReleaseTrackMbid,
-      );
-      if (tracks.length > 1) tracks = hasSoftPosition ? tracks.filter(softPositionFilter) : [];
-      const [first] = tracks;
-      if (tracks.length === 1 && first) {
-        return matchesRecording(first) ? { release, track: first } : null;
-      }
-      if (tracks.length > 1) return null;
+    if (tracks.length > 1) tracks = hasSoftPosition ? tracks.filter(softPositionFilter) : [];
+    const [first] = tracks;
+    if (tracks.length === 1 && first) {
+      return matchesRecording(first) ? { release, track: first } : null;
     }
-    return null;
+    if (tracks.length > 1) return null;
   }
-  if (normalizedRecordingMbid) {
-    const hasFilenameHint =
-      Boolean(!explicitTrackNumber && file.trackNumber) ||
-      Boolean(!explicitDiscNumber && softDiscNumber);
-    if (hasFilenameHint) {
-      for (const release of releaseScope) {
-        const tracks = (release.tracks || []).filter(
-          (entry: NormalizedTrack) => matchesRecording(entry) && softPositionFilter(entry),
-        );
-        const [first] = tracks;
-        if (tracks.length === 1 && first) return { release, track: first };
-      }
-    }
+  return null;
+}
+
+function matchByRecordingId(
+  releaseScope: NormalizedRelease[],
+  matchesRecording: (entry: NormalizedTrack) => boolean,
+  options: {
+    hasFilenameHint: boolean;
+    hasExplicitPosition: boolean;
+    explicitPositionFilter: (entry: NormalizedTrack) => boolean;
+    hasSoftPosition: boolean;
+    softPositionFilter: (entry: NormalizedTrack) => boolean;
+  },
+) {
+  if (options.hasFilenameHint) {
     for (const release of releaseScope) {
-      let tracks = (release.tracks || []).filter((entry: NormalizedTrack) =>
-        matchesRecording(entry),
+      const tracks = release.tracks.filter(
+        (entry: NormalizedTrack) => matchesRecording(entry) && options.softPositionFilter(entry),
       );
-      if (hasExplicitPosition) tracks = tracks.filter(explicitPositionFilter);
-      if (tracks.length > 1) tracks = hasSoftPosition ? tracks.filter(softPositionFilter) : [];
       const [first] = tracks;
       if (tracks.length === 1 && first) return { release, track: first };
-      if (tracks.length > 1) return null;
     }
-    return null;
   }
   for (const release of releaseScope) {
-    let candidates = (release.tracks || []).filter((entry: NormalizedTrack) =>
+    let tracks = release.tracks.filter((entry: NormalizedTrack) => matchesRecording(entry));
+    if (options.hasExplicitPosition) tracks = tracks.filter(options.explicitPositionFilter);
+    if (tracks.length > 1) {
+      tracks = options.hasSoftPosition ? tracks.filter(options.softPositionFilter) : [];
+    }
+    const [first] = tracks;
+    if (tracks.length === 1 && first) return { release, track: first };
+    if (tracks.length > 1) return null;
+  }
+  return null;
+}
+
+function matchByTitleAndPosition(
+  releaseScope: NormalizedRelease[],
+  file: TagFillFile,
+  softDiscNumber: number | null,
+) {
+  for (const release of releaseScope) {
+    let candidates = release.tracks.filter((entry: NormalizedTrack) =>
       isSameLibraryName(entry.title, file.title),
     );
     if (file.trackNumber) candidates = candidates.filter(atFilePosition(file));
@@ -482,6 +607,77 @@ function matchMusicBrainzTrack(
   return null;
 }
 
+type MatchTrackOptions = {
+  recordingMbid?: string | null;
+  releaseMbid?: string | null;
+  explicitReleaseMbid?: boolean;
+  releaseTrackMbid?: string | null;
+  explicitTrackNumber?: number | null;
+  explicitDiscNumber?: number | null;
+  eligibleReleaseMbids?: string[] | null;
+};
+
+function createRecordingMatcher(normalizedRecordingMbid: string | null) {
+  return (entry: NormalizedTrack) =>
+    !normalizedRecordingMbid ||
+    normalizeMbid(entry.recordingId) === normalizedRecordingMbid ||
+    entry.oldRecordingIds.some((oldId) => normalizeMbid(oldId) === normalizedRecordingMbid);
+}
+
+function resolveSoftDiscNumber(file: TagFillFile, explicitDiscNumber: number | null) {
+  if (explicitDiscNumber !== null) return explicitDiscNumber;
+  return file.discNumber !== null && file.discNumber > 1 ? file.discNumber : null;
+}
+
+function resolveMatchPositionHints(file: TagFillFile, options: MatchTrackOptions) {
+  const explicitTrackNumber = options.explicitTrackNumber ?? null;
+  const explicitDiscNumber = options.explicitDiscNumber ?? null;
+  const softDiscNumber = resolveSoftDiscNumber(file, explicitDiscNumber);
+  const softTrackNumber = explicitTrackNumber ?? file.trackNumber ?? null;
+  return {
+    explicitTrackNumber,
+    explicitDiscNumber,
+    softDiscNumber,
+    hasSoftPosition: Boolean(softTrackNumber || softDiscNumber),
+    softPositionFilter: atPosition(softTrackNumber, softDiscNumber),
+    hasExplicitPosition: Boolean(explicitTrackNumber || explicitDiscNumber),
+    explicitPositionFilter: atPosition(explicitTrackNumber, explicitDiscNumber),
+    hasFilenameHint:
+      Boolean(!explicitTrackNumber && file.trackNumber) ||
+      Boolean(!explicitDiscNumber && softDiscNumber),
+  };
+}
+
+function matchMusicBrainzTrack(
+  mbAlbum: NormalizedAlbum,
+  file: TagFillFile,
+  options: MatchTrackOptions,
+) {
+  const normalizedRecordingMbid = normalizeMbid(options.recordingMbid);
+  const normalizedReleaseTrackMbid = normalizeMbid(options.releaseTrackMbid);
+  const releaseScope = resolveReleaseMatchScope(
+    mbAlbum,
+    normalizeMbid(options.releaseMbid),
+    options.explicitReleaseMbid ?? false,
+    options.eligibleReleaseMbids,
+  );
+  const matchesRecording = createRecordingMatcher(normalizedRecordingMbid);
+  const hints = resolveMatchPositionHints(file, options);
+  if (normalizedReleaseTrackMbid) {
+    return matchByReleaseTrackId(
+      releaseScope,
+      normalizedReleaseTrackMbid,
+      matchesRecording,
+      hints.hasSoftPosition,
+      hints.softPositionFilter,
+    );
+  }
+  if (normalizedRecordingMbid) {
+    return matchByRecordingId(releaseScope, matchesRecording, hints);
+  }
+  return matchByTitleAndPosition(releaseScope, file, hints.softDiscNumber);
+}
+
 export function musicBrainzTags(
   mbAlbum: NormalizedAlbum,
   { release, track }: { release: NormalizedRelease; track: NormalizedTrack },
@@ -497,7 +693,7 @@ export function musicBrainzTags(
     year: yearOf(mbAlbum.releaseDate),
     trackNumber: track.trackNumber || 0,
     discNumber: track.mediumNumber || 1,
-    genres: (mbAlbum.genres || []).slice(0, 5),
+    genres: mbAlbum.genres.slice(0, 5),
     artistMbid: track.artistId || mbAlbum.artistId,
     albumArtistMbid: mbAlbum.artistId,
     releaseGroupMbid: mbAlbum.id,
@@ -514,6 +710,288 @@ export function describeTagFields(tags: Record<string, unknown> = {}) {
 
 const TAG_IT_YOURSELF =
   "To fix it, tag the file with MusicBrainz Picard and run a full scan. See how [here](https://docs.aurral.org/using/library/#tag-a-file-yourself).";
+
+type RetryTrackMatchResult =
+  | {
+      ok: true;
+      album: ResolvedMusicBrainzAlbum["album"];
+      match: ReturnType<typeof matchMusicBrainzTrack>;
+    }
+  | { ok: false; reason: string };
+
+async function retryTrackMatch(
+  initialAlbum: ResolvedMusicBrainzAlbum["album"],
+  file: TagFillFile,
+  matchOptions: Parameters<typeof matchMusicBrainzTrack>[2],
+  wantedReleaseMbid: string | null,
+  releaseTrackMbid: string | null,
+  eligibleReleaseMbids: string[] | null,
+): Promise<RetryTrackMatchResult> {
+  let album = initialAlbum;
+  try {
+    if (wantedReleaseMbid) {
+      album = await ensureReleaseInAlbum(album, wantedReleaseMbid, { force: true });
+      return { ok: true, album, match: matchMusicBrainzTrack(album, file, matchOptions) };
+    }
+    if (releaseTrackMbid) {
+      const byTrack = await getReleaseByTrackMbid(releaseTrackMbid);
+      if (
+        byTrack?.releaseMbid &&
+        (!byTrack.releaseGroupMbid ||
+          normalizeMbid(byTrack.releaseGroupMbid) === normalizeMbid(album.id))
+      ) {
+        album = await ensureReleaseInAlbum(album, byTrack.releaseMbid, { force: true });
+        return { ok: true, album, match: matchMusicBrainzTrack(album, file, matchOptions) };
+      }
+      return { ok: true, album, match: null };
+    }
+    if (eligibleReleaseMbids?.length) {
+      for (const candidateId of eligibleReleaseMbids.slice(0, 3)) {
+        album = await ensureReleaseInAlbum(album, candidateId, { force: true });
+        const match = matchMusicBrainzTrack(album, file, matchOptions);
+        if (match) return { ok: true, album, match };
+      }
+    }
+    return { ok: true, album, match: null };
+  } catch {
+    return { ok: false, reason: "Metadata provider unavailable. Tags unchanged." };
+  }
+}
+
+type CurrentTagsForPlanning = Awaited<ReturnType<typeof readAudioTagsForPlanning>> &
+  Record<string, unknown>;
+
+async function readPlanningTagsOrReason(
+  filePath: string,
+  requireWritable: boolean,
+  probeWritable: boolean,
+): Promise<{ ok: true; current: CurrentTagsForPlanning } | { ok: false; reason: string }> {
+  try {
+    const current: CurrentTagsForPlanning = await readAudioTagsForPlanning(filePath, {
+      probeWritable,
+    });
+    if (requireWritable && current.unsupportedReason) {
+      return { ok: false, reason: current.unsupportedReason };
+    }
+    return { ok: true, current };
+  } catch (error) {
+    if (error instanceof UnsupportedTagFormatError) {
+      return { ok: false, reason: `${error.message}, so its tags stay as they are.` };
+    }
+    return { ok: false, reason: "Aurral could not read this file's tags." };
+  }
+}
+
+function buildTrackLookupKeyPart(params: {
+  releaseTrackMbid: string;
+  recordingMbid: string;
+  file: TagFillFile;
+  explicitTrackNumber: number | null;
+  explicitDiscNumber: number | null;
+  allowTrackLookup: boolean;
+}) {
+  return JSON.stringify([
+    params.releaseTrackMbid,
+    params.recordingMbid,
+    params.file.title,
+    params.explicitTrackNumber ?? "",
+    params.file.trackNumber ?? "",
+    params.explicitDiscNumber ?? "",
+    params.file.discNumber ?? "",
+    params.file.durationMs ?? "",
+    params.allowTrackLookup ? "1" : "0",
+  ]);
+}
+
+function buildTagFillCacheKey(params: {
+  releaseGroupMbid: string;
+  releaseMbid: string;
+  releaseTrackMbid: string;
+  recordingMbid: string;
+  normalizedArtist: TagFillArtist;
+  albumTitle: string;
+  year: string | number | null;
+  file: TagFillFile;
+  explicitTrackNumber: number | null;
+  explicitDiscNumber: number | null;
+  allowTrackLookup: boolean;
+}) {
+  const noAlbumMbids = !params.releaseGroupMbid && !params.releaseMbid;
+  const hasArtist = Boolean(params.normalizedArtist.name || params.normalizedArtist.mbid);
+  const needsTrackLookup = noAlbumMbids && (!params.albumTitle || !hasArtist);
+  const trackLookupKey = needsTrackLookup
+    ? buildTrackLookupKeyPart({
+        releaseTrackMbid: params.releaseTrackMbid,
+        recordingMbid: params.recordingMbid,
+        file: params.file,
+        explicitTrackNumber: params.explicitTrackNumber,
+        explicitDiscNumber: params.explicitDiscNumber,
+        allowTrackLookup: params.allowTrackLookup,
+      })
+    : "";
+  return JSON.stringify([
+    params.releaseGroupMbid,
+    params.releaseMbid,
+    noAlbumMbids ? params.releaseTrackMbid : "",
+    params.normalizedArtist.mbid || params.normalizedArtist.name || "",
+    params.albumTitle,
+    trackLookupKey,
+    yearOf(params.year),
+  ]);
+}
+
+function buildTagFillLookupInputs(
+  current: CurrentTagsForPlanning,
+  album: TagFillAlbum,
+  artist: TagFillArtist,
+  file: TagFillFile,
+  allowTrackLookup: boolean,
+) {
+  const currentReleaseMbid = normalizeMbid(current.releaseMbid);
+  const currentReleaseTrackMbid = normalizeMbid(current.releaseTrackMbid);
+  const currentRecordingMbid = normalizeMbid(current.recordingMbid);
+  const releaseGroupMbid =
+    normalizeMbid(current.releaseGroupMbid) || normalizeMbid(album.releaseGroupMbid) || "";
+  const releaseMbid = currentReleaseMbid || normalizeMbid(album.releaseMbid) || "";
+  const releaseTrackMbid = currentReleaseTrackMbid || "";
+  const recordingMbid = currentRecordingMbid || "";
+  const normalizedArtist: TagFillArtist = {
+    name: knownTagValue(artist.name, "Unknown Artist"),
+    mbid: normalizeMbid(artist.mbid),
+  };
+  const explicitTrackNumber = current.trackNumber > 0 ? current.trackNumber : null;
+  const explicitDiscNumber = current.discNumber > 0 ? current.discNumber : null;
+  const albumTitle = knownTagValue(album.title, "Unknown Album");
+  const key = buildTagFillCacheKey({
+    releaseGroupMbid,
+    releaseMbid,
+    releaseTrackMbid,
+    recordingMbid,
+    normalizedArtist,
+    albumTitle,
+    year: album.year,
+    file,
+    explicitTrackNumber,
+    explicitDiscNumber,
+    allowTrackLookup,
+  });
+  return {
+    key,
+    currentReleaseMbid,
+    currentReleaseTrackMbid,
+    currentRecordingMbid,
+    releaseGroupMbid,
+    releaseMbid,
+    releaseTrackMbid,
+    recordingMbid,
+    normalizedArtist,
+    explicitTrackNumber,
+    explicitDiscNumber,
+    albumTitle,
+  };
+}
+
+function buildTagFillResponse(
+  current: CurrentTagsForPlanning,
+  hydratedAlbum: NormalizedAlbum,
+  match: NonNullable<ReturnType<typeof matchMusicBrainzTrack>>,
+) {
+  const tags = Object.fromEntries(
+    Object.entries(musicBrainzTags(hydratedAlbum, match)).filter(
+      ([field, value]) => !isEmpty(value) && isMissingAudioTagValue(field, current[field]),
+    ),
+  );
+  const hasTags = Object.keys(tags).length > 0;
+  if (current.unsupportedReason) {
+    return hasTags
+      ? {
+          tags,
+          fields: describeTagFields(tags),
+          writable: false,
+          reason: current.unsupportedReason,
+        }
+      : { writable: false, reason: current.unsupportedReason };
+  }
+  return hasTags ? { tags, fields: describeTagFields(tags), writable: true } : {};
+}
+
+async function resolveAlbumWithCache(
+  albums: Map<string, Promise<ResolvedMusicBrainzAlbum | null>>,
+  album: TagFillAlbum,
+  file: TagFillFile,
+  inputs: ReturnType<typeof buildTagFillLookupInputs>,
+  allowTrackLookup: boolean,
+) {
+  try {
+    if (!albums.has(inputs.key)) {
+      albums.set(
+        inputs.key,
+        resolveMusicBrainzAlbum(
+          {
+            ...album,
+            title: inputs.albumTitle,
+            releaseGroupMbid: inputs.releaseGroupMbid || null,
+            releaseMbid: inputs.releaseMbid || null,
+          },
+          inputs.normalizedArtist,
+          file,
+          {
+            recordingMbid: inputs.recordingMbid || null,
+            releaseTrackMbid: inputs.releaseTrackMbid || null,
+            explicitTrackNumber: inputs.explicitTrackNumber,
+            explicitDiscNumber: inputs.explicitDiscNumber,
+            allowTrackLookup,
+          },
+        ),
+      );
+    }
+    return { ok: true as const, resolved: await albums.get(inputs.key) };
+  } catch {
+    albums.delete(inputs.key);
+    return { ok: false as const, reason: "Metadata provider unavailable. Tags unchanged." };
+  }
+}
+
+async function resolveTrackMatchWithRetry(
+  resolved: ResolvedMusicBrainzAlbum,
+  file: TagFillFile,
+  inputs: ReturnType<typeof buildTagFillLookupInputs>,
+) {
+  const wantedReleaseMbid =
+    inputs.currentReleaseMbid || normalizeMbid(resolved.releaseMbid) || null;
+  const normalizedEligibleReleaseMbids = resolved.eligibleReleaseMbids?.length
+    ? resolved.eligibleReleaseMbids
+        .map((id) => normalizeMbid(id))
+        .filter((id): id is string => Boolean(id))
+    : null;
+  const matchOptions = {
+    recordingMbid: inputs.currentRecordingMbid || normalizeMbid(resolved.recordingMbid) || null,
+    releaseMbid: wantedReleaseMbid,
+    explicitReleaseMbid: Boolean(inputs.currentReleaseMbid),
+    releaseTrackMbid: inputs.currentReleaseTrackMbid || null,
+    explicitTrackNumber: inputs.explicitTrackNumber,
+    explicitDiscNumber: inputs.explicitDiscNumber,
+    eligibleReleaseMbids: normalizedEligibleReleaseMbids,
+  };
+  const initialMatch = matchMusicBrainzTrack(resolved.album, file, matchOptions);
+  if (initialMatch) return { ok: true as const, album: resolved.album, match: initialMatch };
+  return retryTrackMatch(
+    resolved.album,
+    file,
+    matchOptions,
+    wantedReleaseMbid,
+    inputs.releaseTrackMbid,
+    normalizedEligibleReleaseMbids,
+  );
+}
+
+export type TagFillPlan = {
+  tags?: Record<string, string | number | string[] | null | undefined>;
+  fields?: string[];
+  writable?: boolean;
+  reason?: string;
+  unmatched?: boolean;
+};
 
 // Which of a file's empty tags MusicBrainz can fill in. Tags the file already
 // has are never planned, and a file without a confident match gets none.
@@ -536,159 +1014,25 @@ export async function planTagFill(
     probeWritable?: boolean;
   },
   albums: Map<string, Promise<ResolvedMusicBrainzAlbum | null>> = new Map(),
-) {
-  let current: Awaited<ReturnType<typeof readAudioTagsForPlanning>> & Record<string, unknown>;
-  try {
-    current = await readAudioTagsForPlanning(filePath, { probeWritable });
-  } catch (error) {
-    if (error instanceof UnsupportedTagFormatError) {
-      return { reason: `${error.message}, so its tags stay as they are.` };
-    }
-    return { reason: "Aurral could not read this file's tags." };
-  }
-  if (requireWritable && current.unsupportedReason) {
-    return { reason: current.unsupportedReason };
-  }
-  const currentReleaseGroupMbid = normalizeMbid(current.releaseGroupMbid);
-  const currentReleaseMbid = normalizeMbid(current.releaseMbid);
-  const currentReleaseTrackMbid = normalizeMbid(current.releaseTrackMbid);
-  const currentRecordingMbid = normalizeMbid(current.recordingMbid);
-  const releaseGroupMbid = currentReleaseGroupMbid || normalizeMbid(album.releaseGroupMbid) || "";
-  const releaseMbid = currentReleaseMbid || normalizeMbid(album.releaseMbid) || "";
-  const releaseTrackMbid = currentReleaseTrackMbid || "";
-  const recordingMbid = currentRecordingMbid || "";
-  const artistName = artist.name && artist.name !== "Unknown Artist" ? artist.name : "";
-  const normalizedArtist: TagFillArtist = {
-    name: artistName,
-    mbid: normalizeMbid(artist.mbid),
-  };
-  const explicitTrackNumber = current.trackNumber > 0 ? current.trackNumber : null;
-  const explicitDiscNumber = current.discNumber > 0 ? current.discNumber : null;
-  const albumTitle = album.title && album.title !== "Unknown Album" ? album.title : "";
-  const needsTrackLookup =
-    !releaseGroupMbid && !releaseMbid && (!albumTitle || (!artistName && !normalizedArtist.mbid));
-  const trackLookupKey = needsTrackLookup
-    ? JSON.stringify([
-        releaseTrackMbid,
-        recordingMbid,
-        file.title,
-        explicitTrackNumber ?? "",
-        file.trackNumber ?? "",
-        explicitDiscNumber ?? "",
-        file.discNumber ?? "",
-        file.durationMs ?? "",
-        allowTrackLookup ? "1" : "0",
-      ])
-    : "";
-  const key = JSON.stringify([
-    releaseGroupMbid,
-    releaseMbid,
-    !releaseGroupMbid && !releaseMbid ? releaseTrackMbid : "",
-    normalizedArtist.mbid || artistName || "",
-    albumTitle,
-    trackLookupKey,
-    yearOf(album.year),
-  ]);
-  let resolved: ResolvedMusicBrainzAlbum | null | undefined;
-  try {
-    if (!albums.has(key)) {
-      albums.set(
-        key,
-        resolveMusicBrainzAlbum(
-          {
-            ...album,
-            title: albumTitle,
-            releaseGroupMbid: releaseGroupMbid || null,
-            releaseMbid: releaseMbid || null,
-          },
-          normalizedArtist,
-          file,
-          {
-            recordingMbid: recordingMbid || null,
-            releaseTrackMbid: releaseTrackMbid || null,
-            explicitTrackNumber,
-            explicitDiscNumber,
-            allowTrackLookup,
-          },
-        ),
-      );
-    }
-    resolved = await albums.get(key);
-  } catch {
-    albums.delete(key);
-    return { reason: "Metadata provider unavailable. Tags unchanged." };
-  }
-  if (!resolved)
+): Promise<TagFillPlan> {
+  const loaded = await readPlanningTagsOrReason(filePath, requireWritable, probeWritable);
+  if (!loaded.ok) return { reason: loaded.reason };
+  const inputs = buildTagFillLookupInputs(loaded.current, album, artist, file, allowTrackLookup);
+  const albumResult = await resolveAlbumWithCache(albums, album, file, inputs, allowTrackLookup);
+  if (!albumResult.ok) return { reason: albumResult.reason };
+  if (!albumResult.resolved) {
     return {
       reason: `No confident album match in MusicBrainz. Tags unchanged. ${TAG_IT_YOURSELF}`,
       unmatched: true,
     };
-  let hydratedAlbum = resolved.album;
-  const wantedReleaseMbid = currentReleaseMbid || normalizeMbid(resolved.releaseMbid) || null;
-  const normalizedEligibleReleaseMbids = resolved.eligibleReleaseMbids?.length
-    ? resolved.eligibleReleaseMbids
-        .map((id) => normalizeMbid(id))
-        .filter((id): id is string => Boolean(id))
-    : null;
-  const matchOptions = {
-    recordingMbid: currentRecordingMbid || normalizeMbid(resolved.recordingMbid) || null,
-    releaseMbid: wantedReleaseMbid,
-    explicitReleaseMbid: Boolean(currentReleaseMbid),
-    releaseTrackMbid: currentReleaseTrackMbid || null,
-    explicitTrackNumber,
-    explicitDiscNumber,
-    eligibleReleaseMbids: normalizedEligibleReleaseMbids,
-  };
-  let match = matchMusicBrainzTrack(hydratedAlbum, file, matchOptions);
-  if (!match) {
-    try {
-      if (wantedReleaseMbid) {
-        hydratedAlbum = await ensureReleaseInAlbum(hydratedAlbum, wantedReleaseMbid, {
-          force: true,
-        });
-        match = matchMusicBrainzTrack(hydratedAlbum, file, matchOptions);
-      } else if (releaseTrackMbid) {
-        const byTrack = await getReleaseByTrackMbid(releaseTrackMbid);
-        if (
-          byTrack?.releaseMbid &&
-          (!byTrack.releaseGroupMbid ||
-            normalizeMbid(byTrack.releaseGroupMbid) === normalizeMbid(hydratedAlbum.id))
-        ) {
-          hydratedAlbum = await ensureReleaseInAlbum(hydratedAlbum, byTrack.releaseMbid, {
-            force: true,
-          });
-          match = matchMusicBrainzTrack(hydratedAlbum, file, matchOptions);
-        }
-      } else if (normalizedEligibleReleaseMbids?.length) {
-        for (const candidateId of normalizedEligibleReleaseMbids.slice(0, 3)) {
-          hydratedAlbum = await ensureReleaseInAlbum(hydratedAlbum, candidateId, { force: true });
-          match = matchMusicBrainzTrack(hydratedAlbum, file, matchOptions);
-          if (match) break;
-        }
-      }
-    } catch {
-      return { reason: "Metadata provider unavailable. Tags unchanged." };
-    }
   }
-  if (!match)
+  const matched = await resolveTrackMatchWithRetry(albumResult.resolved, file, inputs);
+  if (!matched.ok) return { reason: matched.reason };
+  if (!matched.match) {
     return {
       reason: `No confident track match in MusicBrainz. Tags unchanged. ${TAG_IT_YOURSELF}`,
       unmatched: true,
     };
-  const tags = Object.fromEntries(
-    Object.entries(musicBrainzTags(hydratedAlbum, match)).filter(
-      ([field, value]) => !isEmpty(value) && isMissingAudioTagValue(field, current[field]),
-    ),
-  );
-  if (current.unsupportedReason) {
-    return Object.keys(tags).length
-      ? {
-          tags,
-          fields: describeTagFields(tags),
-          writable: false,
-          reason: current.unsupportedReason,
-        }
-      : { writable: false, reason: current.unsupportedReason };
   }
-  return Object.keys(tags).length ? { tags, fields: describeTagFields(tags), writable: true } : {};
+  return buildTagFillResponse(loaded.current, matched.album, matched.match);
 }

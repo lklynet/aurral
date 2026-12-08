@@ -5,6 +5,7 @@ import { foldDiacritics } from "../providers/metadataRanking.ts";
 import createCache from "./simpleCache.ts";
 import createRateLimiter from "./rateLimiter.ts";
 import { createOutagePause } from "./outagePause.ts";
+import { MATCH_POLICY } from "../trackMatching/nativeMatcher.ts";
 const DEEZER_BLANK_ARTIST_IMAGE_PATTERN =
   /\/images\/artist\/(?:(?:d41d8cd98f00b204e9800998ecf8427e|ebcf22e5c3a0eb3178b8a6f6bc1a5a6c)\/|\/)/i;
 
@@ -149,16 +150,22 @@ const toTrackPreview = (track: DeezerTrack) => ({
   durationMs: track.duration ? track.duration * 1000 : null,
 });
 
+const trimOrNull = (value: unknown) => String(value || "").trim() || null;
+
+const toTopListAlbumFields = (album: DeezerTrack["album"]) => ({
+  albumName: trimOrNull(album?.title),
+  artworkUrl: album?.cover_medium ?? null,
+  deezerAlbumId: album?.id ? String(album.id) : null,
+});
+
 const toTopListTrack = (track: DeezerTrack, artistName: string) => ({
   name: track.title.trim(),
-  artistName: String(track.artist?.name || "").trim() || artistName,
-  albumName: String(track.album?.title || "").trim() || null,
+  artistName: trimOrNull(track.artist?.name) || artistName,
   mbid: null,
   durationMs: track.duration ? track.duration * 1000 : null,
   popularity: Number(track.rank) || 0,
   previewUrl: track.preview ? deezerPreviewPath(track.id) : null,
-  artworkUrl: track.album?.cover_medium ?? null,
-  deezerAlbumId: track.album?.id ? String(track.album.id) : null,
+  ...toTopListAlbumFields(track.album),
 });
 
 const toAlbum = (album: DeezerAlbum) => {
@@ -199,7 +206,8 @@ const albumCache = createDeezerCache<ReturnType<typeof toAlbum>[]>(3600);
 const albumTrackCache = createDeezerCache<ReturnType<typeof toAlbumTrack>[]>(3600);
 const previewAlbumCache = createCache<ReturnType<typeof toAlbumTrack>[]>(6 * 3600);
 const previewLinkCache = createDeezerCache<string | null>(5 * 60);
-const trackPreviewCache = createDeezerCache<ReturnType<typeof toTrackPreview> | null>(3600);
+const trackPreviewCandidateCache =
+  createDeezerCache<v.InferOutput<typeof deezerTrackSchema>[]>(3600);
 const trackSearchCache = createCache<DeezerTrack[]>(10 * 60, 500);
 
 export function clearDeezerCaches() {
@@ -212,7 +220,7 @@ export function clearDeezerCaches() {
     albumTrackCache,
     previewAlbumCache,
     previewLinkCache,
-    trackPreviewCache,
+    trackPreviewCandidateCache,
     trackSearchCache,
   ])
     cache.flushAll();
@@ -290,7 +298,7 @@ async function findPlayableCopy(track: DeezerTrack) {
   }
   if (!track.artist?.name) return null;
   const candidates = await deezerList(deezerTrackSchema, "/search", {
-    query: { q: `${track.artist?.name} ${track.title}`, limit: 10 },
+    query: { q: `${track.artist.name} ${track.title}`, limit: 10 },
     timeoutMs: 3000,
   });
   return (
@@ -440,16 +448,28 @@ export async function deezerGetArtistTopTracksById(artistId: DeezerArtistId) {
 
 export function selectDeezerTrackPreview(
   candidates: v.InferOutput<typeof deezerTrackSchema>[],
-  { artistName, trackName }: { artistName: string; trackName: string },
+  {
+    artistName,
+    trackName,
+    durationMs,
+  }: { artistName: string; trackName: string; durationMs?: number | null },
 ) {
   const targetArtist = normalizeTitle(artistName);
   const targetTrack = normalizeTitle(trackName);
   if (!targetArtist || !targetTrack) return null;
   const mainArtist = normalizeTitle(artistName.split(/,|&|\s(?:feat\.?|ft\.?|with|x)\s/i)[0]);
+  const wanted = durationMs && durationMs > 0 ? durationMs : null;
+  const gap = (candidate: (typeof candidates)[number]) =>
+    wanted === null ? 0 : Math.abs((candidate.duration ?? Infinity) * 1000 - wanted);
   const byArtist = (artist: string) => {
-    const playable = candidates.filter(
-      (candidate) => candidate.preview && normalizeTitle(candidate.artist?.name) === artist,
-    );
+    const playable = candidates
+      .filter(
+        (candidate) =>
+          candidate.preview &&
+          normalizeTitle(candidate.artist?.name) === artist &&
+          gap(candidate) <= MATCH_POLICY.maxDurationGapMs,
+      )
+      .sort((a, b) => gap(a) - gap(b));
     return (
       playable.find((candidate) => candidate.title.toLowerCase() === trackName.toLowerCase()) ??
       playable.find((candidate) => normalizeTitle(candidate.title) === targetTrack) ??
@@ -469,27 +489,38 @@ export function selectDeezerTrackPreview(
 export async function deezerGetTrackPreview({
   artistName,
   trackName,
+  durationMs,
 }: {
   artistName: string;
   trackName: string;
+  durationMs?: number | null;
 }) {
   if (!String(artistName || "").trim() || !String(trackName || "").trim()) return null;
+  const wanted = durationMs && durationMs > 0 ? Math.round(durationMs) : null;
   const cacheKey = `${artistName.trim()}\0${trackName.trim()}`.toLowerCase();
   try {
-    return await trackPreviewCache.load(cacheKey, async () => {
-      const candidates = await deezerList(deezerTrackSchema, "/search", {
+    const candidates = await trackPreviewCandidateCache.load(cacheKey, () =>
+      deezerList(deezerTrackSchema, "/search", {
         query: { q: `${artistName} ${trackName}`, limit: 10 },
         timeoutMs: 3000,
-      });
-      const track = selectDeezerTrackPreview(candidates, { artistName, trackName });
-      return track ? toTrackPreview(track) : null;
+      }),
+    );
+    const track = selectDeezerTrackPreview(candidates, {
+      artistName,
+      trackName,
+      durationMs: wanted,
     });
+    return track ? toTrackPreview(track) : null;
   } catch {
     return null;
   }
 }
 
-export const deezerPreviewLinkFor = (track: { artistName: string; trackName: string }) =>
+export const deezerPreviewLinkFor = (track: {
+  artistName: string;
+  trackName: string;
+  durationMs?: number | null;
+}) =>
   deezerGetTrackPreview(track).then(
     (preview) => preview && getDeezerPreviewLink(preview.previewTrackId),
   );
@@ -536,11 +567,11 @@ function normalizeMbidTrackNumber(value: unknown) {
 
 function getTrackPosition(track: TrackLike) {
   const raw =
-    track?.trackPosition ??
-    track?.track_position ??
-    track?.trackNumber ??
-    track?.tracknumber ??
-    track?.position;
+    track.trackPosition ??
+    track.track_position ??
+    track.trackNumber ??
+    track.tracknumber ??
+    track.position;
   const numeric = Number.parseInt(String(raw), 10);
   if (Number.isFinite(numeric) && numeric > 0) return numeric;
   return normalizeMbidTrackNumber(raw);
@@ -548,20 +579,20 @@ function getTrackPosition(track: TrackLike) {
 
 function getTrackMedium(track: TrackLike) {
   const numeric = Number.parseInt(
-    String(track?.mediumNumber ?? track?.mediumnumber ?? track?.disk_number ?? track?.diskNumber),
+    String(track.mediumNumber ?? track.mediumnumber ?? track.disk_number ?? track.diskNumber),
     10,
   );
   return Number.isFinite(numeric) && numeric > 0 ? numeric : null;
 }
 
 function getTrackDurationMs(track: TrackLike) {
-  const raw = track?.durationMs ?? track?.duration_ms ?? track?.durationms ?? track?.length ?? null;
+  const raw = track.durationMs ?? track.duration_ms ?? track.durationms ?? track.length ?? null;
   const numeric = Number(raw);
   return Number.isFinite(numeric) && numeric > 0 ? numeric : null;
 }
 
 function getTrackTitle(track: TrackLike) {
-  return track?.title || track?.trackName || track?.trackname || "";
+  return track.title || track.trackName || track.trackname || "";
 }
 
 const DEEZER_ARTIST_ALBUM_LIMIT = 1000;
@@ -599,34 +630,41 @@ export function selectBestDeezerAlbumMatch(
   const targetYear = getReleaseYear(releaseDate);
 
   const ranked = deezerAlbums
-    .map((album) => {
-      const albumTitle = album._normalizedTitle || normalizeTitle(album.title);
-      let score = 0;
-      if (albumTitle === targetTitle) {
-        score += 100;
-      } else if (albumTitle.includes(targetTitle) || targetTitle.includes(albumTitle)) {
-        score += 45;
-      }
-
-      if (targetType && album["primary-type"] === targetType) {
-        score += 20;
-      }
-
-      const albumYear = getReleaseYear(album._releaseDate || album["first-release-date"]);
-      if (targetYear && albumYear) {
-        const distance = Math.abs(targetYear - albumYear);
-        if (distance === 0) score += 20;
-        else if (distance <= 1) score += 10;
-        else if (distance <= 3) score += 3;
-      }
-
-      score += Math.min(10, Math.log10(Math.max(1, album.fans || 0) + 1) * 2);
-      return { album, score };
-    })
+    .map((album) => scoreDeezerAlbumCandidate(album, targetTitle, targetType, targetYear))
     .filter((entry) => entry.score >= 80)
     .sort((left, right) => right.score - left.score);
 
   return ranked[0]?.album || null;
+}
+
+function scoreYearDistance(targetYear: number | null, albumYear: number | null) {
+  if (!targetYear || !albumYear) return 0;
+  const distance = Math.abs(targetYear - albumYear);
+  if (distance === 0) return 20;
+  if (distance <= 1) return 10;
+  return distance <= 3 ? 3 : 0;
+}
+
+function scoreDeezerAlbumCandidate(
+  album: ReturnType<typeof toAlbum>,
+  targetTitle: string,
+  targetType: string,
+  targetYear: number | null,
+) {
+  const albumTitle = album._normalizedTitle || normalizeTitle(album.title);
+  let score = 0;
+  if (albumTitle === targetTitle) {
+    score += 100;
+  } else if (albumTitle.includes(targetTitle) || targetTitle.includes(albumTitle)) {
+    score += 45;
+  }
+  if (targetType && album["primary-type"] === targetType) score += 20;
+  score += scoreYearDistance(
+    targetYear,
+    getReleaseYear(album._releaseDate || album["first-release-date"]),
+  );
+  score += Math.min(10, Math.log10(Math.max(1, album.fans || 0) + 1) * 2);
+  return { album, score };
 }
 
 const withoutTrailingEdition = (title: string) =>
@@ -708,38 +746,32 @@ export async function resolveDeezerAlbumForPreview({
   });
 }
 
+function scoreTitleMatch(targetTitle: string, candidateTitle: string) {
+  if (!targetTitle || !candidateTitle) return 0;
+  if (targetTitle === candidateTitle) return 70;
+  return targetTitle.includes(candidateTitle) || candidateTitle.includes(targetTitle) ? 35 : 0;
+}
+
+function scoreDurationMatch(trackDuration: number | null, deezerDuration: number | null) {
+  if (!trackDuration || !deezerDuration) return 0;
+  const diff = Math.abs(trackDuration - deezerDuration);
+  if (diff <= 3000) return 15;
+  if (diff <= 10000) return 8;
+  return diff <= 20000 ? 3 : 0;
+}
+
 export function scoreDeezerTrackMatch(track: TrackLike, deezerTrack: TrackLike) {
-  const targetTitle = normalizeTitle(getTrackTitle(track));
-  const candidateTitle = normalizeTitle(getTrackTitle(deezerTrack));
   const trackPosition = getTrackPosition(track);
   const deezerPosition = getTrackPosition(deezerTrack);
   const trackMedium = getTrackMedium(track);
   const deezerMedium = getTrackMedium(deezerTrack);
-  const trackDuration = getTrackDurationMs(track);
-  const deezerDuration = getTrackDurationMs(deezerTrack);
-
-  let score = 0;
-  if (targetTitle && candidateTitle) {
-    if (targetTitle === candidateTitle) {
-      score += 70;
-    } else if (targetTitle.includes(candidateTitle) || candidateTitle.includes(targetTitle)) {
-      score += 35;
-    }
-  }
-
-  if (trackPosition && deezerPosition && trackPosition === deezerPosition) {
-    score += 25;
-  }
-  if (trackMedium && deezerMedium && trackMedium === deezerMedium) {
-    score += 10;
-  }
-  if (trackDuration && deezerDuration) {
-    const diff = Math.abs(trackDuration - deezerDuration);
-    if (diff <= 3000) score += 15;
-    else if (diff <= 10000) score += 8;
-    else if (diff <= 20000) score += 3;
-  }
-
+  let score = scoreTitleMatch(
+    normalizeTitle(getTrackTitle(track)),
+    normalizeTitle(getTrackTitle(deezerTrack)),
+  );
+  if (trackPosition && deezerPosition && trackPosition === deezerPosition) score += 25;
+  if (trackMedium && deezerMedium && trackMedium === deezerMedium) score += 10;
+  score += scoreDurationMatch(getTrackDurationMs(track), getTrackDurationMs(deezerTrack));
   return score;
 }
 
@@ -749,14 +781,14 @@ export function attachDeezerTrackPreviews<T extends TrackLike>(
   tracks: T[],
   deezerTracks: Awaited<ReturnType<typeof deezerGetAlbumTracks>>,
 ): Previewed<T>[] {
-  if (!Array.isArray(tracks) || tracks.length === 0) return tracks || [];
+  if (!Array.isArray(tracks) || tracks.length === 0) return tracks;
   if (!Array.isArray(deezerTracks) || deezerTracks.length === 0) return tracks;
 
   const used = new Set<string>();
   return tracks.map((track) => {
     let best: { track: (typeof deezerTracks)[number]; score: number } | null = null;
     for (const candidate of deezerTracks) {
-      if (!candidate?.preview_url || used.has(candidate.id)) continue;
+      if (!candidate.preview_url || used.has(candidate.id)) continue;
       const score = scoreDeezerTrackMatch(track, candidate);
       if (!best || score > best.score) {
         best = { track: candidate, score };
@@ -786,17 +818,60 @@ async function loadDeezerAlbumTracks(deezerAlbumId: string | number) {
 export const deezerGetAlbumTracks = (deezerAlbumId: string | number) =>
   loadDeezerAlbumTracks(deezerAlbumId).catch(() => []);
 
+async function resolvePreviewAlbumId(options: {
+  artistName: string;
+  deezerArtistId: DeezerArtistId;
+  deezerAlbumId: string | number | null;
+  albumTitle: string;
+  releaseType: string;
+  releaseDate: string;
+}) {
+  const explicitId = String(options.deezerAlbumId || "")
+    .replace(/^dz-/, "")
+    .trim();
+  if (explicitId) return explicitId;
+  const album = await resolveDeezerAlbumForPreview({
+    artistName: options.artistName,
+    deezerArtistId: options.deezerArtistId,
+    albumTitle: options.albumTitle,
+    releaseType: options.releaseType,
+    releaseDate: options.releaseDate,
+  });
+  return album?.id ? String(album.id) : "";
+}
+
+function normalizePreviewOptions(options: {
+  artistName?: string;
+  deezerArtistId?: DeezerArtistId;
+  deezerAlbumId?: string | number | null;
+  albumTitle?: string;
+  releaseType?: string;
+  releaseDate?: string;
+  cacheKey?: string;
+}) {
+  const artistName = options.artistName ?? "";
+  const deezerArtistId = options.deezerArtistId ?? null;
+  const deezerAlbumId = options.deezerAlbumId ?? null;
+  const albumTitle = options.albumTitle ?? "";
+  const releaseType = options.releaseType ?? "";
+  const releaseDate = options.releaseDate ?? "";
+  const cacheKey =
+    options.cacheKey ||
+    `preview:${deezerAlbumId || deezerArtistId || artistName}:${albumTitle}:${releaseType}:${releaseDate}`;
+  return {
+    artistName,
+    deezerArtistId,
+    deezerAlbumId,
+    albumTitle,
+    releaseType,
+    releaseDate,
+    cacheKey,
+  };
+}
+
 export async function enrichTracksWithDeezerPreviews<T extends TrackLike>(
   tracks: T[],
-  {
-    artistName = "",
-    deezerArtistId = null,
-    deezerAlbumId = null,
-    albumTitle = "",
-    releaseType = "",
-    releaseDate = "",
-    cacheKey = "",
-  }: {
+  options: {
     artistName?: string;
     deezerArtistId?: DeezerArtistId;
     deezerAlbumId?: string | number | null;
@@ -806,31 +881,16 @@ export async function enrichTracksWithDeezerPreviews<T extends TrackLike>(
     cacheKey?: string;
   } = {},
 ): Promise<Previewed<T>[]> {
-  if (!Array.isArray(tracks) || tracks.length === 0) return tracks || [];
-  const normalizedCacheKey =
-    cacheKey ||
-    `preview:${deezerAlbumId || deezerArtistId || artistName}:${albumTitle}:${releaseType}:${releaseDate}`;
-  const cached = previewAlbumCache.get(normalizedCacheKey);
+  if (!Array.isArray(tracks) || tracks.length === 0) return tracks;
+  const normalized = normalizePreviewOptions(options);
+  const cached = previewAlbumCache.get(normalized.cacheKey);
   if (cached) return attachDeezerTrackPreviews(tracks, cached);
 
   try {
-    let resolvedAlbumId = String(deezerAlbumId || "")
-      .replace(/^dz-/, "")
-      .trim();
-    if (!resolvedAlbumId) {
-      const album = await resolveDeezerAlbumForPreview({
-        artistName,
-        deezerArtistId,
-        albumTitle,
-        releaseType,
-        releaseDate,
-      });
-      resolvedAlbumId = album?.id ? String(album.id) : "";
-    }
+    const resolvedAlbumId = await resolvePreviewAlbumId(normalized);
     if (!resolvedAlbumId) return tracks;
-
     const deezerTracks = await loadDeezerAlbumTracks(resolvedAlbumId);
-    previewAlbumCache.set(normalizedCacheKey, deezerTracks);
+    previewAlbumCache.set(normalized.cacheKey, deezerTracks);
     return attachDeezerTrackPreviews(tracks, deezerTracks);
   } catch {
     return tracks;

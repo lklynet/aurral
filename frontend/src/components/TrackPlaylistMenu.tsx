@@ -1,4 +1,4 @@
-import type { ReactNode } from "react";
+import type { MouseEvent as ReactMouseEvent, ReactNode, RefObject } from "react";
 import { forwardRef, useEffect, useImperativeHandle, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { useQuery } from "@tanstack/react-query";
@@ -70,30 +70,28 @@ type TrackPlaylistPickerProps = {
   onSelect?: (target: PlaylistSelection) => void | Promise<void>;
 };
 
+function firstNonEmpty(...values: (string | number | null | undefined)[]) {
+  for (const value of values) {
+    if (value != null && String(value).trim()) return String(value).trim();
+  }
+  return "";
+}
+
 function normalizeTrackForSharedIdentity(track: PlaylistTrackIdentity | null | undefined) {
   if (!track || typeof track !== "object" || Array.isArray(track)) {
     return null;
   }
-  const artistName = String(track.artistName ?? track.artist ?? track.artist_name ?? "").trim();
-  const trackName = String(
-    track.trackName ?? track.title ?? track.name ?? track.track ?? "",
-  ).trim();
+  const artistName = firstNonEmpty(track.artistName, track.artist, track.artist_name);
+  const trackName = firstNonEmpty(track.trackName, track.title, track.name, track.track);
   if (!artistName || !trackName) return null;
-  const albumName = String(track.albumName ?? track.album ?? "").trim();
-  const artistMbid = String(track.artistMbid ?? track.artistId ?? "").trim();
-  const albumMbid = String(track.albumMbid ?? track.releaseGroupMbid ?? track.albumId ?? "").trim();
-  const trackMbid = String(
-    track.trackMbid ?? track.recordingMbid ?? track.recordingId ?? track.mbid ?? "",
-  ).trim();
-  const releaseYear = String(track.releaseYear ?? track.year ?? "").trim();
   return {
     artistName,
     trackName,
-    albumName,
-    artistMbid,
-    albumMbid,
-    trackMbid,
-    releaseYear,
+    albumName: firstNonEmpty(track.albumName, track.album),
+    artistMbid: firstNonEmpty(track.artistMbid, track.artistId),
+    albumMbid: firstNonEmpty(track.albumMbid, track.releaseGroupMbid, track.albumId),
+    trackMbid: firstNonEmpty(track.trackMbid, track.recordingMbid, track.recordingId, track.mbid),
+    releaseYear: firstNonEmpty(track.releaseYear, track.year),
   };
 }
 
@@ -105,7 +103,9 @@ function useAvailablePlaylists(playlists: SharedPlaylist[], excludedPlaylistIds:
         .filter(Boolean),
     );
     return (Array.isArray(playlists) ? playlists : []).filter(
-      (playlist) => !excluded.has(String(playlist?.id || "").trim()),
+      (playlist) =>
+        playlist.importSource?.syncEnabled !== true &&
+        !excluded.has(String(playlist.id || "").trim()),
     );
   }, [excludedPlaylistIds, playlists]);
 }
@@ -197,22 +197,36 @@ type TrackPlaylistSubmenuProps = TrackPlaylistPickerProps & {
   onToggle?: () => void;
 };
 
-export function TrackPlaylistSubmenu({
-  label,
-  icon: Icon = Plus,
-  track = null,
-  playlists = [],
-  loading = false,
-  saving = false,
-  error = "",
-  defaultNewPlaylistName = "Playlist",
-  excludedPlaylistIds = [],
-  onSelect,
-  onClose,
-  toggleOnClick = false,
-  isOpen = false,
-  onToggle,
-}: TrackPlaylistSubmenuProps) {
+const SUBMENU_DEFAULTS = {
+  icon: Plus,
+  track: null as PlaylistTrackIdentity | null,
+  playlists: [] as SharedPlaylist[],
+  loading: false,
+  saving: false,
+  error: "",
+  defaultNewPlaylistName: "Playlist",
+  excludedPlaylistIds: [] as string[],
+  toggleOnClick: false,
+  isOpen: false,
+};
+
+export function TrackPlaylistSubmenu(rawProps: TrackPlaylistSubmenuProps) {
+  const {
+    label,
+    icon: Icon,
+    track,
+    playlists,
+    loading,
+    saving,
+    error,
+    defaultNewPlaylistName,
+    excludedPlaylistIds,
+    onSelect,
+    onClose,
+    toggleOnClick,
+    isOpen,
+    onToggle,
+  } = { ...SUBMENU_DEFAULTS, ...rawProps };
   const [internalOpen, setInternalOpen] = useState(false);
   const submenuOpen = typeof onToggle === "function" ? isOpen : internalOpen;
   const { panelRef, panelTop, keepPanelInViewport } = useSubmenuPanelPosition(
@@ -231,9 +245,11 @@ export function TrackPlaylistSubmenu({
     else setInternalOpen((value) => !value);
   };
 
+  const openVisible = toggleOnClick && submenuOpen;
+
   return (
     <div
-      className={`artist-menu-submenu${toggleOnClick && submenuOpen ? " is-open" : ""}`}
+      className={`artist-menu-submenu${openVisible ? " is-open" : ""}`}
       onPointerEnter={keepPanelInViewport}
       onFocusCapture={keepPanelInViewport}
     >
@@ -250,7 +266,7 @@ export function TrackPlaylistSubmenu({
           {label}
         </span>
         <ChevronRight
-          className={`artist-icon-sm${toggleOnClick && submenuOpen ? " artist-chevron--open" : ""}`}
+          className={`artist-icon-sm${openVisible ? " artist-chevron--open" : ""}`}
           aria-hidden="true"
         />
       </button>
@@ -270,17 +286,7 @@ export function TrackPlaylistSubmenu({
   );
 }
 
-export function TrackPlaylistRemoveSubmenu({
-  track = null,
-  playlists = [],
-  saving = false,
-  error = "",
-  onSelect,
-  onClose,
-  toggleOnClick = false,
-  isOpen = false,
-  onToggle,
-}: {
+type TrackPlaylistRemoveSubmenuProps = {
   track?: PlaylistTrackIdentity | null;
   playlists?: SharedPlaylist[];
   saving?: boolean;
@@ -290,7 +296,22 @@ export function TrackPlaylistRemoveSubmenu({
   toggleOnClick?: boolean;
   isOpen?: boolean;
   onToggle?: () => void;
-}) {
+};
+
+const REMOVE_SUBMENU_DEFAULTS = {
+  track: null as PlaylistTrackIdentity | null,
+  playlists: [] as SharedPlaylist[],
+  saving: false,
+  error: "",
+  toggleOnClick: false,
+  isOpen: false,
+};
+
+export function TrackPlaylistRemoveSubmenu(rawProps: TrackPlaylistRemoveSubmenuProps) {
+  const { track, playlists, saving, error, onSelect, onClose, toggleOnClick, isOpen, onToggle } = {
+    ...REMOVE_SUBMENU_DEFAULTS,
+    ...rawProps,
+  };
   const [internalOpen, setInternalOpen] = useState(false);
   const submenuOpen = typeof onToggle === "function" ? isOpen : internalOpen;
   const { data: containing } = useQuery(
@@ -298,6 +319,7 @@ export function TrackPlaylistRemoveSubmenu({
   );
   const hidden = useHiddenPlaylistTracks();
   const removablePlaylists = playlists.flatMap((playlist) => {
+    if (playlist.importSource?.syncEnabled === true) return [];
     const jobId = containing?.get(playlist.id);
     return jobId && !hidden.get(playlist.id)?.has(jobId) ? [{ playlist, jobId }] : [];
   });
@@ -309,8 +331,10 @@ export function TrackPlaylistRemoveSubmenu({
     onClose?.();
   };
 
+  const openVisible = toggleOnClick && submenuOpen;
+
   return (
-    <div className={`artist-menu-submenu${toggleOnClick && submenuOpen ? " is-open" : ""}`}>
+    <div className={`artist-menu-submenu${openVisible ? " is-open" : ""}`}>
       <button
         type="button"
         className="artist-menu-item artist-menu-submenu__trigger"
@@ -329,7 +353,7 @@ export function TrackPlaylistRemoveSubmenu({
           Remove from playlist
         </span>
         <ChevronRight
-          className={`artist-icon-sm${toggleOnClick && submenuOpen ? " artist-chevron--open" : ""}`}
+          className={`artist-icon-sm${openVisible ? " artist-chevron--open" : ""}`}
           aria-hidden="true"
         />
       </button>
@@ -364,30 +388,243 @@ type TrackPlaylistMenuProps = TrackPlaylistPickerProps & {
   menuVariant?: "preview-tracks" | "search-suggestion";
 };
 
+function resolveKebabTriggerLabel(
+  hasQueueItems: boolean,
+  hasLibraryAction: boolean,
+  triggerLabel: string,
+) {
+  if (hasQueueItems) {
+    return hasLibraryAction ? "Add to queue, library, or playlist" : "Add to queue or playlist";
+  }
+  return hasLibraryAction ? "Add to library or playlist" : triggerLabel;
+}
+
+function TrackPlaylistMenuTrigger({
+  buttonRef,
+  triggerVariant,
+  triggerLabel,
+  TriggerIcon,
+  hasQueueItems,
+  hasLibraryAction,
+  saving,
+  librarySaving,
+  downloading,
+  disabled,
+  open,
+  onOpen,
+}: {
+  buttonRef: RefObject<HTMLButtonElement | null>;
+  triggerVariant: "expand" | "kebab" | "compact" | "hidden";
+  triggerLabel: string;
+  TriggerIcon: IconComponent;
+  hasQueueItems: boolean;
+  hasLibraryAction: boolean;
+  saving: boolean;
+  librarySaving: boolean;
+  downloading: boolean;
+  disabled: boolean;
+  open: boolean;
+  onOpen: (event: ReactMouseEvent<HTMLElement>) => void;
+}) {
+  if (triggerVariant === "hidden") return null;
+  if (triggerVariant === "kebab") {
+    return (
+      <AddActionButton
+        ref={buttonRef}
+        label={resolveKebabTriggerLabel(hasQueueItems, hasLibraryAction, triggerLabel)}
+        icon={Plus}
+        isLoading={saving || librarySaving}
+        busy={downloading}
+        loadingLabel={downloading ? "Downloading" : null}
+        disabled={disabled}
+        onClick={onOpen}
+        aria-haspopup="menu"
+        aria-expanded={open}
+      />
+    );
+  }
+  if (triggerVariant === "compact") {
+    return (
+      <TooltipButton
+        ref={buttonRef}
+        type="button"
+        className={`btn btn-secondary btn-icon btn-xs${open ? " btn-neutral-active" : ""}`}
+        onClick={onOpen}
+        label={triggerLabel}
+        aria-label={triggerLabel}
+        aria-haspopup="menu"
+        aria-expanded={open}
+        disabled={saving || disabled}
+      >
+        {saving ? <DotLoader size="xs" label={null} /> : <TriggerIcon className="artist-icon-xs" />}
+      </TooltipButton>
+    );
+  }
+  return (
+    <AddActionButton
+      ref={buttonRef}
+      label={triggerLabel}
+      icon={TriggerIcon}
+      isLoading={saving}
+      disabled={disabled}
+      onClick={onOpen}
+      aria-haspopup="menu"
+      aria-expanded={open}
+    />
+  );
+}
+
+function TrackPlaylistKebabPanel({
+  track,
+  playlists,
+  loading,
+  saving,
+  librarySaving,
+  downloading,
+  disabled,
+  error,
+  defaultNewPlaylistName,
+  excludedPlaylistIds,
+  queueItems,
+  openSubmenu,
+  onToggleSubmenu,
+  onAddToLibrary,
+  onSelect,
+  onClose,
+}: {
+  track: PlaylistTrackIdentity | null;
+  playlists: SharedPlaylist[];
+  loading: boolean;
+  saving: boolean;
+  librarySaving: boolean;
+  downloading: boolean;
+  disabled: boolean;
+  error: string;
+  defaultNewPlaylistName: string;
+  excludedPlaylistIds: string[];
+  queueItems: QueueMenuItem[];
+  openSubmenu: boolean;
+  onToggleSubmenu: () => void;
+  onAddToLibrary?: ((track: PlaylistTrackIdentity | null) => unknown) | null;
+  onSelect?: (target: PlaylistSelection) => void | Promise<void>;
+  onClose: () => void;
+}) {
+  return (
+    <>
+      {queueItems.map((item) => {
+        const ItemIcon = item.icon;
+        return (
+          <button
+            key={item.id}
+            type="button"
+            className="artist-menu-item"
+            disabled={item.disabled}
+            onClick={() => {
+              item.onSelect();
+              onClose();
+            }}
+          >
+            <span className="artist-menu-item__main">
+              <ItemIcon className="artist-icon-sm" />
+              {item.label}
+            </span>
+          </button>
+        );
+      })}
+      {queueItems.length > 0 && (onAddToLibrary || onSelect) ? (
+        <div className="native-library-item-menu__separator" />
+      ) : null}
+      {onAddToLibrary ? (
+        <button
+          type="button"
+          className="artist-menu-item"
+          onClick={async () => {
+            await onAddToLibrary(track);
+            onClose();
+          }}
+          disabled={saving || librarySaving || downloading || disabled}
+        >
+          <span className="artist-menu-item__main">
+            {downloading ? (
+              <DotLoader size="xs" label={null} />
+            ) : (
+              <Plus className="artist-icon-sm" />
+            )}
+            {downloading ? "Downloading…" : "Add to library"}
+          </span>
+        </button>
+      ) : null}
+      {onSelect ? (
+        <TrackPlaylistSubmenu
+          label="Add to playlist"
+          icon={Plus}
+          track={track}
+          playlists={playlists}
+          loading={loading}
+          saving={saving}
+          error={error}
+          defaultNewPlaylistName={defaultNewPlaylistName}
+          excludedPlaylistIds={excludedPlaylistIds}
+          onSelect={onSelect}
+          onClose={onClose}
+          toggleOnClick
+          isOpen={openSubmenu}
+          onToggle={onToggleSubmenu}
+        />
+      ) : null}
+    </>
+  );
+}
+
+const MENU_DEFAULTS = {
+  track: null as PlaylistTrackIdentity | null,
+  playlists: [] as SharedPlaylist[],
+  loading: false,
+  saving: false,
+  disabled: false,
+  error: "",
+  defaultNewPlaylistName: "Playlist",
+  excludedPlaylistIds: [] as string[],
+  triggerLabel: "Add to playlist",
+  triggerVariant: "expand" as "expand" | "kebab" | "compact" | "hidden",
+  icon: Plus,
+  librarySaving: false,
+  queueItems: [] as QueueMenuItem[],
+};
+
+function buildPlaylistMenuClassName(menuVariant?: "preview-tracks" | "search-suggestion") {
+  return [
+    "artist-playlist-menu",
+    menuVariant === "preview-tracks" ? "artist-playlist-menu--preview-tracks" : "",
+    menuVariant === "search-suggestion" ? "artist-playlist-menu--search-suggestion" : "",
+  ]
+    .filter(Boolean)
+    .join(" ");
+}
+
 export const TrackPlaylistMenu = forwardRef<TrackPlaylistMenuHandle, TrackPlaylistMenuProps>(
-  function TrackPlaylistMenu(
-    {
-      track = null,
-      playlists = [],
-      loading = false,
-      saving = false,
-      disabled = false,
-      error = "",
-      defaultNewPlaylistName = "Playlist",
-      excludedPlaylistIds = [],
-      triggerLabel = "Add to playlist",
-      triggerVariant = "expand",
-      icon: TriggerIcon = Plus,
+  function TrackPlaylistMenu(rawProps, ref) {
+    const {
+      track,
+      playlists,
+      loading,
+      saving,
+      disabled,
+      error,
+      defaultNewPlaylistName,
+      excludedPlaylistIds,
+      triggerLabel,
+      triggerVariant,
+      icon: TriggerIcon,
       onAddToLibrary,
-      librarySaving = false,
-      queueItems = [],
+      librarySaving,
+      queueItems,
       onLoadPlaylists,
       onSelect,
       onOpenChange,
       menuVariant,
-    },
-    ref,
-  ) {
+    } = { ...MENU_DEFAULTS, ...rawProps };
+
     const [open, setOpen] = useState(false);
     const [openSubmenu, setOpenSubmenu] = useState(false);
     const [menuPosition, setMenuPosition] = useState({ top: 0, left: 0 });
@@ -410,7 +647,7 @@ export const TrackPlaylistMenu = forwardRef<TrackPlaylistMenuHandle, TrackPlayli
       };
       const handleViewportChange = (event: Event) => {
         if (
-          event?.type === "scroll" &&
+          event.type === "scroll" &&
           event.target instanceof Node &&
           panelRef.current?.contains(event.target)
         )
@@ -430,7 +667,7 @@ export const TrackPlaylistMenu = forwardRef<TrackPlaylistMenuHandle, TrackPlayli
     }, [onOpenChange, open]);
 
     const positionMenuFromAnchor = (anchorEl: HTMLElement | null) => {
-      const rect = anchorEl?.getBoundingClientRect?.();
+      const rect = anchorEl?.getBoundingClientRect();
       if (!rect) return;
       const menuWidth = 256;
       setMenuPosition({
@@ -471,148 +708,52 @@ export const TrackPlaylistMenu = forwardRef<TrackPlaylistMenuHandle, TrackPlayli
       closeMenu();
     };
 
-    const showTrigger = triggerVariant !== "hidden";
     const isKebab = triggerVariant === "kebab";
-    const triggerClassName = `btn btn-secondary btn-icon btn-xs${open ? " btn-neutral-active" : ""}`;
-    const menuClassName = [
-      "artist-playlist-menu",
-      menuVariant === "preview-tracks" ? "artist-playlist-menu--preview-tracks" : "",
-      menuVariant === "search-suggestion" ? "artist-playlist-menu--search-suggestion" : "",
-    ]
-      .filter(Boolean)
-      .join(" ");
 
     return (
       <div className="artist-relative" ref={menuRef}>
-        {showTrigger ? (
-          isKebab ? (
-            <AddActionButton
-              ref={buttonRef}
-              label={
-                queueItems.length
-                  ? onAddToLibrary
-                    ? "Add to queue, library, or playlist"
-                    : "Add to queue or playlist"
-                  : onAddToLibrary
-                    ? "Add to library or playlist"
-                    : triggerLabel
-              }
-              icon={Plus}
-              isLoading={saving || librarySaving}
-              busy={downloading}
-              loadingLabel={downloading ? "Downloading" : null}
-              disabled={disabled}
-              onClick={handleOpen}
-              aria-haspopup="menu"
-              aria-expanded={open}
-            />
-          ) : triggerVariant === "compact" ? (
-            <TooltipButton
-              ref={buttonRef}
-              type="button"
-              className={triggerClassName}
-              onClick={handleOpen}
-              label={triggerLabel}
-              aria-label={triggerLabel}
-              aria-haspopup="menu"
-              aria-expanded={open}
-              disabled={saving || disabled}
-            >
-              {saving ? (
-                <DotLoader size="xs" label={null} />
-              ) : (
-                <TriggerIcon className="artist-icon-xs" />
-              )}
-            </TooltipButton>
-          ) : (
-            <AddActionButton
-              ref={buttonRef}
-              label={triggerLabel}
-              icon={TriggerIcon}
-              isLoading={saving}
-              disabled={disabled}
-              onClick={handleOpen}
-              aria-haspopup="menu"
-              aria-expanded={open}
-            />
-          )
-        ) : null}
+        <TrackPlaylistMenuTrigger
+          buttonRef={buttonRef}
+          triggerVariant={triggerVariant}
+          triggerLabel={triggerLabel}
+          TriggerIcon={TriggerIcon}
+          hasQueueItems={queueItems.length > 0}
+          hasLibraryAction={Boolean(onAddToLibrary)}
+          saving={saving}
+          librarySaving={librarySaving}
+          downloading={downloading}
+          disabled={disabled}
+          open={open}
+          onOpen={handleOpen}
+        />
 
         {open
           ? createPortal(
               <div
                 ref={panelRef}
-                className={menuClassName}
-                style={{
-                  top: menuPosition.top,
-                  left: menuPosition.left,
-                }}
+                className={buildPlaylistMenuClassName(menuVariant)}
+                style={{ top: menuPosition.top, left: menuPosition.left }}
                 onClick={(event) => event.stopPropagation()}
               >
                 {isKebab ? (
-                  <>
-                    {queueItems.map((item) => {
-                      const ItemIcon = item.icon;
-                      return (
-                        <button
-                          key={item.id}
-                          type="button"
-                          className="artist-menu-item"
-                          disabled={item.disabled}
-                          onClick={() => {
-                            item.onSelect();
-                            closeMenu();
-                          }}
-                        >
-                          <span className="artist-menu-item__main">
-                            <ItemIcon className="artist-icon-sm" />
-                            {item.label}
-                          </span>
-                        </button>
-                      );
-                    })}
-                    {queueItems.length && (onAddToLibrary || onSelect) ? (
-                      <div className="native-library-item-menu__separator" />
-                    ) : null}
-                    {onAddToLibrary ? (
-                      <button
-                        type="button"
-                        className="artist-menu-item"
-                        onClick={async () => {
-                          await onAddToLibrary?.(track);
-                          closeMenu();
-                        }}
-                        disabled={saving || librarySaving || downloading || disabled}
-                      >
-                        <span className="artist-menu-item__main">
-                          {downloading ? (
-                            <DotLoader size="xs" label={null} />
-                          ) : (
-                            <Plus className="artist-icon-sm" />
-                          )}
-                          {downloading ? "Downloading…" : "Add to library"}
-                        </span>
-                      </button>
-                    ) : null}
-                    {onSelect ? (
-                      <TrackPlaylistSubmenu
-                        label="Add to playlist"
-                        icon={Plus}
-                        track={track}
-                        playlists={playlists}
-                        loading={loading}
-                        saving={saving}
-                        error={error}
-                        defaultNewPlaylistName={defaultNewPlaylistName}
-                        excludedPlaylistIds={excludedPlaylistIds}
-                        onSelect={onSelect}
-                        onClose={closeMenu}
-                        toggleOnClick
-                        isOpen={openSubmenu}
-                        onToggle={() => setOpenSubmenu((current) => !current)}
-                      />
-                    ) : null}
-                  </>
+                  <TrackPlaylistKebabPanel
+                    track={track}
+                    playlists={playlists}
+                    loading={loading}
+                    saving={saving}
+                    librarySaving={librarySaving}
+                    downloading={downloading}
+                    disabled={disabled}
+                    error={error}
+                    defaultNewPlaylistName={defaultNewPlaylistName}
+                    excludedPlaylistIds={excludedPlaylistIds}
+                    queueItems={queueItems}
+                    openSubmenu={openSubmenu}
+                    onToggleSubmenu={() => setOpenSubmenu((current) => !current)}
+                    onAddToLibrary={onAddToLibrary}
+                    onSelect={onSelect}
+                    onClose={closeMenu}
+                  />
                 ) : (
                   <TrackPlaylistPickerContent
                     track={track}

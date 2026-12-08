@@ -27,7 +27,11 @@ const configured = (id: string | undefined, secret: string | undefined) =>
 
 export const normalizeNext = (input: string | undefined | null) => {
   if (!input || input.length > 1024 || /[\r\n\\]/.test(input)) return null;
-  return input.startsWith("/connect/authorize?") || input.startsWith("/sign-in?") ? input : null;
+  return input.startsWith("/connect/authorize?") ||
+    input.startsWith("/sign-in?") ||
+    input.startsWith("/account/popup-complete?")
+    ? input
+    : null;
 };
 
 export function socialProviders(env: Bindings) {

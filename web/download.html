@@ -1,0 +1,626 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="theme-color" content="#000000" />
+    <title>Download Aurral · macOS, Windows, Linux, Mobile, and Docker</title>
+    <meta
+      name="description"
+      content="Download Aurral for macOS, Windows, or Linux, join the Aurral Pocket mobile beta for iOS and Android, or run Aurral with Docker Compose."
+    />
+    <link rel="canonical" href="https://aurral.org/download" />
+    <link rel="icon" href="/favicon.ico" sizes="any" />
+    <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
+    <link rel="icon" type="image/png" sizes="192x192" href="/icon-192.png" />
+    <link rel="apple-touch-icon" sizes="180x180" href="/apple-touch-icon.png" />
+    <link rel="stylesheet" href="product.css" />
+    <meta property="og:type" content="website" />
+    <meta property="og:url" content="https://aurral.org/download" />
+    <meta property="og:site_name" content="Aurral" />
+    <meta property="og:title" content="Download Aurral" />
+    <meta
+      property="og:description"
+      content="Run a full Aurral server on macOS, Windows, or Linux, join the mobile beta, or run with Docker."
+    />
+    <meta property="og:image" content="https://aurral.org/screenshots/discover.webp" />
+    <meta name="twitter:card" content="summary_large_image" />
+  </head>
+  <body>
+    <a class="skip" href="#main">Skip to content</a>
+
+    <svg width="0" height="0" style="position: absolute" aria-hidden="true">
+      <defs>
+        <symbol id="i-github" viewBox="0 0 24 24">
+          <path
+            fill="currentColor"
+            d="M12 .5C5.65.5.5 5.65.5 12a11.5 11.5 0 007.86 10.93c.58.1.79-.25.79-.56v-2c-3.2.69-3.88-1.37-3.88-1.37-.52-1.33-1.27-1.69-1.27-1.69-1.04-.71.08-.7.08-.7 1.15.08 1.76 1.18 1.76 1.18 1.02 1.76 2.68 1.25 3.33.96.1-.75.4-1.25.72-1.54-2.55-.29-5.24-1.27-5.24-5.67 0-1.25.45-2.28 1.18-3.08-.12-.29-.51-1.45.11-3.02 0 0 .96-.31 3.15 1.18a10.96 10.96 0 015.74 0c2.19-1.49 3.15-1.18 3.15-1.18.62 1.57.23 2.73.11 3.02.74.8 1.18 1.83 1.18 3.08 0 4.41-2.7 5.38-5.27 5.66.41.36.78 1.06.78 2.13v3.16c0 .31.21.67.8.56A11.5 11.5 0 0023.5 12C23.5 5.65 18.35.5 12 .5z"
+          />
+        </symbol>
+        <symbol id="i-discord" viewBox="0 0 24 24">
+          <path
+            fill="currentColor"
+            d="M20.32 4.37a19.8 19.8 0 00-4.89-1.52.07.07 0 00-.08.04c-.21.38-.45.87-.61 1.25a18.27 18.27 0 00-5.48 0c-.16-.39-.41-.87-.62-1.25a.08.08 0 00-.08-.04c-1.7.29-3.35.8-4.89 1.52a.07.07 0 00-.03.03C.53 9.04-.32 13.58.1 18.06a.08.08 0 00.03.06 19.9 19.9 0 005.99 3.03.08.08 0 00.08-.03c.46-.63.87-1.3 1.22-2a.08.08 0 00-.04-.11 13.1 13.1 0 01-1.87-.9.08.08 0 01-.01-.13c.13-.09.25-.19.37-.29a.08.08 0 01.08-.01c3.93 1.79 8.18 1.79 12.06 0a.08.08 0 01.08.01c.12.1.24.2.37.29a.08.08 0 01-.01.13 12.3 12.3 0 01-1.87.9.08.08 0 00-.04.11c.36.7.77 1.37 1.22 2a.08.08 0 00.08.03 19.84 19.84 0 006-3.03.08.08 0 00.03-.06c.5-5.18-.84-9.68-3.55-13.66a.06.06 0 00-.03-.03zM8.02 15.33c-1.18 0-2.16-1.08-2.16-2.42 0-1.33.96-2.42 2.16-2.42 1.21 0 2.18 1.1 2.16 2.42 0 1.34-.96 2.42-2.16 2.42zm7.97 0c-1.18 0-2.16-1.08-2.16-2.42 0-1.33.96-2.42 2.16-2.42 1.21 0 2.18 1.1 2.16 2.42 0 1.34-.95 2.42-2.16 2.42z"
+          />
+        </symbol>
+        <symbol id="i-star" viewBox="0 0 24 24">
+          <path
+            fill="currentColor"
+            d="M12 2.3l2.9 5.88 6.49.94-4.7 4.58 1.11 6.47L12 17.12l-5.8 3.05 1.11-6.47-4.7-4.58 6.49-.94L12 2.3z"
+          />
+        </symbol>
+        <symbol id="i-apple" viewBox="0 0 814 1000">
+          <path
+            fill="currentColor"
+            d="M788.1 340.9c-5.8 4.5-108.2 62.2-108.2 190.5 0 148.4 130.3 200.9 134.2 202.2-.6 3.2-20.7 71.9-68.7 141.9-42.8 61.6-87.5 123.1-155.5 123.1s-85.5-39.5-164-39.5c-76.5 0-103.7 40.8-165.9 40.8s-105.6-57-155.5-127C46.7 790.7 0 663 0 541.8c0-194.4 126.4-297.5 250.8-297.5 66.1 0 121.2 43.4 162.7 43.4 39.5 0 101.1-46 176.3-46 28.5 0 130.9 2.6 198.3 99.2zm-234-181.5c31.1-36.9 53.1-88.1 53.1-139.3 0-7.1-.6-14.3-1.9-20.1-50.6 1.9-110.8 33.7-147.1 75.8-28.5 32.4-55.1 83.6-55.1 135.5 0 7.8 1.3 15.6 1.9 18.1 3.2.6 8.4 1.3 13.6 1.3 45.4 0 102.5-30.4 135.5-71.3z"
+          />
+        </symbol>
+        <symbol id="i-win" viewBox="0 0 88 88">
+          <path
+            fill="currentColor"
+            d="m0 12.402 35.687-4.86.016 34.423-35.67.203zm35.67 33.529.028 34.453L.028 75.48.026 45.7zm4.326-39.025L87.314 0v41.527l-47.318.376zm47.329 39.349-.011 41.34-47.318-6.678-.066-34.739z"
+          />
+        </symbol>
+        <symbol id="i-linux" viewBox="0 0 24 24">
+          <path
+            fill="none"
+            stroke="currentColor"
+            stroke-width="1.8"
+            stroke-linecap="round"
+            stroke-linejoin="round"
+            d="M4 17l6-6-6-6M12 19h8"
+          />
+        </symbol>
+        <symbol id="i-phone" viewBox="0 0 24 24">
+          <rect
+            x="7"
+            y="2"
+            width="10"
+            height="20"
+            rx="2.5"
+            fill="none"
+            stroke="currentColor"
+            stroke-width="1.7"
+          />
+          <path
+            d="M11 18.5h2"
+            fill="none"
+            stroke="currentColor"
+            stroke-width="1.7"
+            stroke-linecap="round"
+          />
+        </symbol>
+        <symbol id="i-docker" viewBox="0 0 24 24">
+          <rect x="3" y="10" width="4" height="3.5" rx="0.5" fill="currentColor" />
+          <rect x="8" y="10" width="4" height="3.5" rx="0.5" fill="currentColor" />
+          <rect x="13" y="10" width="4" height="3.5" rx="0.5" fill="currentColor" />
+          <rect x="8" y="5.5" width="4" height="3.5" rx="0.5" fill="currentColor" />
+          <rect x="13" y="5.5" width="4" height="3.5" rx="0.5" fill="currentColor" />
+          <path
+            fill="none"
+            stroke="currentColor"
+            stroke-width="1.6"
+            stroke-linecap="round"
+            d="M2 15h17.5c.8 0 1.7-.4 2.2-1-.6 3.5-3.5 5.5-8.2 5.5H7.5C4.5 19.5 2 17.8 2 15z"
+          />
+        </symbol>
+        <symbol id="i-copy" viewBox="0 0 24 24">
+          <rect width="14" height="14" x="8" y="8" rx="2" />
+          <path d="M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2" />
+        </symbol>
+        <symbol id="i-check" viewBox="0 0 24 24"><path d="M20 6 9 17l-5-5" /></symbol>
+      </defs>
+    </svg>
+
+    <header class="nav">
+      <div class="wrap">
+        <a class="brand" href="/" aria-label="Aurral home">
+          <img src="logo.svg" alt="" width="27" height="20" />
+          Aurral
+        </a>
+        <nav aria-label="Primary">
+          <ul>
+            <li><a href="/download" aria-current="page">Download</a></li>
+            <li><a href="/connect">Connect</a></li>
+            <li><a href="https://docs.aurral.org/">Docs</a></li>
+            <li>
+              <a
+                class="nav-stars-pill"
+                href="https://github.com/lklynet/aurral"
+                aria-label="Aurral on GitHub"
+              >
+                <svg class="nav-icon" aria-hidden="true"><use href="#i-github" /></svg>
+                <svg class="nav-star-icon" aria-hidden="true"><use href="#i-star" /></svg>
+                <span class="nav-stars-count" data-stat="stars-k">3k</span>
+              </a>
+            </li>
+            <li>
+              <a
+                class="nav-icon-link"
+                href="https://discord.gg/cpPYfgVURJ"
+                aria-label="Aurral Discord"
+              >
+                <svg class="nav-icon" aria-hidden="true"><use href="#i-discord" /></svg>
+              </a>
+            </li>
+          </ul>
+        </nav>
+      </div>
+    </header>
+
+    <main id="main">
+      <div class="download-page" id="download-page" data-channel="stable">
+        <header class="download-head">
+          <div class="download-title-row">
+            <img src="logo.svg" alt="" width="48" height="36" />
+            <h1>Download Aurral</h1>
+          </div>
+          <div class="channel-toggle" role="tablist" aria-label="Release channel">
+            <span class="channel-thumb" aria-hidden="true"></span>
+            <button type="button" role="tab" data-channel="stable" aria-selected="true">
+              Stable
+            </button>
+            <button type="button" role="tab" data-channel="nightly" aria-selected="false">
+              Nightly
+            </button>
+          </div>
+          <p class="download-meta">
+            <a
+              id="changelog-link"
+              href="https://github.com/lklynet/aurral/releases/latest"
+              target="_blank"
+              rel="noopener noreferrer"
+            >
+              <span id="version-label">Stable release</span>
+              <span aria-hidden="true"> &#8599;</span>
+            </a>
+          </p>
+        </header>
+
+        <div class="platform-list">
+          <section class="platform-section" aria-labelledby="plat-macos">
+            <div class="platform-header">
+              <svg class="platform-icon" aria-hidden="true"><use href="#i-apple" /></svg>
+              <h2 id="plat-macos">macOS</h2>
+            </div>
+            <div class="download-cards">
+              <a
+                class="download-card"
+                href="https://github.com/lklynet/aurral/releases/latest"
+                data-asset="mac-arm64.dmg"
+              >
+                <img src="logo.svg" alt="" width="30" height="22" />
+                <span class="download-card-text">
+                  <span class="download-card-title">Apple Silicon (arm64)</span>
+                  <span class="download-card-format">.dmg</span>
+                </span>
+              </a>
+            </div>
+          </section>
+
+          <section class="platform-section" aria-labelledby="plat-windows">
+            <div class="platform-header">
+              <svg class="platform-icon" aria-hidden="true"><use href="#i-win" /></svg>
+              <h2 id="plat-windows">Windows</h2>
+            </div>
+            <div class="download-cards">
+              <a
+                class="download-card"
+                href="https://github.com/lklynet/aurral/releases/latest"
+                data-asset="win-x64.exe"
+              >
+                <img src="logo.svg" alt="" width="30" height="22" />
+                <span class="download-card-text">
+                  <span class="download-card-title">Windows 10, 11 (x64)</span>
+                  <span class="download-card-format">.exe</span>
+                </span>
+              </a>
+            </div>
+            <p class="platform-note">
+              Windows builds aren't signed by Microsoft yet. On first launch, choose
+              <strong>More info</strong>, then <strong>Run anyway</strong>.
+            </p>
+          </section>
+
+          <section class="platform-section" aria-labelledby="plat-linux">
+            <div class="platform-header">
+              <svg class="platform-icon" aria-hidden="true"><use href="#i-linux" /></svg>
+              <h2 id="plat-linux">Linux</h2>
+            </div>
+            <div class="download-cards">
+              <a
+                class="download-card"
+                href="https://github.com/lklynet/aurral/releases/latest"
+                data-asset="linux-amd64.deb"
+              >
+                <img src="logo.svg" alt="" width="30" height="22" />
+                <span class="download-card-text">
+                  <span class="download-card-title">Debian, Ubuntu</span>
+                  <span class="download-card-format">.deb (x64)</span>
+                </span>
+              </a>
+              <a
+                class="download-card"
+                href="https://github.com/lklynet/aurral/releases/latest"
+                data-asset="linux-x86_64.AppImage"
+              >
+                <img src="logo.svg" alt="" width="30" height="22" />
+                <span class="download-card-text">
+                  <span class="download-card-title">x86_64</span>
+                  <span class="download-card-format">AppImage</span>
+                </span>
+              </a>
+            </div>
+            <p class="platform-note">
+              On ARM? Download the arm64
+              <a
+                href="https://github.com/lklynet/aurral/releases/latest"
+                data-asset="linux-arm64.deb"
+                >.deb</a
+              >
+              or
+              <a
+                href="https://github.com/lklynet/aurral/releases/latest"
+                data-asset="linux-arm64.AppImage"
+                >AppImage</a
+              >.
+            </p>
+          </section>
+
+          <section class="platform-section" aria-labelledby="plat-mobile">
+            <div class="platform-header">
+              <svg class="platform-icon" aria-hidden="true"><use href="#i-phone" /></svg>
+              <h2 id="plat-mobile">Mobile (Aurral Pocket)</h2>
+            </div>
+            <div class="download-cards">
+              <a
+                class="download-card"
+                href="https://testflight.apple.com/join/wMfHs7zE"
+                target="_blank"
+                rel="noopener noreferrer"
+              >
+                <span class="download-card-text">
+                  <span class="download-card-title">iOS</span>
+                  <span class="download-card-format">TestFlight beta</span>
+                </span>
+              </a>
+              <a
+                class="download-card"
+                href="https://github.com/dylfrancis/aurral-pocket#install"
+                target="_blank"
+                rel="noopener noreferrer"
+              >
+                <span class="download-card-text">
+                  <span class="download-card-title">Android</span>
+                  <span class="download-card-format">Closed testing &amp; APK</span>
+                </span>
+              </a>
+            </div>
+          </section>
+
+          <section class="platform-section" id="docker" aria-labelledby="plat-docker">
+            <div class="platform-header">
+              <svg class="platform-icon" aria-hidden="true"><use href="#i-docker" /></svg>
+              <h2 id="plat-docker">Docker</h2>
+            </div>
+            <div class="code">
+              <header>
+                <span>docker-compose.yml</span>
+                <button type="button" data-copy hidden>
+                  <svg class="icon" aria-hidden="true"><use href="#i-copy" /></svg>
+                  <span>Copy</span>
+                </button>
+              </header>
+              <pre><code data-compose>services:
+  aurral:
+    image: ghcr.io/lklynet/aurral:latest
+    restart: unless-stopped
+    ports:
+      - "3001:3001"
+    environment:
+      - PUID=1000
+      - PGID=1000
+    volumes:
+      - ./config:/config
+      - ./data:/data</code></pre>
+            </div>
+            <p class="platform-note">
+              Run <code>docker compose up -d</code> and open <code>http://localhost:3001</code>.
+              <a href="https://docs.aurral.org/getting-started/docker/">Docker setup guide ↗</a>
+            </p>
+          </section>
+        </div>
+
+        <p class="releases-link">
+          All builds are on the
+          <a
+            id="releases-page-link"
+            href="https://github.com/lklynet/aurral/releases"
+            target="_blank"
+            rel="noopener noreferrer"
+            >GitHub releases page &#8599;</a
+          >
+        </p>
+      </div>
+
+      <section class="narrow chapter" aria-labelledby="modes-title">
+        <div class="lead">
+          <h2 id="modes-title">Local server, or remote client.</h2>
+        </div>
+        <dl class="facts">
+          <div>
+            <dt>Sign in with Aurral</dt>
+            <dd>
+              Fresh installs connect straight to your existing servers. No server yet? Desktop
+              starts one here, links your account, and asks for your music folder.
+            </dd>
+          </div>
+          <div>
+            <dt>Run on this computer</dt>
+            <dd>
+              Full server inside the app, with ffmpeg and yt-dlp bundled. Stays running in the menu
+              bar or tray when you close the window, with optional LAN sharing.
+            </dd>
+          </div>
+          <div>
+            <dt>Connect to any server</dt>
+            <dd>
+              With
+              <a href="/connect" style="text-decoration: underline; text-underline-offset: 3px"
+                >Aurral Connect</a
+              >, Desktop streams over your home network at home and switches to Connect away. Or use
+              offline, Tailscale, or any custom address.
+            </dd>
+          </div>
+          <div>
+            <dt>Switch channels anytime</dt>
+            <dd>
+              Switch between Stable and Nightly in Settings &gt; Desktop. Removing the local server
+              clears its database without touching your music folders.
+            </dd>
+          </div>
+        </dl>
+      </section>
+    </main>
+
+    <footer class="footer">
+      <div class="wrap">
+        <div class="about">
+          <a class="brand" href="/">
+            <img src="logo.svg" alt="" width="27" height="20" />
+            Aurral
+          </a>
+          <p>Own your music. Skip the busywork.</p>
+        </div>
+        <nav aria-labelledby="footer-suite">
+          <p class="footer-heading" id="footer-suite">Suite</p>
+          <ul>
+            <li><a href="/download">Aurral Desktop</a></li>
+            <li><a href="/connect">Aurral Connect</a></li>
+            <li><a href="https://github.com/dylfrancis/aurral-pocket">Aurral Pocket</a></li>
+            <li><a href="https://github.com/lklynet/aurralbrainz">AurralBrainz</a></li>
+          </ul>
+        </nav>
+        <nav aria-labelledby="footer-docs">
+          <p class="footer-heading" id="footer-docs">Docs</p>
+          <ul>
+            <li><a href="https://docs.aurral.org/">Documentation</a></li>
+            <li><a href="https://docs.aurral.org/getting-started/docker/">Docker install</a></li>
+            <li><a href="https://docs.aurral.org/integrations/slskd/">Integrations</a></li>
+            <li><a href="https://docs.aurral.org/admin/plugins/">Plugins</a></li>
+            <li><a href="https://docs.aurral.org/api/overview/">API</a></li>
+            <li><a href="https://docs.aurral.org/faq/">FAQ</a></li>
+          </ul>
+        </nav>
+        <nav aria-labelledby="footer-project">
+          <p class="footer-heading" id="footer-project">Project</p>
+          <ul>
+            <li><a href="https://github.com/lklynet/aurral">GitHub</a></li>
+            <li><a href="https://discord.gg/cpPYfgVURJ">Discord</a></li>
+            <li><a href="https://github.com/lklynet/aurral/releases">Releases</a></li>
+            <li><a href="https://github.com/lklynet/aurral/issues">Issues</a></li>
+            <li><a href="https://github.com/sponsors/lklynet/">Sponsor</a></li>
+            <li><a href="/about">About</a></li>
+            <li><a href="/privacy">Privacy</a></li>
+            <li><a href="/terms">Terms</a></li>
+          </ul>
+        </nav>
+        <p class="meta">
+          Powered by open music data from
+          <a href="https://metabrainz.org/">MetaBrainz</a>.
+        </p>
+      </div>
+    </footer>
+
+    <script type="module">
+      const CHANNELS = {
+        stable: {
+          api: "https://api.github.com/repos/lklynet/aurral/releases/latest",
+          page: "https://github.com/lklynet/aurral/releases/latest",
+          cacheKey: "aurral:download-stable:v1",
+          imageTag: "latest",
+          fallbackLabel: "Stable release",
+        },
+        nightly: {
+          api: "https://api.github.com/repos/lklynet/aurral/releases?per_page=20",
+          page: "https://github.com/lklynet/aurral/releases",
+          cacheKey: "aurral:download-nightly:v2",
+          imageTag: "nightly",
+          fallbackLabel: "Nightly build",
+        },
+      };
+      const CACHE_TTL_MS = 10 * 60 * 1000;
+
+      const page = document.getElementById("download-page");
+      const tabs = page.querySelectorAll('.channel-toggle button[role="tab"]');
+      const versionLabel = document.getElementById("version-label");
+      const changelogLink = document.getElementById("changelog-link");
+      const releasesPageLink = document.getElementById("releases-page-link");
+      const composeCode = document.querySelector("[data-compose]");
+      const assetLinks = document.querySelectorAll("a[data-asset]");
+
+      const cache = new Map();
+
+      const formatAge = (iso) => {
+        const mins = Math.max(1, Math.round((Date.now() - Date.parse(iso)) / 60000));
+        const rtf = new Intl.RelativeTimeFormat("en", { numeric: "auto" });
+        if (mins < 60) return rtf.format(-mins, "minute");
+        const hrs = Math.round(mins / 60);
+        if (hrs < 48) return rtf.format(-hrs, "hour");
+        return rtf.format(-Math.round(hrs / 24), "day");
+      };
+
+      const loadChannel = async (channel) => {
+        if (cache.has(channel)) return cache.get(channel);
+        const cfg = CHANNELS[channel];
+        try {
+          const cached = JSON.parse(sessionStorage.getItem(cfg.cacheKey) || "null");
+          if (cached && Date.now() - cached.at < CACHE_TTL_MS) {
+            cache.set(channel, cached.data);
+            return cached.data;
+          }
+        } catch {}
+        const res = await fetch(cfg.api, { headers: { Accept: "application/vnd.github+json" } });
+        if (!res.ok) return null;
+        const raw = await res.json();
+        const data =
+          channel === "nightly" && Array.isArray(raw)
+            ? (raw.find(
+                (r) =>
+                  !r?.draft &&
+                  r?.prerelease &&
+                  typeof r?.tag_name === "string" &&
+                  /-nightly\.\d{8}\.\d+$/.test(r.tag_name),
+              ) ??
+              raw.find((r) => !r?.draft && r?.tag_name === "nightly") ??
+              null)
+            : raw;
+        if (!data) return null;
+        cache.set(channel, data);
+        try {
+          sessionStorage.setItem(cfg.cacheKey, JSON.stringify({ at: Date.now(), data }));
+        } catch {}
+        return data;
+      };
+
+      let activeChannel = "stable";
+
+      const applyRelease = (channel, release) => {
+        if (channel !== activeChannel) return;
+        const cfg = CHANNELS[channel];
+        const assets = Array.isArray(release?.assets) ? release.assets : [];
+        for (const link of assetLinks) {
+          const suffix = link.dataset.asset;
+          const match = assets.find(
+            (a) => typeof a.name === "string" && a.name.endsWith(`-${suffix}`),
+          );
+          link.href = match?.browser_download_url || cfg.page;
+        }
+        changelogLink.href = release?.html_url || cfg.page;
+        releasesPageLink.href =
+          channel === "nightly" ? cfg.page : "https://github.com/lklynet/aurral/releases";
+
+        if (release && (release.tag_name || release.published_at)) {
+          const parts = [];
+          if (channel === "nightly") {
+            parts.push(
+              release.tag_name && release.tag_name !== "nightly" ? release.tag_name : "Nightly",
+            );
+            const latestAssetTime = assets.reduce((max, a) => {
+              const t = Date.parse(a?.updated_at || "");
+              return Number.isFinite(t) && t > max ? t : max;
+            }, 0);
+            const builtAt = latestAssetTime
+              ? new Date(latestAssetTime).toISOString()
+              : release.published_at;
+            if (builtAt) parts.push(`built ${formatAge(builtAt)}`);
+          } else {
+            if (release.tag_name) parts.push(release.tag_name);
+            if (release.published_at) parts.push(`released ${formatAge(release.published_at)}`);
+          }
+          versionLabel.textContent = parts.join(" · ");
+        } else {
+          versionLabel.textContent = cfg.fallbackLabel;
+        }
+      };
+
+      const setChannel = (channel) => {
+        activeChannel = channel === "nightly" ? "nightly" : "stable";
+        page.dataset.channel = activeChannel;
+        for (const tab of tabs) {
+          tab.setAttribute("aria-selected", String(tab.dataset.channel === activeChannel));
+        }
+        if (composeCode) {
+          composeCode.textContent = composeCode.textContent.replace(
+            /ghcr\.io\/lklynet\/aurral:(latest|nightly)/,
+            `ghcr.io/lklynet/aurral:${CHANNELS[activeChannel].imageTag}`,
+          );
+        }
+        const requestedChannel = activeChannel;
+        applyRelease(requestedChannel, cache.get(requestedChannel) || null);
+        loadChannel(requestedChannel)
+          .then((release) => applyRelease(requestedChannel, release))
+          .catch(() => {});
+      };
+
+      for (const tab of tabs) {
+        tab.addEventListener("click", () => setChannel(tab.dataset.channel));
+      }
+
+      const initial = new URLSearchParams(location.search).get("channel");
+      setChannel(initial === "nightly" ? "nightly" : "stable");
+
+      const starsEl = document.querySelector('[data-stat="stars-k"]');
+      if (starsEl) {
+        const formatStars = (n) => (n >= 1000 ? `${Math.round(n / 1000)}k` : String(n));
+        const STARS_KEY = "aurral:stars:v1";
+        let cachedStars = null;
+        try {
+          const parsed = JSON.parse(sessionStorage.getItem(STARS_KEY) || "null");
+          if (parsed && Date.now() - parsed.at < CACHE_TTL_MS) cachedStars = parsed.count;
+        } catch {}
+        if (Number.isFinite(cachedStars)) {
+          starsEl.textContent = formatStars(cachedStars);
+        } else {
+          fetch("https://api.github.com/repos/lklynet/aurral")
+            .then((r) => (r.ok ? r.json() : null))
+            .then((repo) => {
+              if (!repo || !Number.isFinite(repo.stargazers_count)) return;
+              starsEl.textContent = formatStars(repo.stargazers_count);
+              try {
+                sessionStorage.setItem(
+                  STARS_KEY,
+                  JSON.stringify({ at: Date.now(), count: repo.stargazers_count }),
+                );
+              } catch {}
+            })
+            .catch(() => {});
+        }
+      }
+
+      const copy = document.querySelector("[data-copy]");
+      if (copy && composeCode) {
+        const label = copy.querySelector("span");
+        const glyph = copy.querySelector("use");
+        let reset;
+        copy.hidden = !navigator.clipboard;
+        copy.addEventListener("click", () => {
+          clearTimeout(reset);
+          navigator.clipboard
+            .writeText(composeCode.textContent)
+            .then(() => {
+              label.textContent = "Copied";
+              glyph.setAttribute("href", "#i-check");
+            })
+            .catch(() => (label.textContent = "Select and copy manually"))
+            .finally(() => {
+              reset = setTimeout(() => {
+                label.textContent = "Copy";
+                glyph.setAttribute("href", "#i-copy");
+              }, 2000);
+            });
+        });
+      }
+    </script>
+  </body>
+</html>

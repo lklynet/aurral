@@ -73,7 +73,7 @@ export const ytdlpSettings = Object.freeze({
 });
 
 function getSettings(config: YtdlpSettings | null = null): YtdlpSettings {
-  return config || dbOps.getSettings()?.integrations?.ytdlp || {};
+  return config || dbOps.getSettings().integrations.ytdlp || {};
 }
 
 function getBinaryPath() {
@@ -190,8 +190,8 @@ function spawnYtdlp(args: string[], { timeoutMs = 120000, cwd, signal }: RunOpti
     }, timeoutMs);
     const abort = () => {
       if (terminationError) return;
-      terminationError =
-        signal!.reason instanceof Error ? signal!.reason : new Error("yt-dlp stopped");
+      const reason: unknown = signal?.reason;
+      terminationError = reason instanceof Error ? reason : new Error("yt-dlp stopped");
       clearTimeout(timer);
       signalProcess("SIGKILL");
     };
@@ -237,9 +237,15 @@ function spawnYtdlp(args: string[], { timeoutMs = 120000, cwd, signal }: RunOpti
   });
 }
 
+function readYtdlpVersion(stdout: string) {
+  const [entry] = readJsonLines(stdout);
+  const info = entry?._version;
+  return info && typeof info === "object" && "version" in info ? String(info.version) : "ok";
+}
+
 async function testConnectionFor(
   config: YtdlpSettings | null = null,
-  { force: _force = false }: { force?: boolean } = {},
+  _options: { force?: boolean } = {},
 ) {
   if (!isEnabledFor(config)) {
     return { configured: false, ok: false, message: "yt-dlp is disabled" };
@@ -257,10 +263,7 @@ async function testConnectionFor(
       ["--skip-download", "--dump-json", "--no-warnings", "--", TEST_VIDEO_URL],
       { config, timeoutMs: 30000 },
     );
-    const [entry] = readJsonLines(stdout);
-    const info = entry?._version;
-    const version =
-      info && typeof info === "object" && "version" in info ? String(info.version) : "ok";
+    const version = readYtdlpVersion(stdout);
     return { configured: true, ok: true, version, message: `yt-dlp ${version}` };
   } catch (error) {
     const failure = asAppError(error);

@@ -150,10 +150,17 @@ const deleteAurralHistoryOlderThanStmt = db.prepare<[number]>(
 const countAurralHistoryStmt = db.prepare<[], { count: number }>(
   "SELECT COUNT(*) as count FROM aurral_history",
 );
+// An album row counts its tracks from the album grab's list, and a re-grab refreshes only the
+// grab's timestamp, so the count limit keeps a track row while the grab that lists it is stored.
 const deleteOldestAurralHistoryStmt = db.prepare<[number]>(`
   DELETE FROM aurral_history
   WHERE id IN (
     SELECT id FROM aurral_history
+    WHERE coalesce(
+      CASE WHEN kind = 'track_download' AND json_valid(metadata)
+        THEN json_extract(metadata, '$.albumGrabId') END,
+      ''
+    ) NOT IN (SELECT id FROM aurral_history WHERE kind = 'album_grab')
     ORDER BY created_at ASC
     LIMIT ?
   )
@@ -171,9 +178,9 @@ const toEntry = (row: Omit<AurralHistoryRow, "id"> & { id: string }) => ({
   createdAt: row.created_at,
 });
 
-export default function register(dbOps: AurralHistoryOps) {
-  dbOps.insertAurralHistory = function (entry) {
-    if (!entry?.id || !entry?.title) return null;
+export const historyOps: AurralHistoryOps = {
+  insertAurralHistory(entry) {
+    if (!entry.id || !entry.title) return null;
     insertAurralHistoryStmt.run(
       entry.id,
       entry.kind || "activity",
@@ -186,41 +193,38 @@ export default function register(dbOps: AurralHistoryOps) {
       Number(entry.createdAt) || Date.now(),
     );
     return entry;
-  };
+  },
 
-  dbOps.deleteAurralHistoryById = function (id) {
+  deleteAurralHistoryById(id) {
     if (!id) return false;
     return deleteAurralHistoryByIdStmt.run(String(id)).changes > 0;
-  };
+  },
 
-  dbOps.getAurralHistoryById = function (id) {
+  getAurralHistoryById(id) {
     if (!id) return null;
     const row = getAurralHistoryByIdStmt.get(String(id));
     return row ? toEntry(row) : null;
-  };
+  },
 
-  dbOps.getAurralHistoryByIds = function (ids) {
+  getAurralHistoryByIds(ids) {
     if (!ids.length) return new Map();
     return new Map(
       getAurralHistoryByIdsStmt.all(JSON.stringify(ids)).map((row) => [row.id, toEntry(row)]),
     );
-  };
+  },
 
-  dbOps.getAlbumRequestByGroup = function (requestGroupId) {
+  getAlbumRequestByGroup(requestGroupId) {
     const row = getAlbumRequestByGroupStmt.get(requestGroupId);
     return row ? toEntry(row) : null;
-  };
+  },
 
-  dbOps.getAurralHistory = function ({ since = 0, limit = 200 } = {}) {
+  getAurralHistory({ since = 0, limit = 200 } = {}) {
     const safeLimit = Math.max(1, Math.min(500, Number(limit) || 200));
     const safeSince = Number(since) || 0;
     return getAurralHistoryStmt.all(safeSince, safeLimit).map(toEntry);
-  };
+  },
 
-  dbOps.pruneAurralHistory = function ({
-    maxAgeMs = 30 * 24 * 60 * 60 * 1000,
-    maxEntries = 1000,
-  } = {}) {
+  pruneAurralHistory({ maxAgeMs = 30 * 24 * 60 * 60 * 1000, maxEntries = 1000 } = {}) {
     const cutoff = Date.now() - Math.max(0, Number(maxAgeMs) || 0);
     deleteAurralHistoryOlderThanStmt.run(cutoff);
     const count = Number(countAurralHistoryStmt.get()?.count || 0);
@@ -228,5 +232,5 @@ export default function register(dbOps: AurralHistoryOps) {
     if (overflow > 0) {
       deleteOldestAurralHistoryStmt.run(overflow);
     }
-  };
-}
+  },
+};

@@ -60,6 +60,137 @@ const commitCover = (playlistId: string, cover: CoverDraft) => {
 const errorText = (err: unknown, fallback: string) =>
   getApiErrorText(err, "message") || asApiError(err)?.message || fallback;
 
+function resolveGeneratedPick(draft: CoverDraft | null, savedPick: PlaylistCoverPick | null) {
+  if (draft?.kind === "generated") return draft.pick;
+  if (draft) return null;
+  return savedPick;
+}
+
+function resolveCoverPreviewSrc(params: {
+  draft: CoverDraft | null;
+  originalUrl: string | null;
+  generated: PlaylistCoverPick | null;
+  entryId: string;
+  entryName: string;
+  previewTitle: string;
+  artworkUrlFor: (id: string) => string | null;
+}) {
+  if (params.draft?.kind === "upload") return params.draft.url;
+  if (params.draft?.kind === "original") return params.originalUrl;
+  if (params.draft?.kind === "removed") return null;
+  if (params.generated && (params.draft || params.previewTitle !== params.entryName)) {
+    return getPlaylistArtworkPreviewUrl(params.entryId, params.previewTitle, params.generated);
+  }
+  return params.artworkUrlFor(params.entryId);
+}
+
+function resolvePendingCover(
+  draft: CoverDraft | null,
+  renamed: boolean,
+  savedPick: PlaylistCoverPick | null,
+): CoverDraft | null {
+  if (draft) return draft;
+  if (renamed && savedPick) return { kind: "generated", pick: savedPick };
+  return null;
+}
+
+function PlaylistEditTools({
+  disabled,
+  generatedStyle,
+  originalUrl,
+  isOriginalDraft,
+  hasVisibleCover,
+  onShuffle,
+  onToggleStyle,
+  onUploadClick,
+  onSelectOriginal,
+  onRemove,
+}: {
+  disabled: boolean;
+  generatedStyle: PlaylistCoverPick["style"] | undefined;
+  originalUrl: string | null;
+  isOriginalDraft: boolean;
+  hasVisibleCover: boolean;
+  onShuffle: () => void;
+  onToggleStyle: () => void;
+  onUploadClick: () => void;
+  onSelectOriginal: () => void;
+  onRemove: () => void;
+}) {
+  return (
+    <div className="playlist-edit__tools">
+      <button
+        type="button"
+        className="btn btn-ghost btn-sm"
+        disabled={disabled}
+        onClick={onShuffle}
+      >
+        <Shuffle className="artist-icon-sm" />
+        Shuffle
+      </button>
+      <button
+        type="button"
+        className="btn btn-ghost btn-sm"
+        disabled={disabled}
+        onClick={onToggleStyle}
+      >
+        {generatedStyle === "simple" ? "Artist" : "Simple"}
+      </button>
+      <button
+        type="button"
+        className="btn btn-ghost btn-sm"
+        disabled={disabled}
+        onClick={onUploadClick}
+      >
+        <Upload className="artist-icon-sm" />
+        Upload
+      </button>
+      {originalUrl ? (
+        <button
+          type="button"
+          className="btn btn-ghost btn-sm"
+          disabled={disabled || isOriginalDraft}
+          onClick={onSelectOriginal}
+        >
+          Original
+        </button>
+      ) : null}
+      <TooltipButton
+        type="button"
+        className="btn btn-ghost btn-sm btn-icon"
+        aria-label="Remove cover"
+        title="Remove cover"
+        disabled={disabled || !hasVisibleCover}
+        onClick={onRemove}
+      >
+        <Trash2 className="artist-icon-sm" />
+      </TooltipButton>
+    </div>
+  );
+}
+
+function PlaylistEditCoverPreview({
+  visibleSrc,
+  previewTitle,
+  shuffling,
+  onImageError,
+}: {
+  visibleSrc: string | null;
+  previewTitle: string;
+  shuffling: boolean;
+  onImageError: (src: string) => void;
+}) {
+  return (
+    <div className={`playlist-edit__cover${shuffling ? " is-busy" : ""}`}>
+      {visibleSrc ? (
+        <img src={visibleSrc} alt="" onError={() => onImageError(visibleSrc)} />
+      ) : (
+        <span>{(previewTitle || "?").charAt(0).toUpperCase()}</span>
+      )}
+    </div>
+  );
+}
+
 export function PlaylistEditModal({ entry, title, onClose, onRename }: PlaylistEditModalProps) {
   const { showSuccess, showError, showInfo } = useToast();
   const { artworkUrlFor, bumpArtwork } = usePlaylistArtwork();
@@ -91,15 +222,16 @@ export function PlaylistEditModal({ entry, title, onClose, onRename }: PlaylistE
   }, [draft]);
 
   const originalUrl = entry.importSource?.artworkUrl || null;
-  const generated = draft?.kind === "generated" ? draft.pick : draft ? null : savedPick;
-  const src = (() => {
-    if (draft?.kind === "upload") return draft.url;
-    if (draft?.kind === "original") return originalUrl;
-    if (draft?.kind === "removed") return null;
-    if (generated && (draft || previewTitle !== entry.name))
-      return getPlaylistArtworkPreviewUrl(entry.id, previewTitle, generated);
-    return artworkUrlFor(entry.id);
-  })();
+  const generated = resolveGeneratedPick(draft, savedPick);
+  const src = resolveCoverPreviewSrc({
+    draft,
+    originalUrl,
+    generated,
+    entryId: entry.id,
+    entryName: entry.name,
+    previewTitle,
+    artworkUrlFor,
+  });
   const visibleSrc = src && src !== failedSrc ? src : null;
   const disabled = busy !== null;
 
@@ -113,7 +245,6 @@ export function PlaylistEditModal({ entry, title, onClose, onRename }: PlaylistE
           json: { style, previous: generated },
         }),
       );
-      if (!pick) return;
       setDraft({ kind: "generated", pick });
       if (style === "artist" && !pick.artistKey)
         showInfo("No artist photo available. Using a simple cover.");
@@ -141,24 +272,27 @@ export function PlaylistEditModal({ entry, title, onClose, onRename }: PlaylistE
     setDraft({ kind: "upload", file, url: URL.createObjectURL(file) });
   };
 
+  const commitChanges = async (nextName: string, renamed: boolean, cover: CoverDraft | null) => {
+    if (renamed && onRename) await onRename(nextName);
+    if (!cover) return;
+    const result = await commitCover(entry.id, cover);
+    bumpArtwork(entry.id);
+    if ("fallback" in result && result.fallback) {
+      showInfo("No artist photo available. Created a simple cover.");
+    }
+  };
+
   const save = async () => {
     if (busy) return;
     const nextName = name.trim();
     if (!nextName) return setError("Name is required");
     const renamed = onRename !== undefined && nextName !== entry.name;
-    const cover: CoverDraft | null =
-      draft ?? (renamed && savedPick ? { kind: "generated", pick: savedPick } : null);
+    const cover = resolvePendingCover(draft, renamed, savedPick);
     if (!renamed && !cover) return onClose();
     setBusy("save");
     setError("");
     try {
-      if (renamed) await onRename?.(nextName);
-      if (cover) {
-        const result = await commitCover(entry.id, cover);
-        bumpArtwork(entry.id);
-        if ("fallback" in result && result.fallback)
-          showInfo("No artist photo available. Created a simple cover.");
-      }
+      await commitChanges(nextName, renamed, cover);
       showSuccess("Changes saved");
       onClose();
     } catch (err) {
@@ -205,61 +339,24 @@ export function PlaylistEditModal({ entry, title, onClose, onRename }: PlaylistE
         onChange={handleFileChange}
       />
       <div className="playlist-edit">
-        <div className={`playlist-edit__cover${busy === "shuffle" ? " is-busy" : ""}`}>
-          {visibleSrc ? (
-            <img src={visibleSrc} alt="" onError={() => setFailedSrc(visibleSrc)} />
-          ) : (
-            <span>{(previewTitle || "?").charAt(0).toUpperCase()}</span>
-          )}
-        </div>
-        <div className="playlist-edit__tools">
-          <button
-            type="button"
-            className="btn btn-ghost btn-sm"
-            disabled={disabled}
-            onClick={() => shuffle(generated?.style ?? "artist")}
-          >
-            <Shuffle className="artist-icon-sm" />
-            Shuffle
-          </button>
-          <button
-            type="button"
-            className="btn btn-ghost btn-sm"
-            disabled={disabled}
-            onClick={toggleStyle}
-          >
-            {generated?.style === "simple" ? "Artist" : "Simple"}
-          </button>
-          <button
-            type="button"
-            className="btn btn-ghost btn-sm"
-            disabled={disabled}
-            onClick={() => fileInputRef.current?.click()}
-          >
-            <Upload className="artist-icon-sm" />
-            Upload
-          </button>
-          {originalUrl ? (
-            <button
-              type="button"
-              className="btn btn-ghost btn-sm"
-              disabled={disabled || draft?.kind === "original"}
-              onClick={() => setDraft({ kind: "original" })}
-            >
-              Original
-            </button>
-          ) : null}
-          <TooltipButton
-            type="button"
-            className="btn btn-ghost btn-sm btn-icon"
-            aria-label="Remove cover"
-            title="Remove cover"
-            disabled={disabled || !visibleSrc}
-            onClick={() => setDraft({ kind: "removed" })}
-          >
-            <Trash2 className="artist-icon-sm" />
-          </TooltipButton>
-        </div>
+        <PlaylistEditCoverPreview
+          visibleSrc={visibleSrc}
+          previewTitle={previewTitle}
+          shuffling={busy === "shuffle"}
+          onImageError={setFailedSrc}
+        />
+        <PlaylistEditTools
+          disabled={disabled}
+          generatedStyle={generated?.style}
+          originalUrl={originalUrl}
+          isOriginalDraft={draft?.kind === "original"}
+          hasVisibleCover={Boolean(visibleSrc)}
+          onShuffle={() => void shuffle(generated?.style ?? "artist")}
+          onToggleStyle={() => void toggleStyle()}
+          onUploadClick={() => fileInputRef.current?.click()}
+          onSelectOriginal={() => setDraft({ kind: "original" })}
+          onRemove={() => setDraft({ kind: "removed" })}
+        />
         {onRename ? (
           <input
             type="text"
@@ -271,7 +368,7 @@ export function PlaylistEditModal({ entry, title, onClose, onRename }: PlaylistE
             onKeyDown={(event) => {
               if (event.key === "Enter") {
                 event.preventDefault();
-                save();
+                void save();
               }
             }}
             className="input input--tall"

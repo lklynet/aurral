@@ -39,10 +39,10 @@ export function requestMediaWorker<Command extends MediaWorkerCommand>(
   { timeoutMs = 60_000 }: { timeoutMs?: number } = {},
 ): Promise<CommandResult<Command>> {
   const method = `media:${command}`;
-  if (requester) {
-    return requester(method, args, { timeoutMs }) as Promise<CommandResult<Command>>;
-  }
-  return sendWorkerClientRequest(method, args, timeoutMs, "Media worker") as Promise<
-    CommandResult<Command>
-  >;
+  const result = requester
+    ? requester(method, args, { timeoutMs })
+    : sendWorkerClientRequest(method, args, timeoutMs, "Media worker");
+  // The media worker runs exactly this command, so its IPC reply has the command's result type.
+  // oxlint-disable-next-line typescript/no-unsafe-type-assertion
+  return result as Promise<CommandResult<Command>>;
 }

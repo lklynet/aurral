@@ -1,4 +1,5 @@
 import type { ShareManifest } from "../../../lib/shareManifest.ts";
+import { getClipboard } from "./browserCapabilities.ts";
 
 const PENDING_SHARE_KEY = "aurral:pending-share-import";
 
@@ -64,9 +65,10 @@ export async function shareLink(url: string, title: string) {
 }
 
 export async function copyText(text: string) {
-  if (typeof navigator !== "undefined" && typeof navigator.clipboard?.writeText === "function") {
+  const clipboard = getClipboard();
+  if (clipboard && typeof clipboard.writeText === "function") {
     try {
-      await navigator.clipboard.writeText(text);
+      await clipboard.writeText(text);
       return true;
     } catch {}
   }

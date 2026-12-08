@@ -51,6 +51,11 @@ const withFreshDate = (album: CatalogueAlbum) => {
   };
 };
 
+function albumReleaseStatuses(album?: CatalogueAlbum | null) {
+  const releases = album?.releases ?? [];
+  return [...new Set(releases.map((release) => release.status).filter(Boolean))];
+}
+
 function artistAlbumClassification(
   album?: CatalogueAlbum | null,
   ref?: NonNullable<CatalogueArtist["Albums"]>[number],
@@ -58,53 +63,76 @@ function artistAlbumClassification(
   return {
     type: album?.type ?? ref?.Type ?? "Album",
     secondaryTypes: album?.secondarytypes ?? ref?.SecondaryTypes ?? [],
-    releaseStatuses: ref?.ReleaseStatuses ?? [
-      ...new Set((album?.releases ?? []).map((release) => release.status).filter(Boolean)),
-    ],
+    releaseStatuses: ref?.ReleaseStatuses ?? albumReleaseStatuses(album),
+  };
+}
+
+function recordAppearsOnTracks(
+  album: CatalogueAlbum,
+  catalogueData: typeof catalogue,
+  byArtist: Map<string, Map<string, CatalogueAlbum>>,
+) {
+  const ownerIds = new Set(
+    [album.artistid, ...(album.artists ?? []).map((a) => a.id)].filter(Boolean),
+  );
+  for (const release of album.releases ?? []) {
+    for (const track of release.tracks ?? []) {
+      const artistId = track.artistid ?? "";
+      if (!artistId || ownerIds.has(artistId) || !catalogueData.artists.has(artistId)) continue;
+      let seen = byArtist.get(artistId);
+      if (!seen) {
+        seen = new Map();
+        byArtist.set(artistId, seen);
+      }
+      seen.set(album.id, album);
+    }
+  }
+}
+
+function collectAppearsOnAlbums(catalogueData: typeof catalogue) {
+  const byArtist = new Map<string, Map<string, CatalogueAlbum>>();
+  for (const album of catalogueData.albums.values()) {
+    recordAppearsOnTracks(album, catalogueData, byArtist);
+  }
+  return byArtist;
+}
+
+function albumCoverUrl(album: CatalogueAlbum | null | undefined) {
+  return selectAlbumCover(toV1Images(album?.images))?.url ?? null;
+}
+
+function albumTrackCount(
+  album: CatalogueAlbum | null | undefined,
+  indexedAlbum: ReturnType<Music["albumById"]["get"]>,
+) {
+  if (indexedAlbum) return indexedAlbum.tracks.length;
+  return album?.releases?.[0]?.track_count ?? null;
+}
+
+function buildAppearsOnEntry(raw: CatalogueAlbum, catalogueData: typeof catalogue, indexed: Music) {
+  const album = withFreshDate(raw);
+  const owner = album.artistid ? catalogueData.artists.get(album.artistid) : undefined;
+  return {
+    id: album.id,
+    title: album.title,
+    ...artistAlbumClassification(album),
+    firstReleaseDate: album.releasedate ?? null,
+    rating: toV1Rating(album.rating),
+    cover: albumCoverUrl(album),
+    trackCount: albumTrackCount(album, indexed.albumById.get(album.id)),
+    listeners: shownListeners(album.rating),
+    artistId: owner ? owner.id : (album.artistid ?? null),
+    artistName: owner ? owner.artistname : "",
   };
 }
 
 function buildAppearsOn(catalogueData: typeof catalogue, indexed: Music) {
-  const byArtist = new Map<string, Map<string, CatalogueAlbum>>();
-  for (const album of catalogueData.albums.values()) {
-    const ownerIds = new Set(
-      [album.artistid, ...(album.artists ?? []).map((a) => a.id)].filter(Boolean),
-    );
-    for (const release of album.releases ?? []) {
-      for (const track of release.tracks ?? []) {
-        const artistId = track.artistid ?? "";
-        if (!artistId || ownerIds.has(artistId) || !catalogueData.artists.has(artistId)) continue;
-        let seen = byArtist.get(artistId);
-        if (!seen) {
-          seen = new Map();
-          byArtist.set(artistId, seen);
-        }
-        if (!seen.has(album.id)) seen.set(album.id, album);
-      }
-    }
-  }
+  const byArtist = collectAppearsOnAlbums(catalogueData);
   const result = new Map<string, Record<string, unknown>[]>();
   for (const [artistId, albums] of byArtist) {
     result.set(
       artistId,
-      [...albums.values()].map((raw) => {
-        const album = withFreshDate(raw);
-        const owner = catalogueData.artists.get(album.artistid ?? "");
-        const indexedAlbum = indexed.albumById.get(album.id);
-        const images = toV1Images(album.images);
-        return {
-          id: album.id,
-          title: album.title,
-          ...artistAlbumClassification(album),
-          firstReleaseDate: album.releasedate ?? null,
-          rating: toV1Rating(album.rating),
-          cover: selectAlbumCover(images)?.url ?? null,
-          trackCount: indexedAlbum?.tracks.length ?? album.releases?.[0]?.track_count ?? null,
-          listeners: shownListeners(album.rating),
-          artistId: owner?.id ?? album.artistid ?? null,
-          artistName: owner?.artistname ?? "",
-        };
-      }),
+      [...albums.values()].map((raw) => buildAppearsOnEntry(raw, catalogueData, indexed)),
     );
   }
   return result;
@@ -117,24 +145,24 @@ function artistBestImage(artist: CatalogueArtist | undefined) {
   return selectBestArtistImage(toV1Images(artist.images))?.url ?? null;
 }
 
+function buildV1ArtistAlbumRef(ref: NonNullable<CatalogueArtist["Albums"]>[number]) {
+  const rawAlbum = catalogue.albums.get(ref.Id);
+  const album = rawAlbum ? withFreshDate(rawAlbum) : null;
+  return {
+    id: ref.Id,
+    title: album ? album.title : (ref.Title ?? ""),
+    ...artistAlbumClassification(album, ref),
+    firstReleaseDate: album ? (album.releasedate ?? null) : null,
+    rating: toV1Rating(album?.rating),
+    cover: albumCoverUrl(album),
+    trackCount: albumTrackCount(album, music.albumById.get(ref.Id)),
+    listeners: shownListeners(album?.rating),
+  };
+}
+
 function buildV1Artist(artist: CatalogueArtist) {
   const indexed = music.artistById.get(artist.id);
-  const albums = (artist.Albums ?? []).map((ref) => {
-    const rawAlbum = catalogue.albums.get(ref.Id);
-    const album = rawAlbum ? withFreshDate(rawAlbum) : null;
-    const indexedAlbum = music.albumById.get(ref.Id);
-    const images = toV1Images(album?.images);
-    return {
-      id: ref.Id,
-      title: album?.title ?? ref.Title ?? "",
-      ...artistAlbumClassification(album, ref),
-      firstReleaseDate: album?.releasedate ?? null,
-      rating: toV1Rating(album?.rating),
-      cover: selectAlbumCover(images)?.url ?? null,
-      trackCount: indexedAlbum?.tracks.length ?? album?.releases?.[0]?.track_count ?? null,
-      listeners: shownListeners(album?.rating),
-    };
-  });
+  const albums = (artist.Albums ?? []).map(buildV1ArtistAlbumRef);
   const topTracks = (indexed?.albums ?? [])
     .flatMap((album) =>
       album.tracks.slice(0, 3).map((track, index) => ({
@@ -215,32 +243,149 @@ const limitOf = (params: URLSearchParams, fallback: number) => {
   return Number.isFinite(limit) && limit > 0 ? Math.min(limit, 100) : fallback;
 };
 
-createServer((request, response) => {
-  const url = new URL(request.url ?? "/", "http://eden");
-  const [, kind, id] = /^\/v1\/(artist|album)\/([0-9a-f-]{36})$/.exec(url.pathname) ?? [];
-  if (kind === "artist" && id) {
-    const artist = catalogue.artists.get(id);
-    if (artist) return send(response, 200, buildV1Artist(artist));
-    console.log(`not in the Eden catalogue: artist ${id}`);
-    return send(response, 404, { error: "Not in the Eden catalogue" });
+const POOL_STATS_RESPONSE = {
+  version: 1,
+  artists: {
+    total: 412000,
+    medianListeners: 14000,
+    percentiles: [
+      { p: 10, listeners: 300 },
+      { p: 25, listeners: 2000 },
+      { p: 50, listeners: 14000 },
+      { p: 75, listeners: 50000 },
+      { p: 90, listeners: 120000 },
+      { p: 95, listeners: 200000 },
+      { p: 99, listeners: 400000 },
+    ],
+    buckets: [
+      { min: 10, max: 50, share: 0.032 },
+      { min: 50, max: 200, share: 0.068 },
+      { min: 200, max: 1000, share: 0.145 },
+      { min: 1000, max: 5000, share: 0.225 },
+      { min: 5000, max: 25000, share: 0.265 },
+      { min: 25000, max: 100000, share: 0.185 },
+      { min: 100000, max: null, share: 0.08 },
+    ],
+  },
+  genres: [
+    { key: "rock", name: "Rock", share: 0.184 },
+    { key: "pop", name: "Pop", share: 0.162 },
+    { key: "indie-rock", name: "Indie rock", share: 0.118 },
+    { key: "electronic", name: "Electronic", share: 0.112 },
+    { key: "hip-hop", name: "Hip hop", share: 0.095 },
+    { key: "alternative-rock", name: "Alternative rock", share: 0.081 },
+    { key: "metal", name: "Metal", share: 0.068 },
+    { key: "jazz", name: "Jazz", share: 0.044 },
+    { key: "ambient", name: "Ambient", share: 0.039 },
+    { key: "post-punk", name: "Post-punk", share: 0.035 },
+    { key: "shoegaze", name: "Shoegaze", share: 0.029 },
+    { key: "folk", name: "Folk", share: 0.033 },
+  ],
+  decades: [
+    { decade: 1960, share: 0.034 },
+    { decade: 1970, share: 0.088 },
+    { decade: 1980, share: 0.129 },
+    { decade: 1990, share: 0.181 },
+    { decade: 2000, share: 0.21 },
+    { decade: 2010, share: 0.198 },
+    { decade: 2020, share: 0.16 },
+  ],
+};
+
+function respondCatalogueEntity(
+  response: ServerResponse,
+  kind: string,
+  id: string,
+  entity: unknown,
+) {
+  if (entity) {
+    send(response, 200, entity);
+    return;
   }
-  if (kind === "album" && id) {
-    const album = catalogue.albums.get(id);
-    if (album) return send(response, 200, toV1Album(withFreshDate(album), catalogue));
-    console.log(`not in the Eden catalogue: album ${id}`);
-    return send(response, 404, { error: "Not in the Eden catalogue" });
+  console.log(`not in the Eden catalogue: ${kind} ${id}`);
+  send(response, 404, { error: "Not in the Eden catalogue" });
+}
+
+function handleEntityLookup(url: URL, response: ServerResponse): boolean {
+  const [, kind, id] = /^\/v1\/(artist|album)\/([0-9a-f-]{36})$/.exec(url.pathname) ?? [];
+  if (kind && id) {
+    const entity =
+      kind === "artist"
+        ? (() => {
+            const artist = catalogue.artists.get(id);
+            return artist ? buildV1Artist(artist) : null;
+          })()
+        : (() => {
+            const album = catalogue.albums.get(id);
+            return album ? toV1Album(withFreshDate(album), catalogue) : null;
+          })();
+    respondCatalogueEntity(response, kind, id, entity);
+    return true;
+  }
+  const [, legacyKind, legacyId] = /^.*\/(artist|album)\/([0-9a-f-]{36})$/.exec(url.pathname) ?? [];
+  if (!legacyKind || !legacyId) return false;
+  const album = legacyKind === "album" ? catalogue.albums.get(legacyId) : undefined;
+  const entity =
+    legacyKind === "artist" ? catalogue.artists.get(legacyId) : album && withFreshDate(album);
+  respondCatalogueEntity(response, legacyKind, legacyId, entity);
+  return true;
+}
+
+function handleSearchRoute(url: URL, response: ServerResponse): boolean {
+  const query = url.searchParams.get("q") ?? url.searchParams.get("query") ?? "";
+  const limit = limitOf(url.searchParams, 24);
+  if (url.pathname === "/v1/search") {
+    send(response, 200, {
+      artists: searchV1Artists(catalogue, query, limit),
+      albums: searchV1Albums(catalogue, query, "", limit),
+      tracks: searchV1Tracks(catalogue, query, "", limit),
+    });
+    return true;
+  }
+  if (url.pathname === "/v1/search/artist") {
+    send(response, 200, { artists: searchV1Artists(catalogue, query, limit) });
+    return true;
+  }
+  if (url.pathname === "/v1/search/album") {
+    const artist = url.searchParams.get("artist") ?? "";
+    send(response, 200, { albums: searchV1Albums(catalogue, query, artist, limit) });
+    return true;
+  }
+  if (url.pathname === "/v1/search/track") {
+    const artist = url.searchParams.get("artist") ?? "";
+    send(response, 200, { tracks: searchV1Tracks(catalogue, query, artist, limit) });
+    return true;
+  }
+  if (url.pathname.endsWith("/search/artist")) {
+    send(response, 200, searchArtists(catalogue, query, limit));
+    return true;
+  }
+  if (url.pathname.endsWith("/search/album")) {
+    const artist = url.searchParams.get("artist") ?? "";
+    send(response, 200, searchAlbums(catalogue, query, artist, limit));
+    return true;
+  }
+  return false;
+}
+
+function handleCatalogueInfoRoute(url: URL, response: ServerResponse): boolean {
+  if (url.pathname === "/v1/pool-stats") {
+    send(response, 200, POOL_STATS_RESPONSE);
+    return true;
   }
   if (url.pathname === "/v1/genres") {
-    return send(response, 200, { genres: genres.index });
+    send(response, 200, { genres: genres.index });
+    return true;
   }
   if (url.pathname === "/v1/ids") {
     const keys = (url.searchParams.get("keys") ?? "").split(",");
-    return send(response, 200, {
+    send(response, 200, {
       ids: Object.fromEntries(keys.flatMap((key) => linkedIds(key).map((ids) => [key, ids]))),
     });
+    return true;
   }
   if (url.pathname === "/v1/fresh-releases") {
-    return send(response, 200, {
+    send(response, 200, {
       releases: music.fresh.map((album) => {
         const artist = catalogue.artists.get(album.artist.id);
         const ref = artist?.Albums?.find(({ Id }) => Id === album.id);
@@ -255,60 +400,21 @@ createServer((request, response) => {
         };
       }),
     });
+    return true;
   }
   const [, rawSlug] = /^\/v1\/genre\/([^/]+)$/.exec(url.pathname) ?? [];
-  if (rawSlug) {
-    const genre = genres.bySlug.get(decodeURIComponent(rawSlug));
-    return genre ? send(response, 200, genre) : send(response, 404, { error: "Genre not found" });
-  }
+  if (!rawSlug) return false;
+  const genre = genres.bySlug.get(decodeURIComponent(rawSlug));
+  if (genre) send(response, 200, genre);
+  else send(response, 404, { error: "Genre not found" });
+  return true;
+}
 
-  const [, legacyKind, legacyId] = /^.*\/(artist|album)\/([0-9a-f-]{36})$/.exec(url.pathname) ?? [];
-  if (legacyKind && legacyId) {
-    const album = legacyKind === "album" ? catalogue.albums.get(legacyId) : undefined;
-    const entity =
-      legacyKind === "artist" ? catalogue.artists.get(legacyId) : album && withFreshDate(album);
-    if (entity) return send(response, 200, entity);
-    console.log(`not in the Eden catalogue: ${legacyKind} ${legacyId}`);
-    return send(response, 404, { error: "Not in the Eden catalogue" });
-  }
-
-  const query = url.searchParams.get("q") ?? url.searchParams.get("query") ?? "";
-  if (url.pathname === "/v1/search") {
-    const limit = limitOf(url.searchParams, 24);
-    return send(response, 200, {
-      artists: searchV1Artists(catalogue, query, limit),
-      albums: searchV1Albums(catalogue, query, "", limit),
-      tracks: searchV1Tracks(catalogue, query, "", limit),
-    });
-  }
-  if (url.pathname === "/v1/search/artist") {
-    return send(response, 200, {
-      artists: searchV1Artists(catalogue, query, limitOf(url.searchParams, 24)),
-    });
-  }
-  if (url.pathname === "/v1/search/album") {
-    const artist = url.searchParams.get("artist") ?? "";
-    return send(response, 200, {
-      albums: searchV1Albums(catalogue, query, artist, limitOf(url.searchParams, 24)),
-    });
-  }
-  if (url.pathname === "/v1/search/track") {
-    const artist = url.searchParams.get("artist") ?? "";
-    return send(response, 200, {
-      tracks: searchV1Tracks(catalogue, query, artist, limitOf(url.searchParams, 24)),
-    });
-  }
-  if (url.pathname.endsWith("/search/artist")) {
-    return send(response, 200, searchArtists(catalogue, query, limitOf(url.searchParams, 24)));
-  }
-  if (url.pathname.endsWith("/search/album")) {
-    const artist = url.searchParams.get("artist") ?? "";
-    return send(
-      response,
-      200,
-      searchAlbums(catalogue, query, artist, limitOf(url.searchParams, 24)),
-    );
-  }
+createServer((request, response) => {
+  const url = new URL(request.url ?? "/", "http://eden");
+  if (handleEntityLookup(url, response)) return;
+  if (handleCatalogueInfoRoute(url, response)) return;
+  if (handleSearchRoute(url, response)) return;
   if (url.pathname === "/health") {
     return send(response, 200, { artists: catalogue.artists.size, albums: catalogue.albums.size });
   }

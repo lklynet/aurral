@@ -11,13 +11,18 @@ import { resolveAuthenticatedApiAssetUrl } from "../utils/api/core.ts";
 import { browsePlaylistMeta } from "./DiscoverPlaylistSection";
 import { usePlaylistCategories, usePlaylistClaims } from "./usePlaylistShelf";
 
+function resolveCategorySource<T, U, V>(categoryId: string, madeForYou: T, community: U, shelf: V) {
+  if (categoryId === "made-for-you") return madeForYou;
+  if (categoryId === "community") return community;
+  return shelf;
+}
+
 export default function DiscoverPlaylistCategoryPage() {
   const categoryId = useParams().categoryId ?? "";
   const { categories, madeForYou, shelf, community } = usePlaylistCategories();
   const claimOf = usePlaylistClaims();
   const category = categories.find((entry) => entry.id === categoryId);
-  const source =
-    categoryId === "made-for-you" ? madeForYou : categoryId === "community" ? community : shelf;
+  const source = resolveCategorySource(categoryId, madeForYou, community, shelf);
   useDocumentTitle(category?.name ?? "Playlists");
   const tint = useCollectionTint(
     resolveAuthenticatedApiAssetUrl(category?.playlists[0]?.artworkUrl),

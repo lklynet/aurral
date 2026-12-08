@@ -6,6 +6,7 @@ import {
   Menu,
   nativeImage,
   nativeTheme,
+  powerMonitor,
   screen,
   session,
   shell,
@@ -42,10 +43,20 @@ import {
 } from "./desktopLifecycle.ts";
 import { createDesktopSettings, type WindowBounds } from "./desktopSettings.ts";
 import { removeLocalServerData } from "./desktopTeardown.ts";
+import { applyLinuxEarlyStartup } from "./linuxEarlyStartup.ts";
 import { createLocalServer, type ServerLayout } from "./localServer.ts";
 import { createMacSelfReplaceUpdater, resolveMacAppBundle } from "./macUpdater.ts";
+import { LOCAL_SERVER_RECOVERY_FILE } from "./serverRecovery.ts";
 import { createSignIn } from "./signIn.ts";
+import {
+  parseRecoveryAction,
+  readLastStartedVersion,
+  recordSuccessfulStart,
+  renderStartupRecoveryHtml,
+  startupRecoveryDataUrl,
+} from "./startupRecovery.ts";
 import { createUpdates } from "./updates.ts";
+import { clearStaleGpuCaches } from "./userDataCache.ts";
 
 const HUB_ORIGIN = process.env.AURRAL_HUB_ORIGIN ?? "https://aurral.org";
 const RELEASE_HIDDEN_AFTER_MS = 10 * 60_000;
@@ -58,7 +69,9 @@ const ALLOWED_PERMISSIONS = new Set([
   "local-network",
   "local-network-access",
   "loopback-network",
+  "speaker-selection",
 ]);
+const APP_ORIGIN = new URL(APP_URL).origin;
 const isMac = process.platform === "darwin";
 const isLinux = process.platform === "linux";
 const TITLE_BAR_HEIGHT = 64;
@@ -129,21 +142,29 @@ const probe = async (address: string, timeoutMs?: number): Promise<ServerProbe |
   return parseServerProbe(await response.json().catch(() => null));
 };
 
+const readLocalRequestHeaders = (headersInput: unknown) => {
+  const headers = new Headers();
+  const given = isRecord(headersInput) ? headersInput : {};
+  for (const name of ["authorization", "content-type"]) {
+    const value = given[name];
+    if (typeof value === "string") headers.set(name, value);
+  }
+  return headers;
+};
+
 const requestLocalServer = async (request: unknown): Promise<LocalResponse | null> => {
   if (!isRecord(request) || typeof request.url !== "string" || !URL.canParse(request.url)) {
     return null;
   }
   const url = new URL(request.url);
-  const method = request.method === "POST" || request.method === "DELETE" ? request.method : "GET";
   if (url.origin !== DESKTOP_SERVER_ADDRESS || !LOCAL_REQUEST_PATHS.has(url.pathname)) return null;
-  const headers = new Headers();
-  const given = isRecord(request.headers) ? request.headers : {};
-  for (const name of ["authorization", "content-type"]) {
-    const value = given[name];
-    if (typeof value === "string") headers.set(name, value);
-  }
+  const method = request.method === "POST" || request.method === "DELETE" ? request.method : "GET";
   const body = method === "POST" && typeof request.body === "string" ? request.body : undefined;
-  const response = await fetch(url, { method, headers, body }).catch(() => null);
+  const response = await fetch(url, {
+    method,
+    headers: readLocalRequestHeaders(request.headers),
+    body,
+  }).catch(() => null);
   if (!response) return null;
   return {
     status: response.status,
@@ -218,11 +239,85 @@ const readAppManifest = () => {
 const startedHidden = () =>
   process.argv.includes("--hidden") || (isMac && app.getLoginItemSettings().wasOpenedAtLogin);
 
+function buildApplicationMenu(
+  checkForUpdatesFromMenu: () => Promise<void>,
+  adjustZoom: (delta: number | null) => void,
+): MenuItemConstructorOptions[] {
+  const macZoomExtra: MenuItemConstructorOptions[] = isMac
+    ? [
+        {
+          label: "Zoom In",
+          accelerator: "CmdOrCtrl+Shift+=",
+          visible: false,
+          click: () => adjustZoom(0.5),
+        },
+      ]
+    : [];
+  return [
+    isMac
+      ? {
+          label: app.name,
+          submenu: [
+            { role: "about" },
+            { label: "Check for Updates…", click: () => void checkForUpdatesFromMenu() },
+            { type: "separator" },
+            { role: "services" },
+            { type: "separator" },
+            { role: "hide" },
+            { role: "hideOthers" },
+            { role: "unhide" },
+            { type: "separator" },
+            { role: "quit" },
+          ],
+        }
+      : { label: "File", submenu: [{ role: "quit" }] },
+    { role: "editMenu" },
+    {
+      label: "View",
+      submenu: [
+        { role: "reload" },
+        { role: "forceReload" },
+        { role: "toggleDevTools" },
+        { type: "separator" },
+        { label: "Actual Size", accelerator: "CmdOrCtrl+0", click: () => adjustZoom(null) },
+        { label: "Zoom In", accelerator: "CmdOrCtrl+=", click: () => adjustZoom(0.5) },
+        {
+          label: "Zoom In",
+          accelerator: "CmdOrCtrl+Plus",
+          visible: false,
+          click: () => adjustZoom(0.5),
+        },
+        ...macZoomExtra,
+        { label: "Zoom Out", accelerator: "CmdOrCtrl+-", click: () => adjustZoom(-0.5) },
+        { type: "separator" },
+        { role: "togglefullscreen" },
+      ],
+    },
+    { role: "windowMenu" },
+  ];
+}
+
+function registerProcessShutdownHooks(isQuitAllowed: () => boolean) {
+  if (process.platform !== "win32") {
+    for (const signal of ["SIGINT", "SIGTERM"] as const) {
+      process.on(signal, () => app.quit());
+    }
+  }
+  if (isLinux) {
+    process.once("exit", () => {
+      if (!isQuitAllowed()) stopChildProcessesBeforeExit(process.pid);
+      if (process.env.APPIMAGE) stopZygotesBeforeExit(process.pid);
+    });
+  }
+}
+
 function start() {
   const userData = app.getPath("userData");
   const dataDir = path.join(userData, "server");
   const logFile = path.join(app.getPath("logs"), "server.log");
   const { version: aurralVersion, macSelfReplace } = readAppManifest();
+  const currentVersion = aurralVersion ?? app.getVersion();
+  const lastStartedVersion = readLastStartedVersion(userData);
   const settings = createDesktopSettings(
     userData,
     releaseChannel(aurralVersion ?? undefined) === "nightly" ? "nightly" : "stable",
@@ -234,6 +329,8 @@ function start() {
   let closedToTray = false;
   let quitPhase: "running" | "stopping" | "allowed" = "running";
   let quitStartedAt = 0;
+  let startupSucceeded = false;
+  let recoveryContext: { reason: string; detail?: string } | null = null;
 
   const syncMacWindowButtons = (target: BrowserWindow) => {
     if (!isMac || target.isDestroyed() || target.isFullScreen()) return;
@@ -252,6 +349,7 @@ function start() {
     layout: serverLayout(),
     dataDir,
     logFile,
+    recoveryFile: path.join(userData, LOCAL_SERVER_RECOVERY_FILE),
     port: DESKTOP_SERVER_PORT,
     version: aurralVersion,
     // An AppImage mounts at a new path on every launch, so a cache would never hit.
@@ -308,10 +406,30 @@ function start() {
       return { action: "deny" };
     });
     webContents.on("will-navigate", (event, url) => {
-      if (url.startsWith(APP_URL)) return;
+      const recoveryAction = parseRecoveryAction(url);
+      if (recoveryAction) {
+        event.preventDefault();
+        handleRecoveryAction(recoveryAction);
+        return;
+      }
+      if (url.startsWith(APP_URL) || url.startsWith("data:text/html")) return;
       event.preventDefault();
       openExternal(url);
     });
+    webContents.on("did-finish-load", () => {
+      if (!startupSucceeded && webContents.getURL().startsWith(APP_URL)) {
+        startupSucceeded = true;
+        recoveryContext = null;
+        recordSuccessfulStart(userData, currentVersion);
+      }
+    });
+    webContents.on(
+      "did-fail-load",
+      (_event, errorCode, errorDescription, validatedURL, isMainFrame) => {
+        if (!isMainFrame || errorCode === -3 || !validatedURL.startsWith(APP_URL)) return;
+        enterRecovery("The Aurral interface failed to load.", `${errorDescription} (${errorCode})`);
+      },
+    );
     webContents.on("audio-state-changed", scheduleRelease);
     webContents.on("did-change-theme-color", (_event, color) => {
       if (!isMac && color) created.setTitleBarOverlay(titleBarOverlay(color));
@@ -339,6 +457,10 @@ function start() {
         Date.now(),
       );
       rendererCrashTimestamps = nextTimestamps;
+      if (!startupSucceeded && nextTimestamps.length >= 3) {
+        enterRecovery("Aurral crashed repeatedly while starting up.", details.reason);
+        return;
+      }
       reloadTimer = setTimeout(() => {
         reloadTimer = null;
         if (!created.isDestroyed()) created.reload();
@@ -462,11 +584,63 @@ function start() {
       })
     : autoUpdater;
 
+  const renderRecovery = () => {
+    if (!recoveryContext || quitPhase !== "running") return;
+    const target = window && !window.isDestroyed() ? window : createWindow(true);
+    const html = renderStartupRecoveryHtml({
+      version: currentVersion,
+      lastStartedVersion,
+      reason: recoveryContext.reason,
+      detail: recoveryContext.detail,
+      update: updates.state(),
+      hasLogFile: fs.existsSync(logFile),
+    });
+    void target.loadURL(startupRecoveryDataUrl(html));
+    if (!target.isVisible()) target.show();
+  };
+
+  const enterRecovery = (reason: string, detail?: string) => {
+    if (quitPhase !== "running") return;
+    recoveryContext = { reason, detail };
+    renderRecovery();
+    if (updates.state().status === "idle") void updates.check();
+  };
+
+  const retryFromRecovery = () => {
+    recoveryContext = null;
+    if (settings.get().runServer && server.state().status === "failed") {
+      server.start(settings.get().shareOnNetwork);
+    }
+    if (window && !window.isDestroyed()) void window.loadURL(APP_URL);
+    else createWindow(true);
+  };
+
+  const updateFromRecovery = () => {
+    const current = updates.state();
+    if (current.status === "available") void updates.download(true);
+    else if (current.status === "ready") void updates.install();
+    else void updates.check();
+  };
+
+  const handleRecoveryAction = (action: NonNullable<ReturnType<typeof parseRecoveryAction>>) => {
+    const actions: Record<typeof action, () => void> = {
+      retry: retryFromRecovery,
+      update: updateFromRecovery,
+      releases: () => openExternal(desktopDownloadUrl(settings.get().updateChannel)),
+      logs: () => shell.showItemInFolder(logFile),
+      quit: () => app.quit(),
+    };
+    actions[action]();
+  };
+
   const updates = createUpdates({
     updater,
     enabled: app.isPackaged && autoUpdater.isUpdaterActive(),
     channel: settings.get().updateChannel,
-    onChange: (state) => emit("update:changed", state),
+    onChange: (state) => {
+      emit("update:changed", state);
+      if (recoveryContext) renderRecovery();
+    },
     beforeInstall: async () => {
       quitPhase = "stopping";
       quitStartedAt = Date.now();
@@ -592,9 +766,16 @@ function start() {
   session.defaultSession.setPermissionRequestHandler((_contents, permission, callback) =>
     callback(ALLOWED_PERMISSIONS.has(permission)),
   );
-  session.defaultSession.setPermissionCheckHandler((_contents, permission) =>
-    ALLOWED_PERMISSIONS.has(permission),
-  );
+  session.defaultSession.setPermissionCheckHandler((_contents, permission, origin, details) => {
+    if (ALLOWED_PERMISSIONS.has(permission)) return true;
+    // Allow main-frame audio device enumeration without granting microphone capture.
+    return (
+      permission === "media" &&
+      details.mediaType === "audio" &&
+      details.isMainFrame &&
+      (details.requestingUrl?.startsWith(APP_URL) === true || origin === APP_ORIGIN)
+    );
+  });
 
   handleAppProtocol({ webRoot: webRoot() });
 
@@ -672,58 +853,9 @@ function start() {
     }
   };
 
-  const menu: MenuItemConstructorOptions[] = [
-    isMac
-      ? {
-          label: app.name,
-          submenu: [
-            { role: "about" },
-            { label: "Check for Updates…", click: () => void checkForUpdatesFromMenu() },
-            { type: "separator" },
-            { role: "services" },
-            { type: "separator" },
-            { role: "hide" },
-            { role: "hideOthers" },
-            { role: "unhide" },
-            { type: "separator" },
-            { role: "quit" },
-          ],
-        }
-      : { label: "File", submenu: [{ role: "quit" }] },
-    { role: "editMenu" },
-    {
-      label: "View",
-      submenu: [
-        { role: "reload" },
-        { role: "forceReload" },
-        { role: "toggleDevTools" },
-        { type: "separator" },
-        { label: "Actual Size", accelerator: "CmdOrCtrl+0", click: () => adjustZoom(null) },
-        { label: "Zoom In", accelerator: "CmdOrCtrl+=", click: () => adjustZoom(0.5) },
-        {
-          label: "Zoom In",
-          accelerator: "CmdOrCtrl+Plus",
-          visible: false,
-          click: () => adjustZoom(0.5),
-        },
-        ...(isMac
-          ? [
-              {
-                label: "Zoom In",
-                accelerator: "CmdOrCtrl+Shift+=",
-                visible: false,
-                click: () => adjustZoom(0.5),
-              },
-            ]
-          : []),
-        { label: "Zoom Out", accelerator: "CmdOrCtrl+-", click: () => adjustZoom(-0.5) },
-        { type: "separator" },
-        { role: "togglefullscreen" },
-      ],
-    },
-    { role: "windowMenu" },
-  ];
-  Menu.setApplicationMenu(Menu.buildFromTemplate(menu));
+  Menu.setApplicationMenu(
+    Menu.buildFromTemplate(buildApplicationMenu(checkForUpdatesFromMenu, adjustZoom)),
+  );
 
   app.on("second-instance", showWindow);
   app.on("activate", showWindow);
@@ -748,33 +880,33 @@ function start() {
     });
   });
 
-  if (process.platform !== "win32") {
-    for (const signal of ["SIGINT", "SIGTERM"] as const) {
-      process.on(signal, () => app.quit());
-    }
-  }
-  if (isLinux) {
-    process.once("exit", () => {
-      if (quitPhase !== "allowed") stopChildProcessesBeforeExit(process.pid);
-      if (process.env.APPIMAGE) stopZygotesBeforeExit(process.pid);
-    });
-  }
+  registerProcessShutdownHooks(() => quitPhase === "allowed");
 
-  if (settings.get().runServer) server.start(settings.get().shareOnNetwork);
-  if (settings.get().openAtLogin && isLinux) applyOpenAtLogin(true);
-  nativeTheme.themeSource = "dark";
-  createTray();
-  if (!startedHidden()) createWindow(true);
-  else if (isMac) app.dock?.hide();
-  if (!useMacSelfReplace) {
-    autoUpdater.on("download-progress", ({ percent }) => updates.onProgress(percent));
-    autoUpdater.on("error", () => updates.onError());
-  }
-  void updates.start();
+  const bootDesktopServices = () => {
+    const currentSettings = settings.get();
+    if (currentSettings.runServer) server.start(currentSettings.shareOnNetwork);
+    if (currentSettings.openAtLogin && isLinux) applyOpenAtLogin(true);
+    nativeTheme.themeSource = "dark";
+    createTray();
+    if (!startedHidden()) createWindow(true);
+    else if (isMac) app.dock?.hide();
+    if (!useMacSelfReplace) {
+      autoUpdater.on("download-progress", ({ percent }) => updates.onProgress(percent));
+      autoUpdater.on("error", () => updates.onError());
+    }
+    powerMonitor.on("resume", () => void updates.checkQuiet());
+    void updates.start();
+  };
+
+  bootDesktopServices();
 }
 
 registerAppScheme();
 if (!app.isPackaged) app.setPath("userData", path.join(app.getAppPath(), ".data"));
+clearStaleGpuCaches(app.getPath("userData"), process.versions.electron);
+if (isLinux) {
+  applyLinuxEarlyStartup({ stateDir: app.getPath("userData"), commandLine: app.commandLine });
+}
 if (process.platform === "win32") app.setAppUserModelId("org.aurral.desktop");
 if (isLinux) app.setDesktopName("aurral.desktop");
 

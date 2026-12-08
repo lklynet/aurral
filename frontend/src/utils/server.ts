@@ -17,16 +17,21 @@ type ServerList = { active: string | null; servers: SavedServer[] };
 
 const SERVERS_KEY = "aurral.servers";
 
+const isOptionalString = (value: unknown) => value === undefined || typeof value === "string";
+
+const isOptionalStringArray = (value: unknown) =>
+  value === undefined ||
+  (Array.isArray(value) && value.every((entry) => typeof entry === "string"));
+
 const isSavedServer = (value: unknown): value is SavedServer =>
   isRecord(value) &&
   typeof value.address === "string" &&
   typeof value.token === "string" &&
   typeof value.username === "string" &&
-  (value.name === undefined || typeof value.name === "string") &&
-  (value.instanceId === undefined || typeof value.instanceId === "string") &&
-  (value.connectUrl === undefined || typeof value.connectUrl === "string") &&
-  (value.lanHints === undefined ||
-    (Array.isArray(value.lanHints) && value.lanHints.every((entry) => typeof entry === "string")));
+  isOptionalString(value.name) &&
+  isOptionalString(value.instanceId) &&
+  isOptionalString(value.connectUrl) &&
+  isOptionalStringArray(value.lanHints);
 
 export const readServers = (): ServerList => {
   try {

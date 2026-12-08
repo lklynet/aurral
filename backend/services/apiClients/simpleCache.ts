@@ -29,7 +29,7 @@ function scheduleIdleSweep(registration: CacheRegistration) {
       idleSweepTimer = null;
     }
   }, SWEEP_INTERVAL_MS);
-  idleSweepTimer.unref?.();
+  idleSweepTimer.unref();
 }
 
 export default function createCache<Value = unknown>(

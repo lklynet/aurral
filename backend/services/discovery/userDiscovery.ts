@@ -74,7 +74,7 @@ const ensureUserRefresh = (
   const refreshState = getDiscoveryRefreshState(userCache.metadata);
   if (refreshState.pending || refreshState.running) return;
   const lastUpdatedMs = Date.parse(userCache.lastUpdated || "") || 0;
-  const finishedAt = Number(userCache.metadata?.refreshFinishedAt) || 0;
+  const finishedAt = Number(userCache.metadata.refreshFinishedAt) || 0;
   const needsRefresh = !lastUpdatedMs || Date.now() - lastUpdatedMs > DISCOVERY_REFRESH_MS;
   if (!needsRefresh || Date.now() - finishedAt < FAILED_REFRESH_BACKOFF_MS) return;
   requestUserDiscoveryRefresh(userId, {
@@ -124,13 +124,42 @@ export function getDiscoveryStatus(userId: number | null) {
   const user = getDiscoveryRefreshState(userSource?.metadata);
   const active = describeActiveRefresh(global, user);
   const latestFinished = user.finishedAt > global.finishedAt ? user : global;
+  const lastUpdated = userSource?.lastUpdated || globalSource.lastUpdated || null;
+  if (active) {
+    return {
+      isUpdating: true,
+      updatePhase: active.updatePhase,
+      updateProgress: active.updateProgress,
+      updateProgressMessage: active.updateProgressMessage,
+      lastUpdated,
+      error: null,
+    };
+  }
   return {
-    isUpdating: Boolean(active),
-    updatePhase: active?.updatePhase || null,
-    updateProgress: active?.updateProgress ?? null,
-    updateProgressMessage: active?.updateProgressMessage || null,
-    lastUpdated: userSource?.lastUpdated || globalSource.lastUpdated || null,
-    error: active ? null : latestFinished.error,
+    isUpdating: false,
+    updatePhase: null,
+    updateProgress: null,
+    updateProgressMessage: null,
+    lastUpdated,
+    error: latestFinished.error,
+  };
+}
+
+function buildUserDiscoveryMetadata(
+  source: Partial<ReturnType<typeof getDiscoveryCache>>,
+  blockedTags: Set<string>,
+) {
+  return {
+    basedOn: (source.basedOn || []).filter((seed) => seed.source !== STARTER_SEED_SOURCE),
+    topTags: withoutBlockedTags(source.topTags || [], blockedTags),
+    topGenres: withoutBlockedTags(source.topGenres || [], blockedTags),
+    lastUpdated: source.lastUpdated || null,
+    recommendationQuality: source.recommendationQuality || null,
+    isEnriching: source.isEnriching === true,
+    discoveryRunId: source.discoveryRunId || null,
+    enrichmentStartedAt: source.enrichmentStartedAt || null,
+    enrichmentCompletedAt: source.enrichmentCompletedAt || null,
+    enrichmentProgressMessage: source.enrichmentProgressMessage || null,
   };
 }
 
@@ -164,7 +193,7 @@ export function getUserDiscovery(userId: number | null, limit = 50, offset = 0) 
     blockedTags,
     isVisible,
   });
-  const globalTop = (globalCache.globalTop || []).filter(isVisible).map(withArtistRouteId);
+  const globalTop = globalCache.globalTop.filter(isVisible).map(withArtistRouteId);
 
   const limitClamped = Math.max(limit, 1);
   const offsetClamped = Math.max(offset, 0);
@@ -176,16 +205,7 @@ export function getUserDiscovery(userId: number | null, limit = 50, offset = 0) 
         : recommendations,
       recommendationCount: recommendations.length,
       globalTop,
-      basedOn: (source.basedOn || []).filter((seed) => seed.source !== STARTER_SEED_SOURCE),
-      topTags: withoutBlockedTags(source.topTags || [], blockedTags),
-      topGenres: withoutBlockedTags(source.topGenres || [], blockedTags),
-      lastUpdated: source.lastUpdated || null,
-      recommendationQuality: source.recommendationQuality || null,
-      isEnriching: source.isEnriching === true,
-      discoveryRunId: source.discoveryRunId || null,
-      enrichmentStartedAt: source.enrichmentStartedAt || null,
-      enrichmentCompletedAt: source.enrichmentCompletedAt || null,
-      enrichmentProgressMessage: source.enrichmentProgressMessage || null,
+      ...buildUserDiscoveryMetadata(source, blockedTags),
       configured: true,
       provider: MUSIC_DATA_SOURCE,
       discoveryMode,

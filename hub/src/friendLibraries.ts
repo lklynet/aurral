@@ -212,7 +212,7 @@ export async function offerFriendLibrary(
     )
     .bind(id, link.id, granteeAccountId, now, link.instance_id, CONNECT_MAX_FRIEND_SHARES)
     .run();
-  if ((inserted.meta.changes ?? 0) === 0) {
+  if (inserted.meta.changes === 0) {
     return { ok: false, error: "connect_limit_reached" };
   }
 
@@ -309,7 +309,7 @@ export async function removeFriendLibrary(
     )
     .bind(grantId, link.id, link.account_id, link.instance_id)
     .run();
-  return (result.meta.changes ?? 0) > 0;
+  return result.meta.changes > 0;
 }
 
 export async function mintFriendLibraryToken(

@@ -87,13 +87,8 @@ export function usePlaylistClaims() {
     select: (status) =>
       new Map(
         status.staticPlaylists.flatMap(({ ownerUserId, importSource }) =>
-          ownerUserId === user?.id && importSource?.externalId
-            ? [
-                [
-                  `${importSource.provider}:${importSource.externalId}`,
-                  importSource.syncEnabled ? "synced" : "saved",
-                ] as const,
-              ]
+          ownerUserId === user?.id && importSource?.syncEnabled && importSource.externalId
+            ? [[`${importSource.provider}:${importSource.externalId}`, "synced"] as const]
             : [],
         ),
       ),

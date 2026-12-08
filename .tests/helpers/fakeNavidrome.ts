@@ -16,12 +16,14 @@ export function createFakeNavidrome({
   scrobbles = [],
   playlists = [],
   starred = {},
+  scrobbleHistory = true,
 }: {
   password?: string;
   songs?: Song[];
   scrobbles?: Scrobble[];
   playlists?: string[];
   starred?: Starred;
+  scrobbleHistory?: boolean;
 } = {}) {
   const state = { songs, scrobbles, playlists, starred, fetch: fetchResponse };
   const subsonic = (params: URLSearchParams, body: Record<string, unknown>) => {
@@ -45,7 +47,7 @@ export function createFakeNavidrome({
         typeof body === "object" && body && "password" in body && body.password === password;
       return valid ? json({ token: "native-token" }) : json({ error: "Invalid credentials" }, 401);
     }
-    if (url.pathname === "/api/scrobble") {
+    if (url.pathname === "/api/scrobble" && scrobbleHistory) {
       const from = Number(params.get("from")) * 1000;
       const to = Number(params.get("to")) * 1000;
       const rows = state.scrobbles.filter(

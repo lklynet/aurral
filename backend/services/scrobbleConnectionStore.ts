@@ -17,6 +17,7 @@ const providersOf = (value: unknown): v.InferOutput<typeof providersSchema> =>
 type PublicConnectionStatus = {
   connected: boolean;
   displayName: string | null;
+  baseUrl: string | null;
   connectedAt: number | null;
 };
 
@@ -57,6 +58,8 @@ const decryptToken = (token: string) => decryptWithKey(token, getEncryptionKey()
 const isWebUrl = (value: string) =>
   URL.canParse(value) && ["http:", "https:"].includes(new URL(value).protocol);
 
+const trimmedOrNull = (value: unknown) => String(value || "").trim() || null;
+
 const normalize = (provider: ScrobbleProvider, raw: unknown) => {
   if (!PROVIDERS.has(provider) || !v.is(storedConnectionSchema, raw)) return null;
   const token = decryptToken(raw.token);
@@ -65,9 +68,9 @@ const normalize = (provider: ScrobbleProvider, raw: unknown) => {
   return {
     provider,
     token,
-    connectionRevision: String(raw.connectionRevision || raw.connectedAt || "").trim() || null,
-    displayName: String(raw.displayName || "").trim() || null,
-    baseUrl: String(raw.baseUrl || "").trim() || null,
+    connectionRevision: trimmedOrNull(raw.connectionRevision || raw.connectedAt),
+    displayName: trimmedOrNull(raw.displayName),
+    baseUrl: trimmedOrNull(raw.baseUrl),
     connectedAt: Number(raw.connectedAt) || null,
   };
 };
@@ -86,7 +89,10 @@ export const scrobbleConnectionStore = {
           const connection = normalize(provider, raw[provider]);
           return connection ? [provider, connection] : null;
         })
-        .filter(Boolean) as [ScrobbleProvider, NonNullable<ReturnType<typeof normalize>>][],
+        .filter(
+          (entry): entry is [ScrobbleProvider, NonNullable<ReturnType<typeof normalize>>] =>
+            entry !== null,
+        ),
     );
   },
 
@@ -98,9 +104,10 @@ export const scrobbleConnectionStore = {
         ? {
             connected: true,
             displayName: connection.displayName,
+            baseUrl: connection.baseUrl,
             connectedAt: connection.connectedAt,
           }
-        : { connected: false, displayName: null, connectedAt: null };
+        : { connected: false, displayName: null, baseUrl: null, connectedAt: null };
     };
     return {
       listenbrainz: status("listenbrainz"),
@@ -124,8 +131,10 @@ export const scrobbleConnectionStore = {
     const key = userKey(userId);
     const providers = providersOf(store[key]);
     store[key] = providers;
+    const encryptedToken = encryptToken(safeToken);
+    if (!encryptedToken) throw new Error("Could not encrypt scrobble token");
     providers[provider] = {
-      token: encryptToken(safeToken)!,
+      token: encryptedToken,
       connectionRevision: crypto.randomUUID(),
       displayName: String(displayName || "").trim() || null,
       baseUrl: String(baseUrl || "").trim() || null,

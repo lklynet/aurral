@@ -16,9 +16,17 @@ const text = v.pipe(
 );
 const plays = v.pipe(v.number(), v.integer(), v.minValue(1));
 const count = v.pipe(v.number(), v.integer(), v.minValue(0));
+const rate = v.pipe(v.number(), v.minValue(0), v.maxValue(1));
 const mbid = v.nullish(v.pipe(v.string(), v.regex(MBID_PATTERN)));
 const top = <Entries extends v.ObjectEntries>(entries: Entries) =>
   v.pipe(v.array(v.object({ ...entries, plays })), v.maxLength(TOP_LIMIT));
+const obscurityArtistSchema = v.object({ name: text, listeners: count });
+const obscuritySchema = v.object({
+  medianListeners: count,
+  sampledArtists: count,
+  deepest: v.nullish(obscurityArtistSchema),
+  mainstream: v.nullish(obscurityArtistSchema),
+});
 
 export const nowPlayingSchema = v.object({
   title: text,
@@ -38,6 +46,36 @@ export const topPlaysSchema = v.object({
       minutes: count,
       artists: count,
       hours: v.pipe(v.array(count), v.length(24)),
+      uniqueTracks: v.optional(count),
+      streakDays: v.optional(count),
+      albumPlayRate: v.optional(rate),
+      discoveryRate: v.optional(rate),
+      heatmap: v.optional(v.pipe(v.array(count), v.length(168))),
+      genres: v.optional(
+        v.pipe(
+          v.array(
+            v.object({
+              key: text,
+              name: text,
+              share: rate,
+              artists: v.optional(v.pipe(v.array(v.object({ name: text, mbid })), v.maxLength(3))),
+            }),
+          ),
+          v.maxLength(12),
+        ),
+      ),
+      decades: v.optional(
+        v.pipe(
+          v.array(
+            v.object({
+              decade: v.pipe(v.number(), v.integer(), v.minValue(1900), v.maxValue(2100)),
+              share: rate,
+            }),
+          ),
+          v.maxLength(12),
+        ),
+      ),
+      obscurity: v.optional(v.nullish(obscuritySchema)),
     }),
   ),
 });
@@ -139,16 +177,191 @@ const sum = <Entry extends { plays: number }>(
 
 const lower = (...parts: string[]) => parts.map((part) => part.toLowerCase()).join("\u0000");
 
+const weightedAverage = <Entry>(
+  items: Entry[],
+  value: (entry: Entry) => number | undefined,
+  weight: (entry: Entry) => number,
+) => {
+  let sumValue = 0;
+  let sumWeight = 0;
+  for (const item of items) {
+    const v = value(item);
+    if (v === undefined) continue;
+    const w = Math.max(1, weight(item));
+    sumValue += v * w;
+    sumWeight += w;
+  }
+  return sumWeight > 0 ? Math.round((sumValue / sumWeight) * 1000) / 1000 : undefined;
+};
+
+type NonNullStats = NonNullable<TopPlays["stats"]>;
+
+type MergedGenre = {
+  key: string;
+  name: string;
+  weight: number;
+  artists: Map<string, { name: string; mbid?: string | null; score: number }>;
+};
+
+function mergeGenreArtists(
+  target: MergedGenre["artists"],
+  artists: { name: string; mbid?: string | null }[] | undefined,
+  baseWeight: number,
+) {
+  if (!artists?.length) return;
+  for (const [index, artist] of artists.entries()) {
+    const key = artist.name.toLowerCase();
+    const prev = target.get(key);
+    const boost = baseWeight * (3 - Math.min(2, index));
+    target.set(key, {
+      name: prev?.name ?? artist.name,
+      mbid: prev?.mbid ?? artist.mbid,
+      score: (prev?.score ?? 0) + boost,
+    });
+  }
+}
+
+function mergeWeightedGenres(stats: NonNullStats[]) {
+  const genreTotals = new Map<string, MergedGenre>();
+  let genreWeight = 0;
+  for (const each of stats) {
+    if (!each.genres?.length) continue;
+    const w = Math.max(1, each.plays);
+    genreWeight += w;
+    for (const genre of each.genres) {
+      const entry: MergedGenre = genreTotals.get(genre.key) ?? {
+        key: genre.key,
+        name: genre.name,
+        weight: 0,
+        artists: new Map(),
+      };
+      const shareWeight = genre.share * w;
+      entry.weight += shareWeight;
+      mergeGenreArtists(entry.artists, genre.artists, shareWeight);
+      genreTotals.set(genre.key, entry);
+    }
+  }
+  if (genreWeight <= 0) return undefined;
+  return [...genreTotals.values()]
+    .map((entry) => {
+      const artists = [...entry.artists.values()]
+        .sort((a, b) => b.score - a.score || a.name.localeCompare(b.name))
+        .slice(0, 3)
+        .map((artist) => ({ name: artist.name, ...(artist.mbid && { mbid: artist.mbid }) }));
+      return {
+        key: entry.key,
+        name: entry.name,
+        share: Math.round((entry.weight / genreWeight) * 10000) / 10000,
+        ...(artists.length && { artists }),
+      };
+    })
+    .sort((a, b) => b.share - a.share || a.key.localeCompare(b.key))
+    .slice(0, 12);
+}
+
+function mergeWeightedDecades(stats: NonNullStats[]) {
+  const decadeTotals = new Map<number, number>();
+  let decadeWeight = 0;
+  for (const each of stats) {
+    if (!each.decades?.length) continue;
+    const w = Math.max(1, each.plays);
+    decadeWeight += w;
+    for (const decade of each.decades) {
+      decadeTotals.set(decade.decade, (decadeTotals.get(decade.decade) ?? 0) + decade.share * w);
+    }
+  }
+  if (decadeWeight <= 0) return undefined;
+  return [...decadeTotals.entries()]
+    .map(([decade, weight]) => ({
+      decade,
+      share: Math.round((weight / decadeWeight) * 10000) / 10000,
+    }))
+    .sort((a, b) => a.decade - b.decade)
+    .slice(0, 12);
+}
+
+function mergeObscurities(stats: NonNullStats[]) {
+  const obscurities = stats.flatMap((each) =>
+    each.obscurity ? [{ obscurity: each.obscurity, weight: Math.max(1, each.plays) }] : [],
+  );
+  if (!obscurities.length) return undefined;
+  const ordered = [...obscurities].sort(
+    (a, b) => a.obscurity.medianListeners - b.obscurity.medianListeners,
+  );
+  const totalWeight = ordered.reduce((acc, row) => acc + row.weight, 0);
+  let cumulative = 0;
+  let medianListeners = ordered[0]?.obscurity.medianListeners ?? 0;
+  for (const row of ordered) {
+    cumulative += row.weight;
+    if (cumulative * 2 >= totalWeight) {
+      medianListeners = row.obscurity.medianListeners;
+      break;
+    }
+  }
+  const deepest =
+    obscurities
+      .flatMap((row) => (row.obscurity.deepest ? [row.obscurity.deepest] : []))
+      .sort((a, b) => a.listeners - b.listeners)[0] ?? null;
+  const mainstreamCandidate =
+    obscurities
+      .flatMap((row) => {
+        const candidate = row.obscurity.mainstream ?? row.obscurity.deepest;
+        return candidate ? [candidate] : [];
+      })
+      .sort((a, b) => b.listeners - a.listeners)[0] ?? null;
+  const mainstream =
+    mainstreamCandidate && (!deepest || mainstreamCandidate.name !== deepest.name)
+      ? mainstreamCandidate
+      : null;
+  return {
+    medianListeners,
+    sampledArtists: Math.max(...obscurities.map((row) => row.obscurity.sampledArtists)),
+    deepest,
+    mainstream,
+  };
+}
+
 const mergeStats = (snapshots: TopPlays[]) => {
   const stats = snapshots.flatMap((top) => (top.stats ? [top.stats] : []));
   if (!stats.length) return null;
+  const totalPlays = stats.reduce((total, each) => total + each.plays, 0);
+  const heatmaps = stats.flatMap((each) => (each.heatmap ? [each.heatmap] : []));
+  const uniqueTracks = stats.flatMap((each) =>
+    each.uniqueTracks !== undefined ? [each.uniqueTracks] : [],
+  );
+  const streaks = stats.flatMap((each) => (each.streakDays !== undefined ? [each.streakDays] : []));
+  const albumPlayRate = weightedAverage(
+    stats,
+    (each) => each.albumPlayRate,
+    (each) => each.plays,
+  );
+  const discoveryRate = weightedAverage(
+    stats,
+    (each) => each.discoveryRate,
+    (each) => each.plays,
+  );
+  const genres = mergeWeightedGenres(stats);
+  const decades = mergeWeightedDecades(stats);
+  const obscurity = mergeObscurities(stats);
   return {
-    plays: stats.reduce((total, each) => total + each.plays, 0),
+    plays: totalPlays,
     minutes: stats.reduce((total, each) => total + each.minutes, 0),
     artists: Math.max(...stats.map((each) => each.artists)),
     hours: Array.from({ length: 24 }, (_, hour) =>
       stats.reduce((total, each) => total + (each.hours[hour] ?? 0), 0),
     ),
+    ...(uniqueTracks.length && { uniqueTracks: Math.max(...uniqueTracks) }),
+    ...(streaks.length && { streakDays: Math.max(...streaks) }),
+    ...(albumPlayRate !== undefined && { albumPlayRate }),
+    ...(discoveryRate !== undefined && { discoveryRate }),
+    ...(heatmaps.length === stats.length && {
+      heatmap: Array.from({ length: 168 }, (_, slot) =>
+        heatmaps.reduce((total, each) => total + (each[slot] ?? 0), 0),
+      ),
+    }),
+    ...(genres && { genres }),
+    ...(decades && { decades }),
+    ...(obscurity && { obscurity }),
   };
 };
 
@@ -172,6 +385,27 @@ export function mergeTopPlays(snapshots: TopPlays[]): TopPlays | null {
       TOP_LIMIT,
     ),
   };
+}
+
+function applyFriendListeningRow(
+  entry: Omit<Listening, "topPlays"> & { until: number; snapshots: TopPlays[] },
+  row: ListeningRow,
+  now: number,
+) {
+  const playing = stored(storedNowPlaying, row.now_playing);
+  if (playing) {
+    const until = row.playing_until ?? 0;
+    if (until > now && until > entry.until) {
+      Object.assign(entry, { until, nowPlaying: playing });
+    }
+    const lastAt = entry.lastPlayed ? entry.lastPlayed.at : 0;
+    if (row.played_at && row.played_at > lastAt) {
+      entry.lastPlayed = { ...playing, at: row.played_at };
+    }
+  }
+  const top =
+    (row.top_plays_at ?? 0) > now - TOP_PLAYS_FRESH_MS && stored(topPlaysSchema, row.top_plays);
+  if (top) entry.snapshots.push(top);
 }
 
 export async function friendsListening(db: D1Database, accountId: string, now = Date.now()) {
@@ -199,17 +433,7 @@ export async function friendsListening(db: D1Database, accountId: string, now = 
       lastPlayed: null,
       snapshots: [],
     };
-    const until = row.playing_until ?? 0;
-    const playing = stored(storedNowPlaying, row.now_playing);
-    if (playing && until > now && until > entry.until) {
-      Object.assign(entry, { until, nowPlaying: playing });
-    }
-    if (playing && row.played_at && row.played_at > (entry.lastPlayed?.at ?? 0)) {
-      entry.lastPlayed = { ...playing, at: row.played_at };
-    }
-    const top =
-      (row.top_plays_at ?? 0) > now - TOP_PLAYS_FRESH_MS && stored(topPlaysSchema, row.top_plays);
-    if (top) entry.snapshots.push(top);
+    applyFriendListeningRow(entry, row, now);
     byHandle.set(row.handle, entry);
   }
   return new Map(

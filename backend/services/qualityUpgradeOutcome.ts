@@ -119,11 +119,11 @@ export async function finalizeQualityUpgradeFailure(
   upgradeJob: QualityJob,
   message?: string | null,
 ) {
-  const original = downloadTracker.getJob(upgradeJob?.upgradeForJobId);
-  if (original && !upgradeJob?.manualReplacementSearch) {
+  const original = downloadTracker.getJob(upgradeJob.upgradeForJobId);
+  if (original && !upgradeJob.manualReplacementSearch) {
     downloadTracker.markQualityUpgradeChecked(original.id);
   }
-  if (upgradeJob?.id) downloadTracker.removeJob(upgradeJob.id);
+  if (upgradeJob.id) downloadTracker.removeJob(upgradeJob.id);
   if (!original) return;
   recordTrackJobActivity({
     jobId: upgradeJob.id,

@@ -8,6 +8,7 @@ import {
 } from "react";
 import { ChevronLeft, ChevronRight } from "./icons";
 import RouteLink from "./RouteLink";
+import { matchMediaQuery } from "../utils/browserCapabilities.ts";
 import TooltipButton from "./TooltipButton";
 
 interface DiscoverRailProps {
@@ -52,7 +53,7 @@ export function DiscoverRail({
   const scrollByAmount = useCallback((direction: number) => {
     if (!scrollRef.current) return;
     const width = scrollRef.current.clientWidth;
-    const reduceMotion = window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
+    const reduceMotion = matchMediaQuery("(prefers-reduced-motion: reduce)")?.matches;
     scrollRef.current.scrollBy({
       left: direction * Math.max(width * 0.85, 280),
       behavior: reduceMotion ? "auto" : "smooth",

@@ -1,4 +1,3 @@
-import { requireFixture } from "../playlists/fixtures.ts";
 import { test, afterAll } from "vite-plus/test";
 import assert from "node:assert/strict";
 
@@ -90,10 +89,9 @@ test("adding more albums at once than the metadata queue holds adds every album"
 
   try {
     const artist = await libraryManager.addArtist(artistMbid, "Bulk Artist");
+    assert.ok(!("error" in artist), JSON.stringify(artist));
     const results = await Promise.all(
-      albumMbids.map((albumMbid) =>
-        libraryManager.addAlbum(requireFixture(artist.id), albumMbid, albumMbid, {}),
-      ),
+      albumMbids.map((albumMbid) => libraryManager.addAlbum(artist.id, albumMbid, albumMbid, {})),
     );
 
     assert.deepEqual(

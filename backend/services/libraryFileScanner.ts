@@ -22,6 +22,8 @@ import {
   getAvailableLibraryMediaPaths,
   hasLibraryArtistByKey,
   linkLibraryAlbumTrack,
+  libraryMediaFilesReadSince,
+  markLibraryMediaFilesRead,
   markLibraryMediaFilesUnavailable,
   mergeReleaseKeyedLibraryAlbums,
   reconcileLibraryAlbums,
@@ -47,6 +49,7 @@ import {
 } from "./downloadUtils.ts";
 import { logger, safeLogDiagnostic } from "./logger.ts";
 import { isPathWithin } from "./libraryFolders.ts";
+import type { LibraryScanPart } from "./libraryScanProgress.ts";
 import { yearFirstReleaseDate } from "../../lib/releaseDate.ts";
 import {
   artistMbidsFromTag,
@@ -77,13 +80,17 @@ type ScanOptions = {
   filePaths?: string[] | null;
   changedPaths?: string[] | null;
   force?: boolean;
+  // A forced scan resuming a full rescan that began after this scan run: it
+  // skips an unchanged file a scan since then read.
+  readSince?: number | null;
   metadataReader?: (filePath: string, options: IOptions) => Promise<ScannedMetadata>;
   metadataEnricher?: MetadataEnricher | null;
   syncSearch?: boolean | "auto";
   isExcluded?: (filePath: string) => boolean;
-  changedFiles?: Set<string>;
+  changedFiles?: ChangedFiles;
   existingStates?: Map<string, LibraryMediaFileState> | null;
   searchState?: { synced: boolean };
+  progress?: LibraryScanPart;
 };
 
 const WALK_CONCURRENCY = 16;
@@ -91,6 +98,11 @@ const STAT_CONCURRENCY = 16;
 const PARSE_CONCURRENCY = 6;
 const WRITE_BATCH_SIZE = 25;
 const INCREMENTAL_SEARCH_LIMIT = 250;
+// Unchanged files a full rescan read are recorded 500 at a time, a quarter of
+// the cost of recording each write of 25, or every 5 seconds on a slow drive.
+// A rescan cut short reads at most that many of them again.
+const READ_MARK_BATCH_SIZE = 500;
+const READ_MARK_INTERVAL_MS = 5000;
 
 const AUDIO_EXTENSIONS = new Set([
   ".aac",
@@ -152,18 +164,10 @@ const normalizeMetadata = (
 const readEmbeddedAurralIdentity = (metadata: ScannedMetadata): AurralIdentity =>
   readAurralIdentity(metadata) || {};
 
-const applyMetadataEnrichment = (
-  metadata: ScannedMetadata,
-  enrichment: MetadataEnrichment = null,
-) => {
-  const common: Partial<ICommonTagsResult> & Record<string, unknown> = {
-    ...normalizeMetadata(metadata),
-  };
-  const embedded = readEmbeddedAurralIdentity(metadata);
-  if ((!enrichment || typeof enrichment !== "object") && Object.keys(embedded).length === 0) {
-    return metadata;
-  }
-  const trusted = withJobRelease({ ...embedded, ...(enrichment || {}) });
+function buildEnrichmentFallbackFields(
+  common: Partial<ICommonTagsResult> & Record<string, unknown>,
+  trusted: ReturnType<typeof withJobRelease>,
+) {
   const taggedGroup = normalizeMbid(common.mbReleaseGroupId);
   const otherGroup = taggedGroup !== null && taggedGroup !== normalizeMbid(trusted.albumMbid);
   const existingAlbumArtist = tagValues(common.albumArtist)[0] || "";
@@ -171,7 +175,7 @@ const applyMetadataEnrichment = (
     Boolean(existingAlbumArtist) &&
     existingAlbumArtist.toLowerCase() !== text(trusted.artistName).toLowerCase() &&
     COMBINED_ARTIST_CREDIT_PATTERN.test(existingAlbumArtist);
-  const fallbackFields = {
+  return {
     albumArtist: trusted.artistName,
     artist: trusted.artistName,
     album: trusted.albumName,
@@ -188,11 +192,25 @@ const applyMetadataEnrichment = (
     mbReleaseGroupId: trusted.albumMbid,
     mbRecordingId: trusted.trackMbid,
   };
-  for (const [key, value] of Object.entries(fallbackFields)) {
+}
+
+const applyMetadataEnrichment = (
+  metadata: ScannedMetadata,
+  enrichment: MetadataEnrichment = null,
+) => {
+  const common: Partial<ICommonTagsResult> & Record<string, unknown> = {
+    ...normalizeMetadata(metadata),
+  };
+  const embedded = readEmbeddedAurralIdentity(metadata);
+  if ((!enrichment || typeof enrichment !== "object") && Object.keys(embedded).length === 0) {
+    return metadata;
+  }
+  const trusted = withJobRelease({ ...embedded, ...(enrichment || {}) });
+  for (const [key, value] of Object.entries(buildEnrichmentFallbackFields(common, trusted))) {
     if (value == null || String(value).trim() === "") continue;
     if (common[key] == null || String(common[key]).trim() === "") common[key] = value;
   }
-  return { ...(metadata || {}), common };
+  return { ...metadata, common };
 };
 
 function readPathFallback(filePath: string, rootPath: string) {
@@ -214,10 +232,60 @@ const UNKNOWN_ALBUM_TAG = /^unknown(?:\s+album)?$/i;
 const URL_TAG = /^(?:https?:\/\/|www\.)/i;
 const YEAR_TAG = /^(?:19|20)\d{2}$/;
 
-function buildMetadataRecord(metadata: ScannedMetadata, filePath: string, rootPath: string) {
-  const common = normalizeMetadata(metadata);
-  const fallback = readPathFallback(filePath, rootPath);
-  const releaseDate = yearFirstReleaseDate(
+function finiteNumeric(value: unknown, { scale = 1, round = false } = {}) {
+  const num = Number(value);
+  if (!Number.isFinite(num)) return null;
+  const scaled = num * scale;
+  return round ? Math.round(scaled) : scaled;
+}
+
+function resolveTaggedAlbumArtist(
+  common: Partial<ICommonTagsResult>,
+  alternateArtist: string,
+  releaseYear: string,
+) {
+  const rawAlbumArtist =
+    tagValues(common.albumArtist)[0] || tagValues(common.albumArtists)[0] || "";
+  if (!rawAlbumArtist || UNKNOWN_ARTIST_TAG.test(rawAlbumArtist)) return "";
+  if (common.mbAlbumArtistId) return rawAlbumArtist;
+  const isUrl = URL_TAG.test(rawAlbumArtist);
+  const isBareYear =
+    Boolean(alternateArtist) &&
+    YEAR_TAG.test(rawAlbumArtist) &&
+    rawAlbumArtist === releaseYear &&
+    !alternateArtist.includes(rawAlbumArtist);
+  return isUrl || isBareYear ? "" : rawAlbumArtist;
+}
+
+function resolveArtistMbidsFromTags(common: Partial<ICommonTagsResult>, taggedAlbumArtist: string) {
+  if (common.mbAlbumArtistId) {
+    return [
+      ...new Set(
+        [common.mbAlbumArtistId]
+          .flat()
+          .map(normalizeMbid)
+          .filter((mbid): mbid is string => mbid !== null),
+      ),
+    ];
+  }
+  if (isVariousArtistsCredit(taggedAlbumArtist)) return [VARIOUS_ARTISTS_MBID];
+  const single = normalizeMbid(common.mbArtistId);
+  return single ? [single] : [];
+}
+
+function resolveMultiAlbumArtistNames(
+  common: Partial<ICommonTagsResult>,
+  taggedAlbumArtist: string,
+  mbidCount: number,
+) {
+  if (mbidCount <= 1) return [];
+  const tagged = artistNames(common.albumArtists).filter((name) => !isVariousArtistsCredit(name));
+  if (tagged.length === mbidCount) return tagged;
+  return splitCreditNameForMbidCount(taggedAlbumArtist, mbidCount);
+}
+
+function extractReleaseDateTag(common: Partial<ICommonTagsResult>) {
+  return yearFirstReleaseDate(
     text(
       common.originalDate ||
         common.originalYear ||
@@ -226,113 +294,167 @@ function buildMetadataRecord(metadata: ScannedMetadata, filePath: string, rootPa
         common.year,
     ),
   );
-  const releaseYear = /^\d{4}/.exec(releaseDate ?? "")?.[0] || "";
-  const rawAlbumArtist =
-    tagValues(common.albumArtist)[0] || tagValues(common.albumArtists)[0] || "";
+}
+
+function resolveUsableTrackArtist(common: Partial<ICommonTagsResult>) {
   const rawTrackArtist = tagValues(common.artist)[0] || tagValues(common.artists)[0] || "";
-  const usableTrackArtist =
-    rawTrackArtist && !UNKNOWN_ARTIST_TAG.test(rawTrackArtist) ? rawTrackArtist : "";
-  const fallbackArtist = fallback.artistName !== "Unknown Artist" ? fallback.artistName : "";
-  const alternateArtist = usableTrackArtist || fallbackArtist;
-  const albumArtistInvalid =
-    UNKNOWN_ARTIST_TAG.test(rawAlbumArtist) ||
-    (!common.mbAlbumArtistId &&
-      (URL_TAG.test(rawAlbumArtist) ||
-        (Boolean(alternateArtist) &&
-          YEAR_TAG.test(rawAlbumArtist) &&
-          rawAlbumArtist === releaseYear &&
-          !alternateArtist.includes(rawAlbumArtist))));
-  const taggedAlbumArtist = rawAlbumArtist && !albumArtistInvalid ? rawAlbumArtist : "";
-  const rawAlbum = text(common.album);
-  const taggedAlbum = rawAlbum && !UNKNOWN_ALBUM_TAG.test(rawAlbum) ? rawAlbum : "";
-  const albumName = taggedAlbum || fallback.albumName;
-  const albumFromFolder = !taggedAlbum && fallback.albumName !== "Unknown Album";
-  const title = text(common.title) || fallback.title;
-  const trackNumber = numberPart(common.trackNumber, fallback.trackNumber);
-  const discNumber = numberPart(common.discNumber, fallback.discNumber) || 1;
-  const artistMbids = common.mbAlbumArtistId
-    ? [
-        ...new Set(
-          [common.mbAlbumArtistId]
-            .flat()
-            .map(normalizeMbid)
-            .filter((mbid) => mbid !== null),
-        ),
-      ]
-    : isVariousArtistsCredit(taggedAlbumArtist)
-      ? [VARIOUS_ARTISTS_MBID]
-      : [normalizeMbid(common.mbArtistId)].filter((mbid) => mbid !== null);
+  return rawTrackArtist && !UNKNOWN_ARTIST_TAG.test(rawTrackArtist) ? rawTrackArtist : "";
+}
+
+function resolveRecordArtistInfo(
+  common: Partial<ICommonTagsResult>,
+  fallbackArtistName: string,
+  releaseYear: string,
+) {
+  const usableTrackArtist = resolveUsableTrackArtist(common);
+  const fallbackArtist = fallbackArtistName !== "Unknown Artist" ? fallbackArtistName : "";
+  const taggedAlbumArtist = resolveTaggedAlbumArtist(
+    common,
+    usableTrackArtist || fallbackArtist,
+    releaseYear,
+  );
+  const artistMbids = resolveArtistMbidsFromTags(common, taggedAlbumArtist);
   const artistMbid = artistMbids[0] ?? null;
-  const multiAlbumArtistNames =
-    artistMbids.length > 1
-      ? (() => {
-          const tagged = artistNames(common.albumArtists).filter(
-            (name) => !isVariousArtistsCredit(name),
-          );
-          if (tagged.length === artistMbids.length) return tagged;
-          return splitCreditNameForMbidCount(taggedAlbumArtist, artistMbids.length);
-        })()
-      : [];
+  const multiAlbumArtistNames = resolveMultiAlbumArtistNames(
+    common,
+    taggedAlbumArtist,
+    artistMbids.length,
+  );
+  const fallbackName = taggedAlbumArtist || usableTrackArtist || fallbackArtistName;
   const artistName =
     artistMbid === VARIOUS_ARTISTS_MBID
       ? "Various Artists"
-      : multiAlbumArtistNames[0] || taggedAlbumArtist || usableTrackArtist || fallback.artistName;
+      : multiAlbumArtistNames[0] || fallbackName;
   const leadArtistNameResolved = artistMbids.length <= 1 || Boolean(multiAlbumArtistNames[0]);
+  return { artistMbids, artistMbid, artistName, taggedAlbumArtist, leadArtistNameResolved };
+}
+
+function buildRecordIdentityKeys(params: {
+  artistMbid: string | null;
+  artistName: string;
+  releaseGroupMbid: string | null;
+  albumMbid: string | null;
+  albumName: string;
+  trackMbid: string | null;
+  discNumber: number;
+  trackNumber: number;
+  title: string;
+}) {
+  const artistKey =
+    (params.artistMbid && buildIdentityKey("mbid", params.artistMbid)) ||
+    buildFallbackIdentityKey("artist", params.artistName);
+  const albumKey =
+    (params.releaseGroupMbid && buildIdentityKey("release-group", params.releaseGroupMbid)) ||
+    (params.albumMbid && buildIdentityKey("album", params.albumMbid)) ||
+    buildFallbackIdentityKey("album", artistKey, params.albumName);
+  const trackKey =
+    (params.trackMbid && buildIdentityKey("recording", params.trackMbid)) ||
+    buildFallbackIdentityKey(
+      "track",
+      albumKey,
+      params.discNumber,
+      params.trackNumber,
+      params.title,
+    );
+  return { artistKey, albumKey, trackKey };
+}
+
+function buildRecordQuality(format: ScannedMetadata["format"]) {
+  return {
+    durationMs: finiteNumeric(format?.duration, { scale: 1000, round: true }),
+    quality: {
+      format: text(format?.codec) || null,
+      bitrate: finiteNumeric(format?.bitrate, { round: true }),
+      sampleRate: finiteNumeric(format?.sampleRate),
+      bitsPerSample: finiteNumeric(format?.bitsPerSample),
+    },
+  };
+}
+
+function buildMetadataRecord(metadata: ScannedMetadata, filePath: string, rootPath: string) {
+  const common = normalizeMetadata(metadata);
+  const fallback = readPathFallback(filePath, rootPath);
+  const releaseDate = extractReleaseDateTag(common);
+  const releaseYear = /^\d{4}/.exec(releaseDate ?? "")?.[0] || "";
+  const artist = resolveRecordArtistInfo(common, fallback.artistName, releaseYear);
+  const rawAlbum = text(common.album);
+  const taggedAlbum = rawAlbum && !UNKNOWN_ALBUM_TAG.test(rawAlbum) ? rawAlbum : "";
+  const albumName = taggedAlbum || fallback.albumName;
+  const title = text(common.title) || fallback.title;
+  const trackNumber = numberPart(common.trackNumber, fallback.trackNumber);
+  const discNumber = numberPart(common.discNumber, fallback.discNumber) || 1;
   const albumMbid = normalizeMbid(common.mbReleaseId);
   const releaseGroupMbid = normalizeMbid(common.mbReleaseGroupId);
   const trackMbid = normalizeMbid(common.mbRecordingId);
-  const releaseTrackMbid = normalizeMbid(common.mbReleaseTrackId);
-  const artistKey =
-    (artistMbid && buildIdentityKey("mbid", artistMbid)) ||
-    buildFallbackIdentityKey("artist", artistName);
-  const albumKey =
-    (releaseGroupMbid && buildIdentityKey("release-group", releaseGroupMbid)) ||
-    (albumMbid && buildIdentityKey("album", albumMbid)) ||
-    buildFallbackIdentityKey("album", artistKey, albumName);
-  const trackKey =
-    (trackMbid && buildIdentityKey("recording", trackMbid)) ||
-    buildFallbackIdentityKey("track", albumKey, discNumber, trackNumber, title);
+  const keys = buildRecordIdentityKeys({
+    artistMbid: artist.artistMbid,
+    artistName: artist.artistName,
+    releaseGroupMbid,
+    albumMbid,
+    albumName,
+    trackMbid,
+    discNumber,
+    trackNumber,
+    title,
+  });
 
   return {
-    artistKey,
-    artistMbid,
-    artistMbids,
-    artistName,
-    leadArtistNameResolved,
-    albumKey,
+    ...keys,
+    artistMbid: artist.artistMbid,
+    artistMbids: artist.artistMbids,
+    artistName: artist.artistName,
+    leadArtistNameResolved: artist.leadArtistNameResolved,
     albumMbid,
     releaseGroupMbid,
     albumName,
-    albumFromFolder,
-    trackKey,
+    albumFromFolder: !taggedAlbum && fallback.albumName !== "Unknown Album",
     trackMbid,
-    releaseTrackMbid,
+    releaseTrackMbid: normalizeMbid(common.mbReleaseTrackId),
     trackArtistName: trackArtistCreditFromTags(common.artist, common.artists),
     trackArtistMbids: artistMbidsFromTag(common.mbArtistId),
     title,
     trackNumber,
     discNumber,
-    albumArtist: taggedAlbumArtist || artistName,
+    albumArtist: artist.taggedAlbumArtist || artist.artistName,
     releaseDate,
     artistMetadata: { tags: common },
     albumMetadata: { tags: common },
     trackMetadata: { tags: common },
-    durationMs: Number.isFinite(Number(metadata?.format?.duration))
-      ? Math.round(Number(metadata.format!.duration) * 1000)
-      : null,
-    quality: {
-      format: text(metadata?.format?.codec) || null,
-      bitrate: Number.isFinite(Number(metadata?.format?.bitrate))
-        ? Math.round(Number(metadata.format!.bitrate))
-        : null,
-      sampleRate: Number.isFinite(Number(metadata?.format?.sampleRate))
-        ? Number(metadata.format!.sampleRate)
-        : null,
-      bitsPerSample: Number.isFinite(Number(metadata?.format?.bitsPerSample))
-        ? Number(metadata.format!.bitsPerSample)
-        : null,
-    },
+    ...buildRecordQuality(metadata.format),
   };
+}
+
+function takeDirectoryWave(
+  pendingDirs: string[],
+  waveLimit: number,
+  isRoot: boolean,
+  isExcluded: (filePath: string) => boolean,
+) {
+  const batchDirs: string[] = [];
+  while (batchDirs.length < waveLimit) {
+    const dir = pendingDirs.pop();
+    if (dir === undefined) break;
+    if (!isRoot && isExcluded(dir)) continue;
+    batchDirs.push(dir);
+  }
+  return batchDirs;
+}
+
+function classifyDirectoryEntries(
+  dir: string,
+  entries: { name: string; isDirectory(): boolean; isFile(): boolean }[],
+  waveFiles: string[],
+  pendingDirs: string[],
+) {
+  const subdirs: string[] = [];
+  for (const entry of entries) {
+    if (entry.isDirectory() && !isLibraryScanExcludedDirectory(entry.name)) {
+      subdirs.push(path.join(dir, entry.name));
+    } else if (entry.isFile() && AUDIO_EXTENSIONS.has(path.extname(entry.name).toLowerCase())) {
+      waveFiles.push(path.join(dir, entry.name));
+    }
+  }
+  for (const subdir of subdirs.reverse()) pendingDirs.push(subdir);
 }
 
 async function* walkAudioFileWaves(
@@ -344,12 +466,7 @@ async function* walkAudioFileWaves(
   let isRoot = true;
 
   while (pendingDirs.length > 0) {
-    const batchDirs: string[] = [];
-    while (batchDirs.length < waveLimit && pendingDirs.length > 0) {
-      const dir = pendingDirs.pop()!;
-      if (!isRoot && isExcluded(dir)) continue;
-      batchDirs.push(dir);
-    }
+    const batchDirs = takeDirectoryWave(pendingDirs, waveLimit, isRoot, isExcluded);
     isRoot = false;
     if (batchDirs.length === 0) continue;
 
@@ -361,26 +478,56 @@ async function* walkAudioFileWaves(
     );
     const waveFiles: string[] = [];
     for (const { dir, entries } of dirEntries) {
-      const subdirs: string[] = [];
-      for (const entry of entries) {
-        if (entry.isDirectory()) {
-          if (isLibraryScanExcludedDirectory(entry.name)) continue;
-          subdirs.push(path.join(dir, entry.name));
-          continue;
-        }
-        if (entry.isFile() && AUDIO_EXTENSIONS.has(path.extname(entry.name).toLowerCase())) {
-          waveFiles.push(path.join(dir, entry.name));
-        }
-      }
-      for (let index = subdirs.length - 1; index >= 0; index -= 1) {
-        pendingDirs.push(subdirs[index]!);
-      }
+      classifyDirectoryEntries(dir, entries, waveFiles, pendingDirs);
     }
     if (waveFiles.length > 0) {
       yield waveFiles;
       waveLimit = Math.min(WALK_CONCURRENCY, waveLimit * 4);
     }
   }
+}
+
+async function collectTopLevelAudioFolders(
+  roots: { rootPath: string; isExcluded?: (filePath: string) => boolean }[],
+  counts: number[],
+) {
+  const folders: { root: number; folder: string; isExcluded?: (filePath: string) => boolean }[] =
+    [];
+  for (const [root, { rootPath, isExcluded = () => false }] of roots.entries()) {
+    const resolvedRoot = path.resolve(rootPath);
+    const entries = await fs.readdir(resolvedRoot, { withFileTypes: true }).catch(() => []);
+    for (const entry of entries) {
+      if (entry.isDirectory()) {
+        const folder = path.join(resolvedRoot, entry.name);
+        if (!isLibraryScanExcludedDirectory(entry.name) && !isExcluded(folder)) {
+          folders.push({ root, folder, isExcluded });
+        }
+      } else if (entry.isFile() && AUDIO_EXTENSIONS.has(path.extname(entry.name).toLowerCase())) {
+        counts[root] = (counts[root] ?? 0) + 1;
+      }
+    }
+  }
+  return folders;
+}
+
+// Counts what a scan of each root will walk, one top-level folder at a time so
+// the count itself can report progress.
+export async function countAudioFiles(
+  roots: { rootPath: string; isExcluded?: (filePath: string) => boolean }[],
+  onProgress: (done: number, total: number) => void = () => {},
+) {
+  const counts = roots.map(() => 0);
+  const folders = await collectTopLevelAudioFolders(roots, counts);
+  onProgress(0, folders.length);
+  for (const [index, { root, folder, isExcluded }] of folders.entries()) {
+    try {
+      for await (const wave of walkAudioFileWaves(folder, isExcluded)) {
+        counts[root] = (counts[root] ?? 0) + wave.length;
+      }
+    } catch {}
+    onProgress(index + 1, folders.length);
+  }
+  return counts;
 }
 
 async function collectAudioFiles(
@@ -410,13 +557,101 @@ export function createPathScopeMatcher(scopes: unknown[] | null = []) {
   return (candidatePath: unknown) => {
     if (!String(candidatePath || "").trim() || scopeKeys.size === 0) return false;
     let currentPath = path.resolve(String(candidatePath));
-    while (true) {
+    let previousPath = "";
+    while (currentPath !== previousPath) {
       if (scopeKeys.has(normalizePathKey(currentPath))) return true;
-      const parentPath = path.dirname(currentPath);
-      if (parentPath === currentPath) return false;
-      currentPath = parentPath;
+      previousPath = currentPath;
+      currentPath = path.dirname(currentPath);
     }
+    return false;
   };
+}
+
+async function addAudioFilesFromDirectory(
+  rootPath: string,
+  isExcluded: (filePath: string) => boolean,
+  filePaths: Set<string>,
+) {
+  for await (const wave of walkAudioFileWaves(rootPath, isExcluded)) {
+    for (const filePath of wave) filePaths.add(filePath);
+  }
+}
+
+async function inspectChangedPath(changedPath: string) {
+  try {
+    const stat = await fs.lstat(changedPath);
+    return stat.isSymbolicLink() ? null : { stat, missing: false };
+  } catch (error) {
+    const missing = asAppError(error)?.code === "ENOENT";
+    if (!missing && !AUDIO_EXTENSIONS.has(path.extname(changedPath).toLowerCase())) return null;
+    return { stat: null, missing };
+  }
+}
+
+async function resolveChangedDirectory(
+  changedPath: string,
+  isExcluded: (filePath: string) => boolean,
+  filePaths: Set<string>,
+  reconcilePaths: Set<string>,
+) {
+  reconcilePaths.add(changedPath);
+  try {
+    await addAudioFilesFromDirectory(changedPath, isExcluded, filePaths);
+  } catch (error) {
+    const isEnoent = asAppError(error)?.code === "ENOENT";
+    const stillExists =
+      isEnoent &&
+      (await fs.stat(changedPath).then(
+        () => true,
+        () => false,
+      ));
+    if (!isEnoent || stillExists) reconcilePaths.delete(changedPath);
+  }
+}
+
+function resolveScopedChangedPath(
+  rootPath: string,
+  rawValue: string,
+  isExcluded: (filePath: string) => boolean,
+) {
+  const rawPath = String(rawValue || "").trim();
+  if (!rawPath) return null;
+  const changedPath = path.resolve(rawPath);
+  if (!isPathWithin(rootPath, changedPath) || isExcluded(changedPath)) return null;
+  const relativeParts = path.relative(rootPath, changedPath).split(path.sep);
+  if (relativeParts.slice(0, -1).some(isLibraryScanExcludedDirectory)) return null;
+  return { changedPath, leafName: relativeParts.at(-1) };
+}
+
+async function collectSingleChangedPath(
+  rootPath: string,
+  rawValue: string,
+  isExcluded: (filePath: string) => boolean,
+  filePaths: Set<string>,
+  namedFilePaths: Set<string>,
+  reconcilePaths: Set<string>,
+) {
+  const scoped = resolveScopedChangedPath(rootPath, rawValue, isExcluded);
+  if (!scoped) return;
+  const inspected = await inspectChangedPath(scoped.changedPath);
+  if (!inspected) return;
+
+  if (inspected.stat?.isDirectory()) {
+    if (!isLibraryScanExcludedDirectory(scoped.leafName)) {
+      await resolveChangedDirectory(scoped.changedPath, isExcluded, filePaths, reconcilePaths);
+    }
+    return;
+  }
+
+  if (
+    inspected.stat?.isFile() ||
+    inspected.missing ||
+    AUDIO_EXTENSIONS.has(path.extname(scoped.changedPath).toLowerCase())
+  ) {
+    filePaths.add(scoped.changedPath);
+    namedFilePaths.add(scoped.changedPath);
+  }
+  reconcilePaths.add(scoped.changedPath);
 }
 
 async function resolveChangedFiles(
@@ -429,58 +664,14 @@ async function resolveChangedFiles(
   const reconcilePaths = new Set<string>();
 
   for (const value of Array.isArray(changedPaths) ? changedPaths : []) {
-    const rawPath = String(value || "").trim();
-    if (!rawPath) continue;
-    const changedPath = path.resolve(rawPath);
-    if (!isPathWithin(rootPath, changedPath) || isExcluded(changedPath)) continue;
-    const relativeParts = path.relative(rootPath, changedPath).split(path.sep);
-    if (relativeParts.slice(0, -1).some(isLibraryScanExcludedDirectory)) continue;
-
-    let stat = null;
-    let missing = false;
-    try {
-      stat = await fs.lstat(changedPath);
-      if (stat.isSymbolicLink()) continue;
-    } catch (error) {
-      missing = asAppError(error)?.code === "ENOENT";
-      if (!missing && !AUDIO_EXTENSIONS.has(path.extname(changedPath).toLowerCase())) {
-        continue;
-      }
-    }
-
-    if (stat?.isDirectory()) {
-      if (isLibraryScanExcludedDirectory(relativeParts.at(-1))) continue;
-      reconcilePaths.add(changedPath);
-      try {
-        for await (const wave of walkAudioFileWaves(changedPath, isExcluded)) {
-          for (const filePath of wave) filePaths.add(filePath);
-        }
-      } catch (error) {
-        const stillExists =
-          asAppError(error)?.code === "ENOENT" &&
-          (await fs.stat(changedPath).then(
-            () => true,
-            () => false,
-          ));
-        if (asAppError(error)?.code !== "ENOENT" || stillExists) {
-          reconcilePaths.delete(changedPath);
-        }
-      }
-      continue;
-    }
-
-    if (
-      stat?.isFile() ||
-      missing ||
-      AUDIO_EXTENSIONS.has(path.extname(changedPath).toLowerCase())
-    ) {
-      filePaths.add(changedPath);
-      namedFilePaths.add(changedPath);
-      reconcilePaths.add(changedPath);
-      continue;
-    }
-
-    reconcilePaths.add(changedPath);
+    await collectSingleChangedPath(
+      rootPath,
+      value,
+      isExcluded,
+      filePaths,
+      namedFilePaths,
+      reconcilePaths,
+    );
   }
 
   return {
@@ -591,41 +782,420 @@ const legacyArtistIdStmt = db.prepare<[number], Pick<LibraryAlbumsRow, "artist_i
   "SELECT artist_id FROM library_albums WHERE id = ?",
 );
 
-export async function scanMusicRoot({
-  rootPath,
-  source = "aurral",
-  filePaths = null,
-  changedPaths = null,
-  force = false,
-  metadataReader = parseFile,
-  metadataEnricher = null,
-  syncSearch = true,
-  isExcluded = () => false,
-  changedFiles = new Set(),
-  existingStates = null,
-  searchState,
-}: Partial<ScanOptions> = {}) {
-  const resolvedRoot = path.resolve(String(rootPath || ""));
-  if (source !== "readonly") await fs.mkdir(resolvedRoot, { recursive: true });
-  mergeReleaseKeyedLibraryAlbums();
-  const changed = Array.isArray(changedPaths)
-    ? await resolveChangedFiles(resolvedRoot, changedPaths, isExcluded)
-    : null;
-  const requestedFiles = changed
-    ? normalizeScanPaths(resolvedRoot, changed.filePaths).filter((filePath) =>
-        AUDIO_EXTENSIONS.has(path.extname(filePath).toLowerCase()),
-      )
-    : Array.isArray(filePaths)
-      ? normalizeScanPaths(resolvedRoot, filePaths).filter(
-          (filePath) =>
-            AUDIO_EXTENSIONS.has(path.extname(filePath).toLowerCase()) && !isExcluded(filePath),
-        )
+function resolveRequestedScanFiles(
+  resolvedRoot: string,
+  changed: Awaited<ReturnType<typeof resolveChangedFiles>> | null,
+  filePaths: string[] | null,
+  isExcluded: (filePath: string) => boolean,
+) {
+  if (changed) {
+    return normalizeScanPaths(resolvedRoot, changed.filePaths).filter((filePath) =>
+      AUDIO_EXTENSIONS.has(path.extname(filePath).toLowerCase()),
+    );
+  }
+  if (!Array.isArray(filePaths)) return null;
+  return normalizeScanPaths(resolvedRoot, filePaths).filter(
+    (filePath) =>
+      AUDIO_EXTENSIONS.has(path.extname(filePath).toLowerCase()) && !isExcluded(filePath),
+  );
+}
+
+function resolveNamedUntaggedAlbum(
+  record: ReturnType<typeof buildMetadataRecord>,
+  existing: ReturnType<typeof getLibraryMediaFile>,
+  artistId: number,
+  legacyAlbumIds: Set<number>,
+) {
+  const matchedAlbum = existing?.album_id ? findHandMatchedLibraryAlbum(existing.album_id) : null;
+  if (matchedAlbum) return { matchedAlbum, namedAlbum: matchedAlbum };
+  const titledAlbum = findLibraryAlbumByArtistTitle(artistId, record.albumName, record.title);
+  const namedAlbum = titledAlbum && legacyAlbumIds.has(titledAlbum.id) ? null : titledAlbum;
+  return { matchedAlbum: null, namedAlbum };
+}
+
+function resolveAlbumTargetForScan(
+  record: ReturnType<typeof buildMetadataRecord>,
+  existing: ReturnType<typeof getLibraryMediaFile>,
+  artistId: number,
+  legacyAlbumIds: Set<number>,
+) {
+  const untagged = !record.releaseGroupMbid && !record.albumMbid;
+  const { matchedAlbum, namedAlbum } = untagged
+    ? resolveNamedUntaggedAlbum(record, existing, artistId, legacyAlbumIds)
+    : { matchedAlbum: null, namedAlbum: null };
+  const releaseAlbum = findLibraryAlbumByReleaseMbid(record.releaseGroupMbid) || namedAlbum;
+  const albumKey = releaseAlbum?.identity_key || record.albumKey;
+  return { untagged, matchedAlbum, namedAlbum, releaseAlbum, albumKey };
+}
+
+function findListedTrackForScan(
+  record: ReturnType<typeof buildMetadataRecord>,
+  existing: ReturnType<typeof getLibraryMediaFile>,
+  stat: { size: number; mtimeMs: number },
+  albumKey: string | null,
+  isLegacyPath: boolean,
+) {
+  if (record.trackMbid || isLegacyPath) return null;
+  const unchangedFile = Boolean(
+    existing && Number(existing.size) === stat.size && Number(existing.mtime_ms) === stat.mtimeMs,
+  );
+  const existingEditionTrack =
+    unchangedFile && existing?.album_id && existing.track_id && albumKey
+      ? existingEditionTrackStmt.get(existing.album_id, existing.track_id, albumKey)
       : null;
-  const reconcilePaths = changed?.reconcilePaths || null;
-  const result = { filesSeen: 0, filesIndexed: 0, filesFailed: 0 };
-  const mediaStates = existingStates ?? (requestedFiles ? null : getLibraryMediaFileStates(source));
-  const unseenPaths = requestedFiles ? null : new Set(mediaStates!.keys());
+  return existingEditionTrack || findLibraryAlbumTrack(albumKey, record);
+}
+
+function resolveIndexedTrackTitle(
+  albumId: number,
+  trackKey: string | null,
+  record: ReturnType<typeof buildMetadataRecord>,
+  listedTrack: ReturnType<typeof findListedTrackForScan>,
+) {
+  if (listedTrack && trackKey !== record.trackKey) return listedTrack.title;
+  const adoptedTrackTitle =
+    trackKey === record.trackKey ? editionTrackTitleStmt.get(albumId, trackKey)?.title : null;
+  if (adoptedTrackTitle && !isUnknownTitle(adoptedTrackTitle)) return adoptedTrackTitle;
+  return record.title;
+}
+
+type MediaFileSkipState = {
+  id: number;
+  available: number;
+  size: number | null;
+  mtime_ms: number | null;
+  last_seen_scan_id: number | null;
+};
+
+function canSkipUnchangedMediaFile(
+  filePath: string,
+  stat: { size: number; mtimeMs: number },
+  state: MediaFileSkipState | null | undefined,
+  options: {
+    force: boolean;
+    readSince: number | null;
+    readIds: Set<number> | null;
+    namedFilePaths: Set<string> | undefined;
+    legacyPaths: Set<string>;
+  },
+) {
+  if (
+    options.namedFilePaths?.has(filePath) ||
+    options.legacyPaths.has(filePath) ||
+    state?.available !== 1 ||
+    Number(state.size) !== stat.size ||
+    Number(state.mtime_ms) !== stat.mtimeMs
+  ) {
+    return false;
+  }
+  if (!options.force) return true;
+  if (options.readSince == null) return false;
+  return (
+    Number(state.last_seen_scan_id) > options.readSince || Boolean(options.readIds?.has(state.id))
+  );
+}
+
+function upsertIndexedArtistAndAlbum(
+  record: ReturnType<typeof buildMetadataRecord>,
+  existing: ReturnType<typeof getLibraryMediaFile>,
+  effectiveSyncSearch: boolean,
+  legacyAlbumIds: Set<number>,
+) {
+  const useLeadArtist = record.leadArtistNameResolved || hasLibraryArtistByKey(record.artistKey);
+  const artist = upsertLibraryArtist({
+    identityKey: useLeadArtist
+      ? record.artistKey
+      : buildFallbackIdentityKey("artist", record.albumArtist),
+    mbid: useLeadArtist ? record.artistMbid : null,
+    name: useLeadArtist ? record.artistName : record.albumArtist,
+    metadata: record.artistMetadata,
+    syncSearch: effectiveSyncSearch,
+  });
+  const target = resolveAlbumTargetForScan(record, existing, artist.id, legacyAlbumIds);
+  return { artist, target };
+}
+
+function resolveAlbumRowTitle(
+  target: ReturnType<typeof resolveAlbumTargetForScan>,
+  fallbackTitle: string,
+) {
+  if (target.namedAlbum?.title) return target.namedAlbum.title;
+  return editionTitleStmt.get(target.albumKey)?.title || fallbackTitle;
+}
+
+function upsertIndexedAlbumRow(params: {
+  source: string;
+  record: ReturnType<typeof buildMetadataRecord>;
+  effectiveSyncSearch: boolean;
+  artistId: number;
+  target: ReturnType<typeof resolveAlbumTargetForScan>;
+}) {
+  const { record, target, effectiveSyncSearch, source } = params;
+  const album = upsertLibraryAlbum({
+    identityKey: target.albumKey,
+    mbid: target.releaseAlbum?.mbid || record.albumMbid,
+    releaseGroupMbid: target.releaseAlbum?.release_group_mbid || record.releaseGroupMbid,
+    artistId: target.matchedAlbum?.artist_id ?? params.artistId,
+    title: resolveAlbumRowTitle(target, record.albumName),
+    albumArtist: record.albumArtist,
+    releaseDate: record.releaseDate,
+    metadata: record.albumMetadata,
+    syncSearch: effectiveSyncSearch,
+  });
+  if (record.artistMbids.length) setLibraryAlbumCredits(album.id, record.artistMbids);
+  if (source === "aurral" || source === "readonly") claimUnownedAlbum(album);
+  return album;
+}
+
+function upsertIndexedTrackRow(params: {
+  source: string;
+  filePath: string;
+  albumId: number;
+  record: ReturnType<typeof buildMetadataRecord>;
+  listedTrack: ReturnType<typeof findListedTrackForScan>;
+  trackKey: string | null;
+  downloadedByAurral: boolean;
+  effectiveSyncSearch: boolean;
+}) {
+  const { source, filePath, albumId, record, listedTrack, trackKey, effectiveSyncSearch } = params;
+  const performerTag = trackPerformerStmt.get(
+    trackKey,
+    filePath,
+    filePath,
+    record.trackArtistName || null,
+  )?.artist_tag;
+  const artistName = performerTag ?? (trackCreditedStmt.get(trackKey) ? null : record.artistName);
+  const monitored =
+    source === "readonly" ? false : source !== "aurral" || params.downloadedByAurral;
+  return upsertLibraryTrack({
+    identityKey: trackKey,
+    mbid: listedTrack?.mbid || record.trackMbid,
+    title: resolveIndexedTrackTitle(albumId, trackKey, record, listedTrack),
+    artistName,
+    artistMbids: record.trackArtistMbids.length ? record.trackArtistMbids : null,
+    metadata: {
+      ...readRawLibraryMetadata(listedTrack?.metadata_json),
+      ...record.trackMetadata,
+    },
+    monitored,
+    syncSearch: effectiveSyncSearch,
+  });
+}
+
+function persistIndexedAlbumAndTrack(params: {
+  source: string;
+  filePath: string;
+  stat: { size: number; mtimeMs: number };
+  record: ReturnType<typeof buildMetadataRecord>;
+  downloadedByAurral: boolean;
+  effectiveSyncSearch: boolean;
+  scanId: number;
+  artist: ReturnType<typeof upsertLibraryArtist>;
+  target: ReturnType<typeof resolveAlbumTargetForScan>;
+  listedTrack: ReturnType<typeof findListedTrackForScan>;
+  trackKey: string | null;
+}) {
+  const album = upsertIndexedAlbumRow({
+    source: params.source,
+    record: params.record,
+    effectiveSyncSearch: params.effectiveSyncSearch,
+    artistId: params.artist.id,
+    target: params.target,
+  });
+  const track = upsertIndexedTrackRow({
+    source: params.source,
+    filePath: params.filePath,
+    albumId: album.id,
+    record: params.record,
+    listedTrack: params.listedTrack,
+    trackKey: params.trackKey,
+    downloadedByAurral: params.downloadedByAurral,
+    effectiveSyncSearch: params.effectiveSyncSearch,
+  });
+  linkLibraryAlbumTrack({
+    albumId: album.id,
+    trackId: track.id,
+    discNumber: params.record.discNumber,
+    trackNumber: params.record.trackNumber,
+    keepPosition: true,
+    syncSearch: params.effectiveSyncSearch,
+  });
+  const media = upsertLibraryMediaFile({
+    trackId: track.id,
+    albumId: album.id,
+    source: params.source,
+    path: params.filePath,
+    format: path.extname(params.filePath).slice(1).toLowerCase(),
+    size: params.stat.size,
+    mtimeMs: params.stat.mtimeMs,
+    durationMs: params.record.durationMs,
+    quality: params.record.quality,
+    artistTag: params.record.trackArtistName,
+    releaseTagged: !params.target.untagged,
+    scanId: params.scanId,
+  });
+  return { album, track, media };
+}
+
+function resolveInitialSyncSearch(
+  syncSearch: ScanOptions["syncSearch"] | undefined,
+  legacyCount: number,
+  searchState: ScanOptions["searchState"],
+) {
+  const mode = syncSearch ?? true;
+  const effective = mode === "auto" ? legacyCount === 0 : mode === true;
+  if (!effective && searchState) searchState.synced = false;
+  return { syncSearch: mode, effectiveSyncSearch: effective };
+}
+
+// restructured is set when anything but a new file changed, so the paths alone don't tell clients what to refresh.
+export class ChangedFiles extends Set<string> {
+  restructured = false;
+
+  removed(filePaths: string[]) {
+    for (const filePath of filePaths) this.add(filePath);
+    if (filePaths.length > 0) this.restructured = true;
+  }
+}
+
+function resolveScanRootSetup(options: Partial<ScanOptions>) {
+  const source = options.source ?? "aurral";
+  const resolvedRoot = path.resolve(String(options.rootPath || ""));
   const legacyKeyed = findLegacyKeyedLibraryFiles(source);
+  const { syncSearch, effectiveSyncSearch } = resolveInitialSyncSearch(
+    options.syncSearch,
+    legacyKeyed.paths.size,
+    options.searchState,
+  );
+  return {
+    source,
+    resolvedRoot,
+    isExcluded: options.isExcluded ?? (() => false),
+    legacyKeyed,
+    syncSearch,
+    effectiveSyncSearch,
+    force: options.force ?? false,
+    readSince: options.readSince ?? null,
+    metadataReader: options.metadataReader ?? parseFile,
+    metadataEnricher: options.metadataEnricher ?? null,
+    changedFiles: options.changedFiles ?? new ChangedFiles(),
+  };
+}
+
+async function reconcileScanMissingFiles(options: {
+  source: string;
+  resolvedRoot: string;
+  isExcluded: (filePath: string) => boolean;
+  unseenPaths: Set<string> | null;
+  requestedFiles: string[] | null;
+  reconcilePaths: string[] | null;
+  seenPaths: Set<string>;
+  failedPaths: Set<string>;
+  missingFilePaths: Set<string>;
+  changedFiles: ChangedFiles;
+}) {
+  if (options.unseenPaths) {
+    // A file an older scan took from Aurral's own folders, such as _flows,
+    // was never this source's, so it goes instead of waiting to come back.
+    const inScope = (filePath: string) =>
+      isPathWithin(options.resolvedRoot, filePath) && !options.isExcluded(filePath);
+    const unseen = [...options.unseenPaths].filter(
+      (filePath) => !options.failedPaths.has(filePath),
+    );
+    options.changedFiles.removed([
+      ...(await forgetMissingFiles(options.source, options.resolvedRoot, unseen.filter(inScope))),
+      ...markLibraryMediaFilesUnavailable(
+        options.source,
+        unseen.filter((filePath) => !inScope(filePath)),
+      ),
+    ]);
+  }
+  if (!options.requestedFiles) return;
+  const scopes = options.reconcilePaths || options.requestedFiles;
+  const matchesReconcileScope = createPathScopeMatcher(scopes);
+  const missingIndexedPaths = [...getAvailableLibraryMediaPaths(options.source, scopes)].filter(
+    (filePath) =>
+      matchesReconcileScope(filePath) &&
+      !options.seenPaths.has(filePath) &&
+      !options.failedPaths.has(filePath),
+  );
+  const unavailablePaths = [...options.missingFilePaths, ...missingIndexedPaths];
+  if (unavailablePaths.length === 0) return;
+  options.changedFiles.removed(
+    await forgetMissingFiles(options.source, options.resolvedRoot, unavailablePaths),
+  );
+}
+
+function resolveExistingMediaStates(
+  options: Partial<ScanOptions>,
+  source: string,
+  requestedFiles: string[] | null,
+) {
+  const mediaStates =
+    options.existingStates ?? (requestedFiles ? null : getLibraryMediaFileStates(source));
+  const unseenPaths = requestedFiles || !mediaStates ? null : new Set(mediaStates.keys());
+  return { mediaStates, unseenPaths };
+}
+
+function followExistingFileBeforeUpsert(
+  existing: ReturnType<typeof getLibraryMediaFile>,
+  isLegacyPath: boolean,
+  params: {
+    artistId: number;
+    albumKey: string | null;
+    albumTitle: string;
+    trackKey: string | null;
+    title: string;
+  },
+) {
+  if (!existing || isLegacyPath) return null;
+  return followLibraryFileIdentity(existing, params);
+}
+
+function recordLegacyMove(
+  legacyMoves: Parameters<typeof splitLegacyKeyedLibraryRows>[0],
+  existing: ReturnType<typeof getLibraryMediaFile>,
+  isLegacyPath: boolean,
+  legacyArtistId: number | null,
+  next: { trackId: number; albumId: number; artistId: number },
+) {
+  if (!isLegacyPath || !existing) return;
+  legacyMoves.push({
+    fromTrackId: existing.track_id,
+    toTrackId: next.trackId,
+    fromAlbumId: existing.album_id,
+    toAlbumId: next.albumId,
+    fromArtistId: legacyArtistId,
+    toArtistId: next.artistId,
+  });
+}
+
+function readLegacyArtistId(
+  existing: ReturnType<typeof getLibraryMediaFile>,
+  isLegacyPath: boolean,
+) {
+  if (!isLegacyPath || !existing?.album_id) return null;
+  return legacyArtistIdStmt.get(existing.album_id)?.artist_id ?? null;
+}
+
+export async function scanMusicRoot(options: Partial<ScanOptions> = {}) {
+  const setup = resolveScanRootSetup(options);
+  const { source, resolvedRoot, isExcluded, legacyKeyed, changedFiles } = setup;
+  if (source !== "readonly") await fs.mkdir(resolvedRoot, { recursive: true });
+  if (mergeReleaseKeyedLibraryAlbums() > 0) changedFiles.restructured = true;
+  const changed = Array.isArray(options.changedPaths)
+    ? await resolveChangedFiles(resolvedRoot, options.changedPaths, isExcluded)
+    : null;
+  const requestedFiles = resolveRequestedScanFiles(
+    resolvedRoot,
+    changed,
+    options.filePaths ?? null,
+    isExcluded,
+  );
+  const reconcilePaths = changed?.reconcilePaths || null;
+  if (requestedFiles) options.progress?.total(requestedFiles.length);
+  const result = { filesSeen: 0, filesIndexed: 0, filesFailed: 0 };
+  const { mediaStates, unseenPaths } = resolveExistingMediaStates(options, source, requestedFiles);
   const legacyMoves: Parameters<typeof splitLegacyKeyedLibraryRows>[0] = [];
   const seenPaths = new Set<string>();
   const failedPaths = new Set<string>();
@@ -633,9 +1203,7 @@ export async function scanMusicRoot({
   let firstFailure: { filePath: string; reason: ReturnType<typeof safeLogDiagnostic> } | null =
     null;
   let pendingParsedCount = 0;
-  let effectiveSyncSearch =
-    syncSearch === "auto" ? legacyKeyed.paths.size === 0 : syncSearch === true;
-  if (!effectiveSyncSearch && searchState) searchState.synced = false;
+  let effectiveSyncSearch = setup.effectiveSyncSearch;
   const recordFileFailure = (filePath: string, error: unknown) => {
     result.filesFailed += 1;
     if (asAppError(error)?.code === "ENOENT") missingFilePaths.add(filePath);
@@ -645,6 +1213,9 @@ export async function scanMusicRoot({
     }
   };
   const scanResult = await withLibraryScan(source, resolvedRoot, (scanId) => {
+    const unchangedReads: number[] = [];
+    const readIds = setup.readSince == null ? null : libraryMediaFilesReadSince(setup.readSince);
+    let readsMarkedAt = Date.now();
     const run = async () => {
       const indexParsedFile = (
         filePath: string,
@@ -653,129 +1224,54 @@ export async function scanMusicRoot({
         downloadedByAurral: boolean,
       ) => {
         const existing = getLibraryMediaFile({ source, path: filePath });
-        const legacyArtistId =
-          existing?.album_id && legacyKeyed.paths.has(filePath)
-            ? legacyArtistIdStmt.get(existing.album_id)?.artist_id
-            : null;
-        const useLeadArtist =
-          record.leadArtistNameResolved || hasLibraryArtistByKey(record.artistKey);
-        const artist = upsertLibraryArtist({
-          identityKey: useLeadArtist
-            ? record.artistKey
-            : buildFallbackIdentityKey("artist", record.albumArtist),
-          mbid: useLeadArtist ? record.artistMbid : null,
-          name: useLeadArtist ? record.artistName : record.albumArtist,
-          metadata: record.artistMetadata,
-          syncSearch: effectiveSyncSearch,
-        });
-        const untagged = !record.releaseGroupMbid && !record.albumMbid;
-        const matchedAlbum =
-          untagged && existing?.album_id ? findHandMatchedLibraryAlbum(existing.album_id) : null;
-        const titledAlbum =
-          untagged && !matchedAlbum
-            ? findLibraryAlbumByArtistTitle(artist.id, record.albumName, record.title)
-            : null;
-        const namedAlbum =
-          matchedAlbum ||
-          (titledAlbum && legacyKeyed.albumIds.has(titledAlbum.id) ? null : titledAlbum);
-        const releaseAlbum = findLibraryAlbumByReleaseMbid(record.releaseGroupMbid) || namedAlbum;
-        const albumKey = releaseAlbum?.identity_key || record.albumKey;
-        const unchangedFile = Boolean(
-          existing &&
-          Number(existing.size) === stat.size &&
-          Number(existing.mtime_ms) === stat.mtimeMs,
+        const isLegacyPath = legacyKeyed.paths.has(filePath);
+        const legacyArtistId = readLegacyArtistId(existing, isLegacyPath);
+        const { artist, target } = upsertIndexedArtistAndAlbum(
+          record,
+          existing,
+          effectiveSyncSearch,
+          legacyKeyed.albumIds,
         );
-        const listedTrack =
-          record.trackMbid || legacyKeyed.paths.has(filePath)
-            ? null
-            : (unchangedFile && existing?.album_id && existing.track_id && albumKey
-                ? existingEditionTrackStmt.get(existing.album_id, existing.track_id, albumKey)
-                : null) || findLibraryAlbumTrack(albumKey, record);
+        const listedTrack = findListedTrackForScan(
+          record,
+          existing,
+          stat,
+          target.albumKey,
+          isLegacyPath,
+        );
         const trackKey = listedTrack?.identity_key || record.trackKey;
-        const before =
-          existing && !legacyKeyed.paths.has(filePath)
-            ? followLibraryFileIdentity(existing, {
-                artistId: artist.id,
-                albumKey,
-                albumTitle: namedAlbum?.title || record.albumName,
-                trackKey,
-                title: record.title,
-              })
-            : null;
-        const album = upsertLibraryAlbum({
-          identityKey: albumKey,
-          mbid: releaseAlbum?.mbid || record.albumMbid,
-          releaseGroupMbid: releaseAlbum?.release_group_mbid || record.releaseGroupMbid,
-          artistId: matchedAlbum?.artist_id ?? artist.id,
-          title: namedAlbum?.title || editionTitleStmt.get(albumKey)?.title || record.albumName,
-          albumArtist: record.albumArtist,
-          releaseDate: record.releaseDate,
-          metadata: record.albumMetadata,
-          syncSearch: effectiveSyncSearch,
+        const before = followExistingFileBeforeUpsert(existing, isLegacyPath, {
+          artistId: artist.id,
+          albumKey: target.albumKey,
+          albumTitle: target.namedAlbum?.title || record.albumName,
+          trackKey,
+          title: record.title,
         });
-        if (record.artistMbids.length) setLibraryAlbumCredits(album.id, record.artistMbids);
-        if (source === "aurral" || source === "readonly") claimUnownedAlbum(album);
-        const adoptedTrackTitle =
-          trackKey === record.trackKey
-            ? editionTrackTitleStmt.get(album.id, trackKey)?.title
-            : null;
-        const track = upsertLibraryTrack({
-          identityKey: trackKey,
-          mbid: listedTrack?.mbid || record.trackMbid,
-          title:
-            trackKey !== record.trackKey
-              ? listedTrack!.title
-              : adoptedTrackTitle && !isUnknownTitle(adoptedTrackTitle)
-                ? adoptedTrackTitle
-                : record.title,
-          artistName:
-            trackPerformerStmt.get(trackKey, filePath, filePath, record.trackArtistName || null)
-              ?.artist_tag ?? (trackCreditedStmt.get(trackKey) ? null : record.artistName),
-          artistMbids: record.trackArtistMbids.length ? record.trackArtistMbids : null,
-          metadata: {
-            ...readRawLibraryMetadata(listedTrack?.metadata_json),
-            ...record.trackMetadata,
-          },
-          monitored: source === "readonly" ? false : source !== "aurral" || downloadedByAurral,
-          syncSearch: effectiveSyncSearch,
-        });
-        linkLibraryAlbumTrack({
-          albumId: album.id,
-          trackId: track.id,
-          discNumber: record.discNumber,
-          trackNumber: record.trackNumber,
-          keepPosition: true,
-          syncSearch: effectiveSyncSearch,
-        });
-        upsertLibraryMediaFile({
-          trackId: track.id,
-          albumId: album.id,
+        const { album, track, media } = persistIndexedAlbumAndTrack({
           source,
-          path: filePath,
-          format: path.extname(filePath).slice(1).toLowerCase(),
-          size: stat.size,
-          mtimeMs: stat.mtimeMs,
-          durationMs: record.durationMs,
-          quality: record.quality,
-          artistTag: record.trackArtistName,
-          releaseTagged: !untagged,
+          filePath,
+          stat,
+          record,
+          downloadedByAurral,
+          effectiveSyncSearch,
           scanId,
+          artist,
+          target,
+          listedTrack,
+          trackKey,
         });
         if (before) releaseLibraryFileRows(before, { albumId: album.id, trackId: track.id });
-        if (legacyKeyed.paths.has(filePath) && existing) {
-          legacyMoves.push({
-            fromTrackId: existing.track_id,
-            toTrackId: track.id,
-            fromAlbumId: existing.album_id,
-            toAlbumId: album.id,
-            fromArtistId: legacyArtistId,
-            toArtistId: artist.id,
-          });
-        }
+        recordLegacyMove(legacyMoves, existing, isLegacyPath, legacyArtistId, {
+          trackId: track.id,
+          albumId: album.id,
+          artistId: artist.id,
+        });
         unseenPaths?.delete(filePath);
         seenPaths.add(filePath);
         changedFiles.add(filePath);
+        if (existing) changedFiles.restructured = true;
         result.filesIndexed += 1;
+        if (readIds && media && media.last_seen_scan_id !== scanId) unchangedReads.push(media.id);
       };
 
       const indexSingleFile = db.transaction(
@@ -801,15 +1297,20 @@ export async function scanMusicRoot({
                 ? mediaStates.get(filePath)
                 : getLibraryMediaFile({ source, path: filePath });
               if (
-                force !== true &&
-                !changed?.namedFilePaths.has(filePath) &&
-                !legacyKeyed.paths.has(filePath) &&
-                state?.available === 1 &&
-                Number(state.size) === stat.size &&
-                Number(state.mtime_ms) === stat.mtimeMs
+                canSkipUnchangedMediaFile(filePath, stat, state, {
+                  force: setup.force === true,
+                  readSince: setup.readSince,
+                  readIds,
+                  namedFilePaths: changed?.namedFilePaths,
+                  legacyPaths: legacyKeyed.paths,
+                })
               ) {
                 unseenPaths?.delete(filePath);
                 seenPaths.add(filePath);
+                if (setup.force === true) {
+                  changedFiles.add(filePath);
+                  changedFiles.restructured = true;
+                }
                 result.filesIndexed += 1;
                 return null;
               }
@@ -821,15 +1322,16 @@ export async function scanMusicRoot({
           },
         );
         const pendingFiles = statEntries.filter((entry) => entry !== null);
+        options.progress?.done(waveFiles.length - pendingFiles.length);
         if (pendingFiles.length === 0) return;
         pendingParsedCount += pendingFiles.length;
         if (
-          syncSearch === "auto" &&
+          setup.syncSearch === "auto" &&
           effectiveSyncSearch &&
           pendingParsedCount > INCREMENTAL_SEARCH_LIMIT
         ) {
           effectiveSyncSearch = false;
-          if (searchState) searchState.synced = false;
+          if (options.searchState) options.searchState.synced = false;
         }
         for (let offset = 0; offset < pendingFiles.length; offset += WRITE_BATCH_SIZE) {
           const chunk = pendingFiles.slice(offset, offset + WRITE_BATCH_SIZE);
@@ -838,15 +1340,17 @@ export async function scanMusicRoot({
             PARSE_CONCURRENCY,
             async ({ filePath, stat }) => {
               try {
-                let metadata = await metadataReader(filePath, { skipCovers: true });
+                let metadata = await setup.metadataReader(filePath, { skipCovers: true });
                 if (!(Number(metadata.format?.duration) > 0))
-                  metadata = await metadataReader(filePath, {
-                    skipCovers: true,
-                    duration: true,
-                  }).catch(() => metadata);
+                  metadata = await setup
+                    .metadataReader(filePath, {
+                      skipCovers: true,
+                      duration: true,
+                    })
+                    .catch(() => metadata);
                 const enrichment =
-                  typeof metadataEnricher === "function"
-                    ? await metadataEnricher(metadata, filePath)
+                  typeof setup.metadataEnricher === "function"
+                    ? await setup.metadataEnricher(metadata, filePath)
                     : null;
                 const enrichedMetadata = applyMetadataEnrichment(metadata, enrichment);
                 const downloadedByAurral =
@@ -873,6 +1377,14 @@ export async function scanMusicRoot({
               }
             }
           })();
+          options.progress?.done(chunk.length);
+          if (
+            unchangedReads.length >= READ_MARK_BATCH_SIZE ||
+            (unchangedReads.length > 0 && Date.now() - readsMarkedAt >= READ_MARK_INTERVAL_MS)
+          ) {
+            markLibraryMediaFilesRead(unchangedReads.splice(0), scanId);
+            readsMarkedAt = Date.now();
+          }
         }
       };
 
@@ -882,6 +1394,7 @@ export async function scanMusicRoot({
         for await (const wave of walkAudioFileWaves(resolvedRoot, isExcluded)) {
           await processWave(wave);
         }
+        options.progress?.total(result.filesSeen);
       }
       if (firstFailure) {
         logger.warn("library", "Library scan could not index files", {
@@ -891,47 +1404,29 @@ export async function scanMusicRoot({
           reason: firstFailure.reason,
         });
       }
-      if (unseenPaths) {
-        // A file an older scan took from Aurral's own folders, such as _flows,
-        // was never this source's, so it goes instead of waiting to come back.
-        const inScope = (filePath: string) =>
-          isPathWithin(resolvedRoot, filePath) && !isExcluded(filePath);
-        const unseen = [...unseenPaths].filter((filePath) => !failedPaths.has(filePath));
-        for (const filePath of [
-          ...(await forgetMissingFiles(source, resolvedRoot, unseen.filter(inScope))),
-          ...markLibraryMediaFilesUnavailable(
-            source,
-            unseen.filter((filePath) => !inScope(filePath)),
-          ),
-        ])
-          changedFiles.add(filePath);
-      }
-      if (requestedFiles) {
-        const scopes = reconcilePaths || requestedFiles;
-        const matchesReconcileScope = createPathScopeMatcher(scopes);
-        const missingIndexedPaths = [...getAvailableLibraryMediaPaths(source, scopes)].filter(
-          (filePath) =>
-            matchesReconcileScope(filePath) &&
-            !seenPaths.has(filePath) &&
-            !failedPaths.has(filePath),
-        );
-        const unavailablePaths = [...missingFilePaths, ...missingIndexedPaths];
-        if (unavailablePaths.length > 0) {
-          for (const filePath of await forgetMissingFiles(source, resolvedRoot, unavailablePaths)) {
-            changedFiles.add(filePath);
-          }
-        }
-      }
+      await reconcileScanMissingFiles({
+        source,
+        resolvedRoot,
+        isExcluded,
+        unseenPaths,
+        requestedFiles,
+        reconcilePaths,
+        seenPaths,
+        failedPaths,
+        missingFilePaths,
+        changedFiles,
+      });
       return result;
     };
     // Files already filed under rows of their own keep what the shared rows
     // had, even when the walk stops partway.
     return run().finally(() => {
+      markLibraryMediaFilesRead(unchangedReads, scanId);
       if (legacyMoves.length > 0) {
-        if (searchState) searchState.synced = false;
+        if (options.searchState) options.searchState.synced = false;
         splitLegacyKeyedLibraryRows(legacyMoves);
       }
-      reconcileLibraryAlbums();
+      if (reconcileLibraryAlbums() > 0) changedFiles.restructured = true;
     });
   });
   if (scanResult.filesIndexed > 0) {
@@ -940,13 +1435,103 @@ export async function scanMusicRoot({
   return scanResult;
 }
 
-export async function scanMusicRoots({
-  rootPaths = [],
-  changedPaths = null,
-  changedFiles = new Set(),
-  ...options
-}: Omit<ScanOptions, "rootPath"> & { rootPaths?: (string | null | undefined)[] } = {}) {
-  const roots = [
+type MultiRootOptions = Omit<ScanOptions, "rootPath" | "progress"> & {
+  changedFiles: ChangedFiles;
+  progressFor: (rootPath: string) => LibraryScanPart | undefined;
+};
+
+async function scanTargetedRoots(
+  roots: string[],
+  changedPaths: string[],
+  options: MultiRootOptions,
+) {
+  const result = { filesSeen: 0, filesIndexed: 0, filesFailed: 0, changed: false };
+  for (const rootPath of roots) {
+    const paths = changedPaths.filter((changedPath) => isPathWithin(rootPath, changedPath));
+    if (paths.length === 0) continue;
+    try {
+      const scan = await scanMusicRoot({
+        ...options,
+        rootPath,
+        changedPaths: paths,
+        progress: options.progressFor(rootPath),
+      });
+      result.filesSeen += scan.filesSeen;
+      result.filesIndexed += scan.filesIndexed;
+      result.filesFailed += scan.filesFailed;
+      result.changed ||= scan.changed;
+    } catch {
+      result.filesFailed += 1;
+      if (options.searchState) options.searchState.synced = false;
+    }
+  }
+  return result;
+}
+
+async function inspectRootDirectory(rootPath: string) {
+  try {
+    const rootStat = await fs.stat(rootPath);
+    return rootStat.isDirectory() ? "ok" : "error";
+  } catch (error) {
+    return asAppError(error)?.code === "ENOENT" ? "missing" : "error";
+  }
+}
+
+async function scanSingleFullRoot(
+  rootPath: string,
+  mediaStates: ReturnType<typeof getLibraryMediaFileStates>,
+  unseenPaths: Set<string>,
+  options: MultiRootOptions,
+) {
+  const status = await inspectRootDirectory(rootPath);
+  if (status !== "ok") {
+    options.progressFor(rootPath)?.total(0);
+    return { scanned: false, failed: status === "error", unmounted: false, scan: null };
+  }
+  try {
+    const filePaths = await collectAudioFiles(rootPath, options.isExcluded);
+    const unmounted =
+      [...unseenPaths].some((filePath) => isPathWithin(rootPath, filePath)) &&
+      (await looksUnmounted(rootPath));
+    const scan = await scanMusicRoot({
+      ...options,
+      rootPath,
+      filePaths,
+      existingStates: mediaStates,
+      progress: options.progressFor(rootPath),
+    });
+    for (const filePath of filePaths) unseenPaths.delete(filePath);
+    return { scanned: true, failed: false, unmounted, scan };
+  } catch {
+    options.progressFor(rootPath)?.total(0);
+    if (options.searchState) options.searchState.synced = false;
+    return { scanned: false, failed: true, unmounted: false, scan: null };
+  }
+}
+
+async function forgetUnseenScannedRootFiles(
+  source: string,
+  scannedRoots: string[],
+  unseenPaths: Set<string>,
+  changedFiles: ChangedFiles,
+) {
+  const forgotten: string[] = [];
+  for (const rootPath of scannedRoots) {
+    const missingPaths = [...unseenPaths].filter((filePath) => {
+      const relative = path.relative(rootPath, filePath);
+      return relative && !relative.startsWith("..") && !path.isAbsolute(relative);
+    });
+    if (missingPaths.length > 0) {
+      forgotten.push(...(await forgetMissingFiles(source, rootPath, missingPaths)));
+    }
+  }
+  changedFiles.removed(forgotten);
+  if (forgotten.length > 0) reconcileLibraryAlbums();
+  return forgotten.length > 0;
+}
+
+function normalizeDistinctRootPaths(rootPaths: (string | null | undefined)[]) {
+  return [
     ...new Set(
       (Array.isArray(rootPaths) ? rootPaths : [])
         .map((rootPath) => String(rootPath ?? "").trim())
@@ -954,93 +1539,67 @@ export async function scanMusicRoots({
         .map((rootPath) => path.resolve(rootPath)),
     ),
   ];
-  if (Array.isArray(changedPaths)) {
-    const result = { filesSeen: 0, filesIndexed: 0, filesFailed: 0, changed: false };
-    for (const rootPath of roots) {
-      const paths = changedPaths.filter((changedPath) => isPathWithin(rootPath, changedPath));
-      if (paths.length === 0) continue;
-      try {
-        const scan = await scanMusicRoot({
-          ...options,
-          changedFiles,
-          rootPath,
-          changedPaths: paths,
-        });
-        result.filesSeen += scan.filesSeen;
-        result.filesIndexed += scan.filesIndexed;
-        result.filesFailed += scan.filesFailed;
-        result.changed ||= scan.changed;
-      } catch {
-        result.filesFailed += 1;
-        if (options.searchState) options.searchState.synced = false;
-      }
-    }
-    return result;
-  }
-  const source = options.source || "aurral";
+}
+
+async function scanAllFullMusicRoots(
+  roots: string[],
+  source: string,
+  multiRootOptions: MultiRootOptions,
+) {
   const mediaStates = getLibraryMediaFileStates(source);
   const unseenPaths = new Set(mediaStates.keys());
   const result = { filesSeen: 0, filesIndexed: 0, filesFailed: 0, rootsMissed: 0, changed: false };
-  const scannedRoots = [];
+  const scannedRoots: string[] = [];
   let rootsUnmounted = 0;
 
   for (const rootPath of roots) {
-    let rootStat;
-    try {
-      rootStat = await fs.stat(rootPath);
-    } catch (error) {
-      if (asAppError(error)?.code === "ENOENT") continue;
-      result.filesFailed += 1;
-      continue;
-    }
-    if (!rootStat.isDirectory()) {
-      result.filesFailed += 1;
-      continue;
-    }
-
-    try {
-      const filePaths = await collectAudioFiles(rootPath, options.isExcluded);
-      if (
-        [...unseenPaths].some((filePath) => isPathWithin(rootPath, filePath)) &&
-        (await looksUnmounted(rootPath))
-      )
-        rootsUnmounted += 1;
-      const scan = await scanMusicRoot({
-        ...options,
-        changedFiles,
-        rootPath,
-        filePaths,
-        existingStates: mediaStates,
-      });
-      result.filesSeen += scan.filesSeen;
-      result.filesIndexed += scan.filesIndexed;
-      result.filesFailed += scan.filesFailed;
-      result.changed ||= scan.changed;
-      for (const filePath of filePaths) unseenPaths.delete(filePath);
-      scannedRoots.push(rootPath);
-    } catch {
-      result.filesFailed += 1;
-      if (options.searchState) options.searchState.synced = false;
-    }
+    const rootResult = await scanSingleFullRoot(
+      rootPath,
+      mediaStates,
+      unseenPaths,
+      multiRootOptions,
+    );
+    if (rootResult.failed) result.filesFailed += 1;
+    if (rootResult.unmounted) rootsUnmounted += 1;
+    if (!rootResult.scan) continue;
+    result.filesSeen += rootResult.scan.filesSeen;
+    result.filesIndexed += rootResult.scan.filesIndexed;
+    result.filesFailed += rootResult.scan.filesFailed;
+    result.changed ||= rootResult.scan.changed;
+    scannedRoots.push(rootPath);
   }
 
-  const forgotten = [];
-  for (const rootPath of scannedRoots) {
-    const missingPaths = [...unseenPaths].filter((filePath) => {
-      const relative = path.relative(rootPath, filePath);
-      return relative && !relative.startsWith("..") && !path.isAbsolute(relative);
-    });
-    if (missingPaths.length > 0)
-      forgotten.push(...(await forgetMissingFiles(source, rootPath, missingPaths)));
-  }
-  for (const filePath of forgotten) changedFiles.add(filePath);
-  if (forgotten.length > 0) {
+  if (
+    await forgetUnseenScannedRootFiles(
+      source,
+      scannedRoots,
+      unseenPaths,
+      multiRootOptions.changedFiles,
+    )
+  ) {
     result.changed = true;
-    reconcileLibraryAlbums();
   }
 
   result.rootsMissed = roots.length - scannedRoots.length + rootsUnmounted;
   return result;
+}
+
+export async function scanMusicRoots({
+  rootPaths = [],
+  changedPaths = null,
+  changedFiles = new ChangedFiles(),
+  progressFor = () => undefined,
+  ...options
+}: Omit<ScanOptions, "rootPath" | "progress"> & {
+  rootPaths?: (string | null | undefined)[];
+  progressFor?: (rootPath: string) => LibraryScanPart | undefined;
+} = {}) {
+  const roots = normalizeDistinctRootPaths(rootPaths);
+  const multiRootOptions: MultiRootOptions = { ...options, changedFiles, progressFor };
+  if (Array.isArray(changedPaths)) {
+    return scanTargetedRoots(roots, changedPaths, multiRootOptions);
+  }
+  return scanAllFullMusicRoots(roots, options.source || "aurral", multiRootOptions);
 }
 
 export { applyMetadataEnrichment, buildMetadataRecord, readPathFallback, AUDIO_EXTENSIONS };

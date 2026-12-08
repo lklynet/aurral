@@ -27,6 +27,7 @@ import {
 import { AUDIO_EXTENSIONS } from "../libraryFileScanner.ts";
 import { ALBUM_IMAGE_EXTENSIONS } from "../libraryFiles/fileTransfer.ts";
 import { resolveLocalPath } from "../pathMappings.ts";
+import { asAppError } from "../../../lib/errors.ts";
 import { logger, safeLogDiagnostic } from "../logger.ts";
 
 // A missing track can be filled with an audio file from anywhere Aurral can
@@ -94,7 +95,8 @@ async function readFolder(folder: string): Promise<DiskEntry[]> {
   folderCache.delete(folder);
   folderCache.set(folder, { readAt: Date.now(), entries });
   if (folderCache.size > FOLDER_CACHE_MAX) {
-    folderCache.delete(folderCache.keys().next().value!);
+    const oldestKey = folderCache.keys().next().value;
+    if (oldestKey !== undefined) folderCache.delete(oldestKey);
   }
   return entries;
 }
@@ -126,6 +128,107 @@ async function waitUntilBudget<T>(
 
 const foldText = (value: string) => value.normalize("NFKD").replace(/\p{M}/gu, "").toLowerCase();
 
+type DiskSearchMatch = {
+  name: string;
+  path: string;
+  kind: DiskEntry["kind"];
+  location: string;
+  depth: number;
+  score: number;
+};
+
+type PendingDiskFolder = { folder: string; relative: string; depth: number };
+
+function scoreDiskTerm(words: string[], foldedName: string, term: string) {
+  if (words.includes(term)) return 3;
+  if (words.some((word) => word.startsWith(term))) return 2;
+  return foldedName.includes(term) ? 1 : 0;
+}
+
+function collectSearchFolderMatches(
+  item: PendingDiskFolder,
+  entries: DiskEntry[],
+  terms: string[],
+  matches: DiskSearchMatch[],
+  next: PendingDiskFolder[],
+) {
+  const { folder, relative, depth } = item;
+  for (const entry of entries) {
+    const entryRelative = relative ? `${relative}/${entry.name}` : entry.name;
+    const foldedName = foldText(entry.name);
+    const foldedPath = foldText(entryRelative);
+    const words = foldedName.split(/[^\p{L}\p{N}]+/u);
+    const score = terms.reduce((total, term) => total + scoreDiskTerm(words, foldedName, term), 0);
+    if (score > 0 && terms.every((term) => foldedPath.includes(term))) {
+      matches.push({
+        name: entry.name,
+        path: path.join(folder, entry.name),
+        kind: entry.kind,
+        location: relative,
+        depth,
+        score,
+      });
+    }
+    if (entry.kind === "folder" && depth + 1 < SEARCH_MAX_DEPTH) {
+      next.push({
+        folder: path.join(folder, entry.name),
+        relative: entryRelative,
+        depth: depth + 1,
+      });
+    }
+  }
+}
+
+function applySettledDiskSearchBatch(
+  batch: PendingDiskFolder[],
+  listings: PromiseSettledResult<DiskEntry[]>[],
+  terms: string[],
+  matches: DiskSearchMatch[],
+  next: PendingDiskFolder[],
+) {
+  let complete = true;
+  for (const [batchIndex, item] of batch.entries()) {
+    const listing = listings[batchIndex];
+    if (!listing) continue;
+    if (listing.status === "rejected" && item.depth === 0) throw listing.reason;
+    if (listing.status === "rejected") {
+      complete = false;
+      continue;
+    }
+    collectSearchFolderMatches(item, listing.value, terms, matches, next);
+  }
+  return complete;
+}
+
+async function runDiskSearchLevel(
+  pending: PendingDiskFolder[],
+  terms: string[],
+  matches: DiskSearchMatch[],
+  deadline: number,
+  signal?: AbortSignal,
+) {
+  const next: PendingDiskFolder[] = [];
+  let complete = true;
+  for (let index = 0; index < pending.length; index += SEARCH_CONCURRENCY) {
+    if (signal?.aborted || Date.now() >= deadline || matches.length >= SEARCH_LIMIT * 4) {
+      return { next: [] as PendingDiskFolder[], complete: false };
+    }
+    const batch = pending.slice(index, index + SEARCH_CONCURRENCY);
+    const settled = await waitUntilBudget(
+      Promise.allSettled(batch.map(({ folder }) => readFolder(folder))),
+      deadline - Date.now(),
+      signal,
+    );
+    if (settled.timedOut) {
+      return { next: [] as PendingDiskFolder[], complete: false };
+    }
+    if (!applySettledDiskSearchBatch(batch, settled.value, terms, matches, next)) {
+      complete = false;
+    }
+  }
+  return { next, complete };
+}
+
 // Finds folders and audio files under a folder by name, best match first.
 // Every word must appear in the path below the folder, and at least one in the
 // entry's own name, so "lanterns night drive" finds the album folder
@@ -142,82 +245,13 @@ export async function searchDiskFiles(requestedPath: unknown, query: string, sig
     SEARCH_MAX_TERMS,
   );
   const deadline = Date.now() + SEARCH_BUDGET_MS;
-  const matches: {
-    name: string;
-    path: string;
-    kind: DiskEntry["kind"];
-    location: string;
-    depth: number;
-    score: number;
-  }[] = [];
-  let pending = terms.length ? [{ folder: base, relative: "", depth: 0 }] : [];
+  const matches: DiskSearchMatch[] = [];
+  let pending: PendingDiskFolder[] = terms.length ? [{ folder: base, relative: "", depth: 0 }] : [];
   let complete = true;
   while (pending.length) {
-    const next: typeof pending = [];
-    for (let index = 0; index < pending.length; index += SEARCH_CONCURRENCY) {
-      if (signal?.aborted || Date.now() >= deadline || matches.length >= SEARCH_LIMIT * 4) {
-        complete = false;
-        pending = [];
-        break;
-      }
-      const batch = pending.slice(index, index + SEARCH_CONCURRENCY);
-      const settled = await waitUntilBudget(
-        Promise.allSettled(batch.map(({ folder }) => readFolder(folder))),
-        deadline - Date.now(),
-        signal,
-      );
-      if (settled.timedOut) {
-        complete = false;
-        pending = [];
-        break;
-      }
-      for (let batchIndex = 0; batchIndex < batch.length; batchIndex++) {
-        const item = batch[batchIndex]!;
-        const listing = settled.value[batchIndex]!;
-        if (listing.status === "rejected") {
-          if (item.depth === 0) throw listing.reason;
-          complete = false;
-          continue;
-        }
-        const { folder, relative, depth } = item;
-        for (const entry of listing.value) {
-          const entryRelative = relative ? `${relative}/${entry.name}` : entry.name;
-          const foldedName = foldText(entry.name);
-          const foldedPath = foldText(entryRelative);
-          const words = foldedName.split(/[^\p{L}\p{N}]+/u);
-          const score = terms.reduce(
-            (total, term) =>
-              total +
-              (words.includes(term)
-                ? 3
-                : words.some((word) => word.startsWith(term))
-                  ? 2
-                  : foldedName.includes(term)
-                    ? 1
-                    : 0),
-            0,
-          );
-          if (score > 0 && terms.every((term) => foldedPath.includes(term))) {
-            matches.push({
-              name: entry.name,
-              path: path.join(folder, entry.name),
-              kind: entry.kind,
-              location: relative,
-              depth,
-              score,
-            });
-          }
-          if (entry.kind === "folder" && depth + 1 < SEARCH_MAX_DEPTH) {
-            next.push({
-              folder: path.join(folder, entry.name),
-              relative: entryRelative,
-              depth: depth + 1,
-            });
-          }
-        }
-      }
-    }
-    if (pending.length) pending = next;
+    const level = await runDiskSearchLevel(pending, terms, matches, deadline, signal);
+    if (!level.complete) complete = false;
+    pending = level.next;
   }
   matches.sort(
     (left, right) =>
@@ -264,7 +298,7 @@ export async function copyAlbumImages(sourceDir: string, targetDir: string) {
       );
       copied.push(image.name);
     } catch (error) {
-      if ((error as NodeJS.ErrnoException)?.code === "EEXIST") continue;
+      if (asAppError(error)?.code === "EEXIST") continue;
       logger.warn("downloads", "Could not copy album art for an imported file", {
         file: path.join(sourceDir, image.name),
         reason: safeLogDiagnostic(error),

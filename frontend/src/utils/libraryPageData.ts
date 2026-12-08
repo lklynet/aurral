@@ -90,10 +90,10 @@ const appendMissing = <Entity extends { id: string | number }>(
 export const normalizeLibraryPages = (pages: Partial<LibraryData>[]) =>
   pages.reduce<LibraryData>(
     (result, page) => {
-      appendMissing(result.artists, page?.artists);
-      appendMissing(result.albums, page?.albums);
-      appendMissing(result.tracks, page?.tracks);
-      if (Array.isArray(page?.genres) && page.genres.length > result.genres.length) {
+      appendMissing(result.artists, page.artists);
+      appendMissing(result.albums, page.albums);
+      appendMissing(result.tracks, page.tracks);
+      if (Array.isArray(page.genres) && page.genres.length > result.genres.length) {
         result.genres = page.genres;
       }
       return result;
@@ -159,7 +159,7 @@ export const getCachedAlbumTracks = (
   return (
     cached ||
     album?.trackIds
-      ?.map((id) => tracksById.get(String(id)))
+      .map((id) => tracksById.get(String(id)))
       .filter((track): track is LibraryTrack => Boolean(track)) ||
     []
   );
@@ -180,17 +180,16 @@ const RELEASE_TYPES: Partial<Record<string, string>> = {
   broadcast: "Broadcast",
 };
 
+const readTagReleaseType = (tags: unknown) => {
+  if (!tags || typeof tags !== "object") return null;
+  if ("releaseType" in tags) return tags.releaseType;
+  if ("releasetype" in tags) return tags.releasetype;
+  return null;
+};
+
 export const releaseTypeOf = (album: LibraryAlbum | null | undefined) => {
   const metadata = album?.metadata || {};
-  const { tags } = metadata;
-  const tagType =
-    tags && typeof tags === "object"
-      ? "releaseType" in tags
-        ? tags.releaseType
-        : "releasetype" in tags
-          ? tags.releasetype
-          : null
-      : null;
+  const tagType = readTagReleaseType(metadata.tags);
   const type = metadata.albumType || metadata.releaseType || [tagType].flat()[0];
   const key = String(type || "")
     .trim()

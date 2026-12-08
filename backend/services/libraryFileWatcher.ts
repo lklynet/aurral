@@ -50,6 +50,27 @@ type LibraryFileWatcherOptions = {
   onRecover?: (root: string) => void;
 };
 
+function resolveChangedPath(root: string, filename: string | null) {
+  if (filename == null || filename === "") return root;
+  const value = String(filename);
+  return path.isAbsolute(value) ? path.resolve(value) : path.resolve(root, value);
+}
+
+function collectWatchRoots(roots: readonly WatchRootEntry[]) {
+  const watchRoots = new Map<string, { root: string; pathMappings: PathMapping[] }>();
+  for (const entry of roots) {
+    const root = String(typeof entry === "string" ? entry : (entry?.path ?? entry ?? ""));
+    if (!root) continue;
+    const key = path.resolve(root);
+    if (watchRoots.has(key)) continue;
+    watchRoots.set(key, {
+      root,
+      pathMappings: typeof entry === "string" ? [] : entry?.pathMappings || [],
+    });
+  }
+  return watchRoots;
+}
+
 export function createLibraryFileWatcher({
   roots = [],
   debounceMs = DEFAULT_DEBOUNCE_MS,
@@ -65,35 +86,19 @@ export function createLibraryFileWatcher({
   let timer: ReturnType<typeof setTimeout> | null = null;
   const changedRoots = new Set<string>();
   const changedPaths = new Set<string>();
-  const watchRoots = new Map<string, { root: string; pathMappings: PathMapping[] }>();
-  for (const entry of roots) {
-    const root = String(typeof entry === "string" ? entry : (entry?.path ?? entry ?? ""));
-    if (!root) continue;
-    const key = path.resolve(root);
-    if (!watchRoots.has(key))
-      watchRoots.set(key, {
-        root,
-        pathMappings: typeof entry === "string" ? [] : entry?.pathMappings || [],
-      });
-  }
+  const watchRoots = collectWatchRoots(roots);
 
   const scheduleChange = (root: string, filename: string | null) => {
     if (closed) return;
     changedRoots.add(root);
-    changedPaths.add(
-      filename == null || filename === ""
-        ? root
-        : path.isAbsolute(String(filename))
-          ? path.resolve(String(filename))
-          : path.resolve(root, String(filename)),
-    );
+    changedPaths.add(resolveChangedPath(root, filename));
     armTimer();
   };
 
   const armTimer = () => {
     if (timer) clearTimeout(timer);
     timer = setTimeout(flush, Math.max(0, Number(debounceMs) || 0));
-    timer.unref?.();
+    timer.unref();
   };
 
   const flush = () => {
@@ -126,7 +131,7 @@ export function createLibraryFileWatcher({
         retries.delete(retryTimer);
         if (!closed) watchRoot(root, pathMappings, failures + 1);
       }, retryMs);
-      retryTimer.unref?.();
+      retryTimer.unref();
       retries.add(retryTimer);
     };
     try {
@@ -225,12 +230,12 @@ export async function refreshLibraryFileWatcher({
         changedPaths,
       }),
     onError: (error, root, retryMs) => {
-      logger.warn?.(
+      logger.warn(
         `[Library] Automatic file watching stopped for ${root}; retrying in ${Math.round(retryMs / 60_000)} min. Manual library refresh is still available:`,
         asAppError(error)?.message || error,
       );
     },
-    onRecover: (root) => logger.info?.(`[Library] Automatic file watching resumed for ${root}`),
+    onRecover: (root) => logger.info(`[Library] Automatic file watching resumed for ${root}`),
   });
   return true;
 }

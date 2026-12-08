@@ -210,6 +210,38 @@ test("Navidrome favorites become the user's stars by MusicBrainz ID or name, and
   );
 });
 
+test("a Navidrome too old to export listening history says so and keeps the error visible", async () => {
+  const navidrome = createFakeNavidrome({ scrobbleHistory: false });
+  globalThis.fetch = navidrome.fetch;
+  await servers.connectHistoryServer(userId, "navidrome", {
+    url: "http://navidrome.test",
+    username: "listener",
+    secret: "password",
+  });
+
+  await assert.rejects(
+    servers.syncHistoryServer(userId, "navidrome"),
+    (error: unknown) =>
+      error instanceof servers.HistoryServerUnsupportedError &&
+      /GET \/api\/scrobble returned 404/.test(error.message) &&
+      /0\.64\.0 or newer/.test(error.message),
+  );
+  assert.deepEqual(importedPlays(), []);
+  assert.match(servers.listHistoryServers(userId)[0]?.lastError ?? "", /0\.64\.0 or newer/);
+});
+
+test("an unsupported history server fails its sync job instead of retrying", async () => {
+  const { resolveSystemTaskRetry } = await import("../../backend/services/systemTaskWorker.ts");
+  assert.deepEqual(resolveSystemTaskRetry(new servers.HistoryServerUnsupportedError("Too old")), {
+    action: "fail",
+    message: "Too old",
+  });
+  assert.equal(
+    resolveSystemTaskRetry(new servers.HistoryServerError("Navidrome history is unavailable")),
+    undefined,
+  );
+});
+
 test("Jellyfin play times convert from the server's local clock on their own date", async () => {
   const requests: string[] = [];
   globalThis.fetch = async (input, init) => {

@@ -769,3 +769,24 @@ test("an idle supervisor sleeps until the next due job and catches work that com
     await cleanupIsolatedState(state);
   }
 });
+
+test("a worker that fails more than one IPC write does not stop the main process", async () => {
+  const { launches, forkProcess } = createFakeFork();
+  const errors: unknown[] = [];
+  const supervisor = createBackgroundProcessSupervisor({
+    groups: ["library"],
+    findGroupsWithWork: () => ["library"],
+    forkProcess,
+    logger: { warn() {}, error: (...args: unknown[]) => errors.push(args) },
+  });
+  try {
+    supervisor.start();
+    const child = requireFixture(launches[0]);
+    const epipe = () => Object.assign(new Error("write EPIPE"), { code: "EPIPE" });
+    assert.doesNotThrow(() => child.emit("error", epipe()));
+    assert.doesNotThrow(() => child.emit("error", epipe()));
+    assert.equal(errors.length, 2);
+  } finally {
+    await supervisor.stop();
+  }
+});

@@ -47,6 +47,14 @@
     "bytes": 87926,
     "scans": []
   },
+  "library artist list": {
+    "queries": {
+      "cold": 5,
+      "warm": 5
+    },
+    "bytes": 47466,
+    "scans": []
+  },
   "library tracks": {
     "queries": {
       "cold": 21,
@@ -135,10 +143,18 @@
     "bytes": 3728,
     "scans": []
   },
+  "active downloads": {
+    "queries": {
+      "cold": 4,
+      "warm": 4
+    },
+    "bytes": 2363725,
+    "scans": []
+  },
   "discover recently added": {
     "queries": {
-      "cold": 28,
-      "warm": 28
+      "cold": 9,
+      "warm": 9
     },
     "bytes": 9050,
     "scans": []
@@ -159,19 +175,15 @@
       "warm": 27
     },
     "bytes": 33081,
-    "scans": [
-      "library_artists"
-    ]
+    "scans": []
   },
   "discover home": {
     "queries": {
-      "cold": 47,
-      "warm": 47
+      "cold": 28,
+      "warm": 28
     },
     "bytes": 25021,
-    "scans": [
-      "library_artists"
-    ]
+    "scans": []
   },
   "discover artist": {
     "queries": {
@@ -343,10 +355,10 @@
   },
   "person profile": {
     "queries": {
-      "cold": 31,
-      "warm": 27
+      "cold": 45,
+      "warm": 41
     },
-    "bytes": 3077,
+    "bytes": 10954,
     "scans": []
   },
   "community playlists": {
@@ -459,8 +471,8 @@
   },
   "subsonic edit playlist": {
     "queries": {
-      "cold": 64,
-      "warm": 66
+      "cold": 59,
+      "warm": 61
     },
     "bytes": 22607,
     "scans": []
@@ -517,6 +529,14 @@
       "warm": 27
     },
     "bytes": 43923,
+    "scans": []
+  },
+  "album Re-search eligibility": {
+    "queries": {
+      "cold": 20,
+      "warm": 20
+    },
+    "bytes": 56,
     "scans": []
   }
 }

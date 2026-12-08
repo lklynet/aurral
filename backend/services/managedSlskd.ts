@@ -427,40 +427,28 @@ async function cleanupOldBinVersions(keepVersion: string) {
   }
 }
 
-async function fetchLatestSlskdRelease(): Promise<SlskdDownloadTarget & { url: string }> {
-  const asset = managedSlskdAsset();
-  if (!asset) {
-    throw new ManagedSlskdError(
-      400,
-      `Automatic slskd setup is not available for ${process.platform}-${process.arch}.`,
-    );
-  }
-  const response = await fetch(LATEST_RELEASE_API_URL, {
-    headers: {
-      Accept: "application/vnd.github+json",
-      "User-Agent": "Aurral",
-    },
-    signal: AbortSignal.any([
-      AbortSignal.timeout(UPDATE_CHECK_TIMEOUT_MS),
-      shutdownController.signal,
-    ]),
-  });
-  if (!response.ok) {
-    throw new ManagedSlskdError(
-      502,
-      `Could not check for slskd updates (GitHub answered ${response.status}).`,
-    );
-  }
-  const parsed = v.safeParse(githubReleaseSchema, await response.json().catch(() => null));
-  if (!parsed.success) {
-    throw new ManagedSlskdError(502, "Could not read the latest slskd release from GitHub.");
-  }
-  const version = parsed.output.tag_name.replace(/^v/i, "").trim();
+function isStopping() {
+  return stopping;
+}
+
+function isRunningProc(proc: RunningProcess) {
+  return running === proc;
+}
+
+function hasProcessExited(child: RunningProcess["child"]) {
+  return child.exitCode !== null || child.signalCode !== null;
+}
+
+function parseLatestSlskdReleaseAsset(
+  release: v.InferOutput<typeof githubReleaseSchema>,
+  asset: NonNullable<ReturnType<typeof managedSlskdAsset>>,
+) {
+  const version = release.tag_name.replace(/^v/i, "").trim();
   if (!SLSKD_VERSION_PATTERN.test(version)) {
-    throw new ManagedSlskdError(502, `Unexpected slskd release version: ${parsed.output.tag_name}`);
+    throw new ManagedSlskdError(502, `Unexpected slskd release version: ${release.tag_name}`);
   }
   const assetName = `slskd-${version}-${asset.suffix}.zip`;
-  const match = parsed.output.assets?.find((entry) => entry.name === assetName);
+  const match = release.assets?.find((entry) => entry.name === assetName);
   if (!match) {
     throw new ManagedSlskdError(
       502,
@@ -482,8 +470,36 @@ async function fetchLatestSlskdRelease(): Promise<SlskdDownloadTarget & { url: s
     downloadUrl: match.browser_download_url,
     sha256,
     executable: asset.executable,
-    url: parsed.output.html_url || `https://github.com/slskd/slskd/releases/tag/${version}`,
+    url: release.html_url || `https://github.com/slskd/slskd/releases/tag/${version}`,
   };
+}
+
+async function fetchLatestSlskdRelease(): Promise<SlskdDownloadTarget & { url: string }> {
+  const asset = managedSlskdAsset();
+  if (!asset) {
+    throw new ManagedSlskdError(
+      400,
+      `Automatic slskd setup is not available for ${process.platform}-${process.arch}.`,
+    );
+  }
+  const response = await fetch(LATEST_RELEASE_API_URL, {
+    headers: { Accept: "application/vnd.github+json", "User-Agent": "Aurral" },
+    signal: AbortSignal.any([
+      AbortSignal.timeout(UPDATE_CHECK_TIMEOUT_MS),
+      shutdownController.signal,
+    ]),
+  });
+  if (!response.ok) {
+    throw new ManagedSlskdError(
+      502,
+      `Could not check for slskd updates (GitHub answered ${response.status}).`,
+    );
+  }
+  const parsed = v.safeParse(githubReleaseSchema, await response.json().catch(() => null));
+  if (!parsed.success) {
+    throw new ManagedSlskdError(502, "Could not read the latest slskd release from GitHub.");
+  }
+  return parseLatestSlskdReleaseAsset(parsed.output, asset);
 }
 
 export async function checkManagedSlskdUpdate() {
@@ -508,7 +524,7 @@ export function getManagedSlskdAvailableUpdate() {
   if (!isManagedSlskdSupported() || String(process.env.AURRAL_MANAGED_SLSKD_BIN || "").trim()) {
     return null;
   }
-  const slskd = dbOps.getSettings().integrations?.slskd;
+  const slskd = dbOps.getSettings().integrations.slskd;
   if (slskd?.mode !== "managed" || slskd.enabled !== true) return null;
   const current = installedManagedSlskdVersion();
   if (!current) return null;
@@ -521,101 +537,97 @@ export function getManagedSlskdAvailableUpdate() {
   };
 }
 
-async function downloadAndExtractBinary(customTarget?: SlskdDownloadTarget) {
-  if (stopping) throw new ManagedSlskdError(503, "Aurral is shutting down.");
-  if (!customTarget && isManagedSlskdInstalled()) return managedSlskdBinaryPath();
+function resolveDownloadTarget(customTarget?: SlskdDownloadTarget): SlskdDownloadTarget {
+  if (customTarget) return customTarget;
+  const asset = managedSlskdAsset();
+  if (!asset) {
+    throw new ManagedSlskdError(
+      400,
+      `Automatic slskd setup is not available for ${process.platform}-${process.arch}.`,
+    );
+  }
+  return {
+    version: MANAGED_SLSKD_VERSION,
+    assetName: asset.asset,
+    downloadUrl: `${RELEASES_BASE}/${asset.asset}`,
+    sha256: asset.sha256,
+    executable: asset.executable,
+  };
+}
 
-  let target: SlskdDownloadTarget;
-  if (customTarget) {
-    target = customTarget;
-  } else {
-    const asset = managedSlskdAsset();
-    if (!asset) {
-      throw new ManagedSlskdError(
-        400,
-        `Automatic slskd setup is not available for ${process.platform}-${process.arch}.`,
-      );
+async function downloadZipWithChecksum(target: SlskdDownloadTarget, tempZip: string) {
+  logger.info("slskd", `Downloading slskd ${target.version}`, { asset: target.assetName });
+  const response = await fetch(target.downloadUrl, {
+    signal: AbortSignal.any([AbortSignal.timeout(DOWNLOAD_TIMEOUT_MS), shutdownController.signal]),
+  });
+  if (!response.ok || !response.body) {
+    throw new ManagedSlskdError(
+      502,
+      `Could not download slskd (GitHub answered ${response.status}).`,
+    );
+  }
+  const hash = crypto.createHash("sha256");
+  const fileHandle = await fsPromises.open(tempZip, "w");
+  try {
+    const reader = response.body.getReader();
+    let chunk = await reader.read();
+    while (!chunk.done) {
+      if (isStopping()) {
+        await reader.cancel().catch(() => undefined);
+        throw new ManagedSlskdError(503, "Aurral is shutting down.");
+      }
+      hash.update(chunk.value);
+      await fileHandle.write(chunk.value);
+      chunk = await reader.read();
     }
-    target = {
-      version: MANAGED_SLSKD_VERSION,
-      assetName: asset.asset,
-      downloadUrl: `${RELEASES_BASE}/${asset.asset}`,
-      sha256: asset.sha256,
-      executable: asset.executable,
-    };
+    if (isStopping()) {
+      await reader.cancel().catch(() => undefined);
+      throw new ManagedSlskdError(503, "Aurral is shutting down.");
+    }
+  } finally {
+    await fileHandle.close();
   }
+  if (hash.digest("hex") !== target.sha256) {
+    throw new ManagedSlskdError(
+      502,
+      "The downloaded slskd archive failed checksum verification. Try again.",
+    );
+  }
+}
 
-  const root = slskdRootDir();
-  const targetDir = slskdBinDir(target.version);
-  const targetPath = path.join(targetDir, target.executable);
-  const pendingMarker = path.join(targetDir, PENDING_VERSION_MARKER);
-  if (isExecutableFile(targetPath) && !fs.existsSync(pendingMarker)) {
-    if (target.cleanupOld !== false) await cleanupOldBinVersions(target.version);
-    return targetPath;
+async function extractBinaryFromArchive(
+  tempZip: string,
+  tempBin: string,
+  targetPath: string,
+  executable: string,
+) {
+  const entries = await readZipEntries(tempZip);
+  const exeEntry = entries.find(
+    (entry) => entry.name === executable || entry.name === `./${executable}`,
+  );
+  if (!exeEntry) {
+    throw new ManagedSlskdError(500, `The slskd archive did not contain ${executable}.`);
   }
+  await extractZipEntry(tempZip, exeEntry, tempBin, { allowDeflate: true });
+  if (process.platform !== "win32") await fsPromises.chmod(tempBin, 0o755);
+  await fsPromises.rename(tempBin, targetPath);
+}
+
+async function installDownloadedBinary(
+  target: ReturnType<typeof resolveDownloadTarget>,
+  targetDir: string,
+  targetPath: string,
+  pendingMarker: string,
+) {
   await fsPromises.mkdir(targetDir, { recursive: true });
-  if (target.markPending) {
-    await fsPromises.writeFile(pendingMarker, "", "utf8");
-  }
-  const tempZip = path.join(root, `.slskd-${crypto.randomUUID()}.zip`);
+  if (target.markPending) await fsPromises.writeFile(pendingMarker, "", "utf8");
+  const tempZip = path.join(slskdRootDir(), `.slskd-${crypto.randomUUID()}.zip`);
   const tempBin = path.join(targetDir, `.${target.executable}-${crypto.randomUUID()}.tmp`);
 
   try {
-    logger.info("slskd", `Downloading slskd ${target.version}`, { asset: target.assetName });
-    const response = await fetch(target.downloadUrl, {
-      signal: AbortSignal.any([
-        AbortSignal.timeout(DOWNLOAD_TIMEOUT_MS),
-        shutdownController.signal,
-      ]),
-    });
-    if (!response.ok || !response.body) {
-      throw new ManagedSlskdError(
-        502,
-        `Could not download slskd (GitHub answered ${response.status}).`,
-      );
-    }
-
-    const hash = crypto.createHash("sha256");
-    const fileHandle = await fsPromises.open(tempZip, "w");
-    try {
-      const reader = response.body.getReader();
-      while (true) {
-        if (stopping) {
-          await reader.cancel().catch(() => undefined);
-          throw new ManagedSlskdError(503, "Aurral is shutting down.");
-        }
-        const { done, value } = await reader.read();
-        if (done) break;
-        hash.update(value);
-        await fileHandle.write(value);
-      }
-    } finally {
-      await fileHandle.close();
-    }
-    const actualSha = hash.digest("hex");
-    if (actualSha !== target.sha256) {
-      throw new ManagedSlskdError(
-        502,
-        "The downloaded slskd archive failed checksum verification. Try again.",
-      );
-    }
-
-    const entries = await readZipEntries(tempZip);
-    const exeEntry = entries.find(
-      (entry) => entry.name === target.executable || entry.name === `./${target.executable}`,
-    );
-    if (!exeEntry) {
-      throw new ManagedSlskdError(500, `The slskd archive did not contain ${target.executable}.`);
-    }
-    await extractZipEntry(tempZip, exeEntry, tempBin, { allowDeflate: true });
-    if (process.platform !== "win32") {
-      await fsPromises.chmod(tempBin, 0o755);
-    }
-    await fsPromises.rename(tempBin, targetPath);
-
-    if (target.cleanupOld !== false) {
-      await cleanupOldBinVersions(target.version);
-    }
+    await downloadZipWithChecksum(target, tempZip);
+    await extractBinaryFromArchive(tempZip, tempBin, targetPath, target.executable);
+    if (target.cleanupOld !== false) await cleanupOldBinVersions(target.version);
     return targetPath;
   } catch (error) {
     await fsPromises.rm(tempBin, { force: true }).catch(() => undefined);
@@ -627,6 +639,21 @@ async function downloadAndExtractBinary(customTarget?: SlskdDownloadTarget) {
   } finally {
     await fsPromises.rm(tempZip, { force: true }).catch(() => undefined);
   }
+}
+
+async function downloadAndExtractBinary(customTarget?: SlskdDownloadTarget) {
+  if (isStopping()) throw new ManagedSlskdError(503, "Aurral is shutting down.");
+  if (!customTarget && isManagedSlskdInstalled()) return managedSlskdBinaryPath();
+
+  const target = resolveDownloadTarget(customTarget);
+  const targetDir = slskdBinDir(target.version);
+  const targetPath = path.join(targetDir, target.executable);
+  const pendingMarker = path.join(targetDir, PENDING_VERSION_MARKER);
+  if (isExecutableFile(targetPath) && !fs.existsSync(pendingMarker)) {
+    if (target.cleanupOld !== false) await cleanupOldBinVersions(target.version);
+    return targetPath;
+  }
+  return installDownloadedBinary(target, targetDir, targetPath, pendingMarker);
 }
 
 async function fetchSlskdJson(url: string, apiKey: string, endpoint: string, method = "GET") {
@@ -643,6 +670,18 @@ async function fetchSlskdJson(url: string, apiKey: string, endpoint: string, met
   return (await response.json().catch(() => null)) as unknown;
 }
 
+function parseAppSharesProbe(shares: v.InferOutput<typeof applicationResponseSchema>["shares"]) {
+  const sharedFiles = typeof shares?.files === "number" ? shares.files : null;
+  if (sharedFiles !== null) lastKnownSharedFiles = sharedFiles;
+  return {
+    sharedFiles,
+    scanningShares: shares?.scanning === true,
+    sharesReady: shares?.ready !== false,
+    sharesFaulted: shares?.faulted === true,
+    sharesCancelled: shares?.cancelled === true,
+  };
+}
+
 async function probeLive(url: string, apiKey: string) {
   const [appRaw, sharesRaw] = await Promise.all([
     fetchSlskdJson(url, apiKey, "/api/v0/application").catch(() => null),
@@ -651,25 +690,14 @@ async function probeLive(url: string, apiKey: string) {
   const app = v.safeParse(applicationResponseSchema, appRaw);
   const shares = v.safeParse(sharesResponseSchema, sharesRaw);
   if (!app.success) return null;
-  const sharedFiles = typeof app.output.shares?.files === "number" ? app.output.shares.files : null;
-  if (sharedFiles !== null) lastKnownSharedFiles = sharedFiles;
   const rawVersion = app.output.version?.current;
-  const version = rawVersion ? rawVersion.replace(/\.0$/, "") : null;
-  const sharesFaulted = app.output.shares?.faulted === true;
-  const sharesCancelled = app.output.shares?.cancelled === true;
-  const sharesReady = app.output.shares?.ready !== false;
-  const scanningShares = app.output.shares?.scanning === true;
   return {
-    version,
+    version: rawVersion ? rawVersion.replace(/\.0$/, "") : null,
     connected: app.output.server?.isConnected === true,
     loggedIn: app.output.server?.isLoggedIn === true,
     serverState: app.output.server?.state ?? null,
-    sharedFiles,
     sharedFolders: shares.success ? (shares.output.local?.length ?? null) : null,
-    scanningShares,
-    sharesReady,
-    sharesFaulted,
-    sharesCancelled,
+    ...parseAppSharesProbe(app.output.shares),
   };
 }
 
@@ -730,38 +758,39 @@ async function isOwnedMirrorContainer(containerDir: string): Promise<boolean> {
   }
 }
 
-async function ensureOwnedVolumeMirror(containerDir: string): Promise<string | null> {
-  if (path.basename(containerDir) !== VOLUME_SHARE_DIR_NAME) return null;
+async function ensureOwnedMirrorContainerDir(containerDir: string): Promise<boolean> {
   let existing: fs.Stats | null = null;
   try {
     existing = await fsPromises.lstat(containerDir);
   } catch (error) {
-    if ((error as NodeJS.ErrnoException)?.code !== "ENOENT") return null;
+    if (asAppError(error)?.code !== "ENOENT") return false;
   }
-
   if (existing) {
-    if (!(await isOwnedMirrorContainer(containerDir))) {
-      logger.warn("slskd", "Skipped unmanaged .aurral-slskd-shared path", { path: containerDir });
-      return null;
-    }
-  } else {
-    try {
-      await fsPromises.mkdir(containerDir);
-      await fsPromises.writeFile(path.join(containerDir, MIRROR_OWNER_FILE), MIRROR_OWNER_PAYLOAD, {
-        encoding: "utf8",
-        flag: "wx",
-      });
-    } catch {
-      if (!(await isOwnedMirrorContainer(containerDir))) return null;
-    }
+    if (await isOwnedMirrorContainer(containerDir)) return true;
+    logger.warn("slskd", "Skipped unmanaged .aurral-slskd-shared path", { path: containerDir });
+    return false;
   }
+  try {
+    await fsPromises.mkdir(containerDir);
+    await fsPromises.writeFile(path.join(containerDir, MIRROR_OWNER_FILE), MIRROR_OWNER_PAYLOAD, {
+      encoding: "utf8",
+      flag: "wx",
+    });
+    return true;
+  } catch {
+    return isOwnedMirrorContainer(containerDir);
+  }
+}
 
+async function ensureOwnedVolumeMirror(containerDir: string): Promise<string | null> {
+  if (path.basename(containerDir) !== VOLUME_SHARE_DIR_NAME) return null;
+  if (!(await ensureOwnedMirrorContainerDir(containerDir))) return null;
   const filesDir = path.join(containerDir, VOLUME_SHARE_FILES_SUBDIR);
   try {
     const filesStat = await fsPromises.lstat(filesDir);
     if (filesStat.isSymbolicLink() || !filesStat.isDirectory()) return null;
   } catch (error) {
-    if ((error as NodeJS.ErrnoException)?.code !== "ENOENT") return null;
+    if (asAppError(error)?.code !== "ENOENT") return null;
     try {
       await fsPromises.mkdir(filesDir);
     } catch {
@@ -805,33 +834,14 @@ async function cleanupVolumeMirrors() {
   await fsPromises.rm(slskdVolumeMirrorRecordPath(), { force: true }).catch(() => undefined);
 }
 
-async function stopCurrentProcess(timeoutMs = STOP_TIMEOUT_MS) {
-  clearRestartTimer();
-  const current = running;
-  running = null;
-  if (!current) {
-    if (runtimeState === "running" || runtimeState === "starting") {
-      runtimeState = isManagedSlskdInstalled() ? "stopped" : "not_installed";
-    }
-    return;
-  }
-  current.activeScanGeneration = null;
-  current.activeScanFingerprint = null;
-  const { child } = current;
-  if (child.exitCode !== null || child.signalCode !== null) {
-    runtimeState = isManagedSlskdInstalled() ? "stopped" : "not_installed";
-    return;
-  }
+function terminateChildGracefully(child: RunningProcess["child"], timeoutMs: number) {
   if (timeoutMs <= 0) {
     try {
       child.kill("SIGKILL");
-    } catch {
-      // already exited
-    }
-    runtimeState = isManagedSlskdInstalled() ? "stopped" : "not_installed";
-    return;
+    } catch {}
+    return Promise.resolve();
   }
-  await new Promise<void>((resolve) => {
+  return new Promise<void>((resolve) => {
     let settled = false;
     const done = () => {
       if (settled) return;
@@ -842,9 +852,7 @@ async function stopCurrentProcess(timeoutMs = STOP_TIMEOUT_MS) {
     const timer = setTimeout(() => {
       try {
         child.kill("SIGKILL");
-      } catch {
-        // already exited
-      }
+      } catch {}
       done();
     }, timeoutMs);
     child.once("exit", done);
@@ -854,17 +862,31 @@ async function stopCurrentProcess(timeoutMs = STOP_TIMEOUT_MS) {
       done();
     }
   });
-  runtimeState = isManagedSlskdInstalled() ? "stopped" : "not_installed";
+}
+
+async function stopCurrentProcess(timeoutMs = STOP_TIMEOUT_MS) {
+  clearRestartTimer();
+  const current = running;
+  running = null;
+  const idleState = () => (isManagedSlskdInstalled() ? "stopped" : "not_installed");
+  if (!current) {
+    if (runtimeState === "running" || runtimeState === "starting") runtimeState = idleState();
+    return;
+  }
+  current.activeScanGeneration = null;
+  current.activeScanFingerprint = null;
+  if (!hasProcessExited(current.child)) await terminateChildGracefully(current.child, timeoutMs);
+  runtimeState = idleState();
 }
 
 function updateStoredSlskd(patch: Record<string, unknown>) {
   const current = dbOps.getSettings();
   const nextSlskd = {
-    ...(current.integrations?.slskd || {}),
+    ...(current.integrations.slskd || {}),
     ...patch,
   };
   const nextIntegrations = {
-    ...(current.integrations || {}),
+    ...current.integrations,
     slskd: nextSlskd,
   };
   dbOps.updateSettings({ integrations: nextIntegrations });
@@ -872,15 +894,26 @@ function updateStoredSlskd(patch: Record<string, unknown>) {
   return nextSlskd;
 }
 
+async function ensureSingleRealDirectory(dirPath: string) {
+  try {
+    const stat = await fsPromises.lstat(dirPath);
+    return !stat.isSymbolicLink() && stat.isDirectory();
+  } catch (error) {
+    if (asAppError(error)?.code !== "ENOENT") return false;
+    try {
+      await fsPromises.mkdir(dirPath);
+      return true;
+    } catch {
+      const recheck = await fsPromises.lstat(dirPath).catch(() => null);
+      return Boolean(recheck && !recheck.isSymbolicLink() && recheck.isDirectory());
+    }
+  }
+}
+
 async function ensureRealDirectoryPath(root: string, targetDir: string, signal?: AbortSignal) {
   assertNotAborted(signal);
-  let rootStat: fs.Stats;
-  try {
-    rootStat = await fsPromises.lstat(root);
-  } catch {
-    return false;
-  }
-  if (rootStat.isSymbolicLink() || !rootStat.isDirectory()) return false;
+  const rootStat = await fsPromises.lstat(root).catch(() => null);
+  if (!rootStat || rootStat.isSymbolicLink() || !rootStat.isDirectory()) return false;
   if (targetDir === root) return true;
 
   const rel = path.relative(root, targetDir);
@@ -890,20 +923,34 @@ async function ensureRealDirectoryPath(root: string, targetDir: string, signal?:
   for (const segment of rel.split(path.sep)) {
     assertNotAborted(signal);
     current = path.join(current, segment);
-    try {
-      const stat = await fsPromises.lstat(current);
-      if (stat.isSymbolicLink() || !stat.isDirectory()) return false;
-    } catch (error) {
-      if ((error as NodeJS.ErrnoException)?.code !== "ENOENT") return false;
-      try {
-        await fsPromises.mkdir(current);
-      } catch {
-        const recheck = await fsPromises.lstat(current).catch(() => null);
-        if (!recheck || recheck.isSymbolicLink() || !recheck.isDirectory()) return false;
-      }
-    }
+    if (!(await ensureSingleRealDirectory(current))) return false;
   }
   return true;
+}
+
+async function pruneMirrorEntry(
+  full: string,
+  entry: fs.Dirent,
+  desired: ReadonlySet<string>,
+  root: string,
+  signal?: AbortSignal,
+) {
+  if (entry.isSymbolicLink()) {
+    await fsPromises.unlink(full).catch(() => undefined);
+    return { keptAny: false, changed: true };
+  }
+  if (entry.isDirectory()) {
+    const child = await pruneMirrorDirectory(full, desired, root, signal);
+    if (!child.keptAny) {
+      await fsPromises.rm(full, { recursive: true, force: true });
+      return { keptAny: false, changed: true };
+    }
+    return child;
+  }
+  const key = process.platform === "win32" ? full.toLowerCase() : full;
+  if (desired.has(key)) return { keptAny: true, changed: false };
+  await fsPromises.rm(full, { force: true });
+  return { keptAny: false, changed: true };
 }
 
 async function pruneMirrorDirectory(
@@ -913,50 +960,26 @@ async function pruneMirrorDirectory(
   signal?: AbortSignal,
 ): Promise<{ keptAny: boolean; changed: boolean }> {
   assertNotAborted(signal);
-  let dirStat: fs.Stats;
-  try {
-    dirStat = await fsPromises.lstat(dir);
-  } catch {
-    return { keptAny: false, changed: false };
-  }
+  const dirStat = await fsPromises.lstat(dir).catch(() => null);
+  if (!dirStat) return { keptAny: false, changed: false };
   if (dirStat.isSymbolicLink() || !dirStat.isDirectory()) {
     return { keptAny: dir === root, changed: false };
   }
-
+  const entries = await fsPromises.readdir(dir, { withFileTypes: true }).catch(() => null);
+  if (!entries) return { keptAny: false, changed: false };
   let keptAny = false;
   let changed = false;
-  let entries: fs.Dirent[];
-  try {
-    entries = await fsPromises.readdir(dir, { withFileTypes: true });
-  } catch {
-    return { keptAny: false, changed: false };
-  }
   for (const entry of entries) {
     assertNotAborted(signal);
-    const full = path.join(dir, entry.name);
-    if (entry.isSymbolicLink()) {
-      await fsPromises.unlink(full).catch(() => undefined);
-      changed = true;
-      continue;
-    }
-    if (entry.isDirectory()) {
-      const child = await pruneMirrorDirectory(full, desired, root, signal);
-      if (child.changed) changed = true;
-      if (child.keptAny) {
-        keptAny = true;
-      } else {
-        await fsPromises.rm(full, { recursive: true, force: true });
-        changed = true;
-      }
-      continue;
-    }
-    const key = process.platform === "win32" ? full.toLowerCase() : full;
-    if (desired.has(key)) {
-      keptAny = true;
-    } else {
-      await fsPromises.rm(full, { force: true });
-      changed = true;
-    }
+    const outcome = await pruneMirrorEntry(
+      path.join(dir, entry.name),
+      entry,
+      desired,
+      root,
+      signal,
+    );
+    if (outcome.keptAny) keptAny = true;
+    if (outcome.changed) changed = true;
   }
   return { keptAny: keptAny || dir === root, changed };
 }
@@ -1006,45 +1029,47 @@ async function verifyNonSymlinkDescendant(
   return srcStat;
 }
 
-export async function syncManagedShareMirror(options?: {
-  signal?: AbortSignal;
-  volumeId?: (targetPath: string, stat: fs.Stats) => number | bigint;
-}) {
-  const signal = options?.signal;
-  const getVolumeId = options?.volumeId ?? ((_targetPath: string, stat: fs.Stats) => stat.dev);
-  assertNotAborted(signal);
+type ResolvedShareRoot = { path: string; realPath: string; isDownloadRoot: boolean };
 
+async function ensureDataMirrorDirectory() {
   const dataMirrorDir = managedSlskdShareDir();
   await fsPromises.mkdir(slskdRootDir(), { recursive: true });
-  let dataMirrorStat: fs.Stats;
   try {
-    dataMirrorStat = await fsPromises.lstat(dataMirrorDir);
-    if (dataMirrorStat.isSymbolicLink() || !dataMirrorStat.isDirectory()) {
+    const stat = await fsPromises.lstat(dataMirrorDir);
+    if (stat.isSymbolicLink() || !stat.isDirectory()) {
       throw new ManagedSlskdError(500, "Managed slskd share directory is not a regular folder.");
     }
+    return { dataMirrorDir, dataMirrorStat: stat };
   } catch (error) {
-    if ((error as NodeJS.ErrnoException)?.code !== "ENOENT") throw error;
+    if (asAppError(error)?.code !== "ENOENT") throw error;
     await fsPromises.mkdir(dataMirrorDir);
-    dataMirrorStat = await fsPromises.lstat(dataMirrorDir);
+    return { dataMirrorDir, dataMirrorStat: await fsPromises.lstat(dataMirrorDir) };
   }
-  const dataVolume = getVolumeId(dataMirrorDir, dataMirrorStat);
+}
 
+async function resolveRealShareRoots(signal?: AbortSignal) {
   const rawRoots = await resolveManagedShareDirs(signal);
-  const resolvedRoots: Array<{ path: string; realPath: string; isDownloadRoot: boolean }> = [];
-  for (let index = 0; index < rawRoots.length; index += 1) {
+  const resolvedRoots: ResolvedShareRoot[] = [];
+  for (const [index, rootPath] of rawRoots.entries()) {
     assertNotAborted(signal);
-    const rootPath = rawRoots[index]!;
     try {
-      const realPath = await fsPromises.realpath(rootPath);
-      resolvedRoots.push({ path: rootPath, realPath, isDownloadRoot: index === 0 });
-    } catch {
-      continue;
-    }
+      resolvedRoots.push({
+        path: rootPath,
+        realPath: await fsPromises.realpath(rootPath),
+        isDownloadRoot: index === 0,
+      });
+    } catch {}
   }
+  return resolvedRoots;
+}
 
-  const volumeMirrors = new Map<number | bigint, string>();
-  volumeMirrors.set(dataVolume, dataMirrorDir);
-
+async function resolveVolumeShareMirrors(
+  resolvedRoots: ResolvedShareRoot[],
+  dataMirrorDir: string,
+  dataVolume: number | bigint,
+  getVolumeId: (targetPath: string, stat: fs.Stats) => number | bigint,
+) {
+  const volumeMirrors = new Map<number | bigint, string>([[dataVolume, dataMirrorDir]]);
   let activeVolumeMirrorContainer: string | null = null;
   let activeVolumeMirrorFilesDir: string | null = null;
   const downloadRootEntry = resolvedRoots.find((entry) => entry.isDownloadRoot);
@@ -1066,7 +1091,6 @@ export async function syncManagedShareMirror(options?: {
       activeVolumeMirrorFilesDir = null;
     }
   }
-
   const previousVolumeMirror = await readRecordedVolumeMirrorPath();
   if (
     previousVolumeMirror &&
@@ -1082,11 +1106,13 @@ export async function syncManagedShareMirror(options?: {
   } else if (previousVolumeMirror) {
     await fsPromises.rm(slskdVolumeMirrorRecordPath(), { force: true }).catch(() => undefined);
   }
+  return { volumeMirrors, activeVolumeMirrorFilesDir };
+}
 
+function assignShareRootLabels(resolvedRoots: ResolvedShareRoot[]) {
   const rootLabels = new Map<string, string>();
   const usedLabels = new Set<string>();
-  for (let index = 0; index < resolvedRoots.length; index += 1) {
-    const root = resolvedRoots[index]!;
+  for (const [index, root] of resolvedRoots.entries()) {
     if (resolvedRoots.length === 1) {
       rootLabels.set(root.path, "");
       continue;
@@ -1099,14 +1125,162 @@ export async function syncManagedShareMirror(options?: {
     usedLabels.add(label.toLowerCase());
     rootLabels.set(root.path, label);
   }
+  return rootLabels;
+}
 
+async function isAlreadyHardlinked(target: string, srcStat: fs.Stats) {
+  try {
+    const dstStat = await fsPromises.lstat(target);
+    return (
+      !dstStat.isSymbolicLink() &&
+      dstStat.isFile() &&
+      dstStat.dev === srcStat.dev &&
+      dstStat.ino === srcStat.ino
+    );
+  } catch {
+    return false;
+  }
+}
+
+async function resolveShareableAudioFile(
+  rawPath: string,
+  rootsBySpecificity: ResolvedShareRoot[],
+  dirCache: Map<string, boolean>,
+  signal?: AbortSignal,
+) {
+  const filePath = path.resolve(String(rawPath || "").trim());
+  if (!filePath || !AUDIO_EXTENSIONS.has(path.extname(filePath).toLowerCase())) return null;
+  const root = rootsBySpecificity.find((candidate) => isPathWithin(candidate.path, filePath));
+  if (!root) return null;
+  const rel = path.relative(root.path, filePath);
+  if (!rel || rel.startsWith("..") || path.isAbsolute(rel)) return null;
+  const segments = rel.split(path.sep);
+  if (
+    segments.slice(0, -1).some((segment) => isLibraryScanExcludedDirectory(segment)) ||
+    segments.at(-1)?.startsWith(".")
+  ) {
+    return null;
+  }
+  const srcStat = await verifyNonSymlinkDescendant(
+    root.path,
+    root.realPath,
+    filePath,
+    segments,
+    dirCache,
+    signal,
+  );
+  if (!srcStat) return null;
+  return { filePath, root, rel, srcStat };
+}
+
+async function replaceMirrorHardlink(filePath: string, target: string): Promise<boolean> {
+  try {
+    await fsPromises.rm(target, { recursive: true, force: true });
+    await fsPromises.link(filePath, target);
+    return true;
+  } catch (error) {
+    if (asAppError(error)?.code !== "EXDEV") {
+      logger.info("slskd", "Skipped sharing audio file", {
+        path: filePath,
+        error: asAppError(error)?.message || String(error),
+      });
+    }
+    return false;
+  }
+}
+
+async function linkSingleMirroredAudioFile(params: {
+  rawPath: string;
+  rootsBySpecificity: ResolvedShareRoot[];
+  volumeMirrors: Map<number | bigint, string>;
+  desiredByMirror: Map<string, Set<string>>;
+  linkedByMirror: Map<string, number>;
+  rootLabels: Map<string, string>;
+  dirCache: Map<string, boolean>;
+  manifestEntries: string[];
+  getVolumeId: (targetPath: string, stat: fs.Stats) => number | bigint;
+  signal?: AbortSignal;
+}): Promise<"ignored" | "skipped" | "unchanged" | "linked"> {
+  const resolved = await resolveShareableAudioFile(
+    params.rawPath,
+    params.rootsBySpecificity,
+    params.dirCache,
+    params.signal,
+  );
+  if (!resolved) return "ignored";
+  const { filePath, root, rel, srcStat } = resolved;
+  const mirrorDir = params.volumeMirrors.get(params.getVolumeId(filePath, srcStat));
+  const desired = mirrorDir ? params.desiredByMirror.get(mirrorDir) : undefined;
+  if (!mirrorDir || !desired) return "skipped";
+  const label = params.rootLabels.get(root.path) || "";
+  const target = label ? path.join(mirrorDir, label, rel) : path.join(mirrorDir, rel);
+  if (!(await ensureRealDirectoryPath(mirrorDir, path.dirname(target), params.signal))) {
+    return "skipped";
+  }
+  const key = process.platform === "win32" ? target.toLowerCase() : target;
+  const manifestEntry = `${mirrorDir}\0${path.relative(mirrorDir, target)}\0${srcStat.dev}:${srcStat.ino}:${srcStat.size}:${Math.trunc(srcStat.mtimeMs)}`;
+  const recordLinked = () => {
+    desired.add(key);
+    params.linkedByMirror.set(mirrorDir, (params.linkedByMirror.get(mirrorDir) || 0) + 1);
+    params.manifestEntries.push(manifestEntry);
+  };
+  if (await isAlreadyHardlinked(target, srcStat)) {
+    recordLinked();
+    return "unchanged";
+  }
+  if (!(await replaceMirrorHardlink(filePath, target))) return "skipped";
+  recordLinked();
+  return "linked";
+}
+
+function selectActiveShareDirs(
+  activeVolumeMirrorFilesDir: string | null,
+  dataMirrorDir: string,
+  linkedByMirror: Map<string, number>,
+) {
+  const primaryMirror = activeVolumeMirrorFilesDir ?? dataMirrorDir;
+  const orderedMirrors = activeVolumeMirrorFilesDir
+    ? [activeVolumeMirrorFilesDir, dataMirrorDir]
+    : [dataMirrorDir];
+  const nonEmptyMirrors = orderedMirrors.filter((dir) => (linkedByMirror.get(dir) || 0) > 0);
+  const shareDirs = nonEmptyMirrors.length > 0 ? nonEmptyMirrors : [primaryMirror];
+  return { shareDir: shareDirs[0] ?? primaryMirror, shareDirs };
+}
+
+async function pruneAllMirrorDirectories(
+  desiredByMirror: Map<string, Set<string>>,
+  signal?: AbortSignal,
+) {
+  let changed = false;
+  for (const [mirrorDir, desired] of desiredByMirror) {
+    const prune = await pruneMirrorDirectory(mirrorDir, desired, mirrorDir, signal);
+    if (prune.changed) changed = true;
+  }
+  return changed;
+}
+
+export async function syncManagedShareMirror(options?: {
+  signal?: AbortSignal;
+  volumeId?: (targetPath: string, stat: fs.Stats) => number | bigint;
+}) {
+  const signal = options?.signal;
+  const getVolumeId = options?.volumeId ?? ((_targetPath: string, stat: fs.Stats) => stat.dev);
+  assertNotAborted(signal);
+
+  const { dataMirrorDir, dataMirrorStat } = await ensureDataMirrorDirectory();
+  const resolvedRoots = await resolveRealShareRoots(signal);
+  const { volumeMirrors, activeVolumeMirrorFilesDir } = await resolveVolumeShareMirrors(
+    resolvedRoots,
+    dataMirrorDir,
+    getVolumeId(dataMirrorDir, dataMirrorStat),
+    getVolumeId,
+  );
+  const rootLabels = assignShareRootLabels(resolvedRoots);
   const rootsBySpecificity = [...resolvedRoots].sort(
     (left, right) => right.path.length - left.path.length,
   );
-  const desiredByMirror = new Map<string, Set<string>>();
-  const linkedByMirror = new Map<string, number>();
-  desiredByMirror.set(dataMirrorDir, new Set());
-  linkedByMirror.set(dataMirrorDir, 0);
+  const desiredByMirror = new Map<string, Set<string>>([[dataMirrorDir, new Set()]]);
+  const linkedByMirror = new Map<string, number>([[dataMirrorDir, 0]]);
   if (activeVolumeMirrorFilesDir) {
     desiredByMirror.set(activeVolumeMirrorFilesDir, new Set());
     linkedByMirror.set(activeVolumeMirrorFilesDir, 0);
@@ -1120,88 +1294,21 @@ export async function syncManagedShareMirror(options?: {
 
   for (const row of listAvailableLibraryAudioPathsStmt.all()) {
     assertNotAborted(signal);
-    const filePath = path.resolve(String(row.path || "").trim());
-    if (!filePath || !AUDIO_EXTENSIONS.has(path.extname(filePath).toLowerCase())) continue;
-    const root = rootsBySpecificity.find((candidate) => isPathWithin(candidate.path, filePath));
-    if (!root) continue;
-    const rel = path.relative(root.path, filePath);
-    if (!rel || rel.startsWith("..") || path.isAbsolute(rel)) continue;
-    const segments = rel.split(path.sep);
-    if (
-      segments.slice(0, -1).some((segment) => isLibraryScanExcludedDirectory(segment)) ||
-      segments.at(-1)?.startsWith(".")
-    ) {
-      continue;
-    }
-
-    const srcStat = await verifyNonSymlinkDescendant(
-      root.path,
-      root.realPath,
-      filePath,
-      segments,
+    const outcome = await linkSingleMirroredAudioFile({
+      rawPath: row.path,
+      rootsBySpecificity,
+      volumeMirrors,
+      desiredByMirror,
+      linkedByMirror,
+      rootLabels,
       dirCache,
+      manifestEntries,
+      getVolumeId,
       signal,
-    );
-    if (!srcStat) continue;
-
-    const fileVolume = getVolumeId(filePath, srcStat);
-    const mirrorDir = volumeMirrors.get(fileVolume);
-    if (!mirrorDir) {
-      skippedFiles += 1;
-      continue;
-    }
-
-    const desired = desiredByMirror.get(mirrorDir)!;
-    const label = rootLabels.get(root.path) || "";
-    const target = label ? path.join(mirrorDir, label, rel) : path.join(mirrorDir, rel);
-    const mirrorRel = path.relative(mirrorDir, target);
-    const key = process.platform === "win32" ? target.toLowerCase() : target;
-    const manifestEntry = `${mirrorDir}\0${mirrorRel}\0${srcStat.dev}:${srcStat.ino}:${srcStat.size}:${Math.trunc(srcStat.mtimeMs)}`;
-
-    const parentSafe = await ensureRealDirectoryPath(mirrorDir, path.dirname(target), signal);
-    if (!parentSafe) {
-      skippedFiles += 1;
-      continue;
-    }
-
-    let alreadyLinked = false;
-    try {
-      const dstStat = await fsPromises.lstat(target);
-      alreadyLinked =
-        !dstStat.isSymbolicLink() &&
-        dstStat.isFile() &&
-        dstStat.dev === srcStat.dev &&
-        dstStat.ino === srcStat.ino;
-    } catch {
-      alreadyLinked = false;
-    }
-
-    if (alreadyLinked) {
-      desired.add(key);
-      linked += 1;
-      linkedByMirror.set(mirrorDir, (linkedByMirror.get(mirrorDir) || 0) + 1);
-      manifestEntries.push(manifestEntry);
-      continue;
-    }
-
-    try {
-      await fsPromises.rm(target, { recursive: true, force: true });
-      await fsPromises.link(filePath, target);
-      desired.add(key);
-      linked += 1;
-      changed = true;
-      linkedByMirror.set(mirrorDir, (linkedByMirror.get(mirrorDir) || 0) + 1);
-      manifestEntries.push(manifestEntry);
-    } catch (error) {
-      skippedFiles += 1;
-      const code = (error as NodeJS.ErrnoException)?.code;
-      if (code !== "EXDEV") {
-        logger.info("slskd", "Skipped sharing audio file", {
-          path: filePath,
-          error: asAppError(error)?.message || String(error),
-        });
-      }
-    }
+    });
+    if (outcome === "skipped") skippedFiles += 1;
+    if (outcome === "unchanged" || outcome === "linked") linked += 1;
+    if (outcome === "linked") changed = true;
   }
 
   lastSkippedShareFiles = skippedFiles;
@@ -1212,23 +1319,20 @@ export async function syncManagedShareMirror(options?: {
     );
   }
 
-  for (const [mirrorDir, desired] of desiredByMirror) {
-    const prune = await pruneMirrorDirectory(mirrorDir, desired, mirrorDir, signal);
-    if (prune.changed) changed = true;
-  }
+  if (await pruneAllMirrorDirectories(desiredByMirror, signal)) changed = true;
 
-  const orderedMirrors = activeVolumeMirrorFilesDir
-    ? [activeVolumeMirrorFilesDir, dataMirrorDir]
-    : [dataMirrorDir];
-  const nonEmptyMirrors = orderedMirrors.filter((dir) => (linkedByMirror.get(dir) || 0) > 0);
-  const shareDirs = nonEmptyMirrors.length > 0 ? nonEmptyMirrors : [orderedMirrors[0]!];
+  const { shareDir, shareDirs } = selectActiveShareDirs(
+    activeVolumeMirrorFilesDir,
+    dataMirrorDir,
+    linkedByMirror,
+  );
   const fingerprint = crypto
     .createHash("sha256")
     .update(manifestEntries.sort().join("\n"))
     .digest("hex");
 
   return {
-    shareDir: shareDirs[0]!,
+    shareDir,
     shareDirs,
     linked,
     skippedFiles,
@@ -1268,131 +1372,32 @@ export function buildManagedSlskdArgs(options: {
     "--upload-speed-limit",
     String(UPLOAD_SPEED_LIMIT_KIB),
   ];
-  if (options.forceShareScan) {
-    args.push("--force-share-scan");
-  }
-  for (let index = 0; index < options.shareDirs.length; index += 1) {
+  if (options.forceShareScan) args.push("--force-share-scan");
+  for (const [index, shareDir] of options.shareDirs.entries()) {
     const alias = index === 0 ? "Library" : `Library-${index + 1}`;
-    args.push("--shared", `[${alias}]${options.shareDirs[index]!}`);
+    args.push("--shared", `[${alias}]${shareDir}`);
   }
   return args;
 }
 
 type LaunchCommitMode = "enable" | "sync" | "updateCredentials";
 
-async function launchManagedProcess(config: {
-  username: string;
-  password: string;
-  apiKey: string;
-  preferredPort?: number;
-  commitMode: LaunchCommitMode;
-  version?: string;
-}) {
-  if (stopping) {
-    throw new ManagedSlskdError(503, "Aurral is shutting down.");
-  }
-  const binary = managedSlskdBinaryPath(config.version);
-  if ((!config.version && !isManagedSlskdInstalled()) || !isExecutableFile(binary)) {
-    runtimeState = "not_installed";
-    throw new ManagedSlskdError(400, "Managed slskd is not installed yet.");
-  }
-
-  const appDir = slskdAppDir();
-  const downloadsDir = slskdDownloadsDir();
-  const incompleteDir = slskdIncompleteDir();
-  const wwwrootDir = path.join(path.dirname(binary), "wwwroot");
-  await Promise.all([
-    fsPromises.mkdir(appDir, { recursive: true }),
-    fsPromises.mkdir(downloadsDir, { recursive: true }),
-    fsPromises.mkdir(incompleteDir, { recursive: true }),
-    fsPromises.mkdir(wwwrootDir, { recursive: true }),
-  ]);
-
-  if (stopping) {
-    throw new ManagedSlskdError(503, "Aurral is shutting down.");
-  }
-
-  const sharedDirs = await resolveManagedShareDirs(shutdownController.signal);
-  const mirrorGeneration = rescanGeneration;
-  const mirror = await syncManagedShareMirror({ signal: shutdownController.signal });
-  const savedFingerprint = await readSavedShareFingerprint();
-  const forceShareScan = mirror.changed || savedFingerprint !== mirror.fingerprint;
-  const port = await chooseLocalPort(config.preferredPort);
-  const url = `http://127.0.0.1:${port}`;
-  const internalWebUser = `u_${crypto.randomBytes(8).toString("hex")}`;
-  const internalWebPassword = crypto.randomBytes(24).toString("hex");
-  const args = buildManagedSlskdArgs({
-    appDir,
-    downloadsDir,
-    incompleteDir,
-    port,
-    shareDirs: mirror.shareDirs,
-    forceShareScan,
-  });
-
-  if (stopping) {
-    throw new ManagedSlskdError(503, "Aurral is shutting down.");
-  }
-
-  runtimeState = "starting";
-  runtimeError = null;
-
-  const child = spawn(binary, args, {
-    cwd: path.dirname(binary),
-    env: {
-      ...process.env,
-      SLSKD_API_KEY: config.apiKey,
-      SLSKD_SLSK_USERNAME: config.username,
-      SLSKD_SLSK_PASSWORD: config.password,
-      SLSKD_USERNAME: internalWebUser,
-      SLSKD_PASSWORD: internalWebPassword,
-    },
-    stdio: ["ignore", "pipe", "pipe"],
-    windowsHide: true,
-  });
-
-  const proc: RunningProcess = {
-    child,
-    port,
-    apiKey: config.apiKey,
-    username: config.username,
-    password: config.password,
-    sharedDirs,
-    mirrorDirs: mirror.shareDirs,
-    startedAt: Date.now(),
-    tail: "",
-    activeScanGeneration: null,
-    activeScanFingerprint: null,
-    idleNotReadyPolls: 0,
-  };
-  running = proc;
-
-  const capture = (chunk: Buffer) => {
-    proc.tail = (proc.tail + chunk.toString()).slice(-OUTPUT_TAIL_CHARS);
-  };
-  child.stdout?.on("data", capture);
-  child.stderr?.on("data", capture);
-
-  let spawnFailure: NodeJS.ErrnoException | null = null;
-  child.on("error", (error: NodeJS.ErrnoException) => {
-    spawnFailure = error;
-  });
-
-  let committed = false;
-  let exitHandled = false;
-  const handleExit = (code: number | null, signal: NodeJS.Signals | null) => {
-    if (!committed || exitHandled) return;
-    exitHandled = true;
-    if (running !== proc) return;
+function createManagedExitHandler(
+  proc: RunningProcess,
+  state: { committed: boolean; exitHandled: boolean },
+) {
+  return (code: number | null, signal: NodeJS.Signals | null) => {
+    if (!state.committed || state.exitHandled) return;
+    state.exitHandled = true;
+    if (!isRunningProc(proc)) return;
     running = null;
     proc.activeScanGeneration = null;
     proc.activeScanFingerprint = null;
-    if (stopping) {
+    if (isStopping()) {
       runtimeState = "stopped";
       return;
     }
-    const livedMs = Date.now() - proc.startedAt;
-    const isFastCrash = livedMs < FAST_CRASH_WINDOW_MS;
+    const isFastCrash = Date.now() - proc.startedAt < FAST_CRASH_WINDOW_MS;
     restartAttempts = isFastCrash ? restartAttempts + 1 : 1;
     const lastLine = proc.tail.trim().split(/\r?\n/).filter(Boolean).at(-1);
     logger.warn("slskd", `Managed slskd stopped (${signal || code})`, {
@@ -1415,84 +1420,98 @@ async function launchManagedProcess(config: {
       restartTimer = null;
       void syncManagedSlskd();
     }, delay);
-    restartTimer.unref?.();
+    restartTimer.unref();
   };
-  child.once("exit", handleExit);
+}
 
+function formatLaunchFailureMessage(
+  spawnFailure: NodeJS.ErrnoException | null,
+  child: RunningProcess["child"],
+  tail: string,
+) {
+  if (spawnFailure) return formatSpawnError(spawnFailure, tail);
+  if (process.platform === "win32" && child.exitCode !== null) {
+    return "slskd exited right after starting. If Windows Security blocked slskd.exe, allow it and try again.";
+  }
+  return (
+    tail.trim().split(/\r?\n/).filter(Boolean).at(-1) || "slskd did not respond before timing out."
+  );
+}
+
+function isProcStartupStillActive(
+  proc: RunningProcess,
+  spawnErrorRef: { value: NodeJS.ErrnoException | null },
+) {
+  return (
+    !isStopping() && isRunningProc(proc) && !spawnErrorRef.value && !hasProcessExited(proc.child)
+  );
+}
+
+async function pollUntilStartupReady(
+  proc: RunningProcess,
+  url: string,
+  apiKey: string,
+  spawnErrorRef: { value: NodeJS.ErrnoException | null },
+) {
   const deadline = Date.now() + STARTUP_TIMEOUT_MS;
-  let readyProbe: Awaited<ReturnType<typeof probeLive>> = null;
-  while (Date.now() < deadline) {
-    if (
-      stopping ||
-      running !== proc ||
-      spawnFailure ||
-      child.exitCode !== null ||
-      child.signalCode !== null
-    ) {
-      break;
-    }
-    const probe = await probeLive(url, config.apiKey);
-    if (probe) {
-      readyProbe = probe;
-      break;
-    }
+  while (Date.now() < deadline && isProcStartupStillActive(proc, spawnErrorRef)) {
+    const probe = await probeLive(url, apiKey);
+    if (probe) return probe;
     await waitOrAbort(STARTUP_POLL_MS, shutdownController.signal);
   }
+  return null;
+}
 
-  if (
-    !readyProbe ||
-    running !== proc ||
-    stopping ||
-    child.exitCode !== null ||
-    child.signalCode !== null
-  ) {
-    if (running === proc) running = null;
-    if (child.exitCode === null && child.signalCode === null) {
-      try {
-        child.kill("SIGKILL");
-      } catch {
-        // already exited
-      }
-    }
-    if (stopping) {
-      runtimeState = "stopped";
-      throw new ManagedSlskdError(503, "Aurral is shutting down.");
-    }
-    const message = spawnFailure
-      ? formatSpawnError(spawnFailure, proc.tail)
-      : process.platform === "win32" && child.exitCode !== null
-        ? "slskd exited right after starting. If Windows Security blocked slskd.exe, allow it and try again."
-        : proc.tail.trim().split(/\r?\n/).filter(Boolean).at(-1) ||
-          "slskd did not respond before timing out.";
-    runtimeState = "error";
-    runtimeError = message;
-    throw new ManagedSlskdError(500, message);
+async function waitForManagedStartup(
+  proc: RunningProcess,
+  url: string,
+  apiKey: string,
+  spawnErrorRef: { value: NodeJS.ErrnoException | null },
+) {
+  const readyProbe = await pollUntilStartupReady(proc, url, apiKey, spawnErrorRef);
+  if (readyProbe && isProcStartupStillActive(proc, spawnErrorRef)) {
+    return readyProbe;
   }
+  if (isRunningProc(proc)) running = null;
+  if (!hasProcessExited(proc.child)) {
+    try {
+      proc.child.kill("SIGKILL");
+    } catch {}
+  }
+  if (isStopping()) {
+    runtimeState = "stopped";
+    throw new ManagedSlskdError(503, "Aurral is shutting down.");
+  }
+  const message = formatLaunchFailureMessage(spawnErrorRef.value, proc.child, proc.tail);
+  runtimeState = "error";
+  runtimeError = message;
+  throw new ManagedSlskdError(500, message);
+}
 
+async function commitManagedLaunchSettings(
+  config: { username: string; password: string; apiKey: string; commitMode: LaunchCommitMode },
+  url: string,
+  port: number,
+) {
   if (config.commitMode === "sync") {
-    const latest = dbOps.getSettings().integrations?.slskd;
-    if (latest?.mode !== "managed" || latest?.enabled !== true) {
+    const latest = dbOps.getSettings().integrations.slskd;
+    if (latest?.mode !== "managed" || latest.enabled !== true) {
       await stopCurrentProcess();
-      return null;
+      return false;
     }
-    updateStoredSlskd({
-      url,
-      apiKey: config.apiKey,
-      managedPort: port,
-    });
-  } else if (config.commitMode === "updateCredentials") {
-    const latest = dbOps.getSettings().integrations?.slskd;
+    updateStoredSlskd({ url, apiKey: config.apiKey, managedPort: port });
+    return true;
+  }
+  if (config.commitMode === "updateCredentials") {
+    const latest = dbOps.getSettings().integrations.slskd;
     if (latest?.mode !== "managed") {
       await stopCurrentProcess();
-      return null;
+      return false;
     }
     if (latest.enabled !== true) {
-      updateStoredSlskd({
-        username: config.username,
-        password: config.password,
-      });
+      updateStoredSlskd({ username: config.username, password: config.password });
       await stopCurrentProcess();
-      return null;
+      return false;
     }
     updateStoredSlskd({
       url,
@@ -1501,109 +1520,240 @@ async function launchManagedProcess(config: {
       password: config.password,
       managedPort: port,
     });
-  } else {
-    updateStoredSlskd({
-      enabled: true,
-      mode: "managed",
-      url,
-      apiKey: config.apiKey,
-      username: config.username,
-      password: config.password,
-      managedPort: port,
-      promptDismissed: true,
-    });
+    return true;
   }
+  updateStoredSlskd({
+    enabled: true,
+    mode: "managed",
+    url,
+    apiKey: config.apiKey,
+    username: config.username,
+    password: config.password,
+    managedPort: port,
+    promptDismissed: true,
+  });
+  return true;
+}
+
+async function settleStartupShareScan(
+  proc: RunningProcess,
+  readyProbe: NonNullable<Awaited<ReturnType<typeof probeLive>>>,
+  mirror: Awaited<ReturnType<typeof syncManagedShareMirror>>,
+  mirrorGeneration: number,
+  forceShareScan: boolean,
+) {
+  if (!forceShareScan) {
+    if (hasPendingRescan(proc)) scheduleNextRescanTimer(RESCAN_RETRY_MS);
+    return;
+  }
+  const startupScanDone =
+    !readyProbe.scanningShares &&
+    readyProbe.sharesReady &&
+    !readyProbe.sharesFaulted &&
+    !readyProbe.sharesCancelled &&
+    readyProbe.sharedFiles === mirror.linked;
+  if (startupScanDone) {
+    ackedRescanGeneration = Math.max(ackedRescanGeneration, mirrorGeneration);
+    await writeSavedShareFingerprint(mirror.fingerprint);
+    if (isRunningProc(proc) && !isStopping() && hasPendingRescan(proc)) {
+      scheduleNextRescanTimer(RESCAN_RETRY_MS);
+    }
+    return;
+  }
+  proc.activeScanGeneration = mirrorGeneration;
+  proc.activeScanFingerprint = mirror.fingerprint;
+  scheduleNextRescanTimer(RESCAN_RETRY_MS);
+}
+
+async function prepareLaunchDirectoriesAndMirror(binary: string, preferredPort?: number) {
+  const appDir = slskdAppDir();
+  const downloadsDir = slskdDownloadsDir();
+  const incompleteDir = slskdIncompleteDir();
+  const wwwrootDir = path.join(path.dirname(binary), "wwwroot");
+  await Promise.all([
+    fsPromises.mkdir(appDir, { recursive: true }),
+    fsPromises.mkdir(downloadsDir, { recursive: true }),
+    fsPromises.mkdir(incompleteDir, { recursive: true }),
+    fsPromises.mkdir(wwwrootDir, { recursive: true }),
+  ]);
+  if (isStopping()) throw new ManagedSlskdError(503, "Aurral is shutting down.");
+  const sharedDirs = await resolveManagedShareDirs(shutdownController.signal);
+  const mirrorGeneration = rescanGeneration;
+  const mirror = await syncManagedShareMirror({ signal: shutdownController.signal });
+  const savedFingerprint = await readSavedShareFingerprint();
+  const forceShareScan = mirror.changed || savedFingerprint !== mirror.fingerprint;
+  const port = await chooseLocalPort(preferredPort);
+  const args = buildManagedSlskdArgs({
+    appDir,
+    downloadsDir,
+    incompleteDir,
+    port,
+    shareDirs: mirror.shareDirs,
+    forceShareScan,
+  });
+  return {
+    sharedDirs,
+    mirrorGeneration,
+    mirror,
+    forceShareScan,
+    port,
+    url: `http://127.0.0.1:${port}`,
+    args,
+  };
+}
+
+async function launchManagedProcess(config: {
+  username: string;
+  password: string;
+  apiKey: string;
+  preferredPort?: number;
+  commitMode: LaunchCommitMode;
+  version?: string;
+}) {
+  if (isStopping()) throw new ManagedSlskdError(503, "Aurral is shutting down.");
+  const binary = managedSlskdBinaryPath(config.version);
+  if ((!config.version && !isManagedSlskdInstalled()) || !isExecutableFile(binary)) {
+    runtimeState = "not_installed";
+    throw new ManagedSlskdError(400, "Managed slskd is not installed yet.");
+  }
+  const prep = await prepareLaunchDirectoriesAndMirror(binary, config.preferredPort);
+  if (isStopping()) throw new ManagedSlskdError(503, "Aurral is shutting down.");
+
+  runtimeState = "starting";
+  runtimeError = null;
+  const child = spawn(binary, prep.args, {
+    cwd: path.dirname(binary),
+    env: {
+      ...process.env,
+      SLSKD_API_KEY: config.apiKey,
+      SLSKD_SLSK_USERNAME: config.username,
+      SLSKD_SLSK_PASSWORD: config.password,
+      SLSKD_USERNAME: `u_${crypto.randomBytes(8).toString("hex")}`,
+      SLSKD_PASSWORD: crypto.randomBytes(24).toString("hex"),
+    },
+    stdio: ["ignore", "pipe", "pipe"],
+    windowsHide: true,
+  });
+  const proc: RunningProcess = {
+    child,
+    port: prep.port,
+    apiKey: config.apiKey,
+    username: config.username,
+    password: config.password,
+    sharedDirs: prep.sharedDirs,
+    mirrorDirs: prep.mirror.shareDirs,
+    startedAt: Date.now(),
+    tail: "",
+    activeScanGeneration: null,
+    activeScanFingerprint: null,
+    idleNotReadyPolls: 0,
+  };
+  running = proc;
+  const capture = (chunk: Buffer) => {
+    proc.tail = (proc.tail + chunk.toString()).slice(-OUTPUT_TAIL_CHARS);
+  };
+  child.stdout.on("data", capture);
+  child.stderr.on("data", capture);
+
+  const spawnErrorRef = { value: null as NodeJS.ErrnoException | null };
+  child.on("error", (error: NodeJS.ErrnoException) => {
+    spawnErrorRef.value = error;
+  });
+  const exitState = { committed: false, exitHandled: false };
+  const handleExit = createManagedExitHandler(proc, exitState);
+  child.once("exit", handleExit);
+
+  const readyProbe = await waitForManagedStartup(proc, prep.url, config.apiKey, spawnErrorRef);
+  if (!(await commitManagedLaunchSettings(config, prep.url, prep.port))) return null;
 
   runtimeState = "running";
   runtimeError = null;
-  committed = true;
+  exitState.committed = true;
 
-  if (child.exitCode !== null || child.signalCode !== null) {
+  if (hasProcessExited(child)) {
     handleExit(child.exitCode, child.signalCode);
     return null;
   }
-
-  if (forceShareScan) {
-    const startupScanDone =
-      !readyProbe.scanningShares &&
-      readyProbe.sharesReady &&
-      !readyProbe.sharesFaulted &&
-      !readyProbe.sharesCancelled &&
-      readyProbe.sharedFiles === mirror.linked;
-    if (startupScanDone) {
-      ackedRescanGeneration = Math.max(ackedRescanGeneration, mirrorGeneration);
-      await writeSavedShareFingerprint(mirror.fingerprint);
-      if (running === proc && !stopping && hasPendingRescan(proc)) {
-        scheduleNextRescanTimer(RESCAN_RETRY_MS);
-      }
-    } else {
-      proc.activeScanGeneration = mirrorGeneration;
-      proc.activeScanFingerprint = mirror.fingerprint;
-      scheduleNextRescanTimer(RESCAN_RETRY_MS);
-    }
-  } else if (hasPendingRescan(proc)) {
-    scheduleNextRescanTimer(RESCAN_RETRY_MS);
-  }
-
-  return running === proc ? { url, port } : null;
+  await settleStartupShareScan(
+    proc,
+    readyProbe,
+    prep.mirror,
+    prep.mirrorGeneration,
+    prep.forceShareScan,
+  );
+  return isRunningProc(proc) ? { url: prep.url, port: prep.port } : null;
 }
 
 function sameStringList(left: readonly string[], right: readonly string[]) {
   return left.length === right.length && left.every((value, index) => value === right[index]);
 }
 
-export async function syncManagedSlskd() {
-  if (!isManagedSlskdSupported() || stopping) return;
-  return serialize(async () => {
-    if (stopping) return;
-    const slskd = dbOps.getSettings().integrations?.slskd;
-    const wantsManaged = slskd?.mode === "managed" && slskd?.enabled === true;
-    if (!wantsManaged) {
-      await stopCurrentProcess();
-      runtimeError = null;
-      return;
-    }
-    if (!isManagedSlskdInstalled()) {
-      await stopCurrentProcess();
-      runtimeState = "not_installed";
-      return;
-    }
-    const username = String(slskd.username || "").trim();
-    const password = String(slskd.password || "");
-    if (!username || !password) {
-      await stopCurrentProcess();
-      runtimeState = "stopped";
-      return;
-    }
-    const desiredShares = await resolveManagedShareDirs(shutdownController.signal);
-    if (
-      running &&
-      running.child.exitCode === null &&
-      running.username === username &&
-      running.password === password
-    ) {
-      const mirror = await syncManagedShareMirror({ signal: shutdownController.signal });
-      if (sameStringList(running.mirrorDirs, mirror.shareDirs)) {
-        if (!sameStringList(running.sharedDirs, desiredShares) || mirror.changed) {
-          running.sharedDirs = desiredShares;
-          scheduleManagedSlskdShareRescan();
-        }
-        return;
-      }
-    }
+function resolveManagedApiKeyAndPort(
+  slskd: ReturnType<typeof dbOps.getSettings>["integrations"]["slskd"],
+) {
+  const rawApiKey = String(slskd?.apiKey || "").trim();
+  const apiKey = rawApiKey.length >= 16 ? rawApiKey : crypto.randomBytes(32).toString("hex");
+  const preferredPort =
+    typeof slskd?.managedPort === "number" && Number.isInteger(slskd.managedPort)
+      ? slskd.managedPort
+      : undefined;
+  return { apiKey, preferredPort };
+}
+
+async function reuseRunningManagedProcess(username: string, password: string) {
+  const desiredShares = await resolveManagedShareDirs(shutdownController.signal);
+  if (
+    !running ||
+    running.child.exitCode !== null ||
+    running.username !== username ||
+    running.password !== password
+  ) {
+    return false;
+  }
+  const mirror = await syncManagedShareMirror({ signal: shutdownController.signal });
+  if (!sameStringList(running.mirrorDirs, mirror.shareDirs)) return false;
+  if (!sameStringList(running.sharedDirs, desiredShares) || mirror.changed) {
+    running.sharedDirs = desiredShares;
+    scheduleManagedSlskdShareRescan();
+  }
+  return true;
+}
+
+async function resolveManagedSyncTarget() {
+  const slskd = dbOps.getSettings().integrations.slskd;
+  if (slskd?.mode !== "managed" || slskd.enabled !== true) {
     await stopCurrentProcess();
-    const apiKey =
-      String(slskd.apiKey || "").trim().length >= 16
-        ? String(slskd.apiKey).trim()
-        : crypto.randomBytes(32).toString("hex");
-    const preferredPort =
-      typeof slskd.managedPort === "number" && Number.isInteger(slskd.managedPort)
-        ? slskd.managedPort
-        : undefined;
+    runtimeError = null;
+    return null;
+  }
+  if (!isManagedSlskdInstalled()) {
+    await stopCurrentProcess();
+    runtimeState = "not_installed";
+    return null;
+  }
+  const username = String(slskd.username || "").trim();
+  const password = String(slskd.password || "");
+  if (!username || !password) {
+    await stopCurrentProcess();
+    runtimeState = "stopped";
+    return null;
+  }
+  return { slskd, username, password };
+}
+
+export async function syncManagedSlskd() {
+  if (!isManagedSlskdSupported() || isStopping()) return;
+  return serialize(async () => {
+    if (isStopping()) return;
+    const target = await resolveManagedSyncTarget();
+    if (!target) return;
+    if (await reuseRunningManagedProcess(target.username, target.password)) return;
+    await stopCurrentProcess();
+    const { apiKey, preferredPort } = resolveManagedApiKeyAndPort(target.slskd);
     try {
       await launchManagedProcess({
-        username,
-        password,
+        username: target.username,
+        password: target.password,
         apiKey,
         preferredPort,
         commitMode: "sync",
@@ -1614,6 +1764,32 @@ export async function syncManagedSlskd() {
       });
     }
   });
+}
+
+async function waitForManagedLoginSettle(
+  url: string,
+  apiKey: string,
+  keepWaiting: () => boolean = () => true,
+) {
+  const settleDeadline = Date.now() + LOGIN_SETTLE_MS;
+  while (!isStopping() && keepWaiting() && Date.now() < settleDeadline) {
+    const probe = await probeLive(url, apiKey);
+    if (probe?.connected && probe.loggedIn) break;
+    await waitOrAbort(400, shutdownController.signal);
+  }
+}
+
+async function installManagedBinaryOrRecordError() {
+  restartAttempts = 0;
+  runtimeState = "installing";
+  runtimeError = null;
+  try {
+    await downloadAndExtractBinary();
+  } catch (error) {
+    runtimeState = isStopping() ? "stopped" : "error";
+    runtimeError = isStopping() ? null : asAppError(error)?.message || String(error);
+    throw error;
+  }
 }
 
 export async function setupManagedSlskd(input: {
@@ -1627,42 +1803,21 @@ export async function setupManagedSlskd(input: {
   const { username, password } = validateManagedCredentials(input.username, input.password);
   const updateOnly = input.updateOnly === true;
   return serialize(async () => {
-    if (stopping) throw new ManagedSlskdError(503, "Aurral is shutting down.");
+    if (isStopping()) throw new ManagedSlskdError(503, "Aurral is shutting down.");
     if (updateOnly) {
       assertManagedModeForMutation();
-      const currentlyEnabled = dbOps.getSettings().integrations?.slskd?.enabled === true;
-      if (!currentlyEnabled) {
+      if (dbOps.getSettings().integrations.slskd?.enabled !== true) {
         await stopCurrentProcess();
         runtimeError = null;
-        updateStoredSlskd({
-          username,
-          password,
-        });
+        updateStoredSlskd({ username, password });
         return getManagedSlskdStatus();
       }
     }
     await stopCurrentProcess();
-    restartAttempts = 0;
-    runtimeState = "installing";
-    runtimeError = null;
-    try {
-      await downloadAndExtractBinary();
-    } catch (error) {
-      runtimeState = stopping ? "stopped" : "error";
-      runtimeError = stopping ? null : asAppError(error)?.message || String(error);
-      throw error;
-    }
-
-    const existing = dbOps.getSettings().integrations?.slskd;
-    const apiKey =
-      String(existing?.apiKey || "").trim().length >= 16
-        ? String(existing?.apiKey).trim()
-        : crypto.randomBytes(32).toString("hex");
-    const preferredPort =
-      typeof existing?.managedPort === "number" && Number.isInteger(existing.managedPort)
-        ? existing.managedPort
-        : undefined;
-
+    await installManagedBinaryOrRecordError();
+    const { apiKey, preferredPort } = resolveManagedApiKeyAndPort(
+      dbOps.getSettings().integrations.slskd,
+    );
     const launched = await launchManagedProcess({
       username,
       password,
@@ -1671,14 +1826,7 @@ export async function setupManagedSlskd(input: {
       commitMode: updateOnly ? "updateCredentials" : "enable",
     });
     if (!launched) return getManagedSlskdStatus();
-
-    const settleDeadline = Date.now() + LOGIN_SETTLE_MS;
-    while (!stopping && Date.now() < settleDeadline) {
-      const probe = await probeLive(launched.url, apiKey);
-      if (probe?.connected && probe.loggedIn) break;
-      await waitOrAbort(400, shutdownController.signal);
-    }
-
+    await waitForManagedLoginSettle(launched.url, apiKey);
     return getManagedSlskdStatus();
   });
 }
@@ -1687,10 +1835,109 @@ function assertManagedModeForMutation() {
   if (!isManagedSlskdSupported()) {
     throw new ManagedSlskdError(400, "Automatic slskd setup is only available in Aurral Desktop.");
   }
-  const existing = dbOps.getSettings().integrations?.slskd;
+  const existing = dbOps.getSettings().integrations.slskd;
   if (existing?.mode !== "managed") {
     throw new ManagedSlskdError(400, "slskd is not configured in managed mode.");
   }
+}
+
+async function removePendingVersionDir(pendingBinary: string, pendingDir: string) {
+  try {
+    await fsPromises.rm(pendingBinary, { force: true });
+  } catch {
+    return;
+  }
+  await fsPromises.rm(pendingDir, { recursive: true, force: true }).catch(() => undefined);
+}
+
+async function rollbackManagedUpdate(params: {
+  pendingBinary: string;
+  pendingDir: string;
+  wasRunning: boolean;
+  currentVersion: string | null;
+  username: string;
+  password: string;
+  apiKey: string;
+  preferredPort: number | undefined;
+}) {
+  await removePendingVersionDir(params.pendingBinary, params.pendingDir);
+  const after = dbOps.getSettings().integrations.slskd;
+  if (
+    !params.wasRunning ||
+    !params.currentVersion ||
+    isStopping() ||
+    after?.mode !== "managed" ||
+    after.enabled !== true
+  ) {
+    return;
+  }
+  await launchManagedProcess({
+    username: params.username,
+    password: params.password,
+    apiKey: params.apiKey,
+    preferredPort: params.preferredPort,
+    commitMode: "sync",
+    version: params.currentVersion,
+  }).catch(() => undefined);
+}
+
+async function launchAndVerifyUpdatedSlskd(params: {
+  latest: SlskdDownloadTarget & { url: string };
+  currentVersion: string | null;
+  pendingDir: string;
+  pendingBinary: string;
+  pendingMarker: string;
+  wasRunning: boolean;
+  username: string;
+  password: string;
+  apiKey: string;
+  preferredPort: number | undefined;
+}) {
+  const rollback = () => rollbackManagedUpdate(params);
+  let launched: { url: string; port: number } | null;
+  try {
+    launched = await launchManagedProcess({
+      username: params.username,
+      password: params.password,
+      apiKey: params.apiKey,
+      preferredPort: params.preferredPort,
+      commitMode: "sync",
+      version: params.latest.version,
+    });
+  } catch (error) {
+    await rollback();
+    throw error;
+  }
+  if (!launched) {
+    await rollback();
+    const after = dbOps.getSettings().integrations.slskd;
+    if (!isStopping() && after?.mode === "managed" && after.enabled === true) {
+      throw new ManagedSlskdError(500, "Updated slskd exited right after starting.");
+    }
+    return getManagedSlskdStatus();
+  }
+  const launchedProc = running;
+  const isStillRunning = () =>
+    launchedProc !== null && isRunningProc(launchedProc) && !hasProcessExited(launchedProc.child);
+  await waitForManagedLoginSettle(launched.url, params.apiKey, isStillRunning);
+  if (!isStopping() && !isStillRunning()) {
+    clearRestartTimer();
+    await rollback();
+    throw new ManagedSlskdError(500, "Updated slskd exited right after starting.");
+  }
+  try {
+    await fsPromises.rm(params.pendingMarker, { force: true });
+  } catch (error) {
+    await stopCurrentProcess();
+    await rollback();
+    throw error;
+  }
+  await cleanupOldBinVersions(params.latest.version);
+  logger.info("slskd", `Updated managed slskd to ${params.latest.version}`, {
+    from: params.currentVersion,
+    to: params.latest.version,
+  });
+  return getManagedSlskdStatus();
 }
 
 export async function updateManagedSlskd() {
@@ -1701,28 +1948,29 @@ export async function updateManagedSlskd() {
       "Managed slskd binary is overridden by AURRAL_MANAGED_SLSKD_BIN.",
     );
   }
-  return serialize(async () => {
-    assertManagedModeForMutation();
-    if (stopping) throw new ManagedSlskdError(503, "Aurral is shutting down.");
+  function requireEnabledManagedUpdateConfig(errorStatus: number, errorMessage: string) {
+    const slskd = dbOps.getSettings().integrations.slskd;
+    const username = String(slskd?.username || "").trim();
+    const password = String(slskd?.password || "");
+    if (slskd?.mode !== "managed" || slskd.enabled !== true || !username || !password) {
+      throw new ManagedSlskdError(errorStatus, errorMessage);
+    }
+    return { slskd, username, password };
+  }
 
+  async function runSerializedManagedUpdate() {
+    assertManagedModeForMutation();
+    if (isStopping()) throw new ManagedSlskdError(503, "Aurral is shutting down.");
     const latest = await fetchLatestSlskdRelease();
     dbOps.setJSONSetting(SLSKD_LATEST_RELEASE_SETTING, {
       version: latest.version,
       url: latest.url,
     });
-
     const currentVersion = installedManagedSlskdVersion();
     if (currentVersion && compareSlskdVersions(latest.version, currentVersion) <= 0) {
       return getManagedSlskdStatus();
     }
-
-    const initialSlskd = dbOps.getSettings().integrations?.slskd;
-    const initialUsername = String(initialSlskd?.username || "").trim();
-    const initialPassword = String(initialSlskd?.password || "");
-    if (initialSlskd?.enabled !== true || !initialUsername || !initialPassword) {
-      throw new ManagedSlskdError(400, "Enable managed slskd before updating it.");
-    }
-
+    requireEnabledManagedUpdateConfig(400, "Enable managed slskd before updating it.");
     await downloadAndExtractBinary({ ...latest, cleanupOld: false, markPending: true });
     const pendingDir = slskdBinDir(latest.version);
     const pendingBinary = path.join(pendingDir, latest.executable);
@@ -1730,114 +1978,33 @@ export async function updateManagedSlskd() {
     const wasRunning = running !== null && running.child.exitCode === null;
     await stopCurrentProcess();
 
-    const slskd = dbOps.getSettings().integrations?.slskd;
-    const username = String(slskd?.username || "").trim();
-    const password = String(slskd?.password || "");
-
-    const removePendingVersion = async () => {
-      try {
-        await fsPromises.rm(pendingBinary, { force: true });
-      } catch {
-        return;
-      }
-      await fsPromises.rm(pendingDir, { recursive: true, force: true }).catch(() => undefined);
-    };
-
-    if (slskd?.mode !== "managed" || slskd.enabled !== true || !username || !password) {
-      await removePendingVersion();
-      throw new ManagedSlskdError(409, "slskd was disabled before the update finished.");
+    let enabledConfig: ReturnType<typeof requireEnabledManagedUpdateConfig>;
+    try {
+      enabledConfig = requireEnabledManagedUpdateConfig(
+        409,
+        "slskd was disabled before the update finished.",
+      );
+    } catch (error) {
+      await removePendingVersionDir(pendingBinary, pendingDir);
+      throw error;
     }
-
     restartAttempts = 0;
-    const apiKey =
-      String(slskd.apiKey || "").trim().length >= 16
-        ? String(slskd.apiKey).trim()
-        : crypto.randomBytes(32).toString("hex");
-    const preferredPort =
-      typeof slskd.managedPort === "number" && Number.isInteger(slskd.managedPort)
-        ? slskd.managedPort
-        : undefined;
-
-    const rollbackUpdate = async () => {
-      await removePendingVersion();
-      const after = dbOps.getSettings().integrations?.slskd;
-      if (
-        wasRunning &&
-        currentVersion &&
-        !stopping &&
-        after?.mode === "managed" &&
-        after.enabled === true
-      ) {
-        await launchManagedProcess({
-          username,
-          password,
-          apiKey,
-          preferredPort,
-          commitMode: "sync",
-          version: currentVersion,
-        }).catch(() => undefined);
-      }
-    };
-
-    let launched: { url: string; port: number } | null;
-    try {
-      launched = await launchManagedProcess({
-        username,
-        password,
-        apiKey,
-        preferredPort,
-        commitMode: "sync",
-        version: latest.version,
-      });
-    } catch (error) {
-      await rollbackUpdate();
-      throw error;
-    }
-
-    if (!launched) {
-      await rollbackUpdate();
-      const after = dbOps.getSettings().integrations?.slskd;
-      if (!stopping && after?.mode === "managed" && after.enabled === true) {
-        throw new ManagedSlskdError(500, "Updated slskd exited right after starting.");
-      }
-      return getManagedSlskdStatus();
-    }
-
-    const launchedProc = running;
-    const isStillRunning = () =>
-      launchedProc !== null &&
-      running === launchedProc &&
-      launchedProc.child.exitCode === null &&
-      launchedProc.child.signalCode === null;
-
-    const settleDeadline = Date.now() + LOGIN_SETTLE_MS;
-    while (!stopping && isStillRunning() && Date.now() < settleDeadline) {
-      const probe = await probeLive(launched.url, apiKey);
-      if (probe?.connected && probe.loggedIn) break;
-      await waitOrAbort(400, shutdownController.signal);
-    }
-
-    if (!stopping && !isStillRunning()) {
-      clearRestartTimer();
-      await rollbackUpdate();
-      throw new ManagedSlskdError(500, "Updated slskd exited right after starting.");
-    }
-
-    try {
-      await fsPromises.rm(pendingMarker, { force: true });
-    } catch (error) {
-      await stopCurrentProcess();
-      await rollbackUpdate();
-      throw error;
-    }
-    await cleanupOldBinVersions(latest.version);
-
-    logger.info("slskd", `Updated managed slskd to ${latest.version}`, {
-      from: currentVersion,
-      to: latest.version,
+    const { apiKey, preferredPort } = resolveManagedApiKeyAndPort(enabledConfig.slskd);
+    return launchAndVerifyUpdatedSlskd({
+      latest,
+      currentVersion,
+      pendingDir,
+      pendingBinary,
+      pendingMarker,
+      wasRunning,
+      username: enabledConfig.username,
+      password: enabledConfig.password,
+      apiKey,
+      preferredPort,
     });
-    return getManagedSlskdStatus();
-  });
+  }
+
+  return serialize(runSerializedManagedUpdate);
 }
 
 export async function uninstallManagedSlskd() {
@@ -1900,73 +2067,85 @@ function hasPendingRescan(proc: RunningProcess | null = running) {
   return ackedRescanGeneration < rescanGeneration || proc?.activeScanGeneration != null;
 }
 
+async function settleActiveRescan(
+  proc: RunningProcess,
+  live: NonNullable<Awaited<ReturnType<typeof probeLive>>>,
+  idleNotReady: boolean,
+): Promise<"continue" | "wait" | "done"> {
+  if (proc.activeScanGeneration === null) return "continue";
+  if (live.scanningShares) return "wait";
+  if (idleNotReady && proc.idleNotReadyPolls === 1) return "wait";
+  if (live.sharesFaulted || live.sharesCancelled || !live.sharesReady) {
+    proc.activeScanGeneration = null;
+    proc.activeScanFingerprint = null;
+    return idleNotReady ? "continue" : "wait";
+  }
+  ackedRescanGeneration = Math.max(ackedRescanGeneration, proc.activeScanGeneration);
+  await writeSavedShareFingerprint(proc.activeScanFingerprint);
+  proc.activeScanGeneration = null;
+  proc.activeScanFingerprint = null;
+  return ackedRescanGeneration >= rescanGeneration ? "done" : "continue";
+}
+
+async function recordShareRescanProbeOutcome(
+  proc: RunningProcess,
+  after: NonNullable<Awaited<ReturnType<typeof probeLive>>>,
+  targetGen: number,
+  mirror: { linked: number; fingerprint: string },
+) {
+  if (after.sharesFaulted || after.sharesCancelled) return false;
+  if (after.scanningShares || !after.sharesReady) {
+    proc.activeScanGeneration = targetGen;
+    proc.activeScanFingerprint = mirror.fingerprint;
+    proc.idleNotReadyPolls = after.scanningShares ? 0 : 1;
+    lastRescanAt = Date.now();
+    return false;
+  }
+  if (after.sharedFiles === mirror.linked) {
+    ackedRescanGeneration = Math.max(ackedRescanGeneration, targetGen);
+    lastRescanAt = Date.now();
+    await writeSavedShareFingerprint(mirror.fingerprint);
+    return ackedRescanGeneration >= rescanGeneration;
+  }
+  return false;
+}
+
+async function triggerAndCheckShareRescan(proc: RunningProcess, url: string) {
+  const targetGen = rescanGeneration;
+  const mirror = await syncManagedShareMirror({ signal: shutdownController.signal });
+  if (isStopping() || !isRunningProc(proc)) return true;
+  if (!sameStringList(proc.mirrorDirs, mirror.shareDirs)) {
+    void syncManagedSlskd();
+    return true;
+  }
+  const ok = await fetchSlskdJson(url, proc.apiKey, "/api/v0/shares", "PUT");
+  if (isStopping() || !isRunningProc(proc) || !ok) return false;
+  const after = await probeLive(url, proc.apiKey);
+  if (isStopping() || !isRunningProc(proc) || !after) return false;
+  return recordShareRescanProbeOutcome(proc, after, targetGen, mirror);
+}
+
+function isLiveShareIdleNotReady(live: NonNullable<Awaited<ReturnType<typeof probeLive>>>) {
+  return !live.scanningShares && !live.sharesReady && !live.sharesFaulted && !live.sharesCancelled;
+}
+
+function isManagedProcessActive(proc: RunningProcess) {
+  return !isStopping() && isRunningProc(proc) && !hasProcessExited(proc.child);
+}
+
 async function advanceManagedShareRescan(proc: RunningProcess): Promise<boolean> {
   return serialize(async () => {
-    if (stopping || running !== proc || proc.child.exitCode !== null) return true;
-    if (!hasPendingRescan(proc)) return true;
-
+    if (!isManagedProcessActive(proc) || !hasPendingRescan(proc)) return true;
     const url = `http://127.0.0.1:${proc.port}`;
     const live = await probeLive(url, proc.apiKey);
-    if (stopping || running !== proc || !live) return false;
-
-    const idleNotReady =
-      !live.scanningShares && !live.sharesReady && !live.sharesFaulted && !live.sharesCancelled;
-    if (idleNotReady) {
-      proc.idleNotReadyPolls += 1;
-    } else {
-      proc.idleNotReadyPolls = 0;
-    }
-
-    if (proc.activeScanGeneration !== null) {
-      if (live.scanningShares) return false;
-      if (idleNotReady && proc.idleNotReadyPolls === 1) return false;
-      if (live.sharesFaulted || live.sharesCancelled || !live.sharesReady) {
-        proc.activeScanGeneration = null;
-        proc.activeScanFingerprint = null;
-        if (!idleNotReady) return false;
-      } else {
-        ackedRescanGeneration = Math.max(ackedRescanGeneration, proc.activeScanGeneration);
-        await writeSavedShareFingerprint(proc.activeScanFingerprint);
-        proc.activeScanGeneration = null;
-        proc.activeScanFingerprint = null;
-        if (ackedRescanGeneration >= rescanGeneration) return true;
-      }
-    }
-
-    if (live.scanningShares) return false;
+    if (isStopping() || !isRunningProc(proc) || !live) return false;
+    const idleNotReady = isLiveShareIdleNotReady(live);
+    proc.idleNotReadyPolls = idleNotReady ? proc.idleNotReadyPolls + 1 : 0;
+    const activeOutcome = await settleActiveRescan(proc, live, idleNotReady);
+    if (activeOutcome === "done") return true;
+    if (activeOutcome === "wait" || live.scanningShares) return false;
     if (idleNotReady && proc.idleNotReadyPolls === 1) return false;
-
-    const targetGen = rescanGeneration;
-    const mirror = await syncManagedShareMirror({ signal: shutdownController.signal });
-    if (stopping || running !== proc) return true;
-    if (!sameStringList(proc.mirrorDirs, mirror.shareDirs)) {
-      void syncManagedSlskd();
-      return true;
-    }
-
-    const ok = await fetchSlskdJson(url, proc.apiKey, "/api/v0/shares", "PUT");
-    if (stopping || running !== proc || !ok) return false;
-
-    const after = await probeLive(url, proc.apiKey);
-    if (stopping || running !== proc || !after) return false;
-    if (after.sharesFaulted || after.sharesCancelled) {
-      return false;
-    }
-    const afterBusy = after.scanningShares || !after.sharesReady;
-    if (afterBusy) {
-      proc.activeScanGeneration = targetGen;
-      proc.activeScanFingerprint = mirror.fingerprint;
-      proc.idleNotReadyPolls = after.scanningShares ? 0 : 1;
-      lastRescanAt = Date.now();
-      return false;
-    }
-    if (after.sharesReady && after.sharedFiles === mirror.linked) {
-      ackedRescanGeneration = Math.max(ackedRescanGeneration, targetGen);
-      lastRescanAt = Date.now();
-      await writeSavedShareFingerprint(mirror.fingerprint);
-      return ackedRescanGeneration >= rescanGeneration;
-    }
-    return false;
+    return triggerAndCheckShareRescan(proc, url);
   });
 }
 
@@ -2009,7 +2188,7 @@ function scheduleNextRescanTimer(delay: number) {
         }
       });
   }, delay);
-  rescanTimer.unref?.();
+  rescanTimer.unref();
 }
 
 export function scheduleManagedSlskdShareRescan() {
@@ -2033,63 +2212,75 @@ export function scheduleManagedSlskdShareRescan() {
   scheduleNextRescanTimer(delay);
 }
 
-export async function getManagedSlskdStatus(): Promise<ManagedSlskdStatus> {
-  const supported = isManagedSlskdSupported();
-  const slskd = dbOps.getSettings().integrations?.slskd;
-  const mode: "managed" | "external" =
-    slskd?.mode === "managed"
-      ? "managed"
-      : slskd?.mode === "external" || String(slskd?.url || "").trim()
-        ? "external"
-        : supported
-          ? "managed"
-          : "external";
-  const installed = supported && isManagedSlskdInstalled();
-  const enabled = slskd?.enabled === true;
-  const username = String(slskd?.username || "").trim();
-  const promptDismissed = slskd?.promptDismissed === true;
+function resolveManagedSlskdMode(
+  slskd: ReturnType<typeof dbOps.getSettings>["integrations"]["slskd"],
+  supported: boolean,
+): "managed" | "external" {
+  if (slskd?.mode === "managed") return "managed";
+  if (slskd?.mode === "external" || String(slskd?.url || "").trim()) return "external";
+  return supported ? "managed" : "external";
+}
 
-  let status: ManagedSlskdRuntimeState = runtimeState;
-  if (running && running.child.exitCode === null) {
-    status = "running";
-  } else if (
-    runtimeState !== "installing" &&
-    runtimeState !== "starting" &&
-    runtimeState !== "error"
-  ) {
-    status = installed ? "stopped" : "not_installed";
+function resolveManagedRuntimeState(installed: boolean): ManagedSlskdRuntimeState {
+  if (running && running.child.exitCode === null) return "running";
+  if (runtimeState === "installing" || runtimeState === "starting" || runtimeState === "error") {
+    return runtimeState;
   }
+  return installed ? "stopped" : "not_installed";
+}
 
-  let live: Awaited<ReturnType<typeof probeLive>> = null;
-  if (running && running.child.exitCode === null) {
-    live = await probeLive(`http://127.0.0.1:${running.port}`, running.apiKey);
-  }
-
-  const installedVersion = installed
-    ? (installedManagedSlskdVersion() ?? MANAGED_SLSKD_VERSION)
-    : null;
-  const currentVersion = live?.version ?? installedVersion;
-  const availableUpdate = getManagedSlskdAvailableUpdate();
-
+function liveStatusFields(live: Awaited<ReturnType<typeof probeLive>>) {
   return {
-    supported,
-    mode,
-    installed,
-    enabled,
-    status,
-    version: currentVersion,
-    latestVersion: availableUpdate?.latest ?? null,
-    updateAvailable: availableUpdate !== null,
-    updateUrl: availableUpdate?.url ?? null,
-    username,
-    promptDismissed,
     connected: live?.connected ?? false,
     loggedIn: live?.loggedIn ?? false,
     serverState: live?.serverState ?? null,
     sharedFiles: live?.sharedFiles ?? null,
+    scanningShares: live?.scanningShares ?? false,
+  };
+}
+
+function updateStatusFields(availableUpdate: ReturnType<typeof getManagedSlskdAvailableUpdate>) {
+  return {
+    latestVersion: availableUpdate?.latest ?? null,
+    updateAvailable: availableUpdate !== null,
+    updateUrl: availableUpdate?.url ?? null,
+  };
+}
+
+function slskdSettingsStatusFields(
+  slskd: ReturnType<typeof dbOps.getSettings>["integrations"]["slskd"],
+  supported: boolean,
+) {
+  return {
+    mode: resolveManagedSlskdMode(slskd, supported),
+    enabled: slskd?.enabled === true,
+    username: String(slskd?.username || "").trim(),
+    promptDismissed: slskd?.promptDismissed === true,
+  };
+}
+
+export async function getManagedSlskdStatus(): Promise<ManagedSlskdStatus> {
+  const supported = isManagedSlskdSupported();
+  const slskd = dbOps.getSettings().integrations.slskd;
+  const installed = supported && isManagedSlskdInstalled();
+  const live =
+    running && running.child.exitCode === null
+      ? await probeLive(`http://127.0.0.1:${running.port}`, running.apiKey)
+      : null;
+  const installedVersion = installed
+    ? (installedManagedSlskdVersion() ?? MANAGED_SLSKD_VERSION)
+    : null;
+
+  return {
+    supported,
+    installed,
+    status: resolveManagedRuntimeState(installed),
+    version: live?.version ?? installedVersion,
+    ...slskdSettingsStatusFields(slskd, supported),
+    ...updateStatusFields(getManagedSlskdAvailableUpdate()),
+    ...liveStatusFields(live),
     sharedFolders: running ? running.sharedDirs.length : null,
     skippedFiles: lastSkippedShareFiles,
-    scanningShares: live?.scanningShares ?? false,
     error: runtimeError,
   };
 }

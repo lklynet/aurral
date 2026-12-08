@@ -26,32 +26,34 @@ const revisions = db.prepare<[], Pick<SettingsRow, "key"> & { revision: number |
 );
 const key = (playlistId: string) => `playlist-artwork:${playlistId}`;
 
+const PLAYLIST_ARTWORK_MODES = ["artist", "simple", "original", "upload", "removed"] as const;
+
+function parsePlaylistArtworkMode(value: unknown): PlaylistArtworkState["mode"] | null {
+  return PLAYLIST_ARTWORK_MODES.find((entry) => entry === value) ?? null;
+}
+
+function readFiniteNumber(value: object, name: string) {
+  const result: unknown = Reflect.get(value, name);
+  return typeof result === "number" && Number.isFinite(result) ? result : null;
+}
+
 export function getPlaylistArtworkState(playlistId: string): PlaylistArtworkState | null {
   try {
     const value: unknown = JSON.parse(read.get(key(playlistId))?.value || "null");
     if (!value || typeof value !== "object") return null;
-    const mode: unknown = Reflect.get(value, "mode");
-    if (
-      mode !== "artist" &&
-      mode !== "simple" &&
-      mode !== "original" &&
-      mode !== "upload" &&
-      mode !== "removed"
-    )
-      return null;
+    const mode = parsePlaylistArtworkMode(Reflect.get(value, "mode"));
+    if (!mode) return null;
     const field = (name: string) => {
       const result: unknown = Reflect.get(value, name);
       return typeof result === "string" ? result : null;
     };
-    const flowRunAt: unknown = Reflect.get(value, "flowRunAt");
-    const revision: unknown = Reflect.get(value, "revision");
     const color: unknown = Reflect.get(value, "color");
     return {
       mode,
-      revision: typeof revision === "number" && Number.isFinite(revision) ? revision : 0,
+      revision: readFiniteNumber(value, "revision") ?? 0,
       baseName: field("baseName"),
       title: field("title"),
-      flowRunAt: typeof flowRunAt === "number" && Number.isFinite(flowRunAt) ? flowRunAt : null,
+      flowRunAt: readFiniteNumber(value, "flowRunAt"),
       artistKey: field("artistKey"),
       color: isPlaylistCoverColor(color) ? color : null,
       sourceUrl: field("sourceUrl"),

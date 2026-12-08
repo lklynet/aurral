@@ -37,10 +37,11 @@ export default function DownloadFolderField({
     onChangeRef.current = onChange;
   }, [onChange]);
 
-  useEffect(() => {
-    const nextValue = String(value || "").trim();
-    setDraft(nextValue);
-  }, [value]);
+  const [prevValue, setPrevValue] = useState(value);
+  if (prevValue !== value) {
+    setPrevValue(value);
+    setDraft(String(value || "").trim());
+  }
 
   useEffect(() => {
     if (!suggestFolder || prefilled || String(value || "").trim() || disabled) return;
@@ -65,7 +66,7 @@ export default function DownloadFolderField({
     };
   }, [autoApplySuggestion, disabled, prefilled, suggestFolder, value]);
 
-  const commitDraft = (nextValue: string) => {
+  const commitDraft = (nextValue?: string) => {
     const trimmed = String(nextValue ?? draft).trim();
     setDraft(trimmed);
     if (trimmed === String(value || "").trim()) return;

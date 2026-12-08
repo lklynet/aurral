@@ -28,6 +28,7 @@ function IconSvg({ size = 24, color = "currentColor", ...props }: IconProps) {
 }
 
 export const Activity = createIcon(icons.Activity);
+export const Airplay = createIcon(icons.Airplay);
 export const AlertCircle = createIcon(icons.AlertCircle);
 export const AlertTriangle = createIcon(icons.AlertTriangle);
 export const ArrowDown = createIcon(icons.ArrowDown);
@@ -117,6 +118,7 @@ export const Shuffle = createIcon(icons.Shuffle01);
 export const SkipBack = createIcon(icons.SkipBack);
 export const SkipForward = createIcon(icons.SkipForward);
 export const SlidersHorizontal = createIcon(icons.Sliders04);
+export const Smartphone = createIcon(icons.Phone01);
 export const Sparkles = createIcon(icons.Stars01);
 export const Square = createIcon(icons.Square);
 export const SquareCheck = createIcon(icons.CheckSquare);
@@ -129,6 +131,7 @@ export const Ticket = createIcon(icons.Ticket01);
 export const Trash2 = createIcon(icons.Trash01);
 export const TrendUp = createIcon(icons.TrendUp01);
 export const TriangleAlert = createIcon(icons.AlertTriangle);
+export const Unlink = createIcon(icons.LinkBroken01);
 export const Upload = createIcon(icons.Upload01);
 export const User = createIcon(icons.User01);
 export const Users = createIcon(icons.Users01);

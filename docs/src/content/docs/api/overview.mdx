@@ -19,8 +19,8 @@ not API compatibility.
 
 Aurral has two kinds of API key:
 
-- **Your API key** in **Settings > Profile > API access** acts as you, with your permissions. Every user has one.
-- **The admin API key** in **Settings > General > API access** gives administrator access. It belongs to the Aurral installation, not to a user.
+- **Your API key** in **Settings > Profile > Security & access** acts as you, with your permissions. Every user has one.
+- **The admin API key** in **Settings > System > General** gives administrator access. It belongs to the Aurral installation, not to a user.
 
 Send a key in the `X-Api-Key` header:
 
@@ -102,15 +102,18 @@ Browser Subsonic clients such as Feishin can use `/rest` without `CORS_ORIGIN`.
 
 ## Subsonic authentication
 
-The Subsonic API at `/rest` uses Aurral user accounts, not API keys. It supports both Subsonic sign-in methods:
+The Subsonic API at `/rest` supports three sign-in methods:
 
+- **API key authentication** sends `apiKey` with the usual `v` and `c` parameters. Use the personal key from **Settings > Profile > Security & access**. Omit `u`, `p`, `t`, and `s`. Use a form POST to keep the key out of the URL.
 - **Password authentication** sends the username and password. Clients often call it legacy authentication.
 - **Token authentication** sends a salted token made from the password.
+
+Aurral advertises `apiKeyAuthentication` in `getOpenSubsonicExtensions`. With a valid personal key, `tokenInfo` returns the owning username. A disabled account, a revoked or invalid key, or an installation admin key returns error `44`. Combining `apiKey` with password or token parameters returns error `43`.
 
 Token authentication needs a password that Aurral stored for Subsonic. When it fails, Aurral returns error `41`, `Token authentication failed`, with a link to this section. To fix it:
 
 1. Turn on password authentication in the client. In Music Assistant, turn on legacy authentication. In Feishin, set `LEGACY_AUTHENTICATION=true`.
-2. Or make sure that the account has a local password. An account created before Aurral stored Subsonic credentials needs one Aurral sign-in. An account created by OIDC or a reverse proxy needs a password, which the user can set in **Settings > Profile** or an admin can set in **Settings > Users**.
+2. Or make sure that the account has a local password. An account created before Aurral stored Subsonic credentials needs one Aurral sign-in. An account created by OIDC or a reverse proxy needs a password, which the user can set in **Settings > Profile > Password** or an admin can set in **Settings > Users**.
 
 A wrong username or password returns error `40`.
 

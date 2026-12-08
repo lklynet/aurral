@@ -116,94 +116,132 @@ function playlists(music: Music) {
 const plainQuery = (query: string | null) =>
   (query ?? "").replace(/\b\w+:/g, " ").replace(/"/g, " ");
 
+type DeezerList = (items: unknown[], total?: number) => { data: unknown[]; total: number };
+type MusicIndex = Parameters<Outside["respond"]>[1];
+
+function respondDeezerSearch(
+  id: string | undefined,
+  query: string,
+  music: MusicIndex,
+  list: DeezerList,
+) {
+  if (id === "artist") return list(music.findArtists(query).map(artist));
+  if (id === "playlist") {
+    const words = query.toLowerCase().split(/\s+/).filter(Boolean);
+    return list(
+      playlists(music)
+        .map((entry) => entry.playlist)
+        .filter((entry) => words.every((word) => entry.title.toLowerCase().includes(word))),
+    );
+  }
+  if (!id || id === "track") return list(music.findTracks(query).map(track));
+  return NO_DATA;
+}
+
+function respondDeezerArtist(
+  number: number,
+  part: string | undefined,
+  music: MusicIndex,
+  list: DeezerList,
+) {
+  const found = music.artistByNumber.get(number);
+  if (!found) return NO_DATA;
+  if (!part) return artist(found);
+  if (part === "top") {
+    return list(found.albums.flatMap((entry) => entry.tracks.slice(0, 3)).map(track));
+  }
+  if (part === "related") return list(music.related(found).map(artist));
+  if (part === "albums") return list(found.albums.map(album));
+  if (part === "playlists") {
+    return list(
+      playlists(music)
+        .filter((entry) => entry.tracks.some((item) => item.artist.number === number))
+        .map((entry) => entry.playlist),
+    );
+  }
+  return NO_DATA;
+}
+
+function respondDeezerPlaylist(
+  number: number,
+  part: string | undefined,
+  url: URL,
+  music: MusicIndex,
+) {
+  const found =
+    number === LARGE_PLAYLIST_ID
+      ? {
+          playlist: {
+            id: number,
+            title: "Eden's large playlist",
+            nb_tracks: LARGE_PLAYLIST_TRACKS,
+          },
+          tracks: Array.from(music.trackByNumber.values()).slice(0, LARGE_PLAYLIST_TRACKS),
+        }
+      : playlists(music).find((entry) => entry.playlist.id === number);
+  if (!found) return NO_DATA;
+  if (!part) {
+    const previewTracks = number === LARGE_PLAYLIST_ID ? found.tracks.slice(0, 25) : found.tracks;
+    return { ...found.playlist, tracks: { data: previewTracks.map(track) } };
+  }
+  if (part === "tracks") {
+    const data = pageOf(found.tracks, url, "limit", "index").map(track);
+    const total = found.tracks.length;
+    const nextIndex = (Number(url.searchParams.get("index")) || 0) + data.length;
+    const next = new URL(url);
+    next.searchParams.set("index", String(nextIndex));
+    return { data, total, ...(nextIndex < total && { next: next.href }) };
+  }
+  return NO_DATA;
+}
+
+function respondDeezerChart(
+  number: number,
+  part: string | undefined,
+  music: MusicIndex,
+  list: DeezerList,
+) {
+  if (part === "playlists") return list(playlists(music).map((entry) => entry.playlist));
+  if (part === "artists") return list(music.popular.map(artist));
+  if (part === "tracks") {
+    const start = (number * 7) % music.hits.length;
+    return list([...music.hits.slice(start), ...music.hits.slice(0, start)].map(track));
+  }
+  return NO_DATA;
+}
+
+function respondDeezerAlbum(
+  number: number,
+  part: string | undefined,
+  music: MusicIndex,
+  list: DeezerList,
+) {
+  const found = music.albumByNumber.get(number);
+  if (!found) return NO_DATA;
+  if (!part) return { ...album(found), tracks: { data: found.tracks.map(track) } };
+  return part === "tracks" ? list(found.tracks.map(track)) : NO_DATA;
+}
+
 export const deezer: Outside = {
   hosts: ["api.deezer.com"],
   respond({ url }, music) {
-    const list = (items: unknown[], total = items.length) => ({
+    const list: DeezerList = (items, total = items.length) => ({
       data: pageOf(items, url, "limit", "index"),
       total,
     });
     const query = plainQuery(url.searchParams.get("q"));
     const [, kind, id, part] = /^\/(\w+)(?:\/([^/]+))?(?:\/(\w+))?\/?$/.exec(url.pathname) ?? [];
     const number = Number(id);
-    if (kind === "search") {
-      if (id === "artist") return list(music.findArtists(query).map(artist));
-      if (id === "playlist") {
-        const words = query.toLowerCase().split(/\s+/).filter(Boolean);
-        return list(
-          playlists(music)
-            .map((entry) => entry.playlist)
-            .filter((entry) => words.every((word) => entry.title.toLowerCase().includes(word))),
-        );
-      }
-      if (!id || id === "track") return list(music.findTracks(query).map(track));
-    }
-    if (kind === "artist") {
-      const found = music.artistByNumber.get(number);
-      if (!found) return NO_DATA;
-      if (!part) return artist(found);
-      if (part === "top")
-        return list(found.albums.flatMap((entry) => entry.tracks.slice(0, 3)).map(track));
-      if (part === "related") return list(music.related(found).map(artist));
-      if (part === "albums") return list(found.albums.map(album));
-      if (part === "playlists") {
-        return list(
-          playlists(music)
-            .filter((entry) => entry.tracks.some((item) => item.artist.number === number))
-            .map((entry) => entry.playlist),
-        );
-      }
-    }
-    if (kind === "album") {
-      const found = music.albumByNumber.get(number);
-      if (!found) return NO_DATA;
-      if (!part) return { ...album(found), tracks: { data: found.tracks.map(track) } };
-      if (part === "tracks") return list(found.tracks.map(track));
-    }
+    if (kind === "search") return respondDeezerSearch(id, query, music, list);
+    if (kind === "artist") return respondDeezerArtist(number, part, music, list);
+    if (kind === "album") return respondDeezerAlbum(number, part, music, list);
     if (kind === "track") {
       const found = music.trackByNumber.get(number);
       return found ? track(found) : NO_DATA;
     }
     if (kind === "infos") return { country_iso: "US", country: "United States", open: true };
-    if (kind === "chart" && part === "playlists") {
-      return list(playlists(music).map((entry) => entry.playlist));
-    }
-    if (kind === "chart" && part === "artists") return list(music.popular.map(artist));
-    if (kind === "chart" && part === "tracks") {
-      const start = (number * 7) % music.hits.length;
-      return list([...music.hits.slice(start), ...music.hits.slice(0, start)].map(track));
-    }
-    if (kind === "playlist") {
-      const found =
-        number === LARGE_PLAYLIST_ID
-          ? {
-              playlist: {
-                id: number,
-                title: "Eden's large playlist",
-                nb_tracks: LARGE_PLAYLIST_TRACKS,
-              },
-              tracks: Array.from(music.trackByNumber.values()).slice(0, LARGE_PLAYLIST_TRACKS),
-            }
-          : playlists(music).find((entry) => entry.playlist.id === number);
-      if (!found) return NO_DATA;
-      if (!part)
-        return {
-          ...found.playlist,
-          tracks: {
-            data: (number === LARGE_PLAYLIST_ID ? found.tracks.slice(0, 25) : found.tracks).map(
-              track,
-            ),
-          },
-        };
-      if (part === "tracks") {
-        const data = pageOf(found.tracks, url, "limit", "index").map(track);
-        const total = found.tracks.length;
-        const nextIndex = (Number(url.searchParams.get("index")) || 0) + data.length;
-        const next = new URL(url);
-        next.searchParams.set("index", String(nextIndex));
-        return { data, total, ...(nextIndex < total && { next: next.href }) };
-      }
-    }
+    if (kind === "chart") return respondDeezerChart(number, part, music, list);
+    if (kind === "playlist") return respondDeezerPlaylist(number, part, url, music);
     return NO_DATA;
   },
 };

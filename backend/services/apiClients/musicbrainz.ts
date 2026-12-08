@@ -1,7 +1,7 @@
 import * as v from "valibot";
 import createCache from "./simpleCache.ts";
 import { getArtistNameByMbid as getMetadataArtistNameByMbid } from "../providers/metadataProvider.ts";
-import { scoreTextMatch } from "../providers/metadataRanking.ts";
+import { releaseGroupRank, scoreTextMatch } from "../providers/metadataRanking.ts";
 import { artistCreditSchema, musicbrainzGet, releaseGroupSchema } from "./musicbrainzHttp.ts";
 import { readMany } from "../integrationData.ts";
 
@@ -62,7 +62,7 @@ const artistCreditIncludesMbid = (
   if (!normalizedMbid || !artistCredit) return false;
   return artistCredit.some(
     (credit) =>
-      String(credit?.artist?.id || "")
+      String(credit.artist?.id || "")
         .trim()
         .toLowerCase() === normalizedMbid,
   );
@@ -129,12 +129,19 @@ export async function musicbrainzFindTrackReleaseGroup({
   const rank = (release: MusicBrainzRelease) =>
     2 * Number(scoreTextMatch(release["release-group"].title, albumName) >= 85) +
     Number(artistCreditIncludesMbid(release["artist-credit"], artistMbid));
+  const releaseTypeRank = (release: MusicBrainzRelease) =>
+    releaseGroupRank({
+      type: release["release-group"]["primary-type"],
+      secondaryTypes: release["release-group"]["secondary-types"] ?? [],
+    });
   const [best] = readMany(recordingSchema, data.recordings, source)
     .filter((recording) => scoreTextMatch(recording.title, trackName) >= 85)
     .flatMap((recording) => readMany(releaseSchema, recording.releases ?? [], source))
     .toSorted(
       (left, right) =>
-        rank(right) - rank(left) || (left.date || "9999").localeCompare(right.date || "9999"),
+        rank(right) - rank(left) ||
+        releaseTypeRank(left) - releaseTypeRank(right) ||
+        (left.date || "9999").localeCompare(right.date || "9999"),
     );
   const releaseGroupId = best?.["release-group"].id ?? null;
   musicbrainzTrackReleaseGroupCache.set(cacheKey, releaseGroupId);

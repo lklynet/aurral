@@ -34,8 +34,8 @@ const deleteArtistOverrideStmt = db.prepare<[string]>(
   "DELETE FROM artist_overrides WHERE mbid = ?",
 );
 
-export default function register(dbOps: ArtistOverrideOps) {
-  dbOps.getArtistOverride = function (mbid) {
+export const overrideOps: ArtistOverrideOps = {
+  getArtistOverride(mbid) {
     if (!mbid) return null;
     const row = getArtistOverrideStmt.get(mbid);
     if (!row) return null;
@@ -45,9 +45,9 @@ export default function register(dbOps: ArtistOverrideOps) {
       deezerArtistId: row.deezer_artist_id || null,
       updatedAt: row.updated_at || null,
     };
-  };
+  },
 
-  dbOps.setArtistOverride = function (mbid, { musicbrainzId = null, deezerArtistId = null } = {}) {
+  setArtistOverride(mbid, { musicbrainzId = null, deezerArtistId = null } = {}) {
     if (!mbid) return null;
     const now = Date.now();
     upsertArtistOverrideStmt.run(mbid, musicbrainzId || null, deezerArtistId || null, now);
@@ -57,10 +57,10 @@ export default function register(dbOps: ArtistOverrideOps) {
       deezerArtistId: deezerArtistId || null,
       updatedAt: now,
     };
-  };
+  },
 
-  dbOps.deleteArtistOverride = function (mbid) {
+  deleteArtistOverride(mbid) {
     if (!mbid) return null;
     return deleteArtistOverrideStmt.run(mbid);
-  };
-}
+  },
+};

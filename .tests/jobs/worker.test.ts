@@ -191,3 +191,27 @@ test("a job Aurral can't read fails at once without running", async () => {
     ["Job payload unreadable"],
   );
 });
+
+test("a heartbeat that finds the database busy is skipped and the job still finishes", async () => {
+  const id = queue.enqueue({ kind: "busy-heartbeat" });
+  let busyBeats = 0;
+  const worker = createJobWorker(queue, {
+    schema,
+    processJob: async (_payload, job) => {
+      const heartbeat = job.heartbeat;
+      job.heartbeat = () => {
+        busyBeats += 1;
+        throw Object.assign(new Error("database is locked"), { code: "SQLITE_BUSY" });
+      };
+      while (busyBeats < 2) await new Promise((resolve) => setTimeout(resolve, 1000));
+      job.heartbeat = heartbeat;
+    },
+  });
+  void worker.start();
+  for (let i = 0; i < 60 && queue.getJob(id)?.state !== "done"; i++) {
+    await new Promise((resolve) => setTimeout(resolve, 1000));
+  }
+  await worker.stop();
+  assert.ok(busyBeats >= 2);
+  assert.equal(queue.getJob(id)?.state, "done");
+});

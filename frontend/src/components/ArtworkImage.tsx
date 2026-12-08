@@ -23,6 +23,8 @@ function ThumbnailImage({ src, variants, sizes, loading, onError, ...props }: Th
   const preview = variants[0]?.url ?? src;
   const original = originalImage(src);
 
+  const previewSizes = loading === "lazy" ? `auto, ${sizes}` : sizes;
+
   return (
     <img
       {...props}
@@ -32,7 +34,7 @@ function ThumbnailImage({ src, variants, sizes, loading, onError, ...props }: Th
           ? undefined
           : variants.map((variant) => `${variant.url} ${variant.width}w`).join(", ")
       }
-      sizes={previewFailed ? undefined : loading === "lazy" ? `auto, ${sizes}` : sizes}
+      sizes={previewFailed ? undefined : previewSizes}
       loading={loading}
       onError={(event) => {
         if (!previewFailed && event.currentTarget.currentSrc !== original) {

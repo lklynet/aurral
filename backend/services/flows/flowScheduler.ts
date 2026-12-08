@@ -9,7 +9,7 @@ import {
 } from "../playlists/playlistOperations.ts";
 
 function isFlowOwnerActive(flow: FlowConfig) {
-  const ownerUserId = Number(flow?.ownerUserId);
+  const ownerUserId = Number(flow.ownerUserId);
   if (!Number.isFinite(ownerUserId)) return true;
   const owner = userOps.getUserById(ownerUserId);
   return !owner || owner.status === "active";

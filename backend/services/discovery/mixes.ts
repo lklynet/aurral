@@ -4,7 +4,7 @@ import type { LibraryArtistsRow } from "../../db/rows.ts";
 import BoundedMap from "../boundedMap.ts";
 import { PLAY_HALF_LIFE_MS } from "../../../lib/spotifyExport.ts";
 import { getSpotifyImportPlayWeights } from "../spotify/spotifyImport.ts";
-import { buildRadio, radioPicks } from "../radio.ts";
+import { radioPicks, selectTracks, type RadioFill } from "../radio.ts";
 import { matchesArtistKeys } from "../../../lib/artistMatch.ts";
 import { getBlockedArtistKeys } from "./feedback.ts";
 import { DAILY_SEED_ARTISTS, dailyMixGroups, genreGroups } from "./dailyMixGroups.ts";
@@ -22,9 +22,7 @@ const DAY_MS = 24 * 60 * 60 * 1000;
 const MIX_SIZE = 50;
 const MIN_MIX_TRACKS = 10;
 const DAILY_MIXES = 6;
-const MIN_DAILY_ARTISTS = 2;
 const MAX_REPEATED_ARTISTS = 0.5;
-const MAX_ALBUM_SHARE = 0.4;
 const TOP_ARTISTS = 30;
 const BEST_OF_ARTISTS = 3;
 const RADIO_MIXES = 3;
@@ -32,6 +30,7 @@ const DECADE_MIXES = 3;
 const MIN_DECADE_TRACKS = 50;
 const MIN_PLAYED_FOR_UNPLAYED = 50;
 const PER_ARTIST = 3;
+const PER_ALBUM = 2;
 const ON_REPEAT_MS = 30 * DAY_MS;
 const REWIND_MS = 365 * DAY_MS;
 const TOP_ARTIST_MS = 90 * DAY_MS;
@@ -64,7 +63,13 @@ type TrackPlays = {
   lastPlayedAt: number;
 };
 
-type Candidate = { trackId: number; artistId: number; artist: string; title: string };
+type Candidate = {
+  trackId: number;
+  artistId: number;
+  albumId: number;
+  artist: string;
+  title: string;
+};
 
 type LibraryArtist = Pick<LibraryArtistsRow, "id" | "name" | "mbid">;
 
@@ -74,7 +79,7 @@ const AVAILABLE = `EXISTS (
 )`;
 
 const CANDIDATES = `
-  SELECT track.id AS trackId, album.artist_id AS artistId,
+  SELECT track.id AS trackId, album.artist_id AS artistId, MIN(album.id) AS albumId,
          lower(coalesce(track.artist_name, artist.name)) AS artist, lower(track.title) AS title
   FROM library_albums AS album
   JOIN library_artists AS artist ON artist.id = album.artist_id
@@ -154,27 +159,70 @@ export function seededRandom(seed: string) {
   };
 }
 
-function pick(
+const pick = (
   candidates: Candidate[],
-  weight: (candidate: Candidate) => number,
+  weightOf: (candidate: Candidate) => number,
   random: () => number,
-) {
-  const ranked = candidates
-    .map((candidate) => ({
-      candidate,
-      key: Math.log(Math.max(random(), Number.EPSILON)) / Math.max(weight(candidate), 0.01),
-    }))
-    .sort((left, right) => right.key - left.key);
-  const perArtist = new Map<number, number>();
-  const picked: number[] = [];
-  for (const { candidate } of ranked) {
-    if (picked.length >= MIX_SIZE) break;
-    const count = perArtist.get(candidate.artistId) ?? 0;
-    if (count >= PER_ARTIST) continue;
-    perArtist.set(candidate.artistId, count + 1);
-    picked.push(candidate.trackId);
+) =>
+  selectTracks({
+    candidates,
+    weightOf,
+    limit: MIX_SIZE,
+    random,
+    artistCap: PER_ARTIST,
+    albumCap: PER_ALBUM,
+  }).map((entry) => entry.trackId);
+
+function resolvePlaysByTrackId(byId: Map<number, TrackPlays>, resolved: Map<TrackPlays, number>) {
+  const ids = [...byId.keys()];
+  if (!ids.length) return;
+  const rows = db
+    .prepare<number[], { id: number }>(
+      `SELECT track.id FROM library_tracks AS track
+       WHERE track.id IN (${placeholders(ids)}) AND ${AVAILABLE}`,
+    )
+    .all(...ids);
+  for (const row of rows) {
+    const play = byId.get(row.id);
+    if (play) resolved.set(play, row.id);
   }
-  return picked;
+}
+
+function resolvePlaysByIdentity(
+  byIdentity: Map<string, TrackPlays>,
+  resolved: Map<TrackPlays, number>,
+) {
+  const identities = [...byIdentity.keys()];
+  if (!identities.length) return;
+  const rows = db
+    .prepare<string[], { id: number; identityKey: string }>(
+      `SELECT track.id, track.identity_key AS identityKey FROM library_tracks AS track
+       WHERE track.identity_key IN (${placeholders(identities)}) AND ${AVAILABLE}`,
+    )
+    .all(...identities);
+  for (const row of rows) {
+    const play = byIdentity.get(row.identityKey);
+    if (play) resolved.set(play, row.id);
+  }
+}
+
+function resolvePlaysByTitle(plays: TrackPlays[], resolved: Map<TrackPlays, number>) {
+  const byName = new Map(
+    plays
+      .filter((play) => !resolved.has(play))
+      .map((play) => [playKey(play.artist, play.title), play]),
+  );
+  const titles = [...new Set([...byName.values()].flatMap((play) => lowerForms(play.title)))];
+  if (!titles.length) return;
+  const rows = db
+    .prepare<string[], Candidate>(
+      `${CANDIDATES} AND lower(track.title) IN (${placeholders(titles)}) GROUP BY track.id`,
+    )
+    .all(...titles);
+  for (const row of rows) {
+    const play = byName.get(playKey(row.artist, row.title));
+    if (play && !resolved.has(play)) resolved.set(play, row.trackId);
+  }
 }
 
 function resolvePlays(plays: TrackPlays[]) {
@@ -189,47 +237,9 @@ function resolvePlays(plays: TrackPlays[]) {
     }
   }
   const resolved = new Map<TrackPlays, number>();
-  const ids = [...byId.keys()];
-  for (const row of ids.length
-    ? db
-        .prepare<number[], { id: number }>(
-          `SELECT track.id FROM library_tracks AS track
-           WHERE track.id IN (${placeholders(ids)}) AND ${AVAILABLE}`,
-        )
-        .all(...ids)
-    : []) {
-    const play = byId.get(row.id);
-    if (play) resolved.set(play, row.id);
-  }
-  const identities = [...byIdentity.keys()];
-  for (const row of identities.length
-    ? db
-        .prepare<string[], { id: number; identityKey: string }>(
-          `SELECT track.id, track.identity_key AS identityKey FROM library_tracks AS track
-           WHERE track.identity_key IN (${placeholders(identities)}) AND ${AVAILABLE}`,
-        )
-        .all(...identities)
-    : []) {
-    const play = byIdentity.get(row.identityKey);
-    if (play) resolved.set(play, row.id);
-  }
-  const byName = new Map(
-    plays
-      .filter((play) => !resolved.has(play))
-      .map((play) => [playKey(play.artist, play.title), play]),
-  );
-  const titles = [...new Set([...byName.values()].flatMap((play) => lowerForms(play.title)))];
-  if (titles.length) {
-    const rows = db
-      .prepare<string[], Candidate>(
-        `${CANDIDATES} AND lower(track.title) IN (${placeholders(titles)}) GROUP BY track.id`,
-      )
-      .all(...titles);
-    for (const row of rows) {
-      const play = byName.get(playKey(row.artist, row.title));
-      if (play && !resolved.has(play)) resolved.set(play, row.trackId);
-    }
-  }
+  resolvePlaysByTrackId(byId, resolved);
+  resolvePlaysByIdentity(byIdentity, resolved);
+  resolvePlaysByTitle(plays, resolved);
   return resolved;
 }
 
@@ -328,20 +338,10 @@ function topLibraryArtists(plays: TrackPlays[], imported: { artist: string; weig
   };
 }
 
-function isVariedDailyMix(
-  picks: { artistId: number; albumId: number }[],
-  inDailyMixes: Set<number>,
-) {
+function isDistinctDailyMix(picks: { artistId: number }[], inDailyMixes: Set<number>) {
   const artistIds = new Set(picks.map((pick) => pick.artistId));
-  const albumTracks = new Map<number, number>();
-  for (const { albumId } of picks) albumTracks.set(albumId, (albumTracks.get(albumId) ?? 0) + 1);
   const repeated = [...artistIds].filter((artistId) => inDailyMixes.has(artistId)).length;
-  return (
-    picks.length >= MIN_MIX_TRACKS &&
-    artistIds.size >= MIN_DAILY_ARTISTS &&
-    Math.max(...albumTracks.values()) <= picks.length * MAX_ALBUM_SHARE &&
-    repeated < artistIds.size * MAX_REPEATED_ARTISTS
-  );
+  return picks.length >= MIN_MIX_TRACKS && repeated < artistIds.size * MAX_REPEATED_ARTISTS;
 }
 
 const listNames = (names: string[]) =>
@@ -349,6 +349,55 @@ const listNames = (names: string[]) =>
 
 const decadeName = (decade: number) =>
   decade >= 2000 ? `${decade}s Mix` : `${String(decade).slice(2)}s Mix`;
+
+async function buildDailyMixes(
+  userId: number,
+  now: number,
+  seedable: LibraryArtist[],
+  random: (id: string) => () => number,
+) {
+  const mixes: Mix[] = [];
+  const { similarGroups, similarTo } = await dailyMixGroups(userId, seedable);
+  const inDailyMixes = new Set<number>();
+  let daily = 0;
+  const addDailyMix = async (seeds: LibraryArtist[], fill: RadioFill, genre?: string) => {
+    if (daily >= DAILY_MIXES) return;
+    const id = `daily-${daily + 1}`;
+    await yieldToEventLoop();
+    const picks = await radioPicks({
+      userId,
+      seed: { artists: seeds.map((artist) => ({ id: String(artist.id) })) },
+      limit: MIX_SIZE,
+      random: random(id),
+      now,
+      similarArtists: similarTo,
+      fill,
+      genres: genre ? [genre] : undefined,
+      pad: false,
+      artistCap: PER_ARTIST,
+      albumCap: PER_ALBUM,
+    });
+    if (!isDistinctDailyMix(picks, inDailyMixes)) return;
+    for (const pick of picks) inDailyMixes.add(pick.artistId);
+    daily += 1;
+    mixes.push({
+      id,
+      name: `Daily Mix ${daily}`,
+      description: listNames(seeds.map((artist) => artist.name)),
+      trackIds: picks.map((pick) => pick.trackId),
+      artistId: seeds[0]?.id,
+    });
+  };
+  for (const seeds of similarGroups) await addDailyMix(seeds, "none");
+  const ungrouped = seedable.filter((artist) => !inDailyMixes.has(artist.id));
+  const byGenre: { genre?: string; seeds: LibraryArtist[] }[] =
+    daily < DAILY_MIXES ? genreGroups(ungrouped) : [];
+  if (!daily && !byGenre.length && ungrouped.length) {
+    byGenre.push({ seeds: ungrouped.slice(0, DAILY_SEED_ARTISTS) });
+  }
+  for (const { seeds, genre } of byGenre) await addDailyMix(seeds, "genre", genre);
+  return mixes;
+}
 
 async function buildMixes(userId: number, now: number): Promise<Mix[]> {
   const day = Math.floor(now / DAY_MS);
@@ -364,43 +413,9 @@ async function buildMixes(userId: number, now: number): Promise<Mix[]> {
     return 1 + Math.log1p(entry ? entry.season || entry.total : 0);
   };
 
-  const mixes: Mix[] = [];
   const blocked = getBlockedArtistKeys(userId);
   const seedable = dailyArtists.filter((artist) => !matchesArtistKeys(artist, blocked));
-  const { similarGroups, similarTo } = await dailyMixGroups(userId, seedable);
-  const inDailyMixes = new Set<number>();
-  let daily = 0;
-  const addDailyMix = async (seeds: LibraryArtist[]) => {
-    if (daily >= DAILY_MIXES) return;
-    const id = `daily-${daily + 1}`;
-    await yieldToEventLoop();
-    const picks = await radioPicks({
-      userId,
-      seed: { artists: seeds.map((artist) => ({ id: String(artist.id) })) },
-      limit: MIX_SIZE,
-      random: random(id),
-      now,
-      similarArtists: similarTo,
-      fill: false,
-    });
-    if (!isVariedDailyMix(picks, inDailyMixes)) return;
-    for (const pick of picks) inDailyMixes.add(pick.artistId);
-    daily += 1;
-    mixes.push({
-      id,
-      name: `Daily Mix ${daily}`,
-      description: listNames(seeds.map((artist) => artist.name)),
-      trackIds: picks.map((pick) => pick.trackId),
-      artistId: seeds[0]?.id,
-    });
-  };
-  for (const seeds of similarGroups) await addDailyMix(seeds);
-  const ungrouped = seedable.filter((artist) => !inDailyMixes.has(artist.id));
-  const byGenre = daily < DAILY_MIXES ? genreGroups(ungrouped) : [];
-  if (!daily && !byGenre.length && ungrouped.length) {
-    byGenre.push(ungrouped.slice(0, DAILY_SEED_ARTISTS));
-  }
-  for (const seeds of byGenre) await addDailyMix(seeds);
+  const mixes: Mix[] = await buildDailyMixes(userId, now, seedable, random);
 
   const recentPlays = (artist: LibraryArtist) =>
     playsByArtist.get(nameKey(artist.name))?.recent ?? 0;
@@ -412,18 +427,22 @@ async function buildMixes(userId: number, now: number): Promise<Mix[]> {
     radioSeeds.map(async (artist) => {
       const id = `radio-${artist.id}`;
       await yieldToEventLoop();
-      const trackIds = await buildRadio({
+      const picks = await radioPicks({
         userId,
         seed: { artists: [{ id: String(artist.id) }] },
         limit: MIX_SIZE,
         random: random(id),
         now,
+        fill: "genre",
+        pad: false,
+        artistCap: PER_ARTIST,
+        albumCap: PER_ALBUM,
       });
       return {
         id,
         name: `${artist.name} Radio`,
         description: `${artist.name} and similar artists from your Library`,
-        trackIds,
+        trackIds: picks.map((pick) => pick.trackId),
         artistId: artist.id,
       };
     }),
@@ -862,8 +881,10 @@ async function blendsWith(userId: number, partners: Partner[], now: number) {
           viewer: partner.friend.viewer,
           mine: 0,
         };
-    const reasonFor = (source: BlendSource) =>
-      source === "both" ? "You both play this" : source === mine ? "From you" : `From ${name}`;
+    const reasonFor = (source: BlendSource) => {
+      if (source === "both") return "You both play this";
+      return source === mine ? "From you" : `From ${name}`;
+    };
     mixes.push({
       id,
       name: `Blend with ${name}`,

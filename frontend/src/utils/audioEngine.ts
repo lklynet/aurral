@@ -8,12 +8,33 @@ type AudioSnapshot = {
   duration: number;
 };
 
+export type AudioOutputEngineSnapshot = {
+  supportsSinkId: boolean;
+  sinkId: string;
+  airplayAvailable: boolean;
+  airplayWireless: boolean;
+};
+
+type OutputCapableAudio = HTMLAudioElement & {
+  sinkId?: string;
+  setSinkId?: (sinkId: string) => Promise<void>;
+  webkitShowPlaybackTargetPicker?: () => void;
+  webkitCurrentPlaybackTargetIsWireless?: boolean;
+};
+
+type PlaybackTargetAvailabilityEvent = Event & {
+  availability?: string;
+};
+
 type AudioHandlers = {
   onEnd?: () => void;
   onStart?: () => void;
   onPlayed?: () => void;
   onLoadError?: (error: MediaError | null) => void;
+  onPlayBlocked?: () => void;
 };
+
+export type AudioPlayAttemptResult = "playing" | "blocked" | "failed" | "paused";
 
 type AudioEntry = {
   src: string;
@@ -74,8 +95,8 @@ export function flacFallback(src: string) {
   return url.href;
 }
 
-function sameSnapshot(a: AudioSnapshot, b: AudioSnapshot) {
-  return (Object.keys(IDLE_SNAPSHOT) as (keyof AudioSnapshot)[]).every((key) => a[key] === b[key]);
+function sameSnapshot<T extends Record<string, unknown>>(a: T, b: T) {
+  return Object.entries(a).every(([key, value]) => Object.is(value, Reflect.get(b, key)));
 }
 
 function fetchLoudness(src: string): Loudness {
@@ -96,21 +117,52 @@ function fetchLoudness(src: string): Loudness {
 
 export function createAudioEngine(createNode: () => HTMLAudioElement = () => new Audio()) {
   const node = createNode();
+  const outputNode: OutputCapableAudio = node;
   node.preload = "auto";
+  if (typeof node.setAttribute === "function") {
+    node.setAttribute("x-webkit-airplay", "allow");
+  }
   let current: AudioEntry | null = null;
   let preloaded: PreloadEntry | null = null;
   let volume = 1;
   let muted = false;
   let leveling = true;
   let snapshot: AudioSnapshot = IDLE_SNAPSHOT;
+  let outputSnapshot: AudioOutputEngineSnapshot = {
+    supportsSinkId: typeof outputNode.setSinkId === "function",
+    sinkId: typeof outputNode.sinkId === "string" ? outputNode.sinkId : "",
+    airplayAvailable: false,
+    airplayWireless: Boolean(outputNode.webkitCurrentPlaybackTargetIsWireless),
+  };
   let playAttempt = 0;
+  let lastPlayPromise: Promise<AudioPlayAttemptResult> = Promise.resolve("paused");
   const listeners = new Set<() => void>();
   const seekListeners = new Set<() => void>();
+  const outputListeners = new Set<() => void>();
   const loudnessCache = new Map<string, number>();
 
   const emitSeek = () => {
     for (const listener of seekListeners) listener();
   };
+
+  const updateOutputSnapshot = (patch: Partial<AudioOutputEngineSnapshot>) => {
+    const next = { ...outputSnapshot, ...patch };
+    if (sameSnapshot(next, outputSnapshot)) return;
+    outputSnapshot = next;
+    for (const listener of outputListeners) listener();
+  };
+
+  if (typeof outputNode.webkitShowPlaybackTargetPicker === "function") {
+    node.addEventListener("webkitplaybacktargetavailabilitychanged", (event) => {
+      const availability = (event as PlaybackTargetAvailabilityEvent).availability;
+      updateOutputSnapshot({ airplayAvailable: availability === "available" });
+    });
+    node.addEventListener("webkitcurrentplaybacktargetiswirelesschanged", () => {
+      updateOutputSnapshot({
+        airplayWireless: Boolean(outputNode.webkitCurrentPlaybackTargetIsWireless),
+      });
+    });
+  }
 
   const readSnapshot = (): AudioSnapshot => {
     if (!current) return IDLE_SNAPSHOT;
@@ -159,24 +211,32 @@ export function createAudioEngine(createNode: () => HTMLAudioElement = () => new
     });
   };
 
-  const attemptPlay = (entry: AudioEntry) => {
+  const attemptPlay = (entry: AudioEntry): Promise<AudioPlayAttemptResult> => {
     const attempt = ++playAttempt;
     let request: Promise<void>;
     try {
       request = node.play();
-    } catch {
+    } catch (error) {
       entry.wantsPlay = false;
       entry.loading = false;
       emit();
-      return;
+      const blocked = error instanceof Error && error.name === "NotAllowedError";
+      if (blocked) entry.handlers?.onPlayBlocked?.();
+      return Promise.resolve(blocked ? "blocked" : "failed");
     }
-    request.catch(() => {
-      if (current !== entry || attempt !== playAttempt) return;
-      entry.wantsPlay = false;
-      entry.loading = false;
-      entry.playing = false;
-      emit();
-    });
+    return request.then(
+      () => "playing" as const,
+      (error: unknown) => {
+        if (current !== entry || attempt !== playAttempt) return "failed" as const;
+        entry.wantsPlay = false;
+        entry.loading = false;
+        entry.playing = false;
+        emit();
+        const blocked = error instanceof Error && error.name === "NotAllowedError";
+        if (blocked) entry.handlers?.onPlayBlocked?.();
+        return blocked ? ("blocked" as const) : ("failed" as const);
+      },
+    );
   };
 
   const seekToStart = (entry: AudioEntry) => {
@@ -257,6 +317,15 @@ export function createAudioEngine(createNode: () => HTMLAudioElement = () => new
     preloaded = null;
   };
 
+  const takeLoudnessFor = (src: string) => {
+    const upcoming = preloaded?.src === src ? preloaded : null;
+    const loudness = upcoming?.loudness ?? (current?.src === src ? current.loudness : null);
+    if (upcoming) upcoming.loudness = null;
+    discardPreload();
+    if (current?.loudness !== loudness) current?.loudness?.controller.abort();
+    return loudness;
+  };
+
   return {
     subscribe(listener: () => void) {
       listeners.add(listener);
@@ -268,27 +337,40 @@ export function createAudioEngine(createNode: () => HTMLAudioElement = () => new
         seekListeners.delete(listener);
       };
     },
+    subscribeOutput(listener: () => void) {
+      outputListeners.add(listener);
+      return () => {
+        outputListeners.delete(listener);
+      };
+    },
     getSnapshot() {
       return snapshot;
     },
-    load({
-      src,
-      autoplay = true,
-      startAt = 0,
-      onEnd,
-      onStart,
-      onPlayed,
-      onLoadError,
-    }: AudioHandlers & {
-      src: string;
-      autoplay?: boolean;
-      startAt?: number;
-    }) {
-      const upcoming = preloaded?.src === src ? preloaded : null;
-      const loudness = upcoming?.loudness ?? (current?.src === src ? current.loudness : null);
-      if (upcoming) upcoming.loudness = null;
-      discardPreload();
-      if (current?.loudness !== loudness) current?.loudness?.controller.abort();
+    getOutputSnapshot() {
+      return outputSnapshot;
+    },
+    async setSinkId(nextSinkId: string) {
+      if (typeof outputNode.setSinkId !== "function") return false;
+      await outputNode.setSinkId(nextSinkId);
+      updateOutputSnapshot({ sinkId: nextSinkId });
+      return true;
+    },
+    showAirPlayPicker() {
+      if (typeof outputNode.webkitShowPlaybackTargetPicker !== "function") return false;
+      outputNode.webkitShowPlaybackTargetPicker();
+      return true;
+    },
+    load(
+      options: AudioHandlers & {
+        src: string;
+        autoplay?: boolean;
+        startAt?: number;
+      },
+    ) {
+      const { src, onEnd, onStart, onPlayed, onLoadError, onPlayBlocked } = options;
+      const autoplay = options.autoplay ?? true;
+      const startAt = options.startAt ?? 0;
+      const loudness = takeLoudnessFor(src);
       const cachedLufs = loudnessCache.get(src);
       const entry: AudioEntry = {
         src,
@@ -298,7 +380,7 @@ export function createAudioEngine(createNode: () => HTMLAudioElement = () => new
         loading: true,
         playing: false,
         started: false,
-        handlers: { onEnd, onStart, onPlayed, onLoadError },
+        handlers: { onEnd, onStart, onPlayed, onLoadError, onPlayBlocked },
         gain: cachedLufs === undefined ? null : levelingGain(cachedLufs),
         loudness,
         tracker: createPlayTracker(),
@@ -311,7 +393,9 @@ export function createAudioEngine(createNode: () => HTMLAudioElement = () => new
       node.src = src;
       node.load();
       applyVolume();
-      if (autoplay) attemptPlay(entry);
+      lastPlayPromise = autoplay
+        ? attemptPlay(entry)
+        : Promise.resolve<AudioPlayAttemptResult>("paused");
       emit();
     },
     preload(src: string) {
@@ -322,11 +406,21 @@ export function createAudioEngine(createNode: () => HTMLAudioElement = () => new
     },
     discardPreload,
     play() {
-      if (!current || current.playing) return;
+      if (!current) {
+        lastPlayPromise = Promise.resolve<AudioPlayAttemptResult>("failed");
+        return;
+      }
+      if (current.playing) {
+        lastPlayPromise = Promise.resolve<AudioPlayAttemptResult>("playing");
+        return;
+      }
       current.wantsPlay = true;
       current.loading = !current.loaded;
-      attemptPlay(current);
+      lastPlayPromise = attemptPlay(current);
       emit();
+    },
+    waitForPlayResult() {
+      return lastPlayPromise;
     },
     pause() {
       if (!current) return;
@@ -381,10 +475,18 @@ export function createAudioEngine(createNode: () => HTMLAudioElement = () => new
       muted = nextMuted;
       node.muted = nextMuted;
     },
+    setPlaybackRate(rate: number) {
+      if (!Number.isFinite(rate)) return;
+      const clamped = Math.max(0.5, Math.min(2, rate));
+      if (node.playbackRate !== clamped) {
+        node.playbackRate = clamped;
+      }
+    },
     unload() {
       discardPreload();
       current?.loudness?.controller.abort();
       current = null;
+      node.playbackRate = 1;
       node.pause();
       node.removeAttribute("src");
       node.load();

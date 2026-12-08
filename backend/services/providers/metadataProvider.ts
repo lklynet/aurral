@@ -190,6 +190,9 @@ const METADATA_ENTITY_STALE_TTL_SECONDS = 30 * 24 * 60 * 60;
 const METADATA_SEARCH_CACHE_TTL_SECONDS = 24 * 60 * 60;
 const FRESH_RELEASES_PATH = "/v1/fresh-releases";
 const FRESH_RELEASES_CACHE_TTL_SECONDS = 60 * 60;
+const POOL_STATS_PATH = "/v1/pool-stats";
+const POOL_STATS_CACHE_TTL_SECONDS = 7 * 24 * 60 * 60;
+const POOL_STATS_STALE_TTL_SECONDS = 30 * 24 * 60 * 60;
 const ID_LOOKUP_PATH = "/v1/ids";
 const ID_LOOKUP_KEYS = 100;
 const METADATA_NOT_FOUND_CACHE_TTL_SECONDS = 24 * 60 * 60;
@@ -262,7 +265,20 @@ const musicbrainzReleaseDetailCache = createCache<{
   releaseGroupMbid: string | null;
   release: NormalizedRelease;
 } | null>(MUSICBRAINZ_FALLBACK_CACHE_TTL_SECONDS, 500);
-const providerInflightRequests: InflightRequests = new Map();
+const metadataRefreshInflight: InflightRequests<unknown> = new Map();
+const musicbrainzArtistInflight: InflightRequests<NormalizedArtist | null> = new Map();
+const musicbrainzAlbumReleasesInflight: InflightRequests<NormalizedRelease[]> = new Map();
+const musicbrainzAlbumInflight: InflightRequests<NormalizedAlbum | null> = new Map();
+const musicbrainzRecordingReleasesInflight: InflightRequests<RecordingReleaseLookup | null> =
+  new Map();
+const musicbrainzReleaseByTrackInflight: InflightRequests<{
+  releaseMbid: string;
+  releaseGroupMbid: string | null;
+} | null> = new Map();
+const musicbrainzReleaseDetailInflight: InflightRequests<{
+  releaseGroupMbid: string | null;
+  release: NormalizedRelease;
+} | null> = new Map();
 const METADATA_MAX_RETRIES = 1;
 const metadataPause = createOutagePause("AurralBrainz");
 // The search service allows each address 60 uncached searches a minute. Work
@@ -292,12 +308,18 @@ export function clearMetadataProviderCaches() {
   musicbrainzRecordingReleasesCache.flushAll();
   musicbrainzTrackReleaseCache.flushAll();
   musicbrainzReleaseDetailCache.flushAll();
-  providerInflightRequests.clear();
+  metadataRefreshInflight.clear();
+  musicbrainzArtistInflight.clear();
+  musicbrainzAlbumReleasesInflight.clear();
+  musicbrainzAlbumInflight.clear();
+  musicbrainzRecordingReleasesInflight.clear();
+  musicbrainzReleaseByTrackInflight.clear();
+  musicbrainzReleaseDetailInflight.clear();
 }
 
 function getSettingsMetadata() {
   const settings = dbOps.getSettings();
-  return settings.integrations?.metadata || {};
+  return settings.integrations.metadata || {};
 }
 
 export function getMetadataBaseUrl() {
@@ -374,6 +396,12 @@ function getMetadataCachePolicy(path: string, value?: unknown) {
       staleTtlSeconds: METADATA_ENTITY_STALE_TTL_SECONDS,
     };
   }
+  if (path === POOL_STATS_PATH) {
+    return {
+      freshTtlSeconds: POOL_STATS_CACHE_TTL_SECONDS,
+      staleTtlSeconds: POOL_STATS_STALE_TTL_SECONDS,
+    };
+  }
   return {
     freshTtlSeconds:
       path === FRESH_RELEASES_PATH
@@ -422,9 +450,7 @@ async function readCachedMetadata<Schema extends v.GenericSchema>(
   const readHot = () =>
     persistent
       ? null
-      : // A cache key always holds output of the same schema.
-        ((metadataHotCache.get(cacheKey) as CachedMetadata<v.InferOutput<Schema>> | undefined) ??
-        null);
+      : readStoredMetadata(cacheKey, schema, metadataHotCache.get(cacheKey) ?? null);
   let entry = readHot();
   if (!entry) {
     const persisted = readStoredMetadata(
@@ -475,6 +501,138 @@ function forgetMetadata(cacheKey: string) {
   dbOps.deleteMetadataResponse(cacheKey);
 }
 
+function resolveMetadataLimiter(serving: boolean, path: string, revalidating: boolean) {
+  if (serving) return null;
+  if (isSearchPath(path)) return backgroundSearchLimiter;
+  return revalidating ? backgroundRevalidationLimiter : null;
+}
+
+function waitAbortable(ms: number, signal: AbortSignal) {
+  return new Promise<void>((resolve, reject) => {
+    const onAbort = () => {
+      clearTimeout(timer);
+      reject(signal.reason || new Error("The operation was aborted"));
+    };
+    const timer = setTimeout(() => {
+      signal.removeEventListener("abort", onAbort);
+      resolve();
+    }, ms);
+    if (signal.aborted) onAbort();
+    else signal.addEventListener("abort", onAbort, { once: true });
+  });
+}
+
+function recordMetadataNotFoundIfApplicable(
+  status: number | undefined,
+  path: string,
+  cacheKey: string,
+  cacheNotFound: boolean,
+) {
+  if (status !== 404 || !isEntityMetadataPath(path)) return;
+  forgetMetadata(cacheKey);
+  if (cacheNotFound) metadataNotFoundCache.set(cacheKey, true);
+}
+
+function shouldGiveUpMetadataFetch(
+  attempt: number,
+  retryable: boolean,
+  rateLimited: boolean,
+  hasLimiter: boolean,
+) {
+  return attempt === METADATA_MAX_RETRIES || !retryable || (rateLimited && !hasLimiter);
+}
+
+function handleMetadataFetchFailure({
+  error,
+  attempt,
+  cacheKey,
+  path,
+  cacheNotFound,
+  limiter,
+  sharedSignal,
+}: {
+  error: unknown;
+  attempt: number;
+  cacheKey: string;
+  path: string;
+  cacheNotFound: boolean;
+  limiter: ReturnType<typeof resolveMetadataLimiter>;
+  sharedSignal: AbortSignal;
+}): "rate-limited" | "retry" | "fallback" {
+  if (sharedSignal.aborted) throw sharedSignal.reason || error;
+  const failure = asAppError(error);
+  const status = failure?.response?.status;
+  recordMetadataNotFoundIfApplicable(status, path, cacheKey, cacheNotFound);
+  const rateLimited = status === 429 && isSearchPath(path);
+  if (rateLimited) limiter?.pauseFor(retryAfterMs(failure));
+  const retryable = isRetryable(error);
+  if (shouldGiveUpMetadataFetch(attempt, retryable, rateLimited, Boolean(limiter))) {
+    if (retryable) return "fallback";
+    throw error;
+  }
+  return rateLimited ? "rate-limited" : "retry";
+}
+
+async function runMetadataFetchWithRetries<Schema extends v.GenericSchema>({
+  schema,
+  baseUrl,
+  cacheKey,
+  path,
+  params,
+  limiter,
+  sharedSignal,
+  fallbackValue,
+  cacheNotFound,
+}: {
+  schema: Schema;
+  baseUrl: string;
+  cacheKey: string;
+  path: string;
+  params: MetadataParams;
+  limiter: ReturnType<typeof resolveMetadataLimiter>;
+  sharedSignal: AbortSignal;
+  fallbackValue: v.InferOutput<Schema> | undefined;
+  cacheNotFound: boolean;
+}): Promise<v.InferOutput<Schema>> {
+  const send = () =>
+    metadataPause.run(() =>
+      http.get(`${baseUrl}${path}`, {
+        query: params,
+        timeoutMs: METADATA_REQUEST_TIMEOUT_MS,
+        bodyTimeoutMs: METADATA_RESPONSE_BODY_TIMEOUT_MS,
+        headers: { "User-Agent": getUserAgent() },
+        signal: sharedSignal,
+      }),
+    );
+
+  for (let attempt = 0; attempt <= METADATA_MAX_RETRIES; attempt += 1) {
+    if (sharedSignal.aborted) throw sharedSignal.reason || new Error("The operation was aborted");
+    try {
+      const response = await (limiter ? limiter.schedule(send, { signal: sharedSignal }) : send());
+      const value = readOne(schema, response.data, { service: "Metadata", endpoint: path });
+      await storeMetadata(cacheKey, value, getMetadataCachePolicy(path, value));
+      metadataNotFoundCache.delete(cacheKey);
+      return value;
+    } catch (error) {
+      const action = handleMetadataFetchFailure({
+        error,
+        attempt,
+        cacheKey,
+        path,
+        cacheNotFound,
+        limiter,
+        sharedSignal,
+      });
+      if (action === "fallback") {
+        if (fallbackValue !== undefined) return fallbackValue;
+        throw error;
+      }
+      if (action === "retry") await waitAbortable(250, sharedSignal);
+    }
+  }
+  throw new Error("Metadata provider request failed");
+}
+
 function refreshMetadata<Schema extends v.GenericSchema>(
   schema: Schema,
   cacheKey: string,
@@ -493,95 +651,36 @@ function refreshMetadata<Schema extends v.GenericSchema>(
 ): Promise<v.InferOutput<Schema>> {
   const baseUrl = getMetadataBaseUrl();
   const serving = isServingRequest();
-  const limiter = serving
-    ? null
-    : isSearchPath(path)
-      ? backgroundSearchLimiter
-      : revalidating
-        ? backgroundRevalidationLimiter
-        : null;
+  const limiter = resolveMetadataLimiter(serving, path, revalidating);
 
   // A background send may be waiting its turn, so a request shares a send only
   // with other requests and never joins one that is standing in that line.
   return runSharedInflight(
-    providerInflightRequests,
+    metadataRefreshInflight,
     serving ? `request:${cacheKey}` : cacheKey,
-    async (sharedSignal: AbortSignal) => {
-      for (let attempt = 0; attempt <= METADATA_MAX_RETRIES; attempt += 1) {
-        if (sharedSignal.aborted) {
-          throw sharedSignal.reason || new Error("The operation was aborted");
-        }
-        const send = () =>
-          metadataPause.run(() =>
-            http.get(`${baseUrl}${path}`, {
-              query: params,
-              timeoutMs: METADATA_REQUEST_TIMEOUT_MS,
-              bodyTimeoutMs: METADATA_RESPONSE_BODY_TIMEOUT_MS,
-              headers: {
-                "User-Agent": getUserAgent(),
-              },
-              signal: sharedSignal,
-            }),
-          );
-        try {
-          const response = await (limiter
-            ? limiter.schedule(send, { signal: sharedSignal })
-            : send());
-          const value = readOne(schema, response.data, { service: "Metadata", endpoint: path });
-          await storeMetadata(cacheKey, value, getMetadataCachePolicy(path, value));
-          metadataNotFoundCache.delete(cacheKey);
-          return value;
-        } catch (error) {
-          if (sharedSignal.aborted) {
-            throw sharedSignal.reason || error;
-          }
-          const failure = asAppError(error);
-          const status = failure?.response?.status;
-          if (status === 404 && isEntityMetadataPath(path)) {
-            forgetMetadata(cacheKey);
-            if (cacheNotFound) metadataNotFoundCache.set(cacheKey, true);
-          }
-          const rateLimited = status === 429 && isSearchPath(path);
-          if (rateLimited) limiter?.pauseFor(retryAfterMs(failure));
-          if (
-            attempt === METADATA_MAX_RETRIES ||
-            !isRetryable(error) ||
-            (rateLimited && !limiter)
-          ) {
-            if (fallbackValue !== undefined && isRetryable(error)) return fallbackValue;
-            throw error;
-          }
-          if (rateLimited) continue;
-          await new Promise<void>((resolve, reject) => {
-            const onAbort = () => {
-              clearTimeout(timer);
-              reject(sharedSignal.reason || new Error("The operation was aborted"));
-            };
-            const timer = setTimeout(() => {
-              sharedSignal.removeEventListener("abort", onAbort);
-              resolve();
-            }, 250);
-            if (sharedSignal.aborted) onAbort();
-            else sharedSignal.addEventListener("abort", onAbort, { once: true });
-          });
-        }
-      }
-      throw new Error("Metadata provider request failed");
-    },
+    (sharedSignal: AbortSignal) =>
+      runMetadataFetchWithRetries({
+        schema,
+        baseUrl,
+        cacheKey,
+        path,
+        params,
+        limiter,
+        sharedSignal,
+        fallbackValue,
+        cacheNotFound,
+      }),
     { signal },
-  );
+  ).then((refreshed) => v.parse(schema, refreshed));
 }
 
 async function request<Schema extends v.GenericSchema>(
   schema: Schema,
   path: string,
   params: MetadataParams = {},
-  {
-    signal,
-    forceRefresh = false,
-    cacheNotFound = true,
-  }: MetadataRequestOptions & { cacheNotFound?: boolean } = {},
+  options: MetadataRequestOptions & { cacheNotFound?: boolean } = {},
 ): Promise<v.InferOutput<Schema>> {
+  const forceRefresh = options.forceRefresh === true;
   const baseUrl = getMetadataBaseUrl();
   const cacheKey = `${baseUrl}${path}:${JSON.stringify(params)}`;
   if (!forceRefresh && metadataNotFoundCache.get(cacheKey)) {
@@ -600,8 +699,8 @@ async function request<Schema extends v.GenericSchema>(
   const failure = forceRefresh ? null : musicbrainzFallbackErrors.get(cacheKey);
   if (failure) throw failure.error;
   return refreshMetadata(schema, cacheKey, path, params, {
-    signal,
-    cacheNotFound,
+    signal: options.signal,
+    cacheNotFound: options.cacheNotFound ?? true,
     ...(cached && { fallbackValue: cached.value }),
   });
 }
@@ -694,7 +793,7 @@ async function getMusicbrainzArtistFallback(
   if (cached !== undefined) return cached;
   try {
     const artist = await runSharedInflight(
-      providerInflightRequests,
+      musicbrainzArtistInflight,
       `musicbrainz:artist:${mbid}`,
       async (sharedSignal: AbortSignal) => {
         const raw = await musicbrainzGet(
@@ -767,10 +866,11 @@ export async function getCachedArtistsByMbid(mbids: string[]) {
   const keys = new Map([...new Set(mbids)].map((mbid) => [mbid, artistCacheKey(mbid)]));
   const hot = new Map<string, CachedMetadata<v.InferOutput<typeof artistDetailSchema>>>();
   for (const cacheKey of keys.values()) {
-    // A cache key always holds output of the same schema.
-    const entry = metadataHotCache.get(cacheKey) as
-      | CachedMetadata<v.InferOutput<typeof artistDetailSchema>>
-      | undefined;
+    const entry = readStoredMetadata(
+      cacheKey,
+      artistDetailSchema,
+      metadataHotCache.get(cacheKey) ?? null,
+    );
     if (entry) hot.set(cacheKey, entry);
   }
   const stored = await dbOps.getMetadataResponsesAsync(
@@ -785,6 +885,50 @@ export async function getCachedArtistsByMbid(mbids: string[]) {
     if (entry && entry.staleUntil >= now) artists.set(mbid, toNormalizedArtist(entry.value));
   }
   return artists;
+}
+
+type MusicbrainzReleaseTrack = NonNullable<
+  NonNullable<v.InferOutput<typeof musicbrainzReleaseSchema>["media"]>[number]["tracks"]
+>[number];
+
+function normalizeMusicbrainzTrackCredits(credit: MusicbrainzReleaseTrack["artist-credit"]) {
+  return (credit ?? []).flatMap((entry) => {
+    const name = String(entry.name || entry.artist?.name || "").trim();
+    return name
+      ? [{ name, mbid: entry.artist?.id || null, joinPhrase: entry.joinphrase ?? "" }]
+      : [];
+  });
+}
+
+function extractTrackRecordingFields(track: MusicbrainzReleaseTrack) {
+  const recording = track.recording;
+  return {
+    recordingId: String(recording?.id || "").trim(),
+    title: String(track.title || recording?.title || "").trim(),
+    durationMs: track.length ?? recording?.length ?? null,
+    credit: track["artist-credit"] ?? recording?.["artist-credit"],
+  };
+}
+
+function toNormalizedMusicbrainzTrack(
+  track: MusicbrainzReleaseTrack,
+  trackIndex: number,
+  mediumNumber: number,
+): NormalizedTrack {
+  const { recordingId, title, durationMs, credit } = extractTrackRecordingFields(track);
+  const position = track.position ?? trackIndex + 1;
+  return {
+    id: String(track.id || "").trim(),
+    recordingId,
+    oldRecordingIds: [],
+    title,
+    trackNumber: position,
+    trackPosition: position,
+    mediumNumber,
+    durationMs,
+    artistId: credit?.[0]?.artist?.id || null,
+    credits: normalizeMusicbrainzTrackCredits(credit),
+  };
 }
 
 function toNormalizedMusicbrainzRelease(raw: v.InferOutput<typeof musicbrainzReleaseSchema>) {
@@ -811,26 +955,9 @@ function toNormalizedMusicbrainzRelease(raw: v.InferOutput<typeof musicbrainzRel
       0,
     ),
     tracks: media.flatMap((medium, mediumIndex) =>
-      (medium.tracks ?? []).map((track, trackIndex): NormalizedTrack => {
-        const credit = track["artist-credit"] ?? track.recording?.["artist-credit"];
-        return {
-          id: String(track.id || "").trim(),
-          recordingId: String(track.recording?.id || "").trim(),
-          oldRecordingIds: [],
-          title: String(track.title || track.recording?.title || "").trim(),
-          trackNumber: track.position ?? trackIndex + 1,
-          trackPosition: track.position ?? trackIndex + 1,
-          mediumNumber: medium.position ?? mediumIndex + 1,
-          durationMs: track.length ?? track.recording?.length ?? null,
-          artistId: credit?.[0]?.artist?.id || null,
-          credits: (credit ?? []).flatMap((entry) => {
-            const name = String(entry.name || entry.artist?.name || "").trim();
-            return name
-              ? [{ name, mbid: entry.artist?.id || null, joinPhrase: entry.joinphrase ?? "" }]
-              : [];
-          }),
-        };
-      }),
+      (medium.tracks ?? []).map((track, trackIndex): NormalizedTrack =>
+        toNormalizedMusicbrainzTrack(track, trackIndex, medium.position ?? mediumIndex + 1),
+      ),
     ),
     releaseDate: String(raw.date || "").trim() || null,
     disambiguation: "",
@@ -848,7 +975,7 @@ async function getMusicbrainzAlbumReleases(
   if (failed) throw failed.error;
   try {
     const releases = await runSharedInflight(
-      providerInflightRequests,
+      musicbrainzAlbumReleasesInflight,
       `musicbrainz:album-releases:${albumMbid}`,
       async (sharedSignal: AbortSignal) => {
         const data = await musicbrainzGet(
@@ -891,7 +1018,7 @@ async function getMusicbrainzAlbumFallback(
   if (cached !== undefined) return cached;
   try {
     const album = await runSharedInflight(
-      providerInflightRequests,
+      musicbrainzAlbumInflight,
       `musicbrainz:album:${albumMbid}`,
       async (sharedSignal: AbortSignal) => {
         const raw = await musicbrainzGet(
@@ -955,39 +1082,44 @@ async function getMusicbrainzAlbumFallback(
   }
 }
 
+async function loadPrimaryOrFallbackAlbum(
+  albumMbid: string,
+  cacheKey: string,
+  { signal, forceRefresh }: { signal?: AbortSignal; forceRefresh: boolean },
+) {
+  const filled = forceRefresh ? null : musicbrainzAlbumFallbackCache.get(albumMbid);
+  if (filled) return filled;
+  try {
+    const data = await request(
+      albumSchema,
+      `/v1/album/${albumMbid}`,
+      {},
+      { signal, forceRefresh, cacheNotFound: !UUID_REGEX.test(albumMbid) },
+    );
+    if (forceRefresh) musicbrainzFallbackErrors.delete(cacheKey);
+    return toNormalizedAlbum(data);
+  } catch (error) {
+    if (!isMetadataNotFoundError(error) || !UUID_REGEX.test(albumMbid)) throw error;
+    const fallback = await getMusicbrainzAlbumFallback(albumMbid, cacheKey, { signal });
+    if (!fallback) {
+      if (musicbrainzAlbumFallbackCache.get(albumMbid) === null) {
+        metadataNotFoundCache.set(cacheKey, true, MUSICBRAINZ_FALLBACK_RETRY_SECONDS);
+      }
+      throw error;
+    }
+    return fallback;
+  }
+}
+
 export async function getAlbumByMbid(
   albumMbid: string,
   { signal, forceRefresh = false, withFallbackReleases = false }: MetadataRequestOptions = {},
 ) {
   const cacheKey = `${getMetadataBaseUrl()}/v1/album/${albumMbid}:{}`;
-  const filled = forceRefresh ? null : musicbrainzAlbumFallbackCache.get(albumMbid);
-  let album: NormalizedAlbum;
-  if (filled) {
-    album = filled;
-  } else {
-    try {
-      const data = await request(
-        albumSchema,
-        `/v1/album/${albumMbid}`,
-        {},
-        { signal, forceRefresh, cacheNotFound: !UUID_REGEX.test(albumMbid) },
-      );
-      if (forceRefresh) musicbrainzFallbackErrors.delete(cacheKey);
-      album = toNormalizedAlbum(data);
-    } catch (error) {
-      if (!isMetadataNotFoundError(error) || !UUID_REGEX.test(albumMbid)) throw error;
-      const fallback = await getMusicbrainzAlbumFallback(albumMbid, cacheKey, { signal });
-      if (!fallback) {
-        if (musicbrainzAlbumFallbackCache.get(albumMbid) === null) {
-          metadataNotFoundCache.set(cacheKey, true, MUSICBRAINZ_FALLBACK_RETRY_SECONDS);
-        }
-        throw error;
-      }
-      album = fallback;
-    }
-  }
-  if (!withFallbackReleases || album.releases.length > 0 || !UUID_REGEX.test(albumMbid))
+  const album = await loadPrimaryOrFallbackAlbum(albumMbid, cacheKey, { signal, forceRefresh });
+  if (!withFallbackReleases || album.releases.length > 0 || !UUID_REGEX.test(albumMbid)) {
     return album;
+  }
   const releases = await getMusicbrainzAlbumReleases(albumMbid, `${cacheKey}:releases`, {
     signal,
   }).catch((error: unknown) => {
@@ -1017,10 +1149,7 @@ export async function getCachedAlbumByMbid(albumMbid: string) {
 
 export function getCachedAlbumByMbidSync(albumMbid: string) {
   const cacheKey = `${getMetadataBaseUrl()}/v1/album/${albumMbid}:{}`;
-  let entry =
-    (metadataHotCache.get(cacheKey) as
-      | CachedMetadata<v.InferOutput<typeof albumSchema>>
-      | undefined) ?? null;
+  let entry = readStoredMetadata(cacheKey, albumSchema, metadataHotCache.get(cacheKey) ?? null);
   if (!entry) {
     entry = readStoredMetadata(cacheKey, albumSchema, dbOps.getMetadataResponse(cacheKey));
     if (entry) metadataHotCache.set(cacheKey, entry);
@@ -1047,6 +1176,31 @@ export async function getGenreBySlug(slug: string, { signal }: MetadataRequestOp
     signal?.throwIfAborted();
     if (isMetadataNotFoundError(error)) return null;
     throw error;
+  }
+}
+
+const poolStatsSchema = v.object({
+  version: v.number(),
+  artists: v.object({
+    total: v.number(),
+    medianListeners: v.number(),
+    percentiles: v.array(v.object({ p: v.number(), listeners: v.number() })),
+    buckets: v.array(v.object({ min: v.number(), max: v.nullable(v.number()), share: v.number() })),
+  }),
+  genres: v.array(v.object({ key: v.string(), name: v.string(), share: v.number() })),
+  decades: v.array(v.object({ decade: v.number(), share: v.number() })),
+});
+
+export async function getPoolStats({ signal }: MetadataRequestOptions = {}) {
+  try {
+    return await request(poolStatsSchema, POOL_STATS_PATH, {}, { signal });
+  } catch (error) {
+    signal?.throwIfAborted();
+    if (isMetadataNotFoundError(error)) return null;
+    logger.info("metadata", "Pool stats unavailable", {
+      error: asAppError(error)?.message ?? String(error),
+    });
+    return null;
   }
 }
 
@@ -1099,6 +1253,42 @@ const musicbrainzRecordingReleaseBrowseSchema = v.looseObject({
   releases: v.optional(v.array(musicbrainzReleaseSchema)),
 });
 
+function toRecordingReleasePlacement(
+  release: v.InferOutput<typeof musicbrainzReleaseSchema>,
+  recordingId: string,
+): RecordingReleasePlacement[] {
+  const releaseGroup = release["release-group"];
+  const releaseGroupMbid = String(releaseGroup?.id || "").trim();
+  if (!release.id || !releaseGroupMbid) return [];
+  const tracks = (release.media ?? []).flatMap((medium) => {
+    const discNumber = Number(medium.position) || 1;
+    return (medium.tracks ?? [])
+      .filter(
+        (track) =>
+          String(track.recording?.id || "")
+            .trim()
+            .toLowerCase() === recordingId,
+      )
+      .map((track) => ({
+        id: String(track.id || "").trim(),
+        trackNumber: Number(track.position) || null,
+        discNumber,
+      }));
+  });
+  return [
+    {
+      releaseMbid: release.id,
+      releaseGroupMbid,
+      releaseTitle: trimOrNull(release.title),
+      releaseGroupTitle: trimOrNull(releaseGroup?.title),
+      status: release.status ?? null,
+      releaseDate: trimOrNull(release.date),
+      firstReleaseDate: trimOrNull(releaseGroup?.["first-release-date"]),
+      tracks,
+    },
+  ];
+}
+
 export async function getRecordingReleases(
   recordingMbid: string,
   { signal }: MetadataRequestOptions = {},
@@ -1111,7 +1301,7 @@ export async function getRecordingReleases(
   if (cached !== undefined) return cached;
   try {
     const result = await runSharedInflight(
-      providerInflightRequests,
+      musicbrainzRecordingReleasesInflight,
       `musicbrainz:recording-releases:${id}`,
       async (sharedSignal: AbortSignal) => {
         const raw = await musicbrainzGet(
@@ -1127,38 +1317,9 @@ export async function getRecordingReleases(
         const rawReleases = raw.releases ?? [];
         const releaseCount = typeof raw["release-count"] === "number" ? raw["release-count"] : null;
         const complete = releaseCount !== null && rawReleases.length >= releaseCount;
-        const placements = rawReleases.flatMap((release): RecordingReleasePlacement[] => {
-          const releaseGroupMbid = String(release["release-group"]?.id || "").trim();
-          if (!release.id || !releaseGroupMbid) return [];
-          const tracks = (release.media ?? []).flatMap((medium) => {
-            const discNumber = Number(medium.position) || 1;
-            return (medium.tracks ?? [])
-              .filter(
-                (track) =>
-                  String(track.recording?.id || "")
-                    .trim()
-                    .toLowerCase() === id,
-              )
-              .map((track) => ({
-                id: String(track.id || "").trim(),
-                trackNumber: Number(track.position) || null,
-                discNumber,
-              }));
-          });
-          return [
-            {
-              releaseMbid: release.id,
-              releaseGroupMbid,
-              releaseTitle: String(release.title || "").trim() || null,
-              releaseGroupTitle: String(release["release-group"]?.title || "").trim() || null,
-              status: release.status ?? null,
-              releaseDate: String(release.date || "").trim() || null,
-              firstReleaseDate:
-                String(release["release-group"]?.["first-release-date"] || "").trim() || null,
-              tracks,
-            },
-          ];
-        });
+        const placements = rawReleases.flatMap((release): RecordingReleasePlacement[] =>
+          toRecordingReleasePlacement(release, id),
+        );
         return { placements, complete };
       },
       { signal },
@@ -1187,7 +1348,7 @@ export async function getReleaseByTrackMbid(
   if (cached !== undefined) return cached;
   try {
     const resolved = await runSharedInflight(
-      providerInflightRequests,
+      musicbrainzReleaseByTrackInflight,
       `musicbrainz:release-by-track:${id}`,
       async (sharedSignal: AbortSignal) => {
         const raw = await musicbrainzGet(
@@ -1236,7 +1397,7 @@ export async function getReleaseByMbid(
   if (cached !== undefined) return cached;
   try {
     const resolved = await runSharedInflight(
-      providerInflightRequests,
+      musicbrainzReleaseDetailInflight,
       `musicbrainz:release-detail:${id}`,
       async (sharedSignal: AbortSignal) => {
         const raw = await musicbrainzGet(
@@ -1280,11 +1441,10 @@ export async function getAlbumTracksByAlbumMbid(
     .map((track) => {
       const creditArtist =
         !track.credits?.length && track.artistId ? artistsById.get(track.artistId) : null;
-      const credits = track.credits?.length
-        ? track.credits
-        : creditArtist
-          ? [{ name: creditArtist.name, mbid: creditArtist.id, joinPhrase: "" }]
-          : undefined;
+      let credits = track.credits?.length ? track.credits : undefined;
+      if (!credits && creditArtist) {
+        credits = [{ name: creditArtist.name, mbid: creditArtist.id, joinPhrase: "" }];
+      }
       return {
         ...track,
         ...(credits && { credits }),
@@ -1294,29 +1454,30 @@ export async function getAlbumTracksByAlbumMbid(
     });
 }
 
+const trimOrNull = (value: unknown) => String(value || "").trim() || null;
+
+const positiveRoundCount = (value: unknown) =>
+  typeof value === "number" && Number.isFinite(value) && value > 0 ? Math.round(value) : 0;
+
 function toAlbumSearchItem(
   entry: v.InferOutput<typeof searchAlbumItemSchema>,
   index: number,
   fallbackArtistName = "",
 ): AlbumSearchItem {
-  const coverUrl = String(entry.cover || "").trim() || null;
-  const listeners =
-    typeof entry.listeners === "number" && Number.isFinite(entry.listeners) && entry.listeners > 0
-      ? Math.round(entry.listeners)
-      : 0;
+  const coverUrl = trimOrNull(entry.cover);
   return {
     id: entry.id,
     title: entry.title || "Untitled Release",
-    artistName: String(entry.artistName || "").trim() || fallbackArtistName || "Unknown Artist",
-    artistId: String(entry.artistId || "").trim() || null,
+    artistName: trimOrNull(entry.artistName) || fallbackArtistName || "Unknown Artist",
+    artistId: trimOrNull(entry.artistId),
     type: entry.type || "Album",
     secondaryTypes: (entry.secondaryTypes ?? []).map((value) => value.trim()).filter(Boolean),
-    releaseDate: String(entry.releaseDate || "").trim() || null,
+    releaseDate: trimOrNull(entry.releaseDate),
     coverUrl,
     images: coverUrl ? [{ kind: "Cover", url: coverUrl }] : [],
     inLibrary: false,
     score: Math.max(0, 100 - index),
-    listeners,
+    listeners: positiveRoundCount(entry.listeners),
     releaseStatuses: [],
   };
 }
@@ -1387,31 +1548,123 @@ export async function searchArtists(
   };
 }
 
-export async function searchAlbums(
-  query: string,
-  {
-    artistName = "",
-    limit = 24,
-    offset = 0,
-    releaseTypes = [],
-    sort = "relevance",
-    signal,
-    throwOnFailure = false,
-    musicbrainzFallback = true,
-  }: {
-    artistName?: string;
-    limit?: number;
-    offset?: number;
-    releaseTypes?: string[] | string;
-    sort?: string;
-    signal?: AbortSignal;
-    throwOnFailure?: boolean;
-    musicbrainzFallback?: boolean;
-  } = {},
+function extractPrimaryCredit(
+  credit:
+    | NonNullable<v.InferOutput<typeof releaseGroupHitSchema>["artist-credit"]>[number]
+    | undefined,
+  fallbackArtistName: string,
 ) {
-  let items: AlbumSearchItem[] = [];
-  let failure: unknown = null;
+  const artistName = credit?.name || credit?.artist?.name || fallbackArtistName || "Unknown Artist";
+  return { artistName, artistId: credit?.artist?.id || null };
+}
 
+function toMusicbrainzAlbumSearchItem(
+  entry: v.InferOutput<typeof releaseGroupHitSchema>,
+  index: number,
+  artistName: string,
+): AlbumSearchItem {
+  const primary = extractPrimaryCredit(entry["artist-credit"]?.[0], artistName);
+  return {
+    id: entry.id,
+    title: entry.title || "Untitled Release",
+    artistName: primary.artistName,
+    artistId: primary.artistId,
+    type: entry["primary-type"] || "Album",
+    secondaryTypes: entry["secondary-types"] ?? [],
+    releaseDate: entry["first-release-date"] || null,
+    coverUrl: null,
+    images: [],
+    inLibrary: false,
+    score: entry.score || Math.max(0, 100 - index),
+    listeners: 0,
+    releaseStatuses: [],
+  };
+}
+
+async function searchMusicbrainzAlbumsFallback(
+  query: string,
+  artistName: string,
+  signal: AbortSignal | undefined,
+): Promise<{ items: AlbumSearchItem[]; failure: unknown }> {
+  const escapeLucenePhrase = (value: string) =>
+    String(value || "")
+      .replace(/\\/g, "\\\\")
+      .replace(/"/g, '\\"');
+  const mbQuery = artistName
+    ? `artist:"${escapeLucenePhrase(artistName)}" AND releasegroup:"${escapeLucenePhrase(query)}"`
+    : String(query || "").trim();
+  const cached = musicbrainzAlbumSearchCache.get(mbQuery);
+  let failure: unknown = null;
+  const hits =
+    cached ??
+    (await musicbrainzGet(
+      releaseGroupSearchSchema,
+      "/release-group",
+      { query: mbQuery, limit: SEARCH_WINDOW },
+      { signal },
+    )
+      .then((data) => {
+        const found = readMany(releaseGroupHitSchema, data["release-groups"], {
+          service: "MusicBrainz",
+          endpoint: "/release-group",
+        });
+        musicbrainzAlbumSearchCache.set(mbQuery, found);
+        return found;
+      })
+      .catch((error: unknown) => {
+        signal?.throwIfAborted();
+        failure = error;
+        return [];
+      }));
+  return {
+    items: hits.map((entry, index) => toMusicbrainzAlbumSearchItem(entry, index, artistName)),
+    failure,
+  };
+}
+
+function sortAlbumSearchItems(
+  items: AlbumSearchItem[],
+  query: string,
+  artistName: string,
+  sort: string,
+) {
+  if (sort === "match") return rankAlbumCandidates(query, items, { artistName });
+  if (sort === "relevance") {
+    const studioFirst = items.toSorted(
+      (left, right) =>
+        Number(left.secondaryTypes.length > 0) - Number(right.secondaryTypes.length > 0),
+    );
+    return rankByMatch(parseSearchQuery(query), studioFirst, albumSearchTexts);
+  }
+  if (sort === "artistAsc") {
+    return items.toSorted(
+      (left, right) =>
+        String(left.artistName || "").localeCompare(String(right.artistName || "")) ||
+        String(left.title || "").localeCompare(String(right.title || "")),
+    );
+  }
+  if (sort === "titleAsc") {
+    return items.toSorted(
+      (left, right) =>
+        String(left.title || "").localeCompare(String(right.title || "")) ||
+        String(left.artistName || "").localeCompare(String(right.artistName || "")),
+    );
+  }
+  if (sort === "dateDesc") {
+    return items.toSorted(
+      (left, right) =>
+        String(right.releaseDate || "").localeCompare(String(left.releaseDate || "")) ||
+        String(left.title || "").localeCompare(String(right.title || "")),
+    );
+  }
+  return items;
+}
+
+async function searchPrimaryAlbums(
+  query: string,
+  artistName: string,
+  signal: AbortSignal | undefined,
+): Promise<{ items: AlbumSearchItem[]; failure: unknown }> {
   try {
     const data = await request(
       albumSearchResponseSchema,
@@ -1427,99 +1680,51 @@ export async function searchAlbums(
       service: "Metadata",
       endpoint: "/v1/search/album",
     });
-    items = albums.map((entry, index) => toAlbumSearchItem(entry, index, artistName));
+    return {
+      items: albums.map((entry, index) => toAlbumSearchItem(entry, index, artistName)),
+      failure: null,
+    };
   } catch (error) {
     signal?.throwIfAborted();
-    failure = error;
+    return { items: [], failure: error };
+  }
+}
+
+export async function searchAlbums(
+  query: string,
+  options: {
+    artistName?: string;
+    limit?: number;
+    offset?: number;
+    releaseTypes?: string[] | string;
+    sort?: string;
+    signal?: AbortSignal;
+    throwOnFailure?: boolean;
+    musicbrainzFallback?: boolean;
+  } = {},
+) {
+  const artistName = options.artistName ?? "";
+  const limit = options.limit ?? 24;
+  const offset = options.offset ?? 0;
+  let { items, failure } = await searchPrimaryAlbums(query, artistName, options.signal);
+
+  if (items.length === 0 && options.musicbrainzFallback !== false) {
+    ({ items, failure } = await searchMusicbrainzAlbumsFallback(query, artistName, options.signal));
   }
 
-  if (items.length === 0 && musicbrainzFallback) {
-    failure = null;
-    const escapeLucenePhrase = (value: string) =>
-      String(value || "")
-        .replace(/\\/g, "\\\\")
-        .replace(/"/g, '\\"');
-    const mbQuery = artistName
-      ? `artist:"${escapeLucenePhrase(artistName)}" AND releasegroup:"${escapeLucenePhrase(query)}"`
-      : String(query || "").trim();
-    const hits =
-      musicbrainzAlbumSearchCache.get(mbQuery) ??
-      (await musicbrainzGet(
-        releaseGroupSearchSchema,
-        "/release-group",
-        { query: mbQuery, limit: SEARCH_WINDOW },
-        { signal },
-      )
-        .then((data) => {
-          const found = readMany(releaseGroupHitSchema, data["release-groups"], {
-            service: "MusicBrainz",
-            endpoint: "/release-group",
-          });
-          musicbrainzAlbumSearchCache.set(mbQuery, found);
-          return found;
-        })
-        .catch((error) => {
-          signal?.throwIfAborted();
-          failure = error;
-          return [];
-        }));
-    items = hits.map((entry, index) => {
-      const primaryCredit = entry["artist-credit"]?.[0];
-      return {
-        id: entry.id,
-        title: entry.title || "Untitled Release",
-        artistName:
-          primaryCredit?.name || primaryCredit?.artist?.name || artistName || "Unknown Artist",
-        artistId: primaryCredit?.artist?.id || null,
-        type: entry["primary-type"] || "Album",
-        secondaryTypes: entry["secondary-types"] ?? [],
-        releaseDate: entry["first-release-date"] || null,
-        coverUrl: null,
-        images: [],
-        inLibrary: false,
-        score: entry.score || Math.max(0, 100 - index),
-        listeners: 0,
-        releaseStatuses: [],
-      };
-    });
-  }
-
-  if (failure && throwOnFailure) throw failure;
-  items = applyReleaseTypeFilter(items, releaseTypes);
-
-  if (sort === "match") {
-    items = rankAlbumCandidates(query, items, { artistName });
-  } else if (sort === "relevance") {
-    const studioFirst = items.toSorted(
-      (left, right) =>
-        Number(left.secondaryTypes.length > 0) - Number(right.secondaryTypes.length > 0),
-    );
-    items = rankByMatch(parseSearchQuery(query), studioFirst, albumSearchTexts);
-  } else if (sort === "artistAsc") {
-    items.sort(
-      (left, right) =>
-        String(left.artistName || "").localeCompare(String(right.artistName || "")) ||
-        String(left.title || "").localeCompare(String(right.title || "")),
-    );
-  } else if (sort === "titleAsc") {
-    items.sort(
-      (left, right) =>
-        String(left.title || "").localeCompare(String(right.title || "")) ||
-        String(left.artistName || "").localeCompare(String(right.artistName || "")),
-    );
-  } else if (sort === "dateDesc") {
-    items.sort(
-      (left, right) =>
-        String(right.releaseDate || "").localeCompare(String(left.releaseDate || "")) ||
-        String(left.title || "").localeCompare(String(right.title || "")),
-    );
-  }
+  if (failure && options.throwOnFailure) throw failure;
+  const filtered = sortAlbumSearchItems(
+    applyReleaseTypeFilter(items, options.releaseTypes ?? []),
+    query,
+    artistName,
+    options.sort ?? "relevance",
+  );
 
   return {
     query,
-    count: items.length,
+    count: filtered.length,
     offset,
-    items: items.slice(offset, offset + limit),
+    items: filtered.slice(offset, offset + limit),
   };
 }
 
@@ -1581,18 +1786,53 @@ export function isCreditedArtist(credit: string | null | undefined, artist: Arti
 // search came back with no match. A title that names an edition, such as
 // "Nevermind (Remastered)", also matches the album without it. `holds` checks
 // a match further, such as that it lists the song being downloaded.
-export async function resolveAlbumByArtistAndTitle({
-  artistName = "",
-  artistMbid = "",
-  albumTitle = "",
-  releaseYear = null,
-  holds = null,
+async function findMatchingAlbumInArtistCatalog({
+  artist,
+  albumTitle,
+  releaseYear,
+  titled,
+  holds,
+  tried,
 }: {
-  artistName?: string;
-  artistMbid?: string;
-  albumTitle?: string;
-  releaseYear?: string | number | null;
-  holds?: ((albumId: string) => boolean | Promise<boolean>) | null;
+  artist: NormalizedArtist | null;
+  albumTitle: string;
+  releaseYear: string | number | null;
+  titled: (title: string) => boolean;
+  holds: ((albumId: string) => boolean | Promise<boolean>) | null;
+  tried: Set<string>;
+}) {
+  if (!artist) return null;
+  for (const albums of [artist.albums, artist.appearsOn]) {
+    const titledAlbums = albums
+      .filter((album) => titled(album.title))
+      .map((album) => ({ ...album, releaseDate: album.firstReleaseDate }));
+    for (const candidate of rankAlbumCandidates(albumTitle, titledAlbums, { releaseYear })) {
+      if (tried.has(candidate.id)) continue;
+      tried.add(candidate.id);
+      if (!holds || (await holds(candidate.id))) return candidate.id;
+    }
+  }
+  return null;
+}
+
+async function findMatchingAlbumViaSearches({
+  albumTitle,
+  core,
+  artistName,
+  artistMbid,
+  releaseYear,
+  titled,
+  holds,
+  tried,
+}: {
+  albumTitle: string;
+  core: string;
+  artistName: string;
+  artistMbid: string;
+  releaseYear: string | number | null;
+  titled: (title: string) => boolean;
+  holds: ((albumId: string) => boolean | Promise<boolean>) | null;
+  tried: Set<string>;
 }) {
   const albumOrNone = (mbid: string) =>
     getAlbumByMbid(mbid).catch((error) => {
@@ -1603,27 +1843,6 @@ export async function resolveAlbumByArtistAndTitle({
     [{ id: album?.artistId }, ...(album?.artists || [])].some(
       (artist) => (artistMbid && artist.id === artistMbid) || isCreditedArtist(artistName, artist),
     );
-  const core = coreAlbumTitle(albumTitle);
-  const titled = (title: string) =>
-    scoreTextMatch(title, albumTitle) >= 85 || scoreTextMatch(coreAlbumTitle(title), core) >= 85;
-  const tried = new Set<string>();
-  let artistFailure: unknown = null;
-  const artist = artistMbid
-    ? await getArtistByMbid(artistMbid).catch((error: unknown) => {
-        if (!isMetadataNotFoundError(error)) artistFailure = error;
-        return null;
-      })
-    : null;
-  for (const albums of [artist?.albums ?? [], artist?.appearsOn ?? []]) {
-    const titledAlbums = albums
-      .filter((album) => titled(album.title))
-      .map((album) => ({ ...album, releaseDate: album.firstReleaseDate }));
-    for (const candidate of rankAlbumCandidates(albumTitle, titledAlbums, { releaseYear })) {
-      if (tried.has(candidate.id)) continue;
-      tried.add(candidate.id);
-      if (!holds || (await holds(candidate.id))) return candidate.id;
-    }
-  }
   const searches = [...new Set([albumTitle, core])].flatMap((searchTitle) =>
     [...new Set([artistName, ""])].map((searchArtist) => ({
       searchTitle,
@@ -1643,15 +1862,79 @@ export async function resolveAlbumByArtistAndTitle({
     });
     const ranked = rankAlbumCandidates(albumTitle, result.items, { artistName, releaseYear });
     for (const candidate of ranked) {
-      if (!candidate?.id || tried.has(candidate.id) || !titled(candidate.title)) continue;
+      if (!candidate.id || tried.has(candidate.id) || !titled(candidate.title)) continue;
       tried.add(candidate.id);
       if ((artistName || artistMbid) && !byArtist(await albumOrNone(candidate.id))) continue;
       if (!holds || (await holds(candidate.id))) return candidate.id;
     }
   }
+  return null;
+}
+
+export async function resolveAlbumByArtistAndTitle({
+  artistName = "",
+  artistMbid = "",
+  albumTitle = "",
+  releaseYear = null,
+  holds = null,
+}: {
+  artistName?: string;
+  artistMbid?: string;
+  albumTitle?: string;
+  releaseYear?: string | number | null;
+  holds?: ((albumId: string) => boolean | Promise<boolean>) | null;
+}) {
+  const core = coreAlbumTitle(albumTitle);
+  const titled = (title: string) =>
+    scoreTextMatch(title, albumTitle) >= 85 || scoreTextMatch(coreAlbumTitle(title), core) >= 85;
+  const tried = new Set<string>();
+  let artistFailure: unknown = null;
+  const artist = artistMbid
+    ? await getArtistByMbid(artistMbid).catch((error: unknown) => {
+        if (!isMetadataNotFoundError(error)) artistFailure = error;
+        return null;
+      })
+    : null;
+  const fromCatalog = await findMatchingAlbumInArtistCatalog({
+    artist,
+    albumTitle,
+    releaseYear,
+    titled,
+    holds,
+    tried,
+  });
+  if (fromCatalog) return fromCatalog;
+  const fromSearch = await findMatchingAlbumViaSearches({
+    albumTitle,
+    core,
+    artistName,
+    artistMbid,
+    releaseYear,
+    titled,
+    holds,
+    tried,
+  });
+  if (fromSearch) return fromSearch;
   if (artistFailure) throw artistFailure;
   return null;
 }
+
+const ARTIST_ALBUM_TYPE_ORDER = { Album: 0, EP: 1, Single: 2 };
+
+const compareArtistAlbums = (left: NormalizedArtistAlbum, right: NormalizedArtistAlbum) => {
+  const bootlegDiff =
+    Number(left.releaseStatuses.includes("Bootleg")) -
+    Number(right.releaseStatuses.includes("Bootleg"));
+  if (bootlegDiff !== 0) return bootlegDiff;
+  const leftType = isOwnKey(ARTIST_ALBUM_TYPE_ORDER, left.type)
+    ? ARTIST_ALBUM_TYPE_ORDER[left.type]
+    : 9;
+  const rightType = isOwnKey(ARTIST_ALBUM_TYPE_ORDER, right.type)
+    ? ARTIST_ALBUM_TYPE_ORDER[right.type]
+    : 9;
+  if (leftType !== rightType) return leftType - rightType;
+  return String(left.title || "").localeCompare(String(right.title || ""));
+};
 
 export async function listArtistAlbums(
   artistMbid: string,
@@ -1670,16 +1953,7 @@ export async function listArtistAlbums(
   const artist = await getArtistByMbid(artistMbid, { signal, forceRefresh });
   let albums = applyReleaseTypeFilter(artist.albums, releaseTypes);
   if (only) albums = albums.filter(only);
-  albums = [...albums].sort((left, right) => {
-    const leftBootleg = (left.releaseStatuses || []).includes("Bootleg") ? 1 : 0;
-    const rightBootleg = (right.releaseStatuses || []).includes("Bootleg") ? 1 : 0;
-    if (leftBootleg !== rightBootleg) return leftBootleg - rightBootleg;
-    const typeOrder = { Album: 0, EP: 1, Single: 2 };
-    const leftType = (isOwnKey(typeOrder, left.type) ? typeOrder[left.type] : undefined) ?? 9;
-    const rightType = (isOwnKey(typeOrder, right.type) ? typeOrder[right.type] : undefined) ?? 9;
-    if (leftType !== rightType) return leftType - rightType;
-    return String(left.title || "").localeCompare(String(right.title || ""));
-  });
+  albums = [...albums].sort(compareArtistAlbums);
 
   return albums.map((album) => ({
     ...album,

@@ -47,7 +47,15 @@ db.pragma("temp_store = FILE");
 // Worker processes share this file. A deferred transaction that reads before it writes
 // fails with SQLITE_BUSY without waiting when another process writes first.
 const createTransaction = db.transaction.bind(db);
-db.transaction = ((fn) => createTransaction(fn).immediate) as typeof db.transaction;
+db.transaction = (fn) => {
+  const tx = createTransaction(fn);
+  return Object.assign((...args: Parameters<typeof tx.immediate>) => tx.immediate(...args), {
+    default: tx.immediate,
+    deferred: tx.deferred,
+    immediate: tx.immediate,
+    exclusive: tx.exclusive,
+  });
+};
 
 function prepareDatabase() {
   const missingSteps = missingUpgradeSteps(db);
@@ -163,12 +171,12 @@ const dataVersionStmt = db.prepare<[], { data_version: number }>(
 );
 
 export function getDatabaseDataVersion() {
-  return dataVersionStmt.get()!.data_version;
+  return dataVersionStmt.get()?.data_version ?? 0;
 }
 
 export function getDatabaseRevision() {
-  const { data_version, changes } = databaseRevisionStmt.get()!;
-  return `${data_version}:${changes}`;
+  const row = databaseRevisionStmt.get();
+  return `${row?.data_version ?? 0}:${row?.changes ?? 0}`;
 }
 
 let libraryRevisionStmt: Database.Statement<[], Pick<LibraryRevisionRow, "revision">> | undefined;
@@ -180,14 +188,14 @@ export function getLibraryRevision() {
   libraryRevisionStmt ??= db.prepare<[], Pick<LibraryRevisionRow, "revision">>(
     "SELECT revision FROM library_revision WHERE id = 1",
   );
-  return libraryRevisionStmt.get()!.revision;
+  return libraryRevisionStmt.get()?.revision ?? 0;
 }
 
 export function getLibraryExportRevision() {
   libraryExportRevisionStmt ??= db.prepare<[], Pick<LibraryRevisionRow, "revision">>(
     "SELECT revision FROM library_export_revision WHERE id = 1",
   );
-  return libraryExportRevisionStmt.get()!.revision;
+  return libraryExportRevisionStmt.get()?.revision ?? 0;
 }
 
 export { db };

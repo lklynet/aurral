@@ -66,7 +66,7 @@ export const reserveUniquePlaylistName = (
   baseName = "Playlist",
 ) =>
   reserveUniqueName(
-    new Set((playlists ?? []).map((playlist) => normalizeNameKey(playlist?.name)).filter(Boolean)),
+    new Set((playlists ?? []).map((playlist) => normalizeNameKey(playlist.name)).filter(Boolean)),
     String(baseName || "").trim() || "Playlist",
   );
 
@@ -87,28 +87,30 @@ const albumPlacement = (track: ImportedTrack | null | undefined) => ({
   discNumber: positiveInteger(track?.discNumber),
 });
 
+const firstNonEmpty = (...values: unknown[]) => {
+  for (const value of values) {
+    if (value != null) {
+      const trimmed = String(value).trim();
+      if (trimmed) return trimmed;
+    }
+  }
+  return "";
+};
+
 export const normalizePlaylistTrackEntry = (track: ImportedValue) => {
   if (!track || typeof track !== "object" || Array.isArray(track)) return null;
-  const artistName = String(track.artistName ?? track.artist ?? track.artist_name ?? "").trim();
-  const trackName = String(
-    track.trackName ?? track.title ?? track.name ?? track.track ?? "",
-  ).trim();
+  const artistName = firstNonEmpty(track.artistName, track.artist, track.artist_name);
+  const trackName = firstNonEmpty(track.trackName, track.title, track.name, track.track);
   if (!artistName || !trackName) return null;
-  const albumName = String(track.albumName ?? track.album ?? "").trim();
-  const artistMbid = String(track.artistMbid ?? track.artistId ?? "").trim();
-  const albumMbid = String(track.albumMbid ?? track.releaseGroupMbid ?? track.albumId ?? "").trim();
-  const trackMbid = String(
-    track.trackMbid ?? track.recordingMbid ?? track.recordingId ?? track.mbid ?? "",
-  ).trim();
-  const releaseYear = String(track.releaseYear ?? track.year ?? "").trim();
   return {
     artistName,
     trackName,
-    albumName: albumName || null,
-    artistMbid: artistMbid || null,
-    albumMbid: albumMbid || null,
-    trackMbid: trackMbid || null,
-    releaseYear: releaseYear || null,
+    albumName: firstNonEmpty(track.albumName, track.album) || null,
+    artistMbid: firstNonEmpty(track.artistMbid, track.artistId) || null,
+    albumMbid: firstNonEmpty(track.albumMbid, track.releaseGroupMbid, track.albumId) || null,
+    trackMbid:
+      firstNonEmpty(track.trackMbid, track.recordingMbid, track.recordingId, track.mbid) || null,
+    releaseYear: firstNonEmpty(track.releaseYear, track.year) || null,
     durationMs: normalizeDurationMs(track.durationMs),
     artistAliases: normalizeArtistAliases(track.artistAliases),
     reason: track.reason ? String(track.reason).trim() : null,
@@ -138,35 +140,30 @@ interface StaticPlaylistTrackInput {
   libraryAlbumId?: string | number | null;
 }
 
-export const buildStaticPlaylistTrackPayload = ({
-  artistName = "",
-  trackName = "",
-  albumName = "",
-  artistMbid = "",
-  albumMbid = "",
-  releaseMbid = null,
-  trackMbid = "",
-  releaseYear = null,
-  durationMs = null,
-  trackNumber = null,
-  discNumber = null,
-  reason = null,
-  libraryTrackId = null,
-  libraryAlbumId = null,
-}: StaticPlaylistTrackInput = {}) => ({
-  artistName,
-  trackName,
-  albumName,
-  artistMbid,
-  albumMbid,
-  releaseMbid: releaseMbid || null,
-  trackMbid,
-  releaseYear: releaseYear || null,
-  durationMs: normalizeTrackDurationMs(durationMs),
-  trackNumber: trackNumber || null,
-  discNumber: discNumber || null,
-  reason,
-  libraryTrackId,
-  libraryAlbumId,
-  artistAliases: [],
+const STATIC_TRACK_DEFAULTS = {
+  artistName: "",
+  trackName: "",
+  albumName: "",
+  artistMbid: "",
+  albumMbid: "",
+  releaseMbid: null,
+  trackMbid: "",
+  releaseYear: null,
+  durationMs: null,
+  trackNumber: null,
+  discNumber: null,
+  reason: null,
+  libraryTrackId: null,
+  libraryAlbumId: null,
+  artistAliases: [] as string[],
+};
+
+export const buildStaticPlaylistTrackPayload = (input: StaticPlaylistTrackInput = {}) => ({
+  ...STATIC_TRACK_DEFAULTS,
+  ...input,
+  releaseMbid: input.releaseMbid || null,
+  releaseYear: input.releaseYear || null,
+  durationMs: normalizeTrackDurationMs(input.durationMs),
+  trackNumber: input.trackNumber || null,
+  discNumber: input.discNumber || null,
 });

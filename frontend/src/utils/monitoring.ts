@@ -70,9 +70,10 @@ export const summarizeMonitoring = (
   for (const entry of plan.skipped || []) {
     counts.set(entry.reason, (counts.get(entry.reason) || 0) + 1);
   }
-  const details = SKIPPED_DETAILS.filter(({ reason }) => counts.has(reason)).map(
-    ({ reason, text }) => text(counts.get(reason)!),
-  );
+  const details = SKIPPED_DETAILS.flatMap(({ reason, text }) => {
+    const count = counts.get(reason);
+    return count === undefined ? [] : [text(count)];
+  });
   const knownReasons = new Set(SKIPPED_DETAILS.map(({ reason }) => reason));
   const otherCount = [...counts]
     .filter(([reason]) => !knownReasons.has(reason))
@@ -101,8 +102,8 @@ export const describeMonitoringError = (
 
 export const getAlbumMonitoredState = (album: AlbumMonitoredRef | null) => {
   if (!album?.managed) return null;
-  const monitored = album!.monitored ?? album!.metadata?.monitored;
-  return monitored === true && album!.monitorMode !== "unmonitored";
+  const monitored = album.monitored ?? album.metadata?.monitored;
+  return monitored === true && album.monitorMode !== "unmonitored";
 };
 
 export const getMonitoringMenuAction = ({
