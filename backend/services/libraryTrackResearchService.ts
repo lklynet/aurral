@@ -27,10 +27,10 @@ function findExistingSourceJob(resolvedPaths: string[]) {
     )[0];
 }
 
-function collectAlbumTrackTitles(albumId: number) {
+function collectAlbumTrackTitlesFromLibrary(library: FocusedLibrary, albumId: number) {
   const targetId = String(albumId);
   const positioned: Array<{ title: string; discNumber: number; trackNumber: number }> = [];
-  for (const entry of getLibraryForAlbumIds({ ids: [albumId] }).tracks) {
+  for (const entry of library.tracks) {
     if (!entry.title) continue;
     const position = entry.albums.find((place) => String(place.albumId) === targetId);
     if (!position) continue;
@@ -44,6 +44,13 @@ function collectAlbumTrackTitles(albumId: number) {
     (left, right) => left.discNumber - right.discNumber || left.trackNumber - right.trackNumber,
   );
   return positioned.map((entry) => entry.title);
+}
+
+export function collectAlbumTrackTitles(albumId: number, library?: FocusedLibrary) {
+  return collectAlbumTrackTitlesFromLibrary(
+    library ?? getLibraryForAlbumIds({ ids: [albumId] }),
+    albumId,
+  );
 }
 
 type FocusedLibrary = ReturnType<typeof getLibraryForTrackIds>;
@@ -91,13 +98,13 @@ function resolveTrackMetadata(
   library: FocusedLibrary,
   track: FocusedTrack | undefined,
   sourceFile: FocusedTrack["files"][number],
+  albumTrackTitles: string[],
 ) {
   const album = library.albums.find((entry) => String(entry.id) === String(sourceFile.albumId));
   const artist = library.artists.find((entry) => String(entry.id) === String(album?.artistId));
   const albumTrack = track?.albums.find(
     (entry) => String(entry.albumId) === String(sourceFile.albumId),
   );
-  const albumTrackTitles = album ? collectAlbumTrackTitles(album.id) : [];
   const metadataDurationMs = track?.metadata?.durationMs;
   const fallbackDuration = typeof metadataDurationMs === "number" ? metadataDurationMs : null;
 
@@ -109,6 +116,44 @@ function resolveTrackMetadata(
     albumTrackCount: albumTrackTitles.length || null,
     albumTrackTitles,
   };
+}
+
+export function resolveAurralOwnedTrackJobFromLibrary(
+  library: FocusedLibrary,
+  track: FocusedTrack | undefined,
+  {
+    albumId = null,
+    albumTrackTitles,
+  }: { albumId?: number | null; albumTrackTitles?: string[] } = {},
+) {
+  const ownedFiles = (track?.files || [])
+    .filter(
+      (file) =>
+        file.source === "aurral" &&
+        file.available &&
+        file.path &&
+        (albumId === null || Number(file.albumId) === albumId),
+    )
+    .map((file) => ({ ...file, resolvedPath: path.resolve(file.path) }))
+    .filter((file) => isAurralOwnedPath(file.resolvedPath));
+  if (ownedFiles.length === 0) return null;
+
+  const sourceJob = findExistingSourceJob(ownedFiles.map((file) => file.resolvedPath));
+  if (sourceJob) return sourceJob;
+
+  const sourceFile = [...ownedFiles].sort(
+    (left, right) =>
+      Number(right.mtimeMs || right.createdAt || 0) - Number(left.mtimeMs || left.createdAt || 0),
+  )[0];
+  if (!sourceFile) return null;
+
+  const titles =
+    albumTrackTitles ??
+    (sourceFile.albumId ? collectAlbumTrackTitles(Number(sourceFile.albumId)) : []);
+  return downloadTracker.ensureLibraryTrackJob(
+    resolveTrackMetadata(library, track, sourceFile, titles),
+    sourceFile.resolvedPath,
+  );
 }
 
 export function resolveAurralOwnedTrackJob({
@@ -125,23 +170,5 @@ export function resolveAurralOwnedTrackJob({
     albumId: ids.albumId,
   });
   const track = library.tracks.find((entry) => Number(entry.id) === ids.trackId);
-  const ownedFiles = (track?.files || [])
-    .filter((file) => file.source === "aurral" && file.available && file.path)
-    .map((file) => ({ ...file, resolvedPath: path.resolve(file.path) }))
-    .filter((file) => isAurralOwnedPath(file.resolvedPath));
-  if (ownedFiles.length === 0) return null;
-
-  const sourceJob = findExistingSourceJob(ownedFiles.map((file) => file.resolvedPath));
-  if (sourceJob) return sourceJob;
-
-  const sourceFile = [...ownedFiles].sort(
-    (left, right) =>
-      Number(right.mtimeMs || right.createdAt || 0) - Number(left.mtimeMs || left.createdAt || 0),
-  )[0];
-  if (!sourceFile) return null;
-
-  return downloadTracker.ensureLibraryTrackJob(
-    resolveTrackMetadata(library, track, sourceFile),
-    sourceFile.resolvedPath,
-  );
+  return resolveAurralOwnedTrackJobFromLibrary(library, track, { albumId: ids.albumId });
 }

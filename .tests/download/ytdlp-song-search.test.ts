@@ -629,6 +629,52 @@ for (const { name, request, kept } of [
   });
 }
 
+type SearchTrack = Parameters<typeof ytdlpSource.tracks.search>[0];
+
+const flowDreams: SearchTrack = {
+  artistName: "Fleetwood Mac",
+  trackName: "Dreams",
+  albumName: "Rumours",
+  artistMbid: "bd13909f-1c29-4c27-a874-d4aaf27c5b1a",
+  albumMbid: "416bb5e5-c7d1-3977-8fd7-7c9daf6c2be6",
+  releaseMbid: null,
+  trackMbid: null,
+  recordingMbidAliases: [],
+  releaseYear: null,
+  durationMs: 257000,
+  trackNumber: null,
+  discNumber: null,
+  albumTrackCount: null,
+  albumTrackTitles: [],
+  artistAliases: [],
+  manualReplacementSearch: false,
+  upgradeForJobId: null,
+};
+
+test("yt-dlp keeps a song's cover for a flow, whose files no album cover is written beside", async () => {
+  await useCover(() => assert.fail("a search fetches no cover"));
+  const results = await ytdlpSource.tracks.search(flowDreams, {
+    upgrade: null,
+    denied: new Set(),
+    ephemeral: true,
+  });
+  const song = results.find((entry) => entry.id === "swJOIjjW69U");
+  assert.ok(song && "cover" in song);
+  assert.equal(song.cover, COVER);
+});
+
+test("yt-dlp leaves a release group's cover in charge for a library download", async () => {
+  await useCover(() => assert.fail("a search fetches no cover"));
+  const results = await ytdlpSource.tracks.search(flowDreams, {
+    upgrade: null,
+    denied: new Set(),
+    ephemeral: false,
+  });
+  const song = results.find((entry) => entry.id === "swJOIjjW69U");
+  assert.ok(song && "cover" in song);
+  assert.equal(song.cover, null);
+});
+
 const MINUTE = 60 * 1000;
 
 // The client remembers YouTube's limit, so each of these tests runs on a past

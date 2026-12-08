@@ -6,17 +6,27 @@ import { readImportedHistory } from "../../frontend/src/utils/spotifyExportFiles
 const NOW = Date.UTC(2026, 9, 1);
 const YEAR = 365 * 24 * 60 * 60 * 1000;
 
-function zipFile(name: string, entries: { name: string; data: unknown; deflate: boolean }[]) {
+type ZipEntry = {
+  name: string;
+  data?: unknown;
+  deflate?: boolean;
+  method?: number;
+  body?: Buffer;
+};
+
+function zipFile(name: string, entries: ZipEntry[]) {
   const locals: Buffer[] = [];
   const centrals: Buffer[] = [];
   let offset = 0;
   for (const entry of entries) {
-    const raw = Buffer.from(JSON.stringify(entry.data));
-    const body = entry.deflate ? zlib.deflateRawSync(raw) : raw;
+    const raw = entry.body ?? Buffer.from(JSON.stringify(entry.data ?? {}));
+    const deflate = entry.deflate ?? false;
+    const method = entry.method ?? (deflate ? 8 : 0);
+    const body = entry.body ?? (deflate ? zlib.deflateRawSync(raw) : raw);
     const fileName = Buffer.from(entry.name);
     const header = (size: number) => {
       const buffer = Buffer.alloc(size);
-      buffer.writeUInt16LE(entry.deflate ? 8 : 0, size === 30 ? 8 : 10);
+      buffer.writeUInt16LE(method, size === 30 ? 8 : 10);
       buffer.writeUInt32LE(zlib.crc32(raw), size === 30 ? 14 : 16);
       buffer.writeUInt32LE(body.length, size === 30 ? 18 : 20);
       buffer.writeUInt32LE(raw.length, size === 30 ? 22 : 24);
@@ -185,6 +195,88 @@ test("Takeout JSON imports only explicit YouTube Music Topic plays through the s
     { name: "watch-history.json", data, deflate: false },
   ]);
   assert.deepEqual(await readImportedHistory([stored], NOW), expected);
+  const localized = zipFile("localized-takeout.zip", [
+    {
+      name: "Takeout/YouTube y YouTube Music/historial de videos/historial de reproducciones.json",
+      data,
+      deflate: true,
+    },
+  ]);
+  assert.deepEqual(await readImportedHistory([localized], NOW), expected);
+  assert.deepEqual(
+    await readImportedHistory(
+      [new File([JSON.stringify(data)], "historial de reproducciones.json")],
+      NOW,
+    ),
+    expected,
+  );
+  const kidsFirst = zipFile("kids-first-takeout.zip", [
+    {
+      name: "Takeout/YouTube y YouTube\u00A0Music/kids/Perfil/historial de reproducciones.json",
+      data: data.map((row) => ({ ...row, header: "YouTube Kids" })),
+      deflate: true,
+    },
+    {
+      name: "Takeout/YouTube y YouTube\u00A0Music/historial de videos/historial de reproducciones.json",
+      data,
+      deflate: true,
+    },
+  ]);
+  assert.deepEqual(await readImportedHistory([kidsFirst], NOW), expected);
+  const bothNames = zipFile("both-history-names.zip", [
+    {
+      name: "Takeout/YouTube y YouTube\u00A0Music/historial de videos/historial de reproducciones.json",
+      data,
+      deflate: true,
+    },
+    {
+      name: "Takeout/YouTube and YouTube Music/history/watch-history.json",
+      data,
+      deflate: true,
+    },
+  ]);
+  assert.deepEqual(await readImportedHistory([bothNames], NOW), expected);
+  const unsupported = zipFile("unsupported-json.zip", [
+    {
+      name: "Takeout/Other/settings.json",
+      data: {},
+      method: 12,
+      body: Buffer.from([1, 2, 3]),
+    },
+    {
+      name: "Takeout/YouTube y YouTube Music/historial de videos/historial de reproducciones.json",
+      data,
+      deflate: true,
+    },
+  ]);
+  assert.deepEqual(await readImportedHistory([unsupported], NOW), expected);
+  await assert.rejects(
+    readImportedHistory(
+      [
+        zipFile("unsupported-history.zip", [
+          {
+            name: "watch-history.json",
+            data: {},
+            method: 12,
+            body: Buffer.from([1, 2, 3]),
+          },
+        ]),
+      ],
+      NOW,
+    ),
+    /Can't read watch-history\.json from this zip\./,
+  );
+  assert.deepEqual(
+    await readImportedHistory(
+      [
+        zipFile("corrupt-json.zip", [
+          { name: "Takeout/Other/big.json", method: 8, body: Buffer.from([0, 1, 2, 3]) },
+        ]),
+      ],
+      NOW,
+    ),
+    [],
+  );
   for (const time of ["2024-02-29T23:00:00-02:00", "2024-03-01T00:30:00+02:00"]) {
     const leapDay = new File(
       [JSON.stringify([{ ...event("Leap Day - Topic", NOW), time }])],
