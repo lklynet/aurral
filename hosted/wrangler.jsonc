@@ -5,5 +5,8 @@
   "compatibility_date": "2026-11-01",
   "workers_dev": false,
   "routes": [{ "pattern": "music.aurral.org", "custom_domain": true }],
-  "assets": { "directory": "site", "not_found_handling": "single-page-application" },
+  "services": [
+    { "binding": "STABLE", "service": "aurral-music-stable" },
+    { "binding": "NIGHTLY", "service": "aurral-music-nightly" },
+  ],
 }

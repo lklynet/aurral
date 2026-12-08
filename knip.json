@@ -24,6 +24,9 @@
     },
     "docs": {
       "entry": ["functions/_middleware.js", "src/scripts/*.js"]
+    },
+    "hosted": {
+      "entry": ["asset-worker.ts"]
     }
   }
 }
