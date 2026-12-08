@@ -334,6 +334,12 @@ const LINK_UNSUPPORTED = new Set<string | undefined>([
 
 let publishLockDb: InstanceType<typeof Database> | null = null;
 let publishQueue: Promise<void> = Promise.resolve();
+export async function closeFilePublication() {
+  await publishQueue;
+  publishLockDb?.close();
+  publishLockDb = null;
+}
+
 const PUBLISH_LOCK_TIMEOUT_MS = 30_000;
 
 function getPublishLockDb() {
