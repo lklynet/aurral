@@ -1722,13 +1722,116 @@ test("refreshing album and artist tags rewrites Aurral-owned files from metadata
     TITLE: "Track",
     TRACKNUMBER: "1",
   });
-  await scanConfiguredLibrary({ musicRoot: root, includeReadOnly: false });
+  await withReleaseGroups({}, async () => {
+    await scanConfiguredLibrary({ musicRoot: root, includeReadOnly: false });
+  });
   const unmatchedAlbum = requireValue(
     db
       .prepare<[string], { id: number }>("SELECT id FROM library_albums WHERE title = ?")
       .get("Unmatched Album"),
   );
   assert.equal((await libraryManager.refreshAlbumTags(String(unmatchedAlbum.id))).statusCode, 422);
+});
+
+test("refreshing tags on a partial unmonitored album retags owned files without marking it owned or monitoring missing tracks", async (t: import("vite-plus/test").TestContext) => {
+  const root = await mkdtemp(path.join(tmpdir(), "aurral-refresh-partial-"));
+  const oldArtist = `大橋純子 ${process.pid}`;
+  const newArtist = `Junko Ohashi ${process.pid}`;
+  const artistMbid = uuid("b2b2b2b2", 11);
+  const title = `Tea For Tears ${process.pid}`;
+  const release = (n: number) => uuid("bbbbbbbb", n);
+  const rec1 = uuid("d4d4d4d4", 11);
+  const rec2 = uuid("d4d4d4d4", 12);
+  const initial = listedAlbum(
+    oldArtist,
+    uuid("e5e5e5e5", 11),
+    title,
+    311,
+    ["テレフォン・ナンバー", "Sweet Love"],
+    [
+      {
+        id: release(311),
+        title,
+        titles: ["テレフォン・ナンバー", "Sweet Love"],
+        recordings: { "テレフォン・ナンバー": rec1, "Sweet Love": rec2 },
+      },
+    ],
+  );
+  const localized = listedAlbum(
+    newArtist,
+    uuid("e5e5e5e5", 11),
+    title,
+    311,
+    ["Telephone Number", "Sweet Love"],
+    [
+      {
+        id: release(311),
+        title,
+        titles: ["Telephone Number", "Sweet Love"],
+        recordings: { "Telephone Number": rec1, "Sweet Love": rec2 },
+      },
+    ],
+  );
+  t.onTestFinished(async () => {
+    removeArtistsNamed(oldArtist);
+    removeArtistsNamed(newArtist);
+    await rm(root, { recursive: true, force: true });
+  });
+
+  const ownedFile = path.join(root, oldArtist, title, "01 Telephone.flac");
+  await withReleaseGroups({ [initial.releaseGroup]: initial.group }, async () => {
+    await makeTrack(ownedFile, {
+      ARTIST: oldArtist,
+      ALBUMARTIST: oldArtist,
+      ALBUM: title,
+      TITLE: "テレフォン・ナンバー",
+      TRACKNUMBER: "1",
+      MUSICBRAINZ_ARTISTID: artistMbid,
+      MUSICBRAINZ_ALBUMARTISTID: artistMbid,
+      MUSICBRAINZ_ALBUMID: release(311),
+      MUSICBRAINZ_RELEASEGROUPID: initial.releaseGroup,
+      MUSICBRAINZ_TRACKID: rec1,
+    });
+    await scanConfiguredLibrary({ musicRoot: root, includeReadOnly: false });
+  });
+
+  const albumRow = requireValue(
+    db
+      .prepare<[string], { id: number; artist_id: number }>(
+        "SELECT id, artist_id FROM library_albums WHERE release_group_mbid = ?",
+      )
+      .get(initial.releaseGroup),
+  );
+
+  await withReleaseGroups({ [localized.releaseGroup]: localized.group }, async () => {
+    const result = await libraryManager.refreshAlbumTags(String(albumRow.id));
+    assert.deepEqual(result, {
+      success: true,
+      releaseMbid: release(311),
+      retag: { updated: 1, unchanged: [], failed: [] },
+    });
+  });
+
+  const refreshedAlbum = requireValue(
+    db
+      .prepare<[number], { metadata_json: string | null; owned: number }>(
+        `SELECT album.metadata_json,
+                CASE WHEN json_valid(album.metadata_json)
+                  THEN json_extract(album.metadata_json, '$.librarySource') IS NOT NULL
+                    OR COALESCE(json_extract(album.metadata_json, '$.trackListComplete'), 0) = 1
+                  ELSE 0 END AS owned
+         FROM library_albums AS album
+         WHERE album.id = ?`,
+      )
+      .get(albumRow.id),
+  );
+  const meta = refreshedAlbum.metadata_json ? JSON.parse(refreshedAlbum.metadata_json) : {};
+  assert.notEqual(meta.trackListComplete, true);
+  assert.equal(refreshedAlbum.owned, 0);
+  assert.deepEqual(albumListing(title), [
+    ["Telephone Number", "have"],
+    ["Sweet Love", "missing"],
+  ]);
 });
 
 test("an album lists the release whose recordings its files are tagged with when another has the same titles", async (t: import("vite-plus/test").TestContext) => {

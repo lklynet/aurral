@@ -34,6 +34,7 @@ import {
   chooseLibraryAlbumEdition,
   LIBRARY_TRACK_LIST_RULE,
   linkLibraryAlbumTrack,
+  storeLibraryAlbumTrackList,
   upsertLibraryAlbum,
   upsertLibraryArtist,
   upsertLibraryTrack,
@@ -662,21 +663,26 @@ export function setAlbumMonitored(album: LibraryAlbumRecord, monitored: boolean)
   invalidateLibraryQueryCache({ persistedGenres: false });
 }
 
+function albumTrackArtistNameFor(group: NormalizedAlbum) {
+  const artists = new Map<string | null | undefined, string>(
+    group.artists.map((artist) => [artist.id, artist.name]),
+  );
+  const compilation = isVariousArtistsCredit(artists.get(group.artistId), group.artistId);
+  return (track: { artistId?: string | null }) =>
+    (compilation && artists.get(track.artistId)) || null;
+}
+
 export function listAlbumRelease(
   album: LibraryAlbumRecord,
   group: NormalizedAlbum,
   release: NormalizedRelease,
   edition: string,
 ) {
-  const artists = new Map<string | null | undefined, string>(
-    group.artists.map((artist) => [artist.id, artist.name]),
-  );
-  const compilation = isVariousArtistsCredit(artists.get(group.artistId), group.artistId);
   return chooseLibraryAlbumEdition(
     album.id,
     { ...release, title: release.title || group.title },
     edition,
-    (track) => (compilation && artists.get(track.artistId)) || null,
+    albumTrackArtistNameFor(group),
   );
 }
 
@@ -1655,7 +1661,15 @@ export async function refreshAlbumTags(albumId: string) {
       return { error: "Album was not found in the library", statusCode: 404 };
     }
     const artist = current.artists.find((entry) => entry.id === currentAlbum.artistId) ?? null;
-    listAlbumRelease(currentAlbum, group, release, albumEditionForArtist(artist));
+    if (currentAlbum.metadata?.trackListComplete === true) {
+      listAlbumRelease(currentAlbum, group, release, albumEditionForArtist(artist));
+    } else {
+      storeLibraryAlbumTrackList(currentAlbum.id, {
+        release: { ...release, title: release.title || group.title },
+        artistNameFor: albumTrackArtistNameFor(group),
+        adopt: true,
+      });
+    }
     const retag = await retagLibraryAlbum(currentAlbum.id, group, release);
     if (retag.updated > 0) {
       syncRefreshedArtistName(artist, group);
