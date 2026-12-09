@@ -1,7 +1,8 @@
 import React from "react";
 import ReactDOM from "react-dom/client";
 import App from "./App.tsx";
-import "@fontsource-variable/inter/opsz.css";
+import "@fontsource-variable/plus-jakarta-sans";
+import "@fontsource-variable/mona-sans";
 import "./index.css";
 import { reportClientError, startErrorReporting } from "./utils/errorReporting.ts";
 import { getBootstrapStatus } from "./utils/appHealth.ts";

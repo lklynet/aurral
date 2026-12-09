@@ -3,7 +3,7 @@ title: UI design system
 description: Aurral's design language, theme tokens, and shared controls.
 ---
 
-Aurral's interface puts the music first. Surfaces and chrome stay monochrome so artwork supplies the color, while brand and semantic colors still do their normal UX jobs. Everything is set in one typeface on a short type scale. This page is the reference for how Aurral looks and the tokens and controls that keep it consistent.
+Aurral's interface puts the music first. Surfaces and chrome stay monochrome so artwork supplies the color, while brand and semantic colors still do their normal UX jobs. Type stays on a short scale with one UI sans and one display face. This page is the reference for how Aurral looks and the tokens and controls that keep it consistent.
 
 ## Principles
 
@@ -15,7 +15,7 @@ Aurral's interface puts the music first. Surfaces and chrome stay monochrome so 
 
 ## Type
 
-Aurral uses Inter Variable with its optical size axis, loaded from `@fontsource-variable/inter`. Use `var(--font-sans)` for text and `var(--font-mono)` for paths, versions, and other machine values.
+Aurral uses Plus Jakarta Sans Variable (`@fontsource-variable/plus-jakarta-sans`) for interface text and Mona Sans Variable (`@fontsource-variable/mona-sans`) for hero and collection titles. Use `var(--font-sans)` for text, `var(--font-display)` for artist, album, playlist, and fullscreen lyric heroes, and `var(--font-mono)` for paths, versions, and other machine values.
 
 Every `font-size` uses a `--aurral-font-*` token:
 

@@ -200,8 +200,8 @@ const EXACT_TYPE_SHAPE_CHECKS: Partial<Record<string, (trimmed: string) => strin
   "font-weight": (trimmed) =>
     !fontWeights.has(trimmed) ? "uses a font-weight outside 400, 500, 600, and 700." : null,
   "font-family": (trimmed) =>
-    !/^(?:inherit|var\(--font-(?:sans|mono)\))$/.test(trimmed)
-      ? "uses a raw font-family; use var(--font-sans) or var(--font-mono)."
+    !/^(?:inherit|var\(--font-(?:sans|display|mono)\))$/.test(trimmed)
+      ? "uses a raw font-family; use var(--font-sans), var(--font-display), or var(--font-mono)."
       : null,
   "letter-spacing": (trimmed) =>
     !/^(?:0|normal|inherit|var\(--aurral-tracking-[\w-]+\))$/.test(trimmed)
