@@ -286,10 +286,10 @@ test("search documents update transactionally and random reads use rowid samplin
   assert.ok(randomSql);
   assert.match(randomSql, /ORDER BY track\.id/);
   assert.doesNotMatch(randomSql, /random\(\)/i);
-  const plan = prepare<unknown[], { detail: string }>(`EXPLAIN QUERY PLAN ${randomSql}`).all(2, 1);
-  assert.ok(plan.some((row) => row.detail.includes("SEARCH track USING INTEGER PRIMARY KEY")));
+  const plan = queryPlan(prepare, randomSql);
+  assert.ok(plan.some((detail) => detail.includes("SEARCH track USING INTEGER PRIMARY KEY")));
   assert.equal(
-    plan.some((row) => row.detail.includes("USE TEMP B-TREE")),
+    plan.some((detail) => detail.includes("USE TEMP B-TREE")),
     false,
   );
 });
