@@ -6,6 +6,7 @@ import {
   Menu,
   nativeImage,
   nativeTheme,
+  net,
   powerMonitor,
   screen,
   session,
@@ -137,7 +138,9 @@ const probe = async (address: string, timeoutMs?: number): Promise<ServerProbe |
     typeof timeoutMs === "number" && Number.isFinite(timeoutMs)
       ? Math.min(Math.max(timeoutMs, 200), PROBE_TIMEOUT_MS)
       : PROBE_TIMEOUT_MS;
-  const response = await fetch(url, { signal: AbortSignal.timeout(ms) }).catch(() => null);
+  const response = await net
+    .fetch(url.toString(), { signal: AbortSignal.timeout(ms) })
+    .catch(() => null);
   if (!response?.ok) return null;
   return parseServerProbe(await response.json().catch(() => null));
 };
