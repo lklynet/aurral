@@ -60,7 +60,9 @@ export function readIsrc(value: unknown) {
 
 type RecordingRequest = {
   title?: string | null;
+  titleAliases?: NameList;
   albumName?: string | null;
+  albumAliases?: NameList;
   artists?: NameList;
   artist?: NameList;
   artistAliases?: NameList;
@@ -317,6 +319,9 @@ export function prepareRecordingRequest(request: RecordingRequest) {
       releaseTracks: request.releaseTracks,
     }),
     titleKey: titleKey(request.title),
+    titleKeys: [
+      ...new Set([request.title, ...asNames(request.titleAliases)].map(titleKey).filter(Boolean)),
+    ],
     performerKeys: requestedArtistKeys(requestPerformers(request)),
   };
 }
@@ -457,6 +462,27 @@ function collectRecordingEvidence(params: {
   return { evidence, score };
 }
 
+function hasNonLatinTitleContradiction(
+  request: RecordingRequest,
+  candidateTitle: string | null | undefined,
+) {
+  const titles = [request.title, ...asNames(request.titleAliases)].filter((entry) =>
+    Boolean(normalizeMatchText(coreMatchTitle(entry))),
+  );
+  return (
+    titles.length > 0 && titles.every((title) => nonLatinTitleContradiction(title, candidateTitle))
+  );
+}
+
+function bestTitleSimilarity(
+  prepared: ReturnType<typeof prepareRecordingRequest>,
+  candidateTitle: string | null | undefined,
+) {
+  const offered = titleKey(candidateTitle);
+  if (prepared.titleKeys.length === 0) return 0;
+  return Math.max(...prepared.titleKeys.map((key) => keySimilarity(key, offered)));
+}
+
 function collectTitleAndVariantContradictions(
   request: RecordingRequest,
   candidate: RecordingCandidate,
@@ -464,7 +490,7 @@ function collectTitleAndVariantContradictions(
   labels: Map<string, string[][] | null>,
   contradictions: string[],
 ) {
-  if (nonLatinTitleContradiction(request.title, candidate.title)) {
+  if (hasNonLatinTitleContradiction(request, candidate.title)) {
     contradictions.push("title");
   }
   const offeredTitle = [candidate.versionTitle || candidate.title, candidate.fileNameTitle]
@@ -497,7 +523,7 @@ export function compareRecording(
   collectTitleAndVariantContradictions(request, candidate, prepared, labels, contradictions);
   const gap = evaluateRecordingDuration(request, candidate, prepared, policy, contradictions);
 
-  const title = keySimilarity(prepared.titleKey, titleKey(candidate.title));
+  const title = bestTitleSimilarity(prepared, candidate.title);
   const artist = keyedArtistSimilarity(
     prepared.performerKeys,
     candidate.artists || candidate.artist,
@@ -839,13 +865,17 @@ function hasFilenameTitleContradiction(
   if (!observed.fileNameTitle || result.evidence.includes("isrc")) {
     return false;
   }
-  if (nonLatinTitleContradiction(request.title, observed.fileNameTitle)) {
+  if (hasNonLatinTitleContradiction(request, observed.fileNameTitle)) {
     return true;
   }
+  const titles = [request.title, ...asNames(request.titleAliases)].filter(Boolean);
+  const bestFilenameSimilarity = titles.length
+    ? Math.max(...titles.map((title) => titleSimilarity(title, observed.fileNameTitle)))
+    : 0;
   return Boolean(
     result.titleSimilarity >= policy.minTitleSimilarity &&
     titleMatchText(observed.fileNameTitle) &&
-    titleSimilarity(request.title, observed.fileNameTitle) < policy.minTitleSimilarity,
+    bestFilenameSimilarity < policy.minTitleSimilarity,
   );
 }
 
@@ -881,7 +911,9 @@ export function verifyDownloadedRecording(
 ) {
   const prepared = prepareRecordingRequest(request);
   const result = compareRecording(request, observed, policy, prepared);
-  const sameAlbum = isSameAlbumTitle(request.albumName, observed.album);
+  const sameAlbum = [request.albumName, ...asNames(request.albumAliases)].some((album) =>
+    isSameAlbumTitle(album, observed.album),
+  );
   // compareRecording normalizes the request's recording IDs before recording
   // the ISRC evidence, so this check reuses that result.
   const sameIsrc = result.evidence.includes("isrc");

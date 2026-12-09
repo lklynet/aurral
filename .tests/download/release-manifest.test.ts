@@ -12,6 +12,11 @@ import { cleanupIsolatedState, setupIsolatedBackend } from "../helpers/backendTe
 import { serveGroups } from "../helpers/releaseFixture.ts";
 import { requireFixture } from "../playlists/fixtures.ts";
 
+import {
+  buildAlbumSearchTiers,
+  buildTrackSearchTiers,
+} from "../../backend/services/downloadJobs/trackSearchQueries.ts";
+
 const audioFixture = async (filePath: string) => {
   await writeFile(filePath, "");
   await truncate(filePath, 40000000);
@@ -1266,4 +1271,137 @@ test("repeated recordings with many merged IDs across pressings resolve without 
   assert.ok(manifest.tracks[6]?.pressingDurationsMs?.includes(1500));
   assert.ok(!manifest.tracks[6]?.pressingDurationsMs?.includes(5000));
   assert.ok(manifest.tracks[0]?.pressingDurationsMs?.includes(64000));
+});
+
+test("pseudo-release manifests search and match official track and album titles", async () => {
+  const nonLatinGroup = {
+    id: "a1a1a1a1-0000-4000-8000-000000000011",
+    title: "ワンルームサバイバル",
+    artistId: "band",
+    artists: [{ id: "band", name: "Serani Poji" }],
+    releases: [
+      {
+        id: "jp-official",
+        title: "ワンルームサバイバル",
+        status: "Official",
+        tracks: [
+          track("ワンルームサバイバル", "jp-rec-1", 1, 210000),
+          track("ぴぽぴぽ", "jp-rec-2", 2, 195000),
+        ],
+      },
+      {
+        id: "en-pseudo",
+        title: "One-Room Survival",
+        status: "Pseudo-Release",
+        tracks: [
+          track("One-Room Survival", "jp-rec-1", 1, 210000),
+          track("Pipo Pipo", "jp-rec-2", 2, 195000),
+        ],
+      },
+    ],
+  };
+
+  const officialManifest = toReleaseManifest(nonLatinGroup, nonLatinGroup.releases[0]);
+  assert.ok(officialManifest != null);
+  assert.equal(officialManifest.albumAliases, undefined);
+  assert.equal(officialManifest.tracks[0]?.titleAliases, undefined);
+
+  const pseudoManifest = toReleaseManifest(nonLatinGroup, nonLatinGroup.releases[1]);
+  assert.ok(pseudoManifest != null);
+  assert.deepEqual(pseudoManifest.albumAliases, ["ワンルームサバイバル"]);
+  assert.deepEqual(
+    pseudoManifest.tracks.map((entry) => entry.titleAliases),
+    [["ワンルームサバイバル"], ["ぴぽぴぽ"]],
+  );
+
+  const request = trackRequestFor(
+    {
+      artistName: "Serani Poji",
+      trackName: "Pipo Pipo",
+      albumName: "One-Room Survival",
+      trackMbid: "jp-rec-2",
+    },
+    pseudoManifest,
+  );
+  assert.ok(request != null);
+
+  const albumQueries = buildAlbumSearchTiers(request).flatMap((tier) => tier.queries);
+  assert.ok(albumQueries.includes("Serani Poji One Room Survival"));
+  assert.ok(albumQueries.includes("Serani Poji ワンルームサバイバル"));
+
+  const trackQueries = buildTrackSearchTiers(request).flatMap((tier) => tier.queries);
+  assert.ok(trackQueries.includes("Serani Poji Pipo Pipo"));
+  assert.ok(trackQueries.includes("Serani Poji ぴぽぴぽ"));
+
+  const accepted = await buildSourceCandidates({
+    source: "soulseek",
+    request,
+    results: [
+      {
+        file: "Serani Poji/ワンルームサバイバル/02 - ぴぽぴぽ.flac",
+        filename: "Serani Poji/ワンルームサバイバル/02 - ぴぽぴぽ.flac",
+        durationMs: 195000,
+      },
+    ],
+  });
+  assert.equal(requireFixture(accepted.evaluations[0]).decision, "accept");
+
+  const rejected = await buildSourceCandidates({
+    source: "soulseek",
+    request,
+    results: [
+      {
+        file: "Serani Poji/ワンルームサバイバル/02 - ぜんぜん違う曲.flac",
+        filename: "Serani Poji/ワンルームサバイバル/02 - ぜんぜん違う曲.flac",
+        durationMs: 195000,
+      },
+    ],
+  });
+  assert.equal(requireFixture(rejected.evaluations[0]).decision, "reject");
+
+  const validated = await validateDownloadedTrackFile({
+    request,
+    source: "soulseek",
+    filePath: "/tmp/02 - ぴぽぴぽ.flac",
+    options: {
+      parseFile: async () =>
+        audioMetadata({
+          common: {
+            title: "ぴぽぴぽ",
+            artist: "Serani Poji",
+            album: "ワンルームサバイバル",
+          },
+          format: {
+            duration: 195,
+            container: "FLAC",
+            lossless: true,
+            sampleRate: 44100,
+            bitsPerSample: 16,
+          },
+        }),
+    },
+  });
+  assert.equal(validated.decision, "VERIFIED");
+
+  const judged = judgeRelease(pseudoManifest, {
+    albumLabel: "ワンルームサバイバル",
+    artistLabel: "Serani Poji",
+    files: [
+      {
+        title: "ワンルームサバイバル",
+        path: "Serani Poji/ワンルームサバイバル/01 - ワンルームサバイバル.flac",
+        durationMs: 210000,
+        trackNumber: 1,
+        discNumber: 1,
+      },
+      {
+        title: "ぴぽぴぽ",
+        path: "Serani Poji/ワンルームサバイバル/02 - ぴぽぴぽ.flac",
+        durationMs: 195000,
+        trackNumber: 2,
+        discNumber: 1,
+      },
+    ],
+  });
+  assert.equal(judged.kind, "exact");
 });
