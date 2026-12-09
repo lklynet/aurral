@@ -597,7 +597,10 @@ export function AudioQueueProvider({ children }: { children: ReactNode }) {
           dispatch({ type: "SET_ERROR", error: "Couldn't play this track." });
           engine.pause();
         },
-        onStart: () => sendNowPlaying(track),
+        onStart: () => {
+          if (stateRef.current.missingStreak > 0) dispatch({ type: "CLEAR_ERROR" });
+          sendNowPlaying(track);
+        },
         onPlayed: () => recordPlay(track),
         onEnd: () => {
           const cur = stateRef.current;

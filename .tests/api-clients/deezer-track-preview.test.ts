@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { test, vi } from "vite-plus/test";
 
 import {
+  attachDeezerTrackPreviews,
   deezerGetTrackPreview,
   getDeezerPreviewLink,
   searchDeezerTracks,
@@ -231,4 +232,69 @@ test("a song's Deezer preview is searched for once", async () => {
   assert.equal(first?.previewTrackId, "7");
   assert.deepEqual(second, first);
   assert.equal(fetch.mock.calls.length, 1);
+});
+
+test("Deezer previews match non-Latin titles and cross-script matched album tracks", () => {
+  const direct = selectDeezerTrackPreview(
+    [
+      {
+        id: 88,
+        title: "テレフォン・ナンバー",
+        artist: { name: "大橋純子" },
+        duration: 241,
+        preview: "tel.mp3",
+      },
+    ],
+    { artistName: "大橋純子", trackName: "テレフォン・ナンバー", durationMs: 241_000 },
+  );
+  assert.equal(direct?.preview, "tel.mp3");
+
+  const attached = attachDeezerTrackPreviews(
+    [
+      {
+        id: "t1",
+        title: "テレフォン・ナンバー",
+        trackPosition: 4,
+        mediumNumber: 1,
+        durationMs: 241_000,
+      },
+      {
+        id: "t2",
+        title: "Unrelated English Song",
+        trackPosition: 5,
+        mediumNumber: 1,
+        durationMs: 200_000,
+      },
+    ],
+    [
+      {
+        id: "dz-4",
+        mbid: "dz-4",
+        title: "Telephone Number",
+        trackName: "Telephone Number",
+        trackNumber: 4,
+        position: 4,
+        mediumNumber: 1,
+        length: 241_000,
+        duration_ms: 241_000,
+        rank: 1000,
+        preview_url: "dz-4.mp3",
+      },
+      {
+        id: "dz-5",
+        mbid: "dz-5",
+        title: "Different English Song",
+        trackName: "Different English Song",
+        trackNumber: 5,
+        position: 5,
+        mediumNumber: 1,
+        length: 200_000,
+        duration_ms: 200_000,
+        rank: 500,
+        preview_url: "dz-5.mp3",
+      },
+    ],
+  );
+  assert.equal(attached[0]?.preview_url, "dz-4.mp3");
+  assert.equal(attached[1]?.preview_url, undefined);
 });
