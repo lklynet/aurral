@@ -96,14 +96,16 @@ export function resolveTrackArtistIdentity(
 ): TrackArtistIdentity {
   const creditName = text(track.artistName);
   const albumName = text(albumArtist?.name) || text(album?.albumArtist);
-  if (!creditName || creditNamesArtist(creditName, albumName)) {
+  const albumIsVa = isVariousArtistsCredit(albumName, albumArtist?.mbid ?? null);
+  const creditIsVa = isVariousArtistsCredit(creditName);
+  if ((!creditName || creditNamesArtist(creditName, albumName)) && !albumIsVa && !creditIsVa) {
     return albumArtistIdentity(track, albumArtist, creditName, albumName);
   }
   const albumMbid = text(albumArtist?.mbid);
   return {
     libraryArtistId: performerLibraryArtistId(track, albumMbid),
     artistMbid: performerMbid(track, album, albumMbid),
-    artistName: creditName,
+    artistName: creditIsVa ? "" : creditName,
   };
 }
 
