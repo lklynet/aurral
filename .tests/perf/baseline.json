@@ -12,7 +12,7 @@
       "cold": 27,
       "warm": 23
     },
-    "bytes": 74527,
+    "bytes": 74316,
     "scans": []
   },
   "library albums": {
@@ -145,8 +145,8 @@
   },
   "active downloads": {
     "queries": {
-      "cold": 4,
-      "warm": 4
+      "cold": 5,
+      "warm": 5
     },
     "bytes": 2363725,
     "scans": []
@@ -298,7 +298,7 @@
       "cold": 20,
       "warm": 20
     },
-    "bytes": 684461,
+    "bytes": 495521,
     "scans": []
   },
   "activity queue": {
@@ -438,7 +438,7 @@
       "cold": 15,
       "warm": 15
     },
-    "bytes": 44285,
+    "bytes": 44332,
     "scans": []
   },
   "subsonic getGenres": {
@@ -532,7 +532,7 @@
       "cold": 29,
       "warm": 27
     },
-    "bytes": 44128,
+    "bytes": 44116,
     "scans": []
   }
 }
