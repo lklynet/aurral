@@ -232,6 +232,7 @@ function fakePlex({
   const uploadedContents = new Map<string, string>();
   const playlists = new Map<string, FakePlaylist>();
   const fail = { deletes: false, unscanned: new Set<string>() };
+  let playlistReads = 0;
   let nextKey = 1;
   for (const playlist of existing) playlists.set(String(nextKey++), playlist);
   // Plex keys an uploaded playlist by the file path it reads, which it stores as the guid.
@@ -257,7 +258,8 @@ function fakePlex({
       if (status === 200) store(title, file);
       return new Response(null, { status });
     }
-    if (url.pathname === "/playlists" && method === "GET")
+    if (url.pathname === "/playlists" && method === "GET") {
+      playlistReads += 1;
       return Response.json({
         MediaContainer: {
           Metadata: [...playlists].map(([ratingKey, playlist]) => ({
@@ -267,6 +269,7 @@ function fakePlex({
           })),
         },
       });
+    }
     if (method === "DELETE") {
       if (fail.deletes) return new Response(null, { status: 503 });
       const key = url.pathname.split("/").pop() ?? "";
@@ -281,6 +284,7 @@ function fakePlex({
     uploadPaths,
     uploadedContents,
     playlists,
+    playlistReads: () => playlistReads,
     titles: () => [...playlists.values()].map((playlist) => playlist.title),
     fail,
   };
@@ -337,29 +341,35 @@ test("an old unstaged Plex playlist is removed and hand-made copies stay", async
   plex.savePlexServer({ url: "http://plex.test", token: "token", sendPlaylists: true });
   const oldGuid = `com.plexapp.agents.none:///${libraryRoot.replaceAll("\\", "/")}/Mix.m3u`;
   const handMade = "com.plexapp.agents.none:///music/Handmade/Mix.m3u";
+  const bareGuid = "com.plexapp.agents.none://Mix.m3u";
   const fake = fakePlex({
     playlists: [
       { title: "Mix", guid: oldGuid },
       { title: "Mix", guid: handMade },
+      { title: "Mix", guid: bareGuid },
     ],
   });
   const filePath = path.join(libraryRoot, "Mix.m3u");
+  const secondPath = path.join(libraryRoot, "Other.m3u");
   await fs.mkdir(libraryRoot, { recursive: true });
-  await fs.writeFile(
-    filePath,
-    `#EXTM3U\n#EXTINF:1,Artist - Relative\n../Artist/Album/Relative.flac\n`,
-    "utf8",
-  );
+  const m3u = `#EXTM3U\n#EXTINF:1,Artist - Relative\n../Artist/Album/Relative.flac\n`;
+  await fs.writeFile(filePath, m3u, "utf8");
+  await fs.writeFile(secondPath, m3u, "utf8");
 
   await plex.sendPlaylistsToPlex(downloadRoot, {
-    upload: [{ title: "Mix", path: filePath, empty: false }],
+    upload: [
+      { title: "Mix", path: filePath, empty: false },
+      { title: "Other", path: secondPath, empty: false },
+    ],
     remove: [],
   });
 
-  assert.deepEqual(fake.requests, ["upload 3 Mix.m3u", "delete Mix"]);
+  assert.deepEqual(fake.requests, ["upload 3 Mix.m3u", "upload 3 Other.m3u", "delete Mix"]);
+  assert.equal(fake.playlistReads(), 1);
   const guids = [...fake.playlists.values()].map((playlist) => playlist.guid);
   assert.ok(guids.some((guid) => guid.endsWith("/.plex/Mix.m3u")));
   assert.ok(guids.includes(handMade));
+  assert.ok(guids.includes(bareGuid));
   assert.ok(!guids.includes(oldGuid));
 });
 
