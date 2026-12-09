@@ -22,6 +22,7 @@ const DAY_MS = 24 * 60 * 60 * 1000;
 const MIX_SIZE = 50;
 const MIN_MIX_TRACKS = 10;
 const DAILY_MIXES = 6;
+const DAILY_SEED_TRACKS = 10;
 const MAX_REPEATED_ARTISTS = 0.5;
 const TOP_ARTISTS = 30;
 const BEST_OF_ARTISTS = 3;
@@ -376,6 +377,8 @@ async function buildDailyMixes(
       pad: false,
       artistCap: PER_ARTIST,
       albumCap: PER_ALBUM,
+      // The mix is named after these artists, so they keep a real share of it.
+      seedFloor: Math.min(DAILY_SEED_TRACKS, seeds.length * PER_ARTIST),
     });
     if (!isDistinctDailyMix(picks, inDailyMixes)) return;
     for (const pick of picks) inDailyMixes.add(pick.artistId);

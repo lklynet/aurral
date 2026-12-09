@@ -540,6 +540,58 @@ test("curated mixes enforce artist and album caps without padding from small poo
   }
 });
 
+test("a Daily Mix keeps its named artists when similar artists have deeper pools", async () => {
+  const anchor = store.upsertLibraryArtist({
+    identityKey: "artist:Anchor",
+    mbid: mbidOf("Anchor"),
+    name: "Anchor",
+  });
+  for (let albumIndex = 0; albumIndex < 10; albumIndex += 1) {
+    const album = store.upsertLibraryAlbum({
+      identityKey: `album:Anchor:${albumIndex}`,
+      artistId: anchor.id,
+      title: `Anchor LP ${albumIndex}`,
+      releaseDate: null,
+    });
+    for (let trackIndex = 0; trackIndex < 40; trackIndex += 1) {
+      const track = store.upsertLibraryTrack({
+        identityKey: `track:Anchor:${albumIndex}:${trackIndex}`,
+        title: `Anchor ${albumIndex}-${trackIndex}`,
+        artistName: "Anchor",
+      });
+      store.linkLibraryAlbumTrack({
+        albumId: album.id,
+        trackId: track.id,
+        trackNumber: trackIndex + 1,
+      });
+      store.upsertLibraryMediaFile({
+        trackId: track.id,
+        albumId: album.id,
+        source: "aurral",
+        path: `/music/Anchor/${albumIndex}-${trackIndex}.flac`,
+        format: "flac",
+      });
+      if (trackIndex === 0) play(String(track.id), track.title, "Anchor", 6, 3);
+    }
+  }
+  const neighbours: string[] = [];
+  for (let index = 0; index < 100; index += 1) {
+    const name = `Neighbour ${index}`;
+    neighbours.push(name);
+    addArtist(name, 50, [], mbidOf(name));
+  }
+  await cacheArtist("Anchor", neighbours);
+
+  const daily = (await getUserMixes(userId, NOW)).filter((mix) => mix.id.startsWith("daily-"));
+
+  assert.deepEqual(
+    daily.map((mix) => mix.description),
+    ["Anchor"],
+  );
+  assert.equal(daily[0]!.trackIds.length, 50);
+  assert.equal(daily[0]!.trackIds.filter((id) => artistOf(id) === "Anchor").length, 3);
+});
+
 test("Blends mix two people's plays with their 3 closest listeners until either turns it off", async () => {
   const { setBlendSetting, getBlendSetting } =
     await import("../../backend/services/discovery/mixes.ts");
