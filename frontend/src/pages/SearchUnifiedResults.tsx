@@ -8,6 +8,7 @@ import SearchAlbumResults, {
   type SearchAlbum,
 } from "../components/SearchAlbumResults";
 import { SearchArtistCard } from "../components/SearchArtistResults";
+import SearchLabelResults from "../components/SearchLabelResults";
 import SearchSongList from "../components/SearchSongList";
 import SearchTopResult from "../components/SearchTopResult";
 import { usePlaylistArtwork } from "../hooks/usePlaylistArtwork.ts";
@@ -41,6 +42,7 @@ type SearchUnifiedResultsProps = ArtistFeedback & {
 
 const HERO_SONGS = 4;
 const RAIL_SHOW_ALL_AT = 7;
+const UNIFIED_LABELS_LIMIT = 5;
 
 export function hasUnifiedResults(sections: Sections, filter: UnifiedFilter) {
   const albums = sections.albums.filter(isSearchAlbum);
@@ -52,7 +54,8 @@ export function hasUnifiedResults(sections: Sections, filter: UnifiedFilter) {
       albums.length ||
       singles.length ||
       sections.artists.length ||
-      sections.playlists.length,
+      sections.playlists.length ||
+      sections.labels.length,
     );
   }
   if (filter === "labels") return false;
@@ -271,6 +274,19 @@ export default function SearchUnifiedResults({
         <DiscoverRail title="Playlists" viewAllTo={showAllTo(sections.playlists, "playlists")}>
           <PlaylistCards playlists={sections.playlists} />
         </DiscoverRail>
+      ) : null}
+
+      {sections.labels.length ? (
+        <section aria-labelledby="search-labels-heading">
+          <SectionHeader
+            id="search-labels-heading"
+            title="Labels"
+            showAllTo={
+              sections.labels.length > UNIFIED_LABELS_LIMIT ? filterPath("labels") : undefined
+            }
+          />
+          <SearchLabelResults labels={sections.labels.slice(0, UNIFIED_LABELS_LIMIT)} />
+        </section>
       ) : null}
     </>
   );

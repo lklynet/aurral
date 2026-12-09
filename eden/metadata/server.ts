@@ -461,6 +461,7 @@ function handleSearchRoute(url: URL, response: ServerResponse): boolean {
       artists: searchV1Artists(catalogue, query, limit),
       albums: searchV1Albums(catalogue, query, "", limit),
       tracks: searchV1Tracks(catalogue, query, "", limit),
+      labels: searchV1Labels(query, limit),
     }),
     "/v1/search/artist": () => ({ artists: searchV1Artists(catalogue, query, limit) }),
     "/v1/search/album": () => ({ albums: searchV1Albums(catalogue, query, artist, limit) }),

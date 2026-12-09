@@ -24,6 +24,7 @@ import {
 } from "../utils/api/endpoints/search.ts";
 import SearchAlbumResults, { isSearchAlbum } from "../components/SearchAlbumResults";
 import SearchArtistResults from "../components/SearchArtistResults";
+import SearchLabelResults from "../components/SearchLabelResults";
 import { TrackPlaylistPickerContent, type QueueMenuItem } from "../components/TrackPlaylistMenu";
 import { groupMenuItems, LibraryItemMenu } from "../components/LibraryItemMenu";
 import {
@@ -59,7 +60,7 @@ import {
   searchTrackPayload,
   type UnifiedFilter,
 } from "./searchPageUtils";
-import { Link, Navigate, useSearchParams } from "react-router";
+import { Navigate, useSearchParams } from "react-router";
 import { RECOMMENDED_PATH, recommendedListPath } from "../navigation/recommendedPath.ts";
 import { useDocumentTitle } from "../hooks/useDocumentTitle";
 import {
@@ -1039,32 +1040,6 @@ function SearchPageHeader({
         />
       )}
     </header>
-  );
-}
-
-function SearchLabelResults({ labels }: { labels: LabelSearchItem[] }) {
-  return (
-    <div className="search-label-list">
-      {labels.map((label) => {
-        const meta = [label.country, label.labelType, label.disambiguation]
-          .filter(Boolean)
-          .join(" · ");
-        return (
-          <Link key={label.id} to={`/label/${label.id}`} className="search-label-row">
-            <div className="search-label-row__main">
-              <span className="search-label-row__name">{label.name}</span>
-              {meta ? <span className="search-label-row__meta">{meta}</span> : null}
-            </div>
-            {label.releaseCount > 0 ? (
-              <span className="search-label-row__count">
-                {label.releaseCount.toLocaleString()}{" "}
-                {label.releaseCount === 1 ? "release" : "releases"}
-              </span>
-            ) : null}
-          </Link>
-        );
-      })}
-    </div>
   );
 }
 

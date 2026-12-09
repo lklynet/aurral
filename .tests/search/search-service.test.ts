@@ -6,6 +6,7 @@ import { createMockHttpServer } from "../helpers/backendTestHarness.ts";
 import { testUser } from "../helpers/userFixtures.ts";
 import { dbOps } from "../../backend/db/helpers/index.ts";
 import { clearMetadataProviderCaches } from "../../backend/services/providers/metadataProvider.ts";
+import { searchUnified } from "../../backend/services/unifiedSearchService.ts";
 import {
   normalizeAlbumReleaseTypesFilter,
   searchAlbums,
@@ -262,9 +263,10 @@ test("searchLabels and /labels/:mbid normalize AurralBrainz label responses", as
   const server = await createMockHttpServer((request, response) => {
     const url = new URL(request.url ?? "/", "http://127.0.0.1");
     response.setHeader("content-type", "application/json");
-    if (url.pathname === "/v1/search/label") {
+    if (url.pathname === "/v1/search" || url.pathname === "/v1/search/label") {
       response.end(
         JSON.stringify({
+          ...(url.pathname === "/v1/search" && { artists: [], albums: [], tracks: [] }),
           labels: [
             {
               id: labelMbid,
@@ -349,6 +351,12 @@ test("searchLabels and /labels/:mbid normalize AurralBrainz label responses", as
     assert.equal(found.items[0]?.id, labelMbid);
     assert.equal(found.items[0]?.country, "GB");
     assert.equal(found.items[0]?.releaseCount, 412);
+
+    const unified = await searchUnified("Warp", { limit: 10 });
+    assert.equal(unified.labels.length, 1);
+    assert.equal(unified.labels[0]?.id, labelMbid);
+    assert.equal(unified.labels[0]?.name, "Warp Records");
+    assert.equal(unified.labels[0]?.country, "GB");
 
     const res = await labelsRoute.request(`/labels/${labelMbid}?type=Album&limit=50&offset=0`);
     assert.equal(res.status, 200);

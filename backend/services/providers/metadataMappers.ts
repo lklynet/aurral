@@ -264,6 +264,7 @@ export const unifiedSearchResponseSchema = v.looseObject({
   artists: v.nullish(v.array(v.unknown())),
   albums: v.nullish(v.array(v.unknown())),
   tracks: v.nullish(v.array(v.unknown())),
+  labels: v.fallback(v.nullish(v.array(v.unknown())), undefined),
 });
 
 export type MetadataImage = { kind: string; url: string };
