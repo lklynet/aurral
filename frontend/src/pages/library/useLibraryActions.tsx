@@ -131,19 +131,19 @@ const ManualMissingSearchModal = lazy(() => import("../activity/ManualMissingSea
 import { usePluginActions } from "../../hooks/usePluginActions.ts";
 import { showFavoriteRemoved } from "../../utils/favoriteUndo.ts";
 import { libraryAlbumPath as albumLink } from "../../../../lib/albumPath.ts";
-import { albumTrackArtist, isVariousArtistsCredit } from "../../../../lib/artistCredit.ts";
+import { albumTrackArtist } from "../../../../lib/artistCredit.ts";
 import {
   type LibraryPageTrack,
   type LibraryRemoval,
   type LibraryTarget,
   type TrackDownloadState,
   formatDuration,
-  isAlbumArtistCredit,
   TRACK_DOWNLOAD_ACTIVE_STATUSES,
   trackDownloadIdentity,
   trackDurationMs,
   waitForLibraryScan,
 } from "./libraryShared.tsx";
+import { resolveTrackArtistIdentity, resolveTrackArtistLink } from "./trackArtistLink.ts";
 import { getApiErrorMessage, getApiErrorText } from "../../utils/api/errors.ts";
 import {
   buildStaticPlaylistTrackPayload,
@@ -184,21 +184,17 @@ type SaveTracksOptions = {
   lookup?: LibraryLookup | null;
 };
 
-const trackArtistMbid = (track: LibraryTrack, artist: LibraryArtist | null | undefined) =>
-  track.artistMbid ||
-  (!isVariousArtistsCredit(artist?.name, artist?.mbid) && isAlbumArtistCredit(track, artist)
-    ? artist?.mbid || null
-    : null);
+const trackArtistMbid = (
+  track: LibraryTrack,
+  album: LibraryAlbum | null | undefined,
+  artist: LibraryArtist | null | undefined,
+) => resolveTrackArtistIdentity(track, album, artist).artistMbid;
 
-const trackLibraryArtistId = (track: LibraryTrack, artist: LibraryArtist | null | undefined) => {
-  if (track.libraryArtistId != null) return track.libraryArtistId;
-  if (track.artistMbid) return track.artistMbid === artist?.mbid ? artist.id : null;
-  if (!artist) return null;
-  if (!isVariousArtistsCredit(artist.name, artist.mbid) && isAlbumArtistCredit(track, artist)) {
-    return artist.id;
-  }
-  return null;
-};
+const trackLibraryArtistId = (
+  track: LibraryTrack,
+  album: LibraryAlbum | null | undefined,
+  artist: LibraryArtist | null | undefined,
+) => resolveTrackArtistIdentity(track, album, artist).libraryArtistId;
 
 const hasAurralTrackFile = (track: LibraryTrack) =>
   track.files.some((file) => file.source === "aurral");
@@ -219,7 +215,7 @@ const resolveTrackCommonMeta = (
 ) => ({
   artistName: albumTrackArtist(artist?.name, artist?.mbid, track.artistName),
   trackName: track.title || "",
-  artistMbid: trackArtistMbid(track, artist) || "",
+  artistMbid: trackArtistMbid(track, album, artist) || "",
   albumMbid: album?.releaseGroupMbid || album?.mbid || "",
   trackMbid: track.mbid || "",
   releaseYear: yearOf(album?.releaseDate),
@@ -328,12 +324,12 @@ function buildPlayableTrackIdentity(
 ) {
   const hasStreamRef = Boolean(file && album);
   return {
-    artistMbid: trackArtistMbid(track, artist),
+    artistMbid: trackArtistMbid(track, album, artist),
     albumMbid: album?.releaseGroupMbid || album?.mbid || null,
     trackMbid: track.mbid || null,
     libraryTrackId: hasStreamRef ? track.id : null,
     libraryAlbumId: hasStreamRef && album ? album.id : null,
-    libraryArtistId: trackLibraryArtistId(track, artist),
+    libraryArtistId: trackLibraryArtistId(track, album, artist),
   };
 }
 
@@ -432,7 +428,7 @@ function buildTrackShareInput(
       libraryAlbumId: album?.id,
       trackMbid: entity.mbid,
       albumMbid: album?.releaseGroupMbid,
-      artistMbid: trackArtistMbid(entity, artist),
+      artistMbid: trackArtistMbid(entity, album, artist),
       title: entity.title,
       artistName: entity.artistName || artist?.name || album?.albumArtist,
       albumTitle: album?.title,
@@ -460,16 +456,6 @@ function buildLibraryShareInput(
   }
   if (target.kind === "album") return buildAlbumShareInput(target.entity, artist, album);
   return buildTrackShareInput(target.entity, artist, album);
-}
-
-function resolveTrackArtistLink(
-  resolvedArtistId: LibraryArtist["id"] | null,
-  resolvedArtistMbid: string | null,
-  toLibraryArtistPath: (artist: Pick<LibraryArtist, "id">) => string,
-) {
-  if (resolvedArtistId != null) return toLibraryArtistPath({ id: resolvedArtistId });
-  if (resolvedArtistMbid) return `/artist/${encodeURIComponent(resolvedArtistMbid)}`;
-  return null;
 }
 
 type LibraryData = LibraryViewLibrary;
@@ -2112,11 +2098,7 @@ export function useLibraryActions({
     const names = resolveTrackRowNames(track, album, artist);
     const trackNumber = resolveTrackRelation(track, album)?.trackNumber;
     const albumPath = libraryAlbumPath(album);
-    const artistLink = resolveTrackArtistLink(
-      trackLibraryArtistId(track, artist),
-      trackArtistMbid(track, artist),
-      libraryArtistPath,
-    );
+    const artistLink = resolveTrackArtistLink(track, album, artist, libraryArtistPath);
     const time = formatDuration(trackDurationMs(track)) || (awaitingRelease ? "—" : "Unavailable");
     return { ...names, trackNumber, albumPath, artistLink, time };
   };
