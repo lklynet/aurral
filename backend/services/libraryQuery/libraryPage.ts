@@ -801,6 +801,47 @@ function queryEntityPageIdsAndTotal(
   return { total, ids };
 }
 
+function hydrateAlbumPage(
+  ids: number[],
+  total: number,
+  currentPage: number,
+  currentPageSize: number,
+  sourceFilter: string | null,
+  availableOnly: LibraryAvailability,
+  artistId: string | number | null,
+  includeGenres: boolean,
+): LibraryPage<"albums"> {
+  const cards = hydrateAlbumCards(ids, sourceFilter, availableOnly);
+  const artistsById = new Map(cards.artists.map((artist) => [artist.id, artist]));
+  const albumItems = orderByIds(ids, cards.albums).map((album) => ({
+    ...album,
+    trackCount: album.trackCount ?? 0,
+    availableTrackCount: album.availableTrackCount ?? 0,
+  }));
+  const relatedArtistIds = [...new Set(albumItems.map((album) => album.artistId))];
+  const relatedArtists: LibraryArtist[] = relatedArtistIds
+    .map((id) => artistsById.get(id))
+    .filter((artist): artist is LibraryRowArtist => artist !== undefined);
+  if (artistId && !relatedArtists.some((artist) => String(artist.id) === String(artistId))) {
+    relatedArtists.push(
+      ...getLibraryArtistPage({ source: sourceFilter, artistIds: [artistId] }).artists,
+    );
+  }
+  const genres = includeGenres ? getLibraryGenreStats({ sourceFilter, availableOnly }) : [];
+  return {
+    kind: "albums",
+    page: currentPage,
+    pageSize: currentPageSize,
+    total,
+    hasMore: currentPage * currentPageSize < total,
+    artists: relatedArtists,
+    albums: albumItems,
+    genres,
+    items: albumItems,
+    tracks: [],
+  };
+}
+
 function hydrateAlbumOrTrackPage(
   kind: "albums" | "tracks",
   ids: number[],
@@ -813,6 +854,18 @@ function hydrateAlbumOrTrackPage(
   albumId: string | number | null,
   includeGenres: boolean,
 ): LibraryPage<"albums" | "tracks"> {
+  if (kind === "albums") {
+    return hydrateAlbumPage(
+      ids,
+      total,
+      currentPage,
+      currentPageSize,
+      sourceFilter,
+      availableOnly,
+      artistId,
+      includeGenres,
+    );
+  }
   const library = getPageLibrary(kind, ids, sourceFilter, availableOnly, albumId);
   const artistsById = new Map(library.artists.map((artist) => [artist.id, artist]));
   const albumsById = new Map(library.albums.map((album) => [album.id, album]));
@@ -828,15 +881,13 @@ function hydrateAlbumOrTrackPage(
       availableTrackCount: stats?.availableTrackCount ?? 0,
     };
   };
-  const albumItems = kind === "albums" ? orderByIds(ids, library.albums).map(withAlbumStats) : [];
-  const trackItems = kind === "tracks" ? orderByIds(ids, library.tracks) : [];
-  const relatedAlbums =
-    kind === "tracks"
-      ? [...new Set(trackItems.flatMap((track) => track.albums.map((entry) => entry.albumId)))]
-          .map((id) => albumsById.get(id))
-          .filter((album): album is LibraryAlbum => album !== undefined)
-          .map(withAlbumStats)
-      : albumItems;
+  const trackItems = orderByIds(ids, library.tracks);
+  const relatedAlbums = [
+    ...new Set(trackItems.flatMap((track) => track.albums.map((entry) => entry.albumId))),
+  ]
+    .map((id) => albumsById.get(id))
+    .filter((album): album is LibraryAlbum => album !== undefined)
+    .map(withAlbumStats);
   const relatedArtistIds = [...new Set(relatedAlbums.map((album) => album.artistId))];
   const relatedArtists: LibraryArtist[] = relatedArtistIds
     .map((id) => artistsById.get(id))
@@ -847,7 +898,8 @@ function hydrateAlbumOrTrackPage(
     );
   }
   const genres = includeGenres ? getLibraryGenreStats({ sourceFilter, availableOnly }) : [];
-  const base = {
+  return {
+    kind: "tracks",
     page: currentPage,
     pageSize: currentPageSize,
     total,
@@ -855,10 +907,9 @@ function hydrateAlbumOrTrackPage(
     artists: relatedArtists,
     albums: relatedAlbums,
     genres,
+    items: trackItems,
+    tracks: trackItems,
   };
-  return kind === "albums"
-    ? { ...base, kind, items: albumItems, tracks: [] }
-    : { ...base, kind, items: trackItems, tracks: trackItems };
 }
 
 function resolveAlbumReferenceParam(albumReference: string | number | null | undefined) {
@@ -1252,7 +1303,11 @@ function buildAlbumCard(
   };
 }
 
-function hydrateAlbumCards(albumIds: number[], sourceFilter: string | null) {
+function hydrateAlbumCards(
+  albumIds: number[],
+  sourceFilter: string | null,
+  availableOnly: LibraryAvailability = false,
+) {
   if (!albumIds.length) return { artists: [] as LibraryRowArtist[], albums: [] as LibraryAlbum[] };
   const mediaConditions = [
     "media.track_id = album_track.track_id",
@@ -1261,6 +1316,10 @@ function hydrateAlbumCards(albumIds: number[], sourceFilter: string | null) {
   const parameters: unknown[] = [];
   appendMediaScope(mediaConditions, parameters, sourceFilter, false);
   parameters.push(...albumIds);
+  const sourcesExpr =
+    availableOnly === true
+      ? "GROUP_CONCAT(DISTINCT CASE WHEN media.available = 1 THEN media.source END)"
+      : "GROUP_CONCAT(DISTINCT media.source)";
   const rows = db
     .prepare<unknown[], AlbumCardRow>(
       `SELECT
@@ -1279,7 +1338,7 @@ function hydrateAlbumCards(albumIds: number[], sourceFilter: string | null) {
        album.release_date AS album_release_date,
        album.created_at AS album_created_at,
        album.metadata_json AS album_metadata_json,
-       GROUP_CONCAT(DISTINCT media.source) AS sources,
+       ${sourcesExpr} AS sources,
        GROUP_CONCAT(DISTINCT CASE WHEN media.available = 1 THEN media.friend_library_id END) AS friend_library_ids,
        MAX(media.available) AS available,
        MAX(media.available AND media.release_tagged) AS release_tagged,

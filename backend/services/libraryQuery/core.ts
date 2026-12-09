@@ -1,6 +1,6 @@
 import * as v from "valibot";
+import { isRecord } from "../../../lib/isRecord.ts";
 import { db, dbHelpers, getLibraryRevision } from "../../config/db-sqlite.ts";
-import { lenient } from "../../db/helpers/storedSchemas.ts";
 import { readLibraryMetadata, type LibraryMetadata } from "../libraryMetadata.ts";
 import { isAlbumMonitored } from "../albumOwnership.ts";
 import type {
@@ -35,17 +35,43 @@ export const subsonicGenreSchema = v.looseObject({
 export const genreStatsCache = new Map<string, v.InferOutput<typeof genreStatSchema>[]>();
 export const subsonicGenresCache = new Map<string, v.InferOutput<typeof subsonicGenreSchema>[]>();
 
-const nullableText = lenient(v.nullable(v.string()));
-const nullableCount = lenient(v.nullable(v.number()));
+export interface TrackFileQuality {
+  format?: string | null;
+  bitrate?: number | null;
+  sampleRate?: number | null;
+  bitsPerSample?: number | null;
+  audioFormat?: string | null;
+  quality?: { name?: string | null; [key: string]: unknown } | null;
+  [key: string]: unknown;
+}
 
-const trackFileQualitySchema = v.looseObject({
-  format: nullableText,
-  bitrate: nullableCount,
-  sampleRate: nullableCount,
-  bitsPerSample: nullableCount,
-  audioFormat: nullableText,
-  quality: lenient(v.nullable(v.looseObject({ name: nullableText }))),
-});
+const QUALITY_STRING_KEYS = new Set(["format", "audioFormat"]);
+const QUALITY_NUMBER_KEYS = new Set(["bitrate", "sampleRate", "bitsPerSample"]);
+
+function normalizeNestedQuality(nested: unknown) {
+  if (nested === null) return null;
+  if (!isRecord(nested)) return undefined;
+  if ("name" in nested && nested.name !== null && typeof nested.name !== "string") {
+    nested.name = undefined;
+  }
+  return nested;
+}
+
+function parseTrackFileQuality(text: string | null | undefined): TrackFileQuality | null {
+  if (!text) return null;
+  const raw = dbHelpers.parseJSON(text);
+  if (!isRecord(raw)) return null;
+  for (const key of Object.keys(raw)) {
+    const value = raw[key];
+    if (QUALITY_STRING_KEYS.has(key) && value !== null && typeof value !== "string") {
+      raw[key] = undefined;
+    } else if (QUALITY_NUMBER_KEYS.has(key) && value !== null && typeof value !== "number") {
+      raw[key] = undefined;
+    }
+  }
+  if ("quality" in raw) raw.quality = normalizeNestedQuality(raw.quality);
+  return raw;
+}
 
 type LibraryCanonicalMedia =
   | {
@@ -116,7 +142,7 @@ export type LibraryTrackFile = {
   size: LibraryMediaFilesRow["size"];
   mtimeMs: LibraryMediaFilesRow["mtime_ms"];
   durationMs: LibraryMediaFilesRow["duration_ms"];
-  quality: v.InferOutput<typeof trackFileQualitySchema> | null;
+  quality: TrackFileQuality | null;
   available: boolean;
   friendLibraryId?: string | null;
   createdAt: LibraryMediaFilesRow["created_at"];
@@ -564,11 +590,7 @@ function attachRowMedia(
     size: row.media_size,
     mtimeMs: row.media_mtime_ms,
     durationMs: row.media_duration_ms,
-    quality: dbHelpers.readJSON(
-      trackFileQualitySchema,
-      row.media_quality_json,
-      "library file quality",
-    ),
+    quality: parseTrackFileQuality(row.media_quality_json),
     available: Boolean(row.media_available),
     ...(row.media_friend_library_id && { friendLibraryId: row.media_friend_library_id }),
     createdAt: row.media_created_at,
