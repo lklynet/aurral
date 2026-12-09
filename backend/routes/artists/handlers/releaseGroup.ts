@@ -63,15 +63,26 @@ function resolveReleaseGroupCoverUrl(
   );
 }
 
-const previewUrlForTrack = (artist: string, title: string, durationMs?: number | null) =>
-  artist && title ? deezerPreviewSearchPath(artist, title, durationMs) : null;
+const previewUrlForTrack = (
+  artist: string,
+  title: string,
+  durationMs?: number | null,
+  album?: {
+    title?: string | null;
+    artist?: string | null;
+    position?: number | null;
+    disc?: number | null;
+  },
+) => (artist && title ? deezerPreviewSearchPath(artist, title, durationMs, album) : null);
 
 function formatReleaseGroupTrack(
   track: Awaited<ReturnType<typeof getAlbumTracksByAlbumMbid>>[number],
   albumArtist: string,
+  albumTitle: string,
 ) {
   const id = track.recordingId || track.id;
   const position = track.trackPosition || track.trackNumber || 0;
+  const discNumber = track.mediumNumber || 1;
   const previewArtist = track.credits?.[0]?.name.trim() || albumArtist;
   return {
     id,
@@ -79,13 +90,18 @@ function formatReleaseGroupTrack(
     title: track.title,
     trackName: track.title,
     trackNumber: position,
-    discNumber: track.mediumNumber || 1,
+    discNumber,
     discTitle: track.discTitle,
     position,
     releaseMbid: track.releaseMbid || null,
     length: track.durationMs || null,
     popular: Boolean(track.popular),
-    preview_url: previewUrlForTrack(previewArtist, track.title, track.durationMs),
+    preview_url: previewUrlForTrack(previewArtist, track.title, track.durationMs, {
+      title: albumTitle,
+      artist: albumArtist,
+      position,
+      disc: discNumber,
+    }),
     ...(track.credits && { credits: track.credits }),
   };
 }
@@ -255,8 +271,9 @@ export default new Hono<AppEnv>()
         }),
       ]);
       const albumArtist = album?.artists[0]?.name.trim() || "";
+      const albumTitle = album?.title.trim() || "";
       return c.json(
-        tracks.map((track) => formatReleaseGroupTrack(track, albumArtist)),
+        tracks.map((track) => formatReleaseGroupTrack(track, albumArtist, albumTitle)),
         200,
       );
     } catch (error) {

@@ -319,7 +319,7 @@ const artistNameKey = (value: unknown) => {
     name
       .replace(/^the\s+/, "")
       .replace(/&/g, " and ")
-      .replace(/[^\p{L}\p{N}]+/gu, "") || name
+      .replace(/[^\p{L}\p{N}\p{M}]+/gu, "") || name
   );
 };
 
@@ -516,14 +516,34 @@ export async function deezerGetTrackPreview({
   }
 }
 
-export const deezerPreviewLinkFor = (track: {
+export async function deezerPreviewLinkFor(track: {
   artistName: string;
   trackName: string;
   durationMs?: number | null;
-}) =>
-  deezerGetTrackPreview(track).then(
-    (preview) => preview && getDeezerPreviewLink(preview.previewTrackId),
+  albumTitle?: string | null;
+  albumArtist?: string | null;
+  trackPosition?: number | null;
+  mediumNumber?: number | null;
+}) {
+  const direct = await deezerGetTrackPreview(track);
+  if (direct) return getDeezerPreviewLink(direct.previewTrackId);
+  if (!track.albumTitle || !track.trackPosition || !track.durationMs) return null;
+  const [matched] = await enrichTracksWithDeezerPreviews(
+    [
+      {
+        title: track.trackName,
+        trackPosition: track.trackPosition,
+        mediumNumber: track.mediumNumber ?? 1,
+        durationMs: track.durationMs,
+      },
+    ],
+    {
+      artistName: track.albumArtist || track.artistName,
+      albumTitle: track.albumTitle,
+    },
   );
+  return matched?.previewTrackId ? getDeezerPreviewLink(matched.previewTrackId) : null;
+}
 
 const EDITION_GROUP =
   /[([](?:deluxe|remaster|anniversary|expanded|bonus|edition|live|mono|stereo|\d{4})/;

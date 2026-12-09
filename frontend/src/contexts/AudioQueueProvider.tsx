@@ -633,8 +633,20 @@ export function AudioQueueProvider({ children }: { children: ReactNode }) {
       loadedSignatureRef.current = null;
       return;
     }
+    if (!state.autoplay && state.missingStreak >= 2) {
+      loadedSignatureRef.current = null;
+      engine.unload();
+      return;
+    }
     loadTrackAtIndex(state.currentIndex, { autoplay: state.autoplay });
-  }, [state.autoplay, state.currentIndex, state.queueRevision, loadTrackAtIndex]);
+  }, [
+    state.autoplay,
+    state.currentIndex,
+    state.missingStreak,
+    state.queueRevision,
+    engine,
+    loadTrackAtIndex,
+  ]);
 
   useEffect(() => {
     if (!playback.isPlaying) return undefined;
@@ -945,7 +957,10 @@ export function AudioQueueProvider({ children }: { children: ReactNode }) {
       engine.play();
       return;
     }
-    if (stateRef.current.currentIndex >= 0) loadTrackAtIndex(stateRef.current.currentIndex);
+    if (stateRef.current.currentIndex >= 0) {
+      if (stateRef.current.missingStreak > 0) dispatch({ type: "CLEAR_ERROR" });
+      loadTrackAtIndex(stateRef.current.currentIndex);
+    }
   }, [dispatch, engine, loadTrackAtIndex]);
 
   const playNext = useCallback(() => {
@@ -1498,6 +1513,7 @@ export function AudioQueueProvider({ children }: { children: ReactNode }) {
       engine.play();
       return engine.waitForPlayResult();
     }
+    if (currentState.missingStreak > 0) dispatch({ type: "CLEAR_ERROR" });
     loadTrack(currentState, currentState.currentIndex, { autoplay: true });
     return engine.waitForPlayResult();
   }, [dispatch, engine, loadTrack]);

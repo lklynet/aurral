@@ -4,6 +4,7 @@ import { test, vi } from "vite-plus/test";
 import {
   attachDeezerTrackPreviews,
   deezerGetTrackPreview,
+  deezerPreviewLinkFor,
   getDeezerPreviewLink,
   searchDeezerTracks,
   selectDeezerTrackPreview,
@@ -297,4 +298,60 @@ test("Deezer previews match non-Latin titles and cross-script matched album trac
   );
   assert.equal(attached[0]?.preview_url, "dz-4.mp3");
   assert.equal(attached[1]?.preview_url, undefined);
+});
+
+test("deezerPreviewLinkFor falls back to cross-script album matching when title search misses", async () => {
+  vi.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
+    const url = new URL(String(input));
+    if (url.pathname === "/search") return Response.json({ data: [] });
+    if (url.pathname === "/search/artist") {
+      return Response.json({ data: [{ id: 500, name: "Junko Ohashi", nb_fan: 5000 }] });
+    }
+    if (url.pathname === "/artist/500/albums") {
+      return Response.json({
+        data: [
+          {
+            id: 600,
+            title: "Tea For Tears",
+            record_type: "album",
+            release_date: "1981-05-25",
+            fans: 1000,
+          },
+        ],
+      });
+    }
+    if (url.pathname === "/album/600/tracks") {
+      return Response.json({
+        data: [
+          {
+            id: 700,
+            title: "テレフォン・ナンバー",
+            track_position: 5,
+            disk_number: 1,
+            duration: 244,
+            preview: "https://cdn-preview.dzcdn.net/700.mp3",
+          },
+        ],
+      });
+    }
+    if (url.pathname === "/track/700") {
+      return Response.json({
+        id: 700,
+        title: "テレフォン・ナンバー",
+        preview: "https://cdn-preview.dzcdn.net/700.mp3",
+      });
+    }
+    return Response.json({ data: [] });
+  });
+
+  const link = await deezerPreviewLinkFor({
+    artistName: "Guest Artist",
+    trackName: "Telephone Number",
+    durationMs: 244_000,
+    albumTitle: "Tea For Tears",
+    albumArtist: "Junko Ohashi",
+    trackPosition: 5,
+    mediumNumber: 1,
+  });
+  assert.equal(link, "https://cdn-preview.dzcdn.net/700.mp3");
 });
