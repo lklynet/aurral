@@ -9,6 +9,17 @@ function toPositiveInt(value: string | number | null | undefined): number | null
   return Number.isSafeInteger(num) && num > 0 ? num : null;
 }
 
+function playlistJobIdFromSrc(src: string | null | undefined): string | null {
+  if (!src) return null;
+  try {
+    const pathname = new URL(src, "http://localhost").pathname;
+    const match = /^\/(?:api\/)?playlists\/stream\/([^/]+)$/.exec(pathname);
+    return match?.[1] ? decodeURIComponent(match[1]) : null;
+  } catch {
+    return null;
+  }
+}
+
 export function queueEntryToLoungeInput(track: QueueEntry) {
   return {
     entryId: track.entryId,
@@ -22,6 +33,7 @@ export function queueEntryToLoungeInput(track: QueueEntry) {
     libraryTrackId: toPositiveInt(track.libraryTrackId),
     libraryAlbumId: toPositiveInt(track.libraryAlbumId),
     libraryArtistId: toPositiveInt(track.libraryArtistId),
+    playlistJobId: playlistJobIdFromSrc(track.src),
     trackMbid: track.trackMbid ?? null,
     albumMbid: track.albumMbid ?? null,
     artistMbid: track.artistMbid ?? null,
