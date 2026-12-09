@@ -1,4 +1,4 @@
-import { db } from "../../config/db-sqlite.ts";
+import { db, getLibraryRevision } from "../../config/db-sqlite.ts";
 import { selectCanonicalFile } from "../canonicalFileSelector.ts";
 import { readLibraryMetadata } from "../libraryMetadata.ts";
 import { parseLibrarySearch, type LibrarySearch } from "../librarySearchIndex.ts";
@@ -19,6 +19,7 @@ import {
   normalizeSource,
   orderByIds,
   parseSources,
+  registerLibraryQueryCache,
   type LibraryAlbumTrackArtist,
   type LibraryAvailability,
   type LibraryCollection,
@@ -227,25 +228,64 @@ function queryArtistPageIds(
     .map((row) => row.id);
 }
 
-export function getLibraryArtistPage(
-  options: LibraryScope & {
-    query?: string;
-    offset?: number | string;
-    limit?: number | string | null;
-    includeStats?: boolean;
-    artistIds?: unknown[] | null;
-  } = {},
+const artistPageCache = registerLibraryQueryCache(
+  new Map<string, ReturnType<typeof queryArtistPageWithoutStats>>(),
+);
+let artistPageVersion: number | undefined;
+
+type ArtistPageOptions = LibraryScope & {
+  query?: string;
+  offset?: number | string;
+  limit?: number | string | null;
+  includeStats?: boolean;
+  artistIds?: unknown[] | null;
+};
+
+function artistPageCacheKey(
+  options: ArtistPageOptions,
+  sourceFilter: string | null,
+  availableOnly: LibraryAvailability,
 ) {
+  if (
+    db.inTransaction ||
+    Array.isArray(options.artistIds) ||
+    text(options.query) ||
+    options.includeStats ||
+    (options.limit != null && options.limit !== "") ||
+    pageOffset(options.offset ?? 0)
+  ) {
+    return null;
+  }
+  const version = getLibraryRevision();
+  if (version !== artistPageVersion) {
+    artistPageCache.clear();
+    artistPageVersion = version;
+  }
+  return `${sourceFilter ?? "all"}:${String(availableOnly)}`;
+}
+
+export function getLibraryArtistPage(options: ArtistPageOptions = {}) {
   const sourceFilter = normalizeSource(options.source ?? null);
   const availableOnly = options.availableOnly ?? false;
+  const cacheKey = artistPageCacheKey(options, sourceFilter, availableOnly);
+  if (cacheKey) {
+    const cached = artistPageCache.get(cacheKey);
+    if (cached) return cached;
+  }
   const artistManagement = getManagementMap("artist");
   const ids = Array.isArray(options.artistIds)
     ? normalizePositiveIds(options.artistIds)
     : queryArtistPageIds(sourceFilter, availableOnly, options.query, options.limit, options.offset);
   if (!ids.length) return { artists: [], albums: [], tracks: [] };
-  return options.includeStats
-    ? queryArtistPageWithStats(ids, sourceFilter, availableOnly, artistManagement)
-    : queryArtistPageWithoutStats(ids, sourceFilter, availableOnly, artistManagement);
+  if (options.includeStats) {
+    return queryArtistPageWithStats(ids, sourceFilter, availableOnly, artistManagement);
+  }
+  const result = queryArtistPageWithoutStats(ids, sourceFilter, availableOnly, artistManagement);
+  if (cacheKey) {
+    if (artistPageCache.size >= 8) artistPageCache.clear();
+    artistPageCache.set(cacheKey, result);
+  }
+  return result;
 }
 
 const hasAvailableAlbumlessMediaStmt = db.prepare<[], { found: number }>(
@@ -882,6 +922,85 @@ function hydrateOrderedTrackIds(
   return library;
 }
 
+type OrderedTrackSongRow = {
+  artist_id: number;
+  id: number;
+  albumId: number;
+  album_title: string;
+  disc_number: number;
+  track_number: number;
+  track_title: string;
+};
+
+function compareArtistSongs(left: OrderedTrackSongRow, right: OrderedTrackSongRow) {
+  return (
+    compareSqliteNoCase(left.album_title, right.album_title) ||
+    left.disc_number - right.disc_number ||
+    left.track_number - right.track_number ||
+    compareSqliteNoCase(left.track_title, right.track_title) ||
+    left.id - right.id ||
+    left.albumId - right.albumId
+  );
+}
+
+function flushArtistSongs(
+  batch: OrderedTrackSongRow[],
+  collected: LibraryAlbumSong[],
+  seen: Set<string>,
+) {
+  if (!batch.length) return;
+  batch.sort(compareArtistSongs);
+  for (const row of batch) {
+    const key = `${row.id}:${row.albumId}`;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    collected.push({ id: row.id, albumId: row.albumId });
+  }
+  batch.length = 0;
+}
+
+function queryOrderedPerAlbumTrackSongs(
+  media: { sql: string; parameters: unknown[] },
+  conditions: string[],
+  parameters: unknown[],
+  boundedLimit: number,
+  boundedOffset: number,
+) {
+  const needed = boundedOffset + boundedLimit;
+  const rows = db
+    .prepare<unknown[], OrderedTrackSongRow>(
+      `SELECT
+         artist.id AS artist_id,
+         track.id AS id,
+         album.id AS albumId,
+         album.title AS album_title,
+         album_track.disc_number AS disc_number,
+         album_track.track_number AS track_number,
+         track.title AS track_title
+       FROM library_artists AS artist INDEXED BY idx_library_artists_sort_name_name
+       JOIN library_albums AS album ON album.artist_id = artist.id
+       JOIN library_album_tracks AS album_track ON album_track.album_id = album.id
+       JOIN library_tracks AS track ON track.id = album_track.track_id
+       WHERE ${[media.sql, ...conditions].join(" AND ")}
+       ORDER BY artist.sort_name COLLATE NOCASE, artist.name COLLATE NOCASE`,
+    )
+    .iterate(...media.parameters, ...parameters);
+  const collected: LibraryAlbumSong[] = [];
+  const seen = new Set<string>();
+  const batch: OrderedTrackSongRow[] = [];
+  let currentArtistId: number | null = null;
+  for (const row of rows) {
+    if (currentArtistId !== null && row.artist_id !== currentArtistId) {
+      flushArtistSongs(batch, collected, seen);
+      if (collected.length >= needed) break;
+    }
+    currentArtistId = row.artist_id;
+    batch.push(row);
+  }
+  if (collected.length < needed) flushArtistSongs(batch, collected, seen);
+  return collected.slice(boundedOffset, boundedOffset + boundedLimit);
+}
+
 function queryTrackPageSongs(
   options: TrackPageOptions,
   sourceFilter: string | null,
@@ -899,6 +1018,15 @@ function queryTrackPageSongs(
     availableOnly,
   );
   const playRanking = options.rankByPlaysFor != null ? [options.rankByPlaysFor] : [];
+  if (perAlbum && !random && !playRanking.length && boundedOffset + boundedLimit <= 500) {
+    return queryOrderedPerAlbumTrackSongs(
+      media,
+      conditions,
+      parameters,
+      boundedLimit,
+      boundedOffset,
+    );
+  }
   const orderBy = trackPageOrderBy(random, playRanking.length > 0, sourceFilter, availableOnly);
   return db
     .prepare<unknown[], LibraryAlbumSong>(

@@ -1,4 +1,4 @@
-import { db } from "../../config/db-sqlite.ts";
+import { db, getLibraryRevision } from "../../config/db-sqlite.ts";
 import { readLibraryMetadata } from "../libraryMetadata.ts";
 import { isAlbumMonitored } from "../albumOwnership.ts";
 import type { LibraryAlbumsRow, LibraryArtistsRow, LibraryMediaFilesRow } from "../../db/rows.ts";
@@ -18,6 +18,7 @@ import {
   normalizePositiveIds,
   normalizeSource,
   parseSources,
+  registerLibraryQueryCache,
   TRACK_OWNERSHIP_BATCH_SIZE,
   type LibraryAvailability,
   type LibraryCanonicalRow,
@@ -266,13 +267,37 @@ function buildLibraryArtistProjectionQuery(options: LibraryArtistProjectionOptio
   };
 }
 
+const artistProjectionCache = registerLibraryQueryCache(
+  new Map<string, ReturnType<typeof libraryArtistProjection>[]>(),
+);
+let artistProjectionVersion: number | undefined;
+
 export function getLibraryArtistProjection(options: LibraryArtistProjectionOptions = {}) {
+  const canCache =
+    !db.inTransaction && options.reference == null && !Array.isArray(options.artistIds);
+  let cacheKey = "";
+  if (canCache) {
+    const version = getLibraryRevision();
+    if (version !== artistProjectionVersion) {
+      artistProjectionCache.clear();
+      artistProjectionVersion = version;
+    }
+    const { normalizedPageSize, normalizedOffset } = resolveArtistProjectionPagination(options);
+    cacheKey = `${normalizedPageSize}:${normalizedOffset}`;
+    const cached = artistProjectionCache.get(cacheKey);
+    if (cached) return cached;
+  }
   const query = buildLibraryArtistProjectionQuery(options);
   const rows = db
     .prepare<unknown[], LibraryArtistProjectionRow>(query.sql)
     .all(...query.parameters);
   const artistManagement = getManagementMap("artist");
-  return rows.map((row) => libraryArtistProjection(row, artistManagement));
+  const result = rows.map((row) => libraryArtistProjection(row, artistManagement));
+  if (canCache) {
+    if (artistProjectionCache.size >= 8) artistProjectionCache.clear();
+    artistProjectionCache.set(cacheKey, result);
+  }
+  return result;
 }
 
 export function getRecentlyAddedLibraryArtists({
