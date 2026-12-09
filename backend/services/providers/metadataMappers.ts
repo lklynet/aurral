@@ -95,12 +95,19 @@ const trackSchema = v.looseObject({
   popular: v.nullish(v.boolean()),
 });
 
+const releaseLabelSchema = v.looseObject({
+  id: text,
+  name: text,
+  catalogNumber: text,
+});
+
 const releaseSchema = v.looseObject({
   id: v.string(),
   title: text,
   status: text,
   country: texts,
   label: texts,
+  labels: v.nullish(v.array(releaseLabelSchema)),
   media: v.nullish(
     v.array(v.looseObject({ format: text, name: text, position: v.nullish(v.number()) })),
   ),
@@ -206,6 +213,50 @@ export const albumSearchResponseSchema = v.looseObject({
 
 export const trackSearchResponseSchema = v.looseObject({
   tracks: v.nullish(v.array(v.unknown())),
+});
+
+export const searchLabelItemSchema = v.looseObject({
+  id: v.string(),
+  name: text,
+  type: text,
+  country: text,
+  disambiguation: text,
+  aliases: texts,
+  releaseCount: v.nullish(v.number()),
+  listeners: v.nullish(v.number()),
+});
+
+export const labelSearchResponseSchema = v.looseObject({
+  labels: v.nullish(v.array(v.unknown())),
+});
+
+const labelReleaseSchema = v.looseObject({
+  id: v.string(),
+  title: text,
+  artistId: text,
+  artistName: text,
+  type: text,
+  secondaryTypes: texts,
+  releaseDate: text,
+  cover: text,
+  catalogNumber: text,
+  listeners: v.nullish(v.number()),
+});
+
+export const labelDetailSchema = v.looseObject({
+  id: v.string(),
+  name: text,
+  type: text,
+  country: text,
+  disambiguation: text,
+  aliases: texts,
+  links: v.nullish(v.array(linkSchema)),
+  releaseCount: v.nullish(v.number()),
+  filteredCount: v.nullish(v.number()),
+  offset: v.nullish(v.number()),
+  limit: v.nullish(v.number()),
+  releases: v.nullish(v.array(labelReleaseSchema)),
+  listeners: v.nullish(v.number()),
 });
 
 export const unifiedSearchResponseSchema = v.looseObject({
@@ -458,12 +509,20 @@ export function toNormalizedTrack(raw: v.InferOutput<typeof trackSchema>) {
 }
 
 export function toNormalizedRelease(raw: v.InferOutput<typeof releaseSchema>) {
+  const labels = (raw.labels ?? []).flatMap((entry) => {
+    const id = clean(entry.id);
+    const name = clean(entry.name);
+    if (!id || !name) return [];
+    const catalogNumber = clean(entry.catalogNumber) || null;
+    return [{ id, name, catalogNumber }];
+  });
   return {
     id: raw.id,
     title: clean(raw.title),
     status: clean(raw.status) || null,
     country: cleanList(raw.country),
     label: cleanList(raw.label),
+    labels,
     media: (raw.media ?? []).map((entry) => ({
       format: clean(entry.format),
       name: clean(entry.name),
@@ -475,6 +534,52 @@ export function toNormalizedRelease(raw: v.InferOutput<typeof releaseSchema>) {
     disambiguation: clean(raw.disambiguation),
   };
 }
+
+export function toNormalizedSearchLabel(raw: v.InferOutput<typeof searchLabelItemSchema>) {
+  return {
+    id: raw.id,
+    name: clean(raw.name),
+    type: clean(raw.type) || null,
+    country: clean(raw.country) || null,
+    disambiguation: clean(raw.disambiguation),
+    aliases: cleanList(raw.aliases),
+    releaseCount: toCount(raw.releaseCount),
+    listeners: toCount(raw.listeners),
+  };
+}
+
+export function toNormalizedLabelDetail(raw: v.InferOutput<typeof labelDetailSchema>) {
+  const releases = (raw.releases ?? []).map((release) => ({
+    id: release.id,
+    title: clean(release.title) || "Untitled Release",
+    artistId: clean(release.artistId) || null,
+    artistName: clean(release.artistName) || "Unknown Artist",
+    type: normalizeType(release.type),
+    secondaryTypes: cleanList(release.secondaryTypes),
+    releaseDate: clean(release.releaseDate) || null,
+    cover: clean(release.cover) || null,
+    catalogNumber: clean(release.catalogNumber) || null,
+    listeners: toCount(release.listeners),
+  }));
+  return {
+    id: raw.id,
+    name: clean(raw.name),
+    type: clean(raw.type) || null,
+    country: clean(raw.country) || null,
+    disambiguation: clean(raw.disambiguation),
+    aliases: cleanList(raw.aliases),
+    links: toNormalizedLinks(raw.links),
+    releaseCount: toCount(raw.releaseCount),
+    filteredCount: raw.filteredCount ?? releases.length,
+    offset: raw.offset ?? 0,
+    limit: raw.limit ?? 100,
+    listeners: toCount(raw.listeners),
+    releases,
+  };
+}
+
+export type NormalizedSearchLabel = ReturnType<typeof toNormalizedSearchLabel>;
+export type NormalizedLabelDetail = ReturnType<typeof toNormalizedLabelDetail>;
 
 export function toNormalizedAlbum(raw: v.InferOutput<typeof albumSchema>) {
   const artists = (raw.artists ?? []).map((artist) => toNormalizedArtist(artist));

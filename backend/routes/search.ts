@@ -4,7 +4,12 @@ import { noCache } from "../middleware/cacheHeaders.ts";
 import { requireAuth } from "../middleware/guards.ts";
 import type { AppEnv } from "../middleware/requestUser.ts";
 import { validate } from "../middleware/validate.ts";
-import { searchAlbums, searchArtists, searchTags } from "../services/searchService.ts";
+import {
+  searchAlbums,
+  searchArtists,
+  searchLabels,
+  searchTags,
+} from "../services/searchService.ts";
 import { resolveStreamingLink } from "../services/streamingLinks.ts";
 import { logger, safeLogDiagnostic } from "../services/logger.ts";
 import {
@@ -45,6 +50,7 @@ export default new Hono<AppEnv>()
         return c.json(await searchAlbums(q, limit, offset, releaseTypes, sort), 200);
       }
       if (scope === "tag") return c.json(await searchTags(q, limit, offset), 200);
+      if (scope === "label") return c.json(await searchLabels(q, limit, offset), 200);
       return c.json(await searchArtists(q, limit, offset), 200);
     } catch (error) {
       return c.json({ error: "Failed to search", message: asAppError(error)?.message }, 500);

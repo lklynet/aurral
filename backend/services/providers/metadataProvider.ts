@@ -23,15 +23,20 @@ import {
   freshReleasesSchema,
   genreSchema,
   idLookupSchema,
+  labelDetailSchema,
+  labelSearchResponseSchema,
   searchAlbumItemSchema,
   searchArtistItemSchema,
+  searchLabelItemSchema,
   searchTrackItemSchema,
   toNormalizedAlbum,
   toNormalizedArtist,
   toNormalizedArtistAlbum,
   toNormalizedFreshReleases,
   toNormalizedGenre,
+  toNormalizedLabelDetail,
   toNormalizedSearchArtist,
+  toNormalizedSearchLabel,
   toNormalizedSearchTrack,
   trackSearchResponseSchema,
   unifiedSearchResponseSchema,
@@ -136,7 +141,14 @@ const musicbrainzReleaseSchema = v.looseObject({
     }),
   ),
   "label-info": v.optional(
-    v.array(v.looseObject({ label: v.nullish(v.looseObject({ name: v.optional(v.string()) })) })),
+    v.array(
+      v.looseObject({
+        "catalog-number": v.nullish(v.string()),
+        label: v.nullish(
+          v.looseObject({ id: v.optional(v.string()), name: v.optional(v.string()) }),
+        ),
+      }),
+    ),
   ),
   media: v.optional(
     v.array(
@@ -945,6 +957,13 @@ function toNormalizedMusicbrainzRelease(raw: v.InferOutput<typeof musicbrainzRel
           .filter(Boolean),
       ),
     ],
+    labels: (raw["label-info"] ?? []).flatMap((entry) => {
+      const id = String(entry.label?.id || "").trim();
+      const name = String(entry.label?.name || "").trim();
+      if (!id || !name) return [];
+      const catalogNumber = String(entry["catalog-number"] || "").trim() || null;
+      return [{ id, name, catalogNumber }];
+    }),
     media: media.map((medium, index) => ({
       format: String(medium.format || "").trim(),
       name: String(medium.title || "").trim(),
@@ -1174,6 +1193,51 @@ export async function getGenreBySlug(slug: string, { signal }: MetadataRequestOp
     return toNormalizedGenre(data);
   } catch (error) {
     signal?.throwIfAborted();
+    if (isMetadataNotFoundError(error)) return null;
+    throw error;
+  }
+}
+
+const LABEL_RELEASE_TYPES = new Set(["Album", "EP", "Single"]);
+const LABEL_SORT_MODES = new Set(["dateDesc", "dateAsc", "popular", "titleAsc"]);
+
+function buildLabelQueryParams(options: {
+  limit?: number;
+  offset?: number;
+  type?: string;
+  sort?: string;
+}): Record<string, string | number> {
+  const limit = Math.min(Math.max(1, Math.trunc(options.limit ?? 100)), 100);
+  const offset = Math.max(0, Math.trunc(options.offset ?? 0));
+  return {
+    limit,
+    offset,
+    ...(options.type && LABEL_RELEASE_TYPES.has(options.type) && { type: options.type }),
+    ...(options.sort && LABEL_SORT_MODES.has(options.sort) && { sort: options.sort }),
+  };
+}
+
+export async function getLabelByMbid(
+  mbid: string,
+  options: MetadataRequestOptions & {
+    limit?: number;
+    offset?: number;
+    type?: string;
+    sort?: string;
+  } = {},
+) {
+  const normalized = String(mbid || "").trim();
+  if (!UUID_REGEX.test(normalized)) return null;
+  try {
+    const data = await request(
+      labelDetailSchema,
+      `/v1/label/${encodeURIComponent(normalized)}`,
+      buildLabelQueryParams(options),
+      { signal: options.signal },
+    );
+    return toNormalizedLabelDetail(data);
+  } catch (error) {
+    options.signal?.throwIfAborted();
     if (isMetadataNotFoundError(error)) return null;
     throw error;
   }
@@ -1746,6 +1810,30 @@ export async function searchTracks(
     service: "Metadata",
     endpoint: "/v1/search/track",
   }).map(toNormalizedSearchTrack);
+}
+
+export async function searchLabels(
+  query: string,
+  options: { limit?: number; offset?: number; signal?: AbortSignal } = {},
+) {
+  const limit = options.limit ?? 24;
+  const offset = options.offset ?? 0;
+  const data = await request(
+    labelSearchResponseSchema,
+    "/v1/search/label",
+    { q: searchText(query), limit: SEARCH_WINDOW },
+    { signal: options.signal },
+  );
+  const items = readMany(searchLabelItemSchema, data.labels ?? [], {
+    service: "Metadata",
+    endpoint: "/v1/search/label",
+  }).map(toNormalizedSearchLabel);
+  return {
+    query,
+    count: items.length,
+    offset,
+    items: items.slice(offset, offset + limit),
+  };
 }
 
 type ArtistLike = { id?: string | null; name?: string; aliases?: string[] } | null | undefined;

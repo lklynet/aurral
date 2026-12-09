@@ -128,6 +128,32 @@ async function resolvePreviewArtistInfo(
   };
 }
 
+type ReleaseLike =
+  | Awaited<ReturnType<typeof getAlbumByMbid>>["releases"][number]
+  | null
+  | undefined;
+
+function extractReleaseLabels(release: ReleaseLike) {
+  if (!release) return [];
+  if (release.labels.length > 0) {
+    const byId = new Map<
+      string,
+      { id: string | null; name: string; catalogNumber: string | null }
+    >();
+    for (const entry of release.labels) {
+      if (!byId.has(entry.id)) {
+        byId.set(entry.id, {
+          id: entry.id,
+          name: entry.name,
+          catalogNumber: entry.catalogNumber,
+        });
+      }
+    }
+    return [...byId.values()];
+  }
+  return release.label.map((name) => ({ id: null, name, catalogNumber: null }));
+}
+
 export default new Hono<AppEnv>()
   .basePath("/artists")
   .get("/release-group/:mbid", cacheFor(3600), async (c) => {
@@ -139,10 +165,12 @@ export default new Hono<AppEnv>()
 
       const album = await getAlbumByMbid(mbid);
       const primaryArtist = Array.isArray(album.artists) ? album.artists[0] : null;
+      const primaryRelease = chooseAlbumEdition(album, undefined);
       return c.json(
         {
           ...toLegacyReleaseGroupSummary(album, primaryArtist),
           genres: Array.isArray(album.genres) ? album.genres : [],
+          labels: extractReleaseLabels(primaryRelease),
           overview: album.overview || "",
           coverUrl: resolveReleaseGroupCoverUrl(mbid, album),
         },
@@ -235,6 +263,8 @@ export default new Hono<AppEnv>()
       const group = await getAlbumByMbid(mbid, { withFallbackReleases: true });
       const current = libraryRelease(group);
       const editions = albumEditions(group, current);
+      const releaseById = new Map(group.releases.map((release) => [release.id, release]));
+      const libraryId = editionOf(editions, current)?.id ?? null;
       return c.json(
         {
           editions: editions.map(({ id, name, date, trackCount }) => ({
@@ -242,8 +272,11 @@ export default new Hono<AppEnv>()
             name,
             date,
             trackCount,
+            labels: extractReleaseLabels(
+              id === libraryId && current ? current : releaseById.get(id),
+            ),
           })),
-          library: editionOf(editions, current)?.id ?? null,
+          library: libraryId,
         },
         200,
       );

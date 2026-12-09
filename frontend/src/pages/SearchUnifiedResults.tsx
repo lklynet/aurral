@@ -55,6 +55,7 @@ export function hasUnifiedResults(sections: Sections, filter: UnifiedFilter) {
       sections.playlists.length,
     );
   }
+  if (filter === "labels") return false;
   const items = {
     tracks: sections.songs,
     albums,
@@ -204,6 +205,7 @@ export default function SearchUnifiedResults({
       </div>
     );
   }
+  if (filter === "labels") return null;
 
   const { top } = sections;
   const notTop = (items: SearchItem[]) =>
