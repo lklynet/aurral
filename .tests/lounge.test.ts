@@ -743,4 +743,76 @@ describe("lounge service", () => {
       assert.equal(lockedRes.status, 403);
     }
   });
+
+  it("streams host-accessible playlist job tracks to guests and signed-in listeners without leaking job IDs", () => {
+    let hostCanAccessPlaylists = true;
+    const manager = createLoungeManager({
+      buildInviteUrl: (token) => `https://aurral.org/l/inst123456789012/${token}`,
+      resolvePlaylistJobFile: (hostUserId, jobId) =>
+        hostUserId === 1 && hostCanAccessPlaylists && jobId === "flow-job-1"
+          ? { path: "/flows/daily/fire-it-up.flac", format: "flac" }
+          : null,
+    });
+
+    const hosted = manager.createLounge({
+      hostUserId: 1,
+      hostName: "Lee",
+      playback: {
+        currentTrack: {
+          entryId: "flow-1",
+          title: "Fire It Up",
+          artist: "Modest Mouse",
+          album: "We Were Dead Before the Ship Even Sank",
+          playlistJobId: "flow-job-1",
+        },
+        isPlaying: true,
+        positionMs: 12_000,
+      },
+      queue: [
+        {
+          entryId: "flow-denied",
+          title: "Private Track",
+          artist: "Other",
+          album: "Other",
+          playlistJobId: "other-user-job",
+        },
+      ],
+    });
+
+    assert.equal(hosted.playback.currentTrack?.guestStreamable, true);
+    assert.equal("playlistJobId" in (hosted.playback.currentTrack ?? {}), false);
+    assert.equal(hosted.queue[0]?.guestStreamable, false);
+
+    const shareToken = hosted.inviteUrl!.split("/").at(-1)!;
+    const guest = manager.joinAsGuest(shareToken, {
+      code: hosted.accessCode!,
+      displayName: "Maya",
+      clientIp: "198.51.100.9",
+    });
+
+    assert.equal(guest.lounge.playback.currentTrack?.guestStreamable, true);
+    assert.equal("playlistJobId" in (guest.lounge.playback.currentTrack ?? {}), false);
+
+    const stream = manager.resolveGuestStreamEntry(shareToken, guest.guestToken, "flow-1");
+    assert.deepEqual(stream?.file, { path: "/flows/daily/fire-it-up.flac", format: "flac" });
+    assert.equal(
+      manager.resolveGuestStreamEntry(shareToken, guest.guestToken, "flow-denied"),
+      null,
+    );
+
+    assert.throws(
+      () => manager.resolveUserStreamEntry(hosted.id, 2, "flow-1"),
+      (error: unknown) => error instanceof LoungeError && error.status === 403,
+    );
+    manager.joinAsUser(hosted.id, { userId: 2, name: "Sam" });
+    const listenerStream = manager.resolveUserStreamEntry(hosted.id, 2, "flow-1");
+    assert.deepEqual(listenerStream?.file, {
+      path: "/flows/daily/fire-it-up.flac",
+      format: "flac",
+    });
+
+    hostCanAccessPlaylists = false;
+    assert.equal(manager.resolveGuestStreamEntry(shareToken, guest.guestToken, "flow-1"), null);
+    assert.equal(manager.resolveUserStreamEntry(hosted.id, 2, "flow-1"), null);
+  });
 });

@@ -242,6 +242,7 @@ export function normalizePlaylistQueueTrack(
       durationMs: track.durationMs,
       libraryTrackId: track.libraryTrackId,
       libraryAlbumId: track.libraryAlbumId,
+      libraryArtistId: track.libraryArtistId,
       favoriteId: track.favoriteId,
       recordHistory: track.recordHistory !== false,
       isPreview: track.isPreview,

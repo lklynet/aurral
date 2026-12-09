@@ -56,7 +56,13 @@ export type PlaylistPanelTrack = Pick<
   PlaylistTrackRow,
   "id" | "artistName" | "trackName" | "status" | "streamUrl"
 > &
-  Partial<PlaylistTrackRow> & { isPreview?: boolean; resolvesLinks?: boolean };
+  Partial<Omit<PlaylistTrackRow, "libraryTrackId" | "libraryAlbumId" | "libraryArtistId">> & {
+    libraryTrackId?: number | null;
+    libraryAlbumId?: number | null;
+    libraryArtistId?: number | null;
+    isPreview?: boolean;
+    resolvesLinks?: boolean;
+  };
 
 export type PlaylistTrackTarget =
   | { mode: "new"; name: string }

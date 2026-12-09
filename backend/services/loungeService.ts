@@ -1,5 +1,7 @@
 import crypto from "node:crypto";
+import path from "node:path";
 import { db } from "../config/db-sqlite.ts";
+import { userOps } from "../db/helpers/index.ts";
 import type {
   LibraryAlbumsRow,
   LibraryArtistsRow,
@@ -29,6 +31,9 @@ import {
   type LoungeSummary,
   type LoungeTrack,
 } from "../../lib/lounge.ts";
+import { hasPermission, toResolvedUser } from "./auth.ts";
+import { downloadTracker } from "./downloadJobs/downloadTracker.ts";
+import { canAccessJob } from "./downloadJobs/jobAccess.ts";
 import { hasPeerLocalAlbum, resolvePeerStreamFile } from "./friendLibraries/peerExport.ts";
 import {
   getLibraryAlbumSummaryPage,
@@ -65,6 +70,7 @@ export type LoungeTrackInput = {
   libraryTrackId?: number | null;
   libraryAlbumId?: number | null;
   libraryArtistId?: number | null;
+  playlistJobId?: string | null;
   trackMbid?: string | null;
   albumMbid?: string | null;
   artistMbid?: string | null;
@@ -169,6 +175,21 @@ function optionalDurationMs(value: number | null | undefined): number | null {
 function defaultIsLocalTrackPlayable(albumId: number | null, trackId: number | null) {
   if (!isPositiveInt(albumId) || !isPositiveInt(trackId)) return false;
   return Boolean(resolvePeerStreamFile(albumId, trackId));
+}
+
+function defaultResolvePlaylistJobFile(
+  hostUserId: number,
+  jobId: string,
+): { path: string; format: string | null } | null {
+  const job = downloadTracker.getJob(jobId);
+  if (!job || job.status !== "done" || !job.finalPath) return null;
+  const hostUser = hostUserId > 0 ? toResolvedUser(userOps.getUserById(hostUserId)) : undefined;
+  if (hostUserId > 0 && (!hostUser || !hasPermission(hostUser, "accessPlaylists"))) return null;
+  if (!canAccessJob(hostUser ?? undefined, job)) return null;
+  return {
+    path: job.finalPath,
+    format: path.extname(job.finalPath).slice(1).toLowerCase() || null,
+  };
 }
 
 function defaultResolveLocalTrack(albumId: number, trackId: number): LocalPlayableTrackRow | null {
@@ -429,6 +450,7 @@ type InternalLounge = {
   guestQueueEnabled: boolean;
   playback: LoungePlaybackState;
   queue: LoungeTrack[];
+  playlistJobIdByEntryId: Map<string, string>;
   participants: Map<string, LoungeParticipant>;
   userParticipantIds: Map<number, string>;
   guestSessionsByToken: Map<string, GuestSession>;
@@ -442,6 +464,10 @@ export type LoungeManagerHooks = {
   buildInviteUrl?: (shareToken: string) => string;
   getTunnelState?: () => string;
   isLocalTrackPlayable?: (albumId: number | null, trackId: number | null) => boolean;
+  resolvePlaylistJobFile?: (
+    hostUserId: number,
+    jobId: string,
+  ) => { path: string; format: string | null } | null;
   resolveLocalTrack?: (albumId: number, trackId: number) => LocalPlayableTrackRow | null;
   searchLocalTracks?: (query: string, limit: number) => LoungeGuestSearchResult[];
   searchLocalLibrary?: (query: string, limit: number) => LoungeSearchResponse;
@@ -486,6 +512,7 @@ function resolveManagerDependencies(hooks: LoungeManagerHooks) {
       ((shareToken: string) => `${SHARE_ORIGIN}/l/${getShareInstance().id}/${shareToken}`),
     getTunnelState: hooks.getTunnelState ?? (() => getShareTunnelState()),
     isLocalTrackPlayable: hooks.isLocalTrackPlayable ?? defaultIsLocalTrackPlayable,
+    resolvePlaylistJobFile: hooks.resolvePlaylistJobFile ?? defaultResolvePlaylistJobFile,
     resolveLocalTrack: hooks.resolveLocalTrack ?? defaultResolveLocalTrack,
     hasLocalAlbum: hooks.hasLocalAlbum ?? hasPeerLocalAlbum,
     ...resolveBrowseHooks(hooks),
@@ -537,6 +564,7 @@ export function createLoungeManager(hooks: LoungeManagerHooks = {}) {
     buildInviteUrl,
     getTunnelState,
     isLocalTrackPlayable,
+    resolvePlaylistJobFile,
     resolveLocalTrack,
     hasLocalAlbum,
     searchLocalLibrary,
@@ -565,12 +593,22 @@ export function createLoungeManager(hooks: LoungeManagerHooks = {}) {
   });
 
   const toLoungeTrack = (
+    hostUserId: number,
     input: LoungeTrackInput,
     addedBy: LoungeAddedBy,
+    playlistJobs: Map<string, string>,
     existingByEntryId?: Map<string, LoungeTrack>,
   ): LoungeTrack => {
     const libraryAlbumId = optionalPositiveInt(input.libraryAlbumId);
     const libraryTrackId = optionalPositiveInt(input.libraryTrackId);
+    const localPlayable = isLocalTrackPlayable(libraryAlbumId, libraryTrackId);
+    const rawPlaylistJobId = optionalTrimmed(input.playlistJobId);
+    const hasPlaylistJob = Boolean(
+      rawPlaylistJobId && resolvePlaylistJobFile(hostUserId, rawPlaylistJobId),
+    );
+    if (hasPlaylistJob && rawPlaylistJobId) {
+      playlistJobs.set(input.entryId, rawPlaylistJobId);
+    }
     return {
       entryId: input.entryId,
       title: input.title.trim().slice(0, 300) || "Untitled track",
@@ -584,7 +622,7 @@ export function createLoungeManager(hooks: LoungeManagerHooks = {}) {
       albumMbid: optionalTrimmed(input.albumMbid),
       artistMbid: optionalTrimmed(input.artistMbid),
       artworkUrl: optionalTrimmed(input.artworkUrl),
-      guestStreamable: isLocalTrackPlayable(libraryAlbumId, libraryTrackId),
+      guestStreamable: localPlayable || hasPlaylistJob,
       addedBy: existingByEntryId?.get(input.entryId)?.addedBy ?? addedBy,
     };
   };
@@ -823,6 +861,7 @@ export function createLoungeManager(hooks: LoungeManagerHooks = {}) {
         updatedAtMs: timestamp,
       },
       queue: [],
+      playlistJobIdByEntryId: new Map(),
       participants: new Map(),
       userParticipantIds: new Map([[input.hostUserId, hostParticipantId]]),
       guestSessionsByToken: new Map(),
@@ -832,12 +871,14 @@ export function createLoungeManager(hooks: LoungeManagerHooks = {}) {
     };
 
     const hostTag = hostAddedBy(lounge);
+    const playlistJobs = new Map<string, string>();
     lounge.playback.currentTrack = input.playback.currentTrack
-      ? toLoungeTrack(input.playback.currentTrack, hostTag)
+      ? toLoungeTrack(input.hostUserId, input.playback.currentTrack, hostTag, playlistJobs)
       : null;
     lounge.queue = input.queue
       .slice(0, LOUNGE_MAX_QUEUE_ITEMS)
-      .map((item) => toLoungeTrack(item, hostTag));
+      .map((item) => toLoungeTrack(input.hostUserId, item, hostTag, playlistJobs));
+    lounge.playlistJobIdByEntryId = playlistJobs;
     lounge.participants.set(hostParticipantId, {
       id: hostParticipantId,
       name: hostName,
@@ -991,9 +1032,16 @@ export function createLoungeManager(hooks: LoungeManagerHooks = {}) {
     const hostTag = hostAddedBy(lounge);
     const timestamp = now();
 
+    const playlistJobs = new Map<string, string>();
     lounge.playback = {
       currentTrack: input.playback.currentTrack
-        ? toLoungeTrack(input.playback.currentTrack, hostTag, existingByEntryId)
+        ? toLoungeTrack(
+            lounge.hostUserId,
+            input.playback.currentTrack,
+            hostTag,
+            playlistJobs,
+            existingByEntryId,
+          )
         : null,
       isPlaying: Boolean(input.playback.isPlaying),
       positionMs: Math.max(0, Math.round(input.playback.positionMs || 0)),
@@ -1001,7 +1049,10 @@ export function createLoungeManager(hooks: LoungeManagerHooks = {}) {
     };
     lounge.queue = input.queue
       .slice(0, LOUNGE_MAX_QUEUE_ITEMS)
-      .map((item) => toLoungeTrack(item, hostTag, existingByEntryId));
+      .map((item) =>
+        toLoungeTrack(lounge.hostUserId, item, hostTag, playlistJobs, existingByEntryId),
+      );
+    lounge.playlistJobIdByEntryId = playlistJobs;
     lounge.revision += 1;
 
     broadcastLoungeState(lounge);
@@ -1478,19 +1529,34 @@ export function createLoungeManager(hooks: LoungeManagerHooks = {}) {
     return lounge.queue.find((item) => item.entryId === entryId) ?? null;
   };
 
+  const resolveScopedStreamEntry = (lounge: InternalLounge, entryId: string) => {
+    const entry = findScopedLoungeTrack(lounge, entryId);
+    if (!entry) return null;
+    const jobId = lounge.playlistJobIdByEntryId.get(entry.entryId);
+    const file =
+      (isPositiveInt(entry.libraryAlbumId) && isPositiveInt(entry.libraryTrackId)
+        ? resolvePeerStreamFile(entry.libraryAlbumId, entry.libraryTrackId)
+        : null) ?? (jobId ? resolvePlaylistJobFile(lounge.hostUserId, jobId) : null);
+    if (!file) return null;
+    return { entry, file };
+  };
+
+  const resolveUserStreamEntry = (loungeId: string, userId: number, entryId: string) => {
+    const lounge = loungesById.get(loungeId);
+    if (!lounge) throw new LoungeError(404, "not_found", "Lounge not found.");
+    if (!lounge.userParticipantIds.has(userId)) {
+      throw new LoungeError(403, "not_in_lounge", "Join the Lounge to stream tracks.");
+    }
+    return resolveScopedStreamEntry(lounge, entryId);
+  };
+
   const resolveGuestStreamEntry = (
     shareToken: string,
     guestToken: string | null | undefined,
     entryId: string,
   ) => {
     const { lounge } = requireGuest(shareToken, guestToken);
-    const entry = findScopedLoungeTrack(lounge, entryId);
-    if (!entry || !isPositiveInt(entry.libraryAlbumId) || !isPositiveInt(entry.libraryTrackId)) {
-      return null;
-    }
-    const file = resolvePeerStreamFile(entry.libraryAlbumId, entry.libraryTrackId);
-    if (!file) return null;
-    return { entry, file };
+    return resolveScopedStreamEntry(lounge, entryId);
   };
 
   const resolveGuestArtworkAlbum = (
@@ -1551,6 +1617,7 @@ export function createLoungeManager(hooks: LoungeManagerHooks = {}) {
     getGuestArtistAlbums,
     getGuestAlbumDetail,
     enqueueAsGuest,
+    resolveUserStreamEntry,
     resolveGuestStreamEntry,
     resolveGuestArtworkAlbum,
     resolveGuestTime,

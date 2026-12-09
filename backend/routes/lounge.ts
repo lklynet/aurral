@@ -5,6 +5,8 @@ import { requireStreamAuth } from "../middleware/guards.ts";
 import type { AppEnv } from "../middleware/requestUser.ts";
 import { validate } from "../middleware/validate.ts";
 import { LoungeError, loungeService } from "../services/loungeService.ts";
+import { streamQuery, streamSubsonicAudio } from "../services/subsonicTranscodeService.ts";
+import { sendViaNode } from "./shared/sendViaNode.ts";
 
 const shortString = (max: number) => v.pipe(v.string(), v.maxLength(max));
 const nonEmptyShort = (max: number) =>
@@ -20,6 +22,7 @@ const trackInputSchema = v.object({
   libraryTrackId: v.optional(v.nullable(positiveInt)),
   libraryAlbumId: v.optional(v.nullable(positiveInt)),
   libraryArtistId: v.optional(v.nullable(positiveInt)),
+  playlistJobId: v.optional(v.nullable(shortString(128))),
   trackMbid: v.optional(v.nullable(shortString(64))),
   albumMbid: v.optional(v.nullable(shortString(64))),
   artistMbid: v.optional(v.nullable(shortString(64))),
@@ -173,6 +176,21 @@ export default new Hono<AppEnv>()
       body.tracks,
     );
     return c.json(result, 201);
+  })
+  .get("/:id/stream/:entryId", validate("query", streamQuery), async (c) => {
+    const resolved = loungeService.resolveUserStreamEntry(
+      c.req.param("id"),
+      loungeActor(c).id,
+      c.req.param("entryId"),
+    );
+    if (!resolved) return c.json({ error: "Track not found" }, 404);
+    const sent = await sendViaNode(
+      c,
+      streamSubsonicAudio,
+      resolved.file.path,
+      c.req.valid("query"),
+    );
+    return sent || c.json({ error: "Track file missing" }, 404);
   })
   .delete("/:id/queue/:entryId", (c) => {
     const lounge = loungeService.removeQueuedTrack(
