@@ -24,14 +24,13 @@ export function usePluginActions() {
     enabled: Boolean(user),
     staleTime: ACTIONS_STALE_MS,
   });
-  return (target: ActionTarget, json: ActionTargetInput): LibraryMenuItem[] =>
-    (actions.data?.actions ?? [])
+  return (target: ActionTarget, json: ActionTargetInput): LibraryMenuItem[] => {
+    const items: LibraryMenuItem[] = (actions.data?.actions ?? [])
       .filter((action) => action.target === target)
-      .map((action, index) => ({
+      .map((action) => ({
         id: `plugin-${action.pluginId}-${action.id}`,
         label: action.label,
         icon: Puzzle,
-        separatorBefore: index === 0,
         onSelect: async () => {
           try {
             const result = await parseResponse(
@@ -44,6 +43,18 @@ export function usePluginActions() {
           }
         },
       }));
+    if (items.length > 2) {
+      return [
+        {
+          id: "plugins",
+          label: "Plugins",
+          icon: Puzzle,
+          submenuItems: items,
+        },
+      ];
+    }
+    return items;
+  };
 }
 
 export function usePlaylistPluginActions(playlistId: string) {
@@ -56,7 +67,7 @@ export function usePluginActionResults() {
   useWebSocketChannel(
     "plugins",
     (message) => {
-      if (message?.type !== "plugin_action_finished") return;
+      if (message.type !== "plugin_action_finished") return;
       if (message.ok) showSuccess(message.message);
       else showError(message.message);
     },

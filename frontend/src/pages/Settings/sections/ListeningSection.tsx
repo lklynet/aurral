@@ -126,6 +126,11 @@ function useScrobbleActions(provider: ScrobbleProvider) {
   return { busy, run, refresh, disconnect };
 }
 
+function tokenDetailNote(provider: ScrobbleProvider, status: ConnectionStatus) {
+  if (status?.connected === true) return `${connectedLabel(status)}.`;
+  return provider === "koito" ? "Uses the Koito URL above." : undefined;
+}
+
 function TokenDetail({
   provider,
   status,
@@ -134,16 +139,24 @@ function TokenDetail({
   status: ConnectionStatus;
 }) {
   const connected = status?.connected === true;
+  const isKoito = provider === "koito";
   const { busy, run, disconnect } = useScrobbleActions(provider);
   const [token, setToken] = useState("");
+  const [serverUrl, setServerUrl] = useState(
+    provider === "listenbrainz" ? (status?.baseUrl ?? "") : "",
+  );
   const label = PROVIDER_LABELS[provider];
 
   const connect = async () => {
     const linked = await run(
       () =>
-        provider === "koito"
+        isKoito
           ? parseResponse(scrobblingClient.koito.link.$put({ json: { token } }))
-          : parseResponse(scrobblingClient.listenbrainz.link.$put({ json: { token } })),
+          : parseResponse(
+              scrobblingClient.listenbrainz.link.$put({
+                json: { token, url: serverUrl.trim() || undefined },
+              }),
+            ),
       `${label} connected.`,
       `Couldn't connect ${label}`,
     );
@@ -151,26 +164,33 @@ function TokenDetail({
   };
 
   return (
-    <SettingsGroup
-      title="Scrobbling"
-      note={
-        connected
-          ? `${connectedLabel(status)}.`
-          : provider === "koito"
-            ? "Uses the Koito URL above."
-            : undefined
-      }
-    >
+    <SettingsGroup title="Scrobbling" note={tokenDetailNote(provider, status)}>
       <form
         onSubmit={(event) => {
           event.preventDefault();
           void connect();
         }}
       >
+        {isKoito ? null : (
+          <SettingsRow
+            label="Server URL"
+            htmlFor="scrobble-server-url"
+            help="Leave empty for ListenBrainz.org, or enter a compatible server URL."
+          >
+            <SettingsInput
+              id="scrobble-server-url"
+              type="url"
+              autoComplete="off"
+              placeholder="https://api.listenbrainz.org"
+              value={serverUrl}
+              onChange={(event) => setServerUrl(event.target.value)}
+            />
+          </SettingsRow>
+        )}
         <SettingsRow
-          label={provider === "koito" ? "API key" : "User token"}
+          label={isKoito ? "API key" : "User token"}
           htmlFor="scrobble-token"
-          help={provider === "listenbrainz" ? "Find it in your ListenBrainz settings." : undefined}
+          help={isKoito ? undefined : "Find it in your ListenBrainz settings."}
         >
           <SettingsInput
             id="scrobble-token"
@@ -201,6 +221,28 @@ function TokenDetail({
   );
 }
 
+function formatImportedHistoryStatus(spotify: unknown) {
+  if (spotify === undefined) return null;
+  if (spotify) return { label: "History" };
+  return { label: "Not set up", tone: "muted" as const };
+}
+
+function ScrobbleStatusSection({
+  provider,
+  isError,
+  data,
+}: {
+  provider: ScrobbleProvider;
+  isError: boolean;
+  data: ReturnType<typeof useScrobbleStatus>["data"];
+}) {
+  if (isError) {
+    return <SettingsNote tone="warning">Couldn&apos;t load scrobbling.</SettingsNote>;
+  }
+  if (!data) return null;
+  return <TokenDetail provider={provider} status={data[provider]} />;
+}
+
 function ServiceDetail({ provider }: { provider: ScrobbleProvider }) {
   const { history, save } = useListenHistory();
   const scrobbleStatus = useScrobbleStatus();
@@ -225,11 +267,11 @@ function ServiceDetail({ provider }: { provider: ScrobbleProvider }) {
           />
         </SettingsRow>
       </SettingsGroup>
-      {scrobbleStatus.isError ? (
-        <SettingsNote tone="warning">Couldn&apos;t load scrobbling.</SettingsNote>
-      ) : !scrobbleStatus.data ? null : (
-        <TokenDetail provider={provider} status={scrobbleStatus.data[provider]} />
-      )}
+      <ScrobbleStatusSection
+        provider={provider}
+        isError={scrobbleStatus.isError}
+        data={scrobbleStatus.data}
+      />
     </SettingsPage>
   );
 }
@@ -515,13 +557,7 @@ export function ListeningSection() {
         <SettingsServiceRow
           to="listening/spotify"
           name="Imported history"
-          status={
-            spotify === undefined
-              ? null
-              : spotify
-                ? { label: "History" }
-                : { label: "Not set up", tone: "muted" }
-          }
+          status={formatImportedHistoryStatus(spotify)}
         />
         {shownHistoryServers.map((id) => (
           <SettingsServiceRow

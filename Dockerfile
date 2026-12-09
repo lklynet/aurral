@@ -1,10 +1,10 @@
-FROM node:26.13.1-trixie-slim@sha256:abe7e5a82b61a8ef67b315b85497c9e65173387ccf2f4a029248184b8e020be5 AS node-base
+FROM node:26.14.0-trixie-slim@sha256:0266f6c9d930c7e62881a56f737231ea23fc02b0e96703da0784a09032f71389 AS node-base
 
-FROM ghcr.io/voidzero-dev/vite-plus:1.8.0@sha256:648c4e90a1da9f9376ff869e9c1f823faeabc953a0213a67748bbdbdf90b31ae AS vite-plus
+FROM ghcr.io/voidzero-dev/vite-plus:1.9.0@sha256:31298f327abbf5956873e1be92ae9f3d94847c1f1c8d9232b5cee713f91fd519 AS vite-plus
 
 FROM mwader/static-ffmpeg:9.1@sha256:dd09509d8c2152bfa601c8c20e3dd166bde906d37951b9f7e8bbd922267f5ac9 AS ffmpeg
 
-FROM cloudflare/cloudflared:2026.11.2@sha256:55c7e3e8d89d5e8d20b75a82f3602cbf98e06db406e73e282073cfdc5a9a3af6 AS cloudflared
+FROM cloudflare/cloudflared:2026.12.0@sha256:cfe98613e211b393c5dd7dfd7adc4d302a16d87d7601b5f193edf343cc1e0254 AS cloudflared
 
 FROM vite-plus AS builder
 
@@ -63,8 +63,8 @@ RUN --mount=from=cloudflared,target=/src \
     cp /src/usr/local/bin/cloudflared /cloudflared/usr/local/bin/ && \
     find /cloudflared -exec touch -d @0 {} +
 
-ADD --chmod=755 --checksum=sha256:e8665ed64d6b9172773e812f891fb707a0cb1ee8d9ef4fc1acb00cabee4c5256 \
-    https://github.com/yt-dlp/yt-dlp/releases/download/2026.11.23/yt-dlp \
+ADD --chmod=755 --checksum=sha256:72dc239eb5d7706361f166198753981d5353ef2d44672d0a5034a57ce595b26d \
+    https://github.com/yt-dlp/yt-dlp/releases/download/2026.12.06/yt-dlp \
     /yt-dlp/usr/local/bin/yt-dlp
 RUN find /yt-dlp -exec touch -d @0 {} +
 

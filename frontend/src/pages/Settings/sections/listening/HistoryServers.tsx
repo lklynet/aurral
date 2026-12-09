@@ -82,6 +82,130 @@ export const historyNote = (server: HistoryServer) =>
       : "Importing",
   ].join(". ");
 
+function HistoryServerBody({
+  canConnect,
+  server,
+  fields,
+  url,
+  username,
+  secret,
+  busy,
+  disconnecting,
+  onUrlChange,
+  onUsernameChange,
+  onSecretChange,
+  onConnect,
+  onSync,
+  onImportFavorites,
+  onDisconnect,
+}: {
+  canConnect: boolean;
+  server: HistoryServer | undefined;
+  fields: (typeof FIELDS)[LoginHistoryServer];
+  url: string;
+  username: string;
+  secret: string;
+  busy: boolean;
+  disconnecting: boolean;
+  onUrlChange: (url: string) => void;
+  onUsernameChange: (username: string) => void;
+  onSecretChange: (secret: string) => void;
+  onConnect: () => void;
+  onSync: () => void;
+  onImportFavorites?: () => void;
+  onDisconnect: (deletePlays: boolean) => void;
+}) {
+  if (!canConnect) {
+    if (server) {
+      return (
+        <SettingsActions>
+          <HistoryServerActions
+            busy={busy}
+            disconnecting={disconnecting}
+            onSync={onSync}
+            onImportFavorites={onImportFavorites}
+            onDisconnect={onDisconnect}
+            label={fields.label}
+          />
+        </SettingsActions>
+      );
+    }
+    return <SettingsNote>Only admins can connect {fields.label}.</SettingsNote>;
+  }
+  const canSubmit =
+    !busy && Boolean(url.trim()) && Boolean(username.trim()) && Boolean(server || secret);
+  return (
+    <form
+      onSubmit={(event) => {
+        event.preventDefault();
+        onConnect();
+      }}
+    >
+      <SettingsRow label="Server URL" htmlFor="history-server-url">
+        <SettingsInput
+          id="history-server-url"
+          type="url"
+          placeholder={fields.url}
+          autoComplete="off"
+          value={url}
+          onChange={(event) => onUrlChange(event.target.value)}
+        />
+      </SettingsRow>
+      <SettingsRow label={fields.username} htmlFor="history-server-username">
+        <SettingsInput
+          id="history-server-username"
+          type="text"
+          autoComplete="off"
+          value={username}
+          onChange={(event) => onUsernameChange(event.target.value)}
+        />
+      </SettingsRow>
+      <SettingsRow label={fields.secret} htmlFor="history-server-secret">
+        <SettingsInput
+          id="history-server-secret"
+          type="password"
+          autoComplete="off"
+          placeholder={server ? "••••••••••••" : undefined}
+          value={secret}
+          onChange={(event) => onSecretChange(event.target.value)}
+        />
+      </SettingsRow>
+      <SettingsActions>
+        <button type="submit" className="btn btn-secondary btn-sm" disabled={!canSubmit}>
+          {server ? `Update ${fields.label}` : `Connect ${fields.label}`}
+        </button>
+        {server ? (
+          <HistoryServerActions
+            busy={busy}
+            disconnecting={disconnecting}
+            onSync={onSync}
+            onImportFavorites={onImportFavorites}
+            onDisconnect={onDisconnect}
+            label={fields.label}
+          />
+        ) : null}
+      </SettingsActions>
+    </form>
+  );
+}
+
+function HistoryServerNotices({
+  isError,
+  label,
+  lastError,
+}: {
+  isError: boolean;
+  label: string;
+  lastError?: string | null;
+}) {
+  return (
+    <>
+      {isError ? <SettingsNote tone="warning">Couldn&apos;t load {label}.</SettingsNote> : null}
+      {lastError ? <SettingsNote tone="warning">{lastError}</SettingsNote> : null}
+    </>
+  );
+}
+
 export function HistoryServerDetail({ provider }: { provider: LoginHistoryServer }) {
   const { user, hasPermission } = useAuth();
   const { showSuccess, showError } = useToast();
@@ -163,85 +287,35 @@ export function HistoryServerDetail({ provider }: { provider: LoginHistoryServer
     },
     onError: fail(`Couldn't disconnect ${fields.label}`),
   });
-  const busy = connect.isPending || sync.isPending || favorites.isPending || disconnect.isPending;
+  const busy = [connect.isPending, sync.isPending, favorites.isPending, disconnect.isPending].some(
+    Boolean,
+  );
 
   return (
     <SettingsPage title={fields.label} back="Listening">
-      {servers.isError ? (
-        <SettingsNote tone="warning">Couldn&apos;t load {fields.label}.</SettingsNote>
-      ) : null}
-      {server?.lastError ? <SettingsNote tone="warning">{server.lastError}</SettingsNote> : null}
+      <HistoryServerNotices
+        isError={servers.isError}
+        label={fields.label}
+        lastError={server?.lastError}
+      />
       <SettingsGroup title="History" note={server ? historyNote(server) : fields.help}>
-        {canConnect ? (
-          <form
-            onSubmit={(event) => {
-              event.preventDefault();
-              connect.mutate();
-            }}
-          >
-            <SettingsRow label="Server URL" htmlFor="history-server-url">
-              <SettingsInput
-                id="history-server-url"
-                type="url"
-                placeholder={fields.url}
-                autoComplete="off"
-                value={url}
-                onChange={(event) => setDraft({ ...draft, url: event.target.value })}
-              />
-            </SettingsRow>
-            <SettingsRow label={fields.username} htmlFor="history-server-username">
-              <SettingsInput
-                id="history-server-username"
-                type="text"
-                autoComplete="off"
-                value={username}
-                onChange={(event) => setDraft({ ...draft, username: event.target.value })}
-              />
-            </SettingsRow>
-            <SettingsRow label={fields.secret} htmlFor="history-server-secret">
-              <SettingsInput
-                id="history-server-secret"
-                type="password"
-                autoComplete="off"
-                placeholder={server ? "••••••••••••" : undefined}
-                value={draft.secret}
-                onChange={(event) => setDraft({ ...draft, secret: event.target.value })}
-              />
-            </SettingsRow>
-            <SettingsActions>
-              <button
-                type="submit"
-                className="btn btn-secondary btn-sm"
-                disabled={busy || !url.trim() || !username.trim() || (!server && !draft.secret)}
-              >
-                {server ? `Update ${fields.label}` : `Connect ${fields.label}`}
-              </button>
-              {server ? (
-                <HistoryServerActions
-                  busy={busy}
-                  disconnecting={disconnect.isPending}
-                  onSync={() => sync.mutate()}
-                  onImportFavorites={importFavorites}
-                  onDisconnect={(deletePlays) => disconnect.mutate(deletePlays)}
-                  label={fields.label}
-                />
-              ) : null}
-            </SettingsActions>
-          </form>
-        ) : server ? (
-          <SettingsActions>
-            <HistoryServerActions
-              busy={busy}
-              disconnecting={disconnect.isPending}
-              onSync={() => sync.mutate()}
-              onImportFavorites={importFavorites}
-              onDisconnect={(deletePlays) => disconnect.mutate(deletePlays)}
-              label={fields.label}
-            />
-          </SettingsActions>
-        ) : (
-          <SettingsNote>Only admins can connect {fields.label}.</SettingsNote>
-        )}
+        <HistoryServerBody
+          canConnect={canConnect}
+          server={server}
+          fields={fields}
+          url={url}
+          username={username}
+          secret={draft.secret}
+          busy={busy}
+          disconnecting={disconnect.isPending}
+          onUrlChange={(nextUrl) => setDraft({ ...draft, url: nextUrl })}
+          onUsernameChange={(nextUsername) => setDraft({ ...draft, username: nextUsername })}
+          onSecretChange={(nextSecret) => setDraft({ ...draft, secret: nextSecret })}
+          onConnect={() => connect.mutate()}
+          onSync={() => sync.mutate()}
+          onImportFavorites={importFavorites}
+          onDisconnect={(deletePlays) => disconnect.mutate(deletePlays)}
+        />
       </SettingsGroup>
     </SettingsPage>
   );

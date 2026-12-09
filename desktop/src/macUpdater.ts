@@ -64,12 +64,30 @@ export function assertReplaceableMacBundle(appPath: string | null): asserts appP
   fs.accessSync(path.dirname(appPath), fs.constants.W_OK);
 }
 
+function resolveMacZipUrl(chosenUrl: string, updateInfo: UpdateInfo, feed: Feed): string {
+  if (/^https?:\/\//i.test(chosenUrl)) return chosenUrl;
+  if (feed.provider === "generic") {
+    const base = feed.url.endsWith("/") ? feed.url : `${feed.url}/`;
+    const encoded = chosenUrl
+      .split("/")
+      .map((part) => encodeURIComponent(part))
+      .join("/");
+    return new URL(encoded, base).toString();
+  }
+  const tag =
+    isRecord(updateInfo) && typeof updateInfo.tag === "string" && updateInfo.tag
+      ? updateInfo.tag
+      : `v${updateInfo.version}`;
+  const name = encodeURIComponent(chosenUrl.replace(/ /g, "-"));
+  return `https://github.com/${feed.owner}/${feed.repo}/releases/download/${encodeURIComponent(tag)}/${name}`;
+}
+
 export function resolveMacZipAsset(
   updateInfo: UpdateInfo,
   feed: Feed,
   arch: string = process.arch,
 ) {
-  const zips = (updateInfo.files ?? []).filter(
+  const zips = updateInfo.files.filter(
     (file) =>
       file.url.toLowerCase().endsWith(".zip") &&
       typeof file.sha512 === "string" &&
@@ -80,25 +98,7 @@ export function resolveMacZipAsset(
   const chosen = matching[0] ?? (isArm64 ? zips[0] : undefined);
   if (!chosen) throw new Error("No macOS zip asset found in update metadata");
 
-  let url: string;
-  if (/^https?:\/\//i.test(chosen.url)) {
-    url = chosen.url;
-  } else if (feed.provider === "generic") {
-    const base = feed.url.endsWith("/") ? feed.url : `${feed.url}/`;
-    const encoded = chosen.url
-      .split("/")
-      .map((part) => encodeURIComponent(part))
-      .join("/");
-    url = new URL(encoded, base).toString();
-  } else {
-    const tag =
-      isRecord(updateInfo) && typeof updateInfo.tag === "string" && updateInfo.tag
-        ? updateInfo.tag
-        : `v${updateInfo.version}`;
-    const name = encodeURIComponent(chosen.url.replace(/ /g, "-"));
-    url = `https://github.com/${feed.owner}/${feed.repo}/releases/download/${encodeURIComponent(tag)}/${name}`;
-  }
-
+  const url = resolveMacZipUrl(chosen.url, updateInfo, feed);
   const parsed = new URL(url);
   const allowHttp = feed.provider === "generic" && feed.url.startsWith("http://");
   if (parsed.protocol !== "https:" && !(allowHttp && parsed.protocol === "http:")) {
@@ -121,11 +121,9 @@ const findExtractedBundle = (extractDir: string, targetName: string) => {
     .readdirSync(extractDir, { withFileTypes: true })
     .filter((entry) => entry.isDirectory() && entry.name.endsWith(".app"))
     .map((entry) => entry.name);
-  const match = bundles.includes(targetName)
-    ? targetName
-    : bundles.length === 1
-      ? bundles[0]
-      : null;
+  let match: string | null = null;
+  if (bundles.includes(targetName)) match = targetName;
+  else if (bundles.length === 1) match = bundles[0] ?? null;
   if (!match) throw new Error("Update archive did not contain a macOS application bundle");
   const fullPath = path.join(extractDir, match);
   if (!fs.existsSync(path.join(fullPath, "Contents", "MacOS"))) {
@@ -181,6 +179,18 @@ export function createMacSelfReplaceUpdater({
     },
     set allowPrerelease(value) {
       base.allowPrerelease = value;
+    },
+    get channel() {
+      return base.channel;
+    },
+    set channel(value) {
+      base.channel = value;
+    },
+    get fullChangelog() {
+      return base.fullChangelog;
+    },
+    set fullChangelog(value) {
+      base.fullChangelog = value;
     },
     setFeedURL(next) {
       feed = next;

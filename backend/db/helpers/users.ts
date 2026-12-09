@@ -2,7 +2,7 @@ import crypto from "crypto";
 import * as v from "valibot";
 import { db, dbHelpers } from "../../config/db-sqlite.ts";
 import { decryptWithKey, encryptWithKey } from "../../config/encryption.ts";
-import { dbOps, getSettingsEncryptionKey } from "./settings.ts";
+import { settingsOps as dbOps, getSettingsEncryptionKey } from "./settings.ts";
 import type { UsersRow } from "../rows.ts";
 
 export type UserPermissions = Record<string, unknown>;
@@ -187,7 +187,7 @@ export const userOps = {
     return true;
   },
   countUsers() {
-    return countUsersStmt.get()!.count;
+    return countUsersStmt.get()?.count ?? 0;
   },
   getAllUsers() {
     const rows = getAllUsersStmt.all();
@@ -225,7 +225,7 @@ export const userOps = {
         isProtected ? 1 : 0,
       );
       return {
-        id: result.lastInsertRowid as number,
+        id: Number(result.lastInsertRowid),
         username: un,
         role,
         permissions: perms,
@@ -242,26 +242,25 @@ export const userOps = {
     const existing = userOps.getUserById(id);
     const existingRow = getUserByIdStmt.get(parseInt(String(id), 10));
     if (!existing || !existingRow) return null;
+    const resolveSubsonicPassword = () => {
+      if (data.subsonicPassword !== undefined) {
+        return encryptSubsonicPassword(data.subsonicPassword) ?? null;
+      }
+      if (data.passwordHash !== undefined && data.passwordHash !== existing.passwordHash) {
+        return null;
+      }
+      return existingRow.subsonic_password || null;
+    };
     const username = data.username !== undefined ? String(data.username).trim() : existing.username;
-    const passwordHash =
-      data.passwordHash !== undefined ? data.passwordHash : existing.passwordHash;
-    const passwordHashChanged =
-      data.passwordHash !== undefined && data.passwordHash !== existing.passwordHash;
-    const subsonicPassword =
-      data.subsonicPassword !== undefined
-        ? encryptSubsonicPassword(data.subsonicPassword)
-        : passwordHashChanged
-          ? null
-          : existingRow.subsonic_password || null;
-    const role = data.role !== undefined ? data.role : existing.role;
-    const permissions =
-      data.permissions !== undefined
-        ? { ...DEFAULT_PERMISSIONS, ...data.permissions }
-        : existing.permissions;
-    const status = data.status !== undefined ? data.status : existing.status;
-    const roleSource = data.roleSource !== undefined ? data.roleSource : existing.roleSource;
-    const hasLocalPassword =
-      data.hasLocalPassword !== undefined ? !!data.hasLocalPassword : existing.hasLocalPassword;
+    const passwordHash = data.passwordHash ?? existing.passwordHash;
+    const subsonicPassword = resolveSubsonicPassword();
+    const role = data.role ?? existing.role;
+    const permissions = data.permissions
+      ? { ...DEFAULT_PERMISSIONS, ...data.permissions }
+      : existing.permissions;
+    const status = data.status ?? existing.status;
+    const roleSource = data.roleSource ?? existing.roleSource;
+    const hasLocalPassword = data.hasLocalPassword ?? existing.hasLocalPassword;
     try {
       updateUserStmt.run(
         username.toLowerCase(),

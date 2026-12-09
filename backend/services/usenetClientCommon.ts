@@ -34,7 +34,7 @@ export function sanitizeNzbName(value: unknown) {
   const raw = String(value || "aurral-download");
   const cleaned = Array.from(raw)
     .map((ch) => {
-      const code = ch.codePointAt(0)!;
+      const code = ch.codePointAt(0) ?? 0;
       if (code < 0x20) return "_";
       if ('<>:"/\\|?*'.includes(ch)) return "_";
       return ch;

@@ -35,7 +35,7 @@ export function parseAurralTokens(css: string, source = "<input>") {
   root.walkRules((rule) => {
     if (!isRootSelector(rule.selector)) return;
 
-    for (const node of rule.nodes ?? []) {
+    for (const node of rule.nodes) {
       if (node.type !== "decl" || !node.prop.startsWith("--aurral-")) continue;
 
       declarations.push({

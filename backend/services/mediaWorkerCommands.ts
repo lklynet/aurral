@@ -106,6 +106,11 @@ export const mediaWorkerCommands = {
     return youtubeVideoSearch.search(query);
   },
 
+  async youtubeArtistVideoSearch(artistName: string, channelId: string | null) {
+    const { youtubeArtistVideoSearch } = await import("./apiClients/youtube.ts");
+    return youtubeArtistVideoSearch.fetch(artistName, channelId);
+  },
+
   async youtubeSongSearch(query: string) {
     const { youtubeSongSearch } = await import("./apiClients/youtube.ts");
     return youtubeSongSearch.search(query);

@@ -55,8 +55,8 @@ const FOLDER_SUFFIX_PATTERN = / \(([^()]+)\)$/;
 
 function splitFolderSuffix(name: string) {
   const match = FOLDER_SUFFIX_PATTERN.exec(name);
-  if (!match) return null;
-  return { base: name.slice(0, match.index), suffix: match[1]! };
+  if (!match || match[1] === undefined) return null;
+  return { base: name.slice(0, match.index), suffix: match[1] };
 }
 
 function truncatedParts(name: string) {
@@ -68,18 +68,19 @@ function truncatedParts(name: string) {
   };
 }
 
+function normalizeTruncatedCandidate(entryName: string, targetName: string, bytes: number) {
+  if (TRUNCATED_HASH_MARKER.test(entryName)) return entryName;
+  if (bytes > MAX_SANITIZED_PART_BYTES) return sanitizePathPart(entryName, "");
+  const targetBytes = Buffer.byteLength(targetName, "utf8");
+  return bytes > targetBytes ? truncatePathBytes(entryName, targetBytes) : entryName;
+}
+
 function matchesTruncatedBase(entryName: string, targetName: string) {
   const target = truncatedParts(targetName);
   if (!target) return false;
   const bytes = Buffer.byteLength(entryName, "utf8");
   if (bytes > MAX_PATH_COMPONENT_BYTES) return false;
-  const candidateName = TRUNCATED_HASH_MARKER.test(entryName)
-    ? entryName
-    : bytes > MAX_SANITIZED_PART_BYTES
-      ? sanitizePathPart(entryName, "")
-      : bytes > Buffer.byteLength(targetName, "utf8")
-        ? truncatePathBytes(entryName, Buffer.byteLength(targetName, "utf8"))
-        : entryName;
+  const candidateName = normalizeTruncatedCandidate(entryName, targetName, bytes);
   const candidate = truncatedParts(candidateName);
   if (!candidate || candidate.hash !== target.hash) return false;
   return (
@@ -264,35 +265,16 @@ function isAlbumName(name: string, title: string, disambiguation: string | null)
 // counts as its newest.
 const PENDING_ALBUM = Number.MAX_SAFE_INTEGER;
 
-function sameTitleFolder(album: FolderAlbum, pendingYear: string | null = null) {
-  const group = album.release_group_mbid;
-  if (!group) return null;
-  const title = albumDirName(album.title);
-  const key = folderKey(title);
-  const rows = artistAlbumsStmt.all(album.artist_id);
-  const named = rows.filter((row) => {
-    if (row.id !== album.id && (!row.release_group_mbid || row.release_group_mbid === group)) {
-      return false;
-    }
-    const rowDir = albumDirName(row.title);
-    return folderKey(rowDir) === key || matchesTruncatedFolder(rowDir, title);
-  });
-  const albums = named
-    .map((row) => ({ id: row.id, home: homeFolder(row.id), ...albumFolderFacts(row.id) }))
-    .concat(
-      album.id === PENDING_ALBUM
-        ? [{ id: album.id, home: null, aurral: true, year: pendingYear, disambiguation: null }]
-        : [],
-    )
-    .filter((entry) => entry.home || entry.aurral || entry.id === album.id)
-    .toSorted((left, right) => left.id - right.id);
-  if (albums.length < 2) {
-    const own = albums.find((entry) => entry.id === album.id);
-    const home = own?.home;
-    if (!own || !home || folderKey(home) === key) return null;
-    return isAlbumName(home, title, own.disambiguation) ? home : null;
-  }
-  const folderClaimKey = (name: string) => {
+type SameTitleAlbumEntry = {
+  id: number;
+  home: string | null;
+  aurral: boolean;
+  year: string | null;
+  disambiguation: string | null;
+};
+
+function makeFolderClaimKey(title: string, key: string) {
+  return (name: string) => {
     if (matchesTruncatedBase(name, title)) return key;
     const split = splitFolderSuffix(name);
     if (split && (folderKey(split.base) === key || matchesTruncatedBase(split.base, title))) {
@@ -300,6 +282,41 @@ function sameTitleFolder(album: FolderAlbum, pendingYear: string | null = null) 
     }
     return folderKey(name);
   };
+}
+
+function pickFreeAlbumFolderName(
+  entry: SameTitleAlbumEntry,
+  albums: SameTitleAlbumEntry[],
+  title: string,
+  held: Set<string>,
+  folderClaimKey: (name: string) => string,
+) {
+  const sharedYear =
+    entry.year && albums.some((other) => other !== entry && other.year === entry.year);
+  const suffixes = sharedYear
+    ? [entry.disambiguation, entry.year]
+    : [entry.year, entry.disambiguation];
+  const free = [
+    title,
+    ...suffixes.flatMap((suffix) => (suffix ? [suffixedAlbumDirName(title, suffix)] : [])),
+  ].find((name) => !held.has(folderClaimKey(name)));
+  if (free) {
+    held.add(folderClaimKey(free));
+    return free;
+  }
+  if (entry.home !== null && isAlbumName(entry.home, title, entry.disambiguation)) {
+    return entry.home;
+  }
+  return title;
+}
+
+function assignSameTitleFolders(
+  albums: SameTitleAlbumEntry[],
+  rows: Pick<LibraryAlbumsRow, "title">[],
+  title: string,
+  key: string,
+) {
+  const folderClaimKey = makeFolderClaimKey(title, key);
   const held = new Set(
     rows
       .map((row) => folderClaimKey(albumDirName(row.title)))
@@ -315,21 +332,40 @@ function sameTitleFolder(album: FolderAlbum, pendingYear: string | null = null) 
   }
   for (const entry of albums) {
     if (folders.has(entry.id)) continue;
-    const sharedYear =
-      entry.year && albums.some((other) => other !== entry && other.year === entry.year);
-    const suffixes = sharedYear
-      ? [entry.disambiguation, entry.year]
-      : [entry.year, entry.disambiguation];
-    const free = [
-      title,
-      ...suffixes.flatMap((suffix) => (suffix ? [suffixedAlbumDirName(title, suffix)] : [])),
-    ].find((name) => !held.has(folderClaimKey(name)));
-    if (free) held.add(folderClaimKey(free));
-    const { home } = entry;
-    const stays = home !== null && isAlbumName(home, title, entry.disambiguation);
-    folders.set(entry.id, free ?? (stays ? home : title));
+    folders.set(entry.id, pickFreeAlbumFolderName(entry, albums, title, held, folderClaimKey));
   }
-  return folders.get(album.id) ?? null;
+  return folders;
+}
+
+function sameTitleFolder(album: FolderAlbum, pendingYear: string | null = null) {
+  const group = album.release_group_mbid;
+  if (!group) return null;
+  const title = albumDirName(album.title);
+  const key = folderKey(title);
+  const rows = artistAlbumsStmt.all(album.artist_id);
+  const named = rows.filter((row) => {
+    if (row.id !== album.id && (!row.release_group_mbid || row.release_group_mbid === group)) {
+      return false;
+    }
+    const rowDir = albumDirName(row.title);
+    return folderKey(rowDir) === key || matchesTruncatedFolder(rowDir, title);
+  });
+  const albums: SameTitleAlbumEntry[] = named
+    .map((row) => ({ id: row.id, home: homeFolder(row.id), ...albumFolderFacts(row.id) }))
+    .concat(
+      album.id === PENDING_ALBUM
+        ? [{ id: album.id, home: null, aurral: true, year: pendingYear, disambiguation: null }]
+        : [],
+    )
+    .filter((entry) => entry.home || entry.aurral || entry.id === album.id)
+    .toSorted((left, right) => left.id - right.id);
+  if (albums.length < 2) {
+    const own = albums.find((entry) => entry.id === album.id);
+    const home = own?.home;
+    if (!own || !home || folderKey(home) === key) return null;
+    return isAlbumName(home, title, own.disambiguation) ? home : null;
+  }
+  return assignSameTitleFolders(albums, rows, title, key).get(album.id) ?? null;
 }
 
 type DownloadAlbum = {
@@ -398,12 +434,12 @@ export function buildLibraryTrackPath(
   },
   ext: string,
 ) {
-  const albumDir = track?.albumFolder
+  const albumDir = track.albumFolder
     ? sanitizePathPart(track.albumFolder, "Unknown Album", MAX_PATH_COMPONENT_BYTES)
-    : albumDirName(track?.albumName);
+    : albumDirName(track.albumName);
   return path.resolve(
     root,
-    buildTrackDestination(null, sanitizePathPart(track?.artistName, "Unknown Artist"), albumDir, {
+    buildTrackDestination(null, sanitizePathPart(track.artistName, "Unknown Artist"), albumDir, {
       root,
     }),
     buildTrackFileName(track, String(ext || "").toLowerCase()),

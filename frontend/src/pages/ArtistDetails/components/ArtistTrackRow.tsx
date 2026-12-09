@@ -12,19 +12,49 @@ export function formatTrackDuration(durationMs: number | null | undefined) {
   return `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, "0")}`;
 }
 
-export function ArtistTrackRow({
-  number,
+const TRACK_ROW_DEFAULTS = {
+  subtitle: null as string | null,
+  loading: false,
+  previewOnly: false,
+  menu: null as ReactNode,
+};
+
+function getTrackPlayLabel(title: string, playing: boolean, previewOnly: boolean) {
+  if (playing) return `Pause ${title}`;
+  return previewOnly ? `Preview ${title}` : `Play ${title}`;
+}
+
+function TrackRowText({
   title,
-  subtitle = null,
-  artwork,
-  duration,
-  active,
-  playing,
-  loading = false,
-  previewOnly = false,
+  subtitle,
+  previewOnly,
   onPlay,
-  menu = null,
 }: {
+  title: string;
+  subtitle: string | null;
+  previewOnly: boolean;
+  onPlay: (() => void) | null;
+}) {
+  const inner = (
+    <>
+      <span className="artist-track__title">
+        {previewOnly ? <PreviewChip /> : null}
+        {title}
+      </span>
+      {subtitle ? <span className="artist-track__subtitle">{subtitle}</span> : null}
+    </>
+  );
+  if (onPlay) {
+    return (
+      <button type="button" className="artist-track__text" onClick={onPlay} tabIndex={-1}>
+        {inner}
+      </button>
+    );
+  }
+  return <span className="artist-track__text">{inner}</span>;
+}
+
+export function ArtistTrackRow(rawProps: {
   number: ReactNode;
   title: string;
   subtitle?: string | null;
@@ -37,14 +67,24 @@ export function ArtistTrackRow({
   onPlay: (() => void) | null;
   menu?: ReactNode;
 }) {
-  const playLabel = playing ? `Pause ${title}` : previewOnly ? `Preview ${title}` : `Play ${title}`;
+  const {
+    number,
+    title,
+    subtitle,
+    artwork,
+    duration,
+    active,
+    playing,
+    loading,
+    previewOnly,
+    onPlay,
+    menu,
+  } = { ...TRACK_ROW_DEFAULTS, ...rawProps };
+  const playLabel = getTrackPlayLabel(title, playing, previewOnly);
   const indicator = active ? <PlayingIndicator row={{ playing, loading }} /> : null;
+  const rowClass = `artist-track${active ? " is-active" : ""}${onPlay ? "" : " is-unplayable"}`;
   return (
-    <div
-      className={`artist-track${active ? " is-active" : ""}${onPlay ? "" : " is-unplayable"}`}
-      data-library-menu-target={menu ? true : undefined}
-      role="listitem"
-    >
+    <div className={rowClass} data-library-menu-target={menu ? true : undefined} role="listitem">
       <span className="artist-track__lead">
         <span className="artist-track__number" aria-hidden="true">
           {indicator ?? number}
@@ -68,23 +108,7 @@ export function ArtistTrackRow({
           {indicator ? <span className="artist-track__art-indicator">{indicator}</span> : null}
         </span>
       ) : null}
-      {onPlay ? (
-        <button type="button" className="artist-track__text" onClick={onPlay} tabIndex={-1}>
-          <span className="artist-track__title">
-            {previewOnly ? <PreviewChip /> : null}
-            {title}
-          </span>
-          {subtitle ? <span className="artist-track__subtitle">{subtitle}</span> : null}
-        </button>
-      ) : (
-        <span className="artist-track__text">
-          <span className="artist-track__title">
-            {previewOnly ? <PreviewChip /> : null}
-            {title}
-          </span>
-          {subtitle ? <span className="artist-track__subtitle">{subtitle}</span> : null}
-        </span>
-      )}
+      <TrackRowText title={title} subtitle={subtitle} previewOnly={previewOnly} onPlay={onPlay} />
       <span className="artist-track__time">{duration}</span>
       {menu ?? <span aria-hidden="true" />}
     </div>

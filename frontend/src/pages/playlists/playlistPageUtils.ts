@@ -1,6 +1,5 @@
 import { useCallback, useMemo } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { Circle, CircleDot, Square, SquareCheck } from "../../components/icons";
 import { queryClient, queryKeys } from "../../queryClient.ts";
 import { playlistJobsQueryOptions } from "../../utils/playlistQueryOptions.ts";
 import { getPlaylistRunActivity } from "./playlistRunActivity";
@@ -38,13 +37,12 @@ export const getImportedProviderLabel = (provider: string | null | undefined) =>
 export const optionMenuItem = <T extends { checked: boolean }>({ checked, ...item }: T) => ({
   ...item,
   checked,
-  icon: checked ? SquareCheck : Square,
 });
 
 export const choiceMenuItem = <T extends { checked: boolean }>({ checked, ...item }: T) => ({
   ...item,
-  checked,
-  icon: checked ? CircleDot : Circle,
+  radio: true,
+  selected: checked,
 });
 
 export const formatTrackTotal = (count: number) => `${count} ${count === 1 ? "track" : "tracks"}`;

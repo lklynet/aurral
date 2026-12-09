@@ -1,5 +1,5 @@
 import { Search, X } from "../../components/icons";
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import type { ReactNode } from "react";
 import TooltipButton from "../../components/TooltipButton";
 
@@ -17,20 +17,21 @@ export default function ActivityToolbar({
   placeholder = "Filter activity",
 }: ActivityToolbarProps) {
   const [filterOpen, setFilterOpen] = useState(Boolean(filterValue));
-
-  useEffect(() => {
-    if (filterValue) setFilterOpen(true);
-  }, [filterValue]);
+  const isFilterOpen = filterOpen || Boolean(filterValue);
 
   const toggleFilter = () => {
-    if (filterOpen) onFilterChange("");
-    setFilterOpen((open) => !open);
+    if (isFilterOpen) {
+      onFilterChange("");
+      setFilterOpen(false);
+    } else {
+      setFilterOpen(true);
+    }
   };
 
   return (
     <div className="activity-toolbar">
       <div className="activity-toolbar__group activity-toolbar__group--end">
-        {filterOpen ? (
+        {isFilterOpen ? (
           <label className="activity-toolbar__filter">
             <Search aria-hidden="true" />
             <input

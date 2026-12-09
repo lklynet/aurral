@@ -19,10 +19,11 @@ test("parseSearchQuery keeps each distinct word as a term", () => {
   ]);
   assert.deepEqual(parseSearchQuery("U2 One")?.terms, ["u2", "one"]);
   assert.deepEqual(parseSearchQuery("Beyoncé & Jay-Z")?.terms, ["beyonce", "and", "jay", "z"]);
+  assert.deepEqual(parseSearchQuery("हनुमान चालीसा")?.terms, ["हनुमान", "चालीसा"]);
   assert.equal(parseSearchQuery(" -- "), null);
 });
 
-test("matchQuality ignores case, punctuation, diacritics and a leading article", () => {
+test("matchQuality ignores case, punctuation, diacritics and a leading article, and keeps a word's vowel signs", () => {
   const cases: [query: string, text: string, quality: number][] = [
     ["acdc", "AC/DC", MATCH.exact],
     ["ac dc", "AC/DC", MATCH.exact],
@@ -34,6 +35,10 @@ test("matchQuality ignores case, punctuation, diacritics and a leading article",
     ["the used", "The 1975", MATCH.none],
     ["backstreet boys", "Backstreet", MATCH.words],
     ["backstreet boys", "Boys", MATCH.none],
+    ["हनुमान चालीसा", "हनुमान चालीसा", MATCH.exact],
+    ["हनुमान चालीसा", "श्री हनुमान चालीसा भजन", MATCH.words],
+    ["हनुमान चालीसा", "लता मंगेशकर - सलिल चौधुरी सदाबहार हिन्दी गीत संग्रह", MATCH.none],
+    ["हनुमान चालीसा", "कृष्ण भजन", MATCH.none],
   ];
   for (const [query, text, quality] of cases) {
     const parsed = parseSearchQuery(query);

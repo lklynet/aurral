@@ -61,13 +61,13 @@ export async function startIngest({
     kind: "ingest",
     options: { sourcePath: source, mode, monitor, fillTags: fillTags === true },
   });
-  await enqueue(operation!.id);
+  if (operation) await enqueue(operation.id);
   return operation;
 }
 
 export async function startCleanup() {
   const operation = createLibraryFileOperation({ kind: "cleanup", options: {} });
-  await enqueue(operation!.id);
+  if (operation) await enqueue(operation.id);
   return operation;
 }
 
@@ -81,9 +81,7 @@ const UNFINISHED_REASONS = {
 const removesDuplicates = (
   operation: LibraryFileStatus | undefined,
 ): operation is LibraryFileOperation =>
-  operation?.options != null &&
-  (operation.kind === "cleanup" ||
-    (operation.kind === "ingest" && operation.options.mode === "move"));
+  operation?.options != null && (operation.kind === "cleanup" || operation.options.mode === "move");
 
 export async function removeDuplicateFiles(id: number) {
   const operation = getLibraryFileOperation(id);
@@ -113,7 +111,7 @@ function assertFiled(item: LibraryFileItem): asserts item is FiledItem {
 }
 
 async function requestScan(request: LibraryScanRequest) {
-  const changedPaths = [...new Set((request?.changedPaths || []).filter(Boolean))];
+  const changedPaths = [...new Set((request.changedPaths || []).filter(Boolean))];
   if (!changedPaths.length) return;
   scheduleLibraryScan({ includeReadOnly: request.includeReadOnly === true, changedPaths });
 }
@@ -143,6 +141,21 @@ function itemApplier(operation: LibraryFileOperation) {
   return { context, apply: (item: LibraryFileItem) => applyCleanupItem(operation, item, context) };
 }
 
+async function runSingleOperationItem(
+  item: LibraryFileItem,
+  apply: (
+    item: LibraryFileItem,
+  ) => Promise<{ status: string; reason?: string | null; details?: unknown }>,
+) {
+  if (!item.readable) return { status: "failed", reason: UNREADABLE_ITEM };
+  try {
+    return await apply(item);
+  } catch (error) {
+    if (isDatabaseBusy(error)) throw error;
+    return { status: "failed", reason: safeLogDiagnostic(error) };
+  }
+}
+
 async function applyBatch(operation: LibraryFileOperation, deadline: number) {
   const { context, apply } = itemApplier(operation);
   const processed = [];
@@ -158,13 +171,7 @@ async function applyBatch(operation: LibraryFileOperation, deadline: number) {
         cancelled = true;
         break;
       }
-      let result;
-      try {
-        result = item.readable ? await apply(item) : { status: "failed", reason: UNREADABLE_ITEM };
-      } catch (error) {
-        if (isDatabaseBusy(error)) throw error;
-        result = { status: "failed", reason: safeLogDiagnostic(error) };
-      }
+      const result = await runSingleOperationItem(item, apply);
       updateLibraryFileOperationItem(operation.id, item.position, result);
       processed.push({ ...item, ...result });
       if (Date.now() >= deadline) break;
@@ -173,6 +180,30 @@ async function applyBatch(operation: LibraryFileOperation, deadline: number) {
   if (operation.kind === "ingest") await requestScan(ingestScanRequest(operation, processed));
   if (context) await requestScan({ changedPaths: [...context.rescan] });
   return { cancelled };
+}
+
+async function executeOperationSlice(operation: LibraryFileOperation, deadline: number) {
+  if (operation.status === "planning") {
+    if (!(await plan(operation, deadline))) return { done: false };
+    const next = countLibraryFileOperationItems(operation.id).pending ? "running" : "complete";
+    transitionLibraryFileOperation(operation.id, ["planning"], next);
+    return { done: next === "complete" };
+  }
+  if (operation.status === "cancelled") {
+    await finish(operation, "cancelled");
+    return { done: true };
+  }
+  if (operation.status !== "running") return { done: true };
+  const { cancelled } = await applyBatch(operation, deadline);
+  if (cancelled) {
+    await finish(operation, "cancelled");
+    return { done: true };
+  }
+  if (listLibraryFileOperationItems(operation.id, { statuses: ["pending"], limit: 1 }).length) {
+    return { done: false };
+  }
+  await finish(operation, "complete");
+  return { done: true };
 }
 
 // One bounded slice of work. Each file is checked before anything changes,
@@ -189,26 +220,7 @@ export async function runLibraryFileOperation(
   }
   const deadline = Date.now() + budgetMs;
   try {
-    if (operation.status === "planning") {
-      if (!(await plan(operation, deadline))) return { done: false };
-      const next = countLibraryFileOperationItems(id).pending ? "running" : "complete";
-      transitionLibraryFileOperation(id, ["planning"], next);
-      return { done: next === "complete" };
-    }
-    if (operation.status === "cancelled") {
-      await finish(operation, "cancelled");
-      return { done: true };
-    }
-    if (operation.status !== "running") return { done: true };
-    const { cancelled } = await applyBatch(operation, deadline);
-    if (cancelled) {
-      await finish(operation, "cancelled");
-      return { done: true };
-    }
-    if (listLibraryFileOperationItems(id, { statuses: ["pending"], limit: 1 }).length)
-      return { done: false };
-    await finish(operation, "complete");
-    return { done: true };
+    return await executeOperationSlice(operation, deadline);
   } catch (error) {
     if (isDatabaseBusy(error)) {
       logger.info("library-files", "The database was busy, so the operation will continue", {
@@ -236,6 +248,25 @@ const relative = (root: string, filePath: string | null | undefined) => {
   return value && !value.startsWith("..") && !path.isAbsolute(value) ? value : filePath;
 };
 
+function describeOperationProgress(
+  operation: LibraryFileStatus,
+  counts: Record<string, number>,
+  total: number,
+  cursor: LibraryFileStatus["summary"]["cursor"],
+  removing: number | false | null | undefined,
+) {
+  if (operation.status === "planning") {
+    if (operation.kind === "cleanup") {
+      return { done: cursor?.next || 0, total: cursor?.albumIds.length || 0, unit: "albums" };
+    }
+    return { done: total - (counts.new || 0), total, unit: "files" };
+  }
+  if (removing) {
+    return { done: removing - (counts.pending || 0), total: removing, unit: "files" };
+  }
+  return { done: total - (counts.pending || 0), total, unit: "files" };
+}
+
 export function describeLibraryFileOperation(operation: LibraryFileStatus | undefined) {
   if (!operation) return null;
   const counts = countLibraryFileOperationItems(operation.id);
@@ -246,16 +277,7 @@ export function describeLibraryFileOperation(operation: LibraryFileStatus | unde
     ...operation,
     summary,
     counts,
-    progress:
-      operation.status === "planning"
-        ? {
-            done: operation.kind === "cleanup" ? cursor?.next || 0 : total - (counts.new || 0),
-            total: operation.kind === "cleanup" ? cursor?.albumIds?.length || 0 : total,
-            unit: operation.kind === "cleanup" ? "albums" : "files",
-          }
-        : removing
-          ? { done: removing - (counts.pending || 0), total: removing, unit: "files" }
-          : { done: total - (counts.pending || 0), total, unit: "files" },
+    progress: describeOperationProgress(operation, counts, total, cursor, removing),
     sources: removesDuplicates(operation) ? countRemovableDuplicates(operation.id) : null,
   };
 }
@@ -270,7 +292,7 @@ export function describeLibraryFileOperationItems(
     position: item.position,
     status: item.status,
     reason: item.reason,
-    source: relative(sourceRoot, item.sourcePath) as string,
+    source: relative(sourceRoot, item.sourcePath) ?? item.sourcePath,
     target: relative(downloadRoot, item.targetPath),
     actions: item.details.actions || [item.details.action].filter(Boolean),
     tagFields: item.details.tagFields || [],

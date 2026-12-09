@@ -205,6 +205,42 @@ function sendFile(request: IncomingMessage, response: ServerResponse, relative: 
   createReadStream(file, { start, end }).pipe(response);
 }
 
+function handleIndexerRequest(
+  url: URL,
+  internal: string | undefined,
+  protocol: "newznab" | "torznab",
+  send: (type: string, body: string | Buffer) => void,
+) {
+  const caps = url.searchParams.get("t") === "caps";
+  const xml = caps ? CAPS : feed(protocol, url.searchParams, internal ? SELF : HOST_URL);
+  // Lidarr searches for a new artist's album while it is still loading the artist,
+  // and rejects what it finds if the answer comes back first. A real indexer takes
+  // seconds, so this one does too.
+  if (internal && !caps) {
+    setTimeout(() => send("application/xml; charset=utf-8", xml), INTERNAL_SEARCH_MS);
+    return;
+  }
+  send("application/xml; charset=utf-8", xml);
+}
+
+function handleReleaseDownload(
+  pathname: string,
+  send: (type: string, body: string | Buffer) => void,
+) {
+  const [, kind, id] = /^\/(nzb|torrent)\/([0-9a-f-]{36})\.\w+$/.exec(pathname) ?? [];
+  const release = releases.get(id ?? "");
+  if (!release) return false;
+  if (kind === "nzb") {
+    send("application/x-nzb", nzb(release));
+    return true;
+  }
+  if (kind === "torrent") {
+    send("application/x-bittorrent", torrentOf(release).file);
+    return true;
+  }
+  return false;
+}
+
 createServer((request, response) => {
   const url = new URL(request.url ?? "/", SELF);
   const send = (type: string, body: string | Buffer) => {
@@ -215,23 +251,9 @@ createServer((request, response) => {
   // it can reach.
   const [, internal, protocol] = /^(\/internal)?\/(newznab|torznab)\/api$/.exec(url.pathname) ?? [];
   if (protocol === "newznab" || protocol === "torznab") {
-    const caps = url.searchParams.get("t") === "caps";
-    const xml = caps ? CAPS : feed(protocol, url.searchParams, internal ? SELF : HOST_URL);
-    // Lidarr searches for a new artist's album while it is still loading the artist,
-    // and rejects what it finds if the answer comes back first. A real indexer takes
-    // seconds, so this one does too.
-    if (internal && !caps) {
-      setTimeout(() => send("application/xml; charset=utf-8", xml), INTERNAL_SEARCH_MS);
-      return;
-    }
-    return send("application/xml; charset=utf-8", xml);
+    return handleIndexerRequest(url, internal, protocol, send);
   }
-  const [, kind, id] = /^\/(nzb|torrent)\/([0-9a-f-]{36})\.\w+$/.exec(url.pathname) ?? [];
-  const release = releases.get(id ?? "");
-  if (release && kind === "nzb") return send("application/x-nzb", nzb(release));
-  if (release && kind === "torrent") {
-    return send("application/x-bittorrent", torrentOf(release).file);
-  }
+  if (handleReleaseDownload(url.pathname, send)) return;
   if (url.pathname.startsWith("/files/")) {
     return sendFile(request, response, decodeURIComponent(url.pathname.slice("/files/".length)));
   }

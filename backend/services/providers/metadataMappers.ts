@@ -95,12 +95,19 @@ const trackSchema = v.looseObject({
   popular: v.nullish(v.boolean()),
 });
 
+const releaseLabelSchema = v.looseObject({
+  id: text,
+  name: text,
+  catalogNumber: text,
+});
+
 const releaseSchema = v.looseObject({
   id: v.string(),
   title: text,
   status: text,
   country: texts,
   label: texts,
+  labels: v.nullish(v.array(releaseLabelSchema)),
   media: v.nullish(
     v.array(v.looseObject({ format: text, name: text, position: v.nullish(v.number()) })),
   ),
@@ -125,6 +132,7 @@ export const albumSchema = v.looseObject({
   images: v.nullish(v.array(v1ImageSchema)),
   cover: text,
   links: v.nullish(v.array(linkSchema)),
+  labels: v.nullish(v.array(releaseLabelSchema)),
   releases: v.nullish(v.array(releaseSchema)),
   rating: v1RatingSchema,
   listeners: v.nullish(v.number()),
@@ -208,10 +216,55 @@ export const trackSearchResponseSchema = v.looseObject({
   tracks: v.nullish(v.array(v.unknown())),
 });
 
+export const searchLabelItemSchema = v.looseObject({
+  id: v.string(),
+  name: text,
+  type: text,
+  country: text,
+  disambiguation: text,
+  aliases: texts,
+  releaseCount: v.nullish(v.number()),
+  listeners: v.nullish(v.number()),
+});
+
+export const labelSearchResponseSchema = v.looseObject({
+  labels: v.nullish(v.array(v.unknown())),
+});
+
+const labelReleaseSchema = v.looseObject({
+  id: v.string(),
+  title: text,
+  artistId: text,
+  artistName: text,
+  type: text,
+  secondaryTypes: texts,
+  releaseDate: text,
+  cover: text,
+  catalogNumber: text,
+  listeners: v.nullish(v.number()),
+});
+
+export const labelDetailSchema = v.looseObject({
+  id: v.string(),
+  name: text,
+  type: text,
+  country: text,
+  disambiguation: text,
+  aliases: texts,
+  links: v.nullish(v.array(linkSchema)),
+  releaseCount: v.nullish(v.number()),
+  filteredCount: v.nullish(v.number()),
+  offset: v.nullish(v.number()),
+  limit: v.nullish(v.number()),
+  releases: v.nullish(v.array(labelReleaseSchema)),
+  listeners: v.nullish(v.number()),
+});
+
 export const unifiedSearchResponseSchema = v.looseObject({
   artists: v.nullish(v.array(v.unknown())),
   albums: v.nullish(v.array(v.unknown())),
   tracks: v.nullish(v.array(v.unknown())),
+  labels: v.fallback(v.nullish(v.array(v.unknown())), undefined),
 });
 
 export type MetadataImage = { kind: string; url: string };
@@ -239,7 +292,7 @@ function normalizeType(value: string | null | undefined) {
 }
 
 function toCount(value: number | null | undefined) {
-  return Number.isFinite(value) && value! > 0 ? Math.round(value!) : 0;
+  return typeof value === "number" && Number.isFinite(value) && value > 0 ? Math.round(value) : 0;
 }
 
 function toRating(rating: v.InferOutput<typeof v1RatingSchema>) {
@@ -457,6 +510,18 @@ export function toNormalizedTrack(raw: v.InferOutput<typeof trackSchema>) {
   };
 }
 
+function toNormalizedReleaseLabels(
+  raw: v.InferOutput<typeof releaseLabelSchema>[] | null | undefined,
+) {
+  return (raw ?? []).flatMap((entry) => {
+    const id = clean(entry.id);
+    const name = clean(entry.name);
+    if (!id || !name) return [];
+    const catalogNumber = clean(entry.catalogNumber) || null;
+    return [{ id, name, catalogNumber }];
+  });
+}
+
 export function toNormalizedRelease(raw: v.InferOutput<typeof releaseSchema>) {
   return {
     id: raw.id,
@@ -464,6 +529,7 @@ export function toNormalizedRelease(raw: v.InferOutput<typeof releaseSchema>) {
     status: clean(raw.status) || null,
     country: cleanList(raw.country),
     label: cleanList(raw.label),
+    labels: toNormalizedReleaseLabels(raw.labels),
     media: (raw.media ?? []).map((entry) => ({
       format: clean(entry.format),
       name: clean(entry.name),
@@ -475,6 +541,52 @@ export function toNormalizedRelease(raw: v.InferOutput<typeof releaseSchema>) {
     disambiguation: clean(raw.disambiguation),
   };
 }
+
+export function toNormalizedSearchLabel(raw: v.InferOutput<typeof searchLabelItemSchema>) {
+  return {
+    id: raw.id,
+    name: clean(raw.name),
+    type: clean(raw.type) || null,
+    country: clean(raw.country) || null,
+    disambiguation: clean(raw.disambiguation),
+    aliases: cleanList(raw.aliases),
+    releaseCount: toCount(raw.releaseCount),
+    listeners: toCount(raw.listeners),
+  };
+}
+
+export function toNormalizedLabelDetail(raw: v.InferOutput<typeof labelDetailSchema>) {
+  const releases = (raw.releases ?? []).map((release) => ({
+    id: release.id,
+    title: clean(release.title) || "Untitled Release",
+    artistId: clean(release.artistId) || null,
+    artistName: clean(release.artistName) || "Unknown Artist",
+    type: normalizeType(release.type),
+    secondaryTypes: cleanList(release.secondaryTypes),
+    releaseDate: clean(release.releaseDate) || null,
+    cover: clean(release.cover) || null,
+    catalogNumber: clean(release.catalogNumber) || null,
+    listeners: toCount(release.listeners),
+  }));
+  return {
+    id: raw.id,
+    name: clean(raw.name),
+    type: clean(raw.type) || null,
+    country: clean(raw.country) || null,
+    disambiguation: clean(raw.disambiguation),
+    aliases: cleanList(raw.aliases),
+    links: toNormalizedLinks(raw.links),
+    releaseCount: toCount(raw.releaseCount),
+    filteredCount: raw.filteredCount ?? releases.length,
+    offset: raw.offset ?? 0,
+    limit: raw.limit ?? 100,
+    listeners: toCount(raw.listeners),
+    releases,
+  };
+}
+
+export type NormalizedSearchLabel = ReturnType<typeof toNormalizedSearchLabel>;
+export type NormalizedLabelDetail = ReturnType<typeof toNormalizedLabelDetail>;
 
 export function toNormalizedAlbum(raw: v.InferOutput<typeof albumSchema>) {
   const artists = (raw.artists ?? []).map((artist) => toNormalizedArtist(artist));
@@ -494,6 +606,7 @@ export function toNormalizedAlbum(raw: v.InferOutput<typeof albumSchema>) {
     images,
     cover: clean(raw.cover) || null,
     links: toNormalizedLinks(raw.links),
+    labels: toNormalizedReleaseLabels(raw.labels),
     releases: (raw.releases ?? []).map(toNormalizedRelease),
     rating: toRating(raw.rating),
     listeners: toCount(raw.listeners),
@@ -526,6 +639,26 @@ export function toNormalizedFreshReleases(raw: v.InferOutput<typeof freshRelease
   }));
 }
 
+function toLegacyArtistCredit(
+  artist: { id?: string | null; name?: string | null } | null,
+  fallbackName: string | null | undefined,
+  fallbackId: string | null | undefined,
+) {
+  const artistName = artist?.name || fallbackName || "";
+  if (!artistName) return [];
+  const artistId = artist?.id || fallbackId || null;
+  return [{ name: artistName, artist: { ...(artistId && { id: artistId }), name: artistName } }];
+}
+
+function toLegacyReleases(releases: NormalizedAlbum["releases"] | undefined, albumTitle: string) {
+  return (releases ?? []).map((release) => ({
+    id: release.id,
+    status: release.status || null,
+    date: release.releaseDate || null,
+    title: release.title || albumTitle,
+  }));
+}
+
 export function toLegacyReleaseGroupSummary(
   album: Pick<NormalizedAlbum, "id" | "title" | "type" | "secondaryTypes" | "rating"> &
     Partial<Pick<NormalizedAlbum, "releaseDate" | "releases" | "artistId" | "listeners">> & {
@@ -535,32 +668,18 @@ export function toLegacyReleaseGroupSummary(
   artist: { id?: string | null; name?: string | null } | null = null,
   { score = 0 }: { score?: number } = {},
 ) {
-  const artistName = artist?.name || album?.artistName || "";
-  const artistId = artist?.id || album?.artistId || null;
   const listeners = toCount(album.listeners);
   return {
     id: album.id,
     title: album.title,
     "primary-type": album.type || "Album",
-    "secondary-types": album.secondaryTypes || [],
+    "secondary-types": album.secondaryTypes,
     "first-release-date": album.releaseDate || album.firstReleaseDate || null,
     rating: album.rating || null,
     ...(listeners > 0 && { listenerCount: listeners }),
     score,
-    "artist-credit": artistName
-      ? [
-          {
-            name: artistName,
-            artist: { ...(artistId && { id: artistId }), name: artistName },
-          },
-        ]
-      : [],
-    releases: (album.releases ?? []).map((release) => ({
-      id: release.id,
-      status: release.status || null,
-      date: release.releaseDate || null,
-      title: release.title || album.title,
-    })),
+    "artist-credit": toLegacyArtistCredit(artist, album.artistName, album.artistId),
+    releases: toLegacyReleases(album.releases, album.title),
   };
 }
 

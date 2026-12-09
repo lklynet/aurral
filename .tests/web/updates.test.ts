@@ -92,6 +92,7 @@ test("each check counts the hours until the next one, per hour, channel and vers
   await check(db, "2.10.0");
   await check(db, "2.10.0", "24");
   await check(db, "nightly.511+aaaaaaa", "9999");
+  await check(db, "3.3.1-nightly.20261207.1382", "24");
   await check(db, "pr.12+aaaaaaa");
   await check(db, "a1b2c3d");
   vi.setSystemTime(Date.UTC(2026, 9, 30, 15, 1));
@@ -99,6 +100,7 @@ test("each check counts the hours until the next one, per hour, channel and vers
 
   assert.deepEqual(counts(db), [
     { hour, channel: "stable", version: "2.10.0", checks: 25 },
+    { hour, channel: "nightly", version: "3.3.1-nightly.20261207.1382", checks: 24 },
     { hour, channel: "nightly", version: "nightly.511+aaaaaaa", checks: 168 },
     { hour: hour + 3600, channel: "stable", version: "2.10.0", checks: 1 },
   ]);

@@ -27,12 +27,17 @@ const formatTimestamp = (value: string | number | null | undefined) => {
   });
 };
 
+const SOURCE_LABELS: Partial<Record<string, string>> = {
+  lidarr: "Lidarr",
+  aurral: "Aurral",
+};
+
 const formatSource = (item: ActivityInfoItem) => {
   if (item.sourceSummary) return item.sourceSummary;
   if (item.albumGrab) return text(item.actualDownloadSource) || "Unknown";
   const source = text(item.downloadSource || item.downloadClient || item.source);
   if (!source || source === "unknown") return "";
-  return source === "lidarr" ? "Lidarr" : source === "aurral" ? "Aurral" : source;
+  return lookupLabel(SOURCE_LABELS, source) || source;
 };
 
 const formatKind = (kind: string | null | undefined) => {
@@ -57,48 +62,50 @@ const formatQualityState = (state: string | null | undefined) => {
   return lookupLabel(labels, state) || text(state);
 };
 
-function getRows(item: ActivityInfoItem) {
-  const requester = item.requestedBy?.username || item.requestedBy?.id;
-  const operation = item.playlistName || item.playlistId || item.playlistType;
-  const details = item.error || item.subtitle;
-  const id = item.jobId || item.id;
+const formatDownloadMethod = (item: ActivityInfoItem) => {
+  if (item.downloadMethodLabel) return item.downloadMethodLabel;
+  if (item.downloadMethod === "album") return "Album download";
+  if (item.downloadMethod === "track") return "Individual track download";
+  return null;
+};
+
+const formatRemovedNote = (item: ActivityInfoItem) => {
+  if (!item.jobRemoved) return null;
+  if (item.status !== "failed" && item.status !== "cancelled") return null;
+  return "Removed. Request the track again to download it.";
+};
+
+function getSummaryRows(item: ActivityInfoItem) {
   return [
     ["Status", item.statusLabel || item.status],
     ["Type", item.upgrade ? "Quality upgrade" : formatKind(item.kind)],
     ["Reason", item.upgrade ? null : describeRequestCause(item)],
-    [
-      "Download method",
-      item.downloadMethodLabel ||
-        (item.downloadMethod === "album"
-          ? "Album download"
-          : item.downloadMethod === "track"
-            ? "Individual track download"
-            : null),
-    ],
+    ["Download method", formatDownloadMethod(item)],
     ["Progress", item.progressLabel],
     ["Artist", item.artistName],
     ["Album", item.albumName],
     ["Track", item.trackName],
-    ["Operation", operation],
+    ["Operation", item.playlistName || item.playlistId || item.playlistType],
     ["Source", formatSource(item)],
     ["Previous quality", item.upgrade?.fromQuality],
+  ];
+}
+
+function getRows(item: ActivityInfoItem) {
+  return [
+    ...getSummaryRows(item),
     ["Quality", item.qualityLabel],
     ["Quality state", formatQualityState(item.qualityState)],
     ["Requested", formatTimestamp(item.requestedAt || item.createdAt)],
     ["Completed", formatTimestamp(item.completedAt)],
-    ["Requester", requester],
+    ["Requester", item.requestedBy?.username || item.requestedBy?.id],
     ["Source file", item.sourceFilename],
     ["Release", item.releaseTitle],
-    ["Details", details],
-    [
-      "Request",
-      item.jobRemoved && (item.status === "failed" || item.status === "cancelled")
-        ? "Removed. Request the track again to download it."
-        : null,
-    ],
+    ["Details", item.error || item.subtitle],
+    ["Request", formatRemovedNote(item)],
     ["Track fallback", item.albumGrab?.fallbackReason],
     ["Previous errors", item.previousErrors?.join("; ")],
-    ["ID", id],
+    ["ID", item.jobId || item.id],
   ].filter(([, value]) => text(value));
 }
 

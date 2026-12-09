@@ -508,19 +508,20 @@ export function SkeletonCollectionHeader({
         <h1 className="collection-header__title">
           <SkeletonText width="8em" />
         </h1>
-        {description ? (
+        {description && (
           <div className="collection-header__subtitle">
             <p className="collection-header__description">
               <SkeletonText width="24em" />
             </p>
           </div>
-        ) : subtitle ? (
+        )}
+        {!description && subtitle && (
           <div className="collection-header__subtitle">
             <span className="native-library-detail__artist">
               <SkeletonText width="7em" />
             </span>
           </div>
-        ) : null}
+        )}
         <p className="native-library-detail__meta">
           <SkeletonText width="11em" />
         </p>

@@ -23,6 +23,31 @@ export function sendFile(
   });
 }
 
+const IGNORED_FILE_STATUSES = new Set<number | undefined>([400, 403, 404]);
+
+function handleSendError(
+  res: ServerResponse,
+  error: unknown,
+  resolve: (sent: boolean) => void,
+  reject: (error: unknown) => void,
+) {
+  if (res.headersSent) {
+    res.destroy();
+    return;
+  }
+  const failure = asAppError(error);
+  if (failure?.status === 412 || failure?.status === 416) {
+    res.statusCode = failure.status;
+    res.end();
+    return;
+  }
+  if (IGNORED_FILE_STATUSES.has(failure?.status) || MISSING_FILE_CODES.has(failure?.code)) {
+    resolve(false);
+    return;
+  }
+  reject(error);
+}
+
 export function sendFrom(
   req: IncomingMessage,
   res: ServerResponse,
@@ -37,24 +62,7 @@ export function sendFrom(
         if (contentType) res.setHeader("Content-Type", contentType);
       })
       .on("directory", () => resolve(false))
-      .on("error", (error: unknown) => {
-        const failure = asAppError(error);
-        if (res.headersSent) {
-          res.destroy();
-        } else if (failure?.status === 412 || failure?.status === 416) {
-          res.statusCode = failure.status;
-          res.end();
-        } else if (
-          failure?.status === 400 ||
-          failure?.status === 403 ||
-          failure?.status === 404 ||
-          MISSING_FILE_CODES.has(failure?.code)
-        ) {
-          resolve(false);
-        } else {
-          reject(error);
-        }
-      })
+      .on("error", (error: unknown) => handleSendError(res, error, resolve, reject))
       .pipe(res);
   });
 }

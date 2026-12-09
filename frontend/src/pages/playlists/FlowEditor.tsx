@@ -1,3 +1,4 @@
+import "./Flows.css";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useNavigate } from "react-router";
 import { parseResponse } from "hono/client";
@@ -31,6 +32,151 @@ import { usePlaylistStatus } from "./usePlaylistStatus.ts";
 const flowParam = (flowId: string) => ({ flowId: encodeURIComponent(flowId) });
 
 type SaveJob = { flow: Flow; draft: FlowDraft; savedCount: number };
+
+function FlowEditorNav({
+  flows,
+  selectedId,
+  artworkUrlFor,
+  busyCreate,
+  onSelect,
+  onCreate,
+}: {
+  flows: Flow[];
+  selectedId: string;
+  artworkUrlFor: (id: string) => string | null;
+  busyCreate: boolean;
+  onSelect: (id: string) => void;
+  onCreate: () => void;
+}) {
+  return (
+    <nav className="settings-dialog__group" aria-label="Flows">
+      {flows.map((entry) => {
+        const active = entry.id === selectedId;
+        return (
+          <button
+            key={entry.id}
+            type="button"
+            className={`settings-dialog__link${active ? " is-active" : ""}`}
+            aria-current={active ? "page" : undefined}
+            onClick={() => onSelect(entry.id)}
+          >
+            <PlaylistArtworkThumb
+              sizes="1.25rem"
+              artworkUrl={artworkUrlFor(entry.id)}
+              name={entry.name}
+              className="flow-editor__rail-art"
+            />
+            <span className="flow-editor__rail-name">{entry.name}</span>
+          </button>
+        );
+      })}
+      <button
+        type="button"
+        className="settings-dialog__link"
+        onClick={onCreate}
+        disabled={busyCreate}
+      >
+        {busyCreate ? <DotLoader size="sm" label={null} /> : <Plus aria-hidden="true" />}
+        <span>New flow</span>
+      </button>
+    </nav>
+  );
+}
+
+function FlowEditorStatus({ saving, error }: { saving: boolean; error: string }) {
+  if (saving) {
+    return (
+      <>
+        <DotLoader size="xs" label={null} /> Saving…
+      </>
+    );
+  }
+  return error ? <>Not saved</> : null;
+}
+
+function getFlowDraftError(draft: FlowDraft) {
+  try {
+    buildFlowFromForm(draft);
+    return "";
+  } catch (err) {
+    return err instanceof Error ? err.message : "This flow can't be saved.";
+  }
+}
+
+function FlowEditorModals({
+  flow,
+  editOpen,
+  pendingLeave,
+  leaveError,
+  confirmDelete,
+  pendingDownload,
+  busy,
+  onCloseEdit,
+  onCancelLeave,
+  onConfirmLeave,
+  onCancelDelete,
+  onConfirmDelete,
+  onCancelDownload,
+  onConfirmDownload,
+}: {
+  flow: Flow | null;
+  editOpen: boolean;
+  pendingLeave: (() => void) | null;
+  leaveError: string;
+  confirmDelete: boolean;
+  pendingDownload: { id: string; name: string; count: number } | null;
+  busy: "create" | "download" | "delete" | null;
+  onCloseEdit: () => void;
+  onCancelLeave: () => void;
+  onConfirmLeave: () => void;
+  onCancelDelete: () => void;
+  onConfirmDelete: () => void;
+  onCancelDownload: () => void;
+  onConfirmDownload: () => void;
+}) {
+  const flowName = flow?.name ?? "this flow";
+  const downloadLabel = formatTrackTotal(pendingDownload?.count ?? 0);
+
+  return (
+    <>
+      {editOpen && flow ? (
+        <PlaylistEditModal entry={flow} title="Change cover" onClose={onCloseEdit} />
+      ) : null}
+      <ConfirmModal
+        open={pendingLeave !== null}
+        title={`Discard changes to ${flowName}?`}
+        body={leaveError}
+        confirmLabel="Discard"
+        cancelLabel="Keep editing"
+        busyLabel="Discarding"
+        onCancel={onCancelLeave}
+        onConfirm={onConfirmLeave}
+      />
+      <ConfirmModal
+        open={confirmDelete}
+        title={`Delete ${flowName}?`}
+        body="Removes this flow, its tracks, and its schedule."
+        confirmLabel="Delete flow"
+        busyLabel="Deleting…"
+        busy={busy === "delete"}
+        onCancel={onCancelDelete}
+        onConfirm={onConfirmDelete}
+      />
+      <ConfirmModal
+        open={pendingDownload !== null}
+        title={`Download the ${downloadLabel} already here?`}
+        body="New tracks download automatically from now on."
+        confirmLabel={`Download ${downloadLabel}`}
+        cancelLabel="Not now"
+        tone="primary"
+        busyLabel="Downloading"
+        busy={busy === "download"}
+        onCancel={onCancelDownload}
+        onConfirm={onConfirmDownload}
+      />
+    </>
+  );
+}
 
 export default function FlowEditor({ flowId, onClose }: { flowId: string; onClose: () => void }) {
   const navigate = useNavigate();
@@ -70,14 +216,7 @@ export default function FlowEditor({ flowId, onClose }: { flowId: string; onClos
     setError("");
     setView("pane");
   };
-  const draftError = (() => {
-    try {
-      buildFlowFromForm(draft);
-      return "";
-    } catch (err) {
-      return err instanceof Error ? err.message : "This flow can't be saved.";
-    }
-  })();
+  const draftError = getFlowDraftError(draft);
   const leaveError = draftError || (dirty ? error : "");
   const blocked = leaveError !== "";
   const leave = (next: () => void) => (blocked ? setPendingLeave(() => next) : next());
@@ -183,11 +322,9 @@ export default function FlowEditor({ flowId, onClose }: { flowId: string; onClos
     if (!flow) return;
     setBusy("delete");
     try {
-      const result = await parseResponse(
-        flowsClient.flows[":flowId"].$delete({ param: flowParam(flow.id) }),
-      );
+      await parseResponse(flowsClient.flows[":flowId"].$delete({ param: flowParam(flow.id) }));
       saveRef.current = () => {};
-      showSuccess(result?.queued ? `Removal of ${flow.name} queued` : `Deleted ${flow.name}`);
+      showSuccess(`Removal of ${flow.name} queued`);
       await fetchStatus();
       onClose();
       navigate("/flows", { replace: true });
@@ -205,41 +342,14 @@ export default function FlowEditor({ flowId, onClose }: { flowId: string; onClos
         view={view}
         onClose={close}
         nav={
-          <nav className="settings-dialog__group" aria-label="Flows">
-            {flows.map((entry) => {
-              const active = entry.id === selection.id;
-              return (
-                <button
-                  key={entry.id}
-                  type="button"
-                  className={`settings-dialog__link${active ? " is-active" : ""}`}
-                  aria-current={active ? "page" : undefined}
-                  onClick={() => select(entry.id)}
-                >
-                  <PlaylistArtworkThumb
-                    sizes="1.25rem"
-                    artworkUrl={artworkUrlFor(entry.id)}
-                    name={entry.name}
-                    className="flow-editor__rail-art"
-                  />
-                  <span className="flow-editor__rail-name">{entry.name}</span>
-                </button>
-              );
-            })}
-            <button
-              type="button"
-              className="settings-dialog__link"
-              onClick={create}
-              disabled={busy === "create"}
-            >
-              {busy === "create" ? (
-                <DotLoader size="sm" label={null} />
-              ) : (
-                <Plus aria-hidden="true" />
-              )}
-              <span>New flow</span>
-            </button>
-          </nav>
+          <FlowEditorNav
+            flows={flows}
+            selectedId={selection.id}
+            artworkUrlFor={artworkUrlFor}
+            busyCreate={busy === "create"}
+            onSelect={select}
+            onCreate={create}
+          />
         }
       >
         {flow ? (
@@ -250,15 +360,7 @@ export default function FlowEditor({ flowId, onClose }: { flowId: string; onClos
             onBack={() => setView("nav")}
             closeLabel="Close flows"
             onClose={close}
-            status={
-              saving ? (
-                <>
-                  <DotLoader size="xs" label={null} /> Saving…
-                </>
-              ) : error ? (
-                "Not saved"
-              ) : null
-            }
+            status={<FlowEditorStatus saving={saving} error={error} />}
           >
             {error ? <SettingsNote tone="error">{error}</SettingsNote> : null}
             <div>
@@ -326,43 +428,24 @@ export default function FlowEditor({ flowId, onClose }: { flowId: string; onClos
           </SettingsPane>
         )}
       </SettingsShell>
-      {editOpen && flow ? (
-        <PlaylistEditModal entry={flow} title="Change cover" onClose={() => setEditOpen(false)} />
-      ) : null}
-      <ConfirmModal
-        open={pendingLeave !== null}
-        title={`Discard changes to ${flow?.name ?? "this flow"}?`}
-        body={leaveError}
-        confirmLabel="Discard"
-        cancelLabel="Keep editing"
-        busyLabel="Discarding"
-        onCancel={() => setPendingLeave(null)}
-        onConfirm={() => {
+      <FlowEditorModals
+        flow={flow}
+        editOpen={editOpen}
+        pendingLeave={pendingLeave}
+        leaveError={leaveError}
+        confirmDelete={confirmDelete}
+        pendingDownload={pendingDownload}
+        busy={busy}
+        onCloseEdit={() => setEditOpen(false)}
+        onCancelLeave={() => setPendingLeave(null)}
+        onConfirmLeave={() => {
           pendingLeave?.();
           setPendingLeave(null);
         }}
-      />
-      <ConfirmModal
-        open={confirmDelete}
-        title={`Delete ${flow?.name ?? "this flow"}?`}
-        body="Removes this flow, its tracks, and its schedule."
-        confirmLabel="Delete flow"
-        busyLabel="Deleting…"
-        busy={busy === "delete"}
-        onCancel={() => setConfirmDelete(false)}
-        onConfirm={deleteFlow}
-      />
-      <ConfirmModal
-        open={pendingDownload !== null}
-        title={`Download the ${formatTrackTotal(pendingDownload?.count ?? 0)} already here?`}
-        body="New tracks download automatically from now on."
-        confirmLabel={`Download ${formatTrackTotal(pendingDownload?.count ?? 0)}`}
-        cancelLabel="Not now"
-        tone="primary"
-        busyLabel="Downloading"
-        busy={busy === "download"}
-        onCancel={() => setPendingDownload(null)}
-        onConfirm={downloadSaved}
+        onCancelDelete={() => setConfirmDelete(false)}
+        onConfirmDelete={deleteFlow}
+        onCancelDownload={() => setPendingDownload(null)}
+        onConfirmDownload={downloadSaved}
       />
     </>
   );

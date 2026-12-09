@@ -48,7 +48,7 @@ export function initializeLibraryGenreIndex(db: Database.Database) {
       .prepare<[], { count: number }>(
         "SELECT COUNT(*) AS count FROM sqlite_master WHERE type = 'trigger' AND name GLOB 'library_genres_*'",
       )
-      .get()!.count === 9 &&
+      .get()?.count === 9 &&
     db
       .prepare<[], { value: string }>(
         "SELECT value FROM settings WHERE key = 'libraryGenreIndexVersion'",

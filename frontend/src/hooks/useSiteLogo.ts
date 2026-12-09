@@ -1,4 +1,4 @@
-import { useSyncExternalStore } from "react";
+import { useState, useSyncExternalStore } from "react";
 
 const OCTOBER = 9;
 
@@ -15,7 +15,8 @@ const subscribeThemeMode = (onStoreChange: () => void) => {
 
 export function useSiteLogo() {
   const mode = useSyncExternalStore(subscribeThemeMode, getThemeMode, () => "dark");
-  return new Date().getMonth() === OCTOBER
+  const [isOctober] = useState(() => new Date().getMonth() === OCTOBER);
+  return isOctober
     ? {
         src: `${import.meta.env.BASE_URL}arralogo-halloween-${mode}.svg`,
         className: " site-logo--pumpkin",

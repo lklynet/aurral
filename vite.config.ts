@@ -13,7 +13,7 @@ const testSetup = {
 
 export default defineConfig({
   fmt: {
-    ignorePatterns: [".tests/**/*.json", ".tests/fixtures/**"],
+    ignorePatterns: [".tests/**/*.json", ".tests/fixtures/**", ".macroscope/ignore.md"],
   },
   staged: {
     "*": "vp check --fix",
@@ -38,6 +38,18 @@ export default defineConfig({
       ],
       "typescript/no-floating-promises": "error",
       "typescript/no-explicit-any": "error",
+      "typescript/switch-exhaustiveness-check": "error",
+      "typescript/no-unnecessary-type-assertion": "error",
+      "typescript/no-unsafe-type-assertion": "error",
+      "typescript/no-redundant-type-constituents": "error",
+      "typescript/no-duplicate-type-constituents": "error",
+      "typescript/prefer-reduce-type-parameter": "error",
+      "max-depth": ["error", 4],
+      "no-else-return": "error",
+      "no-nested-ternary": "error",
+      complexity: ["error", { max: 12 }],
+      "typescript/no-unnecessary-condition": "error",
+      "typescript/no-non-null-assertion": "error",
       "aurral/no-empty-conditional-spread": "error",
       "aurral/no-chained-type-assertion": "error",
       "typescript/ban-ts-comment": [
@@ -67,13 +79,30 @@ export default defineConfig({
     },
     overrides: [
       {
-        files: ["frontend/public/**/*.js", "web/share-page.js"],
+        files: ["frontend/public/**/*.js", "web/share-page.js", "web/lounge-page.js"],
         env: { browser: true },
       },
       {
         files: ["frontend/src/**/*.ts", "frontend/src/**/*.tsx"],
         env: { browser: true, node: false },
         rules: {
+          "no-restricted-imports": [
+            "error",
+            {
+              patterns: [
+                {
+                  group: ["**/backend/routes/api.ts", "**/backend/routes/api"],
+                  message:
+                    "Do not import the root api router type in the frontend. Use a per-feature hc client in frontend/src/utils/api/clients/.",
+                },
+                {
+                  group: ["**/backend/**"],
+                  allowTypeImports: true,
+                  message: "Frontend code may only use type-only imports from backend/.",
+                },
+              ],
+            },
+          ],
           "typescript/no-floating-promises": "off",
           "no-empty": ["error", { allowEmptyCatch: true }],
           "preserve-caught-error": "error",
@@ -91,12 +120,12 @@ export default defineConfig({
           "react/no-unknown-property": "error",
           "react/jsx-no-comment-textnodes": "error",
           "react/require-render-return": "error",
-          "react/immutability": "off",
+          "react/immutability": "error",
           "react/incompatible-library": "off",
           "react/preserve-manual-memoization": "off",
-          "react/purity": "off",
-          "react/refs": "off",
-          "react/set-state-in-effect": "off",
+          "react/purity": "error",
+          "react/refs": "error",
+          "react/set-state-in-effect": "error",
           "aurral/no-hard-coded-style-color": ["error", { tokenNames }],
           "aurral/no-undefined-style-token": ["error", { tokenNames }],
           "aurral/shared-control-patterns": "error",
@@ -121,7 +150,7 @@ export default defineConfig({
         rules: { "import/extensions": ["error", "always", { ignorePackages: true }] },
       },
       {
-        files: ["backend/**", "lib/**"],
+        files: ["backend/**"],
         rules: {
           "no-restricted-imports": [
             "error",
@@ -134,17 +163,115 @@ export default defineConfig({
                     "Import music-metadata through backend/services/musicMetadata.ts so tag parsing and sanitization stay in one boundary.",
                 },
               ],
+              patterns: [
+                {
+                  group: ["**/config/constants.ts", "**/config/constants"],
+                  importNames: ["MUSICBRAINZ_API", "DEFAULT_METADATA_BASE_URL"],
+                  message:
+                    "Call MusicBrainz and AurralBrainz only through backend/services/providers/metadataProvider.ts or backend/services/apiClients/musicbrainzHttp.ts.",
+                },
+              ],
             },
           ],
         },
       },
       {
-        files: ["backend/services/musicMetadata.ts"],
+        files: ["backend/services/**"],
+        rules: {
+          "no-restricted-imports": [
+            "error",
+            {
+              paths: [
+                {
+                  name: "music-metadata",
+                  allowTypeImports: true,
+                  message:
+                    "Import music-metadata through backend/services/musicMetadata.ts so tag parsing and sanitization stay in one boundary.",
+                },
+              ],
+              patterns: [
+                {
+                  group: ["**/routes/**"],
+                  allowTypeImports: true,
+                  message:
+                    "Services must not import from backend/routes/. Move shared logic into backend/services/.",
+                },
+                {
+                  group: ["**/config/constants.ts", "**/config/constants"],
+                  importNames: ["MUSICBRAINZ_API", "DEFAULT_METADATA_BASE_URL"],
+                  message:
+                    "Call MusicBrainz and AurralBrainz only through backend/services/providers/metadataProvider.ts or backend/services/apiClients/musicbrainzHttp.ts.",
+                },
+              ],
+            },
+          ],
+        },
+      },
+      {
+        files: ["lib/**"],
+        rules: {
+          "no-restricted-imports": [
+            "error",
+            {
+              paths: [
+                {
+                  name: "music-metadata",
+                  allowTypeImports: true,
+                  message:
+                    "Import music-metadata through backend/services/musicMetadata.ts so tag parsing and sanitization stay in one boundary.",
+                },
+              ],
+              patterns: [
+                {
+                  group: ["**/frontend/**"],
+                  message: "lib/ is shared code and must not import from frontend/.",
+                },
+                {
+                  group: ["**/backend/**"],
+                  allowTypeImports: true,
+                  message: "lib/ is shared code and must not runtime-import from backend/.",
+                },
+              ],
+            },
+          ],
+        },
+      },
+      {
+        files: [
+          "backend/services/musicMetadata.ts",
+          "backend/services/apiClients/musicbrainzHttp.ts",
+          "backend/services/providers/metadataProvider.ts",
+          "backend/services/connect/connectListener.ts",
+          "backend/services/shareLinks/shareListener.ts",
+          "lib/http.ts",
+        ],
         rules: { "no-restricted-imports": "off" },
       },
       {
+        files: ["**/*.ts", "**/*.tsx", "**/*.mts"],
+        rules: {
+          "typescript/no-unsafe-argument": "error",
+          "typescript/no-unsafe-assignment": "error",
+          "typescript/no-unsafe-call": "error",
+          "typescript/no-unsafe-member-access": "error",
+          "typescript/no-unsafe-return": "error",
+        },
+      },
+      {
         files: [".tests/**"],
-        rules: { "aurral/no-chained-type-assertion": "off" },
+        rules: {
+          "aurral/no-chained-type-assertion": "off",
+          "typescript/no-unsafe-type-assertion": "off",
+          "typescript/no-unsafe-argument": "off",
+          "typescript/no-unsafe-assignment": "off",
+          "typescript/no-unsafe-call": "off",
+          "typescript/no-unsafe-member-access": "off",
+          "typescript/no-unsafe-return": "off",
+          complexity: "off",
+          "no-nested-ternary": "off",
+          "typescript/no-unnecessary-condition": "off",
+          "typescript/no-non-null-assertion": "off",
+        },
       },
       {
         files: [

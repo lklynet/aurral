@@ -1,4 +1,4 @@
-import { useEffect, useId, useState, type ReactNode } from "react";
+import { useId, useState, type ReactNode } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { parseResponse } from "hono/client";
 import { ArrowRight, X } from "../../../components/icons";
@@ -122,7 +122,7 @@ const errorText = (error: unknown, fallback: string) =>
   getApiErrorText(error, "message") || asApiError(error)?.message || fallback;
 
 function describeRunning(operation: FileOperation) {
-  if (operation.summary?.removingSources)
+  if (operation.summary.removingSources)
     return operation.kind === "ingest" ? "Removing source files" : "Removing duplicates";
   if (operation.status === "planning") return "Checking files";
   if (operation.kind !== "ingest") return "Cleaning up";
@@ -130,13 +130,13 @@ function describeRunning(operation: FileOperation) {
 }
 
 function describeResult(operation: FileOperation) {
-  const done = Number(operation.counts?.done || 0);
+  const done = Number(operation.counts.done || 0);
   const parts =
     operation.kind === "ingest"
       ? [done && `Filed ${plural(done, "file")}`]
       : [
           done && `Updated ${plural(done, "file")}`,
-          operation.summary?.unchanged && `${count(operation.summary.unchanged)} already in order`,
+          operation.summary.unchanged && `${count(operation.summary.unchanged)} already in order`,
         ];
   const result = parts.filter(Boolean).join(" · ");
   if (result) return result;
@@ -153,9 +153,9 @@ function describeFinished(operation: FileOperation) {
 }
 
 function afterScanNote(operation: FileOperation) {
-  if (operation.summary?.monitor === "pending")
+  if (operation.summary.monitor === "pending")
     return "After scanning, Aurral checks for duplicates and monitors new tracks.";
-  if (operation.summary?.doubles === "pending")
+  if (operation.summary.doubles === "pending")
     return "After scanning, Aurral checks for duplicates.";
   return null;
 }
@@ -201,6 +201,34 @@ function OperationItem({
       </div>
       {showReason && item.reason ? <Reason text={item.reason} /> : null}
     </li>
+  );
+}
+
+function ReviewDialogBody({
+  items,
+  shown,
+  showReason,
+}: {
+  items: { isError: boolean; isPending: boolean };
+  shown: LibraryFileOperationItem[];
+  showReason: boolean;
+}) {
+  if (items.isError) {
+    return (
+      <p className="library-file-op__notice">
+        Couldn&apos;t load the file list. Try again in a moment.
+      </p>
+    );
+  }
+  if (items.isPending) {
+    return <DotLoader size="sm" label="Loading files" />;
+  }
+  return (
+    <ul className="library-file-op__items">
+      {shown.map((item) => (
+        <OperationItem key={item.position} item={item} showReason={showReason} />
+      ))}
+    </ul>
   );
 }
 
@@ -264,19 +292,7 @@ function ReviewDialog({
           </TooltipButton>
         </div>
         <div className="library-file-op__body">
-          {items.isError ? (
-            <p className="library-file-op__notice">
-              Couldn&apos;t load the file list. Try again in a moment.
-            </p>
-          ) : items.isPending ? (
-            <DotLoader size="sm" label="Loading files" />
-          ) : (
-            <ul className="library-file-op__items">
-              {shown.map((item) => (
-                <OperationItem key={item.position} item={item} showReason={!group.about} />
-              ))}
-            </ul>
-          )}
+          <ReviewDialogBody items={items} shown={shown} showReason={!group.about} />
         </div>
         {total > PAGE_SIZE ? (
           <div className="library-file-op__pages">
@@ -384,8 +400,11 @@ export default function LibraryFileOperation({
   onChanged?: () => unknown;
   showError?: (message: string) => void;
 }) {
-  const [reviewing, setReviewing] = useState<string | null>(null);
-  useEffect(() => setReviewing(null), [operation?.id]);
+  const [reviewState, setReviewState] = useState<{
+    opId: number | undefined;
+    groupId: string;
+  } | null>(null);
+  const reviewing = reviewState && reviewState.opId === operation?.id ? reviewState.groupId : null;
 
   if (!operation) return <SettingsActions>{action}</SettingsActions>;
   const busy = ACTIVE_LIBRARY_FILE_STATUSES.has(operation.status);
@@ -409,17 +428,19 @@ export default function LibraryFileOperation({
             const removable = group.id === "duplicate" && Number(operation.sources?.removable) > 0;
             const removed = group.id === "duplicate" ? Number(operation.sources?.removed || 0) : 0;
             const copy = REMOVAL[operation.kind];
+            let help: string | undefined;
+            if (removable) {
+              help = copy.notes;
+            } else if (removed) {
+              help = copy.removed(removed);
+            }
             return (
-              <SettingsRow
-                key={group.id}
-                label={group.label}
-                help={removable ? copy.notes : removed ? copy.removed(removed) : undefined}
-              >
+              <SettingsRow key={group.id} label={group.label} help={help}>
                 <span className="library-file-op__count">{count(total)}</span>
                 <button
                   type="button"
                   className="btn btn-secondary btn-sm"
-                  onClick={() => setReviewing(group.id)}
+                  onClick={() => setReviewState({ opId: operation.id, groupId: group.id })}
                 >
                   Review
                 </button>
@@ -435,7 +456,7 @@ export default function LibraryFileOperation({
                     operation={operation}
                     group={group}
                     total={total}
-                    onClose={() => setReviewing(null)}
+                    onClose={() => setReviewState(null)}
                   />
                 ) : null}
               </SettingsRow>
@@ -462,7 +483,7 @@ function RunningRow({
     onChanged,
     showError,
   );
-  const { done = 0, total = 0 } = operation.progress || {};
+  const { done = 0, total = 0 } = operation.progress;
   const percent = total ? Math.min(100, Math.round((done / total) * 100)) : 0;
   return (
     <SettingsRow

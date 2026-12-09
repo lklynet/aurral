@@ -169,7 +169,7 @@ export const ticketmaster: Outside = {
 };
 
 export const places: Outside = {
-  hosts: ["api.zippopotam.us", "ipapi.co", "nominatim.openstreetmap.org"],
+  hosts: ["api.zippopotam.us", "ipapi.co", "ipwho.is", "nominatim.openstreetmap.org"],
   respond({ url }) {
     if (url.hostname === "api.zippopotam.us") {
       return {
@@ -186,8 +186,9 @@ export const places: Outside = {
         ],
       };
     }
-    if (url.hostname === "ipapi.co") {
+    if (url.hostname === "ipapi.co" || url.hostname === "ipwho.is") {
       return {
+        success: true,
         postal: HOME.postal,
         city: HOME.city,
         region: HOME.state,

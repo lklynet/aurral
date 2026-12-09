@@ -1,3 +1,4 @@
+import "./Flows.css";
 import { usePlaylistArtwork } from "../../hooks/usePlaylistArtwork.ts";
 import { useState } from "react";
 import RouteLink from "../../components/RouteLink";
@@ -13,6 +14,12 @@ import { flowPath } from "../../navigation/playlistPaths";
 import type { Flow } from "../../utils/playlistStats.ts";
 import { FlowStarters, NewFlowModal } from "./FlowStarters.tsx";
 
+function getFlowActivityIcon(phase: string) {
+  if (phase === "downloading") return Download;
+  if (phase === "queued") return Clock;
+  return RefreshCw;
+}
+
 export default function FlowsPage() {
   useDocumentTitle("Flows");
   const { user } = useAuth();
@@ -24,12 +31,7 @@ export default function FlowsPage() {
     const stats = getPlaylistStats(flow.id);
     const activity = getFlowActivity({ flow, status, stats });
     if (activity) {
-      const Icon =
-        activity.phase === "downloading"
-          ? Download
-          : activity.phase === "queued"
-            ? Clock
-            : RefreshCw;
+      const Icon = getFlowActivityIcon(activity.phase);
       return (
         <>
           <Icon aria-hidden="true" />
@@ -38,7 +40,7 @@ export default function FlowsPage() {
       );
     }
     if (flow.enabled !== true) return "Off";
-    const missing = Number(stats?.failed || 0);
+    const missing = Number(stats.failed || 0);
     if (missing > 0) return <span className="flows-list__warning">{missing} missing</span>;
     return formatFlowSchedule(flow.scheduleDays, flow.scheduleTime);
   };

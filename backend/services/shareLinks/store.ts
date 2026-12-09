@@ -40,9 +40,11 @@ function claimSetting(key: string, value: string) {
     key,
     value,
   );
-  return db
+  const row = db
     .prepare<[string], Pick<SettingsRow, "value">>("SELECT value FROM settings WHERE key = ?")
-    .get(key)!.value;
+    .get(key);
+  if (!row) throw new Error(`Failed to claim setting ${key}`);
+  return row.value;
 }
 
 export function getShareInstance() {
@@ -131,7 +133,8 @@ export function createShareLink({
       manifest ? JSON.stringify(manifest) : null,
       shareFiles ? 1 : 0,
     );
-  return toShareLink(row!);
+  if (!row) throw new Error("Failed to create share link");
+  return toShareLink(row);
 }
 
 export function listShareLinks(userId: number) {
@@ -176,6 +179,6 @@ export function getShareLinkSchedule() {
     .prepare<[number], { count: number; next_expires_at: number | null }>(
       "SELECT COUNT(*) AS count, MIN(expires_at) AS next_expires_at FROM share_links WHERE share_files = 1 AND (expires_at IS NULL OR expires_at > ?)",
     )
-    .get(Date.now())!;
-  return { count: row.count, nextExpiresAt: row.next_expires_at ?? null };
+    .get(Date.now());
+  return { count: row?.count ?? 0, nextExpiresAt: row?.next_expires_at ?? null };
 }

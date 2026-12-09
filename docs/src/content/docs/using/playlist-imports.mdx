@@ -1,149 +1,68 @@
 ---
 title: Playlist imports
-description: Import Spotify, YouTube Music, Last.fm, ListenBrainz, Aurral share, and M3U playlists.
+description: Import and sync playlists from Spotify, YouTube Music, Last.fm, ListenBrainz, Aurral shares, and M3U files.
 ---
 
-An imported playlist is a static playlist. It differs from a flow:
+Bring your playlists into Aurral from **Library > Playlists > Import playlist**. Imported playlists are static playlists — they can either stay fixed as a one-time snapshot, or sync on a schedule to follow changes from the original service.
 
-- It does not use flow sources, filters, or Deeper cuts.
-- A Spotify, YouTube Music, Deezer, Last.fm, ListenBrainz, or Aurral share import can sync on its own schedule. A synced import keeps the same tracks as the provider.
-- It can reuse finished Aurral tracks and files in your read-only folders instead of downloading them again.
+Aurral automatically reuses songs you already have (including in read-only folders) and only downloads what's missing, keeping the exact track order.
 
 ![Aurral playlist import](../../../../../web/screenshots/playlist-import.webp)
 
-All imports start in the same place. On **Library > Playlists**, open the create menu and select **Import playlist**.
-
 ## Sync schedule and removed tracks
 
-Each provider import has a sync schedule. Choose **None** for a fixed tracklist. To change the schedule later, use **Auto-sync** in the playlist menu. To sync at once, select **Sync now**.
+Pick a sync schedule when importing (or **None** for a regular editable playlist). Synced playlists are read-only mirrors — you can adjust their schedule under **Auto-sync**, trigger **Sync now**, or choose **Stop syncing** to turn one into a regular playlist you can edit (it won't sync again).
 
-A sync reads the provider playlist again. Aurral removes the tracks that are gone and queues the new tracks.
+By default, if a song is removed from the source playlist, it leaves your Aurral playlist while its file stays safe in your Library. Prefer to clean up removed files? Turn off **Keep tracks removed on sync** — Aurral will delete files that this playlist downloaded as long as no other playlist, favorite, or Library request needs them (read-only files are never deleted).
 
-By default, a track that the provider removes leaves the Aurral playlist, but its file stays in the Library. To delete the file instead, turn off **Keep tracks removed on sync** during the import or in the playlist menu. Aurral then deletes the file if this playlist downloaded it and nothing else wants it: no other playlist has the track, nobody favorited it, and nobody added it to the Library directly. It never deletes Lidarr files or other external files. The setting applies to future syncs.
+## Spotify
 
-## Import from Spotify
+1. Select **Spotify**, click **Connect Spotify**, and approve access in the pop-up (allow pop-ups if your browser blocks it).
+2. Pick any playlist you own or collaborate on — **Liked Songs** is right at the top.
+3. Choose a name and sync schedule, then start the import.
 
-1. Select **Spotify**.
-2. Select **Connect Spotify**.
-3. Approve access in the pop-up window.
-4. Select a playlist.
-5. Set a display name and a sync schedule.
-6. Start the import.
+:::tip
+Spotify requires re-signing in roughly every six months. If your connection expires, Aurral pauses your synced Spotify playlists without touching their tracks and shows a **Reconnect** prompt next time you open Aurral.
+:::
 
-If your browser blocks the pop-up window, allow it. The Aurral server must serve `oauth.html`.
+## YouTube Music
 
-**Liked Songs** is first in the list and imports like any other playlist. If you connected Spotify before Aurral could read Liked Songs, Aurral asks you to connect again when you pick it.
+Works with any public (or anonymously accessible unlisted) `youtube.com` or `music.youtube.com` playlist — no Google account or API key required.
 
-Spotify returns playlist items in pages of up to 50. Aurral reads every page, so a very large playlist takes longer to sync. If Spotify reports more items than Aurral received, the sync fails and Aurral keeps the saved tracklist. Spotify gives item details only for playlists that you own or collaborate on.
+1. Select **YouTube Music** and paste the playlist URL.
+2. Preview the tracks (Aurral skips unavailable entries, podcasts, and duplicates).
+3. Choose a name and sync schedule, then start the import.
 
-Aurral stores one Spotify connection for each user. To revoke access, select **Disconnect** in the import window.
-
-Spotify asks you to sign in again every six months. When Spotify ends or revokes the connection, Aurral disconnects it and pauses your synced Spotify playlists. It stops checking Spotify for them and keeps their tracks as they are. If Spotify rejects the connection without ending it, Aurral shows Spotify as disconnected but tries again at each scheduled check, and reconnects on its own once Spotify accepts it. Either way, a **Spotify disconnected** message appears when you next open Aurral. Select **Reconnect** to open the import window and connect again. The paused playlists sync at the next scheduled check. To sync one now, select **Sync now**.
-
-## Import from YouTube Music
-
-You can import a public YouTube or YouTube Music playlist. You do not need a Google account or an API key.
-
-1. Select **YouTube Music**.
-2. Paste an HTTPS playlist URL from `youtube.com` or `music.youtube.com`.
-3. Load the preview.
-4. Set a name and a sync schedule.
-5. Start the import.
-
-Aurral loads every page of the playlist before it shows the preview or changes a synced playlist. If YouTube returns an incomplete or repeated page, times out, or is unavailable, Aurral keeps the playlist tracks and files as they are. Load the preview again, or select **Sync now** later. If YouTube Music limits Aurral's requests, Aurral pauses its requests for a short time.
-
-The preview shows how many tracks Aurral can import and how many it skips. Aurral skips unavailable entries, podcasts, rows without an artist or title, and duplicates. For a music video, Aurral uses the first author of the video as the artist, and the track can have no album.
-
-Aurral supports public playlists. An unlisted playlist can work when YouTube allows anonymous access. Aurral cannot import private playlists, **Liked Music**, your library, or personal account playlists, because they need a Google sign-in.
-
-This import supplies only the tracklist. Your download clients find and download the tracks.
+Private playlists and **Liked Music** can't be imported because they require Google sign-in.
 
 ## Import from Last.fm
 
-Last.fm offers three stations: **Library**, **Mix**, and **Recommended**.
+Import and optionally sync your Last.fm **Library**, **Mix**, or **Recommended** station:
 
-1. Select **Last.fm**.
-2. Enter your Last.fm username and select **Load**.
-3. Select a station.
-4. Start the import.
+1. Select **Last.fm**, enter your Last.fm username, and click **Load**.
+2. Pick a station and start the import.
 
-Aurral saves the username with the playlist for future syncs. A synced station follows Last.fm as the station changes.
+## ListenBrainz
 
-## Import from ListenBrainz
+Link ListenBrainz first in **Settings > Listening > ListenBrainz**, then select **ListenBrainz** in the import dialog.
 
-Before you import, link ListenBrainz in **Settings > Listening > ListenBrainz**. Aurral uses the same user token.
-
-1. Select **ListenBrainz**.
-2. Select a playlist.
-3. Start the import.
-
-The list shows the playlists that you own, and two generated playlists: **Weekly Jams** and **Weekly Exploration**. It leaves out the dated snapshots from **Created for you**.
-
-**Weekly Jams** and **Weekly Exploration** always point to the newest generated playlist. Aurral finds the newest one each time it previews, imports, or syncs. Another playlist that you own always syncs that one playlist.
-
-If you unlink ListenBrainz, Aurral pauses your synced ListenBrainz playlists until you link it again.
+You can import any playlist you own, plus **Weekly Jams** and **Weekly Exploration** — synced copies of Weekly Jams and Weekly Exploration automatically follow the newest weekly mix each time they sync.
 
 ## Import an Aurral share
 
-A playlist link someone shares with you opens this window with the link loaded. You can also paste a link or just its code under **Aurral share**.
+Opening a shared Aurral playlist link pre-fills this window (or paste the link/code under **Aurral share**). Choose **Keep synced** to follow updates daily with your own download sources, or **Import once** (and copy files directly if the sender enabled downloads). See [Sharing](/using/sharing/).
 
-- **Keep synced** checks the sender's playlist daily. New tracks download with your own download clients, like a Spotify import.
-- **Import once** saves today's tracklist without downloading. When the sender shares files and allows downloads, you can copy their files instead.
+## M3U files
 
-When the sender stops sharing, the next sync fails with a message and the playlist stays as it is. See [Sharing](/using/sharing/).
+Use an `.m3u` or `.m3u8` file to bring playlists from Navidrome (open a playlist > **Export**), Plex, Jellyfin, or any local player.
 
-## Import an M3U file
-
-Use an M3U or M3U8 file to bring a playlist from Navidrome, Plex, Jellyfin, or another player.
-
-1. Export the playlist as M3U from the other app. In Navidrome, open the playlist and select **Export**.
-2. Select **M3U file** and choose the file.
-3. Check the track count and the name.
-4. Start the import.
-
-Aurral reads the artist and title of each entry from the file. When an entry has none, it uses the folders and file name, as in `Artist/Album/01 - Title.flac`. Aurral skips entries it cannot name, web streams, and duplicates. The import saves the tracklist once and does not sync.
-
-When an entry's path points to a file in your Library, Aurral uses that file as is. Paths must be absolute and match the path Aurral sees, as shown in a track's file info.
-
-Turn off **Download missing tracks** to build the playlist from your Library only. Tracks Aurral cannot find there stay in the playlist as not downloaded, and you can download any of them later from the playlist.
-
-## What happens after an import
-
-- If the name is already in use, Aurral renames the imported playlist.
-- The playlist queues its own downloads. It does not change any flow.
-- **Activity > Queue** shows the import and its tracks at once, before the worker starts them.
-- When Aurral reuses an existing file, it marks the track as complete at once.
-- The playlist keeps the imported track order, in Aurral and in its playlist file.
-
-## Moving and removing selected tracks
-
-Select tracks in a static playlist, then choose **Move** or **Remove selected**.
-Aurral queues the selection as one action and reports completion separately.
-If some tracks fail, their source memberships remain available. Review the result
-before retrying. A move saves the destination membership before removing the source.
-If the destination already contains a separate membership for a selected track,
-Aurral keeps the source and reports that track as failed.
-
-Removing a track or its original playlist preserves downloads and files that
-another static playlist still uses. If a request times out, check the playlists
-before submitting it again because the action may already be queued.
+- Aurral reads artist and title info (falling back to `Artist/Album/Track` filenames) and reuses matching files already in your Library.
+- Turn off **Download missing tracks** if you only want to match songs already in your Library and leave the rest undownloaded.
 
 ## Download retries and failures
 
-Aurral queues each track as a separate job:
+Aurral queues each missing track as its own job and tries your configured download sources in order:
 
-- The download worker can try several candidates and several download sources.
-- If all of them fail, the track stays failed, also after a restart.
-- To search again, right-click the track and select **Re-search**.
-- To replace a finished track that Aurral downloaded, right-click it and select **Re-search**. Aurral keeps the current file until the replacement passes its checks.
-- Aurral never swaps a failed track for a different track.
-
-## Reuse existing files
-
-One file can belong to several playlists. Aurral does not download a track again when a usable file exists.
-
-- A playlist uses the song from any album in your Library, such as a best-of or a compilation. It does not use a live version, a remix, or another recording in its place.
-- Reuse does not change the track order. A track that you already have keeps its place while the missing tracks download.
-- If you add a flow track to a static playlist, Aurral moves its file into the Library, so the flow keeps playing it and a refresh does not delete it.
-
-A media server plays a reused track from a read-only folder only when it also has that folder in a music library. See [Media servers see a different path](/getting-started/storage/#media-servers-see-a-different-path).
+- If a track can't be found anywhere, it stays marked failed instead of being swapped for a different song.
+- Right-click any track and choose **Re-search > Automatic** or **Manual** to retry or replace it.
+- Adding a flow track to a static playlist moves its file into your Library so it isn't deleted on the next flow refresh.

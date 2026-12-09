@@ -87,7 +87,7 @@ export const listedReleaseGroup = ({
 export function toLegacyRelations(metadataArtist: NormalizedArtist | null) {
   return Array.isArray(metadataArtist?.links)
     ? metadataArtist.links
-        .filter((link): link is NonNullable<typeof link> => Boolean(link?.target))
+        .filter((link): link is NonNullable<typeof link> => Boolean(link.target))
         .map((link) => ({
           type: link.type || "external",
           url: { resource: link.target },
@@ -129,6 +129,15 @@ export function toDirectSimilarArtists(metadataArtist: NormalizedArtist | null, 
     }));
 }
 
+function resolveTopTrackArtwork(
+  album: NormalizedArtist["albums"][number] | undefined,
+  albumId: string | null | undefined,
+) {
+  const direct = buildImageProxyUrl(album?.cover);
+  if (direct) return direct;
+  return albumId ? releaseGroupCoverImageUrl(albumId) : null;
+}
+
 export function toArtistTopTracks(
   metadataArtist: NormalizedArtist | null,
   fallbackArtistName = "",
@@ -149,13 +158,41 @@ export function toArtistTopTracks(
         album: album?.title || null,
         albumMbid: track.albumId || null,
         trackMbid: track.recordingId || null,
-        artworkUrl:
-          buildImageProxyUrl(album?.cover) ||
-          (track.albumId ? releaseGroupCoverImageUrl(track.albumId) : null),
-        preview_url: artistName ? deezerPreviewSearchPath(artistName, title) : null,
+        artworkUrl: resolveTopTrackArtwork(album, track.albumId),
+        preview_url: artistName
+          ? deezerPreviewSearchPath(artistName, title, track.durationMs)
+          : null,
       },
     ];
   });
+}
+
+function extractArtistFields(name: string, metadataArtist: NormalizedArtist | null) {
+  if (!metadataArtist) {
+    return {
+      name,
+      sortName: name,
+      disambiguation: "",
+      type: null as NormalizedArtist["type"] | null,
+      genres: [] as NormalizedArtist["genres"],
+      links: [] as NormalizedArtist["links"],
+      rating: null as NormalizedArtist["rating"] | null,
+      listeners: null as NormalizedArtist["listeners"] | null,
+      overview: "",
+    };
+  }
+  const resolvedName = metadataArtist.name || name;
+  return {
+    name: resolvedName,
+    sortName: metadataArtist.sortName || resolvedName,
+    disambiguation: metadataArtist.disambiguation || "",
+    type: metadataArtist.type || null,
+    genres: Array.isArray(metadataArtist.genres) ? metadataArtist.genres : [],
+    links: Array.isArray(metadataArtist.links) ? metadataArtist.links : [],
+    rating: metadataArtist.rating || null,
+    listeners: metadataArtist.listeners || null,
+    overview: metadataArtist.overview || "",
+  };
 }
 
 export function buildArtistBase(
@@ -163,20 +200,21 @@ export function buildArtistBase(
   resolvedMbid: string,
   metadataArtist: NormalizedArtist | null = null,
 ) {
+  const fields = extractArtistFields(name, metadataArtist);
   return {
     id: resolvedMbid,
-    name: metadataArtist?.name || name,
-    "sort-name": metadataArtist?.sortName || metadataArtist?.name || name,
-    disambiguation: metadataArtist?.disambiguation || "",
+    name: fields.name,
+    "sort-name": fields.sortName,
+    disambiguation: fields.disambiguation,
     "type-id": null,
-    type: metadataArtist?.type || null,
+    type: fields.type,
     country: null,
     "life-span": { begin: null, end: null, ended: false },
-    genres: Array.isArray(metadataArtist?.genres) ? metadataArtist.genres : [],
-    links: Array.isArray(metadataArtist?.links) ? metadataArtist.links : [],
+    genres: fields.genres,
+    links: fields.links,
     relations: toLegacyRelations(metadataArtist),
-    rating: metadataArtist?.rating || null,
-    listeners: metadataArtist?.listeners || null,
-    ...(metadataArtist?.overview && { bio: metadataArtist.overview }),
+    rating: fields.rating,
+    listeners: fields.listeners,
+    ...(fields.overview && { bio: fields.overview }),
   };
 }

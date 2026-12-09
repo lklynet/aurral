@@ -201,253 +201,249 @@ export function openTunnelSession(options: TunnelSessionOptions): TunnelSession 
     options.onOpen?.();
   });
 
+  const sendFrameIfOpen = (
+    frameType: Parameters<typeof encodeFrame>[0],
+    streamId: number,
+    payload?: Uint8Array,
+  ) => {
+    if (ws.readyState === WebSocket.OPEN) ws.send(encodeFrame(frameType, streamId, payload));
+  };
+
+  const buildRequestHeaders = (head: NonNullable<ReturnType<typeof parseReqHead>>) => {
+    const headers: Record<string, string | string[]> = {};
+    for (const [name, value] of head.headers) {
+      const lower = name.toLowerCase();
+      if (lower === CONNECT_CLIENT_IP_HEADER) continue;
+      const existing = headers[lower];
+      if (existing === undefined) headers[lower] = value;
+      else if (Array.isArray(existing)) existing.push(value);
+      else headers[lower] = [existing, value];
+    }
+    if (head.remoteIp) headers[CONNECT_CLIENT_IP_HEADER] = head.remoteIp;
+    return headers;
+  };
+
+  const attachLocalResponseHandlers = (streamId: number, localRes: http.IncomingMessage) => {
+    const entry = httpStreams.get(streamId);
+    if (!entry || ws.readyState !== WebSocket.OPEN) {
+      localRes.destroy();
+      return;
+    }
+    entry.res = localRes;
+    ws.send(
+      encodeJsonFrame(FRAME_RES_HEAD, streamId, {
+        status: localRes.statusCode ?? 500,
+        headers: filterHeaders(localRes.headers),
+      }),
+    );
+    localRes.on("data", (chunk: Buffer) => {
+      if (ws.readyState !== WebSocket.OPEN) {
+        localRes.destroy();
+        return;
+      }
+      ws.send(
+        encodeFrame(
+          FRAME_RES_DATA,
+          streamId,
+          new Uint8Array(chunk.buffer, chunk.byteOffset, chunk.byteLength),
+        ),
+      );
+      if (ws.bufferedAmount > MAX_BUFFERED_BYTES && !entry.pausedByBuffer) {
+        entry.pausedByBuffer = true;
+        localRes.pause();
+        const drainCheck = setInterval(() => {
+          if (
+            closed ||
+            ws.readyState !== WebSocket.OPEN ||
+            ws.bufferedAmount <= MAX_BUFFERED_BYTES / 2
+          ) {
+            clearInterval(drainCheck);
+            entry.pausedByBuffer = false;
+            if (!entry.pausedByRelay && !localRes.destroyed) localRes.resume();
+          }
+        }, 10);
+        drainCheck.unref();
+      }
+    });
+    localRes.on("end", () => {
+      httpStreams.delete(streamId);
+      sendFrameIfOpen(FRAME_RES_END, streamId);
+    });
+    localRes.on("error", () => {
+      httpStreams.delete(streamId);
+      sendFrameIfOpen(FRAME_STREAM_RST, streamId);
+    });
+  };
+
+  const handleReqHeadFrame = (streamId: number, payload: Uint8Array) => {
+    const head = decodeJsonPayload(payload, parseReqHead);
+    if (!head) {
+      sendFrameIfOpen(FRAME_STREAM_RST, streamId);
+      return;
+    }
+    let localReq: http.ClientRequest;
+    try {
+      localReq = http.request(
+        {
+          host: "127.0.0.1",
+          port: options.connectPort,
+          method: head.method,
+          path: head.path,
+          headers: buildRequestHeaders(head),
+        },
+        (localRes) => attachLocalResponseHandlers(streamId, localRes),
+      );
+    } catch {
+      sendFrameIfOpen(FRAME_STREAM_RST, streamId);
+      return;
+    }
+    httpStreams.set(streamId, {
+      req: localReq,
+      res: null,
+      pausedByRelay: false,
+      pausedByBuffer: false,
+    });
+    localReq.on("error", () => {
+      httpStreams.delete(streamId);
+      sendFrameIfOpen(FRAME_STREAM_RST, streamId);
+    });
+  };
+
+  const handleStreamResetFrame = (streamId: number) => {
+    const entry = httpStreams.get(streamId);
+    if (entry) {
+      httpStreams.delete(streamId);
+      entry.res?.destroy();
+      entry.req.destroy();
+    }
+    const localWs = wsStreams.get(streamId);
+    if (localWs) {
+      wsStreams.delete(streamId);
+      safeCloseWs(localWs.ws, 1000);
+    }
+  };
+
+  const handleWsOpenFrame = (streamId: number, payload: Uint8Array) => {
+    const open = decodeJsonPayload(payload, parseWsOpen);
+    if (!open || !open.path.startsWith("/ws") || open.path.includes("#")) {
+      sendFrameIfOpen(FRAME_STREAM_RST, streamId);
+      return;
+    }
+    let localWs: WebSocket;
+    try {
+      localWs = new WebSocket(`ws://127.0.0.1:${options.connectPort}${open.path}`, {
+        headers: open.remoteIp ? { [CONNECT_CLIENT_IP_HEADER]: open.remoteIp } : undefined,
+      });
+    } catch {
+      sendFrameIfOpen(FRAME_STREAM_RST, streamId);
+      return;
+    }
+    const stream: LocalWsStream = { ws: localWs, open: false, pending: [], pendingBytes: 0 };
+    wsStreams.set(streamId, stream);
+    localWs.on("open", () => {
+      stream.open = true;
+      if (ws.readyState === WebSocket.OPEN) {
+        ws.send(encodeJsonFrame(FRAME_WS_ACCEPTED, streamId, {}));
+      }
+      for (const queued of stream.pending) {
+        if (localWs.readyState === WebSocket.OPEN) localWs.send(queued);
+      }
+      stream.pending.length = 0;
+      stream.pendingBytes = 0;
+    });
+    localWs.on("message", (data, binary) => {
+      if (ws.readyState !== WebSocket.OPEN) return;
+      if (binary) {
+        ws.send(encodeFrame(FRAME_WS_DATA_BIN, streamId, toBytes(data)));
+      } else {
+        ws.send(encodeTextFrame(FRAME_WS_DATA_TEXT, streamId, decodeTextPayload(toBytes(data))));
+      }
+    });
+    localWs.on("close", (code, reason) => {
+      wsStreams.delete(streamId);
+      if (ws.readyState === WebSocket.OPEN) {
+        ws.send(
+          encodeJsonFrame(FRAME_WS_CLOSE, streamId, {
+            code: safeWsCloseCode(code),
+            reason: safeWsCloseReason(reason.toString("utf8")),
+          }),
+        );
+      }
+    });
+    localWs.on("error", () => {
+      wsStreams.delete(streamId);
+      sendFrameIfOpen(FRAME_STREAM_RST, streamId);
+    });
+  };
+
+  const handleWsDataFrame = (streamId: number, frameType: number, payload: Uint8Array) => {
+    const stream = wsStreams.get(streamId);
+    if (!stream) return;
+    const item = frameType === FRAME_WS_DATA_TEXT ? decodeTextPayload(payload) : payload;
+    if (stream.open && stream.ws.readyState === WebSocket.OPEN) {
+      stream.ws.send(item);
+      return;
+    }
+    if (
+      !stream.open &&
+      stream.pending.length < MAX_PENDING_WS_MESSAGES &&
+      stream.pendingBytes + payload.byteLength <= MAX_PENDING_WS_BYTES
+    ) {
+      stream.pending.push(item);
+      stream.pendingBytes += payload.byteLength;
+      return;
+    }
+    if (!stream.open) {
+      wsStreams.delete(streamId);
+      stream.ws.terminate();
+      sendFrameIfOpen(FRAME_STREAM_RST, streamId);
+    }
+  };
+
+  const handleWsCloseFrame = (streamId: number, payload: Uint8Array) => {
+    const stream = wsStreams.get(streamId);
+    const closedPayload = decodeJsonPayload(payload, parseWsClose);
+    if (!stream) return;
+    wsStreams.delete(streamId);
+    safeCloseWs(stream.ws, closedPayload?.code, closedPayload?.reason);
+  };
+
+  const handleRelayFrame = (frame: NonNullable<ReturnType<typeof decodeFrame>>) => {
+    const handlers: Record<number, () => void> = {
+      [FRAME_PING]: () => sendFrameIfOpen(FRAME_PONG, 0),
+      [FRAME_PONG]: () => {},
+      [FRAME_REQ_HEAD]: () => handleReqHeadFrame(frame.streamId, frame.payload),
+      [FRAME_REQ_DATA]: () => {
+        httpStreams.get(frame.streamId)?.req.write(frame.payload);
+      },
+      [FRAME_REQ_END]: () => {
+        httpStreams.get(frame.streamId)?.req.end();
+      },
+      [FRAME_STREAM_PAUSE]: () => {
+        const entry = httpStreams.get(frame.streamId);
+        if (!entry) return;
+        entry.pausedByRelay = true;
+        entry.res?.pause();
+      },
+      [FRAME_STREAM_RESUME]: () => {
+        const entry = httpStreams.get(frame.streamId);
+        if (!entry) return;
+        entry.pausedByRelay = false;
+        if (!entry.pausedByBuffer && entry.res && !entry.res.destroyed) entry.res.resume();
+      },
+      [FRAME_STREAM_RST]: () => handleStreamResetFrame(frame.streamId),
+      [FRAME_WS_OPEN]: () => handleWsOpenFrame(frame.streamId, frame.payload),
+      [FRAME_WS_DATA_TEXT]: () => handleWsDataFrame(frame.streamId, frame.type, frame.payload),
+      [FRAME_WS_DATA_BIN]: () => handleWsDataFrame(frame.streamId, frame.type, frame.payload),
+      [FRAME_WS_CLOSE]: () => handleWsCloseFrame(frame.streamId, frame.payload),
+    };
+    handlers[frame.type]?.();
+  };
+
   ws.on("message", (raw, isBinary) => {
     if (!isBinary) return;
     const frame = decodeFrame(toBytes(raw));
-    if (!frame) return;
-
-    if (frame.type === FRAME_PING) {
-      if (ws.readyState === WebSocket.OPEN) ws.send(encodeFrame(FRAME_PONG, 0));
-      return;
-    }
-    if (frame.type === FRAME_PONG) return;
-
-    if (frame.type === FRAME_REQ_HEAD) {
-      const head = decodeJsonPayload(frame.payload, parseReqHead);
-      if (!head) {
-        if (ws.readyState === WebSocket.OPEN)
-          ws.send(encodeFrame(FRAME_STREAM_RST, frame.streamId));
-        return;
-      }
-      const headers: Record<string, string | string[]> = {};
-      for (const [name, value] of head.headers) {
-        const lower = name.toLowerCase();
-        if (lower === CONNECT_CLIENT_IP_HEADER) continue;
-        const existing = headers[lower];
-        if (existing === undefined) headers[lower] = value;
-        else if (Array.isArray(existing)) existing.push(value);
-        else headers[lower] = [existing, value];
-      }
-      if (head.remoteIp) headers[CONNECT_CLIENT_IP_HEADER] = head.remoteIp;
-
-      let localReq: http.ClientRequest;
-      try {
-        localReq = http.request(
-          {
-            host: "127.0.0.1",
-            port: options.connectPort,
-            method: head.method,
-            path: head.path,
-            headers,
-          },
-          (localRes) => {
-            const entry = httpStreams.get(frame.streamId);
-            if (!entry || ws.readyState !== WebSocket.OPEN) {
-              localRes.destroy();
-              return;
-            }
-            entry.res = localRes;
-            ws.send(
-              encodeJsonFrame(FRAME_RES_HEAD, frame.streamId, {
-                status: localRes.statusCode ?? 500,
-                headers: filterHeaders(localRes.headers),
-              }),
-            );
-            localRes.on("data", (chunk: Buffer) => {
-              if (ws.readyState !== WebSocket.OPEN) {
-                localRes.destroy();
-                return;
-              }
-              ws.send(
-                encodeFrame(
-                  FRAME_RES_DATA,
-                  frame.streamId,
-                  new Uint8Array(chunk.buffer, chunk.byteOffset, chunk.byteLength),
-                ),
-              );
-              if (ws.bufferedAmount > MAX_BUFFERED_BYTES && !entry.pausedByBuffer) {
-                entry.pausedByBuffer = true;
-                localRes.pause();
-                const drainCheck = setInterval(() => {
-                  if (
-                    closed ||
-                    ws.readyState !== WebSocket.OPEN ||
-                    ws.bufferedAmount <= MAX_BUFFERED_BYTES / 2
-                  ) {
-                    clearInterval(drainCheck);
-                    entry.pausedByBuffer = false;
-                    if (!entry.pausedByRelay && !localRes.destroyed) localRes.resume();
-                  }
-                }, 10);
-                drainCheck.unref();
-              }
-            });
-            localRes.on("end", () => {
-              httpStreams.delete(frame.streamId);
-              if (ws.readyState === WebSocket.OPEN)
-                ws.send(encodeFrame(FRAME_RES_END, frame.streamId));
-            });
-            localRes.on("error", () => {
-              httpStreams.delete(frame.streamId);
-              if (ws.readyState === WebSocket.OPEN) {
-                ws.send(encodeFrame(FRAME_STREAM_RST, frame.streamId));
-              }
-            });
-          },
-        );
-      } catch {
-        if (ws.readyState === WebSocket.OPEN)
-          ws.send(encodeFrame(FRAME_STREAM_RST, frame.streamId));
-        return;
-      }
-
-      httpStreams.set(frame.streamId, {
-        req: localReq,
-        res: null,
-        pausedByRelay: false,
-        pausedByBuffer: false,
-      });
-      localReq.on("error", () => {
-        httpStreams.delete(frame.streamId);
-        if (ws.readyState === WebSocket.OPEN)
-          ws.send(encodeFrame(FRAME_STREAM_RST, frame.streamId));
-      });
-      return;
-    }
-
-    if (frame.type === FRAME_REQ_DATA) {
-      httpStreams.get(frame.streamId)?.req.write(frame.payload);
-      return;
-    }
-
-    if (frame.type === FRAME_REQ_END) {
-      httpStreams.get(frame.streamId)?.req.end();
-      return;
-    }
-
-    if (frame.type === FRAME_STREAM_PAUSE) {
-      const entry = httpStreams.get(frame.streamId);
-      if (entry) {
-        entry.pausedByRelay = true;
-        entry.res?.pause();
-      }
-      return;
-    }
-
-    if (frame.type === FRAME_STREAM_RESUME) {
-      const entry = httpStreams.get(frame.streamId);
-      if (entry) {
-        entry.pausedByRelay = false;
-        if (!entry.pausedByBuffer && entry.res && !entry.res.destroyed) entry.res.resume();
-      }
-      return;
-    }
-
-    if (frame.type === FRAME_STREAM_RST) {
-      const entry = httpStreams.get(frame.streamId);
-      if (entry) {
-        httpStreams.delete(frame.streamId);
-        entry.res?.destroy();
-        entry.req.destroy();
-      }
-      const localWs = wsStreams.get(frame.streamId);
-      if (localWs) {
-        wsStreams.delete(frame.streamId);
-        safeCloseWs(localWs.ws, 1000);
-      }
-      return;
-    }
-
-    if (frame.type === FRAME_WS_OPEN) {
-      const open = decodeJsonPayload(frame.payload, parseWsOpen);
-      if (!open || !open.path.startsWith("/ws") || open.path.includes("#")) {
-        if (ws.readyState === WebSocket.OPEN)
-          ws.send(encodeFrame(FRAME_STREAM_RST, frame.streamId));
-        return;
-      }
-      let localWs: WebSocket;
-      try {
-        localWs = new WebSocket(`ws://127.0.0.1:${options.connectPort}${open.path}`, {
-          headers: open.remoteIp ? { [CONNECT_CLIENT_IP_HEADER]: open.remoteIp } : undefined,
-        });
-      } catch {
-        if (ws.readyState === WebSocket.OPEN)
-          ws.send(encodeFrame(FRAME_STREAM_RST, frame.streamId));
-        return;
-      }
-      const stream: LocalWsStream = { ws: localWs, open: false, pending: [], pendingBytes: 0 };
-      wsStreams.set(frame.streamId, stream);
-      localWs.on("open", () => {
-        stream.open = true;
-        if (ws.readyState === WebSocket.OPEN) {
-          ws.send(encodeJsonFrame(FRAME_WS_ACCEPTED, frame.streamId, {}));
-        }
-        for (const queued of stream.pending) {
-          if (localWs.readyState === WebSocket.OPEN) localWs.send(queued);
-        }
-        stream.pending.length = 0;
-        stream.pendingBytes = 0;
-      });
-      localWs.on("message", (data, binary) => {
-        if (ws.readyState !== WebSocket.OPEN) return;
-        if (binary) {
-          ws.send(encodeFrame(FRAME_WS_DATA_BIN, frame.streamId, toBytes(data)));
-        } else {
-          ws.send(
-            encodeTextFrame(FRAME_WS_DATA_TEXT, frame.streamId, decodeTextPayload(toBytes(data))),
-          );
-        }
-      });
-      localWs.on("close", (code, reason) => {
-        wsStreams.delete(frame.streamId);
-        if (ws.readyState === WebSocket.OPEN) {
-          ws.send(
-            encodeJsonFrame(FRAME_WS_CLOSE, frame.streamId, {
-              code: safeWsCloseCode(code),
-              reason: safeWsCloseReason(reason.toString("utf8")),
-            }),
-          );
-        }
-      });
-      localWs.on("error", () => {
-        wsStreams.delete(frame.streamId);
-        if (ws.readyState === WebSocket.OPEN)
-          ws.send(encodeFrame(FRAME_STREAM_RST, frame.streamId));
-      });
-      return;
-    }
-
-    if (frame.type === FRAME_WS_DATA_TEXT || frame.type === FRAME_WS_DATA_BIN) {
-      const stream = wsStreams.get(frame.streamId);
-      if (!stream) return;
-      const item =
-        frame.type === FRAME_WS_DATA_TEXT ? decodeTextPayload(frame.payload) : frame.payload;
-      if (stream.open && stream.ws.readyState === WebSocket.OPEN) {
-        stream.ws.send(item);
-      } else if (
-        !stream.open &&
-        stream.pending.length < MAX_PENDING_WS_MESSAGES &&
-        stream.pendingBytes + frame.payload.byteLength <= MAX_PENDING_WS_BYTES
-      ) {
-        stream.pending.push(item);
-        stream.pendingBytes += frame.payload.byteLength;
-      } else if (!stream.open) {
-        wsStreams.delete(frame.streamId);
-        stream.ws.terminate();
-        if (ws.readyState === WebSocket.OPEN)
-          ws.send(encodeFrame(FRAME_STREAM_RST, frame.streamId));
-      }
-      return;
-    }
-
-    if (frame.type === FRAME_WS_CLOSE) {
-      const stream = wsStreams.get(frame.streamId);
-      const closedPayload = decodeJsonPayload(frame.payload, parseWsClose);
-      if (stream) {
-        wsStreams.delete(frame.streamId);
-        safeCloseWs(stream.ws, closedPayload?.code, closedPayload?.reason);
-      }
-    }
+    if (frame) handleRelayFrame(frame);
   });
 
   const cleanup = (code: number, reason: string) => {
@@ -863,6 +859,39 @@ export async function enableConnect(
   return getConnectStatus();
 }
 
+async function patchConnectServerRegistration(
+  userId: number,
+  params: { slug?: string; name?: string },
+) {
+  const link = linkedLink(userId);
+  if (!link) {
+    throw new ConnectServiceError(403, "link_required", "Link your aurral.org account first.");
+  }
+  const { id: instanceId } = getShareInstance();
+  const response = await hubRequest(
+    link.origin,
+    `/v1/connect/servers/${encodeURIComponent(instanceId)}`,
+    authorized(link, "PATCH", {
+      ...(params.slug !== undefined && { slug: params.slug }),
+      ...(params.name !== undefined && { name: params.name }),
+      lanHints: detectLanHints(),
+    }),
+  ).catch(() => null);
+  if (!response) {
+    throw new ConnectServiceError(502, "hub_unreachable", "Couldn't reach aurral.org. Try again.");
+  }
+  if (!response.ok) throw mapHubRefusal(response.status, await refusalOf(response));
+  const parsed = v.safeParse(registerResponseSchema, await response.json().catch(() => null));
+  if (!parsed.success) {
+    throw new ConnectServiceError(
+      502,
+      "hub_invalid_response",
+      "Unexpected response from aurral.org.",
+    );
+  }
+  return parsed.output.server;
+}
+
 export async function updateConnect(
   userId: number,
   params: {
@@ -877,41 +906,12 @@ export async function updateConnect(
     throw new ConnectServiceError(404, "connect_not_enabled", "Aurral Connect is off.");
   }
   if (params.slug !== undefined || params.name !== undefined) {
-    const link = linkedLink(userId);
-    if (!link) {
-      throw new ConnectServiceError(403, "link_required", "Link your aurral.org account first.");
-    }
-    const { id: instanceId } = getShareInstance();
-    const response = await hubRequest(
-      link.origin,
-      `/v1/connect/servers/${encodeURIComponent(instanceId)}`,
-      authorized(link, "PATCH", {
-        ...(params.slug !== undefined && { slug: params.slug }),
-        ...(params.name !== undefined && { name: params.name }),
-        lanHints: detectLanHints(),
-      }),
-    ).catch(() => null);
-    if (!response) {
-      throw new ConnectServiceError(
-        502,
-        "hub_unreachable",
-        "Couldn't reach aurral.org. Try again.",
-      );
-    }
-    if (!response.ok) throw mapHubRefusal(response.status, await refusalOf(response));
-    const parsed = v.safeParse(registerResponseSchema, await response.json().catch(() => null));
-    if (!parsed.success) {
-      throw new ConnectServiceError(
-        502,
-        "hub_invalid_response",
-        "Unexpected response from aurral.org.",
-      );
-    }
-    const slugChanged = parsed.output.server.slug !== config.slug;
+    const server = await patchConnectServerRegistration(userId, params);
+    const slugChanged = server.slug !== config.slug;
     setConnectConfig({
-      slug: parsed.output.server.slug,
-      name: parsed.output.server.name,
-      connectUrl: parsed.output.server.connectUrl,
+      slug: server.slug,
+      name: server.name,
+      connectUrl: server.connectUrl,
       ...(params.allowHubSignIn !== undefined && { allowHubSignIn: params.allowHubSignIn }),
     });
     if (slugChanged) {

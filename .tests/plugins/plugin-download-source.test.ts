@@ -10,6 +10,7 @@ import {
   setupIsolatedBackend,
 } from "../helpers/backendTestHarness.ts";
 import { VARIOUS_ARTISTS_MBID } from "../../lib/artistCredit.ts";
+import { pipelinePayloadSchema } from "../../backend/services/pipelinePayloadSchema.ts";
 import { writeFlacFixture } from "../helpers/flacFixture.ts";
 import { brainzmashGroup, serveGroups } from "../helpers/releaseFixture.ts";
 import { createTrackedJob, trackedJob } from "../download/fixtures.ts";
@@ -33,7 +34,7 @@ const [
   { clearScheduledLibraryScan, isLibraryScanActive, scheduleLibraryScan },
   manualSearch,
   { downloadPipelineQueue },
-  { buildNextSourcePayload, pipelinePayloadSchema, processPipelinePayload },
+  { buildNextSourcePayload, processPipelinePayload },
   { processPlaylistOperation },
   { resolveDownloadRoot },
 ] = await setupIsolatedBackend(
@@ -625,11 +626,11 @@ test("a filed album waits for the Library index, and scans the read-only folders
   const waiting = request("Night Drive", 2, "waits");
   let payload = await step((await runSteps(waiting, "poll")).payload!);
   assert.equal(payload?.phase, "poll");
-  payload = await step(payload!);
+  payload = await step(payload);
   assert.equal(payload?.filedPolls, 0);
   indexAlbum(artistId, "Lowlands", { Tide: tide, "Night Drive": nightDrive });
   clearScheduledLibraryScan();
-  assert.equal((await step(payload!))?.phase, "finalize");
+  assert.equal((await step(payload))?.phase, "finalize");
 
   const missing = request("Night Drive", 2, "missing");
   payload = (await runSteps(missing, "poll")).payload!;
@@ -637,7 +638,7 @@ test("a filed album waits for the Library index, and scans the read-only folders
   while (payload && Number(payload.filedPolls ?? 0) < 8) payload = await step(payload);
   assert.equal(payload?.fallbackScanned, true);
   assert.ok(isLibraryScanActive());
-  payload = await step(payload!);
+  payload = await step(payload);
   assert.equal(payload?.filedPolls, 8);
   clearScheduledLibraryScan();
   while (payload && Number(payload.filedPolls ?? 0) < 16) payload = await step(payload);

@@ -2,7 +2,7 @@ import { readFile, readdir } from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import postcss from "postcss";
-import type { AtRule, Container, Declaration, Document, Rule } from "postcss";
+import type { Container, Declaration, Document, Rule } from "postcss";
 
 import { asAppError } from "../../lib/errors.ts";
 import { readAurralTokens } from "./ui-token-source.mts";
@@ -185,30 +185,40 @@ function withoutTokens(value: string, prefix: string) {
     .replace(new RegExp(token, "g"), "");
 }
 
+function findAnimationLoopIssue(property: string, trimmed: string) {
+  if (!/\binfinite\b/.test(trimmed)) return null;
+  const names = trimmed.split(",").map((part) => part.trim().split(/\s+/)[0] ?? "");
+  if (property === "animation" && names.every((name) => loopingAnimations.has(name))) return null;
+  return "loops an animation forever; looping motion repaints every frame, so keep it to the playback and loader exceptions.";
+}
+
+const EXACT_TYPE_SHAPE_CHECKS: Partial<Record<string, (trimmed: string) => string | null>> = {
+  "font-size": (trimmed) =>
+    trimmed !== "inherit" && !trimmed.includes("var(--aurral-font-")
+      ? "uses a raw font-size; use a --aurral-font-* step."
+      : null,
+  "font-weight": (trimmed) =>
+    !fontWeights.has(trimmed) ? "uses a font-weight outside 400, 500, 600, and 700." : null,
+  "font-family": (trimmed) =>
+    !/^(?:inherit|var\(--font-(?:sans|mono)\))$/.test(trimmed)
+      ? "uses a raw font-family; use var(--font-sans) or var(--font-mono)."
+      : null,
+  "letter-spacing": (trimmed) =>
+    !/^(?:0|normal|inherit|var\(--aurral-tracking-[\w-]+\))$/.test(trimmed)
+      ? "uses raw letter-spacing; use 0 or a --aurral-tracking-* token."
+      : null,
+  animation: (trimmed) => findAnimationLoopIssue("animation", trimmed),
+  "animation-iteration-count": (trimmed) =>
+    findAnimationLoopIssue("animation-iteration-count", trimmed),
+};
+
 export function findTypeOrShapeIssue(property: string, value: string) {
   const trimmed = value
     .replace(/\s*!important\s*$/i, "")
     .trim()
     .toLowerCase();
-  if (
-    property === "font-size" &&
-    trimmed !== "inherit" &&
-    !trimmed.includes("var(--aurral-font-")
-  ) {
-    return "uses a raw font-size; use a --aurral-font-* step.";
-  }
-  if (property === "font-weight" && !fontWeights.has(trimmed)) {
-    return "uses a font-weight outside 400, 500, 600, and 700.";
-  }
-  if (property === "font-family" && !/^(?:inherit|var\(--font-(?:sans|mono)\))$/.test(trimmed)) {
-    return "uses a raw font-family; use var(--font-sans) or var(--font-mono).";
-  }
-  if (
-    property === "letter-spacing" &&
-    !/^(?:0|normal|inherit|var\(--aurral-tracking-[\w-]+\))$/.test(trimmed)
-  ) {
-    return "uses raw letter-spacing; use 0 or a --aurral-tracking-* token.";
-  }
+  const check = EXACT_TYPE_SHAPE_CHECKS[property];
+  if (check) return check(trimmed);
   if (
     radiusProperty.test(property) &&
     withoutTokens(trimmed, "--aurral-radius")
@@ -216,12 +226,6 @@ export function findTypeOrShapeIssue(property: string, value: string) {
       .trim()
   ) {
     return "uses a raw radius; use 0, 50%, or a --aurral-radius-* token.";
-  }
-  if (property === "animation" || property === "animation-iteration-count") {
-    if (!/\binfinite\b/.test(trimmed)) return null;
-    const names = trimmed.split(",").map((part) => part.trim().split(/\s+/)[0] ?? "");
-    if (property === "animation" && names.every((name) => loopingAnimations.has(name))) return null;
-    return "loops an animation forever; looping motion repaints every frame, so keep it to the playback and loader exceptions.";
   }
   return null;
 }
@@ -241,8 +245,10 @@ function isInsideHoverMedia(node: Rule) {
   for (let parent: Container | Document | undefined = node.parent; parent; parent = parent.parent) {
     if (
       parent.type === "atrule" &&
-      (parent as AtRule).name === "media" &&
-      /\(\s*hover\s*:\s*hover\s*\)/.test((parent as AtRule).params)
+      "name" in parent &&
+      "params" in parent &&
+      parent.name === "media" &&
+      /\(\s*hover\s*:\s*hover\s*\)/.test(String(parent.params))
     ) {
       return true;
     }
@@ -265,6 +271,69 @@ function createFinding(
 }
 
 type CssFinding = ReturnType<typeof createFinding>;
+
+function collectUndefinedTokenFindings(
+  declaration: Declaration,
+  filePath: string,
+  line: number,
+  tokenNames: Set<string>,
+  findings: CssFinding[],
+) {
+  const references = new Set(
+    [...declaration.value.matchAll(/\bvar\(\s*(--aurral-[\w-]+)/g)].flatMap(
+      ([, reference]) => reference ?? [],
+    ),
+  );
+  for (const reference of references) {
+    if (tokenNames.has(reference)) continue;
+    const suggestion = getClosestToken(reference, tokenNames);
+    const correction = suggestion
+      ? `use var(${suggestion})`
+      : "add it to frontend/src/index.css or use an existing Aurral token";
+    findings.push(
+      createFinding(
+        filePath,
+        line,
+        "aurral/no-undefined-token",
+        `uses undefined Aurral token ${reference}; ${correction}.`,
+        suggestion,
+      ),
+    );
+  }
+}
+
+function collectHardCodedColorFinding(
+  declaration: Declaration,
+  property: string,
+  filePath: string,
+  line: number,
+  tokenNames: Set<string>,
+  localPropertySuggestions: Map<string, string>,
+  findings: CssFinding[],
+) {
+  const isCustomProperty = property.startsWith("--");
+  if (
+    (!isCustomProperty && !isColorBearingProperty(property)) ||
+    !hasStaticColor(declaration.value)
+  ) {
+    return;
+  }
+  const suggestion = isCustomProperty
+    ? (localPropertySuggestions.get(property) ?? null)
+    : getSuggestedToken(property, tokenNames);
+  const correction = suggestion
+    ? `use var(${suggestion}) when this is Aurral theme styling.`
+    : "use an existing Aurral semantic token when this is theme styling.";
+  findings.push(
+    createFinding(
+      filePath,
+      line,
+      "aurral/no-hard-coded-color",
+      `contains a hard-coded color in ${property}; ${correction}`,
+      suggestion,
+    ),
+  );
+}
 
 export function lintCss(
   css: string,
@@ -310,30 +379,7 @@ export function lintCss(
 
   root.walkDecls((declaration) => {
     const line = sourceLine(declaration);
-    const references = new Set(
-      [...declaration.value.matchAll(/\bvar\(\s*(--aurral-[\w-]+)/g)].flatMap(
-        ([, reference]) => reference ?? [],
-      ),
-    );
-
-    for (const reference of references) {
-      if (tokenNames.has(reference)) continue;
-
-      const suggestion = getClosestToken(reference, tokenNames);
-      const correction = suggestion
-        ? `use var(${suggestion})`
-        : "add it to frontend/src/index.css or use an existing Aurral token";
-      findings.push(
-        createFinding(
-          filePath,
-          line,
-          "aurral/no-undefined-token",
-          `uses undefined Aurral token ${reference}; ${correction}.`,
-          suggestion,
-        ),
-      );
-    }
-
+    collectUndefinedTokenFindings(declaration, filePath, line, tokenNames, findings);
     if (isAurralTokenDefinition(declaration)) return;
 
     const property = declaration.prop.toLowerCase();
@@ -379,24 +425,14 @@ export function lintCss(
       );
     }
 
-    const isCustomProperty = property.startsWith("--");
-    if (!isCustomProperty && !isColorBearingProperty(property)) return;
-    if (!hasStaticColor(declaration.value)) return;
-
-    const suggestion = isCustomProperty
-      ? (localPropertySuggestions.get(property) ?? null)
-      : getSuggestedToken(property, tokenNames);
-    const correction = suggestion
-      ? `use var(${suggestion}) when this is Aurral theme styling.`
-      : "use an existing Aurral semantic token when this is theme styling.";
-    findings.push(
-      createFinding(
-        filePath,
-        line,
-        "aurral/no-hard-coded-color",
-        `contains a hard-coded color in ${property}; ${correction}`,
-        suggestion,
-      ),
+    collectHardCodedColorFinding(
+      declaration,
+      property,
+      filePath,
+      line,
+      tokenNames,
+      localPropertySuggestions,
+      findings,
     );
   });
 

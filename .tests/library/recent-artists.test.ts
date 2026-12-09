@@ -293,7 +293,7 @@ test("file scans retain artist identity, artwork and added date while updating f
         db
           .prepare<unknown[], { metadata_json: string | null }>(
             "SELECT metadata_json FROM library_artists WHERE id = ?",
-          )!
+          )
           .get(artist.id)!.metadata_json,
       ),
     );

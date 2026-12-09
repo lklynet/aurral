@@ -2,6 +2,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { brotliCompressSync, constants, gzipSync } from "node:zlib";
 import { Hono, type Context } from "hono";
+import * as v from "valibot";
 import type { AppEnv } from "../middleware/requestUser.ts";
 import { sendFrom } from "../services/fileResponses.ts";
 import { sendViaNode } from "./shared/sendViaNode.ts";
@@ -22,11 +23,15 @@ const ENCODINGS = [
   ["gzip", ".gz"],
 ] as const;
 
-type ManifestEntry = {
-  file?: string;
-  imports?: string[];
-  css?: string[];
-};
+const manifestSchema = v.record(
+  v.string(),
+  v.object({
+    file: v.optional(v.string()),
+    imports: v.optional(v.array(v.string())),
+    css: v.optional(v.array(v.string())),
+  }),
+);
+type ManifestEntry = v.InferOutput<typeof manifestSchema>[string];
 
 type EncodedHtml = { raw: Buffer; br: Buffer; gz: Buffer };
 
@@ -62,18 +67,18 @@ function buildRouteHtmlCache(dist: string): Map<string, EncodedHtml> {
   let manifest: Record<string, ManifestEntry>;
   try {
     indexHtml = fs.readFileSync(indexPath, "utf8");
-    manifest = JSON.parse(fs.readFileSync(manifestPath, "utf8")) as Record<string, ManifestEntry>;
+    manifest = v.parse(manifestSchema, JSON.parse(fs.readFileSync(manifestPath, "utf8")));
   } catch {
     return cache;
   }
 
   const baseMatch = /<script[^>]*type="module"[^>]*src="([^"]*?)assets\//.exec(indexHtml);
   const basePrefix = baseMatch?.[1] ?? "/";
-  const alreadyLinked = new Set([
-    ...[...indexHtml.matchAll(/<(?:script|link)[^>]+(?:src|href)="([^"]+)"/g)].map(
-      (match) => match[1]!,
+  const alreadyLinked = new Set(
+    [...indexHtml.matchAll(/<(?:script|link)[^>]+(?:src|href)="([^"]+)"/g)].flatMap((match) =>
+      match[1] ? [match[1]] : [],
     ),
-  ]);
+  );
 
   const collectAssets = (entryKey: string) => {
     const visited = new Set<string>();

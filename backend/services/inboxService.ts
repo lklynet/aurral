@@ -32,7 +32,7 @@ const toTime = (value: string | null | undefined) => {
 };
 
 const getInboxPreferences = () => {
-  const configured = dbOps.getSettings().inbox || {};
+  const configured = dbOps.getSettings().inbox;
   return {
     releases: configured.releases !== false,
     shows: configured.shows !== false,
@@ -142,6 +142,61 @@ const upsertAll = (items: InboxItemInput[]) => {
   for (const item of items) dbOps.upsertInboxItem(item);
 };
 
+type ReleaseAlbumRow = ReturnType<typeof getLibraryAlbumsByReleaseDate>[number];
+
+function parseReleaseWindow(
+  releaseDate: string | null | undefined,
+  cutoff: number,
+  horizon: number,
+) {
+  if (!releaseDate) return null;
+  const releaseTime = toTime(releaseDate);
+  if (releaseTime == null || releaseTime < cutoff || releaseTime > horizon) return null;
+  return { releaseDate, releaseTime };
+}
+
+function parseReleaseInboxFields(album: ReleaseAlbumRow, cutoff: number, horizon: number) {
+  const window = parseReleaseWindow(album.releaseDate, cutoff, horizon);
+  if (!window) return null;
+  const releaseMbid = String(album.mbid || album.releaseGroupMbid || "").trim();
+  const artistMbid = String(album.artistMbid || "").trim();
+  const artistName = String(album.artistName || "").trim();
+  if (!releaseMbid || !artistMbid || !artistName) return null;
+  return { ...window, releaseMbid, artistMbid, artistName };
+}
+
+function toReleaseInboxItem(
+  userId: number,
+  album: ReleaseAlbumRow,
+  cutoff: number,
+  horizon: number,
+  seen: Set<string>,
+) {
+  const parsed = parseReleaseInboxFields(album, cutoff, horizon);
+  if (!parsed) return null;
+  const sourceKey = `${parsed.artistMbid}:${parsed.releaseMbid}`;
+  if (seen.has(sourceKey)) return null;
+  seen.add(sourceKey);
+  const title = String(album.title || "Upcoming release");
+  return {
+    userId,
+    kind: "release",
+    sourceKey,
+    title,
+    subtitle: `${parsed.artistName} · ${parsed.releaseDate}`,
+    href: albumPath(album.releaseGroupMbid || album.id),
+    metadata: {
+      albumMbid: parsed.releaseMbid,
+      albumName: title,
+      artistMbid: parsed.artistMbid,
+      artistName: parsed.artistName,
+      releaseDate: parsed.releaseDate,
+      releaseType: album.albumType || null,
+    },
+    expiresAt: parsed.releaseTime + CONTENT_TTL_MS,
+  };
+}
+
 async function buildReleaseItems(userId: number, now: number) {
   const cutoff = now - RELEASE_PAST_DAYS * DAY_MS;
   const horizon = now + RELEASE_FUTURE_DAYS * DAY_MS;
@@ -150,81 +205,54 @@ async function buildReleaseItems(userId: number, now: number) {
     to: new Date(horizon).toISOString().slice(0, 10),
     limit: 1000,
   });
-  const seen = new Set();
+  const seen = new Set<string>();
 
   return rawAlbums
-    .map((album) => {
-      const releaseMbid = String(album?.mbid || album?.releaseGroupMbid || "").trim();
-      const releaseDate = album?.releaseDate || null;
-      const releaseTime = toTime(releaseDate);
-      const artistMbid = String(album?.artistMbid || "").trim();
-      const artistName = String(album?.artistName || "").trim();
-      if (
-        !releaseMbid ||
-        !artistMbid ||
-        !artistName ||
-        !releaseDate ||
-        releaseTime == null ||
-        releaseTime < cutoff ||
-        releaseTime > horizon
-      ) {
-        return null;
-      }
-      const sourceKey = `${artistMbid}:${releaseMbid}`;
-      if (seen.has(sourceKey)) return null;
-      seen.add(sourceKey);
-      return {
-        userId,
-        kind: "release",
-        sourceKey,
-        title: String(album?.title || "Upcoming release"),
-        subtitle: `${artistName} · ${releaseDate}`,
-        href: albumPath(album.releaseGroupMbid || album.id),
-        metadata: {
-          albumMbid: releaseMbid,
-          albumName: String(album?.title || "Upcoming release"),
-          artistMbid,
-          artistName,
-          releaseDate,
-          releaseType: album?.albumType || null,
-        },
-        expiresAt: releaseTime + CONTENT_TTL_MS,
-      };
-    })
+    .map((album) => toReleaseInboxItem(userId, album, cutoff, horizon, seen))
     .filter((item): item is NonNullable<typeof item> => Boolean(item));
+}
+
+type DiscoveryArtist = Awaited<
+  ReturnType<typeof getUserDiscovery>
+>["body"]["recommendations"][number];
+
+function resolveDiscoverySubtitle(artist: DiscoveryArtist) {
+  const fallback =
+    artist.discoveryTier === "deeper" ? "A deeper discovery pick" : "Picked for your profile";
+  return String(artist.metaText || artist.sourceArtist || fallback).trim();
+}
+
+function toDiscoveryInboxItem(
+  userId: number,
+  artist: DiscoveryArtist,
+  now: number,
+  seen: Set<string>,
+) {
+  const artistMbid = String(artist.mbid || artist.foreignArtistId || artist.id || "").trim();
+  const artistName = String(artist.artistName || artist.name || "").trim();
+  if (!artistMbid || !artistName || seen.has(artistMbid)) return null;
+  seen.add(artistMbid);
+  return {
+    userId,
+    kind: "discovery",
+    sourceKey: artistMbid,
+    title: artistName,
+    subtitle: resolveDiscoverySubtitle(artist),
+    href: `/artist/${encode(artistMbid)}`,
+    imageUrl: artist.image || artist.imageUrl || null,
+    metadata: { artistMbid, artistName },
+    expiresAt: now + CONTENT_TTL_MS,
+  };
 }
 
 async function buildDiscoveryItems(userId: number, now: number) {
   const result = await getUserDiscovery(userId, 50, 0);
-  const recommendations = Array.isArray(result?.body?.recommendations)
+  const recommendations = Array.isArray(result.body.recommendations)
     ? result.body.recommendations
     : [];
-  const seen = new Set();
+  const seen = new Set<string>();
   return recommendations
-    .map((artist) => {
-      const artistMbid = String(artist?.mbid || artist?.foreignArtistId || artist?.id || "").trim();
-      const artistName = String(artist?.artistName || artist?.name || "").trim();
-      if (!artistMbid || !artistName || seen.has(artistMbid)) return null;
-      seen.add(artistMbid);
-      const subtitle = String(
-        artist?.metaText ||
-          artist?.sourceArtist ||
-          (artist?.discoveryTier === "deeper"
-            ? "A deeper discovery pick"
-            : "Picked for your profile"),
-      ).trim();
-      return {
-        userId,
-        kind: "discovery",
-        sourceKey: artistMbid,
-        title: artistName,
-        subtitle,
-        href: `/artist/${encode(artistMbid)}`,
-        imageUrl: artist?.image || artist?.imageUrl || null,
-        metadata: { artistMbid, artistName },
-        expiresAt: now + CONTENT_TTL_MS,
-      };
-    })
+    .map((artist) => toDiscoveryInboxItem(userId, artist, now, seen))
     .filter((item): item is NonNullable<typeof item> => Boolean(item));
 }
 
@@ -325,98 +353,122 @@ interface RefreshInboxOptions {
   jobId?: number | null;
 }
 
-export async function refreshInboxForUser(
-  userId: number,
-  {
-    ipAddress = "",
-    zipCode = "",
-    force = false,
-    throwOnFailure = false,
-    jobId = null,
-  }: RefreshInboxOptions = {},
+function resolveInboxRefreshStatus(failureCount: number, totalCount: number) {
+  if (failureCount === 0) return "complete";
+  if (failureCount === totalCount) return "failed";
+  return "stale";
+}
+
+function summarizeInboxRefreshResults(results: PromiseSettledResult<InboxItemInput[]>[]) {
+  const sourceNames = ["releases", "discoveries", "shows", "news"];
+  const failures = results
+    .map((result, index) => ({ result, source: sourceNames[index] }))
+    .filter(
+      (entry): entry is typeof entry & { result: PromiseRejectedResult } =>
+        entry.result.status === "rejected",
+    );
+  for (const { result, source } of failures) {
+    logger.warn("inbox", "Inbox source refresh failed", {
+      source,
+      error: asAppError(result.reason)?.message,
+    });
+  }
+  const items = results
+    .filter((result) => result.status === "fulfilled")
+    .flatMap((result) => result.value);
+  const errorMessage =
+    failures.length > 0
+      ? failures
+          .map(
+            ({ result, source }) => `${source}: ${asAppError(result.reason)?.message || "failed"}`,
+          )
+          .join("; ")
+      : null;
+  return {
+    items,
+    failureCount: failures.length,
+    refreshStatus: resolveInboxRefreshStatus(failures.length, results.length),
+    errorMessage,
+  };
+}
+
+function shouldSkipInboxRefresh(
+  state: { at: number; hadLocation: boolean } | undefined,
+  force: boolean,
+  hasLocation: boolean,
 ) {
+  if (force || !state) return false;
+  if (Date.now() - state.at >= REFRESH_COOLDOWN_MS) return false;
+  return !hasLocation || state.hadLocation;
+}
+
+async function executeInboxRefresh(
+  normalizedUserId: number,
+  location: ReturnType<typeof getRememberedNearbyLocation>,
+  jobId: number | null,
+  throwOnFailure: boolean,
+) {
+  const now = Date.now();
+  const hasLocation = Boolean(location);
+  setStoredRefreshStatus(normalizedUserId, {
+    status: "running",
+    stale: false,
+    error: null,
+    ...(jobId && { jobId }),
+  });
+  const preferences = getInboxPreferences();
+  const libraryArtists = preferences.shows ? getLibraryArtistNames() : [];
+  const enabledNewsKinds = new Set(
+    getEnabledKinds(preferences).filter((kind) => ["news", "recommendedNews"].includes(kind)),
+  );
+  const results: PromiseSettledResult<InboxItemInput[]>[] = await Promise.allSettled([
+    preferences.releases ? buildReleaseItems(normalizedUserId, now) : [],
+    preferences.discoveries ? buildDiscoveryItems(normalizedUserId, now) : [],
+    preferences.shows ? buildShowItems(normalizedUserId, now, location, libraryArtists) : [],
+    enabledNewsKinds.size > 0 ? buildNewsItems(normalizedUserId, now, enabledNewsKinds) : [],
+  ]);
+  const summary = summarizeInboxRefreshResults(results);
+  db.transaction(() => {
+    upsertAll(summary.items);
+  })();
+  refreshState.set(normalizedUserId, { at: now, hadLocation: hasLocation });
+  setStoredRefreshStatus(normalizedUserId, {
+    status: summary.refreshStatus,
+    stale: summary.failureCount > 0,
+    error: summary.errorMessage,
+    ...(jobId && { jobId }),
+    ...(summary.failureCount === 0 && { lastSuccessAt: now }),
+  });
+  if (summary.failureCount > 0 && throwOnFailure) {
+    const error: Error & { inboxStatusWritten?: boolean } = new Error(
+      summary.errorMessage || "Inbox refresh failed",
+    );
+    error.inboxStatusWritten = true;
+    throw error;
+  }
+  return summary.failureCount === 0;
+}
+
+export async function refreshInboxForUser(userId: number, options: RefreshInboxOptions = {}) {
   const normalizedUserId = normalizeUserId(userId);
   if (!normalizedUserId) return false;
-  const state = refreshState.get(normalizedUserId);
+  const ipAddress = options.ipAddress ?? "";
+  const zipCode = options.zipCode ?? "";
+  const force = options.force ?? false;
+  const throwOnFailure = options.throwOnFailure ?? false;
+  const jobId = options.jobId ?? null;
   const location =
     zipCode || ipAddress
       ? { zipCode, countryCode: "", ip: ipAddress }
       : getRememberedNearbyLocation(normalizedUserId);
   const hasLocation = Boolean(location);
-  if (
-    !force &&
-    state &&
-    Date.now() - state.at < REFRESH_COOLDOWN_MS &&
-    (!hasLocation || state.hadLocation)
-  ) {
+  if (shouldSkipInboxRefresh(refreshState.get(normalizedUserId), force, hasLocation)) {
     return false;
   }
-  if (refreshInflight.has(normalizedUserId)) return refreshInflight.get(normalizedUserId);
+  const existing = refreshInflight.get(normalizedUserId);
+  if (existing) return existing;
 
-  const promise = (async () => {
-    const now = Date.now();
-    setStoredRefreshStatus(normalizedUserId, {
-      status: "running",
-      stale: false,
-      error: null,
-      ...(jobId && { jobId }),
-    });
-    const preferences = getInboxPreferences();
-    const libraryArtists = preferences.shows ? getLibraryArtistNames() : [];
-    const enabledNewsKinds = new Set(
-      getEnabledKinds(preferences).filter((kind) => ["news", "recommendedNews"].includes(kind)),
-    );
-    const results: PromiseSettledResult<InboxItemInput[]>[] = await Promise.allSettled([
-      preferences.releases ? buildReleaseItems(normalizedUserId, now) : [],
-      preferences.discoveries ? buildDiscoveryItems(normalizedUserId, now) : [],
-      preferences.shows ? buildShowItems(normalizedUserId, now, location, libraryArtists) : [],
-      enabledNewsKinds.size > 0 ? buildNewsItems(normalizedUserId, now, enabledNewsKinds) : [],
-    ]);
-    const sourceNames = ["releases", "discoveries", "shows", "news"];
-    const failures = results
-      .map((result, index) => ({ result, source: sourceNames[index] }))
-      .filter(
-        (entry): entry is typeof entry & { result: PromiseRejectedResult } =>
-          entry.result.status === "rejected",
-      );
-    for (const { result, source } of failures) {
-      logger.warn("inbox", "Inbox source refresh failed", {
-        source,
-        error: asAppError(result.reason)?.message,
-      });
-    }
-    const items = results
-      .filter((result) => result.status === "fulfilled")
-      .flatMap((result) => result.value);
-    db.transaction(() => {
-      upsertAll(items);
-    })();
-    refreshState.set(normalizedUserId, { at: now, hadLocation: hasLocation });
-    const refreshStatus =
-      failures.length === 0 ? "complete" : failures.length === results.length ? "failed" : "stale";
-    const errorMessage =
-      failures.length > 0
-        ? failures
-            .map(
-              ({ result, source }) =>
-                `${source}: ${asAppError(result.reason)?.message || "failed"}`,
-            )
-            .join("; ")
-        : null;
-    setStoredRefreshStatus(normalizedUserId, {
-      status: refreshStatus,
-      stale: failures.length > 0,
-      error: errorMessage,
-      ...(jobId && { jobId }),
-      ...(failures.length === 0 && { lastSuccessAt: now }),
-    });
-    if (failures.length > 0 && throwOnFailure) {
-      const error: Error & { inboxStatusWritten?: boolean } = new Error(errorMessage!);
-      error.inboxStatusWritten = true;
-      throw error;
-    }
-    return failures.length === 0;
-  })()
+  const promise = executeInboxRefresh(normalizedUserId, location, jobId, throwOnFailure)
     .catch((error) => {
       const failure = asAppError(error);
       logger.warn("inbox", "Inbox refresh failed", {

@@ -3,37 +3,26 @@ import { useQuery } from "@tanstack/react-query";
 import { parseResponse } from "hono/client";
 import { queryClient, queryKeys } from "../queryClient.ts";
 import { libraryDownloadsClient } from "../utils/api/clients/libraryDownloads.ts";
-import { clearLibraryPageCache } from "../utils/api/endpoints/library.ts";
 import type { ActiveDownloadTrack } from "../utils/activeDownloads.ts";
 import {
-  finishedActiveDownloads,
+  ACTIVE_DOWNLOAD_POLL_MS,
+  activeDownloadsPollInterval,
   hasActiveDownloads,
   indexActiveDownloads,
   isAlbumDownloading,
   isArtistDownloading,
   isTrackDownloading,
   normalizeActiveDownloads,
+  shouldRefetchActiveDownloads,
 } from "../utils/activeDownloads.ts";
+import { useWebSocketStatus } from "./useWebSocket.ts";
 
-const ACTIVE_POLL_MS = 5_000;
-
-const refreshFinishedDownloads = () => {
-  clearLibraryPageCache();
-  void queryClient.invalidateQueries({ queryKey: queryKeys.libraryPrefix });
-  void queryClient.invalidateQueries({ queryKey: ["search"] });
-  void queryClient.invalidateQueries({ queryKey: queryKeys.artistDetailsPrefix });
-};
-
-const fetchActiveDownloads = async ({ signal }: { signal: AbortSignal }) => {
-  const previous = queryClient.getQueryData(queryKeys.activeDownloads);
-  const next = normalizeActiveDownloads(
+const fetchActiveDownloads = async ({ signal }: { signal: AbortSignal }) =>
+  normalizeActiveDownloads(
     await parseResponse(
       libraryDownloadsClient.downloads.active.$get(undefined, { init: { signal } }),
     ),
   );
-  if (previous && finishedActiveDownloads(previous, next)) refreshFinishedDownloads();
-  return next;
-};
 
 const indexes = new WeakMap<object, ReturnType<typeof indexActiveDownloads>>();
 
@@ -46,12 +35,22 @@ const sharedIndex = (data: Parameters<typeof indexActiveDownloads>[0]) => {
   return index;
 };
 
+export const refetchActiveDownloads = () => {
+  if (typeof document !== "undefined" && !shouldRefetchActiveDownloads(document.visibilityState)) {
+    return;
+  }
+  void queryClient.invalidateQueries({ queryKey: queryKeys.activeDownloads });
+};
+
 export function useActiveDownloads() {
+  const isConnected = useWebSocketStatus();
+
   const { data } = useQuery({
     queryKey: queryKeys.activeDownloads,
     queryFn: fetchActiveDownloads,
-    staleTime: ACTIVE_POLL_MS,
-    refetchInterval: (query) => (hasActiveDownloads(query.state.data) ? ACTIVE_POLL_MS : false),
+    staleTime: ACTIVE_DOWNLOAD_POLL_MS,
+    refetchInterval: (query) =>
+      activeDownloadsPollInterval(isConnected, hasActiveDownloads(query.state.data)),
   });
   return useMemo(() => {
     const index = sharedIndex(data);

@@ -58,7 +58,7 @@ export function captureStaticPlaylistSelection(
   if (track.canonicalJobId && !downloadTracker.getJob(track.canonicalJobId)) return null;
   return {
     jobId,
-    membershipId: track?.membershipId || null,
+    membershipId: track.membershipId || null,
   };
 }
 

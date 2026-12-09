@@ -5,6 +5,7 @@ import * as v from "valibot";
 import { db, dbHelpers } from "../../config/db-sqlite.ts";
 import type { DownloadJobsRevisionRow, DownloadJobsRow } from "../../db/rows.ts";
 import { downloadPipelineQueue } from "../jobs/queues.ts";
+import { WORKER_GROUP } from "../jobs/groups.ts";
 import type { PipelinePayload } from "../downloadPipeline.ts";
 import type { DownloadSource } from "../download/downloadSource.ts";
 import {
@@ -41,6 +42,7 @@ import {
   getPlaylistDownloadGeneration,
   isDownloadJobCancelled,
   isPipelinePayloadActive,
+  restoreDownloadJobCancellations,
 } from "./downloadCancellation.ts";
 import {
   clearRejectedSources,
@@ -49,6 +51,7 @@ import {
   type RejectedSourceEntry,
 } from "./rejectedSources.ts";
 import { discardReviewFile, discardHeldFile } from "./reviewFiles.ts";
+import { markLibraryDownloadsChanged } from "./libraryDownloadsChanged.ts";
 
 export const NO_RELEASE_REASON =
   "The requested release could not be resolved; searching for the track";
@@ -72,6 +75,12 @@ export const JOB_STATUSES = [
   "saved",
 ] as const;
 type JobStatus = (typeof JOB_STATUSES)[number];
+// A download that stopped without a file: what the Missing page lists and
+// searches again. A cancelled album track stays out because its cancellation
+// is the album's, and one of its tracks cannot be searched on its own.
+export const MISSING_JOB_STATUSES = ["failed", "cancelled"] as const;
+export const isMissingJobStatus = (status: string) =>
+  (MISSING_JOB_STATUSES as readonly string[]).includes(status);
 type TrackerStats = Record<JobStatus | "total", number>;
 export type DownloadJobState =
   | { status: "done"; finalPath: string }
@@ -130,9 +139,20 @@ const queuedStepSchema = v.object({
   downloadAttemptId: v.string(),
   albumGroupJobIds: v.nullish(v.array(v.string()), []),
 });
+const albumGrabStepSchema = v.object({
+  albumGrab: v.literal(true),
+  jobId: v.string(),
+  downloadAttemptId: v.optional(v.string()),
+  albumGroupJobIds: v.array(v.string()),
+});
 type AlbumGrabAttempt = Omit<ReturnType<typeof downloadPipelineQueue.list>[number], "payload"> & {
-  payload: PipelineStep & { albumGroupJobIds: string[] };
+  payload: v.InferOutput<typeof albumGrabStepSchema>;
 };
+function isAlbumGrabAttempt(
+  entry: ReturnType<typeof downloadPipelineQueue.list>[number],
+): entry is AlbumGrabAttempt {
+  return v.safeParse(albumGrabStepSchema, entry.payload).success;
+}
 export type HeldForReview = {
   source: string;
   sourcePath: string;
@@ -258,11 +278,16 @@ const selectByStatusStmt = db.prepare<[string], DownloadJobsRow>(
    WHERE status IN (SELECT value FROM json_each(?))
    ORDER BY created_at ASC, rowid ASC`,
 );
-const selectMissingCandidatesStmt = db.prepare<[], DownloadJobsRow>(
-  `SELECT * FROM ${JOBS_TABLE}
-   WHERE status = 'failed' AND upgrade_for_job_id IS NULL
-   ORDER BY created_at DESC, rowid DESC`,
-);
+const selectMissingCandidatesStmt = db.prepare<[], DownloadJobsRow>(`
+  SELECT * FROM (
+    SELECT rowid AS sort_rowid, * FROM ${JOBS_TABLE}
+    WHERE status = 'failed' AND upgrade_for_job_id IS NULL
+    UNION ALL
+    SELECT rowid AS sort_rowid, * FROM ${JOBS_TABLE}
+    WHERE status = 'cancelled' AND request_group_id IS NULL AND upgrade_for_job_id IS NULL
+  )
+  ORDER BY created_at DESC, sort_rowid DESC
+`);
 const selectCutoffCandidatesStmt = db.prepare<[string, string], DownloadJobsRow>(
   `SELECT * FROM ${JOBS_TABLE} INDEXED BY idx_download_jobs_done_quality
    WHERE status = 'done'
@@ -412,28 +437,18 @@ const selectPendingLimitStmt = db.prepare<[number], DownloadJobsRow>(`
   ORDER BY retry_cycle ASC, queue_rank ASC, created_at ASC, rowid ASC
   LIMIT ?
 `);
-const selectPendingByTierStmt = db.prepare<[number], DownloadJobsRow>(`
-  SELECT * FROM ${JOBS_TABLE}
-  WHERE status = 'pending' AND manual_replacement_search = 0 AND retry_cycle = ?
-  ORDER BY queue_rank ASC, created_at ASC, rowid ASC
-`);
-const hasOtherPendingOwnerStmt = db.prepare<[number, string, number, string]>(`
-  SELECT 1 FROM (
-    SELECT 1 FROM ${JOBS_TABLE}
-    WHERE status = 'pending' AND manual_replacement_search = 0 AND retry_cycle = ?
-      AND owner_type < ?
+const selectPendingOwnersStmt = db.prepare<[number, number], { owner: string }>(`
+  WITH RECURSIVE owners(owner) AS (
+    SELECT MIN(owner_type) FROM ${JOBS_TABLE}
+      WHERE status = 'pending' AND manual_replacement_search = 0 AND retry_cycle = ?
     UNION ALL
-    SELECT 1 FROM ${JOBS_TABLE}
-    WHERE status = 'pending' AND manual_replacement_search = 0 AND retry_cycle = ?
-      AND owner_type > ?
+    SELECT (
+      SELECT MIN(owner_type) FROM ${JOBS_TABLE}
+      WHERE status = 'pending' AND manual_replacement_search = 0 AND retry_cycle = ?
+        AND owner_type > owners.owner
+    ) FROM owners WHERE owners.owner IS NOT NULL
   )
-  LIMIT 1
-`);
-const selectPendingOtherOwnerStmt = db.prepare<[number, string], DownloadJobsRow>(`
-  SELECT * FROM ${JOBS_TABLE}
-  WHERE status = 'pending' AND manual_replacement_search = 0 AND retry_cycle = ?
-    AND owner_type != ?
-  ORDER BY queue_rank ASC, created_at ASC, rowid ASC
+  SELECT owner FROM owners WHERE owner IS NOT NULL
 `);
 const selectPendingByOwnerStmt = db.prepare<[number, string], DownloadJobsRow>(`
   SELECT * FROM ${JOBS_TABLE}
@@ -485,9 +500,16 @@ const selectLatestUpgradeCheckedAtStmt = db.prepare<[string], { latest: number |
   `SELECT MAX(quality_upgrade_checked_at) AS latest FROM ${JOBS_TABLE}
    WHERE owner_type IN (SELECT value FROM json_each(?))`,
 );
-const selectActiveByPlaylistTypeStmt = db.prepare<[string], DownloadJobsRow>(
-  `SELECT * FROM ${JOBS_TABLE}
-   WHERE owner_type = ? AND status IN ('pending', 'downloading')
+const selectActiveLibraryRefsStmt = db.prepare<
+  [],
+  Pick<
+    DownloadJobsRow,
+    "track_mbid" | "artist_name" | "track_name" | "album_mbid" | "artist_mbid" | "request_group_id"
+  >
+>(
+  `SELECT track_mbid, artist_name, track_name, album_mbid, artist_mbid, request_group_id
+   FROM ${JOBS_TABLE}
+   WHERE owner_type = 'library' AND status IN ('pending', 'downloading')
    ORDER BY created_at ASC, rowid ASC`,
 );
 // Album MBIDs match trimmed and in any case. The first half finds plain ASCII
@@ -550,9 +572,11 @@ const storedCause = (row: DownloadJobsRow): JobCause | null => {
   return kind ? { kind, playlistId: row.cause_playlist_id || null } : null;
 };
 
+const requireRowId = (id: string | null) => id ?? "";
+
 function rowToSummary(row: SummaryRow) {
   const summary = {
-    id: row.id!,
+    id: requireRowId(row.id),
     artistName: row.artist_name,
     trackName: row.track_name,
     albumName: row.album_name || null,
@@ -569,9 +593,22 @@ function rowToSummary(row: SummaryRow) {
 export type JobSummary = DownloadJobState &
   Pick<DownloadJob, Exclude<keyof ReturnType<typeof rowToSummary>, keyof DownloadJobState>>;
 
-function rowToJob(row: DownloadJobsRow) {
-  const job = {
-    id: row.id!,
+// When each owner last had a job taken, as a rising counter. The worker keeps it.
+export type OwnerTurns = ReadonlyMap<string, number>;
+
+const isNextInTurn = (
+  turn: number,
+  row: DownloadJobsRow,
+  best: { row: DownloadJobsRow; turn: number },
+) => {
+  if (turn !== best.turn) return turn < best.turn;
+  if (row.queue_rank !== best.row.queue_rank) return row.queue_rank < best.row.queue_rank;
+  return row.created_at < best.row.created_at;
+};
+
+function rowTrackIdentityFields(row: DownloadJobsRow) {
+  return {
+    id: requireRowId(row.id),
     artistName: row.artist_name,
     trackName: row.track_name,
     albumName: row.album_name || null,
@@ -590,8 +627,13 @@ function rowToJob(row: DownloadJobsRow) {
     albumTrackCount: normalizePositiveInteger(row.album_track_count),
     albumTrackTitles: parseStringListJson(row.album_track_titles),
     artistAliases: parseStringListJson(row.artist_aliases),
+  };
+}
+
+function rowWorkflowFields(row: DownloadJobsRow) {
+  return {
     playlistId: row.owner_id || row.owner_type,
-    playlistGeneration: Number(row.playlist_generation ?? 0),
+    playlistGeneration: Number(row.playlist_generation),
     playlistType: row.owner_type || row.owner_id,
     requestGroupId: row.request_group_id || null,
     requestKind: row.request_kind === "album" ? ("album" as const) : ("track" as const),
@@ -610,6 +652,11 @@ function rowToJob(row: DownloadJobsRow) {
     cause: storedCause(row),
     error: row.error,
     createdAt: row.created_at,
+  };
+}
+
+function rowProviderFields(row: DownloadJobsRow) {
+  return {
     downloadSource: row.download_source || null,
     downloadClient: row.download_client || null,
     downloadClientId: row.download_client_id || null,
@@ -621,6 +668,11 @@ function rowToJob(row: DownloadJobsRow) {
     slskdBatchId: row.slskd_batch_id || null,
     remoteUsername: row.remote_username || null,
     remoteFilename: row.remote_filename || null,
+  };
+}
+
+function rowQualityFields(row: DownloadJobsRow) {
+  return {
     qualityTier: row.quality_tier || null,
     qualityFormat: row.quality_format || null,
     qualityBitrateKbps: row.quality_bitrate_kbps ?? null,
@@ -632,19 +684,30 @@ function rowToJob(row: DownloadJobsRow) {
     manualReplacementSearch: row.manual_replacement_search === 1,
     retryCycle: row.status === "pending" && row.retry_cycle === 1,
   };
-  const result = Object.assign(job, storedJobState(row)) as typeof job &
-    DownloadJobState & { readonly deniedRemoteSources: RejectedSourceEntry[] };
-  Object.defineProperty(result, "deniedRemoteSources", {
-    enumerable: false,
-    configurable: true,
-    get() {
+}
+
+function rowToJob(row: DownloadJobsRow) {
+  const job = {
+    ...rowTrackIdentityFields(row),
+    ...rowWorkflowFields(row),
+    ...rowProviderFields(row),
+    ...rowQualityFields(row),
+  };
+  const result = {
+    ...job,
+    ...storedJobState(row),
+    get deniedRemoteSources(): RejectedSourceEntry[] {
       return getRejectedSourcesForTarget({
-        artistName: result.artistName,
-        trackName: result.trackName,
-        trackMbid: result.trackMbid,
-        albumMbid: result.albumMbid,
+        artistName: this.artistName,
+        trackName: this.trackName,
+        trackMbid: this.trackMbid,
+        albumMbid: this.albumMbid,
       });
     },
+  };
+  Object.defineProperty(result, "deniedRemoteSources", {
+    ...Object.getOwnPropertyDescriptor(result, "deniedRemoteSources"),
+    enumerable: false,
   });
   return result;
 }
@@ -842,10 +905,10 @@ const DOWNLOAD_METADATA_KEYS = [
 
 const sortByCreatedAt = <T extends DownloadJob>(jobs: T[]): T[] =>
   jobs.sort((a, b) => {
-    const aCreated = Number(a?.createdAt ?? 0);
-    const bCreated = Number(b?.createdAt ?? 0);
+    const aCreated = Number(a.createdAt);
+    const bCreated = Number(b.createdAt);
     if (aCreated !== bCreated) return aCreated - bCreated;
-    return String(a?.id || "").localeCompare(String(b?.id || ""));
+    return String(a.id || "").localeCompare(String(b.id || ""));
   });
 
 const emptyStats = (): TrackerStats => ({
@@ -879,7 +942,7 @@ function orderUpgradeAttempt(attemptId: string | null | undefined) {
 // A job that ended and is asked for again searches its quick sources again.
 const ENDED_STATUSES = new Set<JobStatus>(["done", "failed", "cancelled", "blocked"]);
 const triesRelease = (job: DownloadJob) => !job.manualReplacementSearch && !job.albumGrabAttempted;
-const searchesByRelease = (job: DownloadJob) => Boolean(job?.albumMbid) && triesRelease(job);
+const searchesByRelease = (job: DownloadJob) => Boolean(job.albumMbid) && triesRelease(job);
 
 function buildPipelinePayload(job: DownloadJob) {
   const recordingMbidAliases: string[] = [];
@@ -908,8 +971,8 @@ function buildPipelinePayload(job: DownloadJob) {
       trackNumber: job.trackNumber,
       discNumber: job.discNumber,
       albumTrackCount: job.albumTrackCount,
-      albumTrackTitles: job.albumTrackTitles || [],
-      artistAliases: job.artistAliases || [],
+      albumTrackTitles: job.albumTrackTitles,
+      artistAliases: job.artistAliases,
       recordingMbidAliases,
     },
     attempt: 0,
@@ -962,6 +1025,7 @@ export type PipelineStep = Partial<{
     heldForReview?: HeldForReviewDraft | null;
     quickSearch?: boolean;
     albumGrab?: boolean;
+    albumResearch?: boolean;
     releaseMbid?: string | null;
     albumGroupJobIds?: string[] | null;
     candidateIndex?: number;
@@ -976,9 +1040,9 @@ function discardReviewFiles(
 ) {
   const reviewed = heldOnly
     ? []
-    : jobs.filter((job) => job?.status === "blocked" && job.stagingPath).map((job) => ({ ...job }));
+    : jobs.filter((job) => job.status === "blocked" && job.stagingPath).map((job) => ({ ...job }));
   const held = jobs
-    .filter((job) => job?.heldForReview && job.heldForReview.sourcePath !== job.stagingPath)
+    .filter((job) => job.heldForReview && job.heldForReview.sourcePath !== job.stagingPath)
     .map((job): [string, DownloadJob["heldForReview"]] => [job.id, job.heldForReview]);
   if (reviewed.length === 0 && held.length === 0) return;
   void (async () => {
@@ -1000,6 +1064,17 @@ export const downloadCause = (
   return job.cause;
 };
 
+function pendingWorkListenerForProcess() {
+  if (!isDownloadOwnerProcess()) return () => requestDownloadOwner("startIfPending", []);
+  if (
+    process.env.AURRAL_BACKGROUND_WORKER_GROUP !== WORKER_GROUP &&
+    process.env.AURRAL_TEST_SERVER !== "1"
+  )
+    return null;
+  return () =>
+    import("./downloadWorker.ts").then(({ startWorkerIfPending }) => startWorkerIfPending());
+}
+
 export class DownloadTracker {
   declare enqueuePipeline: (payload: PipelinePayload) => unknown;
   declare slskdDispatched: Set<string>;
@@ -1011,9 +1086,7 @@ export class DownloadTracker {
   }: { enqueuePipeline?: (payload: PipelinePayload) => unknown } = {}) {
     this.enqueuePipeline = enqueuePipeline;
     this.slskdDispatched = new Set();
-    this.pendingWorkListener = isDownloadOwnerProcess()
-      ? null
-      : () => requestDownloadOwner("startIfPending", []);
+    this.pendingWorkListener = pendingWorkListenerForProcess();
     this.pendingWorkAnnounced = false;
     if (isDownloadOwnerProcess()) this._load();
   }
@@ -1050,7 +1123,12 @@ export class DownloadTracker {
       ...new Set([...this.slskdDispatched, ...redirects.map((entry) => entry.toJobId)]),
     ];
     const existing = trackedIds.length
-      ? new Set(selectExistingIdsStmt.all(JSON.stringify(trackedIds)).map((row) => row.id!))
+      ? new Set(
+          selectExistingIdsStmt
+            .all(JSON.stringify(trackedIds))
+            .map((row) => row.id)
+            .filter((id): id is string => id !== null),
+        )
       : new Set<string>();
     for (const id of [...this.slskdDispatched]) {
       if (!existing.has(id)) this.slskdDispatched.delete(id);
@@ -1153,7 +1231,7 @@ export class DownloadTracker {
     metadata: Partial<Record<DownloadMetadataKey, string | number | null>> = {},
   ) {
     const job = this.getJob(id);
-    if (!job || !metadata || typeof metadata !== "object") return false;
+    if (!job || typeof metadata !== "object") return false;
     const values = Object.fromEntries(
       DOWNLOAD_METADATA_KEYS.map((key) => [key, String(metadata[key] ?? "").trim() || null]),
     );
@@ -1182,12 +1260,14 @@ export class DownloadTracker {
     const attemptId = getActiveDownloadAttemptId(jobId);
     if (!attemptId) return null;
     return (
-      (downloadPipelineQueue.list() as AlbumGrabAttempt[]).find(
-        (entry) =>
-          entry.payload?.albumGrab === true &&
-          entry.payload.downloadAttemptId === attemptId &&
-          entry.payload.albumGroupJobIds?.includes(jobId),
-      ) || null
+      downloadPipelineQueue
+        .list()
+        .filter(isAlbumGrabAttempt)
+        .find(
+          (entry) =>
+            entry.payload.downloadAttemptId === attemptId &&
+            entry.payload.albumGroupJobIds.includes(jobId),
+        ) || null
     );
   }
 
@@ -1201,9 +1281,10 @@ export class DownloadTracker {
   // A track stops naming its attempt once it is done, so an attempt still
   // importing after its leading track landed is known by its queued step.
   leadsQueuedAlbumGrab(jobId: string) {
-    return (downloadPipelineQueue.list() as AlbumGrabAttempt[]).some(
-      ({ payload }) => payload?.albumGrab === true && payload.jobId === jobId,
-    );
+    return downloadPipelineQueue
+      .list()
+      .filter(isAlbumGrabAttempt)
+      .some(({ payload }) => payload.jobId === jobId);
   }
 
   releaseFromAlbumGrab(id: string, reason: string | null = null, options: PendingOptions = {}) {
@@ -1258,15 +1339,24 @@ export class DownloadTracker {
   // upgrade check queues them together. An upgrade whose owner is not active
   // neither leads nor joins one, since its attempt would wait for the owner.
   // No other attempt holds an upgrade or a track still due its quick search.
-  _releaseMembers(job: DownloadJob, release: TrackerRelease | null | undefined) {
+  _releaseMembers(
+    job: DownloadJob,
+    release: TrackerRelease | null | undefined,
+    albumResearchJobIds?: string[],
+  ) {
+    const none = { members: [] as DownloadJob[], places: new Map<number, string>() };
+    if (!release || !job.albumMbid) return none;
+    if (!albumResearchJobIds && !isAlbumGrabSourceConfigured(job)) return none;
     const listed = (pin: string) =>
-      !release!.groupReleaseMbids || release!.groupReleaseMbids.includes(String(pin).toLowerCase());
+      !release.groupReleaseMbids || release.groupReleaseMbids.includes(String(pin).toLowerCase());
     const pinnedElsewhere = (entry: DownloadJob) =>
-      entry.releaseMbid && entry.releaseMbid !== release!.releaseMbid && listed(entry.releaseMbid);
+      entry.releaseMbid && entry.releaseMbid !== release.releaseMbid && listed(entry.releaseMbid);
     const ownerActive = (entry: DownloadJob) =>
       isPlaylistOwnerActive(entry.playlistId || entry.playlistType);
     const fits = (entry: DownloadJob) =>
-      entry.albumMbid === job.albumMbid && searchesByRelease(entry) && !pinnedElsewhere(entry);
+      entry.albumMbid === job.albumMbid &&
+      (albumResearchJobIds ? albumResearchJobIds.includes(entry.id) : searchesByRelease(entry)) &&
+      !pinnedElsewhere(entry);
     const joins = (entry: DownloadJob) =>
       entry.status === "pending" &&
       fits(entry) &&
@@ -1275,9 +1365,7 @@ export class DownloadTracker {
         : (entry.requestGroupId || null) === (job.requestGroupId || null) &&
           !entry.upgradeForJobId &&
           !this.startsWithQuickSearch(entry));
-    const none = { members: [], places: new Map<number, string>() };
-    if (!release || !job.albumMbid || !fits(job) || !isAlbumGrabSourceConfigured(job)) return none;
-    if (job.upgradeForJobId && !ownerActive(job)) return none;
+    if (!fits(job) || (job.upgradeForJobId && !ownerActive(job))) return none;
     const candidates =
       job.requestGroupId || job.upgradeForJobId
         ? [
@@ -1291,10 +1379,10 @@ export class DownloadTracker {
     const places = mapRequest(release, candidates).wanted;
     const ids = [...places.values()];
     if (!ids.includes(job.id)) return none;
-    return {
-      members: [job.id, ...ids.filter((id) => id !== job.id)].map((id) => byId.get(id)!),
-      places,
-    };
+    const members = [job.id, ...ids.filter((id) => id !== job.id)]
+      .map((id) => byId.get(id))
+      .filter((entry): entry is DownloadJob => entry !== undefined);
+    return { members, places };
   }
 
   // A job that could have searched by release but searches for the track
@@ -1311,68 +1399,45 @@ export class DownloadTracker {
     });
   }
 
-  // `release` is the manifest the job just resolved to, or null when it
-  // resolved to none. A track that can search by release is never queued
-  // without it, so no caller skips the one place that chooses a release.
-  enqueueDownloadPipeline(jobId: string, { release }: { release?: TrackerRelease | null } = {}) {
-    if (getShareDownload(jobId) || getFriendLibraryDownload(jobId)) {
-      const job = this.getJob(jobId);
-      if (!job || job.status !== "pending" || this.isSlskdDispatched(jobId)) return false;
-      const payload: PipelinePayload = {
-        ...buildPipelinePayload(job),
-        source: getShareDownload(jobId) ? "share" : "friend-library",
-        manualSelection: true,
-      };
-      if (!isPipelinePayloadActive(payload)) return false;
-      this.enqueuePipeline(payload);
-      this.markSlskdDispatched(jobId);
-      return true;
-    }
-    if (!isAnyDownloadSourceConfigured()) return false;
+  _enqueueDirectTransferPipeline(jobId: string) {
     const job = this.getJob(jobId);
-    if (!job) return false;
-    const activeGrab = job.albumGrabAttempted ? this._activeAlbumGrab(jobId) : null;
-    if (activeGrab && ["pending", "downloading"].includes(job.status)) {
-      const { albumGroupJobIds, downloadAttemptId } = activeGrab.payload;
-      const memberMap = this.getJobs(albumGroupJobIds);
-      recordAlbumGrabQueued(
-        activeGrab.payload,
-        albumGroupJobIds
-          .map((id) => memberMap.get(id))
-          .filter((member): member is DownloadJob => Boolean(member)),
-      );
-      for (const memberId of albumGroupJobIds) {
-        if (
-          memberMap.get(memberId)?.status === "pending" &&
-          getActiveDownloadAttemptId(memberId) === downloadAttemptId
-        ) {
-          this.setDownloading(memberId);
-        }
-      }
-      if (jobId === activeGrab.payload.jobId) this.markSlskdDispatched(jobId);
-      return true;
-    }
-    if (job.status !== "pending" || this.isSlskdDispatched(jobId)) return false;
-    const quick = this.startsWithQuickSearch(job);
-    if (release === undefined && !quick && this.canSearchByRelease(job)) {
-      throw new Error(
-        "A track that can search by release is queued only with the release it resolved to",
-      );
-    }
-    const payload: PipelinePayload = buildPipelinePayload(job);
+    if (!job || job.status !== "pending" || this.isSlskdDispatched(jobId)) return false;
+    const payload: PipelinePayload = {
+      ...buildPipelinePayload(job),
+      source: getShareDownload(jobId) ? "share" : "friend-library",
+      manualSelection: true,
+    };
     if (!isPipelinePayloadActive(payload)) return false;
-    const { members, places } = quick
-      ? { members: [], places: new Map<number, string>() }
-      : this._releaseMembers(job, release);
-    if (quick) {
-      payload.quickSearch = true;
-      payload.allowedSources = this.quickSearchSourcesDue(job);
-      this.setDownloading(jobId);
-    } else if (members.length > 0) {
-      this._holdForRelease(payload, members, places, release!);
-    } else if (release !== undefined) {
-      this._noteTrackSearch(job, release);
+    this.enqueuePipeline(payload);
+    this.markSlskdDispatched(jobId);
+    return true;
+  }
+
+  _reattachToActiveAlbumGrab(
+    jobId: string,
+    activeGrab: NonNullable<ReturnType<DownloadTracker["_activeAlbumGrab"]>>,
+  ) {
+    const { albumGroupJobIds, downloadAttemptId } = activeGrab.payload;
+    const memberMap = this.getJobs(albumGroupJobIds);
+    recordAlbumGrabQueued(
+      activeGrab.payload,
+      albumGroupJobIds
+        .map((id) => memberMap.get(id))
+        .filter((member): member is DownloadJob => Boolean(member)),
+    );
+    for (const memberId of albumGroupJobIds) {
+      if (
+        memberMap.get(memberId)?.status === "pending" &&
+        getActiveDownloadAttemptId(memberId) === downloadAttemptId
+      ) {
+        this.setDownloading(memberId);
+      }
     }
+    if (jobId === activeGrab.payload.jobId) this.markSlskdDispatched(jobId);
+    return true;
+  }
+
+  _publishPipelineWithRollback(jobId: string, payload: PipelinePayload, quick: boolean) {
     try {
       this.enqueuePipeline(payload);
     } catch (error) {
@@ -1383,15 +1448,93 @@ export class DownloadTracker {
       }
       throw error;
     }
-    this.markSlskdDispatched(jobId);
-    if (payload.albumGrab === true) {
-      const refreshed = this.getJobs(members.map((member) => member.id));
-      recordAlbumGrabQueued(
-        payload,
-        members.map((member) => refreshed.get(member.id) ?? member),
+  }
+
+  _configureNewPipelinePayload(
+    jobId: string,
+    job: DownloadJob,
+    payload: PipelinePayload,
+    quick: boolean,
+    release: TrackerRelease | null | undefined,
+    albumResearchJobIds?: string[],
+  ) {
+    const { members, places } = quick
+      ? { members: [] as DownloadJob[], places: new Map<number, string>() }
+      : this._releaseMembers(job, release, albumResearchJobIds);
+    if (albumResearchJobIds && members.length === 0) return null;
+    if (quick) {
+      payload.quickSearch = true;
+      payload.allowedSources = this.quickSearchSourcesDue(job);
+      this.setDownloading(jobId);
+    } else if (members.length > 0 && release) {
+      this._holdForRelease(payload, members, places, release);
+      if (albumResearchJobIds) payload.albumResearch = true;
+    } else if (release !== undefined) {
+      this._noteTrackSearch(job, release);
+    }
+    return members;
+  }
+
+  _recordQueuedAlbumGrabMembers(payload: PipelinePayload, members: DownloadJob[]) {
+    if (payload.albumGrab !== true) return;
+    const refreshed = this.getJobs(members.map((member) => member.id));
+    recordAlbumGrabQueued(
+      payload,
+      members.map((member) => refreshed.get(member.id) ?? member),
+    );
+  }
+
+  _enqueuePendingTrackPipeline(
+    jobId: string,
+    job: DownloadJob,
+    release: TrackerRelease | null | undefined,
+    albumResearchJobIds?: string[],
+  ) {
+    const quick = this.startsWithQuickSearch(job);
+    if (release === undefined && !quick && this.canSearchByRelease(job)) {
+      throw new Error(
+        "A track that can search by release is queued only with the release it resolved to",
       );
     }
+    const payload: PipelinePayload = buildPipelinePayload(job);
+    if (!isPipelinePayloadActive(payload)) return false;
+    const members = this._configureNewPipelinePayload(
+      jobId,
+      job,
+      payload,
+      quick,
+      release,
+      albumResearchJobIds,
+    );
+    if (!members) return false;
+    this._publishPipelineWithRollback(jobId, payload, quick);
+    this.markSlskdDispatched(jobId);
+    this._recordQueuedAlbumGrabMembers(payload, members);
     return true;
+  }
+
+  // `release` is the manifest the job just resolved to, or null when it
+  // resolved to none. A track that can search by release is never queued
+  // without it, so no caller skips the one place that chooses a release.
+  enqueueDownloadPipeline(
+    jobId: string,
+    {
+      release,
+      albumResearchJobIds,
+    }: { release?: TrackerRelease | null; albumResearchJobIds?: string[] } = {},
+  ) {
+    if (getShareDownload(jobId) || getFriendLibraryDownload(jobId)) {
+      return this._enqueueDirectTransferPipeline(jobId);
+    }
+    if (!isAnyDownloadSourceConfigured()) return false;
+    const job = this.getJob(jobId);
+    if (!job) return false;
+    const activeGrab = job.albumGrabAttempted ? this._activeAlbumGrab(jobId) : null;
+    if (activeGrab && ["pending", "downloading"].includes(job.status)) {
+      return this._reattachToActiveAlbumGrab(jobId, activeGrab);
+    }
+    if (job.status !== "pending" || this.isSlskdDispatched(jobId)) return false;
+    return this._enqueuePendingTrackPipeline(jobId, job, release, albumResearchJobIds);
   }
 
   _holdForRelease(
@@ -1437,7 +1580,9 @@ export class DownloadTracker {
     return selectActiveUpgradesByAlbumMbidStmt
       .all(albumMbid)
       .some(
-        (row) => (upgradeAttemptOrder.get(getActiveDownloadAttemptId(row.id!)) ?? Infinity) < order,
+        (row) =>
+          row.id !== null &&
+          (upgradeAttemptOrder.get(getActiveDownloadAttemptId(row.id)) ?? Infinity) < order,
       );
   }
 
@@ -1457,12 +1602,12 @@ export class DownloadTracker {
     const job = this.getJob(payload.jobId);
     if (!job || !["pending", "downloading"].includes(job.status)) return null;
     const { members, places } = this._releaseMembers(job, release);
-    if (members.length === 0) {
+    if (members.length === 0 || !release) {
       this._noteTrackSearch(job, release);
       return null;
     }
     const attempt = { ...payload };
-    this._holdForRelease(attempt, members, places, release!);
+    this._holdForRelease(attempt, members, places, release);
     const refreshed = this.getJobs(members.map((member) => member.id));
     recordAlbumGrabQueued(
       attempt,
@@ -1473,7 +1618,11 @@ export class DownloadTracker {
 
   enqueueManualSelection(jobId: string, selection: ManualSelection) {
     const job = this.getJob(jobId);
-    if (!job || job.status !== "failed" || job.upgradeForJobId) return false;
+    if (!job || !isMissingJobStatus(job.status) || job.upgradeForJobId) return false;
+    if (job.status === "cancelled") {
+      if (job.requestGroupId) return false;
+      restoreDownloadJobCancellations([jobId]);
+    }
     const payload = buildManualPayload(job, selection);
     if (!this.setPending(jobId, "Manual download queued", { asRetryCycle: false })) return false;
     // Reserve the job before publishing it so automatic dispatch cannot claim it
@@ -1495,7 +1644,9 @@ export class DownloadTracker {
     if (sourceJob?.status !== "done") return false;
     const replacementJobId = this.addReplacementSearchJob(sourceJob);
     if (!replacementJobId) return false;
-    const payload = buildManualPayload(this.getJob(replacementJobId)!, selection);
+    const replacementJob = this.getJob(replacementJobId);
+    if (!replacementJob) return false;
+    const payload = buildManualPayload(replacementJob, selection);
     this.markSlskdDispatched(replacementJobId);
     try {
       this.enqueuePipeline(payload);
@@ -1546,17 +1697,12 @@ export class DownloadTracker {
       this._dropHeldForReview(this._toJob(row));
     }
     for (const row of selectOrphanedPendingUpgradesStmt.all()) {
-      this.removeJob(row.id!);
+      if (row.id) this.removeJob(row.id);
     }
   }
 
-  _insert(job: DownloadJob) {
-    const createdAt = job.createdAt ?? Date.now();
-    job.createdAt = createdAt;
-    insertStmt.run(
-      job.id,
-      job.artistName,
-      job.trackName,
+  _trackMetadataSqlArgs(job: DownloadJob) {
+    return [
       job.albumName ?? null,
       job.reason ?? null,
       job.artistMbid ?? null,
@@ -1570,18 +1716,11 @@ export class DownloadTracker {
       job.albumTrackCount ?? null,
       stringifyStringListJson(job.albumTrackTitles),
       stringifyStringListJson(job.artistAliases),
-      job.playlistId || job.playlistType,
-      job.playlistGeneration ?? 0,
-      job.playlistType || job.playlistId,
-      job.requestGroupId ?? null,
-      job.status,
-      job.stagingPath ?? null,
-      job.finalPath ?? null,
-      job.externalPath ?? null,
-      job.error ?? null,
-      job.startedAt ?? null,
-      job.completedAt ?? null,
-      createdAt,
+    ];
+  }
+
+  _qualitySqlArgs(job: DownloadJob) {
+    return [
       job.qualityTier ?? null,
       job.qualityFormat ?? null,
       job.qualityBitrateKbps ?? null,
@@ -1591,13 +1730,48 @@ export class DownloadTracker {
       job.qualityUpgradeCheckedAt ?? null,
       job.upgradeForJobId ?? null,
       job.manualReplacementSearch ? 1 : 0,
+    ];
+  }
+
+  _stateSqlArgs(job: DownloadJob) {
+    return [
+      job.status,
+      job.stagingPath ?? null,
+      job.finalPath ?? null,
+      job.externalPath ?? null,
+      job.error ?? null,
+      job.startedAt ?? null,
+      job.completedAt ?? null,
+    ];
+  }
+
+  _tailInsertSqlArgs(job: DownloadJob) {
+    return [
       job.requestKind === "album" ? "album" : "track",
       job.reusedLibraryFile ? 1 : 0,
       job.startedByPlaylist ?? null,
       job.cause?.kind ?? null,
       job.cause?.playlistId ?? null,
       job.status === "pending" && !job.manualReplacementSearch ? 1 : 0,
+    ];
+  }
+
+  _insert(job: DownloadJob) {
+    insertStmt.run(
+      job.id,
+      job.artistName,
+      job.trackName,
+      ...this._trackMetadataSqlArgs(job),
+      job.playlistId || job.playlistType,
+      job.playlistGeneration,
+      job.playlistType || job.playlistId,
+      job.requestGroupId ?? null,
+      ...this._stateSqlArgs(job),
+      job.createdAt,
+      ...this._qualitySqlArgs(job),
+      ...this._tailInsertSqlArgs(job),
     );
+    if (job.playlistType === "library") markLibraryDownloadsChanged();
   }
 
   _update(job: DownloadJob) {
@@ -1608,35 +1782,9 @@ export class DownloadTracker {
   _store(job: DownloadJob) {
     const keepQueueOrder = job.status === "pending" && !job.manualReplacementSearch ? 1 : 0;
     updateStmt.run(
-      job.status,
-      job.stagingPath ?? null,
-      job.finalPath ?? null,
-      job.externalPath ?? null,
-      job.error ?? null,
-      job.startedAt ?? null,
-      job.completedAt ?? null,
-      job.albumName ?? null,
-      job.reason ?? null,
-      job.artistMbid ?? null,
-      job.albumMbid ?? null,
-      job.releaseMbid ?? null,
-      job.trackMbid ?? null,
-      job.releaseYear ?? null,
-      job.durationMs ?? null,
-      job.trackNumber ?? null,
-      job.discNumber ?? null,
-      job.albumTrackCount ?? null,
-      stringifyStringListJson(job.albumTrackTitles),
-      stringifyStringListJson(job.artistAliases),
-      job.qualityTier ?? null,
-      job.qualityFormat ?? null,
-      job.qualityBitrateKbps ?? null,
-      job.qualitySampleRate ?? null,
-      job.qualityBitDepth ?? null,
-      job.qualityCheckedAt ?? null,
-      job.qualityUpgradeCheckedAt ?? null,
-      job.upgradeForJobId ?? null,
-      job.manualReplacementSearch ? 1 : 0,
+      ...this._stateSqlArgs(job),
+      ...this._trackMetadataSqlArgs(job),
+      ...this._qualitySqlArgs(job),
       job.reusedLibraryFile ? 1 : 0,
       job.cause?.kind ?? null,
       job.cause?.playlistId ?? null,
@@ -1646,47 +1794,60 @@ export class DownloadTracker {
       job.id,
     );
     if (ENDED_STATUSES.has(job.status)) this._dropHeldForReview(job);
+    if (job.playlistType === "library") markLibraryDownloadsChanged();
   }
 
-  addJob(
-    track: DownloadTrackInput | null | undefined,
+  _buildNewJobTrackFields(track: DownloadTrackInput) {
+    const trimOrNull = (value: string | number | null | undefined) =>
+      value ? String(value).trim() || null : null;
+    return {
+      albumName: trimOrNull(track.albumName),
+      reason: trimOrNull(track.reason),
+      artistMbid: trimOrNull(track.artistMbid),
+      albumMbid: trimOrNull(track.albumMbid),
+      releaseMbid: trimOrNull(track.releaseMbid),
+      trackMbid: trimOrNull(track.trackMbid),
+      releaseYear: trimOrNull(track.releaseYear),
+      durationMs:
+        track.durationMs != null && Number.isFinite(Number(track.durationMs))
+          ? Math.max(0, Math.round(Number(track.durationMs)))
+          : null,
+      trackNumber: normalizePositiveInteger(track.trackNumber),
+      discNumber: normalizePositiveInteger(track.discNumber),
+      albumTrackCount: normalizePositiveInteger(track.albumTrackCount),
+      albumTrackTitles: normalizeStringList(track.albumTrackTitles),
+      artistAliases: normalizeStringList(track.artistAliases),
+      requestGroupId: trimOrNull(track.requestGroupId),
+    };
+  }
+
+  _resolveNewJobPlaylistGeneration(playlistId: string, generation: number | undefined) {
+    return typeof generation === "number" && Number.isInteger(generation)
+      ? generation
+      : getPlaylistDownloadGeneration(playlistId);
+  }
+
+  _buildNewJobRecord(
+    id: string,
+    artistName: string,
+    trackName: string,
+    track: DownloadTrackInput,
     playlistType: string,
-    options: AddJobOptions = {},
-  ) {
-    const id = randomUUID();
-    const artistName = String(track?.artistName || "").trim();
-    const trackName = String(track?.trackName || "").trim();
-    if (!artistName || !trackName) {
-      return null;
-    }
-    const playlistId = options?.playlistId || playlistType;
-    const job: DownloadJob = {
+    options: AddJobOptions,
+  ): DownloadJob {
+    const playlistId = options.playlistId || playlistType;
+    return {
       id,
       artistName,
       trackName,
-      albumName: track?.albumName ? String(track.albumName).trim() : null,
-      reason: track?.reason ? String(track.reason).trim() : null,
-      artistMbid: track?.artistMbid ? String(track.artistMbid).trim() : null,
-      albumMbid: track?.albumMbid ? String(track.albumMbid).trim() : null,
-      releaseMbid: track?.releaseMbid ? String(track.releaseMbid).trim() || null : null,
-      trackMbid: track?.trackMbid ? String(track.trackMbid).trim() : null,
-      releaseYear: track?.releaseYear ? String(track.releaseYear).trim() : null,
-      durationMs:
-        track?.durationMs != null && Number.isFinite(Number(track.durationMs))
-          ? Math.max(0, Math.round(Number(track.durationMs)))
-          : null,
-      trackNumber: normalizePositiveInteger(track?.trackNumber),
-      discNumber: normalizePositiveInteger(track?.discNumber),
-      albumTrackCount: normalizePositiveInteger(track?.albumTrackCount),
-      albumTrackTitles: normalizeStringList(track?.albumTrackTitles),
-      artistAliases: normalizeStringList(track?.artistAliases),
+      ...this._buildNewJobTrackFields(track),
       playlistId,
-      playlistGeneration: Number.isInteger(options?.playlistGeneration)
-        ? options.playlistGeneration!
-        : getPlaylistDownloadGeneration(playlistId),
+      playlistGeneration: this._resolveNewJobPlaylistGeneration(
+        playlistId,
+        options.playlistGeneration,
+      ),
       playlistType,
-      requestGroupId: track?.requestGroupId ? String(track.requestGroupId).trim() || null : null,
-      requestKind: options?.requestKind === "album" ? "album" : "track",
+      requestKind: options.requestKind === "album" ? "album" : "track",
       quickSearchedSources: [],
       status: options.saved ? "saved" : "pending",
       startedAt: null,
@@ -1701,6 +1862,19 @@ export class DownloadTracker {
       createdAt: Date.now(),
       retryCycle: false,
     };
+  }
+
+  addJob(
+    track: DownloadTrackInput | null | undefined,
+    playlistType: string,
+    options: AddJobOptions = {},
+  ) {
+    if (!track) return null;
+    const artistName = String(track.artistName || "").trim();
+    const trackName = String(track.trackName || "").trim();
+    if (!artistName || !trackName) return null;
+    const id = randomUUID();
+    const job = this._buildNewJobRecord(id, artistName, trackName, track, playlistType, options);
     this._insert(job);
     if (job.status !== "pending") return id;
     this._announcePendingWork();
@@ -1715,11 +1889,11 @@ export class DownloadTracker {
     if (existing) return existing;
 
     const id = this.addJob(
-      { ...track, reason: track?.reason || "Aurral library track" },
+      { ...track, reason: track.reason || "Aurral library track" },
       "library",
       { playlistId: "library" },
     );
-    if (!id || !this.setDone(id, resolvedPath, track?.albumName)) return null;
+    if (!id || !this.setDone(id, resolvedPath, track.albumName)) return null;
     return this.getJob(id);
   }
 
@@ -1751,7 +1925,8 @@ export class DownloadTracker {
       playlistId,
       playlistGeneration: sourceJob.playlistGeneration,
     });
-    const job = this.getJob(id!)!;
+    const job = this.getJob(id);
+    if (!job) return null;
     job.upgradeForJobId = sourceJob.id;
     this._update(job);
     return id;
@@ -1761,9 +1936,9 @@ export class DownloadTracker {
     if (ids.length === 0) return;
     db.transaction(() => {
       let rank = selectMinPendingRankStmt.get()?.minRank ?? 0;
-      for (let index = ids.length - 1; index >= 0; index -= 1) {
+      for (const id of [...ids].reverse()) {
         rank -= 1;
-        setQueueOrderStmt.run(0, rank, ids[index]!);
+        setQueueOrderStmt.run(0, rank, id);
       }
     })();
   }
@@ -1776,7 +1951,8 @@ export class DownloadTracker {
       playlistId,
       playlistGeneration: getPlaylistDownloadGeneration(playlistId),
     });
-    const job = this.getJob(id!)!;
+    const job = this.getJob(id);
+    if (!job) return null;
     job.upgradeForJobId = sourceJob.id;
     job.manualReplacementSearch = true;
     this._update(job);
@@ -1841,12 +2017,7 @@ export class DownloadTracker {
     );
   }
 
-  getKnownQualityForPath(
-    finalPath: string,
-    excludeJobId?: string,
-    readMedia?: () => { quality_json: string | null } | undefined,
-  ): QualityUpdate | null {
-    const resolvedPath = path.resolve(finalPath);
+  _findLatestSiblingQuality(resolvedPath: string, excludeJobId?: string): QualityUpdate | null {
     let latestSibling: DownloadJob | null = null;
     for (const sibling of this.getDoneByFinalPath(resolvedPath)) {
       if (
@@ -1860,19 +2031,28 @@ export class DownloadTracker {
         latestSibling = sibling;
       }
     }
-    if (latestSibling) {
-      return {
-        tier: latestSibling.qualityTier,
-        format: latestSibling.qualityFormat,
-        bitrateKbps: latestSibling.qualityBitrateKbps,
-        sampleRate: latestSibling.qualitySampleRate,
-        bitDepth: latestSibling.qualityBitDepth,
-        checkedAt: latestSibling.qualityCheckedAt,
-        ...(latestSibling.qualityUpgradeCheckedAt != null && {
-          upgradeCheckedAt: latestSibling.qualityUpgradeCheckedAt,
-        }),
-      };
-    }
+    if (!latestSibling) return null;
+    return {
+      tier: latestSibling.qualityTier,
+      format: latestSibling.qualityFormat,
+      bitrateKbps: latestSibling.qualityBitrateKbps,
+      sampleRate: latestSibling.qualitySampleRate,
+      bitDepth: latestSibling.qualityBitDepth,
+      checkedAt: latestSibling.qualityCheckedAt,
+      ...(latestSibling.qualityUpgradeCheckedAt != null && {
+        upgradeCheckedAt: latestSibling.qualityUpgradeCheckedAt,
+      }),
+    };
+  }
+
+  getKnownQualityForPath(
+    finalPath: string,
+    excludeJobId?: string,
+    readMedia?: () => { quality_json: string | null } | undefined,
+  ): QualityUpdate | null {
+    const resolvedPath = path.resolve(finalPath);
+    const siblingQuality = this._findLatestSiblingQuality(resolvedPath, excludeJobId);
+    if (siblingQuality) return siblingQuality;
     const row = readMedia ? readMedia() : mediaForCompletedPathStmt.get(resolvedPath);
     if (!row?.quality_json) return null;
     const stored = dbHelpers.readJSON(storedMediaQualitySchema, row.quality_json, resolvedPath);
@@ -1908,6 +2088,23 @@ export class DownloadTracker {
     return true;
   }
 
+  _applyReplacedFinalPathToJob(
+    job: DownloadJob,
+    resolvedFinalPath: string,
+    quality: QualityUpdate | null | undefined,
+    upgrade: DownloadJob | null,
+  ) {
+    const now = Date.now();
+    job.finalPath = resolvedFinalPath;
+    job.externalPath = null;
+    this._applyQuality(job, { ...(quality ?? {}), checkedAt: now, upgradeCheckedAt: now });
+    this._store(job);
+    if (!upgrade) return;
+    for (const key of DOWNLOAD_METADATA_KEYS) job[key] = upgrade[key] ?? null;
+    job.downloadClientId = null;
+    updateDownloadMetaStmt.run(...DOWNLOAD_METADATA_KEYS.map((key) => job[key] ?? null), job.id);
+  }
+
   // Every job on the replaced file takes the upgrade's download details
   // without touching Activity, which keeps the original download's record.
   replaceFinalPath(
@@ -1917,29 +2114,12 @@ export class DownloadTracker {
     upgradeJobId: string,
   ) {
     const upgrade = this.getJob(upgradeJobId);
-    const hasUpgradeMetadata = Boolean(
-      upgrade && DOWNLOAD_METADATA_KEYS.some((key) => upgrade[key] != null),
-    );
+    const metadataSource =
+      upgrade && DOWNLOAD_METADATA_KEYS.some((key) => upgrade[key] != null) ? upgrade : null;
+    const resolvedFinalPath = path.resolve(finalPath);
     const changed: DownloadJob[] = [];
     for (const job of this._toJobs(selectDoneByFinalPathStmt.all(path.resolve(sourcePath)))) {
-      job.finalPath = path.resolve(finalPath);
-      job.externalPath = null;
-      job.qualityTier = quality?.tier || null;
-      job.qualityFormat = quality?.format || null;
-      job.qualityBitrateKbps = quality?.bitrateKbps ?? null;
-      job.qualitySampleRate = quality?.sampleRate ?? null;
-      job.qualityBitDepth = quality?.bitDepth ?? null;
-      job.qualityCheckedAt = Date.now();
-      job.qualityUpgradeCheckedAt = Date.now();
-      this._store(job);
-      if (hasUpgradeMetadata && upgrade) {
-        for (const key of DOWNLOAD_METADATA_KEYS) job[key] = upgrade[key] ?? null;
-        job.downloadClientId = null;
-        updateDownloadMetaStmt.run(
-          ...DOWNLOAD_METADATA_KEYS.map((key) => job[key] ?? null),
-          job.id,
-        );
-      }
+      this._applyReplacedFinalPathToJob(job, resolvedFinalPath, quality, metadataSource);
       changed.push(job);
     }
     return changed;
@@ -1953,25 +2133,38 @@ export class DownloadTracker {
     return true;
   }
 
-  updateMetadata(id: string, metadata: Partial<DownloadTrackInput> = {}) {
-    const job = this.getJob(id);
-    if (!job || !metadata || typeof metadata !== "object") return false;
+  _applyTextAndPositionMetadata(job: DownloadJob, metadata: Partial<DownloadTrackInput>) {
     let changed = false;
-    const assignString = (key: TextMetadataKey) => {
-      if (!(key in metadata)) return;
+    const textKeys: TextMetadataKey[] = [
+      "albumName",
+      "reason",
+      "artistMbid",
+      "albumMbid",
+      "releaseMbid",
+      "trackMbid",
+      "releaseYear",
+    ];
+    for (const key of textKeys) {
+      if (!(key in metadata)) continue;
       const nextValue = metadata[key] ? String(metadata[key]).trim() || null : null;
       if (job[key] !== nextValue) {
         job[key] = nextValue;
         changed = true;
       }
-    };
-    assignString("albumName");
-    assignString("reason");
-    assignString("artistMbid");
-    assignString("albumMbid");
-    assignString("releaseMbid");
-    assignString("trackMbid");
-    assignString("releaseYear");
+    }
+    for (const key of ["trackNumber", "discNumber", "albumTrackCount"] as const) {
+      if (!(key in metadata)) continue;
+      const next = normalizePositiveInteger(metadata[key]);
+      if (job[key] !== next) {
+        job[key] = next;
+        changed = true;
+      }
+    }
+    return changed;
+  }
+
+  _applyListAndDurationMetadata(job: DownloadJob, metadata: Partial<DownloadTrackInput>) {
+    let changed = false;
     if ("durationMs" in metadata) {
       const nextDuration =
         metadata.durationMs != null && Number.isFinite(Number(metadata.durationMs))
@@ -1982,42 +2175,24 @@ export class DownloadTracker {
         changed = true;
       }
     }
-    if ("artistAliases" in metadata) {
-      const nextAliases = normalizeStringList(metadata.artistAliases);
-      const previousSerialized = JSON.stringify(job.artistAliases || []);
-      const nextSerialized = JSON.stringify(nextAliases);
-      if (previousSerialized !== nextSerialized) {
-        job.artistAliases = nextAliases;
-        changed = true;
-      }
-    }
-    for (const key of ["trackNumber", "discNumber"] as const) {
+    for (const key of ["artistAliases", "albumTrackTitles"] as const) {
       if (!(key in metadata)) continue;
-      const next = normalizePositiveInteger(metadata[key]);
-      if (job[key] !== next) {
-        job[key] = next;
+      const nextList = normalizeStringList(metadata[key]);
+      if (JSON.stringify(job[key]) !== JSON.stringify(nextList)) {
+        job[key] = nextList;
         changed = true;
       }
     }
-    if ("albumTrackCount" in metadata) {
-      const nextTrackCount = normalizePositiveInteger(metadata.albumTrackCount);
-      if (job.albumTrackCount !== nextTrackCount) {
-        job.albumTrackCount = nextTrackCount;
-        changed = true;
-      }
-    }
-    if ("albumTrackTitles" in metadata) {
-      const nextTitles = normalizeStringList(metadata.albumTrackTitles);
-      const previousSerialized = JSON.stringify(job.albumTrackTitles || []);
-      const nextSerialized = JSON.stringify(nextTitles);
-      if (previousSerialized !== nextSerialized) {
-        job.albumTrackTitles = nextTitles;
-        changed = true;
-      }
-    }
-    if (changed) {
-      this._update(job);
-    }
+    return changed;
+  }
+
+  updateMetadata(id: string, metadata: Partial<DownloadTrackInput> = {}) {
+    const job = this.getJob(id);
+    if (!job || typeof metadata !== "object") return false;
+    const textChanged = this._applyTextAndPositionMetadata(job, metadata);
+    const listChanged = this._applyListAndDurationMetadata(job, metadata);
+    const changed = textChanged || listChanged;
+    if (changed) this._update(job);
     return changed;
   }
 
@@ -2040,59 +2215,64 @@ export class DownloadTracker {
     cancelDownloadJob(id);
     this.clearSlskdPipelineState(id);
     deleteStmt.run(id);
+    if (job.playlistType === "library") markLibraryDownloadsChanged();
     return true;
   }
 
-  getNextPending(lastPlaylistType: string | null = null) {
-    return this.getNextPendingMatching(() => true, lastPlaylistType);
+  getNextPending(ownerTurns: OwnerTurns | null = null) {
+    return this.getNextPendingMatching(() => true, ownerTurns);
   }
 
   _shouldSkipForWorker(job: DownloadJob | undefined) {
     return job?.status === "pending" && this.isSlskdDispatched(job.id);
   }
 
+  _firstReady(rows: IterableIterator<DownloadJobsRow>, accepts: (job: DownloadJob) => boolean) {
+    for (const row of rows) {
+      if (
+        !row.id ||
+        this.slskdDispatched.has(row.id) ||
+        row.slskd_batch_id ||
+        row.slskd_search_id
+      ) {
+        continue;
+      }
+      const job = rowToJob(row);
+      if (
+        isPipelinePayloadActive({
+          jobId: job.id,
+          playlistId: job.playlistId || job.playlistType,
+          playlistGeneration: job.playlistGeneration,
+        }) &&
+        accepts(job)
+      ) {
+        return { row, job };
+      }
+    }
+    return null;
+  }
+
+  // Owners take turns. Within the first queue tier that has a job ready to run,
+  // the owner served longest ago goes first (one never served counts as longest
+  // ago), and its job is the first one in queue order. Between owners served
+  // equally long ago, the earlier queue position wins.
   getNextPendingMatching(
     predicate: ((job: DownloadJob) => boolean) | null = null,
-    lastPlaylistType: string | null = null,
+    ownerTurns: OwnerTurns | null = null,
   ) {
     const accepts = typeof predicate === "function" ? predicate : () => true;
-    const owner = lastPlaylistType ? String(lastPlaylistType) : "";
-    const pickFirst = (rows: IterableIterator<DownloadJobsRow>) => {
-      for (const row of rows) {
-        if (
-          !row.id ||
-          this.slskdDispatched.has(row.id) ||
-          row.slskd_batch_id ||
-          row.slskd_search_id
-        ) {
-          continue;
-        }
-        const job = rowToJob(row);
-        if (
-          isPipelinePayloadActive({
-            jobId: job.id,
-            playlistId: job.playlistId || job.playlistType,
-            playlistGeneration: job.playlistGeneration,
-          }) &&
-          accepts(job)
-        ) {
-          return job;
-        }
-      }
-      return null;
-    };
     for (const retryCycle of [0, 1]) {
-      if (owner) {
-        if (hasOtherPendingOwnerStmt.get(retryCycle, owner, retryCycle, owner)) {
-          const other = pickFirst(selectPendingOtherOwnerStmt.iterate(retryCycle, owner));
-          if (other) return other;
-        }
-        const same = pickFirst(selectPendingByOwnerStmt.iterate(retryCycle, owner));
-        if (same) return same;
-      } else {
-        const match = pickFirst(selectPendingByTierStmt.iterate(retryCycle));
-        if (match) return match;
+      let best: { row: DownloadJobsRow; job: DownloadJob; turn: number } | null = null;
+      for (const { owner } of selectPendingOwnersStmt.all(retryCycle, retryCycle)) {
+        const ready = this._firstReady(
+          selectPendingByOwnerStmt.iterate(retryCycle, owner),
+          accepts,
+        );
+        if (!ready) continue;
+        const turn = ownerTurns?.get(owner) ?? 0;
+        if (!best || isNextInTurn(turn, ready.row, best)) best = { ...ready, turn };
       }
+      if (best) return best.job;
     }
     return null;
   }
@@ -2120,7 +2300,7 @@ export class DownloadTracker {
     const job = this.getJob(id);
     if (!job || this._isCancelledAlbumJob(job)) return false;
     const previousStatus = job.status;
-    const asRetryCycle = options?.asRetryCycle === true;
+    const asRetryCycle = options.asRetryCycle === true;
     if (asRetryCycle) this.setAlbumGrabAttempted(id, false);
     if (ENDED_STATUSES.has(previousStatus)) this._setQuickSearchedSources(job, []);
     this.clearSlskdPipelineState(id);
@@ -2149,7 +2329,7 @@ export class DownloadTracker {
   ) {
     const job = this.getJob(id);
     if (!job || job.status !== "pending" || this._isCancelledAlbumJob(job)) return false;
-    const keepRetryTier = options?.keepRetryTier === true;
+    const keepRetryTier = options.keepRetryTier === true;
     const moveToRetryTier = keepRetryTier && job.retryCycle === true;
     job.retryCycle = moveToRetryTier;
     job.error = typeof error === "string" ? error : (error && error.message) || null;
@@ -2162,7 +2342,7 @@ export class DownloadTracker {
   }
 
   _isCancelledAlbumJob(job: DownloadJob) {
-    return Boolean(job?.requestGroupId) && isDownloadJobCancelled(job.id);
+    return Boolean(job.requestGroupId) && isDownloadJobCancelled(job.id);
   }
 
   _isInterruptedCancellation(job: DownloadJob) {
@@ -2192,6 +2372,77 @@ export class DownloadTracker {
     return true;
   }
 
+  _applyDoneQuality(
+    job: DownloadJob,
+    resolvedPath: string,
+    previousPath: string | null,
+    appliedQuality: QualityUpdate | null,
+    readMedia: () => { quality_json: string | null } | undefined,
+  ) {
+    if (appliedQuality) {
+      this._applyQuality(job, appliedQuality);
+      return;
+    }
+    if (job.qualityCheckedAt && resolvedPath === previousPath) return;
+    const knownQuality = this.getKnownQualityForPath(resolvedPath, job.id, readMedia);
+    if (knownQuality) {
+      this._applyQuality(job, knownQuality);
+    } else if (resolvedPath !== previousPath) {
+      job.qualityTier = null;
+      job.qualityFormat = null;
+      job.qualityBitrateKbps = null;
+      job.qualitySampleRate = null;
+      job.qualityBitDepth = null;
+      job.qualityCheckedAt = null;
+    }
+  }
+
+  _createCompletedMediaReader(resolvedPath: string) {
+    let loaded = false;
+    let media:
+      | { track_id: number; album_id: number | null; quality_json: string | null }
+      | undefined;
+    return () => {
+      if (!loaded) {
+        loaded = true;
+        media = mediaForCompletedPathStmt.get(resolvedPath);
+      }
+      return media;
+    };
+  }
+
+  _linkCompletedJobMedia(
+    jobId: string,
+    needsMediaLink: boolean,
+    readMedia: () =>
+      | { track_id: number; album_id: number | null; quality_json: string | null }
+      | undefined,
+  ) {
+    if (!needsMediaLink) return;
+    const linkedMedia = readMedia();
+    if (linkedMedia) {
+      flowPlaylistConfig.linkLibraryTrackForJob(jobId, linkedMedia.track_id, linkedMedia.album_id);
+    }
+  }
+
+  _assignDoneJobFields(
+    job: DownloadJob,
+    resolvedPath: string,
+    albumName: string | null | undefined,
+    externalPath: string | null,
+    reusedLibraryFile: boolean | undefined,
+  ) {
+    job.status = "done";
+    job.retryCycle = false;
+    job.error = null;
+    job.completedAt = Date.now();
+    this._setAlbumGrabFailures(job, 0);
+    job.finalPath = resolvedPath;
+    job.externalPath = externalPath ?? null;
+    if (reusedLibraryFile !== undefined) job.reusedLibraryFile = reusedLibraryFile === true;
+    job.albumName = String(albumName || "").trim() || job.albumName || null;
+  }
+
   setDone(
     id: string,
     finalPath: string,
@@ -2201,70 +2452,21 @@ export class DownloadTracker {
   ) {
     const job = this.getJob(id);
     if (!job || this._isCancelledAlbumJob(job)) return false;
-    const previousStatus = job.status;
-    this.clearSlskdPipelineState(id, { clearDownloadMetadata: false });
-    job.status = "done";
-    job.retryCycle = false;
-    job.error = null;
-    job.completedAt = Date.now();
-    this._setAlbumGrabFailures(job, 0);
+    const needsMediaLink = job.status === "downloading" || job.status === "blocked";
     const previousPath = job.finalPath;
     const resolvedPath = path.resolve(finalPath);
-    job.finalPath = resolvedPath;
-    job.externalPath = externalPath ?? null;
-    if (reusedLibraryFile !== undefined) job.reusedLibraryFile = reusedLibraryFile === true;
-    const needsMediaLink = previousStatus === "downloading" || previousStatus === "blocked";
-    let mediaLoaded = false;
-    let media:
-      | { track_id: number; album_id: number | null; quality_json: string | null }
-      | undefined;
-    const readMedia = () => {
-      if (!mediaLoaded) {
-        mediaLoaded = true;
-        media = mediaForCompletedPathStmt.get(resolvedPath);
-      }
-      return media;
-    };
-    const safeAlbum = String(albumName || "").trim();
-    if (safeAlbum) {
-      job.albumName = safeAlbum;
-    } else if (!job.albumName) {
-      job.albumName = null;
-    }
+    this.clearSlskdPipelineState(id, { clearDownloadMetadata: false });
+    this._assignDoneJobFields(job, resolvedPath, albumName, externalPath, reusedLibraryFile);
+    const readMedia = this._createCompletedMediaReader(resolvedPath);
     const appliedQuality = quality
       ? { ...quality, checkedAt: quality.checkedAt ?? Date.now() }
       : null;
     db.transaction(() => {
-      if (appliedQuality) {
-        this._applyQuality(job, appliedQuality);
-      } else if (!job.qualityCheckedAt || resolvedPath !== previousPath) {
-        const knownQuality = this.getKnownQualityForPath(resolvedPath, job.id, readMedia);
-        if (knownQuality) {
-          this._applyQuality(job, knownQuality);
-        } else if (resolvedPath !== previousPath) {
-          job.qualityTier = null;
-          job.qualityFormat = null;
-          job.qualityBitrateKbps = null;
-          job.qualitySampleRate = null;
-          job.qualityBitDepth = null;
-          job.qualityCheckedAt = null;
-        }
-      }
+      this._applyDoneQuality(job, resolvedPath, previousPath, appliedQuality, readMedia);
       this._update(job);
-      if (appliedQuality) {
-        this.updateQualityByPath(resolvedPath, appliedQuality);
-      }
+      if (appliedQuality) this.updateQualityByPath(resolvedPath, appliedQuality);
     })();
-    if (needsMediaLink) {
-      const linkedMedia = readMedia();
-      if (linkedMedia) {
-        flowPlaylistConfig.linkLibraryTrackForJob(
-          job.id,
-          linkedMedia.track_id,
-          linkedMedia.album_id,
-        );
-      }
-    }
+    this._linkCompletedJobMedia(job.id, needsMediaLink, readMedia);
     return true;
   }
 
@@ -2392,8 +2594,8 @@ export class DownloadTracker {
     return count;
   }
 
-  getActiveByPlaylistType(playlistType: string) {
-    return this._toJobs(selectActiveByPlaylistTypeStmt.all(playlistType));
+  getActiveLibraryRefs() {
+    return selectActiveLibraryRefsStmt.all();
   }
 
   getByAlbumMbids(albumMbids: Iterable<unknown>) {
@@ -2538,11 +2740,15 @@ export class DownloadTracker {
   }
 
   _collectStats() {
-    const byPlaylist: Record<string, TrackerStats> = {};
+    const byPlaylist = new Map<string, TrackerStats>();
     const totals = emptyStats();
     for (const row of selectStatsStmt.all()) {
       const count = Number(row.count) || 0;
-      const playlistStats = (byPlaylist[row.owner_type] ||= emptyStats());
+      let playlistStats = byPlaylist.get(row.owner_type);
+      if (!playlistStats) {
+        playlistStats = emptyStats();
+        byPlaylist.set(row.owner_type, playlistStats);
+      }
       if (isJobStatus(row.status)) {
         playlistStats[row.status] += count;
         playlistStats.total += count;
@@ -2550,7 +2756,7 @@ export class DownloadTracker {
         totals.total += count;
       }
     }
-    return { totals, byPlaylist };
+    return { totals, byPlaylist: Object.fromEntries(byPlaylist) };
   }
 
   getStats() {
@@ -2591,6 +2797,7 @@ export class DownloadTracker {
     discardReviewFiles(jobs);
     cancelDownloadJobs(ids);
     deleteJobRows(ids);
+    if (jobs.some((job) => job.playlistType === "library")) markLibraryDownloadsChanged();
     for (const id of ids) {
       this.slskdDispatched.delete(id);
     }

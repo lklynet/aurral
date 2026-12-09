@@ -204,28 +204,29 @@ const HOP_BY_HOP = new Set([
   "upgrade",
 ]);
 
+function parseConnectionTokens(connectionHeader: string | string[] | undefined) {
+  const tokens = new Set<string>();
+  const raw = Array.isArray(connectionHeader) ? connectionHeader.join(",") : connectionHeader;
+  if (!raw) return tokens;
+  for (const token of raw.split(",")) {
+    const normalized = token.trim().toLowerCase();
+    if (normalized) tokens.add(normalized);
+  }
+  return tokens;
+}
+
 export function filterHeaders(
   headers: Record<string, string | string[] | undefined>,
   extraStrip: ReadonlySet<string> = new Set(),
 ): [string, string][] {
-  const connectionValues = new Set<string>();
-  const connectionHeader = headers.connection;
-  const rawConn = Array.isArray(connectionHeader) ? connectionHeader.join(",") : connectionHeader;
-  if (rawConn) {
-    for (const token of rawConn.split(",")) {
-      const normalized = token.trim().toLowerCase();
-      if (normalized) connectionValues.add(normalized);
-    }
-  }
+  const connectionValues = parseConnectionTokens(headers.connection);
   const entries: [string, string][] = [];
   for (const [rawName, rawValue] of Object.entries(headers)) {
     if (rawValue === undefined) continue;
     const name = rawName.toLowerCase();
     if (HOP_BY_HOP.has(name) || connectionValues.has(name) || extraStrip.has(name)) continue;
-    if (Array.isArray(rawValue)) {
-      for (const value of rawValue) entries.push([name, value]);
-    } else {
-      entries.push([name, rawValue]);
+    for (const value of Array.isArray(rawValue) ? rawValue : [rawValue]) {
+      entries.push([name, value]);
     }
   }
   return entries;

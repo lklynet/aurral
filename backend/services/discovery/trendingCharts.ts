@@ -15,6 +15,7 @@ import { logger, safeLogDiagnostic } from "../logger.ts";
 import { listOf, orNull } from "../../db/helpers/storedSchemas.ts";
 import { findLibraryPlaylist } from "./editorialPlaylists.ts";
 import { interleaveLists, mapWithConcurrency } from "./helpers.ts";
+import { withOwnedTracks } from "../queueTracks.ts";
 import type { TrendingChartDaysRow, TrendingChartsRow } from "../../db/rows.ts";
 import {
   TRENDING_REGION_CHOICES,
@@ -89,20 +90,27 @@ const dayOf = (time: number) => new Date(time).toISOString().slice(0, 10);
 const shiftDay = (day: string, offset: number) =>
   dayOf(Date.parse(`${day}T00:00:00Z`) + offset * DAY_MS);
 
+const nonEmptyText = (value: unknown) => text(value) || null;
+
+const songAlbumFields = (album: v.InferOutput<typeof deezerTrackSchema>["album"]) => ({
+  albumName: nonEmptyText(album?.title),
+  deezerAlbumId: nonEmptyText(album?.id),
+  artworkUrl: album?.cover_medium || null,
+  largeArtworkUrl: album?.cover_xl || null,
+});
+
 const toSong = (track: v.InferOutput<typeof deezerTrackSchema>) => {
   const key = text(track.id);
   const trackName = text(track.title);
   const artistName = text(track.artist?.name);
   if (!key || !trackName || !artistName) return null;
+  const durationSeconds = Number(track.duration);
   return {
     key,
     trackName,
     artistName,
-    albumName: text(track.album?.title) || null,
-    deezerAlbumId: text(track.album?.id) || null,
-    durationMs: Number(track.duration) > 0 ? Number(track.duration) * 1000 : null,
-    artworkUrl: track.album?.cover_medium || null,
-    largeArtworkUrl: track.album?.cover_xl || null,
+    ...songAlbumFields(track.album),
+    durationMs: durationSeconds > 0 ? durationSeconds * 1000 : null,
     preview_url: track.preview ? deezerPreviewPath(key) : null,
   };
 };
@@ -459,17 +467,32 @@ export async function setTrendingRegion(choice: TrendingRegionChoice, now: numbe
   await refreshSections(regionalSections(await chartRegion(), now));
 }
 
-export function getTrendingCharts(userId: number) {
-  const rows = selectChartsStmt.all();
-  const byChart = new Map(rows.map((row) => [row.chart, row]));
-  const songsRow = byChart.get("songs");
-  const songs = readChart(songsRow, songsChartSchema);
-  const albums = readChart(byChart.get("albums"), albumsChartSchema);
-  const artists = readChart(byChart.get("artists"), artistsChartSchema);
+function formatTrendingSongs(
+  songs: v.InferOutput<typeof songsChartSchema> | null,
+  songsRow: TrendingChartsRow | undefined,
+  userId: number,
+) {
+  if (!songs) return null;
   const history = songsRow
     ? summarizeChartHistory(readDays(songHistoryKey(songsRow.region), HISTORY_DAYS))
     : null;
-  const genres = EDITORIAL_GENRES.flatMap(({ id }) => {
+  return {
+    playlistId: songs.playlistId,
+    playlistName: songs.playlistName,
+    libraryPlaylistId: findLibraryPlaylist(userId, songs.playlistId)?.id || null,
+    items: withOwnedTracks(
+      songs.items.map((item, index) => ({
+        ...item,
+        position: index + 1,
+        movement: history?.movementOf(item.key, index) ?? null,
+      })),
+    ),
+    spotlight: history?.spotlight || null,
+  };
+}
+
+function readTrendingGenres(byChart: Map<string, TrendingChartsRow>) {
+  return EDITORIAL_GENRES.flatMap(({ id }) => {
     const chart = readChart(byChart.get(`genre:${id}`), genreChartSchema);
     if (!chart) return [];
     return [
@@ -484,24 +507,21 @@ export function getTrendingCharts(userId: number) {
       },
     ];
   });
+}
+
+export function getTrendingCharts(userId: number) {
+  const rows = selectChartsStmt.all();
+  const byChart = new Map(rows.map((row) => [row.chart, row]));
+  const songsRow = byChart.get("songs");
+  const songs = readChart(songsRow, songsChartSchema);
+  const albums = readChart(byChart.get("albums"), albumsChartSchema);
+  const artists = readChart(byChart.get("artists"), artistsChartSchema);
 
   return {
     region: songsRow?.region || byChart.get("albums")?.region || null,
     regionChoice: getTrendingRegionChoice(),
     updatedAt: rows.length > 0 ? Math.max(...rows.map((row) => row.updated_at)) : null,
-    songs: songs
-      ? {
-          playlistId: songs.playlistId,
-          playlistName: songs.playlistName,
-          libraryPlaylistId: findLibraryPlaylist(userId, songs.playlistId)?.id || null,
-          items: songs.items.map((item, index) => ({
-            ...item,
-            position: index + 1,
-            movement: history?.movementOf(item.key, index) ?? null,
-          })),
-          spotlight: history?.spotlight || null,
-        }
-      : null,
+    songs: formatTrendingSongs(songs, songsRow, userId),
     albums: albums
       ? albums.items
           .slice(0, ALBUM_RAIL_LIMIT)
@@ -511,7 +531,7 @@ export function getTrendingCharts(userId: number) {
     artists: artists
       ? artists.items.map((item, index) => ({ ...item, position: index + 1 }))
       : null,
-    genres,
+    genres: readTrendingGenres(byChart),
   };
 }
 
@@ -577,6 +597,6 @@ export function getTrendingGenreChart(genreId: number) {
     name: chart.name,
     region: row.region,
     updatedAt: row.updated_at,
-    items: chart.items.map((item, index) => ({ ...item, position: index + 1 })),
+    items: withOwnedTracks(chart.items.map((item, index) => ({ ...item, position: index + 1 }))),
   };
 }

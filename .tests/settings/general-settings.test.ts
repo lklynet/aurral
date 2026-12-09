@@ -44,7 +44,7 @@ test("Tidarr and an indexer's known download client survive a save", async () =>
     },
   });
   assert.equal(saved.statusCode, 200);
-  const { tidarr, prowlarr } = dbOps.getSettings()!.integrations;
+  const { tidarr, prowlarr } = dbOps.getSettings().integrations;
   assert.deepEqual(tidarr, {
     enabled: true,
     url: "http://tidarr.local:8484",
@@ -224,4 +224,27 @@ test("the Library folder cannot move into or around a read-only folder", async (
   }
   dbOps.invalidateSettingsCache();
   assert.equal(dbOps.getSettings().downloadFolderPath, before);
+});
+
+test("background worker settings cache refreshes immediately after another connection writes", async (t: import("vite-plus/test").TestContext) => {
+  const { default: Database } = await import("better-sqlite3");
+  const previousGroup = process.env.AURRAL_BACKGROUND_WORKER_GROUP;
+  const writer = new Database(isolatedState.dbPath);
+  t.onTestFinished(() => {
+    writer.close();
+    if (previousGroup === undefined) delete process.env.AURRAL_BACKGROUND_WORKER_GROUP;
+    else process.env.AURRAL_BACKGROUND_WORKER_GROUP = previousGroup;
+    dbOps.invalidateSettingsCache();
+  });
+
+  dbOps.updateSettings({ integrations: { ytdlp: { enabled: true } } });
+  process.env.AURRAL_BACKGROUND_WORKER_GROUP = "download-pipeline";
+  dbOps.invalidateSettingsCache();
+  assert.equal(dbOps.getSettings().integrations.ytdlp?.enabled, true);
+
+  writer
+    .prepare("INSERT OR REPLACE INTO settings (key, value) VALUES (?, ?)")
+    .run("integrations", JSON.stringify({ ytdlp: { enabled: false } }));
+
+  assert.equal(dbOps.getSettings().integrations.ytdlp?.enabled, false);
 });

@@ -104,6 +104,10 @@ function readTransferId(transfer: unknown) {
   return normalizeId(entry?.id || entry?.Id || entry?.transferId || entry?.TransferId);
 }
 
+function readCandidateRawUser(candidate: unknown) {
+  return jsonObject(jsonObject(candidate)?.raw)?.user;
+}
+
 function readTransferUsername(
   transfer: unknown,
   payload: CancellationPayload,
@@ -111,13 +115,18 @@ function readTransferUsername(
 ) {
   const entry = jsonObject(transfer);
   const indexedCandidate = unknownList(payload?.candidates)[Number(payload?.candidateIndex || 0)];
-  return normalizeId(
-    entry?.username ||
-      entry?.Username ||
-      jsonObject(jsonObject(payload?.candidate)?.raw)?.user ||
-      jsonObject(jsonObject(indexedCandidate)?.raw)?.user ||
-      job?.remoteUsername,
-  );
+  const candidates = [
+    entry?.username,
+    entry?.Username,
+    readCandidateRawUser(payload?.candidate),
+    readCandidateRawUser(indexedCandidate),
+    job?.remoteUsername,
+  ];
+  for (const candidate of candidates) {
+    const id = normalizeId(candidate);
+    if (id) return id;
+  }
+  return "";
 }
 
 function readSearchIds(payload: CancellationPayload, job: CancellationJob | null) {
@@ -128,7 +137,7 @@ function readSearchIds(payload: CancellationPayload, job: CancellationJob | null
 
 function getJobById(jobs: CancellationJob[], jobId: unknown) {
   const safeJobId = normalizeId(jobId);
-  return jobs.find((job) => normalizeId(job?.id) === safeJobId) || null;
+  return jobs.find((job) => normalizeId(job.id) === safeJobId) || null;
 }
 
 async function attemptProviderCleanup<T>(
@@ -156,15 +165,29 @@ function throwProviderCleanupFailures(provider: string, failures: unknown[]) {
   }
 }
 
-async function cancelSlskdWork(
+function addSlskdJobWork(
+  jobs: CancellationJob[],
+  searchIds: Set<string>,
+  transfers: Map<string, { id: string; username: string }>,
+) {
+  for (const job of jobs) {
+    if (job.downloadSource !== "slskd") continue;
+    for (const searchId of readSearchIds({}, job)) searchIds.add(searchId);
+    const transferId = normalizeId(job.downloadClientId);
+    const username = normalizeId(job.remoteUsername);
+    if (transferId && username) {
+      transfers.set(`${username}\0${transferId}`, { id: transferId, username });
+    }
+  }
+}
+
+function collectSlskdWorkToCancel(
   payloads: CancellationPayload[],
   jobs: CancellationJob[],
-  providerWork: DownloadProviderWorkRow[] = [],
+  providerWork: DownloadProviderWorkRow[],
 ) {
-  const client = getDownloadClient("slskd");
   const searchIds = new Set<string>();
   const transfers = new Map<string, { id: string; username: string }>();
-  const failures: unknown[] = [];
   for (const payload of payloads) {
     const job = getJobById(jobs, payload?.jobId);
     for (const searchId of readSearchIds(payload, job)) searchIds.add(searchId);
@@ -174,21 +197,24 @@ async function cancelSlskdWork(
       if (id && username) transfers.set(`${username}\0${id}`, { id, username });
     }
   }
-  for (const job of jobs) {
-    if (job?.downloadSource !== "slskd") continue;
-    for (const searchId of readSearchIds({}, job)) searchIds.add(searchId);
-    const transferId = normalizeId(job.downloadClientId);
-    const username = normalizeId(job.remoteUsername);
-    if (transferId && username) {
-      transfers.set(`${username}\0${transferId}`, { id: transferId, username });
-    }
-  }
+  addSlskdJobWork(jobs, searchIds, transfers);
   for (const work of providerWork) {
-    if (work?.provider !== "slskd-search") continue;
+    if (work.provider !== "slskd-search") continue;
     const searchId = normalizeId(work.work_id);
     if (searchId) searchIds.add(searchId);
   }
-  if ((searchIds.size > 0 || transfers.size > 0) && !client?.isConfigured?.()) {
+  return { searchIds, transfers };
+}
+
+async function cancelSlskdWork(
+  payloads: CancellationPayload[],
+  jobs: CancellationJob[],
+  providerWork: DownloadProviderWorkRow[] = [],
+) {
+  const client = getDownloadClient("slskd");
+  const { searchIds, transfers } = collectSlskdWorkToCancel(payloads, jobs, providerWork);
+  const failures: unknown[] = [];
+  if ((searchIds.size > 0 || transfers.size > 0) && !client.isConfigured()) {
     logger.warn("slskd", "Cannot cancel tracked slskd work while slskd is not configured", {
       searches: searchIds.size,
       transfers: transfers.size,
@@ -227,23 +253,37 @@ async function cancelSlskdWork(
   return { searches: searchIds.size, transfers: transfers.size };
 }
 
-// A job's staging folder goes even when no step of it is queued, and the
-// download its source started goes once no job left takes a track from it.
-async function cancelSourceWork(payloads: CancellationPayload[], jobs: CancellationJob[]) {
-  const work = new Map<string, { source: DownloadSource; pendingId: string | null }>();
-  for (const job of jobs) {
-    const source = contractSource(String(job?.downloadSource || job?.downloadClient || ""));
-    const jobId = normalizeId(job?.id);
-    if (source && jobId)
-      work.set(jobId, { source, pendingId: normalizeId(job.downloadClientId) || null });
-  }
+function addPayloadSourceWork(
+  payloads: CancellationPayload[],
+  work: Map<string, { source: DownloadSource; pendingId: string | null }>,
+) {
   for (const payload of payloads) {
     const source = contractSource(String(payload?.source ?? ""));
     const jobId = normalizeId(payload?.jobId);
     const pendingId = typeof payload?.pendingId === "string" ? payload.pendingId : null;
-    if (source && jobId)
+    if (source && jobId) {
       work.set(jobId, { source, pendingId: pendingId ?? work.get(jobId)?.pendingId ?? null });
+    }
   }
+}
+
+function collectSourceWorkToCancel(payloads: CancellationPayload[], jobs: CancellationJob[]) {
+  const work = new Map<string, { source: DownloadSource; pendingId: string | null }>();
+  for (const job of jobs) {
+    const source = contractSource(String(job.downloadSource || job.downloadClient || ""));
+    const jobId = normalizeId(job.id);
+    if (source && jobId) {
+      work.set(jobId, { source, pendingId: normalizeId(job.downloadClientId) || null });
+    }
+  }
+  addPayloadSourceWork(payloads, work);
+  return work;
+}
+
+// A job's staging folder goes even when no step of it is queued, and the
+// download its source started goes once no job left takes a track from it.
+async function cancelSourceWork(payloads: CancellationPayload[], jobs: CancellationJob[]) {
+  const work = collectSourceWorkToCancel(payloads, jobs);
   const except = new Set(work.keys());
   for (const [jobId, { source, pendingId }] of work)
     await discardSourceWork({ jobId, pendingId }, source, {
@@ -276,7 +316,7 @@ async function cancelProviderWork(
 }
 
 function cancelPipelineRows(playlistId: string, jobs: DownloadJob[]) {
-  const jobIds = new Set(jobs.map((job) => normalizeId(job?.id)).filter(Boolean));
+  const jobIds = new Set(jobs.map((job) => normalizeId(job.id)).filter(Boolean));
   const rows = downloadPipelineQueue
     .list()
     .filter(({ payload }) => payloadBelongsToPlaylist(payload, playlistId, jobIds));
@@ -297,7 +337,7 @@ function cancelPipelineRows(playlistId: string, jobs: DownloadJob[]) {
 }
 
 function cancelPipelineRowsForJobs(jobs: DownloadJob[]) {
-  const jobIds = new Set(jobs.map((job) => normalizeId(job?.id)).filter(Boolean));
+  const jobIds = new Set(jobs.map((job) => normalizeId(job.id)).filter(Boolean));
   const rows = downloadPipelineQueue
     .list()
     .filter(({ payload }) => jobIds.has(normalizeId(payload?.jobId)));
@@ -332,12 +372,12 @@ function refreshJobs(jobs: DownloadJob[]) {
 }
 
 export async function stopOrphanedSlskdSearches() {
-  if (!getDownloadClient("slskd")?.isConfigured?.()) return;
+  if (!getDownloadClient("slskd").isConfigured()) return;
   await cancelSlskdWork([], [], listOrphanedDownloadProviderWork("slskd-search"));
 }
 
 function markDownloadWorkCancelledForJobs(jobs: DownloadJob[] = []) {
-  const normalizedJobs = Array.isArray(jobs) ? jobs.filter((job) => job?.id) : [];
+  const normalizedJobs = Array.isArray(jobs) ? jobs.filter((job) => job.id) : [];
   const rows = downloadPipelineQueue.list();
   db.transaction(() => {
     for (const job of normalizedJobs) {
@@ -357,7 +397,7 @@ export function markPlaylistDownloadWorkCancelled(playlistId: string, jobs: Down
   if (!safePlaylistId) {
     return { generation: 0, jobs: [], wasActive: false, jobsToRestore: [] };
   }
-  const normalizedJobs = Array.isArray(jobs) ? jobs.filter((job) => job?.id) : [];
+  const normalizedJobs = Array.isArray(jobs) ? jobs.filter((job) => job.id) : [];
   captureCancellationWork(
     `playlistCancellationWork:${safePlaylistId}`,
     normalizedJobs,
@@ -400,12 +440,12 @@ export async function cancelDownloadWorkForJobs(
   { lock = true }: { lock?: boolean } = {},
 ) {
   const normalizedInput = Array.isArray(jobs)
-    ? jobs.filter((job) => job?.id).map((job) => ({ ...job }))
+    ? jobs.filter((job) => job.id).map((job) => ({ ...job }))
     : [];
   const normalizedJobs = markDownloadWorkCancelledForJobs(normalizedInput);
   const pipeline = cancelPipelineRowsForJobs(normalizedJobs);
   const playlistIds = normalizedJobs
-    .map((job) => normalizeId(job?.playlistId || job?.playlistType))
+    .map((job) => normalizeId(job.playlistId || job.playlistType))
     .filter(Boolean);
   const cancel = () => {
     const currentJobs = refreshJobs(normalizedJobs);
@@ -437,7 +477,7 @@ export async function cancelDownloadWorkForJobs(
 export async function clearAllDownloadJobs(downloadTracker: DownloadTracker) {
   const jobs = downloadTracker.getAll();
   if (jobs.length === 0) return 0;
-  const playlistIds = jobs.map((job) => normalizeId(job?.playlistId || job?.playlistType));
+  const playlistIds = jobs.map((job) => normalizeId(job.playlistId || job.playlistType));
   try {
     await cancelDownloadWorkForJobs(jobs);
   } catch (error) {

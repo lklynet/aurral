@@ -75,9 +75,10 @@ export function describeMonitoringRules(rules: MonitoringRules | null | undefine
   const scope = describeScope(rules);
   const types = joinWords(labelsFor(rules.types, RELEASE_TYPE_OPTIONS));
   const extras = labelsFor(rules.extraTypes, EXTRA_TYPE_OPTIONS).map(lowerFirst);
+  const typeSummary = extras.length ? `${types}, including ${joinWords(extras)}` : types;
   const parts = [
     scope,
-    scope ? (extras.length ? `${types}, including ${joinWords(extras)}` : types) : null,
+    scope ? typeSummary : null,
     rules.topTracks > 0
       ? `Top ${rules.topTracks} ${rules.topTracks === 1 ? "track" : "tracks"}`
       : null,
@@ -99,6 +100,6 @@ export function describeDownloadCount({
   const parts = [
     releases > 0 ? plural(releases, "release") : null,
     tracks > 0 ? plural(tracks, "top track") : null,
-  ].filter(Boolean) as string[];
+  ].filter((part): part is string => part !== null);
   return parts.length ? joinWords(parts) : "";
 }

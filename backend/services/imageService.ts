@@ -26,27 +26,25 @@ const toPublicImageUrl = (imageUrl: string | null | undefined) =>
 const sortArtistImages = (images: ImageList = []) => {
   if (!Array.isArray(images)) return [];
   return images
-    .filter((image) => getImageUrl(image))
+    .filter((image): image is NonNullable<(typeof images)[number]> => Boolean(getImageUrl(image)))
     .map((image, index) => ({ image, index }))
     .sort((a, b) => {
       const rankDiff = getArtistImageKindRank(a.image) - getArtistImageKindRank(b.image);
       if (rankDiff !== 0) return rankDiff;
       return a.index - b.index;
     })
-    .map((entry) => entry.image!);
+    .map((entry) => entry.image);
 };
 
 const buildCachedArtistImagePayload = (
   cachedImageUrl: string | null,
   cachedImages: CachedArtistImage[] | null = [],
 ) => {
-  const persistedImages = Array.isArray(cachedImages)
-    ? (cachedImages
-        .map((image) => {
-          const publicUrl = toPublicImageUrl(image?.image);
-          return publicUrl ? { ...image, image: publicUrl } : null;
-        })
-        .filter(Boolean) as CachedArtistImage[])
+  const persistedImages: CachedArtistImage[] = Array.isArray(cachedImages)
+    ? cachedImages.flatMap((image) => {
+        const publicUrl = toPublicImageUrl(image.image);
+        return publicUrl ? [{ ...image, image: publicUrl }] : [];
+      })
     : [];
   if (persistedImages.length > 0) return persistedImages;
 
@@ -102,7 +100,7 @@ export const getDirectOrCachedArtistImages = (
 const addToNegativeCache = (mbid: string) => {
   if (negativeImageCache.size >= MAX_NEGATIVE_CACHE) {
     const firstKey = negativeImageCache.keys().next().value;
-    negativeImageCache.delete(firstKey!);
+    if (firstKey !== undefined) negativeImageCache.delete(firstKey);
   }
   negativeImageCache.set(mbid, Date.now());
 };
@@ -123,6 +121,39 @@ export const invalidateArtistImage = (mbid: string) => {
   dbOps.deleteImage(mbid);
 };
 
+function isUsableCachedArtistImage(imageUrl: string | null | undefined): imageUrl is string {
+  return (
+    Boolean(imageUrl) &&
+    imageUrl !== "NOT_FOUND" &&
+    !LEGACY_COVER_HOST_PATTERN.test(imageUrl ?? "") &&
+    !DEEZER_ARTIST_IMAGE_PATTERN.test(imageUrl ?? "")
+  );
+}
+
+function readCachedArtistImageResult(
+  mbid: string,
+  cachedImage: ReturnType<typeof dbOps.getImage>,
+): ArtistImageResult | null {
+  if (!cachedImage || !isUsableCachedArtistImage(cachedImage.imageUrl)) return null;
+  const cachedUrl = buildStableImageProxyUrl(cachedImage.imageUrl);
+  const images = buildCachedArtistImagePayload(cachedUrl, cachedImage.images);
+  if (images.length > 0 || cachedUrl) {
+    return { url: images[0]?.image || cachedUrl, images };
+  }
+  dbOps.deleteImage(mbid);
+  return null;
+}
+
+function resolveArtistImageFromMetadata(
+  artist: NonNullable<Awaited<ReturnType<typeof getArtistByMbid>>>,
+) {
+  const images = buildDirectArtistImagePayload(artist.images);
+  if (images[0]) return { url: images[0].image, images };
+  const albumCover = buildStableImageProxyUrl(artist.albums.find((album) => album.cover)?.cover);
+  if (!albumCover) return null;
+  return { url: albumCover, images: [{ image: albumCover, front: true, types: ["Front"] }] };
+}
+
 export const getArtistImage = async (
   mbid: string,
   { forceRefresh = false }: { forceRefresh?: boolean } = {},
@@ -130,23 +161,9 @@ export const getArtistImage = async (
   if (!mbid) return { url: null, images: [] };
 
   const cachedImage = dbOps.getImage(mbid);
-  if (
-    !forceRefresh &&
-    cachedImage &&
-    cachedImage.imageUrl &&
-    cachedImage.imageUrl !== "NOT_FOUND" &&
-    !LEGACY_COVER_HOST_PATTERN.test(cachedImage.imageUrl) &&
-    !DEEZER_ARTIST_IMAGE_PATTERN.test(cachedImage.imageUrl)
-  ) {
-    const cachedUrl = buildStableImageProxyUrl(cachedImage.imageUrl);
-    const images = buildCachedArtistImagePayload(cachedUrl, cachedImage.images);
-    if (images.length > 0 || cachedUrl) {
-      return {
-        url: images[0]?.image || cachedUrl,
-        images,
-      };
-    }
-    dbOps.deleteImage(mbid);
+  if (!forceRefresh) {
+    const cachedResult = readCachedArtistImageResult(mbid, cachedImage);
+    if (cachedResult) return cachedResult;
   }
 
   const pending = pendingImageRequests.get(mbid);
@@ -163,15 +180,7 @@ export const getArtistImage = async (
       const artist = await getArtistByMbid(override?.musicbrainzId || mbid).catch(() => null);
       if (!artist) return { url: null, images: [], transientError: true };
 
-      const images = buildDirectArtistImagePayload(artist.images);
-      const albumCover = buildStableImageProxyUrl(
-        artist.albums.find((album) => album.cover)?.cover,
-      );
-      const found = images[0]
-        ? { url: images[0].image, images }
-        : albumCover
-          ? { url: albumCover, images: [{ image: albumCover, front: true, types: ["Front"] }] }
-          : null;
+      const found = resolveArtistImageFromMetadata(artist);
       if (isCurrentRequest()) {
         if (found) {
           negativeImageCache.delete(mbid);

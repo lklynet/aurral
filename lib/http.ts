@@ -209,35 +209,33 @@ function createDecompressor(encoding: string): Transform | null {
   return null;
 }
 
-function decodeBodyStream(res: nodeHttp.IncomingMessage, method: string): Readable {
-  const status = res.statusCode ?? 0;
-  if (
-    method.toUpperCase() === "HEAD" ||
-    (status >= 100 && status < 200) ||
-    status === 204 ||
-    status === 205 ||
-    status === 304
-  ) {
-    return res;
-  }
-  const rawEncoding = res.headers["content-encoding"];
-  const encodingHeader = Array.isArray(rawEncoding) ? rawEncoding.join(",") : (rawEncoding ?? "");
-  const codings = encodingHeader
+const isBodylessStatus = (status: number) =>
+  (status >= 100 && status < 200) || status === 204 || status === 205 || status === 304;
+
+function buildDecompressors(rawEncoding: string | string[] | undefined): Transform[] {
+  const header = Array.isArray(rawEncoding) ? rawEncoding.join(",") : (rawEncoding ?? "");
+  const codings = header
     .split(",")
     .map((part) => part.trim().toLowerCase())
     .filter((part) => part.length > 0 && part !== "identity");
-  if (codings.length === 0) return res;
   const decoders: Transform[] = [];
   for (const coding of codings.reverse()) {
     const decoder = createDecompressor(coding);
     if (!decoder) {
       for (const created of decoders) created.destroy();
-      return res;
+      return [];
     }
     decoders.push(decoder);
   }
+  return decoders;
+}
+
+function decodeBodyStream(res: nodeHttp.IncomingMessage, method: string): Readable {
+  if (method.toUpperCase() === "HEAD" || isBodylessStatus(res.statusCode ?? 0)) return res;
+  const decoders = buildDecompressors(res.headers["content-encoding"]);
+  const output = decoders[decoders.length - 1];
+  if (!output) return res;
   const streams: Readable[] = [res, ...decoders];
-  const output = decoders[decoders.length - 1]!;
   const destroyUpstream = () => {
     for (const stream of streams) {
       if (stream !== output && !stream.destroyed) stream.destroy();
@@ -292,6 +290,24 @@ function readNodeStream(stream: Readable, signal: AbortSignal): Promise<Buffer> 
   });
 }
 
+function toPayloadBuffer(
+  body: string | URLSearchParams | Uint8Array | undefined,
+): Buffer | undefined {
+  if (body == null) return undefined;
+  if (typeof body === "string") return Buffer.from(body);
+  if (body instanceof URLSearchParams) return Buffer.from(body.toString());
+  return Buffer.from(body.buffer, body.byteOffset, body.byteLength);
+}
+
+function resolveNodeAgent(
+  protocol: string,
+  lookup: LookupFunction | undefined,
+  useEnvProxy: boolean | undefined,
+) {
+  if (lookup) return false;
+  return useEnvProxy ? getEnvProxyAgent(protocol) : undefined;
+}
+
 async function sendViaNodeHttp(
   url: string,
   {
@@ -313,14 +329,7 @@ async function sendViaNodeHttp(
   const parsed = new URL(url);
   const isHttps = parsed.protocol === "https:";
   const transport = isHttps ? nodeHttps : nodeHttp;
-  const payload =
-    body == null
-      ? undefined
-      : typeof body === "string"
-        ? Buffer.from(body)
-        : body instanceof URLSearchParams
-          ? Buffer.from(body.toString())
-          : Buffer.from(body.buffer, body.byteOffset, body.byteLength);
+  const payload = toPayloadBuffer(body);
   const requestHeaders = { ...headers };
   if (
     body instanceof URLSearchParams &&
@@ -350,7 +359,7 @@ async function sendViaNodeHttp(
       settled = true;
       reject(error);
     };
-    const agent = lookup ? false : useEnvProxy ? getEnvProxyAgent(parsed.protocol) : undefined;
+    const agent = resolveNodeAgent(parsed.protocol, lookup, useEnvProxy);
     const req = transport.request(
       parsed,
       {
@@ -445,15 +454,15 @@ function removeHeaders(headers: Record<string, string>, names: Set<string>) {
 
 async function createPublicLookup(url: string): Promise<LookupFunction> {
   const { addresses } = await resolvePublicUrl(url);
-  return ((_hostname, options, callback) => {
+  return (_hostname, options, callback) => {
     queueMicrotask(() => {
-      if (typeof options === "object" && options?.all) {
+      if (typeof options === "object" && options.all) {
         callback(null, addresses);
       } else {
         callback(null, addresses[0].address, addresses[0].family);
       }
     });
-  }) as LookupFunction;
+  };
 }
 
 const causeCode = (error: unknown) => {
@@ -466,118 +475,219 @@ const causeCode = (error: unknown) => {
     : undefined;
 };
 
-async function request(inputUrl: string, options: HttpOptions = {}): Promise<HttpResponse> {
-  const method = String(options.method || "GET").toUpperCase();
-  let url = appendQuery(inputUrl, options.query);
+const REDIRECT_STATUSES = new Set([301, 302, 303, 307, 308]);
 
+async function encodeRequestBody(
+  body: unknown,
+  method: string,
+  headers: Record<string, string>,
+): Promise<string | URLSearchParams | Uint8Array | undefined> {
+  if (body instanceof FormData) {
+    const encoded = new Response(body);
+    headers["Content-Type"] = String(encoded.headers.get("content-type"));
+    return new Uint8Array(await encoded.arrayBuffer());
+  }
+  if (body == null || method === "GET" || method === "HEAD") return undefined;
+  if (typeof body === "string" || body instanceof URLSearchParams || body instanceof Uint8Array) {
+    return body;
+  }
+  if (!headers["Content-Type"] && !headers["content-type"]) {
+    headers["Content-Type"] = "application/json";
+  }
+  return JSON.stringify(body);
+}
+
+async function sendSingleAttempt(
+  url: string,
+  method: string,
+  headers: Record<string, string>,
+  encodedBody: string | URLSearchParams | Uint8Array | undefined,
+  signal: AbortSignal,
+  options: HttpOptions,
+): Promise<TransportResponse | Response> {
+  const nativeFetch = usesNativeFetch();
+  if (nativeFetch) refuseSharedHostInTests(url);
+  const useEnvProxy = nativeFetch && !options.publicOnly && process.env.NODE_USE_ENV_PROXY === "1";
+  if (nativeFetch && (options.publicOnly || useEnvProxy)) {
+    const lookup = options.publicOnly ? await createPublicLookup(url) : undefined;
+    return sendViaNodeHttp(url, {
+      method,
+      headers,
+      body: encodedBody,
+      signal,
+      useEnvProxy,
+      lookup,
+    });
+  }
+  if (options.publicOnly) await resolvePublicUrl(url);
+  return globalThis.fetch(url, {
+    method,
+    headers,
+    body: encodedBody instanceof Uint8Array ? new Uint8Array(encodedBody) : encodedBody,
+    signal,
+    redirect: "manual",
+  });
+}
+
+function shouldSwitchToGet(status: number, method: string, keepMethod: boolean | undefined) {
+  if (keepMethod) return false;
+  if ((status === 301 || status === 302) && method === "POST") return true;
+  return status === 303 && method !== "GET" && method !== "HEAD";
+}
+
+function advanceRedirect(
+  response: TransportResponse | Response,
+  state: {
+    url: string;
+    method: string;
+    requestMethod: string;
+    encodedBody: string | URLSearchParams | Uint8Array | undefined;
+    headers: Record<string, string>;
+  },
+  redirectCount: number,
+  options: HttpOptions,
+): boolean {
+  const location = response.headers.get("location");
+  if (!REDIRECT_STATUSES.has(response.status) || !location) return false;
+  if (!/^https?:$/u.test(new URL(location, state.url).protocol)) return false;
+  if ("cancel" in response) response.cancel();
+  else void response.body?.cancel();
+  if (redirectCount === MAX_REDIRECTS) {
+    throw new HttpError(
+      "Maximum number of redirects exceeded",
+      { method: state.method, url: state.url },
+      { code: "TOO_MANY_REDIRECTS" },
+    );
+  }
+  const nextUrl = new URL(location, state.url).href;
+  if (new URL(state.url).origin !== new URL(nextUrl).origin) {
+    removeHeaders(state.headers, SENSITIVE_REDIRECT_HEADERS);
+    if (options.keepMethodOnRedirect && state.encodedBody != null) {
+      throw new HttpError("Refusing to redirect request body across origins", {
+        method: state.method,
+        url: state.url,
+      });
+    }
+  }
+  if (shouldSwitchToGet(response.status, state.requestMethod, options.keepMethodOnRedirect)) {
+    state.requestMethod = "GET";
+    state.encodedBody = undefined;
+    removeHeaders(state.headers, BODY_HEADERS);
+  }
+  state.url = nextUrl;
+  return true;
+}
+
+function toRequestFailure(
+  error: unknown,
+  context: { method: string; url: string; timedOut: boolean; aborted: boolean },
+) {
+  if (error instanceof HttpError) return error;
+  let message: string;
+  if (context.timedOut) message = `Request to ${new URL(context.url).host} timed out`;
+  else if (error instanceof Error) message = error.message;
+  else message = String(error);
+  let code: string | undefined;
+  if (context.timedOut) code = "TIMEOUT";
+  else if (context.aborted) code = "ABORTED";
+  else code = causeCode(error);
+  return new HttpError(
+    message,
+    { method: context.method, url: context.url },
+    { cause: error, code },
+  );
+}
+
+function maybeReportRequestFailure(
+  failure: HttpError,
+  context: {
+    method: string;
+    url: string;
+    startedAt: number;
+    timedOut: boolean;
+    externalAborted: boolean;
+  },
+) {
+  if (!context.timedOut && context.externalAborted) return;
+  const cause = failure.cause instanceof Error ? failure.cause.cause : undefined;
+  try {
+    reportFailure?.({
+      method: context.method,
+      url: context.url,
+      status: failure.response?.status ?? null,
+      code: failure.code ?? null,
+      ms: Date.now() - context.startedAt,
+      message:
+        cause instanceof Error && cause.message
+          ? `${failure.message}: ${cause.message}`
+          : failure.message,
+    });
+  } catch {}
+}
+
+function buildRequestHeaders(options: HttpOptions) {
   const headers = { ...options.headers };
   if (!Object.keys(headers).some((key) => key.toLowerCase() === "user-agent")) {
     headers["User-Agent"] = APP_USER_AGENT;
   }
   const authHeader = basicAuthHeader(options.basicAuth);
   if (authHeader) headers.Authorization = authHeader;
+  return headers;
+}
 
+function createAbortTimeout(externalSignal: AbortSignal | undefined, timeoutMs: number) {
   const controller = new AbortController();
-  const externalSignal = options.signal;
-  const handleExternalAbort = () => controller.abort(externalSignal!.reason);
-  if (externalSignal?.aborted) {
-    controller.abort(externalSignal.reason);
-  } else {
-    externalSignal?.addEventListener("abort", handleExternalAbort, { once: true });
-  }
-  let timer: ReturnType<typeof setTimeout> | undefined;
-  let timedOut = false;
+  const handleExternalAbort = () => controller.abort(externalSignal?.reason);
+  if (externalSignal?.aborted) controller.abort(externalSignal.reason);
+  else externalSignal?.addEventListener("abort", handleExternalAbort, { once: true });
+
+  const state = { timer: undefined as ReturnType<typeof setTimeout> | undefined, timedOut: false };
   const startTimer = (ms: number) => {
-    clearTimeout(timer);
+    clearTimeout(state.timer);
     if (ms <= 0) return;
-    timer = setTimeout(() => {
-      timedOut = true;
+    state.timer = setTimeout(() => {
+      state.timedOut = true;
       controller.abort();
     }, ms);
   };
-  startTimer(Number(options.timeoutMs || 0));
+  startTimer(timeoutMs);
+  const cleanup = () => {
+    clearTimeout(state.timer);
+    externalSignal?.removeEventListener("abort", handleExternalAbort);
+  };
+  return { controller, state, startTimer, cleanup };
+}
 
+async function request(inputUrl: string, options: HttpOptions = {}): Promise<HttpResponse> {
+  const method = String(options.method || "GET").toUpperCase();
+  const headers = buildRequestHeaders(options);
+  const externalSignal = options.signal;
+  const abort = createAbortTimeout(externalSignal, Number(options.timeoutMs || 0));
   const startedAt = Date.now();
-  let encodedBody: string | URLSearchParams | Uint8Array | undefined;
-
-  const body = options.body;
-  if (body instanceof FormData) {
-    const encoded = new Response(body);
-    encodedBody = new Uint8Array(await encoded.arrayBuffer());
-    headers["Content-Type"] = String(encoded.headers.get("content-type"));
-  } else if (body != null && method !== "GET" && method !== "HEAD") {
-    if (typeof body === "string" || body instanceof URLSearchParams || body instanceof Uint8Array) {
-      encodedBody = body;
-    } else {
-      encodedBody = JSON.stringify(body);
-      if (!headers["Content-Type"] && !headers["content-type"]) {
-        headers["Content-Type"] = "application/json";
-      }
-    }
-  }
+  const state = {
+    url: appendQuery(inputUrl, options.query),
+    method,
+    requestMethod: method,
+    encodedBody: await encodeRequestBody(options.body, method, headers),
+    headers,
+  };
 
   try {
-    let response!: TransportResponse | Response;
-    let requestMethod = method;
+    let response: TransportResponse | Response;
     for (let redirectCount = 0; ; redirectCount += 1) {
-      const nativeFetch = usesNativeFetch();
-      if (nativeFetch) refuseSharedHostInTests(url);
-      const useEnvProxy =
-        nativeFetch && !options.publicOnly && process.env.NODE_USE_ENV_PROXY === "1";
-      if (nativeFetch && (options.publicOnly || useEnvProxy)) {
-        const lookup = options.publicOnly ? await createPublicLookup(url) : undefined;
-        response = await sendViaNodeHttp(url, {
-          method: requestMethod,
-          headers,
-          body: encodedBody,
-          signal: controller.signal,
-          useEnvProxy,
-          lookup,
-        });
-      } else {
-        if (options.publicOnly) await resolvePublicUrl(url);
-        response = await globalThis.fetch(url, {
-          method: requestMethod,
-          headers,
-          body: encodedBody instanceof Uint8Array ? new Uint8Array(encodedBody) : encodedBody,
-          signal: controller.signal,
-          redirect: "manual",
-        });
-      }
-      const location = response.headers.get("location");
-      if (![301, 302, 303, 307, 308].includes(response.status) || !location) break;
-      if (!/^https?:$/u.test(new URL(location, url).protocol)) break;
-      if ("cancel" in response) response.cancel();
-      else void response.body?.cancel();
-      if (redirectCount === MAX_REDIRECTS) {
-        throw new HttpError(
-          "Maximum number of redirects exceeded",
-          { method, url },
-          { code: "TOO_MANY_REDIRECTS" },
-        );
-      }
-      const nextUrl = new URL(location, url).href;
-      const crossesOrigin = new URL(url).origin !== new URL(nextUrl).origin;
-      if (crossesOrigin) {
-        removeHeaders(headers, SENSITIVE_REDIRECT_HEADERS);
-        if (options.keepMethodOnRedirect && encodedBody != null) {
-          throw new HttpError("Refusing to redirect request body across origins", { method, url });
-        }
-      }
-      if (
-        !options.keepMethodOnRedirect &&
-        (([301, 302].includes(response.status) && requestMethod === "POST") ||
-          (response.status === 303 && !["GET", "HEAD"].includes(requestMethod)))
-      ) {
-        requestMethod = "GET";
-        encodedBody = undefined;
-        removeHeaders(headers, BODY_HEADERS);
-      }
-      url = nextUrl;
+      response = await sendSingleAttempt(
+        state.url,
+        state.requestMethod,
+        state.headers,
+        state.encodedBody,
+        abort.controller.signal,
+        options,
+      );
+      if (!advanceRedirect(response, state, redirectCount, options)) break;
     }
-    if (options.bodyTimeoutMs) startTimer(options.bodyTimeoutMs);
+    if (options.bodyTimeoutMs) abort.startTimer(options.bodyTimeoutMs);
     const data = await readBody(response, options);
-    controller.signal.throwIfAborted();
+    abort.controller.signal.throwIfAborted();
     const result = {
       status: response.status,
       statusText: response.statusText,
@@ -587,48 +697,29 @@ async function request(inputUrl: string, options: HttpOptions = {}): Promise<Htt
     const ok = options.okStatus ?? ((status: number) => status >= 200 && status < 300);
     if (!ok(response.status)) {
       throw new HttpError(
-        `Request to ${new URL(url).host} failed with status code ${response.status}`,
-        { method, url },
+        `Request to ${new URL(state.url).host} failed with status code ${response.status}`,
+        { method, url: state.url },
         { response: result },
       );
     }
     return result;
   } catch (error) {
-    const failure =
-      error instanceof HttpError
-        ? error
-        : new HttpError(
-            timedOut
-              ? `Request to ${new URL(url).host} timed out`
-              : error instanceof Error
-                ? error.message
-                : String(error),
-            { method, url },
-            {
-              cause: error,
-              code: timedOut ? "TIMEOUT" : controller.signal.aborted ? "ABORTED" : causeCode(error),
-            },
-          );
-    if (timedOut || !externalSignal?.aborted) {
-      const cause = failure.cause instanceof Error ? failure.cause.cause : undefined;
-      try {
-        reportFailure?.({
-          method,
-          url,
-          status: failure.response?.status ?? null,
-          code: failure.code ?? null,
-          ms: Date.now() - startedAt,
-          message:
-            cause instanceof Error && cause.message
-              ? `${failure.message}: ${cause.message}`
-              : failure.message,
-        });
-      } catch {}
-    }
+    const failure = toRequestFailure(error, {
+      method,
+      url: state.url,
+      timedOut: abort.state.timedOut,
+      aborted: abort.controller.signal.aborted,
+    });
+    maybeReportRequestFailure(failure, {
+      method,
+      url: state.url,
+      startedAt,
+      timedOut: abort.state.timedOut,
+      externalAborted: Boolean(externalSignal?.aborted),
+    });
     throw failure;
   } finally {
-    clearTimeout(timer);
-    externalSignal?.removeEventListener("abort", handleExternalAbort);
+    abort.cleanup();
   }
 }
 

@@ -252,6 +252,98 @@ export function tasksServiceStatus(tasks: TaskStatusReport | undefined): Service
   return { label: `${plural(workersFailedCount, "worker")} failing`, tone: "error" };
 }
 
+type TasksData = NonNullable<ReturnType<typeof useTasksStatus>["data"]>;
+
+function TasksContent({
+  tasks,
+  isPending,
+  showAllWorkers,
+  onToggleShowAllWorkers,
+  clearingStale,
+  onClearStale,
+}: {
+  tasks: TasksData | undefined;
+  isPending: boolean;
+  showAllWorkers: boolean;
+  onToggleShowAllWorkers: () => void;
+  clearingStale: boolean;
+  onClearStale: () => void;
+}) {
+  if (!tasks) {
+    if (!isPending) return null;
+    return (
+      <p className="settings-loading">
+        <DotLoader size="sm" label={null} /> Loading tasks…
+      </p>
+    );
+  }
+  const workers = tasks.workers;
+  const idleWorkers = workers.filter(isIdleWorker).length;
+  const visibleWorkers = showAllWorkers
+    ? workers
+    : workers.filter((worker) => !isIdleWorker(worker));
+  const scheduled = tasks.scheduled;
+  const queue = tasks.queue;
+
+  return (
+    <>
+      {tasks.summary.healthy ? null : (
+        <SettingsGroup>
+          <TasksSummary summary={tasks.summary} />
+          {tasks.summary.staleCount > 0 ? (
+            <SettingsRow
+              label={plural(tasks.summary.staleCount, "stuck job")}
+              help="Clearing resets the queue. Startup tasks queue again if needed."
+            >
+              <button
+                type="button"
+                className="btn btn-secondary btn-sm"
+                onClick={onClearStale}
+                disabled={clearingStale}
+              >
+                {clearingStale ? <DotLoader size="xs" label={null} /> : null}
+                Clear
+              </button>
+            </SettingsRow>
+          ) : null}
+        </SettingsGroup>
+      )}
+      <SettingsGroup title="Scheduled">
+        {scheduled.length ? (
+          scheduled.map((task) => (
+            <ScheduledRow key={task.id || task.scheduleName || task.name} task={task} />
+          ))
+        ) : (
+          <p className="settings-group__note">No scheduled tasks.</p>
+        )}
+      </SettingsGroup>
+      <SettingsGroup
+        title="Workers"
+        actions={
+          idleWorkers > 0 ? (
+            <button type="button" className="btn btn-ghost btn-sm" onClick={onToggleShowAllWorkers}>
+              {showAllWorkers ? "Hide idle" : `Show all (${workers.length})`}
+            </button>
+          ) : null
+        }
+      >
+        {visibleWorkers.length ? (
+          visibleWorkers.map((worker) => <WorkerRow key={worker.queue} worker={worker} />)
+        ) : (
+          <p className="settings-group__note">No active workers.</p>
+        )}
+      </SettingsGroup>
+      <SettingsGroup title="Queue">
+        {queue.length ? (
+          queue.map((task) => <QueueRow key={task.id} task={task} />)
+        ) : (
+          <p className="settings-group__note">Queue is empty.</p>
+        )}
+      </SettingsGroup>
+    </>
+  );
+}
+
 export function TasksPage() {
   const { showSuccess, showError } = useServerSettings();
   const [showAllWorkers, setShowAllWorkers] = useState(false);
@@ -259,7 +351,7 @@ export function TasksPage() {
   const clearStale = useMutation({
     mutationFn: () => parseResponse(settingsClient.tasks["clear-stale"].$post()),
     onSuccess: (result) => {
-      queryClient.setQueryData(queryKeys.settingsTasks, result.tasks || null);
+      queryClient.setQueryData(queryKeys.settingsTasks, result.tasks);
       const cleared = Number(result.cleared || 0);
       showSuccess(cleared > 0 ? `Cleared ${plural(cleared, "stuck job")}.` : "No stuck jobs.");
     },
@@ -268,89 +360,24 @@ export function TasksPage() {
       showError(failure.message || failure.error || failure.text || "Failed to clear stuck jobs");
     },
   });
-  const tasks = tasksQuery.data;
   const failure = tasksQuery.error ? readApiError(tasksQuery.error) : null;
   const loadError = failure ? failure.message || failure.error || failure.text : null;
-  const workers = tasks?.workers ?? [];
-  const idleWorkers = workers.filter(isIdleWorker).length;
-  const visibleWorkers = showAllWorkers
-    ? workers
-    : workers.filter((worker) => !isIdleWorker(worker));
-  const scheduled = tasks?.scheduled ?? [];
-  const queue = tasks?.queue ?? [];
 
   return (
-    <SettingsPage title="Tasks" back="Status">
+    <SettingsPage title="Tasks" back="System">
       {loadError ? (
         <SettingsGroup>
           <SettingsNote tone="error">{loadError}</SettingsNote>
         </SettingsGroup>
       ) : null}
-      {tasks ? (
-        <>
-          {tasks.summary.healthy ? null : (
-            <SettingsGroup>
-              <TasksSummary summary={tasks.summary} />
-              {tasks.summary.staleCount > 0 ? (
-                <SettingsRow
-                  label={plural(tasks.summary.staleCount, "stuck job")}
-                  help="Clearing resets the queue. Startup tasks queue again if needed."
-                >
-                  <button
-                    type="button"
-                    className="btn btn-secondary btn-sm"
-                    onClick={() => clearStale.mutate()}
-                    disabled={clearStale.isPending}
-                  >
-                    {clearStale.isPending ? <DotLoader size="xs" label={null} /> : null}
-                    Clear
-                  </button>
-                </SettingsRow>
-              ) : null}
-            </SettingsGroup>
-          )}
-          <SettingsGroup title="Scheduled">
-            {scheduled.length ? (
-              scheduled.map((task) => (
-                <ScheduledRow key={task.id || task.scheduleName || task.name} task={task} />
-              ))
-            ) : (
-              <p className="settings-group__note">No scheduled tasks.</p>
-            )}
-          </SettingsGroup>
-          <SettingsGroup
-            title="Workers"
-            actions={
-              idleWorkers > 0 ? (
-                <button
-                  type="button"
-                  className="btn btn-ghost btn-sm"
-                  onClick={() => setShowAllWorkers((value) => !value)}
-                >
-                  {showAllWorkers ? "Hide idle" : `Show all (${workers.length})`}
-                </button>
-              ) : null
-            }
-          >
-            {visibleWorkers.length ? (
-              visibleWorkers.map((worker) => <WorkerRow key={worker.queue} worker={worker} />)
-            ) : (
-              <p className="settings-group__note">No active workers.</p>
-            )}
-          </SettingsGroup>
-          <SettingsGroup title="Queue">
-            {queue.length ? (
-              queue.map((task) => <QueueRow key={task.id} task={task} />)
-            ) : (
-              <p className="settings-group__note">Queue is empty.</p>
-            )}
-          </SettingsGroup>
-        </>
-      ) : tasksQuery.isPending ? (
-        <p className="settings-loading">
-          <DotLoader size="sm" label={null} /> Loading tasks…
-        </p>
-      ) : null}
+      <TasksContent
+        tasks={tasksQuery.data}
+        isPending={tasksQuery.isPending}
+        showAllWorkers={showAllWorkers}
+        onToggleShowAllWorkers={() => setShowAllWorkers((value) => !value)}
+        clearingStale={clearStale.isPending}
+        onClearStale={() => clearStale.mutate()}
+      />
     </SettingsPage>
   );
 }

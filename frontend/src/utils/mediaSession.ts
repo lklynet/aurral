@@ -37,11 +37,9 @@ export function mediaSessionArtwork(src: string | null | undefined, baseUrl: str
   const type = extension && Object.hasOwn(IMAGE_TYPES, extension) ? IMAGE_TYPES[extension] : null;
   const dimensions = path.match(/(\d{2,4})x(\d{2,4})/);
   const coverArtSize = path.match(/\/front-(\d{2,4})$/)?.[1];
-  const sizes = dimensions
-    ? `${dimensions[1]}x${dimensions[2]}`
-    : coverArtSize
-      ? `${coverArtSize}x${coverArtSize}`
-      : null;
+  let sizes: string | null = null;
+  if (dimensions) sizes = `${dimensions[1]}x${dimensions[2]}`;
+  else if (coverArtSize) sizes = `${coverArtSize}x${coverArtSize}`;
   return [{ src: url.href, ...(sizes && { sizes }), ...(type && { type }) }];
 }
 

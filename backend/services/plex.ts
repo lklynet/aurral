@@ -31,8 +31,11 @@ const playlistStatusSchema = v.nullable(
 const pendingListSchema = v.nullable(v.array(v.string()));
 const record = v.record(v.string(), v.unknown());
 const object = (value: unknown) => (v.is(record, value) ? value : {});
-const text = (value: unknown) =>
-  typeof value === "string" ? value.trim() : typeof value === "number" ? String(value) : "";
+const text = (value: unknown) => {
+  if (typeof value === "string") return value.trim();
+  if (typeof value === "number") return String(value);
+  return "";
+};
 
 export type PlexServer = v.InferOutput<typeof plexServerSchema>;
 export class PlexError extends Error {}
@@ -214,16 +217,65 @@ async function musicSectionFor(server: PlexServer, folder: string) {
   };
 }
 
-async function plexPlaylistKeys(server: PlexServer, title: string) {
+type PlexPlaylist = { title: string; ratingKey: string; guid: string; smart: boolean };
+
+async function plexAudioPlaylists(server: PlexServer): Promise<PlexPlaylist[]> {
   const { data } = await http.get(`${server.url}/playlists`, {
     query: { playlistType: "audio" },
     headers: plexHeaders(server.token),
     timeoutMs: TIMEOUT_MS,
   });
-  return unknownList(object(object(data).MediaContainer).Metadata)
-    .map(object)
-    .filter((playlist) => playlist.title === title && playlist.smart !== true)
-    .map((playlist) => text(playlist.ratingKey));
+  return unknownList(object(object(data).MediaContainer).Metadata).map((entry) => {
+    const playlist = object(entry);
+    return {
+      title: text(playlist.title),
+      ratingKey: text(playlist.ratingKey),
+      guid: text(playlist.guid),
+      smart: playlist.smart === true,
+    };
+  });
+}
+
+async function plexPlaylistKeys(server: PlexServer, title: string) {
+  return (await plexAudioPlaylists(server))
+    .filter((playlist) => playlist.title === title && !playlist.smart)
+    .map((playlist) => playlist.ratingKey);
+}
+
+function guidTarget(guid: string) {
+  const separator = guid.indexOf("://");
+  const target = separator === -1 ? guid : guid.slice(separator + 3);
+  try {
+    return decodeURIComponent(target).replaceAll("\\", "/");
+  } catch {
+    return target.replaceAll("\\", "/");
+  }
+}
+
+// Plex keys an uploaded playlist by the file it read, so the old unstaged upload
+// and the staged one are different playlists. Remove the unstaged copy by its
+// guid, never by title, because a hand-made Plex playlist can share the name.
+async function removeUnstagedPlaylistCopies(server: PlexServer, uploaded: PlaylistFile[]) {
+  if (!uploaded.length) return;
+  const oldTargets = [
+    ...new Set(
+      uploaded.map(
+        (file) => `${path.basename(path.dirname(file.path))}/${path.basename(file.path)}`,
+      ),
+    ),
+  ];
+  for (const playlist of await plexAudioPlaylists(server)) {
+    if (playlist.smart || !playlist.ratingKey || !playlist.guid) continue;
+    const target = guidTarget(playlist.guid);
+    const matches = oldTargets.some(
+      (oldTarget) => target === oldTarget || target.endsWith(`/${oldTarget}`),
+    );
+    if (!matches) continue;
+    await http.delete(`${server.url}/playlists/${encodeURIComponent(playlist.ratingKey)}`, {
+      headers: plexHeaders(server.token),
+      timeoutMs: TIMEOUT_MS,
+    });
+  }
 }
 
 async function deletePlexPlaylist(server: PlexServer, title: string) {
@@ -255,20 +307,19 @@ async function retriedUploads(incoming: PlaylistFile[], removals: string[]) {
 }
 
 // Plex can't resolve relative `../` entries inside M3U files, so expand them
-// into a temporary hidden copy beside the playlist during upload.
+// into a temporary hidden copy beside the playlist during upload. Always upload
+// that copy, even with nothing to expand, because Plex stores the upload path as
+// the playlist's identity and switching paths creates a second playlist.
 async function withAbsolutePlaylistFile<T>(
   filePath: string,
   run: (uploadPath: string) => Promise<T>,
 ) {
   const content = await fs.readFile(filePath, "utf8");
   const directory = path.dirname(filePath);
-  let hasRelative = false;
   const expanded = content.split(/\r?\n/).map((line) => {
     if (!line || line.startsWith("#") || path.isAbsolute(line)) return line;
-    hasRelative = true;
     return path.resolve(directory, line);
   });
-  if (!hasRelative) return run(filePath);
   const stagingDir = path.join(directory, ".plex");
   const stagedPath = path.join(stagingDir, path.basename(filePath));
   await fs.mkdir(stagingDir, { recursive: true });
@@ -278,6 +329,61 @@ async function withAbsolutePlaylistFile<T>(
   } finally {
     await fs.rm(stagedPath, { force: true }).catch(() => {});
     await fs.rmdir(stagingDir).catch(() => {});
+  }
+}
+
+function isStillSendingToPlex(serverUrl: string) {
+  const current = getPlexServer();
+  return current?.sendPlaylists === true && current.url === serverUrl;
+}
+
+async function uploadPlaylistsToPlex(
+  server: PlexServer,
+  sectionKey: string,
+  files: PlaylistFile[],
+  pending: Set<string>,
+) {
+  let unmatched: string | null = null;
+  const uploaded: PlaylistFile[] = [];
+  for (const file of files) {
+    if (!isStillSendingToPlex(server.url)) return { aborted: true as const, unmatched };
+    const { status } = await withAbsolutePlaylistFile(file.path, (uploadPath) =>
+      http.post(`${server.url}/playlists/upload`, null, {
+        query: { sectionID: sectionKey, path: uploadPath },
+        headers: plexHeaders(server.token),
+        timeoutMs: TIMEOUT_MS,
+        okStatus: (code) => code === 500 || (code >= 200 && code < 300),
+      }),
+    );
+    if (status !== 500) {
+      pending.delete(file.path);
+      uploaded.push(file);
+      continue;
+    }
+    unmatched = file.title;
+    logger.info("playlists", "Plex found none of a playlist's tracks yet", {
+      playlist: file.title,
+    });
+  }
+  await removeUnstagedPlaylistCopies(server, uploaded).catch((error: unknown) =>
+    logger.info("playlists", "Couldn't remove old Plex playlist copies", {
+      error: String(error),
+    }),
+  );
+  return { aborted: false as const, unmatched };
+}
+
+async function removeQueuedPlexPlaylists(
+  server: PlexServer,
+  removals: string[],
+  batch: PlaylistFile[],
+) {
+  while (removals[0] !== undefined) {
+    await deletePlexPlaylist(server, removals[0]);
+    removals.shift();
+  }
+  for (const file of batch) {
+    if (file.empty) await deletePlexPlaylist(server, file.title);
   }
 }
 
@@ -301,42 +407,16 @@ export async function sendPlaylistsToPlex(
   const files = batch.filter((file) => !file.empty);
   const pending = new Set(files.map((file) => file.path));
   let note = plexPlaylistStatus().note;
-  let unmatched: string | null = null;
-  const stillSending = () => {
-    const current = getPlexServer();
-    return current?.sendPlaylists === true && current.url === server.url;
-  };
   try {
-    while (removals[0] !== undefined) {
-      await deletePlexPlaylist(server, removals[0]);
-      removals.shift();
-    }
-    for (const file of batch) if (file.empty) await deletePlexPlaylist(server, file.title);
+    await removeQueuedPlexPlaylists(server, removals, batch);
     const section = files.length ? await musicSectionFor(server, libraryFolder) : { key: "", note };
     note = section.note;
-    for (const file of files) {
-      if (!stillSending()) return;
-      const { status } = await withAbsolutePlaylistFile(file.path, (uploadPath) =>
-        http.post(`${server.url}/playlists/upload`, null, {
-          query: { sectionID: section.key, path: uploadPath },
-          headers: plexHeaders(server.token),
-          timeoutMs: TIMEOUT_MS,
-          okStatus: (code) => code === 500 || (code >= 200 && code < 300),
-        }),
-      );
-      if (status !== 500) {
-        pending.delete(file.path);
-        continue;
-      }
-      unmatched = file.title;
-      logger.info("playlists", "Plex found none of a playlist's tracks yet", {
-        playlist: file.title,
-      });
-    }
+    const result = await uploadPlaylistsToPlex(server, section.key, files, pending);
+    if (result.aborted) return;
     setPlaylistStatus({
       error:
-        unmatched &&
-        `Plex found none of the tracks in ${unmatched}. Plex has to see the Library folder at ${libraryFolder}.`,
+        result.unmatched &&
+        `Plex found none of the tracks in ${result.unmatched}. Plex has to see the Library folder at ${libraryFolder}.`,
       note,
     });
   } catch (error) {
@@ -346,7 +426,7 @@ export async function sendPlaylistsToPlex(
     });
   } finally {
     setPendingRemovals(removals);
-    if (stillSending()) setPendingUploads([...pending]);
+    if (isStillSendingToPlex(server.url)) setPendingUploads([...pending]);
   }
 }
 

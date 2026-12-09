@@ -7,6 +7,7 @@ import {
   type FormEvent,
   type KeyboardEvent as ReactKeyboardEvent,
   type MouseEvent as ReactMouseEvent,
+  type ReactNode,
 } from "react";
 import { requestAlbumFromSearch } from "../utils/api/endpoints/library.ts";
 import { parseResponse } from "hono/client";
@@ -73,45 +74,171 @@ function uniqueTags(tags: string[]) {
   });
 }
 
-function GlobalSearch() {
-  const [searchQuery, setSearchQuery] = useState("");
-  const [suggestionsOpen, setSuggestionsOpen] = useState(false);
-  const [highlightedKey, setHighlightedKey] = useState<string | null>(null);
-  const [inputFocused, setInputFocused] = useState(false);
-  const [recentSearches, setRecentSearches] = useState(() => readRecentSearches());
-  const [albumOverrides, setAlbumOverrides] = useState<Record<string, Partial<SuggestionAlbum>>>(
-    {},
-  );
-  const searchContainerRef = useRef<HTMLFormElement>(null);
-  const inputRef = useRef<HTMLInputElement>(null);
-  const navigate = useNavigate();
-  const location = useLocation();
-  const { hasPermission } = useAuth();
-  const { showSuccess, showError, showInfo } = useToast();
-  const { isAlbumDownloading } = useActiveDownloads();
-  const {
-    staticPlaylists,
-    setStaticPlaylists,
-    playlistsLoading: playlistModalLoading,
-    playlistsError: playlistModalError,
-    setPlaylistsError: setPlaylistModalError,
-    loadStaticPlaylists,
-  } = useStaticPlaylists();
-  const canAddAlbum = hasPermission("addAlbum");
-  const [pendingAlbumIds, setPendingAlbumIds] = useState<Record<string, boolean>>({});
-  const [playlistMenuSavingKey, setPlaylistMenuSavingKey] = useState("");
+function resolveSuggestionMode(
+  suggestionsOpen: boolean,
+  tagPart: string | null,
+  trimmedQuery: string,
+): SuggestionMode | null {
+  if (!suggestionsOpen) return null;
+  if (tagPart !== null) return tagPart.length >= 2 ? "tag" : null;
+  return trimmedQuery.length >= 2 ? "unified" : null;
+}
 
-  const trimmedQuery = searchQuery.trim();
+function GlobalSearchPanel({
+  catalogUnavailable,
+  showRecentSearches,
+  recentSelectableRows,
+  suggestionRows,
+  suggestionMode,
+  suggestionIndex,
+  highlightedKey,
+  onClearRecent,
+  onSelect,
+  renderSuggestionAction,
+}: {
+  catalogUnavailable: boolean;
+  showRecentSearches: boolean;
+  recentSelectableRows: RecentSuggestionRow[];
+  suggestionRows: SuggestionRow[];
+  suggestionMode: SuggestionMode | null;
+  suggestionIndex: number;
+  highlightedKey: string | null;
+  onClearRecent: (event: ReactMouseEvent<HTMLButtonElement>) => void;
+  onSelect: (row: SuggestionRow) => void;
+  renderSuggestionAction: (item: SuggestionItem) => ReactNode;
+}) {
+  return (
+    <div className="global-search__panel">
+      {catalogUnavailable && suggestionRows.length === 0 && (
+        <div className="global-search__suggestions global-search__suggestions--grouped">
+          <div className="global-search__suggestion-group">Catalog unavailable</div>
+          <div className="global-search__suggestion global-search__suggestion--message">
+            The metadata server did not answer. Try again in a moment.
+          </div>
+        </div>
+      )}
+
+      {showRecentSearches && (
+        <div className="global-search__suggestions global-search__suggestions--grouped global-search__suggestions--recent">
+          <div className="global-search__recent-header">
+            <span className="global-search__recent-label">Recent searches</span>
+            <button
+              type="button"
+              className="global-search__recent-clear"
+              onMouseDown={(event) => event.preventDefault()}
+              onClick={onClearRecent}
+            >
+              Clear
+            </button>
+          </div>
+          {recentSelectableRows.map((row, index) => (
+            <button
+              key={row.key}
+              type="button"
+              onMouseDown={(event) => event.preventDefault()}
+              onClick={() => onSelect(row)}
+              className={`global-search__suggestion global-search__suggestion--recent${
+                index === suggestionIndex ? " is-highlighted" : ""
+              }`}
+            >
+              <Clock className="global-search__recent-icon" aria-hidden="true" />
+              <span className="global-search__recent-query">{row.query}</span>
+            </button>
+          ))}
+        </div>
+      )}
+
+      {suggestionRows.length > 0 && (
+        <div className="global-search__suggestions global-search__suggestions--grouped">
+          {suggestionMode === "tag"
+            ? suggestionRows.map((row, index) =>
+                row.kind === "tag" ? (
+                  <button
+                    key={row.key}
+                    type="button"
+                    onClick={() => onSelect(row)}
+                    className={`global-search__suggestion${
+                      index === suggestionIndex ? " is-highlighted" : ""
+                    }`}
+                  >
+                    #{row.tagName}
+                  </button>
+                ) : null,
+              )
+            : suggestionRows.map((row) => {
+                if (row.kind === "header") {
+                  return (
+                    <div key={row.key} className="global-search__suggestion-group">
+                      {row.label}
+                    </div>
+                  );
+                }
+                if (row.kind !== "item") return null;
+                const highlighted = row.key === highlightedKey;
+                const item = row.item;
+                const label = getSuggestionTitle(item);
+                const meta = getSuggestionMeta(item);
+                const action = renderSuggestionAction(item);
+
+                return (
+                  <div
+                    key={row.key}
+                    className={`global-search__suggestion global-search__suggestion--rich${
+                      highlighted ? " is-highlighted" : ""
+                    }`}
+                  >
+                    <button
+                      type="button"
+                      onClick={() => onSelect(row)}
+                      className="global-search__suggestion-main"
+                    >
+                      <span className="global-search__suggestion-copy">
+                        <span className="global-search__suggestion-title">{label}</span>
+                        {meta && <span className="global-search__suggestion-meta">{meta}</span>}
+                      </span>
+                    </button>
+                    {action && (
+                      <span
+                        className="global-search__suggestion-actions"
+                        onClick={(event) => event.stopPropagation()}
+                      >
+                        {action}
+                      </span>
+                    )}
+                  </div>
+                );
+              })}
+        </div>
+      )}
+    </div>
+  );
+}
+
+function applyAlbumOverride(
+  row: SuggestionRow,
+  albumOverrides: Record<string, Partial<SuggestionAlbum>>,
+): SuggestionRow {
+  if (row.kind !== "item" || row.item.type !== "album" || !row.item.id) return row;
+  const override = albumOverrides[row.item.id];
+  return override ? { ...row, item: { ...row.item, ...override } } : row;
+}
+
+function isCatalogUnavailable(
+  suggestionMode: SuggestionMode | null,
+  isFetching: boolean,
+  isError: boolean,
+  status: string | undefined,
+) {
+  return suggestionMode === "unified" && !isFetching && (isError || status === "unavailable");
+}
+
+function useSearchQueries(
+  suggestionsOpen: boolean,
+  trimmedQuery: string,
+  albumOverrides: Record<string, Partial<SuggestionAlbum>>,
+) {
   const tagPart = trimmedQuery.startsWith("#") ? trimmedQuery.slice(1).trim() : null;
-  const suggestionMode: SuggestionMode | null = !suggestionsOpen
-    ? null
-    : tagPart !== null
-      ? tagPart.length >= 2
-        ? "tag"
-        : null
-      : trimmedQuery.length >= 2
-        ? "unified"
-        : null;
+  const suggestionMode = resolveSuggestionMode(suggestionsOpen, tagPart, trimmedQuery);
   const searchText = suggestionMode === "unified" ? trimmedQuery : "";
   const tagText = suggestionMode === "tag" && tagPart ? tagPart : "";
   const libraryText = useDebouncedValue(searchText, LIBRARY_AUTOCOMPLETE_DEBOUNCE_MS);
@@ -143,10 +270,12 @@ function GlobalSearch() {
   const loadingSuggestions =
     (suggestionMode === "unified" && catalogResults.isFetching) ||
     (suggestionMode === "tag" && tagResults.isFetching);
-  const catalogUnavailable =
-    suggestionMode === "unified" &&
-    !catalogResults.isFetching &&
-    (catalogResults.isError || catalogResults.data?.status === "unavailable");
+  const catalogUnavailable = isCatalogUnavailable(
+    suggestionMode,
+    catalogResults.isFetching,
+    catalogResults.isError,
+    catalogResults.data?.status,
+  );
 
   const suggestionRows = useMemo<SuggestionRow[]>(() => {
     if (suggestionMode === "tag") {
@@ -162,12 +291,51 @@ function GlobalSearch() {
         library: libraryResults.data,
         catalog: catalogResults.data,
       }),
-    ).map((row) => {
-      if (row.kind !== "item" || row.item.type !== "album" || !row.item.id) return row;
-      const override = albumOverrides[row.item.id];
-      return override ? { ...row, item: { ...row.item, ...override } } : row;
-    });
+    ).map((row) => applyAlbumOverride(row, albumOverrides));
   }, [albumOverrides, catalogResults.data, libraryResults.data, suggestionMode, tagResults.data]);
+
+  return { suggestionMode, loadingSuggestions, catalogUnavailable, suggestionRows };
+}
+
+function useResetOnRoute(routeKey: string, onReset: () => void) {
+  const [prevRouteKey, setPrevRouteKey] = useState(routeKey);
+  if (prevRouteKey !== routeKey) {
+    setPrevRouteKey(routeKey);
+    onReset();
+  }
+}
+
+function GlobalSearch() {
+  const [searchQuery, setSearchQuery] = useState("");
+  const [suggestionsOpen, setSuggestionsOpen] = useState(false);
+  const [highlightedKey, setHighlightedKey] = useState<string | null>(null);
+  const [inputFocused, setInputFocused] = useState(false);
+  const [recentSearches, setRecentSearches] = useState(() => readRecentSearches());
+  const [albumOverrides, setAlbumOverrides] = useState<Record<string, Partial<SuggestionAlbum>>>(
+    {},
+  );
+  const searchContainerRef = useRef<HTMLFormElement>(null);
+  const inputRef = useRef<HTMLInputElement>(null);
+  const navigate = useNavigate();
+  const location = useLocation();
+  const { hasPermission } = useAuth();
+  const { showSuccess, showError, showInfo } = useToast();
+  const { isAlbumDownloading } = useActiveDownloads();
+  const {
+    staticPlaylists,
+    setStaticPlaylists,
+    playlistsLoading: playlistModalLoading,
+    playlistsError: playlistModalError,
+    setPlaylistsError: setPlaylistModalError,
+    loadStaticPlaylists,
+  } = useStaticPlaylists();
+  const canAddAlbum = hasPermission("addAlbum");
+  const [pendingAlbumIds, setPendingAlbumIds] = useState<Record<string, boolean>>({});
+  const [playlistMenuSavingKey, setPlaylistMenuSavingKey] = useState("");
+
+  const trimmedQuery = searchQuery.trim();
+  const { suggestionMode, loadingSuggestions, catalogUnavailable, suggestionRows } =
+    useSearchQueries(suggestionsOpen, trimmedQuery, albumOverrides);
 
   const selectableRows = useMemo(() => {
     if (suggestionMode === "tag") return suggestionRows;
@@ -207,11 +375,17 @@ function GlobalSearch() {
     setAlbumOverrides({});
   }, []);
 
-  useEffect(() => {
+  const routeKey = `${location.pathname}${location.search}`;
+  useResetOnRoute(routeKey, () => {
     setSearchQuery("");
-    closeAutocomplete();
+    setSuggestionsOpen(false);
+    setHighlightedKey(null);
+    setAlbumOverrides({});
+  });
+
+  useEffect(() => {
     inputRef.current?.blur();
-  }, [location.pathname, location.search, closeAutocomplete]);
+  }, [routeKey]);
 
   const cancelSearch = () => {
     setSearchQuery("");
@@ -239,7 +413,7 @@ function GlobalSearch() {
     const handleClickOutside = (event: MouseEvent) => {
       if (
         searchContainerRef.current &&
-        !searchContainerRef.current.contains(event.target as Node | null)
+        (!(event.target instanceof Node) || !searchContainerRef.current.contains(event.target))
       ) {
         closeAutocomplete();
       }
@@ -272,8 +446,6 @@ function GlobalSearch() {
 
   const handleSuggestionSelect = useCallback(
     (selection: SuggestionRow) => {
-      if (!selection) return;
-
       if (selection.kind === "recent") {
         navigateToSearch(selection.query);
         return;
@@ -321,20 +493,21 @@ function GlobalSearch() {
 
   const handleAlbumAction = useCallback(
     async (album: SuggestionAlbum) => {
-      if (!album?.id) return;
-      setPendingAlbumIds((prev) => ({ ...prev, [album.id!]: true }));
+      const albumId = album.id;
+      if (!albumId) return;
+      setPendingAlbumIds((prev) => ({ ...prev, [albumId]: true }));
       try {
         const result = await requestAlbumFromSearch({
-          albumMbid: album.id,
+          albumMbid: albumId,
           albumName: album.title,
           artistMbid: album.artistMbid,
           artistName: album.artistName,
         });
         const nextAlbum = {
           inLibrary: true,
-          libraryAlbumId: result.album?.id,
-          libraryArtistId: result.artist?.id,
-          status: result?.queued ? "processing" : result.status,
+          libraryAlbumId: result.album.id,
+          libraryArtistId: result.artist.id,
+          status: result.queued ? "processing" : result.status,
         };
         updateSuggestionItem(album, nextAlbum);
         const outcome = describeAlbumRequestResult(result, album.title);
@@ -348,7 +521,7 @@ function GlobalSearch() {
           }`,
         );
       } finally {
-        setPendingAlbumIds(({ [album.id!]: _, ...prev }) => prev);
+        setPendingAlbumIds(({ [albumId]: _, ...prev }) => prev);
       }
     },
     [showError, showInfo, showSuccess, updateSuggestionItem],
@@ -366,8 +539,8 @@ function GlobalSearch() {
       setPlaylistModalError("");
       setPlaylistMenuSavingKey(savingKey);
       try {
-        if (target?.mode === "new") {
-          const name = String(target?.name || "").trim() || "Playlist";
+        if (target.mode === "new") {
+          const name = String(target.name || "").trim() || "Playlist";
           await parseResponse(
             staticPlaylistsClient["static-playlists"].$post({
               json: {
@@ -379,7 +552,7 @@ function GlobalSearch() {
           showSuccess(`Track saved to ${name}`);
         } else {
           const targetPlaylist = staticPlaylists.find(
-            (playlist) => playlist.id === target?.playlistId,
+            (playlist) => playlist.id === target.playlistId,
           );
           await parseResponse(
             staticPlaylistsClient["static-playlists"][":playlistId"].tracks.$post({
@@ -416,7 +589,6 @@ function GlobalSearch() {
 
   const renderSuggestionAction = useCallback(
     (item: SuggestionItem) => {
-      if (!item) return null;
       if (isSuggestionInLibrary(item) && item.type !== "track") {
         return <SearchLibraryCheck />;
       }
@@ -476,16 +648,16 @@ function GlobalSearch() {
       return;
     }
     if (suggestionKeyboardRows.length === 0) return;
-    if (event.key === "ArrowDown") {
+    if (event.key === "ArrowDown" || event.key === "ArrowUp") {
       event.preventDefault();
-      setHighlightedKey(
-        suggestionKeyboardRows[Math.min(suggestionIndex + 1, suggestionKeyboardRows.length - 1)]
-          ?.key ?? null,
-      );
-    } else if (event.key === "ArrowUp") {
-      event.preventDefault();
-      setHighlightedKey(suggestionKeyboardRows[suggestionIndex - 1]?.key ?? null);
-    } else if (event.key === "Enter") {
+      const nextIndex =
+        event.key === "ArrowDown"
+          ? Math.min(suggestionIndex + 1, suggestionKeyboardRows.length - 1)
+          : suggestionIndex - 1;
+      setHighlightedKey(suggestionKeyboardRows[nextIndex]?.key ?? null);
+      return;
+    }
+    if (event.key === "Enter") {
       const row = suggestionKeyboardRows[suggestionIndex];
       if (!row) return;
       event.preventDefault();
@@ -559,109 +731,18 @@ function GlobalSearch() {
         </button>
       ) : null}
 
-      <div className="global-search__panel">
-        {catalogUnavailable && suggestionRows.length === 0 && (
-          <div className="global-search__suggestions global-search__suggestions--grouped">
-            <div className="global-search__suggestion-group">Catalog unavailable</div>
-            <div className="global-search__suggestion global-search__suggestion--message">
-              The metadata server did not answer. Try again in a moment.
-            </div>
-          </div>
-        )}
-
-        {showRecentSearches && (
-          <div className="global-search__suggestions global-search__suggestions--grouped global-search__suggestions--recent">
-            <div className="global-search__recent-header">
-              <span className="global-search__recent-label">Recent searches</span>
-              <button
-                type="button"
-                className="global-search__recent-clear"
-                onMouseDown={(event) => event.preventDefault()}
-                onClick={handleClearRecentSearches}
-              >
-                Clear
-              </button>
-            </div>
-            {recentSelectableRows.map((row, index) => (
-              <button
-                key={row.key}
-                type="button"
-                onMouseDown={(event) => event.preventDefault()}
-                onClick={() => handleSuggestionSelect(row)}
-                className={`global-search__suggestion global-search__suggestion--recent${
-                  index === suggestionIndex ? " is-highlighted" : ""
-                }`}
-              >
-                <Clock className="global-search__recent-icon" aria-hidden="true" />
-                <span className="global-search__recent-query">{row.query}</span>
-              </button>
-            ))}
-          </div>
-        )}
-
-        {suggestionRows.length > 0 && (
-          <div className="global-search__suggestions global-search__suggestions--grouped">
-            {suggestionMode === "tag"
-              ? suggestionRows.map((row, index) =>
-                  row.kind === "tag" ? (
-                    <button
-                      key={row.key}
-                      type="button"
-                      onClick={() => handleSuggestionSelect(row)}
-                      className={`global-search__suggestion${
-                        index === suggestionIndex ? " is-highlighted" : ""
-                      }`}
-                    >
-                      #{row.tagName}
-                    </button>
-                  ) : null,
-                )
-              : suggestionRows.map((row) => {
-                  if (row.kind === "header") {
-                    return (
-                      <div key={row.key} className="global-search__suggestion-group">
-                        {row.label}
-                      </div>
-                    );
-                  }
-                  if (row.kind !== "item") return null;
-                  const highlighted = row.key === highlightedKey;
-                  const item = row.item;
-                  const label = getSuggestionTitle(item);
-                  const meta = getSuggestionMeta(item);
-                  const action = renderSuggestionAction(item);
-
-                  return (
-                    <div
-                      key={row.key}
-                      className={`global-search__suggestion global-search__suggestion--rich${
-                        highlighted ? " is-highlighted" : ""
-                      }`}
-                    >
-                      <button
-                        type="button"
-                        onClick={() => handleSuggestionSelect(row)}
-                        className="global-search__suggestion-main"
-                      >
-                        <span className="global-search__suggestion-copy">
-                          <span className="global-search__suggestion-title">{label}</span>
-                          {meta && <span className="global-search__suggestion-meta">{meta}</span>}
-                        </span>
-                      </button>
-                      {action && (
-                        <span
-                          className="global-search__suggestion-actions"
-                          onClick={(event) => event.stopPropagation()}
-                        >
-                          {action}
-                        </span>
-                      )}
-                    </div>
-                  );
-                })}
-          </div>
-        )}
-      </div>
+      <GlobalSearchPanel
+        catalogUnavailable={catalogUnavailable}
+        showRecentSearches={showRecentSearches}
+        recentSelectableRows={recentSelectableRows}
+        suggestionRows={suggestionRows}
+        suggestionMode={suggestionMode}
+        suggestionIndex={suggestionIndex}
+        highlightedKey={highlightedKey}
+        onClearRecent={handleClearRecentSearches}
+        onSelect={handleSuggestionSelect}
+        renderSuggestionAction={renderSuggestionAction}
+      />
     </form>
   );
 }

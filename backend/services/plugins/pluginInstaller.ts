@@ -396,24 +396,29 @@ const linkedPlugins = () =>
     (plugin) => plugin.sourceUrl ?? "",
   );
 
+function reconcilePluginUpdate(
+  plugin: ReturnType<typeof readPlugins>[number],
+  found: Awaited<ReturnType<typeof inspectPluginLink>>["plugins"],
+) {
+  const latest = found.find((entry) => entry.manifest.id === plugin.id)?.manifest;
+  const previousVersion = plugin.update?.version ?? null;
+  const nextUpdate = latest && latest.version !== plugin.manifest?.version ? latest : null;
+  savePluginUpdate(plugin.id, nextUpdate);
+  if (!nextUpdate) {
+    clearPluginUpdateNotifications(plugin.id);
+    return;
+  }
+  if (nextUpdate.version !== previousVersion) {
+    notifyAdminsOfPluginUpdate(plugin.id, nextUpdate, plugin.manifest?.version ?? null);
+  }
+}
+
 export async function checkPluginUpdates(now = Date.now()) {
   for (const [url, plugins] of linkedPlugins()) {
     try {
       const { token, plugins: found } = await inspectPluginLink(url);
       await discardPluginLink(token);
-      for (const plugin of plugins) {
-        const latest = found.find((entry) => entry.manifest.id === plugin.id)?.manifest;
-        const previousVersion = plugin.update?.version ?? null;
-        const nextUpdate = latest && latest.version !== plugin.manifest?.version ? latest : null;
-        savePluginUpdate(plugin.id, nextUpdate);
-        if (nextUpdate) {
-          if (nextUpdate.version !== previousVersion) {
-            notifyAdminsOfPluginUpdate(plugin.id, nextUpdate, plugin.manifest?.version ?? null);
-          }
-        } else {
-          clearPluginUpdateNotifications(plugin.id);
-        }
-      }
+      for (const plugin of plugins) reconcilePluginUpdate(plugin, found);
     } catch (error) {
       logger.warn("plugins", "Couldn't check for plugin updates", {
         url,

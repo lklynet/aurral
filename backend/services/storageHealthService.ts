@@ -222,7 +222,7 @@ async function getFilesystemSpace(dirPath: string) {
   try {
     const stats = await fs.statfs(dirPath);
     const blockSize = Number(stats.bsize || stats.frsize || 0);
-    const availableBlocks = Number(stats.bavail ?? stats.bfree ?? 0);
+    const availableBlocks = Number(stats.bavail);
     const totalBlocks = Number(stats.blocks || 0);
     if (!Number.isFinite(blockSize) || blockSize <= 0) return null;
     return {
@@ -291,23 +291,26 @@ async function runDownloadTransferProbe(sourceDir: string, targetRoot: string) {
   }
 }
 
+function resolveSectionStatus(
+  steps: StorageHealthStep[],
+  skipped: boolean,
+): StorageHealthSection["status"] {
+  if (skipped) return "skip";
+  if (steps.some((entry) => entry.status === "fail")) return "fail";
+  if (steps.some((entry) => entry.status === "warn")) return "warn";
+  return "pass";
+}
+
 function buildSection(
   id: string,
   title: string,
   steps: StorageHealthStep[],
   { skipped = false, skipReason = null }: { skipped?: boolean; skipReason?: string | null } = {},
 ): StorageHealthSection {
-  const status = skipped
-    ? "skip"
-    : steps.some((entry) => entry.status === "fail")
-      ? "fail"
-      : steps.some((entry) => entry.status === "warn")
-        ? "warn"
-        : "pass";
   return {
     id,
     title,
-    status,
+    status: resolveSectionStatus(steps, skipped),
     steps,
     skipReason,
   };
@@ -562,19 +565,66 @@ type DownloadClientSectionOptions = {
   extraSteps?: ((connection: DownloadClientConnection) => StorageHealthStep[]) | null;
 };
 
-async function checkDownloadClientSection({
-  client,
-  key,
-  title,
-  isEnabled,
-  skipReason,
-  resolveCompletedPath,
-  missingPathFix,
-  pathFix,
-  connectionLabel = `Connected to ${title}`,
-  extraSteps = null,
-}: DownloadClientSectionOptions) {
-  const integrations: StoredIntegrations = dbOps.getSettings()?.integrations || {};
+async function appendDownloadClientPathSteps(
+  steps: StorageHealthStep[],
+  options: DownloadClientSectionOptions,
+  completedPath: string,
+) {
+  const { key, title, missingPathFix, pathFix } = options;
+  if (!completedPath) {
+    steps.push(
+      healthStep("path-reported", "warn", `${title} completed folder is configured`, {
+        fix: missingPathFix,
+      }),
+    );
+    return;
+  }
+
+  steps.push(
+    healthStep("path-reported", "pass", `${title} completed folder is configured`, {
+      detail: completedPath,
+    }),
+  );
+
+  const readablePath = await checkPathReadable(completedPath, key);
+  if (!readablePath) {
+    steps.push(
+      healthStep("path-readable", "fail", `Aurral can read ${title} completed files`, {
+        detail: completedPath,
+        fix: pathFix(completedPath),
+      }),
+    );
+    return;
+  }
+
+  steps.push(
+    healthStep("path-readable", "pass", `Aurral can read ${title} completed files`, {
+      detail: formatPathAccessDetail(completedPath, readablePath),
+    }),
+  );
+
+  const transferProbe = await runDownloadTransferProbe(readablePath, resolveDownloadRoot());
+  if (!transferProbe.ok) {
+    steps.push(
+      healthStep("transfer", "fail", `Aurral can transfer ${title} completed files`, {
+        detail: transferProbe.detail,
+        fix: `${pathFix(completedPath)} Also verify that Aurral can create and remove files in the completed folder and has enough free space at the destination.`,
+      }),
+    );
+    return;
+  }
+
+  steps.push(
+    healthStep("transfer", "pass", `Aurral can transfer ${title} completed files`, {
+      detail: transferProbe.detail,
+    }),
+  );
+}
+
+async function checkDownloadClientSection(options: DownloadClientSectionOptions) {
+  const { client, key, title, isEnabled, skipReason, resolveCompletedPath, extraSteps } = options;
+  const connectionLabel = options.connectionLabel ?? `Connected to ${title}`;
+  const integrations: StoredIntegrations = dbOps.getSettings().integrations;
   const config: DownloadClientConfig = integrations[key] || {};
 
   if (!isEnabled(config) || !client.isConfigured()) {
@@ -584,7 +634,7 @@ async function checkDownloadClientSection({
     });
   }
 
-  const steps = [];
+  const steps: StorageHealthStep[] = [];
   const connection = await client.testConnection({ force: true });
   if (!connection.ok) {
     steps.push(
@@ -610,55 +660,7 @@ async function checkDownloadClientSection({
     }
   }
 
-  const completedPath = resolveCompletedPath(config, connection);
-  if (!completedPath) {
-    steps.push(
-      healthStep("path-reported", "warn", `${title} completed folder is configured`, {
-        fix: missingPathFix,
-      }),
-    );
-    return buildSection(key, title, steps);
-  }
-
-  steps.push(
-    healthStep("path-reported", "pass", `${title} completed folder is configured`, {
-      detail: completedPath,
-    }),
-  );
-
-  const readablePath = await checkPathReadable(completedPath, key);
-  if (!readablePath) {
-    steps.push(
-      healthStep("path-readable", "fail", `Aurral can read ${title} completed files`, {
-        detail: completedPath,
-        fix: pathFix(completedPath),
-      }),
-    );
-    return buildSection(key, title, steps);
-  }
-
-  steps.push(
-    healthStep("path-readable", "pass", `Aurral can read ${title} completed files`, {
-      detail: formatPathAccessDetail(completedPath, readablePath),
-    }),
-  );
-
-  const transferProbe = await runDownloadTransferProbe(readablePath, resolveDownloadRoot());
-  if (!transferProbe.ok) {
-    steps.push(
-      healthStep("transfer", "fail", `Aurral can transfer ${title} completed files`, {
-        detail: transferProbe.detail,
-        fix: `${pathFix(completedPath)} Also verify that Aurral can create and remove files in the completed folder and has enough free space at the destination.`,
-      }),
-    );
-  } else {
-    steps.push(
-      healthStep("transfer", "pass", `Aurral can transfer ${title} completed files`, {
-        detail: transferProbe.detail,
-      }),
-    );
-  }
-
+  await appendDownloadClientPathSteps(steps, options, resolveCompletedPath(config, connection));
   return buildSection(key, title, steps);
 }
 
@@ -750,6 +752,17 @@ async function checkTidarrSection() {
   });
 }
 
+async function hasReadableTrackFile(
+  files: ReturnType<typeof getLibraryTrackSample>["tracks"][number]["files"],
+) {
+  for (const file of files) {
+    if (file.available && file.path && (await checkPathReadable(file.path, file.source))) {
+      return true;
+    }
+  }
+  return false;
+}
+
 async function checkNativePlaybackSection() {
   const trackCount = getLibraryTrackCount({ availableOnly: true });
   if (trackCount === 0) {
@@ -764,16 +777,9 @@ async function checkNativePlaybackSection() {
     availableOnly: true,
     limit: MEDIA_HEALTH_SAMPLE_LIMIT,
   }).tracks;
-  const missing = [];
+  const missing: string[] = [];
   for (const track of sample) {
-    let readable = false;
-    for (const file of track.files || []) {
-      if (file.available && file.path && (await checkPathReadable(file.path, file.source))) {
-        readable = true;
-        break;
-      }
-    }
-    if (!readable) {
+    if (!(await hasReadableTrackFile(track.files))) {
       missing.push(track.title || "Unknown Track");
     }
   }

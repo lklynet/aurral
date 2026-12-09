@@ -27,6 +27,7 @@ const RAIL_WIDTH_MAX = 480;
 const RAIL_WIDTH_DEFAULT = 352;
 
 export const PANEL_VIEWS = [
+  { id: "now", label: "Now" },
   { id: "queue", label: "Queue" },
   { id: "lyrics", label: "Lyrics" },
   { id: "friends", label: "Friends" },
@@ -83,7 +84,7 @@ function useRailWidth() {
         startX: event.clientX,
         startWidth: Math.min(widthRef.current, railWidthMax()),
       };
-      event.currentTarget.setPointerCapture?.(event.pointerId);
+      event.currentTarget.setPointerCapture(event.pointerId);
       setResizing(true);
     },
     onPointerMove: (event: ReactPointerEvent<HTMLDivElement>) => {
@@ -95,7 +96,7 @@ function useRailWidth() {
       const session = sessionRef.current;
       if (!session || session.pointerId !== event.pointerId) return;
       sessionRef.current = null;
-      if (event.currentTarget.hasPointerCapture?.(event.pointerId)) {
+      if (event.currentTarget.hasPointerCapture(event.pointerId)) {
         event.currentTarget.releasePointerCapture(event.pointerId);
       }
       setResizing(false);
@@ -126,7 +127,7 @@ export function usePlayerRail() {
     () => window.matchMedia(DOCKED_QUERY).matches && readStored(RAIL_OPEN_KEY) === "true",
   );
   const [view, setViewState] = useState<PlayerPanelView>(
-    () => PANEL_VIEWS.find((entry) => entry.id === readStored(RAIL_VIEW_KEY))?.id ?? "queue",
+    () => PANEL_VIEWS.find((entry) => entry.id === readStored(RAIL_VIEW_KEY))?.id ?? "now",
   );
 
   const setOpen = useCallback(

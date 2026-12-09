@@ -77,6 +77,31 @@ export async function findMatchingLanServer(
   });
 }
 
+function isMatchingDesktopLanServer(server: ServerProbe | null, instanceId: string) {
+  return (
+    server !== null &&
+    server.connectInstanceId === instanceId &&
+    server.features.includes(DESKTOP_API_FEATURE)
+  );
+}
+
+async function resolveLanOrConnect(
+  lanHints: readonly string[] | undefined,
+  connectUrl: string,
+  instanceId: string,
+  safeProbe: ServerProbeFn,
+  exclude?: string,
+) {
+  const connectPromise = safeProbe(connectUrl);
+  const lan = await findMatchingLanServer(lanHints, instanceId, safeProbe, {
+    timeoutMs: LAN_STARTUP_TIMEOUT_MS,
+    exclude,
+  });
+  if (lan) return lan;
+  const remote = await connectPromise;
+  return remote ? { address: connectUrl, server: remote } : null;
+}
+
 export async function resolveServerConnection(
   saved: Pick<SavedServer, "address" | "instanceId" | "connectUrl" | "lanHints">,
   probe: ServerProbeFn,
@@ -91,24 +116,12 @@ export async function resolveServerConnection(
   }
 
   const { connectUrl, instanceId } = saved;
-
   if (saved.address !== connectUrl) {
     const current = await safeProbe(saved.address, LAN_CURRENT_TIMEOUT_MS);
-    if (
-      current &&
-      current.connectInstanceId === instanceId &&
-      current.features.includes(DESKTOP_API_FEATURE)
-    ) {
+    if (isMatchingDesktopLanServer(current, instanceId) && current) {
       return { address: saved.address, server: current };
     }
-    const connectPromise = safeProbe(connectUrl);
-    const otherLan = await findMatchingLanServer(saved.lanHints, instanceId, safeProbe, {
-      timeoutMs: LAN_STARTUP_TIMEOUT_MS,
-      exclude: saved.address,
-    });
-    if (otherLan) return otherLan;
-    const remote = await connectPromise;
-    return remote ? { address: connectUrl, server: remote } : null;
+    return resolveLanOrConnect(saved.lanHints, connectUrl, instanceId, safeProbe, saved.address);
   }
 
   const lanCandidates = validLanHints(saved.lanHints, connectUrl);
@@ -116,12 +129,5 @@ export async function resolveServerConnection(
     const remote = await safeProbe(connectUrl);
     return remote ? { address: connectUrl, server: remote } : null;
   }
-
-  const connectPromise = safeProbe(connectUrl);
-  const lan = await findMatchingLanServer(lanCandidates, instanceId, safeProbe, {
-    timeoutMs: LAN_STARTUP_TIMEOUT_MS,
-  });
-  if (lan) return lan;
-  const remote = await connectPromise;
-  return remote ? { address: connectUrl, server: remote } : null;
+  return resolveLanOrConnect(lanCandidates, connectUrl, instanceId, safeProbe);
 }

@@ -10,7 +10,6 @@ import {
   normalizeScheduleTime,
   normalizeTextList,
   normalizeYearRange,
-  type FlowSource,
 } from "../../lib/flows.ts";
 import { isRecord } from "../../lib/isRecord.ts";
 import {
@@ -20,10 +19,7 @@ import {
   VARIOUS_ARTISTS_MBID,
 } from "../../lib/artistCredit.ts";
 import { yearFirstReleaseDate } from "../../lib/releaseDate.ts";
-import {
-  dedupePlaylistTracks,
-  type PlaylistTrackInput,
-} from "../services/playlists/playlistTracks.ts";
+import { dedupePlaylistTracks } from "../services/playlists/playlistTracks.ts";
 import type { LibraryAlbumsRow, LibraryTracksRow, SettingsRow, UsersRow } from "../db/rows.ts";
 
 type Migration = (db: Database.Database) => void;
@@ -215,6 +211,9 @@ const dropUnusedSettings: Migration = (db) =>
       WHERE key = 'inbox' AND json_valid(value);
   `);
 
+const readTrimmedString = (record: Record<string, unknown>, key: string) =>
+  typeof record[key] === "string" ? record[key].trim() : "";
+
 // Gotify is a webhook to its /message endpoint. Its token is stored encrypted
 // the same way webhook header values are, so it moves over as it is.
 const moveGotifyToWebhook: Migration = (db) => {
@@ -230,16 +229,18 @@ const moveGotifyToWebhook: Migration = (db) => {
   }
   if (!isRecord(integrations) || !("gotify" in integrations)) return;
   const { gotify, ...rest } = integrations;
-  const url = isRecord(gotify) && typeof gotify.url === "string" ? gotify.url.trim() : "";
-  const token = isRecord(gotify) && typeof gotify.token === "string" ? gotify.token.trim() : "";
   const webhooks = Array.isArray(rest.webhooks) ? rest.webhooks : [];
-  if (isRecord(gotify) && url && token) {
-    webhooks.push({
-      url: `${url.replace(/\/+$/, "")}/message`,
-      headers: [{ key: "X-Gotify-Key", value: token }],
-      body: '{"title":"$title","message":"$message","priority":5}',
-      events: NOTIFICATION_EVENTS.filter((event) => gotify[event] === true),
-    });
+  if (isRecord(gotify)) {
+    const url = readTrimmedString(gotify, "url");
+    const token = readTrimmedString(gotify, "token");
+    if (url && token) {
+      webhooks.push({
+        url: `${url.replace(/\/+$/, "")}/message`,
+        headers: [{ key: "X-Gotify-Key", value: token }],
+        body: '{"title":"$title","message":"$message","priority":5}',
+        events: NOTIFICATION_EVENTS.filter((event) => gotify[event] === true),
+      });
+    }
   }
   db.prepare("UPDATE settings SET value = ? WHERE key = 'integrations'").run(
     JSON.stringify({ ...rest, webhooks }),
@@ -340,6 +341,16 @@ const renewSessionsOnUse: Migration = (db) => {
   }
 };
 
+function restoredTrackArtistCredit(row: Pick<LibraryTracksRow, "artist_name" | "metadata_json">) {
+  const metadata: unknown = JSON.parse(row.metadata_json ?? "null");
+  if (!isRecord(metadata) || !isRecord(metadata.tags)) return null;
+  const current = String(row.artist_name ?? "").trim();
+  const tagged = String(metadata.tags.artist ?? metadata.tags.albumartist ?? "").trim();
+  if (current && current.toLocaleLowerCase() !== tagged.toLocaleLowerCase()) return null;
+  const credit = trackArtistCreditFromTags(metadata.tags.artist, metadata.tags.artists);
+  return credit && credit !== current ? credit : null;
+}
+
 const restoreStoredTrackArtistCredits: Migration = (db) => {
   const rows = db
     .prepare<
@@ -354,13 +365,8 @@ const restoreStoredTrackArtistCredits: Migration = (db) => {
   );
   let changed = false;
   for (const row of rows) {
-    const metadata: unknown = JSON.parse(row.metadata_json ?? "null");
-    if (!isRecord(metadata) || !isRecord(metadata.tags)) continue;
-    const current = String(row.artist_name ?? "").trim();
-    const tagged = String(metadata.tags.artist ?? metadata.tags.albumartist ?? "").trim();
-    if (current && current.toLocaleLowerCase() !== tagged.toLocaleLowerCase()) continue;
-    const credit = trackArtistCreditFromTags(metadata.tags.artist, metadata.tags.artists);
-    if (!credit || credit === current) continue;
+    const credit = restoredTrackArtistCredit(row);
+    if (!credit) continue;
     update.run(credit, row.id);
     changed = true;
   }
@@ -889,8 +895,8 @@ const addTrackArtistMbids: Migration = (db) => {
         parsed = row.raw_ids;
       }
     }
-    const mbids = artistMbidsFromTag(parsed);
-    if (mbids.length > 0) update.run(mbids[0]!, JSON.stringify(mbids), row.id);
+    const [firstMbid] = artistMbidsFromTag(parsed);
+    if (firstMbid) update.run(firstMbid, JSON.stringify(artistMbidsFromTag(parsed)), row.id);
   }
 };
 
@@ -1057,29 +1063,26 @@ const storePlaylistsInTables: Migration = (db) => {
       ?, ?
     )
   `);
+  const trimOrNull = (value: unknown) => String(value || "").trim() || null;
+  const trimOrDefault = (value: unknown, fallback: string) => trimOrNull(value) ?? fallback;
   const storedFlows = parseArray("flows");
   storedFlows.forEach((flow, position) => {
-    const id = String(flow.id || "").trim() || randomUUID();
-    const name = String(flow.name || "").trim() || "Flow";
     const rawSize = Number(flow.size);
     const size = Number.isFinite(rawSize) ? Math.max(Math.round(rawSize), 1) : DEFAULT_FLOW_SIZE;
-    const mix = normalizeFlowMix(
-      isRecord(flow.mix) ? (flow.mix as Partial<Record<FlowSource, unknown>>) : null,
-    );
+    const mix = normalizeFlowMix(isRecord(flow.mix) ? flow.mix : null);
     const { yearFrom, yearTo } = normalizeYearRange(flow.yearFrom, flow.yearTo);
-    const createdAt = finiteInt(flow.createdAt) ?? Date.now();
     insertFlow.run(
-      id,
-      name,
+      trimOrDefault(flow.id, randomUUID()),
+      trimOrDefault(flow.name, "Flow"),
       positiveInt(flow.ownerUserId),
-      flow.enabled === true ? 1 : 0,
-      flow.autoDownload !== false ? 1 : 0,
-      flow.recordHistory !== false ? 1 : 0,
-      flow.showInLibrary === true ? 1 : 0,
+      Number(flow.enabled === true),
+      Number(flow.autoDownload !== false),
+      Number(flow.recordHistory !== false),
+      Number(flow.showInLibrary === true),
       JSON.stringify(normalizeScheduleDays(flow.scheduleDays)),
       normalizeScheduleTime(flow.scheduleTime),
-      flow.deepDive === true ? 1 : 0,
-      flow.recentListening === true ? 1 : 0,
+      Number(flow.deepDive === true),
+      Number(flow.recentListening === true),
       yearFrom,
       yearTo,
       finiteInt(flow.nextRunAt),
@@ -1089,10 +1092,10 @@ const storePlaylistsInTables: Migration = (db) => {
       JSON.stringify(normalizeTextList(flow.tags)),
       JSON.stringify(normalizeTextList(flow.excludeTags)),
       JSON.stringify(normalizeTextList(flow.relatedArtists)),
-      String(flow.discoverPresetId || "").trim() || null,
-      String(flow.description || "").trim() || null,
-      String(flow.lidarrFeedToken || "").trim() || null,
-      createdAt,
+      trimOrNull(flow.discoverPresetId),
+      trimOrNull(flow.description),
+      trimOrNull(flow.lidarrFeedToken),
+      finiteInt(flow.createdAt) ?? Date.now(),
       position,
     );
   });
@@ -1130,68 +1133,62 @@ const storePlaylistsInTables: Migration = (db) => {
     "SELECT 1 FROM library_albums WHERE id = ?",
   );
 
+  const resolveTrackLibraryLink = (track: ReturnType<typeof dedupePlaylistTracks>[number]) => {
+    const existingTrackId =
+      track.libraryTrackId && hasTrackStmt.get(track.libraryTrackId) ? track.libraryTrackId : null;
+    const existingAlbumId =
+      track.libraryAlbumId && hasAlbumStmt.get(track.libraryAlbumId) ? track.libraryAlbumId : null;
+    if (existingTrackId != null || !track.canonicalJobId) {
+      return { libraryTrackId: existingTrackId, libraryAlbumId: existingAlbumId };
+    }
+    const linked = libraryMediaByJob.get(track.canonicalJobId);
+    return linked
+      ? { libraryTrackId: linked.track_id, libraryAlbumId: linked.album_id }
+      : { libraryTrackId: null, libraryAlbumId: existingAlbumId };
+  };
+
+  const migratePlaylistMembers = (id: string, ownerUserId: number | null, rawMembers: unknown) => {
+    if (!Array.isArray(rawMembers)) return;
+    for (const rawMemberId of rawMembers) {
+      const memberId = positiveInt(rawMemberId);
+      if (memberId != null && memberId !== ownerUserId) insertMember.run(id, memberId);
+    }
+  };
+
   const storedPlaylists = parseArray("staticPlaylists");
   const usedMembershipIds = new Set<string>();
   storedPlaylists.forEach((playlist, position) => {
-    const id = String(playlist.id || "").trim() || randomUUID();
-    const name = String(playlist.name || "").trim() || "Playlist";
+    const id = trimOrDefault(playlist.id, randomUUID());
     const ownerUserId = positiveInt(playlist.ownerUserId);
     const createdAt = finiteInt(playlist.createdAt) ?? Date.now();
-    const importedAt = finiteInt(playlist.importedAt) ?? Date.now();
-    const updatedAt = finiteInt(playlist.updatedAt) ?? createdAt;
-    const importSourceJson =
-      playlist.importSource && isRecord(playlist.importSource)
-        ? JSON.stringify(playlist.importSource)
-        : null;
+    const importSourceJson = isRecord(playlist.importSource)
+      ? JSON.stringify(playlist.importSource)
+      : null;
     insertPlaylist.run(
       id,
-      name,
+      trimOrDefault(playlist.name, "Playlist"),
       ownerUserId,
-      String(playlist.sourceName || "").trim() || null,
-      String(playlist.sourceFlowId || "").trim() || null,
-      String(playlist.discoverPresetId || "").trim() || null,
-      String(playlist.description || "").trim() || null,
+      trimOrNull(playlist.sourceName),
+      trimOrNull(playlist.sourceFlowId),
+      trimOrNull(playlist.discoverPresetId),
+      trimOrNull(playlist.description),
       importSourceJson,
-      playlist.recordHistory !== false ? 1 : 0,
-      playlist.showTrackAvailability === true ? 1 : 0,
-      importedAt,
+      Number(playlist.recordHistory !== false),
+      Number(playlist.showTrackAvailability === true),
+      finiteInt(playlist.importedAt) ?? Date.now(),
       createdAt,
-      updatedAt,
+      finiteInt(playlist.updatedAt) ?? createdAt,
       position,
     );
-    if (Array.isArray(playlist.memberUserIds)) {
-      for (const rawMemberId of playlist.memberUserIds) {
-        const memberId = positiveInt(rawMemberId);
-        if (memberId != null && memberId !== ownerUserId) {
-          insertMember.run(id, memberId);
-        }
-      }
-    }
-    const rawTracks = Array.isArray(playlist.tracks)
-      ? (playlist.tracks as PlaylistTrackInput[])
-      : [];
-    const tracks = dedupePlaylistTracks(rawTracks);
-    tracks.forEach((track, trackPosition) => {
+    migratePlaylistMembers(id, ownerUserId, playlist.memberUserIds);
+    const rawTracks = Array.isArray(playlist.tracks) ? playlist.tracks.filter(isRecord) : [];
+    dedupePlaylistTracks(rawTracks).forEach((track, trackPosition) => {
       const membershipId =
         track.membershipId && !usedMembershipIds.has(track.membershipId)
           ? track.membershipId
           : randomUUID();
       usedMembershipIds.add(membershipId);
-      let libraryTrackId =
-        track.libraryTrackId && hasTrackStmt.get(track.libraryTrackId)
-          ? track.libraryTrackId
-          : null;
-      let libraryAlbumId =
-        track.libraryAlbumId && hasAlbumStmt.get(track.libraryAlbumId)
-          ? track.libraryAlbumId
-          : null;
-      if (libraryTrackId == null && track.canonicalJobId) {
-        const linked = libraryMediaByJob.get(track.canonicalJobId);
-        if (linked) {
-          libraryTrackId = linked.track_id;
-          libraryAlbumId = linked.album_id;
-        }
-      }
+      const { libraryTrackId, libraryAlbumId } = resolveTrackLibraryLink(track);
       insertTrack.run(
         membershipId,
         id,
@@ -1223,6 +1220,88 @@ const storePlaylistsInTables: Migration = (db) => {
   db.exec("DELETE FROM settings WHERE key IN ('flows', 'staticPlaylists')");
 };
 
+function migrateActiveDownloadAttempts(db: Database.Database) {
+  const attemptRows = db
+    .prepare<[], Pick<SettingsRow, "key" | "value">>(
+      "SELECT key, value FROM settings WHERE key LIKE 'activeDownloadAttempt:%'",
+    )
+    .all();
+  const setAttempt = db.prepare<[string | null, string]>(
+    "UPDATE download_jobs SET active_attempt_id = ? WHERE id = ?",
+  );
+  for (const row of attemptRows) {
+    const jobId = String(row.key || "").slice("activeDownloadAttempt:".length);
+    if (!jobId) continue;
+    try {
+      const parsed: unknown = JSON.parse(row.value);
+      if (typeof parsed === "string" && parsed.trim()) setAttempt.run(parsed.trim(), jobId);
+    } catch {}
+  }
+  db.exec("DELETE FROM settings WHERE key LIKE 'activeDownloadAttempt:%'");
+}
+
+function parseDeniedEntries(raw: string): [string, string][] {
+  let entries: unknown;
+  try {
+    entries = JSON.parse(raw);
+  } catch {
+    return [];
+  }
+  if (!Array.isArray(entries)) return [];
+  const pairs: [string, string][] = [];
+  for (const entry of entries) {
+    if (!Array.isArray(entry) || entry.length < 2) continue;
+    const source = String(entry[0] || "")
+      .trim()
+      .toLowerCase();
+    const key = String(entry[1] || "").trim();
+    if (source && key) pairs.push([source, key]);
+  }
+  return pairs;
+}
+
+function migrateDeniedRemoteSources(db: Database.Database) {
+  const deniedRows = db
+    .prepare<
+      [],
+      {
+        artist_name: string;
+        track_name: string;
+        track_mbid: string | null;
+        album_mbid: string | null;
+        denied_remote_sources: string;
+      }
+    >(
+      `SELECT artist_name, track_name, track_mbid, album_mbid, denied_remote_sources
+       FROM download_jobs
+       WHERE denied_remote_sources IS NOT NULL AND denied_remote_sources != '' AND denied_remote_sources != '[]'`,
+    )
+    .all();
+  const insertRejected = db.prepare<[string, string, string, number]>(
+    `INSERT OR IGNORE INTO rejected_download_sources (target_key, source, candidate_key, created_at)
+     VALUES (?, ?, ?, ?)`,
+  );
+  const now = Date.now();
+  const lowerTrim = (value: unknown) =>
+    String(value || "")
+      .trim()
+      .toLowerCase();
+  for (const row of deniedRows) {
+    const pairs = parseDeniedEntries(row.denied_remote_sources);
+    if (pairs.length === 0) continue;
+    const trackMbid = lowerTrim(row.track_mbid);
+    const albumMbid = lowerTrim(row.album_mbid);
+    const trackKey = trackMbid
+      ? `recording:${trackMbid}`
+      : `track:${lowerTrim(row.artist_name)}\0${lowerTrim(row.track_name)}`;
+    for (const [source, key] of pairs) {
+      const targetKey = key.startsWith("album:") && albumMbid ? `album:${albumMbid}` : trackKey;
+      insertRejected.run(targetKey, source, key, now);
+    }
+  }
+  db.exec("ALTER TABLE download_jobs DROP COLUMN denied_remote_sources");
+}
+
 const simplifyDownloadJobState: Migration = (db) => {
   const hasColumn = db.prepare<[string], { 1: number }>(
     "SELECT 1 FROM pragma_table_info('download_jobs') WHERE name = ?",
@@ -1247,28 +1326,7 @@ const simplifyDownloadJobState: Migration = (db) => {
     );
   `);
 
-  const attemptRows = db
-    .prepare<[], Pick<SettingsRow, "key" | "value">>(
-      "SELECT key, value FROM settings WHERE key LIKE 'activeDownloadAttempt:%'",
-    )
-    .all();
-  const setAttempt = db.prepare<[string | null, string]>(
-    "UPDATE download_jobs SET active_attempt_id = ? WHERE id = ?",
-  );
-  for (const row of attemptRows) {
-    const jobId = String(row.key || "").slice("activeDownloadAttempt:".length);
-    if (!jobId) continue;
-    let parsed: unknown = null;
-    try {
-      parsed = JSON.parse(row.value);
-    } catch {
-      parsed = null;
-    }
-    if (typeof parsed === "string" && parsed.trim()) {
-      setAttempt.run(parsed.trim(), jobId);
-    }
-  }
-  db.exec("DELETE FROM settings WHERE key LIKE 'activeDownloadAttempt:%'");
+  migrateActiveDownloadAttempts(db);
 
   if (
     db
@@ -1288,62 +1346,7 @@ const simplifyDownloadJobState: Migration = (db) => {
     `);
   }
 
-  if (hasColumn.get("denied_remote_sources")) {
-    const deniedRows = db
-      .prepare<
-        [],
-        {
-          artist_name: string;
-          track_name: string;
-          track_mbid: string | null;
-          album_mbid: string | null;
-          denied_remote_sources: string;
-        }
-      >(
-        `SELECT artist_name, track_name, track_mbid, album_mbid, denied_remote_sources
-         FROM download_jobs
-         WHERE denied_remote_sources IS NOT NULL AND denied_remote_sources != '' AND denied_remote_sources != '[]'`,
-      )
-      .all();
-    const insertRejected = db.prepare<[string, string, string, number]>(
-      `INSERT OR IGNORE INTO rejected_download_sources (target_key, source, candidate_key, created_at)
-       VALUES (?, ?, ?, ?)`,
-    );
-    const now = Date.now();
-    for (const row of deniedRows) {
-      let entries: unknown;
-      try {
-        entries = JSON.parse(row.denied_remote_sources);
-      } catch {
-        continue;
-      }
-      if (!Array.isArray(entries)) continue;
-      const trackMbid = String(row.track_mbid || "")
-        .trim()
-        .toLowerCase();
-      const albumMbid = String(row.album_mbid || "")
-        .trim()
-        .toLowerCase();
-      const trackKey = trackMbid
-        ? `recording:${trackMbid}`
-        : `track:${String(row.artist_name || "")
-            .trim()
-            .toLowerCase()}\0${String(row.track_name || "")
-            .trim()
-            .toLowerCase()}`;
-      for (const entry of entries) {
-        if (!Array.isArray(entry) || entry.length < 2) continue;
-        const source = String(entry[0] || "")
-          .trim()
-          .toLowerCase();
-        const key = String(entry[1] || "").trim();
-        if (!source || !key) continue;
-        const targetKey = key.startsWith("album:") && albumMbid ? `album:${albumMbid}` : trackKey;
-        insertRejected.run(targetKey, source, key, now);
-      }
-    }
-    db.exec("ALTER TABLE download_jobs DROP COLUMN denied_remote_sources");
-  }
+  if (hasColumn.get("denied_remote_sources")) migrateDeniedRemoteSources(db);
 };
 
 // Scans stored a WMA file's cover in the tags of its artist, album, and track,
@@ -1366,6 +1369,26 @@ const addJobClaimGeneration: Migration = (db) => {
     db.exec("ALTER TABLE jobs ADD COLUMN claim_generation INTEGER NOT NULL DEFAULT 0");
   }
 };
+
+const indexLibraryUpdatedAt: Migration = (db) => {
+  db.exec(`
+    CREATE INDEX IF NOT EXISTS idx_library_artists_updated_at ON library_artists (updated_at);
+    CREATE INDEX IF NOT EXISTS idx_library_albums_updated_at ON library_albums (updated_at);
+    CREATE INDEX IF NOT EXISTS idx_library_tracks_updated_at ON library_tracks (updated_at);
+    CREATE INDEX IF NOT EXISTS idx_library_media_files_updated_at ON library_media_files (updated_at);
+  `);
+};
+
+// Files a full rescan read again and found unchanged, so one cut short
+// resumes past them. Kept apart from library_media_files, whose writes bump
+// the Library and friend-export revisions.
+const storeLibraryScanReads: Migration = (db) =>
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS library_scan_reads (
+      media_file_id INTEGER PRIMARY KEY,
+      scan_id INTEGER NOT NULL
+    );
+  `);
 
 export const migrations: Migration[] = [
   createAurral3Schema,
@@ -1424,6 +1447,8 @@ export const migrations: Migration[] = [
   simplifyDownloadJobState,
   dropStoredCovers,
   addJobClaimGeneration,
+  indexLibraryUpdatedAt,
+  storeLibraryScanReads,
 ];
 
 export function migrate(db: Database.Database, steps: readonly Migration[] = migrations) {

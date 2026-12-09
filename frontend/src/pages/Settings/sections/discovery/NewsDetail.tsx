@@ -176,8 +176,34 @@ export function NewsDetail() {
     return true;
   };
 
+  let feedsContent = (
+    <>
+      {customFeeds.map(({ feed, index }) => (
+        <FeedRow
+          key={feed.id || `${feed.url}-${index}`}
+          feed={feed}
+          onToggle={(enabled) => toggleFeed(index, enabled)}
+          onEdit={() => setEditor({ index, name: feed.name ?? "", url: feed.url })}
+          onDelete={() => updateFeeds(news.feeds.filter((_feed, i) => i !== index))}
+        />
+      ))}
+    </>
+  );
+  if (editor) {
+    feedsContent = (
+      <FeedForm
+        editor={editor}
+        onChange={setEditor}
+        onSubmit={saveFeed}
+        onCancel={() => setEditor(null)}
+      />
+    );
+  } else if (customFeeds.length === 0) {
+    feedsContent = <p className="settings-group__note">No feeds yet.</p>;
+  }
+
   return (
-    <SettingsPage title="News" back="Discovery">
+    <SettingsPage title="News" back="Notifications">
       <SettingsGroup>
         <SettingsRow label="Enabled" htmlFor="news-enabled" help="Artist news from RSS feeds.">
           <PillToggle
@@ -202,26 +228,7 @@ export function NewsDetail() {
           )
         }
       >
-        {editor ? (
-          <FeedForm
-            editor={editor}
-            onChange={setEditor}
-            onSubmit={saveFeed}
-            onCancel={() => setEditor(null)}
-          />
-        ) : customFeeds.length === 0 ? (
-          <p className="settings-group__note">No feeds yet.</p>
-        ) : (
-          customFeeds.map(({ feed, index }) => (
-            <FeedRow
-              key={feed.id || `${feed.url}-${index}`}
-              feed={feed}
-              onToggle={(enabled) => toggleFeed(index, enabled)}
-              onEdit={() => setEditor({ index, name: feed.name ?? "", url: feed.url })}
-              onDelete={() => updateFeeds(news.feeds.filter((_feed, i) => i !== index))}
-            />
-          ))
-        )}
+        {feedsContent}
       </SettingsGroup>
       {GROUPS.map(([id, label]) => {
         const groupEnabled = news.groups[id] !== false;

@@ -46,6 +46,24 @@ function readMbid(bytes) {
   return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`;
 }
 
+function readPayloadNames(bytes, namesStart, shape) {
+  if (bytes.length <= namesStart) return null;
+  let names;
+  try {
+    names = new TextDecoder("utf-8", { fatal: true })
+      .decode(bytes.subarray(namesStart))
+      .split("\0");
+  } catch {
+    return null;
+  }
+  if (names.length !== shape.names.length) return null;
+  const result = {};
+  shape.names.forEach((field, index) => {
+    result[field] = names[index].trim();
+  });
+  return result[shape.names[0]] && result.artistName ? result : null;
+}
+
 export function decodeSharePayload(segment) {
   const bytes = fromBase64Url(segment);
   if (!bytes || bytes.length < 3 || bytes[0] !== PAYLOAD_VERSION) return null;
@@ -61,22 +79,8 @@ export function decodeSharePayload(segment) {
     item[field] = readMbid(bytes.subarray(offset, offset + 16));
     offset += 16;
   }
-  const namesStart = offset;
-  if (bytes.length <= namesStart) return null;
-  let names;
-  try {
-    names = new TextDecoder("utf-8", { fatal: true })
-      .decode(bytes.subarray(namesStart))
-      .split("\0");
-  } catch {
-    return null;
-  }
-  if (names.length !== shape.names.length) return null;
-  shape.names.forEach((field, index) => {
-    item[field] = names[index].trim();
-  });
-  if (!item[shape.names[0]] || !item.artistName) return null;
-  return item;
+  const parsedNames = readPayloadNames(bytes, offset, shape);
+  return parsedNames ? { ...item, ...parsedNames } : null;
 }
 
 const escapeHtml = (value) =>
@@ -150,6 +154,19 @@ const httpsUrl = (value) => {
   }
 };
 
+function pickBestDeezerResult(search, item, results) {
+  let best = null;
+  let bestScore = 0;
+  for (const result of results) {
+    const score = search.score(item, result);
+    if (score > bestScore) {
+      best = result;
+      bestScore = score;
+    }
+  }
+  return best ? { best, bestScore } : null;
+}
+
 export async function findOnDeezer(item) {
   const search = DEEZER_SEARCHES[item.kind];
   if (!search) return {};
@@ -162,16 +179,9 @@ export async function findOnDeezer(item) {
     });
     if (!response.ok) return {};
     const body = await response.json();
-    let best = null;
-    let bestScore = 0;
-    for (const result of Array.isArray(body?.data) ? body.data : []) {
-      const score = search.score(item, result);
-      if (score > bestScore) {
-        best = result;
-        bestScore = score;
-      }
-    }
-    if (!best) return {};
+    const picked = pickBestDeezerResult(search, item, Array.isArray(body?.data) ? body.data : []);
+    if (!picked) return {};
+    const { best, bestScore } = picked;
     const match = search.pick(best, bestScore, item);
     return {
       link: httpsUrl(match.link),
@@ -189,12 +199,10 @@ export async function findOnDeezer(item) {
 }
 
 function parseListen(segment) {
-  const [instanceId, token, extra] = String(segment || "").split(".");
-  if (
-    extra !== undefined ||
-    !INSTANCE_ID_PATTERN.test(instanceId || "") ||
-    !SHARE_TOKEN_PATTERN.test(token || "")
-  ) {
+  const parts = String(segment || "").split(".");
+  if (parts.length !== 2) return null;
+  const [instanceId, token] = parts;
+  if (!INSTANCE_ID_PATTERN.test(instanceId || "") || !SHARE_TOKEN_PATTERN.test(token || "")) {
     return null;
   }
   return { instanceId, token };
@@ -285,46 +293,85 @@ const PLAY_ICON = `<svg class="play-icon" viewBox="0 0 24 24" fill="currentColor
 const PAUSE_ICON = `<svg class="pause-icon" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M6 4h4v16H6zm8 0h4v16h-4z"/></svg>`;
 const SHUFFLE_ICON = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M16 3h5v5M4 20 21 3M21 16v5h-5M15 15l6 6M4 4l5 5"/></svg>`;
 
-function playerSection(tracks, { kind, credit = null, download = null } = {}) {
+function playerActionLabel(previewsOnly, single) {
+  if (previewsOnly) return `Play preview${single ? "" : "s"}`;
+  return single ? "Play" : "Play all";
+}
+
+function renderPlayerTrackRow(track, index, subtitle, previewsOnly) {
+  const durationCell =
+    track.preview && previewsOnly
+      ? ""
+      : `<span class="track-duration">${track.preview ? "Preview" : escapeHtml(formatDuration(track.durationMs))}</span>`;
+  const downloadLink = track.download
+    ? `<a class="track-download" href="${escapeHtml(track.download)}" download aria-label="Download ${escapeHtml(track.title)}">${DOWNLOAD_ICON}</a>`
+    : "";
+  return `<li class="track-row" ${index >= 5 ? "data-extra-track" : ""}>
+    <button type="button" class="track" data-src="${escapeHtml(track.src)}" data-title="${escapeHtml(track.title)}" ${track.preview ? 'data-preview="true"' : ""} aria-current="false" aria-pressed="false" aria-label="Play ${escapeHtml(track.title)}">
+      <span class="track-play">${PLAY_ICON}${PAUSE_ICON}</span><span class="track-text"><span class="track-title">${escapeHtml(track.title)}</span>
+      ${subtitle ? `<span class="track-album">${escapeHtml(subtitle)}</span>` : ""}</span>
+      ${durationCell}
+    </button>${downloadLink}
+  </li>`;
+}
+
+function renderNowPlayingBar(single) {
+  const prevButton = single
+    ? ""
+    : `<button type="button" class="now-button" data-previous aria-label="Previous"><svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M6 5h2v14H6zm3 7 10-7v14z"/></svg></button>`;
+  const nextButton = single
+    ? ""
+    : `<button type="button" class="now-button" data-next aria-label="Next"><svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M16 5h2v14h-2zM5 5l10 7-10 7z"/></svg></button>`;
+  return `<div class="now" data-now hidden>
+      <div class="now-row"><span class="now-title" data-now-title></span>
+        ${prevButton}
+        <button type="button" class="now-button" data-toggle aria-pressed="false" aria-label="Play">${PLAY_ICON}${PAUSE_ICON}</button>
+        ${nextButton}
+      </div>
+      <input class="seek" data-seek type="range" min="0" max="100" step="0.1" value="0" disabled aria-label="Seek" />
+      <div class="times"><span data-elapsed>0:00</span><span data-duration>0:00</span></div>
+    </div>`;
+}
+
+function renderShareActions(label, single, kind, download) {
+  const shuffleButton = single
+    ? ""
+    : `<button type="button" class="action" data-shuffle hidden>${SHUFFLE_ICON}Shuffle</button>`;
+  const downloadMarkup = download
+    ? `<a class="action" href="${escapeHtml(download)}" download>${DOWNLOAD_ICON}${kind === "track" ? "Download" : "Download all"}</a>`
+    : "";
+  return `<div class="share-actions"><button type="button" class="action" data-play-all hidden>${PLAY_ICON}${label}</button>
+      ${shuffleButton}
+      ${downloadMarkup}
+    </div>`;
+}
+
+function playerSection(tracks, options = {}) {
+  const { kind, credit = null, download = null } = options;
   if (!tracks.length) return "";
   const first = tracks.find((track) => !track.preview) || tracks[0];
   const previewsOnly = tracks.every((track) => track.preview);
   const single = tracks.length === 1;
-  const label = previewsOnly ? `Play preview${single ? "" : "s"}` : single ? "Play" : "Play all";
+  const label = playerActionLabel(previewsOnly, single);
   const subtitles = tracks.map(
     (track) =>
       (kind === "artist" && track.albumTitle) ||
       (track.artistName !== credit && matchScore(credit, track.artistName) < 2 && track.artistName),
   );
   const rows = tracks
-    .map(
-      (track, index) => `<li class="track-row" ${index >= 5 ? "data-extra-track" : ""}>
-    <button type="button" class="track" data-src="${escapeHtml(track.src)}" data-title="${escapeHtml(track.title)}" ${track.preview ? 'data-preview="true"' : ""} aria-current="false" aria-pressed="false" aria-label="Play ${escapeHtml(track.title)}">
-      <span class="track-play">${PLAY_ICON}${PAUSE_ICON}</span><span class="track-text"><span class="track-title">${escapeHtml(track.title)}</span>
-      ${subtitles[index] ? `<span class="track-album">${escapeHtml(subtitles[index])}</span>` : ""}</span>
-      ${track.preview && previewsOnly ? "" : `<span class="track-duration">${track.preview ? "Preview" : escapeHtml(formatDuration(track.durationMs))}</span>`}
-    </button>${track.download ? `<a class="track-download" href="${escapeHtml(track.download)}" download aria-label="Download ${escapeHtml(track.title)}">${DOWNLOAD_ICON}</a>` : ""}
-  </li>`,
-    )
+    .map((track, index) => renderPlayerTrackRow(track, index, subtitles[index], previewsOnly))
     .join("");
+  const showAllButton =
+    tracks.length > 5
+      ? `<button type="button" class="text-button" data-show-tracks data-label="View all ${tracks.length} tracks" aria-expanded="false" hidden>View all ${tracks.length} tracks</button>`
+      : "";
   return `<section class="player" data-player aria-label="${previewsOnly ? "30-second previews" : "Shared tracks"}">
-    <div class="share-actions"><button type="button" class="action" data-play-all hidden>${PLAY_ICON}${label}</button>
-      ${single ? "" : `<button type="button" class="action" data-shuffle hidden>${SHUFFLE_ICON}Shuffle</button>`}
-      ${download ? `<a class="action" href="${escapeHtml(download)}" download>${DOWNLOAD_ICON}${kind === "track" ? "Download" : "Download all"}</a>` : ""}
-    </div>
+    ${renderShareActions(label, single, kind, download)}
     <audio controls preload="none" src="${escapeHtml(first.src)}" aria-label="Shared music player"></audio>
     <ol class="tracks ${kind === "track" && single ? "tracks--single" : ""}">${rows}</ol>
-    ${tracks.length > 5 ? `<button type="button" class="text-button" data-show-tracks data-label="View all ${tracks.length} tracks" aria-expanded="false" hidden>View all ${tracks.length} tracks</button>` : ""}
+    ${showAllButton}
     <p class="note" data-play-status role="status" hidden></p>
-    <div class="now" data-now hidden>
-      <div class="now-row"><span class="now-title" data-now-title></span>
-        ${single ? "" : `<button type="button" class="now-button" data-previous aria-label="Previous"><svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M6 5h2v14H6zm3 7 10-7v14z"/></svg></button>`}
-        <button type="button" class="now-button" data-toggle aria-pressed="false" aria-label="Play">${PLAY_ICON}${PAUSE_ICON}</button>
-        ${single ? "" : `<button type="button" class="now-button" data-next aria-label="Next"><svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M16 5h2v14h-2zM5 5l10 7-10 7z"/></svg></button>`}
-      </div>
-      <input class="seek" data-seek type="range" min="0" max="100" step="0.1" value="0" disabled aria-label="Seek" />
-      <div class="times"><span data-elapsed>0:00</span><span data-duration>0:00</span></div>
-    </div>
+    ${renderNowPlayingBar(single)}
   </section>`;
 }
 
@@ -512,8 +559,50 @@ function manifestPlayer(item, listen, segment, credit) {
   );
 }
 
-function sharePage(item, deezer, url, nonce, listen, segment, catalogPreviews) {
-  const { heading, kicker, byline } = describe(item);
+function shareDescription(item) {
+  if (item.kind === "playlist") return `Listen to the playlist ${item.title}.`;
+  if (item.kind === "artist") return `Listen to ${item.artistName}.`;
+  if (item.kind === "album") return `Listen to the album ${item.title} by ${item.artistName}.`;
+  return `Listen to ${item.title} by ${item.artistName}.`;
+}
+
+function renderShareArt(item, heading, initial, covers, image) {
+  if (covers.length > 1) {
+    return Array.from(
+      { length: 4 },
+      (_, index) =>
+        `<span><img src="https://coverartarchive.org/release-group/${escapeHtml(covers[index % covers.length])}/front-250" alt="" data-fallback="${escapeHtml(initial)}" /></span>`,
+    ).join("");
+  }
+  if (image) {
+    const alt = item.kind === "artist" ? heading : `${heading} cover`;
+    return `<img src="${escapeHtml(image)}" alt="${escapeHtml(alt)}" data-fallback="${escapeHtml(initial)}" />`;
+  }
+  return `<span aria-hidden="true">${escapeHtml(initial)}</span>`;
+}
+
+function renderSharePreview(item, deezer, listen, segment, credit, catalogPreviews) {
+  if (item.tracks?.length) return manifestPlayer(item, listen, segment, credit);
+  if (listen) return listenSection(listen, credit);
+  if (deezer.preview) {
+    return playerSection(
+      [{ title: item.title, artistName: item.artistName, src: deezer.preview, preview: true }],
+      { kind: item.kind, credit },
+    );
+  }
+  return playerSection(
+    catalogPreviews.map((track) => ({ ...track, src: track.preview, preview: true })),
+    { kind: item.kind, credit },
+  );
+}
+
+function artModifierClass(kind, collage) {
+  if (kind === "artist") return " art--round";
+  if (collage) return " art--collage";
+  return "";
+}
+
+function resolveShareCoverMedia(item, deezer) {
   const covers =
     item.kind === "playlist"
       ? [...new Set(item.tracks.map((track) => track.albumMbid).filter(Boolean))].slice(0, 4)
@@ -524,98 +613,90 @@ function sharePage(item, deezer, url, nonce, listen, segment, catalogPreviews) {
       ? `https://coverartarchive.org/release-group/${artMbid}/front-500`
       : null;
   const image = (deezer.artMatches && deezer.art) || coverArt || deezer.art;
-  const initial = heading.trim().charAt(0).toUpperCase() || "♪";
-  const title = byline ? `${heading} by ${byline}` : heading;
-  const description =
-    item.kind === "playlist"
-      ? `Listen to the playlist ${item.title}.`
-      : item.kind === "artist"
-        ? `Listen to ${item.artistName}.`
-        : item.kind === "album"
-          ? `Listen to the album ${item.title} by ${item.artistName}.`
-          : `Listen to ${item.title} by ${item.artistName}.`;
-  const collage = covers.length > 1;
-  const art = collage
-    ? Array.from(
-        { length: 4 },
-        (_, index) =>
-          `<span><img src="https://coverartarchive.org/release-group/${escapeHtml(covers[index % covers.length])}/front-250" alt="" data-fallback="${escapeHtml(initial)}" /></span>`,
-      ).join("")
-    : image
-      ? `<img src="${escapeHtml(image)}" alt="${escapeHtml(item.kind === "artist" ? heading : `${heading} cover`)}" data-fallback="${escapeHtml(initial)}" />`
-      : `<span aria-hidden="true">${escapeHtml(initial)}</span>`;
-  const unavailable =
-    listen === null ? `<p class="unavailable" role="status">Shared files are offline.</p>` : "";
-  const credit = item.kind === "playlist" ? null : item.artistName;
-  const catalogPlayer = playerSection(
-    catalogPreviews.map((track) => ({ ...track, src: track.preview, preview: true })),
-    { kind: item.kind, credit },
-  );
-  const preview = item.tracks?.length
-    ? manifestPlayer(item, listen, segment, credit)
-    : listen
-      ? listenSection(listen, credit)
-      : deezer.preview
-        ? playerSection(
-            [
-              {
-                title: item.title,
-                artistName: item.artistName,
-                src: deezer.preview,
-                preview: true,
-              },
-            ],
-            { kind: item.kind, credit },
-          )
-        : catalogPlayer;
-  const links = listenLinks(item, deezer.link)
+  return { covers, image };
+}
+
+function renderListenSection(item, deezerLink) {
+  if (item.kind === "playlist") return "";
+  const links = listenLinks(item, deezerLink)
     .map(
       ([name, href]) =>
         `<li><a href="${escapeHtml(href)}" target="_blank" rel="noopener noreferrer"><svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true" focusable="false">${SERVICE_ICONS[name]}</svg>${escapeHtml(name)}</a></li>`,
     )
     .join("");
+  return `<section class="listen-section" aria-labelledby="listen-title">
+        <p class="section-title" id="listen-title">Find it on</p>
+        <ul class="listen">${links}</ul>
+      </section>`;
+}
+
+function sharePage(item, deezer, url, nonce, listen, segment, catalogPreviews) {
+  const { heading, kicker, byline } = describe(item);
+  const { covers, image } = resolveShareCoverMedia(item, deezer);
+  const initial = heading.trim().charAt(0).toUpperCase() || "♪";
+  const title = byline ? `${heading} by ${byline}` : heading;
+  const collage = covers.length > 1;
+  const art = renderShareArt(item, heading, initial, covers, image);
+  const unavailable =
+    listen === null ? `<p class="unavailable" role="status">Shared files are offline.</p>` : "";
+  const credit = item.kind === "playlist" ? null : item.artistName;
+  const preview = renderSharePreview(item, deezer, listen, segment, credit, catalogPreviews);
+  const trackCount = item.kind !== "track" ? (item.tracks?.length ?? 0) : 0;
+  const trackCountSuffix = trackCount ? `, ${trackCount} track${trackCount === 1 ? "" : "s"}` : "";
   return page({
     type: OG_TYPES[item.kind],
     script: true,
     menu: aurralMenu(item, url, listen),
     title: `${title} · Aurral`,
-    description,
+    description: shareDescription(item),
     image,
     url,
     nonce,
     body: `<article class="share">
-      <div class="share-head"><div class="art${item.kind === "artist" ? " art--round" : collage ? " art--collage" : ""}">${art}</div>
+      <div class="share-head"><div class="art${artModifierClass(item.kind, collage)}">${art}</div>
       <div class="meta">
         <h1>${escapeHtml(heading)}</h1>
         ${byline ? `<p class="byline">${escapeHtml(byline)}</p>` : ""}
-        <p class="kicker">${escapeHtml(kicker)}${item.kind !== "track" && item.tracks?.length ? `, ${item.tracks.length} track${item.tracks.length === 1 ? "" : "s"}` : ""}</p>
+        <p class="kicker">${escapeHtml(kicker)}${trackCountSuffix}</p>
       </div></div>
       ${unavailable}
       ${preview}
-      ${
-        item.kind === "playlist"
-          ? ""
-          : `<section class="listen-section" aria-labelledby="listen-title">
-        <p class="section-title" id="listen-title">Find it on</p>
-        <ul class="listen">${links}</ul>
-      </section>`
-      }
+      ${renderListenSection(item, deezer.link)}
     </article>`,
   });
+}
+
+async function resolveShareListen(db, hosted, listenRequest) {
+  if (hosted) {
+    return hosted.shareFiles
+      ? await loadSharedFiles(db, hosted.instanceId, hosted.token)
+      : undefined;
+  }
+  if (listenRequest === undefined) return undefined;
+  return listenRequest ? await loadListen(db, listenRequest) : null;
+}
+
+async function resolveShareRequestTarget(segments, db) {
+  const [payload, listenSegment] = segments.length === 1 ? segments[0].split("~") : [];
+  const hosted = segments.length === 1 && !listenSegment ? await getHostedShare(db, payload) : null;
+  const item = hosted?.manifest || (payload ? decodeSharePayload(payload) : null);
+  const listenRequest = listenSegment === undefined ? undefined : parseListen(listenSegment);
+  return { hosted, item, listenRequest };
+}
+
+function sharePathSegments(params) {
+  return Array.isArray(params?.path) ? params.path : [params?.path].filter(Boolean);
 }
 
 export async function onRequest({ request, params, env }) {
   if (request.method !== "GET" && request.method !== "HEAD") {
     return new Response("Method not allowed", { status: 405, headers: { Allow: "GET, HEAD" } });
   }
-  const segments = Array.isArray(params?.path) ? params.path : [params?.path].filter(Boolean);
+  const segments = sharePathSegments(params);
   if (!segments.length) return Response.redirect(new URL("/", request.url).toString(), 302);
   const nonce = crypto.randomUUID().replace(/-/g, "");
-  const [payload, listenSegment] = segments.length === 1 ? segments[0].split("~") : [];
-  const hosted =
-    segments.length === 1 && !listenSegment ? await getHostedShare(env?.SHARE_DB, payload) : null;
-  const item = hosted?.manifest || (payload ? decodeSharePayload(payload) : null);
-  const listenRequest = listenSegment === undefined ? undefined : parseListen(listenSegment);
+  const db = env?.SHARE_DB;
+  const { hosted, item, listenRequest } = await resolveShareRequestTarget(segments, db);
   if (!item) {
     return new Response(notFoundPage(request.url, nonce), {
       status: 404,
@@ -624,25 +705,18 @@ export async function onRequest({ request, params, env }) {
   }
   const [deezer, listen] = await Promise.all([
     findOnDeezer(item),
-    hosted
-      ? hosted.shareFiles
-        ? loadSharedFiles(env?.SHARE_DB, hosted.instanceId, hosted.token)
-        : undefined
-      : listenRequest === undefined
-        ? undefined
-        : listenRequest && loadListen(env?.SHARE_DB, listenRequest),
+    resolveShareListen(db, hosted, listenRequest),
   ]);
   const catalogPreviews =
     !item.tracks?.length && !listen ? await findCatalogPreviews(item, deezer) : [];
+  const cacheControl =
+    !hosted && listen === undefined ? `public, max-age=${PAGE_CACHE_SECONDS}` : "private, no-store";
   return new Response(
     sharePage(item, deezer, request.url, nonce, listen, segments[0], catalogPreviews),
     {
       headers: {
         "Content-Type": "text/html; charset=utf-8",
-        "Cache-Control":
-          !hosted && listen === undefined
-            ? `public, max-age=${PAGE_CACHE_SECONDS}`
-            : "private, no-store",
+        "Cache-Control": cacheControl,
         ...securityHeaders(nonce),
       },
     },

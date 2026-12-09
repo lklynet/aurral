@@ -7,6 +7,7 @@ import { getSettingsEncryptionKey } from "../../db/helpers/settings.ts";
 import type { PluginsRow } from "../../db/rows.ts";
 import { resolveDownloadRoot } from "../downloadPaths.ts";
 import {
+  DEFAULT_PLUGIN_PRIORITY,
   pluginDataFolder,
   pluginManifestSchema,
   type PluginEvent,
@@ -26,8 +27,12 @@ export type InstalledPlugin = ReturnType<typeof readRow> & { manifest: PluginMan
 
 const selectAll = db.prepare<[], PluginsRow>("SELECT * FROM plugins ORDER BY id");
 const selectOne = db.prepare<[string], PluginsRow>("SELECT * FROM plugins WHERE id = ?");
-const upsertManifest = db.prepare<[string, string, number]>(`
-  INSERT INTO plugins (id, manifest, updated_at) VALUES (?, ?, ?)
+const selectManifests = db.prepare<[], Pick<PluginsRow, "id" | "manifest">>(
+  "SELECT id, manifest FROM plugins ORDER BY id",
+);
+// A new plugin starts at the priority its manifest asks for. A plugin already stored keeps the one an admin set.
+const upsertManifest = db.prepare<[string, string, number, number]>(`
+  INSERT INTO plugins (id, manifest, updated_at, priority) VALUES (?, ?, ?, ?)
   ON CONFLICT(id) DO UPDATE SET manifest = excluded.manifest, updated_at = excluded.updated_at
 `);
 const clearManifest = db.prepare<[number, string]>(
@@ -214,7 +219,12 @@ export function recordInstalledPlugins(folders: PluginFolder[]) {
       if (!folder.manifest) continue;
       const manifest = JSON.stringify(folder.manifest);
       if (stored.get(folder.id) === manifest) continue;
-      upsertManifest.run(folder.id, manifest, now);
+      upsertManifest.run(
+        folder.id,
+        manifest,
+        now,
+        folder.manifest.priority ?? DEFAULT_PLUGIN_PRIORITY,
+      );
       changed.push(folder.id);
     }
     const installed = new Set(
@@ -311,6 +321,17 @@ export function activePluginSources() {
       upgrades: plugin.manifest.downloadSource?.upgrades === true,
       keeps: plugin.manifest.downloadSource?.keeps === true,
     }));
+}
+
+export function pluginSourceLabels() {
+  return new Map(
+    selectManifests.all().flatMap((row) => {
+      const manifest = row.manifest
+        ? dbHelpers.readJSON(pluginManifestSchema, row.manifest, `plugin ${row.id} manifest`)
+        : null;
+      return manifest ? [[row.id, manifest.name] as const] : [];
+    }),
+  );
 }
 
 export function pluginSourceLabel(source: string) {

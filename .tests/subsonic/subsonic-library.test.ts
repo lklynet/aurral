@@ -451,6 +451,21 @@ test("resolves playlist descriptors to library tracks in bulk", () => {
     format: "flac",
     available: true,
   });
+  // Its title starts with "Mbid Song", but the MBID already identifies the track it stands for.
+  const decoy = upsertLibraryTrack({
+    identityKey: "test-track:Mbid Song (Live)",
+    title: "Mbid Song (Live)",
+    artistName: artistB.name,
+  });
+  linkLibraryAlbumTrack({ albumId: album.id, trackId: decoy.id, trackNumber: 3 });
+  upsertLibraryMediaFile({
+    trackId: decoy.id,
+    albumId: album.id,
+    source: "aurral",
+    path: "/test/Mbid Album/Mbid Song (Live).flac",
+    format: "flac",
+    available: true,
+  });
   const retagged = upsertLibraryTrack({
     identityKey: "test-track:Retagged Song",
     title: "Retagged Song",
@@ -504,6 +519,11 @@ test("resolves playlist descriptors to library tracks in bulk", () => {
   assert.equal(resolved[0]!.track.title, "Old Song");
   assert.equal(resolved[0]!.track.artistName, "Artist A");
   assert.equal(resolved[1]!.track.identityKey, "test-track:Mbid Song");
+  // A track an MBID or file identifies is not looked up by title, so look-alike titles stay unread.
+  assert.equal(
+    resolved[1]!.library.tracks.some((entry) => entry.id === decoy.id),
+    false,
+  );
   assert.equal(resolved[2], null);
   assert.equal(resolved[3], null);
   // Same recording MBID, different title: the canonical track (and its playlist id) still wins.
@@ -522,6 +542,9 @@ test("resolves playlist descriptors to library tracks in bulk", () => {
         trackName: "Retagged Song",
         artistName: "Artist B feat. Guest",
         albumName: "Mbid Album",
+        libraryTrackId: retagged.id,
+        libraryAlbumId: album.id,
+        libraryArtistId: artistB.id,
       },
     },
   );
@@ -534,6 +557,270 @@ test("resolves playlist descriptors to library tracks in bulk", () => {
     available: false,
   });
   assert.equal(libraryTagsByPath([retaggedPath]).size, 0);
+});
+
+test("playlist entries resolve library tracks across punctuation, Deezer suffixes, credits, and album scope", () => {
+  const addLookupTrack = ({
+    key,
+    artistName,
+    title,
+    albumTitle,
+    trackArtistName = artistName,
+  }: {
+    key: string;
+    artistName: string;
+    title: string;
+    albumTitle: string;
+    trackArtistName?: string;
+  }) => {
+    const artist = upsertLibraryArtist({
+      identityKey: `lookup-artist:${key}`,
+      name: artistName,
+    });
+    const album = upsertLibraryAlbum({
+      identityKey: `lookup-album:${key}`,
+      artistId: artist.id,
+      title: albumTitle,
+      albumArtist: artistName,
+    });
+    const track = upsertLibraryTrack({
+      identityKey: `lookup-track:${key}`,
+      title,
+      artistName: trackArtistName,
+    });
+    linkLibraryAlbumTrack({ albumId: album.id, trackId: track.id, trackNumber: 1 });
+    const filePath = `/lookup/${key}.flac`;
+    upsertLibraryMediaFile({
+      trackId: track.id,
+      albumId: album.id,
+      source: "aurral",
+      path: filePath,
+      format: "flac",
+      available: true,
+    });
+    return filePath;
+  };
+  const cases = [
+    {
+      key: "curly-apostrophe",
+      artistName: "Lookup Tracy Chapman",
+      libraryTitle: "Talkin’ Bout a Revolution",
+      requestedTitle: "Talkin' Bout a Revolution",
+      requestedArtist: "Lookup Tracy Chapman",
+    },
+    {
+      key: "missing-apostrophe",
+      artistName: "Lookup Bee Gees",
+      libraryTitle: "Stayin' Alive",
+      requestedTitle: "Stayin Alive",
+      requestedArtist: "Lookup Bee Gees",
+    },
+    {
+      key: "diacritic-artist",
+      artistName: "Beéle",
+      libraryTitle: "Frente al Mar",
+      requestedTitle: "Frente al Mar",
+      requestedArtist: "Beele",
+    },
+    {
+      key: "punctuation-artist",
+      artistName: "J. Balvin",
+      libraryTitle: "Punctuation Lookup Song",
+      requestedTitle: "Punctuation Lookup Song",
+      requestedArtist: "J Balvin",
+    },
+    {
+      key: "unicode-hyphen",
+      artistName: "Lookup Rudolph",
+      libraryTitle: "Red‐Nosed Lookup",
+      requestedTitle: "Red-Nosed Lookup",
+      requestedArtist: "Lookup Rudolph",
+    },
+    {
+      key: "library-featured-title",
+      artistName: "Lookup Heaven Artist",
+      libraryTitle: "Heaven Baby (feat. ZAYN)",
+      requestedTitle: "Heaven Baby",
+      requestedArtist: "Lookup Heaven Artist",
+    },
+    {
+      key: "requested-featured-title",
+      artistName: "Lookup Feature Artist",
+      libraryTitle: "Feature Lookup Song",
+      requestedTitle: "Feature Lookup Song (feat. ZAYN)",
+      requestedArtist: "Lookup Feature Artist",
+    },
+    {
+      key: "deezer-with-title",
+      artistName: "Lookup With Artist",
+      libraryTitle: "With Lookup Song",
+      requestedTitle: "With Lookup Song (with Guest)",
+      requestedArtist: "Lookup With Artist",
+    },
+    {
+      key: "deezer-remaster-title",
+      artistName: "Lookup Remaster Artist",
+      libraryTitle: "Remaster Lookup Song",
+      requestedTitle: "Remaster Lookup Song (Remastered 1999)",
+      requestedArtist: "Lookup Remaster Artist",
+    },
+    {
+      key: "deezer-soundtrack-title",
+      artistName: "Lookup Footloose Artist",
+      libraryTitle: "Footloose Lookup Song",
+      requestedTitle: 'Footloose Lookup Song (From "Footloose" Soundtrack)',
+      requestedArtist: "Lookup Footloose Artist",
+    },
+    {
+      key: "combined-credit",
+      artistName: "Enra & Sleepermane",
+      libraryTitle: "Combined Credit Lookup",
+      requestedTitle: "Combined Credit Lookup",
+      requestedArtist: "Enra",
+    },
+  ];
+  for (const testCase of cases) {
+    addLookupTrack({
+      key: testCase.key,
+      artistName: testCase.artistName,
+      title: testCase.libraryTitle,
+      albumTitle: `Lookup Album ${testCase.key}`,
+    });
+  }
+
+  const resolved = resolveLibraryTracks(
+    cases.map((testCase) => ({
+      artistName: testCase.requestedArtist,
+      trackName: testCase.requestedTitle,
+      albumName: `Lookup Album ${testCase.key}`,
+    })),
+  );
+
+  assert.deepEqual(
+    resolved.map((match) => match?.file?.path ?? null),
+    cases.map((testCase) => `/lookup/${testCase.key}.flac`),
+  );
+
+  const compilationPath = addLookupTrack({
+    key: "compilation-only",
+    artistName: "Lookup Compilation Artist",
+    title: "Compilation Lookup Song",
+    albumTitle: "Original Lookup Album",
+  });
+  const [compilationMatch] = resolveLibraryTracks([
+    {
+      artistName: "Lookup Compilation Artist",
+      trackName: "Compilation Lookup Song",
+      albumName: "Best of Lookup",
+    },
+  ]);
+  assert.equal(compilationMatch?.file?.path, compilationPath);
+
+  const seriesPaths = ["series-one", "series-two"].map((key, index) =>
+    addLookupTrack({
+      key,
+      artistName: "Lookup Series Artist",
+      title: "Series Lookup Song",
+      albumTitle: `Lookup Episode ${index + 1}`,
+    }),
+  );
+  const [episodeMatch, missingEpisode] = resolveLibraryTracks([
+    {
+      artistName: "Lookup Series Artist",
+      trackName: "Series Lookup Song",
+      albumName: "Lookup Episode 2",
+    },
+    {
+      artistName: "Lookup Series Artist",
+      trackName: "Series Lookup Song",
+      albumName: "Lookup Episode 3",
+    },
+  ]);
+  assert.equal(episodeMatch?.file?.path, seriesPaths[1]);
+  assert.equal(missingEpisode, null);
+
+  const versionedArtist = upsertLibraryArtist({
+    identityKey: "lookup-artist:versioned-feature",
+    name: "Lookup Versioned Artist",
+  });
+  const addVersionedTrack = (key: string, title: string, albumTitle: string) => {
+    const album = upsertLibraryAlbum({
+      identityKey: `lookup-album:${key}`,
+      artistId: versionedArtist.id,
+      title: albumTitle,
+      albumArtist: versionedArtist.name,
+    });
+    const track = upsertLibraryTrack({
+      identityKey: `lookup-track:${key}`,
+      title,
+      artistName: versionedArtist.name,
+    });
+    linkLibraryAlbumTrack({ albumId: album.id, trackId: track.id, trackNumber: 1 });
+    const filePath = `/lookup/${key}.flac`;
+    upsertLibraryMediaFile({
+      trackId: track.id,
+      albumId: album.id,
+      source: "aurral",
+      path: filePath,
+      format: "flac",
+      available: true,
+    });
+    return filePath;
+  };
+  addVersionedTrack(
+    "versioned-feature-studio",
+    "Versioned Lookup Song",
+    "Versioned Lookup Studio Album",
+  );
+  const livePath = addVersionedTrack(
+    "versioned-feature-live",
+    "Versioned Lookup Song (Live)",
+    "Versioned Lookup Live Album",
+  );
+  const [liveMatch] = resolveLibraryTracks([
+    {
+      artistName: versionedArtist.name,
+      trackName: "Versioned Lookup Song feat. Lookup Guest (Live)",
+    },
+  ]);
+  assert.equal(liveMatch?.file?.path, livePath);
+
+  addVersionedTrack(
+    "exact-versioned-feature-studio",
+    "Exact Versioned Lookup Song",
+    "Exact Versioned Lookup Studio Album",
+  );
+  addVersionedTrack(
+    "exact-versioned-feature-live",
+    "Exact Versioned Lookup Song (Live)",
+    "Exact Versioned Lookup Live Album",
+  );
+  const exactFeatureLivePath = addVersionedTrack(
+    "exact-versioned-feature-exact-live",
+    "Exact Versioned Lookup Song (feat. Lookup Guest) (Live)",
+    "Exact Versioned Lookup Feature Live Album",
+  );
+  const [exactFeatureLiveMatch] = resolveLibraryTracks([
+    {
+      artistName: versionedArtist.name,
+      trackName: "Exact Versioned Lookup Song (feat. Lookup Guest) (Live)",
+    },
+  ]);
+  assert.equal(exactFeatureLiveMatch?.file?.path, exactFeatureLivePath);
+
+  const rawExactPath = addLookupTrack({
+    key: "raw-exact-credit-title",
+    artistName: "Lookup Raw Exact Artist",
+    title: "\u{2661} (Remastered 2011)",
+    albumTitle: "Raw Exact Lookup Album",
+  });
+  const [rawExactMatch] = resolveLibraryTracks([
+    {
+      artistName: "Lookup Raw Exact Artist",
+      trackName: "\u{2661} (Remastered 2011)",
+    },
+  ]);
+  assert.equal(rawExactMatch?.file?.path, rawExactPath);
 });
 
 test("playlist entries resolve a featured library track by its performer or album owner", async (t: import("vite-plus/test").TestContext) => {
@@ -617,6 +904,50 @@ test("playlist entries resolve a featured library track by its performer or albu
   assert.deepEqual(subsonic.getStarredWithLibrary(user).songIds, [
     idFor("song", libraryTrack.identityKey),
   ]);
+});
+
+test("a flow song keeps its Subsonic id when the next flow run replaces its job", async () => {
+  const { downloadTracker } =
+    await import("../../backend/services/downloadJobs/downloadTracker.ts");
+  const { flowPlaylistConfig } =
+    await import("../../backend/services/playlists/flowPlaylistConfig.ts");
+  const user = createTestUser("subsonic-flow-stable-id", "admin");
+  const flow = flowPlaylistConfig.createFlow({
+    name: "Stable Id Flow",
+    size: 1,
+    ownerUserId: user.id,
+  });
+  flowPlaylistConfig.setEnabled(flow.id, true);
+  const runWith = (filePath: string) => {
+    const jobId = requireFixture(
+      downloadTracker.addJob(
+        {
+          artistName: "Stable Artist",
+          albumName: "Stable Album",
+          trackName: "Stable Song",
+          trackMbid: "5f3f2d1a-1f14-4e2b-9c3a-6d1a2f6a0c11",
+        },
+        flow.id,
+      ),
+    );
+    downloadTracker.setDone(jobId, filePath, "Stable Album");
+    return jobId;
+  };
+
+  const firstJobId = runWith("/flows/stable-first.flac");
+  const firstEntry = subsonic.getSubsonicPlaylist(`flow:${flow.id}`, user)?.entry[0];
+  assert.ok(firstEntry != null);
+  assert.equal(subsonic.getSong(firstEntry.id, user)?.title, "Stable Song");
+
+  // The next run picks the same song again and replaces the run's jobs.
+  runWith("/flows/stable-second.flac");
+  downloadTracker.removeJob(firstJobId);
+  assert.ok(downloadTracker.getJob(firstJobId) == null);
+
+  const secondEntry = subsonic.getSubsonicPlaylist(`flow:${flow.id}`, user)?.entry[0];
+  assert.ok(secondEntry != null);
+  assert.equal(secondEntry.id, firstEntry.id);
+  assert.equal(subsonic.getSong(firstEntry.id, user)?.title, "Stable Song");
 });
 
 test("keeping a flow track moves its file into the Library, even under another playlist's locks", async () => {
@@ -1855,7 +2186,7 @@ test("Subsonic compilation songs resolve the performer's real artist ID and play
   assert.equal(resolved.song.artists[0]?.musicBrainzId, cartiMbid);
   assert.equal(resolved.song.artists[0]?.id, idFor("artist", carti.identity_key));
   assert.equal(resolved.artistMbid, cartiMbid);
-  const artistPage = subsonic.getArtist(resolved.song.artists[0]!.id);
+  const artistPage = subsonic.getArtist(resolved.song.artists[0].id);
   assert.equal(artistPage?.name, "Playboi Carti");
 
   assert.deepEqual(Object.fromEntries(libraryTagsByPath([taggedPath, untaggedPath])), {
@@ -1863,6 +2194,9 @@ test("Subsonic compilation songs resolve the performer's real artist ID and play
       trackName: "AHH YEA",
       artistName: "Playboi Carti",
       albumName: "GTA VI Soundtrack",
+      libraryTrackId: track.id,
+      libraryAlbumId: comp.id,
+      libraryArtistId: va.id,
       artistMbid: cartiMbid,
       artistMbids: [cartiMbid],
     },
@@ -1870,6 +2204,9 @@ test("Subsonic compilation songs resolve the performer's real artist ID and play
       trackName: "Untagged Cut",
       artistName: "Mystery Performer",
       albumName: "GTA VI Soundtrack",
+      libraryTrackId: untagged.id,
+      libraryAlbumId: comp.id,
+      libraryArtistId: va.id,
       artistMbid: null,
     },
   });

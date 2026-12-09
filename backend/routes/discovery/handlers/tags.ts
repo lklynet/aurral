@@ -11,15 +11,22 @@ import { getUserDiscovery } from "../../../services/discovery/userDiscovery.ts";
 import { listMusicbrainzGenres } from "../../../services/musicGenres.ts";
 import { asAppError } from "../../../../lib/errors.ts";
 
+const tagMatchBucket = (key: string, prefix: string): 0 | 1 | 2 => {
+  if (key === prefix) return 0;
+  if (key.startsWith(prefix)) return 1;
+  return 2;
+};
+
 const rankTagSuggestions = (names: unknown[], prefix: string) => {
   const seen = new Set();
   const groups: [string[], string[], string[]] = [[], [], []];
+
   for (const rawName of names) {
     const name = String(rawName ?? "").trim();
     const key = name.toLowerCase();
     if (!name || seen.has(key) || (prefix && !key.includes(prefix))) continue;
     seen.add(key);
-    groups[key === prefix ? 0 : key.startsWith(prefix) ? 1 : 2].push(name);
+    groups[tagMatchBucket(key, prefix)].push(name);
   }
   return groups.flat();
 };
@@ -38,20 +45,68 @@ const byTagQuery = v.object({
   scope: v.optional(v.string()),
 });
 
+async function fetchGlobalTagPage(tag: string, limitInt: number, offsetInt: number) {
+  const { artists, hasMore } = await getTagArtists(tag, {
+    limit: limitInt,
+    offset: offsetInt,
+  });
+  return {
+    recommendations: artists
+      .filter((artist) => artist.mbid)
+      .map((artist) => ({
+        id: artist.mbid,
+        name: artist.name,
+        sortName: artist.name,
+        type: "Artist",
+        tags: [tag],
+        image: buildImageProxyUrl(artist.image),
+      })),
+    tag,
+    total: offsetInt + artists.length + (hasMore ? 1 : 0),
+    offset: offsetInt,
+    provider: MUSIC_DATA_SOURCE,
+  };
+}
+
+function filterDiscoveryByTag(
+  userId: number | null,
+  tag: string,
+  limitInt: number,
+  offsetInt: number,
+) {
+  const { body: discovery } = getUserDiscovery(userId, 0);
+  const tagLower = tag.trim().toLowerCase();
+  const matches = discovery.recommendations.filter((artist: DiscoveryRecommendation) => {
+    const tags = Array.isArray(artist.tags) ? artist.tags : [];
+    return tags.some((t) => String(t).toLowerCase() === tagLower);
+  });
+  return {
+    recommendations: matches.slice(offsetInt, offsetInt + limitInt),
+    tag,
+    total: matches.length,
+    offset: offsetInt,
+  };
+}
+
+const parsePagination = (query: v.InferOutput<typeof byTagQuery>) => ({
+  limitInt: Math.min(parseInt(query.limit ?? "24") || 24, 50),
+  offsetInt: parseInt(query.offset ?? "0") || 0,
+  useGlobal:
+    query.scope === "all" || query.includeLibrary === "true" || query.includeLibrary === "1",
+});
+
 export default new Hono<AppEnv>()
   .get("/tags", validate("query", tagsQuery), async (c) => {
     try {
-      const { q = "", limit = "10", genres } = c.req.valid("query");
-      const limitInt = Math.min(parseInt(limit) || 10, 20);
-      const rawPrefix = q.trim();
+      const query = c.req.valid("query");
+      const limitInt = Math.min(parseInt(query.limit ?? "10") || 10, 20);
+      const rawPrefix = (query.q ?? "").trim();
       const prefix = rawPrefix.toLowerCase();
       const userId = c.var.user?.id;
       const userGenres =
-        userId != null
-          ? dbOps.getDiscoveryCache(getUserDiscoveryNamespace(userId)).topGenres || []
-          : [];
+        userId != null ? dbOps.getDiscoveryCache(getUserDiscoveryNamespace(userId)).topGenres : [];
       const suggestions = rankTagSuggestions([...userGenres, ...listMusicbrainzGenres()], prefix);
-      if (!genres && prefix.length >= 2 && suggestions[0]?.toLowerCase() !== prefix) {
+      if (!query.genres && prefix.length >= 2 && suggestions[0]?.toLowerCase() !== prefix) {
         suggestions.unshift(rawPrefix);
       }
       return c.json({ tags: suggestions.slice(0, limitInt) }, 200);
@@ -64,57 +119,16 @@ export default new Hono<AppEnv>()
   })
   .get("/by-tag", validate("query", byTagQuery), async (c) => {
     try {
-      const { tag, limit = "24", offset = "0", includeLibrary, scope } = c.req.valid("query");
-
+      const query = c.req.valid("query");
+      const { tag } = query;
       if (typeof tag !== "string" || !tag) {
         return c.json({ error: "Tag parameter is required" }, 400);
       }
 
-      const limitInt = Math.min(parseInt(limit) || 24, 50);
-      const offsetInt = parseInt(offset) || 0;
-      const includeLibraryFlag = includeLibrary === "true" || includeLibrary === "1";
+      const { limitInt, offsetInt, useGlobal } = parsePagination(query);
+      if (useGlobal) return c.json(await fetchGlobalTagPage(tag, limitInt, offsetInt), 200);
 
-      if (scope === "all" || includeLibraryFlag) {
-        const { artists, hasMore } = await getTagArtists(tag, {
-          limit: limitInt,
-          offset: offsetInt,
-        });
-        return c.json(
-          {
-            recommendations: artists
-              .filter((artist) => artist.mbid)
-              .map((artist) => ({
-                id: artist.mbid,
-                name: artist.name,
-                sortName: artist.name,
-                type: "Artist",
-                tags: [tag],
-                image: buildImageProxyUrl(artist.image),
-              })),
-            tag,
-            total: offsetInt + artists.length + (hasMore ? 1 : 0),
-            offset: offsetInt,
-            provider: MUSIC_DATA_SOURCE,
-          },
-          200,
-        );
-      }
-
-      const { body: discovery } = getUserDiscovery(c.var.user?.id ?? null, 0);
-      const tagLower = tag.trim().toLowerCase();
-      const matches = discovery.recommendations.filter((artist: DiscoveryRecommendation) => {
-        const tags = Array.isArray(artist.tags) ? artist.tags : [];
-        return tags.some((t) => String(t).toLowerCase() === tagLower);
-      });
-      return c.json(
-        {
-          recommendations: matches.slice(offsetInt, offsetInt + limitInt),
-          tag,
-          total: matches.length,
-          offset: offsetInt,
-        },
-        200,
-      );
+      return c.json(filterDiscoveryByTag(c.var.user?.id ?? null, tag, limitInt, offsetInt), 200);
     } catch (error) {
       return c.json({ error: "Failed to search by tag", message: asAppError(error)?.message }, 500);
     }

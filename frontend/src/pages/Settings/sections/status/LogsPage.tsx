@@ -236,6 +236,44 @@ function LogLine({ entry }: { entry: Entry }) {
   );
 }
 
+function LogsContent({
+  logs,
+  entries,
+}: {
+  logs: { isError: boolean; isPending: boolean; error: unknown };
+  entries: Entry[];
+}) {
+  if (logs.isError) {
+    return (
+      <SettingsGroup>
+        <SettingsNote tone="error">
+          {getApiErrorMessage(logs.error, "Couldn't read the log.")}
+        </SettingsNote>
+      </SettingsGroup>
+    );
+  }
+  if (logs.isPending) {
+    return (
+      <p className="settings-loading">
+        <DotLoader size="sm" label={null} /> Loading the log…
+      </p>
+    );
+  }
+  return (
+    <SettingsGroup>
+      {entries.length ? (
+        <ol className="log-lines">
+          {entries.map((entry) => (
+            <LogLine key={entry.id} entry={entry} />
+          ))}
+        </ol>
+      ) : (
+        <p className="settings-group__note">No matching lines.</p>
+      )}
+    </SettingsGroup>
+  );
+}
+
 function StreamView({ fp, onClearFp }: { fp: string | null; onClearFp: () => void }) {
   const [level, setLevel] = useState<LogLevel>("info");
   const [search, setSearch] = useState("");
@@ -297,29 +335,7 @@ function StreamView({ fp, onClearFp }: { fp: string | null; onClearFp: () => voi
           onChange={(event) => setSearch(event.target.value)}
         />
       </div>
-      {logs.isError ? (
-        <SettingsGroup>
-          <SettingsNote tone="error">
-            {getApiErrorMessage(logs.error, "Couldn't read the log.")}
-          </SettingsNote>
-        </SettingsGroup>
-      ) : logs.isPending ? (
-        <p className="settings-loading">
-          <DotLoader size="sm" label={null} /> Loading the log…
-        </p>
-      ) : (
-        <SettingsGroup>
-          {entries.length ? (
-            <ol className="log-lines">
-              {entries.map((entry) => (
-                <LogLine key={entry.id} entry={entry} />
-              ))}
-            </ol>
-          ) : (
-            <p className="settings-group__note">No matching lines.</p>
-          )}
-        </SettingsGroup>
-      )}
+      <LogsContent logs={logs} entries={entries} />
       {logs.hasNextPage ? (
         <button
           type="button"
@@ -376,7 +392,7 @@ export function LogsPage() {
   });
 
   return (
-    <SettingsPage title="Logs" back="Status">
+    <SettingsPage title="Logs" back="System">
       <div className="logs-view">
         <div className="logs-toolbar">
           <div className="artist-segmented" role="tablist" aria-label="Log views">

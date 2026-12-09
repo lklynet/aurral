@@ -272,6 +272,29 @@ test("focused track, ownership, count, and sample queries stay bounded", () => {
 
     assert.equal(getLibraryTrackOwnership({ trackMbid: ownedTrack.mbid }), true);
     assert.equal(
+      getLibraryTrackOwnership({ trackMbid: ownedTrack.mbid, albumMbid: album.release_group_mbid }),
+      true,
+    );
+    assert.equal(
+      getLibraryTrackOwnership({ trackMbid: ownedTrack.mbid, albumName: album.title }),
+      true,
+    );
+    assert.equal(
+      getLibraryTrackOwnership({
+        trackMbid: ownedTrack.mbid,
+        albumMbid: "00000000-0000-4000-8000-000000000000",
+        albumName: "Other Release",
+      }),
+      false,
+    );
+    assert.equal(
+      getLibraryTrackOwnership({
+        trackMbid: ownedTrack.mbid,
+        albumName: "Other Release",
+      }),
+      false,
+    );
+    assert.equal(
       getLibraryTrackOwnership({ artistName: artist.name, trackName: ownedTrack.title }),
       true,
     );
@@ -1128,9 +1151,7 @@ test("library responses do not expose filesystem paths", () => {
     artists: [
       {
         ...readArtist({
-          metadata: { path: "/music/private", tags: { genre: "rock" } } as NonNullable<
-            Parameters<typeof readArtist>[0]
-          >["metadata"],
+          metadata: { path: "/music/private", tags: { genre: "rock" } },
         }),
         managed: false,
         monitorMode: null,
@@ -1140,9 +1161,7 @@ test("library responses do not expose filesystem paths", () => {
     ],
     albums: [
       readAlbum({
-        metadata: { rootFolderPath: "/music/private" } as NonNullable<
-          Parameters<typeof readAlbum>[0]
-        >["metadata"],
+        metadata: { rootFolderPath: "/music/private" },
       }),
     ],
     tracks: [

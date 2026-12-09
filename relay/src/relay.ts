@@ -1,5 +1,4 @@
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
-import type { AddressInfo } from "node:net";
 import type { Duplex } from "node:stream";
 import { WebSocket, WebSocketServer, type RawData } from "ws";
 import {
@@ -163,26 +162,18 @@ function normalizeRemoteIp(value: string | undefined): string {
   return raw.startsWith("::ffff:") ? raw.slice(7) : raw;
 }
 
-export function createRelayServer(options: RelayOptions = {}) {
-  const connectDomain = (options.connectDomain ?? "aurral.dev")
-    .replace(/^\.+|\.+$/g, "")
-    .toLowerCase();
-  const appOrigin = (options.appOrigin ?? "https://music.aurral.org").replace(/\/+$/, "");
-  const hubOrigin = (options.hubOrigin ?? "https://aurral.org").replace(/\/+$/, "");
-  const trustedProxies = new Set((options.trustedProxies ?? []).map((ip) => normalizeRemoteIp(ip)));
-  const maxStreams = options.maxStreamsPerTunnel ?? 200;
-  const maxBufferedBytes = options.maxBufferedBytes ?? 1024 * 1024;
-  const maxStreamResponseBytes = maxBufferedBytes * 4;
+function resolveShapingConfig(options: RelayOptions, maxStreamResponseBytes: number) {
   const maxBytesPerSecond = Math.max(
     0,
     options.maxBytesPerSecondPerTunnel ?? DEFAULT_MAX_BYTES_PER_SECOND_PER_TUNNEL,
   );
-  const burstBytes =
-    maxBytesPerSecond > 0
-      ? options.burstBytesPerTunnel !== undefined && options.burstBytesPerTunnel > 0
+  let burstBytes = 0;
+  if (maxBytesPerSecond > 0) {
+    burstBytes =
+      options.burstBytesPerTunnel !== undefined && options.burstBytesPerTunnel > 0
         ? options.burstBytesPerTunnel
-        : maxBytesPerSecond * DEFAULT_BURST_SECONDS
-      : 0;
+        : maxBytesPerSecond * DEFAULT_BURST_SECONDS;
+  }
   const maxShapedQueueBytes = Math.max(maxStreamResponseBytes, MAX_SHAPED_QUEUE_BYTES_PER_STREAM);
   const maxShapedQueueBytesPerTunnel = Math.max(
     maxShapedQueueBytes,
@@ -195,8 +186,49 @@ export function createRelayServer(options: RelayOptions = {}) {
           Math.max(1, Math.floor((maxBytesPerSecond * SHAPING_FLUSH_SLICE_MS) / 1000)),
         )
       : 0;
-  const now = options.now ?? (() => Date.now());
-  const fetchImpl = options.fetchImpl ?? fetch;
+  return {
+    maxBytesPerSecond,
+    burstBytes,
+    maxShapedQueueBytes,
+    maxShapedQueueBytesPerTunnel,
+    shapingFlushTargetBytes,
+  };
+}
+
+function resolveRelayConfig(options: RelayOptions) {
+  const maxBufferedBytes = options.maxBufferedBytes ?? 1024 * 1024;
+  const maxStreamResponseBytes = maxBufferedBytes * 4;
+  return {
+    connectDomain: (options.connectDomain ?? "aurral.dev").replace(/^\.+|\.+$/g, "").toLowerCase(),
+    appOrigin: (options.appOrigin ?? "https://music.aurral.org").replace(/\/+$/, ""),
+    hubOrigin: (options.hubOrigin ?? "https://aurral.org").replace(/\/+$/, ""),
+    trustedProxies: new Set((options.trustedProxies ?? []).map((ip) => normalizeRemoteIp(ip))),
+    maxStreams: options.maxStreamsPerTunnel ?? 200,
+    maxBufferedBytes,
+    maxStreamResponseBytes,
+    ...resolveShapingConfig(options, maxStreamResponseBytes),
+    now: options.now ?? (() => Date.now()),
+    fetchImpl: options.fetchImpl ?? fetch,
+  };
+}
+
+export function createRelayServer(options: RelayOptions = {}) {
+  const {
+    connectDomain,
+    appOrigin,
+    hubOrigin,
+    trustedProxies,
+    maxStreams,
+    maxBufferedBytes,
+    maxStreamResponseBytes,
+    maxBytesPerSecond,
+    burstBytes,
+    maxShapedQueueBytes,
+    maxShapedQueueBytesPerTunnel,
+    shapingFlushTargetBytes,
+    now,
+    fetchImpl,
+  } = resolveRelayConfig(options);
 
   function resolveClientIp(req: IncomingMessage): string {
     const socketIp = normalizeRemoteIp(req.socket.remoteAddress);
@@ -379,66 +411,71 @@ export function createRelayServer(options: RelayOptions = {}) {
     return true;
   }
 
-  function flushShapedStreams(tunnel: ActiveTunnel) {
-    if (maxBytesPerSecond <= 0 || tunnel.ws.readyState !== WebSocket.OPEN) return;
-    refillBucket(tunnel, now());
+  function takePendingChunk(
+    tunnel: ActiveTunnel,
+    entry: PendingHttpStream,
+    available: number,
+  ): Uint8Array | null {
+    const head = entry.pendingChunks[0];
+    if (!head) return null;
+    let toWrite: Uint8Array;
+    if (head.byteLength <= available) {
+      entry.pendingChunks.shift();
+      toWrite = head;
+    } else {
+      toWrite = head.subarray(0, available);
+      entry.pendingChunks[0] = head.subarray(available);
+    }
+    entry.pendingBytes -= toWrite.byteLength;
+    tunnel.pendingShapedBytes = Math.max(0, tunnel.pendingShapedBytes - toWrite.byteLength);
+    return toWrite;
+  }
 
-    let progressed = true;
-    while (Math.floor(tunnel.bucketTokens) >= 1 && progressed) {
-      progressed = false;
-      for (const [streamId, entry] of [...tunnel.streams]) {
-        const available = Math.floor(tunnel.bucketTokens);
-        if (available < 1) break;
-        if (entry.kind !== "http" || entry.backpressured || entry.pendingChunks.length === 0) {
-          continue;
-        }
-        const head = entry.pendingChunks[0];
-        if (!head) continue;
-        let toWrite: Uint8Array;
-        if (head.byteLength <= available) {
-          entry.pendingChunks.shift();
-          toWrite = head;
-        } else {
-          toWrite = head.subarray(0, available);
-          entry.pendingChunks[0] = head.subarray(available);
-        }
-        entry.pendingBytes -= toWrite.byteLength;
-        tunnel.pendingShapedBytes = Math.max(0, tunnel.pendingShapedBytes - toWrite.byteLength);
-        if (!writeHttpChunk(tunnel, streamId, entry, toWrite)) {
-          progressed = true;
-          continue;
-        }
-        tunnel.bucketTokens -= toWrite.byteLength;
-        progressed = true;
-        if (entry.pendingChunks.length === 0 && entry.ended) {
-          tunnel.streams.delete(streamId);
-          if (!entry.res.writableEnded) entry.res.end();
-        }
+  function flushOneShapedPass(tunnel: ActiveTunnel): boolean {
+    let progressed = false;
+    for (const [streamId, entry] of [...tunnel.streams]) {
+      const available = Math.floor(tunnel.bucketTokens);
+      if (available < 1) break;
+      if (entry.kind !== "http" || entry.backpressured || entry.pendingChunks.length === 0) {
+        continue;
+      }
+      const toWrite = takePendingChunk(tunnel, entry, available);
+      if (!toWrite) continue;
+      progressed = true;
+      if (!writeHttpChunk(tunnel, streamId, entry, toWrite)) continue;
+      tunnel.bucketTokens -= toWrite.byteLength;
+      if (entry.pendingChunks.length === 0 && entry.ended) {
+        tunnel.streams.delete(streamId);
+        if (!entry.res.writableEnded) entry.res.end();
       }
     }
+    return progressed;
+  }
 
+  function resumeIdleShapedStreams(tunnel: ActiveTunnel) {
     let hasReadyPending = false;
     let hasShapedStreams = false;
     for (const [streamId, entry] of tunnel.streams) {
       if (entry.kind !== "http") continue;
-      if (entry.pendingChunks.length > 0 && !entry.backpressured) {
-        hasReadyPending = true;
-      }
-      if (entry.shaped) {
-        if (tunnel.bucketTokens >= 1 && entry.pendingChunks.length === 0) {
-          entry.shaped = false;
-          if (!entry.backpressured) {
-            tunnel.ws.send(encodeFrame(FRAME_STREAM_RESUME, streamId));
-          }
-        } else {
-          hasShapedStreams = true;
-        }
+      if (entry.pendingChunks.length > 0 && !entry.backpressured) hasReadyPending = true;
+      if (!entry.shaped) continue;
+      if (tunnel.bucketTokens >= 1 && entry.pendingChunks.length === 0) {
+        entry.shaped = false;
+        if (!entry.backpressured) tunnel.ws.send(encodeFrame(FRAME_STREAM_RESUME, streamId));
+      } else {
+        hasShapedStreams = true;
       }
     }
+    return hasReadyPending || (hasShapedStreams && tunnel.bucketTokens < 1);
+  }
 
-    if (hasReadyPending || (hasShapedStreams && tunnel.bucketTokens < 1)) {
-      scheduleShapedResume(tunnel);
+  function flushShapedStreams(tunnel: ActiveTunnel) {
+    if (maxBytesPerSecond <= 0 || tunnel.ws.readyState !== WebSocket.OPEN) return;
+    refillBucket(tunnel, now());
+    while (Math.floor(tunnel.bucketTokens) >= 1 && flushOneShapedPass(tunnel)) {
+      // Keep draining while tokens and ready chunks remain.
     }
+    if (resumeIdleShapedStreams(tunnel)) scheduleShapedResume(tunnel);
   }
 
   function scheduleShapedResume(tunnel: ActiveTunnel) {
@@ -455,6 +492,30 @@ export function createRelayServer(options: RelayOptions = {}) {
     tunnel.shapedResumeTimer.unref();
   }
 
+  function tryForwardImmediately(
+    tunnel: ActiveTunnel,
+    streamId: number,
+    stream: PendingHttpStream,
+    payload: Uint8Array,
+  ): Uint8Array | null {
+    if (stream.pendingChunks.length !== 0 || stream.backpressured) return payload;
+    const available = Math.floor(tunnel.bucketTokens);
+    if (available < 1) return payload;
+    if (available >= payload.byteLength) {
+      if (!writeHttpChunk(tunnel, streamId, stream, payload)) return null;
+      tunnel.bucketTokens -= payload.byteLength;
+      if (tunnel.bucketTokens < 1) {
+        pauseHttpStreamForShaping(tunnel, streamId, stream);
+        scheduleShapedResume(tunnel);
+      }
+      return null;
+    }
+    const slice = payload.subarray(0, available);
+    if (!writeHttpChunk(tunnel, streamId, stream, slice)) return null;
+    tunnel.bucketTokens -= slice.byteLength;
+    return payload.subarray(available);
+  }
+
   function forwardOrShapeHttpData(
     tunnel: ActiveTunnel,
     streamId: number,
@@ -466,32 +527,15 @@ export function createRelayServer(options: RelayOptions = {}) {
       return;
     }
     refillBucket(tunnel, now());
-    let remaining = payload;
-    if (stream.pendingChunks.length === 0 && !stream.backpressured) {
-      const available = Math.floor(tunnel.bucketTokens);
-      if (available >= remaining.byteLength) {
-        if (!writeHttpChunk(tunnel, streamId, stream, remaining)) return;
-        tunnel.bucketTokens -= remaining.byteLength;
-        if (tunnel.bucketTokens < 1) {
-          pauseHttpStreamForShaping(tunnel, streamId, stream);
-          scheduleShapedResume(tunnel);
-        }
-        return;
-      }
-      if (available >= 1) {
-        const slice = remaining.subarray(0, available);
-        if (!writeHttpChunk(tunnel, streamId, stream, slice)) return;
-        tunnel.bucketTokens -= slice.byteLength;
-        remaining = remaining.subarray(available);
-      }
-    }
+    const remaining = tryForwardImmediately(tunnel, streamId, stream, payload);
+    if (!remaining) return;
     const nextPendingBytes = stream.pendingBytes + remaining.byteLength;
-    if (
+    const exceedsLimits =
       (stream.backpressured &&
         stream.res.writableLength + nextPendingBytes > maxStreamResponseBytes) ||
       nextPendingBytes > maxShapedQueueBytes ||
-      tunnel.pendingShapedBytes + remaining.byteLength > maxShapedQueueBytesPerTunnel
-    ) {
+      tunnel.pendingShapedBytes + remaining.byteLength > maxShapedQueueBytesPerTunnel;
+    if (exceedsLimits) {
       resetHttpStream(tunnel, streamId, stream);
       return;
     }
@@ -499,9 +543,7 @@ export function createRelayServer(options: RelayOptions = {}) {
     stream.pendingBytes = nextPendingBytes;
     tunnel.pendingShapedBytes += remaining.byteLength;
     pauseHttpStreamForShaping(tunnel, streamId, stream);
-    if (!stream.backpressured) {
-      scheduleShapedResume(tunnel);
-    }
+    if (!stream.backpressured) scheduleShapedResume(tunnel);
   }
 
   function unregisterTunnel(tunnel: ActiveTunnel, notifyOffline: boolean) {
@@ -532,6 +574,139 @@ export function createRelayServer(options: RelayOptions = {}) {
     }
   }
 
+  function applyHttpHeadFrame(
+    tunnel: ActiveTunnel,
+    stream: PendingHttpStream,
+    frame: NonNullable<ReturnType<typeof decodeFrame>>,
+  ) {
+    const head = decodeJsonPayload(frame.payload, parseResHead);
+    if (!head) {
+      resetHttpStream(tunnel, frame.streamId, stream);
+      return;
+    }
+    if (stream.headersSent || stream.res.writableEnded) return;
+    try {
+      applyResponseHeaders(stream.res, head.headers);
+      stream.res.writeHead(head.status);
+      stream.headersSent = true;
+    } catch {
+      resetHttpStream(tunnel, frame.streamId, stream);
+    }
+  }
+
+  function handleHttpStreamReset(
+    tunnel: ActiveTunnel,
+    streamId: number,
+    stream: PendingHttpStream,
+  ) {
+    dropPendingShapedBytes(tunnel, stream);
+    tunnel.streams.delete(streamId);
+    if (!stream.headersSent && !stream.res.writableEnded) {
+      stream.res.writeHead(502, { "content-type": "application/json" });
+      stream.res.end(JSON.stringify({ error: "upstream_reset" }));
+    } else {
+      stream.res.destroy();
+    }
+  }
+
+  function handleHttpStreamFrame(
+    tunnel: ActiveTunnel,
+    stream: PendingHttpStream,
+    frame: NonNullable<ReturnType<typeof decodeFrame>>,
+  ) {
+    if (frame.type === FRAME_RES_HEAD) {
+      applyHttpHeadFrame(tunnel, stream, frame);
+      return;
+    }
+    if (frame.type === FRAME_RES_DATA) {
+      if (!stream.headersSent || stream.res.writableEnded || stream.ended) return;
+      if (frame.payload.byteLength === 0) return;
+      forwardOrShapeHttpData(tunnel, frame.streamId, stream, frame.payload);
+      return;
+    }
+    if (frame.type === FRAME_RES_END) {
+      if (stream.pendingChunks.length > 0) {
+        stream.ended = true;
+        return;
+      }
+      tunnel.streams.delete(frame.streamId);
+      if (!stream.res.writableEnded) stream.res.end();
+      return;
+    }
+    if (frame.type === FRAME_STREAM_RST) handleHttpStreamReset(tunnel, frame.streamId, stream);
+  }
+
+  function handleWsStreamFrame(
+    tunnel: ActiveTunnel,
+    ws: WebSocket,
+    stream: PendingWsStream,
+    frame: NonNullable<ReturnType<typeof decodeFrame>>,
+  ) {
+    if (frame.type === FRAME_WS_ACCEPTED) {
+      decodeJsonPayload(frame.payload, parseWsAccepted);
+      stream.accepted = true;
+      if (ws.readyState === WebSocket.OPEN) {
+        for (const queued of stream.pendingFrames) ws.send(queued);
+      }
+      stream.pendingFrames.length = 0;
+      stream.pendingBytes = 0;
+      return;
+    }
+    if (frame.type === FRAME_WS_DATA_TEXT) {
+      if (stream.ws.readyState === WebSocket.OPEN) stream.ws.send(decodeTextPayload(frame.payload));
+      return;
+    }
+    if (frame.type === FRAME_WS_DATA_BIN) {
+      if (stream.ws.readyState === WebSocket.OPEN) stream.ws.send(frame.payload);
+      return;
+    }
+    if (frame.type === FRAME_WS_CLOSE) {
+      const closed = decodeJsonPayload(frame.payload, parseWsClose);
+      tunnel.streams.delete(frame.streamId);
+      safeCloseWs(stream.ws, closed?.code, closed?.reason);
+      return;
+    }
+    if (frame.type === FRAME_STREAM_RST) {
+      tunnel.streams.delete(frame.streamId);
+      safeCloseWs(stream.ws, 1011, "Upstream reset");
+    }
+  }
+
+  function handleTunnelMessage(
+    tunnel: ActiveTunnel,
+    ws: WebSocket,
+    raw: RawData,
+    isBinary: boolean,
+  ) {
+    if (!isBinary) return;
+    const frame = decodeFrame(toBytes(raw));
+    if (!frame) return;
+    if (frame.type === FRAME_PING) {
+      if (ws.readyState === WebSocket.OPEN) ws.send(encodeFrame(FRAME_PONG, 0));
+      return;
+    }
+    if (frame.type === FRAME_TICKET_REFRESH) {
+      const nextToken = decodeTextPayload(frame.payload);
+      void verifyTicket(nextToken).then((nextTicket) => {
+        if (
+          !nextTicket ||
+          nextTicket.sub !== tunnel.instanceId ||
+          nextTicket.slug !== tunnel.slug
+        ) {
+          safeCloseWs(ws, TUNNEL_CLOSE_EXPIRED, "Invalid refreshed ticket");
+          return;
+        }
+        tunnel.expiresAtMs = nextTicket.exp * 1000;
+      });
+      return;
+    }
+
+    const stream = tunnel.streams.get(frame.streamId);
+    if (!stream) return;
+    if (stream.kind === "http") handleHttpStreamFrame(tunnel, stream, frame);
+    else handleWsStreamFrame(tunnel, ws, stream, frame);
+  }
+
   function registerTunnel(ticket: TunnelTicketPayload, ws: WebSocket): ActiveTunnel {
     const existingBySlug = tunnelsBySlug.get(ticket.slug);
     if (existingBySlug) {
@@ -560,123 +735,7 @@ export function createRelayServer(options: RelayOptions = {}) {
     tunnelsByInstance.set(tunnel.instanceId, tunnel);
     reportStatus(tunnel.instanceId, true);
 
-    ws.on("message", (raw, isBinary) => {
-      if (!isBinary) return;
-      const frame = decodeFrame(toBytes(raw));
-      if (!frame) return;
-      if (frame.type === FRAME_PING) {
-        if (ws.readyState === WebSocket.OPEN) ws.send(encodeFrame(FRAME_PONG, 0));
-        return;
-      }
-      if (frame.type === FRAME_TICKET_REFRESH) {
-        const nextToken = decodeTextPayload(frame.payload);
-        void verifyTicket(nextToken).then((nextTicket) => {
-          if (
-            !nextTicket ||
-            nextTicket.sub !== tunnel.instanceId ||
-            nextTicket.slug !== tunnel.slug
-          ) {
-            safeCloseWs(ws, TUNNEL_CLOSE_EXPIRED, "Invalid refreshed ticket");
-            return;
-          }
-          tunnel.expiresAtMs = nextTicket.exp * 1000;
-        });
-        return;
-      }
-
-      const stream = tunnel.streams.get(frame.streamId);
-      if (!stream) return;
-
-      if (stream.kind === "http") {
-        if (frame.type === FRAME_RES_HEAD) {
-          const head = decodeJsonPayload(frame.payload, parseResHead);
-          if (!head) {
-            resetHttpStream(tunnel, frame.streamId, stream);
-            return;
-          }
-          if (!stream.headersSent && !stream.res.writableEnded) {
-            try {
-              for (const [name, value] of head.headers) {
-                const existing = stream.res.getHeader(name);
-                if (existing === undefined) {
-                  stream.res.setHeader(name, value);
-                } else if (Array.isArray(existing)) {
-                  stream.res.setHeader(name, [...existing, value]);
-                } else {
-                  stream.res.setHeader(name, [String(existing), value]);
-                }
-              }
-              stream.res.writeHead(head.status);
-              stream.headersSent = true;
-            } catch {
-              resetHttpStream(tunnel, frame.streamId, stream);
-            }
-          }
-          return;
-        }
-        if (frame.type === FRAME_RES_DATA) {
-          if (!stream.headersSent || stream.res.writableEnded || stream.ended) return;
-          if (frame.payload.byteLength === 0) return;
-          forwardOrShapeHttpData(tunnel, frame.streamId, stream, frame.payload);
-          return;
-        }
-        if (frame.type === FRAME_RES_END) {
-          if (stream.pendingChunks.length > 0) {
-            stream.ended = true;
-            return;
-          }
-          tunnel.streams.delete(frame.streamId);
-          if (!stream.res.writableEnded) stream.res.end();
-          return;
-        }
-        if (frame.type === FRAME_STREAM_RST) {
-          dropPendingShapedBytes(tunnel, stream);
-          tunnel.streams.delete(frame.streamId);
-          if (!stream.headersSent && !stream.res.writableEnded) {
-            stream.res.writeHead(502, { "content-type": "application/json" });
-            stream.res.end(JSON.stringify({ error: "upstream_reset" }));
-          } else {
-            stream.res.destroy();
-          }
-          return;
-        }
-        return;
-      }
-
-      if (frame.type === FRAME_WS_ACCEPTED) {
-        decodeJsonPayload(frame.payload, parseWsAccepted);
-        stream.accepted = true;
-        if (ws.readyState === WebSocket.OPEN) {
-          for (const queued of stream.pendingFrames) ws.send(queued);
-        }
-        stream.pendingFrames.length = 0;
-        stream.pendingBytes = 0;
-        return;
-      }
-      if (frame.type === FRAME_WS_DATA_TEXT) {
-        if (stream.ws.readyState === WebSocket.OPEN) {
-          stream.ws.send(decodeTextPayload(frame.payload));
-        }
-        return;
-      }
-      if (frame.type === FRAME_WS_DATA_BIN) {
-        if (stream.ws.readyState === WebSocket.OPEN) {
-          stream.ws.send(frame.payload);
-        }
-        return;
-      }
-      if (frame.type === FRAME_WS_CLOSE) {
-        const closed = decodeJsonPayload(frame.payload, parseWsClose);
-        tunnel.streams.delete(frame.streamId);
-        safeCloseWs(stream.ws, closed?.code, closed?.reason);
-        return;
-      }
-      if (frame.type === FRAME_STREAM_RST) {
-        tunnel.streams.delete(frame.streamId);
-        safeCloseWs(stream.ws, 1011, "Upstream reset");
-      }
-    });
-
+    ws.on("message", (raw, isBinary) => handleTunnelMessage(tunnel, ws, raw, isBinary));
     ws.on("close", () => unregisterTunnel(tunnel, true));
     ws.on("error", () => unregisterTunnel(tunnel, true));
     return tunnel;
@@ -693,17 +752,47 @@ export function createRelayServer(options: RelayOptions = {}) {
     return 0;
   }
 
-  function handleHttpRequest(req: IncomingMessage, res: ServerResponse) {
-    const urlPath = req.url ?? "/";
-    if (urlPath === "/_relay/health" && (req.method === "GET" || req.method === "HEAD")) {
-      res.writeHead(200, { "content-type": "application/json", "cache-control": "no-store" });
-      res.end(
-        req.method === "HEAD"
-          ? undefined
-          : JSON.stringify({ ok: true, tunnels: tunnelsBySlug.size }),
-      );
+  function sendOfflineHttpResponse(req: IncomingMessage, res: ServerResponse) {
+    const origin = req.headers.origin;
+    if (req.method === "OPTIONS" && origin === appOrigin) {
+      res.writeHead(204, {
+        "access-control-allow-origin": appOrigin,
+        "access-control-allow-methods": "GET,HEAD,PUT,PATCH,POST,DELETE",
+        "access-control-allow-headers": "Content-Type, Authorization, Range",
+        "access-control-max-age": "600",
+        vary: "Origin",
+      });
+      res.end();
       return;
     }
+    res.writeHead(503, {
+      "content-type": "application/json",
+      "cache-control": "no-store",
+      vary: "Origin",
+      ...(origin === appOrigin && { "access-control-allow-origin": appOrigin }),
+    });
+    res.end(
+      JSON.stringify({
+        error: "server_offline",
+        message: "This Aurral server is currently offline.",
+      }),
+    );
+  }
+
+  function handleRelayHealthRequest(req: IncomingMessage, res: ServerResponse, urlPath: string) {
+    if (urlPath !== "/_relay/health" || (req.method !== "GET" && req.method !== "HEAD")) {
+      return false;
+    }
+    res.writeHead(200, { "content-type": "application/json", "cache-control": "no-store" });
+    res.end(
+      req.method === "HEAD" ? undefined : JSON.stringify({ ok: true, tunnels: tunnelsBySlug.size }),
+    );
+    return true;
+  }
+
+  function handleHttpRequest(req: IncomingMessage, res: ServerResponse) {
+    const urlPath = req.url ?? "/";
+    if (handleRelayHealthRequest(req, res, urlPath)) return;
 
     const slug = extractSlug(req.headers.host, connectDomain);
     if (!slug) {
@@ -721,44 +810,13 @@ export function createRelayServer(options: RelayOptions = {}) {
       return;
     }
 
-    const origin = req.headers.origin;
-    const offlineHeaders: Record<string, string> = {
-      "content-type": "application/json",
-      "cache-control": "no-store",
-      vary: "Origin",
-      ...(origin === appOrigin && { "access-control-allow-origin": appOrigin }),
-    };
-
     const tunnel = tunnelsBySlug.get(slug);
     if (!tunnel || tunnel.ws.readyState !== WebSocket.OPEN) {
-      if (req.method === "OPTIONS" && origin === appOrigin) {
-        res.writeHead(204, {
-          "access-control-allow-origin": appOrigin,
-          "access-control-allow-methods": "GET,HEAD,PUT,PATCH,POST,DELETE",
-          "access-control-allow-headers": "Content-Type, Authorization, Range",
-          "access-control-max-age": "600",
-          vary: "Origin",
-        });
-        res.end();
-        return;
-      }
-      res.writeHead(503, offlineHeaders);
-      res.end(
-        JSON.stringify({
-          error: "server_offline",
-          message: "This Aurral server is currently offline.",
-        }),
-      );
+      sendOfflineHttpResponse(req, res);
       return;
     }
 
-    if (tunnel.streams.size >= maxStreams) {
-      res.writeHead(503, { "content-type": "application/json" });
-      res.end(JSON.stringify({ error: "tunnel_busy" }));
-      return;
-    }
-
-    const streamId = nextStreamId(tunnel);
+    const streamId = tunnel.streams.size < maxStreams ? nextStreamId(tunnel) : 0;
     if (!streamId) {
       res.writeHead(503, { "content-type": "application/json" });
       res.end(JSON.stringify({ error: "tunnel_busy" }));
@@ -952,7 +1010,11 @@ export function createRelayServer(options: RelayOptions = {}) {
           resolve();
         });
       });
-      return (server.address() as AddressInfo).port;
+      const address = server.address();
+      if (!address || typeof address === "string") {
+        throw new Error("Relay server did not bind to a TCP port");
+      }
+      return address.port;
     },
     async close() {
       clearInterval(expiryTimer);
@@ -970,4 +1032,17 @@ export function createRelayServer(options: RelayOptions = {}) {
       });
     },
   };
+}
+
+function applyResponseHeaders(res: ServerResponse, headers: [string, string][]) {
+  for (const [name, value] of headers) {
+    const existing = res.getHeader(name);
+    if (existing === undefined) {
+      res.setHeader(name, value);
+    } else if (Array.isArray(existing)) {
+      res.setHeader(name, [...existing, value]);
+    } else {
+      res.setHeader(name, [String(existing), value]);
+    }
+  }
 }

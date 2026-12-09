@@ -99,7 +99,7 @@ const toBridgeSeed = (bridge: DiscoveryRecommendation) => {
   );
   return {
     mbid: bridge.id || bridge.mbid || null,
-    artistName: bridge.name!,
+    artistName: bridge.name,
     source: isChartPick(bridge) ? STARTER_SEED_SOURCE : "similar",
     profileBucket: "two_hop_bridge",
     weight,
@@ -163,7 +163,7 @@ export const buildRecommendationsFromSeeds = async ({
   }
 
   const bridgeSeeds = directList
-    .filter((candidate) => candidate?.name)
+    .filter((candidate) => candidate.name)
     .filter(
       (candidate) =>
         (Array.isArray(candidate.matchedTags) ? candidate.matchedTags : candidate.tags || [])

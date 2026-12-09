@@ -9,6 +9,26 @@ import { formatDate, formatTime } from "../../utils/dateTime.ts";
 export const downloadClientLabel = (request: ActivityRequest) =>
   request.sourceSummary || lookupLabel(DOWNLOAD_CLIENTS, request.source) || null;
 
+const describeCauseKind = (
+  cause: NonNullable<ActivityRequest["cause"]>,
+  trackName: string | null | undefined,
+  albumName: string | null | undefined,
+  requestedBy: ActivityRequest["requestedBy"] | undefined,
+) => {
+  if (cause.kind === "flow" || cause.kind === "playlist") {
+    return cause.name ? `For ${cause.name}` : null;
+  }
+  if (cause.kind === "missing") {
+    return trackName && albumName ? `Missing from ${albumName}` : "Missing tracks";
+  }
+  if (cause.kind === "monitoring") return "Artist monitoring";
+  if (cause.kind === "request") {
+    return requestedBy?.username ? `Requested by ${requestedBy.username}` : "Requested";
+  }
+  if (cause.kind === "share") return "From a share link";
+  return null;
+};
+
 export const describeRequestCause = ({
   cause,
   upgrade,
@@ -18,23 +38,10 @@ export const describeRequestCause = ({
 }: Partial<
   Pick<ActivityRequest, "cause" | "upgrade" | "trackName" | "albumName" | "requestedBy">
 >) => {
-  if (upgrade || cause?.kind === "upgrade")
+  if (upgrade || cause?.kind === "upgrade") {
     return upgrade?.fromQuality ? `Upgrade from ${upgrade.fromQuality}` : "Quality upgrade";
-  switch (cause?.kind) {
-    case "flow":
-    case "playlist":
-      return cause.name ? `For ${cause.name}` : null;
-    case "missing":
-      return trackName && albumName ? `Missing from ${albumName}` : "Missing tracks";
-    case "monitoring":
-      return "Artist monitoring";
-    case "request":
-      return requestedBy?.username ? `Requested by ${requestedBy.username}` : "Requested";
-    case "share":
-      return "From a share link";
-    default:
-      return null;
   }
+  return cause ? describeCauseKind(cause, trackName, albumName, requestedBy) : null;
 };
 
 export const isAlbumActivityRequest = (request: ActivityRequest): request is AlbumActivityRequest =>
@@ -58,19 +65,24 @@ const formatReviewDuration = (ms: number | undefined) => {
   return `${minutes}:${String(seconds).padStart(2, "0")}`;
 };
 
-export const formatReviewReasonSummary = (subtitle: string | null | undefined) => {
-  const raw = String(subtitle || "").trim();
-  if (!raw) return null;
-  const colon = raw.indexOf(":");
-  const code = (colon === -1 ? raw : raw.slice(0, colon)).trim();
+const parseReviewFields = (raw: string) => {
   const fields = new Map<string, number>();
-  for (const part of (colon === -1 ? "" : raw.slice(colon + 1)).split(",")) {
+  for (const part of raw.split(",")) {
     const eq = part.indexOf("=");
     if (eq === -1) continue;
     const key = part.slice(0, eq).trim();
     const value = Number(part.slice(eq + 1).trim());
     if (key && Number.isFinite(value)) fields.set(key, value);
   }
+  return fields;
+};
+
+export const formatReviewReasonSummary = (subtitle: string | null | undefined) => {
+  const raw = String(subtitle || "").trim();
+  if (!raw) return null;
+  const colon = raw.indexOf(":");
+  const code = (colon === -1 ? raw : raw.slice(0, colon)).trim();
+  const fields = colon === -1 ? new Map<string, number>() : parseReviewFields(raw.slice(colon + 1));
   const parts = [code.replace(/-/g, " ").replace(/^\w/, (c) => c.toUpperCase())];
   for (const key of ["title", "artist", "album"]) {
     if (fields.has(key)) parts.push(`${key} ${fields.get(key)}`);

@@ -8,10 +8,46 @@ import type {
   RadioSeed,
   RepeatMode,
 } from "../utils/audioQueue.ts";
+import type { AudioOutputDevice } from "../utils/audioOutput.ts";
+import type { ConnectDeviceSummary } from "../../../lib/playerConnect.ts";
+
+export type AudioConnectValue = {
+  selfClientId: string | null;
+  selfWriterId: string;
+  selfName: string;
+  devices: ConnectDeviceSummary[];
+  otherDevices: ConnectDeviceSummary[];
+  rosterReady: boolean;
+  controlledDevice: ConnectDeviceSummary | null;
+  isControllingRemote: boolean;
+  busyTargetId: string | null;
+  attachToDevice: (targetClientId: string) => void;
+  movePlaybackToDevice: (targetClientId: string) => Promise<boolean>;
+  pullPlaybackHere: () => Promise<boolean>;
+  disconnectRemote: () => void;
+};
+
+export type AudioOutputValue = {
+  supportsSinkId: boolean;
+  supportsSelectAudioOutput: boolean;
+  airplayAvailable: boolean;
+  airplayWireless: boolean;
+  devices: AudioOutputDevice[];
+  defaultLabel: string | null;
+  needsPermission: boolean;
+  selectedSinkId: string;
+  selectedLabel: string | null;
+  refreshDevices: () => Promise<void>;
+  requestDeviceListAccess: () => Promise<boolean>;
+  selectOutput: (deviceId: string, label?: string) => Promise<boolean>;
+  chooseOutputNative: () => Promise<boolean>;
+  showAirPlayPicker: () => boolean;
+};
 
 export type AudioVolumeValue = {
   volume: number;
   muted: boolean;
+  canSetVolume: boolean;
   setVolume: (volume: number) => void;
   setMuted: (muted: boolean) => void;
   toggleMute: () => void;
@@ -23,6 +59,7 @@ export type AudioQueueActionsValue = Pick<
   | "getBufferedEnd"
   | "subscribeSeek"
   | "seek"
+  | "setPlaybackRate"
   | "setVolume"
   | "setMuted"
   | "toggleMute"
@@ -58,6 +95,7 @@ export type AudioQueueValue = {
   activeSource: QueueSource | null;
   playbackError: string | null;
   isActive: boolean;
+  isHydrated: boolean;
   isPlaying: boolean;
   isLoading: boolean;
   isStarting: boolean;
@@ -66,6 +104,7 @@ export type AudioQueueValue = {
   getBufferedEnd: () => number;
   subscribeSeek: (listener: () => void) => () => void;
   seek: (position: number) => void;
+  setPlaybackRate: (rate: number) => void;
   setVolume: (volume: number) => void;
   setMuted: (muted: boolean) => void;
   toggleMute: () => void;
@@ -132,6 +171,8 @@ export type AudioQueueValue = {
 
 export const AudioQueueContext = createContext<AudioQueueValue | null>(null);
 export const AudioVolumeContext = createContext<AudioVolumeValue | null>(null);
+export const AudioOutputContext = createContext<AudioOutputValue | null>(null);
+export const AudioConnectContext = createContext<AudioConnectValue | null>(null);
 export const AudioActiveContext = createContext<boolean>(false);
 export const AudioQueueActionsContext = createContext<AudioQueueActionsValue | null>(null);
 
@@ -147,6 +188,22 @@ export function useAudioVolume() {
   const context = useContext(AudioVolumeContext);
   if (!context) {
     throw new Error("useAudioVolume must be used within AudioQueueProvider");
+  }
+  return context;
+}
+
+export function useAudioOutput() {
+  const context = useContext(AudioOutputContext);
+  if (!context) {
+    throw new Error("useAudioOutput must be used within AudioQueueProvider");
+  }
+  return context;
+}
+
+export function useAudioConnect() {
+  const context = useContext(AudioConnectContext);
+  if (!context) {
+    throw new Error("useAudioConnect must be used within AudioQueueProvider");
   }
   return context;
 }

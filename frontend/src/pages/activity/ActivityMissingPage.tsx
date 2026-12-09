@@ -83,6 +83,45 @@ const formatJobDate = (value: JobDateInput) => {
   });
 };
 
+function resolveMissingJobCopy(
+  job: MissingPageJob,
+  isMissing: boolean,
+  isWorking: boolean,
+  operationLabel: string,
+) {
+  if (isWorking) {
+    return {
+      hint: isMissing ? "Adding re-search to Queue" : "Adding upgrade search to Queue",
+      statusLabel: isMissing ? "Re-searching" : "Queuing upgrade",
+      actionLabel: "Queuing search",
+    };
+  }
+  if (isMissing) {
+    return {
+      hint: job.error || operationLabel,
+      statusLabel: "Missing",
+      actionLabel: "Re-search track",
+    };
+  }
+  const qualityReason = job.qualityState === "below-floor" ? "Below cutoff" : "Upgrade available";
+  return {
+    hint: `${job.qualityLabel || "Unknown quality"} · ${qualityReason}`,
+    statusLabel: "Cutoff unmet",
+    actionLabel: "Search for upgrade",
+  };
+}
+
+function MissingJobActionIcon({
+  isWorking,
+  isMissing,
+}: {
+  isWorking: boolean;
+  isMissing: boolean;
+}) {
+  if (isWorking) return <DotLoader size="sm" label={null} />;
+  return isMissing ? <RotateCcw aria-hidden="true" /> : <Search aria-hidden="true" />;
+}
+
 function MissingJobRow({
   job,
   playlist,
@@ -101,37 +140,29 @@ function MissingJobRow({
   const isMissing = isMissingJob(job);
   const operationLabel = playlist?.name || "Aurral operation";
   const meta = [job.artistName, job.albumName].filter(Boolean).join(" · ") || operationLabel;
-  const hint = isWorking
-    ? isMissing
-      ? "Adding re-search to Queue"
-      : "Adding upgrade search to Queue"
-    : isMissing
-      ? job.error || operationLabel
-      : `${job.qualityLabel || "Unknown quality"} · ${
-          job.qualityState === "below-floor" ? "Below cutoff" : "Upgrade available"
-        }`;
-  const statusLabel = isWorking
-    ? isMissing
-      ? "Re-searching"
-      : "Queuing upgrade"
-    : isMissing
-      ? "Missing"
-      : "Cutoff unmet";
+  const { hint, statusLabel, actionLabel } = resolveMissingJobCopy(
+    job,
+    isMissing,
+    isWorking,
+    operationLabel,
+  );
   const StatusIcon = isMissing ? AlertCircle : ArrowUpCircle;
+  const statusTone = isMissing ? "failed" : "pending";
+  const trackLabel = job.trackName || "Unknown track";
 
   return (
     <article className="activity-row">
       <Tooltip content={statusLabel}>
         <span
-          className={`activity-row__status activity-row__status--${isMissing ? "failed" : "pending"}`}
+          className={`activity-row__status activity-row__status--${statusTone}`}
           aria-label={statusLabel}
         >
           <StatusIcon aria-hidden="true" />
         </span>
       </Tooltip>
       <div className="activity-row__details">
-        <Tooltip content={job.trackName || "Unknown track"}>
-          <h2 className="activity-row__title">{job.trackName || "Unknown track"}</h2>
+        <Tooltip content={trackLabel}>
+          <h2 className="activity-row__title">{trackLabel}</h2>
         </Tooltip>
         <Tooltip content={meta}>
           <p className="activity-row__meta">{meta}</p>
@@ -140,9 +171,7 @@ function MissingJobRow({
           <p className="activity-row__hint">{hint}</p>
         </Tooltip>
       </div>
-      <span
-        className={`activity-row__status-label activity-row__status-label--${isMissing ? "failed" : "pending"}`}
-      >
+      <span className={`activity-row__status-label activity-row__status-label--${statusTone}`}>
         {statusLabel}
       </span>
       <time className="activity-row__time" dateTime={toJobDate(job.createdAt)?.toISOString()}>
@@ -163,17 +192,9 @@ function MissingJobRow({
           className="native-library-icon-button"
           onClick={() => onAction(job)}
           disabled={isWorking}
-          label={
-            isWorking ? "Queuing search" : isMissing ? "Re-search track" : "Search for upgrade"
-          }
+          label={actionLabel}
         >
-          {isWorking ? (
-            <DotLoader size="sm" label={null} />
-          ) : isMissing ? (
-            <RotateCcw aria-hidden="true" />
-          ) : (
-            <Search aria-hidden="true" />
-          )}
+          <MissingJobActionIcon isWorking={isWorking} isMissing={isMissing} />
         </TooltipButton>
         <TooltipButton
           className="native-library-icon-button"
@@ -184,6 +205,142 @@ function MissingJobRow({
         </TooltipButton>
       </div>
     </article>
+  );
+}
+
+function SearchAllButton({
+  searchingAll,
+  showingCutoff,
+  hasActionableJobs,
+  onClick,
+}: {
+  searchingAll: boolean;
+  showingCutoff: boolean;
+  hasActionableJobs: boolean;
+  onClick: () => void;
+}) {
+  let icon = <RotateCcw aria-hidden="true" />;
+  if (searchingAll) icon = <DotLoader size="sm" label={null} />;
+  else if (showingCutoff) icon = <ArrowUpCircle aria-hidden="true" />;
+
+  let label = "Search all";
+  if (searchingAll) label = showingCutoff ? "Queuing upgrades" : "Re-searching all";
+
+  return (
+    <button
+      type="button"
+      className="btn btn-secondary activity-toolbar__action"
+      onClick={onClick}
+      disabled={searchingAll || !hasActionableJobs}
+      aria-busy={searchingAll}
+    >
+      {icon}
+      <span>{label}</span>
+    </button>
+  );
+}
+
+function resolveMissingEmptyCopy(hasFilter: boolean, showingCutoff: boolean) {
+  if (hasFilter) {
+    return {
+      title: "No tracks match your filter",
+      message: `${showingCutoff ? "No cutoff-unmet" : "No missing"} tracks match your filter.`,
+    };
+  }
+  if (showingCutoff) {
+    return {
+      title: "No cutoff gaps",
+      message: "Every track meets the quality cutoff or has an upgrade in progress.",
+    };
+  }
+  return {
+    title: "No missing tracks",
+    message: "Every requested track is available or in progress.",
+  };
+}
+
+function MissingJobsContent({
+  error,
+  visibleJobs,
+  pagedJobs,
+  playlistInfo,
+  workingIds,
+  hasFilter,
+  showingCutoff,
+  pageIndex,
+  pageCount,
+  onRetry,
+  onAction,
+  onInfo,
+  onManualSearch,
+  onChangePage,
+}: {
+  error: string;
+  visibleJobs: MissingPageJob[];
+  pagedJobs: MissingPageJob[];
+  playlistInfo: Map<string, PlaylistInfo>;
+  workingIds: Record<string, boolean>;
+  hasFilter: boolean;
+  showingCutoff: boolean;
+  pageIndex: number;
+  pageCount: number;
+  onRetry: () => void;
+  onAction: (job: MissingPageJob) => void;
+  onInfo: (job: MissingInfoJob) => void;
+  onManualSearch: (job: MissingPageJob) => void;
+  onChangePage: (page: number) => void;
+}) {
+  if (error) {
+    return (
+      <StatePanel
+        role="alert"
+        icon={<AlertCircle />}
+        title="Couldn’t load wanted tracks"
+        message={error}
+        onRetry={onRetry}
+      />
+    );
+  }
+  if (visibleJobs.length === 0) {
+    const copy = resolveMissingEmptyCopy(hasFilter, showingCutoff);
+    return (
+      <StatePanel
+        icon={<CheckCircle2 className="artist-icon-lg" />}
+        title={copy.title}
+        message={copy.message}
+      />
+    );
+  }
+  return (
+    <div className="activity-list">
+      {pagedJobs.map((job) => (
+        <MissingJobRow
+          key={getMissingJobKey(job)}
+          job={job}
+          playlist={playlistInfo.get(String(job.playlistType))}
+          isWorking={workingIds[getMissingJobKey(job)] === true}
+          onAction={onAction}
+          onInfo={onInfo}
+          onManualSearch={onManualSearch}
+        />
+      ))}
+      <Pagination
+        page={pageIndex}
+        pageCount={pageCount}
+        label={`${showingCutoff ? "Cutoff unmet" : "Missing"} pages`}
+        onChange={onChangePage}
+      />
+    </div>
+  );
+}
+
+function resolveWantedLoadError(jobsError: Error | null, statusError: Error | null) {
+  return (
+    getApiErrorText(jobsError, "message") ||
+    getApiErrorText(statusError, "message") ||
+    jobsError?.message ||
+    statusError?.message ||
+    ""
   );
 }
 
@@ -206,16 +363,10 @@ export default function ActivityMissingPage() {
   const jobs = useMemo(() => jobsQuery.data ?? [], [jobsQuery.data]);
   const playlistInfo = useMemo(() => toPlaylistInfo(statusQuery.data), [statusQuery.data]);
   const loading = jobsQuery.isPending || statusQuery.isPending;
-  const error =
-    getApiErrorText(jobsQuery.error, "message") ||
-    getApiErrorText(statusQuery.error, "message") ||
-    jobsQuery.error?.message ||
-    statusQuery.error?.message ||
-    "";
+  const error = resolveWantedLoadError(jobsQuery.error, statusQuery.error);
   const activeTab = searchParams.get("tab") === "cutoff" ? "cutoff" : "missing";
   const showingCutoff = activeTab === "cutoff";
   const filterPlaceholder = showingCutoff ? "Filter cutoff unmet" : "Filter missing tracks";
-  const hasFilter = filterValue.trim().length > 0;
   const wantedMobileNav = (
     <PageSectionMobileNav
       sections={WANTED_VIEWS}
@@ -374,24 +525,12 @@ export default function ActivityMissingPage() {
   ]);
 
   const searchAllButton = (
-    <button
-      type="button"
-      className="btn btn-secondary activity-toolbar__action"
-      onClick={handleSearchAll}
-      disabled={searchingAll || !hasActionableJobs}
-      aria-busy={searchingAll}
-    >
-      {searchingAll ? (
-        <DotLoader size="sm" label={null} />
-      ) : showingCutoff ? (
-        <ArrowUpCircle aria-hidden="true" />
-      ) : (
-        <RotateCcw aria-hidden="true" />
-      )}
-      <span>
-        {searchingAll ? (showingCutoff ? "Queuing upgrades" : "Re-searching all") : "Search all"}
-      </span>
-    </button>
+    <SearchAllButton
+      searchingAll={searchingAll}
+      showingCutoff={showingCutoff}
+      hasActionableJobs={hasActionableJobs}
+      onClick={() => void handleSearchAll()}
+    />
   );
 
   if (loading) {
@@ -420,57 +559,22 @@ export default function ActivityMissingPage() {
         action={searchAllButton}
         placeholder={filterPlaceholder}
       />
-      {error ? (
-        <StatePanel
-          role="alert"
-          icon={<AlertCircle />}
-          title="Couldn’t load wanted tracks"
-          message={error}
-          onRetry={() => loadJobs()}
-        />
-      ) : null}
-
-      {!error && visibleJobs.length === 0 ? (
-        <StatePanel
-          icon={<CheckCircle2 className="artist-icon-lg" />}
-          title={
-            hasFilter
-              ? "No tracks match your filter"
-              : showingCutoff
-                ? "No cutoff gaps"
-                : "No missing tracks"
-          }
-          message={
-            hasFilter
-              ? `${showingCutoff ? "No cutoff-unmet" : "No missing"} tracks match your filter.`
-              : showingCutoff
-                ? "Every track meets the quality cutoff or has an upgrade in progress."
-                : "Every requested track is available or in progress."
-          }
-        />
-      ) : null}
-
-      {!error && visibleJobs.length > 0 ? (
-        <div className="activity-list">
-          {pagedJobs.map((job) => (
-            <MissingJobRow
-              key={getMissingJobKey(job)}
-              job={job}
-              playlist={playlistInfo.get(String(job.playlistType))}
-              isWorking={workingIds[getMissingJobKey(job)] === true}
-              onAction={handleAction}
-              onInfo={setInfoJob}
-              onManualSearch={setManualSearchJob}
-            />
-          ))}
-          <Pagination
-            page={pageIndex}
-            pageCount={pageCount}
-            label={`${showingCutoff ? "Cutoff unmet" : "Missing"} pages`}
-            onChange={setPageIndex}
-          />
-        </div>
-      ) : null}
+      <MissingJobsContent
+        error={error}
+        visibleJobs={visibleJobs}
+        pagedJobs={pagedJobs}
+        playlistInfo={playlistInfo}
+        workingIds={workingIds}
+        hasFilter={filterValue.trim().length > 0}
+        showingCutoff={showingCutoff}
+        pageIndex={pageIndex}
+        pageCount={pageCount}
+        onRetry={() => void loadJobs()}
+        onAction={(job) => void handleAction(job)}
+        onInfo={setInfoJob}
+        onManualSearch={setManualSearchJob}
+        onChangePage={setPageIndex}
+      />
       <ActivityInfoModal item={infoJob} onClose={() => setInfoJob(null)} />
       <ManualMissingSearchModal
         job={manualSearchJob}

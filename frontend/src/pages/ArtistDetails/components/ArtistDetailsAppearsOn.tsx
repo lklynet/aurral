@@ -73,19 +73,17 @@ export function ArtistDetailsAppearsOn({
               coverUrl={coverUrl}
               fallbackCoverUrl={artistCoverImage}
               link={getReleaseGroupLink(releaseGroup, {
-                artistMbid: artist?.id,
-                artistName: artistName || artist?.name || "",
+                artistMbid: artist.id,
+                artistName: artistName || artist.name || "",
                 coverUrl: coverUrl || artistCoverImage || "",
               })}
-              credit={releaseGroup["artist-credit"]?.[0]?.name}
+              credit={releaseGroup["artist-credit"][0]?.name}
               type={releaseGroup["primary-type"]}
               metric={getReleaseMetric(releaseGroup)}
               status={getAlbumStatus(releaseGroup.id)}
               busy={requestingAlbum === releaseGroup.id || isAlbumDownloading(releaseGroup.id)}
               onDownload={
-                canAddAlbum
-                  ? () => handleRequestAlbum(releaseGroup.id, releaseGroup.title ?? "")
-                  : null
+                canAddAlbum ? () => handleRequestAlbum(releaseGroup.id, releaseGroup.title) : null
               }
             />
           );

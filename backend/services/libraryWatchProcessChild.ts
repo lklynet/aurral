@@ -8,12 +8,12 @@ let watcher: FSWatcher | undefined;
 
 function stop() {
   watcher?.close();
-  if (process.connected) process.disconnect!();
+  if (process.connected) process.disconnect?.();
 }
 
 function send(message: WatchMessage) {
-  if (!process.connected) return;
-  process.send!(message, (error) => {
+  if (!process.connected || !process.send) return;
+  process.send(message, (error) => {
     if (error) stop();
   });
 }

@@ -51,6 +51,56 @@ export function ApiKeyRow({
     setTimeout(() => setCopied(false), 2000);
   };
 
+  let control: ReactNode;
+  if (query.isPending) {
+    control = (
+      <p className="settings-loading">
+        <DotLoader size="sm" label={null} /> Loading…
+      </p>
+    );
+  } else if (apiKey) {
+    control = (
+      <>
+        <code className="settings-code">{revealed ? apiKey : "•".repeat(apiKey.length)}</code>
+        <TooltipButton
+          label={revealed ? "Hide API key" : "Show API key"}
+          className="btn btn-ghost btn-icon btn-sm"
+          onClick={() => setRevealed((value) => !value)}
+        >
+          {revealed ? <EyeOff aria-hidden="true" /> : <Eye aria-hidden="true" />}
+        </TooltipButton>
+        <TooltipButton
+          label={copied ? "Copied" : "Copy API key"}
+          className="btn btn-ghost btn-icon btn-sm"
+          onClick={copy}
+        >
+          {copied ? <Check aria-hidden="true" /> : <Copy aria-hidden="true" />}
+        </TooltipButton>
+        {managedByEnv ? null : (
+          <TooltipButton
+            label="Rotate API key"
+            className="btn btn-ghost btn-icon btn-sm"
+            onClick={() => setConfirming(true)}
+          >
+            <RefreshCw aria-hidden="true" />
+          </TooltipButton>
+        )}
+        <ConfirmModal
+          open={confirming}
+          title="Rotate API key?"
+          body="Apps using the current key stop working."
+          confirmLabel="Rotate"
+          busyLabel="Rotating…"
+          busy={rotation.isPending}
+          onCancel={() => setConfirming(false)}
+          onConfirm={() => rotation.mutate()}
+        />
+      </>
+    );
+  } else {
+    control = <SettingsNote tone="error">Couldn&apos;t load the API key.</SettingsNote>;
+  }
+
   return (
     <SettingsRow
       label="API key"
@@ -68,50 +118,7 @@ export function ApiKeyRow({
       }
       stack
     >
-      {query.isPending ? (
-        <p className="settings-loading">
-          <DotLoader size="sm" label={null} /> Loading…
-        </p>
-      ) : apiKey ? (
-        <>
-          <code className="settings-code">{revealed ? apiKey : "•".repeat(apiKey.length)}</code>
-          <TooltipButton
-            label={revealed ? "Hide API key" : "Show API key"}
-            className="btn btn-ghost btn-icon btn-sm"
-            onClick={() => setRevealed((value) => !value)}
-          >
-            {revealed ? <EyeOff aria-hidden="true" /> : <Eye aria-hidden="true" />}
-          </TooltipButton>
-          <TooltipButton
-            label={copied ? "Copied" : "Copy API key"}
-            className="btn btn-ghost btn-icon btn-sm"
-            onClick={copy}
-          >
-            {copied ? <Check aria-hidden="true" /> : <Copy aria-hidden="true" />}
-          </TooltipButton>
-          {managedByEnv ? null : (
-            <TooltipButton
-              label="Rotate API key"
-              className="btn btn-ghost btn-icon btn-sm"
-              onClick={() => setConfirming(true)}
-            >
-              <RefreshCw aria-hidden="true" />
-            </TooltipButton>
-          )}
-          <ConfirmModal
-            open={confirming}
-            title="Rotate API key?"
-            body="Apps using the current key stop working."
-            confirmLabel="Rotate"
-            busyLabel="Rotating…"
-            busy={rotation.isPending}
-            onCancel={() => setConfirming(false)}
-            onConfirm={() => rotation.mutate()}
-          />
-        </>
-      ) : (
-        <SettingsNote tone="error">Couldn&apos;t load the API key.</SettingsNote>
-      )}
+      {control}
     </SettingsRow>
   );
 }

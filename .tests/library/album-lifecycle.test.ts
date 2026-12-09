@@ -194,7 +194,7 @@ function createLibraryAlbum({
       playlistType,
     );
   };
-  return { album, albumMbid, artistMbid, tracks, jobFor };
+  return { album, albumMbid, artistMbid, artistName: artist.name, tracks, jobFor };
 }
 
 function addAlbumJob(trackName: string, requestGroupId = "group-1") {
@@ -314,6 +314,59 @@ test("cancelling all downloads stops only the active jobs the user controls, or 
   const admin = await apiRequest("/api/playlists/jobs/cancel?cause=missing", "POST");
   assert.deepEqual(admin.body, { cancelled: 1, cleanupFailed: false });
   assert.equal(getJob(other).status, "cancelled");
+});
+
+test("retrying all downloads requeues only the cancelled jobs the user controls", async () => {
+  await downloadWorker.stopAndDrain();
+  vi.spyOn(downloadWorker, "start").mockImplementation(async () => {});
+  const fixture = createLibraryAlbum({ trackCount: 6 });
+  const cancelled = fixture.jobFor(0);
+  const failed = fixture.jobFor(1);
+  const cancelledOther = fixture.jobFor(2);
+  const pending = fixture.jobFor(3);
+  const finished = fixture.jobFor(4);
+  for (const id of [cancelled, failed, pending, finished]) {
+    history.recordTrackJobQueued(getJob(id), { id: 3, username: "owner", role: "user" });
+  }
+  history.recordTrackJobQueued(getJob(cancelledOther), { id: 4, username: "other", role: "user" });
+  downloadTracker.setCancelled(cancelled);
+  downloadTracker.setCancelled(cancelledOther);
+  downloadTracker.setFailed(failed, "Provider lost the request");
+  downloadTracker.setDone(finished, "/disposable/finished.flac");
+  requestUser = testUser(3, "user");
+
+  const retryable = async (query: string) =>
+    (await apiRequest<{ retryable?: number }>(`/api/requests/page?${query}&refresh=1`)).body
+      .retryable;
+  assert.equal(await retryable("view=history&status=cancelled"), 1);
+  assert.equal(await retryable("view=history&status=failed"), 0);
+  assert.equal(await retryable("view=history"), 0);
+  assert.equal(await retryable("view=queue"), undefined);
+
+  assert.equal((await apiRequest("/api/playlists/jobs/retry", "POST")).status, 400);
+  assert.equal((await apiRequest("/api/playlists/jobs/retry?status=failed", "POST")).status, 400);
+
+  const cancelledRetry = await apiRequest("/api/playlists/jobs/retry?status=cancelled", "POST");
+  assert.equal(cancelledRetry.status, 200);
+  assert.deepEqual(cancelledRetry.body, { retried: 1, skipped: 0 });
+  assert.equal(getJob(cancelled).status, "pending");
+  assert.equal(getJob(cancelled).retryCycle, true);
+  assert.equal(cancellation.isDownloadJobCancelled(cancelled), false);
+  assert.equal(getJob(cancelledOther).status, "cancelled");
+  assert.equal(getJob(failed).status, "failed");
+
+  assert.equal(getJob(pending).status, "pending");
+  assert.equal(getJob(finished).status, "done");
+
+  assert.deepEqual((await apiRequest("/api/playlists/jobs/retry?status=cancelled", "POST")).body, {
+    retried: 0,
+    skipped: 0,
+  });
+  const { retryTrackDownloads } = await import("../../backend/services/albumJobs.ts");
+  assert.deepEqual(await retryTrackDownloads(["no-such-job", finished, cancelledOther]), {
+    retried: 1,
+    skipped: 2,
+  });
 });
 
 test("a Library requester can retry failed and stalled downloads without duplicating active work", async () => {
@@ -1022,17 +1075,40 @@ test("active downloads list in-flight albums, artists, and tracks so buttons sur
       "discover",
     );
 
-    const response = await callRoute<ActiveDownloadsBody>("/library/downloads/active");
+    const statement = Object.getPrototypeOf(db.prepare("SELECT 1"));
+    const reads = vi.spyOn(statement, "all");
+    let response;
+    let selected: string[];
+    try {
+      response = await callRoute<ActiveDownloadsBody>("/library/downloads/active");
+      selected = reads.mock.contexts
+        .map((read) => read.source)
+        .filter((source) => /\bdownload_jobs\b/.test(source));
+    } finally {
+      reads.mockRestore();
+    }
     assert.equal(response.status, 200);
-    assert.deepEqual([...response.body.albums], [queuedAlbum.albumMbid]);
-    assert.deepEqual([...response.body.artists], [queuedAlbum.artistMbid]);
-    assert.deepEqual(
-      response.body.tracks.map((track) => track.mbid).sort(),
-      [
-        requireFixture(queuedAlbum.tracks[0]).trackMbid,
-        requireFixture(queuedAlbum.tracks[1]).trackMbid,
-        "single-track-mbid",
-      ].sort(),
+    assert.deepEqual(response.body, {
+      albums: [queuedAlbum.albumMbid],
+      artists: [queuedAlbum.artistMbid],
+      tracks: [
+        {
+          mbid: requireFixture(queuedAlbum.tracks[0]).trackMbid,
+          artistName: queuedAlbum.artistName,
+          trackName: requireFixture(queuedAlbum.tracks[0]).title,
+        },
+        {
+          mbid: requireFixture(queuedAlbum.tracks[1]).trackMbid,
+          artistName: queuedAlbum.artistName,
+          trackName: requireFixture(queuedAlbum.tracks[1]).title,
+        },
+        { mbid: "single-track-mbid", artistName: "Single Artist", trackName: "Single Track" },
+      ],
+    });
+    assert.equal(selected.length, 1);
+    assert.equal(
+      selected[0]?.replace(/\s+/g, " "),
+      "SELECT track_mbid, artist_name, track_name, album_mbid, artist_mbid, request_group_id FROM download_jobs WHERE owner_type = 'library' AND status IN ('pending', 'downloading') ORDER BY created_at ASC, rowid ASC",
     );
     const { response: webResponse } = await callRouteAsWebProcess<ActiveDownloadsBody>(
       t,
@@ -2100,7 +2176,7 @@ test("an album scanned with its release ID queues by release group and cancels i
   downloadWorker.start = async () => {};
   try {
     const queued = await libraryManager.searchAlbumMissingTracks(album.id);
-    assert.ok(queued.jobIds);
+    assert.ok(!("error" in queued), JSON.stringify(queued));
     assert.deepEqual(
       queued.jobIds.map((id) => getJob(id).albumMbid),
       [releaseGroup],
@@ -2128,9 +2204,8 @@ test("an album scanned with its release ID queues by release group and cancels i
 
 async function addAlbum(artistMbid: string, albumMbid: string, albumName: string) {
   const result = await libraryManager.addAlbum(artistMbid, albumMbid, albumName, {});
-  const { albumStatus, jobIds } = result;
-  assert.ok(albumStatus && jobIds, JSON.stringify(result));
-  return { ...result, albumStatus, jobIds };
+  assert.ok(!("error" in result), JSON.stringify(result));
+  return result;
 }
 
 function addJob(...args: Parameters<typeof downloadTracker.addJob>) {

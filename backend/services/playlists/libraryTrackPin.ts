@@ -56,11 +56,12 @@ export function pickPinnedLibraryPath(
   const trackId = positiveId(track.libraryTrackId);
   if (!trackId) return null;
   const entries = byTrack.get(trackId);
-  if (!entries?.length) return null;
+  const first = entries?.[0];
+  if (!first) return null;
   const albumId = positiveId(track.libraryAlbumId);
   if (albumId != null) {
     const exact = entries.find((entry) => entry.albumId === albumId);
     if (exact) return exact.path;
   }
-  return entries[0]!.path;
+  return first.path;
 }

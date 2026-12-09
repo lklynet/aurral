@@ -11,11 +11,11 @@ export const getRecentListeningArtists = (userId: number) => {
   const { body } = getUserDiscovery(userId, 0, 0);
   const seen = new Set<string>();
   const artists: string[] = [];
-  for (const entry of body.basedOn || []) {
-    const source = String(entry?.source || "")
+  for (const entry of body.basedOn) {
+    const source = String(entry.source || "")
       .trim()
       .toLowerCase();
-    const name = String(entry?.name || entry?.artistName || "").trim();
+    const name = String(entry.name || entry.artistName || "").trim();
     if (!source || source === "library" || !name || seen.has(name.toLowerCase())) continue;
     seen.add(name.toLowerCase());
     artists.push(name);

@@ -7,11 +7,14 @@ import {
   isMissingJob,
 } from "../../frontend/src/pages/activity/activityMissingUtils.ts";
 
-test("missing activity includes failed Aurral jobs but not upgrades", () => {
+test("missing activity includes failed and cancelled Aurral jobs but not upgrades", () => {
   assert.equal(isMissingJob({ status: "failed" }), true);
   assert.equal(isMissingJob({ status: "failed", upgradeForJobId: "job-1" }), false);
   assert.equal(isMissingJob({ status: "done" }), false);
   assert.equal(isMissingJob({ status: "failed", monitored: false }), false);
+  assert.equal(isMissingJob({ status: "cancelled" }), true);
+  assert.equal(isMissingJob({ status: "cancelled", upgradeForJobId: "job-1" }), false);
+  assert.equal(isMissingJob({ status: "cancelled", monitored: false }), false);
 });
 
 test("cutoff activity includes owned files below the preferred quality", () => {

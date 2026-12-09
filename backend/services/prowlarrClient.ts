@@ -171,7 +171,7 @@ function normalizeIndexerOverrides(value: unknown): Record<string, ProwlarrIndex
 }
 
 function getSettings() {
-  const prowlarr = dbOps.getSettings()?.integrations?.prowlarr || {};
+  const prowlarr = dbOps.getSettings().integrations.prowlarr || {};
   return {
     enabled: prowlarr.enabled === true,
     url: normalizeBaseUrl(prowlarr.url),
@@ -226,19 +226,29 @@ function listMusicIndexers(
     );
 }
 
-function normalizeIndexer(indexer: ProwlarrIndexer, settings: ProwlarrSettings = getSettings()) {
-  const override = settings.indexers[String(indexer.id)];
-  const musicParams = indexer.capabilities?.musicSearchParams ?? [];
+const trimmedOrNull = (value: string | null | undefined) => value?.trim() || null;
+
+function indexerCapabilities(indexer: ProwlarrIndexer) {
+  const capabilities = indexer.capabilities;
+  const musicParams = capabilities?.musicSearchParams ?? [];
   return {
     musicSearch: musicParams.includes("artist") || musicParams.includes("album"),
+    categories: capabilities?.categories?.map((category) => category.id) ?? [],
+  };
+}
+
+function normalizeIndexer(indexer: ProwlarrIndexer, settings: ProwlarrSettings = getSettings()) {
+  const override = settings.indexers[String(indexer.id)];
+  const enabledInProwlarr = indexer.enable === true;
+  return {
+    ...indexerCapabilities(indexer),
     id: indexer.id,
-    name: indexer.name?.trim() || `Indexer ${indexer.id}`,
+    name: trimmedOrNull(indexer.name) ?? `Indexer ${indexer.id}`,
     protocol: indexer.protocol ?? "",
-    enabledInProwlarr: indexer.enable === true,
-    enabled: indexer.enable === true && override?.enabled !== false,
+    enabledInProwlarr,
+    enabled: enabledInProwlarr && override?.enabled !== false,
     supportsSearch: indexer.supportsSearch !== false,
     priority: override?.priority ?? normalizePositiveInteger(indexer.priority, 25),
-    categories: indexer.capabilities?.categories?.map((category) => category.id) ?? [],
   };
 }
 
@@ -252,17 +262,18 @@ function resolveProwlarrUrl(value: unknown) {
 }
 
 function normalizeRelease(release: ProwlarrRelease) {
+  const magnetUrl = trimmedOrNull(release.magnetUrl);
   return {
-    guid: release.guid?.trim() || null,
-    title: release.title?.trim() ?? "",
+    guid: trimmedOrNull(release.guid),
+    title: trimmedOrNull(release.title) ?? "",
     size: release.size ?? 0,
     files: release.files ?? null,
     grabs: release.grabs ?? null,
     indexerId: release.indexerId ?? null,
-    indexer: release.indexer?.trim() || null,
+    indexer: trimmedOrNull(release.indexer),
     publishDate: release.publishDate || null,
     downloadUrl: resolveProwlarrUrl(release.downloadUrl),
-    ...(release.magnetUrl?.trim() && { magnetUrl: release.magnetUrl.trim() }),
+    ...(magnetUrl && { magnetUrl }),
     ...(release.seeders != null && { seeders: release.seeders }),
     protocol: release.protocol ?? "",
     categories: release.categories?.map((category) => category.id) ?? [],
@@ -352,12 +363,7 @@ export class ProwlarrClient {
   }: { force?: boolean } = {}): Promise<ProwlarrConnectionStatus> {
     const settings = getSettings();
     if (!settings.enabled) {
-      return {
-        ok: false,
-        configured: false,
-        connected: false,
-        message: "Prowlarr is disabled",
-      };
+      return { ok: false, configured: false, connected: false, message: "Prowlarr is disabled" };
     }
     if (!settings.url || !settings.apiKey) {
       return {
@@ -370,56 +376,9 @@ export class ProwlarrClient {
     if (!force && connectionCache.result && Date.now() - connectionCache.checkedAt < 30000) {
       return connectionCache.result;
     }
-    const client = buildClient();
-    try {
-      const [statusRes, indexerRes] = await Promise.all([
-        client.get("/api/v1/system/status"),
-        client.get("/api/v1/indexer"),
-      ]);
-      if (statusRes.status !== 200) {
-        const result = {
-          ok: false,
-          configured: true,
-          connected: false,
-          message: `Prowlarr returned HTTP ${statusRes.status}`,
-        };
-        connectionCache = { checkedAt: Date.now(), result };
-        return result;
-      }
-      const status = readOne(statusSchema, statusRes.data, {
-        service: "Prowlarr",
-        endpoint: "/api/v1/system/status",
-      });
-      const indexers = readMany(indexerSchema, indexerRes.data, {
-        service: "Prowlarr",
-        endpoint: "/api/v1/indexer",
-      });
-      const usenet = listMusicIndexers(indexers, settings, "usenet");
-      const torrent = listMusicIndexers(indexers, settings, "torrent");
-      const result = {
-        ok: true,
-        configured: true,
-        connected: true,
-        version: status.version || null,
-        appName: status.appName || "Prowlarr",
-        indexerCount: indexers.length,
-        usenetIndexerCount: usenet.length,
-        enabledUsenetIndexerCount: usenet.filter((entry) => entry.enabled).length,
-        indexers: [...usenet, ...torrent],
-        message: `Prowlarr is connected with ${usenet.length} Usenet and ${torrent.length} torrent indexer(s)`,
-      };
-      connectionCache = { checkedAt: Date.now(), result };
-      return result;
-    } catch (error) {
-      const result = {
-        ok: false,
-        configured: true,
-        connected: false,
-        message: asAppError(error)?.message || "Failed to reach Prowlarr",
-      };
-      connectionCache = { checkedAt: Date.now(), result };
-      return result;
-    }
+    const result = await probeProwlarrConnection(settings);
+    connectionCache = { checkedAt: Date.now(), result };
+    return result;
   }
 
   // Every search reads the indexer list, so it is kept for a few minutes.
@@ -463,12 +422,7 @@ export class ProwlarrClient {
       throw new Error("Prowlarr is not configured");
     }
     const protocol = options.protocol ?? "usenet";
-    const indexers =
-      Array.isArray(options.indexers) && options.indexers.length > 0
-        ? options.indexers
-        : protocol === "torrent"
-          ? await this.getEnabledTorrentIndexers()
-          : await this.getEnabledUsenetIndexers();
+    const indexers = await this._resolveSearchIndexers(protocol, options.indexers);
     if (indexers.length === 0) return [];
     const queryString = buildSearchParams({
       query,
@@ -495,37 +449,103 @@ export class ProwlarrClient {
       );
   }
 
+  async _resolveSearchIndexers(protocol: Protocol, provided: ProwlarrSearchOptions["indexers"]) {
+    if (Array.isArray(provided) && provided.length > 0) return provided;
+    return protocol === "torrent"
+      ? this.getEnabledTorrentIndexers()
+      : this.getEnabledUsenetIndexers();
+  }
+
   // Like Lidarr, Aurral fetches the NZB itself and hands the download client
   // the file, so the client never needs to reach Prowlarr at Aurral's address.
   async downloadNzb(
     downloadUrl: string | null | undefined,
-    {
-      indexerId = null,
-      indexer = "",
-    }: { indexerId?: string | number | null; indexer?: string | null } = {},
+    options: { indexerId?: string | number | null; indexer?: string | null } = {},
   ) {
     const url = String(downloadUrl || "").trim();
     if (!url) throw new Error("No Usenet release URL available");
-    const limitKey = String(indexerId ?? "").trim();
-    const limitedUntil = nzbLimitedUntil.get(limitKey) || 0;
-    if (limitKey && limitedUntil > Date.now()) throw nzbLimitError(indexer, limitedUntil);
+    const indexer = options.indexer ?? "";
+    const limitKey = String(options.indexerId ?? "").trim();
+    assertNzbIndexerNotLimited(limitKey, indexer);
     const response = await http.get(url, {
       responseType: "buffer",
       timeoutMs: 60000,
       okStatus: () => true,
     });
-    if (response.status === 429) {
-      const until = Date.now() + readRetryAfterMs(response.headers?.["retry-after"]);
-      if (limitKey) nzbLimitedUntil.set(limitKey, until);
-      throw nzbLimitError(indexer, until);
+    return parseDownloadedNzbResponse(response, limitKey, indexer);
+  }
+}
+
+function assertNzbIndexerNotLimited(limitKey: string, indexer: string) {
+  const limitedUntil = nzbLimitedUntil.get(limitKey) || 0;
+  if (limitKey && limitedUntil > Date.now()) throw nzbLimitError(indexer, limitedUntil);
+}
+
+function parseDownloadedNzbResponse(
+  response: Awaited<ReturnType<typeof http.get>>,
+  limitKey: string,
+  indexer: string,
+) {
+  if (response.status === 429) {
+    const until = Date.now() + readRetryAfterMs(response.headers["retry-after"]);
+    if (limitKey) nzbLimitedUntil.set(limitKey, until);
+    throw nzbLimitError(indexer, until);
+  }
+  if (response.status !== 200) {
+    throw new Error(`The indexer did not return the NZB: HTTP ${response.status}`);
+  }
+  const content = Buffer.isBuffer(response.data) ? response.data : Buffer.alloc(0);
+  const head = content.subarray(0, 65536).toString("utf8");
+  if (!/<nzb[\s>]/iu.test(head)) throw new Error("The indexer did not return an NZB file");
+  return content;
+}
+
+async function probeProwlarrConnection(
+  settings: ProwlarrSettings,
+): Promise<ProwlarrConnectionStatus> {
+  const client = buildClient();
+  try {
+    const [statusRes, indexerRes] = await Promise.all([
+      client.get("/api/v1/system/status"),
+      client.get("/api/v1/indexer"),
+    ]);
+    if (statusRes.status !== 200) {
+      return {
+        ok: false,
+        configured: true,
+        connected: false,
+        message: `Prowlarr returned HTTP ${statusRes.status}`,
+      };
     }
-    if (response.status !== 200) {
-      throw new Error(`The indexer did not return the NZB: HTTP ${response.status}`);
-    }
-    const content = Buffer.isBuffer(response.data) ? response.data : Buffer.alloc(0);
-    const head = content.subarray(0, 65536).toString("utf8");
-    if (!/<nzb[\s>]/iu.test(head)) throw new Error("The indexer did not return an NZB file");
-    return content;
+    const status = readOne(statusSchema, statusRes.data, {
+      service: "Prowlarr",
+      endpoint: "/api/v1/system/status",
+    });
+    const indexers = readMany(indexerSchema, indexerRes.data, {
+      service: "Prowlarr",
+      endpoint: "/api/v1/indexer",
+    });
+    const usenet = listMusicIndexers(indexers, settings, "usenet");
+    const torrent = listMusicIndexers(indexers, settings, "torrent");
+    return {
+      ok: true,
+      configured: true,
+      connected: true,
+      version: status.version || null,
+      appName: status.appName || "Prowlarr",
+      indexerCount: indexers.length,
+      usenetIndexerCount: usenet.length,
+      enabledUsenetIndexerCount: usenet.filter((entry) => entry.enabled).length,
+      indexers: [...usenet, ...torrent],
+      message: `Prowlarr is connected with ${usenet.length} Usenet and ${torrent.length} torrent indexer(s)`,
+    };
+  } catch (error) {
+    return {
+      ok: false,
+      configured: true,
+      connected: false,
+      message: asAppError(error)?.message || "Failed to reach Prowlarr",
+    };
   }
 }
 

@@ -35,7 +35,9 @@ const userKey = (userId: number | undefined) => String(Math.trunc(Number(userId)
 
 const encryptToken = (value: string) => {
   const key = getSettingsEncryptionKey();
-  return encryptWithKey(String(value || ""), key)!;
+  const encrypted = encryptWithKey(String(value || ""), key);
+  if (!encrypted) throw new Error("Failed to encrypt Spotify token");
+  return encrypted;
 };
 
 const decryptToken = (value: unknown) => {
@@ -75,6 +77,11 @@ const matchesTokens = (
   connection.accessToken === expected.accessToken &&
   connection.refreshToken === expected.refreshToken;
 
+const resolveTokenExpiresAt = (expiresAt: number | undefined, now: number) => {
+  const parsed = Number(expiresAt);
+  return Number.isFinite(parsed) && parsed > 0 ? parsed : now + 3600 * 1000;
+};
+
 export const spotifyConnectionStore = {
   getConnection(userId: number | undefined) {
     const store = readStore();
@@ -111,14 +118,10 @@ export const spotifyConnectionStore = {
     }
     const store = readStore();
     const now = Date.now();
-    const parsedExpiresAt = Number(expiresAt);
     store[userKey(userId)] = {
       accessToken: encryptToken(safeAccessToken),
       refreshToken: encryptToken(safeRefreshToken),
-      expiresAt:
-        Number.isFinite(parsedExpiresAt) && parsedExpiresAt > 0
-          ? parsedExpiresAt
-          : now + 3600 * 1000,
+      expiresAt: resolveTokenExpiresAt(expiresAt, now),
       displayName: String(displayName || "").trim() || null,
       scope,
       connectedAt: now,

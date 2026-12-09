@@ -12,6 +12,7 @@ import {
   resolveRequestUser,
   resolveTokenUser,
 } from "../services/auth.ts";
+import { reauthRequiredPayload } from "../services/authMethods.ts";
 import type { AppEnv, RequestUser } from "./requestUser.ts";
 
 type SignedIn = AppEnv & { Variables: { user: RequestUser } };
@@ -19,20 +20,24 @@ type SignedIn = AppEnv & { Variables: { user: RequestUser } };
 const unauthorized = <E extends AppEnv>(c: Context<E>) =>
   c.json({ error: "Unauthorized", ...getUnauthorizedDetails(c.req.header("authorization")) }, 401);
 
+const readContextUser = (c: {
+  get: (key: "user") => RequestUser | undefined;
+}): RequestUser | undefined => c.get("user");
+
 export const requireAuth = createMiddleware<SignedIn>(async (c, next) => {
-  if (!c.get("user")) return unauthorized(c);
+  if (!readContextUser(c)) return unauthorized(c);
   await next();
 });
 
 export const requireAdmin = createMiddleware<SignedIn>(async (c, next) => {
-  if (c.get("user")?.role !== "admin") {
+  if (c.get("user").role !== "admin") {
     return c.json({ error: "Forbidden", message: "Admin access required" }, 403);
   }
   await next();
 });
 
 export const requireUserAccount = createMiddleware<SignedIn>(async (c, next) => {
-  const userId = Number(c.get("user")?.id);
+  const userId = Number(c.get("user").id);
   if (!Number.isSafeInteger(userId) || userId <= 0) {
     return c.json(
       {
@@ -47,7 +52,7 @@ export const requireUserAccount = createMiddleware<SignedIn>(async (c, next) => 
 
 export const requirePermission = (permission: Permission) =>
   createMiddleware<SignedIn>(async (c, next) => {
-    const user = c.get("user");
+    const user = readContextUser(c);
     if (!user) return unauthorized(c);
     if (!hasPermission(user, permission)) {
       return c.json({ error: "Forbidden", message: `Permission required: ${permission}` }, 403);
@@ -57,12 +62,10 @@ export const requirePermission = (permission: Permission) =>
 
 export const requireRecentAuth = (maxAgeMinutes?: number) =>
   createMiddleware<SignedIn>(async (c, next) => {
-    if (!c.get("user")) return unauthorized(c);
+    const user = readContextUser(c);
+    if (!user) return unauthorized(c);
     if (!isRecentlyAuthenticated(c.req.header("authorization"), maxAgeMinutes)) {
-      return c.json(
-        { error: "reauth_required", message: "Please confirm your credentials to continue" },
-        401,
-      );
+      return c.json(reauthRequiredPayload(user.id), 401);
     }
     await next();
   });
@@ -92,6 +95,8 @@ const openPaths = new Set([
   "/api/auth/hub/exchange",
   "/api/auth/hub/desktop/start",
   "/api/auth/hub/desktop/complete",
+  "/api/auth/hub/direct/start",
+  "/api/auth/hub/direct/complete",
   "/api/mcp",
 ]);
 
@@ -118,6 +123,7 @@ const isConnectOpen = (method: string, path: string) =>
 const tokenPaths = [
   /^\/api\/library\/stream\/[^/]+\/[^/]+$/i,
   /^\/api\/library\/file-stream\/[^/]+\/[^/]+$/i,
+  /^\/api\/lounge\/[^/]+\/stream\/[^/]+$/i,
   /^\/api\/playlists\/stream\/[^/]+$/i,
   /^\/api\/playlists\/staging-stream\/[^/]+$/i,
   /^\/api\/deezer\/preview$/i,

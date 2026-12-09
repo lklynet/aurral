@@ -4,7 +4,6 @@ import TooltipButton from "../../../components/TooltipButton";
 import { useShelfScroll } from "../hooks/useShelfScroll.ts";
 import { getArtistVideos } from "../../../utils/api/endpoints/artists.ts";
 import { DotLoader } from "../../../components/DotLoader";
-import type { ArtistPreviewTrack } from "../hooks/usePreviewPlayer";
 
 interface ArtistVideo {
   videoId: string;
@@ -15,25 +14,32 @@ interface ArtistVideo {
 interface ArtistDetailsVideosProps {
   mbid: string;
   artistName: string;
-  tracks: ArtistPreviewTrack[];
+  channelId?: string;
 }
 
-export function ArtistDetailsVideos({ mbid, artistName, tracks }: ArtistDetailsVideosProps) {
-  const headingId = useId();
+function useArtistVideosLoader({ mbid, artistName, channelId }: ArtistDetailsVideosProps) {
   const [videos, setVideos] = useState<ArtistVideo[]>([]);
   const [loading, setLoading] = useState(true);
   const [failed, setFailed] = useState(false);
   const [attempt, setAttempt] = useState(0);
   const [playingId, setPlayingId] = useState<string | null>(null);
-  const shelf = useShelfScroll(videos.length);
-
-  useEffect(() => {
-    const controller = new AbortController();
+  const [prevDeps, setPrevDeps] = useState({ mbid, artistName, channelId, attempt });
+  if (
+    prevDeps.mbid !== mbid ||
+    prevDeps.artistName !== artistName ||
+    prevDeps.channelId !== channelId ||
+    prevDeps.attempt !== attempt
+  ) {
+    setPrevDeps({ mbid, artistName, channelId, attempt });
     setVideos([]);
     setPlayingId(null);
     setFailed(false);
     setLoading(true);
-    getArtistVideos(mbid, artistName, tracks, { signal: controller.signal })
+  }
+
+  useEffect(() => {
+    const controller = new AbortController();
+    getArtistVideos(mbid, artistName, { channelId, limit: 6, signal: controller.signal })
       .then((result) => {
         if (controller.signal.aborted) return;
         setVideos(result.videos);
@@ -46,7 +52,19 @@ export function ArtistDetailsVideos({ mbid, artistName, tracks }: ArtistDetailsV
         if (!controller.signal.aborted) setLoading(false);
       });
     return () => controller.abort();
-  }, [mbid, artistName, tracks, attempt]);
+  }, [mbid, artistName, channelId, attempt]);
+
+  return { videos, loading, failed, setAttempt, playingId, setPlayingId };
+}
+
+export function ArtistDetailsVideos({ mbid, artistName, channelId }: ArtistDetailsVideosProps) {
+  const headingId = useId();
+  const { videos, loading, failed, setAttempt, playingId, setPlayingId } = useArtistVideosLoader({
+    mbid,
+    artistName,
+    channelId,
+  });
+  const shelf = useShelfScroll(videos.length);
 
   if (!loading && !failed && videos.length === 0) return null;
 

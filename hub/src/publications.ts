@@ -143,6 +143,7 @@ export async function publicPlaylist(db: D1Database, id: string) {
     )
     .bind(id)
     .first<{ manifest: string; handle: string }>();
-  const manifest = row && parseShareManifest(JSON.parse(row.manifest));
-  return manifest && row ? { id, handle: row.handle, manifest } : null;
+  if (!row) return null;
+  const manifest = parseShareManifest(JSON.parse(row.manifest));
+  return manifest ? { id, handle: row.handle, manifest } : null;
 }

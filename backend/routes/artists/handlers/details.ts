@@ -1,4 +1,4 @@
-import { Hono } from "hono";
+import { Hono, type Context } from "hono";
 import * as v from "valibot";
 import { UUID_REGEX } from "../../../../lib/uuid.ts";
 import { artistReleaseKind } from "../../../../lib/artistDiscography.ts";
@@ -47,6 +47,59 @@ function filterByReleaseTypes<T extends { type: string; secondaryTypes?: string[
   );
 }
 
+function emptyArtistDetails(artistName: string, resolvedMbid: string, discographyOnly: boolean) {
+  return {
+    ...buildArtistBase(artistName || "Unknown Artist", resolvedMbid),
+    tags: [],
+    genres: [],
+    images: [],
+    similar: [],
+    topTracks: [],
+    "release-groups": [],
+    "appears-on-release-groups": [],
+    "appears-on-has-more": false,
+    "release-group-count": 0,
+    "release-count": 0,
+    ...(discographyOnly && { hasArchive: false }),
+  };
+}
+
+function compareArchiveAlbums(
+  left: { id: string; title: string; listeners: number; firstReleaseDate?: string | null },
+  right: { id: string; title: string; listeners: number; firstReleaseDate?: string | null },
+  sort: "date" | "name" | "popularity",
+  dir: "asc" | "desc",
+) {
+  const titleOrder = left.title.localeCompare(right.title);
+  let order: number;
+  if (sort === "name") order = titleOrder;
+  else if (sort === "popularity") order = left.listeners - right.listeners;
+  else order = (left.firstReleaseDate ?? "").localeCompare(right.firstReleaseDate ?? "");
+  return (dir === "asc" ? order : -order) || titleOrder || left.id.localeCompare(right.id);
+}
+
+function buildReleaseGroupsForArtist(
+  metadataArtist: Awaited<ReturnType<typeof getArtistByMbid>> | null,
+  name: string,
+  selectedReleaseTypes: string[] | null,
+  discographyOnly: boolean,
+) {
+  const albums = filterByReleaseTypes(metadataArtist?.albums ?? [], selectedReleaseTypes);
+  const discography = discographyOnly
+    ? albums.filter((album) => artistReleaseKind(album) !== "archive")
+    : albums;
+  const artistCredit = metadataArtist
+    ? { id: metadataArtist.id, name: metadataArtist.name || name }
+    : null;
+  const releaseGroups = artistCredit
+    ? discography.map((album) => toArtistReleaseGroup(album, artistCredit))
+    : [];
+  return {
+    releaseGroups: withCoverUrls(releaseGroups, listedReleaseGroup),
+    hasArchive: discography.length < albums.length,
+  };
+}
+
 async function loadArtistDetails(
   mbid: string,
   {
@@ -67,18 +120,14 @@ async function loadArtistDetails(
 ) {
   const metadataArtist = await getArtistByMbid(mbid).catch(() => null);
   const name = artistName || metadataArtist?.name || "Unknown Artist";
-  const albums = filterByReleaseTypes(metadataArtist?.albums ?? [], selectedReleaseTypes);
-  const discography = discographyOnly
-    ? albums.filter((album) => artistReleaseKind(album) !== "archive")
-    : albums;
-  const releaseGroups = metadataArtist
-    ? discography.map((album) =>
-        toArtistReleaseGroup(album, { id: metadataArtist.id, name: metadataArtist.name || name }),
-      )
-    : [];
+  const { releaseGroups, hasArchive } = buildReleaseGroupsForArtist(
+    metadataArtist,
+    name,
+    selectedReleaseTypes,
+    discographyOnly,
+  );
   const totalAppearsOn = metadataArtist?.appearsOn ?? [];
   const appearsOnSlice = coreOnly ? [] : totalAppearsOn.slice(0, appearsOnLimit ?? 24);
-  const appearsOnReleaseGroups = appearsOnSlice.map(toAppearsOnReleaseGroup);
   const tagPayload = getArtistTagPayload(metadataArtist);
   return {
     ...buildArtistBase(name, mbid, metadataArtist),
@@ -87,16 +136,38 @@ async function loadArtistDetails(
     images: getDirectOrCachedArtistImages(cacheMbid, metadataArtist?.images),
     similar: toDirectSimilarArtists(metadataArtist),
     topTracks: toArtistTopTracks(metadataArtist, name),
-    "release-groups": withCoverUrls(releaseGroups, listedReleaseGroup),
-    "appears-on-release-groups": withCoverUrls(appearsOnReleaseGroups, listedReleaseGroup),
+    "release-groups": releaseGroups,
+    "appears-on-release-groups": withCoverUrls(
+      appearsOnSlice.map(toAppearsOnReleaseGroup),
+      listedReleaseGroup,
+    ),
     "appears-on-has-more": !coreOnly && totalAppearsOn.length > appearsOnSlice.length,
     "release-group-count": releaseGroups.length,
     "release-count": releaseGroups.length,
-    ...(discographyOnly && { hasArchive: discography.length < albums.length }),
+    ...(discographyOnly && { hasArchive }),
   };
 }
 
 const pendingArtistRequests = new Map<string, ReturnType<typeof loadArtistDetails>>();
+
+async function resolvePendingArtistDetails<E extends AppEnv>(
+  c: Context<E>,
+  pending: ReturnType<typeof loadArtistDetails>,
+) {
+  try {
+    return c.json(await pending, 200);
+  } catch (error) {
+    const failure = asAppError(error);
+    const status = failure?.response?.status;
+    return c.json(
+      {
+        error: "Failed to fetch artist details",
+        message: errorResponseText(failure, "error") || failure?.message,
+      },
+      isErrorStatus(status) ? status : 500,
+    );
+  }
+}
 
 const detailsQuery = v.object({
   artistName: queryText,
@@ -129,6 +200,32 @@ const overridesBody = v.object({
     ),
   ),
 });
+
+async function fetchAndDeduplicateArtistDetails(
+  mbid: string,
+  query: v.InferOutput<typeof detailsQuery>,
+  requestKey: string,
+) {
+  const resolvedMbid = dbOps.getArtistOverride(mbid)?.musicbrainzId || mbid;
+  const responseMode = query.mode || "full";
+  const discographyOnly = responseMode === "discography";
+  const fetchPromise = loadArtistDetails(resolvedMbid, {
+    cacheMbid: mbid,
+    artistName: query.artistName,
+    coreOnly: responseMode === "core",
+    discographyOnly,
+    selectedReleaseTypes: query.releaseTypes ?? null,
+    appearsOnLimit: query.appearsOnLimit ?? null,
+  });
+  pendingArtistRequests.set(requestKey, fetchPromise);
+  try {
+    return await fetchPromise;
+  } catch {
+    return emptyArtistDetails(query.artistName, resolvedMbid, discographyOnly);
+  } finally {
+    pendingArtistRequests.delete(requestKey);
+  }
+}
 
 export default new Hono<AppEnv>()
   .basePath("/artists")
@@ -216,16 +313,7 @@ export default new Hono<AppEnv>()
       const page = Math.min(requestedPage, Math.max(pageCount, 1));
       const offset = (page - 1) * archivePageSize;
       const items = matching
-        .sort((left, right) => {
-          const titleOrder = left.title.localeCompare(right.title);
-          const order =
-            sort === "name"
-              ? titleOrder
-              : sort === "popularity"
-                ? left.listeners - right.listeners
-                : (left.firstReleaseDate ?? "").localeCompare(right.firstReleaseDate ?? "");
-          return (dir === "asc" ? order : -order) || titleOrder || left.id.localeCompare(right.id);
-        })
+        .sort((left, right) => compareArchiveAlbums(left, right, sort, dir))
         .slice(offset, offset + archivePageSize)
         .map((album) => toArtistReleaseGroup(album, artist));
       return c.json(
@@ -240,81 +328,28 @@ export default new Hono<AppEnv>()
   .get("/:mbid", cacheFor(300), validate("query", detailsQuery), async (c) => {
     try {
       const mbid = c.req.param("mbid");
-      const query = c.req.valid("query");
-      const responseMode = query.mode || "full";
-      const coreOnly = responseMode === "core";
-      const selectedReleaseTypes = query.releaseTypes ?? null;
-      const appearsOnLimit = query.appearsOnLimit ?? null;
-      const requestKey = buildArtistRequestKey({
-        mbid,
-        mode: responseMode,
-        selectedReleaseTypes,
-        appearsOnLimit,
-      });
-
       if (!UUID_REGEX.test(mbid)) {
         logger.warn("api", "Invalid MBID format", { mbid });
         return c.json(invalidMbid(mbid), 400);
       }
+      const query = c.req.valid("query");
+      const responseMode = query.mode || "full";
+      const requestKey = buildArtistRequestKey({
+        mbid,
+        mode: responseMode,
+        selectedReleaseTypes: query.releaseTypes ?? null,
+        appearsOnLimit: query.appearsOnLimit ?? null,
+      });
 
       const pending = pendingArtistRequests.get(requestKey);
       if (pending) {
         logger.info("api", "Request already in progress, waiting", { requestKey });
-        try {
-          const artist = await pending;
-          return c.json(artist, 200);
-        } catch (error) {
-          const failure = asAppError(error);
-          const status = failure?.response?.status;
-          return c.json(
-            {
-              error: "Failed to fetch artist details",
-              message: errorResponseText(failure, "error") || failure?.message,
-            },
-            isErrorStatus(status) ? status : 500,
-          );
-        }
+        return await resolvePendingArtistDetails(c, pending);
       }
 
       logger.info("api", "Fetching artist details", { mbid });
-
-      const override = dbOps.getArtistOverride(mbid);
-      const resolvedMbid = override?.musicbrainzId || mbid;
-
-      const fetchPromise = loadArtistDetails(resolvedMbid, {
-        cacheMbid: mbid,
-        artistName: query.artistName,
-        coreOnly,
-        discographyOnly: responseMode === "discography",
-        selectedReleaseTypes,
-        appearsOnLimit,
-      });
-      pendingArtistRequests.set(requestKey, fetchPromise);
-
-      try {
-        const artist = await fetchPromise;
-        return c.json(artist, 200);
-      } catch {
-        return c.json(
-          {
-            ...buildArtistBase(query.artistName || "Unknown Artist", resolvedMbid),
-            tags: [],
-            genres: [],
-            images: [],
-            similar: [],
-            topTracks: [],
-            "release-groups": [],
-            "appears-on-release-groups": [],
-            "appears-on-has-more": false,
-            "release-group-count": 0,
-            "release-count": 0,
-            ...(responseMode === "discography" && { hasArchive: false }),
-          },
-          200,
-        );
-      } finally {
-        pendingArtistRequests.delete(requestKey);
-      }
+      const artist = await fetchAndDeduplicateArtistDetails(mbid, query, requestKey);
+      return c.json(artist, 200);
     } catch (error) {
       const failure = asAppError(error);
       logger.error("api", "Unexpected error in artist details route", { error: failure?.message });

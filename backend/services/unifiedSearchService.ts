@@ -11,8 +11,8 @@ import {
   getLibraryAlbumIdsByReference,
   getLibraryArtistMbids,
   getLibrarySearchPage,
-  getLibraryTrackOwnershipBatch,
 } from "./libraryQueryService.ts";
+import { withOwnedTracks } from "./queueTracks.ts";
 import { logger, safeLogDiagnostic } from "./logger.ts";
 import { searchUnifiedCatalog } from "./providers/metadataProvider.ts";
 import { parsePositiveInt } from "./searchService.ts";
@@ -41,6 +41,7 @@ type CatalogSearchResult = Awaited<ReturnType<typeof searchUnifiedCatalog>>;
 type ProviderArtist = CatalogSearchResult["artists"][number];
 type ProviderAlbum = CatalogSearchResult["albums"][number];
 type ProviderTrack = CatalogSearchResult["tracks"][number];
+type ProviderLabel = CatalogSearchResult["labels"][number];
 
 export type ArtistSearchResult = {
   type: "artist";
@@ -82,6 +83,7 @@ export type TrackSearchResult = {
   artistName: string;
   albumTitle: string | null;
   albumMbid: string | null;
+  libraryTrackId?: string | null;
   libraryAlbumId: string | null;
   streamPath: string | null;
   trackMbid?: string | null;
@@ -107,6 +109,19 @@ export type PlaylistSearchResult = {
   trackMatch: { title: string; count: number } | null;
 };
 
+export type LabelSearchResult = {
+  type: "label";
+  source: "metadata";
+  id: string;
+  key: string;
+  name: string;
+  labelType: string | null;
+  country: string | null;
+  disambiguation: string | null;
+  releaseCount: number;
+  listeners: number;
+};
+
 export type UnifiedSearchItem = ArtistSearchResult | AlbumSearchResult | TrackSearchResult;
 
 type Ranked<T> = { item: T; quality: MatchQuality; popularity: number };
@@ -116,6 +131,7 @@ type Catalog = {
   artists: ArtistSearchResult[];
   albums: AlbumSearchResult[];
   tracks: TrackSearchResult[];
+  labels: LabelSearchResult[];
 };
 
 const bucketLimit = (limit: unknown) => Math.min(MAX_LIMIT, parsePositiveInt(limit, DEFAULT_LIMIT));
@@ -175,6 +191,21 @@ function toSong(track: ProviderTrack): TrackSearchResult {
   };
 }
 
+function toLabel(label: ProviderLabel): LabelSearchResult {
+  return {
+    type: "label",
+    source: "metadata",
+    id: label.id,
+    key: `label:${label.id}`,
+    name: label.name,
+    labelType: label.type || null,
+    country: label.country || null,
+    disambiguation: label.disambiguation || null,
+    releaseCount: label.releaseCount,
+    listeners: label.listeners,
+  };
+}
+
 const byRank = <T>(left: Ranked<T>, right: Ranked<T>) =>
   Number(right.quality >= MATCH.prefix) - Number(left.quality >= MATCH.prefix) ||
   Number(right.popularity > 0) - Number(left.popularity > 0) ||
@@ -204,6 +235,23 @@ function rankAlbums(query: SearchQuery, albums: ProviderAlbum[]) {
     .sort((left, right) => right.quality - left.quality || right.popularity - left.popularity);
 }
 
+function isStrongArtistTopMatch(artist: Ranked<ArtistSearchResult>, hasSongs: boolean) {
+  if (artist.quality < MATCH.prefix) return false;
+  return artist.popularity > 0 || (!hasSongs && artist.quality === MATCH.exact);
+}
+
+function pickExactSongOrAlbum(
+  song: Ranked<TrackSearchResult> | undefined,
+  exactAlbum: Ranked<AlbumSearchResult> | null,
+) {
+  if (!song) return exactAlbum?.item ?? null;
+  const albumIsBigger =
+    exactAlbum &&
+    exactAlbum.popularity > song.popularity &&
+    searchKey(exactAlbum.item.artistName) !== searchKey(song.item.artistName);
+  return albumIsBigger ? exactAlbum.item : song.item;
+}
+
 function pickTop(
   artists: Ranked<ArtistSearchResult>[],
   albums: Ranked<AlbumSearchResult>[],
@@ -211,28 +259,14 @@ function pickTop(
 ): UnifiedSearchItem | null {
   const [artist] = artists;
   const [album] = albums;
-  const [firstSong] = songs;
+  if (artist && isStrongArtistTopMatch(artist, songs.length > 0)) return artist.item;
   const [song] = songs
     .filter((entry) => entry.quality === MATCH.exact)
     .sort((left, right) => right.popularity - left.popularity);
-  if (
-    artist &&
-    artist.quality >= MATCH.prefix &&
-    (artist.popularity > 0 || (!songs.length && artist.quality === MATCH.exact))
-  ) {
-    return artist.item;
-  }
   const exactAlbum = album?.quality === MATCH.exact ? album : null;
-  if (song) {
-    const albumIsBigger =
-      exactAlbum &&
-      exactAlbum.popularity > song.popularity &&
-      searchKey(exactAlbum.item.artistName) !== searchKey(song.item.artistName);
-    return albumIsBigger ? exactAlbum.item : song.item;
-  }
-  if (exactAlbum) return exactAlbum.item;
-  if (artist && artist.quality >= MATCH.prefix) return artist.item;
-  return artist?.item ?? album?.item ?? firstSong?.item ?? null;
+  const exactChoice = pickExactSongOrAlbum(song, exactAlbum);
+  if (exactChoice) return exactChoice;
+  return artist?.item ?? album?.item ?? songs[0]?.item ?? null;
 }
 
 async function searchCatalog(text: string, signal: AbortSignal | undefined) {
@@ -245,7 +279,7 @@ async function searchCatalog(text: string, signal: AbortSignal | undefined) {
     signal?.throwIfAborted();
     logger.info("search", "Catalog search failed", { reason: safeLogDiagnostic(error) });
     return {
-      catalog: { top: null, artists: [], albums: [], tracks: [] },
+      catalog: { top: null, artists: [], albums: [], tracks: [], labels: [] },
       complete: false,
       available: false,
     };
@@ -270,6 +304,7 @@ async function searchCatalog(text: string, signal: AbortSignal | undefined) {
       .map(({ item }) => item),
     albums: albums.map(({ item }) => item),
     tracks: songs.map(({ item }) => item),
+    labels: result.labels.map(toLabel),
   };
   return {
     catalog,
@@ -291,20 +326,38 @@ function withLibraryState(catalog: Catalog, limit: number): Catalog {
     [...albums, catalog.top].flatMap((item) => (item?.type === "album" ? [item.id] : [])),
   );
   const songs = catalog.top?.type === "track" ? [...tracks, catalog.top] : tracks;
-  const ownedSongs = getLibraryTrackOwnershipBatch(
-    songs.map((song) => ({
-      trackMbid: song.trackMbid,
-      artistName: song.artistName,
-      trackName: song.title,
-    })),
+  const ownedByKey = new Map(
+    withOwnedTracks(
+      songs.map((song) => ({
+        key: song.key,
+        trackMbid: song.trackMbid,
+        artistMbid: song.artistMbid,
+        artistName: song.artistName,
+        trackName: song.title,
+      })),
+    ).flatMap((entry) => (entry.owned ? [[entry.key, entry.owned] as const] : [])),
   );
-  const ownedSongKeys = new Set(songs.filter((_, index) => ownedSongs[index]).map((s) => s.key));
-  const mark = <T extends UnifiedSearchItem | null>(item: T): T =>
-    (item?.type === "artist" && ownedArtists.has(item.id)) ||
-    (item?.type === "album" && Boolean(item.id && ownedAlbums.has(item.id))) ||
-    (item?.type === "track" && ownedSongKeys.has(item.key))
-      ? { ...item, inLibrary: true }
-      : item;
+  const mark = <T extends UnifiedSearchItem | null>(item: T): T => {
+    if (!item) return item;
+    if (item.type === "artist" && ownedArtists.has(item.id)) return { ...item, inLibrary: true };
+    if (item.type === "album" && item.id && ownedAlbums.has(item.id)) {
+      return { ...item, inLibrary: true };
+    }
+    if (item.type === "track") {
+      const owned = ownedByKey.get(item.key);
+      if (owned) {
+        return {
+          ...item,
+          inLibrary: true,
+          streamPath: owned.streamPath,
+          libraryTrackId: String(owned.libraryTrackId),
+          libraryAlbumId: String(owned.libraryAlbumId),
+          libraryArtistId: owned.libraryArtistId != null ? String(owned.libraryArtistId) : null,
+        };
+      }
+    }
+    return item;
+  };
   const listed = (album: AlbumSearchResult) => ({
     artistName: album.artistName,
     albumTitle: album.title,
@@ -316,6 +369,7 @@ function withLibraryState(catalog: Catalog, limit: number): Catalog {
     artists: artists.map(mark),
     albums: withCoverUrls(albums, listed).map(mark),
     tracks: tracks.map(mark),
+    labels: catalog.labels.slice(0, limit),
   };
 }
 
@@ -333,7 +387,7 @@ export async function searchUnified(
   const cached = catalogCache.get(query);
   if (cached) return respond(cached);
   const result = query ? await searchCatalog(query, signal) : null;
-  if (!result) return respond({ top: null, artists: [], albums: [], tracks: [] });
+  if (!result) return respond({ top: null, artists: [], albums: [], tracks: [], labels: [] });
   if (result.complete) catalogCache.set(query, result.catalog);
   return respond(result.catalog, result.available ? "ok" : "unavailable");
 }
@@ -548,19 +602,52 @@ export function searchLibrary(
       inLibrary: true,
     };
   });
-  const tracks: TrackSearchResult[] = page.tracks.tracks.map((track) => {
+  const resolveLibraryTrackArtistId = (
+    track: (typeof page.tracks.tracks)[number],
+    inheritedAlbumArtist: boolean,
+    album: ReturnType<typeof albumsById.get>,
+  ) => {
+    if (track.libraryArtistId != null) return String(track.libraryArtistId);
+    if (!track.artistMbid && inheritedAlbumArtist && album) return String(album.artistId);
+    return null;
+  };
+  const buildLibraryTrackAlbumFields = (
+    trackId: number,
+    album: ReturnType<typeof albumsById.get>,
+    details: ReturnType<typeof describeAlbum> | null,
+  ) => {
+    const releaseYear = String(details?.releaseDate || "").match(/^\d{4}/)?.[0] || null;
+    if (!album || !details) {
+      return {
+        albumTitle: null,
+        albumMbid: null,
+        libraryAlbumId: null,
+        releaseYear,
+        coverUrl: null,
+        streamPath: null,
+      };
+    }
+    return {
+      albumTitle: details.title || null,
+      albumMbid: details.releaseGroupMbid || null,
+      libraryAlbumId: details.libraryId || null,
+      releaseYear,
+      coverUrl: albumCover(album.id),
+      streamPath: `/library/stream/${encodeURIComponent(album.id)}/${encodeURIComponent(trackId)}`,
+    };
+  };
+  const toLibraryTrackResult = (track: (typeof page.tracks.tracks)[number]): TrackSearchResult => {
     const album = track.albums
-      ?.map((entry) => albumsById.get(String(entry.albumId)))
+      .map((entry) => albumsById.get(String(entry.albumId)))
       .find((entry) => entry !== undefined);
     const details = album ? describeAlbum(album) : null;
     const performer = resolveTrackPerformer(track, details);
-    const artistMbid = performer.mbid;
-    const libraryArtistId =
-      track.libraryArtistId != null
-        ? String(track.libraryArtistId)
-        : !track.artistMbid && performer.inheritedAlbumArtist && album
-          ? String(album.artistId)
-          : null;
+    const libraryArtistId = resolveLibraryTrackArtistId(
+      track,
+      performer.inheritedAlbumArtist,
+      album,
+    );
+    const durationFile = track.files.find((file) => Number(file.durationMs) > 0);
     return {
       type: "track",
       source: "library",
@@ -568,21 +655,15 @@ export function searchLibrary(
       key: `library-track:${track.id}`,
       title: track.title,
       artistName: track.artistName || details?.artistName || "Unknown Artist",
-      albumTitle: details?.title || null,
-      albumMbid: details?.releaseGroupMbid || null,
-      libraryAlbumId: details?.libraryId || null,
+      ...buildLibraryTrackAlbumFields(track.id, album, details),
       trackMbid: track.mbid || null,
-      artistMbid,
+      artistMbid: performer.mbid,
       ...(track.artistMbids?.length && { artistMbids: track.artistMbids }),
       ...(libraryArtistId && { libraryArtistId }),
-      durationMs: track.files?.find((file) => Number(file.durationMs) > 0)?.durationMs ?? null,
-      releaseYear: String(details?.releaseDate || "").match(/^\d{4}/)?.[0] || null,
-      coverUrl: album ? albumCover(album.id) : null,
-      streamPath: album
-        ? `/library/stream/${encodeURIComponent(album.id)}/${encodeURIComponent(track.id)}`
-        : null,
+      durationMs: durationFile?.durationMs ?? null,
       inLibrary: true,
     };
-  });
+  };
+  const tracks: TrackSearchResult[] = page.tracks.tracks.map(toLibraryTrackResult);
   return { query, artists, albums, tracks, playlists: searchPlaylists(query, user, perBucket) };
 }

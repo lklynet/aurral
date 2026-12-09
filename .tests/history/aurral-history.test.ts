@@ -542,6 +542,52 @@ test("reading a Review queue bigger than history keeps older activity", async ()
   assert.equal(entries.find((item) => item.jobId === cancellingId)?.statusLabel, "Cancelling");
 });
 
+test("the history count limit keeps the track rows of an album grab that is still stored", () => {
+  const day = 24 * 60 * 60 * 1000;
+  const now = Date.now();
+  const grabId = "aurral-album_grab-leader";
+  const trackRow = (jobId: string, age: number, albumGrabId?: string) => ({
+    id: `aurral-track_download-${jobId}`,
+    kind: "track_download",
+    title: `Downloaded ${jobId}`,
+    status: "completed",
+    metadata: { jobId, ...(albumGrabId && { albumGrabId }) },
+    createdAt: now - age,
+  });
+  dbOps.insertAurralHistory({
+    id: grabId,
+    kind: "album_grab",
+    title: "Live Album",
+    status: "processing",
+    metadata: { id: grabId, memberJobIds: ["first", "second"] },
+    createdAt: now,
+  });
+  dbOps.insertAurralHistory(trackRow("first", 3 * day, grabId));
+  dbOps.insertAurralHistory(trackRow("second", 2 * day, grabId));
+  dbOps.insertAurralHistory(trackRow("no-grab", 4 * day));
+  dbOps.insertAurralHistory(trackRow("grab-gone", 5 * day, "aurral-album_grab-gone"));
+  db.prepare(
+    "INSERT INTO aurral_history (id, kind, title, status, metadata, created_at) VALUES (?, 'track_download', 'Unreadable', 'completed', '{not json', ?)",
+  ).run("aurral-track_download-unreadable", now - 6 * day);
+  for (let index = 0; index < 6; index += 1) {
+    dbOps.insertAurralHistory(trackRow(`filler-${index}`, day + index * 1000));
+  }
+  const stored = () =>
+    dbOps
+      .getAurralHistory({ limit: 100 })
+      .map((entry) => entry.id.replace("aurral-track_download-", ""))
+      .sort();
+
+  dbOps.pruneAurralHistory({ maxEntries: 4 });
+
+  assert.deepEqual(stored(), [grabId, "filler-0", "first", "second"].sort());
+
+  dbOps.deleteAurralHistoryById(grabId);
+  dbOps.pruneAurralHistory({ maxEntries: 1 });
+
+  assert.deepEqual(stored(), ["filler-0"]);
+});
+
 test("blocked track download history exposes source filename", async () => {
   const jobId = downloadTracker.addJob(
     {
@@ -757,6 +803,45 @@ test.each([
     assert.equal(entry?.source, source);
   },
 );
+
+test("track activity labels a known plugin source and leaves unknown plugins blank", async () => {
+  db.prepare("INSERT INTO plugins (id, manifest, enabled, updated_at) VALUES (?, ?, ?, ?)").run(
+    "monochrome",
+    JSON.stringify({
+      id: "monochrome",
+      name: "Monochrome",
+      version: "1.0.0",
+      api: 1,
+      downloadSource: { tracks: true },
+    }),
+    1,
+    Date.now(),
+  );
+  const pluginJobId = downloadTracker.addJob(
+    { artistName: "Artist", trackName: "Plugin Song" },
+    "library",
+  );
+  const missingJobId = downloadTracker.addJob(
+    { artistName: "Artist", trackName: "Missing Plugin Song" },
+    "library",
+  );
+  assert.ok(pluginJobId != null && missingJobId != null);
+  downloadTracker.updateDownloadMetadata(pluginJobId, {
+    downloadSource: "plugin:monochrome",
+    downloadClient: "plugin:monochrome",
+  });
+  downloadTracker.updateDownloadMetadata(missingJobId, {
+    downloadSource: "plugin:missing",
+    downloadClient: "plugin:missing",
+  });
+
+  const entries = await getAurralHistoryRequests();
+  const plugin = entries.find((item) => item.jobId === pluginJobId);
+  const missing = entries.find((item) => item.jobId === missingJobId);
+  assert.equal(plugin?.source, "unknown");
+  assert.equal(plugin?.sourceSummary, "Monochrome");
+  assert.equal(missing?.sourceSummary, undefined);
+});
 
 test("track activity preserves an unknown source until a provider is selected", async () => {
   const jobId = downloadTracker.addJob({ artistName: "Artist", trackName: "Song" }, "library");

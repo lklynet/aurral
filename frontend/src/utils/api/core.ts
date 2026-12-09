@@ -1,4 +1,5 @@
 import { getAppBasePath } from "../basePath.ts";
+import { getBrowserCaches, getBrowserStorage, getServiceWorker } from "../browserCapabilities.ts";
 import { activeServer, HOSTED, updateActiveServer } from "../server.ts";
 import {
   clearBootBootstrap,
@@ -23,6 +24,7 @@ export interface ApiErrorBody {
   message?: string;
   error?: string | Record<string, unknown>;
   code?: string;
+  methods?: unknown;
 }
 
 export interface ApiErrorResponse {
@@ -49,18 +51,23 @@ const REAUTH_AT_KEY = "aurral:reauth-at";
 let reauthStarted = false;
 
 const dropServiceWorker = async () => {
-  const registrations = (await globalThis?.navigator?.serviceWorker?.getRegistrations?.()) || [];
-  const cacheKeys = (await globalThis?.caches?.keys?.()) || [];
+  const sw = getServiceWorker();
+  const registrations = sw ? await sw.getRegistrations() : [];
+  const cachesApi = getBrowserCaches();
+  const cacheKeys = cachesApi ? await cachesApi.keys() : [];
   await Promise.allSettled(registrations.map((registration) => registration.unregister()));
-  await Promise.allSettled(cacheKeys.map((cacheKey) => globalThis.caches.delete(cacheKey)));
+  if (cachesApi) {
+    await Promise.allSettled(cacheKeys.map((cacheKey) => cachesApi.delete(cacheKey)));
+  }
 };
 
 const reauthenticateThroughProxy = () => {
   if (HOSTED || reauthStarted || typeof window === "undefined") return;
-  const lastAt = Number(globalThis?.sessionStorage?.getItem(REAUTH_AT_KEY) || 0);
+  const sessionStorage = getBrowserStorage("session");
+  const lastAt = Number(sessionStorage?.getItem(REAUTH_AT_KEY) || 0);
   if (Date.now() - lastAt < REAUTH_COOLDOWN_MS) return;
   reauthStarted = true;
-  globalThis?.sessionStorage?.setItem(REAUTH_AT_KEY, String(Date.now()));
+  sessionStorage?.setItem(REAUTH_AT_KEY, String(Date.now()));
   clearAuthStorage();
   void dropServiceWorker().then(() => window.location.reload());
 };
@@ -71,6 +78,21 @@ async function readBody(res: Response): Promise<unknown> {
     return await res.json();
   } catch {
     return null;
+  }
+}
+
+function handleUnauthorizedResponse(errorData: ApiErrorResponse["data"]) {
+  const body = typeof errorData === "object" && errorData ? errorData : undefined;
+  const isAurralAuthError =
+    body?.error === "Unauthorized" ||
+    body?.code === "AUTH_REQUIRED" ||
+    body?.code === "SESSION_INVALID";
+  if (isAurralAuthError) {
+    clearAuthStorage();
+    return;
+  }
+  if (!body?.error || typeof body.error === "object") {
+    reauthenticateThroughProxy();
   }
 }
 
@@ -92,20 +114,7 @@ async function ensureOk(res: Response, url: string) {
     headers: res.headers,
     data: errorData,
   };
-  if (res.status === 401 && !isAuthEndpoint) {
-    const body = typeof errorData === "object" && errorData ? errorData : undefined;
-    const isAurralAuthError =
-      body?.error === "Unauthorized" ||
-      body?.code === "AUTH_REQUIRED" ||
-      body?.code === "SESSION_INVALID";
-    if (isAurralAuthError) {
-      clearAuthStorage();
-    } else if (body?.error && typeof body.error === "object") {
-      reauthenticateThroughProxy();
-    } else if (!body?.error) {
-      reauthenticateThroughProxy();
-    }
-  }
+  if (res.status === 401 && !isAuthEndpoint) handleUnauthorizedResponse(errorData);
   throw error;
 }
 
@@ -169,11 +178,12 @@ function readAuthFromStorage(storage: Storage | null | undefined) {
 
 export const getStoredAuth = () => {
   if (HOSTED) return { token: activeServer?.token ?? "" };
-  const localAuth = readAuthFromStorage(globalThis?.localStorage);
+  const localStorage = getBrowserStorage("local");
+  const localAuth = readAuthFromStorage(localStorage);
   if (localAuth.token) return localAuth;
-  const sessionAuth = readAuthFromStorage(globalThis?.sessionStorage);
-  if (sessionAuth.token && globalThis?.localStorage) {
-    globalThis.localStorage.setItem(AUTH_TOKEN_KEY, sessionAuth.token);
+  const sessionAuth = readAuthFromStorage(getBrowserStorage("session"));
+  if (sessionAuth.token && localStorage) {
+    localStorage.setItem(AUTH_TOKEN_KEY, sessionAuth.token);
     return sessionAuth;
   }
   return sessionAuth;
@@ -183,13 +193,15 @@ export const getRequestToken = () => getStoredAuth().token;
 
 export const setStoredAuth = ({ token = "" }: { token?: string } = {}) => {
   if (HOSTED) return updateActiveServer({ token });
+  const sessionStorage = getBrowserStorage("session");
+  const localStorage = getBrowserStorage("local");
   if (!token) {
-    globalThis?.sessionStorage?.removeItem(AUTH_TOKEN_KEY);
-    globalThis?.localStorage?.removeItem(AUTH_TOKEN_KEY);
+    sessionStorage?.removeItem(AUTH_TOKEN_KEY);
+    localStorage?.removeItem(AUTH_TOKEN_KEY);
     return;
   }
-  globalThis?.sessionStorage?.setItem(AUTH_TOKEN_KEY, token);
-  globalThis?.localStorage?.setItem(AUTH_TOKEN_KEY, token);
+  sessionStorage?.setItem(AUTH_TOKEN_KEY, token);
+  localStorage?.setItem(AUTH_TOKEN_KEY, token);
 };
 
 export const clearAuthStorage = () => {
@@ -198,8 +210,8 @@ export const clearAuthStorage = () => {
   clearBootDiscoverHome();
   clearBootResponses();
   if (HOSTED) return updateActiveServer({ token: "" });
-  globalThis?.sessionStorage?.removeItem(AUTH_TOKEN_KEY);
-  globalThis?.localStorage?.removeItem(AUTH_TOKEN_KEY);
+  getBrowserStorage("session")?.removeItem(AUTH_TOKEN_KEY);
+  getBrowserStorage("local")?.removeItem(AUTH_TOKEN_KEY);
 };
 
 export interface CoverCacheValue {
@@ -209,69 +221,75 @@ export interface CoverCacheValue {
   coverUrl?: unknown;
 }
 
-export const coverResponseCache = new Map<string, { value: CoverCacheValue; expiresAt: number }>();
-export const coverInflightRequests = new Map<string, Promise<unknown>>();
 const MAX_COVER_CACHE_SIZE = 1000;
 const COVER_CACHE_TTL_MS = 30 * 60 * 1000;
 const EMPTY_COVER_CACHE_TTL_MS = 60 * 1000;
-export const setCoverCacheEntry = (key: string, value: CoverCacheValue) => {
-  if (!key) return;
-  const images = Array.isArray(value?.images) ? value.images : [];
-  const hasArtwork =
-    images.length > 0 || Boolean(value?.image || value?.imageUrl || value?.coverUrl);
-  const ttlMs = hasArtwork ? COVER_CACHE_TTL_MS : EMPTY_COVER_CACHE_TTL_MS;
-  if (coverResponseCache.has(key)) coverResponseCache.delete(key);
-  coverResponseCache.set(key, { value, expiresAt: Date.now() + ttlMs });
-  if (coverResponseCache.size > MAX_COVER_CACHE_SIZE) {
-    const oldestKey = coverResponseCache.keys().next().value;
-    if (oldestKey !== undefined) coverResponseCache.delete(oldestKey);
-  }
-};
 
-export const getCoverCacheEntry = <T extends CoverCacheValue>(key: string): T | null => {
-  const entry = coverResponseCache.get(key);
-  if (!entry) return null;
-  if (Date.now() >= Number(entry.expiresAt || 0)) {
-    coverResponseCache.delete(key);
-    return null;
-  }
-  return entry.value as T;
-};
+export function createCoverCache<T extends CoverCacheValue>() {
+  const entries = new Map<string, { value: T; expiresAt: number }>();
+  const inflight = new Map<string, Promise<T>>();
 
-export const fetchInflightOnce = async <T>(
-  store: Map<string, Promise<unknown>>,
-  key: string,
-  requestFactory: () => Promise<T>,
-): Promise<T> => {
-  if (store.has(key)) return store.get(key) as Promise<T>;
-  const request = requestFactory().finally(() => store.delete(key));
-  store.set(key, request);
-  return request;
-};
+  const get = (key: string): T | null => {
+    const entry = entries.get(key);
+    if (!entry) return null;
+    if (Date.now() >= entry.expiresAt) {
+      entries.delete(key);
+      return null;
+    }
+    return entry.value;
+  };
 
-export const fetchCoverWithMemo = async <T extends CoverCacheValue>(
-  key: string,
-  requestFactory: () => Promise<T>,
-  { bypassCache = false }: { bypassCache?: boolean } = {},
-): Promise<T> => {
-  const refreshKey = `${key}:refresh`;
-  if (!bypassCache) {
-    const refresh = coverInflightRequests.get(refreshKey);
-    if (refresh) return refresh as Promise<T>;
-    const cached = getCoverCacheEntry<T>(key);
-    if (cached) return cached;
-  } else {
-    const normal = coverInflightRequests.get(key);
-    if (normal) await normal.catch(() => undefined);
-  }
+  const set = (key: string, value: T) => {
+    if (!key) return;
+    const images = Array.isArray(value.images) ? value.images : [];
+    const hasArtwork =
+      images.length > 0 || Boolean(value.image || value.imageUrl || value.coverUrl);
+    const ttlMs = hasArtwork ? COVER_CACHE_TTL_MS : EMPTY_COVER_CACHE_TTL_MS;
+    if (entries.has(key)) entries.delete(key);
+    entries.set(key, { value, expiresAt: Date.now() + ttlMs });
+    if (entries.size > MAX_COVER_CACHE_SIZE) {
+      const oldestKey = entries.keys().next().value;
+      if (oldestKey !== undefined) entries.delete(oldestKey);
+    }
+  };
 
-  return fetchInflightOnce(coverInflightRequests, bypassCache ? refreshKey : key, () =>
-    requestFactory().then((response) => {
-      setCoverCacheEntry(key, response);
-      return response;
-    }),
-  );
-};
+  const fetch = async (
+    key: string,
+    requestFactory: () => Promise<T>,
+    {
+      bypassCache = false,
+      shouldCache = () => true,
+    }: { bypassCache?: boolean; shouldCache?: (value: T) => boolean } = {},
+  ): Promise<T> => {
+    const refreshKey = `${key}:refresh`;
+    if (!bypassCache) {
+      const refresh = inflight.get(refreshKey);
+      if (refresh) return refresh;
+      const cached = get(key);
+      if (cached) return cached;
+    } else {
+      const normal = inflight.get(key);
+      if (normal) await normal.catch(() => undefined);
+    }
+
+    const inflightKey = bypassCache ? refreshKey : key;
+    const existing = inflight.get(inflightKey);
+    if (existing) return existing;
+
+    const request = requestFactory()
+      .then((response) => {
+        if (shouldCache(response)) set(key, response);
+        return response;
+      })
+      .finally(() => {
+        inflight.delete(inflightKey);
+      });
+    inflight.set(inflightKey, request);
+    return request;
+  };
+
+  return { get, set, fetch };
+}
 
 const getApiBaseUrl = () => import.meta.env.VITE_API_URL || getDefaultApiBaseUrl();
 

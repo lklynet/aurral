@@ -67,6 +67,28 @@ const pickPreferredOwned = (
   return candidates[0] ?? null;
 };
 
+function buildPopularQueueTrack(
+  id: string,
+  track: ArtistPreviewTrack,
+  owned: OwnedTrack | null,
+  libraryPending: boolean,
+  artistName: string,
+  mbid: string | undefined,
+) {
+  if (libraryPending) return null;
+  if (owned) {
+    return normalizeStreamQueueTrack({
+      ...owned,
+      id: `${id}:library:${owned.libraryAlbumId}:${owned.libraryTrackId}`,
+      artworkUrl: owned.artworkUrl || track.artworkUrl,
+    });
+  }
+  if (track.preview_url) {
+    return normalizePreviewTrack(track, artistName, { id: `${id}:preview`, artistMbid: mbid });
+  }
+  return null;
+}
+
 export function resolvePopularTracks(
   tracks: readonly ArtistPreviewTrack[],
   ownedTracks: readonly OwnedTrack[],
@@ -101,17 +123,7 @@ export function resolvePopularTracks(
     const owned =
       (trackMbid ? pickPreferredOwned(byMbid.get(trackMbid) ?? [], track) : null) ??
       pickPreferredOwned(byTitle.get(titleKey(track.title)) ?? [], track);
-    const queueTrack = libraryPending
-      ? null
-      : owned
-        ? normalizeStreamQueueTrack({
-            ...owned,
-            id: `${id}:library:${owned.libraryAlbumId}:${owned.libraryTrackId}`,
-            artworkUrl: owned.artworkUrl || track.artworkUrl,
-          })
-        : track.preview_url
-          ? normalizePreviewTrack(track, artistName, { id: `${id}:preview`, artistMbid: mbid })
-          : null;
+    const queueTrack = buildPopularQueueTrack(id, track, owned, libraryPending, artistName, mbid);
     return {
       id,
       track,

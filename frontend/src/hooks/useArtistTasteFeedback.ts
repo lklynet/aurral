@@ -140,7 +140,7 @@ export function useArtistTasteFeedback() {
             },
           }),
         );
-        queryClient.setQueryData(queryKey, normalizeDiscoveryFeedbackList(response?.feedbackList));
+        queryClient.setQueryData(queryKey, normalizeDiscoveryFeedbackList(response.feedbackList));
       } catch (err) {
         queryClient.setQueryData(queryKey, before);
         showError(
@@ -179,7 +179,7 @@ export function useArtistTasteFeedback() {
       } catch (err) {
         onRevert?.();
         showError(
-          `Could not ${FAILED_ACTIONS[action]?.(name, isSelected) || "save your feedback"}. Nothing changed. ${
+          `Could not ${FAILED_ACTIONS[action](name, isSelected) || "save your feedback"}. Nothing changed. ${
             responseMessage(err) || "Try again."
           }`,
         );

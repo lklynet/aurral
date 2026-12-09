@@ -30,54 +30,67 @@ type CauseLink = { to: string; label: string; settings?: true };
 const subjectText = ({ subject, subjects }: ActivityCauseGroup, noun: string) =>
   subject ?? (subjects > 1 ? `${subjects} ${noun}s` : null);
 
+function describePlaylistOrFlowCause(group: ActivityCauseGroup) {
+  if (group.kind === "flow") {
+    return {
+      title: group.name ?? "Flow",
+      why: "flow refresh",
+      link: group.playlistId ? { to: flowPath(group.playlistId), label: "Open flow" } : null,
+    };
+  }
+  return {
+    title: group.name ?? "Playlist",
+    why: group.syncedFrom ? `synced from ${group.syncedFrom}` : "added to the playlist",
+    link: group.playlistId ? { to: playlistPath(group.playlistId), label: "Open playlist" } : null,
+  };
+}
+
 function describeCause(
   group: ActivityCauseGroup,
   isAdmin: boolean,
 ): { title: string; why: string | null; link: CauseLink | null } {
-  switch (group.kind) {
-    case "upgrade":
-      return {
-        title: "Quality upgrades",
-        why: "below your quality cutoff",
-        link: isAdmin
-          ? { to: "downloads/quality", label: "Quality settings", settings: true }
-          : null,
-      };
-    case "flow":
-      return {
-        title: group.name ?? "Flow",
-        why: "flow refresh",
-        link: group.playlistId ? { to: flowPath(group.playlistId), label: "Open flow" } : null,
-      };
-    case "playlist":
-      return {
-        title: group.name ?? "Playlist",
-        why: group.syncedFrom ? `synced from ${group.syncedFrom}` : "added to the playlist",
-        link: group.playlistId
-          ? { to: playlistPath(group.playlistId), label: "Open playlist" }
-          : null,
-      };
-    case "missing": {
-      const albums = subjectText(group, "album");
-      return {
-        title: "Missing tracks",
-        why: albums && `searching again on ${albums}`,
-        link: { to: "/activity/missing", label: "Missing" },
-      };
-    }
-    case "monitoring": {
-      const artists = subjectText(group, "artist");
-      return {
-        title: "Artist monitoring",
-        why: artists && `new music from ${artists}`,
-        link: null,
-      };
-    }
-    case "request":
-      return { title: "Requests", why: null, link: null };
-    case "share":
-      return { title: "Share links", why: "music shared with you", link: null };
+  if (group.kind === "flow" || group.kind === "playlist") {
+    return describePlaylistOrFlowCause(group);
   }
+  if (group.kind === "upgrade") {
+    return {
+      title: "Quality upgrades",
+      why: "below your quality cutoff",
+      link: isAdmin ? { to: "downloads/quality", label: "Quality settings", settings: true } : null,
+    };
+  }
+  if (group.kind === "missing") {
+    const albums = subjectText(group, "album");
+    return {
+      title: "Missing tracks",
+      why: albums && `searching again on ${albums}`,
+      link: { to: "/activity/missing", label: "Missing" },
+    };
+  }
+  if (group.kind === "monitoring") {
+    const artists = subjectText(group, "artist");
+    return { title: "Artist monitoring", why: artists && `new music from ${artists}`, link: null };
+  }
+  if (group.kind === "share") {
+    return { title: "Share links", why: "music shared with you", link: null };
+  }
+  return { title: "Requests", why: null, link: null };
+}
+
+function CauseActionLink({ link }: { link: CauseLink | null }) {
+  if (!link) return null;
+  if (link.settings) {
+    return (
+      <SettingsLink to={link.to} className="activity-cause__link">
+        {link.label}
+      </SettingsLink>
+    );
+  }
+  return (
+    <RouteLink to={link.to} className="activity-cause__link">
+      {link.label}
+    </RouteLink>
+  );
 }
 
 function formatSince(value: string) {
@@ -125,17 +138,7 @@ export default function ActivityCauses({
                 {since ? ` · since ${since}` : null}
               </span>
             </button>
-            {link ? (
-              link.settings ? (
-                <SettingsLink to={link.to} className="activity-cause__link">
-                  {link.label}
-                </SettingsLink>
-              ) : (
-                <RouteLink to={link.to} className="activity-cause__link">
-                  {link.label}
-                </RouteLink>
-              )
-            ) : null}
+            <CauseActionLink link={link} />
           </div>
         );
       })}

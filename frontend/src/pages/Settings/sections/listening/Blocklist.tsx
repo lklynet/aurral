@@ -63,7 +63,7 @@ function useBlockedArtists() {
   const blockedArtists = useMemo(
     () =>
       feedbackList
-        .filter((entry) => entry?.action === "block_artist")
+        .filter((entry) => entry.action === "block_artist")
         .sort((a, b) => Number(new Date(b.createdAt ?? 0)) - Number(new Date(a.createdAt ?? 0))),
     [feedbackList],
   );
@@ -100,19 +100,25 @@ function BlockSearch({
   );
   const [searching, setSearching] = useState(false);
 
-  useEffect(() => {
-    const trimmed = query.trim().replace(/^#/, "");
-    if (trimmed.length < 2) {
+  const typed = query.trim().replace(/^#/, "");
+  const canSearch = typed.length >= 2;
+  const [prevCanSearch, setPrevCanSearch] = useState(canSearch);
+  if (prevCanSearch !== canSearch) {
+    setPrevCanSearch(canSearch);
+    if (!canSearch) {
       setSuggestions(NO_SUGGESTIONS);
       setSearching(false);
-      return undefined;
     }
+  }
+
+  useEffect(() => {
+    if (!canSearch) return undefined;
     let cancelled = false;
     const timer = setTimeout(async () => {
       setSearching(true);
       try {
-        const next = await findSuggestions(kind, trimmed);
-        if (!cancelled) setSuggestions({ query: trimmed, items: next });
+        const next = await findSuggestions(kind, typed);
+        if (!cancelled) setSuggestions({ query: typed, items: next });
       } catch {
         if (!cancelled) setSuggestions(NO_SUGGESTIONS);
       } finally {
@@ -123,9 +129,8 @@ function BlockSearch({
       cancelled = true;
       clearTimeout(timer);
     };
-  }, [query, kind]);
+  }, [canSearch, kind, typed]);
 
-  const typed = query.trim().replace(/^#/, "");
   const visible = hide ? suggestions.items.filter((item) => !hide(item)) : suggestions.items;
   const enterTarget = kind === "artists" && suggestions.query === typed ? visible[0] : undefined;
 
@@ -214,6 +219,111 @@ function BlockSearch({
   );
 }
 
+function BlockedArtistsList({
+  blockedArtists,
+  pendingArtist,
+  onUnblock,
+}: {
+  blockedArtists: ReturnType<typeof useBlockedArtists>["blockedArtists"];
+  pendingArtist: string | null;
+  onUnblock: (entry: ReturnType<typeof useBlockedArtists>["blockedArtists"][number]) => void;
+}) {
+  if (blockedArtists.length === 0) {
+    return (
+      <p className="settings-group__note">
+        Blocked artists stay out of recommendations, radio, playlists, and flows. You can also block
+        from any artist menu.
+      </p>
+    );
+  }
+  return (
+    <ul className="blocklist__list">
+      {blockedArtists.map((entry) => {
+        const key = artistKey({ id: entry.artistId, name: entry.artistName });
+        const name = entry.artistName || String(entry.artistId);
+        const mbid = MBID_PATTERN.test(String(entry.artistId)) ? entry.artistId : null;
+        const meta = blockedOn(entry.createdAt);
+        return (
+          <li className="blocklist__row" key={entry.id || key}>
+            <span className="blocklist__thumb">
+              <ArtistImage
+                mbid={mbid}
+                artistName={name}
+                alt=""
+                className="blocklist__image"
+                sizes="2rem"
+              />
+            </span>
+            <div className="blocklist__details">
+              {mbid ? (
+                <Link
+                  to={`/artist/${mbid}`}
+                  state={{ artistName: name }}
+                  className="blocklist__name"
+                >
+                  {name}
+                </Link>
+              ) : (
+                <span className="blocklist__name">{name}</span>
+              )}
+              {meta ? <span className="blocklist__meta">{meta}</span> : null}
+            </div>
+            <button
+              type="button"
+              className="btn btn-ghost btn-sm"
+              onClick={() => onUnblock(entry)}
+              disabled={pendingArtist === key}
+              aria-label={`Unblock ${name}`}
+            >
+              Unblock
+            </button>
+          </li>
+        );
+      })}
+    </ul>
+  );
+}
+
+function BlockedGenresList({
+  blockedGenres,
+  pendingGenre,
+  onUnblock,
+}: {
+  blockedGenres: string[];
+  pendingGenre: string | null;
+  onUnblock: (genre: string) => void;
+}) {
+  if (blockedGenres.length === 0) {
+    return (
+      <p className="settings-group__note">
+        Blocked genres stay out of recommendations and flows. Artists in your Library are never
+        hidden.
+      </p>
+    );
+  }
+  return (
+    <ul className="blocklist__list">
+      {blockedGenres.map((genre) => (
+        <li className="blocklist__row" key={genre}>
+          <span className="blocklist__thumb blocklist__thumb--genre" aria-hidden="true">
+            #
+          </span>
+          <span className="blocklist__name">{genre}</span>
+          <button
+            type="button"
+            className="btn btn-ghost btn-sm"
+            onClick={() => onUnblock(genre)}
+            disabled={pendingGenre === genre}
+            aria-label={`Unblock #${genre}`}
+          >
+            Unblock
+          </button>
+        </li>
+      ))}
+    </ul>
+  );
+}
+
 export function BlocklistDetail() {
   const { blockedArtists, submitFeedback, isLoading: artistsLoading } = useBlockedArtists();
   const {
@@ -259,56 +369,12 @@ export function BlocklistDetail() {
           pending={pendingArtist}
           onBlock={block}
         />
-        {artistsLoading ? null : blockedArtists.length === 0 ? (
-          <p className="settings-group__note">
-            Blocked artists stay out of recommendations, radio, playlists, and flows. You can also
-            block from any artist menu.
-          </p>
-        ) : (
-          <ul className="blocklist__list">
-            {blockedArtists.map((entry) => {
-              const key = artistKey({ id: entry.artistId, name: entry.artistName });
-              const name = entry.artistName || String(entry.artistId);
-              const mbid = MBID_PATTERN.test(String(entry.artistId)) ? entry.artistId : null;
-              const meta = blockedOn(entry.createdAt);
-              return (
-                <li className="blocklist__row" key={entry.id || key}>
-                  <span className="blocklist__thumb">
-                    <ArtistImage
-                      mbid={mbid}
-                      artistName={name}
-                      alt=""
-                      className="blocklist__image"
-                      sizes="2rem"
-                    />
-                  </span>
-                  <div className="blocklist__details">
-                    {mbid ? (
-                      <Link
-                        to={`/artist/${mbid}`}
-                        state={{ artistName: name }}
-                        className="blocklist__name"
-                      >
-                        {name}
-                      </Link>
-                    ) : (
-                      <span className="blocklist__name">{name}</span>
-                    )}
-                    {meta ? <span className="blocklist__meta">{meta}</span> : null}
-                  </div>
-                  <button
-                    type="button"
-                    className="btn btn-ghost btn-sm"
-                    onClick={() => void unblockArtist(entry)}
-                    disabled={pendingArtist === key}
-                    aria-label={`Unblock ${name}`}
-                  >
-                    Unblock
-                  </button>
-                </li>
-              );
-            })}
-          </ul>
+        {artistsLoading ? null : (
+          <BlockedArtistsList
+            blockedArtists={blockedArtists}
+            pendingArtist={pendingArtist}
+            onUnblock={(entry) => void unblockArtist(entry)}
+          />
         )}
       </SettingsGroup>
       <SettingsGroup
@@ -322,31 +388,12 @@ export function BlocklistDetail() {
           hide={(suggestion) => suggestion.kind === "genre" && isGenreBlocked(suggestion.genre)}
           onBlock={block}
         />
-        {genresLoading ? null : blockedGenres.length === 0 ? (
-          <p className="settings-group__note">
-            Blocked genres stay out of recommendations and flows. Artists in your Library are never
-            hidden.
-          </p>
-        ) : (
-          <ul className="blocklist__list">
-            {blockedGenres.map((genre) => (
-              <li className="blocklist__row" key={genre}>
-                <span className="blocklist__thumb blocklist__thumb--genre" aria-hidden="true">
-                  #
-                </span>
-                <span className="blocklist__name">{genre}</span>
-                <button
-                  type="button"
-                  className="btn btn-ghost btn-sm"
-                  onClick={() => void setGenreBlocked(genre, false)}
-                  disabled={pendingGenre === genre}
-                  aria-label={`Unblock #${genre}`}
-                >
-                  Unblock
-                </button>
-              </li>
-            ))}
-          </ul>
+        {genresLoading ? null : (
+          <BlockedGenresList
+            blockedGenres={blockedGenres}
+            pendingGenre={pendingGenre}
+            onUnblock={(genre) => void setGenreBlocked(genre, false)}
+          />
         )}
       </SettingsGroup>
     </SettingsPage>

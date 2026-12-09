@@ -307,20 +307,30 @@ const queues = new Map<string, AnyQueue>();
 export function defineQueue<Payload extends object>(config: QueueConfig<Payload>) {
   const { name, leaseMs, maxAttempts, priority } = config;
 
+  const tryMergeWaiting = (
+    kind: string,
+    options: EnqueueOptions<Payload>,
+    runAt: number,
+    now: number,
+  ) => {
+    if (!options.mergeInto) return null;
+    for (const waiting of statements.waitingOfKind.all(name, kind)) {
+      const current = parseJobPayload(waiting.payload);
+      const merged = current && options.mergeInto(current);
+      if (!merged) continue;
+      const mergeRunAt = options.mergeDelayMs == null ? runAt : now + options.mergeDelayMs;
+      statements.merge.run(JSON.stringify(merged), mergeRunAt, waiting.id);
+      return waiting.id;
+    }
+    return null;
+  };
+
   const enqueueTx = db.transaction(
     (payload: Payload, options: EnqueueOptions<Payload>, now: number) => {
       const runAt = options.runAt ?? now + Math.max(0, options.delayMs ?? 0);
       const kind = payloadKind(name, payload);
-      if (options.mergeInto) {
-        for (const waiting of statements.waitingOfKind.all(name, kind)) {
-          const current = parseJobPayload(waiting.payload);
-          const merged = current && options.mergeInto(current);
-          if (!merged) continue;
-          const mergeRunAt = options.mergeDelayMs == null ? runAt : now + options.mergeDelayMs;
-          statements.merge.run(JSON.stringify(merged), mergeRunAt, waiting.id);
-          return waiting.id;
-        }
-      }
+      const mergedId = tryMergeWaiting(kind, options, runAt, now);
+      if (mergedId !== null) return mergedId;
       const dedupeKey = options.dedupeKey ?? null;
       const inserted = statements.insert.get(
         name,
@@ -333,7 +343,9 @@ export function defineQueue<Payload extends object>(config: QueueConfig<Payload>
         now,
       );
       if (inserted) return inserted.id;
-      return statements.activeByKey.get(name, dedupeKey ?? "")!.id;
+      const existing = statements.activeByKey.get(name, dedupeKey ?? "");
+      if (!existing) throw new Error(`Deduplicated job disappeared for ${name}`);
+      return existing.id;
     },
   );
 
@@ -533,7 +545,7 @@ export async function withLock<T>(
       previousTail.then(() => true),
       new Promise<boolean>((resolve) => {
         timer = setTimeout(() => resolve(false), Math.max(0, deadline - Date.now()));
-        timer.unref?.();
+        timer.unref();
       }),
     ]).finally(() => clearTimeout(timer));
     if (!gateAcquired) throw timedOut();

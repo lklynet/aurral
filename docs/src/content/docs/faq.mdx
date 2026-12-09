@@ -35,6 +35,20 @@ No. SoulSync is a sync and download bridge for Soulseek. Aurral is a full music 
 
 Aurral's catalog is backed by MusicBrainz. If it's on MusicBrainz, Aurral has it.
 
+### "Why doesn't Aurral have separate per-user or virtual libraries?"
+
+By design, **one Aurral instance equals one shared Library**. Think of it like Spotify: everyone on the server shares the same catalog of available music, while each user gets their own listening history, Favorites, playlists, Flows, Discover recommendations, and Blends. Permissions in **Settings > Users** keep other users from deleting files or changing monitoring.
+
+Per-user virtual libraries add a layer of visibility rules, reference counting, and edge cases across search, downloads, quality upgrades, monitoring, and Subsonic that slows down and complicates the whole app for everyone. We're not adding them.
+
+When someone genuinely needs their own separate Library (for example, a partner or kid whose downloads you don't want mixed into yours), run a second Aurral container. It takes a few lines of Compose and gives each person their own Library folder, quality settings, and Subsonic endpoint:
+
+- **Share one library read-only on the same server:** Mount your music folder into the second container as read-only (`:ro`) and add it under **Settings > Library > Read-only folders**. They can play your music without touching your files, and their downloads stay in their own folder.
+- **Share across separate servers:** Link free [aurral.org accounts](/using/accounts/) and connect [Friend libraries](/using/friends/#friend-libraries) so you can stream each other's libraries (in Aurral and Subsonic) and copy albums over when you want a local copy.
+- **Switch between servers easily:** Both [music.aurral.org](/using/music-aurral-org/) and [Aurral Desktop](/using/desktop/) let you add multiple servers and switch from the server picker.
+
+See [Separate libraries](/admin/users/#separate-libraries) for example setups.
+
 ## Soulseek & r/Soulseek myths
 
 ### "Aurral turns Soulseek into a streaming service!"
@@ -105,7 +119,7 @@ You can run Aurral entirely on your own legally purchased or ripped files (even 
 Aurral is open source, so you can inspect the repo yourself instead of guessing:
 
 - **Same bar for every PR:** Our [CONTRIBUTING.md](https://github.com/lklynet/aurral/blob/main/CONTRIBUTING.md) policy is plain: disclose when an agent helped, read your own diff, run it, and be ready to explain it. Every PR gets the same review regardless of how it was written.
-- **Strict static checks:** Strict TypeScript (`noUncheckedIndexedAccess`), zero `@ts-*` escape hatches, an enforced `no-unsafe-any` ratchet (`lint-any-baseline.json` can only go down, never up), schema-generated SQLite row types, Valibot input validation on routes, and custom UI token linting.
+- **Strict static checks:** Strict TypeScript (`noUncheckedIndexedAccess`), zero `@ts-*` escape hatches, zero unsafe `any` uses enforced in lint, schema-generated SQLite row types, Valibot input validation on routes, and custom UI token linting.
 - **Real testing, not vibes:** Unit tests, integration tests against real SQLite, and [Eden](/development/eden/), our full local test lab that runs end-to-end journeys against seeded libraries and local service stand-ins.
 - **Hard performance guardrails:** CI checks every PR against `.tests/perf/baseline.json` and fails if SQL query counts, full table scans, response sizes, outbound metadata calls, initial bundle size, or startup memory regress.
 

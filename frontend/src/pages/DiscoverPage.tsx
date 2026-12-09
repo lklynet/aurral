@@ -6,6 +6,7 @@ import {
   useCallback,
   useState,
   type ComponentProps,
+  type ReactNode,
 } from "react";
 import {
   lookupArtistsInLibraryBatch,
@@ -15,13 +16,12 @@ import { useQuery } from "@tanstack/react-query";
 import { parseResponse } from "hono/client";
 import { usersClient } from "../utils/api/clients/users.ts";
 
-import { AlertCircle, LayoutTemplate } from "../components/icons";
+import { AlertCircle } from "../components/icons";
 import { DotLoader } from "../components/DotLoader";
 import {
   SkeletonDiscoverCard,
   SkeletonFeedTile,
   SkeletonRail,
-  SkeletonShape,
   SkeletonStatus,
 } from "../components/Skeletons";
 import { resolveLibraryArtistPath } from "../navigation/resolveLinks.ts";
@@ -55,7 +55,6 @@ import { useReleaseAlbumAction } from "./useReleaseAlbumAction.ts";
 import type { DiscoverFeedStyle, DiscoverSectionId } from "../../../lib/discoverLayout.ts";
 import { useLibraryNews } from "../hooks/useLibraryNews";
 import { formatDate, formatRelativeTime } from "../utils/dateTime.ts";
-import TooltipButton from "../components/TooltipButton";
 import RouteLink from "../components/RouteLink";
 import { SettingsLink } from "../navigation/settingsRoute";
 import { lastRecommendedPath, recommendedListPath } from "../navigation/recommendedPath";
@@ -96,206 +95,82 @@ const SECTION_CARD_KINDS = new Map<
   ["recentReleases", "album"],
 ]);
 
-function DiscoverPage() {
-  useDocumentTitle("Discover");
-  const afterPaint = useAfterPaint();
-  const [tint, setTint] = useState<string | null>(null);
-  const { user: authUser, bootstrap, hasPermission } = useAuth();
-  const canManageServer = hasPermission("accessSettings");
-  const { showSuccess, showError } = useToast();
-  const newsConfigured = bootstrap?.newsConfigured === true;
-  const {
-    articles: newsArticles,
-    loading: newsLoading,
-    error: newsError,
-    refresh: newsRefresh,
-    disableFeed: disableNewsFeed,
-  } = useLibraryNews({
-    enabled: afterPaint && newsConfigured,
-    limit: 12,
-    mode: "top",
-    userId: authUser?.id,
-  });
+type DiscoverDataResult = ReturnType<typeof useDiscoverData>;
+type NewsResult = ReturnType<typeof useLibraryNews>;
+type PlaylistShelfData = ReturnType<typeof usePlaylistShelf>["data"];
+type MadeForYouList = NonNullable<ReturnType<typeof useMadeForYou>["data"]>["playlists"];
+type TrendingArtistsList = NonNullable<
+  Awaited<
+    ReturnType<NonNullable<ReturnType<typeof trendingChartsQueryOptions>["queryFn"]>>
+  >["artists"]
+>;
+type GenreSectionItem = {
+  genre: string;
+  artists: NonNullable<DiscoverDataResult["data"]>["recommendations"];
+};
 
-  const {
-    data,
-    hasInitialServerLayout,
-    initialServerLayout,
-    recentlyAdded,
-    recentlyAddedPending,
-    recentReleases,
-    recentReleasesPending,
-    error,
-    libraryLookup,
-    setLibraryLookup,
-    artistFeedbackLookup,
-    nearbyShowsData,
-    ticketmasterConfigured,
-    nearbyShowsLoading,
-    nearbyShowsError,
-    nearbyLocationMode,
-    appliedNearbyCountry,
-    setNearbyLocationMode,
-    appliedNearbyZip,
-    setAppliedNearbyZip,
-    handleDiscoveryFeedback,
-    discoveryStatus,
-  } = useDiscoverData();
-  const releaseAction = useReleaseAlbumAction();
-
-  const {
-    discoverSections,
-    draftSections,
-    setDraftSections,
-    showDiscoverModal,
-    setShowDiscoverModal,
-    isSavingDiscoverLayout,
-    saveDiscoverLayout,
-  } = useDiscoverLayoutState({
-    defaultSections: DEFAULT_DISCOVER_SECTIONS,
-    userId: authUser?.id,
-    hasInitialServerLayout,
-    initialServerLayout,
-    normalizeLayout: normalizeDiscoverLayout,
-    readStoredLayout: readStoredDiscoverLayout,
-    writeStoredLayout: writeStoredDiscoverLayout,
-    loadServerLayout,
-    saveServerLayout,
-    showSuccess,
-    showError,
-  });
-
-  const genreSections = useMemo(() => {
-    if (!data?.topGenres || !data?.recommendations) return [];
-
-    const sections = [];
-    const usedArtistIds = new Set(
-      (data.recommendations || [])
-        .slice(0, DISCOVER_PREVIEW_ITEM_LIMIT)
-        .map((artist) => getArtistId(artist))
-        .filter(Boolean),
-    );
-
-    const genres = shuffleWithSeed(data.topGenres, data.discoveryRunId || data.lastUpdated);
-    const candidatePool = (data.recommendations || []).slice(DISCOVER_PREVIEW_ITEM_LIMIT);
-
-    for (const genre of genres) {
-      if (sections.length >= 12) break;
-
-      const genreArtists = candidatePool.filter((artist) => {
-        const artistId = getArtistId(artist);
-        if (artistId && usedArtistIds.has(artistId)) return false;
-        return artistMatchesGenre(artist, genre);
-      });
-
-      if (genreArtists.length >= 4) {
-        const selectedArtists = genreArtists
-          .sort((left, right) => {
-            const leftScore = Number(left.scoreTotal || left.score || 0);
-            const rightScore = Number(right.scoreTotal || right.score || 0);
-            if (rightScore !== leftScore) return rightScore - leftScore;
-            return String(left.name || "").localeCompare(String(right.name || ""));
-          })
-          .slice(0, DISCOVER_PREVIEW_ITEM_LIMIT);
-
-        selectedArtists.forEach((artist) => {
-          const artistId = getArtistId(artist);
-          if (artistId) usedArtistIds.add(artistId);
-        });
-
-        sections.push({
-          genre,
-          artists: selectedArtists,
-        });
-      }
-    }
-
-    return sections;
-  }, [data]);
-
-  const hasData =
-    data &&
-    ((data.recommendations && data.recommendations.length > 0) ||
-      (data.globalTop && data.globalTop.length > 0) ||
-      (data.topGenres && data.topGenres.length > 0));
-  const isUpdating = Boolean(discoveryStatus?.isUpdating);
-  const updateProgressMessage = discoveryStatus?.updateProgressMessage || null;
-  const isActuallyUpdating = isUpdating && !hasData;
-
-  const { recommendations = [], topGenres = [], basedOn = [] } = data || {};
-  const seeds = useMemo(() => seedNameSet(basedOn), [basedOn]);
-  const { data: playlistShelf, isPending: playlistShelfPending } = usePlaylistShelf("featured", {
-    enabled: afterPaint,
-  });
-  const { data: madeForYouData, isPending: madeForYouPending } = useMadeForYou({
-    enabled: afterPaint,
-  });
-  const { data: trending } = useQuery({
-    ...trendingChartsQueryOptions(authUser?.id),
-    enabled: afterPaint,
-  });
-  const trendingArtists = trending?.artists;
-
-  const nearbyShows: NonNullable<typeof nearbyShowsData>["shows"][number][] =
-    nearbyShowsData?.shows || [];
-  const nearbyLocationLabel =
-    nearbyShowsData?.location?.label || nearbyShowsData?.location?.postalCode || "your area";
-  const featuredPlaylists = useMemo(() => {
-    const forYou = playlistShelf?.forYou || [];
-    return forYou.length > 0 ? forYou : playlistShelf?.categories?.[0]?.playlists || [];
-  }, [playlistShelf]);
-  const madeForYou = useMemo(() => madeForYouData?.playlists ?? [], [madeForYouData]);
-
-  const sectionAvailability = useMemo(
-    () => ({
-      recentlyAdded: recentlyAdded.length > 0,
-      madeForYou: madeForYou.length > 0,
-      playlists: featuredPlaylists.length > 0,
-      recentReleases: recentReleases.length > 0,
-      news: newsConfigured,
-      recommended: true,
-      recommendedShows: ticketmasterConfigured,
-      globalTop: Boolean(trendingArtists?.length),
-      genreSections: genreSections.length > 0,
-    }),
-    [
-      recentlyAdded,
-      madeForYou,
-      featuredPlaylists,
-      recentReleases,
-      newsConfigured,
-      trendingArtists,
-      genreSections,
-      ticketmasterConfigured,
-    ],
+function computeDiscoverGenreSections(data: DiscoverDataResult["data"]): GenreSectionItem[] {
+  if (!data) return [];
+  const sections: GenreSectionItem[] = [];
+  const usedArtistIds = new Set(
+    data.recommendations
+      .slice(0, DISCOVER_PREVIEW_ITEM_LIMIT)
+      .map((artist) => getArtistId(artist))
+      .filter(Boolean),
   );
+  const genres = shuffleWithSeed(data.topGenres, data.discoveryRunId || data.lastUpdated);
+  const candidatePool = data.recommendations.slice(DISCOVER_PREVIEW_ITEM_LIMIT);
 
-  const getArtistLibraryLink = useCallback((artist: DiscoverCardArtist) => {
-    const to = resolveLibraryArtistPath({ mbid: getArtistId(artist), name: artist.name });
-    return to ? { to } : null;
-  }, []);
+  for (const genre of genres) {
+    if (sections.length >= 12) break;
+    const genreArtists = candidatePool.filter((artist) => {
+      const artistId = getArtistId(artist);
+      return !(artistId && usedArtistIds.has(artistId)) && artistMatchesGenre(artist, genre);
+    });
+    if (genreArtists.length < 4) continue;
+    const selectedArtists = genreArtists
+      .sort((left, right) => {
+        const diff =
+          Number(right.scoreTotal || right.score || 0) - Number(left.scoreTotal || left.score || 0);
+        return diff || String(left.name || "").localeCompare(String(right.name || ""));
+      })
+      .slice(0, DISCOVER_PREVIEW_ITEM_LIMIT);
+    selectedArtists.forEach((artist) => {
+      const artistId = getArtistId(artist);
+      if (artistId) usedArtistIds.add(artistId);
+    });
+    sections.push({ genre, artists: selectedArtists });
+  }
+  return sections;
+}
 
-  const discoverArtistIds = useMemo(() => {
-    const ids = new Set<string>();
-    for (const artist of data?.recommendations || []) {
+function collectDiscoverArtistIds(
+  data: DiscoverDataResult["data"],
+  genreSections: GenreSectionItem[],
+  recentlyAdded: DiscoverDataResult["recentlyAdded"],
+) {
+  const ids = new Set<string>();
+  for (const artist of data?.recommendations || []) {
+    const id = getArtistId(artist);
+    if (id) ids.add(id);
+  }
+  for (const section of genreSections) {
+    for (const artist of section.artists) {
       const id = getArtistId(artist);
       if (id) ids.add(id);
     }
-    for (const section of genreSections) {
-      for (const artist of section.artists || []) {
-        const id = getArtistId(artist);
-        if (id) ids.add(id);
-      }
-    }
-    for (const artist of recentlyAdded) {
-      const id = artist?.mbid;
-      if (id) ids.add(id);
-    }
-    return [...ids];
-  }, [data, genreSections, recentlyAdded]);
+  }
+  for (const artist of recentlyAdded) {
+    if (artist.mbid) ids.add(artist.mbid);
+  }
+  return [...ids];
+}
 
+function useDiscoverLibraryLookup(
+  discoverArtistIds: string[],
+  setLibraryLookup: DiscoverDataResult["setLibraryLookup"],
+) {
   const discoverArtistIdsKey = discoverArtistIds.join(",");
-
   useEffect(() => {
     if (discoverArtistIds.length === 0) return;
     const cached = readLibraryLookupCache(discoverArtistIds);
@@ -308,172 +183,449 @@ function DiscoverPage() {
     const fetchLookup = async () => {
       try {
         const lookup = await lookupArtistsInLibraryBatch(missing);
-        if (!cancelled && lookup) {
-          setLibraryLookup((prev) => ({ ...prev, ...lookup }));
-        }
+        if (!cancelled) setLibraryLookup((prev) => ({ ...prev, ...lookup }));
       } catch {
         console.warn("Failed to lookup artists in library");
       }
     };
-    fetchLookup();
+    void fetchLookup();
     return () => {
       cancelled = true;
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [discoverArtistIdsKey]);
+}
 
-  const openDiscoverModal = () => {
-    setDraftSections(discoverSections.map((item) => ({ ...item })));
-    setShowDiscoverModal(true);
+function DiscoverNewsSection({
+  feedStyle,
+  articles,
+  loading,
+  error,
+  refreshWarning,
+  onDisableFeed,
+}: {
+  feedStyle: DiscoverFeedStyle;
+  articles: NewsResult["articles"];
+  loading: boolean;
+  error: string | null;
+  refreshWarning: string | null | undefined;
+  onDisableFeed: NewsResult["disableFeed"] | undefined;
+}) {
+  const status = loading ? null : error || refreshWarning || "No recent artist news";
+  const renderBody = () => {
+    if (articles.length > 0) {
+      return articles
+        .slice(0, DISCOVER_PREVIEW_ITEM_LIMIT)
+        .map((article) => (
+          <NewsFeedTile
+            key={article.id}
+            article={article}
+            feedStyle={feedStyle}
+            onDisableFeed={onDisableFeed}
+          />
+        ));
+    }
+    if (status) return <p className="discover-feed-rail__status">{status}</p>;
+    return (
+      <SkeletonStatus label="Loading artist news" className="discover-feed-rail__skeleton">
+        {feedSkeletons(feedStyle)}
+      </SkeletonStatus>
+    );
   };
+  return (
+    <DiscoverRail
+      title="Artist news"
+      viewAllTo="/discover/news"
+      className={feedRailClass(feedStyle)}
+    >
+      {renderBody()}
+    </DiscoverRail>
+  );
+}
 
-  const handleDiscoverSave = () => {
-    saveDiscoverLayout(draftSections).catch((err: unknown) => {
-      showError(asApiError(err)?.message || "Failed to save layout");
-    });
-  };
+function DiscoverRecommendedSection({
+  recommendations,
+  seeds,
+  libraryLookup,
+  getArtistLibraryLink,
+  handleDiscoveryFeedback,
+  artistFeedbackLookup,
+  isUpdating,
+  updateProgressMessage,
+}: {
+  recommendations: NonNullable<DiscoverDataResult["data"]>["recommendations"];
+  seeds: ReturnType<typeof seedNameSet>;
+  libraryLookup: DiscoverDataResult["libraryLookup"];
+  getArtistLibraryLink: (artist: DiscoverCardArtist) => { to: string } | null;
+  handleDiscoveryFeedback: DiscoverDataResult["handleDiscoveryFeedback"];
+  artistFeedbackLookup: DiscoverDataResult["artistFeedbackLookup"];
+  isUpdating: boolean;
+  updateProgressMessage: string | null;
+}) {
+  if (recommendations.length > 0) {
+    return (
+      <DiscoverRail title="Recommended" viewAllTo={lastRecommendedPath()}>
+        <>
+          {recommendations.slice(0, DISCOVER_PREVIEW_ITEM_LIMIT).map((artist) => (
+            <div key={artist.id} className="artist-discover-shelf-card">
+              <ArtistCard
+                artist={{ ...artist, metaText: recommendationReason(artist, seeds) }}
+                isInLibrary={!!libraryLookup[String(getArtistId(artist))]}
+                getLibraryLink={getArtistLibraryLink}
+                onFeedback={handleDiscoveryFeedback}
+                feedbackUsed={getArtistFeedbackFlags(artistFeedbackLookup, artist)}
+              />
+            </div>
+          ))}
+          <div className="artist-discover-shelf-card">
+            <ViewAllCard to={lastRecommendedPath()} />
+          </div>
+        </>
+      </DiscoverRail>
+    );
+  }
+  if (isUpdating) {
+    return (
+      <DiscoverRail
+        title="Recommended"
+        className="discover-rail--placeholder"
+        afterTitle={
+          <p className="discover-recommended-status" role="status">
+            <DotLoader size="xs" label={null} />
+            {updateProgressMessage || "Building your recommendations"}
+          </p>
+        }
+      >
+        {Array.from({ length: DISCOVER_PREVIEW_ITEM_LIMIT }, (_, index) => (
+          <div key={index} className="artist-discover-shelf-card" aria-hidden="true">
+            <SkeletonDiscoverCard index={index} />
+          </div>
+        ))}
+      </DiscoverRail>
+    );
+  }
+  return (
+    <DiscoverRail title="Recommended" className="discover-rail--placeholder">
+      <div className="discover-recommended-empty">
+        <p className="discover-recommended-empty__message">
+          Add artists you like to get recommendations.
+        </p>
+        <div className="discover-recommended-empty__actions">
+          <RouteLink to="/search" className="btn btn-primary btn-sm">
+            Search artists
+          </RouteLink>
+          <RouteLink to="/library" className="btn btn-secondary btn-sm">
+            Browse Library
+          </RouteLink>
+        </div>
+      </div>
+    </DiscoverRail>
+  );
+}
 
-  const handleDiscoverReset = () => {
-    setDraftSections(DEFAULT_DISCOVER_SECTIONS.map((item) => ({ ...item })));
-  };
+function TicketmasterUnconfiguredNotice({ canManageServer }: { canManageServer: boolean }) {
+  return (
+    <section className="artist-discover-section">
+      <div className="artist-nearby-status">
+        <h3 className="artist-nearby-status__title">Ticketmaster not configured</h3>
+        <p className="artist-nearby-status__text">
+          {canManageServer
+            ? "Add a Ticketmaster key in Settings → Discovery to find nearby shows."
+            : "An admin needs to add a Ticketmaster key to find nearby shows."}
+        </p>
+        {canManageServer ? (
+          <SettingsLink
+            to="notifications/ticketmaster"
+            className="btn btn-primary"
+            style={{ marginTop: "1rem" }}
+          >
+            Open Settings
+          </SettingsLink>
+        ) : null}
+      </div>
+    </section>
+  );
+}
 
-  const sectionPending = new Map([
-    ["recentlyAdded", recentlyAddedPending],
-    ["madeForYou", madeForYouPending],
-    ["playlists", playlistShelfPending],
-    ["recentReleases", recentReleasesPending],
-  ]);
-
-  const renderSection = ({ id, style: feedStyle = "list" }: DiscoverSection) => {
-    if (sectionPending.get(id)) {
-      return (
-        <SkeletonStatus key={id} label="Loading section">
-          <SkeletonRail kind={SECTION_CARD_KINDS.get(id)} />
+function DiscoverShowsSection({
+  feedStyle,
+  canManageServer,
+  nearbyShowsData,
+  nearbyShows,
+  nearbyShowsLoading,
+  nearbyShowsError,
+  nearbyLocationMode,
+  appliedNearbyZip,
+  appliedNearbyCountry,
+  nearbyLocationLabel,
+  onSelectYourLocation,
+  onStartCustomLocation,
+  onApplyZip,
+}: {
+  feedStyle: DiscoverFeedStyle;
+  canManageServer: boolean;
+  nearbyShowsData: DiscoverDataResult["nearbyShowsData"];
+  nearbyShows: NonNullable<DiscoverDataResult["nearbyShowsData"]>["shows"];
+  nearbyShowsLoading: boolean;
+  nearbyShowsError: string | null;
+  nearbyLocationMode: DiscoverDataResult["nearbyLocationMode"];
+  appliedNearbyZip: string;
+  appliedNearbyCountry: string;
+  nearbyLocationLabel: string;
+  onSelectYourLocation: () => void;
+  onStartCustomLocation: () => void;
+  onApplyZip: DiscoverDataResult["setAppliedNearbyZip"];
+}) {
+  if (nearbyShowsData?.configured === false) {
+    return <TicketmasterUnconfiguredNotice canManageServer={canManageServer} />;
+  }
+  if (nearbyShowsLoading && !nearbyShowsData) {
+    return (
+      <DiscoverRail title="Shows near you" viewAllTo="/shows" className={feedRailClass(feedStyle)}>
+        <SkeletonStatus label="Loading shows near you" className="discover-feed-rail__skeleton">
+          {feedSkeletons(feedStyle, feedStyle === "list")}
         </SkeletonStatus>
-      );
-    }
+      </DiscoverRail>
+    );
+  }
+  if (nearbyShowsError) {
+    return (
+      <section className="artist-discover-section">
+        <div className="artist-nearby-status">
+          <h3 className="artist-nearby-status__title">Could not load nearby shows.</h3>
+          {nearbyShowsError !== "This operation was aborted" ? (
+            <p className="artist-nearby-status__text">{nearbyShowsError}</p>
+          ) : null}
+        </div>
+      </section>
+    );
+  }
+  const nearbyHeaderActions = (
+    <Suspense fallback={null}>
+      <NearbyLocationControl
+        locationMode={nearbyLocationMode}
+        appliedZip={appliedNearbyZip}
+        appliedCountry={appliedNearbyCountry}
+        location={nearbyShowsData?.location}
+        onSelectYourLocation={onSelectYourLocation}
+        onStartCustomLocation={onStartCustomLocation}
+        onApplyZip={onApplyZip}
+      />
+    </Suspense>
+  );
+  if (nearbyLocationMode === "zip" && !appliedNearbyZip.trim()) {
+    return (
+      <DiscoverRail title="Shows near you" viewAllTo="/shows" headerActions={nearbyHeaderActions}>
+        <div className="artist-nearby-status">
+          <h3 className="artist-nearby-status__title">Location not set</h3>
+          <p className="artist-nearby-status__text">
+            Enter a ZIP or postal code, or use your location.
+          </p>
+        </div>
+      </DiscoverRail>
+    );
+  }
+  if (nearbyShows.length > 0) {
+    return (
+      <DiscoverRail
+        title="Shows near you"
+        viewAllTo="/shows"
+        headerActions={nearbyHeaderActions}
+        className={feedRailClass(feedStyle)}
+      >
+        {nearbyShows.slice(0, DISCOVER_PREVIEW_ITEM_LIMIT).map((show) => (
+          <ShowFeedTile key={show.id} show={show} feedStyle={feedStyle} />
+        ))}
+      </DiscoverRail>
+    );
+  }
+  return (
+    <section className="artist-discover-section">
+      <div className="artist-nearby-status">
+        <h3 className="artist-nearby-status__title">
+          No matching shows near {nearbyLocationLabel}.
+        </h3>
+      </div>
+    </section>
+  );
+}
 
-    if (id === "recentlyAdded") {
-      if (!sectionAvailability.recentlyAdded) return null;
-      return (
-        <DiscoverRail key="recentlyAdded" title="Recently added">
-          <>
-            {recentlyAdded.slice(0, DISCOVER_PREVIEW_ITEM_LIMIT).map((artist) => {
-              const addedAt = new Date(artist.added || artist.addedAt || "");
-              return (
-                <div key={`artist-${artist.id}`} className="artist-discover-shelf-card">
-                  <ArtistCard
-                    hideLibraryCheck
-                    isInLibrary={true}
-                    artist={{
-                      id: artist.mbid || null,
-                      libraryPath: `/library/artist/${encodeURIComponent(artist.id)}`,
-                      name: artist.artistName,
-                      image: resolveAuthenticatedApiAssetUrl(artist.coverUrl) || null,
-                      type: "Artist",
-                      metaText: "",
-                      subtitle: `Added ${formatRelativeTime(addedAt, { unit: "day" })}`,
-                      subtitleDetail: formatDate(addedAt),
-                    }}
-                  />
-                </div>
-              );
-            })}
-          </>
-        </DiscoverRail>
-      );
-    }
+type ArtworkLead = {
+  image?: string | null;
+  mbid?: string | null;
+  name?: string | null;
+};
 
-    if (id === "madeForYou") {
-      if (!sectionAvailability.madeForYou) return null;
-      return (
-        <DiscoverPlaylistSection
-          key="madeForYou"
-          title="Made for you"
-          playlists={madeForYou}
-          viewAllTo="/discover/playlists/made-for-you"
-        />
-      );
-    }
+type SectionArtworkSources = {
+  recentlyAdded: DiscoverDataResult["recentlyAdded"];
+  madeForYou: MadeForYouList;
+  featuredPlaylists: NonNullable<PlaylistShelfData>["forYou"];
+  recentReleases: DiscoverDataResult["recentReleases"];
+  newsArticles: NewsResult["articles"];
+  nearbyShows: NonNullable<DiscoverDataResult["nearbyShowsData"]>["shows"];
+  trendingArtists: TrendingArtistsList | undefined;
+  recommendations: NonNullable<DiscoverDataResult["data"]>["recommendations"];
+  genreSections: GenreSectionItem[];
+};
 
-    if (id === "playlists") {
-      if (!sectionAvailability.playlists) return null;
-      return (
-        <DiscoverPlaylistSection
-          key="playlists"
-          title="Playlists"
-          playlists={featuredPlaylists}
-          viewAllTo="/discover/playlists"
-        />
-      );
-    }
+const SECTION_ARTWORK_GETTERS: Record<
+  DiscoverSectionId,
+  (sources: SectionArtworkSources) => ArtworkLead | null | undefined
+> = {
+  recentlyAdded: ({ recentlyAdded }) => {
+    const artist = recentlyAdded[0];
+    return artist
+      ? {
+          image: resolveAuthenticatedApiAssetUrl(artist.coverUrl),
+          mbid: artist.mbid,
+          name: artist.artistName,
+        }
+      : null;
+  },
+  madeForYou: ({ madeForYou }) => {
+    const playlist = madeForYou[0];
+    return playlist ? { image: resolveAuthenticatedApiAssetUrl(playlist.artworkUrl) } : null;
+  },
+  playlists: ({ featuredPlaylists }) => {
+    const playlist = featuredPlaylists[0];
+    return playlist ? { image: resolveAuthenticatedApiAssetUrl(playlist.artworkUrl) } : null;
+  },
+  recentReleases: ({ recentReleases }) =>
+    recentReleases[0] ? { image: recentReleases[0].coverUrl } : null,
+  news: ({ newsArticles }) => {
+    const article = newsArticles[0];
+    return article
+      ? {
+          image: article.imageUrl,
+          mbid: article.artists[0]?.artistMbid,
+          name: article.artists[0]?.artistName,
+        }
+      : null;
+  },
+  recommendedShows: ({ nearbyShows }) => (nearbyShows[0] ? { image: nearbyShows[0].image } : null),
+  globalTop: ({ trendingArtists }) => {
+    const artist = trendingArtists?.[0];
+    return artist ? { image: artist.imageUrl, mbid: artist.mbid, name: artist.name } : null;
+  },
+  recommended: ({ recommendations }) => {
+    const artist = recommendations[0];
+    return artist ? { image: artist.image, mbid: getArtistId(artist), name: artist.name } : null;
+  },
+  genreSections: ({ genreSections }) => {
+    const artist = genreSections[0]?.artists[0];
+    return artist ? { image: artist.image, mbid: getArtistId(artist), name: artist.name } : null;
+  },
+};
 
-    if (id === "recentReleases") {
-      if (!sectionAvailability.recentReleases) return null;
-      return (
-        <DiscoverRail
-          key="recentReleases"
-          title="Recent & upcoming releases"
-          viewAllTo="/discover/releases"
-        >
-          <>
-            {recentReleases.slice(0, DISCOVER_PREVIEW_ITEM_LIMIT).map((album) => (
-              <div key={album.id || album.releaseGroupMbid} className="artist-discover-shelf-card">
-                <AlbumCard
-                  album={album}
-                  canAddAlbum={releaseAction.canAddAlbum}
-                  isPending={releaseAction.isPending(album)}
-                  onAlbumAction={releaseAction.onAlbumAction}
-                />
+function DiscoverLoadingView({
+  isActuallyUpdating,
+  updateProgressMessage,
+  discoverSections,
+  newsConfigured,
+  ticketmasterConfigured,
+}: {
+  isActuallyUpdating: boolean;
+  updateProgressMessage: string | null;
+  discoverSections: DiscoverSection[];
+  newsConfigured: boolean;
+  ticketmasterConfigured: boolean;
+}) {
+  const loadingMessage = isActuallyUpdating
+    ? updateProgressMessage || "Building your recommendations"
+    : "Loading recommendations";
+  const sectionMayRender = (id: string) =>
+    (id !== "news" || newsConfigured) && (id !== "recommendedShows" || ticketmasterConfigured);
+  return (
+    <div className="artist-discover-page" aria-busy="true">
+      <section className="artist-discover-hero">
+        <div className="artist-discover-hero__content">
+          <div className="artist-discover-hero__header">
+            <div className="artist-discover-hero__title-wrap">
+              <div className="artist-discover-hero__title-row">
+                <h1 className="page-title">Discover</h1>
+                <DiscoveryStatusPill isUpdating updateProgressMessage={loadingMessage} />
               </div>
-            ))}
-          </>
-        </DiscoverRail>
-      );
-    }
+            </div>
+          </div>
+        </div>
+      </section>
+      <div aria-hidden="true">
+        {discoverSections
+          .filter((section) => section.enabled && sectionMayRender(section.id))
+          .map((section) => (
+            <SkeletonRail key={section.id} kind={SECTION_CARD_KINDS.get(section.id)} />
+          ))}
+      </div>
+    </div>
+  );
+}
 
-    if (id === "news") {
-      if (!sectionAvailability.news) return null;
-      const newsStatus = newsLoading
-        ? null
-        : newsError || newsRefresh?.warning || "No recent artist news";
-      return (
-        <DiscoverRail
-          key="news"
-          title="Artist news"
-          viewAllTo="/discover/news"
-          className={feedRailClass(feedStyle)}
-        >
-          {newsArticles.length > 0 ? (
-            newsArticles
-              .slice(0, DISCOVER_PREVIEW_ITEM_LIMIT)
-              .map((article) => (
-                <NewsFeedTile
-                  key={article.id}
-                  article={article}
-                  feedStyle={feedStyle}
-                  onDisableFeed={authUser?.role === "admin" ? disableNewsFeed : undefined}
-                />
-              ))
-          ) : newsStatus ? (
-            <p className="discover-feed-rail__status">{newsStatus}</p>
-          ) : (
-            <SkeletonStatus label="Loading artist news" className="discover-feed-rail__skeleton">
-              {feedSkeletons(feedStyle)}
-            </SkeletonStatus>
-          )}
-        </DiscoverRail>
-      );
-    }
+function DiscoverRecentlyAddedSection({
+  recentlyAdded,
+}: {
+  recentlyAdded: DiscoverDataResult["recentlyAdded"];
+}) {
+  return (
+    <DiscoverRail title="Recently added">
+      <>
+        {recentlyAdded.slice(0, DISCOVER_PREVIEW_ITEM_LIMIT).map((artist) => {
+          const addedAt = new Date(artist.added || artist.addedAt || "");
+          return (
+            <div key={`artist-${artist.id}`} className="artist-discover-shelf-card">
+              <ArtistCard
+                hideLibraryCheck
+                isInLibrary={true}
+                artist={{
+                  id: artist.mbid || null,
+                  libraryPath: `/library/artist/${encodeURIComponent(artist.id)}`,
+                  name: artist.artistName,
+                  image: resolveAuthenticatedApiAssetUrl(artist.coverUrl) || null,
+                  type: "Artist",
+                  metaText: "",
+                  subtitle: `Added ${formatRelativeTime(addedAt, { unit: "day" })}`,
+                  subtitleDetail: formatDate(addedAt),
+                }}
+              />
+            </div>
+          );
+        })}
+      </>
+    </DiscoverRail>
+  );
+}
 
-    if (id === "recommended") {
-      if (!sectionAvailability.recommended) return null;
-      if (recommendations.length > 0) {
+function DiscoverGenreSections({
+  genreSections,
+  seeds,
+  libraryLookup,
+  getArtistLibraryLink,
+  handleDiscoveryFeedback,
+  artistFeedbackLookup,
+}: {
+  genreSections: GenreSectionItem[];
+  seeds: ReturnType<typeof seedNameSet>;
+  libraryLookup: DiscoverDataResult["libraryLookup"];
+  getArtistLibraryLink: (artist: DiscoverCardArtist) => { to: string } | null;
+  handleDiscoveryFeedback: DiscoverDataResult["handleDiscoveryFeedback"];
+  artistFeedbackLookup: DiscoverDataResult["artistFeedbackLookup"];
+}) {
+  return (
+    <div>
+      {genreSections.map((genreSection) => {
+        const viewAllPath = recommendedListPath({ genre: genreSection.genre });
         return (
-          <DiscoverRail key="recommended" title="Recommended" viewAllTo={lastRecommendedPath()}>
+          <DiscoverRail
+            key={genreSection.genre}
+            title={`Because you like ${genreSection.genre}`}
+            mobileTitle={genreSection.genre}
+            viewAllTo={viewAllPath}
+          >
             <>
-              {recommendations.slice(0, DISCOVER_PREVIEW_ITEM_LIMIT).map((artist) => (
-                <div key={artist.id} className="artist-discover-shelf-card">
+              {genreSection.artists.slice(0, DISCOVER_PREVIEW_ITEM_LIMIT).map((artist) => (
+                <div
+                  key={`${genreSection.genre}-${artist.id}`}
+                  className="artist-discover-shelf-card"
+                >
                   <ArtistCard
                     artist={{ ...artist, metaText: recommendationReason(artist, seeds) }}
                     isInLibrary={!!libraryLookup[String(getArtistId(artist))]}
@@ -484,299 +636,439 @@ function DiscoverPage() {
                 </div>
               ))}
               <div className="artist-discover-shelf-card">
-                <ViewAllCard to={lastRecommendedPath()} />
+                <ViewAllCard to={viewAllPath} />
               </div>
             </>
           </DiscoverRail>
         );
-      }
-      if (isUpdating) {
-        return (
-          <DiscoverRail
-            key="recommended"
-            title="Recommended"
-            className="discover-rail--placeholder"
-            afterTitle={
-              <p className="discover-recommended-status" role="status">
-                <DotLoader size="xs" label={null} />
-                {updateProgressMessage || "Building your recommendations"}
-              </p>
-            }
-          >
-            {Array.from({ length: DISCOVER_PREVIEW_ITEM_LIMIT }, (_, index) => (
-              <div key={index} className="artist-discover-shelf-card" aria-hidden="true">
-                <SkeletonDiscoverCard index={index} />
-              </div>
-            ))}
-          </DiscoverRail>
-        );
-      }
-      return (
-        <DiscoverRail key="recommended" title="Recommended" className="discover-rail--placeholder">
-          <div className="discover-recommended-empty">
-            <p className="discover-recommended-empty__message">
-              Add artists you like to get recommendations.
-            </p>
-            <div className="discover-recommended-empty__actions">
-              <RouteLink to="/search" className="btn btn-primary btn-sm">
-                Search artists
-              </RouteLink>
-              <RouteLink to="/library" className="btn btn-secondary btn-sm">
-                Browse Library
-              </RouteLink>
-            </div>
-          </div>
-        </DiscoverRail>
-      );
-    }
+      })}
+    </div>
+  );
+}
 
-    if (id === "recommendedShows") {
-      if (!sectionAvailability.recommendedShows) return null;
-      const zipModeActive = nearbyLocationMode === "zip";
-      const nearbyHeaderActions =
-        nearbyShowsData?.configured !== false ? (
-          <Suspense fallback={null}>
-            <NearbyLocationControl
-              locationMode={nearbyLocationMode}
-              appliedZip={appliedNearbyZip}
-              appliedCountry={appliedNearbyCountry}
-              location={nearbyShowsData?.location}
-              onSelectYourLocation={() => setNearbyLocationMode("ip")}
-              onStartCustomLocation={() => setNearbyLocationMode("zip")}
-              onApplyZip={setAppliedNearbyZip}
+type DiscoverSectionRendererProps = {
+  section: DiscoverSection;
+  sectionPending: Map<string, boolean>;
+  sectionAvailability: Record<DiscoverSectionId, boolean>;
+  recentlyAdded: DiscoverDataResult["recentlyAdded"];
+  madeForYou: MadeForYouList;
+  featuredPlaylists: NonNullable<PlaylistShelfData>["forYou"];
+  recentReleases: DiscoverDataResult["recentReleases"];
+  releaseAction: ReturnType<typeof useReleaseAlbumAction>;
+  newsArticles: NewsResult["articles"];
+  newsLoading: boolean;
+  newsError: string | null;
+  newsRefreshWarning: string | null | undefined;
+  onDisableNewsFeed: NewsResult["disableFeed"] | undefined;
+  recommendations: NonNullable<DiscoverDataResult["data"]>["recommendations"];
+  seeds: ReturnType<typeof seedNameSet>;
+  libraryLookup: DiscoverDataResult["libraryLookup"];
+  getArtistLibraryLink: (artist: DiscoverCardArtist) => { to: string } | null;
+  handleDiscoveryFeedback: DiscoverDataResult["handleDiscoveryFeedback"];
+  artistFeedbackLookup: DiscoverDataResult["artistFeedbackLookup"];
+  isUpdating: boolean;
+  updateProgressMessage: string | null;
+  canManageServer: boolean;
+  nearbyShowsData: DiscoverDataResult["nearbyShowsData"];
+  nearbyShows: NonNullable<DiscoverDataResult["nearbyShowsData"]>["shows"];
+  nearbyShowsLoading: boolean;
+  nearbyShowsError: string | null;
+  nearbyLocationMode: DiscoverDataResult["nearbyLocationMode"];
+  appliedNearbyZip: string;
+  appliedNearbyCountry: string;
+  nearbyLocationLabel: string;
+  onSelectYourLocation: () => void;
+  onStartCustomLocation: () => void;
+  onApplyZip: DiscoverDataResult["setAppliedNearbyZip"];
+  trendingArtists: TrendingArtistsList | undefined;
+  genreSections: GenreSectionItem[];
+};
+
+const DISCOVER_SECTION_COMPONENTS: Record<
+  DiscoverSectionId,
+  (props: DiscoverSectionRendererProps, feedStyle: DiscoverFeedStyle) => ReactNode
+> = {
+  recentlyAdded: (props) => <DiscoverRecentlyAddedSection recentlyAdded={props.recentlyAdded} />,
+  madeForYou: (props) => (
+    <DiscoverPlaylistSection
+      title="Made for you"
+      playlists={props.madeForYou}
+      viewAllTo="/discover/playlists/made-for-you"
+    />
+  ),
+  playlists: (props) => (
+    <DiscoverPlaylistSection
+      title="Playlists"
+      playlists={props.featuredPlaylists}
+      viewAllTo="/discover/playlists"
+    />
+  ),
+  recentReleases: (props) => (
+    <DiscoverRail title="Recent & upcoming releases" viewAllTo="/discover/releases">
+      <>
+        {props.recentReleases.slice(0, DISCOVER_PREVIEW_ITEM_LIMIT).map((album) => (
+          <div key={album.id || album.releaseGroupMbid} className="artist-discover-shelf-card">
+            <AlbumCard
+              album={album}
+              canAddAlbum={props.releaseAction.canAddAlbum}
+              isPending={props.releaseAction.isPending(album)}
+              onAlbumAction={props.releaseAction.onAlbumAction}
             />
-          </Suspense>
-        ) : null;
-      if (nearbyShowsData?.configured === false) {
-        return (
-          <section key="recommendedShows" className="artist-discover-section">
-            <div className="artist-nearby-status">
-              <h3 className="artist-nearby-status__title">Ticketmaster not configured</h3>
-              <p className="artist-nearby-status__text">
-                {canManageServer
-                  ? "Add a Ticketmaster key in Settings → Discovery to find nearby shows."
-                  : "An admin needs to add a Ticketmaster key to find nearby shows."}
-              </p>
-              {canManageServer ? (
-                <SettingsLink
-                  to="discovery/ticketmaster"
-                  className="btn btn-primary"
-                  style={{ marginTop: "1rem" }}
-                >
-                  Open Settings
-                </SettingsLink>
-              ) : null}
-            </div>
-          </section>
-        );
-      }
-
-      if (nearbyShowsLoading && !nearbyShowsData) {
-        return (
-          <DiscoverRail
-            key="recommendedShows"
-            title="Shows near you"
-            viewAllTo="/shows"
-            className={feedRailClass(feedStyle)}
-          >
-            <SkeletonStatus label="Loading shows near you" className="discover-feed-rail__skeleton">
-              {feedSkeletons(feedStyle, feedStyle === "list")}
-            </SkeletonStatus>
-          </DiscoverRail>
-        );
-      }
-
-      if (nearbyShowsError) {
-        return (
-          <section key="recommendedShows" className="artist-discover-section">
-            <div className="artist-nearby-status">
-              <h3 className="artist-nearby-status__title">Could not load nearby shows.</h3>
-              {nearbyShowsError !== "This operation was aborted" ? (
-                <p className="artist-nearby-status__text">{nearbyShowsError}</p>
-              ) : null}
-            </div>
-          </section>
-        );
-      }
-
-      if (zipModeActive && !appliedNearbyZip.trim()) {
-        return (
-          <DiscoverRail
-            key="recommendedShows"
-            title="Shows near you"
-            viewAllTo="/shows"
-            headerActions={nearbyHeaderActions}
-          >
-            <div className="artist-nearby-status">
-              <h3 className="artist-nearby-status__title">Location not set</h3>
-              <p className="artist-nearby-status__text">
-                Enter a ZIP or postal code, or use your location.
-              </p>
-            </div>
-          </DiscoverRail>
-        );
-      }
-
-      if (nearbyShows.length > 0) {
-        return (
-          <DiscoverRail
-            key="recommendedShows"
-            title="Shows near you"
-            viewAllTo="/shows"
-            headerActions={nearbyHeaderActions}
-            className={feedRailClass(feedStyle)}
-          >
-            {nearbyShows.slice(0, DISCOVER_PREVIEW_ITEM_LIMIT).map((show) => (
-              <ShowFeedTile key={show.id} show={show} feedStyle={feedStyle} />
-            ))}
-          </DiscoverRail>
-        );
-      }
-
-      return (
-        <section key="recommendedShows" className="artist-discover-section">
-          <div className="artist-nearby-status">
-            <h3 className="artist-nearby-status__title">
-              No matching shows near {nearbyLocationLabel}.
-            </h3>
           </div>
-        </section>
-      );
-    }
+        ))}
+      </>
+    </DiscoverRail>
+  ),
+  news: (props, feedStyle) => (
+    <DiscoverNewsSection
+      feedStyle={feedStyle}
+      articles={props.newsArticles}
+      loading={props.newsLoading}
+      error={props.newsError}
+      refreshWarning={props.newsRefreshWarning}
+      onDisableFeed={props.onDisableNewsFeed}
+    />
+  ),
+  recommended: (props) => (
+    <DiscoverRecommendedSection
+      recommendations={props.recommendations}
+      seeds={props.seeds}
+      libraryLookup={props.libraryLookup}
+      getArtistLibraryLink={props.getArtistLibraryLink}
+      handleDiscoveryFeedback={props.handleDiscoveryFeedback}
+      artistFeedbackLookup={props.artistFeedbackLookup}
+      isUpdating={props.isUpdating}
+      updateProgressMessage={props.updateProgressMessage}
+    />
+  ),
+  recommendedShows: (props, feedStyle) => (
+    <DiscoverShowsSection
+      feedStyle={feedStyle}
+      canManageServer={props.canManageServer}
+      nearbyShowsData={props.nearbyShowsData}
+      nearbyShows={props.nearbyShows}
+      nearbyShowsLoading={props.nearbyShowsLoading}
+      nearbyShowsError={props.nearbyShowsError}
+      nearbyLocationMode={props.nearbyLocationMode}
+      appliedNearbyZip={props.appliedNearbyZip}
+      appliedNearbyCountry={props.appliedNearbyCountry}
+      nearbyLocationLabel={props.nearbyLocationLabel}
+      onSelectYourLocation={props.onSelectYourLocation}
+      onStartCustomLocation={props.onStartCustomLocation}
+      onApplyZip={props.onApplyZip}
+    />
+  ),
+  globalTop: (props) => (
+    <TrendingArtistsRail
+      title="Trending artists"
+      viewAllTo="/discover/trending"
+      artists={(props.trendingArtists ?? []).slice(0, DISCOVER_PREVIEW_ITEM_LIMIT)}
+    />
+  ),
+  genreSections: (props) => (
+    <DiscoverGenreSections
+      genreSections={props.genreSections}
+      seeds={props.seeds}
+      libraryLookup={props.libraryLookup}
+      getArtistLibraryLink={props.getArtistLibraryLink}
+      handleDiscoveryFeedback={props.handleDiscoveryFeedback}
+      artistFeedbackLookup={props.artistFeedbackLookup}
+    />
+  ),
+};
 
-    if (id === "globalTop") {
-      if (!sectionAvailability.globalTop) return null;
-      return (
-        <TrendingArtistsRail
-          key="globalTop"
-          title="Trending artists"
-          viewAllTo="/discover/trending"
-          artists={(trendingArtists ?? []).slice(0, DISCOVER_PREVIEW_ITEM_LIMIT)}
-        />
-      );
-    }
+function DiscoverSectionRenderer(props: DiscoverSectionRendererProps) {
+  const { id } = props.section;
+  if (props.sectionPending.get(id)) {
+    return (
+      <SkeletonStatus label="Loading section">
+        <SkeletonRail kind={SECTION_CARD_KINDS.get(id)} />
+      </SkeletonStatus>
+    );
+  }
+  if (!props.sectionAvailability[id]) return null;
+  return DISCOVER_SECTION_COMPONENTS[id](props, props.section.style ?? "list");
+}
 
-    if (id === "genreSections") {
-      if (!sectionAvailability.genreSections) return null;
-      return (
-        <div key="genreSections">
-          {genreSections.map((section) => {
-            const viewAllPath = recommendedListPath({ genre: section.genre });
-            return (
-              <DiscoverRail
-                key={section.genre}
-                title={`Because you like ${section.genre}`}
-                mobileTitle={section.genre}
-                viewAllTo={viewAllPath}
-              >
-                <>
-                  {section.artists.slice(0, DISCOVER_PREVIEW_ITEM_LIMIT).map((artist) => (
-                    <div
-                      key={`${section.genre}-${artist.id}`}
-                      className="artist-discover-shelf-card"
-                    >
-                      <ArtistCard
-                        artist={{ ...artist, metaText: recommendationReason(artist, seeds) }}
-                        isInLibrary={!!libraryLookup[String(getArtistId(artist))]}
-                        getLibraryLink={getArtistLibraryLink}
-                        onFeedback={handleDiscoveryFeedback}
-                        feedbackUsed={getArtistFeedbackFlags(artistFeedbackLookup, artist)}
-                      />
-                    </div>
-                  ))}
-                  <div className="artist-discover-shelf-card">
-                    <ViewAllCard to={viewAllPath} />
-                  </div>
-                </>
-              </DiscoverRail>
-            );
-          })}
-        </div>
-      );
-    }
-
-    return null;
+function useDiscoverPageState() {
+  const afterPaint = useAfterPaint();
+  const { user: authUser, bootstrap, hasPermission } = useAuth();
+  const { showSuccess, showError } = useToast();
+  const newsConfigured = bootstrap?.newsConfigured === true;
+  const news = useLibraryNews({
+    enabled: afterPaint && newsConfigured,
+    limit: 12,
+    mode: "top",
+    userId: authUser?.id,
+  });
+  const discover = useDiscoverData();
+  const layout = useDiscoverLayoutState({
+    defaultSections: DEFAULT_DISCOVER_SECTIONS,
+    userId: authUser?.id,
+    hasInitialServerLayout: discover.hasInitialServerLayout,
+    initialServerLayout: discover.initialServerLayout,
+    normalizeLayout: normalizeDiscoverLayout,
+    readStoredLayout: readStoredDiscoverLayout,
+    writeStoredLayout: writeStoredDiscoverLayout,
+    loadServerLayout,
+    saveServerLayout,
+    showSuccess,
+    showError,
+  });
+  const { data: playlistShelf, isPending: playlistShelfPending } = usePlaylistShelf("featured", {
+    enabled: afterPaint,
+  });
+  const { data: madeForYouData, isPending: madeForYouPending } = useMadeForYou({
+    enabled: afterPaint,
+  });
+  const { data: trending } = useQuery({
+    ...trendingChartsQueryOptions(authUser?.id),
+    enabled: afterPaint,
+  });
+  return {
+    afterPaint,
+    authUser,
+    canManageServer: hasPermission("accessSettings"),
+    showError,
+    newsConfigured,
+    news,
+    discover,
+    layout,
+    playlistShelf,
+    playlistShelfPending,
+    madeForYouData,
+    madeForYouPending,
+    trendingArtists: trending?.artists ?? undefined,
   };
+}
 
-  const sectionArtwork = (id: DiscoverSectionId) => {
-    switch (id) {
-      case "recentlyAdded": {
-        const artist = recentlyAdded[0];
-        return (
-          artist && {
-            image: resolveAuthenticatedApiAssetUrl(artist.coverUrl),
-            mbid: artist.mbid,
-            name: artist.artistName,
-          }
-        );
-      }
-      case "madeForYou":
-      case "playlists": {
-        const playlist = (id === "madeForYou" ? madeForYou : featuredPlaylists)[0];
-        return playlist && { image: resolveAuthenticatedApiAssetUrl(playlist.artworkUrl) };
-      }
-      case "recentReleases":
-        return recentReleases[0] && { image: recentReleases[0].coverUrl };
-      case "news": {
-        const article = newsArticles[0];
-        return (
-          article && {
-            image: article.imageUrl,
-            mbid: article.artists[0]?.artistMbid,
-            name: article.artists[0]?.artistName,
-          }
-        );
-      }
-      case "recommendedShows":
-        return nearbyShows[0] && { image: nearbyShows[0].image };
-      case "globalTop": {
-        const artist = trendingArtists?.[0];
-        return artist && { image: artist.imageUrl, mbid: artist.mbid, name: artist.name };
-      }
-      case "recommended":
-      case "genreSections": {
-        const artist = id === "recommended" ? recommendations[0] : genreSections[0]?.artists[0];
-        return artist && { image: artist.image, mbid: getArtistId(artist), name: artist.name };
-      }
-    }
-  };
+function resolveDiscoverUpdateState(
+  data: DiscoverDataResult["data"],
+  discoveryStatus: DiscoverDataResult["discoveryStatus"],
+) {
+  const hasData = Boolean(
+    data &&
+    (data.recommendations.length > 0 || data.globalTop.length > 0 || data.topGenres.length > 0),
+  );
+  const isUpdating = Boolean(discoveryStatus?.isUpdating);
+  const updateProgressMessage = discoveryStatus?.updateProgressMessage || null;
+  const isActuallyUpdating = isUpdating && !hasData;
+  return { isUpdating, updateProgressMessage, isActuallyUpdating };
+}
 
-  const leadSection = discoverSections.find(
+function resolveDiscoverLeadArtwork(
+  sections: DiscoverSection[],
+  sectionPending: Map<string, boolean>,
+  artworkSources: SectionArtworkSources,
+) {
+  const sectionArtwork = (id: DiscoverSectionId) => SECTION_ARTWORK_GETTERS[id](artworkSources);
+  const leadSection = sections.find(
     ({ id, enabled }) => enabled && (sectionPending.get(id) || sectionArtwork(id)),
   );
-  const leadArtwork =
-    leadSection && !sectionPending.get(leadSection.id) ? sectionArtwork(leadSection.id) : null;
+  if (!leadSection || sectionPending.get(leadSection.id)) return null;
+  return sectionArtwork(leadSection.id);
+}
 
-  const sectionMayRender = (id: string) =>
-    (id !== "news" || newsConfigured) && (id !== "recommendedShows" || ticketmasterConfigured);
+function resolveNearbyLocationLabel(nearbyShowsData: DiscoverDataResult["nearbyShowsData"]) {
+  return nearbyShowsData?.location?.label || nearbyShowsData?.location?.postalCode || "your area";
+}
 
-  if ((data === null && !error) || isActuallyUpdating) {
-    const loadingMessage = isActuallyUpdating
-      ? updateProgressMessage || "Building your recommendations"
-      : "Loading recommendations";
-    return (
-      <div className="artist-discover-page" aria-busy="true">
-        <section className="artist-discover-hero">
-          <div className="artist-discover-hero__content">
-            <div className="artist-discover-hero__header">
-              <div className="artist-discover-hero__title-wrap">
-                <div className="artist-discover-hero__title-row">
-                  <h1 className="page-title">Discover</h1>
-                  <DiscoveryStatusPill isUpdating updateProgressMessage={loadingMessage} />
-                </div>
-              </div>
-              <SkeletonShape className="btn btn-icon-square btn-surface discover-page__customize-btn" />
+function useDiscoverDerivedState({
+  discover,
+  news,
+  layout,
+  playlistShelf,
+  playlistShelfPending,
+  madeForYouData,
+  madeForYouPending,
+  newsConfigured,
+  trendingArtists,
+}: {
+  discover: DiscoverDataResult;
+  news: NewsResult;
+  layout: ReturnType<typeof useDiscoverLayoutState>;
+  playlistShelf: PlaylistShelfData | undefined;
+  playlistShelfPending: boolean;
+  madeForYouData: ReturnType<typeof useMadeForYou>["data"];
+  madeForYouPending: boolean;
+  newsConfigured: boolean;
+  trendingArtists: TrendingArtistsList | undefined;
+}) {
+  const { data, recentlyAdded, recentReleases, discoveryStatus } = discover;
+  const genreSections = useMemo(() => computeDiscoverGenreSections(data), [data]);
+  const { isUpdating, updateProgressMessage, isActuallyUpdating } = resolveDiscoverUpdateState(
+    data,
+    discoveryStatus,
+  );
+
+  const recommendations = data?.recommendations ?? [];
+  const topGenres = data?.topGenres ?? [];
+  const seeds = useMemo(() => seedNameSet(data?.basedOn ?? []), [data?.basedOn]);
+  const nearbyShows = discover.nearbyShowsData?.shows ?? [];
+  const nearbyLocationLabel = resolveNearbyLocationLabel(discover.nearbyShowsData);
+  const featuredPlaylists = useMemo(() => {
+    const forYou = playlistShelf?.forYou ?? [];
+    return forYou.length > 0 ? forYou : (playlistShelf?.categories[0]?.playlists ?? []);
+  }, [playlistShelf]);
+  const madeForYou = useMemo(() => madeForYouData?.playlists ?? [], [madeForYouData]);
+
+  const sectionAvailability = useMemo<Record<DiscoverSectionId, boolean>>(
+    () => ({
+      recentlyAdded: recentlyAdded.length > 0,
+      madeForYou: madeForYou.length > 0,
+      playlists: featuredPlaylists.length > 0,
+      recentReleases: recentReleases.length > 0,
+      news: newsConfigured,
+      recommended: true,
+      recommendedShows: discover.ticketmasterConfigured,
+      globalTop: Boolean(trendingArtists?.length),
+      genreSections: genreSections.length > 0,
+    }),
+    [
+      recentlyAdded,
+      madeForYou,
+      featuredPlaylists,
+      recentReleases,
+      newsConfigured,
+      trendingArtists,
+      genreSections,
+      discover.ticketmasterConfigured,
+    ],
+  );
+
+  const discoverArtistIds = useMemo(
+    () => collectDiscoverArtistIds(data, genreSections, recentlyAdded),
+    [data, genreSections, recentlyAdded],
+  );
+  useDiscoverLibraryLookup(discoverArtistIds, discover.setLibraryLookup);
+
+  const sectionPending = new Map([
+    ["recentlyAdded", discover.recentlyAddedPending],
+    ["madeForYou", madeForYouPending],
+    ["playlists", playlistShelfPending],
+    ["recentReleases", discover.recentReleasesPending],
+  ]);
+
+  const leadArtwork = resolveDiscoverLeadArtwork(layout.discoverSections, sectionPending, {
+    recentlyAdded,
+    madeForYou,
+    featuredPlaylists,
+    recentReleases,
+    newsArticles: news.articles,
+    nearbyShows,
+    trendingArtists,
+    recommendations,
+    genreSections,
+  });
+
+  return {
+    genreSections,
+    isUpdating,
+    updateProgressMessage,
+    isActuallyUpdating,
+    recommendations,
+    topGenres,
+    seeds,
+    nearbyShows,
+    nearbyLocationLabel,
+    featuredPlaylists,
+    madeForYou,
+    sectionAvailability,
+    sectionPending,
+    leadArtwork,
+  };
+}
+
+function DiscoverHeroHeader({
+  isUpdating,
+  updateProgressMessage,
+  error,
+  topGenres,
+}: {
+  isUpdating: boolean;
+  updateProgressMessage: string | null;
+  error: string | null | undefined;
+  topGenres: string[];
+}) {
+  return (
+    <section className="artist-discover-hero">
+      <div className="artist-discover-hero__content">
+        <div className="artist-discover-hero__header">
+          <div className="artist-discover-hero__title-wrap">
+            <div className="artist-discover-hero__title-row">
+              <h1 className="page-title">Discover</h1>
+              <DiscoveryStatusPill
+                isUpdating={isUpdating}
+                updateProgressMessage={updateProgressMessage}
+                error={error}
+              />
             </div>
           </div>
-        </section>
-        <div aria-hidden="true">
-          {discoverSections
-            .filter((section) => section.enabled && sectionMayRender(section.id))
-            .map((section) => (
-              <SkeletonRail key={section.id} kind={SECTION_CARD_KINDS.get(section.id)} />
-            ))}
         </div>
+        {topGenres.length > 0 && (
+          <div className="discover-tags">
+            {topGenres.slice(0, TOP_TAG_LIMIT).map((genre) => (
+              <RouteLink
+                key={genre}
+                to={`/search?q=${encodeURIComponent(`#${genre}`)}&type=tag`}
+                className="discover-tag"
+              >
+                {genre}
+              </RouteLink>
+            ))}
+          </div>
+        )}
       </div>
+    </section>
+  );
+}
+
+function DiscoverPage() {
+  useDocumentTitle("Discover");
+  const [tint, setTint] = useState<string | null>(null);
+  const {
+    afterPaint,
+    authUser,
+    canManageServer,
+    showError,
+    newsConfigured,
+    news,
+    discover,
+    layout,
+    playlistShelf,
+    playlistShelfPending,
+    madeForYouData,
+    madeForYouPending,
+    trendingArtists,
+  } = useDiscoverPageState();
+  const releaseAction = useReleaseAlbumAction();
+  const { data, recentlyAdded, recentReleases, error, discoveryStatus } = discover;
+  const derived = useDiscoverDerivedState({
+    discover,
+    news,
+    layout,
+    playlistShelf,
+    playlistShelfPending,
+    madeForYouData,
+    madeForYouPending,
+    newsConfigured,
+    trendingArtists,
+  });
+
+  const getArtistLibraryLink = useCallback((artist: DiscoverCardArtist) => {
+    const to = resolveLibraryArtistPath({ mbid: getArtistId(artist), name: artist.name });
+    return to ? { to } : null;
+  }, []);
+
+  if ((data === null && !error) || derived.isActuallyUpdating) {
+    return (
+      <DiscoverLoadingView
+        isActuallyUpdating={derived.isActuallyUpdating}
+        updateProgressMessage={derived.updateProgressMessage}
+        discoverSections={layout.discoverSections}
+        newsConfigured={newsConfigured}
+        ticketmasterConfigured={discover.ticketmasterConfigured}
+      />
     );
   }
 
@@ -796,12 +1088,12 @@ function DiscoverPage() {
 
   return (
     <div className="artist-discover-page" style={tint ? { "--collection-tint": tint } : undefined}>
-      {afterPaint && leadArtwork ? (
+      {afterPaint && derived.leadArtwork ? (
         <Suspense fallback={null}>
           <DiscoverArtistTint
-            image={leadArtwork.image}
-            mbid={leadArtwork.mbid}
-            name={leadArtwork.name}
+            image={derived.leadArtwork.image}
+            mbid={derived.leadArtwork.mbid}
+            name={derived.leadArtwork.name}
             onTint={setTint}
           />
         </Suspense>
@@ -811,59 +1103,86 @@ function DiscoverPage() {
           <DiscoverHistoryPrompt userId={authUser?.id} />
         </Suspense>
       ) : null}
-      <section className="artist-discover-hero">
-        <div className="artist-discover-hero__content">
-          <div className="artist-discover-hero__header">
-            <div className="artist-discover-hero__title-wrap">
-              <div className="artist-discover-hero__title-row">
-                <h1 className="page-title">Discover</h1>
-                <DiscoveryStatusPill
-                  isUpdating={isUpdating}
-                  updateProgressMessage={updateProgressMessage}
-                  error={discoveryStatus?.error}
-                />
-              </div>
-            </div>
+      <DiscoverHeroHeader
+        isUpdating={derived.isUpdating}
+        updateProgressMessage={derived.updateProgressMessage}
+        error={discoveryStatus?.error}
+        topGenres={derived.topGenres}
+      />
 
-            <TooltipButton
-              type="button"
-              onClick={openDiscoverModal}
-              className="btn btn-icon-square btn-surface discover-page__customize-btn"
-              aria-label="Customize Discover"
-              title="Customize Discover"
-            >
-              <LayoutTemplate className="artist-discover-hero__customize-icon" />
-            </TooltipButton>
-          </div>
-          {topGenres.length > 0 && (
-            <div className="discover-tags">
-              {topGenres.slice(0, TOP_TAG_LIMIT).map((genre) => (
-                <RouteLink
-                  key={genre}
-                  to={`/search?q=${encodeURIComponent(`#${genre}`)}&type=tag`}
-                  className="discover-tag"
-                >
-                  {genre}
-                </RouteLink>
-              ))}
-            </div>
-          )}
-        </div>
-      </section>
+      {layout.discoverSections
+        .filter((section) => section.enabled)
+        .map((section) => (
+          <DiscoverSectionRenderer
+            key={section.id}
+            section={section}
+            sectionPending={derived.sectionPending}
+            sectionAvailability={derived.sectionAvailability}
+            recentlyAdded={recentlyAdded}
+            madeForYou={derived.madeForYou}
+            featuredPlaylists={derived.featuredPlaylists}
+            recentReleases={recentReleases}
+            releaseAction={releaseAction}
+            newsArticles={news.articles}
+            newsLoading={news.loading}
+            newsError={news.error}
+            newsRefreshWarning={news.refresh?.warning}
+            onDisableNewsFeed={authUser?.role === "admin" ? news.disableFeed : undefined}
+            recommendations={derived.recommendations}
+            seeds={derived.seeds}
+            libraryLookup={discover.libraryLookup}
+            getArtistLibraryLink={getArtistLibraryLink}
+            handleDiscoveryFeedback={discover.handleDiscoveryFeedback}
+            artistFeedbackLookup={discover.artistFeedbackLookup}
+            isUpdating={derived.isUpdating}
+            updateProgressMessage={derived.updateProgressMessage}
+            canManageServer={canManageServer}
+            nearbyShowsData={discover.nearbyShowsData}
+            nearbyShows={derived.nearbyShows}
+            nearbyShowsLoading={discover.nearbyShowsLoading}
+            nearbyShowsError={discover.nearbyShowsError}
+            nearbyLocationMode={discover.nearbyLocationMode}
+            appliedNearbyZip={discover.appliedNearbyZip}
+            appliedNearbyCountry={discover.appliedNearbyCountry}
+            nearbyLocationLabel={derived.nearbyLocationLabel}
+            onSelectYourLocation={() => discover.setNearbyLocationMode("ip")}
+            onStartCustomLocation={() => discover.setNearbyLocationMode("zip")}
+            onApplyZip={discover.setAppliedNearbyZip}
+            trendingArtists={trendingArtists}
+            genreSections={derived.genreSections}
+          />
+        ))}
 
-      {discoverSections.filter((section) => section.enabled).map(renderSection)}
+      <footer className="discover-page__footer">
+        <button
+          type="button"
+          onClick={() => {
+            layout.setDraftSections(layout.discoverSections.map((item) => ({ ...item })));
+            layout.setShowDiscoverModal(true);
+          }}
+          className="discover-page__customize-link"
+        >
+          Customize Discover
+        </button>
+      </footer>
 
-      {showDiscoverModal ? (
+      {layout.showDiscoverModal ? (
         <Suspense fallback={null}>
           <DiscoverLayoutModal
-            open={showDiscoverModal}
-            sections={draftSections}
-            onSectionsChange={setDraftSections}
-            sectionAvailability={sectionAvailability}
-            isSaving={isSavingDiscoverLayout}
-            onClose={() => setShowDiscoverModal(false)}
-            onSave={handleDiscoverSave}
-            onReset={handleDiscoverReset}
+            open={layout.showDiscoverModal}
+            sections={layout.draftSections}
+            onSectionsChange={layout.setDraftSections}
+            sectionAvailability={derived.sectionAvailability}
+            isSaving={layout.isSavingDiscoverLayout}
+            onClose={() => layout.setShowDiscoverModal(false)}
+            onSave={() => {
+              layout.saveDiscoverLayout(layout.draftSections).catch((err: unknown) => {
+                showError(asApiError(err)?.message || "Failed to save layout");
+              });
+            }}
+            onReset={() =>
+              layout.setDraftSections(DEFAULT_DISCOVER_SECTIONS.map((item) => ({ ...item })))
+            }
           />
         </Suspense>
       ) : null}

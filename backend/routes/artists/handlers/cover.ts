@@ -47,7 +47,7 @@ export default new Hono<AppEnv>()
 
     try {
       const result = await resolveArtistImage(mbid, Boolean(query.refresh));
-      const images = result.images || [];
+      const { images } = result;
       if (images.length > 0) {
         c.header("Cache-Control", "public, max-age=31536000, immutable");
       } else if (result.notFound) {

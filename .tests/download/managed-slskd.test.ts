@@ -28,7 +28,7 @@ async function createFakeSlskd(dir: string) {
   const stateFile = path.join(dir, "fake-state.json");
   const controlFile = path.join(dir, "fake-control.json");
   const scriptPath = path.join(dir, "fake-slskd.mjs");
-  const script = `#!/usr/bin/env node
+  const script = `#!${process.execPath}
 import fs from "node:fs";
 import http from "node:http";
 import path from "node:path";
@@ -563,7 +563,7 @@ test("managed slskd checks GitHub for updates and upgrades cleanly without dropp
   const asset = deps.managedSlskdAsset();
   assert.ok(asset, "current test platform should have a managed slskd asset");
 
-  const buildFakeSlskdScript = (version: string) => `#!/usr/bin/env node
+  const buildFakeSlskdScript = (version: string) => `#!${process.execPath}
 import http from "node:http";
 const args = process.argv.slice(2);
 const portIndex = args.indexOf("--http-port");

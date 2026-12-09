@@ -812,7 +812,7 @@ describe("with sign-in required", () => {
       }
     };
     const realReadFile = fs.readFile.bind(fs);
-    vi.spyOn(fs, "readFile").mockImplementation(((...args: Parameters<typeof fs.readFile>) => {
+    vi.spyOn(fs, "readFile").mockImplementation((...args: Parameters<typeof fs.readFile>) => {
       if (!String(args[0]).endsWith("cover.png")) return realReadFile(...args);
       active += 1;
       started += 1;
@@ -824,7 +824,7 @@ describe("with sign-in required", () => {
         active -= 1;
         return realReadFile(...args);
       });
-    }) as typeof fs.readFile);
+    });
     t.onTestFinished(() => {
       vi.restoreAllMocks();
     });

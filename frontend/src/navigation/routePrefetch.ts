@@ -99,8 +99,9 @@ const ROUTES = [
     path: "/discover/trending/genres/:genreId",
     module: routeModules.trendingGenre,
     queries: async ({ genreId }: Params<string>) => {
+      if (!genreId) return [];
       const { trendingGenreQueryOptions } = await loadQueryOptions();
-      return [prefetchable(trendingGenreQueryOptions(genreId!))];
+      return [prefetchable(trendingGenreQueryOptions(genreId))];
     },
   },
   {
@@ -177,8 +178,9 @@ const ROUTES = [
     path: "/go/:kind",
     module: routeModules.resolveLink,
     queries: async ({ kind }: Params<string>, { search }: RouteContext) => {
+      if (!kind) return [];
       const { resolveLinkQueryOptions } = await import("./resolveLinks.ts");
-      return [prefetchable(resolveLinkQueryOptions(kind!, search))];
+      return [prefetchable(resolveLinkQueryOptions(kind, search))];
     },
   },
 ];

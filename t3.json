@@ -1,11 +1,31 @@
 {
   "$schema": "https://t3.codes/schema/t3.json",
+  "iconPath": "frontend/public/favicon.svg",
+  "defaultThreadEnvMode": "worktree",
   "scripts": [
     {
       "name": "Eden",
       "command": "pnpm eden dev",
       "icon": "play",
       "stopOnSettle": true
+    },
+    {
+      "name": "Dev",
+      "command": "pnpm dev",
+      "icon": "play",
+      "previewUrl": "http://localhost:3009",
+      "autoOpenPreview": true,
+      "stopOnSettle": true
+    },
+    {
+      "name": "Check",
+      "command": "pnpm check",
+      "icon": "lint"
+    },
+    {
+      "name": "Test",
+      "command": "pnpm test",
+      "icon": "test"
     },
     {
       "name": "Setup Worktree",

@@ -1,0 +1,119 @@
+// A Soulseek copy keeps the uploader's size and tags even when a frame inside
+// it is damaged, so the only evidence is the decoder. These cases generate real
+// audio with ffmpeg and damage the frame data, never the header.
+
+import { test, afterAll } from "vite-plus/test";
+import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import {
+  checkAudioIntegrity,
+  classifyDecodeRun,
+  type DecodeRun,
+} from "../../backend/services/trackMatching/audioIntegrity.ts";
+
+const hasFfmpeg = (() => {
+  try {
+    execFileSync("ffmpeg", ["-version"], { stdio: "ignore" });
+    return true;
+  } catch {
+    return false;
+  }
+})();
+
+const fixtureDir = hasFfmpeg ? mkdtempSync(join(tmpdir(), "aurral-audio-integrity-")) : null;
+afterAll(() => {
+  if (fixtureDir) rmSync(fixtureDir, { recursive: true, force: true });
+});
+
+function makeFlac(fileName: string) {
+  assert.ok(fixtureDir);
+  const filePath = join(fixtureDir, fileName);
+  execFileSync(
+    "ffmpeg",
+    [
+      "-y",
+      "-f",
+      "lavfi",
+      "-i",
+      "anoisesrc=d=5:c=pink:r=44100",
+      "-ac",
+      "2",
+      "-c:a",
+      "flac",
+      filePath,
+    ],
+    { stdio: "ignore" },
+  );
+  return filePath;
+}
+
+// Frame data starts after the tag and STREAMINFO, so damaging the middle of the
+// file leaves a readable container with a frame the decoder cannot accept.
+function damageFrames(filePath: string) {
+  const bytes = readFileSync(filePath);
+  const start = Math.floor(bytes.length / 2);
+  for (let index = start; index < start + 1024 && index < bytes.length; index += 1) {
+    bytes[index] = (bytes[index] ?? 0) ^ 0xff;
+  }
+  writeFileSync(filePath, bytes);
+}
+
+test(
+  "a download that decodes cleanly passes the integrity check",
+  { skip: !hasFfmpeg },
+  async () => {
+    const filePath = makeFlac("clean.flac");
+
+    const result = await checkAudioIntegrity(filePath);
+
+    assert.equal(result.status, "clean");
+  },
+);
+
+test("a download with a damaged frame is reported as corrupt", { skip: !hasFfmpeg }, async () => {
+  const filePath = makeFlac("damaged.flac");
+  damageFrames(filePath);
+
+  const result = await checkAudioIntegrity(filePath);
+
+  assert.equal(result.status, "corrupt");
+  assert.ok(result.status === "corrupt" && result.reason.length > 0);
+});
+
+test("a decoder that never read the file is not evidence of damage", () => {
+  const run = (overrides: Partial<DecodeRun> = {}): DecodeRun => ({
+    code: 0,
+    stderr: "",
+    decodedUs: 0,
+    unavailable: false,
+    timedOut: false,
+    ...overrides,
+  });
+
+  // A folder that times out, a wrapper on PATH, and a path that vanished all
+  // end without any stream time: the file is left exactly as it was.
+  assert.equal(
+    classifyDecodeRun(run({ code: 1, stderr: "Connection timed out" })).status,
+    "unchecked",
+  );
+  assert.equal(
+    classifyDecodeRun(
+      run({ code: 127, stderr: "[in#0 @ 0x1] Error opening input: No such file or directory" }),
+    ).status,
+    "unchecked",
+  );
+
+  // The decoder reached the audio and still complained: that is the damage.
+  const corrupt = classifyDecodeRun(
+    run({ decodedUs: 537143, stderr: "[flac @ 0x1] CRC error at PTS 64512" }),
+  );
+  assert.equal(corrupt.status, "corrupt");
+  assert.match(corrupt.status === "corrupt" ? corrupt.reason : "", /CRC error/);
+
+  assert.equal(classifyDecodeRun(run({ decodedUs: 2000000 })).status, "clean");
+  assert.equal(classifyDecodeRun(run({ unavailable: true })).status, "unchecked");
+  assert.equal(classifyDecodeRun(run({ timedOut: true })).status, "unchecked");
+});

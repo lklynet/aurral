@@ -14,6 +14,7 @@ import {
 } from "../../backend/services/apiClients/deezer.ts";
 import { listenbrainzTopArtistsSchema } from "../../backend/services/apiClients/listenbrainz.ts";
 import {
+  youtubeFindArtistVideos,
   youtubeFindTopSongVideo,
   youtubeSongSearch,
 } from "../../backend/services/apiClients/youtube.ts";
@@ -145,6 +146,9 @@ test("Aurral finds the artist's own video and songs it can download in the YouTu
     const video = await youtubeFindTopSongVideo("Radiohead", "Creep");
     assert.match(video?.videoId ?? "", /^[0-9a-z]{11}$/);
     assert.equal(await youtubeFindTopSongVideo("Radiohead", "Not a Radiohead Song"), null);
+    const artistVideos = await youtubeFindArtistVideos("Radiohead", { trackTitle: "Creep" });
+    assert.ok(artistVideos.length > 1);
+    assert.equal(artistVideos[0]?.videoId, video?.videoId);
     const [release] = planWorld(catalogue);
     const planned = release?.tracks[0];
     assert.ok(planned);

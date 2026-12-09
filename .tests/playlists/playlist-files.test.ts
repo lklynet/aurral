@@ -213,14 +213,34 @@ test("names stay unique, and the oldest owner of a name keeps it bare", () => {
 
 const defaultSections = () => [
   { key: "2", type: "movie", Location: [{ path: downloadRoot }] },
-  { key: "3", type: "artist", Location: [{ path: path.dirname(downloadRoot) }] },
+  { key: "3", type: "artist", Location: [{ path: downloadRoot }] },
 ];
 
-function fakePlex({ uploadStatus = 200, sections = defaultSections() } = {}) {
+type FakePlaylist = { title: string; guid: string };
+
+function fakePlex({
+  uploadStatus = 200,
+  sections = defaultSections(),
+  playlists: existing = [],
+}: {
+  uploadStatus?: number;
+  sections?: ReturnType<typeof defaultSections>;
+  playlists?: FakePlaylist[];
+} = {}) {
   const requests: string[] = [];
+  const uploadPaths: string[] = [];
   const uploadedContents = new Map<string, string>();
-  const playlists = new Map<string, string>();
+  const playlists = new Map<string, FakePlaylist>();
   const fail = { deletes: false, unscanned: new Set<string>() };
+  let playlistReads = 0;
+  let nextKey = 1;
+  for (const playlist of existing) playlists.set(String(nextKey++), playlist);
+  // Plex keys an uploaded playlist by the file path it reads, which it stores as the guid.
+  const store = (title: string, file: string) => {
+    const guid = `com.plexapp.agents.none:///${file.replaceAll("\\", "/")}`;
+    if ([...playlists.values()].some((playlist) => playlist.guid === guid)) return;
+    playlists.set(String(nextKey++), { title, guid });
+  };
   globalThis.fetch = async (input, init) => {
     const url = new URL(input instanceof Request ? input.url : String(input));
     const method = init?.method ?? "GET";
@@ -233,27 +253,41 @@ function fakePlex({ uploadStatus = 200, sections = defaultSections() } = {}) {
       const title = path.basename(file, ".m3u");
       const status = fail.unscanned.has(title) ? 500 : uploadStatus;
       requests.push(`upload ${url.searchParams.get("sectionID")} ${path.basename(file)}`);
+      uploadPaths.push(file);
       if (file) uploadedContents.set(title, await fs.readFile(file, "utf8"));
-      if (status === 200) playlists.set(title, String(playlists.size + 1));
+      if (status === 200) store(title, file);
       return new Response(null, { status });
     }
-    if (url.pathname === "/playlists" && method === "GET")
+    if (url.pathname === "/playlists" && method === "GET") {
+      playlistReads += 1;
       return Response.json({
         MediaContainer: {
-          Metadata: [...playlists].map(([title, ratingKey]) => ({ title, ratingKey })),
+          Metadata: [...playlists].map(([ratingKey, playlist]) => ({
+            ...playlist,
+            ratingKey,
+            smart: false,
+          })),
         },
       });
+    }
     if (method === "DELETE") {
       if (fail.deletes) return new Response(null, { status: 503 });
-      const key = url.pathname.split("/").pop();
-      const title = [...playlists].find(([, ratingKey]) => ratingKey === key)?.[0];
-      requests.push(`delete ${title}`);
-      if (title) playlists.delete(title);
+      const key = url.pathname.split("/").pop() ?? "";
+      requests.push(`delete ${playlists.get(key)?.title}`);
+      playlists.delete(key);
       return new Response(null, { status: 204 });
     }
     return new Response(null, { status: 404 });
   };
-  return { requests, uploadedContents, playlists, fail };
+  return {
+    requests,
+    uploadPaths,
+    uploadedContents,
+    playlists,
+    playlistReads: () => playlistReads,
+    titles: () => [...playlists.values()].map((playlist) => playlist.title),
+    fail,
+  };
 }
 
 test("Plex gets each changed playlist file and loses renamed or emptied ones", async () => {
@@ -269,13 +303,74 @@ test("Plex gets each changed playlist file and loses renamed or emptied ones", a
   await playlistManager.syncPlaylists({ entityIds: [playlist.id] });
 
   assert.deepEqual(fake.requests, ["upload 3 Old.m3u", "delete Old", "upload 3 New.m3u"]);
-  assert.deepEqual([...fake.playlists.keys()], ["New"]);
+  assert.deepEqual(fake.titles(), ["New"]);
   assert.equal(
     fake.uploadedContents.get("New"),
     `#EXTM3U\n#EXTINF:61,Artist - Song A\n${path.join(downloadRoot, "Artist", "Album", "Song A.flac")}\n`,
   );
   await assert.rejects(fs.access(path.join(libraryRoot, ".plex")));
   assert.equal(plex.plexPlaylistStatus().error, null);
+});
+
+test("a playlist keeps one Plex guid when its entries change shape", async () => {
+  plex.savePlexServer({ url: "http://plex.test", token: "token", sendPlaylists: true });
+  const fake = fakePlex();
+  const filePath = path.join(libraryRoot, "Mix.m3u");
+  const upload = { title: "Mix", path: filePath, empty: false };
+  await fs.mkdir(libraryRoot, { recursive: true });
+  const absolute = path.join(downloadRoot, "Artist", "Album", "Absolute.flac");
+  await fs.writeFile(filePath, `#EXTM3U\n#EXTINF:1,Artist - Absolute\n${absolute}\n`, "utf8");
+
+  await plex.sendPlaylistsToPlex(downloadRoot, { upload: [upload], remove: [] });
+  assert.deepEqual(fake.titles(), ["Mix"]);
+  assert.equal(fake.uploadPaths[0], path.join(libraryRoot, ".plex", "Mix.m3u"));
+
+  await fs.writeFile(
+    filePath,
+    `#EXTM3U\n#EXTINF:1,Artist - Relative\n../Artist/Album/Relative.flac\n`,
+    "utf8",
+  );
+  await plex.sendPlaylistsToPlex(downloadRoot, { upload: [upload], remove: [] });
+
+  assert.deepEqual(fake.titles(), ["Mix"]);
+  assert.equal(fake.playlists.size, 1);
+  assert.equal(fake.uploadPaths[1], path.join(libraryRoot, ".plex", "Mix.m3u"));
+});
+
+test("an old unstaged Plex playlist is removed and hand-made copies stay", async () => {
+  plex.savePlexServer({ url: "http://plex.test", token: "token", sendPlaylists: true });
+  const oldGuid = `com.plexapp.agents.none:///${libraryRoot.replaceAll("\\", "/")}/Mix.m3u`;
+  const handMade = "com.plexapp.agents.none:///music/Handmade/Mix.m3u";
+  const bareGuid = "com.plexapp.agents.none://Mix.m3u";
+  const fake = fakePlex({
+    playlists: [
+      { title: "Mix", guid: oldGuid },
+      { title: "Mix", guid: handMade },
+      { title: "Mix", guid: bareGuid },
+    ],
+  });
+  const filePath = path.join(libraryRoot, "Mix.m3u");
+  const secondPath = path.join(libraryRoot, "Other.m3u");
+  await fs.mkdir(libraryRoot, { recursive: true });
+  const m3u = `#EXTM3U\n#EXTINF:1,Artist - Relative\n../Artist/Album/Relative.flac\n`;
+  await fs.writeFile(filePath, m3u, "utf8");
+  await fs.writeFile(secondPath, m3u, "utf8");
+
+  await plex.sendPlaylistsToPlex(downloadRoot, {
+    upload: [
+      { title: "Mix", path: filePath, empty: false },
+      { title: "Other", path: secondPath, empty: false },
+    ],
+    remove: [],
+  });
+
+  assert.deepEqual(fake.requests, ["upload 3 Mix.m3u", "upload 3 Other.m3u", "delete Mix"]);
+  assert.equal(fake.playlistReads(), 1);
+  const guids = [...fake.playlists.values()].map((playlist) => playlist.guid);
+  assert.ok(guids.some((guid) => guid.endsWith("/.plex/Mix.m3u")));
+  assert.ok(guids.includes(handMade));
+  assert.ok(guids.includes(bareGuid));
+  assert.ok(!guids.includes(oldGuid));
 });
 
 test("Plex playlists go to the music library closest to the Library folder", async () => {
@@ -337,11 +432,11 @@ test("a rename Plex couldn't apply removes the old playlist on the next sync", a
   fake.fail.deletes = true;
   flowPlaylistConfig.updateStaticPlaylist(playlist.id, { name: "New" });
   await playlistManager.syncPlaylists({ entityIds: [playlist.id] });
-  assert.deepEqual([...fake.playlists.keys()], ["Old"]);
+  assert.deepEqual(fake.titles(), ["Old"]);
 
   fake.fail.deletes = false;
   await playlistManager.syncPlaylists({ entityIds: [playlist.id], rewrite: true });
-  assert.deepEqual([...fake.playlists.keys()], ["New"]);
+  assert.deepEqual(fake.titles(), ["New"]);
 });
 
 test("removals left from one Plex server never reach the next one", async () => {

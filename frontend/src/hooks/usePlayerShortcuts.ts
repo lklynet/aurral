@@ -52,38 +52,52 @@ function scrollsSideways(element: Element | null) {
   return ["auto", "scroll"].includes(window.getComputedStyle(element).overflowX);
 }
 
-function shortcutFor(event: KeyboardEvent) {
-  if (event.defaultPrevented || event.isComposing) return null;
-  if (event.ctrlKey || event.metaKey || event.altKey) return null;
-  const target = event.target instanceof Element ? event.target : null;
-  const handler = target?.closest(KEY_HANDLERS);
-  if (handler && !handler.matches(PLAYER_STAGE)) return null;
-  if (document.querySelector(`[aria-modal='true']:not(${PLAYER_STAGE})`)) return null;
+const LETTER_SHORTCUTS: Record<string, "mute" | "lyrics" | "fullscreen"> = {
+  m: "mute",
+  l: "lyrics",
+  f: "fullscreen",
+};
 
-  if (event.key === " ") {
-    if (event.shiftKey || event.repeat || target?.closest(SPACE_ACTIVATED)) return null;
-    return "playPause";
+function isShortcutBlocked(event: KeyboardEvent, target: Element | null) {
+  if (event.defaultPrevented || event.isComposing) return true;
+  if (event.ctrlKey || event.metaKey || event.altKey) return true;
+  const handler = target?.closest(KEY_HANDLERS);
+  if (handler && !handler.matches(PLAYER_STAGE)) return true;
+  return Boolean(document.querySelector(`[aria-modal='true']:not(${PLAYER_STAGE})`));
+}
+
+function arrowShortcutFor(event: KeyboardEvent, target: Element | null) {
+  if (event.shiftKey) {
+    if (event.repeat) return null;
+    return event.key === "ArrowLeft" ? "previous" : "next";
   }
+  if (scrollsSideways(target)) return null;
+  return event.key === "ArrowLeft" ? "seekBack" : "seekForward";
+}
+
+function spaceShortcutFor(event: KeyboardEvent, target: Element | null) {
+  if (event.shiftKey || event.repeat || target?.closest(SPACE_ACTIVATED)) return null;
+  return "playPause" as const;
+}
+
+function shortcutFor(event: KeyboardEvent) {
+  const target = event.target instanceof Element ? event.target : null;
+  if (isShortcutBlocked(event, target)) return null;
+  if (event.key === " ") return spaceShortcutFor(event, target);
   if (event.key === "ArrowLeft" || event.key === "ArrowRight") {
-    if (event.shiftKey) {
-      if (event.repeat) return null;
-      return event.key === "ArrowLeft" ? "previous" : "next";
-    }
-    if (scrollsSideways(target)) return null;
-    return event.key === "ArrowLeft" ? "seekBack" : "seekForward";
+    return arrowShortcutFor(event, target);
   }
-  if ((event.key === "m" || event.key === "M") && !event.shiftKey && !event.repeat) return "mute";
-  if ((event.key === "l" || event.key === "L") && !event.shiftKey && !event.repeat) return "lyrics";
-  if ((event.key === "f" || event.key === "F") && !event.shiftKey && !event.repeat)
-    return "fullscreen";
-  return null;
+  if (event.shiftKey || event.repeat) return null;
+  return LETTER_SHORTCUTS[event.key.toLowerCase()] ?? null;
 }
 
 type PlayerShortcut = NonNullable<ReturnType<typeof shortcutFor>>;
 
 export function usePlayerShortcuts(enabled: boolean, actions: Record<PlayerShortcut, () => void>) {
   const actionsRef = useRef(actions);
-  actionsRef.current = actions;
+  useEffect(() => {
+    actionsRef.current = actions;
+  });
 
   useEffect(() => {
     if (!enabled) return undefined;
@@ -91,7 +105,7 @@ export function usePlayerShortcuts(enabled: boolean, actions: Record<PlayerShort
       const shortcut = shortcutFor(event);
       if (!shortcut) return;
       event.preventDefault();
-      actionsRef.current[shortcut]?.();
+      actionsRef.current[shortcut]();
     };
     window.addEventListener("keydown", handleKeyDown);
     return () => window.removeEventListener("keydown", handleKeyDown);

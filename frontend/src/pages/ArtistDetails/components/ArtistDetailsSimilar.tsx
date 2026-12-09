@@ -34,7 +34,7 @@ export function ArtistDetailsSimilar({
   ) => unknown;
   artistFeedbackLookup: Map<string, Set<string>> | null | undefined;
 }) {
-  const [libraryLookup, setLibraryLookup] = useState<ArtistsInLibrary>({});
+  const [fetchedLookup, setFetchedLookup] = useState<ArtistsInLibrary>({});
   const artistIds = useMemo(
     () =>
       similarArtists
@@ -42,33 +42,32 @@ export function ArtistDetailsSimilar({
         .filter((id): id is string => Boolean(id)),
     [similarArtists],
   );
+  const cachedLookup = useMemo(() => readLibraryLookupCache(artistIds), [artistIds]);
+  const libraryLookup = useMemo(
+    () => ({ ...fetchedLookup, ...cachedLookup }),
+    [cachedLookup, fetchedLookup],
+  );
 
   const shelf = useShelfScroll(similarArtists.length);
   const { canScrollLeft, canScrollRight } = shelf;
 
   useEffect(() => {
-    const cached = readLibraryLookupCache(artistIds);
-    setLibraryLookup(cached);
-    const missing = artistIds.filter((id) => cached[id] === undefined);
+    const missing = artistIds.filter((id) => cachedLookup[id] === undefined);
     if (missing.length === 0) return;
     let cancelled = false;
     const fetchLookup = async () => {
       try {
         const lookup = await lookupArtistsInLibraryBatch(missing);
-        if (!cancelled && lookup) {
-          setLibraryLookup((prev) => ({ ...prev, ...lookup }));
-        }
-      } catch {
         if (!cancelled) {
-          setLibraryLookup((prev) => ({ ...prev }));
+          setFetchedLookup((prev) => ({ ...prev, ...lookup }));
         }
-      }
+      } catch {}
     };
     fetchLookup();
     return () => {
       cancelled = true;
     };
-  }, [artistIds]);
+  }, [artistIds, cachedLookup]);
 
   if (!loadingSimilar && similarArtists.length === 0) return null;
 
@@ -114,6 +113,9 @@ export function ArtistDetailsSimilar({
             const artistId = getArtistRecordId(similar);
             const artistKey = String(artistId);
             const inLibrary = !!artistId && !!libraryLookup[artistKey];
+            let subtitle = "";
+            if (similar.match) subtitle = `${similar.match}% match`;
+            else if (inLibrary) subtitle = "In Library";
             return (
               <div
                 key={similar.id}
@@ -151,7 +153,7 @@ export function ArtistDetailsSimilar({
                 <div className="artist-similar-row">
                   <p className="artist-similar-match">
                     {inLibrary ? <SearchLibraryCheck size="sm" /> : null}
-                    {similar.match ? `${similar.match}% match` : inLibrary ? "In Library" : ""}
+                    {subtitle}
                   </p>
                   <ArtistContextMenu
                     artist={similar}

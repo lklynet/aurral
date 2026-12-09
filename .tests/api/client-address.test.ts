@@ -15,9 +15,13 @@ const url = `http://127.0.0.1:${listeningAddress(server).port}/`;
 afterAll(() => new Promise<void>((resolve) => server.close(() => resolve())));
 
 const fromPeer = async (remoteAddress: string, headers: Record<string, string>) => {
-  const response = await app.request("/", { headers }, {
-    incoming: { socket: { remoteAddress }, headers },
-  } as unknown as AppEnv["Bindings"]);
+  const response = await app.request(
+    "/",
+    { headers },
+    {
+      incoming: { socket: { remoteAddress }, headers },
+    },
+  );
   const body: unknown = await response.json();
   return body;
 };

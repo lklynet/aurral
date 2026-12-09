@@ -1,8 +1,11 @@
 import { isRecord } from "./isRecord.ts";
+import { normalizeReleaseVersion } from "./release-version.ts";
 
 export const DESKTOP_ORIGIN = "aurral://app";
 
 export const DESKTOP_SERVER_PORT = 2875;
+
+export const SERVER_EXIT_CODE_DATA_DIR_OWNED = 75;
 
 export const DESKTOP_SERVER_ADDRESS = `http://127.0.0.1:${DESKTOP_SERVER_PORT}`;
 
@@ -10,7 +13,13 @@ export const DESKTOP_API_FEATURE = "desktopApp";
 
 export const DESKTOP_HUB_SIGN_IN_FEATURE = "desktopHubSignIn";
 
-export const SIGN_IN_CALLBACK_PATHS = ["/connect/callback", "/api/auth/hub/callback"] as const;
+export const DESKTOP_OIDC_SIGN_IN_FEATURE = "desktopOidcSignIn";
+
+export const SIGN_IN_CALLBACK_PATHS = [
+  "/connect/callback",
+  "/api/auth/hub/callback",
+  "/api/auth/oidc/callback",
+] as const;
 
 export type SignInCallbackPath = (typeof SIGN_IN_CALLBACK_PATHS)[number];
 
@@ -32,16 +41,49 @@ export type DesktopSettings = {
   updateChannel: UpdateChannel;
 };
 
+export type DesktopUpdateReleaseNote = {
+  version: string;
+  releasedAt?: string;
+  intro?: string;
+  stats?: string;
+  footer?: string;
+  items: string[];
+  totalItems: number;
+};
+
 export type UpdateState =
-  | { status: "off" | "idle" | "checking" | "current" }
+  | { status: "off" }
+  | { status: "idle" }
+  | { status: "checking" }
+  | { status: "current" }
   | { status: "failed"; version: string | null }
-  | { status: "available" | "ready"; version: string }
-  | { status: "downloading"; version: string; percent: number };
+  | {
+      status: "available";
+      version: string;
+      releaseNotes: DesktopUpdateReleaseNote[];
+      omittedReleaseCount: number;
+    }
+  | {
+      status: "ready";
+      version: string;
+      releaseNotes: DesktopUpdateReleaseNote[];
+      omittedReleaseCount: number;
+    }
+  | {
+      status: "downloading";
+      version: string;
+      percent: number;
+      releaseNotes: DesktopUpdateReleaseNote[];
+      omittedReleaseCount: number;
+    };
 
 export const DESKTOP_RELEASES = "https://github.com/lklynet/aurral/releases";
 
+export const desktopReleaseUrl = (version: string) =>
+  `${DESKTOP_RELEASES}/tag/v${encodeURIComponent(normalizeReleaseVersion(version))}`;
+
 export const desktopDownloadUrl = (channel: UpdateChannel) =>
-  `${DESKTOP_RELEASES}/${channel === "nightly" ? "tag/nightly" : "latest"}`;
+  channel === "nightly" ? DESKTOP_RELEASES : `${DESKTOP_RELEASES}/latest`;
 
 export type DesktopInfo = {
   version: string;
@@ -59,13 +101,12 @@ export type ServerProbe = {
   connectInstanceId?: string;
 };
 
+const positiveInt = (value: unknown, fallback: number) =>
+  typeof value === "number" && Number.isInteger(value) && value > 0 ? value : fallback;
+
 export const parseServerProbe = (body: unknown): ServerProbe | null => {
   if (!isRecord(body) || typeof body.appVersion !== "string") return null;
   const api = isRecord(body.api) ? body.api : null;
-  const apiVersion =
-    api && typeof api.version === "number" && Number.isInteger(api.version) && api.version > 0
-      ? api.version
-      : 1;
   const features: unknown[] = api && Array.isArray(api.features) ? api.features : [];
   const connectInstanceId =
     typeof body.connectInstanceId === "string" && body.connectInstanceId
@@ -73,7 +114,7 @@ export const parseServerProbe = (body: unknown): ServerProbe | null => {
       : undefined;
   return {
     version: body.appVersion,
-    apiVersion,
+    apiVersion: positiveInt(api?.version, 1),
     authRequired: body.authRequired === true,
     onboardingRequired: body.onboardingRequired === true,
     features: features.filter((feature) => typeof feature === "string"),

@@ -44,15 +44,13 @@ Open `http://localhost:3001`, create the admin account, and continue with [First
 | Tag                 | Contents                                             | Use it when                                            |
 | ------------------- | ---------------------------------------------------- | ------------------------------------------------------ |
 | `latest`            | The newest stable release                            | You want a tested release.                             |
-| `3.2.0`, `3.2`, `3` | An exact version, or the newest release in that line | You pin versions or need to roll back.                 |
-| `nightly`           | The newest successfully published nightly build      | You want fixes and features early and can report bugs. |
+| `3.3.0`, `3.3`, `3` | An exact version, or the newest release in that line | You pin versions or need to roll back.                 |
+| `nightly`           | The newest published nightly build                   | You want fixes and features early and can report bugs. |
 | `pr-<number>`       | The preview image for an open pull request           | A maintainer asked you to test a proposed change.      |
 
-Every hour, Aurral checks aurral.org for a newer build in your channel. It sends only its version. When a newer build exists, an update icon appears in the top-right corner. Select it to read the changes and open the GitHub release or commit list.
+Aurral checks aurral.org once an hour for a newer build in your channel (sending only its version). When an update is ready, an icon appears in the top-right corner so you can see what changed.
 
-On nightly, the icon only offers images that finished publishing to GHCR, so changes still building or whose builds failed do not trigger it. If aurral.org cannot be reached, the icon stays hidden.
-
-On a nightly or preview image, the sidebar shows artwork for that channel. To hide it, turn off **Settings > Appearance > Environment art**.
+On nightly or preview builds, the sidebar shows channel artwork. You can hide it in **Settings > Appearance > Environment art**.
 
 :::caution
 `nightly` is not a stable release. Back up `./config` before you switch to it.

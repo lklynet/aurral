@@ -28,6 +28,14 @@ export const canAccessJobType = (
   playlistType: string | null | undefined,
 ) => playlistType === LIBRARY_JOB_TYPE || canAccessPlaylistType(user, playlistType);
 
+export const canAccessJob = (user: RequestUser | undefined, job: DownloadJob) =>
+  canAccessPlaylistType(user, job.playlistType) ||
+  flowPlaylistConfig
+    .getStaticPlaylistsForUser(user)
+    .some((playlist) =>
+      playlist.tracks.some((track) => String(track.canonicalJobId || "") === String(job.id || "")),
+    );
+
 type RequesterId = string | number | null | undefined;
 
 export const canControlJob = (
@@ -37,11 +45,7 @@ export const canControlJob = (
 ) => {
   const jobType = job.playlistId || job.playlistType;
   if (user.role === "admin") return canAccessJobType(user, jobType);
-  if (
-    job.playlistType === LIBRARY_JOB_TYPE &&
-    user.id != null &&
-    String(getRequesterId()) === String(user.id)
-  ) {
+  if (job.playlistType === LIBRARY_JOB_TYPE && String(getRequesterId()) === String(user.id)) {
     return true;
   }
   return (

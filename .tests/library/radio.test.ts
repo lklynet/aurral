@@ -7,7 +7,7 @@ const [
   { db },
   store,
   { addDiscoveryFeedback },
-  { buildRadio, withDiscoverLinks },
+  { buildRadio, selectTracks, withDiscoverLinks },
   { getSimilarSongs },
   { dbOps },
 ] = await setupIsolatedBackend(
@@ -400,4 +400,48 @@ test("Subsonic similar songs follow the song id and leave out the song itself", 
   assert.ok(songs?.every((song) => song.id !== seedId));
   assert.deepEqual(await getSimilarSongs(seedId, { artistOnly: true }, user), []);
   assert.deepEqual(await getSimilarSongs("song:missing", {}, user), []);
+});
+
+test("selectTracks counts reserved seed tracks once against seedCap and clamps seedFloor to limit", () => {
+  const candidates = [
+    ...Array.from({ length: 6 }, (_, index) => ({
+      trackId: index + 1,
+      artistId: 1,
+      albumId: index + 1,
+    })),
+    ...Array.from({ length: 6 }, (_, index) => ({
+      trackId: 100 + index,
+      artistId: 2,
+      albumId: 100 + index,
+    })),
+  ];
+
+  const picks = selectTracks({
+    candidates,
+    weightOf: (candidate) => (candidate.artistId === 1 ? 1000 : 1),
+    limit: 8,
+    random: seeded(7),
+    artistCap: 6,
+    albumCap: 6,
+    seedArtistIds: new Set([1]),
+    seedFloor: 3,
+    seedCap: 5,
+  });
+
+  assert.equal(picks.length, 8);
+  assert.equal(picks.filter((pick) => pick.artistId === 1).length, 5);
+
+  const clamped = selectTracks({
+    candidates,
+    weightOf: () => 1,
+    limit: 2,
+    random: seeded(7),
+    artistCap: 6,
+    albumCap: 6,
+    seedArtistIds: new Set([1]),
+    seedFloor: 5,
+    seedCap: 5,
+  });
+
+  assert.equal(clamped.length, 2);
 });

@@ -54,6 +54,110 @@ const metadataUnavailable = <E extends AppEnv>(c: Context<E>, error: unknown) =>
   return c.json({ error: "Metadata unavailable", message: asAppError(error)?.message }, 502);
 };
 
+function resolveReleaseGroupCoverUrl(
+  mbid: string,
+  album: Awaited<ReturnType<typeof getAlbumByMbid>>,
+) {
+  return (
+    savedReleaseGroupCoverUrl(mbid) || album.cover || selectAlbumCover(album.images)?.url || null
+  );
+}
+
+const previewUrlForTrack = (
+  artist: string,
+  title: string,
+  durationMs?: number | null,
+  album?: {
+    title?: string | null;
+    artist?: string | null;
+    position?: number | null;
+    disc?: number | null;
+  },
+) => (artist && title ? deezerPreviewSearchPath(artist, title, durationMs, album) : null);
+
+function formatReleaseGroupTrack(
+  track: Awaited<ReturnType<typeof getAlbumTracksByAlbumMbid>>[number],
+  albumArtist: string,
+  albumTitle: string,
+) {
+  const id = track.recordingId || track.id;
+  const position = track.trackPosition || track.trackNumber || 0;
+  const discNumber = track.mediumNumber || 1;
+  const previewArtist = track.credits?.[0]?.name.trim() || albumArtist;
+  return {
+    id,
+    mbid: id,
+    title: track.title,
+    trackName: track.title,
+    trackNumber: position,
+    discNumber,
+    discTitle: track.discTitle,
+    position,
+    releaseMbid: track.releaseMbid || null,
+    length: track.durationMs || null,
+    popular: Boolean(track.popular),
+    preview_url: previewUrlForTrack(previewArtist, track.title, track.durationMs, {
+      title: albumTitle,
+      artist: albumArtist,
+      position,
+      disc: discNumber,
+    }),
+    ...(track.credits && { credits: track.credits }),
+  };
+}
+
+async function resolvePreviewArtistInfo(
+  requestedArtistMbid: string,
+  album: Awaited<ReturnType<typeof getAlbumByMbid>>,
+) {
+  const primaryArtist = album.artists[0];
+  const fallbackName = primaryArtist ? primaryArtist.name : "";
+  const fallbackMbid = primaryArtist ? primaryArtist.id : "";
+  const artistMbid = UUID_REGEX.test(requestedArtistMbid) ? requestedArtistMbid : fallbackMbid;
+  if (!artistMbid) return { deezerArtistId: "", artistName: fallbackName };
+  const override = dbOps.getArtistOverride(artistMbid);
+  if (override?.deezerArtistId) {
+    return { deezerArtistId: override.deezerArtistId, artistName: fallbackName };
+  }
+  const targetMbid = override?.musicbrainzId || artistMbid;
+  const metadataArtist = await getArtistByMbid(targetMbid).catch(() => null);
+  if (!metadataArtist) return { deezerArtistId: "", artistName: fallbackName };
+  return {
+    deezerArtistId: getLinkedDeezerArtistId(metadataArtist.links) || "",
+    artistName: metadataArtist.name || fallbackName,
+  };
+}
+
+type ReleaseLike =
+  | Awaited<ReturnType<typeof getAlbumByMbid>>["releases"][number]
+  | null
+  | undefined;
+
+type LabelCredit = { id: string | null; name: string; catalogNumber: string | null };
+
+function dedupeLabelCredits(entries: LabelCredit[]) {
+  const byId = new Map<string, LabelCredit>();
+  for (const entry of entries) {
+    const key = entry.id ?? `name:${entry.name.toLowerCase()}`;
+    if (!byId.has(key)) byId.set(key, entry);
+  }
+  return [...byId.values()];
+}
+
+function extractReleaseLabels(release: ReleaseLike, albumLabels: LabelCredit[] = []) {
+  if (!release) return dedupeLabelCredits(albumLabels);
+  if (release.labels.length > 0) return dedupeLabelCredits(release.labels);
+  if (release.label.length > 0) {
+    const byName = new Map(albumLabels.map((entry) => [entry.name.toLowerCase(), entry]));
+    return dedupeLabelCredits(
+      release.label.map(
+        (name) => byName.get(name.toLowerCase()) ?? { id: null, name, catalogNumber: null },
+      ),
+    );
+  }
+  return dedupeLabelCredits(albumLabels);
+}
+
 export default new Hono<AppEnv>()
   .basePath("/artists")
   .get("/release-group/:mbid", cacheFor(3600), async (c) => {
@@ -64,17 +168,15 @@ export default new Hono<AppEnv>()
       }
 
       const album = await getAlbumByMbid(mbid);
-      const primaryArtist = Array.isArray(album?.artists) ? album.artists[0] : null;
+      const primaryArtist = Array.isArray(album.artists) ? album.artists[0] : null;
+      const primaryRelease = chooseAlbumEdition(album, undefined);
       return c.json(
         {
           ...toLegacyReleaseGroupSummary(album, primaryArtist),
-          genres: Array.isArray(album?.genres) ? album.genres : [],
-          overview: album?.overview || "",
-          coverUrl:
-            savedReleaseGroupCoverUrl(mbid) ||
-            album.cover ||
-            selectAlbumCover(album.images)?.url ||
-            null,
+          genres: Array.isArray(album.genres) ? album.genres : [],
+          labels: extractReleaseLabels(primaryRelease, album.labels),
+          overview: album.overview || "",
+          coverUrl: resolveReleaseGroupCoverUrl(mbid, album),
         },
         200,
       );
@@ -103,18 +205,24 @@ export default new Hono<AppEnv>()
         albumTitle: query.albumTitle,
         bypassCache,
       });
-      if (cover?.imageUrl) {
+      if (cover.imageUrl) {
         c.header("Cache-Control", bypassCache ? "no-store" : "public, max-age=31536000, immutable");
         return c.json(
           {
-            images: [{ image: cover.imageUrl, front: true, types: cover.types || ["Front"] }],
+            images: [
+              {
+                image: cover.imageUrl,
+                front: true,
+                types: cover.types.length ? cover.types : ["Front"],
+              },
+            ],
             notFound: false,
             transientError: false,
           },
           200,
         );
       }
-      if (cover?.notFound) {
+      if (cover.notFound) {
         c.header("Cache-Control", bypassCache ? "no-store" : "public, max-age=3600");
         return c.json({ images: [], notFound: true, transientError: false }, 200);
       }
@@ -159,6 +267,8 @@ export default new Hono<AppEnv>()
       const group = await getAlbumByMbid(mbid, { withFallbackReleases: true });
       const current = libraryRelease(group);
       const editions = albumEditions(group, current);
+      const releaseById = new Map(group.releases.map((release) => [release.id, release]));
+      const libraryId = editionOf(editions, current)?.id ?? null;
       return c.json(
         {
           editions: editions.map(({ id, name, date, trackCount }) => ({
@@ -166,8 +276,12 @@ export default new Hono<AppEnv>()
             name,
             date,
             trackCount,
+            labels: extractReleaseLabels(
+              id === libraryId && current ? current : releaseById.get(id),
+              group.labels,
+            ),
           })),
-          library: editionOf(editions, current)?.id ?? null,
+          library: libraryId,
         },
         200,
       );
@@ -194,29 +308,10 @@ export default new Hono<AppEnv>()
           chooseRelease: (group) => chooseAlbumEdition(group, release),
         }),
       ]);
-      const albumArtist = album?.artists[0]?.name?.trim() || "";
+      const albumArtist = album?.artists[0]?.name.trim() || "";
+      const albumTitle = album?.title.trim() || "";
       return c.json(
-        tracks.map((track) => {
-          const previewArtist = track.credits?.[0]?.name?.trim() || albumArtist;
-          return {
-            id: track.recordingId || track.id,
-            mbid: track.recordingId || track.id,
-            title: track.title,
-            trackName: track.title,
-            trackNumber: track.trackPosition || track.trackNumber || 0,
-            discNumber: track.mediumNumber || 1,
-            discTitle: track.discTitle,
-            position: track.trackPosition || track.trackNumber || 0,
-            releaseMbid: track.releaseMbid || null,
-            length: track.durationMs || null,
-            popular: track.popular ?? false,
-            preview_url:
-              previewArtist && track.title
-                ? deezerPreviewSearchPath(previewArtist, track.title)
-                : null,
-            ...(track.credits && { credits: track.credits }),
-          };
-        }),
+        tracks.map((track) => formatReleaseGroupTrack(track, albumArtist, albumTitle)),
         200,
       );
     } catch (error) {
@@ -242,17 +337,12 @@ export default new Hono<AppEnv>()
           chooseRelease: (group) => chooseAlbumEdition(group, query.release),
         }),
       ]);
-      const artistMbid = UUID_REGEX.test(query.artistMbid)
-        ? query.artistMbid
-        : album.artists[0]?.id || "";
-      const override = artistMbid ? dbOps.getArtistOverride(artistMbid) : null;
-      const metadataArtist =
-        artistMbid && !override?.deezerArtistId
-          ? await getArtistByMbid(override?.musicbrainzId || artistMbid).catch(() => null)
-          : null;
-      const deezerArtistId =
-        override?.deezerArtistId || getLinkedDeezerArtistId(metadataArtist?.links) || "";
-      const artistName = metadataArtist?.name || album.artists[0]?.name || "";
+      const { deezerArtistId, artistName } = await resolvePreviewArtistInfo(
+        query.artistMbid,
+        album,
+      );
+      const releaseSegment = query.release ? `${query.release}:` : "";
+      const artistKey = query.deezerAlbumId || deezerArtistId || artistName;
       const previewed = await enrichTracksWithDeezerPreviews(tracks, {
         artistName,
         deezerArtistId,
@@ -260,7 +350,7 @@ export default new Hono<AppEnv>()
         albumTitle: album.title,
         releaseType: album.type,
         releaseDate: album.releaseDate || "",
-        cacheKey: `release-group:${mbid}:${query.release ? `${query.release}:` : ""}${query.deezerAlbumId || deezerArtistId || artistName}`,
+        cacheKey: `release-group:${mbid}:${releaseSegment}${artistKey}`,
       });
       for (const track of previewed) {
         if (!track.preview_url) continue;

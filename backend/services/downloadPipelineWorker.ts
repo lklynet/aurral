@@ -1,3 +1,4 @@
+import * as v from "valibot";
 import { asAppError } from "../../lib/errors.ts";
 import { createJobWorker } from "./jobs/worker.ts";
 import { downloadPipelineQueue } from "./jobs/queues.ts";
@@ -6,9 +7,17 @@ import {
   processPipelinePayload,
   enqueuePendingJobsWithoutBatch,
   failPipelineJob,
-  pipelinePayloadSchema,
   type PipelinePayload,
 } from "./downloadPipeline.ts";
+import { pipelinePayloadSchema } from "./pipelinePayloadSchema.ts";
+import {
+  isPollSweep,
+  pollSweepSchema,
+  rearmPollSweep,
+  rearmPollSweeps,
+  runPollSweep,
+  type PipelineJob,
+} from "./downloadPollSweep.ts";
 import { isPipelinePayloadActive } from "./downloadJobs/downloadCancellation.ts";
 import { isAnyDownloadSourceConfigured } from "./downloadSourceService.ts";
 import { logger, safeLogDiagnostic } from "./logger.ts";
@@ -24,6 +33,16 @@ interface PipelineDependencies {
   failPipelineJob?: typeof failPipelineJob;
 }
 
+function recordActiveAlbumGrabStart(payload: PipelinePayload) {
+  if (payload.albumGrab !== true || !isPipelinePayloadActive(payload)) return;
+  const memberIds =
+    Array.isArray(payload.albumGroupJobIds) && payload.albumGroupJobIds.length
+      ? payload.albumGroupJobIds
+      : [payload.jobId];
+  recordAlbumGrabQueued(payload, [...downloadTracker.getJobs(memberIds).values()]);
+  recordAlbumGrabPhase(payload);
+}
+
 async function processLockedPipelineJob(
   payload: PipelinePayload,
   dependencies: PipelineDependencies = {},
@@ -32,23 +51,16 @@ async function processLockedPipelineJob(
   const continuePayload = dependencies.continuePipeline || continuePipeline;
   const failPayload = dependencies.failPipelineJob || failPipelineJob;
   try {
-    if (payload?.albumGrab === true && isPipelinePayloadActive(payload)) {
-      const memberIds =
-        Array.isArray(payload.albumGroupJobIds) && payload.albumGroupJobIds.length
-          ? payload.albumGroupJobIds
-          : [payload.jobId];
-      recordAlbumGrabQueued(payload, [...downloadTracker.getJobs(memberIds).values()]);
-      recordAlbumGrabPhase(payload);
-    }
+    recordActiveAlbumGrabStart(payload);
     const nextPayload = await processPayload(payload);
     if (nextPayload?.albumGrab === true) recordAlbumGrabPhase(nextPayload);
     await continuePayload(nextPayload);
   } catch (error) {
-    if (payload?.manualSelection !== true) throw error;
+    if (payload.manualSelection !== true) throw error;
     const message = safeLogDiagnostic(error) || "Manual download failed";
     logger.error("manual-search", "Selected manual download failed", {
-      jobId: payload?.jobId || null,
-      source: payload?.source || null,
+      jobId: payload.jobId || null,
+      source: payload.source || null,
       reason: message,
     });
     await failPayload(payload, message);
@@ -64,27 +76,40 @@ export function processPipelineJob(
   );
 }
 
+export const runPipelineJob = (payload: PipelineJob) =>
+  isPollSweep(payload) ? runPollSweep(payload) : processPipelineJob(payload);
+
+export function afterPipelineJob(payload: PipelineJob) {
+  if (isPollSweep(payload)) rearmPollSweep(payload.source);
+}
+
 const {
   start,
   stop: stopDownloadPipelineWorker,
   isRunning: isDownloadPipelineWorkerRunning,
 } = createJobWorker(downloadPipelineQueue, {
-  schema: pipelinePayloadSchema,
+  schema: v.union([pollSweepSchema, pipelinePayloadSchema]),
   shouldRestart: () => isAnyDownloadSourceConfigured() || hasShareDownloads(),
   onStart() {
     if (!isAnyDownloadSourceConfigured() && !hasShareDownloads()) return false;
     console.log("[pipeline] worker starting");
     enqueuePendingJobsWithoutBatch();
+    rearmPollSweeps();
     return true;
   },
-  processJob: (payload) => processPipelineJob(payload),
+  processJob: runPipelineJob,
+  onJobSuccess: afterPipelineJob,
   onFinalFailure(job, error) {
+    if (isPollSweep(job.payload)) {
+      rearmPollSweep(job.payload.source);
+      return;
+    }
     const failure = asAppError(error);
     const message = failure?.message || String(error);
     console.error("[downloadPipelineWorker] pipeline job failed:", {
-      jobId: job.payload?.jobId || null,
-      phase: job.payload?.phase || null,
-      candidateIndex: job.payload?.candidateIndex ?? null,
+      jobId: job.payload.jobId || null,
+      phase: job.payload.phase || null,
+      candidateIndex: job.payload.candidateIndex ?? null,
       message,
       stack: failure?.stack || null,
     });

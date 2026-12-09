@@ -70,8 +70,11 @@ type ReadArtist = ReturnType<typeof buildArtist>;
 type ReadAlbum = ReturnType<typeof buildAlbum>;
 type ReadTrack = ReturnType<typeof buildTrack>;
 
+const singleSource = (source: string | null | undefined, sources: string[] | undefined) =>
+  source || (sources?.length === 1 ? sources[0] : null);
+
 const albumFiles = (track: LibraryTrackRecord, albumId: number) =>
-  (track.files || []).filter((file) => file.albumId == null || file.albumId === albumId);
+  track.files.filter((file) => file.albumId == null || file.albumId === albumId);
 
 const recordMatches = (record: ReadArtist, reference: unknown) => {
   const value = String(reference ?? "").trim();
@@ -81,24 +84,32 @@ const recordMatches = (record: ReadArtist, reference: unknown) => {
   );
 };
 
+const artistStatistics = (artist: LibraryArtistRecord, artistAlbums: ReadAlbum[]) => {
+  if (artist.albumCount !== undefined) {
+    return {
+      albumCount: Number(artist.albumCount || 0),
+      trackCount: Number(artist.trackCount || 0),
+      sizeOnDisk: Number(artist.sizeOnDisk || 0),
+    };
+  }
+  return {
+    albumCount: artistAlbums.length,
+    trackCount: artistAlbums.reduce((count, album) => count + album.trackIds.length, 0),
+    sizeOnDisk: artistAlbums.reduce((total, album) => total + album.statistics.sizeOnDisk, 0),
+  };
+};
+
 const buildArtist = (
   artist: LibraryArtistRecord,
   albumsByArtistId: Map<number, ReadAlbum[]>,
   managementByArtistId: ManagementByEntityId = new Map(),
 ) => {
-  const artistAlbums = albumsByArtistId.get(artist.id) || [];
-  const hasSummary = artist.albumCount !== undefined;
-  const trackCount = hasSummary
-    ? Number(artist.trackCount || 0)
-    : artistAlbums.reduce((count, album) => count + album.trackIds.length, 0);
-  const sizeOnDisk = hasSummary
-    ? Number(artist.sizeOnDisk || 0)
-    : artistAlbums.reduce((total, album) => total + album.statistics.sizeOnDisk, 0);
-  const management = managementByArtistId.get(Number(artist.id)) || null;
+  const artistAlbums = albumsByArtistId.get(artist.id) ?? [];
+  const management = managementByArtistId.get(Number(artist.id)) ?? null;
   return {
     id: artist.id,
     identityKey: artist.identityKey,
-    source: artist.source || (artist.sources?.length === 1 ? artist.sources[0] : null),
+    source: singleSource(artist.source, artist.sources),
     managed: Boolean(management),
     monitorMode: management?.monitorMode ?? null,
     mbid: artist.mbid,
@@ -107,15 +118,35 @@ const buildArtist = (
     sortName: artist.sortName,
     addedAt: null,
     monitored: Boolean(artist.metadata?.monitored),
-    statistics: {
-      albumCount: hasSummary ? Number(artist.albumCount || 0) : artistAlbums.length,
-      trackCount,
-      sizeOnDisk,
-    },
+    statistics: artistStatistics(artist, artistAlbums),
     sources: artist.sources,
     available: artist.available,
   };
 };
+
+const albumStatistics = (album: LibraryAlbumRecord, albumTracks: LibraryTrackRecord[]) => {
+  const sizeOnDisk = albumTracks.reduce((total, track) => {
+    const file = selectCanonicalFile(track.files, album.id, album.managed);
+    return total + (file?.available && file.source !== "friend" ? Number(file.size || 0) : 0);
+  }, 0);
+  const trackFileCount = albumTracks.filter((track) =>
+    albumFiles(track, album.id).some((file) => file.available),
+  ).length;
+  return {
+    trackCount: albumTracks.length,
+    trackFileCount,
+    sizeOnDisk,
+    percentOfTracks: albumTracks.length > 0 && trackFileCount === albumTracks.length ? 100 : 0,
+  };
+};
+
+const isTrackListComplete = (
+  album: LibraryAlbumRecord,
+  management: ManagementByEntityId extends Map<number, infer V> ? V | null : never,
+) =>
+  !management ||
+  album.metadata?.trackListComplete === true ||
+  Boolean(album.metadata?.trackList?.release);
 
 const buildAlbum = (
   album: LibraryAlbumRecord,
@@ -126,19 +157,12 @@ const buildAlbum = (
   const artist = artistsById.get(album.artistId);
   const albumTracks = album.trackIds
     .map((trackId) => tracksById.get(trackId))
-    .filter(Boolean) as LibraryTrackRecord[];
-  const sizeOnDisk = albumTracks.reduce((total, track) => {
-    const file = selectCanonicalFile(track.files, album.id, album.managed);
-    return total + (file?.available && file.source !== "friend" ? Number(file.size || 0) : 0);
-  }, 0);
-  const trackFileCount = albumTracks.filter((track) =>
-    albumFiles(track, album.id).some((file) => file.available),
-  ).length;
-  const management = managementByAlbumId.get(Number(album.id)) || null;
+    .filter((track): track is LibraryTrackRecord => Boolean(track));
+  const management = managementByAlbumId.get(Number(album.id)) ?? null;
   return {
     id: album.id,
     identityKey: album.identityKey,
-    source: album.source || (album.sources?.length === 1 ? album.sources[0] : null),
+    source: singleSource(album.source, album.sources),
     managed: Boolean(management),
     monitorMode: management?.monitorMode ?? null,
     artistId: album.artistId,
@@ -151,19 +175,38 @@ const buildAlbum = (
     releaseDate: album.releaseDate,
     addedAt: null,
     monitored: isAlbumMonitored(album.metadata, management),
-    trackListComplete:
-      !management ||
-      album.metadata?.trackListComplete === true ||
-      Boolean(album.metadata?.trackList?.release),
-    statistics: {
-      trackCount: albumTracks.length,
-      trackFileCount,
-      sizeOnDisk,
-      percentOfTracks: albumTracks.length > 0 && trackFileCount === albumTracks.length ? 100 : 0,
-    },
+    trackListComplete: isTrackListComplete(album, management),
+    statistics: albumStatistics(album, albumTracks),
     trackIds: [...album.trackIds],
     sources: album.sources,
     available: album.available,
+  };
+};
+
+const trackFileFields = (file: LibraryTrackFile | null) => {
+  if (!file) {
+    return {
+      durationMs: null,
+      path: null,
+      hasFile: false,
+      available: false,
+      size: 0,
+      quality: null,
+      streamFormat: null,
+      source: null,
+    };
+  }
+  const available = Boolean(file.available);
+  return {
+    durationMs: file.durationMs ?? null,
+    path: file.path || null,
+    hasFile: available,
+    available,
+    size: Number(file.size || 0),
+    quality: file.quality || null,
+    streamFormat: file.format || null,
+    source: file.source || null,
+    ...(file.friendLibraryId && { friendLibraryId: file.friendLibraryId }),
   };
 };
 
@@ -181,22 +224,14 @@ const buildTrack = (track: LibraryTrackRecord, album: ReadAlbum) => {
     artistMbid: track.artistMbid ?? null,
     ...(track.artistMbids?.length && { artistMbids: track.artistMbids }),
     libraryArtistId: track.libraryArtistId ?? null,
-    durationMs: file?.durationMs ?? null,
     trackNumber: relation?.trackNumber || 0,
     discNumber: relation?.discNumber || 0,
-    path: file?.path || null,
-    hasFile: Boolean(file?.available),
-    size: Number(file?.size || 0),
-    quality: file?.quality || null,
-    streamFormat: file?.format || null,
     addedAt: null,
-    source: file?.source || null,
-    ...(file?.friendLibraryId && { friendLibraryId: file.friendLibraryId }),
     managed: Boolean(album.managed),
     monitorMode: album.monitorMode ?? null,
     monitored: track.monitored !== false,
-    available: Boolean(file?.available),
     sources: track.sources,
+    ...trackFileFields(file),
   };
 };
 
@@ -213,7 +248,7 @@ export function buildLibraryReadModel(library: LibraryReadInput) {
   );
   const albumsByArtistId = new Map<number, ReadAlbum[]>();
   for (const album of readAlbums) {
-    const artistAlbums = albumsByArtistId.get(album.artistId) || [];
+    const artistAlbums = albumsByArtistId.get(album.artistId) ?? [];
     artistAlbums.push(album);
     albumsByArtistId.set(album.artistId, artistAlbums);
   }
@@ -221,11 +256,10 @@ export function buildLibraryReadModel(library: LibraryReadInput) {
     buildArtist(artist, albumsByArtistId, management.artist),
   );
   const readTracks = readAlbums.flatMap((album) =>
-    (
-      album.trackIds
-        .map((trackId) => tracksById.get(trackId))
-        .filter(Boolean) as LibraryTrackRecord[]
-    ).map((track) => buildTrack(track, album)),
+    album.trackIds
+      .map((trackId) => tracksById.get(trackId))
+      .filter((track): track is LibraryTrackRecord => Boolean(track))
+      .map((track) => buildTrack(track, album)),
   );
   return { artists: readArtists, albums: readAlbums, tracks: readTracks };
 }

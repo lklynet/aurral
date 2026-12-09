@@ -70,9 +70,20 @@ export function readLocalWrappedHistory(userId: number, period: Period) {
   return db
     .prepare<
       [number, number, number, number],
-      PlayEventsRow & { resolved_album_artist: string | null }
+      PlayEventsRow & {
+        resolved_album_artist: string | null;
+        resolved_release_date: string | null;
+        resolved_album_id: number | null;
+        resolved_artist_id: number | null;
+        resolved_artist_mbid: string | null;
+      }
     >(
-      `SELECT play.*, COALESCE(album_artist.name, album.album_artist) AS resolved_album_artist
+      `SELECT play.*,
+         COALESCE(album_artist.name, album.album_artist) AS resolved_album_artist,
+         album.release_date AS resolved_release_date,
+         album.id AS resolved_album_id,
+         album.artist_id AS resolved_artist_id,
+         album_artist.mbid AS resolved_artist_mbid
        FROM play_events AS play
        LEFT JOIN library_albums AS album
          ON play.album_key IS NOT NULL AND album.identity_key = play.album_key
@@ -92,9 +103,12 @@ export function readLocalWrappedHistory(userId: number, period: Period) {
       album: row.album,
       albumKey: row.album_key,
       trackMbid: row.track_mbid,
-      artistMbid: row.artist_mbid,
+      artistMbid: row.artist_mbid ?? row.resolved_artist_mbid,
       albumMbid: row.album_mbid,
       durationMs: row.duration_ms,
+      releaseDate: row.resolved_release_date,
+      libraryAlbumId: row.resolved_album_id ?? undefined,
+      libraryArtistId: row.resolved_artist_id ?? undefined,
     }));
 }
 
@@ -208,11 +222,12 @@ export async function collectWrappedHistory(userId: number, period: Period) {
   };
 }
 
-export function enrichWrappedPlaysFromLibrary(
-  plays: WrappedPlay[],
-  { includeGenres = true }: { includeGenres?: boolean } = {},
-) {
-  if (!plays.length) return;
+type LibraryMatchData = ReturnType<typeof getLibraryForTrackMatches>;
+type LibraryMatchedTrack = LibraryMatchData["tracks"][number];
+type LibraryMatchedAlbum = LibraryMatchData["albums"][number];
+type LibraryMatchedArtist = LibraryMatchData["artists"][number];
+
+function buildLibraryPlayLookup(plays: WrappedPlay[], includeGenres: boolean) {
   const library = getLibraryForTrackMatches({
     mbids: plays.map((play) => play.trackMbid),
     titles: plays.map((play) => play.title),
@@ -222,8 +237,8 @@ export function enrichWrappedPlaysFromLibrary(
   );
   const artists = new Map(library.artists.map((artist) => [artist.id, artist]));
   const albums = new Map(library.albums.map((album) => [album.id, album]));
-  const byName = new Map<string, (typeof library.tracks)[number][]>();
-  const byAlbumTitle = new Map<string, (typeof library.tracks)[number][]>();
+  const byName = new Map<string, LibraryMatchedTrack[]>();
+  const byAlbumTitle = new Map<string, LibraryMatchedTrack[]>();
   for (const track of library.tracks) {
     const key = `${wrappedKey(track.artistName || "")}\u0000${wrappedKey(track.title)}`;
     byName.set(key, [...(byName.get(key) ?? []), track]);
@@ -245,74 +260,147 @@ export function enrichWrappedPlaysFromLibrary(
       genres.set(key, [...(genres.get(key) ?? []), row.name]);
     }
   }
+  return { byMbid, artists, albums, byName, byAlbumTitle, genres };
+}
+
+function matchLibraryTrackForPlay(
+  play: WrappedPlay,
+  lookup: ReturnType<typeof buildLibraryPlayLookup>,
+) {
+  if (play.trackMbid) {
+    const exact = lookup.byMbid.get(play.trackMbid);
+    if (exact) return exact;
+  }
+  const named = lookup.byName.get(`${wrappedKey(play.artist)}\u0000${wrappedKey(play.title)}`);
+  if (named?.length === 1) return named[0];
+  if (isVariousArtistsCredit(play.artist, play.artistMbid) && play.album) {
+    const compilationNamed = lookup.byAlbumTitle.get(
+      `${wrappedKey(play.album)}\u0000${wrappedKey(play.title)}`,
+    );
+    if (compilationNamed?.length === 1) return compilationNamed[0];
+  }
+  return undefined;
+}
+
+function applyLibraryArtistCredit(play: WrappedPlay, track: LibraryMatchedTrack) {
+  if (
+    isVariousArtistsCredit(play.artist, play.artistMbid) &&
+    track.artistName &&
+    !isVariousArtistsCredit(track.artistName)
+  ) {
+    play.albumArtist ||= play.artist;
+    play.artist = track.artistName;
+    play.artistMbid = track.artistMbid ?? null;
+    return;
+  }
+  if (isVariousArtistsCredit(null, play.artistMbid)) {
+    play.artistMbid = track.artistMbid ?? null;
+    return;
+  }
+  play.artistMbid ||= track.artistMbid ?? null;
+}
+
+function matchLibraryAlbumForPlay(
+  play: WrappedPlay,
+  track: LibraryMatchedTrack,
+  albums: Map<number, LibraryMatchedAlbum>,
+) {
+  const linkedAlbums = track.albums
+    .map((link) => albums.get(link.albumId))
+    .filter((album): album is LibraryMatchedAlbum => Boolean(album));
+  const byRelease = play.releaseMbid
+    ? linkedAlbums.find((entry) => entry.mbid?.toLowerCase() === play.releaseMbid?.toLowerCase())
+    : undefined;
+  if (byRelease) return byRelease;
+  const byGroup = play.albumMbid
+    ? linkedAlbums.find(
+        (entry) => entry.releaseGroupMbid?.toLowerCase() === play.albumMbid?.toLowerCase(),
+      )
+    : undefined;
+  if (byGroup) return byGroup;
+  return linkedAlbums.find(
+    (entry) => !play.album || wrappedKey(entry.title) === wrappedKey(play.album),
+  );
+}
+
+function appendLibraryPlayGenres(
+  play: WrappedPlay,
+  trackId: number,
+  album: LibraryMatchedAlbum,
+  genres: Map<string, string[]>,
+) {
+  play.genres = [
+    ...new Set([
+      ...(play.genres ?? []),
+      ...(genres.get(`tracks:${trackId}`) ?? []),
+      ...(genres.get(`albums:${album.id}`) ?? []),
+      ...(genres.get(`artists:${album.artistId}`) ?? []),
+    ]),
+  ];
+}
+
+function findAlbumRemoteArtwork(album: LibraryMatchedAlbum) {
+  const cover = album.metadata?.images?.find((image) =>
+    /^https?:/.test(image.remoteUrl || image.url || ""),
+  );
+  return cover?.remoteUrl || cover?.url;
+}
+
+function applyLibraryAlbumDetails(params: {
+  play: WrappedPlay;
+  track: LibraryMatchedTrack;
+  album: LibraryMatchedAlbum;
+  artists: Map<number, LibraryMatchedArtist>;
+  genres: Map<string, string[]>;
+  includeGenres: boolean;
+}) {
+  const { play, track, album, artists, genres, includeGenres } = params;
+  const albumArtistName = artists.get(album.artistId)?.name || album.albumArtist || null;
+  if (albumArtistName) play.albumArtist = albumArtistName;
+  play.album ||= album.title;
+  play.albumMbid ||= album.releaseGroupMbid || null;
+  play.artwork ||= findAlbumRemoteArtwork(album);
+  if (includeGenres) appendLibraryPlayGenres(play, track.id, album, genres);
+}
+
+function attachLibraryFileMetadata(
+  play: WrappedPlay,
+  track: LibraryMatchedTrack,
+  album: LibraryMatchedAlbum | undefined,
+) {
+  const file = track.files.find(
+    (entry) => entry.available && (!album || !entry.albumId || entry.albumId === album.id),
+  );
+  play.trackMbid ||= track.mbid;
+  play.durationMs ||= file?.durationMs;
+  const libraryAlbumId = file && (file.albumId ?? album?.id);
+  if (libraryAlbumId) {
+    play.libraryTrackId = track.id;
+    play.libraryAlbumId = libraryAlbumId;
+  }
+}
+
+export function enrichWrappedPlaysFromLibrary(
+  plays: WrappedPlay[],
+  { includeGenres = true }: { includeGenres?: boolean } = {},
+) {
+  if (!plays.length) return;
+  const lookup = buildLibraryPlayLookup(plays, includeGenres);
   for (const play of plays) {
-    const named = byName.get(`${wrappedKey(play.artist)}\u0000${wrappedKey(play.title)}`);
-    const compilationNamed =
-      isVariousArtistsCredit(play.artist, play.artistMbid) && play.album
-        ? byAlbumTitle.get(`${wrappedKey(play.album)}\u0000${wrappedKey(play.title)}`)
-        : undefined;
-    const track =
-      (play.trackMbid ? byMbid.get(play.trackMbid) : undefined) ??
-      (named?.length === 1 ? named[0] : undefined) ??
-      (compilationNamed?.length === 1 ? compilationNamed[0] : undefined);
+    const track = matchLibraryTrackForPlay(play, lookup);
     if (!track) continue;
-    if (
-      isVariousArtistsCredit(play.artist, play.artistMbid) &&
-      track.artistName &&
-      !isVariousArtistsCredit(track.artistName)
-    ) {
-      play.albumArtist ||= play.artist;
-      play.artist = track.artistName;
-      play.artistMbid = track.artistMbid ?? null;
-    } else if (isVariousArtistsCredit(null, play.artistMbid)) {
-      play.artistMbid = track.artistMbid ?? null;
-    } else {
-      play.artistMbid ||= track.artistMbid ?? null;
-    }
-    const linkedAlbums = track.albums
-      .map((link) => albums.get(link.albumId))
-      .filter((album): album is NonNullable<typeof album> => Boolean(album));
-    const album =
-      (play.releaseMbid &&
-        linkedAlbums.find(
-          (entry) => entry.mbid?.toLowerCase() === play.releaseMbid?.toLowerCase(),
-        )) ||
-      (play.albumMbid &&
-        linkedAlbums.find(
-          (entry) => entry.releaseGroupMbid?.toLowerCase() === play.albumMbid?.toLowerCase(),
-        )) ||
-      linkedAlbums.find(
-        (entry) => !play.album || wrappedKey(entry.title) === wrappedKey(play.album),
-      );
-    const file = track.files.find(
-      (file) => file.available && (!album || !file.albumId || file.albumId === album.id),
-    );
-    play.trackMbid ||= track.mbid;
-    play.durationMs ||= file?.durationMs;
-    const libraryAlbumId = file && (file.albumId ?? album?.id);
-    if (libraryAlbumId) {
-      play.libraryTrackId = track.id;
-      play.libraryAlbumId = libraryAlbumId;
-    }
+    applyLibraryArtistCredit(play, track);
+    const album = matchLibraryAlbumForPlay(play, track, lookup.albums);
+    attachLibraryFileMetadata(play, track, album);
     if (!album) continue;
-    const albumArtistName = artists.get(album.artistId)?.name || album.albumArtist || null;
-    if (albumArtistName) play.albumArtist = albumArtistName;
-    play.album ||= album.title;
-    play.albumMbid ||= album.releaseGroupMbid || null;
-    const cover = album.metadata?.images?.find((image) =>
-      /^https?:/.test(image.remoteUrl || image.url || ""),
-    );
-    play.artwork ||= cover?.remoteUrl || cover?.url;
-    if (includeGenres) {
-      play.genres = [
-        ...new Set([
-          ...(play.genres ?? []),
-          ...(genres.get(`tracks:${track.id}`) ?? []),
-          ...(genres.get(`albums:${album.id}`) ?? []),
-          ...(genres.get(`artists:${album.artistId}`) ?? []),
-        ]),
-      ];
-    }
+    applyLibraryAlbumDetails({
+      play,
+      track,
+      album,
+      artists: lookup.artists,
+      genres: lookup.genres,
+      includeGenres,
+    });
   }
 }
 

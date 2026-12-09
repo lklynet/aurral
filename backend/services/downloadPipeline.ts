@@ -3,6 +3,8 @@ import * as v from "valibot";
 import { asAppError } from "../../lib/errors.ts";
 import { getDownloadClient } from "./download/downloadClientSettings.ts";
 import { logger } from "./logger.ts";
+import { pipelinePayloadSchema } from "./pipelinePayloadSchema.ts";
+import { armPollSweep, pollParking } from "./downloadPollSweep.ts";
 import { downloadPipelineQueue } from "./jobs/queues.ts";
 import {
   downloadTracker,
@@ -34,6 +36,7 @@ import {
 import {
   getDownloadSourceNotConfiguredMessage,
   getEnabledDownloadSources,
+  isDownloadSourceEnabled,
   isAlbumGrabSource,
   isAlbumGrabSourceId,
   getSourceLabel,
@@ -50,7 +53,7 @@ import { processShareDownload } from "./shareLinks/download.ts";
 import { processPluginPipelinePayload } from "./plugins/pluginDownloadSource.ts";
 import {
   discardSourceWork as discardContractSourceWork,
-  isSourceContractId,
+  isSourceContractStep,
   processSourcePipelinePayload,
   type SourcePayload,
 } from "./download/sourcePipeline.ts";
@@ -61,6 +64,7 @@ import { removeLegacyDeemixDownload } from "./deemixSource.ts";
 import { recordTrackJobFailed, recordTrackJobWaiting } from "./aurralHistoryService.ts";
 import { SourceBusyError, type DownloadSource } from "./download/downloadSource.ts";
 import { finalizeQualityUpgradeFailure } from "./qualityUpgradeOutcome.ts";
+import { fillJobFromLibrary } from "./downloadJobs/fileReuse.ts";
 
 // Runs one step of a download job: it picks the next enabled source in
 // priority order and hands the step to that source's adapter. Every source
@@ -86,30 +90,13 @@ export type PipelinePayload = PipelineStep &
     busySince?: number | null;
     delaySeconds?: number;
     workerExits?: number;
+    parked?: boolean;
   };
-
-const pipelineStepSchema = v.looseObject({
-  jobId: v.string(),
-  phase: v.string(),
-  downloadAttemptId: v.nullish(v.string()),
-  playlistId: v.nullish(v.string()),
-  albumGroupJobIds: v.nullish(v.array(v.string())),
-});
-
-// Each source writes the rest of its step state and reads it back in its next step.
-export const pipelinePayloadSchema = v.custom<PipelinePayload>((input) =>
-  v.is(pipelineStepSchema, input),
-);
 
 const removeLegacyDownload = (payload: PipelinePayload) =>
   isNzbSource(payload.source)
     ? removeLegacyUsenetDownload(payload)
     : payload.source === "deemix" && removeLegacyDeemixDownload(payload);
-
-const isSourceContractStep = (
-  payload: PipelinePayload,
-): payload is Extract<PipelinePayload, { source: SourcePayload["source"] }> =>
-  isSourceContractId(payload.source);
 
 type SourceFields = Partial<
   Pick<
@@ -120,6 +107,7 @@ type SourceFields = Partial<
     | "manualSelection"
     | "allowedSources"
     | "albumGrab"
+    | "albumResearch"
     | "triedSources"
     | "sourceErrors"
     | "exhaustedSources"
@@ -131,7 +119,13 @@ export function enqueuePendingJobsWithoutBatch() {
   const activePipelineJobIds = new Set(
     downloadPipelineQueue
       .list()
-      .map((entry) => String(entry.payload?.jobId || "").trim())
+      .flatMap((entry) => [
+        entry.payload?.jobId,
+        ...(entry.payload?.albumResearch && Array.isArray(entry.payload.albumGroupJobIds)
+          ? entry.payload.albumGroupJobIds
+          : []),
+      ])
+      .map((id) => String(id || "").trim())
       .filter(Boolean),
   );
   let count = 0;
@@ -147,13 +141,29 @@ export function enqueuePendingJobsWithoutBatch() {
   return count;
 }
 
+// A file that reached the Library during the attempt, after the worker's
+// check before searching, fills the track instead of a failure.
+async function filledFromLibrary(job: DownloadJob) {
+  try {
+    return await fillJobFromLibrary(job);
+  } catch (error) {
+    logger.warn("downloads", "Could not check the Library before failing a track", {
+      jobId: job.id,
+      error: asAppError(error)?.message || String(error),
+    });
+    return false;
+  }
+}
+
 async function failJob(job: DownloadJob, message: string) {
   if (job.upgradeForJobId) {
     await finalizeQualityUpgradeFailure(job, message);
     return;
   }
-  downloadTracker.setFailed(job.id, message);
-  recordTrackJobFailed(job, message);
+  if (!(await filledFromLibrary(job))) {
+    downloadTracker.setFailed(job.id, message);
+    recordTrackJobFailed(job, message);
+  }
   try {
     const { downloadWorker } = await import("./downloadJobs/downloadWorker.ts");
     downloadWorker.wake(0);
@@ -171,7 +181,7 @@ async function failJob(job: DownloadJob, message: string) {
 // removed when another file is imported or the job ends another way. A
 // track denied in review can try its release again.
 async function parkHeldForReview(payload: PipelinePayload, job: DownloadJob | null | undefined) {
-  const held = payload?.heldForReview;
+  const held = payload.heldForReview;
   if (!job || !held?.sourcePath) return false;
   if (!(await fs.stat(held.sourcePath).catch(() => null))?.isFile()) return false;
   downloadTracker.updateDownloadMetadata(job.id, held.metadata || {});
@@ -193,7 +203,7 @@ const keepHeldForReview = (payload: PipelinePayload | null | undefined) =>
 // A step that ends leaves a file the job still keeps, as when the job went
 // back to wait for its next attempt.
 async function discardHeldForReview(payload: PipelinePayload) {
-  const held = payload?.heldForReview;
+  const held = payload.heldForReview;
   if (!held?.sourcePath) return;
   const job = downloadTracker.getJob(payload.jobId);
   if (job?.stagingPath === held.sourcePath || job?.heldForReview?.sourcePath === held.sourcePath)
@@ -201,11 +211,8 @@ async function discardHeldForReview(payload: PipelinePayload) {
   await discardHeldFile(payload.jobId, held);
 }
 
-function isSourceConfigured(sourceId: string) {
-  return getEnabledDownloadSources().some((source) => source.id === sourceId);
-}
-
 const sourceOrder = (payload: SourceFields): SourceOrder =>
+  payload.albumResearch ||
   (payload.jobId && downloadTracker.getJob(payload.jobId)?.requestKind === "album") ||
   (payload.albumGrab === true &&
     payload.upgrade === true &&
@@ -213,43 +220,51 @@ const sourceOrder = (payload: SourceFields): SourceOrder =>
     ? "album"
     : "track";
 
+function eligiblePipelineSources(payload: PipelinePayload) {
+  const allowedSources = Array.isArray(payload.allowedSources)
+    ? new Set(payload.allowedSources)
+    : null;
+  const job = payload.jobId ? downloadTracker.getJob(payload.jobId) : null;
+  return getEnabledDownloadSources(sourceOrder(payload)).filter(
+    (source) =>
+      (!allowedSources || allowedSources.has(source.id)) &&
+      (payload.albumGrab !== true || isAlbumGrabSource(source)) &&
+      servesRequest(source, job),
+  );
+}
+
 export function buildNextSourcePayload(
   payload: PipelinePayload,
   failedSource: string | null = null,
   reason: string | null = null,
 ): PipelinePayload | null {
-  if (payload?.manualSelection === true) return null;
-  const allowedSources = Array.isArray(payload?.allowedSources)
-    ? new Set(payload.allowedSources)
-    : null;
-  const job = payload.jobId ? downloadTracker.getJob(payload.jobId) : null;
-  const sources = getEnabledDownloadSources(sourceOrder(payload)).filter(
-    (source) =>
-      (!allowedSources || allowedSources.has(source.id)) &&
-      (payload?.albumGrab !== true || isAlbumGrabSource(source)) &&
-      servesRequest(source, job),
-  );
+  if (payload.manualSelection === true) return null;
+  const sources = eligiblePipelineSources(payload);
   if (sources.length === 0) return null;
-  const tried = new Set(Array.isArray(payload?.triedSources) ? payload.triedSources : []);
-  const sourceErrors = Array.isArray(payload?.sourceErrors) ? [...payload.sourceErrors] : [];
+  const tried = new Set(Array.isArray(payload.triedSources) ? payload.triedSources : []);
+  const sourceErrors = Array.isArray(payload.sourceErrors) ? [...payload.sourceErrors] : [];
   if (failedSource) {
     tried.add(failedSource);
     if (reason) {
       sourceErrors.push({
         source: failedSource,
-        message: String(reason || "").trim(),
+        message: String(reason).trim(),
       });
     }
   }
   const exhausted = new Set(
-    Array.isArray(payload?.exhaustedSources) ? payload.exhaustedSources : [],
+    Array.isArray(payload.exhaustedSources) ? payload.exhaustedSources : [],
   );
   const untried = sources.filter((source) => !tried.has(source.id));
   const next = untried.find((source) => !exhausted.has(source.id)) || untried[0];
   if (!next) return null;
-  const step = { ...payload, ...sourceSearchReset(), triedSources: [...tried], sourceErrors };
-  const { id } = next;
-  return { ...step, source: id };
+  return {
+    ...payload,
+    ...sourceSearchReset(),
+    triedSources: [...tried],
+    sourceErrors,
+    source: next.id,
+  };
 }
 
 const sourceSearchReset = () => ({
@@ -352,13 +367,13 @@ async function failOrTryNextSource(
 ) {
   const job = downloadTracker.getJob(sourceJob.id);
   if (!job) return null;
-  if (payload?.quickSearch === true && payload.source)
+  if (payload.quickSearch === true && payload.source)
     downloadTracker.recordQuickSearched(job.id, payload.source);
-  const nextPayload = buildNextSourcePayload(payload, payload?.source || "slskd", message);
+  const nextPayload = buildNextSourcePayload(payload, payload.source || "slskd", message);
   if (nextPayload) {
     logger.info("downloads", "Trying next download source", {
-      jobId: job?.id,
-      failedSource: payload?.source || "slskd",
+      jobId: job.id,
+      failedSource: payload.source || "slskd",
       nextSource: nextPayload.source,
       reason: message,
       ...logDetails,
@@ -366,13 +381,38 @@ async function failOrTryNextSource(
     downloadTracker.clearSlskdDispatched(job.id);
     return nextPayload;
   }
-  if (payload?.albumGrab === true) {
+  if (payload.albumGrab === true) {
     return fallbackAlbumGrabToTracks(payload, summarizeSourceErrors(payload, message));
   }
-  if (payload?.quickSearch === true) return searchByReleaseAfterQuickSearch(payload, job, message);
+  if (payload.quickSearch === true) return searchByReleaseAfterQuickSearch(payload, job, message);
   if (await parkHeldForReview(payload, job)) return null;
   await failJob(job, summarizeSourceErrors(payload, message));
   return null;
+}
+
+function scheduleBusyWaitStep(
+  payload: PipelinePayload,
+  next: PipelinePayload,
+  job: DownloadJob,
+  sourceId: string,
+  error: SourceBusyError,
+  since: number,
+): PipelinePayload {
+  if (!payload.busySince) {
+    logger.info("downloads", "Waiting for a busy download source", {
+      jobId: job.id,
+      source: sourceId,
+      reason: error.message,
+    });
+  }
+  recordTrackJobWaiting(job, `${error.message}. Aurral continues by itself.`);
+  const phase = next.phase === "search" && next.triedSources?.length ? "waiting" : next.phase;
+  return {
+    ...next,
+    phase,
+    busySince: since,
+    delaySeconds: Math.max(1, Math.ceil((error.retryAt - Date.now()) / 1000)),
+  };
 }
 
 // A source that asks for a break, like YouTube at its hourly limit, is tried
@@ -403,8 +443,9 @@ async function waitForBusySource(
     downloadTracker.clearSlskdDispatched(job.id);
     return next;
   }
-  if (payload.quickSearch === true)
+  if (payload.quickSearch === true) {
     return searchByReleaseAfterQuickSearch({ ...exhausted, source: null }, job, null);
+  }
   const since = payload.busySince || Date.now();
   if (!next || Date.now() - since >= BUSY_SOURCE_WAIT_LIMIT_MS) {
     return failOrTryNextSource(
@@ -413,19 +454,7 @@ async function waitForBusySource(
       `${error.message}. Aurral stopped waiting after ${BUSY_SOURCE_WAIT_LIMIT_MS / 3_600_000} hours`,
     );
   }
-  if (!payload.busySince)
-    logger.info("downloads", "Waiting for a busy download source", {
-      jobId: job.id,
-      source: source.id,
-      reason: error.message,
-    });
-  recordTrackJobWaiting(job, `${error.message}. Aurral continues by itself.`);
-  return {
-    ...next,
-    phase: next.phase === "search" && next.triedSources?.length ? "waiting" : next.phase,
-    busySince: since,
-    delaySeconds: Math.max(1, Math.ceil((error.retryAt - Date.now()) / 1000)),
-  };
+  return scheduleBusyWaitStep(payload, next, job, source.id, error, since);
 }
 
 // An album step that failed on every retry removes its work, blocks a
@@ -453,17 +482,17 @@ async function moveOnFromFailedAlbumStep(failed: PipelinePayload, message: strin
     0,
     ...held.map((job) => downloadTracker.recordAlbumGrabFailure(job.id)),
   );
-  if (failures >= MAX_FAILED_ALBUM_ATTEMPTS) {
+  if (payload.albumResearch || failures >= MAX_FAILED_ALBUM_ATTEMPTS) {
     return fallbackAlbumGrabToTracks(payload, summarizeSourceErrors(payload, message));
   }
-  returnUntriedAlbumGrabJobs(payload, held, `${ALBUM_GRAB_FAILED_REASON}: ${message}`, {
+  await returnUntriedAlbumGrabJobs(payload, held, `${ALBUM_GRAB_FAILED_REASON}: ${message}`, {
     retry: true,
   });
   return null;
 }
 
 export async function failPipelineJob(failed: PipelinePayload, message: string) {
-  const jobId = failed?.jobId;
+  const jobId = failed.jobId;
   if (!jobId) return null;
   keepHeldForReview(failed);
   const next = await failPipelineStep(failed, message);
@@ -471,31 +500,40 @@ export async function failPipelineJob(failed: PipelinePayload, message: string) 
   return next;
 }
 
+async function failAlbumGrabStep(payload: PipelinePayload, message: string) {
+  const next = isPipelinePayloadActive(payload)
+    ? await moveOnFromFailedAlbumStep(payload, message)
+    : null;
+  if (!next) {
+    await settleDroppedAlbumGrab(payload, null, `${ALBUM_GRAB_FAILED_REASON}: ${message}`);
+  }
+  if (next?.jobId !== payload.jobId) await discardHeldForReview(payload);
+  return next;
+}
+
+async function failSingleTrackStep(payload: PipelinePayload, job: DownloadJob, message: string) {
+  if (payload.manualSelection !== true && payload.phase !== "finalize") {
+    const next = await failOrTryNextSource(payload, job, message);
+    if (next) {
+      await discardSourceWork(payload);
+      return next;
+    }
+  } else if (!(await parkHeldForReview(payload, job))) {
+    await failJob(job, message);
+  }
+  await discardHeldForReview(payload);
+  return null;
+}
+
 async function failPipelineStep(failed: PipelinePayload, message: string) {
   const jobId = failed.jobId;
   const payload = failed.source
     ? failed
     : { ...failed, source: buildNextSourcePayload(failed)?.source ?? null };
-  if (payload.albumGrab === true) {
-    const next = isPipelinePayloadActive(payload)
-      ? await moveOnFromFailedAlbumStep(payload, message)
-      : null;
-    if (!next)
-      await settleDroppedAlbumGrab(payload, null, `${ALBUM_GRAB_FAILED_REASON}: ${message}`);
-    if (next?.jobId !== payload.jobId) await discardHeldForReview(payload);
-    return next;
-  }
+  if (payload.albumGrab === true) return failAlbumGrabStep(payload, message);
   const job = isPipelinePayloadActive(payload) ? downloadTracker.getJob(jobId) : null;
   if (job?.status === "downloading" || job?.status === "pending") {
-    if (payload.manualSelection !== true && payload.phase !== "finalize") {
-      const next = await failOrTryNextSource(payload, job, message);
-      if (next) {
-        await discardSourceWork(payload);
-        return next;
-      }
-    } else if (!(await parkHeldForReview(payload, job))) {
-      await failJob(job, message);
-    }
+    return failSingleTrackStep(payload, job, message);
   }
   await discardHeldForReview(payload);
   return null;
@@ -568,11 +606,11 @@ export async function settleDroppedAlbumGrab(
   const held = heldAlbumGrabJobs(payload).filter((job) => job.id !== nextPayload?.jobId);
   if (held.length === 0) return;
   if (isPipelinePayloadActive(payload)) await discardSourceWork(payload);
-  returnUntriedAlbumGrabJobs(payload, held, reason);
+  await returnUntriedAlbumGrabJobs(payload, held, reason);
 }
 
 export async function processPipelinePayload(payload: PipelinePayload) {
-  if (!payload || !payload.phase || !payload.jobId) {
+  if (!payload.phase || !payload.jobId) {
     throw new Error("Invalid pipeline payload");
   }
   keepHeldForReview(payload);
@@ -583,21 +621,171 @@ export async function processPipelinePayload(payload: PipelinePayload) {
   return nextPayload;
 }
 
-async function processSourcePayload(payload: PipelinePayload): Promise<PipelinePayload | null> {
-  if (!isPipelinePayloadActive(payload)) {
-    await discardSlskdSearch(payload);
-    // An import that stopped after its leading track landed runs again with no
-    // attempt left to import for, so it only lets go of its download.
-    const source = contractSource(payload.source);
-    if (
-      source &&
-      payload.albumGrab === true &&
-      payload.phase === "finalize" &&
-      downloadTracker.getJob(payload.jobId)?.status === "done"
-    )
-      await discardContractSourceWork(payload, source, { imported: true });
+async function cleanupInactivePipelinePayload(payload: PipelinePayload) {
+  await discardSlskdSearch(payload);
+  // An import that stopped after its leading track landed runs again with no
+  // attempt left to import for, so it only lets go of its download.
+  const source = contractSource(payload.source);
+  if (
+    source &&
+    payload.albumGrab === true &&
+    payload.phase === "finalize" &&
+    downloadTracker.getJob(payload.jobId)?.status === "done"
+  ) {
+    await discardContractSourceWork(payload, source, { imported: true });
+  }
+  return null;
+}
+
+function deferAlbumUpgradeIfAhead(payload: PipelinePayload): PipelinePayload | null {
+  if (
+    payload.albumGrab !== true ||
+    payload.upgrade !== true ||
+    (payload.phase !== "search" && payload.phase !== "waiting")
+  ) {
     return null;
   }
+  const waits = Number(payload.upgradeWaits) || 0;
+  if (waits >= MAX_RELEASE_WAITS || !downloadTracker.upgradeAttemptAhead(payload)) return null;
+  return {
+    ...payload,
+    phase: "waiting",
+    upgradeWaits: waits + 1,
+    delaySeconds: UPGRADE_WAIT_SECONDS,
+  };
+}
+
+async function assignInitialPipelineSource(
+  payload: PipelinePayload,
+  currentJob: DownloadJob | null,
+): Promise<PipelinePayload | null> {
+  const nextPayload = buildNextSourcePayload(payload, null, null);
+  if (!nextPayload && payload.albumGrab === true) {
+    const next = await fallbackAlbumGrabToTracks(payload, NO_ALBUM_SOURCE_REASON);
+    return next ? processSourcePayload(next) : null;
+  }
+  if (!nextPayload && payload.quickSearch === true && currentJob) {
+    const released = await searchByReleaseAfterQuickSearch(payload, currentJob, null);
+    return released?.quickSearch === false ? processSourcePayload(released) : released;
+  }
+  if (!nextPayload) {
+    const job = downloadTracker.getJob(payload.jobId);
+    if (job) await failJob(job, getNoSourceMessage(job));
+    return null;
+  }
+  return processSourcePayload({ ...nextPayload, workerExits: payload.workerExits });
+}
+
+async function resolveAlbumGrabReleaseStep(
+  payload: PipelinePayload,
+  currentJob: DownloadJob | null,
+): Promise<
+  { done: true; result: PipelinePayload | null } | { done: false; payload: PipelinePayload }
+> {
+  if (
+    payload.albumGrab !== true ||
+    !currentJob ||
+    (payload.phase !== "search" && payload.phase !== "finalize")
+  ) {
+    return { done: false, payload };
+  }
+  if (await attemptRelease(payload, currentJob)) {
+    const cleared = payload.releaseWaits
+      ? { ...payload, releaseWaits: null, delaySeconds: 0 }
+      : payload;
+    return { done: false, payload: cleared };
+  }
+  if (payload.phase === "search") return { done: true, result: null };
+  if (payload.releaseMbid) return { done: true, result: await awaitAttemptRelease(payload) };
+  return { done: false, payload };
+}
+
+async function dispatchContractSourceStep(
+  payload: Parameters<typeof processSourcePipelinePayload>[0],
+): Promise<PipelinePayload | null> {
+  if (await removeLegacyDownload(payload)) {
+    return { ...payload, ...sourceSearchReset(), source: payload.source };
+  }
+  const native = nativeDownloadSource(payload.source);
+  if (!native) return processPluginPipelinePayload(payload, { failOrTryNextSource });
+  if (!isDownloadSourceEnabled(native.id)) {
+    const job = downloadTracker.getJob(payload.jobId);
+    return job
+      ? failOrTryNextSource(payload, job, `${getSourceLabel(native.id)} is not configured`)
+      : null;
+  }
+  try {
+    return await processSourcePipelinePayload(payload, native, { failOrTryNextSource });
+  } catch (error) {
+    if (error instanceof SourceBusyError) return waitForBusySource(payload, native, error);
+    throw error;
+  }
+}
+
+async function dispatchAssignedPipelineSource(
+  payload: PipelinePayload,
+): Promise<PipelinePayload | null> {
+  if (payload.albumGrab === true && payload.source && !isAlbumGrabSourceId(payload.source)) {
+    const job = downloadTracker.getJob(payload.jobId);
+    return job
+      ? failOrTryNextSource(
+          payload,
+          job,
+          `${getSourceLabel(payload.source)} cannot download a release`,
+        )
+      : null;
+  }
+  if (isSourceContractStep(payload)) return dispatchContractSourceStep(payload);
+  if (payload.source !== "slskd") {
+    const job = downloadTracker.getJob(payload.jobId);
+    return job
+      ? failOrTryNextSource(payload, job, `Unknown download source: ${payload.source}`)
+      : null;
+  }
+  if (!slskdClient.isConfigured() || !isDownloadSourceEnabled("slskd")) {
+    const job = downloadTracker.getJob(payload.jobId);
+    return job ? failOrTryNextSource(payload, job, SLSKD_NOT_CONFIGURED_MESSAGE) : null;
+  }
+  return processSlskdPipelinePayload(payload, { failOrTryNextSource });
+}
+
+async function processSpecialSourcePayload(
+  payload: PipelinePayload,
+): Promise<{ handled: true; result: PipelinePayload | null } | { handled: false }> {
+  if (payload.source === "share") {
+    return { handled: true, result: await processShareDownload(payload) };
+  }
+  if (payload.source === "friend-library") {
+    const { processFriendLibraryDownload } = await import("./friendLibraries/friendCopy.ts");
+    return { handled: true, result: await processFriendLibraryDownload(payload) };
+  }
+  if (!isAnyDownloadSourceConfigured()) {
+    const job = downloadTracker.getJob(payload.jobId);
+    if (job) await failJob(job, getDownloadSourceNotConfiguredMessage());
+    return { handled: true, result: null };
+  }
+  return { handled: false };
+}
+
+function normalizeActivePipelinePayload(payload: PipelinePayload): PipelinePayload {
+  let next =
+    payload.phase === "waiting" ? { ...payload, phase: "search", delaySeconds: 0 } : payload;
+  if (next.busySince) next = { ...next, delaySeconds: 0 };
+  return next;
+}
+
+async function handleMissingAlbumReleaseMbid(
+  payload: PipelinePayload,
+): Promise<{ handled: true; result: PipelinePayload | null } | { handled: false }> {
+  if (payload.albumGrab !== true || payload.releaseMbid !== undefined) return { handled: false };
+  return {
+    handled: true,
+    result: payload.phase === "search" ? null : await awaitAttemptRelease(payload),
+  };
+}
+
+async function processSourcePayload(payload: PipelinePayload): Promise<PipelinePayload | null> {
+  if (!isPipelinePayloadActive(payload)) return cleanupInactivePipelinePayload(payload);
   if ((payload.workerExits ?? 0) >= MAX_WORKER_EXITS) {
     logger.warn("downloads", WORKER_EXITS_REASON, {
       jobId: payload.jobId,
@@ -609,105 +797,28 @@ async function processSourcePayload(payload: PipelinePayload): Promise<PipelineP
   const currentJob = downloadTracker.getJob(payload.jobId);
   const inactiveOwner = deferForInactiveOwner(payload, currentJob);
   if (inactiveOwner) return inactiveOwner;
-  if (payload.source === "share") return processShareDownload(payload);
-  if (payload.source === "friend-library") {
-    const { processFriendLibraryDownload } = await import("./friendLibraries/friendCopy.ts");
-    return processFriendLibraryDownload(payload);
-  }
-  if (!isAnyDownloadSourceConfigured()) {
-    const job = downloadTracker.getJob(payload.jobId);
-    if (job) {
-      await failJob(job, getDownloadSourceNotConfiguredMessage());
-    }
-    return null;
-  }
-  if (payload.albumGrab === true && payload.releaseMbid === undefined) {
-    return payload.phase === "search" ? null : awaitAttemptRelease(payload);
-  }
-  if (
-    payload.albumGrab === true &&
-    payload.upgrade === true &&
-    ["search", "waiting"].includes(payload.phase)
-  ) {
-    const waits = Number(payload.upgradeWaits) || 0;
-    if (waits < MAX_RELEASE_WAITS && downloadTracker.upgradeAttemptAhead(payload)) {
-      return {
-        ...payload,
-        phase: "waiting",
-        upgradeWaits: waits + 1,
-        delaySeconds: UPGRADE_WAIT_SECONDS,
-      };
-    }
-  }
-  if (payload.phase === "waiting") payload = { ...payload, phase: "search", delaySeconds: 0 };
-  if (payload.busySince) payload = { ...payload, delaySeconds: 0 };
-  if (!payload.source) {
-    const nextPayload = buildNextSourcePayload(payload, null, null);
-    if (!nextPayload && payload.albumGrab === true) {
-      return processSourcePayload(fallbackAlbumGrabToTracks(payload, NO_ALBUM_SOURCE_REASON));
-    }
-    if (!nextPayload && payload.quickSearch === true && currentJob) {
-      const released = await searchByReleaseAfterQuickSearch(payload, currentJob, null);
-      return released?.quickSearch === false ? processSourcePayload(released) : released;
-    }
-    if (!nextPayload) {
-      const job = downloadTracker.getJob(payload.jobId);
-      if (job) await failJob(job, getNoSourceMessage(job));
-      return null;
-    }
-    return processSourcePayload({ ...nextPayload, workerExits: payload.workerExits });
-  }
-  const { source, jobId } = payload;
-  if (payload.albumGrab === true && ["search", "finalize"].includes(payload.phase) && currentJob) {
-    if (await attemptRelease(payload, currentJob)) {
-      if (payload.releaseWaits) payload = { ...payload, releaseWaits: null, delaySeconds: 0 };
-    } else if (payload.phase === "search") {
-      return null;
-    } else if (payload.releaseMbid) {
-      return awaitAttemptRelease(payload);
-    }
-  }
-  if (payload.albumGrab === true && !isAlbumGrabSourceId(source)) {
-    const job = downloadTracker.getJob(payload.jobId);
-    return job
-      ? failOrTryNextSource(
-          payload,
-          job,
-          `${getSourceLabel(payload.source)} cannot download a release`,
-        )
-      : null;
-  }
-  if (isSourceContractStep(payload)) {
-    if (await removeLegacyDownload(payload))
-      return { ...payload, ...sourceSearchReset(), source: payload.source };
-    const native = nativeDownloadSource(payload.source);
-    if (!native) return processPluginPipelinePayload(payload, { failOrTryNextSource });
-    if (!isSourceConfigured(native.id)) {
-      const job = downloadTracker.getJob(payload.jobId);
-      return job
-        ? failOrTryNextSource(payload, job, `${getSourceLabel(native.id)} is not configured`)
-        : null;
-    }
-    try {
-      return await processSourcePipelinePayload(payload, native, { failOrTryNextSource });
-    } catch (error) {
-      if (error instanceof SourceBusyError) return waitForBusySource(payload, native, error);
-      throw error;
-    }
-  }
-  if (source !== "slskd") {
-    const job = downloadTracker.getJob(jobId);
-    return job ? failOrTryNextSource(payload, job, `Unknown download source: ${source}`) : null;
-  }
-  if (!slskdClient.isConfigured() || !isSourceConfigured("slskd")) {
-    const job = downloadTracker.getJob(payload.jobId);
-    return job ? failOrTryNextSource(payload, job, SLSKD_NOT_CONFIGURED_MESSAGE) : null;
-  }
-  return processSlskdPipelinePayload(payload, { failOrTryNextSource });
+  const special = await processSpecialSourcePayload(payload);
+  if (special.handled) return special.result;
+  const missingRelease = await handleMissingAlbumReleaseMbid(payload);
+  if (missingRelease.handled) return missingRelease.result;
+  const deferredUpgrade = deferAlbumUpgradeIfAhead(payload);
+  if (deferredUpgrade) return deferredUpgrade;
+  const activePayload = normalizeActivePipelinePayload(payload);
+  if (!activePayload.source) return assignInitialPipelineSource(activePayload, currentJob);
+  const releaseCheck = await resolveAlbumGrabReleaseStep(activePayload, currentJob);
+  if (releaseCheck.done) return releaseCheck.result;
+  return dispatchAssignedPipelineSource(releaseCheck.payload);
 }
 
 export async function continuePipeline(payload: PipelinePayload | null | undefined) {
   if (!payload) return;
   if (!isPipelinePayloadActive(payload)) return;
-  downloadPipelineQueue.enqueue(payload, { delayMs: Number(payload.delaySeconds || 0) * 1000 });
+  const parking = pollParking(payload);
+  if (parking) {
+    downloadPipelineQueue.enqueue({ ...payload, parked: true }, { runAt: parking.runAt });
+    armPollSweep(parking.source);
+    return;
+  }
+  const { parked: _parked, ...step } = payload;
+  downloadPipelineQueue.enqueue(step, { delayMs: Number(payload.delaySeconds || 0) * 1000 });
 }

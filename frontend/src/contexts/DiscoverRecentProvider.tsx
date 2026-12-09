@@ -143,70 +143,63 @@ function normalizeDiscoverPath(path: string | undefined) {
   return normalizedSearch ? `${normalizedPathname}?${normalizedSearch}` : normalizedPathname;
 }
 
+function safeDecodeSegment(value: string) {
+  try {
+    return decodeURIComponent(value);
+  } catch {
+    return value;
+  }
+}
+
+function buildArtistRecentLabel(pathname: string, state: DiscoverRouteState) {
+  if (/\/albums$/.test(pathname)) {
+    return state.artistName ? `${state.artistName} albums` : "Albums";
+  }
+  if (/\/appears-on$/.test(pathname)) {
+    return state.artistName ? `${state.artistName} appears on` : "Appears on";
+  }
+  if (state.artistName) return state.artistName;
+  const segment = pathname.split("/")[2];
+  return segment ? safeDecodeSegment(segment) : "Artist";
+}
+
+function buildSearchRecentLabel(params: URLSearchParams) {
+  const type = params.get("type");
+  if (type === "recommended") {
+    const tag = params.get("tag");
+    return tag ? `Because you like ${tag}` : "Recommended";
+  }
+  if (type === "tag") {
+    const query = params.get("q") || "";
+    const tag = query.startsWith("#") ? query.slice(1) : query;
+    return tag ? `#${tag}` : "Tag search";
+  }
+  const query = params.get("q");
+  return query ? safeDecodeSegment(query) : "Search";
+}
+
+const STATIC_RECENT_PREFIXES: readonly [string, string][] = [
+  ["/discover/playlists", "Playlists"],
+  ["/discover/recommended", "Recommended"],
+  ["/discover/trending", "Trending"],
+  ["/shows", "Shows"],
+  ["/playlists", "Playlist"],
+];
+
 function buildDiscoverRecentLabel(path: string, state: DiscoverRouteState = {}) {
   const [pathname = "", search = ""] = path.split("?");
-  const params = new URLSearchParams(search);
-
-  if (pathname.startsWith("/artist/")) {
-    if (/\/albums$/.test(pathname)) {
-      return state?.artistName ? `${state.artistName} albums` : "Albums";
-    }
-    if (/\/appears-on$/.test(pathname)) {
-      return state?.artistName ? `${state.artistName} appears on` : "Appears on";
-    }
-    if (state?.artistName) return state.artistName;
-    const segment = pathname.split("/")[2];
-    if (segment) {
-      try {
-        return decodeURIComponent(segment);
-      } catch {
-        return segment;
-      }
-    }
-    return "Artist";
-  }
-
-  if (pathname === "/search") {
-    const type = params.get("type");
-    if (type === "recommended") {
-      const tag = params.get("tag");
-      return tag ? `Because you like ${tag}` : "Recommended";
-    }
-    if (type === "tag") {
-      const query = params.get("q") || "";
-      const tag = query.startsWith("#") ? query.slice(1) : query;
-      return tag ? `#${tag}` : "Tag search";
-    }
-    const query = params.get("q");
-    if (query) {
-      try {
-        return decodeURIComponent(query);
-      } catch {
-        return query;
-      }
-    }
-    return "Search";
-  }
-
-  if (pathname.startsWith("/discover/playlists")) return "Playlists";
-  if (pathname.startsWith("/discover/recommended")) return "Recommended";
-  if (pathname.startsWith("/discover/trending")) return "Trending";
-  if (pathname.startsWith("/shows")) return "Shows";
-  if (pathname.startsWith("/playlists")) return "Playlist";
+  if (pathname.startsWith("/artist/")) return buildArtistRecentLabel(pathname, state);
+  if (pathname === "/search") return buildSearchRecentLabel(new URLSearchParams(search));
   if (pathname === "/library") return "Library";
-
+  const prefixMatch = STATIC_RECENT_PREFIXES.find(([prefix]) => pathname.startsWith(prefix));
+  if (prefixMatch) return prefixMatch[1];
   const segment = pathname.split("/").filter(Boolean).pop();
-  if (!segment) return "Page";
-  try {
-    return decodeURIComponent(segment);
-  } catch {
-    return segment;
-  }
+  return segment ? safeDecodeSegment(segment) : "Page";
 }
 
 function filterDiscoverRecentPages(pages: DiscoverRecentPage[]) {
   if (!Array.isArray(pages)) return [];
-  return pages.filter((entry) => isDiscoverRecentArtistPath(entry?.path));
+  return pages.filter((entry) => isDiscoverRecentArtistPath(entry.path));
 }
 
 function readDiscoverRecentPages() {
@@ -325,8 +318,8 @@ export function DiscoverRecentProvider({ children }: { children: ReactNode }) {
       setRecentPages((current) => {
         if (
           current[0]?.path === normalizedPath &&
-          current[0]?.label === label &&
-          JSON.stringify(current[0]?.state || {}) === JSON.stringify(pageState) &&
+          current[0].label === label &&
+          JSON.stringify(current[0].state) === JSON.stringify(pageState) &&
           current.length <= DISCOVER_RECENT_PAGES_LIMIT
         ) {
           return current;
@@ -372,10 +365,12 @@ export function DiscoverRecentProvider({ children }: { children: ReactNode }) {
   const [albumFromDiscover, setAlbumFromDiscover] = useState(() =>
     readSessionFlag(ALBUM_FROM_DISCOVER_KEY),
   );
+  if (!onSharedSection && albumFromDiscover !== onDiscoverSection) {
+    setAlbumFromDiscover(onDiscoverSection);
+  }
   useEffect(() => {
     if (onSharedSection) return;
     writeSessionFlag(ALBUM_FROM_DISCOVER_KEY, onDiscoverSection);
-    setAlbumFromDiscover(onDiscoverSection);
   }, [onDiscoverSection, onSharedSection]);
   const isDiscoverSectionActive = onSharedSection ? albumFromDiscover : onDiscoverSection;
 

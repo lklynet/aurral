@@ -1,6 +1,6 @@
 import { fork } from "node:child_process";
 import { EventEmitter } from "node:events";
-import type { Serializable } from "node:child_process";
+import { isRecord } from "../../lib/isRecord.ts";
 import type { PathMapping } from "./pathMappings.ts";
 import { resolveRuntimeEntry } from "./runtimeEntry.ts";
 
@@ -8,6 +8,20 @@ export type WatchMessage =
   | { type: "ready"; root: string }
   | { type: "change"; root: string; eventType: string; filename: string | null }
   | { type: "error"; message: string; code?: string | number };
+
+function isWatchMessage(message: unknown): message is WatchMessage {
+  if (!isRecord(message) || typeof message.type !== "string") return false;
+  if (message.type === "ready") return typeof message.root === "string";
+  if (message.type === "change") {
+    return (
+      typeof message.root === "string" &&
+      typeof message.eventType === "string" &&
+      (message.filename === null || typeof message.filename === "string")
+    );
+  }
+  if (message.type === "error") return typeof message.message === "string";
+  return false;
+}
 
 const WATCH_CHILD_ENTRY = resolveRuntimeEntry(import.meta.url, "./libraryWatchProcessChild.ts");
 const WATCH_CHILD_EXEC_ARGV = ["--max-semi-space-size=1"];
@@ -20,21 +34,22 @@ export function createIsolatedLibraryWatcher(
   onChange: (eventType: string, filename: string | null, root: string) => void,
   { forkImpl = fork }: { forkImpl?: typeof fork } = {},
 ) {
-  const watcher = new EventEmitter() as EventEmitter & { close: () => void };
+  let closed = false;
   const child = forkImpl(WATCH_CHILD_ENTRY, [root, JSON.stringify(pathMappings)], {
     execArgv: WATCH_CHILD_EXEC_ARGV,
     stdio: ["ignore", "ignore", "ignore", "ipc"],
     windowsHide: true,
   });
-  let closed = false;
 
-  watcher.close = () => {
-    if (closed) return;
-    closed = true;
-    // SIGTERM cannot interrupt a JS-blocked watcher setup on every platform.
-    if (child.exitCode == null && child.signalCode == null) child.kill("SIGKILL");
-    watcher.emit("close");
-  };
+  const watcher = Object.assign(new EventEmitter(), {
+    close() {
+      if (closed) return;
+      closed = true;
+      // SIGTERM cannot interrupt a JS-blocked watcher setup on every platform.
+      if (child.exitCode == null && child.signalCode == null) child.kill("SIGKILL");
+      watcher.emit("close");
+    },
+  });
 
   function fail(error: Error) {
     if (closed) return;
@@ -42,16 +57,16 @@ export function createIsolatedLibraryWatcher(
     watcher.emit("error", error);
   }
 
-  child.on("message", ((message: WatchMessage | null | undefined) => {
-    if (closed) return;
-    if (message?.type === "ready") {
+  child.on("message", (message) => {
+    if (closed || !isWatchMessage(message)) return;
+    if (message.type === "ready") {
       watcher.emit("ready", message.root);
-    } else if (message?.type === "change") {
+    } else if (message.type === "change") {
       onChange(message.eventType, message.filename, message.root);
-    } else if (message?.type === "error") {
+    } else {
       fail(Object.assign(new Error(message.message), { code: message.code }));
     }
-  }) as (message: Serializable) => void);
+  });
   child.on("error", fail);
   child.on("exit", (code, signal) => {
     fail(new Error(`Library watcher exited unexpectedly (${signal || code})`));

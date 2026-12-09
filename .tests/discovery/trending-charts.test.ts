@@ -27,11 +27,13 @@ const [
     refreshTrendingCharts,
     setTrendingRegion,
   },
+  libraryStore,
 ] = await setupIsolatedBackend(
   "trending-charts",
   () => import("../../backend/config/db-sqlite.ts"),
   () => import("../../backend/db/helpers/index.ts"),
   () => import("../../backend/services/discovery/trendingCharts.ts"),
+  () => import("../../backend/services/libraryMediaStore.ts"),
 );
 
 const DAY_MS = 24 * 60 * 60 * 1000;
@@ -441,4 +443,88 @@ test("a scheduled refresh retries right away when a chart is missing", async () 
     getTrendingCharts(USER_ID).albums?.map((album) => album.name),
     ["Record 1"],
   );
+});
+
+test("trending top songs and genre charts attach owned Library tracks when available", async () => {
+  await refreshAt(DAY_ONE);
+  const seedTrack = (id: number) => {
+    const artist = libraryStore.upsertLibraryArtist({
+      identityKey: `artist:${id}`,
+      name: `Artist ${id}`,
+    });
+    const album = libraryStore.upsertLibraryAlbum({
+      identityKey: `album:${id}`,
+      artistId: artist.id,
+      title: `Album ${id}`,
+    });
+    const track = libraryStore.upsertLibraryTrack({
+      identityKey: `track:${id}`,
+      title: `Song ${id}`,
+      artistName: `Artist ${id}`,
+    });
+    libraryStore.linkLibraryAlbumTrack({ albumId: album.id, trackId: track.id, trackNumber: 1 });
+    libraryStore.upsertLibraryMediaFile({
+      trackId: track.id,
+      albumId: album.id,
+      source: "aurral",
+      path: `/music/song-${id}.flac`,
+      format: "flac",
+    });
+    return track.id;
+  };
+  const ownedTopSongId = seedTrack(1);
+  libraryStore.upsertLibraryMediaFile({
+    trackId: ownedTopSongId,
+    source: "flow",
+    path: "/a-flow/song-1.mp3",
+    format: "mp3",
+  });
+  const flowOnlyArtist = libraryStore.upsertLibraryArtist({
+    identityKey: "artist:2",
+    name: "Artist 2",
+  });
+  const flowOnlyAlbum = libraryStore.upsertLibraryAlbum({
+    identityKey: "album:2",
+    artistId: flowOnlyArtist.id,
+    title: "Album 2",
+  });
+  const flowOnlyTrack = libraryStore.upsertLibraryTrack({
+    identityKey: "track:2",
+    title: "Song 2",
+    artistName: "Artist 2",
+  });
+  libraryStore.linkLibraryAlbumTrack({
+    albumId: flowOnlyAlbum.id,
+    trackId: flowOnlyTrack.id,
+    trackNumber: 1,
+  });
+  libraryStore.upsertLibraryMediaFile({
+    trackId: flowOnlyTrack.id,
+    albumId: flowOnlyAlbum.id,
+    source: "flow",
+    path: "/a-flow/song-2.mp3",
+    format: "mp3",
+  });
+  const ownedGenreSongId = seedTrack(501);
+
+  const charts = getTrendingCharts(USER_ID);
+  assert.deepEqual(
+    charts.songs?.items.map((item) => [item.trackName, item.owned?.libraryTrackId ?? null]),
+    [
+      ["Song 1", ownedTopSongId],
+      ["Song 2", null],
+      ["Song 3", null],
+    ],
+  );
+  assert.match(charts.songs?.items[0]?.owned?.streamPath ?? "", /^\/library\/stream\//);
+
+  const genre = getTrendingGenreChart(132);
+  assert.deepEqual(
+    genre?.items.map((item) => [item.trackName, item.owned?.libraryTrackId ?? null]),
+    [
+      ["Song 501", ownedGenreSongId],
+      ["Song 502", null],
+    ],
+  );
+  assert.match(genre?.items[0]?.owned?.streamPath ?? "", /^\/library\/stream\//);
 });

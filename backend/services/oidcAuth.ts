@@ -13,6 +13,33 @@ const STATE_TTL_MS = 10 * 60 * 1000;
 const EXCHANGE_TTL_MS = 60 * 1000;
 const OIDC_TRANSACTION_COOKIE = "aurral_oidc_transaction";
 export const OIDC_APP_REDIRECTS = ["aurralpocket://sso"] as const;
+const DESKTOP_OIDC_CALLBACK_PATH = "/api/auth/oidc/callback";
+
+const isValidLoopbackPort = (portValue: string): boolean => {
+  const port = Number(portValue);
+  return Number.isInteger(port) && port >= 1 && port <= 65535;
+};
+
+export function isLoopbackOidcRedirect(raw: string): boolean {
+  if (!raw || raw.length > 512) return false;
+  let url: URL;
+  try {
+    url = new URL(raw);
+  } catch {
+    return false;
+  }
+  const hasCleanParts = !url.search && !url.hash && !url.username && !url.password;
+  return (
+    url.protocol === "http:" &&
+    url.hostname === "127.0.0.1" &&
+    isValidLoopbackPort(url.port) &&
+    url.pathname === DESKTOP_OIDC_CALLBACK_PATH &&
+    hasCleanParts
+  );
+}
+
+export const isAllowedOidcAppRedirect = (raw: string): boolean =>
+  OIDC_APP_REDIRECTS.some((allowed) => allowed === raw) || isLoopbackOidcRedirect(raw);
 type DiscoveryConfig = Awaited<ReturnType<typeof OpenIdClient.discovery>>;
 type OidcTokens = Awaited<ReturnType<typeof OpenIdClient.authorizationCodeGrant>>;
 type OidcClaims = Partial<IDToken & UserInfoResponse>;
@@ -42,7 +69,7 @@ const pendingExchanges = new Map<
 let discoveryConfig: DiscoveryConfig | null = null;
 let discoveryKey = "";
 
-export type OidcApp = { redirect: (typeof OIDC_APP_REDIRECTS)[number]; codeChallenge: string };
+export type OidcApp = { redirect: string; codeChallenge: string };
 
 export type ExchangeRequest = {
   cookie: string | undefined;
@@ -240,12 +267,9 @@ async function fetchEffectiveClaims(oidc: DiscoveryConfig, tokens: OidcTokens, c
 
 function discoveryFailure(error: unknown) {
   const cause = error instanceof Error ? error.cause : undefined;
-  const reason =
-    cause instanceof Response
-      ? `HTTP ${cause.status}`
-      : cause instanceof Error
-        ? cause.message
-        : undefined;
+  let reason: string | undefined;
+  if (cause instanceof Response) reason = `HTTP ${cause.status}`;
+  else if (cause instanceof Error) reason = cause.message;
   return [error instanceof Error ? error.message : String(error), reason]
     .filter(Boolean)
     .join(": ");
@@ -438,6 +462,16 @@ function linkOidcIdentity(
 export const oidcCallbackDestination = (state: string | undefined) =>
   pendingLogins.get(state || "")?.app?.redirect ?? "/sso/complete";
 
+export const oidcCallbackRedirect = (
+  destination: string,
+  result: { code: string } | { error: string },
+) => {
+  const separator = isLoopbackOidcRedirect(destination) ? "?" : "#";
+  return "code" in result
+    ? `${destination}${separator}code=${encodeURIComponent(result.code)}`
+    : `${destination}${separator}error=${encodeURIComponent(result.error)}`;
+};
+
 export async function handleOidcCallback(
   query: Record<string, string>,
   cookie: string | undefined,
@@ -516,7 +550,10 @@ export function exchangeOidcCallback(
   if (pending.linked) {
     return { linked: true, user: pending.user };
   }
-  const session = createSession(pending.user!.id, request.ip, request.userAgent);
+  if (!pending.user) {
+    throw Object.assign(new Error("OIDC login session expired"), { status: 400 });
+  }
+  const session = createSession(pending.user.id, request.ip, request.userAgent);
   return {
     linked: false,
     token: session.token,

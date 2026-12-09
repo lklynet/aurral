@@ -39,7 +39,12 @@ const [
   { downloadTracker },
   { downloadWorker },
   { processSystemTask },
-  { clearScheduledLibraryScan, getScheduledLibraryScanJobId },
+  {
+    beginLibraryScanJob,
+    claimScheduledLibraryScanJob,
+    clearScheduledLibraryScan,
+    getScheduledLibraryScanJobId,
+  },
   { saveAppSettings },
 ] = await setupIsolatedBackend(
   "read-only-folders",
@@ -196,6 +201,45 @@ test("a scan says when it could not reach a read-only folder, and keeps that fol
   await mkdir(folder);
   assert.equal((await scanConfiguredLibrary()).readOnly.rootsMissed, 1);
   assert.equal(fileRow(filePath).length, 1);
+});
+
+async function runScheduledScan() {
+  const jobId = getScheduledLibraryScanJobId();
+  assert.ok(jobId != null, "adding a read-only folder schedules a scan");
+  assert.equal(claimScheduledLibraryScanJob(jobId), true);
+  const begun = beginLibraryScanJob(jobId, null);
+  return scanConfiguredLibrary({
+    includeReadOnly: begun.includeReadOnly,
+    changedPaths: begun.changedPaths,
+    force: begun.force,
+  });
+}
+
+test("adding a read-only folder scans only that folder", async () => {
+  const first = await makeFolder("added-first");
+  const firstSong = await makeTrack(first, "First Artist", "First Album", "First Song");
+  assert.equal(
+    (await callLibrary("POST", "/files/read-only-folders", { path: first })).status,
+    201,
+  );
+  await scanConfiguredLibrary();
+  clearScheduledLibraryScan();
+  assert.equal(fileRow(firstSong).length, 1);
+
+  // Only a scan of this folder would find a file that arrived after it was indexed.
+  const laterSong = await makeTrack(first, "First Artist", "First Album", "Later Song", 2);
+
+  const second = await makeFolder("added-second");
+  const secondSong = await makeTrack(second, "Second Artist", "Second Album", "Second Song");
+  assert.equal(
+    (await callLibrary("POST", "/files/read-only-folders", { path: second })).status,
+    201,
+  );
+
+  await runScheduledScan();
+
+  assert.equal(fileRow(secondSong).length, 1, "the folder that was added is scanned");
+  assert.deepEqual(fileRow(laterSong), [], "the folders already in the list are left alone");
 });
 
 test("a read-only folder cannot overlap the Library folder or another read-only folder", async () => {

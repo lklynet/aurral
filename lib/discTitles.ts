@@ -1,14 +1,12 @@
+const rawDiscSubtitle = (tags: unknown) => {
+  if (!tags || typeof tags !== "object") return null;
+  if ("discSubtitle" in tags) return tags.discSubtitle;
+  if ("discsubtitle" in tags) return tags.discsubtitle;
+  return null;
+};
+
 export const discSubtitle = (metadata: Record<string, unknown> | null | undefined) => {
-  const tags = metadata?.tags;
-  const [subtitle] = [
-    tags && typeof tags === "object"
-      ? "discSubtitle" in tags
-        ? tags.discSubtitle
-        : "discsubtitle" in tags
-          ? tags.discsubtitle
-          : null
-      : null,
-  ].flat();
+  const [subtitle] = [rawDiscSubtitle(metadata?.tags)].flat();
   return typeof subtitle === "string" ? subtitle.trim() : "";
 };
 

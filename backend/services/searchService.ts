@@ -7,6 +7,7 @@ import { getLibraryReadModelForAlbumReferences } from "./libraryReadModel.ts";
 import {
   searchAlbums as providerSearchAlbums,
   searchArtists as providerSearchArtists,
+  searchLabels as providerSearchLabels,
 } from "./providers/metadataProvider.ts";
 import {
   PRIMARY_RELEASE_TYPES as PRIMARY_RELEASE_TYPE_LIST,
@@ -86,14 +87,9 @@ function normalizeAlbumItem(item: ProviderAlbum) {
   };
 }
 
-function albumStatusesByReference(references: string[]) {
-  const statuses = new Map<string, "available" | "partial">();
-  if (!references.length) return statuses;
-  const { albums, tracks } = getLibraryReadModelForAlbumReferences({
-    source: "all",
-    availableOnly: false,
-    references,
-  });
+function countAlbumAvailability(
+  tracks: ReturnType<typeof getLibraryReadModelForAlbumReferences>["tracks"],
+) {
   const trackCounts = new Map<string, { total: number; available: number }>();
   for (const track of tracks) {
     const key = String(track.albumId);
@@ -102,6 +98,18 @@ function albumStatusesByReference(references: string[]) {
     if (track.available) current.available += 1;
     trackCounts.set(key, current);
   }
+  return trackCounts;
+}
+
+export function albumStatusesByReference(references: string[]) {
+  const statuses = new Map<string, "available" | "partial">();
+  if (!references.length) return statuses;
+  const { albums, tracks } = getLibraryReadModelForAlbumReferences({
+    source: "all",
+    availableOnly: false,
+    references,
+  });
+  const trackCounts = countAlbumAvailability(tracks);
   for (const album of albums) {
     const counts = trackCounts.get(String(album.id)) ?? { total: 0, available: 0 };
     const status: "available" | "partial" =
@@ -129,7 +137,7 @@ export async function searchArtists(query: unknown, limit: unknown = 24, offset:
     mbids: result.items.map((item) => item.id),
   });
   return {
-    scope: "artist",
+    scope: "artist" as const,
     query,
     count: result.count,
     offset: result.offset,
@@ -161,7 +169,7 @@ export async function searchAlbums(
     result.items.map((item) => item.id).filter((id): id is string => Boolean(id)),
   );
   return {
-    scope: "album",
+    scope: "album" as const,
     query,
     sort: normalizedSort,
     count: result.count,
@@ -211,7 +219,7 @@ export async function searchTags(query: unknown, limit: unknown = 24, offset: un
 
   if (!tag) {
     return {
-      scope: "tag",
+      scope: "tag" as const,
       query: "",
       count: 0,
       offset: offsetInt,
@@ -230,11 +238,37 @@ export async function searchTags(query: unknown, limit: unknown = 24, offset: un
     inLibrary: Boolean(artist.mbid && ownedArtists.has(artist.mbid)),
   }));
   return {
-    scope: "tag",
+    scope: "tag" as const,
     query: tag,
     count: offsetInt + items.length + (hasMore ? 1 : 0),
     offset: offsetInt,
     hasMore,
     items,
+  };
+}
+
+export async function searchLabels(query: unknown, limit: unknown = 24, offset: unknown = 0) {
+  const limitInt = parsePositiveInt(limit, 24);
+  const offsetInt = Math.max(0, Number.parseInt(String(offset), 10) || 0);
+  const result = await providerSearchLabels(String(query || "").trim(), {
+    limit: limitInt,
+    offset: offsetInt,
+  });
+  return {
+    scope: "label" as const,
+    query,
+    count: result.count,
+    offset: result.offset,
+    hasMore: result.offset + result.items.length < result.count,
+    items: result.items.map((item) => ({
+      type: "label" as const,
+      id: item.id,
+      name: item.name,
+      labelType: item.type,
+      country: item.country,
+      disambiguation: item.disambiguation || null,
+      releaseCount: item.releaseCount,
+      listeners: item.listeners,
+    })),
   };
 }

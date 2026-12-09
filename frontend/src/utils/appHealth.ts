@@ -39,7 +39,7 @@ export const getBootstrapStatus = () =>
       const preloadedPayload = preloaded ? await preloaded : null;
       const bootstrap =
         preloadedPayload && typeof preloadedPayload === "object" && "status" in preloadedPayload
-          ? (preloadedPayload as BootstrapPayload)
+          ? preloadedPayload
           : await parseResponse(healthClient.bootstrap.$get({}, { init: { signal } }));
       const username = bootstrap.user?.username;
       if (HOSTED && username && username !== activeServer?.username) {

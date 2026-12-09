@@ -61,9 +61,14 @@ test("a slow watcher setup is kept until it becomes ready", (t: import("vite-plu
   vi.advanceTimersByTime(10 * 60_000);
   assert.deepEqual([...child.signals], []);
   child.emit("message", { type: "ready", root: "/resolved-library" });
-  child.emit("message", { type: "change", eventType: "rename", filename: "album/track.flac" });
+  child.emit("message", {
+    type: "change",
+    root: "/resolved-library",
+    eventType: "rename",
+    filename: "album/track.flac",
+  });
   assert.deepEqual(readyRoots, ["/resolved-library"]);
-  assert.deepEqual(changes, [["rename", "album/track.flac", undefined]]);
+  assert.deepEqual(changes, [["rename", "album/track.flac", "/resolved-library"]]);
   assert.deepEqual([...child.signals], []);
 });
 
@@ -111,7 +116,12 @@ test("watcher failures are surfaced without affecting another root", () => {
       child.emit("exit", 1);
     }
     assert.equal(errors.length, 1);
-    healthy.emit("message", { type: "change", eventType: "change", filename: "track.flac" });
+    healthy.emit("message", {
+      type: "change",
+      root: "/good",
+      eventType: "change",
+      filename: "track.flac",
+    });
     assert.equal(changes.length, 1);
     watcher.close();
     other.close();

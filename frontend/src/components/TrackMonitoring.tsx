@@ -62,7 +62,7 @@ export function useTrackMonitoring({ canChange, onChanged }: TrackMonitoringOpti
     track: TrackRef,
     { aurral = false, hasFile = false, downloadPending = false }: TrackMenuOptions = {},
   ) => {
-    if (!aurral || !canChange || !Number.isInteger(Number(track?.id))) return null;
+    if (!aurral || !canChange || !Number.isInteger(Number(track.id))) return null;
     const monitored = isMonitored(track);
     if (!getMonitoringMenuAction({ monitored, hasMissing: !hasFile })) return null;
     return {
@@ -91,7 +91,9 @@ export function useTrackMonitoring({ canChange, onChanged }: TrackMonitoringOpti
         busyLabel="Stopping"
         busy={pending !== null}
         onCancel={() => setConfirming(null)}
-        onConfirm={() => apply(confirming as TrackRef, false)}
+        onConfirm={() => {
+          if (confirming) void apply(confirming, false);
+        }}
       />
     ),
   };

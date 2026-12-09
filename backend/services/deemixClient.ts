@@ -1,90 +1,125 @@
+import * as v from "valibot";
 import { dbOps } from "../db/helpers/index.ts";
 import type { StoredIntegrations } from "../db/helpers/settings.ts";
 import { normalizeBaseUrl, normalizeInteger } from "./usenetClientCommon.ts";
 import { http, type HttpOptions } from "../../lib/http.ts";
 import { asAppError } from "../../lib/errors.ts";
+import { lenient, lenientCount, lenientText, oneOrMany } from "./integrationData.ts";
 
 type DeemixConfig = NonNullable<StoredIntegrations["deemix"]>;
 
-interface DeemixUser {
-  name?: string;
-  can_stream_lossless?: boolean;
-  can_stream_hq?: boolean;
-}
+const deemixUserSchema = v.looseObject({
+  name: lenientText,
+  can_stream_lossless: lenient(v.boolean()),
+  can_stream_hq: lenient(v.boolean()),
+});
+type DeemixUser = v.InferOutput<typeof deemixUserSchema>;
 
-interface DeemixConnectResponse {
-  autologin?: boolean;
-  deezerAvailable?: boolean;
-  singleUser?: { arl?: string | null };
-  update?: { deemixVersion?: string };
-  currentUser?: DeemixUser;
-}
+const deemixConnectResponseSchema = v.fallback(
+  v.looseObject({
+    autologin: lenient(v.boolean()),
+    deezerAvailable: lenient(v.boolean()),
+    singleUser: lenient(v.looseObject({ arl: lenient(v.nullish(v.string())) })),
+    update: lenient(v.looseObject({ deemixVersion: lenientText })),
+    currentUser: lenient(deemixUserSchema),
+  }),
+  {},
+);
+type DeemixConnectResponse = v.InferOutput<typeof deemixConnectResponseSchema>;
 
-interface DeemixArtist {
-  name?: string;
-}
+const deemixArtistSchema = v.looseObject({ name: lenientText });
+const deemixAlbumRefSchema = v.looseObject({
+  id: lenientCount,
+  title: lenientText,
+  link: lenientText,
+});
+const deemixTrackSchema = v.looseObject({
+  id: lenientCount,
+  title: lenientText,
+  link: lenientText,
+  duration: lenient(v.number()),
+  readable: lenient(v.boolean()),
+  artist: lenient(deemixArtistSchema),
+  album: lenient(deemixAlbumRefSchema),
+});
+type DeemixTrack = v.InferOutput<typeof deemixTrackSchema>;
 
-interface DeemixAlbumRef {
-  id?: number | string;
-  title?: string;
-  link?: string;
-}
+const deemixAlbumTrackSchema = v.looseObject({
+  id: lenientCount,
+  title: lenientText,
+  link: lenientText,
+  duration: lenient(v.number()),
+  readable: lenient(v.boolean()),
+  artist: lenient(deemixArtistSchema),
+  album: lenient(deemixAlbumRefSchema),
+  type: lenientText,
+  track_position: lenient(v.number()),
+  disk_number: lenient(v.number()),
+});
+type DeemixAlbumTrack = v.InferOutput<typeof deemixAlbumTrackSchema>;
 
-interface DeemixTrack {
-  id?: number | string;
-  title?: string;
-  link?: string;
-  duration?: number;
-  readable?: boolean;
-  artist?: DeemixArtist;
-  album?: DeemixAlbumRef;
-}
+const deemixAlbumSchema = v.looseObject({
+  id: lenientCount,
+  title: lenientText,
+  link: lenientText,
+  artist: lenient(deemixArtistSchema),
+});
+type DeemixAlbum = v.InferOutput<typeof deemixAlbumSchema>;
 
-interface DeemixAlbumTrack extends DeemixTrack {
-  type?: string;
-  track_position?: number;
-  disk_number?: number;
-}
+const deemixSearchResponseSchema = <Schema extends v.GenericSchema>(item: Schema) =>
+  v.fallback(
+    v.looseObject({
+      error: lenientText,
+      data: lenient(v.array(item)),
+    }),
+    { error: undefined, data: undefined },
+  );
 
-interface DeemixAlbum {
-  id?: number | string;
-  title?: string;
-  link?: string;
-  artist?: DeemixArtist;
-}
+const deemixQueueItemSchema = v.looseObject({
+  uuid: lenientText,
+  status: lenientText,
+  type: lenientText,
+  files: lenient(v.array(v.looseObject({ path: lenientText }))),
+  errors: lenient(
+    v.array(
+      v.nullable(
+        v.union([
+          v.string(),
+          v.looseObject({ error: v.optional(v.unknown()), message: v.optional(v.unknown()) }),
+        ]),
+      ),
+    ),
+  ),
+  failed: lenient(v.number()),
+  downloaded: lenient(v.number()),
+});
 
-interface DeemixSearchResponse<T> {
-  error?: string;
-  data?: T[];
-}
+const deemixQueueResponseSchema = v.fallback(
+  v.looseObject({
+    queue: lenient(v.record(v.string(), deemixQueueItemSchema)),
+  }),
+  {},
+);
 
-interface DeemixQueueFile {
-  path?: string;
-}
+const deemixAddToQueueResponseSchema = v.fallback(
+  v.looseObject({
+    result: lenient(v.boolean()),
+    errid: lenientText,
+    data: lenient(v.looseObject({ obj: oneOrMany(deemixQueueItemSchema) })),
+  }),
+  {},
+);
 
-interface DeemixQueueItem {
-  uuid?: string;
-  status?: string;
-  type?: string;
-  files?: DeemixQueueFile[];
-  errors?: (string | { error?: unknown; message?: unknown } | null)[];
-  failed?: number;
-  downloaded?: number;
-}
-
-interface DeemixQueueResponse {
-  queue?: Record<string, DeemixQueueItem>;
-}
-
-interface DeemixAddToQueueResponse {
-  result?: boolean;
-  errid?: string;
-  data?: { obj?: DeemixQueueItem | DeemixQueueItem[] };
-}
-
-interface DeemixTracklistResponse extends DeemixAlbum {
-  tracks?: DeemixAlbumTrack[];
-}
+const deemixTracklistResponseSchema = v.fallback(
+  v.looseObject({
+    id: lenientCount,
+    title: lenientText,
+    link: lenientText,
+    artist: lenient(deemixArtistSchema),
+    tracks: lenient(v.array(deemixAlbumTrackSchema)),
+  }),
+  {},
+);
 
 interface DeemixConnectionResult {
   ok: boolean;
@@ -151,7 +186,7 @@ export const deemixSettings = Object.freeze({
 });
 
 function getSettings(config: DeemixConfig | null = null) {
-  const deemix = config || dbOps.getSettings()?.integrations?.deemix || {};
+  const deemix = config || dbOps.getSettings().integrations.deemix || {};
   const bitrate = normalizeInteger(deemix.bitrate, FLAC_BITRATE);
   return {
     enabled: deemix.enabled === true,
@@ -228,12 +263,12 @@ let connectionCache: {
   url: null,
 };
 
-async function request<T = unknown>(
+async function requestRaw(
   settings: DeemixSettings,
   method: string,
   path: string,
   options: Pick<HttpOptions, "query" | "body" | "timeoutMs"> = {},
-): Promise<T> {
+): Promise<unknown> {
   if (!settings.url) throw new Error("deemix URL is required");
   const response = await http.request(`${settings.url}${path}`, {
     method,
@@ -241,22 +276,32 @@ async function request<T = unknown>(
     ...options,
     headers: session.cookie ? { Cookie: session.cookie } : {},
   });
-  const setCookie = response.headers?.["set-cookie"];
+  const setCookie = response.headers["set-cookie"];
   if (setCookie) session.cookie = String(setCookie).split(";")[0] ?? "";
-  return response.data as T;
+  return response.data;
+}
+
+async function request<Schema extends v.GenericSchema>(
+  settings: DeemixSettings,
+  method: string,
+  path: string,
+  schema: Schema,
+  options: Pick<HttpOptions, "query" | "body" | "timeoutMs"> = {},
+): Promise<v.InferOutput<Schema>> {
+  return v.parse(schema, await requestRaw(settings, method, path, options));
 }
 
 function isLoggedIn(connected: DeemixConnectResponse) {
-  return connected?.autologin === false;
+  return connected.autologin === false;
 }
 
 async function connect(settings: DeemixSettings) {
   if (session.url !== settings.url) session = { url: settings.url, cookie: "" };
-  const first = await request<DeemixConnectResponse>(settings, "GET", "/api/connect");
-  const arl = String(first?.singleUser?.arl || "").trim();
+  const first = await request(settings, "GET", "/api/connect", deemixConnectResponseSchema);
+  const arl = String(first.singleUser?.arl || "").trim();
   if (isLoggedIn(first) || !arl) return first;
-  await request(settings, "POST", "/api/loginArl", { body: { arl }, timeoutMs: 45000 });
-  return request<DeemixConnectResponse>(settings, "GET", "/api/connect");
+  await requestRaw(settings, "POST", "/api/loginArl", { body: { arl }, timeoutMs: 45000 });
+  return request(settings, "GET", "/api/connect", deemixConnectResponseSchema);
 }
 
 async function requireSession(settings: DeemixSettings) {
@@ -267,22 +312,24 @@ async function requireSession(settings: DeemixSettings) {
   return connected;
 }
 
+const trimmedText = (value: unknown) => String(value || "").trim();
+
 function normalizeTrack(entry: DeemixTrack | undefined) {
-  const id = String(entry?.id || "").trim();
+  if (!entry) return null;
+  const id = trimmedText(entry.id);
   if (!id) return null;
-  const albumId = String(entry?.album?.id || "").trim();
+  const albumId = trimmedText(entry.album?.id);
+  const albumLink = trimmedText(entry.album?.link);
   return {
     id,
-    title: String(entry?.title || "").trim(),
-    artist: String(entry?.artist?.name || "").trim(),
-    album: String(entry?.album?.title || "").trim(),
+    title: trimmedText(entry.title),
+    artist: trimmedText(entry.artist?.name),
+    album: trimmedText(entry.album?.title),
     albumId,
-    albumUrl:
-      String(entry?.album?.link || "").trim() ||
-      (albumId ? `https://www.deezer.com/album/${albumId}` : ""),
-    durationSec: normalizeInteger(entry?.duration, 0),
-    url: String(entry?.link || "").trim() || `https://www.deezer.com/track/${id}`,
-    readable: entry?.readable !== false,
+    albumUrl: albumLink || (albumId ? `https://www.deezer.com/album/${albumId}` : ""),
+    durationSec: normalizeInteger(entry.duration, 0),
+    url: trimmedText(entry.link) || `https://www.deezer.com/track/${id}`,
+    readable: entry.readable !== false,
   };
 }
 
@@ -349,6 +396,52 @@ export class DeemixClient {
     return BITRATE_TIERS[this._getSettings().bitrate] || null;
   }
 
+  async _probeConnection(settings: DeemixSettings): Promise<DeemixConnectionResult> {
+    try {
+      const connected = await connect(settings);
+      const version = trimmedText(connected.update?.deemixVersion);
+      const suffix = version ? ` (v${version})` : "";
+      if (connected.deezerAvailable === false) {
+        return {
+          ok: false,
+          configured: true,
+          connected: true,
+          version,
+          message: `deemix cannot reach Deezer${suffix}`,
+        };
+      }
+      if (!isLoggedIn(connected)) {
+        return {
+          ok: false,
+          configured: true,
+          connected: true,
+          version,
+          message: `deemix is reachable${suffix} but not logged in. Sign in with your ARL in the deemix web UI.`,
+        };
+      }
+      const user = trimmedText(connected.currentUser?.name);
+      const unsupportedBitrate = describeBitrateSupport(connected.currentUser, settings.bitrate);
+      const connectedMessage = `deemix is connected${user ? ` as ${user}` : ""}${suffix}`;
+      return {
+        ok: true,
+        warning: !!unsupportedBitrate,
+        configured: true,
+        connected: true,
+        version,
+        message: unsupportedBitrate
+          ? `${connectedMessage}. ${unsupportedBitrate}`
+          : connectedMessage,
+      };
+    } catch (error) {
+      return {
+        ok: false,
+        configured: true,
+        connected: false,
+        message: asAppError(error)?.message || "Failed to reach deemix",
+      };
+    }
+  }
+
   async testConnection({ force = false } = {}) {
     const settings = this._getSettings();
     if (!settings.enabled) {
@@ -365,50 +458,7 @@ export class DeemixClient {
     ) {
       return connectionCache.result;
     }
-    let result: DeemixConnectionResult;
-    try {
-      const connected = await connect(settings);
-      const version = String(connected?.update?.deemixVersion || "").trim();
-      const suffix = version ? ` (v${version})` : "";
-      if (connected?.deezerAvailable === false) {
-        result = {
-          ok: false,
-          configured: true,
-          connected: true,
-          version,
-          message: `deemix cannot reach Deezer${suffix}`,
-        };
-      } else if (!isLoggedIn(connected)) {
-        result = {
-          ok: false,
-          configured: true,
-          connected: true,
-          version,
-          message: `deemix is reachable${suffix} but not logged in. Sign in with your ARL in the deemix web UI.`,
-        };
-      } else {
-        const user = String(connected?.currentUser?.name || "").trim();
-        const unsupportedBitrate = describeBitrateSupport(connected?.currentUser, settings.bitrate);
-        const connectedMessage = `deemix is connected${user ? ` as ${user}` : ""}${suffix}`;
-        result = {
-          ok: true,
-          warning: !!unsupportedBitrate,
-          configured: true,
-          connected: true,
-          version,
-          message: unsupportedBitrate
-            ? `${connectedMessage}. ${unsupportedBitrate}`
-            : connectedMessage,
-        };
-      }
-    } catch (error) {
-      result = {
-        ok: false,
-        configured: true,
-        connected: false,
-        message: asAppError(error)?.message || "Failed to reach deemix",
-      };
-    }
+    const result = await this._probeConnection(settings);
     connectionCache = { checkedAt: Date.now(), result, url: settings.url };
     return result;
   }
@@ -418,12 +468,18 @@ export class DeemixClient {
     if (!term) return [];
     const settings = this._getSettings();
     await requireSession(settings);
-    const data = await request<DeemixSearchResponse<DeemixTrack>>(settings, "GET", "/api/search", {
-      query: { term, type: "track", start: 0, nb: Math.min(Math.max(limit, 1), 50) },
-      timeoutMs: 45000,
-    });
-    if (data?.error) throw new Error(`deemix search failed: ${data.error}`);
-    return (Array.isArray(data?.data) ? data.data : [])
+    const data = await request(
+      settings,
+      "GET",
+      "/api/search",
+      deemixSearchResponseSchema(deemixTrackSchema),
+      {
+        query: { term, type: "track", start: 0, nb: Math.min(Math.max(limit, 1), 50) },
+        timeoutMs: 45000,
+      },
+    );
+    if (data.error) throw new Error(`deemix search failed: ${data.error}`);
+    return (Array.isArray(data.data) ? data.data : [])
       .map(normalizeTrack)
       .filter((entry) => entry !== null);
   }
@@ -433,12 +489,18 @@ export class DeemixClient {
     if (!term) return [];
     const settings = this._getSettings();
     await requireSession(settings);
-    const data = await request<DeemixSearchResponse<DeemixAlbum>>(settings, "GET", "/api/search", {
-      query: { term, type: "album", start: 0, nb: Math.min(Math.max(limit, 1), 50) },
-      timeoutMs: 45000,
-    });
-    if (data?.error) throw new Error(`deemix album search failed: ${data.error}`);
-    return (Array.isArray(data?.data) ? data.data : [])
+    const data = await request(
+      settings,
+      "GET",
+      "/api/search",
+      deemixSearchResponseSchema(deemixAlbumSchema),
+      {
+        query: { term, type: "album", start: 0, nb: Math.min(Math.max(limit, 1), 50) },
+        timeoutMs: 45000,
+      },
+    );
+    if (data.error) throw new Error(`deemix album search failed: ${data.error}`);
+    return (Array.isArray(data.data) ? data.data : [])
       .map(normalizeAlbum)
       .filter((entry) => entry !== null);
   }
@@ -446,15 +508,21 @@ export class DeemixClient {
   async getAlbum(albumId: string) {
     const settings = this._getSettings();
     await requireSession(settings);
-    const data = await request<DeemixTracklistResponse>(settings, "GET", "/api/getTracklist", {
-      query: { type: "album", id: albumId.trim() },
-      timeoutMs: 45000,
-    });
+    const data = await request(
+      settings,
+      "GET",
+      "/api/getTracklist",
+      deemixTracklistResponseSchema,
+      {
+        query: { type: "album", id: albumId.trim() },
+        timeoutMs: 45000,
+      },
+    );
     return {
-      title: String(data?.title || "").trim(),
-      artist: String(data?.artist?.name || "").trim(),
-      tracks: (Array.isArray(data?.tracks) ? data.tracks : [])
-        .filter((entry) => entry?.type !== "disc_separator")
+      title: String(data.title || "").trim(),
+      artist: String(data.artist?.name || "").trim(),
+      tracks: (Array.isArray(data.tracks) ? data.tracks : [])
+        .filter((entry) => entry.type !== "disc_separator")
         .map(normalizeAlbumTrack)
         .filter((entry) => entry !== null),
     };
@@ -482,24 +550,33 @@ export class DeemixClient {
   async _addQueueItem(url: string, fallbackUuid: string) {
     const settings = this._getSettings();
     const connected = await requireSession(settings);
-    const data = await request<DeemixAddToQueueResponse>(settings, "POST", "/api/addToQueue", {
-      body: { url, bitrate: settings.bitrate },
-      timeoutMs: 60000,
-    });
-    if (data?.result !== true) {
-      throw new Error(
-        describeAddToQueueError(data?.errid, connected?.currentUser, settings.bitrate),
-      );
+    const data = await request(
+      settings,
+      "POST",
+      "/api/addToQueue",
+      deemixAddToQueueResponseSchema,
+      {
+        body: { url, bitrate: settings.bitrate },
+        timeoutMs: 60000,
+      },
+    );
+    if (data.result !== true) {
+      throw new Error(describeAddToQueueError(data.errid, connected.currentUser, settings.bitrate));
     }
-    const queued = Array.isArray(data?.data?.obj) ? data.data.obj[0] : data?.data?.obj;
+    const queued = Array.isArray(data.data?.obj) ? data.data.obj[0] : data.data?.obj;
     // A track already in the queue comes back without an object, so fall back to
     // the uuid deemix derives from the track and bitrate.
     return String(queued?.uuid || "").trim() || fallbackUuid;
   }
 
   async getQueue() {
-    const data = await request<DeemixQueueResponse>(this._getSettings(), "GET", "/api/getQueue");
-    if (!data?.queue || typeof data.queue !== "object") throw new Error("deemix sent no queue");
+    const data = await request(
+      this._getSettings(),
+      "GET",
+      "/api/getQueue",
+      deemixQueueResponseSchema,
+    );
+    if (!data.queue || typeof data.queue !== "object") throw new Error("deemix sent no queue");
     return data.queue;
   }
 
@@ -507,7 +584,7 @@ export class DeemixClient {
     const id = String(uuid || "").trim();
     if (!id) return false;
     const settings = this._getSettings();
-    await request(settings, "POST", "/api/removeFromQueue", { query: { uuid: id } });
+    await requestRaw(settings, "POST", "/api/removeFromQueue", { query: { uuid: id } });
     return true;
   }
 }

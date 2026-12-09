@@ -7,20 +7,20 @@ import { Image } from "astro:assets";
 import { Card, CardGrid } from "@astrojs/starlight/components";
 import discoverShot from "../../../../web/screenshots/discover.webp";
 
-Aurral is a self-hosted music app that handles discovery, downloads, library management, and playback as a desktop app or in one Docker container. It finds artists you don't have yet, grabs tracks for your flows and imported playlists, verifies and tags the files, and plays everything in [Aurral Desktop](/using/desktop/), in the browser, at [music.aurral.org](/using/music-aurral-org/), or in any Subsonic app.
+Aurral is a self-hosted music app that finds new music, downloads it, manages your Library, and plays it — either as a desktop app or in a single Docker container. You can listen in [Aurral Desktop](/using/desktop/), in your browser, at [music.aurral.org](/using/music-aurral-org/), or in any Subsonic app.
 
 <Image src={discoverShot} alt="Aurral Discover page" loading="eager" fetchpriority="high" />
 
 ## Get started
 
-1. Run [Aurral Desktop](/using/desktop/) on macOS, Windows, or Linux, or [install Aurral with Docker](/getting-started/docker/).
-2. [Set up the shared filesystem](/getting-started/storage/) if you're connecting other downloaders or media servers on Docker.
-3. [Complete first-run setup](/getting-started/first-run/).
-4. Connect whatever optional services you actually want, or skip all of them and just start listening.
+1. Grab [Aurral Desktop](/using/desktop/) on macOS, Windows, or Linux, or [install Aurral with Docker](/getting-started/docker/).
+2. If you're running Docker alongside other downloaders or media servers, [set up a shared media folder](/getting-started/storage/).
+3. Walk through [first-run setup](/getting-started/first-run/).
+4. Connect any optional services you want — or skip them all and start listening.
 
-## How Aurral fits
+## Works on its own, plays nice with others
 
-Aurral manages its own Library folder and can also index read-only folders you don't want touched. Everything in Aurral works standalone with nothing else connected. If you already run Navidrome, Plex, or Jellyfin, point them at the Library folder and Aurral's M3U playlist files and they pick everything up automatically.
+Everything in Aurral works out of the box with nothing else connected. Aurral manages its own Library folder and can also read existing music folders without touching them. If you already use Navidrome, Plex, or Jellyfin, point them at your Library folder and Aurral's M3U playlists and they'll pick everything up automatically.
 
 ## Essential guides
 
@@ -51,7 +51,7 @@ Aurral manages its own Library folder and can also index read-only folders you d
 ## Links
 
 - [aurral.org](https://aurral.org)
-- [Aurral Desktop](https://aurral.org/desktop)
+- [Aurral Desktop](https://aurral.org/download)
 - [Aurral Connect](https://aurral.org/connect)
 - [Aurral Pocket](https://github.com/dylfrancis/aurral-pocket)
 - [AurralBrainz](https://github.com/lklynet/aurralbrainz)

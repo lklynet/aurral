@@ -23,6 +23,20 @@ function useLibraryTrack(entry: QueueEntry | null) {
   return { track, library: data?.library };
 }
 
+function buildFallbackEntity(entry: QueueEntry) {
+  return {
+    id: entry.libraryTrackId ?? null,
+    available: true,
+    title: entry.title,
+    artistName: entry.artist,
+    albumName: entry.album,
+    streamFormat: entry.streamFormat,
+    quality: typeof entry.quality === "string" ? null : entry.quality,
+    durationMs: entry.durationMs,
+    mbid: entry.trackMbid,
+  };
+}
+
 export default function PlayerInfoDialog({
   info,
   onClose,
@@ -33,37 +47,22 @@ export default function PlayerInfoDialog({
   const entry = info?.entry ?? null;
   const { track, library } = useLibraryTrack(entry);
 
-  return (
-    <LibraryInfoModal
-      item={
-        entry
-          ? {
-              kind: "track",
-              source: "player",
-              entity: track ?? {
-                id: entry.libraryTrackId ?? null,
-                available: true,
-                title: entry.title,
-                artistName: entry.artist,
-                albumName: entry.album,
-                streamFormat: entry.streamFormat,
-                quality: typeof entry.quality === "string" ? null : entry.quality,
-                durationMs: entry.durationMs,
-                mbid: entry.trackMbid,
-              },
-              album: track
-                ? library?.albums.find((candidate) => candidate.id === entry.libraryAlbumId)
-                : undefined,
-              artist: track
-                ? library?.artists.find((candidate) => candidate.id === entry.libraryArtistId)
-                : undefined,
-              trackNumber: track?.albums?.find(
-                (candidate) => String(candidate.albumId) === String(entry.libraryAlbumId),
-              )?.trackNumber,
-            }
-          : null
+  const item = entry
+    ? {
+        kind: "track" as const,
+        source: "player" as const,
+        entity: track ?? buildFallbackEntity(entry),
+        album: track
+          ? library?.albums.find((candidate) => candidate.id === entry.libraryAlbumId)
+          : undefined,
+        artist: track
+          ? library?.artists.find((candidate) => candidate.id === entry.libraryArtistId)
+          : undefined,
+        trackNumber: track?.albums.find(
+          (candidate) => String(candidate.albumId) === String(entry.libraryAlbumId),
+        )?.trackNumber,
       }
-      onClose={onClose}
-    />
-  );
+    : null;
+
+  return <LibraryInfoModal item={item} onClose={onClose} />;
 }

@@ -84,7 +84,7 @@ const INVALID_GRANT = "invalid_grant";
 const playlistTrackCache = createCache<SpotifyPlaylistItem[]>(2 * 60, 200);
 const playlistTrackInflight = new Map<string, Promise<SpotifyPlaylistItem[]>>();
 const playlistTrackGeneration = new Map<string, number>();
-const tokenRefreshInflight: InflightRequests = new Map();
+const tokenRefreshInflight: InflightRequests<SpotifyConnection> = new Map();
 
 const getPlaylistTrackGeneration = (userId: number | string | undefined) =>
   playlistTrackGeneration.get(String(userId)) || 0;
@@ -217,11 +217,13 @@ const refreshConnection = (
     if (!current) throw createAuthRequiredError("Spotify is not connected");
     if (
       current.accessToken !== latest?.accessToken ||
-      current.refreshToken !== latest?.refreshToken
+      current.refreshToken !== latest.refreshToken
     ) {
       return current;
     }
-    return spotifyConnectionStore.updateTokens(userId, renewed)!;
+    const updated = spotifyConnectionStore.updateTokens(userId, renewed);
+    if (!updated) throw createAuthRequiredError("Spotify is not connected");
+    return updated;
   });
 
 async function getValidConnection(userId: number | undefined) {
@@ -260,32 +262,51 @@ async function sendSpotifyRequest(url: URL, accessToken: string) {
   return send();
 }
 
-async function spotifyRequest(
-  userId: number | undefined,
+function buildSpotifyRequestUrl(
   path: string | null,
-  { searchParams, url: absoluteUrl }: SpotifyRequestOptions = {},
-): Promise<unknown> {
-  const connection = await getValidConnection(userId);
+  { searchParams, url: absoluteUrl }: SpotifyRequestOptions,
+) {
   const url = absoluteUrl ? new URL(absoluteUrl) : new URL(`${SPOTIFY_API_BASE}${path}`);
   if (!absoluteUrl && searchParams && typeof searchParams === "object") {
     for (const [key, value] of Object.entries(searchParams)) {
-      if (value == null || value === "") continue;
-      url.searchParams.set(key, String(value));
+      const text = String(value);
+      if (text === "") continue;
+      url.searchParams.set(key, text);
     }
   }
+  return url;
+}
+
+async function retrySpotifyOnUnauthorized(
+  userId: number | undefined,
+  url: URL,
+  connection: SpotifyConnection,
+) {
+  const latest = spotifyConnectionStore.getConnection(userId);
+  let nextConnection: SpotifyConnection;
+  try {
+    nextConnection =
+      latest?.accessToken && latest.accessToken !== connection.accessToken
+        ? latest
+        : await refreshConnection(userId, connection.refreshToken, { force: true });
+  } catch (error) {
+    throw refreshFailure(userId, connection, error);
+  }
+  const response = await sendSpotifyRequest(url, nextConnection.accessToken);
+  return { response, nextConnection };
+}
+
+async function spotifyRequest(
+  userId: number | undefined,
+  path: string | null,
+  options: SpotifyRequestOptions = {},
+): Promise<unknown> {
+  const connection = await getValidConnection(userId);
+  const url = buildSpotifyRequestUrl(path, options);
   let response = await sendSpotifyRequest(url, connection.accessToken);
   let nextConnection = connection;
   if (response.status === 401) {
-    const latest = spotifyConnectionStore.getConnection(userId);
-    try {
-      nextConnection =
-        latest?.accessToken && latest.accessToken !== connection.accessToken
-          ? latest
-          : await refreshConnection(userId, connection.refreshToken, { force: true });
-    } catch (error) {
-      throw refreshFailure(userId, connection, error);
-    }
-    response = await sendSpotifyRequest(url, nextConnection.accessToken);
+    ({ response, nextConnection } = await retrySpotifyOnUnauthorized(userId, url, connection));
   }
   if (!response.ok) {
     const body = await response.text().catch(() => "");
@@ -304,6 +325,56 @@ async function spotifyRequest(
   return response.json();
 }
 
+function isSpotifyPageIncomplete({
+  nextUrl,
+  pageItemCount,
+  continuations,
+  playlistId,
+  offset,
+  itemsSoFar,
+  pageTotal,
+  total,
+}: {
+  nextUrl: string | null;
+  pageItemCount: number;
+  continuations: Set<string>;
+  playlistId?: string;
+  offset: number | null;
+  itemsSoFar: number;
+  pageTotal: number | null;
+  total: number | null;
+}) {
+  if (nextUrl && (pageItemCount === 0 || continuations.has(nextUrl))) return true;
+  if (!playlistId) return false;
+  if (offset !== null && offset !== itemsSoFar) return true;
+  if (pageTotal !== total) return true;
+  return Boolean(nextUrl && total !== null && itemsSoFar + pageItemCount >= total);
+}
+
+async function fetchSpotifyPage<Item extends v.GenericSchema>(
+  userId: number | undefined,
+  path: string,
+  pageSchema: ReturnType<typeof spotifyPageSchema<Item>>,
+  nextUrl: string | null,
+  searchParams: SpotifyRequestOptions["searchParams"],
+): Promise<{
+  pageItems: v.InferOutput<Item>[];
+  offset: number | null;
+  pageTotal: number | null;
+  nextUrl: string | null;
+}> {
+  const response: unknown = nextUrl
+    ? await spotifyRequest(userId, null, { url: nextUrl })
+    : await spotifyRequest(userId, path, { searchParams });
+  const payload = v.parse(pageSchema, response);
+  return {
+    pageItems: payload?.items ?? [],
+    offset: payload?.offset ?? null,
+    pageTotal: payload?.total ?? null,
+    nextUrl: payload?.next || null,
+  };
+}
+
 async function fetchAllPages<Item extends v.GenericSchema>(
   userId: number | undefined,
   path: string,
@@ -315,31 +386,36 @@ async function fetchAllPages<Item extends v.GenericSchema>(
   const continuations = new Set<string>();
   let nextUrl: string | null = null;
   let total: number | null = null;
-  while (true) {
-    const response: unknown = nextUrl
-      ? await spotifyRequest(userId, null, { url: nextUrl })
-      : await spotifyRequest(userId, path, { searchParams });
-    const payload = v.parse(pageSchema, response);
-    const pageItems = payload?.items ?? [];
-    const offset = payload?.offset ?? null;
-    const pageTotal = payload?.total ?? null;
-    if (continuations.size === 0) total = pageTotal;
-    nextUrl = payload?.next || null;
-    const incomplete =
-      (nextUrl && (!pageItems.length || continuations.has(nextUrl))) ||
-      (playlistId &&
-        ((offset !== null && offset !== items.length) ||
-          pageTotal !== total ||
-          (nextUrl && total !== null && items.length + pageItems.length >= total)));
-    if (incomplete) {
+  for (;;) {
+    const page: Awaited<ReturnType<typeof fetchSpotifyPage<Item>>> = await fetchSpotifyPage(
+      userId,
+      path,
+      pageSchema,
+      nextUrl,
+      searchParams,
+    );
+    if (continuations.size === 0) total = page.pageTotal;
+    nextUrl = page.nextUrl;
+    if (
+      isSpotifyPageIncomplete({
+        nextUrl,
+        pageItemCount: page.pageItems.length,
+        continuations,
+        playlistId,
+        offset: page.offset,
+        itemsSoFar: items.length,
+        pageTotal: page.pageTotal,
+        total,
+      })
+    ) {
       throw createIncompletePlaylistError(
         playlistId ?? path,
         total,
-        items.length + pageItems.length,
+        items.length + page.pageItems.length,
       );
     }
-    onPage?.({ offset, total: pageTotal, itemCount: pageItems.length });
-    for (const entry of pageItems) items.push(entry);
+    onPage?.({ offset: page.offset, total: page.pageTotal, itemCount: page.pageItems.length });
+    for (const entry of page.pageItems) items.push(entry);
     if (!nextUrl) break;
     continuations.add(nextUrl);
   }

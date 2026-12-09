@@ -205,17 +205,18 @@ function drawLine(context: CanvasRenderingContext2D, line: Line, alpha = 1) {
   context.globalAlpha = 1;
 }
 
+function mediaDimensions(image: HTMLImageElement | HTMLVideoElement | HTMLCanvasElement) {
+  if (image instanceof HTMLImageElement) return [image.naturalWidth, image.naturalHeight] as const;
+  if (image instanceof HTMLVideoElement) return [image.videoWidth, image.videoHeight] as const;
+  return [image.width, image.height] as const;
+}
+
 function drawCover(
   context: CanvasRenderingContext2D,
   image: HTMLImageElement | HTMLVideoElement | HTMLCanvasElement,
   box: Box,
 ) {
-  const [width, height] =
-    image instanceof HTMLImageElement
-      ? [image.naturalWidth, image.naturalHeight]
-      : image instanceof HTMLVideoElement
-        ? [image.videoWidth, image.videoHeight]
-        : [image.width, image.height];
+  const [width, height] = mediaDimensions(image);
   if (!width || !height) return;
   const scale = Math.max(box.w / width, box.h / height);
   const sw = box.w / scale;
@@ -857,20 +858,23 @@ export function createReel({
   });
   const flood = { x: pen.x, y: pen.y, t: at(28) };
 
-  const speeds = points.map((point, i) => {
-    const previous = points[i - 1];
-    return previous && !point.up
-      ? Math.hypot(point.x - previous.x, point.y - previous.y) /
-          Math.max(1e-3, point.t - previous.t)
-      : 0;
-  });
-  const sorted = speeds.filter(Boolean).sort((a, b) => a - b);
-  const median = sorted[Math.floor(sorted.length / 2)] || 1;
-  const pressure = speeds.map((speed) => clamp(1.28 - (0.42 * speed) / median, 0.72, 1.3));
-  points.forEach((point, i) => {
-    const nearby = pressure.slice(Math.max(0, i - 4), i + 5);
-    point.w = nearby.reduce((sum, value) => sum + value, 0) / nearby.length;
-  });
+  const assignPointPressures = () => {
+    const speeds = points.map((point, i) => {
+      const previous = points[i - 1];
+      return previous && !point.up
+        ? Math.hypot(point.x - previous.x, point.y - previous.y) /
+            Math.max(1e-3, point.t - previous.t)
+        : 0;
+    });
+    const sorted = speeds.filter(Boolean).sort((a, b) => a - b);
+    const median = sorted[Math.floor(sorted.length / 2)] || 1;
+    const pressure = speeds.map((speed) => clamp(1.28 - (0.42 * speed) / median, 0.72, 1.3));
+    points.forEach((point, i) => {
+      const nearby = pressure.slice(Math.max(0, i - 4), i + 5);
+      point.w = nearby.reduce((sum, value) => sum + value, 0) / nearby.length;
+    });
+  };
+  assignPointPressures();
 
   const key = (
     t: number,
@@ -1062,6 +1066,75 @@ export function createReel({
 
   const grain = grainFrames();
 
+  const measureTrailSegment = (from: number, stop: number, getX: (point: Point) => number) => {
+    let minX = Infinity;
+    let maxX = -Infinity;
+    let minY = Infinity;
+    let maxY = -Infinity;
+    let w = 0;
+    for (let j = from - 1; j <= stop; j++) {
+      const point = points[j];
+      if (!point) continue;
+      const x = getX(point);
+      minX = Math.min(minX, x);
+      maxX = Math.max(maxX, x);
+      minY = Math.min(minY, point.y);
+      maxY = Math.max(maxY, point.y);
+      w += point.w;
+    }
+    return { minX, maxX, minY, maxY, w };
+  };
+
+  const strokeTrailSegment = (
+    context: CanvasRenderingContext2D,
+    start: Point,
+    from: number,
+    stop: number,
+    getX: (point: Point) => number,
+    lineWidth: number,
+  ) => {
+    context.lineWidth = lineWidth;
+    context.beginPath();
+    context.moveTo(getX(start), start.y);
+    for (let j = from; j <= stop; j++) {
+      const point = points[j];
+      if (!point) continue;
+      if (point.up) context.moveTo(getX(point), point.y);
+      else context.lineTo(getX(point), point.y);
+    }
+    context.stroke();
+  };
+
+  const isSegmentInView = (
+    bounds: { minX: number; maxX: number; minY: number; maxY: number },
+    view: { x0: number; x1: number; y0: number; y1: number },
+  ) =>
+    bounds.maxX > view.x0 &&
+    bounds.minX < view.x1 &&
+    bounds.maxY > view.y0 &&
+    bounds.minY < view.y1;
+
+  const drawTrailTail = (
+    context: CanvasRenderingContext2D,
+    t: number,
+    stretch: number,
+    last: number,
+    end: number,
+    base: number,
+    widen: (index: number) => number,
+    getX: (point: Point) => number,
+  ) => {
+    const tail = points[last];
+    const next = points[last + 1];
+    if (!tail || !next || last + 1 >= end || next.up) return;
+    const current = penAt(t, stretch);
+    context.lineWidth = base * widen(last) * tail.w;
+    context.beginPath();
+    context.moveTo(getX(tail), tail.y);
+    context.lineTo(current.x, current.y);
+    context.stroke();
+  };
+
   const drawTrail = (
     context: CanvasRenderingContext2D,
     t: number,
@@ -1084,46 +1157,21 @@ export function createReel({
     context.lineCap = context.lineJoin = "round";
     for (let i = from + 1; i <= last;) {
       const stop = Math.min(last, i + 7);
-      let minX = Infinity;
-      let maxX = -Infinity;
-      let minY = Infinity;
-      let maxY = -Infinity;
-      let w = 0;
-      for (let j = i - 1; j <= stop; j++) {
-        const point = points[j];
-        if (!point) continue;
-        const x = X(point);
-        minX = Math.min(minX, x);
-        maxX = Math.max(maxX, x);
-        minY = Math.min(minY, point.y);
-        maxY = Math.max(maxY, point.y);
-        w += point.w;
-      }
+      const segment = measureTrailSegment(i, stop, X);
       const start = points[i - 1];
-      if (start && maxX > view.x0 && minX < view.x1 && maxY > view.y0 && minY < view.y1) {
-        context.lineWidth = (base * widen(i) * w) / (stop - i + 2);
-        context.beginPath();
-        context.moveTo(X(start), start.y);
-        for (let j = i; j <= stop; j++) {
-          const point = points[j];
-          if (!point) continue;
-          if (point.up) context.moveTo(X(point), point.y);
-          else context.lineTo(X(point), point.y);
-        }
-        context.stroke();
+      if (start && isSegmentInView(segment, view)) {
+        strokeTrailSegment(
+          context,
+          start,
+          i,
+          stop,
+          X,
+          (base * widen(i) * segment.w) / (stop - i + 2),
+        );
       }
       i = stop + 1;
     }
-    const current = penAt(t, stretch);
-    const tail = points[last];
-    const next = points[last + 1];
-    if (tail && next && last + 1 < end && !next.up) {
-      context.lineWidth = base * widen(last) * tail.w;
-      context.beginPath();
-      context.moveTo(X(tail), tail.y);
-      context.lineTo(current.x, current.y);
-      context.stroke();
-    }
+    drawTrailTail(context, t, stretch, last, end, base, widen, X);
     context.restore();
   };
 
@@ -1221,6 +1269,129 @@ export function createReel({
     for (const line of opening.year) drawLine(context, line);
   };
 
+  const drawLogoFill = (context: CanvasRenderingContext2D, t: number, swell: number) => {
+    const fill = ease.inOut(clamp((swell - 0.7) / 0.3));
+    if (fill <= 0) return;
+    const s = 1 + 0.025 * (swell >= 1 && t < at(4) ? grid.pulse(t, 0.14) : 0);
+    context.save();
+    context.scale(s, s);
+    toLogo(context);
+    context.globalAlpha = fill;
+    context.fillStyle = "#fff";
+    context.fill(logo);
+    context.restore();
+  };
+
+  const drawMonthLetters = (context: CanvasRenderingContext2D, t: number) => {
+    for (const letter of letters) {
+      const k = clamp((t - letter.t) / (period * 0.5));
+      if (k <= 0) continue;
+      context.globalAlpha = 0.5 * k;
+      text(context, letter.letter, letter.x, letter.y, 54, {
+        family: WRAPPED_TEXT,
+        weight: 600,
+        spacing: 0,
+      });
+      context.globalAlpha = 1;
+    }
+  };
+
+  const drawPlaysHeadline = (context: CanvasRenderingContext2D, t: number) => {
+    const shown = clamp((t - plays.t) / (period * 0.45));
+    if (shown <= 0) return;
+    context.save();
+    context.globalAlpha = clamp(shown * 3);
+    context.translate(0, plays.y);
+    const e = lerp(0.8, 1, ease.outBack(shown));
+    context.scale(e, e);
+    context.font = `900 340px ${WRAPPED_DISPLAY}`;
+    context.letterSpacing = "-10.2px";
+    const size = Math.min(340, (900 / context.measureText(plays.value).width) * 340);
+    text(context, plays.value, 0, 0, size, { align: "center" });
+    text(context, plays.label, 0, 96, 72, {
+      family: WRAPPED_TEXT,
+      weight: 700,
+      spacing: 0,
+      align: "center",
+    });
+    context.restore();
+  };
+
+  const drawLogoSwell = (
+    context: CanvasRenderingContext2D,
+    t: number,
+    z: number,
+    stretch: number,
+    bounds: { x0: number; x1: number; y0: number; y1: number },
+    swell: number,
+  ) => {
+    if (swell <= 0 || swell >= 1) return;
+    const band = logoPoints * 0.45;
+    const front = (0.5 - 0.5 * Math.cos(Math.PI * swell)) * (logoPoints + band);
+    context.save();
+    toLogo(context);
+    context.clip(logo);
+    context.scale(1 / LOGO.scale, 1 / LOGO.scale);
+    context.translate(-LOGO.x, -LOGO.y);
+    drawTrail(context, t, z, stretch, bounds, {
+      to: logoPoints,
+      grow: (i) => 1 + 22 * ease.inOut(clamp((front - i) / band)),
+    });
+    context.restore();
+  };
+
+  const drawSettledScene = (context: CanvasRenderingContext2D, t: number) => {
+    snaps.forEach((snap, i) => {
+      const start = at(29 + i * 0.5);
+      const slot = snap.slot;
+      if (t < start) return;
+      const k = clamp((t - start) / (period * 0.8));
+      const e = ease.expoOut(k);
+      const from = { x: 360 + (i % 2 ? -1 : 1) * 120, y: -380 };
+      const w = lerp(snap.size, slot.w, e);
+      const h = lerp(snap.size, slot.h, e);
+      const frame = 1 - clamp((k - 0.55) / 0.3);
+      context.save();
+      context.beginPath();
+      context.rect(lerp(-200, slot.x, clamp(k * 1.6)), -400, 2000, 2400);
+      context.clip();
+      context.translate(lerp(from.x, slot.x + slot.w / 2, e), lerp(from.y, slot.y + slot.h / 2, e));
+      context.rotate(snap.rot * (1 - e));
+      if (frame > 0) {
+        context.globalAlpha = frame;
+        context.fillStyle = PAPER;
+        context.fillRect(-w / 2 - 14, -h / 2 - 14, w + 28, h + 60);
+        context.globalAlpha = 1;
+      }
+      drawCover(context, snap.image, { x: -w / 2, y: -h / 2, w, h });
+      context.restore();
+    });
+    const k = clamp((t - at(31)) / (period * 0.6));
+    if (k > 0) {
+      context.save();
+      context.translate(0, (1 - ease.out(k)) * 24);
+      for (const line of opening.foot) drawLine(context, line, ease.out(k));
+      context.restore();
+    }
+  };
+
+  const resolveGrainAmount = (t: number) => {
+    if (t < at(16)) return 0.11;
+    if (t < at(28)) return 0.07;
+    return 0.07 * (1 - clamp((t - at(28)) / (period * 3)));
+  };
+
+  const drawGrainOverlay = (context: CanvasRenderingContext2D, t: number) => {
+    const amount = resolveGrainAmount(t);
+    const noise = grain[Math.floor(t * 24) % grain.length];
+    if (!noise || amount <= 0.002) return;
+    context.save();
+    context.globalAlpha = amount;
+    context.globalCompositeOperation = "overlay";
+    context.drawImage(noise, 0, 0, REEL_WIDTH, REEL_HEIGHT);
+    context.restore();
+  };
+
   const draw = (context: CanvasRenderingContext2D, t: number) => {
     for (const piece of pieces) prepare(piece, t);
     const settled = t >= at(28);
@@ -1229,11 +1400,8 @@ export function createReel({
     context.fillStyle = "#000";
     context.fillRect(0, 0, REEL_WIDTH, REEL_HEIGHT);
     const view = camera(t);
-    const kick = settled
-      ? 1
-      : 1 +
-        0.012 * grid.pulse(t, 0.1) +
-        (t > at(16) && t < at(17) ? 0.05 * grid.pulse(t, 0.25) : 0);
+    const beatBoost = t > at(16) && t < at(17) ? 0.05 * grid.pulse(t, 0.25) : 0;
+    const kick = settled ? 1 : 1 + 0.012 * grid.pulse(t, 0.1) + beatBoost;
     const z = view.z * kick;
     const chartPulse = grid.pulse(t, 0.16);
     const stretch = 1 + 0.2 * chartPulse * clamp((t - at(16.5)) / period);
@@ -1253,66 +1421,15 @@ export function createReel({
     context.translate(-view.x, -view.y);
 
     const swell = swellAt(t);
-    const fill = ease.inOut(clamp((swell - 0.7) / 0.3));
-    if (fill > 0) {
-      const s = 1 + 0.025 * (swell >= 1 && t < at(4) ? grid.pulse(t, 0.14) : 0);
-      context.save();
-      context.scale(s, s);
-      toLogo(context);
-      context.globalAlpha = fill;
-      context.fillStyle = "#fff";
-      context.fill(logo);
-      context.restore();
-    }
+    drawLogoFill(context, t, swell);
     for (const piece of pieces) drawPiece(context, piece, t);
     for (const word of words) drawWord(context, word, t, current.x);
-    for (const letter of letters) {
-      const k = clamp((t - letter.t) / (period * 0.5));
-      if (k <= 0) continue;
-      context.globalAlpha = 0.5 * k;
-      text(context, letter.letter, letter.x, letter.y, 54, {
-        family: WRAPPED_TEXT,
-        weight: 600,
-        spacing: 0,
-      });
-      context.globalAlpha = 1;
-    }
+    drawMonthLetters(context, t);
     snaps.forEach((snap, i) => {
       if (t < at(29 + i * 0.5)) drawSnap(context, snap, t, 1 + 0.025 * chartPulse);
     });
-    const shown = clamp((t - plays.t) / (period * 0.45));
-    if (shown > 0) {
-      context.save();
-      context.globalAlpha = clamp(shown * 3);
-      context.translate(0, plays.y);
-      const e = lerp(0.8, 1, ease.outBack(shown));
-      context.scale(e, e);
-      context.font = `900 340px ${WRAPPED_DISPLAY}`;
-      context.letterSpacing = "-10.2px";
-      const size = Math.min(340, (900 / context.measureText(plays.value).width) * 340);
-      text(context, plays.value, 0, 0, size, { align: "center" });
-      text(context, plays.label, 0, 96, 72, {
-        family: WRAPPED_TEXT,
-        weight: 700,
-        spacing: 0,
-        align: "center",
-      });
-      context.restore();
-    }
-    if (swell > 0 && swell < 1) {
-      const band = logoPoints * 0.45;
-      const front = (0.5 - 0.5 * Math.cos(Math.PI * swell)) * (logoPoints + band);
-      context.save();
-      toLogo(context);
-      context.clip(logo);
-      context.scale(1 / LOGO.scale, 1 / LOGO.scale);
-      context.translate(-LOGO.x, -LOGO.y);
-      drawTrail(context, t, z, stretch, bounds, {
-        to: logoPoints,
-        grow: (i) => 1 + 22 * ease.inOut(clamp((front - i) / band)),
-      });
-      context.restore();
-    }
+    drawPlaysHeadline(context, t);
+    drawLogoSwell(context, t, z, stretch, bounds, swell);
     drawTrail(context, t, z, stretch, bounds, { to: swell >= 1 ? 0 : logoPoints });
     drawTrail(context, t, z, stretch, bounds, { from: logoPoints - 1 });
     if (t >= flood.t) {
@@ -1328,53 +1445,8 @@ export function createReel({
     if (!settled) drawTip(context, t, z, stretch);
     context.restore();
 
-    if (settled) {
-      snaps.forEach((snap, i) => {
-        const start = at(29 + i * 0.5);
-        const slot = snap.slot;
-        if (t < start) return;
-        const k = clamp((t - start) / (period * 0.8));
-        const e = ease.expoOut(k);
-        const from = { x: 360 + (i % 2 ? -1 : 1) * 120, y: -380 };
-        const w = lerp(snap.size, slot.w, e);
-        const h = lerp(snap.size, slot.h, e);
-        const frame = 1 - clamp((k - 0.55) / 0.3);
-        context.save();
-        context.beginPath();
-        context.rect(lerp(-200, slot.x, clamp(k * 1.6)), -400, 2000, 2400);
-        context.clip();
-        context.translate(
-          lerp(from.x, slot.x + slot.w / 2, e),
-          lerp(from.y, slot.y + slot.h / 2, e),
-        );
-        context.rotate(snap.rot * (1 - e));
-        if (frame > 0) {
-          context.globalAlpha = frame;
-          context.fillStyle = PAPER;
-          context.fillRect(-w / 2 - 14, -h / 2 - 14, w + 28, h + 60);
-          context.globalAlpha = 1;
-        }
-        drawCover(context, snap.image, { x: -w / 2, y: -h / 2, w, h });
-        context.restore();
-      });
-      const k = clamp((t - at(31)) / (period * 0.6));
-      if (k > 0) {
-        context.save();
-        context.translate(0, (1 - ease.out(k)) * 24);
-        for (const line of opening.foot) drawLine(context, line, ease.out(k));
-        context.restore();
-      }
-    }
-    const amount =
-      t < at(16) ? 0.11 : t < at(28) ? 0.07 : 0.07 * (1 - clamp((t - at(28)) / (period * 3)));
-    const noise = grain[Math.floor(t * 24) % grain.length];
-    if (noise && amount > 0.002) {
-      context.save();
-      context.globalAlpha = amount;
-      context.globalCompositeOperation = "overlay";
-      context.drawImage(noise, 0, 0, REEL_WIDTH, REEL_HEIGHT);
-      context.restore();
-    }
+    if (settled) drawSettledScene(context, t);
+    drawGrainOverlay(context, t);
   };
 
   return {

@@ -39,7 +39,7 @@ jobs:
             exit 1
           fi
 
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version-file: .nvmrc
 
@@ -159,7 +159,25 @@ jobs:
             $(printf "${IMAGE}@sha256:%s " *)
           docker buildx imagetools inspect "${IMAGE}:${VERSION}"
 
-      - name: Publish GitHub release
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: .nvmrc
+
+      - name: Generate release notes
+        continue-on-error: true
+        timeout-minutes: 5
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          RELEASE_TAG: ${{ needs.prepare.outputs.tag }}
+          RELEASE_REF: ${{ github.sha }}
+          RELEASE_VERSION: ${{ needs.prepare.outputs.version }}
+          RELEASE_NOTES_OUTPUT: ${{ runner.temp }}/release-notes.md
+        run: |
+          PREVIOUS_TAG=$(git tag --list "v*" --sort=-v:refname | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' | grep -vx "${TAG}" | head -n 1 || true)
+          PREVIOUS_TAG="${PREVIOUS_TAG}" node scripts/generate-release-notes.ts
+
+      - name: Create draft GitHub release
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
@@ -168,25 +186,15 @@ jobs:
             exit 0
           fi
           notes=(--generate-notes)
-          if [ -f "release-notes/${VERSION}.md" ]; then
-            notes=(--notes-file "release-notes/${VERSION}.md")
+          if [ -f "${RUNNER_TEMP}/release-notes.md" ]; then
+            notes=(--notes-file "${RUNNER_TEMP}/release-notes.md")
           fi
-          gh release create "${TAG}" --target "${GITHUB_SHA}" --title "Aurral ${TAG}" --latest "${notes[@]}"
+          gh release create "${TAG}" --target "${GITHUB_SHA}" --title "Aurral ${TAG}" --draft "${notes[@]}"
 
       - name: Publish docs
         env:
           GH_TOKEN: ${{ github.token }}
         run: git push "https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git" "${GITHUB_SHA}:refs/heads/stable"
-
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
-        with:
-          node-version-file: .nvmrc
-
-      - name: Announce on Discord
-        env:
-          DISCORD_WEBHOOK_ANNOUNCEMENTS: ${{ secrets.DISCORD_WEBHOOK_ANNOUNCEMENTS }}
-          RELEASE_VERSION: ${{ needs.prepare.outputs.version }}
-        run: node scripts/announce-release.ts
 
   hosted:
     needs: [prepare, publish]
@@ -203,4 +211,38 @@ jobs:
     with:
       version: ${{ needs.prepare.outputs.version }}
       tag: ${{ needs.prepare.outputs.tag }}
+    secrets: inherit
+
+  finalize:
+    needs: [prepare, publish, desktop]
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      TAG: ${{ needs.prepare.outputs.tag }}
+      RELEASE_VERSION: ${{ needs.prepare.outputs.version }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Publish GitHub release
+        run: gh release edit "${TAG}" --draft=false --latest
+
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: .nvmrc
+
+      - name: Announce on Discord
+        env:
+          DISCORD_WEBHOOK_ANNOUNCEMENTS: ${{ secrets.DISCORD_WEBHOOK_ANNOUNCEMENTS }}
+        run: node scripts/announce-release.ts
+
+  aur:
+    needs: [prepare, finalize]
+    uses: ./.github/workflows/publish-aur.yml
+    with:
+      release_tag: ${{ needs.prepare.outputs.tag }}
     secrets: inherit

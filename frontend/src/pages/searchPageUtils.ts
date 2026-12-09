@@ -25,6 +25,7 @@ export const UNIFIED_FILTER_OPTIONS = [
   { value: "singles", label: "Singles and EPs" },
   { value: "artists", label: "Artists" },
   { value: "playlists", label: "Playlists" },
+  { value: "labels", label: "Labels" },
 ] as const;
 
 export type UnifiedFilter = (typeof UNIFIED_FILTER_OPTIONS)[number]["value"];
@@ -105,14 +106,16 @@ export function dedupeArtists<T extends SearchArtist>(artists: T[]): T[] {
   });
 }
 
+function albumDedupeKey(album: SearchAlbum) {
+  if (album.id) return `id:${album.id}`;
+  if (album.libraryId) return `library:${album.libraryId}`;
+  return null;
+}
+
 export function dedupeAlbums<T extends SearchAlbum>(albums: T[]): T[] {
   const seen = new Set<string>();
   return albums.filter((album) => {
-    const key = album?.id
-      ? `id:${album.id}`
-      : album?.libraryId
-        ? `library:${album.libraryId}`
-        : null;
+    const key = albumDedupeKey(album);
     if (!key || seen.has(key)) return false;
     seen.add(key);
     return true;

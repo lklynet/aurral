@@ -296,5 +296,24 @@ describe("Library albums without MusicBrainz IDs", () => {
       catalog: null,
     });
     assert.equal(hasUnifiedResults(unrenderable, "albums"), false);
+
+    const labelOnly = buildSearchSections<SearchItem>({
+      library: null,
+      catalog: {
+        labels: [
+          {
+            type: "label",
+            source: "metadata",
+            id: "46f0f4cd-8aab-4b33-b698-f459faf64190",
+            key: "label:46f0f4cd-8aab-4b33-b698-f459faf64190",
+            name: "Warp Records",
+            country: "GB",
+            releaseCount: 412,
+          },
+        ],
+      },
+    });
+    assert.equal(hasUnifiedResults(labelOnly, "all"), true);
+    assert.equal(labelOnly.labels.length, 1);
   });
 });

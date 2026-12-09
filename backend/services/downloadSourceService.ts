@@ -28,7 +28,7 @@ function normalizeAlbumPriority(value: unknown) {
 }
 
 function getIntegrations() {
-  return dbOps.getSettings()?.integrations || {};
+  return dbOps.getSettings().integrations;
 }
 
 function isSlskdEnabled() {
@@ -43,7 +43,7 @@ function getSlskdPriority() {
 
 function getUsenetPriority() {
   const { key } = getUsenetClient();
-  return normalizePriority(dbOps.getSettings()?.integrations?.[key]?.priority, 20);
+  return normalizePriority(dbOps.getSettings().integrations[key]?.priority, 20);
 }
 
 function getTidarrPriority() {
@@ -52,7 +52,7 @@ function getTidarrPriority() {
 
 function getUsenetAlbumPriority() {
   const { key } = getUsenetClient();
-  return normalizeAlbumPriority(dbOps.getSettings()?.integrations?.[key]?.albumPriority);
+  return normalizeAlbumPriority(dbOps.getSettings().integrations[key]?.albumPriority);
 }
 
 function getDeemixPriority() {
@@ -142,6 +142,9 @@ const sourceRank = (
   source: { priority: number; albumPriority?: number | null },
   order: SourceOrder,
 ) => (order === "album" ? (source.albumPriority ?? source.priority) : source.priority);
+
+export const isDownloadSourceEnabled = (sourceId: string) =>
+  getEnabledDownloadSources().some((source) => source.id === sourceId);
 
 export function getEnabledDownloadSources(order: SourceOrder = "track") {
   const status = getDownloadSourceStatus();

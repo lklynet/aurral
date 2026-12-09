@@ -2,7 +2,7 @@ import type Database from "better-sqlite3";
 import { searchDocument, searchKey } from "../services/searchText.ts";
 import { genreNameSql } from "./library-genre-index.ts";
 
-const SEARCH_INDEX_VERSION = "3";
+const SEARCH_INDEX_VERSION = "4";
 const GENRE_STATS_SETTING_PREFIX = "libraryGenreStats:";
 
 const genreMediaFilter = (sourceFilter: string | null, availableOnly: boolean) => {
@@ -265,7 +265,7 @@ export function initializeLibrarySearchIndex(db: Database.Database) {
         'library_search_documents_ad'
       )
     `)
-        .get()!.count === 3;
+        .get()?.count === 3;
     const version = db
       .prepare<[string], { value: string }>("SELECT value FROM settings WHERE key = ?")
       .get("librarySearchIndexVersion")?.value;

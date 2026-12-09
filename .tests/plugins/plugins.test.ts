@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { access, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
+import Database from "better-sqlite3";
 import * as v from "valibot";
 import { afterAll, afterEach, beforeEach, test, vi } from "vite-plus/test";
 import type { RequestUser } from "../../backend/middleware/requestUser.ts";
@@ -190,6 +191,44 @@ test("saving one setting keeps the others, and an empty value clears it", async 
   assert.deepEqual(await stored(), { token: "secret" });
 });
 
+test("a new plugin starts at the priority its manifest asks for, and an admin's choice outlasts an update", async () => {
+  const priorityOf = async (id: string) =>
+    (await listPlugins()).plugins.find((plugin) => plugin.id === id)?.priority;
+  const lastResort = (extra: Record<string, unknown> = {}) => ({
+    priority: 60,
+    settings: [{ key: "gap", label: "Gap", type: "number", placeholder: "5" }],
+    ...extra,
+  });
+
+  await install("plain", {}, "export default {};");
+  await install("late", lastResort(), "export default {};");
+  assert.equal(await priorityOf("plain"), 30);
+  assert.equal(await priorityOf("late"), 60);
+  assert.equal(
+    (await listPlugins()).plugins.find((plugin) => plugin.id === "late")?.manifest?.settings[0]
+      ?.placeholder,
+    "5",
+  );
+
+  await routes(admin).request("/plugins/late", json("PUT", { priority: 40 }));
+  await install("late", lastResort({ priority: 70, version: "1.1.0" }), "export default {};");
+  assert.equal(await priorityOf("late"), 40);
+
+  await install("loud", { priority: 5000 }, "export default {};");
+  await install(
+    "hint",
+    { settings: [{ key: "a", label: "A", type: "text", placeholder: "x".repeat(61) }] },
+    "export default {};",
+  );
+  const errors = Object.fromEntries(
+    (await listPlugins()).plugins
+      .filter((plugin) => ["loud", "hint"].includes(plugin.id))
+      .map((plugin) => [plugin.id, plugin.error]),
+  );
+  assert.match(errors.loud ?? "", /priority/);
+  assert.match(errors.hint ?? "", /placeholder/);
+});
+
 test("an admin-only action is hidden from other users and refused for them", async () => {
   await install(
     "retag",
@@ -261,6 +300,50 @@ test("an error the plugin throws is reported without turning it off", async () =
   const [down] = (await listPlugins()).plugins;
   assert.equal(down?.enabled, true);
   assert.equal(down?.lastError, "Box is unreachable");
+});
+
+async function whileDatabaseIsLocked<T>(work: () => T) {
+  const other = new Database(db.name);
+  db.pragma("busy_timeout = 0");
+  try {
+    other.exec("BEGIN IMMEDIATE");
+    return await work();
+  } finally {
+    other.exec("ROLLBACK");
+    other.close();
+    db.pragma("busy_timeout = 5000");
+  }
+}
+
+test("a plugin's answer is kept when its status can't be saved because the database is busy", async () => {
+  await install(
+    "busy",
+    sendAction,
+    `export default { actions: { send: () => ({ message: "sent" }) } };`,
+  );
+  await turnOn("busy");
+  const playlistId = ownedPlaylist();
+
+  const response = await whileDatabaseIsLocked(() => run(owner, "busy", "send", playlistId));
+
+  assert.equal(response.status, 200);
+  assert.deepEqual(await response.json(), { message: "sent" });
+});
+
+test("an error the plugin throws is reported as it is while the database is busy", async () => {
+  await install(
+    "unreachable",
+    sendAction,
+    `export default { actions: { send: () => { throw new Error("Box is unreachable"); } } };`,
+  );
+  await turnOn("unreachable");
+  const playlistId = ownedPlaylist();
+  const warn = vi.spyOn(logger, "warn").mockImplementation(() => {});
+
+  const response = await whileDatabaseIsLocked(() => run(owner, "unreachable", "send", playlistId));
+
+  assert.deepEqual(await response.json(), { error: "Plugin unreachable: Box is unreachable" });
+  warn.mockRestore();
 });
 
 test("safe mode hides plugin actions and refuses to run them", async () => {
@@ -534,7 +617,8 @@ test("an import list that never changes imports once, whatever sync the request 
 
   assert.equal(response.status, 200);
   assert.partialDeepStrictEqual(enqueue.mock.calls[0]?.[0], {
-    importSource: { provider: "plugin:trip", syncEnabled: false, syncIntervalHours: 0 },
+    importSource: null,
+    importProvider: "plugin:trip",
   });
 });
 

@@ -55,6 +55,111 @@ export function AlbumEditionNote({ edition }: { edition: LibraryEdition }) {
   );
 }
 
+function AlbumStatusRecovery({
+  recovery,
+}: {
+  recovery: NonNullable<AlbumStatusState["recovery"]>;
+}) {
+  if (!recovery.message) return null;
+  return (
+    <p className="native-library-album-status__recovery">
+      {recovery.message}
+      {recovery.link && (
+        <>
+          {" "}
+          {"settings" in recovery.link ? (
+            <SettingsLink to={recovery.link.settings}>{recovery.link.label}</SettingsLink>
+          ) : (
+            <Link to={recovery.link.to}>{recovery.link.label}</Link>
+          )}
+        </>
+      )}
+    </p>
+  );
+}
+
+function AlbumStatusActionIcon({
+  actionId,
+  isPending,
+}: {
+  actionId: AlbumStatusAction["id"];
+  isPending: boolean;
+}) {
+  if (isPending) return <DotLoader size="xs" label={null} />;
+  if (actionId === "cancel") return <X aria-hidden="true" />;
+  return <RotateCcw aria-hidden="true" />;
+}
+
+function AlbumStatusActions({
+  actions,
+  editionAction,
+  pendingAction,
+  onRunAction,
+}: {
+  actions: AlbumStatusAction[];
+  editionAction?: ReactNode;
+  pendingAction: string | null;
+  onRunAction: (action: AlbumStatusAction) => void;
+}) {
+  if (actions.length === 0 && !editionAction) return null;
+  return (
+    <div className="native-library-album-status__actions">
+      {actions.map((action) => (
+        <button
+          key={action.id}
+          type="button"
+          className="native-library-detail__discover"
+          onClick={() => onRunAction(action)}
+          disabled={pendingAction !== null}
+          aria-busy={pendingAction === action.id}
+        >
+          <AlbumStatusActionIcon actionId={action.id} isPending={pendingAction === action.id} />
+          {action.label}
+        </button>
+      ))}
+      {editionAction}
+    </div>
+  );
+}
+
+function AlbumDownloadStatusCard({
+  state,
+  edition,
+  actions,
+  pendingAction,
+  onRunAction,
+}: {
+  state: AlbumStatusState;
+  edition: LibraryEdition | null;
+  actions: AlbumStatusAction[];
+  pendingAction: string | null;
+  onRunAction: (action: AlbumStatusAction) => void;
+}) {
+  return (
+    <div className="native-library-album-status" data-tone={state.tone}>
+      <p className="native-library-album-status__label" role="status">
+        {state.active && <DotLoader size="xs" label={null} />}
+        <span>
+          {state.label}
+          {edition && state.active ? ` ${editionLabel(edition.name)}` : null}
+        </span>
+      </p>
+      {state.recovery && <AlbumStatusRecovery recovery={state.recovery} />}
+      {edition && !state.active ? (
+        <p className="native-library-album-status__recovery">
+          Your Library has the {editionLabel(edition.name)}
+        </p>
+      ) : null}
+      <AlbumStatusActions
+        actions={actions}
+        editionAction={edition?.action}
+        pendingAction={pendingAction}
+        onRunAction={onRunAction}
+      />
+    </div>
+  );
+}
+
 export function AlbumDownloadStatus({
   album,
   artist,
@@ -94,7 +199,6 @@ export function AlbumDownloadStatus({
   if (!state || state.status === "complete") {
     return edition ? <AlbumEditionNote edition={edition} /> : null;
   }
-  const actions = canManage ? state.actions : [];
 
   const runAction = async (action: AlbumStatusAction) => {
     setPendingAction(action.id);
@@ -119,60 +223,12 @@ export function AlbumDownloadStatus({
   };
 
   return (
-    <div className="native-library-album-status" data-tone={state.tone}>
-      <p className="native-library-album-status__label" role="status">
-        {state.active && <DotLoader size="xs" label={null} />}
-        <span>
-          {state.label}
-          {edition && state.active ? ` ${editionLabel(edition.name)}` : null}
-        </span>
-      </p>
-      {state.recovery?.message && (
-        <p className="native-library-album-status__recovery">
-          {state.recovery.message}
-          {state.recovery.link && (
-            <>
-              {" "}
-              {"settings" in state.recovery.link ? (
-                <SettingsLink to={state.recovery.link.settings}>
-                  {state.recovery.link.label}
-                </SettingsLink>
-              ) : (
-                <Link to={state.recovery.link.to}>{state.recovery.link.label}</Link>
-              )}
-            </>
-          )}
-        </p>
-      )}
-      {edition && !state.active ? (
-        <p className="native-library-album-status__recovery">
-          Your Library has the {editionLabel(edition.name)}
-        </p>
-      ) : null}
-      {(actions.length > 0 || edition?.action) && (
-        <div className="native-library-album-status__actions">
-          {actions.map((action) => (
-            <button
-              key={action.id}
-              type="button"
-              className="native-library-detail__discover"
-              onClick={() => runAction(action)}
-              disabled={pendingAction !== null}
-              aria-busy={pendingAction === action.id}
-            >
-              {pendingAction === action.id ? (
-                <DotLoader size="xs" label={null} />
-              ) : action.id === "cancel" ? (
-                <X aria-hidden="true" />
-              ) : (
-                <RotateCcw aria-hidden="true" />
-              )}
-              {action.label}
-            </button>
-          ))}
-          {edition?.action}
-        </div>
-      )}
-    </div>
+    <AlbumDownloadStatusCard
+      state={state}
+      edition={edition}
+      actions={canManage ? state.actions : []}
+      pendingAction={pendingAction}
+      onRunAction={runAction}
+    />
   );
 }

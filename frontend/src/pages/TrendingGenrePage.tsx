@@ -27,7 +27,7 @@ import { useTrackSaveActions } from "../hooks/useTrackSaveActions";
 import "./TrendingPage.css";
 
 export default function TrendingGenrePage() {
-  const genreId = useParams().genreId!;
+  const genreId = useParams().genreId ?? "";
   const navigate = useNavigate();
   const { data: chart, error, isPending, refetch } = useQuery(trendingGenreQueryOptions(genreId));
   const title = chart ? `Top ${chart.name}` : "Genre chart";
@@ -38,7 +38,7 @@ export default function TrendingGenrePage() {
     [chart?.items, genreId],
   );
   const playbackSource = useMemo(
-    () => ({ type: "trending-genre", id: genreId, label: title, recordHistory: false }),
+    () => ({ type: "trending-genre", id: genreId, label: title, recordHistory: true }),
     [genreId, title],
   );
   const playback = usePlaylistTrackPlayback({ tracks, playbackSource });
@@ -122,7 +122,7 @@ export default function TrendingGenrePage() {
         meta={formatTrackTotal(tracks.length)}
         actions={
           <CollectionPlayButtons
-            label={`${title} previews`}
+            label={title}
             disabled={playback.disabled}
             isPlaying={playback.isListPlaying}
             isShuffleEnabled={playback.isShuffleEnabled}

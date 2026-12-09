@@ -44,13 +44,13 @@ export const MAX_RELEASE_WAITS = 30;
 const UNREACHABLE_TTL_SECONDS = RELEASE_WAIT_SECONDS / 2;
 const unreachableGroups = createCache<true>(UNREACHABLE_TTL_SECONDS, MAX_MANIFESTS);
 
-const libraryAlbumStmt = db.prepare<
-  [string, string, string],
-  Pick<LibraryAlbumsRow, "metadata_json">
->(
-  `SELECT metadata_json FROM library_albums
-   WHERE lower(release_group_mbid) = ? OR lower(mbid) = ?
-   ORDER BY lower(release_group_mbid) = ? DESC, id
+const libraryAlbumStmt = db.prepare<[string, string], Pick<LibraryAlbumsRow, "metadata_json">>(
+  `SELECT metadata_json FROM (
+     SELECT metadata_json, 1 AS priority, id FROM library_albums WHERE release_group_mbid = ?
+     UNION ALL
+     SELECT metadata_json, 0 AS priority, id FROM library_albums WHERE mbid = ?
+   )
+   ORDER BY priority DESC, id
    LIMIT 1`,
 );
 const replaceRequestedReleaseStmt = db.prepare(
@@ -76,7 +76,7 @@ async function readGroup(groupMbid: string) {
   if (unreachableGroups.get(groupMbid)) return UNREACHABLE;
   try {
     const group = await getAlbumByMbid(groupMbid, { withFallbackReleases: true });
-    return group?.releases?.length && (!group.id || id(group.id) === groupMbid) ? group : null;
+    return group.releases.length && (!group.id || id(group.id) === groupMbid) ? group : null;
   } catch (error) {
     if (isMetadataNotFoundError(error)) return null;
     unreachableGroups.set(groupMbid, true, UNREACHABLE_TTL_SECONDS);
@@ -93,7 +93,7 @@ function releaseById(
   group: NormalizedAlbum | null | undefined,
   releaseMbid: string | null | undefined,
 ) {
-  return (group?.releases || []).find((release) => id(release?.id) === id(releaseMbid)) || null;
+  return (group?.releases || []).find((release) => id(release.id) === id(releaseMbid)) || null;
 }
 
 function remember(manifest: ReleaseManifest) {
@@ -110,7 +110,7 @@ function manifestOf(group: NormalizedAlbum, release: NormalizedRelease | null | 
       ...manifest,
       groupReleaseMbids: group.releases
         .filter(listsEveryTrack)
-        .map((entry) => id(entry?.id))
+        .map((entry) => id(entry.id))
         .filter(Boolean),
     }
   );
@@ -169,7 +169,7 @@ export function attemptRelease(
 }
 
 function libraryAlbum(groupMbid: string) {
-  const row = libraryAlbumStmt.get(groupMbid, groupMbid, groupMbid);
+  const row = libraryAlbumStmt.get(groupMbid, groupMbid);
   return row ? readLibraryMetadata(row.metadata_json || "{}") : null;
 }
 
@@ -204,7 +204,7 @@ export function chooseLibraryRelease(group: NormalizedAlbum) {
 }
 
 export function libraryRelease(group: NormalizedAlbum) {
-  const album = libraryAlbum(id(group?.id));
+  const album = libraryAlbum(id(group.id));
   return album ? albumEdition(group, album) : null;
 }
 
@@ -322,7 +322,7 @@ function editionName(
     pressings.map((entry) => releaseTitleLabel(group, entry)).find(Boolean) ||
     cleanEditionLabel(release.disambiguation) ||
     pressings.map((entry) => cleanEditionLabel(entry.disambiguation)).find(Boolean);
-  return name ? name[0]!.toUpperCase() + name.slice(1) : "Alternate edition";
+  return name ? name.charAt(0).toUpperCase() + name.slice(1) : "Alternate edition";
 }
 
 export function albumEdition(group: NormalizedAlbum, album: LibraryMetadata) {
@@ -357,8 +357,8 @@ function holdingRelease(group: NormalizedAlbum, job: ResolverJob) {
 // lists only part of, is chosen again, and a Library album that asked for it
 // asks for the new choice from then on.
 export async function resolveReleaseManifest(job: ResolverJob) {
-  const groupMbid = id(job?.albumMbid);
-  if (!groupMbid || !String(job?.trackName || "").trim()) return null;
+  const groupMbid = id(job.albumMbid);
+  if (!groupMbid || !String(job.trackName || "").trim()) return null;
   const group = await loadGroup(groupMbid);
   if (!group) return null;
 
@@ -382,18 +382,27 @@ export async function resolveReleaseManifest(job: ResolverJob) {
   return manifest;
 }
 
-function chooseRelease(group: NormalizedAlbum, groupMbid: string, job: ResolverJob) {
-  const album = libraryAlbum(groupMbid);
+function fallbackReleaseCandidates(
+  group: NormalizedAlbum,
+  album: ReturnType<typeof libraryAlbum>,
+  libraryJob: boolean,
+  hasRequested: boolean,
+) {
   const edition = album?.edition === "expanded" ? "expanded" : "standard";
-  const requested = releaseById(group, album?.requestedRelease);
-  if (isLibraryJob(job) && requested && listsEveryTrack(requested))
-    return holding(group, requested, job);
+  return [
+    album && (libraryJob || hasRequested) ? albumEdition(group, album) : null,
+    selectAlbumRelease(group, { edition: libraryJob ? edition : "standard" }),
+  ];
+}
 
-  const candidates = [
-    album && (isLibraryJob(job) || requested) ? albumEdition(group, album) : null,
-    selectAlbumRelease(group, { edition: isLibraryJob(job) ? edition : "standard" }),
-  ].filter(Boolean);
-  for (const release of candidates) {
+function chooseRelease(group: NormalizedAlbum, groupMbid: string, job: ResolverJob) {
+  const libraryJob = isLibraryJob(job);
+  const album = libraryAlbum(groupMbid);
+  const requested = releaseById(group, album?.requestedRelease);
+  if (libraryJob && requested && listsEveryTrack(requested)) return holding(group, requested, job);
+
+  for (const release of fallbackReleaseCandidates(group, album, libraryJob, Boolean(requested))) {
+    if (!release) continue;
     const manifest = holding(group, release, job);
     if (manifest) return manifest;
   }

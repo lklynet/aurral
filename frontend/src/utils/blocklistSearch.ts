@@ -16,17 +16,20 @@ function normalizeArtist(artist: ArtistFeedbackSource | null | undefined) {
   };
 }
 
-export function buildBlocklistArtistSuggestions(response: BlocklistSearchResponse, limit = 6) {
+function collectBlocklistCandidates(response: BlocklistSearchResponse) {
   const top = response.catalog?.top;
-  const candidates = [
+  return [
     top?.type === "artist" ? top : null,
     ...(response.catalog?.artists ?? []),
     ...(response.library?.artists ?? []),
   ];
+}
+
+export function buildBlocklistArtistSuggestions(response: BlocklistSearchResponse, limit = 6) {
   const suggestions: ReturnType<typeof normalizeArtist>[] = [];
   const maxSuggestions = Math.max(1, Number(limit) || 6);
 
-  for (const candidate of candidates) {
+  for (const candidate of collectBlocklistCandidates(response)) {
     const artist = normalizeArtist(candidate);
     if (!artist.name || suggestions.some((seen) => isSameArtist(seen, artist))) continue;
     suggestions.push(artist);

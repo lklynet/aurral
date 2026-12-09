@@ -5,6 +5,7 @@ import { ConfirmModal } from "../../../components/ConfirmModal";
 import PillToggle from "../../../components/PillToggle";
 import { FriendsDialog } from "../../../components/PlayerFriends";
 import { useAuth } from "../../../contexts/AuthContext";
+import { useAurralAccount } from "../../../contexts/AurralAccountContext";
 import { useToast } from "../../../contexts/ToastContext";
 import { queryKeys } from "../../../queryClient.ts";
 import { hubLinkClient } from "../../../utils/api/clients/hubLink.ts";
@@ -45,24 +46,6 @@ function useHubLinkStatus() {
     queryClient.setQueryData(queryKey, next);
     void queryClient.invalidateQueries({ queryKey: queryKeys.friends(user?.id) });
   };
-  const start = useMutation({
-    mutationFn: async () => {
-      try {
-        return await parseResponse(hubLinkClient.$post());
-      } catch (err) {
-        if (!isReauthRequiredError(err)) throw err;
-        if (!(await promptReauth())) return null;
-        return parseResponse(hubLinkClient.$post());
-      }
-    },
-    onSuccess: (next) => {
-      if (next) settle(next);
-    },
-    onError: (error) => {
-      const apiErr = readApiError(error);
-      showError(apiErr.message || apiErr.error || "Couldn't reach aurral.org.");
-    },
-  });
   const cancel = useMutation({
     mutationFn: () => parseResponse(hubLinkClient.$delete()),
     onSuccess: settle,
@@ -71,36 +54,51 @@ function useHubLinkStatus() {
       showError(apiErr.message || apiErr.error || "Couldn't cancel.");
     },
   });
-  return { status, settle, start, cancel, queryKey };
+  return { status, settle, cancel, queryKey };
 }
 
 export function HubLinkStartRow({
   label,
   help,
   primary = false,
+  showWizard = true,
 }: {
   label: string;
   help: ReactNode;
   primary?: boolean;
+  showWizard?: boolean;
 }) {
-  const { status, start, cancel } = useHubLinkStatus();
+  const { linkServerAccount } = useAurralAccount();
+  const { status, cancel } = useHubLinkStatus();
+  const [linking, setLinking] = useState(false);
   const link = status.data;
+
+  const handleLink = async () => {
+    if (linking) return;
+    setLinking(true);
+    try {
+      await linkServerAccount({ hubOrigin: link?.origin, showWizard });
+    } finally {
+      setLinking(false);
+    }
+  };
+
   if (link?.state === "pending") {
     const host = new URL(link.origin).host;
     return (
       <SettingsRow
         label={link.code}
-        help={`Enter this at ${host}/link. Expires at ${clockTime(link.expiresAt)}.`}
+        help={`Waiting for approval on ${host}. Expires at ${clockTime(link.expiresAt)}.`}
       >
         <>
-          <a
+          <button
+            type="button"
             className="btn btn-primary btn-sm"
-            href={`${link.origin}/link?code=${link.code}`}
-            target="_blank"
-            rel="noreferrer"
+            disabled={linking}
+            onClick={() => void handleLink()}
           >
-            Open {host}
-          </a>
+            Sign in to Aurral
+          </button>
           <button
             type="button"
             className="btn btn-secondary btn-sm"
@@ -119,22 +117,138 @@ export function HubLinkStartRow({
       <button
         type="button"
         className={`btn ${primary ? "btn-primary" : "btn-secondary"} btn-sm`}
-        disabled={start.isPending}
-        onClick={() => start.mutate()}
+        disabled={linking}
+        onClick={() => void handleLink()}
       >
-        Link account
+        Sign in to Aurral
       </button>
     </SettingsRow>
   );
 }
 
+type LinkedHubStatus = Extract<
+  NonNullable<ReturnType<typeof useHubLinkStatus>["status"]["data"]>,
+  { state: "linked" | "broken" }
+>;
+
+function HubLinkConnectedRows({
+  link,
+  host,
+  signInRequired,
+  relinking,
+  onRelink,
+  onManageAccount,
+  onConfirmUnlink,
+  onEnableSignIn,
+  enablingSignIn,
+  onManageFriends,
+  sharingChecked,
+  sharingDisabled,
+  onToggleSharing,
+}: {
+  link: LinkedHubStatus;
+  host: string;
+  signInRequired: boolean;
+  relinking: boolean;
+  onRelink: () => void;
+  onManageAccount: () => void;
+  onConfirmUnlink: () => void;
+  onEnableSignIn: () => void;
+  enablingSignIn: boolean;
+  onManageFriends: () => void;
+  sharingChecked: boolean;
+  sharingDisabled: boolean;
+  onToggleSharing: (shared: boolean) => void;
+}) {
+  const isLinkedAvailable = link.state === "linked" && link.available;
+  return (
+    <>
+      <SettingsRow
+        label={`@${link.handle}`}
+        help={
+          link.state === "broken"
+            ? `${host} no longer accepts this link.`
+            : `Linked ${shortDate(link.linkedAt)}`
+        }
+        tone={link.state === "broken" ? "error" : undefined}
+      >
+        <>
+          {link.state === "broken" && link.available ? (
+            <button
+              type="button"
+              className="btn btn-secondary btn-sm"
+              disabled={relinking}
+              onClick={onRelink}
+            >
+              Relink
+            </button>
+          ) : (
+            <button type="button" className="btn btn-secondary btn-sm" onClick={onManageAccount}>
+              Manage account
+            </button>
+          )}
+          <button
+            type="button"
+            className="btn btn-secondary btn-sm"
+            disabled={signInRequired}
+            onClick={onConfirmUnlink}
+          >
+            Unlink
+          </button>
+        </>
+      </SettingsRow>
+      {signInRequired ? (
+        <SettingsNote tone="warning">
+          Set a password before unlinking. It&apos;s how you&apos;ll sign in here after.
+        </SettingsNote>
+      ) : null}
+      {isLinkedAvailable && !link.allowSignIn ? (
+        <SettingsRow
+          label="Sign in to this server"
+          help={`Off from an earlier link. Allow @${link.handle} to sign in to this server without a password.`}
+        >
+          <button
+            type="button"
+            className="btn btn-secondary btn-sm"
+            disabled={enablingSignIn}
+            onClick={onEnableSignIn}
+          >
+            Allow sign-in
+          </button>
+        </SettingsRow>
+      ) : null}
+      {isLinkedAvailable ? (
+        <SettingsRow label="Friends" help="Add friends and answer requests.">
+          <button type="button" className="btn btn-secondary btn-sm" onClick={onManageFriends}>
+            Manage
+          </button>
+        </SettingsRow>
+      ) : null}
+      <SettingsRow
+        label="Share with friends"
+        help="What you're playing and your top 100 tracks from the last 30 days, for your profile and Blends."
+      >
+        <PillToggle
+          id="hub-share-listening"
+          checked={sharingChecked}
+          disabled={sharingDisabled}
+          aria-label="Share with friends"
+          onChange={(event) => onToggleSharing(event.target.checked)}
+        />
+      </SettingsRow>
+    </>
+  );
+}
+
 export function HubLinkGroup() {
   const { user } = useAuth();
+  const { linkServerAccount, openManageAccount } = useAurralAccount();
   const { showError, showSuccess } = useToast();
   const queryClient = useQueryClient();
   const [confirmUnlink, setConfirmUnlink] = useState(false);
   const [managingFriends, setManagingFriends] = useState(false);
-  const { status, settle, start, queryKey } = useHubLinkStatus();
+  const [relinking, setRelinking] = useState(false);
+  const { status, settle, queryKey } = useHubLinkStatus();
   const share = useMutation({
     mutationFn: (shared: boolean) =>
       parseResponse(hubLinkClient.sharing.$put({ json: { shared } })),
@@ -147,7 +261,7 @@ export function HubLinkGroup() {
         return await parseResponse(hubLinkClient["sign-in"].$put({ json: { allowSignIn: true } }));
       } catch (err) {
         if (!isReauthRequiredError(err)) throw err;
-        if (!(await promptReauth())) return null;
+        if (!(await promptReauth(err))) return null;
         return parseResponse(hubLinkClient["sign-in"].$put({ json: { allowSignIn: true } }));
       }
     },
@@ -176,117 +290,61 @@ export function HubLinkGroup() {
 
   const link = status.data;
   if (!link) return null;
-  const linked = link.state === "linked" || link.state === "broken";
-  if (!link.available && !linked) return null;
+  const linkedLink = link.state === "linked" || link.state === "broken" ? link : null;
+  if (!link.available && !linkedLink) return null;
   const host = new URL(link.origin).host;
   const signInRequired = link.state === "linked" && link.allowSignIn && !link.canRemoveSignIn;
 
   return (
-    <SettingsGroup title="aurral.org account">
+    <SettingsGroup title="Aurral account">
       <HubLinkStartRow
         label="Not linked"
-        help="Free and optional. Lets you sign in to this server with your Aurral account, add friends, and publish playlists."
+        help="Free and optional. Separate from your local server login — lets you sign in with Aurral, add friends, and turn on Aurral Connect."
       />
-      {linked ? (
-        <SettingsRow
-          label={`@${link.handle}`}
-          help={
-            link.state === "broken" ? (
-              `${host} no longer accepts this link.`
-            ) : (
-              <>
-                Linked {shortDate(link.linkedAt)} ·{" "}
-                <a href={`${link.origin}/account`} target="_blank" rel="noreferrer">
-                  Manage on {host}
-                </a>
-              </>
-            )
-          }
-          tone={link.state === "broken" ? "error" : undefined}
-        >
-          <>
-            {link.state === "broken" && link.available ? (
-              <button
-                type="button"
-                className="btn btn-secondary btn-sm"
-                disabled={start.isPending}
-                onClick={() => start.mutate()}
-              >
-                Relink
-              </button>
-            ) : null}
-            <button
-              type="button"
-              className="btn btn-secondary btn-sm"
-              disabled={signInRequired}
-              onClick={() => setConfirmUnlink(true)}
-            >
-              Unlink
-            </button>
-          </>
-        </SettingsRow>
-      ) : null}
-      {signInRequired ? (
-        <SettingsNote tone="warning">
-          Set a password before unlinking. It&apos;s how you&apos;ll sign in here after.
-        </SettingsNote>
-      ) : null}
-      {link.state === "linked" && link.available && !link.allowSignIn ? (
-        <SettingsRow
-          label="Sign in to this server"
-          help={`Off from an earlier link. Allow @${link.handle} to sign in to this server without a password.`}
-        >
-          <button
-            type="button"
-            className="btn btn-secondary btn-sm"
-            disabled={enableSignIn.isPending}
-            onClick={() => enableSignIn.mutate()}
-          >
-            Allow sign-in
-          </button>
-        </SettingsRow>
-      ) : null}
-      {link.state === "linked" && link.available ? (
-        <SettingsRow label="Friends" help="Add friends and answer requests.">
-          <button
-            type="button"
-            className="btn btn-secondary btn-sm"
-            onClick={() => setManagingFriends(true)}
-          >
-            Manage
-          </button>
-        </SettingsRow>
-      ) : null}
-      {linked ? (
-        <SettingsRow
-          label="Share with friends"
-          help="What you're playing and your top 100 tracks from the last 30 days, for your profile and Blends."
-        >
-          <PillToggle
-            id="hub-share-listening"
-            checked={share.isPending ? share.variables : link.sharing}
-            disabled={share.isPending}
-            aria-label="Share with friends"
-            onChange={(event) => share.mutate(event.target.checked)}
-          />
-        </SettingsRow>
+      {linkedLink ? (
+        <HubLinkConnectedRows
+          link={linkedLink}
+          host={host}
+          signInRequired={signInRequired}
+          relinking={relinking}
+          onRelink={() => {
+            setRelinking(true);
+            void linkServerAccount({ hubOrigin: linkedLink.origin, forceFresh: true }).finally(() =>
+              setRelinking(false),
+            );
+          }}
+          onManageAccount={() => openManageAccount({ hubOrigin: linkedLink.origin })}
+          onConfirmUnlink={() => setConfirmUnlink(true)}
+          onEnableSignIn={() => enableSignIn.mutate()}
+          enablingSignIn={enableSignIn.isPending}
+          onManageFriends={() => setManagingFriends(true)}
+          sharingChecked={share.isPending ? share.variables : linkedLink.sharing}
+          sharingDisabled={share.isPending}
+          onToggleSharing={(shared) => share.mutate(shared)}
+        />
       ) : null}
       <FriendsDialog open={managingFriends} onClose={() => setManagingFriends(false)} />
       <ConfirmModal
         open={confirmUnlink}
-        title={linked ? `Unlink @${link.handle}?` : "Unlink?"}
-        body={`This server can no longer publish as you on aurral.org.${
-          link.publicPlaylists
-            ? ` ${link.publicPlaylists === 1 ? "Your public playlist stops" : `Your ${link.publicPlaylists} public playlists stop`} being public.`
-            : ""
-        } You can link again anytime.`}
+        title={linkedLink ? `Unlink @${linkedLink.handle}?` : "Unlink?"}
+        body={buildUnlinkConfirmBody(link.publicPlaylists)}
         confirmLabel="Unlink"
         busyLabel="Unlinking…"
         tone="danger"
         busy={unlink.isPending}
         onCancel={() => setConfirmUnlink(false)}
-        onConfirm={() => unlink.mutate(linked ? link.handle : null)}
+        onConfirm={() => unlink.mutate(linkedLink ? linkedLink.handle : null)}
       />
     </SettingsGroup>
   );
+}
+
+function buildUnlinkConfirmBody(publicPlaylists: number) {
+  let playlistsNote = "";
+  if (publicPlaylists === 1) {
+    playlistsNote = " Your public playlist stops being public.";
+  } else if (publicPlaylists > 1) {
+    playlistsNote = ` Your ${publicPlaylists} public playlists stop being public.`;
+  }
+  return `This server can no longer publish as you on aurral.org.${playlistsNote} You can link again anytime.`;
 }

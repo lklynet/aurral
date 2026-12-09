@@ -88,6 +88,64 @@ test("getNextPendingMatching skips future-dated retry jobs and returns ready wor
   assert.equal(ready?.id, secondId);
 });
 
+const queueTracks = (tracker: InstanceType<typeof DownloadTracker>, owner: string, count: number) =>
+  tracker.addJobs(
+    Array.from({ length: count }, (_, index) => ({
+      artistName: `${owner} artist`,
+      trackName: `${owner} song ${index}`,
+    })),
+    owner,
+  );
+
+// Takes jobs the way the worker does: each pick is recorded as that owner's turn.
+const takeJobs = (tracker: InstanceType<typeof DownloadTracker>, count: number) => {
+  const turns = new Map<string, number>();
+  const taken: string[] = [];
+  for (let turn = 1; turn <= count; turn += 1) {
+    const job = tracker.getNextPendingMatching(null, turns);
+    if (!job) break;
+    turns.set(job.playlistType, turn);
+    tracker.setDownloading(job.id);
+    taken.push(`${job.playlistType}:${job.trackName.split(" ").at(-1)}`);
+  }
+  return taken;
+};
+
+test("owners take turns, so a newer owner is served behind two busy ones", () => {
+  const tracker = new DownloadTracker();
+  queueTracks(tracker, "library", 6);
+  queueTracks(tracker, "quality-upgrade", 6);
+  queueTracks(tracker, "flow-new", 2);
+
+  assert.deepEqual(takeJobs(tracker, 7), [
+    "library:0",
+    "quality-upgrade:0",
+    "flow-new:0",
+    "library:1",
+    "quality-upgrade:1",
+    "flow-new:1",
+    "library:2",
+  ]);
+});
+
+test("one owner keeps queue order and a retry-tier job waits behind fresh work", () => {
+  const tracker = new DownloadTracker();
+  const [retryId] = queueTracks(tracker, "library", 3);
+  queueTracks(tracker, "flow-new", 1);
+  tracker.setPending(retryId!, "retry later", { asRetryCycle: true });
+
+  assert.deepEqual(takeJobs(tracker, 4), ["library:1", "flow-new:0", "library:2", "library:0"]);
+});
+
+test("a job moved to the front leads its owner's turn", () => {
+  const tracker = new DownloadTracker();
+  const ids = queueTracks(tracker, "library", 3);
+  queueTracks(tracker, "flow-new", 1);
+  tracker.queueFirst([ids[2]!]);
+
+  assert.deepEqual(takeJobs(tracker, 3), ["library:2", "flow-new:0", "library:0"]);
+});
+
 test("one album pipeline reserves sibling jobs before queue handoff", async () => {
   const settings = dbOps.getSettings();
   dbOps.updateSettings({
@@ -272,7 +330,7 @@ test("a queued album grab exposes durable membership without replacing track act
   assert.ok(
     requests.every(
       (item) => item.requestedAt === requireFixture(requests[0]).albumGrab!.requestedAt,
-    )!,
+    ),
   );
 });
 
@@ -1074,6 +1132,32 @@ test("a started worker keeps its process busy only while downloads are pending",
   } finally {
     worker.stop();
   }
+});
+
+test("a restarted download process starts the worker when an album grab hands tracks back", async (t) => {
+  const previousGroup = process.env.AURRAL_BACKGROUND_WORKER_GROUP;
+  process.env.AURRAL_BACKGROUND_WORKER_GROUP = "worker";
+  t.onTestFinished(() => {
+    if (previousGroup === undefined) delete process.env.AURRAL_BACKGROUND_WORKER_GROUP;
+    else process.env.AURRAL_BACKGROUND_WORKER_GROUP = previousGroup;
+  });
+  const worker = localDownloadWorker(workerModule.downloadWorker);
+  worker.stop();
+  const start = vi.mocked(worker.start);
+  start.mockClear();
+  const tracker = new DownloadTracker();
+  const jobId = createTrackedJob(
+    tracker,
+    { artistName: "The Band", trackName: "Song" },
+    "library",
+    { saved: true },
+  );
+
+  tracker.setDownloading(jobId);
+  tracker.releaseFromAlbumGrab(jobId, "Album file failed verification: missing-tracks");
+  await new Promise<void>((resolve) => setImmediate(resolve));
+
+  assert.equal(start.mock.calls.length, 1);
 });
 
 test("stopping the worker returns its downloads to the queue and leaves it stopped", async () => {

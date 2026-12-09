@@ -20,7 +20,7 @@ export default function SpotifyReconnectNotice() {
     let cancelled = false;
     parseResponse(playlistImportsClient.import.spotify.status.$get())
       .then((status) => {
-        if (cancelled || !status?.reconnectRequired) return;
+        if (cancelled || !status.reconnectRequired) return;
         sessionStorage.setItem(noticeKey, "1");
         addToast(
           {

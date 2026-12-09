@@ -8,6 +8,7 @@ import { captureStaticPlaylistSelection } from "../../../services/playlists/trac
 import { randomUUID } from "crypto";
 import {
   flowPlaylistConfig,
+  isSyncedStaticPlaylist,
   normalizeImportSource,
 } from "../../../services/playlists/flowPlaylistConfig.ts";
 import { pinnedLibraryPath } from "../../../services/playlists/libraryTrackPin.ts";
@@ -18,6 +19,7 @@ import {
 } from "../../../services/playlists/playlistTracks.ts";
 import { playlistOperationQueue } from "../../../services/playlists/playlistOperationQueue.ts";
 import { reorderStaticPlaylistTracks } from "../../../services/playlists/playlistOperations.ts";
+import { getStaticPlaylistRecommendations } from "../../../services/playlists/playlistRecommendations.ts";
 import { syncStaticPlaylistImport } from "../../../services/importLists/importListSync.ts";
 import {
   addStaticPlaylistMember,
@@ -85,6 +87,10 @@ const playlistInput = v.object({
   downloadMissing: v.optional(v.boolean(), true),
 });
 const enabledInput = v.object({ enabled: v.boolean() });
+const recommendationsQuery = v.object({
+  refresh: v.optional(v.string()),
+  limit: v.optional(v.string()),
+});
 const memberInput = v.object({ username: v.pipe(v.string(), v.trim(), v.nonEmpty()) });
 const bulkInput = v.object({ jobIds: v.array(v.string()) });
 const orderInput = v.object({
@@ -155,6 +161,36 @@ async function createStaticPlaylist<E extends AppEnv>(
   return c.json({ success: true, playlistId, queued: true, operationId: result.operationId }, 200);
 }
 
+const SYNCED_READ_ONLY_ERROR = "This playlist is synced. Stop syncing to edit its tracks.";
+
+function resolveExistingBulkMoveTarget(user: RequestUser, targetId: string) {
+  const targetPlaylist = getAccessibleStaticPlaylist(user, targetId);
+  if (!targetPlaylist) return { error: "Destination playlist not found", status: 404 as const };
+  if (isSyncedStaticPlaylist(targetPlaylist)) {
+    return { error: SYNCED_READ_ONLY_ERROR, status: 409 as const };
+  }
+  return { target: { playlistId: targetId } };
+}
+
+function resolveBulkMoveTarget(
+  user: RequestUser,
+  sourceId: string,
+  requestedTarget: v.InferOutput<typeof moveInput>["target"],
+):
+  | { error: string; status: 400 | 404 | 409 }
+  | { target: { playlistId: string } | { playlistId: string; name: string; create: true } } {
+  const targetId = requestedTarget?.playlistId?.trim() ?? "";
+  const name = requestedTarget?.name?.trim() ?? "";
+  if (Boolean(targetId) === Boolean(name)) {
+    return { error: "Specify a destination playlist ID or name", status: 400 };
+  }
+  if (targetId === sourceId) {
+    return { error: "Choose a different destination playlist", status: 400 };
+  }
+  if (targetId) return resolveExistingBulkMoveTarget(user, targetId);
+  return { target: { playlistId: randomUUID(), name, create: true } };
+}
+
 async function enqueueBulkAction<E extends AppEnv>(
   c: Context<E>,
   user: RequestUser,
@@ -164,24 +200,18 @@ async function enqueueBulkAction<E extends AppEnv>(
 ) {
   const source = getAccessibleStaticPlaylist(user, playlistId);
   if (!source) return c.json({ error: "Playlist not found" }, 404);
+  if (isSyncedStaticPlaylist(source)) {
+    return c.json({ error: SYNCED_READ_ONLY_ERROR }, 409);
+  }
   if (!jobIds.length || jobIds.some((id) => !id.trim())) {
     return c.json({ error: "jobIds must contain at least one track ID" }, 400);
   }
   const ids = [...new Set(jobIds.map((id) => id.trim()))];
   let target = null;
   if (action === "move") {
-    const targetId = requestedTarget?.playlistId?.trim() ?? "";
-    const name = requestedTarget?.name?.trim() ?? "";
-    if (Boolean(targetId) === Boolean(name)) {
-      return c.json({ error: "Specify a destination playlist ID or name" }, 400);
-    }
-    if (targetId === source.id) {
-      return c.json({ error: "Choose a different destination playlist" }, 400);
-    }
-    if (targetId && !getAccessibleStaticPlaylist(user, targetId)) {
-      return c.json({ error: "Destination playlist not found" }, 404);
-    }
-    target = targetId ? { playlistId: targetId } : { playlistId: randomUUID(), name, create: true };
+    const resolved = resolveBulkMoveTarget(user, source.id, requestedTarget);
+    if ("error" in resolved) return c.json({ error: resolved.error }, resolved.status);
+    target = resolved.target;
   }
   const selections = [];
   const rejected = [];
@@ -202,6 +232,90 @@ async function enqueueBulkAction<E extends AppEnv>(
     { ...result, acceptedJobIds: selections.map((selection) => selection.jobId), rejected },
     200,
   );
+}
+
+function resolveUpdatedTracks(
+  currentPlaylist: NonNullable<ReturnType<typeof getAccessibleStaticPlaylist>>,
+  body: v.InferOutput<typeof playlistUpdate>,
+  hasTracksUpdate: boolean,
+) {
+  if (!hasTracksUpdate) return { tracks: currentPlaylist.tracks };
+  if (isSyncedStaticPlaylist(currentPlaylist)) {
+    return { error: SYNCED_READ_ONLY_ERROR, status: 409 as const };
+  }
+  if (currentPlaylist.memberUserIds) {
+    return {
+      error: "Add, remove, or reorder tracks on a playlist with collaborators",
+      status: 409 as const,
+    };
+  }
+  const normalizedTracks = dedupePlaylistTracks(body.tracks);
+  if (body.tracks?.length && normalizedTracks.length === 0) {
+    return {
+      error: "tracks are invalid",
+      message: "Playlist update must include at least one valid track",
+      status: 400 as const,
+    };
+  }
+  return { tracks: normalizedTracks };
+}
+
+function resolveStaticPlaylistUpdate(
+  currentPlaylist: NonNullable<ReturnType<typeof getAccessibleStaticPlaylist>>,
+  body: v.InferOutput<typeof playlistUpdate>,
+) {
+  const hasNameUpdate = Object.hasOwn(body, "name");
+  const hasTracksUpdate = Object.hasOwn(body, "tracks");
+  const hasImportSourceUpdate = Object.hasOwn(body, "importSource");
+  const tracksResult = resolveUpdatedTracks(currentPlaylist, body, hasTracksUpdate);
+  if ("error" in tracksResult) {
+    return {
+      error: tracksResult.error,
+      message: "message" in tracksResult ? tracksResult.message : undefined,
+      status: tracksResult.status,
+    };
+  }
+  const safeName = String(hasNameUpdate ? body.name || "" : currentPlaylist.name || "").trim();
+  if (!safeName) return { error: "name is required", status: 400 as const };
+  const importResult = resolveUpdatedImportSource(currentPlaylist, body, hasImportSourceUpdate);
+  if ("error" in importResult) return { error: importResult.error, status: importResult.status };
+  return {
+    safeName,
+    normalizedTracks: tracksResult.tracks,
+    hasNameUpdate,
+    hasTracksUpdate,
+    hasImportSourceUpdate,
+    importSource: importResult.importSource,
+  };
+}
+
+function resolveUpdatedImportSource(
+  currentPlaylist: NonNullable<ReturnType<typeof getAccessibleStaticPlaylist>>,
+  body: v.InferOutput<typeof playlistUpdate>,
+  hasImportSourceUpdate: boolean,
+) {
+  if (!hasImportSourceUpdate) return { importSource: null };
+  if (!currentPlaylist.importSource) {
+    return { error: "Playlist has no import source", status: 400 as const };
+  }
+  if (body.importSource == null) {
+    return { importSource: null };
+  }
+  const importSource = normalizeImportSource({
+    ...currentPlaylist.importSource,
+    ...body.importSource,
+  });
+  if (!importSource) return { error: "importSource is invalid", status: 400 as const };
+  if (importSource.syncEnabled && currentPlaylist.memberUserIds) {
+    return { error: "A playlist with collaborators can't sync", status: 409 as const };
+  }
+  if (!importSource.syncEnabled) {
+    return { importSource: null };
+  }
+  if (!isSyncedStaticPlaylist(currentPlaylist)) {
+    return { error: "This playlist is no longer synced", status: 409 as const };
+  }
+  return { importSource };
 }
 
 const bulkActionFailed = <E extends AppEnv>(c: Context<E>, error: unknown) =>
@@ -291,6 +405,36 @@ const staticPlaylistRoutes = new Hono<AppEnv>()
       );
     }
   })
+  .get(
+    "/:playlistId/recommendations",
+    requirePlaylistAccess,
+    validate("query", recommendationsQuery),
+    async (c) => {
+      try {
+        const playlistId = c.req.param("playlistId");
+        const playlist = getAccessibleStaticPlaylist(c.var.user, playlistId);
+        if (!playlist) {
+          return c.json({ error: "Playlist not found" }, 404);
+        }
+        const query = c.req.valid("query");
+        const refresh = query.refresh === "1" || query.refresh === "true";
+        const parsedLimit = Number(query.limit);
+        const result = await getStaticPlaylistRecommendations(c.var.user.id, playlist, {
+          refresh,
+          ...(Number.isFinite(parsedLimit) && parsedLimit > 0 && { limit: parsedLimit }),
+        });
+        return c.json(result, 200);
+      } catch (error) {
+        return c.json(
+          {
+            error: "Failed to load playlist recommendations",
+            message: asAppError(error)?.message,
+          },
+          500,
+        );
+      }
+    },
+  )
   .post("/", requirePlaylistAccess, validate("json", playlistInput), async (c) => {
     try {
       return await createStaticPlaylist(c, c.var.user, c.req.valid("json"));
@@ -308,8 +452,12 @@ const staticPlaylistRoutes = new Hono<AppEnv>()
     async (c) => {
       try {
         const playlistId = c.req.param("playlistId");
-        if (!getAccessibleStaticPlaylist(c.var.user, playlistId)) {
+        const playlist = getAccessibleStaticPlaylist(c.var.user, playlistId);
+        if (!playlist) {
           return c.json({ error: "Playlist not found" }, 404);
+        }
+        if (isSyncedStaticPlaylist(playlist)) {
+          return c.json({ error: SYNCED_READ_ONLY_ERROR }, 409);
         }
         const { tracks } = c.req.valid("json");
         const normalizedTracks = tracksToQueue(tracks);
@@ -358,7 +506,8 @@ const staticPlaylistRoutes = new Hono<AppEnv>()
       const playlist = flowPlaylistConfig.updateStaticPlaylist(playlistId, {
         showTrackAvailability: c.req.valid("json").enabled,
       });
-      return c.json({ success: true, showTrackAvailability: playlist!.showTrackAvailability }, 200);
+      if (!playlist) return c.json({ error: "Playlist not found" }, 404);
+      return c.json({ success: true, showTrackAvailability: playlist.showTrackAvailability }, 200);
     },
   )
   .put(
@@ -367,8 +516,12 @@ const staticPlaylistRoutes = new Hono<AppEnv>()
     validate("json", orderInput),
     async (c) => {
       const playlistId = c.req.param("playlistId");
-      if (!getAccessibleStaticPlaylist(c.var.user, playlistId)) {
+      const playlist = getAccessibleStaticPlaylist(c.var.user, playlistId);
+      if (!playlist) {
         return c.json({ error: "Playlist not found" }, 404);
+      }
+      if (isSyncedStaticPlaylist(playlist)) {
+        return c.json({ error: SYNCED_READ_ONLY_ERROR }, 409);
       }
       try {
         if (!(await reorderStaticPlaylistTracks(playlistId, c.req.valid("json").jobIds))) {
@@ -395,78 +548,47 @@ const staticPlaylistRoutes = new Hono<AppEnv>()
       const playlist = flowPlaylistConfig.updateStaticPlaylist(playlistId, {
         recordHistory: c.req.valid("json").enabled,
       });
-      return c.json({ success: true, recordHistory: playlist!.recordHistory }, 200);
+      if (!playlist) return c.json({ error: "Playlist not found" }, 404);
+      return c.json({ success: true, recordHistory: playlist.recordHistory }, 200);
     },
   )
   .put("/:playlistId", requirePlaylistAccess, validate("json", playlistUpdate), async (c) => {
     try {
       const playlistId = c.req.param("playlistId");
       const body = c.req.valid("json");
-      const hasNameUpdate = Object.hasOwn(body, "name");
-      const hasTracksUpdate = Object.hasOwn(body, "tracks");
-      const hasImportSourceUpdate = Object.hasOwn(body, "importSource");
-      if (!hasNameUpdate && !hasTracksUpdate && !hasImportSourceUpdate) {
+      if (
+        !Object.hasOwn(body, "name") &&
+        !Object.hasOwn(body, "tracks") &&
+        !Object.hasOwn(body, "importSource")
+      ) {
         return c.json({ error: "At least one playlist field is required" }, 400);
       }
       const { playlist: currentPlaylist, canManage } = getManagedStaticPlaylist(
         c.var.user,
         playlistId,
       );
-      if (!currentPlaylist) {
-        return c.json({ error: "Playlist not found" }, 404);
-      }
+      if (!currentPlaylist) return c.json({ error: "Playlist not found" }, 404);
       if (!canManage) return ownerOnly(c);
-      if (hasTracksUpdate && currentPlaylist.memberUserIds) {
+      const resolved = resolveStaticPlaylistUpdate(currentPlaylist, body);
+      if ("error" in resolved) {
         return c.json(
-          { error: "Add, remove, or reorder tracks on a playlist with collaborators" },
-          409,
+          "message" in resolved && resolved.message
+            ? { error: resolved.error, message: resolved.message }
+            : { error: resolved.error },
+          resolved.status,
         );
-      }
-      const safeName = hasNameUpdate
-        ? String(body.name || "").trim()
-        : String(currentPlaylist.name || "").trim();
-      if (!safeName) {
-        return c.json({ error: "name is required" }, 400);
-      }
-      const normalizedTracks = hasTracksUpdate
-        ? dedupePlaylistTracks(body.tracks)
-        : currentPlaylist.tracks;
-      if (hasTracksUpdate && body.tracks?.length && normalizedTracks.length === 0) {
-        return c.json(
-          {
-            error: "tracks are invalid",
-            message: "Playlist update must include at least one valid track",
-          },
-          400,
-        );
-      }
-      let importSource = null;
-      if (hasImportSourceUpdate) {
-        if (!currentPlaylist.importSource) {
-          return c.json({ error: "Playlist has no import source" }, 400);
-        }
-        importSource = normalizeImportSource({
-          ...currentPlaylist.importSource,
-          ...body.importSource,
-        });
-        if (!importSource) {
-          return c.json({ error: "importSource is invalid" }, 400);
-        }
-        if (importSource.syncEnabled && currentPlaylist.memberUserIds) {
-          return c.json({ error: "A playlist with collaborators can't sync" }, 409);
-        }
       }
 
       const result = await playlistOperationQueue.enqueuePayload({
         kind: "static-playlist-update",
         label: `static-playlist:${playlistId}:update`,
         playlistId,
-        name: safeName,
-        tracks: normalizedTracks,
-        hasNameUpdate,
-        hasTracksUpdate,
-        hasImportSourceUpdate,
-        importSource,
+        name: resolved.safeName,
+        tracks: resolved.normalizedTracks,
+        hasNameUpdate: resolved.hasNameUpdate,
+        hasTracksUpdate: resolved.hasTracksUpdate,
+        hasImportSourceUpdate: resolved.hasImportSourceUpdate,
+        importSource: resolved.importSource,
       });
       return c.json(
         { success: true, playlistId, queued: true, operationId: result.operationId },
@@ -486,6 +608,9 @@ const staticPlaylistRoutes = new Hono<AppEnv>()
       const playlist = getAccessibleStaticPlaylist(c.var.user, playlistId);
       if (!playlist) {
         return c.json({ error: "Playlist not found" }, 404);
+      }
+      if (isSyncedStaticPlaylist(playlist)) {
+        return c.json({ error: SYNCED_READ_ONLY_ERROR }, 409);
       }
       if (
         !playlist.tracks.some((track) => (track.canonicalJobId || track.membershipId) === jobId)
@@ -583,6 +708,9 @@ const staticPlaylistRoutes = new Hono<AppEnv>()
       if (!canManage) return ownerOnly(c);
       if (playlist.memberUserIds) {
         return c.json({ error: "A playlist with collaborators can't sync" }, 409);
+      }
+      if (!isSyncedStaticPlaylist(playlist)) {
+        return c.json({ error: "This playlist is not synced" }, 409);
       }
       const result = await syncStaticPlaylistImport({
         playlistId: playlist.id,

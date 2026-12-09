@@ -25,15 +25,19 @@ import { getAppBasePath } from "./utils/basePath.ts";
 import { DISCOVERY_MANUAL_REFRESH_KEY } from "./utils/discoverRecentNavigation.ts";
 import { ToastProvider, useToast } from "./contexts/ToastContext";
 import { AuthProvider, useAuth } from "./contexts/AuthContext";
+import { AurralAccountProvider } from "./contexts/AurralAccountContext";
 import { QueryClientProvider } from "@tanstack/react-query";
 import { queryClient, queryKeys } from "./queryClient";
 import { DiscoverRecentProvider } from "./contexts/DiscoverRecentProvider";
 import { AudioQueueProvider } from "./contexts/AudioQueueProvider";
+import { LoungeProvider } from "./contexts/LoungeContext";
 import { ShareProvider } from "./contexts/ShareContext";
 import { AlertTriangle, XCircle } from "./components/icons";
 import { DotLoader } from "./components/DotLoader";
 import { useDiscoveryStatus } from "./hooks/useDiscoveryStatus";
 import { useWebSocketChannel } from "./hooks/useWebSocket";
+import { refetchActiveDownloads } from "./hooks/useActiveDownloads.ts";
+import { handleScanMessage } from "./utils/libraryScanRefresh.ts";
 import { usePluginActionResults } from "./hooks/usePluginActions.ts";
 import { buildActivityPath, DEFAULT_ACTIVITY_VIEW } from "./navigation/activityNavConfig";
 import { routeModules, type TrackedModule } from "./navigation/routeModules.ts";
@@ -81,6 +85,7 @@ const StarPrompt = lazy(() => import("./components/StarPrompt"));
 const ArtistDetailsPage = eagerLazy(routeModules.artist);
 const ArtistReleaseListPage = eagerLazy(routeModules.artistReleases);
 const AlbumPage = eagerLazy(routeModules.album);
+const LabelPage = eagerLazy(routeModules.label);
 const ActivityPage = eagerLazy(routeModules.activity);
 const PlaylistsPage = eagerLazy(routeModules.playlists);
 const PlaylistDetailPage = eagerLazy(routeModules.playlist);
@@ -166,6 +171,24 @@ function AppContent() {
   const { status: discoveryStatus, isConnected: appSocketConnected } = useDiscoveryStatus({
     enabled: isAuthenticated && afterPaint,
   });
+  const { isConnected: librarySocketConnected } = useWebSocketChannel(
+    "library",
+    (message) => {
+      handleScanMessage(message);
+      if (message.type === "library_downloads_changed") {
+        refetchActiveDownloads();
+        void queryClient.invalidateQueries({ queryKey: queryKeys.labelPrefix });
+      }
+    },
+    { enabled: isAuthenticated },
+  );
+  const wasLibrarySocketConnectedRef = useRef(librarySocketConnected);
+  useEffect(() => {
+    if (!wasLibrarySocketConnectedRef.current && librarySocketConnected) {
+      refetchActiveDownloads();
+    }
+    wasLibrarySocketConnectedRef.current = librarySocketConnected;
+  }, [librarySocketConnected]);
   useWebSocketChannel(
     "discovery",
     (message) => {
@@ -192,10 +215,11 @@ function AppContent() {
     setHealthIssue(null);
   };
 
-  useEffect(() => {
-    if (!bootstrap) return;
+  const [prevBootstrap, setPrevBootstrap] = useState<BootstrapPayload | null>(null);
+  if (bootstrap && prevBootstrap !== bootstrap) {
+    setPrevBootstrap(bootstrap);
     applyBootstrapHealth(bootstrap);
-  }, [bootstrap]);
+  }
 
   useEffect(() => {
     const checkApiHealth = async () => {
@@ -245,7 +269,39 @@ function AppContent() {
     };
   }, [appSocketConnected, isAuthenticated, refreshAuth]);
 
-  return <Outlet context={{ healthIssue, isHealthy, rootFolderConfigured }} />;
+  return (
+    <AurralAccountProvider>
+      <Outlet context={{ healthIssue, isHealthy, rootFolderConfigured }} />
+    </AurralAccountProvider>
+  );
+}
+
+function ProtectedLayoutBanners({
+  afterPaint,
+  wrappedSeason,
+  lidarrConversion,
+}: {
+  afterPaint: boolean;
+  wrappedSeason: boolean;
+  lidarrConversion: boolean;
+}) {
+  return (
+    <>
+      {afterPaint ? (
+        <Suspense fallback={null}>
+          {HOSTED ? <ServerVersionBanner /> : null}
+          <SpotifyReconnectNotice />
+          <StarPrompt />
+          {wrappedSeason ? <WrappedAnnouncement /> : null}
+        </Suspense>
+      ) : null}
+      {lidarrConversion && (
+        <Suspense fallback={null}>
+          <LidarrConversionReport />
+        </Suspense>
+      )}
+    </>
+  );
 }
 
 function ProtectedLayout() {
@@ -268,19 +324,11 @@ function ProtectedLayout() {
             ) : null
           }
         >
-          {afterPaint ? (
-            <Suspense fallback={null}>
-              {HOSTED ? <ServerVersionBanner /> : null}
-              <SpotifyReconnectNotice />
-              <StarPrompt />
-              {wrappedSeason ? <WrappedAnnouncement /> : null}
-            </Suspense>
-          ) : null}
-          {bootstrap?.lidarrConversion && (
-            <Suspense fallback={null}>
-              <LidarrConversionReport />
-            </Suspense>
-          )}
+          <ProtectedLayoutBanners
+            afterPaint={afterPaint}
+            wrappedSeason={Boolean(wrappedSeason)}
+            lidarrConversion={Boolean(bootstrap?.lidarrConversion)}
+          />
           {healthIssue === "degraded" && (
             <div className="app-status-banner app-status-banner--warning">
               <AlertTriangle className="app-status-banner__icon app-status-banner__icon--warning" />
@@ -413,6 +461,7 @@ const appRoutes = createRoutesFromElements(
           element={<ArtistReleaseListPage mode="appearsOn" />}
         />
         <Route path="/artist/:mbid" element={<ArtistDetailsPage />} />
+        <Route path="/label/:mbid" element={<LabelPage />} />
         <Route path="/wrapped" element={<WrappedPage />} />
         <Route path="/friends/:handle" element={<FriendPage />} />
         <Route path="/people/:username" element={<PersonPage />} />
@@ -447,10 +496,12 @@ function App() {
       <ToastProvider>
         <AuthProvider>
           <AudioQueueProvider>
-            <ShareProvider>
-              <RouterProvider router={appRouter} />
-              <DeferredAppChrome />
-            </ShareProvider>
+            <LoungeProvider>
+              <ShareProvider>
+                <RouterProvider router={appRouter} />
+                <DeferredAppChrome />
+              </ShareProvider>
+            </LoungeProvider>
           </AudioQueueProvider>
         </AuthProvider>
       </ToastProvider>

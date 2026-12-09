@@ -3,7 +3,10 @@ import { useQuery } from "@tanstack/react-query";
 import { parseResponse } from "hono/client";
 import { useAlbumMonitoring } from "../../components/AlbumMonitoring";
 import { requestsClient } from "../../utils/api/clients/requests.ts";
-import type { MonitoringResult } from "../../utils/api/endpoints/library.ts";
+import {
+  invalidateLibraryViews,
+  type MonitoringResult,
+} from "../../utils/api/endpoints/library.ts";
 import { firstAvailableFile, type LibraryAlbum } from "../../utils/libraryPageData.ts";
 import { canDownloadAlbum } from "../../utils/monitoring.ts";
 import { queryClient, queryKeys } from "../../queryClient.ts";
@@ -11,7 +14,6 @@ import type { ActivityRequest } from "../../../../lib/activity.ts";
 import type { useLibraryActions } from "../library/useLibraryActions.tsx";
 import {
   activityDownloadStatus,
-  invalidateLibraryViews,
   sameTrackText,
   TRACK_DOWNLOAD_ACTIVE_STATUSES,
   trackDownloadIdentity,
@@ -51,7 +53,7 @@ export function useLibraryAlbumState({
   );
   const hasTrackDownloadPolling = Object.values(trackDownloadStates).some(
     (state) =>
-      state?.jobId &&
+      state.jobId &&
       state.status !== "completed" &&
       TRACK_DOWNLOAD_ACTIVE_STATUSES.has(state.status),
   );
@@ -85,7 +87,7 @@ export function useLibraryAlbumState({
   );
   const updateAlbumMonitoringState = useCallback(
     (albumId: string | number, result: MonitoringResult) => {
-      const monitored = result?.monitored === true;
+      const monitored = result.monitored === true;
       patchAlbum(albumId, { monitored, monitorMode: monitored ? "monitored" : "unmonitored" });
     },
     [patchAlbum],
@@ -138,14 +140,14 @@ export function useLibraryAlbumState({
     const requests = activityQuery.data;
     const activeRequests = requests.filter(
       (request) =>
-        request?.kind === "track_download" &&
-        request?.playlistId === "library" &&
-        ["pending", "processing", "blocked"].includes(request?.status),
+        request.kind === "track_download" &&
+        request.playlistId === "library" &&
+        ["pending", "processing", "blocked"].includes(request.status),
     );
     const nextStates: Record<string, TrackDownloadState> = {};
     const requestsByJobId = new Map(
       requests
-        .filter((request) => request?.jobId)
+        .filter((request) => request.jobId)
         .map((request) => [String(request.jobId), request]),
     );
     for (const track of tracks) {
@@ -174,7 +176,7 @@ export function useLibraryAlbumState({
         else if (next[key]?.status !== "submitting") delete next[key];
       }
       Object.entries(current).forEach(([key, state]) => {
-        const request = state?.jobId ? requestsByJobId.get(String(state.jobId)) : null;
+        const request = state.jobId ? requestsByJobId.get(String(state.jobId)) : null;
         if (request && activityDownloadStatus(request) !== state.status) {
           next[key] = { ...state, status: activityDownloadStatus(request) };
         }

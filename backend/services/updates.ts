@@ -1,9 +1,12 @@
 import * as v from "valibot";
+import { desktopReleaseUrl } from "../../lib/desktop.ts";
 import { asAppError } from "../../lib/errors.ts";
 import {
+  compareNightlyVersions,
   compareReleaseVersions,
   parseNightlyVersion,
   releaseChannel,
+  versionLabel,
 } from "../../lib/release-version.ts";
 import { APP_VERSION } from "../config/constants.ts";
 import { dbOps } from "../db/helpers/index.ts";
@@ -29,24 +32,39 @@ const feedSchema = v.object({
 
 type UpdateFeed = v.InferOutput<typeof feedSchema>;
 
+function selectNightlyUpdate(
+  version: string,
+  nightly: NonNullable<ReturnType<typeof parseNightlyVersion>>,
+  feedNightly: NonNullable<UpdateFeed["nightly"]>,
+) {
+  const latest = parseNightlyVersion(feedNightly.version);
+  if (!latest || compareNightlyVersions(latest, nightly) <= 0) return null;
+  const { commits } = feedNightly;
+  const installedSha = nightly.sha;
+  const installedAt = installedSha
+    ? commits.findIndex((commit) => commit.sha.startsWith(installedSha))
+    : -1;
+  const newer = installedAt === -1 ? commits : commits.slice(0, installedAt);
+  const url =
+    installedSha && latest.sha
+      ? `https://github.com/${REPOSITORY}/compare/${installedSha}...${latest.sha}`
+      : desktopReleaseUrl(feedNightly.version);
+  return {
+    channel: "nightly" as const,
+    current: versionLabel(version),
+    latest: versionLabel(feedNightly.version),
+    url,
+    notes: newer
+      .slice(0, MAX_NIGHTLY_NOTES)
+      .map((commit) => commit.subject)
+      .reverse(),
+  };
+}
+
 export function selectAvailableUpdate(version: string, feed: UpdateFeed | null) {
   const nightly = parseNightlyVersion(version);
   if (nightly) {
-    const latest = parseNightlyVersion(feed?.nightly?.version);
-    if (!feed?.nightly || !latest || latest.run <= nightly.run) return null;
-    const { commits } = feed.nightly;
-    const installedAt = commits.findIndex((commit) => commit.sha.startsWith(nightly.sha));
-    const newer = installedAt === -1 ? commits : commits.slice(0, installedAt);
-    return {
-      channel: "nightly" as const,
-      current: nightly.sha,
-      latest: latest.sha,
-      url: `https://github.com/${REPOSITORY}/compare/${nightly.sha}...${latest.sha}`,
-      notes: newer
-        .slice(0, MAX_NIGHTLY_NOTES)
-        .map((commit) => commit.subject)
-        .reverse(),
-    };
+    return feed?.nightly ? selectNightlyUpdate(version, nightly, feed.nightly) : null;
   }
   if (!feed?.stable || compareReleaseVersions(feed.stable.version, version) <= 0) return null;
   return {

@@ -25,7 +25,7 @@ function swap(values: Float64Array, i: number, j: number) {
   values[j] = value;
 }
 
-function fft(re: Float64Array, im: Float64Array) {
+function bitReversePermute(re: Float64Array, im: Float64Array) {
   const n = re.length;
   for (let i = 1, j = 0; i < n; i++) {
     let bit = n >> 1;
@@ -36,6 +36,11 @@ function fft(re: Float64Array, im: Float64Array) {
       swap(im, i, j);
     }
   }
+}
+
+function fft(re: Float64Array, im: Float64Array) {
+  const n = re.length;
+  bitReversePermute(re, im);
   for (let length = 2; length <= n; length <<= 1) {
     const stride = n / length;
     for (let i = 0; i < n; i += length)
@@ -69,9 +74,7 @@ function average(values: Float32Array, span: number) {
   return result;
 }
 
-export function findBeats(samples: Float32Array) {
-  const frames = Math.floor((samples.length - FRAME) / HOP);
-  if (frames < FPS * 8) return null;
+function computeSpectralFlux(samples: Float32Array, frames: number) {
   const window = Float64Array.from(
     { length: FRAME },
     (_, i) => 0.5 - 0.5 * Math.cos((2 * Math.PI * i) / FRAME),
@@ -104,20 +107,10 @@ export function findBeats(samples: Float32Array) {
     bass[f] = bassRising;
     previous = magnitude;
   }
+  return { flux, bass };
+}
 
-  const mean = average(flux, Math.round(FPS * 0.5));
-  const lead = Math.round(FPS * 0.25);
-  const onset = flux.map((value, i) =>
-    Math.max(0, value - (mean[Math.min(frames - 1, i + lead)] ?? 0)),
-  );
-  onset.fill(0, 0, Math.round(FPS * 0.1));
-  const center = onset.reduce((sum, value) => sum + value, 0) / frames;
-  const spread = Math.sqrt(onset.reduce((sum, value) => sum + (value - center) ** 2, 0) / frames);
-  if (!spread) return null;
-  onset.forEach((value, i) => {
-    onset[i] = value / spread;
-  });
-
+function estimateBeatPeriod(onset: Float32Array, frames: number) {
   const correlate = (lag: number) => {
     let sum = 0;
     for (let i = lag; i < frames; i++) sum += (onset[i] ?? 0) * (onset[i - lag] ?? 0);
@@ -135,27 +128,58 @@ export function findBeats(samples: Float32Array) {
     if (score > best) [best, lag] = [score, candidate];
   }
   const [before, at, after] = [correlate(lag - 1), correlate(lag), correlate(lag + 1)];
-  const period = lag + (0.5 * (before - after)) / (before - 2 * at + after || 1);
+  return lag + (0.5 * (before - after)) / (before - 2 * at + after || 1);
+}
 
+function pickBestBeatPredecessor(score: Float64Array, t: number, period: number) {
+  let top = 0;
+  let origin = -1;
+  for (let p = Math.max(0, Math.round(t - 2 * period)); p <= t - Math.round(period / 2); p++) {
+    const value = (score[p] ?? 0) - 100 * Math.log((t - p) / period) ** 2;
+    if (origin < 0 || value > top) [top, origin] = [value, p];
+  }
+  return { top, origin };
+}
+
+function traceBeatFrames(onset: Float32Array, frames: number, period: number) {
   const score = new Float64Array(frames);
   const from = new Int32Array(frames).fill(-1);
   for (let t = 0; t < frames; t++) {
-    let top = 0;
-    let origin = -1;
-    for (let p = Math.max(0, Math.round(t - 2 * period)); p <= t - Math.round(period / 2); p++) {
-      const value = (score[p] ?? 0) - 100 * Math.log((t - p) / period) ** 2;
-      if (origin < 0 || value > top) [top, origin] = [value, p];
-    }
+    const { top, origin } = pickBestBeatPredecessor(score, t, period);
     from[t] = origin;
     score[t] = (onset[t] ?? 0) + top;
   }
   let last = frames - 1;
-  for (let t = frames - 1; t > frames - 1 - period; t--)
+  for (let t = frames - 1; t > frames - 1 - period; t--) {
     if ((score[t] ?? 0) > (score[last] ?? 0)) last = t;
+  }
   const beats: number[] = [];
   for (let t = last; t >= 0; t = from[t] ?? -1) beats.unshift(t);
   const kept = beats.findIndex((frame) => frame >= period / 2 || (onset[frame] ?? 0) >= 0.05);
   beats.splice(0, kept === -1 ? beats.length : kept);
+  return beats;
+}
+
+export function findBeats(samples: Float32Array) {
+  const frames = Math.floor((samples.length - FRAME) / HOP);
+  if (frames < FPS * 8) return null;
+  const { flux, bass } = computeSpectralFlux(samples, frames);
+
+  const mean = average(flux, Math.round(FPS * 0.5));
+  const lead = Math.round(FPS * 0.25);
+  const onset = flux.map((value, i) =>
+    Math.max(0, value - (mean[Math.min(frames - 1, i + lead)] ?? 0)),
+  );
+  onset.fill(0, 0, Math.round(FPS * 0.1));
+  const center = onset.reduce((sum, value) => sum + value, 0) / frames;
+  const spread = Math.sqrt(onset.reduce((sum, value) => sum + (value - center) ** 2, 0) / frames);
+  if (!spread) return null;
+  onset.forEach((value, i) => {
+    onset[i] = value / spread;
+  });
+
+  const period = estimateBeatPeriod(onset, frames);
+  const beats = traceBeatFrames(onset, frames, period);
   if (beats.length < 8) return null;
 
   const weight = [0, 1, 2, 3].map((phase) => {
@@ -211,20 +235,22 @@ async function measure(start: number, input: string[], bytes?: Uint8Array) {
   return found && { start, ...found };
 }
 
+async function measurePreviewBeats(preview: string): Promise<WrappedBeats | null> {
+  const id = preview.match(/\/deezer\/preview\/(\d+)\.mp3$/)?.[1];
+  const link = id && (await getDeezerPreviewLink(id));
+  if (!link) return null;
+  const response = await fetch(link, { signal: AbortSignal.timeout(15_000) });
+  if (!response.ok) return null;
+  return measure(0, ["-i", "pipe:0"], new Uint8Array(await response.arrayBuffer()));
+}
+
 export async function songBeats(song: {
   preview: string | null;
   libraryTrackId: number | null;
   libraryAlbumId: number | null;
 }): Promise<WrappedBeats | null> {
   try {
-    if (song.preview) {
-      const id = song.preview.match(/\/deezer\/preview\/(\d+)\.mp3$/)?.[1];
-      const link = id && (await getDeezerPreviewLink(id));
-      if (!link) return null;
-      const response = await fetch(link, { signal: AbortSignal.timeout(15_000) });
-      if (!response.ok) return null;
-      return await measure(0, ["-i", "pipe:0"], new Uint8Array(await response.arrayBuffer()));
-    }
+    if (song.preview) return await measurePreviewBeats(song.preview);
     if (song.libraryTrackId === null || song.libraryAlbumId === null) return null;
     const path = resolveLibraryTrackPath(String(song.libraryAlbumId), String(song.libraryTrackId));
     if (!path || parseFriendMediaPath(path)) return null;

@@ -50,14 +50,14 @@ const wait = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
 const describeTracks = (tracks: ChangedTrack[], jobIds: string[]) => {
   const named =
-    jobIds.length === 1 ? tracks.find((track) => track?.id === jobIds[0])?.trackName : "";
+    jobIds.length === 1 ? tracks.find((track) => track.id === jobIds[0])?.trackName : "";
   return named || trackCountLabel(jobIds.length);
 };
 
 const playlistName = (playlistId: string | null | undefined) =>
   queryClient
     .getQueryData<PlaylistStatus>(queryKeys.playlistStatus)
-    ?.staticPlaylists?.find((playlist) => playlist.id === playlistId)?.name || "the playlist";
+    ?.staticPlaylists.find((playlist) => playlist.id === playlistId)?.name || "the playlist";
 
 export function createPlaylistTrackChanges(toast: ReturnType<typeof useToast>) {
   let changes: TrackChange[] = [];
@@ -95,6 +95,21 @@ export function createPlaylistTrackChanges(toast: ReturnType<typeof useToast>) {
     if (error) toast.showError({ message: error, duration: 8000 });
   };
 
+  const buildReportError = (
+    change: TrackChange,
+    result: OperationStatus | undefined,
+    failed: NonNullable<OperationStatus["outcomes"]>,
+    phrase: (what: string) => string,
+  ) => {
+    if (result?.state === "failed") {
+      return `Could not ${phrase(change.label)}. ${result.message || "Review the playlist before retrying."}`;
+    }
+    if (!failed[0]) return null;
+    const { message } = failed[0];
+    const reason = message ? `: ${message.replace(/\.$/, "")}` : "";
+    return `Could not ${phrase(trackCountLabel(failed.length))}${reason}. ${stayLabel(failed.length)} in ${change.sourceName}.`;
+  };
+
   const report = (change: TrackChange, result: OperationStatus | undefined) => {
     const outcomes = Array.isArray(result?.outcomes) ? result.outcomes : [];
     const failed = outcomes.filter((outcome) => outcome.status === "failed");
@@ -104,14 +119,7 @@ export function createPlaylistTrackChanges(toast: ReturnType<typeof useToast>) {
       change.action === "move"
         ? `move ${what} to ${targetName}`
         : `remove ${what} from ${change.sourceName}`;
-    let error = null;
-    if (result?.state === "failed") {
-      error = `Could not ${phrase(change.label)}. ${result.message || "Review the playlist before retrying."}`;
-    } else if (failed[0]) {
-      const { message } = failed[0];
-      const reason = message ? `: ${message.replace(/\.$/, "")}` : "";
-      error = `Could not ${phrase(trackCountLabel(failed.length))}${reason}. ${stayLabel(failed.length)} in ${change.sourceName}.`;
-    }
+    const error = buildReportError(change, result, failed, phrase);
     const success =
       change.action === "move" && moved
         ? `Moved ${moved === change.jobIds.length ? change.label : trackCountLabel(moved)} to ${targetName}`
@@ -145,7 +153,7 @@ export function createPlaylistTrackChanges(toast: ReturnType<typeof useToast>) {
         }
         continue;
       }
-      if (["completed", "failed"].includes(result?.state)) return report(change, result);
+      if (["completed", "failed"].includes(result.state)) return report(change, result);
     }
   };
 
@@ -163,13 +171,13 @@ export function createPlaylistTrackChanges(toast: ReturnType<typeof useToast>) {
           : `Could not confirm the change to ${change.sourceName}. Check the playlist before trying again.`,
       });
     }
-    if (response?.rejected?.length) {
+    if (response.rejected.length) {
       toast.showError({
         message: `Could not ${change.action === "move" ? "move" : "remove"} ${trackCountLabel(response.rejected.length)}. ${response.rejected[0]?.message}`,
         duration: 8000,
       });
     }
-    if (!response?.queued) return settle(change);
+    if (!response.queued) return settle(change);
     return follow(change, response.operationId);
   };
 
@@ -197,7 +205,7 @@ export function createPlaylistTrackChanges(toast: ReturnType<typeof useToast>) {
 
   const pendingIds = (source: { id: string } | null | undefined, tracks: ChangedTrack[]) => {
     const taken = hidden.get(source?.id) || EMPTY_IDS;
-    return [...new Set(tracks.map((track) => track?.id).filter(Boolean))].filter(
+    return [...new Set(tracks.map((track) => track.id).filter(Boolean))].filter(
       (id) => !taken.has(id),
     );
   };

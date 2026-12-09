@@ -30,24 +30,26 @@ const hostnameLabel = (href: string) => {
 
 type RelationLink = { key: string; label: string; href: string };
 
-const buildRelationLinks = (artist: Partial<ArtistDetailsResponse>): RelationLink[] => {
-  const direct = Array.isArray(artist?.links) ? artist.links : [];
-  const relationSource =
-    direct.length > 0
-      ? direct.map((link, index) => ({
-          key: `link-${index}`,
-          href: link?.target,
-          label: link?.type,
-        }))
-      : Array.isArray(artist?.relations)
-        ? artist.relations.map((relation, index) => ({
-            key: `relation-${index}`,
-            href: relation?.url?.resource,
-            label: relation?.type,
-          }))
-        : [];
+const collectRawRelationLinks = (artist: Partial<ArtistDetailsResponse>) => {
+  if (Array.isArray(artist.links) && artist.links.length > 0) {
+    return artist.links.map((link, index) => ({
+      key: `link-${index}`,
+      href: link.target,
+      label: link.type,
+    }));
+  }
+  if (Array.isArray(artist.relations)) {
+    return artist.relations.map((relation, index) => ({
+      key: `relation-${index}`,
+      href: relation.url.resource,
+      label: relation.type,
+    }));
+  }
+  return [];
+};
 
-  return relationSource
+const buildRelationLinks = (artist: Partial<ArtistDetailsResponse>): RelationLink[] =>
+  collectRawRelationLinks(artist)
     .map((link) => {
       const href = normalizeHref(link.href);
       if (!href) return null;
@@ -58,7 +60,6 @@ const buildRelationLinks = (artist: Partial<ArtistDetailsResponse>): RelationLin
       };
     })
     .filter((link) => link !== null);
-};
 
 const tagSearchPath = (name: string) => `/search?q=${encodeURIComponent(`#${name}`)}&type=tag`;
 
@@ -123,62 +124,99 @@ function ArtistBio({ name, bio }: { name: string; bio: string }) {
 const TAG_LIMIT = 10;
 const LINK_LIMIT = 5;
 
+function buildArtistExternalLinks(artist: Partial<ArtistDetailsResponse>): RelationLink[] {
+  const validId = artist.id && UUID_REGEX.test(artist.id) ? artist.id : null;
+  const primary: (RelationLink | null)[] = [
+    artist.name
+      ? {
+          key: "lastfm",
+          label: "Last.fm",
+          href: `https://www.last.fm/music/${encodeURIComponent(artist.name)}`,
+        }
+      : null,
+    validId
+      ? {
+          key: "musicbrainz",
+          label: "MusicBrainz",
+          href: `https://musicbrainz.org/artist/${validId}`,
+        }
+      : null,
+    validId
+      ? {
+          key: "listenbrainz",
+          label: "ListenBrainz",
+          href: `https://listenbrainz.org/artist/${encodeURIComponent(validId)}/`,
+        }
+      : null,
+  ];
+  const primaryLinks = primary.filter((link) => link !== null);
+  const seen = new Set(primaryLinks.map((link) => link.href));
+  const secondary = buildRelationLinks(artist).filter((link) => {
+    if (seen.has(link.href)) return false;
+    seen.add(link.href);
+    return true;
+  });
+  return [...primaryLinks, ...secondary];
+}
+
+function ArtistAboutLinks({
+  links,
+  showAllLinks,
+  onShowAll,
+}: {
+  links: RelationLink[];
+  showAllLinks: boolean;
+  onShowAll: () => void;
+}) {
+  if (links.length === 0) return null;
+  const visibleLinks = showAllLinks ? links : links.slice(0, LINK_LIMIT);
+  const hiddenLinkCount = links.length - visibleLinks.length;
+  return (
+    <>
+      <dt>Links</dt>
+      <dd className="artist-about-facts__list">
+        {visibleLinks.map((link) => (
+          <a
+            key={`${link.key}-${link.href}`}
+            href={link.href}
+            target="_blank"
+            rel="noopener noreferrer"
+          >
+            {link.label}
+          </a>
+        ))}
+        {hiddenLinkCount > 0 ? (
+          <button type="button" className="artist-about-facts__more" onClick={onShowAll}>
+            {hiddenLinkCount} more
+          </button>
+        ) : null}
+      </dd>
+    </>
+  );
+}
+
 export function ArtistDetailsAbout({ artist }: { artist: Partial<ArtistDetailsResponse> }) {
   const [showAllLinks, setShowAllLinks] = useState(false);
   const tags = useMemo(() => buildArtistTags(artist).slice(0, TAG_LIMIT), [artist]);
-  const links = useMemo(() => {
-    const validId = artist?.id && UUID_REGEX.test(artist.id) ? artist.id : null;
-    const primary: (RelationLink | null)[] = [
-      artist?.name
-        ? {
-            key: "lastfm",
-            label: "Last.fm",
-            href: `https://www.last.fm/music/${encodeURIComponent(artist.name)}`,
-          }
-        : null,
-      validId
-        ? {
-            key: "musicbrainz",
-            label: "MusicBrainz",
-            href: `https://musicbrainz.org/artist/${validId}`,
-          }
-        : null,
-      validId
-        ? {
-            key: "listenbrainz",
-            label: "ListenBrainz",
-            href: `https://listenbrainz.org/artist/${encodeURIComponent(validId)}/`,
-          }
-        : null,
-    ];
-    const primaryLinks = primary.filter((link) => link !== null);
-    const seen = new Set(primaryLinks.map((link) => link.href));
-    const secondary = buildRelationLinks(artist).filter((link) => {
-      if (seen.has(link.href)) return false;
-      seen.add(link.href);
-      return true;
-    });
-    return [...primaryLinks, ...secondary];
-  }, [artist]);
-  const rating = artist?.rating?.value != null ? Number(artist.rating.value) : null;
-  const visibleLinks = showAllLinks ? links : links.slice(0, LINK_LIMIT);
-  const hiddenLinkCount = links.length - visibleLinks.length;
+  const links = useMemo(() => buildArtistExternalLinks(artist), [artist]);
+  const rawRating = artist.rating?.value != null ? Number(artist.rating.value) : null;
+  const rating = rawRating !== null && Number.isFinite(rawRating) ? rawRating : null;
 
-  if (!artist?.bio && tags.length === 0 && links.length === 0) return null;
+  if (!artist.bio && tags.length === 0 && links.length === 0) return null;
 
   return (
     <section className="artist-section">
       <h2 className="artist-section-title">About</h2>
       <div className="artist-about">
         <div className="artist-min-0">
-          {artist?.bio ? (
+          {artist.bio ? (
             <ArtistBio name={artist.name || ""} bio={artist.bio} />
           ) : (
             <p className="artist-about-bio is-empty">No biography available.</p>
           )}
         </div>
         <dl className="artist-about-facts">
-          {rating != null && Number.isFinite(rating) ? (
+          {rating !== null ? (
             <>
               <dt>Rating</dt>
               <dd>{rating.toFixed(1)} / 10</dd>
@@ -196,32 +234,11 @@ export function ArtistDetailsAbout({ artist }: { artist: Partial<ArtistDetailsRe
               </dd>
             </>
           ) : null}
-          {links.length > 0 ? (
-            <>
-              <dt>Links</dt>
-              <dd className="artist-about-facts__list">
-                {visibleLinks.map((link) => (
-                  <a
-                    key={`${link.key}-${link.href}`}
-                    href={link.href}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                  >
-                    {link.label}
-                  </a>
-                ))}
-                {hiddenLinkCount > 0 ? (
-                  <button
-                    type="button"
-                    className="artist-about-facts__more"
-                    onClick={() => setShowAllLinks(true)}
-                  >
-                    {hiddenLinkCount} more
-                  </button>
-                ) : null}
-              </dd>
-            </>
-          ) : null}
+          <ArtistAboutLinks
+            links={links}
+            showAllLinks={showAllLinks}
+            onShowAll={() => setShowAllLinks(true)}
+          />
         </dl>
       </div>
     </section>

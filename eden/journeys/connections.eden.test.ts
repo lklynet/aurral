@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { createHash, randomBytes } from "node:crypto";
 import { readFileSync } from "node:fs";
+import { createServer } from "node:http";
 import path from "node:path";
 import * as v from "valibot";
 import { test } from "vite-plus/test";
@@ -17,7 +18,7 @@ const songs = v.object({
 });
 
 // Plays one Library track to the end, as a Subsonic client reports it.
-async function play(user: { username: string; password: string }) {
+async function play(user: { username: string; password: string }, submission = true) {
   const [song] = v.parse(
     songs,
     await subsonic(ports, user, "search3", [
@@ -28,7 +29,7 @@ async function play(user: { username: string; password: string }) {
   assert.ok(song);
   await subsonic(ports, user, "scrobble", [
     ["id", song.id],
-    ["submission", "true"],
+    ["submission", String(submission)],
   ]);
 }
 
@@ -48,6 +49,52 @@ test("a linked listener's play reaches ListenBrainz", async () => {
     const sent = v.parse(outsideRequests, await getJson(`${local(ports.outside)}/requests`));
     return sent.some((request) => request.path.startsWith("/1/submit-listens"));
   });
+});
+
+test("a linked account's now playing reaches a custom ListenBrainz server", async () => {
+  const submissions: string[] = [];
+  const server = createServer((request, response) => {
+    let body = "";
+    request.on("data", (chunk) => {
+      body += chunk;
+    });
+    request.on("end", () => {
+      const path = new URL(request.url ?? "/", "http://listenbrainz.local").pathname;
+      const authed = request.headers.authorization === "Token eden-custom";
+      const validToken = path === "/1/validate-token" && authed;
+      const submission = path === "/1/submit-listens" && authed;
+      response.writeHead(validToken || submission ? 200 : 404, {
+        "content-type": "application/json",
+      });
+      if (submission) submissions.push(body);
+      response.end(validToken ? JSON.stringify({ valid: true, user_name: "custom-eden" }) : "{}");
+    });
+  });
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+  const address = server.address();
+  assert.ok(address && typeof address === "object");
+  const baseUrl = `http://127.0.0.1:${address.port}`;
+
+  const admin = new AurralApi(ports);
+  try {
+    await admin.login(LOGIN);
+    await admin.put("/scrobbling/listenbrainz/link", { url: baseUrl, token: "eden-custom" });
+    const status = v.parse(
+      v.looseObject({ listenbrainz: v.looseObject({ baseUrl: v.string() }) }),
+      await admin.get("/scrobbling/status"),
+    );
+    assert.equal(status.listenbrainz.baseUrl, baseUrl);
+
+    await play(LOGIN, false);
+    await until("now playing to reach the custom ListenBrainz server", async () =>
+      submissions.some((body) => body.includes('"listen_type":"playing_now"')),
+    );
+  } finally {
+    await admin.request("DELETE", "/scrobbling/listenbrainz/link").catch(() => null);
+    await new Promise<void>((resolve, reject) =>
+      server.close((error) => (error ? reject(error) : resolve())),
+    );
+  }
 });
 
 test.skipIf(!has("navidrome", "jellyfin"))("both media servers are history servers", async () => {

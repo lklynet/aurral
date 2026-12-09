@@ -14,6 +14,7 @@ import { hideAllFriendLibraryMedia } from "./libraryMediaStore.ts";
 import { rebuildLibrarySearchIndex } from "./librarySearchIndex.ts";
 import { getShareInstance, SHARE_ORIGIN } from "./shareLinks/store.ts";
 import { websocketService } from "./websocketService.ts";
+import { logger } from "./logger.ts";
 
 const HUB_TIMEOUT_MS = 5000;
 const REVOKE_ATTEMPTS = 30;
@@ -183,13 +184,26 @@ export async function startHubLink(user: { id: number; username: string }) {
   assertCanDropHubSignIn(user.id, selectLink.get(user.id));
   const token = randomBytes(32).toString("base64url");
   const { id: instanceId, secret } = getShareInstance();
+  let fetchError: unknown = null;
   const response = await hubRequest(SHARE_ORIGIN, "/v1/links", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ instanceId, secret, token, userName: user.username }),
-  }).catch(() => null);
-  const started = response?.ok ? v.safeParse(startedSchema, await response.json()) : null;
-  if (!started?.success) throw new HubLinkError("Couldn't reach aurral.org. Try again.");
+  }).catch((error: unknown) => {
+    fetchError = error;
+    return null;
+  });
+  const started = response?.ok
+    ? v.safeParse(startedSchema, await response.json().catch(() => null))
+    : null;
+  if (!started?.success) {
+    logger.warn("hubLink", "Failed to start hub link", {
+      origin: SHARE_ORIGIN,
+      status: response?.status ?? null,
+      error: fetchError instanceof Error ? fetchError.message : undefined,
+    });
+    throw new HubLinkError("Couldn't reach aurral.org. Try again.");
+  }
   const cleanup = db.transaction(() => {
     const existing = selectLink.get(user.id);
     assertCanDropHubSignIn(user.id, existing);
@@ -229,6 +243,11 @@ export function saveApprovedOnboardingHubLink(
 
 type CheckHubResult = "unreachable" | "revoked" | "pending" | "linked" | "duplicate";
 
+function applyRevokedHubLink(link: HubLinksRow) {
+  if (link.linked_at) markLinkBroken(link.user_id);
+  else deleteLinkByToken.run(link.user_id, link.origin, link.token);
+}
+
 async function checkHub(link: HubLinksRow): Promise<CheckHubResult> {
   const response = await hubRequest(link.origin, "/v1/link", {
     headers: { Authorization: `Bearer ${link.token}` },
@@ -236,11 +255,7 @@ async function checkHub(link: HubLinksRow): Promise<CheckHubResult> {
   if (!response) return "unreachable";
   const body: unknown = await response.json().catch(() => null);
   if (response.status === 401 && v.is(revokedSchema, body)) {
-    if (link.linked_at) {
-      markLinkBroken(link.user_id);
-    } else {
-      deleteLinkByToken.run(link.user_id, link.origin, link.token);
-    }
+    applyRevokedHubLink(link);
     return "revoked";
   }
   const status = response.ok ? v.safeParse(statusSchema, body) : null;
@@ -248,13 +263,14 @@ async function checkHub(link: HubLinksRow): Promise<CheckHubResult> {
   if (status.output.status === "pending") return "pending";
 
   const accountId = status.output.accountId ?? null;
-  if (accountId && !link.linked_at) {
-    const duplicate = selectOtherUserByAccount.get(link.origin, accountId, link.user_id);
-    if (duplicate) {
-      queueHubTokenRevoke(link.origin, link.token);
-      deleteLinkByToken.run(link.user_id, link.origin, link.token);
-      return "duplicate";
-    }
+  if (
+    accountId &&
+    !link.linked_at &&
+    selectOtherUserByAccount.get(link.origin, accountId, link.user_id)
+  ) {
+    queueHubTokenRevoke(link.origin, link.token);
+    deleteLinkByToken.run(link.user_id, link.origin, link.token);
+    return "duplicate";
   }
 
   db.prepare<[string, string | null, number, number, string, string]>(
@@ -274,9 +290,10 @@ export function findUserIdByHubAccountId(origin: string, accountId: string): Hub
       "SELECT user_id FROM hub_links WHERE origin = ? AND account_id = ? AND linked_at IS NOT NULL AND broken = 0 LIMIT 2",
     )
     .all(origin, accountId);
-  if (rows.length === 0) return { kind: "none" };
-  if (rows.length > 1) return { kind: "ambiguous" };
-  return { kind: "matched", userId: rows[0]!.user_id };
+  const [first, second] = rows;
+  if (!first) return { kind: "none" };
+  if (second) return { kind: "ambiguous" };
+  return { kind: "matched", userId: first.user_id };
 }
 
 export type DirectHubSignInVerification =
@@ -287,6 +304,23 @@ export type DirectHubSignInVerification =
   | { kind: "revoked" }
   | { kind: "unreachable" };
 
+function isFreshLiveSignInLink(
+  fresh: HubLinksRow | undefined,
+  origin: string,
+  accountId: string,
+  token: string,
+): fresh is HubLinksRow {
+  return Boolean(
+    fresh &&
+    fresh.linked_at &&
+    !fresh.broken &&
+    fresh.allow_sign_in === 1 &&
+    fresh.origin === origin &&
+    fresh.account_id === accountId &&
+    fresh.token === token,
+  );
+}
+
 export async function verifyLiveHubLinkForSignIn(
   origin: string,
   accountId: string,
@@ -296,9 +330,9 @@ export async function verifyLiveHubLinkForSignIn(
       "SELECT * FROM hub_links WHERE origin = ? AND account_id = ? AND linked_at IS NOT NULL AND broken = 0 LIMIT 2",
     )
     .all(origin, accountId);
-  if (rows.length === 0) return { kind: "none" };
-  if (rows.length > 1) return { kind: "ambiguous" };
-  const row = rows[0]!;
+  const [row, second] = rows;
+  if (!row) return { kind: "none" };
+  if (second) return { kind: "ambiguous" };
   if (row.allow_sign_in !== 1) return { kind: "sign_in_disabled" };
 
   const checked = await checkHub(row);
@@ -306,17 +340,7 @@ export async function verifyLiveHubLinkForSignIn(
   if (checked !== "linked") return { kind: "unreachable" };
 
   const fresh = selectLink.get(row.user_id);
-  if (
-    !fresh ||
-    !fresh.linked_at ||
-    fresh.broken ||
-    fresh.allow_sign_in !== 1 ||
-    fresh.origin !== origin ||
-    fresh.account_id !== accountId ||
-    fresh.token !== row.token
-  ) {
-    return { kind: "revoked" };
-  }
+  if (!isFreshLiveSignInLink(fresh, origin, accountId, row.token)) return { kind: "revoked" };
   return { kind: "matched", userId: fresh.user_id };
 }
 
@@ -346,22 +370,28 @@ export async function setHubLinkSignIn(userId: number, allowSignIn: boolean) {
   return hubLinkStatus(userId);
 }
 
-export async function hubLinkStatus(userId: number) {
-  const available = hubLinksEnabled();
+async function refreshLinkForStatus(userId: number, available: boolean) {
   const before = selectLink.get(userId);
   const checkResult = before && !before.broken && available ? await checkHub(before) : null;
   const link = before && available ? selectLink.get(userId) : before;
-  const base = {
-    available,
-    origin: link?.origin ?? SHARE_ORIGIN,
-    publicPlaylists: countPublications.get(userId)?.count ?? 0,
-    ...(checkResult === "duplicate" && { error: "duplicate_account" as const }),
-  };
-  if (!link) return { ...base, state: "none" as const };
+  return { link, checkResult };
+}
+
+function formatHubLinkRecord(
+  base: {
+    available: boolean;
+    origin: string;
+    publicPlaylists: number;
+    error?: "duplicate_account";
+  },
+  link: NonNullable<ReturnType<typeof selectLink.get>>,
+  userId: number,
+) {
   if (link.linked_at && link.handle) {
     return {
       ...base,
       state: link.broken ? ("broken" as const) : ("linked" as const),
+      instanceId: getShareInstance().id,
       handle: link.handle,
       linkedAt: link.linked_at,
       sharing: link.share_listening === 1,
@@ -378,6 +408,19 @@ export async function hubLinkStatus(userId: number) {
     };
   }
   return { ...base, state: "none" as const };
+}
+
+export async function hubLinkStatus(userId: number) {
+  const available = hubLinksEnabled();
+  const { link, checkResult } = await refreshLinkForStatus(userId, available);
+  const base = {
+    available,
+    origin: link?.origin ?? SHARE_ORIGIN,
+    publicPlaylists: countPublications.get(userId)?.count ?? 0,
+    ...(checkResult === "duplicate" && { error: "duplicate_account" as const }),
+  };
+  if (!link) return { ...base, state: "none" as const };
+  return formatHubLinkRecord(base, link, userId);
 }
 
 export async function revokeHubLink(payload: unknown) {

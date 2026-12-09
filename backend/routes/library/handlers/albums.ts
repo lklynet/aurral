@@ -48,6 +48,37 @@ const monitoredInput = v.object({ monitored: v.optional(v.boolean()) });
 
 const deleteQuery = v.object({ deleteFiles: v.optional(v.string()) });
 
+async function resolveAlbumMbidForAdd(
+  artistId: string | number,
+  releaseGroupMbid: string,
+  albumName: string,
+) {
+  if (!releaseGroupMbid.startsWith("dz-")) return releaseGroupMbid;
+  const artistName = libraryManager.getArtist(artistId)?.artistName || "";
+  return resolveDeezerAlbumToMbid(artistName, albumName, releaseGroupMbid);
+}
+
+function recordAlbumRequestHistory(
+  result: Awaited<ReturnType<typeof libraryManager.requestAlbumFromSearch>>,
+  fallback: { albumName: string; artistName: string; artistMbid: string },
+  user: AppEnv["Variables"]["user"],
+) {
+  const historyAlbum = {
+    albumId: result.album.id,
+    albumName: result.album.albumName || fallback.albumName,
+    artistName: result.artist.artistName || fallback.artistName,
+    artistMbid: result.artist.mbid || fallback.artistMbid,
+    user,
+  };
+  recordAlbumRequested({
+    ...historyAlbum,
+    requestGroupId: result.requestGroupId || result.album.requestGroupId,
+  });
+  if (result.status === "available") {
+    recordAlbumSearchCompleted(historyAlbum);
+  }
+}
+
 export default new Hono<AppEnv>()
   .basePath("/library")
   .get("/albums", cacheFor(5), validate("query", listQuery), async (c) => {
@@ -61,7 +92,6 @@ export default new Hono<AppEnv>()
         albums.map((album) => ({
           ...album,
           title: album.albumName,
-          statistics: album.statistics || { trackCount: 0, sizeOnDisk: 0, percentOfTracks: 0 },
         })),
         200,
       );
@@ -78,37 +108,23 @@ export default new Hono<AppEnv>()
       const user = c.var.user;
       try {
         const { artistId, releaseGroupMbid, albumName } = c.req.valid("json");
-
         if (!artistId || !releaseGroupMbid || !albumName) {
           return c.json({ error: "artistId, releaseGroupMbid, and albumName are required" }, 400);
         }
 
-        let mbid = releaseGroupMbid;
-        if (releaseGroupMbid.startsWith("dz-")) {
-          const artistName = libraryManager.getArtist(artistId)?.artistName || "";
-          const resolved = await resolveDeezerAlbumToMbid(artistName, albumName, releaseGroupMbid);
-          if (!resolved) {
-            return c.json(
-              {
-                error: "Could not resolve metadata for this album. Try a different album.",
-              },
-              400,
-            );
-          }
-          mbid = resolved;
+        const mbid = await resolveAlbumMbidForAdd(artistId, releaseGroupMbid, albumName);
+        if (!mbid) {
+          return c.json(
+            { error: "Could not resolve metadata for this album. Try a different album." },
+            400,
+          );
         }
 
         const album = await libraryManager.addAlbum(artistId, mbid, albumName, { user });
         if (isFailure(album)) {
-          logger.error("library", `Failed to add album ${albumName}:`, {
-            message: album.error,
-          });
+          logger.error("library", `Failed to add album ${albumName}:`, { message: album.error });
           return c.json(
-            {
-              error: "Failed to add album",
-              message: album.error,
-              code: album.code || null,
-            },
+            { error: "Failed to add album", message: album.error, code: album.code || null },
             isErrorStatus(album.statusCode) ? album.statusCode : 503,
           );
         }
@@ -135,7 +151,6 @@ export default new Hono<AppEnv>()
       const user = c.var.user;
       try {
         const { albumMbid, albumName, artistMbid, artistName, releaseMbid } = c.req.valid("json");
-
         if (!albumMbid || !albumName || !artistMbid || !artistName) {
           return c.json(
             { error: "albumMbid, albumName, artistMbid, and artistName are required" },
@@ -151,21 +166,8 @@ export default new Hono<AppEnv>()
           releaseMbid,
           user,
         });
-        const historyAlbum = {
-          albumId: result?.album?.id,
-          albumName: result?.album?.albumName || albumName,
-          artistName: result?.artist?.artistName || artistName,
-          artistMbid: result?.artist?.mbid || artistMbid,
-          user,
-        };
-        recordAlbumRequested({
-          ...historyAlbum,
-          requestGroupId: result?.requestGroupId || result?.album?.requestGroupId,
-        });
-        if (result?.status === "available") {
-          recordAlbumSearchCompleted(historyAlbum);
-        }
-        return c.json({ ...result, queued: (result?.jobIds?.length || 0) > 0 }, 201);
+        recordAlbumRequestHistory(result, { albumName, artistName, artistMbid }, user);
+        return c.json({ ...result, queued: result.jobIds.length > 0 }, 201);
       } catch (error) {
         const failure = asAppError(error);
         return c.json(
@@ -253,6 +255,18 @@ export default new Hono<AppEnv>()
       }
     },
   )
+  .post("/albums/:albumId/refresh-tags", requireAuth, requirePermission("addAlbum"), async (c) => {
+    try {
+      const result = await libraryManager.refreshAlbumTags(c.req.param("albumId"));
+      if (isFailure(result)) return sendFailure(c, result);
+      return c.json(result, 200);
+    } catch (error) {
+      return c.json(
+        { error: "Failed to refresh album tags", message: asAppError(error)?.message },
+        500,
+      );
+    }
+  })
   .post("/albums/:albumId/cancel", requireAuth, requirePermission("addAlbum"), async (c) => {
     try {
       const result = await libraryManager.cancelAlbum(c.req.param("albumId"));

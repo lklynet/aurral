@@ -10,10 +10,10 @@ import { resolveAppVersion } from "../lib/app-version.ts";
 import { normalizeBasePathWithTrailingSlash } from "./src/utils/basePath.ts";
 
 const appVersion = resolveAppVersion({
-  envValue: globalThis?.process?.env?.VITE_APP_VERSION,
+  envValue: globalThis.process.env.VITE_APP_VERSION,
   cwd: process.cwd(),
 });
-const releaseChannel = globalThis?.process?.env?.VITE_RELEASE_CHANNEL || "stable";
+const releaseChannel = globalThis.process.env.VITE_RELEASE_CHANNEL || "stable";
 
 const COMPRESSIBLE = /\.(?:js|css|html|svg|json|webmanifest)$/;
 const brotli = promisify(brotliCompress);
@@ -95,6 +95,26 @@ export default defineConfig(({ mode }) => {
         workbox: {
           navigateFallback: null,
           directoryIndex: null,
+          globPatterns: [
+            "index.html",
+            "manifest.webmanifest",
+            "assets/index-*.{js,css}",
+            "assets/startup-vendor-*.js",
+            "assets/rolldown-runtime-*.js",
+          ],
+          runtimeCaching: [
+            {
+              urlPattern: /\/assets\/[^/]+\.(?:js|css|woff2)$/,
+              handler: "CacheFirst",
+              options: {
+                cacheName: "aurral-assets",
+                expiration: {
+                  maxEntries: 200,
+                  maxAgeSeconds: 60 * 60 * 24 * 30,
+                },
+              },
+            },
+          ],
         },
         manifest: {
           name: "Aurral - Music Discovery",

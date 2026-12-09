@@ -135,8 +135,28 @@ const trimMetadataResponsesStmt = db.prepare<[number]>(
   )`,
 );
 
-export default function register(dbOps: CacheOps) {
-  dbOps.getImage = function (mbid) {
+const readMetadataResponse = async (
+  cacheKey: string,
+  row: Pick<MetadataResponseCacheRow, "response" | "fresh_until" | "stale_until">,
+): Promise<MetadataResponseEntry | null> => {
+  if (row.stale_until < Date.now()) {
+    deleteMetadataResponseStmt.run(cacheKey);
+    return null;
+  }
+  try {
+    return {
+      value: JSON.parse((await gunzipAsync(row.response)).toString("utf8")),
+      freshUntil: row.fresh_until,
+      staleUntil: row.stale_until,
+    };
+  } catch {
+    deleteMetadataResponseStmt.run(cacheKey);
+    return null;
+  }
+};
+
+export const cacheOps: CacheOps = {
+  getImage(mbid) {
     const row = getImageStmt.get(mbid);
     if (!row) return null;
     if (row.image_url === "NOT_FOUND" && Date.now() - (row.cache_age ?? 0) > NOT_FOUND_TTL_MS) {
@@ -149,10 +169,10 @@ export default function register(dbOps: CacheOps) {
       images: parseImages(row.images_json),
       cacheAge: row.cache_age,
     };
-  };
+  },
 
-  dbOps.getImages = function (mbids) {
-    if (!mbids || !mbids.length) return {};
+  getImages(mbids) {
+    if (!mbids.length) return {};
     let stmt = getImagesStmtsByCount.get(mbids.length);
     if (!stmt) {
       const placeholders = mbids.map(() => "?").join(",");
@@ -176,46 +196,48 @@ export default function register(dbOps: CacheOps) {
       };
     }
     return result;
-  };
+  },
 
-  dbOps.setImage = function (mbid, imageUrl, images) {
-    const imagesJson =
-      imageUrl === "NOT_FOUND"
-        ? null
-        : images === undefined
-          ? getImageJsonStmt.get(mbid)?.images_json || null
-          : serializeImages(images);
+  setImage(mbid, imageUrl, images) {
+    let imagesJson: string | null;
+    if (imageUrl === "NOT_FOUND") {
+      imagesJson = null;
+    } else if (images === undefined) {
+      imagesJson = getImageJsonStmt.get(mbid)?.images_json || null;
+    } else {
+      imagesJson = serializeImages(images);
+    }
     upsertImageStmt.run(mbid, imageUrl, imagesJson, Date.now(), new Date().toISOString());
-  };
+  },
 
-  dbOps.countImages = function () {
+  countImages() {
     const row = countImagesStmt.get();
     return Number(row?.count || 0);
-  };
+  },
 
-  dbOps.deleteImage = function (mbid) {
+  deleteImage(mbid) {
     return deleteImageStmt.run(mbid);
-  };
+  },
 
-  dbOps.clearImages = function () {
+  clearImages() {
     return clearImagesStmt.run();
-  };
+  },
 
-  dbOps.cleanOldImageCache = function (maxAgeDays = 30) {
+  cleanOldImageCache(maxAgeDays = 30) {
     const cutoff = Date.now() - maxAgeDays * 24 * 60 * 60 * 1000;
     return cleanOldImagesStmt.run(cutoff);
-  };
+  },
 
-  dbOps.getDeezerMbidCache = function (cacheKey) {
+  getDeezerMbidCache(cacheKey) {
     const row = getDeezerMbidCacheStmt.get(cacheKey);
     return row?.mbid ?? null;
-  };
+  },
 
-  dbOps.setDeezerMbidCache = function (cacheKey, mbid) {
+  setDeezerMbidCache(cacheKey, mbid) {
     setDeezerMbidCacheStmt.run(cacheKey, mbid);
-  };
+  },
 
-  dbOps.getMusicbrainzArtistMbidCache = function (artistNameKey) {
+  getMusicbrainzArtistMbidCache(artistNameKey) {
     if (!artistNameKey) return null;
     const row = getMusicbrainzArtistMbidCacheStmt.get(artistNameKey);
     if (!row) return null;
@@ -223,9 +245,9 @@ export default function register(dbOps: CacheOps) {
       mbid: row.mbid || null,
       updatedAt: Number(row.updated_at || 0),
     };
-  };
+  },
 
-  dbOps.setMusicbrainzArtistMbidCache = function (artistNameKey, mbid) {
+  setMusicbrainzArtistMbidCache(artistNameKey, mbid) {
     if (!artistNameKey) return null;
     const updatedAt = Date.now();
     setMusicbrainzArtistMbidCacheStmt.run(artistNameKey, mbid || null, updatedAt);
@@ -234,34 +256,14 @@ export default function register(dbOps: CacheOps) {
       mbid: mbid || null,
       updatedAt,
     };
-  };
+  },
 
-  dbOps.cleanOldMusicbrainzArtistMbidCache = function (maxAgeDays = 90) {
+  cleanOldMusicbrainzArtistMbidCache(maxAgeDays = 90) {
     const cutoff = Date.now() - maxAgeDays * 24 * 60 * 60 * 1000;
     return cleanOldMusicbrainzArtistMbidCacheStmt.run(cutoff);
-  };
+  },
 
-  const readMetadataResponse = async (
-    cacheKey: string,
-    row: Pick<MetadataResponseCacheRow, "response" | "fresh_until" | "stale_until">,
-  ): Promise<MetadataResponseEntry | null> => {
-    if (row.stale_until < Date.now()) {
-      deleteMetadataResponseStmt.run(cacheKey);
-      return null;
-    }
-    try {
-      return {
-        value: JSON.parse((await gunzipAsync(row.response)).toString("utf8")),
-        freshUntil: row.fresh_until,
-        staleUntil: row.stale_until,
-      };
-    } catch {
-      deleteMetadataResponseStmt.run(cacheKey);
-      return null;
-    }
-  };
-
-  dbOps.getMetadataResponse = function (cacheKey) {
+  getMetadataResponse(cacheKey) {
     const row = getMetadataResponseStmt.get(cacheKey);
     if (!row) return null;
     if (row.stale_until < Date.now()) {
@@ -278,14 +280,14 @@ export default function register(dbOps: CacheOps) {
       deleteMetadataResponseStmt.run(cacheKey);
       return null;
     }
-  };
+  },
 
-  dbOps.getMetadataResponseAsync = async function (cacheKey) {
+  async getMetadataResponseAsync(cacheKey) {
     const row = getMetadataResponseStmt.get(cacheKey);
     return row ? readMetadataResponse(cacheKey, row) : null;
-  };
+  },
 
-  dbOps.getMetadataResponsesAsync = async function (cacheKeys) {
+  async getMetadataResponsesAsync(cacheKeys) {
     const found = new Map<string, MetadataResponseEntry>();
     if (!cacheKeys.length) return found;
     let stmt = getMetadataResponsesStmtsByCount.get(cacheKeys.length);
@@ -304,24 +306,24 @@ export default function register(dbOps: CacheOps) {
       }),
     );
     return found;
-  };
+  },
 
-  dbOps.setMetadataResponseAsync = async function (cacheKey, { value, freshUntil, staleUntil }) {
+  async setMetadataResponseAsync(cacheKey, { value, freshUntil, staleUntil }) {
     const compressed = await gzipAsync(JSON.stringify(value));
     setMetadataResponseStmt.run(cacheKey, compressed, freshUntil, staleUntil);
-  };
+  },
 
-  dbOps.deleteMetadataResponse = function (cacheKey) {
+  deleteMetadataResponse(cacheKey) {
     return deleteMetadataResponseStmt.run(cacheKey);
-  };
+  },
 
-  dbOps.clearMetadataResponses = function () {
+  clearMetadataResponses() {
     return clearMetadataResponsesStmt.run();
-  };
+  },
 
-  dbOps.cleanMetadataResponses = function (maxEntries) {
+  cleanMetadataResponses(maxEntries) {
     const expired = cleanExpiredMetadataResponsesStmt.run(Date.now()).changes;
     const trimmed = trimMetadataResponsesStmt.run(maxEntries).changes;
     return expired + trimmed;
-  };
-}
+  },
+};

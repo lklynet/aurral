@@ -38,8 +38,10 @@ function settingsTarget(location: SettingsLocation, path: string | null) {
   return { pathname: location.pathname, search: search ? `?${search}` : "", hash: location.hash };
 }
 
-const parentSettingsPath = (path: string) =>
-  path.includes("/") ? (path.split("/")[0] ?? "") : path ? "" : null;
+const parentSettingsPath = (path: string) => {
+  if (path.includes("/")) return path.split("/")[0] ?? "";
+  return path ? "" : null;
+};
 
 const settingsStep = (
   location: SettingsLocation,

@@ -146,7 +146,7 @@ const getLatestGeneratedPlaylists = (entries: ListenBrainzPlaylistEntry[]) => {
       name: GENERATED_PLAYLIST_NAMES[sourceType],
       sourceType,
       trackCount:
-        Array.isArray(playlist?.track) && playlist.track.length > 0 ? playlist.track.length : null,
+        Array.isArray(playlist.track) && playlist.track.length > 0 ? playlist.track.length : null,
       timestamp: getPlaylistTimestamp(playlist),
     };
     const previous = latest.get(sourceType);
@@ -172,6 +172,34 @@ const getGeneratedPlaylistTypeOrThrow = (value: unknown) => {
   throw error;
 };
 
+const collectListedPlaylists = (
+  playlists: v.InferOutput<typeof listenbrainzPlaylistEntrySchema>[],
+  generatedPlaylists: { id: string; name: string; trackCount: number | null }[],
+) => {
+  const normalizedPlaylists = new Map<
+    string,
+    { id: string; name: string; trackCount: number | null }
+  >();
+  for (const entry of playlists) {
+    const playlist = unwrapPlaylist(entry);
+    const normalized = {
+      id: getPlaylistId(playlist),
+      name: String(playlist.title || "").trim(),
+      trackCount:
+        Array.isArray(playlist.track) && playlist.track.length > 0 ? playlist.track.length : null,
+    };
+    if (normalized.id && normalized.name && !normalizedPlaylists.has(normalized.id)) {
+      normalizedPlaylists.set(normalized.id, normalized);
+    }
+  }
+  for (const playlist of generatedPlaylists) {
+    if (playlist.id && playlist.name && !normalizedPlaylists.has(playlist.id)) {
+      normalizedPlaylists.set(playlist.id, playlist);
+    }
+  }
+  return [...normalizedPlaylists.values()];
+};
+
 export const listenbrainzPlaylistClient = {
   async listPlaylists(userId: number | undefined) {
     const connection = getConnection(userId);
@@ -186,32 +214,9 @@ export const listenbrainzPlaylistClient = {
     const generatedPlaylists = getLatestGeneratedPlaylists(
       await fetchPlaylistPages({ username, token: connection.token, path: "/createdfor" }),
     );
-
-    const normalizedPlaylists = new Map<
-      string,
-      { id: string; name: string; trackCount: number | null }
-    >();
-    for (const entry of playlists) {
-      const playlist = unwrapPlaylist(entry);
-      const normalized = {
-        id: getPlaylistId(playlist),
-        name: String(playlist?.title || "").trim(),
-        trackCount:
-          Array.isArray(playlist?.track) && playlist.track.length > 0
-            ? playlist.track.length
-            : null,
-      };
-      if (normalized.id && normalized.name && !normalizedPlaylists.has(normalized.id)) {
-        normalizedPlaylists.set(normalized.id, normalized);
-      }
-    }
-    for (const playlist of generatedPlaylists) {
-      if (playlist.id && playlist.name && !normalizedPlaylists.has(playlist.id)) {
-        normalizedPlaylists.set(playlist.id, playlist);
-      }
-    }
+    const merged = collectListedPlaylists(playlists, generatedPlaylists);
     const playlistsWithCounts = await Promise.all(
-      [...normalizedPlaylists.values()].map(async (playlist) => {
+      merged.map(async (playlist) => {
         if (playlist.trackCount != null) return playlist;
         try {
           return {

@@ -57,6 +57,31 @@ async function resolveKeys(keys: string[]): Promise<Map<string, { trackMbid: str
   }
 }
 
+function countReleaseRecordings<Track extends IsrcManifestTrack>(
+  tracks: Track[] | null | undefined,
+) {
+  const counts = new Map<string, number>();
+  for (const track of tracks ?? []) {
+    for (const id of new Set(trackRecordingIds(track))) {
+      counts.set(id, (counts.get(id) ?? 0) + 1);
+    }
+  }
+  return counts;
+}
+
+function groupPendingFilesByIsrc<File extends IsrcListingFile>(files: ResolvedIsrcFile<File>[]) {
+  const pending = new Map<string, ResolvedIsrcFile<File>[]>();
+  for (const file of files) {
+    if (file.recordingMbid) continue;
+    const key = isrcKey(file.isrc);
+    if (!key) continue;
+    const group = pending.get(key) ?? [];
+    group.push(file);
+    pending.set(key, group);
+  }
+  return pending;
+}
+
 // Resolves every file's ISRC against the release, stamping the recording only
 // when all three conditions hold: the catalogue maps the ISRC to a recording,
 // that recording appears once on the pinned release, and no other file of the
@@ -71,22 +96,9 @@ export async function resolveListingFileIsrcs<
   manifest: { tracks?: Track[] | null } | null | undefined,
 ): Promise<ResolvedIsrcFile<File>[]> {
   const resolved = files.map((file) => ({ ...file, isrcRecordingMbid: null as string | null }));
-  const releaseRecordings = new Map<string, number>();
-  for (const track of manifest?.tracks ?? []) {
-    for (const id of new Set(trackRecordingIds(track))) {
-      releaseRecordings.set(id, (releaseRecordings.get(id) ?? 0) + 1);
-    }
-  }
+  const releaseRecordings = countReleaseRecordings(manifest?.tracks);
   if (!releaseRecordings.size) return resolved;
-  const pending = new Map<string, ResolvedIsrcFile<File>[]>();
-  for (const file of resolved) {
-    if (file.recordingMbid) continue;
-    const key = isrcKey(file.isrc);
-    if (!key) continue;
-    const group = pending.get(key) ?? [];
-    group.push(file);
-    pending.set(key, group);
-  }
+  const pending = groupPendingFilesByIsrc(resolved);
   const keys = [...pending.keys()];
   if (!keys.length) return resolved;
   const found = await resolveKeys(keys);

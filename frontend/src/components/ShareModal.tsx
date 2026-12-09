@@ -78,8 +78,8 @@ function ListenHint({
       </p>
     );
   }
-  const count = availability.data?.trackCount || 0;
-  if (count && availability.data?.tunnelAvailable === false) {
+  const count = availability.data.trackCount || 0;
+  if (count && availability.data.tunnelAvailable === false) {
     return (
       <p className="settings-page__hint">Install cloudflared on your server to share playback.</p>
     );
@@ -99,15 +99,17 @@ function ListenHint({
   );
 }
 
+function describeFileExpiry(shareFiles: boolean, expiresAt: string | number | null | undefined) {
+  if (!shareFiles) return null;
+  if (expiresAt) return `File access ends ${formatDateTime(new Date(expiresAt))}.`;
+  return "File access has no expiry.";
+}
+
 function describeCreated(
   kind: ShareKind,
   { shareFiles, expiresAt }: Pick<CreatedShareLink, "shareFiles" | "expiresAt">,
 ) {
-  const files = shareFiles
-    ? expiresAt
-      ? `File access ends ${formatDateTime(new Date(expiresAt))}.`
-      : "File access has no expiry."
-    : null;
+  const files = describeFileExpiry(shareFiles, expiresAt);
   if (kind === "playlist")
     return ["Updates daily.", files, "Stop sharing in Profile → Shared links."]
       .filter(Boolean)
@@ -115,6 +117,213 @@ function describeCreated(
   return files
     ? `${files} Stop file access in Profile → Shared links. The link keeps working.`
     : "This link does not expire.";
+}
+
+function buildShareManifest(item: ShareItem | undefined) {
+  if (!item) return null;
+  let tracks: unknown[] = [];
+  if (item.kind === "track") {
+    tracks = [{ ...item, albumTitle: item.albumTitle || item.albumName }];
+  } else if (Array.isArray(item.tracks)) {
+    tracks = item.tracks;
+  }
+  return parseShareManifest({
+    ...item,
+    title: item.title || item.name || item.artistName,
+    tracks,
+  });
+}
+
+function ShareModalFooter({
+  created,
+  busy,
+  listen,
+  submitDisabled,
+  onClose,
+  onSendLink,
+  onCreate,
+}: {
+  created: CreatedShareLink | null;
+  busy: boolean;
+  listen: boolean;
+  submitDisabled: boolean;
+  onClose: () => void;
+  onSendLink: (url: string, message: string) => void;
+  onCreate: () => void;
+}) {
+  if (created) {
+    return (
+      <>
+        <button type="button" className="btn btn-secondary" onClick={onClose}>
+          Done
+        </button>
+        <button
+          type="button"
+          className="btn btn-primary"
+          onClick={() =>
+            onSendLink(created.url, created.shareFiles ? "Listen link copied" : "Link copied")
+          }
+        >
+          Share link
+        </button>
+      </>
+    );
+  }
+  const idleLabel = listen ? "Create link" : "Share link";
+  return (
+    <>
+      <button type="button" className="btn btn-secondary" onClick={onClose} disabled={busy}>
+        Cancel
+      </button>
+      <button
+        type="button"
+        className="btn btn-primary"
+        onClick={onCreate}
+        disabled={submitDisabled}
+      >
+        {busy ? <DotLoader size="sm" label="Creating link" /> : idleLabel}
+      </button>
+    </>
+  );
+}
+
+function ShareFormFields({
+  kind,
+  hasAccount,
+  hasManifest,
+  availability,
+  canListen,
+  listen,
+  allowDownload,
+  expiresIn,
+  busy,
+  error,
+  ids,
+  onListenChange,
+  onAllowDownloadChange,
+  onExpiresChange,
+}: {
+  kind: ShareKind;
+  hasAccount: boolean;
+  hasManifest: boolean;
+  availability: UseQueryResult<ShareAvailability>;
+  canListen: boolean;
+  listen: boolean;
+  allowDownload: boolean;
+  expiresIn: string;
+  busy: boolean;
+  error: unknown;
+  ids: { listen: string; download: string; expires: string };
+  onListenChange: (checked: boolean) => void;
+  onAllowDownloadChange: (checked: boolean) => void;
+  onExpiresChange: (value: string) => void;
+}) {
+  return (
+    <div className="playlist-modal__fields">
+      {!hasManifest ? (
+        <p className="artist-error-text" role="alert">
+          This {KIND_LABELS[kind]} is missing the name needed to share it.
+        </p>
+      ) : null}
+      <div className="share-modal__option">
+        <label className="share-modal__label" htmlFor={ids.listen}>
+          Share my files
+        </label>
+        <PillToggle
+          id={ids.listen}
+          checked={listen && canListen}
+          disabled={!canListen || busy}
+          onChange={(event) => onListenChange(event.target.checked)}
+          aria-label="Share my files"
+        />
+        {hasAccount ? (
+          <ListenHint
+            kind={kind}
+            availability={availability}
+            onRetry={() => availability.refetch()}
+          />
+        ) : (
+          <p className="settings-page__hint">Sign in to share files or playlists.</p>
+        )}
+      </div>
+      {listen && canListen ? (
+        <>
+          <div className="share-modal__option">
+            <label className="share-modal__label" htmlFor={ids.download}>
+              Allow downloads
+            </label>
+            <PillToggle
+              id={ids.download}
+              checked={allowDownload}
+              disabled={busy}
+              onChange={(event) => onAllowDownloadChange(event.target.checked)}
+              aria-label="Allow downloads"
+            />
+            <p className="settings-page__hint">
+              {kind === "track"
+                ? "Anyone with the link can download the original file."
+                : "Anyone with the link can download the original files."}
+            </p>
+          </div>
+          <div className="share-modal__option">
+            <label className="share-modal__label" htmlFor={ids.expires}>
+              Expires
+            </label>
+            <div className="artist-modal-field share-modal__select">
+              <Select
+                id={ids.expires}
+                className="artist-modal-select"
+                value={expiresIn}
+                disabled={busy}
+                onChange={onExpiresChange}
+                options={EXPIRY_OPTIONS}
+              />
+            </div>
+          </div>
+        </>
+      ) : null}
+      {kind === "playlist" && hasAccount ? (
+        <p className="settings-page__hint">
+          Playlist links update daily, so people who import them stay in sync.
+        </p>
+      ) : null}
+      {error ? (
+        <p className="artist-error-text" role="alert">
+          {errorMessage(error, "Could not create the link. Try again.")}
+        </p>
+      ) : null}
+    </div>
+  );
+}
+
+function canListenToShare(hasAccount: boolean, data: ShareAvailability | undefined) {
+  return hasAccount && (data?.trackCount || 0) > 0 && data?.tunnelAvailable !== false;
+}
+
+function isShareSubmitDisabled({
+  busy,
+  hasManifest,
+  hasAccount,
+  kind,
+  listen,
+  canListen,
+}: {
+  busy: boolean;
+  hasManifest: boolean;
+  hasAccount: boolean;
+  kind: ShareKind;
+  listen: boolean;
+  canListen: boolean;
+}) {
+  return busy || !hasManifest || (!hasAccount && kind === "playlist") || (listen && !canListen);
+}
+
+function useResetOnOpen<T>(open: boolean, value: T, onReset: () => void) {
+  const [prev, setPrev] = useState({ open: false, value });
+  if (prev.open !== open || prev.value !== value) {
+    setPrev({ open, value });
+    if (open) onReset();
+  }
 }
 
 export function ShareModal({
@@ -138,18 +347,7 @@ export function ShareModal({
   const [created, setCreated] = useState<CreatedShareLink | null>(null);
   const ids = { listen: useId(), download: useId(), expires: useId() };
   const refs = libraryRefs(item);
-  const manifest = item
-    ? parseShareManifest({
-        ...item,
-        title: item.title || item.name || item.artistName,
-        tracks:
-          item.kind === "track"
-            ? [{ ...item, albumTitle: item.albumTitle || item.albumName }]
-            : Array.isArray(item.tracks)
-              ? item.tracks
-              : [],
-      })
-    : null;
+  const manifest = buildShareManifest(item);
 
   const availability = useQuery({
     queryKey: ["share-links", "availability", refs],
@@ -158,10 +356,7 @@ export function ShareModal({
     enabled: open && hasAccount,
     staleTime: 0,
   });
-  const canListen =
-    hasAccount &&
-    (availability.data?.trackCount || 0) > 0 &&
-    availability.data?.tunnelAvailable !== false;
+  const canListen = canListenToShare(hasAccount, availability.data);
 
   const create = useMutation({
     mutationFn: async () => {
@@ -180,17 +375,19 @@ export function ShareModal({
     },
     onSuccess: (data) => {
       setCreated(data.link);
-      if (hasAccount) queryClient.invalidateQueries({ queryKey: queryKeys.shareLinks(user?.id) });
+      if (hasAccount) queryClient.invalidateQueries({ queryKey: queryKeys.shareLinks(user.id) });
     },
   });
 
   const { reset: resetCreate } = create;
-  useEffect(() => {
-    if (!open) return;
+  useResetOnOpen(open, request, () => {
     setListen(false);
     setAllowDownload(false);
     setExpiresIn("7d");
     setCreated(null);
+  });
+  useEffect(() => {
+    if (!open) return;
     resetCreate();
   }, [open, request, resetCreate]);
 
@@ -208,48 +405,17 @@ export function ShareModal({
     }
   };
 
-  const busy = create.isPending;
-
-  const footer = created ? (
-    <>
-      <button type="button" className="btn btn-secondary" onClick={onClose}>
-        Done
-      </button>
-      <button
-        type="button"
-        className="btn btn-primary"
-        onClick={() =>
-          sendLink(created.url, created.shareFiles ? "Listen link copied" : "Link copied")
-        }
-      >
-        Share link
-      </button>
-    </>
-  ) : (
-    <>
-      <button type="button" className="btn btn-secondary" onClick={onClose} disabled={busy}>
-        Cancel
-      </button>
-      <button
-        type="button"
-        className="btn btn-primary"
-        onClick={() => create.mutate()}
-        disabled={
-          busy || !manifest || (!hasAccount && kind === "playlist") || (listen && !canListen)
-        }
-      >
-        {busy ? (
-          <DotLoader size="sm" label="Creating link" />
-        ) : listen ? (
-          "Create link"
-        ) : (
-          "Share link"
-        )}
-      </button>
-    </>
-  );
-
   if (!open) return null;
+
+  const busy = create.isPending;
+  const submitDisabled = isShareSubmitDisabled({
+    busy,
+    hasManifest: Boolean(manifest),
+    hasAccount,
+    kind,
+    listen,
+    canListen,
+  });
 
   return (
     <ModalShell
@@ -258,7 +424,17 @@ export function ShareModal({
       description={label}
       onClose={onClose}
       disableClose={busy}
-      footer={footer}
+      footer={
+        <ShareModalFooter
+          created={created}
+          busy={busy}
+          listen={listen}
+          submitDisabled={submitDisabled}
+          onClose={onClose}
+          onSendLink={sendLink}
+          onCreate={() => create.mutate()}
+        />
+      }
       className="playlist-modal--create share-modal"
     >
       {created ? (
@@ -273,80 +449,22 @@ export function ShareModal({
           <p className="settings-page__hint">{describeCreated(kind, created)}</p>
         </div>
       ) : (
-        <div className="playlist-modal__fields">
-          {!manifest ? (
-            <p className="artist-error-text" role="alert">
-              This {KIND_LABELS[kind]} is missing the name needed to share it.
-            </p>
-          ) : null}
-          <div className="share-modal__option">
-            <label className="share-modal__label" htmlFor={ids.listen}>
-              Share my files
-            </label>
-            <PillToggle
-              id={ids.listen}
-              checked={listen && canListen}
-              disabled={!canListen || busy}
-              onChange={(event) => setListen(event.target.checked)}
-              aria-label="Share my files"
-            />
-            {hasAccount ? (
-              <ListenHint
-                kind={kind}
-                availability={availability}
-                onRetry={() => availability.refetch()}
-              />
-            ) : (
-              <p className="settings-page__hint">Sign in to share files or playlists.</p>
-            )}
-          </div>
-          {listen && canListen ? (
-            <>
-              <div className="share-modal__option">
-                <label className="share-modal__label" htmlFor={ids.download}>
-                  Allow downloads
-                </label>
-                <PillToggle
-                  id={ids.download}
-                  checked={allowDownload}
-                  disabled={busy}
-                  onChange={(event) => setAllowDownload(event.target.checked)}
-                  aria-label="Allow downloads"
-                />
-                <p className="settings-page__hint">
-                  {kind === "track"
-                    ? "Anyone with the link can download the original file."
-                    : "Anyone with the link can download the original files."}
-                </p>
-              </div>
-              <div className="share-modal__option">
-                <label className="share-modal__label" htmlFor={ids.expires}>
-                  Expires
-                </label>
-                <div className="artist-modal-field share-modal__select">
-                  <Select
-                    id={ids.expires}
-                    className="artist-modal-select"
-                    value={expiresIn}
-                    disabled={busy}
-                    onChange={setExpiresIn}
-                    options={EXPIRY_OPTIONS}
-                  />
-                </div>
-              </div>
-            </>
-          ) : null}
-          {kind === "playlist" && hasAccount ? (
-            <p className="settings-page__hint">
-              Playlist links update daily, so people who import them stay in sync.
-            </p>
-          ) : null}
-          {create.isError ? (
-            <p className="artist-error-text" role="alert">
-              {errorMessage(create.error, "Could not create the link. Try again.")}
-            </p>
-          ) : null}
-        </div>
+        <ShareFormFields
+          kind={kind}
+          hasAccount={hasAccount}
+          hasManifest={Boolean(manifest)}
+          availability={availability}
+          canListen={canListen}
+          listen={listen}
+          allowDownload={allowDownload}
+          expiresIn={expiresIn}
+          busy={busy}
+          error={create.isError ? create.error : null}
+          ids={ids}
+          onListenChange={setListen}
+          onAllowDownloadChange={setAllowDownload}
+          onExpiresChange={setExpiresIn}
+        />
       )}
     </ModalShell>
   );

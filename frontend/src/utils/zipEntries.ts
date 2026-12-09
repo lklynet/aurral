@@ -39,10 +39,12 @@ export async function readZipEntries(blob: Blob, include: (name: string) => bool
     const name = decoder.decode(new Uint8Array(central.buffer, at + 46, nameLength));
     at += 46 + nameLength + central.getUint16(at + 30, true) + central.getUint16(at + 32, true);
     if (!include(name)) continue;
-    if (method !== 0 && method !== 8) throw new ZipReadError(`Can't read ${name} from this zip.`);
     entries.push({
       name,
       read: async () => {
+        if (method !== 0 && method !== 8) {
+          throw new ZipReadError(`Can't read ${name} from this zip.`);
+        }
         const local = await view(blob, localOffset, 30);
         if (local.getUint32(0, true) !== LOCAL_FILE_HEADER)
           throw new ZipReadError("The zip file is damaged.");

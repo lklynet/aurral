@@ -3,6 +3,10 @@ import type {
   WebSocketServerMessage,
 } from "../../../backend/services/websocketService.ts";
 import { isRecord } from "../../../lib/isRecord.ts";
+import {
+  MAX_CONNECT_MESSAGE_BYTES,
+  type PlayerConnectClientMessage,
+} from "../../../lib/playerConnect.ts";
 import { API_BASE_URL, getRequestToken } from "./api/core.ts";
 
 function getWsUrl() {
@@ -43,16 +47,19 @@ const HEARTBEAT_INTERVAL_MS = 30000;
 const HEARTBEAT_TIMEOUT_MS = 10000;
 
 let socket: WebSocket | null = null;
+let socketClientId: string | null = null;
 let reconnectTimer: ReturnType<typeof setTimeout> | null = null;
 let closeTimer: ReturnType<typeof setTimeout> | null = null;
 let heartbeatInterval: ReturnType<typeof setInterval> | null = null;
 let heartbeatTimeout: ReturnType<typeof setTimeout> | null = null;
+let lastInboundAt = 0;
 let reconnectAttempts = 0;
 let shouldReconnect = false;
 let closeWhenPossible = false;
 
 const channelListeners = new Map<string, Set<ChannelListener>>();
 const statusListeners = new Set<StatusListener>();
+const clientIdWaiters = new Set<(clientId: string) => void>();
 
 const notifyConnectionState = (isConnected: boolean) => {
   for (const listener of statusListeners) {
@@ -92,6 +99,7 @@ const clearHeartbeatTimeout = () => {
 
 const clearHeartbeat = () => {
   clearHeartbeatTimeout();
+  lastInboundAt = 0;
   if (heartbeatInterval) {
     clearInterval(heartbeatInterval);
     heartbeatInterval = null;
@@ -122,6 +130,7 @@ const scheduleReconnect = () => {
 const retireSocket = (currentSocket: WebSocket) => {
   if (socket !== currentSocket) return;
   socket = null;
+  socketClientId = null;
   clearHeartbeat();
   notifyConnectionState(false);
   try {
@@ -150,8 +159,9 @@ const sendHeartbeat = (currentSocket: WebSocket) => {
 
 const startHeartbeat = (currentSocket: WebSocket) => {
   clearHeartbeat();
-  if (!sendHeartbeat(currentSocket)) return;
+  lastInboundAt = Date.now();
   heartbeatInterval = setInterval(() => {
+    if (Date.now() - lastInboundAt < HEARTBEAT_INTERVAL_MS) return;
     sendHeartbeat(currentSocket);
   }, HEARTBEAT_INTERVAL_MS);
 };
@@ -191,30 +201,40 @@ function connectSocket() {
       return;
     }
     reconnectAttempts = 0;
-    notifyConnectionState(true);
     syncSubscriptions();
+    notifyConnectionState(true);
     startHeartbeat(currentSocket);
 
     if (closeWhenPossible && !hasActiveListeners()) {
       try {
-        socket?.close();
+        socket.close();
       } catch {}
     }
   };
 
   currentSocket.onmessage = (event) => {
     if (socket !== currentSocket) return;
+    lastInboundAt = Date.now();
+    clearHeartbeatTimeout();
     try {
       const msg: unknown = JSON.parse(String(event.data));
       if (!isServerMessage(msg)) return;
       if (msg.type === "pong") {
-        clearHeartbeatTimeout();
         return;
       }
-      if (msg.type === "connected" && reloadIfServerChanged(msg.version)) {
-        socket = null;
-        clearHeartbeat();
-        currentSocket.close();
+      if (msg.type === "connected") {
+        socketClientId = msg.clientId;
+        if (reloadIfServerChanged(msg.version)) {
+          socket = null;
+          socketClientId = null;
+          clearHeartbeat();
+          currentSocket.close();
+          return;
+        }
+        for (const waiter of [...clientIdWaiters]) {
+          clientIdWaiters.delete(waiter);
+          waiter(msg.clientId);
+        }
         return;
       }
       if (!("channel" in msg)) return;
@@ -236,6 +256,7 @@ function connectSocket() {
     clearHeartbeat();
     notifyConnectionState(false);
     socket = null;
+    socketClientId = null;
     if (shouldReconnect && hasActiveListeners()) {
       scheduleReconnect();
     }
@@ -311,3 +332,34 @@ export const subscribeToStatus = (listener: StatusListener) => {
 };
 
 export const isWebSocketOpen = () => socket?.readyState === OPEN;
+
+export const getWebSocketClientId = () => socketClientId;
+
+export const waitForWebSocketClientId = (timeoutMs = 3000): Promise<string | null> => {
+  if (socketClientId) return Promise.resolve(socketClientId);
+  return new Promise((resolve) => {
+    const finish = (clientId: string | null) => {
+      window.clearTimeout(timer);
+      clientIdWaiters.delete(onConnected);
+      resolve(clientId);
+    };
+    const onConnected = (clientId: string) => finish(clientId);
+    const timer = window.setTimeout(() => finish(socketClientId), timeoutMs);
+    clientIdWaiters.add(onConnected);
+    connectSocket();
+  });
+};
+
+export const sendWebSocketMessage = (payload: PlayerConnectClientMessage): boolean => {
+  if (socket?.readyState !== OPEN) return false;
+  const serialized = JSON.stringify(payload);
+  if (new TextEncoder().encode(serialized).byteLength > MAX_CONNECT_MESSAGE_BYTES) {
+    return false;
+  }
+  try {
+    socket.send(serialized);
+    return true;
+  } catch {
+    return false;
+  }
+};

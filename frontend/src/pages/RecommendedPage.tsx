@@ -84,6 +84,42 @@ function RecommendedRail({
   );
 }
 
+function TopPickReason({
+  seeds,
+  seedIds,
+  reasonNames,
+}: {
+  seeds: string[];
+  seedIds: Map<string, string | null | undefined>;
+  reasonNames: string[];
+}) {
+  if (seeds.length > 0) {
+    return (
+      <>
+        {" · Because you like "}
+        {listFormat.formatToParts(seeds.slice(0, 3)).map((part, index) => {
+          const seedId = part.type === "element" ? seedIds.get(part.value) : null;
+          return seedId ? (
+            <RouteLink key={index} to={`/artist/${seedId}`}>
+              {part.value}
+            </RouteLink>
+          ) : (
+            <Fragment key={index}>{part.value}</Fragment>
+          );
+        })}
+      </>
+    );
+  }
+  if (reasonNames.length > 0) return ` · via ${listFormat.format(reasonNames.slice(0, 3))}`;
+  return null;
+}
+
+function TopPickPreviewIcon({ loading, active }: { loading: boolean; active: boolean }) {
+  if (loading) return <DotLoader size="sm" label={null} />;
+  if (active) return <Pause aria-hidden="true" />;
+  return <Play aria-hidden="true" />;
+}
+
 function TopPick({
   artist,
   basedOn,
@@ -128,23 +164,7 @@ function TopPick({
         </h2>
         <p className="recommended-spotlight__by">
           Top pick
-          {seeds.length > 0 ? (
-            <>
-              {" · Because you like "}
-              {listFormat.formatToParts(seeds.slice(0, 3)).map((part, index) => {
-                const seedId = part.type === "element" ? seedIds.get(part.value) : null;
-                return seedId ? (
-                  <RouteLink key={index} to={`/artist/${seedId}`}>
-                    {part.value}
-                  </RouteLink>
-                ) : (
-                  <Fragment key={index}>{part.value}</Fragment>
-                );
-              })}
-            </>
-          ) : reason.names.length > 0 ? (
-            ` · via ${listFormat.format(reason.names.slice(0, 3))}`
-          ) : null}
+          <TopPickReason seeds={seeds} seedIds={seedIds} reasonNames={reason.names} />
         </p>
         <div className="recommended-spotlight__actions">
           <button
@@ -153,13 +173,7 @@ function TopPick({
             onClick={preview}
             disabled={!canPlayArtistPreview || isLoadingPreview}
           >
-            {isLoadingPreview ? (
-              <DotLoader size="sm" label={null} />
-            ) : isArtistPreviewActive ? (
-              <Pause aria-hidden="true" />
-            ) : (
-              <Play aria-hidden="true" />
-            )}
+            <TopPickPreviewIcon loading={isLoadingPreview} active={isArtistPreviewActive} />
             {isArtistPreviewActive ? "Pause" : "Preview"}
           </button>
           <TooltipButton
@@ -369,6 +383,146 @@ function ForYou({ data, ...feedback }: FeedbackProps & { data: DiscoverData }) {
   );
 }
 
+function formatRecommendedStatus(
+  updating: boolean,
+  updateProgressMessage: string | null | undefined,
+  lastUpdated: string | number | null,
+) {
+  if (updating) return updateProgressMessage || "Building your recommendations";
+  if (lastUpdated) return `updated ${formatRelativeTime(new Date(lastUpdated))}`;
+  return null;
+}
+
+function RecommendedViewBody({
+  view,
+  data,
+  recommendations,
+  error,
+  isPending,
+  isFetching,
+  updating,
+  updateProgressMessage,
+  onRetry,
+  feedback,
+}: {
+  view: "for-you" | "all";
+  data: DiscoverData | null;
+  recommendations: DiscoverArtist[];
+  error: string | null;
+  isPending: boolean;
+  isFetching: boolean;
+  updating: boolean;
+  updateProgressMessage: string | null | undefined;
+  onRetry: () => void;
+  feedback: FeedbackProps;
+}) {
+  if (!data && isPending) {
+    return (
+      <SkeletonStatus label="Loading recommendations">
+        <SkeletonRail kind="artist" />
+        <SkeletonRail kind="artist" />
+        <SkeletonRail kind="artist" />
+      </SkeletonStatus>
+    );
+  }
+  if (!data || recommendations.length === 0) {
+    if (error) {
+      return (
+        <StatePanel
+          role="alert"
+          title="Recommendations didn’t load"
+          message={error}
+          onRetry={onRetry}
+          retrying={isFetching}
+        />
+      );
+    }
+    if (updating) {
+      return (
+        <StatePanel
+          role="status"
+          title="Building your recommendations"
+          message={
+            <>
+              <DotLoader size="xs" label={null} />{" "}
+              {updateProgressMessage || "This takes a few minutes."}
+            </>
+          }
+        />
+      );
+    }
+    return (
+      <StatePanel
+        role="status"
+        title="No recommendations yet"
+        message={
+          <>
+            Add artists you like, or{" "}
+            <SettingsLink to="listening/spotify">import your listening history</SettingsLink>.
+          </>
+        }
+      >
+        <RouteLink to="/search" className="btn btn-primary">
+          Search artists
+        </RouteLink>
+      </StatePanel>
+    );
+  }
+  return view === "all" ? (
+    <RecommendedList data={data} {...feedback} />
+  ) : (
+    <ForYou data={data} {...feedback} />
+  );
+}
+
+function buildRecommendedMeta(
+  data: DiscoverData | null,
+  discoveryStatus: Recommendations["discoveryStatus"],
+) {
+  const lastUpdated = discoveryStatus?.lastUpdated || data?.lastUpdated || null;
+  const updating = Boolean(discoveryStatus?.isUpdating);
+  return [
+    data?.basedOn.length ? `From ${data.basedOn.length} of your artists` : null,
+    formatRecommendedStatus(updating, discoveryStatus?.updateProgressMessage, lastUpdated),
+  ]
+    .filter(Boolean)
+    .join(" · ");
+}
+
+function RecommendedHeader({
+  view,
+  meta,
+  count,
+}: {
+  view: "for-you" | "all";
+  meta: string;
+  count: number;
+}) {
+  return (
+    <header className="recommended-page__header">
+      <h1 className="page-title">Recommended</h1>
+      {meta ? <p className="recommended-page__meta">{meta}</p> : null}
+      <nav className="recommended-page__views" aria-label="Recommended views">
+        <RouteLink
+          to={RECOMMENDED_PATH}
+          className={view === "for-you" ? "is-active" : undefined}
+          aria-current={view === "for-you" ? "page" : undefined}
+        >
+          For you
+        </RouteLink>
+        <RouteLink
+          to={RECOMMENDED_ALL_PATH}
+          className={view === "all" ? "is-active" : undefined}
+          aria-current={view === "all" ? "page" : undefined}
+        >
+          All
+          {count > 0 ? <span>{count}</span> : null}
+        </RouteLink>
+      </nav>
+    </header>
+  );
+}
+
 function RecommendedView({ view }: { view: "for-you" | "all" }) {
   useDocumentTitle("Recommended");
   const { data, error, isPending, isFetching, refetch, discoveryStatus, ...feedback } =
@@ -380,106 +534,26 @@ function RecommendedView({ view }: { view: "for-you" | "all" }) {
   const topMatch = recommendations[0];
   const tint = useArtistTint(
     topMatch?.image,
-    topMatch ? topMatch.navigateTo || topMatch.id : null,
+    topMatch?.navigateTo || topMatch?.id || null,
     topMatch?.name,
   );
-  const lastUpdated = discoveryStatus?.lastUpdated || data?.lastUpdated || null;
-  const updating = Boolean(discoveryStatus?.isUpdating);
-  const meta = [
-    data?.basedOn.length ? `From ${data.basedOn.length} of your artists` : null,
-    updating
-      ? discoveryStatus?.updateProgressMessage || "Building your recommendations"
-      : lastUpdated
-        ? `updated ${formatRelativeTime(new Date(lastUpdated))}`
-        : null,
-  ]
-    .filter(Boolean)
-    .join(" · ");
-
-  const renderContent = () => {
-    if (!data && isPending) {
-      return (
-        <SkeletonStatus label="Loading recommendations">
-          <SkeletonRail kind="artist" />
-          <SkeletonRail kind="artist" />
-          <SkeletonRail kind="artist" />
-        </SkeletonStatus>
-      );
-    }
-    if (!data || recommendations.length === 0) {
-      if (error) {
-        return (
-          <StatePanel
-            role="alert"
-            title="Recommendations didn’t load"
-            message={error}
-            onRetry={() => refetch()}
-            retrying={isFetching}
-          />
-        );
-      }
-      if (updating) {
-        return (
-          <StatePanel
-            role="status"
-            title="Building your recommendations"
-            message={
-              <>
-                <DotLoader size="xs" label={null} />{" "}
-                {discoveryStatus?.updateProgressMessage || "This takes a few minutes."}
-              </>
-            }
-          />
-        );
-      }
-      return (
-        <StatePanel
-          role="status"
-          title="No recommendations yet"
-          message={
-            <>
-              Add artists you like, or{" "}
-              <SettingsLink to="listening/spotify">import your listening history</SettingsLink>.
-            </>
-          }
-        >
-          <RouteLink to="/search" className="btn btn-primary">
-            Search artists
-          </RouteLink>
-        </StatePanel>
-      );
-    }
-    return view === "all" ? (
-      <RecommendedList data={data} {...feedback} />
-    ) : (
-      <ForYou data={data} {...feedback} />
-    );
-  };
+  const meta = buildRecommendedMeta(data, discoveryStatus);
 
   return (
     <div className="recommended-page" style={tint ? { "--collection-tint": tint } : undefined}>
-      <header className="recommended-page__header">
-        <h1 className="page-title">Recommended</h1>
-        {meta ? <p className="recommended-page__meta">{meta}</p> : null}
-        <nav className="recommended-page__views" aria-label="Recommended views">
-          <RouteLink
-            to={RECOMMENDED_PATH}
-            className={view === "for-you" ? "is-active" : undefined}
-            aria-current={view === "for-you" ? "page" : undefined}
-          >
-            For you
-          </RouteLink>
-          <RouteLink
-            to={RECOMMENDED_ALL_PATH}
-            className={view === "all" ? "is-active" : undefined}
-            aria-current={view === "all" ? "page" : undefined}
-          >
-            All
-            {recommendations.length > 0 ? <span>{recommendations.length}</span> : null}
-          </RouteLink>
-        </nav>
-      </header>
-      {renderContent()}
+      <RecommendedHeader view={view} meta={meta} count={recommendations.length} />
+      <RecommendedViewBody
+        view={view}
+        data={data}
+        recommendations={recommendations}
+        error={error}
+        isPending={isPending}
+        isFetching={isFetching}
+        updating={Boolean(discoveryStatus?.isUpdating)}
+        updateProgressMessage={discoveryStatus?.updateProgressMessage}
+        onRetry={() => void refetch()}
+        feedback={feedback}
+      />
     </div>
   );
 }

@@ -171,6 +171,27 @@ export default new Hono<AppEnv>()
       }
     },
   )
+  .post("/artists/:mbid/refresh-tags", requireAuth, requirePermission("addArtist"), async (c) => {
+    try {
+      const ref = c.req.param("mbid");
+      if (!UUID_REGEX.test(ref) && !/^[1-9]\d*$/.test(ref)) {
+        return c.json({ error: "Use an artist's MusicBrainz ID or Library id" }, 400);
+      }
+      const result = await libraryManager.refreshArtistTags(ref);
+      if (isFailure(result)) {
+        return c.json(
+          { error: result.error, message: result.error, code: result.code || null },
+          isErrorStatus(result.statusCode) ? result.statusCode : 503,
+        );
+      }
+      return c.json(result, 200);
+    } catch (error) {
+      return c.json(
+        { error: "Failed to refresh artist tags", message: asAppError(error)?.message },
+        500,
+      );
+    }
+  })
   .delete(
     "/artists/:mbid",
     requireAuth,
@@ -184,11 +205,11 @@ export default new Hono<AppEnv>()
           return c.json({ error: "Use an artist's MusicBrainz ID or Library id" }, 400);
         }
         const result = await libraryManager.deleteArtist(mbid, deleteFiles === "true");
-        if (!result?.success) {
-          const message = result?.error || "Failed to delete artist";
+        if (!result.success) {
+          const message = result.error || "Failed to delete artist";
           return c.json(
-            { error: message, message, code: result?.code },
-            isErrorStatus(result?.statusCode) ? result.statusCode : 503,
+            { error: message, message, code: result.code },
+            isErrorStatus(result.statusCode) ? result.statusCode : 503,
           );
         }
         return c.json(

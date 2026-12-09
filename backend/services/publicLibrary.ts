@@ -1,3 +1,4 @@
+import { isRecord } from "../../lib/isRecord.ts";
 import { buildCustomArtworkUrl, getCustomArtworkMap } from "./customArtworkService.ts";
 import { buildLibraryArtworkUrl, getLibraryArtworkVersions } from "./libraryArtwork.ts";
 import type {
@@ -40,10 +41,59 @@ const publicEntity = <T extends { identityKey: string }>(
     ? { ...entity, userFavorite: favoriteKeys.has(`${kind}:${entity.identityKey}`) }
     : { ...entity };
 
-const withoutLidarrFields = <M extends Record<string, unknown>>(metadata: M) => {
-  const { foreignArtistId, foreignAlbumId, foreignTrackId, monitorNewItems, ...rest } = metadata;
-  return rest;
+function stripNestedArray(items: unknown[]): unknown[] {
+  let next: unknown[] | null = null;
+  for (let i = 0; i < items.length; i += 1) {
+    const cleaned = stripNestedPaths(items[i]);
+    if (cleaned !== items[i]) {
+      next ??= [...items];
+      next[i] = cleaned;
+    }
+  }
+  return next ?? items;
+}
+
+function stripNestedPaths(value: unknown): unknown {
+  if (Array.isArray(value)) return stripNestedArray(value);
+  if (!isRecord(value)) return value;
+  let next: Record<string, unknown> | null = null;
+  for (const key of Object.keys(value)) {
+    if (isFilesystemPathKey(key)) {
+      next ??= { ...value };
+      delete next[key];
+      continue;
+    }
+    const entry = value[key];
+    if (entry && typeof entry === "object") {
+      const cleaned = stripNestedPaths(entry);
+      if (cleaned !== entry) {
+        next ??= { ...value };
+        next[key] = cleaned;
+      }
+    }
+  }
+  return next ?? value;
+}
+
+const withoutPathKeys = (metadata: Record<string, unknown>) => {
+  const cleaned = stripNestedPaths(metadata);
+  return isRecord(cleaned) ? cleaned : metadata;
 };
+
+const withoutLidarrFields = (metadata: Record<string, unknown>) => {
+  const {
+    foreignArtistId: _foreignArtistId,
+    foreignAlbumId: _foreignAlbumId,
+    foreignTrackId: _foreignTrackId,
+    monitorNewItems: _monitorNewItems,
+    path: _path,
+    ...rest
+  } = metadata;
+  return withoutPathKeys(rest);
+};
+
+const publicTrackFiles = (files: LibraryCollections["tracks"][number]["files"]) =>
+  files.map(({ path: _path, ...rest }) => rest);
 
 const summaryMetadata = <M extends Record<string, unknown>>(metadata: M | null) => {
   if (!metadata) return null;
@@ -116,6 +166,7 @@ export function buildPublicLibrary(
     tracks: library.tracks.map((track) => {
       const item = {
         ...publicEntity("song", track, favoriteKeys),
+        files: publicTrackFiles(track.files),
         metadata: track.metadata && withoutLidarrFields(track.metadata),
       };
       const customArtwork = trackArtwork.get(String(track.id));
@@ -134,7 +185,7 @@ export function toPublicLibrary(
   library: LibraryCollections,
   favoriteKeys: Set<string> | null = null,
 ) {
-  return stripFilesystemPaths(buildPublicLibrary(library, favoriteKeys));
+  return buildPublicLibrary(library, favoriteKeys);
 }
 
 export function toPublicLibraryPage(page: LibraryPage, favoriteKeys: Set<string> | null = null) {

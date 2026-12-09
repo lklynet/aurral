@@ -1,5 +1,6 @@
 import { API_FEATURES } from "./apiContract.ts";
 import {
+  compareNightlyVersions,
   compareReleaseVersions,
   parseNightlyVersion,
   parseReleaseVersion,
@@ -9,6 +10,18 @@ export type VersionSkew = {
   serverVersion: string;
   clientVersion: string;
 };
+
+function isServerVersionBehind(server: string, client: string) {
+  const serverRelease = parseReleaseVersion(server);
+  const clientRelease = parseReleaseVersion(client);
+  if (serverRelease && clientRelease)
+    return compareReleaseVersions(serverRelease, clientRelease) < 0;
+  const serverNightly = parseNightlyVersion(server);
+  const clientNightly = parseNightlyVersion(client);
+  if (serverNightly && clientNightly)
+    return compareNightlyVersions(serverNightly, clientNightly) < 0;
+  return Boolean(serverRelease && clientNightly);
+}
 
 export function resolveVersionSkew({
   serverVersion,
@@ -27,20 +40,6 @@ export function resolveVersionSkew({
     serverFeatures !== undefined &&
     API_FEATURES.some((feature) => !serverFeatures.includes(feature));
 
-  const serverRelease = parseReleaseVersion(server);
-  const clientRelease = parseReleaseVersion(client);
-  const serverNightly = parseNightlyVersion(server);
-  const clientNightly = parseNightlyVersion(client);
-
-  let serverBehind = false;
-  if (serverRelease && clientRelease) {
-    serverBehind = compareReleaseVersions(serverRelease, clientRelease) < 0;
-  } else if (serverNightly && clientNightly) {
-    serverBehind = serverNightly.run < clientNightly.run;
-  } else if (serverRelease && clientNightly) {
-    serverBehind = true;
-  }
-
-  if (!serverBehind && !missingFeature) return null;
+  if (!isServerVersionBehind(server, client) && !missingFeature) return null;
   return { serverVersion: server, clientVersion: client };
 }

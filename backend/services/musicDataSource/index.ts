@@ -14,7 +14,7 @@ export const getArtistTopTracks = async (
   artist: MusicArtistRef,
   { limit = 25 }: { limit?: number } = {},
 ) => {
-  const mbid = normalizeMbid(artist?.mbid);
+  const mbid = normalizeMbid(artist.mbid);
   const known = mbid ? await getArtistByMbid(mbid).catch(() => null) : null;
   if (known?.topTracks.length) {
     const albumsById = new Map(known.albums.map((album) => [album.id, album.title]));
@@ -27,7 +27,7 @@ export const getArtistTopTracks = async (
       popularity: track.listeners,
     }));
   }
-  const name = text(artist?.name) || text(known?.name);
+  const name = text(artist.name) || text(known?.name);
   if (!name) return [];
   const deezerArtistId = getLinkedDeezerArtistId(known?.links);
   return deezerGetArtistTopTrackList(name, { limit, deezerArtistId }).catch(() => []);

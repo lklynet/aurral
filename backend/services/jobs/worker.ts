@@ -1,6 +1,10 @@
 import * as v from "valibot";
 import { asAppError } from "../../../lib/errors.ts";
-import { getDatabaseDataVersion, loadDownloadFolderPath } from "../../config/db-sqlite.ts";
+import {
+  getDatabaseDataVersion,
+  isDatabaseBusy,
+  loadDownloadFolderPath,
+} from "../../config/db-sqlite.ts";
 import { logger, withLogContext } from "../logger.ts";
 import { onQueueWake, ownsQueueHere, type ClaimedJob, type Queue } from "./queue.ts";
 
@@ -86,7 +90,7 @@ function scheduleRestart(name: string, start: () => unknown, shouldRestart: () =
     },
     Math.min(30_000, 1000 * 2 ** Math.min(attempts, 5)),
   );
-  timer.unref?.();
+  timer.unref();
   restartTimers.set(name, timer);
 }
 
@@ -144,7 +148,7 @@ export function createJobWorker<Payload extends object>(
 ) {
   const { name } = queue;
   let running = false;
-  let stopRequested = false;
+  const control = { stopRequested: false };
   let loopPromise: Promise<void> | null = null;
   let jobController: AbortController | null = null;
   let activeInterruptible = false;
@@ -160,7 +164,7 @@ export function createJobWorker<Payload extends object>(
     typeof interruptible === "function" ? interruptible(payload) : interruptible;
 
   function waitForWork() {
-    if (woken || stopRequested) {
+    if (woken || control.stopRequested) {
       woken = false;
       return Promise.resolve();
     }
@@ -170,7 +174,7 @@ export function createJobWorker<Payload extends object>(
         due == null
           ? null
           : setTimeout(() => done(), Math.min(MAX_TIMER_MS, Math.max(0, due - Date.now()) + 5));
-      timer?.unref?.();
+      timer?.unref();
       function done() {
         if (timer) clearTimeout(timer);
         wakeUp = null;
@@ -181,40 +185,146 @@ export function createJobWorker<Payload extends object>(
     });
   }
 
+  function logJobFailure(
+    action: "fail" | "retry",
+    job: TypedJob<Payload>,
+    error: unknown,
+    message: string,
+  ) {
+    if (!shouldLogFailure(job)) return;
+    logger[action === "fail" ? "error" : "warn"](
+      "jobs",
+      action === "fail" ? "Job failed" : "Job attempt failed; retrying",
+      {
+        queue: name,
+        jobId: job.id,
+        kind: jobKind(job.payload),
+        attempt: job.attempts,
+        reason: message,
+        ...(error instanceof Error && { error }),
+      },
+    );
+  }
+
+  async function failJobPermanently(
+    job: TypedJob<Payload>,
+    error: unknown,
+    logMessage: string,
+    reason: string,
+  ) {
+    logJobFailure("fail", job, error, logMessage);
+    job.fail(reason);
+    await onFinalFailure?.(job, error);
+  }
+
+  function retryJobAttempt(
+    job: TypedJob<Payload>,
+    error: unknown,
+    message: string,
+    decision: ReturnType<NonNullable<typeof resolveRetry>> | undefined,
+  ) {
+    logJobFailure("retry", job, error, message);
+    job.retry(decision?.delayMs ?? queue.retryDelayFor(job.attempts), decision?.message ?? message);
+  }
+
   async function handleJobFailure(error: unknown, job: TypedJob<Payload>) {
     const message = asAppError(error)?.message || String(error);
-    const logFailure = (action: "fail" | "retry") => {
-      if (!shouldLogFailure(job)) return;
-      logger[action === "fail" ? "error" : "warn"](
-        "jobs",
-        action === "fail" ? "Job failed" : "Job attempt failed; retrying",
-        {
-          queue: name,
-          jobId: job.id,
-          kind: jobKind(job.payload),
-          attempt: job.attempts,
-          reason: message,
-          ...(error instanceof Error && { error }),
-        },
-      );
-    };
-    const finalFailure = async (reason: string) => {
-      logFailure("fail");
-      job.fail(reason);
-      await onFinalFailure?.(job, error);
-    };
     onJobError?.(error, job);
     const decision = resolveRetry?.(error, job);
-    if (decision?.action === "fail") return finalFailure(decision.message ?? message);
+    if (decision?.action === "fail") {
+      return failJobPermanently(job, error, message, decision.message ?? message);
+    }
     if (decision?.action === "retry" || job.attempts < job.maxAttempts) {
-      logFailure("retry");
-      job.retry(
-        decision?.delayMs ?? queue.retryDelayFor(job.attempts),
-        decision?.message ?? message,
-      );
+      retryJobAttempt(job, error, message, decision);
       return;
     }
-    return finalFailure(message);
+    return failJobPermanently(job, error, message, message);
+  }
+
+  function startJobHeartbeat(job: TypedJob<Payload>, controller: AbortController) {
+    const heartbeat = setInterval(
+      () => {
+        let state: ReturnType<typeof job.heartbeat>;
+        try {
+          state = job.heartbeat();
+        } catch (error) {
+          // A long write elsewhere (a Library scan) can hold the database past the busy timeout.
+          // Skip this beat instead of letting the timer throw and take the whole worker down;
+          // the lease outlasts several beats, and a lease that does run out is reported as "lost".
+          if (isDatabaseBusy(error)) return;
+          throw error;
+        }
+        if (state === "lost") controller.abort(jobInterruption("Background job claim lost"));
+        if (state === "cancelled") {
+          controller.abort(Object.assign(new Error("Job cancelled"), { code: CANCELLED }));
+        }
+      },
+      Math.min(HEARTBEAT_MAX_MS, Math.max(1000, Math.floor(queue.leaseMs / 3))),
+    );
+    heartbeat.unref();
+    return heartbeat;
+  }
+
+  async function executeJobBody(
+    job: TypedJob<Payload>,
+    controller: AbortController,
+    runState: { waitingAttempt: boolean; announced: boolean; prepared?: PreparedJob | null },
+  ) {
+    if (activeInterruptible && prepareJob) {
+      if (!job.adjustAttempts(-1)) throw jobInterruption("Background job claim lost");
+      runState.waitingAttempt = true;
+    }
+    if (process.env.AURRAL_BACKGROUND_WORKER_GROUP) loadDownloadFolderPath();
+    runState.prepared = prepareJob
+      ? await prepareJob(job.payload, job, { signal: controller.signal })
+      : null;
+    if (runState.waitingAttempt) {
+      if (!job.adjustAttempts(1)) throw jobInterruption("Background job claim lost");
+      runState.waitingAttempt = false;
+    }
+    if (process.env.AURRAL_BACKGROUND_WORKER_GROUP && process.connected && process.send) {
+      process.send({
+        type: "job-started",
+        queue: name,
+        jobId: job.id,
+        payload: payloadSummary(job.payload),
+      });
+      runState.announced = true;
+    }
+    await processJob(job.payload, job, { signal: controller.signal, ...runState.prepared });
+  }
+
+  async function handleRunJobError(
+    job: TypedJob<Payload>,
+    error: unknown,
+    waitingAttempt: boolean,
+  ) {
+    const code = asAppError(error)?.code;
+    if (code === INTERRUPTED) {
+      job.requeue({ refundAttempt: !waitingAttempt });
+      return;
+    }
+    if (code === CANCELLED) {
+      job.retry(0, "Cancelled");
+      return;
+    }
+    if (waitingAttempt) job.adjustAttempts(1);
+    await withLogContext({ job: `${name}:${job.id}` }, () => handleJobFailure(error, job));
+  }
+
+  function finishRunJob(
+    job: TypedJob<Payload>,
+    heartbeat: ReturnType<typeof setInterval>,
+    runState: { waitingAttempt: boolean; announced: boolean; prepared?: PreparedJob | null },
+  ) {
+    activeJobCount -= 1;
+    clearInterval(heartbeat);
+    runState.prepared?.release?.();
+    jobController = null;
+    activeInterruptible = false;
+    if (runState.announced && process.connected && process.send) {
+      process.send({ type: "job-finished", queue: name, jobId: job.id });
+    }
   }
 
   async function runJob(job: TypedJob<Payload>) {
@@ -226,79 +336,34 @@ export function createJobWorker<Payload extends object>(
     const controller = new AbortController();
     jobController = controller;
     activeInterruptible = canInterrupt(job.payload);
-    if (stopRequested && activeInterruptible) {
+    if (control.stopRequested && activeInterruptible) {
       controller.abort(jobInterruption("Background worker shutting down"));
     }
-    const heartbeat = setInterval(
-      () => {
-        const state = job.heartbeat();
-        if (state === "lost") controller.abort(jobInterruption("Background job claim lost"));
-        if (state === "cancelled") {
-          controller.abort(Object.assign(new Error("Job cancelled"), { code: CANCELLED }));
-        }
-      },
-      Math.min(HEARTBEAT_MAX_MS, Math.max(1000, Math.floor(queue.leaseMs / 3))),
-    );
-    heartbeat.unref?.();
-    let waitingAttempt = false;
-    const resources: { prepared?: PreparedJob | null } = {};
-    let announced = false;
+    const heartbeat = startJobHeartbeat(job, controller);
+    const runState: { waitingAttempt: boolean; announced: boolean; prepared?: PreparedJob | null } =
+      { waitingAttempt: false, announced: false };
     activeJobCount += 1;
     try {
-      await withLogContext({ job: `${name}:${job.id}` }, async () => {
-        if (activeInterruptible && prepareJob) {
-          if (!job.adjustAttempts(-1)) throw jobInterruption("Background job claim lost");
-          waitingAttempt = true;
-        }
-        if (process.env.AURRAL_BACKGROUND_WORKER_GROUP) loadDownloadFolderPath();
-        resources.prepared = prepareJob
-          ? await prepareJob(job.payload, job, { signal: controller.signal })
-          : null;
-        if (waitingAttempt) {
-          if (!job.adjustAttempts(1)) throw jobInterruption("Background job claim lost");
-          waitingAttempt = false;
-        }
-        if (process.env.AURRAL_BACKGROUND_WORKER_GROUP && process.connected && process.send) {
-          process.send({
-            type: "job-started",
-            queue: name,
-            jobId: job.id,
-            payload: payloadSummary(job.payload),
-          });
-          announced = true;
-        }
-        await processJob(job.payload, job, { signal: controller.signal, ...resources.prepared });
-      });
+      await withLogContext({ job: `${name}:${job.id}` }, () =>
+        executeJobBody(job, controller, runState),
+      );
       if (!job.ack()) {
         logger.info("jobs", "Job finished after losing its claim", { queue: name, jobId: job.id });
       }
       onJobSuccess?.(job.payload, job);
     } catch (error) {
-      const code = asAppError(error)?.code;
-      if (code === INTERRUPTED) {
-        job.requeue({ refundAttempt: !waitingAttempt });
-      } else if (code === CANCELLED) {
-        job.retry(0, "Cancelled");
-      } else {
-        if (waitingAttempt) job.adjustAttempts(1);
-        await withLogContext({ job: `${name}:${job.id}` }, () => handleJobFailure(error, job));
-      }
+      await handleRunJobError(job, error, runState.waitingAttempt);
     } finally {
-      activeJobCount -= 1;
-      clearInterval(heartbeat);
-      resources.prepared?.release?.();
-      jobController = null;
-      activeInterruptible = false;
-      if (announced && process.connected && process.send) {
-        process.send({ type: "job-finished", queue: name, jobId: job.id });
-      }
+      finishRunJob(job, heartbeat, runState);
     }
   }
+
+  const isStopRequested = () => control.stopRequested;
 
   async function runLoop() {
     let failed = false;
     try {
-      while (!stopRequested) {
+      while (!isStopRequested()) {
         const job = queue.claim();
         if (!job) {
           await waitForWork();
@@ -311,7 +376,7 @@ export function createJobWorker<Payload extends object>(
           job.fail(`Aurral can't read this job: ${reason}`);
           continue;
         }
-        if (stopRequested) {
+        if (isStopRequested()) {
           job.requeue({ refundAttempt: true });
           break;
         }
@@ -325,7 +390,7 @@ export function createJobWorker<Payload extends object>(
     } finally {
       running = false;
       loopPromise = null;
-      stopRequested = false;
+      control.stopRequested = false;
       if (failed) scheduleRestart(name, start, shouldRestart);
     }
   }
@@ -335,13 +400,13 @@ export function createJobWorker<Payload extends object>(
     if (shuttingDown || !ownsQueueHere(name)) return undefined;
     if (onStart && !onStart()) return;
     running = true;
-    stopRequested = false;
+    control.stopRequested = false;
     loopPromise = runLoop();
     return loopPromise;
   }
 
   function stop() {
-    stopRequested = true;
+    control.stopRequested = true;
     wakeUp?.();
     if (activeInterruptible) {
       jobController?.abort(jobInterruption("Background worker shutting down"));

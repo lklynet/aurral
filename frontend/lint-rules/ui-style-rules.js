@@ -67,81 +67,67 @@ function collectStyleObjects(expression, scope, seen = new Set()) {
   return [];
 }
 
-function collectStaticStrings(expression, scope, seen = new Set()) {
-  if (!expression) return [];
+function readMemberPropertyName(expression) {
+  if (!expression.computed) return expression.property.name;
+  return expression.property.type === "Literal" && typeof expression.property.value === "string"
+    ? expression.property.value
+    : null;
+}
 
-  if (expression.type === "Literal" && typeof expression.value === "string") {
-    return [{ node: expression, value: expression.value }];
-  }
-
-  if (expression.type === "TemplateLiteral") {
-    if (expression.expressions.length === 0) {
-      return [{ node: expression.quasis[0], value: expression.quasis[0].value.raw }];
-    }
-
-    return expression.expressions.flatMap((part) => collectStaticStrings(part, scope, seen));
-  }
-
-  if (expression.type === "Identifier") {
+const STATIC_STRING_HANDLERS = {
+  Literal: (expression) =>
+    typeof expression.value === "string" ? [{ node: expression, value: expression.value }] : [],
+  TemplateLiteral: (expression, scope, seen) =>
+    expression.expressions.length === 0
+      ? [{ node: expression.quasis[0], value: expression.quasis[0].value.raw }]
+      : expression.expressions.flatMap((part) => collectStaticStrings(part, scope, seen)),
+  Identifier: (expression, scope, seen) => {
     if (seen.has(expression.name)) return [];
     const initializer = resolveConstantInitializer(expression, scope);
     if (!initializer) return [];
     seen.add(expression.name);
     return collectStaticStrings(initializer, scope, seen);
-  }
-
-  if (expression.type === "MemberExpression") {
+  },
+  MemberExpression: (expression, scope, seen) => {
     const object = resolveConstantInitializer(expression.object, scope);
     if (object?.type !== "ObjectExpression") return [];
-
-    const propertyName = expression.computed
-      ? expression.property.type === "Literal" && typeof expression.property.value === "string"
-        ? expression.property.value
-        : null
-      : expression.property.name;
+    const propertyName = readMemberPropertyName(expression);
     if (!propertyName) return [];
-
     const property = object.properties.find(
       (entry) => entry.type === "Property" && readPropertyName(entry.key) === propertyName,
     );
     return property ? collectStaticStrings(property.value, scope, seen) : [];
-  }
+  },
+  ChainExpression: (expression, scope, seen) =>
+    collectStaticStrings(expression.expression, scope, seen),
+  ConditionalExpression: (expression, scope, seen) => [
+    ...collectStaticStrings(expression.consequent, scope, seen),
+    ...collectStaticStrings(expression.alternate, scope, seen),
+  ],
+  LogicalExpression: (expression, scope, seen) => [
+    ...collectStaticStrings(expression.left, scope, seen),
+    ...collectStaticStrings(expression.right, scope, seen),
+  ],
+  BinaryExpression: (expression, scope, seen) => [
+    ...collectStaticStrings(expression.left, scope, seen),
+    ...collectStaticStrings(expression.right, scope, seen),
+  ],
+  UnaryExpression: (expression, scope, seen) =>
+    collectStaticStrings(expression.argument, scope, seen),
+  CallExpression: (expression, scope, seen) =>
+    expression.arguments.flatMap((argument) => collectStaticStrings(argument, scope, seen)),
+  NewExpression: (expression, scope, seen) =>
+    expression.arguments.flatMap((argument) => collectStaticStrings(argument, scope, seen)),
+  ArrayExpression: (expression, scope, seen) =>
+    expression.elements.flatMap((element) => collectStaticStrings(element, scope, seen)),
+  SequenceExpression: (expression, scope, seen) =>
+    expression.expressions.flatMap((part) => collectStaticStrings(part, scope, seen)),
+};
 
-  if (expression.type === "ChainExpression") {
-    return collectStaticStrings(expression.expression, scope, seen);
-  }
-
-  if (expression.type === "ConditionalExpression") {
-    return [
-      ...collectStaticStrings(expression.consequent, scope, seen),
-      ...collectStaticStrings(expression.alternate, scope, seen),
-    ];
-  }
-
-  if (expression.type === "LogicalExpression" || expression.type === "BinaryExpression") {
-    return [
-      ...collectStaticStrings(expression.left, scope, seen),
-      ...collectStaticStrings(expression.right, scope, seen),
-    ];
-  }
-
-  if (expression.type === "UnaryExpression") {
-    return collectStaticStrings(expression.argument, scope, seen);
-  }
-
-  if (expression.type === "CallExpression" || expression.type === "NewExpression") {
-    return expression.arguments.flatMap((argument) => collectStaticStrings(argument, scope, seen));
-  }
-
-  if (expression.type === "ArrayExpression") {
-    return expression.elements.flatMap((element) => collectStaticStrings(element, scope, seen));
-  }
-
-  if (expression.type === "SequenceExpression") {
-    return expression.expressions.flatMap((part) => collectStaticStrings(part, scope, seen));
-  }
-
-  return [];
+function collectStaticStrings(expression, scope, seen = new Set()) {
+  if (!expression) return [];
+  const handler = STATIC_STRING_HANDLERS[expression.type];
+  return handler ? handler(expression, scope, seen) : [];
 }
 
 function collectObjectProperties(objects, scope) {

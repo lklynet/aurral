@@ -55,7 +55,7 @@ const queryPlan = (prepare: typeof db.prepare, sql: string) =>
 
 test("library search reads the trigram and title indexes", () => {
   const prepared: string[] = [];
-  const prepare = db.prepare.bind(db) as typeof db.prepare;
+  const prepare: typeof db.prepare = db.prepare.bind(db);
   vi.spyOn(db, "prepare").mockImplementation((sql) => {
     prepared.push(String(sql));
     return prepare(sql);
@@ -220,7 +220,7 @@ test("library page search uses FTS and genre reads use the stored scan snapshot"
     )
     .all();
   const prepared: string[] = [];
-  const prepare = db.prepare.bind(db) as typeof db.prepare;
+  const prepare: typeof db.prepare = db.prepare.bind(db);
   vi.spyOn(db, "prepare").mockImplementation((sql) => {
     prepared.push(String(sql));
     return prepare(sql);
@@ -267,7 +267,7 @@ test("search documents update transactionally and random reads use rowid samplin
   );
 
   const prepared: string[] = [];
-  const prepare = db.prepare.bind(db) as typeof db.prepare;
+  const prepare: typeof db.prepare = db.prepare.bind(db);
   vi.spyOn(db, "prepare").mockImplementation((sql) => {
     prepared.push(String(sql));
     return prepare(sql);
@@ -281,15 +281,16 @@ test("search documents update transactionally and random reads use rowid samplin
   });
   assert.equal(result.tracks.length, 1);
   const randomSql = prepared.find(
-    (sql) => sql.includes("FROM library_tracks AS track") && sql.includes("track.id >= ?"),
+    (sql) =>
+      sql.includes("FROM library_tracks AS track") && sql.includes("track.id >= pivots.pivot"),
   );
   assert.ok(randomSql);
   assert.match(randomSql, /ORDER BY track\.id/);
   assert.doesNotMatch(randomSql, /random\(\)/i);
-  const plan = prepare<unknown[], { detail: string }>(`EXPLAIN QUERY PLAN ${randomSql}`).all(2, 1);
-  assert.ok(plan.some((row) => row.detail.includes("SEARCH track USING INTEGER PRIMARY KEY")));
+  const plan = queryPlan(prepare, randomSql);
+  assert.ok(plan.some((detail) => detail.includes("SEARCH track USING INTEGER PRIMARY KEY")));
   assert.equal(
-    plan.some((row) => row.detail.includes("USE TEMP B-TREE")),
+    plan.some((detail) => detail.includes("USE TEMP B-TREE")),
     false,
   );
 });
@@ -322,7 +323,7 @@ test("artist pages project a large discography without library row hydration", (
   }
 
   const prepared: string[] = [];
-  const prepare = db.prepare.bind(db) as typeof db.prepare;
+  const prepare: typeof db.prepare = db.prepare.bind(db);
   const spy = vi.spyOn(db, "prepare").mockImplementation((sql) => {
     prepared.push(String(sql));
     return prepare(sql);
@@ -392,7 +393,7 @@ test("album track pages count and hydrate only the requested track slice", () =>
   }
 
   const prepared: string[] = [];
-  const prepare = db.prepare.bind(db) as typeof db.prepare;
+  const prepare: typeof db.prepare = db.prepare.bind(db);
   const spy = vi.spyOn(db, "prepare").mockImplementation((sql) => {
     prepared.push(String(sql));
     return prepare(sql);

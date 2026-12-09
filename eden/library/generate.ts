@@ -41,10 +41,29 @@ function pathPart(value: string) {
 const artistNames = (album: CatalogueAlbum | undefined) =>
   new Map((album?.artists ?? []).map((artist) => [artist.id, artist.artistname]));
 
+const countReleaseDiscs = (release: PlannedTrack["release"]) =>
+  new Set((release.tracks ?? []).map((entry) => entry.mediumnumber ?? 1)).size;
+
+function trackIdentityTags(
+  album: CatalogueAlbum,
+  release: PlannedTrack["release"],
+  track: PlannedTrack["track"],
+) {
+  const albumArtistId = album.artistid ?? "";
+  const trackArtistId = track.artistid ?? "";
+  return {
+    MUSICBRAINZ_ALBUMARTISTID: albumArtistId,
+    MUSICBRAINZ_ARTISTID: trackArtistId || albumArtistId,
+    MUSICBRAINZ_ALBUMID: release.id,
+    MUSICBRAINZ_RELEASEGROUPID: album.id,
+    MUSICBRAINZ_TRACKID: track.recordingid ?? "",
+    MUSICBRAINZ_RELEASETRACKID: track.id,
+  };
+}
+
 function trackTags({ album, release, track }: PlannedTrack) {
   const names = artistNames(album);
   const albumArtist = names.get(album.artistid ?? "") ?? "Unknown Artist";
-  const discs = new Set((release.tracks ?? []).map((entry) => entry.mediumnumber ?? 1)).size;
   const date = release.releasedate || album.releasedate;
   const tags: Record<string, string | readonly string[]> = {
     TITLE: track.trackname ?? "",
@@ -53,14 +72,9 @@ function trackTags({ album, release, track }: PlannedTrack) {
     ALBUM: album.title,
     TRACKNUMBER: String(track.trackposition ?? 0),
     DISCNUMBER: String(track.mediumnumber ?? 1),
-    TOTALDISCS: String(discs),
+    TOTALDISCS: String(countReleaseDiscs(release)),
     GENRE: album.genres ?? [],
-    MUSICBRAINZ_ALBUMARTISTID: album.artistid ?? "",
-    MUSICBRAINZ_ARTISTID: track.artistid || album.artistid || "",
-    MUSICBRAINZ_ALBUMID: release.id,
-    MUSICBRAINZ_RELEASEGROUPID: album.id,
-    MUSICBRAINZ_TRACKID: track.recordingid ?? "",
-    MUSICBRAINZ_RELEASETRACKID: track.id,
+    ...trackIdentityTags(album, release, track),
   };
   if (date && date !== UNKNOWN_DATE) tags.DATE = date;
   return tags;

@@ -197,19 +197,15 @@ function readCandidateRaw(candidate: TransferCandidate) {
   return candidate?.raw && typeof candidate.raw === "object" ? candidate.raw : {};
 }
 
-export function recordSlskdTransferOutcome({
-  job = null,
-  candidate = null,
-  status,
-  reason = null,
-  transfer = null,
-  transferId = null,
-  searchIds = [],
-  batchId = null,
-  sourcePath = null,
-  finalPath = null,
-  validation = null,
-}: {
+const optionalText = (value: unknown) => normalizeText(value) || null;
+
+function finiteNumberOrNull(value: unknown, round = false) {
+  const num = Number(value);
+  if (!Number.isFinite(num)) return null;
+  return round ? Math.round(num) : num;
+}
+
+type RecordSlskdTransferOutcomeOptions = {
   job?: TransferJob;
   candidate?: TransferCandidate;
   status?: unknown;
@@ -221,36 +217,74 @@ export function recordSlskdTransferOutcome({
   sourcePath?: unknown;
   finalPath?: unknown;
   validation?: { actualDurationMs?: unknown } | null;
-} = {}) {
+};
+
+const firstOptionalText = (...values: unknown[]) => {
+  for (const value of values) {
+    const normalized = normalizeText(value);
+    if (normalized) return normalized;
+  }
+  return null;
+};
+
+function buildSlskdJobFields(job: TransferJob, candidate: TransferCandidate) {
+  return {
+    jobId: firstOptionalText(job?.id),
+    artistName: optionalText(job?.artistName),
+    trackName: optionalText(job?.trackName),
+    albumName: firstOptionalText(job?.albumName, candidate?.resolvedAlbumName),
+    score: finiteNumberOrNull(candidate?.score),
+  };
+}
+
+function buildSlskdOutcomeRow(options: RecordSlskdTransferOutcomeOptions) {
+  const job = options.job ?? null;
+  const candidate = options.candidate ?? null;
   const raw = readCandidateRaw(candidate);
-  const username = normalizeText(raw.user || candidate?.username || job?.remoteUsername);
+  const username = firstOptionalText(raw.user, candidate?.username, job?.remoteUsername);
   if (!username) return null;
-  const normalizedStatus = normalizeText(status) || "unknown";
-  const actualTransferId = normalizeText(transferId) || normalizeText(transfer?.id);
+  return {
+    ...buildSlskdJobFields(job, candidate),
+    username,
+    remoteFilename: firstOptionalText(raw.file, candidate?.file, job?.remoteFilename),
+    transferId: firstOptionalText(options.transferId, options.transfer?.id),
+    searchIds: serializeSearchIds(options.searchIds),
+    batchId: firstOptionalText(options.batchId, job?.slskdBatchId),
+    status: firstOptionalText(options.status) ?? "unknown",
+    reason: optionalText(options.reason),
+    sourcePath: optionalText(options.sourcePath),
+    finalPath: optionalText(options.finalPath),
+    actualDurationMs: finiteNumberOrNull(options.validation?.actualDurationMs, true),
+  };
+}
+
+export function recordSlskdTransferOutcome(options: RecordSlskdTransferOutcomeOptions = {}) {
+  const row = buildSlskdOutcomeRow(options);
+  if (!row) return null;
   const rowId = randomUUID();
   insertOutcomeStmt.run(
     rowId,
-    job?.id || null,
-    username,
-    normalizeText(raw.file || candidate?.file || job?.remoteFilename) || null,
-    actualTransferId || null,
-    serializeSearchIds(searchIds),
-    normalizeText(batchId || job?.slskdBatchId) || null,
-    normalizedStatus,
-    normalizeText(reason) || null,
-    Number.isFinite(Number(candidate?.score)) ? Number(candidate!.score) : null,
-    normalizeText(job?.artistName) || null,
-    normalizeText(job?.trackName) || null,
-    normalizeText(job?.albumName) || normalizeText(candidate?.resolvedAlbumName) || null,
-    normalizeText(sourcePath) || null,
-    normalizeText(finalPath) || null,
-    Number.isFinite(Number(validation?.actualDurationMs))
-      ? Math.round(Number(validation!.actualDurationMs))
-      : null,
+    row.jobId,
+    row.username,
+    row.remoteFilename,
+    row.transferId,
+    row.searchIds,
+    row.batchId,
+    row.status,
+    row.reason,
+    row.score,
+    row.artistName,
+    row.trackName,
+    row.albumName,
+    row.sourcePath,
+    row.finalPath,
+    row.actualDurationMs,
     Date.now(),
   );
   return rowId;
 }
+
+const numberOrZero = (value: number | null | undefined) => Number(value || 0);
 
 function loadPeerStats() {
   const cutoff = Date.now() - RECENT_HISTORY_WINDOW_MS;
@@ -259,10 +293,10 @@ function loadPeerStats() {
     const key = normalizeUsername(row.user_key || row.username);
     if (!key) continue;
     peerStats.set(key, {
-      successes: Number(row.successes || 0),
-      failures: Number(row.failures || 0),
-      validationFailures: Number(row.validation_failures || 0),
-      banned: Number(row.latest_ban_at || 0) > Number(row.latest_success_at || 0),
+      successes: numberOrZero(row.successes),
+      failures: numberOrZero(row.failures),
+      validationFailures: numberOrZero(row.validation_failures),
+      banned: numberOrZero(row.latest_ban_at) > numberOrZero(row.latest_success_at),
       active: 0,
     });
   }
@@ -275,7 +309,7 @@ function loadPeerStats() {
       validationFailures: 0,
       active: 0,
     };
-    stats.active = Number(row.active || 0);
+    stats.active = numberOrZero(row.active);
     peerStats.set(key, stats);
   }
   return peerStats;

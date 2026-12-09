@@ -23,8 +23,10 @@ import {
   unstarMany,
 } from "../../../services/subsonicLibraryService.ts";
 import {
+  forgetUnfinishedFullScan,
   getLibraryScanStatus,
   getScheduledLibraryScanJobId,
+  getUnfinishedFullScan,
   scheduleLibraryItemScan,
   scheduleLibraryScan,
 } from "../../../services/libraryScanWorker.ts";
@@ -73,6 +75,7 @@ const coverQuery = v.object({ v: v.optional(v.string()), w: v.optional(v.string(
 const libraryItemId = v.pipe(v.number(), v.integer(), v.minValue(1));
 const refreshInput = v.object({
   mode: v.optional(v.picklist(["quick", "full"])),
+  fresh: v.optional(v.boolean()),
   albumId: v.optional(libraryItemId),
   artistId: v.optional(libraryItemId),
 });
@@ -148,47 +151,60 @@ const libraryHome = factory.createHandlers(noCache, validate("query", homeQuery)
   }
 });
 
+function parseLibraryPageQuery(query: v.InferOutput<typeof pageQuery>) {
+  const kind = query.kind?.trim() ?? "";
+  const pageSize = query.pageSize === undefined ? NaN : Number(query.pageSize);
+  if (!kind || !Number.isSafeInteger(pageSize) || pageSize < 1 || pageSize > 100) return null;
+  return { kind, pageSize, compact: query.compact === "true" && kind !== "genres" };
+}
+
+const isUnsupportedLibraryQueryError = (message: string | undefined) =>
+  Boolean(
+    message?.startsWith("Unsupported library source:") ||
+    message?.startsWith("Unsupported library page kind:"),
+  );
+
+const fetchPublicLibraryPage = (
+  query: v.InferOutput<typeof pageQuery>,
+  user: AppEnv["Variables"]["user"],
+  parsed: NonNullable<ReturnType<typeof parseLibraryPageQuery>>,
+) => {
+  const stars = getLibraryStars(user);
+  return toPublicLibraryPage(
+    getLibraryPage({
+      source: query.source,
+      availableOnly: resolveAvailableOnly(query.availableOnly),
+      kind: parsed.kind,
+      page: query.page,
+      pageSize: parsed.pageSize,
+      query: query.query,
+      genre: query.genre,
+      status: query.status,
+      sort: query.sort,
+      direction: query.direction,
+      artistId: query.artistId,
+      albumId: query.albumId,
+      userId: user?.id ?? null,
+      favorites: query.favorite ? stars.favorites : null,
+      includeGenres: !parsed.compact,
+    }),
+    user ? stars.keys : null,
+  );
+};
+
 const libraryPage = factory.createHandlers(noCache, validate("query", pageQuery), (c) => {
-  const user = c.var.user;
-  const query = c.req.valid("query");
   try {
-    const stars = getLibraryStars(user);
-    const kind = query.kind?.trim() ?? "";
-    const pageSize = query.pageSize === undefined ? NaN : Number(query.pageSize);
-    if (!kind || !Number.isSafeInteger(pageSize) || pageSize < 1 || pageSize > 100) {
-      return c.json({ error: "kind and pageSize (1-100) are required" }, 400);
-    }
-    const compact = query.compact === "true" && kind !== "genres";
-    const page = toPublicLibraryPage(
-      getLibraryPage({
-        source: query.source,
-        availableOnly: resolveAvailableOnly(query.availableOnly),
-        kind,
-        page: query.page,
-        pageSize,
-        query: query.query,
-        genre: query.genre,
-        status: query.status,
-        sort: query.sort,
-        direction: query.direction,
-        artistId: query.artistId,
-        albumId: query.albumId,
-        userId: user?.id ?? null,
-        favorites: query.favorite ? stars.favorites : null,
-        includeGenres: !compact,
-      }),
-      user ? stars.keys : null,
-    );
-    if (!compact || page.kind === "genres") return c.json(page, 200);
+    const query = c.req.valid("query");
+    const parsed = parseLibraryPageQuery(query);
+    if (!parsed) return c.json({ error: "kind and pageSize (1-100) are required" }, 400);
+    const page = fetchPublicLibraryPage(query, c.var.user, parsed);
+    if (!parsed.compact || page.kind === "genres") return c.json(page, 200);
     const { items, genres, ...compactPage } = page;
     return c.json(compactPage, 200);
   } catch (error) {
     const failure = asAppError(error);
-    if (
-      failure?.message.startsWith("Unsupported library source:") ||
-      failure?.message.startsWith("Unsupported library page kind:")
-    ) {
-      return c.json({ error: failure.message }, 400);
+    if (isUnsupportedLibraryQueryError(failure?.message)) {
+      return c.json({ error: failure?.message ?? "Invalid library query" }, 400);
     }
     return c.json({ error: "Failed to query library", message: failure?.message }, 500);
   }
@@ -208,18 +224,25 @@ export default new Hono<AppEnv>()
     return c.json({ plays }, 200);
   })
   .post("/refresh", requireAuth, validate("json", refreshInput), (c) => {
-    const { mode, albumId, artistId } = c.req.valid("json");
-    const jobId = albumId
-      ? scheduleLibraryItemScan({ albumId })
-      : artistId
-        ? scheduleLibraryItemScan({ artistId })
-        : scheduleLibraryScan({ force: mode === "full" });
+    const { mode, fresh, albumId, artistId } = c.req.valid("json");
+    if (mode === "full" && fresh === true && !albumId && !artistId) forgetUnfinishedFullScan();
+    let jobId: number | null;
+    if (albumId) jobId = scheduleLibraryItemScan({ albumId });
+    else if (artistId) jobId = scheduleLibraryItemScan({ artistId });
+    else jobId = scheduleLibraryScan({ force: mode === "full" });
     if (jobId === null) return c.json({ error: "No files to rescan" }, 404);
     return c.json({ queued: true, jobId, status: getLibraryScanStatus(jobId) }, 202);
   })
   .get("/refresh", requireAuth, noCache, (c) => {
     const jobId = getScheduledLibraryScanJobId();
-    return c.json({ jobId, status: jobId == null ? null : getLibraryScanStatus(jobId) }, 200);
+    return c.json(
+      {
+        jobId,
+        status: jobId == null ? null : getLibraryScanStatus(jobId),
+        unfinishedFullScan: getUnfinishedFullScan(),
+      },
+      200,
+    );
   })
   .get("/refresh/:jobId", requireAuth, noCache, (c) => {
     const status = getLibraryScanStatus(c.req.param("jobId"));

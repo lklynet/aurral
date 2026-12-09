@@ -5,6 +5,7 @@ import { hasPermission } from "../services/auth.ts";
 import { requireAuth, requireUserAccount } from "../middleware/guards.ts";
 import type { AppEnv, RequestUser } from "../middleware/requestUser.ts";
 import { validate } from "../middleware/validate.ts";
+import { isOwnKey } from "../../lib/ownKey.ts";
 import { asAppError } from "../../lib/errors.ts";
 import { findSharedTrack, MAX_SHARE_BYTES, withoutShareFiles } from "../../lib/shareManifest.ts";
 import {
@@ -110,6 +111,21 @@ function libraryTrackTarget(input: ShareTargetInput) {
   return { kind: "track", targetRef: String(match.id), albumRef: album ? String(album.id) : null };
 }
 
+function trackTargetFromInput(input: ShareTargetInput, allowMetadata: boolean, metadata: string) {
+  const canMatchLibrary =
+    allowMetadata &&
+    !input.libraryTrackId &&
+    Boolean(input.trackMbid || (input.title && input.artistName));
+  if (canMatchLibrary) {
+    const libraryTarget = libraryTrackTarget(input);
+    if (libraryTarget) return libraryTarget;
+  }
+  const targetRef = text(input.libraryTrackId) || text(input.trackMbid) || metadata;
+  return targetRef
+    ? { kind: "track", targetRef, albumRef: text(input.libraryAlbumId) || null }
+    : null;
+}
+
 function targetFromInput(input: ShareTargetInput, allowMetadata = false) {
   const kind = text(input.kind);
   if (!KINDS.has(kind)) return null;
@@ -118,21 +134,12 @@ function targetFromInput(input: ShareTargetInput, allowMetadata = false) {
     const targetRef = text(input.playlistId);
     return targetRef ? { kind, targetRef, albumRef: null } : null;
   }
-  if (kind === "track") {
-    const libraryTarget =
-      allowMetadata &&
-      !input.libraryTrackId &&
-      (input.trackMbid || (input.title && input.artistName)) &&
-      libraryTrackTarget(input);
-    if (libraryTarget) return libraryTarget;
-    const targetRef = text(input.libraryTrackId) || text(input.trackMbid) || metadata;
-    return targetRef ? { kind, targetRef, albumRef: text(input.libraryAlbumId) || null } : null;
-  }
-  if (kind === "album") {
-    const targetRef = text(input.libraryAlbumId) || text(input.albumMbid) || metadata;
-    return targetRef ? { kind, targetRef, albumRef: null } : null;
-  }
-  const targetRef = text(input.libraryArtistId) || text(input.artistMbid) || metadata;
+  if (kind === "track") return trackTargetFromInput(input, allowMetadata, metadata);
+  const idRef =
+    kind === "album"
+      ? text(input.libraryAlbumId) || text(input.albumMbid)
+      : text(input.libraryArtistId) || text(input.artistMbid);
+  const targetRef = idRef || metadata;
   return targetRef ? { kind, targetRef, albumRef: null } : null;
 }
 
@@ -152,11 +159,14 @@ const canSharePlaylist = (user: RequestUser, playlistId: string) =>
   hasPermission(user, "accessPlaylists") &&
   Boolean(flowPlaylistConfig.getStaticPlaylistForUser(user, playlistId));
 
+const importPermissionFor = (kind: string) => {
+  if (kind === "playlist") return "accessPlaylists";
+  if (kind === "artist") return "addArtist";
+  return "addAlbum";
+};
+
 const canImport = (user: RequestUser, kind: string) =>
-  hasPermission(
-    user,
-    kind === "playlist" ? "accessPlaylists" : kind === "artist" ? "addArtist" : "addAlbum",
-  );
+  hasPermission(user, importPermissionFor(kind));
 
 async function previewImport(url: unknown) {
   const share = await loadRemoteShare(url);
@@ -196,6 +206,151 @@ const cannotImport = <E extends AppEnv>(c: Context<E>) =>
 
 const publishFailed = <E extends AppEnv>(c: Context<E>, message: string) =>
   c.json({ error: "sharing_unavailable", message }, 503);
+
+function prepareShareManifest(
+  target: NonNullable<ReturnType<typeof targetFromInput>>,
+  input: v.InferOutput<typeof createInput>,
+  hosted: boolean,
+  shareFiles: boolean,
+) {
+  if (!hosted) return { manifest: null };
+  let manifest = resolveShareManifest(target, input.manifest, { includeFiles: shareFiles });
+  if (!manifest || manifest.kind !== target.kind) {
+    return {
+      error: "invalid_manifest",
+      message: "The share is incomplete or contains too many tracks.",
+    };
+  }
+  if (!shareFiles) manifest = withoutShareFiles(manifest);
+  if (Buffer.byteLength(JSON.stringify(manifest)) > MAX_SHARE_BYTES - 1024) {
+    return {
+      error: "share_too_large",
+      message: "This share is too large. Share a smaller selection.",
+    };
+  }
+  return { manifest };
+}
+
+async function validateShareFilesAccess(
+  target: NonNullable<ReturnType<typeof targetFromInput>>,
+  shareFiles: boolean,
+) {
+  const resolved = resolveShareTarget(target);
+  if (shareFiles && !resolved?.tracks.length) {
+    return {
+      error: "not_in_library",
+      message: "No Library tracks available to share.",
+      status: 404 as const,
+    };
+  }
+  if (shareFiles && !(await hasCloudflared())) {
+    return {
+      error: "tunnel_unavailable",
+      message: "Install cloudflared on your server to share playback.",
+      status: 503 as const,
+    };
+  }
+  return { resolved };
+}
+
+function resolveShareMetadataFields(
+  manifest: ReturnType<typeof resolveShareManifest>,
+  resolved: ReturnType<typeof resolveShareTarget>,
+) {
+  return {
+    title: manifest?.title || resolved?.title || "",
+    artistName: manifest?.artistName ?? resolved?.artistName ?? "",
+  };
+}
+
+async function createAndPublishShareLink(params: {
+  target: NonNullable<ReturnType<typeof targetFromInput>>;
+  userId: number;
+  payload: string;
+  input: v.InferOutput<typeof createInput>;
+  manifest: ReturnType<typeof resolveShareManifest>;
+  shareFiles: boolean;
+  expiresIn: keyof typeof EXPIRY_OPTIONS;
+  resolved: ReturnType<typeof resolveShareTarget>;
+}) {
+  const duration = EXPIRY_OPTIONS[params.expiresIn];
+  const { manifest, resolved } = params;
+  const { title, artistName } = resolveShareMetadataFields(manifest, resolved);
+  const link = createShareLink({
+    ...params.target,
+    userId: params.userId,
+    payload: params.payload,
+    title,
+    artistName,
+    allowDownload: params.shareFiles && params.input.allowDownload === true,
+    expiresAt: duration == null ? null : Date.now() + duration,
+    manifest,
+    shareFiles: params.shareFiles,
+  });
+  if (manifest) {
+    try {
+      await publishShareManifest(link.token, manifest, params.shareFiles);
+    } catch {
+      deleteShareLink(params.userId, String(link.id));
+      return null;
+    }
+  }
+  await syncShareListener();
+  return link;
+}
+
+function resolveExpiryOption(
+  shareFiles: boolean,
+  rawExpiresIn: unknown,
+): keyof typeof EXPIRY_OPTIONS | null {
+  const expiresIn = shareFiles ? text(rawExpiresIn) : "never";
+  return isOwnKey(EXPIRY_OPTIONS, expiresIn) ? expiresIn : null;
+}
+
+async function publishNonPlaylistDetailsShare(
+  manifest: NonNullable<ReturnType<typeof resolveShareManifest>>,
+) {
+  try {
+    return { link: await publishDetailsShare(manifest) };
+  } catch {
+    return null;
+  }
+}
+
+function validateCreateShareTarget(
+  user: RequestUser,
+  input: v.InferOutput<typeof createInput>,
+  hosted: boolean,
+) {
+  const target = targetFromInput(input, hosted);
+  if (!target) return { kind: "invalid_target" as const };
+  const payload = text(input.payload);
+  if (!hosted && !PAYLOAD_PATTERN.test(payload)) {
+    return {
+      kind: "error" as const,
+      status: 400 as const,
+      body: {
+        error: "invalid_request",
+        message: "The share link is incomplete.",
+        field: "payload",
+      },
+    };
+  }
+  if (target.kind === "playlist" && !canSharePlaylist(user, target.targetRef)) {
+    return { kind: "playlist_not_found" as const };
+  }
+  return { kind: "ok" as const, target, payload };
+}
+
+function shareTargetRejection<E extends AppEnv>(
+  c: Context<E>,
+  checked: ReturnType<typeof validateCreateShareTarget>,
+) {
+  if (checked.kind === "invalid_target") return invalidTarget(c);
+  if (checked.kind === "playlist_not_found") return playlistNotFound(c);
+  if (checked.kind === "error") return c.json(checked.body, checked.status);
+  return null;
+}
 
 export default new Hono<AppEnv>()
   .basePath("/share-links")
@@ -341,96 +496,44 @@ export default new Hono<AppEnv>()
     const input = c.req.valid("json");
     const userId = Number(c.var.user.id);
     const hosted = input.manifest !== undefined;
-    const target = targetFromInput(input, hosted);
-    if (!target) return invalidTarget(c);
-    const payload = text(input.payload);
-    if (!hosted && !PAYLOAD_PATTERN.test(payload)) {
-      return c.json(
-        { error: "invalid_request", message: "The share link is incomplete.", field: "payload" },
-        400,
-      );
+    const checked = validateCreateShareTarget(c.var.user, input, hosted);
+    if (checked.kind !== "ok") return shareTargetRejection(c, checked) ?? invalidTarget(c);
+    const { target, payload } = checked;
+
+    const shareFiles = !hosted || input.shareFiles === true;
+    const prepared = prepareShareManifest(target, input, hosted, shareFiles);
+    if ("error" in prepared) {
+      return c.json({ error: prepared.error, message: prepared.message }, 400);
     }
-    if (target.kind === "playlist" && !canSharePlaylist(c.var.user, target.targetRef)) {
-      return playlistNotFound(c);
-    }
-    const shareFiles = hosted ? input.shareFiles === true : true;
-    let manifest = hosted
-      ? resolveShareManifest(target, input.manifest, { includeFiles: shareFiles })
-      : null;
-    if (hosted && (!manifest || manifest.kind !== target.kind)) {
-      return c.json(
-        {
-          error: "invalid_manifest",
-          message: "The share is incomplete or contains too many tracks.",
-        },
-        400,
-      );
-    }
-    if (manifest && !shareFiles) manifest = withoutShareFiles(manifest);
-    if (manifest && Buffer.byteLength(JSON.stringify(manifest)) > MAX_SHARE_BYTES - 1024) {
-      return c.json(
-        {
-          error: "share_too_large",
-          message: "This share is too large. Share a smaller selection.",
-        },
-        400,
-      );
-    }
+    const { manifest } = prepared;
     if (manifest && !shareFiles && target.kind !== "playlist") {
-      try {
-        return c.json({ link: await publishDetailsShare(manifest) }, 201);
-      } catch {
-        return publishFailed(c, "Could not publish the share on aurral.org. Try again.");
-      }
+      const published = await publishNonPlaylistDetailsShare(manifest);
+      return published
+        ? c.json(published, 201)
+        : publishFailed(c, "Could not publish the share on aurral.org. Try again.");
     }
-    const expiresIn = shareFiles ? text(input.expiresIn) : "never";
-    if (!Object.hasOwn(EXPIRY_OPTIONS, expiresIn)) {
+    const expiresIn = resolveExpiryOption(shareFiles, input.expiresIn);
+    if (!expiresIn) {
       return c.json(
-        {
-          error: "invalid_request",
-          message: "Choose when the link expires.",
-          field: "expiresIn",
-        },
+        { error: "invalid_request", message: "Choose when the link expires.", field: "expiresIn" },
         400,
       );
     }
-    const resolved = resolveShareTarget(target);
-    if (shareFiles && !resolved?.tracks.length) {
-      return c.json(
-        { error: "not_in_library", message: "No Library tracks available to share." },
-        404,
-      );
+    const access = await validateShareFilesAccess(target, shareFiles);
+    if ("error" in access) {
+      return c.json({ error: access.error, message: access.message }, access.status);
     }
-    if (shareFiles && !(await hasCloudflared())) {
-      return c.json(
-        {
-          error: "tunnel_unavailable",
-          message: "Install cloudflared on your server to share playback.",
-        },
-        503,
-      );
-    }
-    const duration = EXPIRY_OPTIONS[expiresIn as keyof typeof EXPIRY_OPTIONS];
-    const link = createShareLink({
-      ...target,
+    const link = await createAndPublishShareLink({
+      target,
       userId,
       payload,
-      title: manifest?.title || resolved!.title,
-      artistName: manifest?.artistName ?? resolved!.artistName,
-      allowDownload: shareFiles && input.allowDownload === true,
-      expiresAt: duration == null ? null : Date.now() + duration,
+      input,
       manifest,
       shareFiles,
+      expiresIn,
+      resolved: access.resolved,
     });
-    if (manifest) {
-      try {
-        await publishShareManifest(link.token, manifest, shareFiles);
-      } catch {
-        deleteShareLink(userId, String(link.id));
-        return publishFailed(c, "Could not publish the share on aurral.org. Try again.");
-      }
-    }
-    await syncShareListener();
+    if (!link) return publishFailed(c, "Could not publish the share on aurral.org. Try again.");
     return c.json({ link: toResponse(link) }, 201);
   })
   .delete("/:id", async (c) => {

@@ -1,4 +1,5 @@
 import { asAppError } from "./errors.ts";
+import { parseNightlyVersion } from "./release-version.ts";
 import { unknownList } from "./unknownList.ts";
 
 const MANIFEST_TYPES = [
@@ -16,6 +17,22 @@ function requireDigest(value: unknown) {
     throw new Error("Invalid nightly image digest");
   }
   return value;
+}
+
+function extractNightlyImageMeta(config: unknown) {
+  const version = unknownList(field(config, "Env"))
+    .find((item): item is string => typeof item === "string" && item.startsWith("APP_VERSION="))
+    ?.slice(12);
+  const parsed = parseNightlyVersion(version);
+  if (!parsed || !version) throw new Error("Published nightly image has no valid version");
+  const revision = field(field(config, "Labels"), "org.opencontainers.image.revision");
+  const revisionSha =
+    typeof revision === "string" && /^[0-9a-f]{7,40}$/i.test(revision)
+      ? revision.slice(0, 7)
+      : null;
+  const sha = parsed.sha ?? revisionSha;
+  if (!sha) throw new Error("Published nightly image has no valid revision");
+  return { version, sha };
 }
 
 export async function getPublishedNightlyImage(repository: string | undefined) {
@@ -62,10 +79,5 @@ export async function getPublishedNightlyImage(repository: string | undefined) {
     `${base}/blobs/${requireDigest(field(field(manifest, "config"), "digest"))}`,
     headers,
   );
-  const version = unknownList(field(field(image, "config"), "Env"))
-    .find((item): item is string => typeof item === "string" && item.startsWith("APP_VERSION="))
-    ?.slice(12);
-  const match = /^nightly\.\d+\+([0-9a-f]{7,40})$/.exec(version || "");
-  if (!match) throw new Error("Published nightly image has no valid version");
-  return { version, sha: match[1] };
+  return extractNightlyImageMeta(field(image, "config"));
 }

@@ -26,6 +26,125 @@ function PersonName({ username, handle }: { username: string; handle?: string | 
   );
 }
 
+type ServerPerson = { id: number; username: string; handle?: string | null };
+type ListedPerson = ServerPerson & { owner: boolean };
+
+function buildListedPeople(playlist: StaticPlaylist): ListedPerson[] {
+  const owner =
+    playlist.ownerUserId != null && playlist.ownerUsername
+      ? [{ id: playlist.ownerUserId, username: playlist.ownerUsername, handle: null, owner: true }]
+      : [];
+  const collaborators = (playlist.members ?? []).map((member) => ({ ...member, owner: false }));
+  return [...owner, ...collaborators];
+}
+
+function PeopleSuggestions({
+  suggestions,
+  enterTarget,
+  busy,
+  typed,
+  query,
+  foundIsSuccess,
+  totalPeopleCount,
+  onAdd,
+}: {
+  suggestions: ServerPerson[];
+  enterTarget: ServerPerson | undefined;
+  busy: string | null;
+  typed: string;
+  query: string;
+  foundIsSuccess: boolean;
+  totalPeopleCount: number | undefined;
+  onAdd: (username: string) => void;
+}) {
+  if (suggestions.length) {
+    return (
+      <div
+        className="playlist-members__suggestions"
+        onMouseDown={(event) => event.preventDefault()}
+      >
+        {suggestions.map((person) => (
+          <button
+            type="button"
+            key={person.id}
+            className={`artist-menu-item${person === enterTarget ? " is-active" : ""}`}
+            disabled={busy !== null}
+            onClick={() => onAdd(person.username)}
+            aria-label={`Add ${person.username}`}
+          >
+            <PersonName username={person.username} handle={person.handle} />
+            {busy === `add:${person.username}` ? (
+              <DotLoader size="sm" label={null} />
+            ) : (
+              <span className="playlist-members__note">Add</span>
+            )}
+          </button>
+        ))}
+      </div>
+    );
+  }
+  if (typed && foundIsSuccess) {
+    return <p className="playlist-members__hint">No one here matches {query.trim()}.</p>;
+  }
+  if (totalPeopleCount === 0) {
+    return <p className="playlist-members__hint">No one else here can be added.</p>;
+  }
+  return null;
+}
+
+function MembersNotice({
+  error,
+  foundError,
+  canManage,
+}: {
+  error: string;
+  foundError: unknown;
+  canManage: boolean;
+}) {
+  if (error || foundError) {
+    return (
+      <p className="artist-error-text" role="alert">
+        {error || getApiErrorMessage(foundError, "Couldn't load people on this server")}
+      </p>
+    );
+  }
+  if (canManage) {
+    return <p className="playlist-members__hint">They can add, remove, and reorder tracks.</p>;
+  }
+  return null;
+}
+
+function MemberRowAction({
+  person,
+  canManage,
+  userId,
+  disabled,
+  onRemove,
+}: {
+  person: ListedPerson;
+  canManage: boolean;
+  userId: number | null;
+  disabled: boolean;
+  onRemove: (id: number) => void;
+}) {
+  if (person.owner) return <span className="playlist-members__note">Owner</span>;
+  if (canManage) {
+    return (
+      <button
+        type="button"
+        className="btn btn-ghost btn-sm"
+        disabled={disabled}
+        onClick={() => onRemove(person.id)}
+        aria-label={`Remove ${person.username}`}
+      >
+        Remove
+      </button>
+    );
+  }
+  if (person.id === userId) return <span className="playlist-members__note">You</span>;
+  return null;
+}
+
 export function PlaylistMembersModal({
   playlist,
   userId,
@@ -92,12 +211,7 @@ export function PlaylistMembersModal({
       parseResponse(members[":userId"].$delete({ param: { ...param, userId: String(memberId) } })),
     );
 
-  const people = [
-    ...(playlist.ownerUserId != null && playlist.ownerUsername
-      ? [{ id: playlist.ownerUserId, username: playlist.ownerUsername, handle: null, owner: true }]
-      : []),
-    ...(playlist.members ?? []).map((member) => ({ ...member, owner: false })),
-  ];
+  const people = buildListedPeople(playlist);
 
   return (
     <ModalShell
@@ -144,62 +258,30 @@ export function PlaylistMembersModal({
               autoComplete="off"
               spellCheck={false}
             />
-            {suggestions.length ? (
-              <div
-                className="playlist-members__suggestions"
-                onMouseDown={(event) => event.preventDefault()}
-              >
-                {suggestions.map((person) => (
-                  <button
-                    type="button"
-                    key={person.id}
-                    className={`artist-menu-item${person === enterTarget ? " is-active" : ""}`}
-                    disabled={busy !== null}
-                    onClick={() => void add(person.username)}
-                    aria-label={`Add ${person.username}`}
-                  >
-                    <PersonName username={person.username} handle={person.handle} />
-                    {busy === `add:${person.username}` ? (
-                      <DotLoader size="sm" label={null} />
-                    ) : (
-                      <span className="playlist-members__note">Add</span>
-                    )}
-                  </button>
-                ))}
-              </div>
-            ) : typed && found.isSuccess ? (
-              <p className="playlist-members__hint">No one here matches {query.trim()}.</p>
-            ) : found.data?.people.length === 0 ? (
-              <p className="playlist-members__hint">No one else here can be added.</p>
-            ) : null}
+            <PeopleSuggestions
+              suggestions={suggestions}
+              enterTarget={enterTarget}
+              busy={busy}
+              typed={typed}
+              query={query}
+              foundIsSuccess={found.isSuccess}
+              totalPeopleCount={found.data?.people.length}
+              onAdd={(username) => void add(username)}
+            />
           </form>
         ) : null}
-        {error || found.error ? (
-          <p className="artist-error-text" role="alert">
-            {error || getApiErrorMessage(found.error, "Couldn't load people on this server")}
-          </p>
-        ) : canManage ? (
-          <p className="playlist-members__hint">They can add, remove, and reorder tracks.</p>
-        ) : null}
+        <MembersNotice error={error} foundError={found.error} canManage={canManage} />
         <ul className="playlist-members__list">
           {people.map((person) => (
             <li key={person.id} className="playlist-members__row">
               <PersonName username={person.username} handle={person.handle} />
-              {person.owner ? (
-                <span className="playlist-members__note">Owner</span>
-              ) : canManage ? (
-                <button
-                  type="button"
-                  className="btn btn-ghost btn-sm"
-                  disabled={busy !== null}
-                  onClick={() => remove(person.id)}
-                  aria-label={`Remove ${person.username}`}
-                >
-                  Remove
-                </button>
-              ) : person.id === userId ? (
-                <span className="playlist-members__note">You</span>
-              ) : null}
+              <MemberRowAction
+                person={person}
+                canManage={canManage}
+                userId={userId}
+                disabled={busy !== null}
+                onRemove={(id) => void remove(id)}
+              />
             </li>
           ))}
         </ul>

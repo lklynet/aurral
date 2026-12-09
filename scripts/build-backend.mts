@@ -46,6 +46,6 @@ for (const asset of [
   ["backend", "services", "musicbrainzGenres.txt"],
   ["backend", "services", "plugins", "plugin-api.md"],
   ["backend", "services", "plugins", "aurral-plugin.d.ts"],
-]) {
-  fs.copyFileSync(path.join(repoRoot, ...asset), path.join(outDir, asset.at(-1)!));
+] as const) {
+  fs.copyFileSync(path.join(repoRoot, ...asset), path.join(outDir, path.basename(asset.join("/"))));
 }

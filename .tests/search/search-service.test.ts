@@ -6,11 +6,14 @@ import { createMockHttpServer } from "../helpers/backendTestHarness.ts";
 import { testUser } from "../helpers/userFixtures.ts";
 import { dbOps } from "../../backend/db/helpers/index.ts";
 import { clearMetadataProviderCaches } from "../../backend/services/providers/metadataProvider.ts";
+import { searchUnified } from "../../backend/services/unifiedSearchService.ts";
 import {
   normalizeAlbumReleaseTypesFilter,
   searchAlbums,
   searchArtists,
+  searchLabels,
 } from "../../backend/services/searchService.ts";
+import labelsRoute from "../../backend/routes/labels.ts";
 import { libraryManager } from "../../backend/services/libraryManager.ts";
 
 test("searchArtists normalizes v1 metadata artists", async () => {
@@ -212,13 +215,10 @@ test("requestAlbumFromSearch preserves an addAlbum conflict status", async () =>
     artistName: "Boards of Canada",
     mbid: "artist-mbid",
   } as ReturnType<typeof libraryManager.getArtist>);
-  vi.spyOn(libraryManager, "addAlbum").mockImplementation(
-    async () =>
-      ({
-        error: "Album belongs to a different artist",
-        statusCode: 409,
-      }) as Awaited<ReturnType<typeof libraryManager.addAlbum>>,
-  );
+  vi.spyOn(libraryManager, "addAlbum").mockImplementation(async () => ({
+    error: "Album belongs to a different artist",
+    statusCode: 409,
+  }));
 
   await assert.rejects(
     () =>
@@ -254,4 +254,128 @@ test("requestAlbumFromSearch rejects when artist must be created without addArti
       return true;
     },
   );
+});
+
+test("searchLabels and /labels/:mbid normalize AurralBrainz label responses", async () => {
+  const labelMbid = "46f0f4cd-8aab-4b33-b698-f459faf64190";
+  const albumMbid = "11111111-1111-4111-8111-111111111111";
+  const vaAlbumMbid = "22222222-2222-4222-8222-222222222222";
+  const server = await createMockHttpServer((request, response) => {
+    const url = new URL(request.url ?? "/", "http://127.0.0.1");
+    response.setHeader("content-type", "application/json");
+    if (url.pathname === "/v1/search" || url.pathname === "/v1/search/label") {
+      response.end(
+        JSON.stringify({
+          ...(url.pathname === "/v1/search" && { artists: [], albums: [], tracks: [] }),
+          labels: [
+            {
+              id: labelMbid,
+              name: "Warp Records",
+              type: "Original Production",
+              country: "GB",
+              disambiguation: "UK electronic label",
+              aliases: ["Warp"],
+              releaseCount: 412,
+              listeners: 900000,
+            },
+          ],
+        }),
+      );
+      return;
+    }
+    if (url.pathname === `/v1/label/${labelMbid}`) {
+      response.end(
+        JSON.stringify({
+          id: labelMbid,
+          name: "Warp Records",
+          type: "Original Production",
+          country: "GB",
+          disambiguation: "UK electronic label",
+          aliases: ["Warp"],
+          links: [],
+          releaseCount: 2,
+          filteredCount: 2,
+          offset: Number(url.searchParams.get("offset") ?? "0"),
+          limit: Number(url.searchParams.get("limit") ?? "100"),
+          releases: [
+            {
+              id: albumMbid,
+              title: "Geogaddi",
+              artistId: "69158f97-4c07-4c4e-baf8-4e4ab1ed666e",
+              artistName: "Boards of Canada",
+              type: "Album",
+              secondaryTypes: [],
+              releaseDate: "2002-02-18",
+              cover: null,
+              catalogNumber: "WARPCD101",
+              listeners: 500000,
+            },
+            {
+              id: vaAlbumMbid,
+              title: "Warp20",
+              artistId: "89ad4ac3-39f7-470e-963a-56509c546377",
+              artistName: "Various Artists",
+              type: "Album",
+              secondaryTypes: ["Compilation"],
+              releaseDate: "2009-09-28",
+              cover: null,
+              catalogNumber: "WARP20",
+              listeners: 10000,
+            },
+          ],
+        }),
+      );
+      return;
+    }
+    response.writeHead(404);
+    response.end();
+  });
+
+  const originalSettings = dbOps.getSettings();
+  dbOps.updateSettings({
+    ...originalSettings,
+    integrations: {
+      ...originalSettings.integrations,
+      metadata: {
+        ...originalSettings.integrations.metadata,
+        baseUrl: server.url,
+      },
+    },
+  });
+  clearMetadataProviderCaches();
+
+  try {
+    const found = await searchLabels("Warp", 10, 0);
+    assert.equal(found.scope, "label");
+    assert.equal(found.items.length, 1);
+    assert.equal(found.items[0]?.id, labelMbid);
+    assert.equal(found.items[0]?.country, "GB");
+    assert.equal(found.items[0]?.releaseCount, 412);
+
+    const unified = await searchUnified("Warp", { limit: 10 });
+    assert.equal(unified.labels.length, 1);
+    assert.equal(unified.labels[0]?.id, labelMbid);
+    assert.equal(unified.labels[0]?.name, "Warp Records");
+    assert.equal(unified.labels[0]?.country, "GB");
+
+    const res = await labelsRoute.request(`/labels/${labelMbid}?type=Album&limit=50&offset=0`);
+    assert.equal(res.status, 200);
+    const body = (await res.json()) as {
+      id: string;
+      name: string;
+      releases: { id: string; catalogNumber: string | null; isVariousArtists: boolean }[];
+    };
+    assert.equal(body.id, labelMbid);
+    assert.equal(body.releases.length, 2);
+    assert.equal(body.releases[0]?.catalogNumber, "WARPCD101");
+    assert.equal(body.releases[0]?.isVariousArtists, false);
+    assert.equal(body.releases[1]?.isVariousArtists, true);
+
+    const badRes = await labelsRoute.request("/labels/not-a-uuid");
+    assert.equal(badRes.status, 400);
+  } finally {
+    clearMetadataProviderCaches();
+    dbOps.updateSettings(originalSettings);
+    await server.close();
+  }
 });
