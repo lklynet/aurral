@@ -1,3 +1,4 @@
+import "./Flows.css";
 import { usePlaylistArtwork } from "../../hooks/usePlaylistArtwork.ts";
 import { useState } from "react";
 import RouteLink from "../../components/RouteLink";

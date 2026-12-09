@@ -1,3 +1,4 @@
+import "./NewsPage.css";
 import { useEffect, useRef, useState, type RefObject } from "react";
 import { AlertCircle, Newspaper } from "../components/icons";
 import { SettingsLink } from "../navigation/settingsRoute";
