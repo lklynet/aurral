@@ -72,6 +72,35 @@ export const playlistSearchQuery = (query: string) =>
     retry: false,
   });
 
+export type LabelSearchItem = {
+  type: "label";
+  id: string;
+  name: string;
+  labelType: string | null;
+  country: string | null;
+  disambiguation: string | null;
+  releaseCount: number;
+  listeners: number;
+};
+
+export const labelSearchQuery = (query: string) =>
+  queryOptions({
+    queryKey: queryKeys.searchLabels(query),
+    queryFn: async ({ signal }) => {
+      const result = await parseResponse(
+        searchClient.$get(
+          { query: { q: query, scope: "label", limit: "30" } },
+          { fetch: searchFetch, init: { signal } },
+        ),
+      );
+      const items: LabelSearchItem[] =
+        "scope" in result && result.scope === "label" ? result.items : [];
+      return { items, count: items.length };
+    },
+    staleTime: 60_000,
+    retry: false,
+  });
+
 export const searchUnified = (query: string, { limit = 5 }: { limit?: number } = {}) =>
   queryClient.fetchQuery(unifiedSearchQuery(query, limit));
 

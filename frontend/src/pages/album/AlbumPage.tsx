@@ -32,6 +32,7 @@ import { FavoriteButton, TrackList, type TrackListRow } from "../../components/T
 import { useAuth } from "../../contexts/AuthContext";
 import { useAudioQueue } from "../../contexts/audioQueueContext";
 import { useDiscoverRecent } from "../../contexts/DiscoverRecentProvider";
+import "../LabelPage.css";
 import { useToast } from "../../contexts/ToastContext";
 import { useDocumentTitle } from "../../hooks/useDocumentTitle";
 import { useAfterPaint } from "../../hooks/useAfterPaint.ts";
@@ -650,6 +651,34 @@ function AlbumHeaderMeta({
       ))}
       {meta.length ? null : unmonitoredIcon}
     </>
+  );
+}
+
+function AlbumLabelFooter({ rel }: { rel: ReturnType<typeof useAlbumReleaseData> }) {
+  const visible = (
+    rel.editions.viewing?.labels ??
+    rel.releaseDetailsQuery.data?.labels ??
+    []
+  ).filter((label) => label.name);
+  if (visible.length === 0) return null;
+  return (
+    <footer className="album-label-footer">
+      {visible.map((label, index) => (
+        <Fragment key={label.id ?? `${label.name}-${index}`}>
+          {index > 0 ? <span className="album-label-footer__sep">, </span> : null}
+          {label.id ? (
+            <RouteLink to={`/label/${label.id}`} className="album-label-footer__link">
+              {label.name}
+            </RouteLink>
+          ) : (
+            <span>{label.name}</span>
+          )}
+          {label.catalogNumber ? (
+            <span className="album-label-footer__catno"> · {label.catalogNumber}</span>
+          ) : null}
+        </Fragment>
+      ))}
+    </footer>
   );
 }
 
@@ -1711,6 +1740,7 @@ function AlbumPage() {
         highlightKey={view.highlightKey}
         loading={lib.libraryLoading || view.tracksLoading}
       />
+      <AlbumLabelFooter rel={rel} />
       {lightboxOpen ? (
         <Suspense fallback={null}>
           <ArtworkLightbox

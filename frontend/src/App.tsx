@@ -85,6 +85,7 @@ const StarPrompt = lazy(() => import("./components/StarPrompt"));
 const ArtistDetailsPage = eagerLazy(routeModules.artist);
 const ArtistReleaseListPage = eagerLazy(routeModules.artistReleases);
 const AlbumPage = eagerLazy(routeModules.album);
+const LabelPage = eagerLazy(routeModules.label);
 const ActivityPage = eagerLazy(routeModules.activity);
 const PlaylistsPage = eagerLazy(routeModules.playlists);
 const PlaylistDetailPage = eagerLazy(routeModules.playlist);
@@ -174,7 +175,10 @@ function AppContent() {
     "library",
     (message) => {
       handleScanMessage(message);
-      if (message.type === "library_downloads_changed") refetchActiveDownloads();
+      if (message.type === "library_downloads_changed") {
+        refetchActiveDownloads();
+        void queryClient.invalidateQueries({ queryKey: queryKeys.labelPrefix });
+      }
     },
     { enabled: isAuthenticated },
   );
@@ -457,6 +461,7 @@ const appRoutes = createRoutesFromElements(
           element={<ArtistReleaseListPage mode="appearsOn" />}
         />
         <Route path="/artist/:mbid" element={<ArtistDetailsPage />} />
+        <Route path="/label/:mbid" element={<LabelPage />} />
         <Route path="/wrapped" element={<WrappedPage />} />
         <Route path="/friends/:handle" element={<FriendPage />} />
         <Route path="/people/:username" element={<PersonPage />} />
