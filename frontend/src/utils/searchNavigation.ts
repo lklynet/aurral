@@ -54,6 +54,9 @@ export type SearchItem = {
   artistId?: string | null;
   durationMs?: number | null;
   status?: string | null;
+  country?: string | null;
+  labelType?: string | null;
+  releaseCount?: number | null;
 };
 
 type SearchBuckets<Item extends SearchItem = SearchItem> = {
@@ -65,11 +68,14 @@ type SearchBuckets<Item extends SearchItem = SearchItem> = {
 
 type CatalogBuckets<Item extends SearchItem = SearchItem> = SearchBuckets<Item> & {
   top?: Item | null;
+  labels?: Item[] | null;
 };
 
 export function getSearchResultLabel(item: SearchItem | null | undefined) {
   if (!item) return "";
-  if (item.type === "artist" || item.type === "playlist") return item.name || "";
+  if (item.type === "artist" || item.type === "playlist" || item.type === "label") {
+    return item.name || "";
+  }
   if (item.type === "album" || item.type === "track") {
     const title = item.title || "";
     const artist = item.artistName || "";
@@ -323,6 +329,7 @@ export function getSearchResultLink(item: SearchItem | null | undefined, { query
   }
   if (item.type === "track") return getTrackSearchResultLink(item, query);
   if (item.type === "playlist") return getPlaylistSearchResultLink(item);
+  if (item.type === "label" && item.id) return { to: `/label/${item.id}` };
   return null;
 }
 
@@ -466,6 +473,7 @@ export function buildSearchSections<Item extends SearchItem>({
     singles: releases.filter((album) => getReleaseTypeLabel(album) !== "Album"),
     songs,
     playlists: mergeLibraryFirst(bucketItems(library, "playlists"), playlists),
+    labels: catalog?.labels ?? [],
   };
 }
 
@@ -492,6 +500,7 @@ export function buildUnifiedSuggestionSections<Item extends SearchItem>({
       items: dedupe(bucketItems(library, "playlists"), seen),
     },
     { key: "albums", label: "Albums", items: dedupe(bucketItems(catalog, "albums"), seen) },
+    { key: "labels", label: "Labels", items: dedupe(catalog?.labels ?? [], seen) },
   ].filter((section) => section.items.length > 0);
 }
 

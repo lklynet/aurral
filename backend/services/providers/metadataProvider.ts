@@ -46,6 +46,7 @@ import {
   type NormalizedArtistAlbum,
   type NormalizedRelease,
   type NormalizedTrack,
+  type NormalizedSearchLabel,
   type NormalizedSearchTrack,
 } from "./metadataMappers.ts";
 import {
@@ -1558,6 +1559,7 @@ export async function searchUnifiedCatalog(
   artists: NormalizedArtist[];
   albums: AlbumSearchItem[];
   tracks: NormalizedSearchTrack[];
+  labels: NormalizedSearchLabel[];
 }> {
   const data = await request(
     unifiedSearchResponseSchema,
@@ -1577,7 +1579,11 @@ export async function searchUnifiedCatalog(
     service: "Metadata",
     endpoint: "/v1/search",
   }).map(toNormalizedSearchTrack);
-  return { artists, albums, tracks };
+  const labels = readMany(searchLabelItemSchema, data.labels ?? [], {
+    service: "Metadata",
+    endpoint: "/v1/search",
+  }).map(toNormalizedSearchLabel);
+  return { artists, albums, tracks, labels };
 }
 
 export async function searchArtists(

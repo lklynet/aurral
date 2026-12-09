@@ -1,5 +1,6 @@
 import { getPlaylistResultDetail, getReleaseTypeLabel } from "./searchNavigation";
 import type {
+  LabelSearchResult,
   searchLibrary,
   UnifiedSearchItem,
 } from "../../../backend/services/unifiedSearchService.ts";
@@ -15,7 +16,9 @@ type WithMutableAlbumStatus<Item> = Item extends { type: "album" }
   ? Omit<Item, "status"> & { status?: string }
   : Item;
 
-export type SearchSuggestion = WithMutableAlbumStatus<UnifiedSearchItem | LibrarySearchItem>;
+export type SearchSuggestion = WithMutableAlbumStatus<
+  UnifiedSearchItem | LibrarySearchItem | LabelSearchResult
+>;
 export type SearchSuggestionTrack = Extract<SearchSuggestion, { type: "track" }>;
 
 export const AUTOCOMPLETE_DEBOUNCE_MS = 250;
@@ -37,13 +40,19 @@ export function isEditableTarget(target: EventTarget | null) {
 
 export function getSuggestionTitle(item: SearchSuggestion | null | undefined) {
   if (!item) return "";
-  if (item.type === "artist" || item.type === "playlist") return item.name || "";
+  if (item.type === "artist" || item.type === "playlist" || item.type === "label") {
+    return item.name || "";
+  }
   return item.title || "";
 }
 
 export function getSuggestionMeta(item: SearchSuggestion | null | undefined) {
   if (!item) return null;
   if (item.type === "artist") return "Artist";
+  if (item.type === "label") {
+    const detail = [item.country, item.disambiguation].filter(Boolean).join(" · ");
+    return detail ? `Label · ${detail}` : "Label";
+  }
   if (item.type === "album") {
     const label = getReleaseTypeLabel(item);
     return item.artistName ? `${label} · ${item.artistName}` : label;
@@ -69,7 +78,7 @@ export function isSuggestionInLibrary(item: SearchSuggestion | null | undefined)
   if (item.type === "album") {
     return isAlbumCompleteInLibrary({ status: item.status });
   }
-  if (item.type === "playlist") return false;
+  if (item.type === "playlist" || item.type === "label") return false;
   return item.inLibrary;
 }
 
