@@ -1,3 +1,4 @@
+import "./AuthPages.css";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { CSSProperties, RefObject } from "react";
 import { parseResponse } from "hono/client";
