@@ -40,9 +40,9 @@ export const isDatabaseBusy = (error: unknown) =>
 db.pragma("foreign_keys = ON");
 db.pragma(`busy_timeout = ${BUSY_TIMEOUT_MS}`);
 db.pragma("synchronous = NORMAL");
-db.pragma("cache_size = -2000");
+db.pragma("cache_size = -8000");
 db.pragma("mmap_size = 0");
-db.pragma("temp_store = FILE");
+db.pragma("temp_store = MEMORY");
 
 // Worker processes share this file. A deferred transaction that reads before it writes
 // fails with SQLITE_BUSY without waiting when another process writes first.

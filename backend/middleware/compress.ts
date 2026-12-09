@@ -1,6 +1,12 @@
 import { promisify } from "node:util";
 import { constants, deflate, gzip, zstdCompress } from "node:zlib";
 import { createMiddleware } from "hono/factory";
+import { takeBufferedResponseBody } from "./apiEtag.ts";
+
+const asBodyView = (buf: Buffer): Uint8Array<ArrayBuffer> =>
+  buf.buffer instanceof ArrayBuffer
+    ? new Uint8Array(buf.buffer, buf.byteOffset, buf.byteLength)
+    : new Uint8Array(buf);
 
 const compressZstd = promisify(zstdCompress);
 const compressGzip = promisify(gzip);
@@ -119,11 +125,15 @@ export const httpCompress = createMiddleware(async (c, next) => {
     return;
   }
 
-  const raw = Buffer.from(await res.arrayBuffer());
+  const raw = takeBufferedResponseBody(res) ?? Buffer.from(await res.arrayBuffer());
   if (raw.byteLength < MIN_COMPRESS_BYTES) {
     const headers = new Headers(res.headers);
     headers.set("Content-Length", String(raw.byteLength));
-    c.res = new Response(raw, { status: res.status, statusText: res.statusText, headers });
+    c.res = new Response(asBodyView(raw), {
+      status: res.status,
+      statusText: res.statusText,
+      headers,
+    });
     appendVary(c.res.headers, "Accept-Encoding");
     return;
   }
@@ -138,7 +148,7 @@ export const httpCompress = createMiddleware(async (c, next) => {
     headers.set("ETag", `W/${etag}`);
   }
 
-  c.res = new Response(new Uint8Array(compressed), {
+  c.res = new Response(asBodyView(compressed), {
     status: res.status,
     statusText: res.statusText,
     headers,

@@ -40,6 +40,19 @@ function buildNotModifiedHeaders(etag: string, source: Headers): Headers {
   return headers;
 }
 
+const bufferedBodies = new WeakMap<Response, Buffer>();
+
+export function takeBufferedResponseBody(res: Response): Buffer | undefined {
+  const body = bufferedBodies.get(res);
+  if (body) bufferedBodies.delete(res);
+  return body;
+}
+
+const asBodyView = (buf: Buffer): Uint8Array<ArrayBuffer> =>
+  buf.buffer instanceof ArrayBuffer
+    ? new Uint8Array(buf.buffer, buf.byteOffset, buf.byteLength)
+    : new Uint8Array(buf);
+
 export const apiEtag = createMiddleware(async (c, next) => {
   await next();
 
@@ -62,9 +75,11 @@ export const apiEtag = createMiddleware(async (c, next) => {
     return;
   }
 
-  c.res = new Response(c.req.method === "HEAD" ? null : new Uint8Array(body), {
+  const nextRes = new Response(c.req.method === "HEAD" ? null : asBodyView(body), {
     status: res.status,
     statusText: res.statusText,
     headers,
   });
+  if (c.req.method !== "HEAD") bufferedBodies.set(nextRes, body);
+  c.res = nextRes;
 });
