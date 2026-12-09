@@ -738,6 +738,122 @@ function isBroadTrackNameSearch(
   );
 }
 
+function isUnfilteredNewestAlbumQuery(input: PageQueryInput) {
+  return (
+    input.kind === "albums" &&
+    input.sort === "newest" &&
+    input.direction !== "desc" &&
+    !input.artistId &&
+    !input.albumId &&
+    !input.genre &&
+    !input.status &&
+    !input.favorites &&
+    !input.query
+  );
+}
+
+function hasDuplicateTimestamp(seen: Map<number, number>) {
+  let prev: number | undefined;
+  for (const createdAt of seen.values()) {
+    if (createdAt === prev) return true;
+    prev = createdAt;
+  }
+  return false;
+}
+
+function sortNewestAlbumIds(seen: Map<number, number>, offset: number, limit: number) {
+  const candidateIds = [...seen.keys()];
+  if (!hasDuplicateTimestamp(seen)) return candidateIds.slice(offset, offset + limit);
+  const titles = new Map(
+    db
+      .prepare<[string], { id: number; title: string }>(
+        "SELECT id, title FROM library_albums WHERE id IN (SELECT value FROM json_each(?))",
+      )
+      .all(JSON.stringify(candidateIds))
+      .map((row) => [row.id, row.title.toLowerCase()]),
+  );
+  return candidateIds
+    .sort((left, right) => {
+      const diff = (seen.get(right) ?? 0) - (seen.get(left) ?? 0);
+      if (diff !== 0) return diff;
+      const leftTitle = titles.get(left) ?? "";
+      const rightTitle = titles.get(right) ?? "";
+      return leftTitle.localeCompare(rightTitle) || left - right;
+    })
+    .slice(offset, offset + limit);
+}
+
+function collectNewestAlbumTimestamps(
+  rows: Iterable<{ album_id: number; available: number; created_at: number }>,
+  needed: number,
+  isVisible: (row: { album_id: number; available: number }) => boolean,
+) {
+  const seen = new Map<number, number>();
+  let cutoffCreatedAt: number | null = null;
+  for (const row of rows) {
+    if (cutoffCreatedAt !== null && row.created_at < cutoffCreatedAt) break;
+    if (seen.has(row.album_id) || !isVisible(row)) continue;
+    seen.set(row.album_id, row.created_at);
+    if (cutoffCreatedAt === null && seen.size >= needed) cutoffCreatedAt = row.created_at;
+  }
+  return seen;
+}
+
+function queryFastNewestAlbumIds({
+  sourceFilter,
+  availableOnly,
+  limit,
+  offset,
+}: {
+  sourceFilter: string | null;
+  availableOnly: LibraryAvailability;
+  limit: number;
+  offset: number;
+}): number[] | null {
+  const needed = offset + limit;
+  if (needed > 1000 || sourceFilter?.startsWith("friend:")) return null;
+  const hasNullAlbumMedia = Boolean(
+    db
+      .prepare<[], { found: number }>(
+        "SELECT 1 AS found FROM library_media_files WHERE album_id IS NULL LIMIT 1",
+      )
+      .get()?.found,
+  );
+  if (hasNullAlbumMedia) return null;
+  const conditions = ["album_id IS NOT NULL"];
+  const parameters: unknown[] = [];
+  const sourceClause = mediaSourcePredicate(sourceFilter, "library_media_files");
+  if (sourceClause.sql) {
+    conditions.push(sourceClause.sql);
+    parameters.push(...sourceClause.parameters);
+  }
+  if (availableOnly === true) conditions.push("available = 1");
+  const visible = pageMediaExists("albums", sourceFilter, availableOnly);
+  const checkVisibleStmt =
+    availableOnly === true
+      ? null
+      : db.prepare<unknown[], { found: number }>(
+          `SELECT 1 AS found FROM library_albums AS album WHERE album.id = ? AND ${visible.sql}`,
+        );
+  const rows = db
+    .prepare<unknown[], { album_id: number; available: number; created_at: number }>(
+      `SELECT album_id, available, created_at
+       FROM library_media_files INDEXED BY idx_library_media_files_created_album
+       WHERE ${conditions.join(" AND ")}
+       ORDER BY created_at DESC`,
+    )
+    .iterate(...parameters);
+  const seen = collectNewestAlbumTimestamps(
+    rows,
+    needed,
+    (row) =>
+      availableOnly === true ||
+      row.available === 1 ||
+      Boolean(checkVisibleStmt?.get(row.album_id, ...visible.parameters)?.found),
+  );
+  return seen.size < needed ? null : sortNewestAlbumIds(seen, offset, limit);
+}
+
 function queryEntityPageIdsAndTotal(
   input: PageQueryInput,
   currentPageSize: number,
@@ -759,6 +875,15 @@ function queryEntityPageIdsAndTotal(
          WHERE ${queryDefinition.where}`,
         queryDefinition.parameters,
       );
+  if (isUnfilteredNewestAlbumQuery(input)) {
+    const fastIds = queryFastNewestAlbumIds({
+      sourceFilter: input.sourceFilter,
+      availableOnly: input.availableOnly,
+      limit: currentPageSize,
+      offset: currentOffset,
+    });
+    if (fastIds !== null) return { total, ids: fastIds };
+  }
   if (unfilteredTracks && input.sort === "released" && input.direction !== "desc") {
     const fastIds = queryReleasedTrackIds({
       sourceFilter: input.sourceFilter,
