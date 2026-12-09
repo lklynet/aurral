@@ -1,3 +1,4 @@
+import "../pages/playlists/Flows.css";
 import { useState } from "react";
 import ArtworkImage from "./ArtworkImage";
 
