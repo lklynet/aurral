@@ -17,7 +17,7 @@ import {
 
 const UPDATE_RELOAD_AT_KEY = "aurral:update-reload-at";
 const UPDATE_RELOAD_COOLDOWN_MS = 30000;
-const PRELOAD_WAIT_MS = 250;
+const PRELOAD_WAIT_MS = 80;
 
 const prefetchCurrentRoute = async () => {
   const routePath = getAppRoutePath();

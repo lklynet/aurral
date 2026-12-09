@@ -95,10 +95,25 @@ export default defineConfig(({ mode }) => {
         workbox: {
           navigateFallback: null,
           directoryIndex: null,
-          globIgnores: [
-            "assets/LoungeControls-*",
-            "assets/LoungeActiveSync-*",
-            "assets/loungeActions-*",
+          globPatterns: [
+            "index.html",
+            "manifest.webmanifest",
+            "assets/index-*.{js,css}",
+            "assets/startup-vendor-*.js",
+            "assets/rolldown-runtime-*.js",
+          ],
+          runtimeCaching: [
+            {
+              urlPattern: /\/assets\/[^/]+\.(?:js|css|woff2)$/,
+              handler: "CacheFirst",
+              options: {
+                cacheName: "aurral-assets",
+                expiration: {
+                  maxEntries: 200,
+                  maxAgeSeconds: 60 * 60 * 24 * 30,
+                },
+              },
+            },
           ],
         },
         manifest: {
