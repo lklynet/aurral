@@ -94,7 +94,7 @@ function loungePage({ url, nonce, base, info }) {
     url,
     nonce,
     script: true,
-    body: `<div class="lounge" data-lounge-base="${escapeHtml(base)}" data-host-name="${escapeHtml(hostName)}">
+    body: `<div class="lounge" data-lounge-base="${escapeHtml(base)}" data-host-name="${escapeHtml(hostName)}" data-browse="${info.browse ? "true" : "false"}">
       <section class="gate" data-gate>
         <div class="gate-head">
           <h1>Join ${escapeHtml(hostName)}'s Lounge</h1>
@@ -175,36 +175,45 @@ function loungePage({ url, nonce, base, info }) {
           <div class="lyrics-body" data-lyrics-body></div>
         </section>
 
-        <section class="search-section" data-search-section>
-          <p class="muted" data-queue-locked hidden>The host locked the queue.</p>
-          <div class="search-box" data-search-box>
-            <input
-              type="search"
-              class="input"
-              placeholder="Search host's Library to add..."
-              aria-label="Search host's Library"
-              data-search-input
-            />
-          </div>
-          <div class="inline-error" role="alert" data-search-error hidden>
-            ${ALERT_ICON}
-            <span data-search-error-text>Couldn't search the Library.</span>
-            <button type="button" class="btn btn-ghost btn-sm" data-search-retry>Try again</button>
-          </div>
-          <div class="inline-error" role="alert" data-queue-error hidden>
-            ${ALERT_ICON}
-            <span data-queue-error-text></span>
-          </div>
-          <p class="muted" data-search-loading hidden>Searching...</p>
-          <p class="muted" data-search-empty hidden>No tracks found.</p>
-          <ul class="track-list" data-search-results hidden></ul>
-        </section>
+        <div class="room-sections">
+          <section class="queue-section">
+            <div class="section-bar">
+              <h2 class="section-heading">Up next</h2>
+              <button type="button" class="section-show-all" data-queue-toggle aria-expanded="false" hidden></button>
+            </div>
+            <p class="muted" data-queue-empty>Nothing queued yet.</p>
+            <ul class="track-list" data-queue-list></ul>
+          </section>
 
-        <section class="queue-section">
-          <h2 class="section-heading">Up next</h2>
-          <p class="muted" data-queue-empty>Nothing queued yet.</p>
-          <ul class="track-list" data-queue-list></ul>
-        </section>
+          <section class="search-section" data-search-section>
+            <p class="muted" data-queue-locked hidden>The host locked the queue.</p>
+            <div class="add-body" data-add-body>
+              <h2 class="section-heading">Add to queue</h2>
+              <div class="search-box" data-search-box>
+                <input
+                  type="search"
+                  class="input"
+                  placeholder="Search ${escapeHtml(hostName)}'s Library"
+                  aria-label="Search ${escapeHtml(hostName)}'s Library"
+                  data-search-input
+                />
+              </div>
+              <div class="inline-error" role="alert" data-search-error hidden>
+                ${ALERT_ICON}
+                <span data-search-error-text>Couldn't search the Library.</span>
+                <button type="button" class="btn btn-ghost btn-sm" data-search-retry>Try again</button>
+              </div>
+              <div class="inline-error" role="alert" data-queue-error hidden>
+                ${ALERT_ICON}
+                <span data-queue-error-text></span>
+              </div>
+              <p class="muted" data-search-loading hidden>Searching...</p>
+              <p class="muted" data-search-empty hidden>No tracks found.</p>
+              <ul class="track-list" data-search-results hidden></ul>
+              <div class="browse-region" data-browse-region hidden></div>
+            </div>
+          </section>
+        </div>
       </section>
 
       <section class="lounge-empty" data-ended hidden>
@@ -238,6 +247,7 @@ async function fetchPublicLoungeInfo(db, instanceId, token) {
         listenerCount: Number.isFinite(body.listenerCount) ? body.listenerCount : 1,
         isPlaying: Boolean(body.isPlaying),
         guestQueueEnabled: body.guestQueueEnabled !== false,
+        browse: body.browse === true,
       },
     };
   } catch {

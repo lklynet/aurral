@@ -488,7 +488,7 @@ export function LoungeListenerQueueList() {
       {lounge.queue.length === 0 ? (
         <p className="player-queue__empty">
           {lounge.guestQueueEnabled
-            ? "Nothing queued yet. Search above to add a track."
+            ? "Nothing queued yet. Search above or use Add to Lounge anywhere in Aurral."
             : "Nothing queued yet."}
         </p>
       ) : (

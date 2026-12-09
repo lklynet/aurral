@@ -30,6 +30,7 @@ import TooltipButton from "../../components/TooltipButton";
 import type { TrackListRow } from "../../components/TrackList";
 import { useAuth } from "../../contexts/AuthContext";
 import { useAudioQueue } from "../../contexts/audioQueueContext";
+import { useLounge } from "../../contexts/LoungeContext";
 import type { LibraryQueueSpec } from "../../utils/audioQueue";
 import { useToast } from "../../contexts/ToastContext";
 import { useLibraryShareAction } from "../../hooks/useShareAction";
@@ -529,6 +530,7 @@ export function useLibraryActions({
     matchesSource,
     updateQueueArtwork,
   } = useAudioQueue();
+  const { lounge, role: loungeRole } = useLounge();
   const isRunning = isPlaying || isStarting;
   const getQueueItems = useQueueTrackActions();
   const startRadio = useStartRadio();
@@ -1590,33 +1592,44 @@ export function useLibraryActions({
     load: () => Promise<LibraryCollection>,
     disabled = false,
     radio?: { seed: RadioSeed; label: string },
-  ) => [
-    {
-      id: "queue-next",
-      label: "Play next",
-      icon: ListStart,
-      disabled,
-      onSelect: () => queueCollection(load, "next"),
-    },
-    {
-      id: "queue-add",
-      label: "Add to queue",
-      icon: ListEnd,
-      disabled,
-      onSelect: () => queueCollection(load, "end"),
-    },
-    ...(radio
+  ) =>
+    loungeRole === "listener"
       ? [
           {
-            id: "radio",
-            label: "Start radio",
-            icon: Radio,
-            disabled,
-            onSelect: () => startRadio(radio.seed, { label: radio.label }),
+            id: "queue-add",
+            label: "Add to Lounge",
+            icon: ListEnd,
+            disabled: disabled || !lounge?.guestQueueEnabled,
+            onSelect: () => queueCollection(load, "end"),
           },
         ]
-      : []),
-  ];
+      : [
+          {
+            id: "queue-next",
+            label: "Play next",
+            icon: ListStart,
+            disabled,
+            onSelect: () => queueCollection(load, "next"),
+          },
+          {
+            id: "queue-add",
+            label: "Add to queue",
+            icon: ListEnd,
+            disabled,
+            onSelect: () => queueCollection(load, "end"),
+          },
+          ...(radio
+            ? [
+                {
+                  id: "radio",
+                  label: "Start radio",
+                  icon: Radio,
+                  disabled,
+                  onSelect: () => startRadio(radio.seed, { label: radio.label }),
+                },
+              ]
+            : []),
+        ];
 
   const collectionPlayItems = (
     load: () => Promise<LibraryCollection>,
