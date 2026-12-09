@@ -709,7 +709,7 @@ export function selectTracks<T extends MixCandidate>({
     }))
     .sort((left, right) => right.key - left.key)
     .map((entry) => entry.candidate);
-  const floor = seedArtistIds ? Math.min(seedFloor, seedCap) : 0;
+  const floor = seedArtistIds ? Math.min(seedFloor, seedCap, limit) : 0;
   const reserved: { picked: T[]; counts?: SelectionCounts } =
     floor > 0 && seedArtistIds
       ? reserveSeedTracks({ ranked, seedArtistIds, floor, artistCap, albumCap })
@@ -721,7 +721,7 @@ export function selectTracks<T extends MixCandidate>({
     artistCap,
     albumCap,
     seedArtistIds,
-    seedCap: Math.max(0, seedCap - reserved.picked.length),
+    seedCap,
     counts: reserved.counts,
   });
   const chosen = [...reserved.picked, ...picked];
