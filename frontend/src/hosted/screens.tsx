@@ -1,3 +1,4 @@
+import "../pages/AuthPages.css";
 import {
   StrictMode,
   useCallback,

@@ -1,3 +1,4 @@
+import "./AuthPages.css";
 import { useEffect, useRef, useState } from "react";
 import type { FormEvent } from "react";
 import { useAuth } from "../contexts/AuthContext";

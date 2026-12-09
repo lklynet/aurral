@@ -1,3 +1,4 @@
+import "./AuthPages.css";
 import { Suspense, lazy } from "react";
 import { useLocation, useNavigate } from "react-router";
 import { useQuery } from "@tanstack/react-query";
