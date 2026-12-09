@@ -8,6 +8,7 @@ import {
   Pencil,
   RefreshCw,
   Share,
+  SlidersHorizontal,
   Trash2,
   Unlink,
   Users,
@@ -24,7 +25,7 @@ import {
   CollectionPage,
   CollectionPlayButtons,
 } from "../../components/CollectionHeader";
-import { LibraryItemMenu } from "../../components/LibraryItemMenu";
+import { groupMenuItems, LibraryItemMenu } from "../../components/LibraryItemMenu";
 import { usePlaylistPluginActions } from "../../hooks/usePluginActions.ts";
 import TooltipButton from "../../components/TooltipButton";
 import { useAuth } from "../../contexts/AuthContext";
@@ -248,81 +249,87 @@ function buildManageMenuItems(params: {
   onOpenDelete: () => void;
 }) {
   const scheduleOptions = SYNC_INTERVAL_OPTIONS.filter((option) => option.value > 0);
-  const syncItems = [
-    ...(params.canSync
-      ? [
-          {
-            id: "auto-sync",
-            label: "Auto-sync",
-            icon: Clock,
-            separatorBefore: true,
-            submenuItems: scheduleOptions.map((option) =>
-              choiceMenuItem({
-                id: `sync-${option.value}`,
-                label: option.label,
-                checked: params.syncInterval === option.value,
-                onSelect: () => params.onUpdateSyncInterval(option.value),
-              }),
-            ),
-          },
-          optionMenuItem({
+  const autoSyncItem = params.canSync
+    ? {
+        id: "auto-sync",
+        label: "Auto-sync",
+        icon: Clock,
+        submenuItems: scheduleOptions.map((option) =>
+          choiceMenuItem({
+            id: `sync-${option.value}`,
+            label: option.label,
+            checked: params.syncInterval === option.value,
+            onSelect: () => params.onUpdateSyncInterval(option.value),
+          }),
+        ),
+      }
+    : null;
+  const manageItems = groupMenuItems(
+    [
+      params.canSync
+        ? optionMenuItem({
             id: "keep-removed",
             label: "Keep tracks removed on sync",
             checked: params.keepRemovedTracks,
             onSelect: () => params.onUpdateKeepRemoved(!params.keepRemovedTracks),
-          }),
-        ]
-      : []),
-    ...(params.isSynced
-      ? [
-          {
+          })
+        : null,
+      optionMenuItem({
+        id: "scrobble",
+        label: "Scrobble tracks",
+        checked: params.playlist.recordHistory !== false,
+        onSelect: () => params.onUpdateRecordHistory(params.playlist.recordHistory === false),
+      }),
+      optionMenuItem({
+        id: "availability",
+        label: "Show track availability",
+        checked: params.showTrackAvailability,
+        onSelect: () => params.onUpdateTrackAvailability(!params.showTrackAvailability),
+      }),
+    ],
+    [
+      params.isSynced
+        ? {
             id: "stop-syncing",
             label: "Stop syncing",
             icon: Unlink,
-            separatorBefore: !params.canSync,
             onSelect: params.onOpenDetach,
-          },
-        ]
-      : []),
-  ];
+          }
+        : null,
+    ],
+  );
 
-  return [
-    ...(params.publicMenuItem ? [params.publicMenuItem] : []),
-    { id: "edit", label: "Edit details", icon: Pencil, onSelect: params.onEdit },
-    ...(!params.isSynced
-      ? [
-          {
+  return groupMenuItems(
+    [
+      params.publicMenuItem,
+      { id: "edit", label: "Edit details", icon: Pencil, onSelect: params.onEdit },
+      !params.isSynced
+        ? {
             id: "collaborators",
             label: "Collaborators",
             icon: Users,
             onSelect: params.onOpenMembers,
-          },
-        ]
-      : []),
-    ...syncItems,
-    optionMenuItem({
-      id: "scrobble",
-      label: "Scrobble tracks",
-      checked: params.playlist.recordHistory !== false,
-      separatorBefore: true,
-      onSelect: () => params.onUpdateRecordHistory(params.playlist.recordHistory === false),
-    }),
-    optionMenuItem({
-      id: "availability",
-      label: "Show track availability",
-      checked: params.showTrackAvailability,
-      onSelect: () => params.onUpdateTrackAvailability(!params.showTrackAvailability),
-    }),
-    ...params.pluginActions,
-    {
-      id: "delete",
-      label: "Delete playlist",
-      icon: Trash2,
-      danger: true,
-      separatorBefore: true,
-      onSelect: params.onOpenDelete,
-    },
-  ];
+          }
+        : null,
+    ],
+    [
+      autoSyncItem,
+      {
+        id: "manage",
+        label: "Manage",
+        icon: SlidersHorizontal,
+        submenuItems: manageItems,
+      },
+      ...params.pluginActions,
+      {
+        id: "delete",
+        label: "Delete playlist…",
+        icon: Trash2,
+        danger: true,
+        onSelect: params.onOpenDelete,
+      },
+    ],
+  );
 }
 
 function PlaylistDetailCover({
@@ -603,17 +610,15 @@ function buildDetailActionMenuItems(params: {
   onOpenLeave: () => void;
 }) {
   if (!params.canManage) {
-    return [
-      ...params.pluginActions,
+    return groupMenuItems(params.pluginActions, [
       {
         id: "leave",
-        label: "Leave playlist",
+        label: "Leave playlist…",
         icon: LogOut,
         danger: true,
-        separatorBefore: true,
         onSelect: params.onOpenLeave,
       },
-    ];
+    ]);
   }
   return buildManageMenuItems({
     playlist: params.playlist,

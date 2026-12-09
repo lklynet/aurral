@@ -8,6 +8,7 @@ import {
   FilePlus2,
   Pencil,
   RefreshCw,
+  SlidersHorizontal,
   Trash2,
 } from "../../components/icons";
 import { DotLoader } from "../../components/DotLoader";
@@ -22,7 +23,7 @@ import {
   CollectionPage,
   CollectionPlayButtons,
 } from "../../components/CollectionHeader";
-import { LibraryItemMenu } from "../../components/LibraryItemMenu";
+import { groupMenuItems, LibraryItemMenu } from "../../components/LibraryItemMenu";
 import { usePlaylistPluginActions } from "../../hooks/usePluginActions.ts";
 import TooltipButton from "../../components/TooltipButton";
 import { useAuth } from "../../contexts/AuthContext";
@@ -265,7 +266,6 @@ function buildFlowMenuItems(params: {
   onOffPending: boolean;
   queueMenuItems: ReturnType<typeof usePlaylistTrackPlayback>["queueMenuItems"];
   pluginActions: ReturnType<typeof usePlaylistPluginActions>;
-  onEdit: () => void;
   onDownloadSaved: () => void;
   onConvertToStatic: () => void;
   onCopyLidarrUrl: () => void;
@@ -273,60 +273,59 @@ function buildFlowMenuItems(params: {
   onDelete: () => void;
 }) {
   const showQueue = params.enabled || params.hasTracks;
-  return [
-    ...(showQueue ? params.queueMenuItems : []),
-    {
-      id: "edit",
-      label: "Edit flow",
-      icon: Pencil,
-      separatorBefore: showQueue,
-      onSelect: params.onEdit,
-    },
-    ...(params.savedCount > 0
-      ? [
-          {
-            id: "download",
-            label: `Download ${formatTrackTotal(params.savedCount)}`,
-            icon: Download,
-            onSelect: params.onDownloadSaved,
-          },
-        ]
-      : []),
-    {
-      id: "convert",
-      label: "Save as playlist",
-      icon: FilePlus2,
-      disabled: params.doneCount === 0,
-      onSelect: params.onConvertToStatic,
-    },
+  const manageItems = groupMenuItems([
     {
       id: "lidarr-url",
       label: "Copy Lidarr import URL",
       icon: ClipboardCopy,
       onSelect: params.onCopyLidarrUrl,
     },
-    ...params.pluginActions,
-    ...(params.enabled
-      ? [
-          {
-            id: "turn-off",
-            label: "Turn off",
-            icon: Ban,
-            separatorBefore: true,
-            disabled: params.onOffPending,
-            onSelect: params.onTurnOff,
-          },
-        ]
-      : []),
-    {
-      id: "delete",
-      label: "Delete flow",
-      icon: Trash2,
-      danger: true,
-      separatorBefore: !params.enabled,
-      onSelect: params.onDelete,
-    },
-  ];
+    params.enabled
+      ? {
+          id: "turn-off",
+          label: "Turn off",
+          icon: Ban,
+          disabled: params.onOffPending,
+          onSelect: params.onTurnOff,
+        }
+      : null,
+  ]);
+  return groupMenuItems(
+    showQueue ? params.queueMenuItems : [],
+    [
+      params.savedCount > 0
+        ? {
+            id: "download",
+            label: `Download ${formatTrackTotal(params.savedCount)}`,
+            icon: Download,
+            onSelect: params.onDownloadSaved,
+          }
+        : null,
+      {
+        id: "convert",
+        label: "Save as playlist",
+        icon: FilePlus2,
+        disabled: params.doneCount === 0,
+        onSelect: params.onConvertToStatic,
+      },
+    ],
+    [
+      {
+        id: "manage",
+        label: "Manage",
+        icon: SlidersHorizontal,
+        submenuItems: manageItems,
+      },
+      ...params.pluginActions,
+      {
+        id: "delete",
+        label: "Delete flow…",
+        icon: Trash2,
+        danger: true,
+        onSelect: params.onDelete,
+      },
+    ],
+  );
 }
 
 function FlowHeaderActions({
@@ -605,7 +604,6 @@ function FlowDetail({ flow }: { flow: Flow }) {
     onOffPending: onOff.pending,
     queueMenuItems: playback.queueMenuItems,
     pluginActions,
-    onEdit: () => setEditOpen(true),
     onDownloadSaved: () => void handleDownloadSaved(),
     onConvertToStatic: () => void handleConvertToStatic(),
     onCopyLidarrUrl: () => void handleCopyLidarrUrl(),

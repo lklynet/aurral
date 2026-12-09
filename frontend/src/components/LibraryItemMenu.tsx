@@ -13,12 +13,13 @@ import {
   type ComponentType,
   type ReactNode,
 } from "react";
-import { Check, ChevronRight, MoreVertical } from "./icons";
+import { Check, ChevronLeft, ChevronRight, MoreVertical } from "./icons";
 import type { To } from "react-router";
 import TooltipButton from "./TooltipButton";
 import { vibrateDevice } from "../utils/browserCapabilities.ts";
 import { DotLoader } from "./DotLoader";
 import RouteLink from "./RouteLink";
+import { useMediaQuery } from "../hooks/useMediaQuery.ts";
 
 type MenuIcon = ComponentType<{ className?: string }>;
 
@@ -43,9 +44,33 @@ export type LibraryMenuItem = {
   keepOpen?: boolean;
   onSelect?: (event?: ReactMouseEvent<HTMLElement>) => unknown;
   submenuItems?: LibraryMenuItem[];
+  submenuContent?: (props: { closeMenu: (restoreFocus?: boolean) => void }) => ReactNode;
   to?: To;
   state?: unknown;
 };
+
+type MenuGroupInput = readonly (LibraryMenuItem | null | undefined | false)[];
+
+export function groupMenuItems(...groups: MenuGroupInput[]): LibraryMenuItem[] {
+  const nonEmpty = groups
+    .map((group) => group.filter((item): item is LibraryMenuItem => Boolean(item)))
+    .filter((group) => group.length > 0);
+  const result: LibraryMenuItem[] = [];
+  for (let groupIndex = 0; groupIndex < nonEmpty.length; groupIndex++) {
+    const group = nonEmpty[groupIndex];
+    if (!group) continue;
+    for (let itemIndex = 0; itemIndex < group.length; itemIndex++) {
+      const item = group[itemIndex];
+      if (!item) continue;
+      if (itemIndex === 0) {
+        result.push({ ...item, separatorBefore: groupIndex > 0 });
+      } else {
+        result.push(item);
+      }
+    }
+  }
+  return result;
+}
 
 type MenuAnchor =
   | { kind: "trigger"; top: number; left: number; right: number; bottom: number }
@@ -59,6 +84,17 @@ const menuItemRole = (item: LibraryMenuItem) => {
     ? "menuitemcheckbox"
     : "menuitem";
 };
+
+const hasSubmenu = (item: LibraryMenuItem) =>
+  Array.isArray(item.submenuItems) || typeof item.submenuContent === "function";
+
+function getDirectMenuItems(container: HTMLElement | null, excludeSubmenuPanels: boolean) {
+  if (!container) return [];
+  return [...container.querySelectorAll<HTMLElement>(MENU_ITEM_SELECTOR)].filter((el) => {
+    if (excludeSubmenuPanels && el.closest(".artist-menu-submenu__panel")) return false;
+    return true;
+  });
+}
 
 export function useSubmenuPanelPosition(open: boolean, contentKey: unknown = null) {
   const [panelTop, setPanelTop] = useState(0);
@@ -93,6 +129,11 @@ export function useSubmenuPanelPosition(open: boolean, contentKey: unknown = nul
   useLayoutEffect(() => {
     if (!open) return;
     keepPanelInViewport();
+    const panel = panelRef.current;
+    if (!panel || typeof ResizeObserver === "undefined") return;
+    const observer = new ResizeObserver(keepPanelInViewport);
+    observer.observe(panel);
+    return () => observer.disconnect();
   }, [contentKey, keepPanelInViewport, open]);
 
   useEffect(
@@ -112,50 +153,182 @@ function MenuItemLeadingIcon({ isPending, Icon }: { isPending: boolean; Icon?: M
   return Icon ? <Icon className="artist-icon-sm" /> : null;
 }
 
+function LibraryMenuActionButton({
+  item,
+  pendingAction,
+  onAction,
+  onPointerEnter,
+}: {
+  item: LibraryMenuItem;
+  pendingAction: string;
+  onAction: (event: ReactMouseEvent<HTMLElement>, item: LibraryMenuItem) => void;
+  onPointerEnter?: (event: React.PointerEvent<HTMLElement>) => void;
+}) {
+  const Icon = item.icon;
+  const isPending = pendingAction === item.id;
+  const role = menuItemRole(item);
+  const showCheck = item.checked === true || (item.radio && item.selected);
+  return (
+    <button
+      type="button"
+      role={role}
+      className={`artist-menu-item${item.danger ? " artist-menu-item--danger" : ""}${item.accent === "success" ? " artist-menu-item--success" : ""}${item.selected ? " is-selected" : ""}`}
+      onClick={(event) => onAction(event, item)}
+      onPointerEnter={onPointerEnter}
+      disabled={item.disabled || Boolean(pendingAction)}
+      aria-checked={role === "menuitem" ? undefined : Boolean(item.checked ?? item.selected)}
+    >
+      <span className="artist-menu-item__main">
+        <MenuItemLeadingIcon isPending={isPending} Icon={Icon} />
+        {item.description ? (
+          <span className="artist-menu-item__copy">
+            <span>{item.label}</span>
+            <span className="artist-menu-item__description">{item.description}</span>
+          </span>
+        ) : (
+          item.label
+        )}
+      </span>
+      {showCheck ? <Check className="artist-icon-sm" aria-hidden="true" /> : null}
+    </button>
+  );
+}
+
+function LibraryMenuLeafRow({
+  item,
+  pendingAction,
+  closeMenu,
+  onAction,
+  onPointerEnter,
+}: {
+  item: LibraryMenuItem;
+  pendingAction: string;
+  closeMenu: (restoreFocus?: boolean) => void;
+  onAction: (event: ReactMouseEvent<HTMLElement>, item: LibraryMenuItem) => void;
+  onPointerEnter?: (event: React.PointerEvent<HTMLElement>) => void;
+}) {
+  const Icon = item.icon;
+  const separator = item.separatorBefore ? (
+    <div className="native-library-item-menu__separator" />
+  ) : null;
+  const heading = item.sectionTitle ? (
+    <div className="native-library-item-menu__heading" role="presentation">
+      {item.sectionTitle}
+    </div>
+  ) : null;
+
+  if (item.to && !item.disabled) {
+    return (
+      <div>
+        {separator}
+        {heading}
+        <RouteLink
+          to={item.to}
+          state={item.state}
+          role="menuitem"
+          className="artist-menu-item"
+          onPointerEnter={onPointerEnter}
+          onClick={(event) => {
+            event.stopPropagation();
+            closeMenu();
+          }}
+        >
+          <span className="artist-menu-item__main">
+            {Icon ? <Icon className="artist-icon-sm" /> : null}
+            {item.label}
+          </span>
+        </RouteLink>
+      </div>
+    );
+  }
+
+  return (
+    <div>
+      {separator}
+      {heading}
+      <LibraryMenuActionButton
+        item={item}
+        pendingAction={pendingAction}
+        onAction={onAction}
+        onPointerEnter={onPointerEnter}
+      />
+    </div>
+  );
+}
+
 export function LibraryItemSubmenu({
+  id,
   label,
   icon: Icon,
   items = [],
+  content,
   isOpen = false,
+  onOpen,
   onToggle,
   onClose,
+  onAction,
+  pendingAction = "",
 }: {
+  id?: string;
   label: string;
   icon?: MenuIcon;
   items?: LibraryMenuItem[];
+  content?: ReactNode;
   isOpen?: boolean;
+  onOpen?: () => void;
   onToggle?: () => void;
-  onClose?: () => void;
+  onClose?: (restoreFocus?: boolean) => void;
+  onAction?: (event: ReactMouseEvent<HTMLElement>, item: LibraryMenuItem) => void;
+  pendingAction?: string;
 }) {
   const [internalOpen, setInternalOpen] = useState(false);
-  const [pendingAction, setPendingAction] = useState("");
-  const open = typeof onToggle === "function" ? isOpen : internalOpen;
+  const [internalPending, setInternalPending] = useState("");
+  const controlled = typeof onToggle === "function";
+  const open = controlled ? isOpen : internalOpen;
+  const activePending = onAction ? pendingAction : internalPending;
   const { panelRef, panelTop, keepPanelInViewport } = useSubmenuPanelPosition(open);
 
   const handleAction = async (event: ReactMouseEvent<HTMLElement>, item: LibraryMenuItem) => {
+    if (onAction) {
+      onAction(event, item);
+      return;
+    }
     event.stopPropagation();
-    if (item.disabled || pendingAction) return;
-    setPendingAction(item.id);
+    if (item.disabled || internalPending) return;
+    setInternalPending(item.id);
     try {
-      await item.onSelect?.();
-      onClose?.();
+      if (item.closeBeforeSelect) {
+        onClose?.(false);
+        await item.onSelect?.(event);
+        return;
+      }
+      await item.onSelect?.(event);
+      if (!item.keepOpen) onClose?.();
     } catch {
     } finally {
-      setPendingAction("");
+      setInternalPending("");
     }
   };
 
   return (
     <div
       className={`artist-menu-submenu${open ? " is-open" : ""}`}
-      onPointerEnter={keepPanelInViewport}
+      data-submenu-id={id}
+      onPointerEnter={(event) => {
+        if (event.pointerType === "mouse") {
+          onOpen?.();
+          keepPanelInViewport();
+        }
+      }}
       onFocusCapture={keepPanelInViewport}
     >
       <button
         type="button"
         className="artist-menu-item artist-menu-submenu__trigger"
         role="menuitem"
+        aria-haspopup="menu"
         aria-expanded={open}
+        data-submenu-trigger={id}
         onClick={(event) => {
           event.stopPropagation();
           if (onToggle) onToggle();
@@ -166,39 +339,28 @@ export function LibraryItemSubmenu({
           {Icon ? <Icon className="artist-icon-sm" /> : null}
           {label}
         </span>
-        <ChevronRight
-          className={`artist-icon-sm${open ? " artist-chevron--open" : ""}`}
-          aria-hidden="true"
-        />
+        <ChevronRight className="artist-icon-sm" aria-hidden="true" />
       </button>
-      <div className="artist-menu-submenu__panel" ref={panelRef} style={{ top: panelTop }}>
-        {items.map((item) => {
-          const ItemIcon = item.icon;
-          const isPending = pendingAction === item.id;
-          const role = menuItemRole(item);
-          return (
-            <button
-              type="button"
-              role={role}
-              className={`artist-menu-item${item.danger ? " artist-menu-item--danger" : ""}${item.selected ? " is-selected" : ""}`}
-              key={item.id}
-              onClick={(event) => handleAction(event, item)}
-              disabled={item.disabled || !!pendingAction}
-              aria-checked={
-                role === "menuitem" ? undefined : Boolean(item.checked ?? item.selected)
-              }
-            >
-              <span className="artist-menu-item__main">
-                <MenuItemLeadingIcon isPending={isPending} Icon={ItemIcon} />
-                {item.label}
-              </span>
-              {item.radio && item.selected ? (
-                <Check className="artist-icon-sm" aria-hidden="true" />
-              ) : null}
-            </button>
-          );
-        })}
-      </div>
+      {open ? (
+        <div
+          className="artist-menu-submenu__panel"
+          role="menu"
+          aria-label={label}
+          ref={panelRef}
+          style={{ top: panelTop }}
+        >
+          {content ??
+            items.map((item) => (
+              <LibraryMenuLeafRow
+                key={item.id}
+                item={item}
+                pendingAction={activePending}
+                closeMenu={onClose ?? (() => {})}
+                onAction={handleAction}
+              />
+            ))}
+        </div>
+      ) : null}
     </div>
   );
 }
@@ -211,8 +373,6 @@ export type LibraryItemMenuHandle = {
 type LibraryItemMenuProps = {
   label: string;
   items?: LibraryMenuItem[];
-  additionalItemsAfter?: string;
-  renderAdditionalItems?: (props: { closeMenu: (restoreFocus?: boolean) => void }) => ReactNode;
   onMenuOpen?: () => void;
   triggerIcon?: ReactNode;
   triggerText?: string;
@@ -230,65 +390,22 @@ function computeAnchorLeft(anchor: MenuAnchor, align: "start" | "end", width: nu
   return align === "start" ? anchor.left : anchor.right - width;
 }
 
-function LibraryMenuActionButton({
-  item,
-  pendingAction,
-  onAction,
-}: {
-  item: LibraryMenuItem;
-  pendingAction: string;
-  onAction: (event: ReactMouseEvent<HTMLElement>, item: LibraryMenuItem) => void;
-}) {
-  const Icon = item.icon;
-  const isPending = pendingAction === item.id;
-  const role = menuItemRole(item);
-  return (
-    <button
-      type="button"
-      role={role}
-      className={`artist-menu-item${item.danger ? " artist-menu-item--danger" : ""}${item.accent === "success" ? " artist-menu-item--success" : ""}${item.selected ? " is-selected" : ""}`}
-      onClick={(event) => onAction(event, item)}
-      disabled={item.disabled || Boolean(pendingAction)}
-      aria-checked={role === "menuitem" ? undefined : Boolean(item.checked ?? item.selected)}
-    >
-      <span className="artist-menu-item__main">
-        <MenuItemLeadingIcon isPending={isPending} Icon={Icon} />
-        {item.description ? (
-          <span className="artist-menu-item__copy">
-            <span>{item.label}</span>
-            <span className="artist-menu-item__description">{item.description}</span>
-          </span>
-        ) : (
-          item.label
-        )}
-      </span>
-      {item.radio && item.selected ? <Check className="artist-icon-sm" aria-hidden="true" /> : null}
-    </button>
-  );
-}
-
-function AdditionalMenuItems({
-  render,
-  closeMenu,
-}: {
-  render: ((context: { closeMenu: () => void }) => ReactNode) | undefined;
-  closeMenu: () => void;
-}) {
-  return render ? render({ closeMenu }) : null;
-}
-
 function LibraryMenuItemRow({
   item,
   pendingAction,
-  additionalItemsAfter,
-  renderAdditionalItems,
+  openSubmenuId,
+  onOpenSubmenu,
+  onToggleSubmenu,
+  onHoverLeaf,
   closeMenu,
   onAction,
 }: {
   item: LibraryMenuItem;
   pendingAction: string;
-  additionalItemsAfter: string;
-  renderAdditionalItems?: LibraryItemMenuProps["renderAdditionalItems"];
+  openSubmenuId: string | null;
+  onOpenSubmenu: (id: string) => void;
+  onToggleSubmenu: (id: string) => void;
+  onHoverLeaf: () => void;
   closeMenu: (restoreFocus?: boolean) => void;
   onAction: (event: ReactMouseEvent<HTMLElement>, item: LibraryMenuItem) => void;
 }) {
@@ -301,60 +418,136 @@ function LibraryMenuItemRow({
       {item.sectionTitle}
     </div>
   ) : null;
-  const trailing = item.id === additionalItemsAfter ? renderAdditionalItems?.({ closeMenu }) : null;
 
-  if (Array.isArray(item.submenuItems)) {
+  if (hasSubmenu(item)) {
     return (
       <div>
         {separator}
         {heading}
         <LibraryItemSubmenu
+          id={item.id}
           label={item.label}
           icon={Icon}
           items={item.submenuItems}
+          content={item.submenuContent?.({ closeMenu })}
+          isOpen={openSubmenuId === item.id}
+          onOpen={() => onOpenSubmenu(item.id)}
+          onToggle={() => onToggleSubmenu(item.id)}
           onClose={closeMenu}
+          onAction={onAction}
+          pendingAction={pendingAction}
         />
-        {trailing}
       </div>
     );
   }
-  if (item.to && !item.disabled) {
-    return (
-      <div>
-        {separator}
-        {heading}
-        <RouteLink
-          to={item.to}
-          state={item.state}
-          role="menuitem"
-          className="artist-menu-item"
-          onClick={(event) => {
-            event.stopPropagation();
-            closeMenu();
-          }}
-        >
-          <span className="artist-menu-item__main">
-            {Icon ? <Icon className="artist-icon-sm" /> : null}
-            {item.label}
-          </span>
-        </RouteLink>
-        {trailing}
-      </div>
-    );
-  }
+
   return (
-    <div>
-      {separator}
-      {heading}
-      <LibraryMenuActionButton item={item} pendingAction={pendingAction} onAction={onAction} />
-      {trailing}
-    </div>
+    <LibraryMenuLeafRow
+      item={item}
+      pendingAction={pendingAction}
+      closeMenu={closeMenu}
+      onAction={onAction}
+      onPointerEnter={(event) => {
+        if (event.pointerType === "mouse") onHoverLeaf();
+      }}
+    />
   );
+}
+
+function MobileSubmenuView({
+  submenu,
+  pendingAction,
+  onBack,
+  closeMenu,
+  onAction,
+}: {
+  submenu: LibraryMenuItem;
+  pendingAction: string;
+  onBack: () => void;
+  closeMenu: (restoreFocus?: boolean) => void;
+  onAction: (event: ReactMouseEvent<HTMLElement>, item: LibraryMenuItem) => void;
+}) {
+  return (
+    <>
+      <button
+        type="button"
+        className="artist-menu-item artist-menu-submenu__back"
+        onClick={(event) => {
+          event.stopPropagation();
+          onBack();
+        }}
+      >
+        <span className="artist-menu-item__main">
+          <ChevronLeft className="artist-icon-sm" aria-hidden="true" />
+          {submenu.label}
+        </span>
+      </button>
+      <div className="native-library-item-menu__separator" />
+      {submenu.submenuContent
+        ? submenu.submenuContent({ closeMenu })
+        : (submenu.submenuItems ?? []).map((subItem) => (
+            <LibraryMenuLeafRow
+              key={subItem.id}
+              item={subItem}
+              pendingAction={pendingAction}
+              closeMenu={closeMenu}
+              onAction={onAction}
+            />
+          ))}
+    </>
+  );
+}
+
+function handleSubmenuArrowKeys({
+  event,
+  active,
+  submenuPanel,
+  menuEl,
+  setOpenSubmenuId,
+  focusSubmenuFirstItem,
+}: {
+  event: ReactKeyboardEvent<HTMLDivElement>;
+  active: HTMLElement | null;
+  submenuPanel: HTMLElement | null;
+  menuEl: HTMLDivElement | null;
+  setOpenSubmenuId: (id: string | null) => void;
+  focusSubmenuFirstItem: (id: string) => void;
+}) {
+  if (event.key === "ArrowRight" && !submenuPanel && active) {
+    const triggerId = active.getAttribute("data-submenu-trigger");
+    if (!triggerId) return false;
+    event.preventDefault();
+    event.stopPropagation();
+    setOpenSubmenuId(triggerId);
+    focusSubmenuFirstItem(triggerId);
+    return true;
+  }
+  if (event.key === "ArrowLeft" && submenuPanel) {
+    event.preventDefault();
+    event.stopPropagation();
+    const parentId = submenuPanel.closest("[data-submenu-id]")?.getAttribute("data-submenu-id");
+    setOpenSubmenuId(null);
+    if (parentId) {
+      menuEl
+        ?.querySelector<HTMLElement>(`[data-submenu-trigger="${parentId}"]`)
+        ?.focus({ preventScroll: true });
+    }
+    return true;
+  }
+  return false;
+}
+
+function findActiveMobileSubmenu(
+  isMobile: boolean,
+  openSubmenuId: string | null,
+  items: LibraryMenuItem[],
+) {
+  if (!isMobile || !openSubmenuId) return null;
+  return items.find((item) => item.id === openSubmenuId && hasSubmenu(item)) ?? null;
 }
 
 const LIBRARY_MENU_DEFAULTS = {
   items: [] as LibraryMenuItem[],
-  additionalItemsAfter: "",
   triggerClassName: "native-library-item-menu__trigger",
   disabled: false,
   contextMenu: true,
@@ -368,8 +561,6 @@ export const LibraryItemMenu = forwardRef(function LibraryItemMenu(
   const {
     label,
     items,
-    additionalItemsAfter,
-    renderAdditionalItems,
     onMenuOpen,
     triggerIcon = <MoreVertical aria-hidden="true" />,
     triggerText,
@@ -382,19 +573,46 @@ export const LibraryItemMenu = forwardRef(function LibraryItemMenu(
     tooltipPlacement,
   } = { ...LIBRARY_MENU_DEFAULTS, ...rawProps };
   const [open, setOpen] = useState(false);
+  const [openSubmenuId, setOpenSubmenuId] = useState<string | null>(null);
   const [pendingAction, setPendingAction] = useState("");
   const [anchor, setAnchor] = useState<MenuAnchor | null>(null);
   const [position, setPosition] = useState<{ left: number; top: number } | null>(null);
   const [submenuSide, setSubmenuSide] = useState<"left" | "right">("right");
+  const isMobile = useMediaQuery("(max-width: 767px)");
   const menuRootRef = useRef<HTMLDivElement>(null);
   const menuRef = useRef<HTMLDivElement>(null);
   const triggerRef = useRef<HTMLButtonElement>(null);
   const registeredCloserRef = useRef<(() => void) | null>(null);
 
+  const activeMobileSubmenu = findActiveMobileSubmenu(isMobile, openSubmenuId, items);
+  const prevMobileSubmenuIdRef = useRef<string | null>(null);
+
+  useEffect(() => {
+    if (!open || !isMobile) {
+      prevMobileSubmenuIdRef.current = null;
+      return;
+    }
+    const nextId = activeMobileSubmenu?.id ?? null;
+    const prevId = prevMobileSubmenuIdRef.current;
+    prevMobileSubmenuIdRef.current = nextId;
+    if (nextId === prevId) return;
+    window.requestAnimationFrame(() => {
+      if (nextId) {
+        const first = getDirectMenuItems(menuRef.current, false)[0];
+        (first || menuRef.current)?.focus({ preventScroll: true });
+      } else if (prevId) {
+        menuRef.current
+          ?.querySelector<HTMLElement>(`[data-submenu-trigger="${prevId}"]`)
+          ?.focus({ preventScroll: true });
+      }
+    });
+  }, [activeMobileSubmenu?.id, isMobile, open]);
+
   const closeMenu = useCallback((restoreFocus = true) => {
     const registeredCloser = registeredCloserRef.current;
     const ownsActiveMenu = registeredCloser !== null && activeMenuCloser === registeredCloser;
     setOpen(false);
+    setOpenSubmenuId(null);
     setAnchor(null);
     setPosition(null);
     setSubmenuSide("right");
@@ -415,6 +633,7 @@ export const LibraryItemMenu = forwardRef(function LibraryItemMenu(
       registeredCloserRef.current = closer;
       activeMenuCloser = closer;
       setAnchor(nextAnchor);
+      setOpenSubmenuId(null);
       setSubmenuSide("right");
       setPosition({
         left: nextAnchor.kind === "context" ? nextAnchor.x : nextAnchor.right,
@@ -522,6 +741,16 @@ export const LibraryItemMenu = forwardRef(function LibraryItemMenu(
       if (event.key !== "Escape") return;
       event.preventDefault();
       event.stopPropagation();
+      if (openSubmenuId) {
+        const prevId = openSubmenuId;
+        setOpenSubmenuId(null);
+        window.requestAnimationFrame(() => {
+          menuRef.current
+            ?.querySelector<HTMLElement>(`[data-submenu-trigger="${prevId}"]`)
+            ?.focus({ preventScroll: true });
+        });
+        return;
+      }
       closeMenu();
     };
     const closeOnViewportChange = () => closeMenu(false);
@@ -551,7 +780,7 @@ export const LibraryItemMenu = forwardRef(function LibraryItemMenu(
       window.removeEventListener("resize", closeOnViewportChange);
       window.removeEventListener("scroll", handleScroll, true);
     };
-  }, [anchor, closeMenu, open]);
+  }, [anchor, closeMenu, open, openSubmenuId]);
 
   useEffect(() => {
     return () => {
@@ -566,9 +795,7 @@ export const LibraryItemMenu = forwardRef(function LibraryItemMenu(
     if (!open) return;
     const panel = menuRef.current;
     if (!panel) return;
-    const firstItem = [...panel.querySelectorAll<HTMLElement>(MENU_ITEM_SELECTOR)].find(
-      (button) => !button.closest(".artist-menu-submenu"),
-    );
+    const firstItem = getDirectMenuItems(panel, true)[0];
     (firstItem || panel).focus({ preventScroll: true });
   }, [open]);
 
@@ -627,17 +854,41 @@ export const LibraryItemMenu = forwardRef(function LibraryItemMenu(
     }
   };
 
+  const focusSubmenuFirstItem = (submenuId: string) => {
+    window.requestAnimationFrame(() => {
+      const subPanel = menuRef.current?.querySelector<HTMLElement>(
+        `[data-submenu-id="${submenuId}"] .artist-menu-submenu__panel`,
+      );
+      const first = getDirectMenuItems(subPanel ?? null, false)[0];
+      first?.focus({ preventScroll: true });
+    });
+  };
+
   const handleMenuKeyDown = (event: ReactKeyboardEvent<HTMLDivElement>) => {
+    const active = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    const submenuPanel = active?.closest<HTMLElement>(".artist-menu-submenu__panel") ?? null;
+    if (
+      handleSubmenuArrowKeys({
+        event,
+        active,
+        submenuPanel,
+        menuEl: menuRef.current,
+        setOpenSubmenuId,
+        focusSubmenuFirstItem,
+      })
+    ) {
+      return;
+    }
+
     const keys = ["ArrowDown", "ArrowUp", "Home", "End"];
     if (!keys.includes(event.key)) return;
-    const buttons = [
-      ...(menuRef.current?.querySelectorAll<HTMLElement>(MENU_ITEM_SELECTOR) || []),
-    ].filter((button) => button.checkVisibility());
+    const buttons = submenuPanel
+      ? getDirectMenuItems(submenuPanel, false)
+      : getDirectMenuItems(menuRef.current, true);
     if (!buttons.length) return;
     event.preventDefault();
     event.stopPropagation();
-    const active = document.activeElement;
-    const current = active instanceof HTMLElement ? buttons.indexOf(active) : -1;
+    const current = active ? buttons.indexOf(active) : -1;
     const next = {
       ArrowDown: (current + 1) % buttons.length,
       ArrowUp: (current - 1 + buttons.length) % buttons.length,
@@ -681,26 +932,37 @@ export const LibraryItemMenu = forwardRef(function LibraryItemMenu(
               ref={menuRef}
               className={`native-library-item-menu__panel${submenuSide === "left" ? " is-submenu-left" : ""}`}
               role="menu"
-              aria-label={menuLabel}
+              aria-label={activeMobileSubmenu ? activeMobileSubmenu.label : menuLabel}
               tabIndex={-1}
               style={{ left: position.left, top: position.top }}
               onClick={(event) => event.stopPropagation()}
               onKeyDown={handleMenuKeyDown}
             >
-              {items.map((item) => (
-                <LibraryMenuItemRow
-                  key={item.id}
-                  item={item}
+              {activeMobileSubmenu ? (
+                <MobileSubmenuView
+                  submenu={activeMobileSubmenu}
                   pendingAction={pendingAction}
-                  additionalItemsAfter={additionalItemsAfter}
-                  renderAdditionalItems={renderAdditionalItems}
+                  onBack={() => setOpenSubmenuId(null)}
                   closeMenu={closeMenu}
                   onAction={handleAction}
                 />
-              ))}
-              {!items.some((item) => item.id === additionalItemsAfter) ? (
-                <AdditionalMenuItems render={renderAdditionalItems} closeMenu={closeMenu} />
-              ) : null}
+              ) : (
+                items.map((item) => (
+                  <LibraryMenuItemRow
+                    key={item.id}
+                    item={item}
+                    pendingAction={pendingAction}
+                    openSubmenuId={openSubmenuId}
+                    onOpenSubmenu={setOpenSubmenuId}
+                    onToggleSubmenu={(id) =>
+                      setOpenSubmenuId((current) => (current === id ? null : id))
+                    }
+                    onHoverLeaf={() => setOpenSubmenuId(null)}
+                    closeMenu={closeMenu}
+                    onAction={handleAction}
+                  />
+                ))
+              )}
             </div>,
             document.body,
           )

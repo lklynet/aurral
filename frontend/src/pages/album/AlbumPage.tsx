@@ -15,7 +15,11 @@ import {
   CollectionPage,
   CollectionPlayButtons,
 } from "../../components/CollectionHeader";
-import { LibraryItemMenu, type LibraryMenuItem } from "../../components/LibraryItemMenu";
+import {
+  groupMenuItems,
+  LibraryItemMenu,
+  type LibraryMenuItem,
+} from "../../components/LibraryItemMenu";
 import RouteLink from "../../components/RouteLink";
 import {
   SkeletonShape,
@@ -206,11 +210,10 @@ function buildLibraryRowMenu(
   previewQueueItems: LibraryMenuItem[],
 ): TrackListRow["menu"] | undefined {
   if (!previewQueueItems.length || !rowMenu) return undefined;
-  const existing = (rowMenu.items || []).filter((item) => item.id !== "play");
+  const existing = rowMenu.items || [];
   return {
     ...rowMenu,
-    items: [...previewQueueItems, ...existing],
-    additionalItemsAfter: previewQueueItems.at(-1)?.id,
+    items: groupMenuItems(previewQueueItems, existing),
   };
 }
 
@@ -472,15 +475,21 @@ function buildAlbumMenuItems(params: {
   releaseTracks: ReleaseGroupTrack[];
 }): LibraryMenuItem[] {
   if (params.libraryAlbum) {
-    return [
-      ...params.actions.collectionQueueItems(params.loadAlbumDetail, !params.albumPlayable, {
-        seed: { albumIds: [String(params.libraryAlbum.id)] },
-        label: params.libraryAlbum.title || "Album",
-      }),
-      ...params.actions.albumMenuItems(params.libraryAlbum, params.libraryArtist, {
-        extra: params.albumMonitoringMenuItem ? [params.albumMonitoringMenuItem] : [],
-      }),
-    ];
+    return params.actions.albumMenuItems(params.libraryAlbum, params.libraryArtist, {
+      queueItems: params.actions.collectionQueueItems(
+        params.loadAlbumDetail,
+        !params.albumPlayable,
+        {
+          seed: { albumIds: [String(params.libraryAlbum.id)] },
+          label: params.libraryAlbum.title || "Album",
+        },
+      ),
+      addToPlaylistItem: params.actions.albumAddToPlaylistItem(
+        params.libraryAlbum,
+        params.loadAlbumDetail,
+      ),
+      monitoringItem: params.albumMonitoringMenuItem,
+    });
   }
   return [
     ...params.getQueueItems(params.preview.getQueueTracks(), { source: params.playbackSource }),
@@ -786,7 +795,6 @@ function AlbumHeaderActions({
   downloadBusy,
   showLibraryPill,
   libraryDisplayLabel,
-  loadAlbumDetail,
   menuItems,
 }: {
   title: string;
@@ -810,7 +818,6 @@ function AlbumHeaderActions({
   downloadBusy: boolean;
   showLibraryPill: boolean;
   libraryDisplayLabel: string | null;
-  loadAlbumDetail: () => Promise<{ tracks: LibraryTrack[]; lookup: null }>;
   menuItems: LibraryMenuItem[];
 }) {
   const playProps = buildAlbumPlayButtonProps({
@@ -860,7 +867,7 @@ function AlbumHeaderActions({
       ) : null}
       <LibraryItemMenu
         label={title || "Album"}
-        {...(libraryAlbum ? actions.albumMenuProps(libraryAlbum, loadAlbumDetail) : {})}
+        onMenuOpen={libraryAlbum ? actions.loadStaticPlaylists : undefined}
         items={menuItems}
       />
     </>
@@ -1678,7 +1685,6 @@ function AlbumPage() {
             downloadBusy={downloadBusy}
             showLibraryPill={view.status.showLibraryPill}
             libraryDisplayLabel={view.status.libraryDisplay.label}
-            loadAlbumDetail={loadAlbumDetail}
             menuItems={buildAlbumMenuItems({
               libraryAlbum: lib.libraryAlbum,
               libraryArtist: lib.libraryArtist,

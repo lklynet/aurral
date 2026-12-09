@@ -15,7 +15,11 @@ import { DotLoader } from "../../../components/DotLoader";
 import { getDiscoveryFeedbackLabel } from "../../../utils/discoveryFeedback";
 import TooltipButton from "../../../components/TooltipButton";
 import { ArtistMonitoringButtons } from "../../../components/ArtistMonitoringButtons";
-import { LibraryItemMenu, type LibraryMenuItem } from "../../../components/LibraryItemMenu";
+import {
+  groupMenuItems,
+  LibraryItemMenu,
+  type LibraryMenuItem,
+} from "../../../components/LibraryItemMenu";
 import { useShareAction } from "../../../hooks/useShareAction";
 import { useMediaQuery } from "../../../hooks/useMediaQuery.ts";
 import RouteLink from "../../../components/RouteLink";
@@ -95,62 +99,68 @@ function buildArtistMoreItems({
     disabled: !!tasteActionPending,
     onSelect: () => onTasteFeedback?.(action),
   });
-  const items: LibraryMenuItem[] = [];
-  if (narrow) {
-    items.push({
-      id: "shuffle",
-      label: "Shuffle",
-      icon: Shuffle,
-      disabled: !canPlayPreviews,
-      onSelect: handlePreviewShuffle,
-    });
-    if (missingDownloads) {
-      items.push({
-        id: "find-missing",
-        label: `Find ${missingDownloads.count} missing album${missingDownloads.count === 1 ? "" : "s"}`,
-        icon: RefreshCw,
-        disabled: missingDownloads.pending,
-        onSelect: missingDownloads.onFind,
-      });
-    }
-  }
-  items.push({
-    id: "share",
-    label: "Share artist",
-    icon: Share,
-    disabled: !artistName,
-    separatorBefore: narrow,
-    onSelect: () => share({ kind: "artist", artistMbid: mbid, artistName }, artistName),
-  });
-  if (onTasteFeedback) {
-    items.push(
+  const narrowItems: LibraryMenuItem[] = narrow
+    ? [
+        {
+          id: "shuffle",
+          label: "Shuffle",
+          icon: Shuffle,
+          disabled: !canPlayPreviews,
+          onSelect: handlePreviewShuffle,
+        },
+        ...(missingDownloads
+          ? [
+              {
+                id: "find-missing",
+                label: `Find ${missingDownloads.count} missing album${missingDownloads.count === 1 ? "" : "s"}`,
+                icon: RefreshCw,
+                disabled: missingDownloads.pending,
+                onSelect: missingDownloads.onFind,
+              },
+            ]
+          : []),
+      ]
+    : [];
+  const feedbackItems: LibraryMenuItem[] = onTasteFeedback
+    ? [
+        feedbackItem("more_like_this", ThumbsUp, getDiscoveryFeedbackLabel("more_like_this")),
+        feedbackItem("less_like_this", ThumbsDown, getDiscoveryFeedbackLabel("less_like_this")),
+        {
+          ...feedbackItem(
+            "block_artist",
+            Ban,
+            tasteFeedbackUsed.block_artist
+              ? "Unblock artist"
+              : getDiscoveryFeedbackLabel("block_artist"),
+          ),
+          checked: undefined,
+          danger: !tasteFeedbackUsed.block_artist,
+        },
+      ]
+    : [];
+  return groupMenuItems(
+    narrowItems,
+    [
       {
-        ...feedbackItem("more_like_this", ThumbsUp, getDiscoveryFeedbackLabel("more_like_this")),
-        separatorBefore: true,
+        id: "share",
+        label: "Share",
+        icon: Share,
+        disabled: !artistName,
+        onSelect: () => share({ kind: "artist", artistMbid: mbid, artistName }, artistName),
       },
-      feedbackItem("less_like_this", ThumbsDown, getDiscoveryFeedbackLabel("less_like_this")),
-      {
-        ...feedbackItem(
-          "block_artist",
-          Ban,
-          tasteFeedbackUsed.block_artist
-            ? "Unblock artist"
-            : getDiscoveryFeedbackLabel("block_artist"),
-        ),
-        checked: undefined,
-      },
-    );
-  }
-  if (onEditIds) {
-    items.push({
-      id: "edit-ids",
-      label: "Edit IDs",
-      icon: Pencil,
-      separatorBefore: true,
-      onSelect: onEditIds,
-    });
-  }
-  return items;
+    ],
+    feedbackItems,
+    [
+      onEditIds
+        ? {
+            id: "edit-ids",
+            label: "Edit IDs",
+            icon: Pencil,
+            onSelect: onEditIds,
+          }
+        : null,
+    ],
+  );
 }
 
 function PlayButtonIcon({ buildingQueue, playing }: { buildingQueue: boolean; playing: boolean }) {

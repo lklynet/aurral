@@ -174,16 +174,7 @@ function buildSongQueueItems(
   getQueueItems: ReturnType<typeof useQueueTrackActions>,
 ): QueueMenuItem[] {
   if (!playback) return [];
-  return [
-    {
-      id: "play",
-      label: playback.verb,
-      icon: playback.playing ? Pause : Play,
-      disabled: false,
-      onSelect: playback.toggle,
-    },
-    ...getQueueItems(playback.track),
-  ];
+  return getQueueItems(playback.track);
 }
 
 function SongRow({
@@ -201,7 +192,7 @@ function SongRow({
   const albumLink = album ? getTrackAlbumLink(song) : null;
   const queueItems = buildSongQueueItems(playback, getQueueItems);
   return (
-    <div className="search-song" role="listitem">
+    <div className="search-song" role="listitem" data-library-menu-target>
       <SongCover song={song} playback={playback} />
       <div className="search-song__copy">
         <span className="search-song__title">

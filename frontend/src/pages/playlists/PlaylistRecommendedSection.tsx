@@ -15,7 +15,11 @@ import {
   RefreshCw,
   User,
 } from "../../components/icons";
-import { LibraryItemMenu, type LibraryMenuItem } from "../../components/LibraryItemMenu";
+import {
+  groupMenuItems,
+  LibraryItemMenu,
+  type LibraryMenuItem,
+} from "../../components/LibraryItemMenu";
 import PreviewChip from "../../components/PreviewChip";
 import RouteLink from "../../components/RouteLink";
 import { SkeletonStatus } from "../../components/Skeletons";
@@ -235,67 +239,75 @@ function RecommendedRow({
   const artistLink = getArtistLink(track);
   const albumLink = getAlbumLink(track);
 
-  const menuItems = useMemo((): LibraryMenuItem[] => {
-    const items: LibraryMenuItem[] = [];
-    if (track.streamUrl) {
-      items.push(
-        {
-          id: "play-next",
-          label: "Play next",
-          icon: ListStart,
-          onSelect: onQueueNext,
-        },
-        {
-          id: "add-to-queue",
-          label: "Add to queue",
-          icon: ListEnd,
-          onSelect: onAddToQueue,
-        },
-      );
-    }
-    if (artistLink) {
-      items.push({
-        id: "artist",
-        label: "Go to artist",
-        icon: User,
-        separatorBefore: items.length > 0,
-        onSelect: () =>
-          navigate(artistLink.to, artistLink.state ? { state: artistLink.state } : undefined),
-      });
-    }
-    if (albumLink) {
-      items.push({
-        id: "album",
-        label: "Go to album",
-        icon: Music,
-        onSelect: () =>
-          navigate(albumLink.to, albumLink.state ? { state: albumLink.state } : undefined),
-      });
-    }
-    if (!track.libraryOwned && canDownload) {
-      items.push({
-        id: "download",
-        label: "Download to Library",
-        icon: Download,
-        separatorBefore: items.length > 0,
-        onSelect: onDownload,
-      });
-    }
-    return items;
-  }, [
-    albumLink,
-    artistLink,
-    canDownload,
-    navigate,
-    onAddToQueue,
-    onDownload,
-    onQueueNext,
-    track.libraryOwned,
-    track.streamUrl,
-  ]);
+  const menuItems = useMemo(
+    (): LibraryMenuItem[] =>
+      groupMenuItems(
+        track.streamUrl
+          ? [
+              {
+                id: "play-next",
+                label: "Play next",
+                icon: ListStart,
+                onSelect: onQueueNext,
+              },
+              {
+                id: "add-to-queue",
+                label: "Add to queue",
+                icon: ListEnd,
+                onSelect: onAddToQueue,
+              },
+            ]
+          : [],
+        [
+          !track.libraryOwned && canDownload
+            ? {
+                id: "download",
+                label: "Add to library",
+                icon: Download,
+                onSelect: onDownload,
+              }
+            : null,
+          artistLink
+            ? {
+                id: "artist",
+                label: "Go to artist",
+                icon: User,
+                onSelect: () =>
+                  navigate(
+                    artistLink.to,
+                    artistLink.state ? { state: artistLink.state } : undefined,
+                  ),
+              }
+            : null,
+          albumLink
+            ? {
+                id: "album",
+                label: "Go to album",
+                icon: Music,
+                onSelect: () =>
+                  navigate(albumLink.to, albumLink.state ? { state: albumLink.state } : undefined),
+              }
+            : null,
+        ],
+      ),
+    [
+      albumLink,
+      artistLink,
+      canDownload,
+      navigate,
+      onAddToQueue,
+      onDownload,
+      onQueueNext,
+      track.libraryOwned,
+      track.streamUrl,
+    ],
+  );
 
   return (
-    <div className={`playlist-recommended__row${active ? " is-active" : ""}`}>
+    <div
+      className={`playlist-recommended__row${active ? " is-active" : ""}`}
+      data-library-menu-target
+    >
       <RecommendedCover track={track} active={active} playing={playing} onPlay={onPlay} />
       <div className="playlist-recommended__main">
         <div className="playlist-recommended__title">{track.trackName}</div>
@@ -331,7 +343,7 @@ function RecommendedRow({
           {adding ? <DotLoader size="sm" label={null} /> : "Add"}
         </button>
         {menuItems.length > 0 ? (
-          <LibraryItemMenu label={track.trackName} contextMenu={false} items={menuItems} />
+          <LibraryItemMenu label={track.trackName} items={menuItems} />
         ) : null}
       </div>
     </div>
