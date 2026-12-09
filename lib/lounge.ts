@@ -85,6 +85,7 @@ export type LoungeSnapshot = {
   inviteUrl?: string | null;
   tunnelState?: string;
   hostClientId?: string | null;
+  browse?: boolean;
 };
 
 export type LoungeGuestSearchResult = {
@@ -95,6 +96,47 @@ export type LoungeGuestSearchResult = {
   artist: string;
   album: string;
   durationMs: number | null;
+};
+
+export type LoungeBrowseArtist = {
+  artistId: number;
+  name: string;
+  albumCount: number;
+};
+
+export type LoungeBrowseAlbum = {
+  albumId: number;
+  artistId: number;
+  title: string;
+  artist: string;
+  year: number | null;
+  trackCount: number;
+};
+
+export type LoungeBrowseTrack = LoungeGuestSearchResult & {
+  discNumber: number | null;
+  trackNumber: number | null;
+};
+
+export type LoungeSearchResponse = {
+  results: LoungeGuestSearchResult[];
+  artists: LoungeBrowseArtist[];
+  albums: LoungeBrowseAlbum[];
+};
+
+export type LoungeAlbumPage = {
+  albums: LoungeBrowseAlbum[];
+  nextOffset: number | null;
+};
+
+export type LoungeArtistPage = {
+  artists: LoungeBrowseArtist[];
+  nextOffset: number | null;
+};
+
+export type LoungeAlbumDetail = {
+  album: LoungeBrowseAlbum;
+  tracks: LoungeBrowseTrack[];
 };
 
 export type LoungeEndReason = "ended" | "kicked" | "host_disconnected";
