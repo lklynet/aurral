@@ -123,6 +123,34 @@ const guestQueueSchema = v.object({
   trackId: v.pipe(v.number(), v.integer(), v.minValue(1)),
 });
 
+const optionalNonNegIntQuery = (fallback: number) =>
+  v.optional(
+    v.pipe(
+      v.string(),
+      v.transform((value) => {
+        const parsed = Number.parseInt(value, 10);
+        return Number.isSafeInteger(parsed) && parsed >= 0 ? parsed : fallback;
+      }),
+      v.number(),
+    ),
+    String(fallback),
+  );
+
+const guestSearchQuerySchema = v.object({
+  q: v.optional(v.pipe(v.string(), v.maxLength(200)), ""),
+  limit: optionalNonNegIntQuery(12),
+});
+
+const guestPageQuerySchema = v.object({
+  offset: optionalNonNegIntQuery(0),
+  limit: optionalNonNegIntQuery(12),
+});
+
+const guestArtistsQuerySchema = v.object({
+  offset: optionalNonNegIntQuery(0),
+  limit: optionalNonNegIntQuery(24),
+});
+
 function readGuestToken(c: Context<AppEnv>) {
   const auth = c.req.header("authorization") || "";
   if (auth.toLowerCase().startsWith("bearer ")) return auth.slice(7).trim();
@@ -276,17 +304,59 @@ export function createShareApp() {
         },
       });
     })
-    .get("/share/lounge/:token/search", (c) => {
-      const query = c.req.query("q") || "";
-      const limit = Number.parseInt(c.req.query("limit") || "20", 10);
+    .get("/share/lounge/:token/search", validate("query", guestSearchQuerySchema), (c) => {
+      const { q, limit } = c.req.valid("query");
       try {
-        const results = loungeService.searchAsGuest(
-          c.req.param("token"),
-          readGuestToken(c),
-          query,
-          Number.isFinite(limit) ? limit : 20,
+        return c.json(
+          loungeService.searchLibraryAsGuest(c.req.param("token"), readGuestToken(c), q, limit),
         );
-        return c.json({ results });
+      } catch (error) {
+        return handleShareLoungeError(c, error);
+      }
+    })
+    .get("/share/lounge/:token/albums", validate("query", guestPageQuerySchema), (c) => {
+      const { offset, limit } = c.req.valid("query");
+      try {
+        return c.json(
+          loungeService.getGuestRecentAlbums(
+            c.req.param("token"),
+            readGuestToken(c),
+            offset,
+            limit,
+          ),
+        );
+      } catch (error) {
+        return handleShareLoungeError(c, error);
+      }
+    })
+    .get("/share/lounge/:token/artists", validate("query", guestArtistsQuerySchema), (c) => {
+      const { offset, limit } = c.req.valid("query");
+      try {
+        return c.json(
+          loungeService.getGuestArtists(c.req.param("token"), readGuestToken(c), offset, limit),
+        );
+      } catch (error) {
+        return handleShareLoungeError(c, error);
+      }
+    })
+    .get("/share/lounge/:token/artists/:artistId/albums", (c) => {
+      const artistId = Number.parseInt(c.req.param("artistId"), 10);
+      if (!Number.isSafeInteger(artistId) || artistId < 1) return notFound(c);
+      try {
+        return c.json(
+          loungeService.getGuestArtistAlbums(c.req.param("token"), readGuestToken(c), artistId),
+        );
+      } catch (error) {
+        return handleShareLoungeError(c, error);
+      }
+    })
+    .get("/share/lounge/:token/albums/:albumId", (c) => {
+      const albumId = Number.parseInt(c.req.param("albumId"), 10);
+      if (!Number.isSafeInteger(albumId) || albumId < 1) return notFound(c);
+      try {
+        return c.json(
+          loungeService.getGuestAlbumDetail(c.req.param("token"), readGuestToken(c), albumId),
+        );
       } catch (error) {
         return handleShareLoungeError(c, error);
       }
@@ -329,7 +399,7 @@ export function createShareApp() {
         );
         if (!allowed) return notFound(c);
         const width = Number(c.req.query("w") ?? "") || 0;
-        const art = await getLibraryArtwork("album", String(albumId), width);
+        const art = await getLibraryArtwork("album", String(albumId), width, { localOnly: true });
         if (!art) return notFound(c);
         const sent = await sendViaNode(c, sendFile, art.filePath, {
           contentType: art.contentType,

@@ -128,3 +128,15 @@ export async function enqueueLoungeTrack(id: string, albumId: number, trackId: n
   );
   return lounge;
 }
+
+export async function enqueueLoungeTracks(
+  id: string,
+  tracks: { albumId: number; trackId: number }[],
+) {
+  return parseResponse(
+    loungeClient[":id"].queue.batch.$post({
+      param: { id },
+      json: { tracks },
+    }),
+  );
+}

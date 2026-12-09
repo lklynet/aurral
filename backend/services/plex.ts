@@ -217,16 +217,57 @@ async function musicSectionFor(server: PlexServer, folder: string) {
   };
 }
 
-async function plexPlaylistKeys(server: PlexServer, title: string) {
+type PlexPlaylist = { title: string; ratingKey: string; guid: string; smart: boolean };
+
+async function plexAudioPlaylists(server: PlexServer): Promise<PlexPlaylist[]> {
   const { data } = await http.get(`${server.url}/playlists`, {
     query: { playlistType: "audio" },
     headers: plexHeaders(server.token),
     timeoutMs: TIMEOUT_MS,
   });
-  return unknownList(object(object(data).MediaContainer).Metadata)
-    .map(object)
-    .filter((playlist) => playlist.title === title && playlist.smart !== true)
-    .map((playlist) => text(playlist.ratingKey));
+  return unknownList(object(object(data).MediaContainer).Metadata).map((entry) => {
+    const playlist = object(entry);
+    return {
+      title: text(playlist.title),
+      ratingKey: text(playlist.ratingKey),
+      guid: text(playlist.guid),
+      smart: playlist.smart === true,
+    };
+  });
+}
+
+async function plexPlaylistKeys(server: PlexServer, title: string) {
+  return (await plexAudioPlaylists(server))
+    .filter((playlist) => playlist.title === title && !playlist.smart)
+    .map((playlist) => playlist.ratingKey);
+}
+
+function guidTarget(guid: string) {
+  const separator = guid.indexOf("://");
+  const target = separator === -1 ? guid : guid.slice(separator + 3);
+  try {
+    return decodeURIComponent(target).replaceAll("\\", "/");
+  } catch {
+    return target.replaceAll("\\", "/");
+  }
+}
+
+// Plex keys an uploaded playlist by the file it read, so the old unstaged upload
+// and the staged one are different playlists. Remove the unstaged copy by its
+// guid, never by title, because a hand-made Plex playlist can share the name.
+async function removeUnstagedPlaylistCopy(server: PlexServer, filePath: string) {
+  const name = path.basename(filePath);
+  const oldTarget = `${path.basename(path.dirname(filePath))}/${name}`;
+  for (const playlist of await plexAudioPlaylists(server)) {
+    if (playlist.smart || !playlist.ratingKey || !playlist.guid) continue;
+    const target = guidTarget(playlist.guid);
+    const matches = target === name || target === oldTarget || target.endsWith(`/${oldTarget}`);
+    if (!matches) continue;
+    await http.delete(`${server.url}/playlists/${encodeURIComponent(playlist.ratingKey)}`, {
+      headers: plexHeaders(server.token),
+      timeoutMs: TIMEOUT_MS,
+    });
+  }
 }
 
 async function deletePlexPlaylist(server: PlexServer, title: string) {
@@ -258,20 +299,19 @@ async function retriedUploads(incoming: PlaylistFile[], removals: string[]) {
 }
 
 // Plex can't resolve relative `../` entries inside M3U files, so expand them
-// into a temporary hidden copy beside the playlist during upload.
+// into a temporary hidden copy beside the playlist during upload. Always upload
+// that copy, even with nothing to expand, because Plex stores the upload path as
+// the playlist's identity and switching paths creates a second playlist.
 async function withAbsolutePlaylistFile<T>(
   filePath: string,
   run: (uploadPath: string) => Promise<T>,
 ) {
   const content = await fs.readFile(filePath, "utf8");
   const directory = path.dirname(filePath);
-  const expansion = { hasRelative: false };
   const expanded = content.split(/\r?\n/).map((line) => {
     if (!line || line.startsWith("#") || path.isAbsolute(line)) return line;
-    expansion.hasRelative = true;
     return path.resolve(directory, line);
   });
-  if (!expansion.hasRelative) return run(filePath);
   const stagingDir = path.join(directory, ".plex");
   const stagedPath = path.join(stagingDir, path.basename(filePath));
   await fs.mkdir(stagingDir, { recursive: true });
@@ -308,6 +348,12 @@ async function uploadPlaylistsToPlex(
     );
     if (status !== 500) {
       pending.delete(file.path);
+      await removeUnstagedPlaylistCopy(server, file.path).catch((error: unknown) =>
+        logger.info("playlists", "Couldn't remove an old Plex playlist copy", {
+          playlist: file.title,
+          error: String(error),
+        }),
+      );
       continue;
     }
     unmatched = file.title;

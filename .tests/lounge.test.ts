@@ -36,41 +36,48 @@ function seedLibraryTrack(opts: {
   trackTitle: string;
   source?: "aurral" | "readonly" | "friend";
   filePath: string;
+  albumId?: number;
+  artistId?: number;
+  trackNumber?: number;
 }) {
   const source = opts.source ?? "aurral";
   const suffix = Math.random().toString(36).slice(2);
-  const artist = upsertLibraryArtist({
-    identityKey: `artist:${opts.artistName.toLowerCase()}:${suffix}`,
-    name: opts.artistName,
-    sortName: opts.artistName,
-  });
-  const album = upsertLibraryAlbum({
-    identityKey: `album:${opts.albumTitle.toLowerCase()}:${suffix}`,
-    artistId: artist.id,
-    title: opts.albumTitle,
-  });
+  const artistId =
+    opts.artistId ??
+    upsertLibraryArtist({
+      identityKey: `artist:${opts.artistName.toLowerCase()}:${suffix}`,
+      name: opts.artistName,
+      sortName: opts.artistName,
+    }).id;
+  const albumId =
+    opts.albumId ??
+    upsertLibraryAlbum({
+      identityKey: `album:${opts.albumTitle.toLowerCase()}:${suffix}`,
+      artistId,
+      title: opts.albumTitle,
+    }).id;
   const track = upsertLibraryTrack({
     identityKey: `track:${opts.trackTitle.toLowerCase()}:${suffix}`,
     title: opts.trackTitle,
     artistName: opts.artistName,
   });
   linkLibraryAlbumTrack({
-    albumId: album.id,
+    albumId,
     trackId: track.id,
     discNumber: 1,
-    trackNumber: 1,
+    trackNumber: opts.trackNumber ?? 1,
   });
   upsertLibraryMediaFile({
     path: opts.filePath,
     source,
     available: true,
     trackId: track.id,
-    albumId: album.id,
+    albumId,
     format: "mp3",
     size: 1024,
     durationMs: 210_000,
   });
-  return { artistId: artist.id, albumId: album.id, trackId: track.id };
+  return { artistId, albumId, trackId: track.id };
 }
 
 beforeEach(() => {
@@ -167,6 +174,7 @@ describe("lounge service", () => {
       listenerCount: 1,
       isPlaying: true,
       guestQueueEnabled: true,
+      browse: true,
     });
     assert.equal("playback" in (publicInfo as Record<string, unknown>), false);
 
@@ -572,5 +580,167 @@ describe("lounge service", () => {
         }),
       (error: unknown) => error instanceof LoungeError && error.status === 409,
     );
+  });
+
+  it("browses only local library items, enforces queue lock, and supports batch listener enqueue", async () => {
+    const localA = seedLibraryTrack({
+      artistName: "Radiohead",
+      albumTitle: "In Rainbows",
+      trackTitle: "15 Step",
+      source: "aurral",
+      filePath: "/music/radiohead/in-rainbows/01-15-step.mp3",
+    });
+    const localB = seedLibraryTrack({
+      artistName: "Radiohead",
+      albumTitle: "In Rainbows",
+      trackTitle: "Bodysnatchers",
+      source: "readonly",
+      filePath: "/music/radiohead/in-rainbows/02-bodysnatchers.mp3",
+      artistId: localA.artistId,
+      albumId: localA.albumId,
+      trackNumber: 2,
+    });
+    const friendOnSameAlbum = seedLibraryTrack({
+      artistName: "Radiohead",
+      albumTitle: "In Rainbows",
+      trackTitle: "Friend Bonus Track",
+      source: "friend",
+      filePath: "friend://peer1/99/1",
+      artistId: localA.artistId,
+      albumId: localA.albumId,
+      trackNumber: 3,
+    });
+    const friendOnly = seedLibraryTrack({
+      artistName: "Secret Friend Band",
+      albumTitle: "Friend Exclusive",
+      trackTitle: "Private Cut",
+      source: "friend",
+      filePath: "friend://peer1/88/1",
+    });
+
+    const hosted = loungeService.createLounge({
+      hostUserId: 1,
+      hostName: "Lee",
+      hostClientId: "test_ws_host",
+      playback: { currentTrack: null, isPlaying: false, positionMs: 0 },
+      queue: [],
+    });
+    const token = hosted.inviteUrl!.split("/").at(-1)!;
+    const shareApp = createShareApp();
+
+    const infoRes = await shareApp.request(`/share/lounge/${token}`);
+    assert.equal(infoRes.status, 200);
+    const infoBody = (await infoRes.json()) as { browse?: boolean };
+    assert.equal(infoBody.browse, true);
+
+    const joinRes = await shareApp.request(`/share/lounge/${token}/join`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ code: hosted.accessCode, displayName: "Alex" }),
+    });
+    assert.equal(joinRes.status, 200);
+    const { guestToken } = (await joinRes.json()) as { guestToken: string };
+    const authQuery = `guest=${encodeURIComponent(guestToken)}`;
+
+    const recentRes = await shareApp.request(`/share/lounge/${token}/albums?limit=12&${authQuery}`);
+    assert.equal(recentRes.status, 200);
+    const recentBody = (await recentRes.json()) as {
+      albums: Array<{ albumId: number; title: string }>;
+      nextOffset: number | null;
+    };
+    assert.equal(
+      recentBody.albums.some((a) => a.albumId === localA.albumId),
+      true,
+    );
+    assert.equal(
+      recentBody.albums.some((a) => a.albumId === friendOnly.albumId),
+      false,
+    );
+
+    const artistsRes = await shareApp.request(
+      `/share/lounge/${token}/artists?limit=24&${authQuery}`,
+    );
+    assert.equal(artistsRes.status, 200);
+    const artistsBody = (await artistsRes.json()) as {
+      artists: Array<{ artistId: number; name: string }>;
+    };
+    assert.equal(
+      artistsBody.artists.some((a) => a.artistId === localA.artistId),
+      true,
+    );
+    assert.equal(
+      artistsBody.artists.some((a) => a.artistId === friendOnly.artistId),
+      false,
+    );
+
+    const artistAlbumsRes = await shareApp.request(
+      `/share/lounge/${token}/artists/${localA.artistId}/albums?${authQuery}`,
+    );
+    assert.equal(artistAlbumsRes.status, 200);
+    const friendArtistRes = await shareApp.request(
+      `/share/lounge/${token}/artists/${friendOnly.artistId}/albums?${authQuery}`,
+    );
+    assert.equal(friendArtistRes.status, 404);
+
+    const albumRes = await shareApp.request(
+      `/share/lounge/${token}/albums/${localA.albumId}?${authQuery}`,
+    );
+    assert.equal(albumRes.status, 200);
+    const albumBody = (await albumRes.json()) as {
+      tracks: Array<{ trackId: number }>;
+    };
+    assert.deepEqual(
+      albumBody.tracks.map((t) => t.trackId).sort((a, b) => a - b),
+      [localA.trackId, localB.trackId].sort((a, b) => a - b),
+    );
+    assert.equal(
+      albumBody.tracks.some((t) => t.trackId === friendOnSameAlbum.trackId),
+      false,
+    );
+
+    const friendAlbumRes = await shareApp.request(
+      `/share/lounge/${token}/albums/${friendOnly.albumId}?${authQuery}`,
+    );
+    assert.equal(friendAlbumRes.status, 404);
+
+    const searchRes = await shareApp.request(
+      `/share/lounge/${token}/search?q=Radiohead&${authQuery}`,
+    );
+    assert.equal(searchRes.status, 200);
+    const searchBody = (await searchRes.json()) as {
+      results: Array<{ trackId: number }>;
+      artists: Array<{ artistId: number }>;
+      albums: Array<{ albumId: number }>;
+    };
+    assert.equal(
+      searchBody.artists.some((a) => a.artistId === localA.artistId),
+      true,
+    );
+    assert.equal(
+      searchBody.albums.some((a) => a.albumId === localA.albumId),
+      true,
+    );
+
+    loungeService.joinAsUser(hosted.id, { userId: 2, name: "Sam" });
+    const batch = loungeService.enqueueBatchAsUser(hosted.id, 2, [
+      { albumId: localA.albumId, trackId: localA.trackId },
+      { albumId: friendOnly.albumId, trackId: friendOnly.trackId },
+      { albumId: localB.albumId, trackId: localB.trackId },
+    ]);
+    assert.equal(batch.added.length, 2);
+    assert.equal(batch.skipped, 1);
+    assert.equal(batch.lounge.queue.length, 2);
+
+    loungeService.updateSettings(hosted.id, 1, { guestQueueEnabled: false });
+    for (const path of [
+      `/share/lounge/${token}/albums?${authQuery}`,
+      `/share/lounge/${token}/artists?${authQuery}`,
+      `/share/lounge/${token}/artists/${localA.artistId}/albums?${authQuery}`,
+      `/share/lounge/${token}/albums/${localA.albumId}?${authQuery}`,
+      `/share/lounge/${token}/search?q=Radiohead&${authQuery}`,
+    ]) {
+      const lockedRes = await shareApp.request(path);
+      assert.equal(lockedRes.status, 403);
+    }
   });
 });

@@ -145,6 +145,29 @@ test("a scheduled flow still runs without a download source and keeps its tracks
   assert.ok(Number(flowPlaylistConfig.getFlow(flow.id)?.nextRunAt) > Date.now());
 });
 
+test("a flow's next run moves past the artists of the run it replaces", async () => {
+  vi.mocked(flowTrackSource.buildFlowRunPlan).mockRestore();
+  vi.spyOn(flowTrackSource, "_getLibraryArtistKeySet").mockResolvedValue(new Set());
+  vi.spyOn(flowTrackSource, "_getRecommendations").mockImplementation(() => [
+    { name: "First", matchPercent: 90 },
+    { name: "Second", matchPercent: 80 },
+  ]);
+  vi.spyOn(flowTrackSource, "_pickTrack").mockImplementation(async (name) => ({
+    trackName: `${name} Song`,
+  }));
+  const flow = flowPlaylistConfig.createFlow({
+    name: "Rotate",
+    size: 1,
+    mix: { discover: 100, mix: 0, trending: 0, focus: 0, newReleases: 0 },
+  });
+  const run = async () => {
+    await processPlaylistOperation({ kind: "manual-start-flow", flowId: flow.id });
+    return downloadTracker.getByPlaylistType(flow.id).map((job) => job.artistName);
+  };
+
+  assert.deepEqual([...(await run()), ...(await run())].sort(), ["First", "Second"]);
+});
+
 const recipe = {
   size: 10,
   scheduleDays: [1],
