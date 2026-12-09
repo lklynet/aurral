@@ -1098,7 +1098,15 @@ export type LibraryAlbumTrack = LibraryTracksRow &
 type MatchableTrack = Pick<
   LibraryAlbumTrack,
   "id" | "title" | "identity_key" | "disc_number" | "track_number"
->;
+> & { metadata_json?: string | null };
+
+export function trackMatchTitles(track: Pick<MatchableTrack, "title" | "metadata_json">) {
+  const titles = [normalizeText(track.title)].filter(Boolean);
+  const meta = readRawLibraryMetadata(track.metadata_json);
+  const nativeTitle = typeof meta.nativeTitle === "string" ? normalizeText(meta.nativeTitle) : "";
+  if (nativeTitle && !titles.includes(nativeTitle)) titles.push(nativeTitle);
+  return titles;
+}
 
 export const albumTracksStmt = db.prepare<[number], LibraryAlbumTrack>(
   `SELECT track.*, link.disc_number, link.track_number,
@@ -1123,18 +1131,37 @@ export const albumTracksStmt = db.prepare<[number], LibraryAlbumTrack>(
 // tagged one when an untagged copy sits beside it.
 export function matchLibraryAlbumTrack<T extends MatchableTrack>(
   tracks: T[],
-  { title, discNumber, trackNumber }: { title: string; discNumber: number; trackNumber: number },
+  {
+    title,
+    alternateTitles = [],
+    discNumber,
+    trackNumber,
+  }: {
+    title: string;
+    alternateTitles?: readonly string[];
+    discNumber: number;
+    trackNumber: number;
+  },
 ) {
+  const titles = [title, ...alternateTitles].filter(Boolean);
   const same = [
     ...new Map(
       tracks
-        .filter((track) =>
-          track.track_number > 0 && trackNumber > 0
+        .filter((track) => {
+          const entryTitles = trackMatchTitles(track);
+          return track.track_number > 0 && trackNumber > 0
             ? track.track_number === trackNumber &&
-              (track.disc_number || 1) === (discNumber || 1) &&
-              (isSameSong(track.title, title) || isSameSongAtPlace(track.title, title))
-            : isSameSong(track.title, title),
-        )
+                (track.disc_number || 1) === (discNumber || 1) &&
+                entryTitles.some((entryTitle) =>
+                  titles.some(
+                    (candidate) =>
+                      isSameSong(entryTitle, candidate) || isSameSongAtPlace(entryTitle, candidate),
+                  ),
+                )
+            : entryTitles.some((entryTitle) =>
+                titles.some((candidate) => isSameSong(entryTitle, candidate)),
+              );
+        })
         .map((track) => [track.id, track]),
     ).values(),
   ];

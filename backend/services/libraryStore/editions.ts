@@ -88,10 +88,10 @@ export function getLibraryAlbumsToList() {
     .iterate();
   const albumFiles = db.prepare<
     [number],
-    Pick<LibraryTracksRow, "mbid" | "title"> &
+    Pick<LibraryTracksRow, "mbid" | "title" | "metadata_json"> &
       Pick<LibraryMediaFilesRow, "path"> & { mtimeMs: number | null }
   >(
-    `SELECT DISTINCT track.mbid, track.title, media.path, media.mtime_ms AS mtimeMs
+    `SELECT DISTINCT track.mbid, track.title, track.metadata_json, media.path, media.mtime_ms AS mtimeMs
      FROM library_album_tracks AS link
      JOIN library_tracks AS track ON track.id = link.track_id
      JOIN library_media_files AS media ON media.track_id = track.id
@@ -111,7 +111,11 @@ export function getLibraryAlbumsToList() {
         ...album,
         basis,
         filesChanged,
-        files: songs.map(({ mbid, title }) => ({ mbid, title })),
+        files: songs.map(({ mbid, title, metadata_json }) => ({
+          mbid,
+          title,
+          releaseTrackMbid: trackReleaseTrackMbidFromMetadata(metadata_json),
+        })),
       });
     }
   }
@@ -267,6 +271,7 @@ export type ReleaseTrack = Partial<
     | "recordingId"
     | "oldRecordingIds"
     | "title"
+    | "nativeTitle"
     | "artistId"
     | "credits"
     | "durationMs"
@@ -352,18 +357,43 @@ export function trackCreditsFromMetadata(metadataJson: string | null | undefined
   return [];
 }
 
+function trackReleaseTrackMbidFromMetadata(metadataJson: string | null | undefined) {
+  if (!metadataJson) return null;
+  try {
+    const parsed: unknown = JSON.parse(metadataJson);
+    if (!isRecord(parsed) || !isRecord(parsed.tags)) return null;
+    const raw: unknown = parsed.tags.mbReleaseTrackId;
+    const first: unknown = Array.isArray(raw) ? raw[0] : raw;
+    const id = typeof first === "string" ? first.trim().toLowerCase() : "";
+    return id || null;
+  } catch {}
+  return null;
+}
+
+const releaseTrackTitles = (track: Pick<ReleaseTrack, "title" | "nativeTitle">) => [
+  ...new Set([normalizeText(track.title), normalizeText(track.nativeTitle)].filter(Boolean)),
+];
+
+function parseMetadataObject(metadataJson: string | null | undefined): Record<string, unknown> {
+  if (!metadataJson) return {};
+  try {
+    const parsed: unknown = JSON.parse(metadataJson);
+    return isRecord(parsed) ? { ...parsed } : {};
+  } catch {
+    return {};
+  }
+}
+
 function mergeListedTrackMetadata(
   trackId: number,
   existingMetadataJson: string | null | undefined,
-  { durationMs, credits }: { durationMs: number | null; credits: readonly string[] },
+  {
+    durationMs,
+    credits,
+    nativeTitle,
+  }: { durationMs: number | null; credits: readonly string[]; nativeTitle?: string | null },
 ) {
-  let current: Record<string, unknown> = {};
-  if (existingMetadataJson) {
-    try {
-      const parsed: unknown = JSON.parse(existingMetadataJson);
-      if (isRecord(parsed)) current = { ...parsed };
-    } catch {}
-  }
+  const current = parseMetadataObject(existingMetadataJson);
   let changed = false;
   if (durationMs && durationMs > 0 && current.durationMs !== durationMs) {
     current.durationMs = durationMs;
@@ -378,6 +408,10 @@ function mergeListedTrackMetadata(
       current.credits = [...credits];
       changed = true;
     }
+  }
+  if (nativeTitle && current.nativeTitle !== nativeTitle) {
+    current.nativeTitle = nativeTitle;
+    changed = true;
   }
   if (!changed) return false;
   db.prepare<[string, number, number]>(
@@ -448,7 +482,9 @@ export type AlbumRelease = Partial<Pick<NormalizedRelease, "id" | "title" | "tra
 
 type ReleaseGroup = Partial<Pick<NormalizedAlbum, "artistId" | "artists" | "releases">>;
 
-type LibraryAlbumFile = Pick<LibraryTracksRow, "mbid" | "title">;
+type LibraryAlbumFile = Pick<LibraryTracksRow, "mbid" | "title"> & {
+  releaseTrackMbid?: string | null;
+};
 
 // A release's track stands for its recording and the ones MusicBrainz merged
 // into it.
@@ -472,9 +508,16 @@ export function isLibraryAlbumReleaseGroup(
     [group.artistId, ...(group.artists || []).map((artist) => artist.id)].includes(artistMbid);
   const tracks = (group.releases || []).flatMap((release) => release.tracks);
   const holds = (file: LibraryAlbumFile, track: ReleaseTrack) => {
-    const recorded = Boolean(file.mbid && releaseRecordings(track).includes(file.mbid));
+    const releaseTrackId = normalizeText(track.id).toLowerCase();
+    const matchedByReleaseTrack = Boolean(
+      file.releaseTrackMbid && releaseTrackId && file.releaseTrackMbid === releaseTrackId,
+    );
+    const recorded =
+      matchedByReleaseTrack || Boolean(file.mbid && releaseRecordings(track).includes(file.mbid));
     if (own ? recorded : !recorded) return recorded;
-    return isSameSong(track.title, file.title) || isSameSongAtPlace(track.title, file.title);
+    return releaseTrackTitles(track).some(
+      (title) => isSameSong(title, file.title) || isSameSongAtPlace(title, file.title),
+    );
   };
   return files.some((file) => tracks.some((track) => holds(file, track)));
 }
@@ -507,9 +550,14 @@ export function chooseLibraryAlbumRelease(
     const tracks = release.tracks;
     if (!tracks?.length) return [];
     const recordings = new Set(tracks.flatMap(releaseRecordings));
-    const songs = new Set(tracks.map((track) => songKey(track.title)));
-    const holds = files.map((file, index) =>
-      file.mbid ? recordings.has(file.mbid) : songs.has(fileSongs[index] ?? ""),
+    const releaseTrackIds = new Set(
+      tracks.map((track) => normalizeText(track.id).toLowerCase()).filter(Boolean),
+    );
+    const songs = new Set(tracks.flatMap(releaseTrackTitles).map(songKey).filter(Boolean));
+    const holds = files.map(
+      (file, index) =>
+        (file.releaseTrackMbid ? releaseTrackIds.has(file.releaseTrackMbid) : false) ||
+        (file.mbid ? recordings.has(file.mbid) : songs.has(fileSongs[index] ?? "")),
     );
     const closeness = (held: number) => 2 * held - tracks.length;
     const rank = [
@@ -539,7 +587,10 @@ export function chooseLibraryAlbumRelease(
 type PlannedReleaseTrack = {
   mbid: string;
   mbids: string[];
+  releaseTrackId: string | null;
   title: string;
+  alternateTitles: string[];
+  titles: string[];
   discNumber: number;
   trackNumber: number;
   artistName: string | null;
@@ -548,6 +599,9 @@ type PlannedReleaseTrack = {
   durationMs: number | null;
 };
 
+const trackArtistTagInput = (track: ReleaseTrack) =>
+  track.credits?.length ? track.credits.map((entry) => entry.mbid) : (track.artistId ?? null);
+
 function normalizeReleaseTrack(
   track: ReleaseTrack,
   artistNameFor: (track: ReleaseTrack) => string | null,
@@ -555,20 +609,20 @@ function normalizeReleaseTrack(
   const mbid = normalizeText(track.recordingId || track.id);
   const title = normalizeText(track.title);
   if (!mbid || !title) return null;
-  const rawCredits = track.credits;
-  const artistTagInput = rawCredits?.length
-    ? rawCredits.map((entry) => entry.mbid)
-    : (track.artistId ?? null);
-  const rawDuration = track.durationMs != null ? Number(track.durationMs) : 0;
+  const titles = releaseTrackTitles(track);
+  const rawDuration = Number(track.durationMs);
   return {
     mbid,
     mbids: releaseRecordings(track),
+    releaseTrackId: normalizeText(track.id).toLowerCase() || null,
     title,
+    alternateTitles: titles.slice(1),
+    titles,
     discNumber: Number(track.mediumNumber) || 1,
     trackNumber: Number(track.trackPosition || track.trackNumber) || 0,
     artistName: artistNameFor(track),
-    artistMbids: artistMbidsFromTag(artistTagInput),
-    credits: creditNames(rawCredits),
+    artistMbids: artistMbidsFromTag(trackArtistTagInput(track)),
+    credits: creditNames(track.credits),
     durationMs: rawDuration > 0 ? rawDuration : null,
   };
 }
@@ -593,6 +647,16 @@ const isTrackAtPlace = (track: PlannedReleaseTrack) => (entry: LibraryAlbumTrack
 const isTrackRecorded =
   (track: { mbids: readonly (string | null)[] }) => (entry: LibraryAlbumTrack) =>
     track.mbids.includes(entry.mbid);
+
+const isTrackReleaseTrack =
+  (track: Pick<PlannedReleaseTrack, "releaseTrackId">) => (entry: LibraryAlbumTrack) =>
+    Boolean(
+      track.releaseTrackId &&
+      trackReleaseTrackMbidFromMetadata(entry.metadata_json) === track.releaseTrackId,
+    );
+
+const isTrackIdentityMatch = (track: PlannedReleaseTrack) => (entry: LibraryAlbumTrack) =>
+  isTrackRecorded(track)(entry) || isTrackReleaseTrack(track)(entry);
 
 function isCompatibleTrackFile(
   track: PlannedReleaseTrack,
@@ -646,12 +710,17 @@ function matchReleaseTrackPlaces(
   };
   const deferredLegacyEvidence = tracks.some(legacyTrackMissingEvidence);
   const files = () => unused.filter((entry) => entry.has_files);
-  const songs = Map.groupBy(tracks, (track) => songKey(track.title));
+  const songCounts = new Map<string, number>();
+  for (const track of tracks) {
+    for (const key of new Set(track.titles.map(songKey).filter(Boolean))) {
+      songCounts.set(key, (songCounts.get(key) ?? 0) + 1);
+    }
+  }
 
   fill((track) =>
-    files().find((entry) => isTrackRecorded(track)(entry) && isTrackAtPlace(track)(entry)),
+    files().find((entry) => isTrackIdentityMatch(track)(entry) && isTrackAtPlace(track)(entry)),
   );
-  fill((track) => files().find(isTrackRecorded(track)));
+  fill((track) => files().find(isTrackIdentityMatch(track)));
   fill((track) =>
     legacyTrackMissingEvidence(track)
       ? null
@@ -664,15 +733,17 @@ function matchReleaseTrackPlaces(
   );
   fill((track) => {
     if (legacyTrackMissingEvidence(track)) return null;
+    const uniqueKeys = new Set(
+      track.titles.map(songKey).filter((key) => key && songCounts.get(key) === 1),
+    );
+    if (!uniqueKeys.size) return null;
     const named = files().filter(
       (entry) =>
         entry.mbid &&
-        songKey(entry.title) === songKey(track.title) &&
+        uniqueKeys.has(songKey(entry.title)) &&
         isCompatibleTrackFile(track, entry, listedRowFor(track)),
     );
-    return (songs.get(songKey(track.title))?.length ?? 0) === 1 && named.length === 1
-      ? named[0]
-      : null;
+    return named.length === 1 ? named[0] : null;
   });
   fill((track) =>
     unused.find((entry) => isTrackRecorded(track)(entry) && isTrackAtPlace(track)(entry)),
@@ -728,12 +799,13 @@ function reconcileExistingPlacedTrack(
   adopt: boolean,
   moves: TrackPositionMove[],
 ) {
-  const sameRecording = isTrackRecorded(track)(have);
+  const sameRecording = isTrackIdentityMatch(track)(have);
   let updated = syncPlacedTrackRow(album, track, have, sameRecording, adopt);
-  if (sameRecording && (track.durationMs || track.credits.length > 0)) {
+  if (sameRecording && (track.durationMs || track.credits.length > 0 || track.alternateTitles[0])) {
     mergeListedTrackMetadata(have.id, have.metadata_json, {
       durationMs: track.durationMs,
       credits: track.credits,
+      nativeTitle: track.alternateTitles[0] ?? null,
     });
   }
   if (adopt && (have.disc_number !== track.discNumber || have.track_number !== track.trackNumber)) {
@@ -759,12 +831,14 @@ function upsertMissingListedTrack(album: LibraryAlbumsRow, track: PlannedRelease
   const listedMetadata = {
     ...(track.durationMs && { durationMs: track.durationMs }),
     ...(track.credits.length > 0 && { credits: track.credits }),
+    ...(track.alternateTitles[0] && { nativeTitle: track.alternateTitles[0] }),
   };
   if (existing) {
-    if (track.durationMs || track.credits.length > 0) {
+    if (track.durationMs || track.credits.length > 0 || track.alternateTitles[0]) {
       mergeListedTrackMetadata(existing.id, existing.metadata_json, {
         durationMs: track.durationMs,
         credits: track.credits,
+        nativeTitle: track.alternateTitles[0] ?? null,
       });
     }
     return existing;

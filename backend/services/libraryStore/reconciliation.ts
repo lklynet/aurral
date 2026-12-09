@@ -45,6 +45,7 @@ import {
   matchLibraryAlbumTrack,
   removeEmptyLibraryAlbum,
   touchLibraryAlbum,
+  trackMatchTitles,
   unlinkFilelessAlbumTrack,
 } from "./entities.ts";
 import {
@@ -267,6 +268,29 @@ function isLegacyListingMissingEvidence(
   return durationMs == null;
 }
 
+function findUniqueNamedFoldTarget(
+  track: LibraryTrackCopy,
+  targets: readonly LibraryTrackCopy[],
+  left: readonly LibraryTrackCopy[],
+  filled: ReadonlySet<number | undefined>,
+) {
+  const trackKey = songKey(track.title);
+  const songs = new Set(
+    targets
+      .filter((entry) => trackMatchTitles(entry).some((title) => songKey(title) === trackKey))
+      .map((entry) => entry.id),
+  );
+  if (songs.size !== 1) return null;
+  const candidate = targets.find(
+    (entry) => songs.has(entry.id) && !entry.has_files && !filled.has(entry.id),
+  );
+  if (!candidate) return null;
+  const candidateKeys = new Set(trackMatchTitles(candidate).map(songKey).filter(Boolean));
+  return left.filter((other) => candidateKeys.has(songKey(other.title))).length === 1
+    ? candidate
+    : null;
+}
+
 // An untagged copy of a track its album already lists with MusicBrainz IDs
 // is that track: the one at its place, else, for copies numbered another way,
 // as one disc for a release of several, the only one with its title that has
@@ -313,13 +337,11 @@ function planTrackCopyFolds({ id: albumId }: { id: number }) {
   const filled = new Set(folds.map(([, match]) => match?.id));
   const left = folds.filter(([, match]) => !match).map(([track]) => track);
   for (const track of left) {
-    const named = (entry: LibraryTrackCopy) => songKey(entry.title) === songKey(track.title);
-    const songs = new Set(targets.filter(named).map((entry) => entry.id));
-    const match =
-      songs.size === 1 &&
-      left.filter(named).length === 1 &&
-      targets.find((entry) => songs.has(entry.id) && !entry.has_files && !filled.has(entry.id));
-    if (match) folds.push([track, match]);
+    const match = findUniqueNamedFoldTarget(track, targets, left, filled);
+    if (match) {
+      filled.add(match.id);
+      folds.push([track, match]);
+    }
   }
   const moves = [...copies, ...folds].filter(
     (move): move is readonly [LibraryTrackCopy, LibraryTrackCopy] => Boolean(move[1]),
