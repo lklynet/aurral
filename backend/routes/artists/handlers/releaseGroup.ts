@@ -133,25 +133,29 @@ type ReleaseLike =
   | null
   | undefined;
 
-function extractReleaseLabels(release: ReleaseLike) {
-  if (!release) return [];
-  if (release.labels.length > 0) {
-    const byId = new Map<
-      string,
-      { id: string | null; name: string; catalogNumber: string | null }
-    >();
-    for (const entry of release.labels) {
-      if (!byId.has(entry.id)) {
-        byId.set(entry.id, {
-          id: entry.id,
-          name: entry.name,
-          catalogNumber: entry.catalogNumber,
-        });
-      }
-    }
-    return [...byId.values()];
+type LabelCredit = { id: string | null; name: string; catalogNumber: string | null };
+
+function dedupeLabelCredits(entries: LabelCredit[]) {
+  const byId = new Map<string, LabelCredit>();
+  for (const entry of entries) {
+    const key = entry.id ?? `name:${entry.name.toLowerCase()}`;
+    if (!byId.has(key)) byId.set(key, entry);
   }
-  return release.label.map((name) => ({ id: null, name, catalogNumber: null }));
+  return [...byId.values()];
+}
+
+function extractReleaseLabels(release: ReleaseLike, albumLabels: LabelCredit[] = []) {
+  if (!release) return dedupeLabelCredits(albumLabels);
+  if (release.labels.length > 0) return dedupeLabelCredits(release.labels);
+  if (release.label.length > 0) {
+    const byName = new Map(albumLabels.map((entry) => [entry.name.toLowerCase(), entry]));
+    return dedupeLabelCredits(
+      release.label.map(
+        (name) => byName.get(name.toLowerCase()) ?? { id: null, name, catalogNumber: null },
+      ),
+    );
+  }
+  return dedupeLabelCredits(albumLabels);
 }
 
 export default new Hono<AppEnv>()
@@ -170,7 +174,7 @@ export default new Hono<AppEnv>()
         {
           ...toLegacyReleaseGroupSummary(album, primaryArtist),
           genres: Array.isArray(album.genres) ? album.genres : [],
-          labels: extractReleaseLabels(primaryRelease),
+          labels: extractReleaseLabels(primaryRelease, album.labels),
           overview: album.overview || "",
           coverUrl: resolveReleaseGroupCoverUrl(mbid, album),
         },
@@ -274,6 +278,7 @@ export default new Hono<AppEnv>()
             trackCount,
             labels: extractReleaseLabels(
               id === libraryId && current ? current : releaseById.get(id),
+              group.labels,
             ),
           })),
           library: libraryId,

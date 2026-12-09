@@ -153,13 +153,13 @@
 
 .album-label-footer__link {
   color: var(--aurral-text-muted);
-  text-decoration: none;
+  text-decoration: underline;
+  text-underline-offset: 2px;
 }
 
 @media (hover: hover) and (pointer: fine) {
   .album-label-footer__link:hover {
     color: var(--aurral-text);
-    text-decoration: underline;
   }
 }
 

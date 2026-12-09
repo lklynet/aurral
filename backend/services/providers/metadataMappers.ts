@@ -132,6 +132,7 @@ export const albumSchema = v.looseObject({
   images: v.nullish(v.array(v1ImageSchema)),
   cover: text,
   links: v.nullish(v.array(linkSchema)),
+  labels: v.nullish(v.array(releaseLabelSchema)),
   releases: v.nullish(v.array(releaseSchema)),
   rating: v1RatingSchema,
   listeners: v.nullish(v.number()),
@@ -508,21 +509,26 @@ export function toNormalizedTrack(raw: v.InferOutput<typeof trackSchema>) {
   };
 }
 
-export function toNormalizedRelease(raw: v.InferOutput<typeof releaseSchema>) {
-  const labels = (raw.labels ?? []).flatMap((entry) => {
+function toNormalizedReleaseLabels(
+  raw: v.InferOutput<typeof releaseLabelSchema>[] | null | undefined,
+) {
+  return (raw ?? []).flatMap((entry) => {
     const id = clean(entry.id);
     const name = clean(entry.name);
     if (!id || !name) return [];
     const catalogNumber = clean(entry.catalogNumber) || null;
     return [{ id, name, catalogNumber }];
   });
+}
+
+export function toNormalizedRelease(raw: v.InferOutput<typeof releaseSchema>) {
   return {
     id: raw.id,
     title: clean(raw.title),
     status: clean(raw.status) || null,
     country: cleanList(raw.country),
     label: cleanList(raw.label),
-    labels,
+    labels: toNormalizedReleaseLabels(raw.labels),
     media: (raw.media ?? []).map((entry) => ({
       format: clean(entry.format),
       name: clean(entry.name),
@@ -599,6 +605,7 @@ export function toNormalizedAlbum(raw: v.InferOutput<typeof albumSchema>) {
     images,
     cover: clean(raw.cover) || null,
     links: toNormalizedLinks(raw.links),
+    labels: toNormalizedReleaseLabels(raw.labels),
     releases: (raw.releases ?? []).map(toNormalizedRelease),
     rating: toRating(raw.rating),
     listeners: toCount(raw.listeners),
