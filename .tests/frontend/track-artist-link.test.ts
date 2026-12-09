@@ -11,7 +11,19 @@ const variousArtists = {
   mbid: "89ad4ac3-39f7-470e-963a-56509c546377",
 };
 
-test("a track credited to the album artist links to the album artist", () => {
+test("a track with no credit on a regular album links to the album artist", () => {
+  assert.equal(
+    resolveTrackArtistLink(
+      { artistName: "", artistMbid: null, artistMbids: [], libraryArtistId: null },
+      { albumArtist: "Daft Punk" },
+      { id: 3, name: "Daft Punk", mbid: "daft-mbid" },
+      toLibraryArtist,
+    ),
+    "/library/artist/3",
+  );
+});
+
+test("a track with a blank or Various Artists credit on a compilation does not link to Various Artists", () => {
   assert.equal(
     resolveTrackArtistLink(
       { artistName: "", artistMbid: null, artistMbids: [], libraryArtistId: null },
@@ -19,7 +31,21 @@ test("a track credited to the album artist links to the album artist", () => {
       variousArtists,
       toLibraryArtist,
     ),
-    "/library/artist/7",
+    null,
+  );
+  assert.equal(
+    resolveTrackArtistLink(
+      {
+        artistName: "Various Artists",
+        artistMbid: variousArtists.mbid,
+        artistMbids: [],
+        libraryArtistId: 7,
+      },
+      { albumArtist: "Various Artists" },
+      variousArtists,
+      toLibraryArtist,
+    ),
+    null,
   );
 });
 
