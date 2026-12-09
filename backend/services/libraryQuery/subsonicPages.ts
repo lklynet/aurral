@@ -704,6 +704,16 @@ export function getLibraryAlbumPage(options: LibraryAlbumPageOptions = {}) {
   return library;
 }
 
+function sampleDistinctPivots(maximum: number, count: number) {
+  const target = Math.min(maximum, count);
+  const chosen = new Set<number>();
+  for (let bound = maximum - target + 1; bound <= maximum; bound += 1) {
+    const pick = Math.floor(Math.random() * bound) + 1;
+    chosen.add(chosen.has(pick) ? bound : pick);
+  }
+  return [...chosen];
+}
+
 // Tracks are inserted in album order, so reading a range of ids returns one
 // block of an artist. Probe random ids in one statement and keep the nearest
 // eligible track after each one, so the sample spreads across the library
@@ -714,7 +724,8 @@ function probeRandomTrackIds(
   maximum: number,
   needed: number,
 ) {
-  const pivots = Array.from({ length: needed }, () => Math.floor(Math.random() * maximum) + 1);
+  const probeCount = needed + Math.max(8, Math.ceil(needed * 0.5));
+  const pivots = sampleDistinctPivots(maximum, probeCount);
   const rows = db
     .prepare<unknown[], { id: number | null }>(
       `WITH pivots(pivot) AS (SELECT value FROM json_each(?))
@@ -728,7 +739,7 @@ function probeRandomTrackIds(
      FROM pivots`,
     )
     .all(JSON.stringify(pivots), ...parameters);
-  return [...new Set(rows.flatMap((row) => (row.id === null ? [] : [row.id])))];
+  return [...new Set(rows.flatMap((row) => (row.id === null ? [] : [row.id])))].slice(0, needed);
 }
 
 function fillRandomTrackIds(
