@@ -3,7 +3,11 @@ import { useQuery } from "@tanstack/react-query";
 import { useSearchParams } from "react-router";
 import { Info, Pause, Play, Shuffle, Sparkles } from "../../components/icons";
 import { useCollectionTint } from "../../hooks/useCollectionTint.ts";
-import { LibraryItemMenu, type LibraryMenuItem } from "../../components/LibraryItemMenu";
+import {
+  groupMenuItems,
+  LibraryItemMenu,
+  type LibraryMenuItem,
+} from "../../components/LibraryItemMenu";
 import { FavoriteButton, TrackList } from "../../components/TrackList";
 import TooltipButton from "../../components/TooltipButton";
 import RouteLink from "../../components/RouteLink";
@@ -70,6 +74,7 @@ function ArtistDetailHero({
   favorite,
   actions,
   menu,
+  addToPlaylistItem,
   menuItems,
   loadTracks,
   scanProgress,
@@ -83,6 +88,7 @@ function ArtistDetailHero({
   favorite: boolean;
   actions: LibraryActions;
   menu: Omit<ComponentProps<typeof LibraryItemMenu>, "label" | "items">;
+  addToPlaylistItem: LibraryMenuItem;
   menuItems: LibraryMenuItem[];
   loadTracks: () => Promise<LibraryCollection>;
   scanProgress?: ReactNode;
@@ -125,20 +131,23 @@ function ArtistDetailHero({
           <LibraryItemMenu
             label={name}
             {...menu}
-            items={[
-              ...actions.collectionQueueItems(loadTracks, !playable, {
+            items={groupMenuItems(
+              actions.collectionQueueItems(loadTracks, !playable, {
                 seed: { artists: [{ id: String(artist.id) }] },
                 label: name,
               }),
-              actions.shareMenuItem({ kind: "artist", entity: artist }),
-              {
-                id: "info",
-                label: "View info",
-                icon: Info,
-                onSelect: () => actions.openLibraryInfo({ kind: "artist", entity: artist }),
-              },
-              ...menuItems,
-            ]}
+              [
+                addToPlaylistItem,
+                actions.shareMenuItem({ kind: "artist", entity: artist }),
+                {
+                  id: "info",
+                  label: "View info",
+                  icon: Info,
+                  onSelect: () => actions.openLibraryInfo({ kind: "artist", entity: artist }),
+                },
+              ],
+              menuItems,
+            )}
           />
           {hasMbid(artist) ? (
             <RouteLink
@@ -183,6 +192,7 @@ export function LibraryArtistDetail({
   favorite,
   actions,
   menu,
+  addToPlaylistItem,
   menuItems,
   loadTracks,
   renderAlbumCard,
@@ -195,6 +205,7 @@ export function LibraryArtistDetail({
   favorite: boolean;
   actions: LibraryActions;
   menu: Omit<ComponentProps<typeof LibraryItemMenu>, "label" | "items">;
+  addToPlaylistItem: LibraryMenuItem;
   menuItems: LibraryMenuItem[];
   loadTracks: () => Promise<LibraryCollection>;
   renderAlbumCard: RenderAlbumCard;
@@ -242,6 +253,7 @@ export function LibraryArtistDetail({
             favorite={favorite}
             actions={actions}
             menu={menu}
+            addToPlaylistItem={addToPlaylistItem}
             menuItems={menuItems}
             loadTracks={loadTracks}
             scanProgress={scanProgress}

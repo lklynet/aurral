@@ -41,6 +41,7 @@ type CatalogSearchResult = Awaited<ReturnType<typeof searchUnifiedCatalog>>;
 type ProviderArtist = CatalogSearchResult["artists"][number];
 type ProviderAlbum = CatalogSearchResult["albums"][number];
 type ProviderTrack = CatalogSearchResult["tracks"][number];
+type ProviderLabel = CatalogSearchResult["labels"][number];
 
 export type ArtistSearchResult = {
   type: "artist";
@@ -108,6 +109,19 @@ export type PlaylistSearchResult = {
   trackMatch: { title: string; count: number } | null;
 };
 
+export type LabelSearchResult = {
+  type: "label";
+  source: "metadata";
+  id: string;
+  key: string;
+  name: string;
+  labelType: string | null;
+  country: string | null;
+  disambiguation: string | null;
+  releaseCount: number;
+  listeners: number;
+};
+
 export type UnifiedSearchItem = ArtistSearchResult | AlbumSearchResult | TrackSearchResult;
 
 type Ranked<T> = { item: T; quality: MatchQuality; popularity: number };
@@ -117,6 +131,7 @@ type Catalog = {
   artists: ArtistSearchResult[];
   albums: AlbumSearchResult[];
   tracks: TrackSearchResult[];
+  labels: LabelSearchResult[];
 };
 
 const bucketLimit = (limit: unknown) => Math.min(MAX_LIMIT, parsePositiveInt(limit, DEFAULT_LIMIT));
@@ -173,6 +188,21 @@ function toSong(track: ProviderTrack): TrackSearchResult {
     coverUrl: track.cover,
     deezerAlbumId: null,
     inLibrary: false,
+  };
+}
+
+function toLabel(label: ProviderLabel): LabelSearchResult {
+  return {
+    type: "label",
+    source: "metadata",
+    id: label.id,
+    key: `label:${label.id}`,
+    name: label.name,
+    labelType: label.type || null,
+    country: label.country || null,
+    disambiguation: label.disambiguation || null,
+    releaseCount: label.releaseCount,
+    listeners: label.listeners,
   };
 }
 
@@ -249,7 +279,7 @@ async function searchCatalog(text: string, signal: AbortSignal | undefined) {
     signal?.throwIfAborted();
     logger.info("search", "Catalog search failed", { reason: safeLogDiagnostic(error) });
     return {
-      catalog: { top: null, artists: [], albums: [], tracks: [] },
+      catalog: { top: null, artists: [], albums: [], tracks: [], labels: [] },
       complete: false,
       available: false,
     };
@@ -274,6 +304,7 @@ async function searchCatalog(text: string, signal: AbortSignal | undefined) {
       .map(({ item }) => item),
     albums: albums.map(({ item }) => item),
     tracks: songs.map(({ item }) => item),
+    labels: result.labels.map(toLabel),
   };
   return {
     catalog,
@@ -338,6 +369,7 @@ function withLibraryState(catalog: Catalog, limit: number): Catalog {
     artists: artists.map(mark),
     albums: withCoverUrls(albums, listed).map(mark),
     tracks: tracks.map(mark),
+    labels: catalog.labels.slice(0, limit),
   };
 }
 
@@ -355,7 +387,7 @@ export async function searchUnified(
   const cached = catalogCache.get(query);
   if (cached) return respond(cached);
   const result = query ? await searchCatalog(query, signal) : null;
-  if (!result) return respond({ top: null, artists: [], albums: [], tracks: [] });
+  if (!result) return respond({ top: null, artists: [], albums: [], tracks: [], labels: [] });
   if (result.complete) catalogCache.set(query, result.catalog);
   return respond(result.catalog, result.available ? "ok" : "unavailable");
 }

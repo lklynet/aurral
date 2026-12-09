@@ -20,7 +20,11 @@ import { formatDuration } from "../library/libraryShared.tsx";
 import { trackDownloadActionLabel } from "../../utils/trackDownloadLabel.ts";
 import { releaseTrackId } from "./mergeAlbumTracks.ts";
 import type { useLibraryActions } from "../library/useLibraryActions.tsx";
-import { TrackPlaylistSubmenu, type PlaylistSelection } from "../../components/TrackPlaylistMenu";
+import {
+  TrackPlaylistPickerContent,
+  type PlaylistSelection,
+} from "../../components/TrackPlaylistMenu";
+import { groupMenuItems } from "../../components/LibraryItemMenu";
 import {
   buildStaticPlaylistTrackPayload,
   reserveUniquePlaylistName,
@@ -253,24 +257,51 @@ export function useReleaseTracks({
     busy: boolean;
     downloadLabel: string;
     membershipTrack: ReturnType<typeof releaseTrackPayload>;
+    playlistTrack: ReturnType<typeof releaseTrackPayload>;
   }) => {
     const queueItems = params.track.preview_url
       ? getQueueItems(preview.normalizeTrack(params.track, params.index), {
           source: playbackSource,
         })
       : [];
-    if (params.isOwned || awaitingRelease) return queueItems;
-    return [
-      ...queueItems,
+    return groupMenuItems(queueItems, [
       {
-        id: "add-library",
-        label: params.downloadLabel,
-        icon: params.downloading ? DownloadingIcon : Download,
-        separatorBefore: queueItems.length > 0,
-        disabled: params.busy,
-        onSelect: () => addTrackToLibrary(params.membershipTrack, params.id),
+        id: "add-to-playlist",
+        label: "Add to playlist",
+        icon: Plus,
+        submenuContent: ({ closeMenu }) => (
+          <TrackPlaylistPickerContent
+            track={params.playlistTrack}
+            playlists={playlists.staticPlaylists}
+            loading={playlists.playlistsLoading}
+            saving={playlists.playlistSavingKey === params.id}
+            error={playlists.playlistsError}
+            defaultNewPlaylistName={defaultPlaylistName}
+            onSelect={async (target: PlaylistSelection) => {
+              if (!params.playlistTrack.artistName || !params.playlistTrack.trackName) {
+                showError("Track details are incomplete");
+                return;
+              }
+              await playlists.savePlaylistTracks([params.playlistTrack], target, {
+                key: params.id,
+                label: "Track",
+                defaultName: defaultPlaylistName,
+              });
+              closeMenu();
+            }}
+          />
+        ),
       },
-    ];
+      !params.isOwned && !awaitingRelease
+        ? {
+            id: "add-library",
+            label: params.downloadLabel,
+            icon: params.downloading ? DownloadingIcon : Download,
+            disabled: params.busy,
+            onSelect: () => addTrackToLibrary(params.membershipTrack, params.id),
+          }
+        : null,
+    ]);
   };
 
   const buildReleaseTrackRow = (
@@ -304,8 +335,8 @@ export function useReleaseTracks({
       busy,
       downloadLabel,
       membershipTrack,
+      playlistTrack,
     });
-    const lastItem = items.at(-1);
     return {
       key,
       number,
@@ -326,36 +357,7 @@ export function useReleaseTracks({
       ),
       menu: {
         items,
-        ...(lastItem && { additionalItemsAfter: lastItem.id }),
         onMenuOpen: playlists.loadStaticPlaylists,
-        renderAdditionalItems: ({ closeMenu }) => (
-          <>
-            {items.length ? <div className="native-library-item-menu__separator" /> : null}
-            <TrackPlaylistSubmenu
-              label="Add to playlist"
-              icon={Plus}
-              track={playlistTrack}
-              playlists={playlists.staticPlaylists}
-              loading={playlists.playlistsLoading}
-              saving={playlists.playlistSavingKey === id}
-              error={playlists.playlistsError}
-              defaultNewPlaylistName={defaultPlaylistName}
-              onSelect={(target: PlaylistSelection) => {
-                if (!playlistTrack.artistName || !playlistTrack.trackName) {
-                  showError("Track details are incomplete");
-                  return;
-                }
-                void playlists.savePlaylistTracks([playlistTrack], target, {
-                  key: id,
-                  label: "Track",
-                  defaultName: defaultPlaylistName,
-                });
-              }}
-              onClose={closeMenu}
-              toggleOnClick
-            />
-          </>
-        ),
       },
     };
   };

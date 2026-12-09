@@ -6,6 +6,7 @@ import { requireAuth, requireUserAccount } from "../middleware/guards.ts";
 import type { AppEnv } from "../middleware/requestUser.ts";
 import { validate } from "../middleware/validate.ts";
 import type { DownloadJob } from "../services/downloadJobs/downloadTracker.ts";
+import { libraryTagsByPath } from "../services/libraryTrackLookup.ts";
 import { clearPlayerQueue, getPlayerQueue, savePlayerQueue } from "../services/playQueueService.ts";
 import { entryForStreamPath } from "../services/queueEntry.ts";
 import { toQueueTracks } from "../services/queueTracks.ts";
@@ -21,11 +22,35 @@ const playQueueInput = v.object({
   device,
 });
 
-const jobQueueTrack = (job: DownloadJob) => ({
+type LibraryPathTag = ReturnType<typeof libraryTagsByPath> extends Map<string, infer T> ? T : never;
+
+const libraryTagFields = (job: DownloadJob, tag: LibraryPathTag | undefined) => {
+  if (tag) {
+    return {
+      title: tag.trackName,
+      artist: tag.artistName,
+      album: tag.albumName,
+      libraryTrackId: tag.libraryTrackId,
+      libraryAlbumId: tag.libraryAlbumId,
+      libraryArtistId: tag.libraryArtistId,
+      artworkUrl: `/api/library/artwork/album/${tag.libraryAlbumId}`,
+      artworkSource: "album" as const,
+    };
+  }
+  return {
+    title: job.trackName || "Unknown Track",
+    artist: job.artistName || "Unknown Artist",
+    album: job.albumName || "Unknown Album",
+    libraryTrackId: null,
+    libraryAlbumId: null,
+    libraryArtistId: null,
+    artworkUrl: null,
+    artworkSource: null,
+  };
+};
+
+const jobQueueTrack = (job: DownloadJob, libraryTag?: LibraryPathTag) => ({
   id: String(job.id),
-  title: job.trackName || "Unknown Track",
-  artist: job.artistName || "Unknown Artist",
-  album: job.albumName || "Unknown Album",
   streamPath: `/playlists/stream/${encodeURIComponent(job.id)}`,
   streamFormat:
     extname(job.finalPath || "")
@@ -36,11 +61,7 @@ const jobQueueTrack = (job: DownloadJob) => ({
   artistMbid: job.artistMbid ?? null,
   albumMbid: job.albumMbid ?? null,
   trackMbid: job.trackMbid ?? null,
-  libraryTrackId: null,
-  libraryAlbumId: null,
-  libraryArtistId: null,
-  artworkUrl: null,
-  artworkSource: null,
+  ...libraryTagFields(job, libraryTag),
 });
 
 export default new Hono<AppEnv>()
@@ -55,9 +76,13 @@ export default new Hono<AppEnv>()
         track,
       ]),
     );
+    const jobTags = libraryTagsByPath(saved.entries.map((entry) => entry?.job?.finalPath));
     const tracks = saved.entries.flatMap((entry, index) => {
       const track = entry?.job
-        ? jobQueueTrack(entry.job)
+        ? jobQueueTrack(
+            entry.job,
+            entry.job.finalPath ? jobTags.get(entry.job.finalPath) : undefined,
+          )
         : entry?.trackId != null && library.get(entry.trackId);
       return track ? [{ track, index }] : [];
     });

@@ -42,6 +42,7 @@ export const routeModules = {
   artist: trackLoad(() => import("../pages/ArtistDetails/ArtistDetailsPage")),
   artistReleases: trackLoad(() => import("../pages/ArtistDetails/ArtistReleaseListPage")),
   album: trackLoad(() => import("../pages/album/AlbumPage")),
+  label: trackLoad(() => import("../pages/LabelPage")),
   activity: trackLoad(() => import("../pages/ActivityPage")),
   playlists: trackLoad(() => import("../pages/playlists/PlaylistsPage")),
   playlist: trackLoad(() => import("../pages/playlists/PlaylistDetailPage")),

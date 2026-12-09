@@ -262,7 +262,7 @@
       "cold": 5,
       "warm": 3
     },
-    "bytes": 78,
+    "bytes": 90,
     "scans": [],
     "calls": {
       "metadata": {
@@ -298,7 +298,7 @@
       "cold": 20,
       "warm": 20
     },
-    "bytes": 495521,
+    "bytes": 525601,
     "scans": []
   },
   "activity queue": {

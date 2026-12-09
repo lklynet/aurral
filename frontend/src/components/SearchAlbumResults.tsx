@@ -31,6 +31,7 @@ export type SearchAlbum = {
   managed?: boolean;
   monitored?: boolean;
   trackFileCount?: number;
+  requestable?: boolean;
 };
 
 type AlbumActionProps = {
@@ -145,7 +146,12 @@ export function SearchAlbumAction({
   state: SearchAlbumState;
   showLabel?: boolean;
 }) {
-  if (!canAddAlbum || !album.id || (state.kind !== "available" && state.kind !== "partial")) {
+  if (
+    !canAddAlbum ||
+    !album.id ||
+    album.requestable === false ||
+    (state.kind !== "available" && state.kind !== "partial")
+  ) {
     return null;
   }
   const action =

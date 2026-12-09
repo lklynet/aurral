@@ -11,16 +11,17 @@ import {
   Info,
   ListEnd,
   ListStart,
-  Pause,
-  Play,
+  Music,
+  Plus,
   Radio,
   RefreshCw,
   ScanSearch,
   Search,
   Share,
-  Shuffle,
+  SlidersHorizontal,
   Tag,
   Trash2,
+  User,
 } from "../../components/icons";
 import { useAlbumListMonitoring } from "../../components/AlbumMonitoring";
 import { useTrackMonitoring } from "../../components/TrackMonitoring";
@@ -80,7 +81,7 @@ import {
   mergeAlbumTrackPageIntoLibrary,
   yearOf,
 } from "../../utils/libraryPageData.ts";
-import type { LibraryMenuItem } from "../../components/LibraryItemMenu";
+import { groupMenuItems, type LibraryMenuItem } from "../../components/LibraryItemMenu";
 import { isAwaitingRelease } from "../../utils/albumStatus.ts";
 import { describeArtistMonitoringChange } from "../../utils/artistMonitoring.ts";
 import { describeMonitoringError, getAlbumMonitoredState } from "../../utils/monitoring.ts";
@@ -94,14 +95,9 @@ import type { PlaylistSelection as PlaylistTarget } from "../../components/Track
 import type { ManualSearchJob } from "../activity/ManualMissingSearchModal.tsx";
 import { queryClient, queryKeys } from "../../queryClient.ts";
 
-const TrackPlaylistSubmenu = lazy(() =>
+const TrackPlaylistPickerContent = lazy(() =>
   import("../../components/TrackPlaylistMenu").then((module) => ({
-    default: module.TrackPlaylistSubmenu,
-  })),
-);
-const TrackPlaylistRemoveSubmenu = lazy(() =>
-  import("../../components/TrackPlaylistMenu").then((module) => ({
-    default: module.TrackPlaylistRemoveSubmenu,
+    default: module.TrackPlaylistPickerContent,
   })),
 );
 
@@ -1544,34 +1540,54 @@ export function useLibraryActions({
   const albumMenuItems = (
     album: LibraryAlbum,
     artist: LibraryArtist | null | undefined,
-    { extra = [] as LibraryMenuItem[] } = {},
+    {
+      queueItems = [] as LibraryMenuItem[],
+      addToPlaylistItem = null as LibraryMenuItem | null,
+      monitoringItem = null as LibraryMenuItem | null,
+      extra = [] as LibraryMenuItem[],
+    } = {},
   ): LibraryMenuItem[] => {
     const friendOnly = isFriendOnlySources(album.sources);
-    return [
-      ...buildAlbumFriendCopyItems(album),
-      ...(!friendOnly ? [shareMenuItem({ kind: "album", entity: album }, { artist })] : []),
-      {
-        id: "info",
-        label: "View info",
-        icon: Info,
-        onSelect: () => openLibraryInfo({ kind: "album", entity: album }, { artist }),
-      },
-      ...buildAlbumManageItems(album, artist, friendOnly),
-      ...extra,
-      ...pluginMenuItems("album", { albumId: album.id }),
-      ...(canDeleteAlbum && album.managed && !friendOnly
-        ? [
-            {
-              id: "delete",
-              label: "Delete album",
-              icon: Trash2,
-              danger: true,
-              separatorBefore: true,
-              onSelect: () => openLibraryRemoval({ kind: "album", entity: album }),
-            },
-          ]
-        : []),
-    ];
+    const manageItems = groupMenuItems(buildAlbumManageItems(album, artist, friendOnly), [
+      monitoringItem,
+    ]);
+    const deleteItem: LibraryMenuItem | null =
+      canDeleteAlbum && album.managed && !friendOnly
+        ? {
+            id: "delete",
+            label: "Delete album…",
+            icon: Trash2,
+            danger: true,
+            onSelect: () => openLibraryRemoval({ kind: "album", entity: album }),
+          }
+        : null;
+    return groupMenuItems(
+      queueItems,
+      [
+        addToPlaylistItem,
+        ...buildAlbumFriendCopyItems(album),
+        !friendOnly ? shareMenuItem({ kind: "album", entity: album }, { artist }) : null,
+        {
+          id: "info",
+          label: "View info",
+          icon: Info,
+          onSelect: () => openLibraryInfo({ kind: "album", entity: album }, { artist }),
+        },
+        ...extra,
+      ],
+      [
+        manageItems.length > 0
+          ? {
+              id: "manage",
+              label: "Manage",
+              icon: SlidersHorizontal,
+              submenuItems: manageItems,
+            }
+          : null,
+        ...pluginMenuItems("album", { albumId: album.id }),
+        deleteItem,
+      ],
+    );
   };
 
   const collectionQueueItems = (
@@ -1617,23 +1633,7 @@ export function useLibraryActions({
             : []),
         ];
 
-  const collectionPlayItems = (
-    load: () => Promise<LibraryCollection>,
-    disabled = false,
-    radio?: { seed: RadioSeed; label: string },
-  ) => [
-    { id: "play", label: "Play", icon: Play, disabled, onSelect: () => playCollection(load) },
-    {
-      id: "shuffle",
-      label: "Shuffle",
-      icon: Shuffle,
-      disabled,
-      onSelect: () => playCollection(load, true),
-    },
-    ...collectionQueueItems(load, disabled, radio),
-  ];
-
-  const collectionPlaylistMenu = ({
+  const collectionAddToPlaylistItem = ({
     key,
     label,
     defaultName,
@@ -1643,39 +1643,35 @@ export function useLibraryActions({
     label: string;
     defaultName: string;
     load: () => Promise<LibraryCollection>;
-  }) => ({
-    additionalItemsAfter: "radio",
-    onMenuOpen: loadStaticPlaylists,
-    renderAdditionalItems: ({ closeMenu }: { closeMenu: () => void }) => (
-      <>
-        <div className="native-library-item-menu__separator" />
-        <Suspense fallback={null}>
-          <TrackPlaylistSubmenu
-            label="Add to playlist"
-            playlists={staticPlaylists}
-            loading={playlistsLoading}
-            saving={playlistSavingKey === key}
-            error={playlistsError}
-            defaultNewPlaylistName={reserveUniquePlaylistName(staticPlaylists, defaultName)}
-            onSelect={(target: PlaylistTarget) =>
-              withCollection(load, ({ tracks, lookup }) =>
-                saveLibraryTracksToPlaylist(
-                  tracks.filter((track) => firstAvailableFile(track)),
-                  target,
-                  { key, label, defaultName, lookup },
-                ),
-              )
-            }
-            onClose={closeMenu}
-            toggleOnClick
-          />
-        </Suspense>
-      </>
+  }): LibraryMenuItem => ({
+    id: "add-to-playlist",
+    label: "Add to playlist",
+    icon: Plus,
+    submenuContent: ({ closeMenu }) => (
+      <Suspense fallback={null}>
+        <TrackPlaylistPickerContent
+          playlists={staticPlaylists}
+          loading={playlistsLoading}
+          saving={playlistSavingKey === key}
+          error={playlistsError}
+          defaultNewPlaylistName={reserveUniquePlaylistName(staticPlaylists, defaultName)}
+          onSelect={async (target: PlaylistTarget) => {
+            await withCollection(load, ({ tracks, lookup }) =>
+              saveLibraryTracksToPlaylist(
+                tracks.filter((track) => firstAvailableFile(track)),
+                target,
+                { key, label, defaultName, lookup },
+              ),
+            );
+            closeMenu();
+          }}
+        />
+      </Suspense>
     ),
   });
 
-  const albumMenuProps = (album: LibraryAlbum, load: () => Promise<LibraryCollection>) =>
-    collectionPlaylistMenu({
+  const albumAddToPlaylistItem = (album: LibraryAlbum, load: () => Promise<LibraryCollection>) =>
+    collectionAddToPlaylistItem({
       key: "album:" + album.id,
       label: album.title || "Album",
       defaultName: album.title || "Album",
@@ -1737,39 +1733,38 @@ export function useLibraryActions({
     return { awaitingRelease, downloadPending, downloadLabel };
   };
 
-  const buildTrackResearchItem = (
+  const buildTrackResearchItems = (
     track: LibraryPageTrack,
     researchAlbum: LibraryAlbum | null | undefined,
     researchFile: ReturnType<typeof firstAvailableAurralFile>,
     researchDisabled: boolean,
   ): LibraryMenuItem[] => {
     if (!researchAlbum?.id || !researchFile || !canAddTracks) return [];
+    if (canSearchManually) {
+      return [
+        {
+          id: "research",
+          label: "Re-search",
+          icon: RefreshCw,
+          disabled: researchDisabled,
+          onSelect: () => handleReSearchLibraryTrack(track, researchAlbum),
+        },
+        {
+          id: "research-manual",
+          label: "Find a file manually",
+          icon: Search,
+          disabled: researchDisabled,
+          onSelect: () => handleReSearchLibraryTrack(track, researchAlbum, { manual: true }),
+        },
+      ];
+    }
     return [
       {
         id: "research",
         label: "Re-search",
-        icon: canSearchManually ? Search : RefreshCw,
-        separatorBefore: true,
+        icon: RefreshCw,
         disabled: researchDisabled,
         onSelect: () => handleReSearchLibraryTrack(track, researchAlbum),
-        ...(canSearchManually && {
-          submenuItems: [
-            {
-              id: "automatic",
-              label: "Automatic",
-              icon: RefreshCw,
-              disabled: researchDisabled,
-              onSelect: () => handleReSearchLibraryTrack(track, researchAlbum),
-            },
-            {
-              id: "manual",
-              label: "Manual",
-              icon: Search,
-              disabled: researchDisabled,
-              onSelect: () => handleReSearchLibraryTrack(track, researchAlbum, { manual: true }),
-            },
-          ],
-        }),
       },
     ];
   };
@@ -1838,20 +1833,17 @@ export function useLibraryActions({
   const buildTrackDeleteItem = (
     track: LibraryPageTrack,
     file: ReturnType<typeof firstAvailableFile>,
-  ): LibraryMenuItem[] => {
+  ): LibraryMenuItem | null => {
     if (!canDeleteTrack || (!hasDeletableTrackFile(track) && !hasAurralTrackFile(track))) {
-      return [];
+      return null;
     }
-    return [
-      {
-        id: "delete",
-        label: file ? "Delete track file" : "Remove track from library",
-        icon: Trash2,
-        danger: true,
-        separatorBefore: true,
-        onSelect: () => openLibraryRemoval({ kind: "track", entity: track }),
-      },
-    ];
+    return {
+      id: "delete",
+      label: file ? "Delete track file…" : "Remove track from library…",
+      icon: Trash2,
+      danger: true,
+      onSelect: () => openLibraryRemoval({ kind: "track", entity: track }),
+    };
   };
 
   const buildFriendCopyButton = (
@@ -1937,34 +1929,31 @@ export function useLibraryActions({
     );
   };
 
-  const renderTrackPlaylistSubmenus = (track: LibraryPageTrack, closeMenu: () => void) => (
-    <>
-      <div className="native-library-item-menu__separator" />
+  const buildTrackAddToPlaylistItem = (track: LibraryPageTrack): LibraryMenuItem => ({
+    id: "add-to-playlist",
+    label: "Add to playlist",
+    icon: Plus,
+    submenuContent: ({ closeMenu }) => (
       <Suspense fallback={null}>
-        <TrackPlaylistSubmenu
-          label="Add to playlist"
+        <TrackPlaylistPickerContent
           track={track}
           playlists={staticPlaylists}
           loading={playlistsLoading}
           saving={playlistSavingKey === String(track.id)}
           error={playlistsError}
           defaultNewPlaylistName={getDefaultTrackPlaylistName(track)}
-          onSelect={(target: PlaylistTarget) => addLibraryTrackToPlaylist(track, target)}
-          onClose={closeMenu}
-          toggleOnClick
-        />
-        <TrackPlaylistRemoveSubmenu
-          track={track}
-          playlists={staticPlaylists}
-          saving={playlistSavingKey === String(track.id)}
-          error={playlistsError}
-          onSelect={(target: PlaylistRemoveTarget) => removeLibraryTrackFromPlaylist(track, target)}
-          onClose={closeMenu}
-          toggleOnClick
+          onSelect={async (target: PlaylistTarget) => {
+            await addLibraryTrackToPlaylist(track, target);
+            closeMenu();
+          }}
+          onRemove={async (target: PlaylistRemoveTarget) => {
+            await removeLibraryTrackFromPlaylist(track, target);
+            closeMenu();
+          }}
         />
       </Suspense>
-    </>
-  );
+    ),
+  });
 
   const buildTrackMonitoringItems = (
     track: LibraryPageTrack,
@@ -1997,7 +1986,6 @@ export function useLibraryActions({
         id: "download",
         label: downloadLabel,
         icon: Download,
-        separatorBefore: true,
         onSelect: downloadTrack,
         disabled: isPreviewLibrary || downloadPending,
       },
@@ -2006,17 +1994,16 @@ export function useLibraryActions({
 
   const buildTrackRowMenuItems = ({
     track,
-    tracks,
-    libraryQueue,
     album,
     artist,
     file,
-    active,
     queueItems,
     trackFriend,
     numericTrackId,
     friendCopyBusy,
     trackNumber,
+    artistLink,
+    albumPath,
     researchAlbum,
     researchFile,
     researchDisabled,
@@ -2026,17 +2013,16 @@ export function useLibraryActions({
     downloadTrack,
   }: {
     track: LibraryPageTrack;
-    tracks: LibraryPageTrack[];
-    libraryQueue: { spec: LibraryQueueSpec; label: string } | undefined;
     album: LibraryAlbum | null | undefined;
     artist: LibraryArtist | null | undefined;
     file: ReturnType<typeof firstAvailableFile>;
-    active: boolean;
     queueItems: LibraryMenuItem[];
     trackFriend: ReturnType<typeof resolveTrackFriend>;
     numericTrackId: number;
     friendCopyBusy: boolean;
     trackNumber: number | null | undefined;
+    artistLink: string | null;
+    albumPath: string | null;
     researchAlbum: LibraryAlbum | null | undefined;
     researchFile: ReturnType<typeof firstAvailableAurralFile>;
     researchDisabled: boolean;
@@ -2045,38 +2031,63 @@ export function useLibraryActions({
     downloadPending: boolean;
     downloadTrack: () => Promise<void>;
   }): LibraryMenuItem[] => {
-    const isActiveRunning = active && isRunning;
-    return [
-      {
-        id: "play",
-        label: isActiveRunning ? "Pause" : "Play",
-        icon: isActiveRunning ? Pause : Play,
-        onSelect: () => playTrack(track, tracks, libraryQueue),
-        disabled: !file,
-      },
-      ...queueItems,
-      ...buildTrackFriendCopyItem(track, album, trackFriend, numericTrackId, friendCopyBusy),
-      ...(!trackFriend ? [shareMenuItem({ kind: "track", entity: track }, { artist, album })] : []),
-      {
-        id: "info",
-        label: "View info",
-        icon: Info,
-        onSelect: () =>
-          openLibraryInfo({ kind: "track", entity: track }, { artist, album, trackNumber }),
-      },
-      ...buildTrackEditItems(track, album, trackFriend, researchAlbum),
-      ...buildTrackDownloadMenuItems(
-        file,
-        awaitingRelease,
-        downloadLabel,
-        downloadPending,
-        downloadTrack,
-      ),
-      ...buildTrackResearchItem(track, researchAlbum, researchFile, researchDisabled),
-      ...pluginMenuItems("track", { trackIds: [track.id] }),
-      ...buildTrackMonitoringItems(track, album, file, downloadPending),
-      ...buildTrackDeleteItem(track, file),
-    ];
+    const manageItems = groupMenuItems(
+      [
+        ...buildTrackEditItems(track, album, trackFriend, researchAlbum),
+        ...buildTrackResearchItems(track, researchAlbum, researchFile, researchDisabled),
+      ],
+      buildTrackMonitoringItems(track, album, file, downloadPending),
+    );
+    return groupMenuItems(
+      queueItems,
+      [
+        buildTrackAddToPlaylistItem(track),
+        ...buildTrackFriendCopyItem(track, album, trackFriend, numericTrackId, friendCopyBusy),
+        ...buildTrackDownloadMenuItems(
+          file,
+          awaitingRelease,
+          downloadLabel,
+          downloadPending,
+          downloadTrack,
+        ),
+        artistLink
+          ? {
+              id: "go-to-artist",
+              label: "Go to artist",
+              icon: User,
+              to: artistLink,
+            }
+          : null,
+        albumPath
+          ? {
+              id: "go-to-album",
+              label: "Go to album",
+              icon: Music,
+              to: albumPath,
+            }
+          : null,
+        !trackFriend ? shareMenuItem({ kind: "track", entity: track }, { artist, album }) : null,
+        {
+          id: "info",
+          label: "View info",
+          icon: Info,
+          onSelect: () =>
+            openLibraryInfo({ kind: "track", entity: track }, { artist, album, trackNumber }),
+        },
+      ],
+      [
+        manageItems.length > 0
+          ? {
+              id: "manage",
+              label: "Manage",
+              icon: SlidersHorizontal,
+              submenuItems: manageItems,
+            }
+          : null,
+        ...pluginMenuItems("track", { trackIds: [track.id] }),
+        buildTrackDeleteItem(track, file),
+      ],
+    );
   };
 
   const resolveTrackRowContext = (track: LibraryPageTrack) => {
@@ -2155,17 +2166,16 @@ export function useLibraryActions({
       : [];
     const trackMenuItems = buildTrackRowMenuItems({
       track,
-      tracks,
-      libraryQueue,
       album,
       artist,
       file,
-      active,
       queueItems,
       trackFriend,
       numericTrackId,
       friendCopyBusy,
       trackNumber: display.trackNumber,
+      artistLink: display.artistLink,
+      albumPath: display.albumPath,
       researchAlbum,
       researchFile,
       researchDisabled,
@@ -2205,9 +2215,7 @@ export function useLibraryActions({
       }),
       menu: {
         items: trackMenuItems,
-        additionalItemsAfter: queueItems.at(-1)?.id ?? "play",
         onMenuOpen: loadStaticPlaylists,
-        renderAdditionalItems: ({ closeMenu }) => renderTrackPlaylistSubmenus(track, closeMenu),
       },
       favorite: {
         active: favoriteIds.has(favoriteId("song", track)),
@@ -2414,9 +2422,8 @@ export function useLibraryActions({
     albumMonitoringMenuItem,
     artistMonitoringMenuItem,
     collectionQueueItems,
-    collectionPlayItems,
-    collectionPlaylistMenu,
-    albumMenuProps,
+    collectionAddToPlaylistItem,
+    albumAddToPlaylistItem,
     discoverArtistState,
     buildLibraryTrackRow,
     renderModals,

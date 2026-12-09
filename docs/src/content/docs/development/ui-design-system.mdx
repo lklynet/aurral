@@ -190,6 +190,16 @@ Keep a component-specific control class when the control has a dedicated layout 
 
 Menu items and switches have different roles. Use `role="menuitem"` or `role="switch"` only when the control has that behavior.
 
+## Context and action menus
+
+Build item menus on `LibraryItemMenu` and group rows with `groupMenuItems` so separators only appear between non-empty groups:
+
+1. **Listen:** Play next, Add to queue, Start radio (or Add to Lounge). Do not repeat Play or Shuffle in row or card menus when the row or card already plays on click.
+2. **Curate and navigate:** Add to playlist, Add to library (when missing), Go to artist, Go to album, Share, View info.
+3. **Manage and destructive:** Tuck admin and maintenance actions (artwork, matching, tags, re-search, rescan, monitoring, playlist toggles) under a single **Manage** submenu. Place destructive actions last with an ellipsis when they open a confirmation dialog.
+
+Keep top-level menus under roughly eight rows. Use plain **Share** across surfaces, **Add to library** with the download icon for missing tracks, and a trailing checkmark (`checked` or `radio` + `selected`) as the single selected indicator.
+
 ## Review the visual result
 
 The linter checks token use and a few shared controls. It cannot judge spacing, visual hierarchy, interaction states, keyboard flow, responsive behavior, or whether a new component fits Aurral's existing patterns. Review those details against the current interface and style references when you change UI.

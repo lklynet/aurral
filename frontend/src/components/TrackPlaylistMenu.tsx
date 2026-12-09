@@ -68,6 +68,7 @@ type TrackPlaylistPickerProps = {
   defaultNewPlaylistName?: string;
   excludedPlaylistIds?: string[];
   onSelect?: (target: PlaylistSelection) => void | Promise<void>;
+  onRemove?: (removal: PlaylistRemoval) => void | Promise<void>;
 };
 
 function firstNonEmpty(...values: (string | number | null | undefined)[]) {
@@ -110,6 +111,52 @@ function useAvailablePlaylists(playlists: SharedPlaylist[], excludedPlaylistIds:
   }, [excludedPlaylistIds, playlists]);
 }
 
+function PlaylistPickerRow({
+  playlist,
+  jobId,
+  alreadyAdded,
+  saving,
+  onSelect,
+  onRemove,
+}: {
+  playlist: SharedPlaylist;
+  jobId: string | null | undefined;
+  alreadyAdded: boolean;
+  saving: boolean;
+  onSelect?: (target: PlaylistSelection) => void | Promise<void>;
+  onRemove?: (removal: PlaylistRemoval) => void | Promise<void>;
+}) {
+  const canRemove = Boolean(alreadyAdded && jobId && onRemove);
+  let tooltip: string | undefined;
+  let ariaLabel = `Add to ${playlist.name}`;
+  if (alreadyAdded) {
+    tooltip = canRemove ? `Remove from ${playlist.name}` : `Already in ${playlist.name}`;
+    ariaLabel = canRemove ? `Remove from ${playlist.name}` : `${playlist.name}, already added`;
+  }
+  return (
+    <Tooltip content={tooltip}>
+      <button
+        type="button"
+        className="artist-menu-item"
+        onClick={() => {
+          if (canRemove && jobId) {
+            void onRemove?.({ playlistId: playlist.id, jobId });
+            return;
+          }
+          void onSelect?.({ mode: "existing", playlistId: playlist.id });
+        }}
+        disabled={saving || (alreadyAdded && !canRemove)}
+        aria-label={ariaLabel}
+      >
+        <span className="artist-track-title">{playlist.name}</span>
+        {alreadyAdded ? (
+          <SearchLibraryCheck size="sm" className="artist-playlist-menu__check" />
+        ) : null}
+      </button>
+    </Tooltip>
+  );
+}
+
 export function TrackPlaylistPickerContent({
   track = null,
   playlists = [],
@@ -119,11 +166,13 @@ export function TrackPlaylistPickerContent({
   defaultNewPlaylistName = "Playlist",
   excludedPlaylistIds = [],
   onSelect,
+  onRemove,
 }: TrackPlaylistPickerProps) {
   const availablePlaylists = useAvailablePlaylists(playlists, excludedPlaylistIds);
   const { data: containing } = useQuery(
     playlistsContainingQueryOptions(normalizeTrackForSharedIdentity(track)),
   );
+  const hidden = useHiddenPlaylistTracks();
 
   if (loading) {
     return (
@@ -153,32 +202,18 @@ export function TrackPlaylistPickerContent({
       {availablePlaylists.length > 0 ? (
         <div className="artist-playlist-menu__scroll">
           {availablePlaylists.map((playlist) => {
-            const alreadyAdded = containing?.has(playlist.id) ?? false;
+            const jobId = containing?.get(playlist.id);
+            const alreadyAdded = Boolean(jobId) && !hidden.get(playlist.id)?.has(jobId ?? "");
             return (
-              <Tooltip
+              <PlaylistPickerRow
                 key={playlist.id}
-                content={alreadyAdded ? `Already in ${playlist.name}` : undefined}
-              >
-                <button
-                  type="button"
-                  className="artist-menu-item"
-                  onClick={() =>
-                    onSelect?.({
-                      mode: "existing",
-                      playlistId: playlist.id,
-                    })
-                  }
-                  disabled={saving || alreadyAdded}
-                  aria-label={
-                    alreadyAdded ? `${playlist.name}, already added` : `Add to ${playlist.name}`
-                  }
-                >
-                  <span className="artist-track-title">{playlist.name}</span>
-                  {alreadyAdded ? (
-                    <SearchLibraryCheck size="sm" className="artist-playlist-menu__check" />
-                  ) : null}
-                </button>
-              </Tooltip>
+                playlist={playlist}
+                jobId={jobId}
+                alreadyAdded={alreadyAdded}
+                saving={saving}
+                onSelect={onSelect}
+                onRemove={onRemove}
+              />
             );
           })}
         </div>

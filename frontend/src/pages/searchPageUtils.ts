@@ -25,6 +25,7 @@ export const UNIFIED_FILTER_OPTIONS = [
   { value: "singles", label: "Singles and EPs" },
   { value: "artists", label: "Artists" },
   { value: "playlists", label: "Playlists" },
+  { value: "labels", label: "Labels" },
 ] as const;
 
 export type UnifiedFilter = (typeof UNIFIED_FILTER_OPTIONS)[number]["value"];

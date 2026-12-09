@@ -14,7 +14,6 @@ import { Link, useNavigate, useNavigationType, useParams, useSearchParams } from
 import {
   ArrowDownAZ,
   ArrowUpZA,
-  Eye,
   Fingerprint,
   Grid3X3,
   Info,
@@ -27,6 +26,7 @@ import {
   ScanSearch,
   Search,
   Shuffle,
+  SlidersHorizontal,
   Sparkles,
   Trash2,
   X,
@@ -34,7 +34,11 @@ import {
 
 import { DotLoader } from "../components/DotLoader";
 import { FriendDot, FriendSourceDot } from "../components/FriendSourceDot";
-import { LibraryItemMenu, type LibraryMenuItem } from "../components/LibraryItemMenu";
+import {
+  groupMenuItems,
+  LibraryItemMenu,
+  type LibraryMenuItem,
+} from "../components/LibraryItemMenu";
 import { Select, type SelectOption } from "../components/Select";
 import TooltipButton from "../components/TooltipButton";
 import { FavoriteButton } from "../components/FavoriteButton";
@@ -1588,19 +1592,10 @@ function resolveArtistMonitoringMenuItems(
   monitoring: ReturnType<typeof useArtistMonitoring>,
 ): LibraryMenuItem[] {
   if (!libraryArtist?.mbid || isPreviewLibrary) return [];
-  const submenuItems = monitoring.reason
+  const items = monitoring.reason
     ? [{ id: "monitoring-blocked", label: monitoring.reason, disabled: true }]
     : monitoring.monitoringItems;
-  if (!submenuItems.length) return [];
-  return [
-    {
-      id: "monitoring",
-      label: monitoring.label,
-      icon: Eye,
-      separatorBefore: true,
-      submenuItems,
-    },
-  ];
+  return items;
 }
 
 function useLibraryAlbumStatuses(
@@ -1926,8 +1921,7 @@ function LibraryArtistDetailView({
   loadArtistTracks,
   renderAlbumCard,
   scanProgress,
-  artistMenuProps,
-  discoverArtistMenuItem,
+  artistAddToPlaylistItem,
   artistMbidMenuItems,
   libraryArtistMonitoringItems,
   modals,
@@ -1947,16 +1941,21 @@ function LibraryArtistDetailView({
   }>;
   renderAlbumCard: (album: LibraryAlbum, options?: AlbumCardOptions) => ReactNode;
   scanProgress: ReactNode;
-  artistMenuProps: (
-    artist: LibraryArtist,
-  ) => ReturnType<ReturnType<typeof useLibraryActions>["collectionPlaylistMenu"]>;
-  discoverArtistMenuItem: (artist: LibraryArtist) => LibraryMenuItem;
+  artistAddToPlaylistItem: (artist: LibraryArtist) => LibraryMenuItem;
   artistMbidMenuItems: (artist: LibraryArtist | null | undefined) => LibraryMenuItem[];
   libraryArtistMonitoringItems: LibraryMenuItem[];
   modals: ReactNode;
   statusView: ReactNode;
 }) {
   if (!loading && !error && libraryArtist) {
+    const manageItems = groupMenuItems(
+      [
+        ...artistMbidMenuItems(libraryArtist),
+        ...actions.refreshArtistTagsMenuItem(libraryArtist),
+        ...actions.rescanMenuItem({ artistId: libraryArtist.id }, libraryArtist),
+      ],
+      libraryArtistMonitoringItems,
+    );
     return (
       <Suspense
         fallback={
@@ -1978,22 +1977,27 @@ function LibraryArtistDetailView({
           loadTracks={() => loadArtistTracks(libraryArtist)}
           renderAlbumCard={renderAlbumCard}
           scanProgress={scanProgress}
-          menu={artistMenuProps(libraryArtist)}
+          menu={{ onMenuOpen: actions.loadStaticPlaylists }}
+          addToPlaylistItem={artistAddToPlaylistItem(libraryArtist)}
           menuItems={[
-            discoverArtistMenuItem(libraryArtist),
-            ...artistMbidMenuItems(libraryArtist),
-            ...actions.refreshArtistTagsMenuItem(libraryArtist),
-            ...libraryArtistMonitoringItems,
-            ...actions.rescanMenuItem({ artistId: libraryArtist.id }, libraryArtist),
+            ...(manageItems.length > 0
+              ? [
+                  {
+                    id: "manage",
+                    label: "Manage",
+                    icon: SlidersHorizontal,
+                    submenuItems: manageItems,
+                  },
+                ]
+              : []),
             ...actions.pluginMenuItems("artist", { artistId: libraryArtist.id }),
             ...(actions.canDeleteArtist && canRemoveLibraryArtist(libraryArtist)
               ? [
                   {
                     id: "delete",
-                    label: "Delete artist",
+                    label: "Delete artist…",
                     icon: Trash2,
                     danger: true,
-                    separatorBefore: true,
                     onSelect: () =>
                       actions.openLibraryRemoval({ kind: "artist", entity: libraryArtist }),
                   },
@@ -2183,27 +2187,27 @@ function LibraryPage() {
         ]
       : [];
 
-  const artistMenuProps = (artist: LibraryArtist) =>
-    actions.collectionPlaylistMenu({
+  const artistAddToPlaylistItem = (artist: LibraryArtist) =>
+    actions.collectionAddToPlaylistItem({
       key: "artist:" + artist.id,
       label: artist.name || "Artist",
       defaultName: `${artist.name || "Artist"} Picks`,
       load: () => loadArtistTracks(artist),
     });
 
-  const discoverArtistMenuItem = (artist: LibraryArtist): LibraryMenuItem => ({
-    id: "discover",
-    label: "Open in Discover",
-    icon: Sparkles,
-    separatorBefore: true,
-    disabled: !hasMbid(artist),
-    onSelect: () => {
-      if (!hasMbid(artist)) return;
-      navigate("/artist/" + encodeURIComponent(artist.mbid), {
-        state: actions.discoverArtistState(artist),
-      });
-    },
-  });
+  const discoverArtistMenuItem = (artist: LibraryArtist): LibraryMenuItem | null =>
+    hasMbid(artist)
+      ? {
+          id: "discover",
+          label: "Open in Discover",
+          icon: Sparkles,
+          onSelect: () => {
+            navigate("/artist/" + encodeURIComponent(artist.mbid), {
+              state: actions.discoverArtistState(artist),
+            });
+          },
+        }
+      : null;
 
   const renderTrackList = (tracks: LibraryPageTrack[], label: string) => {
     const libraryQueue =
@@ -2246,38 +2250,51 @@ function LibraryPage() {
           </RouteLink>
           <LibraryItemMenu
             label={artist.name || "Artist"}
-            {...artistMenuProps(artist)}
-            items={[
-              ...actions.collectionPlayItems(() => loadArtistTracks(artist), false, {
-                seed: { artists: [{ id: String(artist.id) }] },
-                label: artist.name || "Artist",
-              }),
-              actions.shareMenuItem({ kind: "artist", entity: artist }),
-              {
-                id: "info",
-                label: "View info",
-                icon: Info,
-                onSelect: () => actions.openLibraryInfo({ kind: "artist", entity: artist }),
-              },
-              discoverArtistMenuItem(artist),
-              ...artistMbidMenuItems(artist),
-              ...actions.refreshArtistTagsMenuItem(artist),
-              ...(artistMonitoringItem ? [artistMonitoringItem] : []),
-              ...actions.pluginMenuItems("artist", { artistId: artist.id }),
-              ...(actions.canDeleteArtist && canRemoveLibraryArtist(artist)
-                ? [
-                    {
-                      id: "delete",
-                      label: "Delete artist",
-                      icon: Trash2,
-                      danger: true,
-                      separatorBefore: true,
-                      onSelect: () =>
-                        actions.openLibraryRemoval({ kind: "artist", entity: artist }),
-                    },
-                  ]
-                : []),
-            ]}
+            onMenuOpen={actions.loadStaticPlaylists}
+            items={(() => {
+              const manageItems = groupMenuItems(
+                [...artistMbidMenuItems(artist), ...actions.refreshArtistTagsMenuItem(artist)],
+                [artistMonitoringItem],
+              );
+              return groupMenuItems(
+                actions.collectionQueueItems(() => loadArtistTracks(artist), false, {
+                  seed: { artists: [{ id: String(artist.id) }] },
+                  label: artist.name || "Artist",
+                }),
+                [
+                  artistAddToPlaylistItem(artist),
+                  discoverArtistMenuItem(artist),
+                  actions.shareMenuItem({ kind: "artist", entity: artist }),
+                  {
+                    id: "info",
+                    label: "View info",
+                    icon: Info,
+                    onSelect: () => actions.openLibraryInfo({ kind: "artist", entity: artist }),
+                  },
+                ],
+                [
+                  manageItems.length > 0
+                    ? {
+                        id: "manage",
+                        label: "Manage",
+                        icon: SlidersHorizontal,
+                        submenuItems: manageItems,
+                      }
+                    : null,
+                  ...actions.pluginMenuItems("artist", { artistId: artist.id }),
+                  actions.canDeleteArtist && canRemoveLibraryArtist(artist)
+                    ? {
+                        id: "delete",
+                        label: "Delete artist…",
+                        icon: Trash2,
+                        danger: true,
+                        onSelect: () =>
+                          actions.openLibraryRemoval({ kind: "artist", entity: artist }),
+                      }
+                    : null,
+                ],
+              );
+            })()}
           />
         </div>
         <div className="native-library-card__body">
@@ -2371,16 +2388,15 @@ function LibraryPage() {
           </TooltipButton>
           <LibraryItemMenu
             label={albumTitle}
-            {...actions.albumMenuProps(album, loadAlbum)}
-            items={[
-              ...actions.collectionPlayItems(loadAlbum, albumEmpty, {
+            onMenuOpen={actions.loadStaticPlaylists}
+            items={actions.albumMenuItems(album, artist, {
+              queueItems: actions.collectionQueueItems(loadAlbum, albumEmpty, {
                 seed: { albumIds: [String(album.id)] },
                 label: albumTitle,
               }),
-              ...actions.albumMenuItems(album, artist, {
-                extra: albumMonitoringItem ? [albumMonitoringItem] : [],
-              }),
-            ]}
+              addToPlaylistItem: actions.albumAddToPlaylistItem(album, loadAlbum),
+              monitoringItem: albumMonitoringItem,
+            })}
           />
         </div>
         <div className="native-library-card__body">
@@ -2597,8 +2613,7 @@ function LibraryPage() {
         loadArtistTracks={loadArtistTracks}
         renderAlbumCard={renderAlbumCard}
         scanProgress={scanProgress}
-        artistMenuProps={artistMenuProps}
-        discoverArtistMenuItem={discoverArtistMenuItem}
+        artistAddToPlaylistItem={artistAddToPlaylistItem}
         artistMbidMenuItems={artistMbidMenuItems}
         libraryArtistMonitoringItems={libraryArtistMonitoringItems}
         modals={renderLibraryModals()}

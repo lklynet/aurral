@@ -15,7 +15,11 @@ import {
   CollectionPage,
   CollectionPlayButtons,
 } from "../../components/CollectionHeader";
-import { LibraryItemMenu, type LibraryMenuItem } from "../../components/LibraryItemMenu";
+import {
+  groupMenuItems,
+  LibraryItemMenu,
+  type LibraryMenuItem,
+} from "../../components/LibraryItemMenu";
 import RouteLink from "../../components/RouteLink";
 import {
   SkeletonShape,
@@ -28,6 +32,7 @@ import { FavoriteButton, TrackList, type TrackListRow } from "../../components/T
 import { useAuth } from "../../contexts/AuthContext";
 import { useAudioQueue } from "../../contexts/audioQueueContext";
 import { useDiscoverRecent } from "../../contexts/DiscoverRecentProvider";
+import "../LabelPage.css";
 import { useToast } from "../../contexts/ToastContext";
 import { useDocumentTitle } from "../../hooks/useDocumentTitle";
 import { useAfterPaint } from "../../hooks/useAfterPaint.ts";
@@ -206,11 +211,10 @@ function buildLibraryRowMenu(
   previewQueueItems: LibraryMenuItem[],
 ): TrackListRow["menu"] | undefined {
   if (!previewQueueItems.length || !rowMenu) return undefined;
-  const existing = (rowMenu.items || []).filter((item) => item.id !== "play");
+  const existing = rowMenu.items || [];
   return {
     ...rowMenu,
-    items: [...previewQueueItems, ...existing],
-    additionalItemsAfter: previewQueueItems.at(-1)?.id,
+    items: groupMenuItems(previewQueueItems, existing),
   };
 }
 
@@ -472,15 +476,21 @@ function buildAlbumMenuItems(params: {
   releaseTracks: ReleaseGroupTrack[];
 }): LibraryMenuItem[] {
   if (params.libraryAlbum) {
-    return [
-      ...params.actions.collectionQueueItems(params.loadAlbumDetail, !params.albumPlayable, {
-        seed: { albumIds: [String(params.libraryAlbum.id)] },
-        label: params.libraryAlbum.title || "Album",
-      }),
-      ...params.actions.albumMenuItems(params.libraryAlbum, params.libraryArtist, {
-        extra: params.albumMonitoringMenuItem ? [params.albumMonitoringMenuItem] : [],
-      }),
-    ];
+    return params.actions.albumMenuItems(params.libraryAlbum, params.libraryArtist, {
+      queueItems: params.actions.collectionQueueItems(
+        params.loadAlbumDetail,
+        !params.albumPlayable,
+        {
+          seed: { albumIds: [String(params.libraryAlbum.id)] },
+          label: params.libraryAlbum.title || "Album",
+        },
+      ),
+      addToPlaylistItem: params.actions.albumAddToPlaylistItem(
+        params.libraryAlbum,
+        params.loadAlbumDetail,
+      ),
+      monitoringItem: params.albumMonitoringMenuItem,
+    });
   }
   return [
     ...params.getQueueItems(params.preview.getQueueTracks(), { source: params.playbackSource }),
@@ -608,13 +618,13 @@ function AlbumHeaderMeta({
   albumFriend,
   meta,
   editionSelect,
-  unmonitoredIcon,
+  unmonitored,
 }: {
   headerPending: boolean;
   albumFriend: FriendInfo;
   meta: AlbumMetaSegment[];
   editionSelect: ReactNode;
-  unmonitoredIcon: ReactNode;
+  unmonitored: boolean;
 }) {
   if (headerPending) return <SkeletonText width="11em" />;
   return (
@@ -630,17 +640,45 @@ function AlbumHeaderMeta({
           {index || albumFriend ? " · " : null}
           <span className="native-library-detail__meta-item">
             <AlbumMetaSegmentContent segment={segment} editionSelect={editionSelect} />
-            {unmonitoredIcon && index === meta.length - 1 ? (
+            {unmonitored && index === meta.length - 1 ? (
               <>
                 {" · "}
-                {unmonitoredIcon}
+                <AlbumUnmonitoredIcon />
               </>
             ) : null}
           </span>
         </Fragment>
       ))}
-      {meta.length ? null : unmonitoredIcon}
+      {meta.length === 0 && unmonitored ? <AlbumUnmonitoredIcon /> : null}
     </>
+  );
+}
+
+function AlbumLabelFooter({ rel }: { rel: ReturnType<typeof useAlbumReleaseData> }) {
+  const visible = (
+    rel.editions.viewing?.labels ??
+    rel.releaseDetailsQuery.data?.labels ??
+    []
+  ).filter((label) => label.name);
+  if (visible.length === 0) return null;
+  return (
+    <footer className="album-label-footer">
+      {visible.map((label, index) => (
+        <Fragment key={label.id ?? `${label.name}-${index}`}>
+          {index > 0 ? <span className="album-label-footer__sep">, </span> : null}
+          {label.id ? (
+            <RouteLink to={`/label/${label.id}`} className="album-label-footer__link">
+              {label.name}
+            </RouteLink>
+          ) : (
+            <span>{label.name}</span>
+          )}
+          {label.catalogNumber ? (
+            <span className="album-label-footer__catno"> · {label.catalogNumber}</span>
+          ) : null}
+        </Fragment>
+      ))}
+    </footer>
   );
 }
 
@@ -786,7 +824,6 @@ function AlbumHeaderActions({
   downloadBusy,
   showLibraryPill,
   libraryDisplayLabel,
-  loadAlbumDetail,
   menuItems,
 }: {
   title: string;
@@ -810,7 +847,6 @@ function AlbumHeaderActions({
   downloadBusy: boolean;
   showLibraryPill: boolean;
   libraryDisplayLabel: string | null;
-  loadAlbumDetail: () => Promise<{ tracks: LibraryTrack[]; lookup: null }>;
   menuItems: LibraryMenuItem[];
 }) {
   const playProps = buildAlbumPlayButtonProps({
@@ -860,7 +896,7 @@ function AlbumHeaderActions({
       ) : null}
       <LibraryItemMenu
         label={title || "Album"}
-        {...(libraryAlbum ? actions.albumMenuProps(libraryAlbum, loadAlbumDetail) : {})}
+        onMenuOpen={libraryAlbum ? actions.loadStaticPlaylists : undefined}
         items={menuItems}
       />
     </>
@@ -1291,8 +1327,7 @@ function collectOwnedTrackMbids(
   return [...(libraryInfo?.ownedTrackMbids || []), ...fromEntries];
 }
 
-function AlbumUnmonitoredIcon({ show }: { show: boolean }) {
-  if (!show) return null;
+function AlbumUnmonitoredIcon() {
   return (
     <Tooltip content="Not monitored">
       <span
@@ -1634,11 +1669,7 @@ function AlbumPage() {
             albumFriend={view.friendCtx.albumFriend}
             meta={view.meta}
             editionSelect={rel.editions.select}
-            unmonitoredIcon={
-              <AlbumUnmonitoredIcon
-                show={Boolean(lib.libraryAlbum && lib.albumState.albumMonitored === false)}
-              />
-            }
+            unmonitored={Boolean(lib.libraryAlbum && lib.albumState.albumMonitored === false)}
           />
         }
         status={
@@ -1678,7 +1709,6 @@ function AlbumPage() {
             downloadBusy={downloadBusy}
             showLibraryPill={view.status.showLibraryPill}
             libraryDisplayLabel={view.status.libraryDisplay.label}
-            loadAlbumDetail={loadAlbumDetail}
             menuItems={buildAlbumMenuItems({
               libraryAlbum: lib.libraryAlbum,
               libraryArtist: lib.libraryArtist,
@@ -1705,6 +1735,7 @@ function AlbumPage() {
         highlightKey={view.highlightKey}
         loading={lib.libraryLoading || view.tracksLoading}
       />
+      <AlbumLabelFooter rel={rel} />
       {lightboxOpen ? (
         <Suspense fallback={null}>
           <ArtworkLightbox

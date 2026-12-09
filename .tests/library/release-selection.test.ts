@@ -22,6 +22,7 @@ function fixtureRelease(params: {
     status: "Official",
     country: [],
     label: [],
+    labels: [],
     media: Array.from({ length: params.discs }, () => ({
       format: params.format,
       name: "",
