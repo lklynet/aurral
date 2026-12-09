@@ -1,6 +1,7 @@
 import { planLibraryAlbumResearch } from "../../../services/libraryAlbumResearchService.ts";
 import { Hono } from "hono";
 import * as v from "valibot";
+import { getDatabaseRevision } from "../../../config/db-sqlite.ts";
 import { libraryManager } from "../../../services/libraryManager.ts";
 import { noCache } from "../../../middleware/cacheHeaders.ts";
 import { requireAuth, requirePermission } from "../../../middleware/guards.ts";
@@ -20,10 +21,23 @@ import { asAppError } from "../../../../lib/errors.ts";
 import { isErrorStatus, isFailure } from "../../shared/errorStatus.ts";
 import { invalidateRequestsCache } from "../../requests.ts";
 
-export const getActiveLibraryDownloads = () => {
+let activeDownloadsCache: {
+  revision: string;
+  payload: {
+    albums: string[];
+    artists: string[];
+    tracks: { mbid: string | null; artistName: string; trackName: string }[];
+  };
+} | null = null;
+
+export function getActiveLibraryDownloads() {
+  const revision = getDatabaseRevision();
+  if (activeDownloadsCache && activeDownloadsCache.revision === revision) {
+    return activeDownloadsCache.payload;
+  }
   const albums = new Set<string>();
   const artists = new Set<string>();
-  const tracks = [];
+  const tracks: { mbid: string | null; artistName: string; trackName: string }[] = [];
   for (const row of downloadTracker.getActiveLibraryRefs()) {
     tracks.push({
       mbid: row.track_mbid || null,
@@ -34,8 +48,10 @@ export const getActiveLibraryDownloads = () => {
     if (row.album_mbid) albums.add(row.album_mbid);
     if (row.artist_mbid) artists.add(row.artist_mbid);
   }
-  return { albums: [...albums], artists: [...artists], tracks };
-};
+  const payload = { albums: [...albums], artists: [...artists], tracks };
+  activeDownloadsCache = { revision, payload };
+  return payload;
+}
 
 const id = v.union([v.string(), v.number()]);
 const text = v.optional(v.nullable(v.string()));
@@ -246,7 +262,7 @@ export default new Hono<AppEnv>()
       );
     }
   })
-  .get("/downloads/active", noCache, async (c) => {
+  .get("/downloads/active", noCache, (c) => {
     try {
       return c.json(getActiveLibraryDownloads(), 200);
     } catch (error) {

@@ -167,6 +167,36 @@ function toPublicJob(
   return { ...publicJob, streamFormat: streamFormat || null };
 }
 
+function toPlaylistPublicJob(
+  job: DownloadJob,
+  profile: ReturnType<typeof getQualityProfile>,
+  readOnlyRoots: string[],
+  downloadRoot?: string,
+) {
+  const {
+    releaseGuid: _releaseGuid,
+    indexerId: _indexerId,
+    indexerName: _indexerName,
+    slskdSearchId: _slskdSearchId,
+    slskdBatchId: _slskdBatchId,
+    remoteUsername: _remoteUsername,
+    remoteFilename: _remoteFilename,
+    downloadClient: _downloadClient,
+    downloadClientId: _downloadClientId,
+    albumGrabAttempted: _albumGrabAttempted,
+    albumGrabFailures: _albumGrabFailures,
+    quickSearchedSources: _quickSearchedSources,
+    artistAliases: _artistAliases,
+    qualityCheckedAt: _qualityCheckedAt,
+    qualityUpgradeCheckedAt: _qualityUpgradeCheckedAt,
+    retryCycle: _retryCycle,
+    playlistGeneration: _playlistGeneration,
+    startedByPlaylist: _startedByPlaylist,
+    ...playlistJob
+  } = toPublicJob(job, profile, readOnlyRoots, downloadRoot);
+  return playlistJob;
+}
+
 function trackArtworkFor(jobs: DownloadJob[]) {
   const customArtwork = getCustomArtworkMap(
     "playlist-track",
@@ -442,7 +472,7 @@ export default new Hono<AppEnv>()
       return c.json(
         accessibleJobs.map((job, index) => {
           const currentTags = job.finalPath ? libraryTags.get(job.finalPath) : undefined;
-          const publicJob = toPublicJob(job, profile, readOnlyRoots, downloadRoot);
+          const publicJob = toPlaylistPublicJob(job, profile, readOnlyRoots, downloadRoot);
           return {
             ...publicJob,
             ...currentTags,
