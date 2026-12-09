@@ -12,6 +12,7 @@ import { promisify } from "node:util";
 
 import Database from "better-sqlite3";
 import { db } from "../../backend/config/db-sqlite.ts";
+import { readAudioTags } from "../../backend/services/audioTags.ts";
 import {
   getLibrary,
   getLibraryIndexLastModified,
@@ -1591,6 +1592,143 @@ test("switching an album's edition updates shared track titles and order", async
       );
     });
   });
+});
+
+test("refreshing album and artist tags rewrites Aurral-owned files from metadata and leaves read-only files untouched", async (t: import("vite-plus/test").TestContext) => {
+  const root = await mkdtemp(path.join(tmpdir(), "aurral-refresh-tags-"));
+  const readOnlyRoot = await mkdtemp(path.join(tmpdir(), "aurral-refresh-tags-ro-"));
+  const oldArtist = `大橋純子 ${process.pid}`;
+  const newArtist = `Junko Ohashi ${process.pid}`;
+  const artistMbid = uuid("dddddddd", 31);
+  const title = `Tea For Tears ${process.pid}`;
+  const rec1 = uuid("c1c1c1c1", 31);
+  const rec2 = uuid("c1c1c1c1", 32);
+  const release = (index: number) => uuid("bbbbbbbb", index);
+  const initial = listedAlbum(
+    oldArtist,
+    artistMbid,
+    title,
+    310,
+    ["テレフォン・ナンバー", "Sweet Love"],
+    [
+      {
+        id: release(310),
+        title,
+        titles: ["テレフォン・ナンバー", "Sweet Love"],
+        recordings: { "テレフォン・ナンバー": rec1, "Sweet Love": rec2 },
+      },
+    ],
+  );
+  const localized = listedAlbum(
+    newArtist,
+    artistMbid,
+    title,
+    310,
+    ["Telephone Number", "Sweet Love"],
+    [
+      {
+        id: release(310),
+        title,
+        titles: ["Telephone Number", "Sweet Love"],
+        recordings: { "Telephone Number": rec1, "Sweet Love": rec2 },
+      },
+    ],
+  );
+  t.onTestFinished(async () => {
+    removeArtistsNamed(oldArtist);
+    removeArtistsNamed(newArtist);
+    await rm(root, { recursive: true, force: true });
+    await rm(readOnlyRoot, { recursive: true, force: true });
+  });
+
+  const writableFile = path.join(root, oldArtist, title, "01 Telephone.flac");
+  const readOnlyFile = path.join(readOnlyRoot, oldArtist, title, "02 Sweet Love.flac");
+  await withReleaseGroups({ [initial.releaseGroup]: initial.group }, async () => {
+    await makeTrack(writableFile, {
+      ARTIST: oldArtist,
+      ALBUMARTIST: oldArtist,
+      ALBUM: title,
+      TITLE: "テレフォン・ナンバー",
+      TRACKNUMBER: "1",
+      MUSICBRAINZ_ARTISTID: artistMbid,
+      MUSICBRAINZ_ALBUMARTISTID: artistMbid,
+      MUSICBRAINZ_ALBUMID: release(310),
+      MUSICBRAINZ_RELEASEGROUPID: initial.releaseGroup,
+      MUSICBRAINZ_TRACKID: rec1,
+    });
+    await makeTrack(readOnlyFile, {
+      ARTIST: oldArtist,
+      ALBUMARTIST: oldArtist,
+      ALBUM: title,
+      TITLE: "Sweet Love",
+      TRACKNUMBER: "2",
+      MUSICBRAINZ_ARTISTID: artistMbid,
+      MUSICBRAINZ_ALBUMARTISTID: artistMbid,
+      MUSICBRAINZ_ALBUMID: release(310),
+      MUSICBRAINZ_RELEASEGROUPID: initial.releaseGroup,
+      MUSICBRAINZ_TRACKID: rec2,
+    });
+    await scanConfiguredLibrary({ musicRoot: root, includeReadOnly: false });
+    await scanMusicRoots({ rootPaths: [readOnlyRoot], source: "readonly", syncSearch: false });
+  });
+
+  const albumRow = requireValue(
+    db
+      .prepare<[string], { id: number; artist_id: number }>(
+        "SELECT id, artist_id FROM library_albums WHERE release_group_mbid = ?",
+      )
+      .get(initial.releaseGroup),
+  );
+
+  await withReleaseGroups({ [localized.releaseGroup]: localized.group }, async () => {
+    const albumResult = await libraryManager.refreshAlbumTags(String(albumRow.id));
+    assert.deepEqual(albumResult, {
+      success: true,
+      releaseMbid: release(310),
+      retag: { updated: 1, unchanged: ["Sweet Love"], failed: [] },
+    });
+
+    const refreshedArtist = requireValue(
+      db
+        .prepare<[number], { name: string }>("SELECT name FROM library_artists WHERE id = ?")
+        .get(albumRow.artist_id),
+    );
+    assert.equal(refreshedArtist.name, newArtist);
+    assert.deepEqual(albumListing(title), [
+      ["Telephone Number", "have"],
+      ["Sweet Love", "have"],
+    ]);
+
+    const artistResult = await libraryManager.refreshArtistTags(String(albumRow.artist_id));
+    assert.deepEqual(artistResult, {
+      success: true,
+      albums: 1,
+      retag: { updated: 1, unchanged: ["Sweet Love"], failed: [] },
+    });
+
+    const writableTags = await readAudioTags(writableFile);
+    const readOnlyTags = await readAudioTags(readOnlyFile);
+    assert.equal(writableTags.title, "Telephone Number");
+    assert.equal(writableTags.artist, newArtist);
+    assert.equal(writableTags.albumArtist, newArtist);
+    assert.equal(readOnlyTags.albumArtist, oldArtist);
+  });
+
+  const unmatchedFile = path.join(root, newArtist, "Unmatched Album", "01 Track.flac");
+  await makeTrack(unmatchedFile, {
+    ARTIST: newArtist,
+    ALBUMARTIST: newArtist,
+    ALBUM: "Unmatched Album",
+    TITLE: "Track",
+    TRACKNUMBER: "1",
+  });
+  await scanConfiguredLibrary({ musicRoot: root, includeReadOnly: false });
+  const unmatchedAlbum = requireValue(
+    db
+      .prepare<[string], { id: number }>("SELECT id FROM library_albums WHERE title = ?")
+      .get("Unmatched Album"),
+  );
+  assert.equal((await libraryManager.refreshAlbumTags(String(unmatchedAlbum.id))).statusCode, 422);
 });
 
 test("an album lists the release whose recordings its files are tagged with when another has the same titles", async (t: import("vite-plus/test").TestContext) => {

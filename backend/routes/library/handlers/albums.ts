@@ -255,6 +255,18 @@ export default new Hono<AppEnv>()
       }
     },
   )
+  .post("/albums/:albumId/refresh-tags", requireAuth, requirePermission("addAlbum"), async (c) => {
+    try {
+      const result = await libraryManager.refreshAlbumTags(c.req.param("albumId"));
+      if (isFailure(result)) return sendFailure(c, result);
+      return c.json(result, 200);
+    } catch (error) {
+      return c.json(
+        { error: "Failed to refresh album tags", message: asAppError(error)?.message },
+        500,
+      );
+    }
+  })
   .post("/albums/:albumId/cancel", requireAuth, requirePermission("addAlbum"), async (c) => {
     try {
       const result = await libraryManager.cancelAlbum(c.req.param("albumId"));

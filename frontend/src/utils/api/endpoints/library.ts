@@ -773,6 +773,20 @@ export const setAlbumEdition = (albumId: string | number, releaseMbid: string) =
     }),
   );
 
+export const refreshLibraryAlbumTags = (albumId: string | number) =>
+  parseResponse(
+    libraryAlbumsClient.albums[":albumId"]["refresh-tags"].$post({
+      param: { albumId: encodeURIComponent(albumId) },
+    }),
+  );
+
+export const refreshLibraryArtistTags = (artistId: string | number) =>
+  parseResponse(
+    libraryArtistsClient.artists[":mbid"]["refresh-tags"].$post({
+      param: { mbid: encodeURIComponent(artistId) },
+    }),
+  );
+
 export const setAlbumMonitoring = (
   albumId: string | number,
   monitored: boolean,

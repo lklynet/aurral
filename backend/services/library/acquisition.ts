@@ -49,7 +49,7 @@ import {
 } from "../providers/metadataProvider.ts";
 import { listsEveryTrack } from "../providers/metadataRanking.ts";
 import { scheduleReleaseMetadataRefresh } from "../releaseMetadataSync.ts";
-import { chooseRequestedRelease } from "../releaseResolver.ts";
+import { chooseLibraryRelease, chooseRequestedRelease } from "../releaseResolver.ts";
 import { isSilenceTrack, isUnknownTitle } from "../trackMatching/titleText.ts";
 import {
   albumEditionForArtist,
@@ -1602,4 +1602,123 @@ export async function setAlbumEdition(albumId: string, releaseMbid: string) {
     const retag = await retagLibraryAlbum(currentAlbum.id, group, release);
     return { success: true as const, releaseMbid: release.id, retag };
   });
+}
+
+function syncRefreshedArtistName(artist: { mbid: string | null } | null, group: NormalizedAlbum) {
+  const primary = group.artists.find((entry) => entry.id === group.artistId) ?? group.artists[0];
+  if (!artist || !primary?.name) return;
+  if (artist.mbid && artist.mbid.toLowerCase() !== primary.id.toLowerCase()) return;
+  const targetMbid = artist.mbid || primary.id;
+  upsertLibraryArtist({
+    identityKey: buildIdentityKey("mbid", targetMbid),
+    mbid: targetMbid,
+    name: primary.name,
+    sortName: primary.sortName || primary.name,
+    overwriteName: true,
+  });
+}
+
+export async function refreshAlbumTags(albumId: string) {
+  const id = Number(albumId);
+  const library = Number.isSafeInteger(id) ? libraryForAlbum(id) : null;
+  const album = library?.albums.find((entry) => entry.id === id);
+  if (!album) {
+    return { error: "Album was not found in the library", statusCode: 404 };
+  }
+  const releaseGroupMbid = album.releaseGroupMbid;
+  if (!releaseGroupMbid) {
+    return { error: "Match the album to MusicBrainz first", statusCode: 422 };
+  }
+  let group: NormalizedAlbum;
+  try {
+    group = await metadataLookups.add(() =>
+      getMetadataAlbumByMbid(releaseGroupMbid, {
+        withFallbackReleases: true,
+        forceRefresh: true,
+      }),
+    );
+  } catch {
+    return {
+      error: "Album metadata is unavailable; try again",
+      statusCode: 503,
+      code: "metadata_unavailable" as const,
+    };
+  }
+  const release = chooseLibraryRelease(group);
+  if (!release || !listsEveryTrack(release)) {
+    return { error: "Album metadata has no complete tracklist to apply", statusCode: 422 };
+  }
+  return serializeMonitoringUpdate(albumMonitoringUpdates, album.id, async () => {
+    const current = libraryForAlbum(album.id);
+    const currentAlbum = current.albums.find((entry) => entry.id === album.id);
+    if (!currentAlbum?.releaseGroupMbid) {
+      return { error: "Album was not found in the library", statusCode: 404 };
+    }
+    const artist = current.artists.find((entry) => entry.id === currentAlbum.artistId) ?? null;
+    listAlbumRelease(currentAlbum, group, release, albumEditionForArtist(artist));
+    const retag = await retagLibraryAlbum(currentAlbum.id, group, release);
+    if (retag.updated > 0) {
+      syncRefreshedArtistName(artist, group);
+      invalidateLibraryQueryCache({ persistedGenres: false });
+    }
+    return { success: true as const, releaseMbid: release.id, retag };
+  });
+}
+
+export async function refreshArtistTags(artistRef: string) {
+  const numericId = Number(artistRef);
+  const artist =
+    Number.isSafeInteger(numericId) && numericId > 0
+      ? db
+          .prepare<[number], { id: number }>("SELECT id FROM library_artists WHERE id = ?")
+          .get(numericId)
+      : db
+          .prepare<[string], { id: number }>(
+            "SELECT id FROM library_artists WHERE lower(mbid) = lower(?) ORDER BY id LIMIT 1",
+          )
+          .get(artistRef.trim());
+  if (!artist) {
+    return { error: "Artist was not found in the library", statusCode: 404 };
+  }
+  const albums = db
+    .prepare<[number], { id: number }>(
+      `SELECT DISTINCT album.id
+       FROM library_albums AS album
+       JOIN library_media_files AS file
+         ON file.album_id = album.id
+        AND file.source = 'aurral'
+        AND file.available = 1
+       WHERE album.artist_id = ?
+         AND album.release_group_mbid IS NOT NULL
+       ORDER BY album.id`,
+    )
+    .all(artist.id);
+  let refreshedAlbums = 0;
+  let updated = 0;
+  let unavailable = 0;
+  const unchanged: string[] = [];
+  const failed: string[] = [];
+  for (const album of albums) {
+    const result = await refreshAlbumTags(String(album.id));
+    if ("error" in result) {
+      if ("code" in result) unavailable += 1;
+      continue;
+    }
+    refreshedAlbums += 1;
+    updated += result.retag.updated;
+    unchanged.push(...result.retag.unchanged);
+    failed.push(...result.retag.failed);
+  }
+  if (albums.length > 0 && refreshedAlbums === 0 && unavailable > 0) {
+    return {
+      error: "Album metadata is unavailable; try again",
+      statusCode: 503,
+      code: "metadata_unavailable" as const,
+    };
+  }
+  return {
+    success: true as const,
+    albums: refreshedAlbums,
+    retag: { updated, unchanged, failed },
+  };
 }
