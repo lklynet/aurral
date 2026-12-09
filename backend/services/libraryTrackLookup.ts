@@ -466,6 +466,9 @@ const libraryTagsByPathStmt = db.prepare<
   [string],
   {
     path: string;
+    library_track_id: number;
+    library_album_id: number;
+    library_artist_id: number;
     title: string;
     track_artist: string | null;
     track_artist_mbid: string | null;
@@ -475,7 +478,9 @@ const libraryTagsByPathStmt = db.prepare<
     album_artist_mbid: string | null;
   }
 >(`
-  SELECT media.path, track.title, track.artist_name AS track_artist,
+  SELECT media.path, track.id AS library_track_id, album.id AS library_album_id,
+         artist.id AS library_artist_id,
+         track.title, track.artist_name AS track_artist,
          track.artist_mbid AS track_artist_mbid,
          track.artist_mbids_json AS track_artist_mbids_json,
          album.title AS album_title,
@@ -520,6 +525,9 @@ export function libraryTagsByPath(paths: (string | null | undefined)[]) {
       trackName: string;
       artistName: string;
       albumName: string;
+      libraryTrackId: number;
+      libraryAlbumId: number;
+      libraryArtistId: number;
       artistMbid?: string | null;
       artistMbids?: string[];
     }
@@ -542,6 +550,9 @@ export function libraryTagsByPath(paths: (string | null | undefined)[]) {
       trackName: row.title,
       artistName: trackArtist || row.album_artist,
       albumName: row.album_title,
+      libraryTrackId: row.library_track_id,
+      libraryAlbumId: row.library_album_id,
+      libraryArtistId: row.library_artist_id,
       ...(artistMbid !== undefined && { artistMbid }),
       ...(artistMbids?.length && { artistMbids }),
     });

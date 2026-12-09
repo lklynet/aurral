@@ -14,6 +14,7 @@ import { logger } from "../../../services/logger.ts";
 import { isDownloadJobCancelled } from "../../../services/downloadJobs/downloadCancellation.ts";
 import { hasPermission } from "../../../services/auth.ts";
 import {
+  canAccessJob,
   canAccessJobType,
   canAccessPlaylistType,
 } from "../../../services/downloadJobs/jobAccess.ts";
@@ -120,13 +121,7 @@ export const getAccessibleFlow = (user: RequestUser | undefined, flowId: string)
 export const getAccessibleStaticPlaylist = (user: RequestUser | undefined, playlistId: string) =>
   flowPlaylistConfig.getStaticPlaylistForUser(user, playlistId);
 
-export const canAccessJob = (user: RequestUser | undefined, job: DownloadJob) =>
-  canAccessPlaylistType(user, job.playlistType) ||
-  flowPlaylistConfig
-    .getStaticPlaylistsForUser(user)
-    .some((playlist) =>
-      playlist.tracks.some((track) => String(track.canonicalJobId || "") === String(job.id || "")),
-    );
+export { canAccessJob };
 
 export const canManagePlaylistType = (
   user: RequestUser | undefined,

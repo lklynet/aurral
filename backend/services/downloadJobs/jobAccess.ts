@@ -28,6 +28,14 @@ export const canAccessJobType = (
   playlistType: string | null | undefined,
 ) => playlistType === LIBRARY_JOB_TYPE || canAccessPlaylistType(user, playlistType);
 
+export const canAccessJob = (user: RequestUser | undefined, job: DownloadJob) =>
+  canAccessPlaylistType(user, job.playlistType) ||
+  flowPlaylistConfig
+    .getStaticPlaylistsForUser(user)
+    .some((playlist) =>
+      playlist.tracks.some((track) => String(track.canonicalJobId || "") === String(job.id || "")),
+    );
+
 type RequesterId = string | number | null | undefined;
 
 export const canControlJob = (
