@@ -281,15 +281,16 @@ test("search documents update transactionally and random reads use rowid samplin
   });
   assert.equal(result.tracks.length, 1);
   const randomSql = prepared.find(
-    (sql) => sql.includes("FROM library_tracks AS track") && sql.includes("track.id >= ?"),
+    (sql) =>
+      sql.includes("FROM library_tracks AS track") && sql.includes("track.id >= pivots.pivot"),
   );
   assert.ok(randomSql);
   assert.match(randomSql, /ORDER BY track\.id/);
   assert.doesNotMatch(randomSql, /random\(\)/i);
-  const plan = prepare<unknown[], { detail: string }>(`EXPLAIN QUERY PLAN ${randomSql}`).all(2, 1);
-  assert.ok(plan.some((row) => row.detail.includes("SEARCH track USING INTEGER PRIMARY KEY")));
+  const plan = queryPlan(prepare, randomSql);
+  assert.ok(plan.some((detail) => detail.includes("SEARCH track USING INTEGER PRIMARY KEY")));
   assert.equal(
-    plan.some((row) => row.detail.includes("USE TEMP B-TREE")),
+    plan.some((detail) => detail.includes("USE TEMP B-TREE")),
     false,
   );
 });

@@ -136,6 +136,7 @@ type SourceContext = {
   filters: FlowFilters;
   excludeArtistKeys: ReadonlySet<string>;
   blockedTags: ReadonlySet<string>;
+  lastRunArtistKeys: ReadonlySet<string>;
 };
 
 type AlbumTrackRow = Partial<
@@ -171,6 +172,7 @@ const DEFAULT_CONTEXT: SourceContext = {
   filters: NO_FILTERS,
   excludeArtistKeys: new Set(),
   blockedTags: new Set(),
+  lastRunArtistKeys: new Set(),
 };
 
 const tagKey = (tag: unknown) =>
@@ -198,6 +200,11 @@ const rankedWindows = <T extends {} | null>(items: readonly T[], size: number) =
   }
   return out;
 };
+
+const lastRunLast = <T extends ArtistMatchFields>(artists: T[], keys: ReadonlySet<string>) => [
+  ...artists.filter((artist) => !matchesArtistKeys(artist, keys)),
+  ...artists.filter((artist) => matchesArtistKeys(artist, keys)),
+];
 
 const artistMbidOf = (artist: ArtistMatchFields) =>
   [artist.artistMbid, artist.mbid, artist.foreignArtistId, artist.id]
@@ -764,11 +771,13 @@ export class FlowTrackSource {
   _assembleFlowPlan({
     candidateMap,
     excludeArtistKeys,
+    lastRunArtistKeys = new Set(),
     targetSize,
     sourceTargets,
   }: {
     candidateMap: Record<FlowSource, FlowTrackEntry[]>;
     excludeArtistKeys: ReadonlySet<string>;
+    lastRunArtistKeys?: ReadonlySet<string>;
     targetSize: number;
     sourceTargets: Record<FlowSource, number>;
   }) {
@@ -780,7 +789,10 @@ export class FlowTrackSource {
     if (primaryTracks.length < targetSize) {
       primaryTracks.push(
         ...this._selectFromCandidates(
-          orderedSources.flatMap((source) => candidateMap[source]),
+          lastRunLast(
+            orderedSources.flatMap((source) => candidateMap[source]),
+            lastRunArtistKeys,
+          ),
           targetSize - primaryTracks.length,
           usedArtistKeys,
         ),
@@ -805,7 +817,7 @@ export class FlowTrackSource {
     };
   }
 
-  async buildFlowRunPlan(flow: FlowRunSpec) {
+  async buildFlowRunPlan(flow: FlowRunSpec, lastRunArtists: readonly ArtistMatchFields[] = []) {
     const requestedSize = Number(flow.size || 0);
     const targetSize =
       Number.isFinite(requestedSize) && requestedSize > 0 ? Math.round(requestedSize) : 30;
@@ -824,6 +836,13 @@ export class FlowTrackSource {
       deepDive: flow.deepDive === true,
       filters: this._buildFilters(flow, blockedTags),
       blockedTags,
+      lastRunArtistKeys: buildArtistMatchKeySet(
+        lastRunArtists.map(({ artistName, artistMbid, artistAliases }) => ({
+          artistName,
+          artistMbid,
+          artistAliases,
+        })),
+      ),
     };
     const sources: Record<FlowSource, (limit: number) => Promise<FlowTrackEntry[]>> = {
       discover: (limit) =>
@@ -861,11 +880,17 @@ export class FlowTrackSource {
     FLOW_SOURCES.forEach((source, index) => {
       candidateMap[source] = harvested[index] ?? [];
     });
-    return this._assembleFlowPlan({ candidateMap, excludeArtistKeys, targetSize, sourceTargets });
+    return this._assembleFlowPlan({
+      candidateMap,
+      excludeArtistKeys,
+      lastRunArtistKeys: base.lastRunArtistKeys,
+      targetSize,
+      sourceTargets,
+    });
   }
 
   async getDiscoverTracks(limit: number, context: Partial<SourceContext> = {}) {
-    const { ownerUserId, deepDive, filters, excludeArtistKeys, blockedTags } = {
+    const { ownerUserId, deepDive, filters, excludeArtistKeys, blockedTags, lastRunArtistKeys } = {
       ...DEFAULT_CONTEXT,
       ...context,
     };
@@ -885,12 +910,17 @@ export class FlowTrackSource {
         reason: seed ? `Similar to ${seed}` : "Recommended for you",
       };
     });
-    return this._harvestArtists(rankedWindows(artists, limit), limit, {
-      filters,
-      excludeArtistKeys,
-      blockedTags,
-      pick: (artist, name) => this._pickTrack(name, filters, deepDive, null, artistMbidOf(artist)),
-    });
+    return this._harvestArtists(
+      lastRunLast(rankedWindows(artists, limit), lastRunArtistKeys),
+      limit,
+      {
+        filters,
+        excludeArtistKeys,
+        blockedTags,
+        pick: (artist, name) =>
+          this._pickTrack(name, filters, deepDive, null, artistMbidOf(artist)),
+      },
+    );
   }
 
   async _getTrendingChart(limit: number) {
@@ -982,13 +1012,19 @@ export class FlowTrackSource {
   }
 
   async getMixTracks(limit: number, context: Partial<SourceContext> = {}) {
-    const { deepDive, filters, excludeArtistKeys } = { ...DEFAULT_CONTEXT, ...context };
+    const { deepDive, filters, excludeArtistKeys, lastRunArtistKeys } = {
+      ...DEFAULT_CONTEXT,
+      ...context,
+    };
     const artists = this._getLibraryArtists();
     if (artists.length === 0) {
       throw new Error("No artists in library. Add artists to enable Mix.");
     }
     return this._harvestArtists(
-      shuffle(artists).map((artist) => ({ ...artist, reason: "In your Library" })),
+      lastRunLast(shuffle(artists), lastRunArtistKeys).map((artist) => ({
+        ...artist,
+        reason: "In your Library",
+      })),
       limit,
       {
         filters,
@@ -1041,7 +1077,7 @@ export class FlowTrackSource {
   }
 
   async getFocusTracks(limit: number, flow: FlowRunSpec, context: Partial<SourceContext> = {}) {
-    const { ownerUserId, deepDive, filters, excludeArtistKeys, blockedTags } = {
+    const { ownerUserId, deepDive, filters, excludeArtistKeys, blockedTags, lastRunArtistKeys } = {
       ...DEFAULT_CONTEXT,
       ...context,
     };
@@ -1052,7 +1088,8 @@ export class FlowTrackSource {
         : []),
     ]);
     if (limit <= 0 || (filters.tags.size === 0 && seeds.length === 0)) return [];
-    return this._harvestArtists(await this._buildFocusArtistPool(seeds, limit, filters), limit, {
+    const pool = await this._buildFocusArtistPool(seeds, limit, filters);
+    return this._harvestArtists(lastRunLast(pool, lastRunArtistKeys), limit, {
       filters,
       excludeArtistKeys,
       blockedTags,

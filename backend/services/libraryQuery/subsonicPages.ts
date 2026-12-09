@@ -704,6 +704,65 @@ export function getLibraryAlbumPage(options: LibraryAlbumPageOptions = {}) {
   return library;
 }
 
+// Tracks are inserted in album order, so reading a range of ids returns one
+// block of an artist. Probe random ids in one statement and keep the nearest
+// eligible track after each one, so the sample spreads across the library
+// without a query per track.
+function probeRandomTrackIds(
+  conditions: string[],
+  parameters: unknown[],
+  maximum: number,
+  needed: number,
+) {
+  const pivots = Array.from({ length: needed }, () => Math.floor(Math.random() * maximum) + 1);
+  const rows = db
+    .prepare<unknown[], { id: number | null }>(
+      `WITH pivots(pivot) AS (SELECT value FROM json_each(?))
+     SELECT (
+       SELECT track.id
+       FROM library_tracks AS track
+       WHERE ${conditions.join(" AND ")} AND track.id >= pivots.pivot
+       ORDER BY track.id
+       LIMIT 1
+     ) AS id
+     FROM pivots`,
+    )
+    .all(JSON.stringify(pivots), ...parameters);
+  return [...new Set(rows.flatMap((row) => (row.id === null ? [] : [row.id])))];
+}
+
+function fillRandomTrackIds(
+  conditions: string[],
+  parameters: unknown[],
+  ids: number[],
+  needed: number,
+) {
+  const missing = needed - ids.length;
+  if (missing <= 0) return;
+  const rows = db
+    .prepare<unknown[], { id: number }>(
+      `SELECT track.id
+     FROM library_tracks AS track
+     WHERE ${conditions.join(" AND ")}
+       AND track.id NOT IN (SELECT value FROM json_each(?))
+     ORDER BY random()
+     LIMIT ?`,
+    )
+    .all(...parameters, JSON.stringify(ids), missing);
+  ids.push(...rows.map((row) => row.id));
+}
+
+function shuffleTrackIds(ids: number[]) {
+  for (let index = ids.length - 1; index > 0; index -= 1) {
+    const swap = Math.floor(Math.random() * (index + 1));
+    const current = ids[index];
+    const other = ids[swap];
+    if (current === undefined || other === undefined) continue;
+    ids[index] = other;
+    ids[swap] = current;
+  }
+}
+
 function getRandomTrackIds({
   conditions,
   parameters,
@@ -722,20 +781,9 @@ function getRandomTrackIds({
   );
   if (!maximum) return [];
   const needed = limit + offset;
-  const pivot = Math.floor(Math.random() * maximum) + 1;
-  const read = (operator: string, boundary: number, count: number) =>
-    db
-      .prepare<unknown[], { id: number }>(
-        `SELECT track.id
-     FROM library_tracks AS track
-     WHERE ${conditions.join(" AND ")} AND track.id ${operator} ?
-     ORDER BY track.id
-     LIMIT ?`,
-      )
-      .all(...parameters, boundary, count)
-      .map((row) => row.id);
-  const ids = read(">=", pivot, needed);
-  if (ids.length < needed) ids.push(...read("<", pivot, needed - ids.length));
+  const ids = probeRandomTrackIds(conditions, parameters, maximum, needed);
+  fillRandomTrackIds(conditions, parameters, ids, needed);
+  shuffleTrackIds(ids);
   return ids.slice(offset, offset + limit);
 }
 

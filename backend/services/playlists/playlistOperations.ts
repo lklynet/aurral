@@ -309,6 +309,7 @@ async function runFlowSeed({
   };
   const preparedPlan = await flowSeedingWorker().prepareFlowRunPlan(spec, {
     size: effectiveSize,
+    lastRunArtists: downloadTracker.getByPlaylistType(safeFlowId),
   });
 
   const result = await withPlaylistOperationLock(() =>
