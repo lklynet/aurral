@@ -11,14 +11,15 @@ import {
   ListEnd,
   ListMusic,
   ListStart,
-  Play,
-  Pause,
+  Music,
   Search,
   RefreshCw,
   Plus,
+  SlidersHorizontal,
   Trash2,
   Pencil,
   Share,
+  User,
   X,
 } from "../../../components/icons";
 import { DownloadingIcon } from "../../../components/DotLoader";
@@ -33,10 +34,14 @@ import { normalizePlaylistQueueTrack } from "../../../utils/audioQueue";
 import { trackCountLabel } from "../../../utils/playlistTrackChanges.ts";
 import {
   TrackPlaylistMenu,
-  TrackPlaylistSubmenu,
+  TrackPlaylistPickerContent,
   type TrackPlaylistMenuHandle,
 } from "../../../components/TrackPlaylistMenu";
-import { LibraryItemMenu } from "../../../components/LibraryItemMenu";
+import {
+  groupMenuItems,
+  LibraryItemMenu,
+  type LibraryMenuItem,
+} from "../../../components/LibraryItemMenu";
 import { TrackList } from "../../../components/TrackList";
 import { useAlbumTrackListToolbar } from "../../../hooks/useAlbumTrackListToolbar";
 import { useQueueTrackActions } from "../../../hooks/useQueueTrackActions";
@@ -47,7 +52,6 @@ import {
   queueTrackOverrides,
   shouldShowAddToLibrary,
 } from "../../../utils/trackAvailability.ts";
-import type { LibraryMenuItem } from "../../../components/LibraryItemMenu";
 import type { PlaybackSource } from "../../../hooks/useAlbumTrackListToolbar";
 import type { PlaylistTrackRow } from "../playlistPageUtils.ts";
 import type { StaticPlaylist } from "../../../utils/playlistStats.ts";
@@ -156,9 +160,6 @@ function BulkPlaylistAction<T extends PlaylistPanelTrack>({
 
 interface PlaylistTrackKebabMenuProps<T extends PlaylistPanelTrack> {
   track: T;
-  canPlay?: boolean;
-  isPlaying?: boolean;
-  onPlay: ((track: T) => void) | null;
   onViewInfo: ((track: T) => void) | undefined;
   onEditArtwork: ((track: T) => void) | undefined;
   onAddToLibrary: ((track: T) => void) | undefined;
@@ -174,17 +175,19 @@ interface PlaylistTrackKebabMenuProps<T extends PlaylistPanelTrack> {
   onDelete: ((track: T) => void) | undefined;
   onMoveToTop?: (() => void) | null;
   onMoveToBottom?: (() => void) | null;
+  artistLink?: { to?: string | null; state?: unknown; onOpen?: (() => void) | null } | null;
+  albumLink?: { to?: string | null; state?: unknown; onOpen?: (() => void) | null } | null;
   playlistMenuProps?: PlaylistTrackMenuProps<T> | null;
   queueItems?: LibraryMenuItem[];
   onShare?: (track: T) => void;
 }
 
 const KEBAB_MENU_DEFAULTS = {
-  canPlay: false,
-  isPlaying: false,
   isAddingToLibrary: false,
   onMoveToTop: null as (() => void) | null,
   onMoveToBottom: null as (() => void) | null,
+  artistLink: null as { to?: string | null; state?: unknown; onOpen?: (() => void) | null } | null,
+  albumLink: null as { to?: string | null; state?: unknown; onOpen?: (() => void) | null } | null,
   playlistMenuProps: null as PlaylistTrackMenuProps<PlaylistPanelTrack> | null,
   queueItems: [] as LibraryMenuItem[],
 };
@@ -205,258 +208,232 @@ function canOfferManualFileSearch<T extends PlaylistPanelTrack>(
   return ["failed", "saved", "cancelled"].includes(track.status);
 }
 
-function buildCoreTrackMenuItems<T extends PlaylistPanelTrack>(params: {
-  track: T;
-  canPlay: boolean;
-  isPlaying: boolean;
-  onPlay: ((track: T) => void) | null;
-  onViewInfo: ((track: T) => void) | undefined;
-  onEditArtwork: ((track: T) => void) | undefined;
-  onAddToLibrary: ((track: T) => void) | undefined;
-  canAddToLibrary: boolean;
-  isAddingToLibrary: boolean;
-  downloading: boolean;
-  queueItems: LibraryMenuItem[];
-  onShare?: (track: T) => void;
-}): LibraryMenuItem[] {
-  const { track } = params;
-  const items: LibraryMenuItem[] = [];
-  if (params.onShare) {
-    const share = params.onShare;
-    items.push({ id: "share", label: "Share track", icon: Share, onSelect: () => share(track) });
+function buildNavigationMenuItem(
+  id: string,
+  label: string,
+  icon: IconComponent,
+  link: { to?: string | null; state?: unknown; onOpen?: (() => void) | null } | null | undefined,
+): LibraryMenuItem | null {
+  if (!link) return null;
+  if (link.to) {
+    return { id, label, icon, to: link.to, state: link.state };
   }
-  if (params.onPlay) {
-    const play = params.onPlay;
-    items.push({
-      id: "play",
-      label: params.isPlaying ? "Pause" : "Play",
-      icon: params.isPlaying ? Pause : Play,
-      disabled: !params.canPlay,
-      onSelect: () => play(track),
-    });
+  if (link.onOpen) {
+    const open = link.onOpen;
+    return { id, label, icon, onSelect: () => open() };
   }
-  items.push(...params.queueItems);
-  if (params.onViewInfo) {
-    const viewInfo = params.onViewInfo;
-    items.push({ id: "info", label: "View info", icon: Info, onSelect: () => viewInfo(track) });
-  }
-  if (params.onEditArtwork) {
-    const editArtwork = params.onEditArtwork;
-    items.push({
-      id: "artwork",
-      label: "Change artwork",
-      icon: ImagePlus,
-      onSelect: () => editArtwork(track),
-    });
-  }
-  if (params.canAddToLibrary && params.onAddToLibrary) {
-    const addToLibrary = params.onAddToLibrary;
-    items.push({
-      id: "add-library",
-      label: params.downloading ? "Downloading…" : "Add to library",
-      icon: params.downloading ? DownloadingIcon : Plus,
-      disabled: params.isAddingToLibrary || params.downloading,
-      onSelect: () => addToLibrary(track),
-    });
-  }
-  return items;
+  return null;
 }
 
-function buildSearchAndOrderMenuItems<T extends PlaylistPanelTrack>(params: {
+function buildPlaylistPickerMenuItem<T extends PlaylistPanelTrack>(
+  id: string,
+  label: string,
+  icon: IconComponent,
+  playlistMenuProps: PlaylistTrackMenuProps<T>,
+  onSelect: (target: PlaylistTrackTarget) => void | Promise<void>,
+): LibraryMenuItem {
+  return {
+    id,
+    label,
+    icon,
+    submenuContent: ({ closeMenu }) => (
+      <TrackPlaylistPickerContent
+        track={playlistMenuProps.track}
+        playlists={playlistMenuProps.playlists}
+        loading={playlistMenuProps.loading}
+        saving={playlistMenuProps.saving}
+        error={playlistMenuProps.error}
+        defaultNewPlaylistName={playlistMenuProps.defaultNewPlaylistName}
+        excludedPlaylistIds={playlistMenuProps.excludedPlaylistIds}
+        onSelect={async (target) => {
+          await onSelect(target);
+          closeMenu();
+        }}
+      />
+    ),
+  };
+}
+
+function buildPlaylistTrackManageItems<T extends PlaylistPanelTrack>(params: {
   track: T;
+  onEditArtwork: ((track: T) => void) | undefined;
   canReSearch: boolean;
   canManualReSearch: boolean;
   searchAction: "research" | "replacement" | "upgrade" | null;
   isReSearching: boolean;
-  canDelete: boolean;
-  isDeleting: boolean;
   onReSearch: ((track: T, forceReplacementSearch?: boolean) => void) | undefined;
   onManualReSearch: ((track: T) => void) | undefined;
-  onDelete: ((track: T) => void) | undefined;
   onMoveToTop: (() => void) | null;
   onMoveToBottom: (() => void) | null;
 }): LibraryMenuItem[] {
   const { track } = params;
-  const items: LibraryMenuItem[] = [];
-  if (params.canReSearch) {
-    items.push({
-      id: "re-search",
-      label: getReSearchMenuLabel(params.searchAction, track.status),
-      icon: track.status === "saved" ? Download : Search,
-      separatorBefore: true,
-      disabled: params.isReSearching,
-      onSelect: () => params.onReSearch?.(track),
-    });
-  }
-  if (params.canManualReSearch) {
-    items.push({
-      id: "replacement-search",
-      label: "Re-search",
-      icon: Search,
-      separatorBefore: true,
-      submenuItems: [
-        {
-          id: "automatic",
-          label: "Automatic",
+  const repairItems: (LibraryMenuItem | null)[] = [
+    params.onEditArtwork
+      ? {
+          id: "artwork",
+          label: "Change artwork",
+          icon: ImagePlus,
+          onSelect: () => params.onEditArtwork?.(track),
+        }
+      : null,
+    params.canReSearch
+      ? {
+          id: "re-search",
+          label: getReSearchMenuLabel(params.searchAction, track.status),
+          icon: track.status === "saved" ? Download : RefreshCw,
+          disabled: params.isReSearching,
+          onSelect: () => params.onReSearch?.(track),
+        }
+      : null,
+    params.canManualReSearch
+      ? {
+          id: "replacement-search",
+          label: "Re-search",
           icon: RefreshCw,
           disabled: params.isReSearching,
           onSelect: () => params.onReSearch?.(track, true),
-        },
-        {
-          id: "manual",
-          label: "Manual",
+        }
+      : null,
+    (params.canManualReSearch || canOfferManualFileSearch(track, params.onManualReSearch)) &&
+    params.onManualReSearch
+      ? {
+          id: "manual-track-search",
+          label: "Find a file manually",
           icon: Search,
           disabled: params.isReSearching,
           onSelect: () => params.onManualReSearch?.(track),
-        },
-      ],
-    });
-  }
-  if (canOfferManualFileSearch(track, params.onManualReSearch) && params.onManualReSearch) {
-    const manualReSearch = params.onManualReSearch;
-    items.push({
-      id: "manual-track-search",
-      label: "Find a file manually",
-      icon: Search,
-      separatorBefore: !params.canReSearch,
-      disabled: params.isReSearching,
-      onSelect: () => manualReSearch(track),
-    });
-  }
-  if (params.onMoveToTop) {
-    items.push({
-      id: "move-top",
-      label: "Move to top",
-      icon: ArrowUpToLine,
-      separatorBefore: true,
-      onSelect: params.onMoveToTop,
-    });
-  }
-  if (params.onMoveToBottom) {
-    items.push({
-      id: "move-bottom",
-      label: "Move to bottom",
-      icon: ArrowDownToLine,
-      separatorBefore: !params.onMoveToTop,
-      onSelect: params.onMoveToBottom,
-    });
-  }
-  if (params.canDelete) {
-    items.push({
-      id: "remove",
-      label: "Remove from playlist",
-      icon: Trash2,
-      danger: true,
-      disabled: params.isDeleting,
-      onSelect: () => params.onDelete?.(track),
-    });
-  }
-  return items;
+        }
+      : null,
+  ];
+  const orderItems: (LibraryMenuItem | null)[] = [
+    params.onMoveToTop
+      ? {
+          id: "move-top",
+          label: "Move to top",
+          icon: ArrowUpToLine,
+          onSelect: params.onMoveToTop,
+        }
+      : null,
+    params.onMoveToBottom
+      ? {
+          id: "move-bottom",
+          label: "Move to bottom",
+          icon: ArrowDownToLine,
+          onSelect: params.onMoveToBottom,
+        }
+      : null,
+  ];
+  return groupMenuItems(repairItems, orderItems);
 }
 
-function resolveAdditionalItemsAnchor(
+function buildPlaylistTrackCurateItems<T extends PlaylistPanelTrack>(
+  props: Pick<
+    PlaylistTrackKebabMenuProps<T>,
+    | "track"
+    | "onAddToLibrary"
+    | "isAddingToLibrary"
+    | "artistLink"
+    | "albumLink"
+    | "onShare"
+    | "onViewInfo"
+  >,
+  playlistMenuProps: PlaylistTrackMenuProps<T> | null,
   canAddToLibrary: boolean,
-  canReSearch: boolean,
-  canManualReSearch: boolean,
+  downloading: boolean,
 ) {
-  if (canAddToLibrary) return "add-library";
-  if (canReSearch) return "re-search";
-  if (canManualReSearch) return "replacement-search";
-  return "remove";
-}
-
-function PlaylistTrackSubmenus<T extends PlaylistPanelTrack>({
-  playlistMenuProps,
-  openSubmenu,
-  onToggleSubmenu,
-  onClose,
-}: {
-  playlistMenuProps: PlaylistTrackMenuProps<T> | null;
-  openSubmenu: string | null;
-  onToggleSubmenu: (key: string) => void;
-  onClose: () => void;
-}) {
-  if (!playlistMenuProps) return null;
-  return (
-    <>
-      {playlistMenuProps.onAddTrackToPlaylist ? (
-        <>
-          <div className="native-library-item-menu__separator" />
-          <TrackPlaylistSubmenu
-            label="Add to playlist"
-            icon={Plus}
-            track={playlistMenuProps.track}
-            playlists={playlistMenuProps.playlists}
-            loading={playlistMenuProps.loading}
-            saving={playlistMenuProps.saving}
-            error={playlistMenuProps.error}
-            defaultNewPlaylistName={playlistMenuProps.defaultNewPlaylistName}
-            excludedPlaylistIds={playlistMenuProps.excludedPlaylistIds}
-            onSelect={playlistMenuProps.onAddTrackToPlaylist}
-            onClose={onClose}
-            toggleOnClick
-            isOpen={openSubmenu === "add"}
-            onToggle={() => onToggleSubmenu("add")}
-          />
-        </>
-      ) : null}
-      {playlistMenuProps.onMoveTrackToPlaylist ? (
-        <TrackPlaylistSubmenu
-          label="Move to playlist"
-          icon={ListMusic}
-          track={playlistMenuProps.track}
-          playlists={playlistMenuProps.playlists}
-          loading={playlistMenuProps.loading}
-          saving={playlistMenuProps.saving}
-          error={playlistMenuProps.error}
-          defaultNewPlaylistName={playlistMenuProps.defaultNewPlaylistName}
-          excludedPlaylistIds={playlistMenuProps.excludedPlaylistIds}
-          onSelect={playlistMenuProps.onMoveTrackToPlaylist}
-          onClose={onClose}
-          toggleOnClick
-          isOpen={openSubmenu === "move"}
-          onToggle={() => onToggleSubmenu("move")}
-        />
-      ) : null}
-    </>
-  );
+  return [
+    playlistMenuProps?.onAddTrackToPlaylist
+      ? buildPlaylistPickerMenuItem(
+          "add-to-playlist",
+          "Add to playlist",
+          Plus,
+          playlistMenuProps,
+          playlistMenuProps.onAddTrackToPlaylist,
+        )
+      : null,
+    playlistMenuProps?.onMoveTrackToPlaylist
+      ? buildPlaylistPickerMenuItem(
+          "move-to-playlist",
+          "Move to playlist",
+          ListMusic,
+          playlistMenuProps,
+          playlistMenuProps.onMoveTrackToPlaylist,
+        )
+      : null,
+    canAddToLibrary && props.onAddToLibrary
+      ? {
+          id: "add-library",
+          label: downloading ? "Downloading…" : "Add to library",
+          icon: downloading ? DownloadingIcon : Download,
+          disabled: props.isAddingToLibrary || downloading,
+          onSelect: () => props.onAddToLibrary?.(props.track),
+        }
+      : null,
+    buildNavigationMenuItem("go-to-artist", "Go to artist", User, props.artistLink),
+    buildNavigationMenuItem("go-to-album", "Go to album", Music, props.albumLink),
+    props.onShare
+      ? {
+          id: "share",
+          label: "Share",
+          icon: Share,
+          onSelect: () => props.onShare?.(props.track),
+        }
+      : null,
+    props.onViewInfo
+      ? {
+          id: "info",
+          label: "View info",
+          icon: Info,
+          onSelect: () => props.onViewInfo?.(props.track),
+        }
+      : null,
+  ];
 }
 
 function PlaylistTrackKebabMenu<T extends PlaylistPanelTrack>(
   rawProps: PlaylistTrackKebabMenuProps<T>,
 ) {
   const props = { ...KEBAB_MENU_DEFAULTS, ...rawProps };
-  const [openSubmenu, setOpenSubmenu] = useState<string | null>(null);
   const trackLabel = props.track.trackName || "track";
   const canAddToLibrary = shouldShowAddToLibrary(props.track, props.onAddToLibrary);
   const { isTrackDownloading } = useActiveDownloads();
   const downloading = canAddToLibrary && isTrackDownloading(props.track);
-  const actionItems = [
-    ...buildCoreTrackMenuItems({ ...props, canAddToLibrary, downloading }),
-    ...buildSearchAndOrderMenuItems(props),
-  ];
-  const additionalItemsAfter = resolveAdditionalItemsAnchor(
+  const playlistMenuProps = rawProps.playlistMenuProps ?? null;
+  const manageItems = buildPlaylistTrackManageItems(props);
+  const curateItems = buildPlaylistTrackCurateItems(
+    props,
+    playlistMenuProps,
     canAddToLibrary,
-    props.canReSearch,
-    props.canManualReSearch,
+    downloading,
   );
+  const items = groupMenuItems(props.queueItems, curateItems, [
+    manageItems.length > 0
+      ? {
+          id: "manage",
+          label: "Manage",
+          icon: SlidersHorizontal,
+          submenuItems: manageItems,
+        }
+      : null,
+    props.canDelete
+      ? {
+          id: "remove",
+          label: "Remove from playlist",
+          icon: Trash2,
+          danger: true,
+          disabled: props.isDeleting,
+          onSelect: () => props.onDelete?.(props.track),
+        }
+      : null,
+  ]);
+
   return (
     <LibraryItemMenu
       label={trackLabel}
-      items={actionItems}
-      additionalItemsAfter={additionalItemsAfter}
+      items={items}
       onMenuOpen={() => {
-        setOpenSubmenu(null);
-        props.playlistMenuProps?.onLoadPlaylists?.();
+        playlistMenuProps?.onLoadPlaylists?.();
       }}
-      renderAdditionalItems={({ closeMenu }) => (
-        <PlaylistTrackSubmenus
-          playlistMenuProps={rawProps.playlistMenuProps ?? null}
-          openSubmenu={openSubmenu}
-          onToggleSubmenu={(key) => setOpenSubmenu((current) => (current === key ? null : key))}
-          onClose={closeMenu}
-        />
-      )}
     />
   );
 }
@@ -825,12 +802,10 @@ function buildTrackRowMenuElement<T extends PlaylistPanelTrack>(params: {
   onPlayTrack: (track: T) => void;
 }) {
   const { track, props, moveTrack, trackNumber } = params;
+  const navFields = buildTrackNavigationFields(track, props);
   return (
     <PlaylistTrackKebabMenu
       track={track}
-      canPlay={params.canPlay}
-      isPlaying={params.isCurrent && params.isRunning}
-      onPlay={props.showPlaybackControls ? params.onPlayTrack : null}
       onViewInfo={props.onViewTrackInfo}
       onShare={props.onShareTrack}
       onEditArtwork={props.onEditTrackArtwork}
@@ -849,6 +824,8 @@ function buildTrackRowMenuElement<T extends PlaylistPanelTrack>(params: {
       onMoveToBottom={
         moveTrack && trackNumber !== props.tracks.length ? () => moveTrack(track, "bottom") : null
       }
+      artistLink={navFields.artist}
+      albumLink={navFields.album}
       playlistMenuProps={buildTrackPlaylistMenuProps({
         track,
         playlists: props.playlists,

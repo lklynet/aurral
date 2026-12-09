@@ -22,8 +22,14 @@ import {
 } from "../utils/api/endpoints/search.ts";
 import SearchAlbumResults, { isSearchAlbum } from "../components/SearchAlbumResults";
 import SearchArtistResults from "../components/SearchArtistResults";
-import { TrackPlaylistMenu, type QueueMenuItem } from "../components/TrackPlaylistMenu";
-import { buildSearchSections, type SearchItem } from "../utils/searchNavigation";
+import { TrackPlaylistPickerContent, type QueueMenuItem } from "../components/TrackPlaylistMenu";
+import { groupMenuItems, LibraryItemMenu } from "../components/LibraryItemMenu";
+import {
+  buildSearchSections,
+  getTrackAlbumLink,
+  getTrackArtistLink,
+  type SearchItem,
+} from "../utils/searchNavigation";
 import SearchUnifiedResults, { hasUnifiedResults } from "./SearchUnifiedResults";
 import { useCollectionTint } from "../hooks/useCollectionTint.ts";
 import { topResultArtwork } from "../components/SearchTopResult";
@@ -61,8 +67,10 @@ import {
   List,
   MoreVertical,
   Music,
+  Plus,
   Search,
   SlidersHorizontal,
+  User,
   AlertCircle,
 } from "../components/icons";
 import TooltipButton from "../components/TooltipButton";
@@ -447,20 +455,51 @@ function useSearchSongMenu() {
       const savingKey = String(
         song.id ?? song.trackMbid ?? `${song.artistName || ""}:${song.title || ""}`,
       );
+      const artistLink = getTrackArtistLink(song);
+      const albumLink = song.albumTitle ? getTrackAlbumLink(song) : null;
       return (
-        <TrackPlaylistMenu
-          track={song}
-          queueItems={queueItems}
-          triggerVariant={queueItems.length ? "kebab" : "expand"}
-          triggerLabel="Add to playlist"
-          playlists={staticPlaylists}
-          loading={playlistModalLoading}
-          saving={playlistMenuSavingKey === savingKey}
-          error={playlistModalError}
-          defaultNewPlaylistName={`${song.artistName || "Artist"} Picks`}
-          menuVariant="search-suggestion"
-          onLoadPlaylists={loadStaticPlaylists}
-          onSelect={(target: PlaylistTarget) => handleSearchTrackAdd(song, target)}
+        <LibraryItemMenu
+          label={song.title || "Track"}
+          onMenuOpen={loadStaticPlaylists}
+          items={groupMenuItems(queueItems, [
+            {
+              id: "add-to-playlist",
+              label: "Add to playlist",
+              icon: Plus,
+              submenuContent: ({ closeMenu }) => (
+                <TrackPlaylistPickerContent
+                  track={song}
+                  playlists={staticPlaylists}
+                  loading={playlistModalLoading}
+                  saving={playlistMenuSavingKey === savingKey}
+                  error={playlistModalError}
+                  defaultNewPlaylistName={`${song.artistName || "Artist"} Picks`}
+                  onSelect={async (target: PlaylistTarget) => {
+                    await handleSearchTrackAdd(song, target);
+                    closeMenu();
+                  }}
+                />
+              ),
+            },
+            artistLink
+              ? {
+                  id: "go-to-artist",
+                  label: "Go to artist",
+                  icon: User,
+                  to: artistLink.to,
+                  state: artistLink.state,
+                }
+              : null,
+            albumLink
+              ? {
+                  id: "go-to-album",
+                  label: "Go to album",
+                  icon: Music,
+                  to: albumLink.to,
+                  state: albumLink.state,
+                }
+              : null,
+          ])}
         />
       );
     },

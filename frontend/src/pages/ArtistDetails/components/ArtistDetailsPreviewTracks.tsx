@@ -1,9 +1,13 @@
 import { useState } from "react";
-import { TrackPlaylistMenu } from "../../../components/TrackPlaylistMenu";
-import type {
-  PlaylistSelection,
-  PlaylistTrackIdentity,
+import { Download, Plus } from "../../../components/icons";
+import { groupMenuItems, LibraryItemMenu } from "../../../components/LibraryItemMenu";
+import {
+  TrackPlaylistPickerContent,
+  type PlaylistSelection,
+  type PlaylistTrackIdentity,
 } from "../../../components/TrackPlaylistMenu";
+import { useActiveDownloads } from "../../../hooks/useActiveDownloads";
+import { DownloadingIcon } from "../../../components/DotLoader";
 import { useQueueTrackActions } from "../../../hooks/useQueueTrackActions";
 import { resolveAuthenticatedApiAssetUrl } from "../../../utils/api/core.ts";
 import type { ResolvedPopularTrack } from "../popularTracks.ts";
@@ -29,7 +33,7 @@ type PopularTrackMenuProps = {
   getQueueItems: ReturnType<typeof useQueueTrackActions>;
 };
 
-function PopularTrackMenu({
+function buildPopularTrackMenuItems({
   entry,
   mbid,
   artistName,
@@ -39,42 +43,62 @@ function PopularTrackMenu({
   libraryTrackSavingKeys,
   playlistError,
   getDefaultPlaylistName,
-  onLoadPlaylists,
   onAddTrackToLibrary,
   onAddTrackToPlaylist,
   resolveMembershipTrack,
   getQueueItems,
-}: PopularTrackMenuProps & { entry: ResolvedPopularTrack }) {
+  downloading,
+}: PopularTrackMenuProps & { entry: ResolvedPopularTrack; downloading: boolean }) {
   const { id: trackId, track, owned, queueTrack } = entry;
+  const membershipTrack = resolveMembershipTrack ? resolveMembershipTrack(entry) : track;
+  const librarySaving = Boolean(libraryTrackSavingKeys?.has(trackId));
+  const queueItems = queueTrack
+    ? getQueueItems(queueTrack, { source: { type: "artist-all", id: mbid, label: artistName } })
+    : [];
+  const addPlaylistItem = onAddTrackToPlaylist
+    ? {
+        id: "add-to-playlist",
+        label: "Add to playlist",
+        icon: Plus,
+        submenuContent: ({ closeMenu }: { closeMenu: () => void }) => (
+          <TrackPlaylistPickerContent
+            track={membershipTrack}
+            playlists={playlists}
+            loading={playlistsLoading}
+            saving={playlistSavingKey === trackId}
+            error={playlistError}
+            defaultNewPlaylistName={getDefaultPlaylistName?.(entry)}
+            onSelect={async (target: PlaylistSelection) => {
+              await onAddTrackToPlaylist(entry, target);
+              closeMenu();
+            }}
+          />
+        ),
+      }
+    : null;
+  const addLibraryItem =
+    !owned && onAddTrackToLibrary
+      ? {
+          id: "add-library",
+          label: downloading ? "Downloading…" : "Add to library",
+          icon: downloading ? DownloadingIcon : Download,
+          disabled: downloading || librarySaving,
+          onSelect: () => onAddTrackToLibrary(entry, trackId),
+        }
+      : null;
+  return groupMenuItems(queueItems, [addPlaylistItem, addLibraryItem]);
+}
+
+function PopularTrackMenu(props: PopularTrackMenuProps & { entry: ResolvedPopularTrack }) {
+  const { entry, onAddTrackToPlaylist, onLoadPlaylists, resolveMembershipTrack } = props;
+  const { track, owned, queueTrack } = entry;
+  const { isTrackDownloading } = useActiveDownloads();
   if (!onAddTrackToPlaylist && !queueTrack) return null;
+  const membershipTrack = resolveMembershipTrack ? resolveMembershipTrack(entry) : track;
+  const downloading = !owned && isTrackDownloading(membershipTrack);
+  const items = buildPopularTrackMenuItems({ ...props, downloading });
   return (
-    <TrackPlaylistMenu
-      queueItems={
-        queueTrack
-          ? getQueueItems(queueTrack, {
-              source: { type: "artist-all", id: mbid, label: artistName },
-            })
-          : []
-      }
-      track={resolveMembershipTrack ? resolveMembershipTrack(entry) : track}
-      menuVariant="preview-tracks"
-      triggerVariant="kebab"
-      playlists={playlists}
-      loading={playlistsLoading}
-      saving={playlistSavingKey === trackId}
-      librarySaving={libraryTrackSavingKeys?.has(trackId)}
-      error={playlistError}
-      defaultNewPlaylistName={getDefaultPlaylistName?.(entry)}
-      onLoadPlaylists={onLoadPlaylists}
-      onAddToLibrary={
-        !owned && onAddTrackToLibrary ? () => onAddTrackToLibrary(entry, trackId) : null
-      }
-      onSelect={
-        onAddTrackToPlaylist
-          ? (target: PlaylistSelection) => onAddTrackToPlaylist(entry, target)
-          : undefined
-      }
-    />
+    <LibraryItemMenu label={track.title || "Track"} items={items} onMenuOpen={onLoadPlaylists} />
   );
 }
 

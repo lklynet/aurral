@@ -20,7 +20,6 @@ import {
   Headphones,
   Heart,
   Info,
-  Library,
   List,
   Maximize,
   Mic,
@@ -47,7 +46,7 @@ import { useLounge } from "../contexts/LoungeContext.tsx";
 import { usePlayerFavorite } from "../hooks/usePlayerFavorite.ts";
 import Tooltip from "./Tooltip";
 import TooltipButton from "./TooltipButton";
-import { LibraryItemMenu, type LibraryMenuItem } from "./LibraryItemMenu";
+import { groupMenuItems, LibraryItemMenu, type LibraryMenuItem } from "./LibraryItemMenu";
 import { UpNextQueue, type PlayerRailState } from "./PlayerQueue";
 import PlayerLyrics from "./PlayerLyrics";
 import PlayerFriends, { FriendsDialog } from "./PlayerFriends";
@@ -69,7 +68,7 @@ import { useAddTrackToLibrary } from "../hooks/useAddTrackToLibrary";
 import { trackDownloadActionLabel } from "../utils/trackDownloadLabel.ts";
 import { useStartRadio } from "../hooks/useQueueTrackActions";
 import { radioSeedFor } from "../utils/audioQueue";
-import { TrackPlaylistSubmenu } from "./TrackPlaylistMenu";
+import { TrackPlaylistPickerContent } from "./TrackPlaylistMenu";
 import { useTrackSaveActions } from "../hooks/useTrackSaveActions.ts";
 import { buildStaticPlaylistTrackPayload } from "../utils/staticPlaylists.ts";
 
@@ -111,35 +110,23 @@ function PreviewDownloadButton({
 }
 type SavePayload = ReturnType<typeof buildStaticPlaylistTrackPayload> & { id: string };
 
-function PlayerPlaylistSubmenu({
-  track,
-  separator,
-  onClose,
-}: {
-  track: SavePayload;
-  separator: boolean;
-  onClose: () => void;
-}) {
+function PlayerPlaylistPicker({ track, onClose }: { track: SavePayload; onClose: () => void }) {
   const save = useTrackSaveActions();
   const addToPlaylist = save.onAddTrackToPlaylist;
   if (!addToPlaylist) return null;
   return (
-    <>
-      {separator ? <div className="native-library-item-menu__separator" /> : null}
-      <TrackPlaylistSubmenu
-        label="Add to playlist"
-        icon={Plus}
-        track={track}
-        playlists={save.playlists}
-        loading={save.playlistsLoading}
-        saving={save.playlistSavingKey === track.id}
-        error={save.playlistMenuError}
-        defaultNewPlaylistName={save.getDefaultPlaylistName(track)}
-        onSelect={(target) => addToPlaylist(track, target)}
-        onClose={onClose}
-        toggleOnClick
-      />
-    </>
+    <TrackPlaylistPickerContent
+      track={track}
+      playlists={save.playlists}
+      loading={save.playlistsLoading}
+      saving={save.playlistSavingKey === track.id}
+      error={save.playlistMenuError}
+      defaultNewPlaylistName={save.getDefaultPlaylistName(track)}
+      onSelect={async (target) => {
+        await addToPlaylist(track, target);
+        onClose();
+      }}
+    />
   );
 }
 
@@ -880,8 +867,6 @@ function NowPlayingSheet({
   repeatMode,
   canStartRadio,
   playerMenuItems,
-  playlistItemAfter,
-  renderPlaylistItem,
   artworkNode,
   onCloseSheet,
   onOpenStage,
@@ -923,8 +908,6 @@ function NowPlayingSheet({
   repeatMode: "off" | "one" | "all";
   canStartRadio: boolean;
   playerMenuItems: LibraryMenuItem[];
-  playlistItemAfter?: string;
-  renderPlaylistItem: (props: { closeMenu: () => void }) => ReactNode;
   artworkNode: ReactNode;
   onCloseSheet: () => void;
   onOpenStage: () => void;
@@ -983,8 +966,6 @@ function NowPlayingSheet({
                 onSelect: onStop,
               },
             ]}
-            additionalItemsAfter={playlistItemAfter}
-            renderAdditionalItems={renderPlaylistItem}
           />
         </>
       }
@@ -1298,8 +1279,6 @@ function DesktopPlayerBar({
   favorite,
   savePayload,
   playerMenuItems,
-  playlistItemAfter,
-  renderPlaylistItem,
   artworkNode,
   onMinimize,
   onStop,
@@ -1324,8 +1303,6 @@ function DesktopPlayerBar({
   favorite: PlayerFavoriteState;
   savePayload: SavePayload;
   playerMenuItems: LibraryMenuItem[];
-  playlistItemAfter?: string;
-  renderPlaylistItem: (props: { closeMenu: () => void }) => ReactNode;
   artworkNode: ReactNode;
   onMinimize: () => void;
   onStop: () => void;
@@ -1380,8 +1357,6 @@ function DesktopPlayerBar({
           triggerLabel="More"
           triggerClassName="btn btn-ghost btn-icon btn-xs"
           items={playerMenuItems}
-          additionalItemsAfter={playlistItemAfter}
-          renderAdditionalItems={renderPlaylistItem}
         />
         <PlayerVolumeControl />
         <TooltipButton
@@ -1525,6 +1500,7 @@ function buildPlayerMenuItems({
   currentTrack,
   meta,
   canAddToLibrary,
+  canAddToPlaylist,
   savingKeys,
   onStartRadio,
   onShareTrack,
@@ -1536,6 +1512,7 @@ function buildPlayerMenuItems({
   currentTrack: QueueTrack;
   meta: ReturnType<typeof buildTrackMeta>;
   canAddToLibrary: boolean;
+  canAddToPlaylist: boolean;
   savingKeys: ReadonlySet<string>;
   onStartRadio: () => void;
   onShareTrack: () => void;
@@ -1543,47 +1520,52 @@ function buildPlayerMenuItems({
   onViewInfo: () => void;
   loungeActive: boolean;
   onLoungeAction: () => void;
-}) {
+}): LibraryMenuItem[] {
   const canStartRadio = !currentTrack.isPreview;
   const canShareTrack = Boolean(currentTrack.title && meta.artistLabel);
-  const trackMenuItems: LibraryMenuItem[] = [
-    ...(canStartRadio
-      ? [{ id: "radio", label: "Start radio", icon: Radio, onSelect: onStartRadio }]
-      : []),
-    {
-      id: "lounge",
-      label: loungeActive ? "Open Lounge" : "Start a Lounge",
-      icon: Headphones,
-      onSelect: onLoungeAction,
-    },
-    ...(canShareTrack
-      ? [{ id: "share", label: "Share track", icon: Share, onSelect: onShareTrack }]
-      : []),
-    ...(canAddToLibrary
-      ? [
-          {
+  return groupMenuItems(
+    [
+      canStartRadio
+        ? { id: "radio", label: "Start radio", icon: Radio, onSelect: onStartRadio }
+        : null,
+      {
+        id: "lounge",
+        label: loungeActive ? "Open Lounge" : "Start a Lounge",
+        icon: Headphones,
+        onSelect: onLoungeAction,
+      },
+    ],
+    [
+      canAddToPlaylist
+        ? {
+            id: "add-to-playlist",
+            label: "Add to playlist",
+            icon: Plus,
+            submenuContent: ({ closeMenu }) => (
+              <PlayerPlaylistPicker track={meta.playlistPayload} onClose={closeMenu} />
+            ),
+          }
+        : null,
+      canAddToLibrary
+        ? {
             id: "add-to-library",
             label: "Add to library",
-            icon: Library,
-            separatorBefore: true,
+            icon: Download,
             disabled: savingKeys.has(meta.savePayload.id),
             onSelect: onAddToLibrary,
-          },
-        ]
-      : []),
-  ];
-  const viewInfoItem: LibraryMenuItem = {
-    id: "info",
-    label: "View info",
-    icon: Info,
-    separatorBefore: trackMenuItems.length > 0,
-    onSelect: onViewInfo,
-  };
-  return {
-    trackMenuItems,
-    playlistItemAfter: trackMenuItems.at(-1)?.id,
-    playerMenuItems: currentTrack.isPreview ? trackMenuItems : [...trackMenuItems, viewInfoItem],
-  };
+          }
+        : null,
+      canShareTrack ? { id: "share", label: "Share", icon: Share, onSelect: onShareTrack } : null,
+      !currentTrack.isPreview
+        ? {
+            id: "info",
+            label: "View info",
+            icon: Info,
+            onSelect: onViewInfo,
+          }
+        : null,
+    ],
+  );
 }
 
 function resolveNowPlayingTitle(
@@ -1724,10 +1706,11 @@ function GlobalPlayerBar({ minimized, onMinimizedChange, rail }: GlobalPlayerBar
       if (created) openLoungeQueue();
     });
   };
-  const { trackMenuItems, playlistItemAfter, playerMenuItems } = buildPlayerMenuItems({
+  const playerMenuItems = buildPlayerMenuItems({
     currentTrack,
     meta,
     canAddToLibrary,
+    canAddToPlaylist: hasPermission("accessPlaylists"),
     savingKeys,
     onStartRadio: startTrackRadio,
     onShareTrack: shareTrack,
@@ -1736,13 +1719,6 @@ function GlobalPlayerBar({ minimized, onMinimizedChange, rail }: GlobalPlayerBar
     loungeActive: Boolean(lounge),
     onLoungeAction: handleLoungeMenuAction,
   });
-  const renderPlaylistItem = ({ closeMenu }: { closeMenu: () => void }) => (
-    <PlayerPlaylistSubmenu
-      track={meta.playlistPayload}
-      separator={!canAddToLibrary && trackMenuItems.length > 0}
-      onClose={closeMenu}
-    />
-  );
 
   return (
     <div
@@ -1797,8 +1773,6 @@ function GlobalPlayerBar({ minimized, onMinimizedChange, rail }: GlobalPlayerBar
           repeatMode={audio.repeatMode}
           canStartRadio={!currentTrack.isPreview}
           playerMenuItems={playerMenuItems}
-          playlistItemAfter={playlistItemAfter}
-          renderPlaylistItem={renderPlaylistItem}
           artworkNode={
             <PlayerArtwork
               src={currentTrack.artwork}
@@ -1853,8 +1827,6 @@ function GlobalPlayerBar({ minimized, onMinimizedChange, rail }: GlobalPlayerBar
         favorite={favorite}
         savePayload={meta.savePayload}
         playerMenuItems={playerMenuItems}
-        playlistItemAfter={playlistItemAfter}
-        renderPlaylistItem={renderPlaylistItem}
         artworkNode={
           <PlayerArtwork
             src={currentTrack.artwork}
