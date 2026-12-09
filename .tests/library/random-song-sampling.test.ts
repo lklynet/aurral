@@ -60,13 +60,17 @@ test("random songs are sampled across the library instead of one id block", () =
     return seed / 2147483647;
   });
 
+  const prepare = vi.spyOn(db, "prepare");
   const tracks = queryService.getLibraryTrackPage({
     availableOnly: true,
     random: true,
     limit: 20,
   }).tracks;
   random.mockRestore();
+  const ranFallbackScan = prepare.mock.calls.some(([sql]) => /ORDER BY random\(\)/i.test(sql));
+  prepare.mockRestore();
 
+  assert.equal(ranFallbackScan, false);
   assert.equal(tracks.length, 20);
   assert.equal(new Set(tracks.map((track) => track.id)).size, 20);
   const albums = new Set(tracks.flatMap((track) => track.albums.map((entry) => entry.albumId)));
