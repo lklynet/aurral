@@ -281,7 +281,8 @@ test("search documents update transactionally and random reads use rowid samplin
   });
   assert.equal(result.tracks.length, 1);
   const randomSql = prepared.find(
-    (sql) => sql.includes("FROM library_tracks AS track") && sql.includes("track.id >= ?"),
+    (sql) =>
+      sql.includes("FROM library_tracks AS track") && sql.includes("track.id >= pivots.pivot"),
   );
   assert.ok(randomSql);
   assert.match(randomSql, /ORDER BY track\.id/);
