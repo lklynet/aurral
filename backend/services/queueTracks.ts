@@ -1,4 +1,5 @@
 import { resolveTrackPerformer } from "../../lib/artistCredit.ts";
+import { creditNamesArtist } from "../../lib/artistCreditMatch.ts";
 import { selectCanonicalFile } from "./canonicalFileSelector.ts";
 import { buildCustomArtworkUrl } from "./customArtworkService.ts";
 import { buildLibraryArtworkUrl, getLibraryArtworkVersions } from "./libraryArtwork.ts";
@@ -29,16 +30,36 @@ export type QueueTrackRecord = {
   albumCoverUrl: string | null;
 };
 
+const text = (value: unknown) => String(value ?? "").trim();
+const lower = (value: unknown) => text(value).toLocaleLowerCase();
+
+function resolveQueuePerformer(record: QueueTrackRecord) {
+  const performer = resolveTrackPerformer(
+    { artistName: record.artistName, artistMbid: record.trackArtistMbid },
+    { artistName: record.ownerArtistName, artistMbid: record.artistMbid },
+  );
+  const albumMbid = lower(record.artistMbid);
+  const creditName = text(record.artistName);
+  const ownsAlbumMbid = Boolean(albumMbid) && lower(performer.mbid) === albumMbid;
+  if (!ownsAlbumMbid || !creditName || creditNamesArtist(creditName, record.ownerArtistName)) {
+    return performer;
+  }
+  const ownMbid =
+    (record.trackArtistMbids ?? []).map(text).find((mbid) => mbid && lower(mbid) !== albumMbid) ??
+    null;
+  return { ...performer, mbid: ownMbid, inheritedAlbumArtist: false };
+}
+
 function resolveQueueLibraryArtistId(
   record: QueueTrackRecord,
-  inheritedAlbumArtist: boolean,
+  performer: { mbid: string | null; inheritedAlbumArtist: boolean },
 ): number | null {
-  const trackArtistMbid = record.trackArtistMbid ?? null;
-  if (trackArtistMbid) {
-    if (record.trackLibraryArtistId != null) return record.trackLibraryArtistId;
-    return trackArtistMbid === record.artistMbid ? (record.artistId ?? null) : null;
+  if (performer.inheritedAlbumArtist) return record.artistId ?? null;
+  if (!performer.mbid) return null;
+  if (lower(performer.mbid) === lower(record.trackArtistMbid)) {
+    return record.trackLibraryArtistId ?? null;
   }
-  return inheritedAlbumArtist ? (record.artistId ?? null) : null;
+  return lower(performer.mbid) === lower(record.artistMbid) ? (record.artistId ?? null) : null;
 }
 
 const firstTruthy = (...values: (string | null | undefined)[]) =>
@@ -47,10 +68,7 @@ const firstTruthy = (...values: (string | null | undefined)[]) =>
 const orNull = <T>(value: T | null | undefined) => value ?? null;
 
 export function buildQueueTrack(record: QueueTrackRecord) {
-  const performer = resolveTrackPerformer(
-    { artistName: record.artistName, artistMbid: record.trackArtistMbid },
-    { artistName: record.ownerArtistName, artistMbid: record.artistMbid },
-  );
+  const performer = resolveQueuePerformer(record);
   const artistMbids = record.trackArtistMbids?.length ? record.trackArtistMbids : undefined;
   return {
     id: String(record.id),
@@ -67,7 +85,7 @@ export function buildQueueTrack(record: QueueTrackRecord) {
     trackMbid: orNull(record.mbid),
     libraryTrackId: record.id,
     libraryAlbumId: record.albumId,
-    libraryArtistId: resolveQueueLibraryArtistId(record, performer.inheritedAlbumArtist),
+    libraryArtistId: resolveQueueLibraryArtistId(record, performer),
     artworkUrl: firstTruthy(record.trackArtworkUrl, record.albumCoverUrl),
     artworkSource: record.trackArtworkUrl ? ("track" as const) : ("album" as const),
   };
