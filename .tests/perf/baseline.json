@@ -12,7 +12,7 @@
       "cold": 27,
       "warm": 23
     },
-    "bytes": 72438,
+    "bytes": 74527,
     "scans": []
   },
   "library albums": {
@@ -33,8 +33,8 @@
   },
   "library albums, recently added": {
     "queries": {
-      "cold": 16,
-      "warm": 16
+      "cold": 17,
+      "warm": 17
     },
     "bytes": 122582,
     "scans": []
@@ -227,9 +227,7 @@
       "warm": 4
     },
     "bytes": 2,
-    "scans": [
-      "library_albums"
-    ],
+    "scans": [],
     "calls": {
       "musicbrainz.org": {
         "cold": 1,
@@ -243,9 +241,7 @@
       "warm": 4
     },
     "bytes": 30,
-    "scans": [
-      "library_albums"
-    ]
+    "scans": []
   },
   "discover search": {
     "queries": {
@@ -442,7 +438,7 @@
       "cold": 15,
       "warm": 15
     },
-    "bytes": 43994,
+    "bytes": 44285,
     "scans": []
   },
   "subsonic getGenres": {
@@ -533,10 +529,10 @@
   },
   "subsonic getSimilarSongs": {
     "queries": {
-      "cold": 27,
+      "cold": 29,
       "warm": 27
     },
-    "bytes": 44386,
+    "bytes": 44128,
     "scans": []
   }
 }

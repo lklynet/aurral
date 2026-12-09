@@ -9,6 +9,8 @@ import path from "path";
 import type { LibraryMediaFilesRow } from "../../db/rows.ts";
 import { classifyLibraryFileQuality } from "../qualityProfile.ts";
 import { db } from "../../config/db-sqlite.ts";
+import { hasLibrarySearchIndex } from "../librarySearchIndex.ts";
+import { searchKey } from "../searchText.ts";
 import { downloadTracker, type DownloadJob } from "./downloadTracker.ts";
 import { noPlaylistDownloadedFile, refreshPlaylistAfterReuse } from "./fileReuse.ts";
 import { flowPlaylistConfig } from "../playlists/flowPlaylistConfig.ts";
@@ -41,6 +43,19 @@ const MAX_TERMS = 6;
 
 const escapeLike = (value: string) => value.replace(/[\\%_]/g, (match) => `\\${match}`);
 
+const ftsAndMatchForTerms = (terms: string[]): string | null => {
+  if (!hasLibrarySearchIndex()) return null;
+  const trigrams = new Set<string>();
+  for (const term of terms) {
+    const key = searchKey(term);
+    if (key.length < 3) return null;
+    for (let index = 0; index <= key.length - 3 && trigrams.size < 32; index += 1) {
+      trigrams.add(`"${key.slice(index, index + 3).replaceAll('"', '""')}"`);
+    }
+  }
+  return trigrams.size ? [...trigrams].join(" AND ") : null;
+};
+
 // Finds available Library files for a query, best match first: files whose
 // title, artist, or album contain more of the query's words rank higher, so
 // "Neon Coast (Radio Edit)" still finds "Neon Coast". Punctuation is ignored.
@@ -58,10 +73,39 @@ export function searchLibraryFiles(query: string, limit = SEARCH_LIMIT): Library
     () =>
       "(CASE WHEN t.title LIKE ? ESCAPE '\\' OR COALESCE(f.artist_tag, t.artist_name, '') LIKE ? ESCAPE '\\' OR COALESCE(a.title, '') LIKE ? ESCAPE '\\' THEN 1 ELSE 0 END)",
   );
-  const params = terms.flatMap((term) => {
+  const likeParams = terms.flatMap((term) => {
     const pattern = `%${escapeLike(term)}%`;
     return [pattern, pattern, pattern];
   });
+  const clampedLimit = Math.max(1, Math.min(limit, 100));
+  const ftsAndMatch = ftsAndMatchForTerms(terms);
+  if (ftsAndMatch) {
+    const exactAll = db
+      .prepare<unknown[], LibraryFileMatch>(
+        `WITH candidate_tracks AS (
+           SELECT d.entity_id AS track_id
+             FROM library_search_fts
+             JOIN library_search_documents d ON d.id = library_search_fts.rowid
+            WHERE library_search_fts MATCH ?
+              AND d.entity_kind = 'track'
+         )
+         SELECT fileId, title, artistName, albumTitle, format, durationMs FROM (
+           SELECT f.id AS fileId, t.title AS title,
+                  COALESCE(f.artist_tag, t.artist_name) AS artistName,
+                  a.title AS albumTitle, f.format AS format, f.duration_ms AS durationMs,
+                  ${matches.join(" + ")} AS score
+             FROM candidate_tracks c
+             JOIN library_media_files f ON f.track_id = c.track_id
+             JOIN library_tracks t ON t.id = f.track_id
+             LEFT JOIN library_albums a ON a.id = f.album_id
+            WHERE f.available = 1 AND f.source != 'friend')
+          WHERE score = ?
+          ORDER BY title COLLATE NOCASE, artistName COLLATE NOCASE, fileId
+          LIMIT ?`,
+      )
+      .all(ftsAndMatch, ...likeParams, terms.length, clampedLimit);
+    if (exactAll.length >= clampedLimit) return exactAll;
+  }
   return db
     .prepare<unknown[], LibraryFileMatch>(
       `SELECT fileId, title, artistName, albumTitle, format, durationMs FROM (
@@ -77,7 +121,7 @@ export function searchLibraryFiles(query: string, limit = SEARCH_LIMIT): Library
         ORDER BY score DESC, title COLLATE NOCASE, artistName COLLATE NOCASE, fileId
         LIMIT ?`,
     )
-    .all(...params, Math.max(1, Math.min(limit, 100)));
+    .all(...likeParams, clampedLimit);
 }
 
 // A disk import copies its file before it marks the track done, so it marks the

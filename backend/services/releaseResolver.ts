@@ -44,13 +44,13 @@ export const MAX_RELEASE_WAITS = 30;
 const UNREACHABLE_TTL_SECONDS = RELEASE_WAIT_SECONDS / 2;
 const unreachableGroups = createCache<true>(UNREACHABLE_TTL_SECONDS, MAX_MANIFESTS);
 
-const libraryAlbumStmt = db.prepare<
-  [string, string, string],
-  Pick<LibraryAlbumsRow, "metadata_json">
->(
-  `SELECT metadata_json FROM library_albums
-   WHERE lower(release_group_mbid) = ? OR lower(mbid) = ?
-   ORDER BY lower(release_group_mbid) = ? DESC, id
+const libraryAlbumStmt = db.prepare<[string, string], Pick<LibraryAlbumsRow, "metadata_json">>(
+  `SELECT metadata_json FROM (
+     SELECT metadata_json, 1 AS priority, id FROM library_albums WHERE release_group_mbid = ?
+     UNION ALL
+     SELECT metadata_json, 0 AS priority, id FROM library_albums WHERE mbid = ?
+   )
+   ORDER BY priority DESC, id
    LIMIT 1`,
 );
 const replaceRequestedReleaseStmt = db.prepare(
@@ -169,7 +169,7 @@ export function attemptRelease(
 }
 
 function libraryAlbum(groupMbid: string) {
-  const row = libraryAlbumStmt.get(groupMbid, groupMbid, groupMbid);
+  const row = libraryAlbumStmt.get(groupMbid, groupMbid);
   return row ? readLibraryMetadata(row.metadata_json || "{}") : null;
 }
 
