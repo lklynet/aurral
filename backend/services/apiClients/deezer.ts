@@ -319,7 +319,7 @@ const artistNameKey = (value: unknown) => {
     name
       .replace(/^the\s+/, "")
       .replace(/&/g, " and ")
-      .replace(/[^\p{L}\p{N}]+/gu, "") || name
+      .replace(/[^\p{L}\p{N}\p{M}]+/gu, "") || name
   );
 };
 
@@ -516,14 +516,34 @@ export async function deezerGetTrackPreview({
   }
 }
 
-export const deezerPreviewLinkFor = (track: {
+export async function deezerPreviewLinkFor(track: {
   artistName: string;
   trackName: string;
   durationMs?: number | null;
-}) =>
-  deezerGetTrackPreview(track).then(
-    (preview) => preview && getDeezerPreviewLink(preview.previewTrackId),
+  albumTitle?: string | null;
+  albumArtist?: string | null;
+  trackPosition?: number | null;
+  mediumNumber?: number | null;
+}) {
+  const direct = await deezerGetTrackPreview(track);
+  if (direct) return getDeezerPreviewLink(direct.previewTrackId);
+  if (!track.albumTitle || !track.trackPosition || !track.durationMs) return null;
+  const [matched] = await enrichTracksWithDeezerPreviews(
+    [
+      {
+        title: track.trackName,
+        trackPosition: track.trackPosition,
+        mediumNumber: track.mediumNumber ?? 1,
+        durationMs: track.durationMs,
+      },
+    ],
+    {
+      artistName: track.albumArtist || track.artistName,
+      albumTitle: track.albumTitle,
+    },
   );
+  return matched?.previewTrackId ? getDeezerPreviewLink(matched.previewTrackId) : null;
+}
 
 const EDITION_GROUP =
   /[([](?:deluxe|remaster|anniversary|expanded|bonus|edition|live|mono|stereo|\d{4})/;
@@ -541,7 +561,7 @@ export function normalizeTitle(title: unknown) {
     .replace(EDITION_SUFFIX, "")
     .replace(/[’']/g, "")
     .replace(/&/g, "and")
-    .replace(/[^a-z0-9]+/g, " ")
+    .replace(/[^\p{L}\p{N}\p{M}]+/gu, " ")
     .replace(/\b(the|a|an)\b/g, " ")
     .replace(/\s+/g, " ")
     .trim();
@@ -777,6 +797,16 @@ export function scoreDeezerTrackMatch(track: TrackLike, deezerTrack: TrackLike) 
 
 type Previewed<T> = T & { preview_url?: string; previewProvider?: string; previewTrackId?: string };
 
+const LATIN_LETTER = /\p{Script=Latin}/u;
+const NON_LATIN_LETTER = /(?=\p{L})\P{Script=Latin}/u;
+
+function hasDifferentScript(left: string, right: string) {
+  const leftNonLatin = NON_LATIN_LETTER.test(left);
+  const rightNonLatin = NON_LATIN_LETTER.test(right);
+  if (leftNonLatin === rightNonLatin) return false;
+  return leftNonLatin ? LATIN_LETTER.test(right) : LATIN_LETTER.test(left);
+}
+
 export function attachDeezerTrackPreviews<T extends TrackLike>(
   tracks: T[],
   deezerTracks: Awaited<ReturnType<typeof deezerGetAlbumTracks>>,
@@ -785,7 +815,7 @@ export function attachDeezerTrackPreviews<T extends TrackLike>(
   if (!Array.isArray(deezerTracks) || deezerTracks.length === 0) return tracks;
 
   const used = new Set<string>();
-  return tracks.map((track) => {
+  const matched: Previewed<T>[] = tracks.map((track) => {
     let best: { track: (typeof deezerTracks)[number]; score: number } | null = null;
     for (const candidate of deezerTracks) {
       if (!candidate.preview_url || used.has(candidate.id)) continue;
@@ -801,6 +831,33 @@ export function attachDeezerTrackPreviews<T extends TrackLike>(
       preview_url: best.track.preview_url,
       previewProvider: "deezer",
       previewTrackId: best.track.id,
+    };
+  });
+
+  return matched.map((track) => {
+    if (track.preview_url) return track;
+    const position = getTrackPosition(track);
+    if (!position) return track;
+    const medium = getTrackMedium(track);
+    const duration = getTrackDurationMs(track);
+    const title = getTrackTitle(track);
+    const candidate = deezerTracks.find((entry) => {
+      if (!entry.preview_url || used.has(entry.id)) return false;
+      if (getTrackPosition(entry) !== position) return false;
+      const entryMedium = getTrackMedium(entry);
+      if (medium && entryMedium && medium !== entryMedium) return false;
+      if (!hasDifferentScript(title, getTrackTitle(entry))) return false;
+      const entryDuration = getTrackDurationMs(entry);
+      if (!duration || !entryDuration) return false;
+      return Math.abs(duration - entryDuration) <= 10_000;
+    });
+    if (!candidate?.preview_url) return track;
+    used.add(candidate.id);
+    return {
+      ...track,
+      preview_url: candidate.preview_url,
+      previewProvider: "deezer",
+      previewTrackId: candidate.id,
     };
   });
 }

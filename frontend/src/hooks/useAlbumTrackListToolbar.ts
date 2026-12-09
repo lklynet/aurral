@@ -2,6 +2,7 @@ import { useCallback, useMemo } from "react";
 import { ListEnd, ListStart } from "../components/icons";
 import type { LibraryMenuItem } from "../components/LibraryItemMenu";
 import { useAudioQueue } from "../contexts/audioQueueContext";
+import { useLounge } from "../contexts/LoungeContext";
 import { useToast } from "../contexts/ToastContext";
 import type { QueueTrackInput } from "../utils/audioQueue.ts";
 
@@ -30,6 +31,9 @@ export function useAlbumTrackListToolbar({
     currentTrack,
   } = useAudioQueue();
   const { showSuccess } = useToast();
+  const { lounge, role } = useLounge();
+  const isLoungeListener = role === "listener";
+  const loungeLocked = isLoungeListener && !lounge?.guestQueueEnabled;
 
   const queueTracks = useMemo(() => getQueueTracks(), [getQueueTracks]);
 
@@ -76,23 +80,34 @@ export function useAlbumTrackListToolbar({
 
   const disabled = queueTracks.length === 0;
   const queueMenuItems = useMemo<LibraryMenuItem[]>(
-    () => [
-      {
-        id: "queue-next",
-        label: "Play next",
-        icon: ListStart,
-        disabled,
-        onSelect: handleQueueNext,
-      },
-      {
-        id: "queue-add",
-        label: "Add to queue",
-        icon: ListEnd,
-        disabled,
-        onSelect: handleAddToQueue,
-      },
-    ],
-    [disabled, handleAddToQueue, handleQueueNext],
+    () =>
+      isLoungeListener
+        ? [
+            {
+              id: "queue-add",
+              label: "Add to Lounge",
+              icon: ListEnd,
+              disabled: disabled || loungeLocked,
+              onSelect: handleAddToQueue,
+            },
+          ]
+        : [
+            {
+              id: "queue-next",
+              label: "Play next",
+              icon: ListStart,
+              disabled,
+              onSelect: handleQueueNext,
+            },
+            {
+              id: "queue-add",
+              label: "Add to queue",
+              icon: ListEnd,
+              disabled,
+              onSelect: handleAddToQueue,
+            },
+          ],
+    [disabled, handleAddToQueue, handleQueueNext, isLoungeListener, loungeLocked],
   );
 
   return {

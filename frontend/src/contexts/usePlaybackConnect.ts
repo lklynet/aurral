@@ -333,6 +333,7 @@ function toRemoteMirroredView(state: ConnectPlayerState): RemoteMirroredView {
     queueRevision: state.revision,
     nextEntryId: 0,
     autoplay: state.isPlaying,
+    missingStreak: 0,
   });
 
   return {

@@ -65,6 +65,8 @@ function editionTags(group: NormalizedAlbum, release: NormalizedRelease, track: 
     album: release.title || group.title,
     artist,
     artists: resolveEditionArtists(credits, artist),
+    albumArtist: found.albumArtist,
+    albumArtistMbid: found.albumArtistMbid,
     artistMbid: credits.length
       ? credits.flatMap((credit) => (credit.mbid ? [credit.mbid] : []))
       : found.artistMbid,

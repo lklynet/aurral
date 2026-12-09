@@ -59,6 +59,10 @@ const enqueueTrackSchema = v.object({
   trackId: positiveInt,
 });
 
+const enqueueBatchSchema = v.object({
+  tracks: v.pipe(v.array(enqueueTrackSchema), v.minLength(1), v.maxLength(10)),
+});
+
 const searchQuerySchema = v.object({
   q: v.optional(shortString(200), ""),
   limit: v.optional(
@@ -159,6 +163,15 @@ export default new Hono<AppEnv>()
   .post("/:id/queue", validate("json", enqueueTrackSchema), (c) => {
     const body = c.req.valid("json");
     const result = loungeService.enqueueAsUser(c.req.param("id"), loungeActor(c).id, body);
+    return c.json(result, 201);
+  })
+  .post("/:id/queue/batch", validate("json", enqueueBatchSchema), (c) => {
+    const body = c.req.valid("json");
+    const result = loungeService.enqueueBatchAsUser(
+      c.req.param("id"),
+      loungeActor(c).id,
+      body.tracks,
+    );
     return c.json(result, 201);
   })
   .delete("/:id/queue/:entryId", (c) => {

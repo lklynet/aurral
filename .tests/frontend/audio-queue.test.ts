@@ -566,6 +566,26 @@ test("a missing track leaves the queue and the next one takes its place", () => 
   });
   assert.equal(empty.currentIndex, -1);
   assert.equal(empty.queue.length, 0);
+
+  const previews = queueReducer(initialQueueState, {
+    type: "PLAY_QUEUE",
+    tracks: queueTracks.slice(0, 4).map((track) => ({ ...track, isPreview: true })),
+  });
+  const firstMissing = queueReducer(previews, {
+    type: "REMOVE_MISSING",
+    entryId: entryOf(previews, "t0"),
+    autoplay: true,
+  });
+  assert.equal(currentId(firstMissing), "t1");
+  assert.equal(firstMissing.autoplay, true);
+  const secondMissing = queueReducer(firstMissing, {
+    type: "REMOVE_MISSING",
+    entryId: entryOf(firstMissing, "t1"),
+    autoplay: true,
+  });
+  assert.equal(currentId(secondMissing), "t2");
+  assert.equal(secondMissing.autoplay, false);
+  assert.equal(secondMissing.queue.length, 2);
 });
 
 test("clearing up next keeps the current track and undo brings the cleared tracks back", () => {

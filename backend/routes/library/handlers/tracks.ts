@@ -281,7 +281,11 @@ export default new Hono<AppEnv>()
             preview_url:
               track.streamPath || !previewArtist || !trackTitle
                 ? null
-                : deezerPreviewSearchPath(previewArtist, trackTitle, track.length),
+                : deezerPreviewSearchPath(previewArtist, trackTitle, track.length, {
+                    title: query.albumTitle,
+                    position: track.trackNumber,
+                    disc: "discNumber" in track ? track.discNumber : undefined,
+                  }),
           };
         }),
         200,

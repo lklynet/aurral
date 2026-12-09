@@ -314,6 +314,7 @@ export type QueueState = {
   autoplay: boolean;
   queueRevision: number;
   nextEntryId: number;
+  missingStreak: number;
 };
 
 export type ArtworkTarget = {
@@ -411,7 +412,7 @@ function withEntryIds(
   return [entries, nextEntryId];
 }
 
-function entryAt(state: QueueState, position: number) {
+function entryAt(state: Pick<QueueState, "queue" | "playbackOrder">, position: number) {
   const queueIndex = state.playbackOrder[position];
   return queueIndex === undefined ? undefined : state.queue[queueIndex];
 }
@@ -427,7 +428,9 @@ function currentEntryId(state: QueueState) {
   return entryAt(state, state.currentIndex)?.entryId ?? null;
 }
 
-function upcomingPositions(state: QueueState) {
+function upcomingPositions(
+  state: Pick<QueueState, "currentIndex" | "playbackOrder" | "repeatMode">,
+) {
   if (state.currentIndex < 0) return [];
   const positions: number[] = [];
   for (let index = state.currentIndex + 1; index < state.playbackOrder.length; index += 1) {
@@ -480,13 +483,19 @@ function firstAutoplayAt(entries: QueueEntry[], from: number) {
   return index < 0 ? entries.length : index;
 }
 
-function playAt(state: QueueState, index: number, autoplay: boolean): QueueState {
+function playAt(
+  state: QueueState,
+  index: number,
+  autoplay: boolean,
+  missingStreak = 0,
+): QueueState {
   return {
     ...state,
     currentIndex: index,
     autoplay,
     error: null,
     queueRevision: state.queueRevision + 1,
+    missingStreak,
   };
 }
 
@@ -512,6 +521,7 @@ export const initialQueueState: QueueState = {
   autoplay: true,
   queueRevision: 0,
   nextEntryId: 0,
+  missingStreak: 0,
 };
 
 export function shouldRestartTrack(
@@ -683,14 +693,17 @@ function reduceRemoveMissing(
   if (at !== state.currentIndex) {
     return reduceRemoveEntry(state, { type: "REMOVE_ENTRY", entryId: action.entryId });
   }
+  const current = order[at];
   const keep = (track: QueueEntry) => track.entryId !== action.entryId;
   const playback = order.filter(keep);
   if (playback.length === 0) return reduceClearQueue(state);
   const wraps = at >= playback.length;
+  const missingStreak = current?.isPreview ? state.missingStreak + 1 : 0;
   return playAt(
     arrange(state, state.queue.filter(keep), playback),
     wraps ? 0 : at,
-    action.autoplay && (!wraps || state.repeatMode === "all"),
+    action.autoplay && (!wraps || state.repeatMode === "all") && missingStreak < 2,
+    missingStreak,
   );
 }
 
@@ -825,7 +838,7 @@ const QUEUE_ACTION_HANDLERS: QueueActionHandlers = {
   RESTORE_ORDER: reduceRestoreOrder,
   RESTORE_QUEUE: reduceRestoreQueue,
   SET_ERROR: (state, action) => ({ ...state, error: action.error }),
-  CLEAR_ERROR: (state) => ({ ...state, error: null }),
+  CLEAR_ERROR: (state) => ({ ...state, error: null, missingStreak: 0 }),
   SET_SHUFFLE: (state, action) =>
     state.queue.length === 0 || state.currentIndex < 0
       ? { ...state, isShuffleEnabled: action.enabled }
