@@ -18,7 +18,13 @@ import {
   type LoungeSummary,
 } from "../../../lib/lounge.ts";
 import { useAuth } from "./AuthContext.tsx";
-import { useAudioQueue } from "./audioQueueContext.ts";
+import {
+  AudioQueueActionsContext,
+  AudioQueueContext,
+  useAudioQueue,
+  useAudioQueueActions,
+} from "./audioQueueContext.ts";
+import type { QueueTrackInput } from "../utils/audioQueue.ts";
 import { useToast } from "./ToastContext.tsx";
 import { useWebSocketChannel } from "../hooks/useWebSocket.ts";
 import { getApiErrorMessage } from "../utils/api/errors.ts";
@@ -63,6 +69,53 @@ function isStaleSnapshot(current: LoungeSnapshot, next: LoungeSnapshot) {
   if (current.id !== next.id) return false;
   if (next.revision !== current.revision) return next.revision < current.revision;
   return next.serverTimeMs < current.serverTimeMs;
+}
+
+function extractLibraryTrackRefs(input: QueueTrackInput | QueueTrackInput[]) {
+  const list = Array.isArray(input) ? input : [input];
+  const refs: { albumId: number; trackId: number }[] = [];
+  for (const entry of list) {
+    const albumId = Number(entry.libraryAlbumId);
+    const trackId = Number(entry.libraryTrackId);
+    if (
+      Number.isSafeInteger(albumId) &&
+      albumId > 0 &&
+      Number.isSafeInteger(trackId) &&
+      trackId > 0
+    ) {
+      refs.push({ albumId, trackId });
+    }
+  }
+  return { requested: list.length, refs };
+}
+
+function LoungeListenerQueueOverride({
+  active,
+  enqueue,
+  children,
+}: {
+  active: boolean;
+  enqueue: (input: QueueTrackInput | QueueTrackInput[]) => false;
+  children: ReactNode;
+}) {
+  const audio = useAudioQueue();
+  const audioActions = useAudioQueueActions();
+  const listenerAudio = useMemo(
+    () => (active ? { ...audio, queueNext: enqueue, addToQueue: enqueue } : audio),
+    [active, audio, enqueue],
+  );
+  const listenerAudioActions = useMemo(
+    () => (active ? { ...audioActions, queueNext: enqueue, addToQueue: enqueue } : audioActions),
+    [active, audioActions, enqueue],
+  );
+  if (!active) return children;
+  return (
+    <AudioQueueContext.Provider value={listenerAudio}>
+      <AudioQueueActionsContext.Provider value={listenerAudioActions}>
+        {children}
+      </AudioQueueActionsContext.Provider>
+    </AudioQueueContext.Provider>
+  );
 }
 
 const LoungeContext = createContext<LoungeContextValue | null>(null);
@@ -314,9 +367,52 @@ export function LoungeProvider({ children }: { children: ReactNode }) {
       mutateActive(
         (actions, active) => actions.enqueueLoungeTrack(active.id, albumId, trackId),
         "Couldn't add that track.",
-        { success: "Added to Lounge queue." },
+        { success: "Added to Lounge." },
       ),
     [mutateActive],
+  );
+
+  const enqueueQueueInputs = useCallback(
+    (input: QueueTrackInput | QueueTrackInput[]): false => {
+      const active = loungeRef.current;
+      if (!active) return false;
+      if (!active.guestQueueEnabled) {
+        showError("The host locked the queue.");
+        return false;
+      }
+      const { requested, refs } = extractLibraryTrackRefs(input);
+      if (!refs.length) {
+        showError("Only tracks in this Library can be added to the Lounge.");
+        return false;
+      }
+      const batch = refs.slice(0, 10);
+      const [first] = batch;
+      void (async () => {
+        try {
+          const actions = await loadLoungeActions();
+          if (first && batch.length === 1 && requested === 1) {
+            const next = await actions.enqueueLoungeTrack(active.id, first.albumId, first.trackId);
+            updateActiveLounge(next);
+            showSuccess("Added to Lounge.");
+            return;
+          }
+          const result = await actions.enqueueLoungeTracks(active.id, batch);
+          updateActiveLounge(result.lounge);
+          const addedCount = result.added.length;
+          if (addedCount < requested) {
+            showSuccess(`Added ${addedCount} of ${requested} to Lounge.`);
+          } else {
+            showSuccess(
+              addedCount === 1 ? "Added to Lounge." : `Added ${addedCount} tracks to Lounge.`,
+            );
+          }
+        } catch (error) {
+          showError(getApiErrorMessage(error, "Couldn't add to the Lounge."));
+        }
+      })();
+      return false;
+    },
+    [showError, showSuccess, updateActiveLounge],
   );
 
   const addedByEntryId = useMemo(() => {
@@ -389,7 +485,9 @@ export function LoungeProvider({ children }: { children: ReactNode }) {
           />
         </Suspense>
       ) : null}
-      {children}
+      <LoungeListenerQueueOverride active={role === "listener"} enqueue={enqueueQueueInputs}>
+        {children}
+      </LoungeListenerQueueOverride>
     </LoungeContext.Provider>
   );
 }

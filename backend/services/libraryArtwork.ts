@@ -317,7 +317,7 @@ async function readFriendArtwork(grantId: string, remoteAlbumId: number) {
   return renderCover(remote.buffer, remote.contentType);
 }
 
-async function readFileArtwork(albumId: number) {
+async function readFileArtwork(albumId: number, localOnly = false) {
   const localFiles: string[] = [];
   let friendRef: { grantId: string; remoteAlbumId: number } | null = null;
   for (const file of albumFilesStmt.all(albumId)) {
@@ -332,7 +332,7 @@ async function readFileArtwork(albumId: number) {
     const local = await localArtworkQueue.add(() => readLocalFileArtwork(localFiles));
     if (local) return local;
   }
-  if (friendRef) {
+  if (!localOnly && friendRef) {
     const { grantId, remoteAlbumId } = friendRef;
     return friendArtworkQueue.add(() => readFriendArtwork(grantId, remoteAlbumId));
   }
@@ -509,6 +509,14 @@ async function storeArtwork(
   return { filePath, contentType: artwork.contentType };
 }
 
+async function loadLocalAlbumArtwork(id: number, version: string): Promise<StoredArtwork | null> {
+  const folder = itemFolder("album", id);
+  const stored = await readStoredArtwork(folder, version);
+  if (stored) return stored;
+  const fileArtwork = await readFileArtwork(id, true);
+  return fileArtwork ? storeArtwork("album", id, version, fileArtwork) : null;
+}
+
 async function loadArtwork(
   kind: LibraryArtworkKind,
   id: number,
@@ -551,18 +559,11 @@ async function writeVerifiedThumbnail(
   }
 }
 
-async function loadThumbnail(
-  kind: LibraryArtworkKind,
-  id: number,
-  version: string,
+async function buildThumbnailFromBase(
+  folder: string,
+  base: StoredArtwork,
   width: number,
 ): Promise<StoredArtwork | null> {
-  const folder = itemFolder(kind, id);
-  const stored = await readStoredThumbnail(folder, version, width);
-  if (stored) return stored;
-  const base = await getLibraryArtwork(kind, String(id));
-  if (!base) return null;
-  if (width >= LIBRARY_COVER_WIDTH && base.contentType === "image/webp") return base;
   const baseVersion = path.basename(base.filePath, path.extname(base.filePath));
   const existing = await readStoredThumbnail(folder, baseVersion, width);
   if (existing) return existing;
@@ -573,6 +574,22 @@ async function loadThumbnail(
   const current = await fs.stat(base.filePath).catch(() => null);
   if (!sameFile(before, current)) return current?.isFile() ? base : null;
   return writeVerifiedThumbnail(base, before, thumbnailPath(folder, baseVersion, width), resized);
+}
+
+async function loadThumbnail(
+  kind: LibraryArtworkKind,
+  id: number,
+  version: string,
+  width: number,
+  localOnly = false,
+): Promise<StoredArtwork | null> {
+  const folder = itemFolder(kind, id);
+  const stored = await readStoredThumbnail(folder, version, width);
+  if (stored) return stored;
+  const base = await getLibraryArtwork(kind, String(id), 0, { localOnly });
+  if (!base) return null;
+  if (width >= LIBRARY_COVER_WIDTH && base.contentType === "image/webp") return base;
+  return buildThumbnailFromBase(folder, base, width);
 }
 
 const albumFolders = (albumId: number) =>
@@ -712,18 +729,29 @@ export async function resolveChangedAlbumCovers(filePaths: Iterable<string>) {
   }
 }
 
-export function getLibraryArtwork(kind: LibraryArtworkKind, id: string, requestedWidth = 0) {
+export function getLibraryArtwork(
+  kind: LibraryArtworkKind,
+  id: string,
+  requestedWidth = 0,
+  options?: { localOnly?: boolean },
+) {
   if (!/^[1-9]\d*$/.test(id)) return Promise.resolve(null);
   const version = getLibraryArtworkVersions(kind, [id]).get(id);
   if (!version) return Promise.resolve(null);
+  const localOnly = options?.localOnly === true;
   const width = resizedImageWidth(requestedWidth);
-  const key = width ? `${kind}:${id}:${version}:w${width}` : `${kind}:${id}:${version}`;
+  const suffix = localOnly ? ":local" : "";
+  const key = width
+    ? `${kind}:${id}:${version}:w${width}${suffix}`
+    : `${kind}:${id}:${version}${suffix}`;
   let lookup = lookups.get(key);
   if (!lookup) {
+    const loadFull = () => {
+      if (!localOnly) return loadArtwork(kind, Number(id), version, key);
+      return kind === "album" ? loadLocalAlbumArtwork(Number(id), version) : Promise.resolve(null);
+    };
     lookup = (
-      width
-        ? loadThumbnail(kind, Number(id), version, width)
-        : loadArtwork(kind, Number(id), version, key)
+      width ? loadThumbnail(kind, Number(id), version, width, localOnly) : loadFull()
     ).finally(() => lookups.delete(key));
     lookups.set(key, lookup);
   }
