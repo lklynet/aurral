@@ -255,13 +255,21 @@ function guidTarget(guid: string) {
 // Plex keys an uploaded playlist by the file it read, so the old unstaged upload
 // and the staged one are different playlists. Remove the unstaged copy by its
 // guid, never by title, because a hand-made Plex playlist can share the name.
-async function removeUnstagedPlaylistCopy(server: PlexServer, filePath: string) {
-  const name = path.basename(filePath);
-  const oldTarget = `${path.basename(path.dirname(filePath))}/${name}`;
+async function removeUnstagedPlaylistCopies(server: PlexServer, uploaded: PlaylistFile[]) {
+  if (!uploaded.length) return;
+  const oldTargets = [
+    ...new Set(
+      uploaded.map(
+        (file) => `${path.basename(path.dirname(file.path))}/${path.basename(file.path)}`,
+      ),
+    ),
+  ];
   for (const playlist of await plexAudioPlaylists(server)) {
     if (playlist.smart || !playlist.ratingKey || !playlist.guid) continue;
     const target = guidTarget(playlist.guid);
-    const matches = target === name || target === oldTarget || target.endsWith(`/${oldTarget}`);
+    const matches = oldTargets.some(
+      (oldTarget) => target === oldTarget || target.endsWith(`/${oldTarget}`),
+    );
     if (!matches) continue;
     await http.delete(`${server.url}/playlists/${encodeURIComponent(playlist.ratingKey)}`, {
       headers: plexHeaders(server.token),
@@ -336,6 +344,7 @@ async function uploadPlaylistsToPlex(
   pending: Set<string>,
 ) {
   let unmatched: string | null = null;
+  const uploaded: PlaylistFile[] = [];
   for (const file of files) {
     if (!isStillSendingToPlex(server.url)) return { aborted: true as const, unmatched };
     const { status } = await withAbsolutePlaylistFile(file.path, (uploadPath) =>
@@ -348,12 +357,7 @@ async function uploadPlaylistsToPlex(
     );
     if (status !== 500) {
       pending.delete(file.path);
-      await removeUnstagedPlaylistCopy(server, file.path).catch((error: unknown) =>
-        logger.info("playlists", "Couldn't remove an old Plex playlist copy", {
-          playlist: file.title,
-          error: String(error),
-        }),
-      );
+      uploaded.push(file);
       continue;
     }
     unmatched = file.title;
@@ -361,6 +365,11 @@ async function uploadPlaylistsToPlex(
       playlist: file.title,
     });
   }
+  await removeUnstagedPlaylistCopies(server, uploaded).catch((error: unknown) =>
+    logger.info("playlists", "Couldn't remove old Plex playlist copies", {
+      error: String(error),
+    }),
+  );
   return { aborted: false as const, unmatched };
 }
 
