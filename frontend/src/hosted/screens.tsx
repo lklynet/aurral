@@ -9,7 +9,8 @@ import {
   type ReactNode,
 } from "react";
 import { createRoot } from "react-dom/client";
-import "@fontsource-variable/inter/opsz.css";
+import "@fontsource-variable/plus-jakarta-sans";
+import "@fontsource-variable/mona-sans";
 import "../index.css";
 import { API_VERSION } from "../../../lib/apiContract.ts";
 import {

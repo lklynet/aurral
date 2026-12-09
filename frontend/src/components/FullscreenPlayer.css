@@ -197,6 +197,7 @@
 
 .fullscreen-player__lyric-now {
   margin: 0;
+  font-family: var(--font-display);
   font-size: var(--aurral-font-display);
   font-weight: 700;
   letter-spacing: var(--aurral-tracking-display);
